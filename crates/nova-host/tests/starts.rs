@@ -8,8 +8,17 @@
 //!     none     no console at all (`DETACHED_PROCESS`)
 //!
 //! Milliseconds, the middle and 19 of 20: until the call to start it is back, until its first words are here, until it is over.
+//!
+//! `what_a_message_takes` asks the same of a message to an agent and of a terminal, and how long a short wait is in truth
+//! (`message.md`).
 #![allow(clippy::unwrap_used)]
 
+use crate::{
+    desk::{puppet::*, *},
+    terminal::pane::Pane,
+};
+use nova_agents::Event;
+use nova_model::*;
 use std::{
     fmt::Write as _,
     fs,
@@ -82,9 +91,15 @@ fn own_git() -> PathBuf {
     own.unwrap_or(git)
 }
 
-fn project(room: &Path) -> PathBuf {
+/// As a person has it in their path. The shell of GitHub has git itself there.
+fn found_git() -> PathBuf {
+    let git = nova_changes::find("git").unwrap();
+    git.ancestors().map(|it| it.join("cmd/git.exe")).find(|it| it.is_file()).unwrap_or(git)
+}
+
+fn project(room: &Path, files: usize) -> PathBuf {
     let at = room.join("shop");
-    for n in 0..300 {
+    for n in 0..files {
         let to = at.join(format!("src/{}/{n}.txt", n % 20));
         fs::create_dir_all(to.parent().unwrap()).unwrap();
         fs::write(to, format!("line {n}\n").repeat(20)).unwrap();
@@ -124,8 +139,8 @@ fn what_a_start_takes() {
     let built =
         Command::new("rustc").args(["-O", "-o"]).arg(&small).arg(room.path().join("small.rs")).status().unwrap();
     assert!(built.success());
-    let at = project(room.path());
-    let found = nova_changes::find("git").unwrap();
+    let at = project(room.path(), 300);
+    let found = found_git();
     writeln!(out, "git is found in {}, and is itself {}", found.display(), own_git().display()).unwrap();
 
     // Every kind in every way, by turns, so that what else the computer does meets all of them.
@@ -193,7 +208,7 @@ fn what_a_start_takes() {
         }
     }
 
-    keeps(&out);
+    keeps("starts.md", &out);
 
     // Many at once, as when several sessions wake: each of ten wants eight programs, one after the other.
     writeln!(
@@ -231,7 +246,7 @@ fn what_a_start_takes() {
         }
     }
 
-    keeps(&out);
+    keeps("starts.md", &out);
 
     // What looks for a program costs before it is started.
     let searches: [(&str, &dyn Fn() -> bool); 5] = [
@@ -255,9 +270,9 @@ fn what_a_start_takes() {
         writeln!(out, "| {name} | {} |", of(all)).unwrap();
     }
 
-    keeps(&out);
+    keeps("starts.md", &out);
     terminals(&mut out);
-    keeps(&out);
+    keeps("starts.md", &out);
 
     // What stays with each program that stays, as an agent does.
     #[cfg(windows)]
@@ -286,15 +301,15 @@ fn what_a_start_takes() {
     }
     #[cfg(windows)]
     surroundings(&mut out, &at, &found);
-    keeps(&out);
+    keeps("starts.md", &out);
 }
 
 /// What there is until now, so that it is there also when a later part never ends.
-fn keeps(out: &str) {
+fn keeps(name: &str, out: &str) {
     println!("{out}");
     if let Some(folder) = std::env::var_os("NOVA_PICTURES") {
         fs::create_dir_all(&folder).unwrap();
-        fs::write(Path::new(&folder).join("starts.md"), out).unwrap();
+        fs::write(Path::new(&folder).join(name), out).unwrap();
     }
 }
 
@@ -400,4 +415,158 @@ fn terminals(out: &mut String) {
         let [back, drawn, done] = took.map(of);
         writeln!(out, "| {shell} | {back} | {drawn} | {done} |").unwrap();
     }
+}
+
+/// How long a short wait is in truth. Windows ends one with the next beat of its clock, 64 in a second as long as the program asks for
+/// no finer one.
+async fn waits(out: &mut String) {
+    writeln!(out, "\n| a wait of | `thread::sleep` | `recv_timeout` | `tokio::time::sleep` |\n|---|---:|---:|---:|")
+        .unwrap();
+    for long in [1, 2, 5, 8, 10, 20, 50].map(Duration::from_millis) {
+        let mut took = [vec![], vec![], vec![]];
+        let (_tell, hears) = std::sync::mpsc::channel::<()>();
+        for _ in 0..ROUNDS {
+            let began = Instant::now();
+            std::thread::sleep(long);
+            took[0].push(ms(began.elapsed()));
+            let began = Instant::now();
+            _ = hears.recv_timeout(long);
+            took[1].push(ms(began.elapsed()));
+            // Not at once after the other two, which end with a beat.
+            std::thread::sleep(Duration::from_millis(3));
+            let began = Instant::now();
+            tokio::time::sleep(long).await;
+            took[2].push(ms(began.elapsed()));
+        }
+        let [a, b, c] = took.map(of);
+        writeln!(out, "| {} ms | {a} | {b} | {c} |", long.as_millis()).unwrap();
+    }
+}
+
+/// What the store writes for one small change.
+fn writes(out: &mut String, room: &Path) {
+    use nova_store::{Keep, Store};
+    let mut store = Store::open(&room.join("writes.db")).unwrap();
+    writeln!(out, "\n| a small change is kept | ms |\n|---|---:|").unwrap();
+    for (name, keep) in [("when Nova dies", Keep::Soon), ("when the power fails", Keep::Disk)] {
+        let all = (0..ROUNDS).map(|n| {
+            let began = Instant::now();
+            let space = Workspace::new(WorkspaceId::new(), format!("Shop {n}"), None, n as Ms);
+            store.write(keep, |w| w.put_workspace(space)).unwrap();
+            ms(began.elapsed())
+        });
+        writeln!(out, "| {name} | {} |", of(all.collect())).unwrap();
+    }
+}
+
+/// From Enter on, with an agent that is in this process and answers at once: all of it is Nova's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "numbers, by hand"]
+async fn what_a_message_takes() {
+    let mut out = format!(
+        "{} {}, {} processors\n",
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        std::thread::available_parallelism().unwrap()
+    );
+    waits(&mut out).await;
+    let room = tempfile::tempdir().unwrap();
+    writes(&mut out, room.path());
+    keeps("message.md", &out);
+
+    writeln!(
+        out,
+        "\n| where | message | the agent has it | its first word is in the window | on the way | the next word | it is over \
+         |\n|---|---|---:|---:|---:|---:|---:|"
+    )
+    .unwrap();
+    for (called, files) in
+        [("no folder", 0), ("a folder without git", 40), ("a small project", 40), ("2,000 files", 2_000)]
+    {
+        let room = tempfile::tempdir().unwrap();
+        let (agent, mut programs) = Puppet::new("a", Duration::ZERO);
+        let _host = Here::start(room.path(), &[&agent]);
+        let mut w = Window::open(room.path());
+        let at = (files > 0).then(|| {
+            let at = project(room.path(), files);
+            if called == "a folder without git" {
+                fs::remove_dir_all(at.join(".git")).unwrap();
+            }
+            at
+        });
+        let (space, id) = (WorkspaceId::new(), ThingId::new());
+        let folder = at.as_ref().map(|it| it.display().to_string());
+        w.ok(Act::MakeWorkspace { id: space, name: "Shop".into(), folder }).await;
+        let kind = Kind::Thread { pick: Some(pick_of("a")) };
+        w.ok(Act::Make { id, workspace: space, kind, name: Some("Clerk".into()) }).await;
+        w.look_at(id).await;
+        w.wait(1_000).await;
+        let (mut it, mut took) = (None, vec![]);
+        for nth in 1..=22 {
+            let (_, act) = say(id, "Are we open on Sundays?");
+            let began = Instant::now();
+            w.send(Up::Do(Do { id: ActId::new(), act }));
+            if it.is_none() {
+                it = Some(programs.next().await);
+            }
+            let p = it.as_mut().unwrap();
+            let key = p.begin().await;
+            let has = ms(began.elapsed());
+            let said = Instant::now();
+            p.words(&key, "Until").await;
+            w.until("its first word", |w| w.words(id).len() == nth).await;
+            let (first, way) = (ms(began.elapsed()), ms(said.elapsed()));
+            let said = Instant::now();
+            p.words(&key, " six.").await;
+            w.until("the next word", |w| w.words(id).last().is_some_and(|it| it.ends_with("six."))).await;
+            let next = ms(said.elapsed());
+            // So it has something to look at, as after most turns.
+            if let Some(at) = &at {
+                fs::write(at.join("src/1/new.txt"), format!("{nth}\n")).unwrap();
+            }
+            let said = Instant::now();
+            p.tell(Event::Ended(Some(key), Why::Done)).await;
+            w.ended(id, nth).await;
+            took.push([has, first, way, next, ms(said.elapsed())]);
+            w.wait(400).await;
+        }
+        for (name, some) in [("the first", &took[..1]), ("from the third on", &took[2..])] {
+            let part = |at: usize| of(some.iter().map(|it| it[at]).collect());
+            let all: Vec<_> = (0..5).map(part).collect();
+            writeln!(out, "| {called} | {name} | {} |", all.join(" | ")).unwrap();
+        }
+        keeps("message.md", &out);
+    }
+
+    // A terminal: a key until its letter is there, and how many pictures come in a second while a program writes without end.
+    let room = tempfile::tempdir().unwrap();
+    let _host = Here::start(room.path(), &[]);
+    let mut w = Window::open(room.path());
+    let shell = if cfg!(windows) { "cmd.exe" } else { "/bin/sh" };
+    let thing = w.make(Kind::Terminal { shell: Some(shell.into()) }).await;
+    let mut pane = Pane::open(room.path(), thing);
+    pane.wait(1_500).await;
+    let mut keys = vec![];
+    for n in 0..ROUNDS {
+        let letter = char::from(b'a' + (n % 26) as u8);
+        let before = pane.screen().matches(letter).count();
+        let began = Instant::now();
+        pane.write(&letter.to_string());
+        pane.until("the letter", |p| p.screen().matches(letter).count() > before).await;
+        keys.push(ms(began.elapsed()));
+        pane.wait(60).await;
+    }
+    // What was typed is no command.
+    pane.write("\u{3}");
+    pane.wait(500).await;
+    let endless =
+        if cfg!(windows) { "for /l %i in (1,1,1000000) do @echo line %i\r" } else { "while :; do echo line; done\r" };
+    pane.write(endless);
+    pane.wait(1_000).await;
+    let (before, began) = (pane.frames, Instant::now());
+    pane.wait(3_000).await;
+    let each = (pane.frames - before) as f64 / began.elapsed().as_secs_f64();
+    writeln!(out, "\n| a terminal | |\n|---|---:|\n| a key until its letter is there, ms | {} |", of(keys)).unwrap();
+    writeln!(out, "| pictures in a second while a program writes without end | {each:.0} |").unwrap();
+    keeps("message.md", &out);
 }
