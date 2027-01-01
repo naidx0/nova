@@ -238,12 +238,14 @@ const FILLS: [&str; 7] = ["gmail", "github", "slack", "linear", "notion", "sentr
 impl Desk {
     /// What fills the Inbox: each service, and whether it is connected.
     pub fn fills(&self) -> impl Iterator<Item = (&'static Service, bool)> {
-        FILLS.iter().filter_map(|key| {
-            let it = by_key(key).filter(|it| !matches!(it.way, No(_)))?;
+        // Once for all of them: the window asks in each of its turns.
+        let (all, servers) = (all().collect::<Vec<_>>(), self.servers());
+        FILLS.iter().filter_map(move |key| {
+            let it = all.iter().copied().find(|one| one.key == *key).filter(|it| !matches!(it.way, No(_)))?;
             let there = match it.way {
-                Mailbox => self.servers().iter().any(|it| it.mail == Some(true)),
+                Mailbox => servers.iter().any(|it| it.mail == Some(true)),
                 GitHub => self.taste.github,
-                _ => self.servers().iter().any(|server| it.is(server)),
+                _ => servers.iter().any(|server| it.is(server)),
             };
             // What came in tells it, too: it can be connected on another computer that is away now.
             let came = |feed: &Feed| match it.way {
