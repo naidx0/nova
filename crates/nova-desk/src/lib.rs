@@ -10,6 +10,7 @@ pub mod accounts;
 mod acts;
 pub mod adds;
 pub mod attached;
+mod aside;
 mod away;
 mod batches;
 mod behind;
@@ -111,6 +112,7 @@ pub mod wrote;
 
 pub use absent::Absent;
 pub use acts::{CameBack, IN_NUMBERS, LineNote};
+pub use aside::AtBox;
 pub use away::Back;
 pub use batches::{Batch, ByBatch, Next};
 pub use bundles::{Bundle, COLOURS};
