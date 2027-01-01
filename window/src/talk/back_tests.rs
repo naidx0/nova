@@ -165,6 +165,37 @@ fn storm(seed: u64) -> (f32, Vec<String>) {
     (most, faults)
 }
 
+/// An answer of many pages is being written. One reads at its beginning, leaves, and it is twice as long when one comes back.
+#[test]
+fn an_answer_that_is_written_on_meanwhile_moves_nothing_that_one_reads_in_it() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1000.0, 800.0, 1.0);
+    let lines = |from: usize| (from..from + 60).map(|n| format!("- point {n}\\n")).collect::<String>();
+    says(&mut s, format!("say These are all:\\n\\n{}\nhold go\nmore {}\nhold end\n", lines(0), lines(60)));
+    s.until("the first half is there", |s| s.says(".answer").contains("point 59"));
+    s.run(1_500.0);
+    let talk = thing(&s);
+    s.wheel(".pane.on .talk-scroll", -700.0);
+    s.run(500.0);
+    let at = |s: &mut Screen| sight(s).first().map(|it| (it.0, it.1)).unwrap();
+    let was = at(&mut s);
+    assert!(was.1 < -200.0 && under(&mut s) > 300.0, "one reads inside of it: {was:?}");
+    s.press("#new-tab");
+    s.run(300.0);
+    s.goes_on("go");
+    s.run(600.0);
+    s.window.nova.act(|d| d.go(View::Thing(talk)));
+    let mut all = vec![];
+    for _ in 0..90 {
+        s.frame();
+        std::thread::sleep(Duration::from_millis(4));
+        all.push(at(&mut s));
+    }
+    assert!(s.says(".answer").contains("point 119"), "it was written on");
+    let off = all.iter().map(|it| if it.0 == was.0 { (it.1 - was.1).abs() } else { 9_999.0 }).fold(0.0, f32::max);
+    assert!(off < 1.0, "{off} points off: {was:?}, {:?}", all.iter().step_by(15).collect::<Vec<_>>());
+}
+
 #[test]
 fn who_comes_back_finds_what_they_read_in_the_first_picture() {
     let number = |name: &str| std::env::var(name).ok().and_then(|it| it.parse::<u64>().ok());
