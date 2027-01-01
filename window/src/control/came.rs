@@ -747,8 +747,8 @@ fn whole(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &One) -> 
         }
         if let Some(written) = written {
             <div>{|doc: &mut Document, at| letter_box::draw(doc, at, nova, page, written)}</div>
-        } else if writes {
-            <div>{|doc: &mut Document, at| letter_box::ways(doc, at, id)}</div>
+        } else if writes && !it.deaf {
+            <div>{|doc: &mut Document, at| letter_box::ways(doc, at, it)}</div>
         }
         if let Some((asks, card)) = card.as_ref() { <div>{|doc: &mut Document, at| inbox::more(doc, at, nova, page, *asks, card)}</div> }
         if may && !away && nova.desk.nova_with(id).is_some() {

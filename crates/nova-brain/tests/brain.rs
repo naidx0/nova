@@ -155,6 +155,32 @@ fn what_is_only_read_again_turns_nothing_and_everything_else_does() {
 
 /// Two answers in the same second. Before, the talk said the first and then the second with each look, and every window drew
 /// all it had for it.
+/// The letters from before are read once more for it, and nothing else of them changes.
+#[test]
+fn whether_anybody_reads_an_answer_and_who_else_gets_it_is_known_of_a_letter() {
+    let (_folder, mut it) = brain();
+    let of = |it: &Brain| {
+        let all = all(it).talks;
+        let mut all: Vec<_> = all.iter().map(|it| (it.who.clone(), it.others, it.deaf, it.stand)).collect();
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        all.into_iter().map(|it| (it.1, it.2, it.3)).collect::<Vec<_>>()
+    };
+    let letter =
+        |who: &str, others, back: &str| Came { others, back: back.into(), ..came(who, who, who, 60_000, "It is.") };
+    it.put("mail", &[letter("ada", None, ""), letter("noreply", None, "")], None, NOW).unwrap();
+    assert_eq!(of(&it), [(None, false, Stand::New); 2], "nobody said it");
+    let again = [letter("ada", Some(2), ""), letter("noreply", Some(0), "")];
+    it.put("mail", &again, None, NOW).unwrap();
+    assert_eq!(of(&it), [(Some(2), false, Stand::New), (None, true, Stand::New)]);
+    // Its answers go to an address where somebody reads them.
+    it.put("mail", &[letter("noreply", Some(0), "fence+7@example.com")], None, NOW).unwrap();
+    assert_eq!(of(&it)[1], (Some(0), false, Stand::New));
+    // What the person wrote last in it changes nothing.
+    it.put("mail", &[Came { others: Some(0), ..mine("m", "ada", 30_000, "Good.") }], None, NOW).unwrap();
+    let sent = Look { way: Some(MailWay::Sent), count: 50, ..Look::default() };
+    assert_eq!(it.stream(&sent, NOW).unwrap().talks[0].others, Some(2));
+}
+
 #[test]
 fn of_two_that_came_in_one_moment_the_second_stays_the_last_word() {
     let (_folder, mut it) = brain();

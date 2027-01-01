@@ -154,11 +154,7 @@ fn under_a_letter_stands_only_what_does_something() {
     // The key for all is one for the only one there is.
     plain(&mut s, Key::Char('a'));
     s.until("to whom", |s| !s.all("#letter-to").is_empty() && value(s, "#letter-to").contains("dan@example.com"));
-    assert!(
-        s.says(".letter").contains("Your answer") && !s.says(".letter").contains("to all"),
-        "{}",
-        s.says(".letter")
-    );
+    assert!(!s.all(".letter[aria-label=\"Your answer\"]").is_empty(), "it is no answer to all");
     plain(&mut s, Key::Escape);
     s.run(300.0);
     // Nobody reads an answer to a bank. What one can still do with it stands behind the dots.
@@ -171,7 +167,7 @@ fn under_a_letter_stands_only_what_does_something() {
     }
     presses(&mut s, ".mail-bar [data-does=\"more\"]");
     s.run(300.0);
-    s.choose("Forward");
+    s.choose("ForwardF");
     s.until("it goes on", |s| !s.all("#letter-subject").is_empty() && value(s, "#letter-subject") == "Fwd: Your code");
 }
 

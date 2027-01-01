@@ -8,6 +8,7 @@
 use crate::{KNOWN, LINE, NEWEST, PROTOCOL, came, tell};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use mail_parser::{DateTime, Message, MessageParser};
+use nova_model::wrote::{Begins, address_of, whom};
 use rustls::{ClientConfig, ClientConnection, StreamOwned, pki_types::ServerName};
 use rustls_platform_verifier::BuilderVerifierExt;
 use serde_json::{Value, json};
@@ -685,11 +686,19 @@ fn told(letter: &[u8], id: &str, own: &str) -> Option<Value> {
     // Nobody answers an invitation that a calendar sent for the person, or what they wrote to themself.
     let calendar = || letter.parts().any(|it| it.is_content_type("text", "calendar"));
     let alone = !tos.is_empty() && tos.iter().all(|it| it.to_lowercase() == own);
+    let heads = goes::who_is_in(&letter);
+    let gets = |begins| {
+        let (to, cc) = whom(begins, mine, &heads, own);
+        to.len() + cc.len()
+    };
+    let others = gets(Begins::All).saturating_sub(gets(Begins::Answer));
+    let back = heads.from.first().map(|it| address_of(it));
     let auto = !["", "no"].contains(&&*says("Auto-Submitted")) || mine && (alone || calendar());
     Some(json!({
         "id": id, "talk": root.unwrap_or_else(|| id.clone()), "name": name, "from": at, "to": to, "tos": tos,
         "subject": letter.subject().unwrap_or_default(), "text": letter.body_text(0).unwrap_or_default(),
         "at": letter.date().map(|it| it.to_timestamp() * 1000), "mine": mine, "bulk": many, "auto": auto,
+        "others": others, "back": back,
     }))
 }
 
