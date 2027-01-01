@@ -851,7 +851,8 @@ pub fn got(nova: &mut Nova, id: u64, got: Result<Got, No>) {
     }
     if let Some(pane) = nova.my::<Changes>().panes.get_mut(&thing)
         && pane.picks
-        && let Some(span) = pane.look.as_ref().filter(|it| it.plan).map(|it| it.span)
+        // Not from the one that was shown before.
+        && let Some(span) = pane.look.as_ref().filter(|it| it.plan && it.span == pane.span).map(|it| it.span)
     {
         pane.picks = false;
         act(nova, DoChanges::KeepOwn { thing, span });
@@ -1045,7 +1046,8 @@ fn commit(nova: &mut Nova, thing: ThingId) {
     let (span, message) = (look.span, pane.message.clone());
     let it = if look.commit.no.is_none() {
         DoChanges::Commit { thing, span, message, kept: look.kept }
-    } else if look.commit.all {
+    } else if look.commit.all && !(look.plan && pane.looking) {
+        // What was just picked of a plan is not seen yet.
         DoChanges::CommitAll { thing, span, message, look: look.id.clone() }
     } else {
         return;
