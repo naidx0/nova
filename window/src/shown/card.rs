@@ -295,8 +295,14 @@ impl Over {
 type Asked<'a> = (nova_desk::Question<'a>, Option<usize>);
 
 fn question((asked, takes): &Asked<'_>) -> Question {
+    let name = |it: &nova_model::Choice| words::advised(&it.label).unwrap_or(&it.label).to_owned();
+    // A card knows an answer by its name. When two are called the same, the later one has its number.
+    let own = |n: usize, it: &nova_model::Choice| {
+        let twice = asked.choices[..n].iter().any(|other| name(other) == name(it));
+        if twice { format!("{} ({})", name(it), n + 1) } else { name(it) }
+    };
     let one = |(n, it): (usize, &nova_model::Choice)| One {
-        name: words::advised(&it.label).unwrap_or(&it.label).into(),
+        name: own(n, it).into(),
         note: it.note.clone(),
         guess: *takes == Some(n),
     };
@@ -1256,6 +1262,16 @@ fn answers(doc: &mut Document, asks: &Asks, all: Vec<Answer>) {
             }
         });
     });
+}
+
+/// Which question of a card is open over the box of this talk: what is typed there is for that one.
+pub fn open_over(doc: &Document, to: ThingId) -> Option<AskId> {
+    within(doc, doc.root(), ".over-card:not(.card-goes) .ask-card").into_iter().find_map(|it| {
+        let card = doc.state::<Card>(doc.parent(it)?)?;
+        let asks = card.asks.as_ref()?;
+        let at = asks.by.as_ref().map_or(asks.thing, |it| it.0);
+        asks.ids.get(card.held.open).copied().filter(|_| at == to)
+    })
 }
 
 /// The person wrote in the box instead: that is for the one that is open, as one of its answers when it is called so or by its

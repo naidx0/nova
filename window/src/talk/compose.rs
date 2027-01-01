@@ -192,10 +192,12 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                     let caret = doc.node(ev.current).input().caret();
                     // The desk has these words from now on. Else the kit takes the next empty box for the one before them.
                     doc.sync_input_value(ev.current, FieldIdentity::Stable, &text);
+                    let open = shown::card::open_over(doc, thing);
                     hand(doc, move |n| {
                         if text.is_empty() { fresh::forget(n); }
                         let was = n.desk.paper(thing).text.to_owned();
                         helps::says(n, thing, &text, ours, caret);
+                        ask::began(n, thing, open, was.trim().is_empty());
                         fresh::nears(n, thing);
                         fresh::completes(n, thing, &was);
                     });
