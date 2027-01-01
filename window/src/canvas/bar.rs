@@ -270,7 +270,7 @@ impl Bar {
                     </div>
                 }
                 if seen.keys {
-                    <div class="glass canvas-keys" role="dialog" aria-label="All keys" on:pointerdown={|_: &mut Document, ev: &mut Event| ev.keep_focus()}>{|doc: &mut Document, at| list::draw(doc, at, thing)}</div>
+                    <div class="glass canvas-keys" class:canvas-under={seen.zoom.is_some_and(|it| !it.1)} role="dialog" aria-label="All keys" on:pointerdown={|_: &mut Document, ev: &mut Event| ev.keep_focus()}>{|doc: &mut Document, at| list::draw(doc, at, thing)}</div>
                 }
                 if here && seen.decides.is_none() {
                     <div class="glass canvas-bar" role="toolbar" aria-label="What one draws with" on:pointerdown={|_: &mut Document, ev: &mut Event| ev.keep_focus()}>
