@@ -163,7 +163,7 @@ fn under_a_letter_stands_only_what_does_something() {
         plain(&mut s, Key::Char(key));
         s.run(300.0);
         assert!(s.all(".letter").is_empty(), "{key}");
-        assert_eq!(s.window.nova.notes.pop().as_deref(), Some("Nobody reads an answer to this"), "it says why");
+        assert_eq!(s.window.nova.notes.pop().as_deref(), Some("Replies to this address aren't read"), "it says why");
     }
     presses(&mut s, ".mail-bar [data-does=\"more\"]");
     s.run(300.0);
@@ -355,13 +355,15 @@ fn try_again_brings_the_address_for_its_answers_into_the_box() {
     s.until("its words", |s| s.says(".mail-open").contains("three metres"));
     post.goes_away(true);
     plain(&mut s, Key::Char('r'));
-    s.until("whom one knows", |s| s.says(".letter-wrong").contains("does not answer"));
+    s.until("whom one knows", |s| s.says(".letter-wrong").contains("not responding"));
     assert!(value(&s, "#letter-to").contains("ada@example.com"));
     s.press("#letter-text");
     s.types("I have one.");
     post.goes_away(false);
     s.press("[data-does=again]");
-    s.until("the other one", |s| s.says(".letter-elsewhere").contains("another address"));
+    s.until("the other one", |s| {
+        s.says(".letter-elsewhere").contains(". Replies go to a different address, shown above.")
+    });
     s.run(100.0);
     let there = (value(&s, "#letter-to"), value(&s, "#letter-text"));
     assert!(there.0.contains("orchard@example.com") && !there.0.contains("ada@example.com"), "{there:?}");
@@ -423,7 +425,7 @@ fn what_an_agent_made_of_a_letter_stands_at_it_and_becomes_the_answer() {
     s.until("its words", |s| s.says(".mail-open").contains("by the river"));
     s.press(".mail-side [data-does=more]");
     let all = s.all(".pop:not(.closing) .mi");
-    let own = all.into_iter().find(|it| s.window.ui.text_content(*it).contains("Send with your own words")).unwrap();
+    let own = all.into_iter().find(|it| s.window.ui.text_content(*it).contains("Send with a message")).unwrap();
     s.press_with(own, PointerButton::Primary);
     s.until("the chip", |s| s.all(".chip-letter").len() == 1);
     s.run(600.0);
@@ -444,7 +446,7 @@ fn what_an_agent_made_of_a_letter_stands_at_it_and_becomes_the_answer() {
     // What lies in the talk leads back to the letter.
     s.press(".given .along");
     s.until("what came of it", |s| s.says(".mail-agent").contains("Yes, at noon by the river."));
-    assert!(s.says(".mail-agent").contains("Agent is done"));
+    assert!(s.says(".mail-agent").contains("Agent finished"));
     s.run(600.0);
     s.shot("an-agent-is-done-with-a-letter");
     s.press("[data-does=answer-with]");
@@ -494,7 +496,7 @@ fn what_one_types_on_after_undo_stands_at_the_end_of_the_letter() {
         s.until("to whom", |s| !s.all("#letter-to").is_empty() && !value(s, "#letter-to").is_empty());
         s.types("Gladly");
         sends(&mut s);
-        s.until("it waits", |s| s.says(".letter-goes").contains("Goes in"));
+        s.until("it waits", |s| s.says(".letter-goes").contains("Sending in"));
         s.run(300.0);
         // Its engine answers after a moment, as one with many letters does, or one on another computer.
         s.one_by_one(200);
@@ -590,13 +592,17 @@ fn send_before_the_address_is_there_goes_with_it_and_to_no_other_one() {
         assert!(there.0.contains("Undo") && there.1 == 0, "the press counts: {there:?}");
         post.holds(false);
         if goes {
-            s.until("it waits", |s| s.says(".letter-goes").contains("Goes in"));
+            s.until("it waits", |s| s.says(".letter-goes").contains("Sending in"));
             assert!(went(&mut s, &post).contains("RCPT TO:<dan@example.com>"));
         } else {
-            s.until("it says why", |s| s.window.nova.note().is_some_and(|it| it.contains("has not gone")));
+            s.until("it says why", |s| {
+                s.window.nova.note().is_some_and(|it| it.contains("Not sent. Check the recipient."))
+            });
             s.until("its line", |s| s.says(".letter-row").contains("Gladly"));
             s.press(".letter-row");
-            s.until("its box", |s| s.says(".letter-elsewhere").contains("another address"));
+            s.until("its box", |s| {
+                s.says(".letter-elsewhere").contains(". Replies go to a different address, shown above.")
+            });
             assert!(value(&s, "#letter-to").contains("orchard@example.com") && post.sent().is_empty());
         }
     }
@@ -676,7 +682,7 @@ fn a_send_again_that_is_refused_says_why() {
     s.types("Gladly");
     post.cut(Some(nova_mcp::pretend_post::Cut::After));
     sends(&mut s);
-    s.until("nobody knows", |s| s.says(".letter-row").contains("Perhaps sent"));
+    s.until("nobody knows", |s| s.says(".letter-row").contains("May have been sent"));
     post.cut(None);
     s.press(".letter-row");
     s.until("its box", |s| s.says(".letter-wrong").contains("Nobody knows"));
@@ -696,7 +702,7 @@ fn without_a_connection_a_letter_is_written_and_kept_and_gets_its_names_later() 
     s.until("its words", |s| s.says(".mail-open").contains("page four"));
     post.goes_away(true);
     plain(&mut s, Key::Char('a'));
-    s.until("why nobody stands there", |s| s.says(".letter-wrong").contains("does not answer"));
+    s.until("why nobody stands there", |s| s.says(".letter-wrong").contains("not responding"));
     assert_eq!(value(&s, "#letter-to"), "");
     s.press("#letter-text");
     s.types("Dear all");
@@ -719,7 +725,10 @@ fn an_answer_that_goes_to_another_address_says_so_before_one_writes() {
     plain(&mut s, Key::Char('r'));
     s.until("to whom", |s| !s.all("#letter-to").is_empty() && value(s, "#letter-to").contains("orchard@example.com"));
     let said = s.says(".letter-elsewhere");
-    assert!(said.contains("ada@example.com") && said.contains("another address"), "{said}");
+    assert!(
+        said.contains("ada@example.com") && said.contains(". Replies go to a different address, shown above."),
+        "{said}"
+    );
     assert!(!value(&s, "#letter-to").contains("ada@example.com"));
 }
 
@@ -798,7 +807,7 @@ fn pictures_of_a_letter_that_one_writes() {
     s.press_with(row, PointerButton::Primary);
     s.until("its words", |s| s.says(".mail-open").contains("by the river"));
     plain(&mut s, Key::Char('a'));
-    s.until("why nobody stands there", |s| s.says(".letter-wrong").contains("does not answer"));
+    s.until("why nobody stands there", |s| s.says(".letter-wrong").contains("not responding"));
     s.press("#letter-text");
     s.types("Noon is fine. I bring the cheese.");
     both_looks(&mut s, "letter-without-names", &sizes);

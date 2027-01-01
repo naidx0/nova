@@ -53,13 +53,13 @@ fn reads(s: &mut Screen, title: &str) {
 #[test]
 fn what_came_with_a_letter_stands_under_it_by_its_whole_name_and_nothing_of_it_is_started() {
     let (mut s, post) = inbox();
-    reads(&mut s, "What is new");
+    reads(&mut s, "What's new");
     s.run(300.0);
     assert!(s.all(".came-file").is_empty());
     // What came is fetched for its files. The letter that one reads does not shut for it.
     s.until("its talk is here", |s| s.window.nova.desk.came().talks().count() == 2);
     s.run(300.0);
-    assert!(s.says(".mail-open").contains("What is new"), "{}", s.text());
+    assert!(s.says(".mail-open").contains("What's new"), "{}", s.text());
     reads(&mut s, "Which of the two");
     s.until("its files", |s| s.all(".came-file").len() == 2);
     assert!(s.each(".came-name")[0].ends_with("with all its sizes and colors.txt"), "{:?}", s.each(".came-name"));

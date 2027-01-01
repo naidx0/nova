@@ -396,13 +396,13 @@ pub fn head(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page) -> NodeI
         else if reads { <button id="inbox-back" class="act bare" title="Back, Escape" on:click={press(goes_back)}><i:{Icon::ArrowLeft}/><span>"Back"</span></button><span class="with-grows"></span> }
         else { <span class="small-name">{name}</span><span class="small-many digits">{lines.many().to_string()}</span> }
         if lines.new > 0 && !reads { <button id="came-new" class="act bare" role="status" on:click={press(|n| change(n, |page, _| page.held = None))}>{format!("{} new", lines.new)}</button> }
-        if finds { <button class="icon" title="Leave the search, Escape" aria-label="Leave the search" on:click={press(came::leaves)}><i:x/></button> }
+        if finds { <button class="icon" title="Close search, Escape" aria-label="Close search" on:click={press(came::leaves)}><i:x/></button> }
         if lists {
             <span class="with-grows"></span>
             <button id="inbox-find" class="icon" title="Search, /" aria-label="Search" on:click={press(came::searches)}><i:{Icon::Search}/></button>
         }
         if !reads { <div>{|doc: &mut Document, at| sifts::sign(doc, at, nova)}</div> }
-        <button id="inbox-whole" class="icon" title={format!("Open the whole Inbox, {key}")} aria-label="Open the whole Inbox" on:click={press(whole)}><i:{Icon::Larger}/></button>
+        <button id="inbox-whole" class="icon" title={format!("Open full Inbox, {key}")} aria-label="Open full Inbox" on:click={press(whole)}><i:{Icon::Larger}/></button>
         if over { <button id="inbox-shut" class="icon" title="Close, Escape" aria-label="Close" on:click={press(shuts)}><i:x/></button> }
     </div>)
 }

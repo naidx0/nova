@@ -119,7 +119,7 @@ fn what_waits_longest_is_first_and_only_letters_that_want_nothing_are_one_row() 
     assert_eq!(w.inbox(&[Need::Decision(one)]), all(&["Card", "Invoice"]), "one by one, when the person says so");
     // A repository is called as its project here.
     let faster = w.app.desk.inbox(&[]).into_iter().flatten().map(|it| w.app.desk.about_what(it)).collect::<Vec<_>>();
-    assert_eq!(faster, ["Shop", "Shop", "tools", "Shop", "Mail", "Mail", "Mail"]);
+    assert_eq!(faster, ["Shop", "Shop", "tools", "Shop", "Email", "Email", "Email"]);
 
     // One that is on its way, or that went wrong, is no longer like the others.
     w.put(MAIL, "The post", "Parcel", |it| (it.quiet, it.busy) = (true, true));
@@ -134,10 +134,10 @@ fn a_session_with_another_name_has_that_in_the_inbox_too() {
     let mut w = World::new();
     let space = w.all[0].space("Shop");
     let thread = w.all[0].thread(space, "Say I begin");
-    let card = w.put("trouble", "Say I begin", "The agent could not go on", |it| {
+    let card = w.put("trouble", "Say I begin", "The agent couldn't continue", |it| {
         (it.about, it.holds) = (Some((thread, None)), true)
     });
-    let both = w.put("trouble", "2 sessions", "The plan's limit is reached", |it| {
+    let both = w.put("trouble", "2 sessions", "Your plan limit reached", |it| {
         (it.about, it.holds) = (Some((thread, None)), true)
     });
     w.all[0].change(thread, |t| t.name = "Total the invoices".into());
@@ -162,9 +162,7 @@ fn a_line_has_the_few_words_that_tell_it_from_the_others_and_offers_only_what_ca
     let pulls = [
         w.put("github", "shop", "Look at \"Prices, by \"country\"\"?", look("kim asks you to review it.")),
         w.put("github", "tools", "Checks failed on \"New icons\"", look("These: test and lint.")),
-        w.put("github", "tools", "Merge \"Search fix\"?", |it| {
-            it.why = "All checks pass. Nobody has reviewed it.".into()
-        }),
+        w.put("github", "tools", "Merge \"Search fix\"?", |it| it.why = "All checks passed. No reviews yet.".into()),
     ];
     let letter = w.put(MAIL, "The printer", "The paper", |it| (it.replies, it.draft) = (true, "350 g.".into()));
     let one = |label: &str| Choice { label: label.into(), note: String::new() };
@@ -181,12 +179,9 @@ fn a_line_has_the_few_words_that_tell_it_from_the_others_and_offers_only_what_ca
     };
     let later = "Later".to_owned();
     let is = pulls.map(|id| line(&w, Need::Decision(id)));
-    assert_eq!(is[0], ("Review | Prices, by \"country | kim | Shop".into(), format!("Check it for me, {later}")));
-    assert_eq!(
-        is[1],
-        ("Checks failed | New icons | test and lint | tools".into(), format!("Give it to an agent, {later}"))
-    );
-    assert_eq!(is[2], ("Ready | Search fix | All checks pass | tools".into(), later.clone()), "a merge is for good");
+    assert_eq!(is[0], ("Review | Prices, by \"country | kim | Shop".into(), format!("Ask an agent to check, {later}")));
+    assert_eq!(is[1], ("Checks failed | New icons | test and lint | tools".into(), format!("Send to agent, {later}")));
+    assert_eq!(is[2], ("Ready | Search fix | All checks passed | tools".into(), later.clone()), "a merge is for good");
     assert_eq!(
         line(&w, Need::Asks(thread)),
         ("Refunds | Which countries? |  | Shop".into(), format!("Only the EU, {later}"))
@@ -194,7 +189,7 @@ fn a_line_has_the_few_words_that_tell_it_from_the_others_and_offers_only_what_ca
     // Each thing says which service it came from, a letter too.
     assert_eq!(
         line(&w, Need::Decision(letter)),
-        ("The printer | The paper |  | Mail".into(), "Take it off this list".into()),
+        ("The printer | The paper |  | Email".into(), "Remove from this list".into()),
         "nothing is sent"
     );
     let run = AskKind::Permission { tool: Tool::Run, target: "git push".into(), always: true };
@@ -272,14 +267,14 @@ fn a_question_says_who_asks_why_what_nova_would_take_and_every_answer_with_what_
     let (need, picked) = (Need::Asks(thread), |n| Press::Answer(thread, ask, Answer::Picked(vec![n])));
     let card = w.card(need);
     assert_eq!((&*card.title, &*card.from, card.nova), ("Which countries?", "Refunds in Shop", false));
-    let reason = "Nine still show the old page. Nova would take \u{201c}All 14\u{201d}: you said so.";
+    let reason = "Nine still show the old page. Nova suggests \u{201c}All 14\u{201d}: you said so.";
     assert_eq!(card.reason, reason);
-    assert_eq!(&card.reason[card.bright.clone().unwrap()], "Nova would take \u{201c}All 14\u{201d}");
+    assert_eq!(&card.reason[card.bright.clone().unwrap()], "Nova suggests \u{201c}All 14\u{201d}");
     assert_eq!(does(&card.answers), [("Only the EU", picked(0)), ("All 14", picked(1))], "the order never changes");
     assert_eq!((card.answers[0].main, card.answers[1].main, card.tall), (false, true, false));
     let later = "Later".to_owned();
     assert_eq!(does(&card.quiets), [(&*later, Press::Later(need))]);
-    assert_eq!(does(card.own.as_slice()), [("Or say it in your own words", Press::Own(thread, ask))]);
+    assert_eq!(does(card.own.as_slice()), [("Or type your own answer", Press::Own(thread, ask))]);
     assert_eq!(card.opens.unwrap().does, Press::Open(thread));
 }
 
@@ -295,11 +290,11 @@ fn what_an_agent_wants_to_run_is_shown_whole_and_a_yes_for_good_is_behind_the_do
     assert_eq!(card.shows, Shows::Command("git push".into()));
     // The person wants no explaining lines (25 December): the button says what it does.
     assert!(!card.reason.contains("taken back"), "{}", card.reason);
-    let all = [("Allow", Answer::Allow), ("Do not allow", Answer::Deny)];
+    let all = [("Allow", Answer::Allow), ("Don't allow", Answer::Deny)];
     assert_eq!(does(&card.answers), all.map(|(words, it)| (words, give(it))));
     assert_eq!(card.press(2), None, "no key does what one has to look for");
     assert_eq!(does(&card.quiets)[0], ("Always allow this", give(Answer::AllowAlways)));
-    assert_eq!(does(card.own.as_slice()), [("Or say what to do instead", Press::Own(thread, ask))]);
+    assert_eq!(does(card.own.as_slice()), [("Or tell it what to do instead", Press::Own(thread, ask))]);
     // Where only a title is known Nova keeps no yes, and the button does not say that it does.
     for (n, (target, wants)) in
         [("Run command", nova_model::Wants::Title), ("", nova_model::Wants::Leave)].iter().enumerate()
@@ -307,7 +302,7 @@ fn what_an_agent_wants_to_run_is_shown_whole_and_a_yes_for_good_is_behind_the_do
         let titled = w.all[0].thread(space, &format!("Title {n}"));
         let kind = AskKind::Permission { tool: Tool::Run, target: (*target).into(), always: true };
         let ask = w.asks(titled, kind, |it| it.wants = *wants);
-        let theirs = ("Always, by its program's own rules", Press::Answer(titled, ask, Answer::AllowAlways));
+        let theirs = ("Always allow, by the app's own rules", Press::Answer(titled, ask, Answer::AllowAlways));
         assert_eq!(does(&w.card(Need::Asks(titled)).quiets)[0], theirs, "{target}");
     }
     // Its program would forget it at once, so nobody offers it.
@@ -336,7 +331,7 @@ fn a_yes_in_words_allows_and_a_no_does_not() {
         "do it",
         "please do",
     ];
-    let no = ["no", "No.", "nope", "don't", "don\u{2019}t", "Do not allow"];
+    let no = ["no", "No.", "nope", "don't", "don\u{2019}t", "Don't allow"];
     let instead = [
         "1",
         "it",
@@ -568,10 +563,10 @@ fn nothing_in_the_inbox_has_more_than_two_buttons_or_two_that_lead_to_the_same_p
         format!("{} | {} | {}", words(&card.answers), words(&card.quiets), words(card.opens.as_slice()))
     };
     let later = "Later".to_owned();
-    let dots = format!("Comment on GitHub, {later}, Take it off this list");
-    assert_eq!(says(merge), format!("Merge, Check it for me | {dots} | Open"));
-    assert_eq!(says(review), format!("Check it for me | {dots} | Open"));
-    assert_eq!(says(stuck), format!("Try again | {later}, Take it off this list | "));
+    let dots = format!("Comment on GitHub, {later}, Remove from this list");
+    assert_eq!(says(merge), format!("Merge, Ask an agent to check | {dots} | Open"));
+    assert_eq!(says(review), format!("Ask an agent to check | {dots} | Open"));
+    assert_eq!(says(stuck), format!("Try again | {later}, Remove from this list | "));
     // An agent gets it as words in a box, and that decides nothing.
     told(&mut w);
     let mut t = Through::default();
@@ -604,17 +599,14 @@ fn what_an_agent_says_that_checked_it_stands_in_the_card_the_faults_first() {
         (card.about.clone(), card.checked.clone(), words(&card.answers), words(&card.quiets))
     };
     let (about, lines, _, _) = says(Checked::Reads);
-    assert_eq!((&*about, lines.len()), ("An agent reads it", 1));
+    assert_eq!((&*about, lines.len()), ("An agent is reviewing it", 1));
     let read = Checked::Read { good: vec!["It is small.".into()], bad: vec!["It pays twice.".into()], merge: false };
     let (about, lines, answers, dots) = says(read);
-    assert_eq!(about, "The agent would not merge it yet");
+    assert_eq!(about, "The agent recommends not merging yet");
     assert_eq!(lines[1..], [(Some(false), "It pays twice.".into()), (Some(true), "It is small.".into())]);
-    assert!(
-        answers.ends_with("Comment on GitHub") && dots.starts_with("Check it once more, Later"),
-        "{answers} | {dots}"
-    );
-    let (_, lines, answers, _) = says(Checked::Not("No agent could read it just now.".into()));
-    assert!(lines[0].1.starts_with("No agent") && answers.ends_with("Check it for me"), "{answers}");
+    assert!(answers.ends_with("Comment on GitHub") && dots.starts_with("Check again, Later"), "{answers} | {dots}");
+    let (_, lines, answers, _) = says(Checked::Not("No agent could review it right now.".into()));
+    assert!(lines[0].1.starts_with("No agent") && answers.ends_with("Ask an agent to check"), "{answers}");
 }
 
 #[test]
@@ -652,14 +644,14 @@ fn a_letter_goes_only_when_all_of_it_is_there_and_as_the_person_changed_it() {
         let card = w.app.desk.card(Need::Decision(id), own).unwrap();
         (card.answers[0].words.clone(), card.answers[0].does.clone())
     };
-    assert_eq!(first(&w, gap, None), ("Fill in the rest".into(), Press::Write(gap)));
+    assert_eq!(first(&w, gap, None), ("Complete draft".into(), Press::Write(gap)));
     assert_eq!(first(&w, gap, Some("You are right. On Monday")), ("Send".into(), Press::Send(gap)));
     assert_eq!(first(&w, blank, None), ("Reply".into(), Press::Write(blank)));
     assert_eq!(first(&w, last, None), ("Done".into(), Press::Decide(last, 0)));
     let Shows::Letter { whole, answer } = w.app.desk.card(Need::Decision(gap), Some("Mine")).unwrap().shows else {
         panic!("a letter")
     };
-    assert_eq!((&*whole, answer), ("All of it", Some(("Your answer", "Mine".into()))));
+    assert_eq!((&*whole, answer), ("All of it", Some(("Your reply", "Mine".into()))));
 }
 
 /// Thousands of them are done, and only their line is looked at after that. Whoever takes one back reads it again as soon as
@@ -719,9 +711,12 @@ fn several_of_a_kind_are_one_card_and_nothing_explains_its_button() {
     w.rest();
     assert_eq!(w.card(Need::Decision(merge)).reason, "");
     let card = w.app.desk.card_of(&ids).unwrap();
-    assert_eq!((&*card.title, &*card.about), ("2 need nothing", "The hosting and The bank"));
+    assert_eq!((&*card.title, &*card.about), ("2 need no action", "The hosting and The bank"));
     let name = *ids.iter().min().unwrap();
-    assert_eq!(does(&card.answers), [("Done with all 2", Press::All(name)), ("One by one", Press::Apart(name))]);
+    assert_eq!(
+        does(&card.answers),
+        [("Mark all 2 as done", Press::All(name)), ("Review one by one", Press::Apart(name))]
+    );
 }
 
 #[test]
@@ -737,11 +732,11 @@ fn the_end_says_who_works_who_is_silent_and_what_comes_next() {
     let now = w.app.now;
     w.all[0].change(thread, |it| (it.mark, it.times.heard) = (Mark::Working { work: Work::Think }, now));
     w.rest();
-    assert_eq!(goes(&w), "1 agent goes on without you.");
+    assert_eq!(goes(&w), "1 agent continues without you.");
     w.app.now += 20 * 60_000;
     w.rest();
     let end = goes(&w);
-    assert!(end.starts_with("1 agent goes on without you. Refunds has said nothing for 20 min."), "{end}");
+    assert!(end.starts_with("1 agent continues without you. No message from Refunds for 20 min."), "{end}");
 }
 
 /// Three merges of different repositories, and the page in front with the keys on the first.
@@ -905,7 +900,7 @@ fn several_of_a_kind_are_answered_together_or_one_by_one() {
     w.wait(&mut t, 1);
     let rows = t.rows(&w.app.desk);
     let [Row::Just(id)] = rows[..] else { panic!("{rows:?}") };
-    assert_eq!((&*t.just(id).unwrap().title, &*t.just(id).unwrap().chose), ("3 need nothing", "Done"));
+    assert_eq!((&*t.just(id).unwrap().title, &*t.just(id).unwrap().chose), ("3 need no action", "Done"));
     assert!(w.app.desk.came_in().is_empty());
     w.key(&mut t, Go::TakeBack);
     assert_eq!(w.app.desk.came_in().len(), 3, "all of them again");
@@ -945,7 +940,7 @@ fn all_that_needs_no_answer_goes_with_one_press_and_comes_back_with_one() {
     assert_eq!(open(&w), [asks, answer].map(Need::Decision), "what waits for an answer stays");
     let just =
         t.rows(&w.app.desk).into_iter().find_map(|it| if let Row::Just(id) = it { t.just(id) } else { None }).unwrap();
-    assert_eq!((&*just.title, just.undo), ("3 things that needed no answer", true));
+    assert_eq!((&*just.title, just.undo), ("3 things that needed no reply", true));
     t.clear(&mut w.app.desk);
     w.key(&mut t, Go::TakeBack);
     assert_eq!(open(&w).len(), 5, "all of them again, and a second press with nothing to clear changed nothing");
@@ -1006,14 +1001,14 @@ fn what_is_marked_gets_one_answer_that_can_be_taken_back_and_never_a_merge() {
         t.together(&w.app.desk).into_iter().map(|it| (it.words, it.note)).collect()
     };
     let later = w.app.desk.later().1;
-    let want = [("Take it off this list", "5 of 6"), (later, "")];
+    let want = [("Remove from this list", "5 of 6"), (later, "")];
     assert_eq!(offers(&w, &t), want.map(|(a, b)| (a.to_owned(), b.to_owned())), "no merge, and nothing for one alone");
-    t.press(&mut w.app.desk, &Press::Marked(Some("Take it off this list".into())));
+    t.press(&mut w.app.desk, &Press::Marked(Some("Remove from this list".into())));
     w.wait(&mut t, 300);
     assert_eq!((left(&w), t.marks().len()), (vec!["5"], 1), "who does not offer it stays, and stays marked");
     let rows = t.rows(&w.app.desk);
     let Some(Row::Just(id)) = rows.iter().find(|it| matches!(it, Row::Just(_))) else { panic!("{rows:?}") };
-    assert_eq!((&*t.just(*id).unwrap().title, &*t.just(*id).unwrap().chose), ("5 chosen", "Taken off this list"));
+    assert_eq!((&*t.just(*id).unwrap().title, &*t.just(*id).unwrap().chose), ("5 selected", "Removed from this list"));
     w.key(&mut t, Go::TakeBack);
     assert_eq!(left(&w), all, "one key brings all of them back");
     w.key(&mut t, Go::Unmark);
@@ -1056,7 +1051,7 @@ fn what_a_session_waits_for_is_never_said_wrongly_on_the_way() {
     w.asks(other, free(vec![Choice { label: "Spain".into(), note: String::new() }]), |ask| {
         ask.window = Some("Till".into())
     });
-    assert_eq!(w.app.desk.waits_for(other).unwrap().short, "lend a window");
+    assert_eq!(w.app.desk.waits_for(other).unwrap().short, "share a window");
 }
 
 /// It was assigned to me, and nobody waits for a yes.
@@ -1081,10 +1076,7 @@ fn what_came_in_at_a_service_stands_with_the_mail_the_newest_first_and_needs_nob
     let card = w.card(Need::Decision(id));
     assert!(card.from == "Linear, Ada" && card.made.is_some(), "{}", card.from);
     let words = |all: &[Button]| all.iter().map(|it| it.words.clone()).collect::<Vec<_>>();
-    assert_eq!(
-        (words(&card.answers), words(&card.quiets)),
-        (vec!["Done".into(), "Give it to an agent".into()], vec![])
-    );
+    assert_eq!((words(&card.answers), words(&card.quiets)), (vec!["Done".into(), "Send to agent".into()], vec![]));
 
     // An agent gets it as words in a box. Nothing goes out before the person says so.
     let mut t = Through::default();
@@ -1200,19 +1192,19 @@ fn the_first_answer_at_a_service_asks_once_and_says_who_gets_it() {
         let words = |t: &Through, w: &World| -> Vec<(String, Press)> {
             t.card(&w.app.desk, at).unwrap().answers.into_iter().map(|it| (it.words, it.does)).collect()
         };
-        assert_eq!(words(&t, &w), [("Answer Grace".into(), Press::Write(id))]);
+        assert_eq!(words(&t, &w), [("Reply to Grace".into(), Press::Write(id))]);
         t.press(&mut w.app.desk, &Press::Write(id));
-        assert_eq!(sends(w.app.desk.decision(id).unwrap()), "Answer Grace on PAY-12");
+        assert_eq!(sends(w.app.desk.decision(id).unwrap()), "Reply to Grace on PAY-12");
         // Brackets of the person are no gap that Nova left.
         assert_eq!(t.written(&mut w.app.desk, "Yes [on Friday]"), Then::Nothing);
         let card = t.card(&w.app.desk, at).unwrap();
-        let asks = "Let Nova do what you press in Linear while agents can still only read?";
+        let asks = "Let Nova make the changes you click in Linear? Agents can still only read.";
         assert_eq!((&*card.came, card.quiets.len()), (asks, 0));
         assert_eq!(
             card.shows,
-            Shows::Letter { whole: String::new(), answer: Some(("Your answer", "Yes [on Friday]".into())) }
+            Shows::Letter { whole: String::new(), answer: Some(("Your reply", "Yes [on Friday]".into())) }
         );
-        let yes = "Yes, and answer Grace on PAY-12";
+        let yes = "Allow and reply to Grace on PAY-12";
         assert_eq!(words(&t, &w), [(yes.into(), Press::Allow(id, None)), ("Not now".into(), Press::Write(id))]);
         assert_eq!(told(&mut w), [], "nothing goes before the yes");
 
@@ -1220,7 +1212,7 @@ fn the_first_answer_at_a_service_asks_once_and_says_who_gets_it() {
         t.press(&mut w.app.desk, &Press::Write(id));
         assert_eq!((t.writes(), t.words(&w.app.desk, id)), (Some(Writes::Reply(id)), "Yes [on Friday]".into()));
         t.shut();
-        assert_eq!(words(&t, &w)[0], ("Answer Grace on PAY-12".into(), Press::Send(id)));
+        assert_eq!(words(&t, &w)[0], ("Reply to Grace on PAY-12".into(), Press::Send(id)));
         t.press(&mut w.app.desk, &Press::Send(id));
         assert_eq!(told(&mut w), []);
 
@@ -1235,14 +1227,14 @@ fn the_first_answer_at_a_service_asks_once_and_says_who_gets_it() {
         asked_in_linear(|it| (it.presses, it.apart, it.login) = (true, true, Some(servers::Login::Waiting)));
     assert_eq!(w.card(Need::Decision(id)).answers.len(), 1);
     let mut it = w.app.desk.decision(id).unwrap().clone();
-    (it.came, it.draft) = ("Press Allow, and it goes by itself.".into(), "Yes [on Friday]".into());
+    (it.came, it.draft) = ("Click Allow to continue.".into(), "Yes [on Friday]".into());
     w.all[0].write(vec![Fact::Decision(it)], vec![]);
     w.wait(&mut t, 0);
     assert_eq!(does(&w.card(Need::Decision(id)).answers), [("Not now", Press::NotNow(service))]);
     t.press(&mut w.app.desk, &Press::NotNow(service));
     assert_eq!(told(&mut w), [Act::Server(DoServer::SignOut { id: service })]);
     // Back again the words can go as they are: nothing in them is a gap that Nova left.
-    assert_eq!(does(&w.card(Need::Decision(id)).answers)[0], ("Answer Grace on PAY-12", Press::Send(id)));
+    assert_eq!(does(&w.card(Need::Decision(id)).answers)[0], ("Reply to Grace on PAY-12", Press::Send(id)));
     // Asked once: the next one goes with one press.
     let (mut w, mut t, id, _) = asked_in_linear(|it| it.presses = true);
     t.press(&mut w.app.desk, &Press::Write(id));
@@ -1266,33 +1258,33 @@ fn what_one_can_press_at_a_service_stands_large_two_at_most() {
             "linear",
             "issue 1",
             vec![there(START), there(DONE_THERE)],
-            "Start, Done there | Comment on Linear, Give it to an agent, Take it off this list",
+            "Start, Mark as done | Comment on Linear, Send to agent, Remove from this list",
         ),
         (
             "linear",
             "issue 2",
             vec![there(DONE_THERE)],
-            "Done there, Give it to an agent | Comment on Linear, Take it off this list",
+            "Mark as done, Send to agent | Comment on Linear, Remove from this list",
         ),
         (
             "notion",
             "said 3",
             vec![there(SETTLED)],
-            "Answer Ada on PAY-12 | Settled, Give it to an agent, Take it off this list",
+            "Reply to Ada on PAY-12 | Resolve, Send to agent, Remove from this list",
         ),
         (
             "sentry",
             "error 4",
             vec![look(), there(SOLVED), there(QUIET)],
-            "Let an agent look, Solved | Quiet until it grows, Take it off this list",
+            "Ask an agent to check, Mark as resolved | Mute until it grows, Remove from this list",
         ),
         (
             "sentry",
             "error 5",
             vec![there(SOLVED), there(QUIET)],
-            "Solved, Quiet until it grows | Give it to an agent, Take it off this list",
+            "Mark as resolved, Mute until it grows | Send to agent, Remove from this list",
         ),
-        ("vercel", "deployment 6", vec![look()], "Let an agent look, Done | "),
+        ("vercel", "deployment 6", vec![look()], "Ask an agent to check, Done | "),
     ] {
         let id = w.put(source, "Ada", "Never charge twice", |it| {
             (it.same, it.there, it.replies) =
@@ -1310,11 +1302,11 @@ fn what_one_can_press_at_a_service_stands_large_two_at_most() {
 #[test]
 fn a_press_at_a_service_asks_once_and_says_what_is_so_with_undo() {
     for (label, yes, so, goes) in [
-        (START, "Yes, and start it", "PAY-12 is in progress", Then::Goes),
-        (DONE_THERE, "Yes, and set it to done", "PAY-12 is done", Then::Nothing),
-        (SOLVED, "Yes, and mark it as solved", "PAY-12 is solved", Then::Nothing),
-        (QUIET, "Yes, and keep it quiet until it grows", "PAY-12 is quiet until it grows", Then::Nothing),
-        (SETTLED, "Yes, and settle it", "Settled", Then::Nothing),
+        (START, "Allow and start it", "PAY-12 is in progress", Then::Goes),
+        (DONE_THERE, "Allow and mark it as done", "PAY-12 is done", Then::Nothing),
+        (SOLVED, "Allow and mark it as resolved", "PAY-12 is resolved", Then::Nothing),
+        (QUIET, "Allow and mute it until it grows", "PAY-12 is muted until it grows", Then::Nothing),
+        (SETTLED, "Allow and resolve it", "Resolved", Then::Nothing),
     ] {
         let (mut w, mut t, _, service) = asked_in_linear(|_| {});
         let id = w.put("linear", "Ada", "Never charge twice", |it| {
@@ -1330,7 +1322,7 @@ fn a_press_at_a_service_asks_once_and_says_what_is_so_with_undo() {
             assert_eq!(t.press(&mut w.app.desk, &press), Then::Nothing);
             let card = t.card(&w.app.desk, at).unwrap();
             assert_eq!(does(&card.answers), [(yes, Press::Allow(id, Some(1))), ("Not now", Press::Shut)]);
-            assert_eq!(card.came, "Let Nova do what you press in Linear while agents can still only read?");
+            assert_eq!(card.came, "Let Nova make the changes you click in Linear? Agents can still only read.");
             t.press(&mut w.app.desk, &Press::Shut);
             assert_eq!((t.writes(), told(&mut w)), (None, vec![]), "not now, and there is nothing to write");
         }
@@ -1409,7 +1401,7 @@ fn a_card_of_a_service_offers_only_what_goes_there() {
         let words = |all: &[Button]| all.iter().map(|it| it.words.clone()).collect::<Vec<_>>().join(", ");
         format!("{} | {}", words(&card.answers), words(&card.quiets))
     };
-    assert_eq!(all(&w, id), "Answer Grace | Give it to an agent, Take it off this list");
+    assert_eq!(all(&w, id), "Reply to Grace | Send to agent, Remove from this list");
     let long = "The plan for the launch in spring";
     let mut more = |same: &str, from: &str, there: Option<&str>| {
         let there = there.map(|it| (service, it.to_owned()));
@@ -1423,11 +1415,11 @@ fn a_card_of_a_service_offers_only_what_goes_there() {
     };
     let ids =
         [more("issue 12", "Ada", Some("PAY-12")), more("said 2", "Ada", None), more("said 3", "Linear", Some(long))];
-    assert_eq!(all(&w, ids[0]), "Done, Give it to an agent | Comment on Linear");
-    assert_eq!(all(&w, ids[1]), "Done, Give it to an agent | ");
-    assert_eq!(all(&w, ids[2]), "Answer | Give it to an agent, Take it off this list", "nobody knows who asked");
+    assert_eq!(all(&w, ids[0]), "Done, Send to agent | Comment on Linear");
+    assert_eq!(all(&w, ids[1]), "Done, Send to agent | ");
+    assert_eq!(all(&w, ids[2]), "Reply | Send to agent, Remove from this list", "nobody knows who asked");
     let button = |id| sends(w.app.desk.decision(id).unwrap());
-    assert_eq!(ids.map(button), ["Say it on PAY-12", "Send", "Answer"]);
+    assert_eq!(ids.map(button), ["Comment on PAY-12", "Send", "Reply"]);
     let card = |w: &World, id| t.card(&w.app.desk, at(id)).unwrap();
     assert_eq!(card(&w, ids[0]).shows, Shows::Nothing, "it stands in the title already");
     // A long one is read as a letter, and nothing stands there twice.
