@@ -396,15 +396,30 @@ fn what_one_begins_to_write_moves_nothing_in_the_list() {
 #[test]
 fn after_send_the_next_letter_opens_and_undo_brings_this_one_back() {
     let (_post, mut s) = with(&[LUNCH, LEASE, PROOF]);
+    let order = |s: &Screen, when: &str| {
+        let d = &s.window.nova.desk;
+        let all: Vec<_> = d
+            .came()
+            .talks()
+            .map(|it| format!("{} (waits {}, bulk {}, at {}, {:?}, card {:?})", it.title, it.waits, it.bulk, it.at, it.stand, it.card.and_then(|id| d.decision(id)).map(|it| it.state.clone())))
+            .collect();
+        eprintln!("TRACE {when}: {all:#?} drawn {:?}", s.each(".mail-one .mail-title"));
+    };
+    order(&s, "before the press");
     presses(&mut s, ".mail-one");
     s.until("its words", |s| !s.all(".mail-word").is_empty());
     let (first, all) = (s.says(".mail-open .mail-head"), s.each(".mail-one .mail-title"));
+    order(&s, "it is open");
     plain(&mut s, Key::Char('r'));
     s.until("to whom", |s| !s.all("#letter-to").is_empty() && !value(s, "#letter-to").is_empty());
+    order(&s, "the box is there");
     s.types("Gladly");
+    order(&s, "before Send");
     sends(&mut s);
+    order(&s, "after Send");
     s.until("it waits", |s| s.says(".letter-goes").contains("Undo"));
     s.run(300.0);
+    order(&s, "the next one");
     s.shot("letter-sent-next");
     assert_eq!(s.says(".mail-open .mail-head"), all[1], "the next one, and not {first}");
     assert!(s.all(".letter").is_empty() && s.all(".letter-row").is_empty());
