@@ -1110,20 +1110,20 @@
   .mail-offer .mail-words { grid-column: 2 / 3; grid-row: 2; }
   .icon.mail-box { top: 17px; }
   .mail-acts { top: 13px; }
-  .mail-row:not(.here) > .mail-acts .mail-ways .act { width: 34px; padding: 0; justify-content: center; }
-  .mail-row:not(.here) > .mail-acts :is(.mail-way > span, .mail-ways kbd) { display: none; }
-  .mail-row:not(.here) > .mail-acts .mail-way .ico { display: block; }
+  :is(.mail-row:not(.here), .aside .mail-row) > .mail-acts .mail-ways .act { width: 34px; padding: 0; justify-content: center; }
+  :is(.mail-row:not(.here), .aside .mail-row) > .mail-acts :is(.mail-way > span, .mail-ways kbd) { display: none; }
+  :is(.mail-row:not(.here), .aside .mail-row) > .mail-acts .mail-way .ico { display: block; }
   /* What the chosen one can be told stands under it, with the answer in its words. */
-  .mail-row:not(.here) > .mail-acts > .act:not([data-does="back"]) { display: none; }
+  :is(.mail-row:not(.here), .aside .mail-row) > .mail-acts > .act:not([data-does="back"]) { display: none; }
   .mail:not(.marking) .mail-row.here { border-radius: var(--r-row); background: var(--chosen); }
   .mail-row.here:has(> .mail-one:focus-visible) { outline: 2px solid var(--words3); }
   .mail-row.here > .mail-one:focus-visible { outline: 0; }
-  .mail-row.here > .mail-acts { position: static; padding: 0 6px 8px 38px; background: none; animation: appears var(--comes) var(--lands); }
+  .inbox:not(.aside) .mail-row.here > .mail-acts { position: static; padding: 0 6px 8px 38px; background: none; animation: appears var(--comes) var(--lands); }
   .mail-in { padding: 10px 14px 72px; }
 }
 /* There they would lie over the middle of the line, where one presses to read it. */
 @container pane (max-width: 480px) {
-  .mail-row:not(.here) > .mail-acts { display: none; }
+  :is(.mail-row:not(.here), .aside .mail-row) > .mail-acts { display: none; }
 }
 
 /* The same beside a session: over its box, and in its side. It has one head, and its lines have all the rest. */
@@ -1136,19 +1136,22 @@
 .small-find > .types { height: 32px; }
 .small .mail-in { padding: 0 14px 14px; }
 .small:not(.aside) .mail-goes-back { order: -1; }
-/* At the side the list stays in sight over what is read, and beside it where both have the room: so one goes from letter to
-   letter. Its lines go by its own room. */
-.aside .mail-reads { flex-direction: column; --cols: 20px minmax(0, 1fr) auto; }
-.aside .mail-reads > .mail-table { display: flex; flex: 0 0 38%; height: auto; min-height: 0; container: pane / inline-size; }
-.aside .mail-side { flex: 1; width: 100%; min-height: 0; height: auto; box-shadow: inset 0 1px var(--under); }
+/* At the side the list has all of it, and what is read comes over it and goes again: so the list stands where it stood. */
+.aside .mail-reads { --cols: 20px minmax(0, 1fr) auto; }
+.aside .mail-reads > .mail-table { display: flex; flex: 1; width: 100%; }
+.aside .mail-side { position: absolute; inset: 0; width: 100%; box-shadow: none; }
+.aside .mail-side .table-edge, .aside .mail-goes-back { display: none; }
 .aside .mail-in { padding-top: 6px; }
-@starting-style { .aside .mail-side { transform: translateY(100%); } }
-.aside .mail-side.bye { top: 38%; bottom: 0; width: 100%; transform: translateY(100%); }
-@container pane (min-width: 640px) {
-  .aside .mail-reads { flex-direction: row; }
-  .aside .mail-reads > .mail-table { flex: 0 0 280px; height: 100%; }
-  .aside .mail-side { width: auto; min-width: 0; height: 100%; box-shadow: inset 1px 0 var(--under); }
-}
+/* One line is as high as the other, chosen or not: the next ones do not move when one comes back from a letter. */
+.aside .mail-row.here:not(:hover) > .mail-acts:not(:focus-within) { opacity: 0; }
+.act.bare#inbox-back { margin-left: -8px; padding: 0 10px 0 6px; gap: 6px; color: var(--words); }
+/* What a letter is about, beside its line. */
+.letter-about { position: fixed; z-index: 3; pointer-events: none; }
+.letter-about-who { display: flex; align-items: baseline; gap: 8px; }
+.letter-about-who > :first-child { flex: 1; min-width: 0; }
+.letter-about :is(.letter-about-title, .letter-about-line) { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.letter-about .letter-about-title { margin-top: -6px; font: var(--row-name); color: var(--words); -webkit-line-clamp: 2; }
+.letter-about .letter-about-line { -webkit-line-clamp: 5; }
 .small .mail-bar { gap: 6px; }
 .small .mail-list { padding-bottom: 6px; }
 /* Over the box it is as high as what is in it, and at most half of the talk. What is more scrolls, in the lines and in what is read. */
