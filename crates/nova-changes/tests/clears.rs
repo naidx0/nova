@@ -291,6 +291,46 @@ fn what_a_turn_finds_again_while_it_goes_on_stays() {
     assert!(begun > 1, "{begun}");
 }
 
+/// As `what_a_turn_finds_again_while_it_goes_on_stays`, with one so large that git writes it straight into a pack. On that way git
+/// does not make young what it finds there.
+#[test]
+fn a_large_file_that_a_turn_finds_again_while_it_goes_on_stays() {
+    for asked in 1..=6 {
+        let it = Kept::of(World::plain());
+        (0..30).for_each(|n| it.w.write(&format!("{n}.txt"), text(n, 2_000)));
+        it.w.write("film.txt", text(77, 9 << 20));
+        // They lie there for a while: of what is just written git is not sure, and adds it once more.
+        for file in fs::read_dir(&it.w.root).unwrap() {
+            let hour = SystemTime::now() - Duration::from_secs(3_600);
+            fs::File::options().write(true).open(file.unwrap().path()).unwrap().set_modified(hour).unwrap();
+        }
+        it.book.look_ahead();
+        let (run, file) = (RunId::new(), it.w.root.join("film.txt"));
+        fs::remove_file(&file).unwrap();
+        it.book.look_ahead();
+        it.ages();
+        // Nova knows the folder since its start, so a turn has to look only at what is another.
+        let (next, left) = (shelf(&it.w.room.path().join("other"), None), std::cell::Cell::new(asked));
+        next.book(&it.w.root).unwrap().look_ahead();
+        ages(&it.own());
+        let rests = || {
+            left.set(left.get() - 1);
+            if left.get() == 0 {
+                it.w.write("film.txt", text(77, 9 << 20));
+                next.book(&it.w.root).unwrap().begins(it.w.thing, run).unwrap();
+            }
+            true
+        };
+        next.sweeps(&rests).unwrap();
+        fs::write(it.w.room.path().join("first"), text(77, 9 << 20)).unwrap();
+        let id = it.git(&["hash-object", "--no-filters", &it.w.room.path().join("first").display().to_string()]);
+        let there = it.git_of(&["cat-file", "--batch-check"], &id);
+        // It does not ask so often, so no turn began, and then nobody needs it.
+        let began = left.get() <= 0;
+        assert_eq!(there.contains("blob"), began, "a turn began when it asked {asked} times: {began}, {there}");
+    }
+}
+
 /// The computer went off while git wrote a pack, and that can be half of a large folder.
 #[test]
 fn half_a_pack_that_a_git_left_behind_goes_too() {
