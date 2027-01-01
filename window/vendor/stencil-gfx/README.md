@@ -36,6 +36,8 @@ it can go to a newer kit, or to them.
 - What the compiler made of a program is held until a pipeline has it, where the disk keeps it (`bytecode` in `gpu/d3d11/fxc.rs`, on
   Windows), and without a graphics card that of one that nobody draws with is not held either (`Waits` there). Theirs holds all of
   them, 3 MB.
+- A canvas has room for the frames that it draws (`FIRST_CAPS` in `canvas.rs`). Theirs begins with room for a thousand boxes, 220 KB
+  for each, and a sign of 14 by 14 points is a canvas.
 
 Its unit tests run with `cargo test --lib --features custom-gpu` in this folder, and on GitHub with
 `Test: windows:kit:test(name)`; without that feature the nodes of others are
