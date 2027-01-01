@@ -304,7 +304,8 @@ pub fn room(nova: &Nova, new: ThingId) -> Room {
     it.0.get(&new).copied().or(it.1).unwrap_or(Room { rows: COLUMN, lately: LATELY, saved: true })
 }
 
-/// What there is for the room under the box.
+/// What there is for the room under the box. Counted when the page is drawn: it is drawn anew for all that is counted here.
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Wanted {
     /// So many go on now, and in so many columns.
     now: usize,
@@ -324,6 +325,16 @@ pub fn tall(now: usize, rows: usize) -> usize {
 }
 
 impl Wanted {
+    fn of(nova: &Nova, thing: ThingId) -> Self {
+        #[cfg(test)]
+        COUNTED.set(COUNTED.get() + 1);
+        let (busy, d) = (going::sessions(nova), &nova.desk);
+        let others = d.threads().iter().filter(|it| !busy.contains(it)).count();
+        let (now, columns) = going::many(nova, thing);
+        let saved = d.kept_bundles().len();
+        Self { now, columns, others: others + d.settled().len(), lately: others.min(LATELY), saved }
+    }
+
     fn high(&self, it: Room) -> f32 {
         let list = |rows: usize| if rows == 0 { 0.0 } else { 12.0 + 32.0 + ROW * rows as f32 };
         let now = match self.now {
@@ -434,6 +445,7 @@ pub fn draw(doc: &mut Document, at_: NodeId, nova: &Nova, thing: ThingId) -> Nod
         </div>
     );
     doc.take_state::<First>(others);
+    doc.set_state(others, Wanted::of(nova, thing));
     others
 }
 
@@ -614,15 +626,9 @@ fn first(doc: &mut Document, under: NodeId) -> Option<NodeId> {
 /// Only as many stand under the box as there is room for. While the pointer is on them nothing changes under it.
 fn fits(doc: &mut Document, dock: NodeId, under: NodeId, nova: &Nova, thing: ThingId) {
     let Some(first) = first(doc, under).filter(|_| !going::is_held(nova, thing)) else { return };
+    let Some(wanted) = drawn_in(doc, under, ".others").and_then(|it| doc.state::<Wanted>(it).copied()) else { return };
     let (page, first) = (doc.rect(dock).raw(), doc.rect(first).raw().y);
     let free = (page.y + page.h - first) / nova.larger() - FADES;
-    #[cfg(test)]
-    COUNTED.set(COUNTED.get() + 1);
-    let (busy, d) = (going::sessions(nova), &nova.desk);
-    let others = d.threads().iter().filter(|it| !busy.contains(it)).count();
-    let (now, columns) = going::many(nova, thing);
-    let saved = d.kept_bundles().len();
-    let wanted = Wanted { now, columns, others: others + d.settled().len(), lately: others.min(LATELY), saved };
     let it = wanted.in_room(free);
     if nova.see::<Fits>().0.get(&thing) != Some(&it) {
         soon(doc, move |n| {
