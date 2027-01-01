@@ -162,6 +162,7 @@ function answer(row, old) {
 
 function said(row, press, thread) {
     const item = node("article", row.by === "you" ? "said you" : "said"), words = node("p", "", row.text)
+    item.classList.toggle("waits", !!row.waits)
     if (row.from) item.append(node("bdi", "from", row.from))
     if (row.to) item.append(node("bdi", "from", row.to))
     const long = row.by === "you" && (row.text.length > 500 || row.text.split("\n").length > 9), more = button("", () => {
