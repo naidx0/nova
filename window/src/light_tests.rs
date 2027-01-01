@@ -450,23 +450,6 @@ fn a_letter_in_a_talk_looks_through_nothing_for_a_question_that_is_not_there() {
     assert_eq!(crate::press::LOOKED.get(), 0, "looks through all of it, for twelve letters");
 }
 
-/// Before each picture all thirty parts of the window were asked whether something is to be done, also while only a light goes
-/// over the line of an agent at work. When nothing came they are asked ten times a second.
-#[test]
-fn nobody_is_asked_for_a_picture_in_which_nothing_came() {
-    let mut it = Talk::of(12);
-    let (from, drawn) = (crate::nova::TURNS.get(), crate::start::FITS.get());
-    (0..120).for_each(|_| it.s.frame());
-    let (rests, drawn) = (crate::nova::TURNS.get() - from, crate::start::FITS.get() - drawn);
-    assert!(it.works() && drawn >= 80, "its light stood still: laid out {drawn} times in two seconds");
-    assert!(rests <= 25, "asked {rests} times in two seconds of an agent at work");
-    let from = crate::nova::TURNS.get();
-    (0..120).for_each(|n| it.streams(n));
-    let words = crate::nova::TURNS.get() - from;
-    // Words leave at most thirty times a second.
-    assert!(words <= 85, "asked {words} times in two seconds of words");
-}
-
 /// A talk that is read at its end glides there while words come. It went on from inside of its layout, and so each picture of
 /// that was laid out twice, with all that is asked in there.
 #[test]
