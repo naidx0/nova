@@ -494,6 +494,9 @@ impl Desk {
             self.soon(thing);
         }
         self.ask_names(thing);
+        if new && text.is_empty() {
+            self.is_free_again(thing);
+        }
     }
 
     /// The files that go with the next message.
@@ -1895,19 +1898,33 @@ impl Desk {
         self.host_of(thing.0).or_else(chosen).unwrap_or_else(usual)
     }
 
-    /// For a new one for which nobody chose a computer: the usual one `h`. When it is known that nobody can answer there, and
-    /// somebody can on another one that is on, it is that.
+    /// For a new one for which nobody chose a computer: the usual one `h`. When that is away, or when it is known that nobody
+    /// can answer there, and somebody can on another one that is on, it is that. One that only connects is not away yet, and
+    /// without its engine this computer is still where the person sits.
     fn who_answers(&self, h: usize) -> usize {
-        let Some(it) = self.hosts.get(h) else { return h };
-        let has = |it: &crate::Host| it.agents.iter().any(crate::first::answers);
-        if !it.agents_known || has(it) {
+        let Some(it) = self.hosts.get(h).filter(|it| !it.room()) else { return h };
+        let has = |it: &crate::Host| it.agents_known && it.agents.iter().any(crate::first::answers);
+        let away = it.reach == Reach::Away && h != self.home();
+        if !away && (!it.agents_known || has(it)) {
             return h;
         }
         let good = |at: &usize| {
             let it = &self.hosts[*at];
-            !it.over && !it.room() && it.reach == Reach::Here && it.agents_known && has(it)
+            !it.over && !it.room() && it.reach == Reach::Here && has(it)
         };
         std::iter::once(self.home()).chain(0..self.hosts.len()).find(good).unwrap_or(h)
+    }
+
+    /// Nothing is written in a new one any more, and nothing was chosen for it: it can be on another computer again.
+    fn is_free_again(&mut self, thing: ThingId) {
+        let free = |s: &Slip| {
+            let chose = s.pick.is_some() || s.project.is_some() || s.group.is_some() || s.rights.is_some();
+            s.text.is_empty() && s.is_empty() && !chose && s.acts.is_empty() && s.cards.is_empty()
+        };
+        if self.hosts.len() > 1 && self.slips.get(&thing.0).is_some_and(free) {
+            self.slips.remove(&thing.0);
+            self.keep_slip(thing.0, true);
+        }
     }
 
     /// It is on this computer, so its files are too.

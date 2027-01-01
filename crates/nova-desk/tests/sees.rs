@@ -6006,6 +6006,48 @@ fn a_new_tab_stands_where_somebody_can_answer_when_nobody_can_here() {
     assert_eq!(w.app.desk.host_for(t), 0);
 }
 
+/// The other computer was used last and its lid closes. A new tab still stood on it, and what one wrote there waited for it.
+#[test]
+fn a_new_tab_is_on_a_computer_that_is_on_and_goes_back_when_nothing_was_written() {
+    // What the person does in the tab before the other one is away, what meanwhile, and where it is then and after.
+    for (case, by_hand, meanwhile, then, after) in [
+        ("empty", false, &[][..], 0, 1),
+        ("with words", false, &["In the meantime"][..], 0, 0),
+        ("emptied again", false, &["No", ""][..], 0, 1),
+        ("chosen by hand", true, &[][..], 1, 1),
+        ("chosen by hand, with words", true, &["When it is back"][..], 1, 1),
+    ] {
+        let mut w = World { app: App::here(2, 1), ..World::new(2) };
+        w.all.iter_mut().for_each(|it| it.agents = agents());
+        w.rest();
+        let d = &mut w.app.desk;
+        let last = d.new_tab(Strip::Agent);
+        d.choose_computer(last, 1);
+        d.typed(last, "Make it faster");
+        d.send(last, None);
+        w.rest();
+        let d = &mut w.app.desk;
+        let t = d.new_tab(Strip::Agent);
+        assert_eq!(d.host_for(t), 1, "{case}: on the one that was used last, as ever");
+        if by_hand {
+            d.choose_computer(t, 1);
+        }
+        w.away(1);
+        let d = &mut w.app.desk;
+        assert_eq!(d.host_for(t), then, "{case}");
+        assert_eq!(d.project_of(t).and_then(|it| d.host_of(it.0)).unwrap_or(0), then, "{case}: its project too");
+        meanwhile.iter().for_each(|words| d.typed(t, words));
+        assert_eq!(d.host_for(t), then, "{case}");
+        w.rest();
+        let d = &mut w.app.desk;
+        assert_eq!(d.host_for(t), after, "{case}: it is back");
+        assert_eq!(d.paper(t).text, meanwhile.last().copied().unwrap_or_default(), "{case}");
+        // A line that is being made is not away yet.
+        d.link("road-1");
+        assert_eq!(d.host_for(t), after, "{case}: it connects");
+    }
+}
+
 #[test]
 fn remote_model_the_same_program_can_offer_different_models_and_efforts() {
     let mut w = two_catalogs();
@@ -10540,6 +10582,26 @@ fn a_deleted_thread_leaves_what_stood_beside_it() {
         matches!((w.app.desk.tabs().len(), w.app.desk.front()), (1, View::New(_))),
         "a new chat, and not the Inbox"
     );
+}
+
+/// A file that came with a letter, or a ticket: a tab that the Inbox opened. Nothing else is open, and no new chat comes.
+#[test]
+fn a_page_that_the_inbox_opened_closes_back_to_the_inbox() {
+    let mut w = World::new(1);
+    let nova = w.app.desk.nova().unwrap_or(w.app.desk.new_tab(Strip::Agent));
+    let page = || Kind::Page { url: "https://linear.app/orchard/issue/APP-7".into(), profile: Profile::Mine };
+    w.app.desk.go(View::Control);
+    // Also when it was open already.
+    for _ in 0..2 {
+        w.app.desk.page_as_tab(nova, page(), "APP-7");
+        w.rest();
+        assert_ne!(w.app.desk.front(), View::Control);
+        w.app.desk.go(View::Control);
+    }
+    w.app.desk.page_as_tab(nova, page(), "APP-7");
+    w.rest();
+    w.press("Ctrl+w");
+    assert_eq!(w.app.desk.front(), View::Control);
 }
 
 /// Who closes everything wants to begin something. The Inbox is for who goes there.

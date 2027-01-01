@@ -379,6 +379,14 @@ pub struct Page {
     held: Option<table::Held>,
     /// The whole Inbox opens as it is here.
     stays: bool,
+    /// This is what the whole Inbox shows, or showed until one left it, and nothing else had the page since.
+    whole_one: bool,
+    /// Something else had it since: so the whole Inbox was.
+    was: Option<Was>,
+    /// So far down its list and what one read there were.
+    down: Cell<[f32; 2]>,
+    /// The letter that one was in is not here yet, for the list of its place is still to come.
+    again: Option<Id>,
     /// Beside a session the field in which one looks for something is there.
     finds: bool,
     /// What is looked for in the settings.
@@ -387,6 +395,18 @@ pub struct Page {
     more: bool,
     /// What of it stands at once, for the person had chosen it otherwise when they came to this page. Nothing: not looked yet.
     changed: Option<Vec<&'static str>>,
+}
+
+/// Where one was in the whole Inbox when one left it.
+struct Was {
+    only: Option<Only>,
+    look: Look,
+    unfolded: Vec<u64>,
+    /// The line that the keys were at, whether it was read beside the list, and a letter of one's own that stood there alone.
+    here: Option<InTable>,
+    reads: bool,
+    alone: Option<Uuid>,
+    letter: letter::Writing,
 }
 
 /// The Inbox, the settings and what stands beside Nova's talk, one at a time.
@@ -411,6 +431,9 @@ impl Page {
     fn turn(&mut self, d: &Desk, clock: f64) -> Option<f64> {
         if self.list == List::Connected {
             return self.turn_links(d, clock);
+        }
+        if d.over() == Over::Settings || Self::rests(d) != List::Inbox {
+            self.remembers(d);
         }
         if d.over() != Over::Settings {
             self.show(Self::rests(d));
@@ -583,6 +606,12 @@ impl Page {
     /// The letter that one is led to opens as soon as it is there. Not among those that came, it is looked for, and then given
     /// up.
     fn comes_there(&mut self, d: &mut Desk) {
+        // One that went meanwhile leaves only the list.
+        if let Some(id) = self.again.take_if(|it| d.came().of(*it).is_some() || d.is_looked(it.on))
+            && d.came().of(id).is_some()
+        {
+            self.stands(InTable::Talk(id), true);
+        }
         let Some((id, about)) = self.led.take_if(|it| d.came().of(it.0).is_some() || d.is_looked(it.0.on)) else {
             return;
         };
@@ -632,8 +661,9 @@ impl Page {
         let (plugs, skills, own) = (self.plugs.leave(), self.skills.leave(), self.own.leave());
         let library = self.library.leave();
         // A sentence that is being written is put down with the next change.
-        let Self { list, through, gone, count, connected, drops, begun, begins_new, writing, returned, .. } =
-            std::mem::take(self);
+        let Self {
+            list, through, gone, count, connected, drops, begun, begins_new, writing, returned, was, down, ..
+        } = std::mem::take(self);
         let find = returned.last().cloned().unwrap_or_default();
         let kept = Self {
             list,
@@ -647,9 +677,45 @@ impl Page {
             writing,
             returned,
             find,
+            was,
+            down,
             ..Self::default()
         };
         *self = Self { plugs, skills, own, library, left: true, ..kept };
+    }
+
+    /// The page is for something else now. Whoever comes back to the whole Inbox finds it as they left it.
+    fn remembers(&mut self, d: &Desk) {
+        if !std::mem::take(&mut self.whole_one) || !self.mail {
+            return;
+        }
+        self.was = Some(Was {
+            only: self.only,
+            look: d.came().look.clone(),
+            unfolded: self.unfolded.clone(),
+            here: self.here(),
+            reads: self.reading(),
+            alone: if let Some(At::Letter(id)) = self.open { Some(id) } else { None },
+            letter: std::mem::take(&mut self.letter),
+        });
+    }
+
+    /// The whole Inbox is in front again.
+    fn stands_again(&mut self, d: &mut Desk, was: Was) {
+        d.look_for(|it| {
+            (it.which, it.worth, it.feed, it.way) = (was.look.which, was.look.worth, was.look.feed, was.look.way);
+            it.words = was.look.words;
+        });
+        (self.only, self.unfolded, self.letter, self.whole_one) = (was.only, was.unfolded, was.letter, true);
+        self.mail = true;
+        match was.here {
+            Some(InTable::Talk(id)) if was.reads && was.alone.is_none() => self.again = Some(id),
+            Some(is) => self.stands(is, was.reads && was.alone.is_none()),
+            None => {}
+        }
+        if was.alone.is_some_and(|id| d.letter(id).is_some()) {
+            self.open = was.alone.map(At::Letter);
+        }
     }
 
     fn groups(&self, d: &Desk) -> Vec<(String, Vec<At>)> {
@@ -926,6 +992,16 @@ fn change<T>(nova: &mut Nova, does: impl FnOnce(&mut Page, &mut Desk) -> T) -> T
         }
         if std::mem::take(&mut page.left) {
             d.look_for(|it| (it.which, it.worth) = (Default::default(), it.worth || it.count > 0));
+            if d.front() == View::Control
+                && page.list == List::Inbox
+                && let Some(was) = page.was.take()
+                // One is led to something else there.
+                && !page.reading()
+                && page.led.is_none()
+            {
+                page.stands_again(d, was);
+                page.comes_there(d);
+            }
         }
         page.turn(d, clock);
         page.keeps_words(d);
@@ -1940,33 +2016,86 @@ pub struct Control {
     said: Option<(Id, usize)>,
     /// The place that shows, in the row where they stand beside each other, and how wide that was when it came into sight.
     chosen: Option<(NodeId, f32)>,
+    /// So far down one was when one left it, until all of that is here.
+    down: Option<Down>,
+    /// Until then what one reads does not move to what was said last.
+    quiet: f64,
 }
 
+struct Down {
+    /// In the list, and in what one read there.
+    to: [f32; 2],
+    /// Where they were put last. Whoever moves one of them since then wants to be somewhere else.
+    put: [Option<f32>; 2],
+    since: f64,
+}
+
+impl Down {
+    /// True: they are there, or need not go there any more.
+    fn stands(&mut self, doc: &mut Document, page: NodeId) -> bool {
+        let mut all = true;
+        for (n, what) in [".mail-list", ".mail-open"].into_iter().enumerate() {
+            if self.to[n] == 0.0 {
+                continue;
+            }
+            let Some(at) = drawn_in(doc, page, what) else {
+                all = false;
+                continue;
+            };
+            doc.rect(at);
+            if self.put[n].is_some_and(|put| (doc.node(at).scroll.y - put).abs() > 1.0) {
+                continue;
+            }
+            // What it has does not reach so far yet.
+            let is = self.to[n].min(doc.max_scroll(at).y);
+            doc.set_scroll(at, 0.0, is);
+            self.put[n] = Some(is);
+            all &= is >= self.to[n] - 1.0;
+        }
+        all
+    }
+}
+
+/// What came meanwhile is here by then, or it does not come.
+const AGAIN: f64 = 2.0;
+
 impl Control {
+    fn of(at: NodeId, is: Is) -> Self {
+        let (due, due_wall, lines, said, chosen, down) = Default::default();
+        Self { at, is, due, due_wall, lines, said, chosen, down, quiet: 0.0 }
+    }
+
     pub fn settings(at: NodeId) -> Self {
-        Self { at, is: Is::Settings, due: None, due_wall: None, lines: None, said: None, chosen: None }
+        Self::of(at, Is::Settings)
     }
 
     pub fn connections(at: NodeId) -> Self {
-        Self { at, is: Is::Connections, due: None, due_wall: None, lines: None, said: None, chosen: None }
+        Self::of(at, Is::Connections)
     }
 
     pub fn beside_nova(at: NodeId, over: bool) -> Self {
-        Self { at, is: Is::Nova { over }, due: None, due_wall: None, lines: None, said: None, chosen: None }
+        Self::of(at, Is::Nova { over })
     }
 
     /// The Inbox beside a session. It comes and goes between two places, so nothing of the page is left behind here.
     pub fn small(at: NodeId) -> Self {
-        Self { at, is: Is::Small, due: None, due_wall: None, lines: None, said: None, chosen: None }
+        Self::of(at, Is::Small)
     }
 
     /// The Inbox.
     pub fn new(doc: &mut Document, at: NodeId, nova: &Nova) -> Self {
+        let down;
         {
             let mut page = nova.see::<Mine>().0.borrow_mut();
-            if !std::mem::take(&mut page.stays) {
+            if std::mem::take(&mut page.stays) {
+                page.was = None;
+                page.down.take();
+            } else if !(page.whole_one && page.mail) {
+                // Of Memory and the Library one sees the first page, as ever.
                 page.leave();
             }
+            page.whole_one = page.was.is_none();
+            down = Some(Down { to: page.down.get(), put: [None; 2], since: nova.clock });
         }
         // Whoever comes by key has the keys on the page, and not on what they had at the left. Nobody is over it yet.
         doc.blur();
@@ -1974,7 +2103,8 @@ impl Control {
             n.focus_box();
             change(n, |_, d| d.hold_needs(false));
         });
-        Self { at, is: Is::Inbox, due: None, due_wall: None, lines: None, said: None, chosen: None }
+        let quiet = nova.clock + if down.as_ref().is_some_and(|it| it.to[1] > 0.0) { AGAIN } else { 0.0 };
+        Self { down, quiet, ..Self::of(at, Is::Inbox) }
     }
 }
 
@@ -2019,7 +2149,7 @@ impl Area for Control {
             }
         }
         // They lie over it, and what is open is theirs.
-        if matches!(self.is, Is::Small | Is::Connections) && nova.desk.over() == Over::Settings {
+        if matches!(self.is, Is::Inbox | Is::Small | Is::Connections) && nova.desk.over() == Over::Settings {
             return;
         }
         let its = if self.is == Is::Connections { &nova.see::<Links>().0 } else { &nova.see::<Mine>().0 };
@@ -2085,7 +2215,10 @@ impl Area for Control {
         self.chosen = on.map(|on| (on, if self.chosen.is_some_and(|it| it.0 == on) { wide } else { 0.0 }));
         // Messages are read from the end, with what led there above.
         let said = page.reading().then(|| d.came().talk.as_ref().map(|it| (it.0, it.1.len()))).flatten();
+        // Its words can come after the place where one was in them.
+        let back = nova.clock < self.quiet;
         if std::mem::replace(&mut self.said, said) != said
+            && !back
             && let Some(last) = drawn_in(doc, self.at, ".mail-place:last-child > .mail-bubble")
         {
             doc.scroll_into_view(last, ScrollBlock::Nearest);
@@ -2107,6 +2240,12 @@ impl Area for Control {
         if self.is == Is::Connections {
             skill_table::fit(doc, self.at, nova);
             shop::fit(doc, nova);
+        }
+        if let Some(mut down) = self.down.take() {
+            let page = nova.see::<Mine>().0.borrow();
+            let ready = !page.left && page.was.is_none() && page.again.is_none();
+            let stands = ready && down.stands(doc, self.at);
+            self.down = Some(down).filter(|it| !stands && nova.clock - it.since < AGAIN);
         }
         if matches!(self.is, Is::Inbox) {
             panels::fits(doc, self.at, &nova.see::<Mine>().0.borrow());
@@ -2130,6 +2269,10 @@ impl Area for Control {
 
     /// By a key one goes away from a field that nobody left.
     fn leaves(&mut self, doc: &mut Document, nova: &Nova) {
+        if self.is == Is::Inbox {
+            let down = |what| drawn_in(doc, self.at, what).map_or(0.0, |it| doc.node(it).scroll.y);
+            nova.see::<Mine>().0.borrow().down.set([down(".mail-list"), down(".mail-open")]);
+        }
         if nova.see::<Mine>().0.borrow().writing.is_some() {
             soon(doc, |n| change(n, |page, _| page.unwrite()));
         }
