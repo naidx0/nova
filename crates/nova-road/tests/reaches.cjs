@@ -35,7 +35,12 @@ async function opens(t, first) {
         window.Worker = class {
             constructor() { window.phone = this }
             sent = []
-            postMessage(message) { if (message?.serial) this.sent.push(message) }
+            wake = 0
+            // It says with each view since which waking of the page it heard the computer.
+            postMessage(message) {
+                if (message?.serial) this.sent.push(message)
+                this.wake = message?.attention?.wake ?? this.wake
+            }
             terminate() {}
         }
     })
@@ -47,8 +52,7 @@ async function opens(t, first) {
     await page.click("#connect")
     await page.waitForFunction(() => window.phone?.onmessage != null)
     const tells = data => page.evaluate(data => phone.onmessage({data}), data)
-    let awake = 0
-    const hear = view => tells({ack:0, view, awake, words:{}})
+    const hear = view => page.evaluate(view => phone.onmessage({data:{ack:phone.sent.at(-1)?.serial ?? 0, view, awake:phone.wake, words:{}}}), view)
     await tells({connected:false})
     await hear(first)
     return {page, tells, hear, notice:() => page.textContent("#notice"), sent:() => page.evaluate(() => phone.sent.filter(it => it.action !== "prints"))}

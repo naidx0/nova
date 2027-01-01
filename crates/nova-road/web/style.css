@@ -251,7 +251,7 @@ pre {font:13px/20px "Geist Mono",ui-monospace,Menlo,monospace;overflow:auto;over
 .rest>* {min-height:44px;padding:0 10px;font:var(--goes);line-height:44px;color:var(--quiet);text-decoration:none}
 .dots {width:44px;background:radial-gradient(circle,currentColor 1.5px,transparent 2px) center/6px 6px repeat-x content-box;padding:19px 13px;min-height:44px}
 /* An answer that waits for its computer would come too late. */
-#control:is([data-reach=Away],[data-reach=Offline]) :is(.answers,.replies,.rest,.can) {pointer-events:none;opacity:.4}
+#control:not([data-reach=Here]) :is(.answers,.replies,.rest,.can),#sheet .goes[inert] {pointer-events:none;opacity:.4}
 .just {display:flex;align-items:center;gap:8px;height:48px;padding:0 20px;font:var(--goes);color:var(--hint)}
 .just>:first-child {flex:0 1 auto}
 .just .check {width:14px;height:14px;color:var(--quiet)}
