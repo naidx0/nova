@@ -20,6 +20,7 @@ mod carries_tests;
 pub mod connect;
 pub mod connected;
 pub mod goes;
+mod hint;
 pub mod inbox;
 pub mod itself;
 pub mod letter;
@@ -972,10 +973,10 @@ pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
         let field = doc.get_element_by_id(&came::FIELD[1..]);
         if field.is_some() && doc.focused() == field {
             ev.prevent();
-            // Over the box, and where both would be too narrow, it would lie over the list.
-            let shows = field.and_then(|it| doc.closest(it, ".inbox")).is_some_and(|it| {
-                doc.has_class(it, "aside") || !doc.has_class(it, "small") && doc.box_size(it).w > BOTH
-            });
+            // Beside a session, and where both would be too narrow, it would lie over the list.
+            let shows = field
+                .and_then(|it| doc.closest(it, ".inbox"))
+                .is_some_and(|it| !doc.has_class(it, "small") && doc.box_size(it).w > BOTH);
             hand(doc, move |n| goes_on(n, by, shows));
             return true;
         }
@@ -1266,6 +1267,14 @@ impl Page {
 
 /// A key for the table, where one line says enough. False: it is for what lies under it, or beside it.
 fn in_table(nova: &mut Nova, key: Key, more: bool) -> bool {
+    let did = does_in_table(nova, key, more);
+    if did && matches!(key, Key::Down | Key::Up | Key::Char('j' | 'k')) {
+        hint::by_key(nova);
+    }
+    did
+}
+
+fn does_in_table(nova: &mut Nova, key: Key, more: bool) -> bool {
     let (is, taken, reads) = {
         let page = nova.see::<Mine>().0.borrow();
         (page.here(), page.has_taken(), page.reading())
@@ -1634,7 +1643,11 @@ fn settings_in(doc: &Document, at: NodeId) -> Option<NodeId> {
 
 /// Something of these pages changed, like how far a service is that one connects.
 pub fn changed(news: &News) -> bool {
-    news.own::<Mine>() || news.own::<itself::Opened>() || news.own::<beside::Small>() || news.own::<whole::Whole>()
+    news.own::<Mine>()
+        || news.own::<itself::Opened>()
+        || news.own::<beside::Small>()
+        || news.own::<hint::Rests>()
+        || news.own::<whole::Whole>()
 }
 
 /// Something in the list Connected waits for a sign-in or a program.
@@ -1838,7 +1851,8 @@ impl Area for Control {
         let d = &nova.desk;
         ui!(retain doc, self.at =>
             <div class="centre inbox" class:small={small} class:aside={small && !named} class:goes-back={page.goes_back(d)} tabindex="-1" role={named.then(|| "region".to_owned())} aria-label={named.then(|| "Inbox".to_owned())}
-                on:click={move |doc: &mut Document, _: &mut Event| if small { soon(doc, |n| n.later(beside::takes_keys)) }}>
+                on:click={move |doc: &mut Document, _: &mut Event| if small { soon(doc, |n| n.later(beside::takes_keys)) }}
+                on:pointerdown={move |doc: &mut Document, ev: &mut Event| if small { beside::by_mouse(doc, ev) }} on:swipe={move |doc: &mut Document, ev: &mut Event| if small { beside::by_fingers(doc, ev) }}>
                 if small { <div>{|doc: &mut Document, at| beside::head(doc, at, nova, page)}</div> } else { <div class="rail-side">{|doc: &mut Document, at| ways::draw(doc, at, nova, page)}</div> }
                 <div class="inbox-page">
                 if page.mail { <div class="inbox-all">{|doc: &mut Document, at| table::draw(doc, at, nova, page)}</div> } else {
@@ -1855,6 +1869,7 @@ impl Area for Control {
                     if page.has_taken() { <div>{|doc: &mut Document, at| table::taken(doc, at, nova, page)}</div> }
                     if !page.picked.is_empty() { <div>{|doc: &mut Document, at| agents::chosen(doc, at, nova, page)}</div> }
                 </div>
+                if small { <div>{|doc: &mut Document, at| hint::draw(doc, at, nova, page)}</div> }
             </div>
         );
         let list = match page.only {
@@ -1878,6 +1893,7 @@ impl Area for Control {
     fn fit(&mut self, doc: &mut Document, nova: &Nova) {
         if self.is == Is::Small {
             beside::fit(doc, nova, self.at);
+            hint::fit(doc, nova, self.at);
         }
         if let Some((on, was)) = self.chosen.filter(|it| doc.is_attached(it.0)) {
             let wide = doc.closest(on, ".rail").map_or(0.0, |it| doc.box_size(it).w);
@@ -1918,7 +1934,8 @@ impl Area for Control {
             (self.due, self.due_wall) = (None, None);
             soon(doc, |n| change(n, |_, _| ()));
         }
-        self.due
+        let card = if self.is == Is::Small { hint::beat(doc, nova) } else { None };
+        self.due.into_iter().chain(card).reduce(f64::min)
     }
 }
 

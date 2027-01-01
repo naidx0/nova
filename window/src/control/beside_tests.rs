@@ -440,9 +440,9 @@ fn the_key_opens_it_at_the_side_where_there_is_room() {
     assert_eq!(places(&s), (0, 1));
 }
 
-/// The list stays in sight while one reads, and the arrows go from letter to letter.
+/// What one reads has all of the side, and the arrows go from letter to letter.
 #[test]
-fn at_the_side_one_goes_letter_by_letter_with_the_list_in_sight() {
+fn at_the_side_one_goes_letter_by_letter() {
     let (mut s, _) = session();
     asks(&mut s);
     s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
@@ -455,26 +455,21 @@ fn at_the_side_one_goes_letter_by_letter_with_the_list_in_sight() {
         }
         s.run(300.0);
         assert_eq!(s.says(".small .mail-head"), names[n]);
-        let [list, open, line] =
-            [".small .mail-list", ".small .mail-open", ".small .mail-row.here"].map(|it| s.rect(s.one(it)));
-        assert!(list[3] > 180.0 && open[3] > list[3], "{n}: the list {list:?} and the letter {open:?}");
-        assert!(list[1] + list[3] <= open[1] + 1.0, "{n}: neither lies over the other: {list:?} {open:?}");
-        let when = s.rect(s.one(".small .mail-row.here .mail-since"));
-        assert!(list[0] + list[2] - when[0] - when[2] < 40.0, "{n}: the time ends at the edge: {when:?} {list:?}");
-        assert!(line[1] >= list[1] - 0.5 && line[1] + line[3] <= list[1] + list[3] + 0.5, "{n}: {line:?} in {list:?}");
+        let (open, side) = (s.rect(s.one(".small .mail-open")), s.rect(aside(&s)[0]));
+        assert!(open[2] > side[2] - 2.0 && open[3] > side[3] - 60.0, "{n}: {open:?} in {side:?}");
     }
-    // With the room for it they stand beside each other.
+    // With more room it is the same.
     sized(&mut s, 1440.0);
     alone(&mut s);
-    let [list, open] = [".small .mail-list", ".small .mail-open"].map(|it| s.rect(s.one(it)));
-    assert!(list[0] + list[2] <= open[0] + 1.0 && (list[1] - open[1]).abs() < 60.0, "{list:?} {open:?}");
+    let (open, side) = (s.rect(s.one(".small .mail-open")), s.rect(aside(&s)[0]));
+    assert!(open[2] > side[2] - 2.0 && side[2] > 900.0, "{open:?} in {side:?}");
     plain(&mut s, Key::Escape);
     s.run(400.0);
     assert!(s.all(".small .mail-open").is_empty() && places(&s) == (0, 1));
 }
 
-/// One looks for something there too: the arrows go from one that was found to the next with the caret in the field, and at the
-/// side each shows itself. Escape leads out of the field to all lines.
+/// One looks for something there too: the arrows go from one that was found to the next with the caret in the field, and
+/// Enter twice opens it. Escape leads out of the field to all lines.
 #[test]
 fn one_looks_for_letters_beside_the_session_and_goes_through_them() {
     for side in [false, true] {
@@ -491,12 +486,14 @@ fn one_looks_for_letters_beside_the_session_and_goes_through_them() {
         plain(&mut s, Key::Down);
         s.run(300.0);
         assert!(caret(&s), "one writes on");
-        if side {
-            assert_eq!(s.says(".small .mail-head"), names[0]);
-        } else {
-            assert!(s.all(".small .mail-open").is_empty(), "there it would lie over the list");
-        }
-        s.types("ums");
+        assert!(s.all(".small .mail-open").is_empty(), "it would lie over what was found");
+        plain(&mut s, Key::Enter);
+        plain(&mut s, Key::Enter);
+        assert_eq!(Some(&s.says(".small .mail-head")), names.last(), "side {side}");
+        plain(&mut s, Key::Escape);
+        assert!(s.all(".small .mail-open").is_empty() && s.all(".small .mail-one").len() == names.len());
+        plain(&mut s, Key::Char('/'));
+        s.types("Plums");
         s.until("that one", |s| s.each(".small .mail-title") == ["Plums"]);
         plain(&mut s, Key::Escape);
         s.until("all of them", |s| s.all(".small .mail-one").len() == 4);
@@ -524,7 +521,8 @@ fn while_one_looks_for_letters_the_width_says_where_the_inbox_is_too() {
     // A letter that one reads there goes on with the line, or the one would not be the other.
     plain(&mut s, Key::Down);
     sized(&mut s, 1440.0);
-    plain(&mut s, Key::Down);
+    plain(&mut s, Key::Enter);
+    plain(&mut s, Key::Enter);
     let read = s.says(".small .mail-head");
     sized(&mut s, 900.0);
     plain(&mut s, Key::Down);
@@ -533,7 +531,8 @@ fn while_one_looks_for_letters_the_width_says_where_the_inbox_is_too() {
         !read.is_empty() && !s.says(".small .mail-head").is_empty() && s.says(".small .mail-head") != read,
         "{read}"
     );
-    s.types("lums");
+    plain(&mut s, Key::Char('/'));
+    s.types("Plums");
     s.until("that one", |s| s.each(".small .mail-title") == ["Plums"]);
     // Asked for there it is there too.
     plain(&mut s, Key::Escape);

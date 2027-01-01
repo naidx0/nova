@@ -280,6 +280,8 @@ fn the_box_shows_the_letter_that_it_sends() {
     s.until("it lies there", |s| s.says(".letter-row").contains("Half an answer"));
     plain(&mut s, Key::Char('f'));
     s.until("its file", |s| s.says(".letter-file").contains("lease.txt"));
+    // For half a second after the box got this letter no press counts.
+    s.run(600.0);
     s.press("#letter-to");
     s.types("dan@example.com");
     s.key(Key::Enter, ctrl());

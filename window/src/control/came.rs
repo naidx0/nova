@@ -504,8 +504,7 @@ fn goes_to(nova: &mut Nova, talk: Id, about: &str) {
 
 /// An agent leads to a letter, or to what is found with these words.
 pub fn leads(nova: &mut Nova, on: Option<HostId>, lead: Option<Lead>) {
-    nova.act(|d| d.go(View::Control));
-    super::itself::on_page(nova, move |n| match (lead, on) {
+    let goes = move |n: &mut Nova| match (lead, on) {
         (Some(Lead::Letter(at, about)), Some(on)) => {
             let id = Id { on, n: at };
             if n.desk.waiting_one(id).is_some_and(|it| it.card.is_some()) {
@@ -516,12 +515,22 @@ pub fn leads(nova: &mut Nova, on: Option<HostId>, lead: Option<Lead>) {
         }
         (Some(Lead::Inbox(words)), _) if !words.is_empty() => looks(n, |it| it.words = words),
         _ => {}
-    });
+    };
+    // The session from which one comes stays in sight.
+    if let Some(of) = beside::here(nova) {
+        return beside::opens(nova, of, goes);
+    }
+    nova.act(|d| d.go(View::Control));
+    super::itself::on_page(nova, goes);
 }
 
 fn back(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
+    // At the side it stands in the head.
+    if beside::is_aside(nova) {
+        return ui!(retain doc, at => <span></span>);
+    }
     // Over the box it leads to the lines in the same place, and a cross closes all of it.
-    if beside::session(nova).is_some() && !beside::is_aside(nova) {
+    if beside::session(nova).is_some() {
         return ui!(retain doc, at => <button class="icon mail-back" title="Back, Escape" aria-label="Back" on:click={press(|n| change(n, |page, _| page.closes()))}><i:{Icon::ArrowLeft}/></button>);
     }
     ui!(retain doc, at => <button class="icon mail-back" title="Close, Escape" aria-label="Close" on:click={press(|n| change(n, |page, _| page.closes()))}><i:{Icon::X}/></button>)
