@@ -62,6 +62,7 @@ mod icon;
 mod known;
 mod loads;
 pub mod makes;
+mod names;
 mod near;
 #[cfg(all(windows, feature = "measure"))]
 mod nowhere;

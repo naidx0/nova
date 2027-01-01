@@ -2336,6 +2336,69 @@ fn the_list_of_sites_shows_what_needs_somebody_and_the_rest_is_one_line() {
     assert!(!s.says("#websites").contains("signed out"));
 }
 
+/// "The UX isn't that easy for adding new websites and pasting something in simply." One field: paste or type, Enter, there.
+#[test]
+fn a_site_is_added_with_one_field() {
+    const FIELD: &str = "#site-adds";
+    let mut s = Screen::new();
+    many_sites(&mut s);
+    websites(&mut s);
+    let goes = |s: &mut Screen, words: &str| {
+        s.press(FIELD);
+        s.types(words);
+        s.key(Key::Enter, PLAIN);
+        s.run(300.0);
+        let url = address_of(s, front(s).expect("its page is in front"));
+        s.press("#connections");
+        s.run(300.0);
+        assert_eq!(s.typed(FIELD), "", "ready for the next one");
+        url
+    };
+    assert_eq!(goes(&mut s, " https://shop.example/orders?page=2 "), "https://shop.example/orders?page=2");
+    assert_eq!(goes(&mut s, "tea.example.com"), "https://tea.example.com");
+    assert_eq!(goes(&mut s, "YouTube"), "https://youtube.com/");
+    assert_eq!(goes(&mut s, "hugging face"), "https://huggingface.co/");
+    // Here it is the name of a site and no word.
+    assert_eq!(goes(&mut s, "box"), "https://box.com/");
+    assert!(goes(&mut s, "bread near me").contains("bread"), "what is no site is looked for");
+}
+
+fn address_of(s: &Screen, thing: ThingId) -> String {
+    match &s.window.nova.desk.thing(thing).unwrap().kind {
+        Kind::Page { url, .. } => url.clone(),
+        kind => panic!("{kind:?}"),
+    }
+}
+
+/// The same where nobody has a site yet, and in the line of an address.
+#[test]
+fn the_name_of_a_well_known_site_leads_there_wherever_one_types_it() {
+    let mut s = Screen::new();
+    s.press("#connections");
+    s.run(300.0);
+    for (words, says) in [("tea.example.com", "Open tea.example.com"), ("youtube", "Open YouTube")] {
+        s.press("#connect");
+        s.instead(words);
+        s.run(100.0);
+        assert_eq!(s.says("#connect-go"), says);
+    }
+    s.press("#connect-go");
+    s.run(300.0);
+    let thing = front(&s).expect("its page is in front");
+    assert_eq!(address_of(&s, thing), "https://youtube.com/");
+    let said = |s: &Screen| s.each(".page-offers .goes-first");
+    page(&mut s);
+    s.key(Key::Char('l'), CTRL);
+    s.run(48.0);
+    s.instead("reddit");
+    s.run(48.0);
+    assert_eq!(said(&s)[0], "Reddit");
+    // A word that one also looks for stays one, and the site stands beside it.
+    s.instead("monday");
+    s.run(48.0);
+    assert_eq!(said(&s)[..2], ["Search Google", "monday"]);
+}
+
 /// The press in the list is the same as the one on its page.
 #[test]
 fn sign_in_in_the_list_fills_in_what_is_kept() {
@@ -2367,6 +2430,29 @@ fn pictures_of_the_list_of_sites() {
                 s.press("#all-on");
             }
         }
+    }
+}
+
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`: where one adds a site.
+#[test]
+#[ignore = "it makes pictures"]
+fn pictures_of_adding_a_site() {
+    let mut s = Screen::new();
+    many_sites(&mut s);
+    let wide = [(1440.0, 900.0), (600.0, 800.0)];
+    websites(&mut s);
+    for look in ["ultra", "night"] {
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        s.press("#connections");
+        s.run(300.0);
+        s.press("#site-adds");
+        s.instead("youtube");
+        s.shots(&format!("3-list-{look}"), &wide, 600.0);
+        s.instead("");
+        new_page(&mut s);
+        s.types("youtube");
+        s.shots(&format!("3-new-{look}"), &wide, 600.0);
+        s.instead("");
     }
 }
 
