@@ -38,8 +38,17 @@ def built(commit, room):
     return to
 
 
+def as_a_person_has_it():
+    """On Windows the path of a person has a small program that starts git itself. GitHub's own shell has git itself there."""
+    top = next((it for it in pathlib.Path(shutil.which("git")).parents if (it / "cmd/git.exe").is_file()), None)
+    if os.name != "nt" or not top: return dict(os.environ)
+    path = [it for it in os.environ["PATH"].split(os.pathsep) if it and not pathlib.Path(it).is_relative_to(top)]
+    said = {name: it for name, it in os.environ.items() if name.upper() not in ("PATH", "MSYSTEM", "EXEPATH", "PLINK_PROTOCOL")}
+    return {**said, "PATH": os.pathsep.join([str(top / "cmd"), *path])}
+
+
 def said(exe, *args):
-    return run(exe, *args, stdout=subprocess.PIPE).stdout
+    return run(exe, *args, stdout=subprocess.PIPE, env=as_a_person_has_it()).stdout
 
 
 def lines(out):
@@ -61,7 +70,8 @@ def main():
     room = pathlib.Path(tempfile.mkdtemp())
     names = [it[:8] for it in ask.commits] + ["here"]
     exes = [built(it, room) for it in [*ask.commits, None]]
-    print(subprocess.run(["git", "--version"], capture_output=True, text=True).stdout.strip(), "|", sys.platform, "|", os.cpu_count(), "processors")
+    there = shutil.which("git", path=as_a_person_has_it()["PATH"])
+    print(run(there, "--version", capture_output=True, text=True).stdout.strip(), "|", there, "|", sys.platform, "|", os.cpu_count(), "processors")
 
     counts = [{(place, what): (int(n) + int(own), words) for place, what, n, own, words in lines(said(exe / "starts", "count"))} for exe in exes]
     keys = list(counts[-1])
