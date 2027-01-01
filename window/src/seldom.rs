@@ -134,21 +134,24 @@ fn a_plan_that_is_used_up_says_the_hour_and_the_way_on_is_as_wide_as_its_words()
     );
 }
 
-/// It goes on by itself when its plan opens, and says so from the first moment, and nobody is asked. One press and it waits for the person, and with the next it goes on then after all (#747, #748).
+/// It goes on by itself when its plan opens, and says so from the first moment, and nobody is asked. The hour stands in the line over that, and once is enough. One press and it waits for the person, and with the next it goes on then after all (#747, #748).
 #[test]
 fn a_session_that_goes_on_by_itself_later_says_when_and_can_be_told_not_to() {
     let mut s = Screen::new();
     new(&mut s, "say One\nlimit 95", "limit is reached. It opens again");
-    s.until("when it goes on", |s| s.says(".goes-on").contains("It goes on by itself at "));
+    s.until("it goes on by itself", |s| !s.all("#goes-not").is_empty());
     s.run(400.0);
-    let at = s.says(".goes-on-says").strip_prefix("It goes on by itself ").unwrap().to_owned();
+    let end = s.says(".row-ended");
+    let at = end.split_once("It opens again ").unwrap().1.split_once('.').unwrap().0;
+    assert!(at.starts_with("at ") && at.contains(':'), "{end}");
+    assert_eq!(s.says(".goes-on-says"), "Then it goes on by itself");
     assert_eq!(s.says("#goes-not"), "Do not");
     assert!(s.window.nova.desk.needs().is_empty(), "nobody is asked");
     s.press("#goes-not");
     s.until("one can choose", |s| s.says(".goes-on").contains(&format!("Go on {at}")));
     assert!(s.all("#goes-not").is_empty());
     s.press(".goes-on button");
-    s.until("it does after all", |s| s.says(".goes-on-says") == format!("It goes on by itself {at}"));
+    s.until("it does after all", |s| s.says(".goes-on-says") == "Then it goes on by itself");
     s.press("#control");
     s.run(300.0);
     let inbox = s.says(".centre");
@@ -173,13 +176,13 @@ fn a_second_session_at_the_same_limit_goes_on_too_and_is_told_not_to_alone() {
         // Until the next picture the one before stands there, with the same words and the same button.
         s.until("its own talk", |s| s.says(".pane.on .answer").contains(says));
         s.until("the limit", |s| s.says(".pane.on .row-ended").contains("limit is reached. It opens again"));
-        s.until("it goes on", |s| s.says(".pane.on .goes-on").contains("It goes on by itself at "));
+        s.until("it goes on", |s| s.says(".pane.on .goes-on").contains("Then it goes on by itself"));
     }
     s.press(".pane.on #goes-not");
     s.until("the way on", |s| s.says(".pane.on .goes-on").starts_with("Go on "));
     s.window.nova.act(|d| d.go(View::Thing(both[0])));
     s.run(300.0);
-    assert!(s.says(".pane.on .goes-on").contains("It goes on by itself at "), "{}", s.says(".pane.on .goes-on"));
+    assert!(s.says(".pane.on .goes-on").contains("Then it goes on by itself"), "{}", s.says(".pane.on .goes-on"));
 }
 
 /// The list knows of the limit before the talk that one comes to has its end. "Do not" stood there at once then, and went down
