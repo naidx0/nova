@@ -288,11 +288,12 @@ fn nova_a_buffer_brought_up_to_date_shows_the_same_as_a_whole_one() {
 /// A frame is drawn and waits to be shown, and in that moment the window gets
 /// larger. The frame holds buffers of the chain, so nobody can resize that one,
 /// and a window with a chain of its own gets no second one while the first
-/// lives. The next frame is there all the same, and nothing failed.
+/// lives. The next frame is there all the same, and Windows refused nothing.
 #[test]
 fn nova_a_window_that_grows_while_a_frame_waits_shows_the_next_one() {
 	let gpu = Gpu::new().unwrap();
 	for alone in [false, true] {
+		let refused = gpu.error_scope();
 		let Some(mut window) = Window::of(&gpu, Rgba::WHITE, alone) else { return };
 		let (mut renderer, mut whole) = (Renderer::new(&gpu), Renderer::new(&gpu));
 		let mut colors: Vec<u64> = (0..84).collect();
@@ -314,6 +315,7 @@ fn nova_a_window_that_grows_while_a_frame_waits_shows_the_next_one() {
 			assert_eq!(window.draws(&gpu, &mut renderer, &scene), Presented::Shown, "{when}");
 			window.is_whole(&gpu, &mut whole, &scene, &when);
 		}
+		assert_eq!(refused.end(), Ok(()), "alone: {alone}");
 		assert_eq!(gpu.failures(), 0, "alone: {alone}");
 	}
 }
