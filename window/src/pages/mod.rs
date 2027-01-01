@@ -720,6 +720,8 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         let run = nova.desk.thing(thing).is_some_and(|it| nova.desk.by_itself(it));
         let there_at = files::far::at(nova, thing, &address);
         let web = web(nova);
+        #[cfg(test)]
+        web.did(thing, "opens");
         let known = there_at.unwrap_or_else(|| address.clone());
         let page = web.open.entry(thing).or_insert_with(|| Page::new(known));
         page.mine = profile == Profile::Mine && whole.is_none();
