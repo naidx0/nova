@@ -4471,7 +4471,7 @@ impl Desk {
         for at in 0..self.chats.len() {
             let thing = self.chats[at].thing;
             if !near[..front].contains(&thing) {
-                self.chats[at].stand(u64::MAX);
+                self.chats[at].left();
                 self.chats[at].hand(Hand::Away);
             }
             if let Some((_, position)) = order.get_mut(&thing) {
