@@ -39,6 +39,8 @@ pub struct Shown {
     pub patch: Patch,
     pub before: Moment,
     pub now: Moment,
+    /// The commit at which the folder stood at this look. That of `now` is older when the turn is over and it went on.
+    pub head: Option<String>,
     kept: BTreeMap<String, Option<Vec<u32>>>,
     /// What may be in another branch than the one that is here. Nothing when the folder stayed on its own.
     pub away: Option<Away>,
@@ -303,6 +305,7 @@ impl Book {
         // It ended on another branch, so all of it may be of that one.
         let ended = job.as_ref().and_then(|it| it.after.as_ref()).filter(|it| it.at == now.at);
         let stands = at_last(repo);
+        let head = if ended.is_some() { stands.head.clone() } else { now.head.clone() };
         let gone = ended.filter(|it| came::left(repo, it, &stands)).map(|it| it.head.clone());
         let away = if by.is_some() || gone.is_some() {
             Some(came::away(repo, &before, gone.flatten(), [&before.tree, &now.tree, &lies], by, known)?)
@@ -316,7 +319,7 @@ impl Book {
             before.tree, now.tree, before.large, now.large, now.head, inner.state.turn
         );
         // The same work, and the folder stands elsewhere.
-        let id = format!("{id}{came}{away:?}");
+        let id = format!("{id}{came}{away:?}{head:?}");
         let steps = inner
             .state
             .jobs
@@ -337,7 +340,7 @@ impl Book {
         if let Some((_, Some(known))) = self.looks.used(self.of(), &id) {
             return Ok(known);
         }
-        let mut shown = inner.see(id, span, before, now, job, away)?;
+        let mut shown = inner.see(id, span, (before, now), head, job, away)?;
         (shown.look.last, shown.look.came) = (last, came);
         if missed {
             shown.look.notes.insert(0, MISSED.into());
@@ -496,8 +499,8 @@ impl Inner {
         &mut self,
         id: String,
         span: Span,
-        before: Moment,
-        now: Moment,
+        (before, now): (Moment, Moment),
+        stood: Option<String>,
         job: Option<Job>,
         away: Option<Away>,
     ) -> Result<Shown> {
@@ -510,7 +513,11 @@ impl Inner {
         look.branch.clone_from(&self.repo.here(false).branch);
         self.notes(&mut look, &now, job.as_ref());
 
-        let head = self.in_head(&patch, &before, now.head.as_deref())?;
+        let mut head = self.in_head(&patch, &before, now.head.as_deref())?;
+        // The person may have committed it since.
+        if stood != now.head {
+            head.extend(self.in_head(&patch, &before, stood.as_deref())?);
+        }
         let steps = self.steps_for(&before, job.as_ref());
         let others = self.others(job.as_ref());
         let ended = job.as_ref().and_then(|j| j.after.as_ref());
@@ -601,7 +608,7 @@ impl Inner {
         };
         look.out = out::goes_out(&mut self.repo, self.gh.is_some(), &self.state.urls);
         let kept = self.state.kept.clone();
-        Ok(Shown { look, files, from, patch, before, now, kept, away })
+        Ok(Shown { look, files, from, patch, before, now, head: stood, kept, away })
     }
 
     /// Why nothing at all can be committed here.
