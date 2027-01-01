@@ -56,7 +56,7 @@ impl Post {
     }
 }
 
-async fn mailbox(w: &mut Window, post: &PostOffice) -> Option<ServerId> {
+pub async fn mailbox(w: &mut Window, post: &PostOffice) -> Option<ServerId> {
     mailbox_of(w, post, "me@example.com").await
 }
 
@@ -884,6 +884,122 @@ async fn who_looks_for_what_is_new_hears_of_a_mailbox_that_is_there_again() {
     let seen = s.stream(Which::Open).await;
     assert!(seen.talks.iter().any(|it| it.title == "Pears"), "{seen:?}");
     assert_eq!(s.w.servers[&id].works, Works::Yes);
+}
+
+/// A site sends its code when one signs in. By itself Nova looks every two minutes, so an agent that asked at once found nothing
+/// and went to the mailbox in the browser.
+#[tokio::test]
+async fn an_agent_that_asks_finds_the_code_that_came_a_moment_ago() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    std::fs::write(at.join("seldom"), "").unwrap();
+    let post = PostOffice::open("abcd", &[LETTER]).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let Some(id) = mailbox(&mut s.w, &post).await else { return };
+    s.asked(AskBrain::Now).await;
+    let looks = || post.heard().iter().filter(|it| it.contains("EXAMINE")).count();
+
+    // Whom the person lets read nothing there makes nobody look.
+    let agent = s.session().await;
+    let mut had = usize::MAX;
+    while std::mem::replace(&mut had, looks()) != had {
+        s.w.wait(400).await;
+    }
+    let said = s.tool(agent, "inbox", json!({"words": "code"})).await;
+    assert!(said.contains("Not open to agents") && looks() == had, "{said}");
+
+    s.w.ok(Act::Server(DoServer::Agents { id, on: true })).await;
+    let agent = s.session().await;
+    // Somebody has only just looked, and the letter comes right after that.
+    s.asked(AskBrain::Now).await;
+    // Without a day the pretend mailbox says that it came at the beginning of the year.
+    let day = chrono::DateTime::from_timestamp(nova_store::now() / 1_000, 0).unwrap().to_rfc2822();
+    let head = format!("From: The orchard <no-reply@orchard.example>\nDate: {day}\nSubject: Your code");
+    post.comes(&format!("{head}\n\n482913 is your code to sign in.\n"));
+    let said = s.tool(agent, "inbox", json!({"words": "code", "days": 1})).await;
+    assert!(said.contains("482913"), "{said}");
+
+    // Who asks again and again does not make the mailbox work each time.
+    let (had, began) = (looks(), std::time::Instant::now());
+    for _ in 0..4 {
+        s.tool(agent, "inbox", json!({"words": "code"})).await;
+    }
+    // What came in and what was sent are a place each.
+    let most = 3 * (1 + began.elapsed().as_secs() as usize / 3);
+    assert!(looks() - had <= most, "{} looks, {most} at most", looks() - had);
+}
+
+/// Two mailboxes, and agents may read one of them. Nobody looks into the other one for an agent, nor waits for it.
+#[tokio::test]
+async fn what_an_agent_asks_leads_only_to_where_agents_may_read() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    std::fs::write(at.join("seldom"), "").unwrap();
+    let (open, closed) = (PostOffice::open("abcd", &[LETTER]).unwrap(), PostOffice::open("abcd", &[LETTER]).unwrap());
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let Some(id) = mailbox(&mut s.w, &open).await else { return };
+    let Some(_) = mailbox_of(&mut s.w, &closed, "work@example.com").await else { return };
+    s.w.ok(Act::Server(DoServer::Agents { id, on: true })).await;
+    s.asked(AskBrain::Now).await;
+    let agent = s.session().await;
+    let mut had = usize::MAX;
+    while std::mem::replace(&mut had, closed.heard().len()) != had {
+        s.w.wait(400).await;
+    }
+    open.comes("From: The orchard <no-reply@orchard.example>\nSubject: Plums\n\nThey are ripe.\n");
+    let said = s.tool(agent, "inbox", json!({"words": "ripe"})).await;
+    assert!(said.contains("Plums") && said.contains("work@example.com"), "{said}");
+    assert_eq!(closed.heard().len(), had, "{:?}", closed.heard().last());
+}
+
+/// Nova has not looked there yet, and the letter that somebody wants is in it.
+#[tokio::test]
+async fn the_first_question_finds_what_lies_in_a_mailbox_that_was_only_just_connected() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    std::fs::write(at.join("seldom"), "").unwrap();
+    let post = PostOffice::open("abcd", &[LETTER]).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let agent = s.session().await;
+    let Some(id) = mailbox(&mut s.w, &post).await else { return };
+    s.w.ok(Act::Server(DoServer::Agents { id, on: true })).await;
+    let said = s.tool(agent, "inbox", json!({"words": "paper"})).await;
+    assert!(said.contains("Paper"), "{said}");
+}
+
+/// A mailbox that was only just connected has the letters of three months to give, and an agent wants the one that came now.
+#[tokio::test]
+async fn what_came_last_is_brought_first_when_an_agent_asks_and_much_is_still_to_be_read() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    std::fs::write(at.join("seldom"), "").unwrap();
+    let post = PostOffice::open("abcd", &[LETTER]).unwrap();
+    // More than come in one go.
+    (2..=120).for_each(|n| post.comes(&format!("From: Bo <bo@example.com>\nSubject: Letter {n}\n\nHello.\n")));
+    post.comes("From: The orchard <no-reply@orchard.example>\nSubject: Your code\n\n482913 is your code to sign in.\n");
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let agent = s.session().await;
+    let Some(id) = mailbox(&mut s.w, &post).await else { return };
+    s.w.ok(Act::Server(DoServer::Agents { id, on: true })).await;
+    let said = s.tool(agent, "inbox", json!({"words": "code"})).await;
+    assert!(said.contains("482913"), "{said}");
+    let first = post.heard().into_iter().find(|it| it.contains("UID FETCH")).unwrap();
+    assert!(first.contains("121"), "the oldest came first: {first}");
+    // And nothing of what lies before it is left out.
+    s.w.until("all are read", |_| (1..=121).all(|n| post.heard().iter().any(|it| fetched(it, n)))).await;
+}
+
+/// Whether this line asks for the letter with this number.
+fn fetched(line: &str, number: u32) -> bool {
+    let which = line.split_once("UID FETCH ").and_then(|it| it.1.split_once(' ')).map_or("", |it| it.0);
+    which.split(',').any(|it| match it.split_once(':') {
+        Some((from, to)) => (from.parse().unwrap_or(u32::MAX)..=to.parse().unwrap_or(0)).contains(&number),
+        None => it.parse() == Ok(number),
+    })
 }
 
 /// Who says a wrong password again and again is shut out of the mailbox in the end.

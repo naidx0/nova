@@ -38,7 +38,7 @@ pub fn draw(doc: &mut Document, at: NodeId) -> NodeId {
     )
 }
 
-fn takes(nova: &mut Nova, words: &str) {
+pub(crate) fn takes(nova: &mut Nova, words: &str) {
     let thing = first::page(nova);
     if nova.desk.nobody(thing) && nova.desk.could(thing).is_none() {
         // Nobody can answer on that other computer, and only here Nova can bring somebody.

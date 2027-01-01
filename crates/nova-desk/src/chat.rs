@@ -259,9 +259,9 @@ impl Helper {
         }
     }
 
-    /// Over the box of `thing`, also when the others are done.
+    /// Over the box of `thing`, also when the others are done. Nobody stands there who is done and wants nothing (decided 118).
     pub fn stays(&self, thing: ThingId) -> bool {
-        self.took.is_none() || self.rests() || self.asks || self.waits() || self.undoes() || self.thing == Some(thing)
+        self.took.is_none() || self.rests() || self.asks || self.waits() || self.thing == Some(thing)
     }
 }
 
@@ -3335,31 +3335,10 @@ impl Chat {
         self.before(end.n).any(|i| !crate::story::is_thought(i) && (self.is_step(i) || has_picture(i) || helps(i)))
     }
 
-    /// The last run of the tests in the turn that ends here, and one before it that failed as well: the same did not go well
-    /// since, and all of them did not either. Each with whether some fail, and what it said.
-    #[allow(clippy::type_complexity)]
-    pub(crate) fn last_tests(&self, end: &Item) -> [Option<(&Item, (bool, String))>; 2] {
-        let mut runs = self.before(end.n).filter_map(|i| Some((i, crate::deeds::tested(i, &self.kept)?)));
-        let of = |i: &Item| if let Body::Call(call) = &i.body { call.target.trim().to_owned() } else { String::new() };
-        let last = runs.next();
-        let mut good: Vec<_> = last.iter().filter(|it| !it.1.0).map(|it| of(it.0)).collect();
-        let bad = runs.find(|(i, (fails, _))| {
-            let target = of(i);
-            if !fails {
-                good.push(target);
-                return false;
-            }
-            self.wrong.contains(&i.id) && !good.iter().any(|it| target.starts_with(&**it))
-        });
-        let bad = bad.filter(|_| last.as_ref().is_some_and(|it| !it.1.0));
-        [last, bad]
-    }
-
     /// How the turn ended that ends here, with what the last run of its tests said.
     pub(crate) fn outcome(&self, end: &Item) -> Option<Close> {
         let Body::Ended(ended) = &end.body else { return None };
-        let [last, bad] = self.last_tests(end);
-        let (fails, tests) = bad.or(last).map(|it| it.1).unwrap_or_default();
+        let (fails, tests) = self.last_tests(end).unwrap_or_default();
         let (is, says) = words::outcome(&ended.why, self.took(end), fails)?;
         Some(Close { is, says, tests })
     }
