@@ -8,11 +8,11 @@ use crate::{
     exchange::{Unpaired, refused},
     wire::gone,
 };
+use argon2::{Algorithm, Argon2, Params, Version};
 use iroh::{
     Endpoint, EndpointAddr, SecretKey,
     endpoint::{Connection, Incoming, QuicTransportConfig},
 };
-use opaque_ke::argon2::{Algorithm, Argon2, Params, Version};
 use rand::{RngExt, rand_core::UnwrapErr, rngs::SysRng};
 use sha2::{Digest, Sha256};
 use std::{
@@ -47,7 +47,7 @@ const ONLINE: Duration = Duration::from_secs(5);
 /// The day of this clock has so long alone. Then the days beside it are tried too.
 const ALONE: Duration = Duration::from_secs(3);
 /// So long somebody looks for the words in all.
-const LOOKS: Duration = Duration::from_secs(20);
+const LOOKS: Duration = Duration::from_secs(12);
 const LIMIT: usize = 256;
 
 /// It writes itself nowhere: there is no `Debug` of it.

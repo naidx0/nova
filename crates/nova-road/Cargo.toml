@@ -13,6 +13,8 @@ relay-test = ["dep:iroh-relay"]
 [dependencies]
 # OPAQUE over the authenticated connection. Keep the RustCrypto 0.11 dependency set.
 opaque-ke = { version = "=5.0.0-pre.0", default-features = false, features = ["ristretto255", "argon2"] }
+# The key of four words. The one that opaque-ke brings, with nothing of its own switched on.
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc"] }
 sha2 = "0.11"
 rand = { version = "0.10", default-features = false, features = ["sys_rng"] }
 zeroize = { version = "1", features = ["serde"] }
