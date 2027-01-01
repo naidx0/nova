@@ -726,7 +726,6 @@ impl Doc for Window {
         self.nova.clock = self.ui.now / 1000.0;
         if self.rate.touched(&self.ui) {
             self.nova.desk.hands_are_here();
-            self.nova.stirs();
         }
         let desk = &self.nova.desk;
         let hidden = self.rate.hidden(&mut self.ui, || !desk.busy_now().is_empty());
