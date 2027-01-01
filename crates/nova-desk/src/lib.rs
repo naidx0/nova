@@ -489,6 +489,10 @@ pub(crate) struct Host {
     coming: Ms,
     /// The last word about each sentence sent since this computer was reached.
     told: HashMap<MemoryId, (Ms, String)>,
+    /// Where one is signed in there, and out of what. Nothing: it did not say it, and an older Nova cannot.
+    signed: Option<nova_model::Signed>,
+    /// Of what one signed out, as it was told since it was reached.
+    outs_told: Vec<nova_model::SignOut>,
     /// A room that is no more. Its place stays, because the others are known by theirs.
     pub over: bool,
 }
@@ -832,6 +836,8 @@ struct Last {
     agents: Vec<AgentInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     github: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signed: Option<nova_model::Signed>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     plugins: Vec<nova_model::servers::Plugin>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1027,8 +1033,8 @@ impl Desk {
                 Err(_) => since = None,
             }
         }
-        let Last { id, road, name, laptop, made, version, system, nova, seen, agents, github, plugins, jobs, .. } =
-            last;
+        let Last { id, road, name, laptop, made, version, system, nova, seen, agents, github, .. } = last;
+        let (signed, plugins, jobs) = (last.signed, last.plugins, last.jobs);
         let agents_known = !agents.is_empty();
         self.hosts.push(Host {
             id,
@@ -1044,6 +1050,7 @@ impl Desk {
             agents,
             agents_known,
             github,
+            signed,
             plugins,
             jobs,
             ..Host::default()
@@ -1230,7 +1237,7 @@ impl Desk {
             // Whoever draws the line has these.
             Down::Busy(_) => {}
             Down::Jobs(all) => self.heard_jobs(h, all),
-            Down::Signed(_) => {}
+            Down::Signed(it) => self.heard_signed(h, it),
             Down::Renewal(it) => self.heard_renewal(h, it),
             Down::Waits(all) => {
                 self.heard_asking(h, all);
@@ -1516,6 +1523,7 @@ impl Desk {
         (it.reach, it.trouble, it.seen) = (Reach::Here, String::new(), self.now);
         (it.start, it.there) = (Some(start), false);
         it.told.clear();
+        it.outs_told.clear();
         it.no_tidy = false;
         self.tells_apart();
         let it = &mut self.hosts[h];
@@ -4575,6 +4583,7 @@ impl Desk {
             since: host.since.filter(|_| host.known()),
             agents: host.agents.clone(),
             github: host.github,
+            signed: host.signed.clone(),
             plugins: host.plugins.clone(),
             jobs: host.jobs.clone(),
         };

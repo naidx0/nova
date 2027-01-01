@@ -4,8 +4,19 @@
 //! What they sign out of is a word, see `nova_model::SignOut`. The engine of this computer keeps it, and from there each other
 //! one gets what it lacks as soon as it is met. So it also comes to one that is off now.
 
-use crate::Desk;
-use nova_model::ServerId;
+use crate::{
+    Desk, Show, Slip,
+    connected::here,
+    services,
+    works::{self, Same},
+};
+use nova_model::{
+    Act, AgentInfo, Ms, OutOf, Server, ServerId, SignOut, SignedSite, account_key,
+    health::{Is, Part},
+    of_account,
+    servers::{Login, NO_KEY, NO_PASSWORD, WANTS_KEY, Works},
+};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// What one can be signed in to.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -53,14 +64,263 @@ pub struct Signs {
     pub lines: Vec<Line>,
 }
 
-pub fn signs(_: &Desk) -> Signs {
-    Signs::default()
+/// What one computer has still to sign out of.
+#[derive(Default)]
+struct Leaves<'a> {
+    /// Of whatever there is. Once it has heard that, only its websites can still wait.
+    all: bool,
+    sites: HashMap<&'a str, Ms>,
+    every_site: Option<Ms>,
+    servers: HashSet<ServerId>,
+    agents: HashSet<&'a str>,
+    github: bool,
+}
+
+impl<'a> Leaves<'a> {
+    fn new(d: &Desk, h: usize, outs: &'a [SignOut]) -> Self {
+        let (mut it, host) = (Self::default(), &d.hosts[h]);
+        for out in outs.iter().filter(|out| Some(out.on) == host.id && out.waits()) {
+            match &out.of {
+                OutOf::All => {
+                    it.every_site = Some(out.at);
+                    it.all = host.signed.as_ref().is_none_or(|signed| !signed.outs.contains(out));
+                }
+                OutOf::Site(site) => _ = it.sites.insert(site, out.at),
+                OutOf::Service(id) => _ = it.servers.insert(*id),
+                OutOf::Account(key) => _ = it.agents.insert(of_account(key).0),
+                OutOf::Github => it.github = true,
+                OutOf::Unknown(_) => {}
+            }
+        }
+        it
+    }
+
+    /// Of somebody who is in there.
+    fn of(&self, leaves: bool) -> How {
+        if leaves || self.all { How::Leaves } else { How::In }
+    }
+
+    fn site(&self, had: Option<&SignedSite>) -> How {
+        let Some(had) = had.filter(|it| it.on) else { return How::Out };
+        let said = self.sites.get(&*had.site).copied().max(self.every_site);
+        // Who signed in after that stays.
+        if said.is_some_and(|at| at >= had.at) { How::Leaves } else { How::In }
+    }
+}
+
+/// With several accounts somebody is in as soon as one of them is.
+fn of_agent(it: &AgentInfo) -> How {
+    if it.out || it.version.is_none() {
+        return How::Lacks;
+    }
+    let accounts = it.accounts.iter().flat_map(|it| &it.all).map(|it| it.signed_in);
+    let all: Vec<_> = accounts.chain([it.signed_in]).collect();
+    let says = |is| all.contains(&is);
+    if says(Some(true)) {
+        How::In
+    } else if says(None) {
+        How::Unknown
+    } else {
+        How::Out
+    }
+}
+
+/// Nothing: it works without a sign-in and without a key.
+fn of_server(it: &Server) -> Option<How> {
+    let lacks = |why: &str| why == WANTS_KEY || why == NO_PASSWORD || why.ends_with(NO_KEY);
+    Some(match (it.login, &it.works) {
+        // The browser asks for a wider right, and what they had goes on.
+        (Some(Login::Waiting), _) if it.apart => How::In,
+        (Some(Login::Saved), _) => How::In,
+        (Some(_), _) => How::Out,
+        (None, Works::No(why)) if lacks(why) => How::Out,
+        (None, _) if it.keys.is_empty() => return None,
+        (None, _) => How::In,
+    })
+}
+
+fn of_github(d: &Desk, h: usize) -> How {
+    match d.health(h, &Part::Github).map(|it| it.1.is) {
+        Some(Is::Good | Is::Old) => How::In,
+        Some(Is::SignedOut) => How::Out,
+        Some(Is::Missing | Is::Unused) => How::Lacks,
+        // What it said the last time.
+        _ => d.hosts[h].github.map_or(How::Unknown, |is| if is { How::In } else { How::Out }),
+    }
+}
+
+fn named(it: &Server) -> &str {
+    it.reach.mailbox().or(services::known(it).map(|it| it.name)).unwrap_or(&it.name)
+}
+
+/// This computer first, and no room of somebody else.
+fn own(d: &Desk) -> Vec<usize> {
+    here(d).into_iter().chain(works::others(d)).collect()
+}
+
+pub fn signs(d: &Desk) -> Signs {
+    let (on, outs) = (own(d), d.outs());
+    let leaves: Vec<_> = on.iter().map(|h| Leaves::new(d, *h, &outs)).collect();
+    let each = || on.iter().zip(&leaves);
+    let mut lines = vec![];
+    // It is worth a line when somebody can sign in or out of it somewhere.
+    let mut add = |what, name: &str, whom: String, how: Vec<How>| {
+        if how.iter().any(|it| matches!(it, How::In | How::Leaves | How::Out)) {
+            lines.push(Line { what, name: name.into(), whom, address: None, how });
+        }
+    };
+    let mut known = HashSet::new();
+    for it in on.iter().filter_map(|h| d.agents_at(*h)).flatten().filter(|it| known.insert(&*it.name)) {
+        let of = |h: &usize| d.agents_at(*h)?.iter().find(|one| one.name == it.name);
+        let how = |(h, leaves): (&usize, &Leaves)| match of(h).map(of_agent) {
+            Some(How::In) => leaves.of(leaves.agents.contains(&*it.name)),
+            Some(how) => how,
+            None if d.agents_at(*h).is_some() => How::Lacks,
+            None => How::Unknown,
+        };
+        let mut whom: Vec<&str> = vec![];
+        for all in on.iter().filter_map(of).filter_map(|it| it.accounts.as_ref()) {
+            let called = all.all.iter().filter_map(|it| all.called(&it.id));
+            called.for_each(|name| {
+                if !whom.contains(&name) {
+                    whom.push(name)
+                }
+            });
+        }
+        add(What::Agent(it.name.clone()), &it.label, whom.join(", "), each().map(how).collect());
+    }
+    let github = |(h, leaves): (&usize, &Leaves)| match of_github(d, *h) {
+        How::In => leaves.of(leaves.github),
+        how => how,
+    };
+    add(What::GitHub, "GitHub", String::new(), each().map(github).collect());
+    let same = Same::new(d);
+    let mut services: Vec<_> = d.servers().into_iter().filter(|it| same.first(it.id) == Some(it.id)).collect();
+    services.sort_by_cached_key(|it| (it.reach.mailbox().is_some(), named(it).to_lowercase()));
+    for it in services {
+        let how = |(h, leaves): (&usize, &Leaves)| {
+            let there = same.on(it.id, *h).filter_map(|id| Some((id, of_server(d.server(id)?)?)));
+            let there: Vec<_> = there.collect();
+            match there.iter().find(|it| it.1 == How::In) {
+                Some((id, _)) => leaves.of(leaves.servers.contains(id)),
+                None if there.is_empty() && !d.hosts[*h].known() => How::Unknown,
+                None => there.first().map_or(How::Lacks, |it| it.1),
+            }
+        };
+        let how = each().map(how).collect();
+        match it.reach.mailbox() {
+            Some(address) => add(What::Server(it.id), "Mail", address.into(), how),
+            None => add(What::Server(it.id), named(it), String::new(), how),
+        }
+    }
+    let sites = |h: &usize| d.hosts[*h].signed.as_ref().map(|it| it.sites.iter().map(|it| (&*it.site, it)).collect());
+    let sites: Vec<Option<HashMap<&str, &SignedSite>>> = on.iter().map(sites).collect();
+    let names: BTreeSet<&str> = sites.iter().flatten().flat_map(|it| it.keys().copied()).collect();
+    for name in names {
+        let had: Vec<_> = sites.iter().map(|it| it.as_ref().map(|it| it.get(name).copied())).collect();
+        let how = had.iter().zip(&leaves).map(|(had, leaves)| had.map_or(How::Unknown, |had| leaves.site(had)));
+        let how: Vec<_> = how.collect();
+        // Where one was once is nothing to see.
+        if how.iter().any(|it| matches!(it, How::In | How::Leaves)) {
+            let address = had.iter().flatten().flatten().find(|it| it.on).map(|it| it.address.clone());
+            lines.push(Line { what: What::Site(name.into()), name: name.into(), whom: String::new(), address, how });
+        }
+    }
+    Signs { on, lines }
+}
+
+/// What is on its way to one computer.
+fn told(slip: &Slip) -> impl Iterator<Item = &SignOut> {
+    slip.waits().filter_map(|it| if let Act::SignOuts(all) = &it.act { Some(all) } else { None }).flatten()
 }
 
 impl Desk {
+    /// The words that count, of all computers of the person, also those that are still on their way to one.
+    fn outs(&self) -> Vec<SignOut> {
+        let kept =
+            self.hosts.iter().filter(|it| !it.room()).filter_map(|it| it.signed.as_ref()).flat_map(|it| &it.outs);
+        SignOut::last(kept.chain(self.slips.values().flat_map(told)).cloned())
+    }
+
+    /// What this is called on that computer, and since when somebody is in there as far as it says so.
+    fn called_there(&self, what: &What, h: usize) -> Vec<(OutOf, Ms)> {
+        match what {
+            What::All => vec![(OutOf::All, 0)],
+            What::GitHub => vec![(OutOf::Github, 0)],
+            What::Agent(name) => {
+                let accounts = self.accounts(h, name).map(|it| it.all.iter().map(|it| &*it.id).collect());
+                let accounts: Vec<&str> = accounts.unwrap_or_else(|| vec![""]);
+                accounts.into_iter().map(|id| (OutOf::Account(account_key(name, id)), 0)).collect()
+            }
+            What::Server(id) => Same::new(self).on(*id, h).map(|id| (OutOf::Service(id), 0)).collect(),
+            What::Site(name) => {
+                let sites = self.hosts[h].signed.iter().flat_map(|it| &it.sites);
+                let since = sites.filter(|it| it.site == *name).map(|it| it.at).max();
+                vec![(OutOf::Site(name.clone()), since.unwrap_or_default())]
+            }
+        }
+    }
+
     /// The person signs out of this on these computers. Each does it as soon as it has heard it.
-    pub fn sign_out(&mut self, _: &What, _: &[usize]) {}
+    pub fn sign_out(&mut self, what: &What, on: &[usize]) {
+        let outs = self.outs();
+        let mut all = vec![];
+        for (h, id) in on.iter().filter_map(|h| Some((*h, self.hosts.get(*h)?.id?))) {
+            for (of, since) in self.called_there(what, h) {
+                let had = outs.iter().find(|it| it.on == id && it.of == of).map_or(0, |it| it.at + 1);
+                let at = (self.now + self.hosts[h].fast).max(since).max(had);
+                all.push(SignOut { of, on: id, at, stays: false, done: false });
+            }
+        }
+        self.say_outs(all);
+    }
 
     /// They take it back, where that computer has not done it yet.
-    pub fn keep_in(&mut self, _: &What, _: &[usize]) {}
+    pub fn keep_in(&mut self, what: &What, on: &[usize]) {
+        let mut all = self.outs();
+        let ids: Vec<_> =
+            on.iter().filter_map(|h| Some((self.hosts.get(*h)?.id?, self.called_there(what, *h)))).collect();
+        let is = |it: &SignOut| ids.iter().any(|(id, of)| it.on == *id && of.iter().any(|of| of.0 == it.of));
+        all.retain(|it| it.waits() && is(it));
+        all.iter_mut().for_each(|it| it.stays = true);
+        self.say_outs(all);
+    }
+
+    /// The engine here keeps it and gives it on. A device that has none tells the first computer that is there.
+    fn say_outs(&mut self, all: Vec<SignOut>) {
+        let Some(one) = all.first().map(|it| it.on) else { return };
+        let first = || self.hosts.iter().position(|it| it.listed() && !it.room());
+        let itself = || self.hosts.iter().position(|it| it.id == Some(one));
+        if let Some(to) = here(self).or_else(first).or_else(itself) {
+            self.tell_do(to, Act::SignOuts(all));
+            self.show(Show::Control);
+        }
+    }
+
+    pub(crate) fn heard_signed(&mut self, h: usize, it: nova_model::Signed) {
+        let host = &mut self.hosts[h];
+        if !host.room() && host.signed.as_ref() != Some(&it) {
+            (host.signed, host.changed, self.carries) = (Some(it), true, true);
+            self.show(Show::Control);
+        }
+    }
+
+    /// Each computer that is here gets the words that it lacks, once for each time that it is reached. An older Nova does not
+    /// know them, so it gets them when it is a newer one.
+    pub(crate) fn carry_outs(&mut self) {
+        let all = self.outs();
+        for h in 0..self.hosts.len() {
+            let host = &self.hosts[h];
+            let Some(signed) = host.signed.as_ref().filter(|_| host.listed() && !host.room()) else { continue };
+            let on_its_way = self.slips.values().filter(|it| it.h == h).flat_map(told);
+            let has: HashMap<_, _> = signed.outs.iter().chain(on_its_way).map(|it| ((it.on, &it.of), it)).collect();
+            let now = self.now + host.fast;
+            let is_news = |it: &&SignOut| !it.is_over(now) && has.get(&(it.on, &it.of)).is_none_or(|had| it.after(had));
+            let lacks: Vec<_> = all.iter().filter(is_news).cloned().collect();
+            if !lacks.is_empty() && host.outs_told != lacks {
+                self.hosts[h].outs_told.clone_from(&lacks);
+                self.tell_do(h, Act::SignOuts(lacks));
+            }
+        }
+    }
 }

@@ -240,7 +240,7 @@ impl Slip {
 
 /// An act about a computer itself rather than a row on it.
 pub(crate) fn for_host(act: &Act) -> bool {
-    matches!(act, Act::Rights(_) | Act::Account(_) | Act::Program { .. } | Act::Clear | Act::Door(_))
+    matches!(act, Act::Rights(_) | Act::Account(_) | Act::Program { .. } | Act::Clear | Act::Door(_) | Act::SignOuts(_))
 }
 
 /// Worth nothing later, so it is never written down: it goes out now or not at all.

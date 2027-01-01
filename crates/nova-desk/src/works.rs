@@ -212,6 +212,17 @@ impl Same {
         self.of.get(&id).map(|it| &***it).unwrap_or_default()
     }
 
+    /// The one that stands for all of them: that of this computer, else that of the first of the others.
+    pub fn first(&self, id: ServerId) -> Option<ServerId> {
+        let all = self.all(id);
+        all.iter().find(|it| Some(it.0) == self.home).or(all.first()).map(|it| it.1)
+    }
+
+    /// What that computer calls it.
+    pub fn on(&self, id: ServerId, h: usize) -> impl Iterator<Item = ServerId> + '_ {
+        self.all(id).iter().filter(move |it| it.0 == h).map(|it| it.1)
+    }
+
     /// The same thing on the others.
     fn twins(&self, id: ServerId) -> impl Iterator<Item = (usize, ServerId)> + '_ {
         self.all(id).iter().copied().filter(|it| Some(it.0) != self.home)
