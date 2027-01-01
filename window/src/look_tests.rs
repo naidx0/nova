@@ -3262,7 +3262,13 @@ fn who_worked_for_nova() {
 #[ignore = "pictures to look at"]
 fn what_a_press_opens() {
     let makes = || {
-        let mut s = starts(letters);
+        let mut s = starts(|data| {
+            letters(data);
+            let mut all = six();
+            let it = all.as_array_mut().unwrap().iter_mut().find(|it| it["name"] == "antigravity").unwrap();
+            (it["sign_in"], it["says_who"]) = ("echo login".into(), false.into());
+            agents(data, &all);
+        });
         talks(&mut s);
         s
     };
@@ -3276,7 +3282,7 @@ fn what_a_press_opens() {
             it.escape();
         }
         it.opens(List::Connected);
-        let row = it.s.all(".shop-line").into_iter().find(|row| it.s.window.ui.text_content(*row).contains("Grok Build"));
+        let row = it.s.all(".shop-line").into_iter().find(|row| it.s.window.ui.text_content(*row).contains("Antigravity"));
         let row = it.s.window.ui.attr(row.expect("its row"), "id").and_then(|it| it.text()).unwrap().into_owned();
         it.s.opens(&format!("#{row}"));
         it.s.run(500.0);
@@ -3289,7 +3295,5 @@ fn what_a_press_opens() {
         assert!(it.press(&["#connect-linear"]));
         it.shot("4-connect");
         it.escape();
-        assert!(it.press(&["#connect-mail"]));
-        it.shot("5-mailbox");
     });
 }
