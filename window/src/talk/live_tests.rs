@@ -1,9 +1,10 @@
 //! The live picture of a page or a program in a talk: one thin line round it, one left edge, and how often it changes.
 
 use nova_desk::Ground;
+use nova_model::{Down, Mark, Row, Thing, ThingId, Work};
 
 use super::sees::{self, Sees};
-use super::tests::{says_looks, talk, thing};
+use super::tests::{says_looks, says_looks_from, talk, thing};
 use crate::tests::Screen;
 
 /// Made up, and drawn by a browser: what the picture of a page is like.
@@ -21,13 +22,12 @@ fn live(page: &'static [u8]) -> Screen {
     let by = thing(&s);
     says_looks(&mut s, by, None, "Your orders this week", &[""]);
     sees::does(&mut s.window.nova, by, "Reads".into());
-    comes(&mut s, page);
+    comes(&mut s, by, page);
     s
 }
 
 /// The next picture of it.
-fn comes(s: &mut Screen, page: &'static [u8]) {
-    let by = thing(s);
+fn comes(s: &mut Screen, by: ThingId, page: &'static [u8]) {
     let had = s.window.nova.see::<Sees>().shows(by);
     sees::came(&mut s.window.nova, by, Some([1280.0, 800.0]), move || page.to_vec());
     s.until("the picture", |s| s.window.nova.see::<Sees>().shows(by) != had);
@@ -115,4 +115,43 @@ fn the_picture_its_head_and_the_line_above_begin_at_one_edge() {
         let [a, _, b, _] = s.rect(s.one(".sees-does"));
         assert!(b > 20.0 && a + b <= x + w + 0.5, "at {wide} what it does ends at {}, the picture at {}", a + b, x + w);
     }
+}
+
+/// A page that moves is a film: one picture after the other in the same place, and nothing of the one before lies over it.
+/// Each is drawn once, and then the window rests.
+#[test]
+fn one_that_follows_soon_is_there_at_once_and_moves_nothing() {
+    let mut s = live(PAGES[0].1);
+    let stage = s.one(".seen-shot .seen-stage");
+    let (at, by) = (s.rect(s.one(".seen-shot")), thing(&s));
+    for (page, n) in [(PAGES[1].1, 2), (PAGES[2].1, 3), (PAGES[0].1, 4)] {
+        sees::came(&mut s.window.nova, by, Some([1280.0, 800.0]), move || page.to_vec());
+        s.until("the picture", |s| s.window.nova.see::<Sees>().shows(by) == Some(n));
+        s.run(17.0);
+        assert_eq!((sees::held_images(&s.window.ui, stage), s.rect(s.one(".seen-shot"))), (1, at), "picture {n}");
+        s.run(250.0);
+    }
+    // After one has stood for a while the next one comes softly.
+    s.run(1_500.0);
+    sees::came(&mut s.window.nova, by, Some([1280.0, 800.0]), || PAGES[1].1.to_vec());
+    s.until("the picture", |s| s.window.nova.see::<Sees>().shows(by) == Some(5));
+    assert_eq!(sees::held_images(&s.window.ui, stage), 2);
+}
+
+/// The agent works on another computer and its page is in this window: one sees it in its talk as any other. What that
+/// computer kept as a file is none of this one, so without a page here its line stays a plain one.
+#[test]
+fn the_page_of_an_agent_on_another_computer_is_seen_in_its_talk() {
+    let (mut s, by) = crate::files::far::tests::far();
+    let was = s.window.nova.desk.thing(by).unwrap().clone();
+    let its = Thing { rev: was.rev + 1, mark: Mark::Working { work: Work::Think }, ..was };
+    s.window.nova.act(|d| d.hear("other", Down::Rows { rev: 2, rows: vec![Row::Thing(its)], anew: false }));
+    says_looks_from(&mut s, "other", by, None, "Your orders this week", &["/there/kept.png", ""]);
+    s.run(200.0);
+    assert!(sees::followed(&s.window.nova, by), "its pictures are worth making");
+    assert_eq!((s.all(".sees").len(), s.all(".seen-shot").len()), (0, 0), "nothing came yet");
+    sees::does(&mut s.window.nova, by, "Reads".into());
+    comes(&mut s, by, PAGES[2].1);
+    assert_eq!((s.all(".seen-shot").len(), s.says(".sees-does")), (1, "Reads".into()));
+    assert!(s.all(".seen-more").is_empty(), "those that were kept lie there");
 }
