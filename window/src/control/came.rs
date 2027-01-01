@@ -9,6 +9,7 @@ use std::rc::Rc;
 use nova_desk::adds::Step;
 use nova_desk::came::{Id, Known, One};
 use nova_desk::notice::About;
+use nova_desk::table::State;
 use nova_desk::through::At as Asked;
 use nova_desk::went::CLEARED;
 use nova_desk::{
@@ -742,6 +743,9 @@ fn whole(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &One) -> 
             if entries.is_empty() && !it.line.is_empty() { <p class="need-read mail-line">{&it.line}</p> }
             <p class="mail-rest" role="status">{|doc: &mut Document, at| signs::gone(doc, at, &on, true)}<span>{format!("This is not all of {}", what(it.kind))}</span></p>
         }
+        if let Some(made) = nova.desk.made_of(About::Talk(id)) {
+            <div>{|doc: &mut Document, at| made_by_agent(doc, at, made, (writes && !it.deaf).then_some(id))}</div>
+        }
         if let Some(written) = written {
             <div>{|doc: &mut Document, at| letter_box::draw(doc, at, nova, page, written)}</div>
         } else if writes && !it.deaf {
@@ -758,6 +762,15 @@ fn whole(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &One) -> 
         if !before.is_empty() { <div class="mail-before">
             for one in before.iter().rev(), key = one.id { <div>{|doc: &mut Document, at| earlier(doc, at, nova, page, id, one)}</div> }
         </div> }
+    </div>)
+}
+
+/// What the agent said last that was given this letter. `answers`: it can become the answer to it, which the person sends.
+fn made_by_agent(doc: &mut Document, at: NodeId, words: &str, answers: Option<Id>) -> NodeId {
+    ui!(retain doc, at => <div class="mail-agent" role="group" aria-label="What the agent made of it">
+        <p class="mail-by"><b>{State::AgentDone.says()}</b></p>
+        <p class="need-read">{|doc: &mut Document, at| linked(doc, at, words)}</p>
+        if let Some(of) = answers { <button class="act" data-does="answer-with" title="Into the box of your answer. You send it" on:click={press(move |n| letter_box::answers_with(n, of))}>"Answer with this"</button> }
     </div>)
 }
 

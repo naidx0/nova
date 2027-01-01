@@ -413,6 +413,59 @@ fn after_send_the_next_letter_opens_and_undo_brings_this_one_back() {
     assert_eq!((s.says(".mail-open .mail-head"), &*value(&s, "#letter-text")), (first, "Gladly"));
 }
 
+/// #748, 5. The letter goes along as what it is and not as text, its session is called after it, and no person reads what is
+/// only for the agent. What that says at the end stands at the letter, and becomes the answer with one press. It goes out with Send.
+#[test]
+fn what_an_agent_made_of_a_letter_stands_at_it_and_becomes_the_answer() {
+    let (post, mut s) = with(&[LUNCH, PROOF]);
+    let row = row_of(&s, "Lunch on Friday");
+    s.press_with(row, PointerButton::Primary);
+    s.until("its words", |s| s.says(".mail-open").contains("by the river"));
+    s.press(".mail-side [data-does=more]");
+    let all = s.all(".pop:not(.closing) .mi");
+    let own = all.into_iter().find(|it| s.window.ui.text_content(*it).contains("Send with your own words")).unwrap();
+    s.press_with(own, PointerButton::Primary);
+    s.until("the chip", |s| s.all(".chip-letter").len() == 1);
+    s.run(600.0);
+    assert!(s.says(".chip-letter").contains("Lunch on Friday") && !s.says(".composer").contains("Others wrote"));
+    s.shot("own-words-to-a-letter");
+    s.say("say Yes, at noon by the river.");
+    s.until("an answer", |s| s.says(".answer").contains("at noon by the river"));
+    s.run(1_500.0);
+    let names: Vec<_> = s.window.nova.desk.things().map(|it| it.name.clone()).collect();
+    assert!(names.iter().any(|it| it == "Lunch on Friday"), "{names:?}");
+    assert!(s.log().contains(nova_model::FROM_INBOX), "the agent knows whose words they are");
+    let all = s.window.ui.text_content(s.window.ui.root());
+    assert!(!all.contains("Others wrote"), "{all}");
+    let tips =
+        s.all("[title]").into_iter().filter_map(|it| s.window.ui.attr(it, "title")?.text().map(|it| it.to_string()));
+    let tips = tips.collect::<Vec<_>>().join("\n");
+    assert!(!tips.contains("Others wrote") && !tips.contains("Show on the drawing"), "{tips}");
+    // What lies in the talk leads back to the letter.
+    s.press(".given .along");
+    s.until("what came of it", |s| s.says(".mail-agent").contains("Yes, at noon by the river."));
+    assert!(s.says(".mail-agent").contains("Agent is done"));
+    s.run(600.0);
+    s.shot("an-agent-is-done-with-a-letter");
+    s.press("[data-does=answer-with]");
+    s.until("the box", |s| !s.all("#letter-text").is_empty());
+    s.until("to whom", |s| value(s, "#letter-to").contains("dan@example.com"));
+    assert_eq!(value(&s, "#letter-text"), "Yes, at noon by the river.");
+    s.types(" Until then.");
+    s.run(1_000.0);
+    s.shot("the-words-of-an-agent-as-the-answer");
+    assert_eq!(value(&s, "#letter-text"), "Yes, at noon by the river. Until then.", "the keys are at its end");
+    assert!(post.sent().is_empty() && s.all(".letter-goes").is_empty(), "nothing goes by itself");
+    // What one had written stays over it.
+    s.press("[data-does=answer-with]");
+    s.run(300.0);
+    let twice = "Yes, at noon by the river. Until then.\n\nYes, at noon by the river.";
+    assert_eq!(value(&s, "#letter-text"), twice);
+    sends(&mut s);
+    let letter = went(&mut s, &post);
+    assert!(words(&letter).contains("Until then.") || letter.contains("Until then."), "{letter}");
+}
+
 /// As a person types who looks at their words and not at where the keys are: each key first, and its letter where nothing
 /// took that.
 fn strikes(s: &mut Screen, words: &str) {

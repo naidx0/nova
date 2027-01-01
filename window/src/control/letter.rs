@@ -5,6 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use nova_desk::came::{Id, One};
+use nova_desk::notice::About;
 use nova_desk::through::At as Asked;
 use nova_desk::wrote::{Letter, fits};
 use nova_desk::{Desk, Need, words};
@@ -119,6 +120,31 @@ pub fn begins(nova: &mut Nova, how: Begins, of: Option<Id>) -> bool {
         nova.focus_on(if matches!(how, Begins::New | Begins::Forward) { TO } else { TEXT }, None);
     }
     id.is_some()
+}
+
+/// The box of the answer, with what its agent wrote at the end of what stands there. Nothing goes out.
+pub fn answers_with(nova: &mut Nova, of: Id) {
+    let Some(words) = nova.desk.made_of(About::Talk(of)).map(str::to_owned) else { return };
+    if !begins(nova, Begins::Answer, Some(of)) {
+        return;
+    }
+    let text = change(nova, |page, d| {
+        let id = page.letter.at?;
+        d.type_letter(id, |it| {
+            let had = it.text.trim_end();
+            it.text = if had.is_empty() { words } else { format!("{had}\n\n{words}") };
+        });
+        Some(d.letter(id)?.it.says.text.clone())
+    });
+    // A field that stood there already hears only of what was changed elsewhere.
+    if let Some(text) = text {
+        nova.later(move |doc, _| {
+            if let Some(field) = words_of(doc).filter(|it| doc.input_value(*it) != text) {
+                doc.set_input_value(field, &text);
+            }
+        });
+    }
+    nova.focus_on(TEXT, Some(usize::MAX));
 }
 
 /// To the letter of a card. False: its service takes only one answer, and that has its own field.

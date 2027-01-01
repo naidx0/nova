@@ -115,22 +115,14 @@ live 1500
 nothing
 shot mira-answered
 wants what the agent made goes to elif
-look
-press .list .what @ Others wrote
-live 1200
+press .mail-one @ Elif
+live 1500
 nothing
 shot what-the-agent-made
-# its words are copied
-press .told-copy
-press #control
-live 1200
-look
-press .mail-one @ Elif
-live 1000
-key r
+press .mail-side [data-does=answer-with]
 live 1500
-type We take C. It is there in three weeks, has five years of service, and they take the old one.
-live 700
+nothing
+shot it-is-the-answer
 key ctrl+enter
 live 1500
 wants a code
@@ -192,10 +184,8 @@ shot one-still-waits
 # the agent is done with the ticket, and one reads what it did
 press .mail-one @ SHOP-7
 live 800
-press .mail-side [data-does=agent]
-live 1200
-press #control
-live 1200
+nothing
+shot what-it-did-with-the-ticket
 press .mail-side [data-does=settle]
 live 1200
 press #way-needs-you
