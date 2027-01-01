@@ -398,7 +398,8 @@ fn a_talk_that_was_closed_opens_where_the_person_read_also_after_a_restart() {
     assert_eq!(back(&w), []);
 }
 
-/// A long talk that nobody looks at lets go of its beginning after a minute. The place where one read comes back all the same.
+/// A long talk that nobody looks at lets go of its beginning after a minute, but not of the place where one read: that is there
+/// in the first picture (130).
 #[test]
 fn a_long_talk_that_let_go_of_its_beginning_is_there_again_where_one_read() {
     let mut w = World::new(1);
@@ -416,7 +417,9 @@ fn a_long_talk_that_let_go_of_its_beginning_is_there_again_where_one_read() {
     w.app.desk.go(View::Thing(other));
     w.rest();
     later(&mut w, MINUTE + 30 * SECOND);
-    assert!(!w.rows(talk).contains(&Is::Words { text: "Line 30", live: false }), "it let go of it");
+    let has = |w: &World, text| w.rows(talk).contains(&Is::Words { text, live: false });
+    assert!(!has(&w, "Line 5"), "it let go of what is far over it");
+    assert!(has(&w, "Line 30"), "and not of what one read");
     w.app.shows.clear();
     w.app.desk.go(View::Thing(talk));
     w.rest();
@@ -444,7 +447,9 @@ fn who_does_something_on_the_way_back_to_where_they_read_stays_where_they_are() 
         reads(&mut w, talk, 30);
         w.app.desk.go(View::Thing(other));
         w.rest();
-        later(&mut w, MINUTE + 30 * SECOND);
+        // After a new start only its newest page is there.
+        w.app.close_and_open(&mut w.all);
+        w.rest();
         w.app.shows.clear();
         w.app.desk.go(View::Thing(talk));
         w.act();

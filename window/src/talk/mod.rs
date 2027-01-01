@@ -58,9 +58,13 @@ pub use models::{Models, NAME as MODELS, TALL, open as choose_model, open_for_ne
 #[cfg(test)]
 mod afar_tests;
 #[cfg(test)]
+mod back_read_tests;
+#[cfg(test)]
 mod back_tests;
 #[cfg(test)]
 mod long_tests;
+#[cfg(test)]
+mod place_tests;
 pub mod may;
 mod opened;
 mod passed;
