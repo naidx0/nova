@@ -269,6 +269,37 @@ fn every_computer_keeps_what_is_for_one_that_is_off_and_hears_it_once() {
     assert_eq!((it.all[STUDIO].outs_heard, it.outs(STUDIO)), (2, it.outs(MAC)));
 }
 
+/// The engine has not answered yet, and says something else meanwhile. What it does not say there is on its way to it.
+#[test]
+fn a_word_that_is_on_its_way_is_not_said_a_second_time() {
+    let mut it = All::new(2);
+    it.signs_in(STUDIO, &["shop.example"], 5);
+    it.rest();
+    it.signs_in(MAC, &["bank.example"], 6);
+    it.app.desk.sign_out(&site("shop.example"), &[STUDIO]);
+    it.rest();
+    assert_eq!([MAC, STUDIO].map(|at| it.all[at].outs_heard), [1, 1]);
+}
+
+/// Somebody put an older Nova on it again. It refuses what it does not know, and is not asked at each news of the others.
+#[test]
+fn a_computer_that_keeps_nothing_hears_it_once_each_time_that_it_is_reached() {
+    let mut it = All::new(2);
+    it.rest();
+    it.goes_off(STUDIO);
+    it.all[STUDIO].signed = None;
+    it.app.desk.sign_out(&site("shop.example"), &[STUDIO]);
+    it.comes_on(STUDIO);
+    for name in ["bank.example", "news.example"] {
+        it.signs_in(MAC, &[name], 6);
+        it.rest();
+    }
+    assert_eq!(it.all[STUDIO].outs_heard, 1);
+    it.goes_off(STUDIO);
+    it.comes_on(STUDIO);
+    assert_eq!(it.all[STUDIO].outs_heard, 2);
+}
+
 /// A press always counts, also where the clock of that computer was wrong when one signed in, and a second time.
 #[test]
 fn a_press_counts_whatever_the_clocks_say() {

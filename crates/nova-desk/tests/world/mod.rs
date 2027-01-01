@@ -1410,17 +1410,19 @@ impl Engine {
                 self.write(vec![Fact::Memory(*it)], vec![]);
                 Outcome::Ok
             }
-            Act::SignOuts(new) => match &mut self.signed {
-                None => no(NoCode::Invalid),
-                Some(it) => {
-                    self.outs_heard += 1;
-                    let all = new.iter().any(|it| it.of == OutOf::All && it.on == self.me.id);
-                    let names = if all { std::mem::take(&mut self.names_all) } else { vec![] };
-                    it.outs = SignOut::last(it.outs.drain(..).chain(new).chain(names));
-                    self.says_signed();
-                    Outcome::Ok
+            Act::SignOuts(new) => {
+                self.outs_heard += 1;
+                match &mut self.signed {
+                    None => no(NoCode::Invalid),
+                    Some(it) => {
+                        let all = new.iter().any(|it| it.of == OutOf::All && it.on == self.me.id);
+                        let names = if all { std::mem::take(&mut self.names_all) } else { vec![] };
+                        it.outs = SignOut::last(it.outs.drain(..).chain(new).chain(names));
+                        self.says_signed();
+                        Outcome::Ok
+                    }
                 }
-            },
+            }
             Act::Know(_) if self.old => no(NoCode::Invalid),
             Act::Know(it) => {
                 let known = matches!(row(&self.file, it.id.0), Some(Fact::Memory(its)) if !it.after(&its));
