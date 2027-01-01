@@ -6,8 +6,8 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use nova_changes::{Book, Shelf, Tools, WROTE};
 use nova_link::Line;
 use nova_model::{
-    Act, ActId, Body, Call, CallState, Do, Down, Got, Item, ItemId, Kind, Ms, No, NoCode, Outcome, RunId, Thing,
-    ThingId, Tool, Who, Wrote,
+    Act, ActId, Body, Call, CallState, Do, Down, Ended, Got, Item, ItemId, Kind, Ms, No, NoCode, Outcome, PlanId,
+    RunId, Thing, ThingId, Through, Tool, Who, Wrote,
     changes::{AskChanges, DoChanges, GotChanges, Holds, Paper, Pull, Span},
     files::{self, FileKind},
 };
@@ -215,6 +215,16 @@ fn message(thing: &Thing, newest: &[Item]) -> String {
     }
 }
 
+/// The job of an item of the talk. The end that tells a whole plan stands for all of that, and its id is a name for it.
+fn of_talk(w: &nova_store::Write, span: Span) -> Result<Span, Error> {
+    let (Span::At(ItemId(id)) | Span::Job(RunId(id))) = span else { return Ok(span) };
+    let Some(item) = w.item(ItemId(id))? else { return Ok(span) };
+    Ok(match &item.body {
+        Body::Ended(Ended { plan: Some(plan), .. }) => Span::Plan(plan.turns[0], plan.turns[1]),
+        _ => item.run.map_or(span, Span::Job),
+    })
+}
+
 impl Host {
     /// The folder that this thread works in.
     pub fn folder_of(self: &Arc<Self>, thing: ThingId) -> Result<PathBuf, No> {
@@ -377,6 +387,29 @@ impl Host {
         Diary { run, notes: Some(notes), noted, early: false, over, ran: false }
     }
 
+    /// A plan is through: which files it changed stands under its last step once git has said it. Where that is none, or nobody
+    /// knows, each step says for itself what it did.
+    pub fn tells_through(self: &Arc<Self>, end: Item, runs: Vec<RunId>, mut it: Through) {
+        let host = self.clone();
+        spawn_blocking(move || {
+            let Ok(book) = host.book(end.thing) else { return };
+            // One that changed nothing is not remembered: mostly the first one reads, and the last one tests.
+            let Some(turns) = book.turns(&runs) else { return };
+            let Ok(own) = book.own(end.thing, Span::Plan(turns[0], turns[1])) else { return };
+            if own.files.is_empty() {
+                return;
+            }
+            (it.turns, it.files, it.unsure) = (turns, own.files, own.unsure);
+            // Said again by each step, when this does not get there.
+            let _ = host.write(Keep::Soon, |w| {
+                let Some(mut item) = w.item(end.id)? else { return Ok(()) };
+                let Body::Ended(ended) = &mut item.body else { return Ok(()) };
+                ended.plan = Some(Box::new(it));
+                w.put_item(item)
+            });
+        });
+    }
+
     /// Asks git, so nobody may wait for it.
     fn book(self: &Arc<Self>, thing: ThingId) -> Result<Arc<Book>, No> {
         self.changes.shelf.book(&self.folder_of(thing)?)
@@ -420,13 +453,27 @@ impl Host {
         let of = |look: &str| self.changes.shelf.with(look);
         Ok(match ask {
             AskChanges::Look { thing, span } => {
+                let asked = span;
                 let known = self.write(Keep::Soon, |w| {
-                    let run = if let Span::At(item) = span { w.item(item)?.and_then(|i| i.run) } else { None };
-                    let words = w.thing(thing)?.map(|it| Ok::<_, Error>(message(&it, &w.newest(thing, 0, 60)?)));
-                    Ok((run.map_or(span, Span::Job), words.transpose()?.unwrap_or_default()))
+                    let span = of_talk(w, asked)?;
+                    let mut about = w.thing(thing)?;
+                    // A whole plan has a name of its own.
+                    if let Span::Plan(..) = span
+                        && let Some(plan) = w.plan(PlanId::of(thing))?.filter(|it| !it.title.is_empty())
+                    {
+                        about.iter_mut().for_each(|it| it.name.clone_from(&plan.title));
+                    }
+                    let words = about.map(|it| Ok::<_, Error>(message(&it, &w.newest(thing, 0, 60)?)));
+                    Ok((span, words.transpose()?.unwrap_or_default()))
                 });
                 let (span, words) = known.map_err(failed)?;
-                GotChanges::Look(Box::new(self.book(thing)?.look(thing, span, &words)?))
+                let mut look = self.book(thing)?.look(thing, span, &words)?;
+                if let (Span::Plan(..), Span::At(end)) = (span, asked) {
+                    (look.span, look.plan) = (Span::Job(RunId(end.0)), true);
+                } else if let Span::Plan(..) = span {
+                    (look.span, look.plan) = (asked, true);
+                }
+                GotChanges::Look(Box::new(look))
             }
             AskChanges::Files { look, from } => GotChanges::Files(of(&look)?.files(&look, from)?),
             AskChanges::Lines { look, file, from, count } => {
@@ -468,7 +515,7 @@ impl Host {
         most: usize,
     ) -> Result<(String, String), No> {
         let host = self.clone();
-        self.looks(move || host.book(thing)?.words(thing, span, most)).await
+        self.looks(move || host.book(thing)?.words(thing, host.span_of(span)?, most)).await
     }
 
     /// Does it once, however often it is asked for: what came of it is kept with its id.
@@ -566,7 +613,15 @@ impl Host {
         self.core().store.act(it, not_yet).ok().map(|(outcome, _)| outcome)
     }
 
-    fn carry_out(self: &Arc<Self>, it: DoChanges) -> Result<(), No> {
+    /// Which jobs these changes are, when they are named by a place in the talk.
+    fn span_of(self: &Arc<Self>, span: Span) -> Result<Span, No> {
+        self.write(Keep::Soon, |w| of_talk(w, span)).map_err(failed)
+    }
+
+    fn carry_out(self: &Arc<Self>, mut it: DoChanges) -> Result<(), No> {
+        if let Some(span) = it.span() {
+            *span = self.span_of(*span)?;
+        }
         if let DoChanges::Switch { thing, name } = &it {
             return self.switch(*thing, name);
         }
@@ -574,6 +629,7 @@ impl Host {
         match it {
             DoChanges::Switch { .. } => Ok(()),
             DoChanges::Keep { thing, span, what, kept } => book.keep(thing, span, &what, kept),
+            DoChanges::KeepOwn { thing, span } => book.keep_own(thing, span),
             DoChanges::Drop { thing, span, what } => book.put_back(thing, span, &what),
             DoChanges::Undo { .. } => book.undo(),
             DoChanges::Commit { thing, span, message, kept } => book.commit(thing, span, &message, kept),

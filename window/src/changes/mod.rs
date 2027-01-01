@@ -90,6 +90,8 @@ struct Pane {
     at: Option<String>,
     /// The file that was pressed. It comes into sight as soon as it is there.
     goal: Option<String>,
+    /// What is surely of the plan is picked as soon as it is there.
+    picks: bool,
     /// The part that an undo brought back. It comes into sight too.
     back: Option<String>,
     /// Lines of it that were chosen: the first and the one after the last.
@@ -365,6 +367,12 @@ pub fn open(nova: &mut Nova, thing: ThingId, item: ItemId, path: Option<&str>) {
     pane.goal = path.map(|p| p.replace('\\', "/"));
     look(nova, thing);
     nova.focus_box();
+}
+
+/// A whole plan, whose last step ended with `item`. What is surely of it is picked. It is committed with the button there.
+pub fn open_plan(nova: &mut Nova, thing: ThingId, item: ItemId) {
+    open(nova, thing, item, None);
+    nova.my::<Changes>().panes.entry(thing).or_default().picks = true;
 }
 
 /// What this session changed, as one left it.
@@ -654,7 +662,7 @@ fn wrote(nova: &mut Nova, thing: ThingId, back: bool) {
     }
     pane.words.retain(|it| !it.words.trim().is_empty());
     // What comes of them is read together with what is being read now.
-    if let Some(Span::Job(run) | Span::Since(run)) = pane.look.as_ref().map(|l| l.span)
+    if let Some(Span::Job(run) | Span::Since(run)) = pane.look.as_ref().filter(|l| !l.plan).map(|l| l.span)
         && !pane.words.is_empty()
     {
         pane.about = Some(run);
@@ -841,12 +849,19 @@ pub fn got(nova: &mut Nova, id: u64, got: Result<Got, No>) {
         (_, Err(no)) if no.code == NoCode::Late => look(nova, thing),
         _ => {}
     }
+    if let Some(pane) = nova.my::<Changes>().panes.get_mut(&thing)
+        && pane.picks
+        && let Some(span) = pane.look.as_ref().filter(|it| it.plan).map(|it| it.span)
+    {
+        pane.picks = false;
+        act(nova, DoChanges::KeepOwn { thing, span });
+    }
     fetch(nova, thing);
 }
 
 fn take_look(pane: &mut Pane, new: Look) {
     if let Span::At(_) = pane.span {
-        pane.span = if new.last { Span::Last } else { new.span };
+        pane.span = if new.last && !new.plan { Span::Last } else { new.span };
     }
     let same = pane.look.as_ref().is_some_and(|old| old.id == new.id && old.commit == new.commit);
     if !std::mem::take(&mut pane.refused) && same {
@@ -960,7 +975,8 @@ pub fn done(nova: &mut Nova, id: ActId, outcome: Outcome) {
             }
             Some(Act::Changes(DoChanges::Drop { .. })) => pane.undone = true,
             Some(Act::Changes(DoChanges::Undo { .. })) => pane.undid = true,
-            None | Some(Act::Changes(DoChanges::Keep { .. } | DoChanges::Ready { .. })) => {}
+            None | Some(Act::Changes(DoChanges::Keep { .. } | DoChanges::KeepOwn { .. } | DoChanges::Ready { .. })) => {
+            }
             // All else was done at GitHub, or changes what one sees of it.
             Some(it) => {
                 pane.pull.fresh = true;

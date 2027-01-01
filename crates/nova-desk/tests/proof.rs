@@ -462,6 +462,28 @@ fn where_nobody_knows_what_changed_nothing_is_green() {
     assert_eq!(t.tests(), is(Stand::Changed, "Changed after the tests"));
 }
 
+/// With a whole plan the same counts for all its turns. What nobody saw in one that was over before the tests ran lay there when
+/// they did, and takes nothing from them.
+#[test]
+fn of_a_plan_only_what_nobody_saw_since_the_tests_takes_the_green() {
+    for (first, last, stands) in
+        [(false, true, is(Stand::Passed, "48 tests passed")), (true, false, is(Stand::Unsaid, "The tests ran"))]
+    {
+        let mut t = Turn::new();
+        t.ended.seen = Some(first);
+        t.wrote("src/till.ts", 3, 1, "").ends();
+        let run = t.run.unwrap();
+        t.again();
+        t.ended.seen = Some(last);
+        let files = vec![nova_model::Wrote { path: "src/till.ts".into(), added: 3, removed: 1, new: false }];
+        let turns = [run, t.run.unwrap()];
+        t.ended.plan = Some(Box::new(Through { from: 1, turns, steps: 2, helpers: 0, took: 54_000, files, unsure: 0 }));
+        t.ran("npm test", "48 passed", "").ends();
+        assert_eq!(t.tests(), stands);
+        assert_eq!(t.proof().unwrap().plan.unwrap(), "2 steps in 54 s");
+    }
+}
+
 #[test]
 fn where_there_was_no_test_none_ran() {
     for (target, result) in [("cargo test nosuch", "0 passed"), ("go test ./...", "no tests")] {

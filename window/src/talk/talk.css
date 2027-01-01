@@ -684,6 +684,7 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 .proof-name { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
 .proof-rest { padding: 4px 0; color: var(--words3); }
 .proof-rest.beside { padding-left: 28px; }
+.proof-read { width: max-content; margin: 8px 0 2px; }
 .proof-by + .proof-by { margin-top: 12px; }
 .proof-number { display: flex; gap: 12px; padding: 7px 0; }
 .proof-number .proof-name { flex: 0 0 150px; padding-top: 2px; }

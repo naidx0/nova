@@ -1691,6 +1691,17 @@ pub fn worked(took: Ms) -> String {
     format!("Done in {}", counts(took.max(1_000)))
 }
 
+/// Behind the files of a plan, of those beside them: Nova cannot tell whose they are.
+pub fn unsure(files: usize) -> String {
+    format!("and {} that others may have changed", many(files, "file", "files"))
+}
+
+/// What a whole plan was: "6 steps in 14 min, 2 by helpers".
+pub fn through(it: &nova_model::Through) -> String {
+    let helpers = if it.helpers > 0 { format!(", {} by helpers", it.helpers) } else { String::new() };
+    format!("{} in {}{helpers}", many(it.steps as usize, "step", "steps"), counts(it.took.max(1_000)))
+}
+
 /// The same however it ended. `fails`: the last run of its tests did.
 pub fn outcome(why: &Why, took: Ms, fails: bool) -> Option<(End, String)> {
     let after = |says: &str| format!("{says} after {}", counts(took.max(1_000)));

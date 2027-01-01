@@ -607,6 +607,7 @@ mod tests {
             steered: None,
             pays: false,
             gave_up: None,
+            plan: None,
             offers: None,
             read: Some(nova_model::sources::Read::default().into()),
         };

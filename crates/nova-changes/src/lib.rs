@@ -31,6 +31,7 @@ pub use git::{Gh, Heard, NO_GH, Own, Program, Result, Said, find};
 pub use parcel::{Weighs, is_key};
 pub use patch::is_picture;
 pub use repo::LARGE;
+pub use see::Surely;
 
 use came::Last;
 use git::no;

@@ -16,7 +16,7 @@ use crate::{
 };
 use nova_model::{
     Body, Copying, How, Item, ItemId, Kind, Mark, NoCode, Pick, PlanId, Row, RunId, Said, Sent, StepId, Thing, ThingId,
-    Want, What as Doing, Who, Why, Work, called,
+    Through, Want, What as Doing, Who, Why, Work, called,
     plans::{By, DoPlan, Elsewhere, Holds, Plan, STEPS, Set, State, Step, TITLE, Then as Next, WORDS, What},
     tools::{PlanState, WantStep, is, short},
 };
@@ -56,6 +56,9 @@ struct Behind {
     /// The message that it began with, and the one that it is at.
     first: ItemId,
     item: ItemId,
+    /// The message of its first try, when the thread of the plan did that one too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tried: Option<ItemId>,
     /// While a correction waits, Stop must still reach the work it corrects.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     previous: Option<ItemId>,
@@ -405,13 +408,18 @@ impl Host {
             }
             all.sort();
             all.dedup();
-            let mut orders = vec![];
+            let (mut orders, mut through) = (vec![], vec![]);
             for id in all {
+                let was = w.plan(id)?.is_some_and(|it| is_through(&it));
                 orders.extend(look(w, self, id, &core.receipts)?);
+                if !was && let Some(it) = w.plan(id)?.filter(is_through) {
+                    through.extend(comes_to(w, &it)?);
+                }
             }
-            Ok(orders)
+            Ok((orders, through))
         });
-        let Ok((orders, news)) = looked else { return };
+        let Ok(((orders, through), news)) = looked else { return };
+        through.into_iter().for_each(|(end, runs, it)| self.tells_through(end, runs, it));
         for (thing, order) in orders {
             self.order(core, thing, order);
         }
@@ -434,6 +442,43 @@ impl Host {
             wants(w, (self, &places), &me, call, want)
         })
     }
+}
+
+fn is_through(it: &Plan) -> bool {
+    !it.steps.is_empty() && it.steps.iter().all(|step| step.state == State::Done)
+}
+
+/// What a plan came to that is through, without the files: its last end, all its turns, and the rest. Nothing for
+/// one of which the thread itself did one step or none, for there the turn says it all.
+fn comes_to(w: &Write, it: &Plan) -> Result<Option<(Item, Vec<RunId>, Through)>> {
+    let thing = it.thing;
+    let (mut first, mut end) = (None::<Item>, 0);
+    let here: Vec<_> = it.steps.iter().filter(|step| step.thing == Some(thing)).collect();
+    for step in &here {
+        let Some(behind) = w.kept::<Behind>(BEHIND, step.id.0)? else { return Ok(None) };
+        let Some(began) = w.item(behind.tried.unwrap_or(behind.first))? else { return Ok(None) };
+        end = end.max(behind.end);
+        first = first.filter(|it| it.n <= began.n).or(Some(began));
+    }
+    let Some(from) = first.filter(|_| here.len() > 1).map(|it| it.n) else { return Ok(None) };
+    let Some(last) = w.newest_before(thing, 0, end + 1, 1)?.pop().filter(|it| it.n == end) else { return Ok(None) };
+    let (mut took, mut runs, mut before) = (0, vec![], end + 1);
+    loop {
+        let all = w.newest_before(thing, from, before, 500)?;
+        let Some(oldest) = all.last() else { break };
+        before = oldest.n;
+        for item in &all {
+            if let Body::Ended(it) = &item.body {
+                took += it.took;
+                runs.extend(item.run);
+            }
+        }
+    }
+    runs.reverse();
+    let helpers = it.steps.iter().filter(|step| step.thing.is_some_and(|it| it != thing)).count() as u32;
+    let Some(turns) = last.run.map(|it| [it; 2]) else { return Ok(None) };
+    let it = Through { from, turns, steps: it.steps.len() as u32, helpers, took, files: vec![], unsure: 0 };
+    Ok(Some((last, runs, it)))
 }
 
 /// After a start, once every turn that was cut off has its end.
@@ -816,8 +861,20 @@ fn begin(
                 let depth = w.chain(home.id)?.depth + 1;
                 w.set_chain(thing, Chain { by: Some(home.id), depth, hops: 0 })?;
             }
-            let behind =
-                Behind { first: item, item, previous: None, original: None, again: 0, says: None, told: false, end: 0 };
+            let was = step.before.first().is_some_and(|it| thing == home.id && it.thing == Some(thing));
+            let was = if was { w.kept::<Behind>(BEHIND, step.id.0)? } else { None };
+            let tried = was.map(|it| it.tried.unwrap_or(it.first));
+            let behind = Behind {
+                first: item,
+                item,
+                tried,
+                previous: None,
+                original: None,
+                again: 0,
+                says: None,
+                told: false,
+                end: 0,
+            };
             w.keep(BEHIND, step.id.0, Some(&behind))?;
             w.keep(DOES, thing.0, Some(&Does { plan, step: step.id }))?;
             // An agent may have written them, and what other steps came to stands behind them.
@@ -871,8 +928,17 @@ pub fn begins_there(
                 copy: false,
             };
             tools::afar::begins_there(w, &tools::afar::Home { me: &home, space, on, repo }, start)?;
-            let behind =
-                Behind { first: item, item, previous: None, original: None, again: 0, says: None, told: false, end: 0 };
+            let behind = Behind {
+                first: item,
+                item,
+                tried: None,
+                previous: None,
+                original: None,
+                again: 0,
+                says: None,
+                told: false,
+                end: 0,
+            };
             w.keep(BEHIND, step.id.0, Some(&behind))?;
             w.keep(DOES, thing.0, Some(&Does { plan, step: step.id }))?;
             (step.state, step.thing) = (State::Works, Some(thing));
@@ -910,8 +976,17 @@ pub fn goes_to(
             other.on.clone_from(&to);
         }
     }
-    let behind =
-        Behind { first: item, item, previous: None, original: None, again: 0, says: None, told: false, end: 0 };
+    let behind = Behind {
+        first: item,
+        item,
+        tried: None,
+        previous: None,
+        original: None,
+        again: 0,
+        says: None,
+        told: false,
+        end: 0,
+    };
     w.keep(BEHIND, step.id.0, Some(&behind))?;
     w.keep(DOES, new.0, Some(&Does { plan: it.id, step: step.id }))?;
     if let Some(step) = it.steps.iter_mut().find(|other| other.id == step.id) {

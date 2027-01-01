@@ -420,3 +420,64 @@ fn a_job_that_goes_on_and_one_that_was_cut_off_are_told_apart() {
     assert_eq!(says(Span::Job(run)), "The agent was cut off here. This is how it was left.");
     assert_eq!(says(Span::Since(run)), "The agent still works. This is how it is so far.");
 }
+
+/// A plan is read as its first job to its last. What another session or the person did in the same folder meanwhile is not
+/// counted for it, and not taken for the commit. Where nobody can tell whose it is, it is only said how many that are.
+#[test]
+fn of_a_plan_only_what_is_surely_its_own_counts_and_is_kept() {
+    let w = World::new();
+    let [first, second, theirs, later] = [(); 4].map(|()| nova_model::RunId::new());
+    let step = |run, file: &str, text: &str| {
+        w.write(file, text);
+        w.book.step(run, None, Some(&w.root.join(file)), "").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    };
+    w.book.begins(w.thing, first).unwrap();
+    step(first, "a.txt", TWO);
+    w.book.begins(ThingId::new(), theirs).unwrap();
+    step(theirs, "theirs.txt", "by the other\n");
+    step(theirs, "both.txt", "by the other\n");
+    w.book.ends(first).unwrap();
+    // The person writes by hand, between two steps and while one goes on, and in a file of the plan too.
+    w.write("by hand.txt", "one\n");
+    w.book.begins(w.thing, second).unwrap();
+    step(second, "plan.txt", "one\ntwo\n");
+    // Neither has a line: an empty file, and one that is no text.
+    step(second, "empty.txt", "");
+    step(second, "raw.bin", "\0one");
+    step(second, "raw.bin", "\0two");
+    step(second, "by both.bin", "\0one");
+    w.write("by both.bin", "\0by hand");
+    step(second, "both.txt", "by the other\nby the plan\n");
+    step(second, "mixed.txt", "by the plan\n");
+    w.write("mixed.txt", "by the plan\nby hand\n");
+    w.write("by hand too.txt", "one\n");
+    w.book.ends(theirs).unwrap();
+    w.book.ends(second).unwrap();
+    // What the session did after the plan is not of the plan either.
+    w.book.begins(w.thing, later).unwrap();
+    step(later, "later.txt", "one\n");
+    w.book.ends(later).unwrap();
+
+    let plan = Span::Plan(first, second);
+    let own = w.book.own(w.thing, plan).unwrap();
+    let files: Vec<_> = own.files.iter().map(|it| (&*it.path, it.added, it.removed)).collect();
+    assert_eq!(files, [("a.txt", 2, 2), ("plan.txt", 2, 0), ("empty.txt", 0, 0), ("raw.bin", 0, 0)]);
+    assert_eq!(own.unsure, 5, "both.txt, mixed.txt, by both.bin and the two by hand");
+
+    w.book.keep_own(w.thing, plan).unwrap();
+    let look = w.look(plan);
+    let kept: Vec<_> = look.files.iter().filter(|it| it.kept || it.parts.iter().any(|p| p.kept == Kept::All)).collect();
+    let all = ["a.txt", "plan.txt", "empty.txt", "raw.bin"];
+    assert_eq!(kept.iter().map(|it| &*it.path).collect::<Vec<_>>(), all, "{look:#?}");
+    assert!(look.files.iter().all(|it| it.path != "theirs.txt" && it.path != "later.txt"));
+    // One press takes it back.
+    w.book.undo().unwrap();
+    assert_eq!(w.look(plan).kept, 0);
+    w.book.keep_own(w.thing, plan).unwrap();
+    w.book.commit(w.thing, plan, "The plan", w.look(plan).kept).unwrap();
+    assert_eq!(
+        w.git(&["show", "--name-only", "--format="]).split_whitespace().collect::<Vec<_>>(),
+        ["a.txt", "empty.txt", "plan.txt", "raw.bin"]
+    );
+}

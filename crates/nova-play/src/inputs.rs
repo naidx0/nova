@@ -674,6 +674,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         ChangesKeep => {
             return send(change(DoChanges::Keep { thing: gone, span: Span::Last, what, kept: true }), missing);
         }
+        ChangesKeepOwn => return send(change(DoChanges::KeepOwn { thing: gone, span: Span::Last }), missing),
         ChangesDrop => return send(change(DoChanges::Drop { thing: gone, span: Span::Last, what }), missing),
         ChangesUndo => return send(change(DoChanges::Undo { thing: gone }), missing),
         ChangesCommit => {

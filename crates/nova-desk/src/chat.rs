@@ -480,6 +480,8 @@ pub(crate) struct Chat {
     hand: Option<u64>,
     /// Where the open chapter of the turn that goes on begins. Those before it are folded.
     pub(crate) chapter: u64,
+    /// Of each plan that is through the place of its first message and of its last end.
+    pub(crate) throughs: Vec<(u64, u64)>,
     /// From where on the lines of each chapter stand, by its first place.
     lines_from: RefCell<BTreeMap<u64, u64>>,
     /// The lines that count with one step alone, and that step.
@@ -2398,6 +2400,16 @@ impl Chat {
         if late != self.late || dirty.iter().any(|n| self.is_late(*n)) {
             (self.late, first, last) = (late, 0, u64::MAX);
         }
+        // A plan that is through is told under its last step, and no longer under each of them.
+        let all_of_them: Vec<u64> =
+            if first == 0 && last == u64::MAX { (self.from()..self.end()).collect() } else { vec![] };
+        for n in dirty.iter().chain(&all_of_them).copied() {
+            let Some(from) = self.at(n).and_then(crate::proof::through).map(|it| it.from) else { continue };
+            if !self.throughs.contains(&(from, n)) {
+                self.throughs.push((from, n));
+                first = first.min(from);
+            }
+        }
         let other = self.judges(dirty);
         let mut all = vec![];
         let dirty = if other.is_empty() {
@@ -2600,7 +2612,7 @@ impl Chat {
                     new.push(slot(n, END + 2, item.id, Part::Saw, clean && made.get(&id) == Some(&saw)));
                     now_made.push((id, saw));
                 }
-                if !files.is_empty() {
+                if !files.is_empty() && !self.is_told_later(n) {
                     let (id, files) = (RowId { item: item.id, part: Part::Files }, Made::Files(files, proof));
                     new.push(slot(n, END + 3, item.id, Part::Files, made.get(&id) == Some(&files)));
                     now_made.push((id, files));
@@ -3755,6 +3767,9 @@ impl Chat {
 
     /// What the turn that ends here changed, by file, in the order it was touched.
     fn files(&self, end: &Item) -> Vec<File> {
+        if let Some(plan) = crate::proof::through(end) {
+            return plan.files.clone();
+        }
         let mut files: Vec<File> = vec![];
         let wrote = self.before(end.n).filter(|i| i.run == end.run).filter_map(|i| match &i.body {
             Body::Call(call) if call.tool == Tool::Write => Some((call, call.changes?)),
