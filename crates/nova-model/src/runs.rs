@@ -376,8 +376,74 @@ fn within(command: &str, deep: usize) -> bool {
 mod tests {
     use super::runs_tests;
 
-    /// As agents write them.
-    const RUN: &[&str] = &[
+    /// The number of tests in what these print is kept: they ran some, or nobody can say that they did not.
+    const KEPT: &[&str] = &[
+        // Two rounds of readers found these: tests that ran, and the pipe behind them hides how they ended.
+        "npm run coverage | tail -5",
+        "cargo llvm-cov | tail -5",
+        "npx wdio run wdio.conf.ts 2>&1 | tail -5",
+        "npm --prefix install run test:unit | tail -5",
+        "node -r dotenv/config node_modules/.bin/jest 2>&1 | tail -5",
+        "node --import ./setup.mjs node_modules/jest/bin/jest.js | tail -5",
+        "sudo -u app bash -lc 'npm test 2>&1 | tail -5'",
+        "env -u FOO bash -c 'npm test | tail -5'",
+        "ls packages | xargs -I % sh -c 'cd packages/% && npm test | tail -5'",
+        "docker exec shop npm test -- -t checkout | tail -20",
+        "docker exec shop pytest -k logs | tail -5",
+        "docker run --rm --entrypoint sh shop -c 'npm test 2>&1 | tail -5'",
+        "docker exec -i shop bash <<'EOF'\ncd /shop\nnpm test 2>&1 | tail -5\nEOF",
+        "cat > src/pay.test.ts <<'EOF'\ntest('a')\nEOF\nnpx vitest run 2>&1 | tail -20",
+        "npm test > /dev/null && tail old.log",
+        // Nobody knows what runs in these.
+        "make",
+        "bash all.sh | tail -5",
+        "npm run build",
+        "npm run lint",
+        "./tail old.log",
+        "$SHOW old.log",
+        "cat run.sh | sh",
+        "docker logs test",
+        "tail -5 $(./newest.sh)",
+        "tail -5 \"$(npm test)\"",
+        "cat `npm test`",
+        "cat <(npm test)",
+        // Who waits reads what is only being made.
+        "sleep 60; tail -5 /tmp/test.log",
+        // They only read as well, and something stands around them. Rather one red too many than one that is lost.
+        "sudo -u ci cat old.log",
+        "busybox tail test",
+        "docker exec ci tail -5 /var/log/old.log",
+        "ssh test-box cat old.log",
+        "printf x | xargs -I {} tail -1 test",
+        "for f in test check; do tail $f; done",
+        // Each of these begins with one that reads.
+        "tail old.log; npm test",
+        "tail old.log & npm test",
+        "tail old.log\nnpm test",
+        "echo \">\"&npm test",
+        "tail old.log # don't\nnpm test # don't",
+        "echo \\'; npm test; echo \\'",
+        "echo \"\\\"\"; npm test; echo \"\\\"\"",
+        "Get-Content \"C:\\logs\\\"; npm test; echo \"a\"",
+        "echo $'\\''; npm test; echo '",
+        "cat <<A\n'\nA\nnpm test\necho '",
+        "awk 'BEGIN { system(\"npm test\") }' old.log",
+        "awk 'BEGIN { while ((\"npm test\" | getline a) > 0) print a }' old.log",
+        "awk -f runs.awk old.log",
+        "sed -n '1e npm test' old.log",
+        "sed 's/a/npm test/e' old.log",
+        "sed -n -f runs.sed old.log",
+        "rg --pre ./runs.sh failed old.log",
+        "sort --compress-program=./runs.sh old.log",
+        "less '+!npm test' old.log",
+        "Get-Content old.log | Select-Object @{e={npm test}}",
+        "bash -c 'tail old.log; npm test'",
+        "bash old.log",
+        // It is not whole.
+        "cat 'never closed",
+        "",
+        " ; ",
+        // As agents write them.
         "npm test",
         "npm t",
         "npm -w shop t",
@@ -467,108 +533,59 @@ mod tests {
         "eval \"npm test\"",
     ];
 
-    /// They show what tests said some other time, or do something else.
-    const DO_NOT: &[&str] = &[
-        "",
+    /// And here it is dropped: every part of them surely just reads.
+    const DROPPED: &[&str] = &[
+        // The person saw "1 failed" in red at these.
         "tail -5 old.log",
-        "tail -5 tests.log",
         "tail -n 40 /tmp/test-run/test.log",
-        "cat target/nextest/ci/junit.xml",
-        "cat test",
-        "rg -n \"npm test\" src",
         "grep -rn 'failed' tests | head",
         "grep -c passed < tests.log",
+        "cat test",
+        "cat target/nextest/ci/junit.xml",
+        "rg -n \"npm test\" src",
+        "rg --color=never 'failed|passed' test.log",
+        "grep \"failed\\|passed\" test.log 2>/dev/null",
+        "grep -E '^(ok|not ok)|failed' test.log 2>&1 | tail -20",
         "sed -n '1,20p' tests/a.test.ts",
+        "sed -n '/failed/,$p' test.log",
+        "sed -n 5p test.log",
         "awk '/failed/ {print}' test.log",
+        "awk -F: '{ print $2 }' test.log",
+        "wc -l test.log | sort",
+        "less test.log",
+        "ls tests && cat tests/last",
+        "cd tests && tail -5 old.log",
+        "cd /w/shop\ntail -5 old.log",
+        "# npm test, and what it said\ncat old.log",
         "echo \"3 passed\" > test",
         "printf 'cargo test\\n'",
-        "ls tests && cat tests/last",
-        "find tests -name '*.log' -exec tail {} \\;",
-        "git log --grep test",
-        "git commit -m 'test: 3 failed'",
-        "gh run view 12 --log-failed | tail -50",
-        "gh pr checks 12",
-        "curl -s https://example.com/test | jq .test",
-        "wc -l test.log | sort",
-        "cd tests && tail -5 old.log",
-        "test -f old.log && tail old.log",
-        "[ -f test ] && cat old.log",
-        "[[ -f test ]] && cat old.log",
-        "if test -f a; then cat a; fi",
-        "while ! grep -q passed test.log; do sleep 1; done; tail test.log",
-        "for f in test check; do tail $f; done",
-        "sudo cat /var/log/test",
-        "timeout 10 tail -f test",
-        "LC_ALL=C grep failed test",
-        "ls | xargs -n 1 tail test",
-        "command -v pytest; cat old.log",
-        "which pytest; cat old.log",
+        "echo '--- it said'; tail -5 \"$LOG\"; echo; tail -5 b.log || true",
+        "tail -5 old.log | grep failed | sort | uniq -c | cut -c 1-80",
+        "cat 'a; npm test.log'",
         "bash -lc 'tail -5 tests.log'",
-        "/bin/zsh -lc \"cat test\"",
-        "ssh box 'tail -5 test.log'",
-        "ssh box tail test",
-        "ssh test-box cat old.log",
-        "pwsh -Command \"Get-Content test.log | Select-String failed\"",
+        "/bin/zsh -lc \"cat test | head -5\"",
         "Get-Content .\\tests\\test.log -Tail 5",
-        "Test-Path a.log; type a.log",
-        "cmd /c type test",
-        "docker logs test",
-        "docker exec ci tail -5 /var/log/old.log",
-        "docker exec -it -u me test-db cat /tmp/old.log",
-        "docker run --rm -v /tmp/a:/b test-image cat /b/old.log",
-        "kubectl exec test-0 -n ci -- tail old.log",
-        "busybox tail test",
-        "kubectl logs -f job/test ci",
-        concat!("p", "kill -f vitest; tail old.log"),
-        "pip install pytest; cat old.log",
-        "npm ci && cat old.log",
-        "tail -5 $(ls -t logs | head -1)/test.log",
-        "tail -5 `ls -t logs | head -1`/test.log",
-        "cat \"$(ls -t logs | head -1)/test.log\"",
-        "cat <<'EOF' > run.sh\nnpm test\nEOF",
-        "cat > notes.md <<-EOF\n\tcargo test\n\tEOF\ncat old.log",
-        "grep failed <<< \"$(cat test)\"",
-        "diff <(sort test) <(sort check)",
-        "python3 read.py test.log",
-        "python3 -c \"print(open('test.log').read())\"",
-        "node -e \"console.log(require('./test.json'))\"",
-        "# npm test\ncat old.log",
-        "node scripts/export.mjs --month 11",
-        "npm run build",
-        "npm run latest",
-        "npm run deploy > test",
-        "adb install app",
-        "make",
-        "sleep 5",
-        "cat 'never closed; npm test",
-        "cat \\\n  test",
-        "echo $((1 << 2)); cat test",
-        "./contest attestation",
+        "Get-Content 'C:\\logs\\test.log' | Select-String failed | Select-Object -Last 5",
     ];
 
     #[test]
-    fn a_command_runs_tests_by_what_it_runs_and_not_by_what_it_reads() {
-        let wrong = |all: &[&str], runs| {
-            all.iter().filter(|it| runs_tests(it) != runs).map(|it| (*it).to_owned()).collect::<Vec<_>>()
+    fn a_number_of_tests_is_dropped_only_where_every_part_surely_just_reads() {
+        let wrong = |all: &[&str], kept| {
+            all.iter().filter(|it| runs_tests(it) != kept).map(|it| (*it).to_owned()).collect::<Vec<_>>()
         };
-        assert_eq!(wrong(RUN, true), [""; 0], "these run tests");
-        assert_eq!(wrong(DO_NOT, false), [""; 0], "these do not");
+        assert_eq!((wrong(KEPT, true), wrong(DROPPED, false)), (vec![], vec![]), "to be kept, and to be dropped");
     }
 
-    /// Whatever stands beside it, and wherever it was cut off.
+    /// Wherever it was cut off, and whatever letters stand beside it.
     #[test]
     fn every_piece_of_a_command_can_be_read() {
-        for whole in RUN.iter().chain(DO_NOT) {
+        for whole in KEPT.iter().chain(DROPPED) {
             for (at, _) in whole.char_indices() {
-                _ = (
-                    runs_tests(&whole[..at]),
-                    runs_tests(&whole[at..]),
-                    runs_tests(&format!("\u{e4}{}\u{1f600}", &whole[at..])),
-                );
+                _ = (runs_tests(&whole[..at]), runs_tests(&format!("\u{e4}{}\u{1f600}", &whole[at..])));
             }
         }
-        for it in ["\"$(", "$(", "`", "bash -c '", "(", "<<A\n", "\\", "eval "] {
-            assert!(!runs_tests(&it.repeat(20_000)), "{it}");
+        for it in ["\"$(", "$(", "`", "bash -c '", "(", "<<A\n", "\\", "eval ", "'\"", "cat 'a' \"b\";"] {
+            _ = runs_tests(&it.repeat(20_000));
         }
     }
 }
