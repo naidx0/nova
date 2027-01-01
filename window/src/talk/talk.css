@@ -710,6 +710,8 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 .if-narrow { display: none; }
 @container pane (max-width: 700px) { .if-wide { display: none; } .if-narrow { display: inline; } }
 .goes-on { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* Copy and the time reach 9 under the last row. */
+.goes-on.after-told { padding-top: 17px; }
 .goes-on-says { color: var(--words2); }
 .changed .lines { gap: 6px; }
 .card { display: inline-grid; vertical-align: top; max-width: 100%; padding: 14px 18px 14px 14px; gap: 4px; border-radius: var(--r-pane); background: var(--raised); }
@@ -1398,6 +1400,7 @@ a.named:hover { background: var(--pressed); }
 .answers.line { display: flex; align-items: center; gap: 8px; overflow: hidden; }
 .answers.line .act.pill { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; height: 32px; align-items: center; justify-content: center; }
 .answers.line .pill .fades { margin-right: -14px; }
+.answers.line .pill > kbd { order: -1; }
 .line.two .pill { min-width: 30%; }
 .line.two .pill.main { flex-grow: 1; min-width: 0; }
 .act.bare.always { flex: none; }

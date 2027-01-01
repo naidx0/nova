@@ -588,6 +588,10 @@ fn end_turn(
     ended.model = ended.model.or(answers.and_then(|it| it.model));
     ended.agent = of_account(&turn.agent).0.into();
     let end = turn.at + ended.took;
+    // It worked only until it asked, and from the answer on. All else of it lies between the same two moments.
+    ended.took = (ended.took - w.thing(thing)?.map_or(0, |it| it.times.waited(end))).max(ended.took.min(1));
+    let now = w.now;
+    w.change_thing(thing, |it| it.times.next_turn(now))?;
     w.keep::<Stood>(STOOD, thing.0, None)?;
     // Somebody else was to go on with it, so it does not matter how this one came to its end, unless it was through.
     if ended.why == Why::Done {

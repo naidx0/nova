@@ -4142,9 +4142,10 @@ impl Desk {
         self.chat(thing).map(Chat::tally)
     }
 
-    /// Since when its turn goes on.
+    /// Since when its turn goes on, without the time in which it waited for the person.
     pub fn began(&self, thing: ThingId) -> Option<Ms> {
-        self.chat(thing)?.began()
+        let times = self.thing(thing).map(|it| &it.times).filter(|it| it.turn.is_some());
+        times.and_then(nova_model::Times::works_since).or_else(|| self.chat(thing)?.began())
     }
 
     /// What the agent does this moment, and since when. The talk has what it did.

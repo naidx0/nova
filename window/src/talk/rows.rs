@@ -87,6 +87,8 @@ struct Shown {
     last_step: bool,
     /// The first and the last of those that lie in one block.
     ends: [bool; 2],
+    /// It is the only step under its head, and that says the same of it.
+    said_above: bool,
     /// How deep it stands in a turn that was opened.
     inside: u8,
     /// It is a part of work that goes on.
@@ -763,6 +765,19 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
         } else {
             [false; 2]
         },
+        said_above: {
+            let came = match &row.is {
+                Is::Work(it) if row.inside == nova_desk::BLOCK => it.came(),
+                Is::Live { it, .. } => Some(&*it.came).filter(|it| !it.is_empty()),
+                _ => None,
+            };
+            let near = |i: Option<usize>| i.filter(|_| came.is_some()).and_then(|i| nova.desk.row(thing, i));
+            let only = near(Some(i + 1)).is_none_or(|it| it.inside < row.inside);
+            near(i.checked_sub(1)).filter(|_| only).is_some_and(|it| match it.is {
+                Is::Head { figure, .. } | Is::Chapter { figure, .. } | Is::Quiet { figure, .. } => Some(figure) == came,
+                _ => false,
+            })
+        },
         inside: row.inside,
         works: (row.inside > 0 || matches!(row.is, Is::Passed { .. })) && !row.over,
         first: i == 0 && !nova.desk.around(thing).older,
@@ -1219,7 +1234,7 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
             _ = ui!(retain doc, node => <div class="made-routine">{|doc: &mut Document, at| control::settings::piece(doc, at, nova, set, &key)}</div>);
         }
         Is::Work(it) if shown.inside == nova_desk::BLOCK && (it.tool.is_some() || it.thought) => {
-            _ = opened::step(doc, node, nova, (thing, id), &it, shown.ends)
+            _ = opened::step(doc, node, nova, (thing, id), &it, shown.ends, shown.said_above)
         }
         Is::Thinks { text, open, live } => _ = opened::thinks(doc, node, nova, (thing, id), &text, [open, live]),
         Is::Service { key, name, says, figure, open, .. } => {
@@ -1274,6 +1289,10 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
             )
         }
         Is::Rest { kinds, about, open, .. } => _ = rest(doc, node, nova, (thing, id), &kinds, about, open),
+        Is::Live { it, .. } if shown.said_above => {
+            let it = nova_desk::Now { came: String::new(), ..it.clone() };
+            opened::live(doc, node, (thing, id), &it, lacks(nova, thing, id))
+        }
         Is::Live { it, .. } => opened::live(doc, node, (thing, id), it, lacks(nova, thing, id)),
         Is::Head { says, works, wrong, figure, changes, open } => {
             let says = nova.desk.by_name(thing, &words::citations(says, false)).into_owned();
@@ -2385,7 +2404,7 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
         }
         if let Some(it) = gone { <div class="talk-row"><p class="ended talk-later">{words::shows_when(&it.nick)}</p></div> }
         else if let Some(why) = trouble { <div class="talk-row">{|doc: &mut Document, at| ended(doc, at, &why)}</div> }
-        if !ways.is_empty() || later.is_some() { <div class="talk-row goes-on">
+        if !ways.is_empty() || later.is_some() { <div class="talk-row goes-on" class:after-told={ends_told(nova, thing)}>
             if let Some((id, says)) = later {
                 <span class="goes-on-says" role="status">{says}</span>
                 <button id="goes-not" class="act" on:click={press(move |n| n.act_then_type(|d| d.undo(id)))}>{words::DO_NOT}</button>
