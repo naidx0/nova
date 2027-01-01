@@ -284,7 +284,7 @@ mod breaks {
 /// Another computer: that it is away has to be certain before anybody says so.
 mod unsure {
     use nova_link::{AWAY, COMING, Later, Missed, Road, Stream, connect, connect_window, until_known};
-    use nova_model::{Down, Get, Host, HostId, InFront, PROTOCOL, StartId, ThingId, Up};
+    use nova_model::{Down, Get, Host, HostId, InFront, PROTOCOL, StartId, ThingId, Up, terminal::TerminalUp};
     use std::{io, sync::Arc, time::Duration};
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex},
@@ -456,6 +456,41 @@ mod unsure {
             up.say(None, Up::Get { id: 3, get: show() });
             assert_eq!(asked(&mut pipe).await, 3, "the first greeting: {first}");
         }
+    }
+
+    /// The window says again what still counts, once it knows that the line is back.
+    #[tokio::test(start_paused = true)]
+    async fn what_one_types_into_a_terminal_goes_there_while_its_line_stands() {
+        let ((road, pipes, _dials), host) = (there(), HostId::new());
+        let (mut up, mut down) = connect_window(road.clone(), "window", Arc::default());
+        let mut pipe = welcomes_as(&pipes, host).await;
+        assert!(matches!(down.recv().await, Some(Down::Welcome { .. })));
+        up.welcomed();
+        drop(pipe);
+        assert_eq!(down.recv().await, says(COMING));
+        let (next, stream) = duplex(4096);
+        pipes.send(stream).expect("the window dials");
+        pipe = next;
+        // Its dial has come through, and the greeting has not.
+        sleep(Duration::from_secs(3)).await;
+        let (pen, run) = (uuid::Uuid::now_v7(), nova_model::RunId::new());
+        let types = |at, bytes: &[u8]| Up::Terminal {
+            thing: ThingId::new(),
+            up: TerminalUp::Type { pen, run, at, bytes: bytes.to_vec() },
+        };
+        up.say(None, types(0, b"one"));
+        greets(&mut pipe, host).await;
+        assert!(matches!(down.recv().await, Some(Down::Welcome { .. })));
+        up.welcomed();
+        up.say(None, types(3, b"two"));
+        let first = loop {
+            let mut words = vec![0; pipe.read_u32_le().await.expect("size") as usize];
+            pipe.read_exact(&mut words).await.expect("message");
+            if let Ok(Up::Terminal { up: TerminalUp::Type { bytes, .. }, .. }) = serde_json::from_slice(&words) {
+                break bytes;
+            }
+        };
+        assert_eq!(String::from_utf8_lossy(&first), "two");
     }
 
     /// It said goodbye, so nobody has to wait for anything but the patience.
