@@ -383,7 +383,8 @@ fn no_sign_is_missing_on_the_screen_while_they_go_to_the_system_and_come_back() 
     let ends = watches(signs.min_by_key(|it| it[1]).expect("a sign"));
     it.lives(1600);
     let (mut turns, mut when) = (0, vec![]);
-    for _ in 0..12 {
+    // A busy computer needs longer until they are at rest: with twelve tries it was there and back 8 times, and nothing was wrong.
+    while turns < 12 && when.len() < 2 * 40 {
         when.push(("to us", clock()));
         it.s.window.rate.far = true;
         it.lives(120);
@@ -455,7 +456,9 @@ fn one_in_a_list(s: &mut Screen) {
 /// does not wait for the system, so for a moment it may be there twice.
 #[test]
 fn a_sign_that_moves_on_is_never_missing_on_the_screen() {
-    let Some(mut it) = Real::with(1.0, one_in_a_list) else { return };
+    // Only a window that has drawn says which signs the system may have.
+    let Some(mut it) = Real::with(1.0, |_| ()) else { return };
+    one_in_a_list(&mut it.s);
     let list = it.s.one(".one-in-a-list");
     it.s.window.ui.set_scroll(list, 0.0, 100.0);
     it.lives(1000);
@@ -504,8 +507,8 @@ fn a_sign_that_moves_on_is_never_missing_on_the_screen() {
             }
             it.lives(12);
         }
-        turns += usize::from(had && it.places().is_empty());
         it.lives(120);
+        turns += usize::from(had && it.places().is_empty());
     }
     let all = ends();
     let [_, middle, _] = lights(&all);
