@@ -3076,6 +3076,8 @@ impl Chat {
             let on = |it: &Slot| it.id.part == Part::Job || helps(it) && self.at(it.n).is_some_and(is_live);
             let helps_on = |it: &Slot| !self.shut.contains(&id) && on(it);
             let (wrong, figure, changes) = crate::story::came_of(&steps, &self.wrong);
+            // What failed is said once: by what is shut over it, or where it stands.
+            let figure = if open && wrong { String::new() } else { figure };
             let says = text[cut..].trim_end().to_owned();
             let head = Made::Head { says, works, wrong, figure, changes, open };
             let slot = Slot { order: slots[at].order + 1, id, version: version(id, &head), ..slots[at] };
@@ -3234,7 +3236,8 @@ impl Chat {
                 None
             };
             let says = one.map_or_else(|| words::activity(done.into_iter(), false), |it| it.words().to_owned());
-            let line = Made::Quiet { says, wrong: !failed.is_empty(), figure: failed, reads: vec![], open };
+            let (wrong, figure) = (!failed.is_empty(), if open { String::new() } else { failed });
+            let line = Made::Quiet { says, wrong, figure, reads: vec![], open };
             let at = gone[0].0;
             if alone {
                 self.lines_of_one.borrow_mut().insert(id, slots[at].id);
