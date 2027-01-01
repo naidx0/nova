@@ -2977,7 +2977,7 @@ impl Chat {
             let until = behind.find(|i| self.parts_heads(i)).map_or(u64::MAX, |i| i.n);
             let to = slots.iter().skip(at + 1).position(|it| it.n >= until).map_or(slots.len(), |more| at + 1 + more);
             let in_it = |it: &Slot| it.inside > 0 || helps(it);
-            let Some(cut) = nova_model::last_sentence(text).filter(|_| slots[at + 1..to].iter().any(in_it)) else {
+            let Some(cut) = nova_model::heads_what_comes(text).filter(|_| slots[at + 1..to].iter().any(in_it)) else {
                 at = to;
                 continue;
             };
@@ -3066,7 +3066,7 @@ impl Chat {
                 places.clone().filter_map(|n| self.at(n)).any(is)
             };
             let headed = first.checked_sub(1).and_then(|n| self.at(n)).is_some_and(
-                |i| matches!(&i.body, Body::Words { text, .. } if nova_model::last_sentence(text).is_some()),
+                |i| matches!(&i.body, Body::Words { text, .. } if nova_model::heads_what_comes(text).is_some()),
             );
             let past = RowId { item: slots[lines[0].0].id.item, part: Part::Past };
             // Where something in it is open the line stays as it was, and only who opens the head has all of them.

@@ -393,9 +393,13 @@ pub fn step_name(text: &str) -> Option<StepName> {
     Some(StepName { name, rest: rest.join(gap), next: *next })
 }
 
-/// Where the last sentence of a text begins, when that is one in plain words and nothing stands behind it: no line of a list,
-/// of a table or of code, and no title.
-pub fn last_sentence(text: &str) -> Option<usize> {
+/// So many letters have room in the one line of a heading.
+const HEADS: usize = 80;
+
+/// Where the last paragraph of a text begins, when it can be the heading of what comes after it: one sentence, or a few that stand in
+/// one line together, in plain words and with nothing behind them. No line of a list, of a table or of code, and no title. A
+/// paragraph is one thing: a longer one is no heading, and never only the end of it.
+pub fn heads_what_comes(text: &str) -> Option<usize> {
     let text = text.trim_end();
     let at = sentences(text).pop().filter(|at| at.end == text.len())?;
     let line = &text[text[..at.start].rfind('\n').map_or(0, |at| at + 1)..];
@@ -406,7 +410,11 @@ pub fn last_sentence(text: &str) -> Option<usize> {
     if listed || line.starts_with("    ") || !bold && line.trim_start().starts_with(marks) {
         return None;
     }
-    Some(at.start + text[at.start..].len() - text[at.start..].trim_start().len())
+    let begins = |from: usize| from + text[from..].len() - text[from..].trim_start().len();
+    let paragraph = begins(text.rfind("\n\n").unwrap_or(0));
+    let alone = begins(at.start) == paragraph;
+    let short = !text[paragraph..].contains('\n') && text[paragraph..].chars().count() <= HEADS;
+    (alone || short).then_some(paragraph)
 }
 
 /// The first sentence of a text, without its marks, and what stands behind it.
