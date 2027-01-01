@@ -909,7 +909,9 @@ impl Talk {
             doc.wake_at(doc.now);
             return false;
         }
-        self.along || doc.offset_in(line, self.scroll).y - end >= TOP * nova.larger()
+        // Nothing has to move for it, or that line is in sight too once the talk has gone to its end.
+        let stands = end - doc.node(self.scroll).scroll.y < 0.5;
+        self.along || stands || doc.offset_in(line, self.scroll).y - end >= TOP * nova.larger()
     }
 
     fn knows_rows(&self, doc: &Document) -> bool {
