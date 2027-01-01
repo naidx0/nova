@@ -378,9 +378,16 @@ fn what_a_computer_has_stays_in_sight_while_its_line_is_made_anew() {
     assert_eq!(says(&b), [""; 0], "it is away");
 }
 
+/// The person goes where nothing of it stands. A new tab has the same line on its first page.
+fn goes_away(s: &mut Screen) {
+    s.press("#control");
+    s.run(300.0);
+    assert!(!s.text().contains("From Desk"), "{}", s.text());
+}
+
 /// The person goes away from Connections and comes back, and that computer has so many now.
 fn comes_back(s: &mut Screen, many: u32) {
-    s.leaves();
+    goes_away(s);
     let before = said(s).len();
     s.press("#connections");
     s.run(400.0);
@@ -437,7 +444,8 @@ fn that_they_came_is_known_in_every_window_and_what_is_new_comes_with_the_same_p
         !b.all("#set-over-0 .set-tick").is_empty() && a.all("#yes-picks").is_empty()
     });
     b.key(stencil_ui::Key::Escape, Default::default());
-    b.leaves();
+    b.run(300.0);
+    goes_away(&mut b);
     saves(&mut a, &[NEW]);
     b.press("#connections");
     both(&mut a, &mut b, "the new one", |_, b| b.says(".shop-over").contains("From Desk: 1 new password"));
