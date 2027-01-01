@@ -30,6 +30,8 @@ pub mod edge;
 #[cfg(test)]
 mod read_tests;
 #[cfg(test)]
+mod second_tests;
+#[cfg(test)]
 mod sides_tests;
 #[cfg(test)]
 mod tests;
