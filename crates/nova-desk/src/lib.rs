@@ -81,6 +81,7 @@ mod servers;
 pub mod services;
 pub mod settings;
 mod short;
+pub mod signed;
 pub mod skills;
 pub mod sorts;
 pub mod sources;

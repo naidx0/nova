@@ -164,6 +164,12 @@ pub struct Engine {
     pub carry_waits: Vec<String>,
     /// Skills that the person changed since they came.
     pub skills_changed: Vec<String>,
+    /// Where one is signed in there, and out of what. None: it is from before one could ask for that.
+    pub signed: Option<Signed>,
+    /// How often somebody told it what one signs out of.
+    pub outs_heard: usize,
+    /// What it names by itself as soon as it hears that one signs out of everything there.
+    pub names_all: Vec<SignOut>,
 }
 
 /// One window's connection, as the host sees it, with what is on its way.
@@ -246,6 +252,9 @@ impl Engine {
             carry_fails: vec![],
             carry_waits: vec![],
             skills_changed: vec![],
+            signed: None,
+            outs_heard: 0,
+            names_all: vec![],
             given: HashMap::new(),
             full: false,
             batched: vec![],
@@ -412,6 +421,12 @@ impl Engine {
                 line.down.push_back(Down::Rows { rev, rows: rows.clone(), anew: false });
             }
         }
+    }
+
+    /// Everybody who watches hears where one is signed in there.
+    pub fn says_signed(&mut self) {
+        let Some(it) = &self.signed else { return };
+        self.lines.values_mut().filter(|it| it.watches).for_each(|line| line.down.push_back(Down::Signed(it.clone())));
     }
 
     pub fn space(&mut self, name: &str) -> WorkspaceId {
@@ -602,6 +617,7 @@ impl Engine {
                     line.down.push_back(Down::Rows { rev, rows: rows.into_iter().map(|(_, r)| r).collect(), anew });
                     anew = false;
                 }
+                line.down.extend(self.signed.clone().map(Down::Signed));
             }
             Up::Open { thing, since: asked, last } => {
                 let all = self.file.items.get(&thing).map_or(&[][..], |i| &i[..]);
@@ -1394,6 +1410,17 @@ impl Engine {
                 self.write(vec![Fact::Memory(*it)], vec![]);
                 Outcome::Ok
             }
+            Act::SignOuts(new) => match &mut self.signed {
+                None => no(NoCode::Invalid),
+                Some(it) => {
+                    self.outs_heard += 1;
+                    let all = new.iter().any(|it| it.of == OutOf::All && it.on == self.me.id);
+                    let names = if all { std::mem::take(&mut self.names_all) } else { vec![] };
+                    it.outs = SignOut::last(it.outs.drain(..).chain(new).chain(names));
+                    self.says_signed();
+                    Outcome::Ok
+                }
+            },
             Act::Know(_) if self.old => no(NoCode::Invalid),
             Act::Know(it) => {
                 let known = matches!(row(&self.file, it.id.0), Some(Fact::Memory(its)) if !it.after(&its));

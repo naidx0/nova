@@ -1,0 +1,451 @@
+//! Where one is signed in stands in one list for all computers of the person, and one press signs out of it on each of them,
+//! also on one that is off now.
+#![allow(clippy::unwrap_used)]
+
+use crate::world::{App, Engine, Rng};
+use nova_desk::signed::{How, What, signs};
+use nova_model::{
+    health::{Health, Is, Part},
+    servers::{Login, NO_PASSWORD, Reach, Tool, Works},
+    *,
+};
+
+const MAC: usize = 0;
+const STUDIO: usize = 1;
+const ATTIC: usize = 2;
+const HOUR: Ms = 3_600_000;
+
+/// Each of them says where one is signed in.
+struct All {
+    app: App,
+    all: Vec<Engine>,
+    rng: Rng,
+}
+
+impl All {
+    fn new(many: usize) -> Self {
+        let all = (7..).zip(["Mac", "Studio", "Attic"]).take(many);
+        let mut all: Vec<_> = all.map(|(seed, name)| Engine::new(name, seed)).collect();
+        for it in &mut all {
+            (it.calm, it.signed) = (true, Some(Signed::default()));
+            it.make_nova();
+        }
+        Self { app: App::here(many, 1), all, rng: Rng(1) }
+    }
+
+    /// Everything arrives that somebody can say.
+    fn rest(&mut self) {
+        loop {
+            self.app.act(&mut self.all);
+            let mut more = false;
+            for at in 0..self.all.len() {
+                more |= self.app.step(&mut self.all, at, &mut self.rng);
+            }
+            if !more {
+                return;
+            }
+        }
+    }
+
+    fn goes_off(&mut self, at: usize) {
+        self.all[at].off = true;
+        self.app.cut(&mut self.all, at);
+        self.rest();
+    }
+
+    fn comes_on(&mut self, at: usize) {
+        self.all[at].off = false;
+        self.rest();
+    }
+
+    /// One signed in to these there, at this time by its clock.
+    fn signs_in(&mut self, at: usize, sites: &[&str], when: Ms) {
+        let it = self.all[at].signed.get_or_insert_default();
+        for site in sites {
+            it.sites.retain(|it| it.site != *site);
+            let address = format!("https://login.{site}/in");
+            it.sites.push(SignedSite { site: (*site).into(), address, on: true, at: when });
+        }
+        self.all[at].says_signed();
+    }
+
+    /// A window there did what was said about these, and the engine says so.
+    fn does(&mut self, at: usize) {
+        let engine = &mut self.all[at];
+        let it = engine.signed.as_mut().unwrap();
+        for out in it.outs.iter_mut().filter(|out| out.on == engine.me.id && out.waits()) {
+            out.done = true;
+            let is = |site: &&mut SignedSite| out.of == OutOf::All || out.of == OutOf::Site(site.site.clone());
+            it.sites.iter_mut().filter(is).for_each(|site| (site.on, site.at) = (false, engine.now));
+        }
+        engine.says_signed();
+        self.rest();
+    }
+
+    /// Each line as one reads it: what it is, who one is there, and how it is on each computer.
+    fn says(&self) -> Vec<String> {
+        let all = signs(&self.app.desk);
+        assert!(all.lines.iter().all(|it| it.how.len() == all.on.len()));
+        let whom = |it: &str| if it.is_empty() { String::new() } else { format!(" ({it})") };
+        all.lines.iter().map(|it| format!("{}{}: {:?}", it.name, whom(&it.whom), it.how)).collect()
+    }
+
+    fn how(&self, what: &What) -> Vec<How> {
+        signs(&self.app.desk).lines.into_iter().find(|it| it.what == *what).map(|it| it.how).unwrap_or_default()
+    }
+
+    fn outs(&self, at: usize) -> Vec<SignOut> {
+        self.all[at].signed.iter().flat_map(|it| &it.outs).cloned().collect()
+    }
+}
+
+fn site(name: &str) -> What {
+    What::Site(name.into())
+}
+
+fn agent(name: &str, label: &str, signed_in: Option<bool>) -> AgentInfo {
+    let version = Some("1.0.0".into());
+    AgentInfo { name: name.into(), label: label.into(), version, signed_in, says_who: true, ..AgentInfo::default() }
+}
+
+fn accounts(all: &[(&str, &str, Option<bool>)]) -> Option<Accounts> {
+    let one = |(id, name, signed_in): &(&str, &str, Option<bool>)| Account {
+        id: (*id).into(),
+        name: (*name).into(),
+        signed_in: *signed_in,
+        ..Account::default()
+    };
+    Some(Accounts { all: all.iter().map(one).collect(), ..Accounts::default() })
+}
+
+fn service(name: &str, login: Option<Login>, keys: &[&str], works: Works) -> Server {
+    Server {
+        id: ServerId::new(),
+        rev: 0,
+        name: name.into(),
+        reach: Reach::Address(format!("https://{}.invalid/mcp", name.to_lowercase())),
+        login,
+        keys: keys.iter().map(|it| (*it).into()).collect(),
+        on: true,
+        not_in: vec![],
+        works,
+        tools: vec![Tool { name: "look".into(), about: String::new(), reads: true }],
+        mail: None,
+        agents: false,
+        inbox: false,
+        thinks: false,
+        writes: false,
+        presses: false,
+        apart: false,
+        brings: vec![],
+        trying: None,
+        loading: false,
+        made: 0,
+    }
+}
+
+fn mailbox(address: &str, works: Works) -> Server {
+    let args = ["mcp", "mailbox", address, "imap.fruit.invalid", "smtp.fruit.invalid"];
+    let reach = Reach::Program { command: "nova".into(), args: args.map(Into::into).into() };
+    Server { reach, ..service(address, None, &["password"], works) }
+}
+
+fn github(is: Is) -> Result<Health, No> {
+    let (words, version) = (String::new(), String::new());
+    Ok(Health { part: Part::Github, is, words, version, took_ms: 40, breaks: vec![] })
+}
+
+fn rows(all: &[Server]) -> Vec<Row> {
+    all.iter().cloned().map(Row::Server).collect()
+}
+
+#[test]
+fn one_list_says_where_one_is_signed_in_on_each_computer() {
+    let mut it = All::new(2);
+    it.signs_in(MAC, &["shop.example", "news.example"], 5);
+    it.signs_in(STUDIO, &["bank.example", "shop.example"], 5);
+    // Where one was once is no line.
+    it.all[MAC].signed.as_mut().unwrap().sites[1].on = false;
+    let claude = AgentInfo {
+        accounts: accounts(&[("", "Mine", Some(true)), ("2", "Work", Some(false))]),
+        ..agent("claude", "Claude Code", Some(true))
+    };
+    it.all[MAC].agents = vec![claude, agent("codex", "Codex", Some(false)), agent("omp", "OMP", None)];
+    it.all[STUDIO].agents = vec![agent("grok", "Grok Build", Some(true)), agent("claude", "Claude Code", Some(false))];
+    it.all[MAC].parts.insert(Part::Github, github(Is::Good));
+    it.all[STUDIO].parts.insert(Part::Github, github(Is::SignedOut));
+    let lost = Works::No(NO_PASSWORD.into());
+    it.all[MAC].write(
+        rows(&[
+            service("Orchard", Some(Login::Saved), &[], Works::Yes),
+            // It wants neither a sign-in nor a key.
+            service("Open", None, &[], Works::Yes),
+            mailbox("ada@fruit.invalid", lost),
+        ]),
+        vec![],
+    );
+    it.all[STUDIO].write(
+        rows(&[
+            service("Orchard", Some(Login::Needed), &[], Works::No("Sign in to use this service.".into())),
+            service("Crane", None, &["TOKEN"], Works::Yes),
+            mailbox("ada@fruit.invalid", Works::Yes),
+        ]),
+        vec![],
+    );
+    it.rest();
+    nova_desk::connected::ask(&mut it.app.desk, nova_desk::connected::Row::GitHub);
+    it.rest();
+    assert_eq!(
+        it.says(),
+        [
+            "Claude Code (Mine, Work): [In, Out]",
+            "Codex: [Out, Lacks]",
+            "Grok Build: [Lacks, In]",
+            "GitHub: [In, Out]",
+            "Crane: [Lacks, In]",
+            "Orchard: [In, Out]",
+            "Mail (ada@fruit.invalid): [Out, In]",
+            "bank.example: [Out, In]",
+            "shop.example: [In, In]",
+        ]
+    );
+    let all = signs(&it.app.desk);
+    assert_eq!(all.on, [MAC, STUDIO]);
+    assert_eq!(all.lines.last().unwrap().address.as_deref(), Some("https://login.shop.example/in"));
+}
+
+/// At the press the line says it. The engine here keeps it, and the other computer gets it from this window.
+#[test]
+fn a_press_reaches_a_computer_that_is_off_as_soon_as_it_is_on() {
+    let mut it = All::new(2);
+    it.signs_in(STUDIO, &["shop.example"], 5);
+    it.rest();
+    it.goes_off(STUDIO);
+    let shop = site("shop.example");
+    assert_eq!(it.how(&shop), [How::Out, How::In], "what it said stays known");
+    it.app.desk.sign_out(&shop, &[MAC, STUDIO]);
+    assert_eq!(it.how(&shop), [How::Out, How::Leaves]);
+    it.rest();
+    assert_eq!(it.how(&shop), [How::Out, How::Leaves]);
+    assert_eq!(it.outs(MAC).iter().filter(|it| it.waits()).count(), 2);
+    assert!(it.outs(STUDIO).is_empty());
+    it.comes_on(STUDIO);
+    assert_eq!(it.outs(STUDIO), it.outs(MAC));
+    assert_eq!(it.how(&shop), [How::Out, How::Leaves]);
+    it.does(STUDIO);
+    assert!(it.how(&shop).is_empty(), "nobody is in there any more, so it has no line");
+    assert!(it.outs(MAC).iter().filter(|out| out.on == it.all[STUDIO].me.id).all(|it| it.done), "it heard it too");
+    // Who signs in again is in, whatever was said before.
+    let later = it.all[STUDIO].now + HOUR;
+    it.signs_in(STUDIO, &["shop.example"], later);
+    it.rest();
+    assert_eq!(it.how(&shop), [How::Out, How::In]);
+}
+
+/// This computer can be off when that one comes back. Then somebody else has to know it.
+#[test]
+fn every_computer_keeps_what_is_for_one_that_is_off_and_hears_it_once() {
+    let mut it = All::new(3);
+    it.signs_in(ATTIC, &["shop.example"], 5);
+    it.rest();
+    it.goes_off(ATTIC);
+    it.app.desk.sign_out(&site("shop.example"), &[ATTIC]);
+    it.rest();
+    assert_eq!(it.outs(STUDIO).len(), 1);
+    assert_eq!(it.outs(STUDIO), it.outs(MAC));
+    it.signs_in(MAC, &["bank.example"], 6);
+    it.rest();
+    it.signs_in(STUDIO, &["news.example"], 7);
+    it.rest();
+    it.comes_on(ATTIC);
+    assert_eq!(it.outs(ATTIC), it.outs(MAC));
+    for at in [MAC, STUDIO, ATTIC] {
+        assert_eq!(it.all[at].outs_heard, 1, "{at}");
+    }
+    // It is asked once more each time that it is reached, until it has it.
+    it.all[STUDIO].signed = Some(Signed::default());
+    it.goes_off(STUDIO);
+    it.comes_on(STUDIO);
+    assert_eq!((it.all[STUDIO].outs_heard, it.outs(STUDIO)), (2, it.outs(MAC)));
+}
+
+/// A press always counts, also where the clock of that computer was wrong when one signed in, and a second time.
+#[test]
+fn a_press_counts_whatever_the_clocks_say() {
+    let mut it = All::new(2);
+    it.all[STUDIO].now += 5 * HOUR;
+    let ahead = it.all[STUDIO].now + 9 * HOUR;
+    it.signs_in(STUDIO, &["shop.example"], ahead);
+    it.rest();
+    let shop = site("shop.example");
+    it.app.desk.sign_out(&shop, &[STUDIO]);
+    assert_eq!(it.how(&shop), [How::Out, How::Leaves]);
+    it.rest();
+    assert_eq!(it.outs(STUDIO)[0].at, ahead);
+    it.does(STUDIO);
+    // In that very moment one signs in again, and out again.
+    it.signs_in(STUDIO, &["shop.example"], ahead);
+    it.rest();
+    it.app.desk.sign_out(&shop, &[STUDIO]);
+    it.rest();
+    assert_eq!((it.outs(STUDIO)[0].at, it.outs(STUDIO)[0].waits()), (ahead + 1, true));
+    // Without that it is the time there, and not the one here.
+    it.signs_in(STUDIO, &["bank.example"], 5);
+    it.rest();
+    it.app.desk.sign_out(&site("bank.example"), &[STUDIO]);
+    it.rest();
+    assert_eq!(it.outs(STUDIO)[1].at, it.all[STUDIO].now);
+}
+
+#[test]
+fn one_takes_it_back_as_long_as_nobody_did_it() {
+    let mut it = All::new(2);
+    it.signs_in(STUDIO, &["shop.example", "bank.example"], 5);
+    it.rest();
+    it.goes_off(STUDIO);
+    let (shop, bank) = (site("shop.example"), site("bank.example"));
+    it.app.desk.sign_out(&shop, &[STUDIO]);
+    it.app.desk.sign_out(&bank, &[STUDIO]);
+    it.rest();
+    it.app.desk.keep_in(&shop, &[MAC, STUDIO]);
+    assert_eq!([it.how(&shop)[1], it.how(&bank)[1]], [How::In, How::Leaves]);
+    it.rest();
+    it.comes_on(STUDIO);
+    it.does(STUDIO);
+    assert_eq!((it.how(&shop), it.how(&bank)), (vec![How::Out, How::In], vec![]));
+    // What is done is done.
+    let before = it.outs(MAC);
+    it.app.desk.keep_in(&bank, &[STUDIO]);
+    it.rest();
+    assert_eq!((it.outs(MAC), it.how(&bank)), (before, vec![]));
+}
+
+/// Until that computer has heard it, it is about whatever is there. Then that one names what is no website by itself.
+#[test]
+fn out_of_everything_is_out_of_whatever_there_is() {
+    let mut it = All::new(2);
+    it.signs_in(STUDIO, &["shop.example"], 5);
+    it.all[STUDIO].agents = vec![agent("claude", "Claude Code", Some(true)), agent("codex", "Codex", Some(false))];
+    it.all[STUDIO].parts.insert(Part::Github, github(Is::Good));
+    it.all[STUDIO].write(rows(&[service("Crane", None, &["TOKEN"], Works::Yes)]), vec![]);
+    it.rest();
+    nova_desk::connected::ask(&mut it.app.desk, nova_desk::connected::Row::GitHub);
+    it.rest();
+    it.goes_off(STUDIO);
+    it.app.desk.sign_out(&What::All, &[STUDIO]);
+    it.rest();
+    let leaves = [
+        "Claude Code: [Lacks, Leaves]",
+        "Codex: [Lacks, Out]",
+        "GitHub: [Unknown, Leaves]",
+        "Crane: [Lacks, Leaves]",
+        "shop.example: [Out, Leaves]",
+    ];
+    assert_eq!(it.says(), leaves);
+    // As its engine does it: an agent waits until nobody works with it, and its websites for a window.
+    let (studio, at) = (it.all[STUDIO].me.id, it.all[STUDIO].now);
+    let out = |of| SignOut { of, on: studio, at, stays: false, done: false };
+    it.all[STUDIO].names_all = vec![out(OutOf::Account("claude".into()))];
+    it.comes_on(STUDIO);
+    let now = it.says();
+    assert_eq!(
+        [&now[0], &now[2], &now[3], &now[4]],
+        [leaves[0], "GitHub: [Unknown, In]", "Crane: [Lacks, In]", leaves[4]]
+    );
+    // Who signs in to a website after that stays.
+    it.signs_in(STUDIO, &["bank.example"], at + HOUR);
+    it.rest();
+    assert_eq!(it.how(&site("bank.example")), [How::Out, How::In]);
+}
+
+/// Each computer has a name of its own for a service and for an account.
+#[test]
+fn a_word_names_a_thing_as_it_is_called_there() {
+    let mut it = All::new(2);
+    let (here, there) = (
+        service("Orchard", Some(Login::Saved), &[], Works::Yes),
+        service("Orchard", Some(Login::Saved), &[], Works::Yes),
+    );
+    let (ours, theirs) = (here.id, there.id);
+    it.all[MAC].write(rows(&[here]), vec![]);
+    it.all[STUDIO].write(rows(&[there]), vec![]);
+    it.all[MAC].agents = vec![agent("claude", "Claude Code", Some(true))];
+    it.all[STUDIO].agents = vec![AgentInfo {
+        accounts: accounts(&[("", "Mine", Some(true)), ("2", "Work", Some(true))]),
+        ..agent("claude", "Claude Code", Some(true))
+    }];
+    it.rest();
+    it.app.desk.sign_out(&What::Server(ours), &[MAC, STUDIO]);
+    it.app.desk.sign_out(&What::Agent("claude".into()), &[STUDIO]);
+    assert_eq!(it.says(), ["Claude Code (Mine, Work): [In, Leaves]", "Orchard: [Leaves, Leaves]"]);
+    it.rest();
+    let (mac, studio) = (it.all[MAC].me.id, it.all[STUDIO].me.id);
+    let said: Vec<_> = it.outs(MAC).into_iter().map(|it| (it.on == mac, it.on == studio, it.of)).collect();
+    assert_eq!(
+        said,
+        [
+            (true, false, OutOf::Service(ours)),
+            (false, true, OutOf::Service(theirs)),
+            (false, true, OutOf::Account("claude".into())),
+            (false, true, OutOf::Account("claude@2".into())),
+        ]
+    );
+}
+
+/// An older Nova says nothing of its websites and does not know these words. It hears them when it is a newer one.
+#[test]
+fn an_older_nova_hears_it_once_it_is_a_newer_one() {
+    let mut it = All::new(2);
+    it.signs_in(MAC, &["shop.example"], 5);
+    it.all[STUDIO].signed = None;
+    it.rest();
+    let shop = site("shop.example");
+    assert_eq!(it.how(&shop), [How::In, How::Unknown]);
+    it.app.desk.sign_out(&shop, &[MAC, STUDIO]);
+    it.rest();
+    assert_eq!((it.how(&shop), it.all[STUDIO].outs_heard), (vec![How::Leaves, How::Unknown], 0));
+    it.goes_off(STUDIO);
+    it.signs_in(STUDIO, &["shop.example"], 5);
+    it.comes_on(STUDIO);
+    assert_eq!((it.how(&shop), it.all[STUDIO].outs_heard), (vec![How::Leaves, How::Leaves], 1));
+}
+
+/// A session of somebody else that one is a guest in is no computer of the person.
+#[test]
+fn nobody_else_hears_of_it() {
+    let mut it = All::new(1);
+    let mut guest = Engine::new("Ada", 21);
+    (guest.calm, guest.room, guest.signed) = (true, true, Some(Signed::default()));
+    it.all.push(guest);
+    it.app = App::here(2, 1);
+    it.signs_in(MAC, &["shop.example"], 5);
+    it.signs_in(STUDIO, &["bank.example"], 5);
+    it.rest();
+    assert_eq!(it.says(), ["shop.example: [In]"]);
+    it.app.desk.sign_out(&site("shop.example"), &[MAC]);
+    it.rest();
+    assert_eq!((it.all[MAC].outs_heard, it.all[STUDIO].outs_heard), (1, 0));
+}
+
+/// What each computer said last and what one pressed are there again after Nova started anew, also when it was killed.
+#[test]
+fn it_is_known_after_a_start() {
+    let mut it = All::new(2);
+    it.signs_in(STUDIO, &["shop.example"], 5);
+    it.rest();
+    it.goes_off(STUDIO);
+    it.app.close_and_open(&mut it.all);
+    it.rest();
+    let shop = site("shop.example");
+    assert_eq!(it.how(&shop), [How::Out, How::In]);
+    // The press is on the disk before the engine has heard it.
+    it.goes_off(MAC);
+    it.app.desk.sign_out(&shop, &[STUDIO]);
+    it.rest();
+    it.app.die();
+    it.rest();
+    assert_eq!(it.how(&shop), [How::Out, How::Leaves]);
+    it.comes_on(MAC);
+    it.comes_on(STUDIO);
+    assert_eq!((it.outs(MAC).len(), it.outs(STUDIO)), (1, it.outs(MAC)));
+}
