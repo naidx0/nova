@@ -2957,6 +2957,64 @@ async fn an_old_talk_goes_on_without_being_told_again() {
     }
 }
 
+/// Somebody else began that session. Its program goes on in a copy, and until it has one the name of the original stays marked,
+/// so no start ever goes on in the original itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_of_another_program_goes_on_in_a_copy() {
+    for (name, program) in &FAKES[..2] {
+        let folder = Folder::new();
+        let start = Start { resume: Some("fork:original".into()), ..plain(name, &folder.0) };
+        let mut talk = Talk::with(name, agent(name, program).start(start).await, folder);
+        talk.say("about").await;
+        let lines = talk.turn().await;
+        assert_eq!(lines[0], "ready fork:original", "{name}: {lines:?}");
+        let copy = if *name == "codex" { "ready t1" } else { "ready s1" };
+        assert!(lines.iter().any(|line| line == copy), "{name}: {lines:?}");
+        assert!(told(lines.clone())[1].ends_with("resume=copy of original"), "{name}: {lines:?}");
+        assert!(talk.folder.0.join("heard").exists(), "{name}");
+        // The next message goes into the same copy.
+        talk.say("hello").await;
+        assert_eq!(told(talk.turn().await).last().map(String::as_str), Some("ended Done"), "{name}");
+    }
+}
+
+/// The next message after that would go into the original, and somebody may still work in it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_program_that_makes_no_copy_hears_nothing() {
+    for (name, program, starts) in [
+        (FAKES[0].0, FAKES[0].1, "the same"),
+        (FAKES[0].0, FAKES[0].1, "without a name"),
+        // It does not ask before its model hears it, but says which session it is in before that begins.
+        (FAKES[0].0, FAKES[0].1, "the same, unasked"),
+        (FAKES[1].0, FAKES[1].1, "the same"),
+        (FAKES[1].0, FAKES[1].1, "without a name"),
+    ] {
+        let folder = Folder::new();
+        fs::write(folder.0.join("start"), starts).unwrap();
+        let start = Start { resume: Some("fork:original".into()), ..plain(name, &folder.0) };
+        let session = agent(name, program).start(start).await;
+        let mut talk = Talk::with(name, session, folder);
+        _ = talk
+            .session
+            .tell
+            .send(Tell::Say { key: "k".into(), text: "about".into(), files: vec![], pick: pick(name) })
+            .await;
+        let mut all = vec![];
+        while let Some(event) = talk.session.events.recv().await {
+            if let Event::Ready { resume, .. } = &event {
+                assert_eq!(resume.as_deref(), Some("fork:original"), "{name}, {starts}");
+            }
+            assert!(!matches!(event, Event::Words { .. }), "{name}, {starts}: it answered");
+            all.push(event);
+        }
+        let Some(Event::Gone(Why::Failed(why))) = all.last() else { panic!("{name}, {starts}: {all:?}") };
+        assert!(why.contains("made no copy"), "{name}, {starts}: {why}");
+        if !starts.ends_with("unasked") {
+            assert!(!talk.folder.0.join("heard").exists(), "{name}, {starts}: its model heard it");
+        }
+    }
+}
+
 /// Its program was let go while nobody needed it. The next one is told the same model, effort and rights as the first.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_old_talk_goes_on_with_its_model_and_its_rights() {

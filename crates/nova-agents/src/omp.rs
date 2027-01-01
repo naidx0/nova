@@ -26,7 +26,7 @@ use std::{
 use tokio::time::timeout;
 use uuid::Uuid;
 
-const LABEL: &str = "OMP";
+pub(super) const LABEL: &str = "OMP";
 
 /// Everything it may tell that is used here.
 const EVENTS: [&str; 12] = [
@@ -1429,7 +1429,7 @@ fn silent(name: &str) -> bool {
 }
 
 /// The tool, and what it was used on.
-fn what(name: &str, input: &Value, desk: &Desk) -> (Tool, String) {
+pub(super) fn what(name: &str, input: &Value, desk: &Desk) -> (Tool, String) {
     let first = |names: &[&str]| words::one_line(names.iter().find_map(|name| input[name].as_str()).unwrap_or(""), 200);
     let path = text(&input["path"]);
     match name {

@@ -2538,6 +2538,72 @@ async fn a_question_on_the_phone_takes_a_yes_for_always_and_several_answers() {
     assert_eq!(row["answer"], "Blue, Red");
 }
 
+/// The list of old sessions opens only on the computer where they are. The phone says so, and "Not now" is what it can answer.
+#[tokio::test]
+async fn an_agent_that_asks_for_old_sessions_gets_only_a_no_from_the_phone() {
+    use nova_model::{Ask, AskId, AskKind, AskState, Body, Choice, Item};
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 47);
+    phone.until("a list", |v| v["reach"] == "Here").await;
+    phone.desk.let_agents(0, nova_model::Rights::Asks);
+    phone.press(json!({"action":"new"}));
+    let id = phone.screen()["current"].clone();
+    phone.press(json!({"action":"edit","thread":id,"text":"ask rm -r builds"}));
+    phone.press(json!({"action":"send","thread":id}));
+    let asks = |v: &Value| {
+        let rows = v["rows"].as_array().unwrap().iter();
+        rows.filter(|it| it["ask"].is_string()).cloned().collect::<Vec<_>>()
+    };
+    let stands = |v: &Value| asks(v).len() == 1 && waits(v).iter().any(|row| row["card"].is_object());
+    // The agents of these tests have no tools of Nova, so what one of them asks is put there instead.
+    let mut item = None;
+    while item.is_none() {
+        phone.flush();
+        let down = timeout(Duration::from_secs(20), phone.down.recv()).await.unwrap().unwrap();
+        if let Down::Items { items, .. } = &down {
+            item = items.iter().find(|it| matches!(it.body, Body::Ask(_))).cloned();
+        }
+        phone.desk.hear("web", down);
+    }
+    phone.until("it asks", stands).await;
+    let item = item.unwrap();
+    let (thing, ask) = (item.thing, AskId(item.id.0));
+    let options = ["Choose sessions", "Not now"].map(|it| Choice { label: it.into(), note: String::new() }).into();
+    let body = Body::Ask(Ask {
+        id: ask,
+        kind: AskKind::Choice { options, many: false, free: false },
+        text: "Bring old sessions of other programs into Nova?".into(),
+        why: "checkout".into(),
+        window: None,
+        needs: None,
+        would: None,
+        helper: None,
+        wants: nova_model::Wants::Sessions,
+        state: AskState::Open,
+    });
+    let rev = 1 << 40;
+    let item = Item { rev, body, ..item };
+    phone.desk.hear("web", Down::Items { thing, rev, items: vec![item], older: None, anew: false });
+    let screen = phone.screen();
+    let it = asks(&screen).remove(0);
+    assert_eq!(it["choices"], json!(["Not now"]), "{it}");
+    assert_eq!(it["why"], "Choose them in the window of Nova on the computer where they are.");
+    // In the Inbox it stands with where it can be done.
+    let card = waits(&screen)[0];
+    let choose = button(card, "Choose sessions");
+    let is_elsewhere = |press: &Value| {
+        card["card"]["buttons"].as_array().unwrap().iter().find(|it| it["n"] == press["button"]).unwrap()["elsewhere"]
+            == true
+    };
+    assert!(is_elsewhere(&choose) && !is_elsewhere(&button(card, "Not now")), "{card}");
+    assert!(!phone.takes(&choose), "nothing here can open it");
+    phone.press(json!({"action":"picks","thread":id,"ask":it["ask"],"picks":[0]}));
+    let rows = phone.screen()["rows"].clone();
+    let row = rows.as_array().unwrap().iter().find(|it| it["asked"].is_string()).unwrap_or_else(|| panic!("{rows}"));
+    assert_eq!(row["answer"], "Not now");
+}
+
 /// What runs is looked at on the phone, in the turn and behind it. What it prints is asked for while it is open, and never else.
 #[tokio::test]
 async fn what_a_command_prints_is_asked_for_while_one_looks_at_it() {

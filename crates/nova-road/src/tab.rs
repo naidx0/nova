@@ -556,6 +556,8 @@ fn answer(desk: &mut Desk, thread: ThingId, ask: AskId, picks: &[u32]) -> bool {
     let questions = desk.questions(thread);
     let Some(q) = questions.iter().find(|q| q.id == ask) else { return false };
     let choice = match (&q.wants, picks) {
+        (_, [0]) if q.sessions => Answer::Picked(vec![1]),
+        _ if q.sessions => return false,
         (Some(_), [0]) => Answer::Allow,
         (Some(_), [1]) => Answer::Deny,
         (Some(_), [2]) if q.always.is_some() => Answer::AllowAlways,
@@ -570,14 +572,23 @@ fn answer(desk: &mut Desk, thread: ThingId, ask: AskId, picks: &[u32]) -> bool {
     true
 }
 
+/// The list of old sessions is in the window alone, so here only the no is a choice.
+const IN_THE_WINDOW: &str = "Choose them in the window of Nova on the computer where they are.";
+
 fn question(q: &Question<'_>) -> Value {
     let (choices, notes): (Vec<_>, Vec<_>) = match (&q.wants, q.open) {
         (_, false) => (vec![], vec![]),
+        _ if q.sessions => q.choices.iter().skip(1).map(|c| (c.label.as_str(), c.note.as_str())).unzip(),
         (Some(_), true) => (vec![words::ALLOW, words::DENY], vec![]),
         (None, true) => q.choices.iter().map(|c| (c.label.as_str(), c.note.as_str())).unzip(),
     };
+    let why = match () {
+        () if q.sessions && q.open => IN_THE_WINDOW,
+        () if q.needs => q.why,
+        () => "",
+    };
     // The question alone. Its reason only where that says in which window and on which computer.
-    json!({"ask":q.id, "text":q.text, "why":if q.needs { q.why } else { "" }, "choices":choices, "notes":notes, "many":q.many,
+    json!({"ask":q.id, "text":q.text, "why":why, "choices":choices, "notes":notes, "many":q.many,
         "always":q.always, "own":if q.free { words::OWN_WORDS } else { words::INSTEAD },
         "wants":q.wants.as_ref().map(|line| line.whole), "note":q.answer})
 }
@@ -1180,6 +1191,7 @@ mod tests {
             many: false,
             free: false,
             needs: false,
+            sessions: false,
             window: None,
             would: None,
             open: true,

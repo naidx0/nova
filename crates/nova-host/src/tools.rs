@@ -5,7 +5,7 @@
 //! the call that still holds gets it, or it is the thread's next message.
 
 use crate::{
-    Core, Host, acts, batches, can, copies, decisions, door, errands, foreign, goals, health,
+    Core, Host, acts, batches, bring, can, copies, decisions, door, errands, foreign, goals, health,
     history::History,
     library, memory, opened, own, picks, plans, rooms, routines,
     show::show,
@@ -871,6 +871,7 @@ impl Host {
             | Want::Settings { .. }
             | Want::Query { .. }
             | Want::Change { .. }
+            | Want::Bring { .. }
                 if room =>
             {
                 refuse(
@@ -889,6 +890,7 @@ impl Host {
             | Want::Forget { .. }
             | Want::Settings { .. }
             | Want::Change { .. }
+            | Want::Bring { .. }
                 if alone =>
             {
                 refuse(
@@ -903,6 +905,7 @@ impl Host {
             | Want::Routine { .. }
             | Want::Settings { to: Some(_), .. }
             | Want::Change { .. }
+            | Want::Bring { .. }
                 if reads =>
             {
                 refuse(NoCode::Forbidden, ONLY_READS)
@@ -995,6 +998,7 @@ impl Host {
             }
             Want::Plan { .. } => self.plan(thing, it.id, it.want).await.map(only),
             Want::Goal { .. } => self.goal(thing, ItemId(it.id), it.want).await.map(only),
+            Want::Bring { find } => self.asks_for_old(thing, it.id, &find).await.map(only),
             Want::Open { what, asked, wake: true, .. } => {
                 if !what.trim().starts_with('$') {
                     return Err(no(NoCode::Invalid, "Use wake with a command after a dollar sign."));
@@ -3523,6 +3527,7 @@ fn tried(want: &Want) -> (What, String) {
         Want::Show { title, .. } | Want::Part { title, .. } => (What::Showed, title),
         Want::TellPerson { words } => return (What::Told, nova_model::said_line(words)),
         Want::Ask { question, .. } => (What::AskedYou, question),
+        Want::Bring { .. } => return (What::AskedYou, "for old sessions".into()),
         // It may be a password.
         Want::Remember { .. } => return (What::Remembered, String::new()),
         Want::Forget { what } => (What::Forgot, what),
@@ -4114,10 +4119,20 @@ fn release(w: &mut Write, wait: Wait) -> Result<Option<(ThingId, Order)>> {
     match (&wait.answer, wait.upon) {
         (Some(answer), None) => {
             w.end_wait(wait.id)?;
-            deliver_by(w, wait.thing, answer.clone(), Who::Me)
+            delivers(w, wait.thing, wait.id, answer.clone(), Who::Me)
         }
         _ => w.put_wait(&Wait { held: false, ..wait }).map(|()| None),
     }
+}
+
+/// An answer that comes as a message. Names of what other programs began are no words of the person.
+fn delivers(w: &mut Write, thing: ThingId, ask: ItemId, text: String, by: Who) -> Result<Option<(ThingId, Order)>> {
+    if bring::asked(w, ask)? {
+        let item = ItemId::new();
+        foreign::wrote(w, thing, item)?;
+        return delivers_as(w, thing, item, text, by);
+    }
+    deliver_by(w, thing, text, by)
 }
 
 /// The person answered one of our own questions.
@@ -4131,6 +4146,16 @@ pub fn answered(
 ) -> Result<Option<(ThingId, Order)>> {
     if by == Who::Me {
         person(w, thing)?;
+    }
+    if ask.wants == Wants::Sessions {
+        let said = bring::said(w, thing, id)?;
+        return match w.wait(id)? {
+            Some(wait) if wait.held => w.put_wait(&Wait { answer: Some(said), ..wait }).map(|()| None),
+            _ => {
+                w.end_wait(id)?;
+                delivers(w, thing, id, said, by)
+            }
+        };
     }
     let words = match (answer, &ask.kind) {
         (Answer::Words(words), _) => words.trim().to_owned(),
@@ -4194,7 +4219,10 @@ pub fn cancelled(
 }
 
 fn deliver_by(w: &mut Write, thing: ThingId, text: String, by: Who) -> Result<Option<(ThingId, Order)>> {
-    let item = ItemId::new();
+    delivers_as(w, thing, ItemId::new(), text, by)
+}
+
+fn delivers_as(w: &mut Write, thing: ThingId, item: ItemId, text: String, by: Who) -> Result<Option<(ThingId, Order)>> {
     let then = if by == Who::Me {
         acts::generated(w, thing, item, &text, How::Now, |_| true)?
     } else {

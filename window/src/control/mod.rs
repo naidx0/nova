@@ -824,6 +824,9 @@ fn answers(nova: &mut Nova, does: impl FnOnce(&mut Through, &mut Desk) -> Then) 
         Then::Model(thing) => nova.later(move |doc, _| hand(doc, move |n| crate::talk::choose_model(n, thing))),
         Then::Folder(thing) => nova
             .later(move |doc, _| hand(doc, move |n| crate::talk::projects::choose(n, thing, format!("paper-{thing}")))),
+        Then::Sessions(thing, ask) => {
+            _ = crate::left::bring::answers(nova, thing, ask, &nova_model::Answer::Picked(vec![0]))
+        }
         Then::Say(words) => nova.tell(words),
     }
 }

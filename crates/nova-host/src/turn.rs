@@ -1455,6 +1455,13 @@ fn hush(w: &mut Write, thing: ThingId, but: Option<ItemId>) -> Result<()> {
     Ok(())
 }
 
+/// Its program is to copy the first and calls its talk by the second, and that is no copy: what is said next would go into a
+/// session that Nova did not begin. As long as it says the mark back it does not know yet.
+fn is_original(original: Option<&str>, now: Option<&str>) -> bool {
+    let (Some(original), Some(now)) = (original, now) else { return false };
+    nova_agents::original(now) != Some(original) && !nova_agents::is_copy(original, now)
+}
+
 impl Worker {
     pub fn new(host: Arc<Host>, thing: ThingId) -> (mpsc::UnboundedSender<Order>, Self) {
         let (send, orders) = mpsc::unbounded_channel();
@@ -2553,11 +2560,13 @@ impl Worker {
         }) else {
             return no("Nova could not read its file.".into());
         };
-        if since || began && !hears_anew {
+        // Of a session that Nova did not begin. Nothing of Nova was told there yet, so nothing in it can be outdated.
+        let original = resume.as_deref().and_then(nova_agents::original).map(str::to_owned);
+        if (since || began && !hears_anew) && original.is_none() {
             resume = None;
         }
-        // Without its own talk it begins with a message, or not at all.
-        if self.ahead && resume.is_none() {
+        // Without its own talk it begins with a message, or not at all. Else each start would leave a copy that nobody needs.
+        if self.ahead && (resume.is_none() || original.is_some()) {
             return Started::Leave;
         }
         // It would be told all of it again, and by now somebody else may be signed in.
@@ -2583,7 +2592,10 @@ impl Worker {
             let (pass, tools) = host.pass(self.thing).unzip();
             let about = match soon {
                 Some(soon) => self.about_soon(soon),
-                None => self.about(pick, after, (hears_anew || resume.is_none()).then_some(resume.is_some())),
+                None => {
+                    let goes_on = resume.is_some() && original.is_none();
+                    self.about(pick, after, (hears_anew || !goes_on).then_some(goes_on))
+                }
             };
             let start = Start {
                 folder: folder.clone(),
@@ -2625,7 +2637,12 @@ impl Worker {
                     }
                     loop {
                         match session.events.recv().await {
-                            Some(Event::Ready { resume, model }) => return Ok((session, resume, model, opened)),
+                            Some(Event::Ready { resume, model }) => {
+                                if is_original(original.as_deref(), resume.as_deref()) {
+                                    return Err(Why::Failed(nova_agents::no_copy(&name)));
+                                }
+                                return Ok((session, resume, model, opened));
+                            }
                             Some(Event::Gone(why)) => return Err(why),
                             Some(Event::Who { signed_in, models, selected }) => {
                                 host.hears_who(thing, &pick.agent, signed_in, models, selected.as_deref(), opened)
@@ -2746,6 +2763,14 @@ impl Worker {
                 }
                 // It may be the old talk that it cannot open. Nothing was sent yet, so trying without it is safe.
                 Err(_) if resume.is_some() && (self.ahead || self.superseded()) => return Started::Leave,
+                // It is to go on with all that its agent knew. To begin without that is for the person to say.
+                Err(why) if original.is_some() => {
+                    self.refused(&pick.agent, None);
+                    return match why {
+                        Why::Done | Why::CutOff => no(format!("{name} ended before it was ready.")),
+                        why => Started::No(why),
+                    };
+                }
                 Err(why) if resume.is_some() => {
                     let words = if let Why::Failed(words) = &why { &**words } else { "" };
                     let (may, now) = host.may_tell(self.thing, &pick.agent, &*agent).await;
@@ -2855,7 +2880,8 @@ impl Worker {
             memory::began(w, self.thing, agent)?;
             if let Some(resume) = &resume {
                 let (before, n) = w.talk(self.thing, agent)?;
-                if before.as_ref() != Some(resume) {
+                let original = before.as_deref().and_then(nova_agents::original);
+                if before.as_ref() != Some(resume) && !is_original(original, Some(resume)) {
                     w.set_talk(self.thing, agent, Some(resume), n)?;
                 }
             }
@@ -3595,6 +3621,12 @@ impl Worker {
         }
         match event {
             Event::Ready { resume, model } => {
+                let was = host.write(Keep::Soon, |w| w.talk(thing, &t.agent))?.0;
+                if is_original(was.as_deref().and_then(nova_agents::original), resume.as_deref()) {
+                    self.let_go();
+                    self.refused(&t.agent, None);
+                    return Ok(Some(Why::Failed(nova_agents::no_copy(&host.label_of(&t.agent)))));
+                }
                 t.model = model.clone().filter(|name| !name.is_empty()).or(t.model.take());
                 self.know(&t.agent, resume, model)?;
             }
@@ -3704,6 +3736,9 @@ impl Worker {
             Event::Offers(_) => {}
             Event::Gone(why) => {
                 self.let_go();
+                if matches!(&why, Why::Failed(words) if nova_agents::made_no_copy(words)) {
+                    self.refused(&t.agent, None);
+                }
                 return Ok(Some(if why == Why::Done { Why::CutOff } else { why }));
             }
             // What comes before the turn began belongs to none, and neither does what it says about its own command.

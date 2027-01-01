@@ -497,6 +497,8 @@ pub enum Get {
     },
     /// The skills this computer found for the project.
     Skills(WorkspaceId),
+    /// What other programs on this computer wrote down. Only a press asks for it, and only in a window of this computer.
+    Sessions,
     /// Which of them the person can take away, and which were. Git is asked for it, so it comes by itself.
     SkillWays(WorkspaceId),
     /// What is used of the plans, asked now and not after a turn. Only for the owner.
@@ -745,6 +747,7 @@ pub enum Got {
     Names(crate::files::Files),
     Slashes(Vec<Slash>),
     Skills(Vec<crate::Skill>),
+    Sessions(crate::Sessions),
     SkillWays(crate::SkillWays),
     SkillLinks(Vec<crate::SkillLink>),
     Plans(Vec<Used>),

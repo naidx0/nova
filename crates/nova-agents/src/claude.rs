@@ -26,7 +26,7 @@ use std::{
 use tokio::time::timeout;
 use uuid::Uuid;
 
-const LABEL: &str = "Claude Code";
+pub(super) const LABEL: &str = "Claude Code";
 
 pub struct Claude {
     pub program: PathBuf,
@@ -313,7 +313,7 @@ impl Agent for Claude {
                 add("--mcp-config", json!({"mcpServers": {"nova": nova}}).to_string());
             }
             if let Some(resume) = &start.resume {
-                add("--resume", resume.clone());
+                add("--resume", words::original(resume).unwrap_or(resume).into());
             }
             let (guarded, first) =
                 (start.guarded, self.home.as_ref().is_none_or(|it| it.folder.join("skills").exists()));
@@ -329,12 +329,15 @@ impl Agent for Claude {
             } else {
                 None
             };
+            let original: Option<String> = start.resume.as_deref().and_then(words::original).map(Into::into);
+            args.extend(original.is_some().then(|| "--fork-session".into()));
             let (home, folder) = (home_of(self.home.as_ref(), HOME, ".claude"), start.folder.clone());
             let theirs = tokio::task::spawn_blocking(move || settings(home, &folder)).await.unwrap_or_default();
             let speak = Speaks {
                 _plugin: plugin,
                 model: start.pick.model.clone(),
                 effort: start.pick.effort.clone(),
+                original,
                 resume: start.resume.clone(),
                 offers: start.offers,
                 rights: start.rights,
@@ -541,6 +544,8 @@ const HERE: &str = "This would open another program. Nova shows pages itself: us
 const OUTSIDE: &str = "outside";
 /// Its command would open a page in another program.
 const COMMAND: &str = "command";
+/// It has a message in the copy of a session, and its model has not heard it.
+const FIRST: &str = "first";
 /// Its words for asking first: the one of before, and the one that takes its place.
 const ASKS: &str = "default";
 const ASKS_NEXT: &str = "manual";
@@ -605,6 +610,8 @@ struct Speaks {
     model: Option<String>,
     effort: Option<String>,
     resume: Option<String>,
+    /// The session that it is to copy.
+    original: Option<String>,
     offers: bool,
     rights: Rights,
     /// It was told to work without asking.
@@ -681,7 +688,11 @@ impl Speak for Speaks {
         let hook = json!([{"matcher": "Bash|PowerShell", "hookCallbackIds": [COMMAND], "timeout": 86_400},
             {"matcher": MATCHES, "hookCallbackIds": [OUTSIDE], "timeout": 86_400}]);
         // Not by its argument for this: a program that is older would not start with it.
-        let hooks = json!({"PreToolUse": hook});
+        let mut hooks = json!({"PreToolUse": hook});
+        if self.original.is_some() {
+            // It names its session only once it has a message, and asks this before its model hears that.
+            hooks["UserPromptSubmit"] = json!([{"hookCallbackIds": [FIRST]}]);
+        }
         desk.send(control(OPEN, json!({"subtype": "initialize", "hooks": hooks, "promptSuggestions": self.offers})));
         self.unknown_before = self.resume.is_some();
         // One that is quiet says here at least whether there is a plan.
@@ -868,6 +879,10 @@ impl Speak for Speaks {
         match text(&line["type"]) {
             "control_response" => self.answered(&line["response"], desk),
             "control_request" => self.asked(line, desk),
+            // The person can have switched off what it asks before.
+            "system" if init && !self.is_copy(&line["session_id"]) => {
+                desk.gone(Why::Failed(words::no_copy(LABEL)));
+            }
             "system" if init => {
                 self.answers = text(&line["model"]).into();
                 // It may be planning, because somebody told it to.
@@ -1018,6 +1033,11 @@ impl Speaks {
         if self.guarded { decides(true, "") } else { json!({}) }
     }
 
+    /// Whether that is no session of somebody else.
+    fn is_copy(&self, session: &Value) -> bool {
+        self.original.as_ref().is_none_or(|it| words::is_copy(it, text(session)))
+    }
+
     /// Our prompt is in the turn this line is about. It repeats our number for it: as its own, or in the list of all
     /// that got into the turn.
     fn is_named(&self, line: &Value) -> bool {
@@ -1135,6 +1155,14 @@ impl Speaks {
         // By the call it is about, else by its own name for the helper.
         let of = self.calls.get(text(&request["tool_use_id"])).map(|(_, _, of)| of).filter(|of| !of.is_empty());
         desk.asker = of.or_else(|| self.helpers.get(text(&request["agent_id"]))).cloned();
+        if request["subtype"] == "hook_callback" && request["callback_id"] == FIRST {
+            if self.is_copy(&request["input"]["session_id"]) {
+                return desk.send(reply(&id, json!({})));
+            }
+            let why = words::no_copy(LABEL);
+            desk.send(reply(&id, json!({"decision": "block", "reason": why})));
+            return desk.gone(Why::Failed(why));
+        }
         if request["subtype"] == "hook_callback" && request["callback_id"] == OUTSIDE {
             let (who, text) = where_to(request);
             if self.rights == Rights::Reads || self.guarded && self.lets.contains(&who) {
@@ -1633,7 +1661,7 @@ fn call_of(name: &str, input: &Value, desk: &Desk) -> Call {
 }
 
 /// The tool, and what it was used on.
-fn what(name: &str, input: &Value, desk: &Desk) -> (Tool, String) {
+pub(super) fn what(name: &str, input: &Value, desk: &Desk) -> (Tool, String) {
     let path = || ["file_path", "notebook_path", "path"].iter().find_map(|name| input[name].as_str());
     let first = |names: &[&str]| words::one_line(names.iter().find_map(|name| input[name].as_str()).unwrap_or(""), 200);
     let file = || path().map(|path| desk.folder.below(path)).unwrap_or_default();

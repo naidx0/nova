@@ -23,6 +23,7 @@ use crate::press::{hand, leaves, open, press, soon, taken};
 use crate::start::Icon;
 use crate::{clock, float, glide, marks, moving, pages, reach, rooms, rove, signs, top};
 
+pub mod bring;
 mod card;
 pub mod change;
 pub mod edge;
@@ -268,6 +269,9 @@ impl Area for Left {
                 if nova.slim() && !self.over { {|doc: &mut Document, at| top::places(doc, at, nova)} }
                 if here {
                 {|doc: &mut Document, at| reach::tile(doc, at, nova)}
+                if lines.is_empty() && !tiles {
+                    <button id="bring-empty" class="row" on:click={press(bring::open)}><i:{Icon::ArrowDown}/>{bring::NAME}</button>
+                }
                 <div class="list scrolls soft-end" on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)}
                     on:pointerenter={|doc: &mut Document, ev: &mut Event| crate::press::stands(doc, ev, |n, held| n.act(|d| d.hold(held)))}
                     on:pointerleave={|doc: &mut Document, ev: &mut Event| leaves(doc, ev)}>

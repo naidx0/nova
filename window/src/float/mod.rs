@@ -280,6 +280,11 @@ impl Nova {
         self.see::<Mine>().0.as_ref().is_some_and(|open| open.name == name && open.under == *under)
     }
 
+    /// Neither a sheet nor a menu nor the settings lie over the window.
+    pub fn nothing_is_open(&self) -> bool {
+        self.desk.over() == Over::Nothing && self.see::<Mine>().0.is_none() && self.see::<Top>().0.is_none()
+    }
+
     /// The sheet that is open stands in the view of this box.
     pub fn is_open_in_box(&self, thing: ThingId) -> bool {
         self.see::<Mine>().0.as_ref().is_some_and(|open| matches!(open.under, Under::Box(of, _) if of == thing))

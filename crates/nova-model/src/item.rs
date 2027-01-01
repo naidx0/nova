@@ -526,6 +526,9 @@ pub enum Wants {
     Title,
     /// An agent has a plan and goes on when the person has read it. An older window takes it for `Leave`.
     Plan,
+    /// An agent wants sessions that other programs began. The first choice opens the list in the window with the `why` of the
+    /// question in the search, and is given when something came: `Act::Bring`. An older window takes it for `Leave`.
+    Sessions,
     /// Nobody asks this any more. An older engine did, before a browser or programs outside of Nova.
     Outside,
     /// Nova itself, or a program, waits for a yes. Also what an older engine wrote down without a word about it.

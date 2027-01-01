@@ -680,6 +680,7 @@ impl Engine {
                     return true;
                 }
                 let got = match get {
+                    Get::Sessions => Got::Sessions(Default::default()),
                     Get::Bring { name, last, .. } => Got::Brought(last.then(|| format!("/there/{name}"))),
                     Get::Older { thing, before, count, light } => {
                         let all = self.file.items.get(&thing).map_or(&[][..], |i| &i[..]);

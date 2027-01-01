@@ -1,8 +1,8 @@
 //! What each act changes. All of it happens in one transaction with the act's own id, so it happens once.
 
 use crate::{
-    accounts, copies, decisions, drafts, errands, foreign, goals, health, jobs, memory, own, plans, rooms, routines,
-    servers,
+    accounts, bring, copies, decisions, drafts, errands, foreign, goals, health, jobs, memory, own, plans, rooms,
+    routines, servers,
     tools::{self, refuse},
     turn::{self, Order},
     unused, waiting, windows, words,
@@ -598,6 +598,9 @@ pub fn perform(
             if long || !just_this && !answer.fits(&asked.kind) {
                 return refuse(NoCode::Invalid, "This does not answer the question.");
             }
+            if asked.wants == nova_model::Wants::Sessions && matches!(answer, Answer::Picked(it) if it[..] == [0]) {
+                bring::some_came(w, ItemId(ask.0))?;
+            }
             // Where none for always was offered, it is one for once.
             let answer = match (&asked.kind, answer) {
                 (AskKind::Permission { always: false, .. }, Answer::AllowAlways) => &Answer::Allow,
@@ -732,6 +735,7 @@ pub fn perform(
         | Act::AddSkill { .. }
         | Act::RemoveSkill { .. }
         | Act::BringSkill { .. }
+        | Act::Bring { .. }
         | Act::GoOn { .. }
         | Act::StartNow { .. } => return refuse(NoCode::Invalid, OLD),
     }
@@ -748,7 +752,7 @@ pub fn fits(w: &Write, thing: ThingId, item: ItemId, text: &str, files: &[String
     if w.item(item)?.is_some() {
         return refuse(NoCode::Clash, "This message is already there.");
     }
-    if let Some(why) = tools::relay::is_over(w, thing)? {
+    if let Some(why) = tools::relay::is_over(w, thing)?.or(bring::only_reads(w, thing)?) {
         return refuse(NoCode::Late, why);
     }
     if text.trim().is_empty() && files.is_empty() {
