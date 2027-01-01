@@ -641,3 +641,48 @@ async fn presses_never_end_a_dial_that_is_on_its_way() {
     assert!(began.elapsed() <= Duration::from_secs(11), "there after {:?}", began.elapsed());
     taps.abort();
 }
+
+/// The other computer wakes and calls while a dial to it is just coming to its end. That counts for the rest after the dial.
+#[tokio::test(start_paused = true)]
+async fn who_calls_at_the_end_of_a_dial_is_dialled_at_once() {
+    use nova_link::{Later, Road, Stream};
+    use std::io;
+    use tokio::{
+        sync::{broadcast, mpsc},
+        time::{Instant, sleep},
+    };
+
+    struct Asleep {
+        awake: broadcast::Sender<()>,
+        dials: mpsc::UnboundedSender<Instant>,
+    }
+    impl Road for Asleep {
+        fn calls(&self) -> Later<'_, ()> {
+            let mut awake = self.awake.subscribe();
+            Box::pin(async move { drop(awake.recv().await) })
+        }
+
+        fn dial(&self) -> Later<'_, io::Result<Box<dyn Stream>>> {
+            Box::pin(async {
+                let _ = self.dials.send(Instant::now());
+                sleep(Duration::from_secs(1)).await;
+                Err(io::ErrorKind::TimedOut.into())
+            })
+        }
+    }
+
+    let (awake, (dials, mut dialled)) = (broadcast::Sender::new(8), mpsc::unbounded_channel());
+    let (_up, _down) = connect(Asleep { awake: awake.clone(), dials }, "sleeps");
+    // By now it rests for two seconds after each.
+    for _ in 0..12 {
+        dialled.recv().await.expect("a dial");
+    }
+    let began = dialled.recv().await.expect("a dial");
+    sleep(Duration::from_millis(900)).await;
+    let _ = awake.send(());
+    let next = dialled.recv().await.expect("one more") - began;
+    assert!(next < Duration::from_millis(1100), "it was awake, and the next dial came only after {next:?}");
+    // It called once, so the one after that waits as before.
+    let after = dialled.recv().await.expect("one more") - began - next;
+    assert!(after >= Duration::from_secs(3), "one call is one dial, and the next came after {after:?}");
+}
