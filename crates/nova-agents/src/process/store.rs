@@ -74,42 +74,99 @@ async fn agent(session: uuid::Uuid) -> Process {
     it
 }
 
+const WAYS: [&str; 3] = ["itself", "stays", "goes"];
+
+async fn starts(it: &mut Process, how: &str, ends: &mut Ends) -> u32 {
+    it.write(&how.into());
+    ends.with(it.lines.recv().await.unwrap().as_u64().unwrap() as u32)
+}
+
+async fn until(what: &str, mut is: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(5);
+    while !is() {
+        assert!(Instant::now() < end, "{what}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+fn lives(id: u32) -> bool {
+    runs::born(id).is_some()
+}
+
+fn has(all: &[Ran], id: u32) -> bool {
+    all.iter().any(|it| it.all.iter().any(|it| it.id == id))
+}
+
+/// Seen on 1 January: what an agent ran with PowerShell 7 went on after Stop, and Nova said that nothing runs.
 #[tokio::test]
-async fn what_windows_says_of_them() {
-    let Some(_) = winget() else { panic!("no winget") };
+async fn what_an_agent_runs_from_the_store_is_known_and_ends_with_its_stop() {
+    if winget().is_none() {
+        assert!(env::var_os("CI").is_none(), "nothing of the Store is on this computer");
+        return;
+    }
     let (session, mut ends) = (uuid::Uuid::now_v7(), Ends(vec![]));
     let mut it = agent(session).await;
-    let mine = asleep();
-    ends.with(mine.id());
-    for how in ["itself", "stays", "goes"] {
-        it.write(&how.into());
-        let id = ends.with(it.lines.recv().await.unwrap().as_u64().unwrap() as u32);
-        tokio::time::sleep(Duration::from_millis(1_000)).await;
-        let at = Instant::now();
-        let all = nova_first::seen();
-        let took = at.elapsed();
-        let its = all.iter().find(|it| it.id == id);
-        let parent = its.map(|it| it.parent);
-        println!(
-            "FACT {how}: id {id} seen {} name {:?} parent {parent:?} there {} agent {:?} members {:?} born {:?} list {} in {took:?}",
-            its.is_some(),
-            its.map(|it| &it.name),
-            all.iter().any(|it| Some(it.id) == parent),
-            it.tree.program(),
-            it.members(),
-            runs::born(id),
-            all.len(),
-        );
-        let at = Instant::now();
-        println!("FACT {how}: says {:?} in {:?}", nova_first::told(id, runs::SESSION), at.elapsed());
+    // The person's own, and a server that the agent has for itself. Nobody has looked yet.
+    let mine = ends.with(asleep().id());
+    let helper = starts(&mut it, "itself", &mut ends).await;
+    let keep = it.members().unwrap();
+    assert!(it.own.set(keep.clone()).is_ok());
+    assert!(keep.contains(&helper), "its own helper is not among {keep:?}");
+    for how in WAYS {
+        let id = starts(&mut it, how, &mut ends).await;
+        until(&format!("{how}: it runs, and the agent has no command"), || has(&it.commands(&keep).unwrap(), id)).await;
+        assert!(it.tree.members().unwrap().contains(&id), "{how}: it is no member");
+        let all: Vec<_> = runs::all().into_iter().filter(|it| it.session == session).collect();
+        assert!(has(&all, id) && !has(&all, helper) && !has(&all, mine), "{how}: {all:?}");
+        assert!(it.stop_commands(&keep).await, "{how}: it is still running");
+        until(&format!("{how}: it lives on after Stop"), || !lives(id)).await;
     }
-    println!("FACT mine says {:?}", nova_first::told(mine.id(), runs::SESSION));
-    let all = nova_first::seen();
-    let there = |id: u32| all.iter().any(|it| it.id == id);
-    for it in all.iter().filter(|it| !there(it.parent)) {
-        let at = Instant::now();
-        let says = nova_first::told(it.id, "SystemRoot");
-        println!("FACT without a parent: {} {} says {says:?} in {:?}", it.id, it.name, at.elapsed());
+    // A later Stop is not for what went on behind an earlier turn, also when nobody has seen that yet.
+    let behind = starts(&mut it, "goes", &mut ends).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let keep = it.members().unwrap();
+    let now = starts(&mut it, "goes", &mut ends).await;
+    assert!(it.stop_commands(&keep).await);
+    until("the one of this turn lives on", || !lives(now)).await;
+    assert!(lives(behind) && lives(helper) && lives(mine), "it ended what it was not for");
+    drop(it);
+    until("the agent is gone and its own live on", || !lives(behind) && !lives(helper)).await;
+    assert!(lives(mine), "it ended what the person had started");
+}
+
+/// Nobody looked meanwhile.
+#[tokio::test]
+async fn what_an_agent_runs_from_the_store_ends_with_its_program() {
+    if winget().is_none() {
+        return;
     }
-    panic!("these are the facts");
+    let mut ends = Ends(vec![]);
+    for how in WAYS {
+        let (mut first, mut second) = (agent(uuid::Uuid::now_v7()).await, agent(uuid::Uuid::now_v7()).await);
+        let (id, other) = (starts(&mut first, how, &mut ends).await, starts(&mut second, how, &mut ends).await);
+        // Its command is gone by then.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        drop(first);
+        until(&format!("{how}: it lives on"), || !lives(id)).await;
+        assert!(lives(other), "{how}: it was of another agent");
+    }
+}
+
+/// An engine that was killed ends nothing, and nobody is there any more whom it could be found by.
+#[test]
+fn what_is_left_of_the_store_is_found_by_its_word_and_can_be_ended() {
+    if winget().is_none() {
+        return;
+    }
+    let (session, mut ends) = (uuid::Uuid::now_v7(), Ends(vec![]));
+    let mut it = std::process::Command::new(env::current_exe().unwrap());
+    it.args(["--exact", "process::store::plays_an_agent_or_its_command", "--nocapture"]);
+    it.env(ROLE, "goes").env(runs::SESSION, session.to_string()).creation_flags(CREATE_NO_WINDOW);
+    let said = String::from_utf8(it.output().unwrap().stdout).unwrap();
+    let id = ends.with(said.lines().find_map(|it| it.parse().ok()).unwrap());
+    let mine = ends.with(asleep().id());
+    let left: Vec<_> = runs::all().into_iter().filter(|it| it.session == session).collect();
+    assert!(has(&left, id), "nobody knows whose it is");
+    assert!(left.iter().all(runs::stop));
+    assert!(!lives(id) && lives(mine));
 }

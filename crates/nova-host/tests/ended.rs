@@ -307,6 +307,43 @@ async fn what_let_go_of_its_agent_lives_on_and_is_found_again() {
     }
 }
 
+/// Windows puts a program of its Store into a job of its own, so that one does not end with the engine. The next engine ends it
+/// before anything goes on, and nothing of anybody else.
+#[cfg(windows)]
+#[tokio::test]
+async fn what_an_agent_ran_from_the_store_of_windows_ends_when_the_next_engine_begins() {
+    let mut work = Work::begins();
+    let mut w = Window::open(&work.folder());
+    let file = program(work.home.path(), "claude").display().to_string();
+    w.ok(Act::Program { agent: "claude".into(), file: Some(file.clone()) }).await;
+    let thing = w.thread_with(pick_of("claude")).await;
+    w.say(thing, "runs one of the store").await;
+    w.until("it runs one", |w| w.ends(thing).len() == 1).await;
+    let id: u32 = w.words(thing).concat().trim().parse().unwrap();
+    // One of an engine beside this one, and one that nobody marked.
+    let another = |mark: Option<uuid::Uuid>| {
+        let mut it = Command::new(&file);
+        it.args(["store", "goes"]).env_remove(runs::SESSION).envs(mark.map(|it| (runs::SESSION, it.to_string())));
+        String::from_utf8(it.output().unwrap().stdout).unwrap().trim().parse::<u32>().unwrap()
+    };
+    let others = [another(Some(uuid::Uuid::now_v7())), another(None)];
+    let lives = |id: u32| runs::born(id).is_some();
+    let began = [id, others[0], others[1]].map(lives);
+    work.kill();
+    work.engine = engine(work.home.path());
+    let mut w = Window::open(&work.folder());
+    w.look_at(thing).await;
+    let end = Instant::now() + Duration::from_secs(5);
+    while lives(id) && Instant::now() < end {
+        w.wait(20).await;
+    }
+    let after = [id, others[0], others[1]].map(lives);
+    for id in [id].into_iter().chain(others) {
+        _ = Command::new("taskkill").args(["/F", "/PID", &id.to_string()]).output();
+    }
+    assert_eq!((began, after), ([true; 3], [false, true, true]));
+}
+
 /// What an agent waits for behind its turn: a command, one of its own helpers, a command in a terminal that is to wake it, both
 /// of the first two, and another session. Seen on 30 December: it was forgotten, and each rested until the person wrote.
 #[tokio::test]

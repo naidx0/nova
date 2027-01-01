@@ -232,6 +232,14 @@ pub fn start() -> String {
             stays(&env::args().nth(2).unwrap_or_default());
             exit(0)
         }
+        #[cfg(windows)]
+        Some("store") => {
+            of_the_store();
+            if env::args().nth(2).as_deref() == Some("stays") {
+                sleep(Duration::from_secs(40));
+            }
+            exit(0)
+        }
         Some("child") => loop {
             sleep(Duration::from_secs(60));
         },
@@ -811,6 +819,13 @@ fn turn(fake: &mut impl Fake, lines: &Receiver<Value>, prompt: &str) {
             leaves("free");
             say(fake, "one");
         }
+        // One of the Store of Windows, by a command that is gone at once.
+        #[cfg(windows)]
+        "runs one of the store" => {
+            let me = env::current_exe().expect("its own path");
+            let said = Command::new(me).args(["store", "goes"]).output().expect("its own program");
+            say(fake, String::from_utf8_lossy(&said.stdout).trim());
+        }
         "survivor" => {
             fake.starts("one", &Did::Test);
             let mut command = Command::new(env::current_exe().unwrap_or_default());
@@ -920,6 +935,18 @@ fn stays(what: &str) {
     }
     let _door = (what != "run").then(|| std::net::TcpListener::bind("127.0.0.1:0"));
     wait(40);
+}
+
+/// `winget`, which Windows puts into a job of its own. It begins asleep, so that it stays, and its number is said.
+#[cfg(windows)]
+fn of_the_store() {
+    use std::os::windows::process::CommandExt;
+    const ASLEEP_WITHOUT_A_WINDOW: u32 = 0x0800_0004;
+    let folder = env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from).unwrap_or_default();
+    let mut it = Command::new(folder.join("Microsoft/WindowsApps/winget.exe"));
+    let none = std::process::Stdio::null;
+    it.stdin(none()).stdout(none()).stderr(none()).creation_flags(ASLEEP_WITHOUT_A_WINDOW);
+    println!("{}", it.spawn().map_or(0, |it| it.id()));
 }
 
 /// A program of the system, whose shell is gone soon after it.
