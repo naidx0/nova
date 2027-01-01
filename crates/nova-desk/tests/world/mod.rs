@@ -965,6 +965,7 @@ impl Engine {
                     | Get::Seen { .. }
                     | Get::Picture { .. }
                     | Get::Join { .. }
+                    | Get::Online
                     | Get::Carry(_)
                     | Get::Passwords(_)
                     | Get::Unknown(_) => Got::Find(vec![]),

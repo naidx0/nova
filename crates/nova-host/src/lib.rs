@@ -1836,6 +1836,7 @@ impl Host {
             | Get::Skills(_)
             | Get::SkillWays(_)
             | Get::SkillLinks { .. }
+            | Get::Online
             | Get::Hops { .. }
             | Get::Prints { .. }
             | Get::Seen { .. }
@@ -1861,7 +1862,8 @@ impl Host {
         // Of the owner alone. Not either for a window that has gone meanwhile: nobody knows whose it was.
         let theirs = matches!(
             get,
-            Get::Hops { .. }
+            Get::Online
+                | Get::Hops { .. }
                 | Get::Prints { .. }
                 | Get::Seen { .. }
                 | Get::Picture { .. }
@@ -2160,6 +2162,10 @@ impl Host {
             Get::Seen { thing, item } => {
                 tokio::task::spawn_blocking(move || give(host.seen_small(thing, item).map(Got::File)));
             }
+            Get::Online => self.spawn(async move {
+                let online = if let Some(it) = &host.outside { it.online().await } else { true };
+                give(Ok(Got::Online(online)));
+            }),
             Get::Picture { thing, name, dots } => {
                 tokio::task::spawn_blocking(move || {
                     let none = || no(NoCode::Failed, "This is no picture.");

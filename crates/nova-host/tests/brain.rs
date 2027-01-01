@@ -1954,3 +1954,68 @@ async fn copy_of_two_hundred_thousand_letters() {
         );
     }
 }
+
+#[tokio::test]
+async fn moving_a_session_changes_who_can_find_it_before_the_next_gather() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let (original, other, moved) = (s.session().await, s.session().await, s.session().await);
+    let (old, new) = (s.w.things[&original].workspace, s.w.things[&other].workspace);
+    s.w.ok(Act::Move { id: moved, workspace: old }).await;
+    s.w.say(moved, "say A bowl of yellow plums.").await;
+    s.w.ended(moved, 1).await;
+    s.asked(AskBrain::Now).await;
+    let sql = format!(
+        "SELECT e.text FROM found f JOIN entries e ON e.id=f.entry JOIN talks t ON e.talk=t.id WHERE t.session='{moved}'"
+    );
+    let request = json!({"words": "plums", "sql": sql});
+    assert!(s.tool(original, "find", request.clone()).await.contains("yellow plums"));
+    s.w.ok(Act::Move { id: moved, workspace: new }).await;
+    let answer = s.tool(original, "find", request.clone()).await;
+    assert!(!answer.contains("yellow plums"), "{answer}");
+    assert!(s.tool(other, "find", request).await.contains("yellow plums"));
+}
+
+#[tokio::test]
+async fn reopening_corrects_a_move_that_did_not_reach_the_inbox_before_exit() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let (old, new, thread, space) = {
+        let _host = Engine::start(at);
+        let mut s = Post::open(at);
+        let (old, new, thread) = (s.session().await, s.session().await, s.session().await);
+        let space = s.w.things[&old].workspace;
+        let workspace = s.w.things[&new].workspace;
+        s.w.ok(Act::Move { id: thread, workspace }).await;
+        s.w.say(thread, "say The grapes are green.").await;
+        s.w.ended(thread, 1).await;
+        // A later conversation has already advanced the import cursor.
+        s.w.say(new, "say It is spring.").await;
+        s.w.ended(new, 1).await;
+        s.asked(AskBrain::Now).await;
+        (old, new, thread, space)
+    };
+    {
+        let b = rusqlite::Connection::open(at.join("brain.db")).unwrap();
+        let rows = b
+            .execute(
+                "UPDATE talks SET space = ? WHERE feed = 'agents' AND ext = ?",
+                [space.to_string(), thread.to_string()],
+            )
+            .unwrap();
+        assert_eq!(rows, 1);
+    }
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    s.w.until("the three sessions", |w| {
+        w.things.contains_key(&thread) && w.things.contains_key(&old) && w.things.contains_key(&new)
+    })
+    .await;
+    s.w.look_at(old).await;
+    s.w.look_at(new).await;
+    let ask = json!({"words": "grapes", "sql": format!("SELECT e.text FROM found f JOIN entries e ON e.id=f.entry JOIN talks t ON t.id=e.talk WHERE t.session='{thread}'")});
+    assert!(!s.tool(old, "find", ask.clone()).await.contains("grapes are green"));
+    assert!(s.tool(new, "find", ask).await.contains("grapes are green"));
+}

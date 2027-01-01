@@ -1,6 +1,7 @@
 //! Two windows, each with its own engine, that find each other on this computer only: no relay, no key store.
 
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use iroh::address_lookup::memory::MemoryLookup;
 use iroh::endpoint::presets;
@@ -123,7 +124,7 @@ fn runs(path: std::path::PathBuf, name: String, book: MemoryLookup, own: Arc<Mem
     });
 }
 
-fn connected(s: &mut Screen) {
+pub fn connected(s: &mut Screen) {
     if s.all("#join").is_empty() {
         s.press("#settings");
         s.press("#list-connected");
@@ -521,6 +522,92 @@ fn words_that_are_no_link_are_sent_to_nobody() {
     s.key(Key::Escape, Modifiers::default());
     s.run(64.0);
     assert!(s.all("#join-link").is_empty() && s.all(".device-trouble").is_empty());
+}
+
+/// What is wrong stands there in words: other digits help with the one, and only a new link with the other.
+#[test]
+fn whoever_joins_reads_whether_it_was_the_digits_or_the_link() {
+    let book = MemoryLookup::new();
+    let (mut a, mut b) = (screen("Desk", &book), screen("Laptop", &book));
+    let (link, digits) = shown(&mut a);
+    let first = if digits.starts_with('9') { "0" } else { "9" };
+    joins_with(&mut b, &link, &[first, &digits[1..]].concat());
+    b.until("why it was no", |s| !s.all(".device-trouble").is_empty());
+    assert_eq!(b.says(".device-trouble"), "These are not the right digits");
+    b.shots("devices-wrong-digits", &[(420.0, 800.0), (1440.0, 800.0)], 400.0);
+    // The one who showed them takes them back.
+    a.press("#device-cancel");
+    a.until("no digits", |s| s.all("#device-digits").is_empty());
+    a.run(400.0);
+    b.types(&digits);
+    b.until("why it was no this time", |s| s.says(".device-trouble").contains("link"));
+    assert_eq!(b.says(".device-trouble"), "This link works no more. Ask for a new one");
+    b.shots("devices-spent-link", &[(420.0, 800.0), (1440.0, 800.0)], 400.0);
+}
+
+/// Three minutes are long before a button that does nothing. So why nobody comes is said early, and it goes on behind that.
+#[test]
+fn whoever_joins_reads_early_that_nobody_answers_and_is_let_in_when_somebody_does() {
+    let book = MemoryLookup::new();
+    let ((mut a, engine), mut b) = (screen_and_engine("Desk", &book, |_| ()), screen("Laptop", &book));
+    let (link, digits) = shown(&mut a);
+    let who = Identity::open(engine.own.clone()).unwrap().id();
+    let there = book.get_endpoint_info(who).unwrap();
+    // Somebody is at this address, and never says a word.
+    let mute = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    book.set_endpoint_info(EndpointAddr::new(who).with_ip_addr(mute.local_addr().unwrap()));
+    let began = Instant::now();
+    joins_with(&mut b, &link, &digits);
+    b.until("why nobody comes", |s| !s.all(".device-trouble").is_empty());
+    let took = began.elapsed().as_secs_f32();
+    assert!((14.0..19.0).contains(&took), "it was said after {took} s");
+    assert_eq!(b.says(".device-trouble"), "The other computer does not answer");
+    assert_eq!(b.says("#device-connect"), "Connecting", "it goes on");
+    b.shots("devices-nobody-answers", &[(420.0, 800.0), (1440.0, 800.0)], 400.0);
+    book.set_endpoint_info(there);
+    b.until("it is let in", |s| s.all("#join-link").is_empty());
+    b.until("both see each other", |s| s.window.nova.desk.own_computers().len() == 2);
+    assert!(b.all(".device-trouble").is_empty());
+}
+
+/// Then it is not the other one that has to be looked at.
+#[test]
+fn whoever_joins_without_any_internet_reads_that() {
+    let book = MemoryLookup::new();
+    let ((mut a, engine), mut b) = (screen_and_engine("Desk", &book, |_| ()), screen("Laptop", &book));
+    let (link, digits) = shown(&mut a);
+    let mute = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let who = Identity::open(engine.own.clone()).unwrap().id();
+    book.set_endpoint_info(EndpointAddr::new(who).with_ip_addr(mute.local_addr().unwrap()));
+    joins_with(&mut b, &link, &digits);
+    b.until("that the engine was asked", |s| s.window.nova.see::<Devices>().online.is_some());
+    b.run(400.0);
+    // Here no engine has a relay, so none can know. This is what one without any internet says.
+    let id = b.window.nova.see::<Devices>().online.unwrap().0;
+    hear(&mut b.window.nova, HERE, id, Ok(Got::Online(false)));
+    b.until("why nobody comes", |s| !s.all(".device-trouble").is_empty());
+    assert_eq!(b.says(".device-trouble"), "This computer has no internet");
+    assert_eq!(b.says("#device-connect"), "Connecting", "it goes on");
+}
+
+/// What was said of an earlier try is not said of the next one, and nobody hears of one that was given up.
+#[test]
+fn whoever_gives_up_hears_nothing_more_of_it() {
+    let book = MemoryLookup::new();
+    let ((mut a, engine), mut b) = (screen_and_engine("Desk", &book, |_| ()), screen("Laptop", &book));
+    let (link, digits) = shown(&mut a);
+    let mute = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let who = Identity::open(engine.own.clone()).unwrap().id();
+    book.set_endpoint_info(EndpointAddr::new(who).with_ip_addr(mute.local_addr().unwrap()));
+    joins_with(&mut b, &link, &digits);
+    let began = Instant::now();
+    b.press("#device-cancel");
+    b.run(400.0);
+    b.press("#join");
+    b.until("seventeen seconds later", |s| {
+        assert!(s.all(".device-trouble").is_empty());
+        began.elapsed().as_secs() >= 17
+    });
 }
 
 #[test]

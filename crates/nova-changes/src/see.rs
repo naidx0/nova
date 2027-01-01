@@ -3,6 +3,7 @@
 use crate::{
     Book, HOLDS, Inner, Job, LOOKS, Step,
     act::Turn,
+    came::{self, Away},
     git::{Result, no},
     lines::{self, Origins},
     out,
@@ -11,7 +12,7 @@ use crate::{
     steps,
 };
 use nova_model::{
-    NoCode, ThingId, Wrote,
+    Ms, NoCode, ThingId, Wrote,
     changes::{Became, Because, By, CanCommit, FileChange, Holds, Is, Kept, Line, Look, Needs, Part, Span},
 };
 use std::{
@@ -39,6 +40,8 @@ pub struct Shown {
     pub before: Moment,
     pub now: Moment,
     kept: BTreeMap<String, Option<Vec<u32>>>,
+    /// What may be in another branch than the one that is here. Nothing when the folder stayed on its own.
+    pub away: Option<Away>,
 }
 
 /// The names of what became of each file: with the same ones two looks show the same.
@@ -286,13 +289,34 @@ impl Book {
     pub(crate) fn shown(&self, thing: ThingId, span: Span) -> Result<Arc<Shown>> {
         let mut inner = self.inner();
         inner.finish_commit();
-        let (before, now, job, last) = inner.ends_of(thing, span)?;
+        let (mut before, mut now, lies, job, last) = inner.ends_of(thing, span)?;
+        let Inner { repo, own: known, state, .. } = &mut *inner;
+        let own = if job.is_some() || state.origin.is_some() && span != Span::Branch {
+            came::work(repo, &before, &now, known)?
+        } else {
+            None
+        };
+        let (mut came, mut by) = (0, None);
+        if let Some(own) = own {
+            (before, now, came, by) = (own.before, own.now, own.came, Some(own.by));
+        }
+        // It ended on another branch, so all of it may be of that one.
+        let ended = job.as_ref().and_then(|it| it.after.as_ref()).filter(|it| it.at == now.at);
+        let stands = at_last(repo);
+        let gone = ended.filter(|it| came::left(repo, it, &stands)).map(|it| it.head.clone());
+        let away = if by.is_some() || gone.is_some() {
+            Some(came::away(repo, &before, gone.flatten(), [&before.tree, &now.tree, &lies], by, known)?)
+        } else {
+            None
+        };
         let of = named(span, job.as_ref());
         let missed = job.is_none() && span == Span::Last && inner.missed(thing);
         let id = format!(
             "{thing}{of:?}{missed}{last}{}{}{:?}{:?}{:?}{}",
             before.tree, now.tree, before.large, now.large, now.head, inner.state.turn
         );
+        // The same work, and the folder stands elsewhere.
+        let id = format!("{id}{came}{away:?}");
         let steps = inner
             .state
             .jobs
@@ -313,8 +337,8 @@ impl Book {
         if let Some((_, Some(known))) = self.looks.used(self.of(), &id) {
             return Ok(known);
         }
-        let mut shown = inner.see(id, span, before, now, job)?;
-        shown.look.last = last;
+        let mut shown = inner.see(id, span, before, now, job, away)?;
+        (shown.look.last, shown.look.came) = (last, came);
         if missed {
             shown.look.notes.insert(0, MISSED.into());
         }
@@ -383,6 +407,13 @@ const LATE: &str =
 const GOES: &str = "The agent still works. This is how it is so far.";
 const CUT_OFF: &str = "The agent was cut off here. This is how it was left.";
 
+const NOT_KEPT: &str = "Keep something first. Only what you keep is committed.";
+
+/// Where the folder stands now, after all that git's log says.
+fn at_last(repo: &mut Repo) -> Moment {
+    Moment { head: repo.here(false).head.clone(), at: Ms::MAX, ..Moment::default() }
+}
+
 /// What a look calls itself: the last job by its own name, for it is not the last for ever.
 fn named(span: Span, job: Option<&Job>) -> Span {
     if matches!(span, Span::Since(_)) { span } else { job.map_or(span, |j| Span::Job(j.run)) }
@@ -414,9 +445,10 @@ impl Inner {
         all
     }
 
-    /// The two moments of a span, the job when it is one, and whether that is the last.
-    fn ends_of(&mut self, thing: ThingId, span: Span) -> Result<(Moment, Moment, Option<Job>, bool)> {
+    /// The two moments of a span, the folder as it lies, the job when it is one, and whether that is the last.
+    fn ends_of(&mut self, thing: ThingId, span: Span) -> Result<(Moment, Moment, String, Option<Job>, bool)> {
         let now = self.repo.moment()?;
+        let lies = now.tree.clone();
         // Before anything is asked of commits: it says whether what is known of them still holds.
         self.repo.here(false);
         let job = match span {
@@ -432,7 +464,7 @@ impl Inner {
         };
         let Some(job) = job else {
             if let Some(origin) = self.state.origin.as_ref().filter(|_| span != Span::Branch) {
-                return Ok((origin.began.clone(), now, None, false));
+                return Ok((origin.began.clone(), now, lies, None, false));
             }
             let base = match span {
                 Span::Branch => out::left_from(&mut self.repo)?,
@@ -442,12 +474,22 @@ impl Inner {
                 Some(commit) => self.repo.tree_of(&commit)?,
                 None => Repo::empty(&now.tree),
             };
-            return Ok((Moment { tree, head: now.head.clone(), ..Moment::default() }, now, None, false));
+            return Ok((Moment { tree, head: now.head.clone(), ..Moment::default() }, now, lies, None, false));
         };
         let last = matches!(span, Span::Since(_)) || self.last(thing, &now).is_some_and(|j| j.run == job.run);
         // What came after it in this folder is another job's.
-        let over = job.after.as_ref().filter(|a| self.state.jobs.iter().any(|j| j.before.at >= a.at));
-        Ok((self.state.jobs.before(&job), over.cloned().unwrap_or(now), Some(job), last))
+        // Or it went to another branch: a turn that is over keeps what it showed.
+        let over = job.after.as_ref().filter(|a| {
+            let later = self.state.jobs.iter().any(|j| j.before.at >= a.at);
+            later || came::went(&self.repo, &job.before, a) || self.went_on(a)
+        });
+        Ok((self.state.jobs.before(&job), over.cloned().unwrap_or(now), lies, Some(job), last))
+    }
+
+    /// Whether the folder went to other commits since then than those that were made in it.
+    fn went_on(&mut self, since: &Moment) -> bool {
+        let now = at_last(&mut self.repo);
+        came::went(&self.repo, since, &now)
     }
 
     pub(crate) fn see(
@@ -457,6 +499,7 @@ impl Inner {
         before: Moment,
         now: Moment,
         job: Option<Job>,
+        away: Option<Away>,
     ) -> Result<Shown> {
         let patch = Patch::between(&self.repo, &before.tree, &now.tree)?;
         let mut look = Look { id, span: named(span, job.as_ref()), ..Look::default() };
@@ -471,7 +514,7 @@ impl Inner {
         let steps = self.steps_for(&before, job.as_ref());
         let others = self.others(job.as_ref());
         let ended = job.as_ref().and_then(|j| j.after.as_ref());
-        let after: Option<BTreeMap<String, String>> = match ended.filter(|a| a.tree != now.tree) {
+        let after: Option<BTreeMap<String, String>> = match ended.filter(|a| a.tree != now.tree && a.at != now.at) {
             Some(after) => Some(names(&self.repo, &before.tree, &after.tree)?.into_iter().collect()),
             None => None,
         };
@@ -489,6 +532,16 @@ impl Inner {
                 continue;
             }
             let mut it = self.file(&patch, file, &head, &sizes);
+            if let Some(branch) = away.as_ref().and_then(|away| away.of(file)) {
+                it.note = Some(if branch.is_empty() {
+                    "The folder has something else here now.".into()
+                } else {
+                    format!("This is in the branch {branch} and not in this folder.")
+                });
+                it.away = Some(branch.to_owned());
+                it.kept = false;
+                it.parts.iter_mut().for_each(|part| part.kept = Kept::No);
+            }
             if job.is_some() {
                 let told = if mine.is_empty() { By::Unclear } else { By::Agent };
                 let since = after.as_ref().map(|all| all.get(&file.path).cloned());
@@ -522,12 +575,14 @@ impl Inner {
         look.added = files.iter().map(|f| f.added).sum();
         look.removed = files.iter().map(|f| f.removed).sum();
         look.moved = patch.moved().len() as u32 / 2;
-        look.parts = files.iter().map(|f| f.parts.len().max(1) as u32).sum();
+        // Nothing can be done here with what is only in another branch.
+        let here = || files.iter().filter(|f| f.away.is_none());
+        look.parts = here().map(|f| f.parts.len().max(1) as u32).sum();
         let count = |f: &FileChange, is: &dyn Fn(&String) -> bool| match f.parts.len() {
             0 => usize::from(is(&f.id)),
             _ => f.parts.iter().filter(|p| is(&p.id)).count(),
         };
-        let all = |is: &dyn Fn(&String) -> bool| files.iter().map(|f| count(f, is)).sum::<usize>() as u32;
+        let all = |is: &dyn Fn(&String) -> bool| here().map(|f| count(f, is)).sum::<usize>() as u32;
         look.kept = all(&|id| self.state.waits(id));
         look.committed = all(&|id| self.state.done.get(id) == Some(&None));
         look.dropped = self.state.undo.iter().filter(|u| u.base == before.tree).map(|u| u.dropped).sum();
@@ -537,15 +592,16 @@ impl Inner {
             let parts = f.parts.iter().any(|p| p.kept != Kept::Committed);
             f.holds != Holds::Large && !f.committed && (parts || f.parts.is_empty())
         };
-        let all = no.is_none() && files.iter().any(open);
+        let all = no.is_none() && here().any(open);
         look.commit = CanCommit {
             message: String::new(),
-            no: no.or_else(|| self.nothing_kept(&patch, &files)),
+            no: no.or_else(|| (look.kept == 0).then(|| NOT_KEPT.into())),
             all,
             needs: self.needs(),
         };
         look.out = out::goes_out(&mut self.repo, self.gh.is_some(), &self.state.urls);
-        Ok(Shown { look, files, from, patch, before, now, kept: self.state.kept.clone() })
+        let kept = self.state.kept.clone();
+        Ok(Shown { look, files, from, patch, before, now, kept, away })
     }
 
     /// Why nothing at all can be committed here.
@@ -586,12 +642,6 @@ impl Inner {
         if named { Needs::Nothing } else { Needs::Name }
     }
 
-    fn nothing_kept(&self, patch: &Patch, files: &[FileChange]) -> Option<String> {
-        let parts = patch.files.iter().any(|f| f.parts.iter().any(|p| self.state.waits(&p.id)));
-        let whole = files.iter().any(|f| f.kept && f.parts.is_empty() && self.state.waits(&f.id));
-        (!parts && !whole).then(|| "Keep something first. Only what you keep is committed.".into())
-    }
-
     fn notes(&self, look: &mut Look, now: &Moment, job: Option<&Job>) {
         let since = matches!(look.span, Span::Since(_));
         let mut say = |words: String| look.notes.push(words);
@@ -606,7 +656,7 @@ impl Inner {
                 let last = self.state.jobs.iter().rfind(|j| j.thing == job.thing).filter(|_| since);
                 let goes = self.going.contains(&last.unwrap_or(job).run);
                 say(if goes { GOES } else { CUT_OFF }.into());
-            } else if job.after.as_ref().is_some_and(|a| a == now) {
+            } else if job.after.as_ref().is_some_and(|a| a.at == now.at) {
                 let later = self.state.jobs.iter().any(|j| j.run != job.run && j.before.at >= now.at);
                 if later {
                     say("This is how it was when the job ended. Others have worked here since.".into());
@@ -753,6 +803,7 @@ impl Inner {
             } else {
                 file.parts.iter().all(|p| matches!(kept(&p.id), Kept::All | Kept::Committed))
             },
+            away: None,
         }
     }
 
@@ -768,10 +819,7 @@ impl Inner {
             became,
             holds: Holds::Large,
             size: Some((was.map_or(0, |s| s.0), is.map_or(0, |s| s.0))),
-            note: Some(format!(
-                "Larger than {} MB: Nova keeps no copy, so it cannot be shown, kept or dropped here.",
-                LARGE >> 20
-            )),
+            note: Some(uncopied(was.into_iter().chain(is).map(|s| s.0).max().unwrap_or(0))),
             ..FileChange::default()
         }
     }
@@ -855,4 +903,16 @@ fn who_of(patch: &Patch, rows: Range<usize>, found: &Origins<Who>) -> Vec<Who> {
         *lines.get(row.n as usize - 1)?
     };
     rows.filter_map(who).collect()
+}
+
+/// Why a file is known by its size alone: it is too large itself, or too much else changed in the same moment.
+fn uncopied(size: u64) -> String {
+    let why = if size > LARGE { format!("Larger than {} MB", LARGE >> 20) } else { "Too much changed at once".into() };
+    format!("{why}: Nova keeps no copy, so it cannot be shown, kept or dropped here.")
+}
+
+#[test]
+fn a_small_file_is_not_called_large_when_the_rest_was_too_much() {
+    assert!(uncopied(LARGE + 1).starts_with("Larger than 32 MB: "));
+    assert!(uncopied(LARGE).starts_with("Too much changed at once: "));
 }

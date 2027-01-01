@@ -2207,6 +2207,31 @@ fn how_often_a_sentence_was_given_is_known_by_day_for_four_weeks_and_then_as_a_s
     assert_eq!(left, []);
 }
 
+#[test]
+fn only_a_committed_move_changes_which_project_can_find_a_session() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let it = thread(&mut store, "Original");
+    let (a, b) = (WorkspaceId::new(), WorkspaceId::new());
+    let (_, rename) = store.write(Keep::Soon, |w| w.change_thing(it, |t| t.name = "Others".into())).unwrap();
+    assert!(rename.moved.is_empty());
+    let lost: nova_store::Result<((), _)> = store.write(Keep::Disk, |w| {
+        w.change_thing(it, |t| t.workspace = a)?;
+        Err(Error::Newer)
+    });
+    assert!(lost.is_err());
+    let (_, moves) = store
+        .write(Keep::Disk, |w| {
+            w.change_thing(it, |t| t.workspace = a)?;
+            w.change_thing(it, |t| t.workspace = a)?;
+            w.change_thing(it, |t| t.workspace = b)
+        })
+        .unwrap();
+    assert_eq!(moves.moved, [(it, a), (it, b)]);
+    let (_, unchanged) = store.write(Keep::Soon, |w| w.change_thing(it, |t| t.workspace = b)).unwrap();
+    assert!(unchanged.moved.is_empty());
+}
+
 /// An empty wave is not "never used" where nobody counted yet, so the engine says the first day that it knows of.
 #[test]
 fn how_often_sessions_were_given_it_says_from_when_it_counts() {

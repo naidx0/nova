@@ -33,7 +33,7 @@ const NEWER: &str = "There are other commits now than you saw, so nothing was se
 
 type Entries = BTreeMap<String, Side>;
 /// What a path gets in a commit. Nothing: it goes.
-type Edits = BTreeMap<String, Option<Side>>;
+pub type Edits = BTreeMap<String, Option<Side>>;
 
 /// `<mode> [<type>] <id>[ <stage>]\t<path>`, as `ls-tree` and `ls-files -s` say it. Files that are not merged are left out.
 fn entries(out: &[u8]) -> Entries {
@@ -52,7 +52,7 @@ fn entries(out: &[u8]) -> Entries {
 }
 
 /// Lines for `update-index --index-info`.
-fn info(changes: &Edits) -> Vec<u8> {
+pub fn info(changes: &Edits) -> Vec<u8> {
     let mut out = vec![];
     // What goes comes first: a file may take the name of a folder.
     for gone in [true, false] {
@@ -260,7 +260,7 @@ impl Book {
             return no(NoCode::Invalid, why);
         }
         let was = it.state.kept.clone();
-        for (file, _) in shown.files.iter().zip(&shown.from).filter(|(_, from)| from.is_some()) {
+        for (file, _) in shown.files.iter().zip(&shown.from).filter(|(it, from)| from.is_some() && it.away.is_none()) {
             let ids = file.parts.iter().map(|p| &p.id).chain(file.parts.is_empty().then_some(&file.id));
             it.state.kept.extend(ids.map(|id| (id.clone(), None)));
         }
@@ -449,7 +449,9 @@ impl Inner {
     /// What a commit of everything that was kept changes, and the ids of it.
     fn kept(&self, shown: &Shown, head: &Entries) -> Result<(Edits, BTreeSet<String>)> {
         let (mut changes, mut ids) = (BTreeMap::new(), BTreeSet::new());
-        for at in shown.from.iter().flatten() {
+        // What this folder does not have is of another branch, and stays there.
+        for (_, at) in shown.files.iter().zip(&shown.from).filter(|(it, _)| it.away.is_none()) {
+            let Some(at) = at else { continue };
             let file = &shown.patch.files[*at];
             let mine: Vec<&String> = file
                 .parts
@@ -498,6 +500,13 @@ impl Inner {
                 _ => clash(),
             };
         }
+        if from != path && !file.parts.is_empty() && !self.has_all(file, head.get(from))? {
+            let words = format!(
+                "{from} has lines in the last commit that {path} does not have here. \
+                 Look at everything that is not committed, and commit it there."
+            );
+            return no(NoCode::Invalid, words);
+        }
         let mode = file.new.as_ref().or(file.old.as_ref()).map_or("100644", |s| &s.mode).to_owned();
         let id = match (&file.new, there, &file.old) {
             (Some(new), Some(there), Some(old)) if all && (there.id == old.id || there.id == new.id) => {
@@ -514,6 +523,17 @@ impl Inner {
         }
         changes.insert(path.into(), Some(Side { mode, id }));
         Ok(())
+    }
+
+    /// Whether a file that moved has here what was committed at its old place meanwhile: `there` is how it is in the last commit.
+    fn has_all(&self, file: &File, there: Option<&Side>) -> Result<bool> {
+        let (Some(there), Some(old), Some(new)) = (there, &file.old, &file.new) else { return Ok(true) };
+        if there.id == old.id || there.id == new.id {
+            return Ok(true);
+        }
+        let [there, old, new] = [there, old, new].map(|it| self.repo.object(&it.id));
+        let new = new?;
+        Ok(merge(&self.repo.own, &there?, &old?, &new, &self.repo.git)?.is_some_and(|it| it == new))
     }
 
     /// The object, also in the person's own repository. Another repository has its commit itself.
