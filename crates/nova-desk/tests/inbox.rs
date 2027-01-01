@@ -321,11 +321,34 @@ fn what_an_agent_wants_to_run_is_shown_whole_and_a_yes_for_good_is_behind_the_do
 /// instead, and nothing but its own words lets it run for good.
 #[test]
 fn a_yes_in_words_allows_and_a_no_does_not() {
-    let yes = ["yes", "y", " Yes! ", "yeah", "ok", "OK, do it.", "okay", "sure", "allow", "go ahead", "please run it", "do it"];
+    let yes = [
+        "yes",
+        "y",
+        " Yes! ",
+        "yeah",
+        "ok",
+        "OK, do it.",
+        "okay",
+        "sure",
+        "allow",
+        "go ahead",
+        "please run it",
+        "do it",
+    ];
     let no = ["no", "No.", "nope", "don't", "don\u{2019}t", "Do not allow"];
     let instead = [
-        "1", "it", "please", "yes?", "ok but only the old ones", "yes, in the other folder", "no, use npm", "always",
-        "always allow", "not ok", "ahead", "allow nothing",
+        "1",
+        "it",
+        "please",
+        "yes?",
+        "ok but only the old ones",
+        "yes, in the other folder",
+        "no, use npm",
+        "always",
+        "always allow",
+        "not ok",
+        "ahead",
+        "allow nothing",
     ];
     let all = yes.map(|it| (it, Answer::Allow, false)).into_iter();
     let all = all.chain(no.map(|it| (it, Answer::Deny, false))).chain(instead.map(|it| (it, Answer::Deny, true)));
@@ -333,7 +356,8 @@ fn a_yes_in_words_allows_and_a_no_does_not() {
         let mut w = World::new();
         let space = w.all[0].space("Shop");
         let thread = w.all[0].thread(space, "Refunds");
-        let ask = w.asks(thread, AskKind::Permission { tool: Tool::Run, target: "git push".into(), always: true }, |_| {});
+        let ask =
+            w.asks(thread, AskKind::Permission { tool: Tool::Run, target: "git push".into(), always: true }, |_| {});
         w.app.desk.answer_in_words(thread, ask, words);
         w.rest();
         let acts = || w.app.ups.iter().filter_map(|up| if let Up::Do(it) = up { Some(&it.act) } else { None });

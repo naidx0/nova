@@ -356,11 +356,19 @@ fn a_yes_that_is_typed_allows_and_one_from_before_does_not() {
         s.types(typed);
         s.run(100.0);
         assert_eq!(s.each(".question .lit-one"), lit, "{typed}");
+        assert_eq!(s.text().contains("Do this instead"), lit.is_empty(), "{typed}");
         s.key(Key::Enter, Modifiers::default());
-        s.until("it is answered", |s| s.says(".answer").contains("Heard"));
-        assert!(s.says(".answer").contains(&format!("Heard {heard}\n")) || s.says(".answer").ends_with(&format!("Heard {heard}")), "{typed}: {}", s.says(".answer"));
-        assert_eq!(s.text().contains("Do this instead"), false, "{typed}");
-        assert_eq!(s.each(".bubble").iter().any(|it| it.trim() == typed), lit.is_empty(), "{typed}: {:?}", s.each(".bubble"));
+        s.until("it is answered", |s| s.says(".answer").contains("Heard ") && s.all(".question").is_empty());
+        s.until("it is over", |s| !s.window.nova.desk.paper(thing(s)).works);
+        let says = s.says(".answer");
+        let says = says.split("Heard ").nth(1).and_then(|it| it.split(|it: char| !it.is_alphabetic()).next());
+        assert_eq!(says, Some(heard), "{typed}");
+        assert_eq!(
+            s.each(".bubble").iter().any(|it| it.trim() == typed),
+            lit.is_empty(),
+            "{typed}: {:?}",
+            s.each(".bubble")
+        );
     }
     let mut s = Screen::new();
     s.asks_first();
