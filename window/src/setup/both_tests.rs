@@ -601,7 +601,7 @@ fn one_that_fell_back_says_so_and_can_be_asked_again() {
     mini.hangs_up();
     mini.hears();
     mini.says(HowNew::Bad { version: "9.0.0".into() });
-    let words = "Mac mini9.0 did not open there, so the one before is back";
+    let words = "Mac mini9.0 did not open there, so the one before is backUpdate it";
     s.until("that it fell back", |s| lines(s) == [words]);
     assert_eq!(kept(&s), None, "it is not tried again and again");
     presses(&mut s, "#update-all");
@@ -686,7 +686,7 @@ fn what_is_said_of_each_state_is_short_and_plain() {
 
 #[test]
 fn the_press_over_them_says_how_many_get_it_now_and_later() {
-    let of = |name: &str, here| Behind { name: name.into(), road: name.into(), here, older: true, strange: false };
+    let of = |name: &str, here| Behind { name: name.into(), road: name.into(), here, strange: false };
     let (now, later) = (of("One", true), of("Two", false));
     for (all, this, many, is) in [
         (
@@ -718,7 +718,7 @@ fn the_press_over_them_says_how_many_get_it_now_and_later() {
             ["2 computers have an older Nova", "They get the newest now. This computer goes last", "Update them"],
         ),
     ] {
-        let it = offer(&all, this, many).unwrap();
+        let it = offer(&all, this, many);
         assert_eq!([&*it.words, &*it.under, it.button], is);
     }
 }
