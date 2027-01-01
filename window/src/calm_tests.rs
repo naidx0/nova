@@ -9,7 +9,7 @@ use nova_model::health::{Load, Span, Used};
 use nova_model::{
     Down, Host, HostId, Kind, Mark, PROTOCOL, Row, StartId, Thing, ThingId, Work, Workspace, WorkspaceId,
 };
-use stencil_ui::{Key, Modifiers};
+use stencil_ui::{Key, Modifiers, NodeId, ScrollBehavior};
 
 use crate::tests::Screen;
 
@@ -385,18 +385,16 @@ fn the_list() {
     });
 }
 
-/// What a list of 2,000 costs, two lines each: a step of the wheel, one session that changes, and fifty at once that change how
-/// they stand. The middle and the longest of 120 pictures in milliseconds, how many of them came late, and how many rows the kit
-/// measured for one. It says something only beside another version on the same machine: `window/tests/list_beside.py`.
-#[test]
-#[ignore = "a measure"]
-fn two_thousand_sessions() {
-    const LATE: f64 = 1000.0 / 60.0;
-    const ASKS: &str = "May I change the till too, and with it all of the receipts of the last year?";
+const ASKS: &str = "May I change the till too, and with it all of the receipts of the last year?";
+/// The way to the computer that has the 2,000.
+const ROAD: &str = "ssh:Many";
+
+/// A window beside 2,000 sessions of another computer, two lines each. Of forty one asks, one has something new, one is at work.
+fn two_thousand() -> (Screen, Vec<Thing>, NodeId) {
     let mut s = Screen::new();
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
-    let (now, road, space) = (crate::nova::now(), "ssh:Many", WorkspaceId::new());
-    let mut all: Vec<Thing> = (0..2_000_i64)
+    let (now, space) = (crate::nova::now(), WorkspaceId::new());
+    let all: Vec<Thing> = (0..2_000_i64)
         .map(|n| {
             let mark = match n % 40 {
                 0 => Mark::Asks,
@@ -419,9 +417,9 @@ fn two_thousand_sessions() {
     let (id, system) = (HostId::new(), "macos".into());
     let host = Host { id, name: "Studio".into(), system, laptop: false, made: Some(Made::Studio), version: "1".into() };
     s.window.nova.act(|d| {
-        d.link(road);
-        d.hear(road, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
-        d.hear(road, Down::Rows { rev: 1, rows, anew: true });
+        d.link(ROAD);
+        d.hear(ROAD, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+        d.hear(ROAD, Down::Rows { rev: 1, rows, anew: true });
     });
     s.run(900.0);
     if s.all(".session").len() < 5 {
@@ -433,10 +431,27 @@ fn two_thousand_sessions() {
     let list = s.one(".list");
     let whole = s.window.ui.max_scroll(list).y;
     assert!(whole > 50_000.0, "{whole}: all of them are in the list");
+    (s, all, list)
+}
+
+/// What a list of 2,000 costs, two lines each: a step of the wheel, the same once more, one session that changes, fifty at once
+/// that change how they stand, and the wheel with the pointer away, for over the row where that rests a card can come. The middle
+/// and the longest of 120 pictures in milliseconds, how many of them came late, how many rows the kit measured for one, and what
+/// all threads of this program worked for one. That last one tells whether something ran beside them: beside the first ones
+/// programs for the card can still be made. It says something only beside another version on the same machine:
+/// `window/tests/list_beside.py`.
+#[test]
+#[ignore = "a measure"]
+fn two_thousand_sessions() {
+    const LATE: f64 = 1000.0 / 60.0;
+    let (mut s, mut all, list) = two_thousand();
     let mut timed = |s: &mut Screen, what: &str, does: &mut dyn FnMut(&mut Screen, usize)| {
         let mut measured = 0;
-        let (mut works, mut draws, mut took) = (0.0, 0.0, vec![]);
+        let (mut works, mut draws, mut took, mut began) = (0.0, 0.0, vec![], 0.0);
         for n in 0..140 {
+            if n == 20 {
+                began = crate::tests::worked();
+            }
             let it = s.moment_of(|s| does(s, n));
             measured = measured.max(s.all(".list .as-high").len());
             // The window's own work for this picture and the drawing of it, once what comes first is over.
@@ -445,10 +460,11 @@ fn two_thousand_sessions() {
                 took.push(it.works + it.draws);
             }
         }
+        let threads = (crate::tests::worked() - began) * 1000.0 / took.len() as f64;
         took.sort_by(f64::total_cmp);
         let late = took.iter().filter(|it| **it > LATE).count();
         println!(
-            "MANY {what}: middle {:.2}, longest {:.2}, works {:.2}, draws {:.2}, late {late} of {}, measured {measured}",
+            "MANY {what}: middle {:.2}, longest {:.2}, works {:.2}, draws {:.2}, late {late} of {}, measured {measured}, threads {threads:.1}",
             took[60],
             took[119],
             works / took.len() as f64,
@@ -456,12 +472,11 @@ fn two_thousand_sessions() {
             took.len()
         );
     };
-    timed(&mut s, "wheel", &mut |s, n| {
-        let y = 400.0 + n as f32 * 90.0;
-        s.window.ui.scroll_to(list, 0.0, y, stencil_ui::ScrollBehavior::Instant);
-    });
-    s.window.ui.scroll_to(list, 0.0, 0.0, stencil_ui::ScrollBehavior::Instant);
-    s.run(900.0);
+    for what in ["wheel", "again"] {
+        timed(&mut s, what, &mut |s, n| wheel(s, list, n));
+        s.window.ui.scroll_to(list, 0.0, 0.0, ScrollBehavior::Instant);
+        s.run(900.0);
+    }
     let mut change = |s: &mut Screen, which: &mut dyn Iterator<Item = usize>, mark: &dyn Fn(usize) -> Mark| {
         let rows = which.map(|at| {
             let it = &mut all[at];
@@ -471,7 +486,7 @@ fn two_thousand_sessions() {
         });
         let rows: Vec<_> = rows.collect();
         let rev = all.iter().map(|it| it.rev).max().unwrap();
-        s.window.nova.act(|d| d.hear(road, Down::Rows { rev, rows, anew: false }));
+        s.window.nova.act(|d| d.hear(ROAD, Down::Rows { rev, rows, anew: false }));
     };
     let stands = |n: usize| match n % 4 {
         0 => Mark::Asks,
@@ -481,6 +496,73 @@ fn two_thousand_sessions() {
     };
     timed(&mut s, "one", &mut |s, n| change(s, &mut std::iter::once(5), &|_| stands(n)));
     timed(&mut s, "fifty", &mut |s, n| change(s, &mut (0..100).step_by(2), &|at| stands(n + at / 2)));
+    s.over_nothing();
+    timed(&mut s, "away", &mut |s, n| wheel(s, list, 140 + n));
+}
+
+/// The list stands 90 further down for each picture, and begins again long after the kit forgot what stood there.
+fn wheel(s: &mut Screen, list: NodeId, n: usize) {
+    s.window.ui.scroll_to(list, 0.0, 400.0 + (n * 90 % 50_000) as f32, ScrollBehavior::Instant);
+}
+
+/// What the drawing of that list goes into: the same wheel over it, each time with one thing less to draw. By turns and four times,
+/// of which the first does not count, for programs for the card are made beside it. Of one picture, the middle of each: how long
+/// its drawing takes, how long the card, how long all threads of this program, and the kit without the card, in milliseconds.
+/// Then how many passes, draws and new textures it has. `window/tests/list_beside.py --pieces` has it beside another version.
+#[test]
+#[ignore = "a measure"]
+fn what_the_list_is_drawn_for() {
+    /// What is less, how, and whether rows come that nobody has seen.
+    const LESS: [(&str, &str, bool); 9] = [
+        ("all of it", "", true),
+        ("no new rows", "", false),
+        ("names do not fade", ".list * { mask-image: none !important; }", true),
+        ("its ends do not fade", ".list { mask-image: none !important; animation: none !important; }", true),
+        ("no signs", ".list .stands { visibility: hidden !important; }", true),
+        ("no words", ".list .what { visibility: hidden !important; }", true),
+        ("no list", ".list { visibility: hidden !important; }", true),
+        ("nothing beside it", ".panes { visibility: hidden !important; }", true),
+        ("nothing at all", ".window { visibility: hidden !important; }", true),
+    ];
+    const COUNTS: usize = 22;
+    let middle = |mut all: Vec<f64>| {
+        all.sort_by(f64::total_cmp);
+        all[all.len() / 2]
+    };
+    let (mut s, _, list) = two_thousand();
+    s.over_nothing();
+    let mut all = LESS.map(|_| vec![]);
+    for n in 0..4 * LESS.len() {
+        let (round, which) = (n / LESS.len(), n % LESS.len());
+        let (_, sheet, new) = LESS[which];
+        s.window.ui.add_sheet("less", sheet);
+        let (mut began, mut its) = (0.0, vec![]);
+        for at in 0..8 + COUNTS {
+            // The first ones draw everything anew.
+            if at == 8 {
+                (began, its) = (crate::tests::worked(), vec![]);
+            }
+            let it = s.moment_of(|s| wheel(s, list, n * (8 + COUNTS) + if new { at } else { at % 2 }));
+            let kit = s.card().frame_timings();
+            let plans = kit.plan_ms + kit.fragments_ms + kit.encode_ms;
+            its.push([it.draws, it.card, plans, kit.passes.into(), kit.draws.into(), kit.created.into()]);
+        }
+        let threads = (crate::tests::worked() - began) * 1000.0 / COUNTS as f64;
+        s.window.ui.remove_sheet("less");
+        if round > 0 {
+            let time = |of: usize| middle(its.iter().map(|it| it[of]).collect());
+            let many = |of: usize| its.iter().map(|it| it[of]).sum::<f64>() / COUNTS as f64;
+            all[which].push([time(0), time(1), threads, time(2), many(3), many(4), many(5)]);
+        }
+    }
+    let mut told = String::new();
+    for ((what, ..), its) in LESS.iter().zip(all) {
+        let [draws, card, threads, kit, passes, calls, new] =
+            std::array::from_fn(|of| middle(its.iter().map(|it: &[f64; 7]| it[of]).collect()));
+        told += &format!("LIST {what}: {draws:.2} {card:.2} {threads:.1} {kit:.2} {passes:.1} {calls:.1} {new:.2}\n");
+    }
+    println!("{told}");
+    crate::tests::notes("what-the-list-is-drawn-for", &told);
 }
 
 /// What they cost on a computer that is away beside five more that are: a step of the wheel, and all of them looked at anew. The
