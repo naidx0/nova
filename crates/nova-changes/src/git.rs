@@ -104,12 +104,23 @@ const ITSELF: [&str; 3] = ["ucrt64", "clangarm64", "mingw64"];
 #[cfg(windows)]
 fn own(path: &Path) -> Option<PathBuf> {
     let is = |folder: &Path, name: &str| folder.file_name().is_some_and(|it| it.eq_ignore_ascii_case(name));
+    let path = &behind(path).unwrap_or_else(|| path.to_owned());
     let (folder, name) = (path.parent()?, path.file_name()?);
     let top = folder.parent().filter(|_| name == "git.exe" && (is(folder, "cmd") || is(folder, "bin")))?;
     if is(folder, "bin") && ITSELF.iter().any(|it| is(top, it)) {
         return Some(path.to_owned());
     }
     ITSELF.iter().map(|it| top.join(it).join("bin").join(name)).find(|it| it.is_file())
+}
+
+/// Scoop puts one more small program before all that it brings. A file beside it says where the one lies that it starts, and sometimes
+/// with what words: then it is not the same without it.
+#[cfg(windows)]
+fn behind(path: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(path.with_extension("shim")).ok()?;
+    let mut lines = text.lines().filter_map(|it| it.split_once('=')).map(|(name, it)| (name.trim(), it.trim()));
+    let to = lines.next().filter(|it| it.0 == "path")?.1;
+    lines.all(|it| it.1.is_empty()).then(|| to.trim_matches('"').into())
 }
 
 /// What that small program says to git, for all that git starts: in which folders it finds its programs before all others, `git-lfs`
