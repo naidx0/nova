@@ -2,7 +2,7 @@
 
 use crate::sees::World;
 use nova_desk::*;
-use nova_model::{Body, Call, CallState, Changes, Ended, Item, RunId, ThingId, Tool, Why};
+use nova_model::{Body, Call, CallState, Changes, Ended, Item, RunId, Said, Sent, ThingId, Tool, Who, Why};
 
 struct Works(World, ThingId, Option<RunId>);
 
@@ -237,4 +237,77 @@ fn the_line_that_counts_stays_open_when_the_next_part_begins() {
         w.does(read("src/sum.rs"));
         assert!(is(&w), "a head over it: {says}, the line that was opened is gone: {:#?}", w.sees());
     }
+}
+
+/// "An opened line that counts stays" (LEAD, 31 December, #743), also when one opens a step in it, whichever that is, and the next
+/// message is there already. It went with the first one, and all under it came up by its height, away from under the pointer.
+#[test]
+fn the_line_that_counts_stays_whichever_step_in_it_is_opened() {
+    let steps = ["npm run one", "npm run two", "Read pay.rs", "npm run three"];
+    for step in steps {
+        let mut w = Works::new();
+        w.reads();
+        w.does(ran("npm run one"));
+        w.does(ran("npm run two"));
+        w.does(read("src/pay.rs"));
+        // One step is read already, and then the line before it is opened.
+        w.press("Read pay.rs");
+        w.does(ran("npm run three"));
+        w.press("Ran ");
+        w.does(read("src/till.rs"));
+        w.does(read("src/tax.rs"));
+        w.says("It works.");
+        w.over(Why::Done);
+        w.add(said("And now the next thing."));
+        w.does(ran("npm run four"));
+        let open = w.sees();
+        assert!(open[0].starts_with("Ran 3 commands") && open[0].ends_with(", open"), "{open:#?}");
+        // Who presses it has the pointer there.
+        let at = open.iter().position(|it| it.contains(step)).unwrap();
+        let hand = w.0.app.desk.row(w.1, at).unwrap().id;
+        w.0.app.desk.hand_at(w.1, Hand::At(hand));
+        for _ in 0..2 {
+            w.press(step);
+            assert_eq!(w.sees(), open, "{step}");
+        }
+    }
+}
+
+/// The same where only one step stands open and the line over it is shut: it says no less when one presses there.
+#[test]
+fn a_line_of_a_turn_before_counts_the_same_while_a_hand_is_under_it() {
+    let mut w = Works::new();
+    w.reads();
+    for file in ["one", "two", "three", "four"] {
+        w.does(read(&format!("src/{file}.rs")));
+        w.does(ran(&format!("npm run {file}")));
+        if file == "two" {
+            w.press("npm run two");
+        }
+    }
+    w.says("It works.");
+    w.over(Why::Done);
+    w.add(said("And now the next thing."));
+    w.does(ran("npm run five"));
+    let open = w.sees();
+    let at = open.iter().position(|it| it.contains("npm run two")).unwrap();
+    assert!(at == 1 && open[0].starts_with("Read 4 files, ran 3 commands"), "{open:#?}");
+    let hand = w.0.app.desk.row(w.1, at).unwrap().id;
+    w.0.app.desk.hand_at(w.1, Hand::At(hand));
+    w.press("npm run two");
+    w.press("npm run two");
+    assert_eq!(w.sees(), open);
+}
+
+fn said(text: &str) -> Body {
+    Body::Said(Said {
+        by: Who::Me,
+        text: text.into(),
+        files: vec![],
+        pick: None,
+        sent: Sent::Taken,
+        answers: vec![],
+        left_out: false,
+        chosen: vec![],
+    })
 }
