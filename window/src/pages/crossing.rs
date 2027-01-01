@@ -4,7 +4,7 @@
 //! engines in between carry one piece that they cannot read, see `passwords.rs` of `nova-host`.
 //!
 //! What came, what is saved at both and what the person left out over there is settled: it is not offered again, whatever
-//! becomes of it. Only what was saved there after that is. Each password has a number for that (`Marks`), and no name.
+//! becomes of it. Each has a number for that (`Marks`) and no name, and the same name at the same site has the same number.
 //!
 //! Only the engine of this very computer is listened to. Whoever has a window of theirs open on another computer can
 //! neither see the question there nor answer it.
@@ -64,8 +64,9 @@ impl Has {
 enum Is {
     #[default]
     Rests,
-    /// The system asks here first, so that what comes can be sealed.
-    Opens,
+    /// The system asks here first, so that what comes can be sealed. In it are the marks of what was new at the press. None:
+    /// the person wants all of them once more, or nobody knows which are new.
+    Opens(Vec<u64>),
     /// It is asked there, under this number. The key is in here and nowhere else.
     Asks(Asking, u64),
     /// So many are new here, and so many had no room.
@@ -168,7 +169,7 @@ pub fn lines(nova: &Nova) -> Vec<Line> {
         }
         let name = d.nick(at);
         let (says, next, came) = match there.map(|it| (&it.is, &it.has)) {
-            Some((Is::Opens, _)) => (concat!(hello!(), " asks you first").into(), Some("Cancel"), false),
+            Some((Is::Opens(_), _)) => (concat!(hello!(), " asks you first").into(), Some("Cancel"), false),
             Some((Is::Asks(..), _)) => (format!("Say yes on {name}"), Some("Cancel"), false),
             Some((Is::Came(0, 0), _)) => ("All passwords are here already".into(), None, true),
             Some((Is::Came(new, lost), _)) => (fitted(*new, *lost), None, true),
@@ -202,7 +203,7 @@ pub fn bring(nova: &mut Nova, road: &str) {
     let there = its.there.entry(road.into()).or_default();
     match take(&mut there.is) {
         // The question of the system stays on the screen, and what is said to it begins nothing here.
-        Is::Opens => return,
+        Is::Opens(_) => return,
         Is::Asks(asking, _) => {
             asks(nova, AskPasswords::Leave(asking.wish().id));
             return;
@@ -213,7 +214,12 @@ pub fn bring(nova: &mut Nova, road: &str) {
             its.counted.remove(road);
             return;
         }
-        _ => there.is = Is::Opens,
+        _ => {
+            there.is = Is::Opens(match &there.has {
+                Some(Ok(Has::Which(all))) => all.iter().copied().filter(|it| !its.settled.contains(it)).collect(),
+                _ => vec![],
+            })
+        }
     }
     if std::mem::replace(&mut its.opens, true) {
         return;
@@ -222,28 +228,31 @@ pub fn bring(nova: &mut Nova, road: &str) {
     signed::seals(nova, |n, opened| {
         let its = n.my::<Crossing>();
         its.opens = false;
-        let all = its.there.iter().filter(|(_, it)| matches!(it.is, Is::Opens));
-        let all: Vec<_> = all.map(|(road, _)| road.clone()).collect();
-        for road in all {
-            let is = begins(n, &road, opened.clone());
+        let all = its.there.iter_mut().filter_map(|(road, it)| match &mut it.is {
+            Is::Opens(only) => Some((road.clone(), take(only))),
+            _ => None,
+        });
+        for (road, only) in all.collect::<Vec<_>>() {
+            let is = begins(n, &road, only, opened.clone());
             n.my::<Crossing>().there.entry(road).or_default().is = is;
         }
     });
 }
 
-/// The marks of what is new there. None of them when that is all of it or nothing: then all are asked for.
-fn only(its: &Crossing, road: &str) -> Vec<u64> {
-    let Some(Some(Ok(Has::Which(all)))) = its.there.get(road).map(|it| &it.has) else { return vec![] };
-    let new: Vec<_> = all.iter().copied().filter(|it| !its.settled.contains(it)).collect();
-    if new.len() == all.len() { vec![] } else { new }
-}
-
-fn begins(nova: &mut Nova, road: &str, opened: Result<(), String>) -> Is {
+fn begins(nova: &mut Nova, road: &str, mut only: Vec<u64>, opened: Result<(), String>) -> Is {
+    if !only.is_empty() {
+        let settled = &nova.see::<Crossing>().settled;
+        only.retain(|it| !settled.contains(it));
+        // Another window of this computer brought them while the system asked.
+        if only.is_empty() {
+            return Is::Rests;
+        }
+    }
     let new = || Asking::new().ok_or_else(|| "This computer gave no random numbers. Try again".to_owned());
     match opened.and_then(|()| new()) {
         Err(why) => Is::Wrong(why),
         Ok(it) => {
-            let wish = Wish { only: only(nova.see(), road), ..it.wish().clone() };
+            let wish = Wish { only, ..it.wish().clone() };
             let id = asks(nova, AskPasswords::Bring { road: road.into(), wish });
             nova.my::<Crossing>().waits.insert(id, (road.into(), What::Bring));
             Is::Asks(it, id)
@@ -283,6 +292,11 @@ pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Got, No>) {
         return;
     }
     let Is::Asks(asking, _) = take(&mut there.is) else { return };
+    // What was new there is gone since. What there is now is asked anew.
+    if matches!(got, Ok(Got::Passwords(GotPasswords::Count(_)))) {
+        its.counted.remove(&from);
+        return;
+    }
     let came = match got {
         Ok(Got::Passwords(GotPasswords::Sealed(sealed))) => asking.opens(&sealed).and_then(|all| {
             let names: Vec<_> = all.iter().map(|it| (it.origin.clone(), it.name.clone())).collect();
@@ -346,7 +360,7 @@ pub(super) fn turn(nova: &mut Nova) {
             its.counted.clear();
             for it in its.there.values_mut() {
                 match it.is {
-                    Is::Opens | Is::Asks(..) => {}
+                    Is::Opens(_) | Is::Asks(..) => {}
                     // That was seen. What the other one had before is no word any more about what is new.
                     Is::Came(..) => *it = There::default(),
                     Is::Rests | Is::Wrong(_) => it.is = Is::Rests,
