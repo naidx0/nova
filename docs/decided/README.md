@@ -3,6 +3,16 @@
 In their own words. This stands above DESIGN.md, a session's own judgment and a reader's finding. Who builds something that one sees reads it first,
 and names the number in the commit. Only a new word of the owner changes a line here. Green marks what was liked, red what was not.
 
+## 150. The brand goes on calm and flat
+
+**Asked for**, 31 December 2026. The ribbons, three new icons and the ideas for the website
+
+> [the calmer one of the three icons:] a little bit cleaner / [another one:] a little bit too 3D, a little bit too much going on there / [the ideas for the website:] pretty cool as well / The brand's okay, but it can improve for sure.
+
+**So:** The ribbons are settled. Of the new icons the calmer one is the better direction, and nothing that looks like a body with light on it. The ideas for the website are liked. The brand may still become better. Nothing of it is in 0.0.12, whose icon is the star of 106.
+
+**Where it stands:** Design agents of the cloud draw on, for the version after 0.0.12.
+
 ## 149. One page with all that is new, and no single pictures
 
 **Decided**, 31 December 2026. The pictures for 0.0.12, gone through once more
