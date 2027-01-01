@@ -113,4 +113,39 @@ What it says: the start, a key and words that stream are as quick as in 0.0.11, 
 
 ## The head of 0.0.12, a997ab370
 
-Asked for with all eight parts, each row 0.0.11 and then the head, out of one job. The two parts that failed with step 11 through the tool, the first key and the list with 2,000 sessions, are among them, with the tool mended. The page that is scrolled has fourteen rounds in place of twenty, so that its job ends in time.
+Run [53095087331](https://github.com/naidx0/nova/actions/runs/53095087331), eight jobs, each row 0.0.11 and then the head out of one job. The two parts that failed with step 11 through the tool, the first key and the list with 2,000 sessions, are among them, with the tool mended. The page that is scrolled has fourteen rounds in place of twenty, so that its job ends in time. Another machine than that of step 11, so only the pairs count.
+
+| | 0.0.11 | 0.0.12 | |
+|---|---|---|---|
+| The very first start, until the first picture | 382 ms | 387 ms | twenty each, by turns |
+| the same, until the first whole picture | 431 ms | 441 ms | |
+| A later start | 238 ms | 242 ms | |
+| A later start with 2,000 sessions | 258 ms | 269 ms | |
+| A key until its letter is seen | 7.4 ms | 7.4 ms | |
+| From Enter until the first word, the first message of a session | 223, 108 and 271 ms | 206, 103 and 241 ms | no git, a small project, one with 20,000 files |
+| the same, the third message | 65, 73 and 92 ms | 75, 82 and 94 ms | the first two are one picture later |
+| A letter in the box of a new session, the window's own work | 3.6 to 4.4 ms | 4.7 to 5.4 ms | |
+| the same in a talk | 1.6 ms | 1.9 ms | |
+| Memory of the window twelve seconds after a start | 97 MB | 104 MB | |
+| after thirty sessions in tabs, all closed | 127 MB | 138 MB | |
+| after twelve answers, its tab closed | 129 MB | 132 MB | |
+| while the settings are open | 137 MB | 154 MB | |
+| a minute after they were open | 128 MB | 144 MB | |
+| A list of 2,000 sessions beside a new tab, one picture while it is scrolled | 129 ms | 170 ms | without a graphics card. Of that 10.5 and 17.7 ms are the window's own work |
+| the same, one session changes | 218 ms | 191 ms | own work 50 and 43 ms |
+| the same, fifty change at once | 215 ms | 187 ms | own work 61 and 54 ms |
+
+At rest, one hour reckoned out of a watched minute, 155 programs running:
+
+| | Processor of the window, 0.0.11 | 0.0.12 | Processor of the engine, 0.0.11 | 0.0.12 |
+|---|---|---|---|---|
+| The window in front | 5.2 s | 5.2 s | 0.33 s | 0.54 s |
+| The window behind others | 3.1 s | 3.2 s | 0.24 s | 0.24 s |
+| Put away | 0.2 s | 0.3 s | 0.27 s | 0.28 s |
+| Shut, the engine alone | | | 0.37 s | 0.42 s |
+| Beside a terminal | 3.7 s | 3.5 s | 0.63 s | 0.68 s |
+| Beside a program with a server | 3.7 s | 3.9 s | 0.75 s | 0.81 s |
+
+**Where the list beside a new tab lost time:** the new tab went through all sessions for each picture of the window. Mended for the version after (50a47781f): 12.4 to 8.4 ms of own work in the test build, 3.9 to 3.0 in one as people have it.
+
+**Where the memory goes:** not into what Nova keeps. Of the 7 MB after a start 5 are pieces of 64 KB, 478 in place of 401, and of the 16 MB after the settings 12 are such pieces, 763 in place of 584. They come in one moment, when something is drawn for the first time, and stay. This machine has no graphics card, so Windows draws with its own program and translates each of our drawing programs into one for the processor. The head of the settings has a ribbon since this version, and that is such a program. With a graphics card its driver does this, and how much that takes was not measured here.
