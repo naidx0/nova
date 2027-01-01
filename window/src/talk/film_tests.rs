@@ -8,6 +8,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use nova_desk::RowId;
 use nova_model::tools::{Did, What};
 use nova_model::{
     Body, Call, CallState, Changes, Down, Ended, Item, ItemId, Kind, Mark, Ms, Row, Said, Sent, Thing, ThingId, Tool,
@@ -1043,6 +1044,206 @@ fn film_of_work_narrow() {
 #[ignore = "a film to look at"]
 fn film_of_forty_steps() {
     film_of("forty-black", NARROW, 860.0, true, |s| black(s, forty));
+}
+
+/// A step as Claude Code tells of one: nothing of what it prints comes before its end.
+impl Reel {
+    fn runs_silent(&mut self, command: &str, why: &str, out: &str, ms: f64, result: &str, well: bool) {
+        self.works(Work::Run);
+        let (id, n) = self.next();
+        let mut call = Call {
+            tool: Tool::Run,
+            target: command.into(),
+            why: why.into(),
+            state: CallState::Running,
+            ..Call::default()
+        };
+        self.item("command begins", id, n, Body::Call(call.clone()));
+        self.at += ms;
+        call.out = out.into();
+        (call.state, call.result, call.took) =
+            (if well { CallState::Done } else { CallState::Failed }, result.into(), Some(ms as Ms));
+        self.item("command ends", id, n, Body::Call(call));
+    }
+}
+
+const FOLD: &str = ".told-quiet[aria-expanded=false]";
+
+/// "i like this folded section thing […] just what happens when its unfolded is a little flawed sometimes with test being ran
+/// and so on" (the owner, 1 January, 17:46Z). Somebody opens the line of a section while its tests run, fail, are mended and
+/// run again.
+fn open_fold(s: &mut Screen, silent: bool, opens: usize) -> Reel {
+    let by = By::Claude;
+    let mut reel = begins(s);
+    reel.writes("line", "I'll look where the two totals part.");
+    reel.at += 400.0;
+    reel.calls(by, Tool::Search, "round(", "", "14 matches", 500.0);
+    for file in ["src/receipt.ts", "src/till.ts", "src/tax.ts"] {
+        reel.calls(by, Tool::Read, file, "", "", 450.0);
+    }
+    reel.at += 500.0;
+    let long = |to: usize, red: bool| -> Vec<String> {
+        let mut all: Vec<_> =
+            (1..=to).map(|n| format!("ok {n} - {}", ["prices", "baskets", "receipts", "letters"][n % 4])).collect();
+        if red {
+            all.push("not ok 31 - ends as the till does".into());
+            all.push("  expected 10.00, got 9.99".into());
+        }
+        all
+    };
+    let runs = |reel: &mut Reel, command: &str, why: &str, to: usize, ms: f64, result: &str, well: bool| {
+        let all = long(to, !well);
+        if silent {
+            reel.runs_silent(command, why, &all.join("\n"), ms, result, well);
+        } else {
+            reel.runs(command, why, &all.iter().map(|it| &**it).collect::<Vec<_>>(), ms, result);
+            if !well {
+                reel.fails();
+            }
+        }
+    };
+    let begins = reel.at;
+    runs(&mut reel, "npm test receipt", "Run the tests of the receipt", 30, 4_000.0, "1 failed", false);
+    // Before the tests, while they run, or a step that runs itself.
+    let press = [begins - 300.0, begins + 2_000.0, begins + 2_000.0][opens];
+    reel.presses.push_back((press, if opens == 2 { ".told-runs > .told-does" } else { FOLD }));
+    reel.at += 900.0;
+    reel.calls(by, Tool::Read, "src/money.ts", "", "", 400.0);
+    reel.changes(
+        "src/receipt.ts",
+        "@@ Line 24\n   for (const line of lines) {\n-    total += round(line.price * line.count)\n+    total += line.price * line.count\n   }\n-  return total\n+  return round(total)",
+        900.0,
+    );
+    reel.at += 700.0;
+    runs(&mut reel, "npm test receipt", "Run the tests of the receipt", 31, 3_500.0, "31 passed", true);
+    reel.at += 900.0;
+    reel.writes("line", "The whole shop has to agree with it.");
+    reel.at += 300.0;
+    runs(&mut reel, "npm test", "Run all tests", 60, 5_000.0, "60 passed", true);
+    reel.at += 600.0;
+    reel.calls(by, Tool::Run, "git diff --stat", "See what changed", "2 files", 400.0);
+    reel.ends(SHORT);
+    reel
+}
+
+#[test]
+#[ignore = "a film to look at"]
+fn film_of_an_open_fold() {
+    let all = std::env::var("NOVA_FILMS").unwrap_or("wide,narrow".into());
+    for (size, wide, high) in [("wide", 1440.0, 900.0), ("narrow", NARROW, 860.0)] {
+        for (how, silent) in [("prints", false), ("silent", true)] {
+            for (when, opens) in [("before", 0), ("meanwhile", 1), ("step", 2)] {
+                let name = format!("fold-{size}-{how}-{when}");
+                if all.split(',').any(|it| name.contains(it)) {
+                    film_of(&name, wide, high, std::env::var("NOVA_ONLY_NUMBERS").is_err(), |s| {
+                        black(s, |s| open_fold(s, silent, opens))
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// How far the end of the last row is under the upper edge of the box.
+fn hides(s: &mut Screen) -> f32 {
+    let rows = s.all(".talk-row");
+    let end = rows.into_iter().map(|it| s.rect(it)).map(|it| it[1] + it[3]).fold(f32::NEG_INFINITY, f32::max);
+    end - s.rect(s.one(".dock"))[1]
+}
+
+/// Presses the newest of these and gives its row, how high the line stood, and how far it may go up for the press alone: until
+/// three lines of what it opens are in sight, when there was no room for one.
+fn opens_line(s: &mut Screen, what: &str) -> (RowId, f32, f32) {
+    let line = *s.all(what).last().unwrap_or_else(|| panic!("no {what} in {}", s.text()));
+    let [_, y, _, high] = s.rect(line);
+    let room = s.rect(s.one(".dock"))[1] - y - high;
+    let row = s.window.ui.closest(line, ".talk-row").and_then(|it| super::rows::line_of(&s.window.ui, it)).unwrap().0;
+    s.press_with(line, PointerButton::Primary);
+    (row, y, if room < 24.0 { 73.0 - room } else { 1.0 })
+}
+
+fn line_in(s: &mut Screen, row: RowId) -> f32 {
+    let all = s.all(".talk-row");
+    let row = all.into_iter().find(|it| super::rows::line_of(&s.window.ui, *it).is_some_and(|it| it.0 == row)).unwrap();
+    let line = s.window.ui.query_all_in(row, "[aria-expanded]").unwrap()[0];
+    s.rect(line)[1]
+}
+
+/// From the press on the talk stood still for the rest of the turn: what ran, why it failed, the second run and the answer came
+/// under the box, where nobody saw them. The line that was pressed stays under the pointer (130), and what comes after that is in
+/// sight together with it.
+#[test]
+fn who_opens_a_line_while_tests_run_sees_what_comes_after_it() {
+    for (wide, high) in [(NARROW, 860.0), (1440.0, 900.0), (NARROW, 560.0)] {
+        for (silent, opens) in [(false, 0), (true, 1), (false, 2), (true, 2)] {
+            let mut s = Screen::new();
+            s.window.ui.set_viewport(wide, high, 1.0);
+            s.window.rate.screen = 60.0;
+            let reel = open_fold(&mut s, silent, opens);
+            let (due, what) = reel.presses[0];
+            // What is new once the line has opened.
+            let news = reel.all.iter().find(|it| it.1 != "mark" && it.0 > due + 400.0).unwrap().0;
+            let how = format!("{wide} wide, prints: {}, opens {what}", !silent);
+            let (mut line, mut under, mut longest) = (None, 0, (0, 0.0_f64));
+            plays(&mut s, Reel { presses: VecDeque::new(), ..reel }, |s, at| {
+                if at < due {
+                    return;
+                }
+                let (row, was, may) = *line.get_or_insert_with(|| opens_line(s, what));
+                if at < due + 250.0 || at < news && silent {
+                    let now = line_in(s, row);
+                    assert!((now - was).abs() <= may, "{how}, at {at}: the line went from {was} to {now}");
+                } else if at > news {
+                    under = if hides(s) > 1.0 { under + 1 } else { 0 };
+                    if under > longest.0 {
+                        longest = (under, at);
+                    }
+                    if at < news + 1_500.0 {
+                        let (now, top) = (line_in(s, row), s.rect(s.one(".talk-scroll"))[1]);
+                        assert!(now >= top, "{how}, at {at}: what was opened is in sight too, {now} under {top}");
+                    }
+                }
+            });
+            assert!(
+                longest.0 < 45,
+                "{how}: for {} pictures, until {:.0}, what came was under the box",
+                longest.0,
+                longest.1
+            );
+            assert!(hides(&mut s) <= 1.0 && s.says(".answer").ends_with("prints them anew."), "{how}: {}", s.text());
+        }
+    }
+}
+
+/// Who opened more than a page holds reads that, and nothing that comes leads them away from it (130).
+#[test]
+fn who_opens_more_than_a_page_holds_reads_it_in_peace() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1100.0, 760.0, 1.0);
+    s.window.rate.screen = 60.0;
+    let mut reel = begins(&mut s);
+    reel.writes("line", "I'll go through all of the shop.");
+    reel.at += 250.0;
+    for n in 0..16 {
+        reel.changes(&format!("src/part-{n}.ts"), "@@ Line 4\n-  return total\n+  return round(total)", 60.0);
+        reel.calls(By::Claude, Tool::Run, &format!("npx prettier --check src/part-{n}"), "", "no output", 60.0);
+    }
+    let due = reel.at + 300.0;
+    reel.at += 600.0;
+    let prints: Vec<_> = (1..=40).map(|n| format!("ok {n} - the basket of day {n}")).collect();
+    reel.runs("npm test", "Run all tests", &prints.iter().map(|it| &**it).collect::<Vec<_>>(), 3_000.0, "40 passed");
+    reel.changes("src/last.ts", "@@ Line 4\n-  return total\n+  return round(total)", 400.0);
+    reel.ends(SHORT);
+    let mut line = None;
+    plays(&mut s, reel, |s, at| {
+        if at < due {
+            return;
+        }
+        let (row, was, may) = *line.get_or_insert_with(|| opens_line(s, FOLD));
+        let now = line_in(s, row);
+        assert!((now - was).abs() <= may, "at {at}: the line went from {was} to {now}");
+    });
+    assert!(hides(&mut s) > 300.0, "all that came is under it");
 }
 
 /// Every second of these turns, to look at one after the other. `NOVA_PICTURES=<folder>`.
