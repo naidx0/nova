@@ -26,7 +26,7 @@ use windows::{
 };
 
 use super::{cache, hlsl::Hlsl};
-use crate::gpu::cache::Key;
+use crate::gpu::cache::{Digest, Key};
 
 /// `D3DCompile`, with the include handler and macros it is never given as
 /// plain pointers.
@@ -200,7 +200,7 @@ static COMPILED: LazyLock<Dxbc> = LazyLock::new(Mutex::default);
 /// a window: who asks after that reads the file.
 pub(super) fn bytecode(hlsl: &Hlsl, profile: &str) -> Result<Arc<[u8]>, String> {
 	let fxc = FXC.as_ref().map_err(Clone::clone)?;
-	let key = cache::key(&hlsl.source, &hlsl.entry, profile, FLAGS, &fxc.identity);
+	let key = cache::key(hlsl.name(), profile, FLAGS, &fxc.identity);
 	let dir = crate::gpu::cache::dir();
 	let code = single_flight(&COMPILED, key, || {
 		if let Some(code) = dir.and_then(|dir| cache::load(key, dir)) {
@@ -232,21 +232,30 @@ impl Waits {
 	/// Less than this is no matter, and costs no open file.
 	const SMALL: usize = 16 << 10;
 
-	/// For `code`, which [`bytecode`] gave for `hlsl` and `profile`.
-	pub fn new(hlsl: &Hlsl, profile: &str, code: Arc<[u8]>) -> Self {
-		let file = || {
-			let (fxc, dir) = (FXC.as_ref().ok()?, crate::gpu::cache::dir()?);
-			let key = cache::key(&hlsl.source, &hlsl.entry, profile, FLAGS, &fxc.identity);
-			key.open(dir)
-		};
-		let file = if code.len() < Self::SMALL { None } else { file() };
-		file.map_or(Self::Here(code), Self::There)
+	/// What the disk keeps of the HLSL of this `name`.
+	pub fn kept(name: Digest, profile: &str) -> Option<Self> {
+		let (fxc, dir) = (FXC.as_ref().ok()?, crate::gpu::cache::dir()?);
+		let (file, long) = cache::open(cache::key(name, profile, FLAGS, &fxc.identity), dir)?;
+		if long < Self::SMALL {
+			return Key::content(&file).ok().map(|code| Self::Here(code.into()));
+		}
+		Some(Self::There(file))
 	}
 
-	pub fn read(self) -> std::io::Result<Arc<[u8]>> {
+	/// On the disk, where that keeps it, which is the HLSL of this `name`.
+	pub fn rest(self, name: Digest, profile: &str) -> Self {
+		match self {
+			Self::Here(code) if code.len() >= Self::SMALL => {
+				Self::kept(name, profile).unwrap_or(Self::Here(code))
+			},
+			other => other,
+		}
+	}
+
+	pub fn read(&self) -> std::io::Result<Arc<[u8]>> {
 		match self {
 			Self::There(file) => Key::content(file).map(Arc::from),
-			Self::Here(code) => Ok(code),
+			Self::Here(code) => Ok(Arc::clone(code)),
 		}
 	}
 

@@ -36,6 +36,9 @@ it can go to a newer kit, or to them.
 - What the compiler made of a program is held until a pipeline has it, where the disk keeps it (`bytecode` in `gpu/d3d11/fxc.rs`, on
   Windows), and without a graphics card that of one that nobody draws with is not held either (`Waits` there). Theirs holds all of
   them, 3 MB.
+- What naga makes of the shaders can be brought along (`gpu/d3d11/known.rs`, on Windows), as what the compiler makes of that can. Theirs
+  parses and translates each at every start, only to learn under what name the finished one lies on the disk, and keeps the 4 MB. So
+  that file is named by a digest of its source here, and not by the source.
 - A canvas has room for the frames that it draws (`FIRST_CAPS` in `canvas.rs`). Theirs begins with room for a thousand boxes, 220 KB
   for each, and a sign of 14 by 14 points is a canvas.
 

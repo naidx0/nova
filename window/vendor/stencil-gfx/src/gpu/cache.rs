@@ -130,12 +130,15 @@ impl Key {
 	/// Nova: its entry in `dir`, for who reads it later ([`Self::content`]).
 	#[cfg(windows)]
 	pub(crate) fn open(self, dir: &Path) -> Option<std::fs::File> {
-		std::fs::File::open(self.path(dir)).ok()
+		let mut entry = std::fs::File::open(self.path(dir)).ok()?;
+		let mut check = [0; 8];
+		std::io::Read::read_exact(&mut entry, &mut check).ok()?;
+		(u64::from_le_bytes(check) == self.check).then_some(entry)
 	}
 
 	/// Nova: the content of an entry that was opened.
 	#[cfg(windows)]
-	pub(crate) fn content(mut entry: std::fs::File) -> std::io::Result<Vec<u8>> {
+	pub(crate) fn content(mut entry: &std::fs::File) -> std::io::Result<Vec<u8>> {
 		use std::io::{Read, Seek, SeekFrom};
 		let mut content = Vec::new();
 		entry.seek(SeekFrom::Start(8))?;

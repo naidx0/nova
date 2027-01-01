@@ -171,7 +171,7 @@ fn main() -> Result<()> {
     if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
         // A fingerprint as that of card::note, without reading the bundle on a warm start.
         let mut bytes = vec![];
-        for it in ["src/shaders.bin", "src/shaders-small.bin"] {
+        for it in ["src/shaders.bin", "src/shaders-small.bin", "src/shaders-known.bin"] {
             println!("cargo::rerun-if-changed={it}");
             bytes.extend(std::fs::read(it)?);
         }

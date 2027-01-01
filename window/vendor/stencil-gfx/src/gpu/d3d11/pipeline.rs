@@ -67,7 +67,7 @@ pub struct Shader(pub(super) Arc<ShaderInner>);
 #[cfg(test)]
 impl Shader {
 	pub fn is_parsed(&self) -> bool {
-		true
+		self.0.wgsl.get().is_some()
 	}
 }
 
@@ -144,7 +144,10 @@ pub(super) struct ShaderInner {
 	pub label: String,
 	/// Nova: stands for its source in what is known ([`known`]).
 	source:    Digest,
-	pub wgsl:  Wgsl,
+	/// Nova: its source, while it is not parsed.
+	text:      Option<Box<str>>,
+	/// Nova: parsed at once, or when a stage of a known one is not known.
+	wgsl:      OnceLock<Result<Wgsl, Error>>,
 	/// Single-flight cache of translated fragment stages.
 	fragments: Mutex<HashMap<FragmentKey, fxc::Flight<Arc<Fragment>>>>,
 	/// Single-flight cache of translated vertex stages.
@@ -152,6 +155,18 @@ pub(super) struct ShaderInner {
 }
 
 impl ShaderInner {
+	fn wgsl(&self) -> Result<&Wgsl, String> {
+		let parse = || {
+			let text = self.text.as_ref().expect("it has its module or its source");
+			Wgsl::parse(&self.label, text)
+		};
+		self
+			.wgsl
+			.get_or_init(parse)
+			.as_ref()
+			.map_err(ToString::to_string)
+	}
+
 	/// Translates a fragment stage once per `(layout_hash, entry, constants)`
 	/// across concurrent pipeline builds.
 	fn fragment_stage(
@@ -169,7 +184,7 @@ impl ShaderInner {
 		};
 		fxc::single_flight(&self.fragments, key, || {
 			let (module, info) = self
-				.wgsl
+				.wgsl()?
 				.stage(ShaderStage::Fragment, entry, constants)
 				.map_err(|e| e.to_string())?;
 			let ps = hlsl::translate(&module, &info, ShaderStage::Fragment, entry, None, options)
@@ -199,7 +214,7 @@ impl ShaderInner {
 		};
 		fxc::single_flight(&self.vertices, key, || {
 			let (module, info) = self
-				.wgsl
+				.wgsl()?
 				.stage(ShaderStage::Vertex, vertex, &[])
 				.map_err(|e| e.to_string())?;
 			let hlsl = hlsl::translate(
@@ -217,12 +232,18 @@ impl ShaderInner {
 	}
 }
 
-/// A module of `source`, parsed and validated.
-pub(super) fn shader(label: &str, source: &str) -> Result<Shader, Error> {
-	let wgsl = Wgsl::parse(label, source)?;
+/// A module of `text`, parsed and validated, or known to be valid.
+pub(super) fn shader(label: &str, text: &str) -> Result<Shader, Error> {
+	let source = known::source(text);
+	let (text, wgsl) = if known::knows(source) {
+		(Some(text.into()), OnceLock::new())
+	} else {
+		(None, OnceLock::from(Ok(Wgsl::parse(label, text)?)))
+	};
 	Ok(Shader(Arc::new(ShaderInner {
 		label: label.to_owned(),
-		source: known::source(source),
+		source,
+		text,
 		wgsl,
 		fragments: Mutex::new(HashMap::default()),
 		vertices: Mutex::new(HashMap::default()),
@@ -375,13 +396,28 @@ impl Pipeline {
 
 /// Both stages of a pipeline, compiled.
 struct Stages {
-	/// The vertex stage, whose HLSL tells which index inputs it reads.
-	vs:      Arc<Stage>,
-	ps:      Arc<Fragment>,
+	/// Their names, and which index inputs the vertex stage reads.
+	made:   Known,
 	/// The vertex stage's DXBC.
-	vs_code: Arc<[u8]>,
+	vertex: Waits,
 	/// The pixel stage's DXBC.
-	ps_code: Arc<[u8]>,
+	pixel:  Waits,
+}
+
+/// Nova: what decides the translation of both stages of `desc`.
+fn asked(desc: &PipelineDesc<'_, Direct3D11>) -> Asked {
+	let constants = normalize_constants(desc.constants);
+	let registers = &desc.layout.0.registers;
+	Asked::new(desc.shader.0.source, registers, desc.vertex, desc.fragment, &constants)
+}
+
+/// Nova: both stages of `desc`, when their translation is known and the disk
+/// keeps what FXC made of it.
+fn kept(asked: Asked) -> Option<Stages> {
+	let made = asked.known()?;
+	let vertex = Waits::kept(made.vertex, hlsl::profile(ShaderStage::Vertex))?;
+	let pixel = Waits::kept(made.pixel, hlsl::profile(ShaderStage::Fragment))?;
+	Some(Stages { made, vertex, pixel })
 }
 
 /// A stage's DXBC, or FXC's error, while both stages of a pipeline compile.
@@ -392,6 +428,10 @@ type Slot = Option<Result<Arc<[u8]>, String>>;
 /// neither stage is compiled yet, they compile at once: the vertex stage on
 /// the caller, the pixel stage on an idle Interactive thread.
 fn stages(desc: &PipelineDesc<'_, Direct3D11>) -> Result<Stages, Error> {
+	let asked = asked(desc);
+	if let Some(stages) = kept(asked) {
+		return Ok(stages);
+	}
 	let shader = &desc.shader.0;
 	let layout = &desc.layout.0;
 	let norm_constants = normalize_constants(desc.constants);
@@ -431,17 +471,21 @@ fn stages(desc: &PipelineDesc<'_, Direct3D11>) -> Result<Stages, Error> {
 	let vs_code = vs_code
 		.expect("both stages compiled")
 		.map_err(|e| failed(desc.vertex, e))?;
-	Asked::new(shader.source, &layout.registers, desc.vertex, desc.fragment, &norm_constants)
-		.note(Known::new(&vs.hlsl, &ps.stage.hlsl));
-	Ok(Stages { vs, ps, vs_code, ps_code })
+	let made = Known::new(&vs.hlsl, &ps.stage.hlsl);
+	asked.note(made);
+	Ok(Stages { made, vertex: Waits::Here(vs_code), pixel: Waits::Here(ps_code) })
 }
 
 /// Compiles both stages of `desc` at once ahead of its build, so a batch's
 /// compiles all run before any of its pipelines waits on one. Errors are
 /// left for [`pipeline`] to report: a failed compile is not kept, so it
 /// compiles again there.
+///
+/// Nova: of what is known there is nothing to compile.
 pub(super) fn prefetch(desc: &PipelineDesc<'_, Direct3D11>) {
-	let _ = stages(desc);
+	if asked(desc).known().is_none() {
+		let _ = stages(desc);
+	}
 }
 
 /// The format of a vertex attribute.
@@ -458,8 +502,11 @@ const fn vertex_format(format: VertexFormat) -> DXGI_FORMAT {
 }
 
 /// The input elements of `desc`'s vertex slots, then the index inputs
-/// `vs` reads from the buffer of 0, 1, 2, … ([`IOTA_SLOT`]).
-fn input_elements(desc: &PipelineDesc<'_, Direct3D11>, vs: &Hlsl) -> Vec<D3D11_INPUT_ELEMENT_DESC> {
+/// `made` reads from the buffer of 0, 1, 2, … ([`IOTA_SLOT`]).
+fn input_elements(
+	desc: &PipelineDesc<'_, Direct3D11>,
+	made: &Known,
+) -> Vec<D3D11_INPUT_ELEMENT_DESC> {
 	let element = |location, format, slot, instance: bool, offset| D3D11_INPUT_ELEMENT_DESC {
 		// naga's semantic for `@location(n)` vertex inputs: `LOC<n>`.
 		SemanticName:         s!("LOC"),
@@ -486,10 +533,10 @@ fn input_elements(desc: &PipelineDesc<'_, Direct3D11>, vs: &Hlsl) -> Vec<D3D11_I
 			));
 		}
 	}
-	if let Some(location) = vs.vertex_index {
+	if let Some(location) = made.vertex_index {
 		elements.push(element(location, DXGI_FORMAT_R32_UINT, IOTA_SLOT, false, 0));
 	}
-	if let Some(location) = vs.instance_index {
+	if let Some(location) = made.instance_index {
 		elements.push(element(location, DXGI_FORMAT_R32_UINT, IOTA_SLOT + 1, true, 0));
 	}
 	elements
@@ -628,8 +675,11 @@ pub(super) fn pipeline(
 ) -> Result<Pipeline, Error> {
 	shared.live()?;
 	let what = format!("pipeline {}", desc.label);
-	let Stages { vs, ps, vs_code, ps_code } = stages(desc)?;
-	let elements = input_elements(desc, &vs.hlsl);
+	let Stages { made, vertex, pixel } = stages(desc)?;
+	let vs_code = vertex
+		.read()
+		.map_err(|e| Error::Gpu(format!("{what}: {e}")))?;
+	let elements = input_elements(desc, &made);
 	let input = if elements.is_empty() {
 		None
 	} else {
@@ -648,12 +698,11 @@ pub(super) fn pipeline(
 	// Nova: for each that it is given, WARP keeps eight times as much as its
 	// DXBC, and most are never drawn with. A card compiles it meanwhile.
 	let (shaders, code) = if shared.warp {
-		let waits = |stage: &Stage, kind, code| Waits::new(&stage.hlsl, hlsl::profile(kind), code);
-		let vertex = waits(&vs, ShaderStage::Vertex, vs_code);
-		let pixel = waits(&ps.stage, ShaderStage::Fragment, ps_code);
+		let vertex = vertex.rest(made.vertex, hlsl::profile(ShaderStage::Vertex));
+		let pixel = pixel.rest(made.pixel, hlsl::profile(ShaderStage::Fragment));
 		(OnceLock::new(), Some(code(vertex, pixel)))
 	} else {
-		let code = code(Waits::Here(vs_code), Waits::Here(ps_code));
+		let code = code(Waits::Here(vs_code), pixel);
 		(OnceLock::from(Some(code.make(shared)?)), None)
 	};
 	let mut strides = [0; MAX_VERTEX_BUFFERS];
@@ -670,8 +719,8 @@ pub(super) fn pipeline(
 		depth,
 		layout: desc.layout.clone(),
 		strides,
-		vertex_index: vs.hlsl.vertex_index.is_some(),
-		instance_index: vs.hlsl.instance_index.is_some(),
+		vertex_index: made.vertex_index.is_some(),
+		instance_index: made.instance_index.is_some(),
 	})))
 }
 

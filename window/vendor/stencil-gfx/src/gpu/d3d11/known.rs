@@ -1,5 +1,10 @@
-//! Nova: what naga makes of an app's shaders, noted ([`translated`]), so that
-//! the app can bring it along ([`know`]). Nobody asks for that yet.
+//! Nova: what naga makes of an app's shaders, brought along by the app
+//! ([`know`]): the names of both stages' HLSL, by which FXC's output lies on
+//! the disk, and the index inputs of the vertex stage. A pipeline needs
+//! nothing else of a translation, so what is known is neither parsed nor
+//! translated. At every start that took 4 MB, which then stayed.
+//!
+//! What is not known is translated as ever, and noted ([`translated`]).
 
 use std::sync::OnceLock;
 
@@ -43,6 +48,18 @@ pub(super) fn source(wgsl: &str) -> Digest {
 	digest(&(FORMAT, NAGA, lines))
 }
 
+/// Whether something of `source` is known: then it is valid WGSL.
+pub(super) fn knows(source: Digest) -> bool {
+	brought().any(|row| row.starts_with(&bytes(&[source])))
+}
+
+fn brought() -> impl Iterator<Item = &'static [u8; ROW]> {
+	BROUGHT
+		.get()
+		.into_iter()
+		.flat_map(|list| list.as_chunks::<ROW>().0)
+}
+
 fn bytes(digests: &[Digest]) -> Vec<u8> {
 	digests
 		.iter()
@@ -64,6 +81,13 @@ impl Asked {
 		constants: &[(String, u64)],
 	) -> Self {
 		Self([source, digest(&(&registers.entries, vertex, fragment, constants))])
+	}
+
+	pub fn known(self) -> Option<Known> {
+		let asked = bytes(&self.0);
+		brought()
+			.find(|row| row.starts_with(&asked))
+			.map(|row| Known::read(&row[asked.len()..]))
 	}
 
 	pub fn note(self, made: Known) {
@@ -103,6 +127,20 @@ impl Known {
 		let place = |at: Option<u32>| at.map_or(0, |at| at as u8 + 1);
 		all.extend([place(self.vertex_index), place(self.instance_index)]);
 		all
+	}
+
+	fn read(from: &[u8]) -> Self {
+		let half = |n: usize| {
+			let (halves, _) = from.as_chunks::<8>();
+			u64::from_le_bytes(halves[n])
+		};
+		let place = |n: usize| from[from.len() - 2 + n].checked_sub(1).map(u32::from);
+		Self {
+			vertex:         [half(0), half(1)],
+			pixel:          [half(2), half(3)],
+			vertex_index:   place(0),
+			instance_index: place(1),
+		}
 	}
 }
 

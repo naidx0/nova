@@ -72,7 +72,8 @@ const KNOWN: &[u8] = include_bytes!("shaders-known.bin");
 /// The name of a finished one on this computer.
 #[cfg(windows)]
 fn key(it: &crate::brought::One, compiler: &str) -> cache::Key {
-    cache::Key::new("dxbc", &(&*it.source, &*it.entry, &*it.profile, it.flags, compiler))
+    let source = cache::digest(&(&*it.source, &*it.entry));
+    cache::Key::new("dxbc", &(source, &*it.profile, it.flags, compiler))
 }
 
 /// What tells this compiler from another, word for word as the kit has it (`identity` in its `fxc.rs`): a test says when that
