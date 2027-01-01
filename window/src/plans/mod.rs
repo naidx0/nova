@@ -165,12 +165,27 @@ pub fn beside(nova: &Nova, thing: ThingId) -> bool {
     nova.desk.tab().is_some_and(|tab| tab.panes().iter().any(|it| it.view == view)) && sees::in_sight(nova, view)
 }
 
-/// From the line over the box: at the right side of its talk where there is room. Else what it opened before.
+/// What stands at the side of this session is the list that its agent keeps for itself, or that is still on its way. Else it is
+/// a plan of Nova's, with its fields.
+pub fn is_list(nova: &Nova, thing: ThingId) -> bool {
+    nova.desk.plan(thing).is_none()
+        && !nova.see::<Plans>().writes.contains(&thing)
+        && (nova.desk.list_of(thing).is_some() || nova.desk.list_comes(thing))
+}
+
+/// One reads at the side what goes on, so nothing else says it. `page`: it goes on by a plan of Nova's.
+pub fn says(nova: &Nova, thing: ThingId, page: bool) -> bool {
+    beside(nova, thing) && page != is_list(nova, thing)
+}
+
+/// From the line over the box: at the right side of its talk where there is room. Else what it opened before, and also where the
+/// person writes a plan of their own at the side.
 pub fn show(nova: &mut Nova, thing: ThingId, line: String) {
-    if panes::has_side(nova) {
+    let page = nova.desk.doing(thing).is_some_and(|it| it.page);
+    if panes::has_side_of(nova, thing) && (page || !beside(nova, thing)) {
         nova.act(|d| d.plan_beside(thing));
         nova.focus_box();
-    } else if nova.desk.doing(thing).is_some_and(|it| it.page) {
+    } else if page {
         open(nova, thing);
     } else {
         list(nova, thing, line);
@@ -187,16 +202,20 @@ fn follows(nova: &mut Nova) {
     let wants = |it: &ThingId| {
         (sent(it) || !was.seen.contains(it)) && nova.desk.wants_plan(*it) || sent(it) && nova.desk.left_list(*it)
     };
-    let new: Vec<ThingId> = if nova.desk.plans_follow() && panes::has_side(nova) {
-        shown.iter().copied().filter(wants).collect()
-    } else {
-        vec![]
-    };
+    let follow = nova.desk.plans_follow();
+    let new: Vec<ThingId> = shown.iter().copied().filter(|it| follow && wants(it)).collect();
     // What is not loaded yet was not seen, and a new session has nothing to load.
     let known = |it: &ThingId| was.seen.contains(it) || nova.desk.thing(*it).is_none() || nova.desk.around(*it).loaded;
     let seen = shown.iter().copied().filter(known).collect();
-    nova.quiet::<Plans>().sides = Sides { seen, sent: None, came: !new.is_empty() };
-    new.into_iter().for_each(|thing| nova.act(|d| d.plan_follows(thing)));
+    let mut came = false;
+    for thing in new {
+        // One after the other: the room that the first takes is no longer there for the next.
+        if panes::has_side_of(nova, thing) {
+            nova.act(|d| d.plan_follows(thing));
+            came = true;
+        }
+    }
+    nova.quiet::<Plans>().sides = Sides { seen, sent: None, came };
 }
 
 /// The person sent something in this session.
@@ -273,6 +292,10 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     let of = |view| if let View::Plan(thing) = view { Some(thing) } else { None };
     let shown: Vec<ThingId> =
         nova.desk.tab().map_or(vec![], |tab| tab.panes().iter().filter_map(|p| of(p.view)).collect());
+    for thing in shown.iter().copied().filter(|it| is_list(nova, *it) && nova.desk.seeks_list(*it)).collect::<Vec<_>>()
+    {
+        nova.act(|d| d.seek_list(thing));
+    }
     let gone: Vec<ThingId> = nova.see::<Plans>().pages.keys().copied().filter(|it| !shown.contains(it)).collect();
     for thing in gone {
         hand_on_page(nova, thing);
@@ -613,7 +636,6 @@ pub fn take_list(nova: &mut Nova, thing: ThingId) {
     let Some(list) = nova.desk.own_list(thing).map(|(list, _)| list) else { return };
     nova.act(|d| d.do_plan(DoPlan::Take { thing, list }));
     open(nova, thing);
-    home(nova, thing);
 }
 
 /// All of it goes from the line over the box, its page and what the agent is told, and can come back for a moment.

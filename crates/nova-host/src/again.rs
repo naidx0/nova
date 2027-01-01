@@ -27,6 +27,9 @@ struct Once {
     carries: Vec<ItemId>,
 }
 
+/// By thread: the message that tells a session what it waited for and lost with its engine.
+const LOST: &str = "hears-what-is-lost";
+
 /// By thread: the tools of Nova that its agent waits for. They stand in no line of the talk until they are done.
 const USES: &str = "uses-of-nova";
 
@@ -36,6 +39,8 @@ const STANDS: &str = "stands-again";
 struct Stands {
     agent: String,
     asks: Vec<ItemId>,
+    /// That it goes on, and with what. Nobody says it before the last answer is there.
+    says: String,
     /// What the person said to those that they have answered.
     answers: Vec<String>,
     /// What waited behind that turn, and goes then.
@@ -82,19 +87,16 @@ pub fn cut_off(host: &Host, w: &mut Write, thing: ThingId, end: End) -> Result<(
 pub fn ends(w: &mut Write, thing: ThingId) -> Result<bool> {
     no_yes(w, thing)?;
     commands::lets_go(w, thing, GOES_ON)?;
-    let once = w.kept::<Once>(ONCE, thing.0)?;
-    let waited = match &once {
-        Some(once) => w.item(once.item)?.is_some_and(|it| waiting::is_waiting(&it)),
-        None => false,
-    };
-    if let Some(once) = once.filter(|_| waited) {
-        if let Some(mut item) = w.item(once.item)?
-            && let Body::Said(said) = &mut item.body
-        {
-            (said.sent, said.text) = (Sent::NotSent, ENDED.into());
-            w.put_item(item)?;
+    let waits = not_begun(w, thing)?;
+    let waited = waits.is_some();
+    if let Some(mut item) = waits {
+        withdraws(w, &mut item)?;
+        if let Body::Said(said) = &mut item.body {
+            said.sent = Sent::NotSent;
         }
+        w.put_item(item)?;
         w.keep::<Once>(ONCE, thing.0, None)?;
+        w.keep::<ItemId>(LOST, thing.0, None)?;
     }
     let Some(stands) = w.kept::<Stands>(STANDS, thing.0)? else { return Ok(waited) };
     w.keep::<Stands>(STANDS, thing.0, None)?;
@@ -113,13 +115,38 @@ pub fn ends(w: &mut Write, thing: ThingId) -> Result<bool> {
     Ok(true)
 }
 
+/// What Nova was about to say by itself after an end, and nobody has heard.
+fn not_begun(w: &Write, thing: ThingId) -> Result<Option<Item>> {
+    for id in [last(w, thing)?, w.kept::<ItemId>(LOST, thing.0)?].into_iter().flatten() {
+        if let Some(item) = w.item(id)?.filter(waiting::is_waiting) {
+            return Ok(Some(item));
+        }
+    }
+    Ok(None)
+}
+
+/// It no longer says that anything goes on. What its session lost it hears with the next words of the person.
+fn withdraws(w: &mut Write, item: &mut Item) -> Result<()> {
+    let Body::Said(said) = &mut item.body else { return Ok(()) };
+    said.text = match commands::only_lost(&said.text) {
+        Some((line, all)) => {
+            commands::hold(w, item.thing, &all)?;
+            line.into()
+        }
+        None => ENDED.into(),
+    };
+    Ok(())
+}
+
+/// This message wakes a session that waited for what ended with the engine.
+pub fn hears_lost(w: &mut Write, thing: ThingId, item: ItemId) -> Result<()> {
+    w.keep(LOST, thing.0, Some(&item))
+}
+
 /// The person stopped it. Where Nova was about to say that it goes on, that it was stopped is its end, as of any turn.
 pub fn stopped(w: &mut Write, thing: ThingId) -> Result<()> {
-    let once = w.kept::<Once>(ONCE, thing.0)?;
-    if let Some(mut item) = once.map_or(Ok(None), |once| w.item(once.item))?.filter(waiting::is_waiting) {
-        if let Body::Said(said) = &mut item.body {
-            said.text = ENDED.into();
-        }
+    if let Some(mut item) = not_begun(w, thing)? {
+        withdraws(w, &mut item)?;
         turn::is_not_sent(w, item, &Why::Stopped)?;
     }
     ends(w, thing).map(drop)
@@ -140,7 +167,8 @@ pub fn starts(w: &mut Write, end: End) -> Result<()> {
         let once = w.all_kept::<Once>(ONCE)?.into_iter().map(|it| it.0);
         let yes = w.all_kept::<Vec<Yes>>(YES)?.into_iter().map(|it| it.0);
         let stands = w.all_kept::<Stands>(STANDS)?.into_iter().map(|it| it.0);
-        let mut all: Vec<_> = once.chain(yes).chain(stands).map(ThingId).collect();
+        let lost = w.all_kept::<ItemId>(LOST)?.into_iter().map(|it| it.0);
+        let mut all: Vec<_> = once.chain(yes).chain(stands).chain(lost).map(ThingId).collect();
         all.sort_unstable();
         all.dedup();
         Ok(all)
@@ -182,6 +210,9 @@ fn went_on(w: &Write, thing: ThingId, run: RunId) -> Result<bool> {
 
 /// Its agent has these words of Nova, and with them what may not have reached it.
 pub fn taken(w: &mut Write, thing: ThingId, item: ItemId) -> Result<()> {
+    if w.kept::<ItemId>(LOST, thing.0)? == Some(item) {
+        w.keep::<ItemId>(LOST, thing.0, None)?;
+    }
     if let Some(once) = w.kept::<Once>(ONCE, thing.0)?.filter(|it| it.item == item && !it.carries.is_empty()) {
         for id in &once.carries {
             set(w, *id, Sent::Unsure, Sent::Taken)?;
@@ -269,8 +300,7 @@ fn steps(w: &Write, thing: ThingId, open: &[Item]) -> Result<String> {
 /// Whoever asked is gone, and the person may still answer: the question stays where it is, as one that Nova asked. The answer
 /// is the next message to the agent, and nothing goes on before it.
 fn stands(w: &mut Write, thing: ThingId, turn: &Turn, open: &[Item], asks: Vec<Item>, first: ItemId) -> Result<()> {
-    let steps = steps(w, thing, open)?;
-    commands::hold(w, thing, &format!("{GOES_ON}{steps}\n{LOOK}"))?;
+    let says = format!("{GOES_ON}{}\n{LOOK}", steps(w, thing, open)?);
     let mut after = vec![];
     for item in open {
         if waiting::is_waiting(item) {
@@ -279,7 +309,7 @@ fn stands(w: &mut Write, thing: ThingId, turn: &Turn, open: &[Item], asks: Vec<I
         }
     }
     let (agent, asks_) = (turn.agent.clone(), asks.iter().map(|it| it.id).collect());
-    w.keep(STANDS, thing.0, Some(&Stands { agent, asks: asks_, answers: vec![], after }))?;
+    w.keep(STANDS, thing.0, Some(&Stands { agent, asks: asks_, says, answers: vec![], after }))?;
     for mut item in asks.into_iter().filter(|it| it.run.is_some()) {
         let id = item.id;
         item.run = None;
@@ -302,6 +332,7 @@ pub fn all_answered(w: &mut Write, thing: ThingId, id: ItemId, text: String) -> 
             return Ok(None);
         }
     }
+    commands::hold(w, thing, &stands.says)?;
     Ok(Some(stands.answers.join("\n\n")))
 }
 
