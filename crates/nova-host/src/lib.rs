@@ -1781,7 +1781,7 @@ impl Host {
             Some(Ok(bring::Old::Lies { at, .. })) => Some(bring::Lies(self.clone(), *at)),
             _ => None,
         };
-        let (mut begins, mut opened) = (false, None);
+        let (mut begins, mut opened, mut signed) = (false, None, None);
         let mut core = self.core();
         if let Some(who) = guest
             && !rooms::allows(&mut core.store, who, &it.act)
@@ -1831,6 +1831,10 @@ impl Host {
                     bring::comes(w, &it.act, read?)?;
                     return Ok(vec![]);
                 }
+                if let Act::SignOuts(all) = &it.act {
+                    signed = signed::outs(w, self.me.id, all)?;
+                    return Ok(vec![]);
+                }
                 tools::relay::refuses(w, &it.act)?;
                 let then = acts::perform(w, &it.act, Who::Me, self.nova, there, agent_is_here)?;
                 if matches!(it.act, Act::Rights(_) | Act::RightsHere { .. } | Act::AgentMay { .. }) {
@@ -1852,6 +1856,9 @@ impl Host {
                     }
                     if let Act::Rights(_) = it.act {
                         core.say_rights();
+                    }
+                    if let Some(signed) = signed {
+                        core.say_signed(signed);
                     }
                     // A workspace without a session has no room whose change would say it.
                     if matches!(it.act, Act::Room(nova_model::rooms::DoRoom::End { .. })) {

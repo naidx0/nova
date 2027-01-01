@@ -168,6 +168,8 @@ impl Host {
             left.retain(|name| name != LOGIN);
             w.keep(LEFT, id.0, Some(&left).filter(|left| !left.is_empty()))?;
             it.login = Some(Login::Saved);
+            let now = w.now;
+            w.keep(SINCE, id.0, Some(&now))?;
             // The switch can have been turned while the browser asked.
             it.apart = apart;
             it.is_tried_anew();

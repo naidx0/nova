@@ -1,8 +1,14 @@
 //! Where the person is signed in on this computer. Its windows know that, for the browser is in them: each says what it saw. Here
 //! that is put together and kept, so that the other computers of the person hear it also when no window is open.
+//!
+//! And what they signed out of, here or on another computer. Each keeps all of it for whom it is for, and what Nova itself has
+//! the key to ends here at once.
 
-use crate::{Host, failed, memory::secret};
-use nova_model::{Down, Ms, No, Signed, SignedSite, origin_of, signed::MOST};
+use crate::{Core, Host, failed, memory::secret, servers};
+use nova_model::{
+    Down, HostId, Ms, No, OutOf, SignOut, Signed, SignedSite, origin_of,
+    signed::{FORGETS, MOST},
+};
 use nova_store::{Keep, Write};
 use std::{cmp::Reverse, collections::BTreeMap, sync::Arc};
 use uuid::Uuid;
@@ -10,8 +16,6 @@ use uuid::Uuid;
 const SIGNED: &str = "signed";
 /// No way to a form is so long.
 const LONG: usize = 500;
-/// So long a window that knows nothing of it may be shut until the name of a site goes at which one is signed out.
-const FORGETS: Ms = 90 * 24 * 60 * 60 * 1_000;
 
 pub fn kept(w: &Write) -> nova_store::Result<Signed> {
     Ok(w.kept(SIGNED, Uuid::nil())?.unwrap_or_default())
@@ -44,6 +48,46 @@ fn joined(had: &[SignedSite], new: Vec<SignedSite>, now: Ms) -> Vec<SignedSite> 
     all
 }
 
+/// What the person signed out of, put to what is known, and done as far as it is for this computer and needs no browser. All
+/// of it when that is news.
+pub fn outs(w: &mut Write, here: HostId, new: &[SignOut]) -> nova_store::Result<Option<Signed>> {
+    let mut it = kept(w)?;
+    let mut all = SignOut::last(it.outs.iter().chain(new).cloned());
+    all.retain(|one| !one.is_over(w.now));
+    if all.len() > MOST {
+        all.sort_by_key(|one| one.at);
+        all.drain(..all.len() - MOST);
+    }
+    if all == it.outs {
+        return Ok(None);
+    }
+    it.outs = all;
+    for one in it.outs.iter_mut().filter(|one| one.on == here && one.waits()) {
+        match one.of {
+            OutOf::Service(id) => {
+                servers::signs_out(w, id, one.at)?;
+                one.done = true;
+            }
+            // The websites wait for a window.
+            OutOf::All => {
+                for service in w.servers()? {
+                    servers::signs_out(w, service.id, one.at)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    w.keep(SIGNED, Uuid::nil(), Some(&it))?;
+    Ok(Some(it))
+}
+
+impl Core {
+    /// Every window of the person, and never a guest.
+    pub(crate) fn say_signed(&mut self, it: Signed) {
+        self.send(&Down::Signed(it), |w| w.watches && w.guest.is_none());
+    }
+}
+
 impl Host {
     /// A window of this computer says all that it knows. Every window hears of it when that is news.
     pub(crate) fn says_signed(self: &Arc<Self>, all: Vec<SignedSite>) -> Result<(), No> {
@@ -59,7 +103,7 @@ impl Host {
             Ok(Some(it))
         };
         if let Some(it) = core.store.write(Keep::Soon, says).map_err(failed)?.0 {
-            core.send(&Down::Signed(it), |w| w.watches && w.guest.is_none());
+            core.say_signed(it);
         }
         Ok(())
     }

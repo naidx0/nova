@@ -6,10 +6,16 @@
 
 use crate::{HostId, Ms, ServerId, files, origin_of, site_of};
 use serde::{Deserialize, Serialize};
-use std::ops::Not;
+use std::{
+    collections::{HashMap, hash_map::Entry},
+    ops::Not,
+};
 
 /// Nobody has so many. Of more the newest stay.
 pub const MOST: usize = 2_000;
+/// So long a window that knows nothing of it may be shut until the name of a site goes at which one is signed out. And so long
+/// another computer may be off until it hears nothing any more of what was done.
+pub const FORGETS: Ms = 90 * 24 * 60 * 60 * 1_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignedSite {
@@ -35,7 +41,7 @@ impl SignedSite {
 }
 
 /// What one signs out of, as it is called on the computer that this is for.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OutOf {
     /// Whatever somebody is signed in to there.
@@ -73,24 +79,30 @@ impl SignOut {
         !self.done && !self.stays
     }
 
+    /// Nobody has to hear of it any more.
+    pub fn is_over(&self, now: Ms) -> bool {
+        !self.waits() && now - self.at >= FORGETS
+    }
+
     /// Of two words about the same the one that counts is said later. What was done before it was taken back is done.
-    fn after(&self, had: &Self) -> bool {
+    pub fn after(&self, had: &Self) -> bool {
         (self.at, self.done, self.stays) > (had.at, had.done, had.stays)
     }
 
-    /// Puts it to those that are known. Nothing when it is no news.
-    pub fn put(self, all: &mut Vec<Self>) -> bool {
-        match all.iter_mut().find(|had| had.on == self.on && had.of == self.of) {
-            Some(had) if !self.after(had) => false,
-            Some(had) => {
-                *had = self;
-                true
-            }
-            None => {
-                all.push(self);
-                true
+    /// Of all these the one that counts about each thing on each computer. They stand as they came first.
+    pub fn last(all: impl IntoIterator<Item = Self>) -> Vec<Self> {
+        let (mut last, mut known): (Vec<Self>, HashMap<_, usize>) = (vec![], HashMap::new());
+        for it in all {
+            match known.entry((it.on, it.of.clone())) {
+                Entry::Occupied(had) if it.after(&last[*had.get()]) => last[*had.get()] = it,
+                Entry::Occupied(_) => {}
+                Entry::Vacant(new) => {
+                    new.insert(last.len());
+                    last.push(it);
+                }
             }
         }
+        last
     }
 }
 

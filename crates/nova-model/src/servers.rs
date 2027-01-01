@@ -206,6 +206,8 @@ pub const WANTS_KEY: &str = "It wants a key, or does not take this one.";
 pub const NO_SIGN_IN: &str = "It has no sign-in for Nova, so it needs a key.";
 pub const NO_REGISTER: &str = "It does not let Nova sign you in, so it needs a key.";
 pub const NO_KEY: &str = "is not in the key store of this computer any more. Add it again.";
+/// The same of a mailbox.
+pub const NO_PASSWORD: &str = "Nova has no password for it any more.";
 pub const NO_PROGRAM: [&str; 2] = ["There is no program ", " here."];
 
 /// Where Slack takes calls. It has no way in for programs like Nova but this one, which it describes for everybody.
