@@ -244,6 +244,30 @@ fn nova_a_picture_is_whole_before_it_goes_out() {
 	assert_eq!(gpu.failures(), 0);
 }
 
+/// A window that drew nothing for a moment has two changes for its next
+/// picture. Both go out with that one, and only the first of them is told so.
+#[test]
+fn nova_of_those_that_wait_for_one_picture_one_is_the_first_behind_it() {
+	let gpu = Gpu::new().unwrap();
+	let Some(mut window) = Window::new(&gpu, Rgba::WHITE) else { return };
+	let (mut renderer, place) = (Renderer::new(&gpu), window.place.0.0 as isize);
+	let (says, hears) = mpsc::channel();
+	let waits = |n: u64| {
+		let says = says.clone();
+		let behind = move |first| says.send((n, first)).unwrap();
+		with_next_picture(place, Beside { behind: Some(Box::new(behind)), ..Beside::default() });
+	};
+	let mut told = |all: &[u64]| {
+		all.iter().for_each(|n| waits(*n));
+		let colors: Vec<u64> = (0..84).map(|n| n + 500 * all[0]).collect();
+		assert_eq!(window.draws(&gpu, &mut renderer, &holed(&colors)), Presented::Shown);
+		let hear = |_| hears.recv_timeout(std::time::Duration::from_secs(20)).unwrap();
+		all.iter().map(hear).collect::<Vec<_>>()
+	};
+	assert_eq!(told(&[1, 2, 3]), [(1, true), (2, false), (3, false)]);
+	assert_eq!(told(&[4]), [(4, true)]);
+}
+
 /// Every buffer that shows holds the same as one that was drawn whole, however
 /// far it was behind: after small changes, large ones, none, frames that were
 /// drawn and never shown, another size, and what the same canvas draws between.

@@ -160,7 +160,7 @@ impl World {
     fn changes(&self, come: &[&Plays], go: Vec<Plays>) {
         let (before, behind, seen) = self.over.changes(come, go, vec![], true);
         before.unwrap()(&self.picture(|_, _| [GROUND; 3]));
-        behind.unwrap()();
+        behind.unwrap()(true);
         seen.unwrap()();
     }
 
@@ -318,7 +318,7 @@ fn until_a_picture_is_there_its_places_show_what_it_has() {
     w.lives(150);
     has(&w, "while it is on its way", left, dots(0), false);
     has(&w, "while it is on its way", right, dots(0), true);
-    behind.unwrap()();
+    behind.unwrap()(true);
     w.lives(150);
     has(&w, "nobody has seen it yet", left, dots(0), false);
     has(&w, "nobody has seen it yet", right, dots(0), true);
@@ -341,7 +341,7 @@ fn one_that_moves_on_leaves_nothing_there() {
     let (before, behind, seen) = w.over.changes(&[], vec![], vec![moves], true);
     assert!(before.is_none() && seen.is_none());
     has(&w, "before the picture", at, ground, true);
-    behind.unwrap()();
+    behind.unwrap()(true);
     w.lives(150);
     has(&w, "behind it", at, ground, false);
 }
@@ -358,12 +358,12 @@ fn no_still_outlives_the_next_picture() {
     w.lives(150);
     let (before, behind, seen) = w.over.changes(&[], vec![goes], vec![], false);
     before.unwrap()(&w.picture(dots(0)));
-    behind.unwrap()();
+    behind.unwrap()(true);
     w.lives(150);
     has(&w, "its own picture", at, dots(0), false);
     let (before, behind, nobody) = w.over.changes(&[], vec![], vec![], false);
     assert!(before.is_none() && nobody.is_none());
-    behind.unwrap()();
+    behind.unwrap()(true);
     w.lives(150);
     has(&w, "the next one", at, ground, false);
     assert!(w.over.changes(&[], vec![], vec![], false).1.is_none());
@@ -387,8 +387,8 @@ fn two_changes_that_go_out_with_one_picture_both_wait_until_it_is_seen() {
     let picture = w.picture(dots(0));
     first.0.unwrap()(&picture);
     second.0.unwrap()(&picture);
-    first.1.unwrap()();
-    second.1.unwrap()();
+    first.1.unwrap()(true);
+    second.1.unwrap()(false);
     w.lives(150);
     has(&w, "nobody has seen it yet", left, dots(0), false);
     has(&w, "nobody has seen it yet", right, dots(0), true);
