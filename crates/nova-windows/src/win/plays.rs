@@ -162,7 +162,7 @@ impl Over {
         let then = given.clone();
         // When one of them fails the graphics card was lost, and then all of it is made anew.
         let before = move |picture: &ID3D11Texture2D| {
-            if given.change(picture).is_ok() && !given.come.is_empty() {
+            if given.change(picture).is_ok() {
                 until_seen(given);
             }
         };
