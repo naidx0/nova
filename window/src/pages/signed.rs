@@ -169,6 +169,9 @@ pub struct Signed {
     /// Its question stays on the screen until the test answers it.
     #[cfg(test)]
     pub hello_stands: Option<Vec<Box<dyn FnOnce(&mut Nova, Hello) + Send>>>,
+    /// Whether the key of Hello is still there in a test. Nothing said: it is.
+    #[cfg(test)]
+    pub hello_holds: Option<Option<bool>>,
     /// The sites that were asked whether one is still signed in.
     #[cfg(test)]
     pub asked: Vec<String>,

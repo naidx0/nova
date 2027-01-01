@@ -4111,18 +4111,37 @@ fn a_yes_from_before_the_computer_was_locked_fills_in_nothing() {
     assert!(s.window.nova.note().is_some_and(|it| it.contains("nothing was filled in")));
 }
 
-/// Nobody knows then whether it can be sealed, and it would lie there open.
+/// Nobody knows then whether it can be locked. The password was typed, so it is kept.
 #[test]
-fn nothing_is_kept_while_hello_does_not_answer() {
+fn what_is_kept_while_hello_does_not_answer_is_locked_the_next_time() {
     let mut s = Screen::new();
     let thing = page(&mut s);
     signed(&mut s);
-    hello(&mut s, [Hello::NoAnswer, me()]);
+    hello(&mut s, [Hello::NoAnswer]);
     offers(&mut s, "ada");
     s.press(".page-sign .page-does");
-    assert!(it(&s, thing).offer.is_some() && s.window.nova.note().is_some_and(|it| it.contains("nothing was kept")));
-    s.press(".page-sign .page-does");
-    assert!(it(&s, thing).offer.is_none() && super::signed::logins(&mut s.window.nova).can_seal());
+    assert!(it(&s, thing).offer.is_none() && s.window.nova.note().is_none(), "{:?}", s.window.nova.note());
+}
+
+/// It was taken away in the settings of the system, so what is new is not locked for what nobody can open.
+#[test]
+fn a_lock_whose_key_is_gone_is_used_no_more() {
+    let keys = std::rc::Rc::new(super::signed::Memory::default());
+    Logins::new(keys.clone()).opens(b"what Hello signed before", &[]).unwrap();
+    let mut s = Screen::new();
+    page(&mut s);
+    signed(&mut s);
+    web(&mut s.window.nova).signed.logins = Some(Logins::new(keys));
+    super::signed::logins(&mut s.window.nova).keep(DOOR, "ada", Secret::new("first-word".into())).unwrap();
+    super::signed::doors(&mut s.window.nova, &[(DOOR.into(), "ada".into())]);
+    web(&mut s.window.nova).signed.hello_holds = Some(Some(false));
+    hello(&mut s, [Hello::NotThere]);
+    row(&mut s);
+    s.press("[id='site-shop.example'] [data-does=anew]");
+    s.types("second-word");
+    s.key(Key::Enter, PLAIN);
+    s.run(64.0);
+    assert!(super::signed::logins(&mut s.window.nova).lies_open(DOOR), "nobody could open it");
 }
 
 /// There was none at the first password. The second one is sealed, and the first with it.

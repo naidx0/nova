@@ -86,11 +86,12 @@ mod tests {
         assert!(load(&first, false).unwrap().says().is_none(), "nobody was there");
         assert_eq!(ours(&keys).unwrap(), first, "it stays");
         // Another program put one there that it can use itself, or something else happened to it.
-        for other in [Chip::makes(false).unwrap(), vec![7; 300], vec![]] {
+        for (n, other) in [Chip::makes(false).unwrap(), vec![7; 300], vec![]].into_iter().enumerate() {
             keys.write(OF, &other).unwrap();
             let new = ours(&keys).unwrap();
             assert!(*new != other && load(&new, false).unwrap().says().is_none());
             assert_eq!(ours(&keys).unwrap(), new);
+            assert_eq!(*keys.read(&format!("{OF} {}", n + 2)).unwrap().unwrap(), other, "it was written over");
         }
     }
 }
