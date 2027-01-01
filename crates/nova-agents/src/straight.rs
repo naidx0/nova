@@ -99,6 +99,11 @@ impl Straight {
     pub fn heard(&self) -> Option<Instant> {
         self.0.state().heard
     }
+
+    /// So many lines were taken apart whole and given to the driver.
+    pub fn went(&self) -> u64 {
+        self.0.state().went
+    }
 }
 
 impl Drop for Straight {

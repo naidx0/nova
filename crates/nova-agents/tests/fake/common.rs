@@ -135,6 +135,8 @@ pub trait Fake {
         leaves(all);
     }
     fn ends(&mut self, id: &str, did: &Did);
+    /// Writes `src/long.rs`, and says it in so many pieces. Not every program says that before the file is whole.
+    fn writes(&mut self, _pieces: u32) {}
     fn plan(&mut self, first: &str, second: &str);
     /// Tea or coffee?
     fn choice(&mut self);
@@ -395,6 +397,7 @@ fn turn(fake: &mut impl Fake, lines: &Receiver<Value>, prompt: &str) {
                 say(fake, &format!("{n} "));
             }
         }
+        file if file.starts_with("writes ") => fake.writes(file[7..].parse().unwrap_or(0)),
         // So many rounds of words, thoughts and steps, a step right behind the words and the words right behind it. Then a
         // question and the end, each right behind words too.
         rounds if rounds.starts_with("rounds ") => {
@@ -929,6 +932,17 @@ pub fn bare(seconds: u32) {
     shell.args(["-c", &format!("/bin/sleep {seconds} & /bin/sleep 0.1")]).stdin(std::process::Stdio::null());
     std::os::unix::process::CommandExt::process_group(&mut shell, 0);
     _ = shell.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+}
+
+/// What a tool is given for a long file, a moment between its pieces. Where it goes stands under `name`.
+#[allow(dead_code, reason = "only some say it in pieces")]
+pub fn long(name: &str, pieces: u32) -> impl Iterator<Item = String> {
+    let lines = (0..pieces).map(|n| {
+        sleep(Duration::from_millis(2));
+        format!("line {n}, and more\\n")
+    });
+    let begins = format!("{{\"{name}\": \"src/long.rs\", \"content\": \"");
+    std::iter::once(begins).chain(lines).chain(std::iter::once("\"}".into()))
 }
 
 /// Leaves these running, as real processes.
