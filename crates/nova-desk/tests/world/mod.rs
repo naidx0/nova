@@ -1209,7 +1209,7 @@ impl Engine {
             }
             Act::Disallow { thing } => self.with(thing, |t| t.allowed = false),
             Act::Batch { .. } if self.no_batch => no(NoCode::Late),
-            Act::Batch { batch, ref things, does, at } => {
+            Act::Batch { batch, ref things, does, at, .. } => {
                 self.batched.push(it.act.clone());
                 let Some(Fact::Batch(mut its)) = row(&self.file, batch.0) else { return no(NoCode::Missing) };
                 let at = Thing::pressed_at(at, now);
@@ -1327,6 +1327,13 @@ impl Engine {
                 self.write(vec![], vec![item]);
                 Outcome::Ok
             }
+            Act::Halt { thing: id, task, .. } => match thing(&self.file, id) {
+                Some(it) if it.busy() && it.task == task => {
+                    self.change(id, |it| it.mark = Mark::Idle);
+                    Outcome::Ok
+                }
+                _ => no(NoCode::Late),
+            },
             Act::StopCall { thing, call } => {
                 let mut all = self.file.items.get(&thing).into_iter().flatten();
                 let Some(mut item) = all.find(|i| i.id == call).cloned() else { return no(NoCode::Missing) };
@@ -2034,6 +2041,9 @@ impl App {
                     self.shows.push(Show::Rows { thing, splice: Splice { at, gone, new } });
                 }
                 Out::Show(Show::Note(words)) => self.notes.push(words),
+                Out::Show(Show::Missed { words, again }) => {
+                    self.notes.push(if again { format!("{words} [Do it now]") } else { words })
+                }
                 Out::Show(show) => self.shows.push(show),
             }
         }
@@ -2155,6 +2165,15 @@ impl App {
 
     /// The connection breaks.
     pub fn cut(&mut self, computers: &mut [Engine], at: usize) {
+        self.ends(computers, at, nova_model::AWAY);
+    }
+
+    /// The line broke, and nobody knows yet whether that computer is away.
+    pub fn breaks(&mut self, computers: &mut [Engine], at: usize) {
+        self.ends(computers, at, nova_model::COMING);
+    }
+
+    fn ends(&mut self, computers: &mut [Engine], at: usize, words: &str) {
         let link = &mut self.links[at];
         if let Some(line) = link.at.take() {
             computers[at].lines.remove(&line);
@@ -2166,7 +2185,7 @@ impl App {
             link.gets.retain(|(_, get)| !get.is_once());
             self.desk.time(self.now);
             let road = self.road(at);
-            self.desk.hear(&road, Down::Bye { words: nova_model::AWAY.into() });
+            self.desk.hear(&road, Down::Bye { words: words.into() });
         }
     }
 

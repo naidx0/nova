@@ -15,6 +15,24 @@ pub struct Pick {
     pub effort: Option<String>,
 }
 
+impl Act {
+    /// The session that a press on Stop is for, and whether it is "End now": also as versions before 0.0.12 say it.
+    pub fn halts(&self) -> Option<(ThingId, bool)> {
+        match self {
+            Act::Stop { thing } => Some((*thing, false)),
+            Act::End { thing } => Some((*thing, true)),
+            Act::Halt { thing, now, .. } => Some((*thing, *now)),
+            _ => None,
+        }
+    }
+}
+
+/// For a Stop that comes when the step, the plan or the server that it meant was begun anew.
+pub const BEGAN_SINCE: &str = "This was started again since then, so it goes on.";
+/// For one that comes when the work that it meant is over. The second when something else is at work there by now.
+pub const HAD_ENDED: &str = "It had ended.";
+pub const HAD_ENDED_GOES_ON: &str = "It had ended. What runs there now goes on.";
+
 /// Something to do, once. The host keeps the id with the answer, so a repeat changes nothing.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Do {
@@ -45,21 +63,27 @@ impl Do {
 impl Act {
     /// Ends what runs there when it arrives.
     pub fn stops(&self) -> bool {
-        matches!(
+        let others = matches!(
             self,
-            Self::Stop { .. }
-                | Self::StopCall { .. }
+            Self::StopCall { .. }
                 | Self::Job { on: false, .. }
                 | Self::SendNow { .. }
-                | Self::End { .. }
                 | Self::Plan(DoPlan::Stop { .. })
                 | Self::Batch { does: crate::DoBatch::Stop, .. }
-        )
+        );
+        others || self.halts().is_some()
     }
 
     /// Somebody or something goes on there when it arrives.
     pub fn starts(&self) -> bool {
-        matches!(self, Self::StartNow { .. } | Self::GoOn { .. } | Self::Switch { .. } | Self::Job { on: true, .. })
+        matches!(
+            self,
+            Self::StartNow { .. }
+                | Self::GoOn { .. }
+                | Self::GoElsewhere { .. }
+                | Self::Switch { .. }
+                | Self::Job { on: true, .. }
+        )
     }
 }
 
@@ -216,6 +240,12 @@ pub enum Act {
         batch: crate::BatchId,
         things: Vec<ThingId>,
         does: crate::DoBatch,
+        /// For `Stop`: the work of each of these that whoever pressed it saw, in their order, and what the press takes back. As in
+        /// `Halt`. 0 or none: whatever runs there.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tasks: Vec<u32>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        with: Vec<ItemId>,
         /// As in `Settle`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<Ms>,
@@ -238,6 +268,10 @@ pub enum Act {
         thing: ThingId,
         job: JobId,
         on: bool,
+        /// Since when it ran for whoever pressed Stop: `Job::since`. One that began later is another one and goes on. Older
+        /// windows do not say it, and older engines pass over it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<Ms>,
     },
     /// What `Job::idle` says of this one was read, and it goes on. It is not said of it again.
     KeepJob {
@@ -247,6 +281,16 @@ pub enum Act {
     /// It was told to stop and does not: its program is ended. The talk stays and can go on.
     End {
         thing: ThingId,
+    },
+    /// `Stop`, or `End` when it is `now`, of the work that whoever pressed it saw: `Thing::task`. When that is over it ends
+    /// nothing, however late it comes. An act of its own, because an older engine would not look at the number.
+    Halt {
+        thing: ThingId,
+        task: u32,
+        now: bool,
+        /// The messages that the same press takes back. One of them can begin in that moment, and then the Stop is for it too.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        with: Vec<ItemId>,
     },
     Answer {
         ask: AskId,

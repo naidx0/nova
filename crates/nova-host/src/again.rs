@@ -270,7 +270,7 @@ fn goes_on(host: &Host, w: &mut Write, thing: ThingId, turn: &Turn, open: Vec<It
     let said = Said { by, text, files, pick, sent, answers: vec![], left_out: false, chosen: vec![] };
     w.add(thing, id, None, Body::Said(said))?;
     w.keep(ONCE, thing.0, Some(&Once { item: id, carries }))?;
-    acts::goes_on(w, thing)
+    acts::by_itself(w, thing, |w| acts::goes_on(w, thing))
 }
 
 pub fn uses(w: &mut Write, thing: ThingId, now: &[String]) -> Result<()> {

@@ -151,6 +151,31 @@ pub fn one<'a>(title: &'a str, short: &'a str) -> &'a str {
     words().find(tells).or_else(|| of(ASKS)).or_else(|| of(THINGS)).unwrap_or(first)
 }
 
+/// What parts a page from its site in its title.
+const DASHES: [char; 7] = ['-', '|', '\u{2013}', '\u{2014}', '\u{b7}', '\u{2022}', '\u{bb}'];
+
+/// What a page is about, without its site: "Inbox (3)" of "Inbox (3) - Harbour Mail". Its sign says the site already. Where
+/// the site stands in front, as its address tells, it is what stands behind it.
+pub fn page<'a>(title: &'a str, address: &str) -> &'a str {
+    let whole = title.trim().trim_end_matches(|c: char| c == ' ' || DASHES.contains(&c));
+    let compact = |it: &str| it.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let host = compact(address.split("://").last().and_then(|it| it.split(['/', '?', '#']).next()).unwrap_or_default());
+    let parts = |c: char| [" ", " "].join(c.encode_utf8(&mut [0; 4]));
+    let ends = |last: bool| {
+        let at = DASHES.iter().filter_map(|c| if last { whole.rfind(&parts(*c)) } else { whole.find(&parts(*c)) });
+        let at = if last { at.max() } else { at.min() }?;
+        let (before, rest) = whole.split_at(at);
+        Some((before.trim(), rest.trim_start().trim_start_matches(DASHES).trim()))
+    };
+    let is_site = |it: &str| Some(compact(it)).is_some_and(|it| it.chars().count() > 2 && host.contains(&it));
+    let about = match (ends(false), ends(true)) {
+        (Some((site, about)), _) if is_site(site) => about,
+        (_, Some((about, _))) => about,
+        _ => whole,
+    };
+    if about.is_empty() { title } else { about }
+}
+
 fn quiet(word: &str) -> bool {
     has(QUIET, word) || has(ASKS, word)
 }
@@ -184,6 +209,23 @@ fn bare(raw: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_is_called_by_what_it_is_about() {
+        let all = [
+            ("Inbox (3) - Harbour Mail", "https://mail.example/", "Inbox (3)"),
+            ("Salt - Bread - Harbour", "https://a.example/", "Salt - Bread"),
+            ("Harbour - Salt - Bread", "https://www.harbour.example/", "Salt - Bread"),
+            ("Harbour - Harbour", "https://harbour.example/", "Harbour"),
+            ("Well-known salt", "https://a.example/", "Well-known salt"),
+            ("Well-known salt - ", "https://a.example/", "Well-known salt"),
+            ("- ", "https://a.example/", "- "),
+            ("", "https://a.example/", ""),
+        ];
+        for (title, at, about) in all {
+            assert_eq!(page(title, at), about, "{title}");
+        }
+    }
 
     #[test]
     fn where_one_word_has_room_it_is_the_first_that_says_something() {

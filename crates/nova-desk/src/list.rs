@@ -188,7 +188,7 @@ impl Entry<'_> {
             Sign::Limit => self.limit.as_deref().unwrap_or_default(),
             Sign::Waits => &self.waits,
             Sign::NeedsYou | Sign::Stopped => words::sign(sign),
-            Sign::None | Sign::Seen if self.seen.is_some() => words::AWAY,
+            Sign::None | Sign::Seen if self.seen.is_some() => self.absent.as_ref().map_or(words::AWAY, Absent::word),
             Sign::None | Sign::Seen => {
                 if self.halted {
                     nova_model::STOPPED
@@ -217,6 +217,13 @@ pub struct Look<'a> {
     pub name: &'a str,
     pub sign: Sign,
     pub kind: Option<&'a Kind>,
+}
+
+impl Computer<'_> {
+    /// Behind its name, when nothing comes from there.
+    pub fn is_gone(&self) -> &'static str {
+        words::is_gone(self.words == words::SILENT)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -318,7 +325,11 @@ impl Desk {
 
     /// Why nothing comes from there.
     pub(crate) fn who_is_away(&self, h: usize) -> &'static str {
-        if self.hosts[h].road.as_deref() == Some(HERE) { words::ENGINE_AWAY } else { words::COMPUTER_AWAY }
+        match &self.hosts[h] {
+            it if it.road.as_deref() == Some(HERE) => words::ENGINE_AWAY,
+            it if it.trouble == words::SILENT => words::COMPUTER_SILENT,
+            _ => words::COMPUTER_AWAY,
+        }
     }
 
     /// The same of the one that this is on.
@@ -497,8 +508,11 @@ impl Desk {
             // Nova beside a talk says so itself: the talk needs nobody because of it.
             let looks = |v: &View| v.thing() != self.nova() && self.look(*v).sign == Sign::NeedsYou;
             let look = self.look(main);
-            let session = matches!(look.kind, Some(Kind::Thread { .. }));
-            let short = if session { short::name(look.name).into() } else { look.name.into() };
+            let short = match look.kind {
+                Some(Kind::Thread { .. }) => short::name(look.name).into(),
+                Some(Kind::Page { url, .. }) => short::page(look.name, url).into(),
+                _ => look.name.into(),
+            };
             Open {
                 id: tab.id,
                 strip: tab.strip,
@@ -594,13 +608,14 @@ impl Desk {
     pub fn entry(&self, id: ThingId) -> Option<Entry<'_>> {
         let (thing, h) = (self.thing(id)?, self.rows.get(&id.0)?.h);
         let away = self.nobody_hears(thing, h);
+        let absent = self.absent_from(id);
         let left = self.left_for(thing);
         let line = if !left.is_empty() {
             left.clone()
-        } else if away && self.slips.get(&id.0).is_some_and(|s| s.waits_to_go()) {
+        } else if away && self.waits_to_go(id) {
             words::waits_for(self.hosts[h].called())
         } else if away && matches!(thing.mark, Mark::Working { .. }) {
-            words::AWAY.into()
+            absent.as_ref().map_or(words::AWAY, Absent::word).into()
         } else if self.shows_draft(thing) {
             words::DRAFT.into()
         } else if self.stopping(id) {
@@ -643,7 +658,7 @@ impl Desk {
             sign,
             touched: thing.touched,
             away,
-            absent: self.absent_from(id),
+            absent,
             seen: (away && matches!(thing.mark, Mark::Working { .. })).then_some(seen),
             project,
             computer,
@@ -809,6 +824,7 @@ impl Desk {
             .chain(self.tidies_next())
             .chain(self.edits_due())
             .chain(self.stops_due())
+            .chain(self.missed_due())
             .chain(self.escape_due())
             .chain(self.goes_in_due())
             .chain(self.lets_go_next())
@@ -818,6 +834,7 @@ impl Desk {
             .chain(self.chats.iter().filter_map(Chat::next_hour))
             .chain(self.list.changing)
             .chain(self.rooms_due())
+            .chain(self.comes_until())
             .min()
     }
 

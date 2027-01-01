@@ -138,7 +138,7 @@ impl Desk {
             Leaving::Closed => (goes, "It begins there as soon as that computer answers".into(), Next::Back),
             Leaving::Went => (format!("Went on at {name}"), String::new(), Next::Leads(there)),
         };
-        Some(Stands { head, says, made: known.map(|it| it.made), asleep: false, next })
+        Some(Stands { head, says, made: known.map(|it| it.made), gone: None, next })
     }
 }
 

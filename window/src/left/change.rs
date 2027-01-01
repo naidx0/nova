@@ -17,7 +17,7 @@ use crate::pages;
 use crate::press::{choice, ends, hand, in_groups, item, press};
 use crate::start::Icon;
 use crate::talk::leaving;
-use crate::top::bundles;
+use crate::top::{self, bundles};
 
 #[derive(Clone, PartialEq)]
 pub enum Named {
@@ -112,6 +112,8 @@ pub fn session(nova: &mut Nova, id: ThingId, at: Under) {
             .map(|_| item(Icon::Plus, "Duplicate", move |n| pages::duplicates(n, id))),
     ];
     let mine = nova.desk.tabs().into_iter().find(|it| it.main == View::Thing(id)).map(|it| it.id);
+    let is_page = matches!(it.kind, Kind::Page { .. });
+    let closes = mine.filter(|_| is_page);
     let gives = gives::offers(nova, gives::held(nova, id), at.clone());
     let place = [
         gives,
@@ -133,15 +135,18 @@ pub fn session(nova: &mut Nova, id: ThingId, at: Under) {
                 n.tell(format!("It is in the project {name} now."));
             })
         }),
-        // A tile has no lines.
-        (!slim).then(|| item(Icon::List, LINES, move |n| lines(n, high.clone()))),
+        // A tile has no lines, and a page is no session.
+        (!slim && !is_page).then(|| item(Icon::List, LINES, move |n| lines(n, high.clone()))),
     ];
     let ends = [
         stops.then(|| item(Icon::Stop, words::STOP, move |n| n.act(|d| d.stop(id)))),
         own.then(|| item(tick, settles, move |n| n.act(|d| d.settle(id, !settled)))),
         (own && nova.desk.pending_changes(id))
             .then(|| item(Icon::Undo, "Forget what was not sent", move |n| n.act(|d| d.cancel_changes(id)))),
-        own.then(|| {
+        // A page is closed, and the small arrow at the tabs still has it.
+        closes
+            .map(|tab| item(Icon::X, "Close the tab", move |n| top::close(n, tab)).keys(&crate::keys::here("Ctrl+W"))),
+        (own && closes.is_none()).then(|| {
             item(Icon::Trash, "Delete", move |n| {
                 n.sheet(Under::Node(line_of(n, id)), "Delete", move |_, at, _| Box::new(Deletes { at, id }));
             })

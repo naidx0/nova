@@ -2,7 +2,7 @@
 //! one types only what fits. It draws nothing, so both windows have it.
 
 use nova_desk::{Desk, words};
-use nova_model::{Kind, Ms, ThingId};
+use nova_model::{Kind, Ms, Thing, ThingId};
 
 use super::known::{Known, Visit, bare, rest, site};
 use super::ports::Asked;
@@ -31,6 +31,20 @@ pub enum Is {
     Closed(ThingId),
     /// It stands in a tab.
     Open(ThingId),
+    /// What is meant stands in a tab already, so Enter goes there.
+    There(ThingId),
+}
+
+/// In a new tab: what is meant first is open under this very address. Its part behind `#` is a place in the page.
+pub fn already(all: &mut Vec<Hit>, desk: &Desk) {
+    let Some(first) = all.first().filter(|it| it.is != Is::Look) else { return };
+    let page = |address: &str| bare(address.split('#').next().unwrap_or(address)).to_owned();
+    let same = |t: &&Thing| matches!(&t.kind, Kind::Page { url, .. } if page(url) == page(&first.address));
+    let Some(there) = desk.open_pages().find(same) else { return };
+    let name = if first.is == Is::Typed { named(&there.name, &first.address) } else { first.name.clone() };
+    let it = Hit { is: Is::There(there.id), address: first.address.clone(), name };
+    all.retain(|hit| hit.is != Is::Open(there.id));
+    all[0] = it;
 }
 
 pub fn named(title: &str, address: &str) -> String {

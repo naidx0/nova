@@ -49,6 +49,8 @@ const COMES: Duration = Duration::from_secs(10);
 const SOON: Duration = Duration::from_millis(250);
 /// A command that is only starting is nothing to tell, and one that ends at once never was.
 const YOUNG: Ms = 1_500;
+/// By so much the start of a program can seem to move when the clock of its computer is put right.
+const MOMENT: Ms = 2_000;
 /// So long one that was started again has until its program is there.
 const STARTS: Duration = Duration::from_secs(5);
 /// So long one that was told to end may still be there. After that nothing could end it, and it runs.
@@ -597,6 +599,11 @@ impl Host {
 
     fn say_jobs(&self, known: &Known) {
         self.core().send(&Down::Jobs(known.jobs.clone()), |w| w.watches && w.guest.is_none());
+    }
+
+    /// Whether this one began after what the person saw. The clock of a computer can be put right by a moment meanwhile.
+    pub fn began_since(&self, job: JobId, seen: Ms) -> bool {
+        self.jobs().jobs.iter().any(|it| it.id == job && it.state == JobState::Runs && it.since > seen + MOMENT)
     }
 
     /// The press on Stop, or on Start again.

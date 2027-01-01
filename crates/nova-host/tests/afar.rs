@@ -595,6 +595,10 @@ fn came(seat: &Seat, boss: ThingId) -> Vec<String> {
     seat.talk().into_iter().filter(|it| it.0 == Some(Who::Agent(boss))).map(|it| it.1).collect()
 }
 
+fn notes(seat: &Seat) -> Vec<String> {
+    seat.items().into_iter().filter_map(|it| if let Body::Note(words) = it.body { Some(words) } else { None }).collect()
+}
+
 fn answers(seat: &Seat) -> String {
     let line = |i: Item| match i.body {
         Body::Call(call) => Some(call.out),
@@ -1214,6 +1218,95 @@ async fn a_stop_that_comes_twice_leaves_the_words_after_it() {
     assert_eq!((row.mark, &*row.line), (Mark::Fresh, "Only this"));
     assert!(!it.told(1).contains("Never this"));
     assert!(it.wire.dialed.load(SeqCst) > dialed, "the orders went there again");
+}
+
+/// The line is gone for hours, and the Stop waits here for it. Meanwhile that work ends, and somebody at the other computer
+/// goes on with something else.
+#[tokio::test]
+async fn a_stop_that_waited_for_the_line_ends_nothing_that_began_there_since() {
+    // A window of before says only whom it stops. The engine beside it knows what stood there.
+    for old in [false, true] {
+        let (it, mut near, mut far) = Two::new().await;
+        near.open(it.boss);
+        asks(&mut near, it.boss, &starts("Waits", "wait")).await;
+        let id = helper(&mut far, it.boss, "Waits").await.id;
+        until_row(&mut far, id, "at work there", |it| it.busy()).await;
+        let row = until_row(&mut near, id, "at work here", |it| it.busy() && !it.line.starts_with("On its way")).await;
+        it.wire.cut();
+        until_row(&mut near, id, "that one is away", |it| it.on.as_ref().unwrap().away.is_some()).await;
+        near.does(if old { Act::Stop { thing: id } } else { row.halt(false) }).await;
+        let there = until_row(&mut far, id, "at work there", |it| it.busy()).await;
+        far.does(there.halt(false)).await;
+        until_row(&mut far, id, "it stopped there", |it| !it.busy()).await;
+        far.does(say(id, "hold\nsay Something else", How::Next)).await;
+        until_row(&mut far, id, "at something else", |it| it.busy()).await;
+        it.wire.mend();
+        until_row(&mut near, id, "that one is here", |it| it.on.as_ref().unwrap().away.is_none()).await;
+        // Whoever read "Stops as soon as it is back" hears that it did not.
+        near.open(id);
+        until(&mut near, "that it goes on", |s| notes(s).iter().any(|it| it == nova_model::HAD_ENDED_GOES_ON)).await;
+        std::fs::write(it.folders[1].path().join("go"), "").unwrap();
+        let row = until_row(&mut far, id, "it rests there", |it| !it.busy() && it.task > there.task).await;
+        assert_eq!(&*row.line, "Something else", "a window of before: {old}");
+        until_row(&mut near, id, "it rests here", |it| !it.busy() && it.line == "Something else").await;
+    }
+}
+
+/// "End now" too, for work there that is over when it arrives.
+#[tokio::test]
+async fn an_end_that_comes_there_too_late_says_so() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &starts("Waits", "say One")).await;
+    let id = helper(&mut far, it.boss, "Waits").await.id;
+    let row = until_row(&mut near, id, "it rests", |it| !it.busy() && it.line == "One").await;
+    assert!(row.task > 0, "that computer counts");
+    near.does(say(id, "wait", How::Next)).await;
+    until_row(&mut near, id, "at something else", |it| it.busy() && it.task > row.task).await;
+    near.open(id);
+    // What it took back is known there alone, so that computer says whether it is for what runs.
+    near.does(Act::Halt { thing: id, task: row.task, now: true, with: vec![ItemId::new()] }).await;
+    until(&mut near, "that it goes on", |s| notes(s).iter().any(|it| it == nova_model::HAD_ENDED_GOES_ON)).await;
+    let now = until_row(&mut far, id, "it goes on there", |it| it.busy() && it.task > row.task).await;
+    far.does(now.halt(false)).await;
+}
+
+/// The press took back what waited there, and that began in the same moment. The Stop is for it too.
+#[tokio::test]
+async fn a_stop_there_is_also_for_the_message_that_it_takes_back() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &starts("Waits", "say One")).await;
+    let id = helper(&mut far, it.boss, "Waits").await.id;
+    let row = until_row(&mut near, id, "it rests", |it| !it.busy() && it.line == "One").await;
+    let item = ItemId::new();
+    let (text, files, pick) = ("wait".into(), vec![], None);
+    near.does(Act::Say { thing: id, item, text, files, pick, how: How::Next, chosen: vec![] }).await;
+    until_row(&mut near, id, "at it", |it| it.busy() && it.task > row.task).await;
+    near.does(Act::Halt { thing: id, task: row.task, now: false, with: vec![item] }).await;
+    until_row(&mut near, id, "it stopped", |it| !it.busy()).await;
+}
+
+/// Words go there, and Stop right after them, before that computer said that it is at them. Then "End now", which it knows too.
+#[tokio::test]
+async fn a_stop_right_behind_words_that_go_there_is_for_those_words() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &starts("Waits", "say One")).await;
+    let id = helper(&mut far, it.boss, "Waits").await.id;
+    let row = until_row(&mut near, id, "it rests", |it| !it.busy() && it.line == "One").await;
+    assert!(row.task > 0, "that computer counts");
+    near.does(say(id, "wait", How::Next)).await;
+    near.does(Act::Halt { thing: id, task: row.task + 1, now: false, with: vec![] }).await;
+    // The words before it would wait for ever if they were still at work there.
+    asks(&mut near, id, "say Two").await;
+    until_row(&mut near, id, "the next words", |it| !it.busy() && it.line == "Two").await;
+    asks(&mut near, id, "deaf\nwait").await;
+    until_row(&mut far, id, "at work there", |it| it.busy()).await;
+    let row = until_row(&mut near, id, "at work", |it| it.busy() && !it.line.starts_with("On its way")).await;
+    near.does(row.halt(true)).await;
+    until_row(&mut far, id, "it is ended there", |it| !it.busy()).await;
+    until_row(&mut near, id, "it is ended", |it| !it.busy()).await;
 }
 
 /// The projects, each as often as this window heard of it.
@@ -2222,4 +2315,33 @@ async fn the_same_start_that_comes_again_is_done_once() {
     until_row(&mut near, row.id, "it is done", |it| !it.busy() && it.line == "Counted").await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(it.told(1).matches("say Counted").count(), 1, "{}", it.told(1));
+}
+
+/// A Stop waits for the line, and words of its boss do too. The Stop takes them back, and it is not for what somebody
+/// at the other computer began there meanwhile.
+#[tokio::test]
+async fn a_stop_with_words_that_wait_ends_nothing_that_began_there_since() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &starts("Waits", "wait")).await;
+    let id = helper(&mut far, it.boss, "Waits").await.id;
+    until_row(&mut far, id, "at work there", |it| it.busy()).await;
+    let row = until_row(&mut near, id, "at work here", |it| it.busy() && !it.line.starts_with("On its way")).await;
+    it.wire.cut();
+    until_row(&mut near, id, "that one is away", |it| it.on.as_ref().unwrap().away.is_some()).await;
+    asks(&mut near, it.boss, &tool("say", json!({"to": id.0, "words": "say Never this"}))).await;
+    until(&mut near, "told", |s| answers(s).matches("Told ").count() == 1).await;
+    near.does(row.halt(false)).await;
+    let there = until_row(&mut far, id, "at work there", |it| it.busy()).await;
+    far.does(there.halt(false)).await;
+    until_row(&mut far, id, "it stopped there", |it| !it.busy()).await;
+    far.does(say(id, "hold\nsay Something else", How::Next)).await;
+    until_row(&mut far, id, "at something else", |it| it.busy()).await;
+    it.wire.mend();
+    until_row(&mut near, id, "that one is here", |it| it.on.as_ref().unwrap().away.is_none()).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    std::fs::write(it.folders[1].path().join("go"), "").unwrap();
+    let row = until_row(&mut far, id, "it rests there", |it| !it.busy() && it.task > there.task).await;
+    assert_eq!(&*row.line, "Something else", "a Stop from before ended it");
+    assert!(!it.told(1).contains("Never this"));
 }

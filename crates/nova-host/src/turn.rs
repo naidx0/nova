@@ -665,6 +665,7 @@ fn end_turn(
     if why == Why::Done && w.thing(thing)?.as_ref().is_some_and(errands::is_nova) {
         errands::turn_ends(w, thing, turn.run, turn.at)?;
     }
+    let queued = waits;
     waits |= tools::over(w, thing)?;
     let own = tools::waiting(w, thing)?;
     let Some(mut thing) = w.thing(thing)? else { return Ok(()) };
@@ -674,6 +675,11 @@ fn end_turn(
     thing.at_it = thing.at_it.filter(|_| thing.limit.is_some());
     if waits {
         thing.mark = Mark::Working { work: Work::Think };
+    }
+    // A message that stood behind it is new work. The same task with another agent is not, nor the same message once more, nor
+    // the next turn of a goal.
+    if queued && !hands_on && (!by_itself || why == Why::CutOff) && !goals::is_on(&thing) {
+        thing.next_task();
     }
     if hands_on || by_itself && !at_limit {
         thing.line = words::STARTING.into();
@@ -1225,9 +1231,10 @@ fn falls_back(w: &mut Write, item: ItemId, pick: &Pick, before: Pick, why: &Why)
 }
 
 fn goes_on_there(w: &mut Write, thing: ThingId) -> Result<()> {
-    w.change_thing(thing, |it| {
+    let goes = |it: &mut Thing| {
         (it.mark, it.line, it.limit) = (Mark::Working { work: Work::Think }, words::STARTING.into(), None)
-    })
+    };
+    crate::acts::by_itself(w, thing, |w| w.change_thing(thing, goes))
 }
 
 /// The agents of which the talk has said it.
@@ -3044,7 +3051,9 @@ impl Worker {
                 if !tools::asks(w, self.thing)? {
                     showing(&mut it, w.now, Mark::Working { work: Work::Think }, Some(words::WAITS.into()));
                 }
-                w.put_thing(it)?;
+                // A message was counted when it came or when its turn was next. Without one something that it left has ended,
+                // or it wanted to look again: nobody gave it anything new.
+                crate::acts::by_itself(w, self.thing, |w| w.put_thing(it))?;
             }
             Ok(true)
         });
@@ -3784,7 +3793,10 @@ impl Worker {
                 _ = rows.reads_more(&host, &mut self.work, thing, its, at);
                 t.turns(Runs::Nothing, run);
                 let stops = host.write(Keep::Soon, |w| {
-                    end_turn(w, thing, ended, Some(item), None, None, Some(&rows))?;
+                    // The message that was on its way meanwhile is what the person sees at work all the time.
+                    crate::acts::by_itself(w, thing, |w| {
+                        end_turn(w, thing, ended, Some(item), None, None, Some(&rows))
+                    })?;
                     w.set_turn(thing, Some(&t.turn()))?;
                     stopping(w, run)
                 })?;

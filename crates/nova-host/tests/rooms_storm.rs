@@ -57,7 +57,7 @@ fn act_kind(act: &Act) -> usize {
         Act::Say { .. } => 10,
         Act::TakeBack { .. } => 11,
         Act::SendAgain { .. } => 12,
-        Act::Stop { .. } | Act::End { .. } => 13,
+        Act::Stop { .. } | Act::End { .. } | Act::Halt { .. } => 13,
         Act::Answer { .. } => 14,
         Act::Decide { .. } => 15,
         Act::Undo { .. } => 16,
@@ -213,7 +213,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         31 => Act::Plan(match luck.to(4) {
             0 => DoPlan::Start { thing, times: 0 },
             3 => DoPlan::Begin { thing, times: 0, seen: Uuid::nil() },
-            1 => DoPlan::Stop { thing, step: None },
+            1 => DoPlan::Stop { thing, step: None, seen: None },
             _ => {
                 let set = Set::New { words: text(), after: None };
                 DoPlan::Step { thing, step: StepId::new(), set }
@@ -273,7 +273,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         53 => Act::Names { id: thing, on: false },
         58 => Act::Renews { id: thing, on: false },
         63 => Act::Browses { id: thing, by: Browser::Any },
-        55 => Act::Job { thing, job: JobId(id), on: luck.to(2) == 0 },
+        55 => Act::Job { thing, job: JobId(id), on: luck.to(2) == 0, since: None },
         76 => Act::KeepJob { thing, job: JobId(id) },
         59 => {
             let (agent, account) = ("pretend".into(), if luck.to(2) == 0 { "2".into() } else { String::new() });
@@ -289,7 +289,14 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
             Act::RemoveSkill { id: nova_model::SkillGoneId(id), workspace, skill }
         }
         74 => Act::Board { id: thing, board: nova_model::Board { on: true, at: 1 } },
-        73 => Act::Batch { batch: BatchId(id), things: vec![thing], does: DoBatch::Stop, at: None },
+        73 => Act::Batch {
+            batch: BatchId(id),
+            things: vec![thing],
+            does: DoBatch::Stop,
+            at: None,
+            tasks: vec![],
+            with: vec![],
+        },
         68 => Act::BringSkill { id: nova_model::SkillGoneId(id), workspace },
         42 => Act::SwitchSkill { workspace, skill: nova_model::SkillId::Home("notes".into()), on: false },
         43 => Act::AddSkill {

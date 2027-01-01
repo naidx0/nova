@@ -330,6 +330,7 @@ fn one_line_says_why_a_helper_does_not_go_on_and_who_does() {
 /// computer that the person sits at is never away, and only its engine can be gone (decided 67).
 #[test]
 fn one_line_says_that_the_computer_of_a_session_is_away() {
+    use nova_desk::relay::Gone;
     use nova_model::Down;
     let mut hosts = [Engine::new("PC", 7), Engine::new("Mac mini", 8)];
     hosts.iter_mut().for_each(|it| it.calm = true);
@@ -337,7 +338,7 @@ fn one_line_says_that_the_computer_of_a_session_is_away() {
     let [here, there] = [0, 1].map(|at| hosts[at].thread(spaces[at], "Letter"));
     let (mut app, mut rng) = (App::here(2, 1), Rng(1));
     app.settle(&mut hosts, &mut rng);
-    let line = |app: &App, id| app.desk.stands_at(id).map(|it| (it.head, it.says, it.made, it.asleep));
+    let line = |app: &App, id| app.desk.stands_at(id).map(|it| (it.head, it.says, it.made, it.gone));
     assert_eq!([here, there].map(|id| line(&app, id)), [None, None]);
     let goes = |app: &mut App, at: usize, words: &str| {
         let road = app.road(at);
@@ -346,7 +347,8 @@ fn one_line_says_that_the_computer_of_a_session_is_away() {
     [0, 1].map(|at| goes(&mut app, at, nova_model::AWAY));
     let mini = Some(computer::Kind::Mini);
     // By the short name that it has in the list.
-    let away = Some(("Mini is away".into(), "What you write goes out when it is back".into(), mini, true));
+    let gone = Some(Gone::Away);
+    let away = Some(("Mini is away".into(), "What you write goes out when it is back".into(), mini, gone));
     assert_eq!((line(&app, here), line(&app, there)), (None, away));
     // One that answers and lets nobody in said why, and that counts more.
     goes(&mut app, 1, "It is not open to you.");
@@ -534,7 +536,13 @@ fn a_start_that_no_line_came_for_in_half_a_minute_goes_nowhere_and_says_so() {
         assert_eq!(app.notes, Vec::<String>::new(), "{how}: too early");
         app.now = pressed + 30_000;
         app.act(&mut hosts);
-        assert_eq!(app.notes, [words::no_start(words::COMPUTER_SILENT)], "{how}, it left: {left}");
+        // One that left can have arrived.
+        let says = match (left, how) {
+            (false, _) => words::no_start(words::COMPUTER_SILENT),
+            (true, 2) => "No answer: went on with Part".into(),
+            (true, _) => "No answer: started Part now".into(),
+        };
+        assert_eq!(app.notes, [says], "{how}, it left: {left}");
         // Only its computer knows where else there is room, so that press is there again as soon as this one is back.
         assert_eq!(can(&app), how != 1, "{how}: the press is there again");
         if !left {

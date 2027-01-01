@@ -454,7 +454,7 @@ fn foot(doc: &mut Document, at: NodeId, nova: &Nova, it: &Plan) -> NodeId {
                 }
                 if some { <button id="remove-plan" class="act bare" on:click={press(move |n| super::remove(n, thing))}>"Remove"</button> }
                 if some && nova_desk::goes(it) {
-                    <button id="stop-plan" class="act large" on:click={press(move |n| { n.act(|d| d.do_plan(DoPlan::Stop { thing, step: None })); home(n, thing); })}>{words::STOP}</button>
+                    <button id="stop-plan" class="act large" on:click={press(move |n| { n.act(|d| d.do_plan(DoPlan::Stop { thing, step: None, seen: None })); home(n, thing); })}>{words::STOP}</button>
                 }
                 if some && it.can_start() { <button id="start-plan" class="act main large pl-start" on:click={press(move |n| start(n, thing, rev))}>"Start"</button> }
             </div>

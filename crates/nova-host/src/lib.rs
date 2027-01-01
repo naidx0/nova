@@ -405,6 +405,8 @@ struct Host {
     grown: Notify,
     /// Something was deleted, and is still to be cleared away.
     deleted: Notify,
+    /// Of sessions that did not come, what lies there and could not even be left to be cleared away.
+    still_there: Mutex<Vec<nova_store::Coming>>,
     tools: Option<(PathBuf, Vec<String>)>,
     passes: tools::Passes,
     hands: tools::Hands,
@@ -557,6 +559,8 @@ struct Window {
     short_times: bool,
     /// It gets only what changed in a row: see `Core::told`.
     changes: bool,
+    /// On a page it leaves out what goes further than reading, for a run of a routine.
+    leaves_out: bool,
     open: HashSet<ThingId>,
     /// Pages that are alive there.
     pages: Vec<ThingId>,
@@ -720,6 +724,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         tasks,
         grown: Notify::new(),
         deleted: Notify::new(),
+        still_there: Mutex::default(),
         tools,
         passes: tools::Passes::default(),
         hands: tools::Hands::default(),
@@ -973,6 +978,9 @@ async fn clear_away(host: Arc<Host>) {
     let mut step = 0;
     loop {
         step = (step + 1) % EVERY;
+        while !host.leaves_old() {
+            sleep(Duration::from_secs(2)).await;
+        }
         let began = Instant::now();
         // The step is over before the pause begins: the lock is not held.
         let more = host.core().store.clear();
@@ -1080,7 +1088,7 @@ async fn first(
 async fn listen(
     host: &Arc<Host>,
     id: u64,
-    nova_link::Greeting::Hello { protocol, window: name, short_times, changes }: nova_link::Greeting,
+    nova_link::Greeting::Hello { protocol, window: name, short_times, changes, leaves_out }: nova_link::Greeting,
     ear: &mut Ear,
     line: &Line,
     (guest, device): From,
@@ -1116,6 +1124,7 @@ async fn listen(
         watches: false,
         short_times: short_times && device.is_some() && person.is_none(),
         changes: changes && device.is_some() && person.is_none(),
+        leaves_out,
         open: HashSet::new(),
         pages: vec![],
         rests: vec![],
@@ -1492,6 +1501,8 @@ impl Host {
                     say(line, &Down::Door(core.the_door()?));
                     say(line, &Down::Clock(nova_store::now()));
                     core.says_unheard();
+                    // A routine can wait for a window.
+                    self.routine.notify_one();
                 }
             }
             Up::Open { thing, since, last } => {
@@ -1678,6 +1689,7 @@ impl Host {
         // Before the lock: whoever looks at what runs holds these two the other way round.
         let over =
             matches!(it.act, Act::Job { thing, job, .. } | Act::KeepJob { thing, job } if !self.has_job(thing, job));
+        let other = matches!(it.act, Act::Job { job, on: false, since: Some(seen), .. } if self.began_since(job, seen));
         if matches!(it.act, Act::Clear) && guest.is_none() {
             self.clear();
         }
@@ -1701,9 +1713,10 @@ impl Host {
         match core.store.act(it, |w| match guest {
             Some(who) => rooms::does(w, who, &it.act, self.nova, agent_is_here).map(Vec::from_iter),
             None if over => tools::refuse(NoCode::Late, "This does not run here any more."),
+            None if other => tools::refuse(NoCode::Late, nova_model::BEGAN_SINCE),
             None => {
-                if let Act::Batch { batch, things, does, at } = &it.act {
-                    return batches::press(w, (*batch, things, *does), *at, self.nova, agent_is_here);
+                if let Act::Batch { batch, things, does, tasks, with, at } = &it.act {
+                    return batches::press(w, (*batch, things, *does), (tasks, with), *at, self.nova, agent_is_here);
                 }
                 if let Act::Say { thing, text, .. } = &it.act {
                     goals::wished(self, w, *thing, text)?;
@@ -1720,7 +1733,7 @@ impl Host {
                 if let Act::GoElsewhere { thing, new, on } = it.act {
                     return tools::moves::wants(w, self, (thing, new, on));
                 }
-                if let Act::Stop { thing } = it.act
+                if let Some((thing, _)) = it.act.halts()
                     && tools::moves::hurries(w, self, thing)?
                 {
                     return Ok(vec![]);

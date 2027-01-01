@@ -93,6 +93,10 @@ pub struct Thing {
     /// While its mark is `Stopped`: the limit of its plan did that, and it is no fault.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<AtLimit>,
+    /// Which piece of work it is at, or was at last: it goes up when new work begins, and stays while the same work goes on
+    /// by itself. The store counts, see `Write::put_thing`. 0: nobody counts, as in an engine from before 0.0.12.
+    #[serde(default, skip_serializing_if = "nothing")]
+    pub task: u32,
     pub settled: bool,
     /// When the person put it away. Only of one that is settled, and an engine from before 0.0.10 does not say it: see `put_away`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -585,6 +589,7 @@ impl Thing {
             line: String::new(),
             mark: Mark::Idle,
             limit: None,
+            task: 0,
             settled: false,
             settled_at: None,
             made,
@@ -813,6 +818,22 @@ impl Thing {
     /// Its next message waits until its plan is open again. It goes by itself then, which can take days, and nothing runs.
     pub fn waits_for_plan(&self) -> bool {
         self.waits && self.limit.is_some() && matches!(self.mark, Mark::Working { .. })
+    }
+
+    /// New work begins here. The first number is any of four digits: a guest does not learn from it how much was done before
+    /// they came, and it goes along with each change of the row.
+    pub fn next_task(&mut self) {
+        let next = || 1_000 + (ThingId::new().0.as_u128() % 9_000) as u32;
+        self.task = self.task.checked_add(1).filter(|it| *it > 1).unwrap_or_else(next);
+    }
+
+    /// The press on Stop, or on "End now", for the work that this row shows.
+    pub fn halt(&self, now: bool) -> crate::Act {
+        match (self.id, self.task) {
+            (thing, 0) if now => crate::Act::End { thing },
+            (thing, 0) => crate::Act::Stop { thing },
+            (thing, task) => crate::Act::Halt { thing, task, now, with: vec![] },
+        }
     }
 
     /// It works, or cannot go on without the person.
