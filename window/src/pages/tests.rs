@@ -1947,7 +1947,7 @@ fn pictures_of_one_yes_for_my_sign_ins() {
             s.run(2_500.0);
             s.still(&format!("sign-ins-question-{name}-{wide}"));
             s.window.nova.act(|d| d.set(nova_desk::SIGN_INS, "everywhere"));
-            s.general();
+            s.sheet("browser");
             s.run(2_500.0);
             let row = s.one("#sign-ins-everywhere");
             s.window.ui.scroll_into_view(row, stencil_ui::ScrollBlock::Center);
@@ -2921,8 +2921,7 @@ fn agents_see_where_i_was_only_while_the_switch_is_on() {
     let file = s.window.nova.data.join("window/agents-see-visits");
     s.run(1_500.0);
     assert!(!file.exists(), "it begins closed");
-    s.press("#settings");
-    s.press("#list-general");
+    s.sheet("browser");
     // It stands further down than the window reaches.
     let row = s.one("#visits");
     s.window.ui.scroll_into_view(row, stencil_ui::ScrollBlock::Center);
@@ -4075,7 +4074,7 @@ fn a_page_that_the_mac_refuses_the_microphone_leads_me_to_where_i_allow_it() {
     }
     // Whoever never met a shut camera is not bothered with it.
     s.window.nova.my::<rights::Page>().pretend_shut.clear();
-    crate::control::open(&mut s.window.nova, crate::control::List::Mac);
+    crate::control::open(&mut s.window.nova, crate::control::List::Computers);
     s.run(1_200.0);
     assert_eq!((s.all("#right-camera").len(), s.all("#right-listen").len()), (0, 1));
 }
@@ -4644,8 +4643,7 @@ fn pictures_of_addresses_and_sign_ins() {
     says(&mut s, News::Unproven);
     s.shots("unproven", &WIDE, 400.0);
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
-    s.press("#settings");
-    s.press("#list-general");
+    s.sheet("browser");
     let it = s.one("#visits");
     s.window.ui.scroll_into_view(it, stencil_ui::ScrollBlock::Center);
     s.shots("visits", &WIDE, 600.0);

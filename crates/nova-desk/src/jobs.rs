@@ -121,7 +121,7 @@ impl Desk {
             let is = it.idle.is_some() && (it.state != JobState::Stopped || self.starts_again(it));
             is && (it.thing == talk || self.works_for(it.thing, talk))
         };
-        let hosts = self.hosts.iter().filter(|it| it.reach == Reach::Here);
+        let hosts = self.hosts.iter().filter(|it| it.reach != Reach::Away);
         let it = hosts.flat_map(|it| &it.jobs).filter(there).max_by_key(|it| (it.idle, std::cmp::Reverse(it.id)))?;
         Some(LeftBehind { name: job_name(it), holds: holds(it.idle?).unwrap_or_default(), job: it.clone() })
     }
@@ -151,8 +151,9 @@ impl Desk {
     }
 
     /// The servers and commands of this session, the servers first, then as they began. A computer that is away says nothing.
+    /// While its line is made anew they are what it said last.
     pub fn jobs_of(&self, talk: ThingId) -> Vec<&Job> {
-        let host = self.host_of(talk.0).map(|h| &self.hosts[h]).filter(|it| it.reach == Reach::Here);
+        let host = self.host_of(talk.0).map(|h| &self.hosts[h]).filter(|it| it.reach != Reach::Away);
         let mut all: Vec<_> = host.into_iter().flat_map(|it| &it.jobs).filter(|it| it.thing == talk).collect();
         all.sort_by_key(|it| (it.ports.is_empty(), it.since, it.id));
         all
@@ -160,7 +161,7 @@ impl Desk {
 
     /// Those of all sessions that run now or were stopped here a moment ago, as they began. A computer that is away says nothing.
     pub fn jobs_running(&self) -> Vec<&Job> {
-        let here = self.hosts.iter().filter(|it| it.reach == Reach::Here).flat_map(|it| &it.jobs);
+        let here = self.hosts.iter().filter(|it| it.reach != Reach::Away).flat_map(|it| &it.jobs);
         let mut all: Vec<_> = here
             .filter(|it| it.state != JobState::Stopped || self.starts_again(it))
             .filter(|it| self.thing(it.thing).is_some())

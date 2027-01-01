@@ -689,6 +689,121 @@ fn a_session_says_where_it_is_whichever_is_in_front() {
     assert_eq!(says(&w, one), ["PC", "main", "16%"]);
 }
 
+/// Told by a person, 31 December, at their second computer: "not the right plan". What was known of its own account was over
+/// since the morning, and what is used of the account of the other computer stood there instead.
+#[test]
+fn the_foot_never_has_the_plan_of_another_computer_as_if_it_was_that_of_the_session_in_front() {
+    let mut all = vec![Engine::new("Mac", 7), Engine::new("Desktop", 8)];
+    all.iter_mut().zip(1..).for_each(|(it, n)| it.me.id = HostId(uuid::Uuid::from_u128(n)));
+    // Somebody is signed in to this one there, and to no other one.
+    all[1].agents = vec![AgentInfo { name: "claude".into(), ..info(true) }];
+    let mut w = World { app: App::new(2, 1), all, rng: Rng(1) };
+    w.rest();
+    let (shop, site) = (w.all[0].space("Shop"), w.all[1].space("Site"));
+    let (one, other) = (w.all[0].thread(shop, "Pay twice"), w.all[1].thread(site, "New page"));
+    w.rest();
+    let (now, day) = (w.app.desk.now(), 86_400_000);
+    let week = |agent: &str, percent, until| used(agent, now, &[(10_080, percent, until)]);
+    let foot = plans_at_the_foot;
+    let says = |agent: &str, percent: &str| (agent.to_owned(), percent.to_owned());
+    let codex = says("codex", "48%");
+    let mac = vec![week("claude", 33, now + 6 * day), week("codex", 48, now + 2 * day)];
+    w.app.desk.hear(&road(0), Down::Plans(mac));
+    w.app.desk.go(View::Thing(other));
+    // Whose account that is there nobody said. Of the other maker there is only this one.
+    assert_eq!(foot(&w), [codex.clone()]);
+    w.app.desk.hear(&road(1), Down::Plans(vec![used("claude", now - day, &[(10_080, 92, now - 1)])]));
+    assert_eq!(foot(&w), [codex.clone()], "nobody knows what is used of it now");
+    w.app.desk.hear(&road(1), Down::Plans(vec![week("claude", 17, now + 7 * day)]));
+    assert_eq!(foot(&w), [says("claude", "17%"), codex.clone()]);
+    w.app.desk.go(View::Thing(one));
+    assert_eq!(foot(&w), [says("claude", "33%"), codex]);
+}
+
+/// What the foot says of plans: the agent, and how much of its first stretch is used.
+fn plans_at_the_foot(w: &World) -> Vec<(String, String)> {
+    let all = w.app.desk.numbers(None).into_iter().filter(|it| it.fact == Fact::Plans);
+    all.map(|it| (it.agent, it.parts[0].1.clone())).collect()
+}
+
+/// This computer and another one of the person, with what Claude Code says there of who is signed in.
+fn at_two(here: Option<bool>, there: Option<bool>) -> World {
+    let mut all = vec![Engine::new("Desktop", 7), Engine::new("Mac", 8)];
+    all.iter_mut().zip(1..).for_each(|(it, n)| it.me.id = HostId(uuid::Uuid::from_u128(n)));
+    for (it, signed_in) in all.iter_mut().zip([here, there]) {
+        it.agents = vec![AgentInfo { name: "claude".into(), signed_in, ..info(true) }];
+    }
+    let mut w = World { app: App::here(2, 1), all, rng: Rng(1) };
+    w.rest();
+    w
+}
+
+/// Two accounts of one person began their week within the same minute, and the numbers of the other computer were newer.
+#[test]
+fn two_accounts_that_begin_anew_together_are_two_plans_and_one_account_is_one() {
+    let mut w = at_two(Some(true), Some(true));
+    let site = w.all[0].space("Site");
+    let one = w.all[0].thread(site, "New page");
+    w.rest();
+    let (now, day) = (w.app.desk.now(), 86_400_000);
+    let of = |mark, at, percent, until| Used { of: mark, ..used("claude", at, &[(10_080, percent, until)]) };
+    let hear = |w: &mut World, at: usize, it: Used| {
+        let road = w.app.road(at);
+        w.app.desk.hear(&road, Down::Plans(vec![it]));
+    };
+    let says = |percent: &str| [("claude".to_owned(), percent.to_owned())];
+    let page = |w: &World| w.app.desk.plans().iter().map(|it| it.limits[0].percent).collect::<Vec<_>>();
+    w.app.desk.go(View::Thing(one));
+    hear(&mut w, 0, of(Some(1), now - 60_000, 17, now + 3 * day));
+    hear(&mut w, 1, of(Some(2), now, 92, now + 3 * day + 60_000));
+    assert_eq!((plans_at_the_foot(&w), page(&w).len()), (says("17%").into(), 2));
+    // The same account there. It has used more since, and in between its week has begun anew.
+    hear(&mut w, 1, of(Some(1), now, 3, now + 9 * day));
+    assert_eq!((plans_at_the_foot(&w), page(&w)), (says("3%").into(), vec![3]));
+    // An older Nova there says of nobody whose it is. Then the time says it, as before.
+    hear(&mut w, 1, of(None, now, 19, now + 3 * day + 1_000));
+    assert_eq!((plans_at_the_foot(&w), page(&w)), (says("19%").into(), vec![19]));
+}
+
+/// With no session in front, as in the command centre, the numbers of the other computer stood there as if they were of this one.
+#[test]
+fn the_foot_has_the_plan_of_this_computer_where_no_session_is_in_front() {
+    for (here, says) in [(Some(true), None), (None, None), (Some(false), Some("33%"))] {
+        let mut w = at_two(here, Some(true));
+        let site = w.all[0].space("Site");
+        let one = w.all[0].thread(site, "New page");
+        w.rest();
+        let (now, day, mac) = (w.app.desk.now(), 86_400_000, w.app.road(1));
+        w.app.desk.hear(&mac, Down::Plans(vec![used("claude", now, &[(10_080, 33, now + 6 * day)])]));
+        for view in [View::Control, View::Usage, View::Thing(one)] {
+            w.app.desk.go(view);
+            let foot: Vec<_> = plans_at_the_foot(&w).into_iter().map(|it| it.1).collect();
+            assert_eq!(foot, says.into_iter().collect::<Vec<_>>(), "signed in here: {here:?}, {view:?}");
+        }
+    }
+}
+
+/// A window that comes to a computer for the first time knows nothing of its agents until that has answered.
+#[test]
+fn the_foot_waits_for_who_is_signed_in_here_before_it_has_the_plan_of_another_computer() {
+    let mut w = at_two(Some(true), Some(true));
+    w.app = App::here(2, 1);
+    let day = 86_400_000;
+    for at in [0, 1] {
+        let (road, it) = (w.app.road(at), &w.all[at]);
+        let nova = ThingId(it.me.id.0);
+        w.app.desk.hear(&road, Down::Welcome { protocol: PROTOCOL, host: it.me.clone(), start: it.start, nova });
+    }
+    let (now, mac) = (w.app.desk.now(), w.app.road(1));
+    w.app.desk.hear(&mac, Down::Plans(vec![used("claude", now, &[(10_080, 33, now + 6 * day)])]));
+    w.app.desk.go(View::Control);
+    assert!(plans_at_the_foot(&w).is_empty(), "it has not answered yet: {:?}", plans_at_the_foot(&w));
+    w.all[0].agents[0].signed_in = Some(false);
+    w.rest();
+    w.app.desk.hear(&mac, Down::Plans(vec![used("claude", now, &[(10_080, 33, now + 6 * day)])]));
+    assert_eq!(plans_at_the_foot(&w), [("claude".to_owned(), "33%".to_owned())], "nobody is signed in here");
+}
+
 /// Limits were thirty hours old until somebody pressed Refresh.
 #[test]
 fn whoever_looks_at_limits_that_are_older_than_five_minutes_has_them_asked_once() {

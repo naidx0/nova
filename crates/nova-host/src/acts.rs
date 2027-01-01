@@ -343,11 +343,7 @@ pub fn perform(
         }
         Act::Seen { id } | Act::Unseen { id } => {
             let mut thing = thing_of(w, *id)?;
-            match (act, &thing.mark) {
-                (Act::Seen { .. }, Mark::Fresh) => thing.mark = Mark::Seen,
-                (Act::Unseen { .. }, Mark::Idle | Mark::Seen) => thing.mark = Mark::Fresh,
-                _ => {}
-            }
+            thing.read(matches!(act, Act::Seen { .. }));
             w.put_thing(thing)?;
         }
         Act::With { id, to } => {

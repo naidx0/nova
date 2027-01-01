@@ -4,6 +4,7 @@ use crate::{
     exchange::{Binding, Handle, Reply, Verifier, refused},
     keys::Record,
     removal,
+    stands::Stand,
 };
 use iroh::{
     EndpointId,
@@ -12,6 +13,7 @@ use iroh::{
 use nova_model::ThingId;
 use qrcodegen::{QrCode, QrCodeEcc};
 use std::{
+    collections::HashMap,
     io,
     sync::{
         Arc, Mutex, MutexGuard, Weak,
@@ -28,6 +30,8 @@ pub const DEVICE_CODE: Duration = Duration::from_secs(600);
 pub const ROOM_CODE: Duration = Duration::from_secs(180);
 const TRIES: u8 = 3;
 pub(crate) const ACTIVE: usize = 64;
+/// A system that said it would sleep did so by then, or it stays awake.
+const STAYS: Duration = Duration::from_secs(20);
 
 /// Show the link and the digits separately. Neither is a bearer grant.
 pub struct Invitation {
@@ -174,6 +178,9 @@ pub(crate) struct Access {
     writer: Mutex<()>,
     book: Mutex<Book>,
     pub broke: crate::dial::Broke,
+    stands: Mutex<HashMap<EndpointId, Arc<Stand>>>,
+    /// This computer goes, since then by both clocks: one of them stands still while a Mac sleeps.
+    left: Mutex<Option<(Instant, SystemTime)>>,
 }
 
 fn locked<T>(lock: &Mutex<T>) -> io::Result<MutexGuard<'_, T>> {
@@ -215,6 +222,8 @@ impl Access {
             writer: Mutex::new(()),
             book: Mutex::new(book),
             broke: Default::default(),
+            stands: Default::default(),
+            left: Default::default(),
         })
     }
 
@@ -242,6 +251,40 @@ impl Access {
         let direct = |line: &Connection| line.paths().iter().any(|p| p.is_selected() && !p.is_relay());
         let all = book.lines.iter().filter_map(WeakConnectionHandle::upgrade);
         all.filter(|line| !direct(line)).for_each(|line| line.close(0u32.into(), b""));
+    }
+
+    /// What is known of whether that computer is away.
+    pub fn stand(&self, id: EndpointId) -> Arc<Stand> {
+        self.stands.lock().unwrap_or_else(|e| e.into_inner()).entry(id).or_default().clone()
+    }
+
+    /// How much came from there over all lines, also over one on which no word gets through any more.
+    pub fn heard(&self, id: EndpointId) -> u64 {
+        let Ok(book) = locked(&self.book) else { return 0 };
+        let all = book.lines.iter().filter_map(WeakConnectionHandle::upgrade).filter(|line| line.remote_id() == id);
+        all.map(|line| line.stats().udp_rx.bytes).sum()
+    }
+
+    /// Says goodbye on every line of the person's own. Until this computer is `back`, or for a while when it stays after all,
+    /// none of them gets a new one: whoever dials at once would take it for awake again. A guest hears nothing of it, their
+    /// line is lost as any other.
+    pub fn leave(&self) {
+        *self.left.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), SystemTime::now()));
+        let Ok(book) = locked(&self.book) else { return };
+        for line in book.lines.iter().filter_map(WeakConnectionHandle::upgrade) {
+            if book.record.guest(line.remote_id()).is_none() {
+                line.close(crate::wire::BYE.into(), b"");
+            }
+        }
+    }
+
+    pub fn back(&self) {
+        *self.left.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    pub fn leaves(&self) -> bool {
+        let left = *self.left.lock().unwrap_or_else(|e| e.into_inner());
+        left.is_some_and(|(at, wall)| at.elapsed() < STAYS && wall.elapsed().is_ok_and(|gone| gone < STAYS))
     }
 
     pub fn wake_readers(&self, id: EndpointId) -> io::Result<()> {
@@ -361,6 +404,12 @@ impl Access {
         } else {
             return Err(io::ErrorKind::PermissionDenied.into());
         };
+        if thread.is_none() && self.leaves() {
+            peer.close(crate::wire::BYE.into(), b"");
+            return Err(io::ErrorKind::NotConnected.into());
+        }
+        let stand = self.stand(id);
+        stand.here();
         book.live.retain(|weak| weak.strong_count() > 0);
         if book.live.len() >= ACTIVE {
             return Err(io::ErrorKind::WouldBlock.into());
@@ -386,6 +435,7 @@ impl Access {
         });
         if !known {
             book.lines.push(peer.weak_handle());
+            stand.listens(&peer);
         }
         let live = Arc::new(Live {
             peer,

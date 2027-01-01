@@ -94,7 +94,7 @@ use nova_model::{
 use nova_model::{
     LIBRARY,
     files::Files,
-    health::{Device, First, Used},
+    health::{Device, First, Span, Used},
     servers::{AskServer, Patience},
 };
 use nova_store::{Finder, Keep, News, Store, Write, no};
@@ -106,7 +106,7 @@ use std::{
     pin::{Pin, pin},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, AtomicI64},
+        atomic::{AtomicBool, AtomicI64, Ordering},
     },
     time::Duration,
 };
@@ -125,6 +125,7 @@ pub use decisions::Source;
 #[cfg(feature = "pretend")]
 pub use jobs::LOOKED;
 pub use newest::Brings;
+pub use nova_first::Turn;
 pub use nova_model::CLOSED;
 #[cfg(feature = "pretend")]
 pub use pretend::{Pretend, PretendKeys, SENT, Within, agents as pretend_agents, fill as pretends};
@@ -432,6 +433,8 @@ struct Host {
     /// Memory was short at the last look, see `feels`.
     short: AtomicBool,
     left: Notify,
+    /// The person stopped it, and nothing comes in its place.
+    stops: AtomicBool,
     control: decisions::Control,
     pub(crate) inbox: brain::Inbox,
     /// A routine may be due, or one of its runs has ended.
@@ -495,6 +498,8 @@ struct Core {
     /// When the programs were asked for that without a turn.
     /// When each of them was asked last, or will be.
     plans_asked: HashMap<String, Instant>,
+    /// What a talk said of its plan while it is found out whose sign-in its program works with, by `Heard::run`.
+    early: HashMap<Uuid, Option<(Vec<Span>, String)>>,
     /// See `Down::Freely`. Nothing of it is written down: it begins anew with the engine.
     freely: Vec<(ThingId, String)>,
     /// Who is at the door for other programs.
@@ -691,6 +696,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             plans: vec![],
             plans_move: moves,
             plans_asked: HashMap::new(),
+            early: HashMap::new(),
             freely: vec![],
             door: door::Lines::default(),
             sight: HashMap::new(),
@@ -722,6 +728,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         ready: watch::Sender::default(),
         short: AtomicBool::new(false),
         left: Notify::new(),
+        stops: AtomicBool::new(false),
         control: decisions::Control::default(),
         inbox: brain::Inbox::open(&folder),
         routine: Notify::new(),
@@ -753,6 +760,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     there::says(&host.folder);
 
     servers::cut(&host);
+    awake::tells(&host);
 
     let mut running = JoinSet::new();
     running.spawn(loops::keeps(host.clone(), "saved words", save_words));
@@ -768,6 +776,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "letters", brain::keep));
     running.spawn(loops::keeps(host.clone(), "meetings", brain::hears));
     running.spawn(brain::sorts_old(host.clone()));
+    running.spawn(health::whose_plans(host.clone()));
     running.spawn(loops::keeps(host.clone(), "helpers from before", batches::from_before));
     outside.push(Arc::new(decisions::Mailbox::new(Arc::downgrade(&host), limits.mail)));
     for which in decisions::SERVICES {
@@ -821,6 +830,13 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             () = host.left.notified() => {
                 // The last words to the windows get a moment to arrive.
                 tokio::join!(sleep(Duration::from_millis(50)), host.terminals.finish());
+                // One that makes room for the next version is back in a moment, so that says no goodbye.
+                if host.stops.load(Ordering::Relaxed)
+                    && let Some(outside) = &host.outside
+                {
+                    outside.leaves();
+                    sleep(Duration::from_millis(50)).await;
+                }
                 return Ok(());
             }
         }
@@ -2187,6 +2203,10 @@ impl Host {
         let out = agent.program().is_some_and(nova_agents::process::is_out);
         let info = AgentInfo { waits: waits || info.waits, out, ..info };
         if in_use && self.core().programs == programs {
+            if info.signed_in == Some(false) {
+                let key = self.key_in_use(name);
+                self.core().plan_of_nobody(&key);
+            }
             let silent = info.version.as_ref().is_some_and(String::is_empty);
             if silent || !info.says_who && info.signed_in == Some(false) {
                 lock(&self.mute).insert(name.into());

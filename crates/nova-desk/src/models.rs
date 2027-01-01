@@ -5,14 +5,9 @@ use std::collections::HashSet;
 use crate::connected::{self, Does as Way, Row};
 use crate::known;
 use crate::sorts::{Groups, Named, parts};
-use crate::{
-    Desk, Need, Reach, Show, View,
-    acts::Slip,
-    usage::{date, model_name},
-    words,
-};
+use crate::{Desk, Need, Reach, Show, View, acts::Slip, usage::date, words};
 use nova_model::health::{self, First, Is};
-use nova_model::{Act, AgentInfo, Does, Kind, ModelInfo, Ms, Pick, Retires, Thing, ThingId};
+use nova_model::{Act, AgentInfo, Does, Kind, ModelInfo, Ms, Pick, Retires, Thing, ThingId, model_name};
 
 /// The favourites are kept under this name.
 pub(crate) const STARS: &str = "stars.json";

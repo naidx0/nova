@@ -3,13 +3,16 @@
 
 use nova_desk::first::Could;
 use nova_desk::steps::{ALL, How, Mark, Step, Steps};
-use nova_desk::{Over, connected, known, services, works};
+use nova_desk::{Over, View, connected, known, services, works};
+use nova_model::ThingId;
 use stencil_ui::{Document, NodeId, ui};
 
 use super::{List, Mine, connect, open};
+use crate::news::News;
 use crate::nova::Nova;
 use crate::pages::{self, set_up};
 use crate::press::press;
+use crate::ribbon::Words;
 use crate::start::Icon;
 use crate::{devices, first, fresh, marks, over};
 
@@ -35,6 +38,25 @@ pub struct Cards {
 
 pub fn steps(nova: &Nova) -> &Steps {
     &nova.see::<Cards>().steps
+}
+
+/// The ribbon of the set up, as whole as it is: with each thing a strand comes to it.
+pub(super) fn grows(doc: &mut Document, at: NodeId, words: Words, (some, all): (usize, usize)) -> NodeId {
+    crate::ribbon::grows(doc, at, "start", words, some as f64 / all.max(1) as f64)
+}
+
+/// No start asks for it: it comes over its dark ground when all was looked at.
+pub fn ribbon(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
+    let far = nova.see::<Cards>().looked.map(|_| steps(nova).far());
+    ui!(retain doc, at =>
+        <div class="ribbon" aria-hidden="true">if let Some(far) = far { {|doc: &mut Document, at| grows(doc, at, Words::Beside, far)} }</div>
+    )
+}
+
+/// Something of it that a new tab shows. For a session nothing is drawn.
+pub fn changed(nova: &Nova, news: &News) -> bool {
+    let new = |it: &nova_desk::Pane| matches!(it.view, View::New(_));
+    news.own::<Cards>() && nova.desk.tab().is_some_and(|it| it.panes().iter().any(new))
 }
 
 /// The settings open here for who has begun nothing yet, and when something needs the person. Whoever works with Nova every
@@ -203,7 +225,7 @@ fn does(nova: &mut Nova, step: Step, under: &str) {
                 over::rights::asks(nova, what);
             }
             #[cfg(target_os = "macos")]
-            open(nova, List::Mac);
+            open(nova, List::Computers);
         }
         Step::Computer => devices::offer(nova, None),
         Step::Phone => {
@@ -228,9 +250,9 @@ fn signs_in(nova: &mut Nova) {
 /// Where what is done can be changed.
 fn page_of(step: Step) -> List {
     match step {
-        Step::Bookmarks | Step::Passwords => List::General,
+        Step::Bookmarks | Step::Passwords => List::Browser,
         #[cfg(target_os = "macos")]
-        Step::Allows => List::Mac,
+        Step::Allows => List::Computers,
         _ => List::Connected,
     }
 }
@@ -315,6 +337,44 @@ fn signs(doc: &mut Document, at: NodeId, nova: &Nova, step: Step) -> NodeId {
     )
 }
 
+/// On each new tab over the box, as long as something is left: how far it is, and the next thing with its one button. After
+/// "Later", and where a window is low, a line says how much is left, and leads to all of it. Before all was looked at a Mac would
+/// say "1 of 4" and then "2 of 5", so until then it says nothing.
+pub fn on_tab(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
+    let steps = steps(nova);
+    let (some, all) = steps.far();
+    // The box itself is where a first piece of work begins.
+    let known = nova.see::<Cards>().looked.is_some();
+    let next = steps.next(None).filter(|it| known && *it != Step::Work);
+    let folded = nova.desk.set_up_is_folded();
+    let id = format!("start-do-{thing}");
+    ui!(retain doc, at =>
+        <div class="start-place">
+            for step in next.into_iter().filter(|_| !folded), key = "card" {
+                <section class="start-card" aria-label="Set up">
+                    {|doc: &mut Document, at| ribbon(doc, at, nova)}
+                    <div class="start-words"><span class="start-far digits">{format!("Set up, {some} of {all}")}</span><h2 class="start-asks" role="status">{asks(nova, step)}</h2></div>
+                    <div class="start-ways">
+                        <button id={id.clone()} class="act main" on:click={press({ let id = id.clone(); move |n| goes(n, step, &id) })}>{button(nova, step, steps.how(step))}</button>
+                        <button class="act bare start-later" on:click={press(|n| { n.act(nova_desk::Desk::folds_set_up); n.focus_box(); })}>"Later"</button>
+                    </div>
+                </section>
+            }
+            if next.is_some() {
+                <button class="act bare start-line" on:click={press(|n| open(n, List::SetUp))}>{format!("Set up, {} left", all - some)}</button>
+            }
+        </div>
+    )
+}
+
+/// From a new tab. What there is to choose among stands in the settings.
+fn goes(nova: &mut Nova, step: Step, under: &str) {
+    does(nova, step, under);
+    if nova.see::<Cards>().chosen.is_some() {
+        open(nova, List::SetUp);
+    }
+}
+
 pub(super) fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let (steps, mine) = (steps(nova), nova.see::<Cards>());
     let next = steps.next(mine.chosen);
@@ -324,7 +384,7 @@ pub(super) fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     ui!(retain doc, at =>
         <div class="cards">
             // Whoever does not see that another one stands there hears it.
-            <p class="cards-next" role="status">{next.map(|it| asks(nova, it)).unwrap_or_default()}</p>
+            <p id="cards-next" class="heard" role="status">{next.map(|it| asks(nova, it)).unwrap_or_default()}</p>
             for step in next.into_iter(), key = step.key() {
                 <section class="card-wide" aria-label={asks(nova, step)}>
                     <h3 class="card-head">{asks(nova, step)}</h3>
@@ -345,6 +405,7 @@ pub(super) fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
 fn one(doc: &mut Document, at: NodeId, nova: &Nova, step: Step, steps: &Steps) -> NodeId {
     let (how, called) = (steps.how(step), name(nova, step));
     let lacks = matches!(how, How::Open | How::Calls);
+    let all_done = steps.open() == 0;
     let says: String = match how {
         How::Comes if step == Step::Bookmarks => "Comes over".into(),
         How::Comes => "Comes".into(),
@@ -368,6 +429,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, step: Step, steps: &Steps) -
                 if lacks || how == How::Unknown {
                     <button id={id} class="act" aria-label={format!("{word}, {called}")} on:click={press(move |n| does(n, step, &under))}>{word}</button>
                 }
+                if how == How::Done && all_done { <button class="act bare card-change" aria-label={format!("Change, {called}")} on:click={press(move |n| open(n, page_of(step)))}>"Change"</button> }
                 if how == How::Done { <span class="card-tick" role="img" aria-label="Done"><i:check/></span> }
             </div>
         </section>
