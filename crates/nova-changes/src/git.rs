@@ -104,12 +104,23 @@ const ITSELF: [&str; 3] = ["ucrt64", "clangarm64", "mingw64"];
 #[cfg(windows)]
 fn own(path: &Path) -> Option<PathBuf> {
     let is = |folder: &Path, name: &str| folder.file_name().is_some_and(|it| it.eq_ignore_ascii_case(name));
+    let path = &behind(path).unwrap_or_else(|| path.to_owned());
     let (folder, name) = (path.parent()?, path.file_name()?);
     let top = folder.parent().filter(|_| name == "git.exe" && (is(folder, "cmd") || is(folder, "bin")))?;
     if is(folder, "bin") && ITSELF.iter().any(|it| is(top, it)) {
         return Some(path.to_owned());
     }
     ITSELF.iter().map(|it| top.join(it).join("bin").join(name)).find(|it| it.is_file())
+}
+
+/// Scoop puts one more small program before all that it brings. A file beside it says where the one lies that it starts, and sometimes
+/// with what words: then it is not the same without it.
+#[cfg(windows)]
+fn behind(path: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(path.with_extension("shim")).ok()?;
+    let mut lines = text.lines().filter_map(|it| it.split_once('=')).map(|(name, it)| (name.trim(), it.trim()));
+    let to = lines.next().filter(|it| it.0 == "path")?.1;
+    lines.all(|it| it.1.is_empty()).then(|| to.trim_matches('"').into())
 }
 
 /// What that small program says to git, for all that git starts: in which folders it finds its programs before all others, `git-lfs`
@@ -553,6 +564,25 @@ fn an_answer_is_whole_when_git_is_over_though_another_program_holds_its_pipe() {
     let there = Command::new("/bin/kill").args(["-9", &holds]).status().unwrap();
     assert!(there.success(), "it still ran when the answer was there");
     assert_eq!((said.status.success(), said.out.len()), (true, 3_000_000));
+}
+
+/// Scoop puts one more small program before it. The one here is none at all, so nothing but git itself can answer.
+#[cfg(windows)]
+#[test]
+fn a_git_that_scoop_brought_is_started_without_its_small_programs() {
+    let folder = tempfile::tempdir().unwrap();
+    let (real, small) = (find("git").unwrap(), folder.path().join("git.exe"));
+    std::fs::write(&small, "").unwrap();
+    let answers = |words: String| {
+        std::fs::write(small.with_extension("shim"), words).unwrap();
+        let said = Program::new(small.clone(), folder.path()).say(&["--version"], b"", Duration::from_secs(20));
+        said.is_ok_and(|it| it.out.starts_with(b"git version"))
+    };
+    assert!(answers(format!("path = \"{}\"\r\n", real.display())));
+    assert!(answers(format!("path = {}", real.display())), "the first ones wrote no quotes");
+    // Who has more to say to git there wants it said each time.
+    assert!(!answers(format!("path = \"{}\"\r\nargs = -c core.pager=cat\r\n", real.display())));
+    assert!(!answers("path = \"C:\\not there\\cmd\\git.exe\"".into()));
 }
 
 /// One that is left alone, one that is dropped, and one that cannot open what it is asked for.
