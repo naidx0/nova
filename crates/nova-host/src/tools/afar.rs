@@ -113,6 +113,9 @@ struct Far {
     /// That computer takes each call and says nothing, as an older Nova does. So it is awake, and nobody calls it away.
     #[serde(default)]
     mute: bool,
+    /// A message came from there, and the row that belongs to it did not yet: that is in the last part of the same news.
+    #[serde(default)]
+    row_due: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -544,7 +547,7 @@ fn shows(w: &mut Write, thing: ThingId, far: &Far) -> Result<()> {
     // Until these words are here with its row, they are perhaps being worked on there, and the Stop is for that.
     for (_, it) in waits.iter().filter(|it| perhaps.contains(&it.0)) {
         let came = brings_words(&it.is).map_or(Ok(true), |it| Ok::<_, Error>(w.item(it)?.is_some()))?;
-        if !came && !row.busy() && shut(far).is_none() {
+        if (!came || far.row_due) && !row.busy() && shut(far).is_none() {
             (row.mark, row.settled) = (Mark::Working { work: Work::Think }, false);
         }
     }
@@ -1127,6 +1130,9 @@ fn takes(w: &mut Write, from: HostId, start: StartId, news: FarNews) -> Result<T
             }
             if matches!(item.body, Body::Said(_)) {
                 w.keep::<String>(FIRST, item.thing.0, None)?;
+                if !it.row_due {
+                    w.keep(FAR, item.thing.0, Some(&Far { row_due: true, ..it }))?;
+                }
             }
             w.put_item(item)?;
         }
@@ -1140,7 +1146,7 @@ fn takes(w: &mut Write, from: HostId, start: StartId, news: FarNews) -> Result<T
     }
     for row in news.things {
         if let Some(it) = mine(w, row.id)? {
-            let far = Far { row: Some(row.clone()), begun: true, never: false, unknown: false, ..it };
+            let far = Far { row: Some(row.clone()), begun: true, never: false, unknown: false, row_due: false, ..it };
             keeps(w, row.id, &far)?;
         }
     }
@@ -3499,6 +3505,7 @@ fn stands_there(w: &mut Write, home: &Home, it: &Begin) -> Result<()> {
         same: None,
         ends: false,
         mute: false,
+        row_due: false,
     };
     w.keep(FAR, it.new.0, Some(&far))?;
     w.put_thing(there)?;
@@ -3647,6 +3654,36 @@ fn a_stop_for_words_that_are_on_their_way_is_said() -> Result<()> {
             done(w, stop, Outcome::Ok)?;
             done(w, words, Outcome::No(no(NoCode::Late, STOPPED)))?;
             assert!(!w.thing(id)?.unwrap().busy(), "away since {away:?}: nothing waits any more");
+        }
+        Ok(())
+    })
+}
+
+/// What is new there comes in parts, its words before its row. When the line breaks between the two, the words are here and the row
+/// is the one from before them. They are at work there all the same, and a press on Stop says what comes of it: it said that the
+/// helper rests until that computer was back. With its row here that counts, also when it is through with the words already.
+#[test]
+fn a_stop_is_said_when_its_words_came_back_and_its_row_did_not() -> Result<()> {
+    use nova_model::Sent;
+    with_desk(|w, desk| {
+        for (sent, row_came) in [(Sent::Starting, false), (Sent::Taken, false), (Sent::Taken, true)] {
+            let (id, words) = on_its_way(w, desk)?;
+            let item = brings_words(&w.kept::<Kept>(ORDERS, words)?.unwrap().is).unwrap();
+            let said =
+                serde_json::json!({"by": {"agent": ThingId::new()}, "text": "Count.", "files": [], "sent": sent});
+            let body = Body::Said(serde_json::from_value(said).unwrap());
+            let said = Item { id: item, thing: id, n: 1, rev: 1, at: 1, run: None, stands: None, body };
+            let rests = Thing { mark: Mark::Seen, line: "Seven.".into(), on: None, ..w.thing(id)?.unwrap() };
+            takes(w, desk.id, StartId::new(), FarNews { items: vec![said], ..FarNews::default() })?;
+            if row_came {
+                takes(w, desk.id, StartId::new(), FarNews { things: vec![rests], rev: Some(2), ..FarNews::default() })?;
+            }
+            is_away(w, desk, Some(Ms::MAX))?;
+            assert_eq!(w.thing(id)?.unwrap().line, "On its way to Desk");
+            perform(w, &Act::Stop { thing: id }, &Who::Me)?;
+            let now = w.thing(id)?.unwrap();
+            let line = if row_came { "Seven." } else { "Stops as soon as Desk is back" };
+            assert_eq!((&*now.line, now.busy()), (line, !row_came), "{sent:?}, and its row came: {row_came}");
         }
         Ok(())
     })
