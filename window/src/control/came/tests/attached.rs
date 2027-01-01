@@ -93,7 +93,14 @@ fn a_question_without_a_file_has_no_room_for_one() {
         "From: Ada Byron <ada@example.com>\nTo: me@example.com\nSubject: Which of the two plans?\n\
          Message-ID: <plans@example.com>\n\nWhich of the two do you want?\n",
     );
-    reads(&mut s, "Which of the two");
+    // In the list it is a letter as soon as all of the mailbox was read. Who comes by its card reads the question itself.
+    let asks = |s: &Screen| {
+        let all = s.window.nova.desk.came();
+        all.talks().find(|it| it.title.contains("Which of the two") && it.card.is_some()).map(|it| it.id)
+    };
+    s.until("its talk has its card", |s| asks(s).is_some());
+    let talk = asks(&s).unwrap();
+    super::super::comes_to(&mut s.window.nova, talk);
     s.until("it is read as a question", |s| !s.all(".mail-open .need-more").is_empty());
     s.run(600.0);
     let more = s.all(".mail-open .need-more").pop().unwrap();
