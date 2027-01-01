@@ -56,6 +56,12 @@ pub fn this_one(system: &str) -> &'static str {
         _ => "this computer",
     }
 }
+
+/// What the engine of another computer says of itself, read here. `nick`: what that computer is called.
+pub(crate) fn of_another(words: &str, nick: &str) -> String {
+    words.replace("this computer", nick).replace("This computer", nick)
+}
+
 pub const SETTLED: &str = "Settled";
 pub const SETTLE: &str = "Settle";
 

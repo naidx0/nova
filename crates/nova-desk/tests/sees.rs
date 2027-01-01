@@ -2639,7 +2639,7 @@ fn all_messages_of_a_piece_of_work_are_followed_beside_it() {
     w.all[0].hops = None;
     w.all[0].change(b, |it| it.touched = now + 1);
     w.rest();
-    assert_eq!(w.app.desk.trace(a).unwrap().no.as_deref(), Some("Update Nova on this computer."));
+    assert_eq!(w.app.desk.trace(a).unwrap().no.as_deref(), Some("Update Nova on Desktop."));
 }
 
 /// A command that failed says how it ended and its last three lines, and only there. Pictures of a chapter are one row in
