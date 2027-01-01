@@ -7,7 +7,7 @@ use crate::{
     usage::{Limit, Plan},
     words,
 };
-use nova_model::{Ms, ThingId, health::Load};
+use nova_model::{AgentInfo, Ms, ThingId, health::Load};
 
 /// One of the numbers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -170,14 +170,26 @@ impl Desk {
         all
     }
 
-    /// Of two plans of one maker the one that the session in front uses.
+    /// Of two plans of one maker the one that the session in front uses, and with none in front that of this computer. Unless it
+    /// is certain that nobody is signed in there, that of another computer is not put in the place of what nobody knows.
     pub(crate) fn plans_shown(&self) -> Vec<Plan> {
         let front = self.front().thing().and_then(|it| self.rows.get(&it.0)).map(|row| row.h);
+        let front = front.or_else(|| crate::connected::here(self));
+        let others = |it: &Plan| front.is_some_and(|h| !it.hosts.contains(&h) && self.has_plan_of(h, &it.agent));
         let mut plans = self.plan_limits();
-        plans.retain(|it| self.plan_in_use(it));
+        plans.retain(|it| self.plan_in_use(it) && !others(it));
         plans.sort_by_key(|it| (it.agent.clone(), !front.is_some_and(|h| it.hosts.contains(&h))));
         plans.dedup_by(|a, b| a.agent == b.agent);
         plans
+    }
+
+    /// Whether the person may spend a plan of that maker on this computer, also when nothing is known of it now.
+    fn has_plan_of(&self, h: usize, agent: &str) -> bool {
+        let it = &self.hosts[h];
+        let may = |it: &AgentInfo| it.signed_in != Some(false) && (it.version.is_some() || it.silent());
+        !it.agents_known
+            || it.plans.iter().any(|it| nova_model::of_account(&it.agent).0 == agent)
+            || it.agents.iter().any(|it| it.name == agent && may(it))
     }
 
     /// The numbers of the line at the bottom, from left to right. `load` is that of the computer the session in front

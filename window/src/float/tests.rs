@@ -303,7 +303,7 @@ fn the_parts_of_a_menu_are_apart_by_air_and_by_no_line() {
     let mut s = Screen::new();
     let menus: [&dyn Fn(&mut Screen); 2] = [
         &|s| {
-            s.general();
+            s.sheet("browser");
             // It stands further down than the window reaches.
             let row = s.one("#search-with");
             s.window.ui.scroll_into_view(row, stencil_ui::ScrollBlock::Center);
