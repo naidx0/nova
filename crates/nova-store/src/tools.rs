@@ -1,9 +1,12 @@
 //! What the tools for agents keep and look up: who waits for whom, and who started whom.
 
 use crate::{Finder, Growing, Result, Store, Write, column, streams};
-use nova_model::{Body, Decided, Decision, Did, ItemId, Mark, Row, Thing, ThingId, Workspace, tools};
+use nova_model::{Body, Decision, Did, InRow, ItemId, Mark, Row, Thing, ThingId, Workspace, tools};
 use rusqlite::{OptionalExtension, params, params_from_iter};
 use uuid::Uuid;
+
+/// The index of `schema.sql` has them in this order, and nothing of a session.
+const OPEN: &str = "SELECT json FROM rows WHERE json >= '{\"decision\"' AND json < '{\"decision#' AND json_extract(json, '$.decision.state') = 'open' ORDER BY rev";
 
 /// Something that a thread waits for. See `schema.sql`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -193,8 +196,7 @@ impl Write<'_> {
     }
 
     pub fn open_decisions(&self) -> Result<Vec<Decision>> {
-        let sql = "SELECT json FROM rows WHERE json >= '{\"decision\"' AND json < '{\"decision#' AND json_extract(json, '$.decision.state') = 'open'";
-        self.found(sql, [])
+        self.found(OPEN, [])
     }
 
     pub fn workspaces(&self) -> Result<Vec<Workspace>> {
@@ -206,8 +208,9 @@ impl Write<'_> {
 impl Store {
     /// The cards that stand open, the last changed last.
     pub fn open_cards(&self) -> Result<Vec<Decision>> {
-        let all = self.rows(0)?.into_iter().filter_map(|row| if let Row::Decision(it) = row { Some(it) } else { None });
-        Ok(all.filter(|it| it.state == Decided::Open).collect())
+        let mut all = self.db.prepare_cached(OPEN)?;
+        let all = all.query_map([], column::<Row>)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(all.into_iter().filter_map(Decision::out).collect())
     }
 }
 
