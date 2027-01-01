@@ -10315,15 +10315,16 @@ fn a_project_is_renamed_and_taken_off_where_it_is_chosen() {
     // By pointer: the menu goes, the name stands on glass, and nothing was chosen.
     s.press("#new-project");
     let dots = s.all(".project-more");
-    assert_eq!((dots.len(), s.all(".folder-now").len()), (2, 0));
+    assert_eq!((dots.len(), s.all(".folder-now").len()), (2, 1), "it goes into the first one when nobody chooses");
     s.press_with(dots[1], PointerButton::Primary);
     s.choose("Rename");
     s.run(400.0);
-    assert!(s.all("button.word").is_empty(), "none is chosen");
+    let chosen = |s: &Screen| super::projects::chosen(&s.window.nova.desk.paper(thing(s))).map(str::to_owned);
+    assert_eq!(chosen(&s), None);
     s.types("Shop");
     s.key(Key::Enter, Modifiers::default());
     s.run(400.0);
-    assert_eq!(names(&s), [(one, "Shop".to_owned()), (two, other)]);
+    assert_eq!(names(&s), [(one, "Shop".to_owned()), (two, other.clone())]);
     assert!(s.all("#naming").is_empty() && s.all(".sheet:not(.bye)").is_empty(), "{:?}", s.says(".sheet"));
     s.types("a");
     assert_eq!(value(&s), "a", "the box has the keyboard again");
@@ -10348,7 +10349,26 @@ fn a_project_is_renamed_and_taken_off_where_it_is_chosen() {
     s.choose("Remove from the list, keep its sessions");
     s.run(400.0);
     assert_eq!(names(&s).iter().map(|it| it.0).collect::<Vec<_>>(), [two]);
-    assert!(s.all("button.word").is_empty(), "none is chosen");
+    assert_eq!((chosen(&s), s.says("button.word")), (None, other), "none is chosen, and it goes into what is left");
+}
+
+/// Nova tells its own folder by what it is. A person can call one of theirs by any word.
+#[test]
+fn a_folder_that_is_called_no_project_is_chosen_by_its_own_name() {
+    let mut s = Screen::new();
+    let all = tempfile::tempdir().unwrap();
+    let folder = all.path().join(nova_desk::words::NO_PROJECT);
+    std::fs::create_dir(&folder).unwrap();
+    let id = super::projects::of(&mut s.window.nova, &folder);
+    let new = thing(&s);
+    s.window.nova.act(|d| d.choose_project(new, id));
+    s.run(64.0);
+    assert_eq!(s.says("button.word"), "No project");
+    s.press("button.word");
+    assert_eq!(s.each(".folder-name")[0], "No project");
+    s.types("home");
+    s.run(64.0);
+    assert!(!s.each(".folder-name").contains(&"No project".to_owned()), "{:?}", s.each(".folder-name"));
 }
 
 /// Older messages come while one goes up. What one reads stays where it is, and nobody has to go down again for more.

@@ -2988,6 +2988,13 @@ impl Desk {
         self.project_chosen(thing).or_else(usual)
     }
 
+    /// Where it works, or a new one will, also when that is off the list. Nothing: in no project, which is made with the first
+    /// message.
+    pub fn goes_into(&self, thing: ThingId) -> Option<Project<'_>> {
+        let (space, h) = self.space(self.begins_in(thing)?)?;
+        Some(self.as_project(space, h))
+    }
+
     /// The same without the project of where the person came from, which nobody chose for this one.
     pub(crate) fn project_chosen(&self, thing: ThingId) -> Option<WorkspaceId> {
         // Nothing can be started in a room of somebody else.

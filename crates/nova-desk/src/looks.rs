@@ -236,7 +236,7 @@ impl Desk {
                 _ if name.is_empty() => None,
                 // What Nova keeps for a session without a project is called by an id.
                 _ if name.parse::<nova_model::WorkspaceId>().is_ok() => {
-                    Some((words::NO_PROJECT.into(), words::NO_PROJECT))
+                    Some((words::FIRST_SPACE.into(), words::NO_PROJECT))
                 }
                 _ => Some((format!("Folder {name}"), name)),
             };
