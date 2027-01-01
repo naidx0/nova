@@ -173,6 +173,11 @@ impl Models {
     }
 }
 
+/// In a low window an opened provider has room for its four and the line to the others. However large everything is drawn.
+fn is_low(doc: &Document, nova: &Nova) -> bool {
+    doc.viewport.h <= 760.0 * nova.larger()
+}
+
 impl Area for Models {
     fn draw(&mut self, doc: &mut Document, nova: &Nova, news: &News) {
         if !news.any(|show| matches!(show, Show::Models | Show::Control))
@@ -240,8 +245,9 @@ impl Area for Models {
                 )
             })
         };
+        let low = is_low(doc, nova);
         ui!(retain doc, self.at =>
-            <div class="models" class:lines={lines || c.waits_for_list} class:waiting={c.waits_for_list} class:both={self.charts} class:ranked={index} class:short={self.short} on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)}>
+            <div class="models" class:lines={lines || c.waits_for_list} class:waiting={c.waits_for_list} class:both={self.charts} class:ranked={index} class:short={self.short} class:low={low} on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)}>
                 <div class="models-names">
                 if let Some(asks) = &c.asks { <p class="models-asks" role="status">{asks}</p> }
                 <label class="types models-find"><i:search/>
@@ -306,6 +312,10 @@ impl Area for Models {
         if self.high.0 != doc.viewport.h {
             self.high = (doc.viewport.h, 0.0);
             doc.set_style(self.list, "");
+            if let Some(all) = doc.closest(self.list, ".models") {
+                let low = is_low(doc, nova);
+                doc.toggle_class(all, "low", low);
+            }
         }
         if self.charts {
             let size = doc.box_size(self.dots_in);

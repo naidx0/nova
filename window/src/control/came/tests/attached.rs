@@ -21,7 +21,7 @@ fn inbox_of(asks: &str) -> (Screen, PostOffice) {
     let post = PostOffice::open("abcdefghijklmnop", &[NEWS, asks]).unwrap();
     let mut s = Screen::new();
     s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
-    change(&mut s.window.nova, |page, _| {
+    links(&mut s.window.nova, |page, _| {
         page.connected.adds.pretend = Some((post.imap.clone(), post.smtp.clone()));
     });
     s.press("#control");

@@ -1518,7 +1518,8 @@ a.named:hover { background: var(--pressed); }
 .models-adds > .rolls > .rolled { display: flex; flex-direction: column; }
 .models-adds + .hard { margin-top: 4px; }
 /* In a low window an opened provider has room for its four and the line to the others. */
-@media (max-height: 760px) { .models { padding: 6px 10px; } .models-adds + .hard { margin-top: 0; } }
+.models.low { padding: 6px 10px; }
+.models.low .models-adds + .hard { margin-top: 0; }
 .models-others { max-height: 144px; }
 .models-others.alone { max-height: min(260px, calc(100vh - 360px)); }
 .models-adds .row { height: 26px; }

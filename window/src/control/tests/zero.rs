@@ -80,7 +80,7 @@ fn walk_from_nothing_to_a_mailbox() {
     const PRINTER: &str = "From: The printer <p@example.com>\nSubject: Is the paper 300 g?\nMessage-ID: <1@example.com>\n\nWe print at noon.\n";
     let post = PostOffice::open("abcdefghijklmnop", &[PRINTER]).unwrap();
     let mut w = Walk::new("mailbox", Screen::new());
-    super::super::change(&mut w.s.window.nova, |page, _| {
+    super::super::links(&mut w.s.window.nova, |page, _| {
         page.connected.adds.pretend = Some((post.imap.clone(), post.smtp.clone()))
     });
     w.press("#connect-gmail");
