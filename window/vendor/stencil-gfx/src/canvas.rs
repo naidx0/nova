@@ -994,7 +994,9 @@ const POOL_FRAMES: u64 = 30;
 /// or [`LARGE_AGE`] after the last frame, and once in the [`Recycler`] after
 /// [`LARGE_AGE`] too. Glass over a window takes a hundred megabytes, and a
 /// window that draws now and then kept them for minutes after it was gone.
-const LARGE: u64 = 1 << 20;
+/// The glasses of one pane take fifteen targets and more, each a bit smaller
+/// than a megabyte, and with each tab that opens there are others.
+const LARGE: u64 = 1 << 18;
 /// Nova: [`POOL_FRAMES`] of a [`LARGE`] target.
 const LARGE_FRAMES: u64 = 4;
 /// Nova: [`SPARE_AGE`] of a [`LARGE`] target.

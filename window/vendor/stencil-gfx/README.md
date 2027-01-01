@@ -9,7 +9,7 @@ it can go to a newer kit, or to them.
 
 - A window at rest keeps the surface on the screen and lets go of the others after five seconds (`gpu/metal/pool.rs`, on a Mac).
 - What measures when a frame was shown does not keep its surface (`Watch` in `gpu/metal/pool.rs`, on a Mac).
-- Textures of a megabyte and more that nothing uses go after a second, also in a window that draws only now and then (`LARGE` in `canvas.rs`). After one picture alone nobody asked before five seconds were over, and on a Mac that kept the second surface too (`REST` in `renderer.rs`).
+- Textures of a quarter of a megabyte and more that nothing uses go after four pictures or a second, also in a window that draws only now and then (`LARGE` in `canvas.rs`). After one picture alone nobody asked before five seconds were over, and on a Mac that kept the second surface too (`REST` in `renderer.rs`).
 - The picture of a window that stands still, and a part that shows whole, are as large as what they hold (`frame_dims` in `canvas.rs`, `window_of` in `canvas/fragments.rs`).
 - Glass weighs its colours on the small picture that the blur leaves (`flush_backdrops` in `plan/effects.rs`).
 - The rim of a box says how its pixels are laid on also where it covers nothing, and a letter that stands still is read in the middle of its own dots (`shaders/prim.wgsl`). On Windows without a graphics card a ring lost its foot on an odd row, and a digit changed beside one that rolled.
