@@ -968,6 +968,7 @@ impl Terminal {
                 && let Some(host) = self.host.upgrade()
             {
                 host.signed_out(&it.command);
+                host.signed_in(&it.command);
             }
             self.says_how(id, is);
         }

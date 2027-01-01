@@ -620,9 +620,30 @@ impl Host {
     }
 
     /// Whoever is signed in there can have changed without a word to Nova.
-    async fn finds_who(self: Arc<Self>, key: String) {
-        if let Some(agent) = self.agent_of(&key) {
-            self.is_in(&key, self.who_is_in(&*agent).await);
+    pub(crate) async fn finds_who(self: Arc<Self>, key: String) {
+        self.told_who(&key, |core, who| who.is_some_and(|who| self.in_now(core, &key, who))).await;
+    }
+
+    /// Who is in there now. What is said while somebody signs in or out can be about the one before, so it is asked once more then.
+    /// `hears` says whether the plan has to be asked.
+    pub(crate) async fn told_who(
+        self: &Arc<Self>,
+        key: &str,
+        hears: impl FnOnce(&mut Core, Option<Who>) -> bool + Send,
+    ) {
+        let Some(agent) = self.agent_of(key) else { return };
+        for _ in 0..3 {
+            let programs = self.core().programs;
+            let who = self.who_is_in(&*agent).await;
+            let mut core = self.core();
+            if core.programs == programs {
+                let asks = hears(&mut core, who);
+                drop(core);
+                if asks {
+                    self.plan_soon(key);
+                }
+                return;
+            }
         }
     }
 
