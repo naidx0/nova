@@ -2284,6 +2284,81 @@ fn forms(s: &mut Screen, names: &[&str]) {
     says(s, News::SignIn(Some(Form { origin: DOOR.into(), names: names.iter().map(|n| (*n).to_owned()).collect() })));
 }
 
+/// Six sites, and two of them threw the person out.
+fn many_sites(s: &mut Screen) {
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    for site in ["bank", "bread", "mail", "news", "salt", "shop"] {
+        super::signed::came(&mut s.window.nova, &format!("https://{site}.example/home"), None, vec!["sid".into()]);
+    }
+    for it in &mut web(&mut s.window.nova).signed.all {
+        it.signed = !matches!(&*it.site, "bank.example" | "shop.example");
+    }
+}
+
+/// "If it's on it's on, out of sight. It should be like login, bring my browser, keep it a check mark."
+#[test]
+fn the_list_of_sites_shows_what_needs_somebody_and_the_rest_is_one_line() {
+    let mut s = Screen::new();
+    many_sites(&mut s);
+    s.press("#connections");
+    s.run(300.0);
+    assert!(s.says("#websites").contains("2 signed out"), "{}", s.says("#websites"));
+    s.press("#websites");
+    s.run(300.0);
+    let rows = |s: &Screen| s.each(".plug-sites .plug-row .plug-what b");
+    assert_eq!(rows(&s), ["bank.example", "shop.example"]);
+    assert_eq!(s.says("#all-on .plug-what"), "4 more are on");
+    s.press("#all-on");
+    s.run(600.0);
+    assert_eq!(rows(&s), ["bank.example", "shop.example", "bread.example", "mail.example", "news.example", "salt.example"]);
+    let on = "[id='site-mail.example']";
+    assert_eq!(s.says(&format!("{on} .plug-line")), "mail.example", "a check mark, no button and no sentence");
+    assert_eq!(s.all(&format!("{on} .plug-end.good .ico")).len(), 1);
+    // All are in again: one line.
+    s.press("#all-on");
+    s.run(600.0);
+    web(&mut s.window.nova).signed.all.iter_mut().for_each(|it| it.signed = true);
+    s.window.nova.act(|_| ());
+    s.run(300.0);
+    assert!(rows(&s).is_empty());
+    assert_eq!(s.says("#all-on .plug-what"), "6 are on");
+    assert!(!s.says("#websites").contains("signed out"));
+}
+
+/// The press in the list is the same as the one on its page.
+#[test]
+fn sign_in_in_the_list_fills_in_what_is_kept() {
+    let mut s = Screen::new();
+    many_sites(&mut s);
+    websites(&mut s);
+    s.run(300.0);
+    s.press("[id='site-shop.example'] [aria-label='Sign in to shop.example']");
+    let thing = front(&s).unwrap();
+    is_numbered(&mut s, thing);
+    came(&mut s, "Sign in");
+    forms(&mut s, &["ada"]);
+    assert_eq!(super::did(&s.window.nova).last().unwrap(), &(thing, "fill ada".to_owned()));
+}
+
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`: the list of sites with two that need somebody.
+#[test]
+#[ignore = "it makes pictures"]
+fn pictures_of_the_list_of_sites() {
+    let mut s = Screen::new();
+    many_sites(&mut s);
+    websites(&mut s);
+    for look in ["ultra", "night"] {
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        for name in ["folded", "open"] {
+            s.over_nothing();
+            s.shots(&format!("4-{name}-{look}"), &[(1440.0, 900.0), (600.0, 800.0)], 600.0);
+            if !s.all("#all-on").is_empty() {
+                s.press("#all-on");
+            }
+        }
+    }
+}
+
 /// `NOVA_PICTURES=<folder>`, run with `--ignored`: a site that threw the person out.
 #[test]
 #[ignore = "it makes pictures"]
