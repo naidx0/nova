@@ -1,6 +1,8 @@
 //! Pages without a screen, so without the engine that draws them: what the window does with keys, words and what a page
 //! says of itself.
 
+use std::time::{Duration, Instant};
+
 use nova_desk::{Command, Hold, Onto, Side, SignIns, Strip, View};
 use nova_model::{Kind, Profile, SiteMay, Stands, ThingId};
 use nova_pages::{
@@ -283,6 +285,13 @@ fn address(s: &Screen) -> String {
 fn came(s: &mut Screen, title: &str) {
     says(s, News::Title(title.into()));
     says(s, News::Loaded { ok: true });
+}
+
+/// The same, and its tab has the name. That comes back from its computer in real time, and a fast machine plays seconds of pictures
+/// before.
+fn came_with_its_name(s: &mut Screen, title: &str) {
+    came(s, title);
+    s.until("its tab has the name", |s| s.says(".tab.on").contains(title));
 }
 
 fn go(s: &mut Screen, thing: ThingId) {
@@ -5085,7 +5094,7 @@ fn a_page_in_the_background_that_needs_me_says_for_what_and_never_comes_up_by_it
 fn the_menu_of_the_tab_of_a_page_closes_it() {
     let mut s = Screen::new();
     page(&mut s);
-    came(&mut s, "Bread");
+    came_with_its_name(&mut s, "Bread");
     let tab = s.one(".tab.on");
     s.press_with(tab, PointerButton::Secondary);
     s.run(300.0);
@@ -5181,11 +5190,17 @@ fn the_row_slides_when_a_name_comes_by_itself_also_after_a_key() {
     hears(&mut s, all[4], News::Title("Lamp seven with a long name".into()));
     super::hear(&mut s.window.nova, ID, News::Loaded { ok: true });
     let before = s.all("#tabs .tab").first().copied().unwrap();
-    let mut wide = vec![];
-    for _ in 0..40 {
+    // The name comes back from its computer in real time, and from then on the row is looked at for forty pictures.
+    let (mut wide, mut left, end) = (vec![], 40, Instant::now() + Duration::from_secs(20));
+    while left > 0 && Instant::now() < end {
         s.run(16.0);
         let [_, _, w, _] = s.rect(before);
         wide.push(crate::glide::shown(&s.window.ui, before, w));
+        if s.says(".tab.on").contains("seven") {
+            left -= 1;
+        } else {
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
     let steps: Vec<_> = wide.windows(2).map(|it| (it[1] - it[0]).abs()).filter(|it| *it > 0.05).collect();
     assert!(s.says(".tab.on").contains("seven"), "{}", s.says(".tab.on"));
@@ -5198,7 +5213,7 @@ fn the_row_slides_when_a_name_comes_by_itself_also_after_a_key() {
 fn a_tab_has_the_name_of_its_page_as_soon_as_it_is_known() {
     let mut s = Screen::new();
     page(&mut s);
-    came(&mut s, "Bread");
+    came_with_its_name(&mut s, "Bread");
     s.run(3_000.0);
     says(&mut s, News::Loading);
     says(&mut s, News::Address("https://example.test/lamps".into()));
