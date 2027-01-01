@@ -79,6 +79,9 @@ fn reads(s: &mut Screen, title: &str) -> Seen {
 
 fn is_again(s: &mut Screen, was: &Seen, how: &str) {
     s.until("the Inbox", |s| s.window.nova.desk.front() == View::Control && !s.all(".mail-list").is_empty());
+    // When another letter was read meanwhile, the words of this one come from the engine once more.
+    let down = was.2 as f32;
+    s.comes("its words", |s| was.2 == 0 || s.all(".mail-open").iter().any(|it| s.window.ui.max_scroll(*it).y >= down));
     s.run(1_000.0);
     assert_eq!(&seen(s), was, "{how}");
 }
