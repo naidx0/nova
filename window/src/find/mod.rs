@@ -251,7 +251,7 @@ fn everything(nova: &Nova, words: &str) -> Vec<Hit> {
     }
     let fits = |name: &str| words.split_whitespace().all(|word| place(name, word).is_some());
     let named = |id| {
-        let project = || desk.project_at(id).is_some_and(|it| fits(it.name));
+        let project = || desk.project_at(id).is_some_and(|it| fits(words::folder(it.name)));
         desk.thing(id).is_some_and(|it| fits(&it.name)) || project()
     };
     let (mut all, said): (Vec<_>, Vec<_>) = desk.hits().partition(|hit| named(hit.thing));
@@ -273,10 +273,11 @@ fn everything(nova: &Nova, words: &str) -> Vec<Hit> {
         made.sort_by_key(|it| nova_desk::is_code(it.1));
         let made = made.into_iter();
         all.extend(made.take(MADE).map(|it| Hit::Made(it.1.id)));
-        let mut called: Vec<_> = desk.projects().into_iter().filter(|it| !it.away && fits(it.name)).collect();
+        let mut called: Vec<_> =
+            desk.projects().into_iter().filter(|it| !it.away && fits(words::folder(it.name))).collect();
         // The one that is called just that, and the newest.
         called.reverse();
-        called.sort_by_key(|it| it.name.to_lowercase() != words);
+        called.sort_by_key(|it| words::folder(it.name).to_lowercase() != words);
         all.extend(called.into_iter().take(PROJECTS).map(|it| Hit::Begin(it.id)));
     }
     all.extend(desk.can_do(words).into_iter().map(Hit::Do));
@@ -437,7 +438,8 @@ fn says<'a>(
             let it = nova.desk.project(id)?;
             let on = it.computer.filter(|name| nova.desk.computer_at(HERE).is_none_or(|here| here.name != *name));
             let on = on.map(|name| format!("on {name}")).unwrap_or_default();
-            (Icon::Folder, Sign::None, format!("New session in {}", it.name).into(), none(), End::says(on))
+            let says = format!("New session in {}", words::folder(it.name));
+            (Icon::Folder, Sign::None, says.into(), none(), End::says(on))
         }
         Hit::Visited(address, name) => {
             (Icon::Globe, Sign::None, name.as_str().into(), pages::bare(address).into(), End::says(""))

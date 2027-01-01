@@ -1005,9 +1005,9 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let helped = !settled && !tile && !(two_lines && turn);
     let helps = if helped { nova.desk.crew(id) } else { vec![] };
     let counts = !helps.is_empty();
-    // The head of its folder says that name for all in it, and to be in no project is nothing to say.
+    // The head of its folder says that name for all in it.
     let said = place == Place::Group && nova.desk.thing(id).is_some_and(|it| it.group.is_none());
-    let project = Some(entry.project).filter(|it| !said && *it != words::NO_PROJECT);
+    let project = Some(words::folder(entry.project)).filter(|_| !said);
     // With nothing before it the computer begins its line. Whoever waits or has something to say has the line for that.
     let two = gone.is_some() && nova.desk.stands_alike(id, &nova.desk.away_alike());
     // It has all of the line, or a long name would leave half a word of it.
@@ -1022,7 +1022,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let before = marks::listed(&[entry.name, state, waits.map_or("", |it| it.short), does]);
     let lies = unsent::of(nova, id).filter(|_| !tile);
     let unsent = lies.as_ref().map_or("", |it| &it.says);
-    let behind = marks::listed(&[&helpers, entry.project, entry.on, stays, &with, its, unsent]);
+    let behind = marks::listed(&[&helpers, words::folder(entry.project), entry.on, stays, &with, its, unsent]);
     // Among the settled when it was put away, or their order would look like none.
     let away_since = nova.desk.thing(id).filter(|_| settled).map(|it| it.put_away());
     let rests = away_since.unwrap_or(entry.touched);
