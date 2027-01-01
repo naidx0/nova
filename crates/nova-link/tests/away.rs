@@ -642,11 +642,15 @@ async fn presses_never_end_a_dial_that_is_on_its_way() {
     taps.abort();
 }
 
-/// The other computer wakes and calls while a dial to it is just coming to its end. That counts for the rest after the dial.
+/// The other computer wakes and calls in the moment in which a dial to it comes to its end. That counts for the rest after the
+/// dial, also on a road that hears a call only while somebody waits for it, as that of a window does.
 #[tokio::test(start_paused = true)]
 async fn who_calls_at_the_end_of_a_dial_is_dialled_at_once() {
     use nova_link::{Later, Road, Stream};
-    use std::io;
+    use std::{
+        io,
+        sync::atomic::{AtomicBool, Ordering},
+    };
     use tokio::{
         sync::{broadcast, mpsc},
         time::{Instant, sleep},
@@ -654,35 +658,120 @@ async fn who_calls_at_the_end_of_a_dial_is_dialled_at_once() {
 
     struct Asleep {
         awake: broadcast::Sender<()>,
+        calls: AtomicBool,
         dials: mpsc::UnboundedSender<Instant>,
+        waited_for: bool,
     }
-    impl Road for Asleep {
+    #[derive(Clone)]
+    struct To(std::sync::Arc<Asleep>);
+    impl Road for To {
         fn calls(&self) -> Later<'_, ()> {
-            let mut awake = self.awake.subscribe();
-            Box::pin(async move { drop(awake.recv().await) })
+            let early = (!self.0.waited_for).then(|| self.0.awake.subscribe());
+            Box::pin(async move { drop(early.unwrap_or_else(|| self.0.awake.subscribe()).recv().await) })
         }
 
         fn dial(&self) -> Later<'_, io::Result<Box<dyn Stream>>> {
             Box::pin(async {
-                let _ = self.dials.send(Instant::now());
+                let _ = self.0.dials.send(Instant::now());
                 sleep(Duration::from_secs(1)).await;
+                if self.0.calls.swap(false, Ordering::Relaxed) {
+                    let _ = self.0.awake.send(());
+                }
                 Err(io::ErrorKind::TimedOut.into())
             })
         }
     }
 
-    let (awake, (dials, mut dialled)) = (broadcast::Sender::new(8), mpsc::unbounded_channel());
-    let (_up, _down) = connect(Asleep { awake: awake.clone(), dials }, "sleeps");
-    // By now it rests for two seconds after each.
-    for _ in 0..12 {
-        dialled.recv().await.expect("a dial");
+    for waited_for in [false, true] {
+        let (dials, mut dialled) = mpsc::unbounded_channel();
+        let (awake, calls) = (broadcast::Sender::new(8), AtomicBool::new(false));
+        let road = To(std::sync::Arc::new(Asleep { awake, calls, dials, waited_for }));
+        let (_up, _down) = connect(road.clone(), "sleeps");
+        // By now it rests for two seconds after each.
+        for _ in 0..12 {
+            dialled.recv().await.expect("a dial");
+        }
+        let began = dialled.recv().await.expect("a dial");
+        road.0.calls.store(true, Ordering::Relaxed);
+        let next = dialled.recv().await.expect("one more") - began;
+        assert!(
+            next < Duration::from_millis(1100),
+            "{waited_for}: it was awake, and the next dial came after {next:?}"
+        );
+        // It called once, so the one after that waits as before.
+        let after = dialled.recv().await.expect("one more") - began - next;
+        assert!(
+            after >= Duration::from_secs(3),
+            "{waited_for}: one call is one dial, and the next came after {after:?}"
+        );
     }
-    let began = dialled.recv().await.expect("a dial");
-    sleep(Duration::from_millis(900)).await;
-    let _ = awake.send(());
-    let next = dialled.recv().await.expect("one more") - began;
-    assert!(next < Duration::from_millis(1100), "it was awake, and the next dial came only after {next:?}");
-    // It called once, so the one after that waits as before.
-    let after = dialled.recv().await.expect("one more") - began - next;
-    assert!(after >= Duration::from_secs(3), "one call is one dial, and the next came after {after:?}");
+}
+
+/// While the line stands nobody waits for a call: each that waits holds a place at the engine. One that came meanwhile is one
+/// dial too many at most when the line ends.
+#[tokio::test(start_paused = true)]
+async fn a_call_while_the_line_stands_is_not_kept_for_later() {
+    use nova_link::{Later, Road, Stream};
+    use nova_model::{Host, HostId, PROTOCOL, StartId, ThingId};
+    use std::{
+        io,
+        sync::{Arc, Mutex},
+    };
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex},
+        sync::broadcast,
+        time::sleep,
+    };
+
+    struct Stood {
+        first: Mutex<Option<DuplexStream>>,
+        awake: broadcast::Sender<()>,
+        dials: Mutex<usize>,
+    }
+    #[derive(Clone)]
+    struct To(Arc<Stood>);
+    impl Road for To {
+        fn calls(&self) -> Later<'_, ()> {
+            let mut awake = self.0.awake.subscribe();
+            Box::pin(async move { drop(awake.recv().await) })
+        }
+
+        fn dial(&self) -> Later<'_, io::Result<Box<dyn Stream>>> {
+            Box::pin(async {
+                *self.0.dials.lock().expect("lock") += 1;
+                let stream = self.0.first.lock().expect("lock").take().ok_or(io::ErrorKind::NotConnected)?;
+                Ok(Box::new(stream) as Box<dyn Stream>)
+            })
+        }
+    }
+
+    let mut all = vec![];
+    for calls in [false, true] {
+        let (mut pipe, stream) = duplex(4096);
+        let road = To(Arc::new(Stood {
+            first: Mutex::new(Some(stream)),
+            awake: broadcast::Sender::new(8),
+            dials: Mutex::new(0),
+        }));
+        let (_up, mut down) = connect(road.clone(), "stands");
+        let n = pipe.read_u32_le().await.expect("hello");
+        pipe.read_exact(&mut vec![0; n as usize]).await.expect("hello");
+        let (id, name, version) = (HostId::new(), "far".into(), "0".into());
+        let host = Host { id, name, system: "test".into(), laptop: false, made: None, version };
+        let welcome = Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() };
+        let words = serde_json::to_vec(&welcome).expect("message");
+        pipe.write_u32_le(words.len() as u32).await.expect("size");
+        pipe.write_all(&words).await.expect("message");
+        assert!(matches!(down.recv().await, Some(Down::Welcome { .. })));
+        sleep(Duration::from_secs(3600)).await;
+        assert_eq!(road.0.awake.receiver_count(), 0, "it holds a place at the engine for as long as the line stands");
+        if calls {
+            let _ = road.0.awake.send(());
+            sleep(Duration::from_secs(3600)).await;
+        }
+        drop(pipe);
+        sleep(Duration::from_secs(20)).await;
+        all.push(*road.0.dials.lock().expect("lock"));
+    }
+    assert!(all[1] <= all[0] + 1, "dials without and with a call: {all:?}");
 }
