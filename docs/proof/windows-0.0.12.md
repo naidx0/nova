@@ -68,6 +68,45 @@ Each pair is 0.0.11 and then ours, out of one job. The two columns are two jobs 
 
 What the engine writes at rest is `brain.db`, in which Nova searches its talks: about a minute after a new talk it takes that talk in, 21 pages in one moment, once. In a watched minute reckoned up to an hour that looks like much, in both versions.
 
-## Step 11
+## Step 11, run [53079662631](https://github.com/naidx0/nova/actions/runs/53079662631)
 
-Asked for with all that can be measured: the start, what it holds, at rest, the programs of the pages, words that stream, scrolling, the first key, and 2,000 sessions in the list. The numbers come here when the run is through.
+Each row is 0.0.11 and then step 11 out of one job, twenty starts each, by turns. Six of the eight parts stand here. The one with pages that are scrolled ran into the ninety minutes of a job in its last round of pictures, so its table is missing and the numbers are added up from its log, 45 films of each kind. The two others, the first key and 2,000 sessions in the list, ended by a fault of the tool and not of Nova: both versions were built into one folder, and the one got the build script of the other. That is mended, and they are asked for again with the last head.
+
+| | 0.0.11 | step 11 | |
+|---|---|---|---|
+| The very first start, until the first picture | 754 ms | 764 ms | another machine than that of step 9, so only the pair counts |
+| the same, until the first whole picture | 817 ms | 855 ms | |
+| A later start | 535 ms | 542 ms | |
+| The very first start with 2,000 sessions | 789 ms | 790 ms | |
+| A later start with 2,000 sessions | 564 ms | 586 ms | |
+| A key until its letter is seen | 8.8 ms | 9.2 ms | |
+| Memory of the window after a start | 87 MB | 85 MB | |
+| the same with 2,000 sessions | 88 MB | 91 MB | |
+| twelve seconds after it, all of it counted | 98 MB | 104 MB | |
+| after thirty sessions in tabs, all closed | 128 MB | 137 MB | |
+| after twelve answers, its tab closed | 130 MB | 132 MB | |
+| while the settings are open | 139 MB | 153 MB | |
+| a minute after they were open | 129 MB | 141 MB | |
+| Words that stream, pictures in one round | 188 | 188.5 | |
+| the same, the middle picture | 1.89 ms | 2.02 ms | |
+| the same, 19 of 20 within | 3.27 ms | 3.34 ms | |
+| the same, seconds of its four processors that the window took in eight seconds of words | 13.7 s | 14.1 s | without a graphics card, so most of it is drawing |
+| A page that is scrolled while four agents work, pictures that came late | 3 of 14,283 | 15 of 14,291 | each by one picture |
+| the same while nobody works | 0 of 14,283 | 0 of 14,271 | Edge: 0 of 14,280 |
+| Five pages, one in sight, after half an hour, all memory of Nova and its pages | 290 MB | 282 MB | two of the five pages were let go of |
+| the same, reserved by the pages | 377 MB | 271 MB | |
+| The five pages open | 430 MB | 420 MB | |
+| A minute after all were closed | 121 MB | 117 MB | |
+
+At rest, one hour reckoned out of a watched minute, 158 programs running:
+
+| | Processor of the window, 0.0.11 | step 11 | Processor of the engine, 0.0.11 | step 11 |
+|---|---|---|---|---|
+| The window in front | 7.7 s | 7.2 s | 0.70 s | 0.61 s |
+| The window behind others | 4.6 s | 5.0 s | 0.26 s | 0.26 s |
+| Put away | 0.3 s | 0.4 s | 0.33 s | 0.35 s |
+| Shut, the engine alone | | | 0.43 s | 0.57 s |
+| Beside a terminal | 5.8 s | 6.1 s | 0.69 s | 0.69 s |
+| Beside a program with a server | 6.6 s | 5.6 s | 0.78 s | 0.86 s |
+
+What it says: the start, a key and words that stream are as quick as in 0.0.11, within a few of a hundred. At rest nothing is left of what step 9 had too much. Pages take less. One picture in a thousand comes late while a page is scrolled beside four agents at work, before it was one in five thousand: nobody sees that, but it is written down. **What is open: the window holds 6 to 14 MB more in long use**, most of it in many small pieces. That is the first thing to look at in the version after.
