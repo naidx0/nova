@@ -1,6 +1,6 @@
 //! Names that Nova gives by itself. Here, so that a window shows the same one before the host has answered.
 
-use crate::{parts, sums};
+use crate::{parts, sums, used::capital};
 
 /// The first `most` letters, cut between words when that is near.
 pub fn clip(text: &str, most: usize) -> String {
@@ -832,6 +832,28 @@ fn whole_job(mut words: &[&str]) -> Option<String> {
     Some(clip(&begins_large(&short.join(" ")), WHOLE)).filter(|it| !it.is_empty())
 }
 
+/// A model that no list has a name for, by its id: "claude-opus-5-6[1m]" is "Opus 5.6", "gpt-6.2-sol" is "GPT-6.2 Sol".
+pub fn model_name(id: &str) -> String {
+    let id = id.split('[').next().unwrap_or(id);
+    let id = id.rsplit('/').next().unwrap_or(id);
+    let id = id.strip_prefix("claude-").unwrap_or(id);
+    let number = |it: &str| it.starts_with(|c: char| c.is_ascii_digit());
+    let mut name = String::new();
+    let mut before = "";
+    for part in id.split('-').filter(|it| !(it.len() == 8 && it.bytes().all(|b| b.is_ascii_digit()))) {
+        let between = match before {
+            "" => "",
+            "gpt" => "-",
+            it if number(it) && number(part) => ".",
+            _ => " ",
+        };
+        name.push_str(between);
+        name.push_str(&if part == "gpt" { "GPT".into() } else { capital(part) });
+        before = part;
+    }
+    name
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -992,6 +1014,18 @@ mod tests {
             ("tee >(cat) >", "tee >(cat) >", None),
         ] {
             assert_eq!((&*command(said), prints_into(said).as_deref()), (short, file), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_model_is_named_by_its_id() {
+        for (id, says) in [
+            ("claude-opus-5-6[1m]", "Opus 5.6"),
+            ("claude-haiku-5-5-20260801", "Haiku 5.5"),
+            ("gpt-6.2-sol", "GPT-6.2 Sol"),
+            ("ollama/qwen4", "Qwen4"),
+        ] {
+            assert_eq!(model_name(id), says);
         }
     }
 
