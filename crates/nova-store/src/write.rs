@@ -573,10 +573,16 @@ fn save_at(db: &Connection, key: i64, item: &Item) -> Result<i64> {
         Body::Ask(ask) => ask.state == AskState::Open,
         body => streams(body).is_some(),
     };
-    db.prepare_cached(
-        "INSERT INTO items VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (key) DO UPDATE SET rev = ?3, open = ?4, json = ?5",
-    )?
-    .execute(params![key, item.id.0, item.rev, open, json(item)])?;
+    let json = json(item);
+    // Who sets `open` has SQLite write its index, too, also when it is the same.
+    let mut same = db.prepare_cached("UPDATE items SET rev = ?2, json = ?3 WHERE key = ?1 AND open = ?4")?;
+    if same.execute(params![key, item.rev, json, open])? == 0 {
+        db.prepare_cached(
+            "INSERT INTO items VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (key) DO UPDATE SET rev = ?3, open = ?4, json = ?5",
+        )?
+        .execute(params![key, item.id.0, item.rev, open, json])?;
+    }
     Ok(key)
 }
 
