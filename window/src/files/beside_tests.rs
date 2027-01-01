@@ -842,15 +842,20 @@ fn the_next_page_far_away_waits_for_no_picture_of_the_one_before() {
     assert_eq!(beside::gave(&mut s.window.nova), [(look, whole(b"p {}"))]);
     hears(&mut s, page, News::Loading);
     let next = studio.wants(&mut s, page, "next.html", None);
-    let (id, name, at) = beside::asked(&s.window.nova, "other").remove(0);
-    s.window.nova.hear("other", vec![Down::Got { id, got: studio.gives(&name, at) }]);
-    let asked = beside::asked(&s.window.nova, "other");
-    assert!(asked.iter().any(|it| it.1.ends_with("/next.html")), "the first place that is free is its: {asked:?}");
-    assert_eq!(beside::gave(&mut s.window.nova), [(old[0], whole(b"one"))]);
+    // On a slow line not every place that is free is taken again. Whatever is asked for next, it is this page.
+    let (before, mut came) = (beside::asked(&s.window.nova, "other"), 0);
+    let is_new = |s: &Screen| beside::asked(&s.window.nova, "other").into_iter().find(|it| !before.contains(it));
+    while is_new(&s).is_none() {
+        let (id, name, at) = &before[came];
+        s.window.nova.hear("other", vec![Down::Got { id: *id, got: studio.gives(name, *at) }]);
+        came += 1;
+    }
+    assert!(is_new(&s).is_some_and(|it| it.1.ends_with("/next.html")), "{:?}", is_new(&s));
+    assert_eq!(beside::gave(&mut s.window.nova).len(), came);
     // It stands there now, and wants a picture itself.
     hears(&mut s, page, News::Address(far_page::address(far_page::place(on, HOME), "next.html")));
     let gone = beside::gave(&mut s.window.nova);
-    assert_eq!(gone, old[1..].iter().map(|no| (*no, Err(Lacks::Gone))).collect::<Vec<_>>());
+    assert_eq!(gone, old[came..].iter().map(|no| (*no, Err(Lacks::Gone))).collect::<Vec<_>>());
     let its = studio.wants(&mut s, page, "in/59.png", None);
     hears(&mut s, page, News::Address(far_page::address(far_page::place(on, HOME), "next.html") + "#top"));
     studio.serves(&mut s);

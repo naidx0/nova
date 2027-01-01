@@ -38,7 +38,7 @@ pub enum Lacks {
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 pub fn is_for_agents(address: &str) -> bool {
     let web = ["http:", "https:", "about:", "blob:", "data:", "file:"];
-    web.iter().any(|it| address.starts_with(it))
+    web.iter().any(|it| address.starts_with(it)) || nova_model::far_page::is(address)
 }
 
 #[derive(Debug, PartialEq, Eq)]
