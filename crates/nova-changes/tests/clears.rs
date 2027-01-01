@@ -113,6 +113,9 @@ impl Kept {
         fs::write(&list, ids).unwrap();
         let mut git = Command::new(nova_changes::find("git").unwrap());
         git.args(args).current_dir(&self.w.root).env("GIT_OBJECT_DIRECTORY", self.own().join("objects"));
+        if !self.w.root.join(".git").exists() {
+            git.env("GIT_DIR", self.own().join("git"));
+        }
         let said = git.stdin(fs::File::open(&list).unwrap()).stderr(Stdio::null()).output().unwrap();
         String::from_utf8(said.stdout).unwrap()
     }
@@ -205,6 +208,103 @@ fn a_large_file_that_nobody_needs_goes_too() {
     it.ages();
     assert!(it.shelf.sweeps(&|| true).unwrap() > 4_000_000);
     assert_eq!(it.packs(), 0);
+}
+
+/// The first files of a folder without git lie in one pack. Most of them are needed as long as they lie in the folder, and the one that
+/// somebody took out of it is not.
+#[test]
+fn of_a_pack_only_what_is_needed_stays() {
+    let it = Kept::of(World::plain());
+    (0..30).for_each(|n| it.w.write(&format!("{n}.txt"), text(n, 2_000)));
+    it.w.write("secret.txt", text(99, 200_000));
+    it.book.look_ahead();
+    assert_eq!(it.packs(), 1);
+    fs::write(it.w.room.path().join("first"), text(99, 200_000)).unwrap();
+    let id = it.git(&["hash-object", "--no-filters", &it.w.room.path().join("first").display().to_string()]);
+    let there = || it.git_of(&["cat-file", "--batch-check"], &id);
+    fs::remove_file(it.w.root.join("secret.txt")).unwrap();
+    it.book.look_ahead();
+    assert!(there().contains("blob"), "{}", there());
+    it.ages();
+    // Each start of Nova looks at all files anew, and git makes the whole pack young for the first that it finds in it.
+    found_again(&it);
+    let was = it.size();
+    let went = it.shelf.sweeps(&|| true).unwrap();
+    assert!(there().contains("missing"), "{}", there());
+    assert!(went > 100_000 && went == was - it.size(), "{went} of {was}, and {} are there", it.size());
+    assert_eq!(it.packs(), 1);
+    // All others are there, and nothing is written again for them.
+    let run = it.turn("7.txt", "of the agent\n");
+    let look = it.book.look(it.w.thing, Span::Job(run), "").unwrap();
+    it.book.put_back(it.w.thing, Span::Job(run), &all(&look.files[0])).unwrap();
+    assert_eq!(fs::read_to_string(it.w.root.join("7.txt")).unwrap(), text(7, 2_000));
+    it.ages();
+    let was = it.packs();
+    it.shelf.sweeps(&|| true).unwrap();
+    assert_eq!(it.packs(), was, "all that is in it is needed");
+}
+
+/// This morning, and it is noon.
+fn found_again(it: &Kept) {
+    for pack in it.files().iter().filter(|it| it.extension().is_some_and(|it| it == "pack")) {
+        let hours = SystemTime::now() - Duration::from_secs(3 * 3_600);
+        fs::File::options().write(true).open(pack).unwrap().set_modified(hours).unwrap();
+    }
+}
+
+/// Nova was started anew, and somebody begins to work in the folder right after the clearing knew what is needed. A file is back
+/// that lay there long ago: git finds it and writes nothing.
+#[test]
+fn what_a_turn_finds_again_while_it_goes_on_stays() {
+    let mut begun = 0;
+    for asked in 1..=3 {
+        let it = Kept::of(World::plain());
+        (0..30).for_each(|n| it.w.write(&format!("{n}.txt"), text(n, 2_000)));
+        it.book.look_ahead();
+        assert_eq!(it.packs(), 1);
+        let (run, file) = (RunId::new(), it.w.root.join("7.txt"));
+        fs::remove_file(&file).unwrap();
+        it.book.look_ahead();
+        it.ages();
+        let (next, left) = (shelf(&it.w.room.path().join("other"), None), std::cell::Cell::new(asked));
+        let rests = || {
+            left.set(left.get() - 1);
+            if left.get() == 0 {
+                it.w.write("7.txt", text(7, 2_000));
+                next.book(&it.w.root).unwrap().begins(it.w.thing, run).unwrap();
+            }
+            true
+        };
+        next.sweeps(&rests).unwrap();
+        if left.get() > 0 {
+            continue;
+        }
+        begun += 1;
+        let book = next.book(&it.w.root).unwrap();
+        it.w.write("7.txt", "of the agent\n");
+        book.step(run, None, Some(&file), "so").unwrap();
+        book.ends(run).unwrap();
+        let look = book.look(it.w.thing, Span::Job(run), "").unwrap();
+        book.put_back(it.w.thing, Span::Job(run), &all(&look.files[0])).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), text(7, 2_000), "the turn began when it asked {asked} times");
+    }
+    assert!(begun > 1, "{begun}");
+}
+
+/// The computer went off while git wrote a pack, and that can be half of a large folder.
+#[test]
+fn half_a_pack_that_a_git_left_behind_goes_too() {
+    let it = Kept::new();
+    it.w.write("mine.txt", "of the person\n");
+    it.book.look_ahead();
+    let half = it.own().join("objects/pack/tmp_pack_Ab12Cd");
+    fs::create_dir_all(half.parent().unwrap()).unwrap();
+    fs::write(&half, text(1, 100_000)).unwrap();
+    it.shelf.sweeps(&|| true).unwrap();
+    assert!(half.exists(), "a git may just be writing it");
+    it.ages();
+    assert!(it.shelf.sweeps(&|| true).unwrap() > 90_000);
+    assert!(!half.exists());
 }
 
 /// Outside of a repository git reads the list of a pack as one with short names, and says no word when they are long. The first
