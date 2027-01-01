@@ -400,6 +400,57 @@ mod key_tests {
         tokio::join!(from.close(), host.close(), window.close());
     }
 
+    /// Somebody has the words and answers in place of the computer, with a link of their own.
+    #[tokio::test]
+    async fn a_false_computer_behind_the_words_learns_nothing_and_is_not_taken_in() {
+        let book = MemoryLookup::new();
+        let (host, liar, window) = tokio::join!(device(&book), device(&book), device(&book));
+        let _door = liar.door();
+        let (real, own) = (host.invite().await.expect("link"), liar.invite().await.expect("link"));
+        let words = Words::new();
+        let answers = async |link: &str| {
+            let teller = Teller::listens(&liar, words, DAY, link.to_owned()).await.expect("listens");
+            let (end, over) = oneshot::channel::<()>();
+            let tells = tokio::spawn(teller.tells(async { _ = over.await }));
+            let found = finds(&window, words, DAY).await;
+            end.send(()).expect("still there");
+            tells.await.expect("ends");
+            found
+        };
+        let link = answers(own.link()).await.expect("its link");
+        assert_eq!(link.as_str(), own.link());
+        let error = window.pair(&link, real.digits()).await.err().expect("these are not its digits");
+        assert_eq!(Unpaired::of(&error), Some(Unpaired::Digits));
+        assert!(window.devices().expect("list").is_empty() && window.pending().expect("list").is_empty());
+        assert!(liar.devices().expect("list").is_empty());
+        assert_eq!(host.invited().expect("offer").1, Invited::Open, "and the real one was asked nothing");
+        for link in ["", "nova://join/#", "https://nova.example/", &"a".repeat(LIMIT), &own.link().replace('.', "/")] {
+            let link = answers(link).await.expect("it is only carried");
+            assert!(window.pair(&link, real.digits()).await.is_err(), "{link:?}");
+        }
+        assert!(answers(&"a".repeat(LIMIT + 1)).await.is_err(), "too long");
+        tokio::join!(host.close(), liar.close(), window.close());
+    }
+
+    /// A relay sees the public half of every key that is open there, and not the words.
+    #[tokio::test]
+    async fn who_only_knows_the_public_key_gets_no_link() {
+        let book = MemoryLookup::new();
+        let (host, relay) = tokio::join!(device(&book), device(&book));
+        let words = Words::new();
+        let id = words.key(DAY).expect("key").public();
+        let teller = Teller::listens(&host, words, DAY, "a link".into()).await.expect("listens");
+        let (end, over) = oneshot::channel::<()>();
+        let tells = tokio::spawn(teller.tells(async { _ = over.await }));
+        let from = relay.aside(SecretKey::generate(), vec![], hears_one()).await.expect("end");
+        let got = async { takes(from.connect(id, ALPN).await.map_err(gone)?).await };
+        let got = timeout(Duration::from_secs(5), got).await.ok().and_then(Result::ok);
+        end.send(()).expect("still there");
+        tells.await.expect("ends");
+        tokio::join!(from.close(), host.close(), relay.close());
+        assert!(got.is_none(), "it has the link, and with it the three tries at the digits");
+    }
+
     /// Through a real relay and no other way: neither end has a socket that is open to its own network.
     #[cfg(feature = "relay-test")]
     #[tokio::test]
