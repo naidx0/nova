@@ -41,6 +41,33 @@ pub fn packed(mut all: Vec<One>) -> Vec<u8> {
 
 /// The other way. `None`: this is no such file.
 pub fn unpacked(bytes: &[u8]) -> Option<Vec<One>> {
+    ones(bytes).collect()
+}
+
+/// The same, one after the other. What is no such file ends with `None`.
+pub fn ones(bytes: &[u8]) -> Ones {
+    Ones(at_once(bytes).map_or_else(|| vec![None], |all| all.into_iter().map(Some).collect()).into_iter())
+}
+
+pub struct Ones(std::vec::IntoIter<Option<One>>);
+
+impl Ones {
+    /// How much of the file is still to be read.
+    #[cfg(test)]
+    fn left(&self) -> u64 {
+        0
+    }
+}
+
+impl Iterator for Ones {
+    type Item = Option<One>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.next()
+    }
+}
+
+fn at_once(bytes: &[u8]) -> Option<Vec<One>> {
     // The shipped bundle expands about fivefold. This is only a hint: larger results still grow.
     let mut all = Vec::with_capacity(bytes.len().min(1 << 20) * 5);
     DeflateDecoder::new(bytes).read_to_end(&mut all).ok()?;
@@ -147,7 +174,7 @@ impl One {
 /// These run on every system, because the kit changes on every system.
 #[cfg(test)]
 mod tests {
-    use super::{One, unpacked};
+    use super::{One, ones, unpacked};
 
     const FILES: [&[u8]; 2] = [include_bytes!("shaders.bin"), include_bytes!("shaders-small.bin")];
 
@@ -189,6 +216,18 @@ mod tests {
             for (index, (new, old)) in actual.iter().zip(&expected).enumerate() {
                 assert!(new == old, "different shader at {index}: {}", old.entry);
             }
+        }
+    }
+
+    /// All at once they took ten times the room of the file, and the heap of Windows keeps what a start needed for a moment:
+    /// 5 MB, for as long as that window was open.
+    #[test]
+    fn what_is_brought_is_unpacked_one_after_the_other() {
+        for bytes in FILES {
+            let mut ones = ones(bytes);
+            assert!(ones.next().flatten().is_some());
+            let left = ones.left() as f64 / bytes.len() as f64;
+            assert!(left > 0.8, "{:.0} % of the file was read for the first of them", 100.0 * (1.0 - left));
         }
     }
 
