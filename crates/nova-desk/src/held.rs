@@ -205,15 +205,23 @@ fn is_fresh(it: &Thing) -> bool {
 
 impl Rows {
     pub fn insert(&mut self, id: Uuid, mut held: Held) -> Option<Held> {
-        let old = self.all.remove(&id);
-        self.turned(old.as_deref(), Some(&held));
+        let its = self.all.remove(&id);
+        self.turned(its.as_deref(), Some(&held));
         held.turn = self.turns.all;
-        if let Some(old) = &old {
+        if let Some(old) = &its {
             self.by.goes_out(id, old);
         }
         self.by.goes_in(id, &held);
-        self.all.insert(id, Box::new(held));
-        old.map(|it| *it)
+        // One that only changes keeps its piece: that comes with each step of a session.
+        let (its, old) = match its {
+            Some(mut its) => {
+                let old = std::mem::replace(&mut *its, held);
+                (its, Some(old))
+            }
+            None => (Box::new(held), None),
+        };
+        self.all.insert(id, its);
+        old
     }
 
     pub fn remove(&mut self, id: &Uuid) -> Option<Held> {
