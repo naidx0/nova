@@ -455,6 +455,87 @@ fn lies((gpu, draws): (&Gpu, &mut Renderer), [wide, high]: [f64; 2], scale: f64,
     draws.render_to_image(gpu, &scene, &mut Document::new().fonts, w, h, scale as f32, Rgba::BLACK)
 }
 
+/// Only for this change, by hand: the ribbon as it was (`before.wgsl`) beside the one of now.
+#[test]
+#[ignore = "by hand"]
+fn it_is_the_same_ribbon_as_before() {
+    let gpu = crate::tests::gpu();
+    let mut draws = Renderer::new(&gpu);
+    made(&gpu, &mut draws);
+    let before = stencil_ui::gfx::register_paint(stencil_ui::gfx::PaintDesc {
+        label: "nova ribbon before",
+        wgsl: std::borrow::Cow::Borrowed(include_str!("before.wgsl")),
+        encode: Some(super::encode),
+    });
+    let mut told = format!("{} over {}, by the processor: {}\n", gpu.info.name, gpu.info.backend, gpu.info.software);
+    let (mut worst, mut bad, mut seen) = (0, vec![], 0);
+    let places = [
+        ("card", [232.0, 148.0]),
+        ("wide card", [371.0, 180.0]),
+        ("head", [764.0, 148.0]),
+        ("first start", [1160.0, 320.0]),
+        ("low", [500.0, 64.0]),
+    ];
+    let words = [
+        ("nowhere", Words::Nowhere, false),
+        ("beside", Words::Beside, false),
+        ("head", Words::Head, true),
+        ("below", Words::Below(64.0), false),
+        ("over", Words::Over, false),
+    ];
+    // The grounds of Night, Dusk, Black frame and Ultra black, and a lighter one.
+    let grounds = [[0x1b, 0x1b, 0x1d], [0x24, 0x1f, 0x22], [0x0c, 0x0c, 0x0d], [0, 0, 0], [0x3a, 0x3a, 0x3a]];
+    for (name, [wide, high]) in places {
+        for scale in [1.0, 1.5, 2.0] {
+            let (mut most, mut other, mut points) = (0, 0_usize, 0_usize);
+            for (n, (said, words, leaves)) in words.into_iter().enumerate() {
+                for (samples, whole) in [(1.0, 1.0), (2.0, 0.55), (3.0, 1.0), (3.0, 0.2)] {
+                    let rows = record(&Ask { wide, high, scale, words, leaves, samples, whole, grain: true });
+                    let ground = grounds[(n + samples as usize) % grounds.len()];
+                    let mut draw = |kind: Option<stencil_ui::gfx::PaintKind>| {
+                        let mut scene = Scene::new(Rgba8([ground[0], ground[1], ground[2], 255]));
+                        let paint = match (filled(&rows), kind) {
+                            (stencil_ui::gfx::Paint::Custom { data, tile, offset, .. }, Some(kind)) => {
+                                stencil_ui::gfx::Paint::Custom { kind, data, tile, offset }
+                            }
+                            (paint, _) => paint,
+                        };
+                        scene.fill(Rect::new(0.0, 0.0, wide as f32, high as f32), Radii::ZERO, &paint);
+                        let [w, h] = [wide, high].map(|it| (it * scale) as u32);
+                        let fonts = &mut Document::new().fonts;
+                        draws.render_to_image(&gpu, &scene, fonts, w, h, scale as f32, Rgba::BLACK)
+                    };
+                    let (now, was) = (draw(None), draw(Some(before)));
+                    seen += usize::from(coloured(&was) > 100);
+                    let apart = |(a, b): (&Rgba8, &Rgba8)| (0..4).map(|n| a.0[n].abs_diff(b.0[n])).max().unwrap();
+                    let all: Vec<u8> = now.pixels.iter().zip(&was.pixels).map(apart).collect();
+                    most = most.max(*all.iter().max().unwrap());
+                    other += all.iter().filter(|it| **it > 0).count();
+                    points += all.len();
+                    if all.iter().any(|it| *it > 1) {
+                        let many = all.iter().filter(|it| **it > 1).count();
+                        bad.push(format!("{name} at {scale}, {said}, {samples} samples, {whole}: {many} points"));
+                    }
+                    if (samples, whole) == (3.0, 1.0) {
+                        keeps(&format!("ribbon-{name}-{said}-{scale}-now"), &now);
+                        keeps(&format!("ribbon-{name}-{said}-{scale}-was"), &was);
+                    }
+                }
+            }
+            worst = worst.max(most);
+            told += &format!(
+                "{name} at {scale}: {other} of {points} points are another colour, by {most} of 255 at most\n"
+            );
+        }
+    }
+    println!("{told}");
+    if let Some(folder) = std::env::var_os("NOVA_PICTURES") {
+        std::fs::write(std::path::Path::new(&folder).join("the-same-ribbon.txt"), told).unwrap();
+    }
+    assert!(seen > 200, "only {seen} of 300 pictures had a ribbon, so this sees nothing");
+    assert!(bad.is_empty(), "{worst}: {}", bad.join("\n"));
+}
+
 /// Not a test: what the first ribbon of all takes, and what each takes that is drawn anew, with one, two and three samples along
 /// each edge of a dot, and what the same picture takes without it. `Look: windows:window:test(what_a_ribbon_takes)` writes it down.
 #[test]
