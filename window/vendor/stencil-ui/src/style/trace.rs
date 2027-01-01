@@ -465,7 +465,7 @@ impl Trace {
 			sheet,
 			line: rule.line,
 			column: rule.column,
-			media: rule.media,
+			media: rule.media.as_deref().copied(),
 			declarations,
 		}
 	}
