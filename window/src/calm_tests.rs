@@ -7,9 +7,10 @@ use nova_desk::{Lines, View};
 use nova_model::computer::Kind as Made;
 use nova_model::health::{Load, Span, Used};
 use nova_model::{
-    Down, Host, HostId, Kind, Mark, PROTOCOL, Row, StartId, Thing, ThingId, Work, Workspace, WorkspaceId,
+    Body, Call, CallState, Down, Ended, Host, HostId, Item, ItemId, Kind, Mark, PROTOCOL, Row, Said, Sent, StartId,
+    Thing, ThingId, Tool, Who, Why, Work, Workspace, WorkspaceId,
 };
-use stencil_ui::{Key, Modifiers, NodeId, ScrollBehavior};
+use stencil_ui::{InputEvent, Key, Modifiers, NodeId, ScrollBehavior, ScrollPhase};
 
 use crate::tests::Screen;
 
@@ -434,46 +435,49 @@ fn two_thousand() -> (Screen, Vec<Thing>, NodeId) {
     (s, all, list)
 }
 
+/// The middle and the longest of 120 pictures in milliseconds, what the window works for one, what drawing it takes and the card of
+/// that, how many of them came late, how many rows the kit measured for one in the list, and what all threads of this program
+/// worked for one. That last one tells whether something ran beside them: beside the first ones programs for the card can still be
+/// made. It says something only beside another version on the same machine: `window/tests/list_beside.py`.
+fn timed(s: &mut Screen, what: &str, mut does: impl FnMut(&mut Screen, usize)) {
+    const LATE: f64 = 1000.0 / 60.0;
+    let mut measured = 0;
+    let (mut works, mut draws, mut card, mut took, mut began) = (0.0, 0.0, 0.0, vec![], 0.0);
+    for n in 0..140 {
+        if n == 20 {
+            began = crate::tests::worked();
+        }
+        let it = s.moment_of(|s| does(s, n));
+        measured = measured.max(s.all(".list .as-high").len());
+        // The window's own work for this picture and the drawing of it, once what comes first is over.
+        if n >= 20 {
+            (works, draws, card) = (works + it.works, draws + it.draws, card + it.card);
+            took.push(it.works + it.draws);
+        }
+    }
+    let threads = (crate::tests::worked() - began) * 1000.0 / took.len() as f64;
+    took.sort_by(f64::total_cmp);
+    let late = took.iter().filter(|it| **it > LATE).count();
+    println!(
+        "MANY {what}: middle {:.2}, longest {:.2}, works {:.2}, draws {:.2}, card {:.2}, late {late} of {}, measured {measured}, threads {threads:.1}",
+        took[60],
+        took[119],
+        works / took.len() as f64,
+        draws / took.len() as f64,
+        card / took.len() as f64,
+        took.len()
+    );
+}
+
 /// What a list of 2,000 costs, two lines each: a step of the wheel, the same once more, one session that changes, fifty at once
-/// that change how they stand, and the wheel with the pointer away, for over the row where that rests a card can come. The middle
-/// and the longest of 120 pictures in milliseconds, how many of them came late, how many rows the kit measured for one, and what
-/// all threads of this program worked for one. That last one tells whether something ran beside them: beside the first ones
-/// programs for the card can still be made. It says something only beside another version on the same machine:
+/// that change how they stand, and the wheel with the pointer away, for over the row where that rests a card can come.
 /// `window/tests/list_beside.py`.
 #[test]
 #[ignore = "a measure"]
 fn two_thousand_sessions() {
-    const LATE: f64 = 1000.0 / 60.0;
     let (mut s, mut all, list) = two_thousand();
-    let mut timed = |s: &mut Screen, what: &str, does: &mut dyn FnMut(&mut Screen, usize)| {
-        let mut measured = 0;
-        let (mut works, mut draws, mut took, mut began) = (0.0, 0.0, vec![], 0.0);
-        for n in 0..140 {
-            if n == 20 {
-                began = crate::tests::worked();
-            }
-            let it = s.moment_of(|s| does(s, n));
-            measured = measured.max(s.all(".list .as-high").len());
-            // The window's own work for this picture and the drawing of it, once what comes first is over.
-            if n >= 20 {
-                (works, draws) = (works + it.works, draws + it.draws);
-                took.push(it.works + it.draws);
-            }
-        }
-        let threads = (crate::tests::worked() - began) * 1000.0 / took.len() as f64;
-        took.sort_by(f64::total_cmp);
-        let late = took.iter().filter(|it| **it > LATE).count();
-        println!(
-            "MANY {what}: middle {:.2}, longest {:.2}, works {:.2}, draws {:.2}, late {late} of {}, measured {measured}, threads {threads:.1}",
-            took[60],
-            took[119],
-            works / took.len() as f64,
-            draws / took.len() as f64,
-            took.len()
-        );
-    };
     for what in ["wheel", "again"] {
-        timed(&mut s, what, &mut |s, n| wheel(s, list, n));
+        timed(&mut s, what, |s, n| wheel(s, list, n));
         s.window.ui.scroll_to(list, 0.0, 0.0, ScrollBehavior::Instant);
         s.run(900.0);
     }
@@ -494,15 +498,129 @@ fn two_thousand_sessions() {
         2 => Mark::Fresh,
         _ => Mark::Seen,
     };
-    timed(&mut s, "one", &mut |s, n| change(s, &mut std::iter::once(5), &|_| stands(n)));
-    timed(&mut s, "fifty", &mut |s, n| change(s, &mut (0..100).step_by(2), &|at| stands(n + at / 2)));
+    timed(&mut s, "one", |s, n| change(s, &mut std::iter::once(5), &|_| stands(n)));
+    timed(&mut s, "fifty", |s, n| change(s, &mut (0..100).step_by(2), &|at| stands(n + at / 2)));
     s.over_nothing();
-    timed(&mut s, "away", &mut |s, n| wheel(s, list, 140 + n));
+    timed(&mut s, "away", |s, n| wheel(s, list, 140 + n));
 }
 
 /// The list stands 90 further down for each picture, and begins again long after the kit forgot what stood there.
 fn wheel(s: &mut Screen, list: NodeId, n: usize) {
     s.window.ui.scroll_to(list, 0.0, 400.0 + (n * 90 % 50_000) as f32, ScrollBehavior::Instant);
+}
+
+fn mine(text: String) -> Body {
+    Body::Said(Said {
+        by: Who::Me,
+        text,
+        files: vec![],
+        pick: None,
+        sent: Sent::Taken,
+        answers: vec![],
+        left_out: false,
+        chosen: vec![],
+    })
+}
+
+/// What an agent did in one turn: what was asked, two steps and an answer.
+fn turn(n: usize) -> [Body; 5] {
+    let step = |tool, target: String| {
+        let (state, took) = (CallState::Done, Some(1_200));
+        Body::Call(Call { tool, target, state, took, ..Call::default() })
+    };
+    let answer = format!(
+        "Part **{n}** rounds once, in `total.ts`.\n\n- The till rounds first\n- The receipt takes its number\n\nThat is all of it."
+    );
+    [
+        mine(format!("What does part {n} of the receipt say?")),
+        step(Tool::Read, format!("src/part-{n}.ts")),
+        step(Tool::Run, format!("npm test -- part-{n}")),
+        Body::Words { text: answer, done: true },
+        Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }),
+    ]
+}
+
+/// A talk in which so many turns are over, and one whose agent works and writes.
+pub struct Talk {
+    pub s: Screen,
+    pub thing: ThingId,
+    item: ItemId,
+    at: u64,
+}
+
+impl Talk {
+    pub fn of(turns: usize) -> Self {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        // It works on until somebody stops it: one that has ended has no light, and nothing to draw.
+        s.say("say Hello.\nwait");
+        s.until("an answer", |s| s.says(".answer").contains("Hello"));
+        let thing = s.window.nova.here().unwrap();
+        s.window.nova.by_itself();
+        let head = "Here it is.\n\n";
+        let mut bodies: Vec<Body> = (0..turns).flat_map(turn).collect();
+        bodies.push(mine("And all of it once more?".into()));
+        bodies.push(Body::Words { text: head.into(), done: false });
+        let mut item = ItemId::new();
+        let items = bodies.into_iter().zip(1..).map(|(body, n)| {
+            let id = ItemId::new();
+            item = id;
+            Item { id, thing, n, rev: 50, at: n as i64 * 1_000, run: None, stands: None, body }
+        });
+        let down = Down::Items { thing, rev: 50, items: items.collect(), older: Some(false), anew: true };
+        s.window.nova.hear(nova_desk::HERE, vec![down]);
+        s.run(2_000.0);
+        Self { s, thing, item, at: head.len() as u64 }
+    }
+
+    /// The agent writes on, as often as it does: in each twelfth picture.
+    pub fn writes(&mut self, n: usize) -> Vec<Down> {
+        if n % 12 != 0 {
+            return vec![];
+        }
+        let text = format!("- **Line {n}** of `an answer`, long enough to break in its middle in a narrow window.\n");
+        let (at, thing, item) = (self.at, self.thing, self.item);
+        self.at += text.len() as u64;
+        vec![Down::Grow { thing, item, at, text }]
+    }
+}
+
+pub fn hears(s: &mut Screen, said: Vec<Down>) {
+    if !said.is_empty() {
+        s.window.nova.hear(nova_desk::HERE, said);
+        s.pictures.invalidate();
+    }
+}
+
+/// The wheel where the pointer lies, and no picture yet.
+pub fn turns(s: &mut Screen, at: NodeId, dy: f32) {
+    let (x, y) = s.middle(at);
+    let (phase, mods) = (ScrollPhase::default(), Modifiers::default());
+    s.does(InputEvent::Wheel { x, y, dx: 0.0, dy, precise: true, phase, momentum: phase, mods });
+}
+
+/// What a long talk costs whose agent works: a turn of the wheel upwards from its end, the same once more, and words that stream
+/// there. Its box has the glass of a window that a card draws. `window/tests/list_beside.py --talk`.
+#[test]
+#[ignore = "a measure"]
+fn a_long_talk() {
+    let mut it = Talk::of(100);
+    let talk = it.s.one(".talk-scroll");
+    let y = |s: &Screen| s.window.ui.node(talk).scroll.y;
+    for what in ["wheel", "again"] {
+        let from = y(&it.s);
+        timed(&mut it.s, what, |s, _| turns(s, talk, -90.0));
+        let went = from - y(&it.s);
+        // A row that is seen for the first time gets its real height, so it is not 90 for each.
+        assert!(went > 10_000.0, "it went up by {went}");
+        // Further than it is long: to its end, for it gets higher where its rows are seen.
+        turns(&mut it.s, talk, 100_000.0);
+        it.s.run(900.0);
+        let left = it.s.window.ui.max_scroll(talk).y - y(&it.s);
+        assert!(left < 1.0, "{left} are left to its end");
+    }
+    let mut said: Vec<_> = (0..140).map(|n| it.writes(n)).collect();
+    timed(&mut it.s, "words", |s, n| hears(s, std::mem::take(&mut said[n])));
 }
 
 /// What the drawing of that list goes into: the same wheel over it, each time with one thing less to draw. By turns and four times,

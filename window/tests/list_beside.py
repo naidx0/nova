@@ -1,11 +1,12 @@
-"""What a list of 2,000 sessions costs, beside commits before, by turns.
+"""What a list of 2,000 sessions costs, or a long talk, beside commits before, by turns.
 
-    python window/tests/list_beside.py <a commit before>[,<another>] [--rounds 6] [--pieces] [--without-this]
+    python window/tests/list_beside.py <a commit before>[,<another>] [--rounds 6] [--talk | --pieces] [--without-this]
 
 It builds the tests of the window for each commit and for this one, always with the measure that lies here
 (`calm_tests::two_thousand_sessions`), and runs them by turns. Two computers are never compared, and neither are two runs. With a
 commit in between one sees whose it is.
 
+`--talk`: a talk of a hundred turns whose agent works, under the wheel and while its words stream (`calm_tests::a_long_talk`).
 `--pieces`: what the drawing of that list goes into, in each version (`calm_tests::what_the_list_is_drawn_for`).
 `--without-this`: only those commits, so that one sees what the change of another branch does before it is joined.
 """
@@ -16,7 +17,7 @@ MEASURE = "window/src/calm_tests.rs"
 DRAW = "    fn draw(&mut self) -> f64 {\n"
 CARD = "    pub fn card(&mut self) -> &mut stencil_ui::gfx::Renderer {\n        &mut self.draws.get_or_insert_with(renders).1\n    }\n\n"
 PIECE = re.compile(r"LIST ([^:]+): ([\d. ]+)")
-LINE = re.compile(r"MANY (\w+): middle ([\d.]+), longest ([\d.]+), works ([\d.]+), draws ([\d.]+), late (\d+) of (\d+), measured (\d+), threads ([\d.]+)")
+LINE = re.compile(r"MANY (\w+): middle ([\d.]+), longest ([\d.]+), works ([\d.]+), draws ([\d.]+), card ([\d.]+), late (\d+) of (\d+), measured (\d+), threads ([\d.]+)")
 
 
 def run(*args, **more):
@@ -50,14 +51,14 @@ def built(commit, room):
     return to
 
 
-def beside(commits, rounds, pieces, this):
+def beside(commits, rounds, pieces, talk, this):
     room = pathlib.Path(tempfile.mkdtemp(prefix="list-"))
     try:
         all_ = {**{it[:8]: built(it, room) for it in commits}, **({"this": built(None, room)} if this else {})}
         seen = {}
         # No program with our code starts without a place of its own (`tools/apart`).
         own = {**os.environ, "NOVA_SETUP_TRY": str(room / "own")}
-        measure, line = ("what_the_list_is_drawn_for", PIECE) if pieces else ("two_thousand_sessions", LINE)
+        measure, line = ("what_the_list_is_drawn_for", PIECE) if pieces else ("a_long_talk" if talk else "two_thousand_sessions", LINE)
         for n in range(rounds):
             for name in list(all_)[:: 1 if n % 2 else -1]:
                 words = run(all_[name], f"calm_tests::{measure}", "--exact", "--ignored", "--nocapture", "--test-threads=1",
@@ -73,13 +74,14 @@ def beside(commits, rounds, pieces, this):
                     print(f"{what:22} {name:9} drawing {draws:6.2f} ms  card {card:6.2f}  all threads {threads:6.1f}  kit {kit:5.2f}"
                           f"  passes {passes:5.1f}  draws {calls:5.1f}  new textures {new:5.2f}")
             return
-        print(f"\n2,000 sessions, {rounds} rounds by turns, ms of one picture, the middle of the rounds. Late: longer than 16.7."
+        print(f"\n{'A talk of a hundred turns whose agent works' if talk else '2,000 sessions'}, {rounds} rounds by turns, ms of one picture,"
+              " the middle of the rounds. Late: longer than 16.7. The card: what it takes of the drawing, and 0 where it does not tell."
               " All threads: what they worked for one, also beside it")
-        for what in ["wheel", "again", "one", "fifty", "away"]:
+        for what in dict.fromkeys(what for what, _ in seen):
             for name in all_:
-                middle, longest, works, draws, late, of, measured, threads = zip(*seen[what, name])
+                middle, longest, works, draws, card, late, of, measured, threads = zip(*seen[what, name])
                 print(f"{what:6} {name:9} middle {statistics.median(middle):6.2f} ({min(middle):.2f} to {max(middle):.2f})"
-                      f"  the window's work {statistics.median(works):6.2f}  drawing {statistics.median(draws):6.2f}"
+                      f"  the window's work {statistics.median(works):6.2f}  drawing {statistics.median(draws):6.2f}  the card {statistics.median(card):6.2f}"
                       f"  longest {statistics.median(longest):6.2f}, of all {max(longest):6.2f}  late {sum(late):.0f} of {sum(of):.0f}"
                       f"  rows measured in one, at most {max(measured):.0f}  all threads {statistics.median(threads):6.1f}")
     finally:
@@ -91,7 +93,9 @@ if __name__ == "__main__":
     ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ask.add_argument("before", help="one commit, or several with a comma between")
     ask.add_argument("--rounds", type=int, default=6)
-    ask.add_argument("--pieces", action="store_true")
+    which = ask.add_mutually_exclusive_group()
+    which.add_argument("--talk", action="store_true")
+    which.add_argument("--pieces", action="store_true")
     ask.add_argument("--without-this", action="store_true")
     ask = ask.parse_args()
-    beside(ask.before.split(","), ask.rounds, ask.pieces, not ask.without_this)
+    beside(ask.before.split(","), ask.rounds, ask.pieces, ask.talk, not ask.without_this)
