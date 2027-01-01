@@ -151,8 +151,8 @@ fn words_that_were_typed_stay_when_the_line_breaks_and_an_older_look_does_not_ta
     assert_eq!(w.all[LAPTOP].wrote.as_ref().unwrap()[0].says.text, "Page four is right.");
 }
 
-/// The line breaks while its words are on their way, and for more than a minute there is none. Nobody knows that the computer with
-/// the mailbox is away, and the letter does not say it.
+/// Its words were on their way when the window had to make a new line, and for more than a minute there is none. Nobody knows that
+/// the computer with the mailbox is away, and the letter does not say it. Until then the line kept them, and nothing was lost.
 #[test]
 fn a_letter_does_not_say_of_a_computer_that_only_does_not_answer_that_it_is_away() {
     let mut w = World::new();
@@ -170,6 +170,9 @@ fn a_letter_does_not_say_of_a_computer_that_only_does_not_answer_that_it_is_away
         (it.it.says.text.clone(), it.wrong.clone())
     };
     let text = || "Page four is right.".to_owned();
+    assert_eq!(says(&w), (text(), String::new()), "they wait in the line");
+    w.app.link_anew(&mut w.all, LAPTOP);
+    w.app.desk.writing_turn();
     assert_eq!(says(&w), (text(), "Connecting to Laptop".into()));
     for _ in 0..14 {
         w.app.now += 5_000;
