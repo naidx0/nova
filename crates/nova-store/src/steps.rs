@@ -370,6 +370,23 @@ fn answers_go_into_the_index_together() {
     assert_eq!(pages(&store), 0, "the long one waited");
 }
 
+/// Each step of an agent changes the row of its session a few times.
+#[test]
+fn a_session_that_changes_is_looked_up_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&folder.path().join("nova.db")).unwrap();
+    let thing = Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Room, "One".into(), 1);
+    let id = thing.id;
+    store.write(Keep::Soon, |w| w.put_thing(thing)).unwrap();
+    let looks = |store: &Store| {
+        let look = store.db.prepare_cached("SELECT json FROM rows WHERE id = ?").unwrap();
+        look.reset_status(rusqlite::StatementStatus::Run)
+    };
+    looks(&store);
+    store.write(Keep::Soon, |w| w.change_thing(id, |it| it.line = "Reads the till".into())).unwrap();
+    assert_eq!(looks(&store), 1);
+}
+
 /// The engine starts again while a window stands open. That has all up to the end of the last run, and waits for the answer.
 #[test]
 fn who_has_all_up_to_the_end_of_the_last_run_costs_no_look_at_every_row() {
