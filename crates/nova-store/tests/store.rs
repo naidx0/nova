@@ -1864,19 +1864,23 @@ fn what_waits_for_the_index_is_found_whatever_came_between() {
     words(&mut store, goes, "marzipan and quartz", true);
     words(&mut store, hurt, "quartz that breaks", true);
     words(&mut store, hurt, "quartz that is whole", true);
+    let grows = words(&mut store, hurt, "a short beryl", true);
+    let long = format!("topaz {}", "and so on ".repeat(nova_store::PAGE / 10));
     store
         .write(Keep::Soon, |w| {
-            let mut item = w.item(other)?.unwrap();
-            item.body = Body::Words { text: "a second opal".into(), done: true };
-            w.put_item(item)?;
+            for (id, text) in [(other, "a second opal"), (grows, &*long)] {
+                let mut item = w.item(id)?.unwrap();
+                item.body = Body::Words { text: text.into(), done: true };
+                w.put_item(item)?;
+            }
             w.delete_thing(goes)
         })
         .unwrap();
     // Killed before any of it went in.
     drop(store);
     let db = rusqlite::Connection::open(&file).unwrap();
-    let waits = || db.query_row("SELECT count(*) FROM words_left", [], |r| r.get::<_, i64>(0)).unwrap();
-    assert_eq!(waits(), 4, "what is deleted does not wait");
+    let waits = || db.query_row("SELECT count(*) FROM words_wait", [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(waits(), 4, "what is deleted does not wait, and what is long went in at once");
     assert_eq!(db.execute("UPDATE items SET json = '{' WHERE json LIKE '%that breaks%'", []).unwrap(), 1);
     let mut store = Store::open(&file).unwrap();
     store.indexes(nova_store::PAGE).unwrap();
@@ -1887,6 +1891,29 @@ fn what_waits_for_the_index_is_found_whatever_came_between() {
     let found = |text: &str| find.find(text, 9).unwrap().into_iter().map(|it| it.around).collect::<Vec<_>>();
     assert_eq!(found("quartz"), ["quartz that is whole", "the first quartz"]);
     assert_eq!((found("onyx").len(), found("opal").len(), found("marzipan").len()), (0, 1, 0));
+    assert_eq!((found("beryl").len(), found("topaz").len()), (0, 1));
+}
+
+/// Words that are damaged in the index are not found. That is no reason to put all the work aside and to begin anew.
+#[test]
+fn damage_to_the_index_costs_no_start() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let it = thread(&mut store, "stays");
+    // The sixteenth piece of the index puts all of them together, and reads them for that. The name is the first.
+    for n in 0..14 {
+        words(&mut store, it, &format!("number {n}"), true);
+        store.indexes(1).unwrap();
+    }
+    words(&mut store, it, "the first quartz", true);
+    drop(store);
+    let db = rusqlite::Connection::open(&file).unwrap();
+    // The first ones are its counts and the list of its pieces.
+    assert_eq!(db.execute("UPDATE words_data SET block = x'ffffffffffffffff' WHERE id > 10", []).unwrap(), 15);
+    drop(db);
+    let store = Store::open(&file).unwrap();
+    assert_eq!(store.aside(), None);
+    assert_eq!(store.rows(0).unwrap().len(), 1);
 }
 
 /// A person goes back to an earlier version after this one was killed. That one knows nothing of what waits, but each since 0.0.4

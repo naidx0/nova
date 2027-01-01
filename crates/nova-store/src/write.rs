@@ -180,7 +180,7 @@ impl Write<'_> {
     pub fn delete_thing(&mut self, thing: ThingId) -> Result<()> {
         let Some(key) = key(&self.db, thing.0)? else { return Ok(()) };
         self.db.execute("DELETE FROM words WHERE rowid = ?", [key * PLACES])?;
-        self.db.execute("DELETE FROM words_left WHERE key BETWEEN ? AND ?", [key * PLACES, (key + 1) * PLACES - 1])?;
+        self.db.execute("DELETE FROM words_wait WHERE key BETWEEN ? AND ?", [key * PLACES, (key + 1) * PLACES - 1])?;
         for of in ["turns", "talks", "leftovers", "renamed", "waits", "chains", "sources"] {
             self.db.execute(&format!("DELETE FROM {of} WHERE thing = ?"), [thing.0])?;
         }
@@ -266,7 +266,7 @@ impl Write<'_> {
     /// These items with all that is kept beside them.
     fn drop_items(&mut self, range: [i64; 2], ids: Vec<Uuid>) -> Result<()> {
         self.db.prepare_cached("DELETE FROM words WHERE rowid BETWEEN ? AND ?")?.execute(range)?;
-        self.db.prepare_cached("DELETE FROM words_left WHERE key BETWEEN ? AND ?")?.execute(range)?;
+        self.db.prepare_cached("DELETE FROM words_wait WHERE key BETWEEN ? AND ?")?.execute(range)?;
         self.db.prepare_cached("DELETE FROM message_revs WHERE item BETWEEN ? AND ?")?.execute(range)?;
         self.db.prepare_cached("DELETE FROM ends WHERE item BETWEEN ? AND ?")?.execute(range)?;
         {
@@ -381,10 +381,14 @@ impl Write<'_> {
     fn keep_item(&mut self, item: &Item) -> Result<()> {
         let key = save(&self.db, item)?;
         match looked_for(&item.body) {
-            Some(text) if text.len() >= PAGE => index(&self.db, key, text)?,
+            Some(text) if text.len() >= PAGE => {
+                self.db.prepare_cached("DELETE FROM words_wait WHERE key = ?")?.execute([key])?;
+                index(&self.db, key, text)?;
+            }
             Some(text) => {
-                let more = self.db.prepare_cached("INSERT OR IGNORE INTO words_left VALUES (?)")?.execute([key])?;
-                self.left += more * text.len().max(SHORT);
+                let more =
+                    "INSERT INTO words_wait VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET text = ?2 WHERE text != ?2";
+                self.left += self.db.prepare_cached(more)?.execute(params![key, text])? * text.len().max(SHORT);
             }
             None => {}
         }
@@ -618,7 +622,7 @@ fn out<T: InRow + DeserializeOwned>(row: &rusqlite::Row) -> rusqlite::Result<Opt
 }
 
 /// The words of a message and of an answer that is whole.
-pub(crate) fn looked_for(body: &Body) -> Option<&str> {
+fn looked_for(body: &Body) -> Option<&str> {
     match body {
         Body::Said(said) => Some(nova_model::own_words(&said.text)),
         Body::Words { text, done: true } => Some(text),
@@ -626,7 +630,7 @@ pub(crate) fn looked_for(body: &Body) -> Option<&str> {
     }
 }
 
-pub(crate) fn index(db: &Connection, key: i64, text: &str) -> Result<()> {
+fn index(db: &Connection, key: i64, text: &str) -> Result<()> {
     db.prepare_cached("INSERT OR REPLACE INTO words (rowid, text) VALUES (?, ?)")?.execute(params![key, text])?;
     Ok(())
 }
