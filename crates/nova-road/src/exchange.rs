@@ -44,11 +44,11 @@ pub enum Unpaired {
 impl std::fmt::Display for Unpaired {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::Digits => "These are not the right digits",
-            Self::Spent => "This link works no more. Ask for a new one",
-            Self::Silent => "The other computer does not answer",
-            Self::Offline => "This computer has no internet",
-            Self::Words => "No computer shows these words now",
+            Self::Digits => "Wrong code",
+            Self::Spent => "This link has expired. Ask for a new one",
+            Self::Silent => "The other computer isn't responding",
+            Self::Offline => "This computer is offline",
+            Self::Words => "No computer is showing these words right now",
         })
     }
 }
@@ -72,7 +72,7 @@ impl From<Unpaired> for io::Error {
 }
 
 pub(crate) fn refused<E>(_: E) -> io::Error {
-    io::Error::new(io::ErrorKind::PermissionDenied, "Nova could not pair these devices.")
+    io::Error::new(io::ErrorKind::PermissionDenied, "Couldn't connect these devices.")
 }
 
 /// The exporter is unique to this TLS connection, even between the same two devices.
