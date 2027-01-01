@@ -590,6 +590,7 @@ fn with_browsers(s: &mut Screen) {
 
 const JARS: &str = "How many jars are left in the stock list?";
 const BOOKS: &str = "Is the rent for December in the books?";
+const SUNDAYS: &str = "We open on Sundays from March on. Make a plan for that.";
 const CLOSE: &str = "Is the stock list closed for this year?";
 const ORDERS: &str = "Put this month's orders into the stock list.";
 
@@ -602,6 +603,22 @@ fn two_windows() -> Screen {
         (JARS, borrow("Stock list") + "\nsay There are 412 jars left."),
         (ORDERS, borrow("Order form") + "\nwait"),
         (BOOKS, borrow("Excel") + "\nsay Yes, the rent is paid."),
+        (
+            SUNDAYS,
+            format!(
+                "call plan {}\nsay Here is how I would do it.",
+                json!({
+                    "title": "Open the shop on Sundays too",
+                    "why": "The hours stand in three places now, and the form takes no order for a Sunday.",
+                    "steps": [
+                        {"words": "Keep the hours in one file that all pages read"},
+                        {"words": "Show Sunday on the page with the hours"},
+                        {"words": "Let the order form take a Sunday"},
+                        {"words": "Run the tests and try it on a phone"},
+                    ],
+                })
+            ),
+        ),
         (CLOSE, "call read {\"what\":\"Stock list\"}\nwait".to_owned()),
     ];
     let does: serde_json::Map<_, _> = does.into_iter().map(|(said, does)| (said.into(), json!(does))).collect();
@@ -611,6 +628,22 @@ fn two_windows() -> Screen {
     s.until("it rests", |s| s.window.nova.desk.running().is_empty());
     lies_open(&mut s, vec![window(1, "Order form", None), window(3, "Stock list", None)]);
     s
+}
+
+/// 148: before a plan starts one says something about a single step of it.
+#[test]
+#[ignore = "pictures to look at"]
+fn a_plan_is_offered_and_one_step_is_talked_about() {
+    each("148-plan", two_windows, |it| {
+        it.s.say(SUNDAYS);
+        it.s.until("the plan", |s| !s.all(".plan-comes").is_empty() && s.window.nova.desk.running().is_empty());
+        it.s.run(600.0);
+        it.shot("1-offer");
+        assert!(it.press(&[".plan-names li:nth-child(2) button"]));
+        it.s.types("The time has to stand there in both languages");
+        it.s.run(300.0);
+        it.shot("2-one-step");
+    });
 }
 
 /// 101: a program is lent, used and taken back.

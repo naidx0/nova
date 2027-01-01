@@ -797,7 +797,7 @@ fn a_plan_comes_at_the_box_and_is_said_once() {
     );
     let sign = shop.s.one(".plan-comes .asked .plan-strokes");
     assert_eq!(super::strokes::says(&shop.s.window.ui, sign), [0, 0, 4], "nothing of it is done");
-    let buttons: Vec<_> = shop.s.all(".plan-comes button").into_iter().map(|it| name(&shop.s, it)).collect();
+    let buttons: Vec<_> = shop.s.all(".plan-starts button").into_iter().map(|it| name(&shop.s, it)).collect();
     assert_eq!(buttons, ["Start", "Change", "Dismiss"]);
     nameless(&mut shop.s);
     // It is one shape with the box and as wide as a question.
@@ -2058,6 +2058,37 @@ fn without_room_the_plan_goes_and_comes_back_and_the_talk_stays_where_it_is() {
     let now = first(&mut shop);
     assert!(was.0 == now.0 && (was.1 - now.1).abs() < 1.0, "it is where it was: {was:?}, now {now:?}");
     assert!(is_narrow(&mut shop), "{:?}", side(&mut shop));
+}
+
+/// Before one starts a plan one can say something about a single step, as in Grok Build (148). The agent writes it anew.
+#[test]
+fn a_press_on_a_step_of_the_offer_lets_one_say_something_about_it() {
+    let mut shop = Shop::unopened(sundays());
+    let home = shop.home;
+    let typed = |shop: &Shop| shop.s.window.ui.input_value(shop.s.one(&format!("#{}", box_id(home)))).to_owned();
+    assert!(shop.s.says(".plan-comes").contains("People ask for it every week"), "why it is so");
+    let hint = |shop: &Shop| {
+        let field = shop.s.one(&format!("#{}", box_id(home)));
+        shop.s.window.ui.attr(field, "placeholder").and_then(|it| it.text()).unwrap().trim().to_owned()
+    };
+    assert_eq!(hint(&shop), "Or say what to change");
+    nameless(&mut shop.s);
+    shop.press(".plan-names li:nth-child(2) button");
+    shop.types("Also in the app");
+    assert_eq!(typed(&shop), "Step 2: Also in the app");
+    // One that was pressed by mistake goes, and nothing that was written does.
+    shop.press(".plan-names li:nth-child(3) button");
+    shop.press(".plan-names li:nth-child(4) button");
+    shop.types("Who looks?");
+    assert_eq!(typed(&shop), "Step 2: Also in the app\nStep 4: Who looks?");
+    shop.press(".plan-names li:nth-child(2) button");
+    assert_eq!(typed(&shop), "Step 2: Also in the app\nStep 4: Who looks?", "it is there already");
+    assert!(!shop.plan().begun(), "nothing starts by that");
+    shop.s.key(Key::Enter, NONE);
+    shop.s.until("it is said", |s| s.says(".said").contains("Step 4: Who looks?"));
+    assert!(!shop.there(".plan-comes"), "the agent answers first");
+    shop.s.run(300.0);
+    assert_ne!(hint(&shop), "Or say what to change");
 }
 
 #[test]
