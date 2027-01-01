@@ -490,3 +490,41 @@ async fn what_comes_of_a_helper_is_no_answer_to_its_question() {
     let heard: Vec<_> = told(folder.path()).into_iter().filter(|it| it.contains(GOES_ON)).collect();
     assert!(heard.is_empty(), "its question is open, and it is told to go on: {heard:#?}");
 }
+
+/// Nova was about to tell it what ended with the engine, and the person stops it there. Nothing goes on, also not after one
+/// more end, and with their next words it hears what it lost.
+#[tokio::test]
+async fn a_stop_before_it_heard_what_it_lost_holds_and_it_hears_that_later() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", Duration::ZERO);
+    let host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "check").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let call = Call { tool: Tool::Run, target: "cargo test".into(), behind: true, ..Call::default() };
+    p.tell(Event::Call { part: "job".into(), call }).await;
+    p.tell(Event::Left(1, vec!["cargo test".into()])).await;
+    p.end(key, Why::Done).await;
+    w.until("its end", |w| w.ends(thing).len() == 1).await;
+    drop((w, host));
+    a.slow.store(20_000, SeqCst);
+    let host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    w.look_at(thing).await;
+    w.until("it goes on", |w| w.things.contains_key(&thing) && w.busy(thing)).await;
+    w.ok(Act::Stop { thing }).await;
+    w.until("it is stopped", |w| !w.busy(thing) && w.ends(thing) == [Why::Done, Why::Stopped]).await;
+    drop((w, host));
+    let (a, mut programs) = Puppet::new("a", Duration::ZERO);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    w.look_at(thing).await;
+    w.wait(1_500).await;
+    assert!(programs.none(), "it goes on after a stop");
+    w.say(thing, "What is the time?").await;
+    let (_, text) = begins(&mut programs.next().await).await;
+    assert!(text.contains("what you waited for ended with it") && text.contains("cargo test"), "{text}");
+    assert!(!text.contains("go on"), "{text}");
+}
