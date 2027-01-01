@@ -277,7 +277,8 @@ fn what_one_leaves_is_not_offered_again_and_can_still_be_chosen() {
     let road = b.window.nova.desk.own_computers().into_iter().filter_map(|it| it.1.road).find(|it| *it != HERE);
     let (road, fits) = (road.unwrap().to_owned(), extensions::fits(&b.window.nova));
     b.window.nova.act(|d| d.carry_from(&road, fits, true));
-    b.until("nothing new", |s| s.says(".whole-line").contains("Nothing new"));
+    let knows = |s: &Screen| s.window.nova.desk.carrying(&road).is_some_and(|it| !it.looks());
+    b.until("nothing new", |s| knows(s) && s.says(".whole-line").contains("Nothing new"));
     b.press("#its-choose");
     b.until("what it has", |s| !s.all("#yes-picks").is_empty());
     b.run(400.0);
