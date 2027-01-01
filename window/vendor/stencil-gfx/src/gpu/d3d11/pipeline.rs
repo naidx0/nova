@@ -317,6 +317,7 @@ pub(super) struct PipelineInner {
 	pub vertex_index:   bool,
 	/// The vertex stage reads `instance_index`.
 	pub instance_index: bool,
+	pub trial: String,
 }
 
 /// Nova: what a pipeline draws with.
@@ -721,6 +722,7 @@ pub(super) fn pipeline(
 		strides,
 		vertex_index: made.vertex_index.is_some(),
 		instance_index: made.instance_index.is_some(),
+		trial: format!("{} {} {:?} {:?}", desc.label, desc.fragment, desc.constants, desc.blend.is_some()),
 	})))
 }
 
