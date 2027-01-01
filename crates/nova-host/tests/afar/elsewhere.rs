@@ -1290,3 +1290,173 @@ mod writes {
         assert_eq!(it.told(0), told);
     }
 }
+
+/// The last reading: what the mends of the first one leave open, and the whole way as a person goes it.
+mod again {
+    use super::*;
+
+    async fn goes(near: &mut Seat, old: ThingId) -> ThingId {
+        let (new, host) = (ThingId::new(), desk(near, old).await.host);
+        near.does(Act::GoElsewhere { thing: old, new, on: Some(host) }).await;
+        new
+    }
+
+    fn go(it: &Two) {
+        std::fs::write(it.folders[0].path().join("go"), "").unwrap();
+    }
+
+    /// A helper has a helper of its own. That one works in the folder too.
+    #[tokio::test]
+    async fn nobody_deeper_down_works_on_here_after_it_went() {
+        let (it, mut near, mut far) = Two::new().await;
+        near.open(it.boss);
+        let deep = format!("{}\nsay Given on", tool("start", json!({"name": "Deep", "words": "hold\nsay Forty two"})));
+        near.does(say(
+            it.boss,
+            &format!("{}\nsay On it", tool("start", json!({"name": "Counts", "words": deep}))),
+            How::Next,
+        ))
+        .await;
+        let first = helper(&mut near, it.boss, "Counts").await.id;
+        let deep = helper(&mut near, first, "Deep").await.id;
+        until_told(&it, 0, "hold").await;
+        until_row(&mut near, first, "it gave it on", |it| it.line == "Waits for Deep").await;
+        near.does(Act::Stop { thing: first }).await;
+        until_row(&mut near, first, "it is stopped", |it| !it.busy()).await;
+        quiet(&mut near).await;
+        let new = goes(&mut near, it.boss).await;
+        quiet(&mut near).await;
+        quiet(&mut near).await;
+        let (went, works) = (way(&rows(&near)[&it.boss]) == Some(Leaving::Went), rows(&near)[&deep].busy());
+        assert!(works && !went, "went {went}, the helper of its helper works {works}");
+        go(&it);
+        gone(&mut near, &mut far, (it.boss, new)).await;
+        until_row(&mut near, deep, "it rests", |it| !it.busy()).await;
+        let says = near.says(deep, "say Once more").await;
+        quiet(&mut near).await;
+        assert!(matches!(says, Outcome::No(_)), "it works on here for one that went: {says:?}");
+    }
+
+    /// A helper asks the person. It is waited for, also after Stop, and its question can be answered here as long as it stands.
+    #[tokio::test]
+    async fn what_a_helper_asks_is_answered_before_it_goes() {
+        let (it, mut near, mut far) = Two::new().await;
+        near.open(it.boss);
+        let words = json!({"name": "Counts", "words": tool("ask", json!({"question": "Which till?"}))});
+        near.does(say(it.boss, &format!("{}\nsay On it", tool("start", words)), How::Next)).await;
+        let helper = helper(&mut near, it.boss, "Counts").await.id;
+        until_row(&mut near, helper, "it asks", |it| it.mark == Mark::Asks).await;
+        until_row(&mut near, it.boss, "its turn is over", |it| it.line == "Waits for Counts").await;
+        let new = goes(&mut near, it.boss).await;
+        near.does(Act::Stop { thing: it.boss }).await;
+        quiet(&mut near).await;
+        assert_eq!(way(&rows(&near)[&it.boss]), Some(Leaving::Waits));
+        near.open(helper);
+        let asks =
+            |s: &Seat| s.items().into_iter().find_map(|i| if let Body::Ask(it) = i.body { Some(it.id) } else { None });
+        until(&mut near, "its question", |s| asks(s).is_some()).await;
+        near.does(Act::Answer { ask: asks(&near).unwrap(), answer: Answer::Words("say Left".into()) }).await;
+        gone(&mut near, &mut far, (it.boss, new)).await;
+        assert!(!rows(&near).values().any(|it| it.mark == Mark::Asks || it.busy()), "nobody asks or works here");
+    }
+
+    /// From the press to the talk over there and back, with a plan, a helper and a message that waits.
+    #[tokio::test]
+    async fn the_whole_way_there_and_back() {
+        let (it, mut near, mut far) = Two::new().await;
+        near.open(it.boss);
+        let steps = json!([{"words": "say Counted", "helper": true}, {"words": "say Next"}]);
+        asks(&mut near, it.boss, &tool("plan", json!({"title": "Till", "steps": steps}))).await;
+        until(&mut near, "the plan", |s| plan(s).is_some()).await;
+        until_row(&mut near, it.boss, "its turn is over", |it| !it.busy()).await;
+        let words = format!("{}\nhold\nsay On it", tool("start", json!({"name": "Counts", "words": "say Forty two"})));
+        near.does(say(it.boss, &words, How::Next)).await;
+        helper(&mut near, it.boss, "Counts").await;
+        until_told(&it, 0, "hold").await;
+        near.does(say(it.boss, "say The message that waited", How::Next)).await;
+        wrote(&it, 0, "till.txt", "counted\n");
+        let place = desk(&mut near, it.boss).await;
+        println!("{place:?}");
+        let new = goes(&mut near, it.boss).await;
+        quiet(&mut near).await;
+        assert_eq!(way(&rows(&near)[&it.boss]), Some(Leaving::Waits));
+        assert!(!rows(&far).contains_key(&new));
+        go(&it);
+        gone(&mut near, &mut far, (it.boss, new)).await;
+        far.open(new);
+        until_row(&mut far, new, "the message goes over there", |it| {
+            !it.busy() && it.line == "The message that waited"
+        })
+        .await;
+        let said = all_said(&far.items(), new);
+        println!("{said:#?}");
+        let many = |said: &[(u64, String)], what: &str| said.iter().filter(|it| it.1 == what).count();
+        for what in ["On it", "say The message that waited", "The message that waited"] {
+            assert_eq!(many(&said, what), 1, "{what}");
+        }
+        quiet(&mut near).await;
+        assert!(
+            !all_said(&near.items(), it.boss).iter().any(|it| it.1 == "The message that waited"),
+            "it went here too"
+        );
+        let row = &rows(&far)[&new];
+        assert_eq!((row.name.as_str(), way(row)), (rows(&near)[&it.boss].name.as_str(), None));
+        asks(&mut far, new, "say Two").await;
+        until_row(&mut far, new, "it rests", |it| !it.busy() && it.line == "Two").await;
+        it.wire.both.store(true, SeqCst);
+        let all = places(&mut far, new).await.unwrap();
+        let host = all.iter().find(|it| it.why.is_none()).map(|it| it.host).expect("the first one");
+        let back = ThingId::new();
+        far.does(Act::GoElsewhere { thing: new, new: back, on: Some(host) }).await;
+        gone(&mut far, &mut near, (new, back)).await;
+        near.open(back);
+        asks(&mut near, back, "say Three").await;
+        until_row(&mut near, back, "it goes on", |it| !it.busy() && it.line == "Three").await;
+        let said = all_said(&near.items(), back);
+        println!("{said:#?}\n{:#?}", notes(&it, 0, back).await);
+        for what in ["On it", "The message that waited", "Two", "Three"] {
+            assert_eq!(many(&said, what), 1, "{what}");
+        }
+        let now = rows(&near);
+        println!(
+            "{:?}",
+            now.values()
+                .map(|it| (&it.name, &it.line, way(it), it.mark.clone(), it.from.is_some()))
+                .collect::<Vec<_>>()
+        );
+        let writes = [(&mut near, it.boss, false), (&mut far, new, false)];
+        for (seat, of, can) in writes {
+            assert_eq!(matches!(seat.says(of, "say Late").await, Outcome::Ok), can);
+        }
+    }
+
+    /// It goes on here because that computer was given away, and then the two are paired once more. What waited is said once
+    /// here, and nothing closes it again.
+    #[tokio::test]
+    async fn one_that_goes_on_here_again_stays_open_when_the_two_are_paired_again() {
+        for began in [false, true] {
+            let (it, mut near, mut far) = Two::new().await;
+            it.wire.yours.store(if began { 2 } else { 1 }, SeqCst);
+            let new = goes(&mut near, it.boss).await;
+            until_row(&mut near, it.boss, "it is closed here", |it| way(it) == Some(Leaving::Closed)).await;
+            quiet(&mut far).await;
+            it.wire.cut();
+            it.wire.paired.store(false, SeqCst);
+            until_row(&mut near, it.boss, "it is lost", |it| way(it) == Some(Leaving::Lost)).await;
+            near.does(Act::GoElsewhere { thing: it.boss, new, on: None }).await;
+            near.does(say(it.boss, "say Mine", How::Next)).await;
+            until_row(&mut near, it.boss, "it goes on", |it| it.line == "Mine").await;
+            it.wire.yours.store(0, SeqCst);
+            it.wire.paired.store(true, SeqCst);
+            it.wire.mend();
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            quiet(&mut near).await;
+            quiet(&mut far).await;
+            assert_eq!(way(&rows(&near)[&it.boss]), None);
+            println!("began {began}: there {:?}", rows(&far).get(&new).map(way));
+            assert_eq!(rows(&far).contains_key(&new), began, "it begins there although it goes on here");
+            near.does(say(it.boss, "say Still mine", How::Next)).await;
+            until_row(&mut near, it.boss, "it goes on", |it| it.line == "Still mine").await;
+        }
+    }
+}
