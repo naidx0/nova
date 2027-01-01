@@ -121,6 +121,7 @@ fn accounts(all: &[(&str, &str, Option<bool>)]) -> Option<Accounts> {
         id: (*id).into(),
         name: (*name).into(),
         signed_in: *signed_in,
+        sign_out: "out".into(),
         ..Account::default()
     };
     Some(Accounts { all: all.iter().map(one).collect(), ..Accounts::default() })
@@ -616,8 +617,11 @@ fn a_sign_out_at_one_computer_counts_where_somebody_is_in_as_well() {
         claude(&[("", "Work", Some(true)), ("2", "Home", Some(true))]),
         omp(&[gpt, opus]),
     ];
-    it.all[STUDIO].agents =
-        vec![agent("codex", "Codex", None), claude(&[("", "Home", Some(true)), ("2", "Shop", None)]), omp(&[gpt])];
+    let there = [("", "Home", Some(true)), ("2", "Shop", None), ("3", "Work", Some(true))];
+    // Each account has its own command, whatever the agent says of itself. One there has none.
+    let mut there = AgentInfo { can: Can::default(), ..claude(&there) };
+    there.accounts.as_mut().unwrap().all[2].sign_out.clear();
+    it.all[STUDIO].agents = vec![agent("codex", "Codex", None), there, omp(&[gpt])];
     let by_key = ("openai-codex/gpt", "ChatGPT by key / GPT");
     it.all[ATTIC].agents =
         vec![agent("codex", "Codex", Some(false)), claude(&[("", "Work", Some(false))]), omp(&[by_key])];
