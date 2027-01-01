@@ -1264,6 +1264,16 @@ fn answers(doc: &mut Document, asks: &Asks, all: Vec<Answer>) {
     });
 }
 
+/// Which question of a card is open over the box of this talk: what is typed there is for that one.
+pub fn open_over(doc: &Document, to: ThingId) -> Option<AskId> {
+    within(doc, doc.root(), ".over-card:not(.card-goes) .ask-card").into_iter().find_map(|it| {
+        let card = doc.state::<Card>(doc.parent(it)?)?;
+        let asks = card.asks.as_ref()?;
+        let at = asks.by.as_ref().map_or(asks.thing, |it| it.0);
+        asks.ids.get(card.held.open).copied().filter(|_| at == to)
+    })
+}
+
 /// The person wrote in the box instead: that is for the one that is open, as one of its answers when it is called so or by its
 /// number. Then the next one that nobody touched opens, and with the last of them all of it goes.
 pub fn answers_in_words(nova: &mut Nova, (thing, first): (ThingId, AskId), words: String) {
