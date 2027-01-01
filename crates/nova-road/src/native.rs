@@ -6,8 +6,11 @@ use crate::{
     wire::{self, ALPN, CONTINUE, OPEN, PAIR, READY, RESUME, SINGLE, gone},
 };
 use iroh::{
-    Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, SecretKey, TransportAddr, Watcher,
-    endpoint::{Builder, Connection, IncomingAddr, RecvStream, RelayStatus, SendStream, Side, presets},
+    Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, RelayUrl, SecretKey, TransportAddr, Watcher,
+    address_lookup::memory::MemoryLookup,
+    endpoint::{
+        Builder, Connection, IncomingAddr, QuicTransportConfig, RecvStream, RelayStatus, SendStream, Side, presets,
+    },
 };
 use nova_link::{Later, Stream};
 use nova_model::ThingId;
@@ -48,6 +51,8 @@ pub struct Device {
     failed: Arc<Failed>,
     /// Who just said that it is awake.
     awake: broadcast::Sender<EndpointId>,
+    /// Where the devices of a test find each other, which have no relay.
+    book: Option<MemoryLookup>,
 }
 
 impl Identity {
@@ -73,6 +78,7 @@ impl Identity {
             access: Access::new(self),
             failed: Arc::default(),
             awake: broadcast::channel(64).0,
+            book: None,
         })
     }
 }
@@ -105,6 +111,44 @@ impl Device {
 
     pub fn relays(&self) -> usize {
         self.relays.len()
+    }
+
+    pub(crate) fn urls(&self) -> Vec<RelayUrl> {
+        self.relays.urls()
+    }
+
+    /// For tests without a relay: also what it opens beside itself is found by this book.
+    #[doc(hidden)]
+    pub fn in_book(mut self, book: &MemoryLookup) -> Self {
+        self.book = Some(book.clone());
+        self
+    }
+
+    /// An end of its own under another key, for a moment. Only through the relay, so nobody learns where this computer is.
+    pub(crate) async fn aside(
+        &self,
+        key: SecretKey,
+        alpns: Vec<Vec<u8>>,
+        limits: QuicTransportConfig,
+    ) -> io::Result<Endpoint> {
+        let relays = RelayMode::Custom(self.relays.clone());
+        let end = Endpoint::builder(presets::Minimal).secret_key(key).alpns(alpns).transport_config(limits);
+        let end = end.relay_mode(relays).clear_ip_transports();
+        let Some(book) = &self.book else {
+            if self.relays.is_empty() {
+                return Err(io::ErrorKind::Unsupported.into());
+            }
+            return end.bind().await.map_err(gone);
+        };
+        let end = end.bind_addr("127.0.0.1:0").map_err(gone)?.address_lookup(book.clone());
+        let end = end.bind().await.map_err(gone)?;
+        let all = end.bound_sockets().into_iter();
+        book.set_endpoint_info(all.fold(EndpointAddr::new(end.id()), EndpointAddr::with_ip_addr));
+        Ok(end)
+    }
+
+    pub(crate) fn open(&self) -> io::Result<Option<(u64, String)>> {
+        self.access.open(self.id())
     }
 
     /// Whether a relay answers now. It is asked as somebody new: the line this device holds may be from before the
