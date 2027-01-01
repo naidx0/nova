@@ -1067,7 +1067,7 @@ fn in_a_part_that_one_opens_three_of_a_kind_in_a_row_are_one_line() {
     w.does(read("src/d.rs"));
     w.does(read("src/e.rs"));
     let works = w.sees();
-    assert!(works[1].contains("Read 6 files, ran 6 commands, changed 3 files"), "{works:#?}");
+    assert!(works[1].contains("Read 5 files, ran 6 commands, changed 3 files"), "{works:#?}");
     w.says("Both round once now.");
     w.0.app.desk.stand(w.1, u64::MAX);
     w.add(Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));

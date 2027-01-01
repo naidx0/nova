@@ -55,6 +55,8 @@ pub enum Part {
     Kind,
     /// The steps of a chapter that are done, but for the last few while it goes on. Its item is the first of the chapter's.
     Past,
+    /// Several of a kind in a row, in a part that somebody opened. Its item is the first of them.
+    Bunch,
     Item,
     /// The pages of the web behind an answer, under all else of it, and what is no page of that list. The second has no row: it
     /// is only open or shut.
@@ -524,6 +526,9 @@ pub struct Thinks<'a> {
 
 /// So many of the last steps of the part that goes on stay in sight, and all before them is one line over them.
 const LAST: usize = 3;
+
+/// So many of a kind in a row are one line in a part that somebody opened.
+const BUNCH: usize = 3;
 /// So long a step stands there at least. What comes faster than that goes into the line at once.
 pub const STANDS: Ms = 1_000;
 
@@ -1350,6 +1355,7 @@ impl Chat {
             | Part::Chapter
             | Part::Kind
             | Part::Past
+            | Part::Bunch
             | Part::Item
             | Part::Read
             | Part::Unread
@@ -1410,12 +1416,12 @@ impl Chat {
             // Its head closes all that was opened in it.
             let carried = if id.part == Part::Fold { vec![] } else { self.carried(first) };
             for item in (first..=last).chain(carried).filter_map(|n| self.at(n)).map(|i| i.id).collect::<Vec<_>>() {
-                for part in [Part::Chapter, Part::Kind, Part::Rest, Part::Item, Part::Past, Part::Live] {
+                for part in [Part::Chapter, Part::Kind, Part::Rest, Part::Item, Part::Past, Part::Bunch, Part::Live] {
                     self.unfolded.remove(&RowId { item, part });
                 }
             }
         }
-        if matches!(id.part, Part::Fold | Part::Rest | Part::Chapter | Part::Kind | Part::Past)
+        if matches!(id.part, Part::Fold | Part::Rest | Part::Chapter | Part::Kind | Part::Past | Part::Bunch)
             || THREE.contains(&id.part)
         {
             self.refresh(n, n, &[], &[])
@@ -1738,7 +1744,7 @@ impl Chat {
     /// Whether something that was done there is open by hand. `lines`: also what holds several of them.
     fn is_read(&self, first: u64, end: u64, lines: bool) -> bool {
         self.unfolded.iter().any(|id| {
-            let its = lines && matches!(id.part, Part::Chapter | Part::Past);
+            let its = lines && matches!(id.part, Part::Chapter | Part::Past | Part::Bunch);
             let step = |i: &Item| self.is_step(i) || has_picture(i) || starts(i);
             let work = matches!(id.part, Part::Kind | Part::Live | Part::Item | Part::Rest | Part::Job);
             (its || work) && self.item(id.item).is_some_and(|i| (first..end).contains(&i.n) && (its || step(i)))
@@ -3315,6 +3321,11 @@ impl Chat {
                         held
                     }
             };
+            if whole && (by_hand || self.is_opened(first)) {
+                made.extend(self.bunches(slots, &lines, &version));
+                sight.all.clear();
+                continue;
+            }
             let gone: Vec<_> = lines.iter().filter(|it| !stays(&it.1)).collect();
             let stand = lines.iter().map(|it| it.1.start).filter(|n| gone.iter().all(|it| it.1.start != *n)).collect();
             sight.all = stand;
@@ -3379,6 +3390,50 @@ impl Chat {
                 }
             }
             slots.insert(at, slot);
+        }
+        made
+    }
+
+    /// In a part that somebody opened three or more of a kind in a row are one line, "Read 5 files", which opens into them. What failed
+    /// and what the tests say stands for itself. `lines`: where each step is among the slots, and its places.
+    fn bunches(
+        &self,
+        slots: &mut Vec<Slot>,
+        lines: &[(usize, std::ops::Range<u64>)],
+        version: impl Fn(RowId, &Made) -> u32,
+    ) -> Vec<(RowId, Made)> {
+        let kind = |n: u64| {
+            let item = self.at(n).filter(|i| self.is_step(i) && !is_live(i) && !has_picture(i))?;
+            let says = crate::deeds::step(item, &self.kept, self.wrong.contains(&item.id), false)?;
+            tool_of(item).filter(|_| says.wrong.is_empty() && says.came.is_empty())
+        };
+        let mut made = vec![];
+        let mut end = lines.len();
+        while let Some(last) = end.checked_sub(1) {
+            let of = kind(lines[last].1.start);
+            let same = |n: u64| of.zip(kind(n)).is_some_and(|(a, b)| words::is_same(a, b));
+            // What stands between two of them, as a thought or who helps, parts them.
+            let next = |at: usize| slots[lines[at].0 + 1..].iter().take_while(|it| it.inside > 2).count() + lines[at].0 + 1;
+            let many = (0..last).rev().take_while(|at| same(lines[*at].1.start) && next(*at) == lines[*at + 1].0).count();
+            let from = last - many;
+            end = from;
+            if many + 1 < BUNCH {
+                continue;
+            }
+            let at = lines[from].0;
+            let id = RowId { part: Part::Bunch, ..slots[at].id };
+            let open = self.is_open(id);
+            let says = words::activity(lines[from..=last].iter().filter_map(|it| self.at(it.1.start)), true);
+            let line = Made::Quiet { says, wrong: false, figure: String::new(), reads: vec![], open };
+            let slot = Slot { id, version: version(id, &line), ..slots[at] };
+            if open {
+                let same = slots[at..].iter_mut().take_while(|it| it.n == slot.n && it.inside > 0);
+                same.for_each(|it| it.order += 1);
+                slots.insert(at, slot);
+            } else {
+                slots.splice(at..next(last), [slot]);
+            }
+            made.push((id, line));
         }
         made
     }

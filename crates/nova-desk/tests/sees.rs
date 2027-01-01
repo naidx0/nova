@@ -704,14 +704,14 @@ fn what_it_did_is_told_in_full_and_put_away_when_it_is_done() {
     w.act();
     let ends = |w: &World| (0..w.app.desk.rows(t)).map(|at| w.app.desk.step(t, at)).collect::<Vec<_>>();
     let (first, last) = (Some([true, false]), Some([false, true]));
-    assert_eq!(ends(&w), [None, first, Some([false, false]), last, None, first, last, None]);
+    assert_eq!(ends(&w), [None, Some([true, true]), None, first, last, None], "three reads are one line there");
     // A press opens one step, and only that one is drawn again.
     w.app.shows.clear();
-    w.app.desk.unfold(t, w.app.desk.row(t, 6).unwrap().id);
+    w.app.desk.unfold(t, w.app.desk.row(t, 4).unwrap().id);
     w.act();
-    assert_eq!(w.app.shows, [Show::Rows { thing: t, splice: Splice { at: 6, gone: 1, new: 1 } }]);
-    assert!(matches!(&w.rows(t)[6], Is::Live { it, .. } if it.open.is_some()));
-    w.app.desk.unfold(t, w.app.desk.row(t, 6).unwrap().id);
+    assert_eq!(w.app.shows, [Show::Rows { thing: t, splice: Splice { at: 4, gone: 1, new: 1 } }]);
+    assert!(matches!(&w.rows(t)[4], Is::Live { it, .. } if it.open.is_some()));
+    w.app.desk.unfold(t, w.app.desk.row(t, 4).unwrap().id);
     w.app.desk.unfold(t, head);
 
     add(&mut w, ended(Why::Done));
