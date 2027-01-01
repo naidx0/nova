@@ -802,3 +802,28 @@ fn a_row_that_went_wakes_nobody() {
     assert!(doc.state::<Passes>(root).is_none());
     WALL.set(None);
 }
+
+/// What is put off until later was asked for anew with each picture, a minute from then, and nothing takes such a wish back. So
+/// whatever moved in a window moved it once more a minute later, when nobody was there, and then again.
+#[test]
+fn what_was_drawn_a_minute_ago_asks_for_no_picture_now() {
+    let mut s = Screen::new();
+    s.say("say Hello.");
+    s.until("it has answered", |s| s.says(".answer").contains("Hello"));
+    // The session that one left lets go of what nobody reads some minutes later, so there is something to wait for.
+    s.press("#new-tab");
+    s.say("say Good.");
+    s.until("the other one too", |s| s.says(".answer").contains("Good"));
+    WALL.set(Some(crate::nova::now()));
+    s.until("all else is done", |s| s.window.nova.desk.due().is_some_and(|at| at > crate::nova::now() + 10_000));
+    for _ in 0..500 {
+        WALL.set(Some(crate::nova::now() + 16));
+        s.frame_at(s.now + 16.0);
+    }
+    s.window.ui.blur();
+    // Nova's face looks about for half a minute.
+    wakes_itself(&mut s, 40_000, |_, _| ());
+    let each: Vec<_> = (0..8).map(|_| wakes_itself(&mut s, MINUTE, |_, _| ())).collect();
+    WALL.set(None);
+    assert!(each.iter().all(|it| *it <= 12), "pictures in each minute, and nobody was there: {each:?}");
+}
