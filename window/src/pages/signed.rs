@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use stencil_ui::{Document, NodeId, ui};
 
 use super::{brings, fills, known, names, page, page_mut, seen, web, wishes};
+use crate::control::out::{self, Out};
 use crate::control::{Entry, can, switch};
 use crate::float::Under;
 use crate::nova::{Nova, now};
@@ -804,7 +805,10 @@ pub fn sites(nova: &Nova) -> Vec<Site> {
     let mut all: Vec<_> = signed
         .all
         .iter()
-        .filter(|it| it.signed || it.is_out() || !it.doors.is_empty() || !it.starts.is_empty())
+        .filter(|it| {
+            let is_row = it.signed || it.is_out() || !it.doors.is_empty() || !it.starts.is_empty();
+            is_row || says_later(nova, &it.site).is_some()
+        })
         .cloned()
         .collect();
     for (origin, ..) in &signed.may {
@@ -1075,6 +1079,8 @@ fn called(name: &str) -> &str {
 pub fn foot(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
     let it = shows(nova, thing);
     let out = is_out(nova, thing).filter(|_| it.is_none() && !wishes::stands(nova, thing)).map(|it| it.site.clone());
+    let others = out.as_ref().zip(nova_desk::connected::here(&nova.desk));
+    let others = others.is_some_and(|(site, at)| !nova.desk.in_too(&What::Site(site.clone()), at).is_empty());
     let over = page(nova, thing).is_some_and(|p| p.hand.is_some());
     ui!(retain doc, at =>
         <div class="page-signs">
@@ -1108,6 +1114,8 @@ pub fn foot(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
                     <div class="glass floats page-yours" role="group" aria-label="Signed out">
                         <p>{format!("You are signed out of {site}")}</p>
                         <span class="page-sign-acts">
+                            // Nova cannot tell who signed out from a sign-in that ran out, so it does nothing by itself.
+                            if others { <button class="act page-way" data-does="everywhere" title="On all of your computers" on:click={press({ let site = site.clone(); move |n| asks_out(n, &site) })}>"Sign out everywhere"</button> }
                             <button id={first_id(thing)} class="act page-way main page-does" aria-label={format!("Sign in again to {site}")} on:click={press(move |n| signs_in_again(n, thing))}>"Sign in again"</button>
                             <button class="icon" title="Not now" aria-label="Not now" on:click={press(move |n| { sets(n, &site, |it| it.quiet = true); n.focus_box(); })}><i:x/></button>
                         </span>
@@ -1177,6 +1185,22 @@ pub(super) fn forget(nova: &mut Nova, door: &str, name: &str) {
     signed.settles(&all, [door.to_owned()]);
     signed.names.insert(door.into(), all.names(door));
     changed(nova);
+}
+
+/// Another computer has still to sign out of it.
+fn says_later(nova: &Nova, site: &str) -> Option<String> {
+    nova.desk.says_later(&What::Site(site.into()))
+}
+
+/// The person presses it in the list or at its page.
+fn asks_out(nova: &mut Nova, site: &str) {
+    let Some(at) = nova_desk::connected::here(&nova.desk) else { return signs_out(nova, site) };
+    let (what, name) = (What::Site(site.into()), site.to_owned());
+    let it = Out { at, what, sign: Icon::Globe, name: name.clone(), line: String::new(), always: false };
+    out::asks(nova, it, move |n, said| {
+        said.goes(n);
+        signs_out(n, &name);
+    });
 }
 
 /// The person signs out of it on this computer.
@@ -1299,7 +1323,9 @@ pub fn rows(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
 }
 
 fn row(doc: &mut Document, at: NodeId, nova: &Nova, it: &Site, open: bool) -> NodeId {
-    let says = it.says(agents_at(nova, &it.site));
+    let later = says_later(nova, &it.site);
+    let (tick, says) = (it.signed && later.is_none(), it.says(agents_at(nova, &it.site)));
+    let says = later.unwrap_or_else(|| says.into());
     let heard = format!("{}, {says}", it.site);
     let icon = seen(nova).known.icon(&it.address);
     let site = || it.site.clone();
@@ -1309,7 +1335,7 @@ fn row(doc: &mut Document, at: NodeId, nova: &Nova, it: &Site, open: bool) -> No
             <div class="plug-line">
                 <button class="entry plug-entry" aria-expanded={open.to_string()} aria-label={heard} on:click={press({ let site = site(); move |n| toggle(n, &site) })}>
                     <i class="plug-mark">{|doc: &mut Document, at| super::icon::boxes(doc, at, icon)}</i>
-                    <span class="plug-what"><b class:fades={!open}>{&it.site}</b>if !it.signed { <span class:fades={!open}>{says}</span> }</span>
+                    <span class="plug-what"><b class:fades={!open}>{&it.site}</b>if !tick { <span class:fades={!open}>{says}</span> }</span>
                     if it.signed { <span class="plug-end good"><i:check/></span> }
                 </button>
                 if can {
@@ -1391,7 +1417,7 @@ fn more(doc: &mut Document, at: NodeId, nova: &Nova, it: &Site) -> NodeId {
             }
             <div class="centre-ways">
                 <span>{|doc: &mut Document, at| { let address = it.address.clone(); can(doc, at, "open", "Open it", move |n| _ = goes(n, &address)) }}</span>
-                if it.signed { <span>{|doc: &mut Document, at| { let site = site(); can(doc, at, "sign-out", "Sign out", move |n| signs_out(n, &site)) }}</span> }
+                if it.signed { <span>{|doc: &mut Document, at| { let site = site(); can(doc, at, "sign-out", "Sign out", move |n| asks_out(n, &site)) }}</span> }
                 if it.is_out() { <span>{|doc: &mut Document, at| { let site = site(); can(doc, at, "stays-out", "Stay signed out", move |n| sets(n, &site, |it| it.quiet = true)) }}</span> }
                 if never { <span>{|doc: &mut Document, at| { let site = site(); can(doc, at, "ask-again", "Offer to keep the password again", move |n| sets(n, &site, |it| it.never = false)) }}</span> }
             </div>
