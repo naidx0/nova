@@ -1,11 +1,12 @@
 """How often Nova starts git in a project, how long that takes, and whether it still says the same.
 
-    python window/tests/starts_git.py <a commit before> [another] [--rounds 20] [--storms 4]
+    python window/tests/starts_git.py <a commit before> [another] [--rounds 20] [--storms 4] [--only no]
 
 It builds two small programs (`crates/nova-changes/examples`) for each of these commits and for this one, always from the source that
 lies here, and runs them by turns: `starts` counts and measures what a turn and a look cost in five kinds of folders, `rows` prints
 all that a person is told about folders of every odd kind. Two computers are never compared, and neither are two runs. It is red when
-one of them says another word than this one. Nothing of a person's git is read. Runs on Windows, a Mac and Linux.
+one of them says another word than this one. `--only`: the kinds of folders whose name begins so are measured and no others, for more
+rounds in the same time. Nothing of a person's git is read. Runs on Windows, a Mac and Linux.
 """
 import argparse, collections, os, pathlib, shutil, statistics, subprocess, sys, tempfile, time
 
@@ -67,6 +68,8 @@ def main():
     ask.add_argument("commits", nargs="+")
     ask.add_argument("--rounds", type=int, default=20)
     ask.add_argument("--storms", type=int, default=4)
+    ask.add_argument("--only", default="")
+    ask.add_argument("--where", action="store_true", help="when each git of each step began and ended, and nothing else")
     ask = ask.parse_args()
     room = pathlib.Path(tempfile.mkdtemp())
     names = [it[:8] for it in ask.commits] + ["here"]
@@ -74,6 +77,18 @@ def main():
     if len({next(it.glob("starts*")).read_bytes() for it in exes}) < len(exes): sys.exit("Two of these are one and the same program. That would say that nothing is gained.")
     there = shutil.which("git", path=as_a_person_has_it()["PATH"])
     print(run(there, "--version", capture_output=True, text=True).stdout.strip(), "|", there, "|", sys.platform, "|", os.cpu_count(), "processors")
+
+    if ask.where:
+        began, all = time.time(), [collections.defaultdict(lambda: ([], [], "", "")) for _ in exes]
+        for n in range(ask.rounds):
+            for at in sorted(range(len(exes)), reverse=n % 2 == 1):
+                for place, what, _, name, start, end, parts, words in lines(said(exes[at] / "starts", "where", "1", ask.only)):
+                    it = all[at][what, name]; it[0].append(float(start)); it[1].append(float(end)); all[at][what, name] = (it[0], it[1], parts, words)
+        for name, its in zip(names, all):
+            print(f"\n**{name}**, the median of {ask.rounds} rounds, ms after the begin of the step\n\n| | git | began | ended | took | |\n|---|---|---:|---:|---:|---|")
+            for (what, which), (starts, ends, parts, words) in its.items():
+                print(f"| {what} | {which} | {statistics.median(starts):.1f} | {statistics.median(ends):.1f} | {statistics.median(b - a for a, b in zip(starts, ends)):.1f} | {parts[:400]} {words[-120:] if which != 'all of it' else ''} |")
+        sys.exit()
 
     counts = [{(place, what): (int(n) + int(own), words) for place, what, n, own, words in lines(said(exe / "starts", "count"))} for exe in exes]
     keys = list(counts[-1])
@@ -100,9 +115,10 @@ def main():
     for n in range(ask.rounds):
         # Who begins changes.
         for at in sorted(range(len(exes)), reverse=n % 2 == 1):
-            for place, what, _, ms in lines(said(exes[at] / "starts", "time", "1")): times[at][place, what].append(float(ms))
+            for place, what, _, ms in lines(said(exes[at] / "starts", "time", "1", ask.only)): times[at][place, what].append(float(ms))
     keys = list(times[-1])
-    row = lambda key: [f"{statistics.median(all[key]):.0f}" for all in times]
+    middle = lambda all: (statistics.median(all), *statistics.quantiles(all, n=4)[::2]) if ask.only else (statistics.median(all),)
+    row = lambda key: ["{:.0f} ({:.0f} to {:.0f})".format(*it) if len(it) > 1 else f"{it[0]:.0f}" for it in (middle(all[key]) for all in times)]
     table(f"Milliseconds, the median of {ask.rounds} rounds by turns ({time.time() - began:.0f} s)", names, [(f"{place}: {what}", row((place, what))) for place, what in keys])
     shutil.rmtree(room, ignore_errors=True)
     sys.exit(other)

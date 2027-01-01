@@ -3,6 +3,7 @@
 //!
 //!     cargo run --release --example starts -- count          each start by its name
 //!     cargo run --release --example starts -- time [rounds]  milliseconds, one line for each time
+//!     cargo run --release --example starts -- where [rounds] when each git of each step began and ended, in ms after its begin
 //!
 //! Git writes down each of its processes itself, also those that it starts on its own. That takes time, so nothing is counted while
 //! the time is taken. A start through the `git` that Git for Windows puts into the path is two processes there, and counts as one.
@@ -103,6 +104,14 @@ struct Here {
     calls: Option<PathBuf>,
     round: usize,
     which: &'static str,
+    /// When each of them began and ended, and not how many there were.
+    when: bool,
+}
+
+/// Milliseconds since midnight, of a time as git writes it.
+fn clock(it: &str) -> Option<f64> {
+    let (_, it) = it.trim_end_matches('Z').split_once('T')?;
+    Some(it.split(':').filter_map(|it| it.parse::<f64>().ok()).fold(0.0, |all, it| all * 60.0 + it) * 1000.0)
 }
 
 impl Here {
@@ -117,8 +126,53 @@ impl Here {
         fs::create_dir_all(calls).unwrap();
         // Safety: nothing else runs in this program.
         unsafe { env::set_var("GIT_TRACE2_EVENT", calls) };
+        let began =
+            SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs_f64() * 1000.0 % 86_400_000.0;
         let done = f();
+        let ended =
+            SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs_f64() * 1000.0 % 86_400_000.0;
         unsafe { env::remove_var("GIT_TRACE2_EVENT") };
+        if self.when {
+            let mut all = vec![];
+            for file in fs::read_dir(calls).unwrap().map(|it| it.unwrap().path()) {
+                let text = fs::read_to_string(file).unwrap();
+                let events: Vec<serde_json::Value> =
+                    text.lines().filter_map(|it| serde_json::from_str(it).ok()).collect();
+                let at = |it: &serde_json::Value| clock(it["time"].as_str()?);
+                let words = events.iter().find(|it| it["event"] == "start").map(|it| it["argv"].to_string());
+                let name = events.iter().find_map(|it| it["name"].as_str().filter(|_| it["event"] == "cmd_name"));
+                let (Some(first), Some(last)) = (events.first().and_then(at), events.last().and_then(at)) else {
+                    continue;
+                };
+                // The parts of it that git itself names, each with how long it took.
+                let parts: Vec<_> = events
+                    .iter()
+                    .filter(|it| it["event"] == "region_leave")
+                    .map(|it| {
+                        format!(
+                            "{}/{} {:.1}",
+                            it["category"].as_str().unwrap_or(""),
+                            it["label"].as_str().unwrap_or(""),
+                            it["t_rel"].as_f64().unwrap_or(0.0) * 1000.0
+                        )
+                    })
+                    .collect();
+                all.push((
+                    first - began,
+                    last - began,
+                    name.unwrap_or("?").to_owned(),
+                    parts.join("; "),
+                    words.unwrap_or_default(),
+                ));
+            }
+            all.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (n, (from, to, name, parts, words)) in all.into_iter().enumerate() {
+                println!("{}\t{what}\t{}\t{n} {name}\t{from:.2}\t{to:.2}\t{parts}\t{words}", self.which, self.round);
+            }
+            println!("{}\t{what}\t{}\tall of it\t0\t{:.2}\t\t", self.which, self.round, ended - began);
+            fs::remove_dir_all(calls).unwrap();
+            return done;
+        }
         let (mut starts, mut own, mut names) = (0, 0, BTreeMap::<String, usize>::new());
         for file in fs::read_dir(calls).unwrap().map(|it| it.unwrap().path()) {
             let text = fs::read_to_string(file).unwrap();
@@ -174,7 +228,7 @@ impl Here {
         });
 
         let (first, last) = (vec![("src/1/1.txt".to_owned(), "changed\n".to_owned())], self.round);
-        if self.calls.is_some() {
+        if self.calls.is_some() && !self.when {
             self.turn("the first turn, 1 file", &book, thing, true, &first);
         } else {
             let run = RunId::new();
@@ -211,11 +265,13 @@ fn main() {
     unsafe { env::set_var("GIT_CONFIG_GLOBAL", &settings) };
     unsafe { env::set_var("GIT_CONFIG_NOSYSTEM", "1") };
     let words: Vec<String> = env::args().skip(1).collect();
-    let counts = words.first().is_none_or(|it| it == "count");
+    let when = words.first().is_some_and(|it| it == "where");
+    let counts = when || words.first().is_none_or(|it| it == "count");
     let rounds = words.get(1).map_or(1, |it| it.parse().unwrap());
+    let only = words.get(2).map_or("", |it| it);
     for round in 0..rounds {
-        for which in PLACES {
-            Here { calls: counts.then(|| room.path().join("calls")), round, which }.all();
+        for which in PLACES.into_iter().filter(|it| it.starts_with(only)) {
+            Here { calls: counts.then(|| room.path().join("calls")), round, which, when }.all();
         }
     }
 }
