@@ -1481,6 +1481,46 @@ mod tests {
         assert_eq!(seen(&s.window.nova).closed, [PageId(11)]);
     }
 
+    /// The pointer went over it on its way to something else, and nobody did anything in it. It slept there for as long as its talk
+    /// was open, with 31 MB, and kept the whole engine for itself. One in which somebody did something stays as they left it.
+    #[test]
+    fn a_small_page_that_the_pointer_only_passed_goes_after_half_an_hour_out_of_sight() {
+        for used in [false, true] {
+            let mut s = stand(&format!("{PAGE}\n{}", "Much to read.\n\n".repeat(120)));
+            let button = s.one(".inlay-use");
+            s.over(button);
+            s.run(100.0);
+            loads(&mut s, 11);
+            if used {
+                // The engine says that the person pressed there.
+                hears(&mut s, 11, Says::Focus(true));
+            }
+            s.over_nothing();
+            s.wheel(".talk-scroll", 1e6);
+            s.run(300.0);
+            s.jump(1_790.0);
+            s.run(300.0);
+            assert_eq!(alive(&s), [11], "somebody may come back to it");
+            s.jump(20.0);
+            s.run(300.0);
+            if used {
+                assert_eq!(alive(&s), [11], "what they did there is gone");
+                continue;
+            }
+            s.until("its place is free again", |s| alive(s).is_empty());
+            assert_eq!(seen(&s.window.nova).closed, [PageId(11)]);
+            s.wheel(".talk-scroll", -1e6);
+            s.run(300.0);
+            let high = s.rect(s.one(".inlay"))[3];
+            assert_eq!((high, s.all(".inlay-none").len(), s.all(".inlay-lives").len()), (140.0, 0, 0), "its picture");
+            let button = s.one(".inlay-use");
+            s.over(button);
+            s.run(100.0);
+            loads(&mut s, 12);
+            assert_eq!(alive(&s), [12], "and it is there again for who comes to it");
+        }
+    }
+
     #[test]
     fn several_small_pages_are_alive_and_the_one_let_alone_longest_is_given_up_first() {
         let one = |n: usize| format!("```page\n<body><button>{n}</button>\n```\n\n");
