@@ -18,7 +18,7 @@ had one of Nova's own in them. By chance it would be as many as stand behind tha
 What is worse in Nova than in Edge is ours. The rest belongs to the page or to the engine. `--at-work`: only the pages with four agents
 at work beside them, so that there are more rounds in the same time.
 """
-import collections, ctypes, http.server, json, os, pathlib, queue, shutil, statistics, sys, tempfile, threading, time
+import collections, ctypes, http.server, json, math, os, pathlib, queue, shutil, statistics, sys, tempfile, threading, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 PIC = b'<svg xmlns="http://www.w3.org/2000/svg" width="640" height="%d"><rect width="640" height="900" fill="#8ab"/><circle cx="320" cy="150" r="90" fill="#fff"/></svg>'
@@ -88,6 +88,22 @@ def beside(rounds, shown, lates, begins, ends):
             b = max(b - long, last); free += max(0, b - last); last = max(last, min(e, ends - long))
         chance += 1 - (free + max(0, ends - long - last)) / max(ends - begins - long, 1e-9)
     return sum(map(bool, hit)), chance, [max(it) for it in hit if it]
+
+
+def sums(all_):
+    """Late pictures are few, and of one way to scroll there is none in most rounds. So at the end those of all ways are one number."""
+    of_ = collections.defaultdict(lambda: [0, 0, 0, 0.0])
+    for (hand, name), them in all_.items():
+        for it in them:
+            for n, key in enumerate(("late", "pictures", "with_ours", "by_chance")): of_[name][n] += it.get(key, 0)
+    print("\nLate pictures of the page, all ways to scroll it in all rounds")
+    for name, (late, all_of, ours, chance) in of_.items():
+        print(f"{name:28} {late:>4} of {all_of}" + (f", {ours} of them with one of Nova's own, by chance {chance:.1f}" if ours or chance else ""))
+        before = of_.get("before" + name[4:]) if name.startswith("this") else None
+        if before and late + before[0]:
+            part = (late + before[0]) / (all_of + before[1])
+            apart = abs(late / all_of - before[0] / before[1]) / math.sqrt(part * (1 - part) * (1 / all_of + 1 / before[1]))
+            print(f"{'':28} so far from the one before by chance alone: {math.erfc(apart / math.sqrt(2)) * 100:.0f} times of 100")
 
 
 def spent(at, window):
@@ -226,3 +242,4 @@ def scrolls(programs, rounds, room, out, at_work=False):
             # How many came late is counted over all rounds: in most of them it is none.
             print(own({**{key: mid(key) for key in ("looked", "showed", "placed", "painted")}, **{key: sum(it[key] for it in them) for key in ("late", "with_ours", "by_chance")},
                        "theirs": [ms for it in them for ms in it["theirs"]], "took": {kind: statistics.median(it["took"].get(kind, 0) for it in them) for kind in them[0]["took"]}}))
+    sums(all_)
