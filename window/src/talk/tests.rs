@@ -9041,6 +9041,55 @@ fn what_runs_now_has_the_room_of_the_line_over_the_box() {
     assert!(all.iter().any(|it| it.1 == 0) && all.iter().any(|it| it.1 > 0), "it says nothing: {all:?}");
 }
 
+/// The words of the plan stand there whole or not at all: "Mend the photo" stood beside "1 waits for you" (#747).
+#[test]
+fn the_words_of_the_plan_are_whole_or_not_there() {
+    let mut s = talk("choose Red, Blue");
+    s.until("it asks", |s| !s.window.nova.desk.questions(thing(s)).is_empty());
+    s.press("#new-tab");
+    s.run(300.0);
+    s.say("plan Mend the photos of the whole catalogue, Mend the form\nrun npm test ## Run it\nhold");
+    s.until("it runs", |s| s.says(".talk-says").contains("Run it") && !s.all(".key-leads").is_empty());
+    let (mut whole, mut gone) = (0, 0);
+    for wide in (540..1440).step_by(60) {
+        s.window.ui.set_viewport(wide as f32, 800.0, 1.0);
+        s.run(400.0);
+        let step = s.one(".step-now .fades");
+        let has = s.rect(step)[2];
+        assert!(has < 0.5 || s.window.ui.scroll_size(step).w - has < 0.5, "at {wide} they are cut: {has}");
+        if has < 0.5 { gone += 1 } else { whole += 1 }
+    }
+    assert!(whole > 0 && gone > 0, "it says nothing: {whole} {gone}");
+}
+
+/// While its turn goes on the line over the box has its list. With a question that line goes, and the list came into the talk
+/// over all that one read there and pushed it down, for as long as the question stood (#747).
+#[test]
+fn a_question_brings_no_list_into_the_talk() {
+    let mut s = talk(
+        "plan Measure it, Mend it, Run the tests\nsay I look at it.\nrun npm run measure\nhold\nchoose Red, Blue\nhold last\nsay Good.",
+    );
+    s.until("it measures", |s| s.says(".talk-says").contains("measure"));
+    s.run(400.0);
+    let list = |s: &Screen| s.each(".talk .card-name").concat();
+    assert_eq!(list(&s), "");
+    let was = s.rect(s.one(".talk-rows .bubble"))[1];
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("it asks", |s| !s.window.nova.desk.questions(thing(s)).is_empty());
+    s.run(600.0);
+    let is = s.rect(s.one(".talk-rows .bubble"))[1];
+    assert_eq!((list(&s).as_str(), is), ("", was), "what stood there is pushed down");
+    s.types("1");
+    s.key(Key::Enter, Modifiers::default());
+    s.until("it goes on", |s| s.window.nova.desk.questions(thing(s)).is_empty());
+    s.run(600.0);
+    assert_eq!(list(&s), "");
+    std::fs::write(s.folder().join("last"), "").unwrap();
+    s.until("it is over", |s| !s.window.nova.desk.paper(thing(s)).works);
+    s.run(900.0);
+    assert!(list(&s).starts_with("The agent's list"), "what it did not do stays to be seen: {}", s.text());
+}
+
 /// In a small window the page of a helper covers its session. When that asks something one reads it there, and one press goes to
 /// the question (#747).
 #[test]
