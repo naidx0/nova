@@ -1863,6 +1863,26 @@ mod late_look {
         });
     }
 
+    /// The window shows at once what a press does, so the next press comes before the computer has answered the first one.
+    #[test]
+    fn a_press_right_behind_do_not_counts() {
+        with_clock(async |folder| {
+            let mut it = Trial::sent(folder, None, false, None).await;
+            let (mut program, _) = it.begin("P").await;
+            let a = it.thing;
+            program.words("w", "I began").await;
+            program.tell(Event::Gone(Why::Limit { until: Some(nova_store::now() + 60_000) })).await;
+            program.gone().await;
+            for _ in 0..2 {
+                it.w.until("it goes on by itself", |w| goes_on(w, a).is_some()).await;
+                let read = goes_on(&it.w, a).unwrap().clone();
+                it.w.ok(Act::Undo { decision: read.id }).await;
+                it.w.ok(press(&read, "Go on then")).await;
+            }
+            it.w.until("it goes on by itself", |w| goes_on(w, a).is_some()).await;
+        });
+    }
+
     /// The switch in the settings. What was to go on waits for the person from then on, too.
     #[test]
     fn without_the_switch_a_limit_asks() {
