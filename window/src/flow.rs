@@ -1148,7 +1148,8 @@ mod tests {
         assert_eq!(flow.waits(id), rows);
         assert!(flow.take(HERE, vec![whole(3, id)], 5.9).is_empty(), "the others follow before its end");
         // It never overtakes what stands before it.
-        let (more, next) = (say(&mut flow, (thing, id), 99, "And more. ", 6.0), ItemId::new());
+        let at = (head.len() + rows.len()) as u64;
+        let (more, next) = (say(&mut flow, (thing, id), at, "And more. ", 6.0), ItemId::new());
         assert!(more.is_empty() && flow.take(HERE, vec![items(thing, 4, next, begins)], 6.0).is_empty());
         assert!(say(&mut flow, (thing, next), begins.len() as u64, "---|---:|\n", 6.0).is_empty());
     }
