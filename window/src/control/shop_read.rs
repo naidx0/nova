@@ -253,3 +253,44 @@ fn a_key_in_a_link_is_shown_copied_and_logged_nowhere() {
         }
     }
 }
+
+/// What one chose and then no longer sees, because one looks for something else, is still chosen. The bar says so before
+/// "Remove" takes it along.
+#[test]
+fn the_bar_says_how_many_chosen_skills_a_search_hides() {
+    let mut s = Screen::with(|data| {
+        cookbook::open(data);
+        for name in ["deploy", "letters", "tables"] {
+            cookbook::put(data, name, "What it is for");
+        }
+    });
+    let work = s.folder().join("shop");
+    std::fs::create_dir_all(&work).unwrap();
+    s.window.nova.act(|d| d.make_project(0, "Shop", Some(work.to_string_lossy().into_owned())));
+    s.press("#settings");
+    s.press("#to-connections");
+    s.until("the skills", |s| !s.all("#skills").is_empty());
+    s.press("#skills");
+    s.until("what is known of them", |s| s.says(".skill").contains("Today"));
+    let row = |s: &Screen, name: &str| {
+        let all = s.all(".skill");
+        all.into_iter().find(|it| s.window.ui.text_content(s.part(*it, ".skill-name")) == name).unwrap()
+    };
+    for name in ["deploy", "letters"] {
+        let at = row(&s, name);
+        s.over(at);
+        s.run(200.0);
+        let at = s.part(at, ".mail-box");
+        s.press_with(at, PointerButton::Primary);
+    }
+    s.press("#find-skills");
+    s.types("letters");
+    s.run(300.0);
+    assert_eq!(s.each(".skill .skill-name"), ["letters"]);
+    assert!(s.says(".centre-picked").starts_with("2 chosen, 1 not in sight"), "{}", s.says(".centre-picked"));
+    s.press("#find-skills");
+    s.takes_all();
+    s.backspace();
+    s.run(500.0);
+    assert!(!s.says(".centre-picked").contains("not in sight"), "{}", s.says(".centre-picked"));
+}

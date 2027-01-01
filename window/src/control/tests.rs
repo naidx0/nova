@@ -4968,6 +4968,10 @@ fn a_service_of_one_computer_is_used_on_another() {
     allows(&mut b, 1);
     b.until("it has its own", |s| s.window.nova.desk.servers().len() == 2);
     let own = b.window.nova.desk.servers().iter().map(|it| format!("#server-{}", it.id)).find(|it| *it != row).unwrap();
+    // The line of this computer takes the place of the other one, and what was open stays open.
+    b.run(300.0);
+    let stays = own.replace('#', "#open-");
+    assert_eq!(b.all(&stays).len(), 1, "it closed by itself: {}", b.says(".shop"));
     b.opens(&own);
     b.until("it works", |s| s.works(&own));
 }
