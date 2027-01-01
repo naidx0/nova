@@ -27,8 +27,8 @@ pub use github::GitHub;
 pub use mail::{Mailbox, offers_mail};
 use nova_model::{
     Act, AskId, AskKind, AskState, Body, Decided, Decision, DecisionId, DoControl, Does, Gone, How, ItemId, Kind, Mark,
-    MemoryId, Ms, NoCode, Pick, RoutineId, Row, Rule, RuleId, RunId, Sent, ServerId, Thing, ThingId, Way, Who,
-    WorkspaceId, servers::May,
+    MemoryId, Ms, NoCode, Pick, RoutineId, Row, Rule, RuleId, RunId, Sent, ServerId, Thing, ThingId, WITHOUT_NAME, Way,
+    Who, WorkspaceId, servers::May,
 };
 use nova_store::{Error, Keep, News, Result, Wait, Write, now};
 use outside::{Going, Held, Out};
@@ -519,7 +519,7 @@ fn ask_again(w: &mut Write, ask: AskId) -> Result<acts::Then> {
     let words = format!(
         "I take back my answer to your question \"{}\". Do nothing more because of it. The question stands again, and my \
          answer comes by itself.",
-        if tells { crate::tools::meant::WITHOUT_NAME } else { &again.text }
+        if tells { WITHOUT_NAME } else { &again.text }
     );
     (again.id, again.state) = (AskId(id.0), AskState::Open);
     let new = ItemId::new();

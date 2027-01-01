@@ -1088,7 +1088,7 @@ impl Engine {
                     Outcome::Ok
                 }
             }
-            Act::Say { thing: to, item, text, files, pick, how, chosen, by_hand } => match thing(&self.file, to) {
+            Act::Say { thing: to, item, text, files, pick, how, chosen, by_hand: _ } => match thing(&self.file, to) {
                 None => no(NoCode::Missing),
                 Some(_) if text.contains("refuse") => no(NoCode::Invalid),
                 Some(mut t) => {

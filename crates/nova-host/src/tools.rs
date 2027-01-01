@@ -4188,7 +4188,7 @@ fn open_asks(w: &Write, thing: ThingId) -> Result<Vec<Ask>> {
 /// How a thread looks that has no turn but waits for something.
 pub fn waiting(w: &Write, thing: ThingId) -> Result<Option<(Mark, String)>> {
     if let Some(ask) = open_asks(w, thing)?.last() {
-        return Ok(Some((Mark::Asks, words::line(&ask.text))));
+        return Ok(Some((Mark::Asks, words::line(ask.for_agents()))));
     }
     // Who works for Nova stands in its list. Nova itself is free for the next thing, and a stop is not for them.
     let free = w.thing(thing)?.as_ref().is_some_and(errands::is_nova);
@@ -4321,7 +4321,7 @@ pub fn answered(
             }
             if tells == Some(false) {
                 // It does not hear what the other session is called.
-                asked = meant::WITHOUT_NAME.into();
+                asked = nova_model::WITHOUT_NAME.into();
             }
             let text = format!("You asked: {asked}\nMy answer: {words}");
             let Some(text) = crate::again::all_answered(w, thing, id, text)? else { return Ok(None) };
@@ -5736,7 +5736,7 @@ fn talk(thing: &Thing, items: Vec<Item>, last: u64, news: impl FnOnce(Vec<Uuid>)
                 }
             ),
             Body::Plan(plan) => words::plan(plan),
-            Body::Ask(ask) => format!("Asks the person: {} ({})", ask.text, asked(ask)),
+            Body::Ask(ask) => format!("Asks the person: {} ({})", ask.for_agents(), asked(ask)),
             Body::Ended(ended) => match &ended.why {
                 Why::Done => continue,
                 Why::Stopped => "The person stopped it.".into(),

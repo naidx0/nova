@@ -51,6 +51,27 @@ fn a_pasted_picture_goes_with_the_message_and_stands_in_the_talk() {
     s.until("the agent has it", |s| s.log().contains(&format!("given {path}\n")));
 }
 
+/// One letter of the clipboard is no letter of theirs, though it looks as if it was typed.
+#[test]
+fn a_single_pasted_letter_did_not_come_by_hand() {
+    for pasted in [false, true] {
+        let mut s = Screen::new();
+        s.types("show me the p");
+        if pasted {
+            pastes(&mut s, ClipboardData { text: Some("a".into()), ..Default::default() });
+        } else {
+            s.types("a");
+        }
+        s.types("ge");
+        assert_eq!(value(&s), "show me the page");
+        s.for_an_agent();
+        s.key(Key::Enter, Modifiers::default());
+        s.run(48.0);
+        assert_eq!(value(&s), "", "it is sent");
+        assert_eq!(s.window.nova.desk.has_habits(), !pasted, "only what is typed is learned");
+    }
+}
+
 #[test]
 fn a_picture_is_looked_at_and_taken_away_again() {
     let mut s = Screen::new();

@@ -344,6 +344,79 @@ async fn what_i_write_later_takes_my_yes_back() {
     }
 }
 
+/// Two are called Atlas, and "do not ask Atlas" is a no to both. It counts also from the phone and from the clipboard, where
+/// nothing is by hand, while a yes does not.
+#[tokio::test]
+async fn a_no_counts_to_all_it_can_mean_and_from_wherever_it_came() {
+    let mut p = Place::by(Engine::start).await;
+    let (shop, kitchen, garden) = (p.shop, p.project("Kitchen").await, p.project("Garden").await);
+    let both = [p.thread(kitchen, "Atlas").await, p.thread(garden, "Atlas").await];
+    for (n, by_hand) in [true, false].into_iter().enumerate() {
+        let one = p.thread(shop, &format!("Till {n}")).await;
+        let (_, mut act) = say(one, "say I see them");
+        if let Act::Say { files, .. } = &mut act {
+            *files = both.iter().map(|it| format!("nova:{}", it.0)).collect();
+        }
+        p.w.ok(act).await;
+        p.w.ended(one, 1).await;
+        for far in both {
+            assert!(p.does(one, &tells(&short(far.0))).await.starts_with("Told "));
+        }
+        let heard = both.map(|it| p.heard(it));
+        let no = "Do not ask Atlas about the budget.";
+        if by_hand {
+            p.writes(one, no).await;
+        } else {
+            p.does(one, no).await;
+        }
+        for far in both {
+            let ask = p.is_asked(one, &tells(&short(far.0))).await;
+            assert!(p.answers(one, &ask, 1).await.starts_with("No: "));
+        }
+        assert_eq!(both.map(|it| p.heard(it)), heard);
+    }
+}
+
+/// A question without a yes tells the agent nothing that it did not know, also where it reads its own talk, looks for
+/// sessions or reads what another one in its project was asked.
+#[tokio::test]
+async fn without_a_yes_no_agent_reads_the_name_in_the_question() {
+    let mut p = Place::by(Engine::start).await;
+    let (shop, kitchen) = (p.shop, p.project("Kitchen").await);
+    let far = p.thread(kitchen, NAME).await;
+    let one = p.thread(shop, "Till").await;
+    let reads = [
+        format!("tool read {}", json!({"what": short(one.0)})),
+        format!("tool find {}", json!({"words": "Till"})),
+        format!("tool find {}", json!({"words": "May this session write"})),
+    ];
+    let ask = p.is_asked(one, &tells(&short(far.0))).await;
+    assert!(ask.text.contains(NAME), "the person reads it");
+    // Who has read it before hears only what is new, so somebody else looks each time.
+    for look in &reads {
+        let other = p.thread(shop, "Shelf").await;
+        let read = p.does(other, look).await;
+        assert!(!read.contains(NAME) && !read.contains("Kitchen"), "open: {read}");
+    }
+    assert!(p.answers(one, &ask, 1).await.starts_with("No: "));
+    let other = p.thread(shop, "Shelf").await;
+    for thing in [one, other] {
+        for look in &reads {
+            let read = p.does(thing, look).await;
+            assert!(!read.contains(NAME) && !read.contains("Kitchen"), "after a no: {read}");
+        }
+    }
+    let new = p.thread(shop, "Shelf").await;
+    let read = p.does(new, &reads[0]).await;
+    assert!(read.contains("May this session write to that one?") && read.contains("answer: No"), "{read}");
+    // With a yes it is no secret any more.
+    let two = p.thread(shop, "Counter").await;
+    let ask = p.is_asked(two, &tells(&short(far.0))).await;
+    assert!(p.answers(two, &ask, 0).await.starts_with("Told "));
+    let read = p.does(two, &format!("tool read {}", json!({"what": short(two.0)}))).await;
+    assert!(read.contains(&format!("May this session write to \"{NAME}\"?")), "{read}");
+}
+
 #[tokio::test]
 async fn a_no_to_one_is_none_to_another_that_i_named() {
     let mut p = Place::by(Engine::start).await;

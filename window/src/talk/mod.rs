@@ -102,6 +102,8 @@ mod walk_tests;
 pub use compose::{send, send_as, sent, turn as sends};
 pub use given::{listen, one_file, paste, put};
 pub use head::{folds, is_open_over};
+#[cfg(target_os = "macos")]
+pub use helps::pastes;
 pub use links::follow;
 pub use rows::say;
 pub use waits::uncovered;

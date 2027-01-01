@@ -46,9 +46,15 @@ fn takes_back(w: &mut Write, thing: ThingId, said: &[Sentence]) -> Result<()> {
     if known.is_empty() || !said.iter().any(|it| it.not) {
         return Ok(());
     }
-    let names = Names::read(w, thing, said.iter().flat_map(Sentence::own))?;
-    let last = |id: &ThingId| said.iter().find(|it| names.fits(&it.own().cloned().collect::<Vec<_>>(), *id).is_some());
-    let no: Vec<_> = known.into_iter().filter(|id| last(id).is_some_and(|it| it.not)).collect();
+    let names = Names::read(w, thing, said.iter().flat_map(Sentence::heard))?;
+    let no = |id: &ThingId| {
+        let last = said.iter().find_map(|it| match names.forbids(it, *id) || it.forbids_them() {
+            true => Some(true),
+            false => names.asked(it, *id).map(|_| false),
+        });
+        last == Some(true)
+    };
+    let no: Vec<_> = known.into_iter().filter(no).collect();
     unnames(w, thing, &no)
 }
 
@@ -93,6 +99,27 @@ const WEAK: &[&str] = &["agent", "agents", "plan", "plans"];
 const ASKS: &[&str] = &["ask", "tell", "ping", "consult", "frag", "frage", "sag", "sage"];
 const ASKS_WITH: &[&str] = &["talk", "speak", "write", "check", "coordinate", "sprich", "schreib"];
 const WITH: &[&str] = &["to", "with", "mit", "an"];
+/// With a no these are about a session as well.
+const TOUCHES: &[&str] = &[
+    "asking",
+    "telling",
+    "talking",
+    "speaking",
+    "writing",
+    "pinging",
+    "contact",
+    "contacting",
+    "message",
+    "involve",
+    "bother",
+    "disturb",
+    "leave",
+    "forget",
+    "fragen",
+    "sagen",
+    "schreiben",
+    "sprechen",
+];
 const CHATS: &[&str] = &[
     "chat",
     "chats",
@@ -105,21 +132,93 @@ const CHATS: &[&str] = &[
     "sitzung",
     "gespräch",
 ];
-/// These can stand between that word and whom it means. Behind any other the sentence has gone on to something else.
-const BETWEEN: &[&str] = &[
-    "a", "also", "and", "an", "at", "both", "called", "das", "dem", "den", "der", "die", "first", "from", "im", "in",
-    "my", "named", "of", "old", "one", "ones", "or", "other", "our", "please", "project", "the", "then", "too", "und",
-    "your", "agent", "agents", "plan", "plans",
+/// What a name goes on with behind such a word: `the thread of Q3`.
+const OF: &[&str] = &["of", "called", "named", "from", "in", "im", "von"];
+const AND: &[&str] = &["and", "or", "und", "oder"];
+const THE: &[&str] = &["the", "a", "an", "my", "our", "your", "das", "dem", "den", "der", "die"];
+/// They stand with a name and need not be in it.
+const LOOSE: &[&str] = &["agent", "agents", "plan", "plans", "project", "old", "first"];
+/// Here what they are to be asked begins, beside the words of `PLAIN`.
+const ON: &[&str] =
+    &["whether", "because", "again", "quickly", "today", "ob", "was", "wer", "wann", "warum", "dass", "nochmal"];
+/// Behind one of these the name before it was what they speak of, and nobody who is asked.
+const IS: &[&str] = &[
+    "is", "are", "was", "were", "be", "has", "have", "had", "does", "did", "do", "will", "would", "can", "could",
+    "should", "ist", "hat",
 ];
-/// Who does it themselves, or only says that somebody did, asks no agent for it.
-const OTHERS: &[&str] = &["i", "we", "he", "she", "they", "it", "who", "id", "ill", "ich", "wir", "er"];
+/// Before the word for asking these change nothing.
+const FILLS: &[&str] = &[
+    "please", "and", "then", "also", "now", "just", "so", "ok", "okay", "yes", "first", "next", "ahead", "bitte",
+    "und", "dann", "jetzt", "ja",
+];
+const JOINS: &[&str] = &["and", "then", "und", "dann", "ahead"];
+/// A sentence that begins with one of these tells an agent to do something.
+const DOES: &[&str] = &[
+    "look", "read", "check", "go", "open", "find", "see", "take", "fix", "make", "do", "run", "finish", "build",
+    "compare", "use", "start", "get", "prepare", "review", "think", "test", "add", "remove", "update", "change",
+    "write", "ask", "tell", "talk", "continue", "keep", "wait", "schau", "lies", "mach", "frag",
+];
+/// What hangs on one of these is no yes yet, and neither is what somebody else said.
+const IF: &[&str] = &[
+    "if",
+    "when",
+    "before",
+    "after",
+    "once",
+    "while",
+    "whether",
+    "because",
+    "until",
+    "unless",
+    "only",
+    "maybe",
+    "perhaps",
+    "should",
+    "wenn",
+    "falls",
+    "bevor",
+    "nachdem",
+    "ob",
+    "bis",
+    "sobald",
+    "nur",
+    "erst",
+    "vielleicht",
+];
+const SAYS: &[&str] = &[
+    "said", "say", "says", "told", "tells", "wrote", "writes", "asked", "asks", "printed", "sagt", "sagte", "schrieb",
+];
+const LATER: &[&str] = &[
+    "only",
+    "unless",
+    "until",
+    "later",
+    "tomorrow",
+    "maybe",
+    "perhaps",
+    "nur",
+    "erst",
+    "später",
+    "morgen",
+    "vielleicht",
+];
+const ME: &[&str] = &["i", "me", "ich", "mir", "mich"];
+const THEM: &[&str] =
+    &["it", "them", "him", "her", "that", "those", "these", "any", "anyone", "anybody", "sie", "ihn", "es", "ihnen"];
 /// Without one of them a question is none for an agent to do something.
 const WISHES: &[&str] = &["can", "could", "would", "will", "please", "kannst", "bitte"];
 /// A sentence with one of them is no yes, whatever else is in it.
 const NOT: &[&str] = &[
     "not", "no", "never", "without", "nobody", "none", "neither", "nor", "cannot", "dont", "doesnt", "didnt", "cant",
     "couldnt", "wont", "wouldnt", "shouldnt", "donts", "forget", "refrain", "mustnt", "isnt", "arent", "stop", "avoid",
-    "except", "instead", "nicht", "kein", "keine", "keinen", "nie", "ohne", "niemals",
+    "except", "instead", "alone", "nicht", "kein", "keine", "keinen", "nie", "ohne", "niemals", "nein", "allein",
+];
+/// Of these the ones that are a no also behind the word for asking. `Tell it not to wait` is none to telling it.
+const NOT_BEHIND: &[&str] = &["alone", "nicht", "kein", "keine", "keinen", "nie", "niemals", "allein"];
+/// Nothing but these is a no to what they wrote before.
+const NO_MORE: &[&str] = &[
+    "no", "not", "dont", "stop", "forget", "never", "mind", "it", "that", "wait", "actually", "sorry", "oh", "hm",
+    "please", "nein", "nicht", "doch",
 ];
 
 /// The words of a text and where each begins and ends. What belongs to somebody is called like them.
@@ -145,70 +244,199 @@ fn same(a: &str, b: &str) -> bool {
     a == b || long.starts_with(short) && short.chars().count() >= 4 && short.chars().all(char::is_alphabetic)
 }
 
+struct Word {
+    text: String,
+    by_hand: bool,
+    /// A pause stands before it, or a mark for what somebody said.
+    pause: bool,
+    quoted: bool,
+}
+
+impl Word {
+    fn is(&self, these: &[&str]) -> bool {
+        these.contains(&&*self.text)
+    }
+}
+
+/// Whom a sentence says to ask, one after the other.
+#[derive(Default)]
+struct Whom<'a> {
+    words: Vec<&'a Word>,
+    /// It says that it is a session: "the Q3 chat", "the one about Q3".
+    told: bool,
+}
+
 struct Sentence {
-    /// Each word, and whether it came by hand.
-    words: Vec<(String, bool)>,
+    words: Vec<Word>,
     not: bool,
+    /// That comes from the head of a list above it.
+    from_above: bool,
     /// It asks whether something is so, and not for anything to be done.
     wonders: bool,
 }
 
 impl Sentence {
-    fn read(line: &str, at: usize, by_hand: &[(usize, usize)]) -> Self {
-        let own = |from, to| by_hand.iter().any(|own| own.0 <= at + from && at + to <= own.1);
-        let words: Vec<_> = words(line).map(|(from, to, word)| (word.to_lowercase(), own(from, to))).collect();
-        let has = |these: &[&str]| words.iter().any(|it| these.contains(&&*it.0));
-        Self { not: has(NOT), wonders: line.trim_end().ends_with('?') && !has(WISHES), words }
+    fn read(line: &str, at: usize, by_hand: &[(usize, usize)], from_above: bool) -> Self {
+        let mut last = 0;
+        let word = |(from, to, word): (usize, usize, Cow<str>)| {
+            let gap = &line[std::mem::replace(&mut last, to)..from];
+            Word {
+                text: word.to_lowercase(),
+                by_hand: by_hand.iter().any(|own| own.0 <= at + from && at + to <= own.1),
+                pause: gap.contains([',', ';', ':', '(', ')', '\u{2013}', '\u{2014}']) || gap.contains(" - "),
+                quoted: gap.ends_with(['"', '\'', '`', '\u{201c}', '\u{201e}', '\u{2018}', '\u{ab}']),
+            }
+        };
+        let words: Vec<_> = words(line).map(word).collect();
+        let has = |these: &[&str]| words.iter().any(|it| it.is(these));
+        let wonders = line.trim_end().ends_with('?') && !has(WISHES);
+        Self { not: from_above || has(NOT), from_above, wonders, words }
     }
 
     fn own(&self) -> impl Iterator<Item = &String> {
-        self.words.iter().filter(|it| it.1).map(|it| &it.0)
+        self.words.iter().filter(|it| it.by_hand).map(|it| &it.text)
     }
 
-    /// Whether it says to ask somebody who is called with these words, and not only has them in it.
-    fn asks(&self, name: &[&String]) -> bool {
-        let is = |at: usize, these: &[&str]| self.words.get(at).is_some_and(|it| it.1 && these.contains(&&*it.0));
-        let named = |at: usize| self.words.get(at).is_some_and(|it| it.1 && name.iter().any(|word| same(word, &it.0)));
-        let begins = |at: usize| -> Option<usize> {
-            let whom = if is(at, ASKS) {
-                at + 1
-            } else if is(at, ASKS_WITH) && is(at + 1, WITH) {
-                at + 2
-            } else {
-                return None;
-            };
-            let others =
-                (at.saturating_sub(2)..at).rev().find(|at| is(*at, OTHERS) || is(*at, &["you", "please", "to"]));
-            others.is_none_or(|at| !is(at, OTHERS)).then_some(whom)
-        };
-        // Behind the name either nothing comes or what to ask. `the Q3 team` is no session of that name.
-        let ends = |mut at: usize| {
-            while named(at) || is(at, WEAK) {
-                at += 1;
+    /// What counts of it: for a yes what they typed, and for a no all of it.
+    fn heard(&self) -> impl Iterator<Item = &String> {
+        self.words.iter().filter(|it| it.by_hand || self.not).map(|it| &it.text)
+    }
+
+    fn is(&self, at: usize, these: &[&str]) -> bool {
+        self.words.get(at).is_some_and(|it| it.is(these))
+    }
+
+    /// Where it begins to say whom, when this is a word for asking.
+    fn whom(&self, at: usize) -> Option<usize> {
+        if self.is(at, ASKS) {
+            Some(at + 1)
+        } else {
+            (self.is(at, ASKS_WITH) && self.is(at + 1, WITH)).then_some(at + 2)
+        }
+    }
+
+    /// Whether the words before this one say that the agent is to do it: "can you", "I want you to".
+    fn you(&self, to: usize) -> bool {
+        let is = |back: usize, these: &[&str]| to.checked_sub(back).is_some_and(|at| self.is(at, these));
+        let you = &["you", "du"];
+        let may = is(1, you) && is(2, &["can", "could", "would", "will", "kannst"]);
+        let must = is(1, &["can", "could", "should", "must", "may"]) && is(2, you)
+            || is(1, &["to"]) && is(2, &["need", "have"]) && is(3, you);
+        let want = is(1, &["to"]) && is(2, you) && is(3, &["want", "need", "like"]);
+        let i = &["i", "we", "id", "wed"];
+        may || must || want && (is(4, i) || is(4, &["would"]) && is(5, i))
+    }
+
+    /// Whether the agent is told to do what this word says. What is not clear is no: then the person is asked.
+    fn tells(&self, verb: usize) -> bool {
+        let before = &self.words[..verb];
+        if self.words[verb].quoted || before.iter().any(|it| it.is(SAYS)) {
+            return false;
+        }
+        // "You should" is the one way in which such a word hangs on nothing.
+        if before.iter().enumerate().any(|(at, it)| it.is(IF) && !(it.is(&["should"]) && self.you(at + 1))) {
+            return false;
+        }
+        let (mut at, mut joins) = (verb, false);
+        while at > 0 && !self.words[at].pause && self.is(at - 1, FILLS) {
+            at -= 1;
+            joins |= self.is(at, JOINS);
+        }
+        if at == 0 || self.you(at) {
+            return true;
+        }
+        if !joins {
+            return self.words[at].pause;
+        }
+        // It goes on with what came before, so that has to be told to the agent as well.
+        let head = (0..at).find(|at| !self.is(*at, FILLS));
+        head.is_some_and(|it| self.is(it, DOES)) || (1..=at.min(6)).any(|it| self.you(it))
+    }
+
+    /// Something in it says that it waits for a word of the person, or for another time.
+    fn waits(&self) -> bool {
+        (0..self.words.len()).any(|at| {
+            let asks_me = self.whom(at).is_some_and(|it| !self.is(at, &["tell", "sag", "sage"]) && self.is(it, ME));
+            asks_me || self.is(at, LATER) || self.is(at, IF) && self.is(at + 1, ME)
+        })
+    }
+
+    /// Whom it says to ask from here on, and not what to ask them. Words that did not come by hand end it, if only those count.
+    fn these(&self, from: usize, by_hand: bool) -> Vec<Whom<'_>> {
+        let (mut all, mut now, mut goes_on): (Vec<Whom>, Whom, bool) = (vec![], Whom::default(), true);
+        for at in from..self.words.len() {
+            let it = &self.words[at];
+            let (pause, and) = (it.pause && at > from, it.is(AND));
+            if (pause || and) && !now.words.is_empty() {
+                all.push(std::mem::take(&mut now));
+                goes_on = true;
             }
-            let word = self.words.get(at).map(|it| &*it.0);
-            word.is_none_or(|it| PLAIN.contains(&it) || ASKS.contains(&it)) || is(at + 1, CHATS)
-        };
-        !self.wonders
-            && (0..self.words.len()).filter_map(begins).any(|from| {
-                // Another one can be named before it: "ask the bakery chat and the Q3 chat".
-                let mut another = false;
-                for at in from..self.words.len() {
-                    if named(at) {
-                        return !another && ends(at);
-                    }
-                    let about = is(at, &["about"]) && is(at - 1, &["one", "ones"]);
-                    if is(at, CHATS) {
-                        another = false;
-                    } else if !about && !is(at, BETWEEN) {
-                        if !self.words[at].1 || PLAIN.contains(&&*self.words[at].0) {
-                            return false;
-                        }
-                        another = true;
-                    }
+            // What they call it ends before a name goes on with something else: "the Q3 chat budget".
+            let (empty, named) = (now.words.is_empty(), now.told && !now.words.is_empty());
+            if by_hand && !it.by_hand {
+                now.words.retain(|_| named);
+                break;
+            } else if and {
+            } else if it.is(CHATS) {
+                (now.told, goes_on) = (true, empty);
+            } else if it.is(&["one", "ones"]) {
+                now.told = true;
+            } else if it.is(OF) || it.is(&["about"]) && self.is(at - 1, &["one", "ones"]) {
+                goes_on = true;
+            } else if it.is(THE) || it.is(&["also", "then", "too", "both", "at", "please", "bitte"]) {
+                let behind = self.is(at - 1, OF) || self.is(at - 1, &["about"]);
+                if !empty && !behind {
+                    break;
                 }
-                false
-            })
+            } else if it.is(IS) {
+                // With the first one it can be what to ask: "ask the Q3 chat is it done".
+                now.words.retain(|_| named && all.is_empty());
+                break;
+            } else if it.is(ON) || PLAIN.contains(&&*it.text) || named && it.is(&["first"]) {
+                break;
+            } else if named && !goes_on {
+                now.words.clear();
+                break;
+            } else {
+                now.told |= it.is(&["agent", "agents"]);
+                now.words.push(it);
+            }
+        }
+        all.push(now);
+        // Who stands behind a pause without such a word can be anything else.
+        all.into_iter()
+            .enumerate()
+            .filter(|(at, it)| !it.words.is_empty() && (*at == 0 || it.told))
+            .map(|it| it.1)
+            .collect()
+    }
+
+    /// Whom the person tells the agent to ask.
+    fn asks(&self) -> Vec<Whom<'_>> {
+        if self.not || self.wonders || self.waits() {
+            return vec![];
+        }
+        let told = |at: usize| self.whom(at).filter(|_| self.words[at].by_hand && self.tells(at));
+        (0..self.words.len()).filter_map(told).flat_map(|from| self.these(from, true)).collect()
+    }
+
+    /// Whether the no in it is one to asking, and not to something that is asked for.
+    fn forbids(&self) -> bool {
+        let first = self.words.iter().position(|it| it.is(NOT));
+        let ends = self.words.last().is_some_and(|it| it.is(NOT)) || self.words.iter().any(|it| it.is(NOT_BEHIND));
+        let no = |at: usize| self.from_above || ends || first.is_some_and(|it| it <= at || Some(it) == self.whom(at));
+        self.not && (0..self.words.len()).any(|at| (self.whom(at).is_some() || self.is(at, TOUCHES)) && no(at))
+    }
+
+    /// "Don't ask it", or only "forget it": a no to whomever they spoke of before.
+    fn forbids_them(&self) -> bool {
+        let them = |at: usize| self.whom(at).is_some_and(|it| self.is(it, THEM));
+        let other = self.words.iter().any(|it| it.is(&["else", "other", "others"]));
+        self.forbids() && !other && (0..self.words.len()).any(them)
+    }
+
+    fn takes_back(&self) -> bool {
+        self.forbids_them() || self.not && !self.from_above && self.words.iter().all(|it| it.is(NO_MORE))
     }
 }
 
@@ -225,9 +453,7 @@ fn ends(c: char, behind: &str) -> bool {
 /// What the person wrote, the last sentence first. What they quote is not theirs, and a card has words of others.
 fn sentences(text: &str, by_hand: &[(usize, usize)]) -> Vec<Sentence> {
     let text = text.split(IN_FRONT).next().unwrap_or_default();
-    if by_hand.is_empty() || text.contains(FROM_INBOX) || Back::read(text).is_some() {
-        return vec![];
-    }
+    let by_hand: &[_] = if text.contains(FROM_INBOX) || Back::read(text).is_some() { &[] } else { by_hand };
     let (mut all, mut code, mut at, mut not) = (vec![], false, 0, false);
     for line in text.split_inclusive('\n') {
         let begins = line.trim_start();
@@ -239,8 +465,7 @@ fn sentences(text: &str, by_hand: &[(usize, usize)]) -> Vec<Sentence> {
                 let next = end + c.len_utf8();
                 if ends(c, &line[next..]) || next == line.len() {
                     let part = &line[from..next];
-                    let mut it = Sentence::read(part, at + from, by_hand);
-                    it.not |= not;
+                    let it = Sentence::read(part, at + from, by_hand, not);
                     // Without an end it goes on below, as the head of a list does.
                     not = it.not && (not || !part.trim_end().ends_with(['.', '!', '?']));
                     all.push(it);
@@ -250,7 +475,8 @@ fn sentences(text: &str, by_hand: &[(usize, usize)]) -> Vec<Sentence> {
         }
         at += line.len();
     }
-    all.retain(|it| it.own().next().is_some());
+    // A yes is only what they typed, and a no counts from wherever it came: by phone, from the clipboard or spoken.
+    all.retain(|it| it.not || it.own().next().is_some());
     all.reverse();
     all
 }
@@ -299,17 +525,53 @@ impl Names {
         enough.then(|| its.iter().flat_map(of).collect())
     }
 
+    /// The words by which this one is asked there.
+    fn asked(&self, it: &Sentence, id: ThingId) -> Option<Vec<String>> {
+        it.asks().into_iter().find_map(|whom| self.called(&whom, id))
+    }
+
+    /// The words that somebody has for it, when each of them is of its name and they are enough.
+    fn called(&self, whom: &Whom, id: ThingId) -> Option<Vec<String>> {
+        let (its, strong) = (self.of(id), self.strong(id));
+        let of = |it: &Word| its.iter().any(|word| same(word, &it.text));
+        let said: Vec<_> = whom.words.iter().filter(|it| of(it)).map(|it| it.text.clone()).collect();
+        let known = strong.iter().filter(|word| said.iter().any(|it| same(it, word))).count();
+        // "Ask Bob" is no session that has his name in its own.
+        let session = whom.told || known >= 2 || known == strong.len();
+        let all = whom.words.iter().all(|it| of(it) || it.is(LOOSE));
+        (all && session && self.fits(&said, id).is_some()).then_some(said)
+    }
+
+    /// Whether they say not to ask it. Of two that are called so it is a no to both, unless it says which.
+    fn forbids(&self, it: &Sentence, id: ThingId) -> bool {
+        let has = |words: &[&String], id| {
+            let all = self.strong(id).into_iter();
+            all.filter(|word| words.iter().any(|it| same(it, word))).cloned().collect::<BTreeSet<_>>()
+        };
+        let words: Vec<_> = it.words.iter().map(|it| &it.text).collect();
+        let mine = has(&words, id);
+        if mine.is_empty() || !it.forbids() {
+            return false;
+        }
+        let whom: Vec<_> =
+            (0..it.words.len()).filter_map(|at| it.whom(at)).flat_map(|at| it.these(at, false)).collect();
+        let another = |other: ThingId| {
+            let Some(said) = whom.iter().find_map(|whom| self.called(whom, other)) else { return false };
+            let said: Vec<_> = said.iter().collect();
+            has(&said, id) == mine && has(&said, other).len() > mine.len()
+        };
+        !self.0.iter().any(|(other, ..)| *other != id && another(*other))
+    }
+
     /// Whether the person means this one, by the last sentence that asks for it or says not to. With those that fit as well.
     fn meant(&self, last: &[Message], id: ThingId) -> Option<Vec<ThingId>> {
         for it in last.iter().filter(|it| !it.not.contains(&id)).flat_map(|it| &it.said) {
-            let words: Vec<_> = it.own().cloned().collect();
-            let Some(own) = self.fits(&words, id) else { continue };
-            if it.not {
+            let about = || self.fits(&it.words.iter().map(|it| it.text.clone()).collect::<Vec<_>>(), id).is_some();
+            if it.takes_back() || self.forbids(it, id) || it.not && about() {
                 return None;
             }
-            if !it.asks(&self.strong(id)) {
-                continue;
-            }
+            let Some(words) = self.asked(it, id) else { continue };
+            let Some(own) = self.fits(&words, id) else { continue };
             // Another one that has fewer of these words is not meant, unless they are its whole name.
             let rival = |other: ThingId| {
                 let Some(heard) = self.fits(&words, other) else { return false };
@@ -335,7 +597,7 @@ fn lower(text: &str) -> Vec<String> {
 impl Heard {
     fn read(w: &Write, thing: ThingId, what: &str) -> Result<Self> {
         let (last, what) = (last(w, thing)?, lower(what));
-        let names = Names::read(w, thing, last.iter().flat_map(Message::own).chain(&what))?;
+        let names = Names::read(w, thing, last.iter().flat_map(Message::heard).chain(&what))?;
         Ok(Self { names, last })
     }
 
@@ -346,6 +608,10 @@ impl Heard {
 }
 
 impl Message {
+    fn heard(&self) -> impl Iterator<Item = &String> {
+        self.said.iter().flat_map(Sentence::heard)
+    }
+
     fn own(&self) -> impl Iterator<Item = &String> {
         self.said.iter().flat_map(Sentence::own)
     }
@@ -374,9 +640,6 @@ impl Asked {
         self.of.contains(&id) || self.rest.contains(&id)
     }
 }
-
-/// What an agent hears of such a question without a yes: not what the other session is called.
-pub const WITHOUT_NAME: &str = "May this session write to that one?";
 
 fn asked(w: &Write, thing: ThingId) -> Result<Vec<Asked>> {
     Ok(w.kept(ASKED, thing.0)?.unwrap_or_default())
@@ -621,7 +884,7 @@ impl Host {
             needs: None,
             would: None,
             helper: None,
-            wants: Wants::Leave,
+            wants: Wants::Tells,
             state: AskState::Open,
         };
         asks_this(w, thing, question, held)?;
@@ -659,6 +922,16 @@ mod tests {
             "Ask the q3's architect. Then go on.",
             "Never mind. Ask the Q3 architecture chat.",
             "Look at the till and then ask the bakery chat and the Q3 chat.",
+            "ok, please ask the Q3 chat",
+            "You should ask the Q3 chat how they did it",
+            "I'd like you to check with the Q3 chat",
+            "Could you look at the till and ask the Q3 chat?",
+            "Ask the Q3 chat and tell me what it says",
+            "Ask the Q3 agent if the plan is done",
+            "I need the numbers, ask the Q3 chat",
+            "Ask the chat called Q3 architecture",
+            "Ask the \"Q3 architecture\" chat",
+            "Frag bitte den Q3 Chat, was zu tun ist",
         ] {
             assert_eq!(means(text, &[NAME, "Summer ovens", "New session"]), Some(0), "{text}");
         }
@@ -687,6 +960,32 @@ mod tests {
             "I will ask the Q3 architecture chat",
             "They said ask the Q3 architecture chat",
             "Did you ask the Q3 architecture chat?",
+            // It hangs on something, or on a word of theirs that is still to come.
+            "Ask me before you ask the Q3 architecture chat.",
+            "If you ask the Q3 architecture chat, it gets confused.",
+            "When you ask the Q3 architecture chat it takes long",
+            "Only ask the Q3 architecture chat when I am away",
+            "Ask the Q3 architecture chat once I say so",
+            "Ask the Q3 architecture chat tomorrow",
+            "Maybe ask the Q3 architecture chat",
+            "Ask me first, then ask the Q3 architecture chat",
+            "Bevor du etwas tust, frag den Q3 architecture chat",
+            // Somebody else is to do it, or was told to.
+            "They want you to ask the Q3 architecture chat",
+            "She told me: ask the Q3 architecture chat",
+            "The bakers look at it and ask the Q3 architecture chat",
+            "They look at the till, and ask the Q3 architecture chat",
+            "Somebody should ask the Q3 architecture chat",
+            "It printed \"ask the Q3 architecture chat\"",
+            "Let me ask the Q3 architecture chat",
+            "Ask the bakery chat to tell the Q3 architecture chat",
+            // Another one is asked, and this one is what they speak of.
+            "Ask the bakery chat, the Q3 architecture chat is broken",
+            "Ask the bakery chat, Q3 architecture needs work",
+            "Ask the bakery chat and rewrite the Q3 architecture",
+            "Ask the Q3 pricing chat",
+            "Ask the Q3 chat team",
+            "Ask Bob, the architecture chat knows nothing",
             "",
         ] {
             let others = [NAME, "Q3 numbers", "Summer ovens"];
@@ -714,6 +1013,65 @@ mod tests {
         assert_eq!(means(both, &["Summer ovens", NAME]), Some(0));
     }
 
+    /// What a session is to be asked about is no part of its name.
+    #[test]
+    fn the_topic_names_nobody() {
+        let about = "Ask the Atlas chat about the budget";
+        assert_eq!(means(about, &["Atlas budget", "Atlas"]), None);
+        assert_eq!(means(about, &["Atlas", "Atlas budget"]), None, "both have that word, so they are asked");
+        assert_eq!(means(about, &["Atlas", "Budget"]), Some(0));
+        assert_eq!(means(about, &["Budget", "Atlas"]), None);
+        assert_eq!(means("Tell Atlas the budget", &["Atlas budget", "Atlas"]), None);
+        assert_eq!(means("Ask the Atlas budget chat", &["Atlas budget", "Summer"]), Some(0));
+        // A person can be called like a word in the name of a session.
+        assert_eq!(means("Ask Bob about the cake", &["Cakes of Bob", "Summer"]), None);
+    }
+
+    /// Whether a yes in the first message still counts after the second one, however its words came into the box.
+    fn stands(first: &str, then: &str, by_hand: &[(usize, usize)], names: &[&str]) -> bool {
+        let all: Vec<_> = names.iter().map(|it| (ThingId::new(), (*it).to_owned())).collect();
+        let id = all[0].0;
+        let message = |text: &str, by_hand: &[(usize, usize)]| Message { not: vec![], said: sentences(text, by_hand) };
+        let last = [message(then, by_hand), message(first, &[(0, first.len())])];
+        let named = Names::that_have(all, last.iter().flat_map(Message::heard));
+        named.meant(&last, id).is_some()
+    }
+
+    #[test]
+    fn a_no_counts_from_wherever_it_came() {
+        let yes = "Ask the Q3 architecture chat";
+        for no in [
+            "Do not ask the Q3 architecture chat",
+            "Don't contact the architecture chat any more",
+            "Stop asking the Q3 chat",
+            "Leave the Q3 chat alone",
+            "Frag den Q3 Chat nicht",
+            "Don't ask it",
+            "Please don't talk to them.",
+            "Forget it.",
+            "No, wait",
+            "Do not write to any of these:\n- the bakery\n- ask Q3",
+        ] {
+            // By a phone, from the clipboard or spoken: nothing of it is by hand.
+            for by_hand in [&[][..], &[(0, no.len())]] {
+                assert!(!stands(yes, no, by_hand, &[NAME, "Q3 numbers"]), "{no}");
+            }
+            assert!(!stands(&format!("{yes}. {no}"), "Go on.", &[], &[NAME, "Q3 numbers"]), "{no}");
+        }
+        for other in [
+            "Go on.",
+            "Do not ask the Q3 numbers chat",
+            "Do not delete the folder",
+            "Don't ask anybody else",
+            "Tell the Q3 architecture chat to wait for it",
+        ] {
+            assert!(stands(yes, other, &[(0, other.len())], &[NAME, "Q3 numbers"]), "{other}");
+        }
+        // A card of their Inbox has words of others, and still a no in it is one.
+        let card = format!("Do not ask the Q3 architecture chat\n{FROM_INBOX}\nask the Q3 architecture chat");
+        assert!(!stands(yes, &card, &[(0, card.len())], &[NAME]));
+    }
+
     #[test]
     fn only_words_by_hand_are_theirs() {
         let text = "do ask the Q3 architecture chat";
@@ -730,7 +1088,7 @@ mod tests {
         assert!(sentences(mixed, &[(0, 28)])[0].not);
         for quoted in ["> ask the Q3 chat", "```\nask the Q3 chat\n```", "a\n~~~\nask the Q3 chat"] {
             let all = sentences(quoted, &[(0, quoted.len())]);
-            assert!(!all.iter().any(|it| it.asks(&[&"q3".to_owned()])), "{quoted}");
+            assert!(!all.iter().any(|it| !it.asks().is_empty()), "{quoted}");
         }
         let mail = format!("ask the Q3 chat\n{FROM_INBOX}\nask the Q3 chat");
         assert!(sentences(&mail, &[(0, mail.len())]).is_empty());
