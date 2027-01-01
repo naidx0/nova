@@ -539,7 +539,7 @@ fn shows(w: &mut Write, thing: ThingId, far: &Far) -> Result<()> {
     for (_, it) in waits.iter().filter(|it| perhaps.contains(&it.0)) {
         let came = brings_words(&it.is).map_or(Ok(true), |it| Ok::<_, Error>(w.item(it)?.is_some()))?;
         if !came && !row.busy() && shut(far).is_none() {
-            row.mark = Mark::Working { work: Work::Think };
+            (row.mark, row.settled) = (Mark::Working { work: Work::Think }, false);
         }
     }
     for (id, it) in waits {
@@ -934,9 +934,10 @@ struct Took {
     soon: Vec<ThingId>,
 }
 
-/// It has these words. Until its row comes, it is not to look as if it rests.
-fn is_told(w: &Write, item: ItemId, it: &mut Far) -> Result<()> {
+/// It has these words. Until its row comes, it is not to look as if it rests. Of one that another goes on for none is heard.
+fn is_told(w: &Write, thing: ThingId, item: ItemId, it: &mut Far) -> Result<()> {
     if w.item(item)?.is_none()
+        && w.thing(thing)?.is_some_and(|it| it.relay.to.is_none())
         && let Some(row) = it.row.as_mut().filter(|it| !it.busy())
     {
         (row.mark, row.line) = (Mark::Working { work: Work::Think }, words::STARTING.into());
@@ -1038,9 +1039,9 @@ fn done(w: &mut Write, id: Uuid, outcome: Outcome) -> Result<Took> {
             w.add(thing, ItemId::new(), None, Body::Note(why))?;
         }
         // It works from now on, and its row says that in a moment.
-        (ToDo::Say(says), None) => is_told(w, says.item, &mut it)?,
+        (ToDo::Say(says), None) => is_told(w, thing, says.item, &mut it)?,
         (ToDo::Act(act), None) => match &**act {
-            Act::Say { item, .. } => is_told(w, *item, &mut it)?,
+            Act::Say { item, .. } => is_told(w, thing, *item, &mut it)?,
             Act::Pick { pick, .. } | Act::Switch { pick, .. } if pick.agent.is_empty() => {
                 has_changed(w, thing, id, pick)?;
             }
