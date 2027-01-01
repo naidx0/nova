@@ -224,11 +224,22 @@ impl Screen {
         self.moment_of(|_| ())
     }
 
-    /// The first one after something was done, which counts from there.
-    pub fn moment_of(&mut self, does: impl FnOnce(&mut Self)) -> Moment {
+    /// The same, worked out and not drawn, for who asks only where things stand. How much was laid out for it.
+    pub fn laid(&mut self) -> u64 {
+        self.hand_is_there();
+        self.goes_to_picture(self.now + 1000.0 / 120.0);
+        self.window.ui.take_flush_times().laid_out
+    }
+
+    fn hand_is_there(&mut self) {
         let policy = self.window.ui.frame_policy();
         self.window.ui.set_frame_policy(stencil_ui::anim::FramePolicy { interacting: true, ..policy });
         self.window.ui.take_flush_times();
+    }
+
+    /// The first one after something was done, which counts from there.
+    pub fn moment_of(&mut self, does: impl FnOnce(&mut Self)) -> Moment {
+        self.hand_is_there();
         let from = Instant::now();
         does(self);
         self.goes_to_picture(self.now + 1000.0 / 120.0);
@@ -1595,7 +1606,7 @@ fn tokens_are_those_of_the_brand_page() {
         seen += 1;
     }
     assert!(seen > 40, "the page was read: {seen}");
-    // Of two things with one name the later one wins.
+    // Of two things with one name the later one wins, and `letters.rs` says each colour once more.
     for (name, _) in ours.split("--").filter_map(|it| it.split_once(": #")) {
         assert_eq!(ours.matches(&format!("--{name}: ")).count(), 1, "--{name}");
     }
@@ -4313,34 +4324,6 @@ fn the_outlines_of_a_window_take_as_much_of_the_graphics_card_as_they_need() {
     draws(&mut s);
     let holds = s.draws.as_ref().unwrap().1.memory(0).outlines;
     assert!(holds > 0 && holds <= 1 << 19, "{holds} bytes for the signs of three pages");
-}
-
-/// Nothing in its picture lets through what lies behind the window, until a page of the web is open. So Windows needs no last draw
-/// over all of each picture that makes it so, and glass takes nothing out of the page before it lies over it.
-#[test]
-fn a_window_lets_nothing_through_by_itself() {
-    let mut s = Screen::new();
-    let mut lets = vec![];
-    let mut looks = |s: &mut Screen, what| {
-        s.run(600.0);
-        _ = s.draw();
-        if !s.card().frame_timings().opaque {
-            lets.push(what);
-        }
-    };
-    looks(&mut s, "a start");
-    s.say("say The till takes the order once now.");
-    s.until("an answer", |s| s.says(".answer").contains("once now") && s.window.nova.desk.running().is_empty());
-    looks(&mut s, "a talk");
-    s.types("/");
-    looks(&mut s, "the names over the box");
-    s.key(Key::Escape, Modifiers::default());
-    s.key(Key::Char('k'), Modifiers { primary: true, ..Modifiers::default() });
-    looks(&mut s, "the search");
-    s.key(Key::Escape, Modifiers::default());
-    s.general();
-    looks(&mut s, "the settings");
-    assert!(lets.is_empty(), "{lets:?} let something through");
 }
 
 /// What the glass of the box and of what lies over it costs in a picture, against the same without: the talk moves under it.

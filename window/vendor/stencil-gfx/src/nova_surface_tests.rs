@@ -118,29 +118,6 @@ impl Window {
 		self.surface.inner().front()
 	}
 
-	/// Each dot that is another one than it was before (`was`) lies in a part
-	/// that Windows was told of since: the rest it may leave as it is, on the
-	/// screen and on another computer that shows this one. What it shows now is
-	/// `was` then. Returns [`Surface::shown`].
-	fn tells(&self, was: &mut Vec<[u8; 4]>, when: &str) -> Vec<(bool, Vec<[i32; 4]>)> {
-		let (now, wide) = (self.front(), self.size[0] as usize);
-		let shown = self.surface.inner().shown();
-		// Told of nothing it takes all of a frame.
-		if !shown.iter().any(|it| it.1.is_empty()) {
-			assert_eq!(now.len(), was.len(), "{when}: of another size, and told of {shown:?}");
-			for (y, (is, was)) in now.chunks(wide).zip(was.chunks(wide)).enumerate() {
-				let new = (0..wide).filter(|&x| is != was && is[x] != was[x]);
-				for (x, y) in new.map(|x| (x as i32, y as i32)) {
-					let holds = |it: &[i32; 4]| (it[0]..it[2]).contains(&x) && (it[1]..it[3]).contains(&y);
-					let told = shown.iter().flat_map(|it| &it.1).any(holds);
-					assert!(told, "{when}: {x},{y} is new, and Windows was told of {shown:?}");
-				}
-			}
-		}
-		*was = now;
-		shown
-	}
-
 	/// It shows the same as this scene drawn whole, dot by dot. By one of 255
 	/// a dot may differ: what shines through a blur is blurred anew only where
 	/// it changed.
@@ -155,7 +132,6 @@ impl Window {
 			let (wide, has, mut is) = (self.size[0] as usize, [r, g, b, a], is.0);
 			if self.closed {
 				is[3] = 255;
-				assert_eq!(a, 255, "{when}, something comes through at {},{}", n % wide, n / wide);
 			}
 			let same = (0..4).all(|i| has[i].abs_diff(is[i]) <= 1);
 			assert!(same, "{when}, at {},{}: {has:?} for {is:?}", n % wide, n / wide);
@@ -206,80 +182,13 @@ fn nova_a_frame_touches_nothing_but_what_changed() {
 	assert_eq!(window.front().last(), Some(&[0, 0, 0, 255]), "another ground");
 }
 
-/// Windows hears which part of a picture is new. It composes no more than that
-/// then, and passes no more on to another computer, where a caret that blinked
-/// was a whole window. After a frame that was drawn and never shown it takes
-/// all of the next one.
-#[test]
-fn nova_windows_hears_which_part_of_a_picture_is_new() {
-	let gpu = Gpu::new().unwrap();
-	let Some(mut window) = Window::new(&gpu, Rgba::WHITE) else { return };
-	let mut renderer = Renderer::new(&gpu);
-	let mut colors: Vec<u64> = (0..84).collect();
-	let mut was = vec![];
-	for n in 0..20_usize {
-		let skips = n % 5 == 4;
-		if skips {
-			colors[30 + n] = 600;
-			let (scene, clear) = (squares(&colors), window.clear);
-			assert!(renderer.draw(&gpu, &mut window.surface, &scene, &mut NoGlyphs, 1.0, clear));
-		}
-		colors[n % 7] = 500 + n as u64;
-		assert_eq!(window.draws(&gpu, &mut renderer, &squares(&colors)), Presented::Shown);
-		let told = window.tells(&mut was, &format!("frame {n}"));
-		let [(_, parts)] = &told[..] else { panic!("frame {n}: {told:?}") };
-		if n == 0 || skips {
-			assert!(parts.is_empty(), "frame {n}: {parts:?}");
-			continue;
-		}
-		// What changed is drawn anew in squares of 128, and one of these lies in
-		// four of them at the most.
-		let area: i32 = parts.iter().map(|it| (it[2] - it[0]) * (it[3] - it[1])).sum();
-		assert!((1..=4 * 128 * 128).contains(&area), "frame {n}: {parts:?}");
-	}
-	assert_eq!(gpu.failures(), 0);
-}
-
-/// Nothing comes through a window until a page of the web is open, so what it
-/// shows was made opaque with one more draw over all of it, for a caret too.
-/// It is so by itself where its ground is and where it has no hole.
-#[test]
-fn nova_an_opaque_picture_is_not_made_opaque_once_more() {
-	let gpu = Gpu::new().unwrap();
-	let (mut renderer, mut whole) = (Renderer::new(&gpu), Renderer::new(&gpu));
-	let all = [(Rgba::WHITE, false, false), (Rgba::WHITE, true, true), (GLASS, false, true)];
-	for (ground, hole, needs) in all {
-		let Some(mut window) = Window::new(&gpu, ground) else { return };
-		window.closes(&gpu, true);
-		let (mut colors, mut was) = ((0..84).collect::<Vec<_>>(), vec![]);
-		for n in 0..6 {
-			colors[n] = 500 + n as u64;
-			let mut scene = squares(&colors);
-			if hole {
-				cuts(&mut scene);
-			}
-			assert_eq!(window.draws(&gpu, &mut renderer, &scene), Presented::Shown);
-			let when = format!("ground {ground:?}, hole: {hole}, frame {n}");
-			window.is_whole(&gpu, &mut whole, &scene, &when);
-			let made: Vec<_> = window.tells(&mut was, &when).iter().map(|it| it.0).collect();
-			assert_eq!(made, [needs], "{when}");
-		}
-	}
-	assert_eq!(gpu.failures(), 0);
-}
-
-/// The hole for a page of the web.
-fn cuts(scene: &mut Scene) {
+/// Squares of these colors, and among them the hole for a page of the web.
+fn holed(colors: &[u64]) -> Scene {
+	let mut scene = squares(colors);
 	let page = Rect::new(300.0, 200.0, 240.0, 160.0);
 	scene.push_layer(Layer { blend: BlendMode::DestinationOut, ..Layer::new(page) });
 	scene.fill(page, Radii::default(), &Paint::Solid(Rgba::BLACK));
 	scene.pop_layer();
-}
-
-/// Squares of these colors, and among them that hole.
-fn holed(colors: &[u64]) -> Scene {
-	let mut scene = squares(colors);
-	cuts(&mut scene);
 	scene
 }
 
@@ -337,26 +246,15 @@ fn nova_a_picture_is_whole_before_it_goes_out() {
 
 /// Every buffer that shows holds the same as one that was drawn whole, however
 /// far it was behind: after small changes, large ones, none, frames that were
-/// drawn and never shown, another size, a hole that comes and goes, and what
-/// the same canvas draws between. And Windows hears of each dot that is new.
+/// drawn and never shown, another size, and what the same canvas draws between.
 #[test]
 fn nova_a_buffer_brought_up_to_date_shows_the_same_as_a_whole_one() {
 	let gpu = Gpu::new().unwrap();
-	let list = list();
-	let scene_of = |colors: &[u64], scrolled: f32, pane: Option<f32>, hole: bool| {
-		let mut scene = crowded(colors, &list, scrolled, pane);
-		if hole {
-			cuts(&mut scene);
-		}
-		scene
-	};
-	let all = [(Rgba::WHITE, true), (GLASS, false), (GLASS, true), (Rgba::WHITE, false)];
-	for (clear, closed) in all {
+	for clear in [Rgba::WHITE, GLASS] {
 		let Some(mut window) = Window::new(&gpu, clear) else { return };
-		window.closes(&gpu, closed);
 		let (mut renderer, mut whole) = (Renderer::new(&gpu), Renderer::new(&gpu));
 		let mut colors: Vec<u64> = (0..84).collect();
-		let (mut scrolled, mut pane, mut hole, mut was) = (0.0, None, false, vec![]);
+		let (list, mut scrolled, mut pane) = (list(), 0.0, None);
 		let mut seed = 7;
 		for step in 0..80 {
 			// A few frames in a row go through all of them.
@@ -369,15 +267,14 @@ fn nova_a_buffer_brought_up_to_date_shows_the_same_as_a_whole_one() {
 				for _ in 0..changes {
 					colors[next(&mut seed, 84) as usize] = next(&mut seed, 1000);
 				}
-				match next(&mut seed, 8) {
+				match next(&mut seed, 6) {
 					0 => scrolled = next(&mut seed, 2400) as f32,
 					1 => scrolled += 7.0,
 					2 => pane = Some(next(&mut seed, 400) as f32),
 					3 => pane = None,
-					4 => hole = !hole,
 					_ => {},
 				}
-				let scene = scene_of(&colors, scrolled, pane, hole);
+				let scene = crowded(&colors, &list, scrolled, pane);
 				match next(&mut seed, 16) {
 					0 | 1 => {
 						// Drawn, and the next one is drawn over it.
@@ -406,24 +303,19 @@ fn nova_a_buffer_brought_up_to_date_shows_the_same_as_a_whole_one() {
 						window.becomes(&gpu, size);
 					},
 					7 => {
-						// Seen through for a moment, or closed, in the same buffers.
-						for opaque in [!closed, closed] {
+						// Seen through for a moment, in the same buffers.
+						for opaque in [false, clear.0[3] == 1.0] {
 							window.closes(&gpu, opaque);
-							if next(&mut seed, 2) == 0 {
-								window.draws(&gpu, &mut renderer, &scene);
-							}
 						}
 					},
 					_ => {},
 				}
-				let scene = scene_of(&colors, scrolled, pane, hole);
+				let scene = crowded(&colors, &list, scrolled, pane);
 				let shown = window.draws(&gpu, &mut renderer, &scene);
 				assert_eq!(shown, Presented::Shown, "step {step}");
 			}
-			let scene = scene_of(&colors, scrolled, pane, hole);
-			let when = format!("step {step}, {clear:?}, closed: {closed}, hole: {hole}");
-			window.is_whole(&gpu, &mut whole, &scene, &when);
-			window.tells(&mut was, &when);
+			let scene = crowded(&colors, &list, scrolled, pane);
+			window.is_whole(&gpu, &mut whole, &scene, &format!("step {step}, {clear:?}"));
 		}
 	}
 	assert_eq!(gpu.failures(), 0);

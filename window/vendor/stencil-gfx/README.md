@@ -20,12 +20,10 @@ it can go to a newer kit, or to them.
   Direct3D 11). What that one lacks is drawn on a Mac, for a copy makes the driver hold memory for copies, and copied on Windows
   from the picture shown last, which the swapchain keeps (`Chain::holds` in `gpu/d3d11/surface.rs`). A frame that is drawn and waits
   holds that chain, so a window that changes its size then gets a new one, and one that nothing composes has none until the next
-  frame, for Windows gives it no second one (`configure` there). A window through which nothing comes has a picture made opaque that
-  is not so by itself (`FrameTimings::opaque`), and goes on from it. So the first one after that is drawn whole, or the hole for a
-  page would stay shut. What a window draws into is BGRA on both (`TARGET_FORMAT`). What a node of others renders stays RGBA
-  (`RENDER_FORMAT` in `node.rs`), for `stencil-model` knows no other. On Windows each program that drew into both was translated
-  twice without a graphics card.
-- Windows hears which part of a picture is new (`present` in `gpu/d3d11/surface.rs`), as OpenGL does in theirs.
+  frame, for Windows gives it no second one (`configure` there). A window through which nothing comes has its pictures made opaque,
+  and goes on from them. So the first one after that is drawn whole, or the hole for a page would stay shut. What a window draws
+  into is BGRA on both (`TARGET_FORMAT`). What a node of others renders stays RGBA (`RENDER_FORMAT` in `node.rs`), for
+  `stencil-model` knows no other. On Windows each program that drew into both was translated twice without a graphics card.
 - What lies over a window changes together with a picture of it (`gpu/d3d11/beside.rs`, on Windows).
 - What draws with more than one sample for a point is not built ahead for a program that never does (`never_msaa` in `lib.rs`).
 - The names of Windows' letters go by the tones that those know, and go with their page, as the kit does it itself from 94792a0ae on

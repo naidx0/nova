@@ -344,7 +344,7 @@ fn the_words_of_a_half_go_one_way_and_are_never_cut_at_their_left() {
             s.pictures.invalidate();
             let mut laid = vec![];
             for _ in 0..26 {
-                laid.push(s.moment().laid);
+                laid.push(s.laid());
                 way.push((begins(&s), s.seen(pane)[0]));
             }
             let name = format!("{name} at {wide}");
@@ -476,7 +476,7 @@ fn a_line_of_the_list_gives_its_place_away_in_one_movement() {
 #[test]
 fn a_line_goes_over_another_on_a_ground_of_its_own() {
     let mut s = six();
-    // As whole as the ground of the window is, and no less.
+    // On Windows no colour is all there, on purpose (`letters::alike`). As whole as the ground of the window is, and no less.
     let whole = s.window.ui.node(s.window.ui.body()).style().computed.color(Property::BackgroundColor).a();
     assert!(whole > 0.99, "the window has a ground: {whole}");
     let unpins: Scene = ("It is not pinned any more", |s| {

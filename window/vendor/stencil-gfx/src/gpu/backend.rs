@@ -466,9 +466,6 @@ pub trait Drawable<B: Backend>: Sendable + Debug + 'static {
 	/// before it is drawn.
 	fn hold(&mut self, _frame: u64) {}
 
-	/// Nova: nothing of this frame lets through what lies behind the window.
-	fn is_opaque(&mut self) {}
-
 	/// Nova: what was shown last, to copy from, where the surface keeps that
 	/// ([`Surface::keeps_frames`]).
 	fn before(&self) -> Option<B::Texture> {

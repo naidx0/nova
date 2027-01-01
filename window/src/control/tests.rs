@@ -3932,9 +3932,22 @@ fn an_agent_changes_a_setting_and_one_press_takes_it_back() {
     s.until("it is off", |s| s.all(".set-piece").len() == 2);
     rests(&mut s);
     assert!(!s.window.nova.desk.says(nova_desk::Fact::Talk));
-    s.press_with(*s.all(".set-piece .centre-switch").last().unwrap(), PointerButton::Primary);
+    // Twice on Windows this press did nothing. Should it again, it says where it went.
+    let switch = *s.all(".set-piece .centre-switch").last().unwrap();
+    let (x, y) = s.middle(switch);
+    let went = |s: &mut Screen| {
+        let ui = &s.window.ui;
+        let class = |it: NodeId| ui.node(it).classes.iter().map(|it| format!("{it:?}")).collect::<Vec<_>>().join(".");
+        let under = ui.hit_test(x, y).map(|it| ui.inclusive_ancestors(it).take(6).map(class).collect::<Vec<_>>());
+        let all = s.all(".set-piece .centre-switch").into_iter().map(|it| (it, s.rect(it))).collect::<Vec<_>>();
+        format!("{under:?} {all:?} {}", s.says(".row-ended"))
+    };
+    let before = went(&mut s);
+    s.press_with(switch, PointerButton::Primary);
+    let pressed = went(&mut s);
     s.run(100.0);
-    assert!(s.window.nova.desk.says(nova_desk::Fact::Talk), "the control there is the setting");
+    let (is, now) = (s.window.nova.desk.says(nova_desk::Fact::Talk), went(&mut s));
+    assert!(is, "the control there is the setting: {switch:?} at {x} {y}, {before}, then {pressed}, now {now}");
     s.press(".pane.on textarea");
     s.say(&set("size", "huge"));
     s.until("why not", |s| s.says(".talk").contains("It can be: 80, 90"));

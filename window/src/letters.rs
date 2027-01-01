@@ -1,21 +1,49 @@
 //! Windows draws words that lie on a full ground in the colours of the screen's stripes (ClearType) and all others in grey:
 //! what scrolls, fades, rolls or lies on glass. So one word changed its edges when it began to move, and two words beside each
-//! other were not alike. Theirs has no switch for it, ours has (`set_subpixel_letters`).
+//! other were not alike. Theirs has no switch for it, ours has (`set_subpixel_letters`). A ground that lets a trace through (1 of
+//! 255) has only grey ones, too: the grounds of the page do that since before there was a switch. What stands in the place of
+//! glass must not, or one sees the page through it.
 //!
 //! And below 20 dots the kit fits letters without instructions of their own to the screen itself, which joined the dot of an i
 //! with its stem. So both files of Geist say (`maxSizeOfInstructions` in `maxp`: 1) that they have some, and Windows draws them.
 
-use stencil_ui::gfx;
+use nova_desk::Ground;
+use stencil_ui::gfx::{self, BlendMode, Rect};
+use stencil_ui::{Document, PaintCx, Painted};
 
-pub fn alike() {
+// On an opaque window even the first clear tells the kit it may use ClearType everywhere.
+// An empty mask takes back that promise before the first word, without changing a pixel.
+struct Grey;
+
+impl Painted for Grey {
+    fn paint(&mut self, cx: &mut PaintCx<'_>) {
+        cx.scene.push_mask(Rect::new(0.0, 0.0, 0.0, 0.0), BlendMode::DestinationOut, false);
+        cx.scene.pop_layer();
+    }
+}
+
+pub fn alike(doc: &mut Document) {
     gfx::set_subpixel_letters(false);
+    doc.set_painted(doc.body(), Grey);
+    colours(doc, Ground::default());
+}
+
+/// They stand at the root itself, where no sheet reaches them: so another look says its own here, too.
+pub fn colours(doc: &mut Document, ground: Ground) {
+    let root = doc.root();
+    let looks = include_str!("looks.css").split('}');
+    let own = looks.filter(|it| it.contains(&format!(":root.{}, ", ground.key())));
+    for line in include_str!("tokens.css").split(';').chain(own.flat_map(|it| it.split(';'))) {
+        if let Some((name, colour)) = line.rsplit_once("--").and_then(|(_, it)| it.split_once(": #")) {
+            doc.style(root).var(&format!("--{name}"), format!("rgb(from #{colour} r g b / 99.7%)").as_str());
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use nova_desk::Ground;
     use stencil_ui::gfx::{Image, Renderer};
-    use stencil_ui::{Document, Key, Modifiers, ui};
+    use stencil_ui::{Key, Modifiers, ui};
 
     use super::*;
     use crate::start::THEME;
@@ -142,7 +170,7 @@ mod tests {
         let mut doc = Document::new();
         doc.set_viewport(200.0, 40.0, scale);
         stencil_kit::install(&mut doc, &[&THEME]);
-        alike();
+        alike(&mut doc);
         let body = doc.body();
         doc.set_style(body, format!("background: var(--page); color: var(--words); font: var({size})"));
         ui!(retain &mut doc, body => <p>"iiiiiiiiiiiiiiii"</p>);

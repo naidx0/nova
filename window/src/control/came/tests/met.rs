@@ -58,8 +58,11 @@ fn a_meeting_stands_in_the_inbox_like_a_letter_until_one_clears_it() {
     s.until("it is cleared", |s| s.all(".mail-one").len() == 3 && !s.says(".mail-list").contains("The harvest"));
     let it = nova_brain::Brain::open(&s.folder().join("brain.db")).unwrap();
     let look = Look { which: Which::Done, count: 9, ..Look::default() };
-    let done = it.stream(&look, crate::nova::now()).unwrap().talks;
-    let one = done.iter().find(|it| it.title == "The harvest").expect("it is among what is done");
+    let harvest =
+        || it.stream(&look, crate::nova::now()).unwrap().talks.into_iter().find(|it| it.title == "The harvest");
+    // Its line goes with the press, and its engine hears of it after that.
+    s.until("it is among what is done", |_| harvest().is_some());
+    let one = harvest().unwrap();
     assert_eq!((one.many, it.talk(one.id).unwrap().0.len()), (4, 4), "and nothing of it is deleted");
     assert!(s.folder().join("notes/The_harvest.vtt").exists());
 }

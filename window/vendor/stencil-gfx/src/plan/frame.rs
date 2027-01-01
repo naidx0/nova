@@ -137,7 +137,6 @@ impl Canvas {
 		let damaged = self.plan_deferred(&cx, sh, &mut surf, [w, h], origin, scale);
 		self.bufs.prims.truncate(self.bufs.prim_count);
 		self.bufs.runs.entries.truncate(self.bufs.runs.cursor);
-		self.timings.opaque = surf.opaque_pixels;
 		self.emit(surf);
 		if let Some(origin) = drawable {
 			// A fresh drawable can serve as the frame only if the last pass
