@@ -4423,6 +4423,7 @@ impl Desk {
             self.two_sides();
             self.opened_away();
             self.relist();
+            self.notes_done_with();
             self.regroup();
             // One that asks since just now.
             self.look_at();

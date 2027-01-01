@@ -75,6 +75,8 @@ pub(crate) struct Given {
     texts: HashMap<String, Text>,
     /// How many were in its talk when they were asked for, and when the last one came.
     then: HashMap<String, (u32, Ms)>,
+    /// Given in this window, and its session has not begun with it yet: since when.
+    fresh: HashMap<String, Ms>,
     /// It was sent, and not all of its letters have their words yet.
     goes: Option<Goes>,
 }
@@ -99,6 +101,8 @@ struct Goes {
 
 /// So long a message waits for the words of a letter in it.
 const WAITS: Ms = 2_000;
+/// So long a session that begins with a letter can take until its computer says that it works.
+const BEGINS: Ms = 10_000;
 
 /// How much there is of a letter that lies in a box.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,6 +115,10 @@ pub enum Lies {
     Away(String),
     Gone,
 }
+
+/// Before the name of what its session was done with. What that one does now is something else, until it is given the same
+/// once more. An older Nova passes over it.
+const WAS: &str = "was-";
 
 fn key(of: About) -> String {
     match of {
@@ -181,23 +189,83 @@ impl Desk {
 
     fn notes_went(&mut self, of: &[About], it: Option<&Went>) {
         let keys: Vec<_> = of.iter().map(|it| key(*it)).collect();
-        self.to_agents.all.retain(|had| !keys.contains(&had.0));
+        self.to_agents.all.retain(|had| !keys.iter().any(|it| *it == had.0.trim_start_matches(WAS)));
+        keys.iter().for_each(|key| _ = self.to_agents.fresh.remove(key));
         if let Some(it) = it {
+            if matches!(it, Went::To(_)) {
+                self.to_agents.fresh.extend(keys.iter().map(|key| (key.clone(), self.now)));
+            }
             self.to_agents.all.extend(keys.into_iter().map(|key| (key, it.clone())));
         }
         let over = self.to_agents.all.len().saturating_sub(MANY);
         self.to_agents.all.drain(..over);
+        self.keeps_went();
+        self.stale = true;
+    }
+
+    fn keeps_went(&mut self) {
         let all = (!self.to_agents.all.is_empty()).then(|| self.to_agents.all.clone());
         self.keep(WENT.into(), all.as_ref(), false);
-        self.stale = true;
         self.show(Show::Control);
+    }
+
+    /// Notes which of them was done with what it was given. After that it can work on something else.
+    pub(crate) fn notes_done_with(&mut self) {
+        let mut all = std::mem::take(&mut self.to_agents.all);
+        let mut changed = false;
+        for (key, went) in &mut all {
+            let Went::To(id) = *went else { continue };
+            if key.starts_with(WAS) {
+                continue;
+            }
+            let Some(thing) = self.thing(id) else { continue };
+            let Some(sign) = self.entry(id).map(|it| it.sign) else { continue };
+            if matches!(sign, Sign::Works(_) | Sign::Waits | Sign::NeedsYou) {
+                self.to_agents.fresh.remove(key);
+            } else if (thing.settled || matches!(sign, Sign::New | Sign::Seen | Sign::Stopped))
+                && !self.to_agents.fresh.contains_key(key)
+            {
+                (*key, changed) = (format!("{WAS}{key}"), true);
+            }
+        }
+        self.to_agents.all = all;
+        if changed {
+            self.keeps_went();
+        }
     }
 
     /// The session that has this, as long as it is there.
     pub fn is_with(&self, of: About) -> Option<ThingId> {
+        self.thing(self.went_to(of)?.0).map(|it| it.id)
+    }
+
+    /// Which session was given this, and whether it was done with it once.
+    fn went_to(&self, of: About) -> Option<(ThingId, bool)> {
         let key = key(of);
-        let it = self.to_agents.all.iter().find(|it| it.0 == key)?;
-        if let Went::To(id) = it.1 { self.thing(id).map(|it| it.id) } else { None }
+        let it = self.to_agents.all.iter().find(|it| it.0.trim_start_matches(WAS) == key)?;
+        if let Went::To(id) = it.1 { Some((id, it.0 != key)) } else { None }
+    }
+
+    /// An agent works on it, waits there for something that it began, or asks the person. One that was given it just now
+    /// begins.
+    pub(crate) fn is_at_it(&self, of: About) -> bool {
+        if self.goes_to_new(of) {
+            return true;
+        }
+        let Some((id, false)) = self.went_to(of) else { return false };
+        let Some((thing, sign)) = self.thing(id).zip(self.entry(id).map(|it| it.sign)) else { return false };
+        let begins = || {
+            let since = self.to_agents.fresh.get(&key(of));
+            let here = self.host_of(id.0).is_some_and(|h| !self.away(h));
+            here && !thing.settled && since.is_some_and(|at| (0..BEGINS).contains(&(self.now - at)))
+        };
+        matches!(sign, Sign::Works(_) | Sign::Waits | Sign::NeedsYou) || sign == Sign::None && begins()
+    }
+
+    /// Another number when something else is with agents.
+    pub(crate) fn given_turn(&self) -> (usize, usize) {
+        let to = self.to_agents.all.iter().filter(|it| matches!(it.1, Went::To(_)) && !it.0.starts_with(WAS)).count();
+        (to, self.to_agents.sends.len())
     }
 
     /// How that session stands, for the line of what it has.
@@ -205,7 +273,12 @@ impl Desk {
         if self.goes_to_new(of) {
             return Some(State::WithAgent);
         }
-        Some(match self.entry(self.is_with(of)?)?.sign {
+        let sign = self.entry(self.is_with(of)?)?.sign;
+        if self.went_to(of).is_some_and(|it| it.1) && sign != Sign::Stopped {
+            return Some(State::AgentDone);
+        }
+        Some(match sign {
+            Sign::Limit => State::Limit,
             Sign::NeedsYou => State::AgentAsks,
             Sign::New | Sign::Seen => State::AgentDone,
             Sign::Stopped => State::Failed,
