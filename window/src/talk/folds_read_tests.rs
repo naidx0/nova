@@ -347,6 +347,31 @@ fn folded(t: &Told) -> usize {
     t.s.all(".row-fold").len()
 }
 
+/// A helper that runs stands at the end of its talk, and what comes next stands over it. To who had opened a line that was nothing
+/// new, so all of it went under the box for as long as the helper worked.
+#[test]
+fn who_opened_a_line_sees_what_comes_over_a_helper_that_runs() {
+    let mut t = Told::new();
+    t.s.window.ui.set_viewport(860.0, 620.0, 1.0);
+    for part in 0..12 {
+        hears(&mut t, words(&format!("Part {part} of the days before is right.")));
+    }
+    hears(&mut t, Body::Call(call(Tool::Agent, "Who else rounds", CallState::Running, "")));
+    hears(&mut t, Body::Call(Call { out: "one line of it\n".repeat(6), ..ran("npm run a", "ok") }));
+    t.s.run(1_000.0);
+    let line = *t.s.all(".told-now .told-does").last().unwrap();
+    opens(&mut t, line);
+    let (top, row) = (t.s.rect(t.s.one(".talk-scroll"))[1], row(&mut t, line).0);
+    for step in 0..3 {
+        hears(&mut t, Body::Call(ran(&format!("npm run b{step}"), "ok")));
+        t.s.run(4_500.0);
+        let under = hides(&mut t);
+        assert!(under <= 1.0, "step {step}: what came is {under} under the box");
+        let at = t.s.rect(row)[1];
+        assert!(at >= top, "step {step}: what they opened is in sight too, at {at} of a page that begins at {top}");
+    }
+}
+
 /// "Who reads further up keeps the row they read, to the pixel, also when something above it folds or opens" (130). Somebody opens
 /// a step, turns the wheel a little and reads what it said, with the end of the talk far under the box. The agent begins with the
 /// next part.
