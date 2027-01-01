@@ -1,19 +1,67 @@
-//! What Windows says when the person goes.
-#![cfg_attr(not(test), allow(dead_code, unused_imports, reason = "nothing stands behind it yet"))]
+//! Windows says when the person goes: to windows only, so this is one that nobody sees, on a thread of its own. It hears also
+//! while the window of Nova has something else to do.
 
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::System::Power::POWERBROADCAST_SETTING;
+use std::sync::Once;
+
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::Power::{POWERBROADCAST_SETTING, RegisterPowerSettingNotification};
+use windows::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification};
 use windows::Win32::System::SystemServices::GUID_SESSION_DISPLAY_STATUS;
 use windows::Win32::UI::WindowsAndMessaging::{
-    PBT_APMSUSPEND, PBT_POWERSETTINGCHANGE, WM_POWERBROADCAST, WM_WTSSESSION_CHANGE, WTS_CONSOLE_DISCONNECT,
-    WTS_REMOTE_DISCONNECT, WTS_SESSION_LOCK, WTS_SESSION_LOGOFF,
+    CreateWindowExW, DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW, DispatchMessageW, GetMessageW, MSG, PBT_APMSUSPEND,
+    PBT_POWERSETTINGCHANGE, RegisterClassW, WM_POWERBROADCAST, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_POPUP,
+    WTS_CONSOLE_DISCONNECT, WTS_REMOTE_DISCONNECT, WTS_SESSION_LOCK, WTS_SESSION_LOGOFF,
 };
 use windows::core::{PCWSTR, w};
 
 const NAME: PCWSTR = w!("nova-left");
 
 /// From now on what was opened closes when the person goes.
-pub fn hears() {}
+pub fn hears() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| _ = std::thread::Builder::new().name("left".into()).spawn(listens));
+}
+
+fn listens() {
+    // SAFETY: a class and a window of this thread, and the name lives as long as the program.
+    unsafe {
+        let class = WNDCLASSW { lpfnWndProc: Some(heard), lpszClassName: NAME, ..Default::default() };
+        RegisterClassW(&class);
+        let made = CreateWindowExW(Default::default(), NAME, None, WS_POPUP, 0, 0, 0, 0, None, None, None, None);
+        let Ok(window) = made else { return };
+        _ = WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
+        let its = HANDLE(window.0);
+        _ = RegisterPowerSettingNotification(its, &GUID_SESSION_DISPLAY_STATUS, DEVICE_NOTIFY_WINDOW_HANDLE);
+        let mut said = MSG::default();
+        while GetMessageW(&mut said, None, 0, 0).0 > 0 {
+            DispatchMessageW(&said);
+        }
+    }
+}
+
+/// The screen is locked, another person or another computer has the session, the computer sleeps, or its screen went dark
+/// because nobody was there for as long as the person set.
+fn goes(what: u32, how: u32, more: LPARAM) -> bool {
+    match (what, how) {
+        (WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK | WTS_SESSION_LOGOFF) => true,
+        (WM_WTSSESSION_CHANGE, WTS_CONSOLE_DISCONNECT | WTS_REMOTE_DISCONNECT) => true,
+        (WM_POWERBROADCAST, PBT_APMSUSPEND) => true,
+        (WM_POWERBROADCAST, PBT_POWERSETTINGCHANGE) => {
+            // SAFETY: Windows sends one with it, and it lives until this returns.
+            let it = unsafe { (more.0 as *const POWERBROADCAST_SETTING).as_ref() };
+            it.is_some_and(|it| it.PowerSetting == GUID_SESSION_DISPLAY_STATUS && it.Data[0] == 0)
+        }
+        _ => false,
+    }
+}
+
+unsafe extern "system" fn heard(window: HWND, what: u32, how: WPARAM, more: LPARAM) -> LRESULT {
+    if goes(what, how.0 as u32, more) {
+        crate::closes();
+    }
+    // SAFETY: what the system called this with.
+    unsafe { DefWindowProcW(window, what, how, more) }
+}
 
 #[cfg(test)]
 mod tests {

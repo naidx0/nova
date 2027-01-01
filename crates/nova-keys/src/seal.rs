@@ -10,16 +10,17 @@ use zeroize::Zeroizing;
 
 const HALF: usize = 32;
 
-/// The half that opens.
-pub struct Key(Zeroizing<[u8; HALF]>);
+/// The half that opens. It lies in one place from the first moment, however often it is handed on, and is overwritten there
+/// when it goes.
+pub struct Key(Box<Zeroizing<[u8; HALF]>>);
 
 /// The half that seals. Nothing is lost when somebody reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Lock([u8; HALF]);
 
-fn made(from: &[u8], what: &[&[u8]]) -> Zeroizing<[u8; HALF]> {
-    let mut key = Zeroizing::new([0; HALF]);
-    let long = Hkdf::<Sha256>::new(None, from).expand_multi_info(what, &mut *key);
+fn made(from: &[u8], what: &[&[u8]]) -> Box<Zeroizing<[u8; HALF]>> {
+    let mut key = Box::new(Zeroizing::new([0; HALF]));
+    let long = Hkdf::<Sha256>::new(None, from).expand_multi_info(what, &mut **key);
     debug_assert!(long.is_ok(), "32 is no length that it refuses");
     key
 }
@@ -31,7 +32,7 @@ fn seals(shared: MontgomeryPoint, once: &Lock, lock: &Lock) -> Option<Aes256Gcm>
         return None;
     }
     let shared = Zeroizing::new(shared.0);
-    Aes256Gcm::new_from_slice(&*made(&*shared, &[b"nova.sites.v1 one", &once.0, &lock.0])).ok()
+    Aes256Gcm::new_from_slice(&**made(&*shared, &[b"nova.sites.v1 one", &once.0, &lock.0])).ok()
 }
 
 impl Key {
@@ -48,12 +49,12 @@ impl Key {
     }
 
     pub fn lock(&self) -> Lock {
-        Lock(MontgomeryPoint::mul_base_clamped(*self.0).0)
+        Lock(MontgomeryPoint::mul_base_clamped(**self.0).0)
     }
 
     pub fn open(&self, sealed: &[u8], of: &str) -> Option<Zeroizing<Vec<u8>>> {
         let (once, rest) = sealed.split_first_chunk::<HALF>()?;
-        let shared = MontgomeryPoint(*once).mul_clamped(*self.0);
+        let shared = MontgomeryPoint(*once).mul_clamped(**self.0);
         let with = seals(shared, &Lock(*once), &self.lock())?;
         with.decrypt(&Default::default(), Payload { msg: rest, aad: of.as_bytes() }).ok().map(Zeroizing::new)
     }

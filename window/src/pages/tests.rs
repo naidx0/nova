@@ -4084,7 +4084,12 @@ fn hello_is_asked_again_after_the_computer_was_locked() {
     nova_pages::closes();
     assert_eq!([fills(&mut s), fills(&mut s), fills(&mut s)], [(2, 2), (3, 3), (3, 4)]);
     let says = row(&mut s);
-    assert!(says.contains(&format!("sealed. {HELLO} opens them until this computer locks or sleeps.")), "{says}");
+    assert!(
+        says.contains(&format!(
+            "sealed. {HELLO} opens them until this computer locks, sleeps or turns its screen off."
+        )),
+        "{says}"
+    );
 }
 
 /// Its answer lay there while the computer was locked.

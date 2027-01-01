@@ -358,7 +358,14 @@ fn lies(signed: &Signed) -> &'static str {
             ". It has no room to seal all of them for this site, so some are open to any program that runs as you. Forget \
              those that you do not need."
         ),
-        _ if signed.sealed => concat!(lie!(), ", sealed. ", hello!(), " opens them, once after each start of Nova."),
+        _ if signed.sealed => {
+            concat!(
+                lie!(),
+                ", sealed. ",
+                hello!(),
+                " opens them until this computer locks, sleeps or turns its screen off."
+            )
+        }
         Has::One => concat!(
             lie!(),
             ", open to any program that runs as you. The next time you fill one in, Nova asks ",
@@ -398,7 +405,10 @@ pub(super) fn says_hello(
     if nova.note().is_some_and(|it| it == NOT_FILLED || it == NOT_KEPT) {
         nova.untell();
     }
+    let closed = nova_pages::closings();
     hello(nova, move |n, says| {
+        // The computer was locked since then, and nobody knows who sits there now.
+        let says = if closed == nova_pages::closings() { says } else { Hello::Closed };
         let all = logins(n);
         let signed = &mut web(n).signed;
         signed.hello_asks = false;
@@ -913,7 +923,7 @@ fn answers(nova: &mut Nova, thing: ThingId, yes: bool) {
     nova.focus_box();
 }
 
-/// The first one after a start of Nova asks Windows Hello.
+/// The first one after the person came asks Windows Hello.
 fn fills(nova: &mut Nova, thing: ThingId, name: &str) {
     let (all, name) = (logins(nova), name.to_owned());
     // Without Hello nothing is sealed, unless it was there once.

@@ -6,6 +6,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, VecDeque};
 use std::hash::{BuildHasher, RandomState};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -111,8 +113,19 @@ pub struct Logins(Rc<Both>);
 
 struct Both {
     keys: Rc<dyn Keys>,
-    /// Since Hello was asked, until Nova closes.
-    key: RefCell<Option<Key>>,
+    /// Since Hello was asked, until the person goes or Nova closes.
+    key: Arc<Place>,
+}
+
+/// Where a key can lie.
+type Place = Mutex<Option<Arc<Key>>>;
+
+/// That of each window.
+static PLACES: Mutex<Vec<Weak<Place>>> = Mutex::new(vec![]);
+static CLOSINGS: AtomicU64 = AtomicU64::new(0);
+
+fn held<T>(it: &Mutex<T>) -> MutexGuard<'_, T> {
+    it.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 thread_local! {
@@ -125,12 +138,16 @@ fn is_theirs(origin: &str, name: &str) {
     CAME.with_borrow_mut(|all| all.remove(&(origin.to_owned(), name.to_owned())));
 }
 
-/// The person goes: what was opened closes.
-pub fn closes() {}
+/// The person goes: what was opened closes in every window, and where its key lay it is overwritten. The next use asks again.
+/// The system says it on any thread, also while a window has its hands full.
+pub fn closes() {
+    CLOSINGS.fetch_add(1, Ordering::SeqCst);
+    held(&PLACES).retain(|it| it.upgrade().map(|it| held(&it).take()).is_some());
+}
 
-/// How often that was.
+/// How often that was. A yes from before counts for nothing after it.
 pub fn closings() -> u64 {
-    0
+    CLOSINGS.load(Ordering::SeqCst)
 }
 
 /// Beside the sites lies the half that seals. No site has such a name.
@@ -188,25 +205,33 @@ fn place(origin: &str, name: &str) -> String {
 
 impl Logins {
     pub fn new(keys: Rc<dyn Keys>) -> Self {
-        Self(Rc::new(Both { keys, key: RefCell::default() }))
+        let key = Arc::default();
+        held(&PLACES).push(Arc::downgrade(&key));
+        Self(Rc::new(Both { keys, key }))
+    }
+
+    /// For as long as one thing takes: who holds it does not keep it from closing.
+    fn key(&self) -> Option<Arc<Key>> {
+        held(&self.0.key).clone()
     }
 
     fn lock(&self) -> Result<Option<Lock>, String> {
-        if let Some(key) = &*self.0.key.borrow() {
+        if let Some(key) = self.key() {
             return Ok(Some(key.lock()));
         }
         // One that cannot be read is no reason to write a password down open.
         self.0.keys.read(LOCK)?.map(|bytes| Lock::read(&bytes).ok_or_else(|| NO_ANSWER.into())).transpose()
     }
 
-    /// Hello was asked since Nova began, so everything opens without another question.
+    /// Hello was asked since the person came, so everything opens without another question.
     pub fn is_open(&self) -> bool {
-        self.0.key.borrow().is_some()
+        self.key().is_some()
     }
 
     /// Asks the person, for what `opens` wants. `then` is called on another thread.
     #[cfg(any(windows, target_os = "macos"))]
     pub fn asks(&self, then: impl FnOnce(Hello) + Send + 'static) {
+        crate::hears_them_go();
         #[cfg(windows)]
         crate::win::hello_signs(then);
         #[cfg(target_os = "macos")]
@@ -226,7 +251,7 @@ impl Logins {
     /// With what Hello signed. What lies open at these sites is sealed now. A site that cannot be read keeps no other from
     /// opening: its turn comes with the next time.
     pub fn opens(&self, signed: &[u8], origins: &[String]) -> Result<Opened, String> {
-        let key = Key::of(signed);
+        let (key, closed) = (Key::of(signed), closings());
         let lock = key.lock();
         let before = self.0.keys.read(LOCK)?;
         let same = before.as_ref().is_some_and(|it| it.as_slice() == lock.bytes());
@@ -238,8 +263,11 @@ impl Logins {
         if !same {
             self.0.keys.write(LOCK, lock.bytes())?;
         }
-        *self.0.key.borrow_mut() = Some(key);
+        *held(&self.0.key) = Some(key.into());
         self.seals(origins);
+        if closings() != closed {
+            held(&self.0.key).take();
+        }
         Ok(opened)
     }
 
@@ -256,7 +284,7 @@ impl Logins {
     /// What lies open at these sites is sealed, once Hello was asked. What the store has no room for stays as it is, keeps no
     /// other from it, and its turn comes again.
     fn seals(&self, origins: &[String]) {
-        let Some(key) = &*self.0.key.borrow() else { return };
+        let Some(key) = &self.key() else { return };
         let open = |origin: &String| {
             let all = self.all(origin).ok().filter(|all| all.iter().any(|it| it.1.is_open()))?;
             Some((origin.clone(), all))
@@ -449,8 +477,7 @@ impl Logins {
             }
             Kept::Sealed(bytes) => bytes,
         };
-        let key = self.0.key.borrow();
-        let words = key.as_ref().ok_or(LOCKED)?.open(&sealed, &place(origin, name)).ok_or(OTHER)?;
+        let words = self.key().ok_or(LOCKED)?.open(&sealed, &place(origin, name)).ok_or(OTHER)?;
         let words = std::str::from_utf8(&words).map_err(|_| OTHER)?;
         Ok(Some(Secret::new(words.into())))
     }
