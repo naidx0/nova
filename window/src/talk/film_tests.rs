@@ -21,6 +21,8 @@ use super::tests::{page_png, thing};
 use crate::nova::WALL;
 use crate::tests::Screen;
 
+mod watch;
+
 const THOUGHT: &str = "The till adds the parts of a basket up and rounds at the end. The receipt rounds each line first and adds \
     then, so both can be right by themselves and still differ by a cent. I look at both places before I change one of them, \
     and at the tests that hold them.";
@@ -1274,10 +1276,15 @@ fn photos_of_chapters() {
 }
 
 /// The turn, picture by picture. `each` is told how far it is.
-fn plays(s: &mut Screen, mut reel: Reel, mut each: impl FnMut(&mut Screen, f64)) {
+fn plays(s: &mut Screen, reel: Reel, each: impl FnMut(&mut Screen, f64)) {
+    plays_and_presses(s, Reel { presses: VecDeque::new(), ..reel }, each);
+}
+
+/// The same with what the person presses, as in a film.
+fn plays_and_presses(s: &mut Screen, mut reel: Reel, mut each: impl FnMut(&mut Screen, f64)) {
     s.until("the talk stands", |s| s.says(".answer").contains("day 8"));
     s.run(1500.0);
-    let (from, ends) = (s.now, reel.at + 1000.0);
+    let (mut from, ends) = (s.now, reel.at + 1000.0);
     for n in 0..(ends * 0.06) as usize {
         let at = n as f64 * 1000.0 / 60.0;
         WALL.set(Some(reel.wall + at as Ms));
@@ -1288,6 +1295,11 @@ fn plays(s: &mut Screen, mut reel: Reel, mut each: impl FnMut(&mut Screen, f64))
         if !now.is_empty() {
             s.window.nova.hear(nova_desk::HERE, now);
             s.pictures.invalidate();
+        }
+        if let Some((_, it)) = reel.presses.pop_front_if(|it| it.0 <= at) {
+            let it = *s.all(it).last().unwrap_or_else(|| panic!("no {it} in {}", s.text()));
+            s.press_with(it, PointerButton::Primary);
+            from = from.max(s.now - at);
         }
         s.frame_at(from + at + 1.0);
         each(s, at);
