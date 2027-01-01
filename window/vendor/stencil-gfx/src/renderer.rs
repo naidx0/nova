@@ -5959,7 +5959,8 @@ mod tests {
 	#[cfg(native)]
 	#[test]
 	fn a_window_keeps_drawing_until_the_pipelines_of_a_new_sample_count_land() {
-		const PATIENCE: std::time::Duration = std::time::Duration::from_secs(60);
+		// Nova: theirs is a minute. GitHub's Windows without a card compiles for longer.
+		const PATIENCE: std::time::Duration = std::time::Duration::from_mins(5);
 		let gpu = Gpu::new().unwrap();
 		let samples = supported_samples(&gpu, 4);
 		if samples == 1 || gpu.device.info().api.is_gl() {
@@ -6288,7 +6289,8 @@ mod tests {
 					let _ = done.send(());
 				})
 				.unwrap();
-			let finished = finished.recv_timeout(Duration::from_secs(60));
+			// Nova: as above. What waits for these threads never ends, however long one asks.
+			let finished = finished.recv_timeout(Duration::from_mins(5));
 			drop(release);
 			assert!(finished.is_ok(), "d3d11 warm waited for a blocked interactive pool thread");
 		});

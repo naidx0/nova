@@ -48,3 +48,5 @@ Its unit tests run with `cargo test --lib --features custom-gpu` in this folder,
 `Test: windows:kit:test(name)`; without that feature the nodes of others are
 left out, and so are their tests. One of theirs counts what the whole program sends to the graphics
 (`readback_only_target_reads_without_submitting_a_blit_buffer`), and can be red beside others and green alone.
+Two of theirs wait a minute for shaders, and here five (`PATIENCE`): a Windows without a graphics card needs longer.
+One of the two holds all threads that could help it, so it has the machine to itself (`.config/nextest.toml`).
