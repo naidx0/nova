@@ -681,7 +681,7 @@ fn all_of_a_session_goes_on_elsewhere_from_its_menu() {
     let (desk, attic, barn) = (HostId::new(), HostId::new(), HostId::new());
     let stays = [".env", "id_rsa", "prod.key", "deploy.pem"].map(String::from).to_vec();
     let places = vec![
-        Place { stays, ..Place::new(desk, "Desk", None) },
+        Place { stays, along: vec!["server.key".into()], ..Place::new(desk, "Desk", None) },
         Place::new(attic, "Attic", Some("Codex is not signed in there".into())),
         Place::new(barn, "Barn", Some("away".into())),
     ];
@@ -694,7 +694,10 @@ fn all_of_a_session_goes_on_elsewhere_from_its_menu() {
         a.s.shot(&format!("elsewhere-2-where-{}-1440", look.key()));
     }
     assert_eq!(a.s.each(".leaving-to .room-called"), ["Desk", "Attic", "Barn"]);
-    assert_eq!(a.s.each(".leaving-to .room-more"), ["Without .env and 3 more", "Codex is not signed in there", "Away"]);
+    assert_eq!(
+        a.s.each(".leaving-to .room-more"),
+        ["Without .env and 3 more", "With server.key from its commits", "Codex is not signed in there", "Away"]
+    );
     assert_eq!(a.s.all(".leaving-to:disabled").len(), 2);
     let seen = |it: &str| {
         let style = &a.s.window.ui.node(a.s.all(it)[0]).style().computed;
@@ -728,7 +731,19 @@ fn the_one_that_was_left_says_where_it_went_and_has_no_box() {
     a.s.run(100.0);
     assert_eq!(sent(&a), Some((talk, None)));
 
-    mine(&mut a, 10, Some((Leaving::Went, desk, "Desk")));
+    // That computer was taken off the list in the middle. The person knows that it may have begun there.
+    mine(&mut a, 10, Some((Leaving::Lost, desk, "Desk")));
+    a.s.in_all_looks("elsewhere-5-lost");
+    a.s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    a.s.run(400.0);
+    assert!(a.s.says(".talk-relay").contains("It is not paired any more, and may have begun there"));
+    assert!(height(&mut a, &field) < 1.0, "nobody writes until the person lets it go on here");
+    a.s.window.nova.asked.clear();
+    a.s.press(".talk-relay [data-does=\"here\"]");
+    a.s.run(100.0);
+    assert_eq!(sent(&a), Some((talk, None)));
+
+    mine(&mut a, 11, Some((Leaving::Went, desk, "Desk")));
     a.s.in_all_looks("elsewhere-4-went");
     a.s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     a.s.run(400.0);
