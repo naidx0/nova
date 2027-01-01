@@ -993,7 +993,12 @@ fn sign_out(nova: &mut Nova, site: &str) {
     seen(nova).pages.iter().for_each(|pages| pages.sign_out(&address));
 }
 
-/// A row for each site, in the list of the services.
+/// There is something to say about websites.
+pub fn has_any(nova: &Nova) -> bool {
+    !sites(nova).is_empty() || fills::any(nova)
+}
+
+/// A row for each site.
 pub fn rows(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let mut all = sites(nova);
     let any = !all.is_empty();
@@ -1006,7 +1011,7 @@ pub fn rows(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     ui!(retain doc, at =>
         <div class="plug-sites" role="group" aria-label="Websites">
             if any {
-                <div class="plug-kind"><h2 class="head plug-head">"Websites"</h2>{|doc: &mut Document, at| brings::button(doc, at, nova)}</div>
+                <div class="plug-kind">{|doc: &mut Document, at| brings::button(doc, at, nova)}</div>
             }
             if any || fills::any(nova) { <div>{|doc: &mut Document, at| fills::draw(doc, at, nova)}</div> }
             for it in all.iter(), key = it.site.clone() {

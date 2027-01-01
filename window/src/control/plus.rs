@@ -6,7 +6,7 @@ use nova_model::ThingId;
 use stencil_ui::{Document, NodeId, ui};
 
 use super::connect::{self, typed};
-use super::{Mine, change};
+use super::{Links, links};
 use crate::areas::Area;
 use crate::float::Under;
 use crate::news::News;
@@ -30,10 +30,10 @@ struct Glass {
 impl Area for Glass {
     fn draw(&mut self, doc: &mut Document, nova: &Nova, news: &News) {
         let list = |show: &nova_desk::Show| matches!(show, nova_desk::Show::List | nova_desk::Show::Computers);
-        if !self.first && !news.own::<Mine>() && !news.any(list) {
+        if !self.first && !news.own::<Links>() && !news.any(list) {
             return;
         }
-        let page = nova.see::<Mine>().0.borrow();
+        let page = nova.see::<Links>().0.borrow();
         let thing = self.thing;
         ui!(retain doc, self.at => <div class="plug-glass">{|doc: &mut Document, at| connect::draw(doc, at, nova, &page, Some(thing))}</div>);
         if std::mem::take(&mut self.first) {
@@ -65,7 +65,7 @@ fn on_page(nova: &mut Nova, does: impl FnOnce(&mut Nova) + 'static) {
 
 /// Enter, or the button beside the field.
 pub fn enter(nova: &mut Nova, thing: ThingId) {
-    let words = nova.see::<Mine>().0.borrow().plugs.words.clone();
+    let words = nova.see::<Links>().0.borrow().plugs.words.clone();
     if let Some(it) = connect::meant(&nova.desk, &words) {
         return one(nova, thing, it);
     }
@@ -73,7 +73,7 @@ pub fn enter(nova: &mut Nova, thing: ThingId) {
         return;
     }
     on_page(nova, move |n| {
-        change(n, |page, _| page.plugs.words = words);
+        links(n, |page, _| page.plugs.words = words);
         connect::enter(n);
     });
 }

@@ -194,6 +194,7 @@ pub struct Player {
     pub retired: std::collections::BTreeSet<ActId>,
     pub arrivals: crate::arrival::Arrivals,
     pub at_close: std::collections::BTreeSet<ActId>,
+    /// They were on their way when the engine at the other end was ended. What may come of them: `check::after_start`.
     pub cut_off: std::collections::BTreeSet<ActId>,
     notes: Vec<String>,
     pub who: usize,
@@ -322,7 +323,11 @@ impl Player {
                         self.saved.remove(&name);
                     }
                 }
-                Out::Show(nova_desk::Show::Note(note)) if fault != "mute" => self.notes.push(note),
+                Out::Show(nova_desk::Show::Note(note) | nova_desk::Show::Missed { words: note, .. })
+                    if fault != "mute" =>
+                {
+                    self.notes.push(note)
+                }
                 Out::Show(_) => {}
             }
         }
@@ -423,9 +428,6 @@ impl Player {
                     notice = Some((no.words.clone(), answers));
                 }
                 Outcome::No(no) => return Err(issue("refused", format!("{:?} {}", no.code, no.words))),
-                Outcome::Ok if self.cut_off.contains(id) => {
-                    return Err(issue("answer", "a press on an ended turn went through"));
-                }
                 Outcome::Ok => {}
             }
             if self.done.insert(*id, outcome.clone()).is_some() {

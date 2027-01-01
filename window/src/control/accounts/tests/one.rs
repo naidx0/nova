@@ -56,10 +56,10 @@ fn goes(s: &Screen, how: &str) {
 
 /// Behind the dots of its row.
 fn chooses(s: &mut Screen, what: &str) {
-    if s.all("#program-1 [data-does=\"more\"]").is_empty() {
-        s.press("#program-1 .entry");
+    if s.all("#open-program-1 [data-does=\"more\"]").is_empty() {
+        s.opens("#program-1");
     }
-    s.press("#program-1 [data-does=\"more\"]");
+    s.press("#open-program-1 [data-does=\"more\"]");
     s.choose(what);
     s.run(300.0);
 }
@@ -126,7 +126,7 @@ fn another_account_takes_the_place_of_the_only_one_in_one_popup() {
     goes(&s, "in");
     soon(&mut s, "the tick", |s| s.says(".yes-done") == "Done" || s.all(".yes-all").is_empty());
     s.run(1_500.0);
-    assert!(s.all(".yes-all").is_empty() && !s.all("#list-connected").is_empty(), "one is where one was");
+    assert!(s.all(".yes-all").is_empty() && !s.all("#open-program-1").is_empty(), "one is where one was");
     s.until("signed in", |s| row(s).starts_with("Antigravity, signed in"));
     let models = |s: &Screen| {
         let all = s.window.nova.desk.agents_at(0).unwrap_or_default();
@@ -316,7 +316,7 @@ fn sign_in_beside_a_change_that_waits_shows_the_same_terminal() {
     s.press("#yes-close");
     connected(&mut s);
     s.until("its row", |s| row(s).starts_with("Antigravity, not signed in"));
-    s.press("#program-1 [data-does=\"does\"]");
+    s.acts("#program-1");
     s.until("the same terminal", |s| s.all(".term").len() == 1);
     s.run(500.0);
     assert_eq!((terminals(&s), did(&s).len()), (1, 2));
@@ -334,7 +334,7 @@ fn a_window_that_closes_halfway_comes_back_with_nobody_signed_in_and_a_way_on() 
     connected(&mut s);
     assert!(s.all(".yes-all").is_empty());
     s.until("its row", |s| row(s).starts_with("Antigravity, not signed in"));
-    s.press("#program-1 [data-does=\"does\"]");
+    s.acts("#program-1");
     s.until("its terminal", |s| s.all(".term").len() == 1);
     // That of the window before still waits as well, each for the page that it opened.
     s.until("it runs", |s| did(s) == ["logout", "login", "login"]);
@@ -584,7 +584,7 @@ fn a_second_press_on_sign_in_shows_the_first() {
     for _ in 0..2 {
         connected(&mut s);
         s.until("its row", |s| row(s).starts_with("Antigravity, not signed in"));
-        s.press("#program-1 [data-does=\"does\"]");
+        s.acts("#program-1");
         s.until("its terminal", |s| s.all(".term").len() == 1);
         s.until("it runs", |s| !did(s).is_empty());
         s.run(500.0);

@@ -52,7 +52,10 @@ type Key = (Uuid, String);
 pub struct Beside {
     /// The folders of the pages that were here. A page can go to a site and come back.
     places: HashMap<Uuid, (HostId, String)>,
+    /// Pages, styles and scripts stand before the rest.
     wants: Vec<Want>,
+    /// A page that loads another one, and the last thing that it wanted before.
+    leaves: HashMap<PageId, u64>,
     asked: HashMap<u64, Asked>,
     kept: HashMap<Key, Kept>,
     /// What each page has in it. It is loaded again when somebody writes one of these.
@@ -100,6 +103,11 @@ impl Beside {
 fn rank(name: &str) -> Option<usize> {
     let end = name.rsplit_once('.')?.1.to_ascii_lowercase();
     ENDS.iter().position(|it| *it == end)
+}
+
+/// Without it one sees nothing of the page, or not as it is.
+fn is_first(name: &str) -> bool {
+    FileKind::of(name) == FileKind::Page || rank(name).is_some_and(|it| it < PICTURES)
 }
 
 struct Want {
@@ -300,9 +308,46 @@ pub fn wants(nova: &mut Nova, thing: ThingId, page: PageId, it: Wants) {
     let Some((folder, host)) = there.zip(host(nova, thing)) else {
         return gives(nova, page, it.no, Err(Lacks::Shut));
     };
+    let is_here =
+        nova.desk.road_of(thing).and_then(|it| nova.desk.computer_at(it)).is_some_and(|it| it.reach == Reach::Here);
     let mine = mine(nova);
     mine.places.insert(it.place, (host, folder));
-    mine.wants.push(Want { thing, page, it });
+    // A picture that is another one each second. The one before is nobody's any more.
+    let same = |old: &mut Want| {
+        !is_here && old.page == page && (old.it.place, &old.it.name, old.it.part) == (it.place, &it.name, it.part)
+    };
+    let old: Vec<_> = mine.wants.extract_if(.., same).collect();
+    let first = is_first(&it.name);
+    let at = if first { mine.wants.partition_point(|it| is_first(&it.it.name)) } else { mine.wants.len() };
+    mine.wants.insert(at, Want { thing, page, it });
+    no_more(nova, old);
+    goes_on(nova);
+}
+
+fn no_more(nova: &mut Nova, all: Vec<Want>) {
+    all.into_iter().for_each(|it| gives(nova, it.page, it.it.no, Err(Lacks::Gone)));
+}
+
+/// The page begins to load something. It can still stay where it is.
+pub fn loads(nova: &mut Nova, page: PageId) {
+    if nova.see::<Files>().far.beside.wants.iter().any(|it| it.page == page) {
+        let mine = mine(nova);
+        let last = mine.wants.iter().filter(|it| it.page == page).map(|it| it.it.no).max();
+        mine.leaves.extend(last.map(|it| (page, it)));
+    }
+}
+
+/// And there it is now. What the one before waited for goes with that one.
+pub fn goes(nova: &mut Nova, page: PageId, address: &str) {
+    if !nova.see::<Files>().far.beside.leaves.contains_key(&page) {
+        return;
+    }
+    let mine = mine(nova);
+    let Some(last) = mine.leaves.remove(&page) else { return };
+    let itself = far_page::of(address).map(|it| (it.place, it.name));
+    let its = |it: &Want| itself.as_ref().is_some_and(|new| (new.0, &new.1) == (it.it.place, &it.it.name));
+    let old = mine.wants.extract_if(.., |it| it.page == page && it.it.no <= last && !its(it)).collect();
+    no_more(nova, old);
     goes_on(nova);
 }
 
@@ -312,7 +357,7 @@ fn gives(nova: &mut Nova, page: PageId, no: u64, got: Result<Part, Lacks>) {
     pages::far_gives(nova, page, no, got);
 }
 
-/// Gives what is here, and asks for what is not. A film and twenty pictures get theirs in turn, and a computer that is away
+/// Gives all that is here, and asks for what is not, for a few at once. A film and twenty pictures get theirs in turn, and a computer that is away
 /// holds up nothing of another one.
 fn goes_on(nova: &mut Nova) {
     let (now, clock) = (Instant::now(), nova.clock);
@@ -322,10 +367,6 @@ fn goes_on(nova: &mut Nova) {
     while n < here.wants.len() {
         let want = &here.wants[n];
         let waits = waits.entry(here.on(want)).or_insert(0);
-        if *waits == FILES {
-            n += 1;
-            continue;
-        }
         let kept = here.kept.entry((want.it.place, want.it.name.clone())).or_default();
         kept.used = clock;
         match kept.next(want.it.part, now) {
@@ -337,8 +378,10 @@ fn goes_on(nova: &mut Nova) {
                 done.push((here.wants.remove(n), is, got));
             }
             Next::Asks(all) => {
-                asks.push((n, all.into_iter()));
-                *waits += 1;
+                if *waits < FILES {
+                    asks.push((n, all.into_iter()));
+                    *waits += 1;
+                }
                 n += 1;
             }
         }
@@ -562,6 +605,7 @@ pub fn turn(nova: &mut Nova, open: &HashMap<ThingId, Option<PageId>>) -> Option<
     let beside = mine(nova);
     let waited = beside.wants.len();
     beside.wants.retain(|it| cfg!(test) || open.values().any(|id| *id == Some(it.page)));
+    beside.leaves.retain(|it, _| beside.wants.iter().any(|want| want.page == *it));
     beside.has.retain(|it, _| open.contains_key(it));
     beside.kept.retain(|_, it| clock - it.used <= STAYS);
     // Its computer is back, or a page that went made room.
@@ -590,10 +634,10 @@ pub fn turn(nova: &mut Nova, open: &HashMap<ThingId, Option<PageId>>) -> Option<
 /// Where it lies, or what one waits for.
 pub fn says(nova: &Nova, thing: ThingId, page: bool) -> Option<String> {
     let name = far::on(nova, thing)?;
-    let away = || nova.desk.computer_for(thing).is_some_and(|it| it.reach == Reach::Away);
+    let gone = nova.desk.computer_for(thing).filter(|it| it.reach == Reach::Away).map(|it| it.is_gone());
     let comes = || nova.see::<Files>().far.beside.waits.get(&thing).is_some_and(|it| it.1);
     Some(match page {
-        true if away() => format!("{name} is away"),
+        true if let Some(is) = gone => format!("{name} {is}"),
         true if comes() => format!("Coming from {name}"),
         _ => format!("on {name}"),
     })

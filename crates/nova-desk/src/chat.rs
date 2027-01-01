@@ -356,10 +356,12 @@ pub(crate) struct Typed {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum State {
     Going,
+    /// It waits for a line that is being made, and there is nothing to say of that yet.
+    Comes,
     /// The name of the computer it waits for.
     Away(String),
     /// It was on its way when the line to this computer broke, so nobody here knows whether it came there.
-    Lost(String),
+    Lost(String, &'static str),
     Refused(String),
 }
 
@@ -766,6 +768,8 @@ impl Chat {
         let last = |is: fn(&Item) -> bool| self.items.iter().rposition(is);
         let spoken_of = [
             self.wish().and_then(|it| self.place(it.id)),
+            // Who left further up comes back to that row, with some of what stands over it.
+            self.reads_where().flatten().and_then(|(id, _)| self.place(id)).map(|it| it.saturating_sub(20)),
             last(|i| matches!(&i.body, Body::Said(it) if it.by == Who::Me)),
             last(|i| matches!(i.body, Body::Words { done: true, .. })),
             last(|i| matches!(i.body, Body::Plan(_))),
@@ -816,6 +820,9 @@ impl Chat {
         self.made.shrink_to_fit();
         let over = self.items.iter().rev().find(|i| is_end(i)).map_or(0, |end| end.n).min(self.stands);
         self.kept.rests(self.items.iter().take_while(|i| i.n < over));
+        // A map on a Mac keeps twice the room after a few of its rows were made anew.
+        self.slots.shrink_to_fit();
+        self.made.shrink_to_fit();
     }
 
     /// What it let go of was not all that lies before its first item.
@@ -1771,9 +1778,18 @@ impl Chat {
         self.stands
     }
 
+    /// Nobody sees this talk any more. Who comes back finds all that is over in its line.
+    pub fn left(&mut self) {
+        self.stands_or_stays(u64::MAX, false);
+    }
+
     /// Steps that stand only from here on. Those before it are put away, and stay so: `from` was asked for a moment ago, and
     /// a turn that nobody looked at may have ended since.
     pub fn stand(&mut self, from: u64) {
+        self.stands_or_stays(from, true);
+    }
+
+    fn stands_or_stays(&mut self, from: u64, seen: bool) {
         let away = if self.stands == u64::MAX {
             self.items.iter().rev().find(|i| is_end(i)).map_or(0, |end| end.n + 1)
         } else {
@@ -1783,8 +1799,9 @@ impl Chat {
         let was = std::mem::replace(&mut self.stands, from);
         // "What one opened by hand stays open" (99, #743), also over the turns that come.
         let ends = self.items.iter().map(|i| (i.n, is_end(i))).filter(|it| it.1 && (was..from).contains(&it.0));
-        let ends: Vec<_> = ends.map(|it| it.0).filter(|end| self.reads_turn(*end)).collect();
-        let shut: Vec<_> = self.read_turns.iter().copied().filter(|end| !self.reads_turn(*end)).collect();
+        let reads = |end: &u64| seen && self.reads_turn(*end);
+        let ends: Vec<_> = ends.map(|it| it.0).filter(reads).collect();
+        let shut: Vec<_> = self.read_turns.iter().copied().filter(|end| !reads(end)).collect();
         self.read_turns.extend(ends);
         for end in shut {
             self.read_turns.remove(&end);
@@ -2965,7 +2982,7 @@ impl Chat {
             let until = behind.find(|i| self.parts_heads(i)).map_or(u64::MAX, |i| i.n);
             let to = slots.iter().skip(at + 1).position(|it| it.n >= until).map_or(slots.len(), |more| at + 1 + more);
             let in_it = |it: &Slot| it.inside > 0 || helps(it);
-            let Some(cut) = nova_model::last_sentence(text).filter(|_| slots[at + 1..to].iter().any(in_it)) else {
+            let Some(cut) = nova_model::heads_what_comes(text).filter(|_| slots[at + 1..to].iter().any(in_it)) else {
                 at = to;
                 continue;
             };
@@ -3054,7 +3071,7 @@ impl Chat {
                 places.clone().filter_map(|n| self.at(n)).any(is)
             };
             let headed = first.checked_sub(1).and_then(|n| self.at(n)).is_some_and(
-                |i| matches!(&i.body, Body::Words { text, .. } if nova_model::last_sentence(text).is_some()),
+                |i| matches!(&i.body, Body::Words { text, .. } if nova_model::heads_what_comes(text).is_some()),
             );
             let past = RowId { item: slots[lines[0].0].id.item, part: Part::Past };
             // Where something in it is open the line stays as it was, and only who opens the head has all of them.
@@ -3464,6 +3481,12 @@ impl Chat {
         self.newest().find(|i| is_end(i)).map(|i| i.id)
     }
 
+    /// The person stopped its last turn, and nothing began since.
+    pub fn was_stopped(&self) -> bool {
+        let last = self.newest().find(|i| is_end(i) || matches!(&i.body, Body::Said(it) if it.by == Who::Me));
+        last.is_some_and(|i| matches!(&i.body, Body::Ended(it) if it.why == Why::Stopped))
+    }
+
     /// The turn that runs, its newest first.
     fn turn(&self) -> impl Iterator<Item = &Item> {
         self.items.iter().rev().take_while(|i| !is_end(i))
@@ -3489,16 +3512,6 @@ impl Chat {
     /// What came of the turn that goes on, until now.
     pub fn tally(&self) -> crate::story::Tally {
         crate::story::tally(self.turn())
-    }
-
-    /// What the agent said before it began with what it does now, without its full stop.
-    pub fn sets_out(&self) -> Option<String> {
-        self.slots.iter().rev().find_map(|it| match self.made.get(&it.id) {
-            Some(Made::Head { says, works: true, .. }) => {
-                Some(nova_model::plain_line(says).trim_end_matches(['.', ':', '\u{2026}']).to_owned())
-            }
-            _ => None,
-        })
     }
 
     pub fn began(&self) -> Option<Ms> {
@@ -3583,14 +3596,20 @@ impl Chat {
         let words = |i: &Item| matches!(i.body, Body::Words { .. }) && !is_blank(i);
         let none = |i: &Item, part| self.made(RowId { item: i.id, part }).is_none();
         let bare = |i: &&Item| none(i, Part::Files) && none(i, Part::Saw);
+        // A line of its own says how it ended, and has the rest of it at its end.
+        let says = |i: &Item| matches!(self.made(RowId { item: i.id, part: Part::Item }), Some(Made::Ends(..)));
         let (slot, item, _) = self.slot_item(at)?;
         let end = match slot.id.part {
             Part::Files => item,
             Part::Saw => Some(item).filter(|i| none(i, Part::Files))?,
-            Part::Made => Some(item).filter(bare)?,
+            Part::Made => Some(item).filter(bare).filter(|i| !says(i))?,
+            Part::Item if says(item) => Some(item).filter(bare)?,
             Part::Item if words(item) => {
                 let end = (item.n + 1..self.end()).filter_map(|n| self.at(n)).find(|i| words(i) || is_end(i))?;
-                Some(end).filter(bare).filter(|it| !matches!(&it.body, Body::Ended(it) if !it.made.is_empty()))?
+                Some(end)
+                    .filter(bare)
+                    .filter(|it| !says(it))
+                    .filter(|it| !matches!(&it.body, Body::Ended(it) if !it.made.is_empty()))?
             }
             _ => return None,
         };

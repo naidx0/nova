@@ -439,7 +439,7 @@ fn what_an_agent_made_is_one_line_under_its_answer_and_all_of_it_opens_it() {
     assert_eq!(s.all(".made-one").len(), 1, "{}", s.text());
     assert_eq!(s.says(".made-name"), "chart.svg");
     s.until("what it is and how large", |s| s.each(FACTS)[..].starts_with(&["Picture".into(), "480 by 160".into()]));
-    let (card, answer) = (s.one(".made"), s.one(".row-answer .answer"));
+    let (card, answer) = (s.one(".made"), s.one(".row-answer .answer p"));
     let (card, answer) = (s.rect(card), s.rect(answer));
     assert!(card[1] >= answer[1] + answer[3], "under the words");
     let told = s.one(".told");

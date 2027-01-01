@@ -24,7 +24,9 @@ fn home(s: &Screen, id: &str) -> PathBuf {
 
 fn connected(s: &mut Screen) {
     s.press("#settings");
-    s.press("#list-connected");
+    s.press("#to-connections");
+    s.until("the agent", |s| s.all("[id^=\"program-\"]").len() == 1);
+    s.opens("[id^=\"program-\"]");
     s.until("the button", |s| !s.all(SWITCH).is_empty());
 }
 
@@ -63,11 +65,11 @@ fn another_account_signs_in_beside_the_first_and_two_presses_change_which_one_is
     s.shots("accounts-row", &[(1440.0, 900.0), (900.0, 700.0)], 400.0);
     s.press(SWITCH);
     assert_eq!((names(&s), chosen(&s)), (vec!["Account 1".to_owned()], vec!["Account 1".to_owned()]));
-    assert!(!s.all(".settings").is_empty() || !s.all("#list-connected").is_empty(), "the settings stay under it");
+    assert!(!s.all(".shop").is_empty(), "the page stays under it");
     for wide in [1440.0, 900.0] {
         s.window.ui.set_viewport(wide, if wide > 1000.0 { 900.0 } else { 700.0 }, 2.0);
         s.run(400.0);
-        let [glass, row] = [(".accounts", ".sheet"), (SWITCH, ".plug-row")].map(|(it, of)| {
+        let [glass, row] = [(".accounts", ".sheet"), (SWITCH, ".shop-is")].map(|(it, of)| {
             let node = s.window.ui.closest(s.all(it)[0], of).unwrap();
             s.rect(node)
         });
@@ -93,8 +95,7 @@ fn another_account_signs_in_beside_the_first_and_two_presses_change_which_one_is
     s.until("signed in", |_| mark.exists());
     // The first account can answer all the while, and still Nova sees that the second one came.
     s.until("its terminal has gone", |s| s.all(".term").is_empty());
-    let field = s.one(&format!("#{}", crate::nova::box_id(s.window.nova.here().unwrap())));
-    assert_eq!(s.window.ui.focused(), Some(field), "one can type again without a press");
+    assert_eq!(s.window.nova.desk.front(), nova_desk::View::Connections, "one is where one pressed");
 
     connected(&mut s);
     s.press(SWITCH);
@@ -109,8 +110,8 @@ fn another_account_signs_in_beside_the_first_and_two_presses_change_which_one_is
     s.key(Key::Escape, Modifiers::default());
     s.run(300.0);
     assert!(
-        s.all(".accounts").is_empty() && !s.all("#list-connected").is_empty(),
-        "Escape closes the glass and not the settings"
+        s.all(".accounts").is_empty() && !s.all(".shop-open").is_empty(),
+        "Escape closes the glass and not what lies under it"
     );
 
     s.press(SWITCH);
@@ -150,6 +151,8 @@ fn an_account_is_renamed_and_one_that_is_signed_out_can_be_removed() {
             nova_model::DoAccount::Name { agent: "pretend".into(), account: "2".into(), name: "Work".into() },
         )
     });
+    // As the page does each time that it comes in front.
+    s.window.nova.act(nova_desk::Desk::look_again);
     s.until("signed out", |s| s.says("#account-2").contains("Sign in"));
     s.press("#more-account-2");
     // Nothing brings it back, so it asks once.

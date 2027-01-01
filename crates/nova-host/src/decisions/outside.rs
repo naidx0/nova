@@ -284,12 +284,18 @@ pub async fn watch(host: Arc<Host>, source: Arc<dyn Source>) {
         let (near, far) = source.every();
         let empty = host.core().windows.is_empty();
         // Windows that come and go do not make it look all the time.
-        let again = tried.wait_for(|all| all.get(name).copied() != before);
-        if timeout(near.min(Duration::from_secs(10)), again).await.is_ok() {
+        let mut again = std::pin::pin!(tried.wait_for(|all| all.get(name).copied() != before));
+        if timeout(near.min(Duration::from_secs(10)), &mut again).await.is_ok() {
             continue;
         }
-        // Whoever signs in here is asked for at once, and so is it when a window comes.
-        let _ = timeout(if empty || out { far } else { near }, asked.changed()).await;
+        // Whoever signs in here is asked for at once, and so is it when a window comes, or when it says that something is new.
+        let _ = timeout(if empty || out { far } else { near }, async {
+            tokio::select! {
+                _ = asked.changed() => {}
+                _ = &mut again => {}
+            }
+        })
+        .await;
     }
 }
 
@@ -314,6 +320,8 @@ async fn look(host: &Arc<Host>, source: &Arc<dyn Source>) -> Result<bool> {
             // Mostly there is nothing new, and then nobody is woken.
             if host.write(Keep::Soon, |w| differs(w, name, &seen))? {
                 host.write(Keep::Disk, |w| sync(w, name, seen))?;
+                // A letter can be in the Inbox before its card is here.
+                host.says_waits(false);
             }
         }
         // One who never used it here is not told that they do not use it.

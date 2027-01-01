@@ -321,7 +321,7 @@ impl Crew {
                     for (count, one, more) in counts.into_iter().filter(|it| it.0 > 0), key = one { <span class="crew-sum"><b>{|doc: &mut Document, at| crate::count::bare(doc, at, &count.to_string())}</b><span>{if count == 1 { one } else { more }}</span></span> }
                     <span class="with-grows"></span>
                     if self.all.iter().filter(|it| it.thing.is_some_and(|it| it != thing)).count() > 1 && nova.desk.nova() != Some(thing) {
-                        <button id="crew-see" class="icon mid" title="See all" aria-label="See all" on:click={press(move |n| helpers::sees(n, thing))}><i:{Icon::List}/></button>
+                        <button id="crew-see" class="icon mid" title="See all" aria-label="See all" on:click={press(move |n| { hides(n, thing); helpers::sees(n, thing); })}><i:{Icon::List}/></button>
                     }
                 </div>
             )
@@ -444,7 +444,7 @@ impl Crew {
 struct Had(Vec<(String, NodeId)>);
 
 /// So high is a line in a block.
-const LINE: f32 = 32.0;
+const LINE: f32 = 30.0;
 
 /// One gave its line to another: those under it come up over it in one movement, and the new one comes in with them at the end.
 /// The edge of what comes up covers the one that goes, so that their words never mix.
@@ -553,6 +553,8 @@ pub fn waits(
 ) -> NodeId {
     let (on, open, title) = button(nova, thing);
     let (needs, mut lit) = (all.iter().any(|it| it.asks), None);
+    // One stopped the session, and these work on.
+    let stops = nova.desk.help_to_stop(thing);
     let node = ui!(retain doc, at =>
         <div class="talk-does" class:calls-you={needs} role="status" aria-label={says}>
             <button id={if alone { switch(thing) } else { format!("waits-{thing}") }} class="talk-runs" class:crew-switch={alone} aria-expanded={open.to_string()} aria-pressed={on.to_string()} title={title}
@@ -563,6 +565,10 @@ pub fn waits(
                 <span class="talk-since">{|doc: &mut Document, at| clock::draw(doc, at, since)}</span>
                 if needs { <span class="talk-says fades">{says}</span> } else { <span ref={&mut lit} class="talk-says brief fades">{says}</span> }
             </button>
+            if !stops.is_empty() { <button class="act bare stops-them" on:click={{
+                let stops = stops.clone();
+                press(move |n| n.act_then_type(|d| stops.iter().for_each(|it| d.stop(*it))))
+            }}>{words::stop_them(stops.len())}</button> }
         </div>
     );
     clock::shine(doc, lit, clock::Light::Words);
@@ -680,11 +686,9 @@ pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &H
     let stop = stops(nova, thing, it);
     let (copied, time) = (it.waits() || it.undoes(), |doc: &mut Document, at| time(doc, at, it));
     let sign = |doc: &mut Document, at| if gave_up { over(doc, at, true, false) } else { sign(doc, at, it) };
-    // Until a real step arrives the header already says that this group is working.
-    let role = glass && works(it) && does == words::AT_WORK && !it.role.is_empty();
     // Where its session is on that computer too, the line over the box says so for both (decided 67).
     let said = it.away.is_some() && it.away == nova.desk.absent_from(thing);
-    let step = |doc: &mut Document, at| step(doc, at, it, if role { &it.role } else { &does }, glass, said);
+    let step = |doc: &mut Document, at| step(doc, at, it, &does, glass, said);
     let end = |doc: &mut Document, at| {
         let Some(stop) = stop else { return at };
         ui!(retain doc, at => <button class="icon helper-stop" title={words::STOP} aria-label={format!("Stop {}", it.does)} on:click={press(move |n| n.act_then_type(|d| stop.does(d)))}><i:stop/></button>)
@@ -702,7 +706,7 @@ pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &H
             })
         }
     };
-    let heard = marks::listed(&[&it.does, &it.role, &it.by, on, &does]);
+    let heard = marks::listed(&[&it.does, &it.by, on, &does]);
     let node = card(
         doc,
         at,
@@ -711,13 +715,8 @@ pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &H
             sign: &sign,
             picture: None,
             name: &it.does,
-            kind: if !it.by.is_empty() && works(it) {
-                &it.by
-            } else if role {
-                ""
-            } else {
-                &it.role
-            },
+            // What its program calls the kind of it nobody else knows. That stands on its page.
+            kind: if works(it) { &it.by } else { "" },
             // The sign of one that is away names it already.
             on: it.on.as_ref().filter(|_| it.away.is_none()),
             step: &step,
@@ -738,7 +737,7 @@ pub fn helps(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &H
         },
     );
     if let Some(button) = doc.query_all_in(node, ".helper").into_iter().flatten().next() {
-        let heard = if it.away.is_some() { marks::listed(&[&it.does, &it.role, &it.by]) } else { heard };
+        let heard = if it.away.is_some() { marks::listed(&[&it.does, &it.by]) } else { heard };
         signs::hears_gone(doc, button, heard, it.away.as_ref());
     }
     node

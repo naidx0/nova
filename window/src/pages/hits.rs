@@ -2,7 +2,7 @@
 //! one types only what fits. It draws nothing, so both windows have it.
 
 use nova_desk::{Desk, words};
-use nova_model::{Kind, Ms, ThingId};
+use nova_model::{Kind, Ms, Thing, ThingId};
 
 use super::known::{Known, Visit, bare, rest, site};
 use super::ports::Asked;
@@ -31,6 +31,28 @@ pub enum Is {
     Closed(ThingId),
     /// It stands in a tab.
     Open(ThingId),
+    /// What is meant stands in a tab already, so Enter goes there.
+    There(ThingId),
+}
+
+/// In a new tab: what is meant first is open under this very address. Where in it one is, behind `#`, counts only when it was
+/// said: it can be another letter. `at`: where an open page is now, which the desk hears only when it has loaded.
+pub fn already(all: &mut Vec<Hit>, desk: &Desk, at: impl Fn(&Thing) -> Option<String>) {
+    let Some(first) = all.first().filter(|it| it.is != Is::Look) else { return };
+    let parts = |address: &str| {
+        let (page, place) = address.split_once('#').unwrap_or((address, ""));
+        (bare(page).to_owned(), place.to_owned())
+    };
+    let (page, place) = parts(&first.address);
+    let is_meant = |url: &str| {
+        let (its, at) = parts(url);
+        its == page && (place.is_empty() || at == place)
+    };
+    let Some(there) = desk.open_pages().find(|t| at(t).is_some_and(|it| is_meant(&it))) else { return };
+    let name = if first.is == Is::Typed { named(&there.name, &first.address) } else { first.name.clone() };
+    let it = Hit { is: Is::There(there.id), address: first.address.clone(), name };
+    all.retain(|hit| hit.is != Is::Open(there.id));
+    all[0] = it;
 }
 
 pub fn named(title: &str, address: &str) -> String {

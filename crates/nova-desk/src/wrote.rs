@@ -68,6 +68,10 @@ pub struct Letter {
     missed: bool,
     /// What stood in it when its mailbox was asked once more.
     again: Option<Says>,
+    /// The words of the last press on Send, as long as nobody knows whether they went.
+    pressed: Option<Says>,
+    /// When Send was pressed, while its mailbox still says to whom it goes.
+    pub soon: Option<Ms>,
 }
 
 /// One of which its engine does not have all, as it lies on this computer.
@@ -80,6 +84,9 @@ struct Here {
     waits: Vec<String>,
     /// It was given to a line that held.
     perhaps: bool,
+    /// Perhaps it went with these words. Its engine names it no more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pressed: Option<Says>,
 }
 
 impl Letter {
@@ -90,6 +97,16 @@ impl Letter {
     /// It is there again after a restart.
     pub fn is_kept(&self) -> bool {
         self.kept.is_some() || self.here
+    }
+
+    /// Send was pressed, and it goes as soon as its mailbox has said to whom.
+    pub fn is_soon(&self) -> bool {
+        self.soon.is_some()
+    }
+
+    /// Nobody knows whether it went, and its engine names it no more: its words are only here.
+    fn is_lost(&self) -> bool {
+        self.missed && self.it.stage == Stage::Unknown
     }
 
     /// The press on Send is on its way.
@@ -137,13 +154,13 @@ impl Desk {
     /// The person pressed Send on one, and it is not known yet what became of it.
     pub fn has_letter_going(&self) -> bool {
         let going = |it: &Letter| matches!(it.it.stage, Stage::Holds(_) | Stage::Goes);
-        self.writing().any(|it| going(it) || it.sends() || it.broke.is_some())
+        self.writing().any(|it| going(it) || it.sends() || it.is_soon() || it.broke.is_some())
     }
 
     /// The answer to this letter that one began. One that goes on to somebody else is none.
     pub fn letter_to(&self, of: Id) -> Option<&Letter> {
-        let answers = |it: &&Letter| it.is_draft() && it.it.begins != Begins::Forward;
-        self.writing().filter(answers).find(|it| (it.of == Some(of) || it.on == of.on && it.it.talk == Some(of.n)))
+        let answers = |it: &&Letter| it.is_draft() && !it.is_soon() && it.it.begins != Begins::Forward;
+        self.writing().filter(answers).find(|it| it.of == Some(of) || it.on == of.on && it.it.talk == Some(of.n))
     }
 
     /// Where a letter can go from now. The mailbox that one looks at comes first, then those of this computer.
@@ -194,6 +211,16 @@ impl Desk {
         Some(id)
     }
 
+    /// Why it cannot go to its computer now, and nothing when it can. Of one to which a line is made nobody knows that it is away.
+    fn keeps_letter_here(&self, on: HostId) -> String {
+        let Some(h) = self.came_at(on) else { return words::COMPUTER_AWAY.into() };
+        match self.absent(h) {
+            Some(it) => it.says(),
+            None if self.hosts[h].reach == Reach::Here => String::new(),
+            None => words::connects(&self.nick(h)),
+        }
+    }
+
     fn asks_letter(&mut self, id: Uuid, did: Did) {
         let Some(it) = self.letter(id) else { return };
         let (on, says) = (it.on, it.it.says.clone());
@@ -209,29 +236,41 @@ impl Desk {
         let away = self.came_at(on).is_none_or(|h| self.away(h));
         let (asked, later) =
             (if away { None } else { self.ask_came(on, Of::Letter(id, did), AskBrain::Letter(ask)) }, self.now + LATER);
-        let wrong = self.came_at(on).map(|h| words::it_is_away(&self.nick(h))).unwrap_or_default();
+        let wrong = self.keeps_letter_here(on);
         let Some(it) = self.letter_mut(id) else { return };
-        match asked {
-            Some(ask) => {
-                it.asks = Some((ask, did));
-                it.missed &= did == Did::Keeps;
-                if !it.missed {
-                    it.wrong.clear();
-                }
-                it.typed.take_if(|_| did != Did::Begins);
+        let lost = it.is_lost();
+        if let Some(ask) = asked {
+            it.asks = Some((ask, did));
+            if did == Did::Sends && !lost {
+                it.pressed = Some(it.it.says.clone());
             }
-            // It stands in its fields, and goes there when that one is back.
-            None => (it.typed, it.wrong) = (Some(later), wrong),
+            it.missed &= did == Did::Keeps;
+            it.typed.take_if(|_| did != Did::Begins);
+        } else {
+            // It stands in its fields, and goes there when that one is back. Of one that its engine names no more the words are
+            // only here.
+            it.missed &= did == Did::Keeps || lost;
+            it.typed = (!lost).then_some(later);
+        }
+        // While a line is made it waits in the link, which a letter says only when it has said before that it does not go. And
+        // that a press on Send did not arrive stays said, until the next one does not even leave.
+        if !it.missed && (asked.is_none() || !it.wrong.is_empty()) || asked.is_none() && did == Did::Sends {
+            it.wrong = wrong;
         }
     }
 
     /// What stands in its fields now.
     pub fn type_letter(&mut self, id: Uuid, change: impl FnOnce(&mut Says)) {
         let now = self.now;
-        let Some(it) = self.letter_mut(id).filter(|it| it.is_draft()) else { return };
+        let Some(it) = self.letter_mut(id).filter(|it| it.is_draft() && !it.is_soon()) else { return };
         let was = it.it.says.clone();
         change(&mut it.it.says);
-        if it.it.says != was {
+        if it.it.says == was {
+            return;
+        }
+        if it.is_lost() {
+            self.letters_here(false);
+        } else {
             it.typed = Some(now + PAUSE);
         }
     }
@@ -239,6 +278,15 @@ impl Desk {
     /// The press on Send. False: something is missing, and it says what.
     pub fn send_letter(&mut self, id: Uuid) -> bool {
         let Some(it) = self.letter(id).filter(|it| it.is_draft()) else { return false };
+        let asks = it.begins && it.asks.is_some() && matches!(it.it.begins, Begins::Answer | Begins::All);
+        if asks && it.waits.is_empty() && self.letter_gifts(id).next().is_none() {
+            let now = self.now;
+            if let Some(it) = self.letter_mut(id) {
+                it.soon.get_or_insert(now);
+            }
+            self.show(Show::Control);
+            return true;
+        }
         let nobody = [&it.it.says.to, &it.it.says.cc, &it.it.says.bcc].iter().all(|it| it.is_empty());
         let words = if it.begins {
             "One moment, its mailbox still says to whom it goes."
@@ -257,6 +305,9 @@ impl Desk {
 
     /// Back into its fields, as it was.
     pub fn take_letter_back(&mut self, id: Uuid) {
+        if self.letter_mut(id).is_some_and(|it| it.soon.take().is_some()) {
+            return self.show(Show::Control);
+        }
         self.does_letter(DoLetter::Back(id));
     }
 
@@ -470,7 +521,7 @@ impl Desk {
         self.writes.all.retain(|it| {
             let gone = it.on == on && it.kept.is_some_and(|since| since < asked) && !ids.contains(&it.it.id);
             // What one still writes in is not taken from under the hands.
-            !gone || it.typed.is_some() || it.asks.is_some() || it.missed && it.it.stage == Stage::Unknown
+            !gone || it.typed.is_some() || it.asks.is_some() || it.is_lost()
         });
         self.letters_here(false);
         self.writes.all.sort_by_key(|it| (it.it.at != 0, -it.it.at));
@@ -484,6 +535,7 @@ impl Desk {
         let Some(had) = self.letter_mut(id) else { return };
         had.asks.take_if(|it| it.0 == ask);
         let again = had.again.take_if(|_| did == Did::Begins);
+        let (mut soon, mut stays) = (false, false);
         match got {
             Ok(GotBrain::Letter(mut it)) if did == Did::Begins => {
                 let sends = had.sends();
@@ -516,12 +568,33 @@ impl Desk {
                 had.typed = had.typed.map(|_| now);
                 (had.begins, had.turn, had.it) = (false, had.turn + 1, *it);
                 had.wrong.clear();
+                // It goes by itself only to whom one would think. Another address is seen first.
+                if had.soon.take().is_some() {
+                    soon = had.it.lacks.is_empty() && had.it.elsewhere.is_empty() && !had.it.says.to.is_empty();
+                    stays = !soon;
+                }
                 for path in std::mem::take(&mut had.waits) {
                     self.does_letter(DoLetter::File { id, path, gift: false });
                 }
             }
+            // Other words than those that went. They are no letter that was sent.
+            Ok(GotBrain::Letter(it))
+                if did == Did::Sends
+                    && matches!(it.stage, Stage::Sent(_))
+                    && had.it.stage == Stage::Unknown
+                    && had.pressed.as_ref().is_some_and(|it| *it != had.it.says) =>
+            {
+                had.missed = true;
+                had.wrong = words::FIRST_ONE_WENT.into();
+                let words = words::of_letter(&had.it, &had.wrong);
+                self.say_note(&words);
+            }
             Ok(GotBrain::Letter(it)) => {
                 had.kept = Some(asks);
+                // Its computer has the words now. That a press on Send did not arrive stays said.
+                if did != Did::Rest && !had.missed {
+                    had.wrong.clear();
+                }
                 let clock = if let Stage::Holds(_) = it.stage { it.at } else { now };
                 self.letter_in(on, *it, clock);
             }
@@ -532,14 +605,25 @@ impl Desk {
             Err(_) if did == Did::Keeps && !had.is_draft() => {}
             Err(no) => match did {
                 Did::Begins => {
+                    stays = had.soon.take().is_some();
                     had.wrong = no.words;
                     had.typed = had.typed.map(|_| now + LATER);
                 }
                 // The words of that press are nowhere but here.
-                Did::Sends => (had.wrong, had.typed, had.missed) = (no.words, Some(now + PAUSE), true),
+                Did::Sends => {
+                    (had.wrong, had.missed) = (no.words, true);
+                    had.typed = (!had.is_lost()).then_some(now + PAUSE);
+                    let words = words::of_letter(&had.it, &had.wrong);
+                    self.say_note(&words);
+                }
                 Did::Keeps => (had.wrong, had.typed) = (no.words, Some(now + LATER)),
                 Did::Rest => self.say_note(&no.words),
             },
+        }
+        if soon {
+            self.asks_letter(id, Did::Sends);
+        } else if stays {
+            self.has_not_gone(id);
         }
         self.letters_here(false);
         self.show(Show::Control);
@@ -553,6 +637,15 @@ impl Desk {
             ask.map(|it| self.asked.remove(&it.0));
             self.send_broke(id);
         }
+        // The words that were on their way wait in the link. A line that is only being made is back in a moment.
+        if self.came_at(on).is_some_and(|h| self.away(h)) {
+            let wrong = self.keeps_letter_here(on);
+            let waits = |it: &&mut Letter| it.on == on && it.asks.is_some() && !it.missed;
+            self.writes.all.iter_mut().filter(waits).for_each(|it| it.wrong.clone_from(&wrong));
+        }
+        let soon = self.writes.all.iter_mut().filter(|it| it.on == on);
+        let soon: Vec<_> = soon.filter_map(|it| it.soon.take().map(|_| it.it.id)).collect();
+        soon.into_iter().for_each(|id| self.has_not_gone(id));
         self.letters_here(false);
     }
 
@@ -565,10 +658,11 @@ impl Desk {
         for (it, line) in self.writes.all.iter_mut().zip(lines) {
             let new = it.typed.is_some() || it.asks.is_some() || it.begins || it.perhaps;
             let has = it.it.says != Says::default() || !it.waits.is_empty();
-            it.here = new && has && it.is_draft() && (leaves || !line);
+            it.here = has && it.is_draft() && (it.is_lost() || new && (leaves || !line));
             if it.here {
-                let Letter { on, begins, of, waits, .. } = it.clone();
-                all.push(Here { on, it: it.it.clone(), begins, of, waits, perhaps: line || it.perhaps });
+                let Letter { on, begins, of, waits, pressed, .. } = it.clone();
+                let (perhaps, pressed) = (line || it.perhaps, pressed.filter(|_| it.is_lost()));
+                all.push(Here { on, it: it.it.clone(), begins, of, waits, perhaps, pressed });
             }
         }
         if all != self.writes.here {
@@ -581,12 +675,20 @@ impl Desk {
         let Ok(all) = serde_json::from_slice::<Vec<Here>>(bytes) else { return false };
         self.writes.here.clone_from(&all);
         let now = self.now;
-        self.writes.all.extend(all.into_iter().map(|Here { on, it, begins, of, waits, perhaps }| {
-            let perhaps = perhaps && !begins;
-            let (typed, kept) = (Some(now).filter(|_| !perhaps), Some(0).filter(|_| !begins));
-            Letter { on, it, begins, of, waits, perhaps, typed, kept, turn: 1, here: true, ..Letter::default() }
+        self.writes.all.extend(all.into_iter().map(|Here { on, it, begins, of, waits, perhaps, pressed }| {
+            let missed = pressed.is_some();
+            let perhaps = perhaps && !begins && !missed;
+            let (typed, kept) = ((!perhaps && !missed).then_some(now), (!begins).then_some(0));
+            let of_it = Letter { missed, pressed, turn: 1, here: true, ..Letter::default() };
+            Letter { on, it, begins, of, waits, perhaps, typed, kept, ..of_it }
         }));
         true
+    }
+
+    /// Send was pressed before one could see to whom it goes, and now one has to look.
+    fn has_not_gone(&mut self, id: Uuid) {
+        let words = self.letter(id).map(|it| words::of_letter(&it.it, "It has not gone. Look to whom it goes."));
+        words.into_iter().for_each(|it| self.say_note(&it));
     }
 
     fn send_broke(&mut self, id: Uuid) {
@@ -632,13 +734,19 @@ impl Desk {
                 continue;
             };
             // The line broke. When it is back the next look says what its engine heard of it.
-            let on = self.came_at(self.writes.all[n].on).map(|h| self.nick(h)).unwrap_or_default();
+            let wrong = self.keeps_letter_here(self.writes.all[n].on);
             let it = &mut self.writes.all[n];
             debug_assert!(it.asks == Some((ask, did)));
             it.asks = None;
-            it.wrong = words::it_is_away(&on);
+            let stays = it.soon.take().is_some();
+            if !it.missed {
+                it.wrong = wrong;
+            }
             if did == Did::Keeps || it.it.says != Says::default() {
                 it.typed = Some(now + LATER);
+            }
+            if stays {
+                self.has_not_gone(self.writes.all[n].it.id);
             }
         }
         for it in &mut self.writes.all {

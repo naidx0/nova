@@ -99,6 +99,7 @@ pub struct Engine {
     /// What was said in each talk, and where each is on the web.
     pub came_said: Vec<brain::Entry>,
     pub came_place: Option<String>,
+    pub came_files: Vec<brain::Attached>,
     /// What the sites of its sources are called.
     pub sites: Vec<(String, String)>,
     /// Each act that had a key, with how it was asked and the number it got.
@@ -262,6 +263,7 @@ impl Engine {
             came_did: vec![],
             came_said: vec![],
             came_place: None,
+            came_files: vec![],
             sites: vec![],
             came_how: vec![],
             wrote: None,
@@ -728,6 +730,7 @@ impl Engine {
                     Get::Skills(_) if !self.skills.is_empty() => Got::Skills(self.skills.clone()),
                     Get::Skills(_) => Got::Skills(vec![]),
                     Get::SkillWays(_) => Got::SkillWays(SkillWays::default()),
+                    Get::OwnSkills(_) => Got::OwnSkills(OwnSkills::default()),
                     Get::SkillLinks { .. } => Got::SkillLinks(vec![]),
                     Get::Plans => Got::Plans(vec![]),
                     Get::Paces => Got::Paces(self.paces.clone()),
@@ -946,6 +949,15 @@ impl Engine {
                                 brain::GotBrain::Talk { id, entries: self.came_said.clone(), facts: vec![] }
                             }
                             brain::AskBrain::Place(_) => brain::GotBrain::Place(self.came_place.clone()),
+                            brain::AskBrain::Files(letter) => {
+                                brain::GotBrain::Files { letter, files: self.came_files.clone() }
+                            }
+                            brain::AskBrain::CardFiles(_) => {
+                                brain::GotBrain::Files { letter: 7, files: self.came_files.clone() }
+                            }
+                            brain::AskBrain::Attached { file, .. } => {
+                                brain::GotBrain::Attached(format!("/letters/{}", file.name))
+                            }
                             _ => brain::GotBrain::Well,
                         })
                     }
@@ -965,6 +977,7 @@ impl Engine {
                     | Get::Seen { .. }
                     | Get::Picture { .. }
                     | Get::Join { .. }
+                    | Get::Online
                     | Get::Carry(_)
                     | Get::Passwords(_)
                     | Get::Unknown(_) => Got::Find(vec![]),
@@ -1202,7 +1215,7 @@ impl Engine {
             }
             Act::Disallow { thing } => self.with(thing, |t| t.allowed = false),
             Act::Batch { .. } if self.no_batch => no(NoCode::Late),
-            Act::Batch { batch, ref things, does, at } => {
+            Act::Batch { batch, ref things, does, at, .. } => {
                 self.batched.push(it.act.clone());
                 let Some(Fact::Batch(mut its)) = row(&self.file, batch.0) else { return no(NoCode::Missing) };
                 let at = Thing::pressed_at(at, now);
@@ -1320,6 +1333,13 @@ impl Engine {
                 self.write(vec![], vec![item]);
                 Outcome::Ok
             }
+            Act::Halt { thing: id, task, .. } => match thing(&self.file, id) {
+                Some(it) if it.busy() && it.task == task => {
+                    self.change(id, |it| it.mark = Mark::Idle);
+                    Outcome::Ok
+                }
+                _ => no(NoCode::Late),
+            },
             Act::StopCall { thing, call } => {
                 let mut all = self.file.items.get(&thing).into_iter().flatten();
                 let Some(mut item) = all.find(|i| i.id == call).cloned() else { return no(NoCode::Missing) };
@@ -2027,6 +2047,9 @@ impl App {
                     self.shows.push(Show::Rows { thing, splice: Splice { at, gone, new } });
                 }
                 Out::Show(Show::Note(words)) => self.notes.push(words),
+                Out::Show(Show::Missed { words, again }) => {
+                    self.notes.push(if again { format!("{words} [Do it now]") } else { words })
+                }
                 Out::Show(show) => self.shows.push(show),
             }
         }
@@ -2148,6 +2171,15 @@ impl App {
 
     /// The connection breaks.
     pub fn cut(&mut self, computers: &mut [Engine], at: usize) {
+        self.ends(computers, at, nova_model::AWAY);
+    }
+
+    /// The line broke, and nobody knows yet whether that computer is away.
+    pub fn breaks(&mut self, computers: &mut [Engine], at: usize) {
+        self.ends(computers, at, nova_model::COMING);
+    }
+
+    fn ends(&mut self, computers: &mut [Engine], at: usize, words: &str) {
         let link = &mut self.links[at];
         if let Some(line) = link.at.take() {
             computers[at].lines.remove(&line);
@@ -2159,7 +2191,7 @@ impl App {
             link.gets.retain(|(_, get)| !get.is_once());
             self.desk.time(self.now);
             let road = self.road(at);
-            self.desk.hear(&road, Down::Bye { words: nova_model::AWAY.into() });
+            self.desk.hear(&road, Down::Bye { words: words.into() });
         }
     }
 

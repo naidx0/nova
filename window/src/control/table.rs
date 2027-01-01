@@ -19,7 +19,7 @@ use nova_model::{Decided, DecisionId, MAIL, Ms, Pick, ThingId};
 use stencil_kit::MenuItem;
 use stencil_ui::{Document, Event, ExitTransition, ItemSelection, NodeId, PointerButton, Tag, ui};
 
-use super::{At, Mine, Only, Page, agents, beside, came, change, connect, connected, inbox, letter, row, sifts};
+use super::{At, Mine, Only, Page, agents, beside, came, change, connect, connected, hint, inbox, letter, row, sifts};
 use crate::clock;
 use crate::float::{self, Under};
 use crate::gives::{self, Given};
@@ -227,7 +227,7 @@ fn of_away<T>(d: &Desk, is: T, need: Need) -> Option<Line<'static, T>> {
         about: it.reason.into(),
         source: it.place.into(),
         state: State::Later,
-        at: it.made.unwrap_or_else(|| d.now()),
+        at: d.put_away().iter().find(|it| it.1 == need).map_or_else(|| d.now(), |it| it.0),
         needs: false,
         unseen: false,
     })
@@ -259,6 +259,12 @@ fn of_asks<T>(d: &Desk, page: &Page, is: T, at: Asked) -> Option<Line<'static, T
     Some(if let Asked::Need(need) = at { given(d, About::Need(need), line) } else { line })
 }
 
+/// What stands there besides the talks. A letter in which somebody asks something is a talk like any other.
+fn asked(d: &Desk, page: &Page) -> impl Iterator<Item = Asked> {
+    let letter = |at: &Asked| matches!(at, Asked::Need(Need::Decision(id)) if d.is_a_letter(*id));
+    page.through.each(d).into_iter().filter(move |it| !letter(it))
+}
+
 fn parts<'a>(d: &'a Desk, page: &Page, all: Vec<(usize, &'a One)>) -> Vec<Part<'a, Slot>> {
     let mut same = senders(d, &all);
     let mut under = HashMap::new();
@@ -282,9 +288,9 @@ fn parts<'a>(d: &'a Desk, page: &Page, all: Vec<(usize, &'a One)>) -> Vec<Part<'
     }
     if page.asks_here() {
         let held = |at: &Asked| page.held.as_ref().is_none_or(|it| it.asks.contains(at));
-        // The letter that one reads stands there as a talk already.
+        // The letter that one reads stands there as a talk already, also when an answer to it was begun.
         let open = came::open_card(d, page).map(|id| Asked::Need(Need::Decision(id)));
-        let asks = page.through.each(d).into_iter().filter(held).filter(|at| Some(*at) != open);
+        let asks = asked(d, page).filter(held).filter(|at| Some(*at) != open);
         let asks = asks.filter_map(|at| of_asks(d, page, Slot::Asks(at), at));
         lines.extend(asks.filter(|it| comes(d, page, it)));
     }
@@ -424,8 +430,8 @@ pub fn lines(d: &Desk, page: &Page) -> Rc<Lines> {
     if let Some(held) = &page.held {
         let every = all.len();
         all.retain(|it| held.talks.contains(&it.1.id));
-        let asks = if page.asks_here() { page.through.each(d) } else { vec![] };
-        new = every - all.len() + asks.into_iter().filter(|at| !held.asks.contains(at)).count();
+        let asks = page.asks_here().then(|| asked(d, page));
+        new = every - all.len() + asks.into_iter().flatten().filter(|at| !held.asks.contains(at)).count();
     }
     let mut lines = Lines {
         new,
@@ -488,14 +494,14 @@ fn made_of(d: &Desk, page: &Page) -> u64 {
     page.through.hides.len().hash(&mut of);
     page.held.as_ref().map(|it| (it.talks.len(), it.asks.len())).hash(&mut of);
     if page.asks_here() {
-        for at in page.through.each(d) {
+        for at in asked(d, page) {
             if let Some(it) = of_asks(d, page, at, at) {
                 (at, it.who, it.title, it.source, it.state, it.needs).hash(&mut of);
                 // One without a time is always from now.
                 (it.at != d.now()).then_some(it.at).hash(&mut of);
             }
         }
-        page.through.justs().for_each(|it| it.hash(&mut of));
+        page.through.said(d).for_each(|it| it.hash(&mut of));
         page.through.clears(d).hash(&mut of);
     }
     page.groups(d).is_empty().hash(&mut of);
@@ -546,7 +552,7 @@ pub(super) fn seen(d: &Desk, page: &Page, clock: f64) -> Held {
 fn slots(d: &Desk, page: &Page, all: Vec<(usize, &One)>) -> Vec<Slot> {
     let came = d.came();
     let mut parts = parts(d, page, all);
-    let mut justs: Vec<_> = if page.asks_here() { page.through.justs().collect() } else { vec![] };
+    let mut justs: Vec<_> = if page.asks_here() { page.through.said(d).collect() } else { vec![] };
     justs.sort_unstable();
     let empty = parts.is_empty() && justs.is_empty();
     if !justs.is_empty() && parts.first().is_none_or(|it| it.name != NEEDS) {
@@ -671,8 +677,8 @@ impl Page {
         let some = self.at.is_none() && !self.reading();
         let may = !asks && !self.had && !self.through.waits_back();
         self.first = stays.or_else(|| lines.keys.first().copied().filter(|_| may)).filter(|_| some);
-        // As long as the list is on its way another one can come first.
-        self.had |= d.is_all_looked() && (self.first.is_some() || asks || !some);
+        // Also while more is on its way: whoever sees a line under the keys must not clear another one when it goes.
+        self.had |= d.came().shows_looked() && (self.first.is_some() || asks || !some);
     }
 
     /// The keys are at this line. `reads`: and it is read beside the table.
@@ -727,7 +733,7 @@ impl Page {
     }
 
     /// The keys go on to the line after this one, or before it when it is the last.
-    fn passes(&mut self, d: &Desk, gone: Is) {
+    pub fn passes(&mut self, d: &Desk, gone: Is) {
         if self.here() != Some(gone) {
             return;
         }
@@ -799,14 +805,7 @@ pub fn shows_beside(nova: &mut Nova, is: Is) {
         Is::Talk(id) => reads(page, d, id),
         _ => page.stands(is, true),
     });
-    // At the side the list gets lower for it.
-    if beside::is_aside(nova) {
-        nova.later(|doc, _| {
-            if let Some(row) = crate::press::drawn(doc, ".mail-row.here") {
-                doc.scroll_into_view(row, stencil_ui::ScrollBlock::Nearest);
-            }
-        });
-    }
+    hint::hush(nova);
 }
 
 /// One that stands under its sender comes out of there.
@@ -820,9 +819,10 @@ pub fn reads(page: &mut Page, d: &Desk, id: Id) {
 /// What is done with one goes, and the next line comes to its place.
 pub fn does(nova: &mut Nova, is: Is, does: DoTalk, says: &str) {
     let clock = nova.clock;
+    let says = nova.desk.says_done_with(&does, says);
     change(nova, |page, d| {
         let (ids, says) = match is {
-            Is::Talk(id) => (vec![id], says.to_owned()),
+            Is::Talk(id) => (vec![id], says),
             Is::Same(key) => {
                 let mut all = lines(d, page).letters(d, key);
                 let every = all.clone();
@@ -832,7 +832,10 @@ pub fn does(nova: &mut Nova, is: Is, does: DoTalk, says: &str) {
                 if all.is_empty() {
                     all = every;
                 }
-                let says = format!("{} {}", words::many(all.len(), "letter", "letters"), says.to_lowercase());
+                let mut says = says.chars();
+                let first = says.next().into_iter().flat_map(char::to_lowercase).collect::<String>();
+                let many = words::many(all.len(), "letter", "letters");
+                let says = format!("{many} {first}{}", says.as_str());
                 (all, says)
             }
             Is::Asks(_) => return,
@@ -881,11 +884,16 @@ pub fn does_all(nova: &mut Nova, what: All) {
                 let asks: Vec<_> = page.through.each(d).into_iter().filter(|at| page.through.is_marked(*at)).collect();
                 page.through.clear_these(d, &asks);
                 if !ids.is_empty() {
+                    let says = words::many(ids.len() + asks.len(), "thing", "things");
                     d.do_talks(ids, DoTalk::Done, &format!("{says} cleared"));
                 }
             }
             _ if ids.is_empty() => {}
-            All::Later => d.do_talks(ids, DoTalk::Later(d.later().0), &format!("{says} put to later")),
+            All::Later => {
+                let until = d.later().0;
+                let says = format!("{says} put off until {}", d.at_the_wall(until));
+                d.do_talks(ids, DoTalk::Later(until), &says);
+            }
             All::Not => d.not_worth(&ids, &format!("{says} not important")),
         }
         page.at = None;
@@ -991,7 +999,8 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
     let small = beside::session(nova).is_some();
     ui!(retain doc, at => <div class="mail" class:mail-reads={reads} class:mail-later={later} class:marking={page.has_taken()}
         style:--from={wide(table.from, FROM)} style:--reads={wide(table.reads, READS)}>
-        <div class="mail-table">
+        // At the side what is read lies over it, and so it stands where it stood.
+        <div class="mail-table" inert={reads && beside::is_aside(nova)}>
             if small { <div>{|doc: &mut Document, at| sifts::chips(doc, at, nova, page)}</div> } else { <div>{|doc: &mut Document, at| came::head(doc, at, nova, page)}</div> }
             if !works && !small { <div>{|doc: &mut Document, at| head(doc, at, nova, page)}</div> }
             <div>{|doc: &mut Document, at| letter::rows(doc, at, nova, page)}</div>
@@ -1267,7 +1276,7 @@ fn reply_key(it: &Reply, n: usize) -> String {
     }
 }
 
-fn id_of(is: Is) -> String {
+pub fn id_of(is: Is) -> String {
     match is {
         Is::Asks(at) => format!("mail-{}", inbox::id_of(at)),
         Is::Talk(id) => row::id_of(At::Talk(id)),
@@ -1332,7 +1341,8 @@ fn line(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Line<Is
     };
     let mut button = NodeId::default();
     let node = ui!(retain doc, host => <div class="mail-row" class:here={on} class:mail-taken={taken} class:joins-up={has.joins[0]} class:joins-down={has.joins[1]} class:mail-deep={has.deep} 
-        on:pointerenter={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| points(n, Some(is)))}>
+        on:pointerenter={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| points(n, Some(is)))}
+        on:pointermove={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| hint::over(n, is))} on:pointerleave={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| hint::out(n, is))}>
         <button ref={&mut button} id={id.clone()} class="row mail-one" class:on={on} class:unseen={it.unseen} class:mail-waits={it.needs} class:mail-same={has.same.is_some()} aria-current={on.to_string()} aria-expanded={has.same.map(|it| it.1.to_string())}
             on:pointerdown={move |doc: &mut Document, ev: &mut Event| {
                 if ev.button == PointerButton::Primary { moving::gives(doc, ev, move |n| pulled(n, is)); }

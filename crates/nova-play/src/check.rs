@@ -19,6 +19,8 @@ pub struct Book {
     /// When each act was done.
     at: BTreeMap<ActId, i64>,
     calls: Vec<String>,
+    /// What its agents were told, also into a turn, in their own words and on one line each.
+    pub heard: Vec<String>,
 }
 
 impl Book {
@@ -49,7 +51,9 @@ impl Book {
         let file = host.dir.path().join("turns");
         let log = if file.exists() { std::fs::read_to_string(file).map_err(setup)? } else { String::new() };
         let calls = log.lines().filter_map(|l| l.strip_prefix("say ").map(String::from)).collect();
-        Ok(Self { rows, items, calls, receipts, at })
+        let told = |l: &str| l.strip_prefix("say ").or_else(|| l.strip_prefix("steer ")).map(String::from);
+        let heard = log.lines().filter_map(told).collect();
+        Ok(Self { rows, items, calls, heard, receipts, at })
     }
 
     pub fn talk(&self, thread: ThingId) -> Vec<(bool, String)> {
@@ -295,17 +299,24 @@ pub fn received(player: &Player, books: &[Book]) -> Result<()> {
     receipts(player, books)
 }
 
+/// Each press that was on its way when the engine ended, and what came of it.
+pub fn over_a_new_start(player: &Player, books: &[Book]) -> Result<()> {
+    for (id, (home, act)) in player.sent.iter().filter(|it| player.cut_off.contains(it.0)) {
+        let (verb, outcome) = (Verb::act(act), player.done.get(id));
+        if outcome.is_none() || outcome != books[*home].receipts.get(id) {
+            return Err(issue("answer", format!("no receipt after the new start for {verb:?}")));
+        }
+        let late = outcome != Some(&Outcome::Ok);
+        after_start(&books[*home], act, late).map_err(|why| issue("answer", format!("{verb:?}: {why}")))?;
+    }
+    Ok(())
+}
+
 pub fn receipts(player: &Player, books: &[Book]) -> Result<()> {
+    over_a_new_start(player, books)?;
     let who = player.who;
     for (id, (home, act)) in &player.sent {
         if player.cut_off.contains(id) {
-            let outcome = player.done.get(id);
-            if outcome != books[*home].receipts.get(id)
-                || !matches!(outcome,Some(Outcome::No(no)) if no.code == nova_model::NoCode::Late)
-                || !closed(&books[*home], act)
-            {
-                return Err(issue("answer", format!("no proof of a closed turn and receipt for {:?}", Verb::act(act))));
-            }
             continue;
         }
         if let Act::Know(it) = act {
@@ -388,9 +399,6 @@ pub fn reminders(players: &[Player], books: &[Book]) -> Result<()> {
                 put_off.insert(thing.0);
             } else if !put_off.contains(&thing.0) {
                 return Err(issue("answer", "a question was put off without a time"));
-            }
-            if player.cut_off.contains(id) {
-                continue;
             }
             let at = books[*home].at.get(id).ok_or_else(|| issue("lost", "a reminder has no receipt"))?;
             let one = last.entry((*home, thing.0)).or_insert((*at, until.is_none(), *until));
@@ -525,43 +533,90 @@ pub fn authors(world: &World, steps: &[Step], room: ThingId) -> Result<()> {
     }
     Ok(())
 }
-fn closed(book: &Book, act: &nova_model::Act) -> bool {
-    use nova_model::{Act, AskState, Sent, Why};
-    let cut = |thread| {
-        book.items.iter().any(|i| i.thing == thread && matches!(&i.body, Body::Ended(end) if end.why == Why::CutOff))
+
+/// What a person wants of a press that was on its way when the engine ended. All that was at work there goes on by itself, so
+/// the press is still for it: it holds once, or it came too late and then nothing of it happened. `late`: it was refused.
+/// That a refusal was shown is seen where it comes in.
+fn after_start(book: &Book, act: &Act, late: bool) -> std::result::Result<(), &'static str> {
+    use nova_model::{Answer, AskKind, AskState, CallState, Mark, Sent, Why};
+    let is = |it: bool, why| if it { Ok(()) } else { Err(why) };
+    let ends = |thing: ThingId| -> Vec<&Why> {
+        let of = |i: &'_ &Item| i.thing == thing;
+        book.items
+            .iter()
+            .filter(of)
+            .filter_map(|i| if let Body::Ended(it) = &i.body { Some(&it.why) } else { None })
+            .collect()
+    };
+    let mark = |thing: ThingId| match book.rows.get(&thing.0) {
+        Some(Row::Thing(t)) => Some(t.mark),
+        _ => None,
+    };
+    let said = |item: nova_model::ItemId| {
+        book.items.iter().find_map(|i| match &i.body {
+            Body::Said(it) if i.id == item => {
+                // Nova may write a line of its own below it. "Later 8" is not "Later 80".
+                let whole = |rest: &str| !rest.starts_with(|c: char| c.is_ascii_digit());
+                let has = |l: &&String| l.split(&it.text).skip(1).any(whole);
+                Some((it.sent, book.heard.iter().filter(has).count()))
+            }
+            _ => None,
+        })
     };
     match act {
-        Act::Answer { ask, .. } => book.items.iter().any(|i| {
-            matches!(&i.body,Body::Ask(q) if q.id == *ask && q.state == AskState::Over)
-                && i.run.is_some()
-                && cut(i.thing)
-        }),
+        // The question stands there again, and its agent hears the answer once, with what it was at.
+        Act::Answer { ask, answer } => {
+            is(!late, "the question stood there again and its answer was refused")?;
+            let asked = book.items.iter().find_map(|i| match &i.body {
+                Body::Ask(it) if it.id == *ask => Some((i.thing, it)),
+                _ => None,
+            });
+            let Some((thing, asked)) = asked else { return Err("the question is gone") };
+            is(asked.state == AskState::Answered(answer.clone()), "the answer does not stand at its question")?;
+            let words = match (answer, &asked.kind) {
+                (Answer::Words(words), _) => words.clone(),
+                (Answer::Picked(picked), AskKind::Choice { options, .. }) => {
+                    let label = |at: &u32| options.get(*at as usize).map(|it| it.label.clone());
+                    picked.iter().filter_map(label).collect::<Vec<_>>().join(", ")
+                }
+                _ => return Err("an answer of another kind"),
+            };
+            let (question, line) = (format!("You asked: {} /", asked.text), format!(" My answer: {words}"));
+            let heard: Vec<_> = book.heard.iter().filter(|it| it.contains(&question)).collect();
+            is(heard.len() == 1 && heard[0].contains(&format!("{question}{line}")), "its agent did not hear it once")?;
+            is(heard[0].contains("Nova ended in the middle of this, and it goes on."), "nobody told it to go on")?;
+            is(ends(thing) == [&Why::CutOff, &Why::Done], "its session did not go on once, and to its end")
+        }
+        // The question waits as it did, and nobody begins anything for it.
         Act::Later { thing, .. } => {
-            matches!(book.rows.get(&thing.0), Some(Row::Thing(t)) if t.times.later.is_none())
-                && book.items.iter().any(|i| {
-                    i.thing == *thing
-                        && i.run.is_some()
-                        && matches!(&i.body, Body::Ask(q) if q.state == AskState::Over)
-                        && book.items.iter().any(|end| {
-                            end.thing == *thing
-                                && end.run == i.run
-                                && matches!(&end.body, Body::Ended(e) if e.why == Why::CutOff)
-                        })
-                })
+            let open = book.items.iter().filter(|i| i.thing == *thing);
+            let open = open.filter(|i| matches!(&i.body, Body::Ask(it) if it.state == AskState::Open)).count();
+            is(!late && open == 1, "the question does not wait any more")?;
+            is(mark(*thing) == Some(Mark::Asks) && ends(*thing) == [&Why::CutOff], "its session does not wait for it")
         }
-        Act::Stop { thing } => {
-            cut(*thing) && matches!(book.rows.get(&thing.0),Some(Row::Thing(t)) if t.mark == nova_model::Mark::Stopped)
+        // For the work that went on. When that was over before, nothing is there to be stopped.
+        act if let Some((thing, false)) = act.halts() => match &ends(thing)[..] {
+            [Why::CutOff, Why::Stopped] => {
+                is(!late, "it is stopped, and the press was refused")?;
+                is(mark(thing) == Some(Mark::Seen), "it is stopped, and its row still asks for the person")
+            }
+            [Why::CutOff, Why::Done] => is(late, "it was through, and the press went through too"),
+            _ => Err("what went on is not stopped"),
+        },
+        // No command outlives the engine.
+        Act::StopCall { thing, call } => {
+            let over = |i: &Item| matches!(&i.body, Body::Call(c) if c.behind && c.state == CallState::CutOff);
+            let over = book.items.iter().any(|i| i.thing == *thing && i.id == *call && over(i));
+            is(late && over, "no proof of a command that is over")
         }
-        Act::StopCall { thing, call } => book.items.iter().any(|i| {
-            i.thing == *thing
-                && i.id == *call
-                && matches!(&i.body, Body::Call(c) if c.behind && c.state == nova_model::CallState::CutOff)
-        }),
-        Act::TakeBack { item } | Act::SendNow { item } => book.items.iter().any(|i| {
-            i.id == *item
-                && matches!(&i.body,Body::Said(s) if s.sent == Sent::NotSent && s.text == "say Later")
-                && cut(i.thing)
-        }),
-        _ => false,
+        // Either it is back and nobody ever hears it, or its agent has it.
+        Act::TakeBack { item } => match said(*item) {
+            Some((Sent::TakenBack, 0)) => is(!late, "it is back, and the press was refused"),
+            Some((Sent::Taken, 1)) => is(late, "its agent has it, and the press went through"),
+            _ => Err("it is neither taken back nor heard once"),
+        },
+        // Sooner or not, its agent hears it once.
+        Act::SendNow { item } => is(said(*item) == Some((Sent::Taken, 1)), "its agent did not hear it once"),
+        _ => Err("not one of those that may be on their way"),
     }
 }

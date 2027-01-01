@@ -16,6 +16,9 @@ mod asks;
 mod awake;
 mod back;
 mod batches;
+#[path = "../../nova-mcp/tests/between/mod.rs"]
+#[allow(dead_code, reason = "the tests of the mailbox itself use more of it")]
+mod between;
 mod big;
 mod brain;
 mod bring;
@@ -38,6 +41,7 @@ mod ended_read;
 mod errands;
 mod fits;
 mod goals;
+mod halts;
 mod health;
 mod held;
 mod helpers;
@@ -46,6 +50,7 @@ mod kill;
 mod leave;
 mod lends;
 mod letters;
+mod letters_tries;
 mod library;
 mod limits;
 #[cfg(unix)]
@@ -76,6 +81,7 @@ mod said;
 mod servers;
 mod skills;
 mod skills_gone;
+mod skills_own;
 mod soon;
 mod sources;
 mod speed;

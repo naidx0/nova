@@ -23,7 +23,7 @@ use crate::signs::Signing;
 use crate::starts::{self, How};
 use crate::{
     Answer, Ask, Download, End, Holder, Lacks, News, OUT_OF_SIGHT, PageId, Part, Place, Profile, SMALL_OUT_OF_SIGHT,
-    Stands, Start, Told, Turn, Uuid, Want, program,
+    Stands, Start, Told, Turn, Uuid, Want, parts, program,
 };
 
 pub type Done = Box<dyn FnOnce(Answer)>;
@@ -643,6 +643,14 @@ impl Pages {
         self.with(id, |page| self.0.hold(page, Holder::Person));
     }
 
+    /// A run of a routine opened it, and nobody sits there. So already its first address goes nowhere on where something is done.
+    pub fn only_reads(&self, id: PageId) {
+        self.with(id, |page| {
+            page.shared.note(|board| board.nobody = Some(crate::Alone::default()));
+            page.watches();
+        });
+    }
+
     /// The person is done: agents may go on.
     pub fn give_back(&self, id: PageId) {
         self.with(id, |page| self.0.hold(page, Holder::Nobody));
@@ -676,6 +684,7 @@ impl Pages {
                 now: None,
                 pictures: Vec::new(),
                 seen: None,
+                left: None,
                 sign_in: None,
                 read: Vec::new(),
             });
@@ -746,7 +755,8 @@ impl Inner {
         let new = self.add(page.profile, None);
         new.as_person.set(page.as_person.get());
         new.theirs.set(page.theirs.get());
-        new.shared.note(|board| board.paced = new.as_person.get());
+        let nobody = page.shared.board().nobody.clone();
+        new.shared.note(|board| (board.paced, board.nobody) = (new.as_person.get(), nobody));
         new.by.set(page.by.get());
         new.person.set(page.person.get());
         new.opener_is.set(Some(page.id));
@@ -762,7 +772,10 @@ impl Inner {
     }
 
     pub fn hold(self: &Rc<Self>, page: &Rc<Page>, holder: Holder) {
-        let before = page.shared.note(|board| std::mem::replace(&mut board.holder, holder));
+        let before = page.shared.note(|board| {
+            board.nobody = None;
+            std::mem::replace(&mut board.holder, holder)
+        });
         if holder == Holder::Person {
             self.finish(page, End::Taken);
             if before != holder {
@@ -783,13 +796,14 @@ impl Inner {
         }
     }
 
-    pub fn ask(self: &Rc<Self>, id: PageId, ask: Ask, done: Done, accepted: &mut Option<u64>) {
+    pub fn ask(self: &Rc<Self>, id: PageId, mut ask: Ask, done: Done, accepted: &mut Option<u64>) {
         let refuse = |end, words: &str| Answer {
             end,
             text: words.into(),
             now: None,
             pictures: Vec::new(),
             seen: None,
+            left: None,
             sign_in: None,
             read: Vec::new(),
         };
@@ -816,7 +830,21 @@ impl Inner {
         let run = self.runs.get();
         self.runs.set(run + 1);
         page.only_read.set(Some(looks && page.only_read.get() != Some(false)));
-        let fresh = page.shared.note(|board| board.begin(run, Holder::Agent(ask.by)));
+        if let Some(alone) = ask.alone.as_mut() {
+            alone.only.as_mut().unwrap_or(&mut alone.then).extend(self.sites.borrow().open_to(page.who()));
+        }
+        let fresh = page.shared.note(|board| {
+            // It was held back from an address while no program ran, so this one ends with that.
+            let left = board.left.take().filter(|_| ask.alone.is_some());
+            let fresh = board.begin(run, Holder::Agent(ask.by));
+            board.nobody.clone_from(&ask.alone);
+            board.cut = left.is_some().then_some(End::Left);
+            board.left = left;
+            fresh
+        });
+        if ask.alone.is_some() {
+            page.watches();
+        }
         *page.asked.borrow_mut() = Some((run, done));
         *accepted = Some(run);
         // Of no site: nobody can say what of the person stands there, so its agent begins as itself.
@@ -1522,7 +1550,16 @@ impl Page {
             std::thread::sleep(Duration::from_millis(20));
         }
         // Where nobody can say whether it is there, it is not taken for gone: that would delete it.
-        (!matches!(part.try_exists(), Ok(false))).then(|| part.into())
+        if parts::is_gone(part) {
+            return None;
+        }
+        self.up.upgrade().into_iter().for_each(|inner| inner.parts.keeps(part));
+        Some(part.into())
+    }
+
+    /// Where it comes down until it is whole.
+    pub fn part(&self, file: &Path, kind: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+        Some(self.up.upgrade()?.parts.part(file, kind))
     }
 
     /// It is not in the list any more when the engine says that it ended, so nobody hears of it.

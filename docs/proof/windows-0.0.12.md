@@ -53,3 +53,21 @@ pictures that nobody needs while a terminal or a program with a server is open.
 | the same, processor of the window in an hour | 4.9 s | 6.0 s | the same |
 | At rest beside a program with a server, pictures a minute | 9 | 90 | the same |
 | the same, processor of the window in an hour | 5.4 s | 9.4 s | the same |
+
+## At rest, with the mend that came home with step 11 (be60723ee, run [53070862991](https://github.com/naidx0/nova/actions/runs/53070862991))
+
+Each pair is 0.0.11 and then ours, out of one job. The two columns are two jobs on two machines, so only a pair can be compared.
+
+| In one watched minute | Before the mend (step 7, run 53055334014) | With it |
+|---|---|---|
+| pictures, the window in front | 8, 10 | 9, 8 |
+| pictures, beside a terminal | 7, 44 | 6, 6 |
+| pictures, beside a server | 8, 86 | 8, 7 |
+| processor of the window, beside a terminal | 6.3 s, 8.7 s | 4.1 s, 4.1 s |
+| processor of the window, beside a server | 7.0 s, 13.0 s | 5.5 s, 4.5 s |
+
+What the engine writes at rest is `brain.db`, in which Nova searches its talks: about a minute after a new talk it takes that talk in, 21 pages in one moment, once. In a watched minute reckoned up to an hour that looks like much, in both versions.
+
+## Step 11
+
+Asked for with all that can be measured: the start, what it holds, at rest, the programs of the pages, words that stream, scrolling, the first key, and 2,000 sessions in the list. The numbers come here when the run is through.

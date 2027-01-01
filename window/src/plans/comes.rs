@@ -4,11 +4,12 @@
 use std::collections::{HashMap, HashSet};
 
 use nova_model::{Rev, ThingId, called, plain, plans::Plan};
+use stencil_ui::input::FieldIdentity;
 use stencil_ui::{Document, Event, ExitTransition, Key, NodeId, ui};
 
 use super::{beside, open, start, view};
 use crate::news::News;
-use crate::nova::Nova;
+use crate::nova::{Nova, box_id};
 use crate::press::{focus, press};
 
 /// So many names are read at once.
@@ -125,9 +126,11 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, it: &Plan) -> NodeId {
         <div class="question plan-comes" role="group" aria-label={format!("Plan: {title}")} exit={ExitTransition::class("question-goes")}><div class="question-in">
             <div class="question-words scrolls">
                 <p class="asked"><span class="plan-is">{|doc: &mut Document, at| super::strokes::draw(doc, at, &it.real().map(nova_desk::far).collect::<Vec<_>>())}</span><span class="fades" title={title.clone()}>{&title}</span></p>
+                if !it.why.is_empty() { <p class="plan-why" title={plain(&it.why)}>{plain(&it.why)}</p> }
                 <ol class="plan-names">
                     for (nth, step) in it.real().take(all - more).enumerate(), key = step.id {
-                        <li><span class="pl-sign">{|doc: &mut Document, at| view::sign(doc, at, nova, thing, step, nth + 1)}</span><span class="fades">{called(&step.words)}</span></li>
+                        <li><span class="pl-sign">{|doc: &mut Document, at| view::sign(doc, at, nova, thing, step, nth + 1)}</span><button class="act bare" tabindex="-1" title="Say something about this step" aria-label={format!("Step {}: {}", nth + 1, called(&step.words))}
+                            on:click={press(move |n| say_about(n, thing, nth + 1))}><span class="fades">{called(&step.words)}</span></button></li>
                     }
                     if more > 0 { <li class="plan-more"><span class="pl-sign"></span><span>{format!("{more} more")}</span></li> }
                 </ol>
@@ -135,6 +138,35 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, it: &Plan) -> NodeId {
             <div class="question-answers">{|doc: &mut Document, at| actions(doc, at, it, true)}</div>
         </div></div>
     )
+}
+
+/// What the person says about this step goes into the box, each on a line of its own. With the keys one writes it there.
+fn say_about(nova: &mut Nova, thing: ThingId, nth: usize) {
+    let (begins, text) = (format!("Step {nth}:"), nova.desk.paper(thing).text.to_owned());
+    if !text.lines().any(|it| it.starts_with(&begins)) {
+        let mut all: Vec<&str> = text.trim_end().lines().collect();
+        // One that was pressed before and of which nothing was said.
+        let empty = |it: &&str| {
+            it.strip_prefix("Step ")
+                .and_then(|it| it.trim_end().strip_suffix(':'))
+                .is_some_and(|it| it.parse::<usize>().is_ok())
+        };
+        if all.last().is_some_and(empty) {
+            all.pop();
+        }
+        let before = all.join("\n");
+        let all = if before.is_empty() { format!("{begins} ") } else { format!("{before}\n{begins} ") };
+        nova.act(|d| d.typed(thing, &all));
+        // The desk draws no box anew for words that change in it.
+        nova.later(move |doc, _| {
+            if let Some(field) = doc.get_element_by_id(&box_id(thing)) {
+                doc.sync_input_value(field, FieldIdentity::Stable, &all);
+                let end = all.chars().count();
+                doc.select_input_range(field, end, end);
+            }
+        });
+    }
+    nova.focus_box();
 }
 
 pub fn actions(doc: &mut Document, at: NodeId, it: &Plan, full: bool) -> NodeId {

@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 pub const CONTROL: &str = "Inbox";
 pub const USAGE: &str = "Usage";
+pub const CONNECTIONS: &str = "Connections";
 pub const NEW: &str = "New tab";
 /// The host's own name for a thread before its first message.
 pub const NEW_THREAD: &str = nova_model::NEW;
@@ -170,6 +171,8 @@ pub fn advised(label: &str) -> Option<&str> {
 }
 
 pub const OWN_WORDS: &str = "Or say it in your own words";
+/// While a plan waits for Start.
+pub const CHANGE_PLAN: &str = "Or say what to change";
 /// The same where only a yes or a no counts.
 pub const INSTEAD: &str = "Or say what to do instead";
 /// The same, once there are words in the box.
@@ -232,8 +235,9 @@ pub const SHOWS_LATER: &str = "The conversation shows when it is back";
 pub fn shows_when(name: &str) -> String {
     format!("The conversation shows when {name} is back")
 }
-pub(crate) fn it_is_away(computer: &str) -> String {
-    if computer.is_empty() { COMPUTER_AWAY.into() } else { format!("{computer} is away") }
+/// While a line to it is made.
+pub fn connects(computer: &str) -> String {
+    format!("Connecting to {computer}")
 }
 
 /// Of a letter that was sent in that moment.
@@ -245,6 +249,8 @@ pub(crate) fn did_not_arrive(computer: &str) -> String {
     let to = if computer.is_empty() { String::new() } else { format!(" to {computer}") };
     format!("It did not go, the line{to} broke. Press Send again.")
 }
+
+pub(crate) const FIRST_ONE_WENT: &str = "The first one has gone, with the words before. These have not.";
 
 pub(crate) fn of_letter(it: &nova_model::wrote::Wrote, words: &str) -> String {
     let name = if it.says.subject.is_empty() { "Your letter" } else { &it.says.subject };
@@ -261,6 +267,8 @@ pub(crate) fn did_not_go(it: &nova_model::wrote::Wrote) -> String {
 }
 
 pub const COMPUTER_AWAY: &str = "Its computer is away";
+/// Of a computer to which no line came about in a minute. It can be awake in a net that lets nothing through.
+pub const SILENT: &str = "Not answering";
 /// No line came about, and nobody knows whether it is away.
 pub const COMPUTER_SILENT: &str = "Its computer is not answering";
 /// The computer did not take what they chose, and a question is open.
@@ -290,6 +298,11 @@ pub fn without_models(it: &nova_model::AgentInfo) -> &'static str {
 /// The same under its name.
 pub fn without_models_under(it: &nova_model::AgentInfo) -> &'static str {
     if it.lacks_model() { "Has no model yet" } else { "Could not load models" }
+}
+
+/// The same where the words before it say that it is a place.
+pub fn plain_project(name: &str) -> &str {
+    if name == NO_PROJECT { "Without a project" } else { name }
 }
 
 /// In the list of a helper that works where this window does not reach.
@@ -568,6 +581,8 @@ pub const GONE: &str = "something that is not there";
 /// What came of a look for such a thing.
 pub const MISSING: &str = "not found";
 pub const NOT_ALLOWED: &str = "Not allowed";
+/// A question that was left open.
+pub const SKIPPED: &str = "Skipped";
 /// It wanted another browser, and got the page in Nova.
 pub const KEPT: &str = "Kept in Nova";
 
@@ -1010,17 +1025,36 @@ pub fn used_ago(at: Ms, now: Ms, ahead: Ms) -> String {
     }
 }
 
-/// When a plan goes on: the hour, which one can plan with, and of one that is days away the days.
-pub fn opens(until: Ms, now: Ms, ahead: Ms) -> String {
+/// The hour, which one can plan with, and of what is days away the days.
+fn when(until: Ms, now: Ms, ahead: Ms) -> String {
     let (wall, day) = (until + ahead, 24 * HOUR);
     let time = hour(wall);
     match wall.div_euclid(day) - (now + ahead).div_euclid(day) {
-        _ if until <= now => "It is open again.".into(),
-        0 => format!("It opens again at {time}."),
-        1 => format!("It opens again tomorrow at {time}."),
-        days => format!("It opens again in {days} days."),
+        0 => format!("at {time}"),
+        1 => format!("tomorrow at {time}"),
+        days => format!("in {days} days"),
     }
 }
+
+/// When a plan goes on.
+pub fn opens(until: Ms, now: Ms, ahead: Ms) -> String {
+    if until <= now { "It is open again.".into() } else { format!("It opens again {}.", when(until, now, ahead)) }
+}
+
+/// The way on that a session has at the limit of its plan. The computer calls it so and does not know the hour of who reads it.
+pub const GO_ON_THEN: &str = "Go on then";
+
+pub fn goes_on_when(until: Ms, now: Ms, ahead: Ms) -> String {
+    if until <= now { "Go on now".into() } else { format!("Go on {}", when(until, now, ahead)) }
+}
+
+/// Once that was pressed.
+pub fn goes_on_itself(until: Ms, now: Ms, ahead: Ms) -> String {
+    if until <= now { "It goes on".into() } else { format!("It goes on by itself {}", when(until, now, ahead)) }
+}
+
+/// Takes that back.
+pub const DO_NOT: &str = "Do not";
 
 /// Over a message that waits for that, and goes by itself then.
 pub fn plan_opens(until: Ms, now: Ms, ahead: Ms) -> String {
@@ -1114,8 +1148,33 @@ pub fn no_change(away: &str) -> String {
     format!("{away}, so nothing there was changed.")
 }
 
-pub fn lost(computer: &str) -> String {
-    format!("{} is away. This goes on when it is back", or_computer(computer))
+/// "Do it now" came too late for these.
+pub fn changed_meanwhile(did: &[String]) -> String {
+    match did {
+        [one] => format!("Changed meanwhile, so not done: {one}"),
+        all => format!("Changed meanwhile, so {} presses were not done", all.len()),
+    }
+}
+
+/// Presses that did not go. `left`: one of them did, and no answer came.
+pub fn presses_missed<'a>(did: impl Iterator<Item = &'a str>, left: bool) -> String {
+    let did: Vec<_> = did.collect();
+    match (&did[..], left) {
+        ([one], false) => format!("Not sent: {one}"),
+        ([one], true) => format!("No answer: {one}"),
+        (all, false) => format!("{} presses were not sent", all.len()),
+        (all, true) => format!("{} presses were not answered", all.len()),
+    }
+}
+
+/// `is`: "is away", or that it does not answer.
+pub fn lost(computer: &str, is: &str) -> String {
+    format!("{} {is}. This goes on when it is back", or_computer(computer))
+}
+
+/// Behind the name of a computer from which nothing comes. Away is only one that said so, or that is known to be.
+pub fn is_gone(silent: bool) -> &'static str {
+    if silent { "is not answering" } else { "is away" }
 }
 
 /// Under a message that waits: this command runs before it.
@@ -1522,6 +1581,20 @@ pub fn waits_for_help(all: &[Helper]) -> String {
     }
 }
 
+/// Who helps a session that was stopped: nobody waits for them.
+pub fn help_goes_on(all: &[Helper]) -> String {
+    match all {
+        _ if all.iter().any(|it| it.asks) => waits_for_help(all),
+        [one] => format!("{} goes on", one.does),
+        _ => format!("{} helpers go on", all.len()),
+    }
+}
+
+/// Ends them.
+pub fn stop_them(many: usize) -> &'static str {
+    if many == 1 { "Stop it" } else { "Stop them" }
+}
+
 pub fn waits_for_it(it: &str) -> String {
     format!("Waits for {it}")
 }
@@ -1656,9 +1729,8 @@ pub fn effort(id: &str) -> String {
 }
 
 /// Of these computers only names and last lines are found.
-pub fn not_searched(away: &[&str]) -> Option<String> {
-    let away = are_away(away.iter().map(|it| (*it).into()).collect())?;
-    Some(format!("{away} Only names and last lines from there are searched."))
+pub fn not_searched(gone: &str) -> String {
+    format!("{gone} Only names and last lines from there are searched.")
 }
 
 /// Why something that was sent is not in the list. `old`: these computers cannot say what was sent.
@@ -1670,9 +1742,14 @@ pub fn of_sent(sorting: bool, old: Vec<String>) -> Option<String> {
     (!all.is_empty()).then(|| all.join(" "))
 }
 
-pub fn are_away(all: Vec<String>) -> Option<String> {
-    let are = if all.len() == 1 { "is" } else { "are" };
-    (!all.is_empty()).then(|| format!("{} {are} away.", and(all)))
+/// `silent`: these do not answer, and nobody knows why.
+pub fn are_away(away: Vec<String>, silent: Vec<String>) -> Option<String> {
+    let says = |all: Vec<String>, how: &str| {
+        let are = if all.len() == 1 { "is" } else { "are" };
+        (!all.is_empty()).then(|| format!("{} {are} {how}.", and(all)))
+    };
+    let all: Vec<_> = says(away, "away").into_iter().chain(says(silent, "not answering")).collect();
+    (!all.is_empty()).then(|| all.join(" "))
 }
 
 pub fn who_should(agent: &str) -> String {

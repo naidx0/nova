@@ -335,9 +335,15 @@ impl Connected {
 
     /// The groups in numbers, and what one press can give this computer. Nothing with one computer.
     pub fn sum(&self, d: &Desk) -> Option<Sum> {
-        if !works::several(d) {
-            return None;
-        }
+        works::several(d).then(|| self.sums(d))
+    }
+
+    /// What one press can give this computer, also when it is the only one.
+    pub fn lacks(&self, d: &Desk) -> Vec<works::Lack> {
+        self.sums(d).lacks
+    }
+
+    fn sums(&self, d: &Desk) -> Sum {
         let fresh = self.now.is_empty().then(|| works::Same::new(d));
         let same = fresh.as_ref().unwrap_or(&self.same);
         let own = |row: &Row| row.group() < 2 && !same.folds(*row);
@@ -345,7 +351,7 @@ impl Connected {
             let place = works::place(d, same, row, self.places.get(&row).copied());
             (row, place, works::says(self, d, same, row, place, self.alone(d, row)))
         });
-        Some(works::sum(self, d, rows))
+        works::sum(self, d, rows)
     }
 
     /// How a row stands, with what the other computers of the person give it.
@@ -460,7 +466,8 @@ impl Connected {
         let mut local = None;
         if let Some(there) = at.and_then(|at| d.computer_of(at)).filter(|_| it.on && mailbox.is_none()) {
             let signs = it.login.is_some_and(|login| login != Login::Saved);
-            let away = !d.is_there(it);
+            // While its line is being made it stands as it was.
+            let away = at.is_some_and(|at| d.away(at));
             let signed = it.login == Some(Login::Saved) && it.works == Works::Yes;
             if (signs || away || signed)
                 && matches!(it.reach, NetReach::Address(_))
@@ -951,8 +958,9 @@ fn of_computer(d: &Desk, at: usize, row: Row) -> Stands {
         }
         Reach::Away => {
             let says = &d.hosts[at].trouble;
-            // One that answers and lets nobody in says why. One that is silent is mostly asleep.
-            let why = !says.is_empty() && says != nova_model::AWAY;
+            // One that answers and lets nobody in says why, and of one to which no line came about that is all there is to say. One
+            // that is away is mostly asleep.
+            let why = !says.is_empty() && **says != *nova_model::AWAY;
             let silent = Some(it.seen).filter(|seen| !why && *seen > 0);
             let about = match (why, silent) {
                 (true, _) => says.as_str(),

@@ -1,12 +1,15 @@
-//! The ribbon: a ground like one pull of a wide brush, in four hands. The class of a thing chooses its hand (decided 87).
+//! The ribbon: many strands that lie loose at the left, come together before the middle and go on as one warm band, the same one
+//! everywhere (decided 145). It begins behind the words that stand beside it.
 //!
 //! [`lies`] puts it into its place, as a node of its own that holds nothing else, so that what is kept of it goes with that
-//! node. It is one line in its style: `background: #0b0b0c paint(ribbon, "looks", "beside")`. The second word is the member. Where words stand it sinks into the
-//! ground: `"beside"` for a head, or so many px above the lower edge, and `""` where no words are. A third one says how much of the
-//! ribbon is there. It cannot stand in a sheet: the kit reads those while Nova is built, and knows no paint of ours there.
+//! node. It is one line in its style: `background: paint(ribbon, "beside")`. Where words stand it goes: `"beside"` for a head, or so
+//! many px above the lower edge, and `""` where no words are. `"head"` is a head that ends where its page does: there it leaves. The second word says how much of the ribbon is there. It cannot stand
+//! in a sheet: the kit reads those while Nova is built, and knows no paint of ours there.
+//!
+//! It has no ground of its own. Its dark end is what it lies on, in every look and also on glass.
 //!
 //! It is drawn once and kept as a finished picture. At rest it asks for no frame. Its program is made beside the window when the
-//! first one is there, and until then its place has its plain ground.
+//! first one is there, and until then nothing of it is there.
 
 pub mod numbers;
 
@@ -21,15 +24,15 @@ use stencil_ui::css::{Property, Value};
 use stencil_ui::{Document, NodeId, PaintCx, Plugin, gfx};
 
 pub use numbers::Words;
-use numbers::{Ask, member, record};
+use numbers::{Ask, record};
 
 #[cfg(test)]
 pub mod tests;
 
-/// What lies under a ribbon, in every look.
-pub const GROUND: u32 = 0x0b0b0c;
 /// A head that is narrower has its words below, so many px above the lower edge.
 const NARROW: (f64, f64) = (520.0, 64.0);
+/// One that is lower has words from the left to the right.
+const LOW: f64 = 100.0;
 /// A window that is pulled larger draws it anew for each size. So long after the last one it is drawn finely, in ms.
 const RESTS: f64 = 200.0;
 
@@ -90,19 +93,18 @@ struct Drawn {
     pulled: bool,
 }
 
-/// Lays the ribbon of a member into `at`, a place that has its ground and is as large as it is to be. It sinks into the ground
-/// where these words stand.
+/// Lays the ribbon into `at`, a place that is as large as it is to be. It goes where these words stand.
 #[allow(dead_code, reason = "what writes the finished shaders has no page")]
-pub fn lies(doc: &mut Document, at: NodeId, member: &str, words: Words) -> NodeId {
-    grows(doc, at, member, words, 1.0)
+pub fn lies(doc: &mut Document, at: NodeId, words: Words) -> NodeId {
+    grows(doc, at, words, 1.0)
 }
 
 /// The same, and only so much of it is there, from 0 to 1: strand after strand comes to it, and at 1 it is whole. It is drawn once
 /// for each step, and between two of them nothing runs.
 #[allow(dead_code, reason = "what writes the finished shaders has no page")]
-pub fn grows(doc: &mut Document, at: NodeId, member: &str, words: Words, whole: f64) -> NodeId {
+pub fn grows(doc: &mut Document, at: NodeId, words: Words, whole: f64) -> NodeId {
     let it = stencil_ui::ui!(retain doc, at => <div class="pull"></div>);
-    let style = format!("position: absolute; inset: 0; transform-origin: 0 0; {}", ground(member, words, whole));
+    let style = format!("position: absolute; inset: 0; transform-origin: 0 0; {}", painted(words, whole));
     if doc.state::<String>(it) == Some(&style) {
         return it;
     }
@@ -161,13 +163,14 @@ fn size(doc: &mut Document, at: NodeId) -> [f32; 2] {
     [size.w / zoom, size.h / zoom]
 }
 
-fn ground(member: &str, words: Words, whole: f64) -> String {
+fn painted(words: Words, whole: f64) -> String {
     let words = match words {
         Words::Nowhere => "\"\"".into(),
-        Words::Beside => "\"beside\"".into(),
+        Words::Head => "\"head\"".into(),
+        Words::Beside | Words::Over => "\"beside\"".into(),
         Words::Below(high) => high.to_string(),
     };
-    format!("background: #{GROUND:06x} paint(ribbon, \"{member}\", {words}, {})", whole.clamp(0.0, 1.0))
+    format!("background: paint(ribbon, {words}, {})", whole.clamp(0.0, 1.0))
 }
 
 /// Lays a sign over a ribbon, with its shadow: 40 large on a card and 72 on one that invites. `at` lies in the place of the
@@ -201,15 +204,13 @@ fn middle(sign: AnyIcon) -> [f32; 2] {
 /// The kit knows how many dots of the screen one px has, and the rows get it from there.
 fn encode(it: &mut gfx::PaintRecord<'_>) -> gfx::PaintFill {
     let (rows, _) = it.data.as_chunks::<4>();
-    let Some(mut rows) = rows.first_chunk::<14>().copied() else { return gfx::PaintFill::Nothing };
+    let Some(mut rows) = rows.first_chunk::<4>().copied() else { return gfx::PaintFill::Nothing };
     rows[0][2] = it.scale;
     it.push(&rows);
     gfx::PaintFill::Record
 }
 
 fn paint(cx: &mut PaintCx<'_>, args: &[Value]) {
-    let Some(Value::Str(name)) = args.first() else { return };
-    let Some(member) = member(name) else { return };
     let at = cx.content.raw();
     if at.is_empty() {
         return;
@@ -220,9 +221,12 @@ fn paint(cx: &mut PaintCx<'_>, args: &[Value]) {
     // A sheet that opens grows by a hair, and so would the dots of what lies in it. It is drawn for the size that it ends at.
     cx.scale = cx.doc.scale;
     let (wide, high) = (f64::from(at.w), f64::from(at.h));
-    let words = match args.get(1) {
-        Some(Value::Str(it)) if &**it == "beside" && wide < NARROW.0 => Words::Below(NARROW.1),
-        Some(Value::Str(it)) if &**it == "beside" => Words::Beside,
+    let named = |what: &str| matches!(args.first(), Some(Value::Str(it)) if &**it == what);
+    let leaves = named("head");
+    let words = match args.first() {
+        _ if (leaves || named("beside")) && high < LOW => Words::Over,
+        _ if (leaves || named("beside")) && wide < NARROW.0 => Words::Below(NARROW.1),
+        _ if leaves || named("beside") => Words::Beside,
         Some(Value::Number(it)) => Words::Below(f64::from(*it)),
         _ => Words::Nowhere,
     };
@@ -230,14 +234,13 @@ fn paint(cx: &mut PaintCx<'_>, args: &[Value]) {
         wide,
         high,
         scale: f64::from(cx.scale),
-        ground: GROUND,
         words,
-        turned: 0.0,
+        leaves,
         samples: samples(cx, [at.w.to_bits(), at.h.to_bits()]),
-        own: None,
-        whole: args.get(2).map_or(1.0, |it| if let Value::Number(it) = it { f64::from(*it) } else { 1.0 }),
+        whole: args.get(1).map_or(1.0, |it| if let Value::Number(it) = it { f64::from(*it) } else { 1.0 }),
+        grain: true,
     };
-    let rows = record(member, &ask);
+    let rows = record(&ask);
     let mut version = DefaultHasher::new();
     rows.as_flattened().iter().for_each(|it| it.to_bits().hash(&mut version));
     // Stretched it keeps its dots, or the kit draws it again as soon as it would need more of them.
@@ -255,7 +258,7 @@ fn paint(cx: &mut PaintCx<'_>, args: &[Value]) {
     }
 }
 
-fn filled(rows: &[[f32; 4]; 14]) -> gfx::Paint {
+fn filled(rows: &[[f32; 4]; 4]) -> gfx::Paint {
     gfx::Paint::Custom { kind: *KIND, data: rows.as_flattened().into(), tile: None, offset: gfx::Vec2::ZERO }
 }
 

@@ -3,6 +3,7 @@ mod carries;
 pub(crate) mod facts;
 pub(crate) mod gone;
 mod link;
+mod own;
 use crate::{Host, tools};
 use granit_parser::{Event, Parser};
 use nova_agents::SkillFile;
@@ -501,5 +502,6 @@ fn put_new(from: &Path, to: &Path) -> io::Result<()> {
 
 #[cfg(not(any(target_vendor = "apple", target_os = "linux", target_os = "android")))]
 fn put_new(from: &Path, to: &Path) -> io::Result<()> {
-    fs::rename(from, to)
+    // Windows says the same of a file that is held for a moment and of what stands there already.
+    if to.symlink_metadata().is_ok() { fs::rename(from, to) } else { nova_first::patient(|| fs::rename(from, to)) }
 }

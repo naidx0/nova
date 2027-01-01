@@ -2456,6 +2456,50 @@ async fn a_routine_that_runs_alone_never_gets_to_a_sign_in() {
     assert!(p.w.asks(run).is_empty());
 }
 
+/// Nobody sits at the run of a routine, so nobody is asked for a sign-in there, also not at a page that is another's.
+#[tokio::test]
+async fn a_routine_that_reads_as_me_asks_nobody_for_a_sign_in() {
+    let mut p = Place::new();
+    let space = p.project("shop").await;
+    let one = p.thread(space, "Clerk").await;
+    p.w.ok(Act::Rights(Rights::Auto)).await;
+    p.does(one, &tool("open", json!({"what": "https://x.example/home"}))).await;
+    let page = p.w.things.values().find(|t| t.from == Some(one)).unwrap().clone();
+    assert!(page.person, "the specimen: its own agent may be the person there");
+    p.w.send(Up::Pages(vec![page.id]));
+    let own = tool("read", json!({"what": short(page.id.0)}));
+    let id = RoutineId::new();
+    let run = json!({"page": short(page.id.0), "program": "type(\"Words\", \"Hello\")"});
+    let asks = tool("run", json!({"page": run["page"], "program": run["program"], "ask": "Shall I write it?"}));
+    let run = tool("run", run);
+    let text = format!("Every hour: {own}\n{run}\n{asks}\nsay Over");
+    p.w.ok(Act::Routine(DoRoutine::Put { id, text, project: Some(space), name: None })).await;
+    p.w.ok(Act::Routine(DoRoutine::AsYou { id, on: true })).await;
+    p.w.ok(Act::Routine(DoRoutine::Now { id })).await;
+    let alone = |w: &Window| w.things.values().find(|t| t.routine.is_some()).map(|t| t.id);
+    p.w.until("its run", |w| alone(w).is_some()).await;
+    let run = alone(&p.w).unwrap();
+    // It may read the page of another. A window that says that they are signed in there, and that they are to be asked, gets a no.
+    p.w.until("a look", |w| !w.pages.is_empty()).await;
+    // An older window knows nothing of what is left out, so it gives no sign-in.
+    let nobody = Some(Alone { person: true, only: Some(vec![]), then: vec![] });
+    assert_eq!((p.w.pages[0].by, p.w.pages[0].person, &p.w.pages[0].alone), (run, false, &nobody));
+    let signed = PageAnswer { signed: Some("x.example".into()), ..Default::default() };
+    p.w.send(Up::Paged { id: p.w.pages[0].id, answer: signed });
+    p.w.until("the no", |w| !w.may.is_empty()).await;
+    assert_eq!(p.w.may, [(run, "x.example".to_owned(), SiteMay::No)]);
+    let words = PageAnswer { ok: true, text: "2 loaves".into(), ..Default::default() };
+    p.w.until("a second look", |w| w.pages.len() == 2).await;
+    p.w.send(Up::Paged { id: p.w.pages[1].id, answer: words });
+    p.w.look_at(run).await;
+    p.w.ended(run, 1).await;
+    let heard = p.w.words(run);
+    for no in ["This page is another session's", "nobody is asked before a program"] {
+        assert!(heard.iter().any(|it| it.contains(no)), "{no}: {heard:#?}");
+    }
+    assert_eq!((p.w.pages.len(), p.w.asks(run).len()), (2, 0), "it worked on it");
+}
+
 /// Nobody presses for a while. The agent is not kept, asks no second time, and what is said later still counts.
 #[tokio::test]
 async fn a_question_for_a_sign_in_waits_and_the_answer_counts_later() {

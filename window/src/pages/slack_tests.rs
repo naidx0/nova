@@ -75,7 +75,7 @@ fn asks_for_allow(s: &mut Screen) -> ServerId {
 }
 
 fn row(s: &Screen, id: ServerId) -> String {
-    s.says(&format!("#server-{id}"))
+    s.told(&format!("#server-{id}"))
 }
 
 #[test]
@@ -109,7 +109,9 @@ fn an_app_of_my_own_brings_slack_and_i_only_press_create_and_allow() {
     allow(&visit);
     s.until("it is said", |s| s.says(".note").contains("Slack is connected"));
     assert_eq!(*apps.lock().unwrap(), [APP]);
-    s.until("its tick, where I pressed", |s| row(s, id).contains("No new talks"));
+    s.until("its tick, where I pressed", |s| s.works(&format!("#server-{id}")));
+    s.opens(&format!("#server-{id}"));
+    assert!(row(&s, id).contains("No new talks"), "{}", row(&s, id));
     assert!(s.window.nova.went.is_empty(), "no other browser opened");
     assert!(seen(&s.window.nova).slack.is_none());
 }
@@ -379,7 +381,7 @@ fn where_an_admin_has_to_allow_it_the_row_waits_and_i_go_on_later() {
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.until("the row waits", |s| row(s, id).contains("Waits for your admin"));
     assert!(!row(&s, id).contains("You closed its page"), "{}", row(&s, id));
-    s.press(&format!("#server-{id} [data-does=\"does\"]"));
+    s.acts(&format!("#server-{id}"));
     let again = asks_for_allow(&mut s);
     assert_eq!(again, id);
     let visit = visit_of(&s.window.nova, id);
@@ -418,7 +420,7 @@ fn pictures_of_slack_through_my_own_app() {
         s.press("#allow-admin");
         s.until("the row waits", |s| row(s, id).contains("Waits for your admin"));
         s.shots(&format!("slack-4-admin-{name}"), &SIZES, 500.0);
-        s.press(&format!("#server-{id} [data-does=\"does\"]"));
+        s.acts(&format!("#server-{id}"));
         asks_for_allow(&mut s);
         allow(&visit_of(&s.window.nova, id));
         s.until("it is there", |s| row(s, id).contains("No new talks"));

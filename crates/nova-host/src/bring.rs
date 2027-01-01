@@ -100,6 +100,31 @@ fn is_zipped(path: &Path) -> bool {
     path.extension().is_some_and(|it| it == "zst")
 }
 
+/// A zipped log can have several parts, one after the other. All of them are read as one.
+struct Unzips<R: Read>(Option<ruzstd::decoding::StreamingDecoder<BufReader<R>, ruzstd::decoding::FrameDecoder>>);
+
+impl<R: Read> Unzips<R> {
+    fn new(input: BufReader<R>) -> io::Result<Self> {
+        Ok(Self(Some(ruzstd::decoding::StreamingDecoder::new(input).map_err(io::Error::other)?)))
+    }
+}
+
+impl<R: Read> Read for Unzips<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        while let Some(part) = &mut self.0 {
+            let n = part.read(buf)?;
+            if n > 0 || buf.is_empty() {
+                return Ok(n);
+            }
+            let Some(mut input) = self.0.take().map(|it| it.into_inner()) else { break };
+            if !input.fill_buf()?.is_empty() {
+                *self = Self::new(input)?;
+            }
+        }
+        Ok(0)
+    }
+}
+
 /// The first `size` bytes of it, as they were written.
 fn opens(file: &mut File, size: u64, zipped: bool) -> io::Result<Box<dyn Read + '_>> {
     file.rewind()?;
@@ -107,32 +132,43 @@ fn opens(file: &mut File, size: u64, zipped: bool) -> io::Result<Box<dyn Read + 
     if !zipped {
         return Ok(Box::new(bytes));
     }
-    Ok(Box::new(ruzstd::decoding::StreamingDecoder::new(BufReader::new(bytes)).map_err(io::Error::other)?))
+    Ok(Box::new(Unzips::new(BufReader::new(bytes))?))
 }
 
-/// The most that a zipped one can hold, by the heads of its parts alone. One part is never larger than 128 KB.
+/// The most that a zipped one can hold, by the heads of its blocks alone. One block is never larger than 128 KB.
 fn holds(file: &mut File) -> io::Result<u64> {
-    const PART: u64 = 128 << 10;
+    const BLOCK: u64 = 128 << 10;
     file.rewind()?;
     let mut input = BufReader::new(file);
-    let mut head = [0; 5];
-    input.read_exact(&mut head)?;
-    let (says, alone) = (head[4], head[4] >> 5 & 1);
-    let size = [u64::from(alone), 2, 4, 8][usize::from(says >> 6)];
-    let name = [0, 1, 2, 4][usize::from(says & 3)];
-    io::copy(&mut input.by_ref().take(u64::from(1 - alone) + name + size), &mut io::sink())?;
     let mut all = 0;
-    loop {
-        let mut part = [0; 4];
-        input.read_exact(&mut part[..3])?;
-        let part = u32::from_le_bytes(part);
-        let (kind, size) = (part >> 1 & 3, u64::from(part >> 3));
-        all += if kind == 2 { PART } else { size };
-        if part & 1 == 1 || all > MOST {
-            return Ok(all);
+    while !input.fill_buf()?.is_empty() {
+        let mut head = [0; 5];
+        input.read_exact(&mut head)?;
+        if head[..4] != [0x28, 0xb5, 0x2f, 0xfd] {
+            return Err(io::ErrorKind::InvalidData.into());
         }
-        input.seek_relative(if kind == 1 { 1 } else { size as i64 })?;
+        let (says, alone) = (head[4], head[4] >> 5 & 1);
+        let size = [u64::from(alone), 2, 4, 8][usize::from(says >> 6)];
+        let name = [0, 1, 2, 4][usize::from(says & 3)];
+        io::copy(&mut input.by_ref().take(u64::from(1 - alone) + name + size), &mut io::sink())?;
+        loop {
+            let mut block = [0; 4];
+            input.read_exact(&mut block[..3])?;
+            let block = u32::from_le_bytes(block);
+            let (kind, size) = (block >> 1 & 3, u64::from(block >> 3));
+            all += if kind == 2 { BLOCK } else { size };
+            if all > MOST {
+                return Ok(all);
+            }
+            input.seek_relative(if kind == 1 { 1 } else { size as i64 })?;
+            if block & 1 == 1 {
+                break;
+            }
+        }
+        // Its sum stands behind it.
+        input.seek_relative(i64::from(says & 4))?;
     }
+    Ok(all)
 }
 
 /// Whether there is more in it than Nova brings. Only one that could be so is opened for that.
@@ -470,9 +506,29 @@ pub struct Lies(pub Arc<Host>, pub Coming);
 
 impl Drop for Lies {
     fn drop(&mut self) {
-        if self.0.write(Keep::Soon, |w| w.leave_old(self.1)).unwrap_or_default() {
+        // Also on a full disk, where this fails: whoever clears away tries that again.
+        if self.0.write(Keep::Soon, |w| w.leave_old(self.1)).unwrap_or_else(|_| {
+            lock(&self.0.still_there).push(self.1);
+            true
+        }) {
             self.0.deleted.notify_one();
         }
+    }
+}
+
+impl Host {
+    /// What could not be left to be cleared away comes again here. False: it still cannot.
+    pub fn leaves_old(self: &Arc<Self>) -> bool {
+        let left = lock(&self.still_there).clone();
+        if left.is_empty() {
+            return true;
+        }
+        let done = self.write(Keep::Soon, |w| left.iter().try_for_each(|it| w.leave_old(*it).map(drop))).is_ok();
+        if done {
+            // Another one may have come meanwhile.
+            lock(&self.still_there).drain(..left.len());
+        }
+        done
     }
 }
 

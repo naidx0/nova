@@ -36,10 +36,23 @@ struct Asks {
 pub struct Stands {
     pub head: String,
     pub says: String,
-    /// The sign of its computer, and whether that is away.
+    /// The sign of its computer, and whether that is gone.
     pub made: Option<computer::Kind>,
-    pub asleep: bool,
+    pub gone: Option<Gone>,
     pub next: Next,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gone {
+    Away,
+    /// It only does not answer, and may be awake.
+    Silent,
+}
+
+impl Gone {
+    fn of(it: &crate::Absent) -> Self {
+        if it.silent { Self::Silent } else { Self::Away }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -166,8 +179,8 @@ impl Desk {
         self.computer_for(id).map(|it| it.name.to_owned()).unwrap_or_default()
     }
 
-    fn sleeps_at(&self, id: ThingId) -> bool {
-        self.absent_from(id).is_some_and(|it| !it.engine)
+    fn gone_at(&self, id: ThingId) -> Option<Gone> {
+        self.absent_from(id).filter(|it| !it.engine).map(|it| Gone::of(&it))
     }
 
     /// Why it does not go on, or who goes on with it. While it works its own line and its computer under the box say all.
@@ -179,7 +192,8 @@ impl Desk {
     /// Its computer is away. In the window that is said here and nowhere else, and the list has its small sign (decided 67).
     fn stands_away(&self, id: ThingId) -> Option<Stands> {
         let it = self.absent_from(id).filter(|it| !it.engine)?;
-        Some(Stands { head: it.says(), says: it.means().into(), made: Some(it.made), asleep: true, next: Next::Back })
+        let gone = Some(Gone::of(&it));
+        Some(Stands { head: it.says(), says: it.means().into(), made: Some(it.made), gone, next: Next::Back })
     }
 
     /// Whether a session in sight says over its box that the computer at the end of this road is away. A question that is open
@@ -209,28 +223,28 @@ impl Desk {
             let left = now.and_then(|now| self.left_there(it, now));
             let says = far.into_iter().chain(left).collect::<Vec<_>>().join(". ");
             let made = now.and_then(|now| self.made_like(now.id));
-            let asleep = now.is_some_and(|now| self.sleeps_at(now.id));
-            return Some(Stands { head, says, made, asleep, next: Next::Leads(now.map(|it| it.id)) });
+            let gone = now.and_then(|now| self.gone_at(now.id));
+            return Some(Stands { head, says, made, gone, next: Next::Leads(now.map(|it| it.id)) });
         }
         let far = progress(relay);
         if self.can_go_on(id) {
             let stands = if it.stands(Ms::MIN) == (Fares::Stopped { failed: true }) { "Failed" } else { "Stopped" };
-            let gone = self.sent_far.get(&id).is_some_and(|it| it.2.is_some());
-            let gone = gone.then(|| format!("{} is away", self.works_at(id)));
-            let asleep = gone.is_some() || self.sleeps_at(id);
-            let head = self.absent_from(id).map(|it| it.says()).or(gone).unwrap_or_else(|| stands.into());
+            let away = self.sent_far.get(&id).is_some_and(|it| it.2.is_some());
+            let gone = self.gone_at(id).or(away.then_some(Gone::Away));
+            let away = away.then(|| format!("{} is away", self.works_at(id)));
+            let head = self.absent_from(id).map(|it| it.says()).or(away).unwrap_or_else(|| stands.into());
             let says = if far.is_empty() { "It kept no list, so the next one looks first".into() } else { far };
             // There is no press then, so the line says why.
             let says = match &self.places_for(id)[..] {
                 [Place { name, why: Some(why), .. }] => format!("{says}. {name}: {why}"),
                 _ => says,
             };
-            return Some(Stands { head, says, made: self.made_like(id), asleep, next: Next::Elsewhere });
+            return Some(Stands { head, says, made: self.made_like(id), gone, next: Next::Elsewhere });
         }
         if let Some((at, asks)) = self.yes_at(id) {
             let head = format!("Waits for a yes at {at}");
-            let (made, asleep) = (self.made_like(id), self.sleeps_at(id));
-            return Some(Stands { head, says: asks.into(), made, asleep, next: Next::Waits });
+            let (made, gone) = (self.made_like(id), self.gone_at(id));
+            return Some(Stands { head, says: asks.into(), made, gone, next: Next::Waits });
         }
         None
     }
@@ -267,7 +281,7 @@ impl Desk {
     pub fn places_for(&self, id: ThingId) -> Vec<Place> {
         let on = self.is_where(id);
         let known = |(_, it): (usize, crate::Computer<'_>)| {
-            let why = (it.reach == Reach::Away).then(|| "away".into());
+            let why = (it.reach == Reach::Away).then(|| it.is_gone().trim_start_matches("is ").into());
             Some(Place { host: self.host_on(it.road?)?, name: it.name.into(), why })
         };
         let mut all = if self.can_start_elsewhere(id) {
@@ -315,6 +329,9 @@ impl Desk {
         }
         // The computer of its session decides, not the one on which it was.
         let Some(of) = self.thing(id).and_then(|it| it.from) else { return };
+        if !self.starts_here(of) {
+            return;
+        }
         let new = ThingId(self.luck.id(self.now));
         self.leads.push(id);
         let act = if waits {

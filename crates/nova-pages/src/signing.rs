@@ -351,13 +351,23 @@ impl Page {
 
     /// The pages of the engine and of extensions are the person's alone, whatever leads an agent to them.
     pub fn is_for(&self, address: &str) -> bool {
-        let web = ["http:", "https:", "about:", "blob:", "data:", "file:"];
-        self.profile == Profile::Mine || web.iter().any(|it| address.starts_with(it))
+        self.profile == Profile::Mine || crate::far::is_for_agents(address)
+    }
+
+    /// Whether what comes down is kept. A run of a routine only reads, so it leaves no files behind.
+    pub fn may_keep(&self, address: &str) -> bool {
+        self.shared.note(|board| {
+            let only_reads = board.only_reads();
+            if only_reads && board.left.is_none() {
+                board.leaves("Keep the file", address, "");
+            }
+            !only_reads
+        })
     }
 
     /// Whether the engine may go there with the sign-ins that it has. If not, the page starts again with the others.
-    pub fn may_go(&self, address: &str) -> bool {
-        if !self.is_for(address) {
+    pub fn may_go(&self, address: &str, posts: bool) -> bool {
+        if !self.is_for(address) || !self.shared.note(|board| board.may_go(address, posts)) {
             return false;
         }
         let Some(inner) = self.up.upgrade().filter(|_| self.profile != Profile::Mine && !self.theirs.get()) else {
