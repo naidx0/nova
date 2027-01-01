@@ -690,6 +690,9 @@ pub struct Ended {
     /// It did a step of a plan and said that it could not: why. An older window passes over it and says "Done".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gave_up: Option<String>,
+    /// With it a whole plan was through: what all its steps came to. An older window passes over it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<Box<Through>>,
     /// What the person could say next, when its program had an idea. It comes a moment later than the rest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offers: Option<String>,
@@ -707,6 +710,26 @@ pub struct Ended {
     /// What the same command measured before the first change and after the last one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub numbers: Vec<crate::proof::Measured>,
+}
+
+/// What a plan came to whose last step is done, told once under that step.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Through {
+    /// The place of the message that its first step began with.
+    pub from: u64,
+    /// Its first turn and its last one that changed something.
+    pub turns: [RunId; 2],
+    pub steps: u32,
+    /// So many of them were done in talks of their own. What those changed is not in here.
+    #[serde(default)]
+    pub helpers: u32,
+    /// How long all of its turns here worked.
+    pub took: Ms,
+    /// What is surely of this thread. What others changed in the same folder is not in it.
+    pub files: Vec<Wrote>,
+    /// Files that somebody else had a hand in too, or may have had.
+    #[serde(default)]
+    pub unsure: u32,
 }
 
 /// A server of this computer that shows pages, by its port: `localhost` and `127.0.0.1` are the same one.

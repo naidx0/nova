@@ -138,6 +138,36 @@ impl Book {
         it.decided()
     }
 
+    /// Keeps all that is surely of this thread, as one act. What was decided before stays so.
+    pub fn keep_own(&self, thing: ThingId, span: Span) -> Result<()> {
+        let shown = self.shown(thing, span)?;
+        let mut it = self.inner();
+        let mut before = BTreeMap::new();
+        for (file, from) in shown.files.iter().zip(&shown.from) {
+            let is_here = |at: &usize| here(&shown, &shown.patch.files[*at]).is_ok();
+            if !file.surely || file.committed || !from.as_ref().is_some_and(is_here) {
+                continue;
+            }
+            for id in file.parts.iter().map(|p| &p.id).chain(file.parts.is_empty().then_some(&file.id)) {
+                if !it.state.kept.contains_key(id) {
+                    before.insert(id.clone(), it.state.decide(id, Some(None)));
+                }
+            }
+        }
+        if before.is_empty() {
+            return Ok(());
+        }
+        it.state.undo.push(Undo {
+            words: "Keep all of this session".into(),
+            base: shown.before.tree.clone(),
+            dropped: 0,
+            files: vec![],
+            kept: before,
+            run: None,
+        });
+        it.decided()
+    }
+
     /// Drops something: the file gets back what it had there before.
     pub fn put_back(&self, thing: ThingId, span: Span, what: &What) -> Result<()> {
         let shown = self.shown(thing, span)?;

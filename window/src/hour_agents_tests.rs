@@ -65,9 +65,9 @@ fn plays(data: &Path) {
         (WORDS, "say I begin with the breads.\nread texts/bread.md\nedit texts/fr/bread.md Pain de campagne\nlimit 300".into()),
         (PAY, format!("read src/pay.ts, src/cart.ts\ncall plan {plan}\nsay I wrote a plan with six steps. Nothing is changed before you start it.")),
         (STEPS[0], "read src/pay.ts, src/cart.ts, src/bank.ts\nsleep 300\nsay The button calls pay() at each press, and nobody asks whether it runs.".into()),
-        (STEPS[1], "edit test/twice.test.ts test('pays once', () => press(pay, 2));\nrun npm test -- twice ## See it fail\nhold plan-1\nran npm test -- twice => 1 failed\nsay The test presses twice and is red.".into()),
-        (STEPS[2], "edit src/payment.ts export const id = (cart) => cart.payment ??= crypto.randomUUID();\nedit src/pay.ts charge(cart.total) => charge(cart.total, { id: id(cart) })\nsay Each cart has one id now.".into()),
-        ("Use the id for the card only, not the voucher", "edit src/card.ts export const card = (cart) => id(cart);\nsay The card sends it.".into()),
+        (STEPS[1], "edit test/twice.test.ts test('pays once', function () { press(pay, 2) })\nrun npm test -- twice ## See it fail\nhold plan-1\nran npm test -- twice => 1 failed\nsay The test presses twice and is red.".into()),
+        (STEPS[2], "edit src/payment.ts export function id(cart) { return cart.payment ??= crypto.randomUUID() }\nedit src/pay.ts charge(cart.total) => charge(cart.total, { id: id(cart) })\nsay Each cart has one id now.".into()),
+        ("Use the id for the card only, not the voucher", "edit src/card.ts export function card(cart) { return id(cart) }\nsay The card sends it.".into()),
         (STEPS[4], "call plan {\"state\": \"stopped\", \"came\": \"src/button.ts is open in another session, which changes it too\"}\nsay It stopped.".into()),
         (STEPS[5], "run npm test ## Run all the tests\nsleep 400\nran npm test => 49 passed\nsay All 49 tests pass.".into()),
         (PRICES, "read prices.csv\nsay There are 62 prices. Before I write them I need to know three things.\nhold prices-1\n\
