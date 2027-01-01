@@ -2300,7 +2300,7 @@ impl Desk {
     }
 
     /// Everything that is in front of the person.
-    pub(crate) fn in_sight(&self) -> Vec<View> {
+    pub fn in_sight(&self) -> Vec<View> {
         let mut all = self.places.in_front();
         let more: Vec<_> =
             self.reached.map(View::Thing).into_iter().chain(self.helpers_in_front().map(View::Thing)).collect();

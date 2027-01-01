@@ -163,8 +163,8 @@ pub struct Nova {
     confirms: Vec<Box<dyn FnOnce(&mut Self, bool)>>,
     /// Words that stream, on their way into their talk.
     pub flow: Flow,
-    /// The thread in front in the last picture.
-    reads: Option<ThingId>,
+    /// The threads in the last picture.
+    reads: Vec<ThingId>,
     disk: Option<Disk>,
     talks: HashMap<String, Talk>,
     /// `Screen::one_by_one`.
@@ -364,7 +364,7 @@ impl Nova {
             gave_back: false,
             confirms: vec![],
             flow: Flow::default(),
-            reads: None,
+            reads: vec![],
             disk: Some(Disk::start(lies, move |done| tells.send(move |nova| nova.kept(done, words::DISK_TYPED)))),
             talks: HashMap::new(),
             #[cfg(test)]
@@ -923,7 +923,6 @@ impl Nova {
                 // Whoever waits for it knows it by its number: a page or a window.
                 Down::PageCut { id } => {
                     rest.retain(|it| !matches!(it, Down::Page(ask) if ask.id == id));
-                    self.flow.cut(id);
                     pages::cut(self, id);
                     pages::crossing::cut(self, road, id);
                     plugs::cut(self, id);
@@ -983,7 +982,7 @@ impl Nova {
                 self.flow.answers(road, *thing, &pick.agent);
             }
         }
-        let ready = self.flow.take(road, rest, self.clock);
+        let ready = self.flow.take(road, rest, self.clock, |id| self.desk.acts_in(id));
         self.desk.time(now());
         ready.into_iter().for_each(|down| self.tells(road, down));
         if back {
@@ -1069,10 +1068,12 @@ impl Nova {
     /// nobody is asked what there is to do: that took a fifth of such a picture.
     pub fn turn(&mut self) -> Option<f64> {
         self.desk.time(now());
-        // Uncovering the same talk must catch up with words delivered on this first visible frame.
-        let front = self.desk.front().thing().filter(|_| !self.unseen);
-        let comes = std::mem::replace(&mut self.reads, front) != front;
-        let mut all = self.flow.out_of(|it| self.unseen || comes && Some(it) == front);
+        // Words flow only where one has been reading. Nobody waits for those that nobody sees, and whoever comes back has all of
+        // them in the first picture.
+        let sees =
+            if self.unseen { vec![] } else { self.desk.in_sight().into_iter().filter_map(View::thing).collect() };
+        let before = std::mem::replace(&mut self.reads, sees);
+        let mut all = self.flow.out_of(|it| !before.contains(&it) || !self.reads.contains(&it));
         all.extend(self.flow.step(self.clock));
         if all.is_empty()
             && let Some(next) = self.nobody_is_asked()

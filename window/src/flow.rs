@@ -4,7 +4,7 @@
 
 use std::collections::VecDeque;
 
-use nova_model::{Body, Down, Item, ItemId, Mark, Row, ThingId};
+use nova_model::{ActId, Body, Down, Ended, Item, ItemId, Mark, Rev, Row, ThingId, Why};
 
 /// So many seconds of words wait while they come evenly. More, and they leave faster; less, and slower.
 const HOLDS: f64 = 0.17;
@@ -38,14 +38,16 @@ const ENDS: f64 = 0.15;
 /// Where more words wait than leave in that time at so many letters a second, a little longer: up to this.
 const HURRIES: f64 = 400.0;
 const LATEST: f64 = 0.4;
-/// More letters than this in one moment came whole: they were written before. About a line.
+/// More letters than this in one moment can have been written before, all at once. About a line.
 const LINE: usize = 90;
+/// And they were when they are so many times what this agent writes in such a pause.
+const MUCH: f64 = 2.0;
 /// They leave as if they were being written now, so many in a second and four times as many in two, and what follows them waits
 /// for that. None take longer than the last of these.
 const SECOND: f64 = 400.0;
 const LONGEST: f64 = 2.5;
-/// How many letters a second come small and often is known after so many seconds of them, and what is so old counts a third.
-const KNOWS: f64 = 0.25;
+/// How many letters a second it writes is known after so many seconds, and what is so old counts a third.
+const KNOWS: f64 = 0.2;
 const FORGETS: f64 = 0.5;
 /// In this time the speed comes near what it should be.
 const TURNS: f64 = 0.12;
@@ -110,10 +112,10 @@ struct Beat {
     pauses: VecDeque<(f64, f64)>,
     /// It had a short one.
     often: bool,
-    /// The letters of the moment in which its last piece came.
-    moment: usize,
-    /// Letters that came small and often, and in how many seconds.
-    even: (f64, f64),
+    /// The letters of this moment, and the pause before it. None where something new began, or it had stopped.
+    moment: (usize, Option<f64>),
+    /// Letters of the moments before this one, and the seconds in which they came. This one is held against them.
+    wrote: (f64, f64),
 }
 
 /// What a piece that came says about the words that wait.
@@ -122,26 +124,28 @@ struct Comes {
     lasts: f64,
     /// Letters a second that come small and often. 0 from who does not send so.
     even: f64,
-    /// More came in this moment than is written in one, and nobody knows that the next comes as soon.
-    whole: bool,
+    /// So many seconds what was written before takes. 0 where it is being written.
+    whole: f64,
 }
 
 impl Beat {
-    /// One more piece of it came.
-    fn comes(&mut self, letters: usize, clock: f64) -> Comes {
+    /// One more piece of it came, and with it so many letters wait.
+    fn comes(&mut self, letters: usize, waits: usize, clock: f64) -> Comes {
         if as_before() {
-            return Comes { lasts: clock + HOLDS, even: 0.0, whole: false };
+            return Comes { lasts: clock + HOLDS, even: 0.0, whole: 0.0 };
         }
         let since = clock - std::mem::replace(&mut self.came, clock);
         if since >= TOGETHER {
-            self.moment = 0;
             let stays = (-since / FORGETS).exp();
-            self.even = if since > COUNTS { (0.0, 0.0) } else { (self.even.0 * stays, self.even.1 * stays + since) };
+            // The moment before this is over, and counts from here on.
+            let (more, seconds) = self.moment.1.map_or((0.0, 0.0), |pause| (self.moment.0 as f64, pause));
+            self.wrote = ((self.wrote.0 + more) * stays, (self.wrote.1 + seconds) * stays);
+            self.moment = (0, Some(since).filter(|_| since <= STOPS));
+            if since > STOPS {
+                self.wrote = (0.0, 0.0);
+            }
         }
-        self.moment += letters;
-        if self.even.1 > 0.0 {
-            self.even.0 += letters as f64;
-        }
+        self.moment.0 += letters;
         if (TOGETHER..=STOPS).contains(&since) {
             self.said += since;
             if since > COUNTS {
@@ -163,10 +167,16 @@ impl Beat {
         };
         // What always waits outlasts a shorter one by itself.
         let seldom = usual > HOLDS;
+        let holds = if seldom { (usual * LASTS).min(MOST) } else { HOLDS };
+        let writes = if self.wrote.1 > KNOWS { self.wrote.0 / self.wrote.1 } else { 0.0 };
+        let many = |pause| self.moment.0 as f64 > MUCH * writes * pause;
+        // Only what is more than waits anyhow has time of its own.
+        let more =
+            if self.moment.0 > LINE && self.moment.1.is_none_or(many) { waits as f64 - writes * holds } else { 0.0 };
         Comes {
-            lasts: clock + if seldom { (usual * LASTS).min(MOST) } else { HOLDS },
-            even: if seldom || self.even.1 <= KNOWS { 0.0 } else { self.even.0 / self.even.1 },
-            whole: self.moment > LINE && (!seldom || all.len() < 2),
+            lasts: clock + holds,
+            even: if seldom { 0.0 } else { writes },
+            whole: (more.max(0.0) / SECOND).sqrt().min(LONGEST),
         }
     }
 }
@@ -204,14 +214,24 @@ pub struct Flow {
     left: f64,
     /// So long the computer stood still. Whatever waits here waits by a clock without it.
     stood: f64,
+    /// Where rows of its list wait behind words: up to where that list goes. It is said when the last of them is out, so that
+    /// whoever loses the line before that asks for all of them again.
+    lists: Vec<(String, Rev)>,
     /// Only where somebody wants to know.
     pub ways: Option<Ways>,
 }
 
 impl Flow {
-    /// Takes words that stream, and what follows them in their thread. Anything else comes back at once, unless it is about
-    /// what waits here. When the link itself begins or ends, or its list does, all that waits comes before it.
-    pub fn take(&mut self, road: &str, all: Vec<Down>, clock: f64) -> Vec<Down> {
+    /// Takes words that stream, and what follows them in their thread: nobody waits for the words of another one. Anything else
+    /// comes back at once. When the link itself begins or ends, or its list does, all that waits comes before it. `about`: the
+    /// thread in which the person did this.
+    pub fn take(
+        &mut self,
+        road: &str,
+        all: Vec<Down>,
+        clock: f64,
+        about: impl Fn(ActId) -> Option<ThingId>,
+    ) -> Vec<Down> {
         let clock = clock - self.stood;
         let mut now = vec![];
         for down in all {
@@ -227,47 +247,77 @@ impl Flow {
                     }
                 }
                 Down::Welcome { .. } | Down::Bye { .. } | Down::Rows { anew: true, .. } => {
-                    self.lines.extract_if(.., |it| it.road == road).for_each(|mut it| it.out(&mut now));
+                    now.extend(self.empties(|it| it.road == road).into_iter().map(|it| it.1));
                     now.push(down);
                 }
                 Down::Items { thing, rev, mut items, older, anew } => {
                     let more = self.begins(road, &mut items, older.is_none() && !anew, clock);
                     let down = Down::Items { thing, rev, items, older, anew };
-                    self.after(road, down, clock, &mut now, |it| it.thing == thing);
+                    now.extend(self.behind(road, thing, down, clock, |_| true));
                     more.into_iter().for_each(|more| self.wait(road, thing, more, clock, &mut now));
                 }
-                Down::NotOpen { thing, .. } => self.after(road, down, clock, &mut now, |it| it.thing == thing),
+                Down::NotOpen { thing, .. } => now.extend(self.behind(road, thing, down, clock, |_| true)),
                 // What it did came right before it. If that waits, what the person sent would be gone until it is there.
-                Down::Done { .. } => self.after(road, down, clock, &mut now, |it| it.holds(|_| true)),
-                // How a thread is doing comes after what it said: else it asks, or is done, before one can read what.
-                Down::Rows { ref rows, .. } => {
-                    let rest: Vec<ThingId> = rows.iter().filter_map(rests).collect();
-                    self.after(road, down, clock, &mut now, |it| rest.contains(&it.thing) || it.holds(is_list));
+                Down::Done { id, .. } if let Some(thing) = about(id) => {
+                    now.extend(self.behind(road, thing, down, clock, |it| it.holds(|_| true)));
                 }
-                // Whatever came after a list may count on it, as the answer does that says the list is whole.
-                other => self.after(road, other, clock, &mut now, |it| it.holds(is_list)),
+                Down::Rows { rev, rows, .. } if self.lines.iter().any(|it| it.road == road) => {
+                    self.rows(road, rev, rows, clock, &mut now);
+                }
+                other => now.push(other),
             }
         }
         now
     }
 
-    /// What waits of these threads comes before it: the last of them keeps it at its end, and the others come out now.
-    fn after(&mut self, road: &str, down: Down, clock: f64, now: &mut Vec<Down>, before: impl Fn(&Line) -> bool) {
-        let mut last: Option<&mut Line> = None;
-        for line in self.lines.iter_mut().filter(|it| it.road == road && before(it)) {
-            if let Some(earlier) = last.replace(line) {
-                earlier.out(now);
-            }
-        }
-        match last {
+    /// It waits for what is still to come in this thread, or comes back where there is nothing like that.
+    fn behind(
+        &mut self,
+        road: &str,
+        thing: ThingId,
+        down: Down,
+        clock: f64,
+        like: impl Fn(&Line) -> bool,
+    ) -> Option<Down> {
+        match self.lines.iter_mut().find(|it| it.road == road && it.thing == thing && like(it)) {
             Some(line) => {
-                let most = if as_before() { ENDS } else { LATEST };
-                let until = (clock + (line.waits() as f64 / HURRIES).clamp(ENDS, most)).max(line.whole);
-                line.all.push_back(Next::Other(Box::new(down), until));
+                line.ends(down, clock);
+                None
             }
-            None => now.push(down),
+            None => Some(down),
         }
-        self.lines.retain(|it| !it.all.is_empty());
+    }
+
+    /// How a thread is doing comes after what it said: else it asks, or is done, before one can read what. Its row waits for that,
+    /// and every later one for that row. The others do not.
+    fn rows(&mut self, road: &str, rev: Rev, rows: Vec<Row>, clock: f64, now: &mut Vec<Down>) {
+        let part = |rows| Down::Rows { rev: 0, rows, anew: false };
+        let mut others = vec![];
+        for row in rows {
+            let rests = matches!(&row, Row::Thing(it) if !matches!(it.mark, Mark::Working { .. }));
+            let waits =
+                |it: &&mut Line| it.road == road && row.id() == Some(it.thing.0) && (rests || it.holds(is_list));
+            match self.lines.iter_mut().find(waits) {
+                Some(line) => line.ends(part(vec![row]), clock),
+                None => others.push(row),
+            }
+        }
+        if !self.lines.iter().any(|it| it.road == road && it.holds(is_list)) {
+            return now.push(Down::Rows { rev, rows: others, anew: false });
+        }
+        match self.lists.iter_mut().find(|it| it.0 == road) {
+            Some(it) => it.1 = it.1.max(rev),
+            None => self.lists.push((road.into(), rev)),
+        }
+        now.extend((!others.is_empty()).then(|| part(others)));
+    }
+
+    /// The lists of which no row waits any more are whole.
+    fn whole(&mut self, all: &mut Vec<(String, Down)>) {
+        let Self { lines, lists, .. } = self;
+        let waits = |road: &str| lines.iter().any(|it| it.road == road && it.holds(is_list));
+        let whole = lists.extract_if(.., |it| !waits(&it.0));
+        all.extend(whole.map(|(road, rev)| (road, Down::Rows { rev, rows: vec![], anew: false })));
     }
 
     /// The first piece of new words comes with their place. Its first word stays there, and this is the rest, which flows like
@@ -286,7 +336,7 @@ impl Flow {
             _ => return None,
         };
         // What it did before this is no pause between two pieces.
-        (beat.came, beat.moment, beat.even) = (clock, 0, (0.0, 0.0));
+        (beat.came, beat.moment, beat.wrote) = (clock, (0, None), (0.0, 0.0));
         let begins = if text.starts_with('|') {
             // Nothing of a table is seen before that.
             let Some((end, _)) = text.match_indices('\n').nth(HEAD - 1) else {
@@ -326,7 +376,6 @@ impl Flow {
         }
         // What the computer stands still before a picture is no pause of the agent.
         let heard = clock.min(self.left + CATCHES);
-        let comes = self.beat(road, thing).comes(text.len(), heard);
         let place = self.lines.iter().position(|it| it.road == road && it.thing == thing);
         let place = place.unwrap_or_else(|| {
             self.lines.push(Line {
@@ -342,11 +391,12 @@ impl Flow {
             });
             self.lines.len() - 1
         });
+        let (letters, waits) = (letters(&text), self.lines[place].waits());
+        let comes = self.beat(road, thing).comes(letters, waits + letters, heard);
         let line = &mut self.lines[place];
         (line.lasts, line.even) = (comes.lasts, comes.even);
-        if comes.whole {
-            let more = (line.waits() + text.len()) as f64 - comes.even * HOLDS;
-            line.whole = line.whole.max(clock + (more.max(0.0) / SECOND).sqrt().min(LONGEST));
+        if comes.whole > 0.0 {
+            line.whole = line.whole.max(clock + comes.whole);
         }
         let same = line.all.iter_mut().rev().find_map(|it| match it {
             Next::Words { item: id, at, text, came } if *id == item => Some((*at, text, came)),
@@ -359,7 +409,7 @@ impl Flow {
             }
             // What does not go on where the last piece ended is for the desk to judge, after what came before it.
             Some(_) => {
-                self.lines.remove(place).out(now);
+                now.extend(self.empties(|it| it.road == road && it.thing == thing).into_iter().map(|it| it.1));
                 now.push(Down::Grow { thing, item, at, text });
             }
             None => line.all.push_back(Next::Words { item, at, text, came: clock }),
@@ -379,8 +429,8 @@ impl Flow {
             said: 0.0,
             pauses: VecDeque::new(),
             often: false,
-            moment: 0,
-            even: (0.0, 0.0),
+            moment: (0, None),
+            wrote: (0.0, 0.0),
         });
         self.beats.truncate(KNOWN - 1);
         self.beats.insert(0, beat);
@@ -402,12 +452,6 @@ impl Flow {
     #[cfg(test)]
     pub fn agent(&self, thing: ThingId) -> Option<&str> {
         self.beats.iter().find(|it| it.thing == thing).map(|it| &*it.agent)
-    }
-
-    /// Nobody waits any more for what was asked of a page.
-    pub fn cut(&mut self, id: uuid::Uuid) {
-        let is = |it: &Next| matches!(it, Next::Other(down, _) if matches!(&**down, Down::Page(ask) if ask.id == id));
-        self.lines.iter_mut().for_each(|line| line.all.retain(|it| !is(it)));
     }
 
     /// The words of this item that are here and have not left yet.
@@ -437,14 +481,21 @@ impl Flow {
         self.out_of(|_| true)
     }
 
-    /// The same of some threads: somebody just came to read there.
+    /// The same of some threads: nobody reads there, or somebody just came to.
     pub fn out_of(&mut self, which: impl Fn(ThingId) -> bool) -> Vec<(String, Down)> {
+        self.empties(|it| which(it.thing))
+    }
+
+    fn empties(&mut self, which: impl Fn(&Line) -> bool) -> Vec<(String, Down)> {
         let mut all = vec![];
-        for mut line in self.lines.extract_if(.., |it| which(it.thing)) {
-            let mut now = vec![];
-            line.out(&mut now);
-            all.extend(now.into_iter().map(|down| (line.road.clone(), down)));
+        for line in self.lines.extract_if(.., |it| which(it)) {
+            let Line { road, thing, all: waits, .. } = line;
+            all.extend(waits.into_iter().map(|it| match it {
+                Next::Words { item, at, text, .. } => (road.clone(), Down::Grow { thing, item, at, text }),
+                Next::Other(down, _) => (road.clone(), *down),
+            }));
         }
+        self.whole(&mut all);
         all
     }
 
@@ -465,6 +516,7 @@ impl Flow {
             all.extend(now.into_iter().map(|down| (line.road.clone(), down)));
             !line.all.is_empty()
         });
+        self.whole(&mut all);
         self.leave(&all, clock + self.stood);
         all
     }
@@ -484,13 +536,14 @@ impl Flow {
     }
 }
 
-/// The thread of this row, unless it works.
-fn rests(row: &Row) -> Option<ThingId> {
-    if let Row::Thing(it) = row { Some(it.id).filter(|_| !matches!(it.mark, Mark::Working { .. })) } else { None }
-}
-
 fn is_list(down: &Down) -> bool {
     matches!(down, Down::Rows { .. })
+}
+
+/// The person stopped it.
+fn stops(down: &Down) -> bool {
+    let is = |it: &Item| matches!(it.body, Body::Ended(Ended { why: Why::Stopped, .. }));
+    matches!(down, Down::Items { items, .. } if items.iter().any(is))
 }
 
 impl Line {
@@ -501,7 +554,17 @@ impl Line {
 
     /// So many letters.
     fn waits(&self) -> usize {
-        self.all.iter().map(|it| if let Next::Words { text, .. } = it { text.len() } else { 0 }).sum()
+        self.all.iter().map(|it| if let Next::Words { text, .. } = it { letters(text) } else { 0 }).sum()
+    }
+
+    /// This comes when all that waits before it is there.
+    fn ends(&mut self, down: Down, clock: f64) {
+        if stops(&down) {
+            self.whole = clock;
+        }
+        let most = if as_before() { ENDS } else { LATEST };
+        let until = (clock + (self.waits() as f64 / HURRIES).clamp(ENDS, most)).max(self.whole);
+        self.all.push_back(Next::Other(Box::new(down), until));
     }
 
     fn step(&mut self, clock: f64, since: f64, now: &mut Vec<Down>) {
@@ -518,7 +581,7 @@ impl Line {
             self.passed = true;
             // The first word is there at once, however slowly the others are to follow.
             if let Some(Next::Words { text, .. }) = self.all.front() {
-                self.over = first(text).map_or(0.0, costs);
+                self.over = first(text).map_or(0.0, |end| costs(&text[..end]));
             }
         } else {
             self.speed += (want - self.speed) * (since / TURNS).min(1.0);
@@ -527,7 +590,7 @@ impl Line {
         let (mut before, mut end) = (0, None);
         for it in &self.all {
             match it {
-                Next::Words { text, .. } => before += text.len(),
+                Next::Words { text, .. } => before += letters(text),
                 Next::Other(_, until) => {
                     self.speed = self.speed.max(before as f64 / (until - clock).max(since));
                     end = end.or(Some(*until));
@@ -565,15 +628,10 @@ impl Line {
             }
         }
     }
+}
 
-    /// All that waits, at once.
-    fn out(&mut self, now: &mut Vec<Down>) {
-        let thing = self.thing;
-        now.extend(self.all.drain(..).map(|it| match it {
-            Next::Words { item, at, text, .. } => Down::Grow { thing, item, at, text },
-            Next::Other(down, _) => *down,
-        }));
-    }
+fn letters(text: &str) -> usize {
+    text.chars().count()
 }
 
 /// Where the first word ends, with the space behind it. Nothing while more of it can come. Chinese has no spaces.
@@ -582,9 +640,9 @@ fn first(text: &str) -> Option<usize> {
     Some(at + last.len_utf8())
 }
 
-/// Letters of the way that a word of so many takes.
-fn costs(letters: usize) -> f64 {
-    (letters as f64).min(LONG)
+/// Letters of the way that a word takes.
+fn costs(word: &str) -> f64 {
+    (letters(word) as f64).min(LONG)
 }
 
 /// How much of these words can leave for so many letters of the way. Whole words, or one that grows at the end of a line
@@ -593,7 +651,7 @@ fn due(text: &str, over: &mut f64, whole: bool) -> usize {
     let mut long = 0;
     while long < text.len() {
         let Some(end) = first(&text[long..]).map(|it| long + it).or(whole.then_some(text.len())) else { break };
-        let costs = costs(end - long);
+        let costs = costs(&text[long..end]);
         if *over < costs {
             return long;
         }
@@ -607,7 +665,7 @@ fn due(text: &str, over: &mut f64, whole: bool) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use nova_model::{ActId, Ended, Outcome, Why};
+    use nova_model::Outcome;
 
     use super::*;
 
@@ -615,12 +673,12 @@ mod tests {
 
     impl Flow {
         fn heard(&mut self, all: Vec<Down>, clock: f64) -> Vec<Down> {
-            self.take(HERE, all, clock)
+            self.take(HERE, all, clock, |_| None)
         }
 
         /// What came of something that the person did in this session.
-        fn heard_done(&mut self, _about: ThingId, clock: f64) -> Vec<Down> {
-            self.take(HERE, vec![Down::Done { id: ActId::new(), outcome: Outcome::Ok }], clock)
+        fn heard_done(&mut self, about: ThingId, clock: f64) -> Vec<Down> {
+            self.take(HERE, vec![Down::Done { id: ActId::new(), outcome: Outcome::Ok }], clock, |_| Some(about))
         }
     }
 
