@@ -893,6 +893,9 @@ impl Nova {
                         windows::left(self, road);
                         pages::crossing::left(self, road);
                     }
+                    if matches!(down, Down::Bye { .. }) {
+                        terminal::left(self, road);
+                    }
                     if matches!(&down, Down::Bye { words } if words != nova_model::COMING) {
                         talk::there::away(self, road);
                     }

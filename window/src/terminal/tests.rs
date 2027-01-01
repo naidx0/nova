@@ -1121,3 +1121,26 @@ fn what_one_types_into_a_terminal_goes_there_while_its_line_stands() {
         WALL.set(None);
     }
 }
+
+/// The same for the command that a terminal there begins with.
+#[test]
+fn what_a_terminal_begins_with_goes_there_while_its_line_stands() {
+    use crate::nova::{WALL, now};
+    use nova_model::{Down, HostId, Row, Thing, Workspace};
+    for (seconds, goes) in [(2, true), (3_600, false)] {
+        let (mut s, id, space) = (Screen::new(), ThingId::new(), WorkspaceId::new());
+        let thing = Thing { rev: 1, ..Thing::new(id, space, Kind::Terminal { shell: None }, "Shop".into(), 1) };
+        let project = Workspace { rev: 1, ..Workspace::new(space, "Shop".into(), None, 1) };
+        let rows = vec![Row::Workspace(project), Row::Thing(thing)];
+        crate::files::far::tests::links(&mut s, ("other", "Studio", HostId::new()), ThingId::new(), rows);
+        let nova = &mut s.window.nova;
+        nova.hear("other", vec![Down::Bye { words: nova_model::COMING.into() }]);
+        super::then(nova, id, "echo late".into());
+        show(&mut s, id);
+        WALL.set(Some(now() + seconds * 1_000));
+        s.run(48.0);
+        let waits = s.window.nova.see::<Terminals>().first.contains_key(&id);
+        assert_eq!((waits, s.all(".term-lacks").is_empty()), (goes, goes), "after {seconds} seconds");
+        WALL.set(None);
+    }
+}
