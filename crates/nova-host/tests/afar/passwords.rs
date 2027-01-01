@@ -272,6 +272,20 @@ async fn an_older_nova_says_how_many_there_are_and_hears_it() {
     assert_eq!(questions(&far).len(), 1, "the other word never came so far");
 }
 
+/// Only what is new there was asked for, and it is gone meanwhile. That is no error, and not the word that nothing is saved
+/// there.
+#[tokio::test]
+async fn what_was_new_and_is_gone_since_is_no_error() {
+    let (_it, mut near, mut far) = Two::new().await;
+    let none = No { code: NoCode::Failed, words: "No passwords are saved on Desk.".into() };
+    for (n, (only, says)) in [(vec![7], Ok(GotPasswords::Count(0))), (vec![], Err(none))].into_iter().enumerate() {
+        let id = asks(&near, AskPasswords::Bring { road: ROAD.into(), wish: Wish { only, ..wants().1 } });
+        let ask = question(&mut far, n).await;
+        assert_eq!(gets(&mut far, knows(&ask, 0)).await, Ok(GotPasswords::Heard));
+        assert_eq!(said(&mut near, id).await, says);
+    }
+}
+
 /// A key store that cannot be read is no empty one. What another window could read counts more, and "none" counts less.
 #[tokio::test]
 async fn passwords_that_could_not_be_read_are_not_none() {

@@ -188,7 +188,9 @@ impl Host {
                 lock(&self.passwords.there).remove(&id);
                 match came? {
                     Gives::Sealed(it) => Ok(GotPasswords::Sealed(it)),
-                    Gives::Count(_) | Gives::Which(_) | Gives::Unread => Err(failed(SILENT)),
+                    // What was new there is gone since.
+                    Gives::Count(_) => Ok(GotPasswords::Count(0)),
+                    Gives::Which(_) | Gives::Unread => Err(failed(SILENT)),
                 }
             }
             AskPasswords::Leave(_) => Ok(GotPasswords::Heard),
@@ -259,6 +261,7 @@ impl Host {
             Passwords::PasswordsCount | Passwords::PasswordsWhich => (None, String::new()),
         };
         let (id, person, (says, said)) = (Uuid::new_v4(), wish.is_some(), oneshot::channel());
+        let new = wish.as_ref().is_some_and(|it| !it.only.is_empty());
         let _ends = {
             let mut core = self.core();
             let windows: HashSet<_> = core.windows.iter().filter(|(_, it)| asks(it)).map(|(id, _)| *id).collect();
@@ -277,7 +280,7 @@ impl Host {
         };
         match timeout(if person { self.limits.gives } else { self.limits.counts }, said).await {
             Ok(Ok(Some(Gives::Unread))) => Err(unread()),
-            Ok(Ok(Some(Gives::Count(_)))) if person => Err(failed(format!("No passwords are saved on {me}."))),
+            Ok(Ok(Some(Gives::Count(_)))) if person && !new => Err(failed(format!("No passwords are saved on {me}."))),
             Ok(Ok(Some(gives))) => Ok(gives),
             Ok(Ok(None)) => Err(failed(format!("{me} gave none."))),
             Ok(Err(_)) => Err(closed()),
