@@ -10,7 +10,10 @@ use std::sync::OnceLock;
 
 use parking_lot::Mutex;
 
-use super::hlsl::{Hlsl, Registers};
+use super::{
+	fxc,
+	hlsl::{Hlsl, Registers},
+};
 use crate::gpu::{
 	cache::{Digest, digest},
 	shader::NAGA,
@@ -40,6 +43,13 @@ pub fn translated() -> Vec<u8> {
 	let mut all = TRANSLATED.lock().clone();
 	all.sort_unstable();
 	all.concat()
+}
+
+/// What tells the compiler of this system from another, for the names under
+/// which its output lies on the disk. It does not load it.
+#[must_use]
+pub fn compiler() -> &'static str {
+	&fxc::IDENTITY
 }
 
 /// Stands for a WGSL source in a list, however its checkout ends the lines.

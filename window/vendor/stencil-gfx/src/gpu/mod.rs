@@ -1675,22 +1675,72 @@ impl<B: Backend> Surface<B> {
 		let Some(config) = self.config else {
 			return Acquired::Outdated;
 		};
+		let keeps = self.raw.keeps_frames();
 		self.raw.acquire().map(|raw| {
-			let texture = Texture {
-				raw:     Some(raw.texture()),
-				format:  config.format,
-				size:    config.size,
-				layers:  None,
+			let of = |raw, uses| Texture {
+				raw: Some(raw),
+				format: config.format,
+				size: config.size,
+				layers: None,
 				samples: 1,
-				// Nova: on a Mac the next one starts from it.
-				uses:    if cfg!(target_os = "macos") {
-					Uses::TARGET | Uses::SAMPLED | Uses::COPY_SRC | Uses::COPY_DST
-				} else {
-					Uses::TARGET
-				},
+				uses,
 			};
-			Drawable { raw, texture }
+			// Nova: on a Mac the next one starts from it, and where the surface
+			// keeps its frames.
+			let uses = if cfg!(target_os = "macos") || keeps {
+				Uses::TARGET | Uses::SAMPLED | Uses::COPY_SRC | Uses::COPY_DST
+			} else {
+				Uses::TARGET
+			};
+			let before = raw.before().map(|it| of(it, Uses::COPY_SRC));
+			Drawable { texture: of(raw.texture(), uses), before, raw }
 		})
+	}
+
+	/// Nova: [`backend::Surface::keeps_frames`].
+	pub(crate) fn keeps_frames(&self) -> bool {
+		self.config.is_some() && self.raw.keeps_frames()
+	}
+
+	/// Nova: [`backend::Surface::keeps`].
+	pub(crate) fn keeps(&self, frame: u64) -> bool {
+		self.config.is_some() && self.raw.keeps(frame)
+	}
+}
+
+/// Nova: what the tests of a window ask of its buffers.
+#[cfg(all(test, windows))]
+impl Surface {
+	/// The texels of the frame that it showed last, row by row.
+	pub(crate) fn front(&self) -> Vec<[u8; 4]> {
+		let Either::A(raw) = &self.raw else {
+			unreachable!("the tests ask for Direct3D 11")
+		};
+		raw.front()
+	}
+
+	/// Gives its window a chain of its own, before the first one is made.
+	pub(crate) fn alone(&mut self) {
+		let Either::A(raw) = &mut self.raw else {
+			unreachable!("the tests ask for Direct3D 11")
+		};
+		raw.alone();
+	}
+
+	/// Whether Windows would make another chain of this kind beside it.
+	pub(crate) fn another(&self) -> bool {
+		let Either::A(raw) = &self.raw else {
+			unreachable!("the tests ask for Direct3D 11")
+		};
+		raw.another()
+	}
+
+	/// Puts `texel` into the last corner of the buffer that is drawn into next.
+	pub(crate) fn mark(&self, texel: [u8; 4]) {
+		let Either::A(raw) = &self.raw else {
+			unreachable!("the tests ask for Direct3D 11")
+		};
+		raw.mark(texel);
 	}
 }
 
@@ -1700,6 +1750,8 @@ impl<B: Backend> Surface<B> {
 pub struct Drawable<B: Backend = Native> {
 	raw:     B::Drawable,
 	texture: Texture<B>,
+	/// Nova: [`Self::before`].
+	before:  Option<Texture<B>>,
 }
 
 impl<B: Backend> Drawable<B> {
@@ -1723,6 +1775,11 @@ impl<B: Backend> Drawable<B> {
 	/// Nova: [`backend::Drawable::hold`].
 	pub(crate) fn hold(&mut self, frame: u64) {
 		self.raw.hold(frame);
+	}
+
+	/// Nova: [`backend::Drawable::before`].
+	pub(crate) const fn before(&self) -> Option<&Texture<B>> {
+		self.before.as_ref()
 	}
 }
 

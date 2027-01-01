@@ -675,7 +675,9 @@ def main():
             return streams.by_turns(programs, ask.rounds)
         if ask.opens:
             import opens
-            return opens.by_turns(programs, min(ask.rounds, 8))
+            opens.by_turns(programs, min(ask.rounds, 8))
+            # Both in one job, so that the two programs are built once.
+            if not ask.holds: return
         if ask.scrolls:
             import scrolls_windows
             return scrolls_windows.scrolls(programs, ask.rounds, room, out)

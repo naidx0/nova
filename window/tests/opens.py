@@ -8,6 +8,8 @@ of a thing and not into the second one. For each thing, in a window that was jus
 picture that changed, `still` the longest that two pictures lie apart until it stands there. Milliseconds, the middle of all rounds
 and the worst. Then the same once more in the same window. `first` is read from the window on the screen, `still` from the moments at
 which the program handed its pictures over. Without a screen (session 0, see `starts.py`) both are when the card was ready with one.
+Under that stands what the longest picture of each opening went into, as the kit counts it: the longest of each part, the middle of all
+rounds. Without a graphics card `present` is where Windows draws, and translates what it has not drawn with yet.
 """
 import argparse, contextlib, json, os, pathlib, shutil, statistics, sys, tempfile, threading, time, traceback
 
@@ -16,6 +18,7 @@ from hidden import Control
 from starts import SAME, SCREEN, Program, apart, ends
 
 FENCE = "```"
+PARTS = ("input", "tick", "update", "style", "layout", "paint", "plan", "fragments", "encode", "present")
 DIAGRAM = f"say The order.\\n\\n{FENCE}mermaid\\nflowchart LR\\nA[Order] -->|pays| B{{Paid once?}}\\nB -->|yes| C[Sent]\\nB -->|no| D[Back]\\n{FENCE}\\n\\nOver."
 # What opens it, what is there then, and what shuts it.
 THINGS = {
@@ -28,6 +31,7 @@ THINGS = {
 
 def says(line, words):
     if not (said := line(words)).get("ok"): raise SystemExit(f"{words}: {said}")
+    return said
 
 
 def pictures(win):
@@ -39,8 +43,16 @@ def pictures(win):
     return out
 
 
+def parts(line):
+    """How long each part of a picture took at most since `perf reset`."""
+    said = says(line, "perf")
+    said = said.get("perf") or said
+    return {it: said[it]["max"] for it in PARTS if isinstance(said.get(it), dict)}
+
+
 def opened(win, shown, line, thing, press, there):
-    """(first, still) of one press. What comes after its movement is not part of it: a caret, a number in the footer."""
+    """(first, still, parts) of one press. What comes after its movement is not part of it: a caret, a number in the footer."""
+    says(line, "perf reset")
     said, shots, had = [], [], win.shot(by_itself=False) if SCREEN else pictures(win)
     at = time.time() * 1000
     # Beside it, for the answer comes when it is already there.
@@ -57,7 +69,7 @@ def opened(win, shown, line, thing, press, there):
     first = next((seen for it, seen in shots if apart(had, it) >= SAME), None) if SCREEN else next(iter(came), None)
     if not came or first is None: raise SystemExit(f"{thing}: no picture, {len(shots)} looks, {len(came)} handed over")
     moves = [it for it in came if it < 700] or came[:1]
-    return first, max(b - a for a, b in zip([0, *moves], moves))
+    return first, max(b - a for a, b in zip([0, *moves], moves)), parts(line)
 
 
 def begun(program):
@@ -77,7 +89,7 @@ def begun(program):
 
 
 def opens(program):
-    """{(thing, turn): (first, still)} of one window."""
+    """{(thing, turn): (first, still, parts)} of one window."""
     win, out = program.start("opens"), {}
     shown = program.frames.with_suffix(".shown")
     try:
@@ -99,7 +111,7 @@ def by_turns(programs, rounds):
         first = turn % len(programs)
         for it in programs[first:] + programs[:first]:
             rows[it.name].append(opens(it))
-            print(f"OPENS {turn} {it.name}", {" ".join(key): [round(n) for n in said] for key, said in rows[it.name][-1].items()}, flush=True)
+            print(f"OPENS {turn} {it.name}", {" ".join(key): [round(n) for n in said[:2]] for key, said in rows[it.name][-1].items()}, flush=True)
     print(f"\n{'':30}" + "".join(f"{name + ', first (worst)':>26}{'still (worst)':>20}" for name in rows))
     for turn in ("once", "again"):
         for thing in THINGS:
@@ -108,6 +120,12 @@ def by_turns(programs, rounds):
                 first, still = ([it[thing, turn][n] for it in them] for n in (0, 1))
                 cells += f"{statistics.median(first):>18.0f} ({max(first):.0f})".rjust(26) + f"{statistics.median(still):.0f} ({max(still):.0f})".rjust(20)
             print(f"{thing + ', ' + turn:30}{cells}", flush=True)
+    print("\nwhat the longest picture went into, ms")
+    for turn in ("once", "again"):
+        for thing in THINGS:
+            for name, them in rows.items():
+                took = {part: statistics.median(it[thing, turn][2].get(part, 0) for it in them) for part in PARTS}
+                print(f"{thing + ', ' + turn:30}{name:8}" + "  ".join(f"{part} {ms:.1f}" for part, ms in took.items() if ms >= 0.5), flush=True)
 
 
 if __name__ == "__main__":

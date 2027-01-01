@@ -439,6 +439,29 @@ impl Surface {
 		self.inner.buffer_free()
 	}
 
+	/// Nova: whether a canvas can draw its frames into its textures and needs
+	/// none of its own ([`gpu::backend::Surface::keeps_frames`]).
+	pub(crate) fn keeps_frames(&self) -> bool {
+		self.configured && self.inner.keeps_frames()
+	}
+
+	/// Nova: whether the next frame can go on from `frame`.
+	pub(crate) fn keeps(&self, frame: u64) -> bool {
+		self.configured && self.inner.keeps(frame)
+	}
+
+	/// Nova: for the tests of a window.
+	#[cfg(all(test, windows))]
+	pub(crate) const fn inner(&self) -> &gpu::Surface {
+		&self.inner
+	}
+
+	/// Nova: the same, to set it up in another way.
+	#[cfg(all(test, windows))]
+	pub(crate) const fn inner_mut(&mut self) -> &mut gpu::Surface {
+		&mut self.inner
+	}
+
 	/// Nova: lets the renderer that presents here let go of the surfaces no
 	/// frame took for a while.
 	#[cfg(target_os = "macos")]

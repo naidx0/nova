@@ -23,9 +23,14 @@ fn what_small_programs_draw_looks_as_what_a_card_draws() {
     s.until("all of it", |s| s.says(".answer").contains("That is all") && s.window.nova.desk.running().is_empty());
     s.until("its diagram", |s| s.all(".mmd-wait").is_empty());
     let thing = s.window.nova.here().unwrap();
+    s.press("#new-tab");
+    s.say("say Begun\nsleep 600000");
+    s.until("one at work", |s| s.says(".pane.on .answer").contains("Begun"));
+    let works = s.window.nova.here().unwrap();
     let nothing: &dyn Fn(&mut Screen) = &|_| ();
-    let scenes: [(&str, &dyn Fn(&mut Screen)); 6] = [
+    let scenes: [(&str, &dyn Fn(&mut Screen)); 7] = [
         ("a talk", nothing),
+        ("one at work", &|s| s.window.nova.act(|d| d.go(View::Thing(works)))),
         ("the menu of a session", &|s| s.press_with(s.all(".session.on")[0], PointerButton::Secondary)),
         ("its card", &|s| {
             s.over_nothing();

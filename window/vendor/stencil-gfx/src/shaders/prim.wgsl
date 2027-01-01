@@ -754,6 +754,36 @@ fn fs_text(in: VOut) -> @location(0) vec4f {
 	return select(pr.color * texel.r, texel * pr.color.a, pr.kind == 3u) * clip;
 }
 
+// Nova: fs_text under a built-in paint, as fs_prim lays it over them.
+@fragment
+fn fs_painted_text(in: VOut) -> @location(0) vec4f {
+	let pr = prims.at[in.idx];
+	let clip = prim_clip(pr, in.p);
+	let texel = glyph_texel(pr, pixel_center(in.p));
+	let ink = paint_main(pr, in.p, in.pos.xy - g.viewport);
+	let colored = pr.kind == 3u;
+	let inked = select(ink * texel.r, texel * ink.a, colored);
+	return select(vec4f(0.0), inked, colored || texel.r > 0.0) * clip;
+}
+
+// Nova: words of one color with letters among them that move, roll or blur.
+@fragment
+fn fs_moving_text(in: VOut) -> @location(0) vec4f {
+	let pr = prims.at[in.idx];
+	let clip = prim_clip(pr, in.p);
+	let at = pixel_center(in.p);
+	var s = Shaded(vec4f(0.0), 0.0, INK_FILL);
+	if pr.kind == 2u {
+		s = shaded_fill(glyph_texel(pr, at).r);
+	} else if pr.kind == 3u {
+		s = Shaded(glyph_texel(pr, at), 1.0, INK_ALPHA);
+	} else {
+		s = shade_glyph_effect(pr, at);
+	}
+	let inked = select(pr.color * s.scale, s.color * (pr.color.a * s.scale), s.ink == INK_ALPHA);
+	return select(vec4f(0.0), inked, s.ink != INK_NONE && s.scale > 0.0) * clip;
+}
+
 // Text over an opaque backing with ClearType glyphs (11) among it
 // (`Pipe::TextLcd`, Windows) blends each channel over by its own coverage in
 // two passes: `fs_text_lcd_darken` scales the target by one minus the
