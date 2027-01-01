@@ -991,6 +991,11 @@ impl Chat {
         self.place(id).map(|at| &self.items[at])
     }
 
+    /// The one of a row. A message can stand at another place than its own, and only then it is looked for by its name.
+    fn of(&self, slot: &Slot) -> Option<&Item> {
+        self.at(slot.n).filter(|i| i.id == slot.id.item).or_else(|| self.item(slot.id.item))
+    }
+
     /// News or an answer, oldest first. What the host says last is so.
     pub fn take(&mut self, items: Vec<Item>) {
         let (dirty, whole) = self.put(items);
@@ -1467,8 +1472,7 @@ impl Chat {
             return Some((slot, &typed.item, Some(typed)));
         }
         // Steps of Nova stand at the end of their turn, and what came late behind it.
-        let item = self.at(slot.n).filter(|i| i.id == slot.id.item);
-        Some((slot, item.or_else(|| self.item(slot.id.item))?, None))
+        Some((slot, self.of(slot)?, None))
     }
 
     /// Whether this row is a step or a question that was answered among them, and then whether no other stands before it and none behind it.
@@ -2735,14 +2739,14 @@ impl Chat {
         }
         self.made.extend(now_made);
         // The line of the only file came, went or says something else.
-        let ends = old.iter().chain(&new).filter(|s| s.id.part == Part::Files).map(|s| s.id);
+        let ends = old.iter().chain(&new).filter(|s| s.id.part == Part::Files);
         let one = |it: Option<&Made>| matches!(it, Some(Made::Files(all, _)) if all.len() == 1);
         let counts: HashSet<_> = ends
-            .filter(|id| {
-                let (was, is) = (made.get(id), self.made.get(id));
+            .filter(|s| {
+                let (was, is) = (made.get(&s.id), self.made.get(&s.id));
                 was != is && (one(was) || one(is))
             })
-            .map(|id| id.item)
+            .filter_map(|s| Some(self.of(s)?.n))
             .collect();
 
         let start = old.iter().zip(&new).take_while(|(a, b)| a.same(b)).count();
@@ -2770,8 +2774,8 @@ impl Chat {
             let other: Vec<_> = was.into_iter().chain(looks).filter(old).collect();
             other.into_iter().for_each(|id| self.touch(id));
         }
-        for id in self.wrote_in(&counts) {
-            if self.item(id).is_some_and(|i| dirty.binary_search(&i.n).is_err()) {
+        for (n, id) in self.wrote_in(&counts) {
+            if dirty.binary_search(&n).is_err() {
                 self.touch(id);
             }
         }
@@ -2910,11 +2914,7 @@ impl Chat {
     ) -> Vec<(RowId, Made)> {
         let away = self.aways();
         let mut rests = vec![];
-        // A message can stand at another place than its own, so then it is looked for by its name.
-        let its = |slot: &Slot| {
-            let here = self.at(slot.n).filter(|i| i.id == slot.id.item);
-            here.or_else(|| self.item(slot.id.item)).filter(|_| slot.id.part == Part::Item)
-        };
+        let its = |slot: &Slot| self.of(slot).filter(|_| slot.id.part == Part::Item);
         let folds = |slot: &Slot| its(slot).is_some_and(|i| self.folds(i) || has_picture(i) && self.is_step(i));
         // A message that was read behind a helper stands at the same place, and is none.
         let helped = |slot: &Slot| its(slot).is_some_and(|i| tool_of(i) == Some(&Tool::Agent));
@@ -3092,7 +3092,7 @@ impl Chat {
             new.push(slot);
             let under = slots[at + 1..to].iter().filter(|it| open || !in_it(it) || helps_on(it));
             // What others wrote meanwhile stands between the steps, at their edge.
-            let passed = |it: &Slot| self.item(it.id.item).is_some_and(|i| self.talks.has(i.n));
+            let passed = |it: &Slot| self.of(it).is_some_and(|i| self.talks.has(i.n));
             new.extend(under.map(|it| Slot { headed: in_it(it) || open && passed(it), ..*it }));
             let len = new.len();
             slots.splice(at..to, new);
@@ -3120,13 +3120,13 @@ impl Chat {
         let (mut from, mut parts) = (0, None);
         // Those that were sent together stand under their own line when that is open, also the one of them that is done.
         let mut under = false;
-        let helps = |slot: &Slot| self.item(slot.id.item).and_then(tool_of) == Some(&Tool::Agent);
+        let helps = |slot: &Slot| self.of(slot).and_then(tool_of) == Some(&Tool::Agent);
         for (at, slot) in slots.iter().enumerate() {
             under = helps(slot) && (under || slot.id.part == Part::Rest);
             if under || slot.inside != 2 {
                 continue;
             }
-            let Some(n) = self.item(slot.id.item).map(|i| i.n) else { continue };
+            let Some(n) = self.of(slot).map(|i| i.n) else { continue };
             if chapters.is_empty() || (from..n).any(|n| self.at(n).is_some_and(|i| self.parts_heads(i))) {
                 parts = Some(self.chapter_of(n)).filter(|_| away(n).is_none());
                 parts.into_iter().for_each(|first| chapters.push((first, vec![])));
@@ -3729,7 +3729,11 @@ impl Chat {
 
     /// All words after the last step of the turn that this item is in.
     pub fn whole_answer(&self, ends: ItemId, copy: impl Fn(&str) -> String) -> Option<String> {
-        let (_, end) = self.turn_of(self.item(ends)?.n)?;
+        self.answer_at(self.item(ends)?.n, copy)
+    }
+
+    fn answer_at(&self, n: u64, copy: impl Fn(&str) -> String) -> Option<String> {
+        let (_, end) = self.turn_of(n)?;
         let words = |i: &'_ Item| if let Body::Words { text, .. } = &i.body { Some(copy(text.trim())) } else { None };
         let mut all: Vec<_> =
             self.before(end).take_while(|i| !self.is_step(i)).filter_map(words).filter(|it| !it.is_empty()).collect();
@@ -3745,10 +3749,10 @@ impl Chat {
     }
 
     /// The steps of the turns that end here whose figures a line under the answer can say.
-    fn wrote_in(&self, ends: &HashSet<ItemId>) -> Vec<ItemId> {
-        let steps = ends.iter().filter_map(|id| self.item(*id)).flat_map(|end| self.before(end.n));
+    fn wrote_in(&self, ends: &HashSet<u64>) -> Vec<(u64, ItemId)> {
+        let steps = ends.iter().flat_map(|end| self.before(*end));
         let wrote = |i: &&Item| matches!(&i.body, Body::Call(call) if words::lines_of(call).is_some());
-        steps.filter(wrote).map(|i| i.id).collect()
+        steps.filter(wrote).map(|i| (i.n, i.id)).collect()
     }
 
     /// The places of the pictures that its agent looked at after the last change of the turn that ends here, oldest first:
@@ -3756,7 +3760,7 @@ impl Chat {
     fn saw(&self, end: &Item) -> Vec<u64> {
         let wrote =
             |i: &&Item| matches!(&i.body, Body::Call(call) if call.tool == Tool::Write && call.changes.is_some());
-        let mut shown = self.whole_answer(end.id, str::to_owned).map_or_else(Vec::new, |it| words::pictures_in(&it));
+        let mut shown = self.answer_at(end.n, str::to_owned).map_or_else(Vec::new, |it| words::pictures_in(&it));
         if let Body::Ended(it) = &end.body {
             shown.extend(it.made.iter().cloned());
         }
