@@ -200,7 +200,7 @@ async fn a_skill_that_comes_back_still_knows_when_it_was_used() {
     let was = facts(&mut w, project, home("notes")).await;
     assert_eq!(was.uses.as_ref().map(|it| it.times), Some(1));
     let id = SkillGoneId::new();
-    w.ok(Act::RemoveSkill { id, workspace: project, skill: home("notes") }).await;
+    w.ok(Act::RemoveSkill { id, workspace: project, skill: home("notes"), is: None }).await;
     assert!(ways(&mut w, project).await.facts.is_empty());
     w.ok(Act::BringSkill { id, workspace: project }).await;
     assert_eq!(facts(&mut w, project, home("notes")).await, was);

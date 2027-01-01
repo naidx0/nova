@@ -113,6 +113,7 @@ fn a_skill_is_taken_away_and_brought_back_by_an_id_of_the_window() {
     use serde_json::json;
     for act in [
         json!({"remove_skill":{"id":ID,"workspace":ID,"skill":{"home":"writing/notes"}}}),
+        json!({"remove_skill":{"id":ID,"workspace":ID,"skill":{"home":"writing/notes"},"is":ID}}),
         json!({"bring_skill":{"id":ID,"workspace":ID}}),
     ] {
         let it: Act = serde_json::from_value(act.clone()).unwrap();

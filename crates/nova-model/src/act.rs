@@ -355,6 +355,10 @@ pub enum Act {
         id: SkillGoneId,
         workspace: WorkspaceId,
         skill: crate::SkillId,
+        /// Only as long as it is still this one, by the stamp with which it came from another computer. An older engine does
+        /// not know it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        is: Option<uuid::Uuid>,
     },
     /// Back to where it was. What stands there by now is not overwritten.
     BringSkill {

@@ -502,7 +502,7 @@ impl Host {
                             host.looks(move || mine.carry_out(it)).await
                         }
                         (Act::AddSkill { workspace, source }, _) => host.add_skill(it.id, *workspace, source).await,
-                        (Act::RemoveSkill { id, workspace, skill }, _) => {
+                        (Act::RemoveSkill { id, workspace, skill, .. }, _) => {
                             let (mine, id, workspace, skill) = (host.clone(), *id, *workspace, skill.clone());
                             blocking(move || mine.remove_skill(id, workspace, &skill)).await
                         }

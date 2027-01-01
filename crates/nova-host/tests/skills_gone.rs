@@ -89,7 +89,7 @@ fn local(key: &str) -> SkillId {
 
 fn away(workspace: WorkspaceId, skill: SkillId) -> (SkillGoneId, Act) {
     let id = SkillGoneId::new();
-    (id, Act::RemoveSkill { id, workspace, skill })
+    (id, Act::RemoveSkill { id, workspace, skill, is: None })
 }
 
 /// What it says when it does not do it.
@@ -439,7 +439,7 @@ async fn without_a_receipt_all_is_as_it_was_and_the_next_try_does_it() {
     // The same id for another one is a mistake of the window.
     skill(at.home(), "hours");
     let Act::RemoveSkill { id, workspace, .. } = act else { panic!("{id} is no such act") };
-    assert_eq!(w.no(Act::RemoveSkill { id, workspace, skill: home("hours") }).await, NoCode::Clash);
+    assert_eq!(w.no(Act::RemoveSkill { id, workspace, skill: home("hours"), is: None }).await, NoCode::Clash);
     assert!(there(&at.home().join(".agents/skills/hours")));
 }
 

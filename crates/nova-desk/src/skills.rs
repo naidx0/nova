@@ -286,7 +286,7 @@ impl Desk {
     pub(crate) fn takes_skill(&mut self, h: usize, project: WorkspaceId, skill: SkillId, name: String) {
         let id = SkillGoneId::new();
         self.skills_went.push(Went { id, project, skill: skill.clone(), name, is: Is::Going, back: false });
-        self.act_on(h, project.0, Act::RemoveSkill { id, workspace: project, skill });
+        self.act_on(h, project.0, Act::RemoveSkill { id, workspace: project, skill, is: None });
         self.show(Show::Control);
     }
 

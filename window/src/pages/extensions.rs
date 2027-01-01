@@ -275,7 +275,7 @@ fn came_over(nova: &mut Nova, it: Result<Extension, String>) {
         Ok(it) => (it.key.parse().ok(), puts(nova, Extension { on, ..it }).err()),
         Err(why) => (None, Some(why)),
     };
-    nova.desk.carry_came(Carries::Extension, offer.name, id, why);
+    nova.desk.carry_came("", Carries::Extension, offer.name, id, why);
 }
 
 // On the line of a page.

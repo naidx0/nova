@@ -367,7 +367,7 @@ fn one_press_brings_what_is_new_and_nothing_else() {
     assert_eq!(brings, [(Carries::Plugin, "lint", lint.stamp), (Carries::Skill, "tea", tea.stamp)]);
     assert_eq!((frame(&two), two.app.desk.setting("lines").unwrap().now), ("black".into(), "3".into()));
     assert_eq!(two.line(), ("Vimium comes in".into(), None), "one is still on its way");
-    two.app.desk.carry_came(Carries::Extension, "Vimium", None, None);
+    two.app.desk.carry_came(&road, Carries::Extension, "Vimium", None, None);
     let says = "4 came over. tea did not. It changed on Studio since you looked.";
     assert_eq!(two.line(), (says.into(), Some(Next::Again)));
     let road = two.app.road(1);
@@ -548,8 +548,8 @@ fn one_press_takes_away_again_what_came() {
         missing(setting("lines", "3")),
     ]);
     two.brings();
-    let vimium = Uuid::now_v7();
-    two.app.desk.carry_came(Carries::Extension, "Vimium", Some(vimium), None);
+    let (road, vimium) = (two.app.road(1), Uuid::now_v7());
+    two.app.desk.carry_came(&road, Carries::Extension, "Vimium", Some(vimium), None);
     two.rest();
     // As it lies on the disk, for a start of the window has to know it.
     let of = |two: &Two, name: &str| -> Uuid {
@@ -573,7 +573,6 @@ fn one_press_takes_away_again_what_came() {
     two.rest();
     two.app.close_and_open(&mut two.all);
     two.rest();
-    let road = two.app.road(1);
     assert_eq!(two.app.desk.carried(&road), Some(7));
     two.app.ups.clear();
     assert_eq!(two.app.desk.carry_back(&road, &[Uuid::now_v7(), vimium]), [vimium]);
@@ -587,15 +586,110 @@ fn one_press_takes_away_again_what_came() {
     assert!(ups.contains("RemoveSkill") && ups.contains("Home(\"tea\")"), "{ups}");
     let now = |key: &str| two.app.desk.setting(key).unwrap().now;
     assert_eq!((now("frame"), now("lines")), ("night".into(), "1".into()));
-    // Only what went is said to be gone.
+    // Only what went is said to be gone, and that once the last of it is.
     let stays = [
         "Lines per session stays, for you changed it here since.",
         "signed stays, for you signed in to it here since.",
     ];
-    assert_eq!(two.app.notes, ["5 are gone again. Studio keeps its own.", stays[0], stays[1]]);
+    assert_eq!(two.app.notes, stays);
+    two.rest();
+    assert_eq!(two.app.notes, [stays[0], stays[1], "5 are gone again. Studio keeps its own."]);
     assert_eq!(two.app.desk.carried(&road), None);
     assert_eq!(two.line(), (String::new(), None));
     assert_eq!(two.app.desk.carry_back(&road, &[vimium]), Vec::<Uuid>::new());
+}
+
+/// A skill that the person made their own since stays. Only the engine sees that, so it gets the stamp with which it came.
+#[test]
+fn a_skill_that_one_changed_since_stays_and_nobody_says_that_it_went() {
+    let mut two = Two::new();
+    let road = two.app.road(1);
+    let (rice, tea) = (carried(Carries::Skill, "rice"), carried(Carries::Skill, "tea"));
+    let came = [("rice".to_owned(), Some(rice.stamp)), ("tea".to_owned(), Some(tea.stamp))];
+    two.looks(vec![missing(rice), missing(tea)]);
+    two.brings();
+    two.rest();
+    two.app.close_and_open(&mut two.all);
+    two.rest();
+    two.all[MAC].skills_changed = vec!["tea".into()];
+    two.app.ups.clear();
+    two.app.desk.carry_back(&road, &[]);
+    two.app.act(&mut two.all);
+    let goes = |up: &Up| match up {
+        Up::Do(Do { act: Act::RemoveSkill { skill: SkillId::Home(key), is, .. }, .. }) => Some((key.clone(), *is)),
+        _ => None,
+    };
+    assert_eq!(two.app.ups.iter().filter_map(goes).collect::<Vec<_>>(), came);
+    assert_eq!(two.app.notes, Vec::<String>::new(), "nobody knows yet");
+    two.rest();
+    let says = ["tea stays, for you changed it here since.", "rice is gone again. Studio keeps its own."];
+    assert_eq!(two.app.notes, says);
+}
+
+/// What the person took away themselves is not there any more, so it does not go a second time.
+#[test]
+fn what_one_took_away_oneself_is_not_said_to_go_again() {
+    let mut two = Two::new();
+    let road = two.app.road(1);
+    two.looks(vec![missing(carried(Carries::Plugin, "lint")), missing(setting("frame", "black"))]);
+    two.brings();
+    two.rest();
+    two.app.ups.clear();
+    // No plugin is here by now, as the engine says.
+    two.app.desk.carry_back(&road, &[]);
+    two.rest();
+    let removes = |up: &Up| matches!(up, Up::Get { get: Get::Server(AskServer::RemovePlugin { .. }), .. });
+    assert!(!two.app.ups.iter().any(removes));
+    assert_eq!(two.app.notes, ["Theme is gone again. Studio keeps its own."]);
+}
+
+/// Two computers have the same one, and the person presses at both. It belongs to the press that brought it.
+#[test]
+fn an_extension_belongs_to_the_press_that_asked_for_it() {
+    let mut two = Two::with(3);
+    let [studio, attic] = [1, 2].map(|at| two.app.road(at));
+    two.all[MAC].carries = Ok(vec![missing(carried(Carries::Extension, "Vimium"))]);
+    for road in [&studio, &attic] {
+        two.app.desk.carry_from(road, fits(), false);
+    }
+    two.rest();
+    for road in [&attic, &studio] {
+        assert_eq!(two.app.desk.carry_bring(road, None), [("Vimium".to_owned(), true)]);
+    }
+    let line = |two: &Two, road: &str| two.app.desk.carry_line(road).unwrap().words;
+    let id = Uuid::now_v7();
+    two.app.desk.carry_came(&attic, Carries::Extension, "Vimium", Some(id), None);
+    assert_eq!([line(&two, &attic), line(&two, &studio)], ["Vimium came over", "Vimium comes in"]);
+    two.app.desk.carry_came(&studio, Carries::Extension, "Vimium", None, Some("It is here already".into()));
+    assert_eq!(line(&two, &studio), "Vimium did not come. It is here already.");
+    assert_eq!(two.app.desk.carried(&studio), None);
+    assert_eq!(two.app.desk.carry_back(&attic, &[id]), [id]);
+}
+
+/// While one chooses, the other computer can say anew what it has. What is another one by then is not what they said yes to:
+/// it stays there, and they hear of it.
+#[test]
+fn what_changed_while_one_chose_does_not_come_and_one_hears_of_it() {
+    let mut two = Two::new();
+    let road = two.app.road(1);
+    let rice = carried(Carries::Skill, "rice");
+    two.looks(vec![missing(rice.clone()), missing(carried(Carries::Skill, "tea")), missing(setting("frame", "black"))]);
+    let ticks: Vec<_> = two.now().lines().iter().map(|it| it.tick()).collect();
+    two.looks(vec![missing(rice), missing(carried(Carries::Skill, "tea")), missing(setting("frame", "black"))]);
+    two.asked();
+    two.app.desk.carry_bring(&road, Some(&ticks));
+    two.rest();
+    assert_eq!(two.brought(), [["rice"]]);
+    assert_eq!(two.app.desk.setting("frame").unwrap().now, "night");
+    let says = "tea and Theme changed on Studio since you looked, so they did not come.";
+    assert_eq!(two.app.notes, [says]);
+    // Nothing of it is as they saw it.
+    two.app.notes.clear();
+    two.looks(vec![missing(carried(Carries::Skill, "tea"))]);
+    two.app.desk.carry_bring(&road, Some(&ticks[1..2]));
+    two.rest();
+    assert_eq!(two.brought(), Vec::<Vec<String>>::new());
+    assert_eq!(two.app.notes, ["tea changed on Studio since you looked, so it did not come."]);
 }
 
 /// What came with an older press goes again while the next one is on its way, and that one goes on: it says what came of it, and
@@ -613,7 +707,7 @@ fn an_older_press_is_taken_back_while_the_next_one_is_on_its_way() {
     brings(&mut two, &[(Carries::Skill, "rice"), (Carries::Extension, "Vimium")]);
     two.app.desk.carry_back(&road, &[]);
     assert_eq!(two.line(), ("rice and Vimium come in".into(), None));
-    two.app.desk.carry_came(Carries::Extension, "Vimium", None, None);
+    two.app.desk.carry_came(&road, Carries::Extension, "Vimium", None, None);
     two.rest();
     assert_eq!(two.line(), ("rice and Vimium came over".into(), Some(Next::Back)));
     assert_eq!(two.app.desk.carried(&road), Some(2));
@@ -639,7 +733,7 @@ fn what_its_maker_sends_comes_also_when_the_rest_is_cancelled() {
     assert_eq!(two.line(), ("rice comes when Studio is back".into(), Some(Next::Cancel)));
     two.app.desk.carry_shut(&road);
     assert_eq!(two.line(), ("Vimium comes in".into(), None));
-    two.app.desk.carry_came(Carries::Extension, "Vimium", None, None);
+    two.app.desk.carry_came(&road, Carries::Extension, "Vimium", None, None);
     assert_eq!(two.line(), ("Vimium came over".into(), Some(Next::Back)));
     assert_eq!(two.app.desk.carried(&road), Some(1));
     two.looks(vec![missing(carried(Carries::Skill, "rice"))]);
