@@ -482,40 +482,28 @@ fn a_thought_streams_in_its_place_and_stays_there() {
     }
 }
 
-/// "The line over the box says the same words as the last row. While the running row is in sight, that line says the chapter and
-/// the time of the whole turn. Once one scrolled up and the row is out of sight, it says the row's words" (LEAD, 30 December,
-/// 23:44, #730).
+/// "In the line stands what runs at this moment, never the heading that stands over it in the talk" (LEAD, 31 December, #747),
+/// wherever one reads.
 #[test]
-fn the_row_over_the_box_never_says_again_what_one_sees() {
+fn the_row_over_the_box_says_what_runs_now_and_never_the_heading() {
     let mut t = Told::new();
     t.s.window.ui.set_viewport(860.0, 520.0, 1.0);
     let row = |t: &Told| t.s.says(".talk-says");
     let (id, n) = t.puts(Body::Call(runs("npm test")), 5_000);
-    assert_eq!(row(&t), "I look", "what all of it is for");
+    assert_eq!(row(&t), t.s.says(".told-now:not(.bye) .told-what"), "the same words as its row");
+    assert!(row(&t).contains("test"), "{}", row(&t));
     t.says(id, n, Body::Call(ran("npm test", "46 passed")), 5_000);
-    assert_eq!(row(&t), "I look", "also between two steps");
+    assert_ne!(row(&t), "I look", "nor between two steps");
     for n in 0..12 {
         // Two of a kind would be one line.
         t.does(call(Tool::Write, &format!("src/part-{n}.ts"), CallState::Done, ""));
         t.does(ran(&format!("make {n}"), ""));
     }
     t.does(call(Tool::Read, "src/till.ts", CallState::Running, ""));
-    assert_eq!(row(&t), "I look");
-    t.opens();
-    t.s.window.ui.set_viewport(860.0, 620.0, 1.0);
-    t.s.over_nothing();
-    t.s.wheel(".talk-scroll", 3_000.0);
-    t.s.run(900.0);
+    assert_eq!(row(&t), "Reading till.ts");
     t.s.wheel(".talk-scroll", -300.0);
     t.s.run(900.0);
-    assert_eq!(row(&t), "Reading till.ts", "out of sight it is said there");
-    t.s.wheel(".talk-scroll", 3_000.0);
-    t.s.run(900.0);
-    let scroll = t.s.one(".talk-scroll");
-    let at = (t.s.window.ui.node(scroll).scroll.y, t.s.window.ui.max_scroll(scroll).y);
-    assert_eq!(row(&t), "I look", "{at:?}");
-    t.puts(Body::Thought { text: "Hm.".into(), took: None }, 0);
-    assert_eq!(row(&t), "I look", "a thought stands there as well");
+    assert_eq!(row(&t), "Reading till.ts", "further up as well");
     t.puts(Body::Words { text: "They".into(), done: false }, 0);
     assert_eq!(row(&t), "Writing the answer");
 }

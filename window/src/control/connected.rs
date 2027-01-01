@@ -695,7 +695,7 @@ pub fn plug_row(
                         // What one can do with it stands at its end.
                         n.later(move |doc, _| if let Some(it) = doc.get_element_by_id(&row::id_of(row)) { crate::unroll::keeps(doc, it) });
                     })}>
-                    if let Some(it) = gone.filter(|_| computer) { <i class="plug-mark plug-computer">{|doc: &mut Document, at| theirs(doc, at, |doc, at| signs::asleep(doc, at, it.made))}</i> }
+                    if let Some(it) = gone.filter(|_| computer) { <i class="plug-mark plug-computer">{|doc: &mut Document, at| theirs(doc, at, |doc, at| signs::asleep(doc, at, it.made, it.silent))}</i> }
                     else if let Mark::Is(of, icon) = mark { <i class="plug-mark" class:plug-computer={computer}>{|doc: &mut Document, at| sign_of(doc, at, of, icon)}</i> }
                     else { <span>if let Mark::Waits = mark { {|doc: &mut Document, at| signs::waits(doc, at)} }</span> }
                     <span class="plug-what">

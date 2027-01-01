@@ -37,7 +37,7 @@ const clocks = new Set()
 let frame, timer
 export function clock(item, now) {
     if (item.dataset.gone != null) {
-        item.ariaLabel = gone(item.dataset.gone, now - item.dataset.then, item.dataset.means)
+        item.ariaLabel = gone(item.dataset.gone, now - item.dataset.then, item.dataset.means, item.dataset.silent != null)
         return
     }
     if (item.dataset.then != null) {
@@ -58,15 +58,16 @@ export function clock(item, now) {
 }
 export const WAITS = "What you write goes out when it is back"
 /** Which computer is away. A guest has no sign of it: that one is somebody else's. */
-export const absent = view => view.owner && view.reach === "Away" && view.which
+export const absent = view => view.owner && view.reach === "Away" && view.which && {...view.which, silent:view.silent}
 /** The computer that is away, as in the window: its own sign, dimmed, with one small mark, and its short name. */
-export function asleep({nick, made, seen}, means = WAITS) {
-    const item = node("span", "gone"), is = node("i", `computer-is ${made}`), mark = node("i", "gone-is")
+export function asleep({nick, made, seen, silent}, means = WAITS) {
+    // The mark says that it sleeps, and of one that only does not answer nobody knows that.
+    const item = node("span", "gone"), is = node("i", `computer-is ${made}`), mark = node("i", silent ? "gone-is silent" : "gone-is")
     mark.append(is)
     item.append(mark, node("span", "clip", nick))
     item.role = "img"
     // It says since when, also when it has stood there for long.
-    Object.assign(item.dataset, {gone:nick, means, then:seen || Date.now()})
+    Object.assign(item.dataset, {gone:nick, means, then:seen || Date.now(), ...silent && {silent:""}})
     clock(item, Date.now())
     watcher.observe(item)
     return item

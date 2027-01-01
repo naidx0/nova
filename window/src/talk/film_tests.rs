@@ -1479,3 +1479,25 @@ fn film_of_a_stretch() {
 fn numbers_of_a_stretch() {
     film_of("stretch-numbers", 1100.0, 760.0, false, stretch);
 }
+
+/// One turn of three parts for the page with everything new: in the middle of it, and when it is over. `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "pictures to look at"]
+fn photos_of_a_turn_that_folds() {
+    let ultra = |s: &mut Screen| {
+        s.window.nova.act(|d| _ = d.set("frame", "ultra"));
+        chapters(s)
+    };
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    s.window.rate.screen = 60.0;
+    let reel = ultra(&mut s);
+    plays(&mut s, reel, |s, at| {
+        if (22_500.0..22_516.0).contains(&at) {
+            s.shot("folds-1");
+        }
+    });
+    s.run(2_500.0);
+    s.shot("folds-2");
+    film_of("folds", 1440.0, 900.0, true, ultra);
+}

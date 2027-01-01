@@ -310,6 +310,21 @@ async fn after_a_kill_it_goes_on_once() {
     assert_eq!(shed.goal().numbers.last(), Some(&290.0));
 }
 
+/// It goes from turn to turn by itself, so whoever pressed Stop in one of them meant the goal.
+#[tokio::test]
+async fn a_stop_that_comes_a_turn_later_ends_the_goal() {
+    let mut shed = Shed::open(&speed(&["sleep 500\nedit speed.txt 450", "wait"])).await;
+    let it = shed.it;
+    shed.begins("start under 300 ms").await;
+    shed.until("the first turn", |it| it.turn == 1).await;
+    let press = shed.w.thing(it).halt(false);
+    shed.until("the second turn", |it| it.turn == 2).await;
+    shed.w.until("the agent hears it", |w| w.things[&it].line != "Starting").await;
+    shed.w.ok(press).await;
+    shed.until("it is stopped", |it| it.is == Stage::Stopped).await;
+    shed.w.until("it rests", |w| !w.busy(it)).await;
+}
+
 #[tokio::test]
 async fn the_limit_stops_it_and_it_says_how_far_it_came() {
     let turns = [

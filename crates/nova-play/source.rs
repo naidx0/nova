@@ -71,6 +71,8 @@ pub fn branch(kind: &str, leaf: &str) -> Option<(&'static str, &'static str)> {
         ("Act", "Server") => ("(it)", "doserver(it)"),
         ("Get", "Server") => ("(it)", "askserver(it)"),
         ("Act", "Waiting") => ("{does,..}", "dowaiting(does)"),
+        // The same button, for an engine that counts.
+        ("Act", "Halt") => ("{..}", "Stop"),
         ("Act", "Room") => ("(it)", "doroom(it)"),
         ("Get", "Inbox") => ("(it)", "askbrain(it)"),
         ("AskBrain", "Do") => ("{does,..}", "dotalk(does)"),

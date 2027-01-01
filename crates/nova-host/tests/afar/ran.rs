@@ -173,7 +173,7 @@ async fn one_press_stops_a_batch_over_two_computers_also_when_one_is_away() {
     let batch = here.batch.unwrap();
     it.wire.cut();
     until_row(&mut near, there, "it is away", |it| it.on.as_ref().unwrap().away.is_some()).await;
-    let act = |does| Act::Batch { batch, things: vec![here.id, there], does, at: None };
+    let act = |does| Act::Batch { batch, things: vec![here.id, there], does, at: None, tasks: vec![], with: vec![] };
     near.does(act(DoBatch::Stop)).await;
     until_row(&mut near, here.id, "it stopped here", |it| !it.busy()).await;
     until_row(&mut near, there, "it will there", |it| it.line.starts_with("Stops as soon as")).await;

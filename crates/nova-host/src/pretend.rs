@@ -47,7 +47,7 @@
 //! it, and at each turn that Nova gives it one more part. The last part stays the last.
 //!
 //! Nova itself makes a routine of a sentence with a time in it. One that was cut off says only that it went on, when it had
-//! begun, or plays the file `goes-on` beside the log.
+//! begun, or plays the file `goes-on` beside the log. A run of a routine plays the next line of `left` instead, if there is one.
 //!
 //! A file `plays.json` beside the log says what it does at a sentence of a person, `{"Are we open on Sundays?": "say Yes."}`,
 //! so that a picture shows what people say and not the script behind it. Said into its turn, it says what a `say` there has.
@@ -1154,7 +1154,11 @@ impl Talk {
             // What it had heard before it was cut off it remembers, as the real ones do.
             let began = format!("began {me}");
             if cut_off && (me.is_empty() || before.lines().any(|line| line == began)) {
-                text = fs::read_to_string(self.log.0.with_file_name("goes-on")).unwrap_or("say I went on".into());
+                text = if text.starts_with(CUT_OFF) && self.log.has_left() {
+                    self.log.left()
+                } else {
+                    fs::read_to_string(self.log.0.with_file_name("goes-on")).unwrap_or("say I went on".into())
+                };
             } else if !me.is_empty() {
                 self.log.note(&began);
             }
@@ -1838,6 +1842,8 @@ impl Talk {
         if called.contains("__") && self.server.as_ref().is_none_or(|s| !s.listed.contains(&called)) {
             self.of_server("tools/list", json!({})).await?;
         }
+        // In the words of a routine the sign is one that means nothing.
+        let given = given.replace('\u{ff04}', "$");
         let given = given.replace("$opened", &self.opened).replace("$found", &self.found);
         let given: Value = serde_json::from_str(&given).unwrap_or(Value::Null);
         self.parts += 1;
