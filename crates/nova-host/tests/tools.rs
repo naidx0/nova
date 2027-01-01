@@ -3487,11 +3487,12 @@ async fn what_an_agent_tells_the_person_in_the_middle_stands_there_as_words() {
     assert!(p.did(one).is_empty() && !p.w.all(one).any(|it| matches!(it.body, Body::Call(_))), "it is no step");
 
     p.kill().await;
-    p.w.until("the end", |w| w.ends(one).len() == 1).await;
+    p.w.until("the end", |w| !w.ends(one).is_empty()).await;
     let mut later = Window::open(p.folder.path());
     later.look_at(one).await;
-    later.until("the talk", |w| w.words(one).len() == 3).await;
-    assert_eq!((later.words(one), is(&later).map(|it| (it.n, it.run))), (all.to_vec(), Some((item.n, item.run))));
+    // The turn goes on by itself after the crash, and what it says then can be there already.
+    later.until("the talk", |w| w.words(one).len() >= 3).await;
+    assert_eq!((&later.words(one)[..3], is(&later).map(|it| (it.n, it.run))), (&all[..], Some((item.n, item.run))));
 }
 
 /// Who waits for it hears its last words alone. "Do not write the same again" kept from them what it had found.
