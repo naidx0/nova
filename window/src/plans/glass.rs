@@ -351,7 +351,12 @@ pub fn mark(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Do
     }
 }
 
-/// All that is done, in one line. A press shows them.
+/// All that is done, in one line.
+pub fn done(doc: &mut Document, at: NodeId, many: usize) -> NodeId {
+    ui!(retain doc, at => <div class="plan-of-list past"><span class="plan-tick"><i:check/></span><span>{words::done(many)}</span></div>)
+}
+
+/// The same where a press shows them.
 pub fn done_opens(doc: &mut Document, at: NodeId, thing: ThingId, many: usize, open: bool) -> NodeId {
     ui!(retain doc, at =>
         <button id={format!("done-{thing}")} class="plan-of-list past plan-done" aria-expanded={open.to_string()} on:click={press(move |n| {

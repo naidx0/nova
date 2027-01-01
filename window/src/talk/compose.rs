@@ -17,7 +17,8 @@ use crate::keys::here;
 use crate::left::change::guest;
 use crate::nova::{Nova, box_id};
 use crate::panes::OVER;
-use crate::press::{drawn, drawn_in, focus, hand, in_a_tab, in_box, item, open, opens, press};
+use crate::plans::near;
+use crate::press::{drawn, drawn_in, focus, hand, in_a_tab, in_box, item, open, opens, press, soon};
 use crate::signs;
 use crate::signs::boxed::Of;
 use crate::start::Icon;
@@ -566,11 +567,16 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     // At Nova nothing may stand there but the signs, and then the talk goes on beside them.
     let bare =
         nova.desk.nova() == Some(thing) && away.is_none() && doing.is_none() && goal.is_none() && leads.is_none();
+    let near = doing.as_ref().filter(|_| !inbox && near::is_there(nova, thing));
     let mut shining = None;
     // Keep the keyboard with the switch when it moves between the line and the sign.
     let held = doc.focused().filter(|it| doc.get_element_by_id(&crew::switch(thing)) == Some(*it));
     let row = ui!(retain doc, at =>
-        <div class="box-above" on:pointerenter={move |doc: &mut Document, ev: &mut Event| crew::pointed(doc, ev, thing, None)} on:pointerleave={move |doc: &mut Document, ev: &mut Event| crew::pointed(doc, ev, thing, Some(false))}>
+        <div class="box-above" on:pointerenter={move |doc: &mut Document, ev: &mut Event| crew::pointed(doc, ev, thing, None)} on:pointerleave={move |doc: &mut Document, ev: &mut Event| {
+                crew::pointed(doc, ev, thing, Some(false));
+                soon(doc, move |n| near::out(n, thing));
+            }} on:pointermove={move |doc: &mut Document, ev: &mut Event| near::moves(doc, ev, thing)} on:wheel={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| near::hush(n, thing))}>
+            if let Some(it) = near { {|doc: &mut Document, at| near::draw(doc, at, nova, thing, it)} }
             if !wants { {|doc: &mut Document, at| left::draw(doc, at, nova, thing)} }
             if there || inbox {
                 <div class="over-view glass" class:over-alone={!there} class:over-wide={inbox} class:open={inbox || watched.is_some() || nova.is_open_in_box(thing)}>
@@ -638,7 +644,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                             } else {
                                 signs::helper(doc, at, who, far)
                             }}</span> }
-                            {|doc: &mut Document, at| plans::strokes::draw(doc, at, &it.each().collect::<Vec<_>>())}<span class="fades">{&it.says}</span>
+                            {|doc: &mut Document, at| plans::strokes::draw(doc, at, &it.each().collect::<Vec<_>>())}<span class="fades">{near::says(nova, thing, it)}</span>
                         </button>
                         if page && offer.is_none() && !nova.desk.is_guest(thing) {
                             <button id={format!("remove-plan-{thing}")} class="icon small step-gone" title="Remove the plan" aria-label="Remove the plan"
