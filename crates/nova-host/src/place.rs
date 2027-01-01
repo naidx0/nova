@@ -6,6 +6,7 @@ use nova_model::{Call, CallState, FilePiece, Folders, Tool, files};
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 /// Where this was done. Nothing when that says nothing, and `None` in it when it was in the folder of the session.
 pub fn of(call: &Call, folder: &Path) -> Option<Option<String>> {
@@ -19,8 +20,13 @@ pub fn of(call: &Call, folder: &Path) -> Option<Option<String>> {
         _ if !call.at.is_empty() => at,
         _ => return None,
     };
-    let there = top(&at, folder)?;
-    let other = Some(&there) != top(folder, folder).as_ref();
+    let own = lies(folder)?;
+    // Most is done right there.
+    if at == folder {
+        return Some(None);
+    }
+    let there = top(&lies(&at)?, &own)?;
+    let other = Some(&there) != top(&own, &own).as_ref();
     Some(other.then(|| there.to_string_lossy().into()))
 }
 
@@ -121,19 +127,29 @@ fn lies(at: &Path) -> Option<PathBuf> {
     files::real(at).ok()
 }
 
-/// The repository that this is in, or the folder of the session.
+/// The home of the person. It stays where it is while they work.
+fn home() -> Option<&'static Path> {
+    static HOME: OnceLock<PathBuf> = OnceLock::new();
+    if HOME.get().is_none() {
+        _ = HOME.set(lies(&std::env::home_dir()?)?);
+    }
+    HOME.get().map(PathBuf::as_path)
+}
+
+/// The repository that this is in, or the folder of the session. Both are said by their real places.
 fn top(at: &Path, folder: &Path) -> Option<PathBuf> {
-    let (at, folder) = (lies(at)?, lies(folder)?);
     // Some keep their settings in git, and with them the folder that holds everything they have.
-    let own = std::env::home_dir().and_then(|it| lies(&it));
-    let kept = |it: &&Path| files::has_git(it) && Some(files::bare(it)) != own.as_deref().map(files::bare);
-    let top = at.ancestors().find(kept).map(|it| lies(it).unwrap_or(it.into()));
-    top.or_else(|| files::bare(&at).starts_with(files::bare(&folder)).then_some(folder))
+    let kept = |it: &&Path| files::has_git(it) && Some(files::bare(it)) != home().map(files::bare);
+    // One that is above a long one has a short name on Windows.
+    let named = |it: &Path| if *it == *files::bare(it) { it.into() } else { lies(it).unwrap_or(it.into()) };
+    let top = at.ancestors().find(kept).map(named);
+    top.or_else(|| files::bare(at).starts_with(files::bare(folder)).then(|| folder.into()))
 }
 
 /// The branch that lies in this folder, read where git keeps it: a program for each look would be slow. Nothing without one.
 pub fn branch(folder: &Path) -> Option<String> {
-    let top = top(folder, folder)?;
+    let folder = lies(folder)?;
+    let top = top(&folder, &folder)?;
     let head = fs::read_to_string(files::git_file(&top, "HEAD").ok()??).ok()?;
     // A newer git keeps it in a table and writes this in its place.
     head.trim().strip_prefix("ref: refs/heads/").filter(|it| *it != ".invalid").map(Into::into)
