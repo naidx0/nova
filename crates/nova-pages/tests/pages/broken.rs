@@ -18,6 +18,9 @@ fn free() -> u16 {
 fn nova_says_why_a_page_did_not_come_and_it_comes_when_somebody_answers() {
     let (_data, w) = world();
     let (page, port) = (w.open_as(Profile::Mine, "/me"), free());
+    // In sight: one that nobody looks at sleeps, and then the engine tries nothing.
+    let room = crate::world::Room::new(w.window);
+    w.pages.place(page, room.place([0, 0, 700, 500], 1.0, false));
     w.clear();
     w.pages.go(page, &format!("http://127.0.0.1:{port}/"));
     let why = News::Failed("The page could not be loaded: the site does not answer.".into());
