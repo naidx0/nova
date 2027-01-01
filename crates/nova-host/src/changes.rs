@@ -755,7 +755,7 @@ mod tests {
         let began = Instant::now();
         // Nothing is awaited here: this thread is at work.
         while !looked() {
-            assert!(began.elapsed() < Duration::from_secs(20), "git waits for this thread");
+            assert!(began.elapsed() < Duration::from_secs(20), "git waits until this one rests");
             std::thread::sleep(Duration::from_millis(5));
         }
         drop(diary);
