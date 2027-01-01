@@ -144,8 +144,9 @@ impl Over {
     /// What has to be done with the next picture of the window, before it goes out and once it is on the screen. That picture has
     /// none any more of those that come, and has those again that go. The system takes it up a refresh or some later than what
     /// is told to it here, and nobody knows how many. So until then each of these places shows a still of what the picture has
-    /// there: under a sign that comes, and in place of one that goes. And the picture waits until they are seen (`until_seen`).
-    pub fn changes(&self, come: &[&Plays], go: Vec<Plays>) -> (Option<With>, Option<Does>) {
+    /// there: under a sign that comes, and in place of one that goes, as `far` from there as the picture has it. `waits`: until
+    /// they are seen (`until_seen`), so that no sign is there twice either. A hand at work would feel that.
+    pub fn changes(&self, come: &[&Plays], go: Vec<(Plays, [f64; 2])>, waits: bool) -> (Option<With>, Option<Does>) {
         if come.is_empty() && go.is_empty() {
             return (None, None);
         }
@@ -156,14 +157,14 @@ impl Over {
             all: self.all.clone(),
             between: self.between.clone(),
             come: come.iter().map(|it| hangs(it)).collect(),
-            go: go.iter().map(hangs).collect(),
+            go: go.iter().map(|(it, far)| (it.clip.clone(), beside(it.at.get(), *far))).collect(),
             n: self.changes.get(),
             one: self.one.clone(),
         });
         let then = given.clone();
         // When one of them fails the graphics card was lost, and then all of it is made anew.
         let before = move |picture: &ID3D11Texture2D| {
-            if given.change(picture).is_ok() {
+            if given.change(picture).is_ok() && waits {
                 until_seen(given);
             }
         };
@@ -323,6 +324,16 @@ impl Given {
             still.SetOffsetY2(top as f32)?;
             Ok(still)
         }
+    }
+}
+
+/// The place so far from this one, with each dot that it only touches.
+fn beside(it: Room, [x, y]: [f64; 2]) -> Room {
+    Room {
+        left: it.left + x.floor() as i32,
+        top: it.top + y.floor() as i32,
+        right: it.right + x.ceil() as i32,
+        bottom: it.bottom + y.ceil() as i32,
     }
 }
 

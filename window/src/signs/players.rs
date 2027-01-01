@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use nova_windows::Plays as Player;
 use stencil_ui::NodeId;
 
-use super::lent::Looks;
+use super::lent::{Lends, Looks};
 
 #[derive(Default)]
 pub struct Players {
@@ -26,7 +26,7 @@ impl Players {
     pub fn follow(
         &mut self,
         window: isize,
-        out: &HashMap<NodeId, Looks>,
+        Lends { out, .. }: &Lends,
         mut plays: impl FnMut(&NodeId, &Player, &Looks) -> bool,
     ) -> bool {
         self.all.retain(|node, _| out.contains_key(node));
@@ -93,12 +93,16 @@ impl Players {
     pub fn follow(
         &mut self,
         window: isize,
-        out: &HashMap<NodeId, Looks>,
+        Lends { out, back, hand, .. }: &Lends,
         mut plays: impl FnMut(&NodeId, &Player, &Looks) -> bool,
     ) -> bool {
         let Some(over) = self.over.get().cloned() else { return out.is_empty() };
-        let (mut go, mut come): (Vec<_>, Vec<_>) =
-            (self.all.extract_if(|node, _| !out.contains_key(node)).map(|it| it.1.1).collect(), vec![]);
+        // Where the picture has none of them any more its place is the one that it had.
+        let far = |node| back.get(node).copied().unwrap_or_default();
+        let (mut go, mut come): (Vec<_>, Vec<_>) = (
+            self.all.extract_if(|node, _| !out.contains_key(node)).map(|(node, it)| (it.1, far(&node))).collect(),
+            vec![],
+        );
         let mut took = true;
         for (node, looks) in out {
             if self.all.get(node).is_some_and(|it| it.0 == *looks) {
@@ -106,14 +110,14 @@ impl Players {
             }
             match Player::new(&over).filter(|player| plays(node, player, looks)) {
                 Some(player) => {
-                    go.extend(self.all.insert(*node, (*looks, player)).map(|it| it.1));
+                    go.extend(self.all.insert(*node, (*looks, player)).map(|it| (it.1, [0.0; 2])));
                     come.push(*node);
                 }
                 None => took = false,
             }
         }
         let come: Vec<_> = come.iter().filter_map(|node| self.all.get(node)).map(|it| &it.1).collect();
-        let (before, after) = over.changes(&come, go);
+        let (before, after) = over.changes(&come, go, !hand);
         stencil_ui::gfx::with_next_picture(window, before, after);
         took
     }

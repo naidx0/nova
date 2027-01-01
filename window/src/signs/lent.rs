@@ -111,6 +111,10 @@ pub struct Lends {
     /// How each looked, and since when.
     seen: Vec<(NodeId, Looks, f64)>,
     pub out: HashMap<NodeId, Looks>,
+    /// Those that are ours again with this picture and are still in it: how far that has them from where the system does.
+    pub back: HashMap<NodeId, [f64; 2]>,
+    /// Somebody would see it when this picture comes late.
+    pub hand: bool,
     looked: f64,
 }
 
@@ -127,7 +131,13 @@ impl Lends {
             return false;
         }
         let was = std::mem::replace(&mut self.out, now);
-        for node in was.keys().filter(|it| !self.out.contains_key(it)) {
+        self.hand = crate::pace::busy(doc);
+        self.back.clear();
+        for (node, was) in was.iter().filter(|it| !self.out.contains_key(it.0)) {
+            if let Some(it) = self.layers.iter().find(|it| it.node == *node).and_then(|it| it.rect) {
+                let now = [it.x, it.y].map(|it| f64::from(it) * f64::from(doc.scale));
+                self.back.insert(*node, [now[0] - was.at[0], now[1] - was.at[1]]);
+            }
             if doc.take_state::<Lent>(*node).is_some() {
                 clock::lends(doc, *node, false);
                 doc.mark_repaint(*node);
@@ -147,6 +157,7 @@ impl Lends {
     fn calm(&mut self, doc: &mut Document) -> Option<HashMap<NodeId, Looks>> {
         if !asks(doc) || doc.state::<Cannot>(doc.root()).is_some() {
             self.seen.clear();
+            self.layers.clear();
             return None;
         }
         doc.native_layers(&mut self.layers, &mut self.holes);
@@ -357,7 +368,7 @@ impl Signs {
         let (Some(starts), Some(window)) = (self.starts, self.window) else { return true };
         let (letters, made) = (&self.letters, &mut self.made);
         let play = |node: &NodeId, player: &Player, it: &Looks| plays(player, it, starts, letters.get(node), made);
-        let took = self.players.follow(window, &self.lends.out, play);
+        let took = self.players.follow(window, &self.lends, play);
         self.fails |= !took;
         took
     }
