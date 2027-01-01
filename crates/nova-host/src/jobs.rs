@@ -393,7 +393,9 @@ impl Host {
     #[cfg(windows)]
     fn writes_down_left(&self) {
         let (now, mut was) = (runs::beside(), crate::lock(&self.jobs.left));
-        if *was != now && std::fs::write(self.folder.join(crate::LEFT), serde_json::json!(now).to_string()).is_ok() {
+        // A copy of the folder is not this one.
+        let said = serde_json::json!([self.folder, now]).to_string();
+        if *was != now && std::fs::write(self.folder.join(crate::LEFT), said).is_ok() {
             *was = now;
         }
     }
@@ -816,7 +818,9 @@ impl Host {
                     continue;
                 }
                 let runs = known.jobs.iter().filter(its).filter(|it| it.state == JobState::Runs);
-                let ids: Vec<JobId> = runs.map(|it| it.id).collect();
+                // Nobody pressed the Stop of one that Nova only names.
+                let sure = |it: &&Job| known.ran.get(&it.id).is_none_or(|it| it.sure);
+                let ids: Vec<JobId> = runs.filter(sure).map(|it| it.id).collect();
                 let owes = self.write(Keep::Soon, |w| w.kept::<bool>(RESUMES, thing.0));
                 let owes = matches!(owes, Ok(Some(false)));
                 let over = |it: &&Job| owes && it.settled && it.state == JobState::Stopped;

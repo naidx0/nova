@@ -24,9 +24,9 @@ pub struct Beside {
 struct Known {
     /// In the job now, and when each began.
     inside: HashMap<u32, i64>,
-    /// Gone from there, or gone from `found`. Whoever was started by one of them has no other who stands over it. Nothing: it
-    /// was gone before anybody could ask when it began.
-    past: HashMap<u32, Option<i64>>,
+    /// Gone from there, or gone from `found`: when each began, and when it was heard that it went. Between the two the number
+    /// was its own. Nothing: it was gone before anybody could ask when it began.
+    past: HashMap<u32, (Option<i64>, i64)>,
     found: Vec<Proc>,
     /// Looked at, and it is not the agent's.
     others: HashSet<(u32, i64)>,
@@ -49,6 +49,18 @@ pub fn end_those(all: &[(u32, i64)]) {
 
 pub(super) fn look(procs: &[Proc]) {
     every().iter().for_each(|it| _ = it.sees(procs));
+}
+
+/// All that Nova knows to be its own commands' or an agent's: in a job, or beside one.
+pub(super) fn owned(procs: &[Proc]) -> HashSet<u32> {
+    look(procs);
+    let mut all = HashSet::new();
+    for it in every() {
+        let known = it.known();
+        let inside = |it: &&Proc| known.inside.get(&it.id) == Some(&it.born) || known.found.contains(it);
+        all.extend(procs.iter().filter(inside).map(|it| it.id));
+    }
+    all
 }
 
 fn every() -> Vec<Arc<Beside>> {
@@ -93,7 +105,7 @@ impl Beside {
         let there: HashMap<u32, i64> = procs.iter().map(|it| (it.id, it.born)).collect();
         let (stay, gone) = known.found.iter().partition(|it| there.get(&it.id) == Some(&it.born));
         known.found = stay;
-        known.past.extend(Vec::<Proc>::from_iter(gone).iter().map(|it| (it.id, Some(it.born))));
+        known.past.extend(Vec::<Proc>::from_iter(gone).iter().map(|it| (it.id, (Some(it.born), now()))));
         known.others.retain(|it| there.get(&it.0) == Some(&it.1));
         let windows = std::cell::LazyCell::new(windows);
         let mut ours: HashSet<u32> = known.found.iter().map(|it| it.id).collect();
@@ -109,12 +121,13 @@ impl Beside {
                 {
                     continue;
                 }
-                let above = there.contains_key(&it.parent);
-                if above && !known.may_start(it.parent, &ours) {
+                if it.parent != 0 && !known.may_start(it.parent, &ours) {
                     continue;
                 }
                 let Some(start) = nova_first::start(it.id, SESSION) else { continue };
-                match known.started(start.by, it.born, &ours, &there) {
+                // Nobody stands there when somebody younger has that number by now.
+                let by = if it.parent == 0 { start.by } else { it.parent };
+                match known.started(by, it.born, &ours, &there) {
                     Some(true) => {}
                     // It came and went since the last look, and this list is from before that.
                     None if !last => {
@@ -191,11 +204,11 @@ impl Known {
         match there.get(&by).filter(|it| **it <= born) {
             Some(_) if ours.contains(&by) => Some(true),
             // One that has just ended is in the list for a moment yet.
-            Some(it) => gone.map_or(Some(false), |gone| gone.map(|gone| gone == *it)),
+            Some(it) => gone.map_or(Some(false), |gone| gone.0.map(|gone| gone == *it)),
             // And out of it a moment before anybody is told.
             None => {
                 let before = |it: &i64| *it <= born;
-                let gone = gone.is_some_and(|it| it.as_ref().is_none_or(before));
+                let gone = gone.is_some_and(|(began, went)| began.as_ref().is_none_or(before) && born <= *went);
                 Some(gone || self.inside.get(&by).is_some_and(before))
             }
         }
@@ -219,7 +232,7 @@ impl Known {
                 self.past.remove(id);
             } else {
                 let born = self.inside.remove(id);
-                self.past.insert(*id, born);
+                self.past.insert(*id, (born, now()));
             }
         }
     }

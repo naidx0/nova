@@ -2421,8 +2421,8 @@ impl Host {
     #[cfg(windows)]
     async fn those_before_are_gone(self: &Arc<Self>) {
         let file = self.folder.join(LEFT);
-        let left = fs::read(&file).ok().and_then(|it| serde_json::from_slice::<Vec<(u32, i64)>>(&it).ok());
-        if let Some(left) = left.filter(|it| !it.is_empty()) {
+        let left = fs::read(&file).ok().and_then(|it| serde_json::from_slice::<(PathBuf, Vec<(u32, i64)>)>(&it).ok());
+        if let Some((_, left)) = left.filter(|it| it.0 == self.folder && !it.1.is_empty()) {
             _ = tokio::task::spawn_blocking(move || nova_agents::runs::end_those(&left)).await;
             _ = fs::remove_file(file);
         }
