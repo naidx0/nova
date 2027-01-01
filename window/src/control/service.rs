@@ -4,7 +4,7 @@ use nova_desk::connected::{Row, agent, here};
 use nova_desk::words;
 use nova_desk::{Desk, known, services};
 use nova_model::servers::{May, Works};
-use nova_model::{Server, begins_large};
+use nova_model::{Ms, Server, begins_large};
 use stencil_ui::{Document, NodeId, ui};
 
 use super::connected::{self, Line};
@@ -122,8 +122,9 @@ pub fn used(doc: &mut Document, at: NodeId, d: &Desk, it: &Server) -> NodeId {
         return ui!(retain doc, at => <p class="connected-when use-since">{added.trim_end()}</p>);
     };
     let Some(uses) = d.server_uses(it.id) else {
-        let not = if it.made < since { format!("Not used since {}", day(since)) } else { "Not used yet".into() };
-        return ui!(retain doc, at => <p class="connected-when use-since">{format!("{added}{not}")}</p>);
+        let not = never(it.made, since, d.now()).unwrap_or_default();
+        let says = format!("{added}{not}");
+        return ui!(retain doc, at => <p class="connected-when use-since">{says.trim_end()}</p>);
     };
     let label = |h: usize| Some(d.agents_at(h)?.iter().find(|one| one.name == uses.agent)?.label.clone());
     let label = here(d).and_then(label).or_else(|| Some(known::label(&uses.agent)?.to_owned()));
@@ -138,9 +139,24 @@ pub fn used(doc: &mut Document, at: NodeId, d: &Desk, it: &Server) -> NodeId {
     )
 }
 
+/// What is said when nobody used it since `since`, from when on somebody counts.
+fn never(made: Ms, since: Ms, now: Ms) -> Option<String> {
+    let day = words::day_alone(since, now, wall());
+    Some(if made < since { format!("Not used since {day}") } else { "Not used yet".into() })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Nobody can say that it was never used when it is older than the counting. On the first day of that it says nothing.
+    #[test]
+    fn one_that_was_not_used_says_so_in_three_words() {
+        let now = 20_445 * DAY + 1;
+        assert_eq!(never(now - DAY, now - 9 * DAY, now).as_deref(), Some("Not used yet"));
+        assert_eq!(never(now - 30 * DAY, now - 20 * DAY, now).as_deref(), Some("Not used since December 3"));
+        assert_eq!(never(now - 30 * DAY, now, now), None);
+    }
 
     #[test]
     fn its_tools_are_said_as_a_person_says_them() {
@@ -160,8 +176,8 @@ mod tests {
             assert_eq!(spoken(&it, tool), says);
         }
         assert_eq!(
-            [many(61, 27), many(1, 1), many(0, 3), many(2, 0)],
-            ["61 read, 27 change things", "1 reads, 1 changes things", "3 change things", "2 read"]
+            [many(61, 27), many(1, 1), many(0, 3), many(2, 0), many(0, 0)],
+            ["Read and change", "Read and change", "Read and change", "Read only", ""]
         );
     }
 }

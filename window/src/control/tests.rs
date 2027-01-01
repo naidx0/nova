@@ -5698,12 +5698,12 @@ fn connections_checks_stay_in_reach_and_offers_are_named() {
     s.key(Key::Escape, Modifiers::default());
     s.run(300.0);
     s.every();
-    assert_eq!(s.says("#add-mailbox"), "A mailbox");
+    assert_eq!(s.says("#add-mailbox"), "Email account");
     assert!(s.all("#add-agent").is_empty(), "the only one that there is, is here");
-    assert_eq!((s.says(".shop h2"), s.each(".shop-adds > h3").pop()), ("Add".into(), Some("Something else".into())));
+    assert_eq!((s.says(".shop h2"), s.each(".shop-adds > h3").pop()), ("Add".into(), Some("Other".into())));
     assert_eq!(
         s.window.ui.attr(s.one("#connect"), "placeholder").unwrap().text().unwrap(),
-        "A name, a link or a command"
+        "Search, or paste a link or command"
     );
     s.home();
     assert_eq!(s.says("#add-computer"), "Add a computer");

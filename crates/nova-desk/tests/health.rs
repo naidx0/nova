@@ -1502,7 +1502,7 @@ fn a_row_that_says_what_is_wrong_has_the_press_that_changes_it() {
         (by("npx"), &[], missing("npx"), "Get Node", &page),
         (by("uvx"), &[], missing("uvx"), "Get uv", &page),
         // Only to try again helps here.
-        (at(), &[], "The address cannot be reached.".into(), "Connect again", &look),
+        (at(), &[], "Can't reach this address. Check your internet connection.".into(), "Connect again", &look),
         (by("fruit"), &[], missing("fruit"), "Connect again", &look),
     ];
     for (reach, keys, why, says, leads) in all {

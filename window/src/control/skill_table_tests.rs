@@ -455,10 +455,10 @@ fn apart() -> Screen {
 #[test]
 fn skills_that_only_one_agent_has_come_over_with_one_press() {
     let mut s = apart();
-    s.until("what only some agents have", |s| s.says("#next-skills").contains("Skills of Claude Code and Codex"));
+    s.until("what only some agents have", |s| s.says("#next-skills").contains("Skills from Claude Code and Codex"));
     let what = s.one("#next-skills .shop-what");
     let gets = s.window.ui.attr(what, "title").and_then(|it| Some(it.text()?.into_owned()));
-    assert_eq!(gets.as_deref(), Some("All agents would have letters, pays and tables"));
+    assert_eq!(gets.as_deref(), Some("Use them with every agent"));
     assert_eq!(s.says("#skills-over"), "Import");
     shows_skills(&mut s);
     assert_eq!(names(&s), ["deploy"], "nothing came by itself");

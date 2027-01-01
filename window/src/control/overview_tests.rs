@@ -96,7 +96,7 @@ fn a_site_that_one_is_often_at_is_a_reason_and_one_visit_is_none() {
     assert_eq!(s.each(".shop-next .shop-need b"), ["Linear"]);
     let what = s.one(".shop-next .shop-what");
     let gets = s.window.ui.attr(what, "title").and_then(|it| Some(it.text()?.into_owned()));
-    assert_eq!(gets.as_deref(), Some("Agents could read your tickets"));
+    assert_eq!(gets.as_deref(), Some("Let agents read your tickets"));
     // Not now is for good, also in a window that begins anew.
     s.press("#next-not-linear");
     s.run(300.0);

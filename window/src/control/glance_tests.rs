@@ -174,15 +174,16 @@ fn all_that_one_has_is_one_list_and_each_thing_stands_there_once() {
 #[test]
 fn what_fits_next_is_the_last_part_of_the_list() {
     let (mut s, _desk, _engine) = plenty();
-    assert_eq!(s.each(".shop-next b"), ["Skills of Claude Code", "Figma", "Sentry"]);
+    assert_eq!(s.each(".shop-next b"), ["Skills from Claude Code", "Figma", "Sentry"]);
     assert_eq!(s.each(".shop-next .act"), ["Import", "Connect", "Connect"]);
     assert_eq!(s.all(".shop-next .icon").len(), 3, "each can be sent away");
-    for no in ["Agents could", "All agents would", "You are often there"] {
+    let gets = ["Use them with every agent", "Let agents read your designs", "Let agents read your app's errors"];
+    for no in gets {
         assert!(!s.says(".shop-next").contains(no), "{}", s.says(".shop-next"));
     }
-    let figma = s.all(".shop-next .shop-what")[1];
-    let title = s.window.ui.attr(figma, "title").and_then(|it| Some(it.text()?.into_owned()));
-    assert_eq!(title.as_deref(), Some("Agents could read your designs"));
+    let titles = s.all(".shop-next .shop-what");
+    let titles = titles.into_iter().map(|it| s.window.ui.attr(it, "title").unwrap().text().unwrap().into_owned());
+    assert_eq!(titles.collect::<Vec<_>>(), gets);
     let [next, row] = [".shop-next .shop-need", ".shop-yours .shop-line"].map(|it| s.rect(s.all(it)[0]));
     assert!((next[3] - row[3]).abs() < 0.6, "as high as all others: {next:?} {row:?}");
 }
@@ -337,7 +338,12 @@ fn one_that_fails_and_one_with_a_long_name_keep_their_press_in_sight() {
             let [left, _, room, _] = s.rect(it);
             let says = s.window.ui.text_content(it);
             assert!(name >= 30.0 && x + w <= left + room + 0.5, "{wide}: {says}");
-            assert!(says.contains("It did not answer in 30 s") || says.contains("the address"), "{wide}: {says}");
+            assert!(says.contains("It did not answer in 30 s") || says.contains("this address"), "{wide}: {says}");
+            // What is wrong, and what one can do about it, is read to its end: it goes on in a second line.
+            let why = s.part(it, "b + span");
+            let [.., tall] = s.rect(why);
+            assert!(s.window.ui.scroll_size(why).w <= s.rect(why)[2] + 0.5, "{wide}: cut: {says}");
+            assert!(wide > 480.0 || !says.contains("this address") || tall > 30.0, "{wide}: {tall}");
         }
     }
 }
@@ -351,7 +357,7 @@ fn troubles(s: &mut Screen) {
         ..service(key)
     };
     let long = "the-tickets-of-the-whole-company-in-one-place";
-    let found = "Nothing answers at the address of this service. Is this computer online?";
+    let found = "Can't reach this address. Check your internet connection.";
     let own =
         Server { reach: Reach::Address("https://tickets.example.com/mcp".into()), ..fails("notion", long, found) };
     has(s, vec![fails("sentry", "sentry", "It did not answer in 30 s"), own, service("stripe")]);

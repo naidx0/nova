@@ -578,7 +578,7 @@ async fn an_address_works_as_a_program_does() {
     assert_eq!(holds(at, SECRET), Vec::<PathBuf>::new());
     drop(address);
     let words = answer(&mut w, thread, "use shop key {}").await;
-    assert!(words.contains("The address cannot be reached."), "{words}");
+    assert!(words.contains("Can't reach this address. Check your internet connection."), "{words}");
 }
 
 /// A new version of a server has other tools. A thread that is open hears of it once it uses it.
