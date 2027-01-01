@@ -172,6 +172,9 @@ pub struct Message<'a> {
     /// The question that it answers, unless that stands right above it.
     pub asked: Option<&'a str>,
     pub text: &'a str,
+    /// Where it answers several questions at once, after a break: each of them, and what the person said to it. They are in
+    /// `text` too, as they are sent.
+    pub each: Vec<(&'a str, &'a str)>,
     /// "To Till": only its session hears it, which hands it on. Then it is a line between agents.
     pub to: Option<(String, Option<String>)>,
     pub files: &'a [String],
@@ -192,6 +195,22 @@ pub struct Message<'a> {
 }
 
 impl Message<'_> {
+    /// All its words. Of several answers each stands under its question.
+    pub fn says(&self) -> Cow<'_, str> {
+        if self.each.is_empty() {
+            return self.text.into();
+        }
+        self.each.iter().map(|(asked, says)| format!("{asked}\n{says}")).collect::<Vec<_>>().join("\n\n").into()
+    }
+
+    /// What the person typed of it.
+    pub fn own(&self) -> Cow<'_, str> {
+        if self.each.is_empty() {
+            return self.text.into();
+        }
+        self.each.iter().map(|it| it.1).collect::<Vec<_>>().join("\n\n").into()
+    }
+
     /// What `back` is called. The words of an agent do not come back to the person: they are only not said.
     pub fn back_says(&self) -> &'static str {
         if matches!(self.by, Who::Agent(_)) { words::CANCEL } else { words::TAKE_BACK }
@@ -418,14 +437,16 @@ fn is(item: &Item, me: ThingId, sending: bool, wall: Wall) -> Is<'_> {
     match &item.body {
         Body::Said(Said { by, text, .. }) if *by == Who::Agent(me) => Is::Work(heard(text)),
         Body::Said(Said { by, text, files, sent, pick, left_out, .. }) => {
+            let each = if matches!(by, Who::Agent(_)) { vec![] } else { words::answers_each(text) };
             let (asked, text) = words::answers(text).map_or((None, &**text), |(asked, text)| (Some(asked), text));
             let (to, text) = nova_model::to_helpers(text)
                 .filter(|_| !matches!(by, Who::Agent(_)))
                 .map_or((None, text), |(names, text)| (Some(words::to(&names)), text));
             Is::Said(Message {
                 by,
-                asked,
+                asked: asked.filter(|_| each.is_empty()),
                 text,
+                each,
                 // There they only say whom it is for.
                 files: if to.is_some() { &[] } else { files },
                 to,

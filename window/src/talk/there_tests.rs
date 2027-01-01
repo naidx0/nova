@@ -1,12 +1,12 @@
 //! From a step of the work to the very place, on the computer that has it. Nobody stands at the end of that road but the
 //! test. What the engine and the lending window there do is tested in `nova-host/tests/lends.rs`.
 
-use nova_desk::View;
+use nova_desk::{Lines, View};
 use nova_model::tools::{Did, LENT, What};
 use nova_model::{
-    Act, Body, Call, CallState, Down, Ended, Get, Got, Host, HostId, InFront, Item, ItemId, Kind, Lacks, LentId, Mark,
-    No, NoCode, PROTOCOL, Pick, Place, Profile, Relay, Row, RunId, Said, Sent, StartId, Thing, ThingId, Tool, Up, Who,
-    Why, Work, Workspace, WorkspaceId,
+    Act, Body, Call, CallState, Down, Elsewhere, Ended, Get, Got, Host, HostId, InFront, Item, ItemId, Kind, Lacks,
+    Leaving, LentId, Mark, No, NoCode, PROTOCOL, Pick, Place, Profile, Relay, Row, RunId, Said, Sent, StartId, Thing,
+    ThingId, Tool, Up, Who, Why, Work, Workspace, WorkspaceId,
 };
 
 use crate::nova::WALL;
@@ -311,7 +311,7 @@ fn stopped(a: &mut There, id: ThingId, rev: u64, places: &[(HostId, &str, Option
         _ => None,
     });
     let n = asked.last().expect("Studio is asked where it can go on");
-    let place = |it: &(HostId, &str, Option<&str>)| Place { host: it.0, name: it.1.into(), why: it.2.map(Into::into) };
+    let place = |it: &(HostId, &str, Option<&str>)| Place::new(it.0, it.1, it.2.map(Into::into));
     a.hears(n, Ok(Got::Places(places.iter().map(place).collect())));
     a.s.run(400.0);
 }
@@ -403,7 +403,7 @@ fn wait(a: &mut There, who: &[ThingId], rev: u64, lacks: Lacks, places: &[(HostI
             })
             .collect();
     assert!(asked.len() <= 1, "one question for all of them");
-    let place = |it: &(HostId, &str, Option<&str>)| Place { host: it.0, name: it.1.into(), why: it.2.map(Into::into) };
+    let place = |it: &(HostId, &str, Option<&str>)| Place::new(it.0, it.1, it.2.map(Into::into));
     for id in asked {
         a.hears(id, Ok(Got::Places(places.iter().map(place).collect())));
     }
@@ -627,4 +627,150 @@ fn the_list_in_the_talk_has_the_presses_as_soon_as_they_are_known() {
     a.s.window.nova.hear(ROAD, vec![Down::Done { id: id.unwrap(), outcome }]);
     a.s.run(200.0);
     assert_eq!((presses(&a).len(), a.note().as_str()), (2, words), "it was refused, and stands there as before");
+}
+
+/// A session of the person on Studio, and what its engine says of where it goes.
+fn mine(a: &mut There, rev: u64, elsewhere: Option<(Leaving, HostId, &str)>) {
+    let talk = a.s.window.nova.desk.thing(a.talk).unwrap().clone();
+    let goes = elsewhere.map(|(way, id, name)| {
+        let host = Host { id, name: name.into(), ..a.host.clone() };
+        Box::new(Elsewhere { host, nick: None, thing: a.page, way })
+    });
+    let pick = Pick { agent: "claude".into(), model: None, effort: None };
+    let row = Thing { rev, mark: Mark::Seen, kind: Kind::Thread { pick: Some(pick) }, elsewhere: goes, ..talk };
+    a.s.window.nova.act(|d| d.hear(ROAD, Down::Rows { rev, rows: vec![Row::Thing(row)], anew: false }));
+    a.s.run(400.0);
+}
+
+/// The act that went out since the last look, if any.
+fn sent(a: &There) -> Option<(ThingId, Option<HostId>)> {
+    let sent = a.s.window.nova.asked.iter().filter_map(|up| match up {
+        Up::Do(it) => match it.act {
+            Act::GoElsewhere { thing, on, .. } => Some((thing, on)),
+            _ => None,
+        },
+        _ => None,
+    });
+    sent.last()
+}
+
+/// From the menu of the session to the other computer: what stays and what stands in the way is read before the press.
+#[test]
+fn all_of_a_session_goes_on_elsewhere_from_its_menu() {
+    let mut a = There::new();
+    let talk = a.talk;
+    mine(&mut a, 9, None);
+    a.s.in_all_looks("elsewhere-0-talk");
+    a.s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    a.s.run(400.0);
+    a.s.window.nova.asked.clear();
+    crate::left::change::session(&mut a.s.window.nova, talk, crate::float::Under::Point(300.0, 200.0));
+    a.s.run(400.0);
+    let lines = a.s.all(".pop:not(.closing) .mi");
+    let line = lines.into_iter().find(|it| a.s.window.ui.text_content(*it).contains("Go on elsewhere"));
+    a.s.shot("elsewhere-1-menu");
+    a.s.press_with(line.expect("it stands in the menu"), stencil_ui::PointerButton::Primary);
+    a.s.run(400.0);
+    let asked = a.s.window.nova.asked.iter().find_map(|up| match up {
+        Up::Get { id, get: Get::Elsewhere(of) } if *of == talk => Some(*id),
+        _ => None,
+    });
+    assert!(a.s.all(".leaving-to:not(:disabled)").is_empty(), "nobody knows yet how it is there");
+    let [sheet, row] = [".leaving", ".left .on"].map(|it| a.s.one(it)).map(|it| a.s.rect(it));
+    assert!(sheet[1] >= row[1] + row[3], "it covers nothing above its session: {sheet:?} {row:?}");
+    let (desk, attic, barn) = (HostId::new(), HostId::new(), HostId::new());
+    let stays = [".env", "id_rsa", "prod.key", "deploy.pem"].map(String::from).to_vec();
+    let places = vec![
+        Place { stays, along: vec!["server.key".into()], plan: true, ..Place::new(desk, "Desk", None) },
+        Place::new(attic, "Attic", Some("Codex is not signed in there".into())),
+        Place::new(barn, "Barn", Some("away".into())),
+    ];
+    a.hears(asked.expect("Studio is asked"), Ok(Got::Places(places)));
+    a.s.run(400.0);
+    // Another size would close it, as it does with every sheet.
+    for look in nova_desk::Ground::ALL.into_iter().filter(|_| std::env::var_os("NOVA_PICTURES").is_some()) {
+        a.s.window.nova.act(|d| d.set("frame", look.key()));
+        a.s.run(400.0);
+        a.s.shot(&format!("elsewhere-2-where-{}-1440", look.key()));
+    }
+    assert_eq!(a.s.each(".leaving-to .room-called"), ["Desk", "Attic", "Barn"]);
+    assert_eq!(
+        a.s.each(".leaving-to .room-more"),
+        ["Without .env and 3 more", "With server.key from its commits", "Codex is not signed in there", "Away"]
+    );
+    assert_eq!(a.s.says(".leaving .room-words"), "Its plan stays here.");
+    assert_eq!(a.s.all(".leaving-to:disabled").len(), 2);
+    let seen = |it: &str| {
+        let style = &a.s.window.ui.node(a.s.all(it)[0]).style().computed;
+        style.number(stencil_ui::css::Property::Opacity).unwrap_or(1.0)
+    };
+    assert!(
+        seen(".leaving-to:disabled .room-called") < seen(".leaving-to:not(:disabled) .room-called"),
+        "one sees which can be pressed"
+    );
+    a.s.press(".leaving-to:not(:disabled)");
+    a.s.run(400.0);
+    assert_eq!(sent(&a), Some((talk, Some(desk))));
+    assert!(a.s.all(".leaving-to").is_empty(), "the sheet is gone");
+}
+
+/// Over the box stands where it goes, with the way to stay. When it is there nobody writes here, and the line leads to it.
+#[test]
+fn the_one_that_was_left_says_where_it_went_and_has_no_box() {
+    let mut a = There::new();
+    let (talk, desk) = (a.talk, HostId::new());
+    let field = format!("#{}", crate::nova::box_id(talk));
+    let height = |a: &mut There, it: &str| a.s.rect(a.s.one(it))[3];
+    mine(&mut a, 9, Some((Leaving::Waits, desk, "Desk")));
+    a.s.in_all_looks("elsewhere-3-waits");
+    a.s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    a.s.run(400.0);
+    assert_eq!(a.s.says(".talk-relay b"), "Goes to Desk when it is done");
+    assert!(height(&mut a, &field) > 10.0, "one can still write");
+    a.s.window.nova.asked.clear();
+    a.s.press(".talk-relay [data-does=\"stays\"]");
+    a.s.run(100.0);
+    assert_eq!(sent(&a), Some((talk, None)));
+
+    // That computer was taken off the list in the middle. The person knows that it may have begun there.
+    mine(&mut a, 10, Some((Leaving::Lost, desk, "Desk")));
+    a.s.in_all_looks("elsewhere-5-lost");
+    a.s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    a.s.run(400.0);
+    assert!(a.s.says(".talk-relay").contains("Desk is not paired any more. It may go on there too"));
+    assert!(height(&mut a, &field) < 1.0, "nobody writes until the person lets it go on here");
+    a.s.window.nova.asked.clear();
+    a.s.press(".talk-relay [data-does=\"here\"]");
+    a.s.run(100.0);
+    assert_eq!(sent(&a), Some((talk, None)));
+
+    // What one typed in the second in which it went is kept nowhere else, so it stays to be marked and copied.
+    a.s.window.nova.act(|d| d.typed(talk, "half a word"));
+    a.s.run(400.0);
+    assert!(height(&mut a, &field) > 10.0 && a.s.all(&format!("{field}:disabled")).is_empty());
+    a.s.shot("elsewhere-7-words-left");
+    a.s.window.nova.act(|d| d.typed(talk, ""));
+    a.s.run(400.0);
+    assert!(height(&mut a, &field) < 1.0);
+
+    mine(&mut a, 11, Some((Leaving::Went, desk, "Desk")));
+    a.s.in_all_looks("elsewhere-4-went");
+    a.s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    a.s.run(400.0);
+    assert_eq!(a.s.says(".talk-relay b"), "Went on at Desk");
+    assert_eq!(a.s.says(".left .on .works-in"), "Went on at Desk", "the list hears of it at once");
+    for (lines, place) in [(Lines::One, ".end"), (Lines::Two, ".works-in"), (Lines::Three, ".works-in .comes-for")] {
+        a.s.window.nova.act(|d| d.show_lines(lines));
+        a.s.run(400.0);
+        let (row, says) =
+            (format!(".left .on {place}"), if lines == Lines::One { "Went on" } else { "Went on at Desk" });
+        assert_eq!(a.s.says(&row), says, "{lines:?}");
+        a.s.shot(&format!("elsewhere-6-list-{lines:?}"));
+    }
+    a.s.window.nova.act(|d| d.show_lines(Lines::One));
+    a.s.run(400.0);
+    assert!(height(&mut a, &field) < 1.0, "nobody writes here any more");
+    a.s.press(".talk-relay [data-does=\"there\"]");
+    a.s.run(100.0);
+    assert_eq!(a.s.window.nova.desk.front(), View::Thing(a.page));
 }

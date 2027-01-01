@@ -131,7 +131,7 @@ async fn a_stop_for_a_turn_that_is_over_leaves_the_message_behind_it() {
     let press = w.thing(thing).halt(false);
     let behind = ItemId::new();
     let (text, files, pick) = ("second".into(), vec![], None);
-    w.ok(Act::Say { thing, item: behind, text, files, pick, how: How::Next, chosen: vec![] }).await;
+    w.ok(Act::Say { thing, item: behind, text, files, pick, how: How::Next, chosen: vec![], by_hand: vec![] }).await;
     p.end(first, Why::Done).await;
     let second = p.begin().await;
     p.words("w2", "Here").await;
@@ -159,7 +159,8 @@ async fn a_stop_is_also_for_the_message_that_the_same_press_takes_back() {
         let task = w.thing(thing).task;
         let behind = ItemId::new();
         let (text, files, pick) = ("second".into(), vec![], None);
-        w.ok(Act::Say { thing, item: behind, text, files, pick, how: How::Next, chosen: vec![] }).await;
+        w.ok(Act::Say { thing, item: behind, text, files, pick, how: How::Next, chosen: vec![], by_hand: vec![] })
+            .await;
         p.end(first, Why::Done).await;
         let second = p.begin().await;
         p.words("w2", "Here").await;
@@ -191,7 +192,7 @@ async fn a_stop_right_behind_a_message_ends_the_work_that_it_begins() {
     w.until("it rests", |w| !w.busy(thing)).await;
     let task = w.thing(thing).task + 1;
     let (item, text, files, pick) = (ItemId::new(), "second".into(), vec![], None);
-    let say = Act::Say { thing, item, text, files, pick, how: How::Next, chosen: vec![] };
+    let say = Act::Say { thing, item, text, files, pick, how: How::Next, chosen: vec![], by_hand: vec![] };
     let halt = Do { id: ActId::new(), act: Act::Halt { thing, task, now: false, with: vec![] } };
     w.send(Up::Do(Do { id: ActId::new(), act: say }));
     w.send(Up::Do(halt.clone()));

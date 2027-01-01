@@ -846,6 +846,21 @@ fn what_was_said_before_is_in_the_persons_own_words() {
     }
 }
 
+/// The answers that go together after a break: the arrow brings the last one of them, and nothing that Nova put around it.
+#[test]
+fn of_two_answers_in_one_message_the_last_one_comes_back_into_the_box() {
+    let (mut w, t) = at_work(&[]);
+    let text = "You asked: Which colour?\nMy answer: Blue\n\nYou asked: Which size?\nMy answer: 40".into();
+    let (by, sent, none) = (Who::Me, Sent::Taken, vec![]);
+    let (answers, chosen) = (vec![], vec![]);
+    let said = Said { by, text, files: none, pick: None, sent, answers, left_out: false, chosen };
+    let item = w.all[0].item(t, None, Body::Said(said));
+    w.all[0].write(vec![], vec![item]);
+    w.rest();
+    assert!(w.app.desk.said_before(t, false));
+    assert_eq!(w.app.desk.paper(t).text, "40");
+}
+
 /// Enter was pressed on the new words, and the agent has not said yet whether it read the old ones.
 #[test]
 fn a_stop_brings_the_new_words_that_were_kept_and_did_not_go_yet() {

@@ -296,10 +296,51 @@ pub struct Thing {
     /// It goes on with the work of another one, or another one with its. An older version passes over it.
     #[serde(default, skip_serializing_if = "Relay::is_empty")]
     pub relay: Relay,
+    /// It goes on at another computer, or went there. An engine from before 0.0.12 does not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elsewhere: Option<Box<Elsewhere>>,
     /// The version of its plan that the person put away: `Plan::version`. An engine from before 0.0.12 does not say it, and
     /// then each window keeps it for itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan_off: Option<uuid::Uuid>,
+}
+
+/// Where a session goes on, and as which one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Elsewhere {
+    pub host: Host,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nick: Option<String>,
+    pub thing: ThingId,
+    pub way: Leaving,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Leaving {
+    /// It works here to the end of its turn first.
+    Waits,
+    /// All of it is on its way, and it can still stay.
+    Goes,
+    /// All of it is there, and that computer has not heard yet that it is its own now. Nothing happens here any more.
+    Closed,
+    /// The same, and that computer is not paired any more. It may have begun there, so only the person lets it go on here.
+    Lost,
+    /// It is there. Also what an older version makes of a word that it does not know.
+    #[default]
+    #[serde(other)]
+    Went,
+}
+
+impl Elsewhere {
+    /// Nobody writes here any more.
+    pub fn is_shut(&self) -> bool {
+        self.way != Leaving::Waits
+    }
+
+    pub fn may_stay(&self) -> bool {
+        matches!(self.way, Leaving::Waits | Leaving::Goes | Leaving::Lost)
+    }
 }
 
 /// How far a helper is with the parts of its work, and who goes on with whose.
@@ -612,6 +653,7 @@ impl Thing {
             only: None,
             waiting: Waiting::default(),
             relay: Relay::default(),
+            elsewhere: None,
             plan_off: None,
         }
     }

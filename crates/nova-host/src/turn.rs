@@ -1547,6 +1547,10 @@ impl Worker {
                 }
                 // Whoever gives it a place wakes it again.
                 Ok(Some(_)) => self.rest().await,
+                Ok(None) if self.goes_elsewhere() => {
+                    self.wants = Wants::default();
+                    self.rest().await
+                }
                 Ok(None) if std::mem::take(&mut self.wants.shortens) => self.shorten().await,
                 Ok(None) if std::mem::take(&mut self.wants.name) => self.names().await,
                 Ok(None) if let Some(soon) = self.wants.soon.take() => self.early(soon).await,
@@ -1959,6 +1963,13 @@ impl Worker {
     fn next(&self) -> Result<Option<(Item, Said, PathBuf)>> {
         self.host.write(Keep::Soon, |w| {
             let Some(thing) = w.thing(self.thing)? else { return Ok(None) };
+            // It goes on at another computer, and what waits goes along.
+            if tools::moves::holds(w, self.thing)? {
+                if thing.busy() {
+                    rests(w, self.thing)?;
+                }
+                return Ok(None);
+            }
             let folder = tools::works_in(&self.host, w, &thing)?;
             let waits = |item: Item| match &item.body {
                 Body::Said(said) => Some((said.clone(), item)),
@@ -1996,6 +2007,10 @@ impl Worker {
             }
             Ok(next.map(|(said, item)| (item, said, folder)))
         })
+    }
+
+    fn goes_elsewhere(&self) -> bool {
+        self.host.write(Keep::Soon, |w| tools::moves::holds(w, self.thing)).unwrap_or(false)
     }
 
     /// Whether another session started this one to help it.

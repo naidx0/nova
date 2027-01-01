@@ -434,6 +434,7 @@ async fn only_logs_of_sessions_are_looked_at() {
         pick: None,
         how: How::Next,
         chosen: vec![],
+        by_hand: vec![],
     };
     assert_eq!(w.no(say).await, NoCode::Late);
 }

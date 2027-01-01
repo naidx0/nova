@@ -37,6 +37,12 @@ impl Shelf {
         let own = |it: &&PathBuf| it.join("objects").is_dir() && !it.join(OF).exists();
         let one = |it: &PathBuf| self.sweeps_one(&tools.git, it, until, rests).unwrap_or(0);
         let homes = self.homes().or_else(|e| no(NoCode::Failed, e.to_string()))?;
+        // Nova ended while it packed one.
+        let left = |it: &&PathBuf| {
+            let named = it.file_name().is_some_and(|it| it.to_string_lossy().starts_with(crate::parcel::BESIDE));
+            named && it.metadata().and_then(|it| it.modified()).is_ok_and(|it| it < until)
+        };
+        homes.iter().filter(left).for_each(|it| _ = fs::remove_dir_all(it));
         Ok(homes.iter().filter(own).take_while(|_| rests()).map(one).sum())
     }
 

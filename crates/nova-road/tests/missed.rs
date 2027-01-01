@@ -381,7 +381,8 @@ async fn round(seed: u64) -> [usize; 4] {
                 let says = ["say Live", "type 40", "think Hm\nsay More", "ran ls\nsay Done"][luck.to(4)];
                 let text = format!("{says} {step}");
                 let (item, files, chosen) = (ItemId::new(), vec![], vec![]);
-                let act = Act::Say { item, thing: talk, text, files, pick: None, how: How::Next, chosen };
+                let act =
+                    Act::Say { item, thing: talk, text, files, pick: None, how: How::Next, chosen, by_hand: vec![] };
                 other.up.send(Up::Do(Do { id: ActId::new(), act })).unwrap();
             }
         }

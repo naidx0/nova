@@ -22,6 +22,7 @@ mod helpers;
 mod hints;
 mod inbox;
 mod learns;
+mod leaving;
 mod letters_tries;
 mod library;
 mod listed;

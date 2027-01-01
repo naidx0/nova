@@ -5,6 +5,7 @@
 use crate::services::asked;
 use crate::{
     Desk, HERE, Out, Reach, Show,
+    by_hand::ByHand,
     chat::{Chat, State, Typed},
     control,
     drafts::Known,
@@ -67,6 +68,9 @@ pub(crate) struct Slip {
     /// the box makes them others than these. It is on no disk.
     #[serde(skip)]
     pub hand: String,
+    /// Which of them they put there themselves, whatever stands around it.
+    #[serde(skip)]
+    pub by_hand: ByHand,
     /// What the agent's program guessed, and stood there as the first letter came.
     #[serde(skip)]
     pub guess: Option<String>,
@@ -407,7 +411,7 @@ impl Desk {
 
     pub fn typed_by_hand_at(&mut self, thing: ThingId, text: &str, caret: Option<usize>) {
         let by_hand = self.slips.get(&thing.0).is_none_or(|it| it.text.is_empty() || it.text == it.hand);
-        self.typed_at(thing, text, caret);
+        self.writes(thing, text, caret, true);
         self.slip(thing).hand = if by_hand { text.into() } else { String::new() };
     }
 
@@ -443,6 +447,10 @@ impl Desk {
 
     /// The same from a box, which knows where the caret stood after it.
     pub fn typed_at(&mut self, thing: ThingId, text: &str, caret: Option<usize>) {
+        self.writes(thing, text, caret, false);
+    }
+
+    fn writes(&mut self, thing: ThingId, text: &str, caret: Option<usize>, by_hand: bool) {
         self.begins_to_type(thing);
         self.uses(thing);
         self.hands_are_here();
@@ -474,6 +482,7 @@ impl Desk {
         nova_model::rooms::moves(&mut slip.chosen, &slip.text, text, caret);
         // A draft that a box shows again is nobody's writing.
         let writes = slip.text != text;
+        slip.by_hand.changes(&slip.text, text, by_hand);
         slip.text = text.into();
         if link || ways || gives || sends || plate {
             self.show(Show::Box(thing));
@@ -579,6 +588,10 @@ impl Desk {
 
     /// Sends what is in the box. Without `how` it goes into the turn that runs, if one does.
     pub fn send(&mut self, thing: ThingId, how: Option<How>) {
+        // It went on elsewhere. What was still typed stays to be copied, for nobody takes it here.
+        if self.is_left(thing) {
+            return;
+        }
         if self.slips.get(&thing.0).is_none_or(Slip::is_empty) || !self.letters_ready(thing, how.clone()) {
             return;
         }
@@ -617,6 +630,7 @@ impl Desk {
         self.learns_from(thing);
         let slip = self.slip(thing);
         let (guess, word, says) = (slip.guess.take(), slip.word.take(), slip.text.clone());
+        let by_hand = slip.by_hand.leaves(&says, guess.as_deref());
         self.guess_was(guess, &says);
         word.into_iter().for_each(|taken| self.words_were(taken));
         let slip = self.slip(thing);
@@ -653,7 +667,7 @@ impl Desk {
         if let Some(pick) = pick.as_ref().or(self.pick_of(thing).as_ref()) {
             self.has_used(thing, pick);
         }
-        self.act_on(h, thing.0, Act::Say { thing, item, text, files, pick, how, chosen });
+        self.act_on(h, thing.0, Act::Say { thing, item, text, files, pick, how, chosen, by_hand });
         if let Some(was) = behind {
             self.leaves_empty(thing, was);
         }
@@ -685,7 +699,11 @@ impl Desk {
         let item = ItemId(self.luck.id(self.now));
         let pick = self.message_pick(thing);
         let how = if busy && !waits { How::KeepDraftNow } else { How::KeepDraftNext };
-        self.act_on(h, thing.0, Act::Say { thing, item, text: words.into(), files, pick, how, chosen: vec![] });
+        self.act_on(
+            h,
+            thing.0,
+            Act::Say { thing, item, text: words.into(), files, pick, how, chosen: vec![], by_hand: vec![] },
+        );
     }
 
     /// The host of a thread and whether it works, also when it is only about to be made.
@@ -1708,6 +1726,7 @@ impl Desk {
         let was = self.places.now;
         things.iter().for_each(|it| {
             self.places.behind.remove(it);
+            self.places.lent.retain(|lent| lent != it);
             self.places.watches.remove(it);
         });
         self.stands_alone(own);

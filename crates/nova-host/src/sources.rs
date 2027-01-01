@@ -46,6 +46,11 @@ fn change<T>(w: &mut Write, thing: ThingId, does: impl FnOnce(&mut Kept) -> T) -
     Ok(done)
 }
 
+/// Of a session that came from another computer.
+pub fn puts(w: &mut Write, thing: ThingId, all: Kept) -> Result<()> {
+    change(w, thing, |it| *it = all)
+}
+
 impl Host {
     /// Writes down what a window says that an agent read there. The agent hears nothing of it, so it costs no word.
     pub(crate) fn read_there(self: &Arc<Self>, thing: ThingId, seen: &[Seen]) {

@@ -15,6 +15,10 @@
 .room-ends { display: flex; justify-content: flex-end; gap: 4px; padding: 8px 6px 4px; }
 .room-digits { display: flex; gap: 16px; padding: 8px 24px; font: var(--aloud); font-variant-numeric: tabular-nums; letter-spacing: 0.04em; color: var(--words); user-select: text; }
 
+.leaving { width: min(300px, calc(100vw - 16px)); }
+/* Why not there is read as well as all else. */
+.leaving-to:disabled :is(.ico, .room-called) { opacity: 0.5; }
+
 .elsewhere { max-height: min(320px, calc(100vh - 320px)); }
 
 .room-heads { flex: none; display: flex; }

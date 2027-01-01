@@ -160,6 +160,72 @@ fn only_what_was_written_by_hand_is_learned() {
     );
 }
 
+/// Only in these words can the person mean another session without `@`, so what was pasted is never among them.
+#[test]
+fn a_message_says_which_of_its_words_came_by_hand() {
+    let mut w = World::new();
+    let shop = w.all[0].space("Shop");
+    let talk = w.talk(shop);
+    let mut own = |does: &dyn Fn(&mut Desk)| {
+        does(&mut w.app.desk);
+        let before = w.app.ups.len();
+        w.app.desk.send(talk, None);
+        w.rest();
+        let said = w.app.ups[before..].iter().find_map(|up| match up {
+            Up::Do(Do { act: Act::Say { text, by_hand, .. }, .. }) => {
+                Some(by_hand.iter().map(|it| text[it.0..it.1].to_owned()).collect::<Vec<_>>())
+            }
+            _ => None,
+        });
+        said.expect("nothing was sent")
+    };
+    let letters = |d: &mut Desk, text: &str| {
+        let was = d.paper(talk).text.to_owned();
+        for (at, c) in text.char_indices() {
+            d.typed_by_hand(talk, &format!("{was}{}", &text[..at + c.len_utf8()]));
+        }
+    };
+    assert_eq!(own(&|d| letters(d, "ask the café 🍞 chat")), ["ask the café 🍞 chat"]);
+    assert!(own(&|d| d.typed(talk, "ask that chat")).is_empty(), "it came at once");
+    assert!(own(&|d| d.typed_by_hand(talk, "ask that chat")).is_empty(), "a guess that they took whole");
+    // Before it, behind it and in the middle of it.
+    assert_eq!(
+        own(&|d| {
+            letters(d, "look at ");
+            d.typed(talk, "look at wibbly wobbly words");
+            letters(d, " again");
+            d.typed_by_hand(talk, "look at wibbly xwobbly words again");
+            d.typed_by_hand(talk, "Look at wibbly xwobbly words again");
+        }),
+        ["Look at ", "x", " again"]
+    );
+    // What is pasted over what was written takes its place, and what is taken out again is gone.
+    assert!(
+        own(&|d| {
+            letters(d, "ask that chat");
+            d.typed(talk, "wibbly");
+        })
+        .is_empty()
+    );
+    assert_eq!(
+        own(&|d| {
+            letters(d, "ask it");
+            d.typed(talk, "ask wibbly it");
+            d.typed(talk, "ask it");
+        }),
+        ["ask it"]
+    );
+    // Words that come back into the box have been anywhere.
+    assert_eq!(
+        own(&|d| {
+            letters(d, "show me");
+            d.back_for(talk, &["Ada"], "wibbly wobbly words");
+            letters(d, "!");
+        }),
+        ["!"]
+    );
+}
+
 #[test]
 fn nothing_that_was_pasted_and_taken_out_again_is_on_the_disk() {
     let mut w = World::new();

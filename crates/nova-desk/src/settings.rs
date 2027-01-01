@@ -379,7 +379,9 @@ impl Desk {
             };
             let (tabs, sessions) = (self.closes_tabs_after(), self.settles_after());
             let (from, now) = (after(&Tidy::TABS, tabs), tabs.to_string());
-            all.insert(5, one(TABS, "Look", "Close tabs I have not used for", &about, Way::Menu, from, now));
+            let sooner =
+                if about.is_empty() && tabs > 0 { "Pages your agents are done with close at once" } else { &about };
+            all.insert(5, one(TABS, "Look", "Close tabs I have not used for", sooner, Way::Menu, from, now));
             let (from, now) = (after(&Tidy::SESSIONS, sessions), sessions.to_string());
             all.insert(6, one(SESSIONS, "Look", "Settle sessions I have not used for", &about, Way::Menu, from, now));
         }
