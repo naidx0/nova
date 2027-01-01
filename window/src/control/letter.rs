@@ -125,7 +125,7 @@ pub fn new(nova: &mut Nova) {
     if !begins(nova, Begins::New, None)
         && nova.desk.came().feeds().iter().any(|it| it.kind == nova_model::brain::Kind::Mail)
     {
-        nova.tell("The computer with your mailbox is away, or its Nova is too old to write letters");
+        nova.tell("The computer with your mailbox does not answer, or its Nova is too old to write letters");
     }
 }
 

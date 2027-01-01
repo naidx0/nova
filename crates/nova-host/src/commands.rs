@@ -342,7 +342,7 @@ fn deliver(w: &mut Write, wait: Wait, text: &str) -> Result<crate::acts::Then> {
         hold(w, owner, text)?;
         return Ok(None);
     }
-    crate::acts::next(w, owner, ItemId::new(), text, Who::Agent(owner))
+    crate::acts::by_itself(w, owner, |w| crate::acts::next(w, owner, ItemId::new(), text, Who::Agent(owner)))
 }
 
 fn is_helper(w: &Write, id: Uuid) -> Result<bool> {
@@ -484,7 +484,8 @@ pub fn tells_lost(w: &mut Write, lost: Vec<Lost>, soon: bool, orders: &mut Vec<(
         } else {
             let (id, text) = (ItemId::new(), format!("{text} {GOES_ON}"));
             crate::again::hears_lost(w, thing, id)?;
-            orders.extend(crate::acts::next(w, thing, id, &text, nova_model::Who::Agent(thing))?);
+            let goes = |w: &mut Write| crate::acts::next(w, thing, id, &text, nova_model::Who::Agent(thing));
+            orders.extend(crate::acts::by_itself(w, thing, goes)?);
         }
     }
     Ok(())

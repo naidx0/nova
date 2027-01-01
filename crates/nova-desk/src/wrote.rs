@@ -211,6 +211,16 @@ impl Desk {
         Some(id)
     }
 
+    /// Why it cannot go to its computer now, and nothing when it can. Of one to which a line is made nobody knows that it is away.
+    fn keeps_letter_here(&self, on: HostId) -> String {
+        let Some(h) = self.came_at(on) else { return words::COMPUTER_AWAY.into() };
+        match self.absent(h) {
+            Some(it) => it.says(),
+            None if self.hosts[h].reach == Reach::Here => String::new(),
+            None => words::connects(&self.nick(h)),
+        }
+    }
+
     fn asks_letter(&mut self, id: Uuid, did: Did) {
         let Some(it) = self.letter(id) else { return };
         let (on, says) = (it.on, it.it.says.clone());
@@ -226,22 +236,23 @@ impl Desk {
         let away = self.came_at(on).is_none_or(|h| self.away(h));
         let (asked, later) =
             (if away { None } else { self.ask_came(on, Of::Letter(id, did), AskBrain::Letter(ask)) }, self.now + LATER);
-        let wrong = self.came_at(on).map(|h| words::it_is_away(&self.nick(h))).unwrap_or_default();
+        let wrong = self.keeps_letter_here(on);
         let Some(it) = self.letter_mut(id) else { return };
-        match asked {
-            Some(ask) => {
-                it.asks = Some((ask, did));
-                if did == Did::Sends && !it.is_lost() {
-                    it.pressed = Some(it.it.says.clone());
-                }
-                it.missed &= did == Did::Keeps;
-                if !it.missed {
-                    it.wrong.clear();
-                }
-                it.typed.take_if(|_| did != Did::Begins);
-            }
+        if asked.is_some() && did == Did::Sends && !it.is_lost() {
+            it.pressed = Some(it.it.says.clone());
+        }
+        it.missed &= did == Did::Keeps;
+        if let Some(ask) = asked {
+            it.asks = Some((ask, did));
+            it.typed.take_if(|_| did != Did::Begins);
+        } else {
             // It stands in its fields, and goes there when that one is back.
-            None => (it.typed, it.wrong) = (Some(later), wrong),
+            it.typed = Some(later);
+        }
+        // While a line is made it waits in the link, which a letter says only when it has said before that it does not go. And
+        // that a press on Send did not arrive stays said.
+        if !it.missed && (asked.is_none() || !it.wrong.is_empty()) {
+            it.wrong = wrong;
         }
     }
 
@@ -577,6 +588,10 @@ impl Desk {
             }
             Ok(GotBrain::Letter(it)) => {
                 had.kept = Some(asks);
+                // Its computer has the words now. That a press on Send did not arrive stays said.
+                if did != Did::Rest && !had.missed {
+                    had.wrong.clear();
+                }
                 let clock = if let Stage::Holds(_) = it.stage { it.at } else { now };
                 self.letter_in(on, *it, clock);
             }
@@ -622,6 +637,12 @@ impl Desk {
         let soon = self.writes.all.iter_mut().filter(|it| it.on == on);
         let soon: Vec<_> = soon.filter_map(|it| it.soon.take().map(|_| it.it.id)).collect();
         soon.into_iter().for_each(|id| self.has_not_gone(id));
+        // The words that were on their way wait in the link. A line that is only being made is back in a moment.
+        if self.came_at(on).is_some_and(|h| self.away(h)) {
+            let wrong = self.keeps_letter_here(on);
+            let waits = |it: &&mut Letter| it.on == on && it.asks.is_some() && !it.missed;
+            self.writes.all.iter_mut().filter(waits).for_each(|it| it.wrong.clone_from(&wrong));
+        }
         self.letters_here(false);
     }
 
@@ -710,12 +731,14 @@ impl Desk {
                 continue;
             };
             // The line broke. When it is back the next look says what its engine heard of it.
-            let on = self.came_at(self.writes.all[n].on).map(|h| self.nick(h)).unwrap_or_default();
+            let wrong = self.keeps_letter_here(self.writes.all[n].on);
             let it = &mut self.writes.all[n];
             debug_assert!(it.asks == Some((ask, did)));
             it.asks = None;
             let stays = it.soon.take().is_some();
-            it.wrong = words::it_is_away(&on);
+            if !it.missed {
+                it.wrong = wrong;
+            }
             if did == Did::Keeps || it.it.says != Says::default() {
                 it.typed = Some(now + LATER);
             }

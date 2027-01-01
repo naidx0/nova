@@ -505,7 +505,7 @@ impl Host {
 
     /// The answer that Nova wrote to it before anybody asked. It lies in the box, and only the person sends it.
     fn drafted(self: &Arc<Self>, talk: i64) -> String {
-        let card = self.letters_of().ok().and_then(|all| all.get(&talk).copied());
+        let card = self.letters_of().ok().and_then(|all| all.get(&talk)?.last().copied());
         let card = card.and_then(|id| self.write(Keep::Soon, |w| w.decision(id)).ok().flatten());
         card.filter(|it| it.state == Decided::Open).map(|it| it.draft).unwrap_or_default()
     }

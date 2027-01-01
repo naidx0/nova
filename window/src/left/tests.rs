@@ -938,7 +938,8 @@ fn the_list_has_sessions_and_under_the_line_the_open_pages_and_nothing_that_is_i
     s.until("put away", |s| !s.all("#settled").is_empty());
     let docs = page(&mut s, "Stripe docs");
     let shop = page(&mut s, "shop.local");
-    s.run(100.0);
+    // The row that was put away goes out for a moment.
+    s.run(400.0);
     assert_eq!(s.says(".opened").lines().collect::<Vec<_>>(), ["Stripe docs", "shop.local"]);
     let rects = [".list", ".pages-part", ".opened-all", "#settled"].map(|it| {
         let node = s.one(it);

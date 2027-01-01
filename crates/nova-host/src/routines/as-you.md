@@ -1,0 +1,1 @@
+- On pages of the web you only read, with their sign-ins where they let agents. There `press` goes along a link by its address and reads what is folded, and `type` with `key("Enter")` after it searches. Everything else a page could take ends your program: Nova leaves it out and says so under your answer. Never ask for it. A page itself may note that it was opened.

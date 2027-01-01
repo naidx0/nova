@@ -896,8 +896,12 @@ impl Nova {
                         windows::left(self, road);
                         pages::crossing::left(self, road);
                     }
+                    if matches!(down, Down::Bye { .. }) {
+                        terminal::left(self, road);
+                    }
                     if matches!(&down, Down::Bye { words } if words != nova_model::COMING) {
                         talk::there::away(self, road);
+                        files::far::away(self, road);
                     }
                     if let Down::Welcome { host, .. } = &down {
                         // Before the answers that came along with it: they are of a line that was not known yet.
@@ -1014,10 +1018,15 @@ impl Nova {
         let voice = talk::voice::turn(self);
         let digits = rooms::turn(self);
         let shows = talk::there::turn(self);
+        let opens = files::far::gives_up(self);
         let mut outs: VecDeque<_> = std::mem::take(&mut self.early).into_iter().chain(self.desk.take()).collect();
         while let Some(out) = outs.pop_front() {
             match out {
                 Out::Show(Show::Note(words)) => self.tell(words),
+                Out::Show(Show::Missed { words, again: false }) => self.tell(words),
+                Out::Show(Show::Missed { words, again: true }) => {
+                    self.tell_with(words, "Do it now", |n| n.act(|d| d.do_missed()));
+                }
                 Out::Show(Show::Left(road)) => rooms::left(self, &road),
                 Out::Show(Show::Bound(thing)) => pages::bound(self, thing),
                 Out::Show(Show::Reads(of)) => {
@@ -1076,7 +1085,7 @@ impl Nova {
         let stands = crate::press::turn(self);
         self.lets_go = self.lets_go.filter(|at| self.clock < *at);
         let all = [note, stands, write, shell, writes, looks, going, comes, page, lent, digits, voice, held, letters];
-        let all = all.into_iter().chain([self.lets_go, again, shows]).flatten();
+        let all = all.into_iter().chain([self.lets_go, again, shows, opens]).flatten();
         self.flow.wakes(crate::start::LATER).into_iter().chain(all).reduce(f64::min)
     }
 

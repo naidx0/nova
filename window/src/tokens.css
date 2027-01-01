@@ -65,7 +65,7 @@
   --word: 180ms;
   /* What worked is done, asks or failed: its ring becomes the sign. */
   --turns: 180ms;
-  --shines: 1.9s linear infinite; --meant: 1.6s linear; --at-work: 2.4s linear infinite; --passes: 23s linear infinite; --shoots: 4.8s linear infinite; --runs: cubic-bezier(0.37, 0, 0.63, 1);
+  --shines: 1.9s linear infinite; --quick: 340ms; --breathes: 1.1s cubic-bezier(0.37, 0, 0.63, 1) infinite alternate; --meant: 1.6s linear; --at-work: 2.4s linear infinite; --passes: 23s linear infinite; --shoots: 4.8s linear infinite; --runs: cubic-bezier(0.37, 0, 0.63, 1);
   /* What changes by itself, while somebody only looks: a helper is done, one more comes. */
   --changes: 150ms;
   /* What was open waits so long for what is being pressed instead of it. */
