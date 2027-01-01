@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
 use nova_desk::{HERE, View, words};
-use nova_model::ThingId;
+use nova_model::{Kind, Profile, ThingId};
 use stencil_ui::{
     Document, Event, ExitTransition, ItemSelection, Key, NodeId, ScrollBehavior, ScrollBlock, Sheet, Tag, sheet, ui,
 };
@@ -81,7 +81,7 @@ pub fn ways(nova: &Nova, thing: ThingId) -> Vec<Way> {
     // Half a name that begins a site one knows means that site, as in every browser.
     let begins = |hit: &Hit| pages::bare(&hit.address).to_lowercase().starts_with(&typed.to_lowercase());
     let (sure, other): (Vec<_>, Vec<_>) =
-        pages::fits(nova, thing).into_iter().partition(|it| it.is == Is::Typed || begins(it));
+        pages::fits(nova, thing).into_iter().partition(|it| matches!(it.is, Is::Typed | Is::There(_)) || begins(it));
     // A file of the project is meant before a site that would be called so: `README.md`.
     let file = file(nova, thing, typed);
     let sure = sure.into_iter().filter(|it| file.is_none() || it.is != Is::Typed);
@@ -180,7 +180,9 @@ fn means(nova: &mut Nova, thing: ThingId, ways: Vec<Way>, to: usize) {
 
 /// The likeliest is a page: its site is near when Enter comes.
 pub fn nears(nova: &mut Nova, thing: ThingId) {
-    if let Some(Way::Page(hit)) = ways(nova, thing).into_iter().next() {
+    if let Some(Way::Page(hit)) = ways(nova, thing).into_iter().next()
+        && !matches!(hit.is, Is::There(_))
+    {
         pages::near(nova, &hit.address);
     }
 }
@@ -208,6 +210,20 @@ pub fn forget(nova: &mut Nova) {
     if nova.see::<Meant>().0.is_some() {
         *nova.my::<Meant>() = Meant::default();
     }
+}
+
+/// Ctrl and Enter on a page that is open already: a second time, here. False when something else is meant.
+pub fn goes_again(nova: &mut Nova, thing: ThingId) -> bool {
+    let ways = ways(nova, thing);
+    let Some(Way::Page(hit)) = ways.get(at(nova, thing, &ways)) else { return false };
+    if !matches!(hit.is, Is::There(_)) {
+        return false;
+    }
+    let (page, name) = (Kind::Page { url: hit.address.clone(), profile: Profile::Mine }, hit.name.clone());
+    forget(nova);
+    nova.act(|d| d.typed(thing, ""));
+    nova.act_then_type(|d| d.start(thing, page, &name));
+    true
 }
 
 /// Enter. False when it is for an agent.

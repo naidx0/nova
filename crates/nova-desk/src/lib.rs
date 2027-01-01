@@ -137,7 +137,7 @@ pub use plans::{Doing, Far, Under, far, goes, plan_says};
 pub use proof::{Changed, Proof, Ran as TestRun, Shows as Proves, Stand, Tests};
 pub use row::{Close, End, Is, Line, Message, Question, Reads, Row, Shot, Told};
 pub use servers::Added;
-pub use short::{command as command_name, name as short_name, one as one_word};
+pub use short::{command as command_name, name as short_name, one as one_word, page as page_name};
 pub use steers::BOX_KEYS;
 pub use swap::{Speaker, Swap};
 pub use takes::{Taker, memory};

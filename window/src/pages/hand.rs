@@ -211,9 +211,14 @@ pub fn waits_there(nova: &Nova, by: ThingId) -> bool {
     seen(nova).open.values().any(|it| waits(it) && it.hand.as_ref().is_some_and(|hand| hand.by == by))
 }
 
+/// Its agent said what only the person can do there, and waits.
+pub(super) fn wants_me(page: &super::Page) -> bool {
+    page.hand.as_ref().is_some_and(|h| h.turn.is_some())
+}
+
 /// The person has it, and the agent waits for them.
 pub(super) fn waits(page: &super::Page) -> bool {
-    page.held == Holder::Person || page.hand.as_ref().is_some_and(|h| h.turn.is_some())
+    page.held == Holder::Person || wants_me(page)
 }
 
 /// Nobody has it: an agent may work there.

@@ -396,5 +396,6 @@ impl Desk {
         }
         let new = self.new_tab(if page.file().is_some() { crate::Strip::Agent } else { crate::Strip::Browser });
         self.start_from(from, new, page, name);
+        self.places.stands_beside(View::Thing(new), View::Thing(from));
     }
 }

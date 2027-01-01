@@ -7760,12 +7760,12 @@ fn an_address_opens_a_page_and_words_start_an_agent_or_are_looked_for() {
     // A page that a page opens stands beside it on the strip, with the same sign-ins.
     let opened = w.app.desk.page_from(page, "https://bank.example/pay".into(), "bank.example", false).unwrap();
     w.rest();
-    assert_eq!(*w.tabs()[1].last().unwrap(), "bank.example");
+    assert_eq!(w.tabs()[1], ["stripe.example", "bank.example", "localhost:3000"]);
     let project = |id| w.app.desk.entry(id).unwrap().project.to_owned();
     assert_eq!(project(opened), project(page));
     w.app.desk.went(opened, "https://bank.example/done", "Paid");
     w.rest();
-    assert_eq!(*w.tabs()[1].last().unwrap(), "Paid");
+    assert_eq!(w.tabs()[1], ["stripe.example", "Paid", "localhost:3000"]);
     let kind = w.all[0].things().into_iter().find(|t| t.id == opened).unwrap().kind;
     assert_eq!(kind, mine("https://bank.example/done"));
     w.app.desk.settle(opened, true);

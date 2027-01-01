@@ -17,7 +17,7 @@ use crate::keys::here;
 use crate::left::change::guest;
 use crate::nova::{Nova, box_id};
 use crate::panes::OVER;
-use crate::press::{drawn, drawn_in, focus, hand, in_box, item, open, opens, press};
+use crate::press::{drawn, drawn_in, focus, hand, in_a_tab, in_box, item, open, opens, press};
 use crate::signs;
 use crate::signs::boxed::Of;
 use crate::start::Icon;
@@ -281,7 +281,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                         if works && ev.mods.primary {
                             hand(doc, move |n| send_as(n, thing, own, Some(How::Next)));
                         } else if new && ev.mods.primary {
-                            open(doc, move |n| send_behind(n, thing));
+                            hand(doc, move |n| if !fresh::goes_again(n, thing) { in_a_tab(n, Some(false), move |n| send_behind(n, thing)) });
                         } else {
                             open(doc, move |n| send(n, thing, own));
                         }

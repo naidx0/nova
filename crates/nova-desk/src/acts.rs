@@ -780,6 +780,7 @@ impl Desk {
             let new = self.new_tab(Strip::Browser);
             project.into_iter().for_each(|it| self.choose_project(new, it));
             self.start(new, kind, name);
+            self.places.stands_beside(View::Thing(new), View::Thing(opener));
             // As in every browser it is in the group of the page that it came from.
             if let Some(it) = self.bundle_of(opener) {
                 self.carries(new, Some(&it));

@@ -87,6 +87,11 @@ pub fn shows(doc: &mut Document, node: NodeId, icon: &Pixels) {
     draws(doc, node, icon, false);
 }
 
+/// The picture of the site at this address, when one was there before.
+pub fn known_icon<'a>(nova: &'a crate::nova::Nova, address: &str) -> Option<&'a Pixels> {
+    super::seen(nova).known.icon(address)
+}
+
 /// The sign of a program, which has nothing behind it.
 pub fn shows_free(doc: &mut Document, node: NodeId, icon: &Pixels) {
     draws(doc, node, icon, true);

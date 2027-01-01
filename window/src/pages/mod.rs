@@ -23,6 +23,8 @@ mod places_tests;
 pub use hand::page_of;
 #[cfg(test)]
 pub use known::SORTS as WALKS;
+#[cfg(test)]
+mod hour_tests;
 mod keys;
 /// The before and after of each change, which is built in the version before too.
 #[cfg(test)]
@@ -105,10 +107,11 @@ pub use behind::{key_of, large, lines, rests, shows};
 pub use brings::{Came, IMPORTED, brings, came, ends, has_imported, imported, marked, marks, misses_one};
 pub use does::{opens as says_why, was_slow};
 pub use fills::here as fills_here;
-pub use fresh::{End, HINT, all, fits, leads, look, mark, offer, takes};
+pub use fresh::{End, HINT, all, fits, icon, leads, look, mark, needs_me, offer, site, takes};
 pub use glass::{meet, shown, tells};
 pub use hand::{asked, cut, waits_there};
 pub use hits::{Hit, Is};
+pub use icon::known_icon;
 #[cfg(test)]
 pub use keys::{from_page, ours};
 pub use keys::{key, on_key_up, paged};
@@ -1264,7 +1267,9 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
             }
         }
         Says::Loading => {
-            (page.loading, page.trouble, page.load, page.refused) = (true, None, None, None);
+            // Files that came are told of until one is done with them. Of a page that was nothing but its file it is over.
+            page.load = page.load.take().filter(|_| page.came).and_then(loads::Load::stays);
+            (page.loading, page.trouble, page.refused) = (true, None, None);
             (page.unproven, page.has_kept, page.to_keep) = (false, false, None);
             page.took = None;
         }
@@ -1447,7 +1452,7 @@ pub fn needed(nova: &Nova) -> BTreeSet<ThingId> {
     let web = seen(nova);
     let asks = |page: &Page| page.asks.is_some() || page.wish.is_some() || page.starts.is_some();
     let comes = |page: &Page| page.load.as_ref().is_some_and(loads::comes);
-    let needs = |page: &Page| asks(page) || comes(page) || in_the_middle(web, page);
+    let needs = |page: &Page| asks(page) || hand::wants_me(page) || comes(page) || in_the_middle(web, page);
     web.open.iter().filter(|(_, page)| needs(page)).map(|(it, _)| *it).collect()
 }
 
