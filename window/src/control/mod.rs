@@ -1977,7 +1977,7 @@ fn settings(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) {
             </div>
             </div>
             <div class="set-page">
-                <div class="set-head" class:on-ribbon={ribbon} on:wheel={|doc: &mut Document, ev: &mut Event| over_head(doc, ev)}>if ribbon { <div class="ribbon" aria-hidden="true">{|doc: &mut Document, at| if now == List::SetUp { cards::grows(doc, at, Words::Beside, far) } else { crate::ribbon::lies(doc, at, Words::Beside) }}</div> }<h2>{if seeks { "Found" } else if now == List::SetUp && left == 0 && far.1 > 0 { "All set" } else { name }}</h2>
+                <div class="set-head" class:on-ribbon={ribbon} on:wheel={|doc: &mut Document, ev: &mut Event| over_head(doc, ev)}>if ribbon { <div class="ribbon" aria-hidden="true">{|doc: &mut Document, at| if now == List::SetUp { cards::grows(doc, at, Words::Head, far) } else { crate::ribbon::lies(doc, at, Words::Head) }}</div> }<h2>{if seeks { "Found" } else if now == List::SetUp && left == 0 && far.1 > 0 { "All set" } else { name }}</h2>
                     if now == List::Connected && !seeks {
                         if page.connected.found() && !checking {
                             <button id="copy-found" class="act bare need-quiet" on:click={press(connected::copies)}>"Copy results"</button>
