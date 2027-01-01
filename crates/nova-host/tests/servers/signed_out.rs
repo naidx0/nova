@@ -27,7 +27,9 @@ async fn a_word_from_another_computer_signs_out_of_a_service_once() {
     let _engine = Engine::start(at);
     let mut w = Window::open(at);
     let before = now();
-    let site = Orchard::open().await;
+    // This one lets in who signs in a second time. The other takes its code once and stops the test at a second one.
+    let said = json!({"id": "c1", "body": "Hello", "createdAt": super::came::ago(3), "author": {"name": "Ada"}});
+    let site = Orchard::linear(said).await;
     let id = site.signed_in(&mut w, at).await;
     let here = w.on.unwrap();
     // It is for another computer, or was said before the person signed in here.
@@ -47,7 +49,8 @@ async fn a_word_from_another_computer_signs_out_of_a_service_once() {
     says(&mut w, OutOf::All, here, said).await;
     assert_eq!(login(&w, id), Some(Login::Saved));
     let thread = w.thread().await;
-    assert_eq!(answer(&mut w, thread, "use orchard count {}").await, "Three apples");
+    let issues = answer(&mut w, thread, "use linear list_issues {}").await;
+    assert!(issues.contains("Never charge twice 12"), "{issues}");
 }
 
 /// Here the browser asks for a wider right, and what one had goes on until it has answered. Who signs out has neither.
