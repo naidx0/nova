@@ -225,6 +225,7 @@ fn paint_main(pr: Prim, p: vec2f, fp: vec2f) -> vec4f {
 	let most = max(v.x, max(v.y, v.z));
 	v += speck * rb[3].x * (0.35 + rb_ss(0.02, 0.5, lum)) * mix(0.45, 1.0, rb_ss(40.0, 200.0, min(css.x, css.y))) * rb_ss(0.0, 0.006, most);
 	v = clamp(v, vec3f(0.0), vec3f(1.0));
-	// As much of it is there as it is light: its dark end is what it lies on.
-	return vec4f(v, max(v.x, max(v.y, v.z)));
+	// As much of it is there as it is light: its dark end is what it lies on. But a deep orange has little blue, and may not take away
+	// that of its ground: no ground of ours is lighter than a quarter.
+	return vec4f(v, min(max(v.x, max(v.y, v.z)), 4.0 * min(v.x, min(v.y, v.z))));
 }
