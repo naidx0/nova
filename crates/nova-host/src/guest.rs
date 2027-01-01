@@ -659,6 +659,30 @@ mod tests {
         assert!(!words.contains("secret") && !words.contains("Private"), "{words}");
     }
 
+    /// A whole plan is told under its last step, with the files of all of them. Who came in between sees only what was done since:
+    /// each step says that for itself.
+    #[test]
+    fn no_item_tells_a_guest_what_a_plan_did_before_they_came() {
+        use nova_model::{Ended, RunId, Through, Wrote};
+        let thing = ThingId::new();
+        let wrote = |path: &str| Wrote { path: path.into(), added: 1, removed: 0, new: true };
+        let plan = Through {
+            from: 1,
+            turns: [RunId::new(); 2],
+            steps: 2,
+            helpers: 0,
+            took: 1,
+            files: vec![wrote("before.ts"), wrote("since.ts")],
+            unsure: 0,
+        };
+        let ended = Ended { wrote: vec![wrote("since.ts")], plan: Some(plan.into()), ..Ended::default() };
+        let item =
+            Item { id: ItemId::new(), thing, n: 9, rev: 1, at: 0, run: None, stands: None, body: Body::Ended(ended) };
+        let (_, items) = guest(thing, 5).items(vec![item]);
+        let words = serde_json::to_string(&items).unwrap();
+        assert!(words.contains("since.ts") && !words.contains("before.ts"), "{words}");
+    }
+
     #[test]
     fn gate_a_guest_never_sees_the_commands_a_session_waits_for() {
         let thing = ThingId::new();
