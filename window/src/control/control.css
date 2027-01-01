@@ -416,6 +416,8 @@
 .glass-slide { position: relative; width: 148px; height: 32px; border-radius: var(--r-pill); background: linear-gradient(105deg, var(--bundle-4), var(--bundle-3) 26%, var(--bundle-2) 46%, var(--bundle-1) 62%, var(--bundle-0) 82%, var(--words)); }
 .glass-way { position: absolute; left: 2px; right: 42px; top: 2px; bottom: 2px; transform: translateX(calc(var(--at) * 100%)); }
 .glass-knob { position: absolute; left: 0; top: 0; width: 40px; height: 28px; border-radius: var(--r-pill); }
+.settings-about.glass-none { display: none; }
+@media (prefers-reduced-transparency: reduce) { .settings-about.glass-none { display: block; } }
 .settings-about { display: block; overflow-wrap: anywhere; margin-top: 2px; font: var(--interface); color: var(--words3); }
 .programs .settings-line > span:first-child { overflow-wrap: anywhere; }
 .settings-goes { margin: 0; white-space: pre-wrap; }

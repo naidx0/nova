@@ -298,7 +298,7 @@ fn line(doc: &mut Document, at: NodeId, nova: &Nova, it: &Setting, within: &str)
     }
     let says = if own(it) { nova.desk.searches().0 } else { it.says(&it.now).to_owned() };
     ui!(retain doc, at =>
-        <div class="settings-line"><span>{name}</span>
+        <div class="settings-line"><span>{name}if key == GLASS { <span class="settings-about glass-none">"This screen shows no glass"</span> }</span>
             if it.way == Way::Several {
                 {|doc: &mut Document, at| {
                     let all = it.all.iter().enumerate().map(|(n, (to, says))| (format!("{id}-{to}"), says.clone(), n));
