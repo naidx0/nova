@@ -8,7 +8,7 @@ mod world;
 
 use nova_changes::{Shelf, Tools, find};
 use nova_model::{RunId, ThingId, changes::*};
-use std::{fs, path::Path, sync::Mutex};
+use std::{collections::BTreeSet, fs, path::Path, sync::Mutex};
 use world::*;
 
 /// What git writes of itself it writes for the whole test program.
@@ -152,6 +152,34 @@ fn the_first_turn_in_a_folder_without_git_makes_few_files_and_asks_little() {
         // One more says which git this is, once for all folders.
         assert!(first[2].0 <= first[1].0 + 1, "how often git was asked, with 1 file and with 400: {first:?}");
         assert!(first[2].1 <= 8, "files that were made, with `core.autocrlf={ends}`: {first:?}");
+    }
+}
+
+/// Git's own template for a new repository has sixteen files in it, and a person's can have hooks and a list of what is left out. The
+/// git folder that Nova makes for a folder without git is none of theirs, and it has to be there before the first turn.
+#[test]
+fn the_git_folder_that_nova_makes_has_nothing_of_a_template_in_it() {
+    let _alone = ALONE.lock().unwrap_or_else(|it| it.into_inner());
+    let w = World::plain();
+    for (path, text) in [("info/exclude", "*.txt\n"), ("hooks/post-index-change", "#!/bin/sh\n")] {
+        starts::write(&w.room.path().join("template"), path, text);
+    }
+    let template = w.room.path().join("template").display().to_string().replace('\\', "/");
+    w.write("a.txt", "one\n");
+    for own in ["", &template] {
+        if !own.is_empty() {
+            run(w.room.path(), &["config", "--global", "init.templateDir", own]);
+        }
+        let home = w.room.path().join(format!("another{}", own.len()));
+        let shelf = Shelf::new(home.clone(), || Some(Tools { git: find("git").unwrap(), gh: None }));
+        let book = shelf.book(&w.root).unwrap();
+        book.begins(w.thing, RunId::new()).unwrap();
+        let git = fs::read_dir(&home).unwrap().next().unwrap().unwrap().path().join("git");
+        let all = fs::read_dir(git).unwrap().map(|it| it.unwrap().file_name().into_string().unwrap());
+        assert_eq!(all.collect::<BTreeSet<_>>(), ["HEAD", "config", "objects", "refs"].map(str::to_owned).into());
+        let look = book.look(w.thing, Span::Folder, "").unwrap();
+        let files: Vec<_> = look.files.iter().map(|it| &*it.path).collect();
+        assert_eq!(files, ["a.txt"], "a list of a template hides nothing");
     }
 }
 
