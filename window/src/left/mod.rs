@@ -308,8 +308,8 @@ impl Area for Left {
         let turned = std::mem::replace(&mut self.slim, slim(nova)) != slim(nova);
         let about = |show: &Show| match show {
             Show::List | Show::Tabs | Show::Thing(_) | Show::Computers | Show::Control => true,
-            // Something was laid into the box of one that is not before the eyes.
-            Show::Box(id) => !unsent::is_seen(nova, *id),
+            // Something was laid into the box of one that is not before the eyes. A new tab has no row, whatever one types there.
+            Show::Box(id) => nova.desk.thing(*id).is_some() && !unsent::is_seen(nova, *id),
             _ => false,
         };
         let own = news.own::<Mine>() || news.own::<pages::Web>() || news.own::<edge::Edges>() || turned;
