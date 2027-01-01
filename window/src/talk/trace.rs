@@ -10,6 +10,7 @@ use stencil_ui::{Document, Event, NodeId, ui};
 use super::passed;
 use crate::areas::Area;
 use crate::float::Under;
+use crate::marks;
 use crate::news::News;
 use crate::nova::Nova;
 use crate::press::{hand, item, press};
@@ -133,13 +134,17 @@ fn whose(nova: &mut Nova, work: ThingId) {
         }
     }
     let now = nova.see::<Reads>().0.get(&work).copied();
-    let sign = |on| if on { Icon::Check } else { Icon::MessageSquare };
+    let sign = |on, is| if on { Icon::Check } else { is };
     let one = |id: ThingId, nova: &Nova| {
-        item(sign(now == Some(id)), nova.desk.name_then(id, "").to_owned(), move |n: &mut Nova| {
-            _ = n.my::<Reads>().0.insert(work, id)
-        })
+        item(
+            sign(now == Some(id), marks::of(nova, Some(id))),
+            nova.desk.name_then(id, "").to_owned(),
+            move |n: &mut Nova| _ = n.my::<Reads>().0.insert(work, id),
+        )
     };
-    let all = item(sign(now.is_none()), EVERYBODY, move |n: &mut Nova| _ = n.my::<Reads>().0.remove(&work));
+    let all = item(sign(now.is_none(), Icon::MessageSquare), EVERYBODY, move |n: &mut Nova| {
+        _ = n.my::<Reads>().0.remove(&work)
+    });
     let items = [all].into_iter().chain(who.into_iter().map(|id| one(id, nova))).collect();
     nova.menu(Under::Node(format!("trace-who-{work}")), "Whose messages", items);
 }

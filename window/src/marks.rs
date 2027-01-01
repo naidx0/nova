@@ -80,9 +80,13 @@ pub fn what(doc: &mut Document, at: NodeId, is: Icon, calls: bool) -> NodeId {
     draw(doc, at, if calls { Sign::NeedsYou } else { Sign::None }, is)
 }
 
-/// A picture for what this one is.
+/// A picture for what this one is. A session has the icon of whoever makes its agent, and Nova's own talk that of a talk.
 pub fn of(nova: &Nova, thing: Option<ThingId>) -> Icon {
-    thing.and_then(|it| nova.desk.thing(it)).map_or(Icon::MessageSquare, |it| kind(&it.kind))
+    let Some(it) = thing.and_then(|it| nova.desk.thing(it)) else { return Icon::MessageSquare };
+    match it.kind {
+        Kind::Thread { .. } if nova.desk.nova() != Some(it.id) => agent(nova.desk.provider(it.id)),
+        _ => kind(&it.kind),
+    }
 }
 
 /// A picture for what is seen of it.

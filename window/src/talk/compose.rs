@@ -46,7 +46,7 @@ fn letter(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, i: usize,
     let heard = [Some(it.says.clone()), state.clone()].into_iter().flatten().collect::<Vec<_>>().join(", ");
     ui!(retain doc, at => <span class="chip-letter" class:chip-comes={comes}>
         <button class="act chip" title={it.says.clone()} aria-label={format!("Open {heard}")} on:click={opens(move |n| if let Some(of) = of { control::reads(n, of) }).or_there(move |n| of.is_some_and(|of| control::table::goes_to(n, of)))}>
-            <span>{|doc: &mut Document, at| gives::sign(doc, at, nova, &it.feed)}</span><span class="fades">{&it.says}</span>if let Some(state) = &state { <span class="chip-says">{state}</span> }
+            <span>{|doc: &mut Document, at| gives::sign(doc, at, nova, &it.feed, &it.about)}</span><span class="fades">{&it.says}</span>if let Some(state) = &state { <span class="chip-says">{state}</span> }
         </button>
         <button class="icon chip-away" title="Take away" aria-label={format!("{}, take away", it.says)} on:click={press(move |n| { takes_away(n, thing, i); n.focus_box(); })}><i:{Icon::X12} class="small"/></button>
     </span>)

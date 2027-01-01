@@ -1781,7 +1781,7 @@ fn said(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, id: RowId
                         for (i, file) in others, key = i {
                             <span class="given">
                                 if let Some((it, of)) = given::letter(file) {
-                                    <button class="file along" title="Show in the Inbox" on:click={press::opens(move |n| control::reads(n, of))}><span>{|doc: &mut Document, at| crate::gives::sign(doc, at, nova, &it.feed)}</span><span class="fades">{&it.says}</span></button>
+                                    <button class="file along" title="Show in the Inbox" on:click={press::opens(move |n| control::reads(n, of))}><span>{|doc: &mut Document, at| crate::gives::sign(doc, at, nova, &it.feed, &it.about)}</span><span class="fades">{&it.says}</span></button>
                                 } else if let Some(along) = Along::of(file) {
                                     <button class="file along" title="Show on the drawing" on:click={press::opens(move |n| crate::plugs::shows(n, thing, &along))}><i:{given::of(nova, file)}/><span class="fades">{nova.desk.is_called(file)}</span></button>
                                 } else {
