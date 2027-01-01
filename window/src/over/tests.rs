@@ -420,7 +420,7 @@ fn its_keys_are_changed_in_settings_and_it_is_switched_off_there() {
     both(|b| b.refused = true);
     s.window.nova.my::<Asks>();
     s.run(100.0);
-    assert!(s.says(".settings-about").contains("Another program has these keys"));
+    assert!(s.says(".settings-about").contains("Another app uses this shortcut. Click to change it."));
     s.press("#over-on");
     assert!(!kept(&s).on && s.all("#over-keys").is_empty());
 }
@@ -547,7 +547,7 @@ fn one_page_leads_to_what_a_mac_has_to_allow_and_nobody_meets_it_unasked() {
     control::open(&mut s.window.nova, control::List::Computers);
     s.run(400.0);
     let text = s.says(".set-page");
-    for says in ["Computers", "See the screen", "Press for me", "Listen", "Press them once to try"] {
+    for says in ["Computers", "Screen Recording", "Accessibility", "Microphone", "Press it once to try"] {
         assert!(text.contains(says), "{says} in {text}");
     }
     let asked = |s: &Screen| s.window.nova.see::<rights::Page>().asked.clone();
@@ -568,7 +568,7 @@ fn one_page_leads_to_what_a_mac_has_to_allow_and_nobody_meets_it_unasked() {
     assert!(both(|b| b.tries));
     rights::tries(&mut s.window.nova);
     s.run(100.0);
-    assert_eq!(s.says("#right-try"), "That was it");
+    assert_eq!(s.says("#right-try"), "It works");
     // A Mac that opens Nova anew for a yes finds the page again. Whoever left it does not.
     assert!(kept(&s).allows);
     // One way out, as every page of the settings has it.
@@ -582,7 +582,7 @@ fn one_page_leads_to_what_a_mac_has_to_allow_and_nobody_meets_it_unasked() {
     both(|b| b.set.allows = true);
     rights::again(&mut s.window.nova);
     s.run(400.0);
-    assert!(s.says(".set-page").contains("See the screen"), "who was at it is");
+    assert!(s.says(".set-page").contains("Screen Recording"), "who was at it is");
     s.press("#settings-close");
     s.run(400.0);
     s.general();
@@ -615,7 +615,7 @@ fn each_press_on_what_a_mac_allows_leads_on_and_none_is_silent() {
     assert!(s.all("#right-listen button").is_empty());
     s.press("#right-see button");
     s.run(100.0);
-    assert!(s.says("#right-see").contains("Asked. Switch it on in System Settings"), "{}", s.says("#right-see"));
+    assert!(s.says("#right-see").contains("Turn it on in System Settings"), "{}", s.says("#right-see"));
     assert_eq!(s.says("#right-see button"), "Open System Settings");
     s.press("#right-see button");
     assert_eq!(s.window.nova.see::<rights::Page>().asked, [Right::See; 2], "that opens the page there once more");
@@ -624,7 +624,7 @@ fn each_press_on_what_a_mac_allows_leads_on_and_none_is_silent() {
     s.run(3_000.0);
     assert_eq!(s.says("#right-see button"), "Open System Settings");
     s.run(4_000.0);
-    assert_eq!(s.says("#right-see button"), "Ask the Mac again");
+    assert_eq!(s.says("#right-see button"), "Ask macOS again");
     assert!(s.window.nova.see::<rights::Page>().again.is_empty(), "only a press does that");
     s.press("#right-see button");
     s.run(100.0);
@@ -634,8 +634,8 @@ fn each_press_on_what_a_mac_allows_leads_on_and_none_is_silent() {
     s.window.nova.my::<rights::Page>().pretend_anew = true;
     s.run(1_200.0);
     s.run(1_200.0);
-    assert!(s.says("#right-see").contains("On, but this Nova has to open again"), "{}", s.says("#right-see"));
-    assert_eq!(s.says("#right-see button"), "Open Nova again");
+    assert!(s.says("#right-see").contains("On. Restart Nova to finish."), "{}", s.says("#right-see"));
+    assert_eq!(s.says("#right-see button"), "Restart Nova");
     s.press("#right-see button");
     assert!(s.window.nova.see::<rights::Page>().opens_again);
     s.window.nova.my::<rights::Page>().opens_again = false;
@@ -656,10 +656,10 @@ fn an_agent_that_may_not_see_the_screen_leads_the_person_to_the_page() {
     assert!(s.all(".right-says").is_empty());
     rights::wants(&mut s.window.nova, thing, Right::See);
     s.run(200.0);
-    assert_eq!(s.says(".right-says"), "This Mac does not show Nova the screen yet");
+    assert_eq!(s.says(".right-says"), "Nova can't see the screen yet");
     s.press(".right-shows");
     s.run(400.0);
-    assert!(s.says(".set-page").contains("See the screen"));
+    assert!(s.says(".set-page").contains("Screen Recording"));
     s.window.nova.my::<rights::Page>().pretend[0] = true;
     s.run(1_200.0);
     assert!(s.all(".right-says").is_empty(), "with the yes the line goes");
@@ -997,7 +997,11 @@ fn a_tab_stays_with_its_words_when_the_disk_does_not_take_them_for_the_new_windo
     both_run(&mut all);
     let [mut s, mut other] = all;
     assert_eq!(s.window.nova.desk.tabs().len(), 2, "it is back");
-    assert!(s.says(".note").contains("The tab stays"), "it says so: {:?}", s.says(".note"));
+    assert!(
+        s.says(".note").contains("Couldn't move the tab. The disk is full or can't be written to."),
+        "it says so: {:?}",
+        s.says(".note")
+    );
     other.run(64.0);
     // Beside it only the number of the sign in the dock is asked of the system.
     assert!(other.window.nova.gave_back && !other.window.nova.take_asks().is_empty(), "that window closes");
@@ -1536,7 +1540,7 @@ fn what_is_given_goes_to_a_session_in_the_list_of_another_window_too() {
     all[0].carries(from, (x, y));
     both_run(&mut all);
     assert_eq!((shows(&all[0]).1, shows(&all[1]).0), (0, 1), "that window shows it");
-    assert!(all[1].says(".gives-to").starts_with("Give to "), "{}", all[1].says(".gives-to"));
+    assert!(all[1].says(".gives-to").starts_with("Send to "), "{}", all[1].says(".gives-to"));
     all[0].key(Key::Escape, Modifiers::default());
     all[0].does(InputEvent::PointerUp { x, y, button, pointer, mods });
     both_run(&mut all);
@@ -1589,7 +1593,7 @@ fn a_file_goes_from_an_answer_into_another_window() {
     all[0].carries(from, (x, y));
     both_run(&mut all);
     assert_eq!((all[0].all(".carried").len(), all[1].all(".carried").len()), (0, 1), "it is seen where the hand is");
-    assert_eq!(all[1].says(".gives-to"), "Give to Till on one page");
+    assert_eq!(all[1].says(".gives-to"), "Send to Till on one page");
     all[0].does(InputEvent::PointerMove { x: 1460.0, y, pointer, mods });
     both_run(&mut all);
     assert_eq!((all[0].all(".carried").len(), all[1].all(".carried").len()), (1, 0), "between the two");
@@ -1679,7 +1683,9 @@ fn a_tab_stays_where_it_was_when_the_disk_of_the_other_window_does_not_take_it()
     both_run(&mut all);
     assert_eq!([names(&all[0]).len(), names(&all[1]).len()], [2, 2]);
     assert_eq!(all[0].window.nova.desk.paper(thing).text, "half a thought");
-    all[0].until("this one goes on", |s| s.says(".note").contains("The tab stays"));
+    all[0].until("this one goes on", |s| {
+        s.says(".note").contains("Couldn't move the tab. The disk is full or can't be written to.")
+    });
     all[0].say("say More");
     all[0].until("an answer", |s| s.says(".talk").contains("More"));
     std::fs::remove_dir(blocks).unwrap();

@@ -135,7 +135,7 @@ pub fn brings(nova: &mut Nova, file: PathBuf) {
                 () if it.pages.iter().any(|it| it.folder.is_some()) => "bookmarks",
                 () => "history",
             };
-            asks(n, format!("Bring in your {what}?"), name(&file), Some(file), it);
+            asks(n, format!("Import your {what}?"), name(&file), Some(file), it);
         },
     );
 }
@@ -152,13 +152,13 @@ pub(super) fn count(many: usize, what: &str) -> String {
 /// `184 passwords`, and how many the key store here did not take.
 pub(super) fn fitted(new: usize, lost: usize) -> String {
     let new = count(new, "passwords");
-    if lost == 0 { new } else { format!("{new}, {lost} did not fit") }
+    if lost == 0 { new } else { format!("{new}, {lost} couldn't be saved") }
 }
 
 /// The key store has only so much room for one site. What did not fit is still where it came from.
 pub(super) fn not_all(nova: &mut Nova, lost: usize) {
     let lost = count(lost, "passwords");
-    nova.tell(format!("{lost} did not fit into the key store of this computer. The file is still where it was"));
+    nova.tell(format!("{lost} couldn't be saved on this computer. The file wasn't moved."));
 }
 
 /// Nothing of it is kept before the person says so.
@@ -169,11 +169,11 @@ pub(super) fn asks(nova: &mut Nova, title: String, from: String, file: Option<Pa
     let comes: Vec<_> = comes.into_iter().filter(|it| it.0 > 0).map(|(many, what)| count(many, what)).collect();
     let sign = if file.is_some() { Icon::FileText } else { Icon::Globe };
     if comes.is_empty() {
-        return nova.no_way(sign, format!("There is nothing in {from} that Nova can bring in."));
+        return nova.no_way(sign, format!("Nothing to import from {from}."));
     }
     let mut stays: Vec<_> = it.stays.iter().map(|(what, many)| count(*many, what)).collect();
     if left > 0 {
-        stays.push(format!("{} of no website", count(left, "passwords")));
+        stays.push(format!("{} without a website", count(left, "passwords")));
     }
     let one = it.stays.iter().map(|it| it.1).sum::<usize>() + left == 1;
     let stays = (!stays.is_empty())
@@ -184,7 +184,7 @@ pub(super) fn asks(nova: &mut Nova, title: String, from: String, file: Option<Pa
         title,
         line,
         along: it.logins.is_some().then_some(concat!("Move the file to the ", bin!())),
-        yes: if file.is_some() { "Bring in" } else { "Bring over" },
+        yes: if file.is_some() { "Import" } else { "Import" },
         does: Box::new(move |n, yes| comes_in(n, file, it, yes)),
         ..Ask::default()
     });
@@ -264,7 +264,7 @@ pub(super) fn throws(nova: &mut Nova, file: &Path) {
     #[cfg(not(test))]
     let done = nova_pages::others::throw_away(file);
     if done.is_err() {
-        nova.tell(format!("{} is still where it was.", name(file)));
+        nova.tell(format!("{} wasn't moved.", name(file)));
     }
 }
 
@@ -276,7 +276,7 @@ pub(super) fn name(file: &Path) -> String {
 pub(super) fn button(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let comes = seen(nova).brings.comes;
     ui!(retain doc, at =>
-        <button id={BUTTON} class="act bare need-quiet" aria-haspopup="dialog" aria-busy={(comes > 0).to_string()} on:click={press(|n| set_up::open(n, BUTTON, true))}><i:plus/>"Bring over from a browser"</button>
+        <button id={BUTTON} class="act bare need-quiet" aria-haspopup="dialog" aria-busy={(comes > 0).to_string()} on:click={press(|n| set_up::open(n, BUTTON, true))}><i:plus/>"Import from a browser"</button>
     )
 }
 
@@ -339,7 +339,7 @@ fn forgets(nova: &mut Nova) {
     nova.yes_or_no(Ask {
         sign: Icon::Clock,
         title: "Remove imported history?".into(),
-        line: format!("{} go. Bookmarks stay.", count(seen(nova).known.imported(), "pages")),
+        line: format!("Removes {}. Bookmarks are kept.", count(seen(nova).known.imported(), "pages")),
         yes: "Remove",
         does: Box::new(|n, yes| {
             let files = web(n).known.forgets_imported();

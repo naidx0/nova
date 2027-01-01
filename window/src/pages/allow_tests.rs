@@ -71,7 +71,7 @@ fn a_service_asks_for_my_allow_in_a_tab_of_nova_and_then_i_am_back_where_i_press
     let (id, visit) = connects(&mut s, &site);
     assert!(s.window.nova.went.is_empty(), "no other browser opens");
     assert_eq!(s.window.nova.desk.over(), Over::Nothing, "it is in front");
-    assert_eq!(s.says("#allow-other"), "Use your other browser");
+    assert_eq!(s.says("#allow-other"), "Use your default browser");
     for at in [".tab.on .mark svg", ".opened.on .mark svg"] {
         let sign = stencil_icons::IconHandle { root: s.one(at) };
         assert_eq!(sign.current(&s.window.ui), Some(crate::start::Icon::Globe.any()), "{at}");
@@ -117,7 +117,7 @@ fn closing_its_tab_ends_the_sign_in_at_once_and_the_row_says_so() {
     s.press("#settings");
     s.press("#connections");
     s.run(300.0);
-    assert!(s.says(&row(id)).contains("You closed its page"), "{}", s.says(&row(id)));
+    assert!(s.says(&row(id)).contains("Sign-in page closed"), "{}", s.says(&row(id)));
     assert_eq!(s.act_says(&row(id)), "Sign in");
     s.acts(&row(id));
     s.until("its page again", |s| front(s) == Some(id));
@@ -125,7 +125,7 @@ fn closing_its_tab_ends_the_sign_in_at_once_and_the_row_says_so() {
     waits(&mut s, id);
     deny(&visit);
     s.until("it is over", |s| front(s).is_none());
-    s.until("why not", |s| s.says(&row(id)).contains("You did not allow Nova to connect."));
+    s.until("why not", |s| s.says(&row(id)).contains("You didn't allow Nova to connect."));
 }
 
 /// The Allow is given, and one closes the tab while it still says that it signs in.
@@ -154,7 +154,7 @@ fn cancel_in_its_row_closes_its_page() {
     waits(&mut s, id);
     s.press("#settings");
     s.press("#connections");
-    s.until("what is next", |s| s.says(&row(id)).contains("Press Allow in its tab"));
+    s.until("what is next", |s| s.says(&row(id)).contains("Click Allow in its tab"));
     s.acts(&row(id));
     s.until("its tab goes", |s| !s.window.nova.desk.has_tab(View::Allow(id)));
     s.run(100.0);
@@ -172,7 +172,7 @@ fn the_same_sign_in_goes_on_in_my_other_browser() {
     assert_eq!(s.window.nova.went, [visit.clone()], "the very same address");
     assert!(!s.window.nova.desk.has_tab(View::Allow(id)));
     assert_eq!(login(&s, id), Some(Login::Waiting), "it was not ended");
-    assert!(s.says(&row(id)).contains("Press Allow in your browser"), "{}", s.says(&row(id)));
+    assert!(s.says(&row(id)).contains("Click Allow in your browser"), "{}", s.says(&row(id)));
     allow(&visit);
     s.until("it is there", |s| s.says(&row(id)).contains("Connected"));
     s.opens(&row(id));
@@ -312,10 +312,10 @@ fn one_types_in_its_page_and_it_asks_in_its_own_place() {
     let (_, visit) = connects(&mut s, &site);
     s.run(100.0);
     assert_eq!(seen(&s.window.nova).allows.keyboard, Some(FIRST));
-    says(&mut s, FIRST, News::Failed("The page could not be loaded: there is no network.".into()));
+    says(&mut s, FIRST, News::Failed("Couldn't load the page: there is no network.".into()));
     s.run(100.0);
     assert_eq!(seen(&s.window.nova).allows.keyboard, None);
-    assert_eq!(s.says(".page-trouble p"), "The page could not be loaded: there is no network.");
+    assert_eq!(s.says(".page-trouble p"), "Couldn't load the page: there is no network.");
     assert_eq!(s.all("#allow-other").len(), 1);
     s.press("#allow-again");
     s.run(100.0);
@@ -328,7 +328,7 @@ fn one_types_in_its_page_and_it_asks_in_its_own_place() {
     // The service sends one back, and Nova does the rest.
     let back = visit.split(['?', '&']).find_map(|it| it.strip_prefix("redirect_uri=")).unwrap();
     says(&mut s, FIRST, News::Address(back.replace("%3A", ":").replace("%2F", "/") + "?code=pear"));
-    assert_eq!(s.says(".page-trouble"), "Signing you in");
+    assert_eq!(s.says(".page-trouble"), "Signing in");
     assert!(s.all("#allow-other").is_empty() && s.says(".allow-site b") == whose(&visit));
 }
 
@@ -352,7 +352,7 @@ fn pictures_of_a_sign_in() {
         let place = s.one(".page-lies");
         s.window.ui.set_style(place, "background: #f4f4f5");
         s.shots(&format!("allow-page-{look}"), &WIDE, 400.0);
-        says(&mut s, FIRST, News::Failed("The page could not be loaded: there is no network.".into()));
+        says(&mut s, FIRST, News::Failed("Couldn't load the page: there is no network.".into()));
         s.shots(&format!("allow-trouble-{look}"), &WIDE, 400.0);
         s.window.ui.set_viewport(1440.0, 900.0, 2.0);
         s.press("#allow-again");

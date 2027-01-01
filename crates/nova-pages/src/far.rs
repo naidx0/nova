@@ -64,7 +64,7 @@ pub fn says(wants: &Wants, got: Result<Part, Lacks>) -> Says {
         Err(Lacks::Gone) => return no(404, "Not Found"),
         Err(Lacks::Shut) => return no(403, "Not beside it"),
         Err(Lacks::TooLarge) => return no(413, "Too Large"),
-        Err(Lacks::Away) => return no(504, "Its computer is away"),
+        Err(Lacks::Away) => return no(504, "Its computer is offline"),
     };
     let mut head = vec![
         ("Cache-Control", "no-store".into()),

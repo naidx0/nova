@@ -355,7 +355,7 @@ impl Page {
         self.shared.note(|board| {
             let only_reads = board.only_reads();
             if only_reads && board.left.is_none() {
-                board.leaves("Keep the file", address, "");
+                board.leaves("Save the file", address, "");
             }
             !only_reads
         })

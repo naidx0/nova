@@ -106,9 +106,9 @@ impl Took {
     /// `Took 14.8 s. The net took 0.9, the page's own work 11.2. This Mac was busy.`
     pub fn says(&self) -> String {
         let parts = [
-            ("the page's own work", self.page),
-            ("the net", self.net),
-            ("a question to you", self.person),
+            ("the page itself", self.page),
+            ("the network", self.net),
+            ("waiting for you", self.person),
             ("Nova", self.engine),
         ];
         let mut parts: Vec<_> = parts.into_iter().filter(|it| it.1 >= 100).collect();

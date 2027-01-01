@@ -171,7 +171,10 @@ fn a_browser_that_gives_nothing_says_so_in_its_line_and_one_can_try_again() {
     s.press("#set-chrome");
     s.until("the tick", |s| !s.all("#set-chrome .set-tick").is_empty());
     assert!(s.says("#set-chrome").contains("1 bookmark"));
-    assert!(s.says("#set-chrome").contains("Not all could be read"), "a tick alone would say too much");
+    assert!(
+        s.says("#set-chrome").contains("Some data couldn't be read. Close the browser and try again"),
+        "a tick alone would say too much"
+    );
 }
 
 /// Its Bookmarks could be read, and there are none.
@@ -181,7 +184,7 @@ fn a_browser_with_nothing_in_it_says_that_and_is_no_fault() {
     opened(&mut s);
     s.press("#set-chrome");
     s.until("the tick", |s| !s.all("#set-chrome .set-tick").is_empty());
-    assert!(s.says("#set-chrome").contains("Nothing there"), "{}", s.says("#set-chrome"));
+    assert!(s.says("#set-chrome").contains("Nothing found"), "{}", s.says("#set-chrome"));
 }
 
 /// "It's not the one I want for sure." Edge is on every Windows, whoever uses it or not. What the person opens their links with
@@ -217,11 +220,11 @@ fn a_browser_shows_its_own_sign_and_one_that_has_none_only_its_name() {
     assert_eq!(
         s.each(".set-up .set-name"),
         [
-            "Bring over everything",
+            "Import everything",
             "Chrome",
             "Edge",
             "Passwords",
-            "A file",
+            "From a file",
             "Import sessions",
             "Another computer",
             "A service",
@@ -340,7 +343,12 @@ fn a_folder_that_nova_may_not_look_into_leaves_the_file_to_me() {
     web(&mut s.window.nova).brings.downloads = None;
     opened(&mut s);
     asked(&mut s);
-    assert!(!s.says("#set-passwords-part").contains("Nova sees"), "{}", s.says("#set-passwords-part"));
+    assert!(
+        !s.says("#set-passwords-part")
+            .contains("Nova can't show reviews, checks and pull requests until you sign in again."),
+        "{}",
+        s.says("#set-passwords-part")
+    );
     s.press("#set-choose");
     assert_eq!(s.window.nova.take_dialogs().len(), 1);
 }
@@ -687,7 +695,7 @@ fn who_has_been_to_twenty_pages_has_settled_in() {
             continue;
         }
         s.press("#settings");
-        s.until("who is here", |s| s.says(".card-wide .card-head") == "Your bookmarks and sites");
+        s.until("who is here", |s| s.says(".card-wide .card-head") == "Import bookmarks and history");
     }
 }
 
@@ -695,6 +703,6 @@ fn who_has_been_to_twenty_pages_has_settled_in() {
 fn offers_quietly(s: &mut Screen) {
     s.press("#settings");
     s.until("who is here", |s| !s.all("#card-bookmarks").is_empty());
-    assert_ne!(s.says(".card-wide .card-head"), "Your bookmarks and sites");
+    assert_ne!(s.says(".card-wide .card-head"), "Import bookmarks and history");
     assert_eq!(s.says("#card-bookmarks .act"), "Bring over");
 }

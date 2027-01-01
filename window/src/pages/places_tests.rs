@@ -136,7 +136,7 @@ fn a_right_press_hides_one_and_undo_or_the_menu_has_it_back() {
     let mut s = been();
     for name in ["maps.example", "Soup"] {
         s.press_with(site(&s, name), PointerButton::Secondary);
-        s.choose("Do not show");
+        s.choose("Hide");
         s.run(300.0);
         assert!(!row(&s).contains(&name.to_owned()), "{:?}", row(&s));
         assert!(seen(&s.window.nova).known.is_marked("https://soup.example/"), "it stays a bookmark");
@@ -145,11 +145,11 @@ fn a_right_press_hides_one_and_undo_or_the_menu_has_it_back() {
         assert_eq!(row(&s), ALL);
     }
     s.press_with(site(&s, "news.example"), PointerButton::Secondary);
-    s.choose("Do not show");
+    s.choose("Hide");
     let file = s.window.nova.data.join("window/new-tab");
     s.until("it is written down", |_| std::fs::read_to_string(&file).is_ok_and(|it| it.contains("news.example")));
     s.press(".pane.on .sites-more");
-    s.choose("Show the hidden ones");
+    s.choose("Show hidden sites");
     s.run(300.0);
     assert_eq!(row(&s), ALL);
 }
@@ -158,7 +158,10 @@ fn a_right_press_hides_one_and_undo_or_the_menu_has_it_back() {
 fn what_stands_there_is_chosen_at_the_end_of_the_row_and_stays_so() {
     let mut s = been();
     s.say("say The first one");
-    s.until("an answer", |s| s.says(".answer").contains("The first one") && s.window.nova.desk.running().is_empty());
+    s.until("an answer", |s| {
+        s.says(".answer").contains("The first message was sent with the earlier text. This one wasn't.")
+            && s.window.nova.desk.running().is_empty()
+    });
     // What has a tab is not offered.
     let talk = s.window.nova.desk.tab().unwrap().id;
     new_tab(&mut s, Strip::Agent);
@@ -209,7 +212,7 @@ fn imported_history_goes_with_one_yes_and_what_i_did_here_stays() {
     s.run(300.0);
     assert_eq!(s.says(".yes-title"), "Remove imported history?");
     // Soup is one as well: they were there 90 times.
-    assert_eq!(s.says(".yes-line"), "3 pages go. Bookmarks stay.");
+    assert_eq!(s.says(".yes-line"), "Removes 3 pages. Bookmarks are kept.");
     assert!(!seen(&s.window.nova).known.like("raw", now(), 9).is_empty(), "nothing before I say so");
     s.press("#yes");
     s.until("the tick", |s| s.says(".yes-done") == "Done");
@@ -322,7 +325,7 @@ fn a_hidden_site_does_not_come_back_by_a_bookmark_that_came_over() {
     _ = known.brought(vec![over("https://news.example/today", Some("Old"))], now());
     s.run(100.0);
     s.press_with(site(&s, "news.example"), PointerButton::Secondary);
-    s.choose("Do not show");
+    s.choose("Hide");
     s.run(300.0);
     assert_eq!(row(&s), ["Bread", "maps.example", "shop.example", "Soup"]);
 }
@@ -506,7 +509,7 @@ fn film_of_the_row_of_sites() {
     takes(&mut s, 110);
     s.press_with(site(&s, "maps.example"), PointerButton::Secondary);
     takes(&mut s, 40);
-    s.choose("Do not show");
+    s.choose("Hide");
     takes(&mut s, 60);
     s.press("#note-undo");
     takes(&mut s, 60);

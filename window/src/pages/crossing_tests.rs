@@ -157,15 +157,19 @@ fn only_what_has_its_tick_comes_over_and_one_yes_at_the_other_computer_gives_it(
     let (mut a, mut b) = two();
     assert!(b.says(LINE).contains("From Desk") && b.says(LINE).contains("Bring over"), "{}", b.says(LINE));
     asks(&mut a, &mut b);
-    assert_eq!(a.says(".yes-title"), "Give your passwords to Laptop?");
-    assert!(a.says(".yes-line").contains("also after you remove that computer"), "{}", a.says(".yes-line"));
+    assert_eq!(a.says(".yes-title"), "Send your passwords to Laptop?");
+    assert!(
+        a.says(".yes-line").contains("They stay on that computer even if you remove it from Nova"),
+        "{}",
+        a.says(".yes-line")
+    );
     assert_eq!(a.says("#yes"), "Give 4");
     // An Enter that was meant for something else is no yes and no no.
     a.key(stencil_ui::Key::Enter, Default::default());
     a.run(300.0);
     assert_eq!(a.says("#yes"), "Give 4");
     assert_eq!(web(&mut a.window.nova).signed.hello.1, 0);
-    assert!(a.says("#yes-group-0").contains("Banks and mail"), "{}", a.says("#yes-picks"));
+    assert!(a.says("#yes-group-0").contains("Banking and email"), "{}", a.says("#yes-picks"));
     assert_eq!(a.each("[id^=\"yes-pick-0-\"] .yes-pick-name"), ["bank.example", "mail.example"]);
     assert!(b.says(LINE).contains("Say yes on Desk") && nothing(&mut b), "{}", b.says(LINE));
 
@@ -211,7 +215,7 @@ fn nothing_goes_while_hello_does_not_open_and_the_question_stays() {
     hello(&mut a, [Hello::Closed, opens()]);
     a.press("#yes");
     a.run(300.0);
-    assert!(a.says(".yes-line.wrong").contains("did not open, so nothing went"), "{}", a.text());
+    assert!(a.says(".yes-line.wrong").contains("didn't confirm, so nothing was sent"), "{}", a.text());
     both(&mut a, &mut b, "it still waits", |_, b| b.says(LINE).contains("Say yes on Desk"));
     assert!(nothing(&mut b));
     assert_eq!(a.says("#yes"), "Give 3", "the tick is still away");
@@ -327,7 +331,7 @@ fn a_computer_that_got_some_keeps_them_and_that_stands_beside_remove() {
     }
     // It said "4 passwords" before. That was how many went the last time, and so it was less than it has as soon as something
     // went twice, and nothing at all in a window that did not send them. So it names no number any more.
-    assert_eq!(a.says(".device-keeps"), "It has passwords from here and keeps them");
+    assert_eq!(a.says(".device-keeps"), "It has passwords from this computer and keeps them");
 }
 
 /// The engine here began anew while the question stood there, or it asks once more, and now it is another computer that
@@ -718,7 +722,7 @@ fn what_went_comes_to_its_end_while_the_next_one_asks() {
     let (no, ..) = went(&s).pop().expect("they went");
     asked(&mut s, &wants("Studio").1);
     took(&mut s, no);
-    assert_eq!(s.says(".yes-title"), "Give your passwords to Studio?");
+    assert_eq!(s.says(".yes-title"), "Send your passwords to Studio?");
     let keeps = |of: &str| crossing::keeps(&s.window.nova, of).is_some();
     assert!(keeps("Office PC") && !keeps("Studio"));
 }
@@ -737,8 +741,7 @@ fn a_computer_that_may_have_got_them_counts_as_one_that_has_them() {
         if breaks {
             bye(&mut s, HERE);
         }
-        let late =
-            nova_model::No { code: nova_model::NoCode::Missing, words: "Nobody waits for that any more.".into() };
+        let late = nova_model::No { code: nova_model::NoCode::Missing, words: "This request has expired.".into() };
         s.window.nova.hear(HERE, vec![Down::Got { id: no, got: Err(late) }]);
         s.run(300.0);
         assert!(s.text().contains("does not wait any more"), "{}", s.text());
@@ -794,7 +797,7 @@ fn no_password_goes_while_the_system_does_not_say_whether_it_can_ask() {
     a.press("#yes");
     a.run(300.0);
     assert!(went(&a).is_empty(), "they went");
-    assert!(a.says(".yes-line.wrong").contains("did not open, so nothing went"), "{}", a.text());
+    assert!(a.says(".yes-line.wrong").contains("didn't confirm, so nothing was sent"), "{}", a.text());
     assert!(nothing(&mut b));
     hello(&mut a, [Hello::NotThere]);
     a.press("#yes");
@@ -837,7 +840,7 @@ struct Shut(signed::Memory, std::cell::RefCell<Option<Vec<&'static str>>>);
 impl Keys for Shut {
     fn read(&self, of: &str) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>, String> {
         let shut = self.1.borrow().as_ref().is_some_and(|it| it.is_empty() || it.contains(&of));
-        if shut { Err("It gave no answer.".into()) } else { self.0.read(of) }
+        if shut { Err("No response.".into()) } else { self.0.read(of) }
     }
     fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
         self.0.write(of, bytes)
@@ -864,7 +867,7 @@ fn a_key_store_that_cannot_be_read_is_not_one_without_passwords() {
     both(&mut a, &mut b, "what it has", |_, b| b.says(LINE).contains("passwords"));
     let wrong = |b: &Screen| {
         let says = b.says(LINE);
-        assert!(says.contains("The passwords on Desk could not be read") && says.contains("Try again"), "{says}");
+        assert!(says.contains("Couldn't read The passwords on Desk") && says.contains("Try again"), "{says}");
     };
     wrong(&b);
     let opens = keys.1.take();
@@ -888,12 +891,12 @@ fn the_question_says_how_many_sites_could_not_be_read_and_the_others_go() {
     both(&mut a, &mut b, "how many there are", |_, b| b.says(LINE).contains("3 passwords"));
     asks(&mut a, &mut b);
     assert_eq!(a.says("#yes"), "Give 3");
-    assert!(a.says(".yes-line").contains("1 site could not be read"), "{}", a.says(".yes-line"));
+    assert!(a.says(".yes-line").contains("Couldn't read 1 site"), "{}", a.says(".yes-line"));
     hello(&mut a, [Hello::Closed, opens()]);
     a.press("#yes");
     a.run(300.0);
     let says = a.says(".yes-line.wrong");
-    assert!(says.contains("did not open") && says.contains("1 site could not be read"), "{says}");
+    assert!(says.contains("did not open") && says.contains("Couldn't read 1 site"), "{says}");
     a.press("#yes");
     both(&mut a, &mut b, "they came", |_, b| !b.all("#set-over-0 .set-tick").is_empty());
     assert!(b.says(LINE).contains("3 passwords"), "{}", b.says(LINE));
@@ -1024,7 +1027,11 @@ fn nothing_is_kept_while_the_system_does_not_say_whether_it_can_seal() {
         b.press(LINE);
         b.run(300.0);
         let says = b.says(LINE);
-        assert!(says.contains("nothing was kept") && says.contains("Try again"), "{before}: {says}");
+        assert!(
+            says.contains("This response wasn't for this window, so nothing was saved. Try again.")
+                && says.contains("Try again"),
+            "{before}: {says}"
+        );
         assert_eq!(brings(&b), 0, "nobody is asked for what could not be kept");
         hello(&mut b, [opens()]);
         asks(&mut a, &mut b);
@@ -1060,7 +1067,7 @@ fn that_a_computer_got_some_is_known_in_every_window() {
     took(&mut other, no);
     one.run(64.0);
     let keeps = |s: &Screen| crossing::keeps(&s.window.nova, "Office PC");
-    let says = Some("It has passwords from here and keeps them".to_owned());
+    let says = Some("It has passwords from this computer and keeps them".to_owned());
     assert_eq!((keeps(&one), keeps(&other)), (says.clone(), says.clone()));
     drop(other);
     assert_eq!(keeps(&one.again()), says, "also after Nova was closed");
@@ -1078,7 +1085,7 @@ fn a_question_that_comes_from_another_computer_by_itself_is_none() {
     assert!(s.all("#yes-picks").is_empty(), "{}", s.text());
     s.window.nova.hear(HERE, vec![Down::Passwords(ask.clone())]);
     s.run(300.0);
-    assert_eq!(s.says(".yes-title"), "Give your passwords to Office PC?");
+    assert_eq!(s.says(".yes-title"), "Send your passwords to Office PC?");
     s.window.nova.hear(NOBODY, vec![Down::PageCut { id: ask.id }]);
     s.run(300.0);
     assert_eq!(s.all("#yes-picks").len(), 1);
@@ -1112,7 +1119,11 @@ fn banks_and_mail_are_seen_first_and_hundreds_of_others_are_one_line() {
     // A key that nobody can seal for gets nothing, and the reason stands there.
     s.press("#yes");
     s.run(300.0);
-    assert!(s.says(".yes-line.wrong").contains("did not ask in a way that Nova knows"), "{}", s.text());
+    assert!(
+        s.says(".yes-line.wrong").contains("Nova didn't understand the request. Update Nova on that computer."),
+        "{}",
+        s.text()
+    );
 }
 
 /// A new computer beside the old one, from its first page: one press here, one there, one here.
@@ -1168,7 +1179,7 @@ fn one_press_brings_the_passwords_and_all_else_that_is_new_there() {
     both(&mut a, &mut b, "both", |_, b| b.text().contains("From Desk: soup and 1 new password"));
     b.press("#over-choose-0");
     b.run(500.0);
-    assert_eq!((b.says("#yes-along"), b.says("#yes")), ("The passwords too".into(), "Bring over 1".into()));
+    assert_eq!((b.says("#yes-along"), b.says("#yes")), ("Also passwords".into(), "Bring over 1".into()));
     b.press("#yes-along");
     b.press("#yes");
     both(&mut a, &mut b, "the soup", |_, b| b.text().contains("soup came over"));
@@ -1194,7 +1205,7 @@ fn leaving_a_list_leaves_no_passwords_that_it_does_not_name() {
     both(&mut a, &mut b, "the soup", |_, b| b.text().contains("From Desk: soup"));
     b.press("#over-choose-0");
     b.run(500.0);
-    assert_eq!((b.all("#yes-along").len(), b.says("#yes-no")), (0, "Leave them".into()));
+    assert_eq!((b.all("#yes-along").len(), b.says("#yes-no")), (0, "Don't import".into()));
     b.press("#yes-no");
     b.run(500.0);
     a.run(400.0);
@@ -1277,7 +1288,7 @@ fn pictures_of_passwords_that_could_not_be_read() {
         s.window.nova.act(|d| _ = d.set("frame", "night"));
         s.run(600.0);
     }
-    both(&mut a, &mut b, "what it has", |_, b| b.says(LINE).contains("could not be read"));
+    both(&mut a, &mut b, "what it has", |_, b| b.says(LINE).contains("couldn't be loaded"));
     b.shots("unread-1-none-of-them", &SIZES, 400.0);
     b.window.ui.set_viewport(1440.0, 900.0, 2.0);
     b.run(300.0);

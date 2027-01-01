@@ -1681,7 +1681,7 @@ impl Page {
                 // Where a site proves nothing the page of the engine has the only way on, so Nova lays nothing over it.
                 if let Some(why) = trouble.filter(|it| *it != UNPROVEN) {
                     page.missed.borrow_mut().1 = true;
-                    page.tell(News::Failed(format!("The page could not be loaded: {why}.")));
+                    page.tell(News::Failed(format!("Couldn't load the page: {why}.")));
                 }
                 Ok(())
             });
@@ -2295,23 +2295,23 @@ fn reason(text: &str) -> Option<String> {
     Some(it["error"]["message"].as_str().or(it["message"].as_str())?.into())
 }
 
-const UNPROVEN: &str = "the site cannot prove who it is";
+const UNPROVEN: &str = "the site's identity couldn't be verified";
 
 fn trouble(why: COREWEBVIEW2_WEB_ERROR_STATUS) -> &'static str {
     match why {
-        COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED => "there is no site by that name",
+        COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED => "the site doesn't exist",
         // The engine says "unknown" when nothing listens at the other end.
         COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT
         | COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE
-        | COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN => "the site does not answer",
+        | COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN => "the site isn't responding",
         COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT => "it took too long",
         COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED => "this computer is offline",
-        COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET => "the connection broke",
+        COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET => "the connection was lost",
         COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_COMMON_NAME_IS_INCORRECT
         | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED
         | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_REVOKED
         | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID => UNPROVEN,
-        _ => "something went wrong on the way",
+        _ => "the connection failed",
     }
 }
 

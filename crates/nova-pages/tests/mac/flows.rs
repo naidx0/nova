@@ -168,7 +168,7 @@ fn a_page_that_does_not_come_says_why_and_the_one_before_is_still_there() {
     let gone = format!("http://127.0.0.1:{shut}/");
     w.clear();
     w.pages.go(page, &gone);
-    w.hears(page, &News::Failed("The page could not be loaded: the site does not answer.".into()));
+    w.hears(page, &News::Failed("Couldn't load the page: the site isn't responding.".into()));
     w.hears(page, &News::Address(gone.clone()));
     w.hears(page, &News::CanGo { back: true, forward: false });
     // Again means the one that did not come.
@@ -463,7 +463,7 @@ fn a_site_that_proves_nothing_opens_when_the_person_says_so_and_only_as_it_was()
     w.clear();
     w.pages.go(page, &at);
     w.until("that it proves nothing", unproven);
-    w.hears(page, &News::Failed("The page could not be loaded: the site cannot prove who it is.".into()));
+    w.hears(page, &News::Failed("Couldn't load the page: the site's identity couldn't be verified.".into()));
     w.clear();
     w.pages.anyway(page);
     w.hears(page, &News::Loaded { ok: true });
@@ -1761,7 +1761,7 @@ fn with_memory_to_spare_every_tab_stays_as_it_is() {
     w.pages.place(tabs[0], None);
     w.hears(tabs[0], &News::Asleep(true));
     // The ones used longest ago go first, one after the other.
-    w.until("its program ended", || w.pages.weighs(tabs[1]).is_none());
+    w.until("the agent closed", || w.pages.weighs(tabs[1]).is_none());
     w.pages.place(tabs[1], room.place());
     w.hears(tabs[1], &News::Loading);
 }
