@@ -68,11 +68,12 @@ fn goes_to_all(agent: &Value, press: &str, says: [&str; 2], here: &str, there: &
         assert!(first(&laptop).is_empty() && !desk.log().contains("signs out"), "first comes the answer");
         laptop.press(answer);
         laptop.until("its command here", |s| first(s) == [here]);
-        assert!(laptop.all(".yes-all:not(.closing)").is_empty(), "one answer is enough");
+        laptop.until("the question has gone", |s| s.all(".yes-all").is_empty());
         if all {
             laptop.until("and at the other computer", |_| desk.log().lines().any(|it| it.ends_with(there)));
         }
         rests(&mut laptop);
+        assert!(laptop.all(".yes-all").is_empty(), "one answer is enough");
         assert_eq!(desk.log().matches("signs out").count(), usize::from(all), "{answer}: {}", desk.log());
     }
 }

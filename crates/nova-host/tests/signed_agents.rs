@@ -287,6 +287,7 @@ async fn one_plan_of_an_agent_is_signed_out_of_and_the_others_stay() {
 
     // Its program says that it did, and is still in.
     agents(at, &[with(omp(&[gpt]), "leaves", "never")]);
+    looks(&mut w).await;
     says(&mut w, of("openai-codex"), nova_store::now()).await;
     w.until("it stays", |w| order(w, &of("openai-codex")).unwrap().stays).await;
 
