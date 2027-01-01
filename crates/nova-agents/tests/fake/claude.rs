@@ -227,6 +227,12 @@ impl Claude {
         self.used = SHORT;
         send(json!({"type": "system", "subtype": "compact_boundary", "session_id": "s1",
             "compact_metadata": {"trigger": trigger, "pre_tokens": USED, "post_tokens": SHORT}}));
+        let says = "This session is being continued from a previous conversation that ran out of context. The summary below \
+            covers the earlier portion of the conversation.\n\nSummary:\nThey said hello.";
+        send(
+            json!({"type": "user", "isSynthetic": true, "isReplay": false, "session_id": "s1", "parent_tool_use_id": null,
+            "message": {"role": "user", "content": says}}),
+        );
     }
 
     fn over(&mut self, more: Value) {

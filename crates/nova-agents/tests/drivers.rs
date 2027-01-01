@@ -3327,6 +3327,33 @@ async fn its_memory_gets_shorter_when_it_is_asked_and_it_says_when_not() {
     });
 }
 
+/// From how much to how much, and what it still knows, as far as its program says it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn it_says_from_how_much_to_how_much_and_what_it_still_knows() {
+    every!(talk {
+        if !shortens(talk.name) {
+            return;
+        }
+        talk.say("hello").await;
+        talk.turn().await;
+        talk.holds(105).await;
+        talk.shorten().await;
+        let mut all = String::new();
+        while let Some(event) = talk.next().await {
+            all += &format!("{event:?}\n");
+            if matches!(event, Event::Ended { .. }) {
+                break;
+            }
+        }
+        let knows = ["claude", "omp"].contains(&talk.name);
+        assert_eq!(all.matches("They said hello.").count(), usize::from(knows), "{}: {all}", talk.name);
+        assert!(all.contains("was: Some(105)"), "{}: {all}", talk.name);
+        // Oh My Pi says the new size only when it is asked how full it is.
+        let now = if talk.name == "omp" { "now: None" } else { "now: Some(40)" };
+        assert!(all.contains(now), "{}: {all}", talk.name);
+    });
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn one_that_makes_its_memory_shorter_by_itself_says_so_once() {
     every!(talk {

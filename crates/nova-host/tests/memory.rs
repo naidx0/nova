@@ -119,6 +119,18 @@ async fn when_it_does_so_by_itself_that_counts_too() {
     assert_eq!(w.notes(thing), [SHORTENED, SHORTENED]);
 }
 
+/// The line in the talk says it with what stands here. Whoever has an older window reads the sentence of before.
+#[tokio::test]
+async fn what_changed_and_what_it_still_knows_stand_with_it() {
+    let (_folder, _host, mut w, thing) = desk().await;
+    w.say(thing, "full 90\nshorten They said hello.\nsay And on\nfull 80\nshorten unseen").await;
+    w.ended(thing, 1).await;
+    let all: Vec<_> = w.all(thing).map(|it| serde_json::to_value(it).unwrap()).collect();
+    let all: Vec<_> = all.iter().filter(|it| it["body"]["note"] == SHORTENED).map(|it| &it["compacted"]).collect();
+    let first = serde_json::json!({"was": 180_000, "now": 18_000, "says": "They said hello."});
+    assert_eq!(all, [&first, &serde_json::json!({"was": 160_000})], "nobody knows how small the second one is");
+}
+
 /// It said "Waiting for the model" as soon as its program was told, and nothing at all when it did so in its work.
 #[tokio::test]
 async fn while_it_does_so_the_line_says_it() {

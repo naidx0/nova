@@ -741,6 +741,19 @@ mod tests {
         }
     }
 
+    /// What an agent still knows is from before the invitation too.
+    #[test]
+    fn guest_sees_that_a_memory_was_compacted_but_not_what_is_in_it() {
+        let thing = ThingId::new();
+        let mut guest = guest(thing, 1);
+        let item = serde_json::json!({"id": ItemId::new(), "thing": thing, "n": 2, "rev": 1, "at": 0, "run": null,
+            "body": {"note": nova_model::SHORTENED},
+            "compacted": {"was": 182_000, "now": 24_000, "says": "The key lies in /home/me/secret"}});
+        let (_, items) = guest.items(vec![serde_json::from_value(item).unwrap()]);
+        let seen = serde_json::to_value(&items[0]).unwrap();
+        assert_eq!(seen["compacted"], serde_json::json!({"was": 182_000, "now": 24_000}));
+    }
+
     #[test]
     fn guest_sees_the_command_but_not_live_output_or_background_names() {
         use nova_model::{Background, Call, CallState, Tool};
