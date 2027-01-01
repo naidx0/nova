@@ -1466,7 +1466,9 @@ async fn where_nobody_can_read_who_works_nobody_is_signed_out() {
 async fn a_program_that_starts_while_the_command_runs_does_not_go_on_with_the_old_account() {
     let folder = tempfile::tempdir().unwrap();
     let at = folder.path();
-    let naps = if cfg!(windows) { "ping -n 5 127.0.0.1 >nul & echo " } else { "sleep 4; echo " };
+    let runs = at.join("runs");
+    let (then, nap) = if cfg!(windows) { ("&", "ping -n 5 127.0.0.1 >nul") } else { (";", "sleep 4") };
+    let naps = format!("echo it>\"{}\" {then} {nap} {then} echo ", runs.display());
     one_with(at, serde_json::json!({"models": ["slow"], "sign_in": format!("{naps}login")}));
     fs::write(at.join("go"), "").unwrap();
     let _host = Engine::start(at);
@@ -1475,8 +1477,10 @@ async fn a_program_that_starts_while_the_command_runs_does_not_go_on_with_the_ol
     says(&mut w, thing, "say One").await;
     w.ok(out()).await;
     fs::remove_file(at.join("go")).unwrap();
+    assert!(!runs.exists(), "nobody typed it yet");
     let (mut typed, id) = begins(at, &mut w, &format!("{naps}logout")).await;
-    w.wait(1_500).await;
+    // Before it runs Nova asks who works with this account, and a shell of Windows can need longer than one thinks.
+    w.until("the command runs", |_| runs.exists()).await;
     w.say(thing, "say Two").await;
     w.until("it starts", |_| starts(at).len() == 2).await;
     assert_eq!(typed.over(id).await, ["logout"]);
