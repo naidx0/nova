@@ -726,7 +726,7 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
    one reads both lines over a white page too, and the colour of the page itself stays as it is. */
 .dock {
   --round-box: blur(12px) brightness(3) brightness(0.3334); --soft-sides: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);
-  --ground-1: color-mix(in srgb, var(--page) 20%, transparent); --ground-2: color-mix(in srgb, var(--page) 52%, transparent); --ground-3: color-mix(in srgb, var(--page) 30%, transparent); --ground-4: color-mix(in srgb, var(--page) 66%, transparent);
+  --ground-1: color-mix(in srgb, var(--page) 20%, transparent); --ground-2: color-mix(in srgb, var(--page) 58%, transparent); --ground-3: color-mix(in srgb, var(--page) 30%, transparent); --ground-4: color-mix(in srgb, var(--page) 66%, transparent);
 }
 /* Under the box, which ends 36 above the foot, it goes out to the page, as the talk does at its upper edge. */
 .dock::before {
