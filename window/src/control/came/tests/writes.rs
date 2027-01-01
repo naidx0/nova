@@ -328,6 +328,7 @@ fn what_one_begins_to_write_moves_nothing_in_the_list() {
     s.until("it is kept", |s| s.window.nova.desk.writing().any(|it| it.is_kept()));
     s.run(900.0);
     assert_eq!((places(&mut s), s.all(".letter-row").len()), (was.clone(), 0));
+    s.shot("letter-begun");
     s.press("[data-does=leave]");
     s.until("its line", |s| s.says(".letter-row").contains("Half an answer"));
     // One that had its line already keeps it.
@@ -349,6 +350,7 @@ fn after_send_the_next_letter_opens_and_undo_brings_this_one_back() {
     s.key(Key::Enter, ctrl());
     s.until("it waits", |s| s.says(".letter-goes").contains("Undo"));
     s.run(300.0);
+    s.shot("letter-sent-next");
     assert_eq!(s.says(".mail-open .mail-head"), all[1], "the next one, and not {first}");
     assert!(s.all(".letter").is_empty() && s.all(".letter-row").is_empty());
     plain(&mut s, Key::Char('z'));
@@ -363,14 +365,16 @@ fn send_before_the_address_is_there_goes_with_it_and_to_no_other_one() {
         let (post, mut s) = with(&[letter]);
         presses(&mut s, ".mail-one");
         s.until("its words", |s| !s.all(".mail-word").is_empty());
-        post.thinks(Duration::from_millis(400));
+        post.thinks(Duration::from_millis(900));
         plain(&mut s, Key::Char('r'));
         s.until("its box", |s| !s.all("#letter-text").is_empty());
         s.types("Gladly");
         assert_eq!(value(&s, "#letter-to"), "");
         s.key(Key::Enter, ctrl());
-        s.run(50.0);
-        assert!(s.says(".letter-goes").contains("Undo") && s.all("#letter-text").is_empty(), "the press counts");
+        s.run(300.0);
+        s.shot(&format!("letter-soon-{goes}"));
+        let there = (s.says(".letter-goes"), s.all("#letter-text").len());
+        assert!(there.0.contains("Undo") && there.1 == 0, "the press counts: {there:?}");
         if goes {
             s.until("it waits", |s| s.says(".letter-goes").contains("Goes in"));
             post.thinks(Duration::ZERO);

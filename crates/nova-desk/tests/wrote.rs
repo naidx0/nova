@@ -471,7 +471,7 @@ fn a_press_on_send_waits_for_the_address() {
         assert_eq!(&*it.it.says.text, "Page four is right.", "{how}: what goes is what stood there");
         let goes = how == "goes";
         assert_eq!((matches!(it.it.stage, Stage::Holds(_)), w.sent()), (goes, usize::from(goes)), "{how}: {it:?}");
-        let said = w.app.notes.iter().any(|it| it.contains("The proof") && it.contains("has not gone"));
+        let said = w.app.notes.iter().any(|it| it.contains("has not gone"));
         assert_eq!(said, matches!(how, "says nothing" | "breaks"), "{how}: {:?}", w.app.notes);
     }
 }

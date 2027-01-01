@@ -68,6 +68,8 @@ pub struct Letter {
     missed: bool,
     /// What stood in it when its mailbox was asked once more.
     again: Option<Says>,
+    /// When Send was pressed, while its mailbox still says to whom it goes.
+    pub soon: Option<Ms>,
 }
 
 /// One of which its engine does not have all, as it lies on this computer.
@@ -94,7 +96,7 @@ impl Letter {
 
     /// Send was pressed, and it goes as soon as its mailbox has said to whom.
     pub fn is_soon(&self) -> bool {
-        false
+        self.soon.is_some()
     }
 
     /// The press on Send is on its way.
@@ -142,12 +144,12 @@ impl Desk {
     /// The person pressed Send on one, and it is not known yet what became of it.
     pub fn has_letter_going(&self) -> bool {
         let going = |it: &Letter| matches!(it.it.stage, Stage::Holds(_) | Stage::Goes);
-        self.writing().any(|it| going(it) || it.sends() || it.broke.is_some())
+        self.writing().any(|it| going(it) || it.sends() || it.is_soon() || it.broke.is_some())
     }
 
     /// The answer to this letter that one began. One that goes on to somebody else is none.
     pub fn letter_to(&self, of: Id) -> Option<&Letter> {
-        let answers = |it: &&Letter| it.is_draft() && it.it.begins != Begins::Forward;
+        let answers = |it: &&Letter| it.is_draft() && !it.is_soon() && it.it.begins != Begins::Forward;
         self.writing().filter(answers).find(|it| (it.of == Some(of) || it.on == of.on && it.it.talk == Some(of.n)))
     }
 
@@ -233,7 +235,7 @@ impl Desk {
     /// What stands in its fields now.
     pub fn type_letter(&mut self, id: Uuid, change: impl FnOnce(&mut Says)) {
         let now = self.now;
-        let Some(it) = self.letter_mut(id).filter(|it| it.is_draft()) else { return };
+        let Some(it) = self.letter_mut(id).filter(|it| it.is_draft() && !it.is_soon()) else { return };
         let was = it.it.says.clone();
         change(&mut it.it.says);
         if it.it.says != was {
@@ -244,6 +246,15 @@ impl Desk {
     /// The press on Send. False: something is missing, and it says what.
     pub fn send_letter(&mut self, id: Uuid) -> bool {
         let Some(it) = self.letter(id).filter(|it| it.is_draft()) else { return false };
+        let asks = it.begins && it.asks.is_some() && matches!(it.it.begins, Begins::Answer | Begins::All);
+        if asks && it.waits.is_empty() && self.letter_gifts(id).next().is_none() {
+            let now = self.now;
+            if let Some(it) = self.letter_mut(id) {
+                it.soon.get_or_insert(now);
+            }
+            self.show(Show::Control);
+            return true;
+        }
         let nobody = [&it.it.says.to, &it.it.says.cc, &it.it.says.bcc].iter().all(|it| it.is_empty());
         let words = if it.begins {
             "One moment, its mailbox still says to whom it goes."
@@ -262,6 +273,9 @@ impl Desk {
 
     /// Back into its fields, as it was.
     pub fn take_letter_back(&mut self, id: Uuid) {
+        if self.letter_mut(id).is_some_and(|it| it.soon.take().is_some()) {
+            return self.show(Show::Control);
+        }
         self.does_letter(DoLetter::Back(id));
     }
 
@@ -489,6 +503,7 @@ impl Desk {
         let Some(had) = self.letter_mut(id) else { return };
         had.asks.take_if(|it| it.0 == ask);
         let again = had.again.take_if(|_| did == Did::Begins);
+        let (mut soon, mut stays) = (false, false);
         match got {
             Ok(GotBrain::Letter(mut it)) if did == Did::Begins => {
                 let sends = had.sends();
@@ -521,6 +536,11 @@ impl Desk {
                 had.typed = had.typed.map(|_| now);
                 (had.begins, had.turn, had.it) = (false, had.turn + 1, *it);
                 had.wrong.clear();
+                // It goes by itself only to whom one would think. Another address is seen first.
+                if had.soon.take().is_some() {
+                    soon = had.it.lacks.is_empty() && had.it.elsewhere.is_empty() && !had.it.says.to.is_empty();
+                    stays = !soon;
+                }
                 for path in std::mem::take(&mut had.waits) {
                     self.does_letter(DoLetter::File { id, path, gift: false });
                 }
@@ -537,6 +557,7 @@ impl Desk {
             Err(_) if did == Did::Keeps && !had.is_draft() => {}
             Err(no) => match did {
                 Did::Begins => {
+                    stays = had.soon.take().is_some();
                     had.wrong = no.words;
                     had.typed = had.typed.map(|_| now + LATER);
                 }
@@ -545,6 +566,11 @@ impl Desk {
                 Did::Keeps => (had.wrong, had.typed) = (no.words, Some(now + LATER)),
                 Did::Rest => self.say_note(&no.words),
             },
+        }
+        if soon {
+            self.asks_letter(id, Did::Sends);
+        } else if stays {
+            self.has_not_gone(id);
         }
         self.letters_here(false);
         self.show(Show::Control);
@@ -558,6 +584,9 @@ impl Desk {
             ask.map(|it| self.asked.remove(&it.0));
             self.send_broke(id);
         }
+        let soon = self.writes.all.iter_mut().filter(|it| it.on == on);
+        let soon: Vec<_> = soon.filter_map(|it| it.soon.take().map(|_| it.it.id)).collect();
+        soon.into_iter().for_each(|id| self.has_not_gone(id));
         self.letters_here(false);
     }
 
@@ -592,6 +621,12 @@ impl Desk {
             Letter { on, it, begins, of, waits, perhaps, typed, kept, turn: 1, here: true, ..Letter::default() }
         }));
         true
+    }
+
+    /// Send was pressed before one could see to whom it goes, and now one has to look.
+    fn has_not_gone(&mut self, id: Uuid) {
+        let words = self.letter(id).map(|it| words::of_letter(&it.it, "It has not gone. Look to whom it goes."));
+        words.into_iter().for_each(|it| self.say_note(&it));
     }
 
     fn send_broke(&mut self, id: Uuid) {
@@ -641,9 +676,13 @@ impl Desk {
             let it = &mut self.writes.all[n];
             debug_assert!(it.asks == Some((ask, did)));
             it.asks = None;
+            let stays = it.soon.take().is_some();
             it.wrong = words::it_is_away(&on);
             if did == Did::Keeps || it.it.says != Says::default() {
                 it.typed = Some(now + LATER);
+            }
+            if stays {
+                self.has_not_gone(self.writes.all[n].it.id);
             }
         }
         for it in &mut self.writes.all {
