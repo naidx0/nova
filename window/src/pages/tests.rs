@@ -40,7 +40,10 @@ pub fn page(s: &mut Screen) -> ThingId {
     s.until("the engine", |s| s.window.nova.desk.nova().is_some());
     s.press("#new-tab");
     s.press("#new-page");
-    s.say("example.test/start");
+    // Always another one, also where this address is open already.
+    s.types("example.test/start");
+    let again = s.says(".goes.at").contains("Open already");
+    s.key(Key::Enter, if again { CTRL } else { PLAIN });
     s.run(48.0);
     let thing = front(s).expect("a page");
     awake(s, thing);
@@ -568,7 +571,8 @@ fn typing_in_a_new_page_leaves_what_fits() {
         super::all(&s.window.nova, new).into_iter().next()
     };
     s.types("exam");
-    assert!(first(&s).is_some_and(|it| it.is == Is::Known), "half its name means the site: {:?}", first(&s));
+    // It is open already, so Enter goes there.
+    assert!(first(&s).is_some_and(|it| it.is == Is::There(one)), "half its name means the site: {:?}", first(&s));
     s.instead("pepper");
     assert!(!s.says(".goes").contains("Bread and salt"), "what does not fit goes");
     s.instead("salt");
@@ -622,6 +626,8 @@ fn the_line_to_where_one_was_is_open_before_enter() {
     s.instead("example.test/other?mine=1");
     assert_eq!(lines(&s), ["https://example.test", FINDS], "the site, and no more of the address");
     s.key(Key::Escape, PLAIN);
+    // While it is open Enter only goes to its tab, and no line is needed.
+    s.key(Key::Char('w'), CTRL);
     new_page(&mut s);
     web(&mut s.window.nova).lines.clear();
     s.types("exam");
@@ -5039,10 +5045,10 @@ fn enter_in_a_new_tab_goes_to_the_tab_that_has_this_very_address() {
     new_page(&mut s);
     s.types("example.test/start/more");
     assert!(!s.says(".goes.at").contains("Open already"));
-    s.types("");
     // Twice, because I say so.
-    s.types("example.test/start");
+    s.instead("example.test/start");
     s.run(48.0);
+    assert!(s.says(".goes.at").contains("Open already"));
     s.key(Key::Enter, CTRL);
     s.run(200.0);
     assert_eq!((pages(&s), s.window.nova.desk.tabs().len()), (2, tabs + 1));
