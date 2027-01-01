@@ -106,6 +106,8 @@ struct Here {
     which: &'static str,
     /// When each of them began and ended, and not how many there were.
     when: bool,
+    /// Two seconds pass after the project was opened.
+    rests: bool,
 }
 
 /// Milliseconds since midnight, of a time as git writes it.
@@ -226,6 +228,10 @@ impl Here {
             book.look_ahead();
             book
         });
+        // What was just written still goes to the disk. Between that and the first message of a person lie seconds.
+        if self.rests {
+            std::thread::sleep(Duration::from_secs(2));
+        }
 
         let (first, last) = (vec![("src/1/1.txt".to_owned(), "changed\n".to_owned())], self.round);
         if self.calls.is_some() && !self.when {
@@ -269,9 +275,10 @@ fn main() {
     let counts = when || words.first().is_none_or(|it| it == "count");
     let rounds = words.get(1).map_or(1, |it| it.parse().unwrap());
     let only = words.get(2).map_or("", |it| it);
+    let rests = words.get(3).is_some_and(|it| it == "rests");
     for round in 0..rounds {
         for which in PLACES.into_iter().filter(|it| it.starts_with(only)) {
-            Here { calls: counts.then(|| room.path().join("calls")), round, which, when }.all();
+            Here { calls: counts.then(|| room.path().join("calls")), round, which, when, rests }.all();
         }
     }
 }

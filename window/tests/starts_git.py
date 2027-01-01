@@ -69,6 +69,7 @@ def main():
     ask.add_argument("--rounds", type=int, default=20)
     ask.add_argument("--storms", type=int, default=4)
     ask.add_argument("--only", default="")
+    ask.add_argument("--rests", action="store_true", help="two seconds pass after a project was opened, as with a person")
     ask.add_argument("--where", action="store_true", help="when each git of each step began and ended, and nothing else")
     ask = ask.parse_args()
     room = pathlib.Path(tempfile.mkdtemp())
@@ -82,7 +83,7 @@ def main():
         began, all = time.time(), [collections.defaultdict(lambda: ([], [], "", "")) for _ in exes]
         for n in range(ask.rounds):
             for at in sorted(range(len(exes)), reverse=n % 2 == 1):
-                for place, what, _, name, start, end, parts, words in lines(said(exes[at] / "starts", "where", "1", ask.only)):
+                for place, what, _, name, start, end, parts, words in lines(said(exes[at] / "starts", "where", "1", ask.only, *(["rests"] if ask.rests else []))):
                     it = all[at][what, name]; it[0].append(float(start)); it[1].append(float(end)); all[at][what, name] = (it[0], it[1], parts, words)
         for name, its in zip(names, all):
             print(f"\n**{name}**, the median of {ask.rounds} rounds, ms after the begin of the step\n\n| | git | began | ended | took | |\n|---|---|---:|---:|---:|---|")
@@ -115,7 +116,7 @@ def main():
     for n in range(ask.rounds):
         # Who begins changes.
         for at in sorted(range(len(exes)), reverse=n % 2 == 1):
-            for place, what, _, ms in lines(said(exes[at] / "starts", "time", "1", ask.only)): times[at][place, what].append(float(ms))
+            for place, what, _, ms in lines(said(exes[at] / "starts", "time", "1", ask.only, *(["rests"] if ask.rests else []))): times[at][place, what].append(float(ms))
     keys = list(times[-1])
     middle = lambda all: (statistics.median(all), *statistics.quantiles(all, n=4)[::2]) if ask.only else (statistics.median(all),)
     row = lambda key: ["{:.0f} ({:.0f} to {:.0f})".format(*it) if len(it) > 1 else f"{it[0]:.0f}" for it in (middle(all[key]) for all in times)]
