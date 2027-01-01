@@ -238,7 +238,6 @@
 .told-end .ico { flex: none; width: 15px; height: 15px; color: var(--words3); }
 .end-done .ico { color: var(--ok-ink); }
 :is(.end-wrong, .end-failed) .ico { color: var(--bad); }
-.end-limit .ico { color: var(--stopped); }
 .told-tests { color: var(--words3); }
 .ended-how { display: flex; align-items: center; gap: 10px; min-height: 26px; font: var(--second); }
 .ended-by .ended { padding: 0 0 0 22px; }

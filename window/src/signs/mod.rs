@@ -101,6 +101,7 @@ pub fn helper(doc: &mut Document, at: NodeId, who: Option<ThingId>, far: Far) ->
         (Far::Waits, _) => ui!(retain doc, at => <i class="needs"><i:asks/></i>),
         (Far::Done, _) => ui!(retain doc, at => <i:{Icon::Done} class="sign-shape sign-done"/>),
         (Far::Stopped, _) => ui!(retain doc, at => <i:{Icon::Wrong} class="sign-shape sign-wrong"/>),
+        (Far::Limit, _) => marks::draw(doc, at, Sign::Limit, Icon::Limit),
         (Far::Works, Some(place)) => works(doc, at, place),
         (_, Some(place)) => self::who(doc, at, place, far == Far::ToCome),
         (_, None) => {
