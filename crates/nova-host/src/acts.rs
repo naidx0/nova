@@ -177,6 +177,9 @@ pub fn perform(
                 return refuse(NoCode::Invalid, "Only a computer can be told that.");
             }
             w.put_thing(Thing { stays: !on, ..thing_of(w, *id)? })?;
+            if !on {
+                decisions::all_stay(w)?;
+            }
         }
         Act::Browses { id, by } => {
             if *id != nova {

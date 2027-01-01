@@ -122,13 +122,14 @@ pub struct Setting {
 
 /// What one changes often is on top, then what belongs together, and what gives something away is last. What is not named
 /// here comes behind these as it is.
-const ORDER: [&str; 25] = [
+const ORDER: [&str; 26] = [
     "frame",
     "size",
     "lines",
     "slim",
     MAY,
     BEGINS,
+    "resumes",
     "renews",
     NAMES,
     TABS,
@@ -408,6 +409,7 @@ impl Desk {
             let now = BROWSERS.iter().find(|it| it.2 == self.browser()).map_or("", |it| it.0);
             let ways = BROWSERS.map(|it| (it.0.to_owned(), it.1.to_owned())).into();
             all.insert(at, one(BROWSER, "Pages", "Agents use", "", Way::Several, ways, now.into()));
+            all.push(switch("resumes", "Agents", "Go on by itself when a limit is over", "", self.resumes()));
             all.push(switch("renews", "Agents", "Keep agents up to date", "", self.renews()));
         }
         all.push(switch(CALLS, "Notifications", "In other programs, say when something needs you", "", self.calls()));
@@ -475,6 +477,7 @@ impl Desk {
             TABS => to.parse().into_iter().for_each(|hours| self.close_tabs_after(hours)),
             SESSIONS => to.parse().into_iter().for_each(|hours| self.settle_after(hours)),
             "renews" => self.renew_or_not(),
+            "resumes" => self.resume_or_not(),
             BROWSER => BROWSERS.iter().filter(|it| it.0 == to).for_each(|it| self.browse_with(it.2)),
             CALLS => self.call_or_not(),
             CALLS_ALL => self.call_for_all_or_not(),
@@ -519,7 +522,7 @@ impl Desk {
         if known.is_some_and(|one| one.0 == it.now) {
             return Ok(says(format!("{} is {} already.", it.whole(), it.says(&it.now))));
         }
-        if matches!(it.key, MAY | VISITS | SIGN_INS | BROWSER | "renews" | "brings")
+        if matches!(it.key, MAY | VISITS | SIGN_INS | BROWSER | "renews" | "resumes" | "brings")
             || it.key == SEARCH && known.is_none()
         {
             let fits = known.is_some()

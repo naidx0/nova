@@ -132,6 +132,7 @@ fn also(setting: &str) -> &'static str {
         "search-with" => "google duckduckgo bing engine default",
         "begins-with" => "default agent model models startup claude codex antigravity grok omp devin",
         "agents-may" => "permissions permission approve allow rights ask asking bypass auto mode",
+        "resumes" => "limit plan reset continue resume wait night",
         "renews" => "update updates upgrade",
         "calls" | "calls-for-all" => "notifications notify alerts sounds mute silent quiet disturb banner",
         "help-words" => "while you write autocomplete completion suggestions",
