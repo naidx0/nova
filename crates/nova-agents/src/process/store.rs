@@ -47,7 +47,7 @@ fn plays_an_agent_or_its_command() {
             std::thread::sleep(Duration::from_secs(120));
         }
         // For the person to look at, as `start` in a shell does it: the Terminal of the Store with a shell in it.
-        "terminal" => _ = shows(terminal().unwrap(), &["cmd", "/k", "title of the person"]),
+        "terminal" => println!("{}", shows(terminal().unwrap(), &["cmd", "/k", "title of the person"])),
         // The same with an ordinary program.
         "ordinary" => {
             println!("{}", shows("charmap".into(), &[]));
@@ -73,6 +73,18 @@ fn shows(it: PathBuf, args: &[&str]) -> u32 {
 fn shown(session: uuid::Uuid) -> Vec<u32> {
     let told = |id: &u32| nova_first::told(*id, runs::SESSION).is_some_and(|it| it == session.to_string());
     runs::windows().into_iter().filter(told).collect()
+}
+
+/// What there is of it, for whoever reads why it was red.
+fn terminals() -> String {
+    let (windows, mut all) = (runs::windows(), nova_first::programs().unwrap_or_default());
+    all.retain(|it| ["wt", "terminal", "console", "cmd", "conhost"].iter().any(|name| it.2.contains(name)));
+    let one = |(id, over, name): &(u32, u32, String)| {
+        let (file, told) = (runs::file(*id), nova_first::told(*id, runs::SESSION));
+        let opens = file.as_ref().map(|it| fs::File::open(it).err().map(|it| it.to_string()));
+        format!("\n{id} of {over} {name}, window {}, word {told:?}, {file:?} {opens:?}", windows.contains(id))
+    };
+    format!("{} windows{}", windows.len(), all.iter().map(one).collect::<String>())
 }
 
 fn other() -> std::process::Child {
@@ -201,7 +213,7 @@ async fn a_window_of_the_store_that_an_agent_opened_is_the_persons() {
     let mut it = agent(session).await;
     let keep = it.members().unwrap();
     assert!(it.own.set(keep.clone()).is_ok());
-    it.write(&"terminal".into());
+    _ = starts(&mut it, "terminal", &mut ends).await;
     // Before its window is there, too.
     let end = Instant::now() + Duration::from_secs(30);
     let under = loop {
@@ -212,7 +224,7 @@ async fn a_window_of_the_store_that_an_agent_opened_is_the_persons() {
         if let Some(shell) = procs.iter().find(shell) {
             break [shell.parent, shell.id];
         }
-        assert!(Instant::now() < end, "it never showed: {windows:?}");
+        assert!(Instant::now() < end, "it never showed: {}", terminals());
         tokio::time::sleep(Duration::from_millis(50)).await;
     };
     under.iter().for_each(|id| _ = ends.with(*id));
