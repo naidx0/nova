@@ -27,6 +27,8 @@ pub struct Way {
     pub stays: String,
     /// Keys that go along. Empty: none.
     pub along: String,
+    /// It has a plan, and that stays here.
+    pub plan: bool,
     pub goes: bool,
 }
 
@@ -80,6 +82,7 @@ impl Desk {
                         says: says.into(),
                         stays: String::new(),
                         along: String::new(),
+                        plan: false,
                         goes: false,
                     })
                 };
@@ -105,6 +108,11 @@ impl Desk {
     /// It goes on elsewhere, so nobody writes here any more.
     pub fn is_left(&self, id: ThingId) -> bool {
         self.thing(id).and_then(|it| it.elsewhere.as_deref()).is_some_and(Elsewhere::is_shut)
+    }
+
+    /// Nobody writes here any more, so there is no box.
+    pub fn hides_box(&self, id: ThingId) -> bool {
+        self.is_left(id)
     }
 
     /// Where it went, or that it goes there.
@@ -139,5 +147,5 @@ fn way(it: &Place) -> Way {
     } else {
         format!("With {} from its commits", afar::some_of(&it.along, 0, 1))
     };
-    Way { host: it.host, name: it.name.clone(), says, stays, along, goes: it.why.is_none() }
+    Way { host: it.host, name: it.name.clone(), says, stays, along, plan: false, goes: it.why.is_none() }
 }

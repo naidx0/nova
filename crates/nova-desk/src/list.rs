@@ -175,6 +175,8 @@ pub struct Entry<'a> {
     pub until: Option<(Ms, String)>,
     /// Its turn is over, and it waits for this: "Waits for Explore". Empty for one that does not.
     pub waits: String,
+    /// Nobody writes here any more: "Went on at Desk". Empty for every other one.
+    pub left: String,
 }
 
 impl Entry<'_> {
@@ -650,6 +652,7 @@ impl Desk {
             limit,
             until,
             waits: if sign == Sign::Waits { self.waits_on(thing) } else { String::new() },
+            left: String::new(),
             nick,
         })
     }

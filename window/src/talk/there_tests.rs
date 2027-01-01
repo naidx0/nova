@@ -1,7 +1,7 @@
 //! From a step of the work to the very place, on the computer that has it. Nobody stands at the end of that road but the
 //! test. What the engine and the lending window there do is tested in `nova-host/tests/lends.rs`.
 
-use nova_desk::View;
+use nova_desk::{Lines, View};
 use nova_model::tools::{Did, LENT, What};
 use nova_model::{
     Act, Body, Call, CallState, Down, Elsewhere, Ended, Get, Got, Host, HostId, InFront, Item, ItemId, Kind, Lacks,
@@ -681,7 +681,7 @@ fn all_of_a_session_goes_on_elsewhere_from_its_menu() {
     let (desk, attic, barn) = (HostId::new(), HostId::new(), HostId::new());
     let stays = [".env", "id_rsa", "prod.key", "deploy.pem"].map(String::from).to_vec();
     let places = vec![
-        Place { stays, along: vec!["server.key".into()], ..Place::new(desk, "Desk", None) },
+        Place { stays, along: vec!["server.key".into()], plan: true, ..Place::new(desk, "Desk", None) },
         Place::new(attic, "Attic", Some("Codex is not signed in there".into())),
         Place::new(barn, "Barn", Some("away".into())),
     ];
@@ -698,6 +698,7 @@ fn all_of_a_session_goes_on_elsewhere_from_its_menu() {
         a.s.each(".leaving-to .room-more"),
         ["Without .env and 3 more", "With server.key from its commits", "Codex is not signed in there", "Away"]
     );
+    assert_eq!(a.s.says(".leaving .room-words"), "Its plan stays here.");
     assert_eq!(a.s.all(".leaving-to:disabled").len(), 2);
     let seen = |it: &str| {
         let style = &a.s.window.ui.node(a.s.all(it)[0]).style().computed;
@@ -748,6 +749,16 @@ fn the_one_that_was_left_says_where_it_went_and_has_no_box() {
     a.s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     a.s.run(400.0);
     assert_eq!(a.s.says(".talk-relay b"), "Went on at Desk");
+    for (lines, place) in [(Lines::One, ".end"), (Lines::Two, ".works-in"), (Lines::Three, ".works-in .comes-for")] {
+        a.s.window.nova.act(|d| d.show_lines(lines));
+        a.s.run(400.0);
+        let (row, says) =
+            (format!(".left .on {place}"), if lines == Lines::One { "Went on" } else { "Went on at Desk" });
+        assert_eq!(a.s.says(&row), says, "{lines:?}");
+        a.s.shot(&format!("elsewhere-6-list-{lines:?}"));
+    }
+    a.s.window.nova.act(|d| d.show_lines(Lines::One));
+    a.s.run(400.0);
     assert!(height(&mut a, &field) < 1.0, "nobody writes here any more");
     a.s.press(".talk-relay [data-does=\"there\"]");
     a.s.run(100.0);

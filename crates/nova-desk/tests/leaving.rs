@@ -7,7 +7,7 @@ use nova_desk::{Desk, View};
 use nova_model::{Elsewhere, Host, HostId, Kind, Leaving, Mark, Pick, Place, ThingId, Work};
 
 fn way(host: HostId, name: &str, says: &str, stays: &str, goes: bool) -> Way {
-    Way { host, name: name.into(), says: says.into(), stays: stays.into(), along: String::new(), goes }
+    Way { host, name: name.into(), says: says.into(), stays: stays.into(), along: String::new(), plan: false, goes }
 }
 
 fn over(desk: &Desk, id: ThingId) -> Option<(String, String, Next)> {
@@ -73,7 +73,7 @@ fn where_it_can_go_on_and_what_stays_is_said_before_the_press() {
     it.hosts[0].places = vec![
         Place { stays: stays.clone(), more: 1, ..Place::new(studio, "Studio", None) },
         Place::new(attic, "Attic", Some("away".into())),
-        Place { along: vec!["prod.key".into(), ".env".into()], ..Place::new(barn, "Barn", None) },
+        Place { along: vec!["prod.key".into(), ".env".into()], plan: true, ..Place::new(barn, "Barn", None) },
     ];
     it.app.desk.look_elsewhere(id);
     let first = it.app.desk.ways_elsewhere(id).unwrap();
@@ -87,7 +87,11 @@ fn where_it_can_go_on_and_what_stays_is_said_before_the_press() {
         [
             way(studio, "Studio", "Without .env and 3 more", ".env, id_rsa, prod.key and 1 more", true),
             way(attic, "Attic", "Away", "", false),
-            Way { along: "With prod.key and 1 more from its commits".into(), ..way(barn, "Barn", "", "", true) },
+            Way {
+                along: "With prod.key and 1 more from its commits".into(),
+                plan: true,
+                ..way(barn, "Barn", "", "", true)
+            },
         ]
     );
     it.app.desk.go_elsewhere(id, studio);
@@ -158,4 +162,39 @@ fn over_the_box_stands_where_it_goes_and_then_where_it_went() {
     assert_eq!(over(&it.app.desk, id).unwrap().2, Next::Leads(None), "it is not seen from here");
     it.goes(None, there);
     assert_eq!((over(&it.app.desk, id), it.app.desk.is_left(id)), (None, false), "it stayed");
+}
+
+/// It goes in the very second in which one types. These words are kept nowhere else, so they stay in sight.
+#[test]
+fn what_is_still_in_the_box_when_it_goes_stays_in_sight() {
+    let mut it = Pair::new();
+    let id = it.id;
+    it.goes(Some(Leaving::Goes), ThingId::new());
+    it.app.desk.typed(id, "half a word");
+    it.goes(Some(Leaving::Closed), ThingId::new());
+    assert!(it.app.desk.is_left(id) && !it.app.desk.hides_box(id));
+    assert_eq!(it.app.desk.paper(id).text, "half a word");
+    it.app.desk.typed(id, "");
+    assert!(it.app.desk.hides_box(id));
+}
+
+/// Two of one name stand in the list, and one sees which of them went.
+#[test]
+fn in_the_list_the_one_that_was_left_says_where_it_went() {
+    let mut it = Pair::new();
+    let id = it.id;
+    it.hosts[0].change(id, |it| it.line = "The form is shorter".into());
+    let says = |it: &Pair| it.app.desk.entry(id).map(|it| (it.line, it.left)).unwrap();
+    for (way, left) in [
+        (Some(Leaving::Waits), None),
+        (Some(Leaving::Goes), Some("Goes to Studio")),
+        (Some(Leaving::Closed), Some("Goes to Studio")),
+        (Some(Leaving::Lost), Some("Goes to Studio")),
+        (Some(Leaving::Went), Some("Went on at Studio")),
+        (None, None),
+    ] {
+        it.goes(way, ThingId::new());
+        let wants = (left.unwrap_or("The form is shorter").to_owned(), left.unwrap_or_default().to_owned());
+        assert_eq!(says(&it), wants, "{way:?}");
+    }
 }
