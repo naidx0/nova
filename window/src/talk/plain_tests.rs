@@ -2,7 +2,7 @@
 
 use nova_desk::View;
 use nova_model::tools::{Did, What};
-use nova_model::{Body, Call, CallState, Ended, Said, Sent, ThingId, Tool, Who, Why, tools};
+use nova_model::{Body, Call, CallState, Down, Ended, Mark, Row, Said, Sent, Thing, ThingId, Tool, Who, Why, tools};
 use stencil_ui::{Key, Modifiers, NodeId, PointerButton};
 
 use super::tests::{hears, messenger, thing};
@@ -147,6 +147,25 @@ fn a_session_that_nova_started_has_its_line_and_no_link_beside_it() {
     let (line, bubble) = (s.one(".row-job .helper"), s.one(".row-answer .bubble"));
     let (line_at, bubble_at) = (s.rect(line), s.rect(bubble));
     assert!(line_at[1] + line_at[3] <= bubble_at[1] + 0.6, "where it went out: {line_at:?} over {bubble_at:?}");
+    s.press_with(line, PointerButton::Primary);
+    s.until("its page", |s| s.window.nova.here() == Some(to));
+}
+
+/// It helps nobody: the sign of the first helper stood before it, which was that of somebody else.
+#[test]
+fn a_session_that_nova_only_told_something_has_the_sign_of_a_session() {
+    let (mut s, helps) = with_a_session();
+    let it = s.window.nova.desk.thing(helps).unwrap().clone();
+    let own = Thing::new(ThingId::new(), it.workspace, it.kind, "Garden".into(), crate::nova::now());
+    let (to, rev) = (own.id, it.rev + 1000);
+    let row = Row::Thing(Thing { rev, mark: Mark::Seen, ..own });
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Rows { rev, rows: vec![row], anew: false }));
+    let gave = [did(What::Helper, helps, "Taxes"), did(What::Told, to, "Garden")];
+    hears(&mut s, [mine("Tell the garden, too")].into_iter().chain(gave).chain([words("Done."), end()]));
+    assert_eq!(s.each(".row-job .helper-name > .fades"), ["Taxes", "Garden"]);
+    assert_eq!(s.all(".row-job .helper-sign .who").len(), 1, "only the helper has the sign of one");
+    assert!(s.all(".row-job .helper-acts").is_empty(), "what to do with it is decided there");
+    let line = s.all(".row-job .helper")[1];
     s.press_with(line, PointerButton::Primary);
     s.until("its page", |s| s.window.nova.here() == Some(to));
 }
