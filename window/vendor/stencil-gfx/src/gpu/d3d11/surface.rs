@@ -600,6 +600,11 @@ impl Drawable {
 		self.chain.window
 	}
 
+	/// Nova: what goes to the screen.
+	pub(super) fn picture(&self) -> &ID3D11Texture2D {
+		&self.texture.0.raw
+	}
+
 	/// Nova: says whether the picture that was presented last is on the screen, or a later one. None when the system does not
 	/// tell.
 	pub(super) fn shown(&self) -> impl Fn() -> Option<bool> + Send + 'static {

@@ -21,6 +21,7 @@ const GROUND: u8 = 38;
 
 struct World {
     window: HWND,
+    gpu: ID3D11Device,
     over: Rc<Over>,
     beats: f64,
 }
@@ -83,7 +84,7 @@ fn world() -> Option<World> {
     let (window, gpu) = bare()?;
     let over = Over::new(window.0 as isize, &gpu).expect("the system can play them");
     let beats = over.beats;
-    let world = World { window, over, beats };
+    let world = World { window, gpu, over, beats };
     world.lives(400);
     Some(world)
 }
@@ -148,11 +149,42 @@ impl World {
     }
 
     fn shows(&self, come: &[&Plays]) {
-        self.over.changes(come, vec![]).into_iter().flatten().for_each(|does| does());
+        self.changes(come, vec![]);
     }
 
     fn takes(&self, go: Vec<Plays>) {
-        self.over.changes(&[], go).into_iter().flatten().for_each(|does| does());
+        self.changes(&[], go);
+    }
+
+    /// With a picture that is nothing but ground, and is on the screen at once.
+    fn changes(&self, come: &[&Plays], go: Vec<Plays>) {
+        let (before, after) = self.over.changes(come, go);
+        before.unwrap()(&self.picture(|_, _| [GROUND; 3]));
+        after.unwrap()();
+    }
+
+    /// One of the whole window, as the kit gives it. `dot`: its red, green and blue there.
+    fn picture(&self, dot: impl Fn(i32, i32) -> [u8; 3]) -> ID3D11Texture2D {
+        use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
+        let all = (0..SIZE[1]).flat_map(|y| (0..SIZE[0]).map(move |x| (x, y)));
+        let dots: Vec<[u8; 4]> = all.map(|(x, y)| dot(x, y)).map(|[r, g, b]| [b, g, r, 255]).collect();
+        let about = D3D11_TEXTURE2D_DESC {
+            Width: SIZE[0] as u32,
+            Height: SIZE[1] as u32,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+            ..Default::default()
+        };
+        let wide = 4 * SIZE[0] as u32;
+        let with = D3D11_SUBRESOURCE_DATA { pSysMem: dots.as_ptr().cast(), SysMemPitch: wide, SysMemSlicePitch: 0 };
+        let mut made = None;
+        // SAFETY: as many dots as the numbers say.
+        unsafe { self.gpu.CreateTexture2D(&about, Some(&with), Some(&mut made)).unwrap() };
+        made.unwrap()
     }
 }
 
@@ -238,6 +270,52 @@ fn a_film_goes_round_in_its_place_and_nowhere_else() {
     w.lives(100);
     let (seen, _) = w.screen(around);
     assert!(seen.iter().all(|it| *it == [GROUND; 3]), "it was taken away");
+}
+
+/// While a picture is on its way to the screen nobody knows which refresh it will be there with. Its places show until then what
+/// it has: under a sign that comes, and where one goes. All other dots wait for the picture.
+#[test]
+fn until_a_picture_is_there_its_places_show_what_it_has() {
+    let Some(w) = world() else { return };
+    let still = Still { wide: 18, high: 16, dots: [60, 90, 30, 128].repeat(18 * 16) };
+    let sign = |at| {
+        let it = Plays::new(&w.over).unwrap();
+        assert!(it.turns(std::slice::from_ref(&still), &[0.0, 1.0], at, 0.0, 1.0));
+        it
+    };
+    let places = [room(30, 40, 18, 16), room(90, 40, 18, 16)];
+    let (goes, comes) = (sign(places[0]), sign(places[1]));
+    w.shows(&[&goes]);
+    // Another dot at each place, so that a still of a wrong one is another one.
+    let has = |x: i32, y: i32| [(x * 5 % 200) as u8, (y * 7 % 200) as u8, 90];
+    let ground = |_: i32, _: i32| [GROUND; 3];
+    let lit = |under: [u8; 3]| [0, 1, 2].map(|k| f64::from(still.dots[k]) + f64::from(under[k]) * 127.0 / 255.0);
+    // Of both places and a line around them: what lies there, and whether a sign is over it.
+    type Is<'a> = (&'a dyn Fn(i32, i32) -> [u8; 3], bool);
+    let looks = |when: &str, is: [Is; 2]| {
+        w.lives(150);
+        for (at, (under, sign)) in places.into_iter().zip(is) {
+            let (left, top) = (at.left - 1, at.top - 1);
+            let (seen, _) = w.screen(room(left, top, at.wide() + 2, at.high() + 2));
+            for (n, seen) in seen.iter().enumerate() {
+                let (x, y) = (left + n as i32 % (at.wide() + 2), top + n as i32 / (at.wide() + 2));
+                let inside = (at.left..at.right).contains(&x) && (at.top..at.bottom).contains(&y);
+                let should = match (inside, sign) {
+                    (false, _) => [f64::from(GROUND); 3],
+                    (true, false) => under(x, y).map(f64::from),
+                    (true, true) => lit(under(x, y)),
+                };
+                let off = (0..3).map(|k| (f64::from(seen[k]) - should[k]).abs()).fold(0.0, f64::max);
+                assert!(off <= 2.0, "{when}, at {x} {y}: {seen:?} for {should:?}");
+            }
+        }
+    };
+    looks("before", [(&ground, true), (&ground, false)]);
+    let (before, after) = w.over.changes(&[&comes], vec![goes]);
+    before.unwrap()(&w.picture(has));
+    looks("while it is on its way", [(&has, false), (&has, true)]);
+    after.unwrap()();
+    looks("once it is there", [(&ground, false), (&ground, true)]);
 }
 
 #[test]

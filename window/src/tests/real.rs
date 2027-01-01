@@ -201,13 +201,14 @@ impl Real {
         let from = Arc::new(Mutex::new(0.0));
         if goes {
             let from = from.clone();
-            with_next_picture(self.window.0 as isize, [Some(Box::new(move || *from.lock().unwrap() = clock())), None]);
+            let begins = move |_: &_| *from.lock().unwrap() = clock();
+            with_next_picture(self.window.0 as isize, Some(Box::new(begins)), None);
         }
         assert!(self.signs.goes_out(), "the system took them");
         if goes {
             let waited = self.waited.clone();
-            let ends = move || waited.lock().unwrap().push((clock() - *from.lock().unwrap()) * 1000.0);
-            with_next_picture(self.window.0 as isize, [Some(Box::new(ends)), None]);
+            let ends = move |_: &_| waited.lock().unwrap().push((clock() - *from.lock().unwrap()) * 1000.0);
+            with_next_picture(self.window.0 as isize, Some(Box::new(ends)), None);
         }
         let (scale, ground) = (ui.scale, ui.canvas_color());
         let (scene, fonts) = ui.last_frame();

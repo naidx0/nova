@@ -89,8 +89,7 @@ impl Players {
         self.over.get().is_some()
     }
 
-    /// Windows has no moment in which a picture and what lies over it change together. So those that come do it right before
-    /// the picture goes out, and those that go once it is on the screen.
+    /// Windows has no moment in which a picture and what lies over it change together: see `Over::changes`.
     pub fn follow(
         &mut self,
         window: isize,
@@ -114,7 +113,8 @@ impl Players {
             }
         }
         let come: Vec<_> = come.iter().filter_map(|node| self.all.get(node)).map(|it| &it.1).collect();
-        stencil_ui::gfx::with_next_picture(window, over.changes(&come, go));
+        let (before, after) = over.changes(&come, go);
+        stencil_ui::gfx::with_next_picture(window, before, after);
         took
     }
 }

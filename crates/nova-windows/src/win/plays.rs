@@ -6,20 +6,22 @@
 //! step moves the film on by one. Letters with a light in them are put together by the system out of two parts of one
 //! picture, for that knows no other way to cut one thing out by another.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
-use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Foundation::{E_INVALIDARG, HWND, POINT};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D1_2DAFFINETRANSFORM_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_BORDER_MODE_HARD,
     D2D1_COMPOSITE_MODE_SOURCE_IN,
 };
-use windows::Win32::Graphics::Direct3D11::{D3D11_BOX, ID3D11Device, ID3D11Texture2D};
+use windows::Win32::Graphics::Direct3D11::{D3D11_BOX, D3D11_TEXTURE2D_DESC, ID3D11Device, ID3D11Texture2D};
 use windows::Win32::Graphics::DirectComposition::*;
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_ALPHA_MODE_IGNORE, DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM,
+};
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::System::Performance::QueryPerformanceFrequency;
 use windows::core::{Interface, Result};
@@ -53,31 +55,41 @@ pub struct Over {
 pub struct Plays {
     over: Rc<Over>,
     clip: IDCompositionVisual2,
+    at: Cell<Room>,
 }
 
-/// Something of the system's that another thread uses, one after the other.
+/// A sign, and where it lies.
+type Hangs = (IDCompositionVisual2, Room);
+
+/// Those that change hands with one picture, for the two threads that do it, one after the other.
 struct Given {
     device: IDCompositionDevice3,
     all: IDCompositionVisual2,
     first: IDCompositionVisual2,
-    signs: Vec<IDCompositionVisual2>,
+    come: Vec<Hangs>,
+    go: Vec<Hangs>,
+    /// What goes once the picture is on the screen.
+    leaves: Mutex<Vec<IDCompositionVisual2>>,
     one: One,
 }
 // SAFETY: this part of the system can be used from any thread, and `one` lets no two do so at once.
 unsafe impl Send for Given {}
+// SAFETY: as above.
+unsafe impl Sync for Given {}
 
 /// Held by who makes signs, and by who shows them or takes them away.
 type One = Arc<Mutex<()>>;
 
-/// What is done in the moment in which a picture goes out.
+/// What is done with a picture right before it goes out.
+pub type With = Box<dyn FnOnce(&ID3D11Texture2D) + Send>;
+/// What is done once it is on the screen.
 pub type Does = Box<dyn FnOnce() + Send>;
 
 /// Until the system has what was told to it. Without that the picture that lacks a sign can be seen a refresh before the sign
 /// is. With its screen off the system takes nothing, and who shows the pictures has to go on.
-fn until_seen(given: Given) {
+fn until_seen(given: Arc<Given>) {
     let (says, hears) = mpsc::channel();
     let waits = move || {
-        let given = given;
         // SAFETY: only waits.
         let _ = unsafe { given.device.WaitForCommitCompletion() };
         // Nobody may listen any more.
@@ -123,49 +135,35 @@ impl Over {
         tries.shines(&dot, [0.0, 0.0, 0.0, 1.0], &dot, place, [0.0, 1.0], 0.0, 1.0).then_some(over)
     }
 
-    /// What has to be done right before the next picture of the window goes out, for all that come, and once that is on the
-    /// screen for all that go. The picture has none that come any more, and has those that go again. So nobody sees one too few.
-    pub fn changes(&self, come: &[&Plays], go: Vec<Plays>) -> [Option<Does>; 2] {
-        let given = |signs: Vec<_>| Given {
+    /// What has to be done with the next picture of the window, before it goes out and once it is on the screen. That picture has
+    /// none any more of those that come, and has those again that go. The system takes it up a refresh or some later than what
+    /// is told to it here, and nobody knows how many. So until then each of these places shows a still of what the picture has
+    /// there: under a sign that comes, and in place of one that goes. Then it is the same which of both the system shows first.
+    pub fn changes(&self, come: &[&Plays], go: Vec<Plays>) -> (Option<With>, Option<Does>) {
+        if come.is_empty() && go.is_empty() {
+            return (None, None);
+        }
+        let hangs = |it: &Plays| (it.clip.clone(), it.at.get());
+        let given = Arc::new(Given {
             device: self.device.clone(),
             all: self.all.clone(),
             first: self.first.clone(),
-            signs,
+            come: come.iter().map(|it| hangs(it)).collect(),
+            go: go.iter().map(hangs).collect(),
+            leaves: Mutex::default(),
             one: self.one.clone(),
-        };
-        let one = |all: Vec<IDCompositionVisual2>, waits: bool, does: fn(&Given) -> Result<()>| {
-            (!all.is_empty()).then(|| {
-                let given = given(all);
-                Box::new(move || {
-                    let given = given;
-                    let alone = given.one.lock().unwrap_or_else(PoisonError::into_inner);
-                    // When it fails the graphics card was lost, and then all of it is made anew.
-                    let done = does(&given);
-                    drop(alone);
-                    if waits && done.is_ok() {
-                        until_seen(given);
-                    }
-                }) as Does
-            })
-        };
-        let comes = |Given { device, all, first, signs, .. }: &Given| {
-            // SAFETY: see `Given`.
-            unsafe {
-                signs.iter().try_for_each(|it| all.AddVisual(it, true, first))?;
-                device.Commit()
+        });
+        let then = given.clone();
+        // When one of them fails the graphics card was lost, and then all of it is made anew.
+        let before = move |picture: &ID3D11Texture2D| {
+            if given.change(picture).is_ok() && !given.come.is_empty() {
+                until_seen(given);
             }
         };
-        let goes = |Given { device, all, signs, .. }: &Given| {
-            // SAFETY: as above.
-            unsafe {
-                signs.iter().try_for_each(|it| all.RemoveVisual(it))?;
-                device.Commit()
-            }
+        let after = move || {
+            let _ = then.leave();
         };
-        [
-            one(come.iter().map(|it| it.clip.clone()).collect(), true, comes),
-            one(go.into_iter().map(|it| it.clip).collect(), false, goes),
-        ]
+        (Some(Box::new(before)), Some(Box::new(after)))
     }
 
     fn alone(&self) -> MutexGuard<'_, ()> {
@@ -247,6 +245,81 @@ impl Over {
     }
 }
 
+impl Given {
+    fn change(&self, picture: &ID3D11Texture2D) -> Result<()> {
+        let _one = self.one.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut leaves = self.leaves.lock().unwrap_or_else(PoisonError::into_inner);
+        // SAFETY: objects of this device. Whatever is added above the first lies below all others.
+        unsafe {
+            for (sign, _) in &self.come {
+                self.all.AddVisual(sign, true, &self.first)?;
+            }
+            for (sign, at) in &self.go {
+                match self.still(picture, *at) {
+                    Ok(still) => {
+                        self.all.RemoveVisual(sign)?;
+                        self.all.AddVisual(&still, true, &self.first)?;
+                        leaves.push(still);
+                    }
+                    // Twice for a moment is better than not at all.
+                    Err(_) => leaves.push(sign.clone()),
+                }
+            }
+            for still in self.come.iter().filter_map(|it| self.still(picture, it.1).ok()) {
+                self.all.AddVisual(&still, true, &self.first)?;
+                leaves.push(still);
+            }
+            self.device.Commit()
+        }
+    }
+
+    fn leave(&self) -> Result<()> {
+        let _one = self.one.lock().unwrap_or_else(PoisonError::into_inner);
+        let all = std::mem::take(&mut *self.leaves.lock().unwrap_or_else(PoisonError::into_inner));
+        // SAFETY: as above.
+        unsafe {
+            all.iter().try_for_each(|it| self.all.RemoveVisual(it))?;
+            self.device.Commit()
+        }
+    }
+
+    /// What the picture has there. Nothing of it is clear: nobody is to see what lies under it.
+    fn still(&self, picture: &ID3D11Texture2D, at: Room) -> Result<IDCompositionVisual2> {
+        let mut whole = D3D11_TEXTURE2D_DESC::default();
+        // SAFETY: it only writes that.
+        unsafe { picture.GetDesc(&mut whole) };
+        let inside = |it: i32, most: u32| it.clamp(0, most.cast_signed()).cast_unsigned();
+        let [left, right] = [at.left, at.right].map(|it| inside(it, whole.Width));
+        let [top, bottom] = [at.top, at.bottom].map(|it| inside(it, whole.Height));
+        if left >= right || top >= bottom || whole.Format != DXGI_FORMAT_B8G8R8A8_UNORM {
+            return Err(E_INVALIDARG.into());
+        }
+        // SAFETY: fresh objects of this device, and a part of the picture that it has. The card does one after the other.
+        unsafe {
+            let (wide, high) = (right - left, bottom - top);
+            let surface = self.device.CreateSurface(wide, high, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_IGNORE)?;
+            let its = picture.GetDevice()?;
+            let mut to = POINT::default();
+            let drawn: ID3D11Texture2D = surface.BeginDraw(None, &mut to)?;
+            let (x, y) = (to.x.cast_unsigned(), to.y.cast_unsigned());
+            let part = D3D11_BOX { left, top, front: 0, right, bottom, back: 1 };
+            // Another card cannot read it.
+            let card = drawn.GetDevice().ok().filter(|it| *it == its).ok_or_else(|| E_INVALIDARG.into());
+            let context = card.and_then(|it| it.GetImmediateContext());
+            if let Ok(context) = &context {
+                context.CopySubresourceRegion(&drawn, 0, x, y, 0, picture, 0, Some(&part));
+            }
+            surface.EndDraw()?;
+            context?;
+            let still = self.device.CreateVisual()?;
+            still.SetContent(&surface)?;
+            still.SetOffsetX2(left as f32)?;
+            still.SetOffsetY2(top as f32)?;
+            Ok(still)
+        }
+    }
+}
+
 /// Seconds of the clock by which the system shows its pictures.
 fn now(beats: f64) -> f64 {
     let mut now = 0;
@@ -258,7 +331,7 @@ fn now(beats: f64) -> f64 {
 impl Plays {
     pub fn new(over: &Rc<Over>) -> Option<Self> {
         let _one = over.alone();
-        Some(Self { over: over.clone(), clip: over.visual(None, [0.0; 2]).ok()? })
+        Some(Self { over: over.clone(), clip: over.visual(None, [0.0; 2]).ok()?, at: Cell::default() })
     }
 
     /// Whether the system can play it. So with all of these.
@@ -293,7 +366,7 @@ impl Plays {
     fn film(&self, all: &[Still], times: &[f64], at: Room, began: f64, light: f32) -> Result<()> {
         let whole = times.last().copied().unwrap_or_default();
         if all.is_empty() || times.len() != all.len() + 1 || whole <= 0.0 {
-            return Err(windows::Win32::Foundation::E_INVALIDARG.into());
+            return Err(E_INVALIDARG.into());
         }
         let film = self.over.visual(Some(&self.over.film(all)?), [0.0; 2])?;
         let goes = self.over.round(began, whole)?;
@@ -412,6 +485,7 @@ impl Plays {
 
     /// Nothing of it is seen beside its place.
     fn lies(&self, at: Room, shows: &IDCompositionVisual2) -> Result<()> {
+        self.at.set(at);
         // SAFETY: objects of this device.
         unsafe {
             self.clip.SetOffsetX2(at.left as f32)?;
