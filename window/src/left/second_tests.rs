@@ -6,6 +6,8 @@ use nova_model::{
     Down, Host, HostId, Kind, Mark, PROTOCOL, Row, StartId, Thing, ThingId, Work, Workspace, WorkspaceId,
 };
 
+use stencil_ui::css::Property;
+
 use crate::calm_tests::row;
 use crate::tests::Screen;
 
@@ -15,9 +17,8 @@ const LONG: &str = "May I change the till too, and with it all of the receipts o
 /// In which space each is, what it is called, how it stands, what it says, and how many minutes ago.
 type Session = (&'static str, &'static str, Mark, &'static str, i64);
 
-const MINE: [Session; 9] = [
+const MINE: [Session; 8] = [
     ("Website", "Fix the login on Safari", WORKS, "Writing login.ts", 3),
-    ("Home", "Family tree", WORKS, "Writing tree.md", 1),
     ("Shop", "Prices for the summer", Mark::Fresh, "The prices are in.", 9),
     ("Shop", "Receipt one cent off", Mark::Asks, LONG, 2),
     ("Home", "Token usage of last week", Mark::Seen, "", 50),
@@ -26,12 +27,14 @@ const MINE: [Session; 9] = [
     ("Shop", "Labels for the honey jars", Mark::Seen, "", 400),
     ("Shop", "Count the jars", Mark::Seen, "", 3000),
 ];
-const DESKTOP: [Session; 4] = [
+const DESKTOP: [Session; 5] = [
+    ("Home", "Family tree", WORKS, "Writing tree.md", 1),
     ("Home", "Gift for the new year", Mark::Seen, "", 1320),
     ("Shop", "Letter to all customers", Mark::Seen, "", 120),
     ("Website", "Tax for the last quarter", Mark::Seen, "", 200),
     ("Website", "Search finds typos", Mark::Seen, "", 260),
 ];
+const ROAD: &str = "ssh:desktop";
 /// Pinned, and the one in a group of the person: their folder has no head over them.
 const PINNED: &str = "Plan for the spring market";
 const GROUPED: &str = "Letter to all customers";
@@ -43,7 +46,7 @@ fn a_list(away: bool) -> Screen {
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.until("agents", |s| s.all(".agents-come").is_empty());
     let now = crate::nova::now();
-    for (road, all) in [(HERE, &MINE[..]), ("ssh:desktop", &DESKTOP[..])] {
+    for (road, all) in [(HERE, &MINE[..]), (ROAD, &DESKTOP[..])] {
         let spaces = ["Home", "Shop", "Website"].map(|name| {
             let mut it = Workspace::new(WorkspaceId::new(), name.into(), None, now);
             it.rev = 1;
@@ -68,11 +71,6 @@ fn a_list(away: bool) -> Screen {
                 d.hear(road, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
             }
             d.hear(road, Down::Rows { rev: 1, rows, anew: road != HERE });
-            if road != HERE && away {
-                d.time(now - 5 * 60_000);
-                d.hear(road, Down::Bye { words: nova_model::AWAY.into() });
-                d.time(now);
-            }
             d.show_lines(Lines::Two);
         });
     }
@@ -83,15 +81,34 @@ fn a_list(away: bool) -> Screen {
     });
     s.over_nothing();
     s.run(500.0);
+    if away {
+        goes(&mut s, false);
+    }
     s
 }
 
+/// The other computer says that it goes to sleep, or its line breaks and a minute later there is none yet.
+fn goes(s: &mut Screen, silent: bool) {
+    let now = crate::nova::now();
+    s.window.nova.act(|d| {
+        d.time(now - 5 * 60_000);
+        d.hear(ROAD, Down::Bye { words: if silent { nova_model::COMING } else { nova_model::AWAY }.into() });
+        d.time(now - 4 * 60_000);
+        d.time(now);
+    });
+    s.run(500.0);
+}
+
+fn road(name: &str) -> &'static str {
+    if DESKTOP.iter().any(|it| it.1 == name) { ROAD } else { HERE }
+}
+
 /// It stands like that from now on.
-fn turns(s: &mut Screen, name: &str, mark: Mark) {
+fn turns(s: &mut Screen, name: &str, mark: Mark, line: &str) {
     let mut it = s.window.nova.desk.things().find(|it| it.name == name).unwrap().clone();
-    (it.rev, it.mark) = (it.rev + 1, mark);
+    (it.rev, it.mark, it.line) = (it.rev + 1, mark, line.into());
     let changed = Down::Rows { rev: it.rev, rows: vec![Row::Thing(it)], anew: false };
-    s.window.nova.act(|d| d.hear(HERE, changed));
+    s.window.nova.act(|d| d.hear(road(name), changed));
     s.run(500.0);
 }
 
@@ -111,7 +128,7 @@ fn every_open_session_has_its_second_line() {
         // What one says that asks, or that has something new, has that line.
         let open = open.filter(|(it, _)| it.1 != SETTLED && !matches!(it.2, Mark::Asks | Mark::Fresh));
         let mut count = 0;
-        for (&(space, name, ref mark, ..), computer) in open {
+        for (&(space, name, ..), computer) in open {
             let about = format!("{name}, away: {away}");
             let it = row(&s, name);
             assert_eq!((s.rect(it)[3], words(&s, name, ".works-in").len()), (58.0, 1), "{about}");
@@ -119,8 +136,8 @@ fn every_open_session_has_its_second_line() {
             let [left, top, wide, _] = s.rect(it);
             let [first, second, title, far] = [".first", ".works-in", ".name", ".far"].map(|of| s.rect(s.part(it, of)));
             assert_eq!((first[1] - top, second[1] - top), (9.0, 32.0), "{about}");
-            // Those at rest in a folder stand under its head, which says that name for all of them.
-            let headed = *mark == Mark::Seen && ![PINNED, GROUPED].contains(&name);
+            // Those in a folder stand under its head, which says that name for all of them.
+            let headed = !s.window.ui.query_all_in(it, "[id^='in-']").unwrap().is_empty() && name != GROUPED;
             if space != "Home" && !headed {
                 assert_eq!(words(&s, name, ".where-it-works"), [space], "{about}");
                 let folder = s.rect(s.part(it, ".where-it-works"));
@@ -133,6 +150,50 @@ fn every_open_session_has_its_second_line() {
         }
         assert_eq!(count, 10);
     }
+}
+
+/// "Almost like disconnected": a row lost its second line, its height and the name of its computer when that one fell asleep. Only
+/// the sign of it is another one now, in the same place, as bright as the words beside it.
+#[test]
+fn a_computer_that_goes_changes_its_sign_and_nothing_else_of_the_row() {
+    for silent in [false, true] {
+        let mut s = a_list(false);
+        let all = |s: &mut Screen| s.all(".list .session").into_iter().map(|it| s.rect(it)).collect::<Vec<_>>();
+        let parts = |s: &mut Screen, name: &str| {
+            let it = row(s, name);
+            let [name, second, sign, far] = [".name", ".works-in", ".far .ico", ".far-name"].map(|of| s.part(it, of));
+            let [name, second, sign, far] = [name, second, sign, far].map(|it| s.rect(it));
+            ([name[0], name[1]], second, sign, far)
+        };
+        let (rows, before) = (all(&mut s), DESKTOP.map(|it| parts(&mut s, it.1)));
+        goes(&mut s, silent);
+        assert_eq!(all(&mut s), rows, "silent: {silent}");
+        for (it, before) in DESKTOP.iter().zip(before) {
+            let about = format!("{}, silent: {silent}", it.1);
+            assert_eq!(parts(&mut s, it.1), before, "{about}");
+            assert_eq!(
+                (words(&s, it.1, ".far-name"), words(&s, it.1, ".moon").len()),
+                (vec!["Desktop".into()], 0),
+                "{about}"
+            );
+            // The moon, or the mark that nobody knows.
+            let marks = [".far .gone-mark", ".far .gone-asks"].map(|of| words(&s, it.1, of).len());
+            assert_eq!(marks, if silent { [0, 1] } else { [1, 0] }, "{about}");
+            let style = |of: &str| &s.window.ui.node(s.part(row(&s, it.1), of)).style().computed;
+            assert_eq!(style(".far .ico").number(Property::Opacity).unwrap_or(1.0), 1.0, "{about}");
+            assert_eq!(style(".far .ico").color(Property::Color), style(".far-name").color(Property::Color), "{about}");
+        }
+    }
+}
+
+/// What came or what is asked has the second line for itself, so the sign stands beside the time there.
+#[test]
+fn a_row_whose_second_line_is_for_its_words_has_that_sign_beside_the_time() {
+    let mut s = a_list(false);
+    let name = "Gift for the new year";
+    turns(&mut s, name, Mark::Asks, LONG);
+    goes(&mut s, false);
+    assert_eq!((words(&s, name, ".moon .gone-is").len(), words(&s, name, ".far").len()), (1, 0));
 }
 
 /// What is settled is its name and the day, as before.
@@ -156,7 +217,7 @@ fn nothing_in_the_list_moves_when_a_session_begins_or_ends_its_work() {
         let all = |s: &mut Screen| s.all(".list .session").into_iter().map(|it| s.rect(it)).collect::<Vec<_>>();
         let before = all(&mut s);
         for mark in [WORKS, Mark::Seen] {
-            turns(&mut s, PINNED, mark.clone());
+            turns(&mut s, PINNED, mark.clone(), "");
             assert_eq!(all(&mut s), before, "{mark:?}, under the pointer: {under}");
         }
     }
@@ -181,7 +242,7 @@ fn helped(s: &mut Screen, name: &str) {
     it.times.note(&WORKS, of.touched);
     (it.rev, it.mark, it.from, it.inside) = (of.rev + 1, WORKS, Some(of.id), true);
     let changed = Down::Rows { rev: it.rev, rows: vec![Row::Thing(it)], anew: false };
-    s.window.nova.act(|d| d.hear(HERE, changed));
+    s.window.nova.act(|d| d.hear(road(name), changed));
     s.run(500.0);
 }
 
@@ -189,14 +250,15 @@ fn helped(s: &mut Screen, name: &str) {
 #[ignore = "pictures to look at"]
 fn pictures_of_two_lines() {
     for ground in ["black", "night"] {
-        for away in [false, true] {
-            let mut s = a_list(away);
+        for (silent, name) in [(None, "1-there"), (Some(false), "2-asleep"), (Some(true), "3-no-answer")] {
+            let mut s = a_list(false);
             helped(&mut s, "Family tree");
+            silent.into_iter().for_each(|it| goes(&mut s, it));
             s.window.nova.act(|d| {
                 d.set("frame", ground);
                 d.make_left(Some(285));
             });
-            s.shots(&format!("two-lines-{ground}{}", if away { "-away" } else { "" }), &[(1440.0, 900.0)], 700.0);
+            s.shots(&format!("two-lines-{ground}-{name}"), &[(1440.0, 900.0)], 700.0);
         }
     }
 }
