@@ -52,7 +52,7 @@ pub use log::Doing;
 #[cfg(target_os = "macos")]
 pub use mac::{Pages, Was, extends, hello_there, stays_dark, window_of};
 pub use nova_keys::{Keys, SystemKeys};
-pub use nova_model::{origin_of, site_of};
+pub use nova_model::{Alone, Undone, origin_of, site_of};
 pub use rests::{Free, Memory};
 pub use shut::{Shut, Small, Told, shut_in};
 pub use signs::{Agents, Form, HELLO, Hello, Logins, Offer, Opened, Secret};
@@ -432,6 +432,8 @@ pub struct Ask {
     pub by: Uuid,
     pub want: Want,
     pub limit: Duration,
+    /// Nobody sits at this agent: it only reads, and ends with `End::Left` before anything else.
+    pub alone: Option<Alone>,
 }
 
 /// What stands on the page where one makes a password for a program.
@@ -457,6 +459,8 @@ pub enum End {
     /// The person is signed in where the page is, and did not say yet whether this agent may use that: `Pages::may_use`.
     /// Without a text nothing was done at all.
     Signed,
+    /// Nobody sits at this agent, and this goes further than reading: `Answer::left`.
+    Left,
     /// Passwords for programs are made there, and that is the person's alone.
     Maker,
     /// Whoever asked wanted it to end.
@@ -476,6 +480,8 @@ pub struct Answer {
     pub pictures: Vec<String>,
     /// What the page looked like for the talk, not for the model: a small JPEG in base64.
     pub seen: Option<String>,
+    /// With `End::Left`: what it did not do.
+    pub left: Option<Undone>,
     /// Whether one signs in on what a picture shows.
     pub sign_in: Option<bool>,
     /// The pages of the web that it read, in their order.

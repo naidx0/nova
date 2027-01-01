@@ -131,7 +131,9 @@ fn each_kind_says_who_what_and_what_can_be_answered_in_one_order() {
         )
     );
     // It goes on only when somebody says so, and that is why it can be answered.
-    assert_eq!((limit.tells, &*limit.more, &*answers(&limit)), (Tells::Limit, "", "Go on then*, Open, Later"));
+    assert_eq!((limit.tells, &*limit.more), (Tells::Limit, ""));
+    let says = answers(&limit);
+    assert!(says.starts_with("Go on ") && says.contains(" at ") && says.ends_with("*, Open, Later"), "{says}");
     assert!(limit.what.starts_with("At its limit until "), "{}", limit.what);
     // What is done.
     let done = w.all[0].thread(w.space, "Round all prices");

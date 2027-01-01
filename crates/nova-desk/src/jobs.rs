@@ -146,6 +146,8 @@ impl Desk {
         }
         if self.hosts[h].jobs != all {
             self.hosts[h].jobs = all;
+            // They stand there while the next line is made, also in the next window.
+            self.hosts[h].changed = true;
             self.show(Show::Tabs);
         }
     }
@@ -159,7 +161,7 @@ impl Desk {
         all
     }
 
-    /// Those of all sessions that run now or were stopped here a moment ago, as they began. A computer that is away says nothing.
+    /// Those of all sessions that run now or were stopped here a moment ago, as they began: see `jobs_of`.
     pub fn jobs_running(&self) -> Vec<&Job> {
         let here = self.hosts.iter().filter(|it| it.reach != Reach::Away).flat_map(|it| &it.jobs);
         let mut all: Vec<_> = here
@@ -172,7 +174,8 @@ impl Desk {
 
     /// Ends it with all that it started, or starts it again.
     pub fn turn_job(&mut self, talk: ThingId, job: JobId, on: bool) {
-        let act = Act::Job { thing: talk, job, on };
+        let since = self.jobs_of(talk).iter().find(|it| !on && it.id == job).map(|it| it.since);
+        let act = Act::Job { thing: talk, job, on, since };
         let goes = if on { self.only_now(talk) } else { self.stops_here(talk) };
         if goes && !self.waits_already(talk.0, &act) {
             if on {

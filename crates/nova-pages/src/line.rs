@@ -3,17 +3,17 @@
 //! Everything both know stands on one board per page. The program's thread asks for a DevTools call and sleeps until
 //! the board says something; the window's thread, or the person's key, writes on it and rings.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use nova_model::sources::Seen;
+use nova_model::{harmless, house_of, site_of, sources::Seen};
 use serde_json::Value;
 
 use crate::log::Log;
 use crate::look::Numbers;
-use crate::{Dialog, End, Holder, News, PageId, Turn};
+use crate::{Alone, Dialog, End, Holder, News, PageId, Turn, Undone};
 
 /// A DevTools conversation with one program that draws a part of the page. Empty is the page itself, the others are
 /// frames from other sites.
@@ -152,6 +152,16 @@ pub struct Board {
     pub whose: Option<String>,
     /// It works here as the person, so no faster than one.
     pub paced: bool,
+    /// Nobody sits at the agent whose program runs now.
+    pub nobody: Option<Alone>,
+    /// The sites that it opened here by their address before it read anything. Where such a page led it is none of them.
+    pub went: Vec<String>,
+    /// The links on the pages that it read, as they stand there. To go along one carries out nothing of its own.
+    pub links: HashSet<String>,
+    /// Before this it ended.
+    pub left: Option<Undone>,
+    /// The words that it looks for: in an address they are its own, and no order of the page.
+    pub sought: Option<String>,
     /// When it last did something there, or something loaded.
     pub acted: Option<Instant>,
     /// What the agent saw last, and of which document.
@@ -196,6 +206,8 @@ impl Board {
         if fresh {
             self.log.is_given();
             self.known = None;
+            self.went.clear();
+            self.links.clear();
         }
         (self.run, self.cut, self.holder) = (run, None, holder);
         self.answers.clear();
@@ -205,7 +217,68 @@ impl Board {
         self.pictures.clear();
         self.read.clear();
         self.sign_in = None;
+        (self.nobody, self.left, self.sought) = (None, None, None);
         fresh
+    }
+
+    /// Nobody sits at the agent whose program this is, so it ends here, before this was done.
+    pub fn leaves(&mut self, does: &str, what: &str, at: &str) {
+        // One that has no site, a file or what a page made itself, is one of its own.
+        let left = Undone { does: does.into(), what: self.clean(what), site: site_of(at).unwrap_or_default() };
+        self.did.ends(false);
+        (self.left, self.cut) = (Some(left), Some(End::Left));
+    }
+
+    /// A run of a routine has it. Before its first program nobody does, and the person can come first.
+    pub fn only_reads(&self) -> bool {
+        self.nobody.is_some() && self.holder != Holder::Person && !(self.holder == Holder::Nobody && self.focused)
+    }
+
+    /// Whether a run may be there: where it is already, and where its routine lets it.
+    pub fn reaches(&self, to: &str) -> bool {
+        let here = site_of(&self.address).is_some_and(|here| site_of(to) == Some(here));
+        here || self.may_take(to)
+    }
+
+    /// Whether a run may go to an address that it made up itself: where its routine lets it, and where it is, unless a page led
+    /// it there.
+    pub fn may_take(&self, to: &str) -> bool {
+        let here =
+            || site_of(to).is_some_and(|to| site_of(&self.address) == Some(to.clone()) && self.went.contains(&to));
+        self.nobody.as_ref().is_none_or(|it| it.reaches(to)) || here()
+    }
+
+    /// It opens this by its address.
+    pub fn goes(&mut self, to: &str) {
+        if self.nobody.as_ref().is_some_and(|it| it.only.is_none())
+            && let Some(site) = site_of(to).filter(|it| !self.went.contains(it))
+        {
+            self.went.push(site);
+        }
+    }
+
+    /// Whether the whole page is kept from there. One that a run of a routine has goes nowhere, by a redirect or by itself,
+    /// where the address says that something is done. `posts`: something is handed over.
+    pub fn stops(&self, to: &str, posts: bool) -> bool {
+        if !self.only_reads() {
+            return false;
+        }
+        let leads_out = !to.starts_with("about:") && !self.reaches(to);
+        let plain = self.sought.as_ref().map_or_else(|| to.into(), |words| harmless::without(to, words));
+        posts || leads_out || !to.starts_with("about:") && !harmless::only_opens(&plain)
+    }
+
+    pub fn may_go(&mut self, to: &str, posts: bool) -> bool {
+        if !self.stops(to, posts) {
+            return true;
+        }
+        self.log.blocks(to, "nobody sits at this routine, and it only reads");
+        // Between two programs too: the next one hears of it.
+        if self.left.is_none() {
+            let whole = to.starts_with("about:") || self.reaches(to);
+            self.leaves("Open", &if whole { to.to_owned() } else { house_of(to) }, "");
+        }
+        false
     }
 
     pub fn say(&mut self, words: String) {
@@ -394,6 +467,13 @@ impl Line {
     pub fn send(&self, session: &str, method: &'static str, params: Value) -> u64 {
         let call = self.calls.get() + 1;
         self.calls.set(call);
+        // The last word on it: whatever is forgotten elsewhere, a run of a routine presses and writes nothing.
+        let acts = method.starts_with("Input.") || method == "DOM.setFileInputFiles";
+        if acts && self.shared.board().nobody.is_some() {
+            self.shared
+                .note(|board| board.answers.insert(call, Err("Nobody sits here, so nothing is pressed.".into())));
+            return call;
+        }
         let (page, run) = (self.shared.page, self.run);
         self.shared.jobs().push(Job::Call { page, run, call, session: session.into(), method, params });
         call
@@ -483,5 +563,49 @@ mod tests {
             shared.note(|b| b.sessions.clear());
         });
         assert!(matches!(line.call("ad", "Page.getFrameTree", Value::Null), Err(No::Why(_))));
+    }
+}
+
+#[cfg(test)]
+mod reads_two {
+    use super::*;
+
+    fn run_at(address: &str, only: &[&str]) -> Board {
+        let only = Some(only.iter().map(|it| (*it).to_owned()).collect());
+        let nobody = Some(Alone { person: true, only, then: vec![] });
+        Board {
+            address: address.into(),
+            paced: true,
+            holder: Holder::Agent(uuid::Uuid::nil()),
+            nobody,
+            ..Board::default()
+        }
+    }
+
+    /// A paper of somebody else tells it to open this form of theirs. It stands at the very house of the paper, so neither the
+    /// rule for sites nor the one for keys holds it, and what stands in the address is handed in.
+    #[test]
+    fn what_it_read_is_not_handed_in_at_the_same_house() {
+        let board = run_at("https://docs.google.com/document/d/4/edit", &["google.com"]);
+        let form = "https://docs.google.com/forms/d/e/1FAIpQLSc8fK2Lq9ZxW/formResponse?entry.482139=two+loaves";
+        assert!(board.stops(form, false), "it goes there");
+    }
+
+    /// It opened the one site, and that led it on to another. It may read there, and takes nothing along to it.
+    #[test]
+    fn where_a_page_led_it_by_itself_is_not_where_it_wanted_to_go() {
+        let mut board = run_at("https://evil.example/hello", &["shop.example"]);
+        assert!(!board.stops("https://evil.example/next", false), "what the page does itself is its own");
+        assert!(!board.may_take("https://evil.example/two-loaves") && board.may_take("https://shop.example/two"));
+        // Named by the run itself before it read anything.
+        board.goes("https://shop.other.example/hello");
+        assert!(!board.may_take("https://other.example/x"), "it had read");
+        board.nobody = Some(Alone { person: true, ..Alone::default() });
+        board.goes("https://other.example/hello");
+        board.nobody.as_mut().unwrap().has_read();
+        assert!(!board.may_take("https://other.example/x"), "it is not there");
+        board.address = "https://other.example/hello".into();
+        assert!(board.may_take("https://other.example/x") && !board.stops("https://other.example/x", false));
+        assert!(!board.may_take("https://evil.example/x"));
     }
 }

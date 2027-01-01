@@ -499,6 +499,7 @@ mod tests {
             on: Some(Box::new(another())),
             cloud: true,
             plan_off: Some(uuid::Uuid::new_v4()),
+            task: 7,
             follows: Some("The early secret".into()),
             batch: Some(nova_model::BatchId::new()),
             commands: vec!["the early secret".into()],
@@ -520,12 +521,14 @@ mod tests {
             pinned, waits, lacks, part, did, again, routine, times, fill, answers, account, at_it, spoke, background, allowed,
             works, branch, copy, goal, lasting, nick, face, tidy, tidied, by_itself, panels, board, unnamed, renews, browser,
             differs, before, only, waiting, relay, settled_at, caller, commands, ran, cloud, follows, batch, plan_off, moment,
+            task,
         } = got;
         assert_eq!((kind, &*name, asked, &*line), (Kind::Thread { pick: None }, "Room", None, ""));
         assert_eq!(space, Some(CAME));
         assert_eq!((mark, limit, made, touched, did, again), (Mark::Idle, None, CAME, CAME, None, None));
         assert_eq!((times, answers, account, at_it, spoke, fill), (Default::default(), None, None, None, None, None));
         assert_eq!((settled_at, caller, ran, batch, plan_off, moment), (None, None, vec![], None, None, None));
+        assert_eq!(task, 7, "it begins anywhere, so it does not tell how much was done before");
         assert_eq!((&*role, steps, part, routine), ("", 0, None, None));
         assert_eq!((from, call, with, group, rights, forbidden), (None, None, None, None, None, None));
         assert_eq!((background, works, branch, copy, goal, only), (None, None, None, None, None, None));

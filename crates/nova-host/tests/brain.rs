@@ -609,6 +609,35 @@ async fn a_look_reads_no_card_again_that_did_not_change() {
     assert_eq!(it.state, "open");
 }
 
+/// Each letter has a card of its own. That of the first one was taken for a letter without a talk when the second one came:
+/// it stood in the list once more, with its old words, and stayed there when the talk was cleared.
+#[tokio::test]
+async fn a_talk_of_two_letters_has_the_cards_of_both() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let post = PostOffice::open("abcd", &[FRIEND]).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let Some(_) = mailbox(&mut s.w, &post).await else { return };
+    s.w.until("its card", |w| cards(w) == 1).await;
+    post.comes(
+        "From: Bo <bo@example.com>\nSubject: Re: Friday\nMessage-ID: <later@example.com>\n\
+         In-Reply-To: <friday@example.com>\nReferences: <friday@example.com>\n\nOr on Saturday.\n",
+    );
+    s.w.until("the card of the second", |w| cards(w) == 2).await;
+    s.asked(AskBrain::Now).await;
+    let seen = s.stream(Which::Open).await;
+    let mut open: Vec<_> = s.w.decisions.iter().filter(|it| it.state == Decided::Open).collect();
+    open.sort_by_key(|it| it.made);
+    let of = open.last().map(|it| it.id);
+    assert_eq!((seen.talks.len(), seen.talks[0].card), (1, of), "the newest one is what the talk is answered with");
+    let mut both: Vec<_> = open.iter().map(|it| it.id).collect();
+    both.sort_unstable();
+    assert_eq!(seen.letters, both, "both are letters of a talk");
+    s.asked(AskBrain::Do { talks: vec![seen.talks[0].id], does: DoTalk::Done, how: How::default() }).await;
+    s.w.until("both are done with it", |w| cards(w) == 0).await;
+}
+
 fn cards(w: &Window) -> usize {
     w.decisions.iter().filter(|it| it.state == Decided::Open).count()
 }
