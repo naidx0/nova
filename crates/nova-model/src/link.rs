@@ -683,11 +683,14 @@ pub struct Place {
     pub stays: Vec<String>,
     #[serde(default, skip_serializing_if = "is_none")]
     pub more: u32,
+    /// Keys that go there, for a commit has them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub along: Vec<String>,
 }
 
 impl Place {
     pub fn new(host: HostId, name: impl Into<String>, why: Option<String>) -> Self {
-        Self { host, name: name.into(), why, stays: vec![], more: 0 }
+        Self { host, name: name.into(), why, stays: vec![], more: 0, along: vec![] }
     }
 }
 

@@ -1,6 +1,7 @@
 //! A whole session goes on at another computer: its talk, its folder, what waits in it. One writes, never both.
 
 use super::*;
+use nova_model::afar::{Arrives, Between, Helps, Looked};
 
 /// The computers at which this one can go on, as the window hears it.
 async fn places(near: &mut Seat, of: ThingId) -> std::result::Result<Vec<Place>, No> {
@@ -727,6 +728,79 @@ async fn read_one_that_was_handed_to_a_computer_that_is_no_longer_paired_can_be_
         tokio::time::sleep(Duration::from_secs(8)).await;
         let back = near.act(Act::GoElsewhere { thing: it.boss, new: ThingId::new(), on: None }).await;
         assert!(!matches!(back, Outcome::No(_)), "{back:?}");
+        return;
+    }
+    panic!("it was never caught in between");
+}
+
+/// There another file may lie at the same place, and its agent would read that one.
+#[tokio::test]
+async fn a_file_of_this_computer_that_a_waiting_message_names_stays_and_is_named() {
+    let (it, mut near, mut far) = Two::new().await;
+    let host = desk(&mut near, it.boss).await.host;
+    let outside = it.folders[0].path().join("elsewhere on this one.txt");
+    std::fs::write(&outside, "only here\n").unwrap();
+    near.does(say(it.boss, "hold\nsay One", How::Next)).await;
+    until_told(&it, 0, "hold").await;
+    let Act::Say { thing, item, text, pick, how, chosen, .. } = say(it.boss, "say Two", How::Next) else { panic!() };
+    let inside = it.shop(0).join("till.txt").display().to_string();
+    let files = vec![outside.display().to_string(), inside];
+    near.does(Act::Say { thing, item, text, files, pick, how, chosen }).await;
+    let place = desk(&mut near, it.boss).await;
+    assert_eq!(place.stays, ["elsewhere on this one.txt"]);
+    let new = ThingId::new();
+    near.does(Act::GoElsewhere { thing: it.boss, new, on: Some(host) }).await;
+    std::fs::write(it.folders[0].path().join("go"), "").unwrap();
+    gone(&mut near, &mut far, (it.boss, new)).await;
+    until_row(&mut far, new, "what waited is done there", |it| !it.busy() && it.line == "Two").await;
+    far.open(new);
+    until(&mut far, "the talk", |s| !all_said(&s.items(), new).is_empty()).await;
+    let files = far.items().into_iter().filter(|it| it.thing == new).find_map(|it| match it.body {
+        Body::Said(said) if said.text == "say Two" => Some(said.files),
+        _ => None,
+    });
+    assert_eq!(files.unwrap(), [it.shop(1).join("till.txt").display().to_string()]);
+    let notes = notes(&it, 1, new).await;
+    assert!(notes.iter().any(|it| it.contains("Stayed there: elsewhere on this one.txt.")), "{notes:?}");
+}
+
+/// What another paired computer says to the second one, in place of the first.
+async fn another_says(it: &Two, what: Arrives) -> Looked {
+    let door = it.wire.door.lock().unwrap().clone().unwrap();
+    let (near, far) = tokio::io::duplex(1 << 16);
+    let active = Box::new(|| true);
+    let far = Accepted { stream: Box::new(far), thread: None, who: Some("a third".into()), active };
+    door.send(far).await.map_err(drop).unwrap();
+    let (mut ear, line, send) = nova_link::open(Box::new(near));
+    let _still = tokio::spawn(send);
+    let first = Helps::Look { repo: None, stands: false, room_for: None, takes: None, arrives: Some(what) };
+    line.send(nova_link::Out::words(&Between::Helpers(first)).unwrap());
+    timeout(LONG_ENOUGH, ear.next::<Looked>()).await.unwrap().unwrap()
+}
+
+/// Only the computer that it came from says that it begins, or that it does not come.
+#[tokio::test]
+async fn another_computer_says_nothing_of_one_that_comes() {
+    for _ in 0..8 {
+        let (it, mut near, mut far) = Two::new().await;
+        let host = desk(&mut near, it.boss).await.host;
+        let new = ThingId::new();
+        near.does(Act::GoElsewhere { thing: it.boss, new, on: Some(host) }).await;
+        let over = |it: &Thing| matches!(way(it), Some(Leaving::Closed | Leaving::Went));
+        until_row(&mut near, it.boss, "it is closed here", over).await;
+        it.wire.cut();
+        quiet(&mut near).await;
+        quiet(&mut far).await;
+        if way(&rows(&near)[&it.boss]) != Some(Leaving::Closed) || rows(&far).contains_key(&new) {
+            continue;
+        }
+        let no = another_says(&it, Arrives::Yours(new)).await;
+        assert!(matches!(no, Looked::No(_)), "{no:?}");
+        another_says(&it, Arrives::Stays(new)).await;
+        quiet(&mut far).await;
+        assert!(!rows(&far).contains_key(&new), "another one began it");
+        it.wire.mend();
+        gone(&mut near, &mut far, (it.boss, new)).await;
         return;
     }
     panic!("it was never caught in between");

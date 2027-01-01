@@ -54,6 +54,8 @@ pub enum Next {
     Back,
     /// All of it goes to another computer, and it can stay after all.
     Stays,
+    /// It was given to a computer that is no longer paired, and it can go on here.
+    Here,
 }
 
 /// How far it is, and what it is at or comes next.

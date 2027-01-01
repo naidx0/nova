@@ -320,6 +320,8 @@ pub enum Leaving {
     Goes,
     /// All of it is there, and that computer has not heard yet that it is its own now. Nothing happens here any more.
     Closed,
+    /// The same, and that computer is not paired any more. It may have begun there, so only the person lets it go on here.
+    Lost,
     /// It is there. Also what an older version makes of a word that it does not know.
     #[default]
     #[serde(other)]

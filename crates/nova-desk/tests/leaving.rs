@@ -7,7 +7,7 @@ use nova_desk::{Desk, View};
 use nova_model::{Elsewhere, Host, HostId, Kind, Leaving, Mark, Pick, Place, ThingId, Work};
 
 fn way(host: HostId, name: &str, says: &str, stays: &str, goes: bool) -> Way {
-    Way { host, name: name.into(), says: says.into(), stays: stays.into(), goes }
+    Way { host, name: name.into(), says: says.into(), stays: stays.into(), along: String::new(), goes }
 }
 
 fn over(desk: &Desk, id: ThingId) -> Option<(String, String, Next)> {
@@ -73,7 +73,7 @@ fn where_it_can_go_on_and_what_stays_is_said_before_the_press() {
     it.hosts[0].places = vec![
         Place { stays: stays.clone(), more: 1, ..Place::new(studio, "Studio", None) },
         Place::new(attic, "Attic", Some("away".into())),
-        Place::new(barn, "Barn", None),
+        Place { along: vec!["prod.key".into(), ".env".into()], ..Place::new(barn, "Barn", None) },
     ];
     it.app.desk.look_elsewhere(id);
     let first = it.app.desk.ways_elsewhere(id).unwrap();
@@ -87,7 +87,7 @@ fn where_it_can_go_on_and_what_stays_is_said_before_the_press() {
         [
             way(studio, "Studio", "Without .env and 3 more", ".env, id_rsa, prod.key and 1 more", true),
             way(attic, "Attic", "Away", "", false),
-            way(barn, "Barn", "", "", true),
+            Way { along: "With prod.key and 1 more from its commits".into(), ..way(barn, "Barn", "", "", true) },
         ]
     );
     it.app.desk.go_elsewhere(id, studio);
@@ -144,6 +144,14 @@ fn over_the_box_stands_where_it_goes_and_then_where_it_went() {
     let says = "It begins there as soon as that computer answers".to_owned();
     assert_eq!(over(&it.app.desk, id), Some(("Goes to Studio".into(), says, Next::Back)));
     assert!(it.app.desk.is_left(id));
+    it.goes(Some(Leaving::Lost), there);
+    let says = "It is not paired any more, and may have begun there".to_owned();
+    assert_eq!(over(&it.app.desk, id), Some(("Goes to Studio".into(), says, Next::Here)));
+    assert!(it.app.desk.is_left(id), "nobody writes until the person lets it go on here");
+    it.hosts[0].left.clear();
+    it.app.desk.stay_here(id);
+    it.settle();
+    assert!(matches!(it.hosts[0].left[..], [(of, new, None)] if of == id && new == there), "{:?}", it.hosts[0].left);
     it.goes(Some(Leaving::Went), there);
     assert_eq!(over(&it.app.desk, id), Some(("Went on at Studio".into(), String::new(), Next::Leads(Some(there)))));
     it.goes(Some(Leaving::Went), ThingId::new());

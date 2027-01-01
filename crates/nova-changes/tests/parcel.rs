@@ -886,3 +886,55 @@ fn read_a_file_that_cannot_be_written_leaves_the_folder_and_novas_own_as_they_we
     let left = fs::read_dir(it.w.room.path().join("one/nova")).unwrap().flatten();
     assert!(left.map(|it| it.file_name().into_string().unwrap()).all(|it| !it.starts_with("parcel-")));
 }
+
+/// Many a file is called as a sign-in is, and is none.
+#[test]
+fn what_is_called_as_a_sign_in_and_is_none_goes() {
+    let fine = [
+        ".codex/config.toml",
+        ".docker/Dockerfile",
+        ".gemini/settings.json",
+        "design/tokens.json",
+        "locales/en/auth.json",
+        "secrets.prod.example.yaml",
+        "secrets/how.md",
+        "src/credentials.prod.rs",
+    ];
+    for with_git in [true, false] {
+        let it = Two::with(World::new());
+        fine.iter().for_each(|name| it.w.write(name, "no key\n"));
+        if !with_git {
+            fs::remove_dir_all(it.w.root.join(".git")).unwrap();
+        }
+        assert_eq!(it.sends().stays, Vec::<String>::new(), "with git: {with_git}");
+        assert!(fine.iter().all(|name| it.at().join(name).exists()));
+    }
+}
+
+/// Nobody writes its history anew, so a key in a commit goes. That is said before, and not of one that lies there already.
+#[test]
+fn a_key_in_a_commit_is_named_before_it_goes() {
+    let it = Two::with(World::new());
+    let w = &it.w;
+    let secret = "-----BEGIN PRIVATE KEY-----\npretend\n";
+    let public = "-----BEGIN CERTIFICATE-----\npretend\n";
+    let first = w.git(&["rev-parse", "HEAD"]).trim().to_owned();
+    for (name, text) in [
+        ("prod.key", secret),
+        ("server.pem", public),
+        (".env", "A=1\n"),
+        (".npmrc", "save-exact=true\n"),
+        ("web/.npmrc", "//registry/:_authToken=pretend\n"),
+        ("web/.yarnrc.yml", "npmAuthToken: \"${TOKEN}\"\n"),
+    ] {
+        w.write(name, text);
+    }
+    w.git(&["add", "-A", "-f"]);
+    w.git(&["commit", "-qm", "Second"]);
+    let along = |has: Option<&str>| it.here.weighs(&w.root, has, MOST).unwrap().along;
+    let named = [".env", "prod.key", "web/.npmrc"];
+    assert_eq!(along(None), named);
+    assert_eq!(along(Some(&first)), named);
+    let second = w.git(&["rev-parse", "HEAD"]).trim().to_owned();
+    assert_eq!(along(Some(&second)), Vec::<String>::new());
+}

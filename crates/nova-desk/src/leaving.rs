@@ -25,6 +25,8 @@ pub struct Way {
     pub says: String,
     /// All that stays, for whoever wants to know.
     pub stays: String,
+    /// Keys that go along. Empty: none.
+    pub along: String,
     pub goes: bool,
 }
 
@@ -72,7 +74,14 @@ impl Desk {
                 let one = |(h, it): (usize, crate::Computer<'_>)| {
                     let says = if it.reach == Reach::Away { "Away" } else { "One moment" };
                     let (host, name) = (self.host_on(it.road?)?, it.name.to_owned());
-                    (Some(h) != here).then(|| Way { host, name, says: says.into(), stays: String::new(), goes: false })
+                    (Some(h) != here).then(|| Way {
+                        host,
+                        name,
+                        says: says.into(),
+                        stays: String::new(),
+                        along: String::new(),
+                        goes: false,
+                    })
                 };
                 Ok(self.own_computers().into_iter().filter_map(one).collect())
             }
@@ -109,7 +118,7 @@ impl Desk {
         let (head, says, next) = match to.way {
             Leaving::Waits => (format!("Goes to {name} when it is done"), "", Next::Stays),
             Leaving::Goes => (format!("Goes to {name}"), "", Next::Stays),
-            Leaving::Closed => {
+            Leaving::Closed | Leaving::Lost => {
                 (format!("Goes to {name}"), "It begins there as soon as that computer answers", Next::Back)
             }
             Leaving::Went => (format!("Went on at {name}"), "", Next::Leads(there)),
@@ -125,5 +134,5 @@ fn way(it: &Place) -> Way {
         None => format!("Without {}", afar::some_of(&it.stays, it.more, 1)),
     };
     let stays = if it.stays.is_empty() { String::new() } else { afar::some_of(&it.stays, it.more, 20) };
-    Way { host: it.host, name: it.name.clone(), says, stays, goes: it.why.is_none() }
+    Way { host: it.host, name: it.name.clone(), says, stays, along: String::new(), goes: it.why.is_none() }
 }

@@ -23,6 +23,8 @@ use uuid::Uuid;
 pub struct Weighs {
     pub bytes: u64,
     pub stays: Vec<String>,
+    /// Keys that a commit has, so they go with it. Not those that lie there already.
+    pub along: Vec<String>,
 }
 
 /// The name of the last commit in the file. Nobody has it as a branch: what it holds over the one below it is unsaved.
@@ -700,7 +702,7 @@ fn in_the_way<T>(why: impl Into<String>) -> Result<T> {
 }
 
 fn fits(bytes: u64, stays: Vec<String>, most: u64) -> Result<Weighs> {
-    if bytes > most { too_large(bytes) } else { Ok(Weighs { bytes, stays }) }
+    if bytes > most { too_large(bytes) } else { Ok(Weighs { bytes, stays, along: vec![] }) }
 }
 
 fn too_large<T>(bytes: u64) -> Result<T> {
