@@ -421,7 +421,8 @@ fn the_digits_go_with_the_list_with_cancel_and_with_their_time() {
     s.run(64.0);
     assert!(gone(&s), "whoever closes it leaves the digits");
     s.leaves();
-    connected(&mut s);
+    s.press("#connections");
+    s.run(64.0);
     assert!(gone(&s), "and they do not come back");
     shown(&mut s);
     let until = s.window.nova.clock + DEVICE_CODE.as_secs_f64();
@@ -545,9 +546,13 @@ fn a_key_that_waits_for_me_is_told_where_my_devices_stand() {
     looked(&mut s.window.nova, Err(io::ErrorKind::ConnectionRefused.into()));
     s.run(64.0);
     assert!(s.all(".device-trouble").is_empty(), "no way outside is no news");
-    looked(&mut s.window.nova, Err(io::Error::new(io::ErrorKind::ResourceBusy, "Press Add a computer.")));
-    s.run(64.0);
-    assert_eq!(s.says(".device-trouble"), "Press Add a computer.");
+    s.press("#shop-shut");
+    looked(&mut s.window.nova, Err(io::Error::new(io::ErrorKind::ResourceBusy, "Press Show a new link.")));
+    s.run(300.0);
+    // It is told first: with the link the system asks for the key, and nobody would know why.
+    s.press("#add-computer");
+    s.run(300.0);
+    assert!(s.says(".device-trouble") == "Press Show a new link." && s.all("#device-digits").is_empty());
     shown(&mut s);
     assert!(s.all(".device-trouble").is_empty(), "it was pressed");
 }
