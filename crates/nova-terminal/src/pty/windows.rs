@@ -408,9 +408,12 @@ fn find(program: &std::path::Path) -> Option<PathBuf> {
     git().or(on_path)
 }
 
-/// It lies in the folder of the Store's programs, or its short name does in the one that Windows puts on the path for them.
+/// What Windows puts on the path for it is a file with nothing in it. The program itself lies in the folder of its package,
+/// whose name ends with the maker after `__`: `WindowsApps/Microsoft.PowerShell_7.7.1.0_x64__8wekyb3d8bbwe/pwsh.exe`.
 fn of_the_store(program: &std::path::Path) -> bool {
-    program.iter().any(|it| it.eq_ignore_ascii_case("WindowsApps"))
+    let mut folders = program.iter().skip_while(|it| !it.eq_ignore_ascii_case("WindowsApps")).skip(1);
+    folders.next().is_some_and(|it| it.to_string_lossy().contains("__"))
+        || std::fs::symlink_metadata(program).is_ok_and(|it| it.len() == 0)
 }
 
 /// What Windows' own terminal starts: PowerShell, the newer one if it is there.
