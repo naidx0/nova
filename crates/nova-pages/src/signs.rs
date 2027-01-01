@@ -125,6 +125,14 @@ fn is_theirs(origin: &str, name: &str) {
     CAME.with_borrow_mut(|all| all.remove(&(origin.to_owned(), name.to_owned())));
 }
 
+/// The person goes: what was opened closes.
+pub fn closes() {}
+
+/// How often that was.
+pub fn closings() -> u64 {
+    0
+}
+
 /// Beside the sites lies the half that seals. No site has such a name.
 const LOCK: &str = "lock";
 
@@ -1420,6 +1428,54 @@ mod tests {
             assert_eq!(all.secret(full, &format!("ada{n}")), Ok(Some(Secret::new(words(n)))));
         }
         assert!(!holds(&keys.0, "lion-2"), "what stands behind it is sealed");
+    }
+
+    /// The computer locks, and every window asks again. What is new is sealed all the same.
+    #[test]
+    fn what_was_opened_closes_with_the_computer_in_every_window() {
+        let (tiny, site) = (Rc::new(Tiny::default()), "https://a.example");
+        let new = |words: &str| Secret::new(words.into());
+        let windows = [Logins::new(tiny.clone()), Logins::new(tiny.clone())];
+        windows[0].keep(site, "ada", new("tiger-1")).unwrap();
+        for all in &windows {
+            assert_eq!(all.opens(b"signed by one", &[site.into()]), Ok(Opened::Fine));
+            assert_eq!(all.secret(site, "ada"), Ok(Some(new("tiger-1"))));
+        }
+        let before = closings();
+        // From the thread on which the system says it.
+        std::thread::spawn(closes).join().unwrap();
+        assert!(closings() > before);
+        for all in &windows {
+            assert!(!all.is_open() && all.can_seal());
+            assert_eq!(all.secret(site, "ada"), Err(LOCKED.into()));
+        }
+        windows[1].keep(site, "bob", new("lion-2")).unwrap();
+        assert_eq!(windows[1].opens(b"signed by one", &[site.into()]), Ok(Opened::Fine));
+        assert_eq!(windows[1].secret(site, "bob"), Ok(Some(new("lion-2"))));
+        assert!(!windows[0].is_open(), "each asks by itself");
+    }
+
+    /// The computer locks while what was opened is still looked through.
+    struct Locks(Tiny);
+
+    impl Keys for Locks {
+        fn read(&self, of: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+            closes();
+            self.0.read(of)
+        }
+        fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
+            self.0.write(of, bytes)
+        }
+        fn remove(&self, of: &str) -> Result<(), String> {
+            self.0.remove(of)
+        }
+    }
+
+    #[test]
+    fn a_yes_from_before_the_computer_locked_opens_nothing_after_it() {
+        let all = Logins::new(Rc::new(Locks(Tiny::default())));
+        assert_eq!(all.opens(b"signed by one", &["https://a.example".into()]), Ok(Opened::Fine));
+        assert!(!all.is_open());
     }
 
     /// Nobody named its site when Hello was asked. It is opened now, and Hello was.

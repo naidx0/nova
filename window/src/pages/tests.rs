@@ -4067,6 +4067,45 @@ fn only_the_very_first_password_that_is_kept_asks_hello() {
     assert_eq!((after(&s).0, all.is_open()), (0, false));
 }
 
+#[test]
+fn hello_is_asked_again_after_the_computer_was_locked() {
+    let mut s = Screen::new();
+    page(&mut s);
+    signed(&mut s);
+    super::signed::logins(&mut s.window.nova).keep(DOOR, "ada", Secret::new("first-word".into())).unwrap();
+    super::signed::doors(&mut s.window.nova, &[(DOOR.into(), "ada".into())]);
+    hello(&mut s, [me(), Hello::Closed, me()]);
+    let mut fills = |s: &mut Screen| {
+        forms(s, &["ada"]);
+        s.press(".page-sign .page-way");
+        after(s)
+    };
+    assert_eq!([fills(&mut s), fills(&mut s)], [(1, 1), (1, 2)]);
+    nova_pages::closes();
+    assert_eq!([fills(&mut s), fills(&mut s), fills(&mut s)], [(2, 2), (3, 3), (3, 4)]);
+    let says = row(&mut s);
+    assert!(says.contains(&format!("sealed. {HELLO} opens them until this computer locks or sleeps.")), "{says}");
+}
+
+/// Its answer lay there while the computer was locked.
+#[test]
+fn a_yes_from_before_the_computer_was_locked_fills_in_nothing() {
+    let mut s = Screen::new();
+    page(&mut s);
+    signed(&mut s);
+    super::signed::logins(&mut s.window.nova).keep(DOOR, "ada", Secret::new("first-word".into())).unwrap();
+    web(&mut s.window.nova).signed.hello_stands = Some(vec![]);
+    forms(&mut s, &["ada"]);
+    s.press(".page-sign .page-way");
+    let answers = web(&mut s.window.nova).signed.hello_stands.take().unwrap();
+    nova_pages::closes();
+    answers.into_iter().for_each(|then| then(&mut s.window.nova, me()));
+    s.run(64.0);
+    assert!(!super::signed::logins(&mut s.window.nova).is_open());
+    assert_eq!(after(&s), (1, 0));
+    assert!(s.window.nova.note().is_some_and(|it| it.contains("nothing was filled in")));
+}
+
 /// Nobody knows then whether it can be sealed, and it would lie there open.
 #[test]
 fn nothing_is_kept_while_hello_does_not_answer() {

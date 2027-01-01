@@ -83,6 +83,23 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
+    /// It is overwritten when it goes, and that is of use only where no other place has it still.
+    #[test]
+    fn a_key_lies_in_one_place_and_nothing_of_it_stays_there() {
+        let key = Key::of(b"what Hello signed");
+        let at = |key: &Key| std::ptr::from_ref::<[u8; HALF]>(&key.0).cast::<u8>();
+        let first = at(&key);
+        let place = std::sync::Mutex::new(Some(key));
+        assert_eq!(at(place.lock().unwrap().as_ref().unwrap()), first, "it was copied on its way");
+        let key = std::mem::ManuallyDrop::new(place.lock().unwrap().take().unwrap());
+        // SAFETY: nobody uses the key after this, and its memory is given back by nobody, so it can be read.
+        let left = unsafe {
+            std::ptr::drop_in_place(std::ptr::from_ref(&*key.0).cast_mut());
+            std::slice::from_raw_parts(first, HALF)
+        };
+        assert_eq!(left, [0; HALF]);
+    }
+
     #[test]
     fn only_the_same_hello_opens_it_and_only_for_that_site() {
         let key = Key::of(b"what Hello signed");

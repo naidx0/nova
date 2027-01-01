@@ -11,6 +11,7 @@ mod ear;
 mod extends;
 mod far;
 mod hello;
+mod left;
 #[path = "../loading.rs"]
 mod loading;
 mod log;
@@ -56,6 +57,7 @@ use crate::{
 use both::{Page, Timer};
 pub use extends::extends;
 pub use hello::{hello_goes, hello_signs, hello_there};
+pub use left::hears as hears_them_go;
 pub use page::Was;
 
 /// Far from every screen.
