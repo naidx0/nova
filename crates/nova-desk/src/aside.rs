@@ -3,6 +3,7 @@
 //! card is, so it is on the disk as well, and goes when its question is over.
 
 use nova_model::parts::{self, Back};
+use nova_model::plans::Plan;
 use nova_model::{AskId, Body, ItemId, Sent, ThingId, Who};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -29,9 +30,10 @@ struct Kept {
     aside: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     ticks: Vec<u32>,
-    /// It was put aside once, so it stays over the box until it is answered, or the person writes on past the open one.
+    /// This one was put aside once, so it stays over the box until it is answered, or the person writes on past the open one.
     #[serde(skip_serializing_if = "Option::is_none")]
     card: Option<usize>,
+    /// The same of a plan.
     #[serde(skip_serializing_if = "Option::is_none")]
     plan: Option<Uuid>,
 }
@@ -57,7 +59,7 @@ impl Desk {
                 AtBox::Asks(_) => {}
                 // One that never was a line goes with the next message, as always.
                 AtBox::Card(_, nth) => kept.card = kept.card.or(aside.then_some(nth)),
-                AtBox::Plan(version) => kept.plan = aside.then_some(version),
+                AtBox::Plan(version) => kept.plan = (aside || kept.plan == Some(version)).then_some(version),
             }
             self.keeps_at_box(thing, it.of(thing), kept);
         }
@@ -72,6 +74,11 @@ impl Desk {
                 AtBox::Card(_, nth) => kept.card == Some(nth),
                 AtBox::Plan(version) => kept.plan == Some(version),
             }
+    }
+
+    /// This plan was put aside once, and stays at the box as a card does.
+    pub(crate) fn keeps_plan(&self, it: &Plan) -> bool {
+        self.at_box(it.thing, ItemId(it.thing.0)).plan == Some(it.version())
     }
 
     /// What is ticked in a question that stands alone, before it is given.
@@ -115,12 +122,11 @@ impl Desk {
         all.max_by_key(|it| it.0).map(|it| it.1)
     }
 
-    /// The person wrote on past a card that stands open there: it is in the talk from now on, as any other.
+    /// The person wrote on past a card or a plan that stands open there: from now on it is as any other that they wrote past.
     pub(crate) fn past_open_cards(&mut self, thing: ThingId) {
         let Some(slip) = self.slips.get(&thing.0) else { return };
-        let open = |it: &&(ItemId, usize, String)| {
-            it.1 == AT_BOX && serde_json::from_str::<Kept>(&it.2).is_ok_and(|it| it.card.is_some() && !it.aside)
-        };
+        let stood = |it: Kept| (it.card.is_some() || it.plan.is_some()) && !it.aside;
+        let open = |it: &&(ItemId, usize, String)| it.1 == AT_BOX && serde_json::from_str(&it.2).is_ok_and(stood);
         for item in slip.cards.iter().filter(open).map(|it| it.0).collect::<Vec<_>>() {
             self.fills_card(thing, item, AT_BOX, None);
         }
