@@ -155,6 +155,22 @@ fn the_first_turn_in_a_folder_without_git_makes_few_files_and_asks_little() {
     }
 }
 
+/// Git presses what goes into a pack harder than a single file where nobody says otherwise, and the first message waits for that: 60 files
+/// of one megabyte took half as long again.
+#[test]
+fn the_first_files_of_a_folder_are_pressed_no_harder_than_a_single_one() {
+    let _alone = ALONE.lock().unwrap_or_else(|it| it.into_inner());
+    let w = World::plain();
+    (0..40).for_each(|n| w.write(&format!("{n}.txt"), format!("{n}\n")));
+    w.book.begins(w.thing, RunId::new()).unwrap();
+    let own = fs::read_dir(w.room.path().join("nova")).unwrap().next().unwrap().unwrap().path();
+    let all = fs::read_dir(own.join("objects/pack")).unwrap().map(|it| it.unwrap().path());
+    let pack = fs::read(all.into_iter().find(|it| it.extension().is_some_and(|it| it == "pack")).unwrap()).unwrap();
+    // Behind the head of the pack stands how large the first file is. What was pressed says in its first two bytes how hard: 0 is the least.
+    let at = 13 + pack[12..].iter().position(|it| it & 0x80 == 0).unwrap();
+    assert_eq!((pack[at], pack[at + 1] >> 6), (0x78, 0));
+}
+
 /// Git's own template for a new repository has sixteen files in it, and a person's can have hooks and a list of what is left out. The
 /// git folder that Nova makes for a folder without git is none of theirs, and it has to be there before the first turn.
 #[test]
