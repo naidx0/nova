@@ -808,6 +808,25 @@ async fn the_phone_folds_the_same_groups_and_edits_the_row_that_was_shown() {
     assert_eq!(restored["threads"][0]["name"], "Morning market");
 }
 
+/// The person puts a group over Default on their computer. The phone has the same order, without a word of its own.
+#[tokio::test]
+async fn the_phone_has_the_groups_where_the_person_put_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut window = Window::new(dir.path(), Saved::new(), 44);
+    window.until("a list", |v| v["reach"] == "Here").await;
+    let id = window.desk.new_tab(nova_desk::Strip::Agent);
+    window.press(json!({"action":"edit","thread":id,"text":"say Open the market"}));
+    window.press(json!({"action":"send","thread":id}));
+    window.until("a reply", |v| shows(v, "Open the market") && v["running"] == false).await;
+    window.press(json!({"action":"group","thread":id,"was":null,"group":"Weekend"}));
+    window.until("below Default", |v| v["left"][0]["default"] == true && v["left"][1]["group"] == "Weekend").await;
+    let mut phone = Window::new(dir.path(), Saved::new(), 45);
+    phone.until("the same there", |v| v["left"][1]["group"] == "Weekend").await;
+    window.desk.put_head("Weekend", Some(""));
+    phone.until("over Default", |v| v["left"][0]["group"] == "Weekend" && v["left"][1]["default"] == true).await;
+}
+
 #[tokio::test]
 async fn a_new_session_gets_its_project_and_model_and_one_looks_into_what_was_done() {
     let dir = tempfile::tempdir().unwrap();
