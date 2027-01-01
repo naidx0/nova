@@ -674,7 +674,6 @@ async fn brings_meanwhile(home: &Path, many: usize, does: impl AsyncFn(&mut Wind
         // One that begins lies far behind the one before it.
         let more = after.1 - before.1;
         most.entries = most.entries.max(if more < 1 << 32 { more } else { after.1 & 0xffff_ffff });
-        other.wait(2).await;
     }
     all.await.unwrap();
     eprintln!("{many} came. At most, while one line waited: {most:?}");
@@ -696,12 +695,14 @@ async fn a_line_elsewhere_does_not_wait_while_many_come() {
             other.ok(Act::MakeWorkspace { id: project, name: "Elsewhere".into(), folder: None }).await;
         }
         other.ok(Act::RenameWorkspace { id: project, name: format!("Elsewhere {n}") }).await;
+        other.wait(2).await;
     })
     .await;
     assert!(most.lines > 50 && most.sessions <= 10, "{most:?}");
 }
 
-/// A log is read before the store is held. What they ask for meanwhile needs the store and not the disk.
+/// A log is read before the store is held. What they ask for meanwhile needs the store and not the disk, and they ask without a
+/// pause: the shortest one on Windows is 16 ms.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn while_a_log_is_read_everybody_else_has_their_turn() {
     let folder = tempfile::tempdir().unwrap();
@@ -733,6 +734,7 @@ async fn a_line_elsewhere_does_not_wait_while_a_very_long_one_comes() {
     log(home, ".claude/projects/a/long.jsonl", &lines);
     let most = brings_meanwhile(home, 1, async |other, _| {
         other.no(Act::RenameWorkspace { id: WorkspaceId::new(), name: "Nowhere".into() }).await;
+        other.wait(2).await;
     })
     .await;
     assert!(most.entries > 0 && most.entries <= 4_000, "{most:?}");
