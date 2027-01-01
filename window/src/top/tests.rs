@@ -1862,10 +1862,10 @@ fn a_menu_that_is_longer_than_its_place_ends_softly() {
     let menu = s.one(".all-open");
     let [x, y, w, h] = s.rect(menu);
     assert!(s.window.ui.scroll_size(menu).h > h, "there is more to scroll to");
-    // How far the lightest dot of a row is from the darkest one, where its sign and its name begin.
+    // How far the lightest dot of a name is from the darkest one. Names have one color, and signs have many.
     let strong = |s: &mut Screen, y: f32, high: f32| {
         let all: Vec<_> =
-            crate::tests::dots(&s.image(), [x + 16.0, y, w / 2.0, high]).iter().map(|it| it.0[0]).collect();
+            crate::tests::dots(&s.image(), [x + 40.0, y, w / 2.0 - 24.0, high]).iter().map(|it| it.0[0]).collect();
         all.iter().max().unwrap() - all.iter().min().unwrap()
     };
     let (row, end) = (strong(&mut s, y + 100.0, 32.0), strong(&mut s, y + h - 10.0, 9.0));
