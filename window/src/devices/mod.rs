@@ -5,13 +5,15 @@
 
 use std::future::Future;
 use std::io;
+use std::time::Duration;
 
 use nova_desk::{HERE, Reach};
 use nova_model::{Get, Got, No, Up};
-use nova_road::{Control, DEVICE_CODE, EndpointId, Invitation, Peer};
+use nova_road::{Control, DEVICE_CODE, EndpointId, Invitation, Peer, Unpaired};
 use stencil_ui::{Document, Event, NodeId, ScrollBlock, ui};
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::oneshot::{Receiver, channel};
+use tokio::time::sleep;
 
 use crate::areas::Area;
 use crate::control;
@@ -24,7 +26,12 @@ use crate::rooms;
 use crate::start::Icon;
 
 #[cfg(test)]
+mod round;
+#[cfg(test)]
 pub mod tests;
+
+#[cfg(test)]
+mod found;
 
 /// While they are shown: how often it is looked whether the other one came.
 const LOOK: f64 = 2.0;
@@ -41,6 +48,8 @@ pub enum Step {
     Offer { made: Option<Invitation>, until: f64, before: Vec<EndpointId>, phone: Option<Squares> },
     /// Those that another computer shows are typed here.
     Join { busy: bool },
+    /// The other one came, with the link and the digits from here. What it is as long as it did not say more.
+    Came(EndpointId, &'static str),
     #[cfg(test)]
     Sample,
 }
@@ -78,6 +87,8 @@ pub struct Devices {
     step: Step,
     /// What went wrong last, in one line.
     trouble: Option<String>,
+    /// Its key waits for the person, and why. It is told before the system asks for it.
+    closed: Option<String>,
     /// The next press removes this one.
     sure: Option<EndpointId>,
     /// The computers that the person is asked about.
@@ -87,6 +98,8 @@ pub struct Devices {
     /// Counts the steps. An answer to one that is over is not for the next.
     count: u64,
     next_look: f64,
+    /// Under which number the engine was asked whether there is any internet, and what it said. Until then there is.
+    online: Option<(u64, bool)>,
     /// Done when the last thing about digits is.
     digits: Option<Receiver<()>>,
 }
@@ -168,10 +181,13 @@ pub fn look(nova: &mut Nova) {
 
 fn looked(nova: &mut Nova, answer: io::Result<Vec<Peer>>) {
     match answer {
-        Ok(peers) => heard(nova, peers),
-        // Its key waits for the person.
+        Ok(peers) => {
+            nova.my::<Devices>().closed = None;
+            heard(nova, peers);
+        }
         Err(why) if why.kind() == io::ErrorKind::ResourceBusy => {
-            nova.my::<Devices>().trouble = Some(why.to_string());
+            let it = nova.my::<Devices>();
+            (it.trouble, it.closed) = (Some(why.to_string()), Some(why.to_string()));
         }
         // An engine without a way outside has none, and that is no news.
         Err(_) => {}
@@ -184,10 +200,11 @@ fn heard(nova: &mut Nova, peers: Vec<Peer>) {
         control::connected::devices_changed(nova);
     }
     let it = nova.see::<Devices>();
-    if let Step::Offer { before, .. } = &it.step
-        && it.peers.iter().any(|p| p.incoming && !before.contains(&p.id))
+    if let Step::Offer { before, phone, .. } = &it.step
+        && let Some(came) = it.peers.iter().find(|p| p.incoming && !before.contains(&p.id)).map(|p| p.id)
     {
-        step(nova, Step::No);
+        let what = if phone.is_some() { "A phone" } else { "Another computer" };
+        step(nova, Step::Came(came, what));
     }
     roads(nova);
 }
@@ -232,6 +249,13 @@ fn shows(nova: &mut Nova) {
     });
 }
 
+/// "Add a computer": the link and the digits at once.
+pub fn adds(nova: &mut Nova) {
+    let Some(why) = nova.see::<Devices>().closed.clone() else { return offer(nova, None) };
+    control::connected::only_devices(nova);
+    nova.my::<Devices>().trouble = Some(why);
+}
+
 /// `phone`: the page that a phone is sent to. Without one it is for another computer.
 pub fn offer(nova: &mut Nova, phone: Option<String>) {
     control::connected::only_devices(nova);
@@ -263,15 +287,10 @@ pub fn offer(nova: &mut Nova, phone: Option<String>) {
             let answer = answer.and_then(|new| Ok((page.map(|page| Squares::of(page, &new)).transpose()?, new)));
             match answer {
                 Ok((squares, new)) => {
-                    // It is there to be sent, so nobody has to press for that. A phone reads it from the screen.
-                    let link = squares.is_none().then(|| new.link().to_owned());
                     if let Step::Offer { made, until, phone, .. } = &mut it.step {
                         (*made, *until, *phone) = (Some(new), clock + DEVICE_CODE.as_secs_f64(), squares);
                     }
                     it.next_look = clock + LOOK;
-                    if let Some(link) = link {
-                        copies(nova, link);
-                    }
                     shows(nova);
                 }
                 Err(why) => {
@@ -364,6 +383,11 @@ fn is_whole(link: &str) -> bool {
     link.trim().strip_prefix("nova://join/#").is_some_and(|it| it.len() == 97)
 }
 
+/// So long a press waits before it says why nobody comes. It goes on behind that.
+const SAYS_WHY: Duration = Duration::from_secs(15);
+/// So long the engine can take to find out whether there is any internet.
+const ASKS_WHY: Duration = Duration::from_secs(9);
+
 /// With a link and six digits in their places.
 fn connect(nova: &mut Nova, link: &str, digits: &str) {
     let it = nova.my::<Devices>();
@@ -379,7 +403,22 @@ fn connect(nova: &mut Nova, link: &str, digits: &str) {
         return;
     }
     (*busy, it.trouble) = (true, None);
+    // Each press is one of its own: what is said of an earlier one comes too late.
+    it.count += 1;
     let count = it.count;
+    it.online = None;
+    while_it_waits(nova, count, SAYS_WHY - ASKS_WHY, |nova| {
+        let it = nova.my::<Devices>();
+        it.sent += 1;
+        let id = MINE + it.sent;
+        it.online = Some((id, true));
+        nova.ask_road(HERE, Up::Get { id, get: Get::Online });
+    });
+    while_it_waits(nova, count, SAYS_WHY, |nova| {
+        let it = nova.my::<Devices>();
+        let why = if matches!(it.online, Some((_, false))) { Unpaired::Offline } else { Unpaired::Silent };
+        it.trouble = Some(why.to_string());
+    });
     ask(
         nova,
         |c| async move { c.pair(&link, &six).await },
@@ -392,7 +431,7 @@ fn connect(nova: &mut Nova, link: &str, digits: &str) {
                     control::whole::begins(nova);
                     if waits {
                         step(nova, Step::No);
-                        from_top(nova);
+                        control::shop::from_top(nova);
                     }
                     look(nova);
                 }
@@ -408,13 +447,24 @@ fn connect(nova: &mut Nova, link: &str, digits: &str) {
     );
 }
 
-/// What works here now stands from the top of the list on: after a computer came in, and after the question that it brought.
-fn from_top(nova: &mut Nova) {
-    nova.later(|doc, _| {
-        if let Some(it) = drawn(doc, ".plugs") {
-            doc.scroll_into_view(it, ScrollBlock::Start);
-        }
-    });
+/// So much later, when this press of Connect still waits for its answer.
+fn while_it_waits(nova: &mut Nova, count: u64, long: Duration, then: impl FnOnce(&mut Nova) + Send + 'static) {
+    let waits = move |nova: &Nova| {
+        let it = nova.see::<Devices>();
+        it.count == count && matches!(it.step, Step::Join { busy: true })
+    };
+    ask(
+        nova,
+        move |_| async move {
+            sleep(long).await;
+            Ok(())
+        },
+        move |nova, _| {
+            if waits(nova) {
+                then(nova)
+            }
+        },
+    );
 }
 
 /// A computer came in. It is the person's own, so mostly they want both on both, but that lets it do everything here, and a
@@ -443,7 +493,7 @@ pub fn both(nova: &mut Nova, road: &str) {
 fn lets(nova: &mut Nova, road: String, yes: Yes) {
     let Some(it) = nova.my::<Devices>().lets.iter_mut().find(|it| it.road == road) else { return yes.leaves(nova) };
     it.yes = Some(yes);
-    from_top(nova);
+    control::shop::from_top(nova);
     in_turn(
         nova,
         |c| async move { c.invite().await },
@@ -475,8 +525,12 @@ fn take(lets: &mut Vec<Let>, which: impl Fn(&Let) -> bool) -> Option<Let> {
     lets.iter().position(which).map(|at| lets.remove(at))
 }
 
-/// What a computer came to with its link. Only the one that was asked answers.
+/// What a computer came to with its link. Only the one that was asked answers. An older engine says no to what it does not know.
 pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Got, No>) {
+    if let Some((_, online)) = nova.my::<Devices>().online.as_mut().filter(|it| it.0 == id) {
+        *online = !matches!(got, Ok(Got::Online(false)));
+        return;
+    }
     let lets = &mut nova.my::<Devices>().lets;
     let Some(it) = take(lets, |it| it.road == road && it.sent == Some(id)) else { return };
     let last = !lets.iter().any(|it| it.sent.is_some());
@@ -500,7 +554,7 @@ pub fn gave_up(nova: &mut Nova) {
         let here = nova.desk.computer_at(&it.road).filter(|at| at.reach != Reach::Away);
         if it.yes.is_none() && !nova.still_asks(it.asks) {
             // The person said no.
-            from_top(nova);
+            control::shop::from_top(nova);
         } else if here.is_some() {
             stay.push(it);
         } else {
@@ -552,7 +606,7 @@ impl Area for Watch {
         if nova.clock >= until {
             soon(doc, |n| {
                 step(n, Step::No);
-                n.my::<Devices>().trouble = Some("These digits are over. Add it again".into());
+                n.my::<Devices>().trouble = Some("These digits are over".into());
             });
             return None;
         }
@@ -566,15 +620,30 @@ impl Area for Watch {
     }
 }
 
-/// The step that is open, under the rows of "Connected".
+/// Nothing is under way with another one.
+pub fn rests(nova: &Nova) -> bool {
+    matches!(nova.see::<Devices>().step, Step::No)
+}
+
+/// The link for another computer is there or comes at once.
+pub fn is_shown(nova: &Nova) -> bool {
+    matches!(nova.see::<Devices>().step, Step::Offer { phone: None, .. })
+}
+
+/// It worked.
+pub fn came(nova: &Nova) -> bool {
+    matches!(nova.see::<Devices>().step, Step::Came(..))
+}
+
+/// The step that is open.
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let it = nova.see::<Devices>();
     // What is to be done, or the question itself: no line under it explains the buttons.
     let name = match &it.step {
-        Step::No => String::new(),
+        Step::No | Step::Came(..) => String::new(),
         Step::Join { .. } => "I have a link".into(),
         Step::Offer { phone: Some(_), .. } => "Scan this with your phone".into(),
-        _ => "On the other computer: Connections, I have a link".into(),
+        _ => "On the other computer: Connections, Add a computer, I have a link".into(),
     };
     ui!(retain doc, at =>
         <div>
@@ -588,22 +657,27 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                         #[cfg(test)]
                         Step::Sample => <div>{|doc: &mut Document, at| offers(doc, at, &tests::link(), "000000")}</div>,
                         Step::Join { busy } => <div>{|doc: &mut Document, at| joins(doc, at, *busy, it.trouble.as_deref())}</div>,
-                        Step::No => {}
+                        Step::No | Step::Came(..) => {}
                     }
                 </div>
             }
+            if let Step::Came(id, what) = &it.step { <p class="device-came" role="status"><i:check/><span>{format!("{} is connected", who(nova, *id, what))}</span></p> }
             if let Some(why) = it.trouble.as_ref().filter(|_| !matches!(it.step, Step::Join { .. })) { <p class="connect-came wrong device-trouble" role="alert">{why}</p> }
         </div>
     )
 }
 
+/// What the one that came is called, as far as it said so.
+fn who(nova: &Nova, id: EndpointId, what: &str) -> String {
+    let (d, road) = (&nova.desk, id.to_string());
+    let computer = d.own_computers().into_iter().find(|(_, it)| it.road == Some(&road)).map(|(at, _)| d.nick(at));
+    computer
+        .filter(|it| !it.is_empty())
+        .unwrap_or_else(|| nova_desk::connected::called(d, *id.as_bytes()).unwrap_or(what).into())
+}
+
 fn offers(doc: &mut Document, at: NodeId, link: &str, digits: &str) -> NodeId {
-    ui!(retain doc, at =>
-        <div class="device">
-            <div>{|doc: &mut Document, at| invites(doc, at, "device", link, digits)}</div>
-            <div class="centre-ways"><button id="device-cancel" class="act bare need-quiet" on:click={press(|n| step(n, Step::No))}>"Cancel"</button></div>
-        </div>
-    )
+    ui!(retain doc, at => <div class="device"><div>{|doc: &mut Document, at| invites(doc, at, "device", link, digits)}</div></div>)
 }
 
 /// The camera takes the link, the person the digits.
@@ -672,7 +746,7 @@ fn joins(doc: &mut Document, at: NodeId, busy: bool, no: Option<&str>) -> NodeId
     };
     ui!(retain doc, at =>
         <div class="device">
-            <p class="connect-words">"On your other computer, open Connections and choose Add a device. Its agents and services work here while it is online."</p>
+            <p class="connect-words">"On your other computer, open Connections and press Add a computer. Its agents and services work here while it is online."</p>
             if let Some(why) = no { <p class="connect-came wrong device-trouble" role="alert">{why}</p> }
             <input id={LINK} class="types centre-entry" type="text" autocomplete="off" placeholder="The link" aria-label="The link" on:input={move |doc: &mut Document, _: &mut Event| fills(doc)} on:keydown={move |doc: &mut Document, ev: &mut Event| keys(doc, ev)}/>
             <input id={DIGITS} class="types centre-entry" type="text" autocomplete="off" placeholder="The six digits" aria-label="The six digits" on:input={move |doc: &mut Document, _: &mut Event| fills(doc)} on:keydown={move |doc: &mut Document, ev: &mut Event| keys(doc, ev)}/>

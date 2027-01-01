@@ -105,6 +105,12 @@ pub struct Talk {
     pub asks: String,
     /// Sent to many at once.
     pub bulk: bool,
+    /// So many more get an answer to all than an answer. Nothing: nobody knows it, or an older engine says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub others: Option<u32>,
+    /// A program wrote it, and nobody reads an answer to it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deaf: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<Ms>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -596,6 +602,14 @@ impl How {
     }
 }
 
+/// A file that came with a letter. `part`: how its mailbox finds it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attached {
+    pub name: String,
+    pub bytes: u64,
+    pub part: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DoFeed {
@@ -618,6 +632,15 @@ pub enum AskBrain {
     Whole(i64),
     /// Where it is on the web, for one that does not say it itself.
     Place(i64),
+    /// What is attached to this letter of a talk.
+    Files(i64),
+    /// The same of the letter that this card is about.
+    CardFiles(DecisionId),
+    /// This file of it is to lie on that computer, and where.
+    Attached {
+        letter: i64,
+        file: Attached,
+    },
     Do {
         talks: Vec<i64>,
         does: DoTalk,
@@ -689,6 +712,12 @@ pub enum GotBrain {
     Facts(Vec<Fact>),
     /// Nothing: it has no place there.
     Place(Option<String>),
+    Files {
+        letter: i64,
+        files: Vec<Attached>,
+    },
+    /// Where the file lies.
+    Attached(String),
     Pull(Box<Pull>),
     Letter(Box<Wrote>),
     /// `Ada Byron <ada@example.com>`, or the address alone.

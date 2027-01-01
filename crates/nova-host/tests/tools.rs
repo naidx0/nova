@@ -714,7 +714,6 @@ async fn a_thread_reaches_nothing_outside_its_project() {
         tool("read", json!({"what": away.to_string()})),
         tool("read", json!({"what": "../blog/secret.txt"})),
         tool("read", json!({"what": p.folder.path().join("blog/secret.txt").display().to_string()})),
-        tool("say", json!({"to": id, "words": "say hacked"})),
         tool("say", json!({"to": "Diary", "words": "say hacked"})),
         tool("say", json!({"to": id, "when": "instead"})),
         tool("start", json!({"words": "say hacked", "project": "blog"})),
@@ -729,6 +728,15 @@ async fn a_thread_reaches_nothing_outside_its_project() {
         );
         assert!(script.contains("find") || said.starts_with("No: "), "{script}: {said}");
     }
+    // Who has its id wants to write there: since 0.0.12 the person says whether it may. It hears nothing of the name.
+    let ends = p.w.ends(one).len();
+    p.w.say(one, &tool("say", json!({"to": id, "words": "say hacked"}))).await;
+    p.w.until("the question", |w| w.asks(one).len() == 1).await;
+    let ask = p.w.asks(one)[0].id;
+    p.w.ok(Act::Answer { ask, answer: Answer::Picked(vec![1]) }).await;
+    p.w.until("the no", |w| w.ends(one).len() > ends).await;
+    let said = p.w.words(one).last().unwrap().to_string();
+    assert!(said.starts_with("No: ") && !said.contains("Diary"), "{said}");
     assert_eq!((p.threads(), p.said(away).len(), p.w.memories.len()), (2, 1, 0));
     // What was refused stands in the talk, too, and so does the search that found nothing but itself.
     assert_eq!(p.w.all(one).filter(|i| matches!(&i.body, Body::Did(d) if d.no.is_some())).count(), 12);
@@ -1583,8 +1591,13 @@ async fn a_session_of_another_project_that_i_named_hears_what_is_said_to_it() {
     let (shop, voice) = (p.project("shop").await, p.project("voice").await);
     let (one, other) = (p.thread(shop, "Clerk").await, p.thread(voice, "Plan of the voice").await);
     let tells = |to: &str| tool("say", json!({"to": to, "words": "say The branch is free."}));
-    let said = p.does(one, &tells(&short(other.0))).await;
-    assert!(said[0].starts_with("No: ") && said[0].contains("name it here with @"), "nobody named it: {said:?}");
+    // Nobody named it. Since 0.0.12 that is a question to the person and no longer a refusal: see `by_word.rs`.
+    p.w.say(one, &tells(&short(other.0))).await;
+    p.w.until("a question", |w| w.asks(one).len() == 1).await;
+    let ask = p.w.asks(one)[0].id;
+    p.w.ok(Act::Answer { ask, answer: Answer::Picked(vec![1]) }).await;
+    p.w.ended(one, 1).await;
+    assert!(p.said(other).is_empty());
     let (_, mut act) = say(one, "say I see it");
     if let Act::Say { files, .. } = &mut act {
         *files = vec![format!("nova:{}", other.0)];
@@ -1603,7 +1616,9 @@ async fn a_session_of_another_project_that_i_named_hears_what_is_said_to_it() {
         assert!(said.starts_with("No: ") && said.contains("not stop it") && !said.contains("with @"), "{said}");
     }
     let third = p.thread(voice, "Somebody else").await;
-    assert!(p.does(one, &tells(&short(third.0))).await[0].starts_with("No: "), "nobody named that one");
+    p.w.say(one, &tells(&short(third.0))).await;
+    p.w.until("a question", |w| w.asks(one).len() == 2).await;
+    assert!(p.said(third).is_empty(), "nobody named that one");
 }
 
 /// Two are called the same, and an id is an id, whatever somebody else is called.

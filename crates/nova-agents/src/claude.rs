@@ -683,6 +683,10 @@ impl Speak for Speaks {
         Some(straight::claude)
     }
 
+    fn hears_what_is_given(&self) -> bool {
+        self.typed.is_some()
+    }
+
     fn open(&mut self, desk: &mut Desk) {
         // A person may take a day for an answer. After its own minute it would go on without one.
         let hook = json!([{"matcher": "Bash|PowerShell", "hookCallbackIds": [COMMAND], "timeout": 86_400},

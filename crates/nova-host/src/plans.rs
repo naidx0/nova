@@ -189,6 +189,12 @@ pub fn perform(w: &mut Write, act: &DoPlan, agent_is_here: impl Fn(&str) -> bool
         act => it.does(act).or_else(|why| refuse(NoCode::Late, why))?,
     }
     leaves(w, &before, &it)?;
+    if let DoPlan::Stop { step: only, .. } = act {
+        // Nor does it go on by itself once its limit is over.
+        for step in it.steps.iter().filter(|step| step.state.at_limit() && only.is_none_or(|only| only == step.id)) {
+            step.thing.map_or(Ok(()), |thing| decisions::helped(w, thing))?;
+        }
+    }
     w.put_plan(it)?;
     Ok(then)
 }
@@ -636,7 +642,7 @@ fn follow(
                 (Why::Stopped, _) => stopped(BY_YOU),
                 (Why::CutOff, _) => stopped("It was cut off again and again in the middle."),
                 (Why::Failed(why), _) => State::Stopped(words::line(&why)),
-                (Why::Limit { .. }, _) => stopped("The limit of its agent is reached."),
+                (Why::Limit { .. }, _) => stopped(nova_model::plans::AT_LIMIT),
             };
         }
         // Nothing is new since it stopped.
@@ -932,8 +938,9 @@ fn shows(w: &mut Write, thing: ThingId, before: &Plan, it: &Plan) -> Result<()> 
     }
     let Some(mut row) = w.thing(thing)? else { return Ok(()) };
     let rests = before.at_work() && !it.at_work();
+    // One at a limit is no fault, and its session says itself until when.
     let stopped = it.steps.iter().find_map(|step| match &step.state {
-        State::Stopped(why) => Some((why, step)),
+        State::Stopped(why) if !step.state.at_limit() => Some((why, step)),
         _ => None,
     });
     if let Some(waits) = tools::waiting(w, thing)? {

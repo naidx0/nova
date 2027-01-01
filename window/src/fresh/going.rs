@@ -17,8 +17,6 @@ use crate::{marks, unroll};
 
 /// The window's own count for this starts here.
 pub const MINE: u64 = 1 << 39;
-/// So many stand in one column, and there are two at the most.
-const COLUMN: usize = 5;
 /// Seconds from one look at the computer to the next, while a new tab is in sight.
 const EVERY: f64 = 5.0;
 /// And while nobody touched the window for long.
@@ -128,7 +126,7 @@ fn in_sight(nova: &Nova) -> Vec<ThingId> {
 fn shown(nova: &Nova) -> Vec<ThingId> {
     let new = |view: View| if let View::New(new) = view { Some(new) } else { None };
     let all = nova.desk.tab().into_iter().flat_map(|tab| tab.panes()).filter_map(|it| new(it.view));
-    let shown = |new: &ThingId| !pages::begins(nova, *new) && super::ways(nova, *new).is_empty();
+    let shown = |new: &ThingId| !pages::begins(nova, *new) && !super::has_ways(nova, *new);
     all.filter(shown).collect()
 }
 
@@ -299,6 +297,15 @@ pub fn sessions(nova: &Nova) -> Vec<ThingId> {
     all.into_iter().filter_map(|it| if let One::Session(id) = it.is { Some(id) } else { None }).collect()
 }
 
+pub fn is_held(nova: &Nova, new: ThingId) -> bool {
+    nova.see::<Going>().held.as_ref().is_some_and(|it| it.new == new)
+}
+
+/// So many go on now, and in so many columns they stand there.
+pub fn many(nova: &Nova, new: ThingId) -> (usize, usize) {
+    (live(nova).len(), if nova.see::<Going>().slim.contains(&new) { 1 } else { 2 })
+}
+
 /// The pointer came over them, or over what stands `under` them, or it left.
 pub fn holds(nova: &mut Nova, new: ThingId, under: bool, over: bool) {
     let was = nova.see::<Going>().held.as_ref().is_some_and(|it| (it.new, it.under) == (new, under));
@@ -346,14 +353,15 @@ fn reads(doc: &mut Document, under: NodeId, larger: f32) {
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId) -> NodeId {
     let all = rows(nova, new);
     let state = nova.see::<Going>();
-    let slim = state.slim.contains(&new);
-    let most = if slim { COLUMN } else { 2 * COLUMN };
+    let (slim, rows) = (state.slim.contains(&new), super::room(nova, new).rows);
+    let most = if slim { rows } else { 2 * rows };
     // So many there were when the pointer came: a new one makes no column of its own under it.
     let were = state.held.as_ref().filter(|it| it.new == new).map_or(all.len(), |it| it.rows.len());
     let (first, more) = all.split_at(all.len().min(most));
     // One goes down the first column and then down the second. The first ones fill theirs, the others share.
-    let one = if slim || were <= COLUMN { most } else { COLUMN };
-    let other = if slim { usize::MAX } else { were.saturating_sub(most).div_ceil(2).max(COLUMN) };
+    // Those that were alone in one stay so, whatever comes meanwhile.
+    let one = if slim || were <= rows.min(super::ALONE) { most } else { super::tall(were, rows) };
+    let other = if slim { usize::MAX } else { were.saturating_sub(most).div_ceil(2).max(rows) };
     let open = state.open.contains(&new);
     let says = if open { "Fewer".to_owned() } else { format!("{} more", more.len()) };
     ui!(retain doc, at =>

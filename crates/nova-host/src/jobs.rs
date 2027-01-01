@@ -908,6 +908,8 @@ impl Host {
 
 /// Looks when something may have changed, and seldom else.
 pub async fn keep(host: Arc<Host>) {
+    // What the programs before started ends with them.
+    host.those_before_are_gone().await;
     let mut since = Instant::now();
     // The last look was for what a terminal showed.
     let mut shown = false;

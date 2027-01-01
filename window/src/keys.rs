@@ -187,7 +187,7 @@ fn words_come(nova: &mut Nova) {
     let post = nova.post();
     nova.system(move |host| {
         if let Some(words) = host.clipboard_text() {
-            post.send(|n| n.later(|doc, _| _ = doc.handle_input(stencil_ui::InputEvent::Paste(words))));
+            post.send(|n| n.later(|doc, _| crate::talk::pastes(doc, words)));
         }
     });
 }
@@ -196,6 +196,10 @@ fn words_come(nova: &mut Nova) {
 pub fn here(keys: &str) -> String {
     if !cfg!(target_os = "macos") || keys.ends_with("Tab") {
         return keys.to_owned();
+    }
+    // Beside Command T.
+    if keys == "Alt+T" {
+        return "Ctrl+T".into();
     }
     // Option alone goes by word in every text.
     keys.replace("Ctrl", "Cmd").replace("Alt", "Option+Cmd")
@@ -218,7 +222,8 @@ pub fn does(nova: &mut Nova, key: DeskKey) {
     // pane: that waits for words.
     let moved = nova.desk.front() != was;
     // Without room for one more session none begins, and then all stays as it is.
-    let empty = matches!(command, Some(Command::New(_))) || moved && matches!(command, Some(Command::Split(_)));
+    let empty = matches!(command, Some(Command::New(_) | Command::NewHere))
+        || moved && matches!(command, Some(Command::Split(_)));
     if empty || moved && !nova.is_open(reach::NAME) {
         nova.shut()
     } else if !moved && was.thing().is_some_and(|it| control::beside::is_over(nova, it)) {
@@ -252,6 +257,9 @@ pub fn desk_key(key: Key, mods: Modifiers, writes: bool) -> Option<DeskKey<'stat
     let shift = mods.shift && name != "=";
     if !cfg!(target_os = "macos") {
         return Some(DeskKey { ctrl: mods.primary, cmd: false, shift, alt: mods.alt, name });
+    }
+    if mods.secondary && !mods.primary && !mods.alt && !shift && name == "t" {
+        return Some(DeskKey { ctrl: false, cmd: false, shift, alt: true, name });
     }
     // On a Mac both do the same, but where one writes, Control and a letter work on the text, and Option and an arrow go
     // by word everywhere: to the next pane it is Command as well.

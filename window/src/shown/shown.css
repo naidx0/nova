@@ -76,11 +76,11 @@
 /* Offers beside each other. What is said of one stands on the same line as what is said of the next. */
 .md:not(.plain-md) .md-cards { grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: var(--part-gap); margin: 0 0 var(--part-under); }
 .md:not(.plain-md) .md-card { padding: var(--part-pad); border-radius: var(--part-corner); background: var(--kind); box-shadow: none; overflow-wrap: anywhere; }
-.md:not(.plain-md) .md-card-head { margin: 0 0 8px; color: var(--words); font: var(--asked); }
+.md:not(.plain-md) .md-card-head { margin: 0 0 8px; color: var(--words); font: var(--talk); }
 .md:not(.plain-md) .md-card ul { margin: 0; padding: 0; list-style: none; }
 .md:not(.plain-md) .md-card li { padding: 0; color: var(--menu); }
 .md:not(.plain-md) .md-card .li-t { margin-left: 0; }
-.md:not(.plain-md) .md-card li strong { color: var(--words3); font-weight: 400; }
+.md:not(.plain-md) .md-card li strong { color: var(--words3); font-weight: var(--calm-weight); }
 .md:not(.plain-md) .md-card > :last-child, .md:not(.plain-md) .md-card li:last-child { margin-bottom: 0; }
 
 /* Numbers, steps, colours: one family with the cards. One thing in each is strong, the rest is quiet. */
@@ -96,7 +96,7 @@
 .part-step .part-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .part-step .part-note { flex: 0 1 auto; max-width: 45%; color: var(--words3); font: var(--second); line-height: 18px; text-align: right; overflow-wrap: anywhere; }
 .md:not(.plain-md) .part-step.is-done { color: var(--words3); }
-.md:not(.plain-md) .part-step.is-now { color: var(--words); font: var(--name); }
+.md:not(.plain-md) .part-step.is-now { color: var(--words); font-weight: var(--found); }
 .part-colours { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 14px 10px; }
 .part-colour { display: flex; flex-direction: column; align-items: stretch; min-width: 0; text-align: left; border-radius: var(--r-pane); }
 .part-swatch { height: 84px; margin-bottom: 8px; border-radius: var(--r-pane); }

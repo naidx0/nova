@@ -619,6 +619,29 @@ async fn what_is_used_of_a_plan_is_told_after_a_turn() {
 }
 
 /// Told by a person, 31 December: 92% stood there since the day before, of an account that was gone by then, and it was 17%.
+/// Which file it is stands in the first letters of what a tool is given. All of the file comes behind them, a few letters at a
+/// time, and says nothing to anybody until it is whole: each piece was taken apart and woke the driver, which let it go.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_goes_into_a_file_wakes_nobody_once_it_is_known_which_file() {
+    for (name, program) in [FAKES[0], FAKES[3]] {
+        let mut talk = Talk::new(name, program).await;
+        let before = talk.session.straight.went();
+        talk.say("writes 300").await;
+        let mut lines = talk.until(|line| line.starts_with("w1 Write src/long.rs")).await;
+        // Claude Code says in time which file it is. OMP says it only once the file is whole.
+        assert!(name != "claude" || lines.last().unwrap().contains("Running"), "{lines:?}");
+        lines.extend(talk.turn().await);
+        assert!(lines.iter().any(|it| it.starts_with("w1 Write src/long.rs Done")), "{name}: {lines:?}");
+        assert_eq!(lines.last().unwrap(), "ended Done", "{name}");
+        let went = talk.session.straight.went() - before;
+        assert!(went < 60, "{name}: {went} lines were taken apart for a file that came in 300 pieces");
+        // And the next one is heard from its first letter.
+        talk.say("writes 3").await;
+        let next = talk.turn().await;
+        assert!(next.iter().any(|it| it.starts_with("w1 Write src/long.rs Done")), "{name}: {next:?}");
+    }
+}
+
 /// A word in their settings lets the program ask nobody by itself, and then it says what it heard last.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_claude_code_that_asks_nobody_by_itself_still_says_what_is_used_now() {
@@ -5265,43 +5288,63 @@ async fn limits_of(claude: &dyn Agent, folder: &Path) -> String {
     fs::read_to_string(folder.join("limits")).unwrap()
 }
 
+/// Whoever runs the tests may be an agent whose own limits are around it, and those would count as the person's. They go
+/// before anything else begins.
+fn without_limits_around(test: impl Future<Output = ()>) {
+    for name in [
+        "BASH_MAX_TIMEOUT_MS",
+        "BASH_DEFAULT_TIMEOUT_MS",
+        "BASH_DEFAULT_BACKGROUND_TIMEOUT_MS",
+        "CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS",
+    ] {
+        // SAFETY: nextest gives each test a process of its own, and no thread of this one has begun.
+        unsafe { std::env::remove_var(name) };
+    }
+    tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap().block_on(test);
+}
+
 /// Its own clock ended work that was fine, after 30 minutes or 2 hours. In front of the turn it stays as short as it was.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_command_of_claude_code_runs_for_a_day_and_holds_its_turn_for_ten_minutes() {
-    let folder = Folder::new();
-    let claude = agent("claude", env!("CARGO_BIN_EXE_fake-claude"));
-    assert_eq!(limits_of(&*claude, &folder.0).await, "86400000 86400000 600000");
+#[test]
+fn a_command_of_claude_code_runs_for_a_day_and_holds_its_turn_for_ten_minutes() {
+    without_limits_around(async {
+        let folder = Folder::new();
+        let claude = agent("claude", env!("CARGO_BIN_EXE_fake-claude"));
+        assert_eq!(limits_of(&*claude, &folder.0).await, "86400000 86400000 600000");
+    });
 }
 
 /// Wherever they set it: around Nova, in the settings of Claude Code, and in both files of the project.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_limit_that_the_person_set_for_claude_code_stays() {
-    let (max, usual, behind) = ("BASH_MAX_TIMEOUT_MS", "BASH_DEFAULT_TIMEOUT_MS", "BASH_DEFAULT_BACKGROUND_TIMEOUT_MS");
-    for (name, value, left) in [
-        // The program reads its settings itself, so Nova only has to be silent. Around Nova it is handed on.
-        (max, "1200000", ["none none none", "1200000 none none"]),
-        (behind, "3600000", ["86400000 none 600000", "86400000 3600000 600000"]),
-        // For a command in front. Up to half an hour it says nothing of those behind.
-        (usual, "300000", ["86400000 86400000 600000"; 2]),
-        (usual, "1200000", ["86400000 86400000 none"; 2]),
-        (usual, "5400000", ["86400000 none none"; 2]),
-        // Nothing is no limit.
-        (max, "", ["86400000 86400000 600000"; 2]),
-    ] {
-        let folder = Folder::new();
-        let (home, project) = (folder.0.join("home"), folder.0.join("project"));
-        fs::create_dir_all(project.join(".claude")).unwrap();
-        fs::create_dir(&home).unwrap();
-        let claude = agent("claude", env!("CARGO_BIN_EXE_fake-claude")).at(&home).unwrap();
-        let settings = serde_json::json!({"env": {name: value}}).to_string();
-        for at in ["home/settings.json", "project/.claude/settings.json", "project/.claude/settings.local.json"] {
-            fs::write(folder.0.join(at), &settings).unwrap();
-            assert_eq!(limits_of(&*claude, &project).await, left[0], "{name} {value} in {at}");
-            fs::remove_file(folder.0.join(at)).unwrap();
+#[test]
+fn a_limit_that_the_person_set_for_claude_code_stays() {
+    without_limits_around(async {
+        let (max, usual, behind) =
+            ("BASH_MAX_TIMEOUT_MS", "BASH_DEFAULT_TIMEOUT_MS", "BASH_DEFAULT_BACKGROUND_TIMEOUT_MS");
+        for (name, value, left) in [
+            // The program reads its settings itself, so Nova only has to be silent. Around Nova it is handed on.
+            (max, "1200000", ["none none none", "1200000 none none"]),
+            (behind, "3600000", ["86400000 none 600000", "86400000 3600000 600000"]),
+            // For a command in front. Up to half an hour it says nothing of those behind.
+            (usual, "300000", ["86400000 86400000 600000"; 2]),
+            (usual, "1200000", ["86400000 86400000 none"; 2]),
+            (usual, "5400000", ["86400000 none none"; 2]),
+            // Nothing is no limit.
+            (max, "", ["86400000 86400000 600000"; 2]),
+        ] {
+            let folder = Folder::new();
+            let (home, project) = (folder.0.join("home"), folder.0.join("project"));
+            fs::create_dir_all(project.join(".claude")).unwrap();
+            fs::create_dir(&home).unwrap();
+            let claude = agent("claude", env!("CARGO_BIN_EXE_fake-claude")).at(&home).unwrap();
+            let settings = serde_json::json!({"env": {name: value}}).to_string();
+            for at in ["home/settings.json", "project/.claude/settings.json", "project/.claude/settings.local.json"] {
+                fs::write(folder.0.join(at), &settings).unwrap();
+                assert_eq!(limits_of(&*claude, &project).await, left[0], "{name} {value} in {at}");
+                fs::remove_file(folder.0.join(at)).unwrap();
+            }
+            // Only this test looks at them, and nextest gives each test a process of its own.
+            unsafe { std::env::set_var(name, value) };
+            assert_eq!(limits_of(&*claude, &project).await, left[1], "{name} {value} around Nova");
+            unsafe { std::env::remove_var(name) };
         }
-        // Only this test looks at them, and nextest gives each test a process of its own.
-        unsafe { std::env::set_var(name, value) };
-        assert_eq!(limits_of(&*claude, &project).await, left[1], "{name} {value} around Nova");
-        unsafe { std::env::remove_var(name) };
-    }
+    });
 }

@@ -27,6 +27,11 @@ const SINGLE: [(&str, &str); 4] =
 /// How git puts a text together that has no driver.
 const TEXT: &str = "git merge-file -q --marker-size=%L -L ours -L base -L theirs %A %O %B";
 
+/// What git starts while it reads a file or puts two together. Nova asks it for no other program of these kinds.
+#[cfg(windows)]
+const STARTS: [(&str, &str); 4] =
+    [("filter", "clean"), ("filter", "smudge"), ("filter", "process"), ("merge", "driver")];
+
 /// The parts of a filter, and what each is when nobody named one.
 const FILTER: [(&str, &str); 4] = [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")];
 /// What `git lfs install --local` writes: the program is the one that the person has.
@@ -61,9 +66,16 @@ pub struct Known {
     all: BTreeMap<String, String>,
     /// Where the settings of the whole computer lie.
     system: BTreeSet<PathBuf>,
+    /// Git starts each filter through its shell. One of a single word it starts by itself.
+    #[cfg(windows)]
+    pub by_shell: bool,
 }
 
 impl Known {
+    fn holds(&self) -> bool {
+        self.from.iter().all(|(file, was)| stamp(file) == *was)
+    }
+
     /// As `git config --get` says it. The first and the last part of the name in small letters.
     pub fn get(&self, name: &str) -> Option<&str> {
         self.all.get(name).map(|it| it.trim_end_matches(['\n', '\r'])).filter(|it| !it.is_empty())
@@ -72,6 +84,13 @@ impl Known {
     /// Something stands there, if only its name.
     pub fn has(&self, name: &str) -> bool {
         self.all.contains_key(name)
+    }
+
+    /// Some of what git has is fetched only when somebody asks for it.
+    pub fn is_part(&self) -> bool {
+        self.all
+            .iter()
+            .any(|(name, is)| name.starts_with("remote.") && name.ends_with(".promisor") && is.trim() != "false")
     }
 
     /// Every place that something is set for, as `git remote` lists them.
@@ -143,12 +162,16 @@ impl Folder {
         Self { bare, files, known: Mutex::default() }
     }
 
+    /// Nothing when nobody asked yet, or when one of the files is another since.
+    #[cfg(windows)]
+    pub fn known(&self) -> Option<Arc<Known>> {
+        self.known.lock().unwrap_or_else(PoisonError::into_inner).clone().filter(|it| it.holds())
+    }
+
     /// Asked anew when one of the files is another. Each start of git takes time.
     pub fn now(&self) -> Result<Arc<Known>> {
         let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(known) = &*known
-            && known.from.iter().all(|(file, was)| stamp(file) == *was)
-        {
+        if let Some(known) = known.as_ref().filter(|it| it.holds()) {
             return Ok(known.clone());
         }
         let ask = ["config", "--list", "--show-scope", "--show-origin", "-z"];
@@ -185,6 +208,10 @@ impl Folder {
             it.value.is_none_or(|it| ["true", "yes", "on", "1"].contains(&it.to_ascii_lowercase().as_str()))
         });
         let (closes, closed) = closes(&all);
+        #[cfg(windows)]
+        let by_shell = all.iter().filter(|it| STARTS.contains(&(it.section, it.last))).all(|it| {
+            it.value.is_none_or(|it| it.is_empty() || it.contains(|c| "|&;<>()$`\\\"' \t\n*?[#~=%".contains(c)))
+        });
         let all = all.iter().map(|it| (it.key.to_owned(), it.value.unwrap_or_default().to_owned())).collect();
         Known {
             from: files.into_iter().map(|it| (it.clone(), stamp(&it))).collect(),
@@ -193,6 +220,8 @@ impl Folder {
             closed,
             all,
             system,
+            #[cfg(windows)]
+            by_shell,
         }
     }
 }

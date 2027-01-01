@@ -74,7 +74,7 @@ impl Shop {
             }
         }
         let mut ready = BTreeMap::new();
-        let (mut questions, mut lists) = (vec![], vec![]);
+        let (mut questions, mut lists, mut limits) = (vec![], vec![], vec![]);
         for step in steps {
             let mut slot = Ready::default();
             let desk = &mut owner.desk;
@@ -110,28 +110,37 @@ impl Shop {
                 Delete | TakeBack | SendAgain | SendAgainWith | SendNow | WaitingHold | WaitingKeep | WaitingLetGo
                 | WaitingTooLate | WaitingOrder | WaitingJoin | WaitingBack | PhoneNow | Stop | StopCall | Answer
                 | Decide | PhoneChoose | PhonePicks | PhoneLetter | PhoneOlderLetters | PhoneSteer | PhoneStop
-                | PhoneUnfold | PhoneAgain | PhoneTakeBack | PhoneStopCall | PhonePrints | PhoneGoesOn | Later
-                | InboxTurn | InboxPress | InboxReply | InboxTicked | InboxUndo | InboxHalt | ControlAskAgain
-                | Shorten => {
+                | PhoneUnfold | PhoneAgain | PhoneTakeBack | PhoneStopCall | PhonePrints | PhoneGoesOn | PhoneStays
+                | Later | InboxTurn | InboxPress | InboxReply | InboxTicked | InboxUndo | InboxHalt
+                | ControlAskAgain | Shorten => {
                     let broken = matches!(step.verb, SendAgain | SendAgainWith | PhoneAgain);
-                    let model = if broken { "broken" } else { "fine" };
+                    // A turn of another one with the same model that goes well would end the limit at once.
+                    let model = match step.verb {
+                        PhoneStays => "lost",
+                        _ if broken => "broken",
+                        _ => "fine",
+                    };
                     let pick =
                         Some(nova_model::Pick { agent: "pretend".into(), model: Some(model.into()), effort: None });
                     let t = make(desk, idea, Kind::Thread { pick }, &name);
                     slot.thread = Some(t);
+                    let words;
                     let text = match step.verb {
                         PhoneChoose | PhonePicks | Answer | Later | InboxTurn | InboxPress | InboxTicked
                         | InboxUndo | ControlAskAgain | InboxReply => {
                             questions.push(t);
-                            if step.verb == InboxReply {
-                                "free Which one? Yes, No\nsay Ready"
-                            } else {
-                                "choose Yes, No\nsay Ready"
-                            }
+                            let free = if step.verb == InboxReply { "free" } else { "choose" };
+                            // No two ask the same, so what an agent hears belongs to one of them.
+                            words = format!("{free} Which one of {}? Yes, No\nsay Ready", step.index);
+                            &words
                         }
                         StopCall | PhoneStopCall | PhonePrints => "behind till => open\nsay Ready",
                         PhoneGoesOn => {
                             "help rye asks Explore | Rye | Look at the rye.\nhelp rye fail No flour.\nsay Ready"
+                        }
+                        PhoneStays => {
+                            limits.push(t);
+                            "ran count => 12\nsay Half\nlimit 600"
                         }
                         // One that helps answers, so something was said in both directions.
                         PhoneLetter | PhoneOlderLetters => {
@@ -164,7 +173,7 @@ impl Shop {
                             | PhoneTakeBack
                             | PhoneNow
                     ) {
-                        desk.typed(t, "say Later");
+                        desk.typed(t, &format!("say Later {}", step.index));
                         desk.send(t, Some(How::Next));
                     }
                 }
@@ -214,6 +223,7 @@ impl Shop {
                     && lists
                         .iter()
                         .all(|&id| desk.thing(id).is_some_and(|t| matches!(t.mark, Mark::Fresh | Mark::Seen)))
+                    && limits.iter().all(|&id| desk.goes_on_later(id).is_some())
             })
             .await?;
         // The list says that it asks before its talk has the question. Until then there is no button, and no answer goes out.
@@ -307,7 +317,14 @@ impl Shop {
         for step in steps.iter().filter(|s| {
             matches!(
                 s.verb,
-                PhoneUnfold | PhoneAgain | PhoneTakeBack | PhoneNow | PhoneStopCall | PhonePrints | PhoneGoesOn
+                PhoneUnfold
+                    | PhoneAgain
+                    | PhoneTakeBack
+                    | PhoneNow
+                    | PhoneStopCall
+                    | PhonePrints
+                    | PhoneGoesOn
+                    | PhoneStays
             )
         }) {
             let t = ready[&step.index].thread.expect("phone item thread");

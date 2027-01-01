@@ -8,8 +8,8 @@ use nova_desk::words;
 use nova_model::Ms;
 use stencil_ui::{Document, Event, ExitTransition, ItemSelection, Key, NodeId, Tag, ui};
 
-use super::{At, Field, Gone, Mine, Page, What, change, connected, memory, skills, written};
-use crate::areas::few_spare;
+use super::{At, Field, Gone, Mine, Page, What, change, connected, links, memory, skills, write, written};
+use crate::areas::{LONG, few_spare};
 use crate::clock;
 use crate::float::Under;
 use crate::nova::Nova;
@@ -64,8 +64,9 @@ pub fn ways_more(doc: &mut Document, at: NodeId, id: String, all: &[Way], more: 
 }
 
 pub fn undo_just(doc: &mut Document, at: NodeId, it: &Gone) -> NodeId {
-    let id = it.id;
-    just(doc, at, &it.title, it.chose, Some(press(move |n| change(n, |page, d| page.undo(d, id)))))
+    let (id, its) = (it.id, matches!(it.what, What::Server(_)));
+    let back = move |page: &mut Page, d: &mut nova_desk::Desk| page.undo(d, id);
+    just(doc, at, &it.title, it.chose, Some(press(move |n| if its { links(n, back) } else { change(n, back) })))
 }
 
 pub fn switch_line(
@@ -95,8 +96,6 @@ pub struct Item<'a> {
     pub dim: bool,
     /// One grey word or two behind it.
     pub about: String,
-    /// When it comes next, which is said behind that and goes on by itself. See `Desk::due_next`.
-    pub comes: Option<(Ms, Ms)>,
     /// They ask for the person.
     pub calls: bool,
     /// A switch or a button, at the right.
@@ -133,15 +132,14 @@ pub fn draw(doc: &mut Document, at: NodeId, page: &Page, row: At, it: &Item) -> 
     let (here, open) = (page.at == Some(row), page.open == Some(row));
     let picked = matches!(row, At::Agent(id) if page.picked.contains(&id));
     let heard = if it.about.is_empty() { it.title.clone() } else { format!("{}, {}", it.title, it.about) };
-    let (mut all, mut button) = (NodeId::default(), None);
-    let node = ui!(retain doc, at =>
-        <div ref={&mut all} id={id_of(row)} class="row-of" class:here={here} class:open={open} class:picked={picked} role="group"
+    ui!(retain doc, at =>
+        <div id={id_of(row)} class="row-of" class:here={here} class:open={open} class:picked={picked} role="group" aria-label={heard.clone()}
             style={format!("margin-left: {}px", it.deep.min(3) * 24)}>
             if let Some((what, name, begins)) = it.writes.as_ref().filter(|it| page.field == Some(it.0)) {
                 <div class="entry-writes">{|doc: &mut Document, at| field(*what, name, begins)(doc, at)}</div>
             } else {
                 <div class="entry-head">
-                    <button ref={&mut button} class="entry" aria-expanded={open.to_string()}
+                    <button class="entry" aria-expanded={open.to_string()} aria-label={heard.clone()}
                         on:click={press(move |n| {
                             change(n, |page, _| page.toggle(row));
                         })}>
@@ -150,7 +148,7 @@ pub fn draw(doc: &mut Document, at: NodeId, page: &Page, row: At, it: &Item) -> 
                         }
                         <span class="entry-words">
                             <span class="entry-title" class:dim={it.dim} class:fades={!open}>{&it.title}</span>
-                            if !it.about.is_empty() || it.comes.is_some() { <span class="entry-about" class:fades={!open} class:asks={it.calls}>{&it.about}{|doc: &mut Document, at| comes(doc, at, it.comes)}</span> }
+                            if !it.about.is_empty() { <span class="entry-about" class:fades={!open} class:asks={it.calls}>{&it.about}</span> }
                         </span>
                     </button>
                     if !it.place.is_empty() { <span class="entry-place fades">{&it.place}</span> }
@@ -161,10 +159,7 @@ pub fn draw(doc: &mut Document, at: NodeId, page: &Page, row: At, it: &Item) -> 
                 {|doc: &mut Document, at| crate::unroll::rolls(doc, at, open, |doc, at| ui!(retain doc, at => <div class="entry-more" class:bare={it.bare}>{|doc: &mut Document, at| more(doc, at)}</div>))}
             }
         </div>
-    );
-    let nodes: Vec<_> = [all].into_iter().chain(button).collect();
-    names(doc, &nodes, heard, it.comes);
-    node
+    )
 }
 
 /// When the day of this moment begins. Its name changes whole days before that.
@@ -172,29 +167,16 @@ pub fn begins(then: Ms, ahead: Ms) -> Ms {
     then - (then + ahead).rem_euclid(24 * nova_model::times::HOUR)
 }
 
-/// When it comes next. The day is called anew when it is another one.
-pub fn comes(doc: &mut Document, at: NodeId, then: Option<(Ms, Ms)>) -> NodeId {
-    match then {
-        Some((then, ahead)) => {
-            let day = begins(then, ahead);
-            clock::tells(doc, at, day, move |ms| words::comes(then, day + ms, ahead))
-        }
-        None => ui!(retain doc, at => <span></span>),
-    }
+/// When it comes next. The day is called anew when it is another one. See `Desk::due_next`.
+pub fn comes(doc: &mut Document, at: NodeId, (then, ahead): (Ms, Ms)) -> NodeId {
+    let day = begins(then, ahead);
+    clock::tells(doc, at, day, move |ms| words::comes(then, day + ms, ahead))
 }
 
-/// All of these are heard as that, with the same behind it.
-pub fn names(doc: &mut Document, nodes: &[NodeId], heard: String, then: Option<(Ms, Ms)>) {
-    for &node in nodes {
-        match then {
-            Some((then, ahead)) => {
-                let (heard, day) = (heard.clone(), begins(then, ahead));
-                let says = move |ms| format!("{heard}, {}", words::comes(then, day + ms, ahead));
-                clock::names(doc, node, "aria-label", day, says);
-            }
-            None => clock::forgets(doc, node, "aria-label", &heard),
-        }
-    }
+/// It is heard as that, with when it comes next behind it.
+pub fn names(doc: &mut Document, node: NodeId, heard: String, (then, ahead): (Ms, Ms)) {
+    let day = begins(then, ahead);
+    clock::names(doc, node, "aria-label", day, move |ms| format!("{heard}, {}", words::comes(then, day + ms, ahead)));
 }
 
 /// One line of a long list: a heading, a row, or where one just stood.
@@ -389,10 +371,15 @@ pub fn chosen(
     doc: &mut Document,
     at: NodeId,
     many: usize,
+    unseen: usize,
     acts: impl Fn(&mut Document, NodeId) -> NodeId,
     none: Press,
 ) -> NodeId {
-    let words = format!("{many} chosen");
+    let mut words = format!("{many} chosen");
+    // What one does goes for these too.
+    if unseen > 0 {
+        words.push_str(&format!(", {unseen} not in sight"));
+    }
     ui!(retain doc, at =>
         <div class="glass clear floats centre-picked" role="group" aria-label={words.clone()}>
             <p class="digits">{words}</p>
@@ -538,7 +525,10 @@ pub fn says_to(doc: &mut Document, at: NodeId, page: &Page, what: Field, name: &
 pub fn field<'a>(what: Field, name: &'a str, begins: &'a str) -> impl Fn(&mut Document, NodeId) -> NodeId + 'a {
     move |doc, at| {
         let enter = Rc::new(move |n: &mut Nova, text: &str| written(n, what, text));
-        let leave = |n: &mut Nova| change(n, |page, _| page.unwrite());
+        let leave: fn(&mut Nova) = match what {
+            Field::Nick(_) => |n| links(n, |page, _| page.unwrite()),
+            _ => |n| change(n, |page, _| page.unwrite()),
+        };
         let fresh = stands(doc, at, WORDS).is_none();
         let node =
             Entry { id: WORDS, name, begins, secret: false, types: None, enter, leave: Some(leave) }.draw(doc, at);

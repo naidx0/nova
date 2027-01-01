@@ -49,15 +49,28 @@
       if (el.shadowRoot) yield* each(el.shadowRoot);
     }
   };
+  // The document there, where it is of the same site.
+  const seen = (from) => { try { return from.document } catch { return null } };
   // What was to come has not: only the engine's own empty page can be seen from here.
-  const empty = (el) => el.contentDocument?.URL === "about:blank" && /^https?:/.test(el.src);
+  const empty = (from, src) => seen(from)?.URL === "about:blank" && /^https?:/.test(src);
+  // Each window in this document with what holds it. An embed does not say which one is its own. So it has one only where there
+  // is no other embed and no other window without a holder: a press that is meant for one may never land in another.
+  const holders = () => {
+    const all = [...each(document)].filter((el) => /^(i?frame|object|embed)$/.test(el.localName));
+    const sure = all.filter((el) => el.contentWindow).map((el) => ({ el, from: el.contentWindow }));
+    const embeds = all.filter((el) => el.localName === "embed");
+    if (embeds.length === 1) {
+      const left = Array.from({ length: window.length }, (_, n) => window[n]).filter((it) => !sure.some(({ from }) => from === it));
+      if (left.length === 1) sure.push({ el: embeds[0], from: left[0] });
+    }
+    return sure.filter(({ el, from }) => !empty(from, el.src ?? el.data));
+  };
   const tree = async () => {
-    const holders = [...each(document)].filter((el) => /^i?frame$/.test(el.localName) && el.contentWindow && !empty(el));
-    const children = await Promise.all(holders.map((el) => new Promise((done) => {
-      const from = el.contentWindow, ask = ++last;
+    const children = await Promise.all(holders().map(({ el, from }) => new Promise((done) => {
+      const ask = ++last;
       const end = (found) => done(found && { ...found, owner: number(el) });
       // The page itself can listen in there, so nothing is sent.
-      if (el.contentDocument) return from.novaTool ? from.novaTool.frames().then(end) : end();
+      if (seen(from)) return from.novaTool ? from.novaTool.frames().then(end) : end();
       for (const [old, wait] of waits) if (wait.late && wait.from === from) waits.delete(old);
       const wait = { from, late: false, done: (found) => { waits.delete(ask); end(found); } };
       waits.set(ask, wait);

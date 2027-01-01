@@ -4,7 +4,7 @@
 The list of old sessions, bringing some of them, going on in a copy, an agent that asks for them. The rules: [docs/bring.md](../../../../docs/bring.md).
 
 ## How to get to it
-"Bring sessions over" in the menu of the list, in an empty list, or the yes to an agent that asks: `tool use_tool {"tool": "bring", "arguments": {"find": "checkout"}}`.
+"Import sessions" in the menu of the list, at its foot, in an empty list, or the yes to an agent that asks: `tool use_tool {"tool": "bring", "arguments": {"find": "checkout"}}`.
 
 ## Driving it with `nova-try.sh`
 Logs that you made up go into the data folder of the try, never into a real home: there Nova looks for `.claude/projects/<any>/<session>.jsonl` and

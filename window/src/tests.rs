@@ -433,6 +433,13 @@ impl Screen {
         }
     }
 
+    /// What was pressed in here goes out once the disk has it, and that is some pictures later on a Mac. For a second window that
+    /// nobody draws after that.
+    pub fn goes_out(&mut self) {
+        self.frame();
+        self.until("it is out", |s| s.window.nova.is_out());
+    }
+
     /// What the engine says comes in while next to no time goes by in here. So what moves for it begins with all of it, however
     /// busy the machine is.
     pub fn comes(&mut self, what: &str, so: impl Fn(&Self) -> bool) {
@@ -646,6 +653,110 @@ impl Screen {
         self.press_with(node, PointerButton::Primary);
     }
 
+    /// All that the first page of Connections has, and not only what fits under the rest.
+    pub fn every(&mut self) {
+        if !self.all("#shop-every").is_empty() {
+            self.press("#shop-every");
+            self.run(300.0);
+        }
+    }
+
+    /// One of those that stand there then.
+    pub fn adds(&mut self, what: &str) {
+        self.every();
+        let it = self.one(what);
+        self.window.ui.scroll_into_view(it, stencil_ui::ScrollBlock::Nearest);
+        self.run(300.0);
+        self.press(what);
+    }
+
+    /// A line of the page Connections, wherever it stands: with what one has, or with the agents that are not here.
+    pub fn finds(&mut self, row: &str) -> NodeId {
+        if self.all(row).is_empty() && !self.all("#overview").is_empty() {
+            self.press("#overview");
+            self.run(300.0);
+        }
+        if self.all(row).is_empty() {
+            self.every();
+            if !self.all("#add-agent").is_empty() {
+                self.adds("#add-agent");
+                self.run(300.0);
+            }
+        }
+        self.run(64.0);
+        // In half a window what one has and the rest stand there by turns.
+        let line = self.one(row);
+        let id = self.window.ui.attr(line, "id").and_then(|it| Some(it.text()?.into_owned())).unwrap_or_default();
+        if !self.all(&format!("#open-{id}")).is_empty() {
+            return line;
+        }
+        if self.rect(line)[2] == 0.0 {
+            self.press("#half-yours");
+            self.run(300.0);
+        }
+        self.window.ui.scroll_into_view(line, stencil_ui::ScrollBlock::Nearest);
+        self.run(64.0);
+        // What came meanwhile may have drawn it anew.
+        self.one(row)
+    }
+
+    /// One line of the page Connections opened at the right. This is what it stands in there.
+    pub fn opens(&mut self, row: &str) -> String {
+        let line = self.finds(row);
+        let id = self.window.ui.attr(line, "id").and_then(|it| Some(it.text()?.into_owned())).expect("a name");
+        let open = format!("#open-{id}");
+        if self.all(&open).is_empty() {
+            self.press_with(line, PointerButton::Primary);
+            self.run(300.0);
+        }
+        self.one(&open);
+        open
+    }
+
+    /// The one press of a line there: in the line itself while it needs the person, else where it is open.
+    pub fn act_of(&mut self, row: &str) -> String {
+        let line = self.finds(row);
+        let id = self.window.ui.attr(line, "id").and_then(|it| Some(it.text()?.into_owned())).expect("a name");
+        let here = format!("#need-{id} [data-does=\"does\"]");
+        if !self.all(&here).is_empty() {
+            if self.rect(self.one(&here))[2] == 0.0 {
+                self.press("#half-overview");
+                self.run(300.0);
+            }
+            return here;
+        }
+        format!("{} [data-does=\"does\"]", self.opens(row))
+    }
+
+    pub fn acts(&mut self, row: &str) {
+        let it = self.act_of(row);
+        self.press(&it);
+    }
+
+    pub fn act_says(&mut self, row: &str) -> String {
+        let it = self.act_of(row);
+        self.says(&it)
+    }
+
+    /// What its line there says, and what stands at the right while it is open.
+    pub fn told(&self, row: &str) -> String {
+        let id = self.all(row).first().and_then(|it| Some(self.window.ui.attr(*it, "id")?.text()?.into_owned()));
+        let open = id.map(|it| format!("#open-{it}")).filter(|it| !self.all(it).is_empty());
+        self.says(row) + &open.map_or(String::new(), |it| format!(" {}", self.says(&it)))
+    }
+
+    /// Whether the line of it there says nothing but its name: it works, for every project and on this computer.
+    pub fn works(&self, row: &str) -> bool {
+        self.all(&format!("{row}.shop-line:not(.off)")).len() == 1
+            && self.all(&format!("{row} .shop-end:not(.good)")).is_empty()
+    }
+
+    /// Away from the page in front, as with Ctrl and W.
+    pub fn leaves(&mut self) {
+        self.key(Key::Char('w'), Modifiers { primary: true, ..Modifiers::default() });
+        self.run(300.0);
+    }
+
     /// The gear, and there its first page: for who has begun nothing yet the settings open at what is not set up.
     pub fn general(&mut self) {
         self.press("#settings");
@@ -659,12 +770,16 @@ impl Screen {
     pub fn sheet(&mut self, name: &str) {
         self.general();
         // In a narrow window the row of them goes on sideways.
-        let list = self.one(&format!("#list-{name}"));
+        let list = if name == "connected" { "#to-connections".into() } else { format!("#list-{name}") };
+        let list = self.one(&list);
         self.window.ui.scroll_into_view(list, stencil_ui::ScrollBlock::Nearest);
         self.run(100.0);
         self.press_with(list, PointerButton::Primary);
         self.run(300.0);
-        if !self.all("#settings-more").is_empty() {
+        if let Some(more) = self.all("#settings-more").first().copied() {
+            // A page can be longer than a small window, as that of the computers is on a Mac. A press under it would close it.
+            self.window.ui.scroll_into_view(more, stencil_ui::ScrollBlock::Nearest);
+            self.run(100.0);
             self.press("#settings-more");
             self.run(500.0);
         }
@@ -707,7 +822,7 @@ impl Screen {
             }
             let it = ui.rect(node).raw();
             // The way out in the corner of a ribbon stands over its words, and begins no line.
-            if ui.matches(node, ".icon > .ico") && !ui.matches(node, ".on-ribbon *") {
+            if ui.matches(node, ".icon > .ico, .shop-side .shop-sign") && !ui.matches(node, ".on-ribbon *") {
                 words.push((it.x, it.y, it.y + it.h, "a sign to press".into()));
             }
             if ui.matches(node, "input, textarea") {
@@ -1482,6 +1597,45 @@ fn no_sheet_writes_a_size_of_its_own() {
     assert!(own.is_empty(), "{own:?}");
 }
 
+/// The weights of a sheet that are none of those in `tokens.css`.
+fn own_weights(sheet: &str) -> Vec<&str> {
+    let said = sheet.split(['{', '}', ';']).map(str::trim).filter_map(|it| it.split_once(':'));
+    let own = said.filter(|(what, _)| *what == "font-weight").map(|(_, is)| is.trim());
+    own.filter(|is| !["inherit", "var(--calm-weight)", "var(--inked)", "var(--found)"].contains(is)).collect()
+}
+
+/// Thick letters everywhere are found nowhere ("look very thick"): all is calm, and one weight says what comes first.
+#[test]
+fn there_are_two_weights_and_no_sheet_writes_one_of_its_own() {
+    assert_eq!(
+        own_weights(".a { font-weight: 500; } .b { font-weight: var(--found) } .c { font-weight: 600 }").len(),
+        2
+    );
+    let all: Vec<_> = files("css").into_iter().filter(|it| it.0 != "tokens.css").collect();
+    let own: Vec<_> =
+        all.iter().flat_map(|(name, sheet)| own_weights(sheet).into_iter().map(move |it| (name, it))).collect();
+    assert!(own.is_empty(), "{own:?}");
+    let tokens = include_str!("tokens.css");
+    for is in ["--calm-weight: 400;", "--inked: 430;", "--found: 500;"] {
+        assert!(tokens.contains(is), "{is}");
+    }
+    let types: Vec<_> = tokens.split(';').filter(|it| it.contains("px/")).collect();
+    let strong = |it: &&&str| !it.contains(": 400 ");
+    let name = |it: &&str| it.rsplit_once("--").unwrap().1.to_owned();
+    // A line that was not read and how it stands, a question, and a count on its badge.
+    let found: Vec<_> = types.iter().filter(strong).map(name).collect();
+    assert_eq!(
+        found,
+        [
+            "row-name: 500 14.5px/18px 'Geist'",
+            "row-state: 500 13.5px/17px 'Geist'",
+            "asked: 500 14.5px/22px 'Geist'",
+            "count: 500 11.5px/14px 'Geist'",
+            "asked-wide: 500 15px/24px 'Geist'"
+        ]
+    );
+}
+
 /// Rules that change the room behind the words of a line that fades, and not where it fades. Its last letters would be half
 /// gone when all of them are there, too.
 fn fades_over_words(sheet: &str) -> Vec<&str> {
@@ -1638,7 +1792,7 @@ fn what_one_presses_is_one_of_the_family() {
     // A whole line or a card with more than words in it, a part of one, a word in a text, and the tabs with what stands at them.
     const OWN: &str = " told-chapter told-does told-file told-head told-line told-quiet told-service account-one ask-away ask-day ask-line ask-one call-in canvas-asks canvas-color card-plan card-whole centre-run centre-switch ch-does-it ch-place ch-pull-name ch-said ch-sheet ch-step ch-title changed chart-dot comb-one cross entry file file-heading folder-one foot-number from \
         given-picture goes helper helpers-line hit kept-go key-leads kind knows-lead knows-panel knows-says lend-tile look-face made-go mate-on may may-goes may-one minute-plan model-one model-star models-ends models-opens moment-head more-tabs need-mark need-opens need-part need-words new nova-link nova-tile on-air opened-go over-fold page-address panel-opens \
-        part-colour part-day part-end part-hour part-only part-open part-pick piece-one pl-goes place plug-one proof-file proof-one read-tiny over-sign room-card seen-more seen-old seen-shot seen-tile send share shuts site step-now stuck tab-sound talk-runs inlay-use took tool-name trace-row waits-says what work-line yes-along ";
+        part-colour part-day part-end part-hour part-only part-open part-pick piece-one pl-goes place plug-one proof-file proof-one read-tiny over-sign room-card seen-more seen-old seen-shot seen-tile send share shop-line shop-one shop-what shuts site skill-opens step-now stuck tab-sound talk-runs inlay-use took tool-name trace-row waits-says what work-line yes-along ";
     let strange = |class: &str| {
         !class.split(' ').any(|it| ["act", "icon", "row", "head", "types"].contains(&it))
             && !OWN.contains(&format!(" {} ", class.split(' ').next().unwrap()))
@@ -2263,6 +2417,7 @@ fn a_window_that_goes_to_another_screen_and_back_has_the_same_dots() {
     let mut s = Screen::new();
     s.say("say The same words, **bold** and `code`");
     s.until("the end", |s| !s.all(".told").is_empty());
+    let parts = [".bubble", ".answer", ".tab.on"];
     let shows = |s: &mut Screen, scale: f32, larger| {
         s.window.nova.act(|d| d.show_size(larger));
         s.window.ui.set_viewport(1200.0, 800.0, scale);
@@ -2274,22 +2429,26 @@ fn a_window_that_goes_to_another_screen_and_back_has_the_same_dots() {
         s.run(1000.0);
         // The box has a caret and the list a time.
         let image = s.image();
-        [".bubble", ".answer", ".tab.on"]
-            .map(|what| {
-                let [x, y, w, h] = s.rect(s.one(what)).map(|it| (it * scale) as usize);
-                (y..y + h).flat_map(|y| image.pixels[y * image.width as usize + x..][..w].to_vec()).collect::<Vec<_>>()
-            })
-            .concat()
+        parts.map(|what| {
+            let [x, y, w, h] = s.rect(s.one(what)).map(|it| (it * scale) as usize);
+            (y..y + h).flat_map(|y| image.pixels[y * image.width as usize + x..][..w].to_vec()).collect::<Vec<_>>()
+        })
     };
     let all = [(1.0, 100), (2.0, 100), (1.25, 100), (1.5, 100), (1.0, 125), (1.0, 200)];
     let first = all.map(|(scale, larger)| shows(&mut s, scale, larger));
-    assert!(first.iter().all(|it| it.iter().any(|dot| *dot != it[0])), "there are letters");
+    assert!(first.iter().flatten().all(|it| it.iter().any(|dot| *dot != it[0])), "there are letters");
+    let same = |is: [Vec<_>; 3], n: usize, about: &str| {
+        for ((is, was), what) in is.iter().zip(&first[n]).zip(parts) {
+            let other = is.iter().zip(was).filter(|it| it.0 != it.1).count();
+            assert_eq!((is.len(), other), (was.len(), 0), "{what} {about}");
+        }
+    };
     for (n, (scale, larger)) in all.into_iter().enumerate().rev() {
-        assert!(shows(&mut s, scale, larger) == first[n], "at {scale}, {larger} percent");
+        same(shows(&mut s, scale, larger), n, &format!("at {scale}, {larger} percent"));
     }
     // As a renderer has it that never saw another scale.
     s.draws = None;
-    assert!(shows(&mut s, 2.0, 100) == first[1], "from a new renderer");
+    same(shows(&mut s, 2.0, 100), 1, "from a new renderer");
 }
 
 /// The letters a renderer keeps are numbered by the document they came from. Another document has other fonts under these
@@ -2873,7 +3032,8 @@ fn stop_is_one_press_and_the_box_keeps_the_keyboard() {
     s.run(600.0);
     let foot = |[_, y, _, h]: [f32; 4]| y + h;
     let air = s.rect(s.all(".row-mine .bubble")[1])[1] - foot(s.rect(s.all(".ended")[0]));
-    assert!(air >= 30.0, "it stands {air} below what is over");
+    // The line that says so has 6 under its letters, so that is 24 (decided 64).
+    assert!((air - 18.0).abs() <= 1.0, "it stands {air} below what is over");
 }
 
 #[test]
@@ -3728,6 +3888,9 @@ fn a_session_is_called_a_session_wherever_a_person_reads_it() {
             } else if path.ends_with("nova-desk/src/command.rs") {
                 // What the programs of others are given is read there, and nothing of it is said.
                 &["--test-threads", "--threads", "cargo +nightly test -p till adds -- --nocapture --test-threads=1"][..]
+            } else if path.ends_with("nova-host/src/tools/meant.rs") {
+                // What the person typed is read there, also with the old word, and nothing of it is said.
+                &["thread", "threads", "ASK THE ARCHITECTURE THREAD OF Q3!"][..]
             } else if path.ends_with("nova-road/src/picture.rs") {
                 // The name of a part of the page on the phone, between its two programs.
                 &["threads"][..]
@@ -4232,7 +4395,7 @@ fn pictures_of_the_rest() {
     for list in ["appearance", "agents", "browser", "notifications", "connected", "keys", "computers"] {
         shot(&mut s, &format!("settings-{list}"), &|s| {
             s.general();
-            s.press(&format!("#list-{list}"));
+            s.press(&if list == "connected" { "#to-connections".into() } else { format!("#list-{list}") });
         });
     }
     shot(&mut s, "find", &k);

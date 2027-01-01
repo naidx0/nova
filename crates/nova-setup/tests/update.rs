@@ -99,22 +99,25 @@ impl Try {
     }
 }
 
+/// Only what is asked for behind this counts. A Nova that runs on this computer asks every new server for the name of its page.
+const OURS: &str = "/of-this-test/";
+
 fn serve(files: PathBuf, wrong: Wrong, asked: Arc<Mutex<Vec<String>>>) -> String {
     let door = TcpListener::bind("127.0.0.1:0").unwrap();
-    let from = format!("http://{}/", door.local_addr().unwrap());
+    let from = format!("http://{}{OURS}", door.local_addr().unwrap());
     std::thread::spawn(move || {
         for stream in door.incoming().flatten() {
             let mut to = stream.try_clone().unwrap();
             let lines: Vec<String> =
                 BufReader::new(stream).lines().map_while(Result::ok).take_while(|l| !l.is_empty()).collect();
-            let Some(name) = lines.first().and_then(|l| l.split(' ').nth(1)) else { continue };
+            let Some(name) = lines.first().and_then(|l| l.split(' ').nth(1)?.strip_prefix(OURS)) else { continue };
             asked.lock().unwrap().push(lines.join("\n"));
             if wrong == Wrong::Endless {
                 let _ = to.write_all(b"HTTP/1.1 200 OK\r\n\r\n");
                 while to.write_all(&[b'a'; 4096]).is_ok() {}
                 continue;
             }
-            let Ok(bytes) = fs::read(files.join(&name[1..])) else {
+            let Ok(bytes) = fs::read(files.join(name)) else {
                 let _ = to.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
                 continue;
             };
@@ -579,7 +582,7 @@ impl Try {
     /// The names of the files that were asked for since the last time, each once for a row of requests.
     fn asked_for(&self) -> Vec<String> {
         let all = std::mem::take(&mut *self.asked.lock().unwrap());
-        let mut names: Vec<_> = all.iter().map(|it| it.split(' ').nth(1).unwrap()[1..].to_owned()).collect();
+        let mut names: Vec<_> = all.iter().map(|it| it.split(' ').nth(1).unwrap()[OURS.len()..].to_owned()).collect();
         names.retain(|it| it != "latest.txt");
         names.dedup();
         names

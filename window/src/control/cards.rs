@@ -7,7 +7,7 @@ use nova_desk::{Over, View, connected, known, services, works};
 use nova_model::ThingId;
 use stencil_ui::{Document, NodeId, ui};
 
-use super::{List, Mine, connect, open};
+use super::{Links, List, Mine, connect, open};
 use crate::news::News;
 use crate::nova::Nova;
 use crate::pages::{self, set_up};
@@ -92,7 +92,7 @@ pub(super) fn turn(nova: &mut Nova) -> Option<f64> {
     }
     if due {
         set_up::finds(nova);
-        let phone = nova.see::<Mine>().0.borrow().connected.page().map(Into::into);
+        let phone = nova.see::<Links>().0.borrow().connected.page().map(Into::into);
         let allows = over::rights::lacks(nova).map(|it| it.is_none());
         let it = nova.my::<Cards>();
         (it.phone, it.allows, it.looked) = (phone, allows, Some(clock));

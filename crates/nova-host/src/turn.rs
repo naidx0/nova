@@ -224,6 +224,8 @@ struct Live {
     taken_back: u64,
     /// The account that it began with has gone, see `Order::SignedOut`.
     signed_out: bool,
+    /// As it was when it began, see `Core::others`.
+    others: u64,
     /// Lets it use Nova's own tools, as long as it is there.
     pass: Option<tools::Pass>,
     /// The name that Nova made of the first words, as long as its program may have a better one.
@@ -256,6 +258,13 @@ struct Opens {
 }
 
 impl Live {
+    /// What it says of its plan. Is somebody else in there by now, it is the plan of the one before.
+    fn says_used(&self, host: &Arc<Host>, thing: ThingId, spans: Vec<nova_model::health::Span>, plan: String) {
+        if !self.signed_out {
+            host.says_used(thing, &self.agent, spans, plan);
+        }
+    }
+
     /// What this call began, or what of it has ended.
     fn notes(&mut self, part: &str, call: &Call) {
         let running = call.state == CallState::Running;
@@ -1540,6 +1549,10 @@ impl Worker {
                 }
                 // Whoever gives it a place wakes it again.
                 Ok(Some(_)) => self.rest().await,
+                Ok(None) if self.goes_elsewhere() => {
+                    self.wants = Wants::default();
+                    self.rest().await
+                }
                 Ok(None) if std::mem::take(&mut self.wants.shortens) => self.shorten().await,
                 Ok(None) if std::mem::take(&mut self.wants.name) => self.names().await,
                 Ok(None) if let Some(soon) = self.wants.soon.take() => self.early(soon).await,
@@ -1760,7 +1773,7 @@ impl Worker {
                 false
             }
             Some(Event::Used(spans, plan)) => {
-                self.host.says_used(self.thing, &live.agent, spans, plan);
+                live.says_used(&self.host, self.thing, spans, plan);
                 false
             }
             Some(Event::Gone(_)) | None => true,
@@ -1952,6 +1965,13 @@ impl Worker {
     fn next(&self) -> Result<Option<(Item, Said, PathBuf)>> {
         self.host.write(Keep::Soon, |w| {
             let Some(thing) = w.thing(self.thing)? else { return Ok(None) };
+            // It goes on at another computer, and what waits goes along.
+            if tools::moves::holds(w, self.thing)? {
+                if thing.busy() {
+                    rests(w, self.thing)?;
+                }
+                return Ok(None);
+            }
             let folder = tools::works_in(&self.host, w, &thing)?;
             let waits = |item: Item| match &item.body {
                 Body::Said(said) => Some((said.clone(), item)),
@@ -1989,6 +2009,10 @@ impl Worker {
             }
             Ok(next.map(|(said, item)| (item, said, folder)))
         })
+    }
+
+    fn goes_elsewhere(&self) -> bool {
+        self.host.write(Keep::Soon, |w| tools::moves::holds(w, self.thing)).unwrap_or(false)
     }
 
     /// Whether another session started this one to help it.
@@ -2276,7 +2300,7 @@ impl Worker {
                         host.hears_who(self.thing, &live.agent, signed_in, models, selected.as_deref(), live.opened)
                     }
                     Some(Event::Efforts { model, efforts }) => host.hears_efforts(&live.agent, &model, efforts),
-                    Some(Event::Used(spans, plan)) => host.says_used(self.thing, &live.agent, spans, plan),
+                    Some(Event::Used(spans, plan)) => live.says_used(&host, self.thing, spans, plan),
                     Some(Event::Fill(fill)) => drop(host.write(Keep::Soon, |w| fills(w, self.thing, fill))),
                     Some(Event::Shortened) => shortened(&host, self.thing, SHORTENED).unwrap_or_default(),
                     Some(Event::Summed(name)) => shortened(&host, self.thing, &summed(&name)).unwrap_or_default(),
@@ -2531,6 +2555,7 @@ impl Worker {
             self.let_go();
             return no(nova_model::rooms::tells_own(&name));
         }
+        let others = host.core().others.get(&pick.agent).copied().unwrap_or_default();
         let same = |l: &Live| {
             l.agent == pick.agent
                 && l.folder == folder
@@ -2539,6 +2564,7 @@ impl Worker {
                 && l.rights == rights
                 && l.taken_back == taken_back
                 && !l.signed_out
+                && l.others == others
         };
         if !began && !since && self.live.as_ref().is_some_and(same) && !self.is_stale().await {
             let early = self.live.as_mut().and_then(|l| {
@@ -2807,6 +2833,7 @@ impl Worker {
                         rights,
                         taken_back,
                         signed_out,
+                        others,
                         pass,
                         named: None,
                         at: None,
@@ -2979,6 +3006,10 @@ impl Worker {
         let message = if let What::Message(item, said, pick) = what { Some((item, *said, pick)) } else { None };
         let folder = self.live.as_ref().map(|it| it.folder.display().to_string()).unwrap_or_default();
         let rights = self.live.as_ref().map(|it| it.rights);
+        // Git looks while the turn goes to the disk: the message waits for both.
+        let place = self.live.as_ref().map(|it| it.folder.clone()).unwrap_or_default();
+        let mut diary = shortens.is_none().then(|| host.begins(self.thing, turn.run, place));
+        crate::loops::held(&host, "claims", || self.thing.to_string());
         let claimed = host.write(Keep::Disk, |w| {
             if shortens.is_some() {
                 return Ok(true);
@@ -3080,7 +3111,6 @@ impl Worker {
             let asks = host.write(Keep::Soon, |w| Ok(names(&host, w))).unwrap_or_default();
             (asks && words::is_from(&is, said)).then(|| (is.name, said.text.clone()))
         });
-        let mut diary = shortens.is_none().then(|| host.begins(self.thing, turn.run, folder.clone()));
         if let Some(diary) = &mut diary
             && !diary.is_noted(changes::QUIET).await
         {
@@ -3514,7 +3544,9 @@ impl Worker {
             });
         }
         let mut tries = None;
-        let theirs = matches!(ended.why, Why::Limit { .. }) && host.works_as_another(self.thing, &t.agent);
+        // Somebody signed in since it began, and perhaps neither of them has a name.
+        let before = self.live.as_ref().is_some_and(|it| it.agent == t.agent && it.signed_out);
+        let theirs = matches!(ended.why, Why::Limit { .. }) && (before || host.works_as_another(self.thing, &t.agent));
         match ended.why {
             // That is the plan of the account before, and the next program begins with the one of now.
             Why::Limit { .. } if theirs => {
@@ -3731,7 +3763,11 @@ impl Worker {
             }
             Event::NotBack(key) => self.not_back(&key, Some(t))?,
             Event::Spent(spent) => t.spent = Some(spent),
-            Event::Used(spans, plan) => host.says_used(thing, &t.agent, spans, plan),
+            Event::Used(spans, plan) => {
+                if let Some(live) = &self.live {
+                    live.says_used(&host, thing, spans, plan);
+                }
+            }
             Event::Who { signed_in, models, selected } => {
                 let opened = self.live.as_ref().map_or_else(Instant::now, |it| it.opened);
                 host.hears_who(thing, &t.agent, signed_in, models, selected.as_deref(), opened)

@@ -261,6 +261,7 @@ impl Nova {
         own.my::<pages::Web>().knows(&kept);
         own.my::<crate::talk::Watched>().knows(&kept);
         own.my::<plans::Dismissed>().knows(&kept);
+        own.my::<bring::Offers>().knows(&kept);
         own.my::<crate::control::goes::Allowed>().knows(&kept);
         own.my::<crate::control::whole::Whole>().knows(&kept);
         own.my::<pages::crossing::Crossing>().knows(&kept);
@@ -549,6 +550,12 @@ impl Nova {
     /// For what another thread will say.
     pub fn post(&self) -> Post {
         self.post.clone()
+    }
+
+    /// How many may still say something: what reads a file or a picture is one of them until it has done so.
+    #[cfg(test)]
+    pub fn posts(&self) -> usize {
+        Arc::strong_count(&self.post.wake)
     }
 
     /// Words for the person that go away by themselves.
@@ -972,6 +979,12 @@ impl Nova {
         self.said = channel().1;
     }
 
+    /// The same, but that its other windows are heard again, once they are told anew who there is.
+    #[cfg(test)]
+    pub fn by_its_windows(&mut self) {
+        (self.post.way, self.said) = channel();
+    }
+
     /// Does what other threads said. True when they said something.
     pub fn listen(&mut self) -> bool {
         let said: Vec<_> = self.said.try_iter().collect();
@@ -1131,6 +1144,12 @@ impl Nova {
 
     pub fn take_asks(&mut self) -> Vec<Asks> {
         std::mem::take(&mut self.asks)
+    }
+
+    /// Nothing that was pressed waits for the disk any more.
+    #[cfg(test)]
+    pub fn is_out(&self) -> bool {
+        self.writing.is_none() && self.still == 0 && self.todo.is_empty()
     }
 
     /// Hands on what the desk said, in its order.

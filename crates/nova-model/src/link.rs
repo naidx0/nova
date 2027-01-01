@@ -511,8 +511,13 @@ pub enum Get {
     Skills(WorkspaceId),
     /// What other programs on this computer wrote down. Only a press asks for it, and only in a window of this computer.
     Sessions,
+    /// Whether there are any, and none of them was ever imported. No log is opened for it.
+    SessionsThere,
     /// Which of them the person can take away, and which were. Git is asked for it, so it comes by itself.
     SkillWays(WorkspaceId),
+    /// Those that lie only where one agent keeps its own, looked for now. What is named here comes to all agents first.
+    /// Only for the owner.
+    OwnSkills(Vec<String>),
     /// What is used of the plans, asked now and not after a turn. Only for the owner.
     Plans,
     /// How fast each model was here lately. Only for the owner.
@@ -611,6 +616,8 @@ pub enum Get {
         link: String,
         digits: String,
     },
+    /// Whether this computer has any internet, looked at now, in ten seconds at most. Only for the owner.
+    Online,
     /// The last lines that this running command has printed, as soon as they are others than `had`, but not at once: the
     /// window asks again with what it was given. 0: it has none yet. Only for the owner.
     Prints {
@@ -641,6 +648,8 @@ pub enum Get {
     /// Where the work of this helper can go on, this computer first. The others are asked for it, and that takes a moment.
     /// Only for the owner.
     Places(ThingId),
+    /// The other computers at which this session could go on, and what would stay behind. It is answered with `Places`.
+    Elsewhere(ThingId),
     /// Brings in front, on the computer that has it, what a step of this session is about. Nobody works in it for that, and
     /// nothing of it comes over the line. The answer is `Got::Shown`. Only for the owner.
     Show {
@@ -663,7 +672,11 @@ pub enum InFront {
     Lent(crate::LentId),
 }
 
-/// A computer at which the work of a helper could go on.
+fn is_none(it: &u32) -> bool {
+    *it == 0
+}
+
+/// A computer at which the work of a helper could go on, or a whole session.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Place {
     pub host: HostId,
@@ -672,6 +685,23 @@ pub struct Place {
     /// Why not there, in a few words that stand beside the name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
+    /// Of a whole session that goes there: what of its folder stays here, and how much more there is of that.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stays: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub more: u32,
+    /// Keys that go there, for a commit has them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub along: Vec<String>,
+    /// It has a plan that is not done, and that stays here.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plan: bool,
+}
+
+impl Place {
+    pub fn new(host: HostId, name: impl Into<String>, why: Option<String>) -> Self {
+        Self { host, name: name.into(), why, stays: vec![], more: 0, along: vec![], plan: false }
+    }
 }
 
 /// One message from an agent to another.
@@ -732,6 +762,7 @@ pub enum Got {
     Shown(Option<String>),
     File(FilePiece),
     Joined,
+    Online(bool),
     Older {
         items: Vec<Item>,
         older: bool,
@@ -760,7 +791,9 @@ pub enum Got {
     Slashes(Vec<Slash>),
     Skills(Vec<crate::Skill>),
     Sessions(crate::Sessions),
+    SessionsThere(bool),
     SkillWays(crate::SkillWays),
+    OwnSkills(crate::OwnSkills),
     SkillLinks(Vec<crate::SkillLink>),
     Plans(Vec<Used>),
     Paces(Vec<Pace>),

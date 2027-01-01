@@ -134,6 +134,8 @@ pub struct Top {
     open: HashSet<TabId>,
     /// What the page in front opened just now.
     beside: Vec<TabId>,
+    /// The one in front, and its name.
+    front: Option<(TabId, String)>,
     opens: bool,
     /// The places of the row in their order.
     slots: Vec<Slot>,
@@ -258,7 +260,23 @@ impl<'a> Said<'a> {
         while let Some((_, more)) = rest.split_once(' ').filter(|it| nova_model::is_small(it.0)) {
             rest = more;
         }
-        (!rest.is_empty()).then(|| Said::new(rest, first_word(rest)))
+        if rest.is_empty() {
+            return None;
+        }
+        let word = first_word(rest);
+        // A number tells which one it is, and the last word before it that is neither small nor a dash tells what.
+        let at = self.name.len() - rest.len();
+        let tells = |it: &str| it.contains(char::is_alphabetic) && !nova_model::is_small(it);
+        let back = self.name[..at].split_inclusive(' ').rev().scan(at, |from, it| {
+            *from -= it.len();
+            Some((*from, it.trim_end()))
+        });
+        let before = back.filter(|it| tells(it.1)).map(|it| it.0).next();
+        let Some(before) = before.filter(|_| !word.contains(char::is_alphabetic)) else {
+            return Some(Said::new(rest, word));
+        };
+        let (name, short) = (&self.name[before..], &self.name[before..at + word.len()]);
+        Some(Said { name, short, first: first_word(short), word })
     }
 }
 
@@ -297,6 +315,7 @@ impl Top {
             goes: None,
             open: HashSet::new(),
             beside: vec![],
+            front: None,
             slots: vec![],
             opens: false,
             list: (false, false),
@@ -671,7 +690,11 @@ impl Top {
         let ids = tabs.iter().map(|it| it.id).collect();
         self.beside =
             tabs.iter().map(|it| it.id).filter(|it| !self.open.contains(it) && nova.desk.is_opened_here(*it)).collect();
-        self.opens |= moves && self.open != ids;
+        // A name that comes by itself is no key that was pressed.
+        let front = tabs.iter().find(|it| it.here).map(|it| (it.id, it.look.name.to_string()));
+        let named = front.as_ref().zip(self.front.as_ref()).is_some_and(|(now, was)| now.0 == was.0 && now.1 != was.1);
+        self.front = front;
+        self.opens |= moves && (self.open != ids || named);
         self.open = ids;
         // Which one of all each is, also of those that stand in the list.
         let number: HashMap<_, _> = (1..).zip(&tabs).map(|(at, it)| (it.id, [at, tabs.len()])).collect();
@@ -797,7 +820,7 @@ impl Top {
                 }
                 if !plays.is_empty() { <div class="out-plays">{|doc: &mut Document, at| sound(doc, at, &plays)}</div> }
                 if pages::listens(nova, None) { <div class="anyone">{|doc: &mut Document, at| pages::live(doc, at, nova, None)}</div> }
-                <button id="new-tab" class="new" title="New tab" aria-label="New tab"
+                <button id="new-tab" class="new" title={format!("New tab, {}", crate::keys::here("Ctrl+T"))} aria-label="New tab"
                     on:pointerenter={|doc: &mut Document, _: &mut Event| soon(doc, pages::expects)}
                     on:click={press(|n| n.act_then_type(|d| d.new_tab(Strip::Agent)))}><i:plus/></button>
                 if self.place && hidden.is_empty() { <span id="closed-place" class="closed-place">if stands_all {

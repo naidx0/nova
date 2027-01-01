@@ -54,7 +54,7 @@ pub struct Changes {
     switching: Mutex<HashMap<String, (usize, Arc<Notify>)>>,
 }
 
-struct Switching {
+pub struct Switching {
     host: Arc<Host>,
     folder: String,
 }
@@ -262,31 +262,45 @@ impl Host {
         self.write(Keep::Soon, |w| {
             // Only the names are compared: nobody asks a disk while the engine is held.
             let there = self.stands_in_write(w, thing)?.map(|it| tools::key(&it.0));
-            for other in w.busy()? {
-                // Its next message waits for its plan, and nothing runs. When that begins it waits for this switch.
-                if copies::only_waits(w, other)? && !w.left(other)? {
-                    continue;
-                }
-                let same = other == thing
-                    || there.is_some() && self.stands_in_write(w, other)?.map(|it| tools::key(&it.0)) == there;
-                if same {
-                    return Err(Error::No(no(
-                        NoCode::Invalid,
-                        "An agent works in this folder. Change the branch when it is done.",
-                    )));
-                }
-            }
-            Ok(there.map(|folder| {
-                let mut switching = crate::lock(&self.changes.switching);
-                let entry = switching.entry(folder.clone()).or_insert_with(|| (0, Arc::new(Notify::new())));
-                entry.0 += 1;
-                Switching { host: self.clone(), folder }
-            }))
+            self.reserves(w, Some(thing), there)
         })
         .map_err(|e| match e {
             Error::No(no) => no,
             other => failed(other),
         })
+    }
+
+    /// Turns in this folder wait until the answer is dropped. Refuses when one is at work there.
+    pub fn reserve_folder(self: &Arc<Self>, folder: &Path) -> nova_store::Result<Option<Switching>> {
+        self.write(Keep::Soon, |w| self.reserves(w, None, Some(tools::key(folder))))
+    }
+
+    fn reserves(
+        self: &Arc<Self>,
+        w: &mut nova_store::Write,
+        thing: Option<ThingId>,
+        there: Option<String>,
+    ) -> nova_store::Result<Option<Switching>> {
+        for other in w.busy()? {
+            // Its next message waits for its plan, and nothing runs. When that begins it waits for this switch.
+            if copies::only_waits(w, other)? && !w.left(other)? {
+                continue;
+            }
+            let same = Some(other) == thing
+                || there.is_some() && self.stands_in_write(w, other)?.map(|it| tools::key(&it.0)) == there;
+            if same {
+                return Err(Error::No(no(
+                    NoCode::Invalid,
+                    "An agent works in this folder. Change the branch when it is done.",
+                )));
+            }
+        }
+        Ok(there.map(|folder| {
+            let mut switching = crate::lock(&self.changes.switching);
+            let entry = switching.entry(folder.clone()).or_insert_with(|| (0, Arc::new(Notify::new())));
+            entry.0 += 1;
+            Switching { host: self.clone(), folder }
+        }))
     }
 
     /// The book of the folder whose branch stands under its box.

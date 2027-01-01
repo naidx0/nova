@@ -34,8 +34,13 @@ fn hears(t: &mut Told, body: Body) {
 }
 
 fn follows(t: &Told) -> bool {
+    under(t) < 2.0
+}
+
+/// How much of the talk is under what one sees of it.
+fn under(t: &Told) -> f32 {
     let scroll = t.s.one(".talk-scroll");
-    t.s.window.ui.max_scroll(scroll).y - t.s.window.ui.node(scroll).scroll.y < 2.0
+    t.s.window.ui.max_scroll(scroll).y - t.s.window.ui.node(scroll).scroll.y
 }
 
 /// The first row that is whole in sight, and how high it stands.
@@ -96,12 +101,20 @@ fn presses(t: &mut Told, line: NodeId, worst: &mut Worst, when: &str) {
     t.s.press_with(line, PointerButton::Primary);
     for picture in 0..40 {
         dump(t, when, &picture.to_string());
-        // Its row can be drawn anew for that, and is the same one all the same.
-        let same =
-            t.s.all(".talk-row")
-                .into_iter()
-                .find(|it| line_of(&t.s.window.ui, *it).map(|it| it.0) == row.map(|it| it.0));
-        let now = if t.s.window.ui.is_attached(line) { Some(line) } else { same };
+        // Its row can be drawn anew for that, and is the same one all the same. A line with one step alone gives its place to that
+        // step, and is the line of another one then.
+        let of = thing(&t.s);
+        let step = t.s.window.nova.desk.gave_place(of).filter(|it| row.as_ref().is_some_and(|row| row.0 == it.0));
+        let id = step.map(|it| it.1).or(row.as_ref().map(|it| it.0));
+        let all = t.s.all(".talk-row");
+        let same = all.into_iter().find(|it| line_of(&t.s.window.ui, *it).map(|it| it.0) == id);
+        // The line in it, as it was the line that was pressed.
+        let its = |it| t.s.window.ui.query_all_in(it, "[aria-expanded]").ok().and_then(|it| it.first().copied());
+        let now = match step {
+            None if t.s.window.ui.is_attached(line) => Some(line),
+            None => same,
+            Some(_) => same.and_then(its),
+        };
         if let Some(now) = now {
             let way = (t.s.rect(now)[1] - was).abs();
             ways.push(t.s.rect(now)[1]);
@@ -135,6 +148,213 @@ fn a_line_keeps_its_place_however_high_what_it_opens_is() {
             presses(&mut t, line, &mut worst, &format!("{many} lines, opens: {opens}"));
             assert!(worst.0[2].0 <= 1.0, "{:?}", worst.0[2]);
         }
+    }
+}
+
+/// A step that one shut waits under the pointer, and goes into the line over it when that leaves. All over it stays where it is then
+/// (99, 130, #743): it came down by the height of the step, also under a press on that line.
+#[test]
+fn a_step_that_one_shut_goes_into_its_line_and_takes_nothing_along() {
+    // The pointer only goes, it presses that line, or it goes and presses in the next picture, as a finger does.
+    for (goes, presses) in [(true, false), (false, true), (true, true)] {
+        let mut t = Told::new();
+        t.s.window.ui.set_viewport(860.0, 620.0, 1.0);
+        (0..12).for_each(|n| hears(&mut t, words(&format!("Part {n} of the days before is right."))));
+        hears(&mut t, Body::Call(read("src/first.ts")));
+        hears(&mut t, Body::Call(ran("npm run shop", "9 passed")));
+        t.s.run(1_000.0);
+        let says = |t: &Told, it| t.s.window.ui.text_content(it);
+        let press = |t: &mut Told| {
+            let step = t.s.all(".told-does").into_iter().find(|it| says(t, *it).contains("npm run shop"));
+            t.s.press_with(step.expect("it stands there"), PointerButton::Primary);
+            t.s.run(1_000.0);
+        };
+        press(&mut t);
+        // The next step comes while nobody is at this one, and it stays, for it is open.
+        t.s.over_nothing();
+        hears(&mut t, Body::Call(read("src/second.ts")));
+        t.s.run(1_000.0);
+        press(&mut t);
+        let line = |t: &Told| t.s.all(".told-quiet")[0];
+        let was = t.s.rect(line(&t))[1];
+        assert_eq!(says(&t, line(&t)), "Read first.ts", "what one shut waits under the pointer");
+        if goes {
+            t.s.over_nothing();
+        }
+        if presses {
+            let line = line(&t);
+            t.s.press_with(line, PointerButton::Primary);
+        }
+        for picture in 0..60 {
+            let now = t.s.rect(line(&t))[1];
+            assert!((now - was).abs() <= 1.0, "goes: {goes}, presses: {presses}, picture {picture}: {was} -> {now}");
+            t.s.frame();
+        }
+        assert_eq!(says(&t, line(&t)), "Read 1 file, ran 1 command", "and then it is in its line");
+    }
+}
+
+/// Who opened a step under a line and shuts that line keeps the line under the pointer (130, #743). The step stays open over it, as a
+/// row of its own, and how high that is now the list knows a picture later: the line came down by that much.
+#[test]
+fn a_line_that_one_shuts_keeps_its_place_under_a_step_that_stays_open() {
+    let mut t = Told::new();
+    t.s.window.ui.set_viewport(860.0, 620.0, 1.0);
+    let ends = |t: &mut Told, next: &str| {
+        hears(t, words("All of it works."));
+        hears(t, Body::Ended(Ended { why: Why::Done, took: 90_000, ..Ended::default() }));
+        t.run = Some(RunId::new());
+        hears(t, super::film_tests::said(next));
+    };
+    (0..6).for_each(|n| hears(&mut t, words(&format!("Part {n} of the days before is right."))));
+    // Under what the person said the first of the steps has more room over it than the others.
+    ends(&mut t, "Look at the shop.");
+    hears(&mut t, Body::Call(ran("npm run shop", "9 passed")));
+    hears(&mut t, Body::Call(read("src/first.ts")));
+    hears(&mut t, Body::Call(ran("npm run mill", "29 passed")));
+    // The newest one has its line for itself.
+    hears(&mut t, Body::Call(ran("npm run bakery", "19 passed")));
+    t.s.run(1_000.0);
+    let find = |t: &mut Told, says: &str| {
+        let all = t.s.all(".talk-scroll :is(.told-quiet, .told-does)");
+        let found = all.into_iter().find(|it| t.s.window.ui.text_content(*it).contains(says));
+        found.unwrap_or_else(|| panic!("no line says {says}: {:?}", t.s.each(".talk-row")))
+    };
+    for says in ["Ran 2 commands, read 1 file", "npm run shop"] {
+        let line = find(&mut t, says);
+        t.s.press_with(line, PointerButton::Primary);
+        t.s.run(1_000.0);
+        // While the end is out of sight its round button lies over the middle of the last lines.
+        t.s.wheel(".talk-scroll", 50_000.0);
+        t.s.run(600.0);
+    }
+    // What one opened stays open when the turn ends, and more than a page comes under it.
+    ends(&mut t, "And now the next thing.");
+    (0..20).for_each(|n| hears(&mut t, words(&format!("Part {n} of it is right."))));
+    t.s.run(2_500.0);
+    let line = find(&mut t, "Ran 2 commands, read 1 file");
+    let [_, y, ..] = t.s.rect(line);
+    t.s.wheel(".talk-scroll", y - 300.0);
+    t.s.run(600.0);
+    let line = find(&mut t, "Ran 2 commands, read 1 file");
+    assert!(lines(&mut t).contains(&line), "one can press it: {:?}", t.s.rect(line));
+    let mut worst = Worst::default();
+    presses(&mut t, line, &mut worst, "shut");
+    find(&mut t, "Read 1 file, ran 1 command");
+    assert!(worst.0[2].0 <= 1.0, "{:?}", worst.0[2]);
+}
+
+/// Who reads further up keeps the row that they read, also when what runs under it ends and what it said folds (130, #743, storms 27 and
+/// 113). The talk got shorter than the place where they read, and all came down by what was lacking.
+#[test]
+fn a_talk_that_gets_shorter_than_its_page_takes_nobody_along_who_reads_further_up() {
+    for up in [30.0, 60.0, 90.0] {
+        let mut t = Told::new();
+        t.s.window.ui.set_viewport(860.0, 620.0, 1.0);
+        (0..12).for_each(|n| hears(&mut t, words(&format!("Part {n} of the days before is right."))));
+        t.n += 1;
+        let (id, n) = (ItemId::new(), t.n);
+        t.hears(id, n, Body::Call(Call { out: "ok\n".repeat(39), ..runs("npm test") }), 5_000);
+        t.s.run(2_500.0);
+        t.s.wheel(".talk-scroll", -up);
+        t.s.run(600.0);
+        t.s.over_nothing();
+        assert!(!follows(&t), "who went up by {up} reads further up");
+        let (row, was) = reads(&mut t).expect("there is a row in sight");
+        t.hears(id, n, Body::Call(ran("npm test", "3 passed")), 0);
+        hears(&mut t, Body::Call(read("src/next.ts")));
+        for picture in 0..40 {
+            t.s.frame();
+            let now = t.s.rect(row)[1];
+            assert!((now - was).abs() <= 1.0, "up by {up}, picture {picture}: {was} -> {now}");
+        }
+    }
+}
+
+/// A step that one shut waits under the pointer, and the line under it has one step alone. Pressed, that step stands open in its place,
+/// and the one that waited is the line, where it stood (99, #743, storm 50). It came from where the other line had been.
+#[test]
+fn a_step_that_waited_becomes_the_line_where_it_stands() {
+    let mut t = Told::new();
+    t.s.window.ui.set_viewport(860.0, 620.0, 1.0);
+    (0..2).for_each(|n| hears(&mut t, words(&format!("Part {n} of the days before is right."))));
+    hears(&mut t, Body::Call(read("src/first.ts")));
+    t.s.run(1_000.0);
+    let find = |t: &Told, says: &str| {
+        let all = t.s.all(".talk-scroll :is(.told-quiet, .told-does)");
+        let found = all.into_iter().find(|it| t.s.window.ui.text_content(*it).contains(says));
+        found.unwrap_or_else(|| panic!("no line says {says}: {:?}", t.s.each(".talk-row")))
+    };
+    let press = |t: &mut Told, says: &str| {
+        let line = find(t, says);
+        t.s.press_with(line, PointerButton::Primary);
+    };
+    press(&mut t, "first.ts");
+    t.s.run(1_000.0);
+    t.s.over_nothing();
+    hears(&mut t, Body::Call(ran("npm run shop", "9 passed")));
+    hears(&mut t, Body::Call(read("src/last.ts")));
+    t.s.run(1_000.0);
+    press(&mut t, "first.ts");
+    t.s.run(1_000.0);
+    let at = |t: &mut Told, says: &str| {
+        let line = find(t, says);
+        t.s.rect(line)[1]
+    };
+    let was = ["first.ts", "npm run shop"].map(|it| at(&mut t, it));
+    press(&mut t, "npm run shop");
+    for picture in 0..40 {
+        let now = ["first.ts", "npm run shop"].map(|it| at(&mut t, it));
+        assert!(
+            was.iter().zip(now).all(|(was, now)| (now - was).abs() <= 1.0),
+            "picture {picture}: {was:?} -> {now:?}"
+        );
+        t.s.frame();
+    }
+    let open = t.s.each(".told-came").join(" / ");
+    assert!(open.contains("npm run shop"), "and it is open: {open}");
+}
+
+/// A line with one step alone that is the first that one sees, with the room over it out of sight already: the step stands open in its
+/// place (99, 130, #743, storms 14 and 43). What stood under it kept its place there, and the step went up by what it opened.
+#[test]
+fn a_step_alone_opens_in_its_place_at_the_upper_edge_too() {
+    for under in [2.0, 6.0, 10.0, 20.0] {
+        let mut t = Told::new();
+        t.s.window.ui.set_viewport(860.0, 620.0, 1.0);
+        (0..12).for_each(|n| hears(&mut t, words(&format!("Part {n} of the days before is right."))));
+        hears(&mut t, Body::Ended(Ended { why: Why::Done, took: 90_000, ..Ended::default() }));
+        t.run = Some(RunId::new());
+        hears(&mut t, super::film_tests::said("And now the next thing."));
+        hears(&mut t, Body::Call(ran("npm run shop", "9 passed")));
+        hears(&mut t, words("It goes on.\n\nAnd on.\n\nAnd on."));
+        hears(&mut t, Body::Call(read("src/last.ts")));
+        t.s.run(3_000.0);
+        let shop = |t: &mut Told| {
+            let all = lines(&mut *t);
+            all.into_iter()
+                .find(|it| t.s.window.ui.text_content(*it).contains("npm run shop"))
+                .unwrap_or_else(|| panic!("{:?}", t.s.each(".talk-scroll .talk-row")))
+        };
+        let top = |t: &mut Told| t.s.rect(t.s.one(".talk-scroll"))[1];
+        // Who reads the end, with the line so far under the upper edge.
+        let mut high = 620.0;
+        for _ in 0..4 {
+            let line = shop(&mut t);
+            high -= t.s.rect(line)[1] - top(&mut t) - under;
+            t.s.window.ui.set_viewport(860.0, high, 1.0);
+            t.s.wheel(".talk-scroll", 2_000.0);
+            t.s.run(1_000.0);
+            t.s.over_nothing();
+        }
+        let line = shop(&mut t);
+        let at = t.s.rect(line)[1] - top(&mut t);
+        assert!((at - under).abs() < 1.0, "it stands {at} under the edge and not {under}");
+        let mut worst = Worst::default();
+        presses(&mut t, line, &mut worst, &format!("{under} under the edge"));
+        let open = t.s.all(".talk-scroll [aria-expanded=true]");
+        assert!(open.iter().any(|it| t.s.window.ui.text_content(*it).contains("npm run shop")), "it is open");
+        assert!(worst.0[2].0 <= 1.0, "{:?}", worst.0[2]);
     }
 }
 
@@ -172,6 +392,11 @@ fn storm(seed: u64, worst: &mut Worst) {
     }
     t.s.run(1_000.0);
     let (mut run, mut opened) = (None, false);
+    // Who shut a line at the end keeps it under the pointer, with less than a line of the end under the box. They read the end as
+    // before, and have to see what comes.
+    let mut shut = false;
+    // Who opened a line while they read the end, and shuts it again, reads the end.
+    let mut from_end = false;
     for step in 0..60 {
         let what = any(12);
         let when = format!("storm {seed}, step {step}, did {what}");
@@ -186,7 +411,8 @@ fn storm(seed: u64, worst: &mut Worst) {
             // Something comes. Who is further up keeps their row for it, and who is at the end sees the end.
             0..=6 => {
                 // Who opened a line reads there, and the talk does not lead them away from it.
-                let (above, stood) = (!follows(&t) || opened, reads(&mut t));
+                let (above, stood) = (!(follows(&t) || shut) || opened, reads(&mut t));
+                shut = false;
                 if let Some((id, n)) = run.take() {
                     t.hears(id, n, Body::Call(ran("npm test", "3 passed")), 0);
                 }
@@ -239,14 +465,18 @@ fn storm(seed: u64, worst: &mut Worst) {
                 let all = lines(&mut t);
                 if !all.is_empty() {
                     let line = all[any(all.len() as u64) as usize];
+                    let end = follows(&t) || shut || opened && from_end;
+                    from_end = end;
+                    let open = |t: &Told| t.s.all(".talk-scroll [aria-expanded=true]").len();
+                    let was = open(&t);
                     presses(&mut t, line, worst, &when);
-                    let opens = Some(line)
-                        .filter(|it| t.s.window.ui.is_attached(*it))
-                        .and_then(|it| t.s.window.ui.attr(it, "aria-expanded"));
-                    opened = opens.is_some_and(|it| it.text().as_deref() == Some("true"));
+                    // A line with one step alone gives its place to that step, which then is open in place of it.
+                    opened = open(&t) > was;
+                    shut = end && !opened && under(&t) < 24.0;
                 }
             }
             9 => {
+                (shut, from_end) = (false, false);
                 t.s.wheel(".talk-scroll", -(any(600) as f32));
                 t.s.run(600.0);
             }
@@ -259,7 +489,7 @@ fn storm(seed: u64, worst: &mut Worst) {
             }
             _ => {
                 let id = thing(&t.s);
-                opened = false;
+                (opened, shut) = (false, false);
                 t.s.window.nova.act(|d| d.go(View::Control));
                 t.s.run(300.0);
                 t.s.window.nova.act(|d| d.go(View::Thing(id)));

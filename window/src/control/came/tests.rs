@@ -6,8 +6,11 @@ use std::{collections::BTreeSet, path::Path};
 use stencil_ui::{Modifiers, PointerButton};
 
 mod asks;
+mod attached;
+mod back;
 mod feel;
 mod met;
+mod morning;
 pub mod pulled;
 mod put;
 mod smooth;
@@ -1681,9 +1684,7 @@ fn a_line_that_goes_elsewhere_leaves_the_keys_nowhere() {
     let mut s =
         Screen::with(|data| letters(data, &[("Cleo", "Plums", true), ("Bo", "Apples", true), ("Dan", "Pears", true)]));
     opens(&mut s);
-    // As long as the list is on its way another line can come first, and the first one is under no keys yet.
-    s.until("the letters, and no more come", |s| s.all(".mail-one").len() == 3 && s.window.nova.desk.is_all_looked());
-    s.frame();
+    s.until("the letters", |s| s.all(".mail-one").len() == 3);
     let first = |s: &Screen| s.window.nova.see::<Mine>().0.borrow().here();
     let mut elsewhere = |s: &mut Screen, left: usize| {
         let Some(table::Is::Talk(id)) = first(s) else { panic!("{:?}", first(s)) };
@@ -1828,11 +1829,12 @@ fn a_folder_of_meetings_is_added_at_the_plug() {
     s.until("the list", |s| s.all(".mail-one").len() == 1);
     s.press("#connections");
     s.run(300.0);
-    assert_eq!(s.says("#add-meetings"), "Meetings");
+    s.every();
+    assert_eq!(s.says("#add-meetings"), "A folder of meetings");
     assert_eq!(s.all("#add-messages").len(), usize::from(cfg!(target_os = "macos")));
     #[cfg(target_os = "macos")]
     {
-        s.press("#add-messages");
+        s.adds("#add-messages");
         s.until("they are a source", |s| s.window.nova.desk.came().feed("messages").is_some());
     }
 }
@@ -2550,6 +2552,52 @@ fn the_letters_of_two_computers_are_one_list_and_one_that_is_away_is_marked_and_
     assert!(marked > 0, "those of this computer have no mark");
 }
 
+/// Another computer takes long to say what it has. The line under the keys is done elsewhere, and the keys are not at the
+/// next one: "e" would clear a letter that nobody chose.
+#[test]
+fn a_line_that_goes_while_another_computer_is_still_asked_leaves_the_keys_nowhere_too() {
+    let mut s =
+        Screen::with(|data| letters(data, &[("Cleo", "Plums", true), ("Bo", "Apples", true), ("Dan", "Pears", true)]));
+    Beside::new(&mut s, "Studio", FAR);
+    opens(&mut s);
+    s.until("the letters here", |s| s.all(".mail-one").len() == 3);
+    s.run(300.0);
+    assert!(!s.window.nova.desk.is_all_looked(), "the other one has not answered");
+    let here = |s: &Screen| s.window.nova.see::<Mine>().0.borrow().here();
+    let Some(table::Is::Talk(id)) = here(&s) else { panic!("{:?}", here(&s)) };
+    s.window.nova.act(|d| d.do_talks(vec![id], DoTalk::Done, "Cleared"));
+    s.until("it is gone", |s| s.all(".mail-one").len() == 2);
+    assert_eq!(here(&s), None, "{}", s.says(".mail-list"));
+    plain(&mut s, Key::Char('e'));
+    s.run(300.0);
+    assert_eq!(s.all(".mail-one").len(), 2, "nobody chose the next one");
+    // What one looks for is another list, and its first line is under the keys.
+    finds(&mut s.window.nova, "Pears");
+    s.until("what was looked for", |s| s.all(".mail-one").len() == 1);
+    s.run(300.0);
+    assert!(matches!(here(&s), Some(table::Is::Talk(_))), "{:?}", here(&s));
+}
+
+/// The same in another part of the Inbox, when the other computer has answered only for the one before it.
+#[test]
+fn a_line_that_goes_from_another_part_leaves_the_keys_nowhere_too() {
+    let mut s =
+        Screen::with(|data| letters(data, &[("Cleo", "Plums", true), ("Bo", "Apples", true), ("Dan", "Pears", true)]));
+    let far = Beside::new(&mut s, "Studio", FAR);
+    opens(&mut s);
+    far.answers(&mut s);
+    s.until("the letters of both", |s| s.says(".mail-lines").contains("Keys for the shed"));
+    plain(&mut s, Key::Char('3'));
+    s.until("all that is here", |s| s.all(".mail-one").len() == 3);
+    s.run(300.0);
+    assert!(!s.window.nova.desk.is_all_looked(), "the other one has not answered this");
+    let here = |s: &Screen| s.window.nova.see::<Mine>().0.borrow().here();
+    let Some(table::Is::Talk(id)) = here(&s) else { panic!("{:?}", here(&s)) };
+    s.window.nova.act(|d| d.do_talks(vec![id], DoTalk::Done, "Cleared"));
+    s.until("it is gone", |s| s.all(".mail-one").len() == 2);
+    assert_eq!(here(&s), None, "{}", s.says(".mail-list"));
+}
+
 /// Two computers, one of them away: `NOVA_PICTURES=<folder>`.
 #[test]
 #[ignore = "pictures to look at"]
@@ -2673,7 +2721,7 @@ fn a_mailbox_of_another_computer_says_whose_it_is_also_when_it_is_wrong() {
         let rows = vec![Row::Server(it.clone())];
         s.window.nova.act(|d| d.hear("other", Down::Rows { rev: it.rev, rows, anew: false }));
         s.run(300.0);
-        let says = s.says(&row);
+        let says = s.told(&row);
         assert_eq!((says.contains("cleo@example.com"), says.matches("Studio").count()), (true, 1), "{says}");
     }
 }
@@ -2764,6 +2812,36 @@ fn every_line_goes_to_an_agent_or_off_the_page_with_one_press() {
     s.run(500.0);
     s.press_with(goes, PointerButton::Primary);
     s.until("its session", |s| matches!(s.window.nova.desk.front(), View::Thing(_)));
+}
+
+/// It waits for the person, so another agent has nothing to do with it. Where it comes from is one press away.
+#[test]
+fn over_the_question_of_an_agent_nothing_sends_it_to_another_one() {
+    let mut s = Screen::with(|data| letters(data, &[("Cleo", "Plums", true)]));
+    some(&mut s);
+    opens(&mut s);
+    s.until("the list", |s| s.all(".mail-one").len() == 2 && s.says(".mail-list").contains("rm -r"));
+    let row = row_of(&s, "rm -r");
+    s.press_with(row, PointerButton::Primary);
+    s.until("its words", |s| s.says(".mail-open").contains("rm -r"));
+    s.run(300.0);
+    assert!(!s.says(".mail-open .mail-bar").contains("Send to agent"), "{}", s.says(".mail-open .mail-bar"));
+    assert!(!s.says(".mail-row.here").contains("Send to agent"), "{}", s.says(".mail-row.here"));
+    presses(&mut s, ".mail-open [data-does=\"more\"]");
+    s.run(300.0);
+    let all = s.each(".pop:not(.closing) .mi");
+    assert!(!all.is_empty() && !all.iter().any(|it| it.contains("Send ")), "{all:?}");
+    plain(&mut s, Key::Escape);
+    s.run(400.0);
+    for more in [false, true] {
+        s.key(Key::Char('s'), Modifiers { shift: more, ..Modifiers::default() });
+        s.run(600.0);
+        assert_eq!(s.window.nova.desk.front(), View::Control, "{more}");
+        assert!(!s.log().contains(nova_model::FROM_INBOX), "no second session");
+    }
+    presses(&mut s, ".mail-open .mail-bar [data-does=\"agent\"]");
+    s.until("where it was asked", |s| matches!(s.window.nova.desk.front(), View::Thing(_)));
+    assert!(s.says(".question, .ask").contains("rm -r"), "{}", s.says(".centre, .talk"));
 }
 
 #[test]
@@ -3924,7 +4002,7 @@ fn a_row_in_the_talk_leads_to_the_letter_it_names_and_to_a_page_of_nova() {
     leads(&mut s, "inbox:Pears 7", "Pears 7 in the Inbox");
     s.until("what is found", |s| s.window.nova.desk.came().look.words == "Pears 7" && s.all(".mail-head").is_empty());
     leads(&mut s, "connections", "Connections");
-    s.until("the settings", |s| s.window.nova.desk.over() == nova_desk::Over::Settings);
+    s.until("their page", |s| s.window.nova.desk.front() == View::Connections);
 }
 
 /// It is looked for once. That it is not there is said, the window rests, and the search is the person's again.
@@ -4273,8 +4351,8 @@ fn clear_counts_also_when_the_line_changes_while_the_button_is_down() {
 #[test]
 fn clear_counts_also_when_its_line_is_built_anew_while_the_button_is_down() {
     let post = tempfile::tempdir().unwrap();
-    let mut s = Screen::new();
-    letters_come(&mut s, post.path());
+    // One that is read as a question meanwhile goes to the top, and then the other one stands in this place.
+    let mut s = with_letters(post.path());
     opens(&mut s);
     s.until("the letters", |s| s.all(".mail-one").len() == 2);
     let title = s.each(".mail-one .mail-title")[0].clone();
@@ -4295,7 +4373,7 @@ fn clear_counts_also_when_its_line_is_built_anew_while_the_button_is_down() {
     s.run(400.0);
     assert_ne!(button(&s), was, "it is another one");
     let [x, y, w, h] = s.rect(button(&s));
-    assert!((x..x + w).contains(&at.0) && (y..y + h).contains(&at.1), "in the same place");
+    assert!((x..x + w).contains(&at.0) && (y..y + h).contains(&at.1), "in the same place: {}", s.says(".mail-list"));
     s.does(stencil_ui::InputEvent::PointerUp { x: at.0, y: at.1, button: button_is, pointer, mods });
     s.run(600.0);
     assert!(says_of(&s, &title).is_none(), "{}", s.says(".mail-list"));

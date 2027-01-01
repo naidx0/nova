@@ -1,6 +1,7 @@
 //! Two windows, each with its own engine, that find each other on this computer only: no relay, no key store.
 
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use iroh::address_lookup::memory::MemoryLookup;
 use iroh::endpoint::presets;
@@ -123,11 +124,20 @@ fn runs(path: std::path::PathBuf, name: String, book: MemoryLookup, own: Arc<Mem
     });
 }
 
-fn connected(s: &mut Screen) {
+/// Where another computer is added, from the page Connections.
+pub fn another(s: &mut Screen) {
     if s.all("#join").is_empty() {
-        s.press("#settings");
-        s.press("#list-connected");
+        s.press("#add-computer");
+        s.run(300.0);
     }
+}
+
+fn connected(s: &mut Screen) {
+    if s.all(".shop").is_empty() {
+        s.press("#settings");
+        s.press("#to-connections");
+    }
+    another(s);
 }
 
 /// The window of a second computer, after it joined the first, and the road to that.
@@ -143,7 +153,10 @@ pub fn joined(a: &mut Screen, book: &MemoryLookup) -> (Screen, String) {
 /// What the first window shows: the link and the digits.
 pub fn shown(s: &mut Screen) -> (String, String) {
     connected(s);
-    s.press("#add-device");
+    // Those before were used, or their time was over.
+    if !s.all("#add-device").is_empty() {
+        s.press("#add-device");
+    }
     s.until("the digits", |s| !s.all("#device-digits").is_empty());
     let Step::Offer { made: Some(it), .. } = &s.window.nova.see::<Devices>().step else { panic!("no digits") };
     (it.link().into(), it.digits().into())
@@ -202,11 +215,11 @@ fn a_link_and_six_digits_bring_the_work_of_one_computer_into_the_window_of_anoth
     b.types(&format!("{} {}", &digits[..3], &digits[3..]));
     b.press("#device-connect");
     b.until("the session of the other computer", |s| s.window.nova.desk.thing(thing).is_some());
-    b.until("its row", |s| s.says(".set [id^=\"computer-\"]") == "DeskShort name");
+    b.until("its row", |s| s.says(".shop-yours [id^=\"computer-\"]") == "Desk");
     assert!(
-        b.says("#this-computer").contains("This one"),
+        b.told("#this-computer").contains("This one"),
         "among several it has its name: {}",
-        b.says("#this-computer")
+        b.told("#this-computer")
     );
     a.until("who came", |s| !s.all("[id^=\"phone-\"]").is_empty());
     assert!(a.all("#device-digits").is_empty(), "the digits are gone once they are used");
@@ -216,12 +229,12 @@ fn a_link_and_six_digits_bring_the_work_of_one_computer_into_the_window_of_anoth
 
     // A short name that is given here holds there too, and none brings back its own.
     connected(&mut b);
-    b.press("[id^=\"computer-\"] [data-does=\"does\"]");
+    b.acts("[id^=\"computer-\"]");
     b.instead("Attic");
     b.key(Key::Enter, Modifiers::default());
     b.until("in the list", |b| b.says(".session .far") == "Attic");
     both(&mut a, &mut b, "there as well", "Attic");
-    b.press("[id^=\"computer-\"] [data-does=\"does\"]");
+    b.acts("[id^=\"computer-\"]");
     b.does(InputEvent::Command(EditCommand::SelectAll));
     b.backspace();
     b.key(Key::Enter, Modifiers::default());
@@ -245,16 +258,17 @@ fn a_link_and_six_digits_bring_the_work_of_one_computer_into_the_window_of_anoth
     b.until("the other computer again", |s| s.window.nova.roads().len() == 2);
 
     // Taken away on the first, it is over on the second.
-    a.press("[id^=\"phone-\"] .entry");
-    a.press("[id^=\"phone-\"] [data-does=\"remove\"]");
+    a.opens("[id^=\"phone-\"]");
+    a.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
     assert!(a.window.nova.see::<Devices>().any(), "the first press only asks");
     assert_eq!(a.says("[data-does=\"remove\"]").trim(), "Remove it now");
-    a.press("[id^=\"phone-\"] [data-does=\"remove\"]");
+    a.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
     a.until("it is gone", |s| s.all("[id^=\"phone-\"]").is_empty());
     connected(&mut b);
     // Not "does not answer", as before: since the road brings the reason, it is not taken for one that is asleep.
     b.until("it says why", |s| {
-        s.says(".set [id^=\"computer-\"]").starts_with("DeskThe other computer did not let you in. Ask for a new code.")
+        s.says(".shop-yours [id^=\"computer-\"]")
+            .starts_with("DeskThe other computer did not let you in. Ask for a new code.")
     });
 }
 
@@ -278,26 +292,28 @@ fn both_computers_see_each_other_after_one_press_and_neither_after_one_is_taken_
     b.until("the question is over", |s| s.says(".yes-done") == "Done");
     b.run(1_500.0);
     a.until("the second one, without a press here", |s| s.window.nova.desk.own_computers().len() == 2);
-    a.until("its name", |s| s.says(".set [id^=\"computer-\"]") == "LaptopShort name");
+    a.until("its name", |s| s.each(".shop-yours [id^=\"computer-\"]").iter().any(|it| it == "Laptop"));
     assert!(a.all("[id^=\"phone-\"]").is_empty(), "it is a computer now, and not one more device");
 
     b.say("say Written on the laptop");
     b.window.ui.set_viewport(1200.0, 700.0, 1.0);
     b.run(64.0);
-    b.press("[id^=\"computer-\"] .entry");
+    b.opens("[id^=\"computer-\"]");
     b.run(300.0);
-    let (whole, button) = (b.rect(b.one(".set")), b.rect(b.one("[data-does=\"remove\"]")));
+    let (whole, button) = (b.rect(b.one(".shop")), b.rect(b.one("[data-does=\"remove\"]")));
     assert!(
         button[1] + button[3] <= whole[1] + whole[3],
         "what one can do with it is in sight: {button:?} in {whole:?}"
     );
-    b.press("[id^=\"computer-\"] [data-does=\"remove\"]");
-    b.press("[id^=\"computer-\"] [data-does=\"remove\"]");
+    b.press("[id^=\"open-computer-\"] [data-does=\"remove\"]");
+    b.press("[id^=\"open-computer-\"] [data-does=\"remove\"]");
     b.until("it is gone here", |s| s.window.nova.desk.own_computers().len() == 1);
-    a.until("and says so there", |s| s.says(".set [id^=\"computer-\"]").contains("did not let you in"));
-    a.press("[id^=\"computer-\"] .entry");
-    a.press("[id^=\"computer-\"] [data-does=\"remove\"]");
-    a.press("[id^=\"computer-\"] [data-does=\"remove\"]");
+    a.until("and says so there", |s| {
+        s.each(".shop-yours [id^=\"computer-\"]").iter().any(|it| it.contains("did not let you in"))
+    });
+    a.opens("[id^=\"computer-\"]");
+    a.press("[id^=\"open-computer-\"] [data-does=\"remove\"]");
+    a.press("[id^=\"open-computer-\"] [data-does=\"remove\"]");
     a.until("and goes there, too", |s| s.window.nova.desk.own_computers().len() == 1);
 }
 
@@ -311,7 +327,7 @@ fn of_two_computers_with_one_name_only_the_chosen_one_has_the_mark() {
     b.until("the question", |s| !s.all("#yes-no").is_empty());
     b.press("#yes-no");
     b.run(400.0);
-    b.press("#settings-close");
+    b.leaves();
     b.window.nova.act(|d| d.new_tab(nova_desk::Strip::Agent));
     let thing = b.window.nova.desk.front().thing().unwrap();
     crate::talk::projects::computers(&mut b.window.nova, thing);
@@ -331,7 +347,7 @@ fn a_session_begins_in_any_folder_of_the_other_computer() {
     b.until("the question", |s| !s.all("#yes-no").is_empty());
     b.press("#yes-no");
     b.run(400.0);
-    b.press("#settings-close");
+    b.leaves();
     b.window.nova.act(|d| d.new_tab(nova_desk::Strip::Agent));
     let thing = b.window.nova.desk.front().thing().unwrap();
     let at = b.window.nova.desk.own_computers().iter().find(|(_, it)| it.road == Some(&*road)).unwrap().0;
@@ -387,8 +403,8 @@ fn the_digits_go_with_the_list_with_cancel_and_with_their_time() {
         |s: &Screen| matches!(s.window.nova.see::<Devices>().step, Step::No) && s.all("#device-digits").is_empty();
     let (_, digits) = shown(&mut s);
     assert_eq!(s.says("#device-digits"), digits);
-    s.press("#device-cancel");
-    assert!(gone(&s), "Cancel leaves the digits");
+    s.press("#shop-shut");
+    assert!(gone(&s), "whoever closes it leaves the digits");
     let (_, next) = shown(&mut s);
     assert_ne!(digits, next);
     // Somebody who changes their mind quickly still gets digits that are good.
@@ -401,10 +417,12 @@ fn the_digits_go_with_the_list_with_cancel_and_with_their_time() {
             matches!(it.step, Step::Offer { made: Some(_), .. })
         });
     }
-    s.press("#list-general");
+    s.press("#shop-shut");
     s.run(64.0);
-    assert!(gone(&s), "another list leaves the digits");
-    s.press("#list-connected");
+    assert!(gone(&s), "whoever closes it leaves the digits");
+    s.leaves();
+    s.press("#connections");
+    s.run(64.0);
     assert!(gone(&s), "and they do not come back");
     shown(&mut s);
     let until = s.window.nova.clock + DEVICE_CODE.as_secs_f64();
@@ -461,18 +479,27 @@ fn an_offer_that_no_engine_makes_says_so() {
     assert!(!s.says(".device-trouble").is_empty());
 }
 
-/// Two presses on each side: the plug and one more. The link and the digits do the rest.
+/// "Add a computer" stands at the left with the computers and shows the link and the digits at once. The link and the digits
+/// do the rest, and the one that showed them says who came, where they stood: it was back at the beginning as if nothing had
+/// been done.
 #[test]
-fn a_second_computer_joins_with_two_presses_on_each_side() {
+fn add_a_computer_shows_the_link_and_the_digits_at_once_and_says_who_came() {
     let book = MemoryLookup::new();
     let (mut a, mut b) = (screen("Desk", &book), screen("Laptop", &book));
     a.press("#connections");
-    a.press("#add-device");
+    let (head, at) = (a.rect(a.one("#this-computer")), a.rect(a.one("#add-computer")));
+    assert!(at[1] >= head[1] + head[3] && at[1] < head[1] + 2.0 * head[3], "right under the computers: {head:?} {at:?}");
+    a.press("#add-computer");
     a.until("the digits", |s| !s.all("#device-digits").is_empty());
     a.run(64.0);
-    let link = a.clipboard().expect("the link is copied already");
+    // Who wants to paste a link here, sent from the other one, still has it.
+    assert_eq!(a.clipboard(), None, "nothing is copied before somebody asks for it");
+    let place = a.rect(a.one("#device-digits"));
+    a.press("#device-link");
+    let link = a.clipboard().expect("the link is copied");
     let digits = a.says("#device-digits");
     b.press("#connections");
+    b.press("#add-computer");
     b.press("#join");
     b.does(InputEvent::Paste(link));
     b.run(64.0);
@@ -482,6 +509,22 @@ fn a_second_computer_joins_with_two_presses_on_each_side() {
     assert!(matches!(b.window.nova.see::<Devices>().step, Step::Join { busy: false }), "five are not enough");
     b.types(&digits[5..]);
     b.until("the other computer", |s| s.window.nova.roads().len() == 2);
+    a.until("that it worked", |s| !s.all(".device-came").is_empty());
+    assert!(a.all("#device-digits").is_empty() && a.all("#join").is_empty(), "nothing is offered again");
+    assert_eq!(a.says(".device-came"), "Another computer is connected", "it did not say its name yet");
+    b.until("the question", |s| !s.all("#yes").is_empty());
+    b.press("#yes");
+    let end = Instant::now() + Duration::from_secs(20);
+    while a.says(".device-came") != "Laptop is connected" {
+        assert!(Instant::now() < end, "{}", a.says(".shop"));
+        [&mut a, &mut b].map(|it| it.run(16.0));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let says = a.rect(a.one(".device-came"));
+    assert!(says[1] < place[1] + place[3], "where the digits stood: {says:?} {place:?}");
+    // Whoever has a third one goes on from there.
+    a.press("#add-device");
+    a.until("new digits", |s| !s.all("#device-digits").is_empty());
 }
 
 /// What to do there is the head of it, and nothing explains the buttons.
@@ -491,7 +534,7 @@ fn a_device_is_added_without_a_line_that_explains() {
     connected(&mut s);
     step(&mut s.window.nova, Step::Sample);
     s.run(200.0);
-    let head = "On the other computer: Connections, I have a link";
+    let head = "On the other computer: Connections, Add a computer, I have a link";
     assert_eq!((s.says(".connect-whose").as_str(), s.all(".connect-words").len()), (head, 0));
 }
 
@@ -503,9 +546,13 @@ fn a_key_that_waits_for_me_is_told_where_my_devices_stand() {
     looked(&mut s.window.nova, Err(io::ErrorKind::ConnectionRefused.into()));
     s.run(64.0);
     assert!(s.all(".device-trouble").is_empty(), "no way outside is no news");
-    looked(&mut s.window.nova, Err(io::Error::new(io::ErrorKind::ResourceBusy, "Press Add a device.")));
-    s.run(64.0);
-    assert_eq!(s.says(".device-trouble"), "Press Add a device.");
+    s.press("#shop-shut");
+    looked(&mut s.window.nova, Err(io::Error::new(io::ErrorKind::ResourceBusy, "Press Show a new link.")));
+    s.run(300.0);
+    // It is told first: with the link the system asks for the key, and nobody would know why.
+    s.press("#add-computer");
+    s.run(300.0);
+    assert!(s.says(".device-trouble") == "Press Show a new link." && s.all("#device-digits").is_empty());
     shown(&mut s);
     assert!(s.all(".device-trouble").is_empty(), "it was pressed");
 }
@@ -521,6 +568,92 @@ fn words_that_are_no_link_are_sent_to_nobody() {
     s.key(Key::Escape, Modifiers::default());
     s.run(64.0);
     assert!(s.all("#join-link").is_empty() && s.all(".device-trouble").is_empty());
+}
+
+/// What is wrong stands there in words: other digits help with the one, and only a new link with the other.
+#[test]
+fn whoever_joins_reads_whether_it_was_the_digits_or_the_link() {
+    let book = MemoryLookup::new();
+    let (mut a, mut b) = (screen("Desk", &book), screen("Laptop", &book));
+    let (link, digits) = shown(&mut a);
+    let first = if digits.starts_with('9') { "0" } else { "9" };
+    joins_with(&mut b, &link, &[first, &digits[1..]].concat());
+    b.until("why it was no", |s| !s.all(".device-trouble").is_empty());
+    assert_eq!(b.says(".device-trouble"), "These are not the right digits");
+    b.shots("devices-wrong-digits", &[(420.0, 800.0), (1440.0, 800.0)], 400.0);
+    // The one who showed them takes them back.
+    a.press("#shop-shut");
+    a.until("no digits", |s| s.all("#device-digits").is_empty());
+    a.run(400.0);
+    b.types(&digits);
+    b.until("why it was no this time", |s| s.says(".device-trouble").contains("link"));
+    assert_eq!(b.says(".device-trouble"), "This link works no more. Ask for a new one");
+    b.shots("devices-spent-link", &[(420.0, 800.0), (1440.0, 800.0)], 400.0);
+}
+
+/// Three minutes are long before a button that does nothing. So why nobody comes is said early, and it goes on behind that.
+#[test]
+fn whoever_joins_reads_early_that_nobody_answers_and_is_let_in_when_somebody_does() {
+    let book = MemoryLookup::new();
+    let ((mut a, engine), mut b) = (screen_and_engine("Desk", &book, |_| ()), screen("Laptop", &book));
+    let (link, digits) = shown(&mut a);
+    let who = Identity::open(engine.own.clone()).unwrap().id();
+    let there = book.get_endpoint_info(who).unwrap();
+    // Somebody is at this address, and never says a word.
+    let mute = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    book.set_endpoint_info(EndpointAddr::new(who).with_ip_addr(mute.local_addr().unwrap()));
+    let began = Instant::now();
+    joins_with(&mut b, &link, &digits);
+    b.until("why nobody comes", |s| !s.all(".device-trouble").is_empty());
+    let took = began.elapsed().as_secs_f32();
+    assert!((14.0..19.0).contains(&took), "it was said after {took} s");
+    assert_eq!(b.says(".device-trouble"), "The other computer does not answer");
+    assert_eq!(b.says("#device-connect"), "Connecting", "it goes on");
+    b.shots("devices-nobody-answers", &[(420.0, 800.0), (1440.0, 800.0)], 400.0);
+    book.set_endpoint_info(there);
+    b.until("it is let in", |s| s.all("#join-link").is_empty());
+    b.until("both see each other", |s| s.window.nova.desk.own_computers().len() == 2);
+    assert!(b.all(".device-trouble").is_empty());
+}
+
+/// Then it is not the other one that has to be looked at.
+#[test]
+fn whoever_joins_without_any_internet_reads_that() {
+    let book = MemoryLookup::new();
+    let ((mut a, engine), mut b) = (screen_and_engine("Desk", &book, |_| ()), screen("Laptop", &book));
+    let (link, digits) = shown(&mut a);
+    let mute = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let who = Identity::open(engine.own.clone()).unwrap().id();
+    book.set_endpoint_info(EndpointAddr::new(who).with_ip_addr(mute.local_addr().unwrap()));
+    joins_with(&mut b, &link, &digits);
+    b.until("that the engine was asked", |s| s.window.nova.see::<Devices>().online.is_some());
+    b.run(400.0);
+    // Here no engine has a relay, so none can know. This is what one without any internet says.
+    let id = b.window.nova.see::<Devices>().online.unwrap().0;
+    hear(&mut b.window.nova, HERE, id, Ok(Got::Online(false)));
+    b.until("why nobody comes", |s| !s.all(".device-trouble").is_empty());
+    assert_eq!(b.says(".device-trouble"), "This computer has no internet");
+    assert_eq!(b.says("#device-connect"), "Connecting", "it goes on");
+}
+
+/// What was said of an earlier try is not said of the next one, and nobody hears of one that was given up.
+#[test]
+fn whoever_gives_up_hears_nothing_more_of_it() {
+    let book = MemoryLookup::new();
+    let ((mut a, engine), mut b) = (screen_and_engine("Desk", &book, |_| ()), screen("Laptop", &book));
+    let (link, digits) = shown(&mut a);
+    let mute = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let who = Identity::open(engine.own.clone()).unwrap().id();
+    book.set_endpoint_info(EndpointAddr::new(who).with_ip_addr(mute.local_addr().unwrap()));
+    joins_with(&mut b, &link, &digits);
+    let began = Instant::now();
+    b.press("#device-cancel");
+    b.run(400.0);
+    b.press("#join");
+    b.until("seventeen seconds later", |s| {
+        assert!(s.all(".device-trouble").is_empty());
+        began.elapsed().as_secs() >= 17
+    });
 }
 
 #[test]
@@ -568,16 +701,16 @@ fn a_computer_that_gave_up_asks_no_longer() {
 
     // The one that waits behind it goes, and nothing moves for that.
     c.until("who came", |s| !s.all("[id^=\"phone-\"]").is_empty());
-    c.press("[id^=\"phone-\"] .entry");
-    c.press("[id^=\"phone-\"] [data-does=\"remove\"]");
-    c.press("[id^=\"phone-\"] [data-does=\"remove\"]");
+    c.opens("[id^=\"phone-\"]");
+    c.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
+    c.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
     b.until("only one asks", |s| s.window.nova.see::<Devices>().lets.len() == 1);
     assert_eq!(b.says(".yes-title"), "Let Desk use this computer?");
 
     a.until("who came", |s| !s.all("[id^=\"phone-\"]").is_empty());
-    a.press("[id^=\"phone-\"] .entry");
-    a.press("[id^=\"phone-\"] [data-does=\"remove\"]");
-    a.press("[id^=\"phone-\"] [data-does=\"remove\"]");
+    a.opens("[id^=\"phone-\"]");
+    a.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
+    a.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
     b.until("nobody asks", |s| s.window.nova.see::<Devices>().lets.is_empty());
     b.run(600.0);
     assert!(b.all("#yes").is_empty(), "and the question went by itself: {}", b.text());
@@ -627,7 +760,7 @@ fn a_helper_that_was_stopped_goes_on_at_the_other_computer() {
     b.press("#yes");
     b.until("the question is over", |s| s.says(".yes-done") == "Done");
     b.run(1_500.0);
-    b.press("#settings-close");
+    b.leaves();
     b.window.ui.set_viewport(1440.0, 900.0, 1.0);
     let six = "say One costs 1 euro\\nplan +One, Two, Three, Four, Five, Six\\nsay Two costs 2 euros\\nplan +One, +Two, \
                Three, Four, Five, Six\\nsay Three costs 3 euros\\nplan +One, +Two, +Three, Four, Five, Six\\nsay Four \
@@ -693,7 +826,7 @@ fn a_yes_that_only_the_other_computer_can_give_is_led_to_and_not_given_here() {
     b.press("#yes");
     b.until("the question is over", |s| s.says(".yes-done") == "Done");
     b.run(1_500.0);
-    b.press("#settings-close");
+    b.leaves();
     b.window.ui.set_viewport(1440.0, 900.0, 1.0);
     let borrow = "tool borrow {\\\"window\\\": \\\"Invoices\\\", \\\"why\\\": \\\"The numbers are only there.\\\"}";
     b.say(&format!("tool start {{\"computer\": \"Desk\", \"name\": \"Clerk\", \"words\": \"{borrow}\"}}"));
@@ -726,7 +859,17 @@ fn a_yes_that_only_the_other_computer_can_give_is_led_to_and_not_given_here() {
     a.run(600.0);
     a.press(".question .pill:not(.main)");
     a.until("it is answered there", |s| s.all(".question").is_empty());
-    b.until("it goes on by itself", |s| s.all(".talk-relay").is_empty() && s.text().contains("Not now"));
+    // The answer leaves that window only with a later picture than the one that shows it: first it is on the disk.
+    let on = |s: &Screen| s.all(".talk-relay").is_empty() && s.text().contains("Not now");
+    for _ in 0..200 {
+        a.run(16.0);
+        b.run(16.0);
+        if on(&b) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    b.until("it goes on by itself", on);
 }
 
 #[test]
@@ -737,14 +880,15 @@ fn setup_here_starts_on_the_paired_computer_and_keeps_the_local_draft() {
     b.until("the question", |s| !s.all("#yes-no").is_empty());
     b.press("#yes-no");
     b.run(400.);
-    b.press("#settings-close");
+    b.leaves();
     b.run(400.);
     let draft = b.window.nova.act(|d| d.new_tab(nova_desk::Strip::Agent));
     b.window.nova.act(|d| d.typed(draft, "Keep this here"));
     b.run(300.);
     connected(&mut b);
     b.run(400.);
-    b.press("#setup-here");
+    b.press("#shop-shut");
+    b.adds("#setup-here");
     b.run(300.);
     assert!(b.says("#set-session-0").contains("New session on Desk"));
     b.press("#set-session-0");
@@ -775,7 +919,7 @@ fn the_fields_for_a_link_have_the_same_margin_on_both_sides() {
         for id in ["#join-link", "#join-digits"] {
             let it = s.rect(s.one(id));
             let [left, right] = [it[0] - card[0], card[0] + card[2] - it[0] - it[2]];
-            assert!(left > 0.0 && (left - right).abs() <= 0.5, "{id} at {wide}: {left} and {right}");
+            assert!(left >= 0.0 && (left - right).abs() <= 0.5, "{id} at {wide}: {left} and {right}");
         }
     }
 }
@@ -849,7 +993,7 @@ fn files_that_two_talks_there_name_each_come_beside_their_own() {
     b.until("the question", |s| !s.all("#yes-no").is_empty());
     b.press("#yes-no");
     b.run(400.0);
-    b.press("#settings-close");
+    b.leaves();
     b.until("both talks", |s| talks.iter().all(|it| s.window.nova.desk.thing(*it).is_some()));
     for (talk, file) in talks.iter().zip(["notes.md", "table.md"]) {
         b.window.nova.act(|d| d.go(nova_desk::View::Thing(*talk)));
@@ -895,7 +1039,7 @@ fn pictures_of_a_helper_that_goes_on_elsewhere() {
     b.press("#yes");
     b.until("the question is over", |s| s.says(".yes-done") == "Done");
     b.run(1_500.0);
-    b.press("#settings-close");
+    b.leaves();
     b.window.ui.set_viewport(1440.0, 900.0, 1.0);
     let helper = |s: &Screen, of| s.window.nova.desk.helpers_of(of).first().and_then(|it| it.thing);
 

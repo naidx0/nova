@@ -24,7 +24,7 @@ fn omp(version: Option<&str>, models: &[&str]) -> Value {
 }
 
 /// The first question with its answers, and what OMP asks.
-const PLANS: [&str; 7] = [
+const PLANS: [&str; 8] = [
     "Which plan do you have?",
     "OMPAll your plans, or a free modelRecommended",
     "Claude CodeClaude",
@@ -32,6 +32,7 @@ const PLANS: [&str; 7] = [
     "AntigravityGoogle AI",
     "Grok BuildSuperGrok",
     "OpenCodeFree models",
+    "I have Nova on another computer",
 ];
 const USES: [&str; 8] = [
     "What should OMP use?",
@@ -123,7 +124,11 @@ fn one_press_brings_the_agent_and_its_sign_in_and_then_the_box_is_there() {
     let field = s.one(&format!("#{}", crate::nova::box_id(s.window.nova.here().unwrap())));
     assert_eq!(s.window.ui.focused(), Some(field), "one can say what to do");
     assert_eq!(s.says(".now-ready"), "Codex is ready");
-    assert_eq!(s.rect(s.one(".now-ready"))[1], line);
+    // The whole page changes in this moment: the box comes to the middle, and the words stand right over it.
+    let ([_, ry, _, rh], [_, by, _, bh]) = (s.rect(s.one(".now-ready")), s.rect(s.one(".box")));
+    let [_, py, _, ph] = s.rect(s.one(".pane.on"));
+    assert!((0.0..=32.0).contains(&(by - ry - rh)), "{ry} {rh} over {by}");
+    assert!((by + bh / 2.0 - py - ph / 2.0).abs() < 24.0, "the box is in the middle: {by} {bh} in {py} {ph}");
     assert_eq!(s.all("#adds-plan").len(), 1, "one can have another one, in OMP or beside it");
     assert!(s.rect(s.one(".now-ready"))[1] < s.rect(s.one(".box"))[1]);
     s.say("say One");
@@ -182,7 +187,7 @@ fn without_an_agent_a_new_tab_is_still_a_page_a_terminal_and_a_drawing() {
     s.run(200.0);
     assert_eq!(s.says("#new-project"), folder.path().file_name().unwrap().to_string_lossy());
     s.press("#new-agent");
-    s.until("the list of agents", |s| !s.all(".plugs").is_empty());
+    s.until("the list of agents", |s| !s.all(".shop").is_empty());
 }
 
 /// In the least window there is, what one presses is in sight.
@@ -244,7 +249,7 @@ fn novas_own_talk_says_that_nobody_can_answer_yet() {
         assert_eq!((s.says(".cannot-says"), s.says(".cannot-press")), (says.into(), press.into()));
         if press == "Choose one" {
             s.press(".cannot-press");
-            s.until("the list of agents", |s| !s.all(".plugs").is_empty());
+            s.until("the list of agents", |s| !s.all(".shop").is_empty());
         }
         if press == "Choose" {
             s.press(".cannot-press");
@@ -270,9 +275,8 @@ fn an_agent_that_is_here_and_signed_out_is_the_only_question() {
     s.press(".minute-other");
     assert_eq!(minute(&s), PLANS);
     s.press(".minute-else");
-    s.until("the list of agents", |s| !s.all(".plugs").is_empty());
-    s.key(stencil_ui::Key::Escape, Default::default());
-    s.run(300.0);
+    s.until("the list of agents", |s| !s.all(".shop").is_empty());
+    s.leaves();
     s.press("#could-codex");
     s.until("its sign-in, not its installer", |s| typed(s).contains("echo Welcome"));
     assert!(!typed(&s).contains("chatgpt.com"));
@@ -295,15 +299,20 @@ fn omp_stands_over_the_six_and_none_of_these_is_larger() {
     });
     for (wide, high) in [(1440.0, 900.0), (860.0, 800.0), (480.0, 800.0), (480.0, 400.0)] {
         s.window.ui.set_viewport(wide, high, 1.0);
-        s.until("the question", |s| s.all(".minute-plan").len() == 7);
+        s.until("the question", |s| s.all(".minute-plan").len() == 8);
         s.run(400.0);
         let all: Vec<_> = s.all(".minute-plan").into_iter().map(|it| s.rect(it)).collect();
-        let (omp, six) = (all[0], &all[1..]);
+        let (omp, six, other) = (all[0], &all[1..7], all[7]);
         assert!(six.iter().all(|it| it[2..] == six[0][2..]), "{all:?}");
         assert!(six.chunks(3).all(|row| row.iter().all(|it| it[1] == row[0][1])), "{all:?}");
         assert!(omp[1] < six[0][1] && six[0][1] < six[3][1], "at {wide}: {all:?}");
         let (left, right) = (six[0][0], six[2][0] + six[2][2]);
         assert!((omp[0] - left).abs() < 1.0 && (omp[0] + omp[2] - right).abs() < 1.0, "at {wide}: {all:?}");
+        // Whoever has Nova already finds that under the plans, as wide as they are, and nothing is under the edge.
+        assert!((other[0] - left).abs() < 1.0 && (other[0] + other[2] - right).abs() < 1.0, "at {wide}: {all:?}");
+        assert!(other[1] >= six[5][1] + six[5][3], "at {wide}: {all:?}");
+        let (first, last) = (s.rect(s.one(".fresh-asks")), s.rect(s.one(".minute-else")));
+        assert!(first[1] >= 0.0 && last[1] + last[3] <= high, "{wide} x {high}: {first:?} {last:?}");
         // What each says is in it, also in the least window.
         for it in s.all(".minute-plan span") {
             let (says, its) = (s.rect(it), s.rect(s.window.ui.closest(it, ".minute-plan").unwrap()));
@@ -332,19 +341,18 @@ fn an_answer_is_taken_with_its_number() {
             std::fs::write(data.join("absent"), "").unwrap();
             agents(data, &devin(None, None));
         });
-        s.until("the question", |s| s.all(".minute-plan").len() == 7);
+        s.until("the question", |s| s.all(".minute-plan").len() == 8);
         s
     };
     let mut s = nobody();
-    assert_eq!(s.each(".minute-plan .minute-key"), ["1", "2", "3", "4", "5", "6", "7"], "as one reads them");
-    assert_eq!(s.says(".minute-else .minute-key"), "8");
+    assert_eq!(s.each(".minute-plan .minute-key"), ["1", "2", "3", "4", "5", "6", "7", "8"], "as one reads them");
+    assert_eq!(s.says(".minute-else .minute-key"), "9");
     s.key(Key::Char('2'), Modifiers { primary: true, ..Default::default() });
     s.run(300.0);
     assert_eq!(minute(&s)[0], PLANS[0], "that is the second tab");
-    s.key(Key::Char('9'), Default::default());
     s.key(Key::Enter, Default::default());
     s.run(300.0);
-    assert_eq!(minute(&s)[0], PLANS[0], "nothing has that number, and Nova takes none by itself");
+    assert_eq!(minute(&s)[0], PLANS[0], "Nova takes none by itself");
     s.key(Key::Char('2'), Default::default());
     s.run(300.0);
     assert_eq!(minute(&s), ["Installing Claude Code", "Another plan"]);
@@ -354,11 +362,30 @@ fn an_answer_is_taken_with_its_number() {
     assert_eq!(minute(&s)[0], "Installing Claude Code");
 
     let mut s = nobody();
-    s.key(Key::Char('8'), Default::default());
-    s.until("the list of agents", |s| !s.all(".plugs").is_empty());
+    s.key(Key::Char('9'), Default::default());
+    s.until("the list of agents", |s| !s.all(".shop").is_empty());
     s.key(Key::Char('2'), Default::default());
     s.run(300.0);
     assert!(s.window.nova.see::<super::Minute>().brings.is_none(), "what lies over the question has the keys");
+}
+
+/// Who has Nova already wants to go on with that and not to choose a plan again: one answer, and then the field for the link.
+#[test]
+fn who_has_nova_on_another_computer_is_led_straight_to_the_field_for_its_link() {
+    use stencil_ui::Key;
+    for by_key in [true, false] {
+        let mut s = Screen::with(|data| {
+            std::fs::write(data.join("absent"), "").unwrap();
+            agents(data, &devin(None, None));
+        });
+        s.until("the question", |s| !s.all("#has-nova").is_empty());
+        if by_key { s.key(Key::Char('8'), Default::default()) } else { s.press("#has-nova") }
+        s.until("the field", |s| !s.all("#join-link").is_empty());
+        s.run(300.0);
+        assert_eq!(s.window.ui.focused(), Some(s.one("#join-link")), "one pastes at once");
+        s.types("nova");
+        assert_eq!(s.window.ui.input_value(s.one("#join-link")), "nova");
+    }
 }
 
 /// What OMP is to use is asked in the same way. The quiet button there leads back, and Escape leaves.
@@ -376,6 +403,9 @@ fn enter_takes_the_one_button_and_the_quiet_one_goes_back() {
     let mut s = with(omp(Some("19.9.0"), &[]));
     assert_eq!(minute(&s), USES);
     assert_eq!(s.each(".minute-plan .minute-key"), ["1", "2", "3", "4", "5", "6"]);
+    s.key(Key::Char('9'), Default::default());
+    s.run(300.0);
+    assert_eq!(minute(&s), USES, "nothing has that number");
     s.press(".minute-other");
     s.run(300.0);
     assert_eq!(minute(&s), PLANS);
@@ -604,7 +634,7 @@ fn the_first_tab_leads_from_codex_to_omp_and_from_omp_to_codex() {
             s.choose("The maker's own program");
         }
         s.until("the other one can be had", |s| crate::control::tests::hears(s, offered));
-        assert!(s.each("[data-does=\"does\"]").iter().any(|it| it == "Install"), "{}", s.says(".plugs"));
+        assert!(s.each("[data-does=\"does\"]").iter().any(|it| it == "Install"), "{}", s.says(".shop"));
     }
 }
 
@@ -885,12 +915,12 @@ fn an_agent_from_the_connections_that_did_not_install_says_so_elsewhere_and_in_i
     nova_desk::known::pretend(&format!("{wait}; echo 'tar: No space left on device' for {{agent}}"));
     let mut s = Screen::with(|data| agents(data, &json!([{"name": "codex", "label": "Codex"}])));
     s.press("#connections");
-    s.until("the agents", |s| !s.all("#add-agent").is_empty());
-    s.press("#add-agent");
+    s.until("the agents", |s| !s.all("#shop-every").is_empty());
+    s.adds("#add-agent");
     let row = |s: &Screen| codex_row(s).map(|it| s.window.ui.text_content(it)).unwrap_or_default();
     s.until("its row", |s| row(s).contains("Install"));
-    let does = s.part(codex_row(&s).unwrap(), "[data-does=\"does\"]");
-    s.press_with(does, stencil_ui::PointerButton::Primary);
+    let id = s.window.ui.attr(codex_row(&s).unwrap(), "id").and_then(|it| Some(it.text()?.into_owned())).unwrap();
+    s.acts(&format!("#{id}"));
     s.until("it runs", |s| typed(s).contains("until"));
     s.press("#new-tab");
     s.run(300.0);
@@ -898,15 +928,22 @@ fn an_agent_from_the_connections_that_did_not_install_says_so_elsewhere_and_in_i
     hears(&mut s, "Codex did not install. The disk is full. Make room");
     s.press("#connections");
     s.until("why, in its row", |s| row(s).contains("The disk is full"));
-    assert!(row(&s).contains("Install"), "one can try it again: {}", row(&s));
+    assert!(s.act_says(&format!("#{id}")).contains("Install"), "one can try it again: {}", s.says(".shop"));
     s.run(300.0);
     assert_eq!(s.says(".note"), "", "the row says it now, and nothing lies over the list");
 
     std::fs::remove_file(&go).unwrap();
-    let does = s.part(codex_row(&s).unwrap(), "[data-does=\"does\"]");
-    s.press_with(does, stencil_ui::PointerButton::Primary);
+    let id = s.window.ui.attr(codex_row(&s).unwrap(), "id").and_then(|it| Some(it.text()?.into_owned())).unwrap();
+    s.acts(&format!("#{id}"));
     s.until("it runs again", |s| typed(s).contains("until"));
     s.press("#connections");
+    s.run(300.0);
+    s.press("#half-overview");
+    s.every();
+    let more = s.one("#add-agent");
+    s.window.ui.scroll_into_view(more, stencil_ui::ScrollBlock::Nearest);
+    s.run(64.0);
+    s.adds("#add-agent");
     s.until("the list", |s| codex_row(s).is_some());
     assert!(!row(&s).contains("The disk is full"), "that was the time before: {}", row(&s));
     std::fs::write(&go, "").unwrap();
@@ -922,14 +959,10 @@ fn an_agent_from_the_connections_that_did_not_install_says_so_elsewhere_and_in_i
     assert_eq!(s.says(".note"), "", "who looks at the list reads it there");
     assert!(row(&s).contains("Did not install. The disk is full"), "what it is about, then one sentence: {}", row(&s));
 
-    let first = s.all("[id^=\"program-\"]").into_iter().min_by(|a, b| s.rect(*a)[1].total_cmp(&s.rect(*b)[1])).unwrap();
-    let entry = s.part(first, ".entry");
-    s.press_with(entry, stencil_ui::PointerButton::Primary);
-    s.run(600.0);
-    let first = s.one(".plug-row.open");
-    let [_, top, ..] = s.rect(first);
-    let [_, y, _, h] = s.rect(s.all("#add-agent")[0]);
-    assert!((top - y - h - 8.0).abs() < 0.5, "between its plate and the press above it: {}", top - y - h);
+    // Opened it has the reason too, and the press that tries it once more.
+    let id = s.window.ui.attr(codex_row(&s).unwrap(), "id").and_then(|it| Some(it.text()?.into_owned())).unwrap();
+    let open = s.opens(&format!("#{id}"));
+    assert!(s.says(&open).contains("The disk is full") && s.says(&open).contains("Install"), "{}", s.says(&open));
 }
 
 /// Its row among the connections, wherever that stands now.
@@ -957,8 +990,8 @@ fn not_installed(reason: &str, says: &str, name: &str) {
         let mut s = Screen::with(|data| agents(data, &json!([{"name": "codex", "label": "Codex"}])));
         s.window.nova.act(|d| _ = d.set("frame", ground));
         s.press("#connections");
-        s.until("the agents", |s| !s.all("#add-agent").is_empty());
-        s.press("#add-agent");
+        s.until("the agents", |s| !s.all("#shop-every").is_empty());
+        s.adds("#add-agent");
         s.until("its row", |s| codex_row(s).is_some());
         let does = s.part(codex_row(&s).unwrap(), "[data-does=\"does\"]");
         s.press_with(does, stencil_ui::PointerButton::Primary);
@@ -1208,10 +1241,10 @@ fn an_agent_from_the_connections_comes_and_is_signed_in_to_with_one_press() {
         agents(data, &fig(None, None, String::new()));
     });
     s.press("#connections");
-    s.until("the agents", |s| !s.all("#add-agent").is_empty());
-    s.press("#add-agent");
-    s.until("its row", |s| s.says("#program-1").contains("Codex"));
-    s.press("#program-1 [data-does=\"does\"]");
+    s.until("the agents", |s| !s.all("#shop-every").is_empty());
+    s.adds("#add-agent");
+    s.until("its row", |s| s.told("#program-1").contains("Codex"));
+    s.acts("#program-1");
     let done = |s: &Screen| {
         let all = s.window.nova.desk.agents_at(0).unwrap_or_default();
         all.iter().any(|it| it.name == "codex" && it.signed_in == Some(true)) && s.all(".term").is_empty()
@@ -1235,10 +1268,10 @@ fn omp_from_the_connections_asks_in_its_row_what_it_is_to_use() {
     for goes_on in [false, true] {
         let mut s = Screen::with(|data| agents(data, &omp(None, &[])));
         s.press("#connections");
-        s.until("the agents", |s| !s.all("#add-agent").is_empty());
-        s.press("#add-agent");
-        s.until("its row", |s| s.says("#program-1").contains("OMP"));
-        s.press("#program-1 [data-does=\"does\"]");
+        s.until("the agents", |s| !s.all("#shop-every").is_empty());
+        s.adds("#add-agent");
+        s.until("its row", |s| s.told("#program-1").contains("OMP"));
+        s.acts("#program-1");
         s.until("it was brought", |s| typed(s).contains("\nwizard of omp\n"));
         if goes_on {
             _ = s.window.nova.act(|d| d.new_tab(nova_desk::Strip::Agent));
@@ -1268,8 +1301,8 @@ fn the_terminal_of_a_sign_in_from_the_connections_goes_too() {
     let fig = |signed_in: bool| json!([{"name": "fig", "label": "Fig", "version": "1", "signed_in": signed_in, "sign_in": "echo Welcome"}]);
     let mut s = Screen::with(|data| agents(data, &fig(false)));
     s.press("#connections");
-    s.until("its row", |s| !s.all("[id^=\"program-\"] [data-does=\"does\"]").is_empty());
-    s.press("[id^=\"program-\"] [data-does=\"does\"]");
+    s.until("its row", |s| !s.all("[id^=\"need-program-\"] [data-does=\"does\"]").is_empty());
+    s.press("[id^=\"need-program-\"] [data-does=\"does\"]");
     s.until("the sign-in is over", |s| typed(s).contains("\nWelcome\n"));
     let it = s.window.nova.desk.things().find(|it| matches!(it.kind, nova_model::Kind::Terminal { .. })).unwrap().id;
     s.until("its shell asks for more", |s| crate::terminal::rests(&s.window.nova, it));

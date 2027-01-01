@@ -5,6 +5,7 @@
 use crate::services::asked;
 use crate::{
     Desk, HERE, Out, Reach, Show,
+    by_hand::ByHand,
     chat::{Chat, State, Typed},
     control,
     drafts::Known,
@@ -67,6 +68,9 @@ pub(crate) struct Slip {
     /// the box makes them others than these. It is on no disk.
     #[serde(skip)]
     pub hand: String,
+    /// Which of them they put there themselves, whatever stands around it.
+    #[serde(skip)]
+    pub by_hand: ByHand,
     /// What the agent's program guessed, and stood there as the first letter came.
     #[serde(skip)]
     pub guess: Option<String>,
@@ -167,6 +171,7 @@ impl Sending {
                     | Act::Panels { .. }
                     | Act::Board { .. }
                     | Act::Names { .. }
+                    | Act::Resumes { .. }
                     | Act::Renews { .. }
                     | Act::Browses { .. }
                     | Act::AgentMay { .. }
@@ -319,6 +324,7 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Panels { panels, .. }, Row::Thing(thing)) => thing.panels = Some(panels.clone()),
         (Act::Board { board, .. }, Row::Thing(thing)) => thing.board = Some(*board),
         (Act::Names { on, .. }, Row::Thing(thing)) => thing.unnamed = !on,
+        (Act::Resumes { on, .. }, Row::Thing(thing)) => thing.stays = !on,
         (Act::Renews { on, .. }, Row::Thing(thing)) => thing.renews = *on,
         (Act::Browses { by, .. }, Row::Thing(thing)) => thing.browser = *by,
         (Act::Nick { nick, .. }, Row::Thing(thing)) => thing.nick = (!nick.is_empty()).then(|| nick.clone()),
@@ -407,7 +413,7 @@ impl Desk {
 
     pub fn typed_by_hand_at(&mut self, thing: ThingId, text: &str, caret: Option<usize>) {
         let by_hand = self.slips.get(&thing.0).is_none_or(|it| it.text.is_empty() || it.text == it.hand);
-        self.typed_at(thing, text, caret);
+        self.writes(thing, text, caret, true);
         self.slip(thing).hand = if by_hand { text.into() } else { String::new() };
     }
 
@@ -443,6 +449,10 @@ impl Desk {
 
     /// The same from a box, which knows where the caret stood after it.
     pub fn typed_at(&mut self, thing: ThingId, text: &str, caret: Option<usize>) {
+        self.writes(thing, text, caret, false);
+    }
+
+    fn writes(&mut self, thing: ThingId, text: &str, caret: Option<usize>, by_hand: bool) {
         self.begins_to_type(thing);
         self.uses(thing);
         self.hands_are_here();
@@ -450,6 +460,9 @@ impl Desk {
         let new = self.thing(thing).is_none();
         let answers: Vec<_> =
             self.questions(thing).iter().flat_map(|q| q.choices).map(|it| it.label.to_lowercase()).collect();
+        // So is a yes or a no in words, to what it asks leave for.
+        let was = self.slips.get(&thing.0).map_or("", |it| &*it.text);
+        let means = self.questions(self.who_asks(thing)).first().is_some_and(|q| q.means(was) != q.means(text));
         let begins = self.slips.get(&thing.0).is_none_or(|it| it.text.is_empty()) && !text.is_empty();
         let guess = begins.then(|| self.guess_seen(thing));
         let slip = self.slip(thing);
@@ -466,22 +479,30 @@ impl Desk {
         }
         // A link to a service that could help has a line over the box.
         let link = asked(&slip.text) != asked(text);
-        // An answer is given by its number or its name, which shows.
-        let gives = |text: &str| text.trim().parse::<u8>().is_ok() || answers.contains(&text.trim().to_lowercase());
+        // An answer is given by its number or its name, of more than nine also by its first letters, and that shows.
+        let gives = |text: &str| {
+            let text = text.trim().to_lowercase();
+            let begins = |it: &String| *it == text || answers.len() > 9 && it.starts_with(&text);
+            text.parse::<u8>().is_ok() || !text.is_empty() && answers.iter().any(begins)
+        };
         let gives = gives(&slip.text) || gives(text);
         // The plate says which time it understood.
         let plate = slip.files.iter().any(|it| it == ROUTINE);
         nova_model::rooms::moves(&mut slip.chosen, &slip.text, text, caret);
         // A draft that a box shows again is nobody's writing.
         let writes = slip.text != text;
+        slip.by_hand.changes(&slip.text, text, by_hand);
         slip.text = text.into();
-        if link || ways || gives || sends || plate {
+        if link || ways || gives || means || sends || plate {
             self.show(Show::Box(thing));
         }
         if writes {
             self.soon(thing);
         }
         self.ask_names(thing);
+        if new && text.is_empty() {
+            self.is_free_again(thing);
+        }
     }
 
     /// The files that go with the next message.
@@ -579,6 +600,10 @@ impl Desk {
 
     /// Sends what is in the box. Without `how` it goes into the turn that runs, if one does.
     pub fn send(&mut self, thing: ThingId, how: Option<How>) {
+        // It went on elsewhere. What was still typed stays to be copied, for nobody takes it here.
+        if self.is_left(thing) {
+            return;
+        }
         if self.slips.get(&thing.0).is_none_or(Slip::is_empty) || !self.letters_ready(thing, how.clone()) {
             return;
         }
@@ -617,6 +642,7 @@ impl Desk {
         self.learns_from(thing);
         let slip = self.slip(thing);
         let (guess, word, says) = (slip.guess.take(), slip.word.take(), slip.text.clone());
+        let by_hand = slip.by_hand.leaves(&says, guess.as_deref());
         self.guess_was(guess, &says);
         word.into_iter().for_each(|taken| self.words_were(taken));
         let slip = self.slip(thing);
@@ -653,7 +679,7 @@ impl Desk {
         if let Some(pick) = pick.as_ref().or(self.pick_of(thing).as_ref()) {
             self.has_used(thing, pick);
         }
-        self.act_on(h, thing.0, Act::Say { thing, item, text, files, pick, how, chosen });
+        self.act_on(h, thing.0, Act::Say { thing, item, text, files, pick, how, chosen, by_hand });
         if let Some(was) = behind {
             self.leaves_empty(thing, was);
         }
@@ -685,7 +711,11 @@ impl Desk {
         let item = ItemId(self.luck.id(self.now));
         let pick = self.message_pick(thing);
         let how = if busy && !waits { How::KeepDraftNow } else { How::KeepDraftNext };
-        self.act_on(h, thing.0, Act::Say { thing, item, text: words.into(), files, pick, how, chosen: vec![] });
+        self.act_on(
+            h,
+            thing.0,
+            Act::Say { thing, item, text: words.into(), files, pick, how, chosen: vec![], by_hand: vec![] },
+        );
     }
 
     /// The host of a thread and whether it works, also when it is only about to be made.
@@ -795,7 +825,9 @@ impl Desk {
     /// What is to run in this new tab is for this computer, also where the session beside it is on another one.
     pub fn stays_here(&mut self, thing: ThingId) {
         let home = self.home();
-        if self.host_for(thing) != home {
+        // With another one somebody could answer there in the meantime, and it would go away.
+        let fixed = self.host_of(thing.0).is_some() || self.project_chosen(thing).is_some();
+        if self.host_for(thing) != home || !fixed && self.hosts.len() > 1 {
             self.choose_computer(thing, home);
         }
     }
@@ -1337,10 +1369,14 @@ impl Desk {
         }
     }
 
-    /// Own words are an answer to every question. Where a program takes only what it offers they are a no, and then what to do
-    /// instead.
+    /// Own words are an answer to every question. A yes that is written out is one. Else, where a program takes only what it
+    /// offers, they are a no, and then what to do instead.
     pub fn answer_in_words(&mut self, thing: ThingId, ask: AskId, words: &str) {
-        let Some(free) = self.questions(thing).iter().find(|q| q.id == ask).map(|q| q.free) else { return };
+        let all = self.questions(thing);
+        let Some((free, means)) = all.iter().find(|q| q.id == ask).map(|q| (q.free, q.means(words))) else { return };
+        if let Some(answer) = means {
+            return self.act(thing.0, Act::Answer { ask, answer });
+        }
         let answer = if free { Answer::Words(words.into()) } else { Answer::Deny };
         self.act(thing.0, Act::Answer { ask, answer });
         if !free {
@@ -1708,6 +1744,7 @@ impl Desk {
         let was = self.places.now;
         things.iter().for_each(|it| {
             self.places.behind.remove(it);
+            self.places.lent.retain(|lent| lent != it);
             self.places.watches.remove(it);
         });
         self.stands_alone(own);
@@ -1861,8 +1898,39 @@ impl Desk {
 
     /// Where it is, or will be.
     pub fn host_for(&self, thing: ThingId) -> usize {
-        let project = || self.host_of(self.project_of(thing)?.0);
-        self.host_of(thing.0).or_else(project).unwrap_or_else(|| self.home())
+        let chosen = || self.host_of(self.project_chosen(thing)?.0);
+        let usual = || self.host_of(self.places.tab_of(crate::View::New(thing))?.project?.0);
+        let usual = || self.who_answers(usual().unwrap_or_else(|| self.home()));
+        self.host_of(thing.0).or_else(chosen).unwrap_or_else(usual)
+    }
+
+    /// For a new one for which nobody chose a computer: the usual one `h`. When that is away, or when it is known that nobody
+    /// can answer there, and somebody can on another one that is on, it is that. One that only connects is not away yet, and
+    /// without its engine this computer is still where the person sits.
+    fn who_answers(&self, h: usize) -> usize {
+        let Some(it) = self.hosts.get(h).filter(|it| !it.room()) else { return h };
+        let has = |it: &crate::Host| it.agents_known && it.agents.iter().any(crate::first::answers);
+        let away = it.reach == Reach::Away && h != self.home();
+        if !away && (!it.agents_known || has(it)) {
+            return h;
+        }
+        let good = |at: &usize| {
+            let it = &self.hosts[*at];
+            !it.over && !it.room() && it.reach == Reach::Here && has(it)
+        };
+        std::iter::once(self.home()).chain(0..self.hosts.len()).find(good).unwrap_or(h)
+    }
+
+    /// Nothing is written in a new one any more, and nothing was chosen for it: it can be on another computer again.
+    fn is_free_again(&mut self, thing: ThingId) {
+        let free = |s: &Slip| {
+            let chose = s.pick.is_some() || s.project.is_some() || s.group.is_some() || s.rights.is_some();
+            s.text.is_empty() && s.is_empty() && !chose && s.acts.is_empty() && s.cards.is_empty()
+        };
+        if self.hosts.len() > 1 && self.slips.get(&thing.0).is_some_and(free) {
+            self.slips.remove(&thing.0);
+            self.keep_slip(thing.0, true);
+        }
     }
 
     /// It is on this computer, so its files are too.

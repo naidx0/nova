@@ -25,6 +25,12 @@ platform = 'cfg(windows)'
 filter = 'package(nova-changes) & test(/^clears_storm::/)'
 slow-timeout = { period = "60s", terminate-after = 10 }
 
+# Each lets a hundred pairs of computers lose each other and find each other again.
+[[profile.default.overrides]]
+platform = 'cfg(windows)'
+filter = 'package(nova-road) & test(/::found::/)'
+slow-timeout = { period = "60s", terminate-after = 10 }
+
 # It only measures: a new start a hundred and fifty times.
 [[profile.default.overrides]]
 filter = 'test(how_often_the_first_page_of_a_start_waits)'
@@ -49,5 +55,11 @@ success-output = "immediate"
 
 # So do those that only measure.
 [[profile.default.overrides]]
-filter = 'test(what_twenty_pages_hold)'
+filter = 'test(what_twenty_pages_hold) | test(how_long_a_document_waits)'
+success-output = "immediate"
+
+# What a start of a program takes, and what builds take together: an hour at most.
+[[profile.default.overrides]]
+filter = 'test(what_a_start_takes) | test(what_builds_take_together)'
+slow-timeout = { period = "60s", terminate-after = 60 }
 success-output = "immediate"

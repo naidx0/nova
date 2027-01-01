@@ -99,6 +99,7 @@ fn act_kind(act: &Act) -> usize {
         Act::Face { .. } => 51,
         Act::NameAnew { .. } => 52,
         Act::Names { .. } => 53,
+        Act::Resumes { .. } => 79,
         Act::SendNow { .. } => 54,
         Act::Job { .. } => 55,
         Act::Account(_) => 59,
@@ -121,10 +122,11 @@ fn act_kind(act: &Act) -> usize {
         Act::Board { .. } => 74,
         Act::StartNow { .. } => 75,
         Act::KeepJob { .. } => 76,
-        Act::Bring { .. } => 77,
+        Act::GoElsewhere { .. } => 77,
+        Act::Bring { .. } => 78,
     }
 }
-const ACTS: usize = 78;
+const ACTS: usize = 80;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -152,6 +154,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
                 pick: None,
                 how,
                 chosen: vec![],
+                by_hand: vec![],
             }
         }
         11 => Act::TakeBack { item: ItemId(id) },
@@ -250,6 +253,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         62 => Act::DropLasting(Lasting { agent: "pretend".into(), tool: Tool::Other("Chrome".into()), target: text() }),
         64 => Act::AgentMay { id: thing, agent: "pretend".into(), rights: Some(Rights::All) },
         70 => Act::GoOn { thing, new: ThingId::new(), on: None },
+        77 => Act::GoElsewhere { thing, new: ThingId::new(), on: Some(HostId(id)) },
         75 => {
             let at = StartAt { new: ThingId::new(), on: HostId(id) };
             Act::StartNow { thing, at: (luck.to(2) == 0).then_some(at) }
@@ -269,6 +273,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         71 => Act::Panels { id: thing, panels: nova_model::Sorted { hand: vec![SECRET.into()], ..Default::default() } },
         72 => Act::TakeBackMoment { moment: MomentId(id), line: None, again: false },
         53 => Act::Names { id: thing, on: false },
+        79 => Act::Resumes { id: thing, on: false },
         58 => Act::Renews { id: thing, on: false },
         63 => Act::Browses { id: thing, by: Browser::Any },
         55 => Act::Job { thing, job: JobId(id), on: luck.to(2) == 0, since: None },
@@ -309,7 +314,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         60 => {
             Act::SendAgainWith { item: ItemId(id), pick: Pick { agent: "pretend".into(), model: None, effort: None } }
         }
-        77 => {
+        78 => {
             let (agent, session, folder) = ("claude".into(), SECRET.into(), text());
             Act::Bring { id: thing, agent, session, folder, size: 1, ask: None }
         }
@@ -364,9 +369,13 @@ fn get_kind(get: &Get) -> usize {
         Get::Passwords(_) => 42,
         Get::Picture { .. } => 43,
         Get::Sessions => 44,
+        Get::Online => 45,
+        Get::OwnSkills(_) => 46,
+        Get::Elsewhere(_) => 47,
+        Get::SessionsThere => 48,
     }
 }
-const GETS: usize = 45;
+const GETS: usize = 49;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -387,6 +396,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         34 => Get::SkillWays(WorkspaceId(id)),
         39 => Get::Held,
         41 => Get::Holds,
+        45 => Get::Online,
         11 => Get::SkillLinks { workspace: WorkspaceId(id), link: "https://github.com/example/notes".into() },
         12 => Get::Plans,
         13 => Get::Paces,
@@ -415,6 +425,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         33 => Get::Given,
         35 => Get::Running,
         36 => Get::Places(own),
+        47 => Get::Elsewhere(own),
         37 => Get::Show { thing: own, what: InFront::Page(own) },
         38 => Get::Moments(AskMoments { count: 9, ..AskMoments::default() }),
         40 => Get::Carry(match luck.to(3) {
@@ -424,11 +435,13 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         }),
         42 => Get::Passwords(match luck.to(4) {
             0 => AskPasswords::Count { road: "the second".into() },
-            1 => AskPasswords::Bring { road: "the second".into(), wish: Wish { id, lock: String::new() } },
+            1 => AskPasswords::Bring { road: "the second".into(), wish: Wish { id, lock: String::new(), only: vec![] } },
             2 => AskPasswords::Leave(id),
             _ => AskPasswords::Says { id, gives: Some(Gives::Count(1)) },
         }),
         44 => Get::Sessions,
+        48 => Get::SessionsThere,
+        46 => Get::OwnSkills(vec!["notes".into()]),
         _ => Get::Unknown(json!({"people": {"thing": id}})),
     }
 }
@@ -736,7 +749,18 @@ async fn the_time_that_a_no_takes_does_not_say_whether_something_is_there() {
     owner.does(Act::Make { id: other, workspace: house.space, kind: Kind::Room, name: None }).await;
     let item = ItemId::new();
     let text = "x".repeat(900 << 10);
-    owner.does(Act::Say { thing: other, item, text, files: vec![], pick: None, how: How::Next, chosen: vec![] }).await;
+    owner
+        .does(Act::Say {
+            thing: other,
+            item,
+            text,
+            files: vec![],
+            pick: None,
+            how: How::Next,
+            chosen: vec![],
+            by_hand: vec![],
+        })
+        .await;
     let (_, mut ada) = house.guest(&mut owner, May::Ask, See::All, "Ada").await;
     let mut times = [vec![], vec![]];
     for n in 0..1_000 {

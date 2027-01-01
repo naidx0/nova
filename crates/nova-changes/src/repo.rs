@@ -4,9 +4,11 @@
 //! branches and objects are only read. So a moment costs what changed since the last one, not what is in the folder.
 
 use crate::{
+    came,
     git::{Program, Result, Talk, complaint, no},
     here::{Here, Said},
     index,
+    out::{Edits, info},
     patch::{KINDS, OF_FILES},
     settings,
 };
@@ -54,6 +56,12 @@ pub struct Moment {
     /// Files that only a program of the folder's own settings can put in git's form. Nobody said yes to it.
     #[serde(default)]
     pub closed: BTreeSet<String>,
+    /// How long git's log of where the folder stood was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log: Option<u64>,
+    /// The turn that ended so left all as it was, and made commits that lie in another branch.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub made: bool,
 }
 
 /// What tools build or get, and can again. Beside what is known by a mark (`Repo::is_left_over`).
@@ -139,7 +147,7 @@ impl Repo {
     }
 
     pub fn open(folder: &Path, git: &Path, home: &Path) -> Result<Self> {
-        let plain = Program::new(git.into(), folder);
+        let plain = Program::new(git.into(), folder).reads_none();
         let ask =
             "rev-parse --path-format=absolute --show-toplevel --absolute-git-dir --git-path objects --git-path index";
         let ask: Vec<&str> = ask.split(' ').collect();
@@ -184,13 +192,6 @@ impl Repo {
             .with("GIT_OBJECT_DIRECTORY", &store)
             .with("GIT_INDEX_FILE", own.join(INDEX.as_path()))
             .with("GIT_OPTIONAL_LOCKS", "1");
-        // Git for Windows starts another process in cmd. Only our plumbing can skip that wrapper.
-        #[cfg(windows)]
-        if let Some(cmd) = git.path.parent().filter(|path| path.ends_with("cmd"))
-            && let Some(bin) = cmd.parent().map(|p| p.join("mingw64/bin/git.exe")).filter(|p| p.is_file())
-        {
-            mine.path = bin;
-        }
         for setting in
             ["core.longpaths=true", "core.ignorecase=false", "core.looseCompression=1", "core.quotePath=true"]
         {
@@ -200,10 +201,15 @@ impl Repo {
         if git_dir.is_none() {
             let dir = own.join("git");
             if !dir.join("HEAD").is_file() {
-                Program::new(mine.path.clone(), &own).run(&["init", "--quiet", "--bare", "git"], b"")?;
+                let makes = Program::new(mine.path.clone(), &own).reads_none();
+                makes.run(&["init", "--quiet", "--bare", "git"], b"")?;
             }
             set = mine.clone().closes(&dir, dir.join("config"));
             mine = mine.with("GIT_DIR", &dir).with("GIT_WORK_TREE", &root);
+            #[cfg(windows)]
+            {
+                mine = mine.filters_as(&set);
+            }
         }
         // What it knew died with the last host.
         for old in fs::read_dir(&own)
@@ -310,6 +316,7 @@ impl Repo {
             // Git knows what was there.
             self.since.clear();
         }
+        let log = came::long(self);
         let (head, mut changed, apart) = self.status()?;
         let closed = self.closed(&changed)?;
         changed.retain(|it| !closed.contains(it));
@@ -349,7 +356,7 @@ impl Repo {
         };
         self.known.tree = Some(tree.clone());
         let Known { raw, large, .. } = &self.known;
-        Ok(Moment { tree, head, at: now(), raw: raw.clone(), large: large.clone(), locked, closed })
+        Ok(Moment { tree, head, at: now(), raw: raw.clone(), large: large.clone(), locked, closed, log, made: false })
     }
 
     /// The names of all that Nova's index of this folder has, and of what goes with it. No book names these yet.
@@ -388,6 +395,18 @@ impl Repo {
         self.mine.run(&["read-tree", "--reset", "-u", tree], b"")?;
         fs::remove_file(self.own.join(INDEX.as_path()))
             .or_else(|e| no(NoCode::Failed, format!("Nova's index stays: {e}")))
+    }
+
+    /// The same from the one tree to the other. False: a part of it can be written, and `turns` to the first one brings the
+    /// files back that both have.
+    pub fn lays(&self, old: &str, new: &str) -> Result<bool> {
+        // Git looks at all of it before it writes the first file.
+        let said = self.mine.say(&["read-tree", "-m", "-u", old, new], b"", Duration::from_secs(1_800))?;
+        // Else it still says how all of it was, for the way back.
+        if said.status.success() {
+            let _ = fs::remove_file(self.own.join(INDEX.as_path()));
+        }
+        Ok(said.status.success())
     }
 
     /// The last commit, the files that are not as Nova's index has them or that it does not have, and what is `apart`.
@@ -562,6 +581,10 @@ impl Repo {
         take(paths).map(drop)
     }
 
+    pub fn set_to(&self, name: &str) -> Result<Option<String>> {
+        Ok(self.set.settings()?.and_then(|it| it.get(name).map(|it| it.trim().to_owned())))
+    }
+
     pub fn converts(&mut self) -> Result<bool> {
         if let Some(known) = self.converts {
             return Ok(known);
@@ -679,8 +702,21 @@ impl Repo {
         if read.is_none() || folder { self.in_tree(tree, path) } else { found.filter(|_| !noted.contains_key(path)) }
     }
 
+    /// This tree with other files at these paths. `name`: of the index that is made for it.
+    pub fn with(&self, tree: &str, changes: &Edits, name: &str) -> Result<String> {
+        let index = self.own.join(name);
+        let _ = fs::remove_file(&index);
+        let git = self.mine.clone().with("GIT_INDEX_FILE", &index);
+        let made = git
+            .run(&["read-tree", tree], b"")
+            .and_then(|_| git.run(&["update-index", "--add", "--replace", "-z", "--index-info"], &info(changes)))
+            .and_then(|_| git.word(&["write-tree", "--missing-ok"]));
+        let _ = fs::remove_file(&index);
+        made
+    }
+
     /// The object at a path of a tree.
-    fn in_tree(&self, tree: &str, path: &str) -> Option<String> {
+    pub fn in_tree(&self, tree: &str, path: &str) -> Option<String> {
         let ask = ["rev-parse", "--verify", "--quiet", &format!("{tree}:{path}")];
         self.mine.word(&ask).ok().filter(|id| !id.is_empty())
     }

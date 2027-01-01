@@ -1086,12 +1086,18 @@ impl Hand {
             Landed::Right => {}
             Landed::Wrong => return Err(moved()),
             // It can have come between, and then it was pressed.
-            Landed::Unfelt if frames(&self.line)?.iter().any(|it| it.parent.is_some()) => {
+            Landed::Unfelt if self.has_frames()? => {
                 return Err(No::Why(format!("{} {UNFELT}, but a frame may have. Look again.", capital(&held.words))));
             }
             Landed::Unfelt => return Err(No::Why(format!("{NOTHING}: {} {UNFELT}. Look again.", held.words))),
         }
         if settles && self.line.shared.board().dialog.is_none() { self.settle(begun).map(drop) } else { Ok(()) }
+    }
+
+    /// Also one that is there and that nobody can look into: a Mac says so.
+    fn has_frames(&self) -> Step<bool> {
+        Ok(frames(&self.line)?.iter().any(|it| it.parent.is_some())
+            || self.line.call("", "Page.getFrameTree", json!({}))?["unseen"] == true)
     }
 
     /// Why nothing is pressed there: a page of its own is what would feel it. Of one in a closed part of the page only the

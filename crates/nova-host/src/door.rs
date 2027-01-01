@@ -399,7 +399,9 @@ fn tells(item: Item) -> Option<Told> {
             }
             .into(),
         },
-        Body::Ask(ask) => Told::Asks { id, text: ask.text, open: ask.state == nova_model::AskState::Open },
+        Body::Ask(ask) => {
+            Told::Asks { id, text: ask.for_agents().into(), open: ask.state == nova_model::AskState::Open }
+        }
         Body::Note(text) => Told::Note { id, text },
         Body::Ended(end) => {
             let (why, words) = match end.why {

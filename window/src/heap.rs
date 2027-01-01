@@ -75,17 +75,28 @@ fn a_thread_has_little_room_of_its_own() {
     assert!(each < 24_000, "{each} bytes");
 }
 
+/// The same without the large pieces that were let go of: a Mac keeps those for the next one who asks, and counts them as used.
+fn holds_itself() -> usize {
+    unsafe extern "C" {
+        fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+    }
+    // SAFETY: no zone means all of them, and no goal as much as there is.
+    unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
+    holds()
+}
+
 /// The kit writes down what each picture took. In a window that had drawn for ten minutes that was 7.5 MB.
 #[test]
 fn what_each_picture_took_is_not_kept() {
     let mut perf = stencil_window::perf::Perf::default();
-    let before = holds();
+    let before = holds_itself();
     for _ in 0..40_000 {
         perf.record(Default::default(), &[], Some(1.0), true);
         crate::start::forgets(&mut perf);
     }
-    let more = holds().saturating_sub(before);
-    assert!(more < 300_000, "{more} bytes about pictures that nobody asks for");
+    let (at_once, more) = (holds().saturating_sub(before), holds_itself().saturating_sub(before));
+    println!("{at_once} bytes at once, and {more} without what was let go of");
+    assert!(more < 300_000, "{more} bytes about pictures that nobody asks for, and {at_once} at once");
 }
 
 const CODE: &str = r"export default class Till<T extends Order> implements Shop {
@@ -220,10 +231,20 @@ fn diagrams_that_nobody_sees_go() {
         let all: String = (from..to).map(|n| format!("```mermaid\nflowchart TD\n{}```\n\n", steps(n))).collect();
         crate::talk::rows::say(&mut s.window.ui, at, &all, None);
         s.until("all of them are drawn", |s| s.all(".row-answer .mfig-body > svg").len() == to - from);
+        // A thread goes on with their letters after they stand there: 8 MB in half a second for 24. Here ten minutes go by at once,
+        // and what it brought after them was kept as if it were new.
+        let (end, mut was, mut same) = (Instant::now() + Duration::from_secs(20), holds(), 0);
+        while same < 10 {
+            assert!(Instant::now() < end, "they never were ready");
+            std::thread::sleep(Duration::from_millis(50));
+            s.run(16.0);
+            let is = holds();
+            (same, was) = (if is.abs_diff(was) < 50_000 { same + 1 } else { 0 }, is);
+        }
         s.window.ui.remove(at);
         s.run(100.0);
-        // The words that were set for them go by a rule of their own.
-        (0..2).for_each(|_| s.jump(crate::lately::STAYS + 1.0));
+        // They are looked through twice before they go. The words that were set for them go by a rule of their own, and sooner.
+        (0..2).for_each(|_| s.jump(crate::shown::pictures::DRAWINGS.max(crate::lately::STAYS) + 1.0));
         holds()
     };
     // With the first one come the letters and the rules that all of them share.

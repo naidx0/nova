@@ -326,8 +326,15 @@ async fn begins(engine: &Path) -> Engine {
     git(&["init", "-q"]);
     git(&["add", "."]);
     git(&["commit", "-qm", "All"]);
+    let mut host = Command::new(engine);
+    // With the token of whoever runs this its `gh` would ask GitHub for their news.
+    let signs_in =
+        |name: &str| ["TOKEN", "SECRET", "GH_CONFIG_DIR", "XDG_CONFIG_HOME"].iter().any(|it| name.contains(it));
+    for (name, _) in std::env::vars_os().filter(|it| signs_in(&it.0.to_string_lossy().to_uppercase())) {
+        host.env_remove(name);
+    }
     // It asks no network for anything, and no store of keys.
-    let host = Command::new(engine)
+    let host = host
         .arg(&folder)
         .env("PATH", path)
         .env("HOME", &home)

@@ -17,7 +17,19 @@ fn of(agent: &str, model: &str) -> Pick {
 
 fn say_as(thing: ThingId, text: &str, pick: &Pick, how: How) -> (ItemId, Act) {
     let item = ItemId::new();
-    (item, Act::Say { thing, item, text: text.into(), files: vec![], pick: Some(pick.clone()), how, chosen: vec![] })
+    (
+        item,
+        Act::Say {
+            thing,
+            item,
+            text: text.into(),
+            files: vec![],
+            pick: Some(pick.clone()),
+            how,
+            chosen: vec![],
+            by_hand: vec![],
+        },
+    )
 }
 
 /// The next prompt: its key, its words and who is to answer.

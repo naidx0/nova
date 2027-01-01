@@ -7,15 +7,15 @@ use std::cell::RefCell;
 use nova_desk::came::Id;
 use nova_desk::{Over as Lies, View};
 use nova_model::{ThingId, wrote::Begins};
-use stencil_ui::{Document, NodeId, ScrollBlock, ui};
+use stencil_ui::{Document, Event, NodeId, PointerButton, ScrollBlock, ScrollPhase, SwipeDirection, ui};
 
-use super::{Control, Mine, Page, came, change, row, table};
+use super::{Control, Mine, Page, came, change, hint, row, sifts, table};
 use crate::areas::Area;
 use crate::gives::{self, Given, To};
 use crate::news::News;
 use crate::nova::Nova;
 use crate::panes;
-use crate::press::{hand, press};
+use crate::press::{hand, press, soon};
 use crate::start::Icon;
 
 /// Where it stands.
@@ -153,16 +153,20 @@ fn wants(nova: &Nova) -> At {
     if panes::has_side(nova) { At::Side } else { At::Over }
 }
 
-/// A letter has room there beside the list, which stays in sight.
+/// It has the whole side, for its list or for what one reads.
 pub fn is_aside(nova: &Nova) -> bool {
     at(nova).is_some_and(|it| it.1 == At::Side)
 }
 
+/// The session in front, when the Inbox can stand beside it.
+pub fn here(nova: &Nova) -> Option<ThingId> {
+    let of = nova.desk.session_here().filter(|it| nova.desk.nova() != Some(*it));
+    of.filter(|it| nova.desk.thing(*it).is_some_and(|it| !it.inside))
+}
+
 /// The key, and the same again. Where no session is in front it is the whole Inbox.
 pub fn come(nova: &mut Nova) {
-    let of = nova.desk.session_here().filter(|it| nova.desk.nova() != Some(*it));
-    let of = of.filter(|it| nova.desk.thing(*it).is_some_and(|it| !it.inside));
-    let Some(of) = of else { return super::front(nova) };
+    let Some(of) = here(nova) else { return super::front(nova) };
     if nova.desk.over() != Lies::Nothing {
         return;
     }
@@ -183,18 +187,25 @@ pub fn come(nova: &mut Nova) {
 
 /// This letter is read at the side of this session, or over its box where there is no room.
 pub fn reads(nova: &mut Nova, of: ThingId, id: Id) {
+    opens(nova, of, move |n| came::comes_to(n, id));
+}
+
+/// It stands there, and then this is done in it.
+pub fn opens(nova: &mut Nova, of: ThingId, then: impl FnOnce(&mut Nova) + 'static) {
     begins(nova);
     let to = wants(nova);
     stands(nova, of, to, true);
     nova.later(move |doc, _| {
         super::inbox(doc);
-        crate::press::soon(doc, move |n| super::came::comes_to(n, id));
+        soon(doc, then);
     });
 }
 
 /// It opens with all that is important, whatever one saw in it last.
 fn begins(nova: &mut Nova) {
+    hint::forgets(nova);
     change(nova, |page, d| {
+        page.remembers(d);
         page.leave();
         d.hold_needs(false);
         d.look_for(|it| {
@@ -326,7 +337,46 @@ pub fn gives(nova: &mut Nova, is: table::Is) {
     gives::lands(nova, &given.into(), To::Box(of));
 }
 
-/// What stands over its lines: what it is, how many, and the ways to its other places.
+/// From what one reads to the feed, which stands where it stood.
+fn goes_back(nova: &mut Nova) {
+    change(nova, |page, _| page.closes());
+    nova.later(takes_keys);
+}
+
+fn is_read(doc: &Document) -> bool {
+    small(doc).is_some_and(|at| part(doc, at, ".mail-reads").is_some())
+}
+
+/// The button for it at the side of a mouse.
+pub fn by_mouse(doc: &mut Document, ev: &mut Event) {
+    if ev.button == PointerButton::Back && is_read(doc) {
+        ev.prevent();
+        hand(doc, goes_back);
+    }
+}
+
+/// Fingers that go to the right, as with the pages of a browser. Lifted before it was meant they change nothing.
+pub fn by_fingers(doc: &mut Document, ev: &mut Event) {
+    if ev.swipe == Some(SwipeDirection::Right) && is_read(doc) {
+        ev.prevent();
+        if ev.phase == ScrollPhase::Ended {
+            hand(doc, goes_back);
+        }
+    }
+}
+
+/// The field for that stands in the head.
+fn looks_for(nova: &Nova, page: &Page) -> bool {
+    page.finds || !nova.desk.came().look.words.is_empty()
+}
+
+/// The way back stands there, and not at what one reads.
+pub fn has_back(nova: &Nova, page: &Page) -> bool {
+    session(nova).is_some() && (is_aside(nova) || !looks_for(nova, page))
+}
+
+/// What stands over its lines: what it is, how many, and the ways to its other places. While one reads it is
+/// the way back.
 pub fn head(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let over = at(nova).is_none_or(|it| it.1 == At::Over);
     let lines = table::lines(&nova.desk, page);
@@ -337,16 +387,21 @@ pub fn head(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page) -> NodeI
         false => came::EVERYTHING,
     };
     let key = crate::keys::here("Ctrl+0");
-    let finds = page.finds || !nova.desk.came().look.words.is_empty();
+    // Over the box one reads on while one looks for something, and its field stays.
+    let finds = looks_for(nova, page) && (over || !page.reading());
+    let reads = page.reading() && !finds;
+    let lists = !reads && !finds;
     ui!(retain doc, host => <div class="small-head">
         if finds { <div class="small-find">{|doc: &mut Document, at| came::field(doc, at, nova, page)}</div> }
+        else if reads { <button id="inbox-back" class="act bare" title="Back, Escape" on:click={press(goes_back)}><i:{Icon::ArrowLeft}/><span>"Back"</span></button><span class="with-grows"></span> }
         else { <span class="small-name">{name}</span><span class="small-many digits">{lines.many().to_string()}</span> }
-        if lines.new > 0 { <button id="came-new" class="act bare" role="status" on:click={press(|n| change(n, |page, _| page.held = None))}>{format!("{} new", lines.new)}</button> }
+        if lines.new > 0 && !reads { <button id="came-new" class="act bare" role="status" on:click={press(|n| change(n, |page, _| page.held = None))}>{format!("{} new", lines.new)}</button> }
         if finds { <button class="icon" title="Leave the search, Escape" aria-label="Leave the search" on:click={press(came::leaves)}><i:x/></button> }
-        else {
+        if lists {
             <span class="with-grows"></span>
             <button id="inbox-find" class="icon" title="Search, /" aria-label="Search" on:click={press(came::searches)}><i:{Icon::Search}/></button>
         }
+        if !reads { <div>{|doc: &mut Document, at| sifts::sign(doc, at, nova)}</div> }
         <button id="inbox-whole" class="icon" title={format!("Open the whole Inbox, {key}")} aria-label="Open the whole Inbox" on:click={press(whole)}><i:{Icon::Larger}/></button>
         if over { <button id="inbox-shut" class="icon" title="Close, Escape" aria-label="Close" on:click={press(shuts)}><i:x/></button> }
     </div>)
@@ -369,7 +424,7 @@ pub fn fit(doc: &mut Document, nova: &Nova, host: NodeId) {
         }
         page.held = if writes { table::holds(&page) } else { None };
         if !writes {
-            crate::press::soon(doc, |n| n.changed(nova_desk::Show::Control));
+            soon(doc, |n| n.changed(nova_desk::Show::Control));
         }
     }
 }

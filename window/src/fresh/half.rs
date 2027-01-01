@@ -2,17 +2,22 @@
 
 use std::collections::HashSet;
 
-use nova_desk::{CanCome, View};
+use nova_desk::{CanCome, Key as DeskKey, View};
 use nova_model::{Kind, ThingId};
 use stencil_ui::{Document, Event, Key, NodeId, ui};
 
+use crate::keys;
 use crate::nova::{Nova, box_id};
 use crate::pages::{self, End};
 use crate::press::{focus, opens, press};
 use crate::rove;
+use crate::start::Icon;
 use crate::top;
 
 use super::ROW;
+
+/// As the key does it.
+const NEW: DeskKey = DeskKey { ctrl: false, cmd: false, shift: false, alt: true, name: "t" };
 
 /// So many stand there at first. The rest is one press away, and the box finds them all.
 const FIRST: usize = 6;
@@ -24,17 +29,17 @@ pub struct All(HashSet<ThingId>);
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId) -> NodeId {
     let all = nova.desk.offered(new);
     let (many, shown) = (all.len(), shown(nova, new, &all).len());
-    // As high as they stand there, so that the box keeps its place for as many as fit over it.
+    // They grow upwards from the box, which keeps its place (`fresh::fit`), and end under the head of the pane.
     if let Some(dock) = doc.closest(at, ".dock") {
-        let high = 48.0 + ROW * shown.min(10) as f32 + if shown < many { 32.0 } else { 0.0 };
-        let (high, least) = if many > 0 { (high, 48.0) } else { (0.0, 12.0) };
-        doc.style(dock).var("--offers", &format!("{high}px")).var("--over-least", &format!("{least}px"));
+        doc.style(dock).var("--over-least", if many > 0 { "48px" } else { "12px" });
     }
     ui!(retain doc, at =>
         <div>
             if many > 0 {
                 <div class="lasts open-here" role="group" aria-label="Open tabs" on:keydown={move |doc: &mut Document, ev: &mut Event| walks(doc, ev, new)}>
-                    <h3 class="head">"Open tabs"</h3>
+                    <div class="open-here-head"><h3 class="head">"Open tabs"</h3>
+                        <button class="act bare open-here-new" on:click={press(|n| keys::does(n, NEW))}><i:plus/><span>"New tab"</span><span class="tab-key">{keys::here("Alt+T")}</span></button>
+                    </div>
                     <div class="open-here-rows">
                         for it in all.iter().take(shown), key = it.id {
                             <div>{|doc: &mut Document, at| row(doc, at, nova, new, it)}</div>

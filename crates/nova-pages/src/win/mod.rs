@@ -6,6 +6,7 @@ mod both;
 mod brings;
 #[cfg(any(feature = "door", debug_assertions))]
 mod by_hand;
+mod cookies;
 mod ear;
 mod extends;
 mod far;
@@ -47,10 +48,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, Interface, PCWSTR, w};
 
 use crate::line::Jobs;
+use crate::parts::Parts;
 use crate::signs::Sites;
 use crate::{
-    Button, Chord, Does, Download, End, Free, Hear, Holder, Logins, May, Memory, Mouse, News, Ours, PageId, Profile,
-    Watch,
+    Button, Chord, Does, Download, End, Free, Hear, Holder, Logins, May, Memory, Mouse, News, Ours, PageId, Watch,
 };
 use both::{Page, Timer};
 pub use extends::extends;
@@ -152,6 +153,7 @@ struct Inner {
     keyboard: Cell<Option<PageId>>,
     /// Where the person's downloads go instead of the folder of the system.
     downloads: RefCell<Option<PathBuf>>,
+    parts: Arc<Parts>,
     before_screen: screen::Before,
     /// The person's next page, made and without an address.
     spare: Cell<Option<PageId>>,
@@ -175,6 +177,8 @@ struct Inner {
     ahead: ahead::Ahead,
     /// What rings for which page, and when. The system does not say how long a timer has left.
     rings: RefCell<Vec<(PageId, Timer, Instant)>>,
+    closing: RefCell<Vec<cookies::Last>>,
+    looks: Cell<u8>,
 }
 
 /// Windows 11 brings it. On a Windows 10 that never got it the system only says that it cannot find a file.
@@ -224,13 +228,14 @@ fn runs_out() -> bool {
 }
 
 /// In the order of their numbers, for a number is all that the system gives back.
-const TIMERS: [Timer; 13] = [
+const TIMERS: [Timer; 14] = [
     Timer::Rest,
     Timer::LongRest,
     Timer::Limit,
     Timer::Taken,
     Timer::Fetched,
     Timer::Whole,
+    Timer::Kept,
     Timer::Seen,
     Timer::Ends,
     Timer::Left,
@@ -311,6 +316,7 @@ impl Pages {
         let inner = Rc::new(Inner {
             window,
             own,
+            parts: Parts::of(&data),
             data,
             hear,
             ours,
@@ -340,6 +346,8 @@ impl Pages {
             extensions: extends::Extensions::default(),
             ahead: ahead::Ahead::default(),
             rings: RefCell::default(),
+            closing: RefCell::default(),
+            looks: Cell::new(cookies::LOOKS),
         });
         // SAFETY: both hold a pointer to `inner`, which `drop` takes away from them before `inner` goes.
         unsafe {
@@ -392,10 +400,7 @@ impl Pages {
 
 impl Drop for Pages {
     fn drop(&mut self) {
-        self.0.small_ends(None);
-        self.0.no_lines();
-        let quit = self.0.makes_last_now();
-        self.close_all();
+        let quit = self.0.all_end();
         self.0.up.take();
         // SAFETY: after this nobody holds the pointer to `Inner` any more.
         unsafe {
@@ -407,6 +412,16 @@ impl Drop for Pages {
                 PostQuitMessage(code);
             }
         }
+    }
+}
+
+impl Inner {
+    /// Says with which word the program was told to end meanwhile.
+    fn all_end(self: &Rc<Self>) -> Option<i32> {
+        self.small_ends(None);
+        self.no_lines();
+        self.close_all();
+        self.makes_last_now()
     }
 }
 
@@ -473,32 +488,6 @@ impl Inner {
             None => self.leaves.borrow_mut().push(address.into()),
         }
         page.is_some()
-    }
-
-    /// Nova closes, and what a site renewed a moment ago is to last too. The engine answers in milliseconds, or never. A page
-    /// that sleeps renewed nothing since, and answers nobody.
-    fn makes_last_now(&self) -> Option<i32> {
-        let mut quit = None;
-        let (open, end) = (Rc::new(Cell::new(0)), Instant::now() + Duration::from_secs(1));
-        for page in self.pages.borrow().iter().filter(|it| it.uses() == Profile::Mine && it.asleep.get().is_none()) {
-            page.lasts_now(&page.shared.board().address.clone(), open.clone());
-        }
-        while open.get() > 0 && Instant::now() < end {
-            // SAFETY: the plain message loop of this thread. The window itself hears nothing any more: it is about to go.
-            unsafe {
-                let mut message = MSG::default();
-                MsgWaitForMultipleObjects(None, false, 10, QS_ALLINPUT);
-                while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
-                    if message.message == WM_QUIT {
-                        quit = Some(message.wParam.0 as i32);
-                    } else if message.hwnd != self.window {
-                        let _ = TranslateMessage(&message);
-                        DispatchMessageW(&message);
-                    }
-                }
-            }
-        }
-        quit
     }
 
     fn gone(self: &Rc<Self>, id: PageId) {
@@ -641,6 +630,7 @@ impl Inner {
                 self.close(page.id);
                 continue;
             }
+            page.loses();
             page.shut();
             self.finish(page, End::Gone);
             self.tell(page.id, News::Died { words: "The browser engine stopped.".into(), back: true });
@@ -768,6 +758,7 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: L
                 }
             }
             FILL => inner.before_screen.fill(inner.window, w.0 != 0),
+            cookies::CLOSES => inner.closes_those(false),
             extends::ENDS => inner.small_ends(Some(w.0)),
             COME_BACK => {
                 if let Some(page) = inner.keyboard.get().and_then(|id| inner.page(id)).filter(|p| p.placed()) {
@@ -808,6 +799,8 @@ unsafe extern "system" fn on_window(
         // The window first: only it knows what lies over the page.
         let result = DefSubclassProc(window, message, w, l);
         match message {
+            // The computer ends, and nobody closes this window any more. Zero: somebody kept it from ending.
+            WM_ENDSESSION if w.0 != 0 => _ = inner.all_end(),
             WM_MOVE => {
                 let pages = inner.pages.borrow().clone();
                 pages.iter().for_each(|page| page.moved());

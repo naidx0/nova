@@ -71,11 +71,21 @@ pub(super) fn begins(makes: impl FnOnce(&Path)) -> (Screen, PathBuf) {
 }
 
 pub(super) fn opened(s: &mut Screen) {
-    if s.all("#setup-here").is_empty() {
+    if s.all(".shop").is_empty() {
         s.press("#connections");
         s.run(400.0);
     }
-    s.press("#setup-here");
+    // Where the two halves stand in turn, this is in the one to add from.
+    s.every();
+    let it = s.one("#setup-here");
+    if s.rect(it)[2] == 0.0 {
+        s.press("#half-overview");
+        s.run(400.0);
+    }
+    let it = s.one("#setup-here");
+    s.window.ui.scroll_into_view(it, stencil_ui::ScrollBlock::Nearest);
+    s.run(64.0);
+    s.adds("#setup-here");
     s.run(400.0);
     assert!(!s.all(".set-up").is_empty(), "it opened: {}", s.text());
 }
@@ -174,6 +184,23 @@ fn a_browser_with_nothing_in_it_says_that_and_is_no_fault() {
     assert!(s.says("#set-chrome").contains("Nothing there"), "{}", s.says("#set-chrome"));
 }
 
+/// Edge is on every Windows, whoever uses it or not. What the person opens their links with stands first.
+#[test]
+fn the_browser_that_the_person_uses_comes_first() {
+    for usual in ["Brave", "Chrome"] {
+        let (mut s, _) = begins(|home| {
+            for it in ["Chrome", "Edge", "Brave"] {
+                browser(home, it, &["Default"], &["https://bread.example/"], &[]);
+            }
+            std::fs::write(home.join("programs/usual"), format!("{usual} Browser")).unwrap();
+        });
+        opened(&mut s);
+        let all = s.each(".set-up .set-name");
+        let rest = ["Chrome", "Edge", "Brave"].into_iter().filter(|it| *it != usual);
+        assert_eq!(all[1..4], [usual].into_iter().chain(rest).collect::<Vec<_>>());
+    }
+}
+
 /// The sign of a browser comes out of its program. Nothing stands in for one that has none, and the names begin on one edge.
 #[test]
 fn a_browser_shows_its_own_sign_and_one_that_has_none_only_its_name() {
@@ -187,11 +214,25 @@ fn a_browser_shows_its_own_sign_and_one_that_has_none_only_its_name() {
     s.run(1000.0);
     assert_eq!(
         s.each(".set-up .set-name"),
-        ["Bring over everything", "Chrome", "Edge", "Passwords", "A file", "Another computer", "A service", "A plugin"]
+        [
+            "Bring over everything",
+            "Chrome",
+            "Edge",
+            "Passwords",
+            "A file",
+            "Import sessions",
+            "Another computer",
+            "A service",
+            "A plugin"
+        ]
     );
     assert!(s.all("#set-edge :is(.ico, .site-mark)").is_empty(), "Edge has only its name");
     s.over_nothing();
     s.run(400.0);
+    // It is glass, and what shines through from the page is no box of a sign.
+    let page = s.one(".shop");
+    s.window.ui.set_style(page, "visibility: hidden");
+    s.run(300.0);
     let mut begin = vec![];
     for line in s.all(".set-up .set-line") {
         let (row, name) = (s.rect(line), s.part(line, ".set-name"));
@@ -340,6 +381,7 @@ fn it_stays_on_its_side_while_it_grows_and_nothing_moves_under_the_pointer() {
             let (all, first) = (s.one(".set-up"), s.one("#set-all"));
             let all = s.rect(all);
             assert!(all[1] >= 0.0 && all[1] + all[3] <= high, "{wide}: {all:?}");
+            s.every();
             let under = s.one("#setup-here");
             let below = s.rect(under)[1] < all[1];
             // Over what was pressed it grows upwards, so there its last line stays.
@@ -471,7 +513,7 @@ fn setup_here_still_offers_pairing_while_a_browser_is_busy() {
     crate::control::tests::connected(&mut s);
     web(&mut s.window.nova).brings.comes = 1;
     s.run(400.);
-    s.press("#setup-here");
+    s.adds("#setup-here");
     s.run(300.);
     s.press("#set-computer");
     s.until("pair while importing", |s| !s.all("#join-link").is_empty());
@@ -600,7 +642,7 @@ fn pictures_of_setting_up_this_computer() {
             s.run(600.0);
             s.press("#connections");
             s.run(400.0);
-            s.press("#setup-here");
+            s.adds("#setup-here");
             shot(&mut s, "8-connections");
         }
     }

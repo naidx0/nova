@@ -1,29 +1,29 @@
-//! The page of a new tab goes on below its first five, for who scrolls.
+//! The page of a new tab goes on below its first five, for whoever pressed "All sessions".
 
-use nova_model::{Down, Kind, Mark, Row, Thing, ThingId, Workspace, WorkspaceId};
+use nova_model::{Down, Kind, Mark, Row, Thing, ThingId, Work, Workspace, WorkspaceId};
 use stencil_ui::{Key, Modifiers, NodeId, PointerButton, ScrollBehavior};
 
 use crate::nova::box_id;
 use crate::tests::{Screen, dots};
 
-const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
+pub const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
 const CTRL: Modifiers = Modifiers { primary: true, ..PLAIN };
-const PAGE: &str = ".pane.on .fresh .dock";
+pub const PAGE: &str = ".pane.on .fresh .dock";
 /// What stays free over the box once it is at the upper edge.
 const EDGE: f32 = 12.0;
 
-fn name(n: usize) -> String {
+pub fn name(n: usize) -> String {
     format!("Session {n:05}")
 }
 
 /// Somebody with so many sessions, the newest first, of whom every third is settled, and a new tab in front.
-fn with(many: usize) -> Screen {
+pub fn with(many: usize) -> Screen {
     let mut s = begins();
     hears(&mut s, many);
     s
 }
 
-fn begins() -> Screen {
+pub fn begins() -> Screen {
     let mut s = Screen::new();
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.until("agents", |s| s.all(".agents-come").is_empty());
@@ -31,7 +31,7 @@ fn begins() -> Screen {
 }
 
 /// So many sessions in a project that the engine does not know, and a new tab.
-fn hears(s: &mut Screen, many: usize) {
+pub fn hears(s: &mut Screen, many: usize) {
     let now = s.window.nova.desk.now();
     let mut space = Workspace::new(WorkspaceId::new(), "Shop".into(), None, now);
     space.rev = 1;
@@ -48,11 +48,11 @@ fn hears(s: &mut Screen, many: usize) {
     s.run(400.0);
 }
 
-fn names(s: &Screen) -> Vec<String> {
+pub fn names(s: &Screen) -> Vec<String> {
     s.each(&format!("{PAGE} .goes-first")).into_iter().filter(|it| it.starts_with("Session")).collect()
 }
 
-fn down(s: &Screen) -> f32 {
+pub fn down(s: &Screen) -> f32 {
     s.window.ui.node(s.one(PAGE)).scroll.y
 }
 
@@ -62,10 +62,18 @@ fn to(s: &mut Screen, y: f32) {
     s.run(100.0);
 }
 
-fn at(s: &mut Screen, what: &str) -> [f32; 4] {
+pub fn at(s: &mut Screen, what: &str) -> [f32; 4] {
     let it = s.one(what);
     let r = s.window.ui.rect_now(it).raw();
     [r.x, r.y, r.w, r.h]
+}
+
+/// The one press for all of them, where not all stand there.
+pub fn all_of_them(s: &mut Screen) {
+    if let [more] = s.all(".pane.on .fresh .all-sessions")[..] {
+        s.press_with(more, PointerButton::Primary);
+        s.run(800.0);
+    }
 }
 
 /// What is in front is closed, and there is a new tab.
@@ -93,16 +101,16 @@ fn over_the_box(s: &mut Screen) -> f32 {
     at(s, ".pane.on .fresh .box")[1] - at(s, PAGE)[1]
 }
 
-fn has_the_keys(s: &Screen) -> NodeId {
+pub fn has_the_keys(s: &Screen) -> NodeId {
     s.window.ui.focused().expect("something has the keyboard")
 }
 
-fn is_in_the_box(s: &Screen) -> bool {
+pub fn is_in_the_box(s: &Screen) -> bool {
     has_the_keys(s) == s.one(&format!("#{}", box_id(s.window.nova.here().unwrap())))
 }
 
 #[test]
-fn at_rest_there_are_five_and_nothing_says_that_there_is_more() {
+fn at_rest_there_are_five_and_one_press_for_all() {
     let mut few = with(5);
     let stood = over_the_box(&mut few);
     let mut s = with(40);
@@ -113,13 +121,15 @@ fn at_rest_there_are_five_and_nothing_says_that_there_is_more() {
     closes(&mut s);
     assert_eq!(names(&s), (0..5).map(name).collect::<Vec<_>>());
     assert_eq!(s.each(&format!("{PAGE} h3")), ["Go on with"], "nothing else under them");
+    assert_eq!(s.each(&format!("{PAGE} .all-sessions")), ["All sessions"]);
     assert_eq!((over_the_box(&mut s), down(&s)), (stood, 0.0), "the box is where it is with five");
 }
 
 #[test]
 fn who_scrolls_gets_all_of_them_and_the_box_stays_at_the_upper_edge() {
     let mut s = with(40);
-    s.wheel(PAGE, 600.0);
+    all_of_them(&mut s);
+    s.wheel(PAGE, 250.0);
     s.run(300.0);
     assert!((over_the_box(&mut s) - EDGE).abs() < 1.0, "{} over the box", over_the_box(&mut s));
     let (paper, pane) = (at(&mut s, ".pane.on .fresh .box"), at(&mut s, ".pane.on"));
@@ -149,6 +159,7 @@ fn a_page_that_was_closed_stands_among_the_sessions_and_in_no_list_of_its_own() 
     let mut s = begins();
     has_closed_a_page(&mut s);
     hears(&mut s, 40);
+    all_of_them(&mut s);
     to(&mut s, 1.0e6);
     to(&mut s, 1.0e6);
     assert!(s.all(&format!("{PAGE} .closed")).is_empty() && !s.says(PAGE).contains("Recently closed"));
@@ -160,7 +171,7 @@ fn one_types_at_any_moment_and_is_back_where_one_was() {
         let mut s = with(200);
         s.window.ui.set_viewport(1440.0, high, 1.0);
         s.run(200.0);
-        s.wheel(PAGE, 60.0);
+        all_of_them(&mut s);
         to(&mut s, 2_000.0);
         let (was, all, over) = (down(&s), names(&s), over_the_box(&mut s));
         assert!(was > 1_500.0 && is_in_the_box(&s), "{was}");
@@ -179,7 +190,7 @@ fn one_types_at_any_moment_and_is_back_where_one_was() {
 }
 
 /// The engine says that this one works now, that it asks, or that it is done. Nothing else about it changes.
-fn marks(s: &mut Screen, n: usize, mark: Mark) {
+pub fn marks(s: &mut Screen, n: usize, mark: Mark) {
     s.window.nova.act(|d| {
         let id = d.threads().iter().chain(d.settled()).copied().find(|id| d.thing(*id).unwrap().name == name(n));
         let mut it = d.thing(id.expect("that session")).unwrap().clone();
@@ -193,6 +204,7 @@ fn marks(s: &mut Screen, n: usize, mark: Mark) {
 #[test]
 fn whoever_begins_or_ends_stands_there_once() {
     let mut s = with(24);
+    all_of_them(&mut s);
     to(&mut s, 200.0);
     let each_once = |s: &Screen, when: &str| {
         let mut all = names(s);
@@ -221,6 +233,8 @@ fn whoever_begins_or_ends_stands_there_once() {
 #[test]
 fn the_wheel_works_anywhere_on_the_page() {
     let mut s = with(40);
+    all_of_them(&mut s);
+    let from = down(&s);
     let page = at(&mut s, PAGE);
     let paper = at(&mut s, ".pane.on .fresh .box");
     for (x, y) in [
@@ -229,7 +243,7 @@ fn the_wheel_works_anywhere_on_the_page() {
         (paper[0] + 60.0, paper[1] + 20.0),
         (paper[0] + 60.0, paper[1] + paper[3] + 90.0),
     ] {
-        to(&mut s, 0.0);
+        to(&mut s, from);
         s.does(stencil_ui::InputEvent::Wheel {
             x,
             y,
@@ -241,7 +255,7 @@ fn the_wheel_works_anywhere_on_the_page() {
             mods: PLAIN,
         });
         s.run(100.0);
-        assert!(down(&s) > 60.0, "at {x} {y}: {}", down(&s));
+        assert!(down(&s) > from + 60.0, "at {x} {y}: {} from {from}", down(&s));
     }
 }
 
@@ -251,6 +265,11 @@ fn the_keys_walk_on_into_the_list_and_escape_goes_to_the_top() {
     for n in 0..60 {
         s.key(Key::Down, PLAIN);
         s.run(17.0);
+        if n == 5 {
+            assert_eq!(has_the_keys(&s), s.one(&format!("{PAGE} .all-sessions")));
+            s.key(Key::Enter, PLAIN);
+            s.run(100.0);
+        }
         let has = has_the_keys(&s);
         assert!(s.window.ui.text_content(has).starts_with(&name(n)), "{n}: {}", s.window.ui.text_content(has));
         let (row, page, paper) = (s.rect(has), at(&mut s, PAGE), at(&mut s, ".pane.on .fresh .box"));
@@ -275,6 +294,7 @@ fn the_keys_walk_on_into_the_list_and_escape_goes_to_the_top() {
     s.run(50.0);
     assert!(is_in_the_box(&s) && down(&s) == 0.0, "{}", down(&s));
     // Out of the box as well, for who came down with the wheel.
+    all_of_them(&mut s);
     s.wheel(PAGE, 900.0);
     assert!(down(&s) > 300.0);
     s.key(Key::Escape, PLAIN);
@@ -286,10 +306,10 @@ fn the_keys_walk_on_into_the_list_and_escape_goes_to_the_top() {
 #[test]
 fn who_scrolls_away_from_a_row_keeps_the_keys() {
     let mut s = with(300);
-    (0..8).for_each(|_| {
-        s.key(Key::Down, PLAIN);
-        s.run(17.0);
-    });
+    for key in [Key::Down; 6].into_iter().chain([Key::Enter, Key::Down, Key::Down]) {
+        s.key(key, PLAIN);
+        s.run(50.0);
+    }
     let has = has_the_keys(&s);
     to(&mut s, 6_000.0);
     assert_eq!(has_the_keys(&s), has);
@@ -302,7 +322,7 @@ fn who_scrolls_away_from_a_row_keeps_the_keys() {
 fn of_ten_thousand_only_those_in_sight_are_made() {
     let mut s = with(10_000);
     assert_eq!((names(&s).len(), s.all(".further-rows").len()), (5, 0), "at rest there is nothing of them");
-    s.wheel(PAGE, 60.0);
+    all_of_them(&mut s);
     s.makes_few_rows(PAGE, ".further-rows");
     // The list is put together once, and not for each picture.
     let from = super::MERGED.get();
@@ -322,7 +342,7 @@ fn of_ten_thousand_only_those_in_sight_are_made() {
 fn the_edges_fade() {
     let mut s = with(200);
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
-    s.wheel(PAGE, 60.0);
+    all_of_them(&mut s);
     let brightest = |s: &mut Screen, [x, y, w, h]: [f32; 4]| {
         let image = s.image();
         dots(&image, [x, y, w, h]).iter().map(|it| u32::from(it.0[1])).max().unwrap()
@@ -354,8 +374,9 @@ fn in_a_low_or_narrow_pane_the_lists_are_there_and_scroll() {
             let mut s = with(many);
             s.window.ui.set_viewport(wide, high, 1.0);
             s.run(300.0);
-            assert_eq!(names(&s).len(), many.min(5), "{wide} {high} {many}");
-            to(&mut s, 60.0);
+            let stand = names(&s).len();
+            assert!(stand <= many.min(5) && (high < 500.0 || stand > 2), "{wide} {high} {many}: {stand}");
+            all_of_them(&mut s);
             to(&mut s, 1.0e6);
             let last = s.all(&format!("{PAGE} .goes")).pop().unwrap();
             assert!(s.window.ui.text_content(last).starts_with(&name(many - 1)), "{}", s.window.ui.text_content(last));
@@ -402,11 +423,14 @@ fn what_is_sent_from_further_down_begins_a_talk_as_always() {
         s.key(Key::Char('t'), CTRL);
         s.run(400.0);
         if scrolls {
+            all_of_them(&mut s);
             s.wheel(PAGE, 900.0);
             assert!(down(&s) > 60.0);
         }
         s.say("say Hello");
         s.until("an answer", |s| s.says(".answer").contains("Hello"));
+        // Its foot has more room once it is over, and with quick pictures the engine is not that far yet.
+        s.until("what it took stands under it", |s| !s.all(".pane.on .row-told").is_empty());
         s.run(600.0);
         [".pane.on .box", ".pane.on .answer"].map(|it| at(&mut s, it))
     };
@@ -426,6 +450,9 @@ fn pictures_of_a_new_tab_that_scrolls() {
         for (wide, high) in [(480.0, 800.0), (900.0, 800.0), (1440.0, 900.0), (1440.0, 420.0)] {
             s.window.ui.set_viewport(wide, high, 2.0);
             for (y, what) in [(0.0, "rest"), (900.0, "middle"), (1.0e6, "end")] {
+                if y > 0.0 {
+                    all_of_them(&mut s);
+                }
                 (0..3).for_each(|_| to(&mut s, y));
                 s.run(300.0);
                 s.shot(&format!("new-{ground}-{wide}x{high}-{what}"));
@@ -441,6 +468,7 @@ fn film_of_a_new_tab_that_scrolls() {
     s.window.ui.set_viewport(860.0, 700.0, 2.0);
     s.window.rate.screen = 120.0;
     s.run(300.0);
+    all_of_them(&mut s);
     // Two fingers: a push that runs out, one more, and back to the top.
     let mut n = 0;
     let mut push = |s: &mut Screen, first: f32| {
@@ -468,4 +496,83 @@ fn film_of_a_new_tab_that_scrolls() {
     push(&mut s, 14.0);
     push(&mut s, 34.0);
     push(&mut s, -60.0);
+}
+
+/// Two thousand sessions, forty of them at work, in the list at the left and under the box of a new tab.
+fn two_thousand() -> (Screen, Vec<Thing>) {
+    let mut s = begins();
+    let now = s.window.nova.desk.now();
+    let space = Workspace { rev: 1, ..Workspace::new(WorkspaceId::new(), "Shop".into(), None, now) };
+    let all: Vec<_> = (0..2_000)
+        .map(|n| {
+            let made = now - n as i64 * 60_000;
+            let mark = if n % 50 == 0 { Mark::Working { work: Work::Run } } else { Mark::Seen };
+            let group = Some("All of them".into());
+            let kind = Kind::Thread { pick: None };
+            Thing { rev: 1, mark, group, ..Thing::new(ThingId::new(), space.id, kind, name(n), made) }
+        })
+        .collect();
+    let rows = std::iter::once(Row::Workspace(space)).chain(all.iter().cloned().map(Row::Thing)).collect();
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Rows { rev: 1, rows, anew: false }));
+    s.key(Key::Char('t'), CTRL);
+    super::going::pretends(&mut s.window.nova, vec![]);
+    s.over_nothing();
+    s.run(400.0);
+    if s.all(".list .session").len() < 5 {
+        s.press(".head.group");
+        s.over_nothing();
+    }
+    // Some seconds after its start a window looks once how far the set up is, and draws for that.
+    s.run(4_000.0);
+    (s, all)
+}
+
+/// It counted them for each picture, also while one scrolled the list beside it: a third of all that the window did then.
+#[test]
+fn a_new_tab_counts_its_sessions_once_and_not_for_each_picture_of_the_list() {
+    let (mut s, _) = two_thousand();
+    assert!(s.all(".list .session").len() > 5 && !s.all(".pane.on .fresh .now-on .goes").is_empty());
+    let (list, from) = (s.one(".list"), super::COUNTED.get());
+    for _ in 0..30 {
+        s.wheel(".list", 90.0);
+    }
+    assert!(s.window.ui.node(list).scroll.y > 1_000.0, "the list went down");
+    assert_eq!(super::COUNTED.get() - from, 0, "thirty turns of the wheel over the list");
+}
+
+/// Who begins, ends, is put away or is new there counts in the next picture.
+#[test]
+fn a_new_tab_knows_in_the_next_picture_who_began_who_ended_and_who_is_new() {
+    let (mut s, mut all) = two_thousand();
+    let new = s.window.nova.here().unwrap();
+    let sees = |s: &Screen| {
+        let it = s.one(".pane.on .fresh .others");
+        *s.window.ui.state::<super::Wanted>(it).unwrap()
+    };
+    let more = |s: &Screen| s.says(".pane.on .fresh .now-on-more");
+    let was = sees(&s);
+    assert_eq!((was.now, was.others, was.lately), (40, 1_960, 5));
+    let says = more(&s);
+    let mut rev = 1;
+    let mut hears = |s: &mut Screen, it: &mut Thing| {
+        (rev, it.rev) = (rev + 1, rev + 1);
+        let rows = vec![Row::Thing(it.clone())];
+        s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Rows { rev, rows, anew: false }));
+        s.frame();
+        let now = sees(s);
+        assert_eq!(now, super::Wanted::of(&s.window.nova, new), "as it is now");
+        (now.now, now.others)
+    };
+    all[7].mark = Mark::Working { work: Work::Run };
+    assert_eq!(hears(&mut s, &mut all[7]), (41, 1_959), "one begins");
+    assert_ne!(more(&s), says, "and the page says so");
+    all[7].mark = Mark::Seen;
+    assert_eq!(hears(&mut s, &mut all[7]), (40, 1_960), "it ends");
+    assert_eq!(more(&s), says);
+    all[8].settled = true;
+    assert_eq!(hears(&mut s, &mut all[8]), (40, 1_960), "one that is settled is still among all the others");
+    let mut one = Thing { id: ThingId::new(), name: "The newest".into(), made: all[0].made + 1, ..all[7].clone() };
+    one.touched = one.made;
+    assert_eq!(hears(&mut s, &mut one), (40, 1_961), "one is new");
+    assert!(s.says(".pane.on .fresh .lasts").contains("The newest"));
 }

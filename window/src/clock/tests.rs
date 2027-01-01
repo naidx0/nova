@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use nova_desk::words;
 use nova_model::Ms;
 use stencil_effects::glyph::DocumentGlyphEffects;
-use stencil_ui::{Document, NodeId, Tag, ui};
+use stencil_ui::{Document, NodeId, Tag, css::Property, ui};
 
 use super::{AT_REST, Beat, CROSSES, HOUR, MINUTE, PASSES, Passes, TOGETHER, Was, brief, lasts, turn};
 use crate::nova::WALL;
@@ -276,10 +276,19 @@ fn ten_that_work() -> Screen {
     s.press("#new-tab");
     s.window.ui.blur();
     s.until("ten rows that count", |s| s.all(".session .end .clock").len() == 10);
-    // The wall goes with the pictures from here on, and no light goes over the titles for the next 21 s.
+    // The card about the set up comes once all was looked at, and its ribbon fades in once the program that draws it is made,
+    // however long that takes here. A picture of it begins that. Both are over before the ten seconds begin.
+    s.until("the card about the set up", |s| !s.all(".start-card").is_empty());
+    s.image();
+    s.until("what draws its ribbon", |_| crate::ribbon::ready());
+    // The wall goes with the pictures from here on, and no light goes over the titles for the next 21 s. It begins with the last of
+    // them: where the card and its ribbon took long, they worked for more than a minute in the ten seconds, and only the minutes
+    // count then.
     let past = PASSES - s.now % PASSES + CROSSES + 200.0;
     let end = s.now + past;
-    let (wall, from) = (crate::nova::now() / 1_000 * 1_000, s.now);
+    let desk = &s.window.nova.desk;
+    let last = desk.running().iter().filter_map(|it| desk.since(*it)).max().expect("they work");
+    let (wall, from) = (last / 1_000 * 1_000, s.now);
     while s.now < end {
         WALL.set(Some(wall + (s.now + 16.0 - from) as Ms));
         s.frame();
@@ -289,16 +298,43 @@ fn ten_that_work() -> Screen {
     s
 }
 
+/// Each part of the window as it stands in this picture.
+fn looks(s: &Screen) -> Vec<(NodeId, String)> {
+    let ui = &s.window.ui;
+    let one = |it: &NodeId| {
+        let (name, at) = (ui.attr(*it, "class").and_then(|it| it.text()).unwrap_or_default(), ui.rect_now(*it).raw());
+        let style = &ui.node(*it).style().computed;
+        let (seen, color) = (style.number(Property::Opacity), style.color(Property::Color).0);
+        format!("{name} at {} {}, {} by {}, {seen:?} {color:?}", at.x, at.y, at.w, at.h)
+    };
+    s.all("*").iter().map(|it| (*it, one(it))).collect()
+}
+
+/// What is not as it was, the first few of them.
+fn other(was: &[(NodeId, String)], is: &[(NodeId, String)]) -> Vec<String> {
+    is.iter().filter(|it| !was.contains(it)).take(4).map(|it| it.1.clone()).collect()
+}
+
 /// Ten seconds of them: how often a time was another one, the pictures between that, those in which a digit was on its way,
 /// and what a second takes.
-fn ten_seconds(s: &mut Screen) -> (usize, Vec<i32>, usize, f64) {
+fn ten_seconds(s: &mut Screen) -> (usize, Vec<(i32, Vec<String>)>, usize, f64) {
     const ENDS: &str = ".session .end .clock";
     let gpu = crate::tests::gpu();
     let mut renderer = stencil_ui::gfx::Renderer::new(&gpu);
+    // The ribbon of "Set up" comes once, when its program is made beside the window, and with Windows' card that was while they
+    // counted. So it is here before, and what it comes with is over.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !crate::ribbon::ready() {
+        assert!(std::time::Instant::now() < until, "never: the ribbon is there");
+        s.window.ui.scene(&gpu, &mut renderer);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    (0..30).for_each(|_| s.frame());
     // What came before is drawn already.
     s.window.ui.scene(&gpu, &mut renderer);
     let (wall, from) = (crate::nova::now(), s.now);
     let (mut was, mut changed, mut between, mut rolled, mut took) = (s.each(ENDS), 0, vec![], 0, 0.0);
+    let mut looked = looks(s);
     for n in 1..=600 {
         let at = f64::from(n) * 1000.0 / 60.0;
         WALL.set(Some(wall + at as Ms));
@@ -314,7 +350,10 @@ fn ten_seconds(s: &mut Screen) -> (usize, Vec<i32>, usize, f64) {
         if says != was {
             (was, changed) = (says, changed + 1);
         } else if drawn {
-            between.push(n);
+            between.push((n, other(&looked, &looks(s))));
+        }
+        if drawn {
+            looked = looks(s);
         }
     }
     (changed, between, rolled, took / 10.0)
@@ -535,9 +574,9 @@ fn when_a_routine_comes_is_called_anew_at_midnight() {
     let doc = &mut s.window.ui;
     let (body, all) = (doc.body(), doc.create(Tag::Div));
     doc.append(body, all);
-    let comes = Some((wall + 49 * HOUR + HOUR / 2, 0));
+    let comes = (wall + 49 * HOUR + HOUR / 2, 0);
     crate::control::row::comes(doc, all, comes);
-    crate::control::row::names(doc, &[all], "Post".into(), comes);
+    crate::control::row::names(doc, all, "Post".into(), comes);
     for (gone, says) in [
         (0, "Sunday at 9:30"),
         (16 * HOUR - 1_000, "Sunday at 9:30"),
@@ -783,6 +822,68 @@ fn words_that_are_held_do_not_come_sooner_for_a_small_step_of_the_wall() {
     WALL.set(None);
 }
 
+/// The window is woken by the clock of its pictures, and a slow picture before that made it a few milliseconds early. What was
+/// held stood there then, and again with the second: two pictures for one.
+#[test]
+fn a_window_that_wakes_a_little_early_waits_for_its_second() {
+    let (mut s, _, place) = still();
+    let node = super::holds(&mut s.window.ui, place, "one", true);
+    let says = |s: &Screen| s.window.ui.text_content(node);
+    let asked = |s: &Screen| s.window.ui.state::<Beat>(s.window.ui.root()).unwrap().asked.unwrap().0;
+    let second = crate::nova::now() / 1_000 * 1_000 + 5_000;
+    s.now += (second + 500 - crate::nova::now()) as f64;
+    WALL.set(Some(second + 500));
+    s.frame();
+    super::held(&mut s.window.ui, node, "two");
+    for early in [40, 12] {
+        let due = asked(&s);
+        WALL.set(Some(second + 1_000 - early));
+        s.frame_at(due.max(s.now + 1.0));
+        assert_eq!(says(&s), "one", "{early} ms before its second");
+    }
+    super::held(&mut s.window.ui, node, "three");
+    let due = asked(&s);
+    assert!(due - s.now <= 12.0, "it asks for what is left, and not for {} ms", due - s.now);
+    WALL.set(Some(second + 1_001));
+    s.frame_at(due);
+    assert_eq!(says(&s), "three");
+    // Where the wall does not go on at all, the clock of the pictures counts.
+    super::held(&mut s.window.ui, node, "four");
+    WALL.set(Some(second + 1_980));
+    s.frame();
+    for _ in 0..3 {
+        if says(&s) != "four" {
+            let due = asked(&s);
+            s.frame_at(due.max(s.now + 1.0));
+        }
+    }
+    assert_eq!(says(&s), "four");
+    WALL.set(None);
+}
+
+/// A picture that took 85 ms made the window wake 85 ms before the second, as what was left was reckoned from its end and asked
+/// for from its beginning. What was held stood there then, and again with the second: two pictures for one.
+#[test]
+fn a_slow_picture_does_not_wake_the_window_before_its_second() {
+    let (mut s, _, place) = still();
+    let node = super::holds(&mut s.window.ui, place, "one", true);
+    let second = crate::nova::now() / 1_000 * 1_000 + 5_000;
+    let (from, begins) = (s.now + (second + 500 - crate::nova::now()) as f64, second + 500);
+    WALL.set(Some(begins));
+    s.frame_at(from);
+    // It is still the same picture for the document, and at the wall this much of it is over.
+    for (took, words) in [(85, "two"), (300, "three")] {
+        WALL.set(Some(begins + took));
+        super::held(&mut s.window.ui, node, words);
+    }
+    let due = s.window.ui.state::<Beat>(s.window.ui.root()).unwrap().asked.unwrap().0;
+    assert_eq!(due - from, 500.0, "from the beginning of the picture to its second");
+    WALL.set(Some(begins + (due - from) as Ms));
+    s.frame_at(due);
+    assert_eq!(s.window.ui.text_content(node), "three");
+    WALL.set(None);
+}
+
 /// One that is gone is forgotten with the next that changes.
 #[test]
 fn a_row_that_went_wakes_nobody() {
@@ -801,4 +902,29 @@ fn a_row_that_went_wakes_nobody() {
     turn(doc);
     assert!(doc.state::<Passes>(root).is_none());
     WALL.set(None);
+}
+
+/// What is put off until later was asked for anew with each picture, a minute from then, and nothing takes such a wish back. So
+/// whatever moved in a window moved it once more a minute later, when nobody was there, and then again.
+#[test]
+fn what_was_drawn_a_minute_ago_asks_for_no_picture_now() {
+    let mut s = Screen::new();
+    s.say("say Hello.");
+    s.until("it has answered", |s| s.says(".answer").contains("Hello"));
+    // The session that one left lets go of what nobody reads some minutes later, so there is something to wait for.
+    s.press("#new-tab");
+    s.say("say Good.");
+    s.until("the other one too", |s| s.says(".answer").contains("Good"));
+    WALL.set(Some(crate::nova::now()));
+    s.until("all else is done", |s| s.window.nova.desk.due().is_some_and(|at| at > crate::nova::now() + 10_000));
+    for _ in 0..500 {
+        WALL.set(Some(crate::nova::now() + 16));
+        s.frame_at(s.now + 16.0);
+    }
+    s.window.ui.blur();
+    // Nova's face looks about for half a minute.
+    wakes_itself(&mut s, 40_000, |_, _| ());
+    let each: Vec<_> = (0..8).map(|_| wakes_itself(&mut s, MINUTE, |_, _| ())).collect();
+    WALL.set(None);
+    assert!(each.iter().all(|it| *it <= 12), "pictures in each minute, and nobody was there: {each:?}");
 }

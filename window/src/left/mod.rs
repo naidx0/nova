@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use nova_desk::{Desk, Far, Group, Hold, Left as Line, Lines, Open, Show, Sign, Strip, TabId, View, words};
-use nova_model::{Fares, Kind, Ms, STOPPED, ThingId, WorkspaceId};
+use nova_model::{Fares, Kind, Leaving, Ms, STOPPED, ThingId, WorkspaceId};
 use stencil_ui::{
     Document, Event, ExitTransition, ItemSelection, Key, NodeId, PointerButton, ScrollBlock, Sheet, Tag, sheet, ui,
 };
@@ -98,7 +98,11 @@ pub struct Left {
 }
 
 #[cfg(test)]
-thread_local! { pub static DRAWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+thread_local! {
+    pub static DRAWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many rows were built or built anew.
+    pub static BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 impl Left {
     /// `over`: over the window, and not beside the panes, because there is no room.
@@ -234,6 +238,8 @@ const TWO: u32 = 58;
 fn has(nova: &Nova, id: ThingId, alike: &[bool]) -> Says {
     let Some(sign) = nova.desk.sign_of(id) else { return Says::One };
     match marks::stands(nova, id, sign) {
+        // Where it went.
+        _ if nova.desk.is_left(id) => Says::Two,
         Sign::NeedsYou => Says::Whole,
         Sign::Works(_) | Sign::Waits | Sign::New | Sign::Stopped => Says::Two,
         // The name of its computer has that line, because the sign alone does not say which of the two it is.
@@ -302,11 +308,15 @@ impl Area for Left {
         let turned = std::mem::replace(&mut self.slim, slim(nova)) != slim(nova);
         let about = |show: &Show| match show {
             Show::List | Show::Tabs | Show::Thing(_) | Show::Computers | Show::Control => true,
-            // Something was laid into the box of one that is not before the eyes.
-            Show::Box(id) => !unsent::is_seen(nova, *id),
+            // Something was laid into the box of one that is not before the eyes. A new tab has no row, whatever one types there.
+            Show::Box(id) => nova.desk.thing(*id).is_some() && !unsent::is_seen(nova, *id),
             _ => false,
         };
-        let own = news.own::<Mine>() || news.own::<pages::Web>() || news.own::<edge::Edges>() || turned;
+        let own = news.own::<Mine>()
+            || news.own::<bring::Offers>()
+            || news.own::<pages::Web>()
+            || news.own::<edge::Edges>()
+            || turned;
         let changed = news.any(about) || own;
         // The card is about somebody by itself.
         if !self.over && (changed || news.own::<card::Rests>()) {
@@ -390,6 +400,12 @@ impl Area for Left {
                     </div>
                 }
                 <div class="left-rest"></div>
+                if !tiles && !lines.is_empty() && bring::is_offered(nova) {
+                    <div class="bring-offers">
+                        <button id="bring-old" class="row" on:click={press(bring::open)}><i:{Icon::ArrowDown}/><span class="fades">{bring::NAME}</span></button>
+                        <button id="bring-never" class="icon small" title="Do not show this again" aria-label={format!("Do not show {} again", bring::NAME)} on:click={press(bring::closes)}><i:x/></button>
+                    </div>
+                }
                 if many > 0 {
                 if tiles {
                     <button id="settled" class="head" aria-haspopup="dialog" title={words::SETTLED} aria-label={heard.clone()}
@@ -439,10 +455,10 @@ impl Area for Left {
 
     fn fit(&mut self, doc: &mut Document, nova: &Nova) {
         if let Some(list) = self.lines.filter(|list| doc.items_pending(*list)) {
-            bind(doc, list, nova);
+            bind(doc, list, nova, false);
         }
         if let Some(list) = self.rest.filter(|list| doc.items_pending(*list)) {
-            bind_settled(doc, list, nova, &nova.desk.put_by());
+            bind_settled(doc, list, nova, &nova.desk.put_by(), false);
         }
         let asks: Vec<_> = crate::press::made_in::<AsHigh>(doc, self.at)
             .into_iter()
@@ -452,8 +468,10 @@ impl Area for Left {
             })
             .collect();
         let mine = nova.see::<Mine>();
-        let (held, knows) = (!mine.highs.is_empty(), asks.iter().all(|(id, high)| mine.asks.get(id) == Some(high)));
-        if held || !knows {
+        let held = !mine.highs.is_empty();
+        // Only what is new: whatever is handed over asks for one more picture, and so the pointer in the list asked for all of them.
+        let new = |(id, high): &(ThingId, u32)| mine.asks.get(id) != Some(high) || held && !mine.highs.contains_key(id);
+        if asks.iter().any(new) {
             soon(doc, move |n| {
                 let mine = n.quiet::<Mine>();
                 if held {
@@ -573,7 +591,7 @@ impl Area for Away {
 
     fn fit(&mut self, doc: &mut Document, nova: &Nova) {
         if let Some(list) = self.rest.filter(|list| doc.items_pending(*list)) {
-            bind_settled(doc, list, nova, &nova.desk.put_by());
+            bind_settled(doc, list, nova, &nova.desk.put_by(), false);
         }
     }
 }
@@ -646,12 +664,17 @@ fn visible(doc: &mut Document, host: NodeId, nova: &Nova, lines: &[Line]) -> Nod
     if let Some(i) = naming {
         doc.reveal_item(list, i, ScrollBlock::Nearest);
     }
-    bind(doc, list, nova);
+    bind(doc, list, nova, true);
     list
 }
 
-fn bind(doc: &mut Document, list: NodeId, nova: &Nova) {
+/// The rows in sight, and a few. `drawn`: something changed in the list. Else one only scrolls, and those that stand there are
+/// as they were: to build each of them anew for every turn of the wheel was most of what that cost.
+fn bind(doc: &mut Document, list: NodeId, nova: &Nova, drawn: bool) {
     doc.bind_item_rows(list, |doc, i, _, old| {
+        if let Some(at) = old.filter(|_| !drawn) {
+            return at;
+        }
         let at = old.unwrap_or_else(|| doc.create(Tag::Div));
         let line = nova.desk.left()[i];
         doc.toggle_class(at, "line", true);
@@ -679,12 +702,16 @@ fn long(doc: &mut Document, host: NodeId, nova: &Nova, all: &[ThingId]) -> NodeI
     if let Some(i) = naming {
         doc.reveal_item(list, i, ScrollBlock::Nearest);
     }
-    bind_settled(doc, list, nova, all);
+    bind_settled(doc, list, nova, all, true);
     list
 }
 
-fn bind_settled(doc: &mut Document, list: NodeId, nova: &Nova, all: &[ThingId]) {
+/// As `bind`.
+fn bind_settled(doc: &mut Document, list: NodeId, nova: &Nova, all: &[ThingId], drawn: bool) {
     doc.bind_item_rows(list, |doc, i, _, old| {
+        if let Some(at) = old.filter(|_| !drawn) {
+            return at;
+        }
         let at = old.unwrap_or_else(|| doc.create(Tag::Div));
         doc.toggle_class(at, "line", true);
         doc.toggle_class(at, "holds", true);
@@ -784,13 +811,18 @@ fn page(doc: &mut Document, at: NodeId, nova: &Nova, tab: &Open, alike: bool) ->
     let (id, name) = (tab.id, tab.look.name);
     let live = tab.main.thing().filter(|it| pages::listens(nova, Some(*it)));
     let whose = tab.main.thing().filter(|_| alike).and_then(|it| pages::whose(nova, it));
-    let called = marks::listed(&[name, whose.as_deref().unwrap_or_default()]);
+    // One without a title is called like its site, and its address says that too: then the address is its one name.
+    let (name, whose) = match &whose {
+        Some(it) if it.starts_with(name) => (&**it, None),
+        it => (name, it.as_deref()),
+    };
+    let called = marks::listed(&[name, whose.unwrap_or_default()]);
     ui!(retain doc, at =>
         <div class="opened" class:on={tab.here} class:lives={live.is_some()}
             on:pointerdown={move |doc: &mut Document, ev: &mut Event| if ev.button == PointerButton::Auxiliary { hand(doc, move |n| top::close(n, id)) }}>
             <button id={format!("web-{id}")} class="opened-go" tabindex="-1" title={called.clone()} aria-label={marks::heard(nova, tab.main.thing(), &called, tab.look.sign)} aria-current={tab.here.then_some("page")}
                 on:click={press(move |n| leads(n, |d| d.go_tab(id)))}>
-                {|doc: &mut Document, at| top::sign(doc, at, nova, tab.main, tab.needs_you)}<span class="fades" class:grows={whose.is_none()}>{name}</span>if let Some(it) = &whose { <span class="opened-whose fades from-right">{it}</span> }
+                {|doc: &mut Document, at| top::sign(doc, at, nova, tab.main, tab.needs_you)}<span class="fades" class:grows={whose.is_none()}>{name}</span>if let Some(it) = whose { <span class="opened-whose fades from-right">{it}</span> }
             </button>
             if let Some(it) = live { {|doc: &mut Document, at| pages::live(doc, at, nova, Some(it))} }
             <button class="icon small opened-shut" tabindex="-1" aria-label={format!("Close {called}")} on:click={press(move |n| top::close(n, id))}><i:x/></button>
@@ -924,6 +956,8 @@ fn crew(doc: &mut Document, at: NodeId, all: &[(ThingId, Fares)], away: bool) ->
 /// computer stand under it. With three the project stands over it, with a word at its end when the person has to come, and
 /// under it the computer and the time.
 fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -> NodeId {
+    #[cfg(test)]
+    BUILT.set(BUILT.get() + 1);
     let Some(entry) = nova.desk.entry(id) else { return at };
     let (lines, settled) = (nova.desk.lines(), place == Place::Settled);
     let tile = slim(nova) && !settled;
@@ -952,7 +986,9 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     };
     // With three lines, and with two when nothing better is to be said. With one the sign says it alone (decided 88), and the card
     // has the word. What works has a light that goes round, and what rests has its dot.
+    let left = Some(&*entry.left).filter(|it| !it.is_empty() && !settled);
     let word = match sign {
+        _ if let Some(left) = left => left,
         Sign::NeedsYou | Sign::New | Sign::Stopped | Sign::Waits if !settled => stands,
         _ => "",
     };
@@ -977,6 +1013,19 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let wants = Some(wants).filter(|it| turn && !it.is_empty() && ![state, stands, entry.name].contains(it));
     let stands = if turn || sign == Sign::Waits { "" } else { stands };
     let stands = if says_it(stands) { "" } else { stands };
+    // With one line there is no more room for it.
+    let is_there =
+        || nova.desk.thing(id).and_then(|it| it.elsewhere.as_ref()).is_some_and(|it| it.way == Leaving::Went);
+    let stands = match left {
+        Some(_) if lines == Lines::One && !tile => {
+            if is_there() {
+                "Went on"
+            } else {
+                "Goes"
+            }
+        }
+        _ => stands,
+    };
     let word = if says_it(word) { "" } else { word };
     // What it asks, what went wrong and its last words say that themselves.
     let says = if wants.is_some() { "" } else { word };
@@ -992,7 +1041,9 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let project = Some(entry.project).filter(|it| !said && *it != words::NO_PROJECT);
     // With nothing before it the computer begins its line. Whoever waits or has something to say has the line for that.
     let two = gone.is_some() && nova.desk.stands_alike(id, &alike);
-    let works_there = two || sign != Sign::Waits && wants.is_none();
+    // It has all of the line, or a long name would leave half a word of it.
+    let whole_line = sign == Sign::Waits || left.is_some();
+    let works_there = two || !whole_line && wants.is_none();
     let whole_asks = wants.filter(|_| as_much == Says::Whole && !two);
     let alone = says.is_empty() && wants.is_none() && project.is_none() && !counts;
     let with = rooms::of(nova, id).map_or(String::new(), |room| format!("shared with {}", rooms::names(room)));
@@ -1101,7 +1152,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                 if lines == Lines::Three {
                     <span class="works-in">
                         // For whom it waits has all of the line.
-                        if sign == Sign::Waits && !word.is_empty() { <span class="comes-for grows fades">{word}</span> }
+                        if whole_line && !word.is_empty() { <span class="comes-for grows fades">{word}</span> }
                         else {
                             <span class="grows fades">{project.unwrap_or_default()}</span>
                             if !word.is_empty() { <span class="comes-for">{word}</span> }
@@ -1123,9 +1174,8 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                 } else if lines == Lines::Two {
                     <span class="works-in">
                         if !alone { <span class="grows where-it-works">
-                            if !says.is_empty() { <span class="how" class:fades={sign == Sign::Waits}>{says}</span> }
-                            // For whom it waits has all of the line, or a long name would leave half a word of it.
-                            if sign == Sign::Waits {}
+                            if !says.is_empty() { <span class="how" class:fades={whole_line}>{says}</span> }
+                            if whole_line {}
                             else if let Some(wants) = wants { <span class="wants fades">{wants}</span> }
                             else if let Some(name) = project { <span class="fades">{name}</span> }
                         </span> }

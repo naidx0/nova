@@ -1,7 +1,10 @@
 use super::*;
 use windows_sys::Win32::{
     Foundation::FILETIME,
-    System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+    System::{
+        JobObjects::IsProcessInJob,
+        Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+    },
 };
 
 #[test]
@@ -11,19 +14,72 @@ fn cmd_reads_a_quoted_command_and_its_second_part() {
     assert_eq!(pty.wait.done(), Some(42));
 }
 
+/// PowerShell 7 comes from the Store of Windows on many computers. There the first terminal opened, and as long as it was open
+/// no other one: "Access is denied".
+#[test]
+fn a_second_program_of_the_store_opens_beside_the_first() {
+    let store = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("Microsoft/WindowsApps");
+    // How winget ends is its own matter: two at once can get in each other's way.
+    let known: [(_, &[&str], _); 2] =
+        [("pwsh.exe", &["-NoProfile", "-Command", "exit 42"], Some(42)), ("winget.exe", &["--version"], None)];
+    let mut tried = 0;
+    for (name, args, code) in known {
+        let (program, args) = (store.join(name), args.iter().map(OsString::from).collect());
+        if !program.is_file() {
+            continue;
+        }
+        let shell = Shell { program, args, login: false, folder: None };
+        let opens = || start(&shell, Size { cols: 80, rows: 24 }).unwrap_or_else(|no| panic!("{name}: {no}"));
+        let (first, second) = (opens(), opens());
+        let within = |it: &Pty, of: &Pty| {
+            let mut inside = -1;
+            let (process, job) = (it.hold.process.as_raw_handle(), of.hold._job.as_raw_handle());
+            // SAFETY: both handles are open as long as the two are borrowed.
+            done(unsafe { IsProcessInJob(process, job, &raw mut inside) }).unwrap();
+            inside
+        };
+        let each = [within(&first, &first), within(&second, &second), within(&first, &second), within(&second, &first)];
+        assert_eq!(each, [1, 1, 0, 0], "{name}: each is in its own job");
+        for pty in [first, second] {
+            let mut output = pty.output;
+            std::thread::spawn(move || std::io::copy(&mut output, &mut std::io::sink()));
+            let ended = pty.wait.done();
+            assert!(code.is_none() || ended == code, "{name} ended with {ended:?}");
+        }
+        tried += 1;
+    }
+    assert!(tried > 0 || std::env::var_os("CI").is_none(), "nothing of the Store is on this computer");
+}
+
+/// Only those begin asleep. A folder can have that name without being one of Windows.
+#[test]
+fn what_lies_in_a_folder_of_that_name_is_not_of_the_store_by_that() {
+    let folder = std::env::temp_dir().join(format!("nova-store-{}/WindowsApps", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let (own, name) = (folder.join("cmd.exe"), folder.join("name.exe"));
+    std::fs::copy(std::env::var_os("COMSPEC").unwrap(), &own).unwrap();
+    std::fs::write(&name, "").unwrap();
+    let packed = PathBuf::from("C:/Program Files/windowsapps/Microsoft.PowerShell_7.7.1.0_x64__8wekyb3d8bbwe/pwsh.exe");
+    let each = [&own, &name, &packed].map(|it| of_the_store(it));
+    std::fs::remove_dir_all(folder.parent().unwrap()).unwrap();
+    assert_eq!(each, [false, true, true]);
+}
+
 /// Not a test: the program that `a_shell_that_only_begins_ends_with_nova` ends in the middle.
 #[test]
 fn begins_shells_and_is_killed() {
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
-    if std::env::var_os("NOVA_BEGINS_SHELLS").is_none() {
+    let Some(begun) = std::env::var("NOVA_BEGINS_SHELLS").ok().and_then(|it| it.parse().ok()) else {
         return;
+    };
+    let (says, said) = std::sync::mpsc::channel();
+    for says in std::iter::repeat_n(says, 12) {
+        std::thread::spawn(move || {
+            says.send(start(&Shell::of(Some("cmd /d /q"), None), Size { cols: 152, rows: 33 }).unwrap())
+        });
     }
-    let shell = Shell::of(Some("cmd /d /q"), None);
-    let all: Vec<_> = std::thread::scope(|scope| {
-        let all: Vec<_> = (0..12).map(|_| scope.spawn(|| start(&shell, Size { cols: 152, rows: 33 }))).collect();
-        all.into_iter().map(|it| it.join().unwrap().unwrap()).collect()
-    });
-    assert_eq!(all.len(), 12);
+    let all: Vec<_> = said.iter().take(begun).collect();
+    assert_eq!(all.len(), begun);
     // SAFETY: this program ends itself, as the Task Manager would.
     unsafe { TerminateProcess(GetCurrentProcess(), 7) };
 }
@@ -50,10 +106,11 @@ fn born_as(id: u32) -> Option<u64> {
 #[test]
 fn a_shell_that_only_begins_ends_with_nova() {
     let me = std::env::current_exe().unwrap();
-    let kills = |_| {
+    // The first ones when all twelve have begun, the others in the middle of that.
+    let kills = |n| {
         let mut nova = std::process::Command::new(&me)
             .args(["--exact", "pty::windows::tests::begins_shells_and_is_killed"])
-            .env("NOVA_BEGINS_SHELLS", "1")
+            .env("NOVA_BEGINS_SHELLS", if n < 8 { "12" } else { "1" })
             .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();
@@ -62,7 +119,7 @@ fn a_shell_that_only_begins_ends_with_nova() {
     };
     // As long as these are held, nobody else gets the number of one. But it can have had one before, and what that
     // started and left behind still names it: a helper of the compiler was counted here. That is older than ours.
-    let ended: Vec<_> = (0..8).map(kills).collect();
+    let ended: Vec<_> = (0..16).map(kills).collect();
     let since: Vec<_> = ended.iter().map(|it| (it.id(), born(it).expect("when it was started"))).collect();
     let ours = |id, parent| {
         let nova = since.iter().find(|it| it.0 == parent);
@@ -87,7 +144,6 @@ fn a_shell_that_only_begins_ends_with_nova() {
 #[test]
 fn what_was_opened_from_a_shell_outlives_it() {
     use std::io::{Read, Write};
-    use windows_sys::Win32::System::JobObjects::IsProcessInJob;
     let mut pty = start(&Shell::of(Some("powershell -NoProfile"), None), Size { cols: 120, rows: 30 }).unwrap();
     let (says, said) = std::sync::mpsc::channel();
     let mut output = pty.output;

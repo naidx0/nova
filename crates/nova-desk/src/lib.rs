@@ -9,16 +9,19 @@ mod absent;
 pub mod accounts;
 mod acts;
 pub mod adds;
+pub mod attached;
 mod away;
 mod batches;
 mod behind;
 pub mod brings;
 mod bundles;
+mod by_hand;
 pub mod came;
 mod card;
 pub mod carry;
 mod chart;
 mod chat;
+pub mod cites;
 mod command;
 pub mod connected;
 mod control;
@@ -48,6 +51,7 @@ mod kept;
 mod keys;
 pub mod known;
 mod leans;
+pub mod leaving;
 mod letters;
 mod line;
 mod list;
@@ -114,7 +118,7 @@ pub use card::{Button, Card, Goes, Letter, Press, Shows, letter, sends};
 pub use chart::{Did, Dot, SOURCE};
 pub use chat::{AGAIN as START_AGAIN, Command as Runs, File, Hand, Helper, Part, RowId, Splice, Thinks, ink, then};
 pub use control::{Done, ways};
-pub use does::{BROKE, CanDo, Doable, Where, telling};
+pub use does::{BROKE, CanDo, Doable, IMPORT, Where, telling};
 pub use drafts::With;
 pub use eight::Leaves;
 pub use find::Hit;
@@ -169,7 +173,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use taste::Taste;
-pub use taste::{DOORS, GAVE, Ground, SHARED, SignIns};
+pub use taste::{DOORS, GAVE, Ground, MARKS, SHARED, SignIns};
 pub use unused::{Closed, WentAway};
 use uuid::Uuid;
 
@@ -456,6 +460,8 @@ pub(crate) struct Host {
     library_short: bool,
     /// How often agents used the services there, once somebody asked.
     server_uses: Option<nova_model::ServerUses>,
+    /// What only some of its agents have as skills.
+    own_skills: Option<nova_model::OwnSkills>,
     /// What the engine found there for these words.
     found: (String, Vec<nova_model::Piece>),
     /// It is too old to put away what nobody uses.
@@ -475,6 +481,8 @@ pub(crate) struct Host {
     /// How many had not said how they are the last time, and how often that was so with nothing new.
     silent: (usize, u8),
     changed: bool,
+    /// Another plan is put away than its list on the disk says.
+    off: bool,
     looked: Looked,
     /// Since when its line is being made.
     coming: Ms,
@@ -546,6 +554,8 @@ enum Asked {
     /// The engine here was told which extensions and settings there are.
     CarryTold,
     ServerUses,
+    /// Whether some are to come.
+    OwnSkills(bool),
     SignIn(ServerId),
     Check(Of),
     /// The files of this project or folder, for the box of the thread that somebody began to write in. Until they come the
@@ -582,6 +592,8 @@ enum Asked {
     Hops(ThingId, Option<u64>),
     /// Where the work of this helper can go on.
     Places(ThingId),
+    /// Where all of this session can go on.
+    Elsewhere(ThingId),
 }
 
 /// Ids out of the time and the luck the app gave.
@@ -614,6 +626,7 @@ pub struct Desk {
     luck: Luck,
     outs: Vec<Out>,
     came: came::Came,
+    files: attached::Files,
     writes: wrote::Writes,
     to_agents: went::Given,
     /// Files on their way to another computer, and where those that arrived lie here.
@@ -622,6 +635,7 @@ pub struct Desk {
     /// Where the work of those in sight can go on, as the engine says, with how all stood when it was asked.
     goes_to: HashMap<ThingId, ((u64, Vec<Reach>), Option<Vec<nova_model::Place>>)>,
     rooms: relay::Rooms,
+    goes_where: leaving::Where,
     /// Of those that work on another computer: which one has the session that sent them, how far it knows them to be, and since
     /// when it hears nothing from there.
     sent_far: HashMap<ThingId, (usize, nova_model::Relay, Option<Ms>)>,
@@ -637,6 +651,8 @@ pub struct Desk {
     plugin_query: u64,
     /// This computer said which it has.
     pub(crate) plugins_known: bool,
+    /// They were asked for before its engine was there.
+    pub(crate) plugins_late: bool,
     /// The question behind that.
     adding: u64,
     visits: std::collections::VecDeque<(ServerId, nova_model::servers::Visit)>,
@@ -655,6 +671,8 @@ pub struct Desk {
     /// What the host said about rows that have something laid over them.
     under: HashMap<Uuid, Option<Said>>,
     slips: BTreeMap<Uuid, Slip>,
+    /// The empty halves that are a whole new tab: they offer none that is open.
+    whole_halves: HashSet<ThingId>,
     /// What each act that waits is about.
     acts: HashMap<ActId, Uuid>,
     seq: u64,
@@ -1172,6 +1190,7 @@ impl Desk {
     /// Observe live changes of mark kind before each row takes effect, including several in one write.
     pub fn hear_with(&mut self, road: &str, down: Down, changed: &mut dyn FnMut(&Self, ThingId, Mark, Mark)) {
         let Some(h) = self.hosts.iter().position(|h| h.road.as_deref() == Some(road)) else { return };
+        let down = if road == HERE { down } else { self.of_another(h, down) };
         if let Down::Welcome { host, start, nova, .. } = down {
             return self.welcome(h, host, start, nova);
         }
@@ -1247,8 +1266,15 @@ impl Desk {
                 (host.since, host.changed) = (host.start.map(|it| Since::heard(it, host.since, rev, anew)), true);
                 host.half |= !host.there;
                 self.told = true;
+                let off = |it: &Thing| self.thing(it.id).is_some_and(|had| had.plan_off != it.plan_off);
+                let off = rows.iter().any(|row| matches!(row, Said::Thing(it) if off(it)));
+                self.hosts[h].off |= off;
                 rows.into_iter().for_each(|row| self.row_in(h, row, changed));
                 self.list_heard(h);
+                // Whoever kills the window has read that it is put away: the next one does not ask about it again.
+                if off && self.hosts[h].there {
+                    self.keep_host(h);
+                }
             }
             // Asked before it was known that another computer has it.
             Down::Items { thing, .. } | Down::NotOpen { thing, .. } | Down::Grow { thing, .. }
@@ -1357,6 +1383,43 @@ impl Desk {
             self.came_lost(h);
             self.reached(h);
         }
+    }
+
+    /// An engine says "this computer" and means its own. What it says itself is read here with its name. What a person or an
+    /// agent wrote stays as it is.
+    fn of_another(&self, h: usize, mut down: Down) -> Down {
+        let named = |all: &mut [&mut String]| {
+            let of_it = |it: &&mut &mut String| it.contains("this computer") || it.contains("This computer");
+            for it in all.iter_mut().filter(of_it) {
+                **it = words::of_another(it, &self.nick(h));
+            }
+        };
+        match &mut down {
+            // Its name stands beside that already.
+            Down::Bye { words } => *words = words.replace("on this computer", "there"),
+            Down::Done { outcome: nova_model::Outcome::No(no), .. } | Down::NotOpen { no, .. } | Down::Got { got: Err(no), .. } => {
+                named(&mut [&mut no.words]);
+            }
+            Down::Got { got: Ok(Got::Checked(it)), .. } => named(&mut [&mut it.words]),
+            Down::Rows { rows, .. } => {
+                for row in rows {
+                    if let Said::Decision(it) = row
+                        && it.source == "trouble"
+                    {
+                        named(&mut [&mut it.title, &mut it.why]);
+                    }
+                }
+            }
+            Down::Items { items, .. } => {
+                for item in items {
+                    if let Body::Ended(nova_model::Ended { why: nova_model::Why::Failed(words), .. }) = &mut item.body {
+                        named(&mut [words]);
+                    }
+                }
+            }
+            _ => {}
+        }
+        down
     }
 
     /// Its link ended, or never came about.
@@ -1506,8 +1569,8 @@ impl Desk {
             gone.sort_unstable();
             gone.into_iter().for_each(|id| self.put_host(id, h, None));
             self.hosts[h].changed = true;
-            self.keep_host(h);
         }
+        self.keep_host(h);
         // Even a partial list can have removed a thread. Only now can its draft enter the inbox.
         self.stale = true;
         self.drafts_listed(h);
@@ -1659,6 +1722,7 @@ impl Desk {
                     if matches!(b.kind, Kind::Page { .. } | Kind::Terminal { .. }) && !known {
                         let was = self.places.now;
                         self.places.behind.remove(&thing);
+                        self.places.lent.retain(|it| *it != thing);
                         self.places.take_out(&[thing], false);
                         self.begin_anew(was);
                     }
@@ -1721,8 +1785,13 @@ impl Desk {
                     self.show(Show::Box(thing));
                     self.chats.iter_mut().filter(|it| it.thing == thing).for_each(Chat::touch_names);
                 }
-                if (a.again, a.plan_off) != (b.again, b.plan_off) {
+                if (a.again, a.plan_off, &a.elsewhere) != (b.again, b.plan_off, &b.elsewhere) {
                     self.show(Show::Box(thing));
+                }
+                if a.elsewhere != b.elsewhere {
+                    // Its row says where it went, and can be another height for that.
+                    self.stale = true;
+                    self.show(Show::Thing(thing));
                 }
                 if a.nick != b.nick {
                     // It stands on every session of that computer, and where computers are listed.
@@ -1853,7 +1922,9 @@ impl Desk {
             if (is_silent || stale)
                 && let Some(before) = host.agents.iter().find(|old| old.name == it.name && !old.silent())
             {
-                *it = before.clone();
+                // The check asked nothing about its other accounts.
+                let accounts = it.accounts.take().filter(|_| !is_silent).or_else(|| before.accounts.clone());
+                *it = AgentInfo { accounts, ..before.clone() };
             }
         }
         host.silent = (silent, if silent == host.silent.0 { host.silent.1.saturating_add(1) } else { 0 });
@@ -1952,6 +2023,7 @@ impl Desk {
             (Asked::CarryTold, _) => {}
             (Asked::Server, got) => self.server_came(id, got),
             (Asked::ServerUses, got) => self.server_uses_came(h, got),
+            (Asked::OwnSkills(comes), got) => self.own_skills_came(h, comes, got),
             (Asked::Plans, got) => {
                 if let Ok(Got::Plans(all)) = got {
                     self.hosts[h].plans = all;
@@ -2037,6 +2109,7 @@ impl Desk {
             (Asked::SignIn(_), Ok(_)) => self.say_note("Update Nova on this computer to sign in."),
             (Asked::Hops(work, before), got) => self.letters_came(work, before, got),
             (Asked::Places(thing), got) => self.places_came(thing, got),
+            (Asked::Elsewhere(thing), got) => self.elsewhere_came(thing, got),
             (Asked::Check(part), got) => self.checked(h, id, part, got),
             (Asked::Whole(thing), got) => {
                 let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing) else { return };
@@ -2091,7 +2164,7 @@ impl Desk {
             (Asked::Bring(id, end), got) => self.gift_came(id, end, got),
             // Its row says it already.
             (Asked::SignIn(id), Err(no))
-                if self.over() == Over::Settings
+                if self.sees_connections()
                     && self
                         .server(id)
                         .is_some_and(|it| it.works == nova_model::servers::Works::No(no.words.clone())) => {}
@@ -2123,6 +2196,11 @@ impl Desk {
     }
 
     // Where the person is.
+
+    /// The page Connections is in sight, and nothing lies over it.
+    pub fn sees_connections(&self) -> bool {
+        self.over() == Over::Nothing && self.tab().is_some_and(|tab| tab.views().contains(&View::Connections))
+    }
 
     /// What the pane with the keyboard shows.
     pub fn front(&self) -> View {
@@ -2318,9 +2396,11 @@ impl Desk {
         self.places.away.extend(away);
     }
 
-    /// An empty new tab goes when the person has left it. From the Inbox, from Nova and from Usage they come back to it.
+    /// An empty new tab goes when the person has left it. From the Inbox, from Nova, from Usage and from Connections they come back to it.
     fn leaves_blank(&mut self) {
-        let left = |it: &&Tab| it.front() != View::Usage && !self.is_novas(it) && !self.places.walks();
+        let left = |it: &&Tab| {
+            !matches!(it.front(), View::Usage | View::Connections) && !self.is_novas(it) && !self.places.walks()
+        };
         let Some(here) = self.places.here().filter(left) else { return };
         let here = here.id;
         let left = self.places.tabs.iter().filter(|it| it.id != here && self.is_blank(it)).map(|it| it.id);
@@ -2333,6 +2413,7 @@ impl Desk {
         self.stale = true;
         // Also when it is in front already, but behind that.
         self.put_over(Over::Nothing);
+        self.takes_hold(view);
         match view {
             View::Control => self.places.control(),
             View::Thing(_) if self.apart.is_some() => self.go_in_a_tab(view),
@@ -2377,8 +2458,8 @@ impl Desk {
             // It comes only with its address: `opens_allow`.
             View::New(_) | View::Allow(_) => {}
             // Only looked at: an empty tab is still there when it is closed.
-            View::Usage if self.places.restore(view) => {}
-            View::Usage => self.places.open(view, Strip::Agent, None, false),
+            View::Usage | View::Connections if self.places.restore(view) => {}
+            View::Usage | View::Connections => self.places.open(view, Strip::Agent, None, false),
         }
     }
 
@@ -2671,6 +2752,7 @@ impl Desk {
     /// The person chose a tool by its tab.
     pub fn choose_tool(&mut self, view: View) {
         self.stale = true;
+        self.takes_hold(view);
         self.places.find(view);
     }
 
@@ -2724,7 +2806,7 @@ impl Desk {
     pub(crate) fn can_reopen(&mut self, view: View) {
         let of = self.places.tab_of(view).and_then(|tab| self.whose_side(tab, tab.pane_of(view)?));
         if let Some(of) = of.filter(|_| !matches!(view, View::New(_) | View::Inbox(_))) {
-            self.places.closed_tool(view, View::Thing(of), self.now);
+            self.places.closed_tool(view, View::Thing(of), self.now, false);
         }
     }
 
@@ -2780,6 +2862,7 @@ impl Desk {
                 self.places.behind.insert(id);
             }
             self.back_beside(from, id);
+            self.lends(id);
             return self.shows_asked(id);
         }
         if self.goes_behind(from, id) {
@@ -2787,12 +2870,16 @@ impl Desk {
             return;
         }
         self.places.open(view, self.strip(view), None, false);
+        self.lends(id);
     }
 
     /// Its agent opened an address that it has already. The page stands where it stood.
     fn opened_again(&mut self, page: ThingId) {
         let Some(from) = self.thing(page).and_then(|it| it.from) else { return };
         self.stale = true;
+        if self.places.lent.contains(&page) {
+            self.lends(page);
+        }
         if !self.goes_behind(from, page) {
             self.places.behind.remove(&page);
         }
@@ -2884,6 +2971,17 @@ impl Desk {
     /// The project a thread is in or, on an empty page, would be made in: what was chosen there, that of the first
     /// thing beside it, or of where the person came from.
     pub fn project_of(&self, thing: ThingId) -> Option<WorkspaceId> {
+        let usual = || {
+            let its = self.places.tab_of(View::New(thing))?.project?;
+            // It can stand on another computer than the last one, where nobody answers now.
+            let there = self.host_of(its.0).is_none_or(|h| h == self.host_for(thing));
+            (there && self.thing(ThingId(its.0)).is_none()).then_some(its)
+        };
+        self.project_chosen(thing).or_else(usual)
+    }
+
+    /// The same without the project of where the person came from, which nobody chose for this one.
+    pub(crate) fn project_chosen(&self, thing: ThingId) -> Option<WorkspaceId> {
         // Nothing can be started in a room of somebody else.
         let mine = |t: ThingId| self.rows.get(&t.0).is_some_and(|r| !self.hosts[r.h].room());
         // Nova itself is in none, and so is what it starts by itself: that has the id of Nova where a project stands.
@@ -2893,7 +2991,7 @@ impl Desk {
         let tab = self.places.tab_of(View::New(thing));
         let beside = || tab?.views().into_iter().filter_map(View::thing).find_map(of);
         let chosen = || self.slips.get(&thing.0)?.project.filter(real);
-        of(thing).or_else(chosen).or_else(beside).or_else(|| tab?.project.filter(real))
+        of(thing).or_else(chosen).or_else(beside)
     }
 
     pub fn go_tab(&mut self, id: TabId) {
@@ -3018,7 +3116,11 @@ impl Desk {
         let own = |it: &View| matches!(self.runs_in(*it), Some(holds::GoesOn::Own { .. }));
         let goes_on: Vec<_> = views.into_iter().filter(|it| own(it) || tab.is_only(only)).collect();
         goes_on.into_iter().for_each(|it| self.tells_going_on(self.runs_in(it)));
+        let back = self.places.leads_to_control(id);
         self.places.close(id, again.then_some(self.now));
+        if back {
+            return self.go(View::Control);
+        }
         self.begin_anew(was);
     }
 
@@ -3089,7 +3191,10 @@ impl Desk {
             (_, Onto::Tab(id)) | (Hold::Tab(id), _) => self.places.tab(id).map(Tab::front),
             _ => None,
         };
-        [Some(view), onto_tab].into_iter().flatten().for_each(|it| self.keep_tab(it));
+        for it in [Some(view), onto_tab].into_iter().flatten() {
+            self.takes_hold(it);
+            self.keep_tab(it);
+        }
         if let Some((tool, talk)) = self.into_side(held, onto) {
             self.places.take_out(&[tool], false);
             self.stand_beside(talk, View::Thing(tool), true);
@@ -3133,6 +3238,7 @@ impl Desk {
     pub fn run(&mut self, command: Command) {
         match command {
             Command::New(strip) => drop(self.new_tab(strip)),
+            Command::NewHere => self.new_here(),
             // The window has a place for it beside a session, and that is no matter of the desk.
             Command::Control | Command::Inbox => self.go(View::Control),
             Command::Settings if self.over() == Over::Settings => self.put_over(Over::Nothing),
@@ -3501,6 +3607,12 @@ impl Desk {
         }
     }
 
+    /// The line that was pressed last, when it had one step alone, and that step: it stands where the line stood. The row of the line
+    /// can be there all the same, for another step of its part.
+    pub fn gave_place(&self, thing: ThingId) -> Option<(RowId, RowId)> {
+        self.chat(thing)?.gave_place()
+    }
+
     /// When the program of this session made its memory shorter last, as far as that is here.
     pub fn shortened(&self, thing: ThingId) -> Option<Ms> {
         let is = |it: &&nova_model::Item| matches!(&it.body, Body::Note(it) if it == nova_model::SHORTENED);
@@ -3527,6 +3639,11 @@ impl Desk {
         if let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing) {
             chat.stand(from);
         }
+    }
+
+    /// What its computer has to tell of this talk is still on its way.
+    pub fn catches_up(&self, thing: ThingId) -> bool {
+        self.chat(thing).is_some_and(Chat::lacks)
     }
 
     /// Whether anything stands in this talk at that place or behind it.
@@ -3596,6 +3713,12 @@ impl Desk {
     pub fn plan_now(&self, thing: ThingId) -> Option<(ItemId, &Plan)> {
         self.around(thing).now?;
         self.chat(thing)?.plan_now()
+    }
+
+    /// The list of a turn that is not over, also while that waits for an answer. It comes into the talk with the end.
+    pub fn list_now(&self, thing: ThingId) -> Option<ItemId> {
+        let goes_on = self.around(thing).now.is_some() || !self.questions(thing).is_empty();
+        self.chat(thing).filter(|_| goes_on)?.plan_now().map(|it| it.0)
     }
 
     /// Who helps with what goes on there: threads it started for this and helpers of its own program, the oldest first.
@@ -4400,11 +4523,14 @@ impl Desk {
             && std::mem::take(&mut host.changed)
             && let Some((name, bytes)) = self.list(h)
         {
-            self.outs.push(Out::Keep { name, bytes: Some(bytes), now: false });
+            // The press goes from the disk with the answer, and at once. What came of it has to be there before that.
+            let now = std::mem::take(&mut self.hosts[h].off);
+            self.outs.push(Out::Keep { name, bytes: Some(bytes), now });
         }
     }
 
-    /// What is known of each computer now, as it is kept. On the disk is what it was when that was reached last.
+    /// What is known of each computer now, as it is kept. On the disk is what it was when that was reached last, or
+    /// when a plan was put away.
     pub fn lists(&self) -> impl Iterator<Item = (String, Vec<u8>)> {
         (0..self.hosts.len()).filter_map(|h| self.list(h))
     }
@@ -4576,7 +4702,8 @@ impl Desk {
         let mut order: HashMap<_, _> = near.iter().enumerate().map(|(i, &id)| (id, (i, None))).collect();
         for at in 0..self.chats.len() {
             let thing = self.chats[at].thing;
-            if !near[..front].contains(&thing) {
+            // Who reads further up finds it as they left it. What is over folds where they read the end.
+            if !near[..front].contains(&thing) && self.chats[at].reads_where().is_none() {
                 self.chats[at].left();
                 self.chats[at].hand(Hand::Away);
             }

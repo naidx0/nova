@@ -181,7 +181,9 @@ fn at_the_end_the_last_words_stand_free_above_the_box() {
         let [_, y, _, h] = s.rect(s.one(".row-answer"));
         let [_, end, ..] = s.rect(s.one(".talk-end"));
         let [_, paper, ..] = s.rect(s.one(above));
-        assert!(y + h <= end + 0.5 && end <= paper - 24.0, "{above}: {y} and {h} before {end} over {paper}");
+        // Over the line the last words stand as far as that does over the box (decided 64): `beat_tests`.
+        let air = if above == ".talk-now" { 1.0 } else { 24.0 };
+        assert!(y + h <= end + 0.5 && end <= paper - air, "{above}: {y} and {h} before {end} over {paper}");
         let scroll = s.one(".talk-scroll");
         assert!((s.window.ui.max_scroll(scroll).y - s.window.ui.node(scroll).scroll.y).abs() < 1.0);
     }
@@ -296,8 +298,14 @@ fn what_is_said_over_the_box_stands_on_one_soft_ground() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// So slowly that no eye finds where it begins or ends: in none of these half points more than five of 255.
+fn has_no_edge(dots: &[u8]) -> bool {
+    dots.windows(2).all(|it| (-2..=5).contains(&(i16::from(it[0]) - i16::from(it[1]))))
+}
+
 /// "It should just be a fluid transition": over a talk that is all white the ground comes in small steps, at every place of its
-/// width the same, and further up nothing fades.
+/// width the same. Within one line of the talk that was still an edge for the owner, "aka blur, still looks like a hard cutoff"
+/// (decided 156): it takes four lines now, and further up nothing fades.
 #[test]
 fn over_the_box_the_talk_goes_out_in_one_soft_curve() {
     let mut s = middle("\nplan Read the code, Mend it\nhold");
@@ -309,15 +317,22 @@ fn over_the_box_the_talk_goes_out_in_one_soft_curve() {
     s.shot("curve");
     let ([x, _, w, _], [_, y, ..]) = (s.rect(s.one(".answer")), s.rect(s.one(".talk-now")));
     let image = s.image();
-    let all = [0.0, 0.2, 0.5, 0.8, 1.0].map(|part| downwards(&image, x + w * part, y - 26.0, 33));
+    let all = [0.0, 0.2, 0.5, 0.8, 1.0].map(|part| downwards(&image, x + w * part, y - 104.0, 111));
     for one in &all {
         assert!(one.iter().zip(&all[0]).all(|(a, b)| a.abs_diff(*b) <= 2), "at each place the same: {all:?}");
     }
     let (one, page) = (&all[0], crate::start::page_ground(nova_desk::Ground::Night));
-    assert!(one[..6].iter().all(|it| *it > 250) && (page + 20..=page + 44).contains(one.last().unwrap()), "{one:?}");
-    assert!(is_soft(one), "{one:?}");
-    // The first third of the way is hardly seen.
-    assert!(one[18] > 225 && one[30] > 120, "{one:?}");
+    assert!(one[..12].iter().all(|it| *it > 250) && (page..=page + 30).contains(one.last().unwrap()), "{one:?}");
+    assert!(has_no_edge(one), "{one:?}");
+    // The first third of the way is hardly seen, and a line before what is said there only a shadow of the talk is left.
+    assert!(one[80] > 190 && one[160] < 110, "{one:?}");
+    // Whoever is at the end reads until right over what is said there.
+    let (scroll, far) = (s.one(".talk-scroll"), s.window.ui.max_scroll(s.one(".talk-scroll")).y);
+    s.window.ui.set_scroll(scroll, 0.0, far);
+    s.run(600.0);
+    let [_, y, ..] = s.rect(s.one(".talk-now"));
+    let one = downwards(&s.image(), x + w / 2.0, y - 104.0, 96);
+    assert!(one.iter().all(|it| *it > 250), "{one:?}");
 }
 
 /// Also what stands there by itself, as that a session is settled: the words of the talk ran through it.
@@ -346,19 +361,19 @@ fn a_line_that_stands_alone_over_the_box_is_on_that_ground_too() {
     s.window.ui.add_sheet("bare", &format!("{BARE}{BLANK}"));
     s.run(400.0);
     let ([x, _, w, _], [_, y, ..]) = (s.rect(s.one(".answer")), s.rect(s.one(".talk-settled")));
-    let one = downwards(&s.image(), x + w / 2.0, y - 26.0, 33);
-    assert!(one[0] > 250 && is_soft(&one), "{one:?}");
-    // With nothing there the talk goes on up to the box, and goes out softly over the last 20.
+    let one = downwards(&s.image(), x + w / 2.0, y - 104.0, 111);
+    assert!(one[0] > 250 && has_no_edge(&one), "{one:?}");
+    // With nothing there the talk goes on up to the box, and goes out as softly before that.
     s.window.nova.act(|d| d.settle(thing, false));
     s.until("nothing", |s| s.all(".talk-settled").is_empty());
     s.run(400.0);
     let [_, paper, ..] = s.rect(s.one(".box"));
-    let one = downwards(&s.image(), x + w / 2.0, paper - 30.0, 29);
-    assert!(one[..20].iter().all(|it| *it == 255) && is_soft(&one), "{one:?}");
+    let one = downwards(&s.image(), x + w / 2.0, paper - 104.0, 103);
+    assert!(one[..12].iter().all(|it| *it > 250) && has_no_edge(&one), "{one:?}");
 }
 
 /// "It should just be a fluid transition": also with nothing said over the box, and over a question, no line of the talk is cut in
-/// half. It goes out over 20 before that, and the last words of the talk stand 24 above it.
+/// half. It goes out over four lines before that, and the last words of the talk stand 24 above it.
 #[test]
 fn before_the_box_and_before_a_question_the_talk_goes_out_softly_too() {
     for (then, on) in [("", ".box"), ("\nchoose Refund both, Only tell me", ".question")] {
@@ -369,13 +384,13 @@ fn before_the_box_and_before_a_question_the_talk_goes_out_softly_too() {
         s.window.ui.add_sheet("bare", &format!("{BARE}{BLANK}"));
         s.run(400.0);
         let ([x, _, w, _], [_, y, ..], image) = (s.rect(s.one(".answer")), s.rect(s.one(on)), s.image());
-        let all = [0.0, 0.2, 0.5, 0.8, 1.0].map(|part| downwards(&image, x + w * part, y - 24.0, 23));
+        let all = [0.0, 0.2, 0.5, 0.8, 1.0].map(|part| downwards(&image, x + w * part, y - 104.0, 103));
         for one in &all {
             assert!(one.iter().zip(&all[0]).all(|(a, b)| a.abs_diff(*b) <= 2), "{on}, at each place the same: {all:?}");
         }
         let one = &all[0];
-        assert!(one[..6].iter().all(|it| *it == 255) && is_soft(one), "{on}: {one:?}");
-        assert!(*one.last().unwrap() < 120, "{on}: what goes on there is cut in half, {one:?}");
+        assert!(one[..12].iter().all(|it| *it > 250) && has_no_edge(one), "{on}: {one:?}");
+        assert!(*one.last().unwrap() < 60, "{on}: what goes on there is cut in half, {one:?}");
     }
 }
 
@@ -456,11 +471,11 @@ fn a_wide_page_goes_out_beside_the_box_where_it_does_over_it() {
         let [[x, _, w, _], [left, paper, across, _], [_, y, _, h]] =
             [".inlay", ".box", ".talk"].map(|it| s.rect(s.one(it)));
         assert!(x + 60.0 < left && x + w - 60.0 > left + across, "it goes past the box on both sides");
-        let (image, from) = (s.image(), paper - 70.0);
+        let (image, from) = (s.image(), paper - 150.0);
         let page = crate::start::page_ground(nova_desk::Ground::Night);
         // Where half of it is gone, in points from the first.
         let half = |dots: &[u8]| dots.iter().position(|it| *it < 128).map_or(f32::MAX, |it| it as f32 / 2.0);
-        let over = half(&downwards(&image, left + across / 2.0, from, 72));
+        let over = half(&downwards(&image, left + across / 2.0, from, 152));
         // Outside the round corners of the box nothing of it is left either.
         for (name, at) in [("left", left + 1.0), ("right", left + across - 1.5)] {
             let one = downwards(&image, at, paper + 6.0, 2);
@@ -472,10 +487,10 @@ fn a_wide_page_goes_out_beside_the_box_where_it_does_over_it() {
             [("far left", x + 4.0), ("left", left - 8.0), ("right", left + across + 8.0), ("far right", x + w - 4.0)]
         {
             let one = downwards(&image, at, from, (y + h - from) as usize - 1);
-            let below = one[150..].iter().max().unwrap();
+            let below = one[310..].iter().max().unwrap();
             let left = one.last().unwrap();
             if one[0] != 255
-                || !is_soft(&one)
+                || !has_no_edge(&one)
                 || (half(&one) - over).abs() > 3.0
                 || !(page + 20..=page + 62).contains(below)
                 || *left > page + 14
@@ -873,10 +888,11 @@ fn an_earlier_page_leaves_novas_words_visible_to_the_box() {
         let row = s.one(".messenger .talk-rows");
         s.window.ui.set_style(row, "background: white");
         s.run(300.0);
-        // On its page it goes out over the last 20, as it does with nothing there.
-        let last = if beside { y - 22.0 } else { y - 4.0 };
+        // On its page it goes out over four lines before the box, as it does with nothing there, and beside the sign one still
+        // sees it.
+        let (last, least) = if beside { (y - 100.0, 70) } else { (y - 4.0, 140) };
         let light = grounds(&mut s, ".messenger .talk-row", &[(x + 56.0, last), (x + 56.0, sy)]);
-        assert!(light.iter().all(|px| px.0[0] > 140), "beside {beside}: {light:?}");
+        assert!(light[0].0[0] > 140 && light[1].0[0] > least, "beside {beside}: {light:?}");
         s.window.ui.set_style(row, "");
         s.run(200.0);
     }
@@ -900,7 +916,8 @@ fn novas_talk_goes_on_behind_its_box_too() {
         let paper = s.window.ui.query_all_in(s.one(".messenger"), ".box").unwrap()[0];
         let [x, y, _, h] = s.rect(paper);
         // Before the soft ground over the box begins, and beside it between that and the one under it.
-        let at = grounds(&mut s, ".messenger .talk-row", &[(x + 60.0, y - 22.0), (x - 3.0, y + h / 2.0)]);
+        let over = if beside { y - 100.0 } else { y - 22.0 };
+        let at = grounds(&mut s, ".messenger .talk-row", &[(x + 60.0, over), (x - 3.0, y + h / 2.0)]);
         assert!(at.iter().all(|it| it.0[0] > 110), "beside {beside}: {at:?}");
         assert!(is_over(&mut s, x + 60.0, y + h / 2.0, ".box"));
         assert!(read(&mut s, ".messenger .model") >= 4.5, "beside {beside}");
@@ -935,7 +952,11 @@ fn no_letters_stand_beside_what_comes_out_of_the_box() {
             s.run(600.0);
             let [x, y, w, h] = s.rect(s.one(panel));
             let [words, ..] = s.rect(s.all(".answer .md p")[0]);
-            assert!(words < x, "{panel} {wide}: the words begin at {words}, the panel at {x}");
+            // What opens over the line is wider than the words, and none of them can stand beside it.
+            assert_eq!(words < x, !open, "{panel} {wide}: the words begin at {words}, the panel at {x}");
+            if open {
+                continue;
+            }
             let image = s.image();
             for side in [[words - 1.0, y + 8.0, x - words, h - 16.0], [x + w + 1.0, y + 8.0, x - words, h - 16.0]] {
                 let all = crate::tests::dots(&image, side);
@@ -1172,14 +1193,15 @@ fn reader_no_words_of_a_helpers_talk_stand_behind_what_it_does() {
     let said = nova_model::Body::Words { text: format!("{line}\n\n").repeat(80), done: true };
     super::tests::hears_in(&mut s, helper, [said]);
     s.run(600.0);
-    s.wheel(".talk:has(.looks-on) .talk-scroll", -600.0);
+    // A line of words goes out over the first 6 of the line, before this change too. Here none stands right there.
+    s.wheel(".talk:has(.looks-on) .talk-scroll", -604.0);
     s.over_nothing();
     s.run(600.0);
     s.shot("helper-line");
     let (off, all) = come_through(&mut s, ".looks-now", ".talk:has(.looks-on) .talk-rows");
     assert!(off == 0, "{off} of {all} dots of the line over its box are words of the talk");
     // The line has no ground of its own since #729 ("no slab"): the talk ends above it.
-    s.window.ui.add_sheet("goes-on", ".box-above::before { display: none; }");
+    s.window.ui.add_sheet("goes-on", ".box-above::before, .box-above::after { display: none; }");
     s.stands();
     let (off, _) = come_through(&mut s, ".looks-now", ".talk:has(.looks-on) .talk-rows");
     assert!(off > 0, "where the talk goes on behind it the words are seen, so this would see them");

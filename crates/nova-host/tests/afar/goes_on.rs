@@ -327,7 +327,7 @@ async fn a_computer_that_is_away_is_said_and_nothing_is_lost() {
     let desk = place(&places(&mut near, old).await, "Desk");
     it.wire.cut();
     let all = places(&mut near, old).await;
-    assert_eq!(all[1], Place { host: desk, name: "Desk".into(), why: Some("away".into()) });
+    assert_eq!(all[1], Place::new(desk, "Desk", Some("away".into())));
     let (second, third) = (ThingId::new(), ThingId::new());
     near.does(Act::GoOn { thing: old, new: second, on: Some(desk) }).await;
     let row = until_row(&mut near, second, "it says why", |it| !it.busy()).await;
@@ -373,6 +373,7 @@ async fn one_whose_talk_never_came_goes_on_here_with_its_order() {
     near.does(Act::GoOn { thing: old, new, on: None }).await;
     until_row(&mut near, new, "it is done here", |it| !it.busy() && it.line.contains("All of it")).await;
     assert!(it.told(0).contains("say One costs 1 euro"), "{}", it.told(0));
+    until_row(&mut near, old, "the one before is not at work beside it", |it| !it.busy() && it.line == STOPPED).await;
 }
 
 /// The step of a plan goes along with its helper, and the plan hears what came of all of it.

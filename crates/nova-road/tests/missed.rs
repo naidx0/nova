@@ -11,7 +11,7 @@ use nova_link::{Later, Local, Road, Stream};
 use nova_model::*;
 use nova_store::{Keep, Store};
 use std::{
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     io,
     path::Path,
     pin::Pin,
@@ -103,6 +103,8 @@ struct Window {
     older: [usize; 3],
     /// These began anew, as when their engine started again before all of an answer was here. Nobody can stay there.
     void: HashSet<ThingId>,
+    /// What was asked and what came last, for one that waits in vain.
+    last: VecDeque<String>,
 }
 
 impl Window {
@@ -110,7 +112,8 @@ impl Window {
         let mut desk = Desk::open([], 1_750_000_000_000, [luck; 16]);
         desk.link("web");
         let (up, down) = nova_link::connect(road, "storm");
-        let mut it = Self { desk, up, down, seen: [0; 3], end: 0, older: [0; 3], void: HashSet::new() };
+        let mut it =
+            Self { desk, up, down, seen: [0; 3], end: 0, older: [0; 3], void: HashSet::new(), last: VecDeque::new() };
         it.says();
         it
     }
@@ -118,12 +121,50 @@ impl Window {
     fn says(&mut self) {
         for out in self.desk.take() {
             if let Out::Say { up, .. } = out {
+                match &up {
+                    Up::Get { id, get: Get::Older { thing, before, count, .. } } if !thing.0.is_nil() => {
+                        self.notes(format!("asks {id} for {count} before {before} of {}", &thing.to_string()[..4]))
+                    }
+                    Up::Open { thing, since, .. } => {
+                        self.notes(format!("opens {} since {since:?}", &thing.to_string()[..4]))
+                    }
+                    _ => {}
+                }
                 self.up.send(up).unwrap();
             }
         }
     }
 
+    fn notes(&mut self, what: String) {
+        self.last.push_back(what);
+        if self.last.len() > 30 {
+            self.last.pop_front();
+        }
+    }
+
     fn hears(&mut self, down: Down) {
+        match &down {
+            Down::Got { id, got: Ok(Got::Older { items, .. }) } if !items.is_empty() => {
+                let [first, last] = [items.last(), items.first()].map(|it| it.map_or(0, |it| it.n));
+                self.notes(format!("got {id}: {first} to {last}"));
+            }
+            Down::Got { id, got: Err(why) } => self.notes(format!("got {id}: {why:?}")),
+            Down::Items { thing, items, anew, .. } => {
+                let [first, last] = [items.first(), items.last()].map(|it| it.map_or(0, |it| it.n));
+                self.notes(format!("hears {first} to {last} of {}, anew {anew}", &thing.to_string()[..4]));
+            }
+            Down::Rows { rows, anew, .. } => {
+                let mark = |row: &Row| match row {
+                    Row::Thing(it) => Some(format!("{} {:?}", &it.id.to_string()[..4], it.mark)),
+                    _ => None,
+                };
+                let marks: Vec<_> = rows.iter().filter_map(mark).collect();
+                self.notes(format!("list of {}, anew {anew}: {}", rows.len(), marks.join(", ")));
+            }
+            Down::Bye { .. } => self.notes("bye".into()),
+            Down::Welcome { .. } => self.notes("welcome".into()),
+            _ => {}
+        }
         if let Down::Got { got: Ok(Got::Older { items, .. }), .. } = &down
             && !items.is_empty()
         {
@@ -178,7 +219,10 @@ impl Window {
                 self.hears(down);
             }
         };
-        timeout(Duration::from_secs(30), wait).await.unwrap_or_else(|_| panic!("still waiting for {what}"));
+        if timeout(Duration::from_secs(30), wait).await.is_err() {
+            let last = self.last.iter().map(|it| format!("\n  {it}")).collect::<String>();
+            panic!("still waiting for {what}. What was asked and what came last:{last}");
+        }
     }
 
     fn rows(&self, thing: ThingId) -> Vec<RowId> {
@@ -194,6 +238,7 @@ impl Window {
         self.rests(150).await;
         while self.desk.around(thing).older {
             let had = self.rows(thing).len();
+            self.notes(format!("shows {had} rows of {}", &thing.to_string()[..4]));
             self.desk.scrolled_up(thing);
             self.says();
             self.until("what is before it", |w| w.rows(thing).len() != had || !w.desk.around(thing).older).await;
@@ -336,7 +381,8 @@ async fn round(seed: u64) -> [usize; 4] {
                 let says = ["say Live", "type 40", "think Hm\nsay More", "ran ls\nsay Done"][luck.to(4)];
                 let text = format!("{says} {step}");
                 let (item, files, chosen) = (ItemId::new(), vec![], vec![]);
-                let act = Act::Say { item, thing: talk, text, files, pick: None, how: How::Next, chosen };
+                let act =
+                    Act::Say { item, thing: talk, text, files, pick: None, how: How::Next, chosen, by_hand: vec![] };
                 other.up.send(Up::Do(Do { id: ActId::new(), act })).unwrap();
             }
         }
@@ -366,7 +412,7 @@ async fn round(seed: u64) -> [usize; 4] {
     }
     other.rests(50).await;
     let mut fresh = Window::new(Local::of(folder.path()).unwrap(), 3);
-    fresh.until("the list", idle).await;
+    fresh.until("the end of all turns in a new window", idle).await;
     fresh.rests(100).await;
     let mut there = things.map(|id| w.desk.thing(id).is_some());
     assert_eq!(there, things.map(|id| fresh.desk.thing(id).is_some()), "which of them are there");

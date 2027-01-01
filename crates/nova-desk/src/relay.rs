@@ -65,6 +65,10 @@ pub enum Next {
     Waits,
     /// Its computer has to come back.
     Back,
+    /// All of it goes to another computer, and it can stay after all.
+    Stays,
+    /// It was given to a computer that is no longer paired, and it can go on here.
+    Here,
 }
 
 /// How far it is, and what it is at or comes next.
@@ -186,7 +190,7 @@ impl Desk {
     /// Why it does not go on, or who goes on with it. While it works its own line and its computer under the box say all.
     pub fn stands_at(&self, id: ThingId) -> Option<Stands> {
         let it = self.thing(id).filter(|it| it.is_thread() && !it.inside)?;
-        self.relayed(it).or_else(|| self.stands_away(id))
+        self.stands_elsewhere(it).or_else(|| self.relayed(it)).or_else(|| self.stands_away(id))
     }
 
     /// Its computer is away. In the window that is said here and nowhere else, and the list has its small sign (decided 67).
@@ -282,7 +286,7 @@ impl Desk {
         let on = self.is_where(id);
         let known = |(_, it): (usize, crate::Computer<'_>)| {
             let why = (it.reach == Reach::Away).then(|| it.is_gone().trim_start_matches("is ").into());
-            Some(Place { host: self.host_on(it.road?)?, name: it.name.into(), why })
+            Some(Place::new(self.host_on(it.road?)?, it.name, why))
         };
         let mut all = if self.can_start_elsewhere(id) {
             // Whether there is room this window does not know by itself.

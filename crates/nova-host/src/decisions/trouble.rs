@@ -8,10 +8,10 @@ use crate::{
     updates::{self, Came, InTheWay},
 };
 use nova_agents::Agent;
-use nova_model::health::Who;
+use nova_model::health::{Used, Who};
 use nova_model::{
-    AgentInfo, Body, Decided, Decision, DecisionId, Does, Item, ItemId, Kind, Mark, Pick, Profile, RunId, Said, Sent,
-    Thing, ThingId, Way, Why,
+    AgentInfo, Body, CallState, Decided, Decision, DecisionId, Does, Item, ItemId, Kind, Mark, Pick, Profile, RunId,
+    Said, Sent, Thing, ThingId, Way, Why,
 };
 use nova_store::{Keep, Result, Turn, Write};
 use serde::{Deserialize, Serialize};
@@ -52,6 +52,35 @@ fn current(w: &Write, agent: &str) -> Result<DecisionId> {
 }
 
 const LEAVE: &str = "Leave it";
+
+/// A session that a limit cut off in its work goes on by itself when that is over within this time. One of a week asks.
+const DAY: i64 = 24 * 60 * 60_000;
+/// So often, while no step of it is finished in between. Then it asks.
+const TIMES: u32 = 3;
+/// Those that wait for one plan do not all go on in the same moment: the first one finds out whether it is open.
+const APART: i64 = 10_000;
+/// Two times so close to each other are of the same limit.
+const SAME: i64 = 10 * 60_000;
+/// From so much on a plan is used up. Its maker may round that down.
+const NEARLY: u8 = 95;
+/// The cards of those that go on by themselves, for each agent or plan.
+const ALONE: &str = "trouble-alone";
+/// Under a session: how often that was, and up to which place of its talk.
+const WENT: &str = "trouble-went-on";
+
+#[derive(Default, Serialize, Deserialize)]
+struct Went {
+    times: u32,
+    after: u64,
+}
+
+/// What a session does once the limit that cut it off is over.
+enum Then {
+    Goes(Went),
+    /// It did that too often for nothing.
+    Tired,
+    Asks,
+}
 /// What a driver says when its program is not there.
 const NOT_HERE: &str = "is not installed on this computer";
 const OFFLINE: &str = "No connection to the model. Is this computer online?";
@@ -153,7 +182,7 @@ fn once_more(w: &mut Write, it: &Stopped) -> Result<()> {
     {
         said.sent = Sent::NotSent;
         w.put_item(item)?;
-        return resume(w, &[(it.thing, vec![target.id])], None).map(drop);
+        return resume(w, &[(it.thing, vec![target.id])], None, false).map(drop);
     }
     manual(w, it.thing)
 }
@@ -313,6 +342,7 @@ pub fn stopped(w: &mut Write, thing: ThingId, turn: &Turn, why: &Why, prompt: Op
 
 const NO_MODEL_YET: &str = " has no model yet";
 const ONCE_THERE: &str = "once it has one";
+const ONCE_PRESSED: &str = "then, once you press it here";
 
 /// Finds out why, and puts it before the person.
 pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
@@ -344,6 +374,7 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
         _ => None,
     };
     let help = agent.map(|a| a.help()).unwrap_or_default();
+    let used = if matches!(it.why, Why::Limit { .. }) { host.core().plans.clone() } else { vec![] };
     host.write(Keep::Disk, |w| {
         // A retry retires this look. Another failure can already own the same slot.
         if !matches!(w.kept::<Errand>(ERRAND, id)?, Some(Errand::Look(current)) if current == it) {
@@ -406,11 +437,19 @@ pub async fn look(host: &Arc<Host>, id: Uuid, it: Stopped) -> Result<()> {
                 Some(until) => (Way::new(GO_ON_THEN, Does::Back), Deed::ResumeAt(until)),
                 None => again,
             };
-            let then = if first.0.label == GO_ON_THEN { "then, once you press it here" } else { "when you try again" };
+            let then = if first.0.label == GO_ON_THEN { ONCE_PRESSED } else { "when you try again" };
             let whose = plan.as_deref().map_or_else(|| "The plan".into(), nova_model::service);
             let title = format!("{whose}'s limit is reached");
             // That it was to be open by now helps nobody: it was refused all the same.
             let until = until.filter(|until| *until > w.now);
+            if let Some(until) = until {
+                let of = plan.as_deref().map_or_else(|| it.agent.clone(), |plan| of_plan(&it.agent, plan));
+                match by_itself(w, host.nova, &it, until, &used)? {
+                    Then::Goes(went) => return alone(w, &it, &of, &title, until, Some(went)),
+                    Then::Tired => return alone(w, &it, &of, &title, until, None),
+                    Then::Asks => {}
+                }
+            }
             return agent_card(w, plan.as_deref(), &title, then, until, vec![first, leave]);
         }
         let refused = w.kept::<Refused>(REFUSED, it.thing.0)?.filter(|refused| refused.key == it.agent);
@@ -581,7 +620,7 @@ pub fn chose(w: &mut Write, thing: ThingId, does: &Does) -> Result<()> {
     {
         let behind = behind(w, id)?;
         pass(w, id)?;
-        resume(w, &behind.waits, None)?;
+        resume(w, &behind.waits, None, false)?;
     }
     Ok(())
 }
@@ -628,6 +667,104 @@ fn with_agent(
     put_card(w, card, Behind { deeds, waits, targets, ..Behind::default() })
 }
 
+/// Only what the limit cut off in its work, and not when it is long or about money: of that one no maker says an hour.
+fn by_itself(w: &Write, nova: ThingId, it: &Stopped, until: i64, used: &[Used]) -> Result<Then> {
+    if until - w.now > DAY || long(it, until, used) || w.thing(nova)?.is_some_and(|it| it.stays) {
+        return Ok(Then::Asks);
+    }
+    let newest = w.newest(it.thing, 0, 200)?;
+    let came =
+        |body: &Body| !matches!(body, Body::Said(_) | Body::Note(_) | Body::Speaks(_) | Body::Ended(_) | Body::Did(_));
+    if it.run.is_none() || !newest.iter().any(|item| item.run == it.run && came(&item.body)) {
+        return Ok(Then::Asks);
+    }
+    let before = w.kept::<Went>(WENT, it.thing.0)?.unwrap_or_default();
+    let finished = |body: &Body| match body {
+        Body::Call(call) => call.state == CallState::Done,
+        Body::Ended(ended) => ended.why == Why::Done,
+        _ => false,
+    };
+    let times = if newest.iter().any(|item| item.n > before.after && finished(&item.body)) { 0 } else { before.times };
+    let after = newest.iter().map(|item| item.n).max().unwrap_or_default();
+    Ok(if times < TIMES { Then::Goes(Went { times: times + 1, after }) } else { Then::Tired })
+}
+
+/// Whether it is a stretch of a day or more that is used up until then, as that of a week in its last hours.
+fn long(it: &Stopped, until: i64, used: &[Used]) -> bool {
+    let model = it.target.as_ref().and_then(|target| target.pick.model.as_deref());
+    used.iter().filter(|used| used.agent == it.agent).flat_map(|used| &used.spans).any(|span| {
+        span.minutes.is_some_and(|minutes| i64::from(minutes) * 60_000 >= DAY)
+            && span.percent >= NEARLY
+            && span.until.is_some_and(|it| (it - until).abs() < SAME)
+            && model.is_none_or(|model| span.counts(model))
+    })
+}
+
+/// A card for this session alone, so that "Do not" is said for no other. `went`: it is chosen already, and goes on then.
+fn alone(w: &mut Write, it: &Stopped, whose: &str, title: &str, until: i64, went: Option<Went>) -> Result<()> {
+    let id = DecisionId::new();
+    let waits = vec![(it.thing, it.items.clone())];
+    let name = w.thing(it.thing)?.map(|it| it.name).unwrap_or_default();
+    let mut card = Decision::new(id, SOURCE, title, String::new(), w.now);
+    (card.until, card.holds) = (Some(until), true);
+    card.choices = [GO_ON_THEN, LEAVE].map(|label| Way::new(label, Does::Back)).into();
+    let targets = it.target.iter().map(|target| (it.thing, target.clone())).collect();
+    let mut all = alone_at(w, whose)?;
+    let mut at = until;
+    for (_, other) in &all {
+        if let Some(Deed::ResumeAt(other)) = other.deeds.first()
+            && (other - until).abs() < SAME
+        {
+            at = at.max(other + APART);
+        }
+    }
+    let mut behind = Behind {
+        deeds: vec![Deed::ResumeAt(at), Deed::Nothing],
+        waits,
+        targets,
+        alone: went.is_some(),
+        ..Behind::default()
+    };
+    w.keep(WAITS, it.thing.0, Some(&Waiting::Card { id }))?;
+    let Some(went) = went else {
+        stand_at(&mut card, &behind.waits, &name, ONCE_PRESSED);
+        card.why = format!("It went on by itself three times and finished nothing. {}", card.why);
+        return put_card(w, card, behind);
+    };
+    stand_at(&mut card, &behind.waits, &name, "then");
+    card.state = Decided::Chosen { choice: 0, at: w.now };
+    w.keep(WENT, it.thing.0, Some(&went))?;
+    all.push((id, Behind::default()));
+    w.keep(ALONE, of_agent(whose).0, Some(&all.into_iter().map(|it| it.0).collect::<Vec<_>>()))?;
+    put_card(w, card, behind.clone())?;
+    super::follow(w, id, SOURCE, &mut behind, 0)
+}
+
+/// Who still goes on by itself when this one opens.
+fn alone_at(w: &Write, whose: &str) -> Result<Vec<(DecisionId, Behind)>> {
+    let mut all = vec![];
+    for id in w.kept::<Vec<DecisionId>>(ALONE, of_agent(whose).0)?.unwrap_or_default() {
+        let behind = behind(w, id)?;
+        if behind.alone && w.decision(id)?.is_some_and(|card| matches!(card.state, Decided::Chosen { .. })) {
+            all.push((id, behind));
+        }
+    }
+    Ok(all)
+}
+
+/// The person wants none of them to go on by itself any more.
+pub fn all_stay(w: &mut Write) -> Result<()> {
+    for (_, all) in w.all_kept::<Vec<DecisionId>>(ALONE)? {
+        for id in all {
+            let chosen = w.decision(id)?.is_some_and(|card| matches!(card.state, Decided::Chosen { .. }));
+            if chosen && behind(w, id)?.alone {
+                super::undo(w, id)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn stand_at(card: &mut Decision, waits: &[(ThingId, Vec<ItemId>)], name: &str, then: &str) {
     let count = waits.len();
     card.from = if count == 1 { name.into() } else { format!("{count} sessions") };
@@ -641,13 +778,13 @@ fn stand_at(card: &mut Decision, waits: &[(ThingId, Vec<ItemId>)], name: &str, t
 }
 
 /// The card names those that still wait at it.
-fn still_stand(w: &Write, card: &mut Decision, behind: &Behind) -> Result<()> {
+pub(super) fn still_stand(w: &Write, card: &mut Decision, behind: &Behind) -> Result<()> {
     let name = match &behind.waits[..] {
         [(one, _)] => w.thing(*one)?.map(|t| t.name).unwrap_or_default(),
         _ => String::new(),
     };
     let then = if behind.deeds.iter().any(|it| matches!(it, Deed::ResumeAt(_))) {
-        "then, once you press it here"
+        ONCE_PRESSED
     } else if card.title.ends_with(NO_MODEL_YET) {
         ONCE_THERE
     } else if card.choices.iter().any(|way| matches!(way.does, Does::Open(Kind::Terminal { .. }))) {
@@ -710,6 +847,25 @@ pub fn went_well(w: &mut Write, agent: &str, model: Option<&str>, began: i64) ->
             pass(w, id)?;
             recover(w, id, &behind, None)?;
         }
+        // It is open earlier than it was said. Only who works with the same model knows that.
+        let all = alone_at(w, whose)?.into_iter();
+        let same = |it: &Behind| it.targets.values().all(|it| it.pick.model.as_deref() == model);
+        let mut at = w.now;
+        for (id, mut behind) in all.filter(|(_, it)| same(it)).collect::<Vec<_>>() {
+            let Some(mut card) = w.decision(id)?.filter(|card| card.made <= began) else { continue };
+            let later = |deed: &Deed| matches!(deed, Deed::ResumeAt(until) if *until > at);
+            if !behind.deeds.first().is_some_and(later) {
+                continue;
+            }
+            if let Some(job) = behind.timer.take() {
+                done(w, job)?;
+            }
+            card.until = Some(at);
+            w.put_decision(card)?;
+            behind.deeds[0] = Deed::ResumeAt(at);
+            super::follow(w, id, SOURCE, &mut behind, 0)?;
+            at += APART;
+        }
     }
     Ok(())
 }
@@ -717,7 +873,7 @@ pub fn went_well(w: &mut Write, agent: &str, model: Option<&str>, began: i64) ->
 /// Only a thread's own card asks the person to resend even an uncertain message.
 pub(super) fn retry(w: &mut Write, id: DecisionId, behind: &mut Behind) -> Result<()> {
     if matches!(&behind.waits[..], [(thing, _)] if of_thread(*thing) == id) {
-        behind.waits = resume(w, &behind.waits, Some(id))?;
+        behind.waits = resume(w, &behind.waits, Some(id), false)?;
     } else {
         behind.waits = recover(w, id, behind, Some(id))?;
         let started: super::HashSet<_> = behind.waits.iter().map(|(thing, _)| *thing).collect();
@@ -803,7 +959,10 @@ pub(super) fn recover(
         if let Some(target) = behind.targets.get(thing)
             && let Some(goes) = target.goes(w, &thread, items)?
         {
-            started.extend(resume(w, &[(*thing, goes)], by)?);
+            if !behind.alone {
+                w.keep::<Went>(WENT, thing.0, None)?;
+            }
+            started.extend(resume(w, &[(*thing, goes)], by, behind.alone)?);
         } else {
             manual(w, *thing)?;
         }
@@ -886,4 +1045,140 @@ pub async fn signed_in(
         pass(w, card)?;
         recover(w, card, &behind(w, card)?, None).map(drop)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nova_model::{Call, Ended, WorkspaceId, health::Span};
+    use nova_store::Store;
+
+    const HOUR: i64 = 60 * 60_000;
+
+    /// A session in the middle of a turn that the limit of its plan ends.
+    fn cut_off(w: &mut Write, thing: ThingId, words: bool) -> Result<Stopped> {
+        let run = RunId::new();
+        if words {
+            let words = Body::Words { text: "I began".into(), done: true };
+            w.add(thing, ItemId::new(), Some(run), words)?;
+        }
+        let why = Why::Limit { until: None };
+        w.add(thing, ItemId::new(), Some(run), Body::Ended(Ended { why: why.clone(), ..Ended::default() }))?;
+        Ok(Stopped { thing, agent: "a".into(), why, items: vec![], update: false, run: Some(run), target: None })
+    }
+
+    fn sessions(w: &mut Write, many: usize) -> Result<Vec<ThingId>> {
+        let space = WorkspaceId::new();
+        w.put_workspace(nova_model::Workspace::new(space, "Work".into(), None, w.now))?;
+        let all: Vec<_> = (0..many).map(|_| ThingId::new()).collect();
+        for id in &all {
+            let kind = Kind::Thread { pick: Some(Pick { agent: "a".into(), model: None, effort: None }) };
+            w.put_thing(Thing { mark: Mark::Stopped, ..Thing::new(*id, space, kind, "One".into(), w.now) })?;
+        }
+        Ok(all)
+    }
+
+    fn with(test: impl FnOnce(&mut Write) -> Result<()>) -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let mut store = Store::open(&folder.path().join("nova.db"))?;
+        store.write(Keep::Soon, test).map(drop)
+    }
+
+    fn says(w: &Write, it: &Stopped, until: i64, used: &[Used]) -> Result<&'static str> {
+        Ok(match by_itself(w, ThingId::new(), it, until, used)? {
+            Then::Goes(_) => "goes",
+            Then::Tired => "tired",
+            Then::Asks => "asks",
+        })
+    }
+
+    #[test]
+    fn only_work_that_a_short_limit_cut_off_goes_on_by_itself() -> Result<()> {
+        with(|w| {
+            let all = sessions(w, 2)?;
+            let (at, none) = (cut_off(w, all[0], true)?, cut_off(w, all[1], false)?);
+            let now = w.now;
+            assert_eq!(says(w, &at, now + 5 * HOUR, &[])?, "goes");
+            assert_eq!(says(w, &at, now + 25 * HOUR, &[])?, "asks", "longer than a night");
+            assert_eq!(says(w, &none, now + 5 * HOUR, &[])?, "asks", "nothing had begun");
+            let span = |minutes, percent| Span {
+                minutes: Some(minutes),
+                model: String::new(),
+                percent,
+                until: Some(now + 5 * HOUR),
+            };
+            let used = |spans| {
+                let (plan, no) = (String::new(), String::new());
+                vec![Used { agent: "a".into(), at: now, spans, plan, others: vec![], amounts: vec![], no, of: None }]
+            };
+            assert_eq!(says(w, &at, now + 5 * HOUR, &used(vec![span(300, 100)]))?, "goes");
+            assert_eq!(says(w, &at, now + 5 * HOUR, &used(vec![span(7 * 24 * 60, 100)]))?, "asks", "that of a week");
+            assert_eq!(says(w, &at, now + 5 * HOUR, &used(vec![span(300, 100), span(7 * 24 * 60, 40)]))?, "goes");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn after_three_times_for_nothing_it_asks_and_a_finished_step_counts_anew() -> Result<()> {
+        with(|w| {
+            let thing = sessions(w, 1)?[0];
+            let went = |w: &mut Write, step: bool| {
+                if step {
+                    let call = Call { state: CallState::Done, ..Call::default() };
+                    w.add(thing, ItemId::new(), Some(RunId::new()), Body::Call(call))?;
+                }
+                let it = cut_off(w, thing, true)?;
+                let until = w.now + HOUR;
+                let then = says(w, &it, until, &[])?;
+                let went = match by_itself(w, ThingId::new(), &it, until, &[])? {
+                    Then::Goes(went) => Some(went),
+                    _ => None,
+                };
+                alone(w, &it, "a", "The plan's limit is reached", until, went)?;
+                Ok::<_, nova_store::Error>(then)
+            };
+            let all = [false, false, false, false, true].map(|step| went(w, step));
+            assert_eq!(all.into_iter().collect::<Result<Vec<_>>>()?, ["goes", "goes", "goes", "tired", "goes"]);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn those_that_wait_for_one_plan_go_on_one_after_the_other() -> Result<()> {
+        with(|w| {
+            let until = w.now + HOUR;
+            for thing in sessions(w, 3)? {
+                let it = cut_off(w, thing, true)?;
+                alone(w, &it, "a", "The plan's limit is reached", until, Some(Went::default()))?;
+            }
+            let at = |w: &Write| -> Result<Vec<i64>> {
+                let all = w.all_kept::<Errand>(ERRAND)?.into_iter();
+                let mut all: Vec<_> = all
+                    .filter_map(|(_, it)| if let Errand::At { until, .. } = it { Some(until) } else { None })
+                    .collect();
+                all.sort();
+                Ok(all)
+            };
+            assert_eq!(at(w)?, [until, until + APART, until + 2 * APART]);
+            // A turn that began after that went well, so it is open already.
+            let now = w.now;
+            went_well(w, "a", None, now)?;
+            assert_eq!(at(w)?, [now, now + APART, now + 2 * APART]);
+            Ok(())
+        })
+    }
+
+    /// Nobody said "Go on": agents may not talk to each other more than they might before, and nothing is learned from it.
+    #[test]
+    fn what_goes_on_by_itself_counts_as_said_by_nobody() -> Result<()> {
+        with(|w| {
+            for (alone, hops, mine) in [(true, 3, 0), (false, 0, 1)] {
+                let thing = sessions(w, 1)?[0];
+                w.set_chain(thing, nova_store::Chain { hops: 3, ..w.chain(thing)? })?;
+                resume(w, &[(thing, vec![])], None, alone)?;
+                assert_eq!((w.chain(thing)?.hops, crate::foreign::mine(w, thing)?.len()), (hops, mine), "{alone}");
+            }
+            Ok(())
+        })
+    }
 }

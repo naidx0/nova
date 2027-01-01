@@ -73,7 +73,7 @@ pub const OFFERS: [Offer; 4] = [
     },
     Offer {
         name: "Vimium",
-        what: "Goes through pages with the keyboard alone.",
+        what: "Keys for pages.",
         takes: [20, 30],
         may: "It reads and changes every page you open.",
         asks: &["bookmarks", "history", "sessions", "notifications"],

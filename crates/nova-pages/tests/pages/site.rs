@@ -55,6 +55,10 @@ impl Site {
         Self { port, asked }
     }
 
+    pub fn log(&self) -> Arc<Mutex<Vec<String>>> {
+        self.asked.clone()
+    }
+
     pub fn asked(&self) -> Vec<String> {
         self.asked.lock().expect("the list").clone()
     }
@@ -80,6 +84,16 @@ fn framed(how: &str, port: u16) -> String {
     };
     match how {
         "embed" => format!("<embed width=300 height=100 src={at}>"),
+        // Two that do not say which window is their own.
+        "embeds" => {
+            format!("<embed width=300 height=100 src=http://localhost:{port}/me><embed width=300 height=100 src={at}>")
+        }
+        "alike" => format!("<embed width=300 height=100 src={at}><embed width=300 height=100 src={at}>"),
+        "redirected" => {
+            format!(
+                "<embed width=300 height=100 src={at}><embed width=300 height=100 src=http://localhost:{port}/way?to=in-the-frame>"
+            )
+        }
         "object" => format!("<object width=300 height=100 type=text/html data={at}></object>"),
         "button" => format!("<div role=button aria-label='Show more' {ROOM}>{frame}</div>"),
         "open" | "closed" => part(how),
@@ -116,11 +130,16 @@ fn serve(stream: TcpStream, port: u16, all: &Asked) -> Option<()> {
     let host = heads.get("host").cloned().unwrap_or_default();
     let hits = {
         let mut all = all.lock().ok()?;
-        all.push(format!("{host} {path} {body}"));
+        // Of these it is also told with whose sign-in they were asked for.
+        let by = if path.starts_with("/asked-by") { sid(&cookie) } else { "" };
+        all.push(format!("{host} {path} {body}{by}"));
         all.iter().filter(|it| it.contains(&format!(" {path} "))).count()
     };
     let (path, query) = path.split_once('?').unwrap_or((&path, ""));
-    let (more, page) = answer(path, query, &body, &cookie, port);
+    let (more, page) = match path {
+        "/next-key" => new_key(&cookie, &mut *all.lock().ok()?),
+        _ => answer(path, query, &body, &cookie, port),
+    };
     let mut stream = stream;
     let code = if more.contains("Location:") {
         "302 Found"
@@ -168,6 +187,28 @@ fn serve(stream: TcpStream, port: u16, all: &Asked) -> Option<()> {
         stream.write_all(part.as_bytes()).ok()?;
     }
     Some(())
+}
+
+/// The last key that it gave.
+pub fn keys(all: &[String]) -> u32 {
+    all.iter().rev().find_map(|it| it.strip_prefix("gave key ")?.parse().ok()).unwrap_or_default()
+}
+
+/// A new key at every use, as long as the browser is open. Who comes with one that was used already is signed out, for that
+/// can be a thief: so do all that turn their keys round.
+fn new_key(cookie: &str, all: &mut Vec<String>) -> (String, String) {
+    let has = cookie.split("; ").find_map(|it| it.strip_prefix("key="));
+    let last = all.iter().rev().find_map(|it| it.strip_prefix("gave key ")).filter(|it| *it != "0").map(str::to_owned);
+    if last.as_deref() != has {
+        // No key stands in a list, also none of these: only how far behind it was.
+        let number = |it: Option<&str>| it.and_then(|it| it.parse::<u32>().ok()).unwrap_or_default();
+        let behind = number(last.as_deref()).saturating_sub(number(has));
+        all.push(format!("signed out: {behind} keys behind, with one {}", has.is_some()));
+        return ("Cache-Control: no-store\r\nWWW-Authenticate: Key\r\n".into(), String::new());
+    }
+    let next = last.and_then(|it| it.parse::<u32>().ok()).unwrap_or_default() + 1;
+    all.push(format!("gave key {next}"));
+    (format!("Cache-Control: no-store\r\nSet-Cookie: key={next}; Path=/; HttpOnly\r\n"), next.to_string())
 }
 
 fn sid(cookie: &str) -> &str {
@@ -272,6 +313,18 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
             "<style>body,p{margin:0}button{width:280px;height:80px}</style><button onclick=\"fetch('/counted')\">Count</button>",
         ),
         "/way" => (format!("Location: /{}\r\n", field(query, "to")), String::new()),
+        "/asked-by" => ("Cache-Control: no-store\r\n".into(), page(&format!("<h1 id=who>{}</h1>", sid(cookie))).1),
+        "/sent-on" => (format!("Cache-Control: no-store\r\nLocation: http://127.0.0.1:{query}/asked-by?leads\r\n"), String::new()),
+        // The ways from one site to the one behind the ?, each with a name of its own.
+        "/ways" => page(&format!(
+            "<h1>Ways</h1><a href='http://127.0.0.1:{query}/asked-by?link'>Link</a> <a href='/sent-on?{query}'>Sent on</a>
+            <form method=post action='http://127.0.0.1:{query}/asked-by?form'><button>Send</button></form>
+            <button onclick=\"location='http://127.0.0.1:{query}/asked-by?itself'\">By itself</button>
+            <button onclick=\"window.open('http://127.0.0.1:{query}/asked-by?window')\">In a window</button>"
+        )),
+        "/frame-at-once" => page(&format!("<h1>Around</h1><iframe src='http://127.0.0.1:{query}/asked-by?frame'></iframe>")),
+        "/frame-later" => page(&format!("<h1>Around</h1><iframe src='http://localhost:{port}/goes-to?{query}'></iframe>")),
+        "/goes-to" => page(&format!("<h1>Here</h1><script>setTimeout(()=>location='http://127.0.0.1:{query}/asked-by?later',300)</script>")),
         // The one frame stands on this computer and the other, made by a policy without an origin, on none.
         "/pretends" => page(
             r#"<h1>Two</h1><script>const says=(w)=>`dispatchEvent(new CustomEvent("nova-console",{detail:"log: ${w}"}))`;eval(says("from here"));eval(says("line 1"));eval(says("line 2"));
@@ -517,6 +570,9 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         "/session" => ("Set-Cookie: auth_token=8c1; Path=/; HttpOnly; SameSite=Lax\r\nLocation: /home\r\n".into(), String::new()),
         "/anmelden" => page("<h1>Willkommen</h1><form><label>Kennwort <input type=password></label><button>Weiter</button></form>"),
         "/kode" => page("<h1>Fast da</h1><form><label>Ziffern <input autocomplete=one-time-code></label><button>Weiter</button></form>"),
+        // It asks for news all the time, and each answer brings the next key.
+        "/keys-turn" => page("<p>News</p><script>(async()=>{for(;;){const it=await fetch('/next-key');if(!it.ok){document.title='signed out';break}await it.text()}})()</script>"),
+        "/key-once" => page("<script>fetch('/next-key').then(async it=>{await it.text();document.title=it.ok?'has it':'signed out'})</script>"),
         "/onsite" => page("<button onclick=\"fetch('/quiet')\">Sign in</button>"),
         "/plans" => page("<h1>Your account</h1><label>Plan <input id=plan></label><button>Choose</button>"),
         "/browser" => page("<p id=who></p><script>who.textContent=[navigator.userAgent,navigator.language,navigator.platform,screen.width,devicePixelRatio,navigator.hardwareConcurrency,Intl.DateTimeFormat().resolvedOptions().timeZone].join()</script>"),
@@ -650,18 +706,25 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         "/watches" => page("<h1>Here</h1><script>const says=()=>fetch('/is-'+document.visibilityState+'-'+document.hasFocus(),{keepalive:true});says();document.addEventListener('visibilitychange',says);onfocus=onblur=says</script>"),
         // It keeps its pass for as long as the tab lives, and gives it back when somebody signs out.
         "/pass" => page("<p id=out></p><button onclick=\"sessionStorage.pass='4711';location.reload()\">Sign in</button><button onclick='sessionStorage.clear();location.reload()'>Sign out</button><script>out.textContent=sessionStorage.pass??'nobody'</script>"),
+        "/pass-late" => {
+            std::thread::sleep(Duration::from_secs(3));
+            answer("/pass", query, body, cookie, port)
+        }
+        // The same, and it keeps its pass where this entry of the tab's history is.
+        "/pass-in-history" => page("<p id=out></p><button onclick=\"history.replaceState('4711','');location.reload()\">Sign in</button><script>out.textContent=history.state??'nobody'</script>"),
         // It lays its words out by its width, stands in the middle of them at first, and says which one is on top.
         "/lines" => page("<style>body{margin:0;font:16px/20px monospace}p{margin:0 0 10px;width:calc(100vw + 400px)}</style><script>for(let n=0;n<200;n++)document.write('<p id=p'+n+'>'+('word'+n+' ').repeat(60)+'</p>');let said;setInterval(()=>{const it='/top-'+[...document.querySelectorAll('p')].findIndex(p=>p.getBoundingClientRect().bottom>1)+'-'+Math.round(scrollX);if(it!==said)fetch(said=it)},100);if(!sessionStorage.seen){sessionStorage.seen=1;onload=()=>scrollTo(120,document.getElementById('p100').offsetTop)}</script>"),
         // One finger-wide target as large as the page, and a picture that comes late.
         "/under-late" => page("<body style='margin:0' onmousedown=\"fetch('/pressed')\"><img src=/late.svg width=200 height=100><div style='height:2000px'>Words</div>"),
         "/under-renames" => page("<script>history.replaceState(0,'','/under-renames?'+Date.now())</script><body style='margin:0' onmousedown=\"fetch('/pressed')\"><img src=/late.svg width=200 height=100><div style='height:2000px'>Words</div>"),
-        // It answers at once, and the next time after twelve seconds, with nothing to see.
+        // It answers at once, and the next time after twelve seconds, with nothing to see. Nobody may keep it: a Mac would bring
+        // it back out of what it kept, and ask no server.
         "/silent" => {
             static BEFORE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if BEFORE.swap(true, std::sync::atomic::Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_secs(12));
             }
-            page("<body><script>fetch('/it-came')</script>")
+            ("Cache-Control: no-store\r\n".into(), page("<body><script>fetch('/it-came')</script>").1)
         }
         // What cannot be loaded again as it stands there.
         "/orders" => page("<form method=post action=/answered><button>Send</button></form>"),

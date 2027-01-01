@@ -863,7 +863,7 @@ fn a_card_of_a_file_that_is_gone_says_so() {
 
 /// Broken, empty, of a kind that nobody knows, or with a name without end: each has its sign and the size of the others.
 #[test]
-fn what_cannot_be_drawn_has_its_sign_and_a_long_name_ends_in_its_card() {
+fn what_cannot_be_drawn_says_its_name_and_kind_and_a_long_name_ends_in_its_card() {
     let (mut s, _) = talk();
     let mut all = things(&mut s, 5);
     let folder = s.folder().join("made");
@@ -900,11 +900,61 @@ fn what_cannot_be_drawn_has_its_sign_and_a_long_name_ends_in_its_card() {
             if n < 3 {
                 let small = s.part(card, ".made-small");
                 assert!(s.window.ui.children(small).is_empty(), "{n} has a picture of nothing");
-                let sign = s.part(card, ".made-picture > .ico");
-                assert!(s.rect(sign)[2] > 0.0);
+                let (name, kind) = [("broken.svg", "Picture"), ("empty.pdf", "PDF"), ("broken.png", "Picture")][n];
+                let says = s.part(card, ".made-picture .made-none");
+                assert_eq!(s.window.ui.text_content(says), format!("{name}{kind}"));
+                let (says, room) = (s.rect(says), s.part(card, ".made-picture"));
+                let room = s.rect(room);
+                assert!(says[2] > 0.0 && says[3] > 0.0 && says[3] <= room[3], "{says:?} in {room:?}");
             }
         }
     }
+}
+
+/// What one looks at shows its upper part and goes evenly into the ground of its card, as a document does. So all of them look
+/// like one family.
+#[test]
+fn a_picture_and_a_chart_fade_out_at_the_bottom_as_a_document_does() {
+    let (mut s, _) = talk();
+    s.say(r#"tool show {"as": "bar", "title": "Cups by day", "columns": ["Day", "Cups"], "rows": [["Mon", 214], ["Tue", 198], ["Wed", 240]]}
+say The numbers are in."#);
+    s.until("shown", |s| s.text().contains("The numbers are in.") && rests(s));
+    let mut all = things(&mut s, 3);
+    opens(&mut s);
+    s.until("the engine said so", |s| s.window.nova.desk.library().len() == 1);
+    let chart = s.window.nova.desk.library()[0].1.clone();
+    let folder = s.folder().join("made");
+    let svg = |w: u32, h: u32| {
+        format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' width='{w}' height='{h}'><rect width='{w}' height='{h}' fill='#ffffff'/></svg>"
+        )
+    };
+    for (it, (name, words)) in
+        all.iter_mut().zip([("wide.svg", svg(900, 400)), ("high.svg", svg(300, 900)), ("plain.svg", svg(800, 600))])
+    {
+        std::fs::write(folder.join(name), words).unwrap();
+        (it.name, it.is) = (name.into(), Made::File(files::file_url(&folder.join(name).to_string_lossy())));
+    }
+    all.push(Piece { at: crate::nova::now() - 3_600_000, ..chart });
+    library(&mut s, &all, 4);
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    s.until("the pictures", |s| s.all(".made-shot").len() == 3 && s.all(".made-chart").len() == 1);
+    s.over_nothing();
+    s.run(600.0);
+    let image = s.image();
+    for card in s.all(".piece .made-shot") {
+        let [x, y, w, h] = s.rect(card);
+        let light = |part: f32| {
+            let dot = image.pixel(((x + w / 2.0) * 2.0) as u32, ((y + h * part) * 2.0) as u32).rgb().0;
+            i32::from(dot[0])
+        };
+        let (top, middle, low, end) = (light(0.2), light(0.4), light(0.75), light(0.985));
+        assert!(top > 250 && middle > 250, "whole above: {top} {middle}");
+        assert!((60..220).contains(&low) && end < 50, "and it fades: {low} {end}");
+    }
+    let chart = s.one(".made-chart");
+    let (its, room) = (s.rect(chart), s.rect(s.window.ui.parent(chart).unwrap()));
+    assert!(its[3] >= room[3] - 1.0, "it goes on to the end of its card: {its:?} {room:?}");
 }
 
 /// The other computer has an older Nova, which knows only the newest. That it has more is said, in one line.

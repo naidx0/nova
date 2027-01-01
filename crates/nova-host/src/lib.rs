@@ -91,7 +91,7 @@ use nova_link::{Accepted, Door, Ear, Line, Local, Out};
 use nova_model::{
     Act, AgentInfo, Can, Decision, DecisionId, Do, Does, Down, Get, Gone, Got, Item, ItemId, Kind, Listed, MakeRoom,
     Mark, Ms, No, NoCode, Outcome, PROTOCOL, PersonId, Rev, Row, Soon, StartId, Thing, ThingId, Up, Way, Who,
-    WorkspaceId,
+    WorkspaceId, of_account,
 };
 use nova_model::{
     LIBRARY,
@@ -269,6 +269,8 @@ pub struct Limits {
     pub gives: Duration,
     /// How long a window has to say how many are saved here. It asks nobody.
     pub counts: Duration,
+    /// How long the programs of an engine before this one may take to be gone.
+    pub before: Duration,
 }
 
 impl Limits {
@@ -328,6 +330,7 @@ impl Default for Limits {
             paired: Duration::from_secs(60),
             gives: Duration::from_secs(3 * 60),
             counts: Duration::from_secs(10),
+            before: GONE,
         }
     }
 }
@@ -415,6 +418,7 @@ struct Host {
     lends: windows::Lends,
     /// Something came that a call of our tools may wait for.
     answers: Notify,
+    moves: tools::moves::Moves,
     /// Something changed that a helper on another computer may be about.
     afar: Notify,
     /// There is one at all, so what a row says can matter to them.
@@ -443,6 +447,9 @@ struct Host {
     /// Memory was short at the last look, see `feels`.
     short: AtomicBool,
     left: Notify,
+    /// The programs of an engine that was killed have ended, see `those_before_are_gone`.
+    #[cfg(unix)]
+    gone: tokio::sync::OnceCell<()>,
     /// The person stopped it, and nothing comes in its place.
     stops: AtomicBool,
     control: decisions::Control,
@@ -494,8 +501,9 @@ struct Core {
     can: HashMap<String, Can>,
     /// The agents that were on this computer when they last said how they are.
     here: HashSet<String>,
-    /// Incremented whenever the person chooses or takes out a program, so an older look never overwrites it.
-    programs: u64,
+    /// By the name of an agent, incremented whenever the person chooses or takes out its program, or somebody signs in or out
+    /// there, so an older look never overwrites it.
+    programs: HashMap<String, u64>,
     /// The same for each check of an agent by the person: a list that was begun before it knows less.
     checks: u64,
     /// The pages that the person has while Nova waits for them.
@@ -509,6 +517,9 @@ struct Core {
     /// When the programs were asked for that without a turn.
     /// When each of them was asked last, or will be.
     plans_asked: HashMap<String, Instant>,
+    /// How often somebody else came to be signed in there, or nobody, by the key of the account. A session finds its next message by
+    /// itself, and that can be quicker than `turn::Order::SignedOut`.
+    others: HashMap<String, u64>,
     /// What a talk said of its plan while it is found out whose sign-in its program works with, by `Heard::run`.
     early: HashMap<Uuid, Option<(Vec<Span>, String)>>,
     /// See `Down::Freely`. Nothing of it is written down: it begins anew with the engine.
@@ -703,13 +714,14 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             soon: None,
             can: HashMap::new(),
             here: HashSet::new(),
-            programs: 0,
+            programs: HashMap::new(),
             checks: 0,
             yours: HashMap::new(),
             devices: vec![],
             plans: vec![],
             plans_move: moves,
             plans_asked: HashMap::new(),
+            others: HashMap::new(),
             early: HashMap::new(),
             freely: vec![],
             door: door::Lines::default(),
@@ -732,6 +744,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         accounts: Mutex::default(),
         lends: windows::Lends::default(),
         answers: Notify::new(),
+        moves: tools::moves::Moves::default(),
         afar: Notify::new(),
         has_afar: AtomicBool::new(false),
         may_serve: AtomicBool::new(false),
@@ -743,6 +756,8 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         ready: watch::Sender::default(),
         short: AtomicBool::new(false),
         left: Notify::new(),
+        #[cfg(unix)]
+        gone: Default::default(),
         stops: AtomicBool::new(false),
         control: decisions::Control::default(),
         inbox: brain::Inbox::open(&folder),
@@ -763,14 +778,17 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         errands: AtomicBool::new(true),
         _lock: lock,
     });
+    let mut running = JoinSet::new();
+    {
+        let host = host.clone();
+        running.spawn(async move { host.those_before_are_gone().await });
+    }
     host.clean_plugins();
     host.settle_skills();
     host.write(Keep::Soon, counts::begins).map_err(|e| e.to_string())?;
     host.programs();
     host.core().read_devices();
     host.core().read_plans();
-    #[cfg(unix)]
-    host.those_before_are_gone().await;
     // Before anyone looks: what was cut off says so, and what waits goes on.
     host.pick_up(there::before(&host.folder)).map_err(|e| e.to_string())?;
     there::says(&host.folder);
@@ -778,7 +796,6 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     servers::cut(&host);
     awake::tells(&host);
 
-    let mut running = JoinSet::new();
     running.spawn(loops::keeps(host.clone(), "saved words", save_words));
     running.spawn(loops::keeps(host.clone(), "steps", tell_steps));
     running.spawn(loops::keeps(host.clone(), "cleaning up", clear_away));
@@ -805,6 +822,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "tidying", unused::keep));
     running.spawn(loops::keeps(host.clone(), "helpers", swarm::keep));
     running.spawn(loops::keeps(host.clone(), "helpers elsewhere", tools::afar::keep));
+    running.spawn(loops::keeps(host.clone(), "sessions that go elsewhere", tools::moves::keep));
     running.spawn(loops::keeps(host.clone(), "connections", servers::keep));
     running.spawn(loops::keeps(host.clone(), "the load", load::tell));
     running.spawn(loops::keeps(host.clone(), "usage", logs::keep));
@@ -1727,6 +1745,14 @@ impl Host {
                 if let Act::GoOn { thing, new, on } = it.act {
                     return tools::relay::goes_on(w, self, (thing, new, on));
                 }
+                if let Act::GoElsewhere { thing, new, on } = it.act {
+                    return tools::moves::wants(w, self, (thing, new, on));
+                }
+                if let Some((thing, _)) = it.act.halts()
+                    && tools::moves::hurries(w, self, thing)?
+                {
+                    return Ok(vec![]);
+                }
                 if let Act::StartNow { thing, at } = it.act {
                     if let Some(at) = at {
                         return tools::relay::begins_at(w, self, thing, at);
@@ -1753,7 +1779,7 @@ impl Host {
                 if let Some((mut orders, news)) = done {
                     if let Act::Program { agent, .. } = &it.act {
                         self.program_chosen(&mut core, agent);
-                        core.programs += 1;
+                        core.changed(agent);
                         self.forgets();
                         core.windows.values_mut().for_each(|w| w.look = None);
                     }
@@ -1836,6 +1862,7 @@ impl Host {
             | Get::Skills(_)
             | Get::SkillWays(_)
             | Get::SkillLinks { .. }
+            | Get::Online
             | Get::Hops { .. }
             | Get::Prints { .. }
             | Get::Seen { .. }
@@ -1843,6 +1870,7 @@ impl Host {
             | Get::File { .. }
             | Get::Folders(_)
             | Get::Places(_)
+            | Get::Elsewhere(_)
             | Get::Show { .. }
             | Get::Bring { .. }
             | Get::Paces
@@ -1861,13 +1889,15 @@ impl Host {
         // Of the owner alone. Not either for a window that has gone meanwhile: nobody knows whose it was.
         let theirs = matches!(
             get,
-            Get::Hops { .. }
+            Get::Online
+                | Get::Hops { .. }
                 | Get::Prints { .. }
                 | Get::Seen { .. }
                 | Get::Picture { .. }
                 | Get::Plans
                 | Get::Paces
                 | Get::Running
+                | Get::OwnSkills(_)
                 | Get::Holds
                 | Get::Spent { .. }
                 | Get::Logged { .. }
@@ -1884,11 +1914,13 @@ impl Host {
                 | Get::Inbox(_)
                 | Get::Renew(_)
                 | Get::Places(_)
+                | Get::Elsewhere(_)
                 | Get::Show { .. }
                 | Get::Sessions
+                | Get::SessionsThere
         );
         let here = |w: &Window| w.is_here() && !w.command;
-        if matches!(get, Get::Sessions) && !self.core().windows.get(&window).is_some_and(here) {
+        if matches!(get, Get::Sessions | Get::SessionsThere) && !self.core().windows.get(&window).is_some_and(here) {
             return give(Err(no(NoCode::Forbidden, bring::ELSEWHERE)));
         }
         if theirs && self.core().windows.get(&window).is_none_or(|w| w.guest.is_some()) {
@@ -2024,11 +2056,17 @@ impl Host {
             Get::Sessions => {
                 spawn_blocking(move || give(Ok(Got::Sessions(host.old_sessions()))));
             }
+            Get::SessionsThere => {
+                spawn_blocking(move || give(Ok(Got::SessionsThere(host.old_ones_are_there()))));
+            }
             Get::Skills(workspace) => {
                 tokio::task::spawn_blocking(move || give(host.skills(workspace).map(Got::Skills)));
             }
             Get::SkillWays(workspace) => {
                 tokio::task::spawn_blocking(move || give(host.skill_ways(workspace).map(Got::SkillWays)));
+            }
+            Get::OwnSkills(bring) => {
+                tokio::task::spawn_blocking(move || give(host.own_skills(&bring).map(Got::OwnSkills)));
             }
             Get::Inbox(it) => {
                 let turn = host.letter_turn(&it);
@@ -2133,6 +2171,9 @@ impl Host {
             Get::Places(thing) => self.spawn(async move {
                 give(host.places_for(thing).await.map(Got::Places).map_err(failed));
             }),
+            Get::Elsewhere(thing) => self.spawn(async move {
+                give(host.elsewhere_for(thing).await.map(Got::Places).map_err(failed));
+            }),
             Get::Show { thing, what } => self.spawn(async move {
                 give(host.shows_there(thing, what).await.map(Got::Shown).map_err(|e| match e {
                     nova_store::Error::No(no) => no,
@@ -2160,6 +2201,10 @@ impl Host {
             Get::Seen { thing, item } => {
                 tokio::task::spawn_blocking(move || give(host.seen_small(thing, item).map(Got::File)));
             }
+            Get::Online => self.spawn(async move {
+                let online = if let Some(it) = &host.outside { it.online().await } else { true };
+                give(Ok(Got::Online(online)));
+            }),
             Get::Picture { thing, name, dots } => {
                 tokio::task::spawn_blocking(move || {
                     let none = || no(NoCode::Failed, "This is no picture.");
@@ -2188,7 +2233,10 @@ impl Host {
             tools::afar::lies_here(&it)?;
             let beside = it.kind.file().and_then(|it| Some(PathBuf::from(it).parent()?.to_owned()));
             let works = it.works.clone().map(PathBuf::from);
-            Ok(beside.into_iter().chain(works).chain([tools::works_in(self, w, &it)?]).collect())
+            // The files of letters belong to the person, and Nova itself is only theirs.
+            let letters = (thing == self.nova).then(|| self.folder.join(brain::LETTERS_AT));
+            let near = beside.into_iter().chain(works).chain(letters);
+            Ok(near.chain([tools::works_in(self, w, &it)?]).collect())
         });
         folders.map_err(failed)
     }
@@ -2200,7 +2248,7 @@ impl Host {
             let mut core = self.core();
             let Some(it) = core.windows.get_mut(&window) else { return vec![] };
             let (look, heard) = it.look.get_or_insert_with(|| (self.begin_look(), 0)).clone();
-            ((core.programs, core.checks), look, heard)
+            ((core.programs.clone(), core.checks), look, heard)
         };
         let until = Instant::now() + self.limits.looks;
         loop {
@@ -2214,7 +2262,7 @@ impl Host {
             let clear = said > heard && matches!(nova_model::health::first(&all), First::Is(_));
             if clear || said == count || Instant::now() >= until {
                 let mut core = self.core();
-                if (core.programs, core.checks) == now
+                if (&core.programs, core.checks) == (&now.0, now.1)
                     && let Some(it) = core.windows.get_mut(&window)
                 {
                     it.look = (said < count).then(|| (look.clone(), said));
@@ -2273,7 +2321,7 @@ impl Host {
                 return info;
             }
         }
-        let programs = self.core().programs;
+        let programs = self.core().changes(name);
         let was = lock(&self.versions).get(name).cloned().unwrap_or_default();
         let info = self.asks_itself(agent, by).await;
         let info = self.notes_version(info);
@@ -2285,7 +2333,7 @@ impl Host {
         let waits = agent.waits_to_be_added() && agent.program().is_some_and(lies);
         let out = agent.program().is_some_and(nova_agents::process::is_out);
         let info = AgentInfo { waits: waits || info.waits, out, ..info };
-        if in_use && self.core().programs == programs {
+        if in_use && self.core().changes(name) == programs {
             if info.signed_in == Some(false) {
                 let key = self.key_in_use(name);
                 self.core().plan_of_nobody(&key);
@@ -2301,7 +2349,7 @@ impl Host {
     }
 
     async fn asks_itself(self: &Arc<Self>, agent: &dyn Agent, by: By) -> AgentInfo {
-        let programs = self.core().programs;
+        let programs = self.core().changes(agent.name());
         let sign_in = agent.help().sign_in.unwrap_or_default();
         let began = Instant::now();
         match timeout(LOOK, agent.look()).await {
@@ -2333,7 +2381,7 @@ impl Host {
                 {
                     let (mut core, name) = (self.core(), agent.name());
                     core.can.insert(name.into(), info.can);
-                    if core.programs == programs {
+                    if core.changes(name) == programs {
                         core.here.retain(|it| it != name);
                         core.here.extend(info.version.is_some().then(|| name.into()));
                     }
@@ -2365,20 +2413,29 @@ impl Host {
         let _ = self.tasks.send(Box::pin(task));
     }
 
-    /// Until the programs of an engine that was killed have ended. Else a talk that goes on would run twice for a moment.
+    /// Until the programs of an engine that was killed have ended. Each session waits for it before it has one of its own, else a
+    /// talk would run twice for a moment. Nobody else has to.
     #[cfg(unix)]
     async fn those_before_are_gone(self: &Arc<Self>) {
-        let until = Instant::now() + GONE;
-        loop {
-            // Another engine on this computer has sessions of its own.
-            let left = tokio::task::spawn_blocking(nova_agents::runs::left).await.unwrap_or_default();
-            let ours = |w: &mut Write| left.iter().try_fold(false, |is, it| Ok(is || w.thing(ThingId(*it))?.is_some()));
-            if !self.write(Keep::Soon, ours).unwrap_or(false) || Instant::now() > until {
-                return;
+        let look = async || {
+            let until = Instant::now() + self.limits.before;
+            loop {
+                // Another engine on this computer has sessions of its own.
+                let left = tokio::task::spawn_blocking(nova_agents::runs::left).await.unwrap_or_default();
+                let ours =
+                    |w: &mut Write| left.iter().try_fold(false, |is, it| Ok(is || w.thing(ThingId(*it))?.is_some()));
+                if !self.write(Keep::Soon, ours).unwrap_or(false) || Instant::now() > until {
+                    return;
+                }
+                sleep(Duration::from_millis(10)).await;
             }
-            sleep(Duration::from_millis(10)).await;
-        }
+        };
+        self.gone.get_or_init(look).await;
     }
+
+    /// Its job ended them with it.
+    #[cfg(windows)]
+    async fn those_before_are_gone(self: &Arc<Self>) {}
 
     fn pick_up(self: &Arc<Self>, end: there::End) -> nova_store::Result<()> {
         let mut core = self.core();
@@ -2432,8 +2489,8 @@ impl Host {
         if matches!(order, Order::Stop) {
             self.answers.notify_waiters();
         }
-        // Its message is here, so what waited for that is its own from now on.
-        core.soon.take_if(|(_, it)| it.thing == thing && !matches!(order, Order::Soon(_)));
+        // Its message is here, so what waited for that is its own from now on. That somebody signed in or out is none.
+        core.soon.take_if(|(_, it)| it.thing == thing && !matches!(order, Order::Soon(_) | Order::SignedOut(_)));
         let order = match core.workers.get(&thing) {
             Some(worker) => match worker.send(order) {
                 Ok(()) => return,
@@ -2471,6 +2528,7 @@ impl Host {
     /// One session at work. When that breaks its program is gone with it. The session says so, or begins again once with a
     /// message that nobody has had, and it holds no place and no engine any more.
     async fn runs_worker(self: Arc<Self>, thing: ThingId, worker: Worker) {
+        self.those_before_are_gone().await;
         if loops::whole(worker.work()).await.is_none() {
             // On a full disk, for example.
             while self.goes_on_after(thing).is_err() {
@@ -2554,6 +2612,15 @@ impl Core {
     /// Somebody has a window of Nova open on this computer. Pages live only there.
     fn has_window(&self) -> bool {
         self.windows.values().any(Window::is_here)
+    }
+
+    /// What this agent was asked before is about another program, or about somebody who is not in there any more.
+    fn changed(&mut self, agent: &str) {
+        *self.programs.entry(of_account(agent).0.into()).or_default() += 1;
+    }
+
+    fn changes(&self, agent: &str) -> u64 {
+        self.programs.get(of_account(agent).0).copied().unwrap_or_default()
     }
 
     /// The program that waits for a tab of this window is not needed any more.

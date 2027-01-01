@@ -161,8 +161,29 @@ fn went(s: &Screen) -> bool {
     s.window.nova.note().is_some_and(|it| it.contains("could not change over"))
 }
 
+/// The others at which something goes on, each with that. What it has stands there all the same.
 fn lines(s: &Screen) -> Vec<String> {
-    s.each(".update-one")
+    let of = |node, what| s.window.ui.query_all_in(node, what).unwrap().first().map(|it| s.window.ui.text_content(*it));
+    let all = s.all(".update-one").into_iter().filter(|it| {
+        let says = |what| of(*it, what).is_some();
+        says(".update-state") || !says(".update-has")
+    });
+    all.map(|it| s.window.ui.text_content(it).replacen(&of(it, ".update-has").unwrap_or_default(), "", 1)).collect()
+}
+
+/// What each of the others has.
+fn have(s: &Screen) -> Vec<String> {
+    s.each(".update-has")
+}
+
+/// The one press, with what it will do.
+fn offered(s: &Screen) -> String {
+    s.says(".update-others .settings-line:has(#update-all)")
+}
+
+/// Nothing goes on at any of them, and nothing is to be pressed.
+fn is_well(s: &Screen) -> bool {
+    lines(s).is_empty() && s.all("#update-all").is_empty() && s.all(".update-last").is_empty()
 }
 
 fn kept(s: &Screen) -> Option<serde_json::Value> {
@@ -182,22 +203,25 @@ fn the_press_is_there_only_while_another_one_is_older_and_says_what_it_will_do()
     let here = super::place::built().whole();
     let mut mini = Other::there(&mut s, 1, "Mac mini", &here);
     s.run(48.0);
-    assert!(s.all(".update-others .settings-line").is_empty(), "all is well: {}", s.says(".update-others"));
-    for version in ["9.0.0", &here] {
-        mini.greets(&mut s, version);
-        s.run(48.0);
-        assert!(s.all("#update-all").is_empty(), "{version}: this one is no older");
-    }
+    assert!(is_well(&s), "all is well: {}", s.says(".update-others"));
+    // That one is newer: this one goes, if it did not just look and find nothing.
+    mini.greets(&mut s, "9.0.0");
+    s.run(48.0);
+    assert_eq!(offered(&s), "This computer has an older NovaIt gets the newest nowUpdate it");
+    s.window.nova.my::<Said>().look = Look::Looked(crate::nova::now());
+    s.run(48.0);
+    assert!(is_well(&s), "a button that does nothing");
+    s.window.nova.my::<Said>().look = Look::Not;
+    mini.greets(&mut s, &here);
+    s.run(48.0);
+    assert!(is_well(&s));
     mini.greets(&mut s, "0.0.1");
     s.run(48.0);
-    assert_eq!(s.says(".update-others"), "Mac mini has an older NovaIt gets the newest nowUpdate it");
+    assert_eq!(offered(&s), "Mac mini has an older NovaIt gets the newest nowUpdate it");
     // This one has a newer one ready, and goes with it.
     s.window.nova.my::<Said>().line = Line::Ready(NEXT);
     s.run(48.0);
-    assert_eq!(
-        s.says(".update-others"),
-        "Mac mini has an older NovaIt gets the newest now. This computer goes lastUpdate both"
-    );
+    assert_eq!(offered(&s), "Mac mini has an older NovaIt gets the newest now. This computer goes lastUpdate both");
     mini.greets(&mut s, &here);
     s.run(48.0);
     assert!(s.says(".update-others").starts_with("Mac mini needs the update, too"), "{}", s.says(".update-others"));
@@ -210,9 +234,45 @@ fn the_press_is_there_only_while_another_one_is_older_and_says_what_it_will_do()
     mini.leaves(&mut s, nova_model::STRANGE);
     s.run(48.0);
     assert_eq!(
-        s.says(".update-others"),
+        offered(&s),
         "The Nova on Mac mini does not fit this oneIt gets the newest now. This computer goes lastUpdate both"
     );
+}
+
+/// At all times, in the same place, and whether that is the newest. When all have the same that is said once.
+#[test]
+fn each_other_computer_says_its_version_and_whether_it_is_the_newest() {
+    let mut s = Screen::new();
+    here_for_a_test(&s);
+    settings(&mut s);
+    s.window.nova.my::<Said>().look = Look::Looked(crate::nova::now());
+    let here = super::place::built();
+    let (mut mini, mut air) =
+        (Other::there(&mut s, 1, "Mac mini", &here.whole()), Other::there(&mut s, 2, "MacBook Air", &here.whole()));
+    s.run(48.0);
+    assert_eq!(s.says(".update-well"), format!("All on {here}, the newest"));
+    assert_eq!(have(&s), [format!("Nova {here}"), format!("Nova {here}")]);
+    let at = s.rect(s.all(".update-has")[0]);
+    // One is behind.
+    mini.greets(&mut s, "0.0.1");
+    s.run(48.0);
+    assert!(s.all(".update-well").is_empty());
+    assert_eq!(have(&s), ["Nova 0.0.1, older".into(), format!("Nova {here}, the newest")]);
+    assert_eq!(s.rect(s.all(".update-has")[0])[0], at[0], "in the same place");
+    // One is newer than all the others, and one is away.
+    mini.greets(&mut s, "9.0.0");
+    air.sleeps(&mut s);
+    s.run(48.0);
+    assert_eq!(have(&s), ["Nova 9.0, the newest".into(), format!("Nova {here} when last seen, older")]);
+    assert!(s.text().contains("One of your computers has a newer one"), "and this one is not called the newest");
+    // While it is on its way it still says what it has.
+    mini.greets(&mut s, "0.0.1");
+    s.run(48.0);
+    presses(&mut s, "#update-all");
+    mini.hears();
+    mini.says(HowNew::Getting { version: "9.0.0".into(), percent: 40 });
+    s.until("how it stands", |s| lines(s).contains(&"Mac miniGetting 9.0, 40%".to_owned()));
+    assert_eq!(have(&s)[0], "Nova 0.0.1, older");
 }
 
 #[test]
@@ -236,7 +296,7 @@ fn a_press_is_followed_there_step_by_step_and_nothing_is_cut_off_without_a_yes()
         mini.says(far);
         s.until(words, |s| lines(s) == [format!("Mac mini{words}")]);
     }
-    let about = s.one(".update-one .settings-about");
+    let about = s.one(".update-state");
     let tip = s.window.ui.attr(about, "title").and_then(|it| it.text().map(|it| it.into_owned()));
     assert_eq!(tip.as_deref(), Some("It waits for Fix the login. Finish now stops that."));
     presses(&mut s, ".update-other");
@@ -247,9 +307,11 @@ fn a_press_is_followed_there_step_by_step_and_nothing_is_cut_off_without_a_yes()
     mini.hangs_up();
     assert_eq!(mini.hears(), Newest { begins: true, now: false });
     assert_eq!(lines(&s), ["Mac miniChanges over to 9.0"]);
+    // It has one that this window could not find a moment ago, so nothing is asked of this computer.
+    s.window.nova.my::<Said>().look = Look::Looked(crate::nova::now());
     mini.greets(&mut s, "9.0.0");
     mini.says(HowNew::Newest);
-    s.until("that nothing is left to say", |s| s.all(".update-others .settings-line").is_empty());
+    s.until("that nothing is left to say", is_well);
     assert_eq!(kept(&s), None, "nothing is left to do");
 }
 
@@ -263,7 +325,7 @@ fn this_computer_goes_last() {
     let mut air = Other::there(&mut s, 2, "MacBook Air", "0.0.1");
     s.window.nova.my::<Said>().line = Line::Ready(NEXT);
     s.run(48.0);
-    let words = s.says(".update-others");
+    let words = offered(&s);
     assert!(words.contains("have an older Nova") && words.ends_with("This computer goes lastUpdate all"), "{words}");
     presses(&mut s, "#update-all");
     mini.hears();
@@ -353,10 +415,14 @@ fn this_computer_does_not_go_while_something_is_open_over_the_talk() {
     mini.hears();
     mini.says(HowNew::Newest);
     s.until("that the other one is done", |_| both().others_rest());
-    s.press("#list-connected");
+    s.press("#list-keys");
     rests(&mut s, 60_000);
     assert!(!went(&s), "another page of the settings is open, and somebody may be filling something in");
-    s.press("#list-general");
+    s.press("#to-connections");
+    rests(&mut s, 60_000);
+    assert!(!went(&s), "somebody may be pasting a key on the page Connections");
+    s.leaves();
+    settings(&mut s);
     s.window.nova.yes_or_no(Ask { title: "Shop".into(), yes: "Connect", ..Ask::default() });
     rests(&mut s, 60_000);
     assert!(!went(&s), "a question is open over the page");
@@ -836,7 +902,46 @@ fn pictures_of_one_press() {
     studio.greets(&mut s, &here);
     desk.greets(&mut s, &here);
     s.run(300.0);
-    assert!(s.all(".update-others .settings-line").is_empty(), "{}", s.says(".update-others"));
+    assert!(is_well(&s), "{}", s.says(".update-others"));
     s.window.ui.scroll_into_view(s.one("#nova-news"), ScrollBlock::Center);
     shot(&mut s, "5-after");
+}
+
+/// Which version each computer has: all the same, one behind, this one behind, and one that is away.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_version_of_each_computer() {
+    let mut s = Screen::new();
+    here_for_a_test(&s);
+    settings(&mut s);
+    s.window.nova.my::<Said>().look = Look::Looked(crate::nova::now());
+    let here = super::place::built().whole();
+    let mut mini = Other::there(&mut s, 1, "Mac mini", &here);
+    let mut air = Other::there(&mut s, 2, "MacBook Air", &here);
+    let long = "The large computer in the workshop behind the house, second floor";
+    let mut studio = Other::there(&mut s, 3, long, &here);
+    for it in [&mini, &air, &studio] {
+        it.lists(&mut s);
+    }
+    let shot = |s: &mut Screen, name: &str| {
+        for look in ["night", "black", "dusk"] {
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            for (wide, high) in [(1440.0, 900.0), (860.0, 700.0), (480.0, 700.0)] {
+                s.window.ui.set_viewport(wide, high, 2.0);
+                s.run(200.0);
+                s.window.ui.scroll_into_view(s.one("#other-computers"), ScrollBlock::Center);
+                s.over_nothing();
+                s.run(700.0);
+                s.still(&format!("160-{name}-{look}-{wide}"));
+            }
+        }
+    };
+    shot(&mut s, "1-all-the-same");
+    mini.greets(&mut s, "0.0.1");
+    mini.lists(&mut s);
+    air.sleeps(&mut s);
+    shot(&mut s, "2-one-behind");
+    studio.greets(&mut s, "9.0.0");
+    studio.lists(&mut s);
+    shot(&mut s, "3-this-one-behind");
 }

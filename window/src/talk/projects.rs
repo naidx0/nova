@@ -575,7 +575,7 @@ pub fn computers(nova: &mut Nova, thing: ThingId) {
     };
     let mut all: Vec<_> = nova.desk.own_computers().into_iter().map(|(i, c)| one(i, c)).collect();
     all.push(MenuItem::separator());
-    all.push(item(Icon::Plus, "Add a computer", |n| control::open(n, control::List::Connected)));
+    all.push(item(Icon::Plus, "Add a computer", crate::devices::adds));
     nova.menu(Under::Node(format!("computer-{thing}")), "Computer", all);
 }
 

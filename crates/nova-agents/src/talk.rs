@@ -100,6 +100,10 @@ pub(crate) trait Speak: Send + 'static {
     fn hears_each(&self, _desk: &Desk) -> bool {
         false
     }
+    /// Of a call that its program is writing it does not know yet what it is about, so each piece of that has to come here.
+    fn hears_what_is_given(&self) -> bool {
+        false
+    }
     /// In words for the person, where these complaints of its program have a known cause.
     fn why_it_ended(&self, _complaints: &str) -> Option<String> {
         None
@@ -1257,6 +1261,9 @@ async fn speak_with(
                 Some(line) => {
                     speak.hear(line, &mut desk);
                     (lines, came) = (lines + 1, true);
+                    if !speak.hears_what_is_given() {
+                        short.iter().for_each(|it| it.knows(lines));
+                    }
                     if short.as_ref().is_some_and(Source::is_wanted) && desk.goes_on_so() && !speak.hears_each(&desk) {
                         desk.events.push(Event::Straight(lines));
                     }

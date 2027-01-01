@@ -536,6 +536,9 @@ fn no_word_of_a_session_is_under_what_one_can_do_with_it() {
     all_work(&mut s);
     let mut wrong = vec![];
     for (lines, count) in [(Lines::One, 1), (Lines::Two, 2), (Lines::Three, 3)] {
+        // While the pointer is in the list no row changes its height, and it lay there since a new tab was pressed: rows that
+        // were at rest then, with one line, kept that one. Whoever chooses how many lines there are is in the settings.
+        s.over_nothing();
         s.window.nova.act(|d| d.show_lines(lines));
         s.run(400.0);
         for row in s.all(".session") {
@@ -545,7 +548,7 @@ fn no_word_of_a_session_is_under_what_one_can_do_with_it() {
             let can = within(&s, ".can")[0];
             let begins = s.rect(can)[0];
             let all = within(&s, ".first, .works-in");
-            assert_eq!(all.len(), count, "each has as many lines as were chosen");
+            assert_eq!(all.len(), count, "each has as many lines as were chosen: {}", s.window.ui.text_content(row));
             // They stand on the line of the name, and the signs in them reach no other one.
             let [_, top, _, high] = s.rect(s.part(can, ".ico"));
             for line in all {
@@ -1009,6 +1012,27 @@ fn pages_of_the_same_name_say_their_address_in_the_list_and_others_do_not() {
     s.window.nova.act(|d| d.close_tab(all[0]));
     s.run(300.0);
     assert_eq!(s.each(".opened-go .fades")[..2], ["Bread", "Sign in"]);
+}
+
+/// Pages without a title are called like their site, and each address begins with that: "docs.exam ocs.example/signing" stood
+/// there, the same name twice and both of them cut (#747).
+#[test]
+fn a_page_that_is_called_like_its_site_has_its_address_as_its_one_name() {
+    let mut s = Screen::new();
+    for url in ["https://docs.example/signing", "https://docs.example/keys"] {
+        s.window.nova.act(|d| {
+            let new = d.new_tab(Strip::Browser);
+            d.start(new, Kind::Page { url: url.into(), profile: Profile::Mine }, "docs.example");
+        });
+        s.run(100.0);
+    }
+    s.over_nothing();
+    s.run(300.0);
+    s.still("left-same-site");
+    assert_eq!(s.each(".opened-go"), ["docs.example/signing", "docs.example/keys"]);
+    assert!(s.all(".opened-whose").is_empty());
+    let heard = |it| s.window.ui.attr(it, "aria-label").unwrap().text().unwrap().into_owned();
+    assert_eq!(s.all(".opened-go").into_iter().map(heard).collect::<Vec<_>>(), s.each(".opened-go"));
 }
 
 /// With many of them the one in front stood below the edge, and nothing said that there were more, beside an empty half.

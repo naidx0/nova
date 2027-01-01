@@ -105,7 +105,7 @@ async fn comes_over(house: &House, far: &mut Seat, w: &mut Window, tea: &Path) {
     skill("told", &format!("Its key is {KEY}"), "notes.md", "Pour slowly.");
     skill("typed", "A key in a file", ".env", &format!("TOKEN={KEY}"));
     skill("drawn", "A key behind a picture", "a.png", &format!("\u{89}PNG {KEY}"));
-    skill("sealed", "A pretend key of another kind", "id_rsa", "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1\n");
+    skill("sealed", "A pretend key of another kind", "id_rsa", "-----BEGIN OPENSSH PRIVATE KEY-----\nexample\n");
     // One wrote it into its own folder after it was looked at.
     let bundle = fs::read_dir(home.join("plugins")).unwrap().flatten().next().unwrap().path();
     fs::write(bundle.join("state.json"), json!({"token": KEY}).to_string()).unwrap();
@@ -197,7 +197,7 @@ fn files_of(at: &Path) -> usize {
 async fn gives_a_password(house: &House, owner: &mut Seat, heard: &Heard) -> String {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     let (key, id) = (nova_keys::Key::of(uuid::Uuid::new_v4().as_bytes()), uuid::Uuid::now_v7());
-    let wish = Wish { id, lock: STANDARD.encode(key.lock().bytes()) };
+    let wish = Wish { id, lock: STANDARD.encode(key.lock().bytes()), only: vec![] };
     let (mut ear, line, send) = nova_link::open(Box::new(tapped(reads::from_there(house).await, heard)));
     tokio::spawn(send);
     line.send(Out::words(&Passwords::PasswordsWish { wish, name: "Laptop".into() }).unwrap());

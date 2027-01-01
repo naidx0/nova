@@ -24,23 +24,23 @@ fn a_short_run_has_one_complete_round_on_every_route_and_only_one_seed() {
 
 #[test]
 fn a_probe_keeps_the_failure_but_does_not_spend_the_short_run_shrinking() {
-    let good = play(&["probe", "trace", "17", "host", "36:2:0:Answer"], 0);
+    let good = play(&["probe", "trace", "17", "host", "36:2:0:StopCall"], 0);
     assert!(good.contains("PASS"), "{good}");
-    let bad = play(&["probe", "trace", "17", "host", "36:2:0:Answer", "mute"], 1);
+    let bad = play(&["probe", "trace", "17", "host", "36:2:0:StopCall", "mute"], 1);
     assert!(bad.contains("FAIL silent"), "{bad}");
     assert!(!bad.contains("minimal="), "{bad}");
 }
 
 #[test]
-fn putting_off_a_question_requires_a_live_turn_or_a_visible_refusal() {
+fn putting_off_a_question_holds_also_over_a_new_start() {
     let steps = "19:2:0:Later,83:3:0:InboxUndo";
     let live = play(&["probe", "trace", "17", "clear", steps], 0);
     assert!(live.contains("tried clear Later InboxUndo"), "{live}");
-    let ended = play(&["probe", "trace", "17", "host", steps], 0);
-    assert!(ended.contains("tried host !Later !InboxUndo"), "{ended}");
+    let again = play(&["probe", "trace", "17", "host", steps], 0);
+    assert!(again.contains("tried host Later InboxUndo"), "{again}");
     for step in steps.split(',') {
-        let muted = play(&["probe", "trace", "17", "host", step, "mute"], 1);
-        assert!(muted.contains("FAIL silent"), "{muted}");
+        let gone = play(&["probe", "trace", "17", "host", step, "over"], 1);
+        assert!(gone.contains("FAIL answer"), "{gone}");
     }
 }
 

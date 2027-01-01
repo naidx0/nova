@@ -25,6 +25,8 @@
 @container pane (max-height: 800px) {
   .start-card { flex-direction: row; align-items: center; min-height: 72px; margin-bottom: 16px; padding: 10px 14px 10px 20px; }
   .start-ways { flex: none; }
+  /* Its words and its buttons take the one line, and the ribbon would run through both. */
+  .start-card > .ribbon { display: none; }
 }
 @container pane (max-height: 680px) { .start-card { display: none; } .start-card + .start-line { display: flex; } }
 /* In a narrow one who can answer may take a second line, which grows up. */
@@ -90,8 +92,16 @@
 .now-on-sign { display: grid; place-items: center; width: 16px; }
 .now-on-more { display: flex; width: max-content; margin: 4px auto 0; color: var(--words3); }
 .now-on-more:hover { color: var(--words); }
+/* The way to all the others is the same press, and ends the page. */
+.all-sessions { display: flex; width: max-content; margin: 4px auto 0; color: var(--words3); }
+.all-sessions:hover { color: var(--words); }
 /* What one goes on with is quieter than what waits. */
 .lasts[aria-label="Go on with"] { --goes-rests: var(--words2); }
 /* The open tabs over the box of a half. Of many the rest rolls. */
 .open-here { padding: 0 0 16px; }
+.open-here-head { display: flex; align-items: center; }
+.open-here-head > .head { flex: 1; width: auto; min-width: 0; }
+/* The other thing that can come here. Its key stands on the edge on which the times of the lines end. */
+.open-here-new { flex: none; margin-right: 2px; padding: 0 7px 0 10px; color: var(--words2); }
+.open-here-new:hover { color: var(--words); }
 .open-here-rows { max-height: 360px; overflow-y: auto; scrollbar-width: none; }

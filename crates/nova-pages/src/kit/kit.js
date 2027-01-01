@@ -209,7 +209,8 @@
         at.setAttribute('aria-label', [title, ...them.slice(0, 40).map((row) => row.join(' '))].filter(Boolean).join('. '));
         at.replaceChildren(...(head.childNodes.length ? [head] : []), field, names, ...(cut ? [make('p', 'lost', cut)] : []));
         for (const it of names.children) {
-            const half = it.offsetWidth / 2, at = parseFloat(it.style.left) / 100 * room;
+            // Never less than half of it: what the engine cuts off of a part of a point put the first name over the edge.
+            const half = Math.ceil(it.getBoundingClientRect().width / 2), at = parseFloat(it.style.left) / 100 * room;
             if (half) it.style.left = Math.max(half, Math.min(room - half, at)) + 'px';
         }
     };
@@ -432,10 +433,13 @@
             queueMicrotask(() => { asked = false; dress(); });
         };
         new MutationObserver(again).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-bars', 'data-lines', 'data-curve'] });
-        new ResizeObserver(() => {
+        const sizes = new ResizeObserver(() => {
             if (room !== root.clientWidth) { room = root.clientWidth; again(); }
-            tells({ high: Math.ceil(document.body.getBoundingClientRect().height) });
-        }).observe(document.body);
+            // A frame can stand there before it has a width, and how high its words would be then is no height of theirs.
+            if (room) tells({ high: Math.ceil(document.body.getBoundingClientRect().height) });
+        });
+        // One with a width of its own does not change when the frame gets one.
+        for (const it of [root, document.body]) sizes.observe(it);
     });
     addEventListener('wheel', (at) => {
         if (at.defaultPrevented || at.ctrlKey) return;

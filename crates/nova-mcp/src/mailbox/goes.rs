@@ -2,7 +2,8 @@
 //! no agent finds it, and Nova calls it only for a press of the person.
 
 use super::{Came, Engine, Fault, Imap, Mailbox, PART, STANDARD, Smtp, Uuid, encoded, flat, is_address, no, read};
-use mail_parser::{AddressList, DateTime};
+use mail_parser::{AddressList, DateTime, Message};
+use nova_model::wrote::Heads;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -118,6 +119,14 @@ fn body(text: &str, files: &[(String, Vec<u8>)]) -> String {
     all + &format!("--{edge}--\r\n")
 }
 
+/// Whom a letter names. Some want their answers somewhere else than where they wrote from.
+pub(super) fn who_is_in(it: &Message<'_>) -> Heads {
+    let (back, wrote) = (addresses(it.reply_to()), addresses(it.from()));
+    let sender = wrote.first().cloned().unwrap_or_default();
+    let from = if back.is_empty() { wrote } else { back };
+    Heads { from, sender, to: addresses(it.to()), cc: addresses(it.cc()), ..Heads::default() }
+}
+
 fn addresses(all: Option<AddressList<'_>>) -> Vec<String> {
     let one = |it: mail_parser::Mailbox<'_>| {
         let (name, at) = (flat(it.name().unwrap_or_default()), flat(it.address()?));
@@ -140,14 +149,15 @@ fn plain(name: &str) -> String {
     if name.is_empty() { "file".into() } else { name.into() }
 }
 
-/// The same name with a number, when there is one like it already.
-fn free(name: String, had: &mut HashSet<String>) -> String {
+/// The same name with a number, when there is one like it already. The disk knows which spellings are one name to it.
+fn free(name: String, had: &mut HashSet<String>, folder: &Path) -> String {
     let (stem, end) = match name.rfind('.').filter(|at| *at > 0) {
         Some(at) => name.split_at(at),
         None => (&*name, ""),
     };
     let more = (2..).map(|n| format!("{stem} {n}{end}"));
-    let new = std::iter::once(name.clone()).chain(more).find(|it| had.insert(it.to_lowercase()));
+    let new =
+        std::iter::once(name.clone()).chain(more).find(|it| had.insert(it.to_lowercase()) && !folder.join(it).exists());
     new.unwrap_or_default()
 }
 
@@ -181,10 +191,7 @@ impl Mailbox {
     pub(super) fn heads(&mut self, id: &str) -> Came<Value> {
         let head = self.piece_of(id, "BODY.PEEK[HEADER]")?;
         let Some(it) = read(&head) else { return no("This letter cannot be read.") };
-        // Some want their answers somewhere else.
-        let (back, wrote) = (addresses(it.reply_to()), addresses(it.from()));
-        let sender = wrote.first().cloned().unwrap_or_default();
-        let from = if back.is_empty() { wrote } else { back };
+        let Heads { from, sender, to, cc, .. } = who_is_in(&it);
         let all = |all: Option<mail_parser::TextList<'_>>| -> Vec<String> {
             all.into_iter().flat_map(|all| all.iter().map(flat).collect::<Vec<_>>()).collect()
         };
@@ -194,7 +201,7 @@ impl Mailbox {
         }
         before.extend(it.message_id().map(flat));
         Ok(json!({
-            "from": from, "sender": sender, "to": addresses(it.to()), "cc": addresses(it.cc()), "before": before,
+            "from": from, "sender": sender, "to": to, "cc": cc, "before": before,
             "subject": flat(it.subject().unwrap_or_default()), "date": it.date().map(|it| it.to_rfc822()).unwrap_or_default(),
         }))
     }
@@ -216,7 +223,7 @@ impl Mailbox {
                 nameless += usize::from(part.content_id().is_none());
                 continue;
             };
-            let name = free(plain(name), &mut had);
+            let name = free(plain(name), &mut had, folder);
             let (path, bytes) = (folder.join(&name), part.decoded());
             fs::create_dir_all(folder).map_err(kept)?;
             fs::write(&path, &*bytes).map_err(kept)?;

@@ -331,8 +331,141 @@ fn a_step_that_somebody_opened_goes_into_no_bunch() {
     w.does(read("src/tax.rs"));
     assert_eq!(w.sees(), ["Read pay.rs", "Read order.rs", "Read tax.rs"], "and it is not folded (99)");
     w.press("Read pay.rs");
+    // "Never under a hand" (LEAD, 31 December, #743): who shut it has the pointer there, and then it goes.
+    let stands = w.sees();
+    w.0.app.desk.hand_at(w.1, Hand::Above);
+    w.0.act();
+    assert_eq!(w.sees(), stands, "nothing folds for who reads further up");
+    w.0.app.desk.hand_at(w.1, Hand::Away);
+    w.0.act();
     assert_eq!(w.sees(), ["Read 2 files", "Read tax.rs"]);
     assert_eq!(w.opened(), ["Read pay.rs, order.rs and 1 more"]);
+}
+
+/// A window keeps what one reads in its place when something goes into the line over it, and hears of each step that does: also of
+/// one that waited there because somebody shut it.
+#[test]
+fn a_window_hears_of_each_step_that_goes_into_the_line() {
+    let mut w = Works::new();
+    w.does(read("src/pay.rs"));
+    w.does(ran("npm run shop"));
+    w.press("npm run shop");
+    w.does(read("src/tax.rs"));
+    w.press("npm run shop");
+    let (stands, went) = (w.sees(), w.0.app.desk.went_in(w.1));
+    assert_eq!(stands.len(), 3, "it waits under the pointer: {stands:?}");
+    w.0.app.desk.hand_at(w.1, Hand::Away);
+    w.0.act();
+    assert_eq!(w.sees(), ["Read 1 file, ran 1 command", "Read tax.rs"]);
+    assert_ne!(w.0.app.desk.went_in(w.1), went);
+}
+
+/// Who reads further up has all of it stand. Two that they shut there, one after the other, both go into the line once nobody is
+/// there any more, and not only the last one.
+#[test]
+fn two_steps_that_one_shut_further_up_both_go_into_the_line() {
+    let mut w = Works::new();
+    w.does(read("src/pay.rs"));
+    for step in ["npm run shop", "npm run till"] {
+        // One opens it while it is the newest, and then it stays a row of its own.
+        w.does(ran(step));
+        w.press(step);
+    }
+    w.does(read("src/tax.rs"));
+    w.0.app.desk.hand_at(w.1, Hand::Above);
+    w.0.act();
+    for step in ["npm run shop", "npm run till"] {
+        w.press(step);
+    }
+    let (stands, went) = (w.sees(), w.0.app.desk.went_in(w.1));
+    assert!(stands.len() > 3, "nothing folds for who reads further up: {stands:?}");
+    w.0.app.desk.hand_at(w.1, Hand::Away);
+    w.0.act();
+    assert_eq!(w.sees(), ["Read 1 file, ran 2 commands", "Read tax.rs"]);
+    assert_ne!(w.0.app.desk.went_in(w.1), went, "and the window hears of it");
+}
+
+/// Whoever shuts the line that counts means all in it. A step that they opened and shut in there goes along, also while they read
+/// further up, and does not stay behind as a row of its own.
+#[test]
+fn a_line_that_one_shuts_takes_along_what_one_shut_in_it() {
+    let mut w = Works::new();
+    w.does(read("src/pay.rs"));
+    w.does(ran("npm run shop"));
+    w.does(ran("npm run till"));
+    w.does(read("src/tax.rs"));
+    let line = "Read 1 file, ran 2 commands";
+    assert_eq!(w.sees(), [line, "Read tax.rs"]);
+    w.0.app.desk.hand_at(w.1, Hand::Above);
+    w.0.act();
+    w.press(line);
+    let open = w.sees();
+    for _ in 0..2 {
+        w.press("npm run shop");
+    }
+    assert_eq!(w.sees(), open, "it is shut again, and stands where it stood");
+    w.press(line);
+    assert_eq!(w.sees(), [line, "Read tax.rs"]);
+}
+
+/// Each of them waits for its own hand, also where something was said between them: the one that the pointer is at stays, and the
+/// other one goes into its line.
+#[test]
+fn of_two_steps_that_one_shut_only_the_one_under_the_pointer_waits() {
+    let mut w = Works::new();
+    w.does(read("src/pay.rs"));
+    w.does(ran("npm run shop"));
+    w.press("npm run shop");
+    w.says("Two things are open:\n\n- the tax\n- the total");
+    w.does(read("src/tax.rs"));
+    w.does(ran("npm run till"));
+    w.press("npm run till");
+    w.does(read("src/sum.rs"));
+    w.0.app.desk.hand_at(w.1, Hand::Above);
+    w.0.act();
+    for step in ["npm run shop", "npm run till"] {
+        w.press(step);
+    }
+    let at = |w: &Works, step: &str| w.sees().iter().position(|it| it == step);
+    assert!(at(&w, "npm run shop").is_some() && at(&w, "npm run till").is_some(), "{:#?}", w.sees());
+    let till = w.0.app.desk.row(w.1, at(&w, "npm run till").unwrap()).unwrap().id;
+    w.0.app.desk.hand_at(w.1, Hand::At(till));
+    w.0.act();
+    assert!(at(&w, "npm run shop").is_none() && at(&w, "npm run till").is_some(), "{:#?}", w.sees());
+    w.0.app.desk.hand_at(w.1, Hand::Away);
+    w.0.act();
+    assert!(at(&w, "npm run till").is_none(), "{:#?}", w.sees());
+}
+
+/// Two that go in at one time, each in a part of its own. The window hears of it also when the last of them alone would say no
+/// more than what stood there before.
+#[test]
+fn the_window_hears_of_steps_that_one_shut_in_two_parts() {
+    let mut w = Works::new();
+    w.does(read("src/pay.rs"));
+    w.does(ran("npm run shop"));
+    w.press("npm run shop");
+    w.does(read("src/tax.rs"));
+    w.says("Two things are open:\n\n- the tax\n- the total");
+    w.does(read("src/sum.rs"));
+    w.does(ran("npm run till"));
+    w.press("npm run till");
+    w.says("Two more are open:\n\n- the van\n- the key");
+    w.does(read("src/van.rs"));
+    w.says("One is left:\n\n- the bread");
+    w.does(read("src/bread.rs"));
+    w.0.app.desk.hand_at(w.1, Hand::Above);
+    w.0.act();
+    for step in ["npm run till", "npm run shop"] {
+        w.press(step);
+    }
+    let stand = |w: &Works| w.sees().iter().filter(|it| it.starts_with("npm run ")).count();
+    assert_eq!(stand(&w), 2, "{:#?}", w.sees());
+    let went = w.0.app.desk.went_in(w.1);
+    w.0.app.desk.hand_at(w.1, Hand::Away);
+    w.0.act();
+    assert_eq!(stand(&w), 0, "{:#?}", w.sees());
+    assert_ne!(w.0.app.desk.went_in(w.1), went, "and the window hears of it");
 }
 
 /// "A step opens its card only when it runs longer than about a second. The card keeps its height until the next one is there"
@@ -627,9 +760,11 @@ fn the_line_that_counts_opens_where_it_stands_under_a_step_that_is_open() {
     let mut w = Works::new();
     w.does(read("src/pay.rs"));
     w.press("Read pay.rs");
+    // Two, for "with one step alone it should open that step with one press" (LEAD, 1 January, #743).
     w.does(ran("npm test"));
+    w.does(ran("npm run lint"));
     w.does(read("src/till.rs"));
-    let place = |w: &Works| w.sees().iter().position(|it| it.contains("Ran the tests")).unwrap();
+    let place = |w: &Works| w.sees().iter().position(|it| it.contains("Ran 2 commands")).unwrap();
     let was = w.sees();
     assert!(was[0].contains("pay.rs") && place(&w) > 0, "{was:#?}");
     let line = was[place(&w)].clone();
@@ -841,4 +976,30 @@ fn the_work_of_a_turn_can_go_into_its_line_with_its_end() {
         );
         assert_eq!(w.0.app.desk.ends_from(w.1), None);
     }
+}
+
+/// "One paragraph of the agent is one thing: it is the heading as a whole, or it is an answer as a whole" (LEAD, 31 December, #747).
+/// "Good." stood alone over the rest of its own line.
+#[test]
+fn a_paragraph_is_the_head_as_a_whole_or_an_answer_as_a_whole() {
+    let short = "Good. Three photos at first, and the map comes after the payment.";
+    let long = "The photos are most of it: 48 of them load at once, though a phone shows three. I load three now, and the rest as one swipes.";
+    let sees = |says: &str| {
+        let mut w = Works::new();
+        w.says(says);
+        w.does(read("src/pay.rs"));
+        w.does(ran("npm test"));
+        w.sees()
+    };
+    let heads = |all: &[String], says: &str| all.iter().any(|it| it.starts_with('[') && it.contains(says));
+    let all = sees(short);
+    assert!(heads(&all, short) && !all.iter().any(|it| it.contains("Good.") && !it.contains("payment")), "{all:#?}");
+    let all = sees(long);
+    assert!(
+        !heads(&all, "I load three now") && all.iter().any(|it| it.contains("48 of them") && it.contains("swipes")),
+        "{all:#?}"
+    );
+    // What stands in a paragraph before it is an answer, as it was.
+    let all = sees(&format!("{long}\n\n{short}"));
+    assert!(heads(&all, short) && !heads(&all, "swipes"), "{all:#?}");
 }

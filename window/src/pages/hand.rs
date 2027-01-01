@@ -90,6 +90,10 @@ pub fn asked(nova: &mut Nova, ask: PageAsk) {
         let answer = PageAnswer { ok, text: text.into(), signed, left, ..Default::default() };
         return nova.ask(page, Up::Paged { id, answer });
     }
+    // Its agent waits for it, so it does not wait for others.
+    if super::page(nova, page).is_some_and(|it| it.begun.is_none()) {
+        super::opens(nova, page, false);
+    }
     let at = seen(nova).id(page).filter(|_| is_agents(nova, page) || want == PageWant::Look);
     if at.is_some() && !is_given(nova, page, &given) {
         return nova.ask(page, Up::Paged { id, answer: went_on() });

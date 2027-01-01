@@ -454,6 +454,7 @@ time {flex:none;white-space:nowrap;font-variant-numeric:tabular-nums}
 #runs {margin-left:auto}
 #runs:empty {display:none}
 #runs i,#runs svg {width:15px;height:15px}
+.later button {flex:none;min-height:44px;padding:0 8px;color:var(--ink)}
 .now:is(button) {width:100%;min-height:44px;text-align:left}
 :is(#helping,#runs) button {display:flex;align-items:center;gap:6px;height:44px;padding:0 12px;font:var(--goes);color:var(--quiet)}
 .calls {color:var(--call)}

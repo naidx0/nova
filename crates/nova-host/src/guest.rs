@@ -257,7 +257,7 @@ impl Guest {
                     (t.background, t.works, t.branch, t.copy, t.account) = (None, None, None, None, None);
                     (t.only, t.plan_off) = (None, None);
                     // Which other session of the owner it took over from, and how far its work is.
-                    t.relay = nova_model::Relay::default();
+                    (t.relay, t.elsewhere) = (nova_model::Relay::default(), None);
                     // On which computer it ran, in which folder and as whom before.
                     (t.ran, t.cloud, t.follows) = (vec![], false, None);
                     // How full it is.
@@ -499,6 +499,12 @@ mod tests {
             }],
             on: Some(Box::new(another())),
             cloud: true,
+            elsewhere: Some(Box::new(nova_model::Elsewhere {
+                host: another().host,
+                nick: None,
+                thing: ThingId::new(),
+                way: nova_model::Leaving::Went,
+            })),
             plan_off: Some(uuid::Uuid::new_v4()),
             task: 7,
             follows: Some("The early secret".into()),
@@ -520,8 +526,9 @@ mod tests {
             id: _, rev: _, workspace: _, kind, name, asked, line, mark, limit, settled: _, made, touched, from, inside,
             on, call, without, role, steps, behind, extra, wanted, shut, person, with, group, rights, forbidden, asks_may,
             pinned, waits, lacks, part, did, again, routine, times, fill, answers, account, at_it, spoke, background, allowed,
-            works, branch, copy, goal, lasting, nick, face, tidy, tidied, by_itself, panels, board, unnamed, renews, browser,
-            differs, before, only, waiting, relay, settled_at, caller, commands, ran, cloud, follows, batch, plan_off, moment,
+            works, branch, copy, goal, lasting, nick, face, tidy, tidied, by_itself, panels, board, unnamed, stays, renews,
+            browser, differs, before, only, waiting, relay, settled_at, caller, commands, ran, cloud, follows, batch, plan_off, moment,
+            elsewhere,
             task,
         } = got;
         assert_eq!((kind, &*name, asked, &*line), (Kind::Thread { pick: None }, "Room", None, ""));
@@ -535,12 +542,12 @@ mod tests {
         assert_eq!((background, works, branch, copy, goal, only), (None, None, None, None, None, None));
         assert_eq!(commands, ["a command"], "that it waits is no secret, and for what is one");
         assert_eq!((cloud, follows, lacks), (false, None, None));
-        assert_eq!(on, None, "which computers the owner has is theirs");
+        assert_eq!((on, elsewhere), (None, None), "which computers the owner has is theirs");
         assert_eq!((lasting, nick, face, tidy, panels, board), (vec![], None, None, None, None, None));
         assert_eq!((differs, before), (vec![], Vec::<String>::new()));
         assert!(browser == Default::default() && waiting.is_empty() && relay.is_empty());
         assert!(![inside, without, behind, extra, wanted, shut, person, asks_may].contains(&true));
-        assert!(![pinned, waits, allowed, tidied, by_itself, unnamed, renews].contains(&true));
+        assert!(![pinned, waits, allowed, tidied, by_itself, unnamed, stays, renews].contains(&true));
 
         // It goes on since before they came: that it does is so now, since when is not theirs.
         let mut runs = Thing { mark: Mark::Working { work: Work::Think }, ..was.clone() };

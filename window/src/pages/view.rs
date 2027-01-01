@@ -69,7 +69,7 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, view: View) -> NodeId {
     let (before, site, after) =
         extensions::whose(nova, &address).map_or_else(|| parts(&address), |name| ("", name, ""));
     // What it calls itself, and until it does, where in the site it is.
-    let name = page.map_or("", |p| p.title.trim());
+    let name = page.filter(|p| p.named != super::Named::Elsewhere).map_or("", |p| p.title.trim());
     let name = if name.is_empty() || name == site { after } else { name };
     // What stands there is the last that one saw of it.
     let name = if nova.desk.is_here(thing) && crate::files::stopped(nova, &address) { "Stopped" } else { name };
@@ -182,7 +182,8 @@ pub fn afresh(nova: &mut Nova, thing: ThingId) {
 fn loads(nova: &mut Nova, thing: ThingId, _how: &str, does: fn(&Pages, PageId)) {
     #[cfg(test)]
     super::web(nova).did(thing, _how);
-    if page(nova, thing).is_some_and(|p| p.trouble.is_some())
+    // So does one that was stopped before it was its turn.
+    if page(nova, thing).is_some_and(|p| p.trouble.is_some() || p.begun.is_none())
         && let Some(page) = page_mut(nova, thing)
     {
         (page.trouble, page.loading) = (None, true);

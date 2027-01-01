@@ -71,6 +71,7 @@ impl Stage {
             View::Trace(_) => "trace".into(),
             View::Usage => "usage".into(),
             View::Allow(_) => "allow".into(),
+            View::Connections => "connections".into(),
             View::Control => "Inbox".into(),
         }
     }
@@ -1014,6 +1015,65 @@ fn a_tab_that_is_offered_in_a_half_comes_into_it() {
             "*[!Shop new]",
         ),
     ]);
+}
+
+/// "It's in the split, Command-T to open a new tab in general."
+#[test]
+fn a_new_tab_comes_where_the_keyboard_is() {
+    let here = |s: &mut Stage| {
+        s.desk().run(Command::NewHere);
+        s.rest();
+    };
+    all_so(&[
+        ("without a split it is one like any other", |s| s.desk().run(Command::NewHere), "[Shop] *[!new]"),
+        (
+            "in a half with a session, which is a tab of its own again",
+            |s| {
+                s.used(&["Taxes"]);
+                s.brings("Taxes");
+                s.desk().run(Command::NewHere);
+            },
+            "*[Shop !new] [Taxes]",
+        ),
+        (
+            "and its side goes with it",
+            |s| {
+                let taxes = s.taxes;
+                s.desk().go(View::Thing(taxes));
+                s.desk().page_beside(taxes, site("a.example"), "a.example");
+                s.used(&[]);
+                s.brings("Taxes");
+                s.desk().go(View::Thing(taxes));
+                s.desk().run(Command::NewHere);
+                s.rest();
+                s.desk().go(View::Thing(taxes));
+            },
+            "[Shop] *[!Taxes (>a.example)]",
+        ),
+        (
+            "at the side of a session one more stands there",
+            |s| {
+                let shop = s.shop;
+                s.desk().page_beside(shop, site("a.example"), "a.example");
+                s.desk().run(Command::NewHere);
+            },
+            "*[Shop !(a.example >new)]",
+        ),
+    ]);
+    let mut s = stage();
+    s.used(&["Taxes"]);
+    let half = s.splits(Side::Right);
+    let divider = s.app.desk.tab().unwrap().dividers()[0].id;
+    s.desk().share(divider, 0.7);
+    s.desk().typed(half, "Half a sentence");
+    assert_eq!(s.offers(half), ["Taxes"]);
+    here(&mut s);
+    assert_eq!((s.offers(half), s.stands()), (vec![], "*[Shop !new] [Taxes]".into()), "the empty half is the new tab");
+    assert_eq!(s.app.desk.paper(half).text, "Half a sentence");
+    let taxes = s.taxes;
+    s.desk().finds_into(half, taxes);
+    here(&mut s);
+    assert_eq!(s.app.desk.tab().unwrap().dividers()[0].share, 0.7, "the half keeps its size");
 }
 
 #[test]

@@ -239,6 +239,8 @@ pub struct Look {
     pub branch: Option<String>,
     /// What the person has to know about all of it, each in a sentence.
     pub notes: Vec<String>,
+    /// So many files are different only because another branch was chosen. They are not shown.
+    pub came: u32,
     pub count: u32,
     /// Lines that came and went. Those that only moved are no change and are counted by themselves.
     pub added: u32,
@@ -376,6 +378,8 @@ pub struct FileChange {
     pub note: Option<String>,
     /// All of it is in the last commit already.
     pub committed: bool,
+    /// It is only shown: this folder does not have it. Here stands the branch that does, or nothing when none is known.
+    pub away: Option<String>,
     /// For a file without parts: kept as a whole.
     pub kept: bool,
     /// For a file without parts: its place in the steps.

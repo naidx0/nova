@@ -149,8 +149,8 @@ async fn what_a_maker_said_instead_of_an_answer_is_neither_printed_nor_kept() {
         ("fail Usage limit reached for somebody@example.com, it opens at 17:00", "limit"),
         ("fail Please log in again as somebody@example.com", "not signed in"),
         ("fail getaddrinfo ENOTFOUND api.example.com (org_0429, somebody@example.com)", "other"),
-        ("limit 40", "limit"),
         ("die", "no answer"),
+        ("limit 40", "limit"),
     ];
     let asks = &given().asks[..SAID.len()];
     // Some write it into their answer too.
@@ -158,7 +158,10 @@ async fn what_a_maker_said_instead_of_an_answer_is_neither_printed_nor_kept() {
         let at = asks.iter().position(|ask| ask.says == it.says).unwrap();
         format!("say It is for somebody@example.com.\n{}", SAID[at].0)
     };
-    let all = counted(asks, says).await;
+    // The last one alone: from then on its plan is used up, and whoever is asked beside it waits for as long as it says.
+    let (others, last) = asks.split_at(SAID.len() - 1);
+    let mut all = counted(others, says).await;
+    all.extend(counted(last, says).await);
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("raw.txt");
     for ((ask, it), (said, why)) in asks.iter().zip(&all).zip(SAID) {

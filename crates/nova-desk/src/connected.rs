@@ -325,6 +325,14 @@ impl Connected {
         [Where::Here, Where::There, Where::SignIn].map(of).into_iter().filter(|it| !it.1.is_empty()).collect()
     }
 
+    /// The row in which this one stands now: itself, or the same service of another computer that took its place.
+    pub fn stands_in(&self, row: Row) -> Row {
+        if self.rows.contains(&row) {
+            return row;
+        }
+        self.same.like(row).find(|it| self.rows.contains(it)).unwrap_or(row)
+    }
+
     /// The person signed in to this one, so it takes its new place with the next picture, whoever is at the list.
     pub fn goes_up(&mut self, d: &Desk, want: &Want) {
         let same = works::Same::new(d);
@@ -335,9 +343,15 @@ impl Connected {
 
     /// The groups in numbers, and what one press can give this computer. Nothing with one computer.
     pub fn sum(&self, d: &Desk) -> Option<Sum> {
-        if !works::several(d) {
-            return None;
-        }
+        works::several(d).then(|| self.sums(d))
+    }
+
+    /// What one press can give this computer, also when it is the only one.
+    pub fn lacks(&self, d: &Desk) -> Vec<works::Lack> {
+        self.sums(d).lacks
+    }
+
+    fn sums(&self, d: &Desk) -> Sum {
         let fresh = self.now.is_empty().then(|| works::Same::new(d));
         let same = fresh.as_ref().unwrap_or(&self.same);
         let own = |row: &Row| row.group() < 2 && !same.folds(*row);
@@ -345,7 +359,7 @@ impl Connected {
             let place = works::place(d, same, row, self.places.get(&row).copied());
             (row, place, works::says(self, d, same, row, place, self.alone(d, row)))
         });
-        Some(works::sum(self, d, rows))
+        works::sum(self, d, rows)
     }
 
     /// How a row stands, with what the other computers of the person give it.
@@ -800,6 +814,11 @@ fn phone(d: &Desk, id: Phone) -> Option<&nova_model::health::Device> {
 /// Whether this is a phone, and no window of Nova on another computer.
 pub fn is_phone(d: &Desk, row: Row) -> bool {
     matches!(row, Row::Phone(id) if phone(d, id).is_none_or(|it| it.name != "window"))
+}
+
+/// What a device that uses this computer is called. Nothing before the engine said more of it than its key.
+pub fn called(d: &Desk, id: Phone) -> Option<&str> {
+    phone(d, id).map(|it| device(&it.name))
 }
 
 /// What a device calls itself.

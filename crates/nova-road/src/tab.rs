@@ -4,8 +4,8 @@ use nova_desk::{
     Strip, View, With, far, goes, plan_says, words,
 };
 use nova_model::{
-    Answer, AskId, DraftId, Fares, How, ItemId, Kind, Mark, NOT_ENDED, Routine, RoutineId, StepId, ThingId, Tool, Who,
-    WorkspaceId, called, does, first_line, plain,
+    Answer, AskId, DecisionId, DraftId, Fares, How, ItemId, Kind, Mark, NOT_ENDED, Routine, RoutineId, StepId, ThingId,
+    Tool, Who, WorkspaceId, called, does, first_line, plain,
     plans::{By, DoPlan, State},
     rooms::May,
     routines::{self, Came, DoRoutine},
@@ -77,6 +77,8 @@ enum Action {
     TakeBack { thread: ThingId, item: ItemId },
     // One that waits goes before all that runs.
     Now { thread: ThingId, item: ItemId },
+    // It was to go on by itself once its plan is open, and waits for the person instead.
+    Stays { thread: ThingId, decision: DecisionId },
     // Who answers: the list opens, and what is pressed in it.
     Models { thread: ThingId },
     OlderModels { group: usize },
@@ -381,6 +383,11 @@ pub fn act(desk: &mut Desk, message: &str) -> bool {
             desk.take_back(thread, item)
         }
         Action::Now { thread, item } if said(desk, thread, item).is_some_and(|it| it.2) => desk.send_now(thread, item),
+        Action::Stays { thread, decision }
+            if Some(thread) == current && desk.goes_on_later(thread).is_some_and(|it| it.0 == decision) =>
+        {
+            desk.undo(decision)
+        }
         Action::Models { thread } if Some(thread) == current && desk.nova().is_some() => desk.choose_model(thread),
         Action::OlderModels { group } if desk.choosing().is_some() => desk.unfold_models(group),
         Action::Model { n, name, last }
@@ -1026,6 +1033,7 @@ pub fn picture(desk: &Desk, last: &mut Pictures) -> Picture {
         "plan":current.and_then(|id| plan(desk, id)),
         // One that only waits for its helpers has their line and no second one.
         "now":current.filter(|id| helps.is_none() || !desk.waits_for_helpers(*id)).and_then(|id| at_work(desk, id)),
+        "later":current.filter(|id| owner && !inside(desk, *id)).and_then(|id| desk.goes_on_later(id)).map(|(id, says)| (id, says, words::DO_NOT)),
         "helping":helps,
         "runs":current.filter(|_| owner).and_then(|id| runs(desk, id)),
         "letters":current.and_then(|id| letters(desk, id)),

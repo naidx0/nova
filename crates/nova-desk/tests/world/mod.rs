@@ -91,6 +91,8 @@ pub struct Engine {
     pub places: Vec<nova_model::Place>,
     pub asked_places: usize,
     pub starts: Vec<(ThingId, Option<HostId>)>,
+    /// Which one goes on elsewhere, as which one, and where. No computer: it stays after all.
+    pub left: Vec<(ThingId, ThingId, Option<HostId>)>,
     /// What lies in its Inbox, and what was done with it.
     pub came: Vec<brain::Talk>,
     /// The keys of the sources of its Inbox.
@@ -99,6 +101,7 @@ pub struct Engine {
     /// What was said in each talk, and where each is on the web.
     pub came_said: Vec<brain::Entry>,
     pub came_place: Option<String>,
+    pub came_files: Vec<brain::Attached>,
     /// What the sites of its sources are called.
     pub sites: Vec<(String, String)>,
     /// Each act that had a key, with how it was asked and the number it got.
@@ -258,10 +261,12 @@ impl Engine {
             places: vec![],
             asked_places: 0,
             starts: vec![],
+            left: vec![],
             came: vec![],
             came_did: vec![],
             came_said: vec![],
             came_place: None,
+            came_files: vec![],
             sites: vec![],
             came_how: vec![],
             wrote: None,
@@ -703,6 +708,7 @@ impl Engine {
                 }
                 let got = match get {
                     Get::Sessions => Got::Sessions(Default::default()),
+                    Get::SessionsThere => Got::SessionsThere(false),
                     Get::Bring { name, last, .. } => Got::Brought(last.then(|| format!("/there/{name}"))),
                     Get::Older { thing, before, count, light } => {
                         let all = self.file.items.get(&thing).map_or(&[][..], |i| &i[..]);
@@ -720,7 +726,7 @@ impl Engine {
                     }
                     Get::Agents => Got::Agents(self.agents.clone()),
                     Get::Find { text, count } => Got::Find(self.file.find(&text, count)),
-                    Get::Places(_) => Got::Places(self.places.clone()),
+                    Get::Places(_) | Get::Elsewhere(_) => Got::Places(self.places.clone()),
                     Get::Names { .. } => Got::Names(Files::of("/shop".into(), self.names.clone())),
                     Get::Slashes { typed, .. } => {
                         Got::Slashes(if typed || !self.waits_for_slash { self.slashes.clone() } else { vec![] })
@@ -728,6 +734,7 @@ impl Engine {
                     Get::Skills(_) if !self.skills.is_empty() => Got::Skills(self.skills.clone()),
                     Get::Skills(_) => Got::Skills(vec![]),
                     Get::SkillWays(_) => Got::SkillWays(SkillWays::default()),
+                    Get::OwnSkills(_) => Got::OwnSkills(OwnSkills::default()),
                     Get::SkillLinks { .. } => Got::SkillLinks(vec![]),
                     Get::Plans => Got::Plans(vec![]),
                     Get::Paces => Got::Paces(self.paces.clone()),
@@ -946,6 +953,15 @@ impl Engine {
                                 brain::GotBrain::Talk { id, entries: self.came_said.clone(), facts: vec![] }
                             }
                             brain::AskBrain::Place(_) => brain::GotBrain::Place(self.came_place.clone()),
+                            brain::AskBrain::Files(letter) => {
+                                brain::GotBrain::Files { letter, files: self.came_files.clone() }
+                            }
+                            brain::AskBrain::CardFiles(_) => {
+                                brain::GotBrain::Files { letter: 7, files: self.came_files.clone() }
+                            }
+                            brain::AskBrain::Attached { file, .. } => {
+                                brain::GotBrain::Attached(format!("/letters/{}", file.name))
+                            }
                             _ => brain::GotBrain::Well,
                         })
                     }
@@ -965,6 +981,7 @@ impl Engine {
                     | Get::Seen { .. }
                     | Get::Picture { .. }
                     | Get::Join { .. }
+                    | Get::Online
                     | Get::Carry(_)
                     | Get::Passwords(_)
                     | Get::Unknown(_) => Got::Find(vec![]),
@@ -1075,7 +1092,7 @@ impl Engine {
                     Outcome::Ok
                 }
             }
-            Act::Say { thing: to, item, text, files, pick, how, chosen } => match thing(&self.file, to) {
+            Act::Say { thing: to, item, text, files, pick, how, chosen, by_hand: _ } => match thing(&self.file, to) {
                 None => no(NoCode::Missing),
                 Some(_) if text.contains("refuse") => no(NoCode::Invalid),
                 Some(mut t) => {
@@ -1129,6 +1146,10 @@ impl Engine {
                 self.starts.push((thing, at.map(|it| it.on)));
                 Outcome::Ok
             }
+            Act::GoElsewhere { thing, new, on } => {
+                self.left.push((thing, new, on));
+                Outcome::Ok
+            }
             Act::Group { id, group } => self.with(id, |t| t.group = group),
             Act::Nick { id, nick } => {
                 self.change(id, |t| t.nick = (!nick.is_empty()).then_some(nick));
@@ -1136,6 +1157,11 @@ impl Engine {
             }
             Act::NameAnew { id } => self.with(id, |t| t.name = "Named anew".into()),
             Act::Names { id, on } => self.with(id, |t| t.unnamed = !on),
+            Act::Resumes { id, on } if id.0 == self.me.id.0 && thing(&self.file, id).is_some() => {
+                self.change(id, |t| t.stays = !on);
+                Outcome::Ok
+            }
+            Act::Resumes { .. } => no(NoCode::Missing),
             // The main session is deliberately absent from things(), which with() searches.
             Act::Renews { id, on } if id.0 == self.me.id.0 && thing(&self.file, id).is_some() => {
                 self.change(id, |t| t.renews = on);

@@ -111,7 +111,7 @@ impl Page {
             folder.filter(|folder| std::fs::create_dir_all(folder).is_ok()).map(|f| self.free_name(f.join(name)));
         let Some(file) = file else { return say.call((std::ptr::null_mut(),)) };
         // WebKit leaves the bytes it got when the connection breaks.
-        let part = file.with_file_name(format!(".nova-{}.download", uuid::Uuid::now_v7()));
+        let Some(part) = self.part(&file, Some("download".as_ref())) else { return say.call((std::ptr::null_mut(),)) };
         let url = NSURL::fileURLWithPath(&NSString::from_str(&part.to_string_lossy()));
         if let Some(from) = from.URL().and_then(|url| url.absoluteString()) {
             self.from.borrow_mut().insert(file.clone(), from.to_string());

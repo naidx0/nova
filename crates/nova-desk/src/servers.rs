@@ -41,6 +41,11 @@ impl Desk {
 
     pub fn ask_server(&mut self, ask: AskServer) {
         let here = self.own_computers().first().map(|(h, _)| *h).filter(|h| self.hosts[*h].reach == Reach::Here);
+        if here.is_none() && ask == AskServer::Plugins {
+            // Somebody was quicker than the engine. They come with it, and nobody has to press again.
+            self.plugins_late = true;
+            return;
+        }
         if let Some(h) = here
             && matches!(ask, AskServer::Plugins | AskServer::RemovePlugin { .. } | AskServer::Install { .. })
         {
@@ -67,7 +72,11 @@ impl Desk {
 
     /// Another computer of the person is there: what it has beside its list, so that it is known here also when it sleeps.
     pub(crate) fn ask_what_works(&mut self, h: usize) {
-        if self.hosts[h].room() || crate::connected::here(self).is_none_or(|home| home == h) {
+        let home = crate::connected::here(self);
+        if home == Some(h) && std::mem::take(&mut self.plugins_late) {
+            return self.ask_server(AskServer::Plugins);
+        }
+        if self.hosts[h].room() || home.is_none_or(|home| home == h) {
             return;
         }
         self.ask_plugins(h);
@@ -102,6 +111,12 @@ impl Desk {
     pub(crate) fn server_uses_came(&mut self, h: usize, got: Result<Got, No>) {
         self.hosts[h].server_uses = if let Ok(Got::ServerUses(it)) = got { Some(it) } else { None };
         self.show(Show::Control);
+    }
+
+    /// For pictures: as if the computer had said it.
+    #[doc(hidden)]
+    pub fn pretend_uses(&mut self, h: usize, uses: nova_model::ServerUses) {
+        self.server_uses_came(h, Ok(Got::ServerUses(uses)));
     }
 
     fn counts_of(&self, id: ServerId) -> Option<&nova_model::ServerUses> {

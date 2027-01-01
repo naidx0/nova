@@ -60,7 +60,11 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
     let hint = own_words.as_ref().map_or(paper.hint, |it| &*it.1);
     let new = nova.desk.thing(thing).is_none();
     let over = rooms::shut(nova, thing);
-    let reads = over || nova.desk.room(thing).is_some_and(|room| room.may() == May::Read);
+    // It goes on at another computer, and the line over the box leads there.
+    let left = nova.desk.is_left(thing);
+    // What was typed when it went can still be marked and copied. Nobody takes it.
+    let readable = left && !nova.desk.hides_box(thing);
+    let reads = over || left || nova.desk.room(thing).is_some_and(|room| room.may() == May::Read);
     let hint = if over { rooms::ENDED } else { hint };
     // In somebody else's room their files and their plan are theirs, and only words go there.
     let page = pages::begins(nova, thing);
@@ -113,7 +117,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
         <div class="dock-in" class:talk-footer={footer} class:no-agent={first.is_some()} class:writes-on={first.as_ref().is_some_and(|it| it.writes())}
             on:pointerdown={move |doc: &mut Document, ev: &mut Event| if !new && !said { float::asks(doc, ev, foot::chooses) }}>
         if first.is_none() && crate::files::kept::of(nova, thing).is_some() { {|doc: &mut Document, at| crate::files::kept::pill(doc, at, nova, thing)} }
-        if let Some(it) = &first { if whole { <div class="minute-whole">{|doc: &mut Document, at| crate::control::whole::card(doc, at, nova)}</div> }
+        if let Some(it) = &first { if whole { <div class="minute-whole">{|doc: &mut Document, at| crate::control::whole::card(doc, at, nova, it.signs())}</div> }
             <div class="minute-ribbon">{|doc: &mut Document, at| crate::control::cards::ribbon(doc, at, nova)}</div>
             <div class="minute">{|doc: &mut Document, at| crate::first::draw(doc, at, nova, thing, it)}</div>
             <div class="minute-kinds">{|doc: &mut Document, at| fresh::kinds(doc, at, nova, thing)}</div> }
@@ -139,7 +143,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
             {|doc: &mut Document, at| asked.draw(doc, at, nova, thing)}
             {|doc: &mut Document, at| asked.card(doc, at)}
         </div>
-        <div id={format!("paper-{thing}")} class="box glass" class:box-asks={(asked.is_one() || !asked.open() && plans::stands(nova, thing).is_some()) && !said} on:click={move |doc: &mut Document, _: &mut Event| {
+        <div id={format!("paper-{thing}")} class="box glass" class:box-left={nova.desk.hides_box(thing)} class:box-asks={(asked.is_one() || !asked.open() && plans::stands(nova, thing).is_some()) && !said} on:click={move |doc: &mut Document, _: &mut Event| {
             // Enter on a button in it is no press on the paper: a menu that closes gives the keyboard back to that button.
             let root = doc.root();
             if !doc.has_class(root, "by-key") { focus(doc, &box_id(thing)); }
@@ -184,11 +188,11 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
             <div ref={&mut names}></div>
             <div class="writes" retain="fragment">
             <div ref={&mut grounds} class="grounds"></div>
-            <textarea ref={&mut field} id={box_id(thing)} class="field" rows="1" placeholder={if hint.is_empty() { String::new() } else { format!(" {hint}") }} aria-label={label} disabled={reads}
+            <textarea ref={&mut field} id={box_id(thing)} class="field" rows="1" placeholder={if hint.is_empty() { String::new() } else { format!(" {hint}") }} aria-label={label} disabled={reads && !readable}
                 on:input={move |doc: &mut Document, ev: &mut Event| {
                     helps::typed(doc, ev.current);
                     let text = doc.input_value(ev.current).to_owned();
-                    let ours = helps::ours(doc, ev.current, &text);
+                    let came = helps::came(doc, ev.current, &text);
                     let caret = doc.node(ev.current).input().caret();
                     // The desk has these words from now on. Else the kit takes the next empty box for the one before them.
                     doc.sync_input_value(ev.current, FieldIdentity::Stable, &text);
@@ -196,10 +200,10 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                     hand(doc, move |n| {
                         if text.is_empty() { fresh::forget(n); }
                         let was = n.desk.paper(thing).text.to_owned();
-                        helps::says(n, thing, &text, ours, caret);
+                        helps::says(n, thing, &text, came, caret);
                         ask::began(n, thing, open, was.trim().is_empty());
-                        fresh::nears(n, thing);
-                        fresh::completes(n, thing, &was);
+                        ask::shows_lit(n);
+                        fresh::typed(n, thing, &was);
                     });
                     names::typed(doc, ev.current, thing);
                 }}
@@ -355,7 +359,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
             if nova.desk.nobody(thing) && nova.desk.could(thing).is_none() && !page {
                 <p class="nobody-there">"Sign in to an agent there first"</p>
             }
-            if whole { <div>{|doc: &mut Document, at| crate::control::whole::card(doc, at, nova)}</div> }
+            if whole { <div>{|doc: &mut Document, at| crate::control::whole::card(doc, at, nova, false)}</div> }
             <div id={format!("under-{thing}")}>{|doc: &mut Document, at| fresh::draw(doc, at, nova, thing)}</div>
         }
         </div>
@@ -441,8 +445,9 @@ const GIVES: [&str; 2] = ["no-step", "no-keys"];
 /// can have shorter words, and what comes and goes with each step is worse than what is not there.
 struct Gave(Option<nova_model::Ms>, f32, usize);
 
-/// The words of what runs now, in that line.
-struct Now(Option<NodeId>);
+/// The words of what runs now, in that line, and those of the step of the plan when somebody waits beside it. Who pulls an edge
+/// asks for them in every picture.
+struct Now(Option<NodeId>, Option<NodeId>);
 
 /// Once it is laid out: the words of what runs now get the room of the line.
 pub(super) fn fits(doc: &mut Document, nova: &Nova, thing: ThingId) {
@@ -456,10 +461,10 @@ pub(super) fn fits(doc: &mut Document, nova: &Nova, thing: ThingId) {
         }
     };
     wears(doc, gave);
-    let Some(Now(Some(says))) = doc.state::<Now>(line) else { return };
-    let says = *says;
-    let cut = |doc: &mut Document| doc.rect(says).raw().w < doc.scroll_size(says).w - 0.5;
-    while gave < GIVES.len() && cut(doc) {
+    let Some(&Now(Some(says), step)) = doc.state::<Now>(line) else { return };
+    let cut = |doc: &mut Document, it: NodeId| doc.rect(it).raw().w < doc.scroll_size(it).w - 0.5;
+    // Beside who waits half a word of the plan says nothing either.
+    while gave < GIVES.len() && (cut(doc, says) || gave == 0 && step.is_some_and(|it| cut(doc, it))) {
         gave += 1;
         wears(doc, gave);
     }
@@ -505,7 +510,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     let goal = nova.desk.thing(thing).and_then(|it| it.goal.as_ref()).filter(|it| !it.over());
     // Of a goal that goes on the list of its agent is only a part.
     let doing = nova.desk.doing(thing).filter(|_| goal.is_none());
-    let offer = nova.desk.plan(thing).filter(|it| it.waits());
+    let offer = nova.desk.plan(thing).filter(|it| it.waits() && !nova.desk.is_left(thing));
     // At the side it is all there, and only the person starts it.
     let doing = doing
         .filter(|it| !plans::says(nova, thing, it.page) && (!it.page || offer.is_none() || !nova.desk.is_guest(thing)));
@@ -663,7 +668,9 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     clock::shine(doc, shining, clock::Light::Words);
     if let Some(line) = doc.get_element_by_id(&line_of(thing)) {
         let says = drawn_in(doc, line, ".talk-does .talk-says");
-        doc.set_state(line, Now(says));
+        let waits = drawn_in(doc, line, ".key-leads").is_some();
+        let step = if waits { drawn_in(doc, line, ".step-now .fades") } else { None };
+        doc.set_state(line, Now(says, step));
     }
     if held.is_some() && doc.get_element_by_id(&crew::switch(thing)) != held {
         focus(doc, &crew::switch(thing));
@@ -721,7 +728,8 @@ fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                         let text = doc.input_value(ev.current).to_owned();
                         let caret = doc.node(ev.current).input().caret();
                         doc.sync_input_value(ev.current, FieldIdentity::Stable, &text);
-                        hand(doc, move |n| helps::says(n, thing, &text, false, caret));
+                        let came = helps::came(doc, ev.current, &text);
+                        hand(doc, move |n| helps::says(n, thing, &text, came, caret));
                     }}
                     on:keydown={move |doc: &mut Document, ev: &mut Event| if ev.key == Some(Key::Enter) && !ev.mods.shift && !ev.mods.alt {
                         ev.prevent();

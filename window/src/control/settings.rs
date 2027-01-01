@@ -29,7 +29,7 @@ const SHOW: &str = "Show in Finder";
 const SHOW: &str = "Show in Explorer";
 
 /// What is no setting of the desk, with other words for it, and where it stands. Rare: under "More".
-const OTHERS: [(&str, &str, List, bool, &str); 14] = [
+const OTHERS: [(&str, &str, List, bool, &str); 15] = [
     ("Set up", "start begin onboarding", List::SetUp, false, ""),
     (
         "Connections",
@@ -67,6 +67,13 @@ const OTHERS: [(&str, &str, List, bool, &str); 14] = [
         "#tell-broke",
     ),
     (OFF, "remove uninstall delete reset", List::Computers, true, "#take-off"),
+    (
+        crate::left::bring::NAME,
+        "old continue resume history bring over other programs t3 code claude codex omp grok",
+        List::Agents,
+        false,
+        "#import-sessions",
+    ),
     (PROGRAMS, "scripts ask door start sessions cli", List::Agents, true, "#programs-open"),
     (super::came::SORTS, "inbox letters mail rules model", List::Notifications, true, "#came-reader"),
 ];
@@ -118,7 +125,7 @@ pub fn found(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
         words.iter().all(|part| its.split([' ', ',']).any(|word| word.starts_with(part)))
     };
     let there = |list: List, name: &str| {
-        super::SETTINGS.iter().any(|it| it.0 == list)
+        (list == List::Connected || super::SETTINGS.iter().any(|it| it.0 == list))
             && (name != super::came::SORTS || super::came::has_reader(&nova.desk))
             && (name != PROGRAMS || !nova.desk.doors().is_empty())
             && (name != ALLOWS || cfg!(target_os = "macos"))
@@ -140,7 +147,7 @@ pub fn found(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
 
 /// One page: what one changes now and then, and behind one line what one sets once.
 pub fn sheet(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, list: List) -> NodeId {
-    let mine = |it: &Setting| list != List::Computers && super::of(it.sheet()) == list;
+    let mine = |it: &Setting| list != List::Computers && super::page_of(it.sheet()) == list;
     let mut all: Vec<_> = nova.desk.settings().into_iter().filter(mine).collect();
     all.sort_by_key(Setting::place);
     let stays = |it: &Setting| page.changed.as_ref().is_some_and(|all| all.contains(&it.key));
@@ -165,6 +172,10 @@ pub fn sheet(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, list: Lis
         <div class="settings-page">
             for it in few.iter(), key = it.key { <div>{|doc: &mut Document, at| if it.key == MAY { may::draw(doc, at, nova) } else { own_line(doc, at, nova, page, it) }}</div> }
             if list == List::Computers { {|doc: &mut Document, at| this(doc, at, nova)} }
+            if list == List::Agents {
+                <div class="settings-line"><span>"Sessions of other programs"</span>
+                    <button id="import-sessions" class="act" aria-label={crate::left::bring::NAME} on:click={press(crate::left::bring::open_alone)}>"Import"</button></div>
+            }
             if asked { {|doc: &mut Document, at| programs::draw(doc, at, nova)} }
             if !parts.is_empty() {
                 <button id="settings-more" class="row settings-more" aria-expanded={more.to_string()} on:click={press(|n| super::change(n, |page, _| page.more = !page.more))}>
@@ -219,9 +230,8 @@ fn this(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let d = &nova.desk;
     let here = nova_desk::connected::here(d);
     let name = here.map_or_else(|| "This computer".into(), |at| d.nick(at));
-    let others: Vec<_> = d.own_computers().iter().filter(|it| Some(it.0) != here).map(|it| d.nick(it.0)).collect();
-    let (says, does) =
-        if others.is_empty() { ("None yet".into(), "Add") } else { (nova_desk::words::and(others), "Show") };
+    let alone = d.own_computers().iter().all(|it| Some(it.0) == here);
+    let (says, does) = if alone { ("None yet", "Add") } else { ("Add one or take one away", "Show") };
     ui!(retain doc, at =>
         <div>
             <h3 class="head centre-head">{name}</h3>
@@ -231,6 +241,7 @@ fn this(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
             </div>
             if cfg!(target_os = "macos") { {|doc: &mut Document, at| rights::draw(doc, at, nova)} }
             <h3 class="head centre-head">{OTHER_COMPUTERS}</h3>
+            {|doc: &mut Document, at| crate::setup::others(doc, at, nova)}
             <div class="settings-line"><span>{says}</span>
                 <button id="other-computers" class="act" on:click={press(|n| super::open(n, List::Connected))}>{does}</button>
             </div>

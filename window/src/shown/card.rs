@@ -747,9 +747,9 @@ fn list(
     let node = ui!(retain doc, at =>
         <div class="ask-with ask-ones" class:is-many={many} class:is-rows={all.iter().any(|it| it.note.chars().count() > NOTE)} role={if many { "group" } else { "radiogroup" }} aria-label={name}>
             for (i, one) in all.iter().enumerate(), key = i {
-                <button class="ask-one" class:on={on(one)} role={if many { "checkbox" } else { "radio" }} aria-checked={on(one).to_string()} tabindex={rove::stop(many || i == front)}
+                <button class="ask-one" class:on={on(one)} role={if many { "checkbox" } else { "radio" }} aria-checked={on(one).to_string()} tabindex={rove::stop(many || i == front)} title={(i >= rove::NUMBERED).then_some(rove::LETTERS)}
                     on:click={move |doc: &mut Document, ev: &mut Event| if is_meant(doc, ev) { picks(doc, ev.current, i, true) }}>
-                    <i class="ask-tick" aria-hidden="true">if on(one) { <i:{Icon::Check}/> } else if i < 9 { <span class="digits">{(i + 1).to_string()}</span> }</i>
+                    <i class="ask-tick" aria-hidden="true">if on(one) { <i:{Icon::Check}/> } else if i < rove::NUMBERED { <span class="digits">{(i + 1).to_string()}</span> }</i>
                     <b>{&one.name}</b>if !one.note.is_empty() { <span class="ask-note">{&one.note}</span> }
                 </button>
             }
@@ -1138,7 +1138,11 @@ fn keys(doc: &mut Document, ev: &mut Event) {
         return;
     }
     let mods = ev.mods;
-    if mods.secondary || mods.alt || mods.shift || mods.primary && ev.key != Some(Key::Enter) {
+    if mods.secondary
+        || mods.alt
+        || mods.shift && !matches!(ev.key, Some(Key::Char(_)))
+        || mods.primary && ev.key != Some(Key::Enter)
+    {
         return;
     }
     // Held, it is for the question that was open when it went down.
@@ -1176,6 +1180,15 @@ fn keys(doc: &mut Document, ev: &mut Event) {
             taken(ev);
             doc.focus(pick);
             picks(doc, pick, nth, false);
+        }
+        Some(Key::Char(_)) if !doc.matches(target, "input, textarea") => {
+            let all = within(doc, at, &format!("{OPEN} .ask-one"));
+            if let Some(pick) = rove::spelled(doc, ev, &all)
+                && !is(doc, ".is-many")
+                && let Some(nth) = all.iter().position(|it| *it == pick && *it != target)
+            {
+                picks(doc, pick, nth, false);
+            }
         }
         Some(Key::Up | Key::Down | Key::PageUp | Key::PageDown) if is(doc, ".ask-number") => {
             taken(ev);

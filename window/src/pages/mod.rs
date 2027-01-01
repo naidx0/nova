@@ -25,6 +25,8 @@ pub use hand::page_of;
 pub use known::SORTS as WALKS;
 #[cfg(test)]
 mod hour_tests;
+#[cfg(test)]
+mod second_hour_tests;
 mod keys;
 /// The before and after of each change, which is built in the version before too.
 #[cfg(test)]
@@ -33,6 +35,8 @@ pub mod look_tests;
 #[cfg_attr(target_os = "macos", path = "mac.rs")]
 #[cfg_attr(target_os = "linux", path = "lin.rs")]
 mod seat;
+#[cfg(test)]
+mod shop_tests;
 #[cfg(test)]
 pub mod storm;
 #[cfg(test)]
@@ -64,6 +68,7 @@ mod nowhere;
 mod open;
 mod places;
 mod ports;
+mod queue;
 pub mod set_up;
 #[cfg(test)]
 pub mod set_up_tests;
@@ -167,6 +172,7 @@ pub struct Web {
     /// Why there are none here.
     trouble: Option<String>,
     open: HashMap<ThingId, Page>,
+    queue: queue::Queue,
     /// Pages that come from another window and lie there until this one has room for them.
     comes: Vec<(PageId, Option<Rc<Pages>>)>,
     /// Things that came along and are not in the list here yet.
@@ -244,15 +250,29 @@ pub struct Web {
     doing: HashMap<PageId, (nova_pages::Doing, Option<u64>, Option<std::time::Duration>)>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Named {
+    #[default]
+    Its,
+    /// Of the page before.
+    Before,
+    /// Of the page before, and that was another site.
+    Elsewhere,
+}
+
 /// One page as the window knows it.
 #[derive(Default)]
 struct Page {
     /// None until the window is there to draw it in.
     id: Option<PageId>,
+    /// Since when it is given to the engine. None while it waits for its turn.
+    begun: Option<f64>,
     address: String,
     /// An answer that stands large: whose it is, and the file that it names. It is shut in here too.
     whole: Option<whole::Whole>,
     title: String,
+    /// Whose name that is, while the next page comes.
+    named: Named,
     /// The address and title that its computer knows, and when it can be told the next.
     told: (String, String),
     tell_at: f64,
@@ -414,6 +434,17 @@ pub fn shows_sign(doc: &mut Document, nova: &Nova, at: NodeId, url: &str) -> boo
 #[cfg(test)]
 pub fn is_signed(nova: &mut Nova, url: &str, png: &[u8]) {
     web(nova).known.has_icon(url, png);
+}
+
+/// The person was there then.
+#[cfg(test)]
+pub fn was_then(nova: &mut Nova, address: &str, at: nova_model::Ms) {
+    _ = web(nova).known.came(address, "", at);
+}
+
+/// On how many of the last fourteen days the person was at a page that is one of these.
+pub fn days_at(nova: &Nova, is: impl Fn(&str) -> bool) -> u32 {
+    seen(nova).known.days(nova.desk.now(), is)
 }
 
 pub fn has_sign(nova: &Nova, url: &str) -> bool {
@@ -671,58 +702,13 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         }
     }
     // An agent works on its pages while the person looks at something else.
-    let wanted: Vec<ThingId> = nova.desk.pages_at_work().chain(shown.iter().copied()).collect();
-    for thing in wanted {
-        if seen(nova).id(thing).is_some() || seen(nova).trouble.is_some() {
-            continue;
-        }
-        let Some((kept, profile)) = address_of(nova, thing).map(|(a, p)| (a.to_owned(), p)) else { continue };
-        let far = files::far::lies(nova, thing);
-        // A file of another computer is none of this one, whatever lies here under its name.
-        if far.is_none() && kept.starts_with("file:") && !nova.desk.is_here(thing) {
-            continue;
-        }
-        let address = far.unwrap_or(kept);
-        let whole = whole::of(nova, &address);
-        let there = start(nova);
-        if !there && page(nova, thing).is_some() {
-            continue;
-        }
-        let by = signed::agent_of(nova, thing).filter(|_| profile != Profile::Mine);
-        let by = by.map(|by| (by, nova.desk.thing(thing).is_some_and(|it| it.person)));
-        let run = nova.desk.thing(thing).is_some_and(|it| nova.desk.by_itself(it));
-        let there_at = files::far::at(nova, thing, &address);
-        let web = web(nova);
-        let known = there_at.unwrap_or_else(|| address.clone());
-        let page = web.open.entry(thing).or_insert_with(|| Page::new(known));
-        page.mine = profile == Profile::Mine && whole.is_none();
-        let at = match &whole {
-            Some(it) => it.address.clone(),
-            None if far_page::is(&address) => address,
-            None => page.address.clone(),
-        };
-        page.whole = whole.map(|it| it.is);
-        if let Some(pages) = &web.pages {
-            let profile = if page.mine { nova_pages::Profile::Mine } else { AGENTS };
-            let was = web.was.iter().position(|it| it.0 == thing).map(|at| web.was.remove(at).1);
-            let id = match (was, by) {
-                (Some(was), _) => pages.open_again(profile, &at, was),
-                (None, Some((by, person))) => pages.open_for(by.0, person, profile, &at),
-                (None, None) => pages.open(profile, &at),
-            };
-            page.id = Some(id);
-            if run {
-                pages.only_reads(id);
-            }
-            if let Some(zoom) = page.mine.then(|| web.zooms.of(&page.address)).filter(|it| *it != 1.0) {
-                pages.zoom(id, zoom);
-            }
-            // The next one of the person. An agent has no use for that.
-            if page.mine {
-                (web.warmed, web.warm_at) = (true, Some(clock + LOADS));
-                next = earlier(next, web.warm_at);
-            }
-        }
+    queue::looks(nova);
+    let in_front = front(nova);
+    let sight = panes.iter().filter_map(|p| of(nova, p.view)).filter(|it| Some(*it) != in_front);
+    let wanted: Vec<ThingId> = in_front.into_iter().chain(sight).chain(nova.desk.pages_at_work()).collect();
+    for &thing in &wanted {
+        let until = queue::waits(nova, thing, in_front == Some(thing), shown.contains(&thing));
+        next = earlier(next, earlier(until, opens(nova, thing, until.is_some())));
     }
     // One that nobody could find any more played its film on. A call beside a session goes on: the row of that says so.
     let calls = |t: &ThingId| listens(nova, Some(*t)) && nova.desk.carrier(*t).is_some();
@@ -732,7 +718,10 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
             || shown.contains(t)
             || seen(nova).came.contains(t)
     };
-    let gone: Vec<_> = seen(nova).open.keys().filter(|t| !known(t)).copied().collect();
+    // One that somebody passed before it was its turn is as it was before.
+    let passed = |(it, page): (&ThingId, &Page)| page.id.is_none() && page.begun.is_none() && !wanted.contains(it);
+    let gone = seen(nova).open.iter().filter(|(it, page)| !known(it) || passed((it, page)));
+    let gone: Vec<_> = gone.map(|(it, _)| *it).collect();
     // One press has all of a sweep back, each with its way back.
     let most = WAS.max(nova.desk.many_swept());
     for thing in gone {
@@ -775,6 +764,73 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     let open = seen(nova).open.iter().map(|(it, page)| (*it, page.id)).collect();
     next = earlier(next, files::far::turn(nova, &open));
     earlier(earlier(earlier(next, counts), glances), remember(nova))
+}
+
+/// It gets a page of the engine. `waits`: it only stands there as one that loads, until it is its turn. Gives when the next
+/// one is made ready.
+fn opens(nova: &mut Nova, thing: ThingId, waits: bool) -> Option<f64> {
+    if seen(nova).id(thing).is_some() || seen(nova).trouble.is_some() {
+        return None;
+    }
+    let Some((kept, profile)) = address_of(nova, thing).map(|(a, p)| (a.to_owned(), p)) else { return None };
+    let far = files::far::lies(nova, thing);
+    // A file of another computer is none of this one, whatever lies here under its name.
+    if far.is_none() && kept.starts_with("file:") && !nova.desk.is_here(thing) {
+        return None;
+    }
+    let address = far.unwrap_or(kept);
+    let whole = whole::of(nova, &address);
+    // The person stopped it before it was its turn.
+    if page(nova, thing).is_some_and(|it| it.begun.is_none() && !it.loading) {
+        return None;
+    }
+    let there = !waits && start(nova);
+    if !there && page(nova, thing).is_some_and(|it| waits || it.begun.is_some()) {
+        return None;
+    }
+    let clock = nova.clock;
+    let by = signed::agent_of(nova, thing).filter(|_| profile != Profile::Mine);
+    let by = by.map(|by| (by, nova.desk.thing(thing).is_some_and(|it| it.person)));
+    let run = nova.desk.thing(thing).is_some_and(|it| nova.desk.by_itself(it));
+    let there_at = files::far::at(nova, thing, &address);
+    let web = web(nova);
+    let known = there_at.unwrap_or_else(|| address.clone());
+    let page = web.open.entry(thing).or_insert_with(|| Page::new(known));
+    page.mine = profile == Profile::Mine && whole.is_none();
+    let at = match &whole {
+        Some(it) => it.address.clone(),
+        None if far_page::is(&address) => address,
+        None => page.address.clone(),
+    };
+    page.whole = whole.map(|it| it.is);
+    if waits {
+        return None;
+    }
+    page.begun = Some(clock);
+    #[cfg(test)]
+    web.did.push((thing, "opens".into()));
+    if let Some(pages) = &web.pages {
+        let profile = if page.mine { nova_pages::Profile::Mine } else { AGENTS };
+        let was = web.was.iter().position(|it| it.0 == thing).map(|at| web.was.remove(at).1);
+        let id = match (was, by) {
+            (Some(was), _) => pages.open_again(profile, &at, was),
+            (None, Some((by, person))) => pages.open_for(by.0, person, profile, &at),
+            (None, None) => pages.open(profile, &at),
+        };
+        page.id = Some(id);
+        if run {
+            pages.only_reads(id);
+        }
+        if let Some(zoom) = page.mine.then(|| web.zooms.of(&page.address)).filter(|it| *it != 1.0) {
+            pages.zoom(id, zoom);
+        }
+        // The next one of the person. An agent has no use for that.
+        if page.mine {
+            (web.warmed, web.warm_at) = (true, Some(clock + LOADS));
+            return web.warm_at;
+        }
+    }
+    None
 }
 
 /// What a page wanted that lies beside it on another computer.
@@ -958,7 +1014,9 @@ fn fill_screen(nova: &mut Nova, page: Option<ThingId>) {
 /// Its computer hears where a page went, so that it opens there again. Not each time a title counts up.
 fn remember(nova: &mut Nova) -> Option<f64> {
     let (clock, mut next) = (nova.clock, None);
-    let other = |p: &Page| !p.loading && !p.title.is_empty() && (p.told.0 != p.address || p.told.1 != p.title);
+    // Until it has a name an engine can give the address for one.
+    let is_named = |p: &Page| !p.loading || p.named == Named::Its && words::address(&p.title).is_none();
+    let other = |p: &Page| is_named(p) && !p.title.is_empty() && (p.told.0 != p.address || p.told.1 != p.title);
     let went: Vec<_> = seen(nova)
         .open
         .iter()
@@ -995,7 +1053,8 @@ fn is_free(doc: &Document, nova: &Nova) -> bool {
 fn keyboard(doc: &Document, nova: &Nova) -> Option<ThingId> {
     let free = is_free(doc, nova);
     // Where only words of ours stand there is no page that could do anything with Tab, and it leads to what stands under them.
-    let there = |it| page(nova, it).is_some_and(|p| p.asks.is_none() && p.trouble.is_none()) && !loads::alone(nova, it);
+    let has = |p: &Page| p.begun.is_some() && p.asks.is_none() && p.trouble.is_none();
+    let there = |it| page(nova, it).is_some_and(has) && !loads::alone(nova, it);
     front(nova).filter(|it| free && there(*it))
 }
 
@@ -1178,6 +1237,11 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
     if whole::hear(nova, thing, &says) {
         return;
     }
+    match says {
+        Says::Focus(true) | Says::Held(Holder::Person) => nova.act(|d| d.takes_hold(nova_desk::View::Thing(thing))),
+        Says::Held(Holder::Agent(_)) => nova.act(|d| d.works_again(thing)),
+        _ => {}
+    }
     #[cfg(target_os = "macos")]
     if let Says::Focus(true) = says {
         return webkit_pressed(nova, thing, id);
@@ -1222,7 +1286,11 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
     }
     // What the engine calls a page of another computer is nobody's word for it.
     let says = match says {
-        Says::Address(at) => Says::Address(files::far::at(nova, thing, &at).unwrap_or(at)),
+        Says::Address(at) if files::far::is_written(&at) => return,
+        Says::Address(at) => {
+            files::far::goes(nova, id, &at);
+            Says::Address(files::far::at(nova, thing, &at).unwrap_or(at))
+        }
         Says::Link { address, front } if far_page::is(&address) => {
             if let Some(path) = files::far::named(nova, thing, &address) {
                 crate::press::in_a_tab(nova, Some(front), move |n| files::far::open(n, thing, path, true));
@@ -1231,6 +1299,9 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
         }
         says => says,
     };
+    if let Says::Loading = says {
+        files::far::loads(nova, id);
+    }
     if let Says::Gives(given) = says {
         return gives::gives(nova, thing, given);
     }
@@ -1257,12 +1328,15 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
             // A question of the site that one has left.
             if known::site(&page.address) != known::site(&address) {
                 (page.starts, page.icon) = (None, None);
+                if page.named == Named::Before {
+                    page.named = Named::Elsewhere;
+                }
             }
             page.address = address;
             zooms::arrives(nova, thing);
             goes_on_there(nova, thing);
         }
-        Says::Title(title) => page.title = title,
+        Says::Title(title) => (page.title, page.named) = (title, Named::Its),
         Says::Icon(icon) => {
             page.icon = icon.as_deref().and_then(pixels);
             if page.mine && (page.loading || !page.has_kept) {
@@ -1275,12 +1349,15 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
             page.load = page.load.take().filter(|_| page.came).and_then(loads::Load::stays);
             (page.loading, page.trouble, page.refused) = (true, None, None);
             (page.unproven, page.has_kept, page.to_keep) = (false, false, None);
-            page.took = None;
+            (page.took, page.named) = (None, Named::Before);
+            // Only a page that counts in its title waits before it is told of again.
+            page.tell_at = 0.0;
         }
         Says::Unproven => page.unproven = page.mine,
         Says::Loaded { ok } => {
             page.loading = false;
             page.came |= ok;
+            page.named = Named::Its;
             // It is there, and nobody asked for a sign-in.
             if ok && web.bound.get(&thing).is_some_and(|it| near::origin(&it.0) == near::origin(&page.address)) {
                 web.bound.remove(&thing);

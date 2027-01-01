@@ -98,7 +98,9 @@ fn serve(nova: &Nova) -> Vec<Pid> {
     let Ok(root) = nova_model::files::real(&nova.home.places.root) else { return vec![] };
     let its = |at: &Path| {
         let words = fs::read(at.join("cmdline")).unwrap_or_default();
-        words.split(|it| *it == 0).nth(1) == Some(b"serve")
+        // The system names the file of a program that begins a moment before its words. It can be one that will serve.
+        let begins = words.iter().all(|it| *it == 0);
+        (begins || words.split(|it| *it == 0).nth(1) == Some(b"serve"))
             && fs::read_link(at.join("exe")).is_ok_and(|it| it.starts_with(&root))
     };
     let all = fs::read_dir("/proc").into_iter().flatten().flatten().map(|it| it.path()).filter(|it| its(it));

@@ -8,6 +8,7 @@
 use crate::{KNOWN, LINE, NEWEST, PROTOCOL, came, tell};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use mail_parser::{DateTime, Message, MessageParser};
+use nova_model::wrote::{Begins, address_of, whom};
 use rustls::{ClientConfig, ClientConnection, StreamOwned, pki_types::ServerName};
 use rustls_platform_verifier::BuilderVerifierExt;
 use serde_json::{Value, json};
@@ -19,12 +20,17 @@ use std::{
     net::{SocketAddr, TcpStream, ToSocketAddrs},
     process::ExitCode,
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering::Relaxed},
+        mpsc,
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use uuid::Uuid;
 
 mod goes;
+mod parts;
 pub use goes::{FILES, HEADS, SENDS};
 
 /// The word before the address, in place of a folder.
@@ -52,6 +58,22 @@ pub const BRINGS: &str = "bring_mail";
 /// Nova itself asks with this where a letter is on the web, and with that brings all of its conversation.
 pub const PLACE: &str = "place_mail";
 pub const WHOLE_TALK: &str = "bring_talk";
+/// Nova itself asks with this to be told when something comes or changes, and then hears `CHANGED` by itself.
+pub const HEARS: &str = "hear_mail";
+pub const CHANGED: &str = "notifications/mail";
+/// Nova itself asks with these what is attached to a letter, and takes one file of it.
+pub const NAMES_FILES: &str = "name_files";
+pub const TAKES_FILE: &str = "take_file";
+/// After so many times `PATIENCE` without a word it looks itself: not every server says what was read elsewhere.
+const LOOKS: usize = 3;
+/// So long it leaves a server alone when the line that listens ended, and twice as long each time, up to `LONGEST`. Whoever
+/// signs in again and again is shut out.
+const RESTS: Duration = Duration::from_secs(30);
+const LONGEST: Duration = Duration::from_secs(15 * 60);
+/// So long it waits when the server said something and nothing was new, and twice as long each time, up to `QUIET`.
+const NOTHING_NEW: Duration = Duration::from_secs(1);
+/// A line that says nothing is asked as often. One that lasted so long held.
+const QUIET: Duration = Duration::from_secs(20 * LOOKS as u64);
 /// So many letters of one conversation, by so many of those that are known, and so many looks for those that answer what
 /// was found.
 const TALK: usize = 100;
@@ -96,6 +118,28 @@ const NOT_TAKEN: &str = "The address or the password is wrong.";
 const NOT_AT_GOOGLE: &str =
     "Google did not take this password. Make a new one while you are signed in with this same address.";
 
+const FULL: &str = "The mail server lets nobody in at the moment.";
+
+/// Whether a server that says no to a sign-in means something else than the name or the password: too many lines, or that it
+/// cannot do it now. In doubt it is the password, for that is not said again and again.
+fn is_full(said: &str) -> bool {
+    let has = |words: &[&str]| words.iter().any(|it| said.contains(it));
+    !has(&["[AUTHENTICATIONFAILED]", "[AUTHORIZATIONFAILED]", "[EXPIRED]"])
+        && has(&[
+            "[UNAVAILABLE]",
+            "[LIMIT]",
+            "[INUSE]",
+            "[SERVERBUG]",
+            "TOO MANY",
+            "SIMULTANEOUS",
+            "CONNECTIONS",
+            "TRY AGAIN",
+            "TRY LATER",
+            "TEMPORAR",
+            "NOT CONNECTED",
+        ])
+}
+
 /// Whether this is said of a password that was not taken. With the same one it is said again.
 pub fn is_not_taken(why: &str) -> bool {
     [NOT_TAKEN, NOT_AT_GOOGLE].contains(&why)
@@ -116,6 +160,8 @@ struct Mailbox {
     open: Option<Imap>,
     /// It stays when the connection goes.
     had: Had,
+    /// Whoever listens has the number that stands here. Even: nobody does.
+    listens: Arc<AtomicU64>,
 }
 
 fn host(of: &str) -> &str {
@@ -266,13 +312,23 @@ impl Imap {
         let mut me = Self { wire: BufReader::new(wire), count: 0, gmail: None, had: of.had.clone() };
         line(&mut me.wire)?;
         let quoted = |text: &str| format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""));
-        me.ask(&format!("LOGIN {} {}", quoted(&of.address), quoted(&of.password))).map_err(|fault| match fault {
+        let tag = me.begin(&format!("LOGIN {} {}", quoted(&of.address), quoted(&of.password)))?;
+        loop {
+            let said = me.said()?.words;
+            let Some(said) = said.strip_prefix(&tag) else { continue };
+            let said = said.trim_start().to_uppercase();
+            if said.starts_with("OK") {
+                return Ok(me);
+            }
             // What the server says about it can hold the address, and helps nobody.
-            Fault::No(_) if of.imap.contains(".gmail.") => Fault::No(NOT_AT_GOOGLE.into()),
-            Fault::No(_) => Fault::No(NOT_TAKEN.into()),
-            lost @ Fault::Lost(_) => lost,
-        })?;
-        Ok(me)
+            return no(if is_full(&said) {
+                FULL
+            } else if of.imap.contains(".gmail.") {
+                NOT_AT_GOOGLE
+            } else {
+                NOT_TAKEN
+            });
+        }
     }
 
     fn said(&mut self) -> Came<Said> {
@@ -352,14 +408,47 @@ impl Imap {
         if let Some(is) = self.gmail {
             return Ok(is);
         }
-        let is = match self.ask("CAPABILITY") {
-            Ok(all) => all.iter().any(|it| it.words.to_uppercase().contains("X-GM-EXT-1")),
-            // One that does not know the question is none.
-            Err(Fault::No(_)) => false,
-            Err(lost) => return Err(lost),
-        };
+        let is = self.can("X-GM-EXT-1")?;
         self.gmail = Some(is);
         Ok(is)
+    }
+
+    /// Whether the server says that it knows this word.
+    fn can(&mut self, word: &str) -> Came<bool> {
+        match self.ask("CAPABILITY") {
+            Ok(all) => Ok(all.iter().any(|it| it.words.to_uppercase().split_whitespace().any(|it| it == word))),
+            // One that does not know the question knows none.
+            Err(Fault::No(_)) => Ok(false),
+            Err(lost) => Err(lost),
+        }
+    }
+
+    /// Waits until the server says that something is new or otherwise in the inbox, or for a while. Whether it said so.
+    fn idles(&mut self, goes_on: &dyn Fn() -> bool) -> Came<bool> {
+        let tag = self.begin("IDLE")?;
+        if !self.said()?.words.starts_with('+') {
+            return no("It does not listen.");
+        }
+        let (mut line, mut said) = (vec![], false);
+        for _ in 0..LOOKS {
+            match self.wire.by_ref().take(TOO_LONG as u64).read_until(b'\n', &mut line) {
+                Ok(0) => return Err(Fault::Lost("The connection was lost.".into())),
+                // `* OK Still here` is no news.
+                Ok(_) if !line.starts_with(b"* OK") => {
+                    said = true;
+                    break;
+                }
+                Ok(_) => line.clear(),
+                Err(why) if matches!(why.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
+                Err(why) => return Err(why.into()),
+            }
+            if !goes_on() {
+                break;
+            }
+        }
+        write!(self.wire.get_mut(), "DONE\r\n")?;
+        self.wire.get_mut().flush()?;
+        self.end(&tag).map(|_| said)
     }
 
     /// The numbers of those that this finds, the oldest first.
@@ -597,11 +686,19 @@ fn told(letter: &[u8], id: &str, own: &str) -> Option<Value> {
     // Nobody answers an invitation that a calendar sent for the person, or what they wrote to themself.
     let calendar = || letter.parts().any(|it| it.is_content_type("text", "calendar"));
     let alone = !tos.is_empty() && tos.iter().all(|it| it.to_lowercase() == own);
+    let heads = goes::who_is_in(&letter);
+    let gets = |begins| {
+        let (to, cc) = whom(begins, mine, &heads, own);
+        to.len() + cc.len()
+    };
+    let others = gets(Begins::All).saturating_sub(gets(Begins::Answer));
+    let back = heads.from.first().map(|it| address_of(it));
     let auto = !["", "no"].contains(&&*says("Auto-Submitted")) || mine && (alone || calendar());
     Some(json!({
         "id": id, "talk": root.unwrap_or_else(|| id.clone()), "name": name, "from": at, "to": to, "tos": tos,
         "subject": letter.subject().unwrap_or_default(), "text": letter.body_text(0).unwrap_or_default(),
         "at": letter.date().map(|it| it.to_timestamp() * 1000), "mine": mine, "bulk": many, "auto": auto,
+        "others": others, "back": back,
     }))
 }
 
@@ -714,6 +811,89 @@ impl Smtp {
 }
 
 impl Mailbox {
+    /// Says by itself when something came into the inbox, or was read or put away elsewhere, on a line of its own. To say
+    /// `on` twice is to say it once. A password that is not taken is an answer, and it is not said again and again.
+    fn hears(&self, on: bool) -> Came<Value> {
+        let now = self.listens.load(Relaxed);
+        if on == (now % 2 == 1) {
+            return Ok(json!({}));
+        }
+        let me = now + 1;
+        self.listens.store(me, Relaxed);
+        if !on {
+            return Ok(json!({}));
+        }
+        let (address, imap, smtp) = (self.address.clone(), self.imap.clone(), self.smtp.clone());
+        let (password, listens) = (self.password.clone(), self.listens.clone());
+        let (begun, begins) = mpsc::channel();
+        std::thread::spawn(move || {
+            let me_too = Self { address, imap, smtp, password, open: None, had: Had::default(), listens };
+            _ = me_too.listens(me, &begun);
+            _ = me_too.listens.compare_exchange(me, me + 1, Relaxed, Relaxed);
+        });
+        begins.recv().unwrap_or_else(|_| no("It does not listen.")).map(|()| json!({}))
+    }
+
+    /// Ends when nobody wants it any more, or when the password is not taken. A line that ended it draws anew, after a pause.
+    fn listens(&self, me: u64, begun: &mpsc::Sender<Came<()>>) -> Came<()> {
+        let goes_on = || self.listens.load(Relaxed) == me;
+        // In steps, so that it ends soon after nobody wants it any more.
+        let rests = |long: Duration| {
+            let began = Instant::now();
+            while goes_on() && began.elapsed() < long {
+                std::thread::sleep(PATIENCE.min(long.saturating_sub(began.elapsed())));
+            }
+        };
+        let listen = |imap: &mut Imap, had: &mut Option<(String, Vec<u32>)>| -> Came<()> {
+            let mut pause = NOTHING_NEW;
+            let mut said = false;
+            while goes_on() {
+                let now = Some((imap.inbox()?, imap.search("UNSEEN")?));
+                let new = *had != now;
+                if had.is_some() && new {
+                    tell(&json!({"jsonrpc": "2.0", "method": CHANGED}))?;
+                }
+                *had = now;
+                if said && !new {
+                    rests(pause);
+                    pause = (pause * 2).min(QUIET);
+                } else {
+                    pause = NOTHING_NEW;
+                }
+                said = imap.idles(&goes_on)?;
+            }
+            Ok(())
+        };
+        let (mut had, mut pause, mut first) = (None, RESTS, Some(begun));
+        let mut begins = |with: Came<()>| first.take().map_or(Ok(()), |it| it.send(with).or(Ok(())));
+        while goes_on() {
+            let began = Instant::now();
+            match Imap::open(self).and_then(|mut it| Ok(it.can("IDLE")?.then_some(it))) {
+                Ok(Some(mut imap)) => {
+                    begins(Ok(()))?;
+                    _ = listen(&mut imap, &mut had);
+                }
+                // One that says nothing by itself Nova asks now and then, as before.
+                Ok(None) => {
+                    begins(Ok(()))?;
+                    while goes_on() {
+                        std::thread::park_timeout(PATIENCE);
+                    }
+                    return Ok(());
+                }
+                Err(Fault::No(why)) if is_not_taken(&why) => return begins(no(why)),
+                // The letters come without it, so it is no fault of the mailbox.
+                Err(_) => begins(Ok(()))?,
+            }
+            if began.elapsed() >= QUIET {
+                pause = RESTS;
+            }
+            rests(pause);
+            pause = (pause * 2).min(LONGEST);
+        }
+        Ok(())
+    }
+
     /// With the connection that is there, or once more with a new one: they do not last for ever.
     fn with<T>(&mut self, does: impl Fn(&mut Imap) -> Came<T>) -> Came<T> {
         if let Some(mut imap) = self.open.take()
@@ -1089,8 +1269,15 @@ pub fn program(args: &[String]) -> ExitCode {
         }
     };
     let password = std::env::var(PASSWORD).unwrap_or_default();
-    let mut mailbox =
-        Mailbox { address, imap: imap.clone(), smtp: smtp.clone(), password, open: None, had: Had::default() };
+    let mut mailbox = Mailbox {
+        address,
+        imap: imap.clone(),
+        smtp: smtp.clone(),
+        password,
+        open: None,
+        had: Had::default(),
+        listens: Arc::default(),
+    };
     // It may be asked in both ways what it speaks. A wrong password is said once.
     let mut well = None;
     for line in io::stdin().lock().split(b'\n') {
@@ -1128,6 +1315,17 @@ pub fn program(args: &[String]) -> ExitCode {
                             params["arguments"]["after"].as_u64().and_then(|it| it.try_into().ok()).unwrap_or(0);
                         let is = |name: &str| params["arguments"][name] == true;
                         mailbox.brings(is("sent"), told("era"), after, is("newest"))
+                    }
+                    HEARS => mailbox.hears(params["arguments"]["on"] == true),
+                    NAMES_FILES | TAKES_FILE => {
+                        let ids = params["arguments"]["ids"].as_array().into_iter().flatten();
+                        let ids: Vec<_> = ids.filter_map(Value::as_str).map(flat).filter(|it| !it.is_empty()).collect();
+                        let takes = params["name"] == TAKES_FILE;
+                        if takes {
+                            mailbox.takes_file(&ids, told("part"), told("to"))
+                        } else {
+                            mailbox.names_files(&ids)
+                        }
                     }
                     PLACE | WHOLE_TALK => {
                         let ids = params["arguments"]["ids"].as_array().into_iter().flatten();

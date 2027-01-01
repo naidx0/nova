@@ -809,9 +809,9 @@ fn only_words_of_signing_in_mean_it() {
     }
 }
 
-/// The same cookies, those that would go with the engine made to last.
-#[cfg_attr(not(windows), allow(dead_code, reason = "the engine of a Mac says when a site keeps something"))]
-pub fn lasting(all: &Value, address: &str, now: f64) -> Vec<Value> {
+/// Those of the engine's that would go with it, each as it is but with days.
+#[cfg_attr(not(windows), allow(dead_code, reason = "the engine of a Mac has them in its own words"))]
+pub fn lasting(all: &Value, now: f64) -> Vec<Value> {
     let last = |c: &Value| {
         let mut new = c.clone();
         let it = new.as_object_mut()?;
@@ -819,14 +819,17 @@ pub fn lasting(all: &Value, address: &str, now: f64) -> Vec<Value> {
             it.remove(gone);
         }
         // Without a dot it belongs to this one host, and the engine takes that only from an address.
-        if !c["domain"].as_str()?.starts_with('.') {
+        let host = c["domain"].as_str()?;
+        if !host.starts_with('.') {
+            let safe = if c["secure"] == true || c["sourceScheme"] == "Secure" { "s" } else { "" };
             it.remove("domain");
-            it.insert("url".into(), json!(address));
+            it.insert("url".into(), json!(format!("http{safe}://{host}/")));
         }
         it.insert("expires".into(), json!((now + LASTS).round()));
         Some(new)
     };
-    list_of(all).filter(|c| c["session"] == true).filter_map(last).collect()
+    // One of a place that has no name can only be written somewhere else.
+    list_of(all).filter(|c| c["session"] == true && c["partitionKeyOpaque"] != true).filter_map(last).collect()
 }
 
 /// Where Google makes a password for a program. It opens the whole mailbox, so agents see and do nothing there, and what was
@@ -1288,11 +1291,11 @@ mod tests {
             cookie("bot", "x", true, 1800.0), cookie("seen", "1", false, 9e9)] });
         assert_eq!(it.marks(&after, 0.0), ["sid"]);
         assert!(has_marks(&after, &["sid".into()]) && !has_marks(&json!({ "cookies": [] }), &["sid".into()]));
-        let last = lasting(&after, "https://a.example/x", 100.0);
+        let last = lasting(&after, 100.0);
         assert_eq!(last.len(), 1, "only what would go with the engine");
         assert_eq!(
             (&last[0]["url"], &last[0]["domain"], &last[0]["expires"]),
-            (&json!("https://a.example/x"), &Value::Null, &json!(100.0 + LASTS))
+            (&json!("http://a.example/"), &Value::Null, &json!(100.0 + LASTS))
         );
     }
 }

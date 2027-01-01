@@ -71,21 +71,27 @@
 .made-code { padding: 20px 24px; font: var(--code); font-variant-ligatures: none; white-space: pre; }
 /* A card of the library shows the upper part of it, as wide as the card is. */
 .made-upper .made-picture { display: block; width: 100%; height: auto; padding-top: 75%; margin-bottom: 8px; background: var(--raised); --made-part: 0.66; }
-.made-upper .made-picture > .ico { position: absolute; left: calc(50% - 8px); top: calc(50% - 8px); }
+/* What has no picture says what it is, where a document has its first words. It waits for a moment: a picture may still come. */
+.made-none { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 2px; padding: 11px 12px; text-align: left; animation: not-yet 0s var(--seen) backwards; }
+.made-none > b { overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; font: var(--name); color: var(--words2); }
+.made-none > span { font: var(--second); color: var(--words3); }
+.made-upper .made-shows > .made-none { display: none; }
+/* A picture goes into the ground of its card as a document does. A page and a PDF have that in themselves. */
+.made-upper .made-fades { mask-image: linear-gradient(#000 45%, transparent); }
 .made-upper .made-page { width: calc(100% / var(--made-part)); height: calc(100% / var(--made-part)); padding: 16px 18px; mask-image: linear-gradient(#000 45%, transparent); }
 /* What is wider than the card goes on into the fade at its right. */
 .made-upper .made-page:not(.made-few) > span:has(> .file-cells) { mask-image: linear-gradient(to right, #000 80%, transparent); }
-/* A small table fills it, and a chart is there as a whole: its name stands under it. */
-.made-upper .made-few { --made-part: var(--few, 0.72); padding: 10px 16px; mask-image: linear-gradient(#000 88%, transparent); }
-.made-upper .made-chart { --made-part: var(--chart, 0.5); mask-image: none; }
+/* A small table fills it. A chart has the width of its card, and its name stands under it. */
+.made-upper .made-few { --made-part: var(--few, 0.72); padding: 10px 16px; }
+.made-upper .made-chart { --made-part: var(--chart, 0.5); }
 .made-upper .file-cells { padding: 0; }
 .made-upper .file-cell:first-child { padding-left: 0; }
-.made-upper .made-picture.made-shows > .ico { visibility: hidden; }
 .made-upper:hover .made-picture { background: var(--chosen); }
 
 /* What one looks at of what came out of a turn, in one row without a ground: one thing in a line of 44, its picture on the edge of the words.
    Places are there before the pictures, so nothing moves when one comes. */
-.made { display: flex; align-items: center; gap: 8px; margin: 0 -8px 4px; }
+.made { display: flex; align-items: center; gap: 8px; margin: -4px -8px; }
+.made:not(:last-child) { margin-bottom: 4px; }
 .made-place { flex: 1; min-width: 0; }
 .made-one { position: relative; }
 .made-go { display: flex; align-items: center; gap: 12px; width: 100%; height: 44px; padding: 0 44px 0 8px; border-radius: var(--r-row); text-align: left; }

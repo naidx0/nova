@@ -174,10 +174,10 @@ pub fn row_height(ended: &Ended) -> f32 {
     }
     let previews = match pictures {
         0 => 0.,
-        1 => 48.,
-        _ => 130.,
+        1 => 36.,
+        _ => 118.,
     };
-    24. + previews + if names && pictures < BESIDE { 28. } else { 0. }
+    previews + if names && pictures < BESIDE { 28. } else { 0. }
 }
 
 pub fn sign(url: &str) -> Icon {
@@ -398,6 +398,13 @@ fn begins(id: &str, got: Got) -> Got {
     Got::Picture(Seen { on_light: false, ..Seen::dots(PremulBitmap { width: it.width, height: card, pixels }) })
 }
 
+/// Whether `begins` made its picture, which then fades in itself.
+fn has_faded(id: &str) -> bool {
+    let file = id.find("-file:").and_then(|at| files::file_path(&id[at + 1..]));
+    let kind = file.map_or(FileKind::Page, |it| FileKind::of(&it));
+    id.starts_with(IN_LIBRARY.0) && matches!(kind, FileKind::Page | FileKind::Pdf)
+}
+
 /// From here on it fades, of its height, evenly to the ground. `.made-upper .made-page` has the same.
 const FADES: f32 = 0.45;
 
@@ -578,9 +585,11 @@ fn fill(doc: &mut Document, at: NodeId, id: &str, got: Option<&Got>) {
             let size = seen.size;
             let [w, h] = room_of(id);
             let (x, y) = (w / size.w.max(1.0), h / size.h.max(1.0));
-            let shot = ui!(retain doc, at => <span class="made-shot" class:made-on-light={seen.on_light}></span>);
+            let library = in_library(id);
+            let shot = ui!(retain doc, at => <span class="made-shot" class:made-on-light={seen.on_light} class:made-fades={library && !has_faded(id)}></span>);
             let near = if x.max(y) < x.min(y) * 1.4 { x.max(y) / x.min(y).min(1.0) } else { 1.0 };
-            let stage = Stage::new(doc, shot, seen, near);
+            let mut stage = Stage::new(doc, shot, seen, near);
+            stage.upper = library;
             doc.set_painted(shot, stage);
         }
         Some(Got::Words(text)) => {

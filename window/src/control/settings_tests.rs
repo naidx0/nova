@@ -198,7 +198,7 @@ fn general_folds_out_with_its_parts_under_it_and_stays_as_i_left_it() {
     // All signs are in one column, so what comes after the parts stands apart from them.
     let top = |s: &mut Screen, name: &str| s.rect(s.one(&format!("#list-{name}")))[1];
     let inside = top(&mut s, "computers") - top(&mut s, "notifications");
-    assert!(top(&mut s, "connected") - top(&mut s, "computers") > inside + 8.0);
+    assert!(s.rect(s.one("#to-connections"))[1] - top(&mut s, "computers") > inside + 8.0);
     s.press("#list-browser");
     s.run(200.0);
     s.press("#list-general");
@@ -232,6 +232,7 @@ fn the_lines_of_a_page_stand_in_the_right_order() {
             &[
                 "agents-may",
                 "begins-with",
+                "resumes",
                 "renews",
                 "names",
                 "tidy-tabs",
@@ -303,7 +304,7 @@ fn computers_says_which_one_this_is_and_leads_to_the_others() {
     }
     s.press("#other-computers");
     s.run(400.0);
-    assert_eq!(s.says(".set-head h2"), "Connections");
+    assert_eq!(s.all(".shop").len(), 1, "the page of the connections");
 }
 
 /// Not only ours.
@@ -403,7 +404,7 @@ fn pictures_of_the_short_pages() {
     shows(&mut s, "find");
 }
 
-/// The arrows go from one page to the next as they stand there, and none is left out.
+/// The arrows go from one page to the next as they stand there. Connections is a page of its own beside them.
 #[test]
 fn the_arrows_go_through_the_pages_in_the_order_in_which_they_stand() {
     let mut s = opened();
@@ -411,7 +412,8 @@ fn the_arrows_go_through_the_pages_in_the_order_in_which_they_stand() {
     s.run(400.0);
     s.press("#list-set-up");
     s.run(400.0);
-    let pages: Vec<_> = s.each(".set-list-name").into_iter().filter(|it| it != "General").collect();
+    let pages: Vec<_> =
+        s.each(".set-list-name").into_iter().filter(|it| !["General", "Connections"].contains(&&**it)).collect();
     let mut seen = vec![s.says(".set-list.on .set-list-name")];
     for _ in 1..pages.len() {
         s.key(Key::Right, PLAIN);
@@ -449,9 +451,14 @@ fn a_way_that_was_found_keeps_the_keys() {
         s.run(300.0);
         s.key(Key::Enter, PLAIN);
         s.run(600.0);
-        let on = s.window.ui.focused().filter(|it| s.window.ui.matches(*it, ".centre.set *"));
+        let on = s.window.ui.focused().filter(|it| s.window.ui.matches(*it, ".centre.set *, .shop, .shop *"));
         if on.is_none() {
             lost.push((words, s.says(".set-head h2")));
+        }
+        // The other computers are on the page of the connections.
+        if s.all("#settings-find").is_empty() {
+            s.press("#settings");
+            s.run(400.0);
         }
     }
     assert!(lost.is_empty(), "nobody has the keys: {lost:?}");

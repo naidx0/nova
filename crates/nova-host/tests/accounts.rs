@@ -169,6 +169,7 @@ async fn a_turn_at_work_ends_with_the_account_it_began_with() {
         pick: None,
         how: How::Now,
         chosen: vec![],
+        by_hand: vec![],
     })
     .await;
     w.wait(300).await;
@@ -188,6 +189,8 @@ async fn nothing_changes_the_account_at_a_limit_but_a_press() {
     let mut w = Window::open(at);
     second(&mut w, at, "2").await;
     let (one, other) = (w.thread_with(pick()).await, w.thread_with(pick()).await);
+    // Who wants to be asked. Else it would go on by itself then, with this account.
+    w.ok(Act::Resumes { id: w.nova.unwrap(), on: false }).await;
     w.say(one, "say One\nlimit 60").await;
     w.until("at its limit", |w| w.things[&one].limit.is_some()).await;
     w.until("a card", |w| w.decisions.iter().any(|it| it.source == "trouble" && it.state == Decided::Open)).await;
@@ -529,6 +532,7 @@ async fn remote_model_a_failed_change_of_account_and_model_keeps_both_choices() 
         pick: Some(chosen.clone()),
         how: How::Next,
         chosen: vec![],
+        by_hand: vec![],
     })
     .await;
     w.ended(thing, 2).await;
@@ -1354,6 +1358,49 @@ async fn the_program_that_waits_in_a_new_tab_goes_with_the_old_account() {
     }
 }
 
+/// Somebody writes in a session that has answered already, and signs out before they send it. Its program rests there and is of the
+/// account before, so it goes as in every other session. Two who read that, 1 January: it was taken for one in a new tab, which has
+/// said nothing yet and goes another way.
+#[tokio::test]
+async fn what_is_written_in_an_old_session_goes_to_nobody_who_has_signed_out() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    one(at, Some(true), true);
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let thing = w.thread_with(other()).await;
+    says(&mut w, thing, "say One").await;
+    says(&mut w, thing, "say Two").await;
+    assert_eq!(starts(at).len(), 1, "its program stays for the next message");
+    let workspace = w.thing(thing).workspace;
+    w.send(Up::Soon(Some(Soon { thing, workspace, pick: other() })));
+    w.ok(out()).await;
+    says(&mut w, thing, "say Three").await;
+    assert_eq!(starts(at).len(), 2, "the old program had it");
+}
+
+/// Somebody signs out just as a turn ends, and sends the next one. A session finds that by itself, and did so before it heard that
+/// nobody is in there any more: one of ten times on a busy computer.
+#[tokio::test]
+async fn what_is_sent_right_after_signing_out_goes_to_no_program_of_the_account_before() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    one(at, Some(true), true);
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    let thing = w.thread_with(other()).await;
+    fs::write(at.join("holds-ends"), thing.to_string()).unwrap();
+    says(&mut w, thing, "say One").await;
+    while !at.join("held-ends").exists() {
+        w.wait(5).await;
+    }
+    w.ok(out()).await;
+    w.say(thing, "say Two").await;
+    fs::remove_file(at.join("holds-ends")).unwrap();
+    w.ended(thing, 2).await;
+    assert_eq!(starts(at).len(), 2, "the old program had it");
+}
+
 /// Nova types the command that signs out in a new terminal, as the window has it do. What came of it.
 async fn types(at: &Path, w: &mut Window) -> Vec<String> {
     let mut asks = begins(at, w, "echo Goodbye").await;
@@ -1361,19 +1408,19 @@ async fn types(at: &Path, w: &mut Window) -> Vec<String> {
 }
 
 /// The same of a command that takes longer: who hears of it, and its name.
-async fn begins(at: &Path, w: &mut Window, command: &str) -> (Typed, uuid::Uuid) {
+pub(crate) async fn begins(at: &Path, w: &mut Window, command: &str) -> (Typed, uuid::Uuid) {
     let shell = Some(if cfg!(windows) { "cmd.exe" } else { "/bin/sh" }.into());
     let (terminal, id) = (w.make(Kind::Terminal { shell }).await, uuid::Uuid::new_v4());
-    let mut own = Raw::open(at).await;
+    let own = Raw::open(at).await;
     own.say(&Up::Watch { since: None });
     own.say(&Up::Get { id: 9, get: Get::Runs { thing: terminal, id, command: command.into() } });
     (Typed(own), id)
 }
 
-struct Typed(Raw);
+pub(crate) struct Typed(Raw);
 
 impl Typed {
-    async fn over(&mut self, id: uuid::Uuid) -> Vec<String> {
+    pub(crate) async fn over(&mut self, id: uuid::Uuid) -> Vec<String> {
         loop {
             if let Down::Does { id: of, is: terminal::Does::Over, said, .. } = self.0.hear().await
                 && of == id
@@ -1445,7 +1492,9 @@ async fn where_nobody_can_read_who_works_nobody_is_signed_out() {
 async fn a_program_that_starts_while_the_command_runs_does_not_go_on_with_the_old_account() {
     let folder = tempfile::tempdir().unwrap();
     let at = folder.path();
-    let naps = if cfg!(windows) { "ping -n 5 127.0.0.1 >nul & echo " } else { "sleep 4; echo " };
+    let runs = at.join("runs");
+    let (then, nap) = if cfg!(windows) { ("&", "ping -n 5 127.0.0.1 >nul") } else { (";", "sleep 4") };
+    let naps = format!("echo it>\"{}\" {then} {nap} {then} echo ", runs.display());
     one_with(at, serde_json::json!({"models": ["slow"], "sign_in": format!("{naps}login")}));
     fs::write(at.join("go"), "").unwrap();
     let _host = Engine::start(at);
@@ -1454,8 +1503,10 @@ async fn a_program_that_starts_while_the_command_runs_does_not_go_on_with_the_ol
     says(&mut w, thing, "say One").await;
     w.ok(out()).await;
     fs::remove_file(at.join("go")).unwrap();
+    assert!(!runs.exists(), "nobody typed it yet");
     let (mut typed, id) = begins(at, &mut w, &format!("{naps}logout")).await;
-    w.wait(1_500).await;
+    // Before it runs Nova asks who works with this account, and a shell of Windows can need longer than one thinks.
+    w.until("the command runs", |_| runs.exists()).await;
     w.say(thing, "say Two").await;
     w.until("it starts", |_| starts(at).len() == 2).await;
     assert_eq!(typed.over(id).await, ["logout"]);
@@ -1603,6 +1654,24 @@ async fn a_second_sign_in_that_is_over_leaves_no_numbers_behind() {
     w.send(Up::Get { id: 5, get: Get::Agents });
     w.until("that of the second is gone", |w| !has(w, "2")).await;
     assert!(has(&w, ""), "the first one is still in");
+}
+
+/// Found by a reader, 31 December: it is not the one in use, so nobody looked who signed in to it within Nova.
+#[tokio::test]
+async fn whoever_signs_in_to_a_second_account_within_nova_sees_its_numbers_without_a_look() {
+    let folder = several();
+    let at = folder.path();
+    one_with(at, serde_json::json!({"plan": "large", "accounts": true}));
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    checked(&mut w).await;
+    w.ok(Act::Account(DoAccount::New { agent: "other".into(), account: "2".into() })).await;
+    let command = heard(&mut w).await.accounts.unwrap().get("2").unwrap().sign_in.clone();
+    let has = |w: &Window| w.used.iter().any(|it| it.agent == account_key("other", "2"));
+    assert!(!has(&w) && !command.is_empty());
+    let (mut typed, id) = begins(at, &mut w, &command).await;
+    typed.over(id).await;
+    w.until("its plan", has).await;
 }
 
 /// Through Google Cloud it works without a sign-in, and its command says all the same that nobody is signed in.

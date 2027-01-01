@@ -37,6 +37,7 @@ pub const ALL: &[(&str, fn())] = &[
         a_frame_from_another_site_is_seen_pressed_and_typed_into,
     ),
     ("a_press_lands_only_on_what_was_named", a_press_lands_only_on_what_was_named),
+    ("where_two_embeds_cannot_be_told_apart_none_is_pressed", where_two_embeds_cannot_be_told_apart_none_is_pressed),
     (
         "a_press_that_nobody_felt_is_not_tried_again_beside_a_frame",
         a_press_that_nobody_felt_is_not_tried_again_beside_a_frame,
@@ -329,6 +330,15 @@ fn a_press_lands_only_on_what_was_named() {
         let before = counted(&w);
         let (end, why, _) = w.asks(page, program);
         let landed = counted(&w) - before;
+        // The engine of a Mac shows nobody what a site closed, also not Nova. So nobody can know before the press that a page of
+        // its own lies there: it lands there once and never again, and the agent hears that this may be so.
+        if cfg!(target_os = "macos") && how == "closed" {
+            if landed > 1 || end != End::Failed || !why.contains("but a frame may have") {
+                wrong.push(format!("{how}, {program}: {landed} times, {end:?}, {why}"));
+            }
+            assert!(w.fails(page, r#"press("Count")"#).contains("There is nothing called"));
+            continue;
+        }
         if landed != 0 || end != End::Failed || !why.contains("Name the thing in the frame.") {
             wrong.push(format!("{how}, {program}: {landed} times, {end:?}, {why}"));
         }
@@ -343,6 +353,18 @@ fn a_press_lands_only_on_what_was_named() {
     let before = counted(&w);
     assert_eq!(w.does(page, r#"press("Show more"); return read("css=#out")"#), "1");
     assert_eq!(counted(&w), before);
+}
+
+/// Only here: the engine of a Mac does not say which window an embed holds.
+#[cfg(target_os = "macos")]
+fn where_two_embeds_cannot_be_told_apart_none_is_pressed() {
+    let (_data, w) = world();
+    for how in ["embeds", "alike", "redirected"] {
+        let page = framed(&w, how);
+        let before = counted(&w);
+        w.fails(page, r#"press("Count")"#);
+        assert_eq!(counted(&w), before, "{how}");
+    }
 }
 
 #[cfg_attr(windows, test)]
@@ -1343,9 +1365,11 @@ fn what_an_agent_reads_goes_by_where_i_see_it() {
     w.looks(page);
     let began = Instant::now();
     assert!(w.does(page, "return read()").contains("End"));
-    let took = began.elapsed();
-    assert!(took < Duration::from_millis(700) && !far(), "it is not held up: {took:?}, {:?}", stands());
+    let (took, late) = (began.elapsed(), far());
     w.until("the end of the page", far);
+    // Measured by the way itself, which takes longer on a slow computer too.
+    let way = began.elapsed();
+    assert!(!late && took < way / 2, "it is not held up: {took:?} of {way:?}, {:?}", stands());
     w.wait(Duration::from_millis(1500));
     let went = stands();
     assert!(went.len() > 5 && went.is_sorted(), "it glides: {went:?}");
@@ -1542,7 +1566,12 @@ fn a_page_of_an_agent_that_was_put_away_is_there_when_it_wants_it() {
     pages.iter().for_each(|page| _ = w.does(*page, r#"press("Add")"#));
     pages[..7].iter().for_each(|page| sleeps(&w, *page));
     w.news.borrow_mut().clear();
-    assert_eq!(w.does(pages[0], r#"return read("css=#n")"#), "0", "it loaded again, and the agent waited for that");
+    let said = w.does(pages[0], r#"return read("css=#n")"#);
+    assert!(
+        said.contains("What you did on it is gone") && said.ends_with('0'),
+        "it loaded again, and the agent hears it: {said}"
+    );
+    assert_eq!(w.does(pages[0], r#"return read("css=#n")"#), "0", "once is enough");
     assert!(w.heard(pages[0], |n| *n == News::Loading));
     assert_eq!(w.does(pages[6], r#"return read("css=#n")"#), "1", "one that only slept");
 }

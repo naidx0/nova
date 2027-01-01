@@ -154,7 +154,7 @@ impl Models {
             }
             return;
         }
-        if self.seen.is_none() || self.charts || self.high.0 != doc.viewport.h || !self.is_whole(doc, nova.larger()) {
+        if self.seen.is_none() || self.charts || self.high.0 != tall(doc, nova) || !self.is_whole(doc, nova.larger()) {
             return;
         }
         // "Add an agent" goes, too, while one types: its line and the 2 over it, without the 4 that the effort then has more.
@@ -171,6 +171,16 @@ impl Models {
         let it = doc.rect(self.list).raw();
         it.y >= 0.0 && it.y + it.h + 48.0 * larger <= doc.viewport.h
     }
+}
+
+/// How high the window is by the size in which everything is drawn.
+fn tall(doc: &Document, nova: &Nova) -> f32 {
+    doc.viewport.h / nova.larger()
+}
+
+/// In a low window an opened provider has room for its four and the line to the others.
+fn is_low(doc: &Document, nova: &Nova) -> bool {
+    tall(doc, nova) <= 760.0
 }
 
 impl Area for Models {
@@ -240,8 +250,9 @@ impl Area for Models {
                 )
             })
         };
+        let low = is_low(doc, nova);
         ui!(retain doc, self.at =>
-            <div class="models" class:lines={lines || c.waits_for_list} class:waiting={c.waits_for_list} class:both={self.charts} class:ranked={index} class:short={self.short} on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)}>
+            <div class="models" class:lines={lines || c.waits_for_list} class:waiting={c.waits_for_list} class:both={self.charts} class:ranked={index} class:short={self.short} class:low={low} on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)}>
                 <div class="models-names">
                 if let Some(asks) = &c.asks { <p class="models-asks" role="status">{asks}</p> }
                 <label class="types models-find"><i:search/>
@@ -303,9 +314,14 @@ impl Area for Models {
         if self.seen.is_none() {
             doc.focus(self.field);
         }
-        if self.high.0 != doc.viewport.h {
-            self.high = (doc.viewport.h, 0.0);
+        let tall = tall(doc, nova);
+        if self.high.0 != tall {
+            self.high = (tall, 0.0);
             doc.set_style(self.list, "");
+            if let Some(all) = doc.closest(self.list, ".models") {
+                let low = is_low(doc, nova);
+                doc.toggle_class(all, "low", low);
+            }
         }
         if self.charts {
             let size = doc.box_size(self.dots_in);
@@ -327,11 +343,13 @@ impl Area for Models {
         if self.seen.is_some_and(|seen| seen != lit) && same {
             // Only the keys went on.
             self.seen = Some(lit);
+            doc.remove_class(self.list, "to-top");
             crate::unroll::lets_go(doc);
             let place = if drawn(doc, ".models-others .row.on").is_some() { ".models-others" } else { ".models-all" };
             self.goes = Goes::to(self.goes.take(), doc, place);
         } else if self.seen != Some(lit) {
             self.goes = None;
+            doc.remove_class(self.list, "to-top");
             let first = self.seen.replace(lit).is_none();
             if let Some(row) = drawn(doc, ".models-others .row.on") {
                 if let Some(place) = doc.closest(row, ".models-others") {
@@ -353,6 +371,8 @@ impl Area for Models {
                         let its = c.rows().into_iter().skip_while(|it| *it != line).skip(1);
                         let its = its.take_while(|it| !matches!(it, InList::Provider(_) | InList::Add)).count();
                         let fits = LINE + its as f32 * EACH < room - 2.0 * LINE;
+                        // Its line is what stays on top, so there it needs no room for one over it.
+                        doc.toggle_class(self.list, "to-top", !fits);
                         crate::unroll::keeps_at(
                             doc,
                             part,

@@ -57,7 +57,7 @@ async fn kept_but_not_handed_over_it_goes_on_by_itself() {
     let (folder, mut host, mut w, thing) = desk().await;
     let (text, files, how) = ("say hello".into(), vec![], How::Next);
     let item = ItemId::new();
-    w.ok(Act::Say { thing, item, text, files, pick: Some(pick("slow")), how, chosen: vec![] }).await;
+    w.ok(Act::Say { thing, item, text, files, pick: Some(pick("slow")), how, chosen: vec![], by_hand: vec![] }).await;
     until_told(folder.path(), "start slow").await;
     kill(&mut host, &mut w).await;
     assert_eq!(w.sent(item), Some(Sent::Waiting));
@@ -490,4 +490,38 @@ async fn after_a_stop_nothing_goes_on_whichever_engine_heard_it() {
     w.say(thing, "say hello").await;
     w.ended(thing, 2).await;
     assert_eq!(times_told(folder.path(), "say hello"), 1);
+}
+
+/// The person saw it at work and pressed Stop as the engine ended. What goes on by itself is still what they saw.
+#[tokio::test]
+async fn a_stop_from_before_ends_what_goes_on_by_itself() {
+    let (folder, mut host, mut w, thing) = desk().await;
+    std::fs::write(folder.path().join("goes-on"), "say Again at it\nwait").unwrap();
+    w.say(thing, "say started\nwait").await;
+    w.until("its words", |w| w.words(thing) == ["started"]).await;
+    let saw = w.thing(thing).clone();
+    kill(&mut host, &mut w).await;
+    w.until("it goes on", |w| w.busy(thing) && w.words(thing) == ["started", "Again at it"]).await;
+    assert!(saw.task > 0 && w.thing(thing).task == saw.task, "it is the same work");
+    w.ok(saw.halt(false)).await;
+    w.ended(thing, 2).await;
+    assert_eq!(w.ends(thing).last(), Some(&Why::Stopped));
+}
+
+/// It rested and waited for a command, and that ended with the engine. What it does without it is the same work too.
+#[tokio::test]
+async fn a_stop_from_before_ends_what_goes_on_without_its_command() {
+    let (folder, mut host, mut w, thing) = desk().await;
+    std::fs::write(folder.path().join("left"), "say It is gone ;; wait\n").unwrap();
+    let command = if cfg!(windows) { "$ ping -n 300 127.0.0.1 >nul" } else { "$ sleep 300" };
+    w.say(thing, &format!("tool open {}", serde_json::json!({"what": command, "wake": true}))).await;
+    w.ended(thing, 1).await;
+    w.until("it waits for the command", |w| !w.busy(thing) && !w.thing(thing).commands.is_empty()).await;
+    let saw = w.thing(thing).clone();
+    kill(&mut host, &mut w).await;
+    w.until("it goes on", |w| w.busy(thing) && w.words(thing).contains(&"It is gone")).await;
+    assert!(saw.task > 0 && w.thing(thing).task == saw.task, "it is the same work");
+    w.ok(saw.halt(false)).await;
+    w.ended(thing, 2).await;
+    assert_eq!(w.ends(thing).last(), Some(&Why::Stopped));
 }

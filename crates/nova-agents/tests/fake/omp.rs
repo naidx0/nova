@@ -840,6 +840,21 @@ impl Fake for Omp {
         }
     }
 
+    fn writes(&mut self, pieces: u32) {
+        let block = json!({"type": "toolCall", "id": "w1", "name": "write", "arguments": {}});
+        send(self.update(json!({"type": "toolcall_start", "contentIndex": 1, "block": block})));
+        let mut whole = String::new();
+        for more in long("path", pieces) {
+            whole += &more;
+            send(self.update(json!({"type": "toolcall_delta", "contentIndex": 1, "delta": more})));
+        }
+        let args: Value = serde_json::from_str(&whole).expect("a whole input");
+        let call = json!({"type": "toolCall", "id": "w1", "name": "write", "arguments": args});
+        send(self.update(json!({"type": "toolcall_end", "contentIndex": 1, "toolCall": call})));
+        send(event("tool_execution_start", json!({"toolCallId": "w1", "toolName": "write", "args": args})));
+        Self::came("w1", "write", "Successfully wrote", json!({}), false);
+    }
+
     fn plan(&mut self, first: &str, second: &str) {
         let task = |text: &str, state| {
             let state = match state {

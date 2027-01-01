@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use nova_desk::came::Id;
+use nova_desk::came::{Id, One};
 use nova_desk::through::At as Asked;
 use nova_desk::wrote::{Letter, fits};
 use nova_desk::{Desk, Need, words};
@@ -33,6 +33,8 @@ const FEW: usize = 3;
 pub struct Writing {
     /// The box that one is in.
     pub at: Option<Uuid>,
+    /// One began it in this box, and it had no line of its own yet.
+    new: bool,
     /// Who else reads along stands there, though nobody is named yet.
     more: bool,
     /// The field for which names are looked up, and the one among them that one went to with the arrows.
@@ -99,9 +101,18 @@ fn of_card(d: &Desk, card: DecisionId) -> Option<Id> {
 
 /// The box comes, with the keys in it. False: nobody can write from here now.
 pub fn begins(nova: &mut Nova, how: Begins, of: Option<Id>) -> bool {
+    let had = of.and_then(|of| nova.desk.came().of(of)).filter(|_| how != Begins::Forward);
+    if had.is_some_and(|it| it.deaf) {
+        nova.tell("Nobody reads an answer to this");
+        return false;
+    }
+    // Where only one gets it there are no others.
+    let how = if how == Begins::All && had.is_some_and(|it| it.others == Some(0)) { Begins::Answer } else { how };
     let id = change(nova, |page, d| {
+        let had = d.writing().count();
         let id = d.begin_letter(how, of)?;
         shows(page, d, id);
+        page.letter.new = d.writing().count() > had;
         Some(id)
     });
     if id.is_some() {
@@ -138,7 +149,7 @@ fn shows(page: &mut Page, d: &Desk, id: Uuid) {
 
 /// The box that stands under this letter: the one that one is in, or the answer that one began once.
 pub fn under<'a>(d: &'a Desk, page: &Page, of: Id) -> Option<&'a Letter> {
-    let here = page.letter.at.and_then(|id| d.letter(id)).filter(|it| it.is_draft());
+    let here = page.letter.at.and_then(|id| d.letter(id)).filter(|it| it.is_draft() && !it.is_soon());
     here.filter(|it| it.of == Some(of) || it.on == of.on && it.it.talk == Some(of.n)).or_else(|| d.letter_to(of))
 }
 
@@ -165,8 +176,37 @@ fn throws(nova: &mut Nova, id: Uuid) {
     nova.later(|doc, _| super::inbox(doc));
 }
 
+/// Which letter stands in the box, and since when by the clock of the pictures.
+struct Stands(Uuid, f64);
+
+/// The letter in whose box the button went down.
+struct Down(Uuid);
+
+/// So long after another letter came into the box a press is for the one before.
+const MEANT: f64 = 500.0;
+
+/// The press on Send, of a key or of the pointer. It counts only for the letter that one saw.
+fn presses(doc: &mut Document, ev: &Event, id: Uuid) {
+    let (root, now) = (doc.root(), doc.now);
+    let down = doc.take_state::<Down>(root).is_none_or(|it| it.0 == id);
+    let stands = doc.state::<Stands>(root).is_some_and(|it| it.0 == id && now - it.1 >= MEANT);
+    // A screen reader presses without a pointer, and nothing else stood there for it.
+    if stands && (down || ev.clicks == 0) {
+        hand(doc, move |n| sends(n, id));
+    }
+}
+
+/// It goes on to the next one, as after Clear.
 fn sends(nova: &mut Nova, id: Uuid) {
-    if change(nova, |_, d| d.send_letter(id)) {
+    let goes = change(nova, |page, d| {
+        let goes = d.send_letter(id);
+        let answers = d.letter(id).filter(|it| goes && it.it.begins != Begins::Forward).and_then(|it| it.of);
+        if let Some(here) = page.here().filter(|is| answers.is_some() && of_line(d, *is) == answers) {
+            page.passes(d, here);
+        }
+        goes
+    });
+    if goes {
         return nova.later(|doc, _| super::inbox(doc));
     }
     let nobody = nova.desk.letter(id).is_some_and(|it| it.it.says.to.is_empty() && !it.begins);
@@ -180,14 +220,87 @@ fn back(nova: &mut Nova, id: Uuid) {
     change(nova, |page, d| {
         d.take_letter_back(id);
         shows(page, d, id);
+        page.letter.new = true;
     });
-    nova.focus_on(TEXT, None);
+    nova.later(move |doc, _| {
+        doc.set_state(doc.root(), Comes { id, since: doc.now, typed: String::new() });
+        lands(doc);
+    });
+}
+
+/// This letter is on its way back into its box, and the keys belong there. Its engine says first that it did not go.
+struct Comes {
+    id: Uuid,
+    since: f64,
+    /// What one typed on before the box was there.
+    typed: String,
+}
+
+/// So long what one types waits for the box, and after the second one the keys stay where they are then.
+const TYPED: f64 = 2_000.0;
+const LATE: f64 = 10_000.0;
+
+/// Where its words stand. One that is on its way out has a field of the same name.
+fn words_of(doc: &Document) -> Option<NodeId> {
+    let all = doc.query_all(&format!("#{TEXT}")).unwrap_or_default();
+    all.into_iter().find(|it| doc.closest(*it, ".bye").is_none())
+}
+
+/// The keys go to the end of its words, as soon as its box stands there.
+fn lands(doc: &mut Document) {
+    let (root, now) = (doc.root(), doc.now);
+    let Some(field) = words_of(doc) else { return };
+    let stands = doc.state::<Stands>(root).map(|it| it.0);
+    if doc.state::<Comes>(root).is_none_or(|it| Some(it.id) != stands) {
+        return;
+    }
+    let Some(Comes { id, since, typed }) = doc.take_state(root) else { return };
+    // Whoever writes somewhere else by now stays there.
+    if now - since > LATE || doc.focused().is_some_and(|it| it != field && doc.matches(it, "textarea, input")) {
+        return;
+    }
+    if !typed.is_empty() {
+        let text = doc.input_value(field).to_owned() + &typed;
+        doc.set_input_value(field, &text);
+        hand(doc, move |n| n.act(|d| d.type_letter(id, |it| it.text = text)));
+    }
+    doc.focus(field);
+    doc.select_input_range(field, usize::MAX, usize::MAX);
+}
+
+/// While one writes a letter, each key that is a letter is for it, wherever the keys are. And what gives away, clears or puts
+/// off never does that beside a letter that stands open, also when one only came by it. True: it is for the letter.
+pub fn hears(doc: &mut Document, ev: &mut Event) -> bool {
+    let (root, now) = (doc.root(), doc.now);
+    let on_a_button = doc.focused().is_some_and(|it| doc.matches(it, "button"));
+    let letter = match ev.key {
+        Some(Key::Char(' ')) if on_a_button => return false,
+        Some(Key::Char(it)) => Some(it),
+        Some(Key::Backspace | Key::Delete) => None,
+        _ => return false,
+    };
+    lands(doc);
+    if let Some(comes) = doc.state_mut::<Comes>(root).filter(|it| now - it.since < TYPED) {
+        match letter {
+            Some(it) => comes.typed.push(it),
+            None => _ = comes.typed.pop(),
+        }
+        ev.prevent();
+        return true;
+    }
+    let Some(field) = words_of(doc) else { return false };
+    let away = letter.is_none_or(|it| matches!(it.to_ascii_lowercase(), 's' | 'e' | 'l'));
+    if !away && doc.closest(field, ".letter.mine").is_none() {
+        return false;
+    }
+    doc.focus(field);
+    true
 }
 
 /// The last one that is held, and when Send was pressed for it.
 pub fn held(d: &Desk) -> Option<(Ms, Uuid)> {
-    let held = d.writing().filter(|it| matches!(it.it.stage, Stage::Holds(_)));
-    held.map(|it| (it.until - HOLDS, it.it.id)).max()
+    let at = |it: &Letter| it.soon.or(matches!(it.it.stage, Stage::Holds(_)).then_some(it.until - HOLDS));
+    d.writing().filter_map(|it| Some((at(it)?, it.it.id))).max()
 }
 
 pub fn takes_back(nova: &mut Nova, id: Uuid) {
@@ -286,8 +399,11 @@ fn found<'a>(d: &'a Desk, it: &Letter, field: &str) -> Vec<&'a String> {
     d.names_found().iter().filter(|it| !had.contains(&address_of(it))).collect()
 }
 
-/// The names stand only under the field that one is in.
-fn no_names(nova: &mut Nova, field: &'static str) {
+/// One is in this field. The names stand only under that one.
+fn stands_in(nova: &mut Nova, id: Uuid, field: &'static str) {
+    if nova.see::<Mine>().0.borrow().letter.at != Some(id) {
+        change(nova, |page, _| page.letter.at = Some(id));
+    }
     if nova.see::<Mine>().0.borrow().letter.names.is_some_and(|it| it.0 != field) {
         change(nova, |page, _| page.letter.names = None);
     }
@@ -335,7 +451,7 @@ fn key(
     let typed = parts(doc.input_value(ev.current)).last().map(|it| it.trim().to_owned()).unwrap_or_default();
     let taken_now = takes_now(&typed, nth).and_then(|nth| found.get(nth)).filter(|it| fits(it, &typed));
     match ev.key {
-        Some(Key::Enter) if ev.mods.primary => hand(doc, move |n| sends(n, id)),
+        Some(Key::Enter) if ev.mods.primary => presses(doc, ev, id),
         Some(Key::Enter | Key::Tab)
             if !ev.mods.shift
                 && let Some(name) = taken_now =>
@@ -403,7 +519,7 @@ fn line(
     let keys = known.clone();
     let node = ui!(retain doc, host => <div class="letter-line">
         <label class="letter-name-of" for={field}>{name}</label>
-        <input ref={&mut at} id={field} on:focus={move |doc: &mut Document, _: &mut Event| hand(doc, move |n| no_names(n, field))} class="letter-field" type="text" autocomplete="off" placeholder={holds} aria-label={name} aria-expanded={(!known.is_empty()).to_string()}
+        <input ref={&mut at} id={field} on:focus={move |doc: &mut Document, _: &mut Event| hand(doc, move |n| stands_in(n, id, field))} class="letter-field" type="text" autocomplete="off" placeholder={holds} aria-label={name} aria-expanded={(!known.is_empty()).to_string()}
             on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, text| if field == ABOUT { n.act(|d| d.type_letter(id, |it| it.subject = text)) } else { names(n, id, field, &text) })}
             on:keydown={move |doc: &mut Document, ev: &mut Event| key(doc, ev, id, (field, next), &keys, nth)}/>
         if !known.is_empty() { <div class="letter-names glass" role="listbox" aria-label="People">
@@ -446,7 +562,7 @@ pub fn draw(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Let
     let files = !it.it.files.is_empty() || !gifts.is_empty() || it.it.comes;
     let wrong = [&it.wrong, &it.it.wrong].into_iter().find(|it| !it.is_empty());
     let unknown = it.it.stage == Stage::Unknown;
-    let wrong = if unknown {
+    let wrong = if unknown && it.wrong.is_empty() {
         Some("Nobody knows whether it went. Look in your mailbox before you send it again.".to_owned())
     } else {
         wrong.map(|it| it.trim_end_matches('.').to_owned() + ".")
@@ -459,7 +575,7 @@ pub fn draw(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Let
         Begins::Forward => "Forward",
     };
     let mut text = NodeId::default();
-    let node = ui!(retain doc, host => <div class="letter" role="group" aria-label={name}
+    let node = ui!(retain doc, host => <div class="letter" class:mine={page.letter.at == Some(id)} role="group" aria-label={name}
         on:dragenter={|doc: &mut Document, ev: &mut Event| over(doc, ev)} on:dragover={|doc: &mut Document, ev: &mut Event| over(doc, ev)} on:dragleave={|doc: &mut Document, ev: &mut Event| doc.remove_class(ev.current, "takes")} on:drop={move |doc: &mut Document, ev: &mut Event| dropped(doc, ev, id)}>
         <div class="letter-head">
             if choice { <div class="letter-line"><span class="letter-name-of">"From"</span><button id="letter-from" class="act bare" aria-haspopup="menu" on:click={press(move |n| from(n, id))}><span class="fades">{mailbox}</span><i:chevron-down12/></button></div> }
@@ -475,7 +591,7 @@ pub fn draw(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Let
             }
             <div>{|doc: &mut Document, at| line(doc, at, nova, page, it, (ABOUT, TEXT, "About"))}</div>
         </div>
-        <textarea ref={&mut text} id={TEXT} on:focus={|doc: &mut Document, _: &mut Event| hand(doc, |n| no_names(n, TEXT))} class="letter-text" rows="6" placeholder="Your words" aria-label={name}
+        <textarea ref={&mut text} id={TEXT} on:focus={move |doc: &mut Document, _: &mut Event| hand(doc, move |n| stands_in(n, id, TEXT))} class="letter-text" rows="6" placeholder="Your words" aria-label={name}
             on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, text| n.act(|d| d.type_letter(id, |it| it.text = text)))}
             on:keydown={move |doc: &mut Document, ev: &mut Event| key(doc, ev, id, (TEXT, TEXT), &[], None)}></textarea>
         if files { <div class="letter-files">
@@ -489,7 +605,8 @@ pub fn draw(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Let
         </div> }
         if let Some(wrong) = wrong { <p class="letter-wrong" role="status"><span>{wrong}</span>if again { <button class="act" data-does="again" on:click={press(move |n| n.act(|d| d.begin_again(id)))}>"Try again"</button> }</p> }
         <div class="letter-acts">
-            <button class="act large main" data-does="send-letter" disabled={it.sends() || it.begins} on:click={press(move |n| sends(n, id))}>{if unknown { "Send again" } else { "Send" }}<kbd>{crate::keys::here("Ctrl Enter")}</kbd></button>
+            <button class="act large main" data-does="send-letter" disabled={it.sends() || it.begins} 
+                on:pointerdown={move |doc: &mut Document, _: &mut Event| { let root = doc.root(); doc.set_state(root, Down(id)); }} on:click={move |doc: &mut Document, ev: &mut Event| presses(doc, ev, id)}>{if unknown { "Send again" } else { "Send" }}<kbd>{crate::keys::here("Ctrl Enter")}</kbd></button>
             <button class="icon" data-does="attach" title="Attach files, up to 25 MB. You can also drop them here." aria-label="Attach files" on:click={press(move |n| chooses(n, id))}><i:{Icon::Paperclip}/></button>
             <span class="letter-grows"></span>
             <button class="act bare" data-does="leave" title="Not now, Esc. It stays as a draft." on:click={press(move |n| leaves(n, id))}>"Not now"</button>
@@ -497,6 +614,15 @@ pub fn draw(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Let
         </div>
     </div>);
     fills(doc, text, it, &says.text, |had| had == says.text);
+    let (root, now) = (doc.root(), doc.now);
+    let was = doc.state::<Stands>(root).map(|it| it.0);
+    if was != Some(id) {
+        // Where no other one stood before, no press can be meant for it.
+        doc.set_state(root, Stands(id, if was.is_some() { now } else { f64::NEG_INFINITY }));
+    }
+    if doc.state::<Comes>(root).is_some_and(|it| it.id == id) {
+        hand(doc, |n| n.later(|doc, _| lands(doc)));
+    }
     node
 }
 
@@ -509,14 +635,15 @@ pub fn alone(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Lett
 }
 
 /// Under a letter that one reads.
-pub fn ways(doc: &mut Document, at: NodeId, of: Id) -> NodeId {
+pub fn ways(doc: &mut Document, at: NodeId, it: &One) -> NodeId {
+    let of = it.id;
     let all = [
         (Begins::Answer, "answer", Icon::Pencil, "Answer", "R"),
         (Begins::All, "answer-all", Icon::Pencil, "Answer all", "A"),
         (Begins::Forward, "forward", Icon::ArrowRight, "Forward", "F"),
     ];
     ui!(retain doc, at => <div class="letter-ways">
-        for (how, does, _, words, key) in all, key = does {
+        for (how, does, _, words, key) in all.into_iter().filter(|way| way.0 != Begins::All || it.others != Some(0)), key = does {
             <button class="act large" class:main={how == Begins::Answer} data-does={does} on:click={press(move |n| _ = begins(n, how, Some(of)))}>{words}<kbd>{key}</kbd></button>
         }
     </div>)
@@ -526,7 +653,15 @@ pub fn ways(doc: &mut Document, at: NodeId, of: Id) -> NodeId {
 pub fn rows(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let looks = !nova.desk.came().look.words.trim().is_empty();
     let place = matches!(page.only, None | Some(Only::All | Only::Sent)) && !looks;
-    let all: Vec<_> = nova.desk.writing().filter(|it| place && it.is_draft() && it.is_kept()).collect();
+    // What one is writing stands beside the list. Its line comes when one leaves it, and moves nothing until then.
+    let here = match page.open {
+        Some(At::Talk(of)) => under(&nova.desk, page, of).map(|it| it.it.id),
+        Some(At::Letter(id)) => Some(id),
+        _ => None,
+    };
+    let here = here.filter(|id| page.letter.new && page.letter.at == Some(*id));
+    let lies = |it: &&Letter| it.is_draft() && !it.is_soon() && it.is_kept() && Some(it.it.id) != here;
+    let all: Vec<_> = nova.desk.writing().filter(|it| place && lies(it)).collect();
     let more = all.len().saturating_sub(FEW);
     let some = if page.letter.all { all.len() } else { all.len().min(FEW) };
     ui!(retain doc, at => <div class="letter-rows">
@@ -560,9 +695,12 @@ pub fn goes(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let all: Vec<_> = nova.desk.writing().filter(|it| is_going(it)).collect();
     ui!(retain doc, at => <div class="letter-foot">
         for it in all.iter(), key = it.it.id { <div class="glass clear floats centre-picked letter-goes" role="status">
-            <span class="need-was fades">{format!("To {}", whom(&it.it.says))}</span>
+            <span class="need-was fades">{if it.is_soon() { "Your answer".to_owned() } else { format!("To {}", whom(&it.it.says)) }}</span>
             if let Stage::Holds(_) = it.it.stage {
                 <span class="need-chose digits">{|doc: &mut Document, at| clock::until(doc, at, it.until, |ms| format!("Goes in {} s", ((-ms).max(0) + 999) / 1000))}</span>
+                <button class="act bare need-undo" aria-label="Undo" on:click={{ let id = it.it.id; press(move |n| back(n, id)) }}>"Undo"<kbd>"Z"</kbd></button>
+            } else if it.is_soon() {
+                <span class="need-chose">"One moment"</span>
                 <button class="act bare need-undo" aria-label="Undo" on:click={{ let id = it.it.id; press(move |n| back(n, id)) }}>"Undo"<kbd>"Z"</kbd></button>
             } else if it.went.is_some() {
                 <span class="need-chose"><i:check/><span>"Sent"</span></span>
@@ -574,5 +712,5 @@ pub fn goes(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
 }
 
 pub fn is_going(it: &Letter) -> bool {
-    matches!(it.it.stage, Stage::Holds(_) | Stage::Goes) || it.went.is_some()
+    matches!(it.it.stage, Stage::Holds(_) | Stage::Goes) || it.went.is_some() || it.is_soon()
 }
