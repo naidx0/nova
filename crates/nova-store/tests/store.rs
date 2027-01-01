@@ -820,6 +820,54 @@ fn words_grow_and_are_all_there_after_a_kill_and_a_restart() {
     assert_eq!(newest(&Store::open(&file).unwrap()), "end");
 }
 
+/// All that was said so far is written anew with each piece that goes into its row, so what grows lies in the small file until that
+/// is full. After a kill it is all there, and when nothing grows any more that file is small again.
+#[test]
+fn what_grows_lies_in_the_small_file_until_that_is_full() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let pieces = PathBuf::from(format!("{}-words", file.display()));
+    let left = || std::fs::read(&pieces).unwrap().iter().filter(|it| **it != 0).count();
+    let all: Vec<_> = (0..30).map(|n| thread(&mut store, &format!("{n}"))).collect();
+    let all: Vec<_> = all.into_iter().map(|it| (it, words(&mut store, it, "", false))).collect();
+    let (mut most, mut saves, mut rev) = (0, 0, store.rev());
+    for n in 0..1_000 {
+        for (_, item) in &all {
+            store.grow(*item, &format!("{n:>15} ")).unwrap();
+        }
+        most = most.max(left());
+        saves += u32::from(store.rev() != rev);
+        rev = store.rev();
+    }
+    assert!((1 << 18..600 << 10).contains(&most), "{most} bytes in the small file");
+    // 30,000 pieces, forty seconds of thirty agents.
+    assert!((1..8).contains(&saves), "{saves} times everything that grows was written into its row");
+    let whole: String = (0..1_000).map(|n| format!("{n:>15} ")).collect();
+    let copy = tempfile::tempdir().unwrap();
+    for end in ["", "-wal", "-words"] {
+        std::fs::copy(format!("{}{end}", file.display()), copy.path().join(format!("nova.db{end}"))).unwrap();
+    }
+    let killed = Store::open(&copy.path().join("nova.db")).unwrap();
+    for (thing, _) in &all {
+        assert_eq!(text(&killed.older(*thing, 9, 1).unwrap()[0]), whole, "after a kill");
+    }
+
+    for (thing, item) in &all {
+        let over = |w: &mut nova_store::Write| {
+            let mut item = w.item(*item)?.unwrap();
+            let Body::Words { done, .. } = &mut item.body else { unreachable!() };
+            *done = true;
+            w.put_item(item)
+        };
+        store.write(Keep::Soon, over).unwrap();
+        assert_eq!(text(&store.older(*thing, 9, 1).unwrap()[0]), whole);
+    }
+    // The host does this a moment after the last words.
+    store.save_words().unwrap();
+    let size = std::fs::metadata(&pieces).unwrap().len();
+    assert!(left() == 0 && size <= 64 << 10, "{} bytes of words, and the file has {size}", left());
+}
+
 #[test]
 fn a_thread_opens_at_its_end_and_gives_older_pages() {
     let Place(_folder, file) = place();
