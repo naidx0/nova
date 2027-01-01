@@ -20,17 +20,17 @@ use windows_sys::Win32::{
     System::{
         Console::{COORD, ClosePseudoConsole, CreatePseudoConsole, HPCON, ResizePseudoConsole, SetConsoleCtrlHandler},
         JobObjects::{
-            CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-            JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-            JobObjectExtendedLimitInformation, SetInformationJobObject,
+            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
         },
         Pipes::CreatePipe,
         Threading::{
-            CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
-            GetExitCodeProcess, GetProcessId, INFINITE, InitializeProcThreadAttributeList,
-            LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
-            PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute,
-            WaitForSingleObject,
+            CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
+            EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, GetProcessId, INFINITE,
+            InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+            PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES,
+            STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
         },
     },
 };
@@ -268,7 +268,10 @@ fn launch(shell: &Shell, console: &Arc<Console>) -> io::Result<Hold> {
     start.StartupInfo.hStdError = INVALID_HANDLE_VALUE;
 
     let handle = job.as_raw_handle();
-    let count = 2;
+    // Windows has a job of its own for all that runs of one program of the Store. Ours, given along with the start, would hold
+    // that one: then a second shell is refused, or is in the job of the first. So it begins asleep and joins ours after that.
+    let asleep = of_the_store(&found);
+    let (count, flags) = if asleep { (1, CREATE_SUSPENDED) } else { (2, 0) };
     let mut size = 0;
     // SAFETY: asks only for the size, which it puts into a local; that it fails is how it answers.
     unsafe { InitializeProcThreadAttributeList(null_mut(), count, 0, &raw mut size) };
@@ -297,22 +300,24 @@ fn launch(shell: &Shell, console: &Arc<Console>) -> io::Result<Hold> {
         SetConsoleCtrlHandler(None, 0);
         let started = set.and_then(|()| {
             // Join before the first instruction. Assigning a running process can miss its first child.
-            done(UpdateProcThreadAttribute(
-                list,
-                0,
-                PROC_THREAD_ATTRIBUTE_JOB_LIST as usize,
-                (&raw const handle).cast(),
-                size_of::<HANDLE>(),
-                null_mut(),
-                null(),
-            ))?;
+            if !asleep {
+                done(UpdateProcThreadAttribute(
+                    list,
+                    0,
+                    PROC_THREAD_ATTRIBUTE_JOB_LIST as usize,
+                    (&raw const handle).cast(),
+                    size_of::<HANDLE>(),
+                    null_mut(),
+                    null(),
+                ))?;
+            }
             done(CreateProcessW(
                 program.as_ptr(),
                 line.as_mut_ptr(),
                 null(),
                 null(),
                 0,
-                EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | flags,
                 environment.as_ptr().cast(),
                 folder.as_ref().map_or(null(), |f| f.as_ptr()),
                 (&raw const start).cast(),
@@ -322,8 +327,14 @@ fn launch(shell: &Shell, console: &Arc<Console>) -> io::Result<Hold> {
         DeleteProcThreadAttributeList(list);
         started?;
         nova_first::behind(made.dwProcessId);
-        drop(OwnedHandle::from_raw_handle(made.hThread));
+        let thread = OwnedHandle::from_raw_handle(made.hThread);
         let process = Arc::new(OwnedHandle::from_raw_handle(made.hProcess));
+        if asleep {
+            // Only a Nova that is killed before this leaves one behind: Windows has no way to start it that is safe from that.
+            done(AssignProcessToJobObject(handle, process.as_raw_handle()))
+                .and_then(|()| done(i32::from(ResumeThread(thread.as_raw_handle()) != u32::MAX)))
+                .inspect_err(|_| _ = TerminateProcess(process.as_raw_handle(), 1))?;
+        }
         if command.is_none() {
             // From then on ConPTY ends the shell, and what the person opens from there is in no job of ours.
             let job = Arc::downgrade(&job);
@@ -395,6 +406,11 @@ fn find(program: &std::path::Path) -> Option<PathBuf> {
         (bash && folder.is_file()).then_some(folder)
     };
     git().or(on_path)
+}
+
+/// It lies in the folder of the Store's programs, or its short name does in the one that Windows puts on the path for them.
+fn of_the_store(program: &std::path::Path) -> bool {
+    program.iter().any(|it| it.eq_ignore_ascii_case("WindowsApps"))
 }
 
 /// What Windows' own terminal starts: PowerShell, the newer one if it is there.
