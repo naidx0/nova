@@ -1310,18 +1310,23 @@ mod tests {
         assert!(flow.next().is_none(), "and nothing is waited for");
     }
 
-    /// A long address holds up nothing, and thousands of letters at once are there within a second.
+    /// A long address holds up nothing. Thousands of letters in one moment were there within a second: seven lines in the time
+    /// in which one word fades in, and that looks as if it was pasted. They flow now, and it never takes longer than this.
     #[test]
     fn much_leaves_fast() {
-        for words in [format!("see https://example.com/{} and more ", "a".repeat(200)), "one two three ".repeat(400)] {
+        let address = format!("see https://example.com/{} and more ", "a".repeat(200));
+        for (words, seconds, most) in [(address, 1.0, 235), ("one two three ".repeat(400), 2.6, 480)] {
             let (mut flow, id) = (Flow::default(), (ThingId::new(), ItemId::new()));
             say(&mut flow, id, 0, &words, 1.0);
-            let (mut clock, mut seen) = (1.0, 0);
+            let (mut clock, mut seen, mut left) = (1.0, 0, vec![]);
             while flow.next().is_some() {
                 seen += flow.step(clock).iter().map(|(_, down)| text(down).len()).sum::<usize>();
+                left.push((clock, seen));
                 clock += STEP;
             }
-            assert!(seen == words.len() && clock < 2.0, "{seen} of {} at {clock}", words.len());
+            assert!(seen == words.len() && clock < 1.0 + seconds, "{seen} of {} at {clock}", words.len());
+            let once = at_once(&left);
+            assert!(once <= most, "{once} letters at once");
         }
     }
 
