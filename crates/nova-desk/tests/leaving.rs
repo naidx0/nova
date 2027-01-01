@@ -145,7 +145,7 @@ fn over_the_box_stands_where_it_goes_and_then_where_it_went() {
     assert_eq!(over(&it.app.desk, id), Some(("Goes to Studio".into(), says, Next::Back)));
     assert!(it.app.desk.is_left(id));
     it.goes(Some(Leaving::Lost), there);
-    let says = "It is not paired any more, and may have begun there".to_owned();
+    let says = "Studio is not paired any more. It may go on there too".to_owned();
     assert_eq!(over(&it.app.desk, id), Some(("Goes to Studio".into(), says, Next::Here)));
     assert!(it.app.desk.is_left(id), "nobody writes until the person lets it go on here");
     it.hosts[0].left.clear();

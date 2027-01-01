@@ -734,7 +734,7 @@ async fn read_one_that_was_handed_to_a_computer_that_is_no_longer_paired_can_be_
         asks(&mut near, it.boss, "say Here").await;
         until_row(&mut near, it.boss, "it goes on here", |it| !it.busy() && it.line == "Here").await;
         let notes = notes(&it, 0, it.boss).await;
-        assert_eq!(notes.last().unwrap(), "It goes on here again. Desk may have begun with it, too.");
+        assert_eq!(notes.last().unwrap(), "It goes on here again. It may go on at Desk too.");
         return;
     }
     panic!("it was never caught in between");

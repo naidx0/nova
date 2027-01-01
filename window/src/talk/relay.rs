@@ -38,6 +38,9 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
                     if it.next == Next::Stays {
                         <div class="lacks-acts"><button class="act lacks-yes" data-does="stays" on:click={press(move |n| n.act(|d| d.stay_here(thing)))}>"Stay here"</button></div>
                     }
+                    if it.next == Next::Here {
+                        <div class="lacks-acts"><button class="act lacks-yes" data-does="here" on:click={press(move |n| n.act(|d| d.stay_here(thing)))}>"Go on here"</button></div>
+                    }
                     if let (Next::Leads(Some(to)), true) = (it.next, left) {
                         <div class="lacks-acts"><button class="act lacks-yes" data-does="there" on:click={opens(move |n| n.act_then_type(|d| d.go(View::Thing(to))))}>"Open"</button></div>
                     } else if let (Next::Leads(Some(to)), Some(of)) = (it.next, of) {

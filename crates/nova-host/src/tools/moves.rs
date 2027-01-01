@@ -133,7 +133,7 @@ pub fn wants(
             // The person knows that it may have begun there, for that stood beside the press.
             Some(it) if it.is == Leaving::Lost => {
                 stays(w, thing)?;
-                let note = format!("It goes on here again. {} may have begun with it, too.", whose(&it.to));
+                let note = format!("It goes on here again. It may go on at {} too.", whose(&it.to));
                 w.add(thing, ItemId::new(), None, Body::Note(note))?;
                 Ok(vec![(thing, Order::Look)])
             }

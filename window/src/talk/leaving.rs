@@ -60,7 +60,7 @@ impl Area for Sheet {
                     for it in all.iter(), key = it.host {
                         <button class="row room-line leaving-to" title={it.stays.clone()} disabled={!it.goes} on:click={press({ let on = it.host; move |n| goes(n, thing, on) })}>
                             <i:{sign(it.host)}/>
-                            <span class="room-who"><span class="room-called fades">{&it.name}</span>if !it.says.is_empty() { <span class="room-more fades">{&it.says}</span> }</span>
+                            <span class="room-who"><span class="room-called fades">{&it.name}</span>if !it.says.is_empty() { <span class="room-more fades">{&it.says}</span> } if !it.along.is_empty() { <span class="room-more leaving-along fades">{&it.along}</span> }</span>
                         </button>
                     }
                 </div>

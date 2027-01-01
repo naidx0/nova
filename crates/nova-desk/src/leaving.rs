@@ -115,18 +115,15 @@ impl Desk {
         let name = known.as_ref().map(|it| it.name.to_owned()).or(to.nick.clone());
         let name = name.unwrap_or_else(|| to.host.name.clone());
         let there = self.thing(to.thing).map(|it| it.id);
+        let goes = format!("Goes to {name}");
         let (head, says, next) = match to.way {
-            Leaving::Waits => (format!("Goes to {name} when it is done"), "", Next::Stays),
-            Leaving::Goes => (format!("Goes to {name}"), "", Next::Stays),
-            Leaving::Lost => {
-                (format!("Goes to {name}"), "It is not paired any more, and may have begun there", Next::Here)
-            }
-            Leaving::Closed => {
-                (format!("Goes to {name}"), "It begins there as soon as that computer answers", Next::Back)
-            }
-            Leaving::Went => (format!("Went on at {name}"), "", Next::Leads(there)),
+            Leaving::Waits => (format!("{goes} when it is done"), String::new(), Next::Stays),
+            Leaving::Goes => (goes, String::new(), Next::Stays),
+            Leaving::Lost => (goes, format!("{name} is not paired any more. It may go on there too"), Next::Here),
+            Leaving::Closed => (goes, "It begins there as soon as that computer answers".into(), Next::Back),
+            Leaving::Went => (format!("Went on at {name}"), String::new(), Next::Leads(there)),
         };
-        Some(Stands { head, says: says.into(), made: known.map(|it| it.made), asleep: false, next })
+        Some(Stands { head, says, made: known.map(|it| it.made), asleep: false, next })
     }
 }
 

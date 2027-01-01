@@ -736,7 +736,7 @@ fn the_one_that_was_left_says_where_it_went_and_has_no_box() {
     a.s.in_all_looks("elsewhere-5-lost");
     a.s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     a.s.run(400.0);
-    assert!(a.s.says(".talk-relay").contains("It is not paired any more, and may have begun there"));
+    assert!(a.s.says(".talk-relay").contains("Desk is not paired any more. It may go on there too"));
     assert!(height(&mut a, &field) < 1.0, "nobody writes until the person lets it go on here");
     a.s.window.nova.asked.clear();
     a.s.press(".talk-relay [data-does=\"here\"]");
