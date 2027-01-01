@@ -4430,6 +4430,35 @@ fn clear_counts_also_when_the_line_changes_while_the_button_is_down() {
     assert!(says_of(&s, &title).is_none(), "{}", s.says(".mail-list"));
 }
 
+/// Its answer was written in the moment after the press, before the engine had put the letter away. With an answer it is a
+/// question of its own, and as that it stood there once more until the engine was through.
+#[test]
+fn a_cleared_letter_stays_away_when_its_answer_comes_a_moment_later() {
+    let post = tempfile::tempdir().unwrap();
+    let mut s = with_letters(post.path());
+    opens(&mut s);
+    let are_known = |s: &Screen| s.window.nova.desk.came().talks().all(|it| it.card.is_some());
+    s.until("the letters and their cards", |s| s.all(".mail-one").len() == 2 && are_known(s));
+    let title = s.each(".mail-one .mail-title")[0].clone();
+    let row = says_of(&s, &title).unwrap();
+    assert!(rests(&mut s, row));
+    let card = s.window.nova.desk.came_in().iter().find(|it| it.title == title).unwrap().id;
+    let (holds, held) = (s.folder().join("holds-letters"), s.folder().join("held-letters"));
+    std::fs::write(&holds, "2 open").unwrap();
+    s.press_with(s.part(row, "[data-does=settle]"), PointerButton::Primary);
+    s.until("the engine has heard of it", |_| held.exists());
+    are_read(&mut s);
+    let is_open = |s: &Screen| s.window.nova.desk.decision(card).is_some_and(|it| it.state == nova_model::Decided::Open);
+    s.until("its answer", |s| s.window.nova.desk.decision(card).is_some_and(|it| !it.draft.is_empty()));
+    s.run(200.0);
+    assert!(is_open(&s), "the engine is not through with it");
+    assert!(says_of(&s, &title).is_none(), "{}", s.says(".mail-list"));
+    std::fs::remove_file(holds).unwrap();
+    s.until("the engine is through with it", |s| !is_open(s));
+    s.run(200.0);
+    assert!(says_of(&s, &title).is_none(), "{}", s.says(".mail-list"));
+}
+
 /// The list came anew while the button was down, with the same line in the same place, and the press was for nothing. Of
 /// all lines with a "Clear" nobody could say any more which one it was.
 #[test]
