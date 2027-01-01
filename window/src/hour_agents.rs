@@ -63,12 +63,12 @@ fn plays(data: &Path) {
         (REFUND, "read src/till.ts\nsay Both were charged twice at 17:14. I can give the second one back.\nask till refund 24.00 --card 4411\nsay Done. 24.00 euros are on their way to the card that ends in 4411.".to_owned()),
         (PHOTOS, "say I make them smaller, and the page asks for the small ones.\nread src/photos.ts\nrun npm run shrink\nsleep 200\nran npm run shrink => 48 photos, 31 MB to 4 MB\nedit src/photos.ts 'large' => 'small'\nrun npm test\nsleep 200\nran npm test => 48 passed\nsay All 48 photos are small now: 4 MB in place of 31. The page asks for the small ones, and the large ones stay where they were.".into()),
         (WORDS, "say I begin with the breads.\nread texts/bread.md\nedit texts/fr/bread.md Pain de campagne\nlimit 300".into()),
-        (PAY, format!("read src/pay.ts, src/cart.ts\ntool plan {plan}\nsay I wrote a plan with six steps. Nothing is changed before you start it.")),
+        (PAY, format!("read src/pay.ts, src/cart.ts\ncall plan {plan}\nsay I wrote a plan with six steps. Nothing is changed before you start it.")),
         (STEPS[0], "read src/pay.ts, src/cart.ts, src/bank.ts\nsleep 300\nsay The button calls pay() at each press, and nobody asks whether it runs.".into()),
         (STEPS[1], "edit test/twice.test.ts test('pays once', () => press(pay, 2));\nrun npm test -- twice ## See it fail\nhold plan-1\nran npm test -- twice => 1 failed\nsay The test presses twice and is red.".into()),
         (STEPS[2], "edit src/payment.ts export const id = (cart) => cart.payment ??= crypto.randomUUID();\nedit src/pay.ts charge(cart.total) => charge(cart.total, { id: id(cart) })\nsay Each cart has one id now.".into()),
         ("Use the id for the card only, not the voucher", "edit src/card.ts export const card = (cart) => id(cart);\nsay The card sends it.".into()),
-        (STEPS[4], "tool plan {\"state\": \"stopped\", \"came\": \"src/button.ts is open in another session, which changes it too\"}\nsay It stopped.".into()),
+        (STEPS[4], "call plan {\"state\": \"stopped\", \"came\": \"src/button.ts is open in another session, which changes it too\"}\nsay It stopped.".into()),
         (STEPS[5], "run npm test ## Run all the tests\nsleep 400\nran npm test => 49 passed\nsay All 49 tests pass.".into()),
         (PRICES, "read prices.csv\nsay There are 62 prices. Before I write them I need to know three things.\nhold prices-1\n\
             also From when do they count? From today: the shop shows them at once, From 1 March\n\
@@ -261,19 +261,20 @@ fn hour(wide: f32, high: f32) {
 
     // Yesterday evening.
     of_shop(&mut h);
-    h.says(WORDS);
-    let words = h.here();
-    h.until("a limit", words, |it| !matches!(it, Mark::Working { .. } | Mark::Idle));
+    h.press_says("button", "Later");
+    h.says(REFUND);
+    let refund = h.here();
+    h.until("the refund asks", refund, |it| *it == Mark::Asks);
     h.key(Key::Char('t'), CTRL);
     of_shop(&mut h);
     h.says(PHOTOS);
     let photos = h.here();
     h.key(Key::Char('t'), CTRL);
     of_shop(&mut h);
-    h.says(REFUND);
-    let refund = h.here();
-    h.until("the refund asks", refund, |it| *it == Mark::Asks);
     h.until("the photos are done", photos, is_over);
+    h.says(WORDS);
+    let words = h.here();
+    h.until("a limit", words, |it| !matches!(it, Mark::Working { .. } | Mark::Idle));
     h.key(Key::Char('t'), CTRL);
     h.step("00-evening");
     h.time_goes(9 * 60);
@@ -285,7 +286,7 @@ fn hour(wide: f32, high: f32) {
     h.key(Key::Enter, NONE);
     h.step("03-enter-says");
     if h.mark(refund) == Mark::Asks {
-        h.press_says(".question button, .answers button", "Yes");
+        h.press_says(".question button", "Allow");
     }
     h.until("the refund is done", refund, is_over);
     h.step("04-yes");
@@ -297,7 +298,7 @@ fn hour(wide: f32, high: f32) {
     h.opens(photos);
     h.step("07-done-at-night");
     h.presses(".pane.on");
-    h.press("#changes-open, .side-turns, .row-did, .proof-changes");
+    h.press_says(".pane.on button", "in 1 file");
     h.step("08-its-lines");
     h.presses(".pane.on, .changes");
     h.press_says("button", "Commit");
@@ -337,9 +338,11 @@ fn hour(wide: f32, high: f32) {
     h.key(Key::Char('t'), CTRL);
     h.press(".pane.on .model, .model");
     h.step("18-who-does-it");
-    h.press_says(".pop button, .pop .mi, .pop [role=\"option\"]", "Codex");
+    h.press_says(".models-its .model-one", "GPT-6.3");
     h.step("18b-codex");
-    h.key(Key::Escape, NONE);
+    if !h.s.all(".models").is_empty() {
+        h.key(Key::Escape, NONE);
+    }
     of_shop(&mut h);
     h.says(PRICES);
     let prices = h.here();
@@ -357,7 +360,7 @@ fn hour(wide: f32, high: f32) {
     h.presses(".pane.on");
     h.press("[id^=\"crew-\"]");
     h.step("22-what-they-do");
-    h.press(".crew-glass .crew-line, .crew-glass [role=\"button\"], .crew-glass button");
+    h.press(".crew-glass .helper");
     h.step("23-one-of-them");
     h.key(Key::Escape, NONE);
     h.step("23b-escape");
@@ -377,6 +380,10 @@ fn hour(wide: f32, high: f32) {
     h.step("28-codex-asks");
     h.key(Key::Char('a'), CTRL_SHIFT);
     h.step("29-there");
+    if h.here() != prices {
+        h.opens(prices);
+        h.step("29b-there-by-hand");
+    }
     h.presses(".pane.on");
     h.s.types("1");
     h.step("30-first-typed");
@@ -433,9 +440,9 @@ fn hour(wide: f32, high: f32) {
     h.opens(pay);
     h.step("42-what-came-of-the-plan");
     h.presses(".pane.on");
-    h.press(".pane.on .told-line, .pane.on .worked, .pane.on .fold");
+    h.press_says(".pane.on button", "Ran the tests");
     h.step("43-what-it-did");
-    h.press("#changes-open, .side-turns");
+    h.press_says(".pane.on button", "in 2 files");
     h.step("44-the-lines");
     h.presses(".changes");
     h.step("45-take-back");
@@ -459,6 +466,9 @@ fn hour(wide: f32, high: f32) {
     h.s.types("twice");
     h.step("51-find-it-again");
     crate::nova::WALL.set(None);
+    for line in h.s.log().lines().filter(|it| it.starts_with("say ")) {
+        eprintln!("TOLD {line}");
+    }
 }
 
 #[test]
