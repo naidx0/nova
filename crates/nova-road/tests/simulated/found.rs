@@ -329,3 +329,6 @@ fn says(took: &[Option<Duration>]) -> String {
     let all = took.iter().map(|it| it.map_or("never".into(), |it| format!("{:.1}", it.as_secs_f64())));
     all.collect::<Vec<_>>().join("/")
 }
+
+#[path = "found_read.rs"]
+mod read;
