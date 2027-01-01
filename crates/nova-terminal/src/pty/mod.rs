@@ -28,6 +28,8 @@ pub struct Shell {
     /// As this computer's own terminal starts it: it reads the person's profile.
     pub login: bool,
     pub folder: Option<PathBuf>,
+    /// A word for its environment, and what stands behind it: whoever started something there is known by it.
+    pub word: Option<(&'static str, String)>,
 }
 
 pub struct Pty {
@@ -56,14 +58,20 @@ impl Shell {
     pub fn of(named: Option<&str>, folder: Option<PathBuf>) -> Self {
         let folder = folder.filter(|f| f.is_dir()).or_else(std::env::home_dir);
         let Some(named) = named.map(str::trim).filter(|n| !n.is_empty()) else {
-            return Self { program: system::usual(), args: vec![], login: cfg!(target_os = "macos"), folder };
+            return Self {
+                program: system::usual(),
+                args: vec![],
+                login: cfg!(target_os = "macos"),
+                folder,
+                word: None,
+            };
         };
         let (program, args) = split(named);
         let bash = program.file_stem().is_some_and(|s| s.eq_ignore_ascii_case("bash"));
         // Git's own window starts it like this; without it there is no `ls` in there.
         let login = cfg!(windows) && bash && args.is_empty();
         let args = if login { vec!["--login".into(), "-i".into()] } else { args };
-        Self { program, args, login: cfg!(target_os = "macos") && args_empty(named), folder }
+        Self { program, args, login: cfg!(target_os = "macos") && args_empty(named), folder, word: None }
     }
 
     /// Whether `named` is a shell to type in, and not one command.

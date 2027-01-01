@@ -256,7 +256,7 @@ fn launch(shell: &Shell, console: &Arc<Console>) -> io::Result<Hold> {
     let found = program;
     let program = wide(found.as_os_str());
     let folder = shell.folder.as_ref().map(|f| wide(f.as_os_str()));
-    let environment = environment();
+    let environment = environment(shell.word.as_ref());
 
     // SAFETY: plain numbers and pointers, for which zero is a value.
     let mut start: STARTUPINFOEXW = unsafe { mem::zeroed() };
@@ -370,11 +370,11 @@ fn quote(line: &mut Vec<u16>, arg: &OsStr) {
 }
 
 /// As it is, sorted without regard to capitals as Windows wants it, with our own names in it.
-fn environment() -> Vec<u16> {
+fn environment(word: Option<&(&'static str, String)>) -> Vec<u16> {
     let mut all: BTreeMap<OsString, (OsString, OsString)> =
         std::env::vars_os().map(|(name, value)| (name.to_ascii_uppercase(), (name, value))).collect();
     NOT_OURS.iter().for_each(|name| _ = all.remove(&OsStr::new(name).to_ascii_uppercase()));
-    for (name, value) in ours() {
+    for (name, value) in ours().into_iter().chain(word.map(|(name, value)| (*name, &**value))) {
         all.insert(name.into(), (name.into(), value.into()));
     }
     let mut out = vec![];

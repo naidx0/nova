@@ -419,6 +419,8 @@ impl Host {
             for id in &sessions {
                 // One that this engine never had belongs to another.
                 let thing = match w.row(id.0)? {
+                    // A command in a terminal is told of by its terminal.
+                    Some(Row::Thing(thing)) if matches!(thing.kind, Kind::Terminal { .. }) => continue,
                     Some(Row::Thing(thing)) => thing,
                     Some(Row::Gone(Gone::Thing(_))) => {
                         gone.insert(*id);

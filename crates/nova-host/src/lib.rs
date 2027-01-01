@@ -772,7 +772,6 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     host.programs();
     host.core().read_devices();
     host.core().read_plans();
-    #[cfg(unix)]
     host.those_before_are_gone().await;
     // Before anyone looks: what was cut off says so, and what waits goes on.
     host.pick_up(there::before(&host.folder)).map_err(|e| e.to_string())?;
@@ -2407,6 +2406,24 @@ impl Host {
                 return;
             }
             sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// The programs of an engine that was killed ended with it, but for what Windows had in jobs of its own. Another engine on
+    /// this computer has sessions of its own, and what is younger than this one is nothing old.
+    #[cfg(windows)]
+    async fn those_before_are_gone(self: &Arc<Self>) {
+        let mut left = tokio::task::spawn_blocking(nova_agents::runs::all).await.unwrap_or_default();
+        let Some(me) = nova_agents::runs::born(std::process::id()) else { return };
+        left.retain(|it| it.root.born < me);
+        let ours = |w: &mut Write| {
+            let known: Vec<_> = left.iter().map(|it| w.row(it.session)).collect::<nova_store::Result<_>>()?;
+            Ok(known.iter().map(Option::is_some).collect::<Vec<_>>())
+        };
+        let mut ours = self.write(Keep::Soon, ours).unwrap_or_default().into_iter();
+        left.retain(|_| ours.next().unwrap_or(false));
+        if !left.is_empty() {
+            _ = tokio::task::spawn_blocking(move || left.iter().for_each(|it| _ = nova_agents::runs::stop(it))).await;
         }
     }
 

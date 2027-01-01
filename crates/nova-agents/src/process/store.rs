@@ -46,10 +46,33 @@ fn plays_an_agent_or_its_command() {
             println!("{}", std::process::id());
             std::thread::sleep(Duration::from_secs(120));
         }
+        // For the person to look at, as `start` in a shell does it: the Terminal of the Store with a shell in it.
+        "terminal" => _ = shows(terminal().unwrap(), &["cmd", "/k", "title of the person"]),
+        // The same with an ordinary program.
+        "ordinary" => {
+            println!("{}", shows("charmap".into(), &[]));
+            std::thread::sleep(Duration::from_secs(120));
+        }
         // So many others that nobody stands over.
         many if many.parse::<usize>().is_ok() => (0..many.parse().unwrap()).for_each(|_| println!("{}", other().id())),
         _ => println!("{}", asleep().id()),
     }
+}
+
+fn terminal() -> Option<PathBuf> {
+    let it = PathBuf::from(env::var_os("LOCALAPPDATA")?).join("Microsoft/WindowsApps/wt.exe");
+    fs::symlink_metadata(&it).is_ok().then_some(it)
+}
+
+fn shows(it: PathBuf, args: &[&str]) -> u32 {
+    let mut it = std::process::Command::new(it);
+    it.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap().id()
+}
+
+/// Those that have a window on the screen, and carry the word of this session.
+fn shown(session: uuid::Uuid) -> Vec<u32> {
+    let told = |id: &u32| nova_first::told(*id, runs::SESSION).is_some_and(|it| it == session.to_string());
+    runs::windows().into_iter().filter(told).collect()
 }
 
 fn other() -> std::process::Child {
@@ -164,6 +187,51 @@ async fn what_an_agent_runs_from_the_store_is_known_and_ends_with_its_stop() {
     assert!(lives(mine), "it ended what the person had started");
 }
 
+/// An agent opened a terminal for the person, who goes on in it. That one is of the Store, and nothing that Nova ends takes it
+/// away: not a Stop, not the end of the agent, not the next engine after one that was killed.
+#[tokio::test]
+async fn a_window_of_the_store_that_an_agent_opened_is_the_persons() {
+    if terminal().is_none() {
+        let there = fs::read_dir(PathBuf::from(env::var_os("LOCALAPPDATA").unwrap()).join("Microsoft/WindowsApps"));
+        let there: Vec<_> = there.into_iter().flatten().flatten().map(|it| it.file_name()).collect();
+        assert!(env::var_os("CI").is_none(), "no terminal of the Store is on this computer: {there:?}");
+        return;
+    }
+    let (session, mut ends) = (uuid::Uuid::now_v7(), Ends(vec![]));
+    let mut it = agent(session).await;
+    let keep = it.members().unwrap();
+    assert!(it.own.set(keep.clone()).is_ok());
+    it.write(&"terminal".into());
+    // Before its window is there, too.
+    let end = Instant::now() + Duration::from_secs(30);
+    let under = loop {
+        assert!(it.stop_commands(&keep).await);
+        let windows = shown(session);
+        let procs = runs::procs();
+        let shell = |it: &&runs::Proc| windows.contains(&it.parent) && runs::line(it.id).concat().contains("title of");
+        if let Some(shell) = procs.iter().find(shell) {
+            break [shell.parent, shell.id];
+        }
+        assert!(Instant::now() < end, "it never showed: {windows:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    under.iter().for_each(|id| _ = ends.with(*id));
+    let helper = starts(&mut it, "goes", &mut ends).await;
+    let named: Vec<_> = it.commands(&keep).unwrap();
+    assert!(has(&named, helper) && !under.iter().any(|id| has(&named, *id)), "{named:?}");
+    assert!(it.stop_commands(&keep).await);
+    until("what has no window lives on", || !lives(helper)).await;
+    assert_eq!(under.map(lives), [true; 2], "a Stop ended it");
+    drop(it);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(under.map(lives), [true; 2], "the end of the agent ended it");
+    let left = ends.with(said("goes", Some(session), 1)[0]);
+    let all: Vec<_> = runs::all().into_iter().filter(|it| it.session == session).collect();
+    assert!(has(&all, left) && !under.iter().any(|id| has(&all, *id)), "{all:?}");
+    assert!(all.iter().all(runs::stop));
+    assert_eq!((under.map(lives), lives(left)), ([true; 2], false), "the next engine ended it");
+}
+
 /// Nobody looked meanwhile.
 #[tokio::test]
 async fn what_an_agent_runs_from_the_store_ends_with_its_program() {
@@ -182,6 +250,24 @@ async fn what_an_agent_runs_from_the_store_ends_with_its_program() {
     }
 }
 
+/// The engine goes, and nothing of it gets to let go of its agents.
+#[tokio::test]
+async fn what_an_agent_runs_from_the_store_ends_when_the_engine_leaves() {
+    if winget().is_none() {
+        return;
+    }
+    let mut ends = Ends(vec![]);
+    let mut it = agent(uuid::Uuid::now_v7()).await;
+    let mut all = vec![];
+    for how in WAYS {
+        all.push(starts(&mut it, how, &mut ends).await);
+    }
+    let mine = ends.with(asleep().id());
+    runs::leaves();
+    until("one lives on", || !all.iter().any(|id| lives(*id))).await;
+    assert!(lives(mine));
+}
+
 /// An engine that was killed ends nothing, and nobody is there any more whom it could be found by.
 #[test]
 fn what_is_left_of_the_store_is_found_by_its_word_and_can_be_ended() {
@@ -195,4 +281,75 @@ fn what_is_left_of_the_store_is_found_by_its_word_and_can_be_ended() {
     assert!(has(&left, id), "nobody knows whose it is");
     assert!(left.iter().all(runs::stop));
     assert!(!lives(id) && lives(mine));
+}
+
+/// What one Stop of a usual command takes with 300 more programs: as it was, when only the job was asked, and as it is. The
+/// first number of each is the look alone, the second the whole Stop. Both in thousandths of a second, the middle of 21.
+#[tokio::test]
+#[ignore = "it measures"]
+async fn what_a_stop_takes_with_300_programs_more() {
+    let mut said = String::new();
+    for alone in [30, 300] {
+        let mut ends = Ends(vec![]);
+        (alone..300).for_each(|_| _ = ends.with(other().id()));
+        let ids = self::said(&alone.to_string(), None, alone);
+        assert_eq!(ids.len(), alone);
+        ids.into_iter().for_each(|id| _ = ends.with(id));
+        let agent = (ROLE, "agent".to_owned());
+        let mut was = plays(std::slice::from_ref(&agent)).await;
+        let mut is = plays(&[agent, (runs::SESSION, uuid::Uuid::now_v7().to_string())]).await;
+        // Until then nothing of them is kept, as they may be about to become another program.
+        tokio::time::sleep(Duration::from_millis(2_500)).await;
+        for (name, it) in [("the job alone", &mut was), ("with what is beside it", &mut is)] {
+            let first = Instant::now();
+            let keep = it.members().unwrap();
+            let first = first.elapsed();
+            let (mut looks, mut stops) = (vec![], vec![]);
+            for _ in 0..21 {
+                let id = starts(it, "usual", &mut ends).await;
+                let began = Instant::now();
+                assert!(has(&it.commands(&keep).unwrap(), id));
+                looks.push(began.elapsed());
+                let began = Instant::now();
+                assert!(it.stop_commands(&keep).await);
+                stops.push(began.elapsed());
+            }
+            let middle = |all: &mut Vec<Duration>| {
+                all.sort();
+                all[all.len() / 2].as_secs_f64() * 1e3
+            };
+            let (look, stop, count) = (middle(&mut looks), middle(&mut stops), runs::procs().len());
+            let first = first.as_secs_f64() * 1e3;
+            said +=
+                &format!("{count} programs, {alone} alone, {name}: first {first:.2}, look {look:.2}, stop {stop:.2}\n");
+        }
+        for (name, it) in [("the job alone", was), ("with what is beside it", is)] {
+            let began = Instant::now();
+            it.tree.end();
+            said += &format!("{alone} alone, {name}: its end {:.2}\n", began.elapsed().as_secs_f64() * 1e3);
+        }
+        // By hand: `taskkill` once for each would take a minute.
+        let procs = runs::procs();
+        procs.iter().filter(|it| ends.0.contains(&(it.id, Some(it.born)))).for_each(|it| runs::cut(&Ran::of(*it)));
+    }
+    // An ordinary program with a window is in the job.
+    let mut ends = Ends(vec![]);
+    for way in ["a Stop", "the end of the agent"] {
+        let mut it = agent(uuid::Uuid::now_v7()).await;
+        let keep = it.members().unwrap();
+        let id = starts(&mut it, "ordinary", &mut ends).await;
+        until("it never showed", || runs::windows().contains(&id)).await;
+        let job = it.tree.members().unwrap().contains(&id);
+        match way {
+            "a Stop" => _ = it.stop_commands(&keep).await,
+            _ => drop(it),
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        said += &format!("charmap with a window, in the job {job}, lives after {way}: {}\n", lives(id));
+    }
+    println!("{said}");
+    if let Some(to) = env::var_os("NOVA_PICTURES") {
+        fs::create_dir_all(&to).unwrap();
+        fs::write(Path::new(&to).join("stop.txt"), said).unwrap();
+    }
 }

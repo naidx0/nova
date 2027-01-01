@@ -329,7 +329,9 @@ async fn what_an_agent_ran_from_the_store_of_windows_ends_with_the_engine_or_whe
         it.wait().unwrap();
         id.trim().parse::<u32>().unwrap()
     };
-    let others = [another(Some(uuid::Uuid::now_v7())), another(None)];
+    // What the agent opened for the person in a window. That of the Store itself stands in the tests of `nova-agents`.
+    let window = Command::new("charmap").env(runs::SESSION, thing.to_string()).spawn().unwrap().id();
+    let others = [another(Some(uuid::Uuid::now_v7())), another(None), window];
     let lives = |id: u32| runs::born(id).is_some();
     let (mut all, mut wrong) = (others.to_vec(), vec![]);
     for (at, leaves) in [true, false].into_iter().enumerate() {
@@ -355,9 +357,9 @@ async fn what_an_agent_ran_from_the_store_of_windows_ends_with_the_engine_or_whe
         while lives(id) && Instant::now() < end {
             w.wait(20).await;
         }
-        let after = [lives(id), lives(others[0]), lives(others[1])];
+        let after = [lives(id), lives(others[0]), lives(others[1]), lives(window)];
         // Killed it can end nothing, and that is why the next one looks.
-        if (began, between, after) != (true, !leaves, [false, true, true]) {
+        if (began, between, after) != (true, !leaves, [false, true, true, true]) {
             wrong.push((leaves, began, between, after));
         }
     }

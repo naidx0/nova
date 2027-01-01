@@ -376,9 +376,20 @@ struct Live {
     /// It has ended, with this number, and its last words have until then.
     ended: Option<(Option<i32>, Instant)>,
     _alive: Option<watch::Receiver<()>>,
+    /// What a command of Nova has outside of the terminal. Of a shell in which the person types that is theirs.
+    #[cfg(windows)]
+    beside: Option<nova_agents::runs::Beside>,
 }
 
 impl Live {
+    /// Lets go of the terminal. Nothing of a command of Nova stays behind.
+    fn lets_go(self) {
+        #[cfg(windows)]
+        if let Self { hold, beside: Some(beside), .. } = self {
+            beside.end_of(hold.program(), || drop(hold));
+        }
+    }
+
     fn give(&self, bytes: Vec<u8>) {
         self.waits.fetch_add(bytes.len(), Relaxed);
         let _ = self.input.send(bytes);
@@ -1053,7 +1064,10 @@ impl Terminal {
     }
 
     fn start(&mut self, run: RunId) {
-        let shell = pty::Shell::of(self.program.as_deref(), self.home.clone());
+        let mut shell = pty::Shell::of(self.program.as_deref(), self.home.clone());
+        if cfg!(windows) && !self.plain() {
+            shell.word = Some((nova_agents::runs::SESSION, self.thing.to_string()));
+        }
         match self.spawn(&shell, run) {
             Ok(live) => {
                 (self.stops, self.theirs) = (false, false);
@@ -1112,12 +1126,26 @@ impl Terminal {
             let _ = orders.send(Order::Ended(run, code));
         })?;
         let alive = self.host.upgrade().map(|host| host.terminals.alive.subscribe());
-        Ok(Live { hold, input: keys, waits, empty, pens: HashMap::new(), ended: None, _alive: alive })
+        #[cfg(windows)]
+        let beside = (!self.plain()).then(|| nova_agents::runs::Beside::of(self.thing.0, hold.program()));
+        Ok(Live {
+            hold,
+            input: keys,
+            waits,
+            empty,
+            pens: HashMap::new(),
+            ended: None,
+            _alive: alive,
+            #[cfg(windows)]
+            beside,
+        })
     }
 
     /// The shell has ended and said its last.
     fn over(&mut self) {
-        let Some(Live { ended: Some((code, _)), _alive, .. }) = self.live.take() else { return };
+        let Some(mut live) = self.live.take_if(|live| live.ended.is_some()) else { return };
+        let (code, _alive) = (live.ended.and_then(|it| it.0), live._alive.take());
+        live.lets_go();
         self.runs_no_more();
         // The button "Sign in" on a card opens one that is nothing but the sign-in. Before anybody hears that it is over.
         if let Some((host, program)) = self.host.upgrade().zip(self.program.as_deref()) {
@@ -1230,17 +1258,23 @@ impl Terminal {
             self.save();
         }
         self.runs_no_more();
-        let Some(live) = self.live.take().filter(|live| live.ended.is_none()) else { return };
+        let Some(live) = self.live.take() else { return };
+        if live.ended.is_some() {
+            return live.lets_go();
+        }
         // Release the screen and its viewers before waiting for the program to exit.
         drop(self);
         live.hold.hang_up();
         let until = Instant::now() + LEAVE;
         loop {
             match inbox.recv_timeout(until.saturating_duration_since(Instant::now())) {
-                Ok(Order::Ended(..)) | Err(RecvTimeoutError::Disconnected) => return,
+                Ok(Order::Ended(..)) | Err(RecvTimeoutError::Disconnected) => return live.lets_go(),
                 Ok(Order::Output(bytes)) => _ = live.empty.send(bytes),
                 Ok(_) => {}
-                Err(RecvTimeoutError::Timeout) => return live.hold.kill(),
+                Err(RecvTimeoutError::Timeout) => {
+                    live.hold.kill();
+                    return live.lets_go();
+                }
             }
         }
     }

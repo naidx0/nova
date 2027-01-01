@@ -712,8 +712,13 @@ impl Process {
         })
     }
 
+    /// All that is there now, also what nobody has seen yet.
     pub fn members(&self) -> Option<Vec<u32>> {
-        self.tree.members().ok().filter(|ids| !ids.is_empty())
+        #[cfg(windows)]
+        let all = self.tree.sees(&runs::procs());
+        #[cfg(unix)]
+        let all = self.tree.members();
+        all.ok().filter(|ids| !ids.is_empty())
     }
 
     /// The commands that the program runs: what was started by it, or by what it had `known` before.
@@ -856,10 +861,15 @@ impl Tree {
     }
 }
 
-/// The program and everything it started, and whether it was ended. A job ends with its last handle, so also when Nova
-/// itself is killed.
+/// The program and everything it started, whether it was ended, and what it has outside of its job. A job ends with its last
+/// handle, so also when Nova itself is killed.
 #[cfg(windows)]
-pub struct Tree(std::os::windows::io::OwnedHandle, Option<u32>, std::sync::atomic::AtomicBool);
+pub struct Tree(
+    std::os::windows::io::OwnedHandle,
+    Option<u32>,
+    std::sync::atomic::AtomicBool,
+    std::sync::OnceLock<runs::Beside>,
+);
 
 #[cfg(windows)]
 impl Tree {
@@ -894,16 +904,43 @@ impl Tree {
             {
                 return Err(io::Error::last_os_error());
             }
-            Ok(Self(job, child.id(), false.into()))
+            Ok(Self(job, child.id(), false.into(), Default::default()))
         }
     }
 
     /// The same for a command without an agent's program over it.
     pub fn apart(child: &tokio::process::Child) -> io::Result<Self> {
-        Self::of(child).map(|it| Self(it.0, None, it.2))
+        Self::of(child).map(|it| Self(it.0, None, it.2, it.3))
     }
 
+    /// The program of an agent, and no question.
+    pub(crate) fn looks_beside(&self, session: uuid::Uuid) {
+        self.1.iter().for_each(|id| _ = self.3.set(runs::Beside::of(session, *id)));
+    }
+
+    pub(crate) fn beside(&self) -> Option<&runs::Beside> {
+        self.3.get()
+    }
+
+    /// As far as anybody has seen them: no list of all programs is made for it.
     pub fn members(&self) -> io::Result<Vec<u32>> {
+        let mut all = self.in_job()?;
+        let more = self.beside().map(runs::Beside::there).unwrap_or_default();
+        all.extend(more.into_iter().filter(|id| !all.contains(id)).collect::<Vec<_>>());
+        Ok(all)
+    }
+
+    /// The same by a list of all programs that somebody has just made.
+    pub(crate) fn sees(&self, procs: &[runs::Proc]) -> io::Result<Vec<u32>> {
+        let mut all = self.in_job()?;
+        if let Some(it) = self.beside().filter(|_| !procs.is_empty()) {
+            let more = it.sees(procs, &all);
+            all.extend(more.iter().map(|it| it.id).filter(|id| !all.contains(id)).collect::<Vec<_>>());
+        }
+        Ok(all)
+    }
+
+    fn in_job(&self) -> io::Result<Vec<u32>> {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::{Foundation::ERROR_MORE_DATA, System::JobObjects::*};
         // Two DWORDs followed by an array of ULONG_PTRs. Ask again if the job grew.
@@ -937,10 +974,19 @@ impl Tree {
     }
 
     fn end(&self) {
+        // Once: from then on nothing new begins.
+        if !self.2.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            self.end_all();
+        }
+    }
+
+    pub(crate) fn end_all(&self) {
         use std::os::windows::io::AsRawHandle;
-        self.2.store(true, std::sync::atomic::Ordering::Release);
+        let beside = self.beside();
+        let job = beside.and_then(|_| self.in_job().ok()).map(|all| runs::with_births(&all)).unwrap_or_default();
         // SAFETY: the job is open as long as `self`.
         unsafe { windows_sys::Win32::System::JobObjects::TerminateJobObject(self.0.as_raw_handle(), 1) };
+        beside.iter().for_each(|it| it.end(&job));
     }
 
     pub(crate) fn is_ended(&self) -> bool {
