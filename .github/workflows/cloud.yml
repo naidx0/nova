@@ -81,6 +81,8 @@ jobs:
             if [[ "$ONLY" == --git\ * ]]; then python window/tests/starts_git.py ${ONLY#--git }; exit; fi
             # And this one builds the tests of both windows: `Test: windows:start:--begins <a commit before>`.
             if [[ "$ONLY" == --begins\ * ]]; then python window/tests/begins.py ${ONLY#--begins }; exit; fi
+            # So does this one, for a list of 2,000 sessions: `Test: windows:start:--list <a commit before>`.
+            if [[ "$ONLY" == --list\ * ]]; then python window/tests/list_beside.py ${ONLY#--list }; exit; fi
             build() { (cd window; cargo build --release --locked --features measure); cp window/target/release/nova-window.exe "$RUNNER_TEMP/$1.exe"; }
             read -r first more <<< "$ONLY" || true
             exes=(window/target/release/nova-window.exe)
