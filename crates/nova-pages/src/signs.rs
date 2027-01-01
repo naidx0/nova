@@ -478,6 +478,12 @@ impl Sites {
         by.is_some() && self.at(address).is_some_and(may)
     }
 
+    /// Where this agent goes with the person's sign-in.
+    pub fn open_to(&self, by: Option<Uuid>) -> Vec<String> {
+        let all = self.all.iter().map(|it| it.0.clone());
+        all.filter(|site| self.open(&format!("https://{site}"), by)).collect()
+    }
+
     /// The person is signed in there and did not say yet whether this agent may use that.
     pub fn unsaid(&self, address: &str, by: Option<Uuid>) -> bool {
         by.is_some() && self.at(address) == Some(Agents::Ask) && self.answer(address, by).is_none()

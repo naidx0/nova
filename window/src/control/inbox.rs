@@ -163,7 +163,10 @@ pub fn replies(nova: &mut Nova, of: About, leads: View, it: &Reply) {
             }
             presses(nova, &Button { words: it.words.clone(), note: String::new(), main: it.main, does: does.clone() });
         }
-        notice::Act::Talk(id, does) => nova.act(|d| d.do_talks(vec![*id], does.clone(), &it.words)),
+        notice::Act::Talk(id, does) => {
+            let says = nova.desk.says_done_with(does, &it.words);
+            nova.act(|d| d.do_talks(vec![*id], does.clone(), &says));
+        }
         notice::Act::Open => opens(nova, of, leads),
         notice::Act::Goes => {}
     }

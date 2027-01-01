@@ -5,7 +5,7 @@
 use crate::{Asked, Command, Desk, Show, Strip, Tab, View, services};
 use nova_model::{
     Along, Get, Kind, Letter, Ms, Rights, Slash, Thing, ThingId, WorkspaceId,
-    does::{self, ALONE, READS, TOOL},
+    does::{self, ALONE, AS_YOU, READS, TOOL},
     files::{self, Files, fits},
     plugs,
     rooms::{Called, is_drive},
@@ -336,8 +336,10 @@ impl Desk {
             return None;
         }
         let from = |it: &&Thing| self.thing(it.from?);
-        let alone = std::iter::successors(self.thing(thing), from).take(8).any(|it| it.routine.is_some());
-        let has = [(alone, ALONE), (self.rights_of(thing) == Some(Rights::Reads), READS)];
+        let routine = std::iter::successors(self.thing(thing), from).take(8).find_map(|it| it.routine);
+        let as_you = routine.and_then(|id| self.routine(id)).is_some_and(|it| it.as_you);
+        let alone = if as_you { AS_YOU } else { ALONE };
+        let has = [(routine.is_some(), alone), (self.rights_of(thing) == Some(Rights::Reads), READS)];
         Some(has.into_iter().filter(|it| it.0).map(|it| it.1).collect())
     }
 
@@ -345,11 +347,11 @@ impl Desk {
     fn tools(&self, thing: ThingId, plain: &str) -> Vec<(usize, Offer)> {
         let Some(who) = self.stands_as(thing) else { return vec![] };
         let may = |tool: &str| !does::refused(&who, tool);
-        let lent = self.lent.iter().filter(|it| it.to == thing && may("run")).map(|it| {
+        let lent = self.lent.iter().filter(|it| it.to == thing && may("borrow")).map(|it| {
             let name: String = it.name.chars().take(TITLE).collect();
             (does::one(does::WINDOW, &it.id.0.to_string(), name.trim()), "Lent to this session")
         });
-        let own = does::ALL.iter().filter(|it| may(it.tool)).map(|it| (format!("{TOOL}{}", it.key), it.about));
+        let own = does::ALL.iter().filter(|it| it.is_for(&who)).map(|it| (format!("{TOOL}{}", it.key), it.about));
         lent.chain(own).filter_map(|(what, about)| tool(OURS[0], what, about, plain)).collect()
     }
 

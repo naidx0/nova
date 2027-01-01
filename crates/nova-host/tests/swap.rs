@@ -564,7 +564,7 @@ async fn step_stopped(w: &mut Window, home: ThingId) {
 #[tokio::test]
 async fn stopping_the_plan_cancels_a_switch_while_the_first_agent_stops() {
     let (mut t, home, _) = switching_step().await;
-    t.w.ok(Act::Plan(DoPlan::Stop { thing: home, step: None })).await;
+    t.w.ok(Act::Plan(DoPlan::Stop { thing: home, step: None, seen: None })).await;
     t.w.until("the switch was withdrawn", |w| {
         w.all(t.thing).any(|i| matches!(&i.body, Body::Said(s) if s.takes_over(t.thing) && s.sent == Sent::TakenBack))
     })
@@ -582,7 +582,7 @@ async fn stopping_a_switched_step_wins_even_if_the_new_agent_finishes() {
     t.a.end(t.first, Why::Stopped).await;
     let mut b = t.of_b.next().await;
     let key = b.begin().await;
-    t.w.ok(Act::Plan(DoPlan::Stop { thing: home, step: Some(step) })).await;
+    t.w.ok(Act::Plan(DoPlan::Stop { thing: home, step: Some(step), seen: None })).await;
     assert!(matches!(b.hear().await, Tell::Stop));
     b.end(key, Why::Done).await;
     t.w.ended(t.thing, 2).await;
