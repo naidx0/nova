@@ -49,13 +49,13 @@ macro_rules! lie {
         "The passwords lie in the key store of this computer"
     };
 }
-/// Above the sites where nothing can seal what is kept.
+/// Above the sites where nothing can seal what is kept. One that is open says it itself.
 #[cfg(target_os = "macos")]
 const NOTHING_SEALS: &str =
-    "Give this Mac a password, and Nova locks yours with it. Until then any program that runs as you can open them.";
+    "Give this Mac a password, and Nova locks yours with it. Until then any program you run can open them.";
 #[cfg(not(target_os = "macos"))]
 const NOTHING_SEALS: &str =
-    "Set up Windows Hello, and Nova locks your passwords with it. Until then any program that runs as you can open them.";
+    "Set up Windows Hello, and Nova locks your passwords with it. Until then any program you run can open them.";
 /// Said where agents are let in, and nowhere else.
 const TERMS: &str = "Some sites close accounts for this";
 
@@ -1192,7 +1192,7 @@ pub fn rows(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
             if any {
                 <div class="plug-kind">{|doc: &mut Document, at| brings::button(doc, at, nova)}</div>
             }
-            if cfg!(any(windows, target_os = "macos")) && signed.has_hello == Has::None && keeps_any(nova) { <p class="connected-when">{NOTHING_SEALS}</p> }
+            if cfg!(any(windows, target_os = "macos")) && signed.has_hello == Has::None && open.is_none() && keeps_any(nova) { <p class="connected-when site-says">{NOTHING_SEALS}</p> }
             <div>{|doc: &mut Document, at| list(doc, at, &out)}</div>
             // A line for one alone would be as long as its row.
             if on.len() > 1 {

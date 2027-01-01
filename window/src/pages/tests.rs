@@ -4106,7 +4106,9 @@ fn a_hello_that_is_set_up_meanwhile_seals_what_is_there_and_what_comes() {
     s.run(64.0);
     assert_eq!(after(&s).0, 2, "it is asked again when something is to be kept");
     assert!(!holds("first-word") && !holds("second-word") && holds("sealed"));
-    assert!(!s.says(".plug-sites").contains(&line) && s.says("[id='site-shop.example']").contains("sealed. "));
+    assert!(s.says("[id='site-shop.example']").contains("sealed. "));
+    s.press("[id='site-shop.example'] .plug-entry");
+    assert!(!s.says(".plug-sites").contains(&line), "{}", s.says(".plug-sites"));
 }
 
 /// As in Windows, whose store takes only so much for one site.
