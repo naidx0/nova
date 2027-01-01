@@ -27,6 +27,11 @@ const LEASE: &str = "Message-ID: <lease@example.com>\nFrom: Bo Ek <bo@example.co
 
 /// A window with this mailbox, and a session.
 fn with(letters: &[&str]) -> (PostOffice, Screen) {
+    with_all(letters, false)
+}
+
+/// `all`: one looks at Everything, where also stands what no person wrote.
+fn with_all(letters: &[&str], all: bool) -> (PostOffice, Screen) {
     let post = PostOffice::open("abcd", letters).unwrap();
     let mut s = Screen::with(|data| fs::write(data.join("kept-keys"), "{}").unwrap());
     s.say("say The harbour is far");
@@ -37,6 +42,9 @@ fn with(letters: &[&str]) -> (PostOffice, Screen) {
     let server = serde_json::json!({"command": command, "args": args, "env": {"PASSWORD": "abcd"}}).to_string();
     s.window.nova.act(|d| d.add_server(&server, true));
     opens(&mut s);
+    if all {
+        s.press("#way-everything");
+    }
     // The first look at a mailbox shows them as questions, until all of it was read.
     s.until("the letters", |s| {
         s.window.nova.desk.came().talks().count() == letters.len() && s.all(".mail-one").len() == letters.len()
@@ -124,6 +132,47 @@ fn an_answer_to_all_names_each_of_them_and_undo_brings_the_box_back() {
     assert!(s.all(".letter-goes").is_empty() && post.sent().is_empty());
     s.press("[data-does=throw-letter]");
     s.until("nobody wants it", |s| s.all(".letter").is_empty());
+}
+
+/// A bank, whose address nobody reads, and a service that wrote from such a one and takes the answers at another.
+const CODE: &str = "Message-ID: <code@example.com>\nFrom: Harbour Bank <no-reply@bank.example.com>\nTo: me@example.com\nSubject: Your code\n\n481 920 is your code. It works for ten minutes.\n";
+const ISSUE: &str = "Message-ID: <issue@example.com>\nFrom: Bo Ek <notifications@code.example.com>\nReply-To: The fence <answers+7@code.example.com>\nTo: me@example.com\nSubject: The fence falls over\n\nIt did so again in the night.\n";
+
+#[test]
+fn under_a_letter_stands_only_what_does_something() {
+    let (_post, mut s) = with_all(&[PROOF, LUNCH, CODE, ISSUE], true);
+    let reads = |s: &mut Screen, title: &str, words: &str| {
+        let row = row_of(s, title);
+        s.press_with(row, PointerButton::Primary);
+        s.until("its words", |s| s.says(".mail-open").contains(words));
+        s.run(300.0);
+        s.each(".letter-ways .act")
+    };
+    assert_eq!(reads(&mut s, "The proof", "page four"), ["AnswerR", "Answer allA", "ForwardF"]);
+    assert_eq!(reads(&mut s, "The fence", "in the night"), ["AnswerR", "ForwardF"], "it takes answers elsewhere");
+    assert_eq!(reads(&mut s, "Lunch on Friday", "by the river"), ["AnswerR", "ForwardF"], "nobody else got it");
+    // The key for all is one for the only one there is.
+    plain(&mut s, Key::Char('a'));
+    s.until("to whom", |s| !s.all("#letter-to").is_empty() && value(s, "#letter-to").contains("dan@example.com"));
+    assert!(
+        s.says(".letter").contains("Your answer") && !s.says(".letter").contains("to all"),
+        "{}",
+        s.says(".letter")
+    );
+    plain(&mut s, Key::Escape);
+    s.run(300.0);
+    // Nobody reads an answer to a bank. What one can still do with it stands behind the dots.
+    assert!(reads(&mut s, "Your code", "481 920").is_empty(), "{}", s.says(".letter-ways"));
+    for key in ['r', 'a'] {
+        plain(&mut s, Key::Char(key));
+        s.run(300.0);
+        assert!(s.all(".letter").is_empty(), "{key}");
+        assert_eq!(s.window.nova.notes.pop().as_deref(), Some("Nobody reads an answer to this"), "it says why");
+    }
+    presses(&mut s, ".mail-bar [data-does=\"more\"]");
+    s.run(300.0);
+    s.choose("Forward");
+    s.until("it goes on", |s| !s.all("#letter-subject").is_empty() && value(s, "#letter-subject") == "Fwd: Your code");
 }
 
 #[test]
