@@ -213,6 +213,24 @@ fn it_is_said_whose_files_were_not_looked_through() {
     assert_eq!(w.app.desk.find_misses(), ["Studio"]);
 }
 
+/// While only the line to it is made anew nobody knows that it is away.
+#[test]
+fn a_computer_whose_line_is_made_anew_is_not_called_away_by_a_search() {
+    let mut w = World::new(&[vec![1], vec![2]]);
+    w.app.desk.ask_library();
+    w.rest();
+    w.app.desk.find_made("tea");
+    w.rest();
+    let says = |w: &mut World, words: &str| {
+        let road = w.app.road(1);
+        w.app.desk.hear(&road, nova_model::Down::Bye { words: words.into() });
+        w.app.desk.find_misses().into_iter().map(str::to_owned).collect::<Vec<_>>()
+    };
+    let name = w.all[1].me.name.clone();
+    assert_eq!(says(&mut w, nova_model::COMING), [""; 0]);
+    assert_eq!(says(&mut w, nova_model::AWAY), [name]);
+}
+
 /// Code is not shown, but what is older than it is.
 #[test]
 fn behind_a_part_that_is_only_code_it_goes_on() {

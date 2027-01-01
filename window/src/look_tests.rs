@@ -15,7 +15,7 @@ use nova_brain::{Brain, Came};
 use nova_desk::{HERE, Lines, Strip, View};
 use nova_model::{
     Body, Decided, Decision, DecisionId, Down, Ended, Host, HostId, Item, ItemId, Job, JobId, JobKind, JobState, Kind,
-    Mark, Memory, MemoryId, Ms, PROTOCOL, Port, Row, Said, Sent, StartId, Thing, ThingId, Who, Work, Workspace,
+    Mark, Memory, MemoryId, Ms, PROTOCOL, Pick, Port, Row, Said, Sent, StartId, Thing, ThingId, Who, Work, Workspace,
     WorkspaceId,
 };
 use nova_pages::{Form, News};
@@ -493,7 +493,7 @@ fn the_model_of_new_sessions() {
         it.s.press_with(other, PointerButton::Primary);
         it.shot("1-another-model");
         it.escape();
-        it.opens(List::General);
+        it.opens(List::Agents);
         it.to(&["#default-model", "#begins-with"]);
         it.shot("2-settings");
         assert!(it.press(&["#default-model", "#begins-with"]));
@@ -855,7 +855,7 @@ fn a_skill_that_goes_and_comes_back() {
             it.press(&[REMOVE]);
             it.s.until("it is gone", |s| s.says(".need-chose") == "Removed");
         }
-        it.opens(List::General);
+        it.opens(List::Appearance);
         it.opens(List::Connected);
         if goes {
             it.s.until("where it is found", |s| !s.all("#skills-gone").is_empty());
@@ -956,7 +956,7 @@ fn the_signs_where_they_stand() {
             it.to(&[".plug-row:last-child"]);
             it.shot("3-connections-on");
             it.escape();
-            it.opens(List::General);
+            it.opens(List::Appearance);
             it.shot("4-settings");
             it.to(&["#show-work"]);
             it.shot("5-settings-end");
@@ -2509,7 +2509,7 @@ fn tabs_that_nobody_used() {
 #[ignore = "pictures to look at"]
 fn sessions_that_nobody_used() {
     each("673-settings", forgotten, |it| {
-        it.opens(List::General);
+        it.opens(List::Appearance);
         it.shot("1-general");
     });
     each("673-settled", forgotten, |it| {
@@ -2649,7 +2649,7 @@ fn the_head_of_the_settings() {
             s.over_nothing();
             s.run(600.0);
             let mut it = Look { s, entry: "745-ribbon", look, wide };
-            it.opens(List::General);
+            it.opens(List::Appearance);
             crate::ribbon::tests::comes(&mut it.s);
             it.shot("1-settings");
             it.to(&["#show-work"]);
@@ -2782,6 +2782,97 @@ fn novas_own_page_as_it_was() {
         it.press(&["#nova-library"]);
         it.shot("5-library");
     });
+}
+
+/// The list of a day beside a talk that somebody could have had. Everyone in it has a real model, for the card says that.
+fn day() -> Screen {
+    let now = crate::nova::now();
+    WALL.set(Some(now));
+    let mut s = starts(|_| ());
+    s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
+    s.say("say Good");
+    s.until("an answer", |s| s.says(".answer").contains("Good"));
+    let of = s.window.nova.here().unwrap();
+    s.until("it rests", |s| !s.window.nova.desk.paper(of).works);
+    crate::calm_tests::list_of_a_day(&mut s);
+    let pick =
+        |effort: &str| Pick { agent: "claude".into(), model: Some("Opus 5.6".into()), effort: Some(effort.into()) };
+    let all: Vec<_> = s.window.nova.desk.things().filter(|it| it.is_thread()).cloned().collect();
+    let all = all.into_iter().filter(|it| s.window.nova.desk.is_here(it.id)).map(|mut it| {
+        it.kind = Kind::Thread { pick: Some(pick("high")) };
+        if it.id == of {
+            (it.name, it.mark, it.line) = ("Smaller pictures of the teas".into(), Mark::Seen, String::new());
+            (it.touched, it.made) = (now - 26 * MINUTE, now - 26 * MINUTE);
+            (it.moment, it.spoke) = (Some(it.touched), Some(it.touched));
+        }
+        Row::Thing(it)
+    });
+    let all = all.collect();
+    rows(&mut s, all);
+    let asked = "The page of the teas is slow on the phone. Are the pictures too large?";
+    let answer = "They were. Each was 4,000 wide, and the page shows them at 640.\n\n- **All 48 pictures are smaller now.** \
+        The page loads 3 MB and not 61.\n- The large ones are still in the folder, for print.";
+    let rev = s.window.nova.desk.thing(of).unwrap().rev + 1000;
+    s.window.nova.act(|d| d.hear(HERE, talk(of, rev, now - 26 * MINUTE, asked, answer)));
+    s.run(500.0);
+    s
+}
+
+/// 88: one line, two and three, and what the card says.
+#[test]
+#[ignore = "pictures to look at"]
+fn a_calm_list_at_the_side() {
+    each("88-list", day, |it| {
+        for (lines, moment) in
+            [(Lines::One, "1-one-line"), (Lines::Two, "2-two-lines"), (Lines::Three, "3-three-lines")]
+        {
+            it.s.window.nova.act(|d| d.show_lines(lines));
+            it.list(true);
+            it.shot(moment);
+            if lines == Lines::Two && it.wide > 700.0 {
+                for (name, moment) in
+                    [("Receipt one cent off", "4-card-asks"), ("Search finds nothing", "5-card-helpers")]
+                {
+                    let row = crate::calm_tests::row(&it.s, name);
+                    it.s.over(row);
+                    it.s.run(900.0);
+                    it.shot(moment);
+                    it.leaves();
+                }
+            }
+            it.list(false);
+        }
+    });
+}
+
+/// 88: with two lines, while one begins to ask, one is done and one begins to work.
+#[test]
+#[ignore = "a film"]
+fn film_of_the_list_while_three_change() {
+    let mut s = day();
+    s.window.nova.act(|d| d.show_lines(Lines::Two));
+    let mut film = Film::new("88-list-film", s);
+    film.rolls(700.0);
+    let asks = "Shall the search also find teas that are sold out? There are 14 of them, and they come back in March.";
+    for (name, mark, line) in [
+        ("Search finds nothing", Mark::Asks, asks),
+        ("Prices for the summer", Mark::Seen, ""),
+        ("Labels for the honey jars", Mark::Working { work: Work::Write }, "Writing labels.svg"),
+    ] {
+        let mut it = film.s.window.nova.desk.thing(named(&film.s, name)).unwrap().clone();
+        // As an engine writes it: this is a moment with the person (decided 131).
+        it.moment = if mark == Mark::Asks { Some(crate::nova::now()) } else { it.moment };
+        if mark != Mark::Seen {
+            it.touched = crate::nova::now();
+            it.times.note(&mark, it.touched);
+        }
+        (it.rev, it.mark, it.line) = (it.rev + 1000, mark, line.into());
+        film.s.window.nova.act(|d| d.hear(HERE, Down::Rows { rev: it.rev, rows: vec![Row::Thing(it)], anew: false }));
+        film.rolls(1300.0);
+    }
+    film.rolls(500.0);
+    film.ends();
+    WALL.set(None);
 }
 
 #[test]

@@ -183,7 +183,8 @@ fn one_failed() -> Screen {
         helpers(3)
     ));
     s.watch();
-    s.until("two have ended", |s| s.all(".helps.broke").len() == 1 && s.all(".helps.crew-over").len() == 1);
+    // Who is done goes from over the box (decided 118).
+    s.until("two have ended", |s| s.all(".helps.broke").len() == 1 && s.all(".helps").len() == 2);
     s.run(300.0);
     s
 }

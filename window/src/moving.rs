@@ -1268,8 +1268,10 @@ fn spot(doc: &mut Document, (x, y): (f32, f32), inside: (f32, f32), in_row: bool
         return number(&id, "pane-").map_or(Spot::Nowhere, |id| Spot::Pane(id, x, y, r));
     }
     let Some(list) = doc.closest(hit, ".list") else { return Spot::Nowhere };
-    if let Some((node, id)) = named(doc, ".group") {
-        return Spot::List(id, on(doc, node));
+    // Also over "1 needs you", which stands in that head beside the name.
+    if let Some(head) = doc.closest(hit, ".group-head") {
+        let id = drawn_in(doc, head, ".group").and_then(|it| Some(doc.attr(it, "id")?.text()?.to_string()));
+        return Spot::List(id.unwrap_or_default(), on(doc, head));
     }
     let line = doc.closest(hit, ".line").and_then(|it| drawn_in(doc, it, ".what"));
     let id = line.and_then(|it| Some(doc.attr(it, "id")?.text()?.to_string()));

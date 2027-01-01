@@ -17,8 +17,8 @@ use crate::{
 use nova_model::{
     AHEAD, ALONG, Act, ActId, AgentInfo, AgentMay, Answer, AskId, Body, Came, Copying, Decided, Decision, DecisionId,
     Do, DoBatch, DoControl, DoWaiting, Fares, How, Item, ItemId, JustHere, Kind, Lasting, Mark, Memory, MemoryId, Ms,
-    NoCode, Outcome, Pick, Profile, Rights, Row, Said, Sent, Soon, Thing, ThingId, Up, Who, Work, Workspace,
-    WorkspaceId,
+    NoCode, Outcome, Pick, Profile, Rights, Row, STOP_WAITS, Said, Sent, Soon, Thing, ThingId, Up, Who, Work,
+    Workspace, WorkspaceId,
     changes::DoChanges,
     files,
     parts::Back,
@@ -35,8 +35,6 @@ use nova_model::waiting::Held;
 const NOWHERE: WorkspaceId = WorkspaceId(Uuid::nil());
 /// So often a computer hears that somebody still writes.
 const SOON: Ms = 30_000;
-/// So long a Stop waits until it can leave. It names no turn, so later it could end something that the person never saw.
-const STOP_WAITS: Ms = 30_000;
 
 /// What the person wrote on lines of a change. The agent reads it below their next words.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,6 +97,9 @@ pub(crate) struct Slip {
     pub h: usize,
 }
 
+/// The numbers of an answer that the person changed are kept beside its cards, as if they were this one.
+pub const IN_NUMBERS: usize = 1_000;
+
 /// What was given to a card and came back, as it was sent. The window reads it among what is filled into that card, and puts
 /// it into the fields as soon as it draws them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -108,7 +109,8 @@ pub struct CameBack {
 }
 
 impl CameBack {
-    fn in_card(&self) -> String {
+    /// As a card of an answer holds it.
+    pub fn in_card(&self) -> String {
         serde_json::json!({ "came": self }).to_string()
     }
 }
@@ -258,20 +260,6 @@ pub(crate) fn passes(act: &Act) -> bool {
     )
 }
 
-/// Ends what runs there when it arrives.
-pub(crate) fn stops(act: &Act) -> bool {
-    matches!(
-        act,
-        Act::Stop { .. }
-            | Act::StopCall { .. }
-            | Act::Job { on: false, .. }
-            | Act::SendNow { .. }
-            | Act::End { .. }
-            | Act::Plan(DoPlan::Stop { .. })
-            | Act::Batch { does: DoBatch::Stop, .. }
-    )
-}
-
 /// The message or question in a thread that an act is about.
 fn item_of(act: &Act) -> Option<ItemId> {
     match act {
@@ -362,7 +350,7 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Settle { settled, at: pressed, .. }, Row::Thing(thing)) => {
             thing.pressed(*settled, Thing::pressed_at(*pressed, at))
         }
-        (Act::Seen { .. }, Row::Thing(thing)) if thing.mark == Mark::Fresh => thing.mark = Mark::Seen,
+        (Act::Seen { .. }, Row::Thing(thing)) => thing.read(true),
         (Act::With { to, .. }, Row::Thing(thing)) => thing.with = *to,
         // Something of it may still run: then the computer says no.
         (Act::Copy { take: true, .. }, Row::Thing(Thing { background: Some(_), .. })) => {}
@@ -376,6 +364,7 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Say { text, files, pick, .. }, Row::Thing(thing)) => {
             thing.settled = false;
             thing.touched = thing.touched.max(at);
+            thing.moment = thing.moment.max(Some(at));
             if thing.name == words::NEW_THREAD {
                 thing.called_after(text, files);
             }
@@ -448,6 +437,10 @@ impl Desk {
         let cards = &mut self.slip(thing).cards;
         cards.retain(|it| (it.0, it.1) != (item, nth));
         cards.extend(is.map(|is| (item, nth, is)));
+        // The round arrow of an empty box is not white beside the button there.
+        if nth == IN_NUMBERS {
+            self.show(Show::Box(thing));
+        }
     }
 
     /// The same from a box, which knows where the caret stood after it.
@@ -1024,7 +1017,10 @@ impl Desk {
     fn back_to(&mut self, (thing, item): (ThingId, ItemId), said: &str, files: &[String], chosen: &[Chosen]) {
         if self.draws_cards
             && let Some(back) = Back::read(said)
-            && let Some((row, nth, _)) = self.form_of(thing, item, &back)
+            && let Some((row, nth)) = self
+                .form_of(thing, item, &back)
+                .map(|it| (it.0, it.1))
+                .or_else(|| Some((self.sums_of(thing, item, &back)?, IN_NUMBERS)))
         {
             // It is written down here, because the card can stand where nobody drew it. "Not now" gave nothing to it.
             if !back.not_now {
@@ -1102,7 +1098,8 @@ impl Desk {
         self.send_off(h, thing.0);
     }
 
-    pub(crate) fn reaches(&self, thing: ThingId) -> bool {
+    /// Its computer can be asked now. Until then nobody could bring anything of it again.
+    pub fn reaches(&self, thing: ThingId) -> bool {
         self.host_of(thing.0).is_some_and(|h| self.hosts[h].reach == Reach::Here)
     }
 
@@ -1153,10 +1150,11 @@ impl Desk {
             || self.slips.values().any(|it| it.acts.iter().any(with_others))
     }
 
-    /// Every Stop that has not left yet, and until when it may: the line is not there, or what goes before it has no answer.
+    /// Every Stop and every start without an answer, and until when it counts: the line is not there, what goes before it has
+    /// no answer, or it left just as the line broke. The link lets it go at the same time.
     fn stops_waiting(&self) -> impl Iterator<Item = (Uuid, ActId, Ms)> {
         self.slips.iter().flat_map(|(about, slip)| {
-            let mine = slip.acts.iter().filter(|it| !it.said && stops(&it.act));
+            let mine = slip.acts.iter().filter(|it| !it.done && (it.act.stops() || it.act.starts()));
             mine.map(move |it| (*about, it.id, it.at + STOP_WAITS))
         })
     }
@@ -1165,7 +1163,7 @@ impl Desk {
         self.stops_waiting().map(|it| it.2).min()
     }
 
-    /// They did not leave in time: they go nowhere, and the person hears that.
+    /// Nobody heard them in time: they go nowhere, and the person hears that.
     pub(crate) fn give_up_stops(&mut self) {
         let late: Vec<_> = self.stops_waiting().filter(|it| it.2 <= self.now).collect();
         let mut says = vec![];
@@ -1190,11 +1188,16 @@ impl Desk {
             self.show(Show::Box(ThingId(about)));
             let knows = self.away(h) || self.hosts[h].road.as_deref() == Some(HERE);
             let who = if knows { self.who_is_away(h) } else { words::COMPUTER_SILENT };
-            if !says.contains(&who) {
-                says.push(who);
+            let says_so = if late.act.starts() { words::no_start(who) } else { words::no_stop(who) };
+            // The one that waits stands there as before, with what one can do for it.
+            if late.act.starts() {
+                self.shows_who_waits();
+            }
+            if !says.contains(&says_so) {
+                says.push(says_so);
             }
         }
-        says.into_iter().for_each(|who| self.say_note(&words::no_stop(who)));
+        says.iter().for_each(|it| self.say_note(it));
     }
 
     /// Nothing was stopped, so what the same press took back is not taken back either.
@@ -1590,6 +1593,7 @@ impl Desk {
     pub fn pin(&mut self, id: ThingId, pinned: bool) {
         if !self.host_of(id.0).is_some_and(|h| self.hosts[h].room()) {
             self.act(id.0, Act::Pin { id, pinned });
+            self.groups.put.insert(id);
             if pinned {
                 self.keep_tab(View::Thing(id));
             }
@@ -1704,6 +1708,10 @@ impl Desk {
     pub(crate) fn press_settle(&mut self, id: ThingId, settled: bool) {
         let at = settled.then(|| self.settles_at());
         self.act(id.0, Act::Settle { id, settled, at });
+        // One that comes back has its place again.
+        if !settled {
+            self.groups.put.insert(id);
+        }
     }
 
     /// Changes to the session itself, separate from messages and the draft.
@@ -2258,7 +2266,8 @@ impl Desk {
             let shown = &self.rows;
             let mut row = self.under.entry(about).or_insert_with(|| shown.get(&about).map(|r| r.row.clone())).clone();
             for sending in self.slips.get(&about).into_iter().flat_map(Slip::waits) {
-                row = apply(&sending.act, row, sending.at);
+                // All times in the row are by the clock of its computer.
+                row = apply(&sending.act, row, sending.at + self.hosts[h].fast);
             }
             // It asked more than this one thing, and goes on asking when this is answered.
             let answers = |slip: &Slip| slip.waits().any(|it| matches!(it.act, Act::Answer { .. }));
@@ -2344,7 +2353,7 @@ impl Desk {
         };
         q.yours = slip.waits().find_map(mine);
         let host = &self.hosts[slip.h];
-        q.note = q.yours.as_ref().filter(|_| host.reach != Reach::Here).map(|_| crate::words::waits_for(host.called()));
+        q.note = q.yours.as_ref().filter(|_| host.reach == Reach::Away).map(|_| crate::words::waits_for(host.called()));
     }
 
     /// Whether the person asked for something about this item that has no answer yet.

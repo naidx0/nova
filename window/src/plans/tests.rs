@@ -1892,6 +1892,32 @@ fn at_the_side_the_list_stays_from_turn_to_turn() {
     assert_eq!((is_narrow(&mut shop), steps(&shop, ".past")), (true, 2));
 }
 
+/// In the talk the card "The agent's list" still stood when the list was at the side (99, LEAD of 31 December). There it is said
+/// once, and it stands in the talk again when the side is closed.
+#[test]
+fn a_list_at_the_side_is_no_card_in_its_talk() {
+    let mut s = Screen::new();
+    s.say("plan say Swept, say Mopped\nhold\nplan +say Swept, +say Mopped\nsay Clean.");
+    let home = s.window.nova.here().unwrap();
+    s.until("its list", |s| !s.all(&format!("#doing-{home}")).is_empty());
+    let mut shop = Shop { s, home };
+    at(&mut shop, 1440.0);
+    shop.press(&format!("#doing-{home}"));
+    std::fs::write(shop.s.folder().join("go"), "").unwrap();
+    shop.s.until("it is done", |s| s.says(".answer").contains("Clean.") && s.window.nova.desk.running().is_empty());
+    shop.s.say("say Next.");
+    shop.s.until("the next turn", |s| s.text().contains("Next.") && s.window.nova.desk.running().is_empty());
+    shop.s.run(1_600.0);
+    let cards = |shop: &mut Shop| {
+        let all = shop.s.all(".row-plan .card");
+        all.into_iter().filter(|it| shop.s.rect(*it)[3] > 0.0).count()
+    };
+    assert_eq!((is_narrow(&mut shop), cards(&mut shop)), (true, 0), "{}", shop.s.says(".talk"));
+    shop.s.window.nova.act(|d| d.shut_tool(View::Plan(home)));
+    shop.s.run(600.0);
+    assert_eq!((side(&mut shop), cards(&mut shop)), (None, 1), "{}", shop.s.says(".talk"));
+}
+
 /// Nothing is asked and there is no setting: who has one there gets the next one there too, until one is closed. It never comes
 /// while one reads, for it would push the words aside: it waits until one comes back to that session, and stands there in the
 /// first picture.

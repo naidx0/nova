@@ -21,6 +21,17 @@ mod tests;
 /// came to the front, counts as let go after this many ms.
 const HELD: f64 = 1200.0;
 
+/// Whoever writes in a field that goes writes on for a moment. After a pause of so many ms they begin something new.
+const PAUSE: f64 = 1000.0;
+
+/// When the last of those letters came.
+struct Late(f64);
+
+/// For who takes a field away in which somebody writes: the letters that still come are for nobody.
+pub fn field_went(doc: &mut Document) {
+    doc.set_state(doc.root(), Late(doc.now));
+}
+
 /// The box of this talk had the Escape that comes to the window now, and whether something is open over that box.
 struct Escapes(ThingId, bool);
 
@@ -41,12 +52,12 @@ pub fn escapes(doc: &mut Document, thing: ThingId) {
 pub fn listen(doc: &mut Document) {
     let root = doc.root();
     // Before anything hears the key: a menu closes itself, and is gone when the same Escape comes here.
-    let over = Rc::new(Cell::new(false));
+    let over = Rc::new(Cell::new((false, false)));
     let lies = over.clone();
     let down = Rc::new(Cell::new(None));
     let up = down.clone();
     doc.on_capture_event(root, EventKind::KeyDown, move |doc, ev| {
-        lies.set(doc.top_layer().is_some());
+        lies.set((doc.top_layer().is_some(), control::settings_on_top(doc)));
         let was = down.replace(ev.key.map(|key| (key, doc.now)));
         let held = was.is_some_and(|(key, at)| Some(key) == ev.key && doc.now - at < HELD);
         doc.set_state(doc.root(), Held(held));
@@ -55,7 +66,10 @@ pub fn listen(doc: &mut Document) {
         let held = is_held(doc);
         let from = doc.take_state::<Escapes>(doc.root()).filter(|_| !held);
         // What lies over the window closes first, and the kit does that.
-        if ev.key == Some(Key::Escape) && over.get() {
+        if let (Some(Key::Escape), (true, settings)) = (ev.key, over.get()) {
+            if settings {
+                control::settings::leaves_what_was_found(doc, ev);
+            }
             return;
         }
         let paged = pages::paged(doc);
@@ -146,6 +160,9 @@ pub fn listen(doc: &mut Document) {
         // Many need Option for theirs, or AltGr, which comes as Ctrl and Alt.
         let held = mods.secondary || if cfg!(target_os = "macos") { mods.primary } else { mods.primary != mods.alt };
         let letter = matches!(ev.key, Some(Key::Char(_))) && !held;
+        if letter && !writes && doc.state::<Late>(doc.root()).is_some_and(|it| doc.now - it.0 < PAUSE) {
+            return field_went(doc);
+        }
         if letter
             && !writes
             // Nova's glass lies over the pane, so it comes first.

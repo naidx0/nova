@@ -484,7 +484,7 @@ fn pictures_of_the_line_and_the_setting() {
     }
     // As it comes.
     s.window.nova.act(|d| d.settle_after(0));
-    s.general();
+    s.sheet("appearance");
     s.run(600.0);
     for look in Ground::ALL {
         crate::looks_tests::wears(&mut s, look);
@@ -613,18 +613,18 @@ fn what_settled_by_itself_says_so_in_the_list_and_all_of_today_comes_back() {
     s.press("#settled");
     s.run(400.0);
     let rows = s.each(".rest .end");
-    assert_eq!(rows, ["today", "today"]);
-    assert!(s.each(".rest .works-in").iter().all(|it| it.ends_with("by itself")), "{:?}", s.each(".rest .works-in"));
+    // What is settled is one line, also with two (decided 88).
+    assert_eq!(rows, ["by itself, today", "by itself, today"]);
     s.window.ui.set_viewport(480.0, 800.0, 1.0);
     s.run(400.0);
-    if s.all(".rest .itself").is_empty() {
+    if s.all(".rest .end").is_empty() {
         s.press("#fold");
         s.run(400.0);
     }
-    for it in s.all(".rest .itself") {
+    for it in s.all(".rest .end") {
         assert!(s.rect(it)[3] < 20.0, "in one line, however narrow: {:?}", s.rect(it));
     }
-    assert_eq!(s.all(".rest .itself").len(), 2);
+    assert_eq!(s.all(".rest .end").len(), 2);
     let heard =
         s.window.ui.attr(s.one(&format!("#side-{}", all[0])), "aria-label").unwrap().text().unwrap().into_owned();
     assert!(heard.contains("settled by itself"), "{heard}");
