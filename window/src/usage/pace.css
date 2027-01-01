@@ -1,8 +1,0 @@
-/* More to point at than is drawn. */
-.pace { position: relative; min-width: 0; margin: -6px 0; padding: 6px 0; border-radius: 3px; }
-/* Higher than the bar, and with a line of dark around it, so that it is seen on what is full and on what is not. */
-.pace-mark { position: absolute; top: 3px; bottom: 3px; width: 2px; border-radius: 1px; background: var(--words); box-shadow: 0 0 0 1px var(--on-white); }
-.limit-name { display: flex; flex: 1; min-width: 0; gap: 4px; }
-.limit-name > .fades:only-child { flex: 1; margin-right: 0; }
-.limit-name > .fades:not(:last-child) { padding-right: 8px; margin-right: -4px; mask-image: linear-gradient(to right, #000 calc(100% - 8px), transparent); }
-.limit-name > :nth-child(2) { flex: none; }

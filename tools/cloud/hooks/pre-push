@@ -1,5 +1,0 @@
-#!/bin/sh
-# Asks for the check before a push: .claude/skills/verify/tools/before-push.py. A session in the cloud switches it on
-# (.claude/settings.json), elsewhere: git config core.hooksPath tools/cloud/hooks, where no other hooks are in use.
-py=python3; "$py" -c "" 2> /dev/null || py=python
-exec "$py" "$(git rev-parse --show-toplevel)/.claude/skills/verify/tools/before-push.py" --hook

@@ -1,2 +1,0 @@
-{"title": "Tickets for the evening", "open": 3, "all": 5, "sold": [["Mon", 12], ["Tue", 19], ["Wed", 31]],
- "rooms": [{"name": "Main hall", "state": "now", "note": "Doors at 19:00", "left": 42}, {"name": "Balcony", "state": "good", "note": "Sold out", "left": 0}, {"name": "Studio", "state": "ask", "note": "No piano yet", "left": 18}]}

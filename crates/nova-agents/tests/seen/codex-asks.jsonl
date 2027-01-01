@@ -1,8 +1,0 @@
-# codex 0.179.0, written after its own schema (codex app-server generate-ts), not recorded: a changed file and more rights, asked for
-{"id": "PROMPT", "result": {"turn": {"error": null, "id": "id-1", "items": [], "status": "inProgress"}}}
-{"method": "turn/started", "params": {"threadId": "TALK", "turn": {"error": null, "id": "id-1", "items": [], "status": "inProgress"}}}
-{"method": "item/started", "params": {"item": {"clientId": "KEY", "content": [], "id": "id-2", "type": "userMessage"}, "threadId": "TALK", "turnId": "id-1"}}
-{"method": "item/started", "params": {"item": {"changes": [{"diff": "x", "kind": {"type": "add"}, "path": "FOLDER/src/new.rs"}], "id": "id-3", "status": "inProgress", "type": "fileChange"}, "threadId": "TALK", "turnId": "id-1"}}
-{"id": 71, "method": "item/fileChange/requestApproval", "params": {"grantRoot": null, "itemId": "id-3", "reason": null, "threadId": "TALK", "turnId": "id-1"}}
-{"id": 72, "method": "item/permissions/requestApproval", "params": {"cwd": "FOLDER", "itemId": "id-4", "permissions": {"fileSystem": {"entries": [{"access": "write", "path": {"path": "/var/log", "type": "path"}}, {"access": "read", "path": {"pattern": "**/*.toml", "type": "glob_pattern"}}, {"access": "read", "path": {"type": "special", "value": {"kind": "tmpdir"}}}], "read": null, "write": ["/var/log"]}, "network": {"enabled": true}}, "reason": "To see the logs", "threadId": "TALK", "turnId": "id-1"}}
-{"id": 73, "method": "item/permissions/requestApproval", "params": {"cwd": "FOLDER", "itemId": "id-5", "permissions": {"fileSystem": {"read": ["FOLDER/a"], "write": ["/b"]}, "network": null}, "reason": null, "threadId": "TALK", "turnId": "id-1"}}

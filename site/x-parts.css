@@ -1,9 +1,0 @@
-/* What the new Index and the new Line share: Nova's window with one page in it, and the logos. */
-.win .swin{height:100%!important;width:100%;margin:0!important}
-.win .foot{display:none}.win .swin{grid-template-rows:52px minmax(0,1fr)!important}.win .panes{padding:2px 9px 9px!important}.win .tiles{padding-top:9px}.win .tabs{padding-top:9px}
-/* The page says already what the talk would say. */
-.win .panes:has(>.pane:nth-of-type(2))>.pane:has(.talk){display:none}
-.bg svg{animation:none!important}
-.v-rab{display:flex;align-items:center;gap:9px}.v-rab .lo.ow{height:26px}.v-rab [aria-label="CodeRabbit"]{zoom:.8}
-a.get,.cpy{display:inline-flex;align-items:center;justify-content:center;gap:9px;white-space:nowrap;cursor:pointer}a.get svg,.cpy svg{width:18px;height:18px;flex:none}
-.alt a{text-decoration:underline;text-underline-offset:3px;cursor:pointer}

@@ -1,5 +1,0 @@
-/* Something else was typed for the same box on another device. */
-.also-place:empty { display: none; }
-.also { display: flex; align-items: center; height: 28px; margin: 0 12px 8px 20px; font: var(--second); color: var(--step); }
-.also-on { flex: none; margin-right: 8px; color: var(--words3); }
-.also-says { flex: 1; margin-right: 4px; }

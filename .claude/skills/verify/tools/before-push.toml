@@ -1,7 +1,0 @@
-# How before-push.py lets cargo nextest run. One that hangs here is said and turns nothing red, as it may draw on a slow machine.
-[profile.before-push]
-slow-timeout = { period = "10s", terminate-after = 3 }
-retries = 1
-fail-fast = false
-status-level = "fail"
-final-status-level = "fail"

@@ -1,1 +1,0 @@
-Before opening, bakers usually start in the early hours by mixing, shaping, and proofing dough (often prepared the night before), then baking breads and pastries in an order that has everything fresh for the first customers. Staff also fill the display cases, set prices and labels, brew coffee, ready the till, and make sure the shop is clean.

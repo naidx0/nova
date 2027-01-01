@@ -1,6 +1,0 @@
-# made up after grok.jsonl and the source of grok build (session/acp_session_impl/sampling_events.rs): a turn whose request had to be sent twice more. What a helper has to send again comes under the session of the helper
-{"jsonrpc":"2.0","method":"_x.ai/session/update","params":{"sessionId":"TALK","update":{"sessionUpdate":"retry_state","type":"retrying","attempt":1,"max_retries":3,"reason":"request error: error sending request","error_type":"http"}}}
-{"jsonrpc":"2.0","method":"_x.ai/session/update","params":{"sessionId":"TALK","update":{"sessionUpdate":"retry_state","type":"retrying","attempt":2,"max_retries":3,"reason":"API error (status 429 Too Many Requests): slow down","error_type":"rate_limited"}}}
-{"jsonrpc":"2.0","method":"_x.ai/session/update","params":{"sessionId":"a1","update":{"sessionUpdate":"retry_state","type":"retrying","attempt":3,"max_retries":3,"reason":"API error (status 500 Internal Server Error): a helper has this","error_type":"api"}}}
-{"jsonrpc":"2.0","method":"session/update","params":{"_meta":{"promptId":"KEY","turnStartMs":1797922222530},"sessionId":"TALK","update":{"content":{"text":"done","type":"text"},"sessionUpdate":"agent_message_chunk"}}}
-{"id":"PROMPT","jsonrpc":"2.0","result":{"_meta":{"promptId":"KEY","sessionId":"TALK"},"stopReason":"end_turn"}}

@@ -1,8 +1,0 @@
-/* What a small page and the parts of `show` have in common, once: the page reads it as it is, and the window among its own
-   sheets. Colours and letters have the names of tokens.css. */
-:root {
-  --part-pad: 14px 16px; --part-gap: 10px; --part-under: 20px; --part-corner: 16px;
-  --line-corner: 10px; --row-high: 30px;
-  --field-high: 176px; --bar-wide: 24px; --bar-corner: 4px; --curve: 2px; --curve-high: 28px;
-  --cell: 6px 24px 6px 0; --cell-end: 24px;
-}
