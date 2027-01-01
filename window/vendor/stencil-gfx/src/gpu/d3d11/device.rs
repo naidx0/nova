@@ -93,7 +93,7 @@ pub(super) struct Shared {
 	pub tearing: bool,
 	/// WARP accepted a mapped buffer with a raw shader resource view.
 	pub mapped_storage: bool,
-	warp: bool,
+	pub warp: bool,
 	pub faults: Arc<Faults>,
 	commands: Arc<Pool>,
 	/// The debug layer's messages, under validation.

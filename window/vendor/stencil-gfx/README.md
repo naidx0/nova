@@ -31,7 +31,9 @@ it can go to a newer kit, or to them.
   also into a window of another order of the colours, and with the small one of a registered paint. It translates each program at its
   first draw and keeps that: 129 pieces of 64 KB for the large one. Three more are small now, for what Nova draws: an edge in a
   gradient, a line, and a path within another (`ClippedPath`, `SolidStroke` in `renderer.rs`). `nova_small_tests.rs` draws each beside
-  its large one.
+  its large one. And it is given a program when something is first drawn with it (`PipelineInner::shaders` in `gpu/d3d11/pipeline.rs`).
+- What the compiler made of a program is held until a pipeline has it, where the disk keeps it (`bytecode` in `gpu/d3d11/fxc.rs`, on
+  Windows). Theirs holds all of them, 3 MB.
 
 Its unit tests run with `cargo test --lib --features custom-gpu` in this folder, and on GitHub with
 `Test: windows:kit:test(name)`; without that feature the nodes of others are

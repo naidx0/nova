@@ -268,8 +268,9 @@ pub struct Pipeline(pub(super) Arc<PipelineInner>);
 /// What a [`Pipeline`] holds.
 #[derive(Debug)]
 pub(super) struct PipelineInner {
-	pub vertex:         ID3D11VertexShader,
-	pub pixel:          ID3D11PixelShader,
+	shaders:            OnceLock<Option<Shaders>>,
+	/// Nova: what they are made of, until they are.
+	code:               Mutex<Option<Code>>,
 	/// `None` when the vertex stage has no inputs.
 	pub input:          Option<ID3D11InputLayout>,
 	pub topology:       D3D_PRIMITIVE_TOPOLOGY,
@@ -285,10 +286,70 @@ pub(super) struct PipelineInner {
 	pub instance_index: bool,
 }
 
+/// Nova: what a pipeline draws with.
+#[derive(Debug)]
+pub(super) struct Shaders {
+	pub vertex: ID3D11VertexShader,
+	pub pixel:  ID3D11PixelShader,
+}
+
+/// Nova: the DXBC of both, and the label of their pipeline.
+#[derive(Debug)]
+struct Code {
+	label:  String,
+	vertex: Arc<[u8]>,
+	pixel:  Arc<[u8]>,
+}
+
+impl Code {
+	fn make(&self, shared: &Shared) -> Result<Shaders, Error> {
+		let what = format!("pipeline {}", self.label);
+		let (mut vertex, mut pixel) = (None, None);
+		// SAFETY: FXC's bytecode for the vertex and pixel stages; no class
+		// linkage.
+		let made = unsafe {
+			shared
+				.device
+				.CreateVertexShader(&self.vertex, None::<&ID3D11ClassLinkage>, Some(&mut vertex))
+				.and_then(|()| {
+					shared
+						.device
+						.CreatePixelShader(&self.pixel, None::<&ID3D11ClassLinkage>, Some(&mut pixel))
+				})
+		};
+		made.map_err(|e| shared.error(&what, &e))?;
+		let (Some(vertex), Some(pixel)) = (vertex, pixel) else {
+			return Err(Error::Gpu(stencil_i18n::tr!("error.the_driver_made_no_shader", what = what)));
+		};
+		label(&vertex, &self.label);
+		label(&pixel, &self.label);
+		Ok(Shaders { vertex, pixel })
+	}
+}
+
+impl PipelineInner {
+	/// Nova: its shaders, made when something is first drawn with them if they
+	/// were not made with it. None when the driver made none: then nothing is
+	/// drawn.
+	pub fn shaders(&self, shared: &Shared) -> Option<&Shaders> {
+		let make = || {
+			let code = self.code.lock().take()?;
+			let made = code.make(shared);
+			made.map_err(|error| {
+				if !shared.gone() {
+					shared.faults.raise(error);
+				}
+			})
+			.ok()
+		};
+		self.shaders.get_or_init(make).as_ref()
+	}
+}
+
 #[cfg(test)]
 impl Pipeline {
 	pub fn is_made(&self) -> bool {
-		true
+		self.0.shaders.get().is_some()
 	}
 }
 
@@ -545,27 +606,11 @@ pub(super) fn pipeline(
 	shared.live()?;
 	let what = format!("pipeline {}", desc.label);
 	let Stages { vs, vs_code, ps_code } = stages(desc)?;
-	let (mut vertex, mut pixel, mut input) = (None, None, None);
-	// SAFETY: FXC's bytecode for the vertex and pixel stages; no class
-	// linkage.
-	let made = unsafe {
-		shared
-			.device
-			.CreateVertexShader(&vs_code, None::<&ID3D11ClassLinkage>, Some(&mut vertex))
-			.and_then(|()| {
-				shared
-					.device
-					.CreatePixelShader(&ps_code, None::<&ID3D11ClassLinkage>, Some(&mut pixel))
-			})
-	};
-	made.map_err(|e| shared.error(&what, &e))?;
-	let (Some(vertex), Some(pixel)) = (vertex, pixel) else {
-		return Err(Error::Gpu(stencil_i18n::tr!("error.the_driver_made_no_shader", what = what)));
-	};
 	let elements = input_elements(desc, &vs.hlsl);
 	let input = if elements.is_empty() {
 		None
 	} else {
+		let mut input = None;
 		// SAFETY: the elements' semantic names are static strings; the
 		// bytecode is the vertex stage's, whose signature they match.
 		let result = unsafe {
@@ -576,15 +621,21 @@ pub(super) fn pipeline(
 		Some(shared.made(&what, result, input)?)
 	};
 	let (rasterizer, blend, depth) = states(shared, desc)?;
-	label(&vertex, desc.label);
-	label(&pixel, desc.label);
+	let code = Code { label: desc.label.to_owned(), vertex: vs_code, pixel: ps_code };
+	// Nova: for each that it is given, WARP keeps eight times as much as its
+	// DXBC, and most are never drawn with. A card compiles it meanwhile.
+	let (shaders, code) = if shared.warp {
+		(OnceLock::new(), Some(code))
+	} else {
+		(OnceLock::from(Some(code.make(shared)?)), None)
+	};
 	let mut strides = [0; MAX_VERTEX_BUFFERS];
 	for (stride, buffer) in strides.iter_mut().zip(desc.buffers) {
 		*stride = buffer.stride;
 	}
 	Ok(Pipeline(Arc::new(PipelineInner {
-		vertex,
-		pixel,
+		shaders,
+		code: Mutex::new(code),
 		input,
 		topology: topology(desc.topology),
 		rasterizer,

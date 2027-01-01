@@ -195,11 +195,14 @@ static COMPILED: LazyLock<Dxbc> = LazyLock::new(Mutex::default);
 /// The DXBC of `hlsl` for `profile`, shared across devices. Concurrent
 /// requests for the same stage wait for one disk read or compile; a failed
 /// compile is not kept, so a later request compiles again.
+///
+/// Nova: what the disk keeps is not kept here as well, 3 MB for all stages of
+/// a window: who asks after that reads the file.
 pub(super) fn bytecode(hlsl: &Hlsl, profile: &str) -> Result<Arc<[u8]>, String> {
 	let fxc = FXC.as_ref().map_err(Clone::clone)?;
 	let key = cache::key(&hlsl.source, &hlsl.entry, profile, FLAGS, &fxc.identity);
-	single_flight(&COMPILED, key, || {
-		let dir = crate::gpu::cache::dir();
+	let dir = crate::gpu::cache::dir();
+	let code = single_flight(&COMPILED, key, || {
 		if let Some(code) = dir.and_then(|dir| cache::load(key, dir)) {
 			return Ok(code.into());
 		}
@@ -209,7 +212,11 @@ pub(super) fn bytecode(hlsl: &Hlsl, profile: &str) -> Result<Arc<[u8]>, String> 
 			key.store(dir, &code);
 		}
 		Ok(code)
-	})
+	});
+	if dir.is_some_and(|dir| key.path(dir).is_file()) {
+		COMPILED.lock().remove(&key);
+	}
+	code
 }
 
 #[cfg(test)]
