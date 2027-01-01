@@ -349,6 +349,7 @@ impl Guest {
                 // What a command printed can hold anything. That it ran is enough, and its key stays with the owner.
                 Body::Call(call) => {
                     if call.tool == nova_model::Tool::Run {
+                        call.knows_its_tests();
                         call.target = nova_model::shown_command(&call.target);
                         // Why it failed can say it once more.
                         call.result = nova_model::shown_line(&call.result);
@@ -750,6 +751,23 @@ mod tests {
             assert!(
                 matches!(&items[0].body, Body::Call(call) if call.target == "build" && call.inked.is_empty() && (&*call.result, &*call.out, &*call.at, call.helper) == ("", "", "", None))
             );
+        }
+    }
+
+    /// They get the first line of a command. Its tests can stand in another one, and what failed is red for them too.
+    #[test]
+    fn a_guest_sees_that_tests_failed_which_stand_in_another_line_of_their_command() {
+        use nova_model::{Call, CallState, Tool};
+        let thing = ThingId::new();
+        for (typed, says) in [("cd shop\nnpm test 2>&1 | tail -5", "2 failed"), ("cd shop\ntail -5 old.log", "")] {
+            let (target, result) = (typed.into(), "2 failed".into());
+            let call = Call { tool: Tool::Run, target, result, state: CallState::Done, ..Call::default() };
+            let (id, body) = (ItemId::new(), Body::Call(call));
+            let item = Item { id, thing, n: 2, rev: 1, at: 0, run: None, stands: None, body };
+            let (_, items) = guest(thing, 1).items(vec![item]);
+            let Body::Call(call) = &items[0].body else { panic!("{items:?}") };
+            assert!(!call.target.contains("old.log") && !call.target.contains("npm"), "{}", call.target);
+            assert_eq!(call.own_result(), says, "{typed}");
         }
     }
 

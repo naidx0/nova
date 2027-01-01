@@ -67,7 +67,7 @@ pub(crate) fn failed(item: &Item) -> bool {
     match &item.body {
         Body::Call(call) => {
             call.state == CallState::Failed && !crate::deeds::found_nothing(call)
-                || counted(result(call), words::FAILED).is_some_and(|it| !it.starts_with("0 "))
+                || counted(call.own_result(), words::FAILED).is_some_and(|it| !it.starts_with("0 "))
         }
         Body::Did(did) => did.no.is_some() && !did.found_nothing() && !words::missed(did),
         _ => false,
@@ -130,23 +130,6 @@ fn things(all: &[&Item]) -> usize {
 #[cfg(test)]
 pub(crate) fn still_wrong<'a>(items: impl DoubleEndedIterator<Item = &'a Item>) -> HashSet<ItemId> {
     crate::kept::Kept::default().still_wrong(items)
-}
-
-/// What came of a call, in the words of its engine. Empty where that is a number of tests and the call ran none: an older engine
-/// took it from whatever a command printed, also from an old log.
-pub(crate) fn result(call: &Call) -> &str {
-    let is_count = |it: &str| {
-        it.split_once(' ').is_some_and(|(many, what)| {
-            many.bytes().all(|b| b.is_ascii_digit()) && ["passed", words::FAILED].contains(&what)
-        })
-    };
-    let ran_none = || match call.tool {
-        Tool::Run => !nova_model::runs_tests(&call.target),
-        // Codex says so of a command that only reads.
-        Tool::Read | Tool::Search => true,
-        _ => false,
-    };
-    if call.result.split(", ").all(is_count) && ran_none() { "" } else { &call.result }
 }
 
 /// "14 passed" out of "14 passed, 2 skipped".
@@ -605,7 +588,7 @@ pub(crate) fn tally<'a>(steps: impl Iterator<Item = &'a Item>) -> Tally {
             }
             Tool::Run => {
                 it.commands += 1;
-                let of = |what| counted(result(call), what)?.split(' ').next()?.parse::<usize>().ok();
+                let of = |what| counted(call.own_result(), what)?.split(' ').next()?.parse::<usize>().ok();
                 if tests.is_none() && (of("passed").is_some() || of(words::FAILED).is_some()) {
                     tests = Some(of("passed").filter(|_| !failed(item)).unwrap_or(0));
                 }
@@ -639,7 +622,7 @@ fn says(items: &[&Item], name: Option<&str>, wrong: &HashSet<ItemId>) -> Says {
     let name = name.map_or_else(|| words::work(steps.iter().copied()), Into::into);
     let bad: Vec<_> = steps.iter().copied().filter(|i| wrong.contains(&i.id)).collect();
     let many = things(&bad);
-    let tests = |i: &&Item| counted(result(call(i)?), words::FAILED);
+    let tests = |i: &&Item| counted(call(i)?.own_result(), words::FAILED);
     if many > 0 {
         let one = if many == 1 { bad.last().and_then(tests) } else { None };
         return Says {
@@ -649,8 +632,10 @@ fn says(items: &[&Item], name: Option<&str>, wrong: &HashSet<ItemId>) -> Says {
             changes: None,
         };
     }
-    let passed =
-        calls().filter(|it| it.state == CallState::Done).filter_map(|it| counted(result(it), "passed")).next_back();
+    let passed = calls()
+        .filter(|it| it.state == CallState::Done)
+        .filter_map(|it| counted(it.own_result(), "passed"))
+        .next_back();
     let changes =
         if passed.is_none() { changes(steps.iter().copied()).filter(|it| it.added + it.removed > 0) } else { None };
     let figure = match (passed, &changes) {

@@ -5,10 +5,10 @@ use crate::{
     chat,
     command::{self, For, is_whole},
     deeds::{self, Now},
-    story::{counted, failed, result},
+    story::{counted, failed},
     weighs, words,
 };
-use nova_model::{Body, Call, CallState, Item, ItemId, Ms, Tool};
+use nova_model::{Body, CallState, Item, ItemId, Ms, Tool};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
@@ -97,7 +97,7 @@ impl Known {
             _ if failed(item) => Went::Wrong,
             Body::Call(call) => match call.state {
                 // What the words say counts all the same.
-                CallState::Done if read.hides && !passed(result(call)) => Went::Nobody,
+                CallState::Done if read.hides && !passed(call.own_result()) => Went::Nobody,
                 // A search that found nothing went well. Of what it searched in, that says nothing.
                 CallState::Failed if read.hides && read.what != For::Search => Went::Nobody,
                 CallState::Done | CallState::Failed => Went::Well,
@@ -133,7 +133,7 @@ impl Known {
             began: item.at,
             ended,
             figure: match &item.body {
-                Body::Call(call) if call.state == CallState::Done => figure(result(call)),
+                Body::Call(call) if call.state == CallState::Done => figure(call.own_result()),
                 _ => None,
             },
             what: read.what,
@@ -284,7 +284,7 @@ fn passed(result: &str) -> bool {
 
 /// How it went wrong, in its own words where they are short: "2 failed", "exit 2".
 pub(crate) fn came_wrong(item: &Item) -> String {
-    let result = if let Body::Call(call) = &item.body { result(call).trim() } else { "" };
+    let result = if let Body::Call(call) = &item.body { call.own_result().trim() } else { "" };
     let exit = Some(result).filter(|it| it.starts_with("exit ") && !it.contains('\n')).map(str::to_owned);
     counted(result, words::FAILED).or(exit).unwrap_or_else(|| words::FAILED.into())
 }

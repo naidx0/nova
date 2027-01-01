@@ -244,6 +244,9 @@ pub struct Call {
     pub state: CallState,
     pub took: Option<Ms>,
     pub changes: Option<Changes>,
+    /// The number of tests in its result is its own. Who said so read the whole command, and here it can be a shorter one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tested: bool,
     /// Its turn does not wait for it: a command in the background, or a helper that works on. `state` says how it stands,
     /// also after that turn, until it has ended.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -282,6 +285,35 @@ pub struct Call {
     /// The same as its program gave it, in base64. Only the engine gets it: it keeps the file.
     #[serde(skip)]
     pub saw: String,
+}
+
+impl Call {
+    /// Its result is a number of tests and nothing else: "2 failed, 46 passed".
+    fn counts(&self) -> bool {
+        let one = |it: &str| {
+            let of = it.split_once(' ').filter(|it| it.1 == "passed" || it.1 == "failed");
+            of.is_some_and(|it| it.0.bytes().all(|b| b.is_ascii_digit()))
+        };
+        self.result.split(", ").all(one)
+    }
+
+    /// What came of it, in the words of its engine. Empty where that is a number of tests and it ran none: an older engine took
+    /// it from whatever a command printed, also from an old log.
+    pub fn own_result(&self) -> &str {
+        // Of a long command the end is not kept, and there its tests can stand.
+        let ran_none = || match self.tool {
+            Tool::Run => !self.target.ends_with('…') && !crate::runs_tests(&self.target),
+            // Codex says so of a command that only reads.
+            Tool::Read | Tool::Search => true,
+            _ => false,
+        };
+        if self.counts() && !self.tested && ran_none() { "" } else { &self.result }
+    }
+
+    /// Before its command is made shorter: whether the number in its result is that of its own tests.
+    pub fn knows_its_tests(&mut self) {
+        self.tested = self.tool == Tool::Run && self.counts() && !self.own_result().is_empty();
+    }
 }
 
 /// So many of the last lines keep their colours.

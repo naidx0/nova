@@ -4679,6 +4679,7 @@ fn background_call(host: &Arc<Host>, live: &mut Live, thing: ThingId, part: &str
 
 /// As much of a call as is kept.
 pub fn clipped(mut call: Call) -> Call {
+    call.knows_its_tests();
     call.at = if call.tool == Tool::Run { words::clip(&call.at, nova_model::TARGET) } else { String::new() };
     call.target = words::clip(&call.target, nova_model::TARGET);
     call.result = words::clip(&call.result, RESULT);

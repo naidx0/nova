@@ -462,7 +462,7 @@ fn is(item: &Item, me: ThingId, sending: bool, wall: Wall) -> Is<'_> {
             {
                 ""
             } else {
-                crate::story::result(call)
+                call.own_result()
             },
             out: (&*call.out).into(),
             // What it is for has its verb in it.

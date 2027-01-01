@@ -302,7 +302,8 @@ struct Said {
 fn differ(was: &Item, now: &Item) -> Vec<Measured> {
     let (Body::Call(a), Body::Call(b)) = (&was.body, &now.body) else { return vec![] };
     let read = |call: &Call| {
-        let tests = ["passed", "failed"].iter().any(|it| call.result.ends_with(it));
+        // A script can have started them, and then only the output says so.
+        let tests = [&call.result, &call.out].iter().any(|it| crate::counts_tests(it));
         let mut all: Vec<Said> = vec![];
         for line in call.out.lines().filter(|it| !is_own_clock(it, tests)) {
             // Tables have as much air before a number as it leaves.

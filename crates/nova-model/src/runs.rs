@@ -21,7 +21,7 @@ const DEEP: usize = 8;
 
 /// They only show, search, move or say something, whatever they are given. The names of PowerShell are among them.
 const READERS: &str = "\
-    grep egrep fgrep zgrep rg ag ack cat bat zcat tac tail head sed awk gawk echo printf ls eza tree find fd git gh \
+    grep egrep fgrep zgrep rg ag ack cat bat zcat tac tail head sed awk gawk echo printf ls eza tree git gh \
     glab hg svn curl wget less more wc sort uniq cut tr nl tee column paste strings xxd jq yq diff cmp comm stat file \
     du df cd pushd popd pwd mkdir rmdir touch cp mv rm ln chmod chown tar zip unzip scp rsync which where whereis man \
     open code sleep wait export unset set local read trap alias ps pgrep pkill kill killall lsof journalctl true \
@@ -33,7 +33,7 @@ const READERS: &str = "\
 const WORDS: &str = "if then else elif do while until ! { } {}";
 /// They run the command that stands behind them.
 const BEFORE: &str =
-    "sudo doas env time nohup nice timeout gtimeout stdbuf exec command caffeinate xargs setsid npx bunx uvx";
+    "sudo doas env time nohup nice timeout gtimeout stdbuf exec command caffeinate xargs setsid npx bunx uvx busybox";
 const SHELLS: &str = "sh bash zsh dash ksh fish pwsh powershell cmd wsl";
 /// They run a file.
 const SCRIPTS: &str = "node bun deno tsx ts-node ruby perl php py source .";
@@ -44,6 +44,11 @@ const PACKAGES: &str = "npm pnpm yarn bun pip pip3 brew apt apt-get gem uv poetr
 const GETS: &str = "install i add remove uninstall update ls list view info show why";
 /// They show what something else printed: `docker logs shop`.
 const HAVE_LOGS: &str = "docker docker-compose podman kubectl oc pm2 heroku fly vercel";
+/// What runs in a container stands behind its name.
+const CONTAINERS: &str = "docker docker-compose podman kubectl oc";
+/// The options of these that have a value in the next word.
+const OF_CONTAINERS: &str = "-v -w -e -u -p -n -c -l -h --name --network --env --env-file --volume --workdir --user --publish \
+    --mount --entrypoint --platform --namespace --container --label --memory --cpus";
 /// The options of `ssh` that have a value in the next word.
 const OF_SSH: &str = "BbcDEeFIiJLlmOoPpQRSWw";
 /// Words that name a run of tests, beside all that begin with "test".
@@ -147,6 +152,28 @@ fn runs(words: &[String], deep: usize) -> bool {
         // First the computer, then what runs there.
         return rest.get(at + 1..).is_some_and(|it| within(&it.join(" "), deep));
     }
+    if is_one(name, "find fd") {
+        let at = rest.iter().position(|it| is_one(it, "-exec -execdir -ok -okdir -x --exec --exec-batch"));
+        return at.zip(deep.checked_sub(1)).is_some_and(|(at, deep)| runs(from_program(&rest[at + 1..]), deep));
+    }
+    if is_one(name, CONTAINERS)
+        && let Some(at) = rest.iter().position(|it| it == "exec" || it == "run")
+    {
+        let (run, mut rest) = (rest[at] == "run", &rest[at + 1..]);
+        if let Some(at) = rest.iter().position(|it| it == "--") {
+            rest = &rest[at..];
+        } else {
+            while let Some(it) = rest.first().filter(|it| it.starts_with('-')) {
+                rest = rest.get(if is_one(it, OF_CONTAINERS) { 2 } else { 1 }..).unwrap_or_default();
+            }
+        }
+        return match rest {
+            // `docker compose run test` runs what was set up under that name.
+            [of] => run && names_tests(of),
+            [_, rest @ ..] => deep.checked_sub(1).is_some_and(|deep| runs(from_program(rest), deep)),
+            [] => false,
+        };
+    }
     let shell = is_one(name, SHELLS);
     if shell {
         let takes_one = |it: &str| {
@@ -172,7 +199,9 @@ fn runs(words: &[String], deep: usize) -> bool {
             match &**it {
                 "-m" => break,
                 "--test" => return true,
-                it if !shell && is_one(it, CODE) => return false,
+                it if !shell && is_one(it, CODE) => {
+                    return rest.iter().any(|it| it.contains("pytest.main(") || it.contains("unittest.main("));
+                }
                 it if !it.starts_with('-') && is_path(it) => {
                     if names_tests(it.rsplit(['/', '\\']).next().unwrap_or(it)) {
                         return true;
