@@ -756,17 +756,19 @@
 .does-one .entry-about.asks { color: var(--ask-words); }
 .does-one.wrong .entry-about { color: var(--stopped); }
 .does-one .entry-acts { height: 44px; }
-/* In the list the eye goes down one line: how often each comes stands under its name, and where there is room for both in a column
-   of its own, as wide as "Every day at 9:00 and 17:00". */
+/* In the list each name has one line, and one that is longer ends softly. How often each comes stands under it, and where there is
+   room for both in a column of its own, as wide as "Every day at 9:00 and 17:00". */
 .routines { container: routines / inline-size; }
 .routines .does-one .entry { padding: 8px 0; }
 .routines .does-one .entry-words { flex-flow: column; align-items: stretch; gap: 1px; }
 .routines .does-one .entry-words > .entry-title { flex: none; }
+.routines .does-one .entry-words > .entry-title.fades { margin-right: -12px; padding-right: 14px; white-space: nowrap; mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent); }
 @container routines (min-width: 440px) {
   .routines .does-one .entry { padding: 13px 0; }
   .routines .does-one .entry-words { flex-flow: row; align-items: baseline; gap: 12px; }
   .routines .does-one .entry-words > .entry-title { flex: 1 1 0; min-width: 0; }
-  .routines .does-one .entry-words > .entry-about { flex: none; width: 204px; margin-right: 0; }
+  .routines .does-one .entry-words > .entry-title.fades { margin-right: -4px; }
+  .routines .does-one .entry-words > .entry-about { flex: none; width: 188px; margin-right: 0; }
 }
 .does-one .entry-more { padding-top: 0; }
 .does-one .centre-says { padding-bottom: 12px; }

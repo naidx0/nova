@@ -1590,9 +1590,9 @@ fn a_routine_whose_service_is_not_connected_says_so_with_one_press() {
     s.run(300.0);
     let row = format!("#itself-{}", s.window.nova.desk.routines()[0].id);
     assert!(s.says(&row).ends_with("Needs Gmail"), "{}", s.says(&row));
-    whole(&mut s, &format!("{row} .entry-title"));
     s.press(&format!("{row} .entry"));
     s.run(300.0);
+    whole(&mut s, &format!("{row} .entry-title"));
     assert!(s.says(&format!("{row} .does-lacks")).ends_with("NeedsGmailConnect"), "{}", s.says(&row));
     s.press(&format!("{row} [data-does=\"connect\"]"));
     s.run(200.0);

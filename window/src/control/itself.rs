@@ -425,6 +425,7 @@ fn routine(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Routin
     let item = Item {
         bare: true,
         title,
+        tips: true,
         dim: it.paused == Some(Paused::ByYou),
         about,
         calls,
