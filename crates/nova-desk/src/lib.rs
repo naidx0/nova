@@ -650,6 +650,8 @@ pub struct Desk {
     plugin_query: u64,
     /// This computer said which it has.
     pub(crate) plugins_known: bool,
+    /// They were asked for before its engine was there.
+    pub(crate) plugins_late: bool,
     /// The question behind that.
     adding: u64,
     visits: std::collections::VecDeque<(ServerId, nova_model::servers::Visit)>,
