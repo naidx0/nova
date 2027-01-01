@@ -18713,6 +18713,25 @@ fn an_old_log_that_was_only_read_is_no_test_that_failed() {
     assert_eq!(passed, Some(3));
 }
 
+/// A lint runs no tests, so a number of them in what it printed is not its own. That it failed it says by how it ended.
+#[test]
+fn a_lint_that_fails_is_red_by_how_it_ended() {
+    for (state, says, wrong) in [
+        (CallState::Failed, "exit 1", true),
+        (CallState::Failed, "1 failed", true),
+        (CallState::Done, "1 failed", false),
+        (CallState::Done, "", false),
+    ] {
+        let mut w = Works::new();
+        w.says("I check the style.");
+        went(&mut w, Tool::Run, "npm run lint", state, says);
+        let live = !reds(&w.0, w.1).is_empty();
+        w.says("That is all.");
+        shut(&mut w, Why::Done);
+        assert_eq!((live, !reds(&w.0, w.1).is_empty()), (wrong, wrong), "{state:?}, {says}: {:?}", w.sees());
+    }
+}
+
 /// How a pipe ends is how its last part does, and one that searches ends with 1 when there is nothing to find.
 #[test]
 fn a_look_for_errors_in_a_build_that_finds_none_is_no_failure() {

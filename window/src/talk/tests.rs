@@ -7674,7 +7674,7 @@ fn what_failed_and_is_put_right_moves_nothing_over_it() {
     let long = "say One.\nread a.ts\nsay Two.\nread b.ts\nsay Three.\nread c.ts\nsay Four.\nread d.ts\nsay Five.\n";
     let mut s = Screen::new();
     s.window.ui.set_viewport(1000.0, 900.0, 1.0);
-    s.say(&format!("{long}read e.ts, f.ts, g.ts\nran npm test => 2 failed\nran npm run lint => 1 failed\nhold\nran npm test => 12 passed\nran npm run lint => 0 errors\nsay It is green, and all of it stands where it stood before.\nwait"));
+    s.say(&format!("{long}read e.ts, f.ts, g.ts\nran npm test => 2 failed\nran npm run e2e => 1 failed\nhold\nran npm test => 12 passed\nran npm run e2e => 3 passed\nsay It is green, and all of it stands where it stood before.\nwait"));
     s.until("it is red", |s| s.says(".told-now:not(.bye)").contains("1 failed"));
     s.run(1500.0);
     let lines = s.all(".told-does");
@@ -7699,7 +7699,7 @@ fn what_closes_while_the_end_is_on_its_way_lets_no_line_tremble() {
     for step in [12.0, 14.0, 17.0] {
         let mut s = Screen::new();
         s.window.ui.set_viewport(1000.0, 900.0, 1.0);
-        s.say(&format!("{long}read e.ts, f.ts, g.ts\nran npm test => 2 failed\nran npm run lint => 1 failed\nhold\nran npm test => 12 passed\nran npm run lint => 0 errors\nsay It is green, and all of it stands where it stood before.\nwait"));
+        s.say(&format!("{long}read e.ts, f.ts, g.ts\nran npm test => 2 failed\nran npm run e2e => 1 failed\nhold\nran npm test => 12 passed\nran npm run e2e => 3 passed\nsay It is green, and all of it stands where it stood before.\nwait"));
         s.until("it is red", |s| s.says(".told-now:not(.bye)").contains("1 failed"));
         s.run(1500.0);
         let red = s.all(".told-does")[5];
