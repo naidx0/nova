@@ -401,6 +401,12 @@ fn wants(w: &mut Write, host: HostId, thing: ThingId, is: ToDo) -> Result<()> {
     w.keep(ORDERS, id, Some(&Kept { host, thing, is }))
 }
 
+/// When that was, by the clock of this computer.
+fn made(order: Uuid) -> Option<Ms> {
+    let (seconds, nanos) = order.get_timestamp()?.to_unix();
+    Some(seconds as Ms * 1_000 + Ms::from(nanos / 1_000_000))
+}
+
 /// What waits there and makes it work. A stop leaves these behind.
 fn works_on(is: &ToDo) -> bool {
     match is {
@@ -513,6 +519,11 @@ fn shows(w: &mut Write, thing: ThingId, far: &Far) -> Result<()> {
         if let ToDo::Stop { instead, .. } = &it.is {
             left.extend(instead.iter().copied());
         }
+    }
+    // What a Stop takes back went out perhaps, and then it is at work there, unless nobody got there any more when it was made.
+    let perhaps = |id: &Uuid| far.on.away.zip(made(*id)).is_none_or(|(since, at)| at <= since);
+    if !row.busy() && waits.iter().any(|(id, _)| left.contains(id) && perhaps(id)) {
+        row.mark = Mark::Working { work: Work::Think };
     }
     for (id, it) in waits {
         match it.is {
