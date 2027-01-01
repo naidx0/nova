@@ -1,0 +1,67 @@
+# lib/ui of StencilKit at b95936d41: see README.md.
+[package]
+name = "stencil-ui"
+description = "Retained UI toolkit: document tree, CSS cascade, layout, paint and layers, events, animation, scrolling and text input."
+version = "0.1.0"
+edition = "2024"
+publish = false
+authors = ["Stencil Labs, Inc."]
+license = "MIT"
+autotests = false
+
+[features]
+default = ["capture"]
+reduce-transparency = ["stencil-css/reduce-transparency"]
+# Screenshots (`stencil_ui::screenshot`, `Ui::screenshot`): the document as
+# it shows, rendered offscreen at the next paint and read back from the GPU.
+# On by default; apps taking screenshots enable it explicitly.
+capture = []
+# Introspection only devtools use: cascade traces (`Document::cascade`),
+# animation listing (`Document::animations`), the accessibility audit
+# (`a11y::audit`) and the restyle/layout work trace (`WorkTrace`).
+inspect = []
+# Value types sent by developer tools. Keys keep both slot and generation.
+serde = ["dep:serde", "slotmap/serde", "stencil-css/serde", "stencil-input/serde", "stencil-math/serde", "stencil-gfx/serde"]
+# Embeds `sheet!` stylesheets as shipping builds (`cfg(stencil_shipping)`) do:
+# without comments and without their source file, which devtools' save and
+# `css reload` need. Off by default.
+strip-css = []
+
+[dependencies]
+stencil-filetype = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+stencil-hash = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+accesskit = { version = "0.25.2" }
+bytemuck = { version = "1.25.2", features = ["derive", "extern_crate_alloc"] }
+flume = { version = "0.12.0", default-features = false, features = ["select", "async"] }
+hashbrown = { version = "0.17.1" }
+parking_lot = { version = "0.12.5" }
+serde = { version = "1.0.229", features = ["alloc", "derive", "rc"], optional = true }
+slotmap = { version = "1.1.1" }
+smallvec = { version = "1.16", features = ["union", "const_generics"] }
+stencil-color = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+stencil-css = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+stencil-encoding = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+stencil-gfx = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+stencil-i18n = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+stencil-image = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+stencil-input = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+stencil-layout = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+stencil-macros = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+stencil-math = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+stencil-media = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+stencil-path = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+stencil-svg = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+stencil-xml = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+stencil-svg-gfx = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+stencil-text = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685", features = ["gfx"] }
+stencil-textbuf = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+stencil-thread = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+tiny-skia = { version = "0.12.0" }
+tracing = { version = "0.1.44", default-features = false, features = ["std", "attributes"] }
+web-time = { version = "1.1.0" }
+
+[build-dependencies]
+stencil-cfg = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+
+[lints.rust]
+unexpected_cfgs = "allow"

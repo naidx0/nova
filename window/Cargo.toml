@@ -252,6 +252,8 @@ x11rb = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd3
 # An emoji in a drawing made the kit keep a copy of its whole font, 192 MB: `vendor/stencil-text/README.md`.
 [patch."https://github.com/stencil-hq/tern"]
 stencil-text = { path = "vendor/stencil-text" }
+# What keeps the sheets of a window, for a change of ours: `vendor/stencil-ui/README.md`.
+stencil-ui = { path = "vendor/stencil-ui" }
 # What draws the window, for a change of ours: `vendor/stencil-gfx/README.md`.
 stencil-gfx = { path = "vendor/stencil-gfx" }
 # What draws Markdown, for a change of ours: `vendor/stencil-markdown-view/README.md`.
