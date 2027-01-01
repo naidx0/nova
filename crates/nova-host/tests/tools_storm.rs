@@ -295,6 +295,17 @@ fn compare(seed: u64, w: &Window, truth: &Truth, log: &[String], stopped: &BTree
                 println!("ITEM {:?} {:?} {:?}", i.n, i.run, i.body);
             }
         }
+        if matches!(all[0].2, Sent::NotSent | Sent::TakenBack) && times + along != 0 {
+            println!("SEEN {token} {:?} by {:?} in {:?} heard {times} along {along}", all[0].2, all[0].1, w.things.get(&all[0].0).map(|t| &t.name));
+            for (n, l) in log.iter().enumerate() {
+                if l.contains(*token) {
+                    println!("LOG {n} {l}");
+                }
+            }
+            for i in w.all(all[0].0) {
+                println!("ITEM {:?} {:?} {} {:?}", i.n, i.run, i.at, i.body);
+            }
+        }
         match all[0].2 {
             Sent::Taken if along == 1 => assert!(times <= 1, "seed {seed}: {token} was heard {times} times"),
             Sent::Taken => assert_eq!(times, 1, "seed {seed}: {token} was taken"),
@@ -341,9 +352,12 @@ fn compare(seed: u64, w: &Window, truth: &Truth, log: &[String], stopped: &BTree
     for Answered { thing, ask, act, words } in answers {
         let ok = w.done.iter().any(|(id, outcome)| id == act && *outcome == Outcome::Ok);
         let end = format!("My answer: {words}");
-        // Each is the last line of its own message. Only the answers to what stood open over a break go together in one.
-        let said =
-            |i: &Item| if let Body::Said(s) = &i.body { s.text.lines().filter(|l| *l == end).count() } else { 0 };
+        // Each is the last line of its own message. Only the answers to what stood open over a break go together in one. What
+        // Nova says again after an end, as it may not have reached the agent, is none of its own.
+        let said = |i: &Item| match &i.body {
+            Body::Said(s) if s.by != Who::Agent(i.thing) => s.text.lines().filter(|l| *l == end).count(),
+            _ => 0,
+        };
         let later = w.all(*thing).map(said).sum::<usize>();
         let end = format!("The person answers: {words}");
         let into = results.iter().filter(|said| said.ends_with(&end)).count();
@@ -381,3 +395,19 @@ async fn what_agents_do_with_each_other_happens_once_however_often_the_host_dies
 async fn the_same_with_other_luck() {
     storm(seed() + 1000).await;
 }
+
+macro_rules! often {
+    ($($name:ident $seed:expr),*) => { $(
+        #[tokio::test]
+        async fn $name() {
+            storm($seed).await;
+        }
+    )* };
+}
+
+fn any(n: u64) -> u64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    (now * 8 + n) % 1_000_000
+}
+
+often!(often_a 43, often_b 43, often_c 43, often_d any(0), often_e any(1), often_f any(2), often_g any(3), often_h any(4));
