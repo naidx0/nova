@@ -71,8 +71,18 @@ enum Answer {
     Guests(Vec<(EndpointId, ThingId)>),
     /// Its key lies where only the person can open it.
     Closed,
-    Words(Zeroizing<String>),
-    Link(Zeroizing<String>),
+}
+
+impl Answer {
+    /// Words, or the link behind them. It goes as an invitation without digits: a window of before reads no new answer.
+    fn line(text: &str) -> Self {
+        Self::Invitation(text.into(), Default::default())
+    }
+
+    fn into_line(self) -> io::Result<Zeroizing<String>> {
+        let Self::Invitation(text, _) = self else { return Err(refused(())) };
+        Ok(Zeroizing::new(text))
+    }
 }
 
 impl Answer {
@@ -181,8 +191,8 @@ impl Control {
 
     /// Four words that lead to the link of the code that is open now. They are good as long as this is kept.
     pub async fn words(&self) -> io::Result<Shown> {
-        let (Answer::Words(text), _line) = self.ask(Ask::Words).await? else { return Err(refused(())) };
-        Ok(Shown { text, _line })
+        let (answer, _line) = self.ask(Ask::Words).await?;
+        Ok(Shown { text: answer.into_line()?, _line })
     }
 
     pub async fn cancel(&self) -> io::Result<()> {
@@ -195,9 +205,7 @@ impl Control {
     pub async fn pair(&self, link: &str, digits: &str) -> io::Result<EndpointId> {
         if Words::read(link).is_ok() {
             six(digits)?;
-            let Answer::Link(link) = self.hears_why(Ask::Find(Zeroizing::new(link.into()))).await? else {
-                return Err(refused(()));
-            };
+            let link = self.hears_why(Ask::Find(Zeroizing::new(link.into()))).await?.into_line()?;
             return self.by_link(&link, digits).await;
         }
         self.by_link(link, digits).await
@@ -492,7 +500,7 @@ impl Service {
                 let words = Words::read(&said).map_err(refused)?;
                 let device = self.opened(true).await?;
                 match words::finds(device, words, words::today()).await {
-                    Ok(link) => Answer::Link(link),
+                    Ok(link) => Answer::line(&link),
                     Err(_) if !online(device).await => return Err(Unpaired::Offline.into()),
                     Err(error) => return Err(error),
                 }
@@ -558,7 +566,7 @@ impl Service {
                 return timeout(WAIT, send(&mut *local, no)).await.map_err(gone)?;
             }
         };
-        let said = timeout(WAIT, send(&mut *local, Answer::Words(words.text()))).await;
+        let said = timeout(WAIT, send(&mut *local, Answer::line(&words.text()))).await;
         let open = async {
             while matches!(device.invited(), Ok((last, Invited::Open)) if last == mine) {
                 sleep(LOOKS).await;
