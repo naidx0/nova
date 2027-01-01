@@ -628,7 +628,7 @@ def main():
     ask.add_argument("--scrolls", action="store_true")
     ask.add_argument("--streams", action="store_true")
     ask.add_argument("--draws", action="store_true")
-    ask.add_argument("--opens", action="store_true")
+    ask.add_argument("--opens", nargs="?", type=int, const=0, help="so many rounds, without a number 8 at the most")
     ask.add_argument("--kinds", default="cold,warm,warm-2000")
     ask.add_argument("--rest", nargs="?", const="front,behind,away,shut,terminal,server")
     ask.add_argument("--seconds", type=int, default=60)
@@ -673,9 +673,9 @@ def main():
         if ask.streams:
             import streams
             return streams.by_turns(programs, ask.rounds)
-        if ask.opens:
+        if ask.opens is not None:
             import opens
-            opens.by_turns(programs, min(ask.rounds, 8))
+            opens.by_turns(programs, ask.opens or min(ask.rounds, 8))
             # Both in one job, so that the two programs are built once.
             if not ask.holds: return
         if ask.scrolls:
