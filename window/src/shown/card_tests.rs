@@ -438,6 +438,30 @@ fn put_away_and_opened_again_nothing_jumps_and_its_head_stays_in_sight() {
     }
 }
 
+/// Opened again it stands over the box as a whole wherever it has the room, with some air between the two, also when it would
+/// end only a few points under it: once its agent goes on, a line over the box takes some of the room that it had.
+#[test]
+fn opened_again_all_of_it_stands_over_the_box() {
+    for (high, waits) in [(790.0, true), (770.0, true), (760.0, true), (770.0, false)] {
+        let mut s = asks_in([400.0, high]);
+        let all = [".row-answer p", ".ask-card"].map(|it| s.all(it)[0]);
+        let works = |s: &Screen| !s.window.nova.desk.running().is_empty();
+        ways(&mut s, NOT_NOW, all);
+        if waits {
+            s.until("its agent goes on", works);
+            s.run(600.0);
+        }
+        let way = ways(&mut s, ".ask-away", all);
+        no_jump(&way, &format!("{high}, {waits}"));
+        s.until("its agent goes on", works);
+        s.run(600.0);
+        let ([_, top, _, tall], from) = (s.rect(all[1]), s.rect(s.one(".talk-scroll"))[1]);
+        let to = s.rect(s.one(".dock"))[1];
+        assert!(from + 12.0 + tall + 8.0 <= to, "{high}, {waits}: it has room: {from}, {tall}, {to}");
+        assert!(top >= from + 11.0 && top + tall <= to - 7.0, "{high}, {waits}: {top} and {tall} in {from} to {to}");
+    }
+}
+
 /// Sent, the open one closes into its line and those under it come up, with all that stands under the card.
 #[test]
 fn sent_its_lines_come_together_and_nothing_jumps() {
