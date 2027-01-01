@@ -190,6 +190,11 @@ pub fn pressed(nova: &mut Nova, does: &Press) {
 }
 
 fn goes(nova: &mut Nova, does: &Press, press: impl FnOnce(&mut Through, &mut Desk) -> Then) {
+    if let Press::Write(id) = does
+        && super::letter::begins_at_card(nova, *id)
+    {
+        return;
+    }
     // An answer that is pressed in a letter leaves the keys at the letter.
     change(nova, |page, _| page.at = page.open.filter(|it| matches!(it, super::At::Talk(_))));
     answers(nova, press);

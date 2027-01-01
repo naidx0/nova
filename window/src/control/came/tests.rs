@@ -11,6 +11,7 @@ mod met;
 pub mod pulled;
 mod put;
 mod smooth;
+mod writes;
 
 /// Something came in from outside.
 fn is_there(d: &Desk) -> bool {

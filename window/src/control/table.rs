@@ -19,7 +19,7 @@ use nova_model::{Decided, DecisionId, MAIL, Ms, Pick, ThingId};
 use stencil_kit::MenuItem;
 use stencil_ui::{Document, Event, ExitTransition, ItemSelection, NodeId, PointerButton, Tag, ui};
 
-use super::{At, Mine, Only, Page, agents, beside, came, change, connect, connected, inbox, row, sifts};
+use super::{At, Mine, Only, Page, agents, beside, came, change, connect, connected, inbox, letter, row, sifts};
 use crate::clock;
 use crate::float::{self, Under};
 use crate::gives::{self, Given};
@@ -288,7 +288,9 @@ fn parts<'a>(d: &'a Desk, page: &Page, all: Vec<(usize, &'a One)>) -> Vec<Part<'
     }
     if page.asks_here() {
         let held = |at: &Asked| page.held.as_ref().is_none_or(|it| it.asks.contains(at));
-        let asks = asked(d, page).filter(held);
+        // The letter that one reads stands there as a talk already, also when an answer to it was begun.
+        let open = came::open_card(d, page).map(|id| Asked::Need(Need::Decision(id)));
+        let asks = asked(d, page).filter(held).filter(|at| Some(*at) != open);
         let asks = asks.filter_map(|at| of_asks(d, page, Slot::Asks(at), at));
         lines.extend(asks.filter(|it| comes(d, page, it)));
     }
@@ -1007,6 +1009,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
         <div class="mail-table">
             if small { <div>{|doc: &mut Document, at| sifts::chips(doc, at, nova, page)}</div> } else { <div>{|doc: &mut Document, at| came::head(doc, at, nova, page)}</div> }
             if !works && !small { <div>{|doc: &mut Document, at| head(doc, at, nova, page)}</div> }
+            <div>{|doc: &mut Document, at| letter::rows(doc, at, nova, page)}</div>
             // Nothing moves away from under the pointer.
             <div class="mail-list scrolls soft-end" on:pointerenter={|doc: &mut Document, ev: &mut Event| stands(doc, ev, |n, held| { n.act(|d| d.hold_needs(held)); if !held { points(n, None) } })} on:pointerleave={|doc: &mut Document, ev: &mut Event| {
                 leaves(doc, ev);
@@ -1248,6 +1251,9 @@ fn answers(nova: &mut Nova, is: Is, of: About, it: &Reply) {
         // Words to somebody are read once more in their field, and go from there.
         Act::Press(Press::Write(id) | Press::Send(id)) => {
             let id = *id;
+            if letter::begins_at_card(nova, id) {
+                return;
+            }
             shows_beside(nova, is);
             inbox::pressed(nova, &Press::Write(id));
             change(nova, |page, d| page.through.takes_likely(d, id));

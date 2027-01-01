@@ -45,6 +45,7 @@ mod waits;
 mod weighs;
 mod whence;
 mod works;
+mod wrote;
 
 #[test]
 fn every_file_is_in_it() {

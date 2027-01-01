@@ -22,6 +22,7 @@ pub mod connected;
 pub mod goes;
 pub mod inbox;
 pub mod itself;
+pub mod letter;
 pub mod library;
 pub mod looks;
 pub mod may;
@@ -70,6 +71,7 @@ use nova_desk::works::{Sum, Want};
 use nova_desk::{Added, Desk, Over, Show, View};
 use nova_model::brain::{DoTalk, Look, Which};
 use nova_model::tools::{Deed, DoHere, Lead, Place};
+use nova_model::wrote::Begins;
 use nova_model::{DecisionId, HostId, Memory, MemoryId, Ms, RoutineId, RuleId, ServerId, ThingId, routines::DoRoutine};
 use stencil_ui::input::selection_text;
 use stencil_ui::{Document, Event, Key, NodeId, ScrollBehavior, ScrollBlock, Sheet, sheet, ui};
@@ -139,6 +141,8 @@ pub enum At {
     Agent(ThingId),
     /// It came in.
     Talk(Id),
+    /// The person writes it, and it stands by itself.
+    Letter(Uuid),
     /// Several letters of one sender that need nothing.
     Same(u64),
     /// It was decided, by the person or by a rule.
@@ -255,6 +259,7 @@ pub struct Page {
     typed: bool,
     /// Words that one began to a question of an agent, or to Nova about a letter, by what they are about.
     begun: HashMap<String, String>,
+    letter: letter::Writing,
     /// The sentence whose field is there, and what stands in it.
     writing: Option<writing::Writing>,
     /// What one said to remember and an engine did not take. The last one stands in the field for a new sentence.
@@ -410,7 +415,8 @@ impl Page {
             (self.at, self.open) = (self.at.map(shown), self.open.map(shown));
             let agents = self.places(d);
             let written = self.writes_to.as_ref().map(|it| At::Talk(it.id));
-            let there = |at: &At| lines.has(*at) || agents.contains(at) || written == Some(*at);
+            let writes = |at: &At| matches!(at, At::Letter(id) if d.letter(*id).is_some_and(|it| it.is_draft()));
+            let there = |at: &At| lines.has(*at) || agents.contains(at) || written == Some(*at) || writes(at);
             let (at, open) = (self.at.filter(there), self.open.filter(there));
             let chosen = std::mem::take(&mut self.chosen).into_iter().map(|id| d.came().shown(id));
             let chosen = chosen.filter(|id| there(&At::Talk(*id))).collect();
@@ -568,7 +574,7 @@ impl Page {
 
     /// One thing of the Inbox has the page.
     fn reading(&self) -> bool {
-        matches!(self.open, Some(At::Talk(_)))
+        matches!(self.open, Some(At::Talk(_) | At::Letter(_)))
             || self.mail && self.reads && self.through.open().is_some_and(|at| self.asks(at))
     }
 
@@ -1002,6 +1008,9 @@ pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
         Some(Key::Delete | Key::Backspace) if here("#take-all") && !elsewhere => Key::Char('e'),
         Some(Key::Delete | Key::Backspace) if here(".knows.here") && !elsewhere => Key::Delete,
         Some(Key::Char('/')) if set.is_none() && (small || here(came::FIELD) || here("#find-made")) => Key::Char('/'),
+        Some(Key::Char(c)) if set.is_none() && here(".mail") && "crfa".contains(c.to_ascii_lowercase()) => {
+            Key::Char(c.to_ascii_lowercase())
+        }
         Some(Key::Char(c)) if small && "ag".contains(c.to_ascii_lowercase()) => Key::Char(c.to_ascii_lowercase()),
         Some(Key::Char(c)) if "jkezuxls".contains(c.to_ascii_lowercase()) => Key::Char(c.to_ascii_lowercase()),
         // Other letters are not for the box that is behind the settings.
@@ -1030,6 +1039,10 @@ fn undoes_last(nova: &mut Nova) -> bool {
         let came = nova.desk.undoes_came().filter(|_| page.list == List::Inbox);
         came.max(asks).filter(|it| gone.is_none_or(|gone| gone <= *it))
     };
+    if let Some((_, id)) = letter::held(&nova.desk).filter(|it| last.is_none_or(|last| last <= it.0)) {
+        letter::takes_back(nova, id);
+        return true;
+    }
     last.into_iter().for_each(|at| undoes(nova, at));
     last.is_some()
 }
@@ -1072,6 +1085,10 @@ fn pressed(nova: &mut Nova, key: Key, more: bool) {
     let takes_back = matches!(key, Key::Char('z' | 'u'));
     if takes_back && undoes_last(nova) {
         return;
+    }
+    let mail = nova.see::<Mine>().0.borrow().mail;
+    if mail && key == Key::Char('c') {
+        return letter::new(nova);
     }
     let (list, asks) = {
         let page = nova.see::<Mine>().0.borrow();
@@ -1264,8 +1281,18 @@ fn in_table(nova: &mut Nova, key: Key, more: bool) -> bool {
             beside::gives(nova, is);
             return true;
         }
-        (Key::Char('a'), Some(is)) => {
-            beside::answers(nova, is);
+        (Key::Char(c @ ('r' | 'a' | 'f')), Some(is)) => {
+            let small = beside::session(nova).is_some();
+            let how = match c {
+                'f' => Begins::Forward,
+                'a' if !small => Begins::All,
+                _ => Begins::Answer,
+            };
+            match letter::of_line(&nova.desk, is) {
+                of @ Some(_) => _ = letter::begins(nova, how, of),
+                None if small && c == 'a' => beside::answers(nova, is),
+                None => return false,
+            }
             return true;
         }
         // Its places stand only in the whole Inbox.
@@ -1327,6 +1354,8 @@ fn enter(nova: &mut Nova) {
             change(nova, |page, _| page.toggle(at))
         }
         Some(At::Agent(id)) => visit(nova, id, None),
+        // It has the keys itself.
+        Some(At::Letter(_)) => {}
         Some(At::Sentence(id)) => write(nova, Field::Sentence(id)),
         Some(At::Routine(id)) => write(nova, Field::Routine(id)),
         Some(At::Rule(id)) => write(nova, Field::Rule(id)),
@@ -1470,6 +1499,11 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
             nova.act(Desk::find_again);
         }
     }
+    // What one writes is kept wherever one goes meanwhile.
+    if nova.desk.writing_due().is_some_and(|at| at <= now) {
+        nova.act(Desk::writing_turn);
+    }
+    let writes = nova.desk.writing_due();
     if only == Some(Only::Memory) && nova.desk.front() == View::Control && nova.desk.given_due() {
         nova.act(Desk::ask_given);
     }
@@ -1494,6 +1528,12 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
             nova.act(Desk::look_at_came);
         }
         came = nova.desk.came_due().into_iter().chain(nova.desk.came().just.as_ref().map(|it| it.until)).min();
+    } else if nova.desk.has_letter_going() {
+        // Whoever pressed Send hears also elsewhere when it did not go.
+        if nova.desk.came_due().is_some_and(|at| at <= now) {
+            nova.act(Desk::look_at_came);
+        }
+        came = nova.desk.came_due();
     }
     // The rows of the services say how much of them is in the Inbox, and the settings who sorts it.
     if matches!(list, List::Connected | List::General) && nova.desk.over() == Over::Settings {
@@ -1502,7 +1542,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         }
         came = nova.desk.came_due();
     }
-    let came = came.map(|at| nova.clock + (at - now).max(0) as f64 / 1000.0);
+    let came = came.into_iter().chain(writes).min().map(|at| nova.clock + (at - now).max(0) as f64 / 1000.0);
     let still = nova.see::<Mine>().0.borrow().own.turn();
     if still.is_some_and(|at| at <= nova.clock) {
         own::keeps(nova);
@@ -1740,6 +1780,7 @@ impl Area for Control {
                 }
                 </div>
                 <div class="inbox-bar">
+                    if d.writing().any(letter::is_going) { <div>{|doc: &mut Document, at| letter::goes(doc, at, nova)}</div> }
                     if d.came().just.is_some() { <div>{|doc: &mut Document, at| came::undo(doc, at, nova)}</div> }
                     if page.has_taken() { <div>{|doc: &mut Document, at| table::taken(doc, at, nova, page)}</div> }
                     if !page.picked.is_empty() { <div>{|doc: &mut Document, at| agents::chosen(doc, at, nova, page)}</div> }
