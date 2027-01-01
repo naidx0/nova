@@ -235,8 +235,10 @@ impl Desk {
 
     /// Whoever was in there is so no more, whatever was heard of it. Nobody knows who is, until its program says it.
     pub fn has_gone(&mut self, h: usize, agent: &str) {
-        let info = self.hosts[h].agents.iter_mut().find(|it| it.name == agent);
-        info.into_iter().for_each(|it| it.signed_in = None);
+        if let Some(it) = self.hosts[h].agents.iter_mut().find(|it| it.name == agent) {
+            it.signed_in = None;
+            it.accounts.iter_mut().flat_map(|it| &mut it.all).for_each(|it| it.signed_in = None);
+        }
         self.another_is_in(h, agent);
     }
 

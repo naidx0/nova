@@ -335,10 +335,27 @@ impl Desk {
     pub(crate) fn heard_signed(&mut self, h: usize, it: Signed) {
         self.signed_said += u64::from(here(self) == Some(h));
         let host = &mut self.hosts[h];
-        if !host.room() && host.signed.as_ref() != Some(&it) {
-            (host.signed, host.changed, self.carries) = (Some(it), true, true);
-            self.show(Show::Control);
+        if host.room() || host.signed.as_ref() == Some(&it) {
+            return;
         }
+        let waited = |out: &&SignOut| {
+            let mut had = host.signed.iter().flat_map(|it| &it.outs);
+            Some(out.on) == host.id && had.any(|had| had.waits() && (had.on, &had.of) == (out.on, &out.of))
+        };
+        let done: Vec<_> = it.outs.iter().filter(|out| out.done).filter(waited).map(|out| out.of.clone()).collect();
+        (host.signed, host.changed, self.carries) = (Some(it), true, true);
+        // What it said of them was before that.
+        let agents =
+            done.iter().filter_map(|of| if let OutOf::Account(key) = of { Some(of_account(key).0) } else { None });
+        for agent in agents.collect::<BTreeSet<_>>() {
+            self.has_gone(h, agent);
+        }
+        if done.contains(&OutOf::Github) {
+            self.hosts[h].github = None;
+            self.hosts[h].health.remove(&Part::Github);
+            self.check_now(h, Part::Github);
+        }
+        self.show(Show::Control);
     }
 
     /// Each computer that is here gets the words that it lacks, once for each time that it is reached. An older Nova does not
