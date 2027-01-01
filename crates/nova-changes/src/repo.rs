@@ -5,6 +5,7 @@
 
 use crate::{
     came,
+    copy::is_new,
     git::{Program, Result, Talk, complaint, no},
     here::{Here, Said},
     index,
@@ -19,7 +20,8 @@ use std::{
     fs::{self, File, Metadata},
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock, Mutex},
+    sync::{Arc, LazyLock, Mutex, OnceLock},
+    thread,
     time::{Duration, SystemTime},
 };
 use uuid::Uuid;
@@ -32,6 +34,8 @@ const ALL: u64 = 512 << 20;
 const FILES: usize = 20_000;
 /// Git is asked for the old names of so many new files one by one, and above that for its whole list.
 const NAMED: usize = 64;
+/// From so many on, the first files of a folder without git go into one pack.
+const PACKS: usize = 10;
 /// A tree in which nothing is, with names of 40 letters and of 64. Git knows both without having them.
 const EMPTY: [&str; 2] =
     ["4b825dc642cb6eb9a060e54bf8d69288fbee4904", "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"];
@@ -72,6 +76,8 @@ const BUILT: &str = " target node_modules .venv venv dist build .next .turbo .gr
 static INDEX: LazyLock<PathBuf> = LazyLock::new(|| format!("index-{}", std::process::id()).into());
 
 pub struct Repo {
+    /// Whether this git is one of the newer ones, for all folders.
+    newer: Arc<OnceLock<bool>>,
     pub root: PathBuf,
     /// Nothing when the folder is no repository.
     pub git_dir: Option<PathBuf>,
@@ -146,7 +152,7 @@ impl Repo {
         home.join(Uuid::new_v5(&Uuid::NAMESPACE_URL, root.to_string_lossy().as_bytes()).to_string())
     }
 
-    pub fn open(folder: &Path, git: &Path, home: &Path) -> Result<Self> {
+    pub fn open(folder: &Path, git: &Path, home: &Path, newer: Arc<OnceLock<bool>>) -> Result<Self> {
         let finds = || {
             let plain = Program::new(git.into(), folder).reads_none();
             let ask = "rev-parse --path-format=absolute --show-toplevel --absolute-git-dir --git-path objects --git-path index";
@@ -225,6 +231,7 @@ impl Repo {
         }
         let apart = project.map(|_| vec![]);
         Ok(Self {
+            newer,
             root,
             git_dir,
             own,
@@ -253,6 +260,12 @@ impl Repo {
     /// The tree in which nothing is, by a name as long as this one.
     pub fn empty(like: &str) -> String {
         EMPTY[usize::from(like.len() == 64)].to_owned()
+    }
+
+    /// The same in the names of a git folder that Nova made.
+    fn empty_of_own(&self) -> String {
+        let long = fs::read_to_string(self.own.join("git/config")).is_ok_and(|it| it.contains("sha256"));
+        EMPTY[usize::from(long)].to_owned()
     }
 
     /// What all checkouts of this repository have together.
@@ -350,13 +363,13 @@ impl Repo {
         if !take.is_empty() {
             self.known.tree = None;
             self.goes(&take);
-            // Before git reads the first file, so that it is known what it starts for one.
-            self.converts()?;
             self.take(&mut take, &mut locked)?;
             self.keep_raw(&take)?;
         }
         let tree = match self.known.tree.take() {
             Some(tree) => tree,
+            // Nothing lies there, and git knows that without a question.
+            None if self.git_dir.is_none() && !mine.is_file() => self.empty_of_own(),
             None => self.mine.word(&["write-tree", "--missing-ok"])?,
         };
         self.known.tree = Some(tree.clone());
@@ -556,25 +569,36 @@ impl Repo {
     }
 
     /// Brings Nova's index up to date for these.
-    fn take(&self, paths: &mut Vec<String>, locked: &mut BTreeSet<String>) -> Result<()> {
-        let take = |paths: &[String]| {
-            // Stream large files into a pack in one pass. Keep Git's normal threshold for diffs.
-            let ask = [
-                "-c",
-                "core.bigFileThreshold=8m",
-                "-c",
-                "pack.compression=1",
-                "update-index",
-                "-z",
-                "--add",
-                "--remove",
-                "--replace",
-                "--stdin",
-            ];
-            self.mine
-                .run(&ask, &paths.iter().flat_map(|p| [p.as_bytes(), b"\0"]).flatten().copied().collect::<Vec<_>>())
+    fn take(&mut self, paths: &mut Vec<String>, locked: &mut BTreeSet<String>) -> Result<()> {
+        // Windows needs a millisecond to make a file, and git makes one of each that it writes. So the first ones of a folder without
+        // git go into one pack. Only the first: on that way git does not make young again what it finds there, and then the clearing
+        // could take away what a turn needs (`clear.rs`).
+        let first = self.git_dir.is_none() && paths.len() >= PACKS && self.has_nothing();
+        // Before git reads the first file, so that it is known what it starts for one. Both are asked at once: each takes a while.
+        let (git, newer) = (self.mine.path.clone(), self.newer.clone());
+        let (converts, packs) = thread::scope(|all| {
+            let new = first.then(|| all.spawn(move || is_new(&git, &newer)));
+            (self.converts(), new.is_some_and(|it| it.join().unwrap_or(false)))
+        });
+        let converts = converts?;
+        let take = |paths: &[String], how: &[&str]| {
+            let more = ["-c", "pack.compression=1", "update-index", "-z", "--add", "--remove", "--replace", "--stdin"];
+            let paths: Vec<u8> = paths.iter().flat_map(|p| [p.as_bytes(), b"\0"]).flatten().copied().collect();
+            self.mine.run(&[how, &more].concat(), &paths)
         };
-        if take(paths).is_ok() {
+        // Stream large files into a pack in one pass. Keep Git's normal threshold for diffs.
+        let usual = ["-c", "core.bigFileThreshold=8m"];
+        // What git turns into another form goes into none, and with `core.autocrlf` it says so of every text.
+        let all = ["-c", "core.bigFileThreshold=1", "-c", "core.autocrlf=false"];
+        let mut rest = None;
+        if packs {
+            let (stay, others): (Vec<_>, Vec<_>) = paths.iter().cloned().partition(|it| self.stays(it, converts));
+            if stay.len() >= PACKS && take(&stay, &all).is_ok() {
+                rest = Some(others);
+            }
+        }
+        let left = rest.as_ref().unwrap_or(paths);
+        if left.is_empty() || take(left, &usual).is_ok() {
             return Ok(());
         }
         // One that another program holds would keep all others out.
@@ -586,7 +610,23 @@ impl Repo {
             }
             !held
         });
-        take(paths).map(drop)
+        take(paths, &usual).map(drop)
+    }
+
+    /// Nova has written nothing of this folder yet.
+    fn has_nothing(&self) -> bool {
+        fs::read_dir(self.own.join("objects")).is_ok_and(|all| all.flatten().all(|it| it.file_name() == "info"))
+    }
+
+    /// Git can read this file and keeps it as it lies there. With `core.autocrlf` (`converts`) that is one in which the sign is not
+    /// that git looks for, and one that is no text.
+    fn stays(&self, path: &str, converts: bool) -> bool {
+        let place = self.place(path);
+        let Ok(about) = fs::symlink_metadata(&place) else { return false };
+        if !about.is_file() || !converts {
+            return about.is_file() && File::open(place).is_ok();
+        }
+        about.len() <= 8 << 20 && fs::read(place).is_ok_and(|it| !it.contains(&b'\r') || it.contains(&0))
     }
 
     pub fn set_to(&self, name: &str) -> Result<Option<String>> {
