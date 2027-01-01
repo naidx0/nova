@@ -372,6 +372,33 @@ fn no_still_outlives_the_next_picture() {
     has(&w, "whoever comes late", at, ground, false);
 }
 
+/// A window that drew nothing for a moment has two changes for its next picture. Behind that the places of both show what it has,
+/// until somebody can see it: what lies there for the first change is none of a picture before.
+#[test]
+fn two_changes_that_go_out_with_one_picture_both_wait_until_it_is_seen() {
+    let Some(w) = world() else { return };
+    let [left, right] = [room(30, 40, 18, 16), room(90, 40, 18, 16)];
+    let (goes, comes) = (half(&w, left), half(&w, right));
+    let ground = |_: i32, _: i32| [GROUND; 3];
+    w.shows(&[&goes]);
+    w.lives(150);
+    let first = w.over.changes(&[], vec![goes], vec![], true);
+    let second = w.over.changes(&[&comes], vec![], vec![], true);
+    let picture = w.picture(dots(0));
+    first.0.unwrap()(&picture);
+    second.0.unwrap()(&picture);
+    first.1.unwrap()();
+    second.1.unwrap()();
+    w.lives(150);
+    has(&w, "nobody has seen it yet", left, dots(0), false);
+    has(&w, "nobody has seen it yet", right, dots(0), true);
+    first.2.unwrap()();
+    second.2.unwrap()();
+    w.lives(150);
+    has(&w, "once it is there", left, ground, false);
+    has(&w, "once it is there", right, ground, true);
+}
+
 /// A sign that goes again, and one that comes again, while the pictures before are still on their way. What the newest of them
 /// has is what one sees, and once that one is there nothing of an older one is left, whoever says so first.
 #[test]
