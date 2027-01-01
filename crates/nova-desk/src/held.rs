@@ -39,7 +39,8 @@ impl Held {
 
 #[derive(Default)]
 pub(crate) struct Rows {
-    all: HashMap<Uuid, Held>,
+    /// Each lies beside its place: a row has 1.6 KB, and a table up to twice as many places as rows.
+    all: HashMap<Uuid, Box<Held>>,
     by: By,
     /// What went in or out that the list of the settled ones is made of, and what says who helps whom.
     turns: Turns,
@@ -205,21 +206,21 @@ fn is_fresh(it: &Thing) -> bool {
 impl Rows {
     pub fn insert(&mut self, id: Uuid, mut held: Held) -> Option<Held> {
         let old = self.all.remove(&id);
-        self.turned(old.as_ref(), Some(&held));
+        self.turned(old.as_deref(), Some(&held));
         held.turn = self.turns.all;
         if let Some(old) = &old {
             self.by.goes_out(id, old);
         }
         self.by.goes_in(id, &held);
-        self.all.insert(id, held);
-        old
+        self.all.insert(id, Box::new(held));
+        old.map(|it| *it)
     }
 
     pub fn remove(&mut self, id: &Uuid) -> Option<Held> {
         let old = self.all.remove(id)?;
         self.turned(Some(&old), None);
         self.by.goes_out(*id, &old);
-        Some(old)
+        Some(*old)
     }
 
     /// All that is on one computer is on the other from now on.
@@ -256,11 +257,11 @@ impl Rows {
     /// How many places the table has, and what they take beside the rows that are in it.
     pub fn places(&self) -> (usize, usize) {
         let many = self.all.capacity();
-        (many, weighs::room::<(Uuid, Held)>(many) - weighs::room::<Held>(self.all.len()))
+        (many, weighs::room::<(Uuid, Box<Held>)>(many))
     }
 
     pub fn get(&self, id: &Uuid) -> Option<&Held> {
-        self.all.get(id)
+        self.all.get(id).map(Box::as_ref)
     }
 
     pub fn contains_key(&self, id: &Uuid) -> bool {
@@ -269,7 +270,7 @@ impl Rows {
 
     /// Every single one. Not for anything that is asked in a picture.
     pub fn iter(&self) -> impl Iterator<Item = (&Uuid, &Held)> {
-        self.all.iter().inspect(|_| self.sees())
+        self.all.iter().inspect(|_| self.sees()).map(|(id, it)| (id, &**it))
     }
 
     pub fn keys(&self) -> impl Iterator<Item = &Uuid> {
@@ -340,7 +341,7 @@ impl Rows {
 
     fn looked(&self, id: &Uuid) -> Option<&Held> {
         self.sees();
-        self.all.get(id)
+        self.get(id)
     }
 
     pub fn is_odd(&self, h: usize) -> bool {
