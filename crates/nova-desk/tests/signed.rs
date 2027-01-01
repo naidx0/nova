@@ -441,6 +441,40 @@ fn an_older_nova_hears_it_once_it_is_a_newer_one() {
     assert_eq!((it.how(&shop), it.all[STUDIO].outs_heard), (vec![How::Leaves, How::Leaves], 1));
 }
 
+/// The one here would refuse it, and the press were lost. Each that knows these words keeps them for all.
+#[test]
+fn a_press_with_an_older_engine_here_goes_to_one_that_knows_it() {
+    let mut it = All::new(3);
+    it.all[MAC].signed = None;
+    it.signs_in(ATTIC, &["shop.example"], 5);
+    it.rest();
+    it.goes_off(ATTIC);
+    let shop = site("shop.example");
+    it.app.desk.sign_out(&shop, &[ATTIC]);
+    it.rest();
+    assert_eq!((it.all[MAC].outs_heard, it.outs(STUDIO).len()), (0, 1));
+    it.comes_on(ATTIC);
+    it.does(ATTIC);
+    assert!(it.how(&shop).is_empty(), "{:?}", it.how(&shop));
+}
+
+/// Nova signs out with the command of the maker. Where there is none nobody would ever do it.
+#[test]
+fn an_agent_without_a_command_for_it_hears_no_word() {
+    let mut it = All::new(1);
+    let can = |signs_out| Can { signs_out, ..Can::default() };
+    it.all[MAC].agents = vec![
+        AgentInfo { can: can(true), ..agent("codex", "Codex", Some(true)) },
+        AgentInfo { can: can(false), ..agent("omp", "OMP", Some(true)) },
+    ];
+    it.rest();
+    for name in ["codex", "omp"] {
+        it.app.desk.sign_out(&What::Agent(name.into()), &[MAC]);
+    }
+    it.rest();
+    assert_eq!(it.says(), ["Codex: [Leaves]", "OMP: [In]"]);
+}
+
 /// A session of somebody else that one is a guest in is no computer of the person.
 #[test]
 fn nobody_else_hears_of_it() {
