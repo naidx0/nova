@@ -637,6 +637,30 @@ fn each_kind_is_solid_for_who_wants_less_transparency() {
     }
 }
 
+/// What stands in the place of glass hides what lies under it, to the last of 255: no word of the page is seen through a menu.
+#[test]
+fn without_glass_nothing_is_seen_through_what_opens() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(900.0, 700.0, 1.0);
+    s.window.ui.set_reduced_transparency(true);
+    let mut wrong = vec![];
+    for look in nova_desk::Ground::ALL {
+        s.window.nova.act(|d| _ = d.set("frame", look.key()));
+        for (kind, class) in KINDS {
+            let (behind, rows) = sheet_of(&mut s, class);
+            rows.iter().for_each(|it| s.window.ui.set_style(*it, "display: none"));
+            doc_background(&mut s, behind, "linear-gradient(to right, black 50%, white 50%)");
+            let image = s.image();
+            let [dark, white] = [220, 680].map(|x| image.pixel(x, 350).0);
+            if dark != white {
+                wrong.push(format!("{look:?}, {kind}: {dark:?} over black, {white:?} over white"));
+            }
+            s.window.ui.remove(behind);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// "Solid, all three": somebody wants less transparency, no graphics card draws it, or it is seen over Remote Desktop. While
 /// words stream there nothing in the window blurs, so a picture costs what it cost with the solid box of 0.0.10. And when that
 /// is over the glass is there again.
