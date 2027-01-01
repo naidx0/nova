@@ -212,11 +212,12 @@ pub fn finds(nova: &mut Nova) {
     });
 }
 
-/// The one that the person uses comes first: Edge is on every Windows, whoever uses it or not.
+/// The one that the person uses comes first, and Edge last: it is on every Windows, whoever uses it or not.
 fn are_here(home: &std::path::Path) -> Vec<(PathBuf, Other)> {
     let mut all: Vec<_> = others(home).into_iter().filter_map(|it| Some((program(home, it.name)?, it))).collect();
     let usual = usual(home).unwrap_or_default();
-    all.sort_by_key(|it| !usual.contains(it.1.name));
+    let by_itself = |name: &str| !cfg!(target_os = "macos") && name == "Edge";
+    all.sort_by_key(|it| (!usual.contains(it.1.name), by_itself(it.1.name)));
     all
 }
 
