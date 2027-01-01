@@ -121,7 +121,7 @@ fn of_a_computer_that_only_does_not_answer_nobody_says_that_it_is_away_or_asleep
 
     s.press("#connections");
     s.run(500.0);
-    let row = s.each(".plug-row:has(.plug-computer .gone-is)");
+    let row = s.each(".shop-yours .shop-line:has(.gone-is)");
     lacks.so("its row in Connections", row.len() == 1 && row[0].contains("Not answering"), row);
     looks(&mut lacks, &s, "Connections");
     lacks.end();

@@ -1495,6 +1495,13 @@ pub fn open(nova: &mut Nova, list: List) {
             nova.act(|d| d.go(View::Connections));
         }
         links(nova, |_, d| d.ask_server(nova_model::servers::AskServer::Plugins));
+        // Who came by key goes on by key there, and who writes meanwhile is not disturbed.
+        nova.later(|doc, _| {
+            let page = doc.query_all(".shop").ok().and_then(|all| all.first().copied());
+            if let Some(page) = page.filter(|_| doc.focused().is_none()) {
+                doc.focus(page);
+            }
+        });
         // The person can have signed out there since, or the site did it.
         return crate::pages::signed::look(nova);
     }

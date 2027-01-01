@@ -323,8 +323,19 @@ pub fn asks_what(nova: &mut Nova, name: &str) {
 /// Which plan is this agent to use?
 fn offers(nova: &mut Nova, at: usize, row: Row) {
     if let Some(it) = agent(&nova.desk, at).map(|it| it.name.clone()) {
-        first::offers(nova, &it, Under::Node(format!("does-{}", id_of(row))));
+        // In an open service the press is beside the agent there, and its line at the left may not be in sight.
+        nova.later(move |doc, _| {
+            let places = [beside(At::Connected(row)), format!("does-{}", id_of(row))];
+            let mut seen = |id: &String| doc.get_element_by_id(id).is_some_and(|it| doc.rect(it).raw().w > 0.0);
+            let under = places.iter().find(|id| seen(id)).unwrap_or(&places[1]).clone();
+            soon(doc, move |n| first::offers(n, &it, Under::Node(under)));
+        });
     }
+}
+
+/// The press of an agent in an open service.
+pub(super) fn beside(at: At) -> String {
+    format!("beside-{}", super::row::id_of(at))
 }
 
 fn choose(nova: &mut Nova, at: usize) {
