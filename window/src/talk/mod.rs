@@ -327,6 +327,8 @@ struct Eye {
     back: Cell<bool>,
     /// What the desk heard of `follows`: who reads further up keeps the place when much was missed.
     told: Cell<Option<bool>>,
+    /// There are rows before the first one that is here.
+    older: Cell<bool>,
     /// When the pointer last moved over the talk or pressed there, and at which row.
     moved: Cell<Option<(f64, RowId)>>,
     /// When the wheel last turned there, and when a key was last pressed.
@@ -529,7 +531,7 @@ impl Talk {
                         if seen.told.replace(Some(follows)) != Some(follows) {
                             soon(doc, move |n| n.act(|d| d.reads_above(thing, !follows)));
                         }
-                        if y < NEAR && most > 0.0 {
+                        if y < NEAR && most > 0.0 && seen.older.get() {
                             soon(doc, move |n| if n.desk.around(thing).older { n.act(|d| d.scrolled_up(thing)) });
                         }
                     }}>
@@ -1165,6 +1167,7 @@ impl Area for Talk {
         #[cfg(test)]
         crate::panes::tests::WORKED.set(crate::panes::tests::WORKED.get() + 1);
         self.leads = compose::leads(nova, thing);
+        self.eye.older.set(nova.desk.around(thing).older);
         let count = nova.desk.rows(thing);
         let did = if news.own::<Looks>() { nova.see::<Looks>().0.filter(|it| it.thing == thing) } else { None };
         let sent = did.is_some_and(|it| it.sent);
