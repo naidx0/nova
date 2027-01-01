@@ -885,6 +885,9 @@ async fn what_waits_at_a_limit_goes_on_when_somebody_else_signs_in_within_nova()
         w.until("it waits", |w| w.thing(thing).waits && w.thing(thing).limit.is_some()).await;
         (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (new, week(3));
         signs_in(at, &mut w).await;
+        // It began with the account of before, and could write that sign-in back over the new one.
+        before.gone().await;
+        drop(before);
         let mut after = programs.next().await;
         assert_eq!(after.resume.as_deref(), Some("a-talk"), "the same talk");
         after.answer("Here.").await;
