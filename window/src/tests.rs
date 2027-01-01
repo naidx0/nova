@@ -1155,14 +1155,6 @@ impl Screen {
         drawn(&mut self.window.ui, gpu, renderer)
     }
 
-    /// Trial: the next picture is drawn as the first one after a start.
-    #[cfg(windows)]
-    pub fn forgets_its_card(&mut self, whole: bool) {
-        self.draws = None;
-        let (gpu, renderer) = self.draws.get_or_insert_with(renders);
-        renderer.draws_whole(gpu, whole);
-    }
-
     /// The same picture again, drawn with the large programs that only a graphics card gets.
     pub fn image_of_a_card(&mut self) -> stencil_ui::gfx::Image {
         let (gpu, renderer) = self.draws.get_or_insert_with(renders);

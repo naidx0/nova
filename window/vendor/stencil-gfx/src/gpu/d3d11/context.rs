@@ -256,9 +256,7 @@ impl Immediate {
 		self.bind_indices();
 		let mut state = State::default();
 		let recorded = &commands.recorded;
-		let each = std::env::var_os("NOVA_EACH_DRAW").is_some();
 		for command in &recorded.list {
-			let from = each.then(std::time::Instant::now);
 			match command {
 				Command::Begin(index) => self.begin(shared, &recorded.passes[*index], &mut state),
 				Command::End => self.end(shared, &mut state),
@@ -305,9 +303,6 @@ impl Immediate {
 							instances.start,
 						);
 					}
-					if let Some(from) = from {
-						self.trial(shared, &state, from, count(instances));
-					}
 				},
 				Command::DrawIndexed { indices, base, instances } => {
 					let largest = state
@@ -328,71 +323,10 @@ impl Immediate {
 							instances.start,
 						);
 					}
-					if let Some(from) = from {
-						self.trial(shared, &state, from, count(instances));
-					}
 				},
 				Command::Copy(index) => self.copy(&recorded.copies[*index]),
 			}
 		}
-		if each {
-			let (n, us) = (DRAWS.swap(0, Ordering::Relaxed), TOOK.swap(0, Ordering::Relaxed));
-			println!("DRAWS {n} in one go, {:.2} ms", us as f64 / 1000.0);
-		}
-	}
-
-	/// Trial: waits for the draw that was just given, and says what it took.
-	fn trial(&mut self, shared: &Shared, state: &State<'_>, from: std::time::Instant, n: u32) {
-		use windows::Win32::Graphics::Direct3D11::{
-			D3D11_RENDER_TARGET_VIEW_DESC, D3D11_SAMPLER_DESC, D3D11_SHADER_RESOURCE_VIEW_DESC,
-		};
-		static LAST: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-		let call = from.elapsed().as_secs_f64() * 1000.0;
-		let Ok(event) = self.end_event(shared) else { return };
-		// SAFETY: a trial; only live objects of this context are asked.
-		unsafe { self.context.Flush() };
-		while matches!(stopwatch::result::<BOOL>(&self.context, &event), Ok(None)) {
-			std::hint::spin_loop();
-		}
-		self.free_events.push(event);
-		let ms = from.elapsed().as_secs_f64() * 1000.0;
-		DRAWS.fetch_add(1, Ordering::Relaxed);
-		TOOK.fetch_add((ms * 1000.0) as usize, Ordering::Relaxed);
-		let now = pieces();
-		let new = now as i64 - LAST.swap(now, Ordering::Relaxed) as i64;
-		if ms < 0.4 && new == 0 {
-			return;
-		}
-		let (mut views, mut samplers, mut targets) = ([const { None }; 16], [const { None }; 8], [const { None }; 1]);
-		let mut formats = String::new();
-		// SAFETY: as above.
-		unsafe {
-			self.context.PSGetShaderResources(0, Some(&mut views));
-			self.context.PSGetSamplers(0, Some(&mut samplers));
-			self.context.OMGetRenderTargets(Some(&mut targets), None);
-			for (at, view) in views.iter().enumerate() {
-				if let Some(view) = view {
-					let mut it = D3D11_SHADER_RESOURCE_VIEW_DESC::default();
-					view.GetDesc(&mut it);
-					formats += &format!(" t{at}:{}/{}", it.Format.0, it.ViewDimension.0);
-				}
-			}
-			for (at, sampler) in samplers.iter().enumerate() {
-				if let Some(sampler) = sampler {
-					let mut it = D3D11_SAMPLER_DESC::default();
-					sampler.GetDesc(&mut it);
-					formats += &format!(" s{at}:{}/{}", it.Filter.0, it.AddressU.0);
-				}
-			}
-			if let Some(target) = &targets[0] {
-				let mut it = D3D11_RENDER_TARGET_VIEW_DESC::default();
-				target.GetDesc(&mut it);
-				formats += &format!(" to {}", it.Format.0);
-			}
-		}
-		let area = state.pass.map(|it| it.size).unwrap_or_default();
-		let label = state.pipeline.map(|it| it.0.trial.as_str()).unwrap_or_default();
-		println!("DRAW {ms:7.2} ms, {call:7.2} in the call, {new:3} pieces, {label} x{n} on {area:?}{formats}");
 	}
 
 	/// Readies a draw that fetches vertices below `vertices` and instances
@@ -1112,24 +1046,4 @@ mod tests {
 		// A negative base never reaches before the buffer.
 		assert_eq!(indexed_end(3, -10), 0);
 	}
-}
-
-static DRAWS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-static TOOK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// Trial: how many pieces of 64 KB stand alone in the memory of this program.
-fn pieces() -> usize {
-	use windows::Win32::System::Memory::{
-		MEM_COMMIT, MEM_PRIVATE, MEMORY_BASIC_INFORMATION, VirtualQuery,
-	};
-	let (mut at, mut all) = (0_usize, stencil_hash::HashMap::<usize, usize>::default());
-	let mut it = MEMORY_BASIC_INFORMATION::default();
-	// SAFETY: it only asks, and writes no more than the one record.
-	while unsafe { VirtualQuery(Some(at as *const _), &raw mut it, size_of_val(&it)) } != 0 {
-		if it.State == MEM_COMMIT && it.Type == MEM_PRIVATE {
-			*all.entry(it.AllocationBase as usize).or_default() += it.RegionSize;
-		}
-		at = it.BaseAddress as usize + it.RegionSize;
-	}
-	all.values().filter(|&&size| size == 1 << 16).count()
 }
