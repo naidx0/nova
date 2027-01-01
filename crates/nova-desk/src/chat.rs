@@ -980,7 +980,11 @@ impl Chat {
 
     fn place(&self, id: ItemId) -> Option<usize> {
         // What changes is nearly always near the end.
-        self.items.iter().rposition(|i| i.id == id)
+        let passes = |_: &Item| {
+            #[cfg(test)]
+            tests::PASSED.set(tests::PASSED.get() + 1);
+        };
+        self.items.iter().inspect(|it| passes(it)).rposition(|i| i.id == id)
     }
 
     pub fn item(&self, id: ItemId) -> Option<&Item> {
@@ -3830,7 +3834,10 @@ mod tests {
     use super::*;
     use nova_model::{Did, Said, Spent, StartId};
 
-    thread_local! { pub(super) static SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
+    thread_local! {
+        pub(super) static SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        pub(super) static PASSED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
 
     fn id(n: u64) -> uuid::Uuid {
         uuid::Uuid::from_u128(u128::from(n) + 1)
@@ -4709,6 +4716,41 @@ mod tests {
             chat.take(vec![any(n)]);
         }
         assert!(most <= 40, "{most} entries gone through for one more");
+    }
+
+    /// Each row of a page that comes knows its place. Looked for by its name it would pass by all that is here already, and
+    /// 0.0.12 did so several times for each turn: with a hundred thousand entries a page took 20 ms, and 9 in 0.0.11.
+    #[test]
+    fn a_page_of_older_ones_passes_by_nothing_that_is_here() {
+        // A turn of thirty in which the agent says what comes, thinks, reads, writes one file and lets somebody help.
+        let any = |n: u64| {
+            let words = |text: String| Body::Words { text, done: true };
+            let body = match n % 30 {
+                0 => said(Sent::Taken),
+                1 | 11 | 21 => words(format!("**Part {n}**\n\nNow the next one.")),
+                2 | 12 => Body::Thought { text: "So it is.".into(), took: Some(900) },
+                7 | 17 => Body::Call(Call {
+                    tool: Tool::Write,
+                    target: format!("{}.rs", n / 30),
+                    state: CallState::Done,
+                    changes: Some(Changes { files: 1, added: 9, removed: 3 }),
+                    ..Call::default()
+                }),
+                9 => call(Tool::Agent, CallState::Done),
+                28 => words("Good".into()),
+                29 => Body::Ended(Ended::default()),
+                _ => call(Tool::Read, CallState::Done),
+            };
+            item(n, 1, Some(n / 30), body)
+        };
+        for here in [300, 3_000] {
+            let mut chat = Chat::new(ThingId(id(0)), false);
+            chat.begin((300..300 + here).map(any).collect());
+            PASSED.set(0);
+            chat.take_older((0..300).rev().map(any).collect());
+            assert_eq!(chat.from(), 0);
+            assert_eq!(PASSED.get(), 0, "entries passed by for a page, {here} were here");
+        }
     }
 
     fn ran(target: &str, state: CallState) -> Body {
