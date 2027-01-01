@@ -723,6 +723,81 @@ mod late_receipts {
     async fn a_fresh_refusal_stops_p_and_puts_r_first() {
         priority(Receipt::FreshRefusal).await;
     }
+
+    /// One works, R is for it and reaches it right before its end, and what waits is for another agent.
+    async fn another_is_next(w: &mut Window, programs: &mut Programs) -> (ThingId, Program, String, [ItemId; 2]) {
+        let thing = w.thread_with(pick_of("a")).await;
+        w.say(thing, "P").await;
+        let mut p = programs.next().await;
+        let first = begin(&mut p, "P").await;
+        let u = w.say_to(thing, "U", "b").await;
+        let (r, mut act) = say_now(thing, "R");
+        let Act::Say { pick, .. } = &mut act else { unreachable!() };
+        *pick = Some(pick_of("a"));
+        w.ok(act).await;
+        let key = steer_r(&mut p).await;
+        p.end(first, Why::Done).await;
+        w.until("the end of its turn", |w| w.ends(thing).len() == 1).await;
+        assert_eq!(w.sent(r), Some(Sent::Unsure));
+        (thing, p, key, [r, u])
+    }
+
+    /// A program of this agent begins, reads this and is done with it.
+    async fn reads(programs: &mut Programs, words: &str) {
+        let mut p = programs.next().await;
+        let (key, text) = next_say(&mut p).await;
+        // What was said here before it came stands before that.
+        assert!(text.ends_with(words), "{text}");
+        p.tell(Event::Began(Some(key.clone()))).await;
+        p.end(key, Why::Done).await;
+    }
+
+    #[tokio::test]
+    async fn a_refusal_right_after_the_end_counts_though_another_agent_is_next() {
+        let folder = tempfile::tempdir().unwrap();
+        let ((a, mut of_a), (b, mut of_b)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
+        let _host = Here::start(folder.path(), &[&a, &b]);
+        let mut w = Window::open(folder.path());
+        let (thing, p, key, both) = another_is_next(&mut w, &mut of_a).await;
+        p.tell(Event::Steered { key, taken: false }).await;
+        // It waits again, behind what was written before it.
+        reads(&mut of_b, "U").await;
+        reads(&mut of_a, "R").await;
+        w.ended(thing, 3).await;
+        assert_eq!(both.map(|id| w.sent(id)), [Some(Sent::Taken); 2]);
+    }
+
+    /// Claude Code does it so: what it has not read at the end of a turn begins one of its own.
+    #[tokio::test]
+    async fn what_it_reads_right_after_the_end_it_answers_before_another_agent_begins() {
+        let folder = tempfile::tempdir().unwrap();
+        let ((a, mut of_a), (b, mut of_b)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
+        let _host = Here::start(folder.path(), &[&a, &b]);
+        let mut w = Window::open(folder.path());
+        let (thing, p, key, both) = another_is_next(&mut w, &mut of_a).await;
+        p.tell(Event::Began(None)).await;
+        p.tell(Event::Steered { key, taken: true }).await;
+        p.words("r", "R is done").await;
+        w.until("its answer", |w| w.words(thing).contains(&"R is done")).await;
+        assert!(of_b.none());
+        p.tell(Event::Ended(None, Why::Done)).await;
+        reads(&mut of_b, "U").await;
+        w.ended(thing, 3).await;
+        assert_eq!(both.map(|id| w.sent(id)), [Some(Sent::Taken); 2]);
+    }
+
+    #[tokio::test]
+    async fn without_a_receipt_another_agent_begins_all_the_same() {
+        let folder = tempfile::tempdir().unwrap();
+        let ((a, mut of_a), (b, mut of_b)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
+        let _host = Here::start(folder.path(), &[&a, &b]);
+        let mut w = Window::open(folder.path());
+        let (thing, mut p, _, both) = another_is_next(&mut w, &mut of_a).await;
+        reads(&mut of_b, "U").await;
+        p.gone().await;
+        w.ended(thing, 2).await;
+        assert_eq!(both.map(|id| w.sent(id)), [Some(Sent::Unsure), Some(Sent::Taken)]);
+    }
 }
 
 /// One press stops all of it: what was written meanwhile does not begin by itself, or one would press again and again.
