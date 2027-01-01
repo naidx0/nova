@@ -6064,3 +6064,48 @@ fn photos_of_setting_up_this_computer() {
         }
     }
 }
+
+/// Three pages came beside a session for its agent to work in: the first is in sight, in the second the person pressed.
+#[test]
+fn a_page_its_agent_is_done_with_closes_and_is_there_again_when_it_works_in_it_again() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    let talk = talk_at_work(&mut s);
+    s.window.nova.act(|d| assert!(d.set("agents-pages", "on")));
+    let sites = ["shop", "bank", "tea"].map(|it| (format!("https://{it}.example"), it));
+    let its = works_on(&mut s, talk, &sites.each_ref().map(|(url, name)| (url.as_str(), *name, "Reads")));
+    let open = |s: &Screen| its.iter().map(|it| s.window.nova.desk.has_tab(View::Thing(*it))).collect::<Vec<_>>();
+    super::hear(&mut s.window.nova, PageId(FIRST + 2), News::Focus(true));
+    super::hear(&mut s.window.nova, PageId(FIRST + 2), News::Focus(false));
+    // Five seconds in which nobody does anything.
+    let rests = |s: &mut Screen| {
+        crate::nova::WALL.set(Some(crate::nova::now() + 5_000));
+        s.jump(5.0);
+    };
+    for n in 1..4 {
+        super::hear(&mut s.window.nova, PageId(FIRST + n), News::Held(Holder::Nobody));
+        super::hear(&mut s.window.nova, PageId(FIRST + n), News::Asleep(true));
+    }
+    rests(&mut s);
+    assert_eq!(open(&s), [true; 3], "its agent is at work");
+    s.window.nova.act(|d| d.stop(talk));
+    s.until("it stopped", |s| !s.window.nova.desk.thing(talk).unwrap().busy());
+    rests(&mut s);
+    assert_eq!(open(&s), [true, true, false]);
+    assert!(super::page(&s.window.nova, its[2]).is_none(), "and its program ends");
+    // The next message leads the agent there once more.
+    s.say("wait");
+    s.until("its turn", |s| s.window.nova.desk.paper(talk).stops);
+    s.run(100.0);
+    assert_eq!(open(&s), [true, true, false], "it did nothing there yet");
+    let page = PageId(FIRST + 9);
+    web(&mut s.window.nova).open.get_mut(&its[2]).expect("an agent has it, so it is there").id = Some(page);
+    super::hear(&mut s.window.nova, page, News::Held(Holder::Agent(talk.0)));
+    s.run(100.0);
+    assert_eq!(open(&s), [true; 3]);
+    // What the person puts away while it works stays away.
+    s.window.nova.act(|d| d.put_behind(its[2]));
+    super::hear(&mut s.window.nova, page, News::Held(Holder::Agent(talk.0)));
+    s.run(100.0);
+    assert_eq!(open(&s), [true, true, false]);
+}
