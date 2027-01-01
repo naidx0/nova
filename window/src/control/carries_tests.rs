@@ -4,12 +4,13 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use iroh::address_lookup::memory::MemoryLookup;
+use nova_desk::carry::Is;
 use nova_desk::{Added, HERE};
 use nova_model::carry::AskCarry;
 use nova_model::servers::AskServer;
 use nova_model::{Get, Up};
 use serde_json::json;
-use stencil_ui::{PointerButton, ScrollBlock};
+use stencil_ui::{Key, NodeId, PointerButton, ScrollBlock};
 
 use super::places_tests::{connects, no};
 use super::{cookbook, orchard::Orchard};
@@ -53,15 +54,27 @@ const KEY: &str = "sk-of-nobody-0123456789";
 type Pick = (String, String, Option<bool>);
 
 /// In this part of the question, from top to bottom.
-fn picks(s: &Screen, part: &str) -> Vec<Pick> {
+fn rows(s: &Screen, part: &str) -> Vec<NodeId> {
     let ui = &s.window.ui;
     let group = s.all(".yes-group").into_iter().find(|it| ui.text_content(s.part(*it, ".yes-pick-name")) == part);
     let group = group.unwrap_or_else(|| panic!("no {part} in {}", s.says("#yes-picks")));
-    let one = |it: stencil_ui::NodeId| {
+    ui.query_all_in(group, ".yes-group-in .yes-along").unwrap()
+}
+
+fn picks(s: &Screen, part: &str) -> Vec<Pick> {
+    let ui = &s.window.ui;
+    let one = |it: NodeId| {
         let [name, under] = [".yes-pick-name", ".yes-pick-under"].map(|what| ui.text_content(s.part(it, what)));
         (name, under, ui.attr(it, "aria-checked").and_then(|it| it.text()).map(|it| it == "true"))
     };
-    ui.query_all_in(group, ".yes-group-in .yes-along").unwrap().into_iter().map(one).collect()
+    rows(s, part).into_iter().map(one).collect()
+}
+
+/// What each of them starts, calls or reads, as it stands there. Empty: nothing stands there.
+fn does(s: &Screen, part: &str) -> Vec<String> {
+    let ui = &s.window.ui;
+    let one = |it: NodeId| ui.query_all_in(it, ".yes-pick-does").unwrap().first().map(|it| ui.text_content(*it));
+    rows(s, part).into_iter().map(|it| one(it).unwrap_or_default()).collect()
 }
 
 fn pick(name: &str, under: &str, on: bool) -> Pick {
@@ -174,6 +187,11 @@ fn what_was_added_at_one_computer_comes_to_the_other_with_one_press_and_goes_aga
     assert_eq!(picks(&b, "Plugins"), plugins);
     let skills = [pick("soup", "Cook for many.", true), pick("stock", "Count what is left.", true)];
     assert_eq!(picks(&b, "Skills"), skills);
+    // What each of them starts, calls or reads is known before it comes.
+    let calls = format!("Calls {}.", nova_model::sources::host(&site.link()));
+    assert_eq!(does(&b, "Plugins"), [&calls, "Starts echo fetch-the-rules in each new session."]);
+    assert_eq!(does(&b, "Skills"), ["", ""]);
+    assert_eq!(does(&b, "Extensions"), ["It reads and changes every page you open."; 2]);
     let extensions: Vec<_> = picks(&b, "Extensions").into_iter().map(|it| (it.0, it.2)).collect();
     assert_eq!(extensions, [("Dark Reader".into(), Some(true)), ("Vimium".into(), Some(true))]);
     let settings: Vec<_> = picks(&b, "Settings").into_iter().map(|it| it.0).collect();
@@ -295,6 +313,66 @@ fn what_one_leaves_is_not_offered_again_and_can_still_be_chosen() {
     a.run(16.0);
 }
 
+/// Whoever presses and goes on with something else reads what came of it when they come back, and after that no more.
+#[test]
+fn what_came_while_one_was_elsewhere_is_said_when_one_comes_back() {
+    let (book, own) = (MemoryLookup::new(), tempfile::tempdir().unwrap());
+    let mut a = screen_with("Studio", &book, |data| {
+        cookbook::put(data, "stock", "Count what is left.");
+        let all = json!([{"key": uuid::Uuid::now_v7(), "name": "Vimium", "may": "", "not": "", "on": true}]);
+        std::fs::create_dir_all(data.join("window")).unwrap();
+        std::fs::write(data.join("window/extensions"), all.to_string()).unwrap();
+    });
+    let mut b = laptop(&mut a, &book, own.path());
+    visits(&mut b, "From Studio: stock and Vimium");
+    b.press("#over-0");
+    goes_away(&mut b);
+    let came = |s: &Screen| {
+        let all = s.window.nova.desk.own_computers().into_iter().filter_map(|it| it.1.road);
+        all.filter_map(|road| s.window.nova.desk.carrying(road)).any(|it| it.is == Is::Came)
+    };
+    b.until("all of it", |s| has(s, "stock") && came(s));
+    b.run(3_000.0);
+    visits(&mut b, "From Studio: stock came over. Vimium did not. Its maker took Vimium back.");
+    b.run(3_000.0);
+    assert!(line(&b).0.contains("Its maker took Vimium back"), "it stands there as long as one looks at it");
+    goes_away(&mut b);
+    visits(&mut b, "From Studio: Vimium");
+    a.run(16.0);
+}
+
+/// Where one sets a computer up one can choose as well. The question stands in its place, and when that is answered one is back
+/// there and sees what comes of it.
+#[test]
+fn where_one_sets_a_computer_up_one_can_choose_as_well() {
+    let book = MemoryLookup::new();
+    let mut a = screen_with("Studio", &book, |data| {
+        cookbook::put(data, "soup", "Cook for many.");
+        cookbook::put(data, "stock", "Count what is left.");
+    });
+    let (mut b, _) = joined(&mut a, &book);
+    no(&mut b);
+    b.adds("#setup-here");
+    let offers = |s: &Screen| s.each(".set-up [id^=set-][id$=\"-0\"]") == ["Choose", "Bring over"];
+    b.until("what there is", |s| offers(s) && s.says(".set-up").contains("soup and stock"));
+    b.run(400.0);
+    b.press("#set-choose-0");
+    b.run(500.0);
+    assert_eq!(b.says("#yes-picks + .yes-ways #yes"), "Bring over 2");
+    // Whoever thinks better of it is where they were.
+    b.key(Key::Escape, Default::default());
+    b.until("it is back", |s| s.all("#yes-picks").is_empty() && offers(s));
+    b.run(400.0);
+    b.press("#set-choose-0");
+    b.run(500.0);
+    b.press("#yes-pick-0-0");
+    b.press("#yes");
+    b.until("the stock", |s| has(s, "stock") && s.says("#set-over-0").contains("stock came over"));
+    b.run(400.0);
+    assert!(!has(&b, "soup") && b.all("#set-choose-0").is_empty() && b.all("#yes-picks").is_empty());
+    a.run(16.0);
+}
+
 /// An extension that the person took away and added again themselves is theirs, and stays when what came goes again. And whoever
 /// presses twice takes back what came last, not what came before that as well.
 #[test]
@@ -409,7 +487,7 @@ fn pictures_of_what_comes_from_another_computer() {
         folds(&mut b, "Skills");
         b.shots(&format!("alike-{look}-2-opens"), &SIZES, 400.0);
         wide(&mut b);
-        b.key(stencil_ui::Key::Escape, Default::default());
+        b.key(Key::Escape, Default::default());
         b.run(400.0);
         goes_away(&mut b);
     }

@@ -81,10 +81,12 @@ impl Two {
         }
     }
 
-    /// Somebody comes by where it says what the other computers have, and this is there.
+    /// Somebody comes by where it says what the other computers have, and this is there. What it said before, they had read.
     fn looks(&mut self, all: Vec<Coming>) {
         self.all[MAC].carries = Ok(all);
         let road = self.app.road(1);
+        self.app.desk.carry_reads();
+        self.app.desk.carry_seen();
         self.app.desk.carry_from(&road, fits(), false);
         self.rest();
     }
@@ -187,6 +189,50 @@ fn one_line_says_what_is_new_there_and_the_list_says_all_of_it() {
     // A few are said by their names.
     two.looks(vec![missing(carried(Carries::Skill, "stock")), missing(carried(Carries::Service, "Linear"))]);
     assert_eq!(two.line(), bring("Linear and stock"));
+}
+
+/// Whoever chooses reads of each what it starts, calls or reads, before it comes.
+#[test]
+fn whoever_chooses_reads_what_a_thing_starts_and_reads() {
+    let mut two = Two::new();
+    let all = |words: &[&str]| words.iter().map(|it| (*it).to_owned()).collect::<Vec<_>>();
+    let starts = |words: &[&str]| vec![Reach::Program { command: words[0].into(), args: all(&words[1..]) }];
+    let calls = |address: &str| vec![Reach::Address(address.into())];
+    let parts = ["Skill /tidy", "Server rules: npx rules --all", "SessionStart: echo fetch-the-rules"];
+    two.looks(vec![
+        missing(Carried {
+            does: all(&parts),
+            starts: starts(&["npx", "rules", "--all"]),
+            ..carried(Carries::Plugin, "lint")
+        }),
+        missing(Carried {
+            starts: calls("https://mcp.linear.example/sse?team=7"),
+            signs_in: true,
+            ..carried(Carries::Service, "linear")
+        }),
+        missing(Carried { starts: starts(&["stock", "serve"]), ..carried(Carries::Service, "stock") }),
+        missing(Carried { does: all(&["bin/pack.sh"]), ..carried(Carries::Skill, "pack") }),
+        missing(Carried { does: all(&["a.sh", "b.sh", "c.sh", "d.sh", "e.sh"]), ..carried(Carries::Skill, "tools") }),
+        missing(carried(Carries::Skill, "tea")),
+        missing(Carried {
+            does: all(&["It reads and changes every page you open."]),
+            ..carried(Carries::Extension, "Vimium")
+        }),
+        missing(setting("frame", "black")),
+    ]);
+    let does = |key: &str| two.now().lines().iter().find(|it| it.it.key == key).unwrap().does();
+    for (key, says) in [
+        ("lint", "Starts echo fetch-the-rules in each new session. Starts npx rules --all for agents."),
+        ("linear", "Calls mcp.linear.example."),
+        ("stock", "Starts stock serve for agents."),
+        ("pack", "Agents can run its bin/pack.sh."),
+        ("tools", "Agents can run 5 programs of it."),
+        ("tea", ""),
+        ("Vimium", "It reads and changes every page you open."),
+        ("frame", ""),
+    ] {
+        assert_eq!(does(key), says, "{key}");
+    }
 }
 
 /// What one brought is here, so it is no news at the next visit, also after the person took it away again, and also where
@@ -464,6 +510,71 @@ fn the_rest_waits_for_a_computer_that_went_away_and_comes_when_it_is_back() {
     two.rest();
     assert!(two.brought().is_empty());
     assert_eq!(two.app.desk.carried(&road), Some(1));
+}
+
+/// Somebody presses and goes on with something else. What came of it is said when they come back, until they have read it.
+#[test]
+fn what_came_is_said_until_somebody_has_read_it() {
+    let mut two = Two::new();
+    let road = two.app.road(1);
+    let vimium = || missing(carried(Carries::Extension, "Vimium"));
+    two.looks(vec![missing(carried(Carries::Skill, "tea")), vimium()]);
+    two.brings();
+    two.app.desk.carry_reads();
+    two.app.desk.carry_seen();
+    two.rest();
+    let why = || Some("Its maker took Vimium back.".to_owned());
+    two.app.desk.carry_came(&road, Carries::Extension, "Vimium", None, why());
+    let says = ("tea came over. Vimium did not. Its maker took Vimium back.".to_owned(), Some(Next::Again));
+    assert_eq!(two.line(), says);
+    // They come back to it, and nobody throws it away for a new look.
+    two.all[MAC].carries = Ok(vec![vimium()]);
+    two.app.desk.carry_from(&road, fits(), false);
+    two.rest();
+    assert_eq!(two.line(), says);
+    // It was not in front of them so far.
+    two.app.desk.carry_seen();
+    assert_eq!(two.line(), says);
+    two.app.desk.carry_reads();
+    assert_eq!(two.line(), says, "it stands there as long as they look at it");
+    two.app.desk.carry_seen();
+    assert_eq!(two.line(), (String::new(), None));
+    two.app.desk.carry_from(&road, fits(), false);
+    two.rest();
+    assert_eq!(two.line(), bring("Vimium"));
+    // A press looks anew, also where nobody has read it so far.
+    two.brings();
+    two.app.desk.carry_came(&road, Carries::Extension, "Vimium", None, why());
+    two.app.desk.carry_from(&road, fits(), true);
+    two.rest();
+    assert_eq!(two.line(), bring("Vimium"));
+}
+
+/// Each that did not come says why, and its name stands there once. The same reason is said once for all that have it.
+#[test]
+fn each_that_did_not_come_says_why() {
+    let mut two = Two::new();
+    let road = two.app.road(1);
+    for (why, says) in [
+        (
+            ["Its maker took Dark Reader back.", "Vimium did not come: its maker does not answer."],
+            "Dark Reader did not come. Its maker took Dark Reader back. Vimium did not come: its maker does not answer.",
+        ),
+        (["It is here already"; 2], "Dark Reader and Vimium did not come. It is here already."),
+    ] {
+        let all = ["Dark Reader", "Vimium"];
+        two.looks(all.map(|it| missing(carried(Carries::Extension, it))).into());
+        two.brings();
+        for (name, why) in all.into_iter().zip(why) {
+            two.app.desk.carry_came(&road, Carries::Extension, name, None, Some(why.into()));
+        }
+        assert_eq!(two.line(), (says.into(), Some(Next::Again)));
+    }
+    two.looks(vec![missing(carried(Carries::Extension, "Vimium"))]);
+    two.brings();
+    let why = "Vimium did not come: its maker does not answer.";
+    two.app.desk.carry_came(&road, Carries::Extension, "Vimium", None, Some(why.into()));
+    assert_eq!(two.line(), (why.into(), Some(Next::Again)));
 }
 
 /// A look that nobody asked for says nothing when it goes wrong. After a press one hears it, and never waits for ever.

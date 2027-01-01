@@ -174,6 +174,11 @@ impl Line {
         Ticked { kind: self.it.kind, key: self.it.key.clone(), stamp: self.it.stamp }
     }
 
+    /// What it starts, calls or reads. Whoever chooses knows it before it comes.
+    pub fn does(&self) -> String {
+        String::new()
+    }
+
     fn settled(&self) -> Settled {
         (self.it.kind, self.it.key.clone())
     }
@@ -432,6 +437,9 @@ impl Desk {
         };
         Some(Says { words, next })
     }
+
+    /// What these lines say is in front of somebody.
+    pub fn carry_reads(&mut self) {}
 
     /// Nobody looks at it any more. What came and what went wrong was seen, and what is on its way goes on.
     pub fn carry_seen(&mut self) {
