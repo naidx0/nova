@@ -11,6 +11,10 @@ mod removal;
 pub use keys::{Identity, KeyStore, Peer, SystemStore};
 
 pub use exchange::Unpaired;
+/// What each line of Nova is set to. The tests bring such lines to their end in every order.
+#[doc(hidden)]
+pub use dial::limits;
+mod stands;
 mod wire;
 pub use iroh::{EndpointId, RelayMode, RelayUrl};
 pub use wire::ALPN;

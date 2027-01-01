@@ -107,7 +107,8 @@ pub fn prepare(w: &mut Write, thing: ThingId, agent: &str, skills: &[SkillFile])
     let stamp = (!offered.is_empty()).then(|| Uuid::new_v5(&key, &serde_json::to_vec(&offered).unwrap_or_default()));
     if w.kept::<Uuid>("skills told", key)? != stamp {
         let (resume, n) = w.talk(thing, agent)?;
-        if resume.is_some() {
+        // A copy of a session begins only now, and hears the new list.
+        if resume.is_some_and(|it| nova_agents::original(&it).is_none()) {
             w.set_talk(thing, agent, None, n)?;
         }
         w.keep("skills told", key, stamp.as_ref())?;

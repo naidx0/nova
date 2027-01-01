@@ -183,7 +183,8 @@ fn one_failed() -> Screen {
         helpers(3)
     ));
     s.watch();
-    s.until("two have ended", |s| s.all(".helps.broke").len() == 1 && s.all(".helps.crew-over").len() == 1);
+    // Who is done goes from over the box (decided 118).
+    s.until("two have ended", |s| s.all(".helps.broke").len() == 1 && s.all(".helps").len() == 2);
     s.run(300.0);
     s
 }
@@ -264,7 +265,9 @@ fn beside_the_signs_what_is_done_now_stays_and_the_step_is_its_number() {
         s.rect(says),
         s.window.ui.max_scroll(says).x
     );
-    assert_eq!(s.sees(".step-now > *").concat(), "2 of 3");
+    // The strokes say how far it is, however little room there is.
+    let strokes = s.one(".step-now .plan-strokes");
+    assert_eq!((s.rect(strokes)[2], s.sees(".step-now > *").concat()), (10.0, String::new()));
 }
 
 #[test]

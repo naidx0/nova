@@ -15,7 +15,7 @@ use nova_brain::{Brain, Came};
 use nova_desk::{HERE, Lines, Strip, View};
 use nova_model::{
     Body, Decided, Decision, DecisionId, Down, Ended, Host, HostId, Item, ItemId, Job, JobId, JobKind, JobState, Kind,
-    Mark, Memory, MemoryId, Ms, PROTOCOL, Port, Row, Said, Sent, StartId, Thing, ThingId, Who, Work, Workspace,
+    Mark, Memory, MemoryId, Ms, PROTOCOL, Pick, Port, Row, Said, Sent, StartId, Thing, ThingId, Who, Work, Workspace,
     WorkspaceId,
 };
 use nova_pages::{Form, News};
@@ -493,7 +493,7 @@ fn the_model_of_new_sessions() {
         it.s.press_with(other, PointerButton::Primary);
         it.shot("1-another-model");
         it.escape();
-        it.opens(List::General);
+        it.opens(List::Agents);
         it.to(&["#default-model", "#begins-with"]);
         it.shot("2-settings");
         assert!(it.press(&["#default-model", "#begins-with"]));
@@ -855,7 +855,7 @@ fn a_skill_that_goes_and_comes_back() {
             it.press(&[REMOVE]);
             it.s.until("it is gone", |s| s.says(".need-chose") == "Removed");
         }
-        it.opens(List::General);
+        it.opens(List::Appearance);
         it.opens(List::Connected);
         if goes {
             it.s.until("where it is found", |s| !s.all("#skills-gone").is_empty());
@@ -956,7 +956,7 @@ fn the_signs_where_they_stand() {
             it.to(&[".plug-row:last-child"]);
             it.shot("3-connections-on");
             it.escape();
-            it.opens(List::General);
+            it.opens(List::Appearance);
             it.shot("4-settings");
             it.to(&["#show-work"]);
             it.shot("5-settings-end");
@@ -1120,6 +1120,62 @@ fn shop_with(before: impl FnOnce(&Path)) -> Screen {
         s.until("its name", |s| s.window.nova.desk.thing(thing).is_some_and(|it| it.name == name));
     }
     s
+}
+
+/// 117: something goes into the work and something waits for its end, and what the "+" offers for that.
+#[test]
+#[ignore = "pictures to look at"]
+fn what_one_writes_while_an_agent_works() {
+    const LETTER: &str = "Write to the oven maker about the new door.";
+    each("117", shop, |it| {
+        it.s.key(Key::Char('t'), CTRL);
+        it.s.run(300.0);
+        plays(
+            it.s.folder(),
+            &[(LETTER, "between\nsay I have the last two letters to them and begin with the offer.\nhold")],
+        );
+        it.s.say(LETTER);
+        it.s.until("it works", |s| s.says(".answer").contains("the offer"));
+        it.s.say("Ask for the price with the old door taken away");
+        it.s.until("its agent has it", |s| s.text().contains("Sent"));
+        let of = it.s.window.nova.here().unwrap();
+        it.s.window.nova.act(|d| {
+            d.typed(of, "Then put the offer into the folder of the bakery");
+            d.send(of, Some(nova_model::How::Next));
+        });
+        it.s.until("both", |s| s.all(".waits-says").len() == 2);
+        it.shot("1-sent-and-queued");
+        it.s.window.nova.act(|d| d.typed(of, "And tell me when they open"));
+        let plus = format!("#plus-{of}");
+        if it.press(&[&plus]) {
+            it.shot("2-plus");
+            it.escape();
+        }
+    });
+    // OpenCode hears nothing until it is done.
+    let one = || {
+        shop_with(|data| {
+            let mut all = six();
+            let last = all.as_array_mut().unwrap().last_mut().unwrap();
+            (last["name"], last["label"]) = (json!("opencode"), json!("OpenCode"));
+            last["models"] = json!([{"name": "GLM 5", "efforts": ["low", "medium", "high"]}]);
+            last["can"]["steer"] = json!(false);
+            agents(data, &all);
+        })
+    };
+    each("117-cannot", one, |it| {
+        it.s.window.nova.act(|d| d.begin_with(0, "opencode"));
+        it.s.key(Key::Char('t'), CTRL);
+        it.s.run(300.0);
+        plays(it.s.folder(), &[(LETTER, "say I have the last two letters to them and begin with the offer.\nhold")]);
+        it.s.say(LETTER);
+        it.s.until("it works", |s| s.says(".answer").contains("the offer"));
+        it.s.say("Ask for the price with the old door taken away");
+        it.s.until("it waits", |s| s.all(".waits-says").len() == 1);
+        let of = it.s.window.nova.here().unwrap();
+        it.s.window.nova.act(|d| d.typed(of, "And tell me when they open"));
+        it.shot("3-waits");
+    });
 }
 
 /// The person has two accounts at the one that answers here.
@@ -2341,26 +2397,8 @@ fn old(n: u8) -> ThingId {
     ThingId(format!("0199d5a0-0000-7000-8000-0000009f3ab{n}").parse().unwrap())
 }
 
-/// Those three have a tab each beside that of the session in front, and somebody has been here for a while.
-fn forgotten() -> Screen {
-    WALL.set(None);
-    let mut s = starts(|data| {
-        letters(data);
-        let mut it = Brain::open(&data.join("brain.db")).unwrap();
-        let letter = Came {
-            ext: "link".into(),
-            talk: "link".into(),
-            title: "The labels".into(),
-            handle: "nina@example.com".into(),
-            name: "Nina".into(),
-            at: crate::nova::now() - MINUTE,
-            text: "Hello,\n\nthe labels are in nova://9f3ab1 from last week.\n\nNina".into(),
-            important: Some(true),
-            ..Came::default()
-        };
-        it.put("shop", &[letter], None, crate::nova::now()).unwrap();
-    });
-    let front = talks(&mut s);
+/// Three beside the one in front, each in a tab of its own.
+fn three_that_rest(s: &mut Screen, front: ThingId) {
     let (space, now) = (s.window.nova.desk.thing(front).unwrap().workspace, crate::nova::now());
     let all = [(0, "Prices for the market"), (1, "Labels for the lids"), (2, "A sign for the door")];
     let rows = all.map(|(n, name)| {
@@ -2383,6 +2421,29 @@ fn forgotten() -> Screen {
         });
         s.run(200.0);
     }
+}
+
+/// Those three have a tab each beside that of the session in front, and somebody has been here for a while.
+fn forgotten() -> Screen {
+    WALL.set(None);
+    let mut s = starts(|data| {
+        letters(data);
+        let mut it = Brain::open(&data.join("brain.db")).unwrap();
+        let letter = Came {
+            ext: "link".into(),
+            talk: "link".into(),
+            title: "The labels".into(),
+            handle: "nina@example.com".into(),
+            name: "Nina".into(),
+            at: crate::nova::now() - MINUTE,
+            text: "Hello,\n\nthe labels are in nova://9f3ab1 from last week.\n\nNina".into(),
+            important: Some(true),
+            ..Came::default()
+        };
+        it.put("shop", &[letter], None, crate::nova::now()).unwrap();
+    });
+    let front = talks(&mut s);
+    three_that_rest(&mut s, front);
     s.window.nova.act(|d| d.go(View::Thing(front)));
     sits(&mut s, 11);
     s
@@ -2448,7 +2509,7 @@ fn tabs_that_nobody_used() {
 #[ignore = "pictures to look at"]
 fn sessions_that_nobody_used() {
     each("673-settings", forgotten, |it| {
-        it.opens(List::General);
+        it.opens(List::Appearance);
         it.shot("1-general");
     });
     each("673-settled", forgotten, |it| {
@@ -2516,6 +2577,43 @@ fn a_tab_at_work_that_is_closed() {
     WALL.set(None);
 }
 
+/// Three that rest begin to work, one is done and one asks, while the one in front is at work all the time: the signs in the list
+/// and in the tabs, and the one over the box.
+#[test]
+#[ignore = "a film"]
+fn film_of_who_works() {
+    for size in [(1440, 900), (480, 760)] {
+        let mut s = starts(|_| ());
+        s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
+        s.say("called Prices for the lids\nhold on\nsay Each label has its price now");
+        s.until("the one in front works", |s| !s.all(".talk-now .talk-does .glyph").is_empty());
+        let front = s.window.nova.here().unwrap();
+        three_that_rest(&mut s, front);
+        s.window.nova.act(|d| d.go(View::Thing(front)));
+        let name = format!("works-{}", size.0);
+        let mut film = Film::of(&name, s, "night", size, 2);
+        let turns = |film: &mut Film, rev, all: &[(u8, Mark)]| {
+            film.s.window.nova.act(|d| {
+                let rows = all.iter().map(|(n, mark)| {
+                    let it = d.thing(old(*n)).unwrap().clone();
+                    Row::Thing(Thing { rev, mark: *mark, ..it })
+                });
+                let rows = rows.collect();
+                d.hear(HERE, Down::Rows { rev, rows, anew: false });
+            });
+        };
+        film.rolls(500.0);
+        let works = |work| Mark::Working { work };
+        turns(&mut film, 7000, &[(0, works(Work::Write)), (1, works(Work::Run)), (2, works(Work::Think))]);
+        film.rolls(2600.0);
+        film.s.shot(&format!("{name}-at-work"));
+        turns(&mut film, 7001, &[(0, Mark::Fresh), (1, Mark::Asks)]);
+        film.rolls(1400.0);
+        film.s.shot(&format!("{name}-after"));
+        film.ends();
+    }
+}
+
 /// 673: in the morning the tabs go, and come back with one press.
 #[test]
 #[ignore = "a film"]
@@ -2551,7 +2649,7 @@ fn the_head_of_the_settings() {
             s.over_nothing();
             s.run(600.0);
             let mut it = Look { s, entry: "745-ribbon", look, wide };
-            it.opens(List::General);
+            it.opens(List::Appearance);
             crate::ribbon::tests::comes(&mut it.s);
             it.shot("1-settings");
             it.to(&["#show-work"]);
@@ -2686,6 +2784,97 @@ fn novas_own_page_as_it_was() {
     });
 }
 
+/// The list of a day beside a talk that somebody could have had. Everyone in it has a real model, for the card says that.
+fn day() -> Screen {
+    let now = crate::nova::now();
+    WALL.set(Some(now));
+    let mut s = starts(|_| ());
+    s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
+    s.say("say Good");
+    s.until("an answer", |s| s.says(".answer").contains("Good"));
+    let of = s.window.nova.here().unwrap();
+    s.until("it rests", |s| !s.window.nova.desk.paper(of).works);
+    crate::calm_tests::list_of_a_day(&mut s);
+    let pick =
+        |effort: &str| Pick { agent: "claude".into(), model: Some("Opus 5.6".into()), effort: Some(effort.into()) };
+    let all: Vec<_> = s.window.nova.desk.things().filter(|it| it.is_thread()).cloned().collect();
+    let all = all.into_iter().filter(|it| s.window.nova.desk.is_here(it.id)).map(|mut it| {
+        it.kind = Kind::Thread { pick: Some(pick("high")) };
+        if it.id == of {
+            (it.name, it.mark, it.line) = ("Smaller pictures of the teas".into(), Mark::Seen, String::new());
+            (it.touched, it.made) = (now - 26 * MINUTE, now - 26 * MINUTE);
+            (it.moment, it.spoke) = (Some(it.touched), Some(it.touched));
+        }
+        Row::Thing(it)
+    });
+    let all = all.collect();
+    rows(&mut s, all);
+    let asked = "The page of the teas is slow on the phone. Are the pictures too large?";
+    let answer = "They were. Each was 4,000 wide, and the page shows them at 640.\n\n- **All 48 pictures are smaller now.** \
+        The page loads 3 MB and not 61.\n- The large ones are still in the folder, for print.";
+    let rev = s.window.nova.desk.thing(of).unwrap().rev + 1000;
+    s.window.nova.act(|d| d.hear(HERE, talk(of, rev, now - 26 * MINUTE, asked, answer)));
+    s.run(500.0);
+    s
+}
+
+/// 88: one line, two and three, and what the card says.
+#[test]
+#[ignore = "pictures to look at"]
+fn a_calm_list_at_the_side() {
+    each("88-list", day, |it| {
+        for (lines, moment) in
+            [(Lines::One, "1-one-line"), (Lines::Two, "2-two-lines"), (Lines::Three, "3-three-lines")]
+        {
+            it.s.window.nova.act(|d| d.show_lines(lines));
+            it.list(true);
+            it.shot(moment);
+            if lines == Lines::Two && it.wide > 700.0 {
+                for (name, moment) in
+                    [("Receipt one cent off", "4-card-asks"), ("Search finds nothing", "5-card-helpers")]
+                {
+                    let row = crate::calm_tests::row(&it.s, name);
+                    it.s.over(row);
+                    it.s.run(900.0);
+                    it.shot(moment);
+                    it.leaves();
+                }
+            }
+            it.list(false);
+        }
+    });
+}
+
+/// 88: with two lines, while one begins to ask, one is done and one begins to work.
+#[test]
+#[ignore = "a film"]
+fn film_of_the_list_while_three_change() {
+    let mut s = day();
+    s.window.nova.act(|d| d.show_lines(Lines::Two));
+    let mut film = Film::new("88-list-film", s);
+    film.rolls(700.0);
+    let asks = "Shall the search also find teas that are sold out? There are 14 of them, and they come back in March.";
+    for (name, mark, line) in [
+        ("Search finds nothing", Mark::Asks, asks),
+        ("Prices for the summer", Mark::Seen, ""),
+        ("Labels for the honey jars", Mark::Working { work: Work::Write }, "Writing labels.svg"),
+    ] {
+        let mut it = film.s.window.nova.desk.thing(named(&film.s, name)).unwrap().clone();
+        // As an engine writes it: this is a moment with the person (decided 131).
+        it.moment = if mark == Mark::Asks { Some(crate::nova::now()) } else { it.moment };
+        if mark != Mark::Seen {
+            it.touched = crate::nova::now();
+            it.times.note(&mark, it.touched);
+        }
+        (it.rev, it.mark, it.line) = (it.rev + 1000, mark, line.into());
+        film.s.window.nova.act(|d| d.hear(HERE, Down::Rows { rev: it.rev, rows: vec![Row::Thing(it)], anew: false }));
+        film.rolls(1300.0);
+    }
+    film.rolls(500.0);
+    film.ends();
+    WALL.set(None);
+}
+
 #[test]
 #[ignore = "pictures to look at"]
 fn what_proves_work_on_code() {
@@ -2711,6 +2900,47 @@ fn what_proves_work_on_code() {
             }
         });
     }
+}
+
+/// 125: over the box stands only the step that goes on, and the whole list at the right side of its talk.
+#[test]
+#[ignore = "pictures to look at"]
+fn the_plan_at_the_right_side_of_its_talk() {
+    let asked = "The total on the receipt is one cent less than at the till. Find out why, and make it right.";
+    let play = "called Receipt one cent off\n\
+        say The receipt rounds every line and adds then. The till adds first and rounds once. I change it in one place, and both ask it.\n\
+        plan +Read how the till rounds, +Read how the receipt adds, Round in one place, Run the tests, Print the receipts of last week anew\n\
+        read src/till.ts, src/receipt.ts\nran npm test => 46 passed\nedit src/till.ts export function total(lines: Line[]) {\\n    return round(sum(lines.map(cents)))\\n}\nrun npm run build\nhold";
+    let makes = || {
+        let plays = json!({ asked: play });
+        let mut s = starts(|data| std::fs::write(data.join("plays.json"), plays.to_string()).unwrap());
+        s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
+        s.say(asked);
+        let of = s.window.nova.here().unwrap();
+        // It comes to the right side by itself where there is room, else its step stands over the box.
+        let line = format!("#doing-{of}");
+        let stands = move |s: &Screen| [&line, ".plan-of-list"].iter().any(|it| !s.all(it).is_empty());
+        s.until("its list", |s| stands(s) && s.text().contains("Building it"));
+        let (space, now) = (s.window.nova.desk.thing(of).unwrap().workspace, crate::nova::now());
+        let more = [
+            ("Opening hours for the spring", "The page has the new hours", 25),
+            ("Labels for the honey jars", "Twelve labels, ready to print", 130),
+            ("Order form on the phone", "The button is large enough now", 1500),
+        ];
+        let rows = more.map(|(name, line, ago)| {
+            let it = Thing::new(ThingId::new(), space, Kind::Thread { pick: None }, name.into(), now - ago * MINUTE);
+            Row::Thing(Thing { rev: 5000, mark: Mark::Seen, line: line.into(), ..it })
+        });
+        s.window.nova.act(|d| d.hear(HERE, Down::Rows { rev: 5000, rows: rows.to_vec(), anew: false }));
+        s
+    };
+    each_of(&["night", "black"], "125-plan", makes, |it| {
+        it.shot("1-as-it-comes");
+        let of = it.s.window.nova.here().unwrap();
+        if it.press(&[&format!("#doing-{of}")]) {
+            it.shot("2-pressed");
+        }
+    });
 }
 
 /// 35: the person lends a whole program, and its next window comes without a question.
@@ -2739,6 +2969,95 @@ fn film_of_a_program_that_is_lent() {
     comes(&mut film, "Took \"Order form\" of Shop");
     film.rolls(1300.0);
     film.ends();
+}
+
+/// 115: fourteen tabs are open. Somebody looks for one with the small arrow, then sweeps, and has them back.
+#[test]
+#[ignore = "pictures to look at"]
+fn tabs_are_not_sessions_and_a_sweep_closes_what_nobody_needs() {
+    const NAMES: [&str; 15] = [
+        "Stall at the harbour",
+        "Beeswax wraps",
+        "Boxes for the post",
+        "Photos of the hives",
+        "Letter to the mill",
+        "Who waters the garden",
+        "Bread for Saturday",
+        "New sign for the van",
+        "Glasses with a lid",
+        "Taxes for the autumn",
+        "Tour for the school",
+        "Honey cake recipe",
+        "Hours over the holidays",
+        "Insurance for the van",
+        "Plums from the neighbour",
+    ];
+    each("115-tabs", forgotten, |it| {
+        let front = View::Thing(old(0));
+        let (space, now) = (it.s.window.nova.desk.thing(old(0)).unwrap().workspace, crate::nova::now());
+        let ids = NAMES.map(|_| ThingId::new());
+        let id = |n: usize| ids[n];
+        let rows = NAMES.iter().enumerate().map(|(n, name)| {
+            let at = now - (300 + 45 * n as Ms) * MINUTE;
+            let one = Thing::new(id(n), space, Kind::Thread { pick: None }, (*name).into(), at);
+            Row::Thing(Thing { rev: 5000, mark: Mark::Seen, line: "It is done".into(), ..one })
+        });
+        let rows = rows.collect();
+        it.s.window.nova.act(|d| d.hear(HERE, Down::Rows { rev: 5000, rows, anew: false }));
+        for n in 0..NAMES.len() {
+            it.s.window.nova.act(|d| {
+                d.go(View::Thing(id(n)));
+                d.keep_tab(View::Thing(id(n)));
+            });
+            it.s.run(50.0);
+        }
+        let items = talk(
+            old(0),
+            5001,
+            now - 200 * MINUTE,
+            "What do the others ask for honey this year?",
+            "Between 6 and 8 for a jar of 500 g. With 7 you are in the middle, and the list for Saturday is ready to print.",
+        );
+        it.s.window.nova.act(|d| {
+            d.go(front);
+            d.hear(HERE, items);
+        });
+        // Fourteen stay, and five were closed at some time.
+        for n in 0..5 {
+            let desk = &it.s.window.nova.desk;
+            let shut = desk.tabs().iter().find(|it| it.main == View::Thing(id(n))).unwrap().id;
+            it.s.window.nova.act(|d| d.close_tab(shut));
+            goes_on(&mut it.s, 7 * MINUTE);
+        }
+        sits(&mut it.s, 2);
+        it.shot("1-open");
+        let arrow = |it: &mut Look| {
+            let at = if it.s.all("#closed-tabs").is_empty() { "#more-tabs" } else { "#closed-tabs" };
+            it.press(&[at]);
+            // The place of `over_nothing` lies on one of the lines here.
+            let (x, y) = (it.wide - 12.0, it.s.window.ui.viewport.h - 60.0);
+            it.s.does(InputEvent::PointerMove { x, y, pointer: Pointer::default(), mods: PLAIN });
+        };
+        arrow(it);
+        it.shot("2-arrow");
+        it.s.key(Key::Escape, Modifiers::default());
+        it.s.run(400.0);
+        if it.s.all("#sweep").is_empty() {
+            arrow(it);
+            it.press(&["#sweep-here"]);
+        } else {
+            it.press(&["#sweep"]);
+        }
+        it.s.over_nothing();
+        it.shot("3-swept");
+        arrow(it);
+        it.shot("4-bring-back");
+        it.press(&["#bring-back"]);
+        it.s.over_nothing();
+        it.shot("5-back");
+        it.s.key(Key::Escape, Modifiers::default());
+    });
+    WALL.set(None);
 }
 
 /// 47: somebody splits the view, and wants one of the open tabs beside their session.

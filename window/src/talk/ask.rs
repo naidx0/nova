@@ -163,16 +163,21 @@ impl Asked {
         let own = self.own.map(Give::key) == self.shown.map(Give::key);
         let more = all.len().saturating_sub(1);
         let plan = plans::stands(nova, to);
+        // The words that are read and those that are heard.
+        let says = |q: &Question| match windows::asks_to_open(nova, q) {
+            Some(it) => [it.clone(), it],
+            None => [goal::asks(nova, thing, q), q.text].map(str::to_owned),
+        };
         ui!(retain doc, at =>
             <div class="question-place" class:glass={nova.desk.nova() != Some(to)}>
-                for (q, give) in all.first().zip(self.shown).into_iter(), key = q.id.0 {
-                    <div class="question" role="group" aria-label={q.text} exit={ExitTransition::class("question-goes")}><div class="question-in">
+                for (q, give, [asks, heard]) in all.first().zip(self.shown).map(|(q, give)| (q, give, says(q))).into_iter(), key = q.id.0 {
+                    <div class="question" role="group" aria-label={heard} exit={ExitTransition::class("question-goes")}><div class="question-in">
                         <div class="question-words scrolls">
-                            <p class="asked" title={q.why}><i class="needs" aria-hidden="true"><i:asks/></i><span>{goal::asks(nova, thing, q)}</span>
+                            <p class="asked" title={q.why}><i class="needs" aria-hidden="true"><i:asks/></i><span>{asks}</span>
                                 if let Some(who) = who { <button class="act bare question-of" title="Show its page" on:click={opens(move |n| helpers::shows(n, to, by))}><span class="fades">{who}</span></button> }
                                 if more > 0 { <span class="question-more">{format!("{more} more")}</span> }
                             </p>
-                            if nova.desk.begins(thing, q.id).is_some() { {|doc: &mut Document, at| goal::draw(doc, at, nova, thing, q)} } else if (q.needs || q.text == nova_model::SIGN_INS) && !q.why.is_empty() { <p class="why">{q.why}</p> }
+                            if nova.desk.begins(thing, q.id).is_some() { {|doc: &mut Document, at| goal::draw(doc, at, nova, thing, q)} } else if (q.needs || q.sessions || q.text == nova_model::SIGN_INS) && !q.why.is_empty() { <p class="why">{q.why}</p> }
                             if let Some(window) = windows::meant(nova, q) { <p class="meant"><i:{Icon::Monitor}/><span class="fades">{window}</span></p> }
                             if let Some(wants) = q.wants.as_ref() { <pre class="output">{wants.whole}</pre> }
                         </div>
@@ -300,6 +305,7 @@ impl Give {
             answer
         };
         if !windows::answers(nova, self.thing, self.id, &answer)
+            || !crate::left::bring::answers(nova, self.thing, self.id, &answer)
             || answer == Answer::Picked(vec![0]) && goal::begins(nova, self.thing, self.id)
         {
             return;

@@ -3,7 +3,7 @@
 
 use crate::{Host, acts, copies, failed, place, say_ahead, say_done, tools, words};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use nova_changes::{Book, Shelf, Tools};
+use nova_changes::{Book, Shelf, Tools, WROTE};
 use nova_link::Line;
 use nova_model::{
     Act, ActId, Body, Call, CallState, Do, Down, Got, Item, ItemId, Kind, Ms, No, NoCode, Outcome, RunId, Thing,
@@ -108,6 +108,17 @@ impl Changes {
     }
 }
 
+/// What the folder says when a turn is over.
+#[derive(Default)]
+pub struct Told {
+    /// What its commands wrote.
+    pub wrote: Vec<Wrote>,
+    /// When a file of code was last another one.
+    pub changed_at: Option<Ms>,
+    /// Whether that is all of it. Nothing where none ran that can write a file without a word.
+    pub seen: Option<bool>,
+}
+
 /// One turn, told in order.
 pub struct Diary {
     run: RunId,
@@ -116,7 +127,7 @@ pub struct Diary {
     noted: watch::Receiver<Option<Instant>>,
     /// The turn began before that, and nothing it did can have changed a file yet.
     early: bool,
-    over: tokio::task::JoinHandle<(Vec<Wrote>, Option<Ms>)>,
+    over: tokio::task::JoinHandle<Told>,
     /// It did something that can write a file without a word. Else what is different is the person's own work.
     ran: bool,
 }
@@ -160,16 +171,17 @@ impl Diary {
         }
     }
 
-    /// Everything is written down when this comes back, so whoever hears that the turn is over can look at once. Gives
-    /// what its commands wrote, and when a file of code was last another one.
-    pub async fn ends(mut self) -> (Vec<Wrote>, Option<Ms>) {
+    /// Everything is written down when this comes back, so whoever hears that the turn is over can look at once.
+    pub async fn ends(mut self) -> Told {
         self.notes = None;
         // A git that has not come back in the whole turn does not hold its end either.
-        if self.noted.borrow().is_none() {
-            return Default::default();
+        let noted = self.noted.borrow().is_some();
+        let told = if noted { timeout(ENDS, &mut self.over).await.ok().and_then(Result::ok) } else { None };
+        if !self.ran {
+            return Told::default();
         }
-        let wrote = timeout(ENDS, &mut self.over).await;
-        wrote.ok().and_then(Result::ok).filter(|_| self.ran).unwrap_or_default()
+        let told = told.unwrap_or_default();
+        Told { seen: Some(told.seen == Some(true)), ..told }
     }
 }
 
@@ -338,9 +350,13 @@ impl Host {
                 .await;
             }
             let ends = spawn_blocking(move || {
-                let wrote = book.ends(run).unwrap_or_default();
-                let at = book.changed_at(run, &wrote);
-                (wrote, at)
+                let wrote = book.over(run).ok().flatten();
+                let seen = Some(wrote.is_some());
+                let mut wrote = wrote.unwrap_or_default();
+                // The one that is left out can be the last one that was changed.
+                let changed_at = book.changed_at(run, &wrote);
+                wrote.truncate(WROTE);
+                Told { wrote, changed_at, seen }
             });
             ends.await.unwrap_or_default()
         });

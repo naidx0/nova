@@ -17,6 +17,10 @@ use uuid::Uuid;
 
 /// The local notice when there is no reply. The host can send its own reason for closing instead.
 pub const AWAY: &str = "Nova's engine is not answering. What you send waits here until it is back.";
+/// Said only by the link in this program: the line broke, and nobody knows yet whether the computer there is away.
+pub const COMING: &str = "Connecting";
+/// The line broke after something that is said only once. See `Get::is_once`.
+pub const BROKE: &str = "The line broke. Nobody knows whether it went.";
 /// It answers, and this computer may not use it, or no longer.
 pub const NO_ENTRY: &str = "The other computer did not let you in. Ask for a new code.";
 /// It answers, and speaks another `PROTOCOL`. Every version says it with these words, so that a window knows what it is.
@@ -230,6 +234,9 @@ pub enum Down {
         /// The one main agent of this host: a thread like others, but in no list, and it always stays.
         nova: ThingId,
     },
+    /// What its clock says now, to who watches the list, so that all windows put what happened on several computers into one
+    /// order. An older window passes over this, and an older engine does not say it.
+    Clock(Ms),
     /// The person wants the newest Nova on this computer, and said so at another one of theirs. The window that is open here
     /// gets it and changes over, and says how far it is with `Up::Newest`. An older window passes over this.
     ComesNewest,
@@ -445,6 +452,13 @@ pub enum Gone {
     Draft(DraftId),
 }
 
+impl Get {
+    /// The person did it now, and not hours later. After a break the link does not ask it again: it answers with `BROKE`.
+    pub fn is_once(&self) -> bool {
+        matches!(self, Self::Inbox(crate::brain::AskBrain::Letter(crate::wrote::DoLetter::Send { .. })))
+    }
+}
+
 /// Something to know. It changes nothing, except `Use`, which has an id of its own so that it counts once.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -495,6 +509,8 @@ pub enum Get {
     },
     /// The skills this computer found for the project.
     Skills(WorkspaceId),
+    /// What other programs on this computer wrote down. Only a press asks for it, and only in a window of this computer.
+    Sessions,
     /// Which of them the person can take away, and which were. Git is asked for it, so it comes by itself.
     SkillWays(WorkspaceId),
     /// What is used of the plans, asked now and not after a turn. Only for the owner.
@@ -579,6 +595,15 @@ pub enum Get {
     Seen {
         thing: ThingId,
         item: ItemId,
+    },
+    /// The picture that an answer in `thing` names, for its place in a window or on a phone of the person: with no more than
+    /// so many `dots`, wide and high, all of it at once and never more than 512 KB. `name` and where it may lie are as in
+    /// `File`, and the answer is one. One without a piece is a picture that cannot be made small there: whoever asks takes it
+    /// as a `File`. What is no picture by its first bytes is a no that is `Failed`. Only for the owner.
+    Picture {
+        thing: ThingId,
+        name: String,
+        dots: [u32; 2],
     },
     /// The person lets this computer use the one they sit at: with this link and these digits it pairs, as if they had been
     /// typed here. Only for the owner.
@@ -734,6 +759,7 @@ pub enum Got {
     Names(crate::files::Files),
     Slashes(Vec<Slash>),
     Skills(Vec<crate::Skill>),
+    Sessions(crate::Sessions),
     SkillWays(crate::SkillWays),
     SkillLinks(Vec<crate::SkillLink>),
     Plans(Vec<Used>),
@@ -961,6 +987,12 @@ pub struct AgentInfo {
     /// Its program has a way to say whether somebody is signed in.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub says_who: bool,
+    /// The program has offered usable models without confirming a sign-in.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub works_without_sign_in: bool,
+    /// The program answered, but it could not offer any of its models. A sign-in alone cannot fix that.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub catalog_failed: bool,
     /// The program's own command to sign in. Empty: nobody knows one.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sign_in: String,
@@ -1017,6 +1049,9 @@ impl Listed {
 #[serde(default)]
 pub struct Renewal {
     pub agent: String,
+    /// A talk opened after a refusal. Ask again, since that need not mean anybody signed in.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub check_sign_in: bool,
     pub version: String,
     /// Empty: as before.
     pub models: Vec<ModelInfo>,
@@ -1097,6 +1132,23 @@ impl ModelInfo {
         })?;
         let effort = effort.map(|effort| it.nearest(effort));
         Some(crate::Pick { model: Some(it.id.clone()), effort, ..pick })
+    }
+
+    /// A choice can carry over to another model only if that model offers a matching effort. While nobody knows the list, it does.
+    pub fn inherited_effort(all: &[Self], parent: &crate::Pick, next: &crate::Pick) -> Option<String> {
+        let effort = parent.effort.clone()?;
+        if parent.model == next.model || all.is_empty() {
+            return Some(effort);
+        }
+        let named = |id: &String| all.iter().find(|it| &it.id == id);
+        let id = next.model.as_ref()?;
+        let it = named(id).or_else(|| all.iter().find(|it| it.is.as_ref() == Some(id)))?;
+        let from = parent.model.as_ref().and_then(named).and_then(|m| m.is.as_ref()).or(parent.model.as_ref());
+        if from == Some(it.is.as_ref().unwrap_or(&it.id)) {
+            return Some(effort);
+        }
+        let near = it.nearest(effort);
+        it.efforts.contains(&near).then_some(near)
     }
 
     fn nearest(&self, effort: String) -> String {

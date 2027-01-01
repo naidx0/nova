@@ -25,6 +25,13 @@ pub(crate) const NO_ENTRY: u32 = 2;
 /// Said with a no to whoever pairs: only the link is at fault. An older device hears the plain no.
 pub(crate) const SPENT: &[u8] = b"spent";
 
+/// This computer goes to sleep, or its engine ends. An older one takes it for a line that broke.
+pub(crate) const BYE: u32 = 3;
+
+pub(crate) fn is_bye(why: &ConnectionError) -> bool {
+    matches!(why, ConnectionError::ApplicationClosed(it) if it.error_code.into_inner() == u64::from(BYE))
+}
+
 pub(crate) fn why(peer: &Connection, error: io::Error) -> io::Error {
     if let Some(ConnectionError::ApplicationClosed(close)) = peer.close_reason()
         && close.error_code.into_inner() == u64::from(NO_ENTRY)

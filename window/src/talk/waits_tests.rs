@@ -445,6 +445,85 @@ fn many_of_them_scroll_with_the_talk() {
     assert!(s.window.ui.max_scroll(s.one(".talk-scroll")).y > 0.0);
 }
 
+/// Its ground, and whether dots run around it.
+fn looks(s: &Screen, node: stencil_ui::NodeId) -> (String, bool) {
+    let style = &s.window.ui.node(node).style().computed;
+    let ground = style.color(stencil_ui::css::Property::BackgroundColor).to_rgba8();
+    (format!("{ground:?}"), s.window.ui.closest(node, ".waits-queued").is_some())
+}
+
+/// What goes into the work is a bubble like any other from the first picture on, and it is the same one when it was read. Only
+/// what waits is pale and has dots (number 117).
+#[test]
+fn what_goes_into_the_work_is_a_whole_bubble_from_the_first_picture() {
+    let mut s = Screen::new();
+    s.say("between\nsay The till takes each order once now.\nhold");
+    s.until("it works", |s| s.says(".answer").contains("The till"));
+    let whole = looks(&s, s.one(".row-mine .bubble"));
+    let it = thing(&s);
+    act(&mut s, |d| {
+        d.typed(it, "say The other till");
+        d.send(it, None);
+    });
+    for picture in 0..60 {
+        next(&mut s);
+        let all = s.all(".waits-says");
+        assert_eq!(all.len(), 1, "picture {picture}");
+        assert_eq!(looks(&s, all[0]), whole, "picture {picture}");
+        assert_eq!(s.says(".waits-note"), "Sent", "picture {picture}");
+    }
+    s.until("its agent has it", |s| s.window.nova.desk.said_waiting(it)[0].there);
+    assert_eq!(looks(&s, s.one(".waits-says")), whole);
+    let [x, _, w, h] = s.seen(s.one(".waits-says"));
+    // One that is to wait.
+    act(&mut s, |d| {
+        d.typed(it, "say Later");
+        d.send(it, Some(nova_model::How::Next));
+    });
+    s.until("both", |s| lines(s).len() == 2);
+    let later = looks(&s, s.all(".waits-says")[1]);
+    assert!(later.1 && later.0 != whole.0, "{later:?} {whole:?}");
+    // Read: the same bubble, and no word under it.
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("it was read", |s| s.all(".row-mine .bubble").len() >= 2);
+    s.run(400.0);
+    let read = s.all(".row-mine .bubble")[1];
+    let [x2, _, w2, h2] = s.seen(read);
+    assert_eq!((looks(&s, read), [x2, w2, h2]), (whole, [x, w, h]));
+}
+
+/// One line in the "+" of the box lets it wait. It is there while somebody works that would take it at once, and something is
+/// written.
+#[test]
+fn one_line_in_the_plus_lets_it_wait() {
+    const LINE: &str = "Send when it is done";
+    let mut s = Screen::new();
+    s.say("between\nsay The till takes each order once now.\nhold");
+    s.until("it works", |s| s.says(".answer").contains("The till"));
+    let it = thing(&s);
+    let plus = format!("#plus-{it}");
+    s.press(&plus);
+    s.until("the menu", |s| !s.all(".pop").is_empty());
+    assert!(!s.says(".pop").contains(LINE), "nothing is written: {}", s.says(".pop"));
+    key(&mut s, Key::Escape, Modifiers::default());
+    s.run(300.0);
+    act(&mut s, |d| d.typed(it, "say Later"));
+    s.press(&plus);
+    s.until("the line", |s| s.says(".pop").contains(LINE));
+    s.choose(LINE);
+    s.until("it waits", |s| s.window.nova.desk.said_waiting(it).iter().any(|it| it.text == "say Later" && !it.sent));
+    assert_eq!((s.typed(".box .field"), s.each(".waits-next")), ("", vec!["Queued".into()]));
+
+    // This one takes nothing before it is done, and the box says so.
+    let mut s = at_work(&[]);
+    let it = thing(&s);
+    act(&mut s, |d| d.typed(it, "say Later"));
+    s.press(&format!("#plus-{it}"));
+    s.until("the menu", |s| !s.all(".pop").is_empty());
+    assert!(!s.says(".pop").contains(LINE), "{}", s.says(".pop"));
+    assert_eq!(s.says(".reads-late"), "Reads it when it is done");
+}
+
 /// As a person sees it: one that was sent into the turn, one that is written in, and two behind it.
 fn posed() -> Screen {
     let mut s = Screen::new();
@@ -501,6 +580,11 @@ fn pictures_of_what_waits_at_the_box() {
         s.press_with(third, PointerButton::Secondary);
         s.run(300.0);
         s.still(&format!("waits-{look}-480-4-menu"));
+        key(&mut s, Key::Escape, Modifiers::default());
+        act(&mut s, |d| d.typed(it, "And close the till at six"));
+        s.press(&format!("#plus-{it}"));
+        s.run(300.0);
+        s.still(&format!("waits-{look}-480-5-plus"));
     }
 }
 

@@ -331,8 +331,10 @@ fn part<'a>(it: &Doing<'a>, step: usize) -> Option<(&'a str, String)> {
     Some((it.parts[nth].1, format!("{done}/{}", end - step)))
 }
 
-fn of_list(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
-    let it = nova.desk.doing(thing).filter(|it| !it.page);
+/// The list that the agent keeps for itself, also when all of it is done. Nobody is at a step while no turn runs.
+pub fn of_list(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
+    let it = nova.desk.list_of(thing);
+    let at_step = nova.desk.doing(thing).filter(|it| !it.page).map(|it| it.at);
     let limit = nova.desk.waits_for_plan(thing).is_some();
     let guest = nova.desk.is_guest(thing);
     ui!(retain doc, at =>
@@ -342,15 +344,15 @@ fn of_list(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeI
                     for (i, (far, words)) in it.steps.iter().enumerate(), key = i {
                         <li>
                             if let Some((name, count)) = part(it, i) { <p class="plan-part"><span class="fades">{name}</span><span class="digits">{|doc: &mut Document, at| crate::count::bare(doc, at, &count)}</span></p> }
-                            <div class="plan-of-list" class:past={*far == Far::Done} class:now={i == it.at}>
-                                <span class="plan-tick">if *far == Far::Done { <i:check/> } else if i == it.at && limit { {|doc: &mut Document, at| crate::marks::draw(doc, at, Sign::Limit, Icon::Limit)} } else if i == it.at { {|doc: &mut Document, at| crate::signs::work(doc, at, crate::signs::does(nova, thing))} } else { <i class="pl-nth digits">{(i + 1).to_string()}</i> }</span>
+                            <div class="plan-of-list" class:past={*far == Far::Done} class:now={Some(i) == at_step}>
+                                <span class="plan-tick">if *far == Far::Done { <i:check/> } else if Some(i) == at_step && limit { {|doc: &mut Document, at| crate::marks::draw(doc, at, Sign::Limit, Icon::Limit)} } else if Some(i) == at_step { {|doc: &mut Document, at| crate::signs::ring(doc, at, false)} } else { <i class="pl-nth digits">{(i + 1).to_string()}</i> }</span>
                                 <span>{words}</span>
                             </div>
                         </li>
                     }
                 </ol>
                 // Then one can change it, and it goes on step by step.
-                if !guest { <button id="make-plan" class="row" on:click={press(move |n| { n.shut(); take_list(n, thing); })}><span class="fades">{words::MAKE_PLAN}</span></button> }
+                if !guest && !it.over() { <button id="make-plan" class="row" on:click={press(move |n| { n.shut(); take_list(n, thing); })}><span class="fades">{words::MAKE_PLAN}</span></button> }
             }
         </div>
     )
