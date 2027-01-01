@@ -43,11 +43,13 @@ pub struct Over {
     device: IDCompositionDevice3,
     _target: IDCompositionTarget,
     all: IDCompositionVisual2,
-    /// The first in there, so that each that comes has one that it lies over.
-    first: IDCompositionVisual2,
+    /// An empty one in there: signs lie over it, and stills of pictures that are on their way under it, the newest on top.
+    between: IDCompositionVisual2,
     known: RefCell<Vec<(u64, IDCompositionSurface)>>,
     /// How often the clock of the system counts in a second.
     beats: f64,
+    /// How many changes there were.
+    changes: Cell<u64>,
     one: One,
 }
 
@@ -65,11 +67,11 @@ type Hangs = (IDCompositionVisual2, Room);
 struct Given {
     device: IDCompositionDevice3,
     all: IDCompositionVisual2,
-    first: IDCompositionVisual2,
+    between: IDCompositionVisual2,
     come: Vec<Hangs>,
     go: Vec<Hangs>,
-    /// What goes once the picture is on the screen.
-    leaves: Mutex<Vec<IDCompositionVisual2>>,
+    /// Which change it is.
+    n: u64,
     one: One,
 }
 // SAFETY: this part of the system can be used from any thread, and `one` lets no two do so at once.
@@ -77,8 +79,10 @@ unsafe impl Send for Given {}
 // SAFETY: as above.
 unsafe impl Sync for Given {}
 
+/// What goes once the picture of its change is on the screen.
+type Leaves = Vec<(u64, IDCompositionVisual2)>;
 /// Held by who makes signs, and by who shows them or takes them away.
-type One = Arc<Mutex<()>>;
+type One = Arc<Mutex<Leaves>>;
 
 /// What is done with a picture right before it goes out.
 pub type With = Box<dyn FnOnce(&ID3D11Texture2D) + Send>;
@@ -112,17 +116,18 @@ impl Over {
                 let desk: IDCompositionDesktopDevice = DCompositionCreateDevice3(&gpu.cast::<IDXGIDevice>()?)?;
                 let device: IDCompositionDevice3 = desk.cast()?;
                 let target = desk.CreateTargetForHwnd(HWND(window as *mut _), true)?;
-                let (all, first) = (device.CreateVisual()?, device.CreateVisual()?);
-                all.AddVisual(&first, true, None)?;
+                let (all, between) = (device.CreateVisual()?, device.CreateVisual()?);
+                all.AddVisual(&between, true, None)?;
                 target.SetRoot(&all)?;
                 device.Commit()?;
                 Ok(Self {
                     device,
                     _target: target,
                     all,
-                    first,
+                    between,
                     known: RefCell::default(),
                     beats: beats as f64,
+                    changes: Cell::default(),
                     one: One::default(),
                 })
             }
@@ -144,13 +149,14 @@ impl Over {
             return (None, None);
         }
         let hangs = |it: &Plays| (it.clip.clone(), it.at.get());
+        self.changes.update(|it| it + 1);
         let given = Arc::new(Given {
             device: self.device.clone(),
             all: self.all.clone(),
-            first: self.first.clone(),
+            between: self.between.clone(),
             come: come.iter().map(|it| hangs(it)).collect(),
             go: go.iter().map(hangs).collect(),
-            leaves: Mutex::default(),
+            n: self.changes.get(),
             one: self.one.clone(),
         });
         let then = given.clone();
@@ -166,7 +172,7 @@ impl Over {
         (Some(Box::new(before)), Some(Box::new(after)))
     }
 
-    fn alone(&self) -> MutexGuard<'_, ()> {
+    fn alone(&self) -> MutexGuard<'_, Leaves> {
         self.one.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -247,38 +253,37 @@ impl Over {
 
 impl Given {
     fn change(&self, picture: &ID3D11Texture2D) -> Result<()> {
-        let _one = self.one.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut leaves = self.leaves.lock().unwrap_or_else(PoisonError::into_inner);
-        // SAFETY: objects of this device. Whatever is added above the first lies below all others.
+        let mut leaves = self.one.lock().unwrap_or_else(PoisonError::into_inner);
+        // SAFETY: objects of this device.
         unsafe {
             for (sign, _) in &self.come {
-                self.all.AddVisual(sign, true, &self.first)?;
+                self.all.AddVisual(sign, true, &self.between)?;
             }
             for (sign, at) in &self.go {
                 match self.still(picture, *at) {
                     Ok(still) => {
                         self.all.RemoveVisual(sign)?;
-                        self.all.AddVisual(&still, true, &self.first)?;
-                        leaves.push(still);
+                        self.all.AddVisual(&still, false, &self.between)?;
+                        leaves.push((self.n, still));
                     }
                     // Twice for a moment is better than not at all.
-                    Err(_) => leaves.push(sign.clone()),
+                    Err(_) => leaves.push((self.n, sign.clone())),
                 }
             }
             for still in self.come.iter().filter_map(|it| self.still(picture, it.1).ok()) {
-                self.all.AddVisual(&still, true, &self.first)?;
-                leaves.push(still);
+                self.all.AddVisual(&still, false, &self.between)?;
+                leaves.push((self.n, still));
             }
             self.device.Commit()
         }
     }
 
+    /// What was there for this picture goes, and for those before it: none of them can come any more.
     fn leave(&self) -> Result<()> {
-        let _one = self.one.lock().unwrap_or_else(PoisonError::into_inner);
-        let all = std::mem::take(&mut *self.leaves.lock().unwrap_or_else(PoisonError::into_inner));
+        let mut leaves = self.one.lock().unwrap_or_else(PoisonError::into_inner);
         // SAFETY: as above.
         unsafe {
-            all.iter().try_for_each(|it| self.all.RemoveVisual(it))?;
+            leaves.extract_if(.., |it| it.0 <= self.n).try_for_each(|it| self.all.RemoveVisual(&it.1))?;
             self.device.Commit()
         }
     }
