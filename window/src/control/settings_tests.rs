@@ -460,6 +460,7 @@ fn a_way_that_was_found_keeps_the_keys() {
 #[test]
 fn typing_finds_by_the_names_that_were_there_before() {
     let mut s = opened();
+    s.until("Nova is there, which names them", |s| s.window.nova.desk.setting("names").is_some());
     let mut none = vec![];
     for words in ["general", "this nova", "this mac", "while you write", "names", "sign ins", "sign-ins"] {
         s.press("#settings-find");
