@@ -7,6 +7,9 @@
 //!
 //! `NOVA_PICTURES=<folder>` and `look_tests:: --ignored`. The names are entry, thing, moment, look and width.
 
+#[path = "look_icons_tests.rs"]
+mod icons;
+
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
