@@ -1728,6 +1728,11 @@ impl Desk {
                 if (a.again, a.plan_off, &a.elsewhere) != (b.again, b.plan_off, &b.elsewhere) {
                     self.show(Show::Box(thing));
                 }
+                if a.elsewhere != b.elsewhere {
+                    // Its row says where it went, and can be another height for that.
+                    self.stale = true;
+                    self.show(Show::Thing(thing));
+                }
                 if a.nick != b.nick {
                     // It stands on every session of that computer, and where computers are listed.
                     [Show::List, Show::Computers, Show::Control].into_iter().for_each(|it| self.show(it));
