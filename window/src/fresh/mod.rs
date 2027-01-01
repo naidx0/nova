@@ -119,6 +119,16 @@ pub fn ways(nova: &Nova, thing: ThingId) -> Vec<Way> {
     all
 }
 
+/// Whether there is any, which is asked in every picture. To find them goes through all sessions and all pages that one knows,
+/// and for words in the box there is always an agent to ask.
+pub fn has_ways(nova: &Nova, thing: ThingId) -> bool {
+    if link(nova, thing).is_some() || pages::begins(nova, thing) {
+        return !ways(nova, thing).is_empty();
+    }
+    let paper = nova.desk.paper(thing);
+    !paper.text.trim().is_empty() && paper.files.is_empty() && nova.desk.thing(thing).is_none()
+}
+
 /// The link of Nova that stands in the box of a new tab. In a talk it is a message.
 pub fn link(nova: &Nova, thing: ThingId) -> Option<String> {
     let paper = nova.desk.paper(thing);
@@ -191,22 +201,18 @@ fn means(nova: &mut Nova, thing: ThingId, ways: Vec<Way>, to: usize) {
     }
 }
 
-/// The likeliest is a page: its site is near when Enter comes.
-pub fn nears(nova: &mut Nova, thing: ThingId) {
-    if let Some(Way::Page(hit)) = ways(nova, thing).into_iter().next()
-        && !matches!(hit.is, Is::There(_))
-    {
-        pages::near(nova, &hit.address);
-    }
-}
-
-/// The likeliest is a page whose address begins so: the rest of it stands there already. `was`: what stood there before.
-pub fn completes(nova: &mut Nova, thing: ThingId, was: &str) {
+/// A letter came or went in the box of a new tab. The likeliest can be a page: its site is near when Enter comes, and the rest
+/// of its address stands there already. `was`: what stood there before.
+pub fn typed(nova: &mut Nova, thing: ThingId, was: &str) {
     if nova.desk.thing(thing).is_some() {
         return;
     }
+    // Once for both: with many sessions that is most of what a letter costs.
     let ways = ways(nova, thing);
     let hit = ways.first().and_then(|way| if let Way::Page(hit) = way { Some(hit) } else { None });
+    if let Some(hit) = hit.filter(|hit| !matches!(hit.is, Is::There(_))) {
+        pages::near(nova, &hit.address);
+    }
     let typed = nova.desk.paper(thing).text.to_owned();
     if pages::turns_down(was, &typed, hit) {
         if let Some(look) = ways.iter().find(|it| is_look(it)) {
