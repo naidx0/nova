@@ -78,6 +78,8 @@ fn steps(threads: usize, items: usize) -> Vec<(&'static str, u64)> {
         all.push((what, count.load(Ordering::Relaxed)));
     };
     cost("rows that changed", &mut store, &mut |s| assert_eq!(s.rows(since).unwrap().len(), 1));
+    // Right at the start, and a window that comes then waits for it.
+    cost("cards that stand open", &mut store, &mut |s| assert_eq!(s.open_cards().unwrap().len(), 1));
     cost("open a thread", &mut store, &mut |s| assert_eq!(s.open_thread(thing, 0, None, 50).unwrap().len(), 50));
     cost("catch up in a thread", &mut store, &mut |s| {
         assert_eq!(s.open_thread(thing, since, None, 50).unwrap().len(), 51)
