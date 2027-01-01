@@ -265,14 +265,15 @@ impl Desk {
         match what {
             What::All => vec![(OutOf::All, 0)],
             What::GitHub => vec![(OutOf::Github, 0)],
-            What::Agent(_) | What::Account(..) if !self.can_sign_out(what, h) => vec![],
+            What::Agent(_) if !self.can_sign_out(what, h) => vec![],
             What::Agent(name) => {
                 let accounts = self.accounts(h, name).map(|it| it.all.iter().map(|it| &*it.id).collect());
                 let accounts: Vec<&str> = accounts.unwrap_or_else(|| vec![""]);
                 accounts.into_iter().map(|id| (OutOf::Account(account_key(name, id)), 0)).collect()
             }
             What::Account(agent, name) => {
-                let all = self.accounts(h, agent).into_iter().flat_map(|it| &it.all).filter(|it| it.name == *name);
+                let all = self.accounts(h, agent).into_iter().flat_map(|it| &it.all);
+                let all = all.filter(|it| it.name == *name && !it.sign_out.is_empty());
                 all.map(|it| (OutOf::Account(account_key(agent, &it.id)), 0)).collect()
             }
             What::Plan(agent, plan) => {
@@ -291,8 +292,11 @@ impl Desk {
 
     /// Nobody but its maker signs out of an agent's program, and not each has a command for it.
     pub fn can_sign_out(&self, what: &What, h: usize) -> bool {
-        let (What::Agent(name) | What::Account(name, _)) = what else { return true };
-        self.agents_at(h).into_iter().flatten().any(|it| it.name == *name && it.can.signs_out)
+        match what {
+            What::Agent(name) => self.agents_at(h).into_iter().flatten().any(|it| it.name == *name && it.can.signs_out),
+            What::Account(..) => !self.called_there(what, h).is_empty(),
+            _ => true,
+        }
     }
 
     /// The other computers on which somebody is in there as well, or which did not say that nobody is.
