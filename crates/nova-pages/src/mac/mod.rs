@@ -260,8 +260,8 @@ pub fn safely<R>(does: impl FnOnce() -> R) -> Option<R> {
 
 impl Drop for Pages {
     fn drop(&mut self) {
+        self.0.close_all();
         safely(|| self.0.makes_last_now());
-        self.close_all();
         self.0.own.close();
         if let Some(watch) = &self.0.no_echo {
             // SAFETY: what the system gave us for this.
@@ -288,6 +288,7 @@ impl Inner {
 
     fn start(self: &Rc<Self>, page: &Rc<Page>) {
         let shut = page.address.borrow().as_deref().is_some_and(crate::shut::is_shut);
+        page.apart.set(shut);
         match self.how_of(page).and_then(|how| if shut { shuts(&how).map(|()| how) } else { Ok(how) }) {
             Ok(how) => {
                 page.start(&how, self);

@@ -10,6 +10,10 @@ use objc2_foundation::NSString;
 use super::icon::painted;
 use crate::programs::{Sign, logo};
 
+pub fn usual() -> Option<String> {
+    super::page::program_for("https://nova.invalid/")
+}
+
 pub fn place(browser: &str) -> Option<PathBuf> {
     let its = match browser {
         "Chrome" => "com.google.Chrome",

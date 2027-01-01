@@ -75,6 +75,21 @@ pub use win::{LOSES_THE_END, SAYS_NO, TOLD};
 #[cfg(windows)]
 pub use win::{Pages, Was, extends, hello_goes, hello_there};
 
+/// A test hears of each cookie that is about to be written back: its name and what is in it.
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub type HearsWrites = Box<dyn Fn(&str, &str)>;
+#[cfg(debug_assertions)]
+thread_local! {
+    #[doc(hidden)]
+    pub static WRITES_BACK: std::cell::RefCell<Option<HearsWrites>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(all(debug_assertions, any(windows, target_os = "macos")))]
+fn writes_back(name: &str, value: &str) {
+    WRITES_BACK.with_borrow(|hears| hears.iter().for_each(|it| it(name, value)));
+}
+
 /// What lies behind a page before it draws, and where it has not grown as fast as its room: one grey, as the window has it.
 static GROUND: AtomicU8 = AtomicU8::new(17);
 
