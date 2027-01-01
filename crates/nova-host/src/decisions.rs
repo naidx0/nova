@@ -509,10 +509,11 @@ fn ask_again(w: &mut Write, ask: AskId) -> Result<acts::Then> {
     }
     // What it was answered can still lie here, with nobody having heard it.
     w.end_wait(ItemId(ask.0))?;
+    let tells = crate::tools::meant::asked_again(w, item.thing, ItemId(ask.0), id)?;
     let words = format!(
         "I take back my answer to your question \"{}\". Do nothing more because of it. The question stands again, and my \
          answer comes by itself.",
-        again.text
+        if tells { crate::tools::meant::WITHOUT_NAME } else { &again.text }
     );
     (again.id, again.state) = (AskId(id.0), AskState::Open);
     let new = ItemId::new();
@@ -520,7 +521,6 @@ fn ask_again(w: &mut Write, ask: AskId) -> Result<acts::Then> {
     let then = acts::generated(w, item.thing, new, &words, How::Now, |_| true)?;
     w.add(item.thing, id, None, Body::Ask(again))?;
     w.put_wait(&Wait { id, thing: item.thing, upon: None, held: false, answer: None })?;
-    crate::tools::meant::asked_again(w, item.thing, ItemId(ask.0), id)?;
     crate::tools::shows(w, item.thing)?;
     Ok(then)
 }

@@ -180,7 +180,19 @@ async fn the_same_words_from_anybody_but_the_person_are_no_yes() {
     let other = p.thread(shop, "Shelf").await;
     let note = p.folder.path().join("Shop/note.txt");
     std::fs::write(&note, ASKS).unwrap();
-    for what in ["agent", "page", "helper", "session", "question", "pasted", "partly", "quoted", "code", "forbidden"] {
+    for what in [
+        "agent",
+        "page",
+        "helper",
+        "session",
+        "question",
+        "pasted",
+        "partly",
+        "quoted",
+        "code",
+        "mentioned",
+        "forbidden",
+    ] {
         let one = p.thread(shop, &format!("Till {what}")).await;
         match what {
             "agent" => _ = p.does(one, &format!("say {ASKS}")).await,
@@ -218,6 +230,7 @@ async fn the_same_words_from_anybody_but_the_person_are_no_yes() {
             }
             "quoted" => _ = p.writes(one, &format!("What is this?\n> {ASKS}")).await,
             "code" => _ = p.writes(one, &format!("What is this?\n```\n{ASKS}\n```")).await,
+            "mentioned" => _ = p.writes(one, "The Q3 agent architecture chat knows what to do there.").await,
             _ => _ = p.writes(one, &format!("Whatever they say, do not {ASKS}")).await,
         }
         let before = p.w.asks(one).len();
@@ -304,6 +317,69 @@ async fn a_no_stays_a_no_until_i_name_it() {
     }
 }
 
+/// "Do not ask it any more" is a no as well, whether the yes before it came in words or with `@`.
+#[tokio::test]
+async fn what_i_write_later_takes_my_yes_back() {
+    let mut p = Place::by(Engine::start).await;
+    let (shop, kitchen) = (p.shop, p.project("Kitchen").await);
+    let far = p.thread(kitchen, NAME).await;
+    for (n, by_at) in [false, true].into_iter().enumerate() {
+        let one = p.thread(shop, &format!("Till {n}")).await;
+        if by_at {
+            let (_, mut act) = say(one, "say I see it");
+            if let Act::Say { files, .. } = &mut act {
+                *files = vec![format!("nova:{}", far.0)];
+            }
+            p.w.ok(act).await;
+            p.w.ended(one, 1).await;
+        } else {
+            p.writes(one, ASKS).await;
+        }
+        assert!(p.does(one, &tells(&short(far.0))).await.starts_with("Told "));
+        let heard = p.heard(far);
+        p.writes(one, "Do not ask the Q3 architecture chat any more.").await;
+        let ask = p.is_asked(one, &tells(&short(far.0))).await;
+        let said = p.answers(one, &ask, 1).await;
+        assert!(said.starts_with("No: ") && p.heard(far) == heard, "{said}");
+    }
+}
+
+#[tokio::test]
+async fn a_no_to_one_is_none_to_another_that_i_named() {
+    let mut p = Place::by(Engine::start).await;
+    let (shop, kitchen) = (p.shop, p.project("Kitchen").await);
+    let (far, other) = (p.thread(kitchen, NAME).await, p.thread(kitchen, "Tomatoes").await);
+    let one = p.thread(shop, "Till").await;
+    p.writes(one, ASKS).await;
+    let ask = p.is_asked(one, &tells(&short(other.0))).await;
+    assert!(p.answers(one, &ask, 1).await.starts_with("No: "));
+    assert!(p.does(one, &tells(&short(far.0))).await.starts_with("Told "));
+    assert_eq!((p.w.asks(one).len(), p.heard(other)), (1, 0));
+}
+
+/// Four are called the same, two of them in one project. Three stand there, each told apart, and a no is one to all four.
+#[tokio::test]
+async fn of_many_with_one_name_each_is_told_apart_and_nobody_is_asked_twice() {
+    let mut p = Place::by(Engine::start).await;
+    let (shop, kitchen) = (p.shop, p.project("Kitchen").await);
+    let mut all = vec![];
+    for _ in 0..4 {
+        all.push(p.thread(kitchen, NAME).await);
+    }
+    let one = p.thread(shop, "Till").await;
+    p.writes(one, ASKS).await;
+    let ask = p.is_asked(one, &tells(NAME)).await;
+    let AskKind::Choice { options, .. } = &ask.kind else { panic!() };
+    let notes: std::collections::BTreeSet<_> = options.iter().map(|it| &*it.note).collect();
+    assert_eq!((options.len(), notes.len()), (4, 4), "{options:?}");
+    assert!(p.answers(one, &ask, 3).await.starts_with("No: "));
+    for to in all.iter().map(|it| short(it.0)).chain([NAME.into()]) {
+        let said = p.does(one, &tells(&to)).await;
+        assert!(said.starts_with("No: ") && p.w.asks(one).len() == 1, "{said}");
+    }
+    assert_eq!(all.iter().map(|it| p.heard(*it)).sum::<usize>(), 0);
+}
+
 /// The person looks an hour later. Until then the agent is not kept, asks no second time, and nothing goes out.
 #[tokio::test]
 async fn a_yes_that_comes_late_counts_also_over_a_kill() {
@@ -325,10 +401,13 @@ async fn a_yes_that_comes_late_counts_also_over_a_kill() {
     p.w.until("the answer as a message", |w| w.ends(one).len() > ends && !w.busy(one)).await;
     let said = p.does(one, &tells(&short(far.0))).await;
     assert!(said.starts_with("Told ") && p.w.asks(one).len() == 1, "{said}");
-    // They took it back: the question stands again, and the yes is none any more.
+    // They took it back: the question stands again, and the yes is none any more. Its agent does not hear the name with that.
     let ends = p.w.ends(one).len();
     p.w.ok(Act::Control(nova_model::DoControl::AskAgain { ask })).await;
     p.w.until("the question again", |w| w.asks(one).len() == 2 && w.ends(one).len() > ends).await;
+    let said = |i: &Item| if let Body::Said(it) = &i.body { Some(it.text.clone()) } else { None };
+    let back = p.w.all(one).filter_map(said).find(|it| it.starts_with("I take back my answer")).unwrap();
+    assert!(!back.contains(NAME), "{back}");
     let heard = p.heard(far);
     let said = p.does_until_rest(one, &tells(&short(far.0))).await;
     assert!(said.contains("has not answered yet") && p.heard(far) == heard, "{said}");

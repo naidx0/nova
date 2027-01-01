@@ -4321,7 +4321,7 @@ pub fn answered(
             }
             if tells == Some(false) {
                 // It does not hear what the other session is called.
-                asked = "May this session write to that one?".into();
+                asked = meant::WITHOUT_NAME.into();
             }
             let text = format!("You asked: {asked}\nMy answer: {words}");
             let Some(text) = crate::again::all_answered(w, thing, id, text)? else { return Ok(None) };

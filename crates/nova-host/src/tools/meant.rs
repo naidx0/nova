@@ -21,6 +21,9 @@ struct Mine {
     /// Of the words as they were sent. Who changes them later may paste into them.
     print: Uuid,
     by_hand: Vec<(usize, usize)>,
+    /// The person said no to these since then, so what they wrote of them before counts no more.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    not: Vec<ThingId>,
 }
 
 fn print(item: ItemId, text: &str) -> Uuid {
@@ -31,13 +34,33 @@ fn print(item: ItemId, text: &str) -> Uuid {
 pub fn said(w: &mut Write, thing: ThingId, item: ItemId, text: &str, by_hand: &[(usize, usize)]) -> Result<()> {
     let mut all: Vec<Mine> = w.kept(SAID, thing.0)?.unwrap_or_default();
     all.retain(|it| it.item != item);
-    all.push(Mine { item, print: print(item, text), by_hand: by_hand.into() });
+    all.push(Mine { item, print: print(item, text), by_hand: by_hand.into(), not: vec![] });
     all.drain(..all.len().saturating_sub(MESSAGES));
-    w.keep(SAID, thing.0, Some(&all))
+    w.keep(SAID, thing.0, Some(&all))?;
+    takes_back(w, thing, &sentences(text, by_hand))
+}
+
+/// They wrote a name with a no to it, so whoever they named before is named no more.
+fn takes_back(w: &mut Write, thing: ThingId, said: &[Sentence]) -> Result<()> {
+    let known = w.kept::<Vec<ThingId>>(NAMES, thing.0)?.unwrap_or_default();
+    if known.is_empty() || !said.iter().any(|it| it.not) {
+        return Ok(());
+    }
+    let names = Names::read(w, thing, said.iter().flat_map(Sentence::own))?;
+    let last = |id: &ThingId| said.iter().find(|it| names.fits(&it.own().cloned().collect::<Vec<_>>(), *id).is_some());
+    let no: Vec<_> = known.into_iter().filter(|id| last(id).is_some_and(|it| it.not)).collect();
+    unnames(w, thing, &no)
+}
+
+/// One of the last messages of the person.
+struct Message {
+    not: Vec<ThingId>,
+    /// The last one first.
+    said: Vec<Sentence>,
 }
 
 /// The last messages of the person as they stand there, the newest first.
-fn last(w: &Write, thing: ThingId) -> Result<Vec<(String, Vec<(usize, usize)>)>> {
+fn last(w: &Write, thing: ThingId) -> Result<Vec<Message>> {
     let mut all = vec![];
     for it in w.kept::<Vec<Mine>>(SAID, thing.0)?.unwrap_or_default().into_iter().rev() {
         if let Some(Item { body: Body::Said(said), .. }) = w.item(it.item)?
@@ -45,7 +68,7 @@ fn last(w: &Write, thing: ThingId) -> Result<Vec<(String, Vec<(usize, usize)>)>>
             && !matches!(said.sent, Sent::TakenBack | Sent::NotSent)
             && print(it.item, &said.text) == it.print
         {
-            all.push((said.text, it.by_hand));
+            all.push(Message { not: it.not, said: sentences(&said.text, &it.by_hand) });
         }
     }
     Ok(all)
@@ -66,34 +89,37 @@ const PLAIN: &[&str] = &[
 ];
 /// These say something beside another word, and nothing alone.
 const WEAK: &[&str] = &["agent", "agents", "plan", "plans"];
-/// Without one of them a sentence is about the work, and not about whom to ask.
-const CUES: &[&str] = &[
-    "ask",
-    "asks",
-    "asking",
-    "tell",
-    "tells",
-    "ping",
-    "consult",
+/// With one of these somebody is asked, and the second ones need the word behind them.
+const ASKS: &[&str] = &["ask", "tell", "ping", "consult", "frag", "frage", "sag", "sage"];
+const ASKS_WITH: &[&str] = &["talk", "speak", "write", "check", "coordinate", "sprich", "schreib"];
+const WITH: &[&str] = &["to", "with", "mit", "an"];
+const CHATS: &[&str] = &[
     "chat",
     "chats",
     "session",
     "sessions",
     "thread",
     "threads",
-    "talk",
     "conversation",
-    "frag",
-    "frage",
-    "sag",
+    "conversations",
     "sitzung",
     "gespräch",
 ];
+/// These can stand between that word and whom it means. Behind any other the sentence has gone on to something else.
+const BETWEEN: &[&str] = &[
+    "a", "also", "and", "an", "at", "both", "called", "das", "dem", "den", "der", "die", "first", "from", "im", "in",
+    "my", "named", "of", "old", "one", "ones", "or", "other", "our", "please", "project", "the", "then", "too", "und",
+    "your", "agent", "agents", "plan", "plans",
+];
+/// Who does it themselves, or only says that somebody did, asks no agent for it.
+const OTHERS: &[&str] = &["i", "we", "he", "she", "they", "it", "who", "id", "ill", "ich", "wir", "er"];
+/// Without one of them a question is none for an agent to do something.
+const WISHES: &[&str] = &["can", "could", "would", "will", "please", "kannst", "bitte"];
 /// A sentence with one of them is no yes, whatever else is in it.
 const NOT: &[&str] = &[
     "not", "no", "never", "without", "nobody", "none", "neither", "nor", "cannot", "dont", "doesnt", "didnt", "cant",
-    "couldnt", "wont", "wouldnt", "shouldnt", "mustnt", "isnt", "arent", "stop", "avoid", "except", "instead", "nicht",
-    "kein", "keine", "keinen", "nie", "ohne", "niemals",
+    "couldnt", "wont", "wouldnt", "shouldnt", "donts", "forget", "refrain", "mustnt", "isnt", "arent", "stop", "avoid",
+    "except", "instead", "nicht", "kein", "keine", "keinen", "nie", "ohne", "niemals",
 ];
 
 /// The words of a text and where each begins and ends. What belongs to somebody is called like them.
@@ -120,34 +146,89 @@ fn same(a: &str, b: &str) -> bool {
 }
 
 struct Sentence {
-    /// Those that came by hand.
-    words: Vec<String>,
-    asks: bool,
+    /// Each word, and whether it came by hand.
+    words: Vec<(String, bool)>,
     not: bool,
+    /// It asks whether something is so, and not for anything to be done.
+    wonders: bool,
 }
 
 impl Sentence {
     fn read(line: &str, at: usize, by_hand: &[(usize, usize)]) -> Self {
-        let mut it = Self { words: vec![], asks: false, not: false };
-        for (from, to, word) in words(line) {
-            let word = word.to_lowercase();
-            it.not |= NOT.contains(&&*word);
-            if by_hand.iter().any(|own| own.0 <= at + from && at + to <= own.1) {
-                it.asks |= CUES.contains(&&*word);
-                it.words.push(word);
+        let own = |from, to| by_hand.iter().any(|own| own.0 <= at + from && at + to <= own.1);
+        let words: Vec<_> = words(line).map(|(from, to, word)| (word.to_lowercase(), own(from, to))).collect();
+        let has = |these: &[&str]| words.iter().any(|it| these.contains(&&*it.0));
+        Self { not: has(NOT), wonders: line.trim_end().ends_with('?') && !has(WISHES), words }
+    }
+
+    fn own(&self) -> impl Iterator<Item = &String> {
+        self.words.iter().filter(|it| it.1).map(|it| &it.0)
+    }
+
+    /// Whether it says to ask somebody who is called with these words, and not only has them in it.
+    fn asks(&self, name: &[&String]) -> bool {
+        let is = |at: usize, these: &[&str]| self.words.get(at).is_some_and(|it| it.1 && these.contains(&&*it.0));
+        let named = |at: usize| self.words.get(at).is_some_and(|it| it.1 && name.iter().any(|word| same(word, &it.0)));
+        let begins = |at: usize| -> Option<usize> {
+            let whom = if is(at, ASKS) {
+                at + 1
+            } else if is(at, ASKS_WITH) && is(at + 1, WITH) {
+                at + 2
+            } else {
+                return None;
+            };
+            let others =
+                (at.saturating_sub(2)..at).rev().find(|at| is(*at, OTHERS) || is(*at, &["you", "please", "to"]));
+            others.is_none_or(|at| !is(at, OTHERS)).then_some(whom)
+        };
+        // Behind the name either nothing comes or what to ask. `the Q3 team` is no session of that name.
+        let ends = |mut at: usize| {
+            while named(at) || is(at, WEAK) {
+                at += 1;
             }
-        }
-        it
+            let word = self.words.get(at).map(|it| &*it.0);
+            word.is_none_or(|it| PLAIN.contains(&it) || ASKS.contains(&it)) || is(at + 1, CHATS)
+        };
+        !self.wonders
+            && (0..self.words.len()).filter_map(begins).any(|from| {
+                // Another one can be named before it: "ask the bakery chat and the Q3 chat".
+                let mut another = false;
+                for at in from..self.words.len() {
+                    if named(at) {
+                        return !another && ends(at);
+                    }
+                    let about = is(at, &["about"]) && is(at - 1, &["one", "ones"]);
+                    if is(at, CHATS) {
+                        another = false;
+                    } else if !about && !is(at, BETWEEN) {
+                        if !self.words[at].1 || PLAIN.contains(&&*self.words[at].0) {
+                            return false;
+                        }
+                        another = true;
+                    }
+                }
+                false
+            })
     }
 }
 
-/// What the person wrote themselves, the last sentence first. What they quote is not theirs, and a card has words of others.
+/// Whether a sentence ends with this letter. Behind `e.g.` it goes on with a small one.
+fn ends(c: char, behind: &str) -> bool {
+    let next = behind.trim_start().chars().next();
+    match c {
+        '!' | '?' => behind.starts_with(char::is_whitespace),
+        '.' => behind.starts_with(char::is_whitespace) && !next.is_some_and(char::is_lowercase),
+        _ => false,
+    }
+}
+
+/// What the person wrote, the last sentence first. What they quote is not theirs, and a card has words of others.
 fn sentences(text: &str, by_hand: &[(usize, usize)]) -> Vec<Sentence> {
     let text = text.split(IN_FRONT).next().unwrap_or_default();
     if by_hand.is_empty() || text.contains(FROM_INBOX) || Back::read(text).is_some() {
         return vec![];
     }
-    let (mut all, mut code, mut at) = (vec![], false, 0);
+    let (mut all, mut code, mut at, mut not) = (vec![], false, 0, false);
     for line in text.split_inclusive('\n') {
         let begins = line.trim_start();
         let fence = begins.starts_with("```") || begins.starts_with("~~~");
@@ -156,15 +237,20 @@ fn sentences(text: &str, by_hand: &[(usize, usize)]) -> Vec<Sentence> {
             let mut from = 0;
             for (end, c) in line.char_indices() {
                 let next = end + c.len_utf8();
-                if matches!(c, '.' | '!' | '?') && line[next..].starts_with(char::is_whitespace) || next == line.len() {
-                    all.push(Sentence::read(&line[from..next], at + from, by_hand));
+                if ends(c, &line[next..]) || next == line.len() {
+                    let part = &line[from..next];
+                    let mut it = Sentence::read(part, at + from, by_hand);
+                    it.not |= not;
+                    // Without an end it goes on below, as the head of a list does.
+                    not = it.not && (not || !part.trim_end().ends_with(['.', '!', '?']));
+                    all.push(it);
                     from = next;
                 }
             }
         }
         at += line.len();
     }
-    all.retain(|it| !it.words.is_empty());
+    all.retain(|it| it.own().next().is_some());
     all.reverse();
     all
 }
@@ -173,6 +259,12 @@ fn sentences(text: &str, by_hand: &[(usize, usize)]) -> Vec<Sentence> {
 struct Names(Vec<(ThingId, String, Vec<String>)>);
 
 impl Names {
+    fn read<'a>(w: &Write, thing: ThingId, said: impl Iterator<Item = &'a String>) -> Result<Self> {
+        let mut others = w.thread_names()?;
+        others.retain(|it| it.0 != thing);
+        Ok(Self::that_have(others, said))
+    }
+
     fn that_have<'a>(all: Vec<(ThingId, String)>, said: impl Iterator<Item = &'a String>) -> Self {
         let heads: HashSet<&str> = said.filter(|it| !PLAIN.contains(&&***it)).map(|it| head(it)).collect();
         let has = |(id, name): (ThingId, String)| {
@@ -190,11 +282,16 @@ impl Names {
         self.0.iter().find(|it| it.0 == id).map_or(&[], |it| &it.2)
     }
 
+    /// Those that tell it apart.
+    fn strong(&self, id: ThingId) -> Vec<&String> {
+        self.of(id).iter().filter(|it| !WEAK.contains(&&***it)).collect()
+    }
+
     /// The words that are said of its name, when they are enough to know it by: two, or one that no other session has.
     fn fits<'a>(&self, said: &'a [String], id: ThingId) -> Option<BTreeSet<&'a str>> {
         let its = self.of(id);
         let of = |word: &String| said.iter().filter(|it| same(it, word)).map(|it| &**it).collect::<BTreeSet<_>>();
-        let strong: Vec<_> = its.iter().filter(|it| !WEAK.contains(&&***it)).collect();
+        let strong = self.strong(id);
         let named: HashSet<_> = strong.iter().filter(|it| !of(it).is_empty()).collect();
         let heard: BTreeSet<_> = strong.iter().flat_map(|it| of(it)).collect();
         let alone = |word: &str| self.0.iter().all(|it| it.0 == id || !it.2.iter().any(|it| same(it, word)));
@@ -202,19 +299,20 @@ impl Names {
         enough.then(|| its.iter().flat_map(of).collect())
     }
 
-    /// Whether the person means this one, by the last sentence with its name in it. With those that fit it as well.
-    fn meant(&self, said: &[Sentence], id: ThingId) -> Option<Vec<ThingId>> {
-        for it in said {
-            let Some(own) = self.fits(&it.words, id) else { continue };
+    /// Whether the person means this one, by the last sentence that asks for it or says not to. With those that fit as well.
+    fn meant(&self, last: &[Message], id: ThingId) -> Option<Vec<ThingId>> {
+        for it in last.iter().filter(|it| !it.not.contains(&id)).flat_map(|it| &it.said) {
+            let words: Vec<_> = it.own().cloned().collect();
+            let Some(own) = self.fits(&words, id) else { continue };
             if it.not {
                 return None;
             }
-            if !it.asks {
+            if !it.asks(&self.strong(id)) {
                 continue;
             }
             // Another one that has fewer of these words is not meant, unless they are its whole name.
             let rival = |other: ThingId| {
-                let Some(heard) = self.fits(&it.words, other) else { return false };
+                let Some(heard) = self.fits(&words, other) else { return false };
                 let whole = self.of(other).iter().all(|word| heard.iter().any(|it| same(it, word)));
                 !heard.is_disjoint(&own) && (whole || !heard.is_subset(&own) || heard == own)
             };
@@ -224,10 +322,10 @@ impl Names {
     }
 }
 
-/// What there is to compare: the names of all sessions that this is about, and what the person said themselves.
+/// What there is to compare: the names of all sessions that this is about, and what the person wrote.
 struct Heard {
     names: Names,
-    said: Vec<Sentence>,
+    last: Vec<Message>,
 }
 
 fn lower(text: &str) -> Vec<String> {
@@ -236,13 +334,20 @@ fn lower(text: &str) -> Vec<String> {
 
 impl Heard {
     fn read(w: &Write, thing: ThingId, what: &str) -> Result<Self> {
-        let last = last(w, thing)?;
-        let said: Vec<_> = last.iter().flat_map(|(text, by_hand)| sentences(text, by_hand)).collect();
-        let what = lower(what);
-        let mut others = w.thread_names()?;
-        others.retain(|it| it.0 != thing);
-        let names = Names::that_have(others, said.iter().flat_map(|it| &it.words).chain(&what));
-        Ok(Self { names, said })
+        let (last, what) = (last(w, thing)?, lower(what));
+        let names = Names::read(w, thing, last.iter().flat_map(Message::own).chain(&what))?;
+        Ok(Self { names, last })
+    }
+
+    /// Whether they wrote a word of its name at all.
+    fn mentions(&self, id: ThingId) -> bool {
+        self.names.strong(id).into_iter().any(|word| self.last.iter().flat_map(Message::own).any(|it| same(it, word)))
+    }
+}
+
+impl Message {
+    fn own(&self) -> impl Iterator<Item = &String> {
+        self.said.iter().flat_map(Sentence::own)
     }
 }
 
@@ -255,7 +360,25 @@ enum Far {
     Asks(Vec<ThingId>, bool),
 }
 
-fn asked(w: &Write, thing: ThingId) -> Result<Vec<(ItemId, Vec<ThingId>)>> {
+/// A question of Nova whom a session may tell something.
+#[derive(Clone, Serialize, Deserialize)]
+struct Asked {
+    ask: ItemId,
+    /// As they stand there, and those for which there was no room. A no is one to all of them.
+    of: Vec<ThingId>,
+    rest: Vec<ThingId>,
+}
+
+impl Asked {
+    fn is_about(&self, id: ThingId) -> bool {
+        self.of.contains(&id) || self.rest.contains(&id)
+    }
+}
+
+/// What an agent hears of such a question without a yes: not what the other session is called.
+pub const WITHOUT_NAME: &str = "May this session write to that one?";
+
+fn asked(w: &Write, thing: ThingId) -> Result<Vec<Asked>> {
     Ok(w.kept(ASKED, thing.0)?.unwrap_or_default())
 }
 
@@ -267,7 +390,7 @@ fn names_these(w: &mut Write, thing: ThingId, id: ThingId) -> Result<()> {
     names_it(w, thing, &[format!("{NAMED}{}", id.0)])
 }
 
-/// A no is stronger than what they said before it.
+/// A no is stronger than what they said before it of the same session.
 fn unnames(w: &mut Write, thing: ThingId, these: &[ThingId]) -> Result<()> {
     if these.is_empty() {
         return Ok(());
@@ -275,36 +398,39 @@ fn unnames(w: &mut Write, thing: ThingId, these: &[ThingId]) -> Result<()> {
     let mut all: Vec<ThingId> = w.kept(NAMES, thing.0)?.unwrap_or_default();
     all.retain(|it| !these.contains(it));
     w.keep(NAMES, thing.0, Some(&all))?;
-    w.keep::<Vec<Mine>>(SAID, thing.0, None)
+    let mut said: Vec<Mine> = w.kept(SAID, thing.0)?.unwrap_or_default();
+    said.iter_mut().for_each(|it| it.not.extend(these));
+    w.keep(SAID, thing.0, Some(&said))
 }
 
 /// The person answered such a question, and whether it is a yes. None: it was another one.
 pub fn answered(w: &mut Write, thing: ThingId, ask: ItemId, answer: &Answer, by: &Who) -> Result<Option<bool>> {
-    let Some((_, mut of)) = asked(w, thing)?.into_iter().find(|it| it.0 == ask) else { return Ok(None) };
+    let Some(it) = asked(w, thing)?.into_iter().find(|it| it.ask == ask) else { return Ok(None) };
     let yes = match answer {
-        Answer::Picked(it) if it.len() == 1 && *by == Who::Me => of.get(it[0] as usize).copied(),
+        Answer::Picked(at) if at.len() == 1 && *by == Who::Me => it.of.get(at[0] as usize).copied(),
         _ => None,
     };
-    of.retain(|it| Some(*it) != yes);
-    unnames(w, thing, &of)?;
+    let no: Vec<_> = it.of.into_iter().chain(it.rest).filter(|it| Some(*it) != yes).collect();
+    unnames(w, thing, &no)?;
     if let Some(yes) = yes {
         names_these(w, thing, yes)?;
     }
     Ok(Some(yes.is_some()))
 }
 
-/// They took their answer back, so nobody is named until they give another one.
-pub fn asked_again(w: &mut Write, thing: ThingId, before: ItemId, now: ItemId) -> Result<()> {
+/// They take their answer back, so nobody is named until they give another one. False: it was another question.
+pub fn asked_again(w: &mut Write, thing: ThingId, before: ItemId, now: ItemId) -> Result<bool> {
     let mut all = asked(w, thing)?;
-    let Some(of) = all.iter().find(|it| it.0 == before).map(|it| it.1.clone()) else { return Ok(()) };
-    unnames(w, thing, &of)?;
-    all.push((now, of));
-    w.keep(ASKED, thing.0, Some(&all))
+    let Some(it) = all.iter().find(|it| it.ask == before).cloned() else { return Ok(false) };
+    unnames(w, thing, &[&it.of[..], &it.rest].concat())?;
+    all.push(Asked { ask: now, ..it });
+    w.keep(ASKED, thing.0, Some(&all))?;
+    Ok(true)
 }
 
 /// They said it in words while the question still stood there.
 fn needs_no_answer(w: &mut Write, thing: ThingId, id: ThingId) -> Result<()> {
-    for (ask, _) in asked(w, thing)?.into_iter().filter(|it| it.1.contains(&id)) {
+    for Asked { ask, .. } in asked(w, thing)?.into_iter().filter(|it| it.is_about(id)) {
         if let Some(mut item) = w.item(ask)?
             && let Body::Ask(it) = &mut item.body
             && it.state == AskState::Open
@@ -357,7 +483,7 @@ impl Host {
 
     /// Those that fit the words of the person as well as this one does. None: they do not mean it.
     fn rivals(&self, w: &Write, me: &Me, heard: &Heard, id: ThingId) -> Result<Option<Vec<Thing>>> {
-        let Some(all) = heard.names.meant(&heard.said, id) else { return Ok(None) };
+        let Some(all) = heard.names.meant(&heard.last, id) else { return Ok(None) };
         let all = all.into_iter().filter_map(|it| w.thing(it).transpose()).collect::<Result<Vec<_>>>()?;
         Ok(Some(all.into_iter().filter(|it| self.is_another(me, it)).collect()))
     }
@@ -434,17 +560,13 @@ impl Host {
         }
         // Who guesses a name that the person did not type hears nothing of it, and an id nobody guesses.
         if nova_model::tools::end_of(to).is_none() {
-            let mentions = |it: &Thing| {
-                let strong = heard.names.of(it.id).iter().filter(|it| !WEAK.contains(&&***it));
-                strong.into_iter().any(|word| heard.said.iter().flat_map(|it| &it.words).any(|it| same(it, word)))
-            };
-            all.retain(mentions);
+            all.retain(|it| heard.mentions(it.id));
         }
         let before = asked(w, thing)?;
         let (mut no, mut new) = (false, vec![]);
         for it in all {
-            match before.iter().rfind(|ask| ask.1.contains(&it.id)) {
-                Some((ask, _)) if state(w, *ask)? == Some(AskState::Open) => return Ok(Far::Waits),
+            match before.iter().rfind(|ask| ask.is_about(it.id)) {
+                Some(Asked { ask, .. }) if state(w, *ask)? == Some(AskState::Open) => return Ok(Far::Waits),
                 Some(_) => no = true,
                 None => new.push(it),
             }
@@ -458,16 +580,24 @@ impl Host {
         let fresh = !new.is_empty();
         for it in new.into_iter().chain(near).filter(|_| fresh) {
             let new = !known.contains(&it.id) && of.iter().all(|other| other.id != it.id);
-            if new && !before.iter().any(|ask| ask.1.contains(&it.id)) && mine <= health::rights_of(w, it.id)? {
+            if new && !before.iter().any(|ask| ask.is_about(it.id)) && mine <= health::rights_of(w, it.id)? {
                 of.push(it);
             }
         }
-        of.truncate(FIT);
         if of.is_empty() {
             return as_ever();
         }
+        let rest = of.split_off(FIT.min(of.len())).into_iter().map(|it| it.id).collect();
         let place = |it: &Thing| Ok(plain(&w.workspace(it.workspace)?.map(|it| it.name).unwrap_or_default()));
-        let places = of.iter().map(place).collect::<Result<Vec<_>>>()?;
+        let mut places = of.iter().map(place).collect::<Result<Vec<_>>>()?;
+        // Two that are called the same in one project are told apart by when they last did something.
+        let twins =
+            |at: usize| (0..of.len()).any(|it| it != at && (&of[it].name, &places[it]) == (&of[at].name, &places[at]));
+        let twins: Vec<_> = (0..of.len()).filter(|at| twins(*at)).collect();
+        for at in twins {
+            let when = routines::said(of[at].touched, w.now);
+            places[at] = format!("{}, last at work {when}, {}", places[at], short(of[at].id.0));
+        }
         let choice = |label: &str, note: &str| Choice { label: label.into(), note: note.into() };
         let (text, why, options) = if let [one] = &of[..] {
             let options = ["Yes", "No"].map(|it| choice(it, "")).to_vec();
@@ -496,7 +626,7 @@ impl Host {
         };
         asks_this(w, thing, question, held)?;
         let of: Vec<_> = of.iter().map(|it| it.id).collect();
-        w.keep(ASKED, thing.0, Some(&[before, vec![(ask, of.clone())]].concat()))?;
+        w.keep(ASKED, thing.0, Some(&[before, vec![Asked { ask, of: of.clone(), rest }]].concat()))?;
         Ok(Far::Asks(of, held))
     }
 }
@@ -514,8 +644,8 @@ mod tests {
     fn means(text: &str, names: &[&str]) -> Option<usize> {
         let all: Vec<_> = names.iter().map(|it| (ThingId::new(), (*it).to_owned())).collect();
         let first = all[0].0;
-        let said = sentences(text, &[(0, text.len())]);
-        Names::that_have(all, said.iter().flat_map(|it| &it.words)).meant(&said, first).map(|it| it.len())
+        let last = [Message { not: vec![], said: sentences(text, &[(0, text.len())]) }];
+        Names::that_have(all, last[0].own()).meant(&last, first).map(|it| it.len())
     }
 
     #[test]
@@ -524,9 +654,11 @@ mod tests {
             "ask the bakery chat, the Q3 agent architecture chat, what to do there.",
             "Ask the Q3 chat",
             "ASK THE ARCHITECTURE THREAD OF Q3!",
-            "What does the arch session say?",
+            "Can you ask the Q3 chat what to do?",
+            "I want you to talk to the old Q3 session about it",
             "Ask the q3's architect. Then go on.",
             "Never mind. Ask the Q3 architecture chat.",
+            "Look at the till and then ask the bakery chat and the Q3 chat.",
         ] {
             assert_eq!(means(text, &[NAME, "Summer ovens", "New session"]), Some(0), "{text}");
         }
@@ -540,6 +672,21 @@ mod tests {
             "Ask the archive chat",
             "Ask the Q31 chat",
             "Ask the Q3\narchitecture",
+            // The head of a list says it for all of it, and a point within a sentence ends none.
+            "Do not write to any of these:\n- ask the Q3 architecture chat",
+            "Never do this\n- look away\n- ask the Q3 architecture chat",
+            "Leave them alone, do not, e.g. ask the Q3 architecture chat",
+            // They speak of it, and tell nobody to ask it.
+            "The Q3 architecture chat has the numbers of everybody, keep that in mind.",
+            "What does the Q3 architecture chat say?",
+            "Ask about the budget and compare it with the Q3 architecture",
+            "Ask me before you touch the Q3 architecture chat",
+            "Ask Bob whether the Q3 architecture chat is done",
+            "Ask the bakery chat about the Q3 architecture",
+            "Ask the Q3 architecture team",
+            "I will ask the Q3 architecture chat",
+            "They said ask the Q3 architecture chat",
+            "Did you ask the Q3 architecture chat?",
             "",
         ] {
             let others = [NAME, "Q3 numbers", "Summer ovens"];
@@ -571,7 +718,8 @@ mod tests {
     fn only_words_by_hand_are_theirs() {
         let text = "do ask the Q3 architecture chat";
         let own = |by_hand: &[(usize, usize)]| {
-            sentences(text, by_hand).into_iter().flat_map(|it| it.words).collect::<Vec<_>>().join(" ")
+            let all = sentences(text, by_hand);
+            all.iter().flat_map(Sentence::own).cloned().collect::<Vec<_>>().join(" ")
         };
         assert_eq!(own(&[(0, 10), (14, text.len())]), "do ask the architecture chat");
         assert_eq!(own(&[(0, 12)]), "do ask the", "half a word is none");
@@ -581,7 +729,8 @@ mod tests {
         let mixed = "ask the Q3 architecture chat not";
         assert!(sentences(mixed, &[(0, 28)])[0].not);
         for quoted in ["> ask the Q3 chat", "```\nask the Q3 chat\n```", "a\n~~~\nask the Q3 chat"] {
-            assert!(!sentences(quoted, &[(0, quoted.len())]).iter().any(|it| it.asks), "{quoted}");
+            let all = sentences(quoted, &[(0, quoted.len())]);
+            assert!(!all.iter().any(|it| it.asks(&[&"q3".to_owned()])), "{quoted}");
         }
         let mail = format!("ask the Q3 chat\n{FROM_INBOX}\nask the Q3 chat");
         assert!(sentences(&mail, &[(0, mail.len())]).is_empty());
@@ -622,7 +771,7 @@ mod tests {
                 let (found, _) = store
                     .write(Keep::Soon, |w| {
                         let heard = Heard::read(w, thing, "Q3 agent architecture")?;
-                        Ok(heard.names.meant(&heard.said, far))
+                        Ok(heard.names.meant(&heard.last, far))
                     })
                     .unwrap();
                 assert_eq!(found, Some(vec![]));
