@@ -218,8 +218,12 @@ impl Hour {
     /// By its line in the list, or by its tab where the window is too narrow for one.
     fn opens(&mut self, of: ThingId) {
         let name = self.s.window.nova.desk.thing(of).unwrap().name.clone();
-        if !self.press_says(".list .line, #list .line, .lines .line", &name) {
-            self.press_says(".tab", name.get(..8).unwrap_or(&name));
+        let has_list = !self.s.sees(".list .line, #list .line, .lines .line").is_empty();
+        if !has_list || !self.press_says(".list .line, #list .line, .lines .line", &name) {
+            // Its tab, which has a shorter name there.
+            self.does += 1;
+            self.s.window.nova.act(|d| d.go_to(of, None));
+            self.lives(600.0);
         }
     }
 
@@ -262,12 +266,12 @@ fn hour(wide: f32, high: f32) {
 
     // Yesterday evening.
     of_shop(&mut h);
-    h.press_says("button", "Later");
     h.says(REFUND);
     let refund = h.here();
     h.until("the refund asks", refund, |it| *it == Mark::Asks);
     h.key(Key::Char('t'), CTRL);
     of_shop(&mut h);
+    h.press_says("button", "Later");
     h.says(PHOTOS);
     let photos = h.here();
     h.key(Key::Char('t'), CTRL);
@@ -302,6 +306,9 @@ fn hour(wide: f32, high: f32) {
     h.press_says(".pane.on button", "in 1 file");
     h.step("08-its-lines");
     h.presses(".pane.on, .changes");
+    h.press_says(".pane.on button", "photos.ts");
+    h.step("08b-beside");
+    h.presses("body");
     h.press_says("button", "Commit");
     h.lives(1500.0);
     h.step("09-committed");
@@ -339,11 +346,9 @@ fn hour(wide: f32, high: f32) {
     h.key(Key::Char('t'), CTRL);
     h.press(".pane.on .model, .model");
     h.step("18-who-does-it");
-    h.press_says(".models-its .model-one", "GPT-6.3");
+    h.s.types("astra");
     h.step("18b-codex");
-    if !h.s.all(".models").is_empty() {
-        h.key(Key::Escape, NONE);
-    }
+    h.key(Key::Enter, NONE);
     of_shop(&mut h);
     h.says(PRICES);
     let prices = h.here();
@@ -445,8 +450,9 @@ fn hour(wide: f32, high: f32) {
     h.step("43-what-it-did");
     h.press_says(".pane.on button", "in 2 files");
     h.step("44-the-lines");
-    h.presses(".changes");
+    h.press_says(".pane.on button", "pay.ts");
     h.step("45-take-back");
+    h.presses("body");
     h.press_says("button", "Commit");
     h.lives(1500.0);
     h.step("46-committed");
