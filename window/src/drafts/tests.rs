@@ -288,14 +288,32 @@ fn pictures() {
     }
 }
 
-/// A new session begins where the one in front works. When that is another computer it cannot have what is here: by hand
-/// that is said before one lets go, and from the menu it begins where that works which is given.
+/// A new session begins where that works which is given to it, by hand and from the menu, whatever is in front (194). Only in
+/// a project of another computer it cannot have what is here, and that is said before one lets go.
 #[test]
 fn a_new_session_begins_where_it_can_have_what_is_given() {
     use crate::float::Under;
     use crate::gives;
     use nova_desk::Hold;
     let mut two = Two::new();
+    let folder = two.desk.folder().join("Till");
+    std::fs::create_dir_all(&folder).unwrap();
+    two.desk.press("#new-tab");
+    let till = two.desk.window.nova.here().unwrap();
+    two.desk.window.nova.act(|d| {
+        let project = d.make_project(0, "Till", Some(folder.to_string_lossy().into_owned()));
+        d.choose_project(till, project);
+        // By itself a new one stands under no head.
+        d.choose_group(till, Some("Till".into()));
+    });
+    two.desk.say("say Counted");
+    let of_the_desk = |two: &Two| {
+        let desk = &two.laptop.window.nova.desk;
+        let project = desk.thing(till)?.workspace;
+        (0..).map_while(|at| desk.group(at)).find(|it| it.project == Some(project)).map(|it| it.name.clone())
+    };
+    two.go("its project", |two| of_the_desk(two).is_some());
+    let group = of_the_desk(&two).unwrap();
     let (thing, s) = (two.thing, &mut two.laptop);
     let terminal = crate::terminal::tests::shell(s);
     s.window.nova.act(|d| d.go(View::Thing(thing)));
@@ -303,13 +321,24 @@ fn a_new_session_begins_where_it_can_have_what_is_given() {
     let tabs = s.window.nova.desk.tabs().len();
     assert!(!s.window.nova.desk.is_here(thing) && s.window.nova.desk.is_here(terminal));
     let hold = Hold::Tab(s.window.nova.desk.tabs().iter().find(|it| it.main == View::Thing(terminal)).unwrap().id);
-    let empty = gives::Below::Empty([0.0; 4]);
-    let says = gives::held_over(&s.window.nova, hold, &empty, None).unwrap();
+    let below = gives::Below::Group(group.clone(), [0.0; 4]);
+    let says = gives::held_over(&s.window.nova, hold, &below, None).unwrap();
     assert!(matches!(says.to, gives::To::No), "{}", says.says);
     assert_eq!(says.says, "On another computer");
     // It said "already" for what lay nowhere, and an empty session stood there.
-    assert!(!gives::hold_lands(&mut s.window.nova, hold, &gives::To::New(None), stencil_math::Vec2::ZERO));
+    assert!(!gives::hold_lands(&mut s.window.nova, hold, &gives::To::New(Some(group)), stencil_math::Vec2::ZERO));
     assert_eq!((s.window.nova.desk.tabs().len(), s.window.nova.note()), (tabs, Some("On another computer")));
+
+    let empty = gives::Below::Empty([0.0; 4]);
+    let says = gives::held_over(&s.window.nova, hold, &empty, None).unwrap();
+    assert!(matches!(says.to, gives::To::New(None)), "{}", says.says);
+    assert!(gives::hold_lands(&mut s.window.nova, hold, &says.to, stencil_math::Vec2::ZERO));
+    s.run(300.0);
+    let View::New(new) = s.window.nova.desk.front() else { panic!("no new session by hand") };
+    let desk = &s.window.nova.desk;
+    assert!(desk.paper(new).files.len() == 1 && desk.on_one_computer(terminal, new), "by hand");
+    s.window.nova.act(|d| d.go(View::Thing(thing)));
+    s.run(300.0);
 
     let given = gives::held(&s.window.nova, terminal).unwrap();
     gives::chooses(&mut s.window.nova, given, Under::Node("tabs".into()));
