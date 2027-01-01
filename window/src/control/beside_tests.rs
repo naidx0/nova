@@ -1677,3 +1677,316 @@ fn a_row_of_an_agent_opens_its_letter_at_the_side_of_its_session() {
     super::came::leads(&mut s.window.nova, Some(id.on), Some(Lead::Letter(id.n, "Plums".into())));
     s.until("the letter in the whole Inbox", |s| s.says(".inbox:not(.small) .mail-head") == "Plums");
 }
+
+/// Connections can stand in the other half of a tab. What was cleared beside the session goes at its time there too: the page
+/// looks at the letters for its own rows, and that look is later.
+#[test]
+fn with_connections_in_the_other_half_the_way_back_goes_at_its_time() {
+    let (mut s, of) = session();
+    sized(&mut s, 2000.0);
+    super::open(&mut s.window.nova, super::List::Connected);
+    s.run(400.0);
+    s.window.nova.act(|d| d.go(View::Thing(of)));
+    s.run(300.0);
+    s.key(Key::Char('d'), Modifiers { primary: true, ..Modifiers::default() });
+    s.run(600.0);
+    let half = s.all(".pane.on .open-here .goes");
+    let it = half.into_iter().find(|it| s.window.ui.text_content(*it).contains("Connections")).unwrap();
+    s.press_with(it, PointerButton::Primary);
+    s.run(600.0);
+    s.window.nova.act(|d| d.go(View::Thing(of)));
+    asks(&mut s);
+    let all: Vec<_> = s.window.nova.desk.tab().unwrap().panes().iter().map(|it| it.view).collect();
+    assert!(all.contains(&View::Connections) && super::beside::session(&s.window.nova) == Some(of), "{all:?}");
+    plain(&mut s, Key::Char('e'));
+    s.until("the way back", |s| s.window.nova.desk.came().just.is_some());
+    let until = s.window.nova.desk.came().just.as_ref().unwrap().until;
+    s.until("the next look at the letters is later", |s| {
+        s.window.nova.desk.came_due().is_some_and(|at| at > until + 500)
+    });
+    let wakes = super::turn(&mut s.window.nova).unwrap();
+    let left = (until - crate::nova::now()) as f64 / 1000.0;
+    assert!(
+        wakes <= s.window.nova.clock + left + 0.1,
+        "it wakes in {} s, and the line has {left} s",
+        wakes - s.window.nova.clock
+    );
+}
+
+/// Used as one does, by who did not build it: the pointer lies still and the world goes on.
+mod reading {
+    use super::*;
+    use stencil_ui::{InputEvent, Pointer, ScrollPhase};
+
+    const CARD: &str = "#letter-about";
+
+    fn lines(s: &Screen) -> Vec<(NodeId, String)> {
+        let all = s.all(".small .mail-row");
+        all.into_iter().map(|it| (it, s.window.ui.text_content(it))).collect()
+    }
+
+    /// The title of the line that lies under this point.
+    fn under(s: &mut Screen, (x, y): (f32, f32)) -> Option<String> {
+        let list = s.rect(s.one(".small .mail-list"));
+        if y < list[1] || y > list[1] + list[3] {
+            return None;
+        }
+        let all = s.all(".small .mail-row");
+        let one = all.into_iter().find(|it| {
+            let r = s.rect(*it);
+            x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]
+        })?;
+        let title = s.part(one, ".mail-title");
+        Some(s.window.ui.text_content(title))
+    }
+
+    fn rests(s: &mut Screen, title: &str) -> (f32, f32) {
+        let it = lines(s).into_iter().find(|it| it.1.contains(title)).unwrap().0;
+        let one = s.part(it, ".mail-one");
+        s.over(one);
+        s.run(600.0);
+        assert!(s.says(CARD).contains(title), "{}", s.says(CARD));
+        s.middle(one)
+    }
+
+    fn comes(s: &mut Screen, n: u64) {
+        let id = DecisionId::new();
+        let mut card = Decision::new(id, "mail", "Brand new", "They want it.", s.window.nova.desk.now());
+        (card.from, card.replies, card.rev) = (format!("Fay {n}"), true, 10 + n);
+        let rows = vec![Row::Decision(card)];
+        s.window.nova.act(|d| d.hear(HERE, Down::Rows { rev: 10 + n, rows, anew: false }));
+        s.run(600.0);
+    }
+
+    #[test]
+    fn while_letters_come_in_the_card_is_that_of_the_line_under_the_pointer() {
+        let (mut s, _) = many();
+        asks(&mut s);
+        s.until("its lines", |s| s.all(".small .mail-one").len() > 8);
+        s.until("all of it was looked at", |s| s.window.nova.desk.is_all_looked());
+        let at = rests(&mut s, "Letter 12");
+        for n in 1..5 {
+            comes(&mut s, n);
+            let (card, line, new) = (s.says(CARD), under(&mut s, at), s.each("#came-new"));
+            println!("{n}: {card:?} over {line:?} {new:?}");
+            let line = line.unwrap_or_default();
+            assert!(
+                !line.is_empty() && card.contains(&line),
+                "{n}: the card is of the line there: {card:?} over {line}"
+            );
+        }
+        let said = s.says(CARD);
+        s.press_at(at.0, at.1, PointerButton::Primary);
+        s.run(400.0);
+        let opened = s.says(".small .mail-head");
+        println!("pressed: {opened}");
+        assert!(said.is_empty() || said.contains(&opened), "{said} and then {opened}");
+    }
+
+    #[test]
+    fn two_fingers_take_the_card_along_or_away() {
+        let (mut s, _) = many();
+        asks(&mut s);
+        s.until("its lines", |s| s.all(".small .mail-one").len() > 8);
+        let at = rests(&mut s, "Letter 12");
+        for dy in [30.0, 60.0, 120.0, 300.0, -500.0] {
+            let wheel = InputEvent::Wheel {
+                x: at.0,
+                y: at.1,
+                dx: 0.0,
+                dy,
+                precise: true,
+                phase: ScrollPhase::default(),
+                momentum: ScrollPhase::default(),
+                mods: Modifiers::default(),
+            };
+            s.does(wheel);
+            s.run(900.0);
+            let (card, line) = (s.says(CARD), under(&mut s, at).unwrap_or_default());
+            println!("{dy}: {card:?} over {line:?}, {}", down(&s));
+            assert!(!line.is_empty() && card.contains(&line), "{dy}: {card:?} over {line}");
+        }
+    }
+
+    #[test]
+    fn a_menu_and_a_letter_in_the_hand_have_no_card_beside_them() {
+        let (mut s, of) = many();
+        asks(&mut s);
+        s.until("its lines", |s| s.all(".small .mail-one").len() > 8);
+        let at = rests(&mut s, "Letter 12");
+        let to = s.middle(s.one(&format!("[id=\"paper-{of}\"]")));
+        s.carries(at, to);
+        s.run(200.0);
+        let held = s.all(CARD).len();
+        let (pointer, mods) = (Pointer::default(), Modifiers::default());
+        s.does(InputEvent::PointerUp { x: to.0, y: to.1, button: PointerButton::Primary, pointer, mods });
+        s.run(300.0);
+        s.over_nothing();
+        let at = rests(&mut s, "Letter 11");
+        s.press_at(at.0, at.1, PointerButton::Secondary);
+        s.run(300.0);
+        let (menu, card) = (s.all("[role=\"menu\"]").len(), s.all(CARD).len());
+        println!("in the hand {held}, menu {menu} with card {card}");
+        assert!(menu > 0);
+        assert_eq!((held, card), (0, 0));
+    }
+
+    #[test]
+    fn the_card_is_whole_and_over_no_line_at_every_width() {
+        let (mut s, _) = many();
+        asks(&mut s);
+        s.until("its lines", |s| s.all(".small .mail-one").len() > 8);
+        let mut wrong = vec![];
+        for wide in [1000.0, 1060.0, 1120.0, 1200.0, 1300.0, 1440.0, 2200.0] {
+            for size in [1.0, 1.25] {
+                s.window.ui.set_viewport(wide, 700.0, size);
+                s.run(500.0);
+                let side = s.all(".pane .inside > .small");
+                let Some(side) = side.first().copied() else {
+                    println!("{wide} {size}: over the box");
+                    continue;
+                };
+                let side = s.rect(side);
+                let list = s.rect(s.one(".small .mail-list"));
+                let all = s.all(".small .mail-row");
+                let last = all
+                    .into_iter()
+                    .filter(|it| {
+                        let r = s.rect(*it);
+                        r[1] + r[3] <= list[1] + list[3]
+                    })
+                    .last()
+                    .unwrap();
+                let last = s.part(last, ".mail-one");
+                s.over_nothing();
+                s.over(last);
+                s.run(600.0);
+                let card = s.all(CARD).first().map(|it| s.rect(*it));
+                println!("{wide} {size}: {card:?} beside {side:?}");
+                match card {
+                    Some(it) if it[2] > 0.0 => {
+                        if it[0] < 0.0 || it[0] + it[2] > side[0] || it[1] + it[3] > 700.0 {
+                            wrong.push((wide, size, it));
+                        }
+                    }
+                    _ => wrong.push((wide, size, [0.0; 4])),
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    #[test]
+    fn who_goes_back_in_the_middle_of_an_answer_finds_the_words_again() {
+        for way in ["mouse", "fingers", "back"] {
+            let (mut s, _) = session();
+            asks(&mut s);
+            s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
+            let id = asks_for_an_answer(&mut s);
+            s.until("the fifth", |s| s.all(".small .mail-one").len() == 5);
+            let line = format!("[id=\"mail-need-{id}\"]");
+            s.press_with(s.one(&line), PointerButton::Primary);
+            s.run(400.0);
+            plain(&mut s, Key::Char('a'));
+            s.types("Tuesday is good");
+            s.run(200.0);
+            let (x, y) = s.middle(s.one(".small .mail-open"));
+            match way {
+                "mouse" => s.press_at(x, y, PointerButton::Back),
+                "back" => s.press("#inbox-back"),
+                _ => {
+                    let (pointer, mods) = (Pointer::default(), Modifiers::default());
+                    s.does(InputEvent::PointerMove { x, y, pointer, mods });
+                    for (dx, phase) in [
+                        (0.0, ScrollPhase::Began),
+                        (90.0, ScrollPhase::Changed),
+                        (90.0, ScrollPhase::Changed),
+                        (0.0, ScrollPhase::Ended),
+                    ] {
+                        s.does(InputEvent::FingerSwipe { x, y, dx, dy: 0.0, phase });
+                        s.frame();
+                    }
+                }
+            }
+            s.run(500.0);
+            println!("{way}: {:?}, keys {}", s.each(".small .mail-title"), has_keys(&s, ".small"));
+            assert!(s.all(".small .mail-side").is_empty(), "{way}");
+            s.press_with(s.one(&line), PointerButton::Primary);
+            s.run(400.0);
+            if s.all(".small textarea").is_empty() {
+                plain(&mut s, Key::Char('a'));
+            }
+            let words: Vec<_> =
+                s.all(".small textarea").into_iter().map(|it| s.window.ui.input_value(it).to_owned()).collect();
+            println!("{way}: {words:?}");
+            assert!(words.iter().any(|it| it == "Tuesday is good"), "{way}: {words:?}");
+        }
+    }
+
+    #[test]
+    fn letters_that_come_while_one_reads_move_neither_the_letter_nor_the_feed() {
+        let (mut s, _) = many();
+        asks(&mut s);
+        s.until("its lines", |s| s.all(".small .mail-one").len() > 8);
+        s.until("all of it was looked at", |s| s.window.nova.desk.is_all_looked());
+        let list = s.one(".small .mail-list");
+        s.window.ui.set_scroll(list, 0.0, 180.0);
+        s.run(100.0);
+        opens(&mut s, "Letter 9");
+        for n in 1..4 {
+            comes(&mut s, n);
+        }
+        assert_eq!(s.says(".small .mail-head"), "Letter 9");
+        plain(&mut s, Key::Escape);
+        s.run(400.0);
+        let here = s.says(".small .mail-row.here .mail-title");
+        let (row, list) = (s.rect(s.one(".small .mail-row.here")), s.rect(s.one(".small .mail-list")));
+        println!("{here}, {row:?} in {list:?}, {} {:?}", down(&s), s.each("#came-new"));
+        assert_eq!(here, "Letter 9");
+        assert!(row[1] >= list[1] && row[1] + row[3] <= list[1] + list[3], "it is in sight");
+        plain(&mut s, Key::Down);
+        assert!(s.says(CARD).contains("Letter 8"), "{}", s.says(CARD));
+        plain(&mut s, Key::Enter);
+        s.run(300.0);
+        assert_eq!((s.says(".small .mail-head"), s.all(CARD).len()), ("Letter 8".into(), 0));
+    }
+
+    #[test]
+    fn a_key_of_the_window_takes_the_card_away() {
+        let (mut s, _) = many();
+        asks(&mut s);
+        s.until("its lines", |s| s.all(".small .mail-one").len() > 8);
+        for key in ['k', ','] {
+            rests(&mut s, "Letter 12");
+            s.key(Key::Char(key), Modifiers { primary: true, ..Modifiers::default() });
+            s.run(500.0);
+            let lies = format!("{:?}", s.window.nova.desk.over());
+            println!("{key}: {lies}, card {}", s.all(CARD).len());
+            let shown = s.all(CARD).into_iter().any(|it| s.rect(it)[2] > 0.0);
+            assert!(!shown, "{key}: over {lies}");
+            plain(&mut s, Key::Escape);
+            s.run(300.0);
+            s.over_nothing();
+        }
+    }
+
+    /// Several of one sender are one line, and that one says what it is about too.
+    #[test]
+    fn a_line_of_several_letters_has_a_card_too() {
+        let all: Vec<(&str, String)> = (0..6).map(|n| ("Shop", format!("Offer {n}"))).collect();
+        let (mut s, _) = session_of(move |data| {
+            let all: Vec<_> = all.iter().map(|(who, title)| (*who, &**title, true)).collect();
+            letters(data, &all);
+        });
+        asks(&mut s);
+        s.until("one line of several", |s| !s.all(".small .mail-same").is_empty());
+        let one = s.one(".small .mail-same");
+        s.over(one);
+        s.run(600.0);
+        let says = s.says(CARD);
+        println!("{says}");
+        for it in ["Shop", "Offer 5", "6 letters", "ada@example.com"] {
+            assert!(says.contains(it), "{it}: {says}");
+        }
+    }
+}

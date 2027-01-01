@@ -55,5 +55,5 @@ success-output = "immediate"
 
 # So do those that only measure.
 [[profile.default.overrides]]
-filter = 'test(what_twenty_pages_hold)'
+filter = 'test(what_twenty_pages_hold) | test(how_long_a_document_waits)'
 success-output = "immediate"

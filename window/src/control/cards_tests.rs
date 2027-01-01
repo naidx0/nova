@@ -178,6 +178,20 @@ fn the_set_up_stays_on_each_new_tab_until_nothing_is_left() {
     }
 }
 
+/// Where the card is one line its words stand at the left and what one presses at the right, and the ribbon ran through both of them.
+#[test]
+fn the_ribbon_of_the_card_never_runs_through_its_words() {
+    let mut s = knows(Screen::new());
+    s.until("it was looked", |s| !s.all(".start-card").is_empty());
+    for (wide, high, has) in [(1440.0, 900.0, true), (480.0, 1000.0, true), (1440.0, 780.0, false), (480.0, 800.0, false)] {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        s.run(400.0);
+        let ribbon = s.rect(s.one(".start-card > .ribbon"));
+        assert_eq!(ribbon[2] > 0.0 && ribbon[3] > 0.0, has, "{ribbon:?} at {wide} by {high}");
+        assert!(s.rect(s.one(".start-asks"))[3] > 0.0, "its words are there at {wide} by {high}");
+    }
+}
+
 #[test]
 fn the_card_of_a_new_tab_does_what_it_says() {
     let mut s = knows(Screen::new());

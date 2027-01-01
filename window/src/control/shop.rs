@@ -130,9 +130,67 @@ fn is_bad(d: &Desk, page: &Page, at: At) -> bool {
     }
 }
 
+/// What the first page had when the pointer came to it. As long as it is there no row comes or goes, so that a press never
+/// lands on another one than it was meant for. What a row says changes at once.
+pub struct Stood {
+    all: Vec<At>,
+    needs: Vec<At>,
+    before: Vec<String>,
+    well: Vec<At>,
+    over: bool,
+    apart: bool,
+    next: Vec<&'static Service>,
+}
+
+fn holds_now(nova: &Nova, page: &Page) -> Stood {
+    let (d, over, apart) = (&nova.desk, whole::has_over(nova), skills::are_apart(&nova.desk));
+    let lacks = if round::of_all(nova) { vec![] } else { page.connected.lacks(d) };
+    let before = [also(page, &lacks), whole::first(&lacks)].into_iter().flatten().filter(|_| lacks.len() > 1).collect();
+    let all: Vec<_> = (0..GROUPS.len()).flat_map(|group| of(d, page, group)).collect();
+    let lines = all.iter().filter_map(|at| line_of(nova, page, *at));
+    let well = lines.filter(|it| is_well(page, it)).map(|it| it.at).collect();
+    let next = next(d, page, HELPS - usize::from(over) - usize::from(apart));
+    Stood { all, needs: page.needs.clone(), before, well, over, apart, next }
+}
+
+/// One that was not there at all is what somebody just connected, and they look for it here.
+pub fn has_more(d: &Desk, page: &Page) -> bool {
+    let new = |held: &Stood| {
+        let mut all = (0..GROUPS.len()).flat_map(|group| of(d, page, group));
+        all.any(|at| !held.all.contains(&at))
+    };
+    page.stands.as_ref().is_some_and(new)
+}
+
+/// Before each picture.
+pub fn holds(nova: &mut Nova) {
+    let (is, was) = {
+        let page = nova.see::<super::Links>().0.borrow();
+        (page.seen && page.at_side && page.open.is_none() && page.side == Side::Shop, page.stands.is_some())
+    };
+    if is && !was {
+        let held = holds_now(nova, &nova.see::<super::Links>().0.borrow());
+        nova.see::<super::Links>().0.borrow_mut().stands = Some(held);
+    } else if was && !is {
+        links(nova, |page, _| page.stands = None);
+    }
+}
+
+fn is_at(nova: &mut Nova, at: bool) {
+    links(nova, |page, _| {
+        page.at_side = at;
+        if !at {
+            page.stands = None;
+        }
+    });
+}
+
 /// Those that need the person. While somebody points at them none goes away under the pointer.
 pub fn needs(d: &Desk, page: &Page) -> Vec<At> {
     let all: Vec<_> = [0, 1].into_iter().flat_map(|group| of(d, page, group)).collect();
+    if let Some(held) = page.stands.as_ref().filter(|_| !page.rises.get()) {
+        return held.needs.iter().copied().filter(|at| all.contains(at)).collect();
+    }
     if page.connected.still && !page.rises.get() && !page.needs.is_empty() {
         return page.needs.iter().copied().filter(|at| all.contains(at)).collect();
     }
@@ -339,6 +397,12 @@ pub fn helps(nova: &Nova) -> Vec<&'static Service> {
     all.into_iter().map(|it| it.1).collect()
 }
 
+/// Those that need the person now, whatever still stands under the pointer.
+fn lacking(nova: &Nova, page: &Page) -> Vec<Line> {
+    let all = [0, 1].into_iter().flat_map(|group| of(&nova.desk, page, group));
+    all.filter(|at| is_bad(&nova.desk, page, *at)).filter_map(|at| line_of(nova, page, at)).collect()
+}
+
 /// What of it is still so.
 fn next(d: &Desk, page: &Page, many: usize) -> Vec<&'static Service> {
     let has = |it: &&Service| !connect::has(d, it) && !d.needs_it_not(it.key);
@@ -346,14 +410,19 @@ fn next(d: &Desk, page: &Page, many: usize) -> Vec<&'static Service> {
 }
 
 /// One that would help: what one gets by it, and why it is said under the pointer.
-fn help(doc: &mut Document, at: NodeId, it: &'static Service) -> NodeId {
+fn help(doc: &mut Document, at: NodeId, d: &Desk, it: &'static Service) -> NodeId {
     let not = move |n: &mut Nova| links(n, |_, d| d.needs_not(it.key));
+    // It goes as soon as the pointer has left.
+    let over =
+        if connect::has(d, it) { Some("Connected") } else { d.needs_it_not(it.key).then_some("Not offered again") };
     ui!(retain doc, at =>
         <div class="shop-need" role="group" aria-label={it.name}>
             <i class="shop-sign"><i:{connect::mark(it)}/></i>
-            <span class="shop-what" title={format!("You are often there, and {} is not connected", it.name)}><b class="fades">{it.name}</b><span class="fades">{it.gets()}</span></span>
+            <span class="shop-what" title={format!("You are often there, and {} is not connected", it.name)}><b class="fades">{it.name}</b><span class="fades">{if let Some(over) = over { over.into() } else { it.gets().unwrap_or_default() }}</span></span>
+            if over.is_none() {
             <button id={format!("next-{}", it.key)} class="act" aria-label={format!("Connect {}", it.name)} on:click={press(move |n| connect::one(n, it))}>"Connect"</button>
             <button id={format!("next-not-{}", it.key)} class="icon small" title="Not now" aria-label={format!("Not now: {}", it.name)} on:click={press(not)}><i:x/></button>
+            }
         </div>
     )
 }
@@ -383,15 +452,12 @@ fn shop(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let goes = round::of_all(nova);
     let lacks = if goes { vec![] } else { page.connected.lacks(d) };
     let every = lacks.len() > 1;
-    let (first, also) = (whole::first(&lacks), also(page, &lacks));
-    let before = [also, first].into_iter().flatten().filter(|_| every).collect::<Vec<_>>();
-    let well: Vec<_> = lines((0..GROUPS.len()).flat_map(|group| of(d, page, group)).collect())
-        .into_iter()
-        .filter(|it| is_well(page, it))
-        .collect();
-    let says = state(&needs, goes, !well.is_empty());
-    let (over, apart) = (whole::has_over(nova), skills::are_apart(d));
-    let next = next(d, page, HELPS - usize::from(over) - usize::from(apart));
+    let now = page.stands.is_none().then(|| holds_now(nova, page));
+    let Some(held) = page.stands.as_ref().or(now.as_ref()) else { return at };
+    let (before, over, apart, next) = (&held.before, held.over, held.apart, &held.next);
+    let there: Vec<_> = (0..GROUPS.len()).flat_map(|group| of(d, page, group)).collect();
+    let well = lines(held.well.iter().copied().filter(|at| there.contains(at)).collect());
+    let says = state(&lacking(nova, page), goes, !well.is_empty() || !needs.is_empty());
     // While one types, what fits stands under the field.
     let quiet = page.plugs.words.trim().is_empty();
     // What would help stands above already.
@@ -428,7 +494,7 @@ fn shop(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
                     <h3>"Next"</h3>
                     if over { <div class="shop-over">{|doc: &mut Document, at| whole::over(doc, at, nova)}</div> }
                     if apart { <div>{|doc: &mut Document, at| skills::next(doc, at, d)}</div> }
-                    for it in next.iter().copied(), key = it.key { <div>{|doc: &mut Document, at| help(doc, at, it)}</div> }
+                    for it in next.iter().copied(), key = it.key { <div>{|doc: &mut Document, at| help(doc, at, d, it)}</div> }
                 </section>
             }
             if says.is_some() { <h3 class="shop-ask">"What do you work with?"</h3> } else { <h2>"What do you work with?"</h2> }
@@ -470,7 +536,8 @@ pub fn fit(doc: &mut Document, nova: &Nova) {
     let (Some(whole), Some(grid)) = (first(".shop-in:not(.whole)"), first(".shop-grid")) else { return };
     let all = doc.query_all_in(grid, ".shop-one").unwrap_or_default();
     let Some(one) = all.first().map(|it| doc.rect(*it).raw()).filter(|it| it.h > 0.0) else { return };
-    let row = all.iter().take_while(|it| (doc.rect(**it).raw().y - one.y).abs() < 1.0).count();
+    // As many as fit side by side. Those that stand there can be fewer, when the window was narrower before.
+    let row = (((doc.rect(grid).raw().w + 1.0) / one.w) as usize).max(1);
     let rows = all.len().div_ceil(row);
     let spare = (doc.rect(side).raw().h - doc.rect(whole).raw().h) / one.h;
     let rows = rows.saturating_add_signed(spare.floor() as isize).clamp(1, ROWS);
@@ -781,7 +848,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) {
                         if dots { <button id="shop-dots" class="icon" aria-haspopup="menu" aria-busy={checking(&nova.desk).to_string()} title="More" aria-label="More" on:click={press(more)}><i:more-horizontal/></button> }
                     </div>
                 </div>
-                <div class="shop-side scrolls soft-end">
+                <div class="shop-side scrolls soft-end" on:pointerenter={|doc: &mut Document, _: &mut Event| soon(doc, |n| is_at(n, true))} on:pointerleave={|doc: &mut Document, _: &mut Event| soon(doc, |n| is_at(n, false))}>
                     for one_of in [&open], key = key.clone() {
                         <div>{|doc: &mut Document, at| match (one_of, skill) {
                             (Some(it), _) => one(doc, at, nova, page, it),

@@ -390,10 +390,15 @@ pub fn chosen(
     doc: &mut Document,
     at: NodeId,
     many: usize,
+    unseen: usize,
     acts: impl Fn(&mut Document, NodeId) -> NodeId,
     none: Press,
 ) -> NodeId {
-    let words = format!("{many} chosen");
+    let mut words = format!("{many} chosen");
+    // What one does goes for these too.
+    if unseen > 0 {
+        words.push_str(&format!(", {unseen} not in sight"));
+    }
     ui!(retain doc, at =>
         <div class="glass clear floats centre-picked" role="group" aria-label={words.clone()}>
             <p class="digits">{words}</p>

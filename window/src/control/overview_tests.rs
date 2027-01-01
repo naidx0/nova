@@ -98,6 +98,10 @@ fn a_site_that_one_is_often_at_is_a_reason_and_one_visit_is_none() {
     // Not now is for good, also in a window that begins anew.
     s.press("#next-not-linear");
     s.run(300.0);
+    // Nothing moves up under the pointer, so that a second press is not one for what comes after it.
+    assert!(s.says(".shop-next").contains("Not offered again"));
+    s.over_nothing();
+    s.run(300.0);
     assert!(s.all(".shop-next").is_empty());
     comes_back(&mut s);
     assert!(s.all(".shop-next").is_empty());

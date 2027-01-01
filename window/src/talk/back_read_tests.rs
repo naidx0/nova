@@ -160,6 +160,46 @@ fn who_comes_back_in_a_window_of_another_width_finds_what_they_read() {
     assert!(red.is_empty(), "{red:?}");
 }
 
+/// The place is kept as so many points into the row. In an answer of many pages that is another line once its lines are longer.
+#[test]
+fn who_reads_a_long_answer_finds_the_same_line_in_a_pane_of_another_width() {
+    let points = |s: &mut Screen| {
+        let scroll = s.one(".pane.on .talk-scroll");
+        let [_, top, _, _] = s.rect(scroll);
+        let all = s.window.ui.query_all_in(scroll, ".talk-rows li").unwrap();
+        all.into_iter().map(|it| (s.window.ui.text_content(it), s.rect(it)[1] - top)).collect::<Vec<_>>()
+    };
+    let mut red = vec![];
+    for (from, to) in [(640.0, 1_000.0), (1_000.0, 640.0)] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(from, 800.0, 1.0);
+        let line = "The jars of the market are counted twice, and then once more by hand. ";
+        let all: String = (0..80).map(|it| format!("- Point {it}. {}\\n", line.repeat(2 + it % 9))).collect();
+        s.does(stencil_ui::InputEvent::Text(format!("say These are they:\\n\\n{all}\\nThat is all.")));
+        s.for_an_agent();
+        s.key(stencil_ui::Key::Enter, stencil_ui::Modifiers::default());
+        s.until("it is over", |s| s.says(".answer").contains("That is all.") && rests(s));
+        s.run(1_500.0);
+        let talk = thing(&s);
+        s.window.ui.blur();
+        s.wheel(".pane.on .talk-scroll", -1_500.0);
+        s.run(1_000.0);
+        let (read, at) = points(&mut s).into_iter().find(|it| it.1 >= 0.0).expect("a point in sight");
+        leaves(&mut s);
+        s.window.ui.set_viewport(to, 800.0, 1.0);
+        s.run(300.0);
+        s.window.nova.act(|d| d.go(View::Thing(talk)));
+        s.run(600.0);
+        let is = points(&mut s).into_iter().find(|it| it.0 == read).map_or(9_999.0, |it| it.1);
+        println!("{from} to {to}: {} was at {at:.0}, is at {is:.0}", &read[..8]);
+        // About four lines of eighty points: nobody has to look for it.
+        if (is - at).abs() > 100.0 {
+            red.push((from, to, at, is));
+        }
+    }
+    assert!(red.is_empty(), "{red:?}");
+}
+
 #[test]
 fn a_line_that_one_opened_and_reads_is_open_when_one_comes_back() {
     let mut s = talks(4, 30);

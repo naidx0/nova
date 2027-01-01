@@ -34,8 +34,13 @@ fn hears(t: &mut Told, body: Body) {
 }
 
 fn follows(t: &Told) -> bool {
+    under(t) < 2.0
+}
+
+/// How much of the talk is under what one sees of it.
+fn under(t: &Told) -> f32 {
     let scroll = t.s.one(".talk-scroll");
-    t.s.window.ui.max_scroll(scroll).y - t.s.window.ui.node(scroll).scroll.y < 2.0
+    t.s.window.ui.max_scroll(scroll).y - t.s.window.ui.node(scroll).scroll.y
 }
 
 /// The first row that is whole in sight, and how high it stands.
@@ -172,6 +177,11 @@ fn storm(seed: u64, worst: &mut Worst) {
     }
     t.s.run(1_000.0);
     let (mut run, mut opened) = (None, false);
+    // Who shut a line at the end keeps it under the pointer, with less than a line of the end under the box. They read the end as
+    // before, and have to see what comes.
+    let mut shut = false;
+    // Who opened a line while they read the end, and shuts it again, reads the end.
+    let mut from_end = false;
     for step in 0..60 {
         let what = any(12);
         let when = format!("storm {seed}, step {step}, did {what}");
@@ -186,7 +196,8 @@ fn storm(seed: u64, worst: &mut Worst) {
             // Something comes. Who is further up keeps their row for it, and who is at the end sees the end.
             0..=6 => {
                 // Who opened a line reads there, and the talk does not lead them away from it.
-                let (above, stood) = (!follows(&t) || opened, reads(&mut t));
+                let (above, stood) = (!(follows(&t) || shut) || opened, reads(&mut t));
+                shut = false;
                 if let Some((id, n)) = run.take() {
                     t.hears(id, n, Body::Call(ran("npm test", "3 passed")), 0);
                 }
@@ -239,14 +250,18 @@ fn storm(seed: u64, worst: &mut Worst) {
                 let all = lines(&mut t);
                 if !all.is_empty() {
                     let line = all[any(all.len() as u64) as usize];
+                    let end = follows(&t) || shut || opened && from_end;
+                    from_end = end;
                     presses(&mut t, line, worst, &when);
                     let opens = Some(line)
                         .filter(|it| t.s.window.ui.is_attached(*it))
                         .and_then(|it| t.s.window.ui.attr(it, "aria-expanded"));
                     opened = opens.is_some_and(|it| it.text().as_deref() == Some("true"));
+                    shut = end && !opened && under(&t) < 24.0;
                 }
             }
             9 => {
+                (shut, from_end) = (false, false);
                 t.s.wheel(".talk-scroll", -(any(600) as f32));
                 t.s.run(600.0);
             }
@@ -259,7 +274,7 @@ fn storm(seed: u64, worst: &mut Worst) {
             }
             _ => {
                 let id = thing(&t.s);
-                opened = false;
+                (opened, shut) = (false, false);
                 t.s.window.nova.act(|d| d.go(View::Control));
                 t.s.run(300.0);
                 t.s.window.nova.act(|d| d.go(View::Thing(id)));

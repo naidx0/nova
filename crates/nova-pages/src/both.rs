@@ -111,7 +111,6 @@ pub enum Timer {
     #[cfg(target_os = "macos")]
     Cancelled,
     /// Whether a site keeps something of the person that would go with the engine. Of no page.
-    #[cfg(target_os = "macos")]
     Kept,
     /// The program of the page that is kept ready.
     #[cfg(target_os = "macos")]
@@ -160,6 +159,27 @@ impl In {
     pub fn now(&self) -> Up {
         self.0.borrow().clone()
     }
+}
+
+/// Stands for none among the pages.
+pub const NOBODY: PageId = PageId(0);
+
+/// Whether a page in any window can renew what its site keeps for the person. The engine gives no way to write one only if it
+/// is still the same, and a site that gets an old one back signs the person out. So nothing is written while this is true.
+pub fn any_renews() -> bool {
+    all_pages().iter().any(|page| page.renews())
+}
+
+thread_local!(static VIEWS: Cell<u64> = const { Cell::new(0) });
+
+/// So many views that could renew one have gone by now. A page can open and close again while the engine is asked, and then
+/// what the engine said is older than what its site gave since.
+pub fn views_gone() -> u64 {
+    VIEWS.get()
+}
+
+pub fn a_view_goes() {
+    VIEWS.set(VIEWS.get() + 1);
 }
 
 /// All pages of all windows.
@@ -705,13 +725,6 @@ impl Pages {
         self.with(id, |page| self.0.finish(page, End::Cut));
     }
 
-    /// Before the window goes.
-    pub(super) fn close_all(&self) {
-        let pages = self.0.pages.borrow().clone();
-        pages.iter().for_each(|page| page.closed.set(true));
-        pages.iter().for_each(|page| self.close(page.id));
-    }
-
     /// What a page that lies on another computer wanted: `News::Wants`. One that is not waiting for it any more says nothing.
     pub fn brings(&self, id: PageId, no: u64, got: Result<Part, Lacks>) {
         self.with(id, |page| page.far_gives(no, got));
@@ -725,6 +738,13 @@ impl Pages {
 }
 
 impl Inner {
+    /// Before the window goes.
+    pub(super) fn close_all(self: &Rc<Self>) {
+        let pages = self.pages.borrow().clone();
+        pages.iter().for_each(|page| page.closed.set(true));
+        pages.iter().for_each(|page| _ = safely(|| self.close(page.id)));
+    }
+
     /// The person hears that a page did not go where they sent it.
     fn stuck(&self, id: PageId, went: Option<()>) {
         if let Some(page) = self.page(id).filter(|_| went.is_none()) {
@@ -1064,10 +1084,8 @@ impl Inner {
 
     fn rings(self: &Rc<Self>, id: PageId, what: Timer) {
         self.stop_timer(id, what);
-        #[cfg(target_os = "macos")]
         if what == Timer::Kept {
-            self.makes_last();
-            return;
+            return self.makes_last();
         }
         let Some(page) = self.page(id) else { return };
         match what {
@@ -1093,7 +1111,6 @@ impl Inner {
             Timer::Whose => page.said_whose(),
             #[cfg(target_os = "macos")]
             Timer::Cancelled => page.did_not_come(),
-            #[cfg(target_os = "macos")]
             Timer::Kept => {}
             // The engine starts it with the first question. An empty address would stay behind as a way back.
             #[cfg(target_os = "macos")]
@@ -1222,6 +1239,8 @@ pub struct Page {
     /// How often all of that was let go of. An answer that was asked for before that is none any more.
     pub let_go: Cell<u32>,
     profile_epoch: Cell<u64>,
+    /// Its view has a store of its own, and nothing of the person: see `shut`.
+    pub apart: Cell<bool>,
     own: Own,
 }
 
@@ -1295,6 +1314,7 @@ impl Page {
             giving: Default::default(),
             let_go: Default::default(),
             profile_epoch: Cell::new(0),
+            apart: Default::default(),
             own: Own::default(),
         }
     }

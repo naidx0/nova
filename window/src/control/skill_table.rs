@@ -257,7 +257,7 @@ pub fn taken(doc: &mut Document, at: NodeId, page: &Page) -> NodeId {
             <button class="act main" data-does="skills-away" on:click={press(puts_away)}>"Remove"</button>
         </div>)
     };
-    row::chosen(doc, at, many, acts, press(|n| links(n, |page, _| page.skills.taken.clear())))
+    row::chosen(doc, at, many, skills.unseen(), acts, press(|n| links(n, |page, _| page.skills.taken.clear())))
 }
 
 /// In which projects all of them work. One that has a tick has it for each of them.

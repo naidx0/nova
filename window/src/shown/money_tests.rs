@@ -94,6 +94,15 @@ fn one_press_takes_a_card() {
     assert_eq!(told(&s)[1], "Ask for one more offer first");
 }
 
+/// An answer that is there already is drawn in one go, and its chart a moment after its cards. They have the colours of its lines
+/// all the same.
+#[test]
+fn cards_have_the_colours_of_the_lines_when_their_answer_is_there_already() {
+    let mut s = answer(MONEY);
+    s.run(400.0);
+    assert_eq!((s.all(".sum-line").len(), s.all(".pick-card").len(), s.all(".pick-colour").len()), (2, 2, 2));
+}
+
 /// Numbers that are changed go with what is taken, in one message, and there is one white button all the while.
 #[test]
 fn what_is_taken_goes_with_the_numbers_that_are_changed() {

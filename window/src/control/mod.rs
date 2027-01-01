@@ -39,6 +39,8 @@ mod opened_tests;
 #[cfg(test)]
 pub mod orchard;
 #[cfg(test)]
+mod overview_read;
+#[cfg(test)]
 mod overview_tests;
 mod own;
 mod panels;
@@ -289,6 +291,9 @@ pub struct Page {
     /// So many services of the directory have room under all that stands before them. None: nobody measured it yet.
     room: usize,
     needs: Vec<At>,
+    /// The pointer is at what stands at the right, and what the first page had when it came there.
+    at_side: bool,
+    stands: Option<shop::Stood>,
     /// What stands beside what one has.
     side: shop::Side,
     /// Somebody just signed in to one of its rows, and the next picture shows how it goes up.
@@ -517,6 +522,16 @@ impl Page {
             due = turn.next;
             let opens = self.skills.turn(d);
             self.open = self.open.or(opens);
+            // Who signs in here to a service of another computer gets a line of this one in its place, and stays at it.
+            let follows = |at: At| match at {
+                At::Connected(row) => At::Connected(self.connected.stands_in(row)),
+                at => at,
+            };
+            (self.at, self.open) = (self.at.map(follows), self.open.map(follows));
+            if self.rises.get() || shop::has_more(d, self) {
+                // Until the pointer comes back, for it may ask for something only in a moment.
+                (self.stands, self.at_side) = (None, false);
+            }
             self.needs = shop::needs(d, self);
             let there = shop::places(d, self);
             self.at = self.at.filter(|at| there.contains(at));
@@ -1709,6 +1724,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         let next = shop::helps(nova);
         links(nova, |page, _| (page.helps, page.next) = (false, next));
     }
+    shop::holds(nova);
     let rights = crate::over::rights::turn(
         nova,
         cfg!(target_os = "macos") && nova.desk.over() == Over::Settings && list == List::Computers,
@@ -1770,7 +1786,8 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         if nova.desk.came_due().is_some_and(|at| at <= now) {
             nova.act(Desk::look_at_came);
         }
-        came = nova.desk.came_due();
+        // Beside the Inbox in the same tab, what goes there at its time is the earlier one.
+        came = came.into_iter().chain(nova.desk.came_due()).min();
     }
     let came = came.into_iter().chain(writes).min().map(|at| nova.clock + (at - now).max(0) as f64 / 1000.0);
     let still = nova.see::<Mine>().0.borrow().own.turn();

@@ -31,7 +31,7 @@ use super::log::hears_loads;
 use super::still::Still;
 use super::tools::Tools;
 use super::view::{Away, Ear, HEARD, Sheet, watched};
-use super::{Inner, cookies, icon, keys};
+use super::{Inner, icon, keys};
 use crate::line::{Board, Job};
 use crate::{Given, Holder, News, OUT_OF_SIGHT, Place, Profile, origin_of};
 
@@ -260,6 +260,7 @@ impl Page {
 
     /// Nothing of the engine's reaches the page after this. `loading` as in `empties`.
     pub fn closes(&self, loading: bool) {
+        self.leaves_its_keys();
         self.answer(false, None);
         self.no_places();
         self.far.clear();
@@ -395,9 +396,6 @@ impl Page {
         }
         if let Some(inner) = self.up.upgrade() {
             inner.signs_in_there(self, false, true);
-            if self.uses() == Profile::Mine {
-                inner.looks_in(cookies::LATER);
-            }
         }
     }
 

@@ -28,6 +28,10 @@ pub fn downloads() -> Option<PathBuf> {
     }
 }
 
+pub fn usual() -> Option<String> {
+    super::page::program_for("https://nova.invalid/")
+}
+
 pub fn place(browser: &str) -> Option<PathBuf> {
     let program = match browser {
         "Chrome" => "chrome.exe",

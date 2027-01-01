@@ -32,17 +32,23 @@ def built(commit, room):
         main = at / "window/src/main.rs"
         words = main.read_text(encoding="utf-8")
         if "mod begins_tests;" not in words: main.write_text(words + "\n#[cfg(test)]\nmod begins_tests;\n", encoding="utf-8")
-    env = {**os.environ, "CARGO_TARGET_DIR": os.environ.get("BEGINS_TARGET", str(ROOT / "window/target")), "CARGO_INCREMENTAL": "0"}
+    # A folder for each: in one for both, cargo takes what the other built last for its own, for that is newer than the files here.
+    target = pathlib.Path(os.environ.get("BEGINS_TARGET", room / "target")) / (commit or "here")[:8]
+    env = {**os.environ, "CARGO_TARGET_DIR": str(target), "CARGO_INCREMENTAL": "0"}
     out = run("cargo", "test", "--locked", "--no-run", "--message-format=json", cwd=at / "window", env=env, stdout=subprocess.PIPE).stdout
     said = [json.loads(it) for it in out.decode().splitlines() if it.startswith("{")]
     exe = [it["executable"] for it in said if it.get("executable") and it["target"]["name"] == "nova-window" and it["profile"]["test"]]
     to = room / f"exe-{commit[:8] if commit else 'here'}{pathlib.Path(exe[-1]).suffix}"
     shutil.copy(exe[-1], to)
+    # There is no room for both of them.
+    if "BEGINS_TARGET" not in os.environ: shutil.rmtree(target, ignore_errors=True)
     return to, at / "window"
 
 
 def measured(exe, at):
-    out = run(exe, "--exact", TEST, "--ignored", "--nocapture", "--test-threads=1", cwd=at, stdout=subprocess.PIPE).stdout.decode()
+    # No program with our code starts without a place of its own (`tools/apart`).
+    own = {**os.environ, "NOVA_SETUP_TRY": str(exe.parent / "own")}
+    out = run(exe, "--exact", TEST, "--ignored", "--nocapture", "--test-threads=1", cwd=at, env=own, stdout=subprocess.PIPE).stdout.decode()
     # The first line can stand behind the name of the test.
     rows = [it[it.index("begins\t"):].split("\t") for it in out.splitlines() if "begins\t" in it]
     return {tuple(row[1:4]): float(row[4]) for row in rows}

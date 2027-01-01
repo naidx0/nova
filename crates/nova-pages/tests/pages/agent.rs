@@ -37,6 +37,7 @@ pub const ALL: &[(&str, fn())] = &[
         a_frame_from_another_site_is_seen_pressed_and_typed_into,
     ),
     ("a_press_lands_only_on_what_was_named", a_press_lands_only_on_what_was_named),
+    ("where_two_embeds_cannot_be_told_apart_none_is_pressed", where_two_embeds_cannot_be_told_apart_none_is_pressed),
     (
         "a_press_that_nobody_felt_is_not_tried_again_beside_a_frame",
         a_press_that_nobody_felt_is_not_tried_again_beside_a_frame,
@@ -329,6 +330,15 @@ fn a_press_lands_only_on_what_was_named() {
         let before = counted(&w);
         let (end, why, _) = w.asks(page, program);
         let landed = counted(&w) - before;
+        // The engine of a Mac shows nobody what a site closed, also not Nova. So nobody can know before the press that a page of
+        // its own lies there: it lands there once and never again, and the agent hears that this may be so.
+        if cfg!(target_os = "macos") && how == "closed" {
+            if landed > 1 || end != End::Failed || !why.contains("but a frame may have") {
+                wrong.push(format!("{how}, {program}: {landed} times, {end:?}, {why}"));
+            }
+            assert!(w.fails(page, r#"press("Count")"#).contains("There is nothing called"));
+            continue;
+        }
         if landed != 0 || end != End::Failed || !why.contains("Name the thing in the frame.") {
             wrong.push(format!("{how}, {program}: {landed} times, {end:?}, {why}"));
         }
@@ -343,6 +353,18 @@ fn a_press_lands_only_on_what_was_named() {
     let before = counted(&w);
     assert_eq!(w.does(page, r#"press("Show more"); return read("css=#out")"#), "1");
     assert_eq!(counted(&w), before);
+}
+
+/// Only here: the engine of a Mac does not say which window an embed holds.
+#[cfg(target_os = "macos")]
+fn where_two_embeds_cannot_be_told_apart_none_is_pressed() {
+    let (_data, w) = world();
+    for how in ["embeds", "alike", "redirected"] {
+        let page = framed(&w, how);
+        let before = counted(&w);
+        w.fails(page, r#"press("Count")"#);
+        assert_eq!(counted(&w), before, "{how}");
+    }
 }
 
 #[cfg_attr(windows, test)]

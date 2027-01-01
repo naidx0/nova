@@ -2,7 +2,7 @@
 
 use crate::sees::World;
 use nova_desk::*;
-use nova_model::{Body, Call, CallState, Changes, Ended, Item, RunId, ThingId, Tool, Why};
+use nova_model::{Body, Call, CallState, Changes, Ended, Item, RunId, Said, Sent, ThingId, Tool, Who, Why};
 
 struct Works(World, ThingId, Option<RunId>);
 
@@ -237,4 +237,179 @@ fn the_line_that_counts_stays_open_when_the_next_part_begins() {
         w.does(read("src/sum.rs"));
         assert!(is(&w), "a head over it: {says}, the line that was opened is gone: {:#?}", w.sees());
     }
+}
+
+/// Opens a talk whose one turn has so many items, a paragraph and then three steps, and goes up in it to its beginning.
+/// Gives how long the slowest answer took the desk.
+fn goes_up(many: usize, over: bool, steps: bool) -> [f64; 2] {
+    let mut w = World::new(1);
+    let space = w.all[0].spaces()[0];
+    let (t, run) = (w.all[0].thread(space, "Long"), Some(RunId(w.all[0].id())));
+    let one = |n: usize| match if steps { n % 4 } else { 0 } {
+        0 => Body::Words { text: format!("Now I look at part {n}:"), done: true },
+        1 => Body::Call(ran(&format!("cargo test part_{n}"))),
+        2 => Body::Call(read(&format!("src/part_{n}.rs"))),
+        _ => Body::Call(call(Tool::Search, &format!("src/part_{n}.rs"), "")),
+    };
+    let ended = Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() });
+    let all: Vec<_> = (0..many).map(one).chain(over.then_some(ended)).collect();
+    let items = all.into_iter().map(|body| w.all[0].item(t, run, body)).collect();
+    w.all[0].write(vec![], items);
+    w.rest();
+    w.app.desk.go(View::Thing(t));
+    let (mut most, mut sum) = (0.0_f64, 0.0);
+    let mut turn = |w: &mut World| {
+        let began = std::time::Instant::now();
+        w.rest();
+        let took = began.elapsed().as_secs_f64() * 1000.0;
+        (most, sum) = (most.max(took), sum + took);
+    };
+    turn(&mut w);
+    while w.app.desk.around(t).older {
+        w.app.desk.scrolled_up(t);
+        turn(&mut w);
+    }
+    [most, sum]
+}
+
+#[test]
+#[ignore = "a measurement"]
+fn how_long_it_takes_to_go_up_in_a_long_turn() {
+    for (over, steps) in [(false, true), (true, true), (false, false), (true, false)] {
+        for many in [500, 1_000, 2_000, 4_000] {
+            let [most, sum] = goes_up(many, over, steps);
+            println!("over {over}, steps {steps}, {many} items: {most:.0} ms for the slowest, {sum:.0} ms in all");
+        }
+    }
+}
+
+/// What is put away of a turn is worked out once for all its rows. Else twice as many paragraphs take four times as long, and
+/// a page that came is not shown for half a second.
+#[test]
+fn a_turn_of_many_paragraphs_does_not_hold_up_who_goes_up_in_it() {
+    let least = |many| (0..3).map(|_| goes_up(many, true, false)[0]).fold(f64::MAX, f64::min);
+    let (few, many) = (least(250), least(1_000));
+    assert!(many < 9.0 * few, "{many:.0} ms for the slowest page of 1,000 paragraphs, and {few:.0} ms for 250");
+}
+
+/// "An opened line that counts stays" (LEAD, 31 December, #743), also when one opens a step in it, whichever that is, and the next
+/// message is there already. It went with the first one, and all under it came up by its height, away from under the pointer.
+#[test]
+fn the_line_that_counts_stays_whichever_step_in_it_is_opened() {
+    let steps = ["npm run one", "npm run two", "Read pay.rs", "npm run three"];
+    for step in steps {
+        let mut w = Works::new();
+        w.reads();
+        w.does(ran("npm run one"));
+        w.does(ran("npm run two"));
+        w.does(read("src/pay.rs"));
+        // One step is read already, and then the line before it is opened.
+        w.press("Read pay.rs");
+        w.does(ran("npm run three"));
+        w.press("Ran ");
+        w.does(read("src/till.rs"));
+        w.does(read("src/tax.rs"));
+        w.says("It works.");
+        w.over(Why::Done);
+        w.add(said("And now the next thing."));
+        w.does(ran("npm run four"));
+        let open = w.sees();
+        assert!(open[0].starts_with("Ran 3 commands") && open[0].ends_with(", open"), "{open:#?}");
+        // Who presses it has the pointer there.
+        let at = open.iter().position(|it| it.contains(step)).unwrap();
+        let hand = w.0.app.desk.row(w.1, at).unwrap().id;
+        w.0.app.desk.hand_at(w.1, Hand::At(hand));
+        for _ in 0..2 {
+            w.press(step);
+            assert_eq!(w.sees(), open, "{step}");
+        }
+    }
+}
+
+/// The same where only one step stands open and the line over it is shut: it says no less when one presses there.
+#[test]
+fn a_line_of_a_turn_before_counts_the_same_while_a_hand_is_under_it() {
+    let mut w = Works::new();
+    w.reads();
+    for file in ["one", "two", "three", "four"] {
+        w.does(read(&format!("src/{file}.rs")));
+        w.does(ran(&format!("npm run {file}")));
+        if file == "two" {
+            w.press("npm run two");
+        }
+    }
+    w.says("It works.");
+    w.over(Why::Done);
+    w.add(said("And now the next thing."));
+    w.does(ran("npm run five"));
+    let open = w.sees();
+    let at = open.iter().position(|it| it.contains("npm run two")).unwrap();
+    assert!(at == 1 && open[0].starts_with("Read 4 files, ran 3 commands"), "{open:#?}");
+    let hand = w.0.app.desk.row(w.1, at).unwrap().id;
+    w.0.app.desk.hand_at(w.1, Hand::At(hand));
+    // Something in that turn is drawn anew: the line itself is opened and shut.
+    w.press("Read 4 files");
+    w.press("Read 4 files");
+    assert_eq!(w.sees(), open);
+}
+
+/// "Never under a hand" and "who presses a line keeps that line under the pointer" (LEAD, 31 December, #743). One shuts a step and is
+/// still there: it went into the line over it with that press, and something else stood under the pointer. It goes when the hand does.
+#[test]
+fn a_step_that_one_shuts_goes_into_its_line_when_the_hand_is_gone() {
+    for over in [false, true] {
+        let mut w = Works::new();
+        w.reads();
+        w.does(read("src/one.rs"));
+        w.does(ran("npm run one"));
+        w.does(ran("npm run two"));
+        w.press("npm run two");
+        w.does(read("src/three.rs"));
+        w.does(ran("npm run three"));
+        w.press("npm run three");
+        w.does(read("src/four.rs"));
+        if over {
+            w.says("It works.");
+            w.over(Why::Done);
+            w.add(said("And now the next thing."));
+            w.does(ran("npm run five"));
+        }
+        let open = w.sees();
+        let at = open.iter().position(|it| it.contains("npm run two")).unwrap();
+        let hand = w.0.app.desk.row(w.1, at).unwrap().id;
+        // The window says where the hand is a moment before the press or after it.
+        for before in [true, false] {
+            let hands = |w: &mut Works, hand| {
+                w.0.app.desk.hand_at(w.1, hand);
+                w.0.act();
+            };
+            if before {
+                hands(&mut w, Hand::At(hand));
+            }
+            w.press("npm run two");
+            hands(&mut w, Hand::At(hand));
+            assert_eq!(w.sees(), open, "{over} {before}");
+            hands(&mut w, Hand::Away);
+            let gone = w.sees();
+            assert!(gone.len() < open.len() && !gone.iter().any(|it| it.contains("npm run two")), "{over}: {gone:#?}");
+            // Opened again it stands where it stood.
+            w.press(&gone[0].clone());
+            w.press("npm run two");
+            w.press(&w.sees()[0].clone());
+            assert_eq!(w.sees(), open, "{over} {before}");
+        }
+    }
+}
+
+fn said(text: &str) -> Body {
+    Body::Said(Said {
+        by: Who::Me,
+        text: text.into(),
+        files: vec![],
+        pick: None,
+        sent: Sent::Taken,
+        answers: vec![],
+        left_out: false,
+        chosen: vec![],
+    })
 }

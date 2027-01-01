@@ -157,7 +157,7 @@ pub fn chosen(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeI
             </div>
         )
     };
-    row::chosen(doc, at, page.picked.len(), acts, press(|n| change(n, |page, _| page.picked.clear())))
+    row::chosen(doc, at, page.picked.len(), 0, acts, press(|n| change(n, |page, _| page.picked.clear())))
 }
 
 const AGAIN: &str = "Try again";

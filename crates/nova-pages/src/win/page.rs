@@ -21,12 +21,14 @@ use windows::Win32::UI::Shell::{ASSOCF_IS_PROTOCOL, ASSOCSTR_FRIENDLYAPPNAME, As
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, Interface, Owned, PWSTR, Result, w};
 
-use super::both::{DRAWS, IS_PAPER, Page, Timer, lies_in};
+use super::both::{DRAWS, IS_PAPER, Page, Timer, any_renews, lies_in};
 use super::{Chord, Engine, wishes};
 use crate::line::Board;
 use crate::signs::list_of;
 use crate::times::{FIRST_SEEN, Worked};
-use crate::{Button, Dialog, Does, Download, May, Mouse, News, OUT_OF_SIGHT, Place, Profile, Turn, Watch, origin_of};
+use crate::{
+    Button, Dialog, Does, Download, May, Mouse, News, OUT_OF_SIGHT, Place, Profile, Turn, Watch, origin_of, site_of,
+};
 
 /// The background of a page before it has drawn, so a new page never flashes white.
 fn before_first_paint() -> COREWEBVIEW2_COLOR {
@@ -56,7 +58,7 @@ const ASKS_FOR_A_KEY: &str = "(() => { const all = globalThis.CredentialsContain
     if (args[0]?.publicKey && args[0].mediation !== 'conditional') globalThis.novaKey?.('');
     return Reflect.apply(does, on, args) } }) })()";
 
-type Reply = Box<dyn FnOnce(std::result::Result<Value, String>)>;
+pub type Reply = Box<dyn FnOnce(std::result::Result<Value, String>)>;
 
 /// What a page has on Windows beside what each has.
 #[derive(Default)]
@@ -90,6 +92,9 @@ pub struct Own {
     /// Where it was not let go, until the engine has given up that very load, by its number. A page that is closed before then lets
     /// the request go on, so a run hears of it only afterwards.
     stops: RefCell<Option<(u64, String, bool)>>,
+    /// Where it starts again with other sign-ins, as soon as the engine has given up the load that led there, by its number if
+    /// that one is known.
+    next: RefCell<Option<(Option<u64>, String)>>,
     /// What it was let do since this document came, each site in it with its own.
     pub given: RefCell<Vec<(String, May)>>,
     /// The person silenced it.
@@ -131,6 +136,8 @@ struct Control {
     controller: ICoreWebView2Controller3,
     view: ICoreWebView2_11,
     engine: ICoreWebView2Environment10,
+    /// The page has let go of it, and hears nothing of it any more, also where it stays for a moment.
+    cut: Rc<Cell<bool>>,
     seat: RefCell<Option<Seat>>,
     find: RefCell<Option<ICoreWebView2Find>>,
 }
@@ -147,6 +154,10 @@ struct Seat {
 impl Page {
     fn control(&self) -> Option<Rc<Control>> {
         self.control.borrow().clone()
+    }
+
+    pub fn view(&self) -> Option<ICoreWebView2_11> {
+        Some(self.control()?.view.clone())
     }
 
     /// The engine that it lives in.
@@ -196,6 +207,7 @@ impl Page {
         if shut && !shuts(&inner.data, &inner.shut_began) {
             return self.tell(News::Failed(NOT_SHUT.into()));
         }
+        self.apart.set(shut);
         let profile = if shut { SHUT.into() } else { profile_name(self.uses()) };
         self.starting.set(true);
         let (page, made_by) = (self.same_profile(), engine.clone());
@@ -255,8 +267,15 @@ impl Page {
                 settings.SetIsPasswordAutosaveEnabled(false)?;
                 settings.SetIsGeneralAutofillEnabled(false)?;
             }
-            let control =
-                Rc::new(Control { by, controller, view, engine, seat: RefCell::new(None), find: RefCell::new(None) });
+            let control = Rc::new(Control {
+                by,
+                controller,
+                view,
+                engine,
+                cut: Rc::default(),
+                seat: RefCell::new(None),
+                find: RefCell::new(None),
+            });
             *self.control.borrow_mut() = Some(control.clone());
             self.less.set(false);
             self.listen(&control)?;
@@ -321,6 +340,7 @@ impl Page {
                 let _ = args.SetNewWindow(&control.view);
                 let _ = args.SetHandled(true);
                 let _ = wait.Complete();
+                self.asks_its_name();
             } else if let Some(address) = self.address.borrow().clone() {
                 self.shared.note(|board| board.loading = true);
                 self.navigate(&control, &address);
@@ -335,7 +355,7 @@ impl Page {
     }
 
     /// Sets up one DevTools conversation: Nova's corner in every new document, and the frames of other sites.
-    fn attach(&self, session: &str) {
+    fn attach(self: &Rc<Self>, session: &str) {
         self.fire(session, "Page.enable", &json!({}));
         let inside = concat!("globalThis.novaComes = true;", include_str!("../inside.js"));
         let inside = json!({ "source": inside, "worldName": "nova", "runImmediately": true });
@@ -350,9 +370,15 @@ impl Page {
             self.watched.set(false);
             // A new engine has another name for it. With the old one every document here would count as one within the page.
             self.main.take();
-            if self.shared.board().nobody.is_some() {
+            // A window that a page opened gets another document of its own in `begin`, with another name.
+            if self.opener.borrow().is_none() {
+                self.asks_its_name();
+            }
+            if self.profile != Profile::Mine || self.shared.board().nobody.is_some() {
                 self.watches();
             }
+        } else if self.watched.get() {
+            self.asks_first(session);
         }
         self.fire(
             session,
@@ -366,30 +392,79 @@ impl Page {
         );
     }
 
-    /// From the first word of a run on, whatever this page loads as a document waits until `goes_there` has spoken. The engine
+    /// Without it a frame that loads before the page itself has loaded anything would count as the page.
+    fn asks_its_name(self: &Rc<Self>) {
+        let page = Rc::downgrade(self);
+        let is_called = move |tree: std::result::Result<Value, String>| {
+            let id = tree.ok().and_then(|it| it["frameTree"]["frame"]["id"].as_str().map(str::to_owned));
+            if let (Some(page), Some(id)) = (page.upgrade(), id)
+                && page.main.borrow().is_empty()
+            {
+                *page.main.borrow_mut() = id;
+            }
+        };
+        self.call("", "Page.getFrameTree", &json!({}), Box::new(is_called));
+    }
+
+    /// Whatever a page of an agent loads as a document, and each frame in it, waits until `goes_there` has spoken. The engine
     /// asks a site already while `NavigationStarting` is being answered, a site that it is sent on to as well, and an address
-    /// that signs out has done so then.
+    /// that does something has done so then.
     pub fn watches(&self) {
         if self.control().is_some() && !self.watched.replace(true) {
-            let documents = json!([{ "urlPattern": "*", "resourceType": "Document", "requestStage": "Request" }]);
-            self.fire("", "Fetch.enable", &json!({ "patterns": documents }));
+            self.asks_first("");
+            let frames = self.shared.board().sessions.clone();
+            frames.iter().for_each(|it| self.asks_first(it));
         }
     }
 
-    fn goes_there(&self, what: &Value) {
+    fn asks_first(&self, session: &str) {
+        let documents = json!([{ "urlPattern": "*", "resourceType": "Document", "requestStage": "Request" }]);
+        self.fire(session, "Fetch.enable", &json!({ "patterns": documents }));
+    }
+
+    /// `next` of a load that is not to be: it starts again there, once.
+    fn gives_way(&self, address: String, load: Option<u64>) {
+        if !self.moving.get() {
+            self.sets_out();
+        } else if self.next.borrow().is_none() {
+            // It is on its way already.
+            return;
+        }
+        *self.next.borrow_mut() = Some((load, address));
+    }
+
+    fn starts_again(&self) {
+        if let (Some((_, address)), Some(inner)) = (self.next.take(), self.up.upgrade()) {
+            inner.jobs.push(crate::line::Job::Elsewhere { page: self.id, address });
+        }
+    }
+
+    fn goes_there(self: &Rc<Self>, session: &str, what: &Value) {
         let (id, request) = (&what["requestId"], &what["request"]);
-        let whole =
-            what["frameId"].as_str().is_none_or(|it| self.main.borrow().is_empty() || *self.main.borrow() == it);
+        let whole = session.is_empty()
+            && what["frameId"].as_str().is_none_or(|it| self.main.borrow().is_empty() || *self.main.borrow() == it);
         let posts = request["method"] != "GET";
-        let to = request["url"].as_str().unwrap_or_default();
+        // The engine keeps apart what stands behind the `#`.
+        let to = [&request["url"], &request["urlFragment"]].map(|it| it.as_str().unwrap_or_default()).concat();
+        let to = &*to;
         if whole && self.shared.board().stops(to, posts) {
             let (shared, to) = (self.shared.clone(), to.to_owned());
             let fails = json!({ "requestId": id, "errorReason": "Aborted" });
             // As in `stops`: heard of once the request is gone.
             let gone = move |_| drop(shared.note(|board| board.may_go(&to, posts)));
             self.call("", "Fetch.failRequest", &fails, Box::new(gone));
+        } else if whole && self.is_elsewhere(to) {
+            self.gives_way(to.to_owned(), None);
+            let page = Rc::downgrade(self);
+            let fails = json!({ "requestId": id, "errorReason": "Aborted" });
+            // A page that is closed before then lets the request go on.
+            let gone = move |_| page.upgrade().iter().for_each(|page| page.starts_again());
+            self.call("", "Fetch.failRequest", &fails, Box::new(gone));
+        } else if !whole && site_of(to).is_some() && !self.may_hold(to) {
+            // What is of no site asks nobody, and `FrameNavigationStarting` has the word there.
+            self.fire(session, "Fetch.failRequest", &json!({ "requestId": id, "errorReason": "Aborted" }));
         } else {
-            self.fire("", "Fetch.continueRequest", &json!({ "requestId": id }));
+            self.fire(session, "Fetch.continueRequest", &json!({ "requestId": id }));
         }
     }
 
@@ -428,6 +503,7 @@ impl Page {
     /// `loading` as in `empties`.
     pub fn closes(&self, loading: bool) {
         self.starting.set(false);
+        self.next.take();
         self.forgets_wishes();
         self.empties(loading);
         // SAFETY: live objects on their own thread, or ones that say no.
@@ -440,9 +516,14 @@ impl Page {
             if self.watched.get() {
                 self.fire("", "Page.stopLoading", &json!({}));
             }
+            self.renews_no_more();
             if let Some(control) = self.control.take() {
                 control.stand_up();
-                let _ = control.controller.Close();
+                control.cut.set(true);
+                match self.up.upgrade().filter(|_| self.has_my_store() && !any_renews()) {
+                    Some(inner) => inner.closes_last(&control.view, &control.controller),
+                    None => _ = control.controller.Close(),
+                }
             }
         }
     }
@@ -1405,35 +1486,9 @@ impl Page {
         if method == "Input.dispatchKeyEvent" {
             self.in_tab.set(None);
         }
-        let reply = Rc::new(Cell::new(Some(reply)));
-        let answer = reply.clone();
-        let refused = format!("The engine did not do {method}");
-        let why = |refused: &str, why: windows::core::Error| format!("{refused}: {}", why.message());
-        let said = refused.clone();
-        let is_tree = method == crate::look::TREE;
-        let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, text| {
-            if let Some(reply) = answer.take() {
-                reply(match result {
-                    Ok(()) => crate::look::answer(is_tree, &text),
-                    Err(no) => Err(reason(&text).unwrap_or_else(|| why(&said, no))),
-                });
-            }
-            Ok(())
-        }));
-        let (method, params) = (HSTRING::from(method), HSTRING::from(params.to_string()));
-        // SAFETY: a live view on its own thread; the strings outlive the call.
-        let asked = unsafe {
-            if session.is_empty() {
-                control.view.CallDevToolsProtocolMethod(&method, &params, &done)
-            } else {
-                control.view.CallDevToolsProtocolMethodForSession(&HSTRING::from(session), &method, &params, &done)
-            }
-        };
-        if let Err(no) = asked
-            && let Some(reply) = reply.take()
-        {
-            reply(Err(why(&refused, no)));
-        }
+        let cut = control.cut.clone();
+        let reply = move |said| reply(if cut.get() { Err("The page is not open.".into()) } else { said });
+        ask_view(&control.view, session, method, params, Box::new(reply));
     }
 
     /// Only the one that waits for its first address has drawn nothing yet.
@@ -1458,9 +1513,9 @@ impl Page {
         // Every handler finds the page again by itself, and does nothing once it is closed.
         macro_rules! on {
             ($by:expr, $add:ident, $handler:ident, |$page:ident, $from:pat_param, $args:pat_param| $body:expr) => {{
-                let weak = Rc::downgrade(self);
+                let (weak, cut) = (Rc::downgrade(self), control.cut.clone());
                 let handler = $handler::create(Box::new(move |$from, $args| {
-                    let Some($page) = weak.upgrade() else { return Ok(()) };
+                    let Some($page) = weak.upgrade().filter(|_| !cut.get()) else { return Ok(()) };
                     $body
                 }));
                 $by.$add(&handler, &mut token)?;
@@ -1501,8 +1556,12 @@ impl Page {
                         page.answers.borrow_mut().insert(address.clone());
                     }
                     page.posts.set(posts || was_there && page.answers.borrow().contains(&address));
-                    if !(was_there || page.beside(&address) && page.far_may(&address)) || !page.may_go(&address, posts)
-                    {
+                    let near = was_there || page.beside(&address) && page.far_may(&address);
+                    if near && page.watched.get() && page.is_elsewhere(&address) {
+                        page.gives_way(address, Some(ask(|id| args.NavigationId(id))));
+                        return args.SetCancel(true);
+                    }
+                    if !near || !page.may_go(&address, posts) {
                         return args.SetCancel(true);
                     }
                     page.far.goes_to(&address);
@@ -1575,6 +1634,9 @@ impl Page {
                 let stopped = page.stops.borrow_mut().take_if(|it| id == Some(it.0));
                 if let Some((_, address, posts)) = stopped {
                     page.shared.note(|board| board.may_go(&address, posts));
+                }
+                if id.is_some() && page.next.borrow().as_ref().is_some_and(|it| it.0 == id) {
+                    page.starts_again();
                 }
                 if page.moving.get() {
                     return Ok(());
@@ -1851,8 +1913,16 @@ impl Page {
                     add_DevToolsProtocolEventReceived,
                     DevToolsProtocolEventReceivedEventHandler,
                     |page, _, args| {
-                        let text = args.map(|a| read(|p| a.ParameterObjectAsJson(p))).unwrap_or_default();
-                        page.heard(name, &serde_json::from_str(&text).unwrap_or_default());
+                        let text = args.as_ref().map(|a| read(|p| a.ParameterObjectAsJson(p))).unwrap_or_default();
+                        let what = serde_json::from_str(&text).unwrap_or_default();
+                        if name == "Fetch.requestPaused" {
+                            let from = args
+                                .and_then(|a| a.cast::<ICoreWebView2DevToolsProtocolEventReceivedEventArgs2>().ok());
+                            let from = from.map(|a| read(|p| a.SessionId(p))).unwrap_or_default();
+                            page.goes_there(&from, &what);
+                        } else {
+                            page.heard(name, &what);
+                        }
                         Ok(())
                     }
                 );
@@ -1864,9 +1934,6 @@ impl Page {
     fn heard(self: &Rc<Self>, name: &str, what: &Value) {
         if name == "Page.screencastFrame" {
             return self.seen(what);
-        }
-        if name == "Fetch.requestPaused" {
-            return self.goes_there(what);
         }
         if name.starts_with("Network.") {
             return self.loads(name, what);
@@ -2042,6 +2109,39 @@ impl Control {
                 let _ = seat.device.Commit();
             }
         }
+    }
+}
+
+/// One DevTools call. `reply` is called once.
+pub fn ask_view(view: &ICoreWebView2_11, session: &str, method: &str, params: &Value, reply: Reply) {
+    let reply = Rc::new(Cell::new(Some(reply)));
+    let answer = reply.clone();
+    let refused = format!("The engine did not do {method}");
+    let why = |refused: &str, why: windows::core::Error| format!("{refused}: {}", why.message());
+    let said = refused.clone();
+    let is_tree = method == crate::look::TREE;
+    let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, text| {
+        if let Some(reply) = answer.take() {
+            reply(match result {
+                Ok(()) => crate::look::answer(is_tree, &text),
+                Err(no) => Err(reason(&text).unwrap_or_else(|| why(&said, no))),
+            });
+        }
+        Ok(())
+    }));
+    let (method, params) = (HSTRING::from(method), HSTRING::from(params.to_string()));
+    // SAFETY: a live view on its own thread; the strings outlive the call.
+    let asked = unsafe {
+        if session.is_empty() {
+            view.CallDevToolsProtocolMethod(&method, &params, &done)
+        } else {
+            view.CallDevToolsProtocolMethodForSession(&HSTRING::from(session), &method, &params, &done)
+        }
+    };
+    if let Err(no) = asked
+        && let Some(reply) = reply.take()
+    {
+        reply(Err(why(&refused, no)));
     }
 }
 

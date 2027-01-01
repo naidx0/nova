@@ -15,6 +15,11 @@ pub fn place(browser: &str) -> Option<PathBuf> {
     system::place(browser).filter(|it| it.exists())
 }
 
+/// What the person opens their links with, by the whole name that the system has for it.
+pub fn usual() -> Option<String> {
+    system::usual()
+}
+
 /// So many dots a side, or as many as it has when these are less. Nothing for a program without a sign of its own: the one that the system has for all of these says
 /// nothing. Takes a while, so never where the window draws.
 pub fn sign(program: &Path, side: u32) -> Option<Sign> {
@@ -87,6 +92,10 @@ use crate::mac::programs as system;
 #[cfg(not(any(windows, target_os = "macos")))]
 mod system {
     use super::{Path, PathBuf, Sign};
+
+    pub fn usual() -> Option<String> {
+        None
+    }
 
     pub fn place(_browser: &str) -> Option<PathBuf> {
         None

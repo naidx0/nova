@@ -105,7 +105,7 @@ async fn comes_over(house: &House, far: &mut Seat, w: &mut Window, tea: &Path) {
     skill("told", &format!("Its key is {KEY}"), "notes.md", "Pour slowly.");
     skill("typed", "A key in a file", ".env", &format!("TOKEN={KEY}"));
     skill("drawn", "A key behind a picture", "a.png", &format!("\u{89}PNG {KEY}"));
-    skill("sealed", "A pretend key of another kind", "id_rsa", "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1\n");
+    skill("sealed", "A pretend key of another kind", "id_rsa", "-----BEGIN OPENSSH PRIVATE KEY-----\nexample\n");
     // One wrote it into its own folder after it was looked at.
     let bundle = fs::read_dir(home.join("plugins")).unwrap().flatten().next().unwrap().path();
     fs::write(bundle.join("state.json"), json!({"token": KEY}).to_string()).unwrap();

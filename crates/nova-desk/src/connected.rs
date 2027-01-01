@@ -325,6 +325,14 @@ impl Connected {
         [Where::Here, Where::There, Where::SignIn].map(of).into_iter().filter(|it| !it.1.is_empty()).collect()
     }
 
+    /// The row in which this one stands now: itself, or the same service of another computer that took its place.
+    pub fn stands_in(&self, row: Row) -> Row {
+        if self.rows.contains(&row) {
+            return row;
+        }
+        self.same.like(row).find(|it| self.rows.contains(it)).unwrap_or(row)
+    }
+
     /// The person signed in to this one, so it takes its new place with the next picture, whoever is at the list.
     pub fn goes_up(&mut self, d: &Desk, want: &Want) {
         let same = works::Same::new(d);

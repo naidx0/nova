@@ -117,6 +117,17 @@ pub struct Figure {
     foot: bool,
 }
 
+impl Figure {
+    /// Each row of these stands for one place along a number or along the days.
+    fn are_lines(&self, rows: &[&Row]) -> bool {
+        self.kind == Kind::Chart && self.whole && rows.len() == self.sheet.along.len()
+    }
+
+    fn has_lines(&self) -> bool {
+        blocks(&self.sheet.lines).iter().any(|it| matches!(it, Block::Rows(all) if self.are_lines(all)))
+    }
+}
+
 /// What the desk keeps beside the words of the box, for when the answer is drawn again or Nova starts again.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -331,10 +342,11 @@ fn first(doc: &mut Document, root: NodeId, figure: NodeId) {
     }
 }
 
-/// So many lines has the last chart above it, when they are lines: what one takes has their colours then.
+/// So many lines has the last chart above it, when they are lines: what one takes has their colours then. It goes by what was
+/// read, because a chart is drawn after what stands under it when its answer is there already.
 pub fn lines_above(doc: &Document, node: NodeId) -> usize {
-    let all = answer_of(doc, node).map(|it| within(doc, it, ".sum-lines")).unwrap_or_default();
-    let figure = all.last().and_then(|it| doc.closest(*it, FIGURE)).and_then(|it| doc.state::<Figure>(it));
+    let all = answer_of(doc, node).map(|it| within(doc, it, FIGURE)).unwrap_or_default();
+    let figure = all.iter().rev().filter_map(|it| doc.state::<Figure>(*it)).find(|it| it.has_lines());
     figure.map_or(0, |it| it.sheet.heads.len().saturating_sub(1))
 }
 
@@ -483,7 +495,7 @@ fn one(doc: &mut Document, at: NodeId, tries: &mut Tries, figure: &Figure, now: 
             for (n, block) in blocks(&sheet.lines).iter().enumerate(), key = n {
                 <div class="sum-block">{|doc: &mut Document, at| match block {
                     Block::Says(all) => says(doc, at, &look, all),
-                    Block::Rows(all) if is_chart && figure.whole && all.len() == sheet.along.len() => lines::draw(doc, at, &look, figure, all, reach),
+                    Block::Rows(all) if figure.are_lines(all) => lines::draw(doc, at, &look, figure, all, reach),
                     Block::Rows(all) if is_chart && figure.whole => bars(doc, at, &look, figure, all, reach),
                     Block::Rows(all) if is_chart => words(doc, at, &look, all),
                     Block::Rows(all) => tiles(doc, at, &look, all),

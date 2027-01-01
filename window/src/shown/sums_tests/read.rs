@@ -163,6 +163,7 @@ fn what_is_half_typed_in_one_window_is_not_sent_by_the_other() {
     b.instead("50");
     b.run(100.0);
     enters(&mut b);
+    b.goes_out();
     s.until("the other one said it", |s| told(s).len() == 2 && s.window.nova.desk.running().is_empty());
     s.run(600.0);
     assert!(told(&s)[1].contains("Guests | 24 | as you guessed\nFood, a head | €50 | changed"), "{:?}", told(&s));

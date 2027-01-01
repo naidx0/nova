@@ -154,7 +154,7 @@ impl Models {
             }
             return;
         }
-        if self.seen.is_none() || self.charts || self.high.0 != doc.viewport.h || !self.is_whole(doc, nova.larger()) {
+        if self.seen.is_none() || self.charts || self.high.0 != tall(doc, nova) || !self.is_whole(doc, nova.larger()) {
             return;
         }
         // "Add an agent" goes, too, while one types: its line and the 2 over it, without the 4 that the effort then has more.
@@ -173,9 +173,14 @@ impl Models {
     }
 }
 
-/// In a low window an opened provider has room for its four and the line to the others. However large everything is drawn.
+/// How high the window is by the size in which everything is drawn.
+fn tall(doc: &Document, nova: &Nova) -> f32 {
+    doc.viewport.h / nova.larger()
+}
+
+/// In a low window an opened provider has room for its four and the line to the others.
 fn is_low(doc: &Document, nova: &Nova) -> bool {
-    doc.viewport.h <= 760.0 * nova.larger()
+    tall(doc, nova) <= 760.0
 }
 
 impl Area for Models {
@@ -309,8 +314,9 @@ impl Area for Models {
         if self.seen.is_none() {
             doc.focus(self.field);
         }
-        if self.high.0 != doc.viewport.h {
-            self.high = (doc.viewport.h, 0.0);
+        let tall = tall(doc, nova);
+        if self.high.0 != tall {
+            self.high = (tall, 0.0);
             doc.set_style(self.list, "");
             if let Some(all) = doc.closest(self.list, ".models") {
                 let low = is_low(doc, nova);
