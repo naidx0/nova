@@ -71,3 +71,35 @@ Counted from "Nova is on the Laptop": 4 presses at the Laptop, 4 at the Desk, on
 ## In a window of 860
 
 The same steps, but for one thing: the list at the left is folded away. So after pairing nothing at all shows that the sessions of the Desk are there, and the first page does not say it either (`860-1-comes-13`). One has to unfold the list first.
+
+## As it is now
+
+Played again on `naid/hour-second` after the rows 8, 3, 4, 2, 5, 7 and 1 of #748, with the same play. The steps above stay as they were, so that one can compare.
+
+| | Before | Now |
+|---|---|---|
+| The first window (5 to 9) | Seven plans, and the other computer two presses away | "I have Nova on another computer" is the eighth answer, and leads to the fields at once |
+| At the Desk (10 to 13) | 4 presses, one of them after scrolling | The plug, then "Add a computer" at the left |
+| What goes from one to the other (14, 15) | 110 letters by another way, and six digits | Four words and six digits, read from the screen. The link is still there under "Copy the link" |
+| The Desk afterwards (22) | As if nothing had been done | "Laptop is connected" where the digits stood |
+| The first page afterwards (23, 24) | "Nothing works here yet", four offers and the plans once more | "3 work through Desk", the field, and under it "Go on with" |
+| The card over the first row (30) | 15 points of it | None |
+| A new tab while the Desk is away (39) | Stands on the Desk | Stands on the Laptop, and goes back while it is empty |
+
+Counted from "Nova is on the Laptop" until one goes on there: **8 presses before, 4 now**, two at each computer. Before, a paste and a letter to oneself came on top; now four words and six digits are typed, and there is one walk.
+
+Steps 28 and 32 belong to another branch (113 and row 6).
+
+## The next thing: a project that is not on the second disk
+
+Step 33 is open. Shop lies on the Desk, and the person wants to work on it on the Laptop itself. Today the list offers "Shop on Desk", which works on the Desk, and the folder dialog, which finds nothing.
+
+What 69 already has for it:
+
+- `Shelf::weighs`, `packs`, `unpacks` and `lays_in` in `crates/nova-changes/src/parcel.rs` put a folder with its history and with what is in no commit into one file. What git leaves out and keys by their name stay, and are named. It lies there whole or not at all.
+- `crates/nova-host/src/tools/moves.rs` brings that file over the line of two paired computers, asks first how much it is and what is there already, and gives the folder a place of its own under `brought`, or lays it into the same project when nothing is unsaved there.
+- `crates/nova-desk/src/leaving.rs` says before a press what stands in the way there and what stays.
+
+What is missing is small beside that: all of it hangs on a session that goes. A project would have to go without one, and it goes the other way round: the Laptop asks for it, the Desk gives it. Nothing ends at the Desk, so none of the care for "only one of both goes on" is needed.
+
+As one would meet it: in the list of projects stands "Shop on Desk" as today. Its second line of choice is "Bring Shop here", with what it weighs and what stays. While it comes, the tab is there already and what one writes waits. After that the box stands on Shop, here. What it is not: a folder that stays the same on both. Two that change are brought together by git, as everywhere.
