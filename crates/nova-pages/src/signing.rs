@@ -366,19 +366,35 @@ impl Page {
         if !self.is_for(address) || !self.shared.note(|board| board.may_go(address, posts)) {
             return false;
         }
-        let Some(inner) = self.up.upgrade().filter(|_| self.profile != Profile::Mine && !self.theirs.get()) else {
-            return true;
-        };
-        if site_of(address).is_none() || inner.sites.borrow().open(address, self.who()) == self.as_person.get() {
+        if !self.is_elsewhere(address) {
             return true;
         }
+        self.moves(address);
+        false
+    }
+
+    /// Whether other sign-ins count there than the page has now.
+    pub fn is_elsewhere(&self, address: &str) -> bool {
+        let Some(inner) = self.up.upgrade().filter(|_| self.profile != Profile::Mine && !self.theirs.get()) else {
+            return false;
+        };
+        site_of(address).is_some() && inner.sites.borrow().open(address, self.who()) != self.as_person.get()
+    }
+
+    /// What still comes of the document that was there counts no more.
+    pub fn sets_out(&self) {
         self.moving.set(true);
         self.shared.note(|board| {
             board.begun += 1;
             board.loading = true;
         });
-        inner.jobs.push(Job::Elsewhere { page: self.id, address: address.into() });
-        false
+    }
+
+    fn moves(&self, address: &str) {
+        self.sets_out();
+        if let Some(inner) = self.up.upgrade() {
+            inner.jobs.push(Job::Elsewhere { page: self.id, address: address.into() });
+        }
     }
 
     /// A frame of a site that is closed to agents shows nothing to one that is here as the person.

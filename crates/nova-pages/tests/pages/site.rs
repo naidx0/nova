@@ -120,7 +120,9 @@ fn serve(stream: TcpStream, port: u16, all: &Asked) -> Option<()> {
     let host = heads.get("host").cloned().unwrap_or_default();
     let hits = {
         let mut all = all.lock().ok()?;
-        all.push(format!("{host} {path} {body}"));
+        // Of these it is also told with whose sign-in they were asked for.
+        let by = if path.starts_with("/asked-by") { sid(&cookie) } else { "" };
+        all.push(format!("{host} {path} {body}{by}"));
         all.iter().filter(|it| it.contains(&format!(" {path} "))).count()
     };
     let (path, query) = path.split_once('?').unwrap_or((&path, ""));
@@ -301,6 +303,18 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
             "<style>body,p{margin:0}button{width:280px;height:80px}</style><button onclick=\"fetch('/counted')\">Count</button>",
         ),
         "/way" => (format!("Location: /{}\r\n", field(query, "to")), String::new()),
+        "/asked-by" => ("Cache-Control: no-store\r\n".into(), page(&format!("<h1 id=who>{}</h1>", sid(cookie))).1),
+        "/sent-on" => (format!("Cache-Control: no-store\r\nLocation: http://127.0.0.1:{query}/asked-by?leads\r\n"), String::new()),
+        // The ways from one site to the one behind the ?, each with a name of its own.
+        "/ways" => page(&format!(
+            "<h1>Ways</h1><a href='http://127.0.0.1:{query}/asked-by?link'>Link</a> <a href='/sent-on?{query}'>Sent on</a>
+            <form method=post action='http://127.0.0.1:{query}/asked-by?form'><button>Send</button></form>
+            <button onclick=\"location='http://127.0.0.1:{query}/asked-by?itself'\">By itself</button>
+            <button onclick=\"window.open('http://127.0.0.1:{query}/asked-by?window')\">In a window</button>"
+        )),
+        "/frame-at-once" => page(&format!("<h1>Around</h1><iframe src='http://127.0.0.1:{query}/asked-by?frame'></iframe>")),
+        "/frame-later" => page(&format!("<h1>Around</h1><iframe src='http://localhost:{port}/goes-to?{query}'></iframe>")),
+        "/goes-to" => page(&format!("<h1>Here</h1><script>setTimeout(()=>location='http://127.0.0.1:{query}/asked-by?later',300)</script>")),
         // The one frame stands on this computer and the other, made by a policy without an origin, on none.
         "/pretends" => page(
             r#"<h1>Two</h1><script>const says=(w)=>`dispatchEvent(new CustomEvent("nova-console",{detail:"log: ${w}"}))`;eval(says("from here"));eval(says("line 1"));eval(says("line 2"));
