@@ -179,6 +179,8 @@ An address is shown without what could be a key in it, and neither an address no
 
 What an agent asks at once is one card in its answer: a fence `ask`, a question a line, with what it guessed filled in. One question is open. It lies on a lighter tone and has its control. The others are a line of 36 each, with what is filled in now at the end. The card is as high as its highest question asks for, whichever is open, so nothing else in the talk moves while one answers. "Send" is there from the first moment on, "Skip" at each question and "Not now" at the card. Only the card that the person is asked now has a white button.
 
+**No key has two digits.** The first nine answers have a number. Of more than nine the others are reached with the arrows, the pointer or their first letters, wherever an answer is chosen: over the box, in this card, in a list to choose from and in the Inbox.
+
 Blue is what is chosen and what counts, and nothing else on the card has a color. A question has its number, without a line around it, so that 10 stands as well as 1. It is blue while the question is open, and a full cell with a tick takes its place once it is answered. On a card that was sent the head has the only one of these, and each line a quiet tick, or nothing where it was left open.
 
 Sent, the open question closes into its line. The lines under it, the edge of the card and all that stands under that go up as one, in 160 ms, by hand and by key. What is left is a record. The bubble of the person says only what is not as it was guessed, question and answer in two columns. Put away, the card is one line, 44 high, and a press opens it again.
