@@ -1613,6 +1613,10 @@ impl Area for Talk {
             self.at_once = nova.clock;
         }
         self.stood = y;
+        // Laid out it can be a little shorter than where it was led to, and the kit took it up by that. Nobody went up there.
+        if self.eye.follows.get() && end - y < 0.5 {
+            self.eye.y.set(self.eye.y.get().min(y));
+        }
         // A line that is shut gets lower in more than one picture, and nothing goes to the end meanwhile.
         let shuts = nova.clock < self.shuts;
         if shuts && end - y >= 0.5 {
