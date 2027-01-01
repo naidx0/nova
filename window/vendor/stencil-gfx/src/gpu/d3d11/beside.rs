@@ -1,25 +1,36 @@
 //! Nova: what changes on the screen together with a picture of a window, such as signs that the system plays over it. The
 //! system has no moment for both, so this comes as near as it gets: the card has drawn the picture, and then comes what goes
-//! before it, right before the picture itself. What goes after it waits until the picture is on the screen: the system may
-//! take it some refreshes later than what is told to it at the same time.
+//! before it, right before the picture itself and with that in its hand. What goes after it waits until the picture is on the
+//! screen: the system may take it some refreshes later than what is told to it at the same time.
 
 use std::{
 	sync::{Arc, Mutex, PoisonError},
 	time::Duration,
 };
 
-use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::Graphics::{Direct3D11::ID3D11Texture2D, Dwm::DwmFlush};
 
-/// Done on the thread that presents, or on one of its own.
+pub type With = Box<dyn FnOnce(&ID3D11Texture2D) + Send>;
 pub type Does = Box<dyn FnOnce() + Send>;
 
-/// Which window, and what is done before and after its next picture.
-static NEXT: Mutex<Vec<(isize, [Option<Does>; 2])>> = Mutex::new(vec![]);
+/// What is done around a picture of a window.
+#[derive(Default)]
+pub struct Beside {
+	/// Right before it goes out, on the thread that presents it: all of it is drawn, and nobody has seen it yet.
+	pub before: Option<With>,
+	/// Right behind it, on that thread, and once the card is through with it. What the system is told then it takes up no
+	/// earlier than the picture.
+	pub behind: Option<Does>,
+	/// As soon as somebody can see it, on a thread of its own.
+	pub seen: Option<Does>,
+}
 
-/// Does the first right before the next picture of `window` (its `HWND`) is presented, and the second as soon as
-/// somebody can see that picture.
-pub fn with_next_picture(window: isize, does: [Option<Does>; 2]) {
-	if does.iter().any(Option::is_some) {
+/// For which windows.
+static NEXT: Mutex<Vec<(isize, Beside)>> = Mutex::new(vec![]);
+
+/// Does this with the next picture of `window`, its `HWND`.
+pub fn with_next_picture(window: isize, does: Beside) {
+	if does.before.is_some() || does.behind.is_some() || does.seen.is_some() {
 		NEXT
 			.lock()
 			.unwrap_or_else(PoisonError::into_inner)
@@ -28,12 +39,15 @@ pub fn with_next_picture(window: isize, does: [Option<Does>; 2]) {
 }
 
 /// What waits for a picture of `window`, in the order it came.
-pub(super) fn take(window: isize) -> Vec<[Option<Does>; 2]> {
+pub(super) fn take(window: isize) -> (Vec<With>, Vec<Does>, Vec<Does>) {
 	let mut next = NEXT.lock().unwrap_or_else(PoisonError::into_inner);
-	next
-		.extract_if(.., |it| it.0 == window)
-		.map(|it| it.1)
-		.collect()
+	let (mut before, mut behind, mut seen) = (vec![], vec![], vec![]);
+	for (_, does) in next.extract_if(.., |it| it.0 == window) {
+		before.extend(does.before);
+		behind.extend(does.behind);
+		seen.extend(does.seen);
+	}
+	(before, behind, seen)
 }
 
 /// Does `all` once `shown` says that the picture is on the screen, and lets nobody wait for that. It asks after each refresh.
