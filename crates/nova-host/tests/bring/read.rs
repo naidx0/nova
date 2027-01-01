@@ -346,7 +346,7 @@ async fn three_thousand_old_sessions() {
     }
 }
 
-/// A small zipped log that is very large when it is opened. Nova holds all of it at once.
+/// A small zipped log that is very large when it is opened. Nova says so and never holds it.
 #[cfg(target_os = "linux")]
 #[tokio::test]
 #[ignore = "a measure"]
@@ -366,13 +366,12 @@ async fn a_zipped_log_that_is_very_large_inside() {
     drop(all);
     let engine = Engine::start(home);
     let mut w = Window::open(home);
-    let row = looks(&mut w).await.rows.remove(0);
-    w.send(Up::Do(Do { id: ActId::new(), act: brings(&row) }));
-    for second in 0..20 {
-        w.wait(1_000).await;
-        let holds = fs::read_to_string(format!("/proc/{}/status", engine.pid())).unwrap();
-        eprintln!("{second} {}, came: {:?}", holds.lines().find(|it| it.starts_with("VmHWM")).unwrap(), w.done);
-    }
+    let all = looks(&mut w).await;
+    assert!(all.rows.is_empty() && all.issues.iter().any(|it| it.contains("larger than 200 MB")), "{all:?}");
+    let holds = fs::read_to_string(format!("/proc/{}/status", engine.pid())).unwrap();
+    let most = holds.lines().find_map(|it| it.strip_prefix("VmHWM:")).unwrap();
+    let most: u64 = most.trim().trim_end_matches(" kB").parse().unwrap();
+    assert!(most < 150_000, "{most} kB");
 }
 
 struct Doors(tokio::sync::mpsc::Receiver<nova_link::Accepted>);
