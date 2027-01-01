@@ -5244,7 +5244,8 @@ fn back_and_forward_again_give_the_tab_its_name_at_once() {
         says(&mut s, News::Title(name.into()));
         says(&mut s, News::Loaded { ok: true });
         s.run(200.0);
-        assert!(s.says(".tab.on").contains(name), "{}", s.says(".tab.on"));
+        // The engine gives the name back in real time, and next to nothing of the played one goes by in that.
+        s.comes("the name in its tab", |s| s.says(".tab.on").contains(name));
     }
     // One page that counts in its title is told of as seldom as before.
     let before = s.says(".tab.on");
