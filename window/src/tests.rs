@@ -143,6 +143,7 @@ fn renders() -> (stencil_ui::gfx::Gpu, stencil_ui::gfx::Renderer) {
     let gpu = gpu();
     let mut renderer = stencil_ui::gfx::Renderer::new(&gpu);
     renderer.set_gpu_timing(&gpu, true);
+    renderer.set_options(&gpu, &stencil_window::GpuPolicy::render_options(&mut crate::lost::Lost::default()));
     (gpu, renderer)
 }
 
@@ -239,6 +240,11 @@ impl Screen {
         let card = if drawn { self.draw() } else { 0.0 };
         let draws = from.elapsed().as_secs_f64() * 1000.0;
         Moment { drawn, laid: took.laid_out, works, draws, lays: took.style_ms + took.layout_ms, card }
+    }
+
+    /// What `moment_of` draws with, and what that holds.
+    pub fn card(&mut self) -> &mut stencil_ui::gfx::Renderer {
+        &mut self.draws.get_or_insert_with(renders).1
     }
 
     /// As a window draws it, until the graphics card is ready with it: nothing is read back, which took longer than drawing in

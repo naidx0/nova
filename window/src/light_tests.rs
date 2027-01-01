@@ -507,3 +507,37 @@ fn a_turn_of_the_wheel_asks_no_part_of_the_window() {
     // Ten times a second they are asked in any case.
     assert!(asked <= 20, "asked {asked} times for sixty turns of the wheel");
 }
+
+/// What a light goes over is a layer of its own on the graphics card. It was kept for half a minute after the light had gone out:
+/// the tab and the row of each session that had worked, 21 of them with ten sessions in tabs.
+#[test]
+fn what_a_light_went_over_leaves_the_card_soon_after() {
+    use std::time::{Duration, Instant};
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1280.0, 800.0, 1.0);
+    let mut most = 0;
+    let mut draws = |s: &mut Screen, pictures: usize| {
+        for _ in 0..pictures {
+            s.moment_of(|_| ());
+            most = most.max(s.card().memory(0).hidden.count);
+        }
+    };
+    for n in 0..2 {
+        s.press("#new-tab");
+        draws(&mut s, 24);
+        s.say(&format!("say Hello {n}."));
+        let end = Instant::now() + Duration::from_secs(20);
+        while !s.says(".answer").contains(&format!("Hello {n}.")) {
+            assert!(Instant::now() < end, "never: Hello {n}.");
+            draws(&mut s, 1);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        draws(&mut s, 48);
+    }
+    draws(&mut s, 180);
+    assert!(most >= 2, "no light made a layer, {most} were kept at the most");
+    // Real time, for the card counts in it. A busy computer only waits longer.
+    std::thread::sleep(Duration::from_millis(5_500));
+    s.card().trim_fragments();
+    assert_eq!(s.card().memory(0).hidden.count, 0, "of {most}");
+}
