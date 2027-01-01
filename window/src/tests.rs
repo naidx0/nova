@@ -1827,9 +1827,10 @@ fn twenty_signs(s: &mut Screen) {
     doc.append(body, all);
     (0..10).for_each(|place| _ = signs::works(doc, all, place));
     (0..4).for_each(|_| _ = signs::ring(doc, all, false));
-    for does in [nova_desk::Shape::Run, nova_desk::Shape::Think, nova_desk::Shape::Write] {
+    for does in [nova_desk::Shape::Run, nova_desk::Shape::Write] {
         signs::now(doc, all, does);
     }
+    signs::line(doc, all);
     signs::writes(doc, all);
     (0..2).for_each(|_| _ = signs::face(doc, all, Mood::Works, ("", Form::Soft), 24));
 }

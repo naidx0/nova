@@ -86,6 +86,8 @@
 /* Each line of the list `holds`, so this is for all, and what follows has its own colour. */
 .holds .stands { color: var(--step); }
 .holds .stands .glyph { color: inherit; }
+/* Of the light only one cell is as bright as that. So all of it is no brighter than what turned there. */
+.holds .stands .ring-in .glyph { color: var(--words); }
 .asks .stands { color: var(--ask); }
 .ready .stands { color: var(--good); }
 .wrong .stands { color: var(--stopped); }
@@ -142,9 +144,10 @@
 .session .end { flex: none; display: flex; align-items: center; gap: 5px; font: var(--row-second); color: var(--quiet); }
 .session .end .ico { width: 14px; height: 14px; }
 /* The ring gives way to it. */
-.turned :is(.stands, .end) .ico { animation: turns-to var(--turns) var(--lands); }
-@keyframes turns-to { from { opacity: 0; transform: scale(0.9); } }
-@media (prefers-reduced-motion: reduce) { .turned :is(.stands, .end) .ico { animation: none; } }
+.turned :is(.stands, .end) .ico, .turned .sign .ico { animation: turns-to var(--turns) var(--lands); }
+/* It grows out of the middle cell, which is so large. */
+@keyframes turns-to { from { opacity: 0.5; transform: scale(0.32); } }
+@media (prefers-reduced-motion: reduce) { .turned :is(.stands, .end) .ico, .turned .sign .ico { animation: none; } }
 /* The title keeps clear of the longest time, "59 min": 43 with its fade, and 10 between. Behind a title in two parts 7 are enough,
    because its end does not fade. */
 .first:has(.clock) .name { max-width: calc(100% - 53px); }
