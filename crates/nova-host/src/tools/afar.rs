@@ -3506,8 +3506,11 @@ fn on_its_way(w: &mut Write, desk: &nova_model::Host) -> Result<(ThingId, Uuid)>
     assert!(say(w, &helper, ItemId::new(), "Count them.", &[], &Who::Agent(boss), How::Next)?);
     let (start, words) = (orders_for(w, id)?[0].0, orders_for(w, id)?[1].0);
     done(w, start, Outcome::Ok)?;
-    takes(w, desk.id, StartId::new(), FarNews { things: vec![row(id, "Count")], ..FarNews::default() })?;
-    assert_eq!(w.thing(id)?.unwrap().line, "On its way to Desk");
+    // It was put away there, as one is that has done its work, and comes back with new words.
+    let rests = Thing { settled: true, ..row(id, "Count") };
+    takes(w, desk.id, StartId::new(), FarNews { things: vec![rests], ..FarNews::default() })?;
+    let now = w.thing(id)?.unwrap();
+    assert_eq!((&*now.line, now.settled), ("On its way to Desk", false));
     Ok((id, words))
 }
 
@@ -3548,11 +3551,13 @@ fn a_stop_for_words_that_are_on_their_way_is_said() -> Result<()> {
             let (id, words) = on_its_way(w, desk)?;
             is_away(w, desk, away)?;
             perform(w, &Act::Stop { thing: id }, &Who::Me)?;
-            let now = w.thing(id)?.unwrap();
-            assert_eq!((&*now.line, now.busy()), (line, !line.is_empty()), "away since {away:?}");
-            is_away(w, desk, None)?;
-            let now = w.thing(id)?.unwrap();
-            assert_eq!((&*now.line, now.busy()), (then, !then.is_empty()), "back, and away since {away:?} before");
+            // As long as it is perhaps at work, it stands where whoever pressed sees what comes of it.
+            for (back, line) in [(false, line), (true, then)] {
+                let (now, works) = (w.thing(id)?.unwrap(), !line.is_empty());
+                let is = (&*now.line, now.busy(), now.settled);
+                assert_eq!(is, (line, works, !works), "away since {away:?}, and back: {back}");
+                is_away(w, desk, None)?;
+            }
 
             // That computer never began with them, and says so.
             let stop = orders_for(w, id)?.into_iter().find(|it| matches!(it.1.is, ToDo::Stop { .. })).unwrap().0;
@@ -3578,12 +3583,13 @@ fn a_stop_makes_nobody_work_whom_that_computer_does_not_know() -> Result<()> {
 }
 
 /// Another one goes on here with its work, as `relay::ends` has it. Its row stays as that left it, whether Stop was pressed before
-/// or not: two at the same work would take two places, and nobody could put its session away for as long as Desk is gone.
+/// or not: two at the same work would take two places, and nobody could put its session away for as long as Desk is gone. Also when
+/// Desk is back and says that it had those words: until 1 January it was at work then without end, for no row of it is heard.
 #[test]
 fn one_that_another_goes_on_for_stays_stopped() -> Result<()> {
     with_desk(|w, desk| {
         for pressed in [false, true] {
-            let (id, _) = on_its_way(w, desk)?;
+            let (id, words) = on_its_way(w, desk)?;
             is_away(w, desk, Some(Ms::MAX))?;
             if pressed {
                 perform(w, &Act::Stop { thing: id }, &Who::Me)?;
@@ -3591,12 +3597,21 @@ fn one_that_another_goes_on_for_stays_stopped() -> Result<()> {
             assert!(stops_all(w, id)?);
             w.change_thing(id, |it| (it.mark, it.line) = (Mark::Seen, nova_model::STOPPED.into()))?;
             stays_as(w, id, true)?;
-            for away in [Some(Ms::MAX), None] {
-                is_away(w, desk, away)?;
+            w.change_thing(id, |it| it.relay.to = Some(ThingId::new()))?;
+            let stays = |w: &Write, when: &str| -> Result<()> {
                 let now = w.thing(id)?.unwrap();
-                let is = (&*now.line, now.busy());
-                assert_eq!(is, (nova_model::STOPPED, false), "pressed: {pressed}, away since {away:?}");
+                assert_eq!((&*now.line, now.busy()), (nova_model::STOPPED, false), "{when}, pressed: {pressed}");
+                Ok(())
+            };
+            stays(w, "Desk is away")?;
+            is_away(w, desk, None)?;
+            stays(w, "Desk is back")?;
+            done(w, words, Outcome::Ok)?;
+            stays(w, "Desk had its words")?;
+            for (order, _) in orders_for(w, id)? {
+                done(w, order, Outcome::Ok)?;
             }
+            stays(w, "Desk has stopped it")?;
         }
         Ok(())
     })
