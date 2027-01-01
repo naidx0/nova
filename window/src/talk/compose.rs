@@ -512,7 +512,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     let goal = nova.desk.thing(thing).and_then(|it| it.goal.as_ref()).filter(|it| !it.over());
     // Of a goal that goes on the list of its agent is only a part.
     let doing = nova.desk.doing(thing).filter(|_| goal.is_none());
-    let offer = nova.desk.plan(thing).filter(|it| it.waits());
+    let offer = nova.desk.plan(thing).filter(|it| it.waits() && !nova.desk.is_left(thing));
     // At the side it is all there, and only the person starts it.
     let doing = doing
         .filter(|it| !plans::says(nova, thing, it.page) && (!it.page || offer.is_none() || !nova.desk.is_guest(thing)));
