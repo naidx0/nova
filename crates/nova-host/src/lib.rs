@@ -2084,6 +2084,7 @@ impl Host {
                 }
                 self.spawn(async move { give(host.asked_to_carry(ask).await.map(Got::Carry)) });
             }
+            Get::Signed(_) => give(Err(no(NoCode::Invalid, "It cannot do that yet."))),
             Get::Passwords(ask) => {
                 // The yes to it is worth something only from who sits here.
                 if !self.core().windows.get(&window).is_some_and(Window::is_here) {

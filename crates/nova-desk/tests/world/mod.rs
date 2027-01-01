@@ -986,6 +986,7 @@ impl Engine {
                     | Get::Join { .. }
                     | Get::Online
                     | Get::Carry(_)
+                    | Get::Signed(_)
                     | Get::Passwords(_)
                     | Get::Unknown(_) => Got::Find(vec![]),
                 };
@@ -1858,6 +1859,7 @@ impl Link {
             | Down::Door(_)
             | Down::Jobs(_)
             | Down::Waits(_)
+            | Down::Signed(_)
             | Down::Renewal(_)
             | Down::ComesNewest
             | Down::Clock(_)

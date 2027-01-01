@@ -1229,6 +1229,7 @@ impl Desk {
             // Whoever draws the line has these.
             Down::Busy(_) => {}
             Down::Jobs(all) => self.heard_jobs(h, all),
+            Down::Signed(_) => {}
             Down::Renewal(it) => self.heard_renewal(h, it),
             Down::Waits(all) => {
                 self.heard_asking(h, all);

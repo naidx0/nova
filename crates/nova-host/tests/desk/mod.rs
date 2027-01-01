@@ -426,6 +426,7 @@ impl Window {
             | Down::Devices(_)
             | Down::Door(_)
             | Down::Busy(_)
+            | Down::Signed(_)
             | Down::Passwords(_)
             | Down::Does { .. } => {}
             Down::Jobs(it) => self.jobs = it,

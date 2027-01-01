@@ -525,6 +525,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         }
         // So does this one. What a computer has is asked by its own window alone.
         GetCarry => return send(get(Get::Carry(nova_model::carry::AskCarry::Has(Vec::new()))), ended),
+        GetSigned => return send(get(Get::Signed(Vec::new())), ended),
         GetPasswords => {
             let it = nova_model::passwords::AskPasswords::Count { road: "nobody".into() };
             return send(get(Get::Passwords(it)), ended);
