@@ -379,7 +379,7 @@ impl Host {
     }
 
     /// By which name this call reaches a session, or what its agent hears instead because nothing is told yet.
-    pub(super) async fn goes_to(
+    pub(super) async fn tells_whom(
         self: &Arc<Self>,
         who: WindowCall<'_>,
         to: &str,

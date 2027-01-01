@@ -2401,7 +2401,7 @@ impl Host {
         let to = if when == Hurry::Instead || text.trim().is_empty() {
             to.to_owned()
         } else {
-            match self.goes_to(who, to).await? {
+            match self.tells_whom(who, to).await? {
                 Ok(to) => to,
                 Err(waits) => return Ok(waits),
             }
