@@ -1082,6 +1082,7 @@ impl Mailbox {
         let changed = std::cell::RefCell::new(std::collections::BTreeSet::new());
         self.with(|imap| {
             let now = era(&imap.ask("SELECT INBOX")?);
+            let mut all = vec![];
             for id in ids {
                 // One without a name of its own has its number, which means the same letter only while the inbox stays.
                 let numbered = id.split_once('-').and_then(|(era, n)| Some((era, n.parse::<u32>().ok()?)));
@@ -1090,12 +1091,13 @@ impl Mailbox {
                     Some((_, n)) => imap.search(&format!("{was} UID {n}"))?,
                     None => imap.search_for(&[(was, String::new()), ("HEADER Message-ID", format!("<{id}>"))])?,
                 };
-                if found.is_empty() {
-                    continue;
+                if !found.is_empty() {
+                    changed.borrow_mut().insert((*id).to_owned());
+                    all.extend(found);
                 }
-                changed.borrow_mut().insert((*id).to_owned());
-                let which = found.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-                imap.ask(&format!("UID STORE {which} {how}FLAGS.SILENT (\\Seen)"))?;
+            }
+            if !all.is_empty() {
+                imap.ask(&format!("UID STORE {} {how}FLAGS.SILENT (\\Seen)", numbered(&all)))?;
             }
             // From here on it only looks again.
             imap.inbox().map(|_| ())

@@ -18,6 +18,8 @@ CREATE TABLE IF NOT EXISTS feeds (
 -- person said of all that comes from them.
 CREATE TABLE IF NOT EXISTS people (id INTEGER PRIMARY KEY, handle TEXT NOT NULL UNIQUE, name TEXT NOT NULL, same INTEGER, wrote INTEGER NOT NULL DEFAULT 0, worth INTEGER);
 CREATE INDEX IF NOT EXISTS people_name ON people (name);
+-- All addresses of one person. It is asked for each of whom something was cleared, and that can be thousands at once.
+CREATE INDEX IF NOT EXISTS people_same ON people (coalesce(same, id));
 
 CREATE TABLE IF NOT EXISTS talks (
     id INTEGER PRIMARY KEY, feed TEXT NOT NULL, ext TEXT NOT NULL, title TEXT NOT NULL, at INTEGER NOT NULL, many INTEGER NOT NULL DEFAULT 0,
