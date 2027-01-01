@@ -311,3 +311,30 @@ fn a_page_that_fills_the_room_has_its_own_session_at_its_side() {
     app.desk.fill(pane(&app.desk, View::Thing(page)));
     assert_eq!(drawn(app.desk.tab().unwrap()), [View::Thing(a), View::Thing(page)]);
 }
+
+/// Somebody has five beside each other on a large screen and makes the window smaller. At one width the first of them need just
+/// all of the room, and nothing is left to share out among the others: that was no number, and the window ended.
+#[test]
+fn columns_that_find_no_room_left_at_all_go_behind_and_end_nothing() {
+    let mut rng = Rng(1);
+    let mut pc = vec![Engine::new("PC", 1)];
+    pc[0].calm = true;
+    let space = pc[0].space("Work");
+    let talks: Vec<_> = (0..5).map(|n| pc[0].thread(space, &format!("Talk {n}"))).collect();
+    let mut app = App::new(1, 1);
+    app.settle(&mut pc, &mut rng);
+    app.desk.go(View::Thing(talks[0]));
+    for id in &talks[1..] {
+        let at = app.desk.tab().unwrap().panes().last().unwrap().id;
+        app.desk.put_down(Hold::Thing(*id), Onto::Pane(at, Side::Right));
+        app.settle(&mut pc, &mut rng);
+    }
+    let tab = app.desk.tab().unwrap();
+    assert_eq!(tab.panes().len(), 5);
+    for room in 300..2_000 {
+        let needs = 368.0 / room as f32;
+        let (shown, behind) = tab.fitting(|tab| tab.fit_width(|_| needs));
+        assert_eq!(shown.panes().len() + behind.len(), 5, "at {room}");
+        assert!(shown.panes().len() == 1 || shown.panes().iter().all(|it| it.area.w * 1.001 >= needs), "at {room}");
+    }
+}

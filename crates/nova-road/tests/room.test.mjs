@@ -32,6 +32,9 @@ test("a guest's room is drawn however the line stands, and one can leave it wher
         el("leaveRoom").onclick()
     }
     assert.deepEqual(pressed.map(([reach]) => reach), ["Here", "Connecting", "Offline", "Away"])
+    // A net that keeps the phone from the relay has no end that anybody knows.
+    people({...view, trouble:"This phone can’t reach the relay."}, "Connecting", () => {})
+    assert.deepEqual([el("roomNote").textContent, el("leaveRoom").disabled, el("go").disabled], ["Leave to remove this room from your phone.", false, false])
     people({...view, guest:false}, "Away", () => {})
     assert.equal(el("roomNote").textContent, "Waiting for the computer.", "one's own room is not left for a computer that is away")
 })

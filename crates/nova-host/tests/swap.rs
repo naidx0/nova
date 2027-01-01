@@ -823,8 +823,13 @@ async fn a_storm_of_choices_and_dead_engines_loses_nothing_and_answers_nothing_t
         let into = |line: &String| line.starts_with(&format!("steer {text}"));
         let steered = told(folder.path()).iter().filter(|line| into(line)).count();
         let (sent, times) = (w.sent(*item).unwrap(), times_told(folder.path(), text) + steered);
-        *ways.entry(format!("{sent:?}, told {times}")).or_insert(0) += 1;
-        assert!(if sent == Sent::Taken { times == 1 } else { times <= 1 }, "{text} {sent:?} was told {times} times");
+        // On its way as an engine ended: it went along with what Nova said about that.
+        let along =
+            |i: &Item| matches!(&i.body, Body::Said(it) if it.by == Who::Agent(thing) && it.text.contains(text));
+        let along = w.all(thing).filter(|i| along(i)).count();
+        *ways.entry(format!("{sent:?}, told {times}, along {along}")).or_insert(0) += 1;
+        assert!(times <= 1 && along <= 1, "{text} {sent:?} was told {times} times, and went along {along} times");
+        assert!(sent != Sent::Taken || times + along > 0, "{text} was told {times} times");
         assert!(sent != Sent::NotSent || times == 0, "{text}");
     }
     let took = w

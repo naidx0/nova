@@ -84,6 +84,12 @@ pub fn wrote(w: &mut Write, thing: ThingId, item: ItemId) -> Result<()> {
     w.keep(WROTE, thing.0, Some(&all))
 }
 
+/// The same of all that comes over in a session of another program: it stands there as if they had said it, and anybody can have
+/// written that log.
+pub fn came_over(w: &mut Write, thing: ThingId, said: &Vec<ItemId>) -> Result<()> {
+    w.keep(WROTE, thing.0, Some(said))
+}
+
 pub fn is_wrote(w: &Write, thing: ThingId, item: ItemId) -> Result<bool> {
     Ok(w.kept::<Vec<ItemId>>(WROTE, thing.0)?.is_some_and(|all| all.contains(&item)))
 }

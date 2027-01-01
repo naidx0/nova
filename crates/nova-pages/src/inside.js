@@ -32,8 +32,9 @@
     return [...all].reverse().reduce((sum, it, n) => sum + (n % 2 ? twice(+it) : +it), 0) % 10 === 0;
   };
   const NUMBER = /card(number|num|nr|no$)|kartennummer|(^|[^a])cc(number|num)/;
+  const isTyped = (el) => el.localName === "input" && !/^(button|submit|reset|checkbox|radio|file|image|range|color|hidden)$/.test(el.type);
   const isCard = (el) => {
-    if (el.localName !== "input" || /^(button|submit|reset|checkbox|radio|file|image|range|color|hidden)$/.test(el.type)) return false;
+    if (!isTyped(el)) return false;
     if (cards.has(el)) return true;
     if (/\bcc-(number|csc|exp)(\s|$)/.test(el.autocomplete || "") || calls(el, NUMBER) ||
       calls(el, /card(code|verification)|cccsc|cvc|cvv|^csc|^securitycode/) || (el.type !== "password" && isNumber(el.value))) cards.add(el);
@@ -688,6 +689,10 @@
       if (/^i?frame$/.test(at.localName)) return /^[a-z]+-extension:/.test(at.src);
       return at.tabIndex < 0 && !at.hasAttribute("tabindex") && !at.isContentEditable;
     },
+    // Whether it wants a code that was sent, for which it can have a name that no browser knows.
+    asksCode: () => everywhere("input").some((el) => !el.disabled && isTyped(el) && isSeen(el) && (/one-time-code/.test(el.autocomplete || "") ||
+      !isCard(el) && (isCode(el) || calls(el, /^code$|(confirmation|login|signin|access|digit|enter(the|your)?)code$/) &&
+      !calls(el, /promo|coupon|gift|discount|voucher|zip|post|country|area|referral|(product|item|article|model|serial|order|booking|tracking|invit(e|ation)|class|course|partner|bank|sort|tax)code/)))),
     asksIn: () => everywhere("input").some((el) =>
       el.type === "password" || (secret.has(el) && !isCard(el)) || /username|password|one-time-code|webauthn/.test(el.autocomplete || "")) || location.href,
     isSecret,

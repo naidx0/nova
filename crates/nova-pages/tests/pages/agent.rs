@@ -67,6 +67,7 @@ pub const ALL: &[(&str, fn())] = &[
     ("only_one_agent_has_a_page_and_it_can_be_cut_off", only_one_agent_has_a_page_and_it_can_be_cut_off),
     ("the_person_is_asked_when_only_they_can_go_on", the_person_is_asked_when_only_they_can_go_on),
     ("a_captcha_is_for_the_person", a_captcha_is_for_the_person),
+    ("a_code_that_was_sent_is_looked_for_in_the_inbox", a_code_that_was_sent_is_looked_for_in_the_inbox),
     (
         "a_row_is_found_by_its_words_however_often_the_page_draws_it",
         a_row_is_found_by_its_words_however_often_the_page_draws_it,
@@ -1401,6 +1402,19 @@ fn a_captcha_is_for_the_person() {
     assert!(w.look(page, false).contains("There is a captcha"));
     assert_eq!(w.run(page, r#"press("I am a person")"#).end, End::YourTurn);
     assert!(w.heard(page, |n| matches!(n, News::YourTurn { reason: Turn::Captcha, .. })));
+}
+
+/// Nova has the letter with it, and an agent went to the mailbox in the browser.
+#[cfg_attr(windows, test)]
+fn a_code_that_was_sent_is_looked_for_in_the_inbox() {
+    let (_data, w) = world();
+    for (path, asks) in
+        [("/kode", true), ("/makes-step", true), ("/masks-code", true), ("/login", false), ("/plans", false)]
+    {
+        let page = w.open(path);
+        let look = w.look(page, false);
+        assert_eq!(look.contains("It asks for a code.") && look.contains("inbox"), asks, "{path}: {look}");
+    }
 }
 
 /// On the Mac only what stands in `ALL` runs.

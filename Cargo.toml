@@ -33,6 +33,13 @@ package.blake2.opt-level = 3
 package.curve25519-dalek.opt-level = 3
 # The sum of a whole engine that is not optimised: over 5 s on a busy computer, and a start waits no longer for a sign of it.
 package.sha2.opt-level = 3
+# And of pictures: `reads.rs` makes one of 5 MB small four times, 17 s without these, and beside other tests more than it waits.
+package.nova-small.opt-level = 3
+package.png.opt-level = 3
+package.fdeflate.opt-level = 3
+package.miniz_oxide.opt-level = 3
+package.crc32fast.opt-level = 3
+package.simd-adler32.opt-level = 3
 
 # Said here, or cargo leaves it out only where a build has no other use for the same crate. Then the small build within
 # `nova-desk/tests/real.rs` differs from the one of all tests, and compiles the whole engine a second time.

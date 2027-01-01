@@ -212,7 +212,7 @@ def plays(nova, home):
     nova.dies()
     nova.begins()
     over = first(it, "over")
-    assert over["id"] == id and over["state"] == "stopped" and it.wait(LONG) == 5, over
+    assert over["id"] == id and over["state"] == "done" and over["answer"] == "I went on" and it.wait(LONG) == 0, over
     assert nova.runs("say", id, "--wait", "say Again.").stdout.strip() == "Again."
 
     says("what is no program of ours gets no word")

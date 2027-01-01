@@ -408,7 +408,12 @@ async fn a_storm_of_switches_during_tools_and_stops_loses_nothing_and_ends_at_th
         let into = |line: &String| line.starts_with(&format!("steer {text}"));
         let times = times_told(&folder, text) + told(&folder).iter().filter(|line| into(line)).count();
         let sent = d.w.sent(*item).unwrap();
-        assert!(if sent == Sent::Taken { times == 1 } else { times <= 1 }, "{text} {sent:?} was told {times} times");
+        // On its way as an engine ended: it went along with what Nova said about that.
+        let along =
+            |i: &Item| matches!(&i.body, Body::Said(it) if it.by == Who::Agent(thing) && it.text.contains(text));
+        let along = d.w.all(thing).filter(|i| along(i)).count();
+        assert!(times <= 1 && along <= 1, "{text} {sent:?} was told {times} times, and went along {along} times");
+        assert!(sent != Sent::Taken || times + along > 0, "{text} {sent:?} was told {times} times");
         assert!(sent != Sent::NotSent || times == 0, "{text}");
     }
     let took =
