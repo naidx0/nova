@@ -315,7 +315,7 @@ impl Desk {
         }
         let from = self.nick(at);
         self.carry.fits = fits;
-        let (is, asked) = if self.hosts[home].reach == Reach::Here {
+        let (is, asked) = if !self.away(home) {
             let ask = AskCarry::From { road: road.into() };
             (Is::Looks, self.ask(home, Asked::Carry, Get::Carry(ask)))
         } else {
@@ -626,7 +626,7 @@ impl Desk {
     /// Takes away what came with the last press. What the person made their own since stays, and says so. Gives the names of
     /// the extensions, for the window has those.
     pub fn carry_back(&mut self, road: &str) -> Vec<String> {
-        let Some(home) = here(self).filter(|h| self.hosts[*h].reach == Reach::Here) else {
+        let Some(home) = here(self).filter(|h| !self.away(*h)) else {
             self.say_note(&format!("{}. Try again", words::ENGINE_AWAY));
             return vec![];
         };
