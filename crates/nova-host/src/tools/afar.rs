@@ -3570,6 +3570,36 @@ fn a_stop_for_words_that_are_on_their_way_is_said() -> Result<()> {
     })
 }
 
+/// What is new there comes in parts, its words before its row. When the line breaks between the two, the words are here and the row
+/// is the one from before them. They are at work there all the same, and a press on Stop says what comes of it: it said that the
+/// helper rests until that computer was back. With its row here that counts, also when it is through with the words already.
+#[test]
+fn a_stop_is_said_when_its_words_came_back_and_its_row_did_not() -> Result<()> {
+    use nova_model::Sent;
+    with_desk(|w, desk| {
+        for (sent, row_came) in [(Sent::Starting, false), (Sent::Taken, false), (Sent::Taken, true)] {
+            let (id, words) = on_its_way(w, desk)?;
+            let item = brings_words(&w.kept::<Kept>(ORDERS, words)?.unwrap().is).unwrap();
+            let said =
+                serde_json::json!({"by": {"agent": ThingId::new()}, "text": "Count.", "files": [], "sent": sent});
+            let body = Body::Said(serde_json::from_value(said).unwrap());
+            let said = Item { id: item, thing: id, n: 1, rev: 1, at: 1, run: None, stands: None, body };
+            let rests = Thing { mark: Mark::Seen, line: "Seven.".into(), on: None, ..w.thing(id)?.unwrap() };
+            takes(w, desk.id, StartId::new(), FarNews { items: vec![said], ..FarNews::default() })?;
+            if row_came {
+                takes(w, desk.id, StartId::new(), FarNews { things: vec![rests], rev: Some(2), ..FarNews::default() })?;
+            }
+            is_away(w, desk, Some(Ms::MAX))?;
+            assert_eq!(w.thing(id)?.unwrap().line, "On its way to Desk");
+            perform(w, &Act::Stop { thing: id }, &Who::Me)?;
+            let now = w.thing(id)?.unwrap();
+            let line = if row_came { "Seven." } else { "Stops as soon as Desk is back" };
+            assert_eq!((&*now.line, now.busy()), (line, !row_came), "{sent:?}, and its row came: {row_came}");
+        }
+        Ok(())
+    })
+}
+
 /// The same press, and that computer knows nothing of it any more. Nobody works there then, and the row says why.
 #[test]
 fn a_stop_makes_nobody_work_whom_that_computer_does_not_know() -> Result<()> {
