@@ -1,5 +1,8 @@
 //! A small sign that the system plays over the picture of our window. Nova draws nothing while it goes on.
 
+use std::cell::RefCell;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol};
 use objc2::{MainThreadMarker, sel};
@@ -198,10 +201,28 @@ fn at_once(does: impl FnOnce()) {
     CATransaction::commit();
 }
 
+/// So many rounds are kept.
+const KEEPS: usize = 12;
+// As on Windows: all that show the same have the same pictures, or the system holds them once for each sign of a list.
+thread_local!(static KNOWN: RefCell<Vec<(u64, Retained<NSArray>)>> = const { RefCell::new(vec![]) });
+
 /// The pictures of a round, as the system wants them.
 fn round(all: &[Still]) -> Option<Retained<NSArray>> {
-    let images: Vec<_> = all.iter().filter_map(image).collect();
-    (!images.is_empty() && images.len() == all.len()).then(|| NSArray::from_retained_slice(&images))
+    let mut of = DefaultHasher::new();
+    all.iter().for_each(|it| (it.wide, it.high, &it.dots).hash(&mut of));
+    let of = of.finish();
+    KNOWN.with_borrow_mut(|known| {
+        if let Some(at) = known.iter().position(|it| it.0 == of) {
+            known[..=at].rotate_right(1);
+            return Some(known[0].1.clone());
+        }
+        let images: Vec<_> = all.iter().filter_map(image).collect();
+        let images =
+            (!images.is_empty() && images.len() == all.len()).then(|| NSArray::from_retained_slice(&images))?;
+        known.truncate(KEEPS - 1);
+        known.insert(0, (of, images.clone()));
+        Some(images)
+    })
 }
 
 fn image(it: &Still) -> Option<Retained<AnyObject>> {

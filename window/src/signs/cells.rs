@@ -2,6 +2,7 @@
 //! cells that a light goes round, and in the talk seven cells that show what is done this second. Arc and hexagon are the
 //! owner's words for the two: by other names of ours each stood in the place of the other.
 
+use std::cell::RefCell;
 use std::f64::consts::TAU;
 use std::sync::LazyLock;
 
@@ -120,11 +121,17 @@ pub const COMES: f64 = 250.0;
 const DOT: f64 = 0.25;
 
 /// A cell of half a width of 1. Every one is this, only sized and moved, so forty signs cost no edge more than one.
-static EDGE: LazyLock<Option<Path>> = LazyLock::new(|| {
-    let mut path = PathBuilder::with_capacity(12);
-    path.push_polyline(&blunt([0.0; 2], 1.0, 0.0).map(|[x, y]| Vec2::new(x as f32, y as f32)), true);
+static EDGE: LazyLock<Option<Path>> = LazyLock::new(|| closed(blunt([0.0; 2], 1.0, 0.0)));
+
+fn closed<const N: usize>(edge: [[f64; 2]; N]) -> Option<Path> {
+    let mut path = PathBuilder::with_capacity(N);
+    path.push_polyline(&edge.map(|[x, y]| Vec2::new(x as f32, y as f32)), true);
     path.finish()
-});
+}
+
+// The whole way of the arc and the line on it, as they were made last in a square of 1. All arcs of a picture show the same
+// moment, so this serves a list of any length.
+thread_local!(static LAST: RefCell<[(Run, Option<Path>); 2]> = const { RefCell::new([([0.0; 3], None), ([0.0; 3], None)]) });
 
 fn cell(cx: &mut PaintCx<'_>, ([x, y], half, light): Bit, ink: Rgba) {
     let (Some(edge), place) = (&*EDGE, cx.content.raw()) else { return };
@@ -192,15 +199,19 @@ impl Painted for Arc {
         let ((at, half, light), runs) = arc(t);
         let (light, runs) = if self.still { (1.0, &WAITS[..]) } else { (light, &runs[..]) };
         cell(cx, (at, mix(DOT, half, middle), light * breath), ink);
-        for run in runs {
-            let edge = edge(*run).map(|[x, y]| Vec2::new(place.x + x as f32 * place.w, place.y + y as f32 * place.w));
-            let mut path = PathBuilder::with_capacity(edge.len());
-            path.push_polyline(&edge, true);
-            if let Some(path) = path.finish() {
-                let ink = ink.with_alpha((run[2] * breath * others) as f32);
-                cx.scene.fill_path(&path, FillRule::NonZero, Affine2::IDENTITY, &Paint::Solid(ink));
+        let to = Affine2::from_scale_angle_translation(Vec2::splat(place.w), 0.0, Vec2::new(place.x, place.y));
+        LAST.with_borrow_mut(|last| {
+            for ((of, path), run) in last.iter_mut().zip(runs) {
+                // The light is no part of an edge.
+                if of[..2] != run[..2] {
+                    (*of, *path) = (*run, closed(edge(*run)));
+                }
+                if let Some(path) = path {
+                    let ink = ink.with_alpha((run[2] * breath * others) as f32);
+                    cx.scene.fill_path(path, FillRule::NonZero, to, &Paint::Solid(ink));
+                }
             }
-        }
+        });
         if !calm && !cx.doc.occluded() && held.is_none() {
             cx.request_frame_at(next(t, crate::pace::signs(cx.doc) / 1000.0, 1.0) * 1000.0 - EARLY);
         }
@@ -268,7 +279,7 @@ pub fn points([from, long, _]: Run) -> [[f64; 2]; 61] {
 thread_local!(pub static EDGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
 
 /// The edge of the line on that part, with round ends. The kit makes those of a few straight pieces, and at 14 points one sees it.
-pub fn edge([from, long, _]: Run) -> [[f64; 2]; 144] {
+fn edge([from, long, _]: Run) -> [[f64; 2]; 144] {
     #[cfg(test)]
     EDGES.set(EDGES.get() + 1);
     let at = |n: usize, beside: f64| along(from + long * n as f64 / 60.0, beside * WIDE / 2.0);
