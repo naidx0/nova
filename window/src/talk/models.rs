@@ -327,11 +327,13 @@ impl Area for Models {
         if self.seen.is_some_and(|seen| seen != lit) && same {
             // Only the keys went on.
             self.seen = Some(lit);
+            doc.remove_class(self.list, "to-top");
             crate::unroll::lets_go(doc);
             let place = if drawn(doc, ".models-others .row.on").is_some() { ".models-others" } else { ".models-all" };
             self.goes = Goes::to(self.goes.take(), doc, place);
         } else if self.seen != Some(lit) {
             self.goes = None;
+            doc.remove_class(self.list, "to-top");
             let first = self.seen.replace(lit).is_none();
             if let Some(row) = drawn(doc, ".models-others .row.on") {
                 if let Some(place) = doc.closest(row, ".models-others") {
@@ -353,6 +355,8 @@ impl Area for Models {
                         let its = c.rows().into_iter().skip_while(|it| *it != line).skip(1);
                         let its = its.take_while(|it| !matches!(it, InList::Provider(_) | InList::Add)).count();
                         let fits = LINE + its as f32 * EACH < room - 2.0 * LINE;
+                        // Its line is what stays on top, so there it needs no room for one over it.
+                        doc.toggle_class(self.list, "to-top", !fits);
                         crate::unroll::keeps_at(
                             doc,
                             part,

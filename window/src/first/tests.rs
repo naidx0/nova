@@ -123,7 +123,11 @@ fn one_press_brings_the_agent_and_its_sign_in_and_then_the_box_is_there() {
     let field = s.one(&format!("#{}", crate::nova::box_id(s.window.nova.here().unwrap())));
     assert_eq!(s.window.ui.focused(), Some(field), "one can say what to do");
     assert_eq!(s.says(".now-ready"), "Codex is ready");
-    assert_eq!(s.rect(s.one(".now-ready"))[1], line);
+    // The whole page changes in this moment: the box comes to the middle, and the words stand right over it.
+    let ([_, ry, _, rh], [_, by, _, bh]) = (s.rect(s.one(".now-ready")), s.rect(s.one(".box")));
+    let [_, py, _, ph] = s.rect(s.one(".pane.on"));
+    assert!((0.0..=32.0).contains(&(by - ry - rh)), "{ry} {rh} over {by}");
+    assert!((by + bh / 2.0 - py - ph / 2.0).abs() < 24.0, "the box is in the middle: {by} {bh} in {py} {ph}");
     assert_eq!(s.all("#adds-plan").len(), 1, "one can have another one, in OMP or beside it");
     assert!(s.rect(s.one(".now-ready"))[1] < s.rect(s.one(".box"))[1]);
     s.say("say One");

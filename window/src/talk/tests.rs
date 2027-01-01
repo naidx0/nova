@@ -222,8 +222,10 @@ fn before_the_press_the_box_says_that_it_reads_only_when_it_is_done() {
 #[test]
 fn what_comes_into_a_talk_has_plain_signs_and_no_boxes() {
     let mut s = Screen::new();
-    // What lies behind the glass of the menu is even: no edge of the card for the set up.
-    s.window.nova.act(nova_desk::Desk::folds_set_up);
+    // What shines through the glass of the menu is no box behind a sign. In a talk with a blank in its field nothing lies there.
+    s.say("say Hello");
+    s.until("the talk is there", |s| s.says(".answer").contains("Hello") && s.window.nova.desk.running().is_empty());
+    s.types(" ");
     let id = s.window.nova.here().unwrap();
     s.press(&format!("#plus-{id}"));
     s.over_nothing();

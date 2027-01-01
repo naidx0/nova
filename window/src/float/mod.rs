@@ -450,25 +450,38 @@ fn place(doc: &mut Document, nova: &Nova, under: &Under) -> Option<(AnchorPlacem
         }
         _ => Anchor::Node(pressed?),
     };
+    // What stands above a box leaves the row of tabs in sight, where the panes are as wide as it.
+    let panes = match under {
+        Under::Above { .. } => pressed.and_then(|it| doc.closest(it, ".panes")),
+        _ => None,
+    };
+    let tabs = panes.map_or(0.0, |it| doc.rect(it).raw().y);
+    let within = panes.filter(|it| match under {
+        Under::Above { wide, .. } => doc.rect(*it).raw().w >= (wide + 16.0) * larger,
+        _ => false,
+    });
     let (prefer, gap) = match under {
         Under::Below(_) | Under::Row { .. } => (Side::Below, 4.0),
-        // It gets higher and lower while it is open and never changes its side for that: it takes the one with more room.
+        // It gets higher and lower while it is open and never changes its side for that: it takes the one with more
+        // room. Above that begins under the row of tabs.
         Under::Above { place, .. }
             if doc
                 .get_element_by_id(place)
                 .map(|it| doc.rect(it).raw())
-                .is_some_and(|at| doc.viewport.h - at.y - at.h > at.y) =>
+                .is_some_and(|at| doc.viewport.h - at.y - at.h > at.y - tabs) =>
         {
             (Side::Below, 8.0)
         }
         _ => (Side::Above, 8.0),
     };
-    // What stands above a box leaves the row of tabs in sight, where the panes are as wide as it.
-    let within = match under {
-        Under::Above { wide, .. } => pressed
-            .and_then(|it| doc.closest(it, ".panes"))
-            .filter(|it| doc.rect(*it).raw().w >= (wide + 16.0) * larger),
-        _ => None,
+    // Under a box there are no tabs, and it may go to the edge of the window. What it hangs from reaches up to the other
+    // edge then, so that it does not turn round and lie over the tabs.
+    let (anchor, within) = match anchor {
+        Anchor::Rect(at) if matches!((under, prefer), (Under::Above { .. }, Side::Below)) => {
+            let at = at.raw();
+            (Anchor::Rect(PxRect::<WindowPx>::new(Rect::new(at.x, 0.0, at.w, at.y + at.h))), None)
+        }
+        anchor => (anchor, within),
     };
     Some((
         AnchorPlacement { anchor, prefer, gap: gap * larger, margin: 8.0 * larger },

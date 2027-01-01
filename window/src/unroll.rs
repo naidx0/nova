@@ -3,15 +3,16 @@
 //! A key and whoever wants less motion have it at once. Everything that folds uses this, and a list that holds only what is in
 //! sight goes by `glide::along`.
 
-use stencil_ui::{Document, ExitTransition, NodeId, ScrollBlock, ui};
+use stencil_ui::{Document, ExitTransition, NodeId, ScrollBehavior, ScrollBlock, ui};
 
 /// Longer than `--unrolls`, so that the last picture is in it.
 const LONG: f64 = 220.0;
 
 struct Open(bool);
 
-/// This one is to stay in sight while something in it unrolls, and until when.
-struct Keeps(NodeId, Option<f64>, ScrollBlock);
+/// This one is to stay in sight while something in it unrolls, and until when. What goes on top is led there in that time, from
+/// where it stood in its list: what closes over it would pull it along much faster.
+struct Keeps(NodeId, Option<f64>, ScrollBlock, Option<(NodeId, f32)>);
 
 /// `draws` is asked only for what is open. What closes keeps what it showed until its place has.
 pub fn rolls(doc: &mut Document, at: NodeId, open: bool, draws: impl Fn(&mut Document, NodeId) -> NodeId) -> NodeId {
@@ -35,8 +36,13 @@ pub fn keeps(doc: &mut Document, node: NodeId) {
 /// `Start`: there is no room for all of it, and what one opened stands on top.
 pub fn keeps_at(doc: &mut Document, node: NodeId, block: ScrollBlock) {
     let root = doc.root();
-    doc.set_state(root, Keeps(node, None, block));
-    doc.scroll_into_view(node, block);
+    let glides = matches!(block, ScrollBlock::Start) && !crate::pace::at_once(doc);
+    let list = doc.closest(node, ".scrolls").filter(|_| glides);
+    let from = list.map(|list| (list, stands(doc, node, list)));
+    doc.set_state(root, Keeps(node, None, block, from));
+    if from.is_none() {
+        doc.scroll_into_view(node, block);
+    }
 }
 
 /// Another line is the one to see now.
@@ -49,12 +55,27 @@ pub fn lets_go(doc: &mut Document) {
 pub fn fit(doc: &mut Document) {
     let (root, now) = (doc.root(), doc.now);
     let Some(it) = doc.state_mut::<Keeps>(root) else { return };
-    let (node, until, block) = (it.0, *it.1.get_or_insert(now + LONG), it.2);
-    if now > until || !doc.is_attached(node) {
+    let (node, until, block, from) = (it.0, *it.1.get_or_insert(now + LONG), it.2, it.3);
+    let over = now > until;
+    if over || !doc.is_attached(node) {
         doc.take_state::<Keeps>(root);
-        return;
+        // However few pictures there were, what goes on top is there in the end.
+        if from.is_none() || !doc.is_attached(node) {
+            return;
+        }
     }
+    let Some((list, from)) = from.filter(|_| !over) else { return doc.scroll_into_view(node, block) };
+    let lies = stands(doc, node, list) + doc.node(list).scroll.y;
     doc.scroll_into_view(node, block);
+    let (to, left) = (lies - doc.node(list).scroll.y, ((until - now) / LONG) as f32);
+    let end = doc.max_scroll(list).y;
+    let now = (lies - to - (from - to) * left.powi(2)).clamp(0.0, end.max(0.0));
+    doc.scroll_to(list, 0.0, now, ScrollBehavior::Instant);
+}
+
+/// How far below the upper edge of its list.
+fn stands(doc: &mut Document, node: NodeId, list: NodeId) -> f32 {
+    (doc.rect(node).raw().y - doc.rect(list).raw().y) / doc.current_zoom(list)
 }
 
 #[cfg(test)]
