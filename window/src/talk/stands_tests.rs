@@ -244,33 +244,30 @@ fn a_line_that_one_shuts_keeps_its_place_under_a_step_that_stays_open() {
     assert!(worst.0[2].0 <= 1.0, "{:?}", worst.0[2]);
 }
 
-/// Who reads further up keeps the row that they read, also when what runs under it was open and ends with a line (130, #743, storm
-/// 27). The talk fitted on its page then, and all came down by the way that they had gone up in it.
+/// Who reads further up keeps the row that they read, also when what runs under it ends and what it said folds (130, #743, storms 27 and
+/// 113). The talk got shorter than the place where they read, and all came down by what was lacking.
 #[test]
 fn a_talk_that_gets_shorter_than_its_page_takes_nobody_along_who_reads_further_up() {
-    let mut t = Told::new();
-    t.s.window.ui.set_viewport(860.0, 620.0, 1.0);
-    hears(&mut t, words("The shop is right."));
-    t.n += 1;
-    let (id, n) = (ItemId::new(), t.n);
-    t.hears(id, n, Body::Call(Call { out: "ok\n".repeat(39), ..runs("npm test") }), 5_000);
-    t.s.run(1_000.0);
-    let step = *t.s.all(".told-does").last().unwrap();
-    t.s.press_with(step, PointerButton::Primary);
-    t.s.run(1_000.0);
-    t.s.wheel(".talk-scroll", -100_000.0);
-    t.s.run(600.0);
-    t.s.wheel(".talk-scroll", 10.0);
-    t.s.run(600.0);
-    t.s.over_nothing();
-    assert!(under(&t) > 50.0, "it is further up: {}", under(&t));
-    let row = t.s.all(".row-live")[0];
-    let was = t.s.rect(row)[1];
-    t.hears(id, n, Body::Call(ran("npm test", "3 passed")), 0);
-    for picture in 0..40 {
-        t.s.frame();
-        let now = t.s.rect(row)[1];
-        assert!((now - was).abs() <= 1.0, "picture {picture}: {was} -> {now}");
+    for up in [30.0, 60.0, 90.0] {
+        let mut t = Told::new();
+        t.s.window.ui.set_viewport(860.0, 620.0, 1.0);
+        (0..12).for_each(|n| hears(&mut t, words(&format!("Part {n} of the days before is right."))));
+        t.n += 1;
+        let (id, n) = (ItemId::new(), t.n);
+        t.hears(id, n, Body::Call(Call { out: "ok\n".repeat(39), ..runs("npm test") }), 5_000);
+        t.s.run(2_500.0);
+        t.s.wheel(".talk-scroll", -up);
+        t.s.run(600.0);
+        t.s.over_nothing();
+        assert!(!follows(&t), "who went up by {up} reads further up");
+        let (row, was) = reads(&mut t).expect("there is a row in sight");
+        t.hears(id, n, Body::Call(ran("npm test", "3 passed")), 0);
+        hears(&mut t, Body::Call(read("src/next.ts")));
+        for picture in 0..40 {
+            t.s.frame();
+            let now = t.s.rect(row)[1];
+            assert!((now - was).abs() <= 1.0, "up by {up}, picture {picture}: {was} -> {now}");
+        }
     }
 }
 
