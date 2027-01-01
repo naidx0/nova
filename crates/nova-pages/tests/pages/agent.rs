@@ -330,6 +330,15 @@ fn a_press_lands_only_on_what_was_named() {
         let before = counted(&w);
         let (end, why, _) = w.asks(page, program);
         let landed = counted(&w) - before;
+        // The engine of a Mac shows nobody what a site closed, also not Nova. So nobody can know before the press that a page of
+        // its own lies there: it lands there once and never again, and the agent hears that this may be so.
+        if cfg!(target_os = "macos") && how == "closed" {
+            if landed > 1 || end != End::Failed || !why.contains("but a frame may have") {
+                wrong.push(format!("{how}, {program}: {landed} times, {end:?}, {why}"));
+            }
+            assert!(w.fails(page, r#"press("Count")"#).contains("There is nothing called"));
+            continue;
+        }
         if landed != 0 || end != End::Failed || !why.contains("Name the thing in the frame.") {
             wrong.push(format!("{how}, {program}: {landed} times, {end:?}, {why}"));
         }
