@@ -134,6 +134,8 @@ pub struct Top {
     open: HashSet<TabId>,
     /// What the page in front opened just now.
     beside: Vec<TabId>,
+    /// The one in front, and its name.
+    front: Option<(TabId, String)>,
     opens: bool,
     /// The places of the row in their order.
     slots: Vec<Slot>,
@@ -297,6 +299,7 @@ impl Top {
             goes: None,
             open: HashSet::new(),
             beside: vec![],
+            front: None,
             slots: vec![],
             opens: false,
             list: (false, false),
@@ -671,7 +674,11 @@ impl Top {
         let ids = tabs.iter().map(|it| it.id).collect();
         self.beside =
             tabs.iter().map(|it| it.id).filter(|it| !self.open.contains(it) && nova.desk.is_opened_here(*it)).collect();
-        self.opens |= moves && self.open != ids;
+        // A name that comes by itself is no key that was pressed.
+        let front = tabs.iter().find(|it| it.here).map(|it| (it.id, it.look.name.to_string()));
+        let named = front.as_ref().zip(self.front.as_ref()).is_some_and(|(now, was)| now.0 == was.0 && now.1 != was.1);
+        self.front = front;
+        self.opens |= moves && (self.open != ids || named);
         self.open = ids;
         // Which one of all each is, also of those that stand in the list.
         let number: HashMap<_, _> = (1..).zip(&tabs).map(|(at, it)| (it.id, [at, tabs.len()])).collect();
