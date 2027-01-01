@@ -43,6 +43,16 @@ pub fn ways(now: Option<Rights>) -> impl Iterator<Item = &'static May> {
 }
 
 pub const SEARCH: &str = "search-with";
+pub const GLASS: &str = "glass";
+/// The two that have a name, and how much tint each has, in percent. The first is so where nobody chose.
+const GLASSES: [(&str, &str, u16); 2] = [("clear", "Clear", 10), ("tinted", "Tinted", 70)];
+
+/// `40`, `40%` or `40% tinted`, as an agent, a hand or another computer says it.
+pub(crate) fn tint(says: &str) -> Option<u16> {
+    let number = says.strip_suffix(" tinted").unwrap_or(says);
+    number.strip_suffix('%').unwrap_or(number).parse().ok().filter(|it| *it <= 100)
+}
+
 pub const CALLS: &str = "calls";
 const CALLS_ALL: &str = "calls-for-all";
 pub const BEGINS: &str = "begins-with";
@@ -122,8 +132,9 @@ pub struct Setting {
 
 /// What one changes often is on top, then what belongs together, and what gives something away is last. What is not named
 /// here comes behind these as it is.
-const ORDER: [&str; 26] = [
+const ORDER: [&str; 27] = [
     "frame",
+    GLASS,
     "size",
     "lines",
     "slim",
@@ -235,6 +246,11 @@ impl Desk {
         self.taste.ground.with(self.taste.black_frame)
     }
 
+    /// How much tint the glass has, from 0 to 100.
+    pub fn glass(&self) -> u16 {
+        self.taste.glass.map_or(GLASSES[0].2, |it| it.min(100))
+    }
+
     /// The bookmarks stand under the address of a page.
     pub fn has_marks_bar(&self) -> bool {
         self.taste.marks_bar
@@ -309,6 +325,18 @@ impl Desk {
                 Way::Several,
                 Ground::ALL.map(|it| (it.key().to_owned(), it.name().to_owned())).into(),
                 self.ground().key().into(),
+            ),
+            one(
+                GLASS,
+                "Look",
+                "Glass",
+                "",
+                Way::Several,
+                GLASSES.map(|it| (it.0.to_owned(), it.1.to_owned())).into(),
+                GLASSES
+                    .iter()
+                    .find(|it| it.2 == self.glass())
+                    .map_or_else(|| format!("{}% tinted", self.glass()), |it| it.0.into()),
             ),
             one("lines", "Look", "Lines per session", "", Way::Several, lines, now.into()),
             switch("slim", "Look", "Slim list", "", self.slim()),
@@ -451,6 +479,13 @@ impl Desk {
         match key {
             SEARCH => return self.search_with(WAYS.iter().find(|it| it.0 == to).map_or(&*to, |it| it.1)),
             BEGINS => return at.is_some_and(|at| self.begin_as(at, &to)),
+            GLASS => {
+                let named = GLASSES.iter().find(|it| it.0 == to).map(|it| it.2);
+                let Some(tint) = named.or_else(|| tint(&to)) else { return false };
+                self.taste.glass = (tint != GLASSES[0].2).then_some(tint);
+                self.stale = true;
+                self.show(crate::Show::Control);
+            }
             _ if !known => return false,
             "size" => to.parse().into_iter().for_each(|to| self.show_size(to)),
             "lines" => LINES.iter().filter(|it| it.1 == to).for_each(|it| self.show_lines(it.0)),

@@ -13,7 +13,7 @@ use crate::{
     acts::NOWHERE,
     connected::here,
     search::WAYS,
-    settings::{AGENTS_MAY, SEARCH, Setting},
+    settings::{AGENTS_MAY, GLASS, SEARCH, Setting},
     words,
 };
 use nova_model::{
@@ -43,9 +43,10 @@ const AGAIN: Ms = 15_000;
 const VISITS: &str = "visits";
 /// The settings that a window has for itself, beside those of the two lines. What all computers of the person share anyway
 /// is not in here, and not with which agent a session begins: the other computer may not have it.
-const OWN: [&str; 17] = [
+const OWN: [&str; 18] = [
     "size",
     "frame",
+    GLASS,
     "lines",
     "slim",
     "number",
@@ -559,8 +560,11 @@ impl Desk {
             if let Some(own) = &own {
                 it.name = own.whole();
             }
-            let known =
-                own.is_some_and(|own| own.all.iter().any(|it| it.0 == to) || own.key == SEARCH && is_plain(&to));
+            let known = own.is_some_and(|own| {
+                own.all.iter().any(|it| it.0 == to)
+                    || own.key == SEARCH && is_plain(&to)
+                    || own.key == GLASS && crate::settings::tint(&to).is_some()
+            });
             if !known && !matches!(beside, Beside::Stays(_)) {
                 beside = Beside::Stays("This Nova has no such setting to bring over".into());
             }

@@ -3,7 +3,9 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use nova_desk::door::PROGRAMS;
-use nova_desk::settings::{AGENTS_MAY, ASKS_WHOM, BEGINS, CALLS, LEARNS, MAY, SEARCH, Setting, TELLS_NOBODY, Way};
+use nova_desk::settings::{
+    AGENTS_MAY, ASKS_WHOM, BEGINS, CALLS, GLASS, LEARNS, MAY, SEARCH, Setting, TELLS_NOBODY, Way,
+};
 use nova_desk::{BOX_KEYS, BROKE, Command, Ground, KEYS};
 use nova_model::tools::Set;
 use stencil_kit::MenuItem;
@@ -17,7 +19,7 @@ use crate::float::Under;
 use crate::nova::Nova;
 use crate::over::rights::{self, ALLOWS};
 use crate::pages::IMPORTED;
-use crate::press::{choice, hand, press, taken, typing};
+use crate::press::{along, choice, hand, press, taken, typing};
 use crate::rove::{several, several_drawn};
 use crate::setup::OFF;
 use crate::signs::boxed::{AT_HEADS, Of, boxed};
@@ -309,6 +311,12 @@ fn line(doc: &mut Document, at: NodeId, nova: &Nova, it: &Setting, within: &str)
                     match key {
                         "size" => several(doc, at, name, "several settings-size digits", all, now, does),
                         "frame" => several_drawn(doc, at, name, "several look-row", all, now, does, Some(sample)),
+                        GLASS => ui!(retain doc, at =>
+                            <div class="glass-row">
+                                {|doc: &mut Document, at| slide(doc, at, &id, name, nova.desk.glass())}
+                                {|doc: &mut Document, at| several(doc, at, name, "several", all, now, does)}
+                            </div>
+                        ),
                         _ => several(doc, at, name, "several", all, now, does),
                     }
                 }}
@@ -326,6 +334,35 @@ fn line(doc: &mut Document, at: NodeId, nova: &Nova, it: &Setting, within: &str)
 fn sample(doc: &mut Document, at: NodeId, look: usize) -> NodeId {
     let look = Ground::ALL[look].key();
     ui!(retain doc, at => <span class={format!("look-of {look}")} aria-hidden="true"><i><i></i></i></span>)
+}
+
+/// How much tint the glass has: what one pulls is a piece of it, over colours, so one sees there what one gets.
+fn slide(doc: &mut Document, at: NodeId, id: &str, name: &str, is: u16) -> NodeId {
+    let sets = |n: &mut Nova, to: u16| _ = n.act(|d| d.set(GLASS, &to.to_string()));
+    let pulls =
+        move |doc: &mut Document, ev: &mut Event| along(doc, ev, move |n, to| sets(n, (to * 100.0).round() as u16));
+    let node = ui!(retain doc, at =>
+        <div id={format!("{id}-slide")} class="glass-slide" role="slider" tabindex="0" aria-label={name} aria-valuemin="0" aria-valuemax="100" aria-valuenow={is.to_string()} aria-valuetext={format!("{is}% tinted")}
+            on:pointerdown={move |doc: &mut Document, ev: &mut Event| pulls(doc, ev)} on:pointermove={move |doc: &mut Document, ev: &mut Event| pulls(doc, ev)} on:lostpointercapture={move |doc: &mut Document, ev: &mut Event| pulls(doc, ev)}
+            on:keydown={move |doc: &mut Document, ev: &mut Event| {
+                // From where it is when its turn comes: two keys can come between two pictures.
+                let to: fn(u16) -> u16 = match ev.key {
+                    Some(Key::Left | Key::Down) => |is| is.saturating_sub(5),
+                    Some(Key::Right | Key::Up) => |is| is + 5,
+                    Some(Key::PageDown) => |is| is.saturating_sub(20),
+                    Some(Key::PageUp) => |is| is + 20,
+                    Some(Key::Home) => |_| 0,
+                    Some(Key::End) => |_| 100,
+                    _ => return,
+                };
+                taken(ev);
+                hand(doc, move |n| sets(n, to(n.desk.glass()).min(100)));
+            }}>
+            <div class="glass-way"><i class="glass glass-knob"></i></div>
+        </div>
+    );
+    doc.style(node).var("--at", f32::from(is) / 100.0);
+    node
 }
 
 fn choose(nova: &mut Nova, key: &'static str, under: &str, on_page: bool) {

@@ -94,6 +94,8 @@ pub struct Window {
     stands: Stands,
     /// The look that is drawn.
     ground: Option<Ground>,
+    /// How much tint the glass has that is drawn.
+    glass: Option<u16>,
     /// The grounds go over into another look until then.
     changes_look: Option<f64>,
     /// The last picture was for nobody.
@@ -494,6 +496,7 @@ impl Window {
             counted: Default::default(),
             stands: Stands::default(),
             ground: None,
+            glass: None,
             changes_look: None,
             away: false,
             unseen: false,
@@ -535,6 +538,10 @@ impl Window {
             stands_on(&mut self.ui, ground);
             crate::pages::stands_on(&self.nova, page_ground(ground));
             crate::pages::looks_anew(&mut self.ui, &mut self.nova);
+        }
+        let glass = self.nova.desk.glass();
+        if self.glass.replace(glass) != Some(glass) {
+            self.ui.style(root).var("--tint", &format!("{glass}%"));
         }
         match self.changes_look {
             Some(until) if now >= until => {

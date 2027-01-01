@@ -170,6 +170,9 @@ pub(crate) struct Taste {
     /// `ground` in the words of an older Nova.
     pub black_frame: bool,
     pub ground: Ground,
+    /// How much tint the glass has, in percent. Nothing is "Clear", whatever that is in a later Nova.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub glass: Option<u16>,
     /// How the person looks at the Inbox.
     pub table: crate::table::Table,
     /// When somebody last had Nova's talk in front of them.
