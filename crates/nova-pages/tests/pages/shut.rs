@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use base64::Engine as _;
 use nova_pages::*;
 
 use crate::site::Touch;
@@ -23,6 +24,11 @@ pub const ALL: &[(&str, fn())] = &[
     ("a_bar_is_as_high_as_the_number_on_it", a_bar_is_as_high_as_the_number_on_it),
     ("a_list_by_itself_is_called_rows", a_list_by_itself_is_called_rows),
     ("new_data_leaves_a_folded_table_folded", new_data_leaves_a_folded_table_folded),
+    ("a_page_says_no_height_before_it_has_a_width", a_page_says_no_height_before_it_has_a_width),
+    (
+        "a_page_with_a_width_of_its_own_says_its_height_once_its_frame_has_one",
+        a_page_with_a_width_of_its_own_says_its_height_once_its_frame_has_one,
+    ),
     ("what_is_cut_is_said", what_is_cut_is_said),
     (
         "a_page_that_is_written_has_its_file_and_never_gets_lower",
@@ -489,11 +495,17 @@ fn a_page_says_no_height_before_it_has_a_width() {
 fn a_page_with_a_width_of_its_own_says_its_height_once_its_frame_has_one() {
     let (_data, w) = world();
     let html = "<style>body{width:600px}</style><p>Words that need a line</p>";
-    let id = w.pages.open(ACCOUNT, &Small { html, wide: 0, ..Small::default() }.address().expect("it is short"));
-    w.until("it is there", || w.heard(id, |news| matches!(news, News::Loaded { .. })));
+    let address = Small { html, wide: 0, ..Small::default() }.address().expect("it is short");
+    // Nobody can reach into it, so its frame gets a width by itself, a moment after all of it is there.
+    let base64 = base64::engine::general_purpose::STANDARD;
+    let (head, page) = address.split_once("base64,").expect("it is one address");
+    let page = String::from_utf8(base64.decode(page).expect("whole")).expect("words");
+    let gets = "iframe{animation:gets 2s steps(1) both}@keyframes gets{from{width:0}to{width:640px}}</style>";
+    let page = page.replacen("</style>", gets, 1);
+    let id = w.pages.open(ACCOUNT, &format!("{head}base64,{}", base64.encode(page)));
+    w.until("its frame stands there without a width", || w.heard(id, |news| matches!(news, News::Loaded { .. })));
     w.wait(Duration::from_millis(500));
     assert_eq!(last(&w, id).map_or(0.0, |it| it.high), 0.0);
-    w.does(id, "document.querySelector('iframe').style.width = '640px'");
     w.until("its height", || last(&w, id).is_some_and(|it| it.high > 0.0));
 }
 
