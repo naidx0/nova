@@ -420,10 +420,17 @@ fn task(it: &Far) -> Option<u32> {
 /// It is stopped there before anything that waits is done. `turn`: only a turn, and nothing that it left. `task`: what stood
 /// there for whoever pressed it. `with`: what the same press takes back.
 fn wants_stop(w: &mut Write, it: &Far, thing: ThingId, turn: bool, task: Option<u32>, with: &[ItemId]) -> Result<()> {
-    let waits: Vec<_> = orders_for(w, thing)?.into_iter().filter(|(_, it)| works_on(&it.is)).map(|it| it.0).collect();
+    let waits: Vec<_> = orders_for(w, thing)?.into_iter().filter(|(_, it)| works_on(&it.is)).collect();
     // One of these can be at work there already, and the Stop is for that too.
-    let task = task.filter(|_| waits.is_empty());
-    wants(w, it.on.host.id, thing, ToDo::Stop { thing, instead: waits, all: false, turn, task, with: with.to_vec() })
+    let says = |it: &Kept| match &it.is {
+        ToDo::Say(says) => Some(says.item),
+        ToDo::Act(act) if let Act::Say { item, .. } = &**act => Some(*item),
+        _ => None,
+    };
+    let task = task.filter(|_| waits.iter().all(|it| says(&it.1).is_some()));
+    let with = with.iter().copied().chain(waits.iter().filter_map(|it| says(&it.1))).collect();
+    let instead = waits.into_iter().map(|it| it.0).collect();
+    wants(w, it.on.host.id, thing, ToDo::Stop { thing, instead, all: false, turn, task, with })
 }
 
 /// It stops there with all that it started there, also when it rests itself. False: it works here.
