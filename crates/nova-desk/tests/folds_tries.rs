@@ -398,6 +398,25 @@ fn a_line_with_one_step_alone_opens_that_step_with_one_press() {
     }
 }
 
+/// "One press opens a line with one step alone" (99, #743), also when words and two more steps came after it. The part that they are in
+/// is looked at by itself then, and the line before it was no longer known as one of a single step: the press opened the line alone.
+#[test]
+fn a_line_with_one_step_alone_opens_it_also_when_more_came_after_it() {
+    let mut w = Works::new();
+    w.reads();
+    w.does(ran("npm run shop"));
+    w.says("It goes on.");
+    w.does(read("src/last.ts"));
+    // With this one only the last part is looked at anew.
+    w.does(read("src/more.ts"));
+    w.press("npm run shop");
+    let step = w.0.app.desk.gave_place(w.1).unwrap_or_else(|| panic!("the line alone is open: {:#?}", w.sees()));
+    let rows = (0..w.0.app.desk.rows(w.1)).filter_map(|at| w.0.app.desk.row(w.1, at));
+    let open: Vec<_> =
+        rows.filter(|it| matches!(&it.is, Is::Live { it, .. } if it.open.is_some())).map(|it| it.id).collect();
+    assert_eq!(open, [step.1], "{:#?}", w.sees());
+}
+
 /// A line with one step alone gives its place to that step, and the desk says so. The step over it, that one shut before, is the line of
 /// its part then, with the same name: the window took that line for the one that was pressed (99, #743, storm 50).
 #[test]

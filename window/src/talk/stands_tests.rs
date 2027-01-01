@@ -318,6 +318,49 @@ fn a_step_that_waited_becomes_the_line_where_it_stands() {
     assert!(open.contains("npm run shop"), "and it is open: {open}");
 }
 
+/// A line with one step alone that is the first that one sees, with the room over it out of sight already: the step stands open in its
+/// place (99, 130, #743, storms 14 and 43). What stood under it kept its place there, and the step went up by what it opened.
+#[test]
+fn a_step_alone_opens_in_its_place_at_the_upper_edge_too() {
+    for under in [2.0, 6.0, 10.0, 20.0] {
+        let mut t = Told::new();
+        t.s.window.ui.set_viewport(860.0, 620.0, 1.0);
+        (0..12).for_each(|n| hears(&mut t, words(&format!("Part {n} of the days before is right."))));
+        hears(&mut t, Body::Ended(Ended { why: Why::Done, took: 90_000, ..Ended::default() }));
+        t.run = Some(RunId::new());
+        hears(&mut t, super::film_tests::said("And now the next thing."));
+        hears(&mut t, Body::Call(ran("npm run shop", "9 passed")));
+        hears(&mut t, words("It goes on.\n\nAnd on.\n\nAnd on."));
+        hears(&mut t, Body::Call(read("src/last.ts")));
+        t.s.run(3_000.0);
+        let shop = |t: &mut Told| {
+            let all = lines(&mut *t);
+            all.into_iter()
+                .find(|it| t.s.window.ui.text_content(*it).contains("npm run shop"))
+                .unwrap_or_else(|| panic!("{:?}", t.s.each(".talk-scroll .talk-row")))
+        };
+        let top = |t: &mut Told| t.s.rect(t.s.one(".talk-scroll"))[1];
+        // Who reads the end, with the line so far under the upper edge.
+        let mut high = 620.0;
+        for _ in 0..4 {
+            let line = shop(&mut t);
+            high -= t.s.rect(line)[1] - top(&mut t) - under;
+            t.s.window.ui.set_viewport(860.0, high, 1.0);
+            t.s.wheel(".talk-scroll", 2_000.0);
+            t.s.run(1_000.0);
+            t.s.over_nothing();
+        }
+        let line = shop(&mut t);
+        let at = t.s.rect(line)[1] - top(&mut t);
+        assert!((at - under).abs() < 1.0, "it stands {at} under the edge and not {under}");
+        let mut worst = Worst::default();
+        presses(&mut t, line, &mut worst, &format!("{under} under the edge"));
+        let open = t.s.all(".talk-scroll [aria-expanded=true]");
+        assert!(open.iter().any(|it| t.s.window.ui.text_content(*it).contains("npm run shop")), "it is open");
+        assert!(worst.0[2].0 <= 1.0, "{:?}", worst.0[2]);
+    }
+}
+
 /// One storm for all four of them: steps, words and thoughts come, turns end, lines are opened and shut, one goes up and down, leaves
 /// and comes back. `NOVA_STORMS=<how many>` for more of them. The largest jump of each is said.
 #[test]
