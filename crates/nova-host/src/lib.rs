@@ -2433,8 +2433,8 @@ impl Host {
         if matches!(order, Order::Stop) {
             self.answers.notify_waiters();
         }
-        // Its message is here, so what waited for that is its own from now on.
-        core.soon.take_if(|(_, it)| it.thing == thing && !matches!(order, Order::Soon(_)));
+        // Its message is here, so what waited for that is its own from now on. That somebody signed in or out is none.
+        core.soon.take_if(|(_, it)| it.thing == thing && !matches!(order, Order::Soon(_) | Order::SignedOut(_)));
         let order = match core.workers.get(&thing) {
             Some(worker) => match worker.send(order) {
                 Ok(()) => return,

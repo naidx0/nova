@@ -573,16 +573,14 @@ impl Host {
     /// began with them has the next message.
     fn another_is_in(self: &Arc<Self>, core: &mut crate::Core, key: &str) {
         core.forget_plan(key);
-        // One whose first program only begins has no talk yet, and that program has perhaps read the old sign-in already. So all hear
-        // it but the one that waits in a new tab: an order makes that one begin.
-        let soon = core.soon.as_ref().map(|it| it.1.thing);
-        let all: Vec<_> = core.workers.keys().copied().filter(|id| Some(*id) != soon).collect();
+        // One whose first program only begins has no talk yet, and that program has perhaps read the old sign-in already. So all hear it.
+        let all: Vec<_> = core.workers.keys().copied().collect();
         for id in all {
             self.order(core, id, crate::turn::Order::SignedOut(key.into()));
         }
         // Whoever waits at that limit goes on now, and not with a program of the one before.
         self.swarm.another_account(key);
-        // One that waits in a new tab has no talk yet.
+        // Nor does a program begin ahead of a message with the sign-in of the one before.
         let name = of_account(key).0;
         if let Some(window) = core.soon.as_ref().filter(|(_, it)| it.pick.agent == name).map(|it| it.0) {
             core.not_soon(window);
