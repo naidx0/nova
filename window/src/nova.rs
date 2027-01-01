@@ -978,6 +978,12 @@ impl Nova {
         self.said = channel().1;
     }
 
+    /// The same, but that its other windows are heard again, once they are told anew who there is.
+    #[cfg(test)]
+    pub fn by_its_windows(&mut self) {
+        (self.post.way, self.said) = channel();
+    }
+
     /// Does what other threads said. True when they said something.
     pub fn listen(&mut self) -> bool {
         let said: Vec<_> = self.said.try_iter().collect();
