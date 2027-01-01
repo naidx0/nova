@@ -114,6 +114,8 @@ mod shown;
 mod signs;
 #[cfg(test)]
 mod six;
+#[cfg(all(test, target_os = "linux"))]
+mod sleeps_tests;
 #[cfg(test)]
 mod slides;
 mod start;
