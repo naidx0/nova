@@ -562,7 +562,7 @@ impl Host {
         for _ in 0..2 {
             let (programs, known) = {
                 let mut core = self.core();
-                (core.programs, core.plan_of(&key))
+                (core.changes(&key), core.plan_of(&key))
             };
             let before = if known.is_some() { known } else { self.who_is_in(&*agent).await };
             let mut said = self.asking(&*agent, agent.plan()).await;
@@ -572,7 +572,7 @@ impl Host {
             let who = self.who_is_in(&*agent).await;
             let mut core = self.core();
             // It can be about the account before. Whoever asks next need not wait.
-            if core.programs != programs {
+            if core.changes(&key) != programs {
                 core.plans_asked.remove(&key);
                 return;
             }
@@ -633,10 +633,10 @@ impl Host {
     ) {
         let Some(agent) = self.agent_of(key) else { return };
         for _ in 0..3 {
-            let programs = self.core().programs;
+            let programs = self.core().changes(key);
             let who = self.who_is_in(&*agent).await;
             let mut core = self.core();
-            if core.programs == programs {
+            if core.changes(key) == programs {
                 let asks = hears(&mut core, who);
                 drop(core);
                 if asks {

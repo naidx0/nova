@@ -368,9 +368,9 @@ impl Host {
         self.core().early.insert(run, None);
         self.spawn(async move {
             let before = before.await.ok().flatten();
-            let programs = host.core().programs;
+            let programs = host.core().changes(&key);
             let now = if before.is_some() { host.who_is_in(&*agent).await } else { None };
-            if host.core().programs != programs {
+            if host.core().changes(&key) != programs {
                 // Somebody signed in or out meanwhile, and this can be about the one before.
                 host.spawn(host.clone().finds_who(key.clone()));
             } else if now.is_some() {
@@ -469,7 +469,7 @@ impl Host {
         if first.at(Path::new("")).is_none() {
             return is;
         }
-        let programs = self.core().programs;
+        let programs = self.core().changes(&is.name);
         let mut asks = JoinSet::new();
         for id in all.all().filter(|id| is.version.is_some() && *id != all.uses).map(str::to_owned) {
             let (host, key) = (self.clone(), account_key(&is.name, &id));
@@ -484,7 +484,7 @@ impl Host {
         {
             let mut core = self.core();
             // Who signed in while this was asked has numbers of their own by now.
-            let out = said.iter().filter(|it| core.programs == programs && it.1 == Some(false));
+            let out = said.iter().filter(|it| core.changes(&is.name) == programs && it.1 == Some(false));
             let out: Vec<_> = out.map(|it| account_key(&is.name, &it.0)).collect();
             out.iter().for_each(|key| core.plan_of_nobody(key));
         }
@@ -531,10 +531,12 @@ impl Host {
             let said = crate::lock(&self.lately).get(name).and_then(|it| Some(it.info.as_ref()?.sign_in.clone()));
             said.filter(|_| self.key_in_use(name) == key)
         };
-        let has = |key: &String| {
-            let own = self.agent_of(key).and_then(|it| it.help().sign_in);
-            own.as_deref() == Some(command) || looked(key).as_deref() == Some(command)
+        // One that works with the plans of several makers hears with one more word which of them it is.
+        let is = |it: Option<String>| {
+            let more = it.as_deref().filter(|it| !it.is_empty()).and_then(|it| command.strip_prefix(it));
+            more.is_some_and(|it| it.is_empty() || it.starts_with(' '))
         };
+        let has = |key: &String| is(self.agent_of(key).and_then(|it| it.help().sign_in)) || is(looked(key));
         self.sign_ins().into_iter().find(has)
     }
 
@@ -542,12 +544,17 @@ impl Host {
     /// as before keeps the rest: the limit, and the programs that began with that account.
     pub fn signed_in(self: &Arc<Self>, command: &str) {
         let Some(key) = self.whose_sign_in(command) else { return };
-        // A question that has begun can still be answered about the one before.
-        self.core().programs += 1;
+        let was = {
+            let mut core = self.core();
+            // A question that has begun can still be answered about the one before.
+            core.changed(&key);
+            core.plan_of(&key)
+        };
         let host = self.clone();
         self.spawn(async move {
             let hears = |core: &mut crate::Core, who: Option<Who>| {
-                let same = who.zip(core.plan_of(&key)).is_some_and(|(who, was)| was.same(who) == Some(true));
+                // Not by who is known now: a talk that began meanwhile has perhaps found the new one already.
+                let same = who.zip(was).is_some_and(|(who, was)| was.same(who) == Some(true));
                 if !same {
                     host.another_is_in(core, &key);
                 }
@@ -566,13 +573,12 @@ impl Host {
     /// began with them has the next message.
     fn another_is_in(self: &Arc<Self>, core: &mut crate::Core, key: &str) {
         core.forget_plan(key);
-        let all: Vec<_> = core.workers.keys().copied().collect();
+        // One whose first program only begins has no talk yet, and that program has perhaps read the old sign-in already. So all hear
+        // it but the one that waits in a new tab: an order makes that one begin.
+        let soon = core.soon.as_ref().map(|it| it.1.thing);
+        let all: Vec<_> = core.workers.keys().copied().filter(|id| Some(*id) != soon).collect();
         for id in all {
-            let spoke = core.store.write(Keep::Soon, |w| Ok(w.talk(id, key)? != (None, 0)));
-            // Who never did loses nothing by hearing it, so it hears it as well when that cannot be read.
-            if spoke.map_or(true, |(is, _)| is) {
-                self.order(core, id, crate::turn::Order::SignedOut(key.into()));
-            }
+            self.order(core, id, crate::turn::Order::SignedOut(key.into()));
         }
         // Whoever waits at that limit goes on now, and not with a program of the one before.
         self.swarm.another_account(key);
@@ -602,7 +608,7 @@ impl Host {
         // What waits for the plan of one may be for another one now.
         self.swarm.moves.notify_one();
         // A look that has begun is about the one before.
-        core.programs += 1;
+        core.changed(it.agent());
         self.forgets();
         core.windows.values_mut().for_each(|w| w.look = None);
     }
