@@ -22,6 +22,8 @@ impl Painted for Grey {
 
 pub fn alike(doc: &mut Document) {
     doc.set_painted(doc.body(), Grey);
+    let root = doc.root();
+    doc.style(root).var("--full", "rgb(from var(--solid) r g b / 99.7%)");
     colours(doc, Ground::default());
 }
 
