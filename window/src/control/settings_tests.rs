@@ -456,6 +456,30 @@ fn a_way_that_was_found_keeps_the_keys() {
     assert!(lost.is_empty(), "nobody has the keys: {lost:?}");
 }
 
+/// "For appearance, agents, sidebar, see if we can add icons, right?" Each line has one, and folding moves none to the side.
+#[test]
+fn every_line_at_the_left_has_its_sign_and_all_of_them_stand_in_one_column() {
+    let mut s = opened();
+    let stands = |s: &Screen| {
+        let lines = s.all(".set-list").len();
+        let signs: Vec<_> = s.all(".set-list > .set-sign").into_iter().map(|it| s.rect(it)).collect();
+        let names: Vec<_> = s.all(".set-list-name").into_iter().map(|it| s.rect(it)).collect();
+        assert_eq!((signs.len(), names.len()), (lines, lines), "one before each");
+        assert!(signs.iter().all(|it| it[2] == 16.0 && it[3] == 16.0), "{signs:?}");
+        let (sign, name) = (signs[0][0], names[0][0]);
+        assert!(signs.iter().all(|it| it[0] == sign) && names.iter().all(|it| it[0] == name), "{signs:?} {names:?}");
+        (lines, sign, name)
+    };
+    let folded = stands(&s);
+    s.press("#list-general");
+    s.run(600.0);
+    let open = stands(&s);
+    assert_eq!((folded.0 + 5, folded.1, folded.2), open);
+    s.window.ui.set_viewport(480.0, 800.0, 1.0);
+    s.run(400.0);
+    assert_eq!(s.all(".set-list > .set-sign").len(), open.0, "also where they stand beside each other");
+}
+
 /// What a page was called until now is what somebody types who looks for it.
 #[test]
 fn typing_finds_by_the_names_that_were_there_before() {
