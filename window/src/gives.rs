@@ -257,7 +257,10 @@ pub fn under(doc: &mut Document, (x, y): (f32, f32)) -> Option<Below> {
     if let Some((id, r)) = find(doc, ".pane") {
         return Some(Below::Pane(id.strip_prefix("pane-")?.parse().ok()?, x - r[0], r));
     }
-    if let Some((id, r)) = find(doc, ".group") {
+    // Also over "1 needs you", which stands in that head beside the name.
+    if let Some((_, r)) = find(doc, ".group-head") {
+        let head = doc.closest(hit, ".group-head").and_then(|it| drawn_in(doc, it, ".group"))?;
+        let id = doc.attr(head, "id")?.text()?;
         return Some(Below::Group(id.strip_prefix("group-")?.into(), r));
     }
     if let Some(line) = doc.closest(hit, ".line").and_then(|it| drawn_in(doc, it, ".what")) {
@@ -1000,7 +1003,7 @@ pub fn state(nova: &Nova, it: &Letter) -> Option<String> {
     match nova.desk.lies(it) {
         Lies::Here | Lies::Comes => None,
         Lies::Cut => Some("Only the last of it".into()),
-        Lies::Away(name) => Some(format!("{name} is away")),
+        Lies::Away(says) => Some(says),
         Lies::Gone => Some("Not in the Inbox any more".into()),
     }
 }

@@ -8,12 +8,13 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use nova_desk::{Reach, View};
 use nova_model::files::{self, FileKind};
-use nova_model::{FilePiece, Get, Got as Answer, ItemId, Kind, Ms, No, NoCode, ThingId, Up, far_page};
+use nova_model::{FilePiece, Get, Got as Answer, ItemId, Kind, Ms, No, NoCode, STOP_WAITS, ThingId, Up, far_page};
 
 use super::read::{self, Got, Reading, SIDE, Seen, Stamps};
 use super::{Files, beside, came, kind, path, shots};
 use crate::lately::{Kept, Lately};
-use crate::nova::{Nova, Post};
+use crate::nova::{Nova, Post, now};
+use crate::shown::pictures::{self, Wants};
 use crate::talk::sees;
 
 /// The window's own count for this starts here.
@@ -24,6 +25,9 @@ pub const LOOKS: Duration = Duration::from_secs(2);
 pub const LARGE: u64 = 32 << 20;
 /// So many bytes of whole pictures stay for who goes to and fro among them.
 const KEEPS: usize = 64 << 20;
+/// And the largest that comes only for its place in an answer, from an engine that does not make it small.
+const SHOT: u64 = 8 << 20;
+const NO_PICTURE: &str = "This cannot be shown as a picture";
 /// So many small ones are on their way from one computer at once.
 const TWO: usize = 2;
 
@@ -33,10 +37,12 @@ pub struct Far {
     /// The last file requested in each talk, by request id until its computer answers.
     opens: HashMap<u64, Opening>,
     all: HashMap<ThingId, It>,
-    /// Small ones of what an agent there saw, by their question: from which road, and for which place.
-    small: HashMap<u64, (String, (String, usize))>,
+    /// Small ones by their question: from which road, and what they are.
+    small: HashMap<u64, (String, Small)>,
     /// Those that do not know the question yet, until they come back.
     old: HashSet<String>,
+    /// And those from which the pictures of an answer come as whole files.
+    whole: HashSet<String>,
     /// Whole pictures that an agent saw. Nobody writes them again.
     seen: Lately<String, Whole, { usize::MAX }, KEEPS>,
     /// What the pages want that lies beside them.
@@ -79,7 +85,19 @@ type Whole = ((Ms, u64), Arc<Vec<u8>>);
 
 impl Kept for Whole {}
 
+#[derive(Clone)]
+enum Small {
+    /// What an agent there saw, and for which place.
+    Step((String, usize)),
+    /// A picture that an answer names, made for its place there.
+    Shot(Wants),
+    /// The same as a file: when it was written and how large it is, and what has come of it.
+    Whole(Wants, (Ms, u64), Vec<u8>),
+}
+
 struct Opening {
+    /// When it was pressed.
+    at: Ms,
     road: String,
     from: ThingId,
     front: View,
@@ -192,16 +210,42 @@ pub fn open(nova: &mut Nova, from: ThingId, name: String, alone: bool) {
             nova.act(|d| d.keep_tab(View::Thing(from)));
             let opens = &mut nova.my::<Files>().far.opens;
             opens.retain(|_, pending| pending.from != from);
-            opens.insert(id, Opening { road, from, front, apart });
+            opens.insert(id, Opening { at: now(), road, from, front, apart });
         }
         None => {
             let name = on(nova, from).unwrap_or("The other computer").to_owned();
+            let is = nova.desk.computer_for(from).map_or("is away", |it| it.is_gone());
             nova.tell(if nova.desk.road_to(from).is_some() {
-                format!("{name} is away")
+                format!("{name} {is}")
             } else {
                 format!("Its files lie on {name}. Open it there")
             });
         }
+    }
+}
+
+/// That computer is away after all. What was pressed there is over, also once it is back.
+pub fn away(nova: &mut Nova, road: &str) {
+    drops(nova, |it| it.road == road, "is away");
+}
+
+/// A press counts for half a minute. Hours later its file would come in front of what one does then, and take the keyboard.
+/// Gives when the next one is over.
+pub fn gives_up(nova: &mut Nova) -> Option<f64> {
+    let now = now();
+    let late = |it: &Opening| it.at + STOP_WAITS <= now;
+    if nova.see::<Files>().far.opens.values().any(late) {
+        drops(nova, late, "is not answering");
+    }
+    let next = nova.see::<Files>().far.opens.values().map(|it| it.at + STOP_WAITS).min()?;
+    Some(nova.clock + (next - now) as f64 / 1_000.0)
+}
+
+fn drops(nova: &mut Nova, which: impl Fn(&Opening) -> bool, is: &str) {
+    let over: Vec<_> = nova.quiet::<Files>().far.opens.extract_if(|_, it| which(it)).map(|it| it.1.from).collect();
+    if let Some(from) = over.first() {
+        let name = on(nova, *from).unwrap_or("The other computer").to_owned();
+        nova.tell(format!("{name} {is}"));
     }
 }
 
@@ -215,7 +259,102 @@ pub fn sends(nova: &Nova, thing: ThingId) -> bool {
 pub fn free(nova: &Nova, thing: ThingId) -> usize {
     let there = |road: &&str| nova.desk.computer_at(road).is_some_and(|it| it.reach == Reach::Here);
     let Some(road) = nova.desk.road_of(thing).filter(there).filter(|_| sends(nova, thing)) else { return 0 };
+    left(nova, road)
+}
+
+fn left(nova: &Nova, road: &str) -> usize {
     TWO.saturating_sub(nova.see::<Files>().far.small.values().filter(|it| it.0 == road).count())
+}
+
+/// The road to a computer of the person that is here now, for what an answer names.
+fn road_for_shots(nova: &Nova, thing: ThingId) -> Option<&str> {
+    let road = nova.desk.road_to(thing).filter(|_| !nova.desk.is_here(thing))?;
+    nova.desk.computer_at(road).filter(|it| !it.room && it.reach == Reach::Here).map(|_| road)
+}
+
+/// So many pictures of its answers can be asked for now, beside all else that is small.
+pub fn free_for_shots(nova: &Nova, thing: ThingId) -> usize {
+    road_for_shots(nova, thing).map_or(0, |road| left(nova, road))
+}
+
+/// Why the pictures of its answers cannot come now. Nothing while a link is being made.
+pub fn keeps_shots(nova: &Nova, thing: ThingId) -> Option<String> {
+    let computer = nova.desk.computer_for(thing)?;
+    if computer.room {
+        return Some(OWNER.into());
+    }
+    let away = computer.reach == Reach::Away || nova.desk.road_to(thing).is_none();
+    away.then(|| format!("On {}, which {}", computer.name, computer.is_gone()))
+}
+
+/// The picture that an answer names, for its place.
+pub fn asks_shot(nova: &mut Nova, wants: Wants) {
+    let road = road_for_shots(nova, wants.talk()).filter(|road| left(nova, road) > 0).map(str::to_owned);
+    let Some(road) = road else { return pictures::not_yet(nova, &wants) };
+    let is = if nova.see::<Files>().far.whole.contains(&road) {
+        Small::Whole(wants, (0, 0), vec![])
+    } else {
+        Small::Shot(wants)
+    };
+    asks(nova, road, is);
+}
+
+fn asks(nova: &mut Nova, road: String, is: Small) {
+    let (wants, at) = match &is {
+        Small::Step(_) => return,
+        Small::Shot(it) => (it, None),
+        Small::Whole(it, _, bytes) => (it, Some(bytes.len() as u64)),
+    };
+    let (thing, name) = (wants.talk(), wants.name());
+    let get = match at {
+        None => Get::Picture { thing, name, dots: wants.dots },
+        Some(at) => Get::File { thing, name, at },
+    };
+    let far = &mut nova.quiet::<Files>().far;
+    let id = far.next_id();
+    far.small.insert(id, (road.clone(), is));
+    nova.ask_road(&road, Up::Get { id, get });
+}
+
+/// What came of a picture that an answer names.
+fn shot_came(nova: &mut Nova, road: &str, is: Small, got: Result<Answer, No>) {
+    let (wants, whole) = match is {
+        Small::Step(place) => return small_came(nova, road, place, got),
+        Small::Shot(wants) => (wants, None),
+        Small::Whole(wants, is, bytes) => (wants, Some((is, bytes))),
+    };
+    let piece = match got {
+        Ok(Answer::File(it)) => it,
+        Err(no) if no.code == NoCode::Missing => return pictures::is_gone(nova, wants),
+        // An engine from before this question. From now on it is asked for the files.
+        Err(no) if no.code == NoCode::Invalid && whole.is_none() => {
+            nova.quiet::<Files>().far.whole.insert(road.into());
+            return asks(nova, road.into(), Small::Whole(wants, (0, 0), vec![]));
+        }
+        _ => return pictures::is_not(nova, wants, NO_PICTURE),
+    };
+    let bytes = nova_pages::bytes(&piece.piece);
+    let Some((is, mut all)) = whole else {
+        if bytes.is_empty() {
+            return asks(nova, road.into(), Small::Whole(wants, (0, 0), vec![]));
+        }
+        return pictures::is_there(nova, wants, bytes);
+    };
+    let now = (piece.written, piece.size);
+    if !all.is_empty() && now != is {
+        // Somebody wrote it again meanwhile, so it is asked for anew.
+        return pictures::not_yet(nova, &wants);
+    }
+    all.extend(&bytes);
+    if pictures::kind(&all).is_none() || bytes.is_empty() {
+        pictures::is_not(nova, wants, NO_PICTURE);
+    } else if piece.size > SHOT {
+        pictures::is_not(nova, wants, "Large. Press to see it");
+    } else if (all.len() as u64) < piece.size {
+        asks(nova, road.into(), Small::Whole(wants, now, all));
+    } else {
+        pictures::is_there(nova, wants, all);
+    }
 }
 
 /// The small one of this step, for this place.
@@ -224,7 +363,7 @@ pub fn asks_small(nova: &mut Nova, thing: ThingId, item: ItemId, place: (String,
     let Some(road) = road else { return sees::not_yet(nova, &place) };
     let far = &mut nova.quiet::<Files>().far;
     let id = far.next_id();
-    far.small.insert(id, (road.clone(), place));
+    far.small.insert(id, (road.clone(), Small::Step(place)));
     nova.ask_road(&road, Up::Get { id, get: Get::Seen { thing, item } });
 }
 
@@ -244,7 +383,9 @@ fn small_came(nova: &mut Nova, road: &str, place: (String, usize), got: Result<A
 /// The small ones that are on their way, in the order in which they were asked for.
 #[cfg(test)]
 pub fn asked(nova: &Nova) -> Vec<(u64, String)> {
-    let mut all: Vec<_> = nova.see::<Files>().far.small.iter().map(|(id, it)| (*id, it.1.0.clone())).collect();
+    let step = |it: &Small| if let Small::Step(place) = it { Some(place.0.clone()) } else { None };
+    let small = nova.see::<Files>().far.small.iter();
+    let mut all: Vec<_> = small.filter_map(|(id, it)| Some((*id, step(&it.1)?))).collect();
     all.sort();
     all
 }
@@ -265,25 +406,33 @@ pub fn rests(nova: &mut Nova) {
     let now = nova.clock;
     nova.quiet::<Files>().far.seen.rests(now, |_| false);
     let here = |road: &String| nova.desk.computer_at(road).is_some_and(|it| it.reach == Reach::Here);
-    let gone: Vec<_> = nova.see::<Files>().far.old.iter().filter(|it| !here(it)).cloned().collect();
-    gone.iter().for_each(|it| _ = nova.my::<Files>().far.old.remove(it));
+    let far = &nova.see::<Files>().far;
+    let gone: Vec<_> = far.old.union(&far.whole).filter(|it| !here(it)).cloned().collect();
+    for road in gone {
+        let far = &mut nova.my::<Files>().far;
+        far.old.remove(&road);
+        far.whole.remove(&road);
+    }
 }
 
-/// A temporary break retries the same file request. An unlinked or replaced computer cannot answer it.
+/// A temporary break retries the same requests. An unlinked or replaced computer cannot answer them.
 pub fn cancel_opens(nova: &mut Nova, road: &str) {
     beside::ended(nova, road);
+    let small = nova.see::<Files>().far.small.iter().filter(|it| it.1.0 == road);
+    for (id, is) in small.map(|(id, it)| (*id, it.1.clone())).collect::<Vec<_>>() {
+        nova.quiet::<Files>().far.small.remove(&id);
+        match is {
+            Small::Step(place) => sees::not_yet(nova, &place),
+            Small::Shot(wants) | Small::Whole(wants, ..) => pictures::not_yet(nova, &wants),
+        }
+    }
     nova.quiet::<Files>().far.opens.retain(|_, pending| pending.road != road);
 }
 
 /// A link that only broke asks again by itself. This one is taken away, and nobody answers any more what was asked on it.
 pub fn ended(nova: &mut Nova, road: &str) {
     let far = &nova.see::<Files>().far;
-    let lost: Vec<_> = far.small.iter().filter(|it| it.1.0 == road).map(|(id, it)| (*id, it.1.clone())).collect();
     let large: Vec<_> = far.all.keys().copied().filter(|it| nova.desk.road_of(*it) == Some(road)).collect();
-    for (id, place) in lost {
-        nova.quiet::<Files>().far.small.remove(&id);
-        sees::not_yet(nova, &place);
-    }
     cancel_opens(nova, road);
     let far = &mut nova.quiet::<Files>().far;
     far.all.iter_mut().filter(|it| large.contains(it.0)).for_each(|it| it.1.waits = None);
@@ -339,7 +488,9 @@ fn look(nova: &mut Nova, thing: ThingId) {
         return not(nova, thing, GONE.into(), GONE);
     }
     let Some(it) = nova.see::<Files>().far.all.get(&thing) else { return };
-    if it.waits.is_none() {
+    // Nobody brings it now: the page says so, and asks anew once its computer is back.
+    let gone = || nova.desk.computer_for(thing).is_some_and(|it| it.reach == Reach::Away);
+    if it.waits.is_none() || gone() {
         let at = it.bytes.len() as u64;
         goes_on(nova, thing, at);
     }
@@ -351,13 +502,18 @@ fn goes_on(nova: &mut Nova, thing: ThingId, at: u64) {
     // A page that is there stays, also when it went on to one that is not here yet.
     let stands = matches!(nova.see::<Files>().open.get(&thing).and_then(|it| it.got.as_ref()), Some(Got::Page));
     let none = nova.see::<Files>().far.all.get(&thing).is_some_and(|it| it.shown.is_none());
-    if id.is_none() && none && !stands {
-        let computer = nova.desk.computer_for(thing);
-        let why = match computer {
-            Some(it) if it.room => OWNER.into(),
-            it => format!("{} is away", it.map_or("The other computer", |it| it.name)),
-        };
-        not(nova, thing, why, "Its computer is away");
+    let why = match nova.desk.computer_for(thing).filter(|_| none && !stands) {
+        // At the start of a window its line is not there yet, and an empty page would say nothing.
+        Some(it) if id.is_some() && it.reach == Reach::Coming => {
+            Some((nova_desk::words::connects(it.name), "Connecting"))
+        }
+        _ if id.is_some() || !none || stands => None,
+        Some(it) if it.room => Some((OWNER.into(), nova.desk.away_from(thing))),
+        Some(it) => Some((format!("{} {}", it.name, it.is_gone()), nova.desk.away_from(thing))),
+        None => Some(("The other computer is away".into(), nova.desk.away_from(thing))),
+    };
+    if let Some((why, short)) = why {
+        not(nova, thing, why, short);
     }
     if let Some(it) = nova.my::<Files>().far.all.get_mut(&thing) {
         it.waits = id;
@@ -378,12 +534,14 @@ pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Answer, No>) {
     }
     if let Some(asked) = nova.see::<Files>().far.small.get(&id) {
         if asked.0 == road
-            && let Some((_, place)) = nova.quiet::<Files>().far.small.remove(&id)
+            && let Some((_, is)) = nova.quiet::<Files>().far.small.remove(&id)
         {
-            small_came(nova, road, place, got);
+            shot_came(nova, road, is, got);
         }
         return;
     }
+    // One that comes too late is that also before the next picture says so.
+    gives_up(nova);
     let far = &nova.see::<Files>().far;
     if let Some(pending) = far.opens.get(&id) {
         if pending.road != road {
@@ -801,7 +959,8 @@ pub mod tests {
         two_files(Layout::Sidebar, true);
     }
 
-    // The link resends unanswered Gets after a break. Only removal or a different host cancels an open.
+    // The link resends unanswered Gets after a break. Removal and a different host cancel an open, and so does a computer that
+    // says that it goes. This said "Asleep" here, from before a break had a word of its own.
     #[test]
     fn a_remote_file_survives_a_break_only_with_the_same_computer() {
         for same in [false, true] {
@@ -812,7 +971,7 @@ pub mod tests {
             super::open(n, talk, "notes.md".into(), false);
             let request = MINE + n.see::<Files>().far.asked;
             assert_eq!(n.see::<Files>().far.opens.len(), 1);
-            n.hear("other", vec![Down::Bye { words: "Asleep".into() }]);
+            n.hear("other", vec![Down::Bye { words: nova_model::COMING.into() }]);
             let host = Host {
                 id: if same { old } else { HostId::new() },
                 name: "Studio".into(),
@@ -1234,6 +1393,92 @@ pub mod tests {
         assert!(s.window.nova.note().is_some_and(|it| format!("{it:?}").contains("Studio is away")));
         s.run(48.0);
         assert!(s.all(".file-line").is_empty());
+    }
+
+    /// Its line broke, and hours later the answer comes. The file would come in front of what one does by then.
+    #[test]
+    fn a_press_on_a_file_counts_for_half_a_minute_and_not_once_its_computer_is_away() {
+        use crate::nova::WALL;
+        struct Back;
+        impl Drop for Back {
+            fn drop(&mut self) {
+                WALL.set(None);
+            }
+        }
+        let _back = Back;
+        let (mut s, talk) = far();
+        let front = s.window.nova.desk.front();
+        let pressed = crate::nova::now();
+        WALL.set(Some(pressed));
+        let coming = || vec![Down::Bye { words: nova_link::COMING.into() }];
+        s.window.nova.hear("other", coming());
+        super::super::open(&mut s.window.nova, talk, "notes.md", false);
+        let id = opening(&s);
+        WALL.set(Some(pressed + nova_model::STOP_WAITS - 1_000));
+        s.run(48.0);
+        assert!(!s.window.nova.note().is_some_and(|it| it.contains("Studio")), "it still waits for the line");
+        WALL.set(Some(pressed + nova_model::STOP_WAITS));
+        s.run(48.0);
+        assert_eq!(s.window.nova.note().unwrap_or_default(), "Studio is not answering");
+        hear(&mut s.window.nova, id, piece(u64::MAX, SIZE, 7, ""));
+        assert_eq!(s.window.nova.desk.front(), front, "nobody waits for it any more");
+
+        super::super::open(&mut s.window.nova, talk, "notes.md", false);
+        let id = opening(&s);
+        s.window.nova.hear("other", vec![Down::Bye { words: nova_model::AWAY.into() }]);
+        s.run(48.0);
+        assert_eq!(s.window.nova.note().unwrap_or_default(), "Studio is away");
+        hear(&mut s.window.nova, id, piece(u64::MAX, SIZE, 7, ""));
+        assert_eq!(s.window.nova.desk.front(), front);
+    }
+
+    /// Its answer and the end of the half minute can come before the same picture, and the answer first.
+    #[test]
+    fn a_file_that_comes_half_a_minute_after_the_press_stays_away_from_what_one_does_then() {
+        use crate::nova::WALL;
+        struct Back;
+        impl Drop for Back {
+            fn drop(&mut self) {
+                WALL.set(None);
+            }
+        }
+        let _back = Back;
+        let (mut s, talk) = far();
+        let front = s.window.nova.desk.front();
+        let pressed = crate::nova::now();
+        for (waits, comes) in [(nova_model::STOP_WAITS, false), (nova_model::STOP_WAITS - 1, true)] {
+            WALL.set(Some(pressed));
+            super::super::open(&mut s.window.nova, talk, "notes.md", false);
+            let id = opening(&s);
+            WALL.set(Some(pressed + waits));
+            hear(&mut s.window.nova, id, piece(u64::MAX, SIZE, 7, ""));
+            assert_eq!(s.window.nova.desk.front() != front, comes, "after {waits} ms");
+            let note = s.window.nova.note().unwrap_or_default();
+            assert_eq!(note, "Studio is not answering", "after {waits} ms");
+        }
+    }
+
+    /// The window begins with this file in front, and the line to its computer is not there yet. The page was empty for good.
+    #[test]
+    fn a_page_of_a_file_says_what_it_waits_for_and_when_nobody_brings_it() {
+        let (mut s, talk) = far();
+        super::super::open(&mut s.window.nova, talk, "notes.md", false);
+        let id = opening(&s);
+        hear(&mut s.window.nova, id, piece(u64::MAX, SIZE, 7, ""));
+        let page = s.window.nova.here().expect("its page");
+        let says = |s: &mut Screen| {
+            looks(&mut s.window.nova, page);
+            s.run(300.0);
+            s.says(".pane.on")
+        };
+        let bye = |words: &str| vec![Down::Bye { words: words.into() }];
+        s.window.nova.hear("other", bye(nova_link::COMING));
+        s.window.nova.my::<Files>().far.all.clear();
+        assert!(says(&mut s).contains("Connecting to Studio"), "{}", s.says(".pane.on"));
+        let asked = waits(&s).expect("the question waits for the line");
+        s.window.nova.hear("other", bye(nova_model::AWAY));
+        assert!(says(&mut s).contains("Studio is away"), "{}", s.says(".pane.on"));
+        assert_eq!(waits(&s), None, "it asks anew once that one is back, and not for {asked}");
     }
 
     const UPDATE: &str = "Update Nova on Studio first";

@@ -4,7 +4,7 @@
 
 mod beside;
 #[cfg(test)]
-mod beside_tests;
+pub mod beside_tests;
 mod card;
 mod draws;
 pub mod far;

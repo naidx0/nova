@@ -599,7 +599,6 @@ pub fn stands_at(nova: &mut Nova, at: Option<PieceId>) {
 const NONE: &str = "Nothing like it.";
 
 const NOTHING: Invites = Invites {
-    member: "files",
     sign: Icon::Folder,
     name: "Nothing made yet",
     says: "What agents make for you is kept here",
@@ -649,7 +648,8 @@ pub fn of_nova(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> Node
 fn lacks(d: &Desk) -> Vec<String> {
     let short = d.library_short().map(|on| format!("There is more on {on}. Update Nova there to see it."));
     let away = d.find_misses();
-    let away = (!away.is_empty()).then(|| format!("Did not look into files on {}, which is away.", away.join(", ")));
+    let away =
+        (!away.is_empty()).then(|| format!("Did not look into files on {}: no answer from there.", away.join(", ")));
     short.into_iter().chain(away).collect()
 }
 

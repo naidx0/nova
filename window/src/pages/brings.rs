@@ -306,13 +306,20 @@ pub fn ends(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     ui!(retain doc, at => <span>if alone { {|doc: &mut Document, at| button(doc, at, nova)} }</span>)
 }
 
+pub const IMPORTED: &str = "Imported history";
+
+/// There is some that can go.
+pub fn has_imported(nova: &Nova) -> bool {
+    seen(nova).known.imported() > 0
+}
+
 /// In the settings, as long as there is something of it, or it can come back.
 pub fn imported(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let known = &seen(nova).known;
     let (many, gone) = (known.imported(), known.has_forgotten());
     let line = ui!(retain doc, at =>
         <div>if many > 0 || gone {
-            <div class="settings-line"><span>"Imported history"</span>
+            <div class="settings-line"><span>{IMPORTED}</span>
                 if many > 0 { <button id="forget-imported" class="act" aria-label="Remove imported history" on:click={press(forgets)}>"Remove"</button> }
                 else { <button id="remember-imported" class="act" aria-label="Undo, Remove imported history" on:click={press(remembers)}>{nova_desk::words::UNDO}</button> }
             </div>

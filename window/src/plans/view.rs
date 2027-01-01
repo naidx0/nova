@@ -243,7 +243,7 @@ pub fn sign(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, step: &
     ui!(retain doc, at =>
         <span class="pl-is">match far {
             Far::ToCome => <i class="pl-nth digits" class:due={step.due}>{nth.to_string()}</i>,
-            Far::Works => <span class="pl-works">{|doc: &mut Document, at| signs::work(doc, at, signs::does(nova, thing))}</span>,
+            Far::Works => <span class="pl-works">{|doc: &mut Document, at| signs::ring(doc, at, false)}</span>,
             Far::Waits => <i class="needs"><i:asks/></i>,
             Far::Done => <i class="pl-tick"><i:check/></i>,
             Far::Stopped => <i class="pl-cross"><i:x/></i>,
@@ -454,7 +454,7 @@ fn foot(doc: &mut Document, at: NodeId, nova: &Nova, it: &Plan) -> NodeId {
                 }
                 if some { <button id="remove-plan" class="act bare" on:click={press(move |n| super::remove(n, thing))}>"Remove"</button> }
                 if some && nova_desk::goes(it) {
-                    <button id="stop-plan" class="act large" on:click={press(move |n| { n.act(|d| d.do_plan(DoPlan::Stop { thing, step: None })); home(n, thing); })}>{words::STOP}</button>
+                    <button id="stop-plan" class="act large" on:click={press(move |n| { n.act(|d| d.do_plan(DoPlan::Stop { thing, step: None, seen: None })); home(n, thing); })}>{words::STOP}</button>
                 }
                 if some && it.can_start() { <button id="start-plan" class="act main large pl-start" on:click={press(move |n| start(n, thing, rev))}>"Start"</button> }
             </div>

@@ -18,6 +18,7 @@ use stencil_window::{Host, Wake};
 use crate::disk::{Disk, Lies};
 use crate::engine::{Engine, Hears, Talk};
 use crate::flow::Flow;
+use crate::left::bring;
 use crate::news::News;
 use crate::own::Own;
 use crate::{
@@ -857,6 +858,8 @@ impl Nova {
                 Down::Busy(load) => foot::heard(self, road, load),
                 Down::ComesNewest if road == HERE => setup::comes_newest(self),
                 Down::Does { thing, id, is, said } => terminal::does(self, thing, id, is, said),
+                Down::Got { id, got } if id > bring::MINE => bring::hear(self, id, got),
+                Down::Done { id, outcome } if bring::did(self, id) => bring::done(self, outcome),
                 Down::Passwords(ask) => pages::crossing::asked(self, road, ask),
                 Down::Got { id, got } if id > pages::crossing::MINE => pages::crossing::hear(self, road, id, got),
                 Down::Got { id, got } if id > talk::there::MINE => talk::there::hear(self, road, id, got),
@@ -893,10 +896,16 @@ impl Nova {
                         windows::left(self, road);
                         pages::crossing::left(self, road);
                     }
+                    if matches!(down, Down::Bye { .. }) {
+                        terminal::left(self, road);
+                    }
                     if matches!(&down, Down::Bye { words } if words != nova_model::COMING) {
                         talk::there::away(self, road);
+                        files::far::away(self, road);
                     }
                     if let Down::Welcome { host, .. } = &down {
+                        // Before the answers that came along with it: they are of a line that was not known yet.
+                        bring::welcome(self, road);
                         let old = self.desk.host_on(road);
                         let returning = self.talks.get_mut(road).map_or(old.is_some(), Talk::welcomed);
                         if old.is_some_and(|old| old != host.id) {
@@ -937,6 +946,7 @@ impl Nova {
         }
         if list {
             setup::listed(self);
+            bring::listed(self);
         }
     }
 
@@ -987,6 +997,7 @@ impl Nova {
         let going = crate::fresh::going::turn(self);
         let shell = terminal::turn(self);
         changes::turn(self);
+        bring::turn(self);
         let writes = plans::turn(self);
         let comes = control::turn(self);
         let page = pages::turn(self);
@@ -1007,10 +1018,15 @@ impl Nova {
         let voice = talk::voice::turn(self);
         let digits = rooms::turn(self);
         let shows = talk::there::turn(self);
+        let opens = files::far::gives_up(self);
         let mut outs: VecDeque<_> = std::mem::take(&mut self.early).into_iter().chain(self.desk.take()).collect();
         while let Some(out) = outs.pop_front() {
             match out {
                 Out::Show(Show::Note(words)) => self.tell(words),
+                Out::Show(Show::Missed { words, again: false }) => self.tell(words),
+                Out::Show(Show::Missed { words, again: true }) => {
+                    self.tell_with(words, "Do it now", |n| n.act(|d| d.do_missed()));
+                }
                 Out::Show(Show::Left(road)) => rooms::left(self, &road),
                 Out::Show(Show::Bound(thing)) => pages::bound(self, thing),
                 Out::Show(Show::Reads(of)) => {
@@ -1069,7 +1085,7 @@ impl Nova {
         let stands = crate::press::turn(self);
         self.lets_go = self.lets_go.filter(|at| self.clock < *at);
         let all = [note, stands, write, shell, writes, looks, going, comes, page, lent, digits, voice, held, letters];
-        let all = all.into_iter().chain([self.lets_go, again, shows]).flatten();
+        let all = all.into_iter().chain([self.lets_go, again, shows, opens]).flatten();
         self.flow.wakes(crate::start::LATER).into_iter().chain(all).reduce(f64::min)
     }
 

@@ -2695,7 +2695,16 @@ fn steps_that_come_again_are_not_drawn_twice() {
             program["again"] = it.to_string().into();
         }
         let want = PageWant::Run { program: program.to_string(), folder: String::new() };
-        let it = PageAsk { id, page: thing, by: ThingId::new(), limit: 1_000, want, given: vec![], person: true };
+        let it = PageAsk {
+            id,
+            page: thing,
+            by: ThingId::new(),
+            limit: 1_000,
+            want,
+            given: vec![],
+            person: true,
+            alone: None,
+        };
         super::agent::asked(&mut s.window.nova, it);
         id
     };
@@ -3183,7 +3192,8 @@ pub(super) fn one_that_just_came(s: &Screen, work: &Path) -> (nova_model::Thing,
     let program = serde_json::json!([{"add": "box", "at": [0, 0], "words": "Pay"}]);
     let want = PageWant::Run { program: serde_json::json!({"do": program}).to_string(), folder: String::new() };
     let id = uuid::Uuid::now_v7();
-    let ask = PageAsk { id, page: it.id, by: ThingId::new(), limit: 1_000, want, given: vec![], person: true };
+    let ask =
+        PageAsk { id, page: it.id, by: ThingId::new(), limit: 1_000, want, given: vec![], person: true, alone: None };
     (it, ask, file)
 }
 
@@ -3736,7 +3746,16 @@ fn no_picture_goes_through_all_of_a_drawing_but_for_its_one_copy() {
             let program = serde_json::json!({"do": [{"add": "box", "at": to, "size": [30, 30]}]});
             let want = nova_model::PageWant::Run { program: program.to_string(), folder: String::new() };
             let (id, by) = (uuid::Uuid::now_v7(), ThingId::new());
-            let ask = nova_model::PageAsk { id, page: thing, by, limit: 1_000, want, given: vec![], person: true };
+            let ask = nova_model::PageAsk {
+                id,
+                page: thing,
+                by,
+                limit: 1_000,
+                want,
+                given: vec![],
+                person: true,
+                alone: None,
+            };
             super::agent::asked(&mut s.window.nova, ask);
         }
         picture(&mut s, &mut all);

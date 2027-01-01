@@ -134,6 +134,8 @@ const CHOSEN: &[(&str, &str)] = &[
     ("canvas", "own/canvas"),
     ("library", "own/library"),
     ("key", "own/key"),
+    ("keyboard", "own/keyboard"),
+    ("bell", "own/bell"),
     ("box", "own/box"),
     ("draw-arrow", "own/arrow"),
     ("words", "own/words"),
