@@ -213,8 +213,9 @@ fn main() {
     let words: Vec<String> = env::args().skip(1).collect();
     let counts = words.first().is_none_or(|it| it == "count");
     let rounds = words.get(1).map_or(1, |it| it.parse().unwrap());
+    let only = words.get(2).map_or("", |it| it);
     for round in 0..rounds {
-        for which in PLACES {
+        for which in PLACES.into_iter().filter(|it| it.starts_with(only)) {
             Here { calls: counts.then(|| room.path().join("calls")), round, which }.all();
         }
     }
