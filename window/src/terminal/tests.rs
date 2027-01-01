@@ -978,7 +978,11 @@ fn a_terminal_that_nobody_looks_at_keeps_the_rows_that_one_comes_back_to() {
     let id = shell(&mut s);
     awake(&mut s, id);
     line(&mut s, "seq -f 'row %g' 900");
-    until(&mut s, id, "the last row", |s| screen(s, id).contains("row 900\n"));
+    // The break after the last row may come later than the row, and scrolls by one. The prompt comes after both.
+    until(&mut s, id, "the last row and the prompt", |s| {
+        let shown = screen(s, id);
+        shown.split_once("row 900\n").is_some_and(|(_, then)| then.trim_end().ends_with(['$', '%', '#']))
+    });
     let has = |s: &Screen| {
         let pane = super::seen(&s.window.nova, id).unwrap();
         (pane.edges().3..pane.edges().0).filter(|n| pane.copy.row(*n).is_some()).count()
