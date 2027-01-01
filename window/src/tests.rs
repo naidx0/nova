@@ -4326,6 +4326,95 @@ fn a_window_lets_nothing_through_by_itself() {
     assert!(lets.is_empty(), "{lets:?} let something through");
 }
 
+/// Trial: each page as before and as now: with its glass drawn twice, and on Windows with colours that let a trace through. How far
+/// they are apart, and how many draws each takes. `NOVA_PICTURES=<folder>` keeps them.
+#[test]
+fn zz_trial_pages_before_and_now() {
+    use std::sync::atomic::Ordering::Relaxed;
+    use stencil_ui::gfx::AS_BEFORE;
+    fn colours(doc: &mut Document, ground: nova_desk::Ground, before: bool) {
+        if !cfg!(windows) {
+            return;
+        }
+        let root = doc.root();
+        let looks = include_str!("looks.css").split('}');
+        let own = looks.filter(|it| it.contains(&format!(":root.{}, ", ground.key())));
+        for line in include_str!("tokens.css").split(';').chain(own.flat_map(|it| it.split(';'))) {
+            if let Some((name, colour)) = line.rsplit_once("--").and_then(|(_, it)| it.split_once(": #")) {
+                let name = format!("--{name}");
+                if before {
+                    doc.style(root).var(&name, format!("rgb(from #{colour} r g b / 99.7%)").as_str());
+                } else {
+                    doc.style(root).clear_var(&name);
+                }
+            }
+        }
+    }
+    let mut s = Screen::new();
+    s.window.ui.add_style("* { caret-color: transparent !important; }");
+    let code = "```rust\\nfn pay(order: &Order) -> Result<Paid> {\\n    charge(order)\\n}\\n```\\n\\n";
+    let mut said = vec![];
+    let mut pair = |s: &mut Screen, ground, what: String| {
+        s.run(1500.0);
+        let mut of = |s: &mut Screen, before: bool| {
+            AS_BEFORE.store(before, Relaxed);
+            colours(&mut s.window.ui, ground, before);
+            s.run(1000.0);
+            let (gpu, renderer) = s.draws.get_or_insert_with(renders);
+            renderer.draws_whole(gpu, false);
+            let image = s.image();
+            if let Some(to) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) {
+                std::fs::create_dir_all(&to).unwrap();
+                let file = to.join(format!("{what}-{}.png", if before { "before" } else { "now" }));
+                let file = std::io::BufWriter::new(std::fs::File::create(file).unwrap());
+                stencil_image::write_png(file, image.width, image.height, &image.pixels).unwrap();
+            }
+            let (gpu, renderer) = s.draws.get_or_insert_with(renders);
+            renderer.draws_whole(gpu, false);
+            _ = s.draw();
+            let t = s.card().frame_timings();
+            (image, t.draws, t.opaque)
+        };
+        let (before, now) = (of(s, true), of(s, false));
+        let apart = before.0.pixels.iter().zip(&now.0.pixels);
+        let apart: Vec<u8> = apart.map(|(a, b)| (0..4).map(|n| a.0[n].abs_diff(b.0[n])).max().unwrap()).collect();
+        let most = *apart.iter().max().unwrap();
+        let [some, more] = [0, 1].map(|least| apart.iter().filter(|it| **it > least).count());
+        let at = apart.iter().position(|it| *it == most).unwrap();
+        let at = [at % now.0.width as usize, at / now.0.width as usize];
+        said.push(format!(
+            "{what}: {} draws before ({}), {} now ({}), {some} dots differ, {more} by more than one, {most} at most, at {at:?}",
+            before.1, before.2, now.1, now.2
+        ));
+    };
+    for scale in [1.0, 1.5] {
+        s.window.ui.set_viewport(1280.0, 800.0, scale);
+        for ground in nova_desk::Ground::ALL {
+            crate::looks_tests::wears(&mut s, ground);
+            let named = |what: &str| format!("{}-{scale}-{what}", ground.key());
+            if s.all(".answer").is_empty() {
+                pair(&mut s, ground, named("start"));
+                s.say(&format!("say {}", code.repeat(20)));
+                s.until("an answer", |s| !s.all(".answer").is_empty() && s.window.nova.desk.running().is_empty());
+                s.run(1000.0);
+                s.wheel(".talk-scroll", -480.0);
+            }
+            pair(&mut s, ground, named("code"));
+            s.types("/");
+            pair(&mut s, ground, named("names"));
+            s.key(Key::Escape, Modifiers::default());
+            s.key(Key::Char('k'), Modifiers { primary: true, ..Modifiers::default() });
+            pair(&mut s, ground, named("search"));
+            s.key(Key::Escape, Modifiers::default());
+            s.general();
+            pair(&mut s, ground, named("settings"));
+            s.key(Key::Escape, Modifiers::default());
+        }
+    }
+    notes("pairs", &said.join("\n"));
+    panic!("{}", said.join("\n"));
+}
+
 /// What the glass of the box and of what lies over it costs in a picture, against the same without: the talk moves under it.
 /// `cargo test -- --ignored --exact --nocapture tests::what_the_glass_costs`
 #[test]

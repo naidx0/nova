@@ -85,7 +85,7 @@ fn opaque_backdrop(
 			Filter::Blur(r) | Filter::ClearGlass(r) => read += 3.0 * r.max(0.0),
 			Filter::Saturate(_) | Filter::Brightness(_) => {},
 			// Nova: as CSS says both of them. This one leaves the alpha as it is.
-			Filter::ColorMatrix(rows) if rows[3] == [0.0, 0.0, 0.0, 1.0, 0.0] => {},
+			Filter::ColorMatrix(rows) if rows[3] == [0.0, 0.0, 0.0, 1.0, 0.0] && !crate::AS_BEFORE.load(std::sync::atomic::Ordering::Relaxed) => {},
 			_ => return false,
 		}
 	}

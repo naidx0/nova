@@ -4616,7 +4616,7 @@ impl Renderer {
 			drawable.hold(0);
 			drawable
 		};
-		drawable.set_damage(damage);
+		drawable.set_damage(damage.filter(|_| !crate::TELLS_NOTHING.load(std::sync::atomic::Ordering::Relaxed)));
 		before_present();
 		#[cfg(native)]
 		if self.shows_ahead(gpu, surface) {
@@ -5198,7 +5198,7 @@ impl Renderer {
 			let target = Target { texture, bind, w, h, busy: false, released: 0, used: 0 };
 			let kept = drawable.before().cloned();
 			drawable.hold(self.root.draw_onto(target, drawable.held(), kept));
-			if self.root.timings.opaque {
+			if self.root.timings.opaque && !crate::SEALS.load(std::sync::atomic::Ordering::Relaxed) {
 				drawable.is_opaque();
 			}
 		}
