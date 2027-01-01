@@ -789,6 +789,10 @@ pub(crate) struct Places {
     /// goes on out of sight.
     pub behind: BTreeSet<ThingId>,
     pub watches: BTreeMap<ThingId, bool>,
+    /// The pages that came into a tab by themselves, for an agent to work in. When the work is over they leave it again. What
+    /// the person did something with is none of these.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub lent: BTreeSet<ThingId>,
     /// The pages and terminals in tabs that were put away already when the person opened them, and since when.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub away: BTreeMap<ThingId, Ms>,
@@ -1238,16 +1242,16 @@ impl Places {
     }
 
     /// A tool that goes out of the side of `of` is kept among them, as a tab of its own that says beside whom it stood.
-    pub fn closed_tool(&mut self, view: View, of: View, now: Ms) {
-        self.closed_one(view, vec![view], Some(of), now);
+    pub fn closed_tool(&mut self, view: View, of: View, now: Ms, by_itself: bool) {
+        self.closed_one(view, vec![view], Some(of), now, by_itself);
     }
 
     /// What went out of a tab that stays is kept among them as a tab of its own.
     pub fn closed_alone(&mut self, view: View, now: Ms) {
-        self.closed_one(view, vec![], None, now);
+        self.closed_one(view, vec![], None, now, false);
     }
 
-    fn closed_one(&mut self, view: View, tabs: Vec<View>, of: Option<View>, now: Ms) {
+    fn closed_one(&mut self, view: View, tabs: Vec<View>, of: Option<View>, now: Ms, by_itself: bool) {
         let (id, at) = (self.id(), self.id());
         let tree = Tree::Pane { id: at, view, tabs, hidden: false, of };
         let strip = Strip::Agent;
@@ -1265,7 +1269,7 @@ impl Places {
                 group: None,
                 closed,
                 tidied: false,
-                by_itself: false,
+                by_itself,
                 from: None,
             },
         );

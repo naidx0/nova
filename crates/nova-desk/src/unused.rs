@@ -88,12 +88,57 @@ impl Desk {
 
     /// When the next few may go. Nothing: none waits, or nobody is here, and whoever comes says so.
     pub(crate) fn tidies_next(&self) -> Option<Ms> {
+        let pages = self.pages_leave().map(|it| it.1).min().and_then(|since| self.still_moment(since));
+        pages.into_iter().chain(self.tabs_next()).min()
+    }
+
+    /// The same without the pages that an agent is done with.
+    fn tabs_next(&self) -> Option<Ms> {
+        let since = if self.places.goes.is_empty() { self.tabs_go().map(|it| it.1).min()? } else { 0 };
+        self.still_moment(since.max(self.hands.came + FIRST))
+    }
+
+    /// The first moment from then on in which nobody has their hands on anything. Whoever is away by then has to come back
+    /// first.
+    fn still_moment(&self, since: Ms) -> Option<Ms> {
         let last = self.hands.last.filter(|last| (0..AWAY).contains(&(self.now - last)))?;
         let still = !self.stands_still() && !self.places.walks() && !(self.focus && self.hands.in_page);
-        let since = if self.places.goes.is_empty() { self.tabs_go().map(|it| it.1).min()? } else { 0 };
-        // Whoever is away by then has to come back first.
-        (still && since < last + AWAY)
-            .then(|| since.max(last + STILL).max(self.hands.came + FIRST).max(self.hands.went + NEXT))
+        (still && since < last + AWAY).then(|| since.max(last + STILL).max(self.hands.went + NEXT))
+    }
+
+    /// The pages beside a session that came only for its agent to work in, when that is over, and from when on each may go.
+    /// One in sight waits until the person goes elsewhere. What was done while nobody was here they see first.
+    fn pages_leave(&self) -> impl Iterator<Item = (ThingId, Ms)> {
+        let on = self.nova().is_some() && self.closes_tabs_after() > 0;
+        let seen = self.in_sight();
+        self.places.lent.iter().filter(move |_| on).filter_map(move |id| {
+            let (view, it) = (View::Thing(*id), self.thing(*id)?);
+            let by = self.thing(it.from?)?;
+            let placed = it.wanted || it.group.is_some() || it.with.is_some_and(|with| with != by.id);
+            let stays = placed || seen.contains(&view) || !self.has_tab(view) || !self.is_through(by);
+            (!stays && self.loses_nothing(view, &self.hands.awake))
+                .then(|| (*id, if by.touched < self.hands.came { self.hands.came + FIRST } else { 0 }))
+        })
+    }
+
+    /// Each can be opened again as a tab that closed by itself. No line tells of them: that would be one after each piece of
+    /// work.
+    fn closes_pages(&mut self, pages: &[ThingId]) {
+        let was = self.places.now;
+        for view in pages.iter().copied().map(View::Thing) {
+            let Some(tab) = self.places.tab_of(view) else { continue };
+            match tab.pane_of(view).and_then(|pane| self.whose_side(tab, pane)) {
+                Some(of) => self.places.closed_tool(view, View::Thing(of), self.now, true),
+                None if tab.is_only(view) => self.places.puts_by(tab.id, self.now, false, true),
+                None => {}
+            }
+        }
+        self.places.take_out(pages, false);
+        self.begin_anew(was);
+        for page in pages {
+            self.places.lent.remove(page);
+            self.places.behind.insert(*page);
+        }
     }
 
     /// The tabs of this window that may close by themselves, and from when on each may. A session stays where it is in the
@@ -192,11 +237,15 @@ impl Desk {
             _ if !it.is_thread() || self.is_nova(it.id) => false,
             _ => {
                 let runs = |it: &&Job| it.state == JobState::Runs;
-                let helped = self.helpers(it.id) > 0 || self.helper_asks(it.id);
-                let later = it.waits() || it.again.is_some() || helped;
-                !it.busy() && it.mark != Mark::Fresh && !later && self.jobs_of(it.id).iter().all(|it| !runs(it))
+                it.mark != Mark::Fresh && self.is_through(it) && self.jobs_of(it.id).iter().all(|it| !runs(it))
             }
         }
+    }
+
+    /// This session neither works nor waits for anything.
+    fn is_through(&self, it: &Thing) -> bool {
+        let helped = self.helpers(it.id) > 0 || self.helper_asks(it.id);
+        !it.busy() && !it.waits() && it.again.is_none() && !helped
     }
 
     /// What nobody had in hand here since Nova counts that is as new.
@@ -243,9 +292,15 @@ impl Desk {
         if self.tidies_next().is_none_or(|at| at > self.now) {
             return;
         }
+        let tabs = self.tabs_next().is_some_and(|at| at <= self.now);
         self.hands.went = self.now;
         self.stale = true;
         self.show(crate::Show::Tidied);
+        let pages: Vec<_> = self.pages_leave().filter(|it| it.1 <= self.now).map(|it| it.0).collect();
+        self.closes_pages(&pages);
+        if !tabs {
+            return;
+        }
         if self.places.goes.is_empty() {
             let tabs: Vec<_> = self.tabs_go().filter(|it| it.1 <= self.now).map(|it| it.0).take(FEW).collect();
             return tabs.into_iter().for_each(|it| self.places.puts_by(it, self.now, true, true));

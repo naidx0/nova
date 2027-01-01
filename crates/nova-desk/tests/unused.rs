@@ -1231,9 +1231,9 @@ fn a_page_its_agent_worked_in_leaves_when_the_work_is_over_and_can_be_opened_aga
     is(&mut w, till, Mark::Asks);
     a_moment(&mut w);
     assert!(w.app.desk.has_tab(View::Thing(prices)), "it waits for the person, and goes on then");
-    is(&mut w, till, Mark::Fresh);
     w.app.desk.somebody_is_here();
     w.act();
+    is(&mut w, till, Mark::Fresh);
     later(&mut w, 2 * SECOND);
     assert!(w.app.desk.has_tab(View::Thing(prices)), "nothing goes under their hands");
     later(&mut w, 2 * SECOND);
@@ -1330,8 +1330,10 @@ fn a_page_of_an_agent_that_stands_in_front_stays_until_the_person_goes_elsewhere
     is(&mut w, till, Mark::Fresh);
     a_moment(&mut w);
     assert!(w.app.desk.has_tab(View::Thing(prices)));
+    // Also after a new start. That counts as coming back, with ten minutes in which all stands as it stood.
     w.app.close_and_open(&mut w.all);
     w.rest();
+    here(&mut w, 12);
     a_moment(&mut w);
     assert!(w.app.desk.has_tab(View::Thing(prices)));
     w.app.desk.go(View::Thing(stock));
