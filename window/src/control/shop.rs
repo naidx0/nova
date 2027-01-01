@@ -334,7 +334,7 @@ fn need(doc: &mut Document, at: NodeId, it: &Line, alone: bool) -> NodeId {
         <div id={format!("need-{id}")} class="shop-need" role="group" aria-label={it.heard()}>
             <i class="shop-sign">{|doc: &mut Document, at| mark(doc, at, &it.mark)}</i>
             <button id={id} class="shop-what" title={plain.then_some(it.about.as_str())} on:click={Press::clone(&opens(it.at))}><b class="fades">{&it.name}if !it.whose.is_empty() { <span class="shop-whose">{&it.whose}</span> }</b>
-                if !plain { <span class="fades" class:asks={it.signs} class:good={!open}>{if open { &it.about } else { "Connected" }}</span> }</button>
+                if !plain { <span class:asks={it.signs} class:good={!open}>{if open { &it.about } else { "Connected" }}</span> }</button>
             if let Some((words, press)) = act { <button id={does} class="act" class:main={alone} data-does="does" on:click={Press::clone(press)}>{words}</button> }
         </div>
     )
@@ -450,11 +450,11 @@ type Else = (&'static str, Icon, &'static str, fn(&mut Nova));
 /// What no list has.
 fn others(nova: &Nova, page: &Page) -> Vec<Else> {
     let mut all: Vec<Else> = vec![
-        ("add-skills", Icon::Skill, "Skills from a folder", connect::plugin_folder),
-        ("add-mailbox", Icon::Inbox, "A mailbox", |n| connected::show(n, Step::Mailbox)),
-        ("add-agent", Icon::Cell, "An agent", |n| to(n, Side::Agents)),
-        ("add-meetings", Icon::Mic, "A folder of meetings", came::adds_meetings),
-        ("setup-here", Icon::Globe, "From another browser", crate::pages::setup),
+        ("add-skills", Icon::Skill, "Skill", connect::plugin_folder),
+        ("add-mailbox", Icon::Inbox, "Email account", |n| connected::show(n, Step::Mailbox)),
+        ("add-agent", Icon::Cell, "Agent", |n| to(n, Side::Agents)),
+        ("add-meetings", Icon::Mic, "Meetings folder", came::adds_meetings),
+        ("setup-here", Icon::Globe, "Import from a browser", crate::pages::setup),
     ];
     if cfg!(target_os = "macos") && !came::has(nova, "messages") {
         all.insert(4, ("add-messages", Icon::MessageSquare, "Messages on this Mac", came::adds_messages));
@@ -464,7 +464,7 @@ fn others(nova: &Nova, page: &Page) -> Vec<Else> {
         all.retain(|it| it.0 != "add-agent");
     }
     if extensions::runs(nova) {
-        all.push(("extension-file", Icon::Puzzle, "An extension from a file", extensions::chooses));
+        all.push(("extension-file", Icon::Puzzle, "Extension file", extensions::chooses));
     }
     all
 }
@@ -577,15 +577,15 @@ fn adds(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
                     </div>
                 }
                 if !pages.is_empty() {
-                    <h3>"Passwords and pages"</h3>
-                    <div class="shop-grid" role="group" aria-label="Passwords and pages">
+                    <h3>"Browser extensions"</h3>
+                    <div class="shop-grid" role="group" aria-label="Browser extensions">
                         for (name, what, comes) in pages.iter().copied(), key = name {
                             <div>{|doc: &mut Document, at| offer(doc, at, &format!("add-{}", name.to_lowercase().replace(' ', "-")), Icon::Puzzle, (short(name), if comes { "On its way" } else { what }), press(move |n| extensions::asks(n, name)))}</div>
                         }
                     </div>
                 }
-                <h3>"Something else"</h3>
-                <div class="shop-grid" role="group" aria-label="Something else">
+                <h3>"Other"</h3>
+                <div class="shop-grid" role="group" aria-label="Other">
                     for (id, sign, name, does) in others(nova, page), key = id {
                         <div>{|doc: &mut Document, at| offer(doc, at, id, sign, (name, ""), press(does))}</div>
                     }

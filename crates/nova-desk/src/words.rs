@@ -1272,6 +1272,12 @@ pub fn day_alone(at: Ms, now: Ms, ahead: Ms) -> String {
     }
 }
 
+/// The same with the month first: "December 23".
+pub fn month_first(at: Ms, now: Ms, ahead: Ms) -> String {
+    let said = day_alone(at, now, ahead);
+    said.split_once(' ').map_or(said.clone(), |(day, month)| format!("{month} {day}"))
+}
+
 /// How long ago, as short as it can be said.
 pub fn ago(ms: Ms) -> String {
     if ms < 60_000 { "now".into() } else { span(ms) }

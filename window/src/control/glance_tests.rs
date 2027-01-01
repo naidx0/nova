@@ -338,7 +338,7 @@ fn one_that_fails_and_one_with_a_long_name_keep_their_press_in_sight() {
             let [left, _, room, _] = s.rect(it);
             let says = s.window.ui.text_content(it);
             assert!(name >= 30.0 && x + w <= left + room + 0.5, "{wide}: {says}");
-            assert!(says.contains("It did not answer in 30 s") || says.contains("this address"), "{wide}: {says}");
+            assert!(says.contains("It didn't respond within 30 s.") || says.contains("this address"), "{wide}: {says}");
             // What is wrong, and what one can do about it, is read to its end: it goes on in a second line.
             let why = s.part(it, "b + span");
             let [.., tall] = s.rect(why);
@@ -360,7 +360,7 @@ fn troubles(s: &mut Screen) {
     let found = "Can't reach this address. Check your internet connection.";
     let own =
         Server { reach: Reach::Address("https://tickets.example.com/mcp".into()), ..fails("notion", long, found) };
-    has(s, vec![fails("sentry", "sentry", "It did not answer in 30 s"), own, service("stripe")]);
+    has(s, vec![fails("sentry", "sentry", "It didn't respond within 30 s."), own, service("stripe")]);
     s.run(300.0);
 }
 
@@ -383,8 +383,11 @@ fn pictures_of_every_other_state_of_connections() {
     s.every();
     shoots(&mut s, "add");
     s.home();
-    let stripe = s.window.nova.desk.servers().into_iter().find(|it| it.name == "stripe").unwrap().id;
-    s.opens(&format!("#server-{stripe}"));
+    // It was added after one began to count, so that nobody used it yet is known.
+    let stripe = s.window.nova.desk.servers().into_iter().find(|it| it.name == "stripe").unwrap().clone();
+    let (id, made) = (stripe.id, s.window.nova.desk.now());
+    has(&mut s, vec![Server { made, ..stripe }]);
+    s.opens(&format!("#server-{id}"));
     shoots(&mut s, "open");
     s.home();
     engine.off();

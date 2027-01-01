@@ -200,23 +200,23 @@ impl Service {
             "linear" => "your tickets",
             "notion" => "your pages",
             "github" => "your code and its reviews",
-            "granola" | "wispr" => "the notes of your meetings",
+            "granola" | "wispr" => "your meeting notes",
             "slack" => "your messages",
             "figma" | "canva" => "your designs",
             "stripe" | "paypal" | "square" => "your payments",
-            "sentry" => "the errors of your programs",
+            "sentry" => "your app's errors",
             "vercel" | "netlify" => "your builds",
             "supabase" | "neon" => "your databases",
             "huggingface" => "models and data",
             "airtable" => "your tables",
             "cloudflare" => "your domains",
             "intercom" => "your customer chats",
-            "posthog" => "how your product is used",
+            "posthog" => "your product analytics",
             "clickup" | "monday" => "your tasks",
-            "webflow" => "your sites",
+            "webflow" => "your websites",
             _ => return None,
         };
-        self.no().is_none().then(|| format!("Agents could read {what}"))
+        self.no().is_none().then(|| format!("Let agents read {what}"))
     }
 
     /// Nobody of ours looked at it: it came with a link.

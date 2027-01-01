@@ -1268,6 +1268,8 @@
 .shop-first { font: var(--second); color: var(--quiet); padding: 0 0 6px; }
 .shop-need { display: flex; align-items: center; gap: 10px; min-height: 42px; border-radius: var(--r-row); }
 .shop-need > .act { flex: none; }
+/* A reason of two lines has air to the next one. */
+.shop-needs .shop-need { padding: 3px 0; }
 .shop-needs .shop-what span { color: var(--stopped); }
 .shop-needs .shop-what span.asks { color: var(--ask-words); }
 .shop-needs .shop-what span.good { color: var(--good); }

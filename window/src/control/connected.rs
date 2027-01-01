@@ -418,7 +418,7 @@ impl Line {
             .ends
             .iter()
             .map(|it| &**it)
-            .filter(|it| !self.told.contains(it.strip_prefix("On ").unwrap_or(it)) && *it != self.about);
+            .filter(|it| !self.told.contains(it.strip_prefix("on ").unwrap_or(it)) && *it != self.about);
         listed(&[&*self.name, &self.whose, told].into_iter().chain(ends).chain([needs]).collect::<Vec<_>>())
     }
 
@@ -439,7 +439,7 @@ pub(super) fn line_of_plugin(nova: &Nova, page: &Page, it: &Plugged) -> Line {
     let bad = servers.iter().find(|(_, stands)| stands.bad);
     let issue = own.and_then(|it| it.issue.clone());
     let place =
-        places::away(d, it.place).map(|it| it.says()).or_else(|| it.place.needs.map(|at| format!("On {}", d.nick(at))));
+        places::away(d, it.place).map(|it| it.says()).or_else(|| it.place.needs.map(|at| format!("on {}", d.nick(at))));
     let bad = bad.filter(|_| place.is_none());
     let act = bad.filter(|_| issue.is_none()).and_then(|(server, stands)| {
         let (row, (words, does)) = (Row::Server(server.id), stands.does.clone()?);
@@ -696,7 +696,7 @@ pub(super) fn line(nova: &Nova, page: &Page, row: Row) -> Line {
     };
     let through = place_of.needs.filter(|_| place_of.at == works::Where::There && gone.is_none());
     let through = through.or(elsewhere.filter(|_| ours && gone.is_none()));
-    let through = through.map(|at| format!("On {}", d.nick(at)));
+    let through = through.map(|at| format!("on {}", d.nick(at)));
     let away = gone.as_ref().map(Absent::says);
     let action = it.does.as_ref().map(|(words, does)| {
         let does = does.clone();

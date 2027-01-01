@@ -826,7 +826,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, over: Opti
     let line = says(d, page, offer.as_ref());
     let selected = |defaults: usize, i| (i < defaults) ^ plugs.toggled.contains(&i);
     let mut field = NodeId::default();
-    let hint = if over.is_none() { "A name, a link or a command" } else { "Search, or paste a link" };
+    let hint = if over.is_none() { "Search, or paste a link or command" } else { "Search, or paste a link" };
     let node = ui!(retain doc, at =>
         <div class="plug-top">
             <div class="plug-field">

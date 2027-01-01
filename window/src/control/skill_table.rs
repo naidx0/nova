@@ -72,7 +72,7 @@ fn columns(page: &Page) -> Vec<(By, &'static str, &'static str, u16)> {
 
 /// "Yesterday", "Monday", "3 December".
 fn day(d: &Desk, at: Ms) -> String {
-    words::capital(&words::day_alone(at, d.now(), wall()))
+    words::capital(&words::month_first(at, d.now(), wall()))
 }
 
 /// By nobody since it came, or nobody counted then.

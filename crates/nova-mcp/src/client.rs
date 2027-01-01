@@ -526,9 +526,11 @@ struct Address {
     slack: Option<slack::Known>,
 }
 
+const CANNOT_REACH: &str = "Can't reach this address. Check your internet connection.";
+
 /// Its errors would name the address, and that can hold a key.
 fn plain(error: &reqwest::Error) -> String {
-    let words = if error.is_connect() { "The address cannot be reached." } else { "The line broke off." };
+    let words = if error.is_connect() { CANNOT_REACH } else { "The line broke off." };
     words.into()
 }
 

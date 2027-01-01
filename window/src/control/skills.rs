@@ -590,15 +590,15 @@ pub fn next(doc: &mut Document, at: NodeId, d: &Desk) -> NodeId {
     let (all, over) = (apart(d), d.needs_it_not(OWN));
     let says = match &all {
         // It goes as soon as the pointer has left.
-        _ if over => Some(("Skills".into(), "Not offered again".into())),
-        Some((agents, names)) => Some((format!("Skills of {agents}"), format!("All agents would have {names}"))),
+        _ if over => Some(("Skills".to_owned(), "Not offered again")),
+        Some((agents, _)) => Some((format!("Skills from {agents}"), "Use them with every agent")),
         None => None,
     };
     ui!(retain doc, at =>
         <div class="own-skills">
             <div id="next-skills" class="shop-need" role="group" aria-label="Skills">
                 <i class="shop-sign"><i:{Icon::Skill}/></i>
-                if let Some((name, what)) = &says { <span class="shop-what" title={(!over).then_some(what)}><b class="fades">{name}</b></span>if over { <span class="shop-end">{what}</span> } }
+                if let Some((name, what)) = &says { <span class="shop-what" title={(!over).then_some(*what)}><b class="fades">{name}</b></span>if over { <span class="shop-end">{*what}</span> } }
                 else { <div class="shop-what">{|doc: &mut Document, at| stay(doc, at, d)}</div> }
                 if all.is_some() && !over { <span>{|doc: &mut Document, at| brings(doc, at, d)}</span> }
                 if !over { <button id="next-not-skills" class="icon small" title="Not now" aria-label="Not now: skills" on:click={press(|n| links(n, |_, d| d.needs_not(OWN)))}><i:x/></button> }
