@@ -823,8 +823,16 @@ fn turn(fake: &mut impl Fake, lines: &Receiver<Value>, prompt: &str) {
         #[cfg(windows)]
         "runs one of the store" => {
             let me = env::current_exe().expect("its own path");
-            let said = Command::new(me).args(["store", "goes"]).output().expect("its own program");
-            say(fake, String::from_utf8_lossy(&said.stdout).trim());
+            let mut it = Command::new(me)
+                .args(["store", "goes"])
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .expect("its own program");
+            // Not to the end: the one of the Store has that end of the pipe too.
+            let mut id = String::new();
+            _ = it.stdout.take().map(|out| std::io::BufReader::new(out).read_line(&mut id));
+            _ = it.wait();
+            say(fake, id.trim());
         }
         "survivor" => {
             fake.starts("one", &Did::Test);

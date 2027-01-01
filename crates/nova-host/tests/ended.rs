@@ -307,41 +307,64 @@ async fn what_let_go_of_its_agent_lives_on_and_is_found_again() {
     }
 }
 
-/// Windows puts a program of its Store into a job of its own, so that one does not end with the engine. The next engine ends it
-/// before anything goes on, and nothing of anybody else.
+/// Windows puts a program of its Store into a job of its own, so that one does not end with the engine. An engine that leaves
+/// ends it, and after one that was killed the next one does before anything goes on. Nothing of anybody else ends with it.
 #[cfg(windows)]
 #[tokio::test]
-async fn what_an_agent_ran_from_the_store_of_windows_ends_when_the_next_engine_begins() {
+async fn what_an_agent_ran_from_the_store_of_windows_ends_with_the_engine_or_when_the_next_one_begins() {
     let mut work = Work::begins();
     let mut w = Window::open(&work.folder());
     let file = program(work.home.path(), "claude").display().to_string();
     w.ok(Act::Program { agent: "claude".into(), file: Some(file.clone()) }).await;
     let thing = w.thread_with(pick_of("claude")).await;
-    w.say(thing, "runs one of the store").await;
-    w.until("it runs one", |w| w.ends(thing).len() == 1).await;
-    let id: u32 = w.words(thing).concat().trim().parse().unwrap();
     // One of an engine beside this one, and one that nobody marked.
     let another = |mark: Option<uuid::Uuid>| {
         let mut it = Command::new(&file);
         it.args(["store", "goes"]).env_remove(runs::SESSION).envs(mark.map(|it| (runs::SESSION, it.to_string())));
-        String::from_utf8(it.output().unwrap().stdout).unwrap().trim().parse::<u32>().unwrap()
+        let mut it = it.stdout(std::process::Stdio::piped()).spawn().unwrap();
+        // Not to the end: the one of the Store has that end of the pipe too.
+        let mut id = String::new();
+        let mut said = std::io::BufReader::new(it.stdout.take().unwrap());
+        std::io::BufRead::read_line(&mut said, &mut id).unwrap();
+        it.wait().unwrap();
+        id.trim().parse::<u32>().unwrap()
     };
     let others = [another(Some(uuid::Uuid::now_v7())), another(None)];
     let lives = |id: u32| runs::born(id).is_some();
-    let began = [id, others[0], others[1]].map(lives);
-    work.kill();
-    work.engine = engine(work.home.path());
-    let mut w = Window::open(&work.folder());
-    w.look_at(thing).await;
-    let end = Instant::now() + Duration::from_secs(5);
-    while lives(id) && Instant::now() < end {
-        w.wait(20).await;
+    let (mut all, mut wrong) = (others.to_vec(), vec![]);
+    for (at, leaves) in [true, false].into_iter().enumerate() {
+        w.say(thing, "runs one of the store").await;
+        w.until("it runs one", |w| w.ends(thing).len() == at + 1).await;
+        let id: u32 = w.words(thing)[at].trim().parse().unwrap();
+        all.push(id);
+        let began = lives(id);
+        if leaves {
+            let me = std::env::current_exe().unwrap();
+            let mut asks = crate::leave::Asks::of(&work.folder(), &me).await;
+            asks.say(&me, true);
+            asks.until(Stays::Leaves).await;
+            work.engine.wait().unwrap();
+        } else {
+            work.kill();
+        }
+        let between = lives(id);
+        work.engine = engine(work.home.path());
+        w = Window::open(&work.folder());
+        w.look_at(thing).await;
+        let end = Instant::now() + Duration::from_secs(5);
+        while lives(id) && Instant::now() < end {
+            w.wait(20).await;
+        }
+        let after = [lives(id), lives(others[0]), lives(others[1])];
+        // Killed it can end nothing, and that is why the next one looks.
+        if (began, between, after) != (true, !leaves, [false, true, true]) {
+            wrong.push((leaves, began, between, after));
+        }
     }
-    let after = [id, others[0], others[1]].map(lives);
-    for id in [id].into_iter().chain(others) {
+    for id in all {
         _ = Command::new("taskkill").args(["/F", "/PID", &id.to_string()]).output();
     }
-    assert_eq!((began, after), ([true; 3], [false, true, true]));
+    assert!(wrong.is_empty(), "{wrong:?}");
 }
 
 /// What an agent waits for behind its turn: a command, one of its own helpers, a command in a terminal that is to wake it, both

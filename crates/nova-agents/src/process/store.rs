@@ -41,8 +41,34 @@ fn plays_an_agent_or_its_command() {
             println!("{}", asleep().id());
             std::thread::sleep(Duration::from_secs(120));
         }
+        // One that is in the job, as nearly all are.
+        "usual" => {
+            println!("{}", std::process::id());
+            std::thread::sleep(Duration::from_secs(120));
+        }
+        // So many others that nobody stands over.
+        many if many.parse::<usize>().is_ok() => (0..many.parse().unwrap()).for_each(|_| println!("{}", other().id())),
         _ => println!("{}", asleep().id()),
     }
+}
+
+fn other() -> std::process::Child {
+    let mut it = std::process::Command::new("cmd");
+    it.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    it.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW).spawn().unwrap()
+}
+
+/// The numbers that one in this role says before it is gone. Not to the end of what it says: whoever it started has that end
+/// of the pipe too.
+fn said(role: &str, session: Option<uuid::Uuid>, many: usize) -> Vec<u32> {
+    let mut it = std::process::Command::new(env::current_exe().unwrap());
+    it.args(["--exact", "process::store::plays_an_agent_or_its_command", "--nocapture"]).env(ROLE, role);
+    it.env_remove(runs::SESSION).envs(session.map(|it| (runs::SESSION, it.to_string())));
+    let mut it = it.creation_flags(CREATE_NO_WINDOW).stdout(Stdio::piped()).spawn().unwrap();
+    let lines = std::io::BufRead::lines(std::io::BufReader::new(it.stdout.take().unwrap()));
+    let all = lines.filter_map(|it| it.unwrap().parse().ok()).take(many).collect();
+    it.wait().unwrap();
+    all
 }
 
 struct Ends(Vec<(u32, Option<i64>)>);
@@ -66,9 +92,13 @@ impl Drop for Ends {
 }
 
 async fn agent(session: uuid::Uuid) -> Process {
+    plays(&[(ROLE, "agent".to_owned()), (runs::SESSION, session.to_string())]).await
+}
+
+async fn plays(env: &[(&str, String)]) -> Process {
     let program = Program { path: env::current_exe().unwrap(), ..Program::default() };
     let args = ["--exact", "process::store::plays_an_agent_or_its_command", "--nocapture"].map(str::to_owned);
-    let env = [(ROLE, "agent".to_owned()), (runs::SESSION, session.to_string())].map(|it| (it.0.to_owned(), it.1));
+    let env: Vec<_> = env.iter().map(|it| (it.0.to_owned(), it.1.clone())).collect();
     let mut it = Process::start(&program, &args, &env::temp_dir(), &env).unwrap();
     assert_eq!(it.lines.recv().await.unwrap(), "ready");
     it
@@ -159,11 +189,7 @@ fn what_is_left_of_the_store_is_found_by_its_word_and_can_be_ended() {
         return;
     }
     let (session, mut ends) = (uuid::Uuid::now_v7(), Ends(vec![]));
-    let mut it = std::process::Command::new(env::current_exe().unwrap());
-    it.args(["--exact", "process::store::plays_an_agent_or_its_command", "--nocapture"]);
-    it.env(ROLE, "goes").env(runs::SESSION, session.to_string()).creation_flags(CREATE_NO_WINDOW);
-    let said = String::from_utf8(it.output().unwrap().stdout).unwrap();
-    let id = ends.with(said.lines().find_map(|it| it.parse().ok()).unwrap());
+    let id = ends.with(said("goes", Some(session), 1)[0]);
     let mine = ends.with(asleep().id());
     let left: Vec<_> = runs::all().into_iter().filter(|it| it.session == session).collect();
     assert!(has(&left, id), "nobody knows whose it is");
