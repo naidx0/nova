@@ -155,6 +155,24 @@ fn one_git_for_a_turn_says_of_every_file_what_one_for_each_said() {
     }
 }
 
+/// The git of a turn has read the settings when it began, and a file in which nothing stood yet is in no list that git gives.
+#[test]
+fn the_first_setting_that_a_person_ever_makes_counts_at_once() {
+    let kinds: [(&str, fn() -> World); 2] = [("a repository", World::new), ("no repository", World::plain)];
+    for (name, make) in kinds {
+        world::alone();
+        fs::write(std::env::var_os("GIT_CONFIG_GLOBAL").unwrap(), "").unwrap();
+        let w = make();
+        w.write(".gitattributes", "*.txt filter=loud\n");
+        same(name, &w, &["a.txt", "b.txt"], |path| {
+            if path == "b.txt" {
+                run(w.room.path(), &["config", "--global", "filter.loud.clean", "tr a-z A-Z"]);
+            }
+            w.write(path, "one\n");
+        });
+    }
+}
+
 /// Three agents in one project, a person who looks, writes and commits, in any order. Of each file each turn knows what was there
 /// when that turn began.
 #[test]
