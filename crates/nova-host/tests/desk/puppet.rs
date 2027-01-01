@@ -1,7 +1,7 @@
 //! A host in this process, with agents that the test moves by hand.
 
 use super::LONG_ENOUGH;
-use nova_agents::{Agent, Event, Later, Session, Start, Tell};
+use nova_agents::{Agent, Event, Help, Later, Session, Start, Tell};
 use nova_host::{Limits, Options, Within};
 use nova_model::*;
 use std::{
@@ -121,8 +121,12 @@ pub struct Puppet {
     pub who: Mutex<Option<health::Who>>,
     /// What it says when it is there that the copy of a session is called. Nothing: it knows that later, as some do.
     pub copies: Mutex<Option<String>>,
-    /// While the test holds this, who that is comes no further.
-    pub who_waits: tokio::sync::Mutex<()>,
+    /// So often it was asked who that is. While the test holds the lock that is in here then, that answer is on its way. Another
+    /// lock in its place lets those come that are asked later.
+    pub who_asked: AtomicU64,
+    pub who_waits: Mutex<Arc<tokio::sync::Mutex<()>>>,
+    /// The command that signs somebody in to it, as Nova types it. Nothing: it has none.
+    pub sign_in: Mutex<Option<String>>,
     /// Nobody is signed in to it, as its program says when it is looked at.
     pub out: AtomicBool,
     started: mpsc::UnboundedSender<Program>,
@@ -154,7 +158,8 @@ impl Puppet {
     pub fn with(name: &'static str, look: Duration, says_left: bool) -> (Arc<Self>, Programs) {
         let (started, programs) = mpsc::unbounded_channel();
         let (broken, lost, slow, starts, most, leaves_a_trace) = Default::default();
-        let (thinks, says, plan, plan_asked, plan_waits, who, who_waits, out, copies) = Default::default();
+        let (thinks, says, plan, plan_asked, plan_waits, who, out, copies) = Default::default();
+        let (who_asked, who_waits, sign_in) = Default::default();
         let new = Self {
             name,
             broken,
@@ -175,7 +180,9 @@ impl Puppet {
             plan_waits,
             who,
             copies,
+            who_asked,
             who_waits,
+            sign_in,
             out,
             started,
         };
@@ -271,9 +278,15 @@ impl Agent for Puppet {
 
     fn who(&self, _: nova_agents::Key) -> Later<'_, Option<health::Who>> {
         Box::pin(async {
-            drop(self.who_waits.lock().await);
-            *self.who.lock().unwrap()
+            let (who, waits) = (*self.who.lock().unwrap(), self.who_waits.lock().unwrap().clone());
+            self.who_asked.fetch_add(1, SeqCst);
+            drop(waits.lock().await);
+            who
         })
+    }
+
+    fn help(&self) -> Help {
+        Help { sign_in: self.sign_in.lock().unwrap().clone(), ..Help::default() }
     }
 
     fn plan_after(&self) -> bool {

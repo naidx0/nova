@@ -968,6 +968,7 @@ impl Terminal {
                 && let Some(host) = self.host.upgrade()
             {
                 host.signed_out(&it.command);
+                host.signed_in(&it.command);
             }
             self.says_how(id, is);
         }
@@ -1118,6 +1119,10 @@ impl Terminal {
     fn over(&mut self) {
         let Some(Live { ended: Some((code, _)), _alive, .. }) = self.live.take() else { return };
         self.runs_no_more();
+        // The button "Sign in" on a card opens one that is nothing but the sign-in. Before anybody hears that it is over.
+        if let Some((host, program)) = self.host.upgrade().zip(self.program.as_deref()) {
+            host.signed_in(program);
+        }
         let asked = std::mem::take(&mut self.stops);
         let words = match code {
             _ if asked => "Nova stopped it.".into(),
