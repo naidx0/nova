@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
 use nova_desk::{HERE, View, words};
-use nova_model::ThingId;
+use nova_model::{Kind, Profile, ThingId};
 use stencil_ui::{
     Document, Event, ExitTransition, ItemSelection, Key, NodeId, ScrollBehavior, ScrollBlock, Sheet, Tag, sheet, ui,
 };
@@ -219,10 +219,10 @@ pub fn goes_again(nova: &mut Nova, thing: ThingId) -> bool {
     if !matches!(hit.is, Is::There(_)) {
         return false;
     }
-    let hit = Hit { is: Is::Typed, ..hit.clone() };
+    let (page, name) = (Kind::Page { url: hit.address.clone(), profile: Profile::Mine }, hit.name.clone());
     forget(nova);
-    nova.act(|d| d.begins_behind(thing, false));
-    pages::takes(nova, thing, hit);
+    nova.act(|d| d.typed(thing, ""));
+    nova.act_then_type(|d| d.start(thing, page, &name));
     true
 }
 

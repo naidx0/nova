@@ -16,7 +16,7 @@ use crate::float::Under;
 use crate::keys::here;
 use crate::left::change::guest;
 use crate::nova::{Nova, box_id};
-use crate::press::{drawn, focus, hand, in_box, item, open, opens, press};
+use crate::press::{drawn, focus, hand, in_a_tab, in_box, item, open, opens, press};
 use crate::signs;
 use crate::signs::boxed::Of;
 use crate::start::Icon;
@@ -269,7 +269,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                         if works && ev.mods.primary {
                             hand(doc, move |n| send_as(n, thing, own, Some(How::Next)));
                         } else if new && ev.mods.primary {
-                            open(doc, move |n| send_behind(n, thing));
+                            hand(doc, move |n| if !fresh::goes_again(n, thing) { in_a_tab(n, Some(false), move |n| send_behind(n, thing)) });
                         } else {
                             open(doc, move |n| send(n, thing, own));
                         }
@@ -801,9 +801,6 @@ pub fn send(nova: &mut Nova, thing: ThingId, own: Option<ask::Give>) {
 
 /// Out of a new tab, which stays as an empty one.
 fn send_behind(nova: &mut Nova, thing: ThingId) {
-    if fresh::goes_again(nova, thing) {
-        return;
-    }
     nova.act(|d| d.begins_behind(thing, true));
     send_as(nova, thing, None, None);
 }
