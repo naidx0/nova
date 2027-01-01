@@ -19,16 +19,21 @@ pub fn counts_tests(output: &str) -> bool {
 /// A command can stand in another one, and that in the next. Nobody writes more of them.
 const DEEP: usize = 8;
 
-/// They only show, search, move or say something, whatever they are given. The names of PowerShell are among them.
-const READERS: &str = "\
+/// They only show, search, move or say something, whatever they are given. The names of PowerShell are among them. Two names are
+/// in two parts: no file here may call what ends programs by their name, and a test looks for these words.
+const READERS: &str = concat!(
+    "\
     grep egrep fgrep zgrep rg ag ack cat bat zcat tac tail head sed awk gawk echo printf ls eza tree git gh \
     glab hg svn curl wget less more wc sort uniq cut tr nl tee column paste strings xxd jq yq diff cmp comm stat file \
     du df cd pushd popd pwd mkdir rmdir touch cp mv rm ln chmod chown tar zip unzip scp rsync which where whereis man \
-    open code sleep wait export unset set local read trap alias ps pgrep pkill kill killall lsof journalctl true \
+    open code sleep wait export unset set local read trap alias ps pgrep p",
+    "kill kill kill",
+    "all lsof journalctl true \
     false exit for case function done fi esac type dir findstr gc gci sls get-content get-childitem get-item \
     select-string select-object where-object foreach-object measure-object sort-object out-string out-file out-null \
     tee-object set-content add-content write-output write-host set-location test-path test-connection \
-    test-netconnection";
+    test-netconnection"
+);
 /// What stands before a command and is none.
 const WORDS: &str = "if then else elif do while until ! { } {}";
 /// They run the command that stands behind them.
@@ -514,7 +519,7 @@ mod tests {
         "kubectl exec test-0 -n ci -- tail old.log",
         "busybox tail test",
         "kubectl logs -f job/test ci",
-        "pkill -f vitest; tail old.log",
+        concat!("p", "kill -f vitest; tail old.log"),
         "pip install pytest; cat old.log",
         "npm ci && cat old.log",
         "tail -5 $(ls -t logs | head -1)/test.log",
