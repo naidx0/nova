@@ -16,8 +16,8 @@ use super::{
 	conditions::{ActiveScopes, Conditions, Context, Contexts, Groups, ScopeMask},
 	has_longhand,
 	matching::{
-		AncestorFilter, Bloom, BloomValues, BucketKey, CompiledSelector, Filing, one_more,
-		with_attribute_text,
+		AncestorFilter, Bloom, BloomValues, BucketKey, CompiledSelector, Filing, exposes_part,
+		one_more, with_attribute_text,
 	},
 };
 use crate::{
@@ -258,21 +258,22 @@ pub(super) const fn above_hints(rank: u32) -> bool {
 /// One style rule, compiled for matching.
 #[derive(Debug)]
 pub(super) struct Rule {
-	/// Compiled selector list.
-	pub selectors: Box<[CompiledSelector]>,
+	/// Compiled selector list ([`Self::selectors`]).
+	// Nova: of some thousand rules an element asks for those of some hundred.
+	pub selectors: OnceCell<Box<[CompiledSelector]>>,
 	/// The selector list as parsed (nested rules' `&` resolved), parallel to
 	/// `selectors`: what [`Document::cascade`] shows.
 	pub source:    css::CssList<css::Selector>,
 	/// Materialized at registration for runtime CSS, on demand for compiled
-	/// sheets.
-	parsed:        OnceCell<Parsed>,
+	/// sheets. Nova: behind a pointer, for most rules never match.
+	parsed:        OnceCell<Box<Parsed>>,
 	/// Immutable declarations, shared until this rule first matches.
 	compiled:      Option<&'static [Declaration]>,
 	/// What its declarations declare is in [`Styles`] ([`note`]): from
 	/// registration, or a compiled sheet's rule's first match.
 	noted:         Cell<bool>,
-	/// Enclosing `@media` condition.
-	pub media:     Option<MediaQuery>,
+	/// Enclosing `@media` condition. Nova: behind a pointer, for few have one.
+	pub media:     Option<Box<MediaQuery>>,
 	pub starting:  bool,
 	/// From a scoped sheet ([`Document::replace_scoped_sheet`]): what its
 	/// `var()` declarations resolve to, and what its custom properties give
@@ -371,10 +372,11 @@ impl Rule {
 		let mut contexts = Contexts::default();
 		let active = OnceCell::new();
 		self
-			.selectors
+			.selectors()
 			.iter()
 			.zip(&self.source)
-			.map(|(selector, source)| {
+			.enumerate()
+			.map(|(i, (selector, source))| {
 				if selector.pseudo_element != pseudo || selector.never_matches() {
 					return false;
 				}
@@ -388,25 +390,32 @@ impl Rule {
 					SubjectTest::Candidate { proven: false }
 				};
 				self
-					.match_selector(doc, node, selector, test, |group| {
+					.match_selector(doc, node, i, test, |group| {
 						let active = active.get_or_init(|| doc.styles.index.active_scopes(doc, node));
-						contexts.get(doc, node, active, group, selector.exposes_part())
+						contexts.get(doc, node, active, group, exposes_part(source))
 					})
 					.is_some()
 			})
 			.collect()
 	}
 
+	/// Nova: its selectors, compiled when an element first asks for them.
+	fn selectors(&self) -> &[CompiledSelector] {
+		self
+			.selectors
+			.get_or_init(|| self.source.iter().map(CompiledSelector::again).collect())
+	}
+
 	fn match_selector(
 		&self,
 		doc: &Document,
 		node: NodeId,
-		selector: &CompiledSelector,
+		selector: usize,
 		test: SubjectTest,
 		context: impl FnOnce(&Conditions) -> Option<Context>,
 	) -> Option<u32> {
 		if let SubjectTest::Candidate { proven } = test
-			&& !selector.matches_candidate(doc, node, proven)
+			&& !self.selectors()[selector].matches_candidate(doc, node, proven)
 		{
 			return None;
 		}
@@ -415,7 +424,7 @@ impl Rule {
 		};
 		let cx = context(group)?;
 		if matches!(test, SubjectTest::Contextual)
-			&& !selector.matches_in_scope(doc, node, cx.root, cx.host)
+			&& !self.selectors()[selector].matches_in_scope(doc, node, cx.root, cx.host)
 		{
 			return None;
 		}
@@ -454,7 +463,7 @@ impl Rule {
 			let declarations = self
 				.compiled
 				.expect("uninitialized rules have static declarations");
-			Parsed::new(css::CssList::Static(declarations), self.origin)
+			Box::new(Parsed::new(css::CssList::Static(declarations), self.origin))
 		})
 	}
 
@@ -558,11 +567,11 @@ impl Entry {
 		{
 			return None;
 		}
-		let selector = &self.rule.selectors[usize::from(self.selector)];
+		let selector = usize::from(self.selector);
 		self
 			.rule
 			.match_selector(doc, node, selector, self.test, |group| {
-				contexts.get(doc, node, active, group, selector.exposes_part())
+				contexts.get(doc, node, active, group, exposes_part(&self.rule.source[selector]))
 			})
 	}
 }
@@ -651,6 +660,8 @@ pub struct SheetInfo<'a> {
 	pub name:       &'a str,
 	/// Rules it filed.
 	pub rules:      usize,
+	/// Nova: of how many of them an element asked for the selectors.
+	pub asked:      usize,
 	/// The text it was parsed from: rule lines and columns point into it.
 	pub source:     &'a str,
 	/// The file `css reload` reads it from again: a compiled sheet's
@@ -776,7 +787,7 @@ impl Bucket {
 			return found;
 		}
 		let declares = |entry: &Entry| {
-			entry.rule.selectors[usize::from(entry.selector)]
+			entry.rule.source[usize::from(entry.selector)]
 				.pseudo_element
 				.is_none()
 				&& has_longhand(&entry.rule.parsed().properties, property)
@@ -922,11 +933,11 @@ struct SelectorIndex {
 }
 
 impl SelectorIndex {
-	fn add(&mut self, rule: &Rc<Rule>, values: &mut BloomValues) {
-		for (i, selector) in rule.selectors.iter().enumerate() {
+	fn add(&mut self, rule: &Rc<Rule>, selectors: &[CompiledSelector], values: &mut BloomValues) {
+		for (i, selector) in selectors.iter().enumerate() {
 			if !selector.never_matches() {
 				let i = u16::try_from(i).expect("fewer than 65536 selectors in a rule");
-				self.insert(rule, i, values);
+				self.insert(rule, i, selector, values);
 			}
 		}
 	}
@@ -940,8 +951,13 @@ impl SelectorIndex {
 	}
 
 	/// Files one selector of `rule` where [`CompiledSelector::filing`] says.
-	fn insert(&mut self, rule: &Rc<Rule>, selector: u16, values: &mut BloomValues) {
-		let compiled = &rule.selectors[usize::from(selector)];
+	fn insert(
+		&mut self,
+		rule: &Rc<Rule>,
+		selector: u16,
+		compiled: &CompiledSelector,
+		values: &mut BloomValues,
+	) {
 		let filter = compiled.ancestor_filter(values);
 		let roots = rule
 			.conditions
@@ -969,10 +985,11 @@ impl SelectorIndex {
 }
 
 impl RuleIndex {
-	fn add(&mut self, rule: &Rc<Rule>, values: &mut BloomValues) {
-		self.selectors.add(rule, values);
+	fn add(&mut self, rule: &Rc<Rule>, selectors: &[CompiledSelector], values: &mut BloomValues) {
+		self.selectors.add(rule, selectors, values);
 		if rule
 			.media
+			.as_ref()
 			.is_some_and(|m| m.max_width.is_some() || m.max_height.is_some())
 		{
 			self.viewport.push(Rc::clone(rule));
@@ -1027,6 +1044,7 @@ pub(super) fn media_changes(
 		.filter(|rule| {
 			rule
 				.media
+				.as_ref()
 				.is_some_and(|m| m.matches(before) != m.matches(now))
 		})
 		.peekable();
@@ -1037,7 +1055,7 @@ pub(super) fn media_changes(
 	let mut selectors = SelectorIndex::default();
 	let mut values = BloomValues::default();
 	for rule in flipped {
-		selectors.add(rule, &mut values);
+		selectors.add(rule, rule.selectors(), &mut values);
 	}
 	let mut bloom = Bloom::default();
 	bloom.ensure(values);
@@ -1173,18 +1191,18 @@ fn add_parsed(
 			groups.compile(styles, rule.conditions, component, &rule.selectors);
 		let (parsed, pending) = match rule.declarations {
 			css::CssList::Static(declarations) => (OnceCell::new(), Some(declarations)),
-			owned => (OnceCell::from(Parsed::new(owned, origin)), None),
+			owned => (OnceCell::from(Box::new(Parsed::new(owned, origin))), None),
 		};
 		let layer = rule
 			.layer
 			.map(|l| u32::try_from(l).expect("fewer than 2^32 layers in a sheet"));
 		let compiled = Rc::new(Rule {
-			selectors,
+			selectors: OnceCell::new(),
 			source: rule.selectors,
 			parsed,
 			compiled: pending,
 			noted: Cell::new(false),
-			media: rule.media,
+			media: rule.media.map(Box::new),
 			starting: rule.starting,
 			confined,
 			conditions,
@@ -1199,7 +1217,9 @@ fn add_parsed(
 		if pending.is_none() {
 			note(styles, &compiled);
 		}
-		styles.index.add(&compiled, &mut styles.deps.bloom_values);
+		styles
+			.index
+			.add(&compiled, &selectors, &mut styles.deps.bloom_values);
 		record.rules.push(compiled);
 	}
 	for mut keyframes in sheet.keyframes {
@@ -2009,6 +2029,11 @@ impl Document {
 			.map(|s| SheetInfo {
 				name:       &s.name,
 				rules:      s.rules.len(),
+				asked:      s
+					.rules
+					.iter()
+					.filter(|rule| rule.selectors.get().is_some())
+					.count(),
 				source:     &s.source,
 				file:       s.file.as_deref(),
 				user_agent: s.origin == SheetOrigin::UserAgent,
@@ -2103,7 +2128,7 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom, out: &mut
 				return;
 			};
 			let rule = &entry.rule;
-			let selector = &rule.selectors[usize::from(entry.selector)];
+			let selector = &rule.source[usize::from(entry.selector)];
 			note(&doc.styles, rule);
 			out.push(Matched {
 				rule: Rc::clone(rule),
@@ -2268,7 +2293,7 @@ mod tests {
 		for head in heads {
 			let matched = &doc.nodes[head].style.cache.matched;
 			for rule in rules {
-				let selector = &rule.selectors[0];
+				let selector = &rule.selectors()[0];
 				let indexed = matched.iter().find(|m| Rc::ptr_eq(&m.rule, rule));
 				assert_eq!(
 					indexed.map(|m| (m.specificity, m.pseudo)),

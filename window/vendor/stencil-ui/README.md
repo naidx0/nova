@@ -12,7 +12,14 @@ the kit's workspace here. `LICENSE` and `rustfmt.toml` are those of the kit.
 - The lists of a class begin with room for one and not for four (`one_more` in `style/matching.rs`): 0.4 MB. And once all sheets of
   a window are in, the table goes that only says while they come in which entries are there already (`sheets_are_in`): 0.7 MB.
 
-`start::tests::a_rule_of_the_sheets_has_no_room_for_what_it_does_not_ask_for` in `window/src` counts all of it.
+- The selectors of a rule are compiled when an element first asks for them (`Rule::selectors` in `style/sheet.rs`,
+  `CompiledSelector::again` in `style/matching.rs`), and no longer kept for each rule as it comes in. A window asks for some 200 of
+  5,713 after its start, and for some 280 with the settings open: 1.7 MB in 15,000 pieces.
+- What is read from the declarations of a rule, and its `@media`, lie behind a pointer (`Rule` in `style/sheet.rs`). With the
+  settings open 400 rules were read, and some thirty have an `@media`: 0.5 MB.
+
+`start::tests::a_rule_of_the_sheets_has_no_room_for_what_it_does_not_ask_for` in `window/src` counts all of it, and
+`a_rule_is_taken_apart_when_something_asks_for_it` beside it how many were asked for.
 
 - What only slides counts for the part around it as the way that it goes, and no longer as a whole circle as wide as it is
   (`slide_way` in `paint/emit.rs`), where that is less. The head of the window was drawn 250 points high for a tab that slid in it,

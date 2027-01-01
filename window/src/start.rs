@@ -1128,7 +1128,8 @@ mod tests {
     }
 
     /// Each rule of the sheets held room for what most of them never ask for, lists of one or two had room for four, and a table
-    /// stayed that is only needed while they come in: 3.4 MB in every window.
+    /// stayed that is only needed while they come in: 3.4 MB in every window. Then each had its selectors taken apart, and room for
+    /// what one in fourteen reads from its declarations: 2.3 MB more.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_rule_of_the_sheets_has_no_room_for_what_it_does_not_ask_for() {
@@ -1144,7 +1145,27 @@ mod tests {
         let with = holds() - before;
         let rules: usize = ui.sheets().iter().map(|it| it.rules).sum();
         println!("{with} bytes for {rules} rules");
-        assert!(with / rules < 1_050, "{} bytes for each of {rules} rules", with / rules);
+        assert!(with / rules < 600, "{} bytes for each of {rules} rules", with / rules);
+    }
+
+    /// Each of some thousand rules lay there taken apart for matching, and what a window shows asks for the parts of one in
+    /// fifteen: 1.4 MB in fourteen thousand pieces.
+    #[test]
+    fn a_rule_is_taken_apart_when_something_asks_for_it() {
+        let counts = |ui: &stencil_ui::Document| {
+            let all = ui.sheets();
+            (all.iter().map(|it| it.asked).sum::<usize>(), all.iter().map(|it| it.rules).sum::<usize>())
+        };
+        let (asked, rules) = counts(&super::paper());
+        assert_eq!(asked, 0, "of {rules} rules, and nothing stands on the page yet");
+        let mut s = crate::tests::Screen::new();
+        s.frame();
+        let start = counts(&s.window.ui);
+        s.general();
+        let settings = counts(&s.window.ui);
+        println!("{start:?} after a start, {settings:?} with the settings open");
+        assert!(start.0 > 0 && start.0 <= settings.0, "{start:?} {settings:?}");
+        assert!(settings.0 * 10 < settings.1, "{} of {} rules lie there taken apart", settings.0, settings.1);
     }
 
     /// Else what a window draws with would be missing, and it would wait for it.
