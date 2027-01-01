@@ -42,8 +42,8 @@ use parking_lot::Mutex;
 use windows::{
 	Win32::{
 		Foundation::{
-			CloseHandle, DXGI_STATUS_OCCLUDED, E_FAIL, HANDLE, HWND, S_OK, WAIT_EVENT, WAIT_OBJECT_0,
-			WAIT_TIMEOUT,
+			CloseHandle, DXGI_STATUS_OCCLUDED, E_FAIL, HANDLE, HWND, RECT, S_OK, WAIT_EVENT,
+			WAIT_OBJECT_0, WAIT_TIMEOUT,
 		},
 		Graphics::{
 			Direct3D11::ID3D11Texture2D,
@@ -55,7 +55,8 @@ use windows::{
 					DXGI_ALPHA_MODE, DXGI_ALPHA_MODE_IGNORE, DXGI_ALPHA_MODE_PREMULTIPLIED,
 					DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
 				},
-				DXGI_FRAME_STATISTICS, DXGI_MWA_NO_ALT_ENTER, DXGI_PRESENT, DXGI_PRESENT_ALLOW_TEARING, DXGI_PRESENT_TEST,
+				DXGI_ERROR_INVALID_CALL, DXGI_FRAME_STATISTICS, DXGI_MWA_NO_ALT_ENTER, DXGI_PRESENT,
+				DXGI_PRESENT_ALLOW_TEARING, DXGI_PRESENT_PARAMETERS, DXGI_PRESENT_TEST,
 				DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG,
 				DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT,
 				DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
@@ -69,7 +70,7 @@ use windows::{
 
 use super::{
 	Direct3D11,
-	context::Immediate,
+	context::{Immediate, corners},
 	device::Shared,
 	resources::{Texture, dxgi_format},
 	seal::Seal,
@@ -632,6 +633,7 @@ impl backend::Surface<Direct3D11> for Surface {
 			texture: swap.texture.clone(),
 			front: swap.front.clone(),
 			seal,
+			damage: None,
 		})
 	}
 
@@ -665,8 +667,12 @@ pub struct Drawable {
 	texture: Texture,
 	/// Nova: [`Swap::front`].
 	front:   Texture,
-	/// For an opaque frame in a chain that composites with alpha.
+	/// For an opaque frame in a chain that composites with alpha. Nova: unless
+	/// it is one by itself.
 	seal:    Option<Arc<Seal>>,
+	/// Nova: where it may differ from the one that was shown last (`None`:
+	/// anywhere).
+	damage:  Option<Vec<[u32; 4]>>,
 }
 
 impl Drawable {
@@ -708,6 +714,10 @@ impl backend::Drawable<Direct3D11> for Drawable {
 		self.texture.clone()
 	}
 
+	fn set_damage(&mut self, damage: Option<Vec<[u32; 4]>>) {
+		self.damage = damage;
+	}
+
 	fn held(&self) -> Option<u64> {
 		let holds = self.chain.holds.lock();
 		holds.front().copied().filter(|&frame| frame != 0)
@@ -719,6 +729,10 @@ impl backend::Drawable<Direct3D11> for Drawable {
 		}
 	}
 
+	fn is_opaque(&mut self) {
+		self.seal = None;
+	}
+
 	fn before(&self) -> Option<Texture> {
 		Some(self.front.clone())
 	}
@@ -727,15 +741,34 @@ impl backend::Drawable<Direct3D11> for Drawable {
 /// Presents `drawable`, as its surface paces it. Runs outside the backend's
 /// `immediate` mutex (`ID3D11Multithread` serializes DXGI against context
 /// calls) so a slow present never holds back other threads' stream writes.
+///
+/// Nova: Windows hears where it may differ from the one shown last. Then it
+/// composes no more than that, and passes no more on to another computer.
 pub(super) fn present(shared: &Shared, drawable: &Drawable) -> Result<(), Error> {
 	let chain = &drawable.chain;
 	let interval = chain.interval.load(Ordering::Relaxed);
 	let flags = DXGI_PRESENT(chain.flags.load(Ordering::Relaxed));
+	let damage = drawable.damage.iter().flatten();
+	let mut parts: Vec<RECT> = damage.map(|&part| corners(part)).collect();
+	let news = DXGI_PRESENT_PARAMETERS {
+		DirtyRectsCount: parts.len() as u32,
+		pDirtyRects: parts.as_mut_ptr(),
+		..Default::default()
+	};
 	// SAFETY: the swapchain's back buffer was rendered into by the work just
-	// replayed.
-	let code = unsafe { chain.raw.Present(interval, flags) };
+	// replayed, and the parts outlive the call. Told of none it takes all.
+	let mut code = unsafe { chain.raw.Present1(interval, flags, &raw const news) };
+	if code == DXGI_ERROR_INVALID_CALL && !parts.is_empty() {
+		// Nothing was shown. Whatever it has against the parts, it gets all.
+		parts.clear();
+		// SAFETY: as above.
+		code = unsafe { chain.raw.Present(interval, flags) };
+	}
 	#[cfg(test)]
-	chain.shown.lock().push((drawable.seal.is_some(), vec![]));
+	{
+		let parts = parts.iter().map(|it| [it.left, it.top, it.right, it.bottom]);
+		chain.shown.lock().push((drawable.seal.is_some(), parts.collect()));
+	}
 	chain.waited.store(false, Ordering::Release);
 	// Nova: each buffer moved up by one then. With any other answer nobody
 	// says whether they did.
