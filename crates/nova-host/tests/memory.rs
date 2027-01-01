@@ -259,6 +259,8 @@ async fn a_kill_in_the_middle_leaves_the_thread_as_it_was() {
     let (folder, mut host, mut w, thing) = desk().await;
     w.say(thing, "full 50\nsay One").await;
     w.ended(thing, 1).await;
+    // A computer with much to do gets to the stop only when the agent is through long ago.
+    std::fs::write(folder.path().join("shortens-long"), "").unwrap();
     w.ok(Act::Shorten { thing }).await;
     w.until("the agent does it, and one sees it", |w| asked(&folder) == 1 && w.busy(thing)).await;
     host.kill_and_start();

@@ -22,7 +22,7 @@
 //! `behind`, `run`, `ran`, `read`, `say`, and at the end `done` or `fail` with what it reports),
 //! `used <minutes> <percent> <minutes left>` (so much of that stretch of its plan is used),
 //! `offers <words>` (what the person could say next, a moment after the end, when somebody wants to know),
-//! `answers <model>` (from now on that one does), `full <percent>` (so full is its memory now), `shorten` (makes it a tenth of that, as it does when it is told to),
+//! `answers <model>` (from now on that one does), `full <percent>` (so full is its memory now), `shorten` (makes it a tenth of that, as it does when it is told to, and is at it for as long as there is a file `shortens-long` beside the log),
 //! `thinks` (it does, without a word of it), `again <ms> <n> <m> <why>` (its request got no answer and is sent once more after
 //! that long, the nth time of m; all of it can be left out).
 //!
@@ -1486,6 +1486,9 @@ impl Talk {
                     self.tell(Event::Shortens(true)).await?;
                     // Less than `--quick` lets it be silent.
                     self.rest(Some(250)).await?;
+                    while self.log.0.with_file_name("shortens-long").exists() {
+                        self.rest(Some(20)).await?;
+                    }
                     self.tell(Event::Shortens(false)).await?;
                     self.used = (self.used / 10).max(LEAST);
                     if rest == "unseen" {
