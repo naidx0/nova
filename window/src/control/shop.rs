@@ -143,7 +143,7 @@ pub struct Stood {
 }
 
 fn holds_now(nova: &Nova, page: &Page) -> Stood {
-    let (d, over, apart) = (&nova.desk, carries::any(nova), skills::are_apart(&nova.desk));
+    let (d, over, apart) = (&nova.desk, carries::any(nova), skills::would_help(&nova.desk));
     let lacks = if round::of_all(nova) { vec![] } else { page.connected.lacks(d) };
     let before = [also(page, &lacks), whole::first(&lacks)].into_iter().flatten().filter(|_| lacks.len() > 1).collect();
     let all: Vec<_> = (0..GROUPS.len()).flat_map(|group| of(d, page, group)).collect();

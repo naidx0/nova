@@ -546,6 +546,14 @@ pub fn are_apart(d: &Desk) -> bool {
     d.own_skills().is_some_and(|own| !own.skills.is_empty())
 }
 
+/// What "Not now" beside them is kept under.
+const OWN: &str = "skills";
+
+/// The same, as long as one wants to hear of it on the first page. The table of the skills always has them.
+pub fn would_help(d: &Desk) -> bool {
+    are_apart(d) && !d.needs_it_not(OWN)
+}
+
 /// Of which agents those are that can come, and which they are.
 fn apart(d: &Desk) -> Option<(String, String)> {
     let own = d.own_skills()?;
@@ -577,19 +585,25 @@ fn stay(doc: &mut Document, at: NodeId, d: &Desk) -> NodeId {
     ui!(retain doc, at => <div>for (name, why) in stays.iter(), key = name.clone() { <p class="skills-trouble">{format!("{name} did not come. {why}")}</p> }</div>)
 }
 
-/// On the first page, among what would help.
+/// On the first page, among what would help. Where none can come, only which ones and why.
 pub fn next(doc: &mut Document, at: NodeId, d: &Desk) -> NodeId {
-    let all = apart(d);
+    let (all, over) = (apart(d), d.needs_it_not(OWN));
+    let says = match &all {
+        // It goes as soon as the pointer has left.
+        _ if over => Some(("Skills".into(), "Not offered again".into())),
+        Some((agents, names)) => Some((format!("Skills of {agents}"), format!("All agents would have {names}"))),
+        None => None,
+    };
     ui!(retain doc, at =>
         <div class="own-skills">
-            if let Some((agents, names)) = &all {
-                <div id="next-skills" class="shop-need" role="group" aria-label="Skills">
-                    <i class="shop-sign"><i:{Icon::Skill}/></i>
-                    <span class="shop-what"><b class="fades">{format!("Skills of {agents}")}</b><span class="fades">{format!("All agents would have {names}")}</span></span>
-                    {|doc: &mut Document, at| brings(doc, at, d)}
-                </div>
-            }
-            {|doc: &mut Document, at| stay(doc, at, d)}
+            <div id="next-skills" class="shop-need" role="group" aria-label="Skills">
+                <i class="shop-sign"><i:{Icon::Skill}/></i>
+                if let Some((name, what)) = &says { <span class="shop-what"><b class="fades">{name}</b><span class="fades">{what}</span></span> }
+                else { <div class="shop-what">{|doc: &mut Document, at| stay(doc, at, d)}</div> }
+                if all.is_some() && !over { <span>{|doc: &mut Document, at| brings(doc, at, d)}</span> }
+                if !over { <button id="next-not-skills" class="icon small" title="Not now" aria-label="Not now: skills" on:click={press(|n| links(n, |_, d| d.needs_not(OWN)))}><i:x/></button> }
+            </div>
+            if all.is_some() && !over { <div>{|doc: &mut Document, at| stay(doc, at, d)}</div> }
         </div>
     )
 }
