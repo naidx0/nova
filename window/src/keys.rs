@@ -40,12 +40,12 @@ pub fn escapes(doc: &mut Document, thing: ThingId) {
 pub fn listen(doc: &mut Document) {
     let root = doc.root();
     // Before anything hears the key: a menu closes itself, and is gone when the same Escape comes here.
-    let over = Rc::new(Cell::new(false));
+    let over = Rc::new(Cell::new((false, false)));
     let lies = over.clone();
     let down = Rc::new(Cell::new(None));
     let up = down.clone();
     doc.on_capture_event(root, EventKind::KeyDown, move |doc, ev| {
-        lies.set(doc.top_layer().is_some());
+        lies.set((doc.top_layer().is_some(), control::settings_on_top(doc)));
         let was = down.replace(ev.key.map(|key| (key, doc.now)));
         let held = was.is_some_and(|(key, at)| Some(key) == ev.key && doc.now - at < HELD);
         doc.set_state(doc.root(), Held(held));
@@ -54,7 +54,10 @@ pub fn listen(doc: &mut Document) {
         let held = is_held(doc);
         let from = doc.take_state::<Escapes>(doc.root()).filter(|_| !held);
         // What lies over the window closes first, and the kit does that.
-        if ev.key == Some(Key::Escape) && over.get() {
+        if let (Some(Key::Escape), (true, settings)) = (ev.key, over.get()) {
+            if settings {
+                control::settings::leaves_what_was_found(doc, ev);
+            }
             return;
         }
         let paged = pages::paged(doc);

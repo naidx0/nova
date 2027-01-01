@@ -18,15 +18,14 @@ pub enum Step {
     Allows,
     Computer,
     Phone,
-    Work,
 }
 
-use Step::{Agent, Allows, Bookmarks, Computer, Passwords, Phone, Services, Work};
+use Step::{Agent, Allows, Bookmarks, Computer, Passwords, Phone, Services};
 
 /// As the cards stand there.
-pub const ALL: [Step; 8] = [Agent, Bookmarks, Passwords, Services, Allows, Computer, Phone, Work];
-/// Which one is next.
-const NEXT: [Step; 8] = [Agent, Bookmarks, Computer, Allows, Services, Passwords, Phone, Work];
+pub const ALL: [Step; 7] = [Agent, Bookmarks, Passwords, Services, Allows, Computer, Phone];
+/// Which one is next. Nobody works without a service, and many have one computer.
+const NEXT: [Step; 7] = [Agent, Bookmarks, Services, Computer, Allows, Passwords, Phone];
 
 impl Step {
     /// For the code, and for what is kept.
@@ -39,7 +38,6 @@ impl Step {
             Allows => "allows",
             Computer => "computer",
             Phone => "phone",
-            Work => "work",
         }
     }
 }
@@ -131,8 +129,8 @@ impl Desk {
 
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Steps {
-    how: [How; 8],
-    later: [bool; 8],
+    how: [How; 7],
+    later: [bool; 7],
 }
 
 impl Steps {
@@ -156,9 +154,10 @@ impl Steps {
         ALL.into_iter().filter(|it| self.is_open(*it)).count()
     }
 
-    /// How many there are, and how many of them are answered: done, on their way, or not wanted.
+    /// How many are answered, which is done, on their way, or not wanted, and how many there are. What nobody knows asks for
+    /// nothing and is not done, so it is in neither.
     pub fn far(&self) -> (usize, usize) {
-        let all = self.how.iter().filter(|it| **it != How::Not).count();
+        let all = self.how.iter().filter(|it| !matches!(it, How::Not | How::Unknown)).count();
         (all - self.open(), all)
     }
 
@@ -193,10 +192,10 @@ mod tests {
 
     #[test]
     fn the_next_one_is_the_first_that_is_open_or_the_one_that_was_pressed() {
-        let steps = Steps::new(&Kept::default(), all(&[Services, Computer, Work]));
-        assert_eq!((steps.next(None), steps.open(), steps.mark()), (Some(Computer), 3, Some(Mark::Open)));
-        assert_eq!(steps.next(Some(Work)), Some(Work));
-        assert_eq!(steps.next(Some(Bookmarks)), Some(Computer), "that one is done meanwhile");
+        let steps = Steps::new(&Kept::default(), all(&[Services, Computer, Phone]));
+        assert_eq!((steps.next(None), steps.open(), steps.mark()), (Some(Services), 3, Some(Mark::Open)));
+        assert_eq!(steps.next(Some(Phone)), Some(Phone));
+        assert_eq!(steps.next(Some(Bookmarks)), Some(Services), "that one is done meanwhile");
     }
 
     #[test]
@@ -239,5 +238,6 @@ mod tests {
             _ => How::Not,
         });
         assert_eq!(steps.far().0, 0, "nothing was done or put off");
+        assert_eq!(steps.far().1, steps.open(), "and what is left is the same number wherever it stands");
     }
 }
