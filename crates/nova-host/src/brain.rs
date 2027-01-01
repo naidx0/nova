@@ -2170,6 +2170,15 @@ pub struct Change {
 mod tests {
     use super::*;
 
+    /// A mailbox gives many at once. Each of those that say no time asked the clock for itself, and when that went on in between
+    /// the last of them stood on top.
+    #[test]
+    fn letters_without_a_time_that_come_together_came_at_one_moment() {
+        let one = json!({"id": "1", "subject": "Plums", "text": "They are ripe."});
+        let all = letters_in(&json!({"mail": vec![one; 20_000]}));
+        assert!(all.len() == 20_000 && all.iter().all(|it| it.at == all[0].at));
+    }
+
     /// The store was read, then the session went, and only then it is written here. Who asked from the project where it was
     /// neither gets it now, nor an answer that began before.
     #[test]
