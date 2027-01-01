@@ -497,6 +497,9 @@ pub enum Get {
     Skills(WorkspaceId),
     /// Which of them the person can take away, and which were. Git is asked for it, so it comes by itself.
     SkillWays(WorkspaceId),
+    /// Those that lie only where one agent keeps its own, looked for now. What is named here comes to all agents first.
+    /// Only for the owner.
+    OwnSkills(Vec<String>),
     /// What is used of the plans, asked now and not after a turn. Only for the owner.
     Plans,
     /// How fast each model was here lately. Only for the owner.
@@ -735,6 +738,7 @@ pub enum Got {
     Slashes(Vec<Slash>),
     Skills(Vec<crate::Skill>),
     SkillWays(crate::SkillWays),
+    OwnSkills(crate::OwnSkills),
     SkillLinks(Vec<crate::SkillLink>),
     Plans(Vec<Used>),
     Paces(Vec<Pace>),

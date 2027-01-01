@@ -3,6 +3,7 @@ mod carries;
 pub(crate) mod facts;
 pub(crate) mod gone;
 mod link;
+mod own;
 use crate::{Host, tools};
 use granit_parser::{Event, Parser};
 use nova_agents::SkillFile;

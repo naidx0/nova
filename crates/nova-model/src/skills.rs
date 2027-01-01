@@ -68,6 +68,24 @@ pub struct SkillGone {
     pub until: Ms,
 }
 
+/// Skills that lie where one agent keeps its own, so that the others do not have them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnSkills {
+    pub skills: Vec<OwnSkill>,
+    /// Those that were to come and did not, each with why, in one line for the person.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stays: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnSkill {
+    /// Its folder there.
+    pub key: String,
+    pub agents: Vec<String>,
+    pub name: String,
+    pub description: String,
+}
+
 /// What the person saw before adding one folder. The tree id pins its contents even if the branch moves.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillLink {

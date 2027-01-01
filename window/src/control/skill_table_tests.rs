@@ -423,3 +423,41 @@ fn pictures_of_forty_skills() {
     s.over(it);
     s.shots("forty-over", &[(1440.0, 900.0)], 300.0);
 }
+
+/// Skills that lie only where one agent keeps its own come to all with one press, and one that stays says why.
+#[test]
+fn skills_that_only_one_agent_has_come_over_with_one_press() {
+    let mut s = Screen::with(|data| {
+        cookbook::open(data);
+        cookbook::put(data, "deploy", "Bring the site online and look at it");
+        for (place, name) in [(".claude/skills", "letters"), (".claude/skills", "pays"), (".codex/skills", "tables")] {
+            let folder = data.join(place).join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            let words = format!("---\nname: {name}\ndescription: About {name}\n---\n\nDo it.\n");
+            std::fs::write(folder.join("SKILL.md"), words).unwrap();
+        }
+        let key = format!("ghp_{}", "a1B2c3D4".repeat(5));
+        std::fs::write(data.join(".claude/skills/pays/notes.md"), key).unwrap();
+    });
+    let work = s.folder().join("shop");
+    std::fs::create_dir_all(&work).unwrap();
+    let folder = Some(work.to_string_lossy().into_owned());
+    s.window.nova.act(|d| d.make_project(0, "Shop", folder));
+    s.press("#settings");
+    s.press("#to-connections");
+    s.until("what only some agents have", |s| {
+        s.says(".shop-side").contains("Only in Claude Code and Codex: letters, pays and tables")
+    });
+    shows_skills(&mut s);
+    assert_eq!(names(&s), ["deploy"], "nothing came by itself");
+    s.press("#skills-over");
+    s.until("they are here", |s| names(s) == ["deploy", "letters", "tables"]);
+    s.until("one stays, and why", |s| s.says(".skills-ends").contains("pays: A key is in it"));
+    assert!(s.all("#skills-over").is_empty(), "nothing more to bring");
+}
+
+fn shows_skills(s: &mut Screen) {
+    s.press("#skills");
+    s.until("the table", |s| !names(s).is_empty());
+    s.run(300.0);
+}

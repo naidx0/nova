@@ -350,9 +350,10 @@ fn get_kind(get: &Get) -> usize {
         Get::Carry(_) => 40,
         Get::Holds => 41,
         Get::Passwords(_) => 42,
+        Get::OwnSkills(_) => 43,
     }
 }
-const GETS: usize = 43;
+const GETS: usize = 44;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -413,6 +414,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
             2 => AskPasswords::Leave(id),
             _ => AskPasswords::Says { id, gives: Some(Gives::Count(1)) },
         }),
+        43 => Get::OwnSkills(vec!["notes".into()]),
         _ => Get::Unknown(json!({"people": {"thing": id}})),
     }
 }
