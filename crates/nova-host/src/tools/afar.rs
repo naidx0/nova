@@ -120,6 +120,9 @@ struct Kept {
     host: HostId,
     thing: ThingId,
     is: ToDo,
+    /// Of a press on Stop: orders that it takes back and that were perhaps there already.
+    #[serde(default)]
+    perhaps: Vec<Uuid>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -392,13 +395,17 @@ fn orders_for(w: &Write, thing: ThingId) -> Result<Vec<(Uuid, Kept)>> {
     Ok(all)
 }
 
-/// Keeps an order for that computer. They sort by the time they were made, also when the clock went back.
 fn wants(w: &mut Write, host: HostId, thing: ThingId, is: ToDo) -> Result<()> {
+    goes_out(w, &Kept { host, thing, is, perhaps: vec![] })
+}
+
+/// Keeps an order for that computer. They sort by the time they were made, also when the clock went back.
+fn goes_out(w: &mut Write, order: &Kept) -> Result<()> {
     let (mut id, last) = (Uuid::now_v7(), w.all_kept::<Kept>(ORDERS)?.pop());
     if let Some((last, _)) = last.filter(|it| it.0 >= id) {
         id = Uuid::from_u128(last.as_u128() + 1);
     }
-    w.keep(ORDERS, id, Some(&Kept { host, thing, is }))
+    w.keep(ORDERS, id, Some(order))
 }
 
 /// When that was, by the clock of this computer.
@@ -425,6 +432,15 @@ fn works_on(is: &ToDo) -> bool {
     }
 }
 
+/// The message that it brings there.
+fn brings_words(is: &ToDo) -> Option<ItemId> {
+    match is {
+        ToDo::Say(says) => Some(says.item),
+        ToDo::Act(act) if let Act::Say { item, .. } = &**act => Some(*item),
+        _ => None,
+    }
+}
+
 /// The work that this one was at when its computer said so last. Nothing: that one does not count.
 fn task(it: &Far) -> Option<u32> {
     it.row.as_ref().map(|it| it.task).filter(|it| *it > 0)
@@ -434,16 +450,14 @@ fn task(it: &Far) -> Option<u32> {
 /// there for whoever pressed it. `with`: what the same press takes back.
 fn wants_stop(w: &mut Write, it: &Far, thing: ThingId, turn: bool, task: Option<u32>, with: &[ItemId]) -> Result<()> {
     let waits: Vec<_> = orders_for(w, thing)?.into_iter().filter(|(_, it)| works_on(&it.is)).collect();
-    // One of these can be at work there already, and the Stop is for that too.
-    let says = |it: &Kept| match &it.is {
-        ToDo::Say(says) => Some(says.item),
-        ToDo::Act(act) if let Act::Say { item, .. } = &**act => Some(*item),
-        _ => None,
-    };
-    let task = task.filter(|_| waits.iter().all(|it| says(&it.1).is_some()));
-    let with = with.iter().copied().chain(waits.iter().filter_map(|it| says(&it.1))).collect();
+    // One of these can be at work there already, and the Stop is for that too. Not one that was written when nobody got there.
+    let stayed = |id: &Uuid| it.on.away.zip(made(*id)).is_some_and(|(since, at)| at > since);
+    let perhaps = waits.iter().map(|it| it.0).filter(|id| !stayed(id)).collect();
+    let task = task.filter(|_| waits.iter().all(|it| brings_words(&it.1.is).is_some()));
+    let with = with.iter().copied().chain(waits.iter().filter_map(|it| brings_words(&it.1.is))).collect();
     let instead = waits.into_iter().map(|it| it.0).collect();
-    wants(w, it.on.host.id, thing, ToDo::Stop { thing, instead, all: false, turn, task, with })
+    let is = ToDo::Stop { thing, instead, all: false, turn, task, with };
+    goes_out(w, &Kept { host: it.on.host.id, thing, is, perhaps })
 }
 
 /// It stops there with all that it started there, also when it rests itself. False: it works here.
@@ -514,16 +528,19 @@ fn shows(w: &mut Write, thing: ThingId, far: &Far) -> Result<()> {
     }
     let (mut goes, mut old) = (false, false);
     let waits = orders_for(w, thing)?;
-    let mut left = HashSet::new();
+    let (mut left, mut perhaps) = (HashSet::new(), HashSet::new());
     for (_, it) in &waits {
         if let ToDo::Stop { instead, .. } = &it.is {
             left.extend(instead.iter().copied());
+            perhaps.extend(it.perhaps.iter().copied());
         }
     }
-    // What a Stop takes back went out perhaps, and then it is at work there, unless nobody got there any more when it was made.
-    let perhaps = |id: &Uuid| far.on.away.zip(made(*id)).is_none_or(|(since, at)| at <= since);
-    if !row.busy() && waits.iter().any(|(id, _)| left.contains(id) && perhaps(id)) {
-        row.mark = Mark::Working { work: Work::Think };
+    // Until these words are here with its row, they are perhaps being worked on there, and the Stop is for that.
+    for (_, it) in waits.iter().filter(|it| perhaps.contains(&it.0)) {
+        let came = brings_words(&it.is).map_or(Ok(true), |it| Ok::<_, Error>(w.item(it)?.is_some()))?;
+        if !came && !row.busy() && shut(far).is_none() {
+            row.mark = Mark::Working { work: Work::Think };
+        }
     }
     for (id, it) in waits {
         match it.is {
@@ -3305,6 +3322,10 @@ pub fn place(on: Option<&On>) -> Option<String> {
 /// `busy`: it worked until now.
 pub(super) fn stays_as(w: &mut Write, thing: ThingId, busy: bool) -> Result<()> {
     let (Some(it), Some(row)) = (far(w, thing)?, w.thing(thing)?) else { return Ok(()) };
+    // Also where Stop was pressed on it before.
+    for (id, order) in orders_for(w, thing)?.into_iter().filter(|it| !it.1.perhaps.is_empty()) {
+        w.keep(ORDERS, id, Some(&Kept { perhaps: vec![], ..order }))?;
+    }
     let copy = it.row.as_ref().and_then(|it| it.copy.clone());
     keeps(w, thing, &Far { row: Some(Thing { copy, ..row }), ends: busy && it.begun, ..it })
 }
