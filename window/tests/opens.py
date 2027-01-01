@@ -6,13 +6,14 @@
 Without a graphics card Windows translates a drawing program when something is first drawn with it. That falls into the first opening
 of a thing and not into the second one. For each thing, in a window that was just started: `first` is from the press to the first
 picture that changed, `still` the longest that two pictures lie apart until it stands there. Milliseconds, the middle of all rounds
-and the worst. Then the same once more in the same window. A picture counts when the card was ready with it.
+and the worst. Then the same once more in the same window. `first` is read from the window on the screen, `still` from the moments at
+which the program handed its pictures over. Without a screen (session 0, see `starts.py`) both are when the card was ready with one.
 """
-import argparse, contextlib, json, os, pathlib, shutil, statistics, sys, tempfile, time, traceback
+import argparse, contextlib, json, os, pathlib, shutil, statistics, sys, tempfile, threading, time, traceback
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from hidden import Control
-from starts import Program, ends
+from starts import SAME, SCREEN, Program, apart, ends
 
 FENCE = "```"
 DIAGRAM = f"say The order.\\n\\n{FENCE}mermaid\\nflowchart LR\\nA[Order] -->|pays| B{{Paid once?}}\\nB -->|yes| C[Sent]\\nB -->|no| D[Back]\\n{FENCE}\\n\\nOver."
@@ -38,6 +39,27 @@ def pictures(win):
     return out
 
 
+def opened(win, shown, line, thing, press, there):
+    """(first, still) of one press. What comes after its movement is not part of it: a caret, a number in the footer."""
+    said, shots, had = [], [], win.shot(by_itself=False) if SCREEN else pictures(win)
+    at = time.time() * 1000
+    # Beside it, for the answer comes when it is already there.
+    hand = threading.Thread(target=lambda: said.append(line(press)))
+    hand.start()
+    while (now := time.time() * 1000 - at) < 1500:
+        if SCREEN: shots.append((win.shot(by_itself=False), time.time() * 1000 - at))
+        else: time.sleep((1500 - now) / 1000)
+    hand.join(30)
+    if not said or not said[0].get("ok"): raise SystemExit(f"{press}: {said}")
+    if not any(it["rect"][2] > 0 for it in line(f"tree {there}").get("nodes") or []): raise SystemExit(f"{thing}: {there} is not there. {str(line('tree .pane.on'))[:1500]}")
+    handed = [float(it) * 1000 for it in shown.read_text().split()] if SCREEN else pictures(win)
+    came = [it - at for it in handed if it > at]
+    first = next((seen for it, seen in shots if apart(had, it) >= SAME), None) if SCREEN else next(iter(came), None)
+    if not came or first is None: raise SystemExit(f"{thing}: no picture, {len(shots)} looks, {len(came)} handed over")
+    moves = [it for it in came if it < 700] or came[:1]
+    return first, max(b - a for a, b in zip([0, *moves], moves))
+
+
 def begun(program):
     """A session with a diagram, and one without that stands in front."""
     win = program.start("opens")
@@ -57,21 +79,13 @@ def begun(program):
 def opens(program):
     """{(thing, turn): (first, still)} of one window."""
     win, out = program.start("opens"), {}
+    shown = program.frames.with_suffix(".shown")
     try:
         time.sleep(4)
         line = Control(win.port)
         for turn in ("once", "again"):
             for thing, (press, there, shuts) in THINGS.items():
-                pictures(win)
-                at = time.time() * 1000
-                says(line, press)
-                time.sleep(1.5)
-                came = [it - at for it in pictures(win) if it > at]
-                if not any(it["rect"][2] > 0 for it in line(f"tree {there}").get("nodes") or []): raise SystemExit(f"{thing}: {there} is not there. {str(line('tree .pane.on'))[:1500]}")
-                if not came: raise SystemExit(f"{thing}: no picture")
-                # What comes after its movement is not part of it: a caret, a number in the footer.
-                moves = [it for it in came if it < 700] or came[:1]
-                out[thing, turn] = (came[0], max(b - a for a, b in zip([0, *moves], moves)))
+                out[thing, turn] = opened(win, shown, line, thing, press, there)
                 says(line, shuts)
                 time.sleep(1.2)
         return out
