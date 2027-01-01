@@ -241,6 +241,24 @@ fn what_a_site_ends_with_the_browser_lasts_for_me_whatever_it_is_called() {
     }
 }
 
+/// The last page of mine can have its hands full when I close it, and on a slow computer each takes its time. What other sites
+/// keep only as long as the browser is open must be there afterwards: I closed a page, and Nova is open.
+#[cfg(windows)]
+#[test]
+fn a_last_page_that_is_slow_to_go_signs_me_out_nowhere() {
+    let (_data, w) = world();
+    // An agent works on, so the engine stays.
+    w.open_as(ACCOUNT, "/plans");
+    let first = w.open_as(Profile::Mine, "/quiet");
+    let last = w.open_as(Profile::Mine, "/slow-to-go");
+    w.pages.close(first);
+    w.until("its work", || w.heard(last, |n| *n == News::Title("works".into())));
+    w.pages.close(last);
+    w.wait(Duration::from_secs(5));
+    let page = w.open_as(Profile::Mine, "/me");
+    assert_eq!(w.does(page, r#"return read("css=#who")"#), "room=8c1");
+}
+
 /// The person signs in where they are asked to, and does not think of whose page it is.
 #[cfg_attr(windows, test)]
 fn who_signs_in_on_a_page_of_an_agent_is_signed_in_everywhere() {

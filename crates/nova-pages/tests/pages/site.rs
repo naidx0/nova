@@ -550,6 +550,8 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         "/session-check" => ("Cache-Control: no-store\r\n".into(), format!("<title>{}</title>", sid(cookie))),
         "/mail" => page("<form action=/me><label>Search <input name=q></label></form><textarea></textarea><script>const t=document.querySelector('textarea');t.value='from before';t.dispatchEvent(new Event('input',{bubbles:true}))</script>"),
         "/hangs" => page("<h1>There</h1><img src=/never>"),
+        // It has its hands full for a while, from a moment after it said so.
+        "/slow-to-go" => page("<h1>There</h1><script>setTimeout(()=>{document.title='works';setTimeout(()=>{const end=performance.now()+2500;while(performance.now()<end);},100)},300)</script>"),
         "/large" => page("<h1>Large</h1><script>window.kept=new Uint8Array(3e8);for(let i=0;i<kept.length;i+=512)kept[i]=Math.random()*255</script>"),
         "/me" => page(&format!("<h1 id=who>{}</h1>", if cookie.is_empty() { "nobody" } else { cookie })),
         // A real door: a name and a password that have to be right, and a session that ends with the browser.
