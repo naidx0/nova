@@ -121,9 +121,10 @@ fn act_kind(act: &Act) -> usize {
         Act::Board { .. } => 74,
         Act::StartNow { .. } => 75,
         Act::KeepJob { .. } => 76,
+        Act::Bring { .. } => 77,
     }
 }
-const ACTS: usize = 77;
+const ACTS: usize = 78;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -301,6 +302,10 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         60 => {
             Act::SendAgainWith { item: ItemId(id), pick: Pick { agent: "pretend".into(), model: None, effort: None } }
         }
+        77 => {
+            let (agent, session, folder) = ("claude".into(), SECRET.into(), text());
+            Act::Bring { id: thing, agent, session, folder, size: 1, ask: None }
+        }
         _ => Act::Unknown(json!({"grant": {"id": id, "may": "everything"}})),
     }
 }
@@ -350,10 +355,12 @@ fn get_kind(get: &Get) -> usize {
         Get::Carry(_) => 40,
         Get::Holds => 41,
         Get::Passwords(_) => 42,
-        Get::Online => 43,
+        Get::Picture { .. } => 43,
+        Get::Sessions => 44,
+        Get::Online => 45,
     }
 }
-const GETS: usize = 44;
+const GETS: usize = 46;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -374,7 +381,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         34 => Get::SkillWays(WorkspaceId(id)),
         39 => Get::Held,
         41 => Get::Holds,
-        43 => Get::Online,
+        45 => Get::Online,
         11 => Get::SkillLinks { workspace: WorkspaceId(id), link: "https://github.com/example/notes".into() },
         12 => Get::Plans,
         13 => Get::Paces,
@@ -397,6 +404,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         31 => Get::LibraryAfter(0, PieceId(id)),
         30 => Get::Showed { thing: own, id: ItemId(id) },
         28 => Get::Runs { thing: own, id, command: format!("echo {SECRET}") },
+        43 => Get::Picture { thing: own, name: "secret.txt".into(), dots: [720, 300] },
         29 => Get::Seen { thing: own, item: ItemId(id) },
         32 => Get::Renew("pretend".into()),
         33 => Get::Given,
@@ -415,6 +423,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
             2 => AskPasswords::Leave(id),
             _ => AskPasswords::Says { id, gives: Some(Gives::Count(1)) },
         }),
+        44 => Get::Sessions,
         _ => Get::Unknown(json!({"people": {"thing": id}})),
     }
 }

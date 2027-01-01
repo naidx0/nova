@@ -3,7 +3,7 @@
 use super::Action;
 use nova_desk::{Desk, Is, Reach, words};
 use nova_model::{
-    Down, Get, Got, ItemId, ThingId, Up,
+    Down, FilePiece, Get, Got, ItemId, No, NoCode, ThingId, Up,
     changes::{AskChanges, GotChanges, Holds, Paper},
     files::FileKind,
     rooms::SharedIs,
@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 
 /// The desk numbers its own questions from one, the wake check uses zero.
 const COPIES: u64 = 1 << 41;
+/// As large as a picture of an answer comes over the link for the whole screen, in dots.
+const SCREEN: [u32; 2] = [2_400, 1_560];
 /// More than anybody reads on a phone.
 const WORDS: usize = 200_000;
 
@@ -19,6 +21,8 @@ enum Asked {
     Copy(ThingId, ItemId),
     /// As the agent wrote it, and the line it spoke of.
     File(ThingId, Option<u32>),
+    /// A picture that an answer names, by the same question as the small one in its place: so it is the same picture.
+    Shot(ThingId, String),
 }
 
 /// A talk can stay in front after a different computer takes over the link.
@@ -29,7 +33,7 @@ pub(super) fn on_page(desk: &Desk, thread: ThingId) -> bool {
 impl Asked {
     /// It can still be looked at.
     fn stands(&self, desk: &Desk) -> bool {
-        let (Self::Copy(thread, _) | Self::File(thread, _)) = *self;
+        let (Self::Copy(thread, _) | Self::File(thread, _) | Self::Shot(thread, _)) = *self;
         if !on_page(desk, thread) || desk.computer_at("web").is_none_or(|c| c.reach != Reach::Here) {
             return false;
         }
@@ -42,6 +46,8 @@ impl Asked {
 #[derive(Default)]
 pub struct Reading {
     waiting: Option<(u32, Asked)>,
+    /// The picture is not made smaller there, so it is read as a file.
+    then: Option<Up>,
     reply: Option<Value>,
 }
 
@@ -51,7 +57,12 @@ impl Reading {
             Action::Read { thread, item, request } => {
                 (request, Asked::Copy(thread, item), Get::Shared { thing: thread, id: item })
             }
-            Action::Look { thread, file, request } => {
+            Action::Look { thread, file, request, shot: Some(true) } => {
+                let name = words::file_link(&file).0;
+                let get = Get::Picture { thing: thread, name: name.clone(), dots: SCREEN };
+                (request, Asked::Shot(thread, name), get)
+            }
+            Action::Look { thread, file, request, .. } => {
                 let (path, line) = words::file_link(&file);
                 (request, Asked::File(thread, line), Get::Changes(AskChanges::File { thing: thread, path }))
             }
@@ -60,8 +71,13 @@ impl Reading {
         if !asked.stands(desk) {
             return None;
         }
-        (self.waiting, self.reply) = (Some((request, asked)), None);
+        *self = Self { waiting: Some((request, asked)), ..Self::default() };
         Some(Up::Get { id: COPIES + u64::from(request), get })
+    }
+
+    /// What is to be asked after an answer.
+    pub fn then(&mut self) -> Option<Up> {
+        self.then.take()
     }
 
     pub fn hear(&mut self, down: &Down) -> bool {
@@ -75,10 +91,26 @@ impl Reading {
         if let Some((request, asked)) = &self.waiting
             && *id == COPIES + u64::from(*request)
         {
+            if let Asked::Shot(thing, name) = asked {
+                let path = match got {
+                    // It says which one it is, wherever a file of this name lies too.
+                    Ok(Got::File(FilePiece { piece, path, .. })) if piece.is_empty() => Some(path),
+                    // An engine from before the question for a picture.
+                    Err(No { code: NoCode::Invalid, .. }) => Some(name),
+                    _ => None,
+                };
+                if let Some(path) = path.cloned() {
+                    let (thing, request) = (*thing, *request);
+                    self.then = Some(Up::Get { id: *id, get: Get::Changes(AskChanges::File { thing, path }) });
+                    self.waiting = Some((request, Asked::File(thing, None)));
+                    return true;
+                }
+            }
             let mut reply = match (got, asked) {
                 (Ok(Got::Shared(words)), Asked::Copy(..)) => json!({"text":words}),
                 (Ok(Got::Changes(GotChanges::File(it))), Asked::File(_, line)) => file(it, *line),
-                (Err(no), Asked::File(..)) => json!({"says":no.words}),
+                (Ok(Got::File(it)), Asked::Shot(..)) => json!({"picture":it.piece}),
+                (Err(no), Asked::File(..) | Asked::Shot(..)) => json!({"says":no.words}),
                 _ => json!({"text":null}),
             };
             reply["request"] = json!(request);
@@ -140,6 +172,33 @@ mod tests {
         assert!(!copy.hear(&Down::Bye { words: "Away".into() }));
         assert!(copy.hear(&reply(COPIES + 3)));
         assert!(copy.waiting.is_none() && copy.reply.is_none(), "a reply from before the break");
+    }
+
+    /// By the same question as the small one. What is not made smaller there is read as the file that the engine found, and
+    /// from an engine before that question by its name.
+    #[test]
+    fn a_picture_of_an_answer_that_is_not_made_smaller_is_read_as_that_file() {
+        let thread = ThingId(Default::default());
+        let id = COPIES + 4;
+        let piece =
+            |piece: &str| FilePiece { path: "/work/a.gif".into(), written: 0, size: 3, at: 0, piece: piece.into() };
+        let waits = || Reading { waiting: Some((4, Asked::Shot(thread, "a.gif".into()))), ..Reading::default() };
+        let old = No { code: NoCode::Invalid, words: "What is this?".into() };
+        for (got, wants) in [(Ok(Got::File(piece(""))), "/work/a.gif"), (Err(old), "a.gif")] {
+            let mut it = waits();
+            assert!(it.hear(&Down::Got { id, got }) && it.reply.is_none());
+            let Some(Up::Get { id: again, get: Get::Changes(AskChanges::File { path, .. }) }) = it.then() else {
+                panic!("nothing is asked")
+            };
+            assert_eq!((again, &*path), (id, wants));
+            assert!(it.then().is_none(), "once");
+            let paper = Paper { path, holds: Holds::Picture, inside: "AAAA".into(), ..Paper::default() };
+            assert!(it.hear(&Down::Got { id, got: Ok(Got::Changes(GotChanges::File(Box::new(paper)))) }));
+            assert_eq!(it.reply.unwrap()["picture"], "AAAA");
+        }
+        let mut it = waits();
+        assert!(it.hear(&Down::Got { id, got: Ok(Got::File(piece("BBBB"))) }) && it.then().is_none());
+        assert_eq!(it.reply.unwrap(), json!({"picture":"BBBB", "request":4}));
     }
 
     #[test]

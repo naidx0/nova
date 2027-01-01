@@ -10,6 +10,8 @@ mod preview;
 pub mod read;
 mod reads;
 mod rules;
+mod wrote;
+pub use wrote::Last;
 
 use nova_model::{
     Ms,
@@ -93,6 +95,9 @@ const TURNS: &str = "
     CREATE TEMP TRIGGER e3 AFTER UPDATE OF text, mine, person ON main.entries
         WHEN (old.text, old.mine, old.person) IS NOT (new.text, new.mine, new.person) BEGIN SELECT turned(); END;
     CREATE TEMP TRIGGER p1 AFTER UPDATE OF name ON main.people WHEN old.name <> new.name BEGIN SELECT turned(); END;
+    CREATE TEMP TRIGGER l1 AFTER INSERT ON main.wrote BEGIN SELECT turned(); END;
+    CREATE TEMP TRIGGER l2 AFTER DELETE ON main.wrote BEGIN SELECT turned(); END;
+    CREATE TEMP TRIGGER l3 AFTER UPDATE ON main.wrote BEGIN SELECT turned(); END;
     CREATE TEMP TRIGGER f1 AFTER INSERT ON main.feeds BEGIN SELECT turned(); END;
     CREATE TEMP TRIGGER f2 AFTER DELETE ON main.feeds BEGIN SELECT turned(); END;
     CREATE TEMP TRIGGER f3 AFTER UPDATE ON main.feeds WHEN

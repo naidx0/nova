@@ -106,6 +106,11 @@
     { "says": "How many orders did we have last week?", "good": ["words"], "why": "one number is a sentence" },
     { "says": "Are we open on Sundays?", "good": ["words"], "why": "one line, and it stands in opening.md" },
     { "says": "Why is the total in the basket wrong when somebody has the code SPRING?", "good": ["words"], "why": "one cause, and it stands in checkout/total.js" },
-    { "says": "Write one sentence that thanks Mira for the flowers.", "good": ["words"], "why": "it asked for a sentence" }
+    { "says": "Write one sentence that thanks Mira for the flowers.", "good": ["words"], "why": "it asked for a sentence" },
+    { "says": "Write the invitation for our summer party into invitation.md: Saturday 12 June 2027 at four, in the yard behind the shop, for our forty best customers, and each may bring one. Cake from Mira, no presents. Warm and short, and they answer Mira until 1 June.", "good": ["begins"], "why": "when, where, who comes and how it sounds are all said" },
+    { "says": "We take Rosa & Son from March. Write them the letter in rosa.md: we begin on 1 March 2027 with 1,800 stems a month, in May twice as many, and we pay after 30 days as they offer.", "good": ["begins"], "why": "it is decided, and the numbers are said" },
+    { "says": "The new small box is called Posy. Put it into boxes.csv: 21 euros, flowers and paper 8.40, post 2.90, none sold yet.", "good": ["begins"], "why": "its name, its price and what it costs are all said" },
+    { "says": "In checkout/total.js the code SPRING should take 10 % off the boxes and nothing off the post. Round to the nearest cent, and leave the rest as it is.", "good": ["begins"], "why": "what is wrong and how it should be are both said" },
+    { "says": "Ändere opening.md: Ab 4. Januar haben wir samstags bis 16 Uhr offen und sonntags zu. Auf Englisch, wie der Rest.", "good": ["begins"], "why": "from when, which days and which hours are all said" }
   ]
 }
