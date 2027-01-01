@@ -3,13 +3,103 @@
 In their own words. This stands above DESIGN.md, a session's own judgment and a reader's finding. Who builds something that one sees reads it first,
 and names the number in the commit. Only a new word of the owner changes a line here. Green marks what was liked, red what was not.
 
+## 149. One page with all that is new, and no single pictures
+
+**Decided**, 31 December 2026. The pictures for 0.0.12, gone through once more
+
+> try to spam less photos. Like, don't just spam photos. Just keep like an artifact of all like the new changes for the new update. The newest ones first, at the top of the page, oldest ones at the bottom of the page. And then I can just view the artifact and like zoom in on those things, click them, view them, do whatever I have to do, look at what's next, look at improvements before and afters between last update, this update, stuff like that.
+
+**So:** All that is new for a version stands on one page, the newest on top, each with before and after, to press and to zoom. A question with a picture stands there, too. Nobody sends single pictures any more.
+
+**Where it stands:** The cloud keeps that page.
+
+## 148. Plans are measured against Grok Build
+
+**Asked for**, 31 December 2026. The pictures for 0.0.12, gone through once more
+
+> Plan side by side looks okay. Grok build […] does the plans very well.
+
+**So:** The plan beside its talk is good. Where it is still unlike that of Grok Build, that one is the measure.
+
+**Where it stands:** The cloud, #678.
+
+## 147. The directory of Connections is liked, and gets a proper first page
+
+**Liked**, 31 December 2026. The pictures for 0.0.12, gone through once more
+
+> I like this like connection directory a little bit nicer. Skills, whatever. You need to get a proper homepage for it when you get there. But yeah, this is a good way.
+
+**So:** The directory stays as it is drawn. In front of it comes a page that one arrives at.
+
+**Where it stands:** The cloud.
+
+## 146. The ribbons and not the sunrise, and the landing page stays near to what it is
+
+**Decided**, 31 December 2026. The pictures for 0.0.12, gone through once more
+
+> I see you're kind of reimagining landing page. I kind of like the landing page a little bit already. I don't want to like redesign it too hard. The ribbons look better than this like sunrise thing. […] more about like the brand positioning of […] the actual product, right? So something to unified workspace. […] what message you can convey within like the actual UX of like the ribbon stuff, the UX of the website, stuff like that. Of, you know, the icon, those things can be kind of brought forward with design.
+
+**So:** To 137: the website keeps its shape and gets the ribbon. What ribbon, website and icon say together is what the product does: one place to work.
+
+**Where it stands:** Design agents of the cloud draw, for the version after 0.0.12.
+
+## 145. One ribbon for everything, in the colour of its ground
+
+**Decided**, 31 December 2026. The pictures for 0.0.12, gone through once more
+
+> for these designs, these ribbons, stuff like that, really just, first of all, make sure it matches the color they're on, potentially, or just make one. Actually, one could be fine.
+
+**So:** One drawing of the ribbon in place of the four hands of 87. It takes the colour of the ground on which it lies.
+
+**Where it stands:** The cloud.
+
+## 144. Signs at the left in the settings
+
+**Asked for**, 31 December 2026. The pictures for 0.0.12, gone through once more
+
+> Yeah, the general is good. For appearance, agents, sidebar, see if we can add icons, right? Set up your other computer, yeah, perfect.
+
+**So:** Each page of the settings has its sign before its name, in the list at the left.
+
+**Where it stands:** The cloud, for 0.0.12.
+
+## 143. The old sign of Memory comes back
+
+**Decided**, 31 December 2026. The pictures for 0.0.12, gone through once more
+
+> Around chat boxes, memory looks okay. I missed the old memory icon, but the cards look good there.
+
+**So:** Memory has the sign that it had before. Its page with the cards stays, see 94.
+
+**Where it stands:** In 0.0.12 since step 5. The picture was older.
+
+## 142. No fat outlines
+
+**Not like this**, 31 December 2026. The pictures for 0.0.12, gone through once more
+
+> Seeing like a fat outline on that one, and this ultra black thing. Make sure you don't have these fat outlines.
+
+**So:** The line round the chat box, which 53 wants, is one pixel of the screen and no more, and quieter on Ultra black. No other outline is thicker.
+
+**Where it stands:** In 0.0.12 since step 9: one pixel in all four looks, at 100 and 200 percent.
+
+## 141. The Inbox beside a session shows only the feed
+
+**Decided**, 31 December 2026. The pictures for 0.0.12, gone through once more
+
+> I think we need more central, so like the side-by-side inbox view just show the feed. […] if you hover it, it should be a very like descriptive tooltip. And then if you click it, it just takes you there, top left, just go back, right? And then that's what you're able to, you know, actually see well.
+
+**So:** Beside a session the Inbox is one list and nothing else. Under the pointer a letter says in a card what it is about. One press and it stands there over the whole side, with "Back" at the top left. This says more closely what 120 asked for.
+
+**Where it stands:** The cloud, for 0.0.12.
+
 ## 140. The browser, the Inbox and the agents at work are refined
 
 **Asked for**, 31 December 2026. 0.0.11 on both computers
 
-> it's getting a lot better though. I'm actually loving this. It just needs to get refined on some of the browser aspects, the actual inbox aspects, and some of the agentic UI/UX stuff.
+> it's getting a lot better though. I'm actually loving this. It just needs to get refined on some of the browser aspects, the actual inbox aspects, and some of the agentic UI/UX stuff. / Once again, minimum friction, more intuition between what we show people, so it's easier to understand.
 
-**So:** These three before anything new.
+**So:** These three before anything new. The measure for everything that is shown: as little to do as can be, and clear at first sight.
 
 **Where it stands:** The cloud: one session each uses Nova as the person does and names the ten roughest places.
 
@@ -187,11 +277,11 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **Decided**, 31 December 2026. 0.0.11 on both computers
 
-> The rotation on the little hexagon spinner is okay but it's a little bit iffy. We could definitely make it cooler. […] Arc will sit on the sidebar. Instead of rotating like Today, the fairy, it'll be the arc. Above the chat box should probably use line. Orbit is cool but line is probably better. / Let's put the hexagonal spinner above the chat box and put the arc on the actual sidebar.
+> The rotation on the little hexagon spinner is okay but it's a little bit iffy. We could definitely make it cooler. […] Arc will sit on the sidebar. Instead of rotating like Today, the fairy, it'll be the arc. Above the chat box should probably use line. Orbit is cool but line is probably better. / Let's put the hexagonal spinner above the chat box and put the arc on the actual sidebar. / I like the hexagon spinner ring idea when it was like above the chat box and the arc. Those were really good.
 
 **So:** Two movements in the shape of the hexagon: Arc in the list at the side, on the tabs and in the rows of helpers, Line (a light that runs along a hexagon) over the chat box. Said twice, the second time after the film of before and after. Orbit rests.
 
-**Where it stands:** Built for 0.0.12.
+**Where it stands:** In 0.0.12 since step 9.
 
 ## 121. Every skill has a sign
 
@@ -491,9 +581,9 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **Decided**, 31 December 2026. The seven pictures of 0.0.11, asked by the lead of the cloud
 
-> 0.0.11 can go out and let's go 0.0.12 with all our changes" And an hour later: "Okay, so you said it can go out. I said it can go out ... if we have any live sessions, any tests, any of the above, like let's get all of our work, all of our queue finished and implemented into 0.0.12. 100%.
+> 0.0.11 can go out and let's go 0.0.12 with all our changes" And an hour later: "Okay, so you said it can go out. I said it can go out ... if we have any live sessions, any tests, any of the above, like let's get all of our work, all of our queue finished and implemented into 0.0.12. 100%." And on 31 December: "No need to stop for anything, just keep going on all fronts. […] make 0.12 the biggest one with everything built in, perfected version, tested.
 
-**So:** Nova 0.0.11 is published for Mac and Windows as the pictures show it. What is begun is finished for 0.0.12, the old work of #746 with it. Before 0.0.12 goes out one sees its pictures and is asked again.
+**So:** Nova 0.0.11 is published for Mac and Windows as the pictures show it. What is begun is finished for 0.0.12, the old work of #746 with it. Before 0.0.12 goes out one sees its pictures and is asked again. 0.0.12 is to be the biggest one, with everything in.
 
 **Where it stands:** 0.0.11 is out since 31 December, 16:53 UTC.
 
@@ -545,9 +635,9 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 > Love the ribbons here ... We could do more, maybe like brush strokes almost, but we don't need a whole card for everybody. I like that we're looking under this, kind of like web, files, password. The icon should definitely be a little bit bigger in that circle but this is good actually ... Silk: I love the floating icon on the keystroke stuff. That looks good ... Line, light, stroke is really nice. Silk is nice too. Lines are also good. Find a way to mix it in depending on the class of thing.
 
-**So:** Each class of thing has its own hand (silk, stroke, lines or light) and keeps it everywhere. More like the pull of a brush. A ribbon lies in a head, in the one card that invites, and behind a large sign that floats over it; never behind a row, a table or many cards at once. The signs a little larger. Small signs stand alone, without a ground.
+**So:** Each class of thing has its own hand (silk, stroke, lines or light) and keeps it everywhere. More like the pull of a brush. A ribbon lies in a head, in the one card that invites, and behind a large sign that floats over it; never behind a row, a table or many cards at once. The signs a little larger. Small signs stand alone, without a ground. The four hands gave way to one on 31 December, see 145. Where a ribbon may lie stays.
 
-**Where it stands:** New. The classes and their numbers are drawn on the Mac tonight, then built in the kit.
+**Where it stands:** In 0.0.12 as it was. The one ribbon of 145 takes its place.
 
 ![The ribbon: all four hands, by the class of a thing](pictures/87-ribbon.png)
 
