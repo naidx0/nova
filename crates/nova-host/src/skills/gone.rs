@@ -433,6 +433,7 @@ impl Host {
         id: SkillGoneId,
         workspace: WorkspaceId,
         skill: &SkillId,
+        is: Option<uuid::Uuid>,
     ) -> Result<(), No> {
         let project = self.skill_project(workspace);
         let _one = lock(&self.skills_move);
@@ -467,6 +468,9 @@ impl Host {
         let heading = fs::File::open(whole.join("SKILL.md")).and_then(super::heading);
         let last = path_of(skill).rsplit('/').next().unwrap_or_default();
         let name = heading.ok().flatten().map_or_else(|| last.to_owned(), |it| it.0);
+        if is.is_some_and(|is| !super::carries::is_still(&whole, is)) {
+            return Err(stays(&format!("{name} stays, for you changed it here since.")));
+        }
         let links = links_into(&bases, &whole);
         let gone = Gone { base, skill: skill.clone(), name, at: now(), moving: true, links };
         self.notes(id, Some(&gone))?;

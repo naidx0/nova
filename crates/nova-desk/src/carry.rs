@@ -17,7 +17,7 @@ use crate::{
     words,
 };
 use nova_model::{
-    Get, Got, HostId, Ms, No, Server, ServerId, SkillId, begins_large,
+    Get, Got, HostId, Ms, No, Server, ServerId, SkillGoneId, SkillId, begins_large,
     carry::{Arrived, AskCarry, Beside, Carried, Carries, Coming, GotCarry, Ticked},
     servers::{AskServer, DoServer, Login, NO_KEY, WANTS_KEY, Works},
 };
@@ -314,6 +314,17 @@ struct One {
     /// Of a setting: what it was before, and what it is since.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     set: Option<(String, String)>,
+    /// Of a skill: with which stamp it came. What the person makes of it since is theirs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stamp: Option<Uuid>,
+}
+
+/// What goes again. It is said once, when the last of it has gone.
+struct Goes {
+    from: String,
+    gone: Vec<String>,
+    /// The engine has not put these aside so far.
+    skills: Vec<(SkillGoneId, String)>,
 }
 
 #[derive(Default)]
@@ -322,6 +333,7 @@ pub(crate) struct Carry {
     there: Vec<Carrying>,
     fits: Fits,
     brought: Vec<Brought>,
+    goes: Vec<Goes>,
     settled: BTreeSet<Settled>,
     /// The extensions here. Nothing: the window did not say yet.
     extensions: Option<Vec<Carried>>,
@@ -619,6 +631,7 @@ impl Desk {
         let Some(home) = here(self) else { return vec![] };
         let at = self.carry.there.iter().position(|it| it.road == road && matches!(it.is, Is::There | Is::Came));
         let Some(at) = at else { return vec![] };
+        self.says_what_changed(at, picked.unwrap_or_default());
         let comes =
             |it: &Line| it.can() && picked.map_or_else(|| self.carry_is_new(it), |all| all.contains(&it.tick()));
         let ticked: Vec<_> = self.carry.there[at].lines.iter().map(comes).collect();
@@ -642,6 +655,25 @@ impl Desk {
         self.carry_ends(at);
         self.show(Show::Control);
         of(Carries::Extension).map(|it| (it.name.clone(), !it.off)).collect()
+    }
+
+    /// What is another one there by now is not what they said yes to. What is here since is no news.
+    fn says_what_changed(&mut self, at: usize, picked: &[Ticked]) {
+        let it = &self.carry.there[at];
+        let other = |one: &&Ticked| {
+            let now = it.lines.iter().find(|it| it.is(one.kind, &one.key));
+            now.map_or_else(|| !self.carry.settled.contains(&(one.kind, one.key.clone())), |it| it.tick() != **one)
+        };
+        let name = |one: &Ticked| {
+            let now = it.lines.iter().find(|it| it.is(one.kind, &one.key));
+            now.map_or_else(|| one.key.clone(), |it| it.it.name.clone())
+        };
+        let all: Vec<_> = picked.iter().filter(other).map(name).collect();
+        if !all.is_empty() {
+            let they = if all.len() == 1 { "it" } else { "they" };
+            let says = format!("{} changed on {} since you looked, so {they} did not come.", named(all), it.from);
+            self.say_note(&says);
+        }
     }
 
     /// What of it has not come yet and is for the engine, each as the person saw it.
@@ -686,10 +718,9 @@ impl Desk {
         self.show(Show::Control);
     }
 
-    /// What came of one of them. The window says it of an extension, and that is for the first computer that waits for it.
-    pub fn carry_came(&mut self, _road: &str, kind: Carries, key: &str, id: Option<Uuid>, why: Option<String>) {
-        let waits = |it: &Carrying| it.lines.iter().any(|it| it.is(kind, key) && it.ticked && it.came.is_none());
-        let Some(at) = self.carry.there.iter().position(waits) else { return };
+    /// What came of one of them, for the press at this computer. The window says it of an extension.
+    pub fn carry_came(&mut self, road: &str, kind: Carries, key: &str, id: Option<Uuid>, why: Option<String>) {
+        let Some(at) = self.carry.there.iter().position(|it| it.road == road) else { return };
         self.comes(at, kind, key, id, why, None);
         self.carry_ends(at);
         self.show(Show::Control);
@@ -716,7 +747,8 @@ impl Desk {
             return line.came = Some(Err(why));
         }
         (line.came, line.beside) = (Some(Ok(())), Beside::Same);
-        let one = One { kind, key: key.into(), name: line.it.name.clone(), id, set };
+        let stamp = (kind == Carries::Skill).then_some(line.it.stamp);
+        let one = One { kind, key: key.into(), name: line.it.name.clone(), id, set, stamp };
         it.press.iter_mut().for_each(|press| press.all.push(one.clone()));
         // At once, for the window can end before the last of them is here.
         self.keep_carried();
@@ -766,8 +798,8 @@ impl Desk {
         let Some(at) = self.last_carried(road) else { return vec![] };
         // The engine takes skills away for a project, also those that all have. A new computer has none so far.
         let project = self.usual_space(home).unwrap_or(NOWHERE);
-        let (mut gone, mut stays, mut takes) = (vec![], vec![], vec![]);
-        for One { kind, key, name, id, set } in self.carry.brought.remove(at).all {
+        let (mut gone, mut skills, mut stays, mut takes) = (vec![], vec![], vec![], vec![]);
+        for One { kind, key, name, id, set, stamp } in self.carry.brought.remove(at).all {
             let why = match (kind, id) {
                 (Carries::Extension, Some(id)) if extensions.contains(&id) => {
                     takes.push(id);
@@ -781,10 +813,10 @@ impl Desk {
                     None => Some("you changed it here since".into()),
                 },
                 (Carries::Skill, _) => {
-                    self.takes_skill(home, project, SkillId::Home(key), name.clone());
-                    None
+                    skills.push((self.takes_skill(home, project, SkillId::Home(key), name.clone(), stamp), name));
+                    continue;
                 }
-                (Carries::Plugin, Some(id)) => {
+                (Carries::Plugin, Some(id)) if !self.plugins_known || self.plugins.iter().any(|it| it.id == id) => {
                     let own = self.plugins.iter().find(|had| had.id == id).map_or(&[][..], |had| &had.servers);
                     let why = own.iter().filter_map(|it| self.server(*it)).find_map(given);
                     if why.is_none() {
@@ -806,20 +838,39 @@ impl Desk {
                 None => gone.push(name),
             }
         }
-        if !gone.is_empty() {
-            let is = if gone.len() == 1 { "is" } else { "are" };
-            let from = self.hosts.iter().position(|it| it.road.as_deref() == Some(road));
-            let (gone, from) = (named(gone), from.map(|at| self.nick(at)).unwrap_or_default());
-            self.say_note(&format!("{gone} {is} gone again. {from} keeps its own."));
-        }
         for (name, why) in stays {
             self.say_note(&format!("{name} stays, for {why}."));
         }
+        let from = self.hosts.iter().position(|it| it.road.as_deref() == Some(road));
+        let from = from.map(|at| self.nick(at)).unwrap_or_default();
+        self.carry.goes.push(Goes { from, gone, skills });
+        self.says_what_went();
         self.keep_carried();
         // The next press is on its way, and has nothing to do with this one.
         self.carry.there.retain(|it| it.road != road || matches!(it.is, Is::Comes | Is::Waits));
         self.show(Show::Control);
         takes
+    }
+
+    /// The engine put it aside, or left it where it is. Why it did that it says itself.
+    pub(crate) fn carry_put_aside(&mut self, id: SkillGoneId, done: bool) {
+        for it in &mut self.carry.goes {
+            if let Some(at) = it.skills.iter().position(|it| it.0 == id) {
+                let (_, name) = it.skills.remove(at);
+                it.gone.extend(done.then_some(name));
+            }
+        }
+        self.says_what_went();
+    }
+
+    fn says_what_went(&mut self) {
+        let all = std::mem::take(&mut self.carry.goes).into_iter();
+        let (whole, rest): (Vec<_>, Vec<_>) = all.partition(|it| it.skills.is_empty());
+        self.carry.goes = rest;
+        for Goes { from, gone, .. } in whole.into_iter().filter(|it| !it.gone.is_empty()) {
+            let is = if gone.len() == 1 { "is" } else { "are" };
+            self.say_note(&format!("{} {is} gone again. {from} keeps its own.", named(gone)));
+        }
     }
 
     /// Which extensions there are here. The window says it when it begins and with each change.

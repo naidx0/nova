@@ -87,6 +87,11 @@ fn stamp(files: &Files) -> Uuid {
     Uuid::new_v5(&Uuid::NAMESPACE_OID, &serde_json::to_vec(&words).unwrap_or_default())
 }
 
+/// Whether what is in this folder still has this stamp. What cannot be read whole any more was changed.
+pub(super) fn is_still(root: &Path, is: Uuid) -> bool {
+    read(root).is_ok_and(|it| stamp(&it.0) == is)
+}
+
 pub(super) fn is_key(key: &str) -> bool {
     key.len() <= 512 && key.split('/').all(|part| component(part) && named(part))
 }

@@ -37,9 +37,9 @@ pub(super) struct Extensions {
     comes: Option<&'static str>,
     /// How many came until now. Each lies where the one before it lay.
     reads: u32,
-    /// The person said yes to these on the page of another computer of theirs, and whether each is on there. The first one
+    /// The person said yes to these for another computer of theirs, by its road, and whether each is on there. The first one
     /// is on its way while `carries`.
-    next: VecDeque<(&'static Offer, bool)>,
+    next: VecDeque<(String, &'static Offer, bool)>,
     carries: bool,
     /// What comes from the web in a test.
     #[cfg(test)]
@@ -247,7 +247,7 @@ pub fn tells_others(nova: &mut Nova) {
 pub fn brings_over(nova: &mut Nova, road: &str, picked: Option<&[Ticked]>) {
     let offer = |name: &str| OFFERS.iter().find(|it| it.name == name);
     let all = nova.desk.carry_bring(road, picked);
-    mine(nova).next.extend(all.into_iter().filter_map(|(name, on)| Some((offer(&name)?, on))));
+    mine(nova).next.extend(all.into_iter().filter_map(|(name, on)| Some((road.to_owned(), offer(&name)?, on))));
     next(nova);
 }
 
@@ -261,21 +261,21 @@ pub fn takes_back(nova: &mut Nova, road: &str) {
 
 fn next(nova: &mut Nova) {
     let it = mine(nova);
-    if let (Some((offer, _)), None) = (it.next.front().copied(), it.comes) {
+    if let (Some(offer), None) = (it.next.front().map(|it| it.1), it.comes) {
         it.carries = true;
         fetches(nova, offer);
     }
 }
 
 fn came_over(nova: &mut Nova, it: Result<Extension, String>) {
-    let Some((offer, on)) = mine(nova).next.pop_front() else { return };
+    let Some((road, offer, on)) = mine(nova).next.pop_front() else { return };
     let there = seen(nova).extensions.all.iter().any(|it| it.name == offer.name);
     let (id, why) = match it {
         Ok(_) if there => (None, Some("It is here already".into())),
         Ok(it) => (it.key.parse().ok(), puts(nova, Extension { on, ..it }).err()),
         Err(why) => (None, Some(why)),
     };
-    nova.desk.carry_came("", Carries::Extension, offer.name, id, why);
+    nova.desk.carry_came(&road, Carries::Extension, offer.name, id, why);
 }
 
 // On the line of a page.
