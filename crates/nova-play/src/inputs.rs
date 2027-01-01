@@ -1202,9 +1202,9 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         }
         TerminalFind => return send(terminal(TerminalUp::Find { text: "till".into(), count: 3 }), None),
         TerminalWords => return send(terminal(TerminalUp::Words { era: 0, from: (0, 0), to: (0, 4) }), None),
-        KeyNew | KeyClose | KeyReopen | KeyControl | KeyInbox | KeySettings | KeyWaiting | KeyUsage | KeySize
-        | KeyNova | KeyList | KeyAlone | KeySettle | KeySplit | KeyLastTab | KeyLastTabBack | KeyTab | KeyPane
-        | KeyFind | KeyEscape => {
+        KeyNew | KeyNewHere | KeyClose | KeyReopen | KeyControl | KeyInbox | KeySettings | KeyWaiting | KeyUsage
+        | KeySize | KeyNova | KeyList | KeyAlone | KeySettle | KeySplit | KeyLastTab | KeyLastTabBack | KeyTab
+        | KeyPane | KeyFind | KeyEscape => {
             let choices: Vec<_> = KEYS.iter().filter(|key| Verb::command(&key.1) == verb).collect();
             if choices.is_empty() {
                 return Err(issue("setup", "no key for command"));
