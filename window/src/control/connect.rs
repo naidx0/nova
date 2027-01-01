@@ -14,7 +14,7 @@ use stencil_ui::input::FieldIdentity;
 use stencil_ui::{Document, Event, Key, NodeId, ui};
 use stencil_window::system::{OpenDialog, Pick};
 
-use super::{Links, List, Page, connected, links, open, plus, shop, skills};
+use super::{At, Links, List, Page, connected, links, open, plus, shop, skills};
 use crate::first;
 use crate::float::{Ask, Yes};
 use crate::nova::Nova;
@@ -208,6 +208,11 @@ impl Plugs {
             self.words.clear();
         }
         self.wants.extend(ids.iter().map(|id| (*id, Far::New)));
+    }
+
+    /// Somebody connected it here, and it is not said yet whether it works.
+    pub fn is_coming(&self, at: At) -> bool {
+        matches!(at, At::Connected(Row::Server(id)) if self.wants.iter().any(|it| it.0 == id))
     }
 
     pub fn is_just(&self, id: ServerId) -> bool {

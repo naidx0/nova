@@ -151,6 +151,36 @@ fn what_one_just_connected_gets_its_line_also_under_a_pointer_that_rests() {
     assert_eq!(s.each(".shop-needs .shop-need .act"), ["Cancel"], "{}", s.says(".shop-side"));
 }
 
+/// The same for one that does not work after all: the head says so, and under it stands why.
+#[test]
+fn what_one_just_connected_and_does_not_work_gets_its_line_under_the_pointer_too() {
+    let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let link = format!("http://{}/mcp", door.local_addr().unwrap());
+    let waits = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let it = Arc::clone(&waits);
+    super::orchard::serve(door, move |_, _, _| {
+        while it.load(std::sync::atomic::Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        None
+    });
+    let mut s = arrives(0);
+    super::tests::connects(&mut s, &link);
+    s.until("it is there", |s| s.window.nova.desk.servers().len() == 1);
+    s.run(400.0);
+    s.over_nothing();
+    s.run(100.0);
+    s.over(s.one(".shop-side .shop-in"));
+    s.run(100.0);
+    assert!(s.all(".shop-needs").is_empty(), "nobody knows yet: {}", s.says(".shop-side"));
+    waits.store(false, std::sync::atomic::Ordering::SeqCst);
+    s.until("it does not answer", |s| {
+        matches!(s.window.nova.desk.servers()[0].works, nova_model::servers::Works::No(_))
+    });
+    s.run(400.0);
+    assert_eq!(s.all(".shop-needs .shop-need").len(), 1, "{}", s.says(".shop-side"));
+}
+
 /// At most one screen, also with six that need the person and with all that could help.
 #[test]
 fn the_first_page_is_one_screen() {
