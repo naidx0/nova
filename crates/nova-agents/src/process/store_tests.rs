@@ -284,6 +284,29 @@ async fn rests() -> (uuid::Uuid, Process, Vec<u32>) {
     (session, it, keep)
 }
 
+/// The list of all programs is from a moment ago, the job is asked now. Meanwhile a shell of the person has gone and a command
+/// of the agent has got its number: what that shell had started is still the person's.
+#[tokio::test]
+async fn what_a_shell_of_the_person_left_is_theirs_when_a_command_gets_its_number() {
+    let (mut ends, (_, mut it, _keep)) = (Ends(vec![]), rests().await);
+    let mine = ends.with(other().id());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let command = starts(&mut it, "usual", &mut ends).await;
+    let mut before = runs::procs();
+    let born = before.iter().find(|it| it.id == mine).unwrap().born;
+    for one in &mut before {
+        if one.id == command {
+            (one.parent, one.born) = (0, born - 20);
+        } else if one.id == mine {
+            one.parent = command;
+        }
+    }
+    let named = it.tree.sees(&before).unwrap().contains(&mine);
+    it.tree.end();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!((named, lives(mine)), (false, true), "it was taken for the agent's, and ended with it");
+}
+
 /// A large program, or a busy computer: what an agent opened for the person has no window yet after ten seconds.
 #[tokio::test]
 async fn a_program_whose_window_takes_longer_than_ten_seconds_is_the_persons() {
