@@ -195,9 +195,10 @@ fn general_folds_out_with_its_parts_under_it_and_stays_as_i_left_it() {
     let all: Vec<_> = ["Set up", "General"].into_iter().chain(PARTS).chain(["Connections", "Keys"]).collect();
     assert_eq!(names(&s), all);
     assert!(open(&s) && s.says(".set-head h2") == "Appearance", "the first of them shows");
-    // The parts stand further in than what is beside General.
-    let left = |s: &mut Screen, name: &str| s.rect(s.one(&format!("#list-{name} .set-list-name")))[0];
-    assert!(left(&mut s, "browser") > left(&mut s, "keys") + 8.0);
+    // All signs are in one column, so what comes after the parts stands apart from them.
+    let top = |s: &mut Screen, name: &str| s.rect(s.one(&format!("#list-{name}")))[1];
+    let inside = top(&mut s, "computers") - top(&mut s, "notifications");
+    assert!(s.rect(s.one("#to-connections"))[1] - top(&mut s, "computers") > inside + 8.0);
     s.press("#list-browser");
     s.run(200.0);
     s.press("#list-general");
@@ -400,4 +401,106 @@ fn pictures_of_the_short_pages() {
     s.press("#settings-find");
     s.types("sign");
     shows(&mut s, "find");
+}
+
+/// The arrows go from one page to the next as they stand there. Connections is a page of its own beside them.
+#[test]
+fn the_arrows_go_through_the_pages_in_the_order_in_which_they_stand() {
+    let mut s = opened();
+    s.press("#list-general");
+    s.run(400.0);
+    s.press("#list-set-up");
+    s.run(400.0);
+    let pages: Vec<_> =
+        s.each(".set-list-name").into_iter().filter(|it| !["General", "Connections"].contains(&&**it)).collect();
+    let mut seen = vec![s.says(".set-list.on .set-list-name")];
+    for _ in 1..pages.len() {
+        s.key(Key::Right, PLAIN);
+        s.run(300.0);
+        seen.push(s.says(".set-list.on .set-list-name"));
+    }
+    assert_eq!(seen, pages);
+}
+
+/// Whoever pressed a switch that they found by typing is still in what they looked for.
+#[test]
+fn escape_leaves_what_was_looked_for_first_wherever_the_keys_are() {
+    let mut s = opened();
+    s.press("#settings-find");
+    s.types("history");
+    s.run(400.0);
+    s.press("#visits");
+    s.run(300.0);
+    s.key(Key::Escape, PLAIN);
+    s.run(600.0);
+    assert!(!s.all("#settings-find").is_empty(), "the settings stay");
+    assert_eq!(s.window.ui.input_value(s.one("#settings-find")), "");
+}
+
+/// By key the way goes on where it led.
+#[test]
+fn a_way_that_was_found_keeps_the_keys() {
+    let mut s = opened();
+    let mut lost = vec![];
+    for words in ["shortcuts", "folder", "phone", "set up"] {
+        s.press("#settings-find");
+        s.instead(words);
+        s.run(300.0);
+        s.key(Key::Enter, PLAIN);
+        s.run(300.0);
+        s.key(Key::Enter, PLAIN);
+        s.run(600.0);
+        let on = s.window.ui.focused().filter(|it| s.window.ui.matches(*it, ".centre.set *, .shop, .shop *"));
+        if on.is_none() {
+            lost.push((words, s.says(".set-head h2")));
+        }
+        // The other computers are on the page of the connections.
+        if s.all("#settings-find").is_empty() {
+            s.press("#settings");
+            s.run(400.0);
+        }
+    }
+    assert!(lost.is_empty(), "nobody has the keys: {lost:?}");
+}
+
+/// "For appearance, agents, sidebar, see if we can add icons, right?" Each line has one, and folding moves none to the side.
+#[test]
+fn every_line_at_the_left_has_its_sign_and_all_of_them_stand_in_one_column() {
+    let mut s = opened();
+    let stands = |s: &mut Screen| {
+        let lines = s.all(".set-list").len();
+        let signs: Vec<_> = s.all(".set-list > .set-mark").into_iter().map(|it| s.rect(it)).collect();
+        let names: Vec<_> = s.all(".set-list-name").into_iter().map(|it| s.rect(it)).collect();
+        assert_eq!((signs.len(), names.len()), (lines, lines), "one before each");
+        assert!(signs.iter().all(|it| it[2] == 16.0 && it[3] == 16.0), "{signs:?}");
+        let (sign, name) = (signs[0][0], names[0][0]);
+        assert!(signs.iter().all(|it| it[0] == sign) && names.iter().all(|it| it[0] == name), "{signs:?} {names:?}");
+        (lines, sign, name)
+    };
+    let folded = stands(&mut s);
+    s.press("#list-general");
+    s.run(600.0);
+    let open = stands(&mut s);
+    assert_eq!((folded.0 + 5, folded.1, folded.2), open);
+    s.window.ui.set_viewport(480.0, 800.0, 1.0);
+    s.run(400.0);
+    assert_eq!(s.all(".set-list > .set-mark").len(), open.0, "also where they stand beside each other");
+}
+
+/// What a page was called until now is what somebody types who looks for it.
+#[test]
+fn typing_finds_by_the_names_that_were_there_before() {
+    let mut s = opened();
+    s.until("Nova is there, which names them", |s| s.window.nova.desk.setting("names").is_some());
+    let mut none = vec![];
+    for words in ["general", "this nova", "this mac", "while you write", "names", "sign ins", "sign-ins"] {
+        s.press("#settings-find");
+        s.instead(words);
+        s.run(200.0);
+        let says = s.says(".settings-page");
+        if says == "Nothing by that name" {
+            none.push(words);
+        }
+    }
+    assert!(none.is_empty(), "{none:?}");
 }

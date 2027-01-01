@@ -24,6 +24,7 @@ use nova_model::{
     terminal::{Size, Spot, TerminalUp},
     tools::{Deed, PartKind, Shape, When},
     waiting::Words,
+    wrote::{Begins, DoLetter, Says},
 };
 use rand::{RngExt, SeedableRng, rngs::SmallRng};
 use serde_json::json;
@@ -268,7 +269,17 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                 BatchPutAway => DoBatch::PutAway,
                 _ => DoBatch::BringBack,
             };
-            return send(act(Act::Batch { batch: BatchId::new(), things: vec![thing], does, at: None }), missing);
+            return send(
+                act(Act::Batch {
+                    batch: BatchId::new(),
+                    things: vec![thing],
+                    does,
+                    at: None,
+                    tasks: vec![],
+                    with: vec![],
+                }),
+                missing,
+            );
         }
         // It waits for no room.
         StartNow => return send(act(Act::StartNow { thing: work.thread, at: None }), late),
@@ -276,7 +287,12 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         // Nothing runs there that did not stop.
         End => return send(act(Act::End { thing: work.thread }), late),
         // Nothing goes on there without a turn.
-        Job => return send(act(Act::Job { thing: work.thread, job: nova_model::JobId::new(), on: false }), late),
+        Job => {
+            return send(
+                act(Act::Job { thing: work.thread, job: nova_model::JobId::new(), on: false, since: None }),
+                late,
+            );
+        }
         KeepJob => return send(act(Act::KeepJob { thing: work.thread, job: nova_model::JobId::new() }), late),
         // It works in the project itself, so there is nothing to take over.
         Copy => return send(act(Act::Copy { thing: work.thread, take: true }), late),
@@ -344,7 +360,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         MailLook | MailTalk | MailWhole | MailPlace | MailCopy | MailTells | MailMoved | MailBack | MailUndo
         | MailFacts | MailForget | MailTold | MailUnlearn | MailGiven | MailWorth | MailReads | MailNow | MailToNew
         | MailToSeen | MailToDone | MailToLater | MailToTopic | MailFromMessages | MailFromOn | MailFromAgents
-        | MailFromAsks => {
+        | MailFromAsks | MailNames => {
             // Of what is not there nothing is done, and nobody is told that it went wrong.
             let to = |does| AskBrain::Do { talks: vec![1], does, how: brain::How::default() };
             let from = |key: &str, does| AskBrain::Feed { key: key.into(), does };
@@ -376,9 +392,27 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                 MailFromOn => from("messages", DoFeed::On(false)),
                 MailFromAgents => from("messages", DoFeed::Agents(true)),
                 MailFromAsks => from("messages", DoFeed::Asks(true)),
+                MailNames => AskBrain::Names("ada".into()),
                 _ => unreachable!(),
             };
             return send(get(Get::Inbox(ask)), None);
+        }
+        // No mailbox is connected here, so none of them is there, and nothing leaves a day that is only played.
+        LetterBegin | LetterKeep | LetterFile | LetterNoFile | LetterFrom | LetterSend | LetterBack | LetterDrop => {
+            let (id, says) = (Uuid::now_v7(), Says::default());
+            let feed = String::from("mail:none");
+            let (does, no) = match verb {
+                LetterBegin => (DoLetter::Begin { id, feed, begins: Begins::New, talk: None }, missing),
+                LetterKeep => (DoLetter::Keep { id, says }, missing),
+                LetterFile => (DoLetter::File { id, path: "never/made.txt".into(), gift: false }, Some(NoCode::Failed)),
+                LetterNoFile => (DoLetter::NoFile { id, name: "made.txt".into() }, missing),
+                LetterFrom => (DoLetter::From { id, feed }, missing),
+                LetterSend => (DoLetter::Send { id, says }, missing),
+                LetterBack => (DoLetter::Back(id), missing),
+                LetterDrop => (DoLetter::Drop(id), None),
+                _ => unreachable!(),
+            };
+            return send(get(Get::Inbox(AskBrain::Letter(does))), no);
         }
         MailPull => return send(get(Get::Inbox(AskBrain::Pull(DecisionId::new()))), Some(NoCode::Failed)),
         MailFromMeetings => {
@@ -404,6 +438,12 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             return send(get(Get::Slashes { workspace: work.project, agent: "pretend".into(), typed: true }), None);
         }
         GetSkills => return send(get(Get::Skills(work.project)), None),
+        // This window sits at another computer, so none of it reaches the logs of this one.
+        GetSessions => return send(get(Get::Sessions), ended),
+        Bring => {
+            let (id, agent, session) = (ThingId::new(), fine().agent, name);
+            return send(act(Act::Bring { id, agent, session, folder: String::new(), size: 0, ask: None }), ended);
+        }
         GetSkillLinks => {
             return send(get(Get::SkillLinks { workspace: work.project, link: "file:///notes".into() }), invalid);
         }
@@ -449,6 +489,12 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         GetShared => return send(get(Get::Shared { thing, id: item() }), None),
         GetPrints => return send(get(Get::Prints { thing, item: nova_model::ItemId::new(), had: 0 }), None),
         GetSeen => return send(get(Get::Seen { thing, item: nova_model::ItemId::new() }), missing),
+        GetPicture => {
+            return send(
+                get(Get::Picture { thing: work.thread, name: "never/made.png".into(), dots: [720, 300] }),
+                missing,
+            );
+        }
         GetHops => return send(get(Get::Hops { thing, before: None }), None),
         // This line comes from another computer, and only a window of the computer itself may.
         GetRuns => {
@@ -572,6 +618,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                 ended,
             );
         }
+        ToolBring => return send(tool(Want::Bring { find: name }), ended),
         ToolGoal => {
             let goal = Want::Goal { command: "true".into(), files: vec![], at_most: None, at_least: None };
             return send(tool(goal), ended);
@@ -1122,6 +1169,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         RoutinePause => desk.do_routine(DoRoutine::Pause { id: routine(), paused: true }),
         RoutineLimit => desk.do_routine(DoRoutine::Limit { id: routine(), a_day: 3, minutes: 5 }),
         RoutineModel => desk.do_routine(DoRoutine::Model { id: routine(), pick: Some(fine()) }),
+        RoutineAsYou => desk.do_routine(DoRoutine::AsYou { id: routine(), on: index % 2 == 0 }),
         RoutineNow => desk.do_routine(DoRoutine::Now { id: routine() }),
         RoutineDrop => desk.do_routine(DoRoutine::Drop { id: routine() }),
         TerminalOpen => return send(terminal(TerminalUp::Open { size, front: true, pen: None }), None),

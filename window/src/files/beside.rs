@@ -590,10 +590,10 @@ pub fn turn(nova: &mut Nova, open: &HashMap<ThingId, Option<PageId>>) -> Option<
 /// Where it lies, or what one waits for.
 pub fn says(nova: &Nova, thing: ThingId, page: bool) -> Option<String> {
     let name = far::on(nova, thing)?;
-    let away = || nova.desk.computer_for(thing).is_some_and(|it| it.reach == Reach::Away);
+    let gone = nova.desk.computer_for(thing).filter(|it| it.reach == Reach::Away).map(|it| it.is_gone());
     let comes = || nova.see::<Files>().far.beside.waits.get(&thing).is_some_and(|it| it.1);
     Some(match page {
-        true if away() => format!("{name} is away"),
+        true if let Some(is) = gone => format!("{name} {is}"),
         true if comes() => format!("Coming from {name}"),
         _ => format!("on {name}"),
     })

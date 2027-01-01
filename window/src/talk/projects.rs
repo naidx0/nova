@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
-use nova_desk::{Computer, HERE, Paper, Show, Strip, View, words};
+use nova_desk::{Computer, HERE, Paper, Show, Strip, View};
 use nova_model::files::{fits, names, same, words};
 use nova_model::{Thing, ThingId, WorkspaceId};
 use stencil_kit::MenuItem;
@@ -567,11 +567,11 @@ pub fn computers(nova: &mut Nova, thing: ThingId) {
         let line = line.lead(marks::computer(it.made)).title(it.name);
         let gone = nova.desk.absent(i).filter(|it| !it.engine);
         let line = if let Some(it) = &gone { line.title(it.tells(crate::nova::now() - it.seen)) } else { line };
-        let away = gone.is_some();
+        let gone = gone.map(|it| it.word());
         let end = MenuChild::new(move |doc, at| {
-            _ = ui!(retain doc, at => <span class="ends-away">if away { <span>{words::AWAY}</span> }if on { <i:{Icon::Check}/> }</span>);
+            _ = ui!(retain doc, at => <span class="ends-away">if let Some(gone) = gone { <span>{gone}</span> }if on { <i:{Icon::Check}/> }</span>);
         });
-        if on || away { line.sub(end) } else { line }
+        if on || gone.is_some() { line.sub(end) } else { line }
     };
     let mut all: Vec<_> = nova.desk.own_computers().into_iter().map(|(i, c)| one(i, c)).collect();
     all.push(MenuItem::separator());

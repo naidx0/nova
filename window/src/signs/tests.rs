@@ -288,50 +288,134 @@ fn a_light_that_is_drawn_just_before_a_beat_runs_with_the_others() {
 
 /// The arithmetic is that of the drawing the owner chose from, and after a week it is still at the same place.
 #[test]
-fn the_comb_is_that_of_the_drawing() {
-    use super::cells::{comb, next_of_comb};
-    let near = |t: f64, i: usize, is: [f64; 5]| {
-        let (([x, y], half, light), turn) = comb(t)[i];
-        let far = [x, y, half, light, turn].iter().zip(is).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
-        assert!(far < 1e-3, "cell {i} at {t}: {x} {y} {half} {light} {turn}, not {is:?}");
+fn the_light_and_the_line_are_those_of_the_drawing() {
+    use super::cells::{arc, line, next, points};
+    let near = |t: f64, i: usize, is: [f64; 4]| {
+        let ([x, y], half, light) = arc(t)[i];
+        let far = [x, y, half, light].iter().zip(is).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+        assert!(far < 1e-3, "cell {i} at {t}: {x} {y} {half} {light}, not {is:?}");
     };
-    // At rest, in the middle of a step, and after it.
-    near(0.0, 0, [0.6675, 0.2099, 0.158, 0.5, 0.0]);
-    near(0.0, 6, [0.5, 0.5, 0.158, 1.0, 0.0]);
-    near(0.315, 0, [0.7511, 0.355, 0.158, 0.5, 0.5236]);
-    near(0.315, 6, [0.5, 0.5, 0.1027, 1.0, -0.5236]);
-    near(1.0, 0, [0.835, 0.5, 0.158, 0.5, 1.0472]);
-    near(1.0, 5, [0.6675, 0.2099, 0.158, 1.0, 1.0472]);
-    for t in [0.0, 0.2, 0.7] {
-        for ((a, _), (b, _)) in comb(t).into_iter().zip(comb(t + 9.0 * 67_200.0)) {
-            assert!((a.0[0] - b.0[0]).hypot(a.0[1] - b.0[1]) < 1e-6, "{a:?} {b:?}");
-        }
+    near(0.0, 0, [0.6725, 0.2012, 0.148, 1.0]);
+    near(0.0, 3, [0.3275, 0.7988, 0.148, 0.2835]);
+    near(0.0, 6, [0.5, 0.5, 0.148, 0.5]);
+    near(0.3, 0, [0.6725, 0.2012, 0.148, 0.6015]);
+    near(0.3, 3, [0.3275, 0.7988, 0.148, 0.22]);
+    near(0.3, 6, [0.5, 0.5, 0.148, 0.5]);
+    near(1.0, 0, [0.6725, 0.2012, 0.148, 0.3011]);
+    near(1.0, 3, [0.3275, 0.7988, 0.148, 0.5156]);
+    near(1.0, 6, [0.5, 0.5, 0.148, 0.5]);
+    near(2.1, 0, [0.6725, 0.2012, 0.148, 0.22]);
+    near(2.1, 3, [0.3275, 0.7988, 0.148, 0.6934]);
+    near(2.1, 6, [0.5, 0.5, 0.148, 0.5]);
+    let near = |t: f64, is: [f64; 2]| {
+        let [from, long, _] = line(t).1[1];
+        assert!((from - is[0]).abs() + (long - is[1]).abs() < 1e-3, "the line at {t}: {from} {long}, not {is:?}");
+    };
+    near(0.0, [-0.4, 0.4]);
+    near(0.3, [-0.2421, 0.4821]);
+    near(1.0, [0.3295, 0.4705]);
+    near(2.1, [1.3813, 0.2987]);
+    for (run, is) in [
+        ([0.0, 0.02, 1.0], [0.4637, 0.1189]),
+        ([0.0, 0.1, 1.0], [0.639, 0.1703]),
+        ([0.0, 0.27, 1.0], [0.8551, 0.4634]),
+        ([0.0, 0.5, 1.0], [0.58, 0.8638]),
+        ([0.0, 0.83, 1.0], [0.1449, 0.3952]),
+    ] {
+        let [x, y] = points(run)[60];
+        assert!((x - is[0]).hypot(y - is[1]) < 1e-3, "after {run:?}: {x} {y}, not {is:?}");
     }
-    // On a screen of 60 and on one of 144 it has begun to move in the first picture of a step, and rests in the last.
-    for apart in [1.0 / 30.0, 1.0 / 36.0] {
-        let all: Vec<_> = std::iter::successors(Some(0.0), |at| Some(next_of_comb(*at, apart))).take(200).collect();
+    const WEEK: f64 = 604_800.0;
+    for t in [0.0, 0.2, 0.7, 2.4] {
+        for (a, b) in arc(t).into_iter().zip(arc(t + WEEK)) {
+            assert!(a.0 == b.0 && (a.2 - b.2).abs() < 1e-6, "{a:?} {b:?}");
+        }
+        let [a, b] = [t, t + WEEK].map(|t| points(line(t).1[1]));
+        assert!(a.iter().zip(b).all(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-6), "after a week");
+    }
+    // On a screen of 60 and on one of 144 no picture is made twice.
+    for (apart, every) in [(1.0 / 30.0, 1.0), (1.0 / 30.0, 3.0), (1.0 / 36.0, 1.0), (1.0 / 36.0, 3.0)] {
+        let all: Vec<_> = std::iter::successors(Some(0.0), |at| Some(next(*at, apart, every))).take(200).collect();
         for two in all.windows(2) {
-            let same = comb(two[0]) == comb(two[1]);
+            let same = arc(two[0]) == arc(two[1]) || line(two[0]) == line(two[1]);
             assert!(!same, "{} and {} are the same picture", two[0], two[1]);
         }
     }
 }
 
-/// What the card of a Mac holds while it plays the Comb by itself. With a picture for each thirtieth of a second there were 270
-/// of them, and most were the same one.
+/// "The rotation on the little hexagon spinner is okay but it's a little bit iffy" (31 December). A fifth of a dot was left between
+/// two cells, so the six ran into one ring. At 14 points and one dot for each, as on a screen of 1920 x 1080, a whole one stays.
 #[test]
-fn the_system_gets_one_picture_for_each_rest() {
+fn the_parts_of_a_sign_never_run_together() {
+    use super::cells::{WIDE, arc, line, points};
+    let cells = arc(0.0);
+    for (i, ([ax, ay], a, _)) in cells.iter().enumerate() {
+        for ([bx, by], b, _) in &cells[i + 1..] {
+            // All of them stand upright, so the widest of their three sides says how far they are from each other.
+            let sides = [0.0, 1.0, 2.0].map(|it: f64| (it * std::f64::consts::PI / 3.0).sin_cos());
+            let far = sides.map(|(sin, cos)| ((ax - bx) * cos + (ay - by) * sin).abs()).into_iter().fold(0.0, f64::max);
+            let between = (far - (a + b) * 0.75_f64.sqrt()) * 14.0;
+            assert!(between >= 1.0, "{between:.2} of a dot between cell {i} and another");
+        }
+        assert!([ax, ay].iter().all(|it| (*it - 0.5).abs() + a <= 0.5), "cell {i} is cut off");
+    }
+    for n in 0..=75 {
+        let ((middle, half, _), [_, run]) = line(f64::from(n) / 30.0);
+        for [x, y] in points(run) {
+            let between = ((x - middle[0]).hypot(y - middle[1]) - half - WIDE / 2.0) * 14.0;
+            assert!(between >= 1.0, "{between:.2} of a dot between the line and the cell, picture {n}");
+            assert!([x, y].iter().all(|it| (it - 0.5).abs() + WIDE / 2.0 <= 0.5), "it is cut off, picture {n}");
+        }
+    }
+}
+
+/// "Instead of rotating like today, it'll be the arc" (31 December). The cells stand, and a light goes round the six, one after
+/// the other. The last picture of a round goes over into the first, or one sees where it begins.
+#[test]
+fn the_light_goes_round_and_the_cells_stand() {
+    const WIDE: usize = 56;
+    let ring = super::still::Plays::Ring;
+    let (times, mut known) = (ring.times(), super::still::Covers::new());
+    let all: Vec<Vec<u8>> = times[..times.len() - 1]
+        .iter()
+        .map(|t| ring.still(*t, WIDE as f64, [0.0; 2], [WIDE; 2], Rgba::WHITE, &mut known))
+        .map(|dots| dots.chunks(4).map(|it| it[3]).collect())
+        .collect();
+    // The edge of a cell has little of its light, and so more or less by what the light is. But what lies in one is never empty.
+    // Of the Comb, which turned, 1574 dots were empty at times.
+    let empty = |at: usize| all.iter().any(|it| it[at] > 8) && all.iter().any(|it| it[at] == 0);
+    assert_eq!((0..WIDE * WIDE).filter(|at| empty(*at)).count(), 0, "the cells stay where they are");
+    let six = |n: usize| -> [u8; 6] {
+        std::array::from_fn(|i| {
+            let (sin, cos) = ((i as f64 + 0.5) * std::f64::consts::TAU / 6.0).sin_cos();
+            let [x, y] = [0.5 + 0.34 * sin, 0.5 - 0.34 * cos].map(|it| (it * WIDE as f64) as usize);
+            all[n][y * WIDE + x]
+        })
+    };
+    let mut first: Vec<_> =
+        (0..all.len()).map(|n| (0..6).max_by_key(|i| six(n)[*i]).expect("one is the brightest")).collect();
+    first.dedup();
+    assert_eq!(first[..6], [0, 1, 2, 3, 4, 5], "by the clock: {first:?}");
+    for n in 0..all.len() {
+        let (now, next) = (six(n), six((n + 1) % all.len()));
+        let leap = now.iter().zip(next).map(|(a, b)| a.abs_diff(b)).max();
+        assert!(leap < Some(64), "a leap after picture {n} of {}: {now:?}, then {next:?}", all.len());
+    }
+}
+
+/// What the card of a Mac holds while it plays the sign by itself: one round. There were 115 pictures for six steps of the Comb.
+#[test]
+fn the_system_gets_one_round_of_the_light() {
     let times = super::still::Plays::Ring.times();
     let (from, held) = (std::time::Instant::now(), 32 * 32 * 4 * (times.len() - 1));
     let mut known = super::still::Covers::new();
     for t in &times[..times.len() - 1] {
         std::hint::black_box(super::still::Plays::Ring.still(*t, 28.0, [2.0; 2], [32; 2], Rgba::WHITE, &mut known));
     }
-    println!("COMB {} pictures, {held} bytes, made in {:?}", times.len() - 1, from.elapsed());
-    assert_eq!(times.len() - 1, 115);
-    assert_eq!(known.len(), 19 * 7, "the cells of one step are those of all six");
-    assert_eq!(times.windows(2).filter(|it| it[1] - it[0] > 0.8).count(), 6);
-    assert!(times.is_sorted() && times[0] == 0.0 && times[times.len() - 1] == 9.0);
+    println!("ARC {} pictures, {held} bytes, made in {:?}", times.len() - 1, from.elapsed());
+    assert!(times.is_sorted() && times[0] == 0.0 && times[times.len() - 1] == 1.25, "{times:?}");
+    assert!(times.len() - 1 <= 115, "{} pictures", times.len() - 1);
+    assert_eq!(known.len(), 7, "the cells stand, so each edge is looked at once");
 }
 
 /// So many of what one of them draws, each in its own row as in the list.
@@ -374,25 +458,49 @@ fn asked_for(doc: &mut Document, seconds: f64) -> (Vec<f64>, Vec<f64>, f64) {
     (woke, drawn, took)
 }
 
-/// The Comb turns a step of 0.63 seconds and rests until a second and a half are over. While it rests nothing is drawn and
-/// nothing wakes, and forty of them cost as many pictures as one. The numbers stand in the words of this test.
+/// The Comb turned a step and rested, and asked for 127 pictures in ten seconds. The light goes round without a rest and asks for
+/// no more than that: there are ten a second and more, evenly, and forty of them cost as many as one.
 #[test]
-fn a_session_at_work_turns_a_step_and_nothing_wakes_while_it_rests() {
-    let all = [1, 40].map(|many| {
+fn a_session_at_work_never_rests_and_asks_for_no_more_pictures_than_the_comb() {
+    let all = [1, 10, 40].map(|many| {
         let mut doc = sessions_at_work(many, |doc, at| _ = ring(doc, at, false));
         let (woke, drawn, took) = asked_for(&mut doc, 10.0);
-        println!("COMB {many} at work, ten seconds: woke {}, drew {}, {took:.1} ms", woke.len(), drawn.len());
+        println!("ARC {many} at work, ten seconds: woke {}, drew {}, {took:.1} ms", woke.len(), drawn.len());
         (woke, drawn)
     });
     for (woke, drawn) in &all {
-        let rests = |at: &&f64| at.rem_euclid(1500.0) > 640.0;
-        let [wakes, draws] = [woke, drawn].map(|it| it.iter().filter(rests).count());
-        assert_eq!([wakes, draws], [0, 0], "woken and drawn while it rests: {drawn:?}");
-        let steps = drawn.windows(2).filter(|it| it[1] - it[0] > 850.0).count();
-        assert!((5..=7).contains(&steps), "{steps} rests in ten seconds: {drawn:?}");
-        assert!((110..=135).contains(&drawn.len()), "{} pictures", drawn.len());
+        assert!((95..=127).contains(&drawn.len()), "{} pictures", drawn.len());
+        assert!(woke.len() <= drawn.len() + 1, "{} wakes for {} pictures", woke.len(), drawn.len());
+        let rests = drawn.windows(2).map(|it| it[1] - it[0]).fold(0.0, f64::max);
+        assert!(rests < 110.0, "it stood still for {rests:.0} ms");
+        assert_eq!((woke, drawn), (&all[0].0, &all[0].1), "all of them go together");
     }
-    assert_eq!(all[0].1, all[1].1, "all of them turn together");
+}
+
+/// The session in front has the light in the list and the line over its box. Both go by one beat, so the light costs no picture
+/// more. In twelve a second of its own it had six that the line did not have.
+#[test]
+fn the_light_comes_in_the_pictures_of_the_line() {
+    let of = |both: bool| {
+        let mut doc = sessions_at_work(1, |doc, at| {
+            let mut place = || {
+                let it = doc.create(stencil_ui::Tag::Div);
+                doc.append(at, it);
+                doc.set_style(it, "display: flex");
+                it
+            };
+            let places = [place(), place()];
+            super::line(doc, places[0]);
+            if both {
+                ring(doc, places[1], false);
+            }
+        });
+        let (woke, drawn, _) = asked_for(&mut doc, 10.0);
+        (woke.len(), drawn.len())
+    };
+    let (alone, both) = (of(false), of(true));
+    assert!(alone.1 > 250, "the line alone: {alone:?}");
+    assert_eq!(both, alone, "with the light, and without");
 }
 
 /// With less motion it stays in its place, and gets brighter and darker eight times a second. It stood quite still, and looked
@@ -488,6 +596,7 @@ fn what_the_system_plays_looks_as_what_we_paint() {
         (Plays::Cells(Shape::Write), 16.0),
         (Plays::Cells(Shape::Run), 15.0),
         (Plays::Ring, 14.0),
+        (Plays::Line, 16.0),
         (Plays::Dots, 15.0),
     ];
     let gpu = crate::tests::gpu();
@@ -507,13 +616,14 @@ fn what_the_system_plays_looks_as_what_we_paint() {
             let node = match plays {
                 Plays::Cells(does) => super::cells(&mut doc, place, does, size as u32),
                 Plays::Ring => super::ring(&mut doc, place, false),
+                Plays::Line => super::line(&mut doc, place),
                 Plays::Dots => super::writes(&mut doc, place),
             };
             doc.set_style(node, format!("display: block; width: {size}px; height: {size}px; color: rgb(90% 80% 70%)"));
             let times = plays.times();
             let (many, round) = (times.len() - 1, times[times.len() - 1]);
-            // The Comb is painted for a moment a little later than its picture.
-            let early = if plays == Plays::Ring { super::cells::EARLY } else { 0.0 };
+            // Both are painted for a moment a little later than their picture.
+            let early = if matches!(plays, Plays::Ring | Plays::Line) { super::cells::EARLY } else { 0.0 };
             for &t in times[..many].iter().step_by((many / 7).max(1)) {
                 // The second round, after they have come into it.
                 doc.update((t + round) * 1000.0 + 0.01 - early);
@@ -1015,8 +1125,8 @@ fn what_the_system_shows_of_lit_words_looks_as_what_we_paint() {
         let root = s.window.ui.root();
         s.window.ui.set_state(root, May(true));
         let does = if long {
-            // What it says before it begins is what this line says while the step is in sight.
-            format!("say {}\nrun npm test\nwait", "Good, I check the till and what was paid back, ".repeat(5))
+            // What a command is for is what this line says of it.
+            format!("run npm run till ## {}\nwait", "Check the till and what was paid back, ".repeat(6))
         } else {
             "wait".into()
         };
@@ -1471,8 +1581,9 @@ fn the_light_over_twenty_helpers_is_one_wave_and_then_they_rest() {
 fn with_less_motion_what_works_gets_brighter_and_darker_in_its_place() {
     type Sign = fn(&mut Document, stencil_ui::NodeId) -> stencil_ui::NodeId;
     let face = |mood| move |doc: &mut Document, at| super::face(doc, at, mood, ("", Form::Soft), 24);
-    let signs: [(&str, bool, Box<dyn Fn(&mut Document, stencil_ui::NodeId) -> stencil_ui::NodeId>); 6] = [
+    let signs: [(&str, bool, Box<dyn Fn(&mut Document, stencil_ui::NodeId) -> stencil_ui::NodeId>); 7] = [
         ("dots", true, Box::new(super::writes as Sign)),
+        ("line", true, Box::new(super::line as Sign)),
         ("cells", true, Box::new(|doc, at| super::cells(doc, at, Shape::Run, 16))),
         ("works", true, Box::new(face(Mood::Works))),
         ("thinks", true, Box::new(face(Mood::Thinks))),
@@ -1519,6 +1630,7 @@ fn film_of_what_works_with_less_motion() {
         doc.set_style(all, "position: fixed; inset: 0; z-index: 999; display: flex; align-items: center; justify-content: space-around; background: var(--page); color: var(--words)");
         doc.append(body, all);
         super::ring(doc, all, false);
+        super::line(doc, all);
         super::now(doc, all, Shape::Run);
         super::now(doc, all, Shape::Think);
         super::writes(doc, all);
@@ -1533,11 +1645,11 @@ fn film_of_what_works_with_less_motion() {
     }
 }
 
-/// `NOVA_PICTURES=<folder>`: one step of the Comb in ten pictures, in each look: as it stands in the list of the window at a
-/// scale of 1 and of 2, and large beside one that waits and the cells of the talk, which stay as they were.
+/// `NOVA_PICTURES=<folder>`: a round of the light and of the line in ten pictures, in each look: as they stand in the window at
+/// 100, 125, 150 and 200 %, and large beside one that waits and the cells of the talk.
 #[test]
 #[ignore = "pictures to look at"]
-fn pictures_of_the_comb() {
+fn pictures_of_the_light_and_the_line() {
     let mut s = Screen::new();
     s.say("wait");
     s.until("it works", |s| !s.all(".session.busy .glyph").is_empty() && !s.all(".talk-does .glyph").is_empty());
@@ -1545,9 +1657,13 @@ fn pictures_of_the_comb() {
     for look in ["night", "dusk", "ultra", "black"] {
         assert!(s.window.nova.act(|d| d.set("frame", look)) || look == "night");
         s.run(600.0);
-        for (name, wide, high, scale) in
-            [("list-1", 1200.0, 600.0, 1.0), ("list-2", 1200.0, 600.0, 2.0), ("large", 300.0, 60.0, 8.0)]
-        {
+        for (name, wide, high, scale) in [
+            ("list-100", 1200.0, 600.0, 1.0),
+            ("list-125", 1200.0, 600.0, 1.25),
+            ("list-150", 1200.0, 600.0, 1.5),
+            ("list-200", 1200.0, 600.0, 2.0),
+            ("large", 340.0, 60.0, 8.0),
+        ] {
             s.window.ui.set_viewport(wide, high, scale);
             if name == "large" {
                 let doc = &mut s.window.ui;
@@ -1560,20 +1676,21 @@ fn pictures_of_the_comb() {
                     doc.append(all, it);
                     it
                 };
-                let places: [_; 6] = std::array::from_fn(|_| place());
+                let places: [_; 7] = std::array::from_fn(|_| place());
                 super::ring(doc, places[0], false);
                 super::ring(doc, places[1], true);
                 for (at, does) in [Shape::Think, Shape::Read, Shape::Write, Shape::Run].into_iter().enumerate() {
                     super::now(doc, places[at + 2], does);
                 }
+                super::line(doc, places[6]);
                 large = Some(all);
             }
             s.run(400.0);
-            // From the beginning of the next step.
-            let from = (s.now / 1500.0).ceil() * 1500.0;
-            for ms in [0.0, 100.0, 167.0, 233.0, 300.0, 367.0, 433.0, 500.0, 600.0, 1000.0] {
+            // From where the line is shortest, over both of its rounds.
+            let from = (s.now / 2500.0).ceil() * 2500.0;
+            for ms in (0..10).map(|n| f64::from(n) * 250.0) {
                 s.frame_at(from + ms);
-                s.shot(&format!("comb-{look}-{name}-{ms:04}"));
+                s.shot(&format!("light-{look}-{name}-{ms:04}"));
             }
             if let Some(all) = large.take() {
                 s.window.ui.remove(all);

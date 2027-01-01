@@ -57,7 +57,7 @@ fn act_kind(act: &Act) -> usize {
         Act::Say { .. } => 10,
         Act::TakeBack { .. } => 11,
         Act::SendAgain { .. } => 12,
-        Act::Stop { .. } | Act::End { .. } => 13,
+        Act::Stop { .. } | Act::End { .. } | Act::Halt { .. } => 13,
         Act::Answer { .. } => 14,
         Act::Decide { .. } => 15,
         Act::Undo { .. } => 16,
@@ -121,9 +121,10 @@ fn act_kind(act: &Act) -> usize {
         Act::Board { .. } => 74,
         Act::StartNow { .. } => 75,
         Act::KeepJob { .. } => 76,
+        Act::Bring { .. } => 77,
     }
 }
-const ACTS: usize = 77;
+const ACTS: usize = 78;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -211,7 +212,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         31 => Act::Plan(match luck.to(4) {
             0 => DoPlan::Start { thing, times: 0 },
             3 => DoPlan::Begin { thing, times: 0, seen: Uuid::nil() },
-            1 => DoPlan::Stop { thing, step: None },
+            1 => DoPlan::Stop { thing, step: None, seen: None },
             _ => {
                 let set = Set::New { words: text(), after: None };
                 DoPlan::Step { thing, step: StepId::new(), set }
@@ -270,7 +271,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         53 => Act::Names { id: thing, on: false },
         58 => Act::Renews { id: thing, on: false },
         63 => Act::Browses { id: thing, by: Browser::Any },
-        55 => Act::Job { thing, job: JobId(id), on: luck.to(2) == 0 },
+        55 => Act::Job { thing, job: JobId(id), on: luck.to(2) == 0, since: None },
         76 => Act::KeepJob { thing, job: JobId(id) },
         59 => {
             let (agent, account) = ("pretend".into(), if luck.to(2) == 0 { "2".into() } else { String::new() });
@@ -286,7 +287,14 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
             Act::RemoveSkill { id: nova_model::SkillGoneId(id), workspace, skill }
         }
         74 => Act::Board { id: thing, board: nova_model::Board { on: true, at: 1 } },
-        73 => Act::Batch { batch: BatchId(id), things: vec![thing], does: DoBatch::Stop, at: None },
+        73 => Act::Batch {
+            batch: BatchId(id),
+            things: vec![thing],
+            does: DoBatch::Stop,
+            at: None,
+            tasks: vec![],
+            with: vec![],
+        },
         68 => Act::BringSkill { id: nova_model::SkillGoneId(id), workspace },
         42 => Act::SwitchSkill { workspace, skill: nova_model::SkillId::Home("notes".into()), on: false },
         43 => Act::AddSkill {
@@ -300,6 +308,10 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         },
         60 => {
             Act::SendAgainWith { item: ItemId(id), pick: Pick { agent: "pretend".into(), model: None, effort: None } }
+        }
+        77 => {
+            let (agent, session, folder) = ("claude".into(), SECRET.into(), text());
+            Act::Bring { id: thing, agent, session, folder, size: 1, ask: None }
         }
         _ => Act::Unknown(json!({"grant": {"id": id, "may": "everything"}})),
     }
@@ -350,10 +362,12 @@ fn get_kind(get: &Get) -> usize {
         Get::Carry(_) => 40,
         Get::Holds => 41,
         Get::Passwords(_) => 42,
-        Get::OwnSkills(_) => 43,
+        Get::Picture { .. } => 43,
+        Get::Sessions => 44,
+        Get::OwnSkills(_) => 45,
     }
 }
-const GETS: usize = 44;
+const GETS: usize = 46;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -396,6 +410,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         31 => Get::LibraryAfter(0, PieceId(id)),
         30 => Get::Showed { thing: own, id: ItemId(id) },
         28 => Get::Runs { thing: own, id, command: format!("echo {SECRET}") },
+        43 => Get::Picture { thing: own, name: "secret.txt".into(), dots: [720, 300] },
         29 => Get::Seen { thing: own, item: ItemId(id) },
         32 => Get::Renew("pretend".into()),
         33 => Get::Given,
@@ -414,7 +429,8 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
             2 => AskPasswords::Leave(id),
             _ => AskPasswords::Says { id, gives: Some(Gives::Count(1)) },
         }),
-        43 => Get::OwnSkills(vec!["notes".into()]),
+        44 => Get::Sessions,
+        45 => Get::OwnSkills(vec!["notes".into()]),
         _ => Get::Unknown(json!({"people": {"thing": id}})),
     }
 }

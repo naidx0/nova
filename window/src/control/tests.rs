@@ -131,7 +131,9 @@ fn reads(s: &Screen) -> Vec<String> {
 fn list(s: &mut Screen, name: &str) {
     if name == "connected" {
         // They have a page of their own, and the settings lead to it.
-        return s.press("#to-connections");
+        let there = s.one("#to-connections");
+        s.window.ui.scroll_into_view(there, stencil_ui::ScrollBlock::Nearest);
+        return s.press_with(there, PointerButton::Primary);
     }
     // In a narrow window the row of them goes on sideways.
     let there = s.one(&format!("#list-{name}"));

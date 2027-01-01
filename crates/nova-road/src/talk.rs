@@ -146,13 +146,27 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
             let older = desk.trace(desk.work_of(thread)).is_some_and(|it| it.many_among(&job.among).1);
             json!({"job":job.name, "sign":sign, "asks":job.asks > 0, "result":job.says(), "wrong":job.ends.failed > 0, "follows":job.messages, "among":json!({"who":job.among.who, "older":older}), "crew":super::crew(desk, thread, job.crew)})
         }
-        Is::Fold { took, about, open } => json!({"fold":words::worked(took), "about":about, "open":open}),
+        // What it did, and what came of that or how long it took. In Nova's own talk only that.
+        Is::Fold { took, about, failed, open } if desk.nova() != Some(thread) && !about.is_empty() => {
+            let took = words::took(took).unwrap_or_default();
+            let result = [failed, &*took].into_iter().filter(|it| !it.is_empty()).collect::<Vec<_>>().join(", ");
+            json!({"fold":about, "result":result, "wrong":!failed.is_empty(), "open":open})
+        }
+        Is::Fold { took, open, .. } => json!({"fold":words::worked(took), "open":open}),
         Is::Chapter { name, wrong, figure, changes, open, .. } => {
             json!({"line":name, "sign":if wrong { "cross" } else { "check" }, "result":figure, "wrong":wrong, "lines":changes.map(|it| (it.added, it.removed)), "open":open})
         }
-        // Its words, as they stood there before they were the head of anything. The phone folds no chapter yet.
-        Is::Head { says, .. } => {
-            json!({"text":desk.by_name(thread, &words::citations(says, false)), "md":true, "live":false})
+        // What it says before it begins is the line of what it did then, and opens into that.
+        Is::Head { says, works, wrong, figure, changes, open } => {
+            let says = nova_model::plain_line(&desk.by_name(thread, &words::citations(says, false)));
+            let sign = if works {
+                "works"
+            } else if wrong {
+                "cross"
+            } else {
+                "check"
+            };
+            json!({"line":says, "sign":sign, "result":figure, "wrong":wrong, "lines":changes.map(|it| (it.added, it.removed)), "head":true, "folds":true, "open":open})
         }
         Is::Thinks { text, open, .. } => {
             json!({"line":nova_model::plain_line(&text), "open":open, "whole":open.then_some(text)})
@@ -264,10 +278,34 @@ pub fn read(text: &str, live: bool) -> Vec<String> {
     let (text, _) = nova_model::marks::out(text);
     let text = words::drives(&text);
     if !live {
-        return parts(&text);
+        return parts(&text, false);
     }
     let (from, last) = words::on_its_way(&text);
-    [parts(&text[..from]), parts(&last)].concat()
+    let open = text[from..].lines().filter(|it| it.trim_start().starts_with("```")).count() % 2 == 1;
+    [parts(&text[..from], false), parts(&last, open)].concat()
+}
+
+/// The pictures of an answer, `compare` and `pictures`, each with its place. The page asks for them when they are in sight,
+/// and a press shows one large.
+fn shots(two: bool, text: &str) -> Option<String> {
+    let mut lines = text.lines().map(str::trim).filter(|it| !it.is_empty()).peekable();
+    let title = lines.next_if(|it| it.starts_with("title "));
+    let all = lines.map(words::shot).collect::<Option<Vec<_>>>()?;
+    if all.is_empty() || two && all.len() != 2 {
+        return None;
+    }
+    let title = title.map_or(String::new(), |it| format!("<p>{}</p>", sign(it[6..].trim())));
+    let one = |(at, (file, says)): (usize, (&str, &str))| {
+        let says = if two && says.is_empty() { ["Before", "After"][at] } else { says };
+        let name = sign(if says.is_empty() { file } else { says });
+        let under = if says.is_empty() { String::new() } else { format!("<small>{}</small>", sign(says)) };
+        let file = sign(file);
+        format!(
+            "<span class=\"shot\" role=\"button\" aria-label=\"Open {name}\" data-file=\"{file}\"><i></i>{under}</span>"
+        )
+    };
+    let all: String = all.into_iter().enumerate().map(one).collect();
+    Some(format!("{title}<div class=\"shots{}\">{all}</div>\n", if two { " both" } else { "" }))
 }
 
 fn sign(text: &str) -> String {
@@ -297,14 +335,36 @@ fn cites(all: &[Event]) -> bool {
     on_the_net(dest_url) && sources::number(&words.collect::<String>()).is_some()
 }
 
-fn parts(text: &str) -> Vec<String> {
+/// `open`: its last fence is not at its end yet.
+fn parts(text: &str, open: bool) -> Vec<String> {
     let raw = |words: String| Event::InlineHtml(CowStr::from(words));
-    let (mut ends, mut diff) = (vec![], false);
+    let (mut ends, mut diff, mut drawn) = (vec![], false, None::<(bool, String)>);
     let events: Vec<_> =
         Parser::new_ext(text, Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS)
             .collect();
     let small: Vec<_> = (0..events.len()).map(|at| cites(&events[at..])).collect();
-    let events = events.into_iter().zip(small).flat_map(|(event, small)| match event {
+    let last = events.iter().rposition(|it| matches!(it, Event::End(TagEnd::CodeBlock)));
+    let events = events.into_iter().zip(small).enumerate().flat_map(|(at, (event, small))| match event {
+        Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(what))) if matches!(&*what, "compare" | "pictures") => {
+            drawn = Some((&*what == "compare", String::new()));
+            vec![]
+        }
+        Event::Text(words) if let Some((_, all)) = &mut drawn => {
+            all.push_str(&words);
+            vec![]
+        }
+        Event::End(TagEnd::CodeBlock) if let Some((two, all)) = drawn.take() => {
+            if !open || last != Some(at) {
+                return match shots(two, &all) {
+                    Some(it) => vec![raw(it)],
+                    // One with a mistake in it stands there as its words.
+                    None => vec![Event::Start(Tag::CodeBlock(CodeBlockKind::Indented)), Event::Text(all.into()), event],
+                };
+            }
+            // Its last line may be half of one.
+            let there = if text.ends_with('\n') { &*all } else { &all[..all.trim_end().rfind('\n').unwrap_or(0)] };
+            vec![raw(shots(two, there).unwrap_or_else(|| "<div class=\"shots\"></div>\n".into()))]
+        }
         // Nobody writes into the page itself.
         Event::Html(words) | Event::InlineHtml(words) => vec![Event::Text(words)],
         // What an agent writes on a line of its own stands on one, as in a terminal.
@@ -382,6 +442,39 @@ fn parts(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// It stood there as its words, with the paths of the pictures in it.
+    #[test]
+    fn the_pictures_of_an_answer_have_their_places_on_the_phone() {
+        let two = "```compare\ntitle The till\nwas.png | Last week\n/a b/is.png\n```\n";
+        let html = read(two, false).concat();
+        assert!(html.contains("<p>The till</p>") && html.contains("class=\"shots both\""), "{html}");
+        for (file, says) in [("was.png", "Last week"), ("/a b/is.png", "After")] {
+            let place = format!("data-file=\"{file}\"><i></i><small>{says}</small>");
+            assert!(html.contains(&place), "{place} in {html}");
+        }
+        let row = "Here:\n\n```pictures\none.png | A \"new\" <b>one</b>\ntwo.png\n```\n\nDone.";
+        let all = read(row, false);
+        assert_eq!((all.len(), all[1].matches("<i></i>").count()), (3, 2), "{all:?}");
+        assert!(all[1].contains("&lt;b>") && !all[1].contains("<pre>") && !all[1].contains("| A"), "{all:?}");
+        // One with a mistake in it stands there as its words, as it does in the window.
+        for wrong in ["```compare\none.png\n```\n", "```pictures\nhttps://example.com/x.png\n```\n", "```pictures\n```"]
+        {
+            let html = read(wrong, false).concat();
+            assert!(html.contains("<pre>") && !html.contains("shots"), "{html}");
+        }
+        // Half a path is none. The place of a picture is there once its line is whole.
+        let html = read("```pictures\none.png | One\nshots/tw", true).concat();
+        assert!(html.contains("data-file=\"one.png\"") && !html.contains("shots/tw"), "{html}");
+        assert!(!read("```pictures\none", true).concat().contains("data-file"));
+        // Between two lines nothing of it stands there as words either.
+        for begins in ["```compare\none.png\n", "```pictures\n", "```compare\n"] {
+            let html = read(begins, true).concat();
+            assert!(html.contains("class=\"shots\"") && !html.contains("<pre>"), "{begins}: {html}");
+        }
+        let html = read("```pictures\none.png\n", true).concat();
+        assert!(html.contains("data-file=\"one.png\""), "its line is whole: {html}");
+    }
 
     #[test]
     fn a_codex_file_citation_is_a_file_on_the_phone() {

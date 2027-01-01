@@ -92,6 +92,11 @@ impl Page {
         name: &NSString,
         say: &DynBlock<dyn Fn(*mut NSURL)>,
     ) {
+        // SAFETY: a live object of the engine's.
+        let address = unsafe { from.URL() }.and_then(|url| url.absoluteString()).map(|it| it.to_string());
+        if !self.may_keep(&address.unwrap_or_default()) {
+            return say.call((std::ptr::null_mut(),));
+        }
         // One that goes on has its place.
         let part = self.loads.borrow().iter().find(|(_, (one, ..))| **one == *it).map(|(_, load)| load.2.clone());
         if let Some(part) = part {

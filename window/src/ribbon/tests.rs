@@ -3,51 +3,9 @@ use stencil_ui::css::Property;
 use stencil_ui::gfx::{FrameTimings, Gpu, Image, Radii, Rect, Renderer, Scene};
 use stencil_ui::{Document, NodeId, Plugin, Tag};
 
-use super::numbers::{Ask, Hand, MEMBERS, Member, Words, record};
-use super::{GROUND, RESTS, Ribbon, drawn_by, filled};
+use super::numbers::{Ask, Words, record};
+use super::{RESTS, Ribbon, drawn_by, filled};
 use crate::start::Icon;
-
-/// Sixty rows that the drawing wrote down: every member as a sign, a card, a head, and with a name of its own.
-#[test]
-fn the_numbers_are_those_of_the_drawing() {
-    let all = include_str!("rows.json");
-    let mut seen = 0;
-    for (name, member) in MEMBERS {
-        let mut part = all.split_once(&format!("\"{name}\": {{")).unwrap().1.lines().skip(1);
-        let card = Ask {
-            wide: 232.0,
-            high: 148.0,
-            scale: 1.0,
-            ground: 0x0b0b0c,
-            words: Words::Below(52.0),
-            turned: 0.0,
-            samples: 3.0,
-            own: None,
-            whole: 1.0,
-        };
-        for ask in [
-            Ask { wide: 96.0, high: 96.0, scale: 2.0, words: Words::Nowhere, ..card },
-            Ask { scale: 2.0, turned: 1.0, samples: 2.0, ..card },
-            Ask { wide: 764.0, scale: 1.5, words: Words::Beside, ..card },
-            Ask { own: Some("labels"), ..card },
-            Ask { own: Some("labels \u{1f9f5}"), ..card },
-        ] {
-            let line = part.next().unwrap();
-            let numbers = line.rsplit_once("\": ").unwrap().1.split(|c| "[], ".contains(c)).filter(|it| !it.is_empty());
-            let wants: Vec<f32> = numbers.map(|it| it.parse().unwrap()).collect();
-            let is = record(member, &ask).concat();
-            assert_eq!(is.len(), wants.len());
-            for (at, (a, b)) in is.iter().zip(wants).enumerate() {
-                assert!((a - b).abs() < 2e-5 * b.abs().max(1.0), "{line}: number {at} is {a} and not {b}");
-            }
-            seen += 1;
-        }
-    }
-    assert_eq!(seen, 60);
-}
-
-/// The three kinds of place, as the drawing has pictures of them: what the sheet says, and how large.
-const PLACES: [(&str, [u32; 2]); 3] = [("\"beside\"", [764, 148]), ("52", [232, 148]), ("", [96, 96])];
 
 struct Alone {
     ui: Document,
@@ -75,7 +33,7 @@ impl Alone {
                 self.ui.toggle_class(sheet, "sheet", true);
                 self.ui.append(body, sheet);
                 self.ui.append(sheet, place);
-                super::lies(&mut self.ui, place, "looks", Words::Beside);
+                super::lies(&mut self.ui, place, Words::Beside);
                 sheet
             }
             [sheet, ..] => sheet,
@@ -94,18 +52,18 @@ impl Alone {
         drawn_by(&card);
     }
 
-    fn lays(&mut self, member: &str, words: &str, size: [u32; 2]) -> NodeId {
+    fn lays(&mut self, words: &str, size: [u32; 2]) -> NodeId {
         let (it, body) = (self.ui.create(Tag::Div), self.ui.body());
-        self.stands(it, 0, member, words, size);
+        self.stands(it, 0, words, size);
         self.ui.append(body, it);
         it
     }
 
-    fn stands(&mut self, it: NodeId, top: usize, member: &str, words: &str, [wide, high]: [u32; 2]) {
-        let words = if words.is_empty() { String::new() } else { format!(", {words}") };
+    fn stands(&mut self, it: NodeId, top: usize, words: &str, [wide, high]: [u32; 2]) {
         let style = format!(
             "position: absolute; left: 0; top: {top}px; width: {wide}px; height: {high}px; \
-             background: #0b0b0c paint(ribbon, \"{member}\"{words})"
+             background: #0b0b0c paint(ribbon{}{words})",
+            if words.is_empty() { "" } else { ", " }
         );
         self.ui.set_style(it, style.as_str());
     }
@@ -143,10 +101,9 @@ impl Alone {
 /// Its program is made beside the window. This waits until this card has it.
 pub fn made(gpu: &Gpu, draws: &mut Renderer) {
     super::knows();
-    let its = super::numbers::member("looks").unwrap();
     let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
-        let image = lies((gpu, draws), its, [96.0, 96.0], 1.0, Words::Nowhere, 0.0);
+        let image = lies((gpu, draws), [96.0, 96.0], 1.0, Words::Nowhere, true);
         if coloured(&image) > 500 {
             return;
         }
@@ -186,57 +143,6 @@ fn coloured(image: &Image) -> usize {
     image.pixels.iter().filter(|it| colour(**it)).count()
 }
 
-/// The mean of each eight by eight dots.
-fn coarse(image: &Image) -> (usize, Vec<[f32; 3]>) {
-    let (wide, high) = (image.width / 8, image.height / 8);
-    let mean = |n: u32| {
-        let dots = (0..64).map(|k| image.pixel(n % wide * 8 + k % 8, n / wide * 8 + k / 8).rgb().0);
-        dots.fold([0.0; 3], |all, it| std::array::from_fn(|c| all[c] + f32::from(it[c]) / 64.0))
-    };
-    (wide as usize, (0..wide * high).map(mean).collect())
-}
-
-/// `members.png` is the 36 pictures of the drawing, each eight by eight dots of them as one: a head, a card and a sign in a
-/// row, and a row for each member. Of the lines each has a beginning and a light of its own from `sin` of something large, and
-/// that is another number on another card. So those may be further away, and still nearer than any other member is.
-#[test]
-fn every_ribbon_is_that_of_the_drawing() {
-    use stencil_image::{Format, Limits, decode};
-    let drawing = decode(Format::Png, include_bytes!("members.png"), Limits::EMBEDDED).unwrap();
-    let mut it = Alone::new();
-    let mut wrong = vec![];
-    for (row, (member, its)) in MEMBERS.iter().enumerate() {
-        let mut left = 0;
-        for (words, size) in PLACES {
-            let node = it.lays(member, words, size);
-            let image = it.drawn(size, 1.0);
-            it.ui.remove(node);
-            keeps(&format!("ribbon-{member}-{}", size[0]), &image);
-            let (wide, is) = coarse(&image);
-            let far = |row: usize| {
-                let far = is.iter().enumerate().map(|(n, is)| {
-                    let at = (row * 18 + n / wide) * drawing.width as usize + left + n % wide;
-                    let wants = drawing.pixels[at].rgb().0;
-                    (0..3).map(|c| (is[c] - f32::from(wants[c])).abs()).fold(0.0, f32::max)
-                });
-                let far: Vec<f32> = far.collect();
-                (far.iter().sum::<f32>() / far.len() as f32, far.iter().copied().fold(0.0, f32::max))
-            };
-            let (mean, most) = far(row);
-            let next = far((row + 1) % MEMBERS.len()).0;
-            let says =
-                format!("{member} {}: {mean:.2} in the mean, {most:.0} at the most, {next:.0} to the next", size[0]);
-            println!("{says}");
-            let may = if its.hand == Hand::Lines { (8.0, 128.0) } else { (1.0, 16.0) };
-            if mean > may.0 || most > may.1 || next < mean * 2.0 {
-                wrong.push(says);
-            }
-            left += wide;
-        }
-    }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-}
-
 /// `NOVA_PICTURES=<folder>`.
 fn keeps(name: &str, image: &Image) {
     let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) else { return };
@@ -244,7 +150,7 @@ fn keeps(name: &str, image: &Image) {
     stencil_image::write_png(&folder.join(format!("{name}.png")), image.width, image.height, &image.pixels).unwrap();
 }
 
-/// A ribbon comes with its colours, and not the plain ground that stands there while its program is made.
+/// A ribbon comes with its colours, and not the nothing that is there while its program is made.
 #[cfg_attr(not(windows), expect(dead_code, reason = "for the test of the finished shaders"))]
 pub fn has_its_colours() {
     <Ribbon as Plugin>::register();
@@ -252,19 +158,20 @@ pub fn has_its_colours() {
     let mut draws = Renderer::new(&gpu);
     made(&gpu, &mut draws);
     let mut it = Alone { ui: Document::new(), draws, gpu };
-    it.lays("files", "", [96, 96]);
+    it.lays("", [96, 96]);
     let image = it.drawn([96, 96], 1.0);
-    let green = image.pixels.iter().filter(|it| it.rgb().0[1] > it.rgb().0[0].saturating_add(40)).count();
-    assert!(green > 500, "{green} dots of its colour");
+    let warm = image.pixels.iter().filter(|it| it.rgb().0[0] > it.rgb().0[2].saturating_add(40)).count();
+    assert!(warm > 500, "{warm} dots of its colour");
 }
 
-/// The longest row of dots of one and the same colour, of all rows where the ribbon goes over into the ground.
+/// The longest row of dots of one and the same colour, where the ribbon is going over into the ground and is not gone.
 fn longest_run(image: &Image, rows: std::ops::Range<u32>) -> u32 {
     let mut most = 0;
     for y in rows {
         let mut run = 1;
         for x in 1..image.width {
-            run = if image.pixel(x, y) == image.pixel(x - 1, y) { run + 1 } else { 1 };
+            let same = image.pixel(x, y) == image.pixel(x - 1, y) && image.pixel(x, y) != image.pixel(0, 0);
+            run = if same { run + 1 } else { 1 };
             most = most.max(run);
         }
     }
@@ -279,30 +186,27 @@ fn a_ribbon_that_fades_shows_no_steps() {
     let mut draws = Renderer::new(&gpu);
     made(&gpu, &mut draws);
     let mut wrong = vec![];
-    for (name, member) in MEMBERS {
-        for scale in [1.0, 2.0] {
-            let mut run = |grain: f64| {
-                let member = Member { grain: member.grain * grain, ..member };
-                let image = lies((&gpu, &mut draws), member, [764.0, 148.0], scale, Words::Beside, 0.0);
-                (longest_run(&image, 0..image.height), image)
-            };
-            let (with, image) = run(1.0);
-            let (without, _) = run(0.0);
-            println!("{name} at {scale}: {with} dots of one colour in a row, {without} without its grain");
-            if with > 24 || without < 100 {
-                wrong.push(format!("{name} at {scale}: {with}, and {without} without its grain"));
-            }
-            // Where words stand the ground is even: no dot is more than so many steps from the one beside it.
-            let step = |x: u32, y: u32| {
-                let (a, b) = (image.pixel(x, y).rgb().0, image.pixel(x + 1, y).rgb().0);
-                a.iter().zip(b).map(|(a, b)| a.abs_diff(b)).max().unwrap()
-            };
-            let most = (0..image.height).flat_map(|y| (0..image.width / 6).map(move |x| (x, y)));
-            let most = most.map(|(x, y)| step(x, y)).max().unwrap();
-            println!("{name} at {scale}: a step of {most} where words stand");
-            if most > 20 {
-                wrong.push(format!("{name} at {scale}: a step of {most} beside another dot where words stand"));
-            }
+    for scale in [1.0, 2.0] {
+        let mut run = |grain| {
+            let image = lies((&gpu, &mut draws), [764.0, 148.0], scale, Words::Beside, grain);
+            (longest_run(&image, 0..image.height), image)
+        };
+        let (with, image) = run(true);
+        let (without, _) = run(false);
+        println!("at {scale}: {with} dots of one colour in a row, {without} without its grain");
+        if with > 24 || without < 2 * with {
+            wrong.push(format!("at {scale}: {with}, and {without} without its grain"));
+        }
+        // Where words stand the ground is even: no dot is more than so many steps from the one beside it.
+        let step = |x: u32, y: u32| {
+            let (a, b) = (image.pixel(x, y).rgb().0, image.pixel(x + 1, y).rgb().0);
+            a.iter().zip(b).map(|(a, b)| a.abs_diff(b)).max().unwrap()
+        };
+        let most = (0..image.height).flat_map(|y| (0..image.width / 6).map(move |x| (x, y)));
+        let most = most.map(|(x, y)| step(x, y)).max().unwrap();
+        println!("at {scale}: a step of {most} where words stand");
+        if most > 20 {
+            wrong.push(format!("at {scale}: a step of {most} beside another dot where words stand"));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -312,9 +216,9 @@ fn a_ribbon_that_fades_shows_no_steps() {
 #[test]
 fn a_ribbon_is_drawn_once_and_then_kept() {
     let mut it = Alone::new();
-    let ribbon = it.lays("looks", "\"beside\"", [764, 148]);
+    let ribbon = it.lays("\"beside\"", [764, 148]);
     // Not at 0: from there to anywhere else the kit draws it once more, for it tells 0 from -0.
-    it.stands(ribbon, 5, "looks", "\"beside\"", [764, 148]);
+    it.stands(ribbon, 5, "\"beside\"", [764, 148]);
     let (words, body) = (it.ui.create(Tag::Div), it.ui.body());
     it.ui.append(body, words);
     let says = |it: &mut Alone, n: usize| {
@@ -330,7 +234,7 @@ fn a_ribbon_is_drawn_once_and_then_kept() {
         let now = 16.0 + n as f64 * 16.0;
         says(&mut it, n * 3);
         if n > 10 {
-            it.stands(ribbon, n, "looks", "\"beside\"", [764, 148]);
+            it.stands(ribbon, n, "\"beside\"", [764, 148]);
         }
         let (_, after) = it.goes_on(now);
         assert_eq!(after.canvases, 0, "picture {n} drew the ribbon again");
@@ -345,7 +249,7 @@ fn a_ribbon_is_drawn_once_and_then_kept() {
 }
 
 /// The settings open for the first time, and nothing that makes a program has its turn yet: each picture comes without it, and
-/// the head has its plain ground. Then the ribbon comes over that ground, slowly, and at once for who wants less motion.
+/// the head is as it is without one. Then the ribbon comes, slowly, and at once for who wants less motion.
 #[test]
 fn no_picture_waits_for_the_first_ribbon() {
     first(false);
@@ -381,15 +285,16 @@ fn first(less: bool) {
         s.frame();
         assert_eq!(far(&head(&mut s)), 0, "picture {n} made it");
     }
-    assert!(head(&mut s).iter().all(|it| *it == [0x0b, 0x0b, 0x0c]), "it has not its plain ground");
+    let sum = |all: &[[u8; 3]]| all.iter().map(|it| u64::from(it[0])).sum::<u64>();
+    let plain = sum(&head(&mut s));
     drop(open);
     let mut seen = vec![];
     let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while seen.len() < 20 {
         assert!(std::time::Instant::now() < end, "it never came");
         s.frame();
-        let light = head(&mut s).iter().map(|it| u64::from(it[0])).sum::<u64>();
-        if !seen.is_empty() || light > 0x0b * head(&mut s).len() as u64 {
+        let light = sum(&head(&mut s));
+        if !seen.is_empty() || light > plain {
             seen.push(light);
         } else {
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -404,7 +309,7 @@ fn first(less: bool) {
 #[test]
 fn what_is_kept_of_a_ribbon_goes_with_it() {
     let mut it = Alone::new();
-    let ribbon = it.lays("looks", "\"beside\"", [764, 148]);
+    let ribbon = it.lays("\"beside\"", [764, 148]);
     it.ui.set_viewport(1000.0, 400.0, 2.0);
     it.goes_on(0.0);
     it.goes_on(16.0);
@@ -423,13 +328,13 @@ fn what_is_kept_of_a_ribbon_goes_with_it() {
 #[test]
 fn while_it_is_pulled_larger_it_is_drawn_less_finely() {
     let mut it = Alone::new();
-    let ribbon = it.lays("web", "", [400, 148]);
+    let ribbon = it.lays("", [400, 148]);
     it.ui.set_viewport(1000.0, 400.0, 1.0);
     it.goes_on(0.0);
     let mut now = 0.0;
     for wide in [410, 420, 430] {
         now += 16.0;
-        it.stands(ribbon, 0, "web", "", [wide, 148]);
+        it.stands(ribbon, 0, "", [wide, 148]);
         assert_eq!(it.goes_on(now).1.canvases, 1, "at {wide}");
     }
     assert_eq!(it.goes_on(now + 16.0).1.canvases, 0);
@@ -507,58 +412,44 @@ fn worst(image: &Image, ink: [u8; 3], [x, y, wide, high]: [f64; 4]) -> f64 {
     all.map(|(x, y)| against(ink, image.pixel(x, y))).fold(f64::MAX, f64::min)
 }
 
-/// 4.5 to 1 at the worst single dot, at rest and turned under the pointer: at the left of a head and below on a card.
-/// The control: on a card whose ribbon knows of no words it is less. On the plain ground it is 17 and more.
+/// 4.5 to 1 at the worst single dot, at the left of a head and below on a card, on the lightest ground there is.
+/// The control: on a card whose ribbon knows of no words it is less.
 #[test]
 fn words_can_be_read_on_every_ribbon() {
     let gpu = crate::tests::gpu();
     let mut draws = Renderer::new(&gpu);
     made(&gpu, &mut draws);
+    let mut image = |size: [f64; 2], words| lies((&gpu, &mut draws), size, 2.0, words, true);
+    let head = image([764.0, 148.0], Words::Beside);
+    let narrow = image([440.0, 148.0], Words::Below(64.0));
+    let card = image([232.0, 148.0], Words::Below(52.0));
+    let invites = image([712.0, 260.0], Words::Below(76.0));
+    let bare = image([232.0, 148.0], Words::Nowhere);
     let mut wrong = vec![];
-    let mut nowhere = f64::MAX;
-    for (name, member) in MEMBERS {
-        for turned in [0.0, 1.0] {
-            let mut image = |size: [f64; 2], words| lies((&gpu, &mut draws), member, size, 2.0, words, turned);
-            let head = image([764.0, 148.0], Words::Beside);
-            let narrow = image([440.0, 148.0], Words::Below(64.0));
-            let card = image([232.0, 148.0], Words::Below(52.0));
-            let invites = image([712.0, 260.0], Words::Below(76.0));
-            let bare = image([232.0, 148.0], Words::Nowhere);
-            for (what, image, ink, at) in [
-                ("a head", &head, 1, [48.0, 168.0, 560.0, 96.0]),
-                ("a narrow head", &narrow, 1, [48.0, 168.0, 784.0, 96.0]),
-                ("a card", &card, 2, [28.0, 192.0, 408.0, 80.0]),
-                ("a card that invites", &invites, 1, [48.0, 368.0, 1328.0, 108.0]),
-            ] {
-                let is = worst(image, INKS[ink].1, at);
-                println!("{name}, {what}, turned {turned}: {is:.2} for the {} words", INKS[ink].0);
-                if is < 4.5 {
-                    wrong.push(format!("{name}, {what}, turned {turned}: {is:.2}"));
-                }
-            }
-            nowhere = nowhere.min(worst(&bare, INKS[2].1, [28.0, 192.0, 408.0, 80.0]));
+    for (what, image, ink, at) in [
+        ("a head", &head, 1, [48.0, 168.0, 560.0, 96.0]),
+        ("a narrow head", &narrow, 1, [48.0, 168.0, 784.0, 96.0]),
+        ("a card", &card, 2, [28.0, 192.0, 408.0, 80.0]),
+        ("a card that invites", &invites, 1, [48.0, 368.0, 1328.0, 108.0]),
+    ] {
+        let is = worst(image, INKS[ink].1, at);
+        println!("{what}: {is:.2} for the {} words", INKS[ink].0);
+        if is < 4.5 {
+            wrong.push(format!("{what}: {is:.2}"));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let nowhere = worst(&bare, INKS[2].1, [28.0, 192.0, 408.0, 80.0]);
     assert!(
         nowhere < 4.5,
         "without a place for words they can be read as well ({nowhere:.2}), so this test sees nothing"
     );
-    assert!(against(INKS[0].1, Rgba8([0x0b, 0x0b, 0x0c, 255])) >= 17.0);
 }
 
 /// One ribbon without a window around it.
-fn lies(
-    (gpu, draws): (&Gpu, &mut Renderer),
-    member: Member,
-    [wide, high]: [f64; 2],
-    scale: f64,
-    words: Words,
-    turned: f64,
-) -> Image {
-    let rows =
-        record(member, &Ask { wide, high, scale, ground: GROUND, words, turned, samples: 2.0, own: None, whole: 1.0 });
-    let mut scene = Scene::new(Rgba8([0, 0, 0, 255]));
+fn lies((gpu, draws): (&Gpu, &mut Renderer), [wide, high]: [f64; 2], scale: f64, words: Words, grain: bool) -> Image {
+    let rows = record(&Ask { wide, high, scale, words, samples: 2.0, whole: 1.0, grain });
+    let mut scene = Scene::new(Rgba8([0x26, 0x26, 0x26, 255]));
     scene.fill(Rect::new(0.0, 0.0, wide as f32, high as f32), Radii::ZERO, &filled(&rows));
     let [w, h] = [wide, high].map(|it| (it * scale) as u32);
     draws.render_to_image(gpu, &scene, &mut Document::new().fonts, w, h, scale as f32, Rgba::BLACK)
@@ -580,27 +471,24 @@ fn what_a_ribbon_takes() {
     says(format!("{} over {}, by the processor: {}", gpu.info.name, gpu.info.backend, gpu.info.software));
     let mut draws = Renderer::new(&gpu);
     let mut fonts = Document::new().fonts;
-    let its = super::numbers::member("looks").unwrap();
     for what in ["with its program", "after that"] {
         let begins = std::time::Instant::now();
-        lies((&gpu, &mut draws), its, [96.0, 96.0], 1.0, Words::Nowhere, 0.0);
+        lies((&gpu, &mut draws), [96.0, 96.0], 1.0, Words::Nowhere, true);
         says(format!("the first ribbon {what}: {:.1} ms", begins.elapsed().as_secs_f64() * 1000.0));
     }
     // It is made beside the window, and until then nothing is drawn.
     made(&gpu, &mut draws);
     for (name, [wide, high]) in [("card", [232.0, 148.0]), ("head", [764.0, 148.0]), ("first start", [1160.0, 320.0])] {
         for scale in [1.0, 2.0] {
-            let mut ms = |fills: Option<(Member, f64, f64)>| {
+            let mut ms = |fills: Option<(f64, f64)>| {
                 let mut all: Vec<f64> = (0..7)
                     .map(|n| {
                         let mut scene = Scene::new(Rgba8([n, 0, 0, 255]));
-                        if let Some((member, samples, whole)) = fills {
-                            // Each a hair further turned, or the kit sees that it has it already.
-                            let turned = f64::from(n) / 1000.0;
-                            let words = Words::Beside;
-                            let ask =
-                                Ask { wide, high, scale, ground: GROUND, words, turned, samples, own: None, whole };
-                            let ribbon = filled(&record(member, &ask));
+                        if let Some((samples, whole)) = fills {
+                            // Each a hair wider, or the kit sees that it has it already.
+                            let wide = wide + f64::from(n) / 1000.0;
+                            let ask = Ask { wide, high, scale, words: Words::Beside, samples, whole, grain: true };
+                            let ribbon = filled(&record(&ask));
                             scene.fill(Rect::new(0.0, 0.0, wide as f32, high as f32), Radii::ZERO, &ribbon);
                         }
                         let [w, h] = [wide, high].map(|it| (it * scale) as u32);
@@ -613,13 +501,10 @@ fn what_a_ribbon_takes() {
                 all[3]
             };
             let without = ms(None);
-            for (member, its) in MEMBERS.iter().filter(|it| ["looks", "files", "services", "passwords"].contains(&it.0))
-            {
-                let takes = [1.0, 2.0, 3.0].map(|samples| ms(Some((*its, samples, 1.0))) - without);
-                says(format!("{name} at {scale}, {member}: {takes:.1?} ms, and the picture without it {without:.1}"));
-                let half = ms(Some((*its, 3.0, 0.5))) - without;
-                says(format!("  half of it, with three: {half:.1} ms"));
-            }
+            let takes = [1.0, 2.0, 3.0].map(|samples| ms(Some((samples, 1.0))) - without);
+            says(format!("{name} at {scale}: {takes:.1?} ms, and the picture without it {without:.1}"));
+            let half = ms(Some((3.0, 0.5))) - without;
+            says(format!("  half of it, with three: {half:.1} ms"));
         }
     }
     if let Some(folder) = std::env::var_os("NOVA_PICTURES") {
@@ -810,7 +695,7 @@ fn seen_middle(image: &Image, scale: f32) -> [f32; 2] {
     [side(image.width, image.height, &light), side(image.height, image.width, &|y, x| light(x, y))]
 }
 
-/// The sign of each member in the drawing. That of the start is Nova's own face, which is no drawing of the set.
+/// The signs that stand over it. That of the start is Nova's own face, which is no drawing of the set.
 const SIGNS: [(&str, Option<Icon>); 12] = [
     ("start", None),
     ("looks", Some(Icon::Half)),
@@ -830,7 +715,7 @@ const SIGNS: [(&str, Option<Icon>); 12] = [
 const CARDS: [([f32; 2], f32, f32); 2] = [([232.0, 148.0], 40.0, 42.0), ([712.0, 260.0], 72.0, 88.0)];
 
 /// A card over all of the window with this sign on it, and with the ribbon where one is wanted.
-fn carries(s: &mut crate::tests::Screen, (member, sign): (&str, Option<Icon>), card: usize, ribbon: bool) -> NodeId {
+fn carries(s: &mut crate::tests::Screen, (_, sign): (&str, Option<Icon>), card: usize, ribbon: bool) -> NodeId {
     use crate::signs::{self, Form, Mood};
     let ([wide, high], size, down) = CARDS[card];
     let ui = &mut s.window.ui;
@@ -846,7 +731,7 @@ fn carries(s: &mut crate::tests::Screen, (member, sign): (&str, Option<Icon>), c
         let under = ui.create(Tag::Div);
         ui.set_style(under, "position: absolute; inset: 0");
         ui.append(place, under);
-        super::lies(ui, under, member, Words::Below([52.0, 76.0][card]));
+        super::lies(ui, under, Words::Below([52.0, 76.0][card]));
     }
     let over = ui.create(Tag::Div);
     ui.append(place, over);
@@ -864,7 +749,6 @@ fn carries(s: &mut crate::tests::Screen, (member, sign): (&str, Option<Icon>), c
 /// stands with its middle at 73% of the width and as far down as it is to be, at most half a point off.
 #[test]
 fn a_sign_stands_over_its_ribbon_with_the_middle_of_what_one_sees() {
-    assert_eq!(SIGNS.map(|it| it.0), MEMBERS.map(|it| it.0), "each member has its sign");
     let mut s = crate::tests::Screen::new();
     let mut wrong = vec![];
     for of in SIGNS {
@@ -911,7 +795,7 @@ fn a_sign_stands_out_from_its_ribbon() {
             s.window.ui.set_viewport(wide, high, 2.0);
             s.run(600.0);
             s.shot(&format!("over-{}-{size}", of.0));
-            assert!(coloured(&s.image()) > 500 || ["computers", "passwords", "memory"].contains(&of.0), "no ribbon");
+            assert!(coloured(&s.image()) > 500, "no ribbon");
             let share = stands_out(&mut s) * 100.0;
             println!("{}, {size}: {share:.0}%", of.0);
             if share < 80.0 {
@@ -949,7 +833,7 @@ fn stands_out(s: &mut crate::tests::Screen) -> f64 {
     f64::from(clear) / f64::from(all)
 }
 
-/// An empty Library invites: one card on the ribbon of files with its sign over it, in all four looks, narrow and wide. Its words
+/// An empty Library invites: one place on the ribbon with its sign over it, in all four looks, narrow and wide. Its words
 /// can be read, its sign stands out along 80% of its edge, and it takes no more room than there is. One press begins something.
 #[test]
 fn an_empty_library_invites_on_its_ribbon() {
@@ -1004,7 +888,7 @@ fn an_empty_library_invites_on_its_ribbon() {
 
 /// How bright it is over its ground, all dots together.
 fn light(image: &Image) -> f64 {
-    let ground = f64::from(super::GROUND & 255);
+    let ground = f64::from(0x0b);
     image.pixels.iter().map(|it| it.rgb().0.iter().map(|c| (f64::from(*c) - ground).max(0.0)).sum::<f64>()).sum()
 }
 
@@ -1012,25 +896,23 @@ fn light(image: &Image) -> f64 {
 /// that it is everywhere, to the dot.
 #[test]
 fn a_ribbon_grows_strand_by_strand_until_it_is_whole() {
-    for of in ["start", "files", "services", "memory"] {
-        let mut it = Alone::new();
-        let place = it.lays(of, "", [1160, 320]);
-        let whole = it.drawn([1160, 320], 1.0);
-        let all = light(&whole);
-        let mut had = 0.0;
-        for step in 0..=5 {
-            it.stands(place, 0, of, &format!("\"\", {}", f64::from(step) / 5.0), [1160, 320]);
-            let image = it.drawn([1160, 320], 1.0);
-            keeps(&format!("grows-{of}-{step}"), &image);
-            let is = light(&image) / all;
-            println!("{of}, {step} of 5: {:.0}% of its light", is * 100.0);
-            match step {
-                0 => assert!((0.03..0.35).contains(&is), "{of} begins with {is}"),
-                5 => assert!(image.pixels == whole.pixels, "{of} is not whole at the end"),
-                _ => assert!(is > had + 0.09, "{of}: nothing came with step {step}, {had} and then {is}"),
-            }
-            had = is;
+    let mut it = Alone::new();
+    let place = it.lays("", [1160, 320]);
+    let whole = it.drawn([1160, 320], 1.0);
+    let all = light(&whole);
+    let mut had = 0.0;
+    for step in 0..=5 {
+        it.stands(place, 0, &format!("\"\", {}", f64::from(step) / 5.0), [1160, 320]);
+        let image = it.drawn([1160, 320], 1.0);
+        keeps(&format!("grows-{step}"), &image);
+        let is = light(&image) / all;
+        println!("{step} of 5: {:.0}% of its light", is * 100.0);
+        match step {
+            0 => assert!((0.03..0.35).contains(&is), "it begins with {is}"),
+            5 => assert!(image.pixels == whole.pixels, "it is not whole at the end"),
+            _ => assert!(is > had + 0.09, "nothing came with step {step}, {had} and then {is}"),
         }
+        had = is;
     }
 }
 
@@ -1038,11 +920,11 @@ fn a_ribbon_grows_strand_by_strand_until_it_is_whole() {
 #[test]
 fn a_ribbon_that_grows_is_drawn_once_for_each_step() {
     let mut it = Alone::new();
-    let ribbon = it.lays("start", "\"\", 0", [1160, 320]);
+    let ribbon = it.lays("\"\", 0", [1160, 320]);
     it.ui.set_viewport(1160.0, 400.0, 2.0);
     let mut now = 0.0;
     for step in 0..=5 {
-        it.stands(ribbon, 5, "start", &format!("\"\", {}", f64::from(step) / 5.0), [1160, 320]);
+        it.stands(ribbon, 5, &format!("\"\", {}", f64::from(step) / 5.0), [1160, 320]);
         let mut drawn = 0;
         for _ in 0..8 {
             now += 16.0;
@@ -1053,4 +935,102 @@ fn a_ribbon_that_grows_is_drawn_once_for_each_step() {
         assert!(!more && it.ui.next_timer_due().is_none(), "it runs on after step {step}");
         assert_eq!(it.keeps().0, 1, "step {step}");
     }
+}
+
+/// Its program is made, and it has faded in. In the first set up there are only threads, too few to be counted.
+fn there(s: &mut crate::tests::Screen) {
+    super::knows();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !super::ready() {
+        assert!(std::time::Instant::now() < end, "it never came");
+        s.frame();
+        s.image();
+    }
+    // Each window of a test has a card of its own, and that makes it once more.
+    for _ in 0..40 {
+        s.frame();
+        s.image();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    s.run(900.0);
+}
+
+/// Each place that has one, with the page around it: the set up and the looks in the settings, a new tab, the first question, and an
+/// empty Library.
+fn each_place(mut does: impl FnMut(&mut crate::tests::Screen, &str, &str)) {
+    use crate::tests::Screen;
+    let mut s = Screen::new();
+    s.until("the set up is known", |s| !s.all(".start-card").is_empty());
+    does(&mut s, "1-a-new-tab", ".start-card > .ribbon");
+    s.press("#settings");
+    s.run(600.0);
+    does(&mut s, "2-set-up", ".set-head > .ribbon");
+    s.press("#list-general");
+    s.run(600.0);
+    does(&mut s, "3-appearance", ".set-head > .ribbon");
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        std::fs::write(data.join("agents.json"), "[]").unwrap();
+    });
+    s.until("the first question", |s| !s.all(".minute-ribbon > .ribbon > .pull").is_empty());
+    does(&mut s, "4-first-question", ".minute-ribbon > .ribbon");
+    let mut s = Screen::new();
+    crate::control::to(&mut s.window.nova, nova_desk::Where::Library);
+    s.until("it is known that there is nothing", |s| !s.all(".invites").is_empty());
+    does(&mut s, "5-library", ".invites > .ribbon");
+}
+
+/// "Make sure it matches the color they're on": in each look the dark end of a ribbon is what it lies on. No dot is darker than it is
+/// without the ribbon, and along the edge of its place nothing changes, so nowhere a rectangle stands out.
+#[test]
+fn the_dark_end_of_a_ribbon_is_what_it_lies_on_in_every_look() {
+    let mut wrong = vec![];
+    each_place(|s, name, place| {
+        for look in nova_desk::Ground::ALL {
+            s.window.nova.act(|d| d.set("frame", look.key()));
+            for (wide, high) in [(1440.0, 900.0), (480.0, 800.0)] {
+                s.window.ui.set_viewport(wide, high, 1.0);
+                s.over_nothing();
+                s.run(900.0);
+                there(s);
+                let [x, y, across, tall] = s.rect(s.one(place)).map(|it| it.round() as u32);
+                let with = s.image();
+                s.window.ui.set_style(s.one(place), "visibility: hidden");
+                s.run(200.0);
+                let without = s.image();
+                s.window.ui.set_style(s.one(place), "");
+                let change = |x: u32, y: u32| {
+                    let (a, b) = (with.pixel(x, y).rgb().0, without.pixel(x, y).rgb().0);
+                    std::array::from_fn::<_, 3, _>(|c| i16::from(a[c]) - i16::from(b[c]))
+                };
+                let all = || (y..y + tall).flat_map(|y| (x..x + across).map(move |x| (x, y)));
+                let darker = all().filter(|(x, y)| change(*x, *y).iter().any(|it| *it < -3)).count();
+                let edge = all().filter(|(a, b)| *a == x || *a == x + across - 1 || *b == y || *b == y + tall - 1);
+                let edge = edge.flat_map(|(x, y)| change(x, y)).map(i16::abs).max().unwrap();
+                println!("{name}, {} at {wide}: {darker} dots are darker, its edge by {edge}", look.name());
+                if darker > 0 || edge > 6 {
+                    wrong.push(format!("{name}, {} at {wide}: {darker} darker, {edge} at its edge", look.name()));
+                }
+            }
+        }
+    });
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// `NOVA_PICTURES=<folder>`: every place in every look.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_one_ribbon() {
+    each_place(|s, name, place| {
+        for look in nova_desk::Ground::ALL {
+            s.window.nova.act(|d| d.set("frame", look.key()));
+            for (wide, high) in [(1440.0, 900.0), (480.0, 800.0)] {
+                s.window.ui.set_viewport(wide, high, 2.0);
+                s.over_nothing();
+                s.run(900.0);
+                there(s);
+                s.shot(&format!("145-{name}-{}-{wide}", look.key()));
+            }
+        }
+    });
 }

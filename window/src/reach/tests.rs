@@ -1061,6 +1061,29 @@ fn a_routine_opens_as_one_form_with_all_that_can_be_changed() {
     assert!(nothing_new(&s) && all(&s)[1] == "Weekdays at 7:00", "{:?}", all(&s));
 }
 
+/// Nobody finds out by a message that a routine was in their mailbox: they say so, and under it stands what it never does.
+#[test]
+fn a_routine_reads_pages_as_me_only_where_i_turn_it_on() {
+    let mut s = screen();
+    let id = makes(&mut s, "Every day at 9 say Two orders");
+    place(&mut s);
+    s.press(&format!("#itself-{id} .entry"));
+    s.run(300.0);
+    let on = |s: &Screen| s.window.nova.desk.routine(id).unwrap().as_you;
+    let line = format!("#itself-{id} .does-as-you");
+    assert_eq!(s.says(&line), "On pages as youIt only reads there. Writing, sending and buying it leaves to you.");
+    assert!(!on(&s), "it is off to begin with");
+    for now in [true, false] {
+        s.press(&format!("#as-you-{id}"));
+        s.until("the switch", |s| on(s) == now);
+        s.run(100.0);
+        let node = s.one(&format!("#as-you-{id}"));
+        let checked = s.window.ui.attr(node, "aria-checked").and_then(|it| it.text());
+        assert_eq!(checked.as_deref(), Some(&*now.to_string()));
+    }
+    assert!(s.window.nova.desk.routine(id).unwrap().paused.is_none(), "that is another switch");
+}
+
 /// Its name, its times and what it does are changed each in a field of its own, and what cannot be is said.
 #[test]
 fn a_routine_is_changed_in_three_fields() {

@@ -20,9 +20,9 @@ const CHANGES: usize = 3;
 /// After a day the hour says nothing more.
 const DAY: i64 = 24 * 60 * 60 * 1000;
 
-/// An agent finds something there. Of the person's own mailbox only when they said so.
+/// An agent finds something there that it may use. Of the person's own mailbox only when they said so.
 fn lets_agents(it: &Server) -> bool {
-    it.on && it.works == Works::Yes && (!it.reach.is_own() || it.agents)
+    it.on && it.works == Works::Yes && (it.tools.is_empty() || it.usable() > 0) && (!it.reach.is_own() || it.agents)
 }
 
 /// The agents that are here: those that can use it by name, and beside each that cannot why, with the press that mends it.
@@ -43,7 +43,7 @@ pub fn agents(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Ser
             }
             for it in not.iter(), key = it.name.clone() {
                 <div class="use-not"><i class="shop-sign">{|doc: &mut Document, at| shop::mark(doc, at, &it.mark)}</i><b class="fades">{&it.name}</b><span class="fades">{&it.about}</span>
-                    if let Some((words, does)) = &it.act { <button class="act" aria-label={format!("{words}, {}", it.name)} on:click={Press::clone(does)}>{words}</button> }
+                    if let Some((words, does)) = &it.act { <button id={connected::beside(it.at)} class="act" aria-label={format!("{words}, {}", it.name)} on:click={Press::clone(does)}>{words}</button> }
                 </div>
             }
         </div>

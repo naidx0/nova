@@ -24,6 +24,8 @@ const AROUND: usize = 5;
 /// A second press comes this soon, in seconds. It is not for the question that took the place of the first.
 const TWICE: f64 = 0.35;
 
+const CHANGED: &str = "The question changed. Clear the box to start again.";
+
 /// What is ticked as an answer, before it is given.
 #[derive(Default)]
 pub struct Mine {
@@ -177,7 +179,7 @@ impl Asked {
                                 if let Some(who) = who { <button class="act bare question-of" title="Show its page" on:click={opens(move |n| helpers::shows(n, to, by))}><span class="fades">{who}</span></button> }
                                 if more > 0 { <span class="question-more">{format!("{more} more")}</span> }
                             </p>
-                            if nova.desk.begins(thing, q.id).is_some() { {|doc: &mut Document, at| goal::draw(doc, at, nova, thing, q)} } else if (q.needs || q.text == nova_model::SIGN_INS) && !q.why.is_empty() { <p class="why">{q.why}</p> }
+                            if nova.desk.begins(thing, q.id).is_some() { {|doc: &mut Document, at| goal::draw(doc, at, nova, thing, q)} } else if (q.needs || q.sessions || q.text == nova_model::SIGN_INS) && !q.why.is_empty() { <p class="why">{q.why}</p> }
                             if let Some(window) = windows::meant(nova, q) { <p class="meant"><i:{Icon::Monitor}/><span class="fades">{window}</span></p> }
                             if let Some(wants) = q.wants.as_ref() { <pre class="output">{wants.whole}</pre> }
                         </div>
@@ -255,6 +257,29 @@ fn leave(doc: &mut Document, ev: &mut Event, thing: ThingId) {
     }
 }
 
+/// For which question of several the words in a box began. It may be answered elsewhere before they are sent, and then they are
+/// not for the one that opens in its place.
+#[derive(Default)]
+struct Began(HashMap<ThingId, AskId>);
+
+/// Something was typed in this box while that one is open. `anew`: the box was empty before.
+pub fn began(nova: &mut Nova, to: ThingId, open: Option<AskId>, anew: bool) {
+    if !anew && is_gone(nova, to) {
+        return;
+    }
+    let all = &mut nova.quiet::<Began>().0;
+    match open {
+        Some(open) => _ = all.insert(to, open),
+        None => _ = all.remove(&to),
+    }
+}
+
+/// The one that the words in this box are for waits no more.
+fn is_gone(nova: &Nova, to: ThingId) -> bool {
+    let began = nova.see::<Began>().0.get(&to);
+    began.is_some_and(|it| asked(nova, to).1.iter().all(|q| q.id != *it))
+}
+
 #[derive(Clone, Copy)]
 pub struct Give {
     thing: ThingId,
@@ -284,8 +309,11 @@ impl Give {
         }
         let (of, all) = asked(nova, self.to);
         let Some(q) = all.first().filter(|q| (of, q.id) == self.key()) else {
-            return nova.tell("The question changed. Clear the box to start again.");
+            return nova.tell(CHANGED);
         };
+        if matches!(answer, Answer::Words(_)) && is_gone(nova, self.to) {
+            return nova.tell(CHANGED);
+        }
         if let Answer::Words(words) = &answer
             && !several(nova, self.to, of, &all).is_empty()
         {
@@ -305,6 +333,7 @@ impl Give {
             answer
         };
         if !windows::answers(nova, self.thing, self.id, &answer)
+            || !crate::left::bring::answers(nova, self.thing, self.id, &answer)
             || answer == Answer::Picked(vec![0]) && goal::begins(nova, self.thing, self.id)
         {
             return;

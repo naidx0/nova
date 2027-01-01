@@ -449,6 +449,8 @@ fn heard(s: &Screen) -> Vec<String> {
 
 fn all_heard(s: &mut Screen) -> Vec<String> {
     s.until("its agent goes on", |s| s.window.nova.desk.questions(thing(s)).is_empty() && s.text().contains("Good."));
+    // The card goes with the press. What was said to its agent is known here once the engine has it.
+    s.until("it was heard", |s| heard(s).iter().all(|it| it != "Some(Open)"));
     s.run(500.0);
     assert!(s.all(".over-card").is_empty() && is_in(s, ".box"));
     heard(s)
@@ -496,7 +498,8 @@ fn what_nobody_answered_is_left_open() {
     }
 }
 
-/// Words in the box are the answer to the one that is open. What was chosen before goes with them, and the rest is left open.
+/// Words in the box are the answer to the one that is open, and the next one that nobody touched opens. Only the last one sends:
+/// a no to what one did not come to yet would be made up (#747).
 #[test]
 fn words_in_the_box_answer_the_open_one() {
     let mut s = asks_three();
@@ -506,7 +509,52 @@ fn words_in_the_box_answer_the_open_one() {
     s.types("Only the two of us");
     assert_eq!(s.says(".is-answer"), "Your answer to \"Who may change a day?\"");
     s.key(Key::Enter, PLAIN);
-    assert_eq!(all_heard(&mut s), ["Picked([2])", "Words(\"Only the two of us\")", "Deny"]);
+    s.run(400.0);
+    assert_eq!((open(&s), s.window.nova.desk.questions(thing(&s)).len()), ("From when on?".into(), 3));
+    assert_eq!(lines(&s), ["Which library?: none", "Who may change a day?: Only the two of us"]);
+    s.types("After Easter");
+    s.key(Key::Enter, PLAIN);
+    assert_eq!(all_heard(&mut s), ["Picked([2])", "Words(\"Only the two of us\")", "Words(\"After Easter\")"]);
+}
+
+/// By the keys alone, as fast as one types: a number, Enter, a number, Enter. The keyboard is in the box all the time.
+#[test]
+fn a_number_and_enter_answer_one_after_the_other() {
+    let mut s = asks_three();
+    for (number, next) in [("2", "Who may change a day?"), ("1", "From when on?")] {
+        s.types(number);
+        s.key(Key::Enter, PLAIN);
+        s.run(400.0);
+        assert_eq!((open(&s).as_str(), is_in(&s, ".box")), (next, true));
+    }
+    s.types("2");
+    s.key(Key::Enter, PLAIN);
+    assert_eq!(all_heard(&mut s), ["Picked([1])", "Picked([0])", "Picked([1])"]);
+}
+
+/// Who answers the last one first is asked for those before it, and what one skips by hand counts as looked at.
+#[test]
+fn the_ones_before_it_open_too_and_one_that_is_skipped_does_not() {
+    let mut s = asks_three();
+    hit(&mut s, ".over-card .ask-line", 1);
+    s.run(300.0);
+    s.window.nova.focus_box();
+    s.run(48.0);
+    s.types("1");
+    s.key(Key::Enter, PLAIN);
+    s.run(400.0);
+    assert_eq!(open(&s), "Which library?");
+    s.press(".over-card [data-does=\"skip\"]");
+    s.run(400.0);
+    s.window.nova.focus_box();
+    s.run(48.0);
+    assert_eq!(open(&s), "Who may change a day?");
+    s.types("2");
+    s.key(Key::Enter, PLAIN);
+    assert_eq!(all_heard(&mut s), ["Deny", "Picked([1])", "Picked([0])"]);
+    // Nobody forbade anything, so nothing says so.
+    let says = s.text();
+    assert!(says.contains("Which library? Skipped") && !says.contains("Not allowed"), "{says}");
 }
 
 /// Before Enter one reads which of them the words are for, in the empty box and beside what one types, and it is always the one that
@@ -531,7 +579,13 @@ fn the_box_says_which_of_them_its_words_answer() {
     s.window.nova.focus_box();
     s.run(48.0);
     s.key(Key::Enter, PLAIN);
-    assert_eq!(all_heard(&mut s), ["Deny", "Words(\"After Easter\")", "Deny"]);
+    s.run(400.0);
+    // It is taken, and nothing goes out before the others were looked at (#747).
+    assert_eq!(
+        (lines(&s)[1].as_str(), s.window.nova.desk.questions(thing(&s)).len()),
+        ("Who may change a day?: After Easter", 3)
+    );
+    assert_eq!(hint(&s).trim(), "Your answer to \"From when on?\"");
 }
 
 /// Over the box while its agent works on, the words in it are for the agent and answer nothing, and it says nothing else.
@@ -604,19 +658,92 @@ fn what_was_given_stays_when_one_is_answered_elsewhere_and_nova_starts_again() {
     );
 }
 
-/// Only one is left, and something was filled in for it already. So it stays on its card with that, and becomes no other question.
-#[test]
-fn the_last_one_of_several_keeps_what_was_given_to_it() {
-    let two = "also Which library? temporal, date-fns\nalso Who may change a day? Everybody, Only me\nsay Good.\nhold";
-    let mut s = agent(two, &[]);
-    s.until("two questions", |s| s.window.nova.desk.questions(thing(s)).len() == 2);
+/// Two questions or more, and somebody types an answer of their own to the second one.
+fn types_to_the_second(more: &[&str]) -> Screen {
+    types_after("Which library? temporal, date-fns", more)
+}
+
+fn types_after(first: &str, more: &[&str]) -> Screen {
+    let two = format!("also {first}\nalso Who may change a day? Everybody, Only me");
+    let mut s = agent(&format!("{}\nsay Good.\nhold", [&[&*two], more].concat().join("\n")), &[]);
+    s.until("the questions", |s| s.window.nova.desk.questions(thing(s)).len() == 2 + more.len());
     stands(&mut s);
     hit(&mut s, ".ask-line", 0);
     s.press(".ask-body.is-open .ask-own");
     s.types("The two of us");
+    s
+}
+
+/// This one is answered on another of their computers.
+fn is_answered(s: &mut Screen, nth: usize) {
+    let talk = thing(s);
+    let id = s.window.nova.desk.questions(talk)[nth].id;
+    s.window.nova.act(|d| d.answer(talk, id, Answer::Picked(vec![0])));
+}
+
+/// The card is drawn anew for that, once. If nothing else draws it again, who types goes on typing all the same.
+#[test]
+fn who_types_an_answer_keeps_the_keyboard_when_another_question_goes() {
+    // Of three the second one takes the place of the first, and the last one its own.
+    for more in [vec![], vec!["also Which colour? Red, Blue"]] {
+        let mut s = types_to_the_second(&more);
+        s.window.nova.by_itself();
+        is_answered(&mut s, 0);
+        s.run(600.0);
+        assert_eq!((open(&s), lines(&s).len()), ("Who may change a day?".into(), more.len()));
+        s.types(" and Bo");
+        assert_eq!(s.typed(".ask-body.is-open .ask-own"), "The two of us and Bo", "{more:?}");
+    }
+}
+
+/// The very question that somebody types an answer to is answered elsewhere. What they type next is no answer to another one.
+#[test]
+fn who_types_an_answer_to_a_question_that_goes_answers_no_other_one() {
+    let mut s = types_to_the_second(&["also Which colour? Red, Blue"]);
+    s.window.nova.by_itself();
+    is_answered(&mut s, 1);
+    s.run(600.0);
+    assert_eq!((open(&s), lines(&s).len()), ("Which library?".into(), 1));
+    s.types(" and Bo");
+    assert_eq!(s.typed(".ask-body.is-open .ask-own"), "");
+}
+
+/// As a keyboard does it: the key first, and its letter when nothing took that.
+fn writes(s: &mut Screen, words: &str) {
+    for letter in words.chars() {
+        let key = if letter == ' ' { Key::Space } else { Key::Char(letter) };
+        if !s.takes_key(key, PLAIN) {
+            s.types(&letter.to_string());
+        }
+    }
+}
+
+/// Found by a reader. A letter that nothing takes goes to the first field that Nova finds. That was the next question, when it
+/// is one that is answered in words, and else the box, whose words answer that question too.
+#[test]
+fn who_types_on_to_a_question_that_went_writes_in_no_other_field() {
+    for (first, field) in
+        [("What is it called?", ".ask-body.is-open .ask-words"), ("Which library? temporal, date-fns", ".box .field")]
+    {
+        let mut s = types_after(first, &["also Which colour? Red, Blue"]);
+        is_answered(&mut s, 1);
+        s.run(200.0);
+        assert_eq!((open(&s), lines(&s).len()), (first.split_inclusive('?').next().unwrap().into(), 1));
+        writes(&mut s, " and 2 more");
+        assert_eq!([field, ".box .field"].map(|it| s.typed(it).to_owned()), ["", ""], "{first}");
+        // After a pause they begin something new, and that goes where it always goes.
+        s.run(1500.0);
+        writes(&mut s, "Easter");
+        assert_eq!(s.typed(field), "Easter", "{first}");
+    }
+}
+
+/// Only one is left, and something was filled in for it already. So it stays on its card with that, and becomes no other question.
+#[test]
+fn the_last_one_of_several_keeps_what_was_given_to_it() {
+    let mut s = types_to_the_second(&[]);
     let talk = thing(&s);
-    let first = s.window.nova.desk.questions(talk)[0].id;
-    s.window.nova.act(|d| d.answer(talk, first, Answer::Picked(vec![0])));
+    is_answered(&mut s, 0);
     s.until("one is left", |s| s.window.nova.desk.questions(talk).len() == 1);
     s.run(600.0);
     let is = |s: &Screen| (open(s), s.each(".over-card .ask-own").len(), s.all(".question").len());
@@ -781,3 +908,5 @@ fn pictures_of_a_card_over_the_box() {
         }
     }
 }
+
+mod read;

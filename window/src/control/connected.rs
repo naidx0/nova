@@ -323,8 +323,19 @@ pub fn asks_what(nova: &mut Nova, name: &str) {
 /// Which plan is this agent to use?
 fn offers(nova: &mut Nova, at: usize, row: Row) {
     if let Some(it) = agent(&nova.desk, at).map(|it| it.name.clone()) {
-        first::offers(nova, &it, Under::Node(format!("does-{}", id_of(row))));
+        // In an open service the press is beside the agent there, and its line at the left may not be in sight.
+        nova.later(move |doc, _| {
+            let places = [beside(At::Connected(row)), format!("does-{}", id_of(row))];
+            let mut seen = |id: &String| doc.get_element_by_id(id).is_some_and(|it| doc.rect(it).raw().w > 0.0);
+            let under = places.iter().find(|id| seen(id)).unwrap_or(&places[1]).clone();
+            soon(doc, move |n| first::offers(n, &it, Under::Node(under)));
+        });
     }
+}
+
+/// The press of an agent in an open service.
+pub(super) fn beside(at: At) -> String {
+    format!("beside-{}", super::row::id_of(at))
 }
 
 fn choose(nova: &mut Nova, at: usize) {
@@ -615,7 +626,7 @@ pub enum Mark {
     Waits,
     Is(Option<Of>, Icon),
     /// A computer that is away.
-    Away(nova_model::computer::Kind),
+    Away(nova_model::computer::Kind, bool),
 }
 
 pub(super) fn line(nova: &Nova, page: &Page, row: Row) -> Line {
@@ -724,7 +735,8 @@ pub(super) fn line(nova: &Nova, page: &Page, row: Row) -> Line {
         mark: match row {
             _ if waits => Mark::Waits,
             Row::Computer(at) if d.absent(at).is_some() => {
-                Mark::Away(d.absent(at).map(|it| it.made).unwrap_or_default())
+                let it = d.absent(at);
+                Mark::Away(it.as_ref().map(|it| it.made).unwrap_or_default(), it.is_some_and(|it| it.silent))
             }
             _ => picture(d, row, known),
         },
@@ -1072,7 +1084,7 @@ mod tests {
         desk.hear(HERE, nova_model::Down::Devices(vec![device(1, "iPhone"), device(2, "window")]));
         let sign = |at: u8| match picture(&desk, Row::Phone([at; 32]), None) {
             Mark::Is(_, sign) => Some(sign),
-            Mark::Waits | Mark::Away(_) => None,
+            Mark::Waits | Mark::Away(..) => None,
         };
         assert_eq!((sign(1), sign(2)), (Some(Icon::Phone), Some(marks::computer(Default::default()))));
     }

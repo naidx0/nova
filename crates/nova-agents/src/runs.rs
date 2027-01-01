@@ -159,6 +159,18 @@ pub fn some() -> bool {
     trees().iter().any(|it| it.0.is_some())
 }
 
+/// The sessions whose program an engine that is gone has left, and that is just about to end. Asked before this engine has
+/// started one of its own.
+#[cfg(unix)]
+pub fn left() -> Vec<Uuid> {
+    let of = |it: &Proc| {
+        let line = system::line(it.id);
+        let mut words = line.iter().skip_while(|it| *it != crate::process::WATCHES).skip(2);
+        words.next()?.parse().ok()
+    };
+    system::procs().iter().filter_map(of).collect()
+}
+
 /// Until the system has taken away all that Nova has ended so far. A program is still there for a moment after its end, and
 /// holds its files.
 pub async fn gone() {

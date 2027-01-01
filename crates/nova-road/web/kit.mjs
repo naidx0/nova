@@ -1,6 +1,6 @@
 import {gone, lasts, says} from "./ago.mjs"
 import {CELL, ICONS, INKS, WHO, mark} from "./dots.mjs"
-import {atwork} from "./signs.mjs"
+import {atwork, later} from "./signs.mjs"
 
 export const el = id => document.getElementById(id)
 export function node(tag, cls = "", text = "") {
@@ -37,7 +37,7 @@ const clocks = new Set()
 let frame, timer
 export function clock(item, now) {
     if (item.dataset.gone != null) {
-        item.ariaLabel = gone(item.dataset.gone, now - item.dataset.then, item.dataset.means)
+        item.ariaLabel = gone(item.dataset.gone, now - item.dataset.then, item.dataset.means, item.dataset.silent != null)
         return
     }
     if (item.dataset.then != null) {
@@ -58,15 +58,16 @@ export function clock(item, now) {
 }
 export const WAITS = "What you write goes out when it is back"
 /** Which computer is away. A guest has no sign of it: that one is somebody else's. */
-export const absent = view => view.owner && view.reach === "Away" && view.which
+export const absent = view => view.owner && view.reach === "Away" && view.which && {...view.which, silent:view.silent}
 /** The computer that is away, as in the window: its own sign, dimmed, with one small mark, and its short name. */
-export function asleep({nick, made, seen}, means = WAITS) {
-    const item = node("span", "gone"), is = node("i", `computer-is ${made}`), mark = node("i", "gone-is")
+export function asleep({nick, made, seen, silent}, means = WAITS) {
+    // The mark says that it sleeps, and of one that only does not answer nobody knows that.
+    const item = node("span", "gone"), is = node("i", `computer-is ${made}`), mark = node("i", silent ? "gone-is silent" : "gone-is")
     mark.append(is)
     item.append(mark, node("span", "clip", nick))
     item.role = "img"
     // It says since when, also when it has stood there for long.
-    Object.assign(item.dataset, {gone:nick, means, then:seen || Date.now()})
+    Object.assign(item.dataset, {gone:nick, means, then:seen || Date.now(), ...silent && {silent:""}})
     clock(item, Date.now())
     watcher.observe(item)
     return item
@@ -92,17 +93,18 @@ function times() {
     // No longer than a timer can be.
     timer = setTimeout(times, Math.min(next, 86_400_000))
 }
-function drawMark(canvas, time = 0) {
+function drawMark(canvas, time = performance.now()) {
     const size = Number(canvas.dataset.size)
     const ink = [245,245,245]
-    if (canvas.dataset.busy) atwork(canvas, reduce.matches ? .6 : time / 1000, canvas.dataset.busy, size, ink)
+    if (canvas.dataset.busy) atwork(canvas, time / 1000, canvas.dataset.busy, size, ink, reduce.matches)
     else mark(canvas, 0, {size, busy:false, ink})
 }
 function tick(time) {
     frame = undefined
-    if (document.hidden || !visible.size || reduce.matches) return
-    for (const canvas of visible) drawMark(canvas, time)
-    frame = requestAnimationFrame(tick)
+    if (document.hidden || !visible.size) return
+    // What is away is seen, too, and is no canvas.
+    for (const canvas of visible) if (canvas.dataset.busy) drawMark(canvas, time)
+    frame = later(tick, reduce.matches)
 }
 export const watcher = new IntersectionObserver(entries => {
     for (const e of entries) {

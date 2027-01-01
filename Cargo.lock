@@ -2857,6 +2857,7 @@ name = "nova-desk"
 version = "0.0.11"
 dependencies = [
  "base64 0.22.1",
+ "nova-agents",
  "nova-link",
  "nova-model",
  "peak_alloc",
@@ -2887,6 +2888,7 @@ dependencies = [
  "granit-parser",
  "image",
  "libc",
+ "mail-parser",
  "memchr",
  "nova-agents",
  "nova-brain",
@@ -2978,6 +2980,7 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "url",
  "uuid",

@@ -115,6 +115,7 @@ pub fn id_of(at: At) -> String {
     match at {
         At::Agent(id) => format!("agent-{id}"),
         At::Talk(id) => format!("came-{id}"),
+        At::Letter(id) => format!("writes-{id}"),
         At::Same(key) => format!("same-{key:x}"),
         At::Done(id) => format!("done-{id}"),
         At::Sentence(id) => format!("knows-{id}"),
