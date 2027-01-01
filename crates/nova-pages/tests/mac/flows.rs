@@ -78,6 +78,7 @@ all! {
     a_link_with_cmd_or_the_middle_button_leaves_the_page_where_it_is,
     modified_clicks_on_account_links_open_behind_unless_shift_is_held,
     a_page_that_dies_comes_back_and_one_that_keeps_dying_stays_down,
+    an_agent_hears_that_what_it_typed_is_gone_with_the_program_of_the_page,
     with_memory_to_spare_every_tab_stays_as_it_is,
     a_page_says_what_it_weighs,
     many_sleeping_pages_are_put_away_and_come_back_as_they_were,
@@ -1708,6 +1709,20 @@ fn a_page_that_dies_comes_back_and_one_that_keeps_dying_stays_down() {
     w.clear();
     w.pages.reload(page);
     w.hears(page, &News::Loaded { ok: true });
+}
+
+/// It typed there and thinks, or works elsewhere, when the program of the page ends.
+fn an_agent_hears_that_what_it_typed_is_gone_with_the_program_of_the_page() {
+    let (_data, w) = world();
+    let room = Room::new(&w, [0.0, 0.0, 700.0, 500.0]);
+    let page = w.open("/count");
+    w.pages.place(page, room.place());
+    w.does(page, r#"type("Note", "kept nowhere")"#);
+    w.clear();
+    w.kill(&room);
+    w.hears(page, &News::Loaded { ok: true });
+    assert!(w.does(page, r#"return read("Note")"#).contains("What you did on it is gone"));
+    assert_eq!(w.does(page, r#"return read("Note")"#), "", "once is enough");
 }
 
 /// Where there is memory a tab that I go back to need not load, and when there is none any more the oldest go.

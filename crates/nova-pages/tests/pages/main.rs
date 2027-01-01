@@ -747,6 +747,24 @@ fn tabs_that_put_each_other_away_as_they_fall_asleep_all_come_back() {
     }
 }
 
+/// It typed there and thinks, or works elsewhere, when the program of the page ends.
+#[test]
+fn an_agent_hears_that_what_it_typed_is_gone_with_the_program_of_the_page() {
+    let (_data, w) = world();
+    let page = w.open("/count");
+    w.does(page, r#"type("Note", "kept nowhere")"#);
+    w.news.borrow_mut().clear();
+    w.crash(page);
+    w.until("its return", || w.heard(page, |n| *n == News::Loaded { ok: true }));
+    assert!(w.does(page, r#"return read("Note")"#).contains("What you did on it is gone"));
+    assert_eq!(w.does(page, r#"return read("Note")"#), "", "once is enough");
+    // Where it only read nothing is gone.
+    w.news.borrow_mut().clear();
+    w.crash(page);
+    w.until("its return", || w.heard(page, |n| *n == News::Loaded { ok: true }));
+    assert_eq!(w.does(page, r#"return read("Note")"#), "");
+}
+
 #[test]
 fn a_page_that_dies_comes_back() {
     let (_data, w) = world();

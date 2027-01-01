@@ -1542,7 +1542,12 @@ fn a_page_of_an_agent_that_was_put_away_is_there_when_it_wants_it() {
     pages.iter().for_each(|page| _ = w.does(*page, r#"press("Add")"#));
     pages[..7].iter().for_each(|page| sleeps(&w, *page));
     w.news.borrow_mut().clear();
-    assert_eq!(w.does(pages[0], r#"return read("css=#n")"#), "0", "it loaded again, and the agent waited for that");
+    let said = w.does(pages[0], r#"return read("css=#n")"#);
+    assert!(
+        said.contains("What you did on it is gone") && said.ends_with('0'),
+        "it loaded again, and the agent hears it: {said}"
+    );
+    assert_eq!(w.does(pages[0], r#"return read("css=#n")"#), "0", "once is enough");
     assert!(w.heard(pages[0], |n| *n == News::Loading));
     assert_eq!(w.does(pages[6], r#"return read("css=#n")"#), "1", "one that only slept");
 }
