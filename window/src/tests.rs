@@ -2295,8 +2295,8 @@ fn a_window_that_goes_to_another_screen_and_back_has_the_same_dots() {
     assert!(first.iter().flatten().all(|it| it.iter().any(|dot| *dot != it[0])), "there are letters");
     let same = |is: [Vec<_>; 3], n: usize, about: &str| {
         for ((is, was), what) in is.iter().zip(&first[n]).zip(parts) {
-            let other = is.iter().zip(was).filter(|it| it.0 != it.1).count();
-            assert_eq!((is.len(), other), (was.len(), 0), "{what} {about}");
+            let other: Vec<_> = is.iter().zip(was).enumerate().filter(|(_, it)| it.0 != it.1).collect();
+            assert_eq!((is.len(), other.len()), (was.len(), 0), "{what} {about}: {:?}", &other[..other.len().min(24)]);
         }
     };
     for (n, (scale, larger)) in all.into_iter().enumerate().rev() {
