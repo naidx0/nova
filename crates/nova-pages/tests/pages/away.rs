@@ -357,6 +357,73 @@ fn a_page_that_comes_back_takes_only_what_belongs_to_it() {
     }
 }
 
+/// What a page shows when somebody signs out of its site is from before. No picture of that is kept, however the page stood then:
+/// awake for a moment longer, in the window, or asleep and looked at once more. Once the site has loaded again it is one as any.
+#[cfg_attr(windows, test)]
+fn what_stood_on_a_page_before_a_sign_out_is_never_shown_again() {
+    let (_data, w) = crate::world();
+    w.pages.has_memory(crate::world::roomy);
+    // None of them goes before they signed out.
+    w.pages.away_after(Duration::from_secs(600));
+    let who = r#"return read("css=#out")"#;
+    let inside = || left(&w, "/pass", r#"press("Sign in")"#);
+    let asleep = inside();
+    w.until("its sleep", || w.heard(asleep, |n| *n == News::Asleep(true)));
+    let [awake, front, anew] = std::array::from_fn(|_| inside());
+    shows(&w, awake);
+    let (room, place) = pane(&w, 700, 500);
+    w.pages.place(front, place);
+    w.wait(Duration::from_secs(1));
+    w.pages.sign_out(&w.site.at("/home"));
+    w.wait(Duration::from_secs(1));
+    w.pages.place(front, None);
+    // A window has one at a time.
+    drop(room);
+    shows(&w, asleep);
+    w.clear();
+    w.pages.reload(anew);
+    w.until("the page anew", || w.heard(anew, |n| matches!(n, News::Loaded { .. })));
+    shows(&w, anew);
+    three(&w);
+    w.pages.away_after(LONG);
+    let all = [
+        (asleep, "one that slept, and somebody looked at it once more"),
+        (awake, "one that was awake a moment longer"),
+        (front, "one that stood in the window"),
+        (anew, "one that loaded again"),
+    ];
+    all.iter().for_each(|(page, what)| goes(&w, *page, what));
+    let kept: Vec<_> = all.iter().filter(|(page, _)| w.pages.last(*page).is_some()).map(|it| it.1).collect();
+    assert_eq!(kept, ["one that loaded again"], "whose picture is kept");
+    let inside: Vec<_> = all.iter().filter(|(page, _)| w.does(*page, who) != "nobody").map(|it| it.1).collect();
+    assert_eq!(inside, [""; 0], "who is signed in again");
+}
+
+/// With hardly any memory left also the page in front goes while other windows cover it, and it kept its place all the time.
+#[cfg_attr(windows, test)]
+fn nor_when_the_window_was_covered_all_the_while() {
+    fn hardly_any() -> Memory {
+        Memory { free: Free::Critical, ..crate::world::roomy() }
+    }
+    let (_data, w) = crate::world();
+    begins(&w);
+    w.pages.away_after(Duration::from_secs(600));
+    let front = left(&w, "/pass", r#"press("Sign in")"#);
+    let (_room, place) = pane(&w, 700, 500);
+    w.pages.place(front, place);
+    w.wait(Duration::from_secs(1));
+    w.pages.covered(true);
+    // People look at another window for a moment, so that takes half a minute.
+    w.wait(Duration::from_secs(20));
+    w.until("its sleep", || w.heard(front, |n| *n == News::Asleep(true)));
+    w.pages.sign_out(&w.site.at("/home"));
+    w.pages.has_memory(hardly_any);
+    // The last one that sleeps stays.
+    left(&w, "/me", "");
+    goes(&w, front, "the one in front");
+    assert!(w.pages.last(front).is_none());
+}
+
 /// Seats that somebody chose, a day in a calendar, a film in the middle: nothing of that stands in a field.
 #[cfg_attr(windows, test)]
 fn where_somebody_did_something_it_stays_four_times_as_long() {
@@ -652,6 +719,11 @@ pub const ALL: &[(&str, fn())] = &[
     ),
     ("what_a_page_kept_comes_back_once", what_a_page_kept_comes_back_once),
     ("a_page_that_comes_back_takes_only_what_belongs_to_it", a_page_that_comes_back_takes_only_what_belongs_to_it),
+    (
+        "what_stood_on_a_page_before_a_sign_out_is_never_shown_again",
+        what_stood_on_a_page_before_a_sign_out_is_never_shown_again,
+    ),
+    ("nor_when_the_window_was_covered_all_the_while", nor_when_the_window_was_covered_all_the_while),
     (
         "where_somebody_did_something_it_stays_four_times_as_long",
         where_somebody_did_something_it_stays_four_times_as_long,
