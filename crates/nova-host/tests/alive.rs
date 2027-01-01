@@ -22,6 +22,8 @@ use tokio::{sync::mpsc, time::timeout};
 /// One program: whose it is, when its last turn ended and when it went.
 struct Life {
     agent: String,
+    /// The session that it is for.
+    of: Option<String>,
     rests: Instant,
     gone: Option<Instant>,
     resumed: bool,
@@ -73,7 +75,9 @@ impl Agent for Counted {
             let at = {
                 let mut all = lives.lock().unwrap();
                 let agent = self.name.clone();
-                all.push(Life { agent, rests: now, gone: None, resumed: start.resume.is_some() });
+                let env = start.tools.iter().flat_map(|it| &it.env);
+                let of = env.clone().find(|it| it.0 == nova_agents::runs::SESSION).map(|it| it.1.clone());
+                all.push(Life { agent, of, rests: now, gone: None, resumed: start.resume.is_some() });
                 all.len() - 1
             };
             let _ = events.send(Event::Ready { resume: Some("a-talk".into()), model: None }).await;
@@ -1177,7 +1181,7 @@ async fn ten_agents_at_rest() {
 /// A made-up day in which a minute is 40 ms: 30 sessions of seven agents, each worked in for half an hour and some come back
 /// to later, two windows and a phone that show one session each. On a calm day a session begins every 14 minutes, on a full
 /// one every 3. The third is a person who goes to and fro between four sessions, two or three minutes with each, for two
-/// hours. Helpers are not in it: their programs go as soon as they are done.
+/// hours. They open a talk, read for half a minute and write. Helpers are not in it: their programs go as soon as they are done.
 /// `cargo nextest run -p nova-host --run-ignored all -E 'test(a_day_of_programs)' --no-capture` prints how many programs live
 /// and why. Each has a program with Nova's tools beside it, and the servers that its person gave it.
 /// "Before" is ten minutes out of sight and nothing before Enter, as it was on a Mac and Linux.
@@ -1209,6 +1213,9 @@ async fn a_day_of_programs() {
             ready,
             idle: scaled(real.idle),
             unseen: MINUTE * unseen,
+            fresh: scaled(real.fresh),
+            news: scaled(real.news),
+            passes: scaled(real.passes),
             inside: scaled(real.inside),
             soon: scaled(real.soon),
             wakes: scaled(real.wakes),
@@ -1233,6 +1240,7 @@ async fn a_day_of_programs() {
         let day = day(day_is);
         let later = later(&day);
         let mut next = day.into_iter().peekable();
+        let (mut found, mut known) = (0, std::collections::HashSet::new());
         for minute in 0..minutes_long {
             while let Some((_, n, words)) = next.next_if(|it| it.0 <= minute) {
                 // The person looks at the one they write to. The phone and the other window stay behind.
@@ -1241,6 +1249,11 @@ async fn a_day_of_programs() {
                     windows[at].send(Up::Close { thing: old });
                 }
                 windows[at].send(Up::Open { thing: sessions[n], since: None, last: 100 });
+                windows[at].ok(Act::Seen { id: sessions[n] }).await;
+                tokio::time::sleep(MINUTE / 2).await;
+                let of = sessions[n].to_string();
+                let is_there = |it: &Life| it.of.as_ref() == Some(&of) && it.gone.is_none();
+                found += usize::from(!known.insert(n) && lives.lock().unwrap().iter().any(is_there));
                 windows[at].say(sessions[n], words).await;
             }
             tokio::time::sleep_until((began + MINUTE * (minute + 1)).into()).await;
@@ -1264,14 +1277,13 @@ async fn a_day_of_programs() {
             );
         }
         let sum = |of: fn(&(usize, usize)) -> usize| alive.iter().map(of).sum::<usize>() as f64 / alive.len() as f64;
-        let anew = all.iter().filter(|it| it.resumed).count();
         sums.push(format!(
             "| {day_is} | {unseen} min | {ready} | {} | {:.1} | {} | {:.1} | {} of {later} |",
             all.len(),
             sum(|it| it.0),
             alive.iter().map(|it| it.0).max().unwrap_or_default(),
             sum(|it| it.1),
-            later.saturating_sub(anew),
+            found,
         ));
     }
     println!(
