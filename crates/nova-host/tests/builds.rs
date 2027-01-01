@@ -104,6 +104,17 @@ async fn compilers_of_an_agent_wait_while_memory_is_short_and_none_of_another_no
     assert_eq!(waits(&mut w).await, None);
 }
 
+/// Gigabytes that are used on this computer. The engine does not ask Linux for that.
+fn used(load: &mut nova_host::load::Clock) -> Option<f64> {
+    if cfg!(not(target_os = "linux")) {
+        return load.since_last().map(|it| it.used.into());
+    }
+    let all = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let of =
+        |name: &str| all.lines().find_map(|it| it.strip_prefix(name)?.split_whitespace().next()?.parse::<f64>().ok());
+    Some((of("MemTotal:")? - of("MemAvailable:")?) / 1e6)
+}
+
 /// How long real builds take together, what they hold, and how late others are meanwhile: with memory short from the first moment to
 /// the last, and never short, by turns. By hand: `Look: windows:engine:test(what_builds_take_together)` keeps it as `builds.md`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -126,9 +137,9 @@ async fn what_builds_take_together() {
                 let target = room.path().join(format!("target-{many}-{round}-{short}"));
                 let mut builds = vec![];
                 let mut load = nova_host::load::Clock::default();
-                load.since_last();
+                used(&mut load);
                 tokio::time::sleep(Duration::from_secs(3)).await;
-                let before = load.since_last().map_or(0.0, |it| it.used);
+                let before = used(&mut load).unwrap();
                 let began = Instant::now();
                 for n in 0..many {
                     let thing = w.thread_with(pick_of("a")).await;
@@ -162,7 +173,7 @@ async fn what_builds_take_together() {
                     for it in builds.iter_mut().filter(|it| it.2.is_none() && it.1.exists()) {
                         it.2 = Some(began.elapsed().as_secs_f64());
                     }
-                    held.extend(load.since_last().map(|it| f64::from(it.used - before)));
+                    held.extend(used(&mut load).map(|it| it - before));
                     w.got.clear();
                     w.send(Up::Get { id: 7, get: Get::Takes { disk: false } });
                     w.until("who takes the computer", |w| w.got.iter().any(|it| matches!(it, Got::Takes(_)))).await;
