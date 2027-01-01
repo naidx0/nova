@@ -5243,6 +5243,8 @@ fn back_and_forward_again_give_the_tab_its_name_at_once() {
         says(&mut s, News::Address(format!("https://example.test/{at}")));
         says(&mut s, News::Title(name.into()));
         says(&mut s, News::Loaded { ok: true });
+        // It comes back from its computer in real time, and the clock in here stands for that.
+        s.comes("its name", |s| s.says(".tab.on").contains(name));
         s.run(200.0);
         assert!(s.says(".tab.on").contains(name), "{}", s.says(".tab.on"));
     }
