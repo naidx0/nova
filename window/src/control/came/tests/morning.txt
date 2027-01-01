@@ -34,9 +34,6 @@ live 1500
 # one writes the answer in Linear
 press #control
 live 1500
-look
-press .mail-one @ The till rounds down
-live 800
 press .mail-side [data-does=settle]
 live 1500
 nothing
@@ -68,20 +65,14 @@ until .tab @ Lease
 run 800
 nothing
 shot the-lease
-press #control
+key ctrl+w
 live 1200
 nothing
-look
 shot back-from-the-lease
-press .mail-one @ Bo Ek
-until .came-file @ Plan
 press .came-file @ Plan
 until .tab @ Plan
-press #control
+key ctrl+w
 live 1200
-look
-press .mail-one @ Bo Ek
-live 1000
 key r
 live 1500
 type I sign it on Thursday. The plan is good.
@@ -193,9 +184,6 @@ many
 press #clear-all
 live 1500
 many
-press #clear-all
-live 1500
-many
 nothing
 shot all-gone
 says .mail-one
@@ -212,9 +200,6 @@ press .mail-side [data-does=agent]
 live 1200
 press #control
 live 1200
-look
-press .mail-one @ SHOP-7
-live 800
 press .mail-side [data-does=settle]
 live 1200
 press #way-needs-you
