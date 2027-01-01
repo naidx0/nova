@@ -4971,8 +4971,10 @@ fn what_was_on_its_way_when_the_line_broke_says_so_and_nothing_works() {
 fn a_line_that_is_not_there_after_a_minute_ends_the_waiting_and_nobody_calls_its_computer_away() {
     let mut w = World::new(2);
     let t = w.thread(1, "Uploads");
-    w.app.desk.hear(&road(1), Down::Bye { words: nova_model::COMING.into() });
+    // The other one has said what it found.
     w.app.desk.find("uploads");
+    w.rest();
+    w.app.desk.hear(&road(1), Down::Bye { words: nova_model::COMING.into() });
     w.app.desk.typed(t, "Make it faster");
     w.app.desk.send(t, None);
     w.act();
@@ -4994,14 +4996,17 @@ fn a_line_that_is_not_there_after_a_minute_ends_the_waiting_and_nobody_calls_its
     w.act();
     let silent = "PC 1 is not answering";
     let finds = format!("{silent}. Only names and last lines from there are searched.");
-    assert_eq!(stands(&w), (Reach::Away, "Not answering".into(), false, Some(finds), Some(silent.into())));
+    // Its sign has the short name.
+    let nick = w.app.desk.nick(1);
+    let sign = Some(format!("{nick} is not answering"));
+    assert_eq!(stands(&w), (Reach::Away, "Not answering".into(), false, Some(finds), sign));
     assert_eq!(note(&w), Some("Goes out when PC 1 is back".into()));
     assert!(w.app.desk.goes_on_without().iter().any(|it| it.says(0) == format!("{silent}.")));
     assert_eq!(w.app.desk.away_from(t), "Its computer is not answering");
 
     // Now it says so itself, or it is known.
     w.app.desk.hear(&road(1), Down::Bye { words: nova_model::AWAY.into() });
-    assert_eq!(stands(&w).4, Some("PC 1 is away".into()));
+    assert_eq!(stands(&w).4, Some(format!("{nick} is away")));
     w.app.link_anew(&mut w.all, 1);
     w.rest();
     assert_eq!((stands(&w).0, note(&w)), (Reach::Here, None));
