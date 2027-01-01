@@ -305,7 +305,7 @@ fn what_nova_does_not_know_has_no_tick() {
     assert_eq!(mark(&s), "a ring");
     gear(&mut s);
     assert!(s.all("#card-agent .card-tick").is_empty());
-    assert_eq!(s.says("#card-agent .card-says"), "Not known");
+    assert_eq!(s.says("#card-agent .card-says"), "Unknown");
     assert_eq!(s.says("#card-agent .act"), "Sign in");
 }
 
@@ -319,7 +319,7 @@ fn the_plans_stand_on_the_card_and_the_free_one_says_what_it_does_with_my_words(
     let says = ["Claude", "ChatGPT", "Google AI", "SuperGrok", "None yetA free model, 400 MB", "OpenCodeFree models"];
     assert_eq!(s.each(".card-plan"), says);
     s.shot("card-plans");
-    assert!(s.says(".card-wide").contains("With OpenCode, some free models may be trained on what you send"));
+    assert!(s.says(".card-wide").contains("some free models may train on what you send"));
     assert!(
         s.says(".card-wide").contains("Stencil may train on what you send, until you turn that off in your account")
     );

@@ -69,12 +69,12 @@ fn what_waits_for_my_yes_is_decided_on_its_panel() {
     studio.comes(&mut s);
     memory(&mut s);
     let waits = ".of-waits";
-    s.until("both wait", |s| s.each(&format!("{waits} .panel-asks button")) == ["Keep", "Forget", "Keep", "Forget"]);
+    s.until("both wait", |s| s.each(&format!("{waits} .panel-asks button")) == ["Keep", "Delete", "Keep", "Delete"]);
     s.press(&format!("#panel-asks-{keeps} [data-does=keep]"));
     s.until("one counts now", |s| s.window.nova.desk.memory_of(keeps).is_some_and(|it| it.counts()));
     s.run(200.0);
     assert!(s.all("#panel-back").is_empty(), "nothing opened for it");
-    assert_eq!(s.each(&format!("{waits} .panel-asks button")), ["Keep", "Forget"]);
+    assert_eq!(s.each(&format!("{waits} .panel-asks button")), ["Keep", "Delete"]);
     s.press(&format!("#panel-asks-{goes} [data-does=forget]"));
     s.until("the other is forgotten", |s| s.window.nova.desk.memories().len() == 1);
     s.run(200.0);
@@ -101,7 +101,7 @@ fn an_address_that_was_read_is_only_its_place_until_one_asks() {
     memory(&mut s);
     let (says, place) = (format!("#panel-asks-{id} em"), format!("#panel-asks-{id} .knows-place"));
     s.until("it waits", |s| !s.all(&says).is_empty());
-    assert_eq!(s.says(&says), "Noted yesterday in The till, after it had read harbour.example");
+    assert_eq!(s.says(&says), "Saved yesterday in The till, after reading harbour.example");
     assert_eq!(hint(&s, &place).as_deref(), Some(whole));
     s.press(&place);
     s.run(100.0);
@@ -1152,7 +1152,7 @@ fn on_its_panel_a_sentence_says_where_it_comes_from_when_it_is_pressed() {
     s.run(400.0);
     let field = s.rect(s.one("#centre-words"));
     assert_eq!((field[0], field[1], field[3]), (was[0], was[1], was[3]), "in its place");
-    assert!(s.says(".knows.open .knows-from").starts_with("From what you said on "), "{}", s.says(".knows.open"));
+    assert!(s.says(".knows.open .knows-from").starts_with("You said this on "), "{}", s.says(".knows.open"));
 }
 
 /// In a narrow window the cards lie over the lower end, and the sentence that the keys are at is never under them.

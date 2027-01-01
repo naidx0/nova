@@ -75,7 +75,7 @@ fn a_meeting_that_broke_off_says_so_in_its_line_and_when_it_is_open() {
     s.press_with(row, PointerButton::Primary);
     s.until("its words", |s| s.all(".mail-open .mail-word").len() == 3);
     let says = s.says(".mail-met");
-    assert!(says.starts_with("Ada Byron, Bo Ek and Cleo Marsh. Broke off after 30 min, "), "{says}");
+    assert!(says.starts_with("Ada Byron, Bo Ek and Cleo Marsh. Cut short after 30 min, "), "{says}");
 }
 
 /// The same way as a letter: before one lets go one reads what will happen, and nothing is sent.

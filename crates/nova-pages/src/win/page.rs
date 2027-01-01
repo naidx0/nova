@@ -2263,7 +2263,7 @@ pub fn profile_name(profile: Profile) -> String {
 /// computer, and the look for its name, which can carry words. This place has that switched off, and should anything be asked
 /// after all, it goes to a port of this computer where nobody is.
 const SHUT: &str = "shut";
-const NOT_SHUT: &str = "This page cannot be shut in here.";
+const NOT_SHUT: &str = "This page can't be isolated on this computer.";
 
 fn off() -> Value {
     json!({

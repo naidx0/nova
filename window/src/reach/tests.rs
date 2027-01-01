@@ -124,9 +124,7 @@ fn nova_opens_a_list_of_the_settings_for_me_and_its_key_leads_back() {
     s.key(Key::Char('j'), ctrl());
     s.run(300.0);
     for (n, (what, name)) in
-        [("connections", "Connections"), ("keys", "Keyboard shortcuts"), ("settings", "Appearance")]
-            .into_iter()
-            .enumerate()
+        [("connections", "Connections"), ("keys", "Shortcuts"), ("settings", "Appearance")].into_iter().enumerate()
     {
         s.say(&format!(r#"tool app {{"do":"show","what":"{what}"}}"#));
         s.until(name, |s| {
@@ -1582,7 +1580,7 @@ fn a_routine_that_went_wrong_says_so_in_two_words_until_it_goes_well() {
     assert_eq!((s.says(&about), s.all(&format!("{row} button")).len()), ("Failed".into(), 2));
     s.press(&format!("{row} .entry"));
     s.run(300.0);
-    assert!(s.says(&row).contains("Went wrong: The shop does not answer"), "{}", s.says(&row));
+    assert!(s.says(&row).contains("Failed: The shop does not answer"), "{}", s.says(&row));
     s.window.nova.act(|d| assert!(d.change_routine(id, ["Shop", "every day at 9", "say It is there"])));
     s.until("other words", |s| s.window.nova.desk.routine(id).unwrap().what == "Say It is there");
     runs(&mut s, 2);

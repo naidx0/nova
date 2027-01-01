@@ -181,7 +181,7 @@ impl Setting {
     pub fn is_rare(&self) -> bool {
         matches!(self.key, NAMES | TABS | SESSIONS | VISITS | PAGES | OPENS | "brings")
             || self.head == WRITES
-            || self.head.ends_with(" shows")
+            || matches!(self.head, UNDER_BOX | AT_FOOT)
     }
 
     /// What was chosen before anybody chose. Only of what is rare.

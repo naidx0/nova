@@ -479,7 +479,7 @@ fn it_says_on_which_computer_it_waits() {
     let empty = "Nothing here yet";
     s.until("nothing was made", |s| s.says(".library").starts_with(empty));
     studio(&mut s);
-    s.until("it waits", |s| s.says(".library") == "Looking on Studio");
+    s.until("it waits", |s| s.says(".library") == "Searching Studio");
     says(&mut s, vec![]);
     s.until("it has answered", |s| s.says(".library").starts_with(empty));
 }
@@ -491,7 +491,7 @@ fn the_cards_stay_where_they_are_while_a_computer_has_not_answered() {
     let all = things(&mut s, 9);
     library(&mut s, &all, 9);
     studio(&mut s);
-    s.until("it looks there", |s| s.says(".library-waits") == "Looking on Studio");
+    s.until("it looks there", |s| s.says(".library-waits") == "Searching Studio");
     let cards = |s: &mut Screen| s.all(".piece").into_iter().map(|it| s.rect(it)).collect::<Vec<_>>();
     let (had, line) = (cards(&mut s), s.one(".library-waits"));
     let line = s.rect(line);
@@ -860,7 +860,7 @@ fn a_card_of_a_file_that_is_gone_says_so() {
     s.press_with(s.all(".piece-one")[0], PointerButton::Primary);
     s.run(1_000.0);
     let says = format!("{} {}", told(&s), s.text());
-    assert!(says.contains("is not there") || says.contains("not there any more"), "{says}");
+    assert!(says.contains("Can't find"), "{says}");
 }
 
 /// Broken, empty, of a kind that nobody knows, or with a name without end: each has its sign and the size of the others.

@@ -1084,7 +1084,7 @@ fn a_page_that_does_not_answer_says_so_and_i_wait_or_load_it_again() {
     let mut s = Screen::new();
     let thing = page(&mut s);
     says(&mut s, News::Hangs(true));
-    assert!(s.says(".page-hangs").contains("example.test does not answer."), "{}", s.says(".page-hangs"));
+    assert!(s.says(".page-hangs").contains("example.test isn't responding."), "{}", s.says(".page-hangs"));
     s.press(".page-hangs .act:not(.main)");
     assert!(s.all(".page-hangs").is_empty(), "I wait");
     says(&mut s, News::Hangs(false));
@@ -2517,7 +2517,7 @@ fn went(s: &Screen) -> Vec<String> {
 /// "The UX isn't that easy as well for relogging into websites." One heard of it only in Connections.
 #[test]
 fn a_site_that_wants_a_new_sign_in_says_so_on_its_page_and_in_its_tab_and_one_press_leads_there() {
-    const AGAIN: &str = ".page-sign [aria-label='Sign in again to shop.example']";
+    const AGAIN: &str = ".page-sign [aria-label='Sign in to shop.example again']";
     let mut s = Screen::new();
     page(&mut s);
     says(&mut s, News::Address("https://www.shop.example/login".into()));
@@ -2723,12 +2723,12 @@ fn one_address_of_a_site_can_be_left_out_alone() {
     forms_at(&mut s, DOOR);
     s.press(MORE);
     s.run(300.0);
-    assert!(!s.says(".pop").contains("Not on shop.example"), "that is the same");
+    assert!(!s.says(".pop").contains("Turn off for shop.example"), "that is the same");
     s.key(Key::Escape, PLAIN);
     forms_at(&mut s, "https://mail.shop.example");
     s.press(MORE);
     s.run(300.0);
-    s.choose("Not on mail.shop.example");
+    s.choose("Turn off for mail.shop.example");
     s.run(300.0);
     assert!(s.all(".page-sign").is_empty());
     forms_at(&mut s, "https://www.shop.example");
@@ -2792,7 +2792,7 @@ fn the_settings_have_one_switch_and_the_sites_that_are_left_out() {
     let both = ["mail.other.example", "shop.example Autofill and saving off"];
     assert_eq!(s.each(".fills-name"), both);
     assert!(s.all("#fills-find").is_empty(), "few are found at a glance");
-    s.press(".fills-one [aria-label='Take shop.example out']");
+    s.press(".fills-one [aria-label='Remove shop.example']");
     s.run(300.0);
     assert_eq!(s.each(".fills-name"), [both[0]]);
     s.press("#note-undo");
@@ -3304,7 +3304,7 @@ fn bookmarks_out_of_a_file_stand_on_a_new_tab() {
     then(&mut s.window.nova, vec![file]);
     s.until("it asks", |s| !s.all(ASKS).is_empty());
     s.run(300.0);
-    assert_eq!((s.says(".yes-title"), s.all("#yes-along").len()), ("Bring in your bookmarks?".into(), 0));
+    assert_eq!((s.says(".yes-title"), s.all("#yes-along").len()), ("Import your bookmarks?".into(), 0));
     says_yes(&mut s);
     let kept = s.window.nova.data.join("window/brought-over");
     s.until("it is written down", |_| kept.exists());
@@ -3618,8 +3618,8 @@ fn what_a_page_does_is_one_press_away_and_nobody_looks_while_it_is_shut() {
     looks_what_it_does(&mut s);
     let rows = |s: &Screen| s.each(".page-does-row .fades");
     let says = s.says(".page-does-now");
-    assert!(says.contains("Contacts 8 other sites") && says.contains("Takes 180 MB"), "{says}");
-    assert!(says.contains("example.test may use your camera") && !says.contains("other.test"), "{says}");
+    assert!(says.contains("Contacts 8 other sites") && says.contains("Uses 180 MB"), "{says}");
+    assert!(says.contains("example.test can use your camera") && !says.contains("other.test"), "{says}");
     let few = ["site0.example", "site1.example", "site2.example", "site3.example", "site4.example"];
     assert_eq!(rows(&s)[..5], few);
     assert_eq!(rows(&s)[5..], ["shop0.example/a.png", "shop1.example/a.png"]);
@@ -4436,7 +4436,7 @@ fn a_tab_that_is_heard_says_so_and_is_silenced_by_a_press() {
     assert!(s.all(".tab-sound, .page-sound").is_empty());
     says(&mut s, News::Sound { plays: true, silent: false });
     // Many tabs leave no room for it: in the line of its address it always stands.
-    s.press(".page-sound[title=\"Silence it\"]");
+    s.press(".page-sound[title=\"Mute\"]");
     assert_eq!(did(&s, "silence ").pop(), Some((one, "true".into())));
     s.shot("page-sound");
     new_page(&mut s);
@@ -4545,7 +4545,7 @@ fn a_yes_to_a_site_can_be_taken_back_in_connections() {
     let row = "[id='site-call.example']";
     s.press(&format!("{row} .plug-entry"));
     let says = s.says(row);
-    assert!(says.contains("meet.call.example may listen to your microphone"), "{says}");
+    assert!(says.contains("meet.call.example can use your microphone"), "{says}");
     assert!(
         !says.contains("Let agents search your browsing history")
             && !says.contains("Sign in")
@@ -4563,7 +4563,7 @@ fn a_yes_to_a_site_can_be_taken_back_in_connections() {
     s.press(&format!("{row} .plug-entry"));
     let says = s.says(row);
     assert!(
-        says.contains("shop.example may use your camera") && says.contains("Agents can use your account"),
+        says.contains("shop.example can use your camera") && says.contains("Agents can use your account"),
         "{says}"
     );
 }
@@ -4660,11 +4660,7 @@ fn a_site_that_wants_the_microphone_waits_for_my_word() {
     says(&mut s, foot);
     assert_eq!(s.all(".page-sign").len(), 1);
     says(&mut s, wish(May::Hear));
-    assert!(
-        s.says(".page-sign").contains("call.example wants to listen to your microphone."),
-        "{}",
-        s.says(".page-sign")
-    );
+    assert!(s.says(".page-sign").contains("call.example wants to use your microphone."), "{}", s.says(".page-sign"));
     assert_eq!(s.all(".page-sign").len(), 1, "one pill at a time");
     assert_eq!(keyboard(&s), Some(one), "it takes the keyboard from nobody");
     // A page may put its question under a pointer that is about to press. How long it stands there is told by the last
@@ -4784,7 +4780,7 @@ fn a_site_that_opens_another_program_asks_once_or_never_again() {
     assert!(kept.contains("zoommtg") && !kept.contains("join"), "what lies in the file: {kept}");
     websites(&mut s);
     s.press("[id='site-call.example'] .plug-entry");
-    assert!(s.says("[id='site-call.example']").contains("call.example may open Zoom"));
+    assert!(s.says("[id='site-call.example']").contains("call.example can open Zoom"));
     s.press("[id='starts-zoommtg-https://call.example']");
     go(&mut s, one);
     zoom(&mut s, "https://call.example");
@@ -5062,7 +5058,7 @@ fn an_extension_has_its_own_sign_at_the_address_and_is_switched_off_for_one_site
     assert_eq!(did(&s, "extension "), [(mine, key.clone())], "a press opens its window");
     let sign = s.one(".plug-sign .icon");
     s.press_with(sign, stencil_ui::PointerButton::Secondary);
-    s.choose("On on example.test");
+    s.choose("On for example.test");
     s.run(64.0);
     assert_eq!(s.all(".plug-off").len(), 1);
     // On another site it is on.
@@ -5074,7 +5070,7 @@ fn an_extension_has_its_own_sign_at_the_address_and_is_switched_off_for_one_site
     s.run(400.0);
     s.press(".plug-sign .icon");
     assert_eq!(did(&s, "extension ").len(), 1);
-    s.choose("On on example.test");
+    s.choose("On for example.test");
     s.run(64.0);
     assert!(s.all(".plug-off").is_empty());
 }
@@ -5097,7 +5093,7 @@ fn pictures_of_extension_signs() {
         s.press_with(sign, stencil_ui::PointerButton::Secondary);
         s.run(400.0);
         s.shot(&format!("signs-menu-{frame}"));
-        s.choose("On on example.test");
+        s.choose("On for example.test");
         s.run(400.0);
         s.shot(&format!("signs-off-{frame}"));
     }
@@ -5890,7 +5886,7 @@ fn music_out_of_a_tab_that_has_no_room_is_silenced_beside_the_plus_and_in_the_li
     s.run(600.0);
     let row = (s.each(".tab"), s.all("#more-tabs").len(), s.all(".tab .tab-sound").len());
     assert_eq!((row.1, row.2), (1, 0), "it has no room: {row:?}");
-    assert_eq!(s.all(".out-plays .tab-sound[aria-label='Silence Radio']").len(), 1);
+    assert_eq!(s.all(".out-plays .tab-sound[aria-label='Mute Radio']").len(), 1);
     let (sound, more) = (s.rect(s.one(".out-plays .tab-sound")), s.rect(s.one("#more-tabs")));
     let plus = s.rect(s.one("#new-tab"));
     assert!(more[0] + more[2] <= sound[0] + 0.5 && sound[0] + sound[2] <= plus[0] + 0.5, "{more:?} {sound:?} {plus:?}");

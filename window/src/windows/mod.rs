@@ -622,7 +622,7 @@ pub fn in_front(nova: &mut Nova, id: nova_model::LentId) -> bool {
 /// The person looks for it, perhaps at another computer.
 pub fn asked_for(nova: &mut Nova, road: &str, id: Uuid, lent: nova_model::LentId) {
     let ok = in_front(nova, lent);
-    let text = if ok { String::new() } else { "It is not lent any more.".into() };
+    let text = if ok { String::new() } else { "This window is no longer shared.".into() };
     nova.ask_road(road, Up::Paged { id, answer: PageAnswer { ok, text, ..Default::default() } });
 }
 

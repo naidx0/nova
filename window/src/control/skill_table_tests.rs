@@ -156,7 +156,7 @@ fn several_skills_are_switched_and_put_away_at_once_and_come_back() {
     takes(&mut s, "letters");
     takes(&mut s, "tables");
     let bar = s.says(".shop-bar");
-    assert!(bar.contains("2 chosen") && bar.contains("17 words in every session"), "{bar}");
+    assert!(bar.contains("2 selected") && bar.contains("17 words in every session"), "{bar}");
     s.press("[data-does=\"skills-in\"]");
     s.choose("In Shop");
     s.until("they are off there", |s| {
@@ -169,7 +169,7 @@ fn several_skills_are_switched_and_put_away_at_once_and_come_back() {
     assert!(s.all(".shop-bar .centre-picked").is_empty(), "none is chosen any more");
     assert_eq!(s.says("#skills .shop-end"), "1");
     // They go from the list at once, and can come back as soon as the disk has it: until then it says "Removing".
-    s.until("both can come back", |s| s.each(".skill-went").iter().filter(|it| it.contains("Reopen")).count() == 2);
+    s.until("both can come back", |s| s.each(".skill-went").iter().filter(|it| it.contains("Restore")).count() == 2);
     for _ in 0..2 {
         s.key(Key::Char('z'), Modifiers::default());
         s.run(300.0);
@@ -451,13 +451,14 @@ fn apart() -> Screen {
 fn skills_that_only_one_agent_has_come_over_with_one_press() {
     let mut s = apart();
     s.until("what only some agents have", |s| {
-        s.says("#next-skills").contains("Skills of Claude Code and CodexAll agents would have letters, pays and tables")
+        s.says("#next-skills")
+            .contains("Skills of Claude Code and CodexMakes letters, pays and tables available to all agents")
     });
     shows_skills(&mut s);
     assert_eq!(names(&s), ["deploy"], "nothing came by itself");
     s.press("#skills-over");
     s.until("they are here", |s| names(s) == ["letters", "tables", "deploy"]);
-    s.until("one stays, and why", |s| s.says(".skills-ends").contains("pays did not come. It contains a key"));
+    s.until("one stays, and why", |s| s.says(".skills-ends").contains("Couldn't add pays. It contains a key"));
     assert!(s.all("#skills-over").is_empty(), "nothing more to bring");
 }
 
@@ -491,13 +492,13 @@ fn a_skill_that_cannot_come_is_told_once_and_not_for_ever() {
     let mut s = apart();
     s.until("what only some agents have", |s| !s.all("#skills-over").is_empty());
     s.press("#skills-over");
-    s.until("one stays, and why", |s| s.says(".shop-next").contains("pays did not come. It contains a key"));
+    s.until("one stays, and why", |s| s.says(".shop-next").contains("Couldn't add pays. It contains a key"));
     s.press("#next-not-skills");
     s.over_nothing();
     s.run(300.0);
     assert!(s.all(".shop-next").is_empty(), "{}", s.says(".shop-next"));
     shows_skills(&mut s);
-    assert!(s.says(".skills-ends").contains("pays did not come. It contains a key"), "the table still says it");
+    assert!(s.says(".skills-ends").contains("Couldn't add pays. It contains a key"), "the table still says it");
 }
 
 fn shows_skills(s: &mut Screen) {

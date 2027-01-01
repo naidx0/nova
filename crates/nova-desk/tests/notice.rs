@@ -110,7 +110,7 @@ fn each_kind_says_who_what_and_what_can_be_answered_in_one_order() {
         )
     );
     // Where a helper asks nobody, one reads that here too.
-    let alone = "Allow another agent? It asks nobody before it runs a command.";
+    let alone = "Allow another agent? It runs commands without asking.";
     for (text, says) in [("Allow another agent?", "Allow another agent?"), (alone, alone)] {
         let kind = AskKind::Permission { tool: Tool::Agent, target: "Read the prices".into(), always: false };
         assert_eq!(w.asks("Prices", text, kind).what, says);

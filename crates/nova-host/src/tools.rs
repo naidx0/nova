@@ -4911,8 +4911,8 @@ fn broke(why: &Why) -> bool {
         _ => return false,
     };
     [
-        "ended by itself",
-        "ended before it was ready",
+        "stopped unexpectedly",
+        "closed before it was ready",
         "in time.",
         "connection",
         "network",

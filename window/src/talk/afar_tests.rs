@@ -267,7 +267,7 @@ fn a_nova_that_does_not_know_the_question_leaves_the_line_alone_until_it_is_a_ne
     let host = a.s.window.nova.desk.computer_at(ROAD).unwrap().name.to_owned();
     a.s.window.nova.act(|d| d.hear(ROAD, Down::Bye { words: String::new() }));
     a.s.run(100.0);
-    assert!(a.s.all(".read-tiny").len() == 5 && far::asked(&a.s.window.nova).is_empty(), "{host} is away");
+    assert!(a.s.all(".read-tiny").len() == 5 && far::asked(&a.s.window.nova).is_empty(), "{host} is offline");
 }
 
 /// Large it comes in pieces. An arrow goes on to the next one, and what still comes for the one before is not shown there.

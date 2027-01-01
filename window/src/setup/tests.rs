@@ -48,7 +48,7 @@ fn the_settings_and_the_bottom_line_change_in_the_same_picture_and_nothing_is_cu
         ("waits for 12 sessions and 2 programs", "It finishes when 12 sessions and 2 programs are done", &|it| {
             it.engine = Some(runs.clone())
         }),
-        ("Now on 0.0.9", "Nova is up to date", &|it| it.new = Some(v)),
+        ("Updated to 0.0.9", "Nova is up to date", &|it| it.new = Some(v)),
         ("Not enough disk space for the update", "Not enough disk space for the update", &|it| {
             it.line = Line::Full("full".into())
         }),
@@ -56,7 +56,7 @@ fn the_settings_and_the_bottom_line_change_in_the_same_picture_and_nothing_is_cu
             it.line = Line::Refused { why: "why".into(), long: true }
         }),
         ("0.0.9 did not open here", "0.0.9 did not open here", &|it| it.back = Some((v, false))),
-        ("", "Getting 0.0.9, 40%", &|it| it.look = Look::Comes(v, 40)),
+        ("", "Downloading 0.0.9, 40%", &|it| it.look = Look::Comes(v, 40)),
     ];
     for (foot, set, makes) in cases {
         *s.window.nova.my::<Said>() =
@@ -239,7 +239,7 @@ fn what_an_update_waits_for_is_said_once_by_name_and_then_only_in_the_settings()
     let mut s = Screen::new();
     super::waits(&mut s.window.nova, Some(runs(0, &["node"])));
     s.run(48.0);
-    assert_eq!(s.says(".foot-news"), format!("{} waits for 1 programFinish now", super::place::built()));
+    assert_eq!(s.says(".foot-news"), format!("{} is waiting for 1 programFinish now", super::place::built()));
     let (words, says) = (s.one("#engine-changes"), s.one("#foot-says"));
     let (words, says) = (s.rect(words), s.rect(says));
     assert!(words[0] + words[2] <= says[0], "it stands on nothing: {words:?} {says:?}");

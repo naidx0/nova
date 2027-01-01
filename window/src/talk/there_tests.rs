@@ -167,7 +167,7 @@ fn a_press_on_a_step_goes_to_the_very_place_or_says_what_to_do() {
     // Taken back meanwhile, and a Nova there from before this.
     a.press("Order form");
     let id = a.asks().unwrap().0;
-    assert_eq!(a.hears(id, no(NoCode::Missing, "It is not lent any more.")), "It is not lent any more");
+    assert_eq!(a.hears(id, no(NoCode::Missing, "This window is no longer shared.")), "This window is no longer shared");
     a.press("Order form");
     let id = a.asks().unwrap().0;
     assert_eq!(a.hears(id, no(NoCode::Invalid, "This host is too old for that.")), "Update Nova on Studio first");
@@ -346,7 +346,7 @@ fn with_one_other_computer_a_press_goes_on_and_with_two_one_chooses() {
     }
 
     stopped(&mut a, id, 11, &[studio]);
-    assert_eq!(a.s.each(".talk-relay button"), ["Go on at Studio"]);
+    assert_eq!(a.s.each(".talk-relay button"), ["Continue on Studio"]);
     a.s.press(button);
     a.s.run(100.0);
     assert!(a.s.all(".pop:not(.closing) .mi").is_empty());
@@ -381,7 +381,7 @@ fn wait(a: &mut There, who: &[ThingId], rev: u64, lacks: Lacks, places: &[(HostI
             rev,
             from: Some(a.talk),
             mark: Mark::Working { work: Work::Think },
-            line: format!("Waits for {what}{before}"),
+            line: format!("Waiting for {what}{before}"),
             waits: true,
             lacks: Some(lacks),
             ..Thing::new(*id, talk.workspace, kind, format!("Prices of shop {}", n + 1), 1 + n as i64)
@@ -757,13 +757,13 @@ fn the_one_that_was_left_says_where_it_went_and_has_no_box() {
     a.s.in_all_looks("elsewhere-4-went");
     a.s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     a.s.run(400.0);
-    assert_eq!(a.s.says(".talk-relay b"), "Went on at Desk");
-    assert_eq!(a.s.says(".left .on .works-in"), "Went on at Desk", "the list hears of it at once");
+    assert_eq!(a.s.says(".talk-relay b"), "Continued on Desk");
+    assert_eq!(a.s.says(".left .on .works-in"), "Continued on Desk", "the list hears of it at once");
     for (lines, place) in [(Lines::One, ".end"), (Lines::Two, ".works-in"), (Lines::Three, ".works-in .comes-for")] {
         a.s.window.nova.act(|d| d.show_lines(lines));
         a.s.run(400.0);
         let (row, says) =
-            (format!(".left .on {place}"), if lines == Lines::One { "Continued" } else { "Went on at Desk" });
+            (format!(".left .on {place}"), if lines == Lines::One { "Continued" } else { "Continued on Desk" });
         assert_eq!(a.s.says(&row), says, "{lines:?}");
         a.s.shot(&format!("elsewhere-6-list-{lines:?}"));
     }

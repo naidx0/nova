@@ -98,14 +98,14 @@ fn is_systemd() -> bool {
 pub fn more(nova: &Nova, called: &str) -> Option<String> {
     if let Some(at) = of_others(nova) {
         return Some(format!(
-            "Another program has a service of the name nova here, and Nova leaves it alone: {}",
+            "Another program already has a service named nova here. Nova doesn't change it: {}",
             at.display()
         ));
     }
     let it = file().is_some() && is_systemd();
     it.then(|| {
         format!(
-            "Somebody who may use sudo can change that: sudo loginctl enable-linger {}\nThen write: {called} stop && {called} start",
+            "Someone with sudo access can change that: sudo loginctl enable-linger {}\nThen run: {called} stop && {called} start",
             me()
         )
     })
@@ -133,7 +133,7 @@ pub fn starts(nova: &Nova) -> Said<bool> {
             there
         });
         if there {
-            let wrong = |e: std::io::Error| format!("The service of Nova could not be written: {e}");
+            let wrong = |e: std::io::Error| format!("Couldn't save Nova's service: {e}");
             fs::create_dir_all(file.parent().unwrap_or(&file)).map_err(wrong)?;
             nova_first::whole(&file, text(&nova.home.door()).as_bytes()).map_err(wrong)?;
             if user(&["daemon-reload"]) && user(&["enable", NAME]) && user(&["restart", NAME]) {
@@ -143,7 +143,7 @@ pub fn starts(nova: &Nova) -> Said<bool> {
         }
     }
     let mut keeps = serve(nova);
-    nova_first::alone(|| keeps.arg(KEEPS).spawn()).map_err(|why| format!("Nova could not be started: {why}"))?;
+    nova_first::alone(|| keeps.arg(KEEPS).spawn()).map_err(|why| format!("Couldn't start Nova: {why}"))?;
     Ok(false)
 }
 

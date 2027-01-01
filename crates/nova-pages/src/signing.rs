@@ -103,7 +103,7 @@ impl Pages {
         let secret = self.0.logins.borrow().as_ref().map_or(Ok(None), |all| all.secret(&origin, name));
         let secret = match secret {
             Ok(Some(secret)) => secret,
-            Ok(None) => return done(Err("It is not kept any more.".into())),
+            Ok(None) => return done(Err("It's no longer saved.".into())),
             Err(why) => return done(Err(why)),
         };
         // What an agent reads later is without it, whatever the site does with it.
@@ -113,7 +113,7 @@ impl Pages {
             done(match said.as_str() {
                 Some("done") => Ok(()),
                 Some("elsewhere") => Err("The page went to another site meanwhile.".into()),
-                _ => Err("There is no form for it on this page any more.".into()),
+                _ => Err("This page no longer has a form for it.".into()),
             });
         });
     }

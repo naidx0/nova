@@ -704,5 +704,5 @@ fn offers_quietly(s: &mut Screen) {
     s.press("#settings");
     s.until("who is here", |s| !s.all("#card-bookmarks").is_empty());
     assert_ne!(s.says(".card-wide .card-head"), "Import bookmarks and history");
-    assert_eq!(s.says("#card-bookmarks .act"), "Bring over");
+    assert_eq!(s.says("#card-bookmarks .act"), "Import");
 }

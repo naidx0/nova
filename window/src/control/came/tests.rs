@@ -591,7 +591,7 @@ fn what_an_agent_did_here_is_taken_back_where_it_is_told() {
         s.each(".mail-words").iter().any(|it| it.contains("Paper")) && s.all(".came-sorted").is_empty()
     });
     s.window.nova.act(|d| d.go(View::Thing(agent)));
-    s.until("its line says so", |s| s.each(".work-line").iter().any(|it| it.contains("taken back")));
+    s.until("its line says so", |s| s.each(".work-line").iter().any(|it| it.contains("undone")));
     assert!(s.all(".work-head .act").is_empty());
 }
 
@@ -612,7 +612,7 @@ fn with_nothing_connected_the_inbox_is_what_agents_ask() {
     s.until("its line", |s| s.all(".mail-one.mail-waits").len() == 1);
     assert_eq!((parts(&s).0, s.each(".table-part h3")), (1, vec!["Connect".to_owned()]));
     // Something is there, so only the mail is offered, which is the most of it.
-    assert_eq!(s.each(".mail-offer .mail-who"), ["Mail"]);
+    assert_eq!(s.each(".mail-offer .mail-who"), ["Email"]);
 }
 
 /// `NOVA_PICTURES=<folder> cargo test -- --ignored --exact control::came::tests::pictures_of_the_mail_client`
@@ -968,7 +968,7 @@ fn what_i_sent_stands_apart_and_first_what_nobody_answered() {
     s.press("#way-sent");
     s.until("what went", |s| s.all(".mail-one").len() == 4);
     assert_eq!(s.each(".rail-one.on"), ["Sent"]);
-    assert_eq!(s.each(".table-part h3"), ["No answer yet", "Today"]);
+    assert_eq!(s.each(".table-part h3"), ["No reply yet", "Today"]);
     assert_eq!(s.each(".mail-one .mail-who"), ["Ada", "Bo", "Dan", "elif@example.com"]);
     assert!(s.all(".mail-dot, #clear-all, .mail-waits").is_empty());
     // In the least window, and beside another pane where less is left, all of these places are in sight.
@@ -1077,13 +1077,13 @@ fn pictures_of_received_sent_and_no_answer_yet() {
     s.until("what came", |s| s.all(".mail-one").len() > 3);
     takes(&mut s, "received");
     s.press("#way-sent");
-    s.until("what went", |s| s.each(".table-part h3").first().is_some_and(|it| it == "No answer yet"));
+    s.until("what went", |s| s.each(".table-part h3").first().is_some_and(|it| it == "No reply yet"));
     takes(&mut s, "no-answer-yet");
     for _ in 0..2 {
         plain(&mut s, Key::Char('e'));
         s.run(300.0);
     }
-    s.until("nobody owes an answer", |s| s.each(".table-part h3").first().is_some_and(|it| it != "No answer yet"));
+    s.until("nobody owes an answer", |s| s.each(".table-part h3").first().is_some_and(|it| it != "No reply yet"));
     takes(&mut s, "sent");
 }
 
@@ -1167,7 +1167,7 @@ fn the_list_says_what_it_learned_from_what_was_cleared_and_takes_it_back() {
     assert!(s.all("[data-does=\"unlearns\"]").is_empty());
     assert_eq!(s.says(".mail-row.here .mail-who"), "Shoe fair");
     plain(&mut s, Key::Char('e'));
-    let says = "Shoe fair now goes to Everything. You cleared five unread.";
+    let says = "Shoe fair now goes to All. You cleared five without reading.";
     s.until("it says so", |s| s.all(".came-sorted").len() == 1 && s.says(".came-sorted").contains(says));
     let last = s.rect(s.all(".mail-one")[0]);
     let line = s.rect(s.one(".came-sorted"));
@@ -1303,7 +1303,7 @@ fn each_thing_is_one_line_and_its_answers_come_in_it_and_move_nothing() {
         }
         // What an agent asks stands first, in the words that it has on its card and in a message.
         let row = s.all(".mail-row")[0];
-        assert_eq!(s.each(".mail-title")[0], "May I run this?");
+        assert_eq!(s.each(".mail-title")[0], "Allow this command?");
         // Its colour says that it needs one. The answer has its words, and the signs beside it need none.
         assert!(s.window.ui.query_all_in(row, ".mail-state").unwrap().is_empty());
         let acts = s.window.ui.query_all_in(row, ".mail-acts .act").unwrap();
@@ -1986,7 +1986,7 @@ fn several_are_done_put_away_or_not_important_at_once_with_one_way_back() {
         s.until("all four", |s| who(s).len() == 4);
         s.key(Key::Down, Modifiers { shift: true, ..Modifiers::default() });
         s.run(100.0);
-        assert_eq!((s.all(".mail-taken").len(), &*s.says(".centre-picked .digits")), (2, "2 chosen"));
+        assert_eq!((s.all(".mail-taken").len(), &*s.says(".centre-picked .digits")), (2, "2 selected"));
         // The box takes one more, and lets go of it.
         for many in [3, 2] {
             let row = s.all(".mail-row")[3];
@@ -2420,7 +2420,7 @@ fn the_person_chooses_who_reads_and_says_yes_before_the_first_letter_goes() {
     // The first model of the agent that is there.
     let (name, _) = s.window.nova.desk.readers()[0].1[0].clone();
     s.choose(&name);
-    s.until("what goes where", |s| s.text().contains("Moving to Example"));
+    s.until("what goes where", |s| s.text().contains("Sent to Example"));
     assert_eq!(whose("", "fine"), "Sent to the provider of fine", "it hangs on the model");
     assert!(s.text().contains("Sender, subject and first words"), "all of it can be read");
     both_looks(&mut s, "came-reader-asks", &[(1440.0, 900.0)]);
@@ -2756,7 +2756,7 @@ fn a_letter_whose_words_are_away_says_so_where_they_would_stand() {
     s.until("the offer", |s| s.says(".mail-open").contains("Let agents read"));
     Beside::goes(&mut s);
     assert_eq!(s.says(".mail-rest .gone"), "Studio");
-    assert_eq!(s.says(".mail-rest"), "StudioThis is not all of this letter");
+    assert_eq!(s.says(".mail-rest"), "StudioThis isn't the full text of this email");
     assert_eq!(s.says(".mail-line"), "Can you bring them on Friday?");
     assert!(!s.says(".mail-open").contains("Let agents read") && !judged(&mut s));
     assert_eq!(
@@ -2890,7 +2890,7 @@ fn delete_and_backspace_clear_and_the_first_time_it_is_said_what_stays() {
     plain(&mut s, Key::Char('z'));
     s.until("it is back", |s| s.all(".mail-one").len() == 3);
     s.press("#take-all");
-    s.until("all of them", |s| s.says(".centre-picked").starts_with("3 chosen"));
+    s.until("all of them", |s| s.says(".centre-picked").starts_with("3 selected"));
     plain(&mut s, Key::Backspace);
     s.until("none is left", |s| s.all(".mail-one").is_empty());
     s.until("and that is known now", |s| s.says(".centre-picked").contains("3 things cleared"));
@@ -3038,7 +3038,7 @@ fn the_archive_is_filtered_like_the_rest() {
     opens(&mut s);
     s.until("the list", |s| s.all(".mail-one").len() == 3);
     s.press("#take-all");
-    s.until("all of them", |s| s.says(".centre-picked").starts_with("3 chosen"));
+    s.until("all of them", |s| s.says(".centre-picked").starts_with("3 selected"));
     let clear = s.all(".centre-picked button").into_iter().find(|it| s.window.ui.text_content(*it) == "Clear");
     s.press_with(clear.expect("Clear"), PointerButton::Primary);
     s.until("none is left", |s| s.all(".mail-one").is_empty());
@@ -3187,7 +3187,7 @@ fn the_tick_in_the_head_takes_all_that_the_filters_let_through() {
     s.sifts(&["From", "Cleo"]);
     s.until("only hers", |s| s.each(".sift") == ["From Cleo"] && !s.says(".mail-lines").contains("Bo"));
     s.press("#take-all");
-    s.until("all of hers", |s| s.says(".centre-picked").starts_with("75 chosen"));
+    s.until("all of hers", |s| s.says(".centre-picked").starts_with("75 selected"));
     let tick = |s: &Screen| {
         s.window.ui.attr(s.one("#take-all"), "aria-checked").and_then(|it| it.text().map(|it| it.into_owned()))
     };
@@ -3200,7 +3200,7 @@ fn the_tick_in_the_head_takes_all_that_the_filters_let_through() {
     s.run(300.0);
     assert!(s.all(".centre-picked").is_empty());
     s.key(Key::Char('a'), Modifiers { primary: true, ..Modifiers::default() });
-    s.until("with the keys, too", |s| s.says(".centre-picked").starts_with("75 chosen"));
+    s.until("with the keys, too", |s| s.says(".centre-picked").starts_with("75 selected"));
     // Another filter, and nothing that is out of sight is still chosen.
     presses(&mut s, ".sift");
     s.run(300.0);
@@ -3877,7 +3877,7 @@ fn the_keys_clear_nothing_when_the_keyboard_is_elsewhere() {
     s.press("#control");
     s.until("the Inbox", |s| s.all(".mail-one").len() == 3);
     s.key(Key::Char('a'), Modifiers { primary: true, ..Modifiers::default() });
-    s.until("all of them", |s| s.says(".centre-picked").starts_with("3 chosen"));
+    s.until("all of them", |s| s.says(".centre-picked").starts_with("3 selected"));
 }
 
 /// Cmd+C has what is chosen, one line for each.
@@ -4544,7 +4544,7 @@ fn clears_at_random(reads: bool, seed: u64) {
         let (title, text) = if n % 3 == 1 {
             (format!("Is it {n:02}?"), "Let me know, please.")
         } else {
-            (format!("About {n:02}"), "It was so.")
+            (format!("Comment on {n:02}"), "It was so.")
         };
         let from = format!("{who} {n} <{who}{n}@example.com>");
         said.push(serde_json::json!({"id": format!("{n}"), "from": from, "subject": title, "text": text}));

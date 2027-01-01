@@ -71,7 +71,7 @@ fn a_talk_is_kept_as_a_skill_of_its_project() {
     let first = s.all(".keep-piece")[0];
     s.press_with(first, PointerButton::Primary);
     s.press("#keep-go");
-    s.until("it is kept", |s| s.says(".keep").contains("Kept as weekly-hours"));
+    s.until("it is kept", |s| s.says(".keep").contains("Saved as weekly-hours"));
     let file = std::fs::read_to_string(work.join(".agents/skills/weekly-hours/SKILL.md")).unwrap();
     assert!(file.contains("name: weekly-hours\ndescription: \"When I ask for the hours of the week\""), "{file}");
     let [a, b, c] = ["say The hours are on the page.", "say I look first.", "\n\nSorted by day, with a sum."]
@@ -100,7 +100,7 @@ fn a_name_that_is_there_already_is_said_before_one_presses() {
     s.types(" two");
     assert_eq!(s.says("#keep-place"), "In Shop, as weekly-two");
     s.key(Key::Enter, Modifiers::default());
-    s.until("it is kept", |s| s.says(".keep").contains("Kept as weekly-two"));
+    s.until("it is kept", |s| s.says(".keep").contains("Saved as weekly-two"));
 }
 
 #[test]

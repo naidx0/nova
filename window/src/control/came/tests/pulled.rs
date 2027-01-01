@@ -180,7 +180,7 @@ fn a_letter_whose_computer_is_away_says_so_in_the_box_and_nothing_is_sent_withou
     let thing = s.window.nova.here().unwrap();
     let paper = s.window.nova.desk.paper(thing);
     assert_eq!((paper.files.len(), paper.text), (1, "What does it want?"));
-    assert!(s.window.nova.note().is_some_and(|it| it.contains("Studio") && it.contains("away")));
+    assert!(s.window.nova.note().is_some_and(|it| it.contains("Studio") && it.contains("offline")));
 }
 
 /// 120 pictures a second, each with its case and the hand in it.

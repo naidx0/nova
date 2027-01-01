@@ -268,7 +268,7 @@ fn a_link_and_six_digits_bring_the_work_of_one_computer_into_the_window_of_anoth
     // Not "does not answer", as before: since the road brings the reason, it is not taken for one that is asleep.
     b.until("it says why", |s| {
         s.says(".shop-yours [id^=\"computer-\"]")
-            .starts_with("DeskThe other computer did not let you in. Ask for a new code.")
+            .starts_with("DeskThe other computer refused the connection. Ask for a new code.")
     });
 }
 
@@ -378,13 +378,13 @@ fn a_session_begins_in_any_folder_of_the_other_computer() {
     b.window.ui.focus(path);
     b.window.ui.set_input_value(path, "/no/such/folder");
     enter(&mut b);
-    b.until("a word when there is none", |s| s.text().contains("Can't find this folder. Choose another one."));
+    b.until("a word when there is none", |s| s.text().contains("This folder doesn't exist."));
     b.window.ui.set_input_value(path, &there.join("Work").to_string_lossy());
     enter(&mut b);
     b.until("what is in it", |s| s.says(".elsewhere-one") == "shop");
     b.press(".elsewhere-one");
     b.shots("elsewhere", &[(900.0, 800.0), (1440.0, 800.0)], 400.0);
-    b.until("one goes on into it", |s| s.says("#elsewhere-take") == "Work in shop");
+    b.until("one goes on into it", |s| s.says("#elsewhere-take") == "Use shop");
     b.press("#elsewhere-take");
     b.run(64.0);
     let paper = b.window.nova.desk.paper(thing);
@@ -452,7 +452,7 @@ fn the_folders_of_the_other_computer_open_at_each_word_for_a_folder() {
     b.window.ui.focus(path);
     b.window.ui.set_input_value(path, &there.join("shop").to_string_lossy());
     enter(&mut b);
-    b.until("one goes on into it", |s| s.says("#elsewhere-take") == "Work in shop");
+    b.until("one goes on into it", |s| s.says("#elsewhere-take") == "Use shop");
     b.press("#elsewhere-take");
     b.until("it works there", |s| s.says(&format!("#says-folder-{thing}")) == "shop");
 }
@@ -932,7 +932,7 @@ fn a_helper_that_was_stopped_goes_on_at_the_other_computer() {
     assert_eq!(b.each(".talk-relay button"), ["Continue here"], "at the Desk it goes on with a word in its box");
     b.in_all_looks("relay-stopped");
     desk.off();
-    b.until("it is away", |s| s.says(".talk-relay").contains("Desk is away4 of 6 done, next: Five"));
+    b.until("it is away", |s| s.says(".talk-relay").contains("Desk is offline4 of 6 done, next: Five"));
     b.window.ui.set_viewport(1440.0, 900.0, 1.0);
     b.run(400.0);
     assert_eq!(b.each(".talk-relay button"), ["Continue here"]);

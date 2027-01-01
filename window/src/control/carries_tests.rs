@@ -177,10 +177,10 @@ fn what_was_added_at_one_computer_comes_to_the_other_with_one_press_and_goes_aga
     let mut b = laptop(&mut a, &book, own.path());
 
     visits(&mut b, "From Studio: 2 plugins, 2 skills, 2 extensions and 2 settings");
-    assert_eq!(line(&b).1, ["Choose", "Bring over"]);
+    assert_eq!(line(&b).1, ["Choose", "Import"]);
     b.press("#over-choose-0");
     b.run(500.0);
-    assert_eq!(b.says("#yes-picks + .yes-ways #yes"), "Bring over 8");
+    assert_eq!(b.says("#yes-picks + .yes-ways #yes"), "Import 8");
     // All of it has no room at once, so one sees what kinds there are and opens the one that matters.
     assert!(b.all(".yes-group-in").is_empty());
     let many = ["2", "2", "2", "2", "0 of 1", "3"];
@@ -237,7 +237,7 @@ fn what_was_added_at_one_computer_comes_to_the_other_with_one_press_and_goes_aga
     // What came and what was left out is no news. What did not come is still to come.
     goes_away(&mut b);
     visits(&mut b, "From Studio: Vimium");
-    assert_eq!(line(&b).1, ["Choose", "Bring over"]);
+    assert_eq!(line(&b).1, ["Choose", "Import"]);
 
     // Away again with one press, from the page of that computer.
     b.press("[id^=computer-]");
@@ -296,7 +296,7 @@ fn what_one_leaves_is_not_offered_again_and_can_still_be_chosen() {
 
     b.press("[id^=computer-]");
     b.run(600.0);
-    assert_eq!(b.says("#its-choose"), "Bring over");
+    assert_eq!(b.says("#its-choose"), "Import");
     // Also where a look that somebody pressed for found nothing new.
     let road = b.window.nova.desk.own_computers().into_iter().filter_map(|it| it.1.road).find(|it| *it != HERE);
     let (road, fits) = (road.unwrap().to_owned(), extensions::fits(&b.window.nova));
@@ -359,12 +359,12 @@ fn where_one_sets_a_computer_up_one_can_choose_as_well() {
     let (mut b, _) = joined(&mut a, &book);
     no(&mut b);
     b.adds("#setup-here");
-    let offers = |s: &Screen| s.each(".set-two .act") == ["Choose", "Bring over"];
+    let offers = |s: &Screen| s.each(".set-two .act") == ["Choose", "Import"];
     b.until("what there is", |s| offers(s) && s.says(".set-two").contains("soup and stock"));
     b.run(400.0);
     b.press("#set-choose-0");
     b.run(500.0);
-    assert_eq!(b.says("#yes-picks + .yes-ways #yes"), "Bring over 2");
+    assert_eq!(b.says("#yes-picks + .yes-ways #yes"), "Import 2");
     // Whoever thinks better of it is where they were.
     b.key(Key::Escape, Default::default());
     b.until("it is back", |s| s.all("#yes-picks").is_empty() && offers(s));
@@ -456,7 +456,7 @@ fn a_computer_that_takes_the_pairing_back_gives_nothing_more() {
     if !b.all("#over-0").is_empty() {
         b.press("#over-0");
     }
-    b.until("an answer", |s| !line(s).0.contains("come in") && !line(s).1.contains(&"Bring over".to_owned()));
+    b.until("an answer", |s| !line(s).0.contains("come in") && !line(s).1.contains(&"Import".to_owned()));
     assert!(!has(&b, "stock") && b.window.nova.desk.plugins.is_empty());
 }
 

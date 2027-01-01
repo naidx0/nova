@@ -463,8 +463,8 @@ fn state(needs: &[Line], goes: bool, well: bool, through: Option<String>) -> Opt
     match needs {
         [] if goes => Some("Signing in".into()),
         [] => well.then(|| through.unwrap_or_else(|| "Everything is working".into())),
-        [it] => Some(format!("{} needs attention", it.name)),
-        all => Some(format!("{} need attention", all.len())),
+        [it] => Some(format!("{} needs you", it.name)),
+        all => Some(format!("{} need you", all.len())),
     }
 }
 

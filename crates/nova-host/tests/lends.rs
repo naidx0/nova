@@ -898,7 +898,7 @@ async fn a_press_on_a_step_shows_the_lent_window_where_it_is() {
         }
         shows(&mut p.w, 3 + n as u64, thing, InFront::Lent(it.id)).await;
         p.w.until("why", |w| !w.no.is_empty()).await;
-        assert_eq!((p.w.no[0].code, &*p.w.no[0].words), (NoCode::Missing, "It is not lent any more."));
+        assert_eq!((p.w.no[0].code, &*p.w.no[0].words), (NoCode::Missing, "This window is no longer shared."));
     }
     assert_eq!(there.shows.len(), 2, "it hears nothing of that");
 }

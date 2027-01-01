@@ -929,7 +929,7 @@ impl Look<'_, '_> {
         if let Some(pick) = takes(it, &self.can) {
             return Ok(pick);
         }
-        let Some(who) = &self.who else { return Err("Nobody said who is there.".into()) };
+        let Some(who) = &self.who else { return Err("No agents found yet.".into()) };
         let crew = who.as_ref().map_err(Clone::clone)?;
         it.pick = crew.sizes.first().map(|it| it.0.clone());
         Ok(it.pick.clone().unwrap_or_else(|| crew.usual.clone()))

@@ -119,7 +119,7 @@ fn many_are_searched_and_ticked_together() {
     s.press("#bring-all");
     assert_eq!(s.says("#bring-now"), "Import 4 sessions");
     assert!(s.all("#bring-all").is_empty(), "all that fit are chosen");
-    assert_eq!(s.says("#bring-ticked"), "4 chosen");
+    assert_eq!(s.says("#bring-ticked"), "4 selected");
     s.press("#bring-ticked");
     assert_eq!((s.all(".bring-row").len(), s.says("#bring-ticked")), (4, "Show all".into()));
     s.shots("bring-ticked", &[(860., 660.)], 320.);

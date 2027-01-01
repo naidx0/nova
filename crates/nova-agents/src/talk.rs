@@ -77,7 +77,7 @@ pub(crate) trait Speak: Send + 'static {
     }
     /// Its memory is to become shorter. As with `say`, what comes of it ends in `Desk::ended` or `Desk::refused`.
     fn shorten(&mut self, desk: &mut Desk) {
-        desk.refused(Why::Failed(format!("{} cannot do that when it is asked.", self.label())));
+        desk.refused(Why::Failed(format!("{} can't do that on request.", self.label())));
     }
     /// What to call a talk that begins with these words. It ends in `Desk::named`.
     fn name(&mut self, _text: &str, desk: &mut Desk) {
@@ -1286,7 +1286,7 @@ async fn speak_with(
                     }
                     let known = speak.why_it_ended(&process.complaints());
                     desk.gone(Why::Failed(
-                        known.unwrap_or_else(|| format!("{} ended by itself{words}", speak.label())),
+                        known.unwrap_or_else(|| format!("{} stopped unexpectedly{words}", speak.label())),
                     ));
                 }
             },

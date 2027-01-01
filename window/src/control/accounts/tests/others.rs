@@ -96,7 +96,7 @@ fn what_waits_at_a_limit_goes_on_with_the_other_agent_at_one_press() {
     let mut s = with(&["claude", "codex"]);
     used(&mut s, "GPT-6.1 Terra", "used 300 38 108\nsay Good");
     waits(&mut s);
-    assert_eq!(s.each(WAY), ["Go on with Codex"]);
+    assert_eq!(s.each(WAY), ["Continue with Codex"]);
     s.run(6_000.0);
     assert!(speaks(&s).is_empty() && s.each(WAY).len() == 1, "nobody pressed");
     let tip = s.window.ui.attr(s.one(WAY), "title").and_then(|it| it.text().map(|it| it.to_owned()));
@@ -168,7 +168,7 @@ fn each_time_is_ticked_once_and_taken_back_in_usage() {
     s.press("[id^=\"beside-more-claude\"]");
     s.choose("When this plan reaches its limit");
     s.run(400.0);
-    assert!(each(&s) && s.says(".agents-on .head") == "Each time, go on with");
+    assert!(each(&s) && s.says(".agents-on .head") == "Each time, continue with");
     s.press("#each-time");
     s.run(300.0);
     assert!(!each(&s) && s.says(".agents-on .head") == "Continue with", "it stays open and says so");
@@ -187,7 +187,7 @@ fn with_several_the_line_to_tick_asks_with_whom() {
     s.press("#each-time");
     s.run(400.0);
     let then = |s: &Screen| s.window.nova.desk.then(0, "claude").map(|it| it.agent.clone());
-    assert_eq!((each(&s), s.says(".agents-on .head"), then(&s)), (true, "Each time, go on with".into(), None));
+    assert_eq!((each(&s), s.says(".agents-on .head"), then(&s)), (true, "Each time, continue with".into(), None));
     assert!(speaks(&s).is_empty() && s.each(WAY).len() == 1, "it waits on");
     plays(&s, &[(ASKED, DONE), (MORE, "say The photo stands beside it.")]);
     s.press("#go-on-devin");
@@ -202,7 +202,7 @@ fn with_several_other_agents_the_menu_has_those_that_can_go_on() {
     used(&mut s, "GPT-6.2 Sol", "used 300 38 108\nsay Good");
     used(&mut s, "Gemini 4 Neon", "used 300 100 108\nsay Good");
     waits(&mut s);
-    assert_eq!(s.each(WAY), ["Go on with another agent"]);
+    assert_eq!(s.each(WAY), ["Continue with another agent"]);
     s.press(WAY);
     s.run(400.0);
     assert_eq!(s.each(".agent-one b"), ["Codex", "OMP", "Devin", "OpenCode"], "one is used up and one is signed out");
@@ -287,7 +287,7 @@ fn a_task_that_the_limit_cut_off_goes_on_with_the_other_agent() {
     let mut s = with(&["claude", "codex"]);
     used(&mut s, "Opus 5.6", "say Ready.");
     s.say("say The till charges twice\nlimit 60");
-    s.until("the way on", |s| s.each(AFTER) == ["Go on with Codex"]);
+    s.until("the way on", |s| s.each(AFTER) == ["Continue with Codex"]);
     s.press(AFTER);
     s.until("it goes on", |s| speaks(s) == ["GPT-6.2 Sol"]);
     s.until("the end", |s| s.all(AFTER).is_empty() && !s.says(".pane.on").contains("limit is reached"));

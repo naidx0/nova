@@ -94,7 +94,7 @@ fn a_site_that_one_is_often_at_is_a_reason_and_one_visit_is_none() {
     was_at(&mut s, "https://www.notion.so/a", &[30, 31, 32]);
     comes_back(&mut s);
     assert_eq!(s.each(".shop-next .shop-need b"), ["Linear"]);
-    assert_eq!(s.says(".shop-next .shop-need span > span"), "Agents could read your tickets");
+    assert_eq!(s.says(".shop-next .shop-need span > span"), "Agents could read your issues");
     // Not now is for good, also in a window that begins anew.
     s.press("#next-not-linear");
     s.run(300.0);

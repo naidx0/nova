@@ -577,7 +577,7 @@ fn apart(d: &Desk) -> Option<(String, String)> {
 /// The press with which all agents have them.
 fn brings(doc: &mut Document, at: NodeId, d: &Desk) -> NodeId {
     let comes = d.brings_own_skills();
-    ui!(retain doc, at => <button id="skills-over" class="act" title="Makes them available to all your agents" disabled={comes} on:click={press(|n| links(n, |_, d| d.bring_own_skills()))}>{if comes { "Bringing" } else { "Bring over" }}</button>)
+    ui!(retain doc, at => <button id="skills-over" class="act" title="Makes them available to all your agents" disabled={comes} on:click={press(|n| links(n, |_, d| d.bring_own_skills()))}>{if comes { "Importing" } else { "Import" }}</button>)
 }
 
 fn stay(doc: &mut Document, at: NodeId, d: &Desk) -> NodeId {

@@ -1971,7 +1971,7 @@ fn rest(
     open: bool,
 ) -> NodeId {
     if kinds.first().is_some_and(|it| it.tool == Some(&Tool::Agent)) {
-        let live = about.starts_with("Sent");
+        let live = about.starts_with("Started");
         let (says, took) = about
             .rsplit_once(", ")
             .filter(|(_, it)| {

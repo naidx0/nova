@@ -16,7 +16,7 @@ Then connect it:
 nova pair
 ```
 
-It shows a link and six digits. In Nova on your own computer open Connections, press "Add a computer", then "I have a code", and put both in. They work once, for ten minutes, and for three tries. After that, choose this computer when you start a session.
+It shows a link and a six-digit code. In Nova on your own computer, open Connections, click "Add computer", then "I have a code", and enter both. They work once, for ten minutes, and for three tries. After that, choose this computer when you start a session.
 
 If the shell does not find `nova`, the line before said the whole way to it.
 
@@ -26,14 +26,14 @@ An agent needs its own program and its own sign-in on that computer, as it does 
 
 | | |
 |---|---|
-| `nova start` | Starts it, and again with each start of the computer |
-| `nova stop` | Stops it, until you start it |
-| `nova status` | How it is, what works in it, and where its things lie. The exit code is 0 when it runs and 3 when not |
+| `nova start` | Starts Nova, now and whenever the computer starts |
+| `nova stop` | Stops Nova until you start it again |
+| `nova status` | Shows its status, running sessions and where it stores data. The exit code is 0 if it is running, 3 if not |
 | `nova pair` | Connects another computer |
-| `nova computers`, `nova forget <computer>` | Who may use it, and who may not any more |
-| `nova log` | What it wrote down |
-| `nova update`, `nova updates on` or `off` | Looks for a newer Nova now, or whether that happens by itself |
-| `nova off` | Takes it off. Your work and its keys stay. With `--work` they go too |
+| `nova computers`, `nova forget <computer>` | Lists the computers that have access, and removes one |
+| `nova log` | Shows the log |
+| `nova update`, `nova updates on` or `off` | Checks for updates now, or turns automatic updates on or off |
+| `nova off` | Uninstalls Nova. Your data and keys stay. With `--work` they are deleted too |
 
 ## What to know
 

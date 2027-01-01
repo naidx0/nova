@@ -81,7 +81,7 @@ fn one_press_counts_for_all_six_from_their_next_words_on() {
     let names: Vec<_> = s.all(".may-one b").into_iter().map(|it| s.window.ui.text_content(it)).collect();
     assert_eq!(names, ["Ask before commands", "Auto", "Bypass"]);
     // Only the one that has no such mode is named, and what it does instead.
-    assert_eq!(s.says(".may-who"), "OMP asks instead");
+    assert_eq!(s.says(".may-who"), "OMP asks first instead");
     assert!(s.says("#agents-may-auto").contains("OMP asks"));
     for about in s.each(".may-about") {
         assert!(about.split(' ').count() <= 5, "{about}");
@@ -147,7 +147,7 @@ fn line(s: &mut Screen) -> String {
     s.press(".pane.on [aria-label=More]");
     s.run(300.0);
     let all = s.each(&format!("{MENU} .mi"));
-    all.into_iter().find(|it| it.trim().starts_with("May: ")).unwrap_or_default().trim().to_owned()
+    all.into_iter().find(|it| it.trim().starts_with("Permissions: ")).unwrap_or_default().trim().to_owned()
 }
 
 fn closes(s: &mut Screen) {
@@ -241,7 +241,7 @@ fn one_session_may_less_than_the_others_from_its_three_dots() {
     chooses(&mut s, "Ask before commands");
     s.until("it holds", |s| s.window.nova.desk.own_rights(one) == Some(Rights::Asks));
     s.run(300.0);
-    assert_eq!(line(&mut s), "May: Ask before commands");
+    assert_eq!(line(&mut s), "Permissions: Ask before commands");
     closes(&mut s);
     s.press(".pane.on textarea");
     hello(&mut s);

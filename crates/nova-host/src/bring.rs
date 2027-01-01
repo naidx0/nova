@@ -301,9 +301,9 @@ fn is_local(folder: &str) -> bool {
 fn stays_old(row: &SessionRow) -> Option<(&'static str, String)> {
     let label = transcript::label(&row.agent);
     if !transcript::copies(&row.agent) {
-        Some(("Read only", format!("Nova can't continue {label} sessions yet. You can read it here.")))
+        Some(("Read-only", format!("Nova can't continue {label} sessions yet. You can read it here.")))
     } else if !is_local(&row.folder) {
-        Some(("Read only", "It ran on another computer. You can read it here.".into()))
+        Some(("Read-only", "It ran on another computer. You can read it here.".into()))
     } else {
         None
     }

@@ -108,7 +108,7 @@ fn changes() -> Screen {
     s.until("its row", |s| row(s).starts_with("Antigravity, signed in"));
     chooses(&mut s, "Change account");
     assert_eq!(s.says(".yes-title"), "Switch Antigravity account?");
-    assert_eq!(s.says(".yes-line"), "The new account replaces this one, also in the Antigravity app");
+    assert_eq!(s.says(".yes-line"), "The new account replaces this one, including in the Antigravity app");
     assert_eq!(did(&s).len(), 0, "nothing is signed out before the yes");
     s.press("#yes");
     s.until("the old one is out and the new one is asked for", |s| did(s) == ["logout", "login"]);
@@ -138,7 +138,7 @@ fn another_account_takes_the_place_of_the_only_one_in_one_popup() {
 }
 
 /// All of them are asked again and again while a sign-in runs, and one that is slow holds that answer up. What it says then
-/// about this one is from before, and "The sign-in did not finish" stood there although somebody was in.
+/// about this one is from before, and "The sign-in didn't finish" stood there although somebody was in.
 #[test]
 fn who_signed_in_is_in_while_an_answer_from_before_is_still_to_come() {
     let mut s = Screen::with(|data| {
@@ -181,7 +181,7 @@ fn who_stops_halfway_hears_that_the_old_account_is_out_and_has_a_way_back() {
 fn a_change_that_did_not_work_says_so_and_why() {
     let mut s = changes();
     goes(&s, "no");
-    soon(&mut s, "why", |s| s.says(".yes-title") == "Couldn't sign in to Antigravity. It was stopped");
+    soon(&mut s, "why", |s| s.says(".yes-title") == "Couldn't sign in to Antigravity. It was canceled");
     s.press("#yes-close");
     s.run(300.0);
     assert_eq!(terminals(&s), 0);
@@ -282,7 +282,7 @@ fn devin_is_not_asked_for_a_new_account_when_it_says_that_it_did_not_sign_out() 
     s.until("its row", |s| row(s).starts_with("Devin, signed in"));
     chooses(&mut s, "Change account");
     s.press("#yes");
-    soon(&mut s, "why", |s| s.says(".yes-title") == "Couldn't sign out of Devin. You are offline");
+    soon(&mut s, "why", |s| s.says(".yes-title") == "Couldn't sign out of Devin. You're offline");
     assert_eq!(did(&s), ["logout"]);
     s.press("#yes-close");
     s.until("the row says that they are in", |s| row(s).starts_with("Devin, signed in"));
@@ -299,7 +299,7 @@ fn a_new_account_of_devin_counts_once_a_talk_has_said_it() {
     s.press("#yes");
     soon(&mut s, "the new one is asked for", |s| did(s) == ["logout", "login"]);
     goes(&s, "no");
-    soon(&mut s, "why", |s| s.window.nova.note() == Some("Couldn't sign in to Devin. It was stopped"));
+    soon(&mut s, "why", |s| s.window.nova.note() == Some("Couldn't sign in to Devin. It was canceled"));
     connected(&mut s);
     s.until("the row says so", |s| row(s).starts_with("Devin, not signed in"));
 }
@@ -432,9 +432,7 @@ fn who_closes_the_terminal_while_it_signs_in_hears_that_it_did_not() {
     s.until("its terminal", |s| s.all(".term").len() == 1);
     let front = s.window.nova.desk.front().thing().unwrap();
     s.window.nova.act(|d| d.settle(front, true));
-    soon(&mut s, "why", |s| {
-        s.window.nova.note() == Some("Couldn't sign in to Antigravity. The sign-in did not finish")
-    });
+    soon(&mut s, "why", |s| s.window.nova.note() == Some("Couldn't sign in to Antigravity. The sign-in didn't finish"));
     assert_eq!((terminals(&s), did(&s).len()), (0, 2));
 }
 
@@ -494,7 +492,7 @@ fn who_signs_out_sees_it_and_the_terminal_goes() {
     connected(&mut s);
     chooses(&mut s, "Sign out");
     assert_eq!(s.says(".yes-title"), "Sign out of Antigravity?");
-    assert_eq!(s.says(".yes-line"), "Also in the Antigravity app");
+    assert_eq!(s.says(".yes-line"), "This also signs out in the Antigravity app");
     assert_eq!(did(&s).len(), 0, "it reaches further than Nova, so it is asked once");
     s.press("#yes");
     s.until("it runs", |s| did(s) == ["logout"]);
@@ -507,7 +505,7 @@ fn who_signs_out_sees_it_and_the_terminal_goes() {
 #[test]
 fn a_sign_out_that_failed_says_so_and_keeps_its_terminal() {
     for (says, note) in [
-        ("error sending request for url\n", "Couldn't sign out of Devin. You are offline"),
+        ("error sending request for url\n", "Couldn't sign out of Devin. You're offline"),
         ("Error: the vault said no\n", "Couldn't sign out of Devin"),
         // Silence is no proof.
         ("", "Couldn't sign out of Devin"),

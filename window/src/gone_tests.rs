@@ -79,7 +79,7 @@ fn of_a_computer_that_only_does_not_answer_nobody_says_that_it_is_away_or_asleep
             all.extend(s.all(&format!("[{name}]")).into_iter().filter_map(said));
         }
         lacks.so(place, all.iter().any(|it| it.to_lowercase().contains("Nova isn't responding")), "nobody says it");
-        let no = ["is away", "Away", "asleep"];
+        let no = ["is offline", "Away", "asleep"];
         let wrong: Vec<_> = no.iter().filter(|no| all.iter().any(|it| it.contains(**no))).collect();
         lacks.so(place, wrong.is_empty(), (wrong, &all));
         lacks.so(place, s.all(".gone-mark").is_empty(), "a moon");
@@ -215,7 +215,7 @@ fn a_computer_that_is_away_is_said_once_in_its_session() {
             title(s, s.one(".talk-relay b")),
         );
         lacks.so("nothing to press", s.all(".talk-relay button").is_empty(), s.each(".talk-relay button"));
-        let said = s.text().matches("is away").count();
+        let said = s.text().matches("is offline").count();
         lacks.so("no other sentence", said == 1 && s.all(".foot-away").is_empty(), (said, s.each(".foot-away")));
         let signs = s.all(".gone-mark").len() - s.all(".session .gone-mark").len();
         lacks.so("no other sign but in the list", signs == 1, signs);

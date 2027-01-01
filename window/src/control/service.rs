@@ -161,7 +161,7 @@ mod tests {
         }
         assert_eq!(
             [many(61, 27), many(1, 1), many(0, 3), many(2, 0)],
-            ["61 read, 27 change things", "1 reads, 1 changes things", "3 change things", "2 read"]
+            ["61 read, 27 make changes", "1 reads, 1 makes changes", "3 make changes", "2 read"]
         );
     }
 }

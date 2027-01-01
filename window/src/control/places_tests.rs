@@ -43,7 +43,7 @@ pub fn under(s: &Screen, what: &str) -> Vec<String> {
     let needs = under(s, SIGN_IN);
     let all = s.all(".shop [aria-label=\"Services\"] .shop-line, .shop [aria-label=\"Agents\"] .shop-line");
     let heard = |it: stencil_ui::NodeId| ui.attr(it, "aria-label").unwrap().text().unwrap().into_owned();
-    let there = |it| ["Through", "through", "while ", " is away"].iter().any(|words| heard(it).contains(words));
+    let there = |it| ["Via", "via", "while ", " is offline"].iter().any(|words| heard(it).contains(words));
     all.into_iter().filter(|it| there(*it) == (what == THERE)).map(name).filter(|it| !needs.contains(it)).collect()
 }
 
@@ -133,11 +133,11 @@ fn after_pairing_one_sees_what_works_here_what_needs_the_other_and_what_wants_a_
     assert!(first[1] >= set[1] && first[1] < set[1] + 200.0, "one sees it from its top: {first:?} in {set:?}");
     assert_eq!(under(&b, THERE)[..2], ["127-0-0-1", "Codex"], "{}", b.says(".shop"));
     assert_eq!(under(&b, SIGN_IN), ["Grok Build"]);
-    assert!(b.says("#program-1").contains("Through Desk"), "{}", b.says(".shop"));
+    assert!(b.says("#program-1").contains("Via Desk"), "{}", b.says(".shop"));
     assert_eq!(b.act_says("#program-1"), "Install here");
     let orchard = b.window.nova.desk.servers()[0].id;
     let row = format!("#server-{orchard}");
-    assert!(b.says(&row).contains("Through Desk"), "{}", b.says(&row));
+    assert!(b.says(&row).contains("Via Desk"), "{}", b.says(&row));
     assert_eq!(b.act_says(&row), "Sign in here too");
     assert!(b.all(&format!("{row}.off, {row} .wrong")).is_empty(), "it works");
     assert_eq!(under(&a, THERE).len(), 0, "the first one did not let it in, so it has one computer as before");
@@ -273,7 +273,7 @@ fn what_the_other_computer_lends_is_away_with_it_comes_back_waits_there_and_ends
     assert!(chooses(&mut b), "Mine is only on the Desk");
     let was = [HERE, THERE, SIGN_IN].map(|it| under(&b, it));
     let all = |s: &Screen| s.says(".shop-list");
-    assert_eq!(all(&b).matches("Through Desk").count(), 3, "{}", all(&b));
+    assert_eq!(all(&b).matches("Via Desk").count(), 3, "{}", all(&b));
 
     engine.off();
     b.until("it is away, everywhere in the list", |s| all(s).matches("Desk is offline").count() == 3);
@@ -285,7 +285,7 @@ fn what_the_other_computer_lends_is_away_with_it_comes_back_waits_there_and_ends
     b.until("it is back", |s| !all(s).contains("Desk is offline"));
     b.until("and says so", |s| {
         let all = all(s);
-        all.matches("Through Desk").count() == 3
+        all.matches("Via Desk").count() == 3
     });
     assert_eq!([HERE, THERE, SIGN_IN].map(|it| under(&b, it)), was);
     // Its models come right behind it.
@@ -359,7 +359,7 @@ fn a_plugin_and_a_skill_of_the_other_computer_are_there_with_its_name_and_withou
     assert!(b.says(".skill").starts_with("stock"), "{}", b.says(".shop"));
     let row = b.all(".shop-line").into_iter().find(|it| b.window.ui.text_content(*it).starts_with("tea"));
     let row = row.unwrap();
-    assert!(b.window.ui.text_content(row).contains("Through Desk"), "{}", b.says(".shop"));
+    assert!(b.window.ui.text_content(row).contains("Via Desk"), "{}", b.says(".shop"));
     b.press_with(row, stencil_ui::PointerButton::Primary);
     b.run(500.0);
     let all = b.says(".shop");

@@ -1189,7 +1189,7 @@ async fn codex_alone_asks_for_what_goes_further() {
 async fn codex_does_not_begin_where_it_does_not_say_that_it_is_kept() {
     let home = Folder::new();
     for (start, others, why) in [
-        ("looser", false, "Codex cannot be kept to its folder. A newer version of it can."),
+        ("looser", false, "Codex can't be limited to its folder. A newer version can."),
         ("unread", false, "Codex didn't start: the config cannot be read"),
         ("tells", true, "Codex shares your AGENTS.md with every session, so it can't be used in a shared session."),
     ] {
@@ -1595,7 +1595,7 @@ async fn what_was_read_already_is_not_taken_back() {
     });
 }
 
-/// It said "OMP ended by itself (exit 1): Or create /home/me/.omp/agent/models.yml".
+/// It said "OMP stopped unexpectedly (exit 1): Or create /home/me/.omp/agent/models.yml".
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn omp_without_a_model_says_so() {
     let mut talk = of(FAKES[3], Rights::All, "no model").await;
@@ -2491,10 +2491,7 @@ async fn a_model_that_is_gone_is_answered_by_no_other() {
     let mut talk = Talk::new("claude", env!("CARGO_BIN_EXE_fake-claude")).await;
     let with = |model: &str| Pick { model: Some(model.into()), ..pick("claude") };
     talk.say_to("hello", with("gone")).await;
-    assert_eq!(
-        told(talk.turn().await),
-        ["ended Failed(\"Claude Code cannot use this model: There is no model gone\")"]
-    );
+    assert_eq!(told(talk.turn().await), ["ended Failed(\"Claude Code can't use this model: There is no model gone\")"]);
     talk.say_to("hello", with("big")).await;
     assert_eq!(told(talk.turn().await).last().unwrap(), "ended Done");
 }
@@ -2522,7 +2519,7 @@ async fn a_death_in_the_middle_ends_the_turn_and_says_why() {
         talk.say("hello").await;
         let mut lines = told(talk.until(|line| line.starts_with("gone")).await);
         let last = lines.pop().unwrap();
-        assert!(last.contains("ended by itself (exit 7): disk on fire"), "{last}");
+        assert!(last.contains("stopped unexpectedly (exit 7): disk on fire"), "{last}");
         let begin = ["began", "c1 Run cargo test Running ", "c1 Run cargo test CutOff "];
         assert_eq!(lines, [&begin[..], &["ended CutOff", "ended CutOff"]].concat(), "{}", talk.name);
         assert_eq!(talk.next().await, None);
@@ -2535,7 +2532,7 @@ async fn neither_an_old_complaint_nor_a_warning_is_the_reason_of_a_death() {
         every!(talk {
             talk.say(prompt).await;
             let last = talk.until(|line| line.starts_with("gone")).await.pop().unwrap();
-            assert!(last.ends_with("ended by itself (exit 7)\")"), "{last}");
+            assert!(last.ends_with("stopped unexpectedly (exit 7)\")"), "{last}");
         });
     }
 }
@@ -3177,10 +3174,10 @@ async fn gone(name: &str, program: &str, start: &str) -> String {
 async fn a_start_that_fails_says_why() {
     for (name, program) in FAKES {
         let words = gone(name, program, "dies").await;
-        assert!(words.ends_with("ended by itself (exit 9): no room left"), "{name}: {words}");
+        assert!(words.ends_with("stopped unexpectedly (exit 9): no room left"), "{name}: {words}");
         assert!(!nova_agents::talk_is_gone(&words), "{name}: nobody knows why");
         let words = gone(name, program, "lost").await;
-        assert!(words.ends_with("Go on in a new session."), "{name}: {words}");
+        assert!(words.ends_with("Start a new one."), "{name}: {words}");
         assert!(nova_agents::talk_is_gone(&words), "{name}: {words}");
         let words = gone(name, "nova-no-such-program", "").await;
         assert!(words.ends_with("is not installed on this computer."), "{name}: {words}");
@@ -3193,7 +3190,7 @@ async fn a_start_that_fails_says_why() {
     let words = gone(FAKES[1].0, FAKES[1].1, "another").await;
     assert!(nova_model::other_account(&words) && !nova_agents::talk_is_gone(&words), "{words}");
     let words = gone("omp", FAKES[3].1, "elsewhere").await;
-    assert!(words.contains("in this folder. Go on in a new session."), "{words}");
+    assert!(words.contains("in this folder. Start a new one."), "{words}");
     assert!(nova_agents::talk_is_gone(&words), "{words}");
 }
 
@@ -3302,7 +3299,7 @@ async fn its_memory_gets_shorter_when_it_is_asked_and_it_says_when_not() {
         let lines = ends(talk.turn().await);
         if !shortens(talk.name) {
             let label = if talk.name == "fake" { "Fake".into() } else { known(talk.name).label };
-            assert_eq!(lines, [format!("ended Failed(\"{label} cannot do that when it is asked.\")")]);
+            assert_eq!(lines, [format!("ended Failed(\"{label} can't do that on request.\")")]);
             return;
         }
         assert_eq!(lines.last().unwrap(), "ended Failed(\"Not enough messages to compact.\")", "{}", talk.name);
@@ -3731,10 +3728,7 @@ async fn a_plan_of_omp_is_there_to_be_read_whole() {
     let (asked, _) = wants(&mut talk, "a lost plan", Answer::Deny).await;
     let Some(Event::Ask { kind: AskKind::Permission { target, .. }, .. }) = asked else { panic!("{asked:?}") };
     assert!(target.starts_with("# Plan\n1. Step"), "{target}");
-    assert!(
-        target.ends_with("11. Step\n…\n\nThis is only how it begins. Nova cannot read the file with all of it."),
-        "{target}"
-    );
+    assert!(target.ends_with("11. Step\n…\n\nThis is only the beginning. Nova can't read the full file."), "{target}");
 }
 
 /// Of the real one a helper ran a command that its session would have asked for (`docs/approval-mode.md` says the same).
@@ -3753,7 +3747,7 @@ async fn before_omp_starts_a_helper_one_reads_that_it_asks_nobody() {
                 break (text, kind);
             }
         };
-        assert_eq!(text, "Start another agent? It asks nobody before it runs a command.");
+        assert_eq!(text, "Allow another agent? It runs commands without asking.");
         let AskKind::Permission { target, .. } = kind else { panic!("{kind:?}") };
         assert_eq!(target, says);
     }
@@ -4524,7 +4518,7 @@ async fn devin_is_never_let_loose() {
     for (at, name) in [(4, "Devin"), (5, "Antigravity")] {
         for start in ["stubborn", "says no mode"] {
             let mut all = vec![(Rights::Asks, "can't be set to ask before commands")];
-            all.extend((at == 4).then_some((Rights::Reads, "can't be set to read only")));
+            all.extend((at == 4).then_some((Rights::Reads, "can't be set to read-only")));
             for (rights, says) in all {
                 let mut talk = of(FAKES[at], rights, start).await;
                 talk.say("hello").await;

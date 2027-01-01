@@ -450,7 +450,7 @@ async fn only_logs_of_sessions_are_looked_at() {
     let mut w = Window::open(home);
     let all = looks(&mut w).await;
     let [row] = &all.rows[..] else { panic!("{all:?}") };
-    assert_eq!((&*row.agent, row.reason.as_deref()), ("omp", Some("Read only")));
+    assert_eq!((&*row.agent, row.reason.as_deref()), ("omp", Some("Read-only")));
     assert_eq!(all.issues, ["Importing from Antigravity, Devin and OpenCode isn't available yet."]);
     w.ok(brings(row)).await;
     // It would go on in the original, so nothing is said there.

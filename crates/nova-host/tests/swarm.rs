@@ -1427,7 +1427,7 @@ mod helper_follow {
 
         let mut retry = programs.next().await;
         let key = take(&mut w, &mut retry, helper, a, A).await;
-        let failed = Why::Failed("b ended before it was ready.".into());
+        let failed = Why::Failed("b closed before it was ready.".into());
         assert_eq!(w.ends(helper), std::slice::from_ref(&failed));
         assert_eq!(w.sent(f), Some(Sent::Waiting), "the retry left the follow-up behind");
         retry.words("a", "Only the first check.").await;

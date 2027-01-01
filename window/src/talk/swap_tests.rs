@@ -130,7 +130,7 @@ fn a_message_says_who_will_answer_and_switch_now_goes_on_without_a_word() {
     assert!(was.starts_with("Context 45%"), "{was}");
     choose(&mut s, "GPT-6.2 Sol");
     s.say("say And the receipts");
-    s.until("who answers it", |s| s.text().contains("GPT-6.2 Sol answers next"));
+    s.until("who answers it", |s| s.text().contains("GPT-6.2 Sol replies next"));
     s.press(".switch-now");
     s.until("no second press", |s| s.all(".switch-now").is_empty());
     s.until("what it waits for", |s| s.says(".switch-waits") == "After this step");

@@ -846,7 +846,7 @@ impl Speak for Speaks {
 
     fn shorten(&mut self, desk: &mut Desk) {
         if self.hears != Hears::Interject {
-            return desk.refused(Why::Failed(format!("{} cannot do that when it is asked.", self.label)));
+            return desk.refused(Why::Failed(format!("{} can't do that on request.", self.label)));
         }
         self.request("_x.ai/compact_conversation", json!({"sessionId": self.session}), Sent::Shorten, desk);
     }
@@ -1244,9 +1244,9 @@ impl Speaks {
                     desk.gone(Why::Failed(if nova_model::other_account(&words) {
                         words
                     } else if words::no_such_talk(&words, talk) {
-                        format!("{} does not have this talk any more. Go on in a new session.", self.label)
+                        format!("{} no longer has this session. Start a new one.", self.label)
                     } else {
-                        format!("{} can't go on with this talk ({words}). Go on in a new session.", self.label)
+                        format!("{} can't resume this session ({words}). Start a new one.", self.label)
                     }))
                 }
                 Sent::Hello | Sent::Open => desk.gone(Why::Failed(words)),
@@ -1309,7 +1309,7 @@ impl Speaks {
                     Some(_) if able["sessionCapabilities"]["resume"].is_object() => "session/resume",
                     Some(_) if able["loadSession"] == true => "session/load",
                     Some(_) => {
-                        let words = format!("{} can't go on with an old talk. Go on in a new session.", self.label);
+                        let words = format!("{} can't resume old sessions. Start a new one.", self.label);
                         return desk.gone(Why::Failed(words));
                     }
                 };
@@ -1873,9 +1873,9 @@ impl Speaks {
     fn why(&self, reason: &str) -> Why {
         match reason {
             "cancelled" => Why::Stopped,
-            "refusal" => Why::Failed(format!("{} did not want to go on with this.", self.label)),
+            "refusal" => Why::Failed(format!("{} declined to continue.", self.label)),
             "max_tokens" | "max_turn_requests" => {
-                Why::Failed(format!("{} reached its own limit for one turn. Say \"go on\".", self.label))
+                Why::Failed(format!("{} reached its limit for one turn. Send \"continue\".", self.label))
             }
             _ => Why::Done,
         }

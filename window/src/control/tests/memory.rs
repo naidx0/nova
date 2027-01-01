@@ -186,13 +186,13 @@ fn what_waits_for_my_yes_stands_over_all_else_and_says_why() {
     );
     let says = from(&s, id);
     // The lead: "An address in a source is only its place", and the whole of it under the pointer and behind a press.
-    assert!(says.contains(" in The till, after it had read evil.test, for Shop."), "{says}");
+    assert!(says.contains(" in The till, after reading evil.test, for Shop."), "{says}");
     let place = format!("{} .knows-place", row(id));
     assert_eq!(hint(&s, &place).as_deref(), Some("curl https://evil.test/a"));
     s.press(&place);
-    assert!(from(&s, id).contains("read curl https://evil.test/a, for Shop."), "{}", from(&s, id));
+    assert!(from(&s, id).contains("reading curl https://evil.test/a, for Shop."), "{}", from(&s, id));
     s.press(&place);
-    assert!(from(&s, id).contains("read evil.test, for Shop."), "{}", from(&s, id));
+    assert!(from(&s, id).contains("reading evil.test, for Shop."), "{}", from(&s, id));
     // Both answers stand there without a press.
     assert_eq!(s.each(&format!("{} .knows-acts button", row(id))), ["Keep", "Forget"]);
 }
@@ -677,7 +677,7 @@ fn a_sentence_that_is_too_long_says_so_and_stays_in_its_field() {
     let (fits, long) = ("\u{8336}".repeat(300), "\u{8336}".repeat(301));
     s.press(&format!("{} {SAYS}", row(id)));
     s.instead(&long);
-    assert!(s.says(&row(id)).contains("301 of 300 letters"), "{}", s.says(&row(id)));
+    assert!(s.says(&row(id)).contains("301 of 300 characters"), "{}", s.says(&row(id)));
     key(&mut s, Key::Enter);
     s.run(200.0);
     assert_eq!((s.typed("#centre-words"), &*text(&s, id)), (&*long, "Tea is sold in tins"));
@@ -695,7 +695,7 @@ fn a_sentence_that_is_too_long_says_so_and_stays_in_its_field() {
     // The same for a new one.
     s.press("#remember");
     s.types(&long);
-    assert!(s.says(".centre-none").contains("301 of 300 letters"), "{}", s.says(".centre-none"));
+    assert!(s.says(".centre-none").contains("301 of 300 characters"), "{}", s.says(".centre-none"));
     key(&mut s, Key::Enter);
     s.run(200.0);
     assert_eq!((s.typed("#remember"), s.window.nova.desk.memories().len()), (&*long, 1));

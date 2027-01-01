@@ -193,7 +193,7 @@ fn a_program_that_is_not_open_opens_once_after_the_question_and_its_window_is_le
             s.window.ui.attr(s.one(".question"), "aria-label").and_then(|it| it.text()).unwrap().into_owned();
         (s.says(".question .asked span"), question)
     };
-    let opens = "May I open Ledger?".to_owned();
+    let opens = "Open Ledger?".to_owned();
     assert_eq!(asked(&s), (opens.clone(), opens.clone()), "no window is there to use");
     s.press(".question .pill:nth-child(2)");
     s.until("it opens", |s| s.says(".meant") == "Ledger is opening.");

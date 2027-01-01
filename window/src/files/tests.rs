@@ -1540,7 +1540,7 @@ fn large_it_has_the_whole_window_with_its_talk_beside_it_and_escape_puts_all_bac
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     let was = sizes(&mut s);
     // One movement: in every picture on the way one sees it nearer to where it ends. It is laid out there from the first.
-    s.press(".file-line [aria-label=\"Open large\"]");
+    s.press(".file-line [aria-label=\"Full size\"]");
     let (mut from, mut wide) = (was[0][0], was[1][2]);
     for _ in 0..3 {
         s.frame();
@@ -1757,7 +1757,7 @@ fn code_has_its_lines_and_its_colours() {
     let code = "// Tea.\nfn main() {\n    let sold = \"41\";\n}\n";
     let (mut s, _) = opened("tea.rs", code.as_bytes(), ".file-code");
     assert_eq!(s.window.ui.attr(s.one(".file-icon"), "title").and_then(|it| it.text()).as_deref(), Some("Text"));
-    assert!(s.all("[aria-label=\"As text\"]").is_empty(), "it is one already");
+    assert!(s.all("[aria-label=\"Source\"]").is_empty(), "it is one already");
     assert_eq!(s.all(".file-code").len(), 4);
     s.until("its colours", |s| {
         !s.all(".file-code .tk-keyword").is_empty() && !s.all(".file-code .tk-string").is_empty()

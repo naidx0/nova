@@ -25,7 +25,7 @@ pub(super) struct Set {
 
 pub(super) fn scope(w: &Write, thing: ThingId) -> Result<(WorkspaceId, bool)> {
     if rooms::table(w, thing)?.is_some() {
-        return tools::refuse(NoCode::Forbidden, "This service cannot be used in a shared room.");
+        return tools::refuse(NoCode::Forbidden, "This service can't be used in a shared session.");
     }
     if door::behind(w, thing)?.is_some() {
         let words = "Another program started this session, so it does not get the person's services.";

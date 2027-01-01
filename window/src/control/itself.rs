@@ -230,7 +230,7 @@ fn uses(nova: &Nova) -> Vec<(String, &'static str, List, Option<Row>)> {
         let name = services::known(it).map_or(&*it.name, |it| it.name);
         (
             begins_large(name),
-            if it.writes { "Read and make changes" } else { "Read only" },
+            if it.writes { "Read and make changes" } else { "Read-only" },
             List::Connected,
             Some(Row::Server(it.id)),
         )

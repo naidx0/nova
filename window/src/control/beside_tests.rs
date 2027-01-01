@@ -1985,7 +1985,7 @@ mod reading {
         s.run(600.0);
         let says = s.says(CARD);
         println!("{says}");
-        for it in ["Shop", "Offer 5", "6 letters", "ada@example.com"] {
+        for it in ["Shop", "Offer 5", "6 emails", "ada@example.com"] {
             assert!(says.contains(it), "{it}: {says}");
         }
     }

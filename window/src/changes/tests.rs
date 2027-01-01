@@ -193,11 +193,11 @@ fn the_line_of_a_helper_carries_take_over_look_and_undo_and_stays_in_its_place()
         (3, vec!["Tests".into(), "Letter".into(), "Other".into()])
     );
     assert!(s.each(rows).iter().all(|it| it.ends_with("1 file changedTake overLookThrow away")), "{:?}", s.each(rows));
-    s.press("[aria-label=\"Take over what Letter changed\"]");
+    s.press("[aria-label=\"Apply the changes by Letter\"]");
     s.until("it is in the project", |s| {
         pay().contains("open(true)") && s.each(rows)[1].ends_with("1 file in the project nowUndo")
     });
-    s.press("[aria-label=\"Take what Letter changed out of the project again\"]");
+    s.press("[aria-label=\"Undo the changes by Letter\"]");
     s.until("it is out again", |s| {
         !pay().contains("open(true)") && s.each(rows)[1].ends_with("1 file changedTake overLookThrow away")
     });
@@ -226,7 +226,7 @@ fn what_a_helper_changed_in_its_own_copy_is_looked_at_taken_over_or_thrown_away(
     assert_eq!(ends[0], ends[1], "the buttons of both stand under each other");
     assert!(!pay().contains("?? 0") && !pay().contains("open(true)"), "nothing of it is in the project yet");
 
-    s.press("[aria-label=\"Look at what Tests changed\"]");
+    s.press("[aria-label=\"Review the changes by Tests\"]");
     let View::Changes(helper) = s.window.nova.desk.front() else { panic!("{:?}", s.window.nova.desk.front()) };
     assert_ne!(helper, thing);
     s.until("what it changed", |s| heard(s).iter().any(|it| it.starts_with("Added:") && it.contains("?? 0")));
@@ -237,21 +237,21 @@ fn what_a_helper_changed_in_its_own_copy_is_looked_at_taken_over_or_thrown_away(
         "This is a copy. Take it over, then commit in the project.",
         "a commit would go with it"
     );
-    s.press("[aria-label=\"Take over what Tests changed\"]");
-    let undo = "[aria-label=\"Take what Tests changed out of the project again\"]";
+    s.press("[aria-label=\"Apply the changes by Tests\"]");
+    let undo = "[aria-label=\"Undo the changes by Tests\"]";
     s.until("it is in the project", |s| {
         pay().contains("?? 0") && s.each(".helper").concat().contains("1 file applied")
     });
     s.press(undo);
     s.until("it is out again", |s| !pay().contains("?? 0") && s.each(".helper").concat().contains("1 file changed"));
-    s.press("[aria-label=\"Take over what Tests changed\"]");
+    s.press("[aria-label=\"Apply the changes by Tests\"]");
     s.until("it is there once more", |s| pay().contains("?? 0") && s.all(undo).len() == 1);
 
     s.window.nova.act(|d| d.go(View::Thing(thing)));
     s.run(400.0);
     assert_eq!(s.all(".helper-acts").len(), 2, "{}", s.text());
     // What it changed is nowhere else, so that is asked once.
-    let throws = "[aria-label=\"Throw away the copy of Letter\"]";
+    let throws = "[aria-label=\"Discard the copy of Letter\"]";
     s.press(throws);
     s.choose("Keep it");
     s.run(400.0);
@@ -753,16 +753,16 @@ fn a_picture_that_changed_is_seen_before_and_now() {
         s.window.ui.attr(stage, "aria-valuetext").and_then(|it| it.text().map(|it| it.into_owned())).unwrap()
     };
     // It stands on what is different, from the 361st of its 1200 dots on, at a third of that.
-    assert_eq!(says(&s), "42% as it was");
+    assert_eq!(says(&s), "42% before");
     // In a wider window there is more of it to see, and the line goes with it.
-    for (wide, line) in [(2560.0, "44% as it was"), (1280.0, "42% as it was")] {
+    for (wide, line) in [(2560.0, "44% before"), (1280.0, "42% before")] {
         s.window.ui.set_viewport(wide, 800.0, 1.0);
         s.run(400.0);
         assert_eq!(says(&s), line);
     }
     let [x, y, w, h] = s.rect(stage);
     s.pulls((x + w / 2.0, y + h / 2.0), (x + w * 0.9, y + h / 2.0));
-    assert_eq!((says(&s).as_str(), s.all(".ch-when.is.gone").len()), ("90% as it was", 1));
+    assert_eq!((says(&s).as_str(), s.all(".ch-when.is.gone").len()), ("90% before", 1));
     let cut = s.one(".ch-cut");
     assert!((s.rect(cut)[0] - x - w * 0.9).abs() < 2.0, "it is where one let go");
     s.press_with(stage, PointerButton::Primary);
@@ -801,7 +801,7 @@ fn what_only_moved_is_grey_and_says_from_where() {
     assert_eq!(s.each(".ch-page .ch-head .ch-size"), ["+1\u{2212}1", "\u{2212}15 moved", "+15 moved"]);
     let all: Vec<_> = (0..s.all(".ch-step").len()).flat_map(|i| facts(&s, i)).collect();
     assert!(
-        all.contains(&"Moved from cart.ts to sums.ts: sum".into()) && all.iter().all(|it| !it.starts_with("Gone")),
+        all.contains(&"Moved from cart.ts to sums.ts: sum".into()) && all.iter().all(|it| !it.starts_with("Deleted")),
         "{all:?}"
     );
 }
@@ -2071,26 +2071,26 @@ fn pictures_of_the_copies() {
         copies(&[TESTS, ("Letter", "cart.open() => cart.open()\nedit report.txt findings"), same]);
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     s.still("copies");
-    s.press("[aria-label=\"Throw away the copy of Letter\"]");
+    s.press("[aria-label=\"Discard the copy of Letter\"]");
     s.still("copies-more");
     s.choose("Keep it");
     assert_eq!(s.all(".helper").len(), 3, "what lies only there is not gone without a question");
-    s.press("[aria-label=\"Look at what Tests changed\"]");
+    s.press("[aria-label=\"Review the changes by Tests\"]");
     s.until("its line", |s| !s.all(".ch-code").is_empty());
     s.still("copies-look");
     s.window.nova.act(|d| d.go(View::Thing(thing)));
     s.window.ui.set_viewport(620.0, 700.0, 2.0);
     s.still("copies-narrow");
-    s.press("[aria-label=\"Take over what Tests changed\"]");
+    s.press("[aria-label=\"Apply the changes by Tests\"]");
     s.watch();
     s.until("it is there", |s| s.each(".helper").concat().contains("1 file applied"));
-    assert!(s.each(".helper").concat().contains("report.txt lies only in its copy"));
+    assert!(s.each(".helper").concat().contains("report.txt is only in its copy"));
     for width in [900, 1440] {
         s.window.ui.set_viewport(width as f32, 900.0, 2.0);
         s.still(&format!("helpers-{width}"));
     }
     s.window.ui.set_viewport(620.0, 700.0, 2.0);
-    s.press("[aria-label=\"Take over what Price of the week changed\"]");
+    s.press("[aria-label=\"Apply the changes by Price of the week\"]");
     s.until("it clashes, and its helper left that", |s| !s.all(".calls-you").is_empty());
     // Nobody changes place under the pointer.
     s.over_nothing();

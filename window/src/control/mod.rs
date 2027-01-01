@@ -140,7 +140,7 @@ const SETTINGS: &[(List, &str, &str)] = &[
     (List::Agents, "agents", "Agents"),
     (List::Browser, "browser", "Browser"),
     (List::Notifications, "notifications", "Notifications"),
-    (List::Keys, "keys", "Keyboard shortcuts"),
+    (List::Keys, "keys", "Shortcuts"),
     (List::Computers, "computers", "Computers"),
 ];
 

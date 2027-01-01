@@ -107,7 +107,7 @@ fn a_press_that_did_not_go_can_be_done_again() {
     s.run(400.0);
     assert_eq!(
         (s.says(".note span"), s.says("#note-undo")),
-        ("No answer: named Kitchen anew".into(), "Do it now".into())
+        ("No response: named Kitchen anew".into(), "Do it now".into())
     );
     s.still("not-sent");
     s.press("#note-undo");

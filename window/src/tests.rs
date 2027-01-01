@@ -3604,7 +3604,7 @@ fn show_waiting_side(s: &mut Screen, name: &str) {
     assert_eq!(s.window.nova.desk.aside(tab.at), Some(nova_desk::Aside::Shown));
     assert!(s.all(".tool").is_empty());
     s.still(&format!("{name}-before"));
-    s.press(".pane.on .side-turns[title=\"Show the side\"]");
+    s.press(".pane.on .side-turns[title=\"Show side pane\"]");
     s.run(400.0);
     s.still(&format!("{name}-after"));
     let tab = s.window.nova.desk.tab().unwrap();
@@ -3668,7 +3668,7 @@ fn showing_changes_keeps_typing_in_the_talk_when_every_pane_fits() {
         assert!(s.all(".ch-page").is_empty());
         assert_eq!(s.window.ui.focused(), Some(s.one(&field)));
 
-        s.press(&format!("{button}[title=\"Show the side\"]"));
+        s.press(&format!("{button}[title=\"Show side pane\"]"));
         s.run(400.0);
         assert_eq!(s.all(".pane").len(), panes);
         assert_eq!(s.all(".ch-page").len(), 1);
@@ -4265,7 +4265,7 @@ fn everything_larger_is_the_same_window_only_larger() {
     s.until("a question", |s| !s.all(".question").is_empty());
     same(&mut s, "a question", None, &mut wrong);
     same(&mut s, "the models", Some("button[aria-label^=\"Model\"]"), &mut wrong);
-    same(&mut s, "Find", Some("button[aria-label=\"Find anything\"]"), &mut wrong);
+    same(&mut s, "Find", Some("button[aria-label=\"Search\"]"), &mut wrong);
     same(&mut s, "a menu", Some("#list-more"), &mut wrong);
     s.key(Key::Char('d'), Modifiers { primary: true, ..Modifiers::default() });
     same(&mut s, "two beside each other", None, &mut wrong);

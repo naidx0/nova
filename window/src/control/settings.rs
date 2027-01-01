@@ -38,7 +38,7 @@ const OTHERS: [(&str, &str, List, bool, &str); 15] = [
         false,
         "",
     ),
-    ("Keyboard shortcuts", "shortcuts keyboard hotkeys keybindings", List::Keys, false, ""),
+    ("Shortcuts", "shortcuts keyboard hotkeys keybindings", List::Keys, false, ""),
     // As it was called before its pages had names of their own.
     ("General", "", List::Appearance, false, ""),
     ("Computers", "computer this mac pc nova", List::Computers, false, ""),

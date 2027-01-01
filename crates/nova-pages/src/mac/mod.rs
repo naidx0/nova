@@ -376,7 +376,7 @@ impl Inner {
                 Profile::Account(_) => Err("A page of its own for an agent needs macOS 14 or newer.".into()),
             };
         }
-        let name = named(&self.data, profile).map_err(|why| format!("The sign-ins cannot be kept: {why}."))?;
+        let name = named(&self.data, profile).map_err(|why| format!("Couldn't save sign-ins: {why}."))?;
         brings_along(&name.UUIDString().to_string());
         // SAFETY: on the main thread, on a system that has it.
         Ok(unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&name, self.main) })
@@ -394,7 +394,7 @@ fn shuts(how: &WKWebViewConfiguration) -> Result<(), String> {
         let likes = how.preferences();
         let knows = [sel!(_setPeerConnectionEnabled:), sel!(_setDNSPrefetchingEnabled:), sel!(_setEnabled:forFeature:)];
         if !knows.into_iter().all(|it| likes.respondsToSelector(it)) {
-            return Err("This page cannot be shut in here.".into());
+            return Err("This page can't be isolated on this computer.".into());
         }
         let _: () = msg_send![&*likes, _setPeerConnectionEnabled: false];
         let _: () = msg_send![&*likes, _setDNSPrefetchingEnabled: false];

@@ -779,7 +779,7 @@ async fn what_was_said_meanwhile_waits_for_a_message_that_can_bring_it() {
     w.ok(say_as(thing, "and now?", &a, How::Next).1).await;
     let told = p.hear().await;
     assert!(matches!(&told, Tell::Say { text, .. } if text.contains("Blue it is.")), "{told:?}");
-    p.tell(Event::Gone(Why::Failed("it ended by itself".into()))).await;
+    p.tell(Event::Gone(Why::Failed("it stopped unexpectedly".into()))).await;
     w.ended(thing, 4).await;
 
     w.ok(say_as(thing, "once more", &a, How::Next).1).await;

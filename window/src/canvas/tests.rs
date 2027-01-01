@@ -3562,7 +3562,7 @@ fn what_the_disk_refused_is_there_at_the_next_start_and_goes_on() {
             says.starts_with("The drawing “Drawing” could not be saved: a file stands where its folder should be"),
             "{says}"
         );
-        assert!(says.ends_with("It comes back when Nova restarts."), "{says}");
+        assert!(says.ends_with("It returns when Nova restarts."), "{says}");
     }
     // One of theirs is new meanwhile, and they moved the one that was there.
     let away = work.with_extension("away").join("Drawing.canvas.stx");

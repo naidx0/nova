@@ -407,7 +407,7 @@ impl Line {
         let needs = if self.asked {
             "checking"
         } else if self.bad {
-            "needs attention"
+            "needs you"
         } else {
             ""
         };
@@ -878,7 +878,7 @@ fn of_agent(d: &Desk, at: usize, stands: &Stands) -> (Vec<Way>, Vec<(Icon, Way)>
 
 /// What agents may do there, and what Nova does where the person presses. Each with what stands before it.
 const MAYS: [(May, &str, &str); 3] = [
-    (May::Reads, "reads", "Read only"),
+    (May::Reads, "reads", "Read-only"),
     (May::Presses, "presses", "Only actions I click"),
     (May::Agents, "agents-may", "Make changes"),
 ];

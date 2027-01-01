@@ -195,7 +195,7 @@ fn one_press_signs_in_behind_the_list_and_the_row_goes_up_by_itself() {
             b.run(300.0);
             assert!(!b.all(".shop").is_empty() && b.all(".term").is_empty(), "{name}: the list stays in front");
             let says = b.says(&format!("#need-{id}")) + &b.told(&format!("#{id}"));
-            assert!(says.contains("Sign in using your browser") && says.contains("Show it"), "{name}: {says}");
+            assert!(says.contains("Sign in using your browser") && says.contains("Show"), "{name}: {says}");
             assert!(b.all(ROUND).is_empty(), "one alone needs no line of its own");
 
             makers.yes(name);
@@ -622,7 +622,7 @@ fn the_first_page_after_pairing_has_it_as_a_card_until_it_is_closed() {
     b.leaves();
     b.run(400.0);
     let says = b.says("#whole-card");
-    assert!(says.contains("1 works here, 1 works through Desk, 1 needs a sign-in"), "{says}");
+    assert!(says.contains("1 works here, 1 works via Desk, 1 needs a sign-in"), "{says}");
     a.leaves();
     a.run(400.0);
     assert!(a.all("#whole-card").is_empty(), "{}", a.text());
@@ -670,7 +670,7 @@ fn the_card_knows_of_github_also_before_the_list_was_opened() {
     b.leaves();
     b.run(1_000.0);
     let mut b = b.again();
-    waits(&mut b, "both", |s| s.says("#whole-card").contains("1 works through Desk, 1 needs a sign-in"));
+    waits(&mut b, "both", |s| s.says("#whole-card").contains("1 works via Desk, 1 needs a sign-in"));
     presses(&mut b, ALL);
     waits(&mut b, "the first one", |_| makers.has("grok.began"));
     makers.yes("grok");

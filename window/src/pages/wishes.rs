@@ -19,7 +19,7 @@ pub const SEEN: f64 = 0.5;
 
 pub fn may(what: May) -> &'static str {
     match what {
-        May::Hear => "listen to your microphone",
+        May::Hear => "use your microphone",
         May::See => "use your camera",
         May::Place => "know your location",
         May::Notify => "send notifications",

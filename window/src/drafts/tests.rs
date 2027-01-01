@@ -60,7 +60,7 @@ impl Two {
         self.desk.types(desk);
         self.laptop.types(laptop);
         self.go("both say so", |two| {
-            two.desk.says(".also-on") == "Also typed on Laptop" && two.laptop.says(".also-on") == "Also typed on Desk"
+            two.desk.says(".also-on") == "Also edited on Laptop" && two.laptop.says(".also-on") == "Also edited on Desk"
         });
     }
 }

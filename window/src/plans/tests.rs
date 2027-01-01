@@ -2620,7 +2620,7 @@ fn the_plan_of_one_that_went_on_elsewhere_has_no_start() {
     shop.s.window.nova.act(|d| d.hear(nova_desk::HERE, rows));
     shop.s.run(600.0);
     shop.s.shot("plan-went-elsewhere");
-    assert!(shop.s.says(".talk-relay").contains("Went on at Studio"));
+    assert!(shop.s.says(".talk-relay").contains("Continued on Studio"));
     let sent = shop.s.window.nova.asked.len();
     shop.key(Key::Enter);
     shop.s.run(300.0);

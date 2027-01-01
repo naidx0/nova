@@ -1073,7 +1073,7 @@ impl Speaks {
                 // The one before is still there, and the next message says anew which one it wants.
                 self.model = Some(String::new());
                 desk.refused(Why::Failed(format!(
-                    "{LABEL} cannot use this model: {}",
+                    "{LABEL} can't use this model: {}",
                     words::one_line(text(&response["error"]), 300)
                 )));
             }
@@ -1449,7 +1449,7 @@ impl Speaks {
     fn ended(&mut self, line: &Value, desk: &mut Desk) {
         let errors: Vec<&str> = list(&line["errors"]).iter().map(text).collect();
         if line["startup_failure_reason"] == "resume_target_not_found" {
-            let words = format!("{LABEL} does not have this talk any more. Go on in a new session.");
+            let words = format!("{LABEL} no longer has this session. Start a new one.");
             return desk.gone(Why::Failed(words));
         }
         // What was sent too late would start a turn of its own.

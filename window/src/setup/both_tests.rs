@@ -331,9 +331,9 @@ fn a_press_is_followed_there_step_by_step_and_nothing_is_cut_off_without_a_yes()
     assert!(s.all("#update-all").is_empty(), "it is pressed already");
     for (far, words) in [
         (HowNew::Looks, "Checking"),
-        (HowNew::Getting { version: "9.0.0".into(), percent: 40 }, "Getting 9.0, 40%"),
+        (HowNew::Getting { version: "9.0.0".into(), percent: 40 }, "Downloading 9.0, 40%"),
         (waits(&["Fix the login", "Prices", "Letters"], 1), "Waits for Fix the login, 2 more and 1 terminalFinish now"),
-        (waits(&["Fix the login"], 0), "Waits for Fix the loginFinish now"),
+        (waits(&["Fix the login"], 0), "Waiting for Fix the loginFinish now"),
     ] {
         mini.says(far);
         s.until(words, |s| lines(s) == [format!("Mac mini{words}")]);
@@ -664,8 +664,8 @@ fn each_state() -> Vec<(Stands, &'static str)> {
         (Stands::Old, "Nova is too old there to update from here. Update it on that computer once"),
         (says(HowNew::Looks), "Checking"),
         (says(waits(&[], 0)), "Finishing the update"),
-        (says(waits(&[], 2)), "Waits for 2 terminals; Finish now"),
-        (says(waits(&["One", "Two"], 0)), "Waits for One and Two; Finish now"),
+        (says(waits(&[], 2)), "Waiting for 2 terminals; Finish now"),
+        (says(waits(&["One", "Two"], 0)), "Waiting for One and Two; Finish now"),
         (says(HowNew::Opens { version: v() }), "Updating to 9.0"),
         (says(HowNew::Newest), "Up to date"),
         (says(HowNew::Unread { version: v() }), "9.0 can't open the data there. Nothing was stopped"),

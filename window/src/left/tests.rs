@@ -1235,7 +1235,8 @@ fn how_a_session_stands_has_its_sign_and_one_that_was_read_has_none() {
 #[test]
 fn every_state_that_one_waits_for_has_its_word_in_the_list_and_for_a_reader() {
     let mut s = real();
-    let states = [("asks", "Needs you"), ("ready", "Done"), ("wrong", "Failed"), ("holds", "Waits for npm run build")];
+    let states =
+        [("asks", "Needs you"), ("ready", "Done"), ("wrong", "Failed"), ("holds", "Waiting for npm run build")];
     for lines in [Lines::One, Lines::Two, Lines::Three] {
         s.window.nova.act(|d| d.show_lines(lines));
         s.run(400.0);
@@ -1379,8 +1380,8 @@ fn a_session_whose_command_runs_on_waits_and_is_not_done() {
         .and_then(|it| it.text())
         .unwrap_or_default()
         .into_owned();
-    assert!(heard.contains("Waits for npm run build") && !heard.contains("Done"), "{heard}");
-    assert!(s.says(".session .where-it-works").starts_with("Waits for npm run build"));
+    assert!(heard.contains("Waiting for npm run build") && !heard.contains("Done"), "{heard}");
+    assert!(s.says(".session .where-it-works").starts_with("Waiting for npm run build"));
 }
 
 /// Else it looks like one that is done, and somebody who comes back does not know which of them they ended.
@@ -3268,7 +3269,7 @@ fn with_three_lines_one_that_waits_says_for_whom_and_not_its_project() {
     assert!(!waits.is_empty());
     for row in waits {
         let over = s.part(row, ".works-in");
-        assert_eq!(s.window.ui.text_content(over), "Waits for npm run build");
+        assert_eq!(s.window.ui.text_content(over), "Waiting for npm run build");
         let part = s.part(over, ".comes-for");
         let ([x, _, w, _], [at, _, long, _]) = (s.rect(over), s.rect(part));
         assert!((x - at).abs() < 0.6 && long > w - 0.6, "all of the line: {long} of {w}");

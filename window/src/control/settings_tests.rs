@@ -120,7 +120,7 @@ fn typing_finds_the_other_lines_too() {
     for (words, says, sees) in [
         ("folder", "Your data is stored in", "#show-work"),
         ("update", "Nova updates", "#nova-news"),
-        ("shortcuts", "Keyboard shortcuts", ".settings-keys"),
+        ("shortcuts", "Shortcuts", ".settings-keys"),
     ] {
         s.press("#settings-find");
         s.types(words);
@@ -165,10 +165,10 @@ fn a_rare_setting_that_was_changed_stands_at_once_the_next_time() {
 fn more_says_what_lies_in_it() {
     let mut s = opened();
     for (name, has) in [
-        ("appearance", "the line under the box, the line at the bottom"),
-        ("agents", "names, old tabs and sessions, help while you write, other programs"),
-        ("browser", "where agents work, what they open, your history"),
-        ("computers", "no telemetry, tell us what broke"),
+        ("appearance", "the line below the message box, the status bar"),
+        ("agents", "names, old tabs and sessions, typing help, other apps"),
+        ("browser", "where agents work, what agents open, browsing history"),
+        ("computers", "no telemetry, report a problem"),
     ] {
         page(&mut s, name);
         let says = s.says("#settings-more");
@@ -188,12 +188,11 @@ fn general_folds_out_with_its_parts_under_it_and_stays_as_i_left_it() {
     let open = |s: &Screen| {
         s.window.ui.attr(s.one("#list-general"), "aria-expanded").and_then(|it| it.text()).as_deref() == Some("true")
     };
-    assert_eq!(names(&s), ["Set up", "General", "Connections", "Keyboard shortcuts"]);
+    assert_eq!(names(&s), ["Set up", "General", "Connections", "Shortcuts"]);
     assert!(!open(&s));
     s.press("#list-general");
     s.run(400.0);
-    let all: Vec<_> =
-        ["Set up", "General"].into_iter().chain(PARTS).chain(["Connections", "Keyboard shortcuts"]).collect();
+    let all: Vec<_> = ["Set up", "General"].into_iter().chain(PARTS).chain(["Connections", "Shortcuts"]).collect();
     assert_eq!(names(&s), all);
     assert!(open(&s) && s.says(".set-head h2") == "Appearance", "the first of them shows");
     // All signs are in one column, so what comes after the parts stands apart from them.
@@ -340,7 +339,7 @@ fn typing_finds_by_the_words_that_people_use() {
         ("help", "Report a problem"),
         ("version", "Nova updates"),
         ("where are my files", "Your data is stored in"),
-        ("shortcut", "Keyboard shortcuts"),
+        ("shortcut", "Shortcuts"),
         ("phone", "Connections"),
         ("gmail", "Connections"),
     ] {

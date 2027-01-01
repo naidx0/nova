@@ -104,9 +104,9 @@ pub fn opens_outside(command: &str) -> Option<Away> {
 /// Why a program did not open an old talk, when that is only because the talk is not there, not for this folder, or because it
 /// opens none at all. For any other reason nobody knows whose it was.
 pub fn talk_is_gone(why: &str) -> bool {
-    why.contains(" does not have this talk any more")
-        || why.contains(" does not go on with this talk in this folder")
-        || why.contains(" can't go on with an old talk.")
+    why.contains(" no longer has this session")
+        || why.contains(" can't resume this session in this folder")
+        || why.contains(" can't resume old sessions.")
 }
 
 /// In `Start::resume` before the name of a session that Nova did not begin. Its program goes on in a copy, and until that has
@@ -1019,7 +1019,7 @@ pub(crate) fn not_held(label: &str, rights: Rights) -> String {
     let what = match rights {
         Rights::All => return format!("{label} didn't accept its permissions."),
         Rights::Asks => "ask before commands",
-        Rights::Reads => "read only",
+        Rights::Reads => "read-only",
         Rights::Auto => "ask when it finds something risky",
     };
     format!("{label} can't be set to {what}. Choose another agent, or allow everything in Settings.")

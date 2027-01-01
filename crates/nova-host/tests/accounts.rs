@@ -601,7 +601,7 @@ const TOLD: &str = "blue paint";
 #[tokio::test]
 async fn a_talk_that_does_not_open_again_is_told_to_nobody_else() {
     let account = "This session was started with one account, and this run would send its history using another.";
-    let lost = "Pretend does not have this talk any more. Go on in a new session.";
+    let lost = "Pretend no longer has this session. Start a new one.";
     let another = Some("Go on with this account");
     let unknown = Some("Tell it all again");
     for (reason, was, then, kill, way) in [
@@ -703,7 +703,7 @@ async fn a_lost_talk_of_a_program_with_one_sign_in_is_told_anew_and_says_so() {
     let thing = w.thread_with(pick()).await;
     says(&mut w, thing, &format!("say One {TOLD}")).await;
     host.kill();
-    fs::write(at.join("refuses"), "Pretend does not have this talk any more. Go on in a new session.").unwrap();
+    fs::write(at.join("refuses"), "Pretend no longer has this session. Start a new one.").unwrap();
     host.kill_and_start();
     let mut w = Window::open(at);
     w.look_at(thing).await;
@@ -920,7 +920,7 @@ async fn a_talk_that_two_accounts_had_is_told_to_none_of_them_unasked() {
         says(&mut w, thing, "say Two").await;
         w.wait(200).await;
         fs::write(at.join("whose"), last).unwrap();
-        fs::write(at.join("refuses"), "Pretend does not have this talk any more. Go on in a new session.").unwrap();
+        fs::write(at.join("refuses"), "Pretend no longer has this session. Start a new one.").unwrap();
         host.kill_and_start();
         let mut w = Window::open(at);
         w.look_at(thing).await;

@@ -603,7 +603,7 @@ fn under_the_pointer_each_run_is_one_short_line() {
     let (over, heard) = runs(&mut s, 701, 6);
     let lines: Vec<_> = over.lines().skip(1).collect();
     assert_eq!(lines.len(), 5, "{over}");
-    assert!(lines[2].contains("on fix/rounding") && lines[3] == "and 3 before", "{over}");
+    assert!(lines[2].contains("on fix/rounding") && lines[3] == "and 3 earlier", "{over}");
     assert_eq!(heard.matches("Began").count(), 6, "{heard}");
 }
 

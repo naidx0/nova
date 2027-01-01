@@ -809,7 +809,7 @@ fn a_newer_program_that_is_there_comes_with_one_press_from_the_first_page() {
     let folder = s.folder().to_owned();
     agents(&folder, &claude("1.0.0"));
     s.window.nova.act(nova_desk::Desk::look_again);
-    s.until("that it is there", |s| s.says(".talk-newer .lacks-says") == "Claude Code 0.1.0, 1.0.0 is there");
+    s.until("that it is there", |s| s.says(".talk-newer .lacks-says") == "Claude Code 0.1.0, 1.0.0 available");
     s.shots("newer-first", &[(480.0, 800.0), (1440.0, 900.0)], 400.0);
     s.press(".talk-newer [data-does=update]");
     s.run(300.0);

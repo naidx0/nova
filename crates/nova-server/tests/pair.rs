@@ -43,7 +43,7 @@ impl Pair {
             }
             line.split_whitespace().last().unwrap().to_owned()
         };
-        let (link, digits) = (next("The link:"), next("The six digits:"));
+        let (link, digits) = (next("Link:"), next("Six-digit code:"));
         Self { run, says, link, digits }
     }
 
@@ -93,7 +93,7 @@ fn the_terminal_hears_what_became_of_its_code() {
     }
     let (first, code) = (Pair::new(&here), Pair::new(&here));
     let (well, said) = first.ends();
-    assert!(!well && said.contains("not good any more"), "a newer code takes its place: {said}");
+    assert!(!well && said.contains("no longer valid"), "a newer code takes its place: {said}");
     let wrong = if code.digits == "000000" { "111111" } else { "000000" };
     for _ in 0..3 {
         assert!(uses(&other, &code, wrong).contains("\"no\""));

@@ -27,7 +27,7 @@ fn two_ask() -> Screen {
     s.until("an answer", |s| s.says(".answer").contains("each price"));
     s.until("it is done", |s| s.window.nova.desk.button(thing(s)) != nova_desk::Round::Stop);
     s.types("and look at the pictu");
-    s.until("both are known", |s| s.says(".key-leads").contains("2 wait for you"));
+    s.until("both are known", |s| s.says(".key-leads").contains("2 waiting for you"));
     s.run(400.0);
     s
 }

@@ -523,7 +523,7 @@ impl Page {
                 // SAFETY: the engine hands over a live list or none, on the main thread.
                 unsafe {
                     let Some(rules) = rules.as_ref() else {
-                        return page.trouble("it cannot be kept to its own folder");
+                        return page.trouble("it can't be limited to its own folder");
                     };
                     let hears = view.configuration().userContentController();
                     hears.removeAllContentRuleLists();
@@ -991,7 +991,7 @@ impl Page {
         self.can_go(&view);
         self.shared.note(|board| {
             board.loading = false;
-            board.trouble = Some("it was cancelled on the way".into());
+            board.trouble = Some("loading was canceled".into());
         });
         self.tell(News::Loaded { ok: false });
         self.tell(News::Failed("This page did not come.".into()));

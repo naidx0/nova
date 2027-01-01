@@ -256,11 +256,11 @@ pub struct Unkept {
 pub fn leaves(typed: bool, unkept: &[Unkept]) -> String {
     let mut lines: Vec<String> = typed.then(|| DISK_LEAVES.into()).into_iter().collect();
     lines.extend(unkept.iter().map(|it| match it.comes_back {
-        true => format!("{} It comes back when Nova restarts.", it.says),
+        true => format!("{} It returns when Nova restarts.", it.says),
         false => it.says.clone(),
     }));
     if unkept.iter().any(|it| !it.comes_back) {
-        lines.push("OK tries once more. Anything that fails again is lost.".into());
+        lines.push("OK tries again. Anything that fails again is lost.".into());
     }
     lines.join("\n\n")
 }

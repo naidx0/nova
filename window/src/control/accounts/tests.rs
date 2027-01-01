@@ -194,7 +194,7 @@ fn at_a_limit_another_account_is_a_press_and_never_comes_by_itself() {
     // Only the one with the limit has a card, since 27 December ("not signed in" and "says no limit" were horrible). The one
     // in use now stands in the quiet line, and the card changes it.
     assert!(s.each(".usage-about")[0].starts_with("Account 1"), "{:?}", s.each(".usage-about"));
-    assert_eq!((s.all(".usage-limit").len(), s.says(".usage-besides")), (1, "Also set upPretend, Account 2".into()));
+    assert_eq!((s.all(".usage-limit").len(), s.says(".usage-besides")), (1, "Also connectedPretend, Account 2".into()));
     s.press("#plan-more-pretend");
     s.choose("Switch account");
     s.run(300.0);

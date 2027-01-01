@@ -464,7 +464,7 @@ impl Host {
                 let core = self.core();
                 let its = self.lends.of(thing).into_iter().find(|(_, it)| it.id == lent);
                 let Some((window, w)) = its.and_then(|(at, _)| Some((at, core.windows.get(&at)?))) else {
-                    return refuse(NoCode::Missing, "It is not lent any more.");
+                    return refuse(NoCode::Missing, "This window is no longer shared.");
                 };
                 let on = w.device.as_ref().and_then(|id| core.devices.iter().find(|it| it.id == *id));
                 let answer = self.hands.wait(id, window, None);

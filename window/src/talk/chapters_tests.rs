@@ -293,7 +293,7 @@ fn the_time_over_the_box_is_that_of_the_turn_whatever_it_says() {
         t.says(id, n, Body::Call(ran(of, "")), 0);
     }
     let (id, n) = t.does(call(Tool::Agent, "Who else rounds", CallState::Running, ""));
-    stands(&mut t, "Waits for Who else rounds");
+    stands(&mut t, "Waiting for Who else rounds");
     t.says(id, n, Body::Call(call(Tool::Agent, "Who else rounds", CallState::Done, "")), 0);
     t.puts(Body::Words { text: "It is".into(), done: false }, 0);
     stands(&mut t, "Writing");

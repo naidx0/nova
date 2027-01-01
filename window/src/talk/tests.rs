@@ -4325,7 +4325,7 @@ fn the_line_says_for_whom_the_session_waits() {
     s.run(300.0);
     assert_eq!(s.all(".crew-glass .helper").len(), 2);
     let mut s = talk("help a asks Explore | Check the prices | x\nwait");
-    s.until("the one by its name", |s| s.says(".talk-says") == "Waits for Check the prices");
+    s.until("the one by its name", |s| s.says(".talk-says") == "Waiting for Check the prices");
 }
 
 /// Its sign left when its page came, and the same sign came again in its place. Two with the same words were one.
@@ -6685,7 +6685,7 @@ fn what_several_were_told_comes_back_to_their_session() {
     s.until("its session has them", |s| {
         s.each(".row-mine .hop") == ["To Look at h0.rs, Look at h2.rs and 2 moreLeave out the tea"]
     });
-    s.until("it waits", |s| s.each(".row-mine .arrives") == ["Waits for its turnSend nowTake back"]);
+    s.until("it waits", |s| s.each(".row-mine .arrives") == ["QueuedSend nowUndo"]);
     // Copy has what the person wrote.
     use nova_desk::Is;
     let row = s.window.nova.desk.talk(home).find(|it| matches!(&it.is, Is::Said(it) if it.to.is_some())).unwrap();
@@ -6737,7 +6737,7 @@ fn words_to_a_helper_that_are_taken_back_go_into_its_box() {
     let helper = its(&s).unwrap();
     s.until("it has its row", |s| s.window.nova.desk.thing(helper).is_some());
     s.window.nova.act(|d| d.say(helper, "Leave out the tea"));
-    s.until("it waits", |s| s.each(".row-mine .arrives") == ["Waits for its turnSend nowTake back"]);
+    s.until("it waits", |s| s.each(".row-mine .arrives") == ["QueuedSend nowUndo"]);
     s.press(".row-mine .arrives .act:last-child");
     s.until("it is back in the box of the helper", |s| {
         s.window.nova.desk.paper(helper).text == "Leave out the tea" && !s.all(".looks-on .field").is_empty()
@@ -8715,7 +8715,7 @@ fn a_message_that_waits_says_for_what_and_offers_two_ways() {
     // Its name stands in the tip: it may be as long as a page.
     assert_eq!(waits(&s), ["And the docs / After this step"]);
     let tip = s.window.ui.attr(s.one(".waits-note"), "title").and_then(|it| Some(it.text()?.into_owned()));
-    assert_eq!(tip.as_deref(), Some("Waits for npm test"));
+    assert_eq!(tip.as_deref(), Some("Waiting for npm test"));
     assert!(!s.all(".waits-now").is_empty());
 }
 
@@ -8737,7 +8737,7 @@ fn beside_a_long_command_one_still_reads_what_waits() {
         assert!(note[0] + note[2] <= line[0] + line[2] + 0.5, "{wide}: {note:?} leaves {line:?}");
     }
     let tip = s.window.ui.attr(s.one(".waits-note"), "title").and_then(|it| Some(it.text()?.into_owned()));
-    assert!(tip.as_deref().is_some_and(|it| it.starts_with("Waits for python3 make.py")), "{tip:?}");
+    assert!(tip.as_deref().is_some_and(|it| it.starts_with("Waiting for python3 make.py")), "{tip:?}");
 }
 
 #[test]
@@ -9285,7 +9285,7 @@ fn a_question_behind_the_page_of_a_helper_is_said_on_that_page() {
     assert!(s.all(".looks-on").is_empty(), "the page is over the question still");
 }
 
-/// "2 helpers go on" (#747): one stopped the session, and those it had asked work on for nobody. That is no waiting, and one press
+/// "2 helpers are still running" (#747): one stopped the session, and those it had asked work on for nobody. That is no waiting, and one press
 /// ends them.
 #[test]
 fn who_goes_on_after_a_stop_is_said_and_one_press_ends_them() {
@@ -9297,7 +9297,7 @@ fn who_goes_on_after_a_stop_is_said_and_one_press_ends_them() {
     s.run(400.0);
     assert_eq!(
         (s.says(".talk-says").as_str(), s.each(".talk-now .stops-them")),
-        ("2 helpers go on", vec!["Stop them".into()])
+        ("2 helpers are still running", vec!["Stop them".into()])
     );
     s.shot("helpers-go-on");
     s.press(".talk-now .stops-them");
@@ -10709,7 +10709,7 @@ fn one_sees_what_an_agent_has_in_front_of_it_in_one_place() {
     s.run(400.0);
     let small = place(&mut s);
     assert!(!s.all(".page-room").is_empty() && small[2] < 300.0, "{small:?}");
-    assert_eq!((s.says(".sees-does"), s.all(".seen-ring").len()), ("Types into 2".into(), 1));
+    assert_eq!((s.says(".sees-does"), s.all(".seen-ring").len()), ("Typing into 2".into(), 1));
     // In the background it has a sign over the box, and is not shown large here a second time.
     let was = s.window.nova.desk.thing(page).unwrap().clone();
     let its = nova_model::Thing { from: Some(t), rev: was.rev + 1_000, ..was };
@@ -10869,7 +10869,7 @@ fn pictures_of_what_an_agent_sees() {
     let one = thing(&s);
     looks_at(&mut s, "Orders", &[""]);
     shot(&mut s, "begins");
-    sees(&mut s, one, &paths[0], "Types into Name");
+    sees(&mut s, one, &paths[0], "Typing into Name");
     shot(&mut s, "works");
     shot(&mut s, "presses");
     let mut s = talk("say I look into it.\nwait");
@@ -10886,9 +10886,9 @@ fn pictures_of_what_an_agent_sees() {
     s.run(500.0);
     says_looks(&mut s, one, None, "Order form", &[""]);
     says_looks(&mut s, other, None, "Stock list", &[""]);
-    sees(&mut s, one, &paths[0], "Types into Name");
+    sees(&mut s, one, &paths[0], "Typing into Name");
     sees(&mut s, other, &paths[1], "Presses Save");
-    assert_eq!(s.each(".sees-does"), ["Presses Save", "Types into Name"], "each its own");
+    assert_eq!(s.each(".sees-does"), ["Presses Save", "Typing into Name"], "each its own");
     shot(&mut s, "two");
     let mut s = talk("say I look into it.\nchoose Yes, No\nwait");
     s.until("it asks", |s| !s.all(".question").is_empty());
@@ -11959,7 +11959,7 @@ fn the_line_says_what_it_does_or_that_it_waits_for_who_helps() {
 #[test]
 fn a_command_that_runs_for_an_hour_says_when_it_last_printed() {
     let min = 60_000;
-    for (name, ago, quiet) in [("prints", 1, ""), ("quiet", 6, "Quiet for 6 min")] {
+    for (name, ago, quiet) in [("prints", 1, ""), ("quiet", 6, "No activity for 6 min")] {
         let mut s = talk("say I build it.\nwait");
         s.window.ui.set_viewport(900.0, 700.0, 2.0);
         s.until("words", |s| s.says(".answer").contains("I build it."));
