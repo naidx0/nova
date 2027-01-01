@@ -11,7 +11,7 @@ use super::rows::{lacks, lines, unfold};
 use super::{there, thinks};
 use crate::clock;
 use crate::nova::Nova;
-use crate::shown::picks::within;
+use crate::press::{made, made_in};
 use crate::signs;
 use crate::start::Icon;
 
@@ -300,6 +300,7 @@ fn whole(doc: &mut Document, at: NodeId, it: &Now, lacks: Option<&str>) -> NodeI
                 <div class="told-out" class:goes-on={it.runs}>{|doc: &mut Document, at| {
                     let node = clock::holds(doc, at, &open.out, !it.runs);
                     doc.add_class(node, "scrolls");
+                    made::<Prints>(doc, node);
                     node
                 }}</div>
             } else if !it.runs {
@@ -341,12 +342,16 @@ fn follows(doc: &mut Document, out: NodeId) {
     }
 }
 
+/// What a command says, and a thought. Most talks show neither, and an answer gets long: none of it is looked through for them.
+struct Prints;
+struct Thought;
+
 /// How high a thought is, and whether it was all there until now.
 struct High(f32, bool);
 
 /// Once all is laid out. The thought that gets lower, when one does, and what stands under it comes up.
 pub fn fit(doc: &mut Document, list: NodeId, part: f32) -> Option<NodeId> {
-    for out in within(doc, list, ".told-out.goes-on pre") {
+    for out in made_in::<Prints>(doc, list) {
         follows(doc, out);
     }
     let last = doc.children(list).last().copied();
@@ -360,7 +365,7 @@ pub fn fit(doc: &mut Document, list: NodeId, part: f32) -> Option<NodeId> {
         doc.add_class(place, "told-there");
     }
     let mut cut = None;
-    for node in within(doc, list, ".told-thought") {
+    for node in made_in::<Thought>(doc, list) {
         let Some(clip) = doc.children(node).first().copied() else { continue };
         let Some(words) = doc.children(clip).first().copied() else { continue };
         let whole = doc.rect(words).raw().h / part;
@@ -459,6 +464,7 @@ pub fn thinks(
             <span class="told-rest" aria-hidden="true">"more"</span>
         </div>
     );
+    made::<Thought>(doc, it);
     // Blanks and marks have a height, too: its place opens with the first word that one can see.
     let words = doc.children(it).first().copied().map(|it| doc.text_content(it));
     doc.toggle_class(it, "no-words", !words.is_some_and(|it| it.contains(char::is_alphanumeric)));
