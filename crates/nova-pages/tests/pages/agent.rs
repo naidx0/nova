@@ -157,6 +157,24 @@ fn a_form_says_what_stands_in_it_and_why_it_was_not_sent() {
 }
 
 /// The window has other work and comes to ours only every now and then, so the next page begins late.
+/// "On Windows it looks like it's loading Edge." Where a page does not come Nova says why, and the engine draws none of its own
+/// pages for that, which are those of Edge. `ERR_` stands on each of them, in every language.
+#[cfg(windows)]
+#[test]
+fn a_page_that_does_not_come_shows_no_page_of_edge() {
+    let (_data, w) = world();
+    let shut = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).expect("a port").port();
+    let page = w.open("/me");
+    let program = format!(
+        r##"try {{ goto("http://127.0.0.1:{shut}/") }} catch {{ say("it did not come") }}
+        try {{ waitFor("ERR_", 4); return "a page of Edge" }} catch {{ return "nothing" }}"##
+    );
+    assert_eq!(w.does(page, &program), "it did not come\nnothing");
+    w.until("Nova says it", || w.heard(page, |n| matches!(n, News::Failed(_))));
+    // The next one is there as always.
+    w.does(page, &format!(r##"goto("{}")"##, w.site.at("/me")));
+}
+
 #[cfg_attr(windows, test)]
 fn goto_waits_for_a_window_that_is_busy() {
     let (_data, w) = world();
