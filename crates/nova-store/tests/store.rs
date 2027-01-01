@@ -1889,6 +1889,28 @@ fn what_waits_for_the_index_is_found_whatever_came_between() {
     assert_eq!((found("onyx").len(), found("opal").len(), found("marzipan").len()), (0, 1, 0));
 }
 
+/// A person goes back to an earlier version after this one was killed. That one knows nothing of what waits, but each since 0.0.4
+/// notes its start like this, and then its search finds it.
+#[test]
+fn an_earlier_version_finds_what_waited_for_the_index_too() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let it = thread(&mut store, "stays");
+    words(&mut store, it, "the first quartz", true);
+    words(&mut store, it, "marzipan and quartz", true);
+    drop(store);
+    let db = rusqlite::Connection::open(&file).unwrap();
+    let found = |word: &str| {
+        db.query_row("SELECT count(*) FROM words WHERE words MATCH ?", [word], |r| r.get::<_, i64>(0)).unwrap()
+    };
+    assert_eq!((found("quartz"), found("marzipan")), (0, 0), "nothing waited");
+    db.execute("INSERT INTO starts VALUES (?, NULL)", [ThingId::new().0]).unwrap();
+    assert_eq!((found("quartz"), found("marzipan")), (2, 1));
+    // And this one again, with all that the other wrote.
+    drop(Store::open(&file).unwrap());
+    assert_eq!((found("quartz"), found("marzipan")), (2, 1));
+}
+
 /// Cleared in steps, and each start goes on where the last one was killed.
 #[test]
 fn what_is_deleted_is_cleared_away_in_steps_also_over_restarts() {
