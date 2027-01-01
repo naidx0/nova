@@ -42,6 +42,10 @@ impl Sides {
         self.one.over.as_ref().map_or(Stays::Both, |it| it.stays)
     }
 
+    pub fn change(&self) -> bool {
+        self.stays() != Stays::Both
+    }
+
     fn now(&self) -> &(String, String) {
         &self.whys[match self.stays() {
             Stays::Here => 0,

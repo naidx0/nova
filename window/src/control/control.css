@@ -1227,8 +1227,10 @@
 .whole-over > .act:first-of-type { margin-left: auto; }
 .whole-line { margin: 0; font: var(--second); color: var(--words3); }
 /* One thing that two computers have and not the same, on the sheet: both sides in one line, and what stays is lit. */
-.yes-group-in:has(> .differs) { padding-left: 0; }
+.two-sided .yes-group-in { padding-left: 0; }
+.two-sided > .yes-group-top > .yes-still { padding-left: 10px; }
 .differs { padding: 6px 10px; }
+.differs > div { display: flex; flex-direction: column; }
 .differs p { margin: 0; }
 .differs-heads { display: flex; padding-bottom: 4px; font: var(--second); color: var(--on-glass); text-align: center; }
 .differs-heads > span { flex: 1 1 0; min-width: 0; }
@@ -1236,7 +1238,7 @@
 .differs-two { flex-wrap: nowrap; margin-top: 2px; }
 .differs-two > button { flex: 1 1 0; min-width: 0; }
 .differs-does { padding-top: 4px; font: var(--second); color: var(--on-glass); overflow-wrap: anywhere; }
-.differs-see { margin: 2px 0 0 -10px; }
+.differs-see { align-self: flex-start; margin: 2px 0 0 -10px; }
 .differs-words .ch-code { height: auto; }
 .differs-words .ch-number { width: 30px; padding-right: 8px; }
 .differs-words .ch-text { padding-right: 4px; }

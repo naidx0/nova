@@ -50,6 +50,10 @@ impl Group {
         self.all.iter().filter(|it| it.on).count()
     }
 
+    fn two_sided(&self) -> bool {
+        self.all.iter().any(|it| it.sides.is_some())
+    }
+
     fn says(&self) -> String {
         let (on, all) = (self.many(), self.all.len());
         if on == all || self.ticks == Ticks::No { all.to_string() } else { format!("{on} of {all}") }
@@ -61,6 +65,12 @@ impl Picks {
     pub fn on(&self) -> Vec<usize> {
         let all = self.0.iter().flat_map(|it| &it.all).enumerate();
         all.filter(|(_, it)| it.on).map(|(n, _)| n).collect()
+    }
+
+    /// So many of those change something. What stays as it is at both is only kept in mind.
+    pub(super) fn change(&self) -> usize {
+        let all = self.0.iter().flat_map(|it| &it.all);
+        all.filter(|it| it.on && it.sides.as_ref().is_none_or(Sides::change)).count()
     }
 }
 
@@ -94,7 +104,7 @@ pub(super) fn draw(doc: &mut Document, at: NodeId, picks: &Picks, still: bool) -
     ui!(retain doc, at =>
         <div id="yes-picks" class="yes-picks scrolls soft-end" role="group" aria-label="What goes">
             for (g, group) in picks.0.iter().enumerate(), key = g {
-                <div class="yes-group">
+                <div class="yes-group" class:two-sided={group.two_sided()}>
                     <div class="yes-group-top">
                         if group.ticks == Ticks::All { <button id={format!("yes-group-{g}")} class="yes-along" role="checkbox" disabled={still}
                             aria-checked={if group.many() == 0 { "false" } else if group.many() == group.all.len() { "true" } else { "mixed" }}
@@ -120,7 +130,7 @@ pub(super) fn draw(doc: &mut Document, at: NodeId, picks: &Picks, still: bool) -
 }
 
 fn within(doc: &mut Document, at: NodeId, g: usize, group: &Group, still: bool) -> NodeId {
-    if group.all.iter().any(|it| it.sides.is_some()) {
+    if group.two_sided() {
         return differs::draws(doc, at, g, &group.all);
     }
     ui!(retain doc, at =>
