@@ -90,7 +90,7 @@ pub(super) struct CompiledCompound {
 	classes: SmallVec<[Atom; 2]>,
 	/// Attribute selectors with interned names.
 	// Nova: most have none, and each of some thousand held room for one.
-	attrs:   Box<[(Atom, AttrSelector)]>,
+	attrs: Box<[(Atom, AttrSelector)]>,
 	/// Precomputed state flags required on the element itself.
 	state:   ElementState,
 	/// Pseudo-classes.
@@ -1060,12 +1060,20 @@ struct DescendantEntry {
 	/// ([`AncestorDeps::has_results`]). `None` for the other features, and
 	/// for a `:has()` in an `of S` filter, which siblings are tested with.
 	// Nova: only a `:has()` has one, and each entry held room for it.
-	test:    Option<Box<CompiledCompound>>,
+	test: Option<Box<CompiledCompound>>,
 }
 
 impl DescendantEntry {
 	fn covers_subtree(&self) -> bool {
 		self.subject.is_none() && self.test.is_none() && self.filter.is_unfiltered()
+	}
+}
+
+/// Nova: a list that grows by itself begins with room for four. Most of those
+/// in the sheets hold one or two, so here it begins with one.
+pub(super) fn one_more<T>(list: &mut Vec<T>) {
+	if list.len() == list.capacity() {
+		list.reserve_exact(list.len().max(1));
 	}
 }
 
@@ -1828,6 +1836,12 @@ pub(super) struct AncestorDeps {
 }
 
 impl AncestorDeps {
+	/// Nova: which entries are there is only asked while sheets come in. What
+	/// comes in later is filed at most twice.
+	pub(super) fn sheets_are_in(&mut self) {
+		self.descendant_seen = HashSet::default();
+	}
+
 	/// The attributes selectors test (`id` included).
 	pub(super) fn tested_attrs(&self) -> impl ExactSizeIterator<Item = &Atom> {
 		self.selector_attrs.keys()
@@ -2048,6 +2062,7 @@ impl AncestorDeps {
 		}
 		let at = subject.map_or(0, |s| Rc::as_ptr(s).cast::<()>().addr());
 		if self.descendant_seen.insert((key, filter.clone(), at)) {
+			one_more(list);
 			list.push(DescendantEntry { filter, subject: subject.cloned(), test: None });
 		}
 	}

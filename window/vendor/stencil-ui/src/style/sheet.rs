@@ -16,7 +16,8 @@ use super::{
 	conditions::{ActiveScopes, Conditions, Context, Contexts, Groups, ScopeMask},
 	has_longhand,
 	matching::{
-		AncestorFilter, Bloom, BloomValues, BucketKey, CompiledSelector, Filing, with_attribute_text,
+		AncestorFilter, Bloom, BloomValues, BucketKey, CompiledSelector, Filing, one_more,
+		with_attribute_text,
 	},
 };
 use crate::{
@@ -693,10 +694,12 @@ impl Bucket {
 	fn push(&mut self, scopes: ScopeMask, entry: Entry) {
 		self.last_property.set(None);
 		if scopes.is_empty() {
+			one_more(&mut self.unscoped);
 			self.unscoped.push(entry);
 		} else {
 			self.scoped_union = self.scoped_union.union(scopes);
 			if let Some((_, entries)) = self.scoped.iter_mut().find(|(m, _)| *m == scopes) {
+				one_more(entries);
 				entries.push(entry);
 			} else {
 				self.scoped.push((scopes, vec![entry]));
@@ -1579,6 +1582,12 @@ impl Document {
 		for sheet in sheets {
 			self.add_style(sheet);
 		}
+	}
+
+	/// Nova: all sheets of the window are in, so what only their coming in needs
+	/// goes.
+	pub fn sheets_are_in(&mut self) {
+		self.styles.deps.sheets_are_in();
 	}
 
 	/// Makes `root` a host and registers its sheets in order. A component

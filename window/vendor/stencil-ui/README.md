@@ -4,11 +4,15 @@
 `tests` folder. `locales` and `build.rs` are as they are there. `Cargo.toml` names its dependencies itself, because it is no part of
 the kit's workspace here. `LICENSE` and `rustfmt.toml` are those of the kit.
 
-`src` is theirs with this change of ours. It says `Nova:` where it stands, so that it can go to a newer kit, or to them.
+`src` is theirs with these changes of ours. Each says `Nova:` where it stands, so that it can go to a newer kit, or to them.
 
 - What a part of a selector asks of attributes and of states, and what stands in a `:has()`, lies behind a pointer
   (`CompiledCompound` and `DescendantEntry` in `style/matching.rs`). Most ask for none of it, and each held room for one: 2.4 MB in
-  a window with 5,600 rules. `start::tests::a_rule_of_the_sheets_has_no_room_for_what_it_does_not_ask_for` in `window/src` counts it.
+  a window with 5,600 rules.
+- The lists of a class begin with room for one and not for four (`one_more` in `style/matching.rs`): 0.4 MB. And once all sheets of
+  a window are in, the table goes that only says while they come in which entries are there already (`sheets_are_in`): 0.7 MB.
+
+`start::tests::a_rule_of_the_sheets_has_no_room_for_what_it_does_not_ask_for` in `window/src` counts all of it.
 
 Its tests read letters, pages and pictures from all over the kit, so they run in a copy of the kit at that commit: put this `src` in
 place of its `lib/ui/src`, and the letters that `lib/text/tests/fixtures/NOTICE.md` names beside that file, then

@@ -22,7 +22,10 @@ fn sessions(s: &mut Screen, names: &[&str]) -> Vec<ThingId> {
             d.keep_tab(View::Thing(it));
             d.rename(it, name);
         });
-        s.until("its name", |s| s.window.nova.desk.thing(it).is_some_and(|it| it.name == *name));
+        // Who still works has a row under the box too, and a turn ends a moment after its answer: that waits for the disk.
+        s.until("its name, and it rests", |s| {
+            s.window.nova.desk.thing(it).is_some_and(|it| it.name == *name && !it.busy())
+        });
         it
     };
     names.iter().map(one).collect()

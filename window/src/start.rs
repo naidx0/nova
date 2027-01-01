@@ -432,6 +432,7 @@ pub fn paper() -> Document {
         let body = ui.body();
         ui.toggle_class(body, "retina-type", true);
     }
+    ui.sheets_are_in();
     ui
 }
 
@@ -1128,7 +1129,8 @@ mod tests {
         assert!(icon.png_for(256) == include_bytes!("../../assets/nova.png"));
     }
 
-    /// Each rule of the sheets held room for what most of them never ask for: 2 MB in every window.
+    /// Each rule of the sheets held room for what most of them never ask for, lists of one or two had room for four, and a table
+    /// stayed that is only needed while they come in: 3.4 MB in every window.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_rule_of_the_sheets_has_no_room_for_what_it_does_not_ask_for() {
@@ -1144,7 +1146,7 @@ mod tests {
         let with = holds() - before;
         let rules: usize = ui.sheets().iter().map(|it| it.rules).sum();
         println!("{with} bytes for {rules} rules");
-        assert!(with / rules < 1_250, "{} bytes for each of {rules} rules", with / rules);
+        assert!(with / rules < 1_050, "{} bytes for each of {rules} rules", with / rules);
     }
 
     /// Else what a window draws with would be missing, and it would wait for it.
