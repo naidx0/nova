@@ -12,7 +12,7 @@ use nova_road::Control;
 use nova_setup::Version;
 use stencil_ui::{Key, Modifiers, ScrollBlock};
 
-use super::both::{Behind, FILE, PRESSED, both, offer, tells};
+use super::both::{Behind, FILE, PRESSED, both, tells, will_do};
 use super::engine::Runs;
 use super::place::tests::here_for_a_test;
 use super::{Line, Look, Said};
@@ -239,7 +239,7 @@ fn the_press_is_there_only_while_another_one_is_older_and_says_what_it_will_do()
     mini.sleeps(&mut s);
     s.run(48.0);
     assert_eq!(will(&s), "Updates 1 computer when it is back online and this one last.");
-    assert_eq!(s.says(".update-one:not(.update-mine)"), format!("Mac miniOffline{}", super::place::built()));
+    assert_eq!(s.says(".update-one:not(.update-mine)"), format!("Mac miniOffline{}Update", super::place::built()));
     // The two do not speak the same words any more: it is there all the same.
     s.window.nova.my::<Said>().line = Line::Nothing;
     mini.leaves(&mut s, nova_model::STRANGE);
@@ -371,6 +371,24 @@ fn a_press_is_followed_there_step_by_step_and_nothing_is_cut_off_without_a_yes()
     mini.says(HowNew::Newest);
     s.until("that nothing is left to say", is_well);
     assert_eq!(kept(&s), None, "nothing is left to do");
+}
+
+/// Two are older, and only one of them is to go.
+#[test]
+fn one_of_several_can_go_alone() {
+    let mut s = Screen::new();
+    here_for_a_test(&s);
+    settings(&mut s);
+    let mut mini = Other::there(&mut s, 1, "Mac mini", "0.0.1");
+    let air = Other::there(&mut s, 2, "MacBook Air", "0.0.1");
+    s.run(48.0);
+    let first = s.all(".update-only")[0];
+    s.press_with(first, stencil_ui::PointerButton::Primary);
+    assert_eq!(mini.hears(), Newest { begins: true, now: false });
+    s.until("that it is asked", |s| lines(s) == ["Mac miniAsking"]);
+    assert_eq!(kept(&s).unwrap()["others"].as_array().unwrap().len(), 1);
+    assert!(air.dials.recv_timeout(Duration::from_millis(1500)).is_err(), "nobody asked for that one");
+    assert_eq!(s.says(".update-one:has(#update-all)"), "MacBook Air0.0.1Update", "it is the only one left");
 }
 
 /// Its window closes for it. So it goes only when nothing moves at the others.
@@ -616,7 +634,7 @@ fn one_that_fell_back_says_so_and_can_be_asked_again() {
     mini.hangs_up();
     mini.hears();
     mini.says(HowNew::Bad { version: "9.0.0".into() });
-    let words = "Mac mini9.0 did not open there, so the one before is backUpdate it";
+    let words = "Mac mini9.0 did not open there, so the one before is backUpdate";
     s.until("that it fell back", |s| lines(s) == [words]);
     assert_eq!(kept(&s), None, "it is not tried again and again");
     presses(&mut s, "#update-all");
@@ -700,41 +718,20 @@ fn what_is_said_of_each_state_is_short_and_plain() {
 }
 
 #[test]
-fn the_press_over_them_says_how_many_get_it_now_and_later() {
-    let of = |name: &str, here| Behind { name: name.into(), road: name.into(), here, strange: false };
-    let (now, later) = (of("One", true), of("Two", false));
-    for (all, this, many, is) in [
+fn the_press_says_how_many_get_it_now_and_later() {
+    let of = |here| Behind { road: String::new(), here, strange: false };
+    for (all, this, says) in [
+        (vec![of(true)], false, "Updates 1 computer now."),
+        (vec![of(true), of(true)], false, "Updates 2 computers now."),
         (
-            vec![of("One", true), of("Two", true)],
-            false,
-            3,
-            ["2 computers have an older Nova", "They get the newest now", "Update them"],
-        ),
-        (
-            vec![now, later],
+            vec![of(true), of(false)],
             true,
-            3,
-            [
-                "All computers have an older Nova",
-                "They get the newest now, or when they are back. This computer goes last",
-                "Update all",
-            ],
+            "Updates 1 computer now, 1 computer when it is back online and this one last.",
         ),
-        (
-            vec![of("One", false), of("Two", false)],
-            false,
-            4,
-            ["2 computers have an older Nova", "They get the newest when they are back", "Update them"],
-        ),
-        (
-            vec![of("One", true)],
-            true,
-            3,
-            ["2 computers have an older Nova", "They get the newest now. This computer goes last", "Update them"],
-        ),
+        (vec![of(false), of(false)], false, "Updates 2 computers when they are back online."),
+        (vec![], true, "Updates this computer."),
     ] {
-        let it = offer(&all, this, many);
-        assert_eq!([&*it.words, &*it.under, it.button], is);
+        assert_eq!(will_do(&all, this), says);
     }
 }
 
