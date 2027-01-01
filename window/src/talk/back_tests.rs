@@ -15,7 +15,7 @@ use crate::pages::storm::Luck;
 use crate::tests::Screen;
 
 /// What stands in the talk and can be seen: which row, how far under the upper edge it begins, and how high it is.
-fn sight(s: &mut Screen) -> Vec<(RowId, f32, f32)> {
+pub(super) fn sight(s: &mut Screen) -> Vec<(RowId, f32, f32)> {
     let scroll = s.one(".pane.on .talk-scroll");
     let [_, top, _, high] = s.rect(scroll);
     let all = s.window.ui.query_all_in(scroll, ".talk-rows > *").unwrap();
@@ -30,14 +30,14 @@ fn sight(s: &mut Screen) -> Vec<(RowId, f32, f32)> {
 }
 
 /// How far under the lower edge the talk ends, or over it.
-fn under(s: &mut Screen) -> f32 {
+pub(super) fn under(s: &mut Screen) -> f32 {
     let (scroll, end) = (s.one(".pane.on .talk-scroll"), s.one(".pane.on .talk-end"));
     let ([_, top, _, high], [_, y, _, h]) = (s.rect(scroll), s.rect(end));
     y + h - top - high
 }
 
 /// So many steps of an agent, each with a number of its own.
-fn steps(luck: &mut Luck, n: &mut usize, many: usize) -> String {
+pub(super) fn steps(luck: &mut Luck, n: &mut usize, many: usize) -> String {
     let mut all = String::new();
     for _ in 0..many {
         *n += 1;
@@ -58,13 +58,13 @@ fn steps(luck: &mut Luck, n: &mut usize, many: usize) -> String {
 }
 
 /// All of it at once: typed letter by letter a long script takes most of the time.
-fn says(s: &mut Screen, script: String) {
+pub(super) fn says(s: &mut Screen, script: String) {
     s.does(InputEvent::Text(script));
     s.for_an_agent();
     s.key(Key::Enter, Modifiers::default());
 }
 
-fn rests(s: &Screen) -> bool {
+pub(super) fn rests(s: &Screen) -> bool {
     s.window.nova.desk.running().is_empty()
 }
 

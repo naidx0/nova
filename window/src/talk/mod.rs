@@ -60,6 +60,8 @@ mod long_tests;
 pub mod may;
 mod opened;
 mod passed;
+#[cfg(test)]
+mod place_tests;
 mod prints;
 pub mod projects;
 mod proof;
