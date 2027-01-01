@@ -216,13 +216,17 @@ impl Desk {
         let (asked, later) =
             (if away { None } else { self.ask_came(on, Of::Letter(id, did), AskBrain::Letter(ask)) }, self.now + LATER);
         let wrong = self.keeps_letter_here(on);
+        let here = self.came_at(on).is_some_and(|h| self.hosts[h].reach == Reach::Here);
         let Some(it) = self.letter_mut(id) else { return };
         match asked {
             Some(ask) => {
                 it.asks = Some((ask, did));
                 it.missed &= did == Did::Keeps;
-                if !it.missed {
+                // While there is no line it waits in the link, and what the letter says of that stays true.
+                if !it.missed && here {
                     it.wrong.clear();
+                } else if !it.missed && !it.wrong.is_empty() {
+                    it.wrong = wrong;
                 }
                 it.typed.take_if(|_| did != Did::Begins);
             }
@@ -558,6 +562,12 @@ impl Desk {
         for (id, ask) in lost {
             ask.map(|it| self.asked.remove(&it.0));
             self.send_broke(id);
+        }
+        // The words that were on their way wait in the link. A line that is only being made is back in a moment.
+        if self.came_at(on).is_some_and(|h| self.away(h)) {
+            let wrong = self.keeps_letter_here(on);
+            let waits = |it: &&mut Letter| it.on == on && it.asks.is_some() && !it.missed;
+            self.writes.all.iter_mut().filter(waits).for_each(|it| it.wrong.clone_from(&wrong));
         }
         self.letters_here(false);
     }
