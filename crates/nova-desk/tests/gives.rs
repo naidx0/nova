@@ -326,7 +326,7 @@ fn what_is_done_is_new_until_the_person_has_seen_it() {
     }
     w.rest();
     assert!(fresh(&w), "who looks on sees it come");
-    w.all[0].now += 60_000;
-    w.rest();
+    let later = w.all[0].now + 60_000;
+    w.app.desk.time(later);
     assert!(!fresh(&w));
 }

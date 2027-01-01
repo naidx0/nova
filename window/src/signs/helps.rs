@@ -28,18 +28,18 @@ pub enum Stands {
 }
 
 impl Stands {
-    /// Its class, and the mark with the class of that.
-    fn looks(self) -> (&'static str, Option<(Icon, &'static str)>) {
+    /// Its class, and the class of the mark with that.
+    fn looks(self) -> (&'static str, Option<(&'static str, Icon)>) {
         match self {
             Self::Works => ("works", None),
             Self::Rests => ("rests", None),
-            Self::Waits => ("rests waits", Some((Icon::Waits, "held"))),
-            Self::Limit => ("rests limit", Some((Icon::Limit, "held"))),
-            Self::Asks => ("asks", Some((Icon::Asks, "needs"))),
-            Self::Done => ("done", Some((Icon::Done, "sign-done"))),
-            Self::Seen => ("rests seen", Some((Icon::Done, "held"))),
-            Self::Failed => ("failed", Some((Icon::Wrong, "sign-wrong"))),
-            Self::Stopped => ("rests stopped", Some((Icon::Stopped, "sign-stopped"))),
+            Self::Waits => ("rests waits", Some(("held", Icon::Waits))),
+            Self::Limit => ("rests limit", Some(("held", Icon::Limit))),
+            Self::Asks => ("asks", Some(("needs", Icon::Asks))),
+            Self::Done => ("done", Some(("sign-done", Icon::Done))),
+            Self::Seen => ("rests seen", Some(("held", Icon::Done))),
+            Self::Failed => ("failed", Some(("sign-wrong", Icon::Wrong))),
+            Self::Stopped => ("rests stopped", Some(("sign-stopped", Icon::Stopped))),
         }
     }
 }
@@ -107,13 +107,13 @@ pub fn helps(doc: &mut Document, at: NodeId, agent: &str, stands: impl Into<Stan
     let node = ui!(retain doc, at =>
         <i class={format!("who {class}")} data-agent={agent.to_owned()} aria-hidden="true">
             <i:{marks::agent(agent)} class="who-is"/>
-            if let Some((mark, class)) = mark { <i:{mark} class={format!("who-mark {class}")}/> }
+            if let Some((class, mark)) = mark { <i:{mark} class={format!("who-mark {class}")}/> }
         </i>
     );
     // Nobody sees that of one that comes with it.
     let turned = doc
         .take_state::<Stood>(node)
-        .is_some_and(|Stood(was, turned)| turned || was.looks().1.map(|it| it.0) != mark.map(|it| it.0));
+        .is_some_and(|Stood(was, turned)| turned || was.looks().1.map(|it| it.1) != mark.map(|it| it.1));
     doc.toggle_class(node, "who-turned", turned);
     doc.set_state(node, Stood(stands, turned));
     node

@@ -3799,6 +3799,7 @@ fn there_is_one_line_in_the_window_and_no_other() {
     // that keeps what one pulls over two pictures visible on a white one, an empty box to tick: filled it looks switched off, and the ring round the chosen dot of the
     // chart, which is a mark of the drawing. So is the dark round the mark in a limit: it is seen on what is full and on what is not.
     // The edge of a switch that is off is as that of the empty box: a lighter ground looks switched on.
+    // Around each of several who help, for they lie one over the other (#755).
     // A ribbon is a picture, and in the drawing that was chosen it has an edge inside: on Ultra black its ground is nearly that of the sheet.
     let may = [
         "1.5px solid var(--send)",
@@ -3809,6 +3810,7 @@ fn there_is_one_line_in_the_window_and_no_other() {
         "0 0 0 1px var(--on-white)",
         "inset 0 0 0 1.5px var(--words3)",
         "inset 0 0 0 1px var(--gauge-line)",
+        "0 0 0 1px color-mix(in srgb, var(--ground, var(--page)) 82%, #fff)",
     ];
     let look = ("look.css", include_str!("look.css"));
     let mut bad = vec![];

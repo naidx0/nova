@@ -142,7 +142,7 @@ button.head:hover, button.head.here { background: var(--raised); }
    drawings alone are one blot. */
 .pile-one { flex: none; position: relative; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; }
 .pile-one > .who { width: 14px; height: 14px; }
-.piled > .pile-one { background: var(--ground, var(--page)); box-shadow: 0 0 0 1px var(--hair); }
+.piled > .pile-one { background: var(--ground, var(--page)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ground, var(--page)) 82%, #fff); }
 @media (prefers-reduced-motion: reduce) { .who-turned > .who-mark { animation: none; } }
 .nobody { display: block; width: 16px; height: 16px; }
 .nobody svg { display: block; width: 100%; height: 100%; }
