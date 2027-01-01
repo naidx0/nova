@@ -129,6 +129,8 @@ pub struct Signed {
     freely: HashMap<String, Vec<(ThingId, String)>>,
     /// All that one has only a password for are listed.
     all_kept: bool,
+    /// Where the person pressed "Sign in again", and to which site that leads: what is kept for it goes into its form.
+    again: HashMap<ThingId, String>,
     /// The row that is open in Connections, and whose password is typed anew.
     open: Option<String>,
     anew: Option<(String, String)>,
@@ -510,16 +512,26 @@ pub fn stood(nova: &mut Nova, address: &str, form: Option<String>) {
 
 /// A form for signing in stands in this page, or none does any more.
 pub fn form(nova: &mut Nova, thing: ThingId, form: Option<Form>) {
+    // Any form ends it, and only that of this site is meant.
+    let to = form.as_ref().and_then(|_| web(nova).signed.again.remove(&thing));
     let Some(page) = page_mut(nova, thing) else { return };
     let mut name = None;
     if let Some(it) = &form {
         page.form_at = Some((plain(&page.address), true));
         // With more than one the person says who they are, and with none they type it.
-        name = it.names.first().filter(|_| std::mem::take(&mut page.again) && it.names.len() == 1).cloned();
+        name = it.names.first().filter(|_| it.names.len() == 1 && to.is_some() && site_of(&it.origin) == to).cloned();
     }
     page.form = form;
     if let Some(name) = name {
         fills(nova, thing, &name);
+    }
+}
+
+/// A page is there. Who is somewhere else than "Sign in again" leads to went on by themselves.
+pub fn went_on(nova: &mut Nova, thing: ThingId, address: &str) {
+    let again = &mut web(nova).signed.again;
+    if again.get(&thing).is_some_and(|to| site_of(address).as_ref() != Some(to)) {
+        again.remove(&thing);
     }
 }
 
@@ -541,9 +553,7 @@ pub fn wants_sign_in(nova: &Nova, thing: ThingId) -> bool {
 fn signs_in_again(nova: &mut Nova, thing: ThingId) {
     let Some(it) = is_out(nova, thing) else { return };
     let to = [&it.form, &it.address].into_iter().find(|it| !it.is_empty()).cloned().unwrap_or_default();
-    if let Some(page) = page_mut(nova, thing) {
-        page.again = true;
-    }
+    web(nova).signed.again.extend(site_of(&to).map(|site| (thing, site)));
     #[cfg(test)]
     web(nova).did(thing, format_args!("go {to}"));
     seen(nova).with(thing, |pages, id| pages.go(id, &to));

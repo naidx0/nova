@@ -2391,7 +2391,11 @@ fn a_press_for_one_site_fills_in_nothing_at_another() {
     let form = |origin: &str| News::SignIn(Some(Form { origin: origin.into(), names: vec!["ada".into()] }));
     says(&mut s, form("https://bread.example"));
     let fills = |s: &Screen| super::did(&s.window.nova).iter().filter(|it| it.1.starts_with("fill")).count();
-    assert_eq!((fills(&s), s.all(".page-sign [aria-label^='Sign in as']").len()), (0, 1), "one press more, for that site");
+    assert_eq!(
+        (fills(&s), s.all(".page-sign [aria-label^='Sign in as']").len()),
+        (0, 1),
+        "one press more, for that site"
+    );
     // Nor when they come back later.
     says(&mut s, News::SignIn(None));
     says(&mut s, News::Loading);

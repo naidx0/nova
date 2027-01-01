@@ -25,8 +25,6 @@ pub use hand::page_of;
 pub use known::SORTS as WALKS;
 #[cfg(test)]
 mod hour_tests;
-#[cfg(test)]
-mod second_hour_tests;
 mod keys;
 /// The before and after of each change, which is built in the version before too.
 #[cfg(test)]
@@ -35,6 +33,8 @@ pub mod look_tests;
 #[cfg_attr(target_os = "macos", path = "mac.rs")]
 #[cfg_attr(target_os = "linux", path = "lin.rs")]
 mod seat;
+#[cfg(test)]
+mod second_hour_tests;
 #[cfg(test)]
 mod shop_tests;
 #[cfg(test)]
@@ -327,8 +327,6 @@ struct Page {
     form: Option<nova_pages::Form>,
     /// One stood in this page or in the one before it, and where: what was sent there takes a moment to be a sign-in.
     form_at: Option<(String, bool)>,
-    /// The person pressed "Sign in again", so what is kept for it goes into the form that comes.
-    again: bool,
     /// A sign-in that could be kept.
     offer: Option<nova_pages::Offer>,
     /// The file it brought last.
@@ -1378,6 +1376,7 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
                 came.into_iter().for_each(|(name, bytes)| nova.keep(name, Some(bytes)));
             }
             keeps_icon(nova, thing);
+            signed::went_on(nova, thing, &address);
             signed::looks_at(nova, &address);
         }
         Says::Took(load) => {
@@ -1456,7 +1455,6 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
         Says::Offers(offer) => signed::offers(nova, thing, offer),
         Says::Signed { address, door, marks } => {
             let form = page.form_at.take().map(|it| it.0);
-            page.again = false;
             signed::came(nova, &address, door, marks);
             signed::stood(nova, &address, form);
         }
