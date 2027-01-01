@@ -18703,6 +18703,11 @@ fn an_old_log_that_was_only_read_is_no_test_that_failed() {
     let (red, sees, passed) = of(Tool::Run, "npm test 2>&1 | tail -5", "2 failed");
     assert!(red && sees.contains("2 failed"), "{sees}");
     assert_eq!(passed, Some(0));
+    // The engine read all of it. What is kept of a long one ends before its tests.
+    let long = format!("cat > a.test.ts <<'EOF'\n{}…", "test('a')\n".repeat(700));
+    let (red, sees, passed) = of(Tool::Run, &long, "2 failed");
+    assert!(red && sees.contains("2 failed"), "{sees}");
+    assert_eq!(passed, Some(0));
     let (red, sees, passed) = of(Tool::Run, "cargo nextest run", "3 passed");
     assert!(!red && sees.contains("3 passed"), "{sees}");
     assert_eq!(passed, Some(3));

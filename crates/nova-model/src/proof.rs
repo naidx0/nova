@@ -434,6 +434,9 @@ mod tests {
             it
         };
         assert_eq!(says(&[run(1, "3.2"), wrote(2, "pay.ts"), run(3, "1.1")], &Ended::default()), [""; 0]);
+        // A script started them, so its result is no number of tests.
+        let all = |s: &str| format!("==== 12 passed in {s}s ====");
+        assert_eq!(of(&all("1.23"), &all("1.10")), [""; 0]);
         assert_eq!(
             of("Time: 3.2 s", "Time: 1.1 s"),
             ["Time 3.2 to 1.1 s"],
