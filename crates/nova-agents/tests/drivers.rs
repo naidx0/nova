@@ -317,6 +317,7 @@ fn short(event: Event) -> String {
         Event::Left(count, _) => format!("left {count}"),
         Event::Serves(serves) => format!("serves {serves}"),
         Event::Spent(spent) => format!("spent {spent:?}"),
+        Event::Pays => "pays".into(),
         Event::Fill(fill) => format!("{fill:?}"),
         Event::Forbidden(is) => format!("forbidden {is}"),
         Event::Efforts { model, efforts } => format!("efforts {model} {efforts:?}"),
@@ -789,6 +790,73 @@ async fn a_limit_says_when_it_opens_again() {
         let until = last.strip_prefix("ended Limit { until: Some(").expect(&last).trim_end_matches(") }");
         assert!((now + 3_590_000..now + 3_610_000).contains(&until.parse().unwrap()), "{last}");
     });
+}
+
+/// What was reached, as each maker says it: its own word for that, its sentence, and whether that is the everyday limit of a
+/// plan. Claude Code's stand on its page of errors, those of Codex in its `protocol/src/error.rs`. An hour stands beside all of
+/// them. The everyday one can speak of credits too, for it offers them.
+const REACHED: [(&str, &str, &str, bool); 26] = [
+    ("claude", "", "You've hit your limit \u{b7} resets 3pm", true),
+    ("claude", "", "You've hit your session limit \u{b7} resets 3:45pm", true),
+    ("claude", "", "You've hit your weekly limit \u{b7} resets Mon 12:00am", true),
+    ("claude", "", "You've hit your Opus limit \u{b7} resets 3:45pm", true),
+    ("claude", "credits_required", "You've hit your session limit \u{b7} resets 3:45pm", false),
+    ("claude", "", "You've hit your monthly spend limit \u{b7} your session limit resets 3:45pm", false),
+    ("claude", "", "You've hit your individual spend limit \u{b7} ask your admin for a higher limit", false),
+    ("claude", "", "You've hit your individual usage limit \u{b7} ask your admin for a higher limit", false),
+    ("claude", "", "You've hit your team's shared budget \u{b7} ask your admin to raise it", false),
+    ("claude", "", "Credit balance is too low", false),
+    ("claude", "", "Usage credits ran out before the response was finished.", false),
+    ("claude", "", "spend limit reached \u{b7} resets Dec 1", false),
+    (
+        "claude",
+        "",
+        "This request exceeds your group's budget. Ask your organization's admins to raise it, or try again after it resets on November 1 at 00:00 UTC.",
+        false,
+    ),
+    ("claude", "", "API Error: Request rejected (429) \u{b7} this may be a temporary capacity issue.", false),
+    ("codex", "", "You\u{2019}ve hit your usage limit. Try again at 6:59 PM.", true),
+    (
+        "codex",
+        "rate_limit_reached",
+        "You\u{2019}ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at 6:59 PM.",
+        true,
+    ),
+    (
+        "codex",
+        "",
+        "You\u{2019}ve hit your usage limit for codex_other. Switch to another model now, or try again at 6:59 PM.",
+        true,
+    ),
+    ("codex", "workspace_owner_credits_depleted", "Your workspace is out of credits. Add credits to continue.", false),
+    (
+        "codex",
+        "workspace_member_usage_limit_reached",
+        "You\u{2019}ve hit your usage limit. Try again at 6:59 PM.",
+        false,
+    ),
+    ("codex", "", "Your workspace is out of credits. Ask your workspace owner to refill in order to continue.", false),
+    ("codex", "", "You hit your spend cap set in your workspace. Increase your spend cap to continue.", false),
+    ("codex", "", "Quota exceeded. Check your plan and billing details.", false),
+    ("devin", "", "You've hit your limit", true),
+    ("devin", "", "Credit balance is too low", false),
+    ("fake", "", "You've hit your limit", true),
+    ("fake", "", "The servers are down", false),
+];
+
+/// A limit about credits or money, or one that nobody can tell from that, is said as such, also with an hour beside it. So
+/// nothing goes on by itself there and pays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_everyday_limit_of_a_plan_is_one_that_passes() {
+    for (name, kind, says, everyday) in REACHED {
+        let (name, program) = FAKES.into_iter().find(|it| it.0 == name).unwrap();
+        let mut talk = Talk::new(name, program).await;
+        fs::write(talk.folder.0.join("reached"), format!("{kind}\n{says}")).unwrap();
+        talk.say("limit").await;
+        let lines = talk.turn().await;
+        assert!(lines.last().unwrap().starts_with("ended Limit { until: Some("), "{says}: {lines:?}");
+        assert_eq!(!lines.iter().any(|line| line == "pays"), everyday, "{name}: {kind} {says}: {lines:?}");
+    }
 }
 
 const TEA: &str = "ask Tea or coffee? Tea hot, Coffee strong many=false free=true (Drink)";

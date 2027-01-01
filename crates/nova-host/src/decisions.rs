@@ -337,7 +337,10 @@ pub fn undo(w: &mut Write, id: DecisionId) -> Result<acts::Then> {
     if let Some(it) = behind.anew.as_ref().filter(|_| choice == Some(1)) {
         it.back(w)?;
     }
-    match choice.and_then(|choice| behind.deeds.get(choice as usize)) {
+    let deed = choice.and_then(|choice| behind.deeds.get(choice as usize));
+    // Nothing happened yet, so it is the same question, and a press that came before this was answered means it.
+    let same = matches!(deed, Some(Deed::ResumeAt(_)));
+    match deed {
         // It went on since, so there is nothing to ask any more.
         Some(Deed::Nothing) if it.source == trouble::SOURCE && !trouble::stands(w, &it)? => {
             return refuse(NoCode::Late, "This has already ended.");
@@ -382,7 +385,7 @@ pub fn undo(w: &mut Write, id: DecisionId) -> Result<acts::Then> {
         trouble::still_stand(w, &mut it, &behind)?;
     }
     w.keep(BEHIND, id.0, Some(&behind))?;
-    if it.source == trouble::SOURCE {
+    if it.source == trouble::SOURCE && !same {
         it.made = w.now.max(it.made.saturating_add(1));
     }
     (it.state, it.later) = (Decided::Open, None);
