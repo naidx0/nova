@@ -1,8 +1,8 @@
 //! Beside the letter that the pointer rests on, or that the keys are at: what it is about, as far as one knows it without
 //! opening it. Only for the Inbox at the side of a session, where its lines have all the room and the talk lends some of its own.
 
-use nova_desk::Need;
 use nova_desk::through::At as Asked;
+use nova_desk::{Need, Over as Lies};
 use nova_model::Ms;
 use nova_model::brain::Kind;
 use stencil_ui::top_layer::{InputTrap, LayerTier};
@@ -58,6 +58,15 @@ pub fn over(nova: &mut Nova, is: Is) {
     (it.on, it.due, it.keyed, it.hushed) = (Some((is, table::id_of(is))), clock + AFTER, false, None);
 }
 
+/// A line came under the pointer, which may lie still: one scrolled, or letters came in over it. Where another line lay just
+/// now it is as if the pointer had gone from that one to this one.
+pub fn enters(nova: &mut Nova, is: Is) {
+    let it = nova.see::<Rests>();
+    if it.on.is_none() && it.due > 0.0 && nova.clock - it.due < NEXT {
+        over(nova, is);
+    }
+}
+
 pub fn out(nova: &mut Nova, is: Is) {
     // The pointer may be on the next one already.
     if nova.see::<Rests>().on.as_ref().is_some_and(|(on, _)| *on == is) {
@@ -97,6 +106,11 @@ pub fn forgets(nova: &mut Nova) {
     }
 }
 
+/// Something lies over the window, or a letter is in the hand and goes over the talk.
+fn is_else(nova: &Nova) -> bool {
+    nova.desk.over() != Lies::Nothing || moving::is_held(nova)
+}
+
 /// Brings it when it is due, but not beside a menu.
 pub fn beat(doc: &mut Document, nova: &Nova) -> Option<f64> {
     let it = nova.see::<Rests>();
@@ -107,7 +121,7 @@ pub fn beat(doc: &mut Document, nova: &Nova) -> Option<f64> {
     if nova.clock + 0.001 < it.due {
         return Some(it.due);
     }
-    let lies = doc.top_layer().is_some() || doc.get_element_by_id(line).is_none();
+    let lies = doc.top_layer().is_some() || is_else(nova) || doc.get_element_by_id(line).is_none();
     soon(doc, move |n| if lies { forgets(n) } else { n.my::<Rests>().said = true });
     None
 }
@@ -124,14 +138,17 @@ struct Tells {
     many: u32,
 }
 
-fn tells(nova: &Nova, is: Is) -> Option<Tells> {
+fn tells(nova: &Nova, page: &Page, is: Is) -> Option<Tells> {
     let d = &nova.desk;
+    // Of several from one sender in one line the newest one is told, and how many there are.
+    let folded = if let Is::Same(key) = is { table::lines(d, page).letters(d, key) } else { vec[] };
     let card = match is {
         Is::Asks(Asked::Need(Need::Decision(id))) => Some(id),
         _ => None,
     };
     let talk = match is {
         Is::Talk(id) => d.came().of(id),
+        Is::Same(_) => d.came().of(*folded.first()?),
         _ => card.and_then(|card| d.came().talks().find(|it| it.card == Some(card))),
     };
     if let Some(it) = talk {
@@ -145,7 +162,7 @@ fn tells(nova: &Nova, is: Is) -> Option<Tells> {
             line: if line == asks { String::new() } else { line.into() },
             source: d.came().feed(&it.feed).map(|one| (it.feed.clone(), it.kind, one.name.clone())),
             at: it.at,
-            many: it.many,
+            many: if folded.is_empty() { it.many } else { folded.len() as u32 },
         });
     }
     let it = d.decision(card?)?;
@@ -165,7 +182,7 @@ fn tells(nova: &Nova, is: Is) -> Option<Tells> {
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let it = nova.see::<Rests>();
     let is = it.on.as_ref().filter(|_| it.said && !page.reading() && beside::is_aside(nova)).map(|it| it.0);
-    let all = is.and_then(|is| tells(nova, is));
+    let all = is.and_then(|is| tells(nova, page, is));
     let comes = all.is_some();
     let node = ui!(retain doc, at => <div class="letter-abouts" aria-hidden="true">
         if let Some(it) = all { <div id={CARD} class="glass deep about letter-about"><div class="about-in">
@@ -193,6 +210,11 @@ pub fn fit(doc: &mut Document, nova: &Nova, host: NodeId) {
         return soon(doc, forgets);
     }
     let Some(card) = doc.get_element_by_id(CARD) else { return };
+    if is_else(nova) {
+        // Under the settings the Inbox is not drawn, and its card would stay over them.
+        doc.set_style(card, "display: none".to_owned());
+        return soon(doc, hush);
+    }
     let Some(line) = line.and_then(|it| doc.get_element_by_id(&it)) else {
         return soon(doc, forgets);
     };
