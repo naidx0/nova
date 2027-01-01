@@ -710,6 +710,7 @@ impl Area for Glass {
                 {|doc: &mut Document, at| passwords(doc, at, nova)}
                 <div class="set-more">{|doc: &mut Document, at| row(doc, at, "set-file", |doc, at| boxed(doc, at, Of::Files, Icon::FileText), "A file", End::Says("Bookmarks or passwords".into()), chooses)}</div>
                 if !short {
+                    <div class="set-more">{|doc: &mut Document, at| row(doc, at, "set-sessions", |doc, at| boxed(doc, at, Of::Agents, Icon::ArrowDown), crate::left::bring::NAME, End::Says("From other programs".into()), crate::left::bring::open_alone)}</div>
                     <div class="set-apart"></div>
                     for (n, (sign, name, does)) in sessions.into_iter().enumerate(), key = name.clone() {
                         <div class="set-more">{|doc: &mut Document, at| {

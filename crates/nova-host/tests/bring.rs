@@ -212,6 +212,34 @@ fn t3(home: &Path, second: bool, agent: &str, session: &str, title: &str, projec
     db
 }
 
+/// The list of the window offers them as long as there are some and none ever came. That goes by the names of the files: no log is
+/// read, and what a program wrote down for Nova itself is none of them.
+#[tokio::test]
+async fn whether_old_sessions_are_there_is_said_until_one_came() {
+    async fn there(w: &mut Window) -> bool {
+        w.got.clear();
+        w.send(Up::Get { id: 43, get: Get::SessionsThere });
+        w.until("the answer", |w| w.got.iter().any(|it| matches!(it, Got::SessionsThere(_)))).await;
+        matches!(w.got.pop(), Some(Got::SessionsThere(true)))
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let home = folder.path();
+    let _host = Here::start(home, &[]);
+    let mut w = Window::open(home);
+    assert!(!there(&mut w).await, "nothing is there");
+    log(home, ".claude/projects/shop/agent-1.jsonl", &[claude(home, "helper", "Look")]);
+    fs::write(home.join(".claude/projects/shop/notes.txt"), "no log").unwrap();
+    assert!(!there(&mut w).await, "a helper and a note are no session");
+    // Nobody can read this one, and for that nobody has to.
+    fs::write(home.join(".claude/projects/shop/one.jsonl"), [0xff; 32]).unwrap();
+    assert!(there(&mut w).await);
+    log(home, ".claude/projects/shop/one.jsonl", &[claude(home, "one", "Fix the till"), answers("Fixed.")]);
+    let row = looks(&mut w).await.rows.remove(0);
+    w.act(brings(&row)).await;
+    log(home, ".claude/projects/shop/two.jsonl", &[claude(home, "two", "Paint the door"), answers("Done.")]);
+    assert!(!there(&mut w).await, "one came");
+}
+
 /// What a person does: they look, choose one, and it is there with both sides, under the name that it had. Once, also when they
 /// bring it again and Nova was killed in between.
 #[tokio::test]

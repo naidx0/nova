@@ -1907,9 +1907,10 @@ impl Host {
                 | Get::Elsewhere(_)
                 | Get::Show { .. }
                 | Get::Sessions
+                | Get::SessionsThere
         );
         let here = |w: &Window| w.is_here() && !w.command;
-        if matches!(get, Get::Sessions) && !self.core().windows.get(&window).is_some_and(here) {
+        if matches!(get, Get::Sessions | Get::SessionsThere) && !self.core().windows.get(&window).is_some_and(here) {
             return give(Err(no(NoCode::Forbidden, bring::ELSEWHERE)));
         }
         if theirs && self.core().windows.get(&window).is_none_or(|w| w.guest.is_some()) {
@@ -2044,6 +2045,9 @@ impl Host {
             }),
             Get::Sessions => {
                 spawn_blocking(move || give(Ok(Got::Sessions(host.old_sessions()))));
+            }
+            Get::SessionsThere => {
+                spawn_blocking(move || give(Ok(Got::SessionsThere(host.old_ones_are_there()))));
             }
             Get::Skills(workspace) => {
                 tokio::task::spawn_blocking(move || give(host.skills(workspace).map(Got::Skills)));

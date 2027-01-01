@@ -16,10 +16,14 @@ use crate::press::{drawn_in, hand, press, taken, typing};
 use crate::start::Icon;
 use crate::{clock, marks};
 
-pub const NAME: &str = "Bring sessions over";
+pub const NAME: &str = nova_desk::IMPORT;
 pub const MINE: u64 = 1 << 48;
+/// Whether there are any is asked under this number.
+const THERE: u64 = MINE + (1 << 47);
+/// Kept with the window: the line at the foot of the list is not wanted any more.
+const PIECE: &str = "no-line-for-old-sessions";
 const SEARCH: &str = "bring-search";
-const ELSEWHERE: &str = "Open Nova on that computer to bring its sessions over.";
+const ELSEWHERE: &str = "Open Nova on that computer to import its sessions.";
 /// How high a line is, as in the style.
 const HIGH: f32 = 52.;
 
@@ -47,6 +51,32 @@ pub struct Bring {
     ask: Option<(ThingId, AskId)>,
     batch: Option<Batch>,
     report: Option<Report>,
+}
+
+/// The line at the foot of the list. It is there as long as other programs left sessions on this computer and none of them was
+/// ever imported, until the person closes it for good.
+#[derive(Default)]
+pub struct Offers {
+    there: bool,
+    closed: bool,
+}
+
+impl Offers {
+    pub fn knows(&mut self, kept: &[(String, Vec<u8>)]) {
+        self.closed = kept.iter().any(|it| it.0 == PIECE);
+    }
+}
+
+pub fn is_offered(n: &Nova) -> bool {
+    let it = n.see::<Offers>();
+    it.there && !it.closed
+}
+
+pub fn closes(n: &mut Nova) {
+    if !n.see::<Offers>().closed {
+        n.my::<Offers>().closed = true;
+        n.keep(PIECE, Some(vec![1]));
+    }
 }
 
 /// What comes now, one after the other.
@@ -133,6 +163,12 @@ pub fn open(n: &mut Nova) {
     opens(n, String::new(), None);
 }
 
+/// From a page or a sheet that lies over the talk, which goes first.
+pub fn open_alone(n: &mut Nova) {
+    n.shut();
+    open(n);
+}
+
 /// Whether this answer can be given now. A yes to an agent that wants old sessions opens the list with its words in the search,
 /// and is given when something came.
 pub fn answers(n: &mut Nova, thing: ThingId, ask: AskId, answer: &Answer) -> bool {
@@ -179,6 +215,11 @@ fn look(n: &mut Nova) {
 }
 
 pub fn hear(n: &mut Nova, id: u64, got: Result<Got, No>) {
+    if id == THERE {
+        // An engine from before that cannot say it has no line.
+        n.my::<Offers>().there = matches!(got, Ok(Got::SessionsThere(true)));
+        return;
+    }
     let it = n.my::<Bring>();
     if id != it.asked || !it.loading {
         return;
@@ -249,6 +290,9 @@ pub fn listed(n: &mut Nova) {
             look(n);
         }
         says(n);
+        if !n.see::<Offers>().closed {
+            n.ask_road(HERE, Up::Get { id: THERE, get: Get::SessionsThere });
+        }
     }
 }
 
@@ -271,6 +315,9 @@ fn ends(n: &mut Nova) {
     // Its agent hears from the engine which ones came. Without any the question stays.
     if let (Some((thing, ask)), false) = (ask, came.is_empty()) {
         n.act(|d| d.answer(thing, ask, Answer::Picked(vec![0])));
+    }
+    if !came.is_empty() {
+        closes(n);
     }
     let looks = n.is_open(NAME);
     if !missed.is_empty() {
@@ -320,6 +367,18 @@ pub fn turn(n: &mut Nova) {
         && (it.loading || it.failed.is_some() || !it.words.is_empty() || !it.issues.is_empty())
     {
         *it = Bring { asked: it.asked, anew: it.anew, ..Default::default() };
+    }
+}
+
+/// What one has of it afterwards, of those that are ticked or of all.
+fn goes_on(ticked: usize, only_read: usize) -> String {
+    const GOES: &str = "goes on with the same agent and its whole talk at your next message.";
+    match (ticked, only_read) {
+        (1, 1) => "It can only be read here.".into(),
+        (1, _) => format!("It {GOES}"),
+        (_, 0) => format!("Each {GOES}"),
+        (all, some) if all == some => "They can only be read here.".into(),
+        (_, some) => format!("Each {GOES} {some} of these can only be read."),
     }
 }
 
@@ -373,10 +432,11 @@ impl Area for Sheet {
         let all = it.shown.iter().all(|i| it.ticked.contains(i));
         let count = it.ticked.len();
         let label = match count {
-            0 => "Bring sessions".to_owned(),
-            1 => "Bring 1 session".to_owned(),
-            _ => format!("Bring {count} sessions"),
+            0 => NAME.to_owned(),
+            1 => "Import 1 session".to_owned(),
+            _ => format!("Import {count} sessions"),
         };
+        let only_read = it.ticked.iter().filter(|i| it.rows[**i].reason.is_some()).count();
         let mut list = None;
         ui!(retain doc, self.0 =>
             <div class="bring-sheet room-in" on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)}>
@@ -397,7 +457,7 @@ impl Area for Sheet {
                         <button id="bring-look" class="act main" on:click={press(look)}>"Look again"</button>
                     </div>
                 } else if let Some(batch) = &it.batch {
-                    <p class="room-words bring-wait" role="status">{format!("Bringing {} of {}", (batch.next() + 1).min(batch.rows.len()), batch.rows.len())}</p>
+                    <p class="room-words bring-wait" role="status">{format!("Importing {} of {}", (batch.next() + 1).min(batch.rows.len()), batch.rows.len())}</p>
                 } else if it.loading {
                     <p class="room-words bring-wait" role="status">"Looking for sessions"</p>
                 } else if it.rows.is_empty() {
@@ -434,6 +494,7 @@ impl Area for Sheet {
                     <div class="bring-issues">
                         for (i, issue) in it.issues.iter().enumerate(), key = i { <p class="room-more">{issue}</p> }
                     </div>
+                    <p class="room-more bring-goes">{goes_on(count, only_read)}</p>
                     <div class="room-ends bring-ends">
                         <span class="room-more">"The originals stay as they are."</span>
                         <button id="bring-close" class="act bare" on:click={press(Nova::shut)}>"Cancel"</button>
