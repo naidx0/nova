@@ -582,6 +582,15 @@ pub enum Get {
         thing: ThingId,
         item: ItemId,
     },
+    /// The picture that an answer in `thing` names, for its place in a window or on a phone of the person: with no more than
+    /// so many `dots`, wide and high, all of it at once and never more than 512 KB. `name` and where it may lie are as in
+    /// `File`, and the answer is one. One without a piece is a picture that cannot be made small there: whoever asks takes it
+    /// as a `File`. What is no picture by its first bytes is a no that is `Failed`. Only for the owner.
+    Picture {
+        thing: ThingId,
+        name: String,
+        dots: [u32; 2],
+    },
     /// The person lets this computer use the one they sit at: with this link and these digits it pairs, as if they had been
     /// typed here. Only for the owner.
     Join {

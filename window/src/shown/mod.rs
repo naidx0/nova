@@ -13,6 +13,8 @@ mod lines;
 #[cfg(test)]
 mod money_tests;
 #[cfg(test)]
+mod far_tests;
+#[cfg(test)]
 mod over_look;
 #[cfg(test)]
 mod over_tests;

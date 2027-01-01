@@ -1754,6 +1754,13 @@ pub fn answers(text: &str) -> Option<(&str, &str)> {
     text.strip_prefix("You asked: ")?.split_once("\nMy answer: ")
 }
 
+/// One picture that an answer shows, `shots/before.png | Before`: its file, and what stands under it.
+pub fn shot(line: &str) -> Option<(&str, &str)> {
+    let (path, says) = line.split_once('|').unwrap_or((line, ""));
+    let (path, says) = (path.trim(), says.trim());
+    (!path.is_empty() && !says.contains('|') && !path.contains("://")).then_some((path, says))
+}
+
 /// An answer on its way: where its last thought begins, and that thought as it will look.
 pub fn on_its_way(text: &str) -> (usize, Cow<'_, str>) {
     on_its_way_with(text, true)

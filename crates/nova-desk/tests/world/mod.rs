@@ -904,6 +904,7 @@ impl Engine {
                     | Get::Show { .. }
                     | Get::File { .. }
                     | Get::Seen { .. }
+                    | Get::Picture { .. }
                     | Get::Join { .. }
                     | Get::Carry(_)
                     | Get::Passwords(_)

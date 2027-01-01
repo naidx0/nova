@@ -832,7 +832,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     }
     if blocks && matches!(shown.kind, "row-answer") {
         crate::pages::tiny_stands(doc, node, thing);
-        shown::pictures::stands(doc, node, nova, thing);
+        shown::pictures::stands(doc, node, nova, (thing, shown.id));
     }
     let large = (whole || shown.told.is_some())
         && doc.query_all_in(node, ".md-cards, figure, .tbl").is_ok_and(|it| !it.is_empty());

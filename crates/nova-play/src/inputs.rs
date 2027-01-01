@@ -448,6 +448,12 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         GetShared => return send(get(Get::Shared { thing, id: item() }), None),
         GetPrints => return send(get(Get::Prints { thing, item: nova_model::ItemId::new(), had: 0 }), None),
         GetSeen => return send(get(Get::Seen { thing, item: nova_model::ItemId::new() }), missing),
+        GetPicture => {
+            return send(
+                get(Get::Picture { thing: work.thread, name: "never/made.png".into(), dots: [720, 300] }),
+                missing,
+            );
+        }
         GetHops => return send(get(Get::Hops { thing, before: None }), None),
         // This line comes from another computer, and only a window of the computer itself may.
         GetRuns => {

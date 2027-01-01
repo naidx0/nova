@@ -324,7 +324,7 @@ async fn run(
         }
         let host = desk.host_on("web");
         note = dispatch(outputs, host, &up, piece).await?.or(note);
-        for ask in prints.asks(&desk, reading).into_iter().chain(small.ask()) {
+        for ask in prints.asks(&desk, reading).into_iter().chain(small.ask()).chain(copy.then()) {
             up.send((host, ask)).map_err(gone)?;
         }
         if let Some(check) = wake.ask(wanted) {

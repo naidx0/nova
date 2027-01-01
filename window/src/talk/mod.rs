@@ -1321,6 +1321,7 @@ impl Area for Talk {
             }
         }
         sees::asks(doc, nova, self.thing, self.scroll);
+        crate::shown::pictures::come(doc, nova, self.thing, self.scroll);
         crate::fresh::runs::fit_all(doc);
         if doc.has_class(self.at, "fresh") {
             crate::fresh::fit(doc, self.dock, nova, self.thing, &mut self.new);

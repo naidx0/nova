@@ -125,6 +125,7 @@ pub use jobs::LOOKED;
 pub use newest::Brings;
 pub use nova_first::Turn;
 pub use nova_model::CLOSED;
+pub use nova_small::is_picture;
 #[cfg(feature = "pretend")]
 pub use pretend::{Pretend, PretendKeys, SENT, Within, agents as pretend_agents, fill as pretends};
 pub use program::{CHECK, program, program_with, program_with_door};
@@ -1156,6 +1157,16 @@ async fn listen(
     }
 }
 
+/// Why a file of this computer does not go to another one.
+fn unread(e: std::io::Error) -> No {
+    match e.kind() {
+        std::io::ErrorKind::NotFound => no(NoCode::Missing, "The file is not there any more."),
+        std::io::ErrorKind::PermissionDenied => no(NoCode::Failed, "Nova may not read this file."),
+        std::io::ErrorKind::IsADirectory => no(NoCode::Failed, "This is a folder, and it lies on another computer."),
+        _ => no(NoCode::Failed, format!("The file cannot be read: {e}")),
+    }
+}
+
 fn failed(e: nova_store::Error) -> No {
     no(NoCode::Failed, e.to_string())
 }
@@ -1775,6 +1786,7 @@ impl Host {
             | Get::Hops { .. }
             | Get::Prints { .. }
             | Get::Seen { .. }
+            | Get::Picture { .. }
             | Get::File { .. }
             | Get::Folders(_)
             | Get::Places(_)
@@ -1799,6 +1811,7 @@ impl Host {
             Get::Hops { .. }
                 | Get::Prints { .. }
                 | Get::Seen { .. }
+                | Get::Picture { .. }
                 | Get::Plans
                 | Get::Paces
                 | Get::Running
@@ -2065,30 +2078,19 @@ impl Host {
             }
             Get::File { thing, name, at } => {
                 tokio::task::spawn_blocking(move || {
-                    let folders = host.write(Keep::Soon, |w| {
-                        let Some(it) = w.thing(thing)? else { return Ok(vec![]) };
-                        tools::afar::lies_here(&it)?;
-                        let beside = it.kind.file().and_then(|it| Some(PathBuf::from(it).parent()?.to_owned()));
-                        let works = it.works.clone().map(PathBuf::from);
-                        Ok(beside.into_iter().chain(works).chain([tools::works_in(&host, w, &it)?]).collect())
-                    });
-                    let why = |e: std::io::Error| match e.kind() {
-                        std::io::ErrorKind::NotFound => no(NoCode::Missing, "The file is not there any more."),
-                        std::io::ErrorKind::PermissionDenied => no(NoCode::Failed, "Nova may not read this file."),
-                        std::io::ErrorKind::IsADirectory => {
-                            no(NoCode::Failed, "This is a folder, and it lies on another computer.")
-                        }
-                        _ => no(NoCode::Failed, format!("The file cannot be read: {e}")),
-                    };
-                    give(
-                        folders
-                            .map_err(failed)
-                            .and_then(|all| place::file(&all, &name, at).map(Got::File).map_err(why)),
-                    );
+                    let all = host.files_of(thing);
+                    give(all.and_then(|all| place::file(&all, &name, at).map(Got::File).map_err(unread)));
                 });
             }
             Get::Seen { thing, item } => {
                 tokio::task::spawn_blocking(move || give(host.seen_small(thing, item).map(Got::File)));
+            }
+            Get::Picture { thing, name, dots } => {
+                tokio::task::spawn_blocking(move || {
+                    let none = || no(NoCode::Failed, "This is no picture.");
+                    let made = host.files_of(thing).and_then(|all| place::picture(&all, &name, dots).map_err(unread));
+                    give(made.and_then(|it| it.map(Got::File).ok_or_else(none)));
+                });
             }
             Get::Join { link, digits } => self.spawn(async move {
                 let joins = async { host.outside.as_ref()?.join(link, digits).await.ok() };
@@ -2102,6 +2104,18 @@ impl Host {
                 );
             }),
         }
+    }
+
+    /// Where a file lies that somebody named in this: beside the file that it is, or where the session works.
+    fn files_of(self: &Arc<Self>, thing: ThingId) -> Result<Vec<PathBuf>, No> {
+        let folders = self.write(Keep::Soon, |w| {
+            let Some(it) = w.thing(thing)? else { return Ok(vec![]) };
+            tools::afar::lies_here(&it)?;
+            let beside = it.kind.file().and_then(|it| Some(PathBuf::from(it).parent()?.to_owned()));
+            let works = it.works.clone().map(PathBuf::from);
+            Ok(beside.into_iter().chain(works).chain([tools::works_in(self, w, &it)?]).collect())
+        });
+        folders.map_err(failed)
     }
 
     /// How every agent is. The answer waits for a slow one only while that could be the one that answers, and not longer
