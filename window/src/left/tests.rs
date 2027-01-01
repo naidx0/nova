@@ -581,7 +581,7 @@ fn under_the_pointer_the_name_of_a_computer_stays_as_it_is() {
         let [x, _, w, _] = s.rect(s.one(".left"));
         assert_eq!(x + w, wide);
         let row = s.all(".session")[0];
-        let (line, far) = (s.part(row, ".works-in"), s.part(row, ".far.alone"));
+        let (line, far) = (s.part(row, ".works-in"), s.part(row, ".far"));
         let rests = s.rect(far);
         s.over(row);
         s.run(300.0);
