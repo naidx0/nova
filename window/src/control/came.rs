@@ -29,7 +29,7 @@ use super::goes::{self, LEARNS, LETTERS, READS, READS_MAIL};
 use super::letter as letter_box;
 use super::row::{Entry, begun, can, just, switch_line};
 use super::table::{self, Is};
-use super::{At, Mine, Only, Page, beside, change, connect, connected, inbox, settings, sifts, visit};
+use super::{At, Mine, Only, Page, attached, beside, change, connect, connected, inbox, settings, sifts, visit};
 use crate::clock;
 use crate::float::Under;
 use crate::moving;
@@ -85,7 +85,9 @@ pub fn open_card(d: &Desk, page: &Page) -> Option<DecisionId> {
 pub fn as_talks(d: &Desk, page: &Page) -> HashSet<DecisionId> {
     let open = open_card(d, page);
     let points = page.points.and_then(|id| page.talk(d, id)?.card);
-    d.letters_as_talks().into_iter().chain(points).filter(|it| Some(*it) != open).collect()
+    // One that is read as a question stays that, or it would shut while one reads as soon as its talk is here.
+    let read = page.card_read();
+    d.letters_as_talks().into_iter().chain(points).filter(|it| ![open, read].contains(&Some(*it))).collect()
 }
 
 /// What agents ask and services want that was put off. A letter that was stands among the letters.
@@ -325,7 +327,14 @@ pub fn leaves(nova: &mut Nova) {
 pub fn searches(nova: &mut Nova) {
     // Beside a session its field comes when one asks for it.
     if beside::session(nova).is_some() {
-        change(nova, |page, _| page.finds = true);
+        let aside = beside::is_aside(nova);
+        change(nova, |page, _| {
+            page.finds = true;
+            // There what one reads stands over it.
+            if aside {
+                page.closes();
+            }
+        });
     }
     // In a narrow page what is read stands over it.
     nova.later(|doc, _| {
@@ -334,7 +343,7 @@ pub fn searches(nova: &mut Nova) {
             if hidden {
                 change(n, |page, _| page.closes());
             }
-            n.focus_on(FIND, None);
+            n.focus_on(FIND, Some(usize::MAX));
         });
     });
 }
@@ -501,8 +510,7 @@ fn goes_to(nova: &mut Nova, talk: Id, about: &str) {
 
 /// An agent leads to a letter, or to what is found with these words.
 pub fn leads(nova: &mut Nova, on: Option<HostId>, lead: Option<Lead>) {
-    nova.act(|d| d.go(View::Control));
-    super::itself::on_page(nova, move |n| match (lead, on) {
+    let goes = move |n: &mut Nova| match (lead, on) {
         (Some(Lead::Letter(at, about)), Some(on)) => {
             let id = Id { on, n: at };
             if n.desk.waiting_one(id).is_some_and(|it| it.card.is_some()) {
@@ -513,12 +521,22 @@ pub fn leads(nova: &mut Nova, on: Option<HostId>, lead: Option<Lead>) {
         }
         (Some(Lead::Inbox(words)), _) if !words.is_empty() => looks(n, |it| it.words = words),
         _ => {}
-    });
+    };
+    // The session from which one comes stays in sight.
+    if let Some(of) = beside::here(nova) {
+        return beside::opens(nova, of, goes);
+    }
+    nova.act(|d| d.go(View::Control));
+    super::itself::on_page(nova, goes);
 }
 
 fn back(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
+    // At the side it stands in the head.
+    if beside::is_aside(nova) {
+        return ui!(retain doc, at => <span></span>);
+    }
     // Over the box it leads to the lines in the same place, and a cross closes all of it.
-    if beside::session(nova).is_some() && !beside::is_aside(nova) {
+    if beside::session(nova).is_some() {
         return ui!(retain doc, at => <button class="icon mail-back" title="Back, Escape" aria-label="Back" on:click={press(|n| change(n, |page, _| page.closes()))}><i:{Icon::ArrowLeft}/></button>);
     }
     ui!(retain doc, at => <button class="icon mail-back" title="Close, Escape" aria-label="Close" on:click={press(|n| change(n, |page, _| page.closes()))}><i:{Icon::X}/></button>)
@@ -597,6 +615,8 @@ fn unfolds(nova: &mut Nova, id: Id, one: Option<i64>) {
         let before = talk.and_then(|it| it.1.split_last()).map_or(&[][..], |it| it.1);
         before.iter().map(|it| it.id).collect()
     };
+    // What came with it is asked for when it opens.
+    nova.act(|d| all.iter().filter(|it| one.is_none_or(|one| one == **it)).for_each(|it| d.asks_attached(id, *it)));
     change(nova, |page, _| {
         let open = &mut letters_of(page, id).1;
         match one {
@@ -657,7 +677,7 @@ fn letter(doc: &mut Document, at: NodeId, page: &Page, id: Id, it: &Said) -> Nod
 }
 
 /// One of those before it: a line with who, what first and when, which opens.
-fn earlier(doc: &mut Document, at: NodeId, page: &Page, id: Id, it: &Said) -> NodeId {
+fn earlier(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, id: Id, it: &Said) -> NodeId {
     let (one, open) = (it.id, page.letters.0 == Some(id) && page.letters.1.contains(&it.id));
     let first = &it.text[..repeats_from(&it.text)];
     let first: String = first.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(160).collect();
@@ -666,7 +686,7 @@ fn earlier(doc: &mut Document, at: NodeId, page: &Page, id: Id, it: &Said) -> No
             <span>{|doc: &mut Document, at| face(doc, at, it)}</span><b class="fades">{if it.mine { "You" } else { &it.who }}</b>
             <span class="mail-first fades">{first}</span><span class="digits">{|doc: &mut Document, at| clock::brief(doc, at, it.at)}</span>
         </button>
-        <div>{|doc: &mut Document, at| rolls(doc, at, open, |doc, at| ui!(retain doc, at => <div class="mail-was">{|doc: &mut Document, at| says(doc, at, page, id, it)}</div>))}</div>
+        <div>{|doc: &mut Document, at| rolls(doc, at, open, |doc, at| ui!(retain doc, at => <div class="mail-was"><div>{|doc: &mut Document, at| says(doc, at, page, id, it)}</div><div>{|doc: &mut Document, at| attached::draw(doc, at, nova, Id { on: id.on, n: it.id })}</div></div>))}</div>
     </div>)
 }
 
@@ -720,7 +740,7 @@ fn whole(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &One) -> 
                 }
             </div>
         } else if it.kind == Kind::Mail {
-            if let Some(newest) = entries.last() { <div class="mail-said"><div>{|doc: &mut Document, at| letter(doc, at, page, id, newest)}</div></div> }
+            if let Some(newest) = entries.last() { <div class="mail-said"><div>{|doc: &mut Document, at| letter(doc, at, page, id, newest)}</div><div class="came-under">{|doc: &mut Document, at| attached::draw(doc, at, nova, Id { on: id.on, n: newest.id })}</div></div> }
         } else { <div>{|doc: &mut Document, at| said(doc, at, entries)}</div> }
         if let Some(on) = nova.desk.is_rest_of(id) {
             if entries.is_empty() && !it.line.is_empty() { <p class="need-read mail-line">{&it.line}</p> }
@@ -740,7 +760,7 @@ fn whole(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &One) -> 
         }
         // Under everything else: they come after the letter that one reads, and nothing of it moves for them.
         if !before.is_empty() { <div class="mail-before">
-            for one in before.iter().rev(), key = one.id { <div>{|doc: &mut Document, at| earlier(doc, at, page, id, one)}</div> }
+            for one in before.iter().rev(), key = one.id { <div>{|doc: &mut Document, at| earlier(doc, at, nova, page, id, one)}</div> }
         </div> }
     </div>)
 }

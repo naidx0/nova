@@ -120,6 +120,9 @@ struct Kept {
     host: HostId,
     thing: ThingId,
     is: ToDo,
+    /// Of a press on Stop: orders that it takes back and that were perhaps there already.
+    #[serde(default)]
+    perhaps: Vec<Uuid>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -392,13 +395,23 @@ fn orders_for(w: &Write, thing: ThingId) -> Result<Vec<(Uuid, Kept)>> {
     Ok(all)
 }
 
-/// Keeps an order for that computer. They sort by the time they were made, also when the clock went back.
 fn wants(w: &mut Write, host: HostId, thing: ThingId, is: ToDo) -> Result<()> {
+    goes_out(w, &Kept { host, thing, is, perhaps: vec![] })
+}
+
+/// Keeps an order for that computer. They sort by the time they were made, also when the clock went back.
+fn goes_out(w: &mut Write, order: &Kept) -> Result<()> {
     let (mut id, last) = (Uuid::now_v7(), w.all_kept::<Kept>(ORDERS)?.pop());
     if let Some((last, _)) = last.filter(|it| it.0 >= id) {
         id = Uuid::from_u128(last.as_u128() + 1);
     }
-    w.keep(ORDERS, id, Some(&Kept { host, thing, is }))
+    w.keep(ORDERS, id, Some(order))
+}
+
+/// When that was, by the clock of this computer.
+fn made(order: Uuid) -> Option<Ms> {
+    let (seconds, nanos) = order.get_timestamp()?.to_unix();
+    Some(seconds as Ms * 1_000 + Ms::from(nanos / 1_000_000))
 }
 
 /// What waits there and makes it work. A stop leaves these behind.
@@ -419,6 +432,15 @@ fn works_on(is: &ToDo) -> bool {
     }
 }
 
+/// The message that it brings there.
+fn brings_words(is: &ToDo) -> Option<ItemId> {
+    match is {
+        ToDo::Say(says) => Some(says.item),
+        ToDo::Act(act) if let Act::Say { item, .. } = &**act => Some(*item),
+        _ => None,
+    }
+}
+
 /// The work that this one was at when its computer said so last. Nothing: that one does not count.
 fn task(it: &Far) -> Option<u32> {
     it.row.as_ref().map(|it| it.task).filter(|it| *it > 0)
@@ -428,16 +450,14 @@ fn task(it: &Far) -> Option<u32> {
 /// there for whoever pressed it. `with`: what the same press takes back.
 fn wants_stop(w: &mut Write, it: &Far, thing: ThingId, turn: bool, task: Option<u32>, with: &[ItemId]) -> Result<()> {
     let waits: Vec<_> = orders_for(w, thing)?.into_iter().filter(|(_, it)| works_on(&it.is)).collect();
-    // One of these can be at work there already, and the Stop is for that too.
-    let says = |it: &Kept| match &it.is {
-        ToDo::Say(says) => Some(says.item),
-        ToDo::Act(act) if let Act::Say { item, .. } = &**act => Some(*item),
-        _ => None,
-    };
-    let task = task.filter(|_| waits.iter().all(|it| says(&it.1).is_some()));
-    let with = with.iter().copied().chain(waits.iter().filter_map(|it| says(&it.1))).collect();
+    // One of these can be at work there already, and the Stop is for that too. Not one that was written when nobody got there.
+    let stayed = |id: &Uuid| it.on.away.zip(made(*id)).is_some_and(|(since, at)| at > since);
+    let perhaps = waits.iter().map(|it| it.0).filter(|id| !stayed(id)).collect();
+    let task = task.filter(|_| waits.iter().all(|it| brings_words(&it.1.is).is_some()));
+    let with = with.iter().copied().chain(waits.iter().filter_map(|it| brings_words(&it.1.is))).collect();
     let instead = waits.into_iter().map(|it| it.0).collect();
-    wants(w, it.on.host.id, thing, ToDo::Stop { thing, instead, all: false, turn, task, with })
+    let is = ToDo::Stop { thing, instead, all: false, turn, task, with };
+    goes_out(w, &Kept { host: it.on.host.id, thing, is, perhaps })
 }
 
 /// It stops there with all that it started there, also when it rests itself. False: it works here.
@@ -508,10 +528,18 @@ fn shows(w: &mut Write, thing: ThingId, far: &Far) -> Result<()> {
     }
     let (mut goes, mut old) = (false, false);
     let waits = orders_for(w, thing)?;
-    let mut left = HashSet::new();
+    let (mut left, mut perhaps) = (HashSet::new(), HashSet::new());
     for (_, it) in &waits {
         if let ToDo::Stop { instead, .. } = &it.is {
             left.extend(instead.iter().copied());
+            perhaps.extend(it.perhaps.iter().copied());
+        }
+    }
+    // Until these words are here with its row, they are perhaps being worked on there, and the Stop is for that.
+    for (_, it) in waits.iter().filter(|it| perhaps.contains(&it.0)) {
+        let came = brings_words(&it.is).map_or(Ok(true), |it| Ok::<_, Error>(w.item(it)?.is_some()))?;
+        if !came && !row.busy() && shut(far).is_none() {
+            (row.mark, row.settled) = (Mark::Working { work: Work::Think }, false);
         }
     }
     for (id, it) in waits {
@@ -906,9 +934,10 @@ struct Took {
     soon: Vec<ThingId>,
 }
 
-/// It has these words. Until its row comes, it is not to look as if it rests.
-fn is_told(w: &Write, item: ItemId, it: &mut Far) -> Result<()> {
+/// It has these words. Until its row comes, it is not to look as if it rests. Of one that another goes on for none is heard.
+fn is_told(w: &Write, thing: ThingId, item: ItemId, it: &mut Far) -> Result<()> {
     if w.item(item)?.is_none()
+        && w.thing(thing)?.is_some_and(|it| it.relay.to.is_none())
         && let Some(row) = it.row.as_mut().filter(|it| !it.busy())
     {
         (row.mark, row.line) = (Mark::Working { work: Work::Think }, words::STARTING.into());
@@ -1010,9 +1039,9 @@ fn done(w: &mut Write, id: Uuid, outcome: Outcome) -> Result<Took> {
             w.add(thing, ItemId::new(), None, Body::Note(why))?;
         }
         // It works from now on, and its row says that in a moment.
-        (ToDo::Say(says), None) => is_told(w, says.item, &mut it)?,
+        (ToDo::Say(says), None) => is_told(w, thing, says.item, &mut it)?,
         (ToDo::Act(act), None) => match &**act {
-            Act::Say { item, .. } => is_told(w, *item, &mut it)?,
+            Act::Say { item, .. } => is_told(w, thing, *item, &mut it)?,
             Act::Pick { pick, .. } | Act::Switch { pick, .. } if pick.agent.is_empty() => {
                 has_changed(w, thing, id, pick)?;
             }
@@ -3294,6 +3323,10 @@ pub fn place(on: Option<&On>) -> Option<String> {
 /// `busy`: it worked until now.
 pub(super) fn stays_as(w: &mut Write, thing: ThingId, busy: bool) -> Result<()> {
     let (Some(it), Some(row)) = (far(w, thing)?, w.thing(thing)?) else { return Ok(()) };
+    // Also where Stop was pressed on it before.
+    for (id, order) in orders_for(w, thing)?.into_iter().filter(|it| !it.1.perhaps.is_empty()) {
+        w.keep(ORDERS, id, Some(&Kept { perhaps: vec![], ..order }))?;
+    }
     let copy = it.row.as_ref().and_then(|it| it.copy.clone());
     keeps(w, thing, &Far { row: Some(Thing { copy, ..row }), ends: busy && it.begun, ..it })
 }
@@ -3447,4 +3480,140 @@ fn a_row_of_find_says_which_computer_it_is_when_that_is_another_one() {
     assert_eq!(stands_on(&row, here.id, &paired), " | on Mini");
     (row.on, row.ran, row.cloud) = (None, vec![], true);
     assert_eq!(stands_on(&row, here.id, &paired), " | in the cloud");
+}
+
+/// A helper on that computer that has begun there, with words for it on their way. Gives it, and the order with the words.
+#[cfg(test)]
+fn on_its_way(w: &mut Write, desk: &nova_model::Host) -> Result<(ThingId, Uuid)> {
+    use nova_model::{How, Kind};
+    let (space, boss, id) = (WorkspaceId::new(), ThingId::new(), ThingId::new());
+    let pick = Pick { agent: "a".into(), model: None, effort: None };
+    let row = |id, name: &str| Thing::new(id, space, Kind::Thread { pick: Some(pick.clone()) }, name.into(), 1);
+    w.put_thing(row(boss, "Till"))?;
+    let on = On { host: desk.clone(), nick: None, away: None, lost: false };
+    let home = Home { me: &w.thing(boss)?.unwrap(), space, on, repo: None };
+    let begin = Begin {
+        new: id,
+        name: "Count".into(),
+        pick: pick.clone(),
+        named: false,
+        part: None,
+        batch: None,
+        follows: None,
+        copy: false,
+    };
+    begins_there(w, &home, begin)?;
+    let helper = w.thing(id)?.unwrap();
+    assert!(say(w, &helper, ItemId::new(), "Count them.", &[], &Who::Agent(boss), How::Next)?);
+    let (start, words) = (orders_for(w, id)?[0].0, orders_for(w, id)?[1].0);
+    done(w, start, Outcome::Ok)?;
+    // It was put away there, as one is that has done its work, and comes back with new words.
+    let rests = Thing { settled: true, ..row(id, "Count") };
+    takes(w, desk.id, StartId::new(), FarNews { things: vec![rests], ..FarNews::default() })?;
+    let now = w.thing(id)?.unwrap();
+    assert_eq!((&*now.line, now.settled), ("On its way to Desk", false));
+    Ok((id, words))
+}
+
+/// A computer of the person, and a place for what is kept of it.
+#[cfg(test)]
+fn with_desk(does: impl FnOnce(&mut Write, &nova_model::Host) -> Result<()>) -> Result<()> {
+    let folder = tempfile::tempdir()?;
+    let mut store = nova_store::Store::open(&folder.path().join("nova.db"))?;
+    let desk = nova_model::Host {
+        id: HostId::new(),
+        name: "Desk".into(),
+        system: "windows".into(),
+        laptop: false,
+        made: None,
+        version: String::new(),
+    };
+    store.write(Keep::Soon, |w| does(w, &desk)).map(drop)
+}
+
+/// Since when that computer is away, as it is known here.
+#[cfg(test)]
+fn is_away(w: &mut Write, desk: &nova_model::Host, since: Option<Ms>) -> Result<()> {
+    each(w, desk.id, |it| (it.on.away != since).then(|| it.on.away = since))
+}
+
+/// A press on Stop while its words are on their way there. They have perhaps begun there, so its row says what comes of the
+/// press. Until 1 January it said that the helper rests, and when that computer went away right then it stood so for hours.
+/// Words that were written when nobody got there any more are only taken back, also when that computer is there again.
+#[test]
+fn a_stop_for_words_that_are_on_their_way_is_said() -> Result<()> {
+    with_desk(|w, desk| {
+        // Since when that computer is away as Stop is pressed: not at all, since after the words, and since long before them.
+        for (away, line, then) in [
+            (None, "Stopping", "Stopping"),
+            (Some(Ms::MAX), "Stops as soon as Desk is back", "Stopping"),
+            (Some(1), "", ""),
+        ] {
+            let (id, words) = on_its_way(w, desk)?;
+            is_away(w, desk, away)?;
+            perform(w, &Act::Stop { thing: id }, &Who::Me)?;
+            // As long as it is perhaps at work, it stands where whoever pressed sees what comes of it.
+            for (back, line) in [(false, line), (true, then)] {
+                let (now, works) = (w.thing(id)?.unwrap(), !line.is_empty());
+                let is = (&*now.line, now.busy(), now.settled);
+                assert_eq!(is, (line, works, !works), "away since {away:?}, and back: {back}");
+                is_away(w, desk, None)?;
+            }
+
+            // That computer never began with them, and says so.
+            let stop = orders_for(w, id)?.into_iter().find(|it| matches!(it.1.is, ToDo::Stop { .. })).unwrap().0;
+            done(w, stop, Outcome::Ok)?;
+            done(w, words, Outcome::No(no(NoCode::Late, STOPPED)))?;
+            assert!(!w.thing(id)?.unwrap().busy(), "away since {away:?}: nothing waits any more");
+        }
+        Ok(())
+    })
+}
+
+/// The same press, and that computer knows nothing of it any more. Nobody works there then, and the row says why.
+#[test]
+fn a_stop_makes_nobody_work_whom_that_computer_does_not_know() -> Result<()> {
+    with_desk(|w, desk| {
+        let (id, _) = on_its_way(w, desk)?;
+        perform(w, &Act::Stop { thing: id }, &Who::Me)?;
+        takes(w, desk.id, StartId::new(), FarNews { unknown: vec![id], ..FarNews::default() })?;
+        let now = w.thing(id)?.unwrap();
+        assert_eq!((&*now.line, now.busy()), ("Desk knows nothing of it any more", false));
+        Ok(())
+    })
+}
+
+/// Another one goes on here with its work, as `relay::ends` has it. Its row stays as that left it, whether Stop was pressed before
+/// or not: two at the same work would take two places, and nobody could put its session away for as long as Desk is gone. Also when
+/// Desk is back and says that it had those words: until 1 January it was at work then without end, for no row of it is heard.
+#[test]
+fn one_that_another_goes_on_for_stays_stopped() -> Result<()> {
+    with_desk(|w, desk| {
+        for pressed in [false, true] {
+            let (id, words) = on_its_way(w, desk)?;
+            is_away(w, desk, Some(Ms::MAX))?;
+            if pressed {
+                perform(w, &Act::Stop { thing: id }, &Who::Me)?;
+            }
+            assert!(stops_all(w, id)?);
+            w.change_thing(id, |it| (it.mark, it.line) = (Mark::Seen, nova_model::STOPPED.into()))?;
+            stays_as(w, id, true)?;
+            w.change_thing(id, |it| it.relay.to = Some(ThingId::new()))?;
+            let stays = |w: &Write, when: &str| -> Result<()> {
+                let now = w.thing(id)?.unwrap();
+                assert_eq!((&*now.line, now.busy()), (nova_model::STOPPED, false), "{when}, pressed: {pressed}");
+                Ok(())
+            };
+            stays(w, "Desk is away")?;
+            is_away(w, desk, None)?;
+            stays(w, "Desk is back")?;
+            done(w, words, Outcome::Ok)?;
+            stays(w, "Desk had its words")?;
+            for (order, _) in orders_for(w, id)? {
+                done(w, order, Outcome::Ok)?;
+            }
+            stays(w, "Desk has stopped it")?;
+        }
+        Ok(())
+    })
 }

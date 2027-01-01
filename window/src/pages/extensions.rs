@@ -11,18 +11,15 @@ use nova_model::carry::{Carried, Carries};
 use nova_model::{Ms, ThingId};
 use nova_pages::extension::{BY_SITE, Extension, OFFERS, Offer, covers, door, sign_in, unpack};
 use stencil_kit::MenuItem;
-use stencil_ui::{Document, Event, NodeId, ScrollBlock, ui};
+use stencil_ui::{Document, Event, NodeId, ui};
 use stencil_window::system::{OpenDialog, Pick};
 
 use super::{Pixels, icon, page, pixels, seen, start, web};
 use crate::control::{can, switch};
-use crate::float::{self, Under};
+use crate::float::{self, Ask, Under};
 use crate::nova::Nova;
-use crate::press::{Press, choice, drawn, item, press};
-use crate::signs::{
-    self,
-    boxed::{Of, boxed},
-};
+use crate::press::{choice, item, press};
+use crate::signs::boxed::{Of, boxed};
 use crate::start::Icon;
 
 const PIECE: &str = "extensions";
@@ -36,14 +33,10 @@ pub(super) struct Extensions {
     all: Vec<Extension>,
     /// Their own signs, by their keys.
     signs: HashMap<String, Pixels>,
-    /// The row that is open.
-    open: Option<String>,
-    /// What one can add shows.
-    adds: bool,
     /// What is on its way: the name of one of the four, or nothing for a file.
     comes: Option<&'static str>,
-    /// It came from a file and waits for a yes.
-    asks: Option<Extension>,
+    /// How many came until now. Each lies where the one before it lay.
+    reads: u32,
     /// The person said yes to these on the page of another computer of theirs, and whether each is on there. The first one
     /// is on its way while `carries`.
     next: VecDeque<(&'static Offer, bool)>,
@@ -97,7 +90,8 @@ pub(super) fn tells(nova: &Nova) {
 /// Beside the window, for they lie in files.
 pub(super) fn reads_signs(nova: &Nova) {
     let it = &seen(nova).extensions;
-    let new: Vec<_> = it.on().filter(|own| !it.signs.contains_key(&own.key)).map(|it| it.key.clone()).collect();
+    let new: Vec<_> =
+        it.all.iter().filter(|own| it.there && !it.signs.contains_key(&own.key)).map(|it| it.key.clone()).collect();
     if new.is_empty() {
         return;
     }
@@ -137,7 +131,8 @@ fn reads(nova: &mut Nova, name: &'static str, get: impl FnOnce(&Path) -> Result<
     if mine(nova).comes.is_some() {
         return;
     }
-    mine(nova).comes = Some(name);
+    let it = mine(nova);
+    (it.comes, it.reads) = (Some(name), it.reads + 1);
     let (to, post) = (folder(nova).join("new"), nova.post());
     std::thread::spawn(move || {
         let it = get(&to);
@@ -147,7 +142,7 @@ fn reads(nova: &mut Nova, name: &'static str, get: impl FnOnce(&Path) -> Result<
                 it if std::mem::take(&mut mine(n).carries) => came_over(n, it),
                 // Of these the person has read what they may do.
                 Ok(it) if !name.is_empty() => adds(n, it),
-                Ok(it) => mine(n).asks = Some(it),
+                Ok(it) => asks_file(n, it),
                 Err(why) => n.tell(why),
             }
             next(n);
@@ -187,7 +182,7 @@ fn fetches(nova: &mut Nova, offer: &'static Offer) {
     });
 }
 
-fn chooses(nova: &mut Nova) {
+pub fn chooses(nova: &mut Nova) {
     nova.choose(OpenDialog { pick: Pick::Both, ..OpenDialog::default() }, |n, all| {
         if let Some(from) = all.into_iter().next() {
             reads(n, "", move |to| unpack(&from, to));
@@ -201,7 +196,6 @@ fn adds(nova: &mut Nova, it: Extension) {
         return nova.tell(why);
     }
     nova.tell(format!("{name} is on. Open pages have it when they load again."));
-    (mine(nova).adds, mine(nova).asks) = (false, None);
 }
 
 fn puts(nova: &mut Nova, it: Extension) -> Result<(), String> {
@@ -272,8 +266,7 @@ pub fn takes_back(nova: &mut Nova, road: &str) {
 fn next(nova: &mut Nova) {
     let it = mine(nova);
     if let (Some((offer, _)), None) = (it.next.front().copied(), it.comes) {
-        // One from a file that waits for its yes lies where this one goes. That yes was for the other.
-        (it.carries, it.asks) = (true, None);
+        it.carries = true;
         fetches(nova, offer);
     }
 }
@@ -429,93 +422,85 @@ pub(super) fn whose<'a>(nova: &'a Nova, address: &str) -> Option<&'a str> {
 
 // In Connections.
 
-/// Whether its foot has a button for one more.
-pub fn more(nova: &Nova) -> bool {
-    seen(nova).extensions.there && !seen(nova).extensions.adds
+/// Those that the person has.
+pub fn all(nova: &Nova) -> &[Extension] {
+    let it = &seen(nova).extensions;
+    if it.there { &it.all } else { &[] }
 }
 
-pub fn offers(nova: &mut Nova) {
-    mine(nova).adds = true;
-    nova.later(|doc, _| {
-        if let Some(all) = drawn(doc, ".plug-extensions") {
-            doc.scroll_into_view(all, ScrollBlock::Start);
-        }
+/// Its own sign as soon as that is read, and before that the one of its kind.
+pub fn mark(doc: &mut Document, at: NodeId, nova: &Nova, key: &str) -> NodeId {
+    let picture = seen(nova).extensions.signs.get(key);
+    if picture.is_none() {
+        return boxed(doc, at, Of::Agents, Icon::Puzzle);
+    }
+    let mut place = NodeId::default();
+    let node = ui!(retain doc, at => <i ref={&mut place} class="site-icon"></i>);
+    picture.into_iter().for_each(|it| icon::shows(doc, place, it));
+    node
+}
+
+/// All that one can do with one of them.
+pub fn more(doc: &mut Document, at: NodeId, it: &Extension) -> NodeId {
+    let (Extension { key, name, may, not, .. }, on) = (it, it.on);
+    let its = || key.clone();
+    ui!(retain doc, at =>
+        <div class="centre-says">
+            <div class="connected-line"><span>"In use"</span>
+                {|doc: &mut Document, at| { let key = its(); switch(doc, at, &format!("uses-{key}"), &format!("{name} in use"), on, move |n| sets(n, &key, !on)) }}
+            </div>
+            if !may.is_empty() { <p>{may}</p> }
+            if !not.is_empty() { <p class="connected-when">{not}</p> }
+            <div class="centre-ways">{|doc: &mut Document, at| { let key = its(); can(doc, at, "remove", "Remove", move |n| removes(n, &key)) }}</div>
+        </div>
+    )
+}
+
+/// Those that one press brings and that are not here: the name, what it is for, and whether it is on its way.
+pub fn offered(nova: &Nova) -> Vec<(&'static str, &'static str, bool)> {
+    let it = &seen(nova).extensions;
+    let free = OFFERS.iter().filter(|offer| it.there && !it.all.iter().any(|own| own.name == offer.name));
+    free.map(|offer| (offer.name, offer.what.trim_end_matches('.'), it.comes == Some(offer.name))).collect()
+}
+
+/// What it may do is read before it comes.
+pub fn asks(nova: &mut Nova, name: &str) {
+    let Some(offer) = OFFERS.iter().find(|it| it.name == name) else { return };
+    nova.yes_or_no(Ask {
+        sign: Icon::Puzzle,
+        title: format!("Add {name}?"),
+        line: format!("{} {} {}", offer.what(), offer.may, offer.not()).trim().into(),
+        yes: "Add",
+        does: Box::new(move |n, yes| {
+            yes.leaves(n);
+            fetches(n, offer);
+        }),
+        ..Ask::default()
     });
 }
 
-pub fn rows(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
-    let it = &seen(nova).extensions;
-    let offers = OFFERS.iter().filter(|offer| it.adds && !it.all.iter().any(|own| own.name == offer.name));
-    ui!(retain doc, at =>
-        <div class="plug-extensions" role="group" aria-label="Extensions">
-            if it.there && (it.adds || !it.all.is_empty()) {
-                <h2 class="head plug-head">"Extensions"</h2>
-                for own in it.all.iter(), key = own.key.clone() {
-                    <div>{|doc: &mut Document, at| one(doc, at, own, it.open.as_ref() == Some(&own.key))}</div>
-                }
-                for offer in offers, key = offer.name {
-                    <div>{|doc: &mut Document, at| new(doc, at, offer.name, [&offer.what(), offer.may, &offer.not()], it.comes == Some(offer.name), "Add", press(move |n| fetches(n, offer)))}</div>
-                }
-                if let Some(it) = it.asks.as_ref() {
-                    <div>{|doc: &mut Document, at| new(doc, at, &it.name, ["", &it.may, &it.not], false, "Add it", press(|n| {
-                        if let Some(it) = mine(n).asks.take() { adds(n, it) }
-                    }))}</div>
-                }
-                if it.adds {
-                    <div class="centre-ends">
-                        <button id="extension-file" class="act bare need-quiet" aria-busy={(it.comes == Some("")).to_string()} on:click={press(chooses)}>"From a file"</button>
-                        <button id="extension-none" class="act bare need-quiet" on:click={press(|n| (mine(n).adds, mine(n).asks) = (false, None))}>"Not now"</button>
-                    </div>
-                }
+/// This computer can run them.
+pub fn runs(nova: &Nova) -> bool {
+    seen(nova).extensions.there
+}
+
+/// It came from a file. What it may do is read before it is added.
+fn asks_file(nova: &mut Nova, it: Extension) {
+    let reads = mine(nova).reads;
+    nova.yes_or_no(Ask {
+        sign: Icon::Puzzle,
+        title: format!("Add {}?", it.name),
+        line: format!("{} {}", it.may, it.not).trim().into(),
+        yes: "Add",
+        by_itself: true,
+        does: Box::new(move |n, yes| {
+            yes.leaves(n);
+            // Another one lies there by now, and this yes was not for it.
+            if mine(n).reads != reads {
+                return n.tell("Another extension came meanwhile. Choose the file again.");
             }
-        </div>
-    )
-}
-
-/// One that can be added: what it may do stands there before.
-fn new(
-    doc: &mut Document,
-    at: NodeId,
-    name: &str,
-    says: [&str; 3],
-    comes: bool,
-    words: &'static str,
-    yes: Press,
-) -> NodeId {
-    ui!(retain doc, at =>
-        <div class="plug-row" role="group" aria-label={name}>
-            <div class="plug-line plug-offer">
-                <i class="plug-mark">{|doc: &mut Document, at| boxed(doc, at, Of::Agents, Icon::Puzzle)}</i>
-                <span class="plug-what"><b>{name}</b>for says in says.iter().filter(|it| !it.is_empty()), key = says.to_string() { <span>{*says}</span> }</span>
-                if comes { <span>{|doc: &mut Document, at| signs::waits(doc, at)}</span> }
-                else { <button class="act bare plug-no" aria-label={format!("{words}, {name}")} on:click={Press::clone(&yes)}>{words}</button> }
-            </div>
-        </div>
-    )
-}
-
-fn one(doc: &mut Document, at: NodeId, it: &Extension, open: bool) -> NodeId {
-    let (Extension { key, name, may, not, .. }, on) = (it, it.on);
-    let says = if on { may } else { "Off" };
-    let its = || key.clone();
-    ui!(retain doc, at =>
-        <div id={format!("extension-{key}")} class="row-of plug-row" class:open={open} role="group" aria-label={format!("{name}, {says}")}>
-            <div class="plug-line">
-                <button class="entry plug-entry" aria-expanded={open.to_string()} aria-label={format!("{name}, {says}")}
-                    on:click={press({ let key = its(); move |n| mine(n).open = (!open).then(|| key.clone()) })}>
-                    <i class="plug-mark">{|doc: &mut Document, at| boxed(doc, at, Of::Agents, Icon::Puzzle)}</i>
-                    <span class="plug-what"><b class:fades={!open}>{name}</b><span class:fades={!open}>{says}</span></span>
-                </button>
-            </div>
-            {|doc: &mut Document, at| crate::unroll::rolls(doc, at, open, |doc, at| ui!(retain doc, at =>
-                <div class="entry-more plug-more"><div class="centre-says">
-                    <div class="connected-line"><span>"In use"</span>
-                        {|doc: &mut Document, at| { let key = its(); switch(doc, at, &format!("uses-{key}"), &format!("{name} in use"), on, move |n| sets(n, &key, !on)) }}
-                    </div>
-                    if !not.is_empty() { <p class="connected-when">{not}</p> }
-                    <div class="centre-ways">{|doc: &mut Document, at| { let key = its(); can(doc, at, "remove", "Remove", move |n| removes(n, &key)) }}</div>
-                </div></div>
-            ))}
-        </div>
-    )
+            adds(n, it);
+        }),
+        ..Ask::default()
+    });
 }

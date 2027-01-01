@@ -1,6 +1,6 @@
 //! Both kinds of window use the same offer, connection and retry rules.
 use crate::{
-    exchange::{Handle, refused},
+    exchange::{Handle, Unpaired, refused},
     wire::{self, ALPN, gone},
 };
 use iroh::{
@@ -29,6 +29,9 @@ use tokio::{
 pub(crate) const WELCOME: Duration = Duration::from_secs(30);
 /// A line that is back so soon was never away for the person who looks.
 pub(crate) const PATIENCE: Duration = Duration::from_secs(2);
+/// So long a line has at least to answer when it is asked whether it is still good. It can have become slower in just that
+/// moment, or its first packets get lost in a new network.
+const ANSWERS: Duration = Duration::from_millis(500);
 /// After so long a dial gets a second one beside it.
 pub(crate) const SPARE: Duration = Duration::from_secs(3);
 pub(crate) const JOIN_LIMIT: Duration = Duration::from_secs(180);
@@ -119,7 +122,7 @@ pub(crate) fn watch(peer: &Connection, stale: impl FnOnce(&Connection) + Send + 
             // A paired host just called us. It may have restarted, or only changed networks.
             // Give the old line a chance to answer without extending an earlier deadline.
             if awake {
-                let until = now + (2 * rtt).max(Duration::from_millis(150));
+                let until = now + (2 * rtt).max(ANSWERS);
                 let until = pending.map_or(until, |(end, _, _, _)| until.min(end));
                 pending = Some((until, now, confirmed.or(selected), acks));
             }
@@ -165,6 +168,31 @@ pub(crate) fn watch(peer: &Connection, stale: impl FnOnce(&Connection) + Send + 
     #[cfg(target_arch = "wasm32")]
     wasm_bindgen_futures::spawn_local(watch);
     reader
+}
+
+/// Whether the other end still answers on a line that nobody reads on. It is asked once, and nothing goes on at rest.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) async fn answers_on(peer: &Connection) -> bool {
+    if peer.max_datagram_size().is_none() {
+        return true; // An earlier one cannot be asked.
+    }
+    let acks = || {
+        let rx = peer.stats().frame_rx;
+        rx.acks + rx.path_acks
+    };
+    let rtt = peer.paths().iter().find(|p| p.is_selected()).map_or(Duration::from_secs(1), |p| p.rtt());
+    let (before, until) = (acks(), Instant::now() + (2 * rtt).max(ANSWERS));
+    while peer.close_reason().is_none() && Instant::now() < until {
+        // One of them can be lost on a way that is good.
+        if peer.send_datagram(Default::default()).is_err() {
+            return true;
+        }
+        sleep((rtt / 3).clamp(Duration::from_millis(25), Duration::from_millis(500))).await;
+        if acks() != before {
+            return true;
+        }
+    }
+    false
 }
 
 /// Whoever is left behind in the middle of the greeting calls again at once.
@@ -478,10 +506,14 @@ pub(crate) async fn enter<F: Future<Output = io::Result<()>>>(
                 Err(error) => {
                     let retry = match peer.close_reason() {
                         Some(ConnectionError::TimedOut | ConnectionError::Reset) => true,
-                        // The door closes a spent offer before sending a challenge. Once the proof
-                        // may have gone out, keep the original error and the pending grant.
                         Some(ConnectionError::ApplicationClosed(close))
-                            if !prepared && close.error_code.into_inner() == 1 =>
+                            if offer.is_some() && close.reason == wire::SPENT =>
+                        {
+                            return Err(Unpaired::Spent.into());
+                        }
+                        // It says no, and not why. What is pending stays: the proof may have gone out.
+                        Some(ConnectionError::ApplicationClosed(close))
+                            if offer.is_some() && close.error_code.into_inner() == 1 =>
                         {
                             return Err(refused(()));
                         }

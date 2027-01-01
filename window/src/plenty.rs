@@ -64,7 +64,7 @@ fn is_in(s: &Screen, agent: &str, id: &str) -> Option<bool> {
     s.window.nova.desk.accounts(0, agent)?.get(id)?.signed_in
 }
 
-fn server(service: &services::Service) -> Option<Server> {
+pub fn server(service: &services::Service) -> Option<Server> {
     let Way::At(url) = service.way else { return None };
     Some(Server {
         id: ServerId::new(),
@@ -214,7 +214,7 @@ fn connections(s: &mut Screen) {
 }
 
 fn kind(s: &Screen, name: &str) -> NodeId {
-    s.one(&format!(".plugs [role=\"group\"][aria-label=\"{name}\"]"))
+    s.one(&format!(".shop [role=\"group\"][aria-label=\"{name}\"]"))
 }
 
 #[test]
@@ -224,25 +224,26 @@ fn ten_agents_say_who_works_and_name_their_accounts_in_one_line() {
     // With other computers of one's own the agents stand under where they work, and all of them are in the list.
     let says = s.each("[id^=\"program-\"]").join("\n");
     assert!(!says.contains("Signed in"), "the tick says it: {says}");
-    // The head over it and its button say it to the eye, and its label to who hears it.
-    assert!(!says.contains("Not signed in") && !s.all("#wants-sign-in").is_empty(), "{says}");
+    // Only who needs it says so, on top and with its button. Whoever hears the page has it in the label.
+    assert_eq!((says.matches("Not signed in").count(), s.all("[id^=\"need-program-\"]").len()), (1, 1), "{says}");
     let labels = s.all("[id^=\"program-\"]").into_iter().filter_map(|it| s.window.ui.attr(it, "aria-label"));
     let labels: Vec<_> = labels.map(|it| it.text().unwrap().into_owned()).collect();
     assert_eq!(labels.iter().filter(|it| it.contains(", not signed in, needs you")).count(), 1, "{labels:?}");
     assert_eq!((says.matches("Claude Code").count(), says.matches("Codex").count()), (1, 1), "{says}");
-    assert!(says.contains(&format!("{WORK}, 3 more accounts, 1 signed out")), "{says}");
-    assert!(says.contains("Work, 1 more account"), "{says}");
+    // The line has only what is unusual. Whose accounts they are is heard, and read where it is open.
+    assert!(labels.iter().any(|it| it.contains(&format!("{WORK}, 3 more accounts, 1 signed out"))), "{labels:?}");
+    assert!(labels.iter().any(|it| it.contains("Work, 1 more account")), "{labels:?}");
     let heard = s.window.ui.attr(s.one("#program-2"), "aria-label").unwrap().text().unwrap().into_owned();
     assert!(heard.contains(", signed in"), "who does not see the tick hears it: {heard}");
     for at in SIZES {
         size(&mut s, at);
-        one_edge(&mut s, "[id^=\"program-\"] .plug-what b", 10);
-        one_edge(&mut s, "[id^=\"program-\"] .plug-end > .ico", 9);
-        whole(&mut s, "[id^=\"program-\"] .plug-what b");
+        one_edge(&mut s, ".shop-line[id^=\"program-\"] b", 10);
+        one_edge(&mut s, ".shop-line[id^=\"program-\"] .shop-sign", 10);
+        whole(&mut s, "[id^=\"program-\"] b");
     }
     size(&mut s, SIZES[0]);
-    whole(&mut s, "[id^=\"program-\"] .plug-what span");
-    reached_by_key(&mut s, "[id^=\"program-\"] button");
+    whole(&mut s, "[id^=\"program-\"] span");
+    reached_by_key(&mut s, ".shop-line[id^=\"program-\"], [id^=\"need-program-\"] button");
 }
 
 #[test]
@@ -344,28 +345,31 @@ fn many_plans_have_one_number_each_and_one_name_for_each_maker() {
 fn twelve_services_and_four_computers_say_only_what_is_unusual() {
     let mut s = everybody();
     connections(&mut s);
-    let says = s.says(".plugs");
+    let says = s.says(".shop");
     assert!(!says.contains("Awake"), "the tick says it: {says}");
     assert_eq!(says.matches("Agents may change things").count(), 1, "{says}");
     assert_eq!(says.matches("Linear").count(), 1, "what one has is not offered once more: {says}");
-    let computers = "#this-computer .plug-what b, [id^=\"computer-\"] .plug-what b";
+    let computers = "#this-computer b, [id^=\"computer-\"] b";
     for at in SIZES {
         size(&mut s, at);
-        one_edge(&mut s, "[id^=\"server-\"] .plug-what b", 12);
-        one_edge(&mut s, "[id^=\"server-\"] .plug-end > .ico", 12);
+        one_edge(&mut s, "[id^=\"server-\"] b", 12);
+        one_edge(&mut s, "[id^=\"server-\"] .shop-sign", 12);
         one_edge(&mut s, computers, 4);
-        whole(&mut s, "[id^=\"server-\"] .plug-what b");
-        let [left, _, room, _] = s.rect(s.one(".set"));
-        for it in s.all(".plug-row, .plug-line .act") {
+        whole(&mut s, "[id^=\"server-\"] b");
+        let [left, _, room, _] = s.rect(s.one(".shop-yours"));
+        let [other, _, side, _] = s.rect(s.one(".shop-side"));
+        for it in s.all(".shop-line, .shop-need, .shop-need .act") {
             let [x, _, w, _] = s.rect(it);
+            let (left, room) = if s.window.ui.matches(it, ".shop-side *") { (other, side) } else { (left, room) };
             assert!(x >= left && x + w <= left + room, "at {at:?}: {}", s.window.ui.text_content(it));
         }
     }
-    for at in &SIZES[..2] {
-        size(&mut s, *at);
-        whole(&mut s, computers);
-    }
-    reached_by_key(&mut s, "[id^=\"server-\"] button, #this-computer button, [id^=\"computer-\"] button");
+    // A name that is longer than the left side ends softly there, and is whole where that computer is open.
+    size(&mut s, SIZES[0]);
+    s.opens("#computer-1");
+    assert_eq!(s.says(".shop-of h2"), "Studio with the two large screens");
+    whole(&mut s, ".shop-of h2");
+    reached_by_key(&mut s, "[id^=\"server-\"], #this-computer, [id^=\"computer-\"]");
 }
 
 /// Brings the first of these to the upper edge of what scrolls.
@@ -381,7 +385,7 @@ fn pictures_of_ten_agents() {
     connections(&mut s);
     for at in SIZES {
         size(&mut s, at);
-        to(&mut s, ".plugs [aria-label=\"Agents\"], .plugs [aria-label=\"Works here\"]");
+        to(&mut s, ".shop [aria-label=\"Agents\"], .plugs [aria-label=\"Works here\"]");
         s.shots("plenty-agents", &[at], 400.0);
     }
 }
@@ -437,7 +441,7 @@ fn pictures_of_twelve_services_and_four_computers() {
     for at in SIZES {
         size(&mut s, at);
         for (name, of) in [("services", "Services"), ("computers", "Computers")] {
-            to(&mut s, &format!(".plugs [aria-label=\"{of}\"]"));
+            to(&mut s, &format!(".shop [aria-label=\"{of}\"]"));
             s.shots(&format!("plenty-{name}"), &[at], 400.0);
         }
     }

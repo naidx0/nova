@@ -362,7 +362,7 @@ impl Area for Foot {
         }
         (self.roomy, self.plug, self.open) = (roomy, plug, open);
         let over = nova.desk.over() == Over::Settings;
-        let (settings, usage) = (over && !plug, nova.desk.front() == View::Usage && !over);
+        let (settings, usage) = (over, nova.desk.front() == View::Usage && !over);
         let mark = control::cards::mark(nova);
         let road = front(nova);
         let mut numbers = nova.desk.numbers(nova.see::<Busy>().of(road));
@@ -377,12 +377,12 @@ impl Area for Foot {
                 }}>
                 <div id="foot-ways" class="foot-yours" class:longer={setup::says(nova)}>
                 <button id="settings" class="icon mid" class:on={settings} title="Settings" aria-label={match mark { Some(Mark::Calls) => "Settings, something needs you", Some(Mark::Open) => "Settings, not all is set up", None => "Settings" }}
-                    aria-pressed={settings.to_string()} on:click={press(|n| control::come(n, false))}>
+                    aria-pressed={settings.to_string()} on:click={press(|n| control::come(n))}>
                     <i:settings/>
                     if let Some(mark) = mark { <i class="step-mark" class:calls={mark == Mark::Calls} class:open={mark == Mark::Open}></i> }
                 </button>
                 <button id="connections" class="icon mid" class:on={plug} title="Connections" aria-label="Connections"
-                    aria-pressed={plug.to_string()} on:click={press(|n| control::come(n, true))}>
+                    aria-pressed={plug.to_string()} on:click={press(|n| control::open(n, control::List::Connected))}>
                     <i:plug/>
                 </button>
                 <button id="usage" class="icon mid" class:on={usage} title={words::USAGE} aria-label={words::USAGE}

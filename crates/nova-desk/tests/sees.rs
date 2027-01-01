@@ -1008,6 +1008,47 @@ fn work_that_stands_together_is_a_line_for_each_step() {
     assert_eq!(w.sees(), all);
 }
 
+/// Who reads further up and leaves finds what they read when they come back, as if they had stayed (130). Who read the end finds
+/// the work folded.
+#[test]
+fn the_work_that_somebody_was_reading_stands_when_they_come_back() {
+    for above in [true, false] {
+        let mut w = World::new(1);
+        let (t, other) = (w.thread(0, "Till"), w.thread(0, "Other"));
+        w.app.desk.go(View::Thing(t));
+        w.act();
+        w.app.desk.typed(t, "Mend it");
+        w.app.desk.send(t, None);
+        w.rest();
+        let run = Some(RunId(w.all[0].id()));
+        let add = |w: &mut World, body| {
+            let item = w.all[0].item(t, run, body);
+            w.all[0].write(vec![], vec![item]);
+            w.rest();
+        };
+        add(&mut w, call(Tool::Write, "a.ts", None));
+        add(&mut w, call(Tool::Write, "b.ts", None));
+        // The window says from where on it is read, which row is on top, and whether that is further up.
+        let from = w.app.desk.stands_from(t, 1).unwrap();
+        w.app.desk.stand(t, from.min(1));
+        w.app.desk.reads_above(t, above);
+        w.app.desk.hand_at(t, if above { Hand::Above } else { Hand::Away });
+        w.app.desk.on_top(t, 1);
+        w.rest();
+        let read = w.app.desk.row_ids(t).nth(1).unwrap().0;
+        w.app.desk.go(View::Thing(other));
+        w.rest();
+        add(&mut w, call(Tool::Write, "c.ts", None));
+        add(&mut w, Body::Words { text: "It is mended.".into(), done: true });
+        add(&mut w, Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
+        w.app.desk.go(View::Thing(t));
+        w.rest();
+        let folds = w.rows(t).iter().filter(|it| matches!(it, Is::Fold { .. })).count();
+        let stands = w.app.desk.row_ids(t).any(|it| it.0 == read);
+        assert_eq!((folds, stands), if above { (0, true) } else { (1, false) }, "{above}: {:?}", w.rows(t));
+    }
+}
+
 /// "Nothing folds after finishing" was wrong (99, #743). Until 0.0.11 it folded with the next message; now the window can put it away
 /// with its end, and it is folded for whoever comes back later.
 #[test]
@@ -4183,9 +4224,12 @@ fn an_answer_says_what_it_took_and_who_gave_it() {
     );
     put(&mut w, words("One more."));
     put(&mut w, Body::Ended(Ended { why: Why::Stopped, took: 1_000, ..Ended::default() }));
-    let bare = w.app.desk.told(t, last + 1).unwrap();
+    // The row under it says how it ended, and has the rest of it in the same line (decided 64).
+    assert!(matches!(w.rows(t)[last + 2], Is::End(_)));
+    assert_eq!(w.app.desk.told(t, last + 1), None);
+    let bare = w.app.desk.told(t, last + 2).unwrap();
     assert_eq!((bare.wrote, bare.read, bare.model), (None, None, None), "nobody makes one up");
-    assert_eq!((bare.says_took, bare.end), (true, None), "the row under it does");
+    assert_eq!((bare.says_took, bare.end), (true, None), "that row does");
 }
 
 /// "Done in 27 s" with its sign stands at the end of work. A short answer keeps its quiet line, also when it was thought over
@@ -7729,8 +7773,9 @@ fn what_was_looked_for_is_known_as_that_on_every_way_to_search() {
     }
 }
 
+/// It stays where its new tab stood, and that is before the first page (decided 116).
 #[test]
-fn a_new_page_stands_behind_the_pages_that_are_there() {
+fn a_new_page_stands_before_the_pages_that_are_there() {
     let mut w = World::new(1);
     for site in ["one", "two", "three"] {
         w.press("Ctrl+t");
@@ -7739,7 +7784,7 @@ fn a_new_page_stands_behind_the_pages_that_are_there() {
         w.app.desk.send(new, None);
         w.rest();
     }
-    assert_eq!(w.tabs()[1], ["one.example", "two.example", "three.example"]);
+    assert_eq!(w.tabs()[1], ["three.example", "two.example", "one.example"]);
 }
 
 #[test]
@@ -11074,6 +11119,35 @@ fn ctrl_w_closes_the_half_that_one_is_in() {
     assert_eq!(w.tabs(), [vec![words::NEW], vec![]]);
 }
 
+/// Agents stand at the left and pages at the right, and a new tab stands between them. So it has its place on either side.
+#[test]
+fn a_new_tab_stays_where_it_stood_whatever_it_becomes() {
+    let web = |url: &str| Kind::Page { url: url.into(), profile: Profile::Mine };
+    for talks in [0, 2] {
+        let mut w = World::new(1);
+        for name in ["a", "b"].iter().take(talks) {
+            let it = w.thread(0, name);
+            w.app.desk.go(View::Thing(it));
+            w.app.desk.keep_tab(View::Thing(it));
+        }
+        for url in ["https://one.example", "https://two.example"] {
+            let page = w.app.desk.new_tab(Strip::Browser);
+            w.app.desk.start(page, web(url), url);
+        }
+        w.rest();
+        for kind in [web("https://new.example"), Kind::Terminal { shell: None }] {
+            let new = w.app.desk.new_tab(Strip::Agent);
+            w.rest();
+            let at = |w: &World, view| w.app.desk.tabs().iter().position(|it| it.main == view);
+            let stood = at(&w, View::New(new));
+            assert!(stood.is_some());
+            w.app.desk.start(new, kind.clone(), "new");
+            w.rest();
+            assert_eq!(at(&w, View::Thing(new)), stood, "{kind:?} with {talks} sessions");
+        }
+    }
+}
+
 #[test]
 fn a_half_beside_a_page_can_become_anything_and_a_page_where_it_is() {
     let mut w = World::new(1);
@@ -12977,6 +13051,19 @@ fn nova_does_with_my_tabs_what_i_would_do() {
     w.nova_does(Deed::Beside, None, None, "");
     assert_eq!((w.panes().len(), matches!(w.app.desk.front(), View::New(_))), (2, true));
     assert!(!w.nova_does(Deed::Beside, Some(shop), Some(shop), "").0);
+}
+
+/// The connections are a page of their own, so Nova shows that and closes that, and no settings come with it. (decided 93)
+#[test]
+fn nova_shows_the_connections_as_the_page_that_they_are() {
+    let mut w = World::new(1);
+    let shop = w.thread(0, "Shop");
+    w.app.desk.go(View::Thing(shop));
+    let (ok, said) = w.nova_does(Deed::Show, None, None, "connections");
+    assert!(ok && said.starts_with("Done. In front: Connections."), "{said}");
+    assert_eq!((w.app.desk.over(), w.app.desk.front()), (Over::Nothing, View::Connections));
+    assert!(w.nova_does(Deed::Close, None, None, "connections").0);
+    assert_eq!((w.app.desk.front(), w.app.desk.tabs().len()), (View::Thing(shop), 1));
 }
 
 /// "Open me a new tab", "close this", "close all but this one", said while its talk lies over the window: "this" is what
@@ -16293,6 +16380,25 @@ fn nova_has_no_hand_in_the_tab_where_i_let_a_service_in() {
     assert_eq!(w.app.desk.front(), View::Thing(a));
 }
 
+/// The page Connections is not kept, as an older Nova does not know it. All else is, also while it is in front.
+#[test]
+fn the_page_connections_takes_no_tab_with_it_over_a_restart() {
+    let mut w = World::new(1);
+    let (a, b) = (w.thread(0, "a"), w.thread(0, "b"));
+    w.app.desk.go(View::Connections);
+    w.rest();
+    w.app.desk.go(View::Thing(a));
+    w.app.desk.go(View::Thing(b));
+    assert!(w.app.desk.has_tab(View::Connections));
+    w.rest();
+    w.app.flush();
+    w.app.die();
+    w.rest();
+    assert!(!w.app.desk.has_tab(View::Connections));
+    assert!(w.app.desk.has_tab(View::Thing(a)) && w.app.desk.has_tab(View::Thing(b)));
+    assert_eq!(w.app.desk.front(), View::Thing(b), "what was in front");
+}
+
 /// Signed out and in again at once: the address comes before the engine has said that it knows of either.
 #[test]
 fn a_browser_return_that_is_faster_than_the_row_is_not_lost_and_one_that_was_cancelled_never_opens() {
@@ -16327,7 +16433,7 @@ fn a_browser_return_that_is_faster_than_the_row_is_not_lost_and_one_that_was_can
     let d = &mut w.app.desk;
     let asked = |d: &mut Desk| {
         let all = d.take().into_iter().filter_map(|out| match out {
-            Out::Say { up: Up::Get { id, get: Get::Server(AskServer::SignIn { .. }) }, .. } => Some(id),
+            Out::Say { up: Up::Get { id, get: Get::Server(servers::AskServer::SignIn { .. }) }, .. } => Some(id),
             _ => None,
         });
         all.collect::<Vec<_>>()[0]
@@ -16348,6 +16454,57 @@ fn a_browser_return_that_is_faster_than_the_row_is_not_lost_and_one_that_was_can
     d.hear(&road(0), answer(third));
     d.do_server(DoServer::SignOut { id });
     assert!(d.take_visit().is_none(), "cancelled before the browser was there");
+}
+
+/// The page Connections says at the line of a service why nobody could sign in. A note over it says the same once more, and what
+/// else stands down there does not show. Elsewhere it is news. (decided 93)
+#[test]
+fn why_a_sign_in_failed_is_no_note_over_the_page_that_says_it() {
+    let mut w = World::new(1);
+    let why = "It has no sign-in for Nova, so it needs a key.";
+    let id = ServerId::new();
+    let row = Server {
+        id,
+        rev: 0,
+        name: "Fruit".into(),
+        reach: servers::Reach::Address("https://fruit.invalid/mcp".into()),
+        keys: vec![],
+        login: Some(servers::Login::Needed),
+        on: true,
+        not_in: vec![],
+        works: servers::Works::No(why.into()),
+        tools: vec![],
+        mail: None,
+        agents: false,
+        inbox: false,
+        thinks: false,
+        writes: false,
+        presses: false,
+        apart: false,
+        brings: vec![],
+        trying: None,
+        loading: false,
+        made: 1,
+    };
+    w.all[0].write(vec![Fact::Server(row)], vec![]);
+    w.rest();
+    let mut fails = |view: View| {
+        let d = &mut w.app.desk;
+        d.go(view);
+        _ = d.take();
+        d.sign_in(id, &road(0));
+        let is = |out| match out {
+            Out::Say { up: Up::Get { id, get: Get::Server(servers::AskServer::SignIn { .. }) }, .. } => Some(id),
+            _ => None,
+        };
+        let asked = d.take().into_iter().find_map(is).unwrap();
+        d.hear(
+            &road(0),
+            Down::Got { id: asked, got: Err(nova_model::No { code: nova_model::NoCode::Failed, words: why.into() }) },
+        );
+        d.take().into_iter().filter(|out| matches!(out, Out::Show(Show::Note(_)))).count()
+    };
+    assert_eq!([fails(View::Connections), fails(View::Usage)], [0, 1]);
 }
 
 /// The numbers of the questions that would add something.

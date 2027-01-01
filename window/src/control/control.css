@@ -30,6 +30,7 @@
 .set-finds input { flex: 1; min-width: 0; height: 100%; font: var(--row-name); color: var(--words); caret-color: var(--words); }
 .set-finds input::placeholder { color: var(--words3); }
 .set-list.on { font: var(--name); }
+#to-connections .ico:not(.set-mark) { width: 14px; height: 14px; margin-left: auto; color: var(--words3); }
 .set-count { margin-left: auto; padding-left: 8px; color: var(--words3); font: var(--second); }
 /* "Set up": one card is wide, it is the next press, and the others stand under it, as many beside each other as fit. */
 .cards { display: grid; gap: 12px; padding-top: 6px; }
@@ -78,12 +79,14 @@
   .set-head.on-ribbon { position: relative; align-items: flex-end; height: 148px; margin: 12px 0 0 -28px; padding: 0 0 20px 38px; color: #f5f5f5; }
   /* The cards stand under it from edge to edge. */
   .set .cards { margin-left: -28px; }
+  /* It leaves where the sheet ends. */
+  .on-ribbon > .ribbon { right: -12px; }
   .on-ribbon > h2 { position: relative; flex: none; }
   .on-ribbon > .icon { position: absolute; top: 8px; right: 8px; color: #f5f5f5; }
 }
 @container set (max-height: 479.9px) { .on-ribbon > .ribbon { display: none; } }
-@container set (min-height: 480px) and (min-width: 800px) { .set-head.on-ribbon { margin: 16px -4px 0 -24px; padding-left: 34px; } .set .cards { margin: 0 -4px 0 -24px; } }
-@container set (min-height: 480px) and (max-width: 560px) { .set-head.on-ribbon { margin: 8px 0 0 -18px; padding-left: 28px; } .set .cards { margin-left: -18px; } .on-ribbon > .icon { top: 4px; right: 4px; } }
+@container set (min-height: 480px) and (min-width: 800px) { .set-head.on-ribbon { margin: 16px -4px 0 -24px; padding-left: 34px; } .on-ribbon > .ribbon { right: -16px; } .set .cards { margin: 0 -4px 0 -24px; } }
+@container set (min-height: 480px) and (max-width: 560px) { .set-head.on-ribbon { margin: 8px 0 0 -18px; padding-left: 28px; } .on-ribbon > .ribbon { right: -8px; } .set .cards { margin-left: -18px; } .on-ribbon > .icon { top: 4px; right: 4px; } }
 /* What goes on fades, above as in a talk. The first row begins below that and the last one has as much air, so nothing fades that is all there. */
 .set .centre-scroll { width: auto; margin: 4px -12px 0 -40px; padding: 0 12px 0 40px; scroll-padding: 24px 0; mask-image: linear-gradient(to bottom, transparent, #000 6px, #000 calc(100% - 24px), transparent); scroll-timeline-name: --set; animation: goes-up both; animation-timeline: --set; }
 /* The thumb has the air at the right for itself. Further down it fades above, too. */
@@ -976,6 +979,14 @@
 .mail-earlier.mine.opens .row.mail-old { padding-left: calc(22% + 14px); }
 .mail-earlier.mine .mail-was { max-width: 78%; margin: 0 0 14px auto; padding: 8px 14px 10px; border-radius: 18px; background: var(--pressed); }
 .mail-ask { padding: 10px 0; }
+.came-under { padding-left: 40px; }
+.came-with { display: flex; flex-wrap: wrap; gap: 6px; }
+.came-with:empty { display: none; }
+.mail-was .came-with { padding-top: 10px; }
+.act.came-file { max-width: 100%; height: auto; min-height: 32px; padding-top: 5px; padding-bottom: 5px; gap: 8px; text-align: left; white-space: normal; }
+.came-file .ico { flex: none; }
+.came-name { min-width: 0; overflow-wrap: anywhere; }
+.came-size { flex: none; font: var(--second); color: var(--words3); }
 .mail-bubbles { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; padding: 8px 0 14px; }
 .mail-place { display: contents; }
 .mail-bubble { max-width: 78%; padding: 8px 14px; border-radius: 18px; background: var(--raised); }
@@ -1102,20 +1113,20 @@
   .mail-offer .mail-words { grid-column: 2 / 3; grid-row: 2; }
   .icon.mail-box { top: 17px; }
   .mail-acts { top: 13px; }
-  .mail-row:not(.here) > .mail-acts .mail-ways .act { width: 34px; padding: 0; justify-content: center; }
-  .mail-row:not(.here) > .mail-acts :is(.mail-way > span, .mail-ways kbd) { display: none; }
-  .mail-row:not(.here) > .mail-acts .mail-way .ico { display: block; }
+  :is(.mail-row:not(.here), .aside .mail-row) > .mail-acts .mail-ways .act { width: 34px; padding: 0; justify-content: center; }
+  :is(.mail-row:not(.here), .aside .mail-row) > .mail-acts :is(.mail-way > span, .mail-ways kbd) { display: none; }
+  :is(.mail-row:not(.here), .aside .mail-row) > .mail-acts .mail-way .ico { display: block; }
   /* What the chosen one can be told stands under it, with the answer in its words. */
-  .mail-row:not(.here) > .mail-acts > .act:not([data-does="back"]) { display: none; }
+  :is(.mail-row:not(.here), .aside .mail-row) > .mail-acts > .act:not([data-does="back"]) { display: none; }
   .mail:not(.marking) .mail-row.here { border-radius: var(--r-row); background: var(--chosen); }
   .mail-row.here:has(> .mail-one:focus-visible) { outline: 2px solid var(--words3); }
   .mail-row.here > .mail-one:focus-visible { outline: 0; }
-  .mail-row.here > .mail-acts { position: static; padding: 0 6px 8px 38px; background: none; animation: appears var(--comes) var(--lands); }
+  .inbox:not(.aside) .mail-row.here > .mail-acts { position: static; padding: 0 6px 8px 38px; background: none; animation: appears var(--comes) var(--lands); }
   .mail-in { padding: 10px 14px 72px; }
 }
 /* There they would lie over the middle of the line, where one presses to read it. */
 @container pane (max-width: 480px) {
-  .mail-row:not(.here) > .mail-acts { display: none; }
+  :is(.mail-row:not(.here), .aside .mail-row) > .mail-acts { display: none; }
 }
 
 /* The same beside a session: over its box, and in its side. It has one head, and its lines have all the rest. */
@@ -1128,19 +1139,22 @@
 .small-find > .types { height: 32px; }
 .small .mail-in { padding: 0 14px 14px; }
 .small:not(.aside) .mail-goes-back { order: -1; }
-/* At the side the list stays in sight over what is read, and beside it where both have the room: so one goes from letter to
-   letter. Its lines go by its own room. */
-.aside .mail-reads { flex-direction: column; --cols: 20px minmax(0, 1fr) auto; }
-.aside .mail-reads > .mail-table { display: flex; flex: 0 0 38%; height: auto; min-height: 0; container: pane / inline-size; }
-.aside .mail-side { flex: 1; width: 100%; min-height: 0; height: auto; box-shadow: inset 0 1px var(--under); }
+/* At the side the list has all of it, and what is read comes over it and goes again: so the list stands where it stood. */
+.aside .mail-reads { --cols: 20px minmax(0, 1fr) auto; }
+.aside .mail-reads > .mail-table { display: flex; flex: 1; width: 100%; }
+.aside .mail-side { position: absolute; inset: 0; width: 100%; box-shadow: none; }
+.aside .mail-side .table-edge, .aside .mail-goes-back { display: none; }
 .aside .mail-in { padding-top: 6px; }
-@starting-style { .aside .mail-side { transform: translateY(100%); } }
-.aside .mail-side.bye { top: 38%; bottom: 0; width: 100%; transform: translateY(100%); }
-@container pane (min-width: 640px) {
-  .aside .mail-reads { flex-direction: row; }
-  .aside .mail-reads > .mail-table { flex: 0 0 280px; height: 100%; }
-  .aside .mail-side { width: auto; min-width: 0; height: 100%; box-shadow: inset 1px 0 var(--under); }
-}
+/* One line is as high as the other, chosen or not: the next ones do not move when one comes back from a letter. */
+.aside .mail-row.here:not(:hover) > .mail-acts:not(:focus-within) { opacity: 0; }
+.act.bare#inbox-back { margin-left: -8px; padding: 0 10px 0 6px; gap: 6px; color: var(--words); }
+/* What a letter is about, beside its line. */
+.letter-about { position: fixed; z-index: 3; pointer-events: none; }
+.letter-about-who { display: flex; align-items: baseline; gap: 8px; }
+.letter-about-who > :first-child { flex: 1; min-width: 0; }
+.letter-about :is(.letter-about-title, .letter-about-line) { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.letter-about .letter-about-title { margin-top: -6px; font: var(--row-name); color: var(--words); -webkit-line-clamp: 2; }
+.letter-about .letter-about-line { -webkit-line-clamp: 5; }
 .small .mail-bar { gap: 6px; }
 .small .mail-list { padding-bottom: 6px; }
 /* Over the box it is as high as what is in it, and at most half of the talk. What is more scrolls, in the lines and in what is read. */
@@ -1182,3 +1196,197 @@
 .round-done { display: grid; width: 18px; color: var(--good); }
 .panel-asks .knows-lead { color: inherit; overflow-wrap: anywhere; }
 .panel-asks .knows-lead:hover { color: var(--words); }
+
+/* The page Connections. */
+/* The page Connections: what one has at the left, what one could add beside it, both in the middle of the pane. */
+.shop { container: shop / inline-size; height: 100%; }
+.shop:focus-visible { outline: 0; }
+.shop-all { display: flex; gap: 46px; width: min(1070px, 100% - 88px); height: 100%; margin: 0 auto; }
+.shop-yours { flex: 0 0 304px; min-width: 0; display: flex; flex-direction: column; }
+.shop-list { flex: 1; min-height: 0; padding: 36px 0 18px; }
+.shop-side { flex: 1; min-width: 0; margin-left: -4px; padding: 0 10px 0 14px; }
+.shop-in { padding: 34px 0 14px; }
+.shop-in.whole { padding-bottom: 40px; }
+.shop-halves { display: none; }
+.shop-foot { flex: none; display: flex; align-items: center; min-height: 48px; padding: 0 4px; }
+
+/* What one has is a little quieter than what one could add. */
+.shop-sign { flex: none; display: grid; place-items: center; width: 18px; color: var(--words2); }
+.shop-sign .ico { width: 18px; height: 18px; }
+.shop-what { flex: 1; min-width: 0; text-align: left; }
+.shop-what b { display: block; font: var(--interface); color: var(--words); }
+.shop-what span { display: block; font: var(--second); color: var(--words3); }
+
+/* Only when something needs the person. */
+.shop-needs { margin: 0 0 20px -14px; padding: 4px 12px 8px 14px; border-radius: var(--r-sheet); background: var(--raised); }
+.shop-needs-head { display: flex; align-items: center; min-height: 40px; }
+.shop-first { font: var(--second); color: var(--quiet); padding: 0 0 6px; }
+.shop-needs h2 { flex: 1; }
+.shop-need { display: flex; align-items: center; gap: 10px; min-height: 42px; border-radius: var(--r-row); }
+.shop-need > .act { flex: none; }
+.shop-needs .shop-what span { color: var(--stopped); }
+.shop-needs .shop-what span.asks { color: var(--ask-words); }
+.shop-needs .shop-what span.good { color: var(--good); }
+/* What works, each only by its sign: its name comes under the pointer. */
+.shop-works { margin-bottom: 20px; }
+.shop-signs { display: flex; flex-wrap: wrap; gap: 2px; margin: 4px 0 0 -9px; }
+.shop-signs > button { display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--r-row); }
+.shop-signs > button:hover { background: var(--raised); }
+.shop-signs .shop-sign, .shop-signs .shop-sign .ico { width: 20px; height: 20px; }
+.shop-next { margin-bottom: 20px; }
+.shop-next .shop-need > .icon { margin-left: -4px; margin-right: -8px; }
+.shop-next .whole-over { margin-top: 0; }
+.shop-in :is(.shop-works, .shop-next) h3 { font: var(--name); }
+.shop-in > .shop-ask { margin-top: 0; }
+/* Its fade hangs over, so that its words end where a number does. */
+.shop-end.fades { margin-right: -14px; }
+.shop-end.good { color: var(--good); }
+.shop-needs .round { margin: 0 0 4px; }
+
+.shop-head { margin: 20px 12px 4px; font: var(--second); color: var(--words3); }
+.shop-line { display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; padding: 0 12px; border-radius: var(--r-row); text-align: left; }
+.shop-line:hover { background: var(--kind); }
+:is(.shop-line, .shop-need).here { background: var(--kind); }
+.shop-line.on { background: var(--chosen); }
+.shop-line b { flex: 1; min-width: 0; font: var(--interface); color: var(--words); }
+.shop-line.off b { color: var(--words3); }
+.shop-line.shop-skills b { font: var(--name); }
+.shop-end { flex: none; max-width: 168px; font: var(--second); color: var(--words3); }
+.shop-end.good { display: flex; align-items: center; gap: 6px; }
+.shop-end.wrong { color: var(--stopped); }
+.shop-end.asks { color: var(--ask-words); }
+.shop-asks { display: flex; align-items: center; gap: 4px; min-height: 40px; padding: 0 4px 0 12px; }
+.shop-asks p { flex: 1; margin: 0; font: var(--second); color: var(--words3); }
+
+.shop-side .shop-sign { color: var(--words); }
+.shop-in h2 { font: var(--hello); letter-spacing: -0.01em; }
+.shop-in > h3 { margin: 30px 0 6px; font: var(--name); }
+/* The field begins where the words do, and is no wider than one types. */
+.shop-field { margin-top: 12px; }
+.shop-field .plug-field { max-width: 424px; height: 40px; margin: 0; padding: 0 6px 0 12px; border-radius: 14px; background: var(--raised); }
+.shop-field .plug-most, .shop-field .plug-looked { margin-left: 0; margin-right: 0; }
+.shop-field .plug-says { padding-left: 0; }
+.shop-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 10px 0 0 -10px; }
+.shop-in > h3 + .shop-grid { margin-top: 0; }
+.shop-one { display: flex; align-items: center; gap: 14px; width: 100%; min-width: 0; height: 52px; padding: 0 10px; border-radius: var(--r-row); }
+.shop-one:hover { background: var(--raised); }
+.shop-one .shop-sign { width: 24px; }
+.shop-one .shop-sign .ico { width: 24px; height: 24px; }
+.shop-one.plain .shop-sign .ico { width: 20px; height: 20px; }
+.shop-in > .need-quiet { width: max-content; margin: 4px 0 0 -10px; }
+
+.shop-open { max-width: 604px; margin: 0 auto; padding-top: 34px; }
+.shop-of { display: flex; align-items: center; gap: 12px; min-height: 40px; }
+.shop-of h2 { flex: 1; min-width: 0; font: var(--title); }
+.shop-of .shop-sign { width: 24px; }
+.shop-of .shop-sign:empty { display: none; }
+.shop-of .shop-sign > * { width: 24px; height: 24px; }
+.shop-is { display: flex; align-items: center; gap: 12px; min-height: 32px; margin-bottom: 14px; }
+.shop-is p { flex: 1; min-width: 0; margin: 0; color: var(--words3); }
+.shop-way { min-height: 56px; }
+
+/* Narrower: a little less of each, and two in a row. */
+@container shop (max-width: 980px) {
+  .shop-all { gap: 26px; width: calc(100% - 28px); }
+  .shop-yours { flex-basis: 290px; }
+  .shop-list { padding-top: 8px; }
+  .shop-in { padding-top: 12px; }
+  .shop-open { padding-top: 6px; }
+  .shop-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container shop (max-width: 740px) {
+  .shop-all { gap: 14px; }
+  .shop-grid { grid-template-columns: minmax(0, 1fr); }
+}
+/* Where both do not fit, one of them, with three words for which. */
+@container shop (max-width: 600px) {
+  .shop-all { flex-direction: column; gap: 0; width: calc(100% - 20px); }
+  .shop-halves { display: flex; align-self: flex-start; margin: 8px 0; padding: 2px; border-radius: 16px; background: var(--soft); }
+  .shop-halves button { height: 28px; padding: 0 12px; border-radius: var(--r-pill); color: var(--words3); }
+  .shop-halves button.on { background: var(--picked); color: var(--words); }
+  .shop-yours { flex: 1; min-height: 0; }
+  .shop-side { display: none; }
+  .adds .shop-yours { display: none; }
+  .adds .shop-side { display: block; flex: 1; min-height: 0; }
+  .shop-in { padding-top: 14px; }
+  .shop-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container shop (max-width: 430px) {
+  .shop-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* The skills as a table. Their names begin where the head above them does, and the box to choose stands before them. */
+.shop-open.skilled { max-width: none; padding-bottom: 80px; }
+.skill-find { flex: 0 1 280px; min-width: 0; display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 12px; border-radius: 12px; background: var(--raised); color: var(--words3); }
+.skill-find input { flex: 1; min-width: 0; }
+.skill-find .ico { flex: none; width: 14px; height: 14px; }
+.skill-top { position: sticky; top: 0; z-index: 2; margin-top: -6px; padding-top: 6px; background: var(--page); }
+.skill-heads { height: 34px; margin-top: 8px; font: var(--second); color: var(--words3); }
+.skill-heads .act.table-sort { width: max-content; justify-content: flex-start; font: inherit; }
+.skill-heads, .skill-opens { display: grid; grid-template-columns: var(--cols); align-items: center; column-gap: 12px; padding: 0 10px 0 36px; }
+.skill-rows, .skill-heads { margin-left: -10px; }
+.skill { position: relative; height: 50px; }
+.skill-opens { width: 100%; height: 50px; border-radius: var(--r-row); text-align: left; font: var(--second); color: var(--words3); }
+.skill:hover > .skill-opens { background: var(--raised); }
+.skill.here > .skill-opens { background: var(--kind); }
+.skill.ticked > .skill-opens { background: var(--chosen); }
+.skill-opens > span { min-width: 0; white-space: nowrap; }
+.skill-title { display: flex; align-items: baseline; gap: 8px; }
+.skill-name { font: var(--interface); color: var(--words); }
+.skill-what { display: block; }
+.skill > .icon.mail-box { left: 5px; top: 12px; z-index: 1; pointer-events: none; }
+:is(.skill:hover, .skill.ticked) > .mail-box, .skill > .mail-box:focus-visible { opacity: 1; pointer-events: auto; }
+.skilled:has(.skill.ticked) .mail-box { opacity: 1; pointer-events: auto; }
+.skill.ticked .mail-box { color: var(--on-white); }
+.skill.ticked .mail-box::before { background: var(--words); box-shadow: none; }
+.shop-all { position: relative; }
+.shop-bar { position: absolute; left: 350px; right: 0; bottom: 16px; display: flex; justify-content: center; pointer-events: none; }
+.shop-bar > * { pointer-events: auto; }
+@container shop (max-width: 980px) { .shop-bar { left: 316px; } }
+@container shop (max-width: 600px) { .shop-bar { left: 0; } }
+
+.shop-more h3 { margin: 18px 0 4px; font: var(--name); }
+.skill-line { display: flex; align-items: center; gap: 12px; min-height: 32px; }
+.skill-line > span:first-child { flex: 1; min-width: 0; }
+.skill-says { flex: none; color: var(--words3); }
+.skill-line h3 { flex: 1; margin: 0; }
+.skill-has { margin-top: 18px; }
+.skill-facts { margin-top: 18px; }
+.skill-lies { margin-top: 18px; }
+.skill-lies .skill-on > .act:only-child { margin-left: -10px; }
+/* What was put away keeps the height of its row and the place of its name. */
+.skill-rows .skill-went { height: 50px; }
+.skill-rows .need-just { height: 50px; padding: 0 10px 0 36px; }
+.shop-of #shop-shut { margin-right: -8px; }
+.skilled .skills-gone .need-just { margin: 0; padding: 0 0 0 26px; }
+.skilled .skills-gone > p, .skilled .centre-ways:has(#skills-gone) { margin-left: 26px; }
+/* A computer is drawn for 16. */
+.shop-line[id^="computer-"] .ico, .shop-line#this-computer .ico { width: 16px; height: 16px; }
+/* Alone in its line, its sign stands on the edge of the words. */
+.shop-more .centre-ways > .icon:first-child { margin-left: -6px; }
+/* The page is its ground, so a step in it has none of its own. */
+.shop-more .connect { margin: 0; padding: 0; background: none; }
+/* The sign stands where the box to choose comes: under the pointer, or once any is chosen. */
+.skill-sign { position: absolute; left: 10px; top: 17px; width: 16px; height: 16px; color: var(--words3); pointer-events: none; transition: opacity var(--goes) var(--lands); }
+.skill-sign .ico { width: 16px; height: 16px; }
+.skill:hover > .skill-sign, .skill:has(> .mail-box:focus-visible) > .skill-sign, .skilled:has(.skill.ticked) .skill-sign { opacity: 0; }
+/* A number and its head end at one line. The head of the one that sorts has its arrow before it. */
+:is(.of-added, .of-used, .of-adds) { text-align: right; font-variant-numeric: tabular-nums; }
+.skill-heads :is(.of-added, .of-used, .of-adds) .act.table-sort { flex-direction: row-reverse; margin-left: auto; }
+/* The word over it says it already, and the field needs the room. */
+@container shop (max-width: 600px) { .skill-top h2 { display: none; } .skill-find { flex: 1; } }
+/* A head that is longer than its numbers goes on to the left. */
+.skill-heads > :is(.of-added, .of-used, .of-adds) { justify-self: end; white-space: nowrap; }
+/* What else lies on another computer: one line with its press. */
+.shop-over .whole-over { min-height: 40px; margin-top: 10px; }
+/* A service that is open. */
+.use-all { display: flex; flex-wrap: wrap; gap: 6px 20px; padding: 6px 0; }
+.use-one { display: flex; align-items: center; gap: 8px; }
+.shop-more .shop-sign, .shop-more .shop-sign .ico { width: 16px; height: 16px; }
+.use-not { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.use-not b { font: var(--interface); }
+.use-not > span { flex: 1; min-width: 0; color: var(--words3); }
+.tool-more { display: flex; margin-top: 4px; }
+.shop-more .use-since { margin: 0; }
+.shop-is + .shop-more .use-since { margin-top: -14px; }
+.use-in .centre-says { gap: 0; }

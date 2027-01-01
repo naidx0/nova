@@ -904,9 +904,10 @@ fn chapters(s: &mut Screen) -> Reel {
     reel.runs("npm run build", "Build the shop", &["vite v7.1", "built in 0.9 s"], 1_200.0, "no output");
     reel.calls(by, Tool::Run, "git diff --stat", "See what changed", "2 files", 400.0);
     reel.ends(SHORT);
-    // "At the end nothing folds. One press on the name of a chapter opens and closes all of it" (LEAD, 30 December, #730).
+    // "One second after a turn all its work is one line over the answer" (LEAD, 31 December, #743). One press opens it, one shuts it.
+    reel.at += 1500.0;
     for _ in 0..2 {
-        reel.presses.push_back((reel.at, ".told-chapter"));
+        reel.presses.push_back((reel.at, ".took"));
         reel.at += 1500.0;
     }
     reel
@@ -1486,7 +1487,9 @@ fn numbers_of_a_stretch() {
 fn photos_of_a_turn_that_folds() {
     let ultra = |s: &mut Screen| {
         s.window.nova.act(|d| _ = d.set("frame", "ultra"));
-        chapters(s)
+        let mut reel = chapters(s);
+        reel.presses.clear();
+        reel
     };
     let mut s = Screen::new();
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);

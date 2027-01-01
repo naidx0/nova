@@ -364,9 +364,11 @@ fn get_kind(get: &Get) -> usize {
         Get::Passwords(_) => 42,
         Get::Picture { .. } => 43,
         Get::Sessions => 44,
+        Get::Online => 45,
+        Get::OwnSkills(_) => 46,
     }
 }
-const GETS: usize = 45;
+const GETS: usize = 47;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -387,6 +389,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         34 => Get::SkillWays(WorkspaceId(id)),
         39 => Get::Held,
         41 => Get::Holds,
+        45 => Get::Online,
         11 => Get::SkillLinks { workspace: WorkspaceId(id), link: "https://github.com/example/notes".into() },
         12 => Get::Plans,
         13 => Get::Paces,
@@ -429,6 +432,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
             _ => AskPasswords::Says { id, gives: Some(Gives::Count(1)) },
         }),
         44 => Get::Sessions,
+        46 => Get::OwnSkills(vec!["notes".into()]),
         _ => Get::Unknown(json!({"people": {"thing": id}})),
     }
 }

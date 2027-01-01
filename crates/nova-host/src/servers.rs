@@ -29,7 +29,7 @@ use nova_mcp::{
     mailbox::is_not_taken,
 };
 use nova_model::{
-    Got, Ms, No, NoCode, Row, Server, ServerId, ThingId, WorkspaceId,
+    Got, MAIL, Ms, No, NoCode, Row, Server, ServerId, ThingId, WorkspaceId,
     servers::{AskServer, DoServer, Login, MAIL_ADDRESS, May, Patience, Reach, Ready, Tool, WANTS_KEY, Works},
 };
 use nova_store::{Error, Keep, Result, Write, no};
@@ -380,7 +380,14 @@ impl Host {
             drop(looked);
             // Nobody pressed, so what went wrong stands until something answers.
             _ = self.write(Keep::Soon, |w| {
-                let Some(mut it) = w.server(id)?.filter(|it| it.login != Some(Login::Waiting)) else { return Ok(()) };
+                // One that is tried now says it by itself, and a password that was refused is said again only by a press.
+                let known = |it: &Server| match &it.works {
+                    Works::Trying => true,
+                    Works::No(why) => is_not_taken(why),
+                    Works::Yes => false,
+                };
+                let there = w.server(id)?.filter(|it| it.login != Some(Login::Waiting) && !known(it));
+                let Some(mut it) = there else { return Ok(()) };
                 (it.works, it.trying, it.loading) = (Works::Trying, None, false);
                 w.put_server(it)
             });
@@ -599,6 +606,23 @@ impl Host {
         self.opens_server(it.id, &ready, renew, None).await
     }
 
+    /// One at a time says the password of a mailbox: when it is refused to one, no other says it after that.
+    pub(crate) async fn at_mailbox(&self, it: &Server) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        it.reach.mailbox()?;
+        Some(self.servers.grant(it.id).lock_owned().await)
+    }
+
+    /// The same for who looks by themselves. Nothing when its password was refused since they began, or is tried now.
+    pub(crate) async fn at_mailbox_that_works(
+        self: &Arc<Self>,
+        it: &Server,
+    ) -> std::result::Result<Option<tokio::sync::OwnedMutexGuard<()>>, String> {
+        let one = self.at_mailbox(it).await;
+        let now = self.write(Keep::Soon, |w| w.server(it.id)).map_err(|e| e.to_string())?;
+        let works = one.is_none() || now.is_some_and(|it| it.works == Works::Yes);
+        works.then_some(one).ok_or_else(String::new)
+    }
+
     /// Starts it, asks what it can do, and ends it. Gives up by itself when its start patience runs out,
     /// unless it runs an installer or keeps printing progress (up to five times `start`).
     async fn try_server(self: Arc<Self>, mut it: Server) {
@@ -607,6 +631,7 @@ impl Host {
         let span = || if start.as_secs() <= 1 { "a second".into() } else { format!("{} seconds", start.as_secs()) };
         let folder = self.folder.join("work");
         _ = fs::create_dir_all(&folder);
+        let _one = self.at_mailbox(&it).await;
         let rev = Arc::new(AtomicU64::new(it.rev));
         let came = match tokio::time::timeout(start, self.ready(&it, folder, false, None)).await {
             Ok(Ok(ready)) => {
@@ -668,7 +693,8 @@ impl Host {
         let tried = self.write(Keep::Disk, |w| {
             // Changed meanwhile: it is tried once more, as it is now.
             let Some(mut now) = w.server(it.id)?.filter(|now| now.rev == it.rev) else { return Ok(None) };
-            let tried = Which::of(&now).filter(|_| now.works != Works::Yes && came.is_ok());
+            let there = now.works != Works::Yes && came.is_ok();
+            let tried = Which::of(&now).map(Which::name).or(now.reach.mailbox().map(|_| MAIL)).filter(|_| there);
             (now.trying, now.loading) = (None, false);
             match came {
                 Ok(server) => {
@@ -699,8 +725,12 @@ impl Host {
             w.put_server(now)?;
             Ok(tried)
         })?;
-        if let Some(which) = tried {
-            self.control.was_tried(which.name());
+        if let Some(name) = tried {
+            self.control.was_tried(name);
+        }
+        if tried == Some(MAIL) {
+            // Its letters come into the Inbox now, too, and from then on it says itself what is new.
+            self.inbox.asked.notify_one();
         }
         Ok(())
     }

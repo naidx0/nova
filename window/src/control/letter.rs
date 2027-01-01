@@ -33,6 +33,8 @@ const FEW: usize = 3;
 pub struct Writing {
     /// The box that one is in.
     pub at: Option<Uuid>,
+    /// One began it in this box, and it had no line of its own yet.
+    new: bool,
     /// Who else reads along stands there, though nobody is named yet.
     more: bool,
     /// The field for which names are looked up, and the one among them that one went to with the arrows.
@@ -100,8 +102,10 @@ fn of_card(d: &Desk, card: DecisionId) -> Option<Id> {
 /// The box comes, with the keys in it. False: nobody can write from here now.
 pub fn begins(nova: &mut Nova, how: Begins, of: Option<Id>) -> bool {
     let id = change(nova, |page, d| {
+        let had = d.writing().count();
         let id = d.begin_letter(how, of)?;
         shows(page, d, id);
+        page.letter.new = d.writing().count() > had;
         Some(id)
     });
     if id.is_some() {
@@ -138,7 +142,7 @@ fn shows(page: &mut Page, d: &Desk, id: Uuid) {
 
 /// The box that stands under this letter: the one that one is in, or the answer that one began once.
 pub fn under<'a>(d: &'a Desk, page: &Page, of: Id) -> Option<&'a Letter> {
-    let here = page.letter.at.and_then(|id| d.letter(id)).filter(|it| it.is_draft());
+    let here = page.letter.at.and_then(|id| d.letter(id)).filter(|it| it.is_draft() && !it.is_soon());
     here.filter(|it| it.of == Some(of) || it.on == of.on && it.it.talk == Some(of.n)).or_else(|| d.letter_to(of))
 }
 
@@ -165,8 +169,37 @@ fn throws(nova: &mut Nova, id: Uuid) {
     nova.later(|doc, _| super::inbox(doc));
 }
 
+/// Which letter stands in the box, and since when by the clock of the pictures.
+struct Stands(Uuid, f64);
+
+/// The letter in whose box the button went down.
+struct Down(Uuid);
+
+/// So long after another letter came into the box a press is for the one before.
+const MEANT: f64 = 500.0;
+
+/// The press on Send, of a key or of the pointer. It counts only for the letter that one saw.
+fn presses(doc: &mut Document, ev: &Event, id: Uuid) {
+    let (root, now) = (doc.root(), doc.now);
+    let down = doc.take_state::<Down>(root).is_none_or(|it| it.0 == id);
+    let stands = doc.state::<Stands>(root).is_some_and(|it| it.0 == id && now - it.1 >= MEANT);
+    // A screen reader presses without a pointer, and nothing else stood there for it.
+    if stands && (down || ev.clicks == 0) {
+        hand(doc, move |n| sends(n, id));
+    }
+}
+
+/// It goes on to the next one, as after Clear.
 fn sends(nova: &mut Nova, id: Uuid) {
-    if change(nova, |_, d| d.send_letter(id)) {
+    let goes = change(nova, |page, d| {
+        let goes = d.send_letter(id);
+        let answers = d.letter(id).filter(|it| goes && it.it.begins != Begins::Forward).and_then(|it| it.of);
+        if let Some(here) = page.here().filter(|is| answers.is_some() && of_line(d, *is) == answers) {
+            page.passes(d, here);
+        }
+        goes
+    });
+    if goes {
         return nova.later(|doc, _| super::inbox(doc));
     }
     let nobody = nova.desk.letter(id).is_some_and(|it| it.it.says.to.is_empty() && !it.begins);
@@ -180,14 +213,15 @@ fn back(nova: &mut Nova, id: Uuid) {
     change(nova, |page, d| {
         d.take_letter_back(id);
         shows(page, d, id);
+        page.letter.new = true;
     });
     nova.focus_on(TEXT, None);
 }
 
 /// The last one that is held, and when Send was pressed for it.
 pub fn held(d: &Desk) -> Option<(Ms, Uuid)> {
-    let held = d.writing().filter(|it| matches!(it.it.stage, Stage::Holds(_)));
-    held.map(|it| (it.until - HOLDS, it.it.id)).max()
+    let at = |it: &Letter| it.soon.or(matches!(it.it.stage, Stage::Holds(_)).then_some(it.until - HOLDS));
+    d.writing().filter_map(|it| Some((at(it)?, it.it.id))).max()
 }
 
 pub fn takes_back(nova: &mut Nova, id: Uuid) {
@@ -335,7 +369,7 @@ fn key(
     let typed = parts(doc.input_value(ev.current)).last().map(|it| it.trim().to_owned()).unwrap_or_default();
     let taken_now = takes_now(&typed, nth).and_then(|nth| found.get(nth)).filter(|it| fits(it, &typed));
     match ev.key {
-        Some(Key::Enter) if ev.mods.primary => hand(doc, move |n| sends(n, id)),
+        Some(Key::Enter) if ev.mods.primary => presses(doc, ev, id),
         Some(Key::Enter | Key::Tab)
             if !ev.mods.shift
                 && let Some(name) = taken_now =>
@@ -446,7 +480,7 @@ pub fn draw(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Let
     let files = !it.it.files.is_empty() || !gifts.is_empty() || it.it.comes;
     let wrong = [&it.wrong, &it.it.wrong].into_iter().find(|it| !it.is_empty());
     let unknown = it.it.stage == Stage::Unknown;
-    let wrong = if unknown {
+    let wrong = if unknown && it.wrong.is_empty() {
         Some("Nobody knows whether it went. Look in your mailbox before you send it again.".to_owned())
     } else {
         wrong.map(|it| it.trim_end_matches('.').to_owned() + ".")
@@ -489,7 +523,8 @@ pub fn draw(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Let
         </div> }
         if let Some(wrong) = wrong { <p class="letter-wrong" role="status"><span>{wrong}</span>if again { <button class="act" data-does="again" on:click={press(move |n| n.act(|d| d.begin_again(id)))}>"Try again"</button> }</p> }
         <div class="letter-acts">
-            <button class="act large main" data-does="send-letter" disabled={it.sends() || it.begins} on:click={press(move |n| sends(n, id))}>{if unknown { "Send again" } else { "Send" }}<kbd>{crate::keys::here("Ctrl Enter")}</kbd></button>
+            <button class="act large main" data-does="send-letter" disabled={it.sends() || it.begins} 
+                on:pointerdown={move |doc: &mut Document, _: &mut Event| { let root = doc.root(); doc.set_state(root, Down(id)); }} on:click={move |doc: &mut Document, ev: &mut Event| presses(doc, ev, id)}>{if unknown { "Send again" } else { "Send" }}<kbd>{crate::keys::here("Ctrl Enter")}</kbd></button>
             <button class="icon" data-does="attach" title="Attach files, up to 25 MB. You can also drop them here." aria-label="Attach files" on:click={press(move |n| chooses(n, id))}><i:{Icon::Paperclip}/></button>
             <span class="letter-grows"></span>
             <button class="act bare" data-does="leave" title="Not now, Esc. It stays as a draft." on:click={press(move |n| leaves(n, id))}>"Not now"</button>
@@ -497,6 +532,12 @@ pub fn draw(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Let
         </div>
     </div>);
     fills(doc, text, it, &says.text, |had| had == says.text);
+    let (root, now) = (doc.root(), doc.now);
+    let was = doc.state::<Stands>(root).map(|it| it.0);
+    if was != Some(id) {
+        // Where no other one stood before, no press can be meant for it.
+        doc.set_state(root, Stands(id, if was.is_some() { now } else { f64::NEG_INFINITY }));
+    }
     node
 }
 
@@ -526,7 +567,15 @@ pub fn ways(doc: &mut Document, at: NodeId, of: Id) -> NodeId {
 pub fn rows(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let looks = !nova.desk.came().look.words.trim().is_empty();
     let place = matches!(page.only, None | Some(Only::All | Only::Sent)) && !looks;
-    let all: Vec<_> = nova.desk.writing().filter(|it| place && it.is_draft() && it.is_kept()).collect();
+    // What one is writing stands beside the list. Its line comes when one leaves it, and moves nothing until then.
+    let here = match page.open {
+        Some(At::Talk(of)) => under(&nova.desk, page, of).map(|it| it.it.id),
+        Some(At::Letter(id)) => Some(id),
+        _ => None,
+    };
+    let here = here.filter(|id| page.letter.new && page.letter.at == Some(*id));
+    let lies = |it: &&Letter| it.is_draft() && !it.is_soon() && it.is_kept() && Some(it.it.id) != here;
+    let all: Vec<_> = nova.desk.writing().filter(|it| place && lies(it)).collect();
     let more = all.len().saturating_sub(FEW);
     let some = if page.letter.all { all.len() } else { all.len().min(FEW) };
     ui!(retain doc, at => <div class="letter-rows">
@@ -560,9 +609,12 @@ pub fn goes(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let all: Vec<_> = nova.desk.writing().filter(|it| is_going(it)).collect();
     ui!(retain doc, at => <div class="letter-foot">
         for it in all.iter(), key = it.it.id { <div class="glass clear floats centre-picked letter-goes" role="status">
-            <span class="need-was fades">{format!("To {}", whom(&it.it.says))}</span>
+            <span class="need-was fades">{if it.is_soon() { "Your answer".to_owned() } else { format!("To {}", whom(&it.it.says)) }}</span>
             if let Stage::Holds(_) = it.it.stage {
                 <span class="need-chose digits">{|doc: &mut Document, at| clock::until(doc, at, it.until, |ms| format!("Goes in {} s", ((-ms).max(0) + 999) / 1000))}</span>
+                <button class="act bare need-undo" aria-label="Undo" on:click={{ let id = it.it.id; press(move |n| back(n, id)) }}>"Undo"<kbd>"Z"</kbd></button>
+            } else if it.is_soon() {
+                <span class="need-chose">"One moment"</span>
                 <button class="act bare need-undo" aria-label="Undo" on:click={{ let id = it.it.id; press(move |n| back(n, id)) }}>"Undo"<kbd>"Z"</kbd></button>
             } else if it.went.is_some() {
                 <span class="need-chose"><i:check/><span>"Sent"</span></span>
@@ -574,5 +626,5 @@ pub fn goes(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
 }
 
 pub fn is_going(it: &Letter) -> bool {
-    matches!(it.it.stage, Stage::Holds(_) | Stage::Goes) || it.went.is_some()
+    matches!(it.it.stage, Stage::Holds(_) | Stage::Goes) || it.went.is_some() || it.is_soon()
 }
