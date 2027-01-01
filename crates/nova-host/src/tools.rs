@@ -911,6 +911,9 @@ impl Host {
                 refuse(NoCode::Forbidden, "Only Nova, the main agent, sees what all of it is connected to.")
             }
             Want::Inbox { words, from, source, days, id } => {
+                if id.is_none() {
+                    self.fetches(thing).await;
+                }
                 let host = self.clone();
                 let asked = tokio::task::spawn_blocking(move || match id {
                     Some(id) => host.came_whole(thing, id),
