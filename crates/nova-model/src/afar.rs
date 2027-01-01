@@ -153,6 +153,9 @@ pub struct Moved {
     /// The project it works in, and how its folder was packed. Nothing: it has none.
     #[serde(default)]
     pub project: Option<Project>,
+    /// What did not go along and lies in no project.
+    #[serde(default)]
+    pub stays: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

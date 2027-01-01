@@ -716,6 +716,7 @@ async fn read_one_that_was_handed_to_a_computer_that_is_no_longer_paired_can_be_
     for _ in 0..8 {
         let (it, mut near, _far) = Two::new().await;
         let host = desk(&mut near, it.boss).await.host;
+        it.wire.breaks_at_yours.store(true, SeqCst);
         near.does(Act::GoElsewhere { thing: it.boss, new: ThingId::new(), on: Some(host) }).await;
         let over = |it: &Thing| matches!(way(it), Some(Leaving::Closed | Leaving::Went));
         until_row(&mut near, it.boss, "it is closed here", over).await;
@@ -728,6 +729,12 @@ async fn read_one_that_was_handed_to_a_computer_that_is_no_longer_paired_can_be_
         tokio::time::sleep(Duration::from_secs(8)).await;
         let back = near.act(Act::GoElsewhere { thing: it.boss, new: ThingId::new(), on: None }).await;
         assert!(!matches!(back, Outcome::No(_)), "{back:?}");
+        // It goes on here, and says what the person has to know.
+        near.open(it.boss);
+        asks(&mut near, it.boss, "say Here").await;
+        until_row(&mut near, it.boss, "it goes on here", |it| !it.busy() && it.line == "Here").await;
+        let notes = notes(&it, 0, it.boss).await;
+        assert_eq!(notes.last().unwrap(), "It goes on here again. Desk may have begun with it, too.");
         return;
     }
     panic!("it was never caught in between");
@@ -785,6 +792,7 @@ async fn another_computer_says_nothing_of_one_that_comes() {
         let (it, mut near, mut far) = Two::new().await;
         let host = desk(&mut near, it.boss).await.host;
         let new = ThingId::new();
+        it.wire.breaks_at_yours.store(true, SeqCst);
         near.does(Act::GoElsewhere { thing: it.boss, new, on: Some(host) }).await;
         let over = |it: &Thing| matches!(way(it), Some(Leaving::Closed | Leaving::Went));
         until_row(&mut near, it.boss, "it is closed here", over).await;
@@ -799,6 +807,7 @@ async fn another_computer_says_nothing_of_one_that_comes() {
         another_says(&it, Arrives::Stays(new)).await;
         quiet(&mut far).await;
         assert!(!rows(&far).contains_key(&new), "another one began it");
+        it.wire.breaks_at_yours.store(false, SeqCst);
         it.wire.mend();
         gone(&mut near, &mut far, (it.boss, new)).await;
         return;

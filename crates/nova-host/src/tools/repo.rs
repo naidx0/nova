@@ -170,6 +170,36 @@ pub fn free(all: &Path, name: &str) -> Option<PathBuf> {
     names.find_map(|it| Some(all.join(it)).filter(|at| std::fs::symlink_metadata(at).is_err()))
 }
 
+/// This folder gets a name of its own in there, and nothing that another one put there is touched. Gives where it lies.
+pub fn settles(half: &Path, all: &Path, name: &str) -> Result<PathBuf> {
+    for _ in 0..100 {
+        let Some(to) = free(all, name) else { break };
+        // Only one can make it, so the name is taken from here on.
+        match std::fs::create_dir(&to) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        }
+        // Windows puts nothing in the place of a folder.
+        if cfg!(windows) && std::fs::remove_dir(&to).is_err() {
+            continue;
+        }
+        match nova_first::patient(|| std::fs::rename(half, &to)) {
+            Ok(()) => return Ok(to),
+            // Somebody put something in there in between.
+            Err(_) if std::fs::read_dir(&to).is_ok_and(|mut it| it.next().is_some()) => {}
+            Err(e) => {
+                // On Windows it is not this one's any more.
+                if !cfg!(windows) {
+                    let _ = std::fs::remove_dir(&to);
+                }
+                return Err(e.into());
+            }
+        }
+    }
+    refuse(NoCode::Failed, "There is no free name for it.")
+}
+
 /// What came lies in a folder of its own from now on. Gives where, and its commit.
 pub fn unpacks(home: &Path, repo: &Repo, from: &Bundle) -> Result<(PathBuf, String)> {
     fn no<T>() -> Result<T> {

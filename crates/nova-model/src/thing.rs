@@ -335,7 +335,7 @@ impl Elsewhere {
     }
 
     pub fn may_stay(&self) -> bool {
-        matches!(self.way, Leaving::Waits | Leaving::Goes)
+        matches!(self.way, Leaving::Waits | Leaving::Goes | Leaving::Lost)
     }
 }
 

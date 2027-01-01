@@ -1307,7 +1307,7 @@ impl Host {
         }
     }
 
-    async fn paired(&self) -> std::result::Result<Vec<Computer>, ()> {
+    pub(super) async fn paired(&self) -> std::result::Result<Vec<Computer>, ()> {
         let Some(outside) = &self.outside else { return Ok(vec![]) };
         timeout(ASK, outside.paired()).await.map_err(drop)?.map_err(drop)
     }
@@ -1783,7 +1783,7 @@ impl Host {
         (who, active): (&str, &(dyn Fn() -> bool + Send + Sync)),
     ) {
         let answer = match what {
-            Helps::Look { arrives: Some(step), .. } => match self.hears_of_one(step, ear, active).await {
+            Helps::Look { arrives: Some(step), .. } => match self.hears_of_one(step, who, ear, active).await {
                 Ok(()) => Looked::Is(Box::new(There { came: true, ..self.offers(Look::default()).await })),
                 Err(e) => Looked::No(no_of(e)),
             },

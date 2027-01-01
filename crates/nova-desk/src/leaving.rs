@@ -118,7 +118,10 @@ impl Desk {
         let (head, says, next) = match to.way {
             Leaving::Waits => (format!("Goes to {name} when it is done"), "", Next::Stays),
             Leaving::Goes => (format!("Goes to {name}"), "", Next::Stays),
-            Leaving::Closed | Leaving::Lost => {
+            Leaving::Lost => {
+                (format!("Goes to {name}"), "It is not paired any more, and may have begun there", Next::Here)
+            }
+            Leaving::Closed => {
                 (format!("Goes to {name}"), "It begins there as soon as that computer answers", Next::Back)
             }
             Leaving::Went => (format!("Went on at {name}"), "", Next::Leads(there)),
@@ -134,5 +137,10 @@ fn way(it: &Place) -> Way {
         None => format!("Without {}", afar::some_of(&it.stays, it.more, 1)),
     };
     let stays = if it.stays.is_empty() { String::new() } else { afar::some_of(&it.stays, it.more, 20) };
-    Way { host: it.host, name: it.name.clone(), says, stays, along: String::new(), goes: it.why.is_none() }
+    let along = if it.along.is_empty() {
+        String::new()
+    } else {
+        format!("With {} from its commits", afar::some_of(&it.along, 0, 1))
+    };
+    Way { host: it.host, name: it.name.clone(), says, stays, along, goes: it.why.is_none() }
 }

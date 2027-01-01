@@ -67,6 +67,8 @@ struct Wire {
     twin_dialed: AtomicUsize,
     /// Nobody knows whether the second one is away, or its line only broke.
     unsure: AtomicBool,
+    /// It breaks when the first one says that what came is the second one's own now.
+    breaks_at_yours: AtomicBool,
     /// All that went over it between the first two, in both directions.
     heard: Mutex<Vec<u8>>,
 }
@@ -126,6 +128,10 @@ impl Road for Way2 {
                     let mut some = [0; 4096];
                     while let Ok(n @ 1..) = a.read(&mut some).await {
                         wire.heard.lock().unwrap().extend_from_slice(&some[..n]);
+                        if wire.breaks_at_yours.load(SeqCst) && some[..n].windows(8).any(|it| it == b"\"yours\":") {
+                            wire.cut();
+                            break;
+                        }
                         if to_b.write_all(&some[..n]).await.is_err() {
                             break;
                         }
@@ -363,6 +369,7 @@ impl Two {
             door: Mutex::default(),
             up: AtomicBool::new(true),
             paired: AtomicBool::new(true),
+            breaks_at_yours: AtomicBool::new(false),
             cuts: watch::Sender::new(0),
             dialed: AtomicUsize::new(0),
             slow: AtomicUsize::new(0),

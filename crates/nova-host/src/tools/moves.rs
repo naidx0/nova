@@ -8,6 +8,7 @@ use super::{
     repo, *,
 };
 use crate::health;
+use nova_changes::is_key;
 use nova_link::{Computer, Ear, Out};
 use nova_model::{
     Elsewhere, HostId, Leaving, Place, Stage,
@@ -31,6 +32,8 @@ const FORGOTTEN: Ms = 24 * 60 * 60 * 1_000;
 /// A folder can be this large, for a small file can hold a large one.
 const LARGEST: u64 = 16 << 30;
 const PIECE: usize = 1 << 20;
+/// How the folders begin in which one is packed.
+const PACKED: &str = "goes-";
 const DIAL: Duration = Duration::from_secs(10);
 /// That computer puts a large folder where it belongs before it says that it has it.
 const UNPACKS: Duration = Duration::from_secs(1_800);
@@ -55,10 +58,14 @@ struct Goes {
 struct Came {
     from: nova_model::Host,
     at: Ms,
+    /// The device that brought it. Nobody else says anything of it.
+    who: String,
     /// All that came with it.
     room: PathBuf,
-    /// Where its folder lies by now, when it has one.
+    /// Where its folder lies by now, when it has one. Only what this one put there.
     folder: Option<PathBuf>,
+    /// Pictures and files of it that were not here before.
+    files: Vec<PathBuf>,
 }
 
 fn goes(w: &Write, thing: ThingId) -> Result<Option<Goes>> {
@@ -85,7 +92,11 @@ fn went(w: &Write, thing: ThingId) -> Result<Option<Box<Elsewhere>>> {
 pub fn is_over(w: &Write, thing: ThingId) -> Result<Option<String>> {
     let Some(it) = w.thing(thing)?.and_then(|it| it.elsewhere).filter(|it| it.is_shut()) else { return Ok(None) };
     let name = plain(it.nick.as_deref().unwrap_or(&it.host.name));
-    Ok(Some(if it.may_stay() { format!("This is on its way to {name}.") } else { format!("This went on at {name}.") }))
+    Ok(Some(match it.way {
+        Leaving::Lost => format!("This was given to {name}, which is not paired any more."),
+        _ if it.may_stay() => format!("This is on its way to {name}."),
+        _ => format!("This went on at {name}."),
+    }))
 }
 
 /// Whether a person can take this one to another computer at all.
@@ -118,6 +129,13 @@ pub fn wants(
         return match now {
             Some(it) if matches!(it.is, Leaving::Waits | Leaving::Goes) => {
                 stays(w, thing).map(|()| vec![(thing, Order::Look)])
+            }
+            // The person knows that it may have begun there, for that stood beside the press.
+            Some(it) if it.is == Leaving::Lost => {
+                stays(w, thing)?;
+                let note = format!("It goes on here again. {} may have begun with it, too.", whose(&it.to));
+                w.add(thing, ItemId::new(), None, Body::Note(note))?;
+                Ok(vec![(thing, Order::Look)])
             }
             _ => refuse(NoCode::Late, "It is there already."),
         };
@@ -313,6 +331,11 @@ pub async fn keep(host: Arc<Host>) {
     let sweeps = move || {
         let _one = one;
         repo::sweeps_halves(&home);
+        // What was packed here when Nova was ended.
+        let all = std::fs::read_dir(&home).into_iter().flatten().flatten();
+        for it in all.filter(|it| it.file_name().to_string_lossy().starts_with(PACKED)) {
+            let _ = std::fs::remove_dir_all(it.path());
+        }
     };
     let _ = spawn_blocking(sweeps).await;
     host.forgets_what_came().await;
@@ -388,11 +411,18 @@ impl Host {
                 return;
             }
         }
-        // It is closed here. That computer hears it until it has said so.
+        // It is closed here. That computer hears it until it has said so, or until it was deleted here or goes on here again.
+        let still = |w: &Write| {
+            Ok(goes(w, thing)?.filter(|now| now.new == it.new && matches!(now.is, Leaving::Closed | Leaving::Lost)))
+        };
         for tries in 0.. {
+            let Ok(Some(now)) = self.write(Keep::Soon, |w| still(w)) else { return };
             match self.tells_there(&it, Arrives::Yours(it.new)).await {
                 Ok(()) => {
                     let _ = self.write(Keep::Disk, |w| {
+                        if still(w)?.is_none() {
+                            return Ok(());
+                        }
                         stands(w, thing, &Goes { is: Leaving::Went, ..it.clone() })?;
                         empties(w, thing)
                     });
@@ -402,11 +432,15 @@ impl Host {
                 Err(Error::No(no)) if no.code == NoCode::Missing => {
                     return self.stays_here(thing, &format!("{} has lost it.", whose(&it.to)));
                 }
-                _ => sleep(Duration::from_millis(RESTS[tries.min(RESTS.len() - 1)])).await,
-            }
-            // It was deleted here meanwhile. There it still begins.
-            if self.write(Keep::Soon, |w| goes(w, thing)).is_ok_and(|it| it.is_none()) {
-                return;
+                _ => {
+                    let is = if self.is_unpaired(it.to.host.id).await { Leaving::Lost } else { Leaving::Closed };
+                    if is != now.is {
+                        let _ = self.write(Keep::Disk, |w| {
+                            if still(w)?.is_some() { stands(w, thing, &Goes { is, ..it.clone() }) } else { Ok(()) }
+                        });
+                    }
+                    sleep(Duration::from_millis(RESTS[tries.min(RESTS.len() - 1)])).await;
+                }
             }
         }
     }
@@ -422,6 +456,11 @@ impl Host {
         });
     }
 
+    /// The person took it off the list. Not when nobody knows who is on it.
+    async fn is_unpaired(self: &Arc<Self>, host: HostId) -> bool {
+        self.paired().await.is_ok() && self.peer_of(host).await.is_err()
+    }
+
     async fn tells_there(self: &Arc<Self>, it: &Goes, what: Arrives) -> Result<()> {
         let peer = self.peer_of(it.to.host.id).await?;
         asks(&peer, &whose(&it.to), what, &[]).await
@@ -433,9 +472,16 @@ impl Host {
         let (name, held) =
             (whose(&it.to), |w: &Write| Ok::<_, Error>(goes(w, thing)?.is_some_and(|now| now.is == Leaving::Goes)));
         for _ in 0..TIMES {
-            let Some(taken) = self.write(Keep::Soon, |w| Ok(if held(w)? { taken(w, thing)? } else { None }))? else {
-                return Ok(false);
+            // Others can have come into it since the press.
+            let may = |w: &Write| w.thing(thing)?.map_or(Ok(()), |it| can_go(w, self.nova, &it));
+            let takes = |w: &mut Write| {
+                if !held(w)? {
+                    return Ok(None);
+                }
+                may(w)?;
+                taken(w, thing)
             };
+            let Some(taken) = self.write(Keep::Soon, takes)? else { return Ok(false) };
             let Kind::Thread { pick: Some(pick) } = &taken.thing.kind else {
                 return refuse(NoCode::Invalid, "Nobody answers here.");
             };
@@ -449,6 +495,7 @@ impl Host {
                 if !held(w)? {
                     return Ok(None);
                 }
+                may(w)?;
                 let same =
                     !w.thing(thing)?.is_none_or(|it| it.busy()) && self::taken(w, thing)?.is_some_and(|it| it == taken);
                 if same {
@@ -478,13 +525,14 @@ impl Host {
 
     async fn packs(self: &Arc<Self>, thing: ThingId, it: &Goes, taken: Taken) -> Result<(Taken, Packs)> {
         let agent = old_agent(&taken.thing.kind).to_owned();
-        let (more, folder) = self.write(Keep::Soon, |w| {
+        let (more, folder, own) = self.write(Keep::Soon, |w| {
             let space = w.workspace(taken.thing.workspace)?;
             let name = space.as_ref().map(|it| it.name.clone()).unwrap_or_default();
             let project = space.filter(|it| it.folder.is_some());
-            let folder = project.as_ref().map(|_| works_in(self, w, &taken.thing)).transpose()?;
+            let at = works_in(self, w, &taken.thing)?;
+            let own = project.is_none().then(|| at.clone());
             let more = Moved {
-                thing: taken.thing.clone(),
+                thing: Thing { account: None, ..taken.thing.clone() },
                 items: taken.items.clone(),
                 drafts: taken.drafts.clone(),
                 renamed: w.renamed(thing)?,
@@ -493,8 +541,9 @@ impl Host {
                 sources: Some(crate::sources::kept(w, thing)?),
                 space: name,
                 project: None,
+                stays: vec![],
             };
-            Ok((more, project.map(|it| it.name).zip(folder)))
+            Ok((more, project.map(|it| (it.name, at)), own))
         })?;
         let repo = match folder.clone() {
             Some((_, folder)) => spawn_blocking(move || repo::of(&folder)).await.unwrap_or_default(),
@@ -505,9 +554,16 @@ impl Host {
         let has = there.commit;
         let (shelf, home, new) = (self.changes.shelf.clone(), self.folder.clone(), it.new);
         spawn_blocking(move || {
-            let room = tempfile::Builder::new().prefix("goes-").tempdir_in(&home)?;
+            let room = tempfile::Builder::new().prefix(PACKED).tempdir_in(&home)?;
             let mut parts = vec![];
             let mut more = more;
+            // Which of the person's sign-ins it ran with says nothing there.
+            if let Kind::Thread { pick: Some(it) } = &mut more.thing.kind {
+                *it = crate::accounts::plain(it);
+            }
+            let given = home.join("pasted");
+            more.stays = keeps_back(&given, folder.as_ref().map(|it| &*it.1), &mut more.items);
+            more.stays = with(more.stays, own.map(|it| inside(&it)).unwrap_or_default());
             if let Some((name, folder)) = folder {
                 let into = room.path().join("folder");
                 let packed = shelf.packs(&folder, has.as_deref(), repo::MOST, &into)?;
@@ -517,7 +573,7 @@ impl Host {
             let mut own: HashSet<Uuid> = more.items.iter().map(|it| it.id.0).collect();
             own.extend(more.items.iter().filter_map(|it| it.run).map(|it| it.0));
             own.extend(more.drafts.iter().map(|it| it.id.0));
-            let (seen, given) = (home.join("seen"), home.join("pasted"));
+            let seen = home.join("seen");
             let mut names = HashSet::new();
             for item in &more.items {
                 let picture = match &item.body {
@@ -536,7 +592,7 @@ impl Host {
                 for file in &said.files {
                     let Ok(name) = Path::new(file).strip_prefix(&given) else { continue };
                     let name = name.to_string_lossy().replace('\\', "/");
-                    if let Some(at) = below(&given, &name).filter(|it| it.is_file())
+                    if let Some(at) = below(&given, &name).filter(|it| it.is_file() && !is_key(&given, &name))
                         && names.insert(name.clone())
                     {
                         parts.push((Load::Given(name), at));
@@ -555,7 +611,7 @@ impl Host {
 
     /// The computers at which it can go on, with what stands in the way and what of its folder would stay here.
     pub(crate) async fn elsewhere_for(self: &Arc<Self>, thing: ThingId) -> Result<Vec<Place>> {
-        let (agent, folder, own) = self.write(Keep::Soon, |w| {
+        let (agent, folder, own, mut items) = self.write(Keep::Soon, |w| {
             let Some(it) = w.thing(thing)? else { return refuse(NoCode::Missing, "This is not there any more.") };
             can_go(w, self.nova, &it)?;
             let agent = if let Kind::Thread { pick: Some(it) } = &it.kind {
@@ -565,8 +621,11 @@ impl Host {
             };
             let has = w.workspace(it.workspace)?.is_some_and(|it| it.folder.is_some());
             let folder = works_in(self, w, &it)?;
-            Ok(if has { (agent, Some(folder), None) } else { (agent, None, Some(folder)) })
+            let items = w.oldest(thing, u32::MAX)?;
+            Ok(if has { (agent, Some(folder), None, items) } else { (agent, None, Some(folder), items) })
         })?;
+        let (given, project) = (self.folder.join("pasted"), folder.clone());
+        let back = spawn_blocking(move || keeps_back(&given, project.as_deref(), &mut items)).await.unwrap_or_default();
         let look = folder.clone();
         let repo = spawn_blocking(move || look.and_then(|it| repo::of(&it))).await.unwrap_or_default();
         let asked = self.others(Look { repo, takes: Some(agent.clone()), ..Look::default() }).await?;
@@ -600,10 +659,13 @@ impl Host {
             let mut place = Place::new(host, name, None);
             match (why, weighs) {
                 (Err(why), _) | (_, Some(Err(why))) => place.why = Some(why),
-                (Ok(free), Some(Ok((bytes, _)))) if !fits(bytes, free, self.limits.room) => {
+                (Ok(free), Some(Ok((bytes, ..)))) if !fits(bytes, free, self.limits.room) => {
                     place.why = Some("no room".into());
                 }
-                (_, Some(Ok((_, mut stays)))) => {
+                (_, Some(Ok((_, stays, along)))) => {
+                    let mut stays = with(stays, back.clone());
+                    place.along = along;
+                    place.along.truncate(NAMES);
                     place.more = stays.len().saturating_sub(NAMES) as u32;
                     stays.truncate(NAMES);
                     place.stays = stays;
@@ -624,11 +686,11 @@ impl Host {
         let shelf = self.changes.shelf.clone();
         let weighs = move || match (folder, own) {
             (Some(folder), _) => match shelf.weighs(&folder, has.as_deref(), repo::MOST) {
-                Ok(it) => Ok((it.bytes, it.stays)),
+                Ok(it) => Ok((it.bytes, it.stays, it.along)),
                 Err(no) => Err(no.words),
             },
             // Files that lie in no project stay.
-            (None, own) => Ok((0, own.map(|it| inside(&it)).unwrap_or_default())),
+            (None, own) => Ok((0, own.map(|it| inside(&it)).unwrap_or_default(), vec![])),
         };
         spawn_blocking(weighs).await.unwrap_or_else(|_| Err("its folder cannot be read".into()))
     }
@@ -647,15 +709,18 @@ impl Host {
     pub(super) async fn hears_of_one(
         self: &Arc<Self>,
         what: Arrives,
+        who: &str,
         ear: &mut Ear,
         active: &(dyn Fn() -> bool + Send + Sync),
     ) -> Result<()> {
         match what {
-            Arrives::Comes(it) => self.comes_here(*it, ear, active).await,
-            Arrives::Yours(thing) => self.is_ours(thing).await,
+            Arrives::Comes(it) => self.comes_here(*it, who, ear, active).await,
+            Arrives::Yours(thing) => self.is_ours(thing, who).await,
             Arrives::Stays(thing) => {
                 let _one = self.moves.one.clone().lock_owned().await;
-                self.throws(thing).await;
+                if self.write(Keep::Soon, |w| w.kept::<Came>(COMES, thing.0))?.is_some_and(|it| it.who == who) {
+                    self.throws(thing).await;
+                }
                 Ok(())
             }
         }
@@ -664,6 +729,7 @@ impl Host {
     async fn comes_here(
         self: &Arc<Self>,
         it: Comes,
+        who: &str,
         ear: &mut Ear,
         active: &(dyn Fn() -> bool + Send + Sync),
     ) -> Result<()> {
@@ -683,13 +749,17 @@ impl Host {
             return refuse(NoCode::Invalid, "It is too large to go there.");
         }
         let one = self.moves.one.clone().lock_owned().await;
+        if self.write(Keep::Soon, |w| w.kept::<Came>(COMES, thing.0))?.is_some_and(|it| it.who != who) {
+            return refuse(NoCode::Clash, "It comes from another computer already.");
+        }
         self.throws(thing).await;
         let room = self.folder.join("comes").join(Uuid::now_v7().simple().to_string());
         self.write(Keep::Disk, |w| {
             if w.row(thing.0)?.is_some() {
                 return refuse(NoCode::Clash, "It is there already.");
             }
-            w.keep(COMES, thing.0, Some(&Came { from: it.from.clone(), at: w.now, room: room.clone(), folder: None }))
+            let (from, who, room) = (it.from.clone(), who.to_owned(), room.clone());
+            w.keep(COMES, thing.0, Some(&Came { from, at: w.now, who, room, folder: None, files: vec![] }))
         })?;
         drop(one);
         let done = self.receives(&it, &room, ear, active).await;
@@ -722,6 +792,11 @@ impl Host {
         let one = self.moves.one.clone().lock_owned().await;
         let read = room.to_path_buf();
         let moved = spawn_blocking(move || moved(&read, thing)).await.unwrap_or_else(|_| odd())?;
+        // Pictures and files first. Whatever cannot be written is known before it is closed there.
+        let lands = self.place_files(&moved.parts);
+        let files: Vec<_> = lands.iter().map(|it| it.1.clone()).filter(|it| !it.exists()).collect();
+        self.notes_of(thing, room, |it| it.files = files)?;
+        puts_files(room, &lands)?;
         let Some(project) = moved.moved.project else { return Ok(()) };
         let known = match project.repo.clone().filter(|_| project.packed.on.is_some()) {
             Some(it) => self.lies_in(it).await?,
@@ -730,37 +805,51 @@ impl Host {
         let known = self.write(Keep::Soon, |w| {
             Ok(known.map_or(Ok(None), |it| w.workspace(it.space))?.and_then(|it| it.folder).map(PathBuf::from))
         })?;
-        let Some(folder) = repo::free(&self.folder.join("brought"), &project.name) else { return odd() };
-        self.write(Keep::Disk, |w| {
-            let Some(it) = came_into(w, thing, room)? else {
-                return refuse(NoCode::Failed, "It is not wanted there any more.");
-            };
-            w.keep(COMES, thing.0, Some(&Came { folder: Some(folder.clone()), ..it }))
-        })?;
+        let all = self.folder.join("brought");
         let (shelf, most) = (self.changes.shelf.clone(), self.most());
         let from = room.join(it.parts.iter().position(|it| it.0 == Load::Folder).unwrap_or(0).to_string());
+        let (host, room) = (self.clone(), room.to_path_buf());
         let unpacks = move || {
             let _one = one;
-            if let Some(all) = folder.parent() {
-                std::fs::create_dir_all(all)?;
-            }
-            shelf.unpacks(&from, &project.packed, known.as_deref(), &folder, most)?;
-            project.repo.map_or(Ok(()), |it| repo::came_from(&folder, &it))
+            std::fs::create_dir_all(&all)?;
+            // Under a name that nobody else takes, and only when all of it is there under that of the project.
+            let half = all.join(format!(".{}.half", Uuid::now_v7().simple()));
+            let done = (|| {
+                shelf.unpacks(&from, &project.packed, known.as_deref(), &half, most)?;
+                project.repo.map_or(Ok(()), |it| repo::came_from(&half, &it))?;
+                repo::settles(&half, &all, &project.name)
+            })();
+            let folder = done.inspect_err(|_| _ = std::fs::remove_dir_all(&half))?;
+            host.notes_of(thing, &room, |it| it.folder = Some(folder.clone()))
+                .inspect_err(|_| _ = std::fs::remove_dir_all(&folder))
         };
         spawn_blocking(unpacks).await.unwrap_or_else(|_| odd())
     }
 
+    /// Something more of this try lies here now, and goes with it.
+    fn notes_of(self: &Arc<Self>, thing: ThingId, room: &Path, more: impl FnOnce(&mut Came)) -> Result<()> {
+        self.write(Keep::Disk, |w| {
+            let Some(mut it) = came_into(w, thing, room)? else {
+                return refuse(NoCode::Failed, "It is not wanted there any more.");
+            };
+            more(&mut it);
+            w.keep(COMES, thing.0, Some(&it))
+        })
+    }
+
     /// It is closed there, so it begins here. Once, however often that computer says it.
-    async fn is_ours(self: &Arc<Self>, thing: ThingId) -> Result<()> {
+    async fn is_ours(self: &Arc<Self>, thing: ThingId, who: &str) -> Result<()> {
         let _one = self.moves.one.clone().lock_owned().await;
         let came = self.write(Keep::Soon, |w| Ok((w.row(thing.0)?.is_some(), w.kept::<Came>(COMES, thing.0)?)))?;
         let it = match came {
             (true, _) => return Ok(()),
-            (false, None) => return refuse(NoCode::Missing, "It is not there any more."),
-            (false, Some(it)) => it,
+            (false, Some(it)) if it.who == who => it,
+            (false, _) => return refuse(NoCode::Missing, "It is not there any more."),
         };
         let room = it.room.clone();
         let mut moved = spawn_blocking(move || moved(&room, thing)).await.unwrap_or_else(|_| odd())?;
+        // They lie here since it came. What went since then comes again, before anything else is changed.
+        puts_files(&it.room, &self.place_files(&moved.parts))?;
         // A project that lies here just so, and in which nothing is unsaved, takes it. Else it has a folder of its own.
         let (mut place, mut half) = (None, None);
         if let Some(project) = &moved.project
@@ -784,7 +873,7 @@ impl Host {
                 }
             }
         }
-        self.puts_files(&it.room, &mut moved)?;
+        self.leads_to_files(&mut moved);
         let (laid, folder) = (place.is_some(), it.folder.clone());
         self.change(|w| self.begins_here(w, thing, &it, moved, (place, half)))?;
         let gone = folder.filter(|_| laid);
@@ -797,23 +886,24 @@ impl Host {
         Ok(())
     }
 
-    /// Pictures and files that the person gave it lie where those of this computer do.
-    fn puts_files(&self, room: &Path, it: &mut MovedHere) -> Result<()> {
+    /// Pictures and files that the person gave it lie where those of this computer do: which part, and where.
+    fn place_files(&self, parts: &[(Load, u64)]) -> Vec<(usize, PathBuf)> {
         let (seen, given) = (self.folder.join("seen"), self.folder.join("pasted"));
-        let mut names = HashSet::new();
-        for (n, (is, _)) in it.parts.iter().enumerate() {
+        let to = |(n, (is, _)): (usize, &(Load, u64))| {
             let to = match is {
                 Load::Seen(name) => beside(&seen, name),
                 Load::Given(path) => below(&given, path),
-                Load::Talk | Load::Folder => continue,
+                Load::Talk | Load::Folder => None,
             };
-            let Some(to) = to else { continue };
-            std::fs::create_dir_all(to.parent().unwrap_or(&seen))?;
-            if !to.exists() {
-                std::fs::copy(room.join(n.to_string()), &to)?;
-            }
-            names.insert(to);
-        }
+            to.map(|to| (n, to))
+        };
+        parts.iter().enumerate().filter_map(to).collect()
+    }
+
+    /// The talk names them where they lie here.
+    fn leads_to_files(&self, it: &mut MovedHere) {
+        let (seen, given) = (self.folder.join("seen"), self.folder.join("pasted"));
+        let names: HashSet<PathBuf> = self.place_files(&it.parts).into_iter().map(|it| it.1).collect();
         for item in &mut it.moved.items {
             let picture = match &mut item.body {
                 Body::Call(it) => &mut it.picture,
@@ -828,7 +918,6 @@ impl Host {
         let project = it.moved.project.as_ref().map(|it| it.folder.clone());
         it.given = names.into_iter().filter(|it| it.starts_with(&given)).collect();
         it.old = project;
-        Ok(())
     }
 
     /// All of it in one write.
@@ -844,10 +933,10 @@ impl Host {
         let old_row = moved.thing;
         let from = plain(&came.from.name);
         let mut note = format!("This came from {from}.");
-        let mut stayed = vec![];
+        let mut stayed = moved.stays;
         let (space, folder) = match (moved.project, &came.folder) {
             (Some(project), Some(own)) => {
-                stayed = project.packed.stays.clone();
+                stayed = with(project.packed.stays.clone(), stayed);
                 match place {
                     Some(it) => {
                         note += &format!(" It goes on in the project {} here.", plain(&it.name));
@@ -951,8 +1040,9 @@ impl Host {
         for it in moved.drafts {
             w.put_draft(nova_model::Draft { thing, ..it })?;
         }
-        // Never more than there, and never more than is usual here.
-        if moved.rights > health::rights_of(w, thing)? {
+        // Never more than there, and never more than is usual here. What was chosen for it stays chosen, whatever is usual.
+        let usual = health::rights_of(w, thing)?;
+        if moved.rights > usual || moved.rights == usual && old_row.rights.is_some() {
             health::let_here(w, thing, Some(moved.rights))?;
         }
         if let Some(what) = &moved.outside {
@@ -980,8 +1070,17 @@ impl Host {
     async fn throws(self: &Arc<Self>, thing: ThingId) {
         let Ok(Some(it)) = self.write(Keep::Soon, |w| w.kept::<Came>(COMES, thing.0)) else { return };
         let gone = move || {
+            let files = it.files.iter().all(|at| std::fs::remove_file(at).is_ok() || !at.exists());
+            // Each of those that the person gave lies in a folder of its own, which goes when nothing is left in it.
+            for folder in it.files.iter().filter_map(|it| it.parent()) {
+                let halves = std::fs::read_dir(folder).into_iter().flatten().flatten();
+                for half in halves.filter(|it| it.file_name().to_string_lossy().ends_with(".half")) {
+                    let _ = std::fs::remove_file(half.path());
+                }
+                let _ = std::fs::remove_dir(folder);
+            }
             let all = [Some(it.room), it.folder];
-            all.into_iter().flatten().all(|at| std::fs::remove_dir_all(&at).is_ok() || !at.exists())
+            files & all.into_iter().flatten().all(|at| std::fs::remove_dir_all(&at).is_ok() || !at.exists())
         };
         if spawn_blocking(gone).await.unwrap_or(false) {
             let _ = self.write(Keep::Disk, |w| w.keep::<Came>(COMES, thing.0, None));
@@ -1001,7 +1100,8 @@ impl Host {
     }
 }
 
-type Weighed = std::result::Result<(u64, Vec<String>), String>;
+/// How large it is, what stays, and keys that go along.
+type Weighed = std::result::Result<(u64, Vec<String>, Vec<String>), String>;
 
 struct MovedHere {
     moved: Moved,
@@ -1040,6 +1140,51 @@ fn moved(room: &Path, thing: ThingId) -> Result<MovedHere> {
         return odd();
     }
     Ok(MovedHere { moved, parts, given: vec![], old: None })
+}
+
+/// Puts them there, each whole or not at all. One that lies there already is the same one.
+fn puts_files(room: &Path, all: &[(usize, PathBuf)]) -> Result<()> {
+    for (n, to) in all.iter().filter(|it| !it.1.exists()) {
+        let Some(folder) = to.parent() else { continue };
+        std::fs::create_dir_all(folder)?;
+        let half = folder.join(format!(".{}.half", Uuid::now_v7().simple()));
+        let put = std::fs::copy(room.join(n.to_string()), &half).and_then(|_| std::fs::rename(&half, to));
+        put.inspect_err(|_| _ = std::fs::remove_file(&half))?;
+    }
+    Ok(())
+}
+
+/// What the messages name and does not go: a key that the person gave it, and in one that still waits what lies in neither its
+/// project nor Nova's folder, for there the same place can hold another file. Such a message goes without it.
+fn keeps_back(given: &Path, project: Option<&Path>, items: &mut [Item]) -> Vec<String> {
+    let mut names = vec![];
+    for item in items {
+        let waits = crate::waiting::is_waiting(item);
+        let Body::Said(said) = &mut item.body else { continue };
+        said.files.retain(|file| {
+            let at = Path::new(file);
+            let own = at.strip_prefix(given).map(|it| it.to_string_lossy().replace('\\', "/"));
+            let stays = match &own {
+                Ok(name) => is_key(given, name),
+                Err(_) => waits && at.is_absolute() && !project.is_some_and(|it| at.starts_with(it)),
+            };
+            if stays {
+                let name = file.rsplit(['/', '\\']).next().unwrap_or(file).to_owned();
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+            !(stays && waits)
+        });
+    }
+    names
+}
+
+/// Both lists, each name once.
+fn with(mut all: Vec<String>, more: Vec<String>) -> Vec<String> {
+    let more: Vec<_> = more.into_iter().filter(|it| !all.contains(it)).collect();
+    all.extend(more);
+    all
 }
 
 fn sentence(it: &str) -> String {

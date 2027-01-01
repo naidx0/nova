@@ -117,10 +117,11 @@ impl Shelf {
         };
         let past = goes.past(&it.repo.git)?;
         let Stays { gone, names, .. } = goes.stays(&it.repo)?;
+        let along = goes.along(&it.repo)?;
         let news = goes.changes.iter().map(|it| &it.path).chain(goes.now.large.keys());
         let news = news.filter(|it| !gone.contains(*it)).collect::<BTreeSet<_>>().into_iter();
         let sizes = news.filter_map(|path| fs::symlink_metadata(it.repo.place(path)).ok()).map(|it| it.len());
-        fits(past + sizes.sum::<u64>(), names, most)
+        fits(past + sizes.sum::<u64>(), names, most).map(|it| Weighs { along, ..it })
     }
 
     /// Makes the file. What it cannot be made of is said as `weighs` says it.
@@ -251,7 +252,8 @@ impl Shelf {
         let saved = repo.mine.word(&["rev-parse", &format!("{head}^{{tree}}")])?;
         let lies = now.tree != saved;
         let open = !now.large.is_empty() || !now.locked.is_empty() || !now.closed.is_empty();
-        if open || repo.head().is_none_or(|it| it != head) {
+        // Of what git was told not to look at, neither it nor the way back would say that it is another one there.
+        if open || repo.head().is_none_or(|it| it != head) || !unseen(repo)?.is_empty() {
             return Ok(false);
         }
         // Into Nova's own store beside it.
@@ -305,12 +307,18 @@ impl Shelf {
         if matches!(done, Ok(true)) {
             return done;
         }
+        let begun =
+            |repo: &mut Repo| Ok::<_, No>(repo.moment()?.tree != saved || made.iter().any(|it| stands(it).is_some()));
+        // Git said no before it wrote anything, so there is nothing to bring back.
+        if matches!(done, Ok(false)) && !begun(repo)? {
+            return Ok(false);
+        }
         // Back, the deepest first. What is not of this stays, for a folder with something in it does not go.
         let back = repo.turns(&saved);
         for path in made.iter().rev().map(|it| root.join(it)) {
             let _ = clear(&path);
         }
-        let same = back.is_ok() && repo.moment()?.tree == saved && !made.iter().any(|it| stands(it).is_some());
+        let same = back.is_ok() && !begun(repo)?;
         if same { Ok(false) } else { no(NoCode::Failed, "A part of it lies in the project there now.") }
     }
 
@@ -444,6 +452,15 @@ impl Goes {
         let Hollow { empty, shut } = hollow(root, &known);
         names.extend(shut);
         Ok(Stays { gone, names: in_order(root, names), empty })
+    }
+
+    /// Keys in its last commit that the other computer does not have yet.
+    fn along(&self, repo: &Repo) -> Result<Vec<String>> {
+        let Some(head) = &self.head else { return Ok(vec![]) };
+        let all = |commit: &str| listed(&repo.git, &["ls-tree", "-r", "-z", "--name-only", "--full-tree", commit]);
+        let has: HashSet<_> = self.on.as_deref().map_or(Ok(vec![]), &all)?.into_iter().collect();
+        let news = all(head)?.into_iter().filter(|it| !has.contains(it) && is_key_in_commit(&repo.root, it));
+        Ok(news.collect())
     }
 
     /// Files of `git lfs`: only what stands for them lies in the repository.
@@ -881,62 +898,114 @@ fn whole(root: &Path, path: &str) -> String {
     ends.into_iter().find(made).map_or(path.trim_end_matches('/'), |end| &path[..end]).into()
 }
 
-/// By its name it is a key or has one in it.
-fn is_key(root: &Path, path: &str) -> bool {
+/// Folders in which only keys lie.
+const OF_KEYS: [&str; 6] = [".ssh", ".aws", ".gnupg", ".azure", ".kube", ".auth"];
+/// Where programs keep who is signed in, by the name alone.
+const SIGN_INS: [&str; 25] = [
+    ".claude.json",
+    ".dockercfg",
+    ".envrc",
+    ".git-credentials",
+    ".htpasswd",
+    ".my.cnf",
+    ".netrc",
+    ".npmrc",
+    ".pgpass",
+    ".pypirc",
+    ".s3cfg",
+    ".terraformrc",
+    ".vault-token",
+    ".yarnrc.yml",
+    "_netrc",
+    "application_default_credentials.json",
+    "cookies",
+    "cookies.json",
+    "cookies.sqlite",
+    "cookies.txt",
+    "google_accounts.json",
+    "kubeconfig",
+    "oauth_creds.json",
+    "token.json",
+    "token.pickle",
+];
+/// The same where they lie in a folder of a program, which begins with a point. Elsewhere such a file is something else.
+const HIDDEN_SIGN_INS: [&str; 7] =
+    ["auth.json", "hosts.json", "hosts.yml", "apps.json", "token", "tokens.json", "user-settings.json"];
+/// Of these many hold settings and no key.
+const OF_BOTH: [&str; 3] = [".envrc", ".npmrc", ".yarnrc.yml"];
+
+/// By its name or its first lines it is a key, has one in it, or says who is signed in to a program.
+pub fn is_key(root: &Path, path: &str) -> bool {
+    let at = root.join(path);
+    if path.to_lowercase().ends_with(".key") {
+        // A talk of Keynote ends so, too, and is packed.
+        let mut begins = [0; 2];
+        let read = fs::File::open(&at).and_then(|mut it| it.read_exact(&mut begins));
+        return read.is_err() || begins != *b"PK";
+    }
+    is_named_as_key(path) || says(&at, |it| it.contains("PRIVATE KEY-----") || it.contains("PRIVATE KEY BLOCK-----"))
+}
+
+fn is_named_as_key(path: &str) -> bool {
     let small = path.to_lowercase();
     let (folders, name) = small.rsplit_once('/').unwrap_or(("", &small));
-    if folders.split('/').any(|it| [".ssh", ".aws", ".gnupg", ".azure", ".kube"].contains(&it)) {
+    let has = |folder: &str| format!("/{folders}/").contains(&format!("/{folder}/"));
+    if OF_KEYS.iter().any(|it| has(it)) || has(".config/gcloud") || has(".docker") && name == "config.json" {
+        return true;
+    }
+    let hidden = folders.split('/').any(|it| it.starts_with('.'));
+    // `auth.json` directly in a project is that of Composer.
+    if SIGN_INS.contains(&name)
+        || hidden && HIDDEN_SIGN_INS.contains(&name)
+        || folders.is_empty() && name == "auth.json"
+        || [".env.", ".env-", ".env_", ".dev.vars"].iter().any(|it| name.starts_with(it)) && !is_shown(name)
+    {
         return true;
     }
     let (stem, end) = name.rsplit_once('.').unwrap_or((name, ""));
-    let words = ["example", "sample", "template", "dist", "defaults"];
-    let shown = words.contains(&end) || words.iter().any(|it| stem == *it);
-    let of_text = ["", "json", "yml", "yaml", "toml", "ini", "txt", "env"].contains(&end);
+    let of_text = ["", "json", "yml", "yaml", "toml", "ini", "txt", "env", "csv", "properties"].contains(&end);
+    // `secrets.prod.yaml` too.
+    let first = stem.trim_start_matches('.').split('.').next().unwrap_or_default();
     match end {
         "pem" | "p8" | "p12" | "pfx" | "jks" | "keystore" | "kdbx" | "ppk" | "ovpn" | "tfstate" => true,
-        // A talk of Keynote ends so, too, and is packed.
-        "key" => {
-            let mut begins = [0; 2];
-            let read = fs::File::open(root.join(path)).and_then(|mut it| it.read_exact(&mut begins));
-            read.is_err() || begins != *b"PK"
-        }
         _ if name.contains(".tfstate.") => true,
-        _ if end == "env" || [".env.", ".env-", ".env_"].iter().any(|it| name.starts_with(it)) => !shown,
-        _ if ["secret", "secrets", "credentials"].contains(&stem.trim_start_matches('.')) => of_text,
-        "json"
-            if ["service-account", "service_account", "serviceaccount", "client_secret"]
-                .iter()
-                .any(|it| name.starts_with(it)) =>
-        {
-            true
-        }
+        "env" => !is_shown(name),
+        _ if ["secret", "secrets", "credentials"].contains(&first) => of_text && !is_shown(name),
+        "json" => ["service-account", "service_account", "serviceaccount", "client_secret"]
+            .iter()
+            .any(|it| name.starts_with(it)),
         "" | "txt" if ["_key", "-key"].iter().any(|it| stem.ends_with(it)) => !stem.contains("pub"),
-        _ if ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"].iter().any(|it| name.starts_with(it)) => end != "pub",
-        _ => {
-            [
-                ".envrc",
-                ".dockercfg",
-                "kubeconfig",
-                ".netrc",
-                "_netrc",
-                ".npmrc",
-                ".pypirc",
-                ".pgpass",
-                ".htpasswd",
-                ".git-credentials",
-            ]
-            .contains(&name)
-                || begins_as_key(&root.join(path))
-        }
+        _ => ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"].iter().any(|it| name.starts_with(it)) && end != "pub",
     }
 }
 
-/// Whatever it is called.
-fn begins_as_key(at: &Path) -> bool {
+/// It only shows what such a file looks like.
+fn is_shown(name: &str) -> bool {
+    name.split(['.', '-', '_']).any(|it| ["example", "sample", "template", "dist", "defaults"].contains(&it))
+}
+
+/// One in a commit: only what says that it holds no key is left out.
+fn is_key_in_commit(root: &Path, path: &str) -> bool {
+    let (small, at) = (path.to_lowercase(), root.join(path));
+    let name = small.rsplit('/').next().unwrap_or(&small);
+    if OF_BOTH.contains(&name) {
+        let line = |it: &str| {
+            let it = it.to_lowercase();
+            !it.contains("${") && ["token", "password", "secret", "_auth", "key="].iter().any(|word| it.contains(word))
+        };
+        return says(&at, |it| it.lines().any(line));
+    }
+    let public = ["BEGIN CERTIFICATE", "BEGIN PUBLIC KEY", "BEGIN RSA PUBLIC KEY"];
+    let is = is_named_as_key(path) || small.ends_with(".key");
+    is && !says(&at, |it| public.iter().any(|word| it.contains(word)) && !it.contains("PRIVATE KEY"))
+}
+
+/// Whether its first lines are so, whatever it is called.
+fn says(at: &Path, so: impl Fn(&str) -> bool) -> bool {
     let mut begins = vec![];
     let read = fs::symlink_metadata(at).is_ok_and(|it| it.is_file())
-        && fs::File::open(at).and_then(|it| it.take(1_024).read_to_end(&mut begins)).is_ok();
-    read && begins.windows(16).any(|it| it == b"PRIVATE KEY-----")
+        && fs::File::open(at).and_then(|it| it.take(4_096).read_to_end(&mut begins)).is_ok();
+    read && so(&String::from_utf8_lossy(&begins))
 }
 
 /// Each of its lines ends as Windows ends them.
