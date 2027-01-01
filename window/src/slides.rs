@@ -344,7 +344,7 @@ fn the_words_of_a_half_go_one_way_and_are_never_cut_at_their_left() {
             s.pictures.invalidate();
             let mut laid = vec![];
             for _ in 0..26 {
-                laid.push(s.moment().laid);
+                laid.push(s.laid());
                 way.push((begins(&s), s.seen(pane)[0]));
             }
             let name = format!("{name} at {wide}");

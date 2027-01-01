@@ -83,6 +83,12 @@ class Pushes(unittest.TestCase):
         self.assertEqual(self.run_it("--quick")[0], 0, self.run_it("--quick")[1])
         self.refused("fix: a\n\nTest: windows:kit:test(it_draws_a_page)", "names no test")
 
+    def test_a_measure_names_no_tests_and_goes(self):
+        first = self.git("rev-parse", "HEAD")[:9]
+        for it in ("--budget", "--opens 24 --heap", "--streams"):
+            self.commit(f"docs: words\n\nTest: windows:start:{first} {it}")
+            self.assertEqual(self.run_it("--quick")[0], 0, self.run_it("--quick")[1])
+
     def test_a_filter_that_names_nothing(self): self.refused("fix: a\n\nTest: linux:engine:test(it_ads)", "names no test")
     def test_a_filter_for_another_system(self): self.refused("fix: a\n\nTest: linux:engine:test(only_on_windows)", "there on windows")
     def test_a_filter_of_tests_that_wait_to_be_asked(self): self.refused("fix: a\n\nTest: linux:engine:test(it_draws)", "`Look:` line")
