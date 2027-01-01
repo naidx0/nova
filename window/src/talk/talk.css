@@ -214,6 +214,8 @@
 /* The question that it answers, quietly above it. */
 .replies { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-width: 78%; padding: 0 14px 6px; font: var(--second); color: var(--words3); overflow-wrap: anywhere; }
 .bubble p { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* One of several answers that went together, over the last of them. */
+.answered-too { align-self: stretch; display: flex; flex-direction: column; align-items: flex-end; padding-bottom: 12px; }
 /* Who wrote it stands above it. What another agent sends is often a whole report: its beginning comes as a message does. */
 .from { display: flex; align-items: center; gap: 6px; max-width: 100%; height: 24px; font: var(--second); color: var(--words3); }
 .from:hover { color: var(--words); }

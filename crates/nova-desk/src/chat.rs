@@ -990,7 +990,7 @@ impl Chat {
     fn came(&mut self, dirty: &[u64], whole: bool) {
         self.changed(dirty, whole);
         // The question above an answer does not say it any more.
-        let above: Vec<_> = dirty.iter().filter_map(|n| self.asked_above(*n)).collect();
+        let above: Vec<_> = dirty.iter().flat_map(|n| self.asked_above(*n)).collect();
         above.into_iter().for_each(|id| self.touch(id));
         // Nor does the row of a question to another session say that it waits, when the answer begins a later turn.
         let answered: HashSet<ItemId> = dirty.iter().filter_map(|n| self.at(*n)).flat_map(hops::answers).collect();
@@ -1875,18 +1875,20 @@ impl Chat {
     pub(crate) fn is_said_below(&self, n: u64, question: &str) -> bool {
         let says = |i: &Item| match &i.body {
             Body::Ask(ask) if ask.text == question => Some(false),
-            Body::Said(said) => words::answers(&said.text).filter(|it| it.0 == question).map(|_| true),
+            Body::Said(said) => words::answered(&said.text).contains(&question).then_some(true),
             _ => None,
         };
         (n + 1..self.end()).filter_map(|n| self.at(n)).find_map(says).unwrap_or(false)
     }
 
-    /// The question that the message at `n` answers.
-    fn asked_above(&self, n: u64) -> Option<ItemId> {
-        let Body::Said(said) = &self.at(n)?.body else { return None };
-        let (question, _) = words::answers(&said.text)?;
-        let asks = |i: &&Item| matches!(&i.body, Body::Ask(ask) if ask.text == question);
-        (self.from()..n).rev().filter_map(|n| self.at(n)).find(asks).map(|i| i.id)
+    /// The questions that the message at `n` answers.
+    fn asked_above(&self, n: u64) -> Vec<ItemId> {
+        let Some(Body::Said(said)) = self.at(n).map(|it| &it.body) else { return vec![] };
+        let above = |question: &str| {
+            let asks = |i: &&Item| matches!(&i.body, Body::Ask(ask) if ask.text == question);
+            (self.from()..n).rev().filter_map(|n| self.at(n)).find(asks).map(|i| i.id)
+        };
+        words::answered(&said.text).into_iter().filter_map(above).collect()
     }
 
     /// A step of Nova that went wrong, and a later one did not: it got there another way.
