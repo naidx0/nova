@@ -119,8 +119,8 @@ fn own(path: &Path) -> Option<PathBuf> {
 fn behind(path: &Path) -> Option<PathBuf> {
     let text = std::fs::read_to_string(path.with_extension("shim")).ok()?;
     let mut lines = text.lines().filter_map(|it| it.split_once('=')).map(|(name, it)| (name.trim(), it.trim()));
-    let to = lines.next().filter(|it| it.0 == "path")?.1;
-    lines.all(|it| it.1.is_empty()).then(|| to.trim_matches('"').into())
+    let to = PathBuf::from(lines.next().filter(|it| it.0 == "path")?.1.trim_matches('"'));
+    (to.is_absolute() && lines.all(|it| it.1.is_empty())).then_some(to)
 }
 
 /// What that small program says to git, for all that git starts: in which folders it finds its programs before all others, `git-lfs`
@@ -583,6 +583,9 @@ fn a_git_that_scoop_brought_is_started_without_its_small_programs() {
     // Who has more to say to git there wants it said each time.
     assert!(!answers(format!("path = \"{}\"\r\nargs = -c core.pager=cat\r\n", real.display())));
     assert!(!answers("path = \"C:\\not there\\cmd\\git.exe\"".into()));
+    // It would be looked for where this program happens to stand.
+    std::fs::write(small.with_extension("shim"), "path = cmd\\git.exe").unwrap();
+    assert_eq!(behind(&small), None);
 }
 
 /// One that is left alone, one that is dropped, and one that cannot open what it is asked for.
