@@ -24,6 +24,8 @@ const ALL: [(&str, &str, &str); 4] = [
     ("https://mail.example", "ada", "made-up-4"),
 ];
 const LINE: &str = "#set-over-0";
+/// The sites in the question, without the names of their groups.
+const PICKS: &str = "[id^=\"yes-pick-\"] .yes-pick-name";
 const NOBODY: &str = "a computer that nobody paired";
 
 /// They are saved at this computer, as if the person had kept each at its site.
@@ -101,7 +103,7 @@ fn opens() -> Hello {
 fn wants(name: &str) -> (Asking, PasswordsAsk) {
     let key = Asking::new().unwrap();
     let wish = Some(key.wish().clone());
-    (key, PasswordsAsk { id: Uuid::new_v4(), device: name.into(), name: name.into(), wish })
+    (key, PasswordsAsk { id: Uuid::new_v4(), device: name.into(), name: name.into(), wish, which: false })
 }
 
 fn bye(s: &mut Screen, road: &str) {
@@ -444,7 +446,7 @@ fn only_what_is_new_at_the_other_computer_is_offered_again() {
     b.press("#over-0");
     both(&mut a, &mut b, "the question", |a, _| !a.all("#yes-picks").is_empty());
     a.run(400.0);
-    assert_eq!((a.says("#yes"), a.each(".yes-pick-name")), ("Give 1".into(), vec!["cake.example".to_owned()]));
+    assert_eq!((a.says("#yes"), a.each(PICKS)), ("Give 1".into(), vec!["cake.example".to_owned()]));
     a.press("#yes");
     both(&mut a, &mut b, "it came", |_, b| b.all("#over-0").is_empty());
     assert!(b.says(".shop-over").contains("From Desk: 1 password"), "{}", b.says(".shop"));
@@ -452,7 +454,8 @@ fn only_what_is_new_at_the_other_computer_is_offered_again() {
     assert_eq!(offers(&mut a, &mut b), "");
 }
 
-/// Whoever wants all of them once more, also what was left out, finds the line with its tick in "Set up this computer".
+/// Whoever wants all of them once more finds the line with its tick in "Set up this computer". What they left out before is in
+/// the question too. It has no tick there, so that nobody gives it by mistake.
 #[test]
 fn a_press_on_the_line_that_has_its_tick_asks_for_all_of_them() {
     let (mut a, mut b) = two();
@@ -469,6 +472,9 @@ fn a_press_on_the_line_that_has_its_tick_asks_for_all_of_them() {
         b.says(LINE)
     );
     asks(&mut a, &mut b);
+    assert_eq!(a.says("#yes"), "Give 3");
+    a.press("#yes-pick-0-0");
+    a.run(32.0);
     assert_eq!(a.says("#yes"), "Give 4");
     a.press("#yes");
     both(&mut a, &mut b, "it came", |_, b| b.says(LINE).contains("1 password"));
@@ -550,7 +556,85 @@ fn what_had_no_room_here_stays_on_offer() {
     b.press("#over-0");
     both(&mut a, &mut b, "the question", |a, _| !a.all("#yes-picks").is_empty());
     a.run(400.0);
-    assert_eq!((a.says("#yes"), a.each(".yes-pick-name")), ("Give 2".into(), vec!["bread.example".to_owned(); 2]));
+    assert_eq!((a.says("#yes"), a.each(PICKS)), ("Give 2".into(), vec!["bread.example".to_owned(); 2]));
+}
+
+/// It could be read when they were counted, and not when they went. Nobody left it out, so it is still to come.
+#[test]
+fn a_site_that_could_not_be_read_when_the_others_went_is_still_to_come() {
+    let mut keys = None;
+    let (mut a, mut b) = two_of(|a| keys = Some(shuts(a, &ALL, &[])));
+    let keys = keys.unwrap();
+    keys.1.take();
+    b.press(LINE);
+    both(&mut a, &mut b, "how many there are", |_, b| b.says(LINE).contains("4 passwords"));
+    *keys.1.borrow_mut() = Some(vec![ALL[2].0]);
+    asks(&mut a, &mut b);
+    come(&mut a, &mut b);
+    assert_eq!(offers(&mut a, &mut b), "", "nobody can read it over there");
+    keys.1.take();
+    for _ in 0..2 {
+        let says = offers(&mut a, &mut b);
+        assert!(says.contains("From Desk: 1 new password"), "{says}");
+    }
+    assert!(has(&mut b, ALL[2].0, ALL[2].1).is_none());
+}
+
+/// A Nova from before says only how many it has. Its line is as it was, and all are asked for.
+#[test]
+fn of_an_older_nova_one_hears_how_many_it_has() {
+    let (_a, b) = two();
+    let mut b = alone(b);
+    goes_away(&mut b);
+    b.press("#connections");
+    b.run(64.0);
+    let count = |it: &(u64, AskPasswords)| matches!(it.1, AskPasswords::Count { .. });
+    let (id, _) = said(&b).into_iter().rfind(count).expect("it asks");
+    b.window.nova.hear(HERE, vec![Down::Got { id, got: Ok(Got::Passwords(GotPasswords::Count(7))) }]);
+    b.run(300.0);
+    assert!(b.says(".shop-over").contains("From Desk: 7 passwords"), "{}", b.says(".shop"));
+    b.press("#over-0");
+    b.run(300.0);
+    let Some((_, AskPasswords::Bring { wish, .. })) = said(&b).pop() else { panic!("{:?}", said(&b)) };
+    assert!(wish.only.is_empty());
+}
+
+/// Two windows hear in the same moment what was left out, each for another computer. None of them writes over what the other
+/// one knows, and a new start knows both.
+#[test]
+fn what_was_left_out_is_known_in_every_window() {
+    let (mut one, mut other, keys) = windows();
+    saves(&mut one, &ALL);
+    hear_each_other(&mut one, &mut other);
+    let (mut one, mut other) = (alone(one), alone(other));
+    for (s, name) in [(&mut one, "Office PC"), (&mut other, "Studio")] {
+        asked(s, &wants(name).1);
+        s.press("#yes-pick-0-0");
+        s.press("#yes");
+        s.run(300.0);
+    }
+    for s in [&mut one, &mut other] {
+        let (no, ..) = went(s).pop().expect("they went");
+        s.window.nova.hear(HERE, vec![Down::Got { id: no, got: Ok(Got::Passwords(GotPasswords::Heard)) }]);
+    }
+    hear_each_other(&mut one, &mut other);
+    let gives = |s: &mut Screen| {
+        s.run(1500.0);
+        ["Office PC", "Studio", "Laptop"].map(|name| {
+            asked(s, &wants(name).1);
+            let says = s.says("#yes");
+            s.press("#yes-no");
+            s.run(600.0);
+            says
+        })
+    };
+    let all = ["Give 3", "Give 3", "Give 4"];
+    assert_eq!(gives(&mut one), all);
+    assert_eq!(gives(&mut other), all);
+    drop(other);
+    let mut one = alone(one.again());
+    web(&mut one.window.nova).signed.logins = Some(Logins::new(keys));
+    assert_eq!(gives(&mut one), all, "also after Nova was closed");
 }
 
 /// What came is known in the other window, and after a new start.
@@ -937,8 +1021,8 @@ fn that_a_computer_got_some_is_known_in_every_window() {
 fn a_question_that_comes_from_another_computer_by_itself_is_none() {
     let mut s = Screen::new();
     saves(&mut s, &ALL);
-    let wish = Some(Wish { id: Uuid::new_v4(), lock: "AAAA".into() });
-    let ask = PasswordsAsk { id: Uuid::new_v4(), device: "one".into(), name: "Office PC".into(), wish };
+    let wish = Some(Wish { id: Uuid::new_v4(), lock: "AAAA".into(), only: vec![] });
+    let ask = PasswordsAsk { id: Uuid::new_v4(), device: "one".into(), name: "Office PC".into(), wish, which: false };
     s.window.nova.hear(NOBODY, vec![Down::Passwords(ask.clone())]);
     s.run(300.0);
     assert!(s.all("#yes-picks").is_empty(), "{}", s.text());
@@ -964,8 +1048,8 @@ fn banks_and_mail_are_seen_first_and_hundreds_of_others_are_one_line() {
     saves(&mut s, &first.map(|it| (it, "ada", "made-up")));
     // Any page can begin with that word.
     saves(&mut s, &[("https://web.bread.example", "ada", "made-up")]);
-    let wish = Some(Wish { id: Uuid::new_v4(), lock: "AAAA".into() });
-    let ask = PasswordsAsk { id: Uuid::new_v4(), device: "one".into(), name: "Office PC".into(), wish };
+    let wish = Some(Wish { id: Uuid::new_v4(), lock: "AAAA".into(), only: vec![] });
+    let ask = PasswordsAsk { id: Uuid::new_v4(), device: "one".into(), name: "Office PC".into(), wish, which: false };
     s.window.nova.hear(HERE, vec![Down::Passwords(ask)]);
     s.run(300.0);
     assert_eq!(s.says("#yes"), "Give 185");

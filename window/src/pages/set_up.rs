@@ -804,7 +804,7 @@ fn from_there(doc: &mut Document, at: NodeId, n: usize, it: &crossing::Line) -> 
         None if it.came => End::Tick(it.says.clone(), None),
         None => End::Says(it.says.clone()),
     };
-    let (road, presses) = (it.road.clone(), it.next.is_some());
+    let (road, presses) = (it.road.clone(), it.next.is_some() || it.old);
     let sign = |doc: &mut Document, at| boxed(doc, at, Of::Computers, marks::computer(it.made));
     row(doc, at, &format!("set-over-{n}"), sign, &format!("From {}", it.name), end, move |n| {
         if presses {
