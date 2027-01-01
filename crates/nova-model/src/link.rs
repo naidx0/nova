@@ -234,6 +234,9 @@ pub enum Down {
         /// The one main agent of this host: a thread like others, but in no list, and it always stays.
         nova: ThingId,
     },
+    /// What its clock says now, to who watches the list, so that all windows put what happened on several computers into one
+    /// order. An older window passes over this, and an older engine does not say it.
+    Clock(Ms),
     /// The person wants the newest Nova on this computer, and said so at another one of theirs. The window that is open here
     /// gets it and changes over, and says how far it is with `Up::Newest`. An older window passes over this.
     ComesNewest,

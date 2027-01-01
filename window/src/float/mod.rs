@@ -599,6 +599,8 @@ impl Float {
         let node = doc.create(Tag::Div);
         doc.add_class(node, "sheet");
         doc.add_class(node, "glass");
+        // One reads whole lists there, as in Settings: "too transparent to read anything" (decided 88).
+        doc.toggle_class(node, "deep", matches!(open.name, crate::left::OVER | nova_desk::words::SETTLED));
         // Its glass lies in it by itself: `.foot-glass`.
         doc.toggle_class(node, "foot-holds", open.name == crate::foot::ACTIVITY);
         doc.set_attr(node, "role", "dialog");

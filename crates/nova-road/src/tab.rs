@@ -595,13 +595,14 @@ fn question(q: &Question<'_>) -> Value {
 
 fn left(desk: &Desk, line: &Left) -> Option<Value> {
     Some(match *line {
-        Left::Default { asks, open, .. } => {
-            json!({"default":true, "asks":asks, "open":open, "end":words::in_group(asks, desk.in_default(), open)})
+        Left::Default { asks, failed, open, .. } => {
+            let end = words::in_group(asks, failed, desk.in_default());
+            json!({"default":true, "asks":asks, "failed":failed, "open":open, "end":end})
         }
         Left::Group(i) => {
             let g = desk.group(i)?;
-            let end = words::in_group(g.asks, g.count as u32, g.open);
-            json!({"group":g.name, "own":g.own, "asks":g.asks, "open":g.open, "end":end})
+            let end = words::in_group(g.asks, g.failed, g.count as u32);
+            json!({"group":g.name, "own":g.own, "asks":g.asks, "failed":g.failed, "open":g.open, "end":end})
         }
         Left::One(thread) | Left::In(thread) => json!({"thread":thread}),
         Left::More(n) => json!({"more":n}),

@@ -3,6 +3,7 @@ use nova_model::{Kind, Profile};
 use stencil_ui::css::{Image, Property, Value};
 use stencil_ui::{EditCommand, InputEvent, Key, Modifiers, NodeId, PointerButton};
 
+use crate::calm_tests::{list_of_a_day, row};
 use crate::tests::Screen;
 
 fn attr(s: &Screen, node: stencil_ui::NodeId, name: &str) -> String {
@@ -67,15 +68,14 @@ fn a_pointer_that_rests_on_a_session_gets_a_card_beside_it() {
     assert_eq!(s.says(".about-name"), name(&s, 0));
     // Since 25 December a sign said what a line is, and no word did. "Legible text for waiting, running and finished, not just an
     // icon" (#730): what is done says so, and one that was read and rests has nothing to say.
-    // Nor is said twice what its line beside it says already: project and computer, unless its line is only its name.
-    let facts = s.each(".about-says");
-    assert!(!facts.is_empty() && !s.says(".about").contains("MacBook"), "{facts:?}");
-    s.window.nova.act(|d| d.show_lines(Lines::One));
-    s.run(100.0);
-    assert_eq!(s.each(".about-says")[..2], ["No project", "MacBook Pro"]);
-    s.window.nova.act(|d| d.show_lines(Lines::Two));
-    s.run(100.0);
-    assert_eq!((s.says(".about-facts"), s.all(".about-sign .ico").len()), (facts.concat(), facts.len()));
+    // The project and the whole name of the computer are there with every number of lines (decided 88).
+    for lines in [Lines::One, Lines::Two] {
+        s.window.nova.act(|d| d.show_lines(lines));
+        s.run(100.0);
+        let facts = s.each(".about-says");
+        assert_eq!(facts[..2], ["No project", "MacBook Pro"]);
+        assert_eq!((s.says(".about-facts"), s.all(".about-sign .ico").len()), (facts.concat(), facts.len()));
+    }
     let rect = |s: &mut Screen, node| s.window.ui.rect(node).raw();
     let (line, card) = (rect(&mut s, one), {
         let node = s.one("#about");
@@ -112,6 +112,92 @@ fn a_pointer_that_rests_on_a_session_gets_a_card_beside_it() {
     assert!(s.all("#about").is_empty() && s.all(".sheet:not(.bye) .models").len() == 1, "{}", s.says(".about"));
 }
 
+/// Decided 88: the card has all that the row leaves out. How it stands with its time, the whole question or what came, and who
+/// helps, one line each.
+#[test]
+fn the_card_says_how_a_session_stands_the_whole_question_and_who_helps() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 1_400.0, 1.0);
+    list_of_a_day(&mut s);
+    let long = LONG.repeat(3);
+    turns_to(&mut s, "Receipt one cent off", nova_model::Mark::Asks, &long);
+    for lines in [Lines::One, Lines::Two, Lines::Three] {
+        s.window.nova.act(|d| d.show_lines(lines));
+        s.over_nothing();
+        s.run(600.0);
+        let card = |s: &mut Screen, name: &str| {
+            s.over(row(s, name));
+            s.run(400.0);
+            assert_eq!(s.says(".about-name"), name);
+            assert_eq!(s.all(".about-mark .ico, .about-mark .glyph").len(), 1, "{name}");
+            [".about-word", ".about-time"].map(|it| s.says(it))
+        };
+        let ink = |s: &Screen, of: &str| s.window.ui.node(s.one(of)).style().computed.color(Property::Color);
+        let look = |s: &Screen, name: &str| s.window.ui.node(s.one("#about")).style().computed.var_color(name).unwrap();
+        assert_eq!(card(&mut s, "Receipt one cent off"), ["Needs you", "2 min ago"]);
+        assert_eq!(ink(&s, ".about-stands"), look(&s, "--ask"));
+        assert_eq!(s.says(".about-asks"), long);
+        let asks = s.one(".about-asks");
+        assert!(s.rect(asks)[3] >= 5.0 * 22.0, "all of its lines: {:?}", s.rect(asks));
+        assert_eq!(card(&mut s, "Send the invoices"), ["Failed", "5 min ago"]);
+        assert_eq!(
+            (s.says(".about-does.broke"), ink(&s, ".broke")),
+            ("No room left on the disk".into(), look(&s, "--stopped"))
+        );
+        assert_eq!(s.each(".about-says")[..2], ["Accounts", "Mac mini"], "{lines:?}");
+        assert_eq!(card(&mut s, "Prices for the summer"), ["Done", "9 min ago"]);
+        assert_eq!(s.says(".about-does"), "The prices are in.");
+        for (name, count, last) in
+            [("Order form on the phone", 4, "Letters after the order3 min"), ("Search finds nothing", 5, "3 more")]
+        {
+            card(&mut s, name);
+            let crew = s.each(".about-crew p");
+            assert_eq!((crew.len(), crew.last().map(|it| &**it)), (count, Some(last)), "{crew:?}");
+            assert_eq!(s.all(".about-crew .who").len(), 4, "each has its sign");
+            assert!(s.all(".about-does").is_empty(), "how many they are one sees: {:?}", s.each(".about-does"));
+        }
+        card(&mut s, "Till for the market");
+        assert_eq!(s.each(".about-crew p")[0], "Coins of the market3 min", "who needs the person is the first");
+    }
+    let does = nova_model::Mark::Working { work: nova_model::Work::Run };
+    turns_to(&mut s, "Order form on the phone", does, "Trying the form at 390 wide");
+    s.over(row(&s, "Order form on the phone"));
+    s.run(400.0);
+    assert_eq!(s.says(".about-does"), "Trying the form at 390 wide", "what it does itself stays, also with helpers");
+    assert_eq!(s.all(".about-crew p").len(), 4);
+}
+
+/// The person has seen it: what happens to its row afterwards draws that anew under the pointer, and brings no card.
+#[test]
+fn after_a_press_the_card_comes_only_with_another_row() {
+    let mut s = Screen::new();
+    list_of_a_day(&mut s);
+    let name = "Prices for the summer";
+    let at = row(&s, name);
+    s.over(at);
+    s.run(500.0);
+    assert_eq!(s.all("#about").len(), 1);
+    s.press_with(at, PointerButton::Primary);
+    turns_to(&mut s, name, nova_model::Mark::Working { work: nova_model::Work::Read }, "");
+    let (x, y) = s.middle(row(&s, name));
+    for step in 0..12 {
+        let x = x - 20.0 + step as f32;
+        s.does(InputEvent::PointerMove { x, y, pointer: Default::default(), mods: Modifiers::default() });
+        s.run(100.0);
+        assert!(s.all("#about").is_empty(), "after {step} steps");
+    }
+    s.over_nothing();
+    s.over(row(&s, name));
+    s.run(1_000.0);
+    assert!(s.all("#about").is_empty(), "nor when the pointer comes back to it");
+    s.over(row(&s, "Letter to all customers"));
+    s.run(500.0);
+    assert_eq!(s.says(".about-name"), "Letter to all customers");
+    s.over(row(&s, name));
+    s.run(500.0);
+    assert_eq!(s.says(".about-name"), name);
+}
+
 /// A hand that goes slowly over a line means the one below it.
 #[test]
 fn a_card_waits_until_the_pointer_lies_still() {
@@ -133,6 +219,155 @@ fn a_card_waits_until_the_pointer_lies_still() {
     s.over(one);
     s.run(250.0);
     assert!(s.all("#about").is_empty(), "it only passes again");
+}
+
+/// Its row can go at once, with less motion or where only the lines in sight are drawn, and then nobody says that the keyboard
+/// left it. The card stayed over the talk, and no key put it away.
+#[test]
+fn the_card_goes_with_the_row_of_a_session_that_is_settled_by_key() {
+    let mut s = Screen::new();
+    list_of_a_day(&mut s);
+    s.window.ui.set_reduced_motion(true);
+    s.over_nothing();
+    let line = s.part(row(&s, "Letter to all customers"), ".what");
+    let head = s.one("#default");
+    s.window.ui.focus(head);
+    let mut key = |s: &mut Screen, key| {
+        s.key(key, Modifiers::default());
+        s.run(17.0);
+    };
+    for _ in 0..12 {
+        if s.window.ui.focused() != Some(line) {
+            key(&mut s, Key::Down);
+        }
+    }
+    assert_eq!(s.says(".about-name"), "Letter to all customers");
+    key(&mut s, Key::Right);
+    key(&mut s, Key::Right);
+    key(&mut s, Key::Enter);
+    s.until("it is put away", |s| s.window.nova.desk.settled().len() == 3);
+    s.run(400.0);
+    let about = s.each(".about-name");
+    assert!(about.iter().all(|it| it != "Letter to all customers"), "{about:?}");
+}
+
+/// The slim list has what is settled in a sheet beside it. The card stands beside that, and not behind it.
+#[test]
+fn the_card_of_a_settled_session_stands_beside_the_sheet_of_the_slim_list() {
+    let mut s = Screen::new();
+    list_of_a_day(&mut s);
+    s.window.nova.act(|d| d.make_slim(true));
+    s.run(400.0);
+    s.press("#settled");
+    s.run(600.0);
+    let line = s.all(".put-away .session")[0];
+    s.over(line);
+    s.run(600.0);
+    let (sheet, about) = (s.rect(s.one(".put-away")), s.rect(s.one("#about")));
+    assert!(about[0] >= sheet[0] + sheet[2], "{about:?} beside {sheet:?}");
+}
+
+/// Decided 88: who goes through the list by key has the card of each row at once, without a pointer.
+#[test]
+fn the_card_of_a_session_comes_with_the_keys_and_goes_with_escape() {
+    let mut s = Screen::new();
+    two(&mut s);
+    s.over_nothing();
+    let names = s.each(".session .name");
+    let (head, last) = (s.one("#default"), s.all(".session .what")[1]);
+    let key = |s: &mut Screen, key| {
+        s.key(key, Modifiers::default());
+        s.run(17.0);
+    };
+    let card = |s: &Screen| s.each(".about-name");
+    s.window.ui.focus(head);
+    key(&mut s, Key::Down);
+    assert_eq!(card(&s), names[..1]);
+    key(&mut s, Key::Down);
+    assert_eq!(card(&s), names[1..]);
+    let (row, about) = (s.rect(s.all(".session")[1]), s.rect(s.one("#about")));
+    assert_eq!(about[1], row[1], "beside its row");
+    // To pin and settle it is the same session.
+    key(&mut s, Key::Right);
+    assert_eq!(card(&s), names[1..]);
+    // Escape puts it away and leaves the keyboard where it is, and what happens to that session does not bring it back.
+    key(&mut s, Key::Left);
+    key(&mut s, Key::Escape);
+    s.run(600.0);
+    assert!(card(&s).is_empty() && s.window.ui.focused() == Some(last), "{:?}", card(&s));
+    let id = s.window.nova.desk.things().find(|it| attr(&s, last, "id") == format!("side-{}", it.id)).unwrap().id;
+    s.window.nova.act(|d| d.rename(id, "Plums".into()));
+    key(&mut s, Key::Right);
+    s.run(600.0);
+    assert!(card(&s).is_empty(), "{:?}", card(&s));
+    // The next one has its own. On a head there is none.
+    key(&mut s, Key::Left);
+    key(&mut s, Key::Up);
+    assert_eq!(card(&s), names[..1]);
+    key(&mut s, Key::Up);
+    s.run(600.0);
+    assert!(card(&s).is_empty(), "{:?}", card(&s));
+    // Who opens it has seen it, and so has who goes elsewhere.
+    key(&mut s, Key::Down);
+    key(&mut s, Key::Enter);
+    s.run(600.0);
+    assert!(card(&s).is_empty(), "{:?}", card(&s));
+    let head = s.one("#default");
+    s.window.ui.focus(head);
+    key(&mut s, Key::Down);
+    key(&mut s, Key::Down);
+    assert_eq!(card(&s), ["Plums"]);
+    s.press(".pane.on .field");
+    s.run(600.0);
+    assert!(card(&s).is_empty(), "{:?}", card(&s));
+    // Settled by key it takes its card along.
+    let head = s.one("#default");
+    s.window.ui.focus(head);
+    for it in [Key::Down, Key::Right, Key::Right, Key::Enter] {
+        key(&mut s, it);
+    }
+    s.run(600.0);
+    assert_eq!(s.each(".session .name"), ["Plums"]);
+    assert!(card(&s).is_empty() || card(&s) == ["Plums"], "{:?}", card(&s));
+}
+
+/// Decided 88: beside the list that lies over a narrow window it is as wide as there is room, and with less than 180 it does not
+/// come. The list has no more than two fifths of the window there, and 200 at least.
+#[test]
+fn in_a_narrow_window_the_card_is_as_wide_as_there_is_room() {
+    for (window, wide) in [(700.0, Some(280.0)), (480.0, Some(260.0)), (400.0, Some(180.0)), (396.0, None)] {
+        let mut s = Screen::new();
+        two(&mut s);
+        s.window.ui.set_viewport(window, 800.0, 1.0);
+        s.run(100.0);
+        crate::left::come(&mut s.window.nova);
+        s.run(600.0);
+        let rows = s.all(".left.over .session");
+        s.over(rows[0]);
+        s.run(600.0);
+        let card = s.all("#about").first().map(|it| s.rect(*it));
+        assert_eq!(card.map(|it| it[2]), wide, "{window}");
+        let Some([x, y, w, _]) = card else { continue };
+        let ([lx, _, lw, _], [_, top, ..]) = (s.rect(s.one(".left.over")), s.rect(rows[0]));
+        assert_eq!((x, y), (lx + lw + 4.0, top), "beside its row");
+        assert!(x + w <= window - 8.0, "{x} and {w}");
+        // It lies over the list's sheet and takes no press, and goes with the list.
+        s.over(rows[1]);
+        s.run(17.0);
+        assert_eq!(s.all("#about").len(), 1, "the next one has it at once");
+        s.key(Key::Escape, Modifiers::default());
+        s.run(600.0);
+        assert_eq!(
+            (s.all("#about").len(), s.all(".left.over").len()),
+            (0, 0),
+            "{window}: {}",
+            s.window.nova.is_open(super::OVER)
+        );
+        s.over_nothing();
+        crate::left::come(&mut s.window.nova);
+        s.run(600.0);
+        assert!(s.all("#about").is_empty(), "the pointer is on none");
+    }
 }
 
 #[test]
@@ -173,20 +408,20 @@ fn ends(s: &mut Screen, line: NodeId) -> f32 {
         .map_or(r.w, |it| it.resolve(&style.length_context(r.w)))
 }
 
-/// With two lines and with three, also without a project.
+/// With three lines, also without a project. With two one that rests has only its name (decided 88).
 #[test]
 fn a_session_says_in_which_folder_it_works_and_on_which_computer() {
     let mut s = Screen::new();
     two(&mut s);
-    for lines in [Lines::Two, Lines::Three] {
+    s.window.nova.act(|d| d.show_lines(Lines::Three));
+    s.run(100.0);
+    assert_eq!(s.each(".session .works-in .far"), ["MacBook"; 2]);
+    assert_eq!(s.says(".session .works-in .fades"), "\n", "to be in no project is nothing to say");
+    for lines in [Lines::One, Lines::Two] {
         s.window.nova.act(|d| d.show_lines(lines));
         s.run(100.0);
-        assert!(s.all(".works-in .where-it-works").is_empty());
-        assert_eq!(s.each(".session .works-in .far"), ["MacBook"; 2], "to be in no project is nothing to say");
+        assert!(s.all(".works-in").is_empty());
     }
-    s.window.nova.act(|d| d.show_lines(Lines::One));
-    s.run(100.0);
-    assert!(s.all(".works-in").is_empty());
 }
 
 /// A session in no project has nothing before its computer, which then begins the line, also under the pointer. Beside a
@@ -194,10 +429,10 @@ fn a_session_says_in_which_folder_it_works_and_on_which_computer() {
 #[test]
 fn the_computer_begins_the_line_where_no_project_does() {
     let mut s = Screen::new();
-    s.asks_first();
     two(&mut s);
     third_in_shop(&mut s);
     s.window.nova.act(|d| d.show_lines(Lines::Two));
+    all_work(&mut s);
     s.over_nothing();
     s.run(400.0);
     s.still("list-both");
@@ -218,23 +453,12 @@ fn the_computer_begins_the_line_where_no_project_does() {
         }
     }
     assert_eq!(seen, [2, 1]);
-    // What it asks has the line first, and as long as it does the computer ends it here, too.
-    let row = s.all(".session").into_iter().find(|it| !s.window.ui.text_content(*it).contains("Shop")).unwrap();
-    s.press_with(s.part(row, ".name"), PointerButton::Primary);
-    s.say("ask rm -r old");
-    s.until("it asks", |s| !s.all(".session.asks .wants").is_empty());
-    s.over_nothing();
-    s.run(400.0);
-    let row = s.one(".session.asks");
-    assert!(!s.window.ui.text_content(row).contains("Shop"));
-    let ([x, _, wide, _], [end, _, w, _]) = (s.rect(s.part(row, ".far")), s.rect(s.part(row, ".end")));
-    assert!((x + wide - end - w).abs() < 0.6, "beside what it asks it ends the line");
 }
 
-/// The head of an opened folder says the project once. A session that rests in it has nothing before its computer, so that
-/// begins the line there, too, in one column: one that asks leaves the folder for Default, and there it ends the line.
+/// A session that rests in an opened folder is its name and the time (decided 88), and the head of that says the project once.
+/// One that asks leaves the folder for Default, and there it says what it asks.
 #[test]
-fn in_an_opened_folder_the_computer_begins_the_line_of_a_session_that_rests() {
+fn in_an_opened_folder_a_session_that_rests_is_its_name_and_one_that_asks_leaves() {
     let mut s = real();
     s.window.nova.act(|d| {
         d.show_lines(Lines::Two);
@@ -257,16 +481,10 @@ fn in_an_opened_folder_the_computer_begins_the_line_of_a_session_that_rests() {
     let asked = s.all(".list .session").into_iter().find(|it| s.window.ui.text_content(*it).contains("May I")).unwrap();
     let rest = rows(&s);
     assert!(rest.len() > 3 && !rest.contains(&asked), "it asks in Default");
-    let ([x, _, wide, _], [end, _, w, _]) = (s.rect(s.part(asked, ".far")), s.rect(s.part(asked, ".end")));
-    assert!((x + wide - end - w).abs() < 0.6, "beside what it asks it ends the line");
+    assert_eq!(s.window.ui.text_content(s.part(asked, ".asks-whole")), "May I take the old key out?");
     for row in rest {
-        let [name, far] = [".name", ".far"].map(|it| s.part(row, it));
-        let [name, at] = [name, far].map(|it| s.rect(it));
-        assert!((at[0] - name[0]).abs() < 0.6, "it begins where the name does: {at:?} {name:?}");
-        s.over(row);
-        s.run(300.0);
-        let part = s.window.ui.node(far).style().computed.number(stencil_ui::css::Property::Opacity);
-        assert_eq!(part, Some(1.0), "nothing comes over it, so it stays");
+        assert!(s.window.ui.query_all_in(row, ".works-in, .far").unwrap().is_empty());
+        assert_eq!(s.rect(row)[3], 36.0);
     }
 }
 
@@ -275,6 +493,7 @@ fn in_an_opened_folder_the_computer_begins_the_line_of_a_session_that_rests() {
 fn a_session_goes_by_one_press_into_the_project_of_the_folder_that_it_works_in() {
     let mut s = Screen::new();
     two(&mut s);
+    s.window.nova.act(|d| d.show_lines(Lines::Three));
     let folder = s.folder().join("pay-app");
     std::fs::create_dir_all(folder.join(".git")).unwrap();
     s.say(&format!("edit {}/notes.txt one", folder.display()).replace('\\', "/"));
@@ -314,6 +533,7 @@ fn no_word_of_a_session_is_under_what_one_can_do_with_it() {
     let mut s = Screen::new();
     two(&mut s);
     third_in_shop(&mut s);
+    all_work(&mut s);
     let mut wrong = vec![];
     for (lines, count) in [(Lines::One, 1), (Lines::Two, 2), (Lines::Three, 3)] {
         s.window.nova.act(|d| d.show_lines(lines));
@@ -326,7 +546,14 @@ fn no_word_of_a_session_is_under_what_one_can_do_with_it() {
             let begins = s.rect(can)[0];
             let all = within(&s, ".first, .works-in");
             assert_eq!(all.len(), count, "each has as many lines as were chosen");
+            // They stand on the line of the name, and the signs in them reach no other one.
+            let [_, top, _, high] = s.rect(s.part(can, ".ico"));
             for line in all {
+                let [_, y, _, h] = s.rect(line);
+                if y >= top + high || y + h <= top {
+                    continue;
+                }
+                assert!(s.window.ui.has_class(line, "first"), "{count} lines: what one can do lies on another line");
                 let ends = ends(&mut s, line);
                 if ends > begins + 0.5 {
                     wrong.push(format!(
@@ -340,16 +567,16 @@ fn no_word_of_a_session_is_under_what_one_can_do_with_it() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// The computer that begins its line is read whole beside what one can do, or it goes whole: also the widest name in the
-/// narrowest list.
+/// What one can do stands on the line of the name, so the computer is read as before: also the widest name in the narrowest
+/// list.
 #[test]
-fn under_the_pointer_the_name_of_a_computer_is_never_cut() {
+fn under_the_pointer_the_name_of_a_computer_stays_as_it_is() {
     let mut s = Screen::new();
     two(&mut s);
+    all_work(&mut s);
     let name = "W".repeat(nova_model::NICK);
     s.window.nova.act(|d| d.call(0, &name));
     s.until("its name", |s| s.each(".session .far").iter().all(|it| *it == name));
-    let mut stays = vec![];
     for wide in [200.0, 240.0, 271.0, 272.0, 352.0] {
         s.over_nothing();
         let grip = s.one(".beside-list .divider");
@@ -359,34 +586,49 @@ fn under_the_pointer_the_name_of_a_computer_is_never_cut() {
         let [x, _, w, _] = s.rect(s.one(".left"));
         assert_eq!(x + w, wide);
         let row = s.all(".session")[0];
+        let (line, far) = (s.part(row, ".works-in"), s.part(row, ".far.alone"));
+        let rests = s.rect(far);
         s.over(row);
         s.run(300.0);
-        let (line, far) = (s.part(row, ".works-in"), s.part(row, ".far.alone"));
-        let ([x, _, w, _], [from, _, long, _]) = (s.rect(line), s.rect(far));
-        let seen = s.window.ui.node(far).style().computed.number(stencil_ui::css::Property::Opacity).unwrap_or(1.0);
-        // The line begins to fade 68 before its end.
-        let whole = from + long <= x + w - 68.0;
-        assert!(seen == 0.0 || whole, "{wide}: it ends at {}, the line fades from {}", from + long, x + w - 68.0);
-        stays.push(seen == 1.0);
+        let seen = s.window.ui.node(far).style().computed.number(Property::Opacity).unwrap_or(1.0);
+        assert!(
+            seen == 1.0 && !fades(&s, line),
+            "{wide}: it is seen at {seen}, and its line fades: {}",
+            fades(&s, line)
+        );
+        assert_eq!(s.rect(far), rests, "{wide}");
     }
-    assert_eq!(stays, [false, false, false, true, true], "it stays in a list as wide as it comes");
 }
 
-/// Beside a short project its sign stood alone, without the name of the computer.
+/// Whether something of it is faded away.
+fn fades(s: &Screen, it: NodeId) -> bool {
+    matches!(s.window.ui.node(it).style().computed.get(Property::MaskImage), Value::Images(all) if matches!(all.first(), Some(Image::Linear(_))))
+}
+
+/// Decided 88: "The time, the project and the computer do not fade under the pointer. Only the line with the name makes room."
 #[test]
-fn under_the_pointer_nothing_is_left_of_the_computer() {
+fn under_the_pointer_only_the_line_of_the_name_fades() {
     let mut s = Screen::new();
-    two(&mut s);
-    third_in_shop(&mut s);
-    s.over_nothing();
-    let row = s.all(".session").into_iter().find(|it| s.window.ui.text_content(*it).contains("Shop")).unwrap();
-    let far = s.part(row, ".far");
-    let seen =
-        |s: &Screen| s.window.ui.node(far).style().computed.number(stencil_ui::css::Property::Opacity).unwrap_or(1.0);
-    assert_eq!(seen(&s), 1.0);
-    s.over(row);
-    s.run(300.0);
-    assert_eq!(seen(&s), 0.0);
+    list_of_a_day(&mut s);
+    for lines in [Lines::Two, Lines::Three] {
+        s.window.nova.act(|d| d.show_lines(lines));
+        s.over_nothing();
+        s.run(400.0);
+        for name in ["Receipt one cent off", "Order form on the phone", "Letter to all customers"] {
+            let it = row(&s, name);
+            s.over(it);
+            s.run(400.0);
+            assert!(fades(&s, s.part(it, ".first")), "{lines:?}, {name}: the name makes room");
+            for part in s.window.ui.query_all_in(it, ".works-in, .works-in *").unwrap() {
+                let seen = s.window.ui.node(part).style().computed.number(Property::Opacity).unwrap_or(1.0);
+                let its = s.window.ui.text_content(part);
+                assert!(seen == 1.0, "{lines:?}, {name}: {its:?} is seen at {seen}");
+            }
+            for line in s.window.ui.query_all_in(it, ".works-in").unwrap() {
+                assert!(!fades(&s, line), "{lines:?}, {name}: {:?} fades", s.window.ui.text_content(line));
+            }
+        }
+    }
 }
 
 #[test]
@@ -419,11 +661,116 @@ fn a_long_name_has_faded_away_before_what_stands_at_the_end() {
 }
 
 #[test]
-fn the_head_of_a_group_says_how_many_are_in_it_and_folded_who_waits_there() {
-    assert_eq!(nova_desk::words::in_group(2, 7, true), "7");
-    assert_eq!(nova_desk::words::in_group(0, 7, false), "7");
-    assert_eq!(nova_desk::words::in_group(1, 7, false), "1 needs you");
-    assert_eq!(nova_desk::words::in_group(2, 7, false), "2 need you");
+fn the_head_of_a_group_says_who_waits_there_and_who_failed_and_else_how_many_are_in_it() {
+    let says =
+        [(0, 0), (1, 0), (2, 0), (0, 1), (2, 3)].map(|(asks, failed)| nova_desk::words::in_group(asks, failed, 7));
+    assert_eq!(says, ["7", "1 needs you", "2 need you", "1 failed", "2 need you, 3 failed"]);
+}
+
+/// Nobody goes up because it asks or failed, so the head says it, folded or open, and a press on that leads to the row: also
+/// where it is out of sight, where only those in sight are drawn, and in a group that is folded.
+#[test]
+fn a_head_says_who_asks_and_who_failed_and_a_press_on_that_leads_there() {
+    use nova_model::{Down, Mark, Row, Thing, ThingId, WorkspaceId};
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 460.0, 1.0);
+    list_of_a_day(&mut s);
+    let head = ".first-head .stuck";
+    let at = |s: &Screen| {
+        s.window
+            .nova
+            .desk
+            .things()
+            .find(|it| {
+                let line = s.window.ui.get_element_by_id(&super::line_of(&s.window.nova, it.id));
+                line.is_some() && s.window.ui.focused() == line
+            })
+            .map(|it| it.name.clone())
+    };
+    let leads = |s: &mut Screen, press: &str, to: &str| {
+        // It went out of sight with the last press, when the row stands far below.
+        let head = s.one(press);
+        s.window.ui.scroll_into_view(head, stencil_ui::ScrollBlock::Nearest);
+        s.run(100.0);
+        s.press(press);
+        s.run(600.0);
+        assert_eq!(at(s).as_deref(), Some(to), "{press}");
+        let (row, list) = (row(s, to), s.one(".left .list"));
+        let (row, list) = (s.rect(row), s.rect(list));
+        assert!(row[1] >= list[1] - 1.0 && row[1] + row[3] <= list[1] + list[3] + 1.0, "{to}: {row:?} in {list:?}");
+    };
+    assert_eq!(s.says(head), "1 needs you1 failed");
+    let ink = |s: &Screen, of: &str| s.window.ui.node(s.one(of)).style().computed.color(Property::Color);
+    assert_ne!(ink(&s, ".stuck .asks"), ink(&s, ".stuck .fails"));
+    // In no list do the words lie over the name or over each other, also with many and with the pointer there.
+    for wide in [200, 272] {
+        s.window.nova.act(|d| d.make_left(Some(wide)));
+        for over in [false, true] {
+            s.over_nothing();
+            if over {
+                s.over(s.one("#default"));
+            }
+            s.run(400.0);
+            let of = |s: &mut Screen, what: &str| {
+                let all = s.window.ui.query_all(what).unwrap();
+                all.into_iter().map(|it| s.rect(it)).filter(|it| it[2] > 0.0).collect::<Vec<_>>()
+            };
+            let ends = |it: &[f32; 4]| it[0] + it[2];
+            let (name, says) = (of(&mut s, "#default .turns-open")[0], of(&mut s, ".first-head .stuck > span"));
+            assert!(ends(&name) <= says[0][0] + 0.5, "{wide}, {over}: {name:?} and {says:?}");
+            assert!(says.windows(2).all(|it| ends(&it[0]) <= it[1][0]), "{wide}: {says:?}");
+            assert_eq!(says.len(), if wide < 232 { 1 } else { 2 }, "who asks goes before who failed");
+        }
+    }
+    s.window.nova.act(|d| d.make_left(None));
+    s.over_nothing();
+    s.run(400.0);
+    // Who asks is first, and each press goes to the next.
+    for to in ["Receipt one cent off", "Send the invoices", "Receipt one cent off"] {
+        leads(&mut s, head, to);
+        // The pointer is on the head: what one presses stays where it is.
+        assert_eq!(s.says(head), "1 needs you1 failed");
+    }
+    s.press("#default");
+    s.run(400.0);
+    assert_eq!(s.says(head), "1 needs you1 failed", "folded too");
+    leads(&mut s, head, "Send the invoices");
+    // In a group of the person, folded, and behind more lines than are drawn.
+    s.window.nova.act(|d| {
+        let id = d.things().find(|it| it.name == "Send the invoices").unwrap().id;
+        d.put_in_group(id, Some("Launch"));
+    });
+    let more: Vec<_> = (0..60)
+        .map(|n| Thing {
+            rev: 1,
+            mark: Mark::Seen,
+            group: Some("Launch".into()),
+            ..Thing::new(
+                ThingId::new(),
+                WorkspaceId::new(),
+                Kind::Thread { pick: None },
+                format!("Page {n}"),
+                crate::nova::now() + n,
+            )
+        })
+        .map(Row::Thing)
+        .collect();
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Rows { rev: 2, rows: more, anew: false }));
+    s.over_nothing();
+    s.run(400.0);
+    if !s.all("#group-Launch[aria-expanded=true]").is_empty() {
+        s.press("#group-Launch");
+        s.run(400.0);
+    }
+    assert_eq!(s.says(".group-head .stuck"), "1 failed");
+    leads(&mut s, ".group-head .stuck", "Send the invoices");
+    // By key: Right goes to it as to what one can do with a row.
+    s.wheel(".left .list", -50_000.0);
+    s.run(400.0);
+    let line = s.one("#default");
+    s.window.ui.focus(line);
+    s.key(Key::Right, Modifiers::default());
+    assert_eq!(s.window.ui.focused(), Some(s.one(head)));
 }
 
 /// Its line closes where it stood, and what is under it comes up by as much.
@@ -724,6 +1071,7 @@ fn a_group_begins_at_20_what_is_in_it_at_36_and_every_end_stops_20_before_the_ri
         .find_map(|it| if let nova_desk::Left::One(id) = it { Some(*id) } else { None })
         .unwrap();
     s.window.nova.act(|d| d.pin(first, true));
+    all_work(&mut s);
     s.until("it is pinned", |s| !s.all(".pins").is_empty());
     s.over_nothing();
     s.run(400.0);
@@ -852,7 +1200,7 @@ fn how_a_session_stands_has_its_sign_and_one_that_was_read_has_none() {
             let ([x, y, w, h], [rx, ry, rw, rh]) = (s.rect(icon), s.rect(row));
             let ([ex, ey, ew, _], [nx, ny, nw, nh]) = (s.rect(end), s.rect(name));
             assert_eq!((w, h, x + w + 7.0), (14.0, 14.0, nx), "{light}");
-            assert!((y + h / 2.0 - ry - rh / 2.0).abs() <= 0.5, "{light} in the middle");
+            assert!((y + h / 2.0 - ny - nh / 2.0).abs() <= 0.5, "{light} beside the name");
             if lines == Lines::Three {
                 assert!((ny + nh / 2.0 - ry - rh / 2.0).abs() <= 0.5 && ey > ny, "the title is in the middle");
             } else {
@@ -891,9 +1239,8 @@ fn every_state_that_one_waits_for_has_its_word_in_the_list_and_for_a_reader() {
                     continue;
                 }
                 assert!(heard.contains(word), "{light}: {heard}");
-                // One line has room for the first word alone.
-                let short = if lines == Lines::One { word.split(" for").next().unwrap() } else { word };
-                assert!(seen.contains(short), "{light} in {lines:?}: {seen}");
+                // With one line the sign says it alone, and the card and a reader have the word (decided 88).
+                assert_eq!(seen.contains(word), lines != Lines::One, "{light} in {lines:?}: {seen}");
             }
         }
         for light in ["busy", "read:not(.holds)"] {
@@ -1052,7 +1399,7 @@ fn a_session_that_i_stopped_says_so_until_its_next_message() {
 
 /// "Needs you" asked a person to go and look. The thing itself is often enough, and the title has the room of the word.
 #[test]
-fn a_row_that_is_my_turn_says_the_thing_itself_and_the_project_is_back_once_it_is_read() {
+fn a_row_that_is_my_turn_says_the_thing_itself_and_is_one_line_once_it_is_read() {
     let mut s = Screen::new();
     s.asks_first();
     let mut all = vec![];
@@ -1079,15 +1426,15 @@ fn a_row_that_is_my_turn_says_the_thing_itself_and_the_project_is_back_once_it_i
         s.all(".session.asks").len() == 2 && s.all(".session.wrong").len() == 1 && s.all(".session.ready").len() == 1
     });
     let mine = |s: &Screen, id, what: &str| s.says(&format!("#side-{id} {what}"));
-    let thing = |s: &Screen, id| mine(s, id, ".where-it-works");
+    let thing = |s: &Screen, id| mine(s, id, ".where-it-works") + &mine(s, id, ".asks-whole");
     s.until("their names", |s| all.iter().all(|id| mine(s, *id, ".name").len() > 30));
     assert_eq!(s.rect(s.one(".left"))[2], 272.0);
-    let says = ["rm -r builds/2025", "Which one?", "prices.csv is not there", "DoneOne request now, not 41"];
+    let says = ["rm -r builds/2025", "Which one?", "prices.csv is not there", "One request now, not 41"];
     assert_eq!(all.iter().map(|id| thing(&s, *id)).collect::<Vec<_>>(), says);
     for (id, word) in all.iter().zip(["Needs you", "Needs you", "Failed", "Done"]) {
         assert_eq!(s.all(&format!("#side-{id} .stands")).len(), 1);
         assert!(!mine(&s, *id, ".end").contains(word), "the sign says it, and here is the time");
-        assert!(!mine(&s, *id, ".far").is_empty(), "the computer is on every row");
+        assert!(mine(&s, *id, ".far").is_empty(), "the line is for what it says");
         let heard = attr(&s, s.one(&format!("#side-{id}")), "aria-label");
         assert!(heard.contains(word), "{heard}");
         // The first 22 letters are whole: they end before the name begins to fade. They were 24 while no time stood there.
@@ -1095,13 +1442,14 @@ fn a_row_that_is_my_turn_says_the_thing_itself_and_the_project_is_back_once_it_i
         let [_, _, wide, _] = s.rect(name);
         assert!(wide >= 22.0 * 8.0, "{wide} for {}", mine(&s, *id, ".name"));
     }
-    // It was read: the time and the project are back.
+    // It was read: its name and the time are left.
     s.press(&format!("#side-{}", all[3]));
     s.until("it is open", |s| s.says(".answer").contains("One request now"));
     s.press("#new-tab");
     s.until("it was read", |s| s.all(".session.ready").is_empty());
-    let project = s.window.nova.desk.entry(all[3]).unwrap().project.to_owned();
-    assert_eq!(thing(&s, all[3]), if project == nova_desk::words::NO_PROJECT { String::new() } else { project });
+    s.over_nothing();
+    s.run(400.0);
+    assert!(s.all(&format!("#side-{} .works-in", all[3])).is_empty());
     assert!(!mine(&s, all[3], ".end").is_empty());
     // With three lines the project is there all the time, and a word when the person has to come. What it does is not in the list.
     s.window.nova.act(|d| d.set("lines", "3"));
@@ -1114,24 +1462,30 @@ fn a_row_that_is_my_turn_says_the_thing_itself_and_the_project_is_back_once_it_i
     );
 }
 
-/// "May I ch" stood right before "1 needs you", as if it were one word. The question has faded away before the number, at every
-/// width, and where there is no room for both it gives way whole.
+/// "May I ch" stood right before "1 needs you", as if it were one word. The question has that line now, and nobody who helps
+/// stands in it (decided 88). A reader hears of both.
 #[test]
-fn a_question_never_runs_into_how_many_need_me() {
+fn a_question_has_its_line_without_those_who_help() {
     let mut s = Screen::new();
     s.asks_first();
     s.say("called Till\ntool start {\"words\": \"ask rm old.txt\", \"name\": \"Cleaner\"}\nask touch a-long-name-of-a-file.txt");
-    s.until("both ask", |s| s.says(".session .how-many") == "1 needs you" && !s.all(".session .wants").is_empty());
+    let label = |s: &Screen| s.all(".session.asks .what").first().map(|it| attr(s, *it, "aria-label"));
+    s.until("both ask", |s| {
+        label(s).is_some_and(|it| it.contains("1 needs you")) && !s.all(".session .wants").is_empty()
+    });
     for wide in [200, 272, 352] {
         s.window.nova.act(|d| d.make_left(Some(wide)));
         s.over_nothing();
         s.run(400.0);
         s.shot(&format!("asks-{wide}"));
         let row = s.one(".session.asks");
-        let [asks, count, far] = [".wants", ".how-many", ".far"].map(|it| s.part(row, it)).map(|it| s.rect(it));
-        assert!(asks[2] == 0.0 || asks[0] + asks[2] + 6.0 <= count[0] + 0.5, "{wide}: {asks:?} {count:?} {far:?}");
-        assert!(asks[2] == 0.0 || asks[2] > 40.0, "{wide}: half a word: {asks:?}");
-        assert!(count[0] + count[2] <= far[0], "{wide}: {count:?} {far:?}");
+        assert!(s.window.ui.query_all_in(row, ".crew").unwrap().is_empty(), "{wide}");
+        assert!(s.window.ui.query_all_in(row, ".far").unwrap().is_empty(), "{wide}");
+        let ([asks, row], left) = ([s.part(row, ".wants"), row].map(|it| s.rect(it)), 28.0);
+        assert!(
+            (asks[0] - row[0] - left).abs() < 0.6 && asks[2] <= row[2] - left - 12.0,
+            "{wide}: {asks:?} in {row:?}"
+        );
     }
 }
 
@@ -1253,6 +1607,9 @@ fn navigation_contrast(mode: &str) {
         assert_eq!((left.0, pane.0), ([frame; 3], [page; 3]));
     }
     let chosen = s.window.ui.node(s.one(".tab.on")).style().computed.color(Property::BackgroundColor).to_rgba8().rgb();
+    // With three lines each says its computer.
+    s.window.nova.act(|d| d.show_lines(Lines::Three));
+    s.run(100.0);
     for (what, paper, least) in [
         (".tab:not(.on):not(.bright)", left, 7.0),
         (".session:not(.on) .name", left, 9.0),
@@ -2514,6 +2871,257 @@ fn a_group_opens_and_folds_and_what_is_below_glides_there() {
     assert!(now - was > 100.0 && now == top(&mut s, "#group-Group1"), "{was} {now}");
 }
 
+/// Decided 88 and 118: who helps has its own sign and colour in the row, up to three of them. From four on there are two and how
+/// many more. In words the row says it to a reader, and none of it is under what stands behind it.
+#[test]
+fn who_helps_a_session_stands_in_its_row_as_small_signs() {
+    let mut s = Screen::new();
+    list_of_a_day(&mut s);
+    for lines in [Lines::One, Lines::Two, Lines::Three] {
+        for wide in [200, 272] {
+            s.window.nova.act(|d| {
+                d.show_lines(lines);
+                d.make_left(Some(wide));
+            });
+            s.run(300.0);
+            for (name, signs, more, says) in [
+                ("Till for the market", 3, "", "1 needs you"),
+                ("Order form on the phone", 2, "+2", "4 helpers"),
+                ("Search finds nothing", 2, "+5", "7 helpers"),
+            ] {
+                let row = row(&s, name);
+                let within = |s: &Screen, what: &str| s.window.ui.query_all_in(row, what).unwrap();
+                let signed = within(&s, ".crew-one");
+                let count = within(&s, ".crew").iter().map(|it| s.window.ui.text_content(*it)).collect::<String>();
+                assert_eq!((signed.len(), &*count), (signs, more), "{name}, {lines:?}, {wide}");
+                let ink =
+                    |it: &NodeId| s.window.ui.node(*it).style().computed.color(Property::Color).0.map(f32::to_bits);
+                let inks: std::collections::HashSet<_> = within(&s, ".crew-one > *").iter().map(ink).collect();
+                assert_eq!(inks.len(), signs, "each its own colour");
+                let label = attr(&s, s.part(row, ".what"), "aria-label");
+                assert!(label.contains(says), "{label}");
+                if lines == Lines::Two {
+                    let project = s.rect(s.part(row, ".where-it-works"))[2];
+                    assert!(project > 40.0, "{name}, {wide}: a letter of the project: {project}");
+                }
+                // Side by side, and whole.
+                let crew = s.part(row, ".crew");
+                let ([x, y, w, h], [rx, ry, rw, rh]) = (s.rect(crew), s.rect(row));
+                assert!(x >= rx && x + w <= rx + rw - 12.0 && y >= ry && y + h <= ry + rh, "{:?}", [x, y, w, h]);
+                for beside in within(&s, ".far > .ico, .end, .name, .where-it-works") {
+                    let [bx, by, bw, bh] = s.rect(beside);
+                    let apart = x + w <= bx || bx + bw <= x || y + h <= by || by + bh <= y;
+                    assert!(apart, "{name}, {lines:?}, {wide}: {:?} and {:?}", [x, y, w, h], [bx, by, bw, bh]);
+                }
+            }
+        }
+    }
+    // The same in the list over a narrow window, which is drawn anew there.
+    let mut narrow = Screen::new();
+    narrow.window.ui.set_viewport(480.0, 800.0, 1.0);
+    list_of_a_day(&mut narrow);
+    crate::left::come(&mut narrow.window.nova);
+    narrow.run(800.0);
+    let it = row(&narrow, "Search finds nothing");
+    let [project, crew, far] =
+        [".where-it-works", ".crew", ".far"].map(|of| narrow.part(it, of)).map(|of| narrow.rect(of));
+    let [x, _, w, _] = narrow.rect(it);
+    assert!(project[2] > 40.0 && crew[0] >= project[0] + project[2], "{project:?} {crew:?}");
+    assert!(crew[0] + crew[2] <= far[0] && far[0] + far[2] <= x + w - 12.0, "{crew:?} {far:?} in {x} and {w}");
+    // With one line they make room for what one can do, whole and not half of one.
+    s.window.nova.act(|d| d.show_lines(Lines::One));
+    s.run(100.0);
+    let row = row(&s, "Order form on the phone");
+    s.over(row);
+    s.run(300.0);
+    let crew = s.part(row, ".crew");
+    assert_eq!(s.window.ui.node(crew).style().computed.number(Property::Opacity), Some(0.0));
+}
+
+/// All sessions work, so with two lines each has its second one.
+fn all_work(s: &mut Screen) {
+    let work = nova_model::Mark::Working { work: nova_model::Work::Write };
+    let all: Vec<_> = s.window.nova.desk.things().filter(|it| it.is_thread() && !it.inside).cloned().collect();
+    let all = all.into_iter().map(|it| nova_model::Thing { rev: it.rev + 1_000, mark: work.clone(), ..it });
+    let changed = nova_model::Down::Rows { rev: 1_000, rows: all.map(nova_model::Row::Thing).collect(), anew: false };
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, changed));
+    s.run(400.0);
+}
+
+/// It stands like that now, and says this.
+fn turns_to(s: &mut Screen, name: &str, mark: nova_model::Mark, says: &str) {
+    let mut it = s.window.nova.desk.things().find(|it| it.name == name).unwrap().clone();
+    let link = if name.starts_with("Letter") { "ssh:mini" } else { nova_desk::HERE };
+    (it.rev, it.mark, it.line) = (it.rev + 1, mark, says.into());
+    let changed = nova_model::Down::Rows { rev: it.rev, rows: vec![nova_model::Row::Thing(it)], anew: false };
+    s.window.nova.act(|d| d.hear(link, changed));
+    s.run(400.0);
+}
+
+const LONG: &str = "May I change the till too, and with it all of the receipts of the last year?";
+
+/// Decided 88: with two lines a row that has nothing to say is one line, and a long question has two for itself.
+#[test]
+fn a_row_with_two_lines_is_as_high_as_what_it_has_to_say() {
+    let mut s = Screen::new();
+    list_of_a_day(&mut s);
+    s.window.nova.act(|d| d.show_lines(Lines::Two));
+    s.run(300.0);
+    let high = |s: &mut Screen, name: &str| s.window.ui.rect(row(s, name)).raw().h;
+    for (name, tall) in [
+        ("Plan for the spring market", 36.0),
+        ("Labels for the honey jars", 36.0),
+        ("Names for the new teas and their labels", 36.0),
+        ("Letter to all customers", 58.0),
+        ("Order form on the phone", 58.0),
+        ("Send the invoices", 58.0),
+        ("Prices for the summer", 58.0),
+        ("Receipt one cent off", 58.0),
+    ] {
+        assert_eq!(high(&mut s, name), tall, "{name}");
+        // The name and its sign stand at the same place in each of them.
+        let it = row(&s, name);
+        let [_, top, ..] = s.rect(it);
+        let [[_, name_at, _, name_high], [_, sign, _, sign_high]] =
+            [".first", ".stands"].map(|of| s.rect(s.part(it, of)));
+        assert_eq!((name_at - top, sign - top), (9.0, 11.0), "{name}");
+        assert_eq!(name_at + name_high / 2.0, sign + sign_high / 2.0, "{name}");
+        assert_eq!(s.window.ui.query_all_in(it, ".works-in, .asks-whole").unwrap().len(), usize::from(tall > 36.0));
+    }
+    for says in [LONG.to_owned(), LONG.repeat(3)] {
+        turns_to(&mut s, "Receipt one cent off", nova_model::Mark::Asks, &says);
+        assert_eq!(high(&mut s, "Receipt one cent off"), 75.0);
+        let part = s.part(row(&s, "Receipt one cent off"), ".asks-whole");
+        let asks = s.rect(part);
+        assert!(asks[3] == 34.0 && asks[2] > 200.0, "{asks:?}");
+    }
+    turns_to(&mut s, "Receipt one cent off", nova_model::Mark::Seen, "");
+    assert_eq!(high(&mut s, "Receipt one cent off"), 36.0);
+}
+
+/// The words of a row that grew come out when the next row is off them: where that one still is, none of them shows. Nothing but
+/// where a row stands and how clear its words are moves for that.
+#[test]
+fn what_a_row_grew_by_shows_when_the_next_row_is_off_it() {
+    let mut s = Screen::new();
+    list_of_a_day(&mut s);
+    s.window.nova.act(|d| d.show_lines(Lines::Two));
+    s.run(500.0);
+    let (it, next) = ("Plan for the spring market", "#default");
+    let high = |s: &Screen| s.window.ui.box_size(row(s, it)).h;
+    assert_eq!(high(&s), 36.0);
+    let mut asks = s.window.nova.desk.things().find(|of| of.name == it).unwrap().clone();
+    (asks.rev, asks.mark, asks.line) = (asks.rev + 1, nova_model::Mark::Asks, LONG.into());
+    let changed = nova_model::Down::Rows { rev: asks.rev, rows: vec![nova_model::Row::Thing(asks)], anew: false };
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, changed));
+    let mut seen = vec![];
+    for _ in 0..24 {
+        s.run(16.0);
+        let new = s.part(row(&s, it), ".asks-whole");
+        let ([_, top, _, rest], head) = (s.rect(new), s.rect(s.one(next)));
+        let ui = &s.window.ui;
+        let clear = ui.node(new).style().computed.number(Property::Opacity).unwrap_or(1.0);
+        // The words of that head stand in its middle.
+        let over = top + rest - (head[1] + (head[3] - 16.0) / 2.0);
+        assert!(clear == 0.0 || over <= 0.5, "{clear} of it shows and the next lies {over} over it");
+        let line = ui.closest(new, ".session").unwrap();
+        assert_eq!(ui.node(line).style().computed.get(Property::ClipPath).to_string(), "none");
+        seen.push((clear, over > 0.5));
+    }
+    assert!(seen[0] == (0.0, true) && seen.last() == Some(&(1.0, false)), "{seen:?}");
+}
+
+/// Decided 88: while the pointer is in the list no row changes its height. What needs more shows as much as fits.
+#[test]
+fn no_row_changes_its_height_while_the_pointer_is_in_the_list() {
+    use nova_model::Mark;
+    let mut s = Screen::new();
+    list_of_a_day(&mut s);
+    s.window.nova.act(|d| d.show_lines(Lines::Two));
+    s.run(300.0);
+    let [rests, asks, works] = ["Labels for the honey jars", "Receipt one cent off", "Letter to all customers"];
+    let rows = |s: &mut Screen| {
+        let all = s.all(".list .session").into_iter().map(|it| s.window.ui.rect(it).raw());
+        all.map(|it| [it.y, it.h]).collect::<Vec<_>>()
+    };
+    let count = |s: &Screen, name: &str, of: &str| s.window.ui.query_all_in(row(s, name), of).unwrap().len();
+    let before = rows(&mut s);
+    let at = row(&s, "Search finds nothing");
+    s.over(at);
+    turns_to(&mut s, rests, Mark::Asks, LONG);
+    turns_to(&mut s, asks, Mark::Asks, LONG);
+    turns_to(&mut s, works, Mark::Seen, "");
+    assert_eq!(rows(&mut s), before);
+    assert_eq!((count(&s, rests, ".stands .ico"), count(&s, rests, ".asks-whole, .works-in")), (1, 0));
+    let part = s.part(row(&s, asks), ".asks-whole");
+    assert_eq!(s.rect(part)[3], 17.0, "one line of it");
+    assert_eq!(count(&s, works, ".works-in"), 0, "the room is empty");
+    s.over_nothing();
+    s.run(400.0);
+    assert_eq!([rests, asks, works].map(|it| s.window.ui.rect(row(&s, it)).raw().h), [75.0, 75.0, 36.0]);
+    // And down again.
+    let at = row(&s, "Search finds nothing");
+    s.over(at);
+    turns_to(&mut s, asks, Mark::Asks, "May I?");
+    assert_eq!(s.window.ui.rect(row(&s, asks)).raw().h, 75.0);
+    s.over_nothing();
+    s.run(400.0);
+    assert_eq!(s.window.ui.rect(row(&s, asks)).raw().h, 58.0);
+}
+
+/// Decided 88: a row is as high as what it says. With few lines and with so many that only those in sight are drawn, each stands
+/// right under the one before, and who goes to the end sees the last one whole.
+#[test]
+fn rows_of_two_heights_stand_one_under_the_other_down_to_the_last() {
+    use nova_model::{Down, Mark, Row};
+    for count in [12, 60] {
+        let mut s = Screen::new();
+        s.window.nova.act(|d| crate::crowd::elsewhere(d, "studio", "Studio", false, 0..1, count, d.now()));
+        s.run(300.0);
+        let ids: Vec<_> = s.window.nova.desk.things().filter(|it| it.pinned || !it.inside).map(|it| it.id).collect();
+        s.window.nova.act(|d| ids.iter().for_each(|it| d.pin(*it, true)));
+        s.run(300.0);
+        let all: Vec<_> = ids
+            .iter()
+            .enumerate()
+            .map(|(n, id)| {
+                let mut it = s.window.nova.desk.thing(*id).unwrap().clone();
+                it.rev = 2;
+                (it.mark, it.line) = if n % 2 == 0 { (Mark::Seen, String::new()) } else { (Mark::Asks, LONG.into()) };
+                Row::Thing(it)
+            })
+            .collect();
+        s.window.nova.act(|d| d.hear("studio", Down::Rows { rev: 2, rows: all, anew: false }));
+        s.run(300.0);
+        let highs: std::collections::HashMap<_, _> =
+            ids.iter().enumerate().map(|(n, it)| (*it, [36, 75][n % 2])).collect();
+        let rows = s.window.nova.desk.left().iter().filter(|it| matches!(it, super::Line::One(_))).count();
+        assert_eq!((rows > super::MOST, s.all(".left-lines").is_empty()), (count == 60, count == 12), "{rows}");
+        let list = s.one(".list");
+        let mut seen = std::collections::HashSet::new();
+        for part in 0..=16 {
+            // Rows that nobody saw yet are counted as if their question were short.
+            let end = s.window.ui.max_scroll(list).y;
+            s.window.ui.scroll_to(list, 0.0, end * part as f32 / 16.0, stencil_ui::ScrollBehavior::Instant);
+            s.run(50.0);
+            let mut under: Option<f32> = None;
+            for row in s.all(".list .line.holds") {
+                let ([_, y, _, h], session) = (s.rect(row), s.part(row, ".session"));
+                let (id, high) = (attr(&s, s.part(row, ".what"), "id"), s.rect(session)[3]);
+                let is = highs.iter().find(|(it, _)| id == format!("side-{it}")).map(|it| *it.1 as f32);
+                assert_eq!(Some(high), is, "{id}");
+                assert!(under.is_none_or(|it| (it - y).abs() < 0.6), "{id} at {y}, the one before ends at {under:?}");
+                under = Some(y + h);
+                seen.insert(id);
+            }
+        }
+        assert_eq!(seen.len(), rows, "each of them was there");
+        let last = s.all(".list .line.holds").last().copied().unwrap();
+        let ([_, y, _, h], [_, top, _, room]) = (s.rect(last), s.rect(list));
+        assert!(y + h <= top + room + 0.6, "the last one is whole: {y} and {h} in {top} and {room}");
+    }
+}
+
 /// What sessions are really called, with how each of them stands.
 const REAL: [(&str, nova_model::Mark); 30] = {
     use nova_model::{Mark::*, Work};
@@ -2631,10 +3239,29 @@ fn real() -> Screen {
     s
 }
 
+/// For whom it waits has the first of three lines for itself: beside the project a letter or two would be left of either.
+#[test]
+fn with_three_lines_one_that_waits_says_for_whom_and_not_its_project() {
+    let mut s = real();
+    s.window.nova.act(|d| d.show_lines(Lines::Three));
+    s.run(400.0);
+    let waits = s.all(".list .session.holds").into_iter();
+    let waits: Vec<_> = waits.filter(|it| s.window.ui.text_content(*it).contains("Waits for")).collect();
+    assert!(!waits.is_empty());
+    for row in waits {
+        let over = s.part(row, ".works-in");
+        assert_eq!(s.window.ui.text_content(over), "Waits for npm run build");
+        let part = s.part(over, ".comes-for");
+        let ([x, _, w, _], [at, _, long, _]) = (s.rect(over), s.rect(part));
+        assert!((x - at).abs() < 0.6 && long > w - 0.6, "all of the line: {long} of {w}");
+    }
+}
+
 /// "Everything's the same size, everything's the same color so it's not really clear what's the most important."
 #[test]
 fn a_session_has_two_steps_and_one_that_rests_is_dimmer_than_one_that_works() {
     let mut s = real();
+    s.window.nova.act(|d| d.show_lines(Lines::Three));
     s.press("#control");
     s.run(400.0);
     // How bright it is, and how large.
@@ -2677,6 +3304,7 @@ fn every_session_says_where_it_runs_in_one_column_and_all_words_begin_at_one_pla
         .find_map(|it| if let nova_desk::Left::One(id) = it { Some(*id) } else { None })
         .unwrap();
     s.window.nova.act(|d| {
+        d.show_lines(Lines::Three);
         ["Shop", "Website", "Mobile app"].into_iter().for_each(|name| d.fold_group(name));
         d.pin(pinned, true);
     });
@@ -2694,19 +3322,9 @@ fn every_session_says_where_it_runs_in_one_column_and_all_words_begin_at_one_pla
     let head = s.rect(head)[0];
     let mut seen = std::collections::BTreeMap::new();
     for row in rows {
-        // Since a word says how it stands (#730) that begins the second line, and the project stands behind it.
-        const SECOND: &str = ".where-it-works > *";
-        for (of, ends) in [(".name", false), (SECOND, false), (".end", true), (".far", true)] {
-            // In the group of its folder the head says the project, once for all of them.
-            let its = s.window.ui.query_all_in(row, of).unwrap();
-            let within = of == SECOND && !s.window.ui.query_all_in(row, "[id^='in-']").unwrap().is_empty();
-            let Some(node) = its.first().copied() else {
-                assert!(within, "{of} of {:?}", s.window.ui.text_content(row));
-                continue;
-            };
+        for (of, ends) in [(".name", false), (".works-in > .fades", false), (".end", true), (".far", false)] {
+            let node = s.part(row, of);
             let [x, _, w, _] = s.rect(node);
-            // With nothing before it on its line the computer stands where the others begin.
-            let ends = ends && (of != ".far" || !s.window.ui.query_all_in(row, ".where-it-works").unwrap().is_empty());
             let (is, want) = if ends { (x + w, 252.0) } else { (x, head + 16.0) };
             assert!((is - want).abs() < 0.6, "{of} of {:?}: {is}, not {want}", s.window.ui.text_content(row));
         }
@@ -3092,6 +3710,12 @@ fn cost_of_scrolling_under_menus() {
     }
 }
 
+/// One begins that the person has not in front. Only that finds a place above those that are there (decided 88).
+fn another(s: &mut Screen, name: &str) {
+    let it = crate::crowd::begin(s, "Shop", Some(name), "say Hello");
+    s.until("the new one is done", |s| s.window.nova.desk.entry(it).is_some_and(|it| it.sign == Sign::New));
+}
+
 /// The list keeps its order while the pointer is on it. In a narrow window it closes under the pointer with the press on one
 /// of its lines, and where nothing moves, as over Remote Desktop, nobody hears then that the pointer left.
 #[test]
@@ -3122,8 +3746,10 @@ fn closes_under_the_pointer(less: bool) {
     s.types("say Once more");
     s.key(Key::Enter, Modifiers::default());
     s.until("it answers", |s| s.says(".answer").contains("Once more") && s.window.nova.desk.running().is_empty());
+    another(&mut s, "Third");
     opens(&mut s);
-    assert_eq!(rows(&s), ["Say The first", "Say The second"], "who spoke last is the first again, less motion: {less}");
+    // The person wrote in the first one meanwhile (decided 131).
+    assert_eq!(rows(&s), ["Third", "Say The first", "Say The second"], "the newest is the first, less motion: {less}");
 }
 
 /// A finger is over nothing before it touches. What comes under a pointer nobody saw, and it was pressed there all the same:
@@ -3206,7 +3832,7 @@ fn the_tick_takes_a_press_also_while_its_line_changes() {
 }
 
 /// Over Remote Desktop the pointer goes elsewhere and nothing says so. The list stood as it was for as long as nobody came
-/// back, and who had spoken last stood at the bottom.
+/// back, and one that had begun meanwhile did not stand on top.
 #[test]
 fn a_list_stands_still_for_a_pointer_only_as_long_as_that_moves() {
     use stencil_ui::InputEvent;
@@ -3217,8 +3843,9 @@ fn a_list_stands_still_for_a_pointer_only_as_long_as_that_moves() {
         let id = attr(s, s.part(s.all(".session")[at], ".what"), "id");
         s.window.nova.desk.things().map(|it| it.id).find(|it| id == format!("side-{it}")).unwrap()
     };
-    let (second, first) = (id(&s, 0), id(&s, 1));
-    assert_eq!(rows(&s), ["Say The second", "Say The first"]);
+    let first = id(&s, 1);
+    let was = ["Say The second", "Say The first"];
+    assert_eq!(rows(&s), was);
     let (x, y) = s.middle(s.all(".session")[1]);
     let moves = |s: &mut Screen, x: f32| {
         s.does(InputEvent::PointerMove { x, y, pointer: stencil_ui::Pointer::default(), mods: Modifiers::default() });
@@ -3226,28 +3853,31 @@ fn a_list_stands_still_for_a_pointer_only_as_long_as_that_moves() {
     };
     moves(&mut s, x);
     s.window.nova.act(|d| d.say(first, "say Once more"));
+    another(&mut s, "Third");
     for n in 0..400 {
         moves(&mut s, x + (n % 2) as f32);
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     assert!(s.window.nova.desk.running().is_empty(), "it answered");
-    assert_eq!(rows(&s), ["Say The second", "Say The first"], "nothing moves away from a pointer that moves");
+    assert_eq!(rows(&s)[..2], was, "nothing moves away from a pointer that moves");
     s.run(1_800.0);
-    assert_eq!(rows(&s), ["Say The second", "Say The first"]);
+    assert_eq!(rows(&s)[..2], was);
     s.run(400.0);
-    assert_eq!(rows(&s), ["Say The first", "Say The second"], "it lies there and means nothing");
-    // It stands still again for one that moves on it, though what was read stands below and the other one spoke later.
+    // The person wrote in the first one meanwhile (decided 131).
+    let now = ["Third", "Say The first", "Say The second"];
+    assert_eq!(rows(&s), now, "it lies there and means nothing");
+    // It stands still again for one that moves on it.
     moves(&mut s, x);
-    s.window.nova.act(|d| d.say(second, "say Once more"));
+    another(&mut s, "Fourth");
     s.window.nova.act(|d| d.go(View::Thing(first)));
     for n in 0..400 {
         moves(&mut s, x + (n % 2) as f32);
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
-    assert_eq!(rows(&s), ["Say The first", "Say The second"]);
+    assert_eq!(rows(&s)[..3], now);
     s.over_nothing();
     s.frame();
-    assert_eq!(rows(&s), ["Say The second", "Say The first"], "it left");
+    assert_eq!(rows(&s), ["Fourth", "Third", "Say The first", "Say The second"], "it left");
 }
 
 /// The second press at once came to the next line, which had moved there: it opened that session, and because it was the
@@ -3340,30 +3970,349 @@ fn the_list_stands_still_for_the_pointer_after_a_hand_and_for_no_empty_hand() {
     let to = s.middle(row);
     s.carries(from, to);
     answers(&mut s, first);
-    assert_eq!(rows(&s), was, "nothing changes its place under the hand");
+    another(&mut s, "Third");
+    assert_eq!(rows(&s)[..2], was, "nothing changes its place under the hand");
     let (pointer, mods, button) = (Pointer::default(), Modifiers::default(), PointerButton::Primary);
     s.does(InputEvent::PointerUp { x: to.0, y: to.1, button, pointer, mods });
     for n in 0..20 {
         s.does(InputEvent::PointerMove { x: to.0 + (n % 2) as f32, y: to.1, pointer, mods });
         s.frame();
-        assert_eq!(rows(&s), was, "nor under the pointer that is still there, {n}");
+        assert_eq!(rows(&s)[..2], was, "nor under the pointer that is still there, {n}");
     }
     assert_eq!(s.window.nova.desk.paper(first).files.len(), 1, "it was given");
     s.over_nothing();
     s.frame();
-    assert_eq!(rows(&s), ["Say The first", "Say The second"], "the pointer left");
+    // The person wrote in the first one meanwhile (decided 131).
+    assert_eq!(rows(&s), ["Third", "Say The first", "Say The second"], "the pointer left");
 
-    // Both are read and nothing lies in a box, so only who spoke last counts.
-    s.window.nova.act(|d| d.attach(first, vec![]));
-    s.window.nova.act(|d| d.go(View::Thing(first)));
-    s.run(48.0);
     s.window.nova.my::<Has>().0 = None;
     s.pulls(from, (900.0, 500.0));
     s.over_nothing();
-    answers(&mut s, second);
-    assert_eq!(rows(&s), was, "nothing was in that hand");
+    another(&mut s, "Fourth");
+    assert_eq!(rows(&s)[0], "Fourth", "nothing was in that hand");
 }
 
 /// What a pull takes from that place.
 #[derive(Default)]
 struct Has(Option<nova_model::ThingId>);
+
+/// The rule for less motion was weaker than the one that starts the light, so it went on over every name at work.
+#[test]
+fn with_less_motion_no_name_at_work_has_a_light() {
+    let lit = |s: &Screen| {
+        let light = |it: &NodeId| {
+            format!("{:?}", s.window.ui.node(*it).style().computed.get(Property::AnimationName)).contains("passes")
+        };
+        s.all(".busy .name, .busy .name-begins").iter().filter(|it| light(it)).count()
+    };
+    let mut s = Screen::new();
+    list_of_a_day(&mut s);
+    assert!(lit(&s) > 1, "else it has one");
+    s.window.ui.set_reduced_motion(true);
+    s.run(100.0);
+    assert_eq!(lit(&s), 0, "less motion");
+    s.window.ui.set_reduced_motion(false);
+    s.window.ui.toggle_class(s.window.ui.root(), "afar", true);
+    s.run(100.0);
+    assert_eq!(lit(&s), 0, "seen from another computer");
+}
+
+/// Decided 31 and 88: nothing pushes the sign of a computer that is away out, and what one can do stands beside it.
+#[test]
+fn the_sign_of_a_computer_that_is_away_stays_under_the_pointer() {
+    let mut s = Screen::new();
+    // All of them are in sight.
+    s.window.ui.set_viewport(1440.0, 2000.0, 1.0);
+    list_of_a_day(&mut s);
+    for lines in [Lines::One, Lines::Two, Lines::Three] {
+        s.window.nova.act(|d| d.show_lines(lines));
+        // One was at work there, one rests, and the last has a long name.
+        for name in [
+            "Names for the new teas and their labels",
+            "Photos for the catalogue",
+            "Opening hours for the spring and the summer holidays",
+        ] {
+            s.over_nothing();
+            s.run(400.0);
+            let it = row(&s, name);
+            let sign = |s: &Screen| s.part(it, ".gone-is");
+            let there = s.rect(sign(&s));
+            s.over(it);
+            s.run(400.0);
+            assert_eq!(s.rect(sign(&s)), there, "{lines:?}, {name}: it does not move");
+            for up in s.window.ui.inclusive_ancestors(sign(&s)).take_while(|up| *up != it) {
+                let seen = s.window.ui.node(up).style().computed.number(Property::Opacity).unwrap_or(1.0);
+                assert!(seen == 1.0 && !fades(&s, up), "{lines:?}, {name}: it is not all there");
+            }
+            let [x, y, w, h] = there;
+            for button in s.window.ui.query_all_in(it, ".can button").unwrap() {
+                let [left, top, wide, high] = s.rect(button);
+                let over = left < x + w && x < left + wide && top < y + h && y < top + high;
+                assert!(!over, "{lines:?}, {name}: a button lies over it");
+            }
+            let line = s.rect(s.part(it, ".first"));
+            if lines != Lines::Three {
+                let [from, _, wide, _] = s.rect(it);
+                assert!((from + wide - 14.0 - x - w).abs() < 0.6, "{lines:?}: it ends 14 before the row: {there:?}");
+                assert!((line[1] + line[3] / 2.0 - y - h / 2.0).abs() < 1.1, "{lines:?}: beside the name");
+            }
+        }
+    }
+}
+
+/// "Too transparent to read anything", said the owner of the card and of the list over a narrow window (decided 88). Behind them
+/// lies a page full of white words, and the same page without them. In the picture, at two dots for each point, in each look: an
+/// empty part of the ground is one colour, and no dot of it says that there are words.
+/// What opens over something is clear since 98. These two are read, so they have the deep glass that Settings kept.
+#[test]
+fn nothing_can_be_read_through_the_card_or_the_list_in_a_narrow_window() {
+    let mut wrong = vec![];
+    for blurs in [true, false] {
+        for (width, what) in [(1440.0, "#about"), (480.0, ".left.over"), (480.0, "#about")] {
+            let mut s = Screen::new();
+            s.window.ui.set_viewport(width, 800.0, 2.0);
+            list_of_a_day(&mut s);
+            if width < 500.0 {
+                crate::left::come(&mut s.window.nova);
+                s.run(600.0);
+            }
+            if what == "#about" {
+                // In the narrow window the box lies behind the first ones, and is lighter than the page by itself.
+                let row = row(&s, if width < 500.0 { "Prices for the summer" } else { "Receipt one cent off" });
+                s.over(row);
+                s.until("its card", |s| !s.all("#about").is_empty());
+                s.run(600.0);
+            }
+            // What stands on the ground says nothing about it.
+            s.window.ui.add_sheet("bare", &format!("{what} * {{ visibility: hidden !important; }}"));
+            if !blurs {
+                s.window.ui.add_sheet("clear", "* { backdrop-filter: none !important; }");
+            }
+            // Over all that the page has, and under what is asked.
+            let page = s.one(".pane.on");
+            let doc = &mut s.window.ui;
+            let behind = doc.create(stencil_ui::Tag::Div);
+            let words = doc.create_text(&"These words are not for whoever reads the list. ".repeat(400));
+            doc.append(behind, words);
+            doc.append(page, behind);
+            for look in nova_desk::Ground::ALL {
+                s.window.nova.act(|d| _ = d.set("frame", look.key()));
+                let [with, without] = ["#fff", "transparent"].map(|colour| {
+                    let style =
+                        "position: absolute; inset: 0; overflow: hidden; background: #101010; font: var(--talk)";
+                    s.window.ui.set_style(behind, format!("{style}; color: {colour}"));
+                    s.run(500.0);
+                    let [x, y, w, h] = s.rect(s.one(what));
+                    crate::tests::dots(&s.image(), [x + 14.0, y + 14.0, w - 28.0, h - 28.0])
+                });
+                let light = |it: &[stencil_ui::color::Rgba8]| {
+                    let all = it.iter().map(|it| it.0[1]);
+                    all.clone().max().unwrap() - all.min().unwrap()
+                };
+                let apart = with.iter().zip(without.iter()).flat_map(|(a, b)| (0..3).map(|n| a.0[n].abs_diff(b.0[n])));
+                let (ground, apart) = (light(&with), apart.max().unwrap());
+                if blurs && (ground > 6 || apart > 8) {
+                    wrong.push(format!("{what}, {look:?}: the ground {ground}, with words and without {apart}"));
+                }
+                // So it is the blur that hides them. Deep glass lets less through by itself, and still far more than 8.
+                if !blurs && apart < 20 {
+                    wrong.push(format!("{what}, {look:?}: without a blur one reads nothing either: {apart}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Its engine says that it is in this group.
+fn stands_in(s: &mut Screen, name: &str, group: &str) {
+    let mut it = s.window.nova.desk.things().find(|it| it.name == name).unwrap().clone();
+    (it.rev, it.group) = (it.rev + 1, Some(group.into()));
+    let changed = nova_model::Down::Rows { rev: it.rev, rows: vec![nova_model::Row::Thing(it)], anew: false };
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, changed));
+    s.run(400.0);
+}
+
+/// With everything larger a row with a question keeps its height too while the pointer is in the list, and none below it moves.
+#[test]
+fn no_row_changes_its_height_under_the_pointer_at_any_size() {
+    for size in [80, 125, 150] {
+        let mut s = Screen::new();
+        list_of_a_day(&mut s);
+        s.window.nova.act(|d| {
+            d.show_lines(Lines::Two);
+            d.show_size(size);
+        });
+        s.run(400.0);
+        turns_to(&mut s, "Receipt one cent off", nova_model::Mark::Asks, LONG);
+        let rows = |s: &mut Screen| {
+            s.all(".list .session").into_iter().map(|it| s.rect(it).map(f32::round)).collect::<Vec<_>>()
+        };
+        let before = rows(&mut s);
+        s.over(row(&s, "Plan for the spring market"));
+        turns_to(&mut s, "Labels for the honey jars", nova_model::Mark::Fresh, "All eight are ready.");
+        assert_eq!(rows(&mut s), before, "at {size} %");
+    }
+}
+
+/// What comes into the list while the pointer is there, behind "more" or in a group, keeps the height that it had at first.
+#[test]
+fn rows_that_come_under_the_pointer_keep_their_height_too() {
+    use nova_model::Mark;
+    let mut s = Screen::new();
+    list_of_a_day(&mut s);
+    let (one, two) = ("Labels for the honey jars", "Receipt one cent off");
+    s.window.nova.act(|d| d.show_lines(Lines::Two));
+    [one, two].into_iter().for_each(|it| stands_in(&mut s, it, "Launch"));
+    let count = s.all(".list .session").len();
+    s.press("#group-Launch");
+    s.run(400.0);
+    assert_eq!(s.all(".list .session").len(), count + 2, "they came with the pointer in the list");
+    let rows = |s: &mut Screen| s.all(".list .session").into_iter().map(|it| s.rect(it)).collect::<Vec<_>>();
+    let before = rows(&mut s);
+    turns_to(&mut s, one, Mark::Asks, LONG);
+    turns_to(&mut s, two, Mark::Seen, "");
+    assert_eq!(rows(&mut s), before);
+}
+
+/// On a Mac its own three buttons stand before the one that brings the list, so that begins further right. The card stands
+/// beside it all the same, and where there is no room for it none comes.
+#[test]
+fn the_card_stands_beside_the_list_of_a_narrow_window_wherever_that_begins() {
+    for (wide, inset, comes) in [(860.0, 0.0, true), (860.0, 80.0, true), (440.0, 80.0, false)] {
+        let mut s = Screen::new();
+        list_of_a_day(&mut s);
+        let root = s.window.ui.root();
+        s.window.ui.set_style(root, format!("--tl-inset: {inset}px"));
+        s.window.ui.set_viewport(wide, 800.0, 1.0);
+        s.run(400.0);
+        super::come(&mut s.window.nova);
+        s.run(600.0);
+        s.over(row(&s, "Letter to all customers"));
+        s.run(800.0);
+        let [list, _, long, _] = s.rect(s.one(".left.over"));
+        assert_eq!(!s.all("#about").is_empty(), comes, "{wide} beside {inset}: {list} and {long}");
+        if comes {
+            let [card, _, its, _] = s.rect(s.one("#about"));
+            assert!(card >= list + long && card + its <= wide, "{inset}: {card} and {its} beside {list} and {long}");
+        }
+    }
+}
+
+/// The keys of a name that is written in a head are for that name, also where the head leads to who needs the person.
+#[test]
+fn a_name_is_written_to_its_end_in_a_head_that_says_who_asks() {
+    let mut s = Screen::new();
+    list_of_a_day(&mut s);
+    stands_in(&mut s, "Receipt one cent off", "Launch");
+    super::change::name(&mut s.window.nova, super::change::Named::Group("Launch".into()));
+    s.run(400.0);
+    let field = s.one("#naming");
+    assert_eq!(s.window.ui.focused(), Some(field));
+    for key in [Key::Right, Key::Left] {
+        s.key(key, Modifiers { primary: true, ..Default::default() });
+        s.run(100.0);
+        assert_eq!((s.all("#naming").len(), s.window.ui.focused()), (1, Some(field)), "{key:?}");
+    }
+}
+
+/// Over "1 needs you" one is over the head of that group: what one lets go there goes into it, and a right press opens its menu.
+#[test]
+fn what_a_head_says_of_who_asks_is_a_part_of_that_head() {
+    let mut s = Screen::new();
+    s.asks_first();
+    s.say("ask rm -r old");
+    s.until("it asks", |s| !s.all(".session.asks").is_empty());
+    let asks = s.window.nova.here().unwrap();
+    s.press("#new-tab");
+    s.say("say The second");
+    s.until("an answer", |s| s.says(".answer").contains("The second"));
+    let other = s.window.nova.here().unwrap();
+    s.window.nova.act(|d| {
+        d.make_group("Launch");
+        d.put_in_group(asks, Some("Launch"));
+    });
+    s.until("it says so", |s| s.each(".group-head .stuck") == ["1 needs you"]);
+    s.run(400.0);
+    let says = s.one(".group-head .stuck");
+    s.press_with(says, PointerButton::Secondary);
+    s.run(400.0);
+    assert!(s.each(".mi").iter().any(|it| it.contains("Rename")), "{:?}", s.each(".mi"));
+    s.key(Key::Escape, Modifiers::default());
+    s.run(400.0);
+    let (it, to) = (s.one(&format!("#side-{other}")), s.middle(says));
+    let from = s.middle(it);
+    s.pulls(from, to);
+    s.until("it went there", |s| {
+        s.window.nova.desk.thing(other).is_some_and(|it| it.group.as_deref() == Some("Launch"))
+    });
+    // And for a file or words from elsewhere.
+    let says = s.one(".group-head .stuck");
+    let at = s.middle(says);
+    let below = crate::gives::under(&mut s.window.ui, at);
+    assert!(matches!(&below, Some(crate::gives::Below::Group(name, _)) if name == "Launch"), "{below:?}");
+}
+
+/// Decided 71 and 88: on the card the word stands beside its sign and says how long ago. What was read has its dot and the time and
+/// no word. Until its model is known the sign of its agent stands there alone. Who helps has their model, the computer where it is
+/// another one, and the time.
+#[test]
+fn the_card_says_how_long_ago_which_model_and_of_a_helper_where_and_since_when() {
+    use nova_model::{Down, Host, Mark, Pick, Ran, Row};
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 1_400.0, 1.0);
+    list_of_a_day(&mut s);
+    let of = |s: &Screen, name: &str| s.window.nova.desk.things().find(|it| it.name == name).unwrap().clone();
+    let now = crate::nova::now();
+    let mut calm = of(&s, "Labels for the honey jars");
+    let mut helper = of(&s, "Letters after the order");
+    let pick = |model: Option<&str>| Pick { agent: "claude".into(), model: model.map(Into::into), effort: None };
+    let there = Host {
+        id: nova_model::HostId::new(),
+        name: "Studio PC".into(),
+        system: "windows".into(),
+        laptop: false,
+        made: None,
+        version: String::new(),
+    };
+    helper.kind = Kind::Thread { pick: Some(pick(Some("Opus 5.6"))) };
+    helper.ran = vec![Ran {
+        at: now,
+        host: there,
+        pick: pick(Some("Opus 5.6")),
+        model: None,
+        folder: String::new(),
+        lies: None,
+        rights: None,
+        account: None,
+    }];
+    (calm.kind, calm.mark, calm.touched) = (Kind::Thread { pick: Some(pick(None)) }, Mark::Seen, now - 11 * 60_000);
+    let rev = helper.rev.max(calm.rev) + 1;
+    (helper.rev, calm.rev) = (rev, rev);
+    let all = Down::Rows { rev, rows: vec![Row::Thing(helper), Row::Thing(calm)], anew: false };
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, all));
+    s.run(300.0);
+    s.over(row(&s, "Labels for the honey jars"));
+    s.run(800.0);
+    assert_eq!((s.each(".about-word").concat(), s.says(".about-time")), (String::new(), "11 min ago".into()));
+    let facts = s.says(".about-facts");
+    assert!(!facts.contains("Claude"), "{facts}");
+    assert_eq!(s.all(".about-sign").len(), s.each(".about-says").iter().filter(|it| !it.is_empty()).count() + 1);
+    s.over(row(&s, "Order form on the phone"));
+    s.run(800.0);
+    let line =
+        s.all(".about-crew p").into_iter().find(|it| s.window.ui.text_content(*it).starts_with("Letters")).unwrap();
+    let says = [".about-who", ".about-model", ".about-on", ".about-since"].map(|it| {
+        let part = s.part(line, it);
+        s.window.ui.text_content(part)
+    });
+    assert_eq!(says[..3], ["Letters after the order", "Opus 5.6", "Desktop"], "its computer in one word");
+    assert!(says[3].ends_with("min"), "{says:?}");
+    // All of it in one line. The name is whole, and the words beside it go before it is cut.
+    let (all, name) = (s.rect(line), s.part(line, ".about-who"));
+    assert!(
+        all[3] <= 20.0 && s.window.ui.max_scroll(name).x <= 0.5,
+        "{all:?}: {:?} is cut",
+        s.window.ui.max_scroll(name)
+    );
+}

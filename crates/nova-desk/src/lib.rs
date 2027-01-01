@@ -403,6 +403,8 @@ pub(crate) struct Host {
     half: bool,
     /// The list is read from the beginning, and this is what was in it so far. The rest is void when all of it is there.
     named: Option<HashSet<Uuid>>,
+    /// How far its clock is ahead of this one.
+    fast: Ms,
     /// The link was told to watch the list.
     watching: bool,
     /// The answer to this question comes when all of the list is there.
@@ -691,6 +693,7 @@ pub struct Desk {
     taste: Taste,
     taste_was: taste::Was,
     groups: groups::Groups,
+    newer: groups::Newer,
     kept_places: Vec<u8>,
     /// What was read at the start was compared with what is so now.
     wrote_places: bool,
@@ -1171,6 +1174,7 @@ impl Desk {
                 let answer = answer.unwrap_or_else(|text| nova_model::PageAnswer { text, ..Default::default() });
                 self.tell(h, Up::Paged { id: it.id, answer });
             }
+            Down::Clock(says) => self.heard_clock(h, says),
             Down::Again { page } => self.opened_again(page),
             // Whoever draws the line has these.
             Down::Busy(_) => {}
@@ -1571,13 +1575,18 @@ impl Desk {
                 let inside = |it: &Thing| it.inside && matches!(it.mark, nova_model::Mark::Working { .. });
                 let word = a.touched != b.touched;
                 let order = word && !(inside(&a) && inside(&b))
-                    || (a.settled, a.settled_at, a.pinned, a.from) != (b.settled, b.settled_at, b.pinned, b.from);
+                    || (a.settled, a.settled_at, a.pinned, a.from, a.moment)
+                        != (b.settled, b.settled_at, b.pinned, b.from, b.moment);
                 // Even a rename alone can change the initials and the ends of similar names in the list.
                 let place = (a.workspace, &a.group, &a.name) != (b.workspace, &b.group, &b.name);
                 // Whether it waits for a place, and whether what it changed waits for the person.
                 let stands = |it: &Thing| (it.mark, it.limit, it.waits, it.waits());
-                // No list asks at what it works, only whether it does: its own row says that.
-                let lists = |it: &Thing| (std::mem::discriminant(&it.mark), it.limit, it.waits, it.waits());
+                // No list asks at what it works, only whether it does: its own row says that. One that was stopped says so in its line
+                // alone, and waits for none of its commands any more (`Thing::fares`).
+                let lists = |it: &Thing| {
+                    let stopped = it.line == nova_model::STOPPED;
+                    (std::mem::discriminant(&it.mark), it.limit, it.waits, it.waits(), stopped)
+                };
                 // What it began and still waits for, one by one: its row says how many or which.
                 let runs = (&a.commands, &a.background) != (&b.commands, &b.background);
                 let does = a.mark != b.mark || word || runs;
@@ -1732,6 +1741,10 @@ impl Desk {
                     self.show(Show::Control);
                 }
                 if let Some(Said::Thing(t)) = &new {
+                    let host = &self.hosts[h];
+                    if old.is_none() && host.listed() && host.named.is_none() {
+                        self.newer.hears(t);
+                    }
                     // Its tab can be from before it was made.
                     self.places.begun(t.id, None);
                     self.show(Show::Thing(thing));
@@ -1746,6 +1759,7 @@ impl Desk {
 
     /// A thing is gone, with everything that showed it. What was typed for it stays, and Control says so.
     fn forget(&mut self, thing: ThingId, h: usize) {
+        self.newer.forget(thing);
         let (was, was_here) = (self.places.now, self.in_sight().iter().any(|v| v.thing() == Some(thing)));
         self.places.take_out(&[thing], true);
         self.begin_anew(was);

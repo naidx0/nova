@@ -3642,14 +3642,14 @@ fn a_finished_helper_ticks_once_and_leaves_the_stack() {
 }
 
 /// Whether the session works on or only waits for them, their signs lie over each other in the same way, and there are never
-/// more than three.
+/// more than three: of more than three there are two and how many more (decided 118).
 #[test]
 fn who_helps_lies_in_one_stack_wherever_it_is_said() {
     for then in ["wait", "run npm test\nwait"] {
         let mut s = talk(&format!("{}{then}", many(12).1));
-        s.until("their signs", |s| s.each(".stack-more") == ["+9"]);
+        s.until("their signs", |s| s.each(".stack-more") == ["+10"]);
         s.run(500.0);
-        assert_eq!((s.all(".talk-now .waits-one").len(), s.each(".stack-more")), (3, vec!["+9".to_owned()]), "{then}");
+        assert_eq!((s.all(".talk-now .waits-one").len(), s.each(".stack-more")), (2, vec!["+10".to_owned()]), "{then}");
         let at: Vec<_> = s.all(".talk-now .waits-one").into_iter().map(|it| s.rect(it)).collect();
         assert!(at.windows(2).all(|it| it[1][0] - it[0][0] == 11.0 && it[0][2] == 16.0), "{at:?}");
     }
@@ -3710,10 +3710,11 @@ fn background_helpers_have_live_faces_while_the_parent_runs_a_command() {
                 let badge = s.rect(*face);
                 assert_eq!(&badge[2..], &working[2..]);
             }
-            assert_eq!(faces.len(), count.min(3));
+            // Three at most, and of more than three two (decided 118).
+            assert_eq!(faces.len(), if count > 3 { 2 } else { count });
             assert_eq!(
                 s.each(".helper-stack .stack-more"),
-                if count > 3 { vec![format!("+{}", count - 3)] } else { vec![] }
+                if count > 3 { vec![format!("+{}", count - 2)] } else { vec![] }
             );
             if count > 1 {
                 let (first, second) = (s.rect(faces[0]), s.rect(faces[1]));
@@ -5962,7 +5963,7 @@ fn every_second_is_seen_once() {
     assert!(seen.windows(2).all(|two| two[0].iter().zip(&two[1]).all(|(a, b)| a + 1 == *b)), "{seen:?}");
 }
 
-/// Whoever watches has a line of each under the other, 42 high, with what it does now. One that is done goes to the end, and
+/// Whoever watches has a line of each under the other, 42 high, with what it does now. One that is done goes from there, and
 /// what came of it stands in the talk.
 #[test]
 fn all_who_help_stand_under_each_other_while_one_watches() {
@@ -5998,10 +5999,11 @@ fn all_who_help_stand_under_each_other_while_one_watches() {
         "{}",
         s.says(".helpers-done")
     );
-    s.until("one is done", |s| s.all(".helps.crew-over").len() == 1);
+    // Who is done has its line in the talk and not over the box (decided 118).
+    s.until("one is done", |s| s.all(".helps").len() == 2);
     s.run(300.0);
     let cards = s.each(".helps .helper");
-    assert!(cards.len() == 3 && cards[2].starts_with("Check the prices"), "{cards:?}");
+    assert!(cards.iter().all(|it| !it.starts_with("Check the prices")), "{cards:?}");
     s.press(".helpers-done");
     s.until("a line for each", |s| s.all(".helped").len() == 3);
     let done = s.each(".helped").swap_remove(0);
@@ -6160,7 +6162,9 @@ fn two_parts_of_the_work_are_a_line_each_and_open_alone() {
     assert_eq!(s.each(".crew-glass .helper-name"), ["Check the shops", "Write the letters"]);
     assert!(s.says(".crew-glass").contains("0 of 2 done"));
     s.window.nova.act(|d| d.show_lines(nova_desk::Lines::Two));
-    s.until("the list says how many", |s| s.says(".works-in").contains("5 helpers"));
+    s.until("the list says how many", |s| {
+        s.all(".works-in .crew .who").len() == 2 && s.says(".works-in .crew") == "+3"
+    });
     s.press_with(s.all(".crew-glass .helper")[1], PointerButton::Primary);
     s.until("who writes", |s| s.all(".crew-glass .helps").len() == 4);
     assert_eq!(s.each(".crew-glass .helper-name .fades"), ["Check the shops", "Write the letters", "Four", "Five"]);
@@ -6563,7 +6567,8 @@ fn a_helpers_answer_survives_stopping_and_dismissing_its_neighbors() {
 fn what_several_were_told_comes_back_to_their_session() {
     let mut s = talk(&format!("{}help h1 done Fine.\nwait", many(5).1));
     s.watch();
-    s.until("they are there", |s| !s.all("#crew-see").is_empty() && s.all(".crew-over").len() == 1);
+    // Who is done has no line there (decided 118).
+    s.until("they are there", |s| !s.all("#crew-see").is_empty() && s.all(".helps").len() == 4);
     assert!(s.all("#crew-tell").is_empty());
     let home = thing(&s);
     let works = |s: &Screen| {
@@ -7498,7 +7503,8 @@ fn nobody_changes_place_under_the_pointer() {
     s.until("one is done", |s| s.all(".helps.crew-over").len() == 1);
     assert!(s.each(".helps")[0].starts_with("Look at h0.rs"), "{:?}", s.each(".helps"));
     s.over(s.one(".field"));
-    s.until("it goes", |s| s.each(".helps")[2].starts_with("Look at h0.rs"));
+    // It went behind the others until 31 December (decided 118).
+    s.until("it goes", |s| s.each(".helps").len() == 2 && s.each(".helps").iter().all(|it| !it.contains("h0.rs")));
 }
 
 /// The sign says in red that one failed, and its hint why and how long it took.
@@ -7506,7 +7512,7 @@ fn nobody_changes_place_under_the_pointer() {
 fn one_that_failed_says_why_and_how_long_it_took() {
     let mut s = talk(&format!("{}help h0 fail The shop is shut.\nhelp h1 done Fine.\nwait", many(3).1));
     s.watch();
-    s.until("two have ended", |s| s.all(".helps.broke").len() == 1 && s.all(".helps.crew-over").len() == 1);
+    s.until("two have ended", |s| s.all(".helps.broke").len() == 1 && s.all(".helps").len() == 2);
     s.run(300.0);
     assert_eq!(s.says(".over-sign.broke"), "1 failed");
     let hint =
@@ -7529,7 +7535,7 @@ fn a_swarm_has_one_field_and_scrolls_inside() {
     ));
     s.until("how many run", |s| s.says(".talk-says") == "Waits for 14 helpers");
     s.watch();
-    s.until("the comb", |s| s.all(".helps").len() == 15 && s.says(".crew-sum").starts_with("1 of 15helpers done"));
+    s.until("the comb", |s| s.all(".helps").len() == 14 && s.says(".crew-sum").starts_with("1 of 15helpers done"));
     s.run(300.0);
     let (glass, field, talk) = (s.rect(s.one(".crew-glass")), s.rect(s.one(".comb")), s.rect(s.one(".talk-scroll")));
     assert!(
@@ -11651,7 +11657,8 @@ fn of_a_swarm_in_parts_who_needs_one_and_who_failed_stand_first() {
                 .map(|it| (it.does.clone(), it.took, it.asks, it.part.clone()))
                 .collect::<Vec<_>>()
         );
-        assert_eq!((s.says(".over-sign"), s.says(".on .how-many")), ("1 needs you".into(), "1 needs you".into()));
+        assert_eq!(s.says(".over-sign"), "1 needs you");
+        assert!(s.says(".session.on .wants").starts_with("May I"), "{}", s.says(".session.on"));
         s.still(&format!("swarm-{count}"));
         s.press_with(s.all(".crew-list .helper")[4], PointerButton::Primary);
         s.run(400.0);

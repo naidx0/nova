@@ -259,9 +259,9 @@ impl Helper {
         }
     }
 
-    /// Over the box of `thing`, also when the others are done.
+    /// Over the box of `thing`, also when the others are done. Nobody stands there who is done and wants nothing (decided 118).
     pub fn stays(&self, thing: ThingId) -> bool {
-        self.took.is_none() || self.rests() || self.asks || self.waits() || self.undoes() || self.thing == Some(thing)
+        self.took.is_none() || self.rests() || self.asks || self.waits() || self.thing == Some(thing)
     }
 }
 

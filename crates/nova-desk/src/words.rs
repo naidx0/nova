@@ -1199,13 +1199,27 @@ pub fn ago(ms: Ms) -> String {
     if ms < 60_000 { "now".into() } else { span(ms) }
 }
 
-/// What stands at the end of a group: how many are in it, and of a folded one that some of them wait for the person.
-pub fn in_group(asks: u32, count: u32, open: bool) -> String {
-    match asks {
-        1 if !open => "1 needs you".into(),
-        2.. if !open => format!("{asks} need you"),
-        _ => count.to_string(),
+/// What stands at the end of a group: how many of them wait for the person and how many failed, else how many are in it.
+pub fn in_group(asks: u32, failed: u32, count: u32) -> String {
+    match (need_you(asks), fell(failed)) {
+        (asks, failed) if asks.is_empty() && failed.is_empty() => count.to_string(),
+        (asks, failed) if asks.is_empty() || failed.is_empty() => asks + &failed,
+        (asks, failed) => format!("{asks}, {failed}"),
     }
+}
+
+/// Nothing when nobody does.
+pub fn need_you(asks: u32) -> String {
+    match asks {
+        0 => String::new(),
+        1 => "1 needs you".into(),
+        _ => format!("{asks} need you"),
+    }
+}
+
+/// Nothing when none did.
+pub fn fell(failed: u32) -> String {
+    if failed == 0 { String::new() } else { format!("{failed} {FAILED}") }
 }
 
 /// How long something takes or took, in words for a sentence.

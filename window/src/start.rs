@@ -801,6 +801,8 @@ impl Doc for Window {
         let left = (self.nova.left_wide(), reach::panel(&self.nova));
         self.stands_on(self.nova.clock);
         self.ui.toggle_class(self.root, "slimmed", self.nova.slim());
+        // Not asked for in the sheet: in a list that is drawn anew over a narrow window the kit looks at `@container` too early.
+        self.ui.toggle_class(self.root, "slender", self.nova.list_wide() < left::SLENDER);
         self.ui.toggle_class(self.root, "screen", self.nova.screen && self.nova.large());
         if (self.points, self.left) != (points, left) {
             (self.points, self.left) = (points, left);

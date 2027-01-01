@@ -441,8 +441,12 @@ impl Engine {
 
     pub fn change(&mut self, id: ThingId, change: impl FnOnce(&mut Thing)) {
         if let Some((_, Fact::Thing(thing))) = self.file.rows.get(&id.0) {
-            let mut thing = thing.clone();
+            let (mut thing, was) = (thing.clone(), thing.mark.clone());
             change(&mut thing);
+            // As an engine writes it down when a question comes.
+            if thing.mark == Mark::Asks && was != Mark::Asks {
+                thing.moment = thing.moment.max(Some(self.now));
+            }
             self.put(thing);
         }
     }
@@ -551,6 +555,7 @@ impl Engine {
         let mut line = Line::default();
         let nova = ThingId(if self.room { Uuid::nil() } else { self.me.id.0 });
         line.down.push_back(Down::Welcome { protocol: PROTOCOL, host: self.me.clone(), start: self.start, nova });
+        line.down.push_back(Down::Clock(self.now));
         self.lines.insert(self.lined, line);
         self.lined
     }
@@ -1074,7 +1079,7 @@ impl Engine {
                 None => no(NoCode::Missing),
                 Some(_) if text.contains("refuse") => no(NoCode::Invalid),
                 Some(mut t) => {
-                    (t.touched, t.settled) = (now, false);
+                    (t.touched, t.moment, t.settled) = (now, t.moment.max(Some(now)), false);
                     if t.name == "New session" {
                         t.name = text.lines().next().unwrap_or("").chars().take(48).collect();
                     }
@@ -1808,6 +1813,7 @@ impl Link {
             | Down::Waits(_)
             | Down::Renewal(_)
             | Down::ComesNewest
+            | Down::Clock(_)
             | Down::Busy(_) => true,
         }
     }

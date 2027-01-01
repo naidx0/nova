@@ -82,6 +82,7 @@ impl Write<'_> {
         let stands = if thing.waits_for_plan() { nova_model::Mark::Seen } else { thing.mark };
         thing.times.note(&stands, self.now);
         thing.was_settled(before.as_ref(), self.now);
+        thing.moment = thing.moment.max(thing.spoke).max(before.as_ref().and_then(|it| it.moment));
         // Both are said only of one that works, whoever ends that.
         thing.waits &= matches!(thing.mark, nova_model::Mark::Working { .. });
         thing.lacks = thing.lacks.filter(|_| thing.waits);
@@ -116,6 +117,17 @@ impl Write<'_> {
         let Some(mut thing) = self.thing(id)? else { return Ok(()) };
         change(&mut thing);
         self.put_thing(thing)
+    }
+
+    /// It asks the person something. In a list whoever it helps says so, so that is a moment there too.
+    fn asks(&mut self, thing: ThingId) -> Result<()> {
+        let (mut next, mut seen) = (Some(thing), vec![]);
+        while let Some(it) = next.take().filter(|id| !seen.contains(id)).map_or(Ok(None), |id| self.thing(id))? {
+            seen.push(it.id);
+            next = it.from;
+            self.put_thing(Thing { moment: it.moment.max(Some(self.now)), ..it })?;
+        }
+        Ok(())
     }
 
     pub fn put_workspace(&mut self, mut space: Workspace) -> Result<()> {
@@ -287,6 +299,9 @@ impl Write<'_> {
 
     /// Puts something new at the end of a thread, which must be there.
     pub fn add(&mut self, thing: ThingId, id: ItemId, run: Option<RunId>, body: Body) -> Result<Item> {
+        if matches!(&body, Body::Ask(ask) if ask.state == nova_model::AskState::Open) {
+            self.asks(thing)?;
+        }
         let n = self.last(thing)? + 1;
         let item = Item { id, thing, n, rev: self.news.rev, at: self.now, run, stands: None, body };
         self.put_item(item.clone())?;

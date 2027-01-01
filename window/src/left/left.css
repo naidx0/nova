@@ -12,7 +12,6 @@
 .rim-tabs { width: 100vw; height: 6px; }
 .large.list-out > .left { display: flex; position: absolute; z-index: 3; left: 0; top: var(--top-high); bottom: 0; width: calc(var(--list-wide) + 8px); padding-bottom: 8px; border-radius: 0 var(--r-sheet) var(--r-sheet) 0; animation: appears var(--comes) var(--lands); }
 .screen.list-out > .left { top: 0; }
-.large.list-out > .abouts { left: calc(var(--list-wide) + 12px); }
 /* In a sheet of glass, in a window that has no room for it. */
 .left.over { width: var(--list-wide); height: calc(100vh - var(--top-high) - var(--foot-high) - 24px); padding: 8px; }
 .list { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
@@ -41,6 +40,19 @@
 .first-head .over { position: absolute; right: 6px; top: 4px; pointer-events: none; opacity: 0; }
 .first-head:hover .over, .first-head .over:focus-visible { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 .first-head:hover .count, .first-head:has(.over:focus-visible) .count { opacity: 0; }
+/* Who waits there and who failed, in place of how many there are. It is pressed, so the plus stands before it and not over it. */
+.has-stuck { display: flex; align-items: center; }
+.has-stuck > .head { flex: 1 1 0; min-width: 0; padding-right: 0; }
+.has-stuck > .over { position: static; flex: none; }
+.stuck { display: flex; flex: none; align-items: center; gap: 8px; height: 32px; padding: 0 12px 0 8px; border-radius: var(--r-row); font: var(--interface); white-space: nowrap; }
+.stuck:hover { background: var(--raised); }
+.stuck > span { position: relative; top: var(--half-down); }
+.stuck .asks { color: var(--ask); }
+.stuck .fails { color: var(--stopped); }
+/* In the narrowest list who asks goes before who failed, and the plus lies over the end of the name while the pointer is there. */
+.slender .stuck .asks + .fails { display: none; }
+.slender .stuck { padding-left: 4px; }
+.slender .has-stuck > .over { margin-left: -28px; background: var(--raised); }
 
 /* The one line of the window, here and in the strip. Under it are the pages of the browser. */
 .pages-part { flex: none; height: 1px; margin: 10px 12px 8px; background: var(--one-line); }
@@ -80,8 +92,13 @@
 .session.on { background: var(--chosen); }
 .what { display: flex; flex-direction: column; justify-content: center; gap: 5px; width: 100%; height: 100%; padding: 0 12px 0 28px; border-radius: var(--r-row); }
 .what:has(.at-foot) { gap: 4px; }
-/* How it stands, in the room before the words and in the middle of all lines. With three that is the line of the title. */
+/* With two lines a row is as high as what it says. The name, its sign and what one can do stand at the top of it, so none of
+   them moves when it grows. */
+.line.as-high, .as-high > .session, .as-high .what { height: auto; }
+.from-top .what { justify-content: flex-start; padding-top: 9px; padding-bottom: 9px; }
+/* How it stands, in the room before the words, beside the name. With three lines that is in the middle of the row. */
 .stands { position: absolute; left: 7px; top: calc(50% - 7px); width: 14px; height: 14px; color: var(--words2); }
+.from-top .stands { top: 11px; }
 .stands .ico { width: 14px; height: 14px; }
 /* Each line of the list `holds`, so this is for all, and what follows has its own colour. */
 .holds .stands { color: var(--step); }
@@ -95,9 +112,9 @@
 .stands .idle { width: 7px; height: 7px; margin: 3.5px; color: var(--at-rest); }
 .comes-for { flex: 0 1 auto; min-width: 0; max-width: 75%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: var(--row-state); }
 /* How it stands, in one word and in the colour of its sign, on whichever line has room for it. */
+.comes-for.grows { flex: 1 1 0; max-width: none; text-overflow: clip; }
 .how { flex: none; font: var(--row-second); }
 .how.fades { flex: 0 1 auto; margin-right: 0; }
-.first .how { position: relative; top: var(--half-down); }
 .holds :is(.how, .comes-for) { color: var(--step); }
 .asks :is(.how, .comes-for) { color: var(--ask); }
 .ready :is(.how, .comes-for) { color: var(--good); }
@@ -105,7 +122,7 @@
 /* The way to the page that is heard has its place. */
 .session:has(.on-air) .stands { visibility: hidden; }
 /* The list ends right beside them, so the ring is in them. */
-:is(.what, .list .head, .opened-go):focus-visible { outline-offset: -2px; }
+:is(.what, .list .head, .opened-go, .stuck):focus-visible { outline-offset: -2px; }
 .session .first, .works-in { display: flex; align-items: center; gap: 10px; }
 .session .first { height: 18px; }
 /* A long name has faded away 10 before what stands at the end. */
@@ -134,7 +151,7 @@
 .unseen :is(.busy .name, .busy .name-begins, .shines) { animation-play-state: paused; }
 /* The computer has more to do than it can: a name stands bright then, because a light in few pictures is worse than none. */
 .no-light :is(.busy .name, .busy .name-begins, .shines) { animation: none; background: none; color: var(--words); }
-@media (prefers-reduced-motion: reduce) { :is(.busy .name, .busy .name-begins, .shines) { animation: none; } }
+@media (prefers-reduced-motion: reduce) { :is(.busy .name:not(.parted), .busy .name-begins, .shines) { animation: none; } }
 :root.afar :is(.busy .name, .busy .name-begins, .shines) { animation: none; }
 .shared-with { width: 14px; height: 14px; color: var(--words3); }
 .session .end, .head > span { position: relative; top: var(--half-down); }
@@ -166,64 +183,94 @@
 .far > .ico { flex: none; }
 .far-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .works-in .grows { margin-right: 0; }
+/* The sign of a computer that is away ends 14 before the row, on the line of the name, and the time 12 before it. */
+.moon { position: absolute; right: 14px; top: 9px; height: 18px; display: grid; place-items: center; color: var(--quiet); }
+.moon .gone-is { margin: 0; }
+.sleeps .first { padding-right: 26px; }
 .where-it-works { display: flex; gap: 6px; min-width: 0; }
 /* It has faded away before what stands behind it. */
 .where-it-works > .fades { margin-right: 0; }
 .unsent { flex: none; display: grid; }
 .unsent .ico { width: 14px; height: 14px; color: var(--row-works); }
-.how-many { flex: none; }
-/* That it settled by itself stands whole, and a long name of a computer fades before it. */
-.itself { flex: none; white-space: nowrap; }
-.works-in:has(.itself) .far { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; padding-right: 14px; mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent); }
+/* Who helps, one over the edge of the other: what lies under the next one ends 1.5 before it, on every ground. */
+.crew { flex: none; display: flex; align-items: center; height: 14px; transition: opacity var(--row) var(--lands); }
+.crew-one { flex: none; width: 14px; height: 14px; }
+.crew-one + .crew-one { margin-left: -5px; }
+.crew-one:has(+ .crew-one) { clip-path: polygon(0 0, 100% 0, 100% 4%, 65% 24%, 65% 76%, 100% 96%, 100% 100%, 0 100%); }
+.crew-one > *, .crew-one .ico { width: 14px; height: 14px; }
+.crew-more { margin-left: 5px; }
 .wants { color: var(--words); }
-.asks .wants { color: var(--ask); }
+.asks .wants { color: var(--ask-words); }
+.asks-whole { flex: none; font: var(--row-second); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.asks-whole.asks-short { -webkit-line-clamp: 1; }
 .wrong .wants { color: var(--stopped); }
-/* Beside a computer and how many need the person a question has no room there, and half a word asks nothing. */
-@container sessions (max-width: 255px) { .where-it-works:has(.how-many) .wants { display: none; } }
 /* Nor has anything beside a word for how it stands. */
-@container sessions (max-width: 255px) { .how ~ :is(.wants, .fades) { display: none; } }
+@container sessions (max-width: 255px) { .how ~ .fades { display: none; } }
 /* For whom it waits is said whole while there is room, and the name of the computer gives way to that. Its sign stays. */
 .works-in:has(.how.fades) .where-it-works { flex: 0 1 auto; margin-right: auto; }
 .works-in:has(.how.fades) .far { flex: 0 1000 auto; min-width: 16px; }
 /* And to the hour until which one waits. */
 .at-foot .far { flex: 0 1 auto; min-width: 16px; }
-/* And the computer has what the count leaves: its sign is whole and its name fades away. */
-@container sessions (max-width: 255px) {
-  .works-in:has(.how-many) .where-it-works, .works-in:has(.how-many) .far-name { flex: none; }
-  .works-in:has(.how-many) .far { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; padding-right: 14px; mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent); }
-}
+/* With who helps there, the narrowest list has no room for the name of the computer: of the project one letter would be left. */
+.slender .works-in:not(.at-foot):has(.crew) .far-name { display: none; }
 
-/* Under the pointer what one can do comes over the end of a session, and all its lines have faded away before that. */
+/* Under the pointer what one can do comes at the end of the line with the name, which has faded away before that. What stands
+   over it and under it stays as it is. */
 .session .can { position: absolute; right: 6px; top: calc(var(--high) / 2 - 14px); display: flex; pointer-events: none; opacity: 0; }
+.from-top .can { top: 4px; }
 /* Or for who comes there by key. A press leaves the keyboard there too, and that is no reason to keep them. */
 .session:hover .can, .can:has(:focus-visible) { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
-.session:hover:has(.can) :is(.first, .works-in), .session:has(.can :focus-visible) :is(.first, .works-in) { mask-image: linear-gradient(to right, #000 calc(100% - 72px), transparent calc(100% - 58px)); }
-/* A sign without its name says nothing, so the computer goes whole. */
-.session:hover:has(.can) .far:not(.alone), .session:has(.can :focus-visible) .far:not(.alone) { opacity: 0; }
-/* The one that begins its line stays, in a list as wide as it comes, where the longest name ends before the line fades. In a
-   narrower one that would be cut. */
-.session:hover:has(.can) .works-in:has(.alone), .session:has(.can :focus-visible) .works-in:has(.alone) { mask-image: linear-gradient(to right, #000 calc(100% - 68px), transparent calc(100% - 58px)); }
-@container sessions (max-width: 255px) { .session:hover:has(.can) .far, .session:has(.can :focus-visible) .far { opacity: 0; } }
+.session:hover:has(.can) .first, .session:has(.can :focus-visible) .first { mask-image: linear-gradient(to right, #000 calc(100% - 72px), transparent calc(100% - 58px)); }
+/* The sign of a computer that is away stays, and they stand before it. */
+.sleeps .can { right: 34px; }
+.sleeps:hover:has(.can) .first, .sleeps:has(.can :focus-visible) .first { mask-image: linear-gradient(to right, #000 calc(100% - 100px), transparent calc(100% - 86px)); }
+/* Half a sign says nothing, so that one goes whole. */
+.session:hover:has(.can) .first :is(.unsent, .crew), .session:has(.can :focus-visible) .first :is(.unsent, .crew) { opacity: 0; pointer-events: none; }
 /* What is in the hand cannot press them, and it covers nothing of the name that one reads. */
 .hand-full .session:hover .can:not(:has(:focus-visible)) { opacity: 0; }
-.hand-full .session:hover:has(.can) :is(.first, .works-in) { mask-image: none; }
-.hand-full .session:hover:has(.can) .far:not(.alone) { opacity: 1; }
+.hand-full .session.session:hover:has(.can) .first { mask-image: none; }
+.hand-full .session:hover:has(.can) .first :is(.unsent, .crew) { opacity: 1; }
 .naming { flex: 1; width: 100%; min-width: 0; color: var(--row-light); }
 .renames { display: flex; width: 300px; padding: 10px 14px; font: var(--name); }
 .deletes { width: 352px; padding: 14px; display: grid; gap: 12px; }
 
 /* The card beside a session. */
-.abouts { position: absolute; z-index: 3; left: calc(var(--left-wide) + 4px); top: 0; width: 280px; pointer-events: none; }
-.about { position: absolute; left: 0; width: 100%; padding: 10px 12px; border-radius: 14px; font: var(--interface); animation: appears var(--goes) var(--lands); }
-.about-name { font: var(--about); }
-.about-asked, .about-does { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.about-asked { color: var(--on-glass); }
-.about-stands { color: var(--words); }
-.about-does { -webkit-line-clamp: 1; color: var(--on-glass); }
-.about-facts { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; font: var(--second); color: var(--on-glass); }
+.abouts { position: absolute; z-index: 3; top: 0; pointer-events: none; }
+.about { position: absolute; left: 0; width: 100%; padding: 11px 13px 12px; border-radius: 14px; font: var(--interface); color: var(--on-glass); animation: appears var(--goes) var(--lands); }
+.about-in { display: flex; flex-direction: column; gap: 8px; }
+.about-name { font: var(--about); color: var(--words); }
+.about :is(.about-asked, .about-asks, .about-does) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.about .about-asked { margin-top: -6px; -webkit-line-clamp: 2; }
+/* How it stands: its sign, the word in the colour of that, and at the end the time. */
+.about-stands { display: flex; align-items: center; gap: 8px; height: 18px; font: var(--row-second); }
+.about-mark { flex: none; width: 14px; height: 14px; }
+.about-mark .ico { width: 14px; height: 14px; }
+.about-mark .idle { width: 7px; height: 7px; margin: 3.5px; }
+.about-word { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.about-time { flex: none; font: var(--second); color: var(--on-glass); }
+.about-stands.asks { color: var(--ask); }
+.about-stands.ready { color: var(--good); }
+.about-stands.wrong { color: var(--stopped); }
+/* A question is there whole. One as long as a page would leave the window. */
+.about .about-asks { font: var(--asked); color: var(--words); -webkit-line-clamp: 12; }
+.about .about-wants { -webkit-line-clamp: 6; }
+.about-does.broke { color: var(--stopped); }
+.about-crew { display: flex; flex-direction: column; gap: 6px; padding: 2px 0; }
+.about-crew p { display: flex; align-items: center; gap: 8px; }
+.about-crew p > :first-child { flex: none; }
+.about-crew p > :not(span), .about-crew .ico { width: 14px; height: 14px; }
+.about-helps { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 6px; font: var(--second); white-space: nowrap; }
+.about-since { flex: none; }
+/* The name is whole while anything beside it can give way: first the name of the computer goes, all of it, then the model. */
+.about-with { flex: 1 1 0; min-width: 14px; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 20px 6px; height: 18px; overflow: hidden; }
+.about-with > * { flex: none; line-height: 18px; }
+.about-with > .ico { margin: 2px 0; }
+.about-who { flex: 0 1 auto; min-width: 0; font: var(--row-second); color: var(--words); }
+.about-more { padding-left: 22px; }
+.about-facts { display: flex; flex-wrap: wrap; gap: 2px 14px; font: var(--second); }
 .about-facts:empty { display: none; }
-.about-facts p { display: flex; gap: 6px; }
-.about-sign { flex: none; display: grid; place-items: center; width: 16px; height: 1lh; }
+.about-facts p { display: flex; gap: 8px; }
+.about-sign { flex: none; display: grid; place-items: center; width: 14px; height: 1lh; }
 .about-says { min-width: 0; overflow-wrap: anywhere; }
 
 /* One column of tiles of 36: the Inbox and Find, Nova, a tile for each session with the letters of its name, and 12 between

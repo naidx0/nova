@@ -127,6 +127,7 @@ header::after {content:"";position:absolute;z-index:1;inset:100% 0 auto;height:1
 .fold {display:flex;align-items:center;gap:6px;width:100%;height:44px;padding:4px 20px 0;border-radius:0}
 .fold>:last-child {margin-left:auto}
 .fold .calls {color:var(--call)}
+.fold .fails {color:var(--alert)}
 .arrow {width:10px;height:10px;transition:rotate 150ms var(--lands)}
 [aria-expanded=true]>.arrow {rotate:90deg}
 .more {min-height:44px;padding:0 20px;text-align:left;border-radius:0;font:var(--goes);color:var(--quiet)}

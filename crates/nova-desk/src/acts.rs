@@ -364,6 +364,7 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Say { text, files, pick, .. }, Row::Thing(thing)) => {
             thing.settled = false;
             thing.touched = thing.touched.max(at);
+            thing.moment = thing.moment.max(Some(at));
             if thing.name == words::NEW_THREAD {
                 thing.called_after(text, files);
             }
@@ -1592,6 +1593,7 @@ impl Desk {
     pub fn pin(&mut self, id: ThingId, pinned: bool) {
         if !self.host_of(id.0).is_some_and(|h| self.hosts[h].room()) {
             self.act(id.0, Act::Pin { id, pinned });
+            self.groups.put.insert(id);
             if pinned {
                 self.keep_tab(View::Thing(id));
             }
@@ -1706,6 +1708,10 @@ impl Desk {
     pub(crate) fn press_settle(&mut self, id: ThingId, settled: bool) {
         let at = settled.then(|| self.settles_at());
         self.act(id.0, Act::Settle { id, settled, at });
+        // One that comes back has its place again.
+        if !settled {
+            self.groups.put.insert(id);
+        }
     }
 
     /// Changes to the session itself, separate from messages and the draft.
@@ -2260,7 +2266,8 @@ impl Desk {
             let shown = &self.rows;
             let mut row = self.under.entry(about).or_insert_with(|| shown.get(&about).map(|r| r.row.clone())).clone();
             for sending in self.slips.get(&about).into_iter().flat_map(Slip::waits) {
-                row = apply(&sending.act, row, sending.at);
+                // All times in the row are by the clock of its computer.
+                row = apply(&sending.act, row, sending.at + self.hosts[h].fast);
             }
             // It asked more than this one thing, and goes on asking when this is answered.
             let answers = |slip: &Slip| slip.waits().any(|it| matches!(it.act, Act::Answer { .. }));

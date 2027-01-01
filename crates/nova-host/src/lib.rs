@@ -1487,6 +1487,7 @@ impl Host {
                     say(line, &Down::Rights(core.store.write(Keep::Soon, |w| health::rights(w))?.0));
                     say(line, &Down::Freely(core.freely.clone()));
                     say(line, &Down::Door(core.the_door()?));
+                    say(line, &Down::Clock(nova_store::now()));
                     core.says_unheard();
                 }
             }
