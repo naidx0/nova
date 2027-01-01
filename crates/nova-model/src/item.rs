@@ -509,11 +509,25 @@ impl Ask {
         self.wants == Wants::Word && matches!(self.kind, AskKind::Choice { .. })
     }
 
+    /// What agents read of it: what it is about only where the person said yes to that.
+    pub fn for_agents(&self) -> &str {
+        let yes = match (&self.state, &self.kind) {
+            // The last choice is the no.
+            (AskState::Answered(Answer::Picked(at)), AskKind::Choice { options, .. }) => {
+                at.len() == 1 && (at[0] as usize) + 1 < options.len()
+            }
+            _ => false,
+        };
+        if self.wants == Wants::Tells && !yes { WITHOUT_NAME } else { &self.text }
+    }
+
     /// Only who sits at the computer of that window can say yes to it.
     pub fn is_given_there(&self) -> bool {
         self.window.is_some() || self.needs.is_some()
     }
 }
+
+pub const WITHOUT_NAME: &str = "May this session write to that one?";
 
 /// Who may answer it. Whoever makes a question has to say so: a rule of the person, or what Nova knows of them, answers
 /// only what an agent wants to know, and never presses a yes that gives a right or starts something.
@@ -529,6 +543,9 @@ pub enum Wants {
     /// An agent wants sessions that other programs began. The first choice opens the list in the window with the `why` of the
     /// question in the search, and is given when something came: `Act::Bring`. An older window takes it for `Leave`.
     Sessions,
+    /// Whether a session may write to another one elsewhere. Without a yes no agent hears what that one is called:
+    /// `Ask::for_agents`. An older window takes it for `Leave`.
+    Tells,
     /// Nobody asks this any more. An older engine did, before a browser or programs outside of Nova.
     Outside,
     /// Nova itself, or a program, waits for a yes. Also what an older engine wrote down without a word about it.

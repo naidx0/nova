@@ -255,6 +255,7 @@ impl Page {
 
     fn leaves_its_view(&self) {
         let Some(view) = self.view() else { return };
+        self.loses();
         *self.state.borrow_mut() = view.state();
         self.away.set(true);
         self.takes_back();
@@ -262,6 +263,7 @@ impl Page {
     }
 
     pub fn died(self: &Rc<Self>) {
+        self.loses();
         self.answer(false, None);
         self.no_places();
         self.shared.note(|board| board.document += 1);

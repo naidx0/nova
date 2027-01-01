@@ -91,6 +91,8 @@ pub struct Engine {
     pub places: Vec<nova_model::Place>,
     pub asked_places: usize,
     pub starts: Vec<(ThingId, Option<HostId>)>,
+    /// Which one goes on elsewhere, as which one, and where. No computer: it stays after all.
+    pub left: Vec<(ThingId, ThingId, Option<HostId>)>,
     /// What lies in its Inbox, and what was done with it.
     pub came: Vec<brain::Talk>,
     /// The keys of the sources of its Inbox.
@@ -259,6 +261,7 @@ impl Engine {
             places: vec![],
             asked_places: 0,
             starts: vec![],
+            left: vec![],
             came: vec![],
             came_did: vec![],
             came_said: vec![],
@@ -722,7 +725,7 @@ impl Engine {
                     }
                     Get::Agents => Got::Agents(self.agents.clone()),
                     Get::Find { text, count } => Got::Find(self.file.find(&text, count)),
-                    Get::Places(_) => Got::Places(self.places.clone()),
+                    Get::Places(_) | Get::Elsewhere(_) => Got::Places(self.places.clone()),
                     Get::Names { .. } => Got::Names(Files::of("/shop".into(), self.names.clone())),
                     Get::Slashes { typed, .. } => {
                         Got::Slashes(if typed || !self.waits_for_slash { self.slashes.clone() } else { vec![] })
@@ -1088,7 +1091,7 @@ impl Engine {
                     Outcome::Ok
                 }
             }
-            Act::Say { thing: to, item, text, files, pick, how, chosen } => match thing(&self.file, to) {
+            Act::Say { thing: to, item, text, files, pick, how, chosen, by_hand: _ } => match thing(&self.file, to) {
                 None => no(NoCode::Missing),
                 Some(_) if text.contains("refuse") => no(NoCode::Invalid),
                 Some(mut t) => {
@@ -1140,6 +1143,10 @@ impl Engine {
             Act::Job { .. } => no(NoCode::Late),
             Act::StartNow { thing, at } => {
                 self.starts.push((thing, at.map(|it| it.on)));
+                Outcome::Ok
+            }
+            Act::GoElsewhere { thing, new, on } => {
+                self.left.push((thing, new, on));
                 Outcome::Ok
             }
             Act::Group { id, group } => self.with(id, |t| t.group = group),

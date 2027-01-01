@@ -10,6 +10,7 @@ mod pretend_store;
 use one::Try;
 use std::{
     fs,
+    os::unix::process::CommandExt,
     path::PathBuf,
     process::{Child, Command, Stdio},
     thread::sleep,
@@ -69,6 +70,31 @@ fn a_stop_holds_also_for_one_that_is_just_beginning() {
         assert!(serve(&it).is_empty(), "it says {said:?} and one runs on, begun {} ms before", 5 * n);
         serves.wait().unwrap();
     }
+}
+
+/// While a program begins, the system already names its file and not yet its words. On a busy computer that takes a while, and
+/// whoever stops Nova just then may not hear that nothing runs.
+#[test]
+fn a_stop_waits_for_one_that_has_no_words_yet() {
+    let it = Try::new();
+    it.well("start");
+    it.well("stop");
+    // It stays as it is at that moment until its line ends.
+    let program = it.door().with_file_name("begins");
+    fs::copy("/bin/sh", &program).unwrap();
+    let mut begins = Command::new(&program).arg0("").stdin(Stdio::piped()).spawn().unwrap();
+    let words = || fs::read(format!("/proc/{}/cmdline", begins.id())).unwrap();
+    assert!(words().iter().all(|it| *it == 0), "{:?}", words());
+    let line = begins.stdin.take();
+    let goes = std::thread::spawn(move || {
+        sleep(Duration::from_secs(1));
+        drop(line);
+    });
+    let said = it.well("stop");
+    let gone = begins.try_wait().unwrap().is_some();
+    goes.join().unwrap();
+    begins.wait().unwrap();
+    assert!(gone && said.contains("Nova is stopped"), "it says {said:?}, and one is still beginning");
 }
 
 /// The person stops it or the computer goes down, just when a new version is tried. That says nothing about that version.

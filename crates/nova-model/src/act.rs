@@ -76,7 +76,14 @@ impl Act {
 
     /// Somebody or something goes on there when it arrives.
     pub fn starts(&self) -> bool {
-        matches!(self, Self::StartNow { .. } | Self::GoOn { .. } | Self::Switch { .. } | Self::Job { on: true, .. })
+        matches!(
+            self,
+            Self::StartNow { .. }
+                | Self::GoOn { .. }
+                | Self::GoElsewhere { .. }
+                | Self::Switch { .. }
+                | Self::Job { on: true, .. }
+        )
     }
 }
 
@@ -179,6 +186,10 @@ pub enum Act {
         /// What of the words was taken from the list behind `@`. An older engine passes over it and has the words.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         chosen: Vec<Chosen>,
+        /// Which of the words the person typed by hand, from byte to byte. What was pasted, heard or put there is not in
+        /// it, and an older window says nothing. Only in these words can they mean a session without `@`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        by_hand: Vec<(usize, usize)>,
     },
     /// Only while it waits.
     TakeBack {
@@ -217,6 +228,15 @@ pub enum Act {
         /// The window makes the id, as for `Make`.
         new: ThingId,
         /// The computer it goes on at. Nothing: the one that keeps its session.
+        on: Option<crate::HostId>,
+    },
+    /// A session goes on at another computer of the person, with its talk, its folder and what waits in it. One that is at work
+    /// goes when its turn is over, and what stops it makes it go at once.
+    GoElsewhere {
+        thing: ThingId,
+        /// What it is called there. The window makes the id, as for `Make`.
+        new: ThingId,
+        /// Nothing: it stays here after all, as long as it is not there yet.
         on: Option<crate::HostId>,
     },
     /// One press for helpers of one batch, for exactly these. All of it is done in one write, or nothing.

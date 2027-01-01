@@ -698,10 +698,34 @@ pub fn pick(model: &str) -> Pick {
 
 pub fn say(thing: ThingId, text: &str) -> (ItemId, Act) {
     let item = ItemId::new();
-    (item, Act::Say { thing, item, text: text.into(), files: vec![], pick: None, how: How::Next, chosen: vec![] })
+    (
+        item,
+        Act::Say {
+            thing,
+            item,
+            text: text.into(),
+            files: vec![],
+            pick: None,
+            how: How::Next,
+            chosen: vec![],
+            by_hand: vec![],
+        },
+    )
 }
 
 pub fn say_now(thing: ThingId, text: &str) -> (ItemId, Act) {
     let item = ItemId::new();
-    (item, Act::Say { thing, item, text: text.into(), files: vec![], pick: None, how: How::Now, chosen: vec![] })
+    (
+        item,
+        Act::Say {
+            thing,
+            item,
+            text: text.into(),
+            files: vec![],
+            pick: None,
+            how: How::Now,
+            chosen: vec![],
+            by_hand: vec![],
+        },
+    )
 }

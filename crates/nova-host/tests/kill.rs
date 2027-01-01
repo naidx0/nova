@@ -57,7 +57,7 @@ async fn kept_but_not_handed_over_it_goes_on_by_itself() {
     let (folder, mut host, mut w, thing) = desk().await;
     let (text, files, how) = ("say hello".into(), vec![], How::Next);
     let item = ItemId::new();
-    w.ok(Act::Say { thing, item, text, files, pick: Some(pick("slow")), how, chosen: vec![] }).await;
+    w.ok(Act::Say { thing, item, text, files, pick: Some(pick("slow")), how, chosen: vec![], by_hand: vec![] }).await;
     until_told(folder.path(), "start slow").await;
     kill(&mut host, &mut w).await;
     assert_eq!(w.sent(item), Some(Sent::Waiting));

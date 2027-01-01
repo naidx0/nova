@@ -281,10 +281,14 @@ fn ten_that_work() -> Screen {
     s.until("the card about the set up", |s| !s.all(".start-card").is_empty());
     s.image();
     s.until("what draws its ribbon", |_| crate::ribbon::ready());
-    // The wall goes with the pictures from here on, and no light goes over the titles for the next 21 s.
+    // The wall goes with the pictures from here on, and no light goes over the titles for the next 21 s. It begins with the last of
+    // them: where the card and its ribbon took long, they worked for more than a minute in the ten seconds, and only the minutes
+    // count then.
     let past = PASSES - s.now % PASSES + CROSSES + 200.0;
     let end = s.now + past;
-    let (wall, from) = (crate::nova::now() / 1_000 * 1_000, s.now);
+    let desk = &s.window.nova.desk;
+    let last = desk.running().iter().filter_map(|it| desk.since(*it)).max().expect("they work");
+    let (wall, from) = (last / 1_000 * 1_000, s.now);
     while s.now < end {
         WALL.set(Some(wall + (s.now + 16.0 - from) as Ms));
         s.frame();
