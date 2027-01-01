@@ -431,14 +431,15 @@
 .sees-does .fades { margin-right: -14px; }
 .seen-shot, .seen-old { position: relative; display: block; overflow: hidden; transition: opacity var(--goes) var(--lands); }
 .seen-shot { width: 100%; padding-bottom: 62.5%; margin: 1px 0 5px; border-radius: var(--r-row); }
-/* One thin line lies round every picture, over its dots: a black page ends somewhere too, and nothing stands beside the line. */
-:is(.seen-shot, .seen-old, .seen-pane, .read-tiny, .page-look)::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: var(--shot-edge); pointer-events: none; }
+/* One thin line lies round every picture, over its dots: a black page ends somewhere too, and nothing stands beside the line.
+   It comes with the picture. A place that still waits for one is no box. */
+:is(.seen-stage[data-drawn], .now-live[data-drawn], .page-look)::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: var(--shot-edge); pointer-events: none; }
 /* In a low pane what stands over it has room as well. */
 @container pane (max-height: 640px) { .sees:not(.sees-small) .work-head { width: 72%; } .seen-shot { width: 72%; padding-bottom: 45%; } }
 .sees-small .sees-does { flex: 0 1 auto; margin-left: 10px; }
 .sees-small .seen-shot { width: 240px; height: 150px; padding: 0; border-radius: var(--r-row); }
 .seen-shot:hover, .seen-old:hover { opacity: 0.9; }
-.seen-stage { position: absolute; inset: 0; }
+.seen-stage { position: absolute; inset: 0; border-radius: inherit; }
 /* The pictures that were read, under the line that says so. Each place has its size before there is a picture. */
 .read-shots { display: flex; align-items: center; gap: 6px; padding: 4px 0 8px 26px; }
 .read-shots.read-none { display: none; }

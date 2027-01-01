@@ -754,6 +754,8 @@ pub fn paint(doc: &mut Document, at: NodeId, name: &str, seen: &Seen) {
     }
     let whole = ["tiny", "newest"].iter().any(|it| doc.has_class(at, it));
     let now = doc.now;
+    // With it comes the line round it.
+    doc.set_attr(at, "data-drawn", "");
     doc.set_painted(
         at,
         Drawing { is: (name.into(), [seen.size.w, seen.size.h], key), was, came: now, since: None, whole },
