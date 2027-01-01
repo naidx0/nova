@@ -84,7 +84,8 @@ fn a_job_says_who_came_and_who_went() {
     let mut all = vec![];
     let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while all.len() < 3 && std::time::Instant::now() < end {
-        all.extend(joins.news());
+        // What draws the console of each comes, too.
+        all.extend(joins.news().into_iter().filter(|it| [first.id(), second.id()].contains(&it.0)));
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     second.kill().unwrap();
