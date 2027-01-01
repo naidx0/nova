@@ -131,6 +131,15 @@ const LOCK: &str = "lock";
 enum Kept {
     Open(Secret),
     Sealed(Vec<u8>),
+    /// On its way from one to the other. Nobody has read back yet that the sealed one is there and opens, so the open one
+    /// counts. An older Nova takes it for a sealed one.
+    Both(Secret, Vec<u8>),
+}
+
+impl Kept {
+    fn is_open(&self) -> bool {
+        !matches!(self, Self::Sealed(_))
+    }
 }
 
 type All = Vec<(String, Kept)>;
@@ -140,14 +149,19 @@ type All = Vec<(String, Kept)>;
 #[serde(untagged)]
 enum Line<'a> {
     Open(&'a str),
-    Sealed { sealed: String },
+    Sealed {
+        sealed: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        open: Option<&'a str>,
+    },
 }
 
 impl<'a> Line<'a> {
     fn of(kept: &'a Kept) -> Self {
         match kept {
             Kept::Open(secret) => Self::Open(secret.words()),
-            Kept::Sealed(bytes) => Self::Sealed { sealed: BASE64.encode(bytes) },
+            Kept::Sealed(bytes) => Self::Sealed { sealed: BASE64.encode(bytes), open: None },
+            Kept::Both(secret, bytes) => Self::Sealed { sealed: BASE64.encode(bytes), open: Some(secret.words()) },
         }
     }
 }
@@ -196,6 +210,11 @@ impl Logins {
         matches!(self.lock(), Ok(Some(_)))
     }
 
+    /// Something at this site is not sealed. One that cannot be read says so itself.
+    pub fn lies_open(&self, origin: &str) -> bool {
+        self.all(origin).is_ok_and(|all| all.iter().any(|it| it.1.is_open()))
+    }
+
     /// With what Hello signed. What lies open at these sites is sealed now. A site that cannot be read keeps no other from
     /// opening: its turn comes with the next time.
     pub fn opens(&self, signed: &[u8], origins: &[String]) -> Result<Opened, String> {
@@ -212,9 +231,7 @@ impl Logins {
             self.0.keys.write(LOCK, lock.bytes())?;
         }
         *self.0.key.borrow_mut() = Some(key);
-        for origin in origins {
-            self.seals(origin, lock)?;
-        }
+        self.seals(origins);
         Ok(opened)
     }
 
@@ -223,26 +240,63 @@ impl Logins {
         origins.iter().filter_map(|origin| Some((origin, self.all(origin).ok()?))).any(|(origin, all)| {
             all.iter().any(|(name, kept)| match kept {
                 Kept::Open(_) => true,
-                Kept::Sealed(bytes) => key.open(bytes, &place(origin, name)).is_some(),
+                Kept::Sealed(bytes) | Kept::Both(_, bytes) => key.open(bytes, &place(origin, name)).is_some(),
             })
         })
     }
 
-    fn seals(&self, origin: &str, lock: Lock) -> Result<(), String> {
-        let Ok(mut all) = self.all(origin) else { return Ok(()) };
-        let mut new = false;
-        for (name, kept) in &mut all {
-            if let Kept::Open(secret) = kept {
-                let sealed = lock.seal(secret.words().as_bytes(), &place(origin, name)).ok_or(NO_ROOM)?;
-                // The open one goes only for one that opens.
-                let opens = self.0.key.borrow().as_ref().and_then(|key| key.open(&sealed, &place(origin, name)));
-                if opens.is_none_or(|it| *it != secret.words().as_bytes()) {
-                    return Err(NO_ROOM.into());
-                }
-                (*kept, new) = (Kept::Sealed(sealed), true);
+    /// What lies open at these sites is sealed, once Hello was asked. What the store has no room for stays as it is, keeps no
+    /// other from it, and its turn comes again.
+    fn seals(&self, origins: &[String]) {
+        let Some(key) = &*self.0.key.borrow() else { return };
+        let open = |origin: &String| {
+            let all = self.all(origin).ok().filter(|all| all.iter().any(|it| it.1.is_open()))?;
+            Some((origin.clone(), all))
+        };
+        // Where the store takes only so much for one site, one after the other needs the least room.
+        for (origin, all) in self.sealed(key, origins.iter().filter_map(open).collect(), None) {
+            for (name, _) in all.iter().filter(|it| it.1.is_open()) {
+                let Ok(now) = self.all(&origin) else { break };
+                self.sealed(key, vec![(origin.clone(), now)], Some(name));
             }
         }
-        if new { self.put(origin, &all) } else { Ok(()) }
+    }
+
+    /// The sealed one is written beside the open one and read back, and only when it opens the open one goes. So nothing is
+    /// lost wherever that ends. `only`: nobody but them. Gives those for which the store had no room.
+    fn sealed(&self, key: &Key, mut each: Vec<(String, All)>, only: Option<&str>) -> Vec<(String, All)> {
+        let lock = key.lock();
+        for (origin, all) in &mut each {
+            for (name, kept) in all.iter_mut().filter(|it| only.is_none_or(|only| it.0 == only)) {
+                if let Kept::Open(secret) | Kept::Both(secret, _) = kept
+                    && let Some(sealed) = lock.seal(secret.words().as_bytes(), &place(origin, name))
+                {
+                    *kept = Kept::Both(secret.clone(), sealed);
+                }
+            }
+        }
+        let lost = self.put_all(&each).unwrap_or_else(|_| (0..each.len()).collect());
+        let (mut left, mut done) = (vec![], vec![]);
+        for (n, (origin, all)) in each.into_iter().enumerate() {
+            if lost.contains(&n) {
+                left.push((origin, all));
+                continue;
+            }
+            let Ok(mut all) = self.all(&origin) else { continue };
+            let mut any = false;
+            for (name, kept) in &mut all {
+                let Kept::Both(secret, sealed) = kept else { continue };
+                if key.open(sealed, &place(&origin, name)).is_some_and(|it| *it == secret.words().as_bytes()) {
+                    (*kept, any) = (Kept::Sealed(std::mem::take(sealed)), true);
+                }
+            }
+            if any {
+                done.push((origin, all));
+            }
+        }
+        // Where this does not get there both lie there, and the next time begins anew.
+        _ = self.put_all(&done);
+        left
     }
 
     fn all(&self, origin: &str) -> Result<All, String> {
@@ -250,7 +304,13 @@ impl Logins {
         let all: Vec<(String, Value)> = serde_json::from_slice(&bytes).map_err(|_| NO_ANSWER)?;
         let kept = |it: Value| match it {
             Value::String(words) => Some(Kept::Open(Secret::new(words))),
-            it => it["sealed"].as_str().and_then(|it| BASE64.decode(it).ok()).map(Kept::Sealed),
+            mut it => {
+                let sealed = BASE64.decode(it["sealed"].as_str()?).ok()?;
+                Some(match it["open"].take() {
+                    Value::String(words) => Kept::Both(Secret::new(words), sealed),
+                    _ => Kept::Sealed(sealed),
+                })
+            }
         };
         all.into_iter()
             .map(|(name, it)| Some((name, kept(it)?)))
@@ -260,6 +320,13 @@ impl Logins {
 
     fn put(&self, origin: &str, all: &All) -> Result<(), String> {
         if all.is_empty() { self.0.keys.remove(origin) } else { self.0.keys.write(origin, &Self::bytes(all)?) }
+    }
+
+    /// Gives those that had no room, by their place.
+    fn put_all(&self, each: &[(String, All)]) -> Result<Vec<usize>, String> {
+        let bytes = each.iter().map(|(origin, all)| Ok((origin.clone(), Self::bytes(all)?)));
+        let bytes = bytes.collect::<Result<Vec<_>, String>>()?;
+        if bytes.is_empty() { Ok(vec![]) } else { self.0.keys.write_all(&bytes) }
     }
 
     fn bytes(all: &All) -> Result<Zeroizing<Vec<u8>>, String> {
@@ -322,10 +389,9 @@ impl Logins {
             }
         }
         each.retain(|_, all| all.1);
-        let bytes = each.iter().map(|(origin, all)| Ok((origin.clone(), Self::bytes(&all.0)?)));
-        let bytes = bytes.collect::<Result<Vec<_>, String>>()?;
-        let lost = if bytes.is_empty() { vec![] } else { self.0.keys.write_all(&bytes)? };
-        let lost: Vec<_> = lost.into_iter().filter_map(|n| bytes.get(n)).map(|it| &it.0).collect();
+        let each: Vec<_> = each.into_iter().map(|(origin, all)| (origin, all.0)).collect();
+        let lost = self.put_all(&each)?;
+        let lost: Vec<_> = lost.into_iter().filter_map(|n| each.get(n)).map(|it| &it.0).collect();
         let many = came.len();
         came.retain(|(origin, _)| !lost.contains(&origin));
         let left = many - came.len();
@@ -368,7 +434,11 @@ impl Logins {
     pub(crate) fn own(&self, origin: &str, name: &str) -> Result<Option<Secret>, String> {
         let Some((_, kept)) = self.all(origin)?.into_iter().find(|(other, _)| other == name) else { return Ok(None) };
         let sealed = match kept {
-            Kept::Open(secret) => return Ok(Some(secret)),
+            Kept::Open(secret) | Kept::Both(secret, _) => {
+                // Nobody knew of this site when Hello was asked, or it had no turn.
+                self.seals(&[origin.to_owned()]);
+                return Ok(Some(secret));
+            }
             Kept::Sealed(bytes) => bytes,
         };
         let key = self.0.key.borrow();

@@ -49,6 +49,13 @@ macro_rules! lie {
         "The passwords lie in the key store of this computer"
     };
 }
+/// Above the sites where nothing can seal what is kept.
+#[cfg(target_os = "macos")]
+const NOTHING_SEALS: &str =
+    "Give this Mac a password, and Nova locks yours with it. Until then any program that runs as you can open them.";
+#[cfg(not(target_os = "macos"))]
+const NOTHING_SEALS: &str =
+    "Set up Windows Hello, and Nova locks your passwords with it. Until then any program that runs as you can open them.";
 /// Said where agents are let in, and nowhere else.
 const TERMS: &str = "Some sites close accounts for this";
 
@@ -152,8 +159,10 @@ pub struct Signed {
     has_hello: Has,
     /// What came out when it was asked last.
     opened: Opened,
-    /// What is kept is sealed, as it was read last.
+    /// What is kept at the site that is open is sealed, as it was read last.
     sealed: bool,
+    /// Hello was asked, and the store had no room to seal all of that site.
+    full: bool,
     /// What Hello says in a test, one after the other, and how often it was asked.
     #[cfg(test)]
     pub hello: (std::collections::VecDeque<Hello>, u32),
@@ -334,7 +343,7 @@ fn looks_for_hello(nova: &mut Nova) {
         web(nova).signed.has(Some(pretends(false).is_some_and(|it| it != "none")));
     }
     #[cfg(all(any(windows, target_os = "macos"), not(any(test, feature = "harness"))))]
-    if !nova.pretend && seen(nova).signed.has_hello == Has::Unknown {
+    if !nova.pretend && matches!(seen(nova).signed.has_hello, Has::Unknown | Has::None) {
         let post = nova.post();
         nova_pages::hello_there(move |is| post.send(move |n: &mut Nova| web(n).signed.has(is)));
     }
@@ -344,6 +353,11 @@ fn looks_for_hello(nova: &mut Nova) {
 fn lies(signed: &Signed) -> &'static str {
     match signed.has_hello {
         _ if signed.opened == Opened::Changed => CHANGED,
+        _ if signed.full => concat!(
+            lie!(),
+            ". It has no room to seal all of them for this site, so some are open to any program that runs as you. Forget \
+             those that you do not need."
+        ),
         _ if signed.sealed => concat!(lie!(), ", sealed. ", hello!(), " opens them, once after each start of Nova."),
         Has::One => concat!(
             lie!(),
@@ -361,11 +375,11 @@ fn lies(signed: &Signed) -> &'static str {
     }
 }
 
-/// Goes on after Windows Hello was asked, or without it where there is none. When the person closed it, only `not` is said.
-fn after_hello(nova: &mut Nova, not: &'static str, then: impl FnOnce(&mut Nova) + Send + 'static) {
+/// Goes on after Windows Hello was asked, or without it where there is none. When the person closed it, only that is said.
+fn after_hello(nova: &mut Nova, then: impl FnOnce(&mut Nova) + Send + 'static) {
     // A second press while the question stands there is the same press.
     if !seen(nova).signed.hello_asks {
-        says_hello(nova, not, false, |n, says| match says {
+        says_hello(nova, NOT_FILLED, false, |n, says| match says {
             Ok(()) => then(n),
             Err(why) => n.tell(why),
         });
@@ -417,9 +431,11 @@ pub(super) fn says_hello(
     });
 }
 
-/// The same as `sealing` for what the person waits for: it also hears that nothing opened.
+/// The same as `sealing` for what the person waits for: it also hears that nothing opened. Where Hello does not say whether
+/// it is there nothing is kept, for it would lie open.
 pub(super) fn seals(nova: &mut Nova, then: impl FnOnce(&mut Nova, Result<(), String>) + Send + 'static) {
-    if seen(nova).signed.nothing_seals() || logins(nova).can_seal() {
+    // One that was not set up can be there by now, and says at once when it is not.
+    if seen(nova).signed.has_hello == Has::Unfit || logins(nova).can_seal() {
         then(nova, Ok(()));
     } else if seen(nova).signed.hello_asks {
         then(nova, Err(NOT_KEPT.into()));
@@ -430,11 +446,13 @@ pub(super) fn seals(nova: &mut Nova, then: impl FnOnce(&mut Nova, Result<(), Str
 
 /// So that what is new can be sealed. Only the very first one has to ask for it.
 pub(super) fn sealing(nova: &mut Nova, then: impl FnOnce(&mut Nova) + Send + 'static) {
-    if seen(nova).signed.nothing_seals() || logins(nova).can_seal() {
-        then(nova);
-    } else {
-        after_hello(nova, NOT_KEPT, then);
-    }
+    // A second press while the question stands there is the same press.
+    let stands = seen(nova).signed.hello_asks;
+    seals(nova, move |n, opened| match opened {
+        Ok(()) => then(n),
+        Err(_) if stands => {}
+        Err(why) => n.tell(why),
+    });
 }
 
 /// What the browser has to know of the sites where one is signed in.
@@ -902,7 +920,7 @@ fn fills(nova: &mut Nova, thing: ThingId, name: &str) {
     if all.is_open() || seen(nova).signed.nothing_seals() && !all.can_seal() {
         fills_in(nova, thing, &name);
     } else {
-        after_hello(nova, NOT_FILLED, move |n| fills_in(n, thing, &name));
+        after_hello(nova, move |n| fills_in(n, thing, &name));
     }
 }
 
@@ -1043,8 +1061,9 @@ fn asks(offer: &Offer) -> String {
 fn reads(nova: &mut Nova, site: &str) {
     let all = logins(nova);
     let signed = &mut web(nova).signed;
-    signed.sealed = all.can_seal();
     let doors = signed.all.iter().find(|it| it.site == site).map_or(vec![], |it| it.doors.clone());
+    let open = doors.iter().any(|door| all.lies_open(door));
+    (signed.sealed, signed.full) = (all.can_seal() && !open, all.is_open() && open);
     signed.names.extend(doors.into_iter().map(|door| (door.clone(), all.names(&door))));
 }
 
@@ -1173,6 +1192,7 @@ pub fn rows(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
             if any {
                 <div class="plug-kind">{|doc: &mut Document, at| brings::button(doc, at, nova)}</div>
             }
+            if cfg!(any(windows, target_os = "macos")) && signed.has_hello == Has::None && keeps_any(nova) { <p class="connected-when">{NOTHING_SEALS}</p> }
             <div>{|doc: &mut Document, at| list(doc, at, &out)}</div>
             // A line for one alone would be as long as its row.
             if on.len() > 1 {

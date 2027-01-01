@@ -2447,6 +2447,29 @@ fn pictures_of_the_list_of_sites() {
     }
 }
 
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`: the list where nothing seals what is kept, and one site of it.
+#[test]
+#[ignore = "it makes pictures"]
+fn pictures_of_a_list_that_nothing_seals() {
+    let mut s = Screen::new();
+    page(&mut s);
+    signed(&mut s);
+    super::signed::logins(&mut s.window.nova).keep(DOOR, "ada", Secret::new("first-word".into())).unwrap();
+    hello(&mut s, [Hello::NotThere]);
+    forms(&mut s, &["ada"]);
+    s.press(".page-sign .page-way");
+    websites(&mut s);
+    let wide = [(1440.0, 900.0), (600.0, 800.0)];
+    for look in ["ultra", "night"] {
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        s.over_nothing();
+        s.shots(&format!("5-nothing-seals-{look}"), &wide, 600.0);
+    }
+    s.press("[id='site-shop.example'] .plug-entry");
+    s.over_nothing();
+    s.shots("5-nothing-seals-open", &wide, 600.0);
+}
+
 /// `NOVA_PICTURES=<folder>`, run with `--ignored`: where one adds a site.
 #[test]
 #[ignore = "it makes pictures"]
