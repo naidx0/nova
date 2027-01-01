@@ -1173,6 +1173,33 @@ fn one_press_brings_the_passwords_and_all_else_that_is_new_there() {
     assert!(!b.text().contains("new password") && a.all("#yes-picks").is_empty(), "left out: {}", b.text());
 }
 
+/// "Leave them" is about what the list shows. Passwords that it does not name are offered as before.
+#[test]
+fn leaving_a_list_leaves_no_passwords_that_it_does_not_name() {
+    let (mut a, mut b) = two_of(|a| {
+        saves(a, &ALL);
+        cookbook::put(&a.window.nova.data, "stock", "Count what is left.");
+    });
+    both(&mut a, &mut b, "all of it", |_, b| b.says(LINE).contains("stock and 4 passwords"));
+    b.press(LINE);
+    both(&mut a, &mut b, "the question there", |a, _| !a.all("#yes-picks").is_empty());
+    both(&mut a, &mut b, "the skill", |_, b| b.says(LINE).contains("stock came over"));
+    // Nobody answered at the Desk so far, and something else is new there.
+    goes_away(&mut b);
+    cookbook::put(&a.window.nova.data, "soup", "Cook for many.");
+    b.press("#connections");
+    both(&mut a, &mut b, "the soup", |_, b| b.text().contains("From Desk: soup"));
+    b.press("#over-choose-0");
+    b.run(500.0);
+    assert_eq!((b.all("#yes-along").len(), b.says("#yes-no")), (0, "Leave them".into()));
+    b.press("#yes-no");
+    b.run(500.0);
+    a.run(400.0);
+    a.press("#yes-no");
+    both(&mut a, &mut b, "the no", |_, b| b.text().contains("Desk gave none"));
+    assert_eq!(offers(&mut a, &mut b), "From Desk: 4 passwordsBring over");
+}
+
 #[test]
 fn three_presses_bring_the_passwords_and_sign_in_to_all() {
     let (mut a, mut b, makers) = new_computer();

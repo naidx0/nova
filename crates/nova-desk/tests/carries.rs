@@ -586,11 +586,60 @@ fn one_press_takes_away_again_what_came() {
     assert!(ups.contains("RemoveSkill") && ups.contains("Home(\"tea\")"), "{ups}");
     let now = |key: &str| two.app.desk.setting(key).unwrap().now;
     assert_eq!((now("frame"), now("lines")), ("night".into(), "1".into()));
-    let notes = ["6 are gone again. Studio keeps its own.", "signed stays, for you signed in to it here since."];
-    assert_eq!(two.app.notes, notes);
+    // Only what went is said to be gone.
+    let stays = ["Lines per session stays, for you changed it here since.", "signed stays, for you signed in to it here since."];
+    assert_eq!(two.app.notes, ["5 are gone again. Studio keeps its own.", stays[0], stays[1]]);
     assert_eq!(two.app.desk.carried(&road), None);
     assert_eq!(two.line(), (String::new(), None));
     assert_eq!(two.app.desk.carry_back(&road), Vec::<String>::new());
+}
+
+/// What came with an older press goes again while the next one is on its way, and that one goes on: it says what came of it, and
+/// can be taken back as well.
+#[test]
+fn an_older_press_is_taken_back_while_the_next_one_is_on_its_way() {
+    let mut two = Two::new();
+    let road = two.app.road(1);
+    let brings = |two: &mut Two, all: &[(Carries, &str)]| {
+        two.looks(all.iter().map(|(kind, key)| missing(carried(*kind, key))).collect());
+        two.brings();
+    };
+    brings(&mut two, &[(Carries::Skill, "tea")]);
+    two.rest();
+    brings(&mut two, &[(Carries::Skill, "rice"), (Carries::Extension, "Vimium")]);
+    two.app.desk.carry_back(&road);
+    assert_eq!(two.line(), ("rice and Vimium come in".into(), None));
+    two.app.desk.carry_came(Carries::Extension, "Vimium", None, None);
+    two.rest();
+    assert_eq!(two.line(), ("rice and Vimium came over".into(), Some(Next::Back)));
+    assert_eq!(two.app.desk.carried(&road), Some(2));
+
+    // The same while it waits for the other computer.
+    two.all[MAC].carry_waits = vec!["milk".into()];
+    brings(&mut two, &[(Carries::Skill, "milk")]);
+    two.rest();
+    two.app.desk.carry_back(&road);
+    assert_eq!(two.line(), ("milk comes when Studio is back".into(), Some(Next::Cancel)));
+}
+
+/// "Cancel" is about what waits for that computer. An extension comes from its maker meanwhile, and is no secret guest: the line
+/// says it, and one press takes it back.
+#[test]
+fn what_its_maker_sends_comes_also_when_the_rest_is_cancelled() {
+    let mut two = Two::new();
+    let road = two.app.road(1);
+    two.all[MAC].carry_waits = vec!["rice".into()];
+    two.looks(vec![missing(carried(Carries::Skill, "rice")), missing(carried(Carries::Extension, "Vimium"))]);
+    two.brings();
+    two.rest();
+    assert_eq!(two.line(), ("rice comes when Studio is back".into(), Some(Next::Cancel)));
+    two.app.desk.carry_shut(&road);
+    assert_eq!(two.line(), ("Vimium comes in".into(), None));
+    two.app.desk.carry_came(Carries::Extension, "Vimium", None, None);
+    assert_eq!(two.line(), ("Vimium came over".into(), Some(Next::Back)));
+    assert_eq!(two.app.desk.carried(&road), Some(1));
+    two.looks(vec![missing(carried(Carries::Skill, "rice"))]);
+    assert_eq!(two.line(), bring("rice"));
 }
 
 #[test]

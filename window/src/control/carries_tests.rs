@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use iroh::address_lookup::memory::MemoryLookup;
-use nova_desk::Added;
+use nova_desk::{Added, HERE};
 use nova_model::carry::AskCarry;
 use nova_model::servers::AskServer;
 use nova_model::{Get, Up};
@@ -270,7 +270,11 @@ fn what_one_leaves_is_not_offered_again_and_can_still_be_chosen() {
     b.press("[id^=computer-]");
     b.run(600.0);
     assert_eq!(b.says("#its-choose"), "Bring over");
-    // It was asked once more when that came back, and the answer is here.
+    // Also where a look that somebody pressed for found nothing new.
+    let road = b.window.nova.desk.own_computers().into_iter().filter_map(|it| it.1.road).find(|it| *it != HERE);
+    let (road, fits) = (road.unwrap().to_owned(), extensions::fits(&b.window.nova));
+    b.window.nova.act(|d| d.carry_from(&road, fits, true));
+    b.until("nothing new", |s| s.says(".whole-line").contains("Nothing new"));
     b.press("#its-choose");
     b.until("what it has", |s| !s.all("#yes-picks").is_empty());
     b.run(400.0);
@@ -284,6 +288,64 @@ fn what_one_leaves_is_not_offered_again_and_can_still_be_chosen() {
     b.until("the stock", |s| has(s, "stock"));
     b.run(400.0);
     assert!(b.says(".whole-line").contains("stock came over") && !has(&b, "soup"));
+    a.run(16.0);
+}
+
+/// An extension that the person took away and added again themselves is theirs, and stays when what came goes again. And whoever
+/// presses twice takes back what came last, not what came before that as well.
+#[test]
+fn what_one_added_oneself_since_stays() {
+    let (book, own) = (MemoryLookup::new(), tempfile::tempdir().unwrap());
+    let mut a = screen_with("Studio", &book, |data| {
+        let dark = json!([{"key": uuid::Uuid::now_v7(), "name": "Dark Reader", "may": "", "not": "", "on": true}]);
+        std::fs::create_dir_all(data.join("window")).unwrap();
+        std::fs::write(data.join("window/extensions"), dark.to_string()).unwrap();
+    });
+    let mut b = laptop(&mut a, &book, own.path());
+    let brings = |b: &mut Screen, what: &str| {
+        visits(b, &format!("From Studio: {what}"));
+        b.press("#over-0");
+        b.until("it came", |s| line(s).0.ends_with("came over"));
+        goes_away(b);
+    };
+    brings(&mut b, "Dark Reader");
+    let key = |s: &Screen| extensions::all(&s.window.nova).first().map(|it| it.key.clone());
+    let came = key(&b);
+    b.press("#connections");
+    b.run(400.0);
+    for what in [".shop-yours [id^=extension-]", "#open-extension [data-does=remove]"] {
+        let node = b.one(what);
+        b.window.ui.scroll_into_view(node, ScrollBlock::Center);
+        b.run(200.0);
+        b.press_with(node, PointerButton::Primary);
+        b.run(400.0);
+    }
+    assert_eq!(key(&b), None);
+    extensions::asks(&mut b.window.nova, "Dark Reader");
+    b.run(400.0);
+    b.press("#yes");
+    b.until("it is there again", |s| key(s).is_some());
+    assert_ne!(key(&b), came);
+    goes_away(&mut b);
+
+    for skill in ["stock", "soup"] {
+        cookbook::put(&a.window.nova.data, skill, "Cook for many.");
+        brings(&mut b, skill);
+    }
+    b.press("#connections");
+    b.press("[id^=computer-]");
+    b.run(600.0);
+    b.press("#its-back");
+    b.press("#its-back");
+    b.until("the soup is gone", |s| !has(s, "soup"));
+    b.run(1_000.0);
+    assert!(has(&b, "stock"));
+    b.press("#its-back");
+    b.until("the stock is gone", |s| !has(s, "stock"));
+    b.run(1_000.0);
+    b.press("#its-back");
+    b.run(1_000.0);
+    assert!(key(&b).is_some() && b.all("#its-back").is_empty());
     a.run(16.0);
 }
 
