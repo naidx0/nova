@@ -295,11 +295,11 @@ fn storm(seed: u64, worst: &mut Worst) {
                     let line = all[any(all.len() as u64) as usize];
                     let end = follows(&t) || shut || opened && from_end;
                     from_end = end;
+                    let open = |t: &Told| t.s.all(".talk-scroll [aria-expanded=true]").len();
+                    let was = open(&t);
                     presses(&mut t, line, worst, &when);
-                    let opens = Some(line)
-                        .filter(|it| t.s.window.ui.is_attached(*it))
-                        .and_then(|it| t.s.window.ui.attr(it, "aria-expanded"));
-                    opened = opens.is_some_and(|it| it.text().as_deref() == Some("true"));
+                    // A line with one step alone gives its place to that step, which then is open in place of it.
+                    opened = open(&t) > was;
                     shut = end && !opened && under(&t) < 24.0;
                 }
             }

@@ -19813,3 +19813,29 @@ fn a_question_whose_answer_lay_in_a_hole_does_not_say_it_twice() {
     let says = |app: &App| -> Vec<String> { app.desk.talk(t).map(|it| format!("{:?}", it.is)).collect() };
     assert_eq!(says(&w.app), says(&fresh));
 }
+
+/// After a break the answers to all that was asked go to the agent in one message. Neither question says its answer as well.
+#[test]
+fn two_questions_answered_in_one_message_do_not_say_it_twice() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "Two");
+    let asks = [("Which colour?", "Blue"), ("Which size?", "40")].map(|(asked, says)| (w.asks(0, t, asked), says));
+    for (id, says) in asks {
+        let mut ask = w.all[0].file.items[&t].iter().find(|it| it.id.0 == id.0).unwrap().clone();
+        if let Body::Ask(ask) = &mut ask.body {
+            ask.state = AskState::Answered(Answer::Words(says.into()));
+        }
+        w.all[0].write(vec![], vec![ask]);
+    }
+    w.rest();
+    let answers = |w: &World| -> Vec<Option<String>> {
+        let asks = w.app.desk.talk(t).filter_map(|it| if let Is::Ask(q) = it.is { Some(q.answer) } else { None });
+        asks.collect()
+    };
+    assert_eq!(answers(&w), [Some("Blue".into()), Some("40".into())], "each says it while no message does");
+    let text = "You asked: Which colour?\nMy answer: Blue\n\nYou asked: Which size?\nMy answer: 40";
+    w.all[0].add(t, i_say(text));
+    // Each step looks whether a row changed and nobody was told.
+    w.rest();
+    assert_eq!(answers(&w), [Some(String::new()), Some(String::new())], "the message below says both");
+}
