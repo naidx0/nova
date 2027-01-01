@@ -482,6 +482,8 @@ pub(crate) struct Chat {
     pub(crate) chapter: u64,
     /// From where on the lines of each chapter stand, by its first place.
     lines_from: RefCell<BTreeMap<u64, u64>>,
+    /// The step that somebody shut, and whose hand is still there. It goes into the line over it when that is gone.
+    shut_at: Option<u64>,
     /// Steps that stood open over the line that counts when that was pressed. They stay over it, or it would go up from under the
     /// pointer.
     beside: BTreeSet<ItemId>,
@@ -1325,6 +1327,8 @@ impl Chat {
             }
         }
         open.iter().for_each(|id| _ = self.unfolded.remove(id));
+        let step = matches!(id.part, Part::Live | Part::Bunch | Part::Step | Part::Item);
+        self.shut_at = Some(n).filter(|_| step && !open.is_empty());
         // So does a kind, and what is open in it does not stay behind.
         if let (Part::Kind, false, Some(one)) = (id.part, open.is_empty(), self.item(id.item).cloned()) {
             let (first, last) = self.stretch(n);
@@ -1687,6 +1691,9 @@ impl Chat {
         };
         if std::mem::replace(&mut self.hand, at) != at && self.holds_up.take() && self.end() > self.from() {
             self.refresh(self.chapter, self.end() - 1, &[], &[]);
+        }
+        if let Some(n) = self.shut_at.take_if(|n| at != Some(*n)) {
+            self.refresh(n, n, &[], &[]);
         }
     }
 
@@ -3051,8 +3058,8 @@ impl Chat {
         }
         self.lines_went.set(0);
         let mut stood = self.lines_from.borrow_mut();
-        let turn = self.before(self.chapter).last().map_or(self.chapter, |i| i.n);
-        stood.retain(|first, _| *first >= turn);
+        // Also in the turns before: a hand that comes there would take lines out of theirs again.
+        stood.retain(|first, _| *first >= self.from());
         for (first, lines) in chapters.into_iter().rev() {
             let until = (first..self.end()).find(|n| self.at(*n).is_some_and(|i| self.parts_heads(i)));
             let until = until.unwrap_or(self.end());
@@ -3096,7 +3103,12 @@ impl Chat {
                 places.start < to
                     && !is(places, &is_live)
                     && !is(places, &crate::story::is_not_let)
-                    && if shows { !beside(places.start) } else { !self.is_read(places.start, places.end, false) }
+                    && if shows {
+                        !beside(places.start)
+                    } else {
+                        !self.is_read(places.start, places.end, false)
+                            && self.shut_at.is_none_or(|n| !places.contains(&n))
+                    }
             };
             let gone: Vec<_> = lines.iter().filter(|it| goes(&it.1)).collect();
             let its = |i: &Item| {
@@ -3970,6 +3982,7 @@ mod tests {
                 (fresh.unfolded, fresh.shut, fresh.beside) =
                     (chat.unfolded.clone(), chat.shut.clone(), chat.beside.clone());
                 fresh.read_turns.clone_from(&chat.read_turns);
+                fresh.shut_at = chat.shut_at;
                 fresh.begin(chat.items.iter().cloned().collect());
                 let shows = |it: &Chat| {
                     it.slots.iter().map(|s| (s.id, s.inside, it.made.get(&s.id).cloned())).collect::<Vec<_>>()
@@ -4145,6 +4158,7 @@ mod tests {
             (fresh.unfolded, fresh.shut, fresh.beside) =
                 (chat.unfolded.clone(), chat.shut.clone(), chat.beside.clone());
             fresh.read_turns.clone_from(&chat.read_turns);
+            fresh.shut_at = chat.shut_at;
             fresh.begin(chat.items.iter().cloned().collect());
             assert_eq!(shows(chat), shows(&fresh));
         }
