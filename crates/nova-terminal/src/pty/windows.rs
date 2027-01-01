@@ -20,17 +20,17 @@ use windows_sys::Win32::{
     System::{
         Console::{COORD, ClosePseudoConsole, CreatePseudoConsole, HPCON, ResizePseudoConsole, SetConsoleCtrlHandler},
         JobObjects::{
-            CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-            JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-            JobObjectExtendedLimitInformation, SetInformationJobObject,
+            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
         },
         Pipes::CreatePipe,
         Threading::{
-            CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
-            GetExitCodeProcess, GetProcessId, INFINITE, InitializeProcThreadAttributeList,
-            LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
-            PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute,
-            WaitForSingleObject,
+            CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
+            EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, GetProcessId, INFINITE,
+            InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
+            PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess,
+            UpdateProcThreadAttribute, WaitForSingleObject,
         },
     },
 };
@@ -267,8 +267,7 @@ fn launch(shell: &Shell, console: &Arc<Console>) -> io::Result<Hold> {
     start.StartupInfo.hStdOutput = INVALID_HANDLE_VALUE;
     start.StartupInfo.hStdError = INVALID_HANDLE_VALUE;
 
-    let handle = job.as_raw_handle();
-    let count = 2;
+    let count = 1;
     let mut size = 0;
     // SAFETY: asks only for the size, which it puts into a local; that it fails is how it answers.
     unsafe { InitializeProcThreadAttributeList(null_mut(), count, 0, &raw mut size) };
@@ -296,23 +295,13 @@ fn launch(shell: &Shell, console: &Arc<Console>) -> io::Result<Hold> {
         // Whoever started the engine may have told it to pass over Ctrl+C, and a shell would take that from it.
         SetConsoleCtrlHandler(None, 0);
         let started = set.and_then(|()| {
-            // Join before the first instruction. Assigning a running process can miss its first child.
-            done(UpdateProcThreadAttribute(
-                list,
-                0,
-                PROC_THREAD_ATTRIBUTE_JOB_LIST as usize,
-                (&raw const handle).cast(),
-                size_of::<HANDLE>(),
-                null_mut(),
-                null(),
-            ))?;
             done(CreateProcessW(
                 program.as_ptr(),
                 line.as_mut_ptr(),
                 null(),
                 null(),
                 0,
-                EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED,
                 environment.as_ptr().cast(),
                 folder.as_ref().map_or(null(), |f| f.as_ptr()),
                 (&raw const start).cast(),
@@ -321,9 +310,15 @@ fn launch(shell: &Shell, console: &Arc<Console>) -> io::Result<Hold> {
         });
         DeleteProcThreadAttributeList(list);
         started?;
-        nova_first::behind(made.dwProcessId);
-        drop(OwnedHandle::from_raw_handle(made.hThread));
         let process = Arc::new(OwnedHandle::from_raw_handle(made.hProcess));
+        let thread = OwnedHandle::from_raw_handle(made.hThread);
+        // It joins before its first instruction, or its first child could be missed. The job cannot go along with the
+        // start: Windows refuses that to a program of its Store, and PowerShell 7 can be one.
+        let joined = done(AssignProcessToJobObject(job.as_raw_handle(), process.as_raw_handle()));
+        nova_first::behind(made.dwProcessId);
+        joined.and_then(|()| done(i32::from(ResumeThread(thread.as_raw_handle()) != u32::MAX))).inspect_err(|_| {
+            TerminateProcess(process.as_raw_handle(), 1);
+        })?;
         if command.is_none() {
             // From then on ConPTY ends the shell, and what the person opens from there is in no job of ours.
             let job = Arc::downgrade(&job);
