@@ -905,6 +905,7 @@ impl Engine {
                     | Get::File { .. }
                     | Get::Seen { .. }
                     | Get::Join { .. }
+                    | Get::Online
                     | Get::Carry(_)
                     | Get::Passwords(_)
                     | Get::Unknown(_) => Got::Find(vec![]),

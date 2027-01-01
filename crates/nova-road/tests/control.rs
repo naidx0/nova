@@ -455,6 +455,35 @@ async fn a_relay_that_nobody_runs_does_not_answer_and_the_engine_hears_it_in_tim
     assert!(began.elapsed() < Duration::from_secs(10), "the engine has given up before");
 }
 
+/// Nobody waits three minutes to hear that there is no internet: a window asks its engine while that still calls.
+#[tokio::test]
+async fn a_window_hears_from_its_engine_whether_there_is_any_internet() {
+    use nova_link::Road;
+    let by_itself = device(&MemoryLookup::new()).await;
+    let relays = RelayMode::Custom("http://127.0.0.1:1".parse::<iroh::RelayUrl>().unwrap().into());
+    let builder = Endpoint::builder(presets::Minimal).clear_ip_transports();
+    let cut = Identity::open(support::Memory::new()).unwrap().bind(builder, relays).await.unwrap();
+    for (device, is) in [(by_itself, true), (cut, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (_control, _run) = start(dir.path(), &device).await;
+        let (mut ear, line, send) = nova_link::open(nova_link::Local::of(dir.path()).unwrap().dial().await.unwrap());
+        let task = tokio::spawn(send);
+        line.send(nova_link::Out::words(&Up::Hello { protocol: PROTOCOL, window: "walk".into() }).unwrap());
+        let began = std::time::Instant::now();
+        line.send(nova_link::Out::words(&Up::Get { id: 7, get: nova_model::Get::Online }).unwrap());
+        let online = loop {
+            match timeout(HANGS, ear.next::<Down>()).await.unwrap().unwrap() {
+                Down::Got { id: 7, got } => break got,
+                _ => {}
+            }
+        };
+        assert!(matches!(online, Ok(nova_model::Got::Online(it)) if it == is), "{online:?}");
+        assert!(began.elapsed() < Duration::from_secs(9), "the window waits no longer");
+        task.abort();
+        device.close().await;
+    }
+}
+
 #[cfg(feature = "relay-test")]
 #[tokio::test]
 async fn a_relay_that_runs_answers_and_not_after_it_ended() {

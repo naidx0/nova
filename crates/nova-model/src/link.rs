@@ -586,6 +586,8 @@ pub enum Get {
         link: String,
         digits: String,
     },
+    /// Whether this computer has any internet, looked at now, in ten seconds at most. Only for the owner.
+    Online,
     /// The last lines that this running command has printed, as soon as they are others than `had`, but not at once: the
     /// window asks again with what it was given. 0: it has none yet. Only for the owner.
     Prints {
@@ -707,6 +709,7 @@ pub enum Got {
     Shown(Option<String>),
     File(FilePiece),
     Joined,
+    Online(bool),
     Older {
         items: Vec<Item>,
         older: bool,

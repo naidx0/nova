@@ -76,6 +76,11 @@ pub trait Outside: Send + Sync {
         Box::pin(async { Err(io::ErrorKind::Unsupported.into()) })
     }
 
+    /// Whether anything goes out from here, asked now. Where nobody can tell it does.
+    fn online(&self) -> Later<'_, bool> {
+        Box::pin(async { true })
+    }
+
     /// Roads this engine is allowed to take. The far door still checks the grant on every line.
     fn paired(&self) -> Later<'_, io::Result<Vec<Computer>>> {
         Box::pin(async { Ok(vec![]) })

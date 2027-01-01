@@ -350,9 +350,10 @@ fn get_kind(get: &Get) -> usize {
         Get::Carry(_) => 40,
         Get::Holds => 41,
         Get::Passwords(_) => 42,
+        Get::Online => 43,
     }
 }
-const GETS: usize = 43;
+const GETS: usize = 44;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -373,6 +374,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         34 => Get::SkillWays(WorkspaceId(id)),
         39 => Get::Held,
         41 => Get::Holds,
+        43 => Get::Online,
         11 => Get::SkillLinks { workspace: WorkspaceId(id), link: "https://github.com/example/notes".into() },
         12 => Get::Plans,
         13 => Get::Paces,

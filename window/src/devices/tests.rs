@@ -586,6 +586,26 @@ fn whoever_joins_reads_early_that_nobody_answers_and_is_let_in_when_somebody_doe
     assert!(b.all(".device-trouble").is_empty());
 }
 
+/// Then it is not the other one that has to be looked at.
+#[test]
+fn whoever_joins_without_any_internet_reads_that() {
+    let book = MemoryLookup::new();
+    let ((mut a, engine), mut b) = (screen_and_engine("Desk", &book, |_| ()), screen("Laptop", &book));
+    let (link, digits) = shown(&mut a);
+    let mute = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let who = Identity::open(engine.own.clone()).unwrap().id();
+    book.set_endpoint_info(EndpointAddr::new(who).with_ip_addr(mute.local_addr().unwrap()));
+    joins_with(&mut b, &link, &digits);
+    b.until("that the engine was asked", |s| s.window.nova.see::<Devices>().online.is_some());
+    b.run(400.0);
+    // Here no engine has a relay, so none can know. This is what one without any internet says.
+    let id = b.window.nova.see::<Devices>().online.unwrap().0;
+    hear(&mut b.window.nova, HERE, id, Ok(Got::Online(false)));
+    b.until("why nobody comes", |s| !s.all(".device-trouble").is_empty());
+    assert_eq!(b.says(".device-trouble"), "This computer has no internet");
+    assert_eq!(b.says("#device-connect"), "Connecting", "it goes on");
+}
+
 /// What was said of an earlier try is not said of the next one, and nobody hears of one that was given up.
 #[test]
 fn whoever_gives_up_hears_nothing_more_of_it() {

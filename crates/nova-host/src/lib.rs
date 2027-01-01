@@ -1756,6 +1756,7 @@ impl Host {
             | Get::Skills(_)
             | Get::SkillWays(_)
             | Get::SkillLinks { .. }
+            | Get::Online
             | Get::Hops { .. }
             | Get::Prints { .. }
             | Get::Seen { .. }
@@ -1780,7 +1781,8 @@ impl Host {
         // Of the owner alone. Not either for a window that has gone meanwhile: nobody knows whose it was.
         let theirs = matches!(
             get,
-            Get::Hops { .. }
+            Get::Online
+                | Get::Hops { .. }
                 | Get::Prints { .. }
                 | Get::Seen { .. }
                 | Get::Plans
@@ -2074,6 +2076,10 @@ impl Host {
             Get::Seen { thing, item } => {
                 tokio::task::spawn_blocking(move || give(host.seen_small(thing, item).map(Got::File)));
             }
+            Get::Online => self.spawn(async move {
+                let online = if let Some(it) = &host.outside { it.online().await } else { true };
+                give(Ok(Got::Online(online)));
+            }),
             Get::Join { link, digits } => self.spawn(async move {
                 let joins = async { host.outside.as_ref()?.join(link, digits).await.ok() };
                 let joined = joins.await.map(|()| Got::Joined);

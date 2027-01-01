@@ -5,13 +5,15 @@
 
 use std::future::Future;
 use std::io;
+use std::time::Duration;
 
 use nova_desk::{HERE, Reach};
 use nova_model::{Get, Got, No, Up};
-use nova_road::{Control, DEVICE_CODE, EndpointId, Invitation, Peer};
+use nova_road::{Control, DEVICE_CODE, EndpointId, Invitation, Peer, Unpaired};
 use stencil_ui::{Document, Event, NodeId, ScrollBlock, ui};
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::oneshot::{Receiver, channel};
+use tokio::time::sleep;
 
 use crate::areas::Area;
 use crate::control;
@@ -92,6 +94,8 @@ pub struct Devices {
     /// Counts the steps. An answer to one that is over is not for the next.
     count: u64,
     next_look: f64,
+    /// Under which number the engine was asked whether there is any internet, and what it said. Until then there is.
+    online: Option<(u64, bool)>,
     /// Done when the last thing about digits is.
     digits: Option<Receiver<()>>,
 }
@@ -369,6 +373,11 @@ fn is_whole(link: &str) -> bool {
     link.trim().strip_prefix("nova://join/#").is_some_and(|it| it.len() == 97)
 }
 
+/// So long a press waits before it says why nobody comes. It goes on behind that.
+const SAYS_WHY: Duration = Duration::from_secs(15);
+/// So long the engine can take to find out whether there is any internet.
+const ASKS_WHY: Duration = Duration::from_secs(9);
+
 /// With a link and six digits in their places.
 fn connect(nova: &mut Nova, link: &str, digits: &str) {
     let it = nova.my::<Devices>();
@@ -384,7 +393,22 @@ fn connect(nova: &mut Nova, link: &str, digits: &str) {
         return;
     }
     (*busy, it.trouble) = (true, None);
+    // Each press is one of its own: what is said of an earlier one comes too late.
+    it.count += 1;
     let count = it.count;
+    it.online = None;
+    while_it_waits(nova, count, SAYS_WHY - ASKS_WHY, |nova| {
+        let it = nova.my::<Devices>();
+        it.sent += 1;
+        let id = MINE + it.sent;
+        it.online = Some((id, true));
+        nova.ask_road(HERE, Up::Get { id, get: Get::Online });
+    });
+    while_it_waits(nova, count, SAYS_WHY, |nova| {
+        let it = nova.my::<Devices>();
+        let why = if matches!(it.online, Some((_, false))) { Unpaired::Offline } else { Unpaired::Silent };
+        it.trouble = Some(why.to_string());
+    });
     ask(
         nova,
         |c| async move { c.pair(&link, &six).await },
@@ -408,6 +432,26 @@ fn connect(nova: &mut Nova, link: &str, digits: &str) {
                     nova.focus_on(DIGITS, None);
                 }
                 Err(_) => {}
+            }
+        },
+    );
+}
+
+/// So much later, when this press of Connect still waits for its answer.
+fn while_it_waits(nova: &mut Nova, count: u64, long: Duration, then: impl FnOnce(&mut Nova) + Send + 'static) {
+    let waits = move |nova: &Nova| {
+        let it = nova.see::<Devices>();
+        it.count == count && matches!(it.step, Step::Join { busy: true })
+    };
+    ask(
+        nova,
+        move |_| async move {
+            sleep(long).await;
+            Ok(())
+        },
+        move |nova, _| {
+            if waits(nova) {
+                then(nova)
             }
         },
     );
@@ -480,8 +524,12 @@ fn take(lets: &mut Vec<Let>, which: impl Fn(&Let) -> bool) -> Option<Let> {
     lets.iter().position(which).map(|at| lets.remove(at))
 }
 
-/// What a computer came to with its link. Only the one that was asked answers.
+/// What a computer came to with its link. Only the one that was asked answers. An older engine says no to what it does not know.
 pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Got, No>) {
+    if let Some((_, online)) = nova.my::<Devices>().online.as_mut().filter(|it| it.0 == id) {
+        *online = !matches!(got, Ok(Got::Online(false)));
+        return;
+    }
     let lets = &mut nova.my::<Devices>().lets;
     let Some(it) = take(lets, |it| it.road == road && it.sent == Some(id)) else { return };
     let last = !lets.iter().any(|it| it.sent.is_some());

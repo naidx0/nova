@@ -372,7 +372,7 @@ impl Service {
                 let mut why = unpaired(&error);
                 let lost =
                     why == Some(Unpaired::Silent) || why.is_none() && error.kind() != io::ErrorKind::PermissionDenied;
-                if lost && device.relays() > 0 && !device.relay_answers().await.unwrap_or(true) {
+                if lost && !online(device).await {
                     why = Some(Unpaired::Offline);
                 }
                 return Err(why.map_or(error, Into::into));
@@ -506,6 +506,11 @@ impl Service {
 }
 
 /// Only a wait that ran out is silence. A line that was closed may have been a no.
+/// Where there is no relay nobody can tell.
+async fn online(device: &Device) -> bool {
+    device.relays() == 0 || device.relay_answers().await.unwrap_or(true)
+}
+
 fn unpaired(error: &io::Error) -> Option<Unpaired> {
     Unpaired::of(error).or((error.kind() == io::ErrorKind::TimedOut).then_some(Unpaired::Silent))
 }
@@ -556,6 +561,11 @@ impl nova_link::Outside for Service {
     fn join(&self, link: String, digits: String) -> Later<'_, io::Result<()>> {
         let digits = Zeroizing::new(digits);
         Box::pin(async move { self.pair(&link, &digits).await.map(drop) })
+    }
+
+    fn online(&self) -> Later<'_, bool> {
+        // It is asked while it pairs, so it is open.
+        Box::pin(async { if let Some(device) = self.active.get() { online(device).await } else { true } })
     }
 
     fn paired(&self) -> Later<'_, io::Result<Vec<nova_link::Computer>>> {

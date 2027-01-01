@@ -399,6 +399,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let (link, digits) = ("not a link".into(), "000000".into());
             return send(get(Get::Join { link, digits }), Some(NoCode::Failed));
         }
+        GetOnline => return send(get(Get::Online), None),
         GetNames => return send(get(Get::Names { workspace: work.project, thing: work.thread }), None),
         GetSlashes => {
             return send(get(Get::Slashes { workspace: work.project, agent: "pretend".into(), typed: true }), None);
