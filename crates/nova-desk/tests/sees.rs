@@ -1032,6 +1032,7 @@ fn the_work_that_somebody_was_reading_stands_when_they_come_back() {
         let from = w.app.desk.stands_from(t, 1).unwrap();
         w.app.desk.stand(t, from.min(1));
         w.app.desk.reads_above(t, above);
+        w.app.desk.hand_at(t, if above { Hand::Above } else { Hand::Away });
         w.app.desk.on_top(t, 1);
         w.rest();
         let read = w.app.desk.row_ids(t).nth(1).unwrap().0;
