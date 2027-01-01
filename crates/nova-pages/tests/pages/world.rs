@@ -230,7 +230,8 @@ impl World {
             };
             if over {
                 self.news.borrow_mut().retain(|(_, news)| !matches!(news, News::Seen { .. }));
-                panic!("waited for {what}; heard {:?}", self.news.borrow());
+                let asked: Vec<_> = self.site.asked().into_iter().rev().take(14).collect();
+                panic!("waited for {what}; the site was asked last {asked:#?}; heard {:?}", self.news.borrow());
             }
             self.breathe();
         }
