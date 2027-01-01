@@ -398,34 +398,44 @@ fn a_talk_that_was_closed_opens_where_the_person_read_also_after_a_restart() {
     assert_eq!(back(&w), []);
 }
 
-/// A long talk that nobody looks at lets go of its beginning after a minute, but not of the place where one read: that is there
-/// in the first picture (130).
+/// A long talk that nobody looks at lets go of its beginning after a minute, but not of the line that one read there (130). After
+/// a new start nothing of it is here, and the place where one read comes back all the same.
 #[test]
 fn a_long_talk_that_let_go_of_its_beginning_is_there_again_where_one_read() {
-    let mut w = World::new(1);
-    let [other, talk] = ["Other", "Long"].map(|name| w.thread(0, name));
-    for turn in 0..120 {
-        let says = Body::Words { text: format!("Line {turn}"), done: true };
-        for body in [says, Body::Ended(Ended::default())] {
-            w.all[0].add(talk, body);
+    const READ: Is = Is::Words { text: "Line 30", live: false };
+    for there in [true, false] {
+        let mut w = World::new(1);
+        let [other, talk] = ["Other", "Long"].map(|name| w.thread(0, name));
+        for turn in 0..120 {
+            let says = Body::Words { text: format!("Line {turn}"), done: true };
+            for body in [says, Body::Ended(Ended::default())] {
+                w.all[0].add(talk, body);
+            }
         }
+        w.rest();
+        w.app.desk.go(View::Thing(talk));
+        w.rest();
+        reads(&mut w, talk, 0);
+        reads(&mut w, talk, 30);
+        let first = Is::Words { text: "Line 0", live: false };
+        assert!(w.rows(talk).contains(&first));
+        w.app.desk.go(View::Thing(other));
+        w.rest();
+        if there {
+            later(&mut w, MINUTE + 30 * SECOND);
+        } else {
+            w.app.close_and_open(&mut w.all);
+            w.rest();
+        }
+        assert!(!w.rows(talk).contains(&first), "it let go of its beginning");
+        assert_eq!(w.rows(talk).contains(&READ), there);
+        w.app.shows.clear();
+        w.app.desk.go(View::Thing(talk));
+        w.rest();
+        let at = back(&w);
+        assert_eq!(at.len(), 1, "{there}");
+        assert_eq!(w.rows(talk)[at[0].1], READ, "{there}");
     }
-    w.rest();
-    w.app.desk.go(View::Thing(talk));
-    w.rest();
-    reads(&mut w, talk, 30);
-    w.app.desk.go(View::Thing(other));
-    w.rest();
-    later(&mut w, MINUTE + 30 * SECOND);
-    let has = |w: &World, text| w.rows(talk).contains(&Is::Words { text, live: false });
-    assert!(!has(&w, "Line 5"), "it let go of what is far over it");
-    assert!(has(&w, "Line 30"), "and not of what one read");
-    w.app.shows.clear();
-    w.app.desk.go(View::Thing(talk));
-    w.rest();
-    let at = back(&w);
-    assert_eq!(at.len(), 1);
-    assert_eq!(w.rows(talk)[at[0].1], Is::Words { text: "Line 30", live: false });
 }
 
 /// The way back to where one read can take a while: each older page is asked for by itself. Who scrolls or sends something in
@@ -447,7 +457,7 @@ fn who_does_something_on_the_way_back_to_where_they_read_stays_where_they_are() 
         reads(&mut w, talk, 30);
         w.app.desk.go(View::Thing(other));
         w.rest();
-        // After a new start only its newest page is there.
+        // A minute alone does not let go of where one read.
         w.app.close_and_open(&mut w.all);
         w.rest();
         w.app.shows.clear();

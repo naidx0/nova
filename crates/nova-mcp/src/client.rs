@@ -99,6 +99,8 @@ pub struct Client {
     ended: watch::Sender<bool>,
     /// It speaks the newest version, in which nothing said holds from one call to the next.
     newest: bool,
+    /// How often a mailbox said by itself that something is new there. It closes when its program ends.
+    news: watch::Receiver<u64>,
     /// Whole, as it told them.
     pub tools: Vec<Value>,
 }
@@ -176,6 +178,7 @@ impl Client {
         let cap = start * 5;
         let mut said = None;
         let mut loaded = false;
+        let (new, news) = watch::channel(0);
         let to = match &ready.reach {
             Reach::Program { command, args } => {
                 let program = find(Path::new(command)).ok_or(NO_PROGRAM.join(command))?;
@@ -186,7 +189,7 @@ impl Client {
                     said = Some(process.said.clone());
                 }
                 let (tell, told) = mpsc::unbounded_channel();
-                tokio::spawn(work(process, told, ready.folder.clone()));
+                tokio::spawn(work(process, told, ready.folder.clone(), new));
                 To::Program(tell)
             }
             Reach::Address(url) => To::Address(Box::new(Address::new(url, ready, renew)?)),
@@ -198,7 +201,7 @@ impl Client {
         let mut values: Vec<_> = private.chain(settings).filter(|(s, _)| s.len() > 3).collect();
         values.sort_by_key(|(s, _)| std::cmp::Reverse(s.len()));
         let ended = watch::Sender::new(false);
-        let mut me = Self { to, next: AtomicU64::new(1), patience, values, ended, newest: false, tools: vec![] };
+        let mut me = Self { to, next: AtomicU64::new(1), patience, values, ended, news, newest: false, tools: vec![] };
         let began = Instant::now();
         let mut deadline = began + if loaded { cap } else { start };
         let mut last_told = began;
@@ -366,6 +369,11 @@ impl Client {
         self.old() || self.tools.iter().any(remembers)
     }
 
+    /// Goes up when a mailbox says that something is new there, and closes when its program ends.
+    pub fn news(&self) -> watch::Receiver<u64> {
+        self.news.clone()
+    }
+
     /// For good, also for those who wait for an answer.
     pub fn end(&self) {
         self.ended.send_replace(true);
@@ -449,7 +457,7 @@ struct Waits {
 }
 
 /// Carries lines to one program and back until it ends or nobody wants it any more.
-async fn work(mut process: Process, mut told: mpsc::UnboundedReceiver<Told>, folder: String) {
+async fn work(mut process: Process, mut told: mpsc::UnboundedReceiver<Told>, folder: String, news: watch::Sender<u64>) {
     let mut open: HashMap<u64, Waits> = HashMap::new();
     let mut look = tokio::time::interval(Duration::from_millis(100));
     loop {
@@ -471,6 +479,8 @@ async fn work(mut process: Process, mut told: mpsc::UnboundedReceiver<Told>, fol
                     _ = waits.back.send(read(line));
                 } else if let Some(waits) = line["params"]["progressToken"].as_u64().and_then(|id| open.get_mut(&id)) {
                     waits.until = Instant::now() + waits.silent;
+                } else if line["method"] == crate::mailbox::CHANGED {
+                    news.send_modify(|n| *n += 1);
                 }
             },
             _ = look.tick(), if !open.is_empty() => {
@@ -486,6 +496,7 @@ async fn work(mut process: Process, mut told: mpsc::UnboundedReceiver<Told>, fol
             }
         }
     }
+    drop(news);
     let words = format!("It ended by itself{}.", process.last_words().await.trim_end_matches('.'));
     for (_, waits) in open {
         _ = waits.back.send(Err(Fault::Lost(words.clone())));

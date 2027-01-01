@@ -1926,8 +1926,7 @@ impl Page {
             }
             // Under its own name it would look whole. Its kind stays, for whoever checks files by that. Each try has one of its
             // own, so what the engine still says of an old one is not about this.
-            let part = file.with_file_name(format!(".nova-{}", uuid::Uuid::now_v7()));
-            let part = file.extension().map_or(part.clone(), |kind| part.with_extension(kind));
+            let Some(part) = self.part(&file, file.extension()) else { return args.SetCancel(true) };
             args.SetResultFilePath(&HSTRING::from(part.as_os_str()))?;
             args.SetHandled(true)?;
             self.from.borrow_mut().insert(file.clone(), uri);

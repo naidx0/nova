@@ -1432,6 +1432,54 @@ fn what_needs_no_answer_is_said_on_the_computer_that_was_away_too() {
     assert_eq!((w.shows().len(), yet(&w), w.all[1].came[0].stand), (1, 0, Stand::Done));
 }
 
+#[test]
+fn a_letter_names_what_came_with_it_and_a_press_brings_it() {
+    let mut w = World::new(1);
+    w.all[0].make_nova();
+    let file = nova_model::brain::Attached { name: "plan.pdf".into(), bytes: 9, part: "2".into() };
+    w.all[0].came_files = vec![file.clone()];
+    w.all[0].came_said = vec![Entry { id: 7, who: "Ada".into(), text: "Ripe?".into(), ..Entry::default() }];
+    // Only what Nova itself fetches from a mailbox has files here.
+    w.looks();
+    w.app.desk.open_talk(w.id(0, 1));
+    w.rest();
+    assert!(!w.all[0].came_did.iter().any(|it| matches!(it, AskBrain::Files(_))));
+    w.app.desk.shut_talk();
+    w.all[0].came = vec![Talk { feed: "mail:1".into(), kind: Kind::Mail, ..talk(1, "Plums", 20) }];
+    w.looks();
+    let id = w.id(0, 1);
+    w.app.desk.open_talk(id);
+    w.rest();
+    assert_eq!(w.app.desk.attached(id.on, 7), [file.clone()]);
+    assert!(!w.all[0].came_did.iter().any(|it| matches!(it, AskBrain::Attached { .. })), "not before a press");
+    let letter = Id { on: id.on, n: 7 };
+    w.app.desk.wants_attached(letter, file.clone());
+    w.app.desk.wants_attached(letter, file.clone());
+    assert!(w.app.desk.is_wanted(id.on, 7, "2"));
+    w.rest();
+    assert!(!w.app.desk.is_wanted(id.on, 7, "2"));
+    assert_eq!(w.app.desk.takes_attached().map(|it| it.1), Some("/letters/plan.pdf".into()));
+    let asked = w.all[0].came_did.iter().filter(|it| matches!(it, AskBrain::Attached { .. })).count();
+    assert_eq!(asked, 1, "two presses are one");
+    // As a question it is read without its talk, and has them too. It is asked once.
+    let card = nova_model::DecisionId::new();
+    let asks = nova_model::Decision::new(card, nova_model::MAIL, "Ripe?", "", 5);
+    w.all[0].write(vec![nova_model::Row::Decision(asks)], vec![]);
+    w.rest();
+    assert!(w.app.desk.letter_asked(card).is_none());
+    for it in [Some(card), None, Some(card)] {
+        w.app.desk.reads_card(it);
+        w.rest();
+        assert_eq!((w.app.desk.card_read(), w.app.desk.letter_asked(card)), (it, Some(letter)));
+    }
+    let asked = w.all[0].came_did.iter().filter(|it| matches!(it, AskBrain::CardFiles(_))).count();
+    assert_eq!(asked, 1);
+    // The line went before the answer came: one can press again.
+    w.app.desk.wants_attached(letter, file);
+    w.cut(0);
+    assert!(!w.app.desk.is_wanted(id.on, 7, "2"));
+}
+
 fn meeting(id: i64, title: &str, at: i64) -> Talk {
     let who = ["Ada Byron", "Bo Ek", "Cleo Marsh"].map(String::from).to_vec();
     let met = Met { who, long: Some(41 * 60_000), broke: false };

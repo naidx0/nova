@@ -15,6 +15,7 @@ pub mod process;
 mod reads;
 pub mod runs;
 mod serves;
+mod skills;
 mod straight;
 mod talk;
 pub mod transcript;
@@ -34,6 +35,7 @@ use nova_model::{
 };
 pub use omp::Omp;
 pub use reads::Read;
+pub use skills::SKILLS;
 use std::{
     future::Future,
     path::{Path, PathBuf},

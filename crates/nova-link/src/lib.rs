@@ -90,6 +90,11 @@ pub trait Outside: Send + Sync {
         Box::pin(async { Err(io::ErrorKind::Unsupported.into()) })
     }
 
+    /// Whether anything goes out from here, asked now. Where nobody can tell it does.
+    fn online(&self) -> Later<'_, bool> {
+        Box::pin(async { true })
+    }
+
     /// This computer goes to sleep, or its engine ends: who is connected hears that at once. Nothing is waited for.
     fn leaves(&self) {}
 

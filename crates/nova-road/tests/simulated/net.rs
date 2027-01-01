@@ -278,7 +278,9 @@ impl Net {
 
     fn port(&self, at: u8, id: EndpointId) -> Port {
         let (send, recv) = mpsc::channel(SLOTS);
-        let addr = address(at, 0);
+        // Whoever starts anew is where it was, or where it was moved to meanwhile.
+        let was = self.state().nodes.get(&at).map(|node| node.addrs.get()[0].clone());
+        let addr = was.unwrap_or_else(|| address(at, 0));
         let addrs = Watchable::new(vec![addr.clone()]);
         self.state().nodes.insert(
             at,

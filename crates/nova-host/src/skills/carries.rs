@@ -15,7 +15,7 @@ const FILES: usize = 512;
 const SEEN: [&str; 14] =
     ["png", "jpg", "jpeg", "gif", "webp", "ico", "icns", "bmp", "ttf", "otf", "woff", "woff2", "pdf", "mp3"];
 
-type Files = Vec<(String, Vec<u8>, bool)>;
+pub(super) type Files = Vec<(String, Vec<u8>, bool)>;
 
 /// Why a file has to stay, whoever looks at it: the one that has it, and the one that gets it.
 fn stays(path: &str, body: &[u8]) -> Option<String> {
@@ -33,7 +33,7 @@ fn stays(path: &str, body: &[u8]) -> Option<String> {
 }
 
 /// All of it, sorted by name, and when one of them was changed last.
-fn read(root: &Path) -> Result<(Files, Option<Ms>), String> {
+pub(super) fn read(root: &Path) -> Result<(Files, Option<Ms>), String> {
     let cannot = |_| "Nova cannot read all of it".to_owned();
     let (mut all, mut last, mut left) = (Files::new(), None, BYTES);
     let mut pending = vec![String::new()];
@@ -87,7 +87,7 @@ fn stamp(files: &Files) -> Uuid {
     Uuid::new_v5(&Uuid::NAMESPACE_OID, &serde_json::to_vec(&words).unwrap_or_default())
 }
 
-fn is_key(key: &str) -> bool {
+pub(super) fn is_key(key: &str) -> bool {
     key.len() <= 512 && key.split('/').all(|part| component(part) && named(part))
 }
 

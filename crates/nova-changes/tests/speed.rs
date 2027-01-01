@@ -212,3 +212,44 @@ fn a_turn_in_a_real_folder() {
     said("each turn after it", later);
     said("the end of a turn", ends);
 }
+
+/// Files of 60 lines each, 5,000 in all.
+fn sixty(n: usize) -> String {
+    (0..60).map(|line| format!("let value_{n}_{line} = begin({});\n", n * 61 + line)).collect()
+}
+
+#[test]
+#[ignore = "numbers, by hand"]
+fn five_thousand_files_of_which_three_thousand_move() {
+    let w = World::empty(&[]);
+    (0..5_000).for_each(|n| w.write(&format!("src/{}/part{n}.rs", if n < 3_000 { "old" } else { "stays" }), sixty(n)));
+    w.git(&["add", "-A"]);
+    w.git(&["commit", "-qm", "All"]);
+    time("the first look at the folder", 1, |_| drop(w.look(Span::Folder)));
+    fs::rename(w.root.join("src/old"), w.root.join("src/new")).unwrap();
+    (0..3_000).for_each(|n| w.write(&format!("src/new/part{n}.rs"), sixty(n).replacen("begin", "edited", 1)));
+    time("git status, for comparison", 5, |_| drop(w.git(&["status", "--porcelain", "--no-renames"])));
+    time("3,000 moved, the first look", 1, |_| {
+        let look = w.look(Span::Folder);
+        assert_eq!((look.count, look.added, look.removed), (3_000, 3_000, 3_000));
+    });
+    time("3,000 moved, the same look again", 5, |_| drop(w.look(Span::Folder)));
+    time("3,000 moved, one line more", 5, |n| {
+        w.write("mine.txt", format!("{n}\n"));
+        assert_eq!(w.look(Span::Folder).count, 3_001);
+    });
+}
+
+#[test]
+#[ignore = "numbers, by hand"]
+fn a_folder_is_deleted_and_a_large_file_comes() {
+    let w = World::empty(&[]);
+    (0..5_000).for_each(|n| w.write(&format!("src/{}/part{n}.rs", n / 1_000), sixty(n)));
+    w.git(&["add", "-A"]);
+    w.git(&["commit", "-qm", "All"]);
+    w.look(Span::Folder);
+    fs::remove_dir_all(w.root.join("src/2")).unwrap();
+    time("1,000 deleted, the first look", 1, |_| assert_eq!(w.look(Span::Folder).count, 1_000));
+    fs::write(w.root.join("film.mov"), vec![7u8; 40 << 20]).unwrap();
+    time("and a file of 40 MB", 1, |_| assert_eq!(w.look(Span::Folder).count, 1_001));
+}

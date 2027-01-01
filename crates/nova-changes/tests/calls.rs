@@ -161,3 +161,37 @@ fn a_turn_and_a_look_start_git_a_few_times_wherever_the_project_lies() {
     }
     assert!(all.is_empty(), "\n{all}");
 }
+
+/// Each of its commits was asked about by itself, and all of it once more with each look.
+#[test]
+fn a_turn_that_went_to_another_branch_starts_git_no_more_often_with_more_commits() {
+    let _alone = ALONE.lock().unwrap_or_else(|it| it.into_inner());
+    let calls = tempfile::tempdir().unwrap();
+    let looks = |commits: usize| {
+        let w = World::new();
+        w.git(&["checkout", "-q", "-b", "other"]);
+        w.write("theirs.txt", "theirs\n");
+        w.git(&["add", "-A"]);
+        w.git(&["commit", "-qm", "Theirs"]);
+        w.git(&["checkout", "-q", "main"]);
+        let run = RunId::new();
+        w.book.begins(w.thing, run).unwrap();
+        for n in 0..commits {
+            w.write(&format!("mine/{n}.txt"), "mine\n");
+            w.git(&["add", "-A"]);
+            w.git(&["commit", "-qm", "Mine"]);
+        }
+        w.git(&["checkout", "-q", "other"]);
+        w.book.ends(run).unwrap();
+        let look = || {
+            count(calls.path(), &mut || {
+                let look = w.look(Span::Last);
+                assert_eq!((look.count, look.came), (commits as u32, 1));
+            })
+        };
+        [look(), look()]
+    };
+    let few = looks(2);
+    assert_eq!(looks(12), few, "for 2 and for 12 commits");
+    assert!(few[1] <= 2, "another look: {few:?}");
+}

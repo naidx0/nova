@@ -83,7 +83,9 @@ pub use servers::Server;
 pub use service::{BY_KEY, WORKS_WITH, has_sign_in, plan_of, service, services, works_with};
 pub use sessions::*;
 pub use site::*;
-pub use skills::{Skill, SkillGoes, SkillGone, SkillId, SkillLink, SkillNotice, SkillSource, SkillWays};
+pub use skills::{
+    OwnSkill, OwnSkills, Skill, SkillGoes, SkillGone, SkillId, SkillLink, SkillNotice, SkillSource, SkillWays,
+};
 pub use thing::*;
 pub use times::Times;
 pub use tools::{

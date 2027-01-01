@@ -106,6 +106,13 @@ fn holds(what: &str, is: &[usize], most: &[usize]) {
     }
 }
 
+/// Letters of what an agent hears first, as if it ran on this computer: a longer name is no more that Nova says.
+fn anywhere(told: &str) -> usize {
+    const HERE: &str = "You run in Nova on ";
+    let cut = told.split_once(HERE).and_then(|(before, it)| Some((before, it.split_once("), as ")?.1)));
+    cut.map_or(told.len(), |(before, after)| format!("{before}{HERE}Mac mini (macOS), as {after}").len())
+}
+
 fn letters(tools: &[Value]) -> usize {
     tools.iter().map(|it| it.to_string().len() + 1).sum()
 }
@@ -148,7 +155,7 @@ impl Place {
         let list = letters(&tools.list().await);
         let Tell::Say { key, text, .. } = p.hear().await else { panic!("not a message") };
         p.tell(Event::Began(Some(key.clone()))).await;
-        let holds = list + p.about.len() + text.len();
+        let holds = list + anywhere(&p.about) + anywhere(&text);
         Talk {
             thing,
             p,
@@ -719,10 +726,11 @@ async fn what_twelve_errands_cost() {
     );
     holds("the steps of an errand", &steps_of, &[3, 2, 2, 2, 2, 2, 3, 4, 2, 3, 2, 3]);
     // The tenth reads the list of tools at each of its three steps, and with it the 30 letters for numbers one may change.
+    // That is 29,751 with the name of the computer counted by `anywhere`; 29,739 was with a name of four letters less.
     holds(
         "an errand",
         &sums,
-        &[33_780, 22_020, 23_720, 15_820, 15_320, 16_720, 25_880, 33_340, 15_520, 29_740, 15_420, 34_680],
+        &[33_780, 22_020, 23_720, 15_820, 15_320, 16_720, 25_880, 33_340, 15_520, 29_760, 15_420, 34_680],
     );
 }
 

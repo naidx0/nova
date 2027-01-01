@@ -694,6 +694,7 @@ impl Doc for Window {
 
     /// What came and what was pressed, then what that means, then the picture.
     fn tick(&mut self, _: f64) -> bool {
+        crate::clock::begins(&mut self.ui);
         #[cfg(feature = "measure")]
         self.meter.iter_mut().for_each(crate::meter::Meter::begins);
         // `serve` has no screen that says how fast it is, and draws for one of 120.

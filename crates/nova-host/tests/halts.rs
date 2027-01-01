@@ -318,7 +318,7 @@ async fn a_stop_ends_the_same_message_also_after_its_plan_opened_again() {
 #[tokio::test]
 async fn a_stop_ends_a_helper_that_was_begun_once_more() {
     let folder = tempfile::tempdir().unwrap();
-    std::fs::write(folder.path().join("left"), "say Again at it ;; wait\n").unwrap();
+    std::fs::write(folder.path().join("goes-on"), "say Again at it\nwait").unwrap();
     let _host = Engine::start(folder.path());
     let mut w = Window::open(folder.path());
     let boss = w.thread().await;

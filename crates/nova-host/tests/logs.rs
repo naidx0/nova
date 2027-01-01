@@ -490,7 +490,12 @@ async fn newer_prices_are_fetched_once_while_somebody_looks_at_what_was_used() {
         for mut line in site.incoming().flatten() {
             let mut words = [0; 4096];
             let many = line.read(&mut words).unwrap_or(0);
-            heard.lock().unwrap().push(String::from_utf8_lossy(&words[..many]).to_lowercase());
+            let words = String::from_utf8_lossy(&words[..many]).to_lowercase();
+            // A Nova that runs on this computer asks every new server for the name of its page.
+            if !words.starts_with("get /list.json ") {
+                continue;
+            }
+            heard.lock().unwrap().push(words);
             let list = json!({"secret-model": {"litellm_provider": "anthropic", "mode": "chat", "input_cost_per_token": 1.0, "output_cost_per_token": 0.0}});
             let list = list.to_string();
             _ = write!(line, "HTTP/1.1 200 X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{list}", list.len());

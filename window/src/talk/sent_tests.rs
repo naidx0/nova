@@ -64,12 +64,16 @@ impl Sent {
     }
 }
 
-/// So many seconds on a screen of 60, by the clock of the pictures.
+/// So many seconds on a screen of 60, by the clock of the pictures. The one on the wall goes with it: a computer that needs
+/// longer for each picture would else see the clocks beside the sessions strike several times in one second of these.
 fn sends(s: &mut Screen, seconds: usize, mut does: impl FnMut(&mut Screen, usize)) -> Sent {
     let (mut sent, mut was) = (Sent::default(), s.image());
+    let (wall, from) = (crate::nova::now(), s.now);
     for n in 0..seconds * 60 {
         does(s, n);
-        s.frame_at(s.now + 1000.0 / 60.0);
+        let now = s.now + 1000.0 / 60.0;
+        crate::nova::WALL.set(Some(wall + (now - from) as nova_model::Ms));
+        s.frame_at(now);
         if s.window.ui.needs_paint() {
             let is = s.image();
             sent.takes(&was, &is);
