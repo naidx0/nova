@@ -419,6 +419,23 @@ fn the_models_lie_neither_over_the_tabs_nor_over_the_box() {
     }
 }
 
+/// In a narrow window the list is as wide as all of it, and it went up over the tabs for a few points of room more.
+#[test]
+fn in_a_narrow_new_tab_the_models_open_below_the_box_and_the_tabs_stay_in_sight() {
+    let mut s = crate::six::with("claude");
+    for (w, h) in [(480.0, 800.0), (480.0, 900.0)] {
+        s.window.ui.set_viewport(w, h, 1.0);
+        s.until("a model", |s| !s.all(".pane.on .model").is_empty());
+        s.run(400.0);
+        s.press(".pane.on .model");
+        s.run(400.0);
+        let ([_, y, _, high], [_, by, _, bh]) = (s.rect(s.one(".models")), s.rect(s.one(".pane.on .box")));
+        assert!(y >= by + bh && y + high <= h, "from {y} to {}, the box ends at {}, at {w} by {h}", y + high, by + bh);
+        s.key(Key::Escape, Modifiers::default());
+        s.run(400.0);
+    }
+}
+
 /// The window was made smaller under an open glass, and it stayed where the box had been.
 #[test]
 fn what_hangs_from_a_box_goes_along_when_the_window_gets_another_size() {
