@@ -1621,7 +1621,11 @@ impl Page {
         self.left_at.take();
         self.last.take();
         #[cfg(target_os = "macos")]
-        self.state.take();
+        {
+            self.state.take();
+            // Here its picture is taken only as it is put away, and until somebody comes to it that is what stood there before.
+            self.looked.set(!self.placed());
+        }
         self.gave_back();
         self.has_drawn();
     }
