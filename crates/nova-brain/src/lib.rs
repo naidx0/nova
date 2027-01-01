@@ -121,6 +121,8 @@ pub struct Came {
     pub to: Vec<String>,
     /// So many more get an answer to all than an answer. Nothing: whoever brings it does not know.
     pub others: Option<u32>,
+    /// It went to the person and to nobody else, and its mailbox has it not with what programs send.
+    pub alone: bool,
     /// The address that takes its answers. Empty: that which it came from.
     pub back: String,
     /// A program answered by itself.
@@ -432,6 +434,7 @@ fn talk(row: &rusqlite::Row<'_>) -> Result<Talk> {
         bulk: row.get(10)?,
         others: others.and_then(|it| it.try_into().ok()),
         deaf: others == Some(DEAF),
+        alone: false,
         until: row.get(11)?,
         url: row.get(12)?,
         thing: things.and_then(|it| it.parse().ok()),

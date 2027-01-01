@@ -111,6 +111,9 @@ pub struct Talk {
     /// A program wrote it, and nobody reads an answer to it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deaf: bool,
+    /// A person wrote it to this person alone. An older engine does not say it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub alone: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<Ms>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -130,6 +133,13 @@ pub struct Talk {
     /// Of a meeting: who spoke, and how long it took. Nothing: it is none, or an older engine says it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub met: Option<Box<Met>>,
+}
+
+impl Talk {
+    /// What goes for all that needs nobody is not for this: a person wrote it to this person alone, and nobody has read it.
+    pub fn stays(&self) -> bool {
+        self.alone && self.stand == Stand::New
+    }
 }
 
 /// The place of what was said in meetings.

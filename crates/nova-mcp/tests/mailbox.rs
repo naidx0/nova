@@ -418,6 +418,28 @@ fn mail_ways_a_copy_to_self_makes_no_unread_card() {
     assert!(post.changes().is_empty());
 }
 
+/// To the person alone: nobody else stands there, they stand under To, and Gmail has it not with what programs send.
+#[test]
+fn whether_it_went_to_the_person_alone_is_said() {
+    let heads =
+        ["To: me@example.com", "To: me@example.com\nCc: bo@example.com", "To: bo@example.com", "Cc: me@example.com"];
+    let all = heads.map(|to| format!("From: ada@example.com\n{to}\nSubject: Key\n\nIt is here.\n"));
+    let again = [&all[..], &all[..1]].concat();
+    for gmail in [false, true] {
+        let post = PostOffice::open("abcd", &again.iter().map(|it| &**it).collect::<Vec<_>>()).unwrap();
+        if gmail {
+            (1..5).for_each(|n| post.marks(n, true, ""));
+            post.marks(5, false, "updates");
+        }
+        let mut it = Program::start(&post, "abcd");
+        let (ok, words) = it.call("bring_mail", json!({"sent": false, "era": "", "after": 0}));
+        assert!(ok, "{words}");
+        let got: Value = serde_json::from_str(&words).unwrap();
+        let alone: Vec<_> = got["mail"].as_array().unwrap().iter().map(|it| it["alone"] == true).collect();
+        assert_eq!(alone, [true, false, false, false, !gmail], "Gmail: {gmail}, {got}");
+    }
+}
+
 /// Nobody owes an answer to an invitation of a calendar, or to a letter that somebody wrote to themself.
 #[test]
 fn what_nobody_answers_says_so() {
