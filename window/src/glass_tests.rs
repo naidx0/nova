@@ -753,6 +753,17 @@ fn each_kind_is_solid_for_who_wants_less_transparency() {
             s.window.ui.remove(behind);
         }
     }
+    // Where one sets how clear it is, a word says why that changes nothing.
+    for solid in [true, false] {
+        s.window.ui.set_reduced_transparency(solid);
+        s.key(Key::Escape, Modifiers::default());
+        s.general();
+        s.run(400.0);
+        let said = s.sees(".settings-line:has(.glass-row) .glass-none");
+        assert_eq!(said, if solid { vec!["This screen shows no glass"] } else { vec![] });
+        s.key(Key::Escape, Modifiers::default());
+        s.run(400.0);
+    }
 }
 
 /// What stands in the place of glass hides what lies under it, to the last of 255: no word of the page is seen through a menu.

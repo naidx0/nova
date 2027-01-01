@@ -510,6 +510,15 @@ mod tests {
         // A number that no Nova writes is the nearest one that there is, and nothing else is lost with it.
         let desk = open([(PIECE.into(), br#"{"glass":900,"silent":true}"#.to_vec())]);
         assert_eq!((now(&desk), desk.taste.silent), ("100% tinted".into(), true));
+        // Another window hears each step, and the one back to where nobody chose.
+        let (mut one, mut other) = (open([]), open([]));
+        for to in ["tinted", "30", "clear"] {
+            one.set("glass", to);
+            let bytes = kept(&mut one).into_iter().find(|it| it.0 == PIECE).unwrap().1;
+            let news = one.shares(PIECE, &bytes).unwrap_or_default();
+            other.hear_shared(PIECE, &news);
+            assert_eq!(now(&other), now(&one), "{to}");
+        }
         // An agent sets it in the words of the person, and that is taken back with one press.
         let mut desk = open([]);
         let set = desk.sets(Some("glass"), Some("60%")).unwrap().set.unwrap();
