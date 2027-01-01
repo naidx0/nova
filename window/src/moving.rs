@@ -12,7 +12,7 @@ use nova_model::{Kind, ThingId};
 use stencil_kit::drag::{Arm, AutoScroll, Axis, edge_speed, scroll_axis};
 use stencil_math::Vec2;
 use stencil_ui::top_layer::{InputTrap, LayerTier};
-use stencil_ui::{Document, Event, EventKind, Key, NodeId, PointerType, Sheet, TimerId, sheet, ui};
+use stencil_ui::{Document, Event, EventKind, Key, NodeId, PointerButton, PointerType, Sheet, TimerId, sheet, ui};
 
 use crate::areas::Area;
 use crate::gives::{self, Given};
@@ -27,7 +27,7 @@ use crate::table::Taken;
 use crate::top::{self, GAP, HAND, LINE, Slots};
 
 mod sorts;
-pub use sorts::{by_key, glides};
+pub use sorts::{by_key, glides, is_folded, off, unfolds};
 
 pub const SHEET: Sheet = sheet!("moving.css");
 
@@ -264,9 +264,35 @@ pub fn sorts(doc: &mut Document, ev: &Event, puts: fn(&mut Nova, &str, Option<&s
     }
 }
 
+/// The same for the heads of a list. What stands under them is folded as long as one of them is in the hand: `folds` hears
+/// which, and whoever drew it so says `folded`.
+pub fn sorts_heads(doc: &mut Document, ev: &Event, puts: sorts::Puts, folds: sorts::Folds) {
+    if let Some(it) = sorts::Sorts::heads(doc, ev.current, puts, folds).filter(|_| ev.button == PointerButton::Primary)
+    {
+        takes(doc, ev, ev.current, Holds::Sorts(it), "");
+    }
+}
+
+/// It was let go before anybody saw it folded.
+struct Quick;
+
+/// All is folded and has its place.
+pub fn folded(doc: &mut Document, list: NodeId) {
+    sorts::folded(doc, list);
+    over_again(doc);
+    if doc.take_state::<Quick>(list).is_some() {
+        ends(doc, true);
+    }
+}
+
 /// Whether anything is.
 pub fn is_held(nova: &Nova) -> bool {
-    nova.see::<Offered>().0.is_some() || nova.see::<Mine>().0.is_some()
+    nova.see::<Offered>().0.is_some() || nova.see::<Mine>().0.is_some() || left::holds_head(nova)
+}
+
+/// What can get another place and is in the hand now.
+pub fn in_hand(nova: &Nova) -> Option<Hold> {
+    nova.see::<Mine>().0.as_ref().map(|it| it.hold)
 }
 
 fn takes(doc: &mut Document, ev: &Event, node: NodeId, hold: Holds, name: &str) {
@@ -333,8 +359,9 @@ pub fn listen(doc: &mut Document) {
                 all.unwrap_or_default().into_iter().chain([line]).for_each(|it| doc.add_class(it, "lifted"));
                 doc.set_pointer_capture(root);
             }
-            if matches!(hold, Holds::Sorts(_)) {
+            if let Holds::Sorts(it) = &hold {
                 doc.set_pointer_capture(root);
+                it.begins(doc);
                 return over(doc, false);
             }
             soon(doc, move |n| match hold {
@@ -350,10 +377,18 @@ pub fn listen(doc: &mut Document) {
     });
     doc.on(root, EventKind::PointerUp, |doc, _| ends(doc, true));
     doc.on(root, EventKind::LostPointerCapture, |doc, _| ends(doc, false));
-    doc.on_capture_event(root, EventKind::KeyDown, |doc, ev| {
-        if ev.key == Some(Key::Escape)
-            && doc.state::<Option<Grip>>(ev.current).is_some_and(|grip| grip.as_ref().is_some_and(|g| g.arm.active()))
-        {
+    let held = |doc: &Document, root| {
+        doc.state::<Option<Grip>>(root).is_some_and(|grip| grip.as_ref().is_some_and(|g| g.arm.active()))
+    };
+    doc.on_capture_event(root, EventKind::KeyDown, move |doc, ev| {
+        if ev.key == Some(Key::Escape) && held(doc, ev.current) {
+            crate::press::taken(ev);
+            ends(doc, false);
+        }
+    });
+    // The other button takes it back too, and opens no menu.
+    doc.on_capture_event(root, EventKind::PointerDown, move |doc, ev| {
+        if ev.button == PointerButton::Secondary && held(doc, ev.current) {
             crate::press::taken(ev);
             ends(doc, false);
         }
@@ -526,7 +561,15 @@ fn ends(doc: &mut Document, lands: bool) {
     let root = doc.root();
     let Some(grip) = lets(doc) else { return };
     if let Holds::Sorts(it) = &grip.hold {
-        return it.clone().ends(doc, lands && grip.arm.active());
+        let it = it.clone();
+        if !grip.arm.active() {
+            return;
+        }
+        if lands && it.waits(doc) {
+            doc.set_state(it.among(), Quick);
+            return doc.set_state(root, Some(grip));
+        }
+        return it.ends(doc, lands);
     }
     if grip.arm.active() && matches!(grip.hold, Holds::Gives(_)) {
         let line = grip.from.now(doc).filter(|_| !doc.reduced_motion);

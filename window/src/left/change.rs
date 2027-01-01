@@ -173,10 +173,26 @@ pub fn group(nova: &mut Nova, name: &str, at: Under) {
     let into = own.clone();
     let begins = item(Icon::MessageSquare, "New session here", move |n| super::begin(n, project, own.clone()));
     let folder = into.map(|it| item(Icon::Folder, "Open a folder here", move |n| add_folder(n, Some(it.clone()))));
-    let (named, name) = (Named::Group(name.into()), name.to_owned());
+    let (named, name, is) = (Named::Group(name.into()), name.to_owned(), name.to_owned());
     let renames = item(Icon::Pencil, "Rename", move |n| self::name(n, named.clone()));
     let goes = item(Icon::X, "Remove the group, keep its sessions", move |n| n.act(|d| d.drop_group(&name)));
-    nova.menu(at, "What to do with the group", [begins].into_iter().chain(folder).chain([renames, goes]).collect());
+    let moves = moves(nova, &is);
+    nova.menu(
+        at,
+        "What to do with the group",
+        [begins].into_iter().chain(folder).chain([renames]).chain(moves).chain([goes]).collect(),
+    );
+}
+
+/// As with the keys on its head, and only where it can go. The empty name is Default.
+fn moves(nova: &Nova, name: &str) -> Vec<MenuItem> {
+    let all = [(true, Icon::ChevronUp, "Move up", '\u{2191}'), (false, Icon::ChevronDown, "Move down", '\u{2193}')];
+    let goes = |(up, sign, says, key)| {
+        let (name, to) = (name.to_owned(), nova.desk.head_beside(name, up)?);
+        let keys = format!("{}{key}", if cfg!(target_os = "macos") { "\u{2325}" } else { "Alt+" });
+        Some(item(sign, says, move |n| super::puts(n, &name, to.as_deref(), true)).keys(&keys))
+    };
+    all.into_iter().filter_map(goes).collect()
 }
 
 /// Into which group this goes.
@@ -191,7 +207,7 @@ fn into(nova: &mut Nova, id: ThingId, at: Under) {
 }
 
 /// A new group, with its name open to be written. `with`: what is its first.
-fn begin(nova: &mut Nova, with: Option<ThingId>) {
+pub fn begin(nova: &mut Nova, with: Option<ThingId>) {
     let group = nova.act(|d| {
         let name = d.make_group(words::NEW_GROUP);
         with.into_iter().for_each(|id| d.put_in_group(id, Some(&name)));
@@ -202,6 +218,16 @@ fn begin(nova: &mut Nova, with: Option<ThingId>) {
 
 /// What can be begun.
 pub fn list(nova: &mut Nova, at: Under) {
+    begins(nova, at, vec![]);
+}
+
+/// The same on the head of Default, which can also go elsewhere.
+pub fn default(nova: &mut Nova, at: Under) {
+    let moves = moves(nova, "");
+    begins(nova, at, moves);
+}
+
+fn begins(nova: &mut Nova, at: Under, moves: Vec<MenuItem>) {
     let room = matches!(at, Under::Point(..));
     let mut all = vec![
         item(Icon::MessageSquare, "New session", |n| leads(n, |d| _ = d.new_tab(Strip::Agent))),
@@ -213,6 +239,7 @@ pub fn list(nova: &mut Nova, at: Under) {
     if room {
         all.swap(0, 1);
     }
+    all.extend(moves);
     nova.menu(at, "The list", all);
 }
 

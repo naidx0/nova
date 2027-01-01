@@ -180,6 +180,9 @@ pub(crate) struct Taste {
     /// What was chosen last about that. An engine from before the update may still run and refuse it, and the next one gets it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tidy: Option<nova_model::Tidy>,
+    /// In which order the person put the heads of the list last. Here for the same reason.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub heads: Option<nova_model::Sorted>,
 }
 
 /// What was read of it, and what the window shows of it.
@@ -241,6 +244,11 @@ impl Taste {
                     }
                 }
             }
+        }
+        // By more than their time, or of two in the same moment each window would take that of the other.
+        let heads = |it: &Self| it.heads.as_ref().map(|it| (it.at, it.hand.clone()));
+        if heads(self) > heads(&it) {
+            it.heads.clone_from(&self.heads);
         }
         // Both windows say these by themselves, and the later one is so.
         (it.looked, it.nova_seen) = (it.looked.max(self.looked), it.nova_seen.max(self.nova_seen));

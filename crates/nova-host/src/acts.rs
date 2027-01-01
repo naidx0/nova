@@ -248,9 +248,17 @@ pub fn perform(
                 w.put_thing(Thing { panels: Some(panels.clone()), ..thing })?;
             }
         }
-        Act::Heads { id, .. } => {
+        Act::Heads { id, heads } => {
             if *id != nova {
                 return refuse(NoCode::Invalid, "Only Nova has this order.");
+            }
+            if heads.hand.len() > PANELS || heads.hand.iter().any(|name| name.len() > 1_000) {
+                return refuse(NoCode::Invalid, "That is more than there can be.");
+            }
+            let thing = thing_of(w, *id)?;
+            // As with the panels: one that was put earlier can come later.
+            if thing.heads.as_ref().is_none_or(|old| old.at <= heads.at) {
+                w.put_thing(Thing { heads: Some(heads.clone()), ..thing })?;
             }
         }
         Act::Board { id, board } => {

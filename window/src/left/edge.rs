@@ -50,7 +50,7 @@ pub fn at(doc: &mut Document, edge: Edge, there: bool) {
             (false, false) => None,
         };
         // A hand that holds something and passes there does not want it, and one that stays says so to `moving`.
-        let passes = there && out != Some(edge) && moving::is_held(n);
+        let passes = there && out != Some(edge) && moving::is_held(n) || !there && super::holds_head(n);
         if !passes && n.large() && (edge == Edge::List || n.screen) && n.see::<Edges>().due != due {
             n.my::<Edges>().due = due;
         }

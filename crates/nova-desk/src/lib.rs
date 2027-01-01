@@ -39,6 +39,7 @@ pub mod goals;
 mod groups;
 mod habits;
 mod halves;
+mod heads;
 mod health;
 mod held;
 mod here;
@@ -1809,6 +1810,7 @@ impl Desk {
                 if a.panels != b.panels {
                     self.show(Show::Control);
                 }
+                self.stale |= a.heads != b.heads;
                 if a.board != b.board {
                     self.show(Show::Tabs);
                 }

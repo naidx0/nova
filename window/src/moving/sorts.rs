@@ -11,7 +11,7 @@ use stencil_ui::{Document, NodeId};
 
 use crate::glide::{self, SLIDES};
 use crate::nova::Nova;
-use crate::press::hand;
+use crate::press::{hand, soon};
 
 /// Whoever can be put elsewhere says its name here. What stands among them without one stays where it is.
 const NAMED: &str = "[data-place]";
@@ -23,13 +23,17 @@ const END: (f32, f32) = (48.0, 12.0);
 const HELD: &str = "in-the-hand";
 
 /// This one comes before that one, or behind all.
-type Puts = fn(&mut Nova, &str, Option<&str>);
+pub type Puts = fn(&mut Nova, &str, Option<&str>);
+/// What stands under each of them goes out of sight while this one is in the hand, and comes back.
+pub type Folds = fn(&mut Nova, Option<&str>);
 
 #[derive(Clone)]
 pub struct Sorts {
     among: NodeId,
     name: String,
     puts: Puts,
+    /// Then they stand one under the other in what scrolls, and nothing goes before that is folded.
+    folds: Option<Folds>,
 }
 
 /// Kept at what they stand in while one of them is in the hand.
@@ -40,6 +44,8 @@ struct Up {
     /// Where it would stand now.
     to: usize,
     scroll: AutoScroll,
+    /// How high on the screen it was let go, somewhere else among them.
+    let_go: Option<f32>,
 }
 
 fn name_of(doc: &Document, node: NodeId) -> Option<String> {
@@ -57,9 +63,37 @@ fn places(doc: &Document, among: NodeId) -> Vec<(NodeId, String, Rect)> {
     let all = doc.query_all_in(among, NAMED).unwrap_or_default();
     let place = |it: NodeId| {
         let (at, size) = (doc.offset_in(it, among), doc.box_size(it));
-        Some((it, name_of(doc, it)?, Rect::new(at.x, at.y, size.w, size.h)))
+        // Of one that does not show nobody can say whether something goes before it.
+        Some((it, name_of(doc, it)?, Rect::new(at.x, at.y, size.w, size.h))).filter(|_| size.h > 0.0)
     };
     all.into_iter().filter_map(place).collect()
+}
+
+/// How far from where it is laid out one sees it, while another one is in the hand.
+pub fn off(doc: &Document, among: NodeId, node: NodeId) -> Vec2 {
+    let off = doc.state::<Up>(among).and_then(|it| it.off.get(&node).copied());
+    off.map_or(Vec2::ZERO, |it| it + glide::off(doc, node))
+}
+
+/// Everything is folded and laid out: from now on they go with the hand.
+pub fn folded(doc: &mut Document, among: NodeId) {
+    doc.set_state(among, Up::default());
+}
+
+pub fn is_folded(doc: &Document, among: NodeId) -> bool {
+    doc.state::<Up>(among).is_some()
+}
+
+/// Nothing is in the hand, and each is painted where it stands. Gives how high the one was let go that has another place.
+pub fn unfolds(doc: &mut Document, among: NodeId) -> Option<f32> {
+    let up = doc.take_state::<Up>(among)?;
+    for node in up.off.into_keys().filter(|it| doc.contains(*it)).collect::<Vec<_>>() {
+        painted(doc, node, "");
+        glide::rests(doc, node);
+        // Until it has arrived it stays over the others.
+        doc.after_for(node, SLIDES, move |doc| doc.remove_class(node, HELD));
+    }
+    up.let_go
 }
 
 fn corner(r: Rect) -> Vec2 {
@@ -73,7 +107,29 @@ fn middle(r: Rect) -> Vec2 {
 impl Sorts {
     /// `node` is one of them. Nothing when it has no other place.
     pub fn new(doc: &Document, node: NodeId, puts: Puts) -> Option<Self> {
-        Some(Self { among: doc.parent(node)?, name: name_of(doc, node)?, puts })
+        Some(Self { among: doc.parent(node)?, name: name_of(doc, node)?, puts, folds: None })
+    }
+
+    /// The same for the heads of a list, which folds for it.
+    pub fn heads(doc: &Document, node: NodeId, puts: Puts, folds: Folds) -> Option<Self> {
+        Some(Self { among: doc.closest(node, ".scrolls")?, name: name_of(doc, node)?, puts, folds: Some(folds) })
+    }
+
+    /// It is really taken.
+    pub fn begins(&self, doc: &mut Document) {
+        if let Some(folds) = self.folds {
+            let name = self.name.clone();
+            soon(doc, move |n| folds(n, Some(&name)));
+        }
+    }
+
+    pub fn among(&self) -> NodeId {
+        self.among
+    }
+
+    /// It is not folded yet, so nobody knows where it is.
+    pub fn waits(&self, doc: &Document) -> bool {
+        self.folds.is_some() && doc.is_attached(self.among) && !is_folded(doc, self.among)
     }
 
     /// The hand is there, and took it so far from its corner. False when it is gone meanwhile. `again` is for a page that went
@@ -83,11 +139,19 @@ impl Sorts {
         if !doc.is_attached(among) {
             return false;
         }
+        if self.waits(doc) {
+            return true;
+        }
         let r = doc.rect(among).raw();
         let (all, zoom, calm) = (places(doc, among), doc.current_zoom(among), doc.reduced_motion);
         let Some(held) = all.iter().position(|it| it.1 == self.name) else { return false };
         let mut up = doc.take_state::<Up>(among).unwrap_or_default();
-        let lies = at - corner(r) - inside;
+        let down = doc.node(among).scroll;
+        let mut lies = at - corner(r) + down - inside;
+        let (first, last) = (all[0].2, all[all.len() - 1].2);
+        if self.folds.is_some() {
+            lies = Vec2::new(all[held].2.x, lies.y.clamp(first.y, last.y));
+        }
         let its = middle(all[held].2) + lies - corner(all[held].2);
         let far = |it: &(NodeId, String, Rect)| (middle(it.2) - its).length();
         up.to = (0..all.len()).min_by(|a, b| far(&all[*a]).total_cmp(&far(&all[*b]))).unwrap_or(held);
@@ -112,6 +176,9 @@ impl Sorts {
         if let Some(page) = doc.closest(among, ".scrolls") {
             let r = doc.rect(page).raw();
             let speed = edge_speed(at.y, r.y, r.h, zoom, END.0, END.1);
+            // Behind the last one there is nothing to come to.
+            let ended = if speed < 0.0 { first.y >= down.y } else { last.y + last.h * 2.0 <= down.y + r.h };
+            let speed = if self.folds.is_some() && ended { 0.0 } else { speed };
             up.scroll.update(doc, page, speed, move |doc| {
                 let speed = doc.state_mut::<Up>(among).map(|it| it.scroll.tick());
                 if speed.is_some_and(|speed| scroll_axis(doc, page, speed, Axis::Vertical)) {
@@ -125,8 +192,10 @@ impl Sorts {
 
     /// It was let go: it stays there. Or all are where they were.
     pub fn ends(self, doc: &mut Document, lands: bool) {
-        let Self { among, name, puts } = self;
-        let Some(mut up) = doc.take_state::<Up>(among) else { return };
+        let Self { among, name, puts, folds } = self;
+        let Some(mut up) = doc.take_state::<Up>(among) else {
+            return folds.into_iter().for_each(|folds| hand(doc, move |n| folds(n, None)));
+        };
         up.scroll.stop(doc);
         let all = places(doc, among);
         let seen: HashMap<_, _> = all
@@ -137,6 +206,18 @@ impl Sorts {
         let others: Vec<_> = all.iter().map(|it| &it.1).filter(|it| **it != name).collect();
         let before = others.get(up.to).map(|it| (*it).clone());
         let goes = lands && was.is_some_and(|was| was != up.to);
+        if let Some(folds) = folds {
+            let top = doc.rect(among).raw().y - doc.node(among).scroll.y;
+            up.let_go = seen.get(&name).filter(|_| goes).map(|it| it.y + top);
+            // One goes on seeing them there until all is open again.
+            doc.set_state(among, up);
+            return hand(doc, move |n| {
+                if goes {
+                    puts(n, &name, before.as_deref());
+                }
+                folds(n, None);
+            });
+        }
         hand(doc, move |n| {
             if goes {
                 puts(n, &name, before.as_deref());
