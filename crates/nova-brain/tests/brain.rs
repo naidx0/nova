@@ -2680,3 +2680,18 @@ fn a_press_from_a_window_whose_clock_is_behind_counts() {
     assert_eq!(talks, [id]);
     assert_eq!(mail_page(&it, "NoAnswer", NOW + 2_000, "").talks.len(), 1);
 }
+
+#[test]
+fn no_answer_yet_has_the_oldest_first_also_with_a_common_word() {
+    let (_folder, mut it) = brain();
+    let all: Vec<_> = (0..2_500)
+        .map(|n| mine(&n.to_string(), &n.to_string(), 60 * HOUR + n * 60_000, "Could you check the orchard?"))
+        .collect();
+    it.put("mail", &all, None, NOW).unwrap();
+    let ask = |words: &str| {
+        let look =
+            Look { words: words.into(), way: Some(MailWay::NoAnswer), days: vec![NOW], count: 3, ..Look::default() };
+        it.stream(&look, NOW).unwrap().talks.into_iter().map(|it| it.title).collect::<Vec<_>>()
+    };
+    assert_eq!(ask("orchard"), ask(""));
+}
