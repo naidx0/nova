@@ -20,10 +20,13 @@ impl Painted for Grey {
     }
 }
 
+/// The ground in the place of glass. Glass itself is made of the same colour and keeps it.
+const FULL: &str = "rgb(from var(--solid) r g b / 99.7%)";
+
 pub fn alike(doc: &mut Document) {
     doc.set_painted(doc.body(), Grey);
     let root = doc.root();
-    doc.style(root).var("--full", "rgb(from var(--solid) r g b / 99.7%)");
+    doc.style(root).var("--full", FULL);
     colours(doc, Ground::default());
 }
 
@@ -93,6 +96,35 @@ mod tests {
             s.run(400.0);
         }
         assert!(wrong.is_empty(), "coloured dots: {}", wrong.join(", "));
+    }
+
+    /// `NOVA_PICTURES=<folder>`: the same card with the letters of 0.0.13 and with these, and how far they are apart.
+    #[test]
+    #[ignore = "only to look at"]
+    fn pictures_of_the_search_without_glass() {
+        let mut s = Screen::new();
+        s.window.ui.set_reduced_transparency(true);
+        let root = s.window.ui.root();
+        for ground in Ground::ALL {
+            crate::looks_tests::wears(&mut s, ground);
+            s.key(Key::Char('k'), Modifiers { primary: true, ..Modifiers::default() });
+            // The bar of its list fades, and the caret blinks.
+            s.window.ui.set_style(s.one(".find"), "caret-color: transparent");
+            s.run(4000.0);
+            let [before, after] = [("before", "var(--solid)"), ("after", FULL)].map(|(name, full)| {
+                s.window.ui.style(root).var("--full", full);
+                s.run(200.0);
+                s.still(&format!("search-{}-{name}", ground.key()));
+                s.image()
+            });
+            let apart = before.pixels.iter().zip(&after.pixels);
+            let apart: Vec<u8> = apart.map(|(a, b)| (0..4).map(|n| a.0[n].abs_diff(b.0[n])).max().unwrap()).collect();
+            let [some, more] = [0, 1].map(|least| apart.iter().filter(|it| **it > least).count());
+            let most = apart.iter().max().unwrap();
+            println!("{}: {some} dots differ, {more} of them by more than one, {most} at most", ground.name());
+            s.key(Key::Escape, Modifiers::default());
+            s.run(400.0);
+        }
     }
 
     fn grey(opaque: bool) {
