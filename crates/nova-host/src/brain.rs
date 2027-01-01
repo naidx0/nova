@@ -1468,7 +1468,7 @@ impl Host {
         let talk = loop {
             let host = self.clone();
             let found = spawn_blocking(move || {
-                let talk = host.letters_of()?.into_iter().find(|it| it.1 == card).map(|it| it.0);
+                let talk = host.letters_of()?.into_iter().find(|it| it.1.contains(&card)).map(|it| it.0);
                 Ok((talk, host.letter_cards().iter().any(|it| it.1 == card)))
             });
             let found: Result<_, No> = found.await.unwrap_or_else(|_| Err(missing()));
