@@ -213,6 +213,7 @@ impl Host {
                 there.looks(at);
                 there.left()
             };
+            loops::held(self, "looks", String::new);
             let ((long, found), news) = core.store.write(Keep::Soon, |w| {
                 if anew {
                     uses::count_anew(w, self.nova)?;
@@ -250,6 +251,7 @@ impl Host {
             }
             let needed = core.needed(self);
             let around = core.around(self, &needed, programs.as_ref(), links.as_ref());
+            loops::held(self, "puts", String::new);
             let (_, news) = core.store.write(Keep::Disk, |w| put_away(w, &around, long, &found.may))?;
             self.after(&mut core, news);
             drop(core);
