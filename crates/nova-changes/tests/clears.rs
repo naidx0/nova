@@ -592,3 +592,93 @@ fn a_year() {
         began.elapsed().as_millis()
     );
 }
+
+/// Nova was killed after the new pack was there and before the old one was gone. The next clearing ends with one of them, and with all
+/// that is needed.
+#[test]
+fn a_clearing_that_was_killed_between_two_packs_loses_nothing() {
+    let it = Kept::of(World::plain());
+    (0..30).for_each(|n| it.w.write(&format!("{n}.txt"), text(n, 2_000)));
+    it.w.write("secret.txt", text(99, 200_000));
+    it.book.look_ahead();
+    fs::remove_file(it.w.root.join("secret.txt")).unwrap();
+    it.book.look_ahead();
+    it.ages();
+    let old: Vec<_> = it.files().into_iter().filter(|it| it.parent().unwrap().ends_with("pack")).collect();
+    let bytes: Vec<_> = old.iter().map(|it| fs::read(it).unwrap()).collect();
+    it.shelf.sweeps(&|| true).unwrap();
+    assert!(old.iter().all(|it| !it.exists()));
+    old.iter().zip(&bytes).for_each(|(it, bytes)| fs::write(it, bytes).unwrap());
+    assert_eq!(it.packs(), 2);
+    it.ages();
+    it.shelf.sweeps(&|| true).unwrap();
+    assert!(old.iter().all(|it| !it.exists()));
+    assert_eq!(it.packs(), 1);
+    let run = it.turn("7.txt", "of the agent\n");
+    for n in 0..30 {
+        let id = it.git(&["hash-object", "--no-filters", &format!("{}.txt", if n == 7 { 8 } else { n })]);
+        assert!(it.git_of(&["cat-file", "--batch-check"], &id).contains("blob"), "{n}");
+    }
+    let look = it.book.look(it.w.thing, Span::Job(run), "").unwrap();
+    it.book.put_back(it.w.thing, Span::Job(run), &all(&look.files[0])).unwrap();
+    assert_eq!(fs::read_to_string(it.w.root.join("7.txt")).unwrap(), text(7, 2_000));
+}
+
+/// Nobody asks git where no folder above has one of its names. Wherever git would find a repository, Nova has to ask.
+#[test]
+fn every_kind_of_repository_is_still_found() {
+    let w = World::new();
+    let at = |name: &str| w.room.path().join(name);
+    // For a folder in no repository Nova makes a git folder of its own.
+    let none = |home: &Path| {
+        let all = fs::read_dir(home.join("nova")).into_iter().flatten().flatten();
+        all.filter(|it| it.path().join("git/HEAD").exists()).count()
+    };
+    let is = |folder: &Path| {
+        let ask = ["rev-parse", "--absolute-git-dir"];
+        let git = Command::new(nova_changes::find("git").unwrap()).args(ask).current_dir(folder).output().unwrap();
+        let home = at(&RunId::new().to_string());
+        let why = shelf(&home, None).book(folder).err();
+        (git.status.success(), why.is_none() && none(&home) == 0, why)
+    };
+    w.write("below/deep/a.txt", "a");
+    w.git(&["worktree", "add", "-q", "-b", "second", &at("second").to_string_lossy()]);
+    w.git(&["clone", "-q", "--bare", ".", &at("bare.git").to_string_lossy()]);
+    w.git(&[
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "--quiet",
+        "add",
+        &at("bare.git").to_string_lossy(),
+        "sub",
+    ]);
+    for folder in [w.root.clone(), w.root.join("below/deep"), at("second"), w.root.join("sub")] {
+        let (git, nova, why) = is(&folder);
+        assert!(git && nova, "{}: {git} {nova} {why:?}", folder.display());
+    }
+    #[cfg(unix)]
+    {
+        let link = at("link");
+        std::os::unix::fs::symlink(w.root.join("below/deep"), &link).unwrap();
+        let (git, nova, why) = is(&link);
+        assert!(git && nova, "behind a link: {git} {nova} {why:?}");
+        // Its `.git` is a link, too.
+        let linked = at("linked");
+        fs::create_dir(&linked).unwrap();
+        std::os::unix::fs::symlink(w.root.join(".git"), linked.join(".git")).unwrap();
+        let (git, nova, why) = is(&linked);
+        assert!(git && nova, "with a link for its `.git`: {git} {nova} {why:?}");
+    }
+    // One that is made while Nova runs.
+    let later = at("later");
+    fs::create_dir(&later).unwrap();
+    fs::write(later.join("a.txt"), "a").unwrap();
+    let nova = shelf(&at("one"), None);
+    nova.book(&later).unwrap().look_ahead();
+    assert_eq!(none(&at("one")), 1);
+    w.git(&["init", "-q", &later.to_string_lossy()]);
+    w.git(&["-C", &later.to_string_lossy(), "add", "a.txt"]);
+    let look = nova.book(&later).unwrap().look(w.thing, Span::Folder, "").unwrap();
+    assert_eq!(look.files.len(), 1, "{look:?}");
+}
