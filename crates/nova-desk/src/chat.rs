@@ -483,6 +483,8 @@ pub(crate) struct Chat {
     /// Steps that stood open over the line that counts when that was pressed. They stay over it, or it would go up from under the
     /// pointer.
     beside: BTreeSet<ItemId>,
+    /// The ends of turns before `stands` in which something was open by hand. They fold when that is shut.
+    read_turns: BTreeSet<u64>,
     /// How much has gone into the lines "9 steps before", so that a window sees when more of it did.
     lines_went: Cell<u64>,
     /// Something would have folded, and somebody was at it.
@@ -654,6 +656,10 @@ fn is_live(item: &Item) -> bool {
         Body::Thought { took, .. } => took.is_none(),
         _ => false,
     }
+}
+
+fn still_helps(item: &Item) -> bool {
+    is_live(item) && tool_of(item) == Some(&Tool::Agent)
 }
 
 fn tool_of(item: &Item) -> Option<&Tool> {
@@ -1635,8 +1641,21 @@ impl Chat {
         }
         let over = self.items.iter().rev().take_while(|i| i.n >= self.stands).filter(|i| is_end(i));
         let mut over = over.filter_map(|end| self.turn_of(end.n));
-        let (first, end) = over.find(|(first, end)| self.steps(*first, *end).is_some())?;
-        (!self.is_read(first, end, true)).then_some(end + 1)
+        let newest = over.find(|(first, end)| self.steps(*first, *end).is_some());
+        // What was open in a turn before can be shut by now.
+        let shut = || self.read_turns.iter().any(|end| !self.reads_turn(*end)).then_some(self.stands);
+        newest.filter(|(_, end)| !self.reads_turn(*end)).map(|(_, end)| end + 1).or_else(shut)
+    }
+
+    /// Whether something that the turn which ends here did is open by hand.
+    fn reads_turn(&self, end: u64) -> bool {
+        self.turn_of(end).is_some_and(|(first, end)| self.is_read(first, end, true))
+    }
+
+    /// Whether this row is in the turn whose end stands before `from`.
+    pub fn is_of_turn(&self, from: u64, item: ItemId) -> bool {
+        let turn = from.checked_sub(1).and_then(|end| self.turn_of(end));
+        turn.zip(self.item(item)).is_some_and(|((first, end), i)| (first..=end).contains(&i.n))
     }
 
     /// Whether something that was done there is open by hand. `lines`: also what holds several of them.
@@ -1728,7 +1747,7 @@ impl Chat {
     /// What is put away of the turn that `n` is in, when that is over: all up to its last step,
     /// but its last words and, in Nova's talk, none of its words.
     pub(crate) fn away(&self, n: u64) -> Option<Away> {
-        let (first, end) = self.turn_of(n).filter(|it| it.1 < self.stands)?;
+        let (first, end) = self.turn_of(n).filter(|it| it.1 < self.stands && !self.read_turns.contains(&it.1))?;
         self.steps(first, end)
     }
 
@@ -1762,6 +1781,17 @@ impl Chat {
         };
         let from = from.max(away);
         let was = std::mem::replace(&mut self.stands, from);
+        // "What one opened by hand stays open" (99, #743), also over the turns that come.
+        let ends = self.items.iter().map(|i| (i.n, is_end(i))).filter(|it| it.1 && (was..from).contains(&it.0));
+        let ends: Vec<_> = ends.map(|it| it.0).filter(|end| self.reads_turn(*end)).collect();
+        let shut: Vec<_> = self.read_turns.iter().copied().filter(|end| !self.reads_turn(*end)).collect();
+        self.read_turns.extend(ends);
+        for end in shut {
+            self.read_turns.remove(&end);
+            if let Some((first, end)) = self.turn_of(end) {
+                self.refresh(first, end, &[], &[]);
+            }
+        }
         if was < from && was < self.end() {
             self.refresh(was, from.min(self.end()) - 1, &[], &[]);
         }
@@ -1784,6 +1814,8 @@ impl Chat {
             Body::Words { text, .. } => n < away.words && !words::is_part(text),
             Body::Ask(_) => self.is_answered(n),
             Body::Plan(_) => true,
+            // Who still helps stands by themselves until they are done, and then goes in with the rest.
+            _ if still_helps(item) => false,
             _ => self.is_step(item),
         }
     }
@@ -2832,7 +2864,7 @@ impl Chat {
             let mates = if many > 0 { 0 } else { slots[at..].iter().take_while(|it| helped(it)).count() };
             let live = slots[at..at + mates].iter().filter_map(|it| self.at(it.n)).filter(|i| is_live(i)).count();
             // Who was sent has one line, and so have those that are done: it says how many, and opens into them.
-            if (live > 0 || mates > 1) && self.away(slots[at].n).is_none_or(|it| slots[at].n > it.last) {
+            if (live > 0 || mates > 1) && self.away(slots[at].n).is_none_or(|it| !self.is_away(slots[at].n, &it)) {
                 let all: Vec<&Item> = slots[at..at + mates].iter().filter_map(|it| self.at(it.n)).collect();
                 let open =
                     slots[at..at + mates].iter().any(|it| self.unfolded.contains(&RowId { part: Part::Rest, ..it.id }));
@@ -3024,10 +3056,15 @@ impl Chat {
             let headed = first.checked_sub(1).and_then(|n| self.at(n)).is_some_and(
                 |i| matches!(&i.body, Body::Words { text, .. } if nova_model::last_sentence(text).is_some()),
             );
+            let past = RowId { item: slots[lines[0].0].id.item, part: Part::Past };
+            // Where something in it is open the line stays as it was, and only who opens the head has all of them.
+            let head = first.checked_sub(1).and_then(|n| self.at(n)).map(|i| RowId { item: i.id, part: Part::Chapter });
+            let (by_hand, read) =
+                (head.is_some_and(|it| self.unfolded.contains(&it)), self.is_read(first, until, false));
             // "In a section the finished steps are one line that counts, and under it is the one that runs" (99, #743). One that was
             // opened later shows all of them.
             let to = match lines.last() {
-                _ if until <= self.chapter && headed => 0,
+                _ if until <= self.chapter && headed && !self.is_open(past) && (by_hand || !read) => 0,
                 // Who was sent after the last step takes its place, as the next step does.
                 Some(it) if until > self.chapter => {
                     if it.1.end < until {
@@ -3041,7 +3078,6 @@ impl Chat {
             let to = if to == 0 { 0 } else { self.folds_to(stood.get(&first).copied().unwrap_or(0), to) };
             stood.insert(first, to);
             // What somebody opened stays, also when all around it folds. In the line that is open it stands already.
-            let past = RowId { item: slots[lines[0].0].id.item, part: Part::Past };
             let shows = self.is_open(past);
             let beside = |n| self.at(n).is_some_and(|i| self.beside.contains(&i.id));
             let goes = |places: &std::ops::Range<u64>| {
@@ -3271,7 +3307,8 @@ impl Chat {
     /// What it did before its last words, as the line says it that counts steps while it works.
     fn sums_up(&self, away: &Away) -> String {
         let all = || (away.first..=away.last).filter_map(|n| self.at(n));
-        let steps: Vec<_> = all().filter(|i| matches!(i.body, Body::Call(_) | Body::Did(_))).collect();
+        let steps: Vec<_> =
+            all().filter(|i| matches!(i.body, Body::Call(_) | Body::Did(_)) && !still_helps(i)).collect();
         if steps.is_empty() {
             return words::work(all());
         }
@@ -3924,6 +3961,7 @@ mod tests {
                 let mut fresh = Chat::new(ThingId(id(0)), false);
                 (fresh.unfolded, fresh.shut, fresh.beside) =
                     (chat.unfolded.clone(), chat.shut.clone(), chat.beside.clone());
+                fresh.read_turns.clone_from(&chat.read_turns);
                 fresh.begin(chat.items.iter().cloned().collect());
                 let shows = |it: &Chat| {
                     it.slots.iter().map(|s| (s.id, s.inside, it.made.get(&s.id).cloned())).collect::<Vec<_>>()
@@ -4098,6 +4136,7 @@ mod tests {
             let mut fresh = Chat::new(chat.thing, chat.nova);
             (fresh.unfolded, fresh.shut, fresh.beside) =
                 (chat.unfolded.clone(), chat.shut.clone(), chat.beside.clone());
+            fresh.read_turns.clone_from(&chat.read_turns);
             fresh.begin(chat.items.iter().cloned().collect());
             assert_eq!(shows(chat), shows(&fresh));
         }

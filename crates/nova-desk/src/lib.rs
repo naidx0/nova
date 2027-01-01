@@ -3938,6 +3938,11 @@ impl Desk {
         self.chat(thing)?.ends_from()
     }
 
+    /// Whether this row is in the turn whose end stands before `from`.
+    pub fn is_of_turn(&self, thing: ThingId, from: u64, item: ItemId) -> bool {
+        self.chat(thing).is_some_and(|chat| chat.is_of_turn(from, item))
+    }
+
     /// The thought that streams in a session, or the last one until it speaks.
     pub fn thinks(&self, thing: ThingId) -> Option<Thinks<'_>> {
         self.chat(thing)?.thinks()
