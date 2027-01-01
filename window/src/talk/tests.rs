@@ -336,6 +336,46 @@ fn a_choice_that_is_typed_is_chosen() {
     }
 }
 
+/// A yes that is written out is the button, which lights up before Enter. What stood in the box before the question came allows
+/// nothing, and a digit does not either.
+#[test]
+fn a_yes_that_is_typed_allows_and_one_from_before_does_not() {
+    for (typed, lit, heard) in [
+        ("yes", vec!["Allow"], "Allow"),
+        ("ok, do it", vec!["Allow"], "Allow"),
+        ("no", vec!["Do not allow"], "Deny"),
+        ("Always allow this", vec!["Always allow this"], "AllowAlways"),
+        ("1", vec![], "Deny"),
+        ("yes, but keep the newest", vec![], "Deny"),
+    ] {
+        let mut s = Screen::new();
+        s.asks_first();
+        s.say("ask rm -r old");
+        s.until("a question", |s| !s.all(".question .pill").is_empty());
+        s.run(400.0);
+        s.types(typed);
+        s.run(100.0);
+        assert_eq!(s.each(".question .lit-one"), lit, "{typed}");
+        s.key(Key::Enter, Modifiers::default());
+        s.until("it is answered", |s| s.says(".answer").contains("Heard"));
+        assert!(s.says(".answer").contains(&format!("Heard {heard}\n")) || s.says(".answer").ends_with(&format!("Heard {heard}")), "{typed}: {}", s.says(".answer"));
+        assert_eq!(s.text().contains("Do this instead"), false, "{typed}");
+        assert_eq!(s.each(".bubble").iter().any(|it| it.trim() == typed), lit.is_empty(), "{typed}: {:?}", s.each(".bubble"));
+    }
+    let mut s = Screen::new();
+    s.asks_first();
+    s.say("hold go\nask rm -r old");
+    s.until("it works", |s| s.window.nova.desk.paper(thing(s)).works);
+    s.types("yes");
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("a question", |s| !s.all(".question .pill").is_empty());
+    s.run(400.0);
+    assert!(s.all(".question .lit-one").is_empty(), "it was typed for something else");
+    s.key(Key::Enter, Modifiers::default());
+    s.run(600.0);
+    assert!(!s.text().contains("Heard Allow"), "{}", s.text());
+}
+
 /// Each helper asks the same thing. Only the name and the question id differ.
 fn helpers_asking(count: usize) -> Screen {
     let mut words = String::new();
