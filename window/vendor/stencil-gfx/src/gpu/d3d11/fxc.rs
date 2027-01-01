@@ -219,6 +219,47 @@ pub(super) fn bytecode(hlsl: &Hlsl, profile: &str) -> Result<Arc<[u8]>, String> 
 	code
 }
 
+/// Nova: the DXBC of a stage that nobody draws with yet. What lies on the
+/// disk waits there, in a file that stays open: so it is still there when
+/// somebody has emptied the folder.
+#[derive(Debug)]
+pub(super) enum Waits {
+	There(std::fs::File),
+	Here(Arc<[u8]>),
+}
+
+impl Waits {
+	/// Less than this is no matter, and costs no open file.
+	const SMALL: usize = 16 << 10;
+
+	/// For `code`, which [`bytecode`] gave for `hlsl` and `profile`.
+	pub fn new(hlsl: &Hlsl, profile: &str, code: Arc<[u8]>) -> Self {
+		let file = || {
+			let (fxc, dir) = (FXC.as_ref().ok()?, crate::gpu::cache::dir()?);
+			let key = cache::key(&hlsl.source, &hlsl.entry, profile, FLAGS, &fxc.identity);
+			key.open(dir)
+		};
+		let file = if code.len() < Self::SMALL { None } else { file() };
+		file.map_or(Self::Here(code), Self::There)
+	}
+
+	pub fn read(self) -> std::io::Result<Arc<[u8]>> {
+		match self {
+			Self::There(file) => Key::content(file).map(Arc::from),
+			Self::Here(code) => Ok(code),
+		}
+	}
+
+	/// What it keeps in memory.
+	#[cfg(test)]
+	pub fn holds(&self) -> usize {
+		match self {
+			Self::There(_) => 0,
+			Self::Here(code) => code.len(),
+		}
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use std::sync::Arc;

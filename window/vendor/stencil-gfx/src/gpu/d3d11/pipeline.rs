@@ -41,7 +41,7 @@ use windows::{
 use super::{
 	Direct3D11,
 	device::Shared,
-	fxc,
+	fxc::{self, Waits},
 	hlsl::{self, Class, Hlsl, Registers},
 	resources::label,
 };
@@ -297,24 +297,26 @@ pub(super) struct Shaders {
 #[derive(Debug)]
 struct Code {
 	label:  String,
-	vertex: Arc<[u8]>,
-	pixel:  Arc<[u8]>,
+	vertex: Waits,
+	pixel:  Waits,
 }
 
 impl Code {
-	fn make(&self, shared: &Shared) -> Result<Shaders, Error> {
+	fn make(self, shared: &Shared) -> Result<Shaders, Error> {
 		let what = format!("pipeline {}", self.label);
+		let read = |code: Waits| code.read().map_err(|e| Error::Gpu(format!("{what}: {e}")));
+		let (vs_code, ps_code) = (read(self.vertex)?, read(self.pixel)?);
 		let (mut vertex, mut pixel) = (None, None);
 		// SAFETY: FXC's bytecode for the vertex and pixel stages; no class
 		// linkage.
 		let made = unsafe {
 			shared
 				.device
-				.CreateVertexShader(&self.vertex, None::<&ID3D11ClassLinkage>, Some(&mut vertex))
+				.CreateVertexShader(&vs_code, None::<&ID3D11ClassLinkage>, Some(&mut vertex))
 				.and_then(|()| {
 					shared
 						.device
-						.CreatePixelShader(&self.pixel, None::<&ID3D11ClassLinkage>, Some(&mut pixel))
+						.CreatePixelShader(&ps_code, None::<&ID3D11ClassLinkage>, Some(&mut pixel))
 				})
 		};
 		made.map_err(|e| shared.error(&what, &e))?;
@@ -355,7 +357,7 @@ impl Pipeline {
 	/// What it keeps in memory until it is made.
 	pub fn waits_with(&self) -> usize {
 		let code = self.0.code.lock();
-		code.as_ref().map_or(0, |it| it.vertex.len() + it.pixel.len())
+		code.as_ref().map_or(0, |it| it.vertex.holds() + it.pixel.holds())
 	}
 }
 
@@ -363,6 +365,7 @@ impl Pipeline {
 struct Stages {
 	/// The vertex stage, whose HLSL tells which index inputs it reads.
 	vs:      Arc<Stage>,
+	ps:      Arc<Fragment>,
 	/// The vertex stage's DXBC.
 	vs_code: Arc<[u8]>,
 	/// The pixel stage's DXBC.
@@ -416,7 +419,7 @@ fn stages(desc: &PipelineDesc<'_, Direct3D11>) -> Result<Stages, Error> {
 	let vs_code = vs_code
 		.expect("both stages compiled")
 		.map_err(|e| failed(desc.vertex, e))?;
-	Ok(Stages { vs, vs_code, ps_code })
+	Ok(Stages { vs, ps, vs_code, ps_code })
 }
 
 /// Compiles both stages of `desc` at once ahead of its build, so a batch's
@@ -611,7 +614,7 @@ pub(super) fn pipeline(
 ) -> Result<Pipeline, Error> {
 	shared.live()?;
 	let what = format!("pipeline {}", desc.label);
-	let Stages { vs, vs_code, ps_code } = stages(desc)?;
+	let Stages { vs, ps, vs_code, ps_code } = stages(desc)?;
 	let elements = input_elements(desc, &vs.hlsl);
 	let input = if elements.is_empty() {
 		None
@@ -627,12 +630,16 @@ pub(super) fn pipeline(
 		Some(shared.made(&what, result, input)?)
 	};
 	let (rasterizer, blend, depth) = states(shared, desc)?;
-	let code = Code { label: desc.label.to_owned(), vertex: vs_code, pixel: ps_code };
+	let code = |vertex, pixel| Code { label: desc.label.to_owned(), vertex, pixel };
 	// Nova: for each that it is given, WARP keeps eight times as much as its
 	// DXBC, and most are never drawn with. A card compiles it meanwhile.
 	let (shaders, code) = if shared.warp {
-		(OnceLock::new(), Some(code))
+		let waits = |stage: &Stage, kind, code| Waits::new(&stage.hlsl, hlsl::profile(kind), code);
+		let vertex = waits(&vs, ShaderStage::Vertex, vs_code);
+		let pixel = waits(&ps.stage, ShaderStage::Fragment, ps_code);
+		(OnceLock::new(), Some(code(vertex, pixel)))
 	} else {
+		let code = code(Waits::Here(vs_code), Waits::Here(ps_code));
 		(OnceLock::from(Some(code.make(shared)?)), None)
 	};
 	let mut strides = [0; MAX_VERTEX_BUFFERS];
