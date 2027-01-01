@@ -43,14 +43,24 @@ impl Stretch<'_> {
     }
 }
 
-/// How the driver of a program finds a piece of words in a line of it.
-pub(crate) type Reads = for<'a> fn(&'a [u8]) -> Option<Piece<'a>>;
+/// What can be known of a line before it is taken apart whole.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Found<'a> {
+    Words(Piece<'a>),
+    /// A few more letters of what a tool is given, as of a file that it writes.
+    Given,
+}
+
+/// How the driver of a program finds that in a line of it.
+pub(crate) type Reads = for<'a> fn(&'a [u8]) -> Option<Found<'a>>;
 
 #[derive(Default)]
 struct State {
     /// So many lines went the whole way, and so many of them when something else happened last.
     went: u64,
     closed: u64,
+    /// So many of them had the driver heard when it waited for nothing any more in what a tool is given.
+    knows: Option<u64>,
     last: Option<Stretch<'static>>,
     takes: Option<Takes>,
     heard: Option<Instant>,
@@ -134,16 +144,27 @@ impl Source {
         self.0.wanted.load(SeqCst)
     }
 
-    /// These words are where they belong. Else the line has to go the whole way.
+    /// The driver has heard this line, and knows all that it wants to know of what its program gives to a tool now.
+    pub fn knows(&self, line: u64) {
+        self.0.state().knows = Some(line);
+    }
+
+    /// These words are where they belong, or the line says nothing to anybody. Else it has to go the whole way.
     pub fn goes(&self, line: &[u8]) -> bool {
-        let piece = Some(line).filter(|it| self.is_wanted() && it.len() <= LINE).and_then(self.1);
+        let found = Some(line).filter(|it| it.len() <= LINE).and_then(self.1);
         // What is not to be seen, and half of it, only the driver knows.
         let plain = |more: &str| !more.is_empty() && !more.contains(marks::BEGINS) && !Halves::may_be_in(more);
-        let piece = piece.filter(|it| plain(&it.more));
+        let over = self.0.over.load(SeqCst);
         let mut state = self.0.state();
+        let piece = match found {
+            // Only when the driver has heard all that came before: the line on its way to it may begin another one.
+            Some(Found::Given) if state.knows == Some(state.went) && !over => return true,
+            Some(Found::Words(piece)) => Some(piece).filter(|it| self.is_wanted() && plain(&it.more)),
+            _ => None,
+        };
         if let Some(piece) = &piece
             && state.last.as_ref() == Some(&piece.of)
-            && !self.0.over.load(SeqCst)
+            && !over
             && state.takes.as_mut().is_some_and(|takes| takes(&piece.more))
         {
             state.heard = Some(Instant::now());
@@ -166,7 +187,7 @@ fn line<'a, T: Deserialize<'a>>(line: &'a [u8]) -> Option<T> {
     serde_json::from_slice(line).ok()
 }
 
-pub(crate) fn claude(all: &[u8]) -> Option<Piece<'_>> {
+pub(crate) fn claude(all: &[u8]) -> Option<Found<'_>> {
     #[derive(Deserialize)]
     struct Line<'a> {
         #[serde(borrow, rename = "type")]
@@ -196,15 +217,18 @@ pub(crate) fn claude(all: &[u8]) -> Option<Piece<'_>> {
         thinking: Option<Cow<'a, str>>,
     }
     let Line { kind, parent_tool_use_id: None, user_message_uuids: None, event } = line(all)? else { return None };
+    if kind != "stream_event" || event.kind != "content_block_delta" {
+        return None;
+    }
     let more = match (&*event.delta.kind, event.delta.text, event.delta.thinking) {
         ("text_delta", Some(more), None) | ("thinking_delta", None, Some(more)) => more,
+        ("input_json_delta", None, None) => return Some(Found::Given),
         _ => return None,
     };
-    let is = kind == "stream_event" && event.kind == "content_block_delta";
-    is.then(|| Piece::new([event.delta.kind, "".into(), "".into(), "".into()], event.index, more))
+    Some(Found::Words(Piece::new([event.delta.kind, "".into(), "".into(), "".into()], event.index, more)))
 }
 
-pub(crate) fn codex(all: &[u8]) -> Option<Piece<'_>> {
+pub(crate) fn codex(all: &[u8]) -> Option<Found<'_>> {
     #[derive(Deserialize)]
     struct Line<'a> {
         #[serde(borrow)]
@@ -227,10 +251,10 @@ pub(crate) fn codex(all: &[u8]) -> Option<Piece<'_>> {
     }
     let Line { method, id: None, params: it } = line(all)? else { return None };
     let is = ["item/agentMessage/delta", "item/reasoning/summaryTextDelta"].contains(&&*method);
-    is.then(|| Piece::new([method, it.thread_id, it.turn_id, it.item_id], 0, it.delta))
+    is.then(|| Found::Words(Piece::new([method, it.thread_id, it.turn_id, it.item_id], 0, it.delta)))
 }
 
-pub(crate) fn acp(all: &[u8]) -> Option<Piece<'_>> {
+pub(crate) fn acp(all: &[u8]) -> Option<Found<'_>> {
     #[derive(Deserialize)]
     struct Line<'a> {
         #[serde(borrow)]
@@ -275,10 +299,10 @@ pub(crate) fn acp(all: &[u8]) -> Option<Piece<'_>> {
     let Update { kind, meta: None, message, content } = params.update else { return None };
     let is = method == "session/update" && ["agent_message_chunk", "agent_thought_chunk"].contains(&&*kind);
     let prompt = params.meta.and_then(|it| it.prompt).unwrap_or_default();
-    is.then(|| Piece::new([kind, params.session, prompt, message.unwrap_or_default()], 0, content.text))
+    is.then(|| Found::Words(Piece::new([kind, params.session, prompt, message.unwrap_or_default()], 0, content.text)))
 }
 
-pub(crate) fn omp(all: &[u8]) -> Option<Piece<'_>> {
+pub(crate) fn omp(all: &[u8]) -> Option<Found<'_>> {
     #[derive(Deserialize)]
     struct Line<'a> {
         #[serde(borrow, rename = "type")]
@@ -298,8 +322,14 @@ pub(crate) fn omp(all: &[u8]) -> Option<Piece<'_>> {
         delta: Cow<'a, str>,
     }
     let Line { kind, message, event } = line(all)?;
-    let is = kind == "message_update" && ["text_delta", "thinking_delta"].contains(&&*event.kind);
-    is.then(|| Piece::new([event.kind, message, "".into(), "".into()], event.index, event.delta))
+    match &*event.kind {
+        _ if kind != "message_update" => None,
+        "text_delta" | "thinking_delta" => {
+            Some(Found::Words(Piece::new([event.kind, message, "".into(), "".into()], event.index, event.delta)))
+        }
+        "toolcall_delta" => Some(Found::Given),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -307,6 +337,10 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
     use std::sync::atomic::AtomicUsize;
+
+    fn words(it: Found<'_>) -> Option<Piece<'_>> {
+        if let Found::Words(piece) = it { Some(piece) } else { None }
+    }
 
     /// What real programs said once: every piece of words in it is found, with all its letters, and nothing else is taken for
     /// one.
@@ -350,7 +384,7 @@ mod tests {
         for (at, (said, reads, finds)) in all.iter().enumerate() {
             for line in said.lines() {
                 let Ok(whole) = serde_json::from_str::<Value>(line) else { continue };
-                let piece = reads(line.as_bytes()).map(|it| it.more.into_owned());
+                let piece = reads(line.as_bytes()).and_then(words).map(|it| it.more.into_owned());
                 assert_eq!(piece.as_deref(), finds(&whole), "{at}: {line}");
                 *found.entry(at).or_default() += usize::from(piece.is_some());
             }
@@ -362,7 +396,7 @@ mod tests {
 
     #[test]
     fn what_says_more_than_words_goes_the_whole_way() {
-        let of = |reads: Reads, line: Value| reads(line.to_string().as_bytes()).is_some();
+        let of = |reads: Reads, line: Value| reads(line.to_string().as_bytes()).and_then(words).is_some();
         let delta = json!({"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "a"}});
         assert!(of(claude, json!({"type": "stream_event", "event": delta, "parent_tool_use_id": null, "uuid": "1"})));
         assert!(!of(claude, json!({"type": "stream_event", "event": delta, "parent_tool_use_id": "helper"})));
@@ -390,7 +424,7 @@ mod tests {
                 update["messageId"] = id.into();
             }
             let line = json!({"method": "session/update", "params": {"sessionId": "s", "update": update}}).to_string();
-            acp(line.as_bytes()).unwrap().of.kept()
+            acp(line.as_bytes()).and_then(words).unwrap().of.kept()
         };
         assert!(of(Some("one")) == of(Some("one")));
         assert!(of(Some("one")) != of(Some("two")));
