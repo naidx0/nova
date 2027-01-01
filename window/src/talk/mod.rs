@@ -9,6 +9,8 @@ pub mod crew;
 pub use crew::Watched;
 pub use passed::chosen_blocks;
 #[cfg(test)]
+mod at_end_tests;
+#[cfg(test)]
 mod beat_tests;
 #[cfg(test)]
 mod did_tests;
