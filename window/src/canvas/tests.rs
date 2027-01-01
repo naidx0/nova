@@ -1177,7 +1177,7 @@ fn the_file_follows_the_name_that_the_person_gives() {
 
     // Somebody has that name already: theirs stays, and ours too.
     std::fs::write(work.join("Taken.canvas.stx"), "theirs").unwrap();
-    s.window.nova.act(|d| d.rename(thing, "Taken"));
+    s.window.nova.act(|d| d.rename(thing, "Chosen"));
     s.run(300.0);
     draws(&mut s, "Box", (200.0, 460.0), (380.0, 520.0));
     holds(&mut s, &new, 4);
@@ -1465,7 +1465,7 @@ fn every_key_of_the_drawing_is_in_one_list() {
     draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
     s.press(".canvas-zoom");
     s.run(100.0);
-    chooses(&mut s, "All keys");
+    chooses(&mut s, "Keyboard shortcuts");
     assert_eq!(s.all(".canvas-keys").len(), 1);
     let line = s.all(".canvas-keys .settings-line")[1];
     s.press_with(line, PointerButton::Primary);
@@ -1728,7 +1728,7 @@ fn what_an_agent_writes_outside_of_the_frame_is_said_and_comes_back() {
     assert!(quiet(&s), "on the frame it may");
     writes(&[ship]);
     s.until("it is said", |s| !quiet(s));
-    assert!(s.text().contains("Changed outside of the frame"));
+    assert!(s.text().contains("Changed outside the frame"));
     s.press(&format!("#stray-undo-{talk}"));
     s.until("it is as before", |_| how(ship) == 1.0);
     assert_eq!((how(pay), quiet(&s)), (0.5, true), "and what it did on the frame stays");
@@ -2192,7 +2192,7 @@ fn a_change_that_is_proposed_is_taken_or_left() {
     undoes(&mut s.window.nova);
     s.until("it is there again", |s| s.all(".canvas-decides").len() == 1);
 
-    let take = s.all(".canvas-decides .act").into_iter().find(|it| s.window.ui.text_content(*it) == "Take").unwrap();
+    let take = s.all(".canvas-decides .act").into_iter().find(|it| s.window.ui.text_content(*it) == "Apply").unwrap();
     s.press_with(take, PointerButton::Primary);
     s.until("it is drawn", |s| has(s, "Card") && has(s, "Done") && !has(s, "Ship") && !has(s, "Pay"));
     assert!(s.all(".canvas-decides").is_empty() && s.all(".canvas-sketch .cv").is_empty());
@@ -2364,7 +2364,9 @@ fn a_drawing_is_saved_as_a_png() {
     assert_eq!(std::fs::read_dir(&work).unwrap().count(), before);
     let (_, then) = ask(&mut s);
     then(&mut s.window.nova, vec![work.join("nowhere").join("it.png")]);
-    s.until("it says why", |s| s.window.nova.note().is_some_and(|it| it.contains("cannot be saved")));
+    s.until("it says why", |s| {
+        s.window.nova.note().is_some_and(|it| it.contains("was restored but still can't be saved:"))
+    });
 }
 
 /// Whoever comes from Windows presses Ctrl+Y and whoever comes from a Mac or from Figma Ctrl+Shift+Z. On a Mac there is only
@@ -3026,7 +3028,7 @@ fn what_is_chosen_becomes_a_set() {
         s.run(600.0);
         s.press(".canvas-beside [aria-label=\"What else\"]");
         s.run(100.0);
-        chooses(&mut s, "Save as a set");
+        chooses(&mut s, "Save as shape set");
         let path = nova_model::plugs::sets::own(&s.window.nova.data).join(format!("{file}.canvas.stx"));
         s.until("its file", |_| lies(&path).is_some());
         let set = Doc::new(lies(&path).unwrap());
@@ -3356,8 +3358,8 @@ fn a_drawing_stays_when_its_file_cannot_be_read_any_more() {
         let stays = |s: &Screen| said(s, "The drawing stays here, and Nova goes on trying.");
         s.until("it was looked at", |s| !stands(s) || stays(s).is_some());
         assert!(stands(&s), "the sheet is gone: {}", s.text());
-        let why = if folder { "a file stands where its folder should be" } else { "a folder stands in its place" };
-        let why = format!("cannot be saved: {why}. Nova goes on trying.");
+        let why = if folder { "a file has the same name as its folder" } else { "a folder has the same name" };
+        let why = format!("still can't be saved: {why}. Nova keeps trying.");
         s.until("it is said why", |s| s.window.nova.note().is_some_and(|it| it.ends_with(&why)));
         assert!(stays(&s) < said(&s, &why), "{:?}", s.window.nova.notes);
 
@@ -3553,14 +3555,14 @@ fn what_the_disk_refused_is_there_at_the_next_start_and_goes_on() {
         assert!(copy.exists());
         s.until("it is shown", |s| by_name(&s.window.ui, thing).is_some());
         assert_eq!(count(&s), 2, "{}", s.text());
-        s.until("it is said", |s| s.window.nova.note().is_some_and(|it| it.contains("Nova goes on trying")));
+        s.until("it is said", |s| s.window.nova.note().is_some_and(|it| it.contains(". Nova keeps trying.")));
     }
     for says in &*told.borrow() {
         assert!(
             says.starts_with("The drawing “Drawing” could not be saved: a file stands where its folder should be"),
             "{says}"
         );
-        assert!(says.ends_with("It comes back at the next start."), "{says}");
+        assert!(says.ends_with("It comes back when Nova restarts."), "{says}");
     }
     // One of theirs is new meanwhile, and they moved the one that was there.
     let away = work.with_extension("away").join("Drawing.canvas.stx");
@@ -3849,7 +3851,7 @@ fn a_drawing_whose_file_became_something_else_goes_on_beside_it() {
         }
         let (to, many) = (work.join("Drawing 3.canvas.stx"), 1 + usize::from(draws_on));
         s.until("it is said", |s| {
-            let says = "Something else was written into Drawing's file, so your drawing goes on as Drawing 3.";
+            let says = "Drawing was changed by another app. Your version was saved as Drawing 3.";
             s.window.nova.note() == Some(says)
         });
         holds(&mut s, &to, many);
@@ -3973,7 +3975,7 @@ fn both_copies_get_there(refused: bool, joined: bool) {
     let gone = refused.then(|| Gone::file(&file));
     let mut s = s.again();
     if let Some(gone) = gone {
-        s.until("it is refused", |s| s.window.nova.note().is_some_and(|it| it.contains("Nova goes on trying")));
+        s.until("it is refused", |s| s.window.nova.note().is_some_and(|it| it.contains(". Nova keeps trying.")));
         lives(&mut s, 1_000);
         gone.back();
     }

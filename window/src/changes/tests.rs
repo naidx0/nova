@@ -219,7 +219,7 @@ fn what_a_helper_changed_in_its_own_copy_is_looked_at_taken_over_or_thrown_away(
         .filter_map(|it| Some(s.window.ui.attr(it, "title")?.text()?.into_owned()))
         .collect::<String>();
     assert!(
-        told.contains("In its own copy of the project, under 1 MB. The .env of the project is not in it."),
+        told.contains("In a separate copy of the project, under 1 MB. The .env of the project is not in it."),
         "{told}"
     );
     let ends: Vec<_> = s.all(".helper-acts").into_iter().map(|it| s.rect(it)).map(|it| it[0] + it[2]).collect();
@@ -240,7 +240,7 @@ fn what_a_helper_changed_in_its_own_copy_is_looked_at_taken_over_or_thrown_away(
     s.press("[aria-label=\"Take over what Tests changed\"]");
     let undo = "[aria-label=\"Take what Tests changed out of the project again\"]";
     s.until("it is in the project", |s| {
-        pay().contains("?? 0") && s.each(".helper").concat().contains("1 file in the project now")
+        pay().contains("?? 0") && s.each(".helper").concat().contains("1 file applied")
     });
     s.press(undo);
     s.until("it is out again", |s| !pay().contains("?? 0") && s.each(".helper").concat().contains("1 file changed"));
@@ -258,7 +258,7 @@ fn what_a_helper_changed_in_its_own_copy_is_looked_at_taken_over_or_thrown_away(
     // Its block in the talk has a line for each too, and folds by itself. Those over the box are the ones that are asked about.
     assert_eq!(s.all(".crew-list .helper").len(), 2);
     s.press(throws);
-    s.choose("Throw away what it changed");
+    s.choose("Discard its changes");
     s.until("it is gone", |s| s.all(".crew-list .helper").len() == 1);
     s.run(400.0);
     assert!(!pay().contains("open(true)"), "{}", pay());
@@ -423,7 +423,7 @@ fn what_came_with_another_branch_is_one_line_and_no_work_of_the_agent() {
     s.to_changes("pay.ts");
     s.until("the change", |s| quiet(s, thing) && !s.all(".ch-head").is_empty());
     assert_eq!(s.all(".ch-head").len(), 1, "{}", s.says(".changes"));
-    assert_eq!(s.says(".ch-came"), "60 files came with another branch");
+    assert_eq!(s.says(".ch-came"), "60 files from another branch");
     s.in_all_looks("came-with-another-branch");
 }
 
@@ -824,7 +824,13 @@ fn a_reason_that_is_pressed_has_only_its_lines() {
     // Who else wrote is said where one looks at it.
     let third = s.all(".ch-step")[2];
     s.press_with(third, PointerButton::Primary);
-    assert!(s.says(".ch-story").contains("It did not say so"), "{}", s.says(".ch-story"));
+    assert!(
+        s.says(".ch-story").contains(
+            "Changed while the agent was working, but not reported by it. Could be a command, you, or another app."
+        ),
+        "{}",
+        s.says(".ch-story")
+    );
     // The menu of all files goes to the lines, whatever the step.
     presses(&mut s, "files", thing);
     s.choose("price.ts");
@@ -885,7 +891,7 @@ fn a_word_on_a_line_goes_with_my_next_words_and_the_answer_is_read_with_the_rest
     s.run(48.0);
     let quote = "src/pay.ts, line 24\n+   const done = await charge(cart.total, { id: cart.payment })";
     assert_eq!(words(&s, thing), [(quote.to_owned(), "What if the cart is empty?".to_owned())]);
-    assert_eq!(s.says(".ch-word"), "What if the cart is empty?Sent to the agent with your next words");
+    assert_eq!(s.says(".ch-word"), "What if the cart is empty?Sent to the agent with your next message");
     assert_eq!(s.window.ui.focused(), s.window.ui.get_element_by_id(&page_id(thing)), "one reads on");
     // The same number goes on with it, and Escape leaves it as it was.
     let it = number(&s, "id: cart.payment");
@@ -991,7 +997,7 @@ fn a_word_whose_line_is_gone_stands_under_the_name_of_its_file() {
     s.until("the new line", |s| quiet(s, thing) && heard(s).iter().any(|it| it.contains("id: 7")));
     assert_eq!(
         s.says(".ch-word"),
-        "Why here?src/pay.ts, line 24. Sent to the agent with your next words",
+        "Why here?src/pay.ts, line 24. Sent to the agent with your next message",
         "in {}",
         s.says(".changes")
     );
@@ -1048,7 +1054,7 @@ fn one_writes_on_several_lines_by_pulling_or_with_shift_or_by_key() {
     assert_eq!(lines(&mut s), three);
     // And without a pointer: arrows to the part, Shift and arrows for its lines, Space.
     presses(&mut s, "span", thing);
-    s.choose("Not committed");
+    s.choose("Uncommitted");
     did(&mut s, thing, ALL);
     s.key(Key::Down, NONE);
     s.key(Key::Char(' '), NONE);
@@ -1372,8 +1378,8 @@ fn an_older_job_shows_that_one_and_its_file_comes_into_sight() {
     assert_eq!(files, ["src/pay.ts", "src/payment.ts", "made.log"]);
     // Somebody else writes there, and it shows once the window is in front again.
     fs::write(work.join("last.ts"), "two\n").unwrap();
-    assert_eq!(menu(&mut s, thing, "span"), ["This turn", "Last turn", "Not committed", "Branch"]);
-    s.choose("Not committed");
+    assert_eq!(menu(&mut s, thing, "span"), ["This turn", "Last turn", "Uncommitted", "Branch"]);
+    s.choose("Uncommitted");
     s.until("all that is not committed", |s| quiet(s, thing) && pane(s, thing).files().len() == 5);
     fs::write(work.join("new.ts"), "three\n").unwrap();
     super::back(&mut s.window.nova);
@@ -1596,7 +1602,7 @@ fn why_a_check_failed_stands_there_goes_to_the_agent_and_it_runs_again() {
     assert!(!s.says(".ch-check").contains("ok 2 price"));
     does(&mut s, "See it");
     assert_eq!(s.window.nova.went, [JOB_PAGE]);
-    does(&mut s, "Give it to the agent");
+    does(&mut s, "Ask agent to fix");
     let has = |s: &Screen, words: &str| s.all(".bubble").iter().any(|it| s.window.ui.text_content(*it).contains(words));
     // While it answers the talk goes along with its end, away from what is scrolled to.
     s.until("the agent has it", |s| has(s, "> ok 1 price") && s.window.nova.desk.running().is_empty());
@@ -1612,7 +1618,7 @@ fn why_a_check_failed_stands_there_goes_to_the_agent_and_it_runs_again() {
     s.until("the agent has all of it", |s| has(s, "> ok 1 price") && has(s, "> expected 1 payment, got 2"));
     assert!(!has(&s, "Why is the id made"), "only this one was given");
     assert_eq!(went(&s), "", "nothing goes out without a press");
-    does(&mut s, "Run again");
+    does(&mut s, "Rerun");
     s.until("it runs", |s| {
         quiet(s, thing) && s.all(".ch-check").is_empty() && s.says(".ch-page .ch-pull").contains("2 checks running")
     });
@@ -1712,7 +1718,7 @@ fn checks_that_end_show_by_themselves_and_a_silence_takes_nothing_away() {
     change(&s, "\"data\":{}", "\"data\":{},\"does\":\"out\"");
     s.jump(21.0);
     s.until("why not", |s| {
-        s.says(".ch-page .ch-pull").contains("This is from before. The program gh is not signed in.")
+        s.says(".ch-page .ch-pull").contains("May be out of date. The program gh is not signed in.")
     });
     assert!(s.says(".ch-page .ch-pull").contains("Pay once") && s.all(".ch-page .ch-talk").len() == 3);
 }
@@ -1725,7 +1731,7 @@ fn a_long_push_makes_few_more_rows_than_one_sees() {
     s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     menu(&mut s, thing, "span");
-    s.choose("Not committed");
+    s.choose("Uncommitted");
     s.until("all that is not committed", |s| {
         quiet(s, thing) && pane(s, thing).files().iter().any(|f| f.path == "prices.ts")
     });
@@ -1743,7 +1749,7 @@ fn a_long_change_is_scrolled_in_time() {
     s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     menu(&mut s, thing, "span");
-    s.choose("Not committed");
+    s.choose("Uncommitted");
     s.until("all that is not committed", |s| {
         quiet(s, thing) && pane(s, thing).files().iter().any(|f| f.path == "prices.ts")
     });
@@ -1788,7 +1794,7 @@ fn a_comparison_that_nobody_looks_at_keeps_the_lines_that_one_comes_back_to() {
     s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     menu(&mut s, thing, "span");
-    s.choose("Not committed");
+    s.choose("Uncommitted");
     s.until("all that is not committed", |s| {
         quiet(s, thing) && pane(s, thing).files().iter().any(|f| f.path == "prices.ts")
     });
@@ -1836,7 +1842,7 @@ fn a_comparison_whose_computer_is_away_keeps_its_lines_and_says_which_come_later
         s.to_changes("");
         did(&mut s, thing, ALL);
         menu(&mut s, thing, "span");
-        s.choose("Not committed");
+        s.choose("Uncommitted");
         s.until("all that is not committed", |s| {
             quiet(s, thing) && pane(s, thing).files().iter().any(|f| f.path == "prices.ts")
         });
@@ -1947,7 +1953,7 @@ fn many_files_open_in_time() {
     s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     menu(&mut s, thing, "span");
-    s.choose("Not committed");
+    s.choose("Uncommitted");
     s.until("the look at all that is not committed", |s| quiet(s, thing));
     let page = s.one(".ch-page");
     let (x, y) = s.middle(page);
@@ -2077,7 +2083,7 @@ fn pictures_of_the_copies() {
     s.still("copies-narrow");
     s.press("[aria-label=\"Take over what Tests changed\"]");
     s.watch();
-    s.until("it is there", |s| s.each(".helper").concat().contains("1 file in the project now"));
+    s.until("it is there", |s| s.each(".helper").concat().contains("1 file applied"));
     assert!(s.each(".helper").concat().contains("report.txt lies only in its copy"));
     for width in [900, 1440] {
         s.window.ui.set_viewport(width as f32, 900.0, 2.0);
@@ -2284,7 +2290,7 @@ fn pictures_of_the_worst() {
     s.until("the last turn", |s| quiet(s, thing));
     s.window.ui.set_viewport(1000.0, 800.0, 2.0);
     presses(&mut s, "span", thing);
-    s.choose("Not committed");
+    s.choose("Uncommitted");
     s.until("all of it", |s| quiet(s, thing) && pane(s, thing).files().len() == 6);
     for name in ["Customer", "\u{4ed8}"] {
         s.until(name, |s| quiet(s, thing));
@@ -2543,7 +2549,7 @@ fn a_long_branch_leaves_every_other_word_whole() {
     s.to_changes("pay.ts");
     s.until("the last turn", |s| quiet(s, thing));
     presses(&mut s, "span", thing);
-    s.choose("Not committed");
+    s.choose("Uncommitted");
     s.until("all of it", |s| quiet(s, thing) && !s.all(".ch-message").is_empty());
     for wide in [1440.0, 1000.0, 860.0] {
         s.window.ui.set_viewport(wide, 800.0, 1.0);
@@ -2810,7 +2816,7 @@ fn a_plan_ends_with_one_line_for_all_its_steps_and_is_read_and_committed_as_one(
     s.run(600.0);
     assert_eq!(s.all(".proof-line").len(), 1, "no step says it for itself any more: {}", s.text());
     let line = s.says(".proof-line");
-    for says in ["49 tests passed", "in 2 files", "and 1 file that others may have changed"] {
+    for says in ["49 tests passed", "in 2 files", "and 1 file that may have been changed by others"] {
         assert!(line.contains(says), "{says}: {line}");
     }
     s.shot("plan-through");

@@ -248,7 +248,7 @@ fn gone(nova: &mut Nova, thing: ThingId, id: Uuid) {
             all.all.remove(&thing);
             all.became.insert((thing, by), Became::Lost);
         });
-        nova.tell("The change does not fit any more");
+        nova.tell("The drawing changed, so this suggestion no longer applies");
     }
 }
 
@@ -332,7 +332,7 @@ pub fn takes(nova: &mut Nova, thing: ThingId) {
             }
             Err(why) => hand(doc, move |n| {
                 changes(n, |all| _ = all.became.insert(of, Became::Lost));
-                n.tell(format!("The change does not fit any more. {why}"));
+                n.tell(format!("The drawing changed, so this suggestion no longer applies. {why}"));
             }),
         }
     });
@@ -443,7 +443,7 @@ pub fn leaves(nova: &mut Nova, thing: ThingId) {
         all.became.insert((thing, it.by), Became::Left);
         all.left = Some((thing, it));
     });
-    nova.tell_undo("The drawing stays as it was", |n| {
+    nova.tell_undo("Change discarded", |n| {
         changes(n, |all| {
             if let Some((thing, it)) = all.left.take() {
                 all.forgets((thing, it.by));
@@ -465,10 +465,10 @@ pub fn became(nova: &Nova, talk: ThingId) -> Vec<Along> {
             let (mut says, mut tells) = (vec![], vec![]);
             if let Some(it) = its.became.get(&(from, talk)) {
                 let (short, long) = match it {
-                    Became::Taken => ("taken", "was taken"),
+                    Became::Taken => ("applied", "was taken"),
                     Became::Undone => ("undone", "was taken and then undone, so nothing of it is there"),
-                    Became::Left => ("left", "was left, so the drawing stays as it was"),
-                    Became::Lost => ("lost", "did not fit the drawing any more and is gone"),
+                    Became::Left => ("discarded", "was left, so the drawing stays as it was"),
+                    Became::Lost => ("no longer applies", "did not fit the drawing any more and is gone"),
                 };
                 says.push(format!("Change {short}"));
                 tells.push(format!("Your change for the drawing \"{name}\" {long}."));
@@ -522,11 +522,11 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, talk: ThingId) -> NodeI
         <div class="also-place">
             for (thing, name, what) in all.iter().map(|(thing, it)| (thing.id, thing.name.clone(), it.name.clone())), key = thing.0 {
                 <div class="also">
-                    <span class="also-on">{format!("A change for {name}")}</span>
+                    <span class="also-on">{format!("Suggested change to {name}")}</span>
                     <span class="also-says fades" title={what.clone()}>{&what}</span>
-                    if !seen(thing) { <button class="act bare" aria-label={format!("Show the change for {name}")} on:click={press(move |n| n.act(|d| d.view_beside(talk, View::Thing(thing))))}>"Show"</button> }
-                    <button id={format!("take-{thing}")} class="act bare" aria-label={format!("Take the change for {name}")} on:click={press(move |n| { takes(n, thing); n.focus_box(); })}>"Take"</button>
-                    <button id={format!("leave-{thing}")} class="act bare" aria-label={format!("Leave the change for {name}")} on:click={press(move |n| { leaves(n, thing); n.focus_box(); })}>"Leave"</button>
+                    if !seen(thing) { <button class="act bare" aria-label={format!("Show the change to {name}")} on:click={press(move |n| n.act(|d| d.view_beside(talk, View::Thing(thing))))}>"Show"</button> }
+                    <button id={format!("take-{thing}")} class="act bare" aria-label={format!("Apply the change to {name}")} on:click={press(move |n| { takes(n, thing); n.focus_box(); })}>"Apply"</button>
+                    <button id={format!("leave-{thing}")} class="act bare" aria-label={format!("Discard the change to {name}")} on:click={press(move |n| { leaves(n, thing); n.focus_box(); })}>"Discard"</button>
                 </div>
             }
             {|doc: &mut Document, at| super::strays::line(doc, at, nova, talk)}

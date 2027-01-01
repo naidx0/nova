@@ -894,7 +894,7 @@ fn where_one_only_looks_the_letters_stay_and_nothing_is_pasted() {
         let all = s.all(".pop:not(.closing) .mi");
         assert!(all.len() >= 5, "how large one sees it");
         let says = |it: &NodeId| s.window.ui.text_content(*it);
-        all.into_iter().filter(|it| ["Handwriting", "Plain letters"].contains(&says(it).trim())).collect()
+        all.into_iter().filter(|it| ["Handwritten font", "Normal font"].contains(&says(it).trim())).collect()
     }
     let words = stencil_ui::ClipboardData { text: Some("Later".into()), ..Default::default() };
     let (mut s, work) = begun();
@@ -985,7 +985,7 @@ fn by_hand_is_a_choice_of_the_drawing() {
     let look = |s: &Screen| view(s).editor().doc().meta().look;
     assert_eq!(look(&s), Look::Clean);
     let was = view(&s).editor().doc().snapshot();
-    for (says, to) in [("Handwriting", Look::Sketch), ("Plain letters", Look::Clean)] {
+    for (says, to) in [("Handwritten font", Look::Sketch), ("Normal font", Look::Clean)] {
         let zoom = s.one(".canvas-zoom");
         s.press_with(zoom, PointerButton::Primary);
         s.run(100.0);
