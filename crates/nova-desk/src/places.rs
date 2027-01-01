@@ -91,12 +91,16 @@ pub enum View {
     /// it, its address is only with the window, and it is neither kept nor opened again.
     #[serde(skip)]
     Allow(ServerId),
+    /// What the person has connected, and what they could. It belongs to no session. An older window does not know it, so it is
+    /// never kept.
+    #[serde(skip)]
+    Connections,
 }
 
 impl View {
     pub fn thing(self) -> Option<ThingId> {
         match self {
-            Self::Control | Self::Usage | Self::Allow(_) => None,
+            Self::Control | Self::Usage | Self::Connections | Self::Allow(_) => None,
             Self::New(t)
             | Self::Thing(t)
             | Self::Plan(t)
@@ -401,6 +405,9 @@ pub struct Tab {
     /// The same, for as long as it is closed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) by_itself: bool,
+    /// The tab with the page that opened this one. Only as long as this window lives.
+    #[serde(skip)]
+    from: Option<TabId>,
 }
 
 impl Tab {
@@ -932,6 +939,7 @@ impl Places {
             closed: None,
             tidied: false,
             by_itself: false,
+            from: None,
         };
         self.tabs.insert(here.unwrap_or(self.tabs.len()), tab);
         self.go(id);
@@ -1121,6 +1129,7 @@ impl Places {
                     closed: None,
                     tidied: false,
                     by_itself: false,
+                    from: None,
                 });
                 self.used.push(id);
                 self.reorder(id, if let Onto::Strip(before) = onto { before } else { None });
@@ -1261,6 +1270,7 @@ impl Places {
                 closed,
                 tidied: false,
                 by_itself: false,
+                from: None,
             },
         );
     }
@@ -1460,22 +1470,37 @@ impl Places {
         self.tabs.insert(to, tab);
     }
 
-    /// The empty page is that thing now, and a tab that was only this page stands where such things do.
+    /// The tab with this page stands right of the one whose page opened it, behind all that came from there before.
+    pub fn stands_beside(&mut self, new: View, opener: View) {
+        let id_of = |it: &Self, view| it.tab_of(view).filter(|t| t.strip == Strip::Browser).map(|t| t.id);
+        let Some((new, opener)) = id_of(self, new).zip(id_of(self, opener)).filter(|(new, opener)| new != opener)
+        else {
+            return;
+        };
+        let mut family = vec![opener];
+        let after = self.tabs.iter().skip_while(|t| t.id != opener).skip(1);
+        let before = after.filter(|t| t.id != new).find(|t| {
+            let is_one = t.from.is_some_and(|it| family.contains(&it));
+            family.extend(is_one.then_some(t.id));
+            !is_one
+        });
+        let before = before.map(|t| t.id);
+        self.reorder(new, before);
+        self.tab_mut(new).into_iter().for_each(|t| t.from = Some(opener));
+    }
+
+    pub fn opened_by(&self, tab: TabId) -> Option<TabId> {
+        self.tabs.iter().find(|t| t.id == tab)?.from
+    }
+
+    /// The empty page is that thing now, and a tab that was only this page is on the side of such things. It stands between
+    /// the two sides, so it stays where it is.
     pub fn begun(&mut self, thing: ThingId, strip: Option<Strip>) {
         let new = View::New(thing);
-        let mut last = None;
-        for tab in self.every().filter(|t| t.tree.any(&|v| v == new)) {
-            if let Some(strip) = strip.filter(|_| tab.is_only(new)) {
-                if strip == Strip::Browser && tab.strip != strip {
-                    last = Some(tab.id);
-                }
-                tab.strip = strip;
-            }
+        if let Some(strip) = strip {
+            self.every().filter(|tab| tab.is_only(new)).for_each(|tab| tab.strip = strip);
         }
         self.becomes(new, View::Thing(thing));
-        if let Some(id) = last {
-            self.reorder(id, None);
-        }
     }
 
     /// Where this one stands is that one now.
@@ -1510,7 +1535,10 @@ impl Places {
 
     /// As it is written down.
     pub fn kept(&self) -> Cow<'_, Self> {
-        let goes = |view| matches!(view, View::Trace(_) | View::Helpers(_) | View::Inbox(_)) || is_allow(view);
+        // One that has no word for the disk would take all others with it.
+        let goes = |view| {
+            matches!(view, View::Trace(_) | View::Helpers(_) | View::Inbox(_) | View::Connections) || is_allow(view)
+        };
         let any = self.tabs.iter().chain(self.closed.iter().map(|it| &it.1)).any(|tab| tab.tree.any(&goes));
         if !any {
             return Cow::Borrowed(self);

@@ -25,6 +25,8 @@ struct Post {
     marked: std::collections::BTreeMap<usize, bool>,
     /// Nobody can reach it.
     away: bool,
+    /// It does not know how to say by itself that something came.
+    silent: bool,
     /// It is Gmail: its number, whether it is important there, and in which category it lies.
     marks: Vec<(usize, bool, String)>,
     /// Which conversation a letter is in, by something that stands in it.
@@ -39,6 +41,8 @@ struct Post {
     refuses: Vec<String>,
     /// So long it thinks about a letter before it takes it.
     thinks: Duration,
+    /// It says nothing of the head of a letter until it may.
+    holds: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -100,6 +104,16 @@ impl PostOffice {
         self.post().read = many;
     }
 
+    /// They have read this one somewhere else.
+    pub fn reads_one(&self, number: usize) {
+        self.post().marked.insert(number, true);
+    }
+
+    /// It only answers, and never says anything by itself.
+    pub fn is_silent(&self) {
+        self.post().silent = true;
+    }
+
     /// The numbers of those in the inbox that are read.
     pub fn is_read(&self) -> Vec<usize> {
         let post = self.post();
@@ -139,6 +153,10 @@ impl PostOffice {
 
     pub fn thinks(&self, long: Duration) {
         self.post().thinks = long;
+    }
+
+    pub fn holds(&self, holds: bool) {
+        self.post().holds = holds;
     }
 
     /// Whoever writes to this address hears that nobody lives there.
@@ -298,6 +316,49 @@ impl Post {
     }
 }
 
+/// What a mail server says of the parts of a letter.
+fn structure(part: &mail_parser::MessagePart<'_>) -> String {
+    let quoted = |it: &str| format!("\"{}\"", it.replace('\\', "\\\\").replace('"', "\\\""));
+    let (kind, sub) = part.content_type().map_or(("text".into(), "plain".into()), |it| {
+        (it.ctype().to_owned(), it.subtype().unwrap_or_default().to_owned())
+    });
+    if part.is_multipart() {
+        let all: String = part.children().map(|it| structure(&it)).collect();
+        return format!("({all} {} NIL NIL NIL)", quoted(&sub));
+    }
+    let id = part.content_id().map_or("NIL".into(), |it| quoted(&format!("<{it}>")));
+    let how = quoted(part.content_transfer_encoding().unwrap_or("7BIT"));
+    let size = part.raw_body().len();
+    let place = part.content_disposition().map_or("NIL".into(), |it| {
+        let name = part.attachment_name().map_or("NIL".into(), |it| format!("(\"FILENAME\" {})", quoted(it)));
+        format!("({} {name})", quoted(it.ctype()))
+    });
+    let more = if kind == "text" { " 1" } else { "" };
+    format!("({} {} NIL {id} NIL {how} {size}{more} NIL {place} NIL)", quoted(&kind), quoted(&sub))
+}
+
+/// These bytes of a letter, as `BODY[...]` names them.
+fn section(letter: &str, what: &str) -> Vec<u8> {
+    let Some(read) = mail_parser::MessageParser::default().parse(letter.as_bytes()) else { return vec![] };
+    let root = read.root_part();
+    let (path, head) = match what {
+        "" => return letter.into(),
+        "HEADER" => return root.raw_headers().into(),
+        what => what.strip_suffix(".MIME").map_or((what, false), |it| (it, true)),
+    };
+    let mut at = root;
+    for n in path.split('.') {
+        if !at.is_multipart() {
+            continue;
+        }
+        let Some(next) = n.parse::<usize>().ok().and_then(|n| at.children().nth(n.checked_sub(1)?)) else {
+            return vec![];
+        };
+        at = next;
+    }
+    if head { at.raw_headers().into() } else { at.raw_body().into() }
+}
+
 fn imap(mut wire: TcpStream, post: &Mutex<Post>) -> io::Result<()> {
     let mut lines = BufReader::new(wire.try_clone()?);
     write!(wire, "* OK Pretend\r\n")?;
@@ -361,8 +422,44 @@ fn imap(mut wire: TcpStream, post: &Mutex<Post>) -> io::Result<()> {
             let era = if folder == "all" || folder == "Archive" { 8 } else { lock(post).era };
             write!(wire, "* {} EXISTS\r\n* OK [UIDVALIDITY {era}] ok\r\n", lock(post).folder(&folder).len())?;
             write!(wire, "{tag} OK [READ-ONLY] looked\r\n")?;
-        } else if what == "CAPABILITY" && lock(post).is_gmail() {
-            write!(wire, "* CAPABILITY IMAP4rev1 X-GM-EXT-1\r\n{tag} OK those\r\n")?;
+        } else if what == "CAPABILITY" {
+            let more = {
+                let post = lock(post);
+                [(" IDLE", !post.silent), (" X-GM-EXT-1", post.is_gmail())]
+            };
+            let more: String = more.iter().filter(|it| it.1).map(|it| it.0).collect();
+            write!(wire, "* CAPABILITY IMAP4rev1{more}\r\n{tag} OK those\r\n")?;
+        } else if what == "IDLE" && !lock(post).silent {
+            write!(wire, "+ idling\r\n")?;
+            // On Windows only the handle that is read keeps to it, and not another one of the same line.
+            lines.get_ref().set_read_timeout(Some(Duration::from_millis(10)))?;
+            let is = || {
+                let post = lock(post);
+                (post.letters.len(), post.marked.clone())
+            };
+            let mut had = is();
+            let mut ends = String::new();
+            while !ends.ends_with('\n') {
+                match lines.read_line(&mut ends) {
+                    Ok(0) => return Ok(()),
+                    Ok(_) => break,
+                    Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
+                    Err(e) => return Err(e),
+                }
+                if lock(post).away {
+                    return Ok(());
+                }
+                let now = is();
+                if now.0 != had.0 {
+                    write!(wire, "* {} EXISTS\r\n", now.0)?;
+                }
+                if now.1 != had.1 {
+                    write!(wire, "* 1 FETCH (FLAGS (\\Seen))\r\n")?;
+                }
+                had = now;
+            }
+            lines.get_ref().set_read_timeout(None)?;
+            write!(wire, "{tag} OK done\r\n")?;
         } else if let Some((which, name)) =
             what.strip_prefix("UID SEARCH UID ").and_then(|it| it.split_once(" X-GM-RAW \"category:"))
         {
@@ -448,7 +545,40 @@ fn imap(mut wire: TcpStream, post: &Mutex<Post>) -> io::Result<()> {
                 write!(wire, "* {number} FETCH (UID {number} {what} {{{}}}\r\n{head})\r\n", head.len())?;
             }
             write!(wire, "{tag} OK fetched\r\n")?;
+        } else if let Some(number) =
+            what.strip_prefix("UID FETCH ").and_then(|it| it.strip_suffix(" (UID BODYSTRUCTURE)"))
+        {
+            let letter = lock(post).folder(&folder).get(number.parse::<usize>().unwrap_or(0).wrapping_sub(1)).cloned();
+            let read = letter.as_ref().and_then(|it| mail_parser::MessageParser::default().parse(it.as_bytes()));
+            if let Some(it) = read {
+                write!(wire, "* {number} FETCH (UID {number} BODYSTRUCTURE {})\r\n", structure(&it.root_part()))?;
+            }
+            write!(wire, "{tag} OK fetched\r\n")?;
+        } else if let Some((number, section, from, many)) = what.strip_prefix("UID FETCH ").and_then(|it| {
+            let (number, rest) = it.split_once(" (UID BODY.PEEK[")?;
+            let (section, rest) = rest.strip_suffix(')')?.split_once(']')?;
+            let part = rest.strip_prefix('<').and_then(|it| it.strip_suffix('>')?.split_once('.'));
+            // All of several letters from their beginning goes as below.
+            if section.is_empty() && part.is_none_or(|it| it.0 == "0" && it.1 != "2097152") {
+                return None;
+            }
+            let (from, many) =
+                part.map_or((0, usize::MAX), |it| (it.0.parse().unwrap_or(0), it.1.parse().unwrap_or(0)));
+            Some((number, section, from, many))
+        }) {
+            let letter = lock(post).folder(&folder).get(number.parse::<usize>().unwrap_or(0).wrapping_sub(1)).cloned();
+            if let Some(it) = letter {
+                let all = self::section(&it, section);
+                let piece = &all[from.min(all.len())..from.saturating_add(many).min(all.len())];
+                write!(wire, "* {number} FETCH (UID {number} BODY[{section}] {{{}}}\r\n", piece.len())?;
+                wire.write_all(piece)?;
+                write!(wire, ")\r\n")?;
+            }
+            write!(wire, "{tag} OK fetched\r\n")?;
         } else if let Some(rest) = what.strip_prefix("UID FETCH ") {
+            while rest.contains("PEEK[HEADER]") && lock(post).holds {
+                thread::sleep(Duration::from_millis(5));
+            }
             for number in rest.split(' ').next().unwrap_or_default().split(',') {
                 let at = number.parse::<usize>().unwrap_or(0).wrapping_sub(1);
                 let letter = lock(post).folder(&folder).get(at).cloned();

@@ -259,7 +259,7 @@ fn high(nova: &Nova, id: ThingId, alike: &[bool]) -> (Option<u32>, f32) {
     (own, gap)
 }
 
-/// The pointer came into the list or left it: until then no row changes its place or its height.
+/// The pointer or the keys came into the list or left it: until then no row changes its place or its height.
 fn holds(nova: &mut Nova, held: bool) {
     let (mine, alike) = (nova.see::<Mine>(), nova.desk.away_alike());
     if held && mine.highs.is_empty() && nova.desk.lines() == Lines::Two {
@@ -361,7 +361,15 @@ impl Area for Left {
                 if lines.is_empty() && !tiles {
                     <button id="bring-empty" class="row" on:click={press(bring::open)}><i:{Icon::ArrowDown}/>{bring::NAME}</button>
                 }
-                <div class="list scrolls soft-end" on:keydown={|doc: &mut Document, ev: &mut Event| keys(doc, ev)}
+                <div class="list scrolls soft-end"
+                    on:keydown={|doc: &mut Document, ev: &mut Event| {
+                        crate::press::stands_by_key(doc, ev, holds);
+                        keys(doc, ev);
+                    }}
+                    on:focusin={|doc: &mut Document, ev: &mut Event| if doc.matches(ev.target, ":focus-visible") {
+                        crate::press::stands_by_key(doc, ev, holds);
+                    }}
+                    on:focusout={|doc: &mut Document, ev: &mut Event| crate::press::leaves_by_key(doc, ev)}
                     on:pointerenter={|doc: &mut Document, ev: &mut Event| crate::press::stands(doc, ev, holds)}
                     on:pointerleave={|doc: &mut Document, ev: &mut Event| leaves(doc, ev)}>
                     if matches!(lines.first(), Some(Line::One(_))) { <p class="head pins"><span>"Pinned"</span></p> }
@@ -776,13 +784,18 @@ fn page(doc: &mut Document, at: NodeId, nova: &Nova, tab: &Open, alike: bool) ->
     let (id, name) = (tab.id, tab.look.name);
     let live = tab.main.thing().filter(|it| pages::listens(nova, Some(*it)));
     let whose = tab.main.thing().filter(|_| alike).and_then(|it| pages::whose(nova, it));
-    let called = marks::listed(&[name, whose.as_deref().unwrap_or_default()]);
+    // One without a title is called like its site, and its address says that too: then the address is its one name.
+    let (name, whose) = match &whose {
+        Some(it) if it.starts_with(name) => (&**it, None),
+        it => (name, it.as_deref()),
+    };
+    let called = marks::listed(&[name, whose.unwrap_or_default()]);
     ui!(retain doc, at =>
         <div class="opened" class:on={tab.here} class:lives={live.is_some()}
             on:pointerdown={move |doc: &mut Document, ev: &mut Event| if ev.button == PointerButton::Auxiliary { hand(doc, move |n| top::close(n, id)) }}>
             <button id={format!("web-{id}")} class="opened-go" tabindex="-1" title={called.clone()} aria-label={marks::heard(nova, tab.main.thing(), &called, tab.look.sign)} aria-current={tab.here.then_some("page")}
                 on:click={press(move |n| leads(n, |d| d.go_tab(id)))}>
-                {|doc: &mut Document, at| top::sign(doc, at, nova, tab.main, tab.needs_you)}<span class="fades" class:grows={whose.is_none()}>{name}</span>if let Some(it) = &whose { <span class="opened-whose fades from-right">{it}</span> }
+                {|doc: &mut Document, at| top::sign(doc, at, nova, tab.main, tab.needs_you)}<span class="fades" class:grows={whose.is_none()}>{name}</span>if let Some(it) = whose { <span class="opened-whose fades from-right">{it}</span> }
             </button>
             if let Some(it) = live { {|doc: &mut Document, at| pages::live(doc, at, nova, Some(it))} }
             <button class="icon small opened-shut" tabindex="-1" aria-label={format!("Close {called}")} on:click={press(move |n| top::close(n, id))}><i:x/></button>
@@ -959,8 +972,8 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let same = entry.line.trim().trim_end_matches('.') == entry.name.trim().trim_end_matches('.');
     // The sign of its computer says that it is away, and nothing else does.
     let gone = entry.absent.as_ref().filter(|it| !it.engine);
-    let does =
-        if same || entry.line == state || gone.is_some() && entry.line == words::AWAY { "" } else { &*entry.line };
+    let says_it = |word: &str| gone.is_some_and(|it| it.word() == word);
+    let does = if same || entry.line == state || says_it(&entry.line) { "" } else { &*entry.line };
     let waits = nova.desk.waits_for(id);
     // The person's turn: the sign says how it stands, and the thing itself has the second line.
     let turn = !tile && !settled && matches!(sign, Sign::NeedsYou | Sign::New | Sign::Stopped);
@@ -968,8 +981,8 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let wants = nova_model::first_line(wants).trim();
     let wants = Some(wants).filter(|it| turn && !it.is_empty() && ![state, stands, entry.name].contains(it));
     let stands = if turn || sign == Sign::Waits { "" } else { stands };
-    let stands = if gone.is_some() && stands == words::AWAY { "" } else { stands };
-    let word = if gone.is_some() && word == words::AWAY { "" } else { word };
+    let stands = if says_it(stands) { "" } else { stands };
+    let word = if says_it(word) { "" } else { word };
     // What it asks, what went wrong and its last words say that themselves.
     let says = if wants.is_some() { "" } else { word };
     let stays = if pinned { "Pinned" } else { "" };
@@ -1036,7 +1049,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let far = |doc: &mut Document, at: NodeId, alone: bool| {
         ui!(retain doc, at => <span class="far" class:alone={alone}>
             if let Some(it) = gone {
-                if lines == Lines::Three { {|doc: &mut Document, at| signs::asleep(doc, at, it.made)} }
+                if lines == Lines::Three { {|doc: &mut Document, at| signs::asleep(doc, at, it.made, it.silent)} }
                 // Its sign alone does not say which of two that look the same it is, and a second line is never empty.
                 if two || alone && lines == Lines::Two { <span class="far-name">{&it.nick}</span> }
             } else { <i:{marks::computer(entry.made)}/><span class="far-name">{&entry.nick}</span> }
@@ -1137,7 +1150,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                     </span>
                 }
                 }
-                if let Some(it) = sleeps { <span class="moon">{|doc: &mut Document, at| signs::asleep(doc, at, it.made)}</span> }
+                if let Some(it) = sleeps { <span class="moon">{|doc: &mut Document, at| signs::asleep(doc, at, it.made, it.silent)}</span> }
             </button>
             if pages::listens(nova, Some(id)) { {|doc: &mut Document, at| pages::live(doc, at, nova, Some(id))} }
             if own && !naming && !tile {

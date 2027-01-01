@@ -20,6 +20,11 @@ fn mac(id: HostId) -> Host {
 
 /// Two sessions on a Mac Studio, one at work with two that help it and one that rests. Then it goes, `ago` before now.
 fn studio(ago: Ms) -> (Screen, ThingId, ThingId) {
+    goes(ago, false)
+}
+
+/// `silent`: it says nothing, its line only breaks, and a minute later there is none yet.
+fn goes(ago: Ms, silent: bool) -> (Screen, ThingId, ThingId) {
     let mut s = Screen::new();
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.until("agents", |s| s.all(".agents-come").is_empty());
@@ -50,11 +55,76 @@ fn studio(ago: Ms) -> (Screen, ThingId, ThingId) {
         d.go(View::Thing(one));
         d.hear(ROAD, Down::Items { thing: one, rev: 9, items: vec![], older: Some(false), anew: true });
         d.time(now - ago);
-        d.hear(ROAD, Down::Bye { words: nova_model::AWAY.into() });
+        d.hear(ROAD, Down::Bye { words: if silent { nova_model::COMING } else { nova_model::AWAY }.into() });
+        if silent {
+            d.time(now - ago + 60_000);
+        }
         d.time(now);
     });
     s.run(400.0);
     (s, one, two)
+}
+
+/// No line to it comes about, and nobody knows why. It may be awake, so no place says that it is away or asleep, and no sign of
+/// it has the small moon.
+#[test]
+fn of_a_computer_that_only_does_not_answer_nobody_says_that_it_is_away_or_asleep() {
+    let (mut s, works, rests) = goes(5 * 60_000 + 20_000, true);
+    let mut lacks = Lacks::default();
+    let looks = |lacks: &mut Lacks, s: &Screen, place: &str| {
+        let ui = &s.window.ui;
+        let mut all = vec![s.text()];
+        for name in ["title", "aria-label"] {
+            let said = |it| Some(ui.attr(it, name)?.text()?.to_string());
+            all.extend(s.all(&format!("[{name}]")).into_iter().filter_map(said));
+        }
+        lacks.so(place, all.iter().any(|it| it.to_lowercase().contains("not answering")), "nobody says it");
+        let no = ["is away", "Away", "asleep"];
+        let wrong: Vec<_> = no.iter().filter(|no| all.iter().any(|it| it.contains(**no))).collect();
+        lacks.so(place, wrong.is_empty(), (wrong, &all));
+        lacks.so(place, s.all(".gone-mark").is_empty(), "a moon");
+    };
+    s.watch();
+    s.until("those who help", |s| s.all(".helps").len() == 2);
+    s.run(400.0);
+    lacks.so("the line over the box", s.all(".talk-relay .gone-is").len() == 1, s.each(".talk-relay"));
+    looks(&mut lacks, &s, "a session");
+    for lines in [Lines::One, Lines::Two, Lines::Three] {
+        s.window.nova.act(|d| d.show_lines(lines));
+        s.over_nothing();
+        s.run(500.0);
+        s.over(s.one(&format!("#side-{rests}")));
+        s.run(900.0);
+        lacks.so("the card", s.all("#about .about-gone .gone-is").len() == 1, s.each("#about"));
+        looks(&mut lacks, &s, "the list and its card");
+    }
+    s.over_nothing();
+    s.window.nova.act_then_type(|d| d.view_beside(works, View::Helpers(works)));
+    s.run(500.0);
+    looks(&mut lacks, &s, "the page of helpers");
+
+    s.window.nova.act(|d| d.close_all());
+    s.run(300.0);
+    s.press("#new-tab");
+    s.run(500.0);
+    looks(&mut lacks, &s, "a new tab and the foot");
+    let thing = s.window.nova.desk.front().thing().unwrap();
+    let at = s.window.nova.desk.own_computers().iter().find(|it| it.1.road == Some(ROAD)).unwrap().0;
+    s.window.nova.act(|d| d.choose_computer(thing, at));
+    s.run(300.0);
+    s.press(".word-computer");
+    s.run(300.0);
+    let rows = s.each(".pop:not(.closing) .mi");
+    lacks.so("its menu", rows.iter().any(|it| it.contains("Studio") && it.contains("Not answering")), rows);
+    looks(&mut lacks, &s, "the menu of computers");
+    s.key(stencil_ui::Key::Escape, Default::default());
+
+    s.press("#connections");
+    s.run(500.0);
+    let row = s.each(".shop-yours .shop-line:has(.gone-is)");
+    lacks.so("its row in Connections", row.len() == 1 && row[0].contains("Not answering"), row);
+    looks(&mut lacks, &s, "Connections");
+    lacks.end();
 }
 
 /// What stands under the pointer on it: its own title, or that of the nearest thing around it.
@@ -357,7 +427,7 @@ fn the_pages_have_that_sign_too() {
 
     s.press("#connections");
     s.run(500.0);
-    let marks: Vec<_> = s.all(".plug-computer .gone-mark").into_iter().map(|it| s.seen(it)[2]).collect();
+    let marks: Vec<_> = s.all(".shop-line .gone-mark").into_iter().map(|it| s.seen(it)[2]).collect();
     lacks.so("the picture of that computer in Connections has the mark", marks.len() == 1 && marks[0] <= 9.0, marks);
     lacks.end();
 }

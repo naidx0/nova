@@ -10,32 +10,32 @@ fn unstable(steps: &str, plant: &str, stage: &str) {
     assert_eq!(out.status.code(), Some(2), "{log}");
     assert!(log.contains("FAIL silent"), "{log}");
     assert!(log.contains(&format!("player {stage} replay passed")), "{log}");
-    assert!(log.contains(&format!("check nova-play trace 17 host 36:2:0:Answer {plant}")), "{log}");
+    assert!(log.contains(&format!("check nova-play trace 17 host 36:2:0:StopCall {plant}")), "{log}");
     assert!(!String::from_utf8_lossy(&out.stdout).contains("minimal="));
 }
 
 #[test]
 fn two_matches_then_a_pass_are_never_a_short_incident() {
-    unstable("36:2:0:Answer", "mute-twice", "original");
+    unstable("36:2:0:StopCall", "mute-twice", "original");
 }
 
 #[test]
 fn a_candidate_that_passes_its_replay_stops_the_search() {
-    unstable("36:2:0:Answer,37:0:1:Move", "flicker", "candidate");
+    unstable("36:2:0:StopCall,37:0:1:Move", "flicker", "candidate");
 }
 
 #[test]
-fn a_press_survives_a_change_to_the_catalog_and_a_late_answer_has_a_notice() {
+fn a_press_survives_a_change_to_the_catalog_and_a_late_one_has_a_notice() {
     let play = |extra: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_nova-play"))
-            .args(["trace", "17", "host", "36:2:0:Answer"])
+            .args(["trace", "17", "host", "36:2:0:StopCall"])
             .args(extra)
             .output()
             .expect("trace replay")
     };
     let normal = play(&[]);
     assert!(normal.status.success(), "{}", String::from_utf8_lossy(&normal.stderr));
-    assert!(String::from_utf8_lossy(&normal.stdout).contains("tried host !Answer"));
+    assert!(String::from_utf8_lossy(&normal.stdout).contains("tried host !StopCall"));
     let hidden = play(&["mute"]);
     assert_eq!(hidden.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&hidden.stderr).contains("FAIL silent"));
@@ -44,7 +44,7 @@ fn a_press_survives_a_change_to_the_catalog_and_a_late_answer_has_a_notice() {
 
 #[test]
 fn a_one_off_failure_is_the_players_problem_and_keeps_both_results() {
-    unstable("36:2:0:Answer", "mute-once", "original");
+    unstable("36:2:0:StopCall", "mute-once", "original");
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn hides_no_fault(day: &str, step: &str, true_day: &str, faults: &[(&str, &str)]
 
 // The second window carries what the first computer learns, and is closed before the others hear of it.
 const LEARN: &str = "1:1:1:Remember";
-const OPEN: &str = "FAIL answer no proof of a closed turn";
+const OPEN: &str = "FAIL answer StopCall: no proof of a command that is over";
 const BEHIND: &str = "fell behind a memory carried by window";
 
 #[test]
@@ -133,6 +133,52 @@ fn a_dead_engine_hides_no_open_turn_and_no_silence() {
 #[test]
 fn a_dead_engine_hides_no_open_turn_from_the_phone() {
     hides_no_fault("host", "1:3:0:PhoneStopCall", "", &[("alive", OPEN)]);
+}
+
+const UNHEARD: &str = "its agent did not hear it once";
+
+/// The question stands there again. So the answer that was on its way holds, and its agent hears it once.
+#[test]
+fn an_answer_on_its_way_counts_once_after_a_new_start() {
+    let gone = ("over", "FAIL answer");
+    for step in ["1:2:0:Answer", "1:3:0:InboxPress", "1:3:0:InboxReply", "1:3:0:PhoneChoose", "1:3:0:PhonePicks"] {
+        hides_no_fault("host", step, "", &[gone, ("unheard", UNHEARD), ("twice", UNHEARD)]);
+    }
+}
+
+/// What is stopped is the work, not the program that did it before.
+#[test]
+fn a_stop_on_its_way_stops_what_went_on_after_a_new_start() {
+    for step in ["1:2:0:Stop", "1:3:0:PhoneStop", "1:3:0:InboxHalt"] {
+        hides_no_fault("host", step, "", &[("runs", "FAIL answer Stop: it was through")]);
+    }
+}
+
+#[test]
+fn a_message_taken_back_over_a_new_start_is_never_heard() {
+    for step in ["1:2:0:TakeBack", "1:3:0:PhoneTakeBack"] {
+        hides_no_fault("host", step, "", &[("twice", "it is neither taken back nor heard once")]);
+    }
+}
+
+#[test]
+fn a_message_sent_now_over_a_new_start_is_heard_once() {
+    for step in ["1:2:0:SendNow", "1:3:0:PhoneNow"] {
+        hides_no_fault("host", step, "", &[("unheard", UNHEARD), ("twice", UNHEARD)]);
+    }
+}
+
+/// What went on can be through before the press arrives. That one is refused, and its window says so.
+#[test]
+fn what_comes_too_late_after_a_new_start_is_refused_and_said() {
+    for verb in ["Stop", "TakeBack", "SendNow"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_nova-play"))
+            .args(["probe", "trace", "17", "host", &format!("1:2:0:{verb}"), "quick"])
+            .output()
+            .expect("a press that comes too late");
+        let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success() && log.contains(&format!("tried host !{verb}")), "{verb}: {log}");
+    }
 }
 
 #[test]

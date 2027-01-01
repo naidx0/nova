@@ -7,7 +7,8 @@ use crate::{
 };
 use nova_model::{
     Do, Down, Get, Gone, Half, HostId, Lent, No, NoCode, Outcome, PROTOCOL, Row, Since, StartId, Tail, ThingId, Up,
-    Yours, terminal::TerminalDown,
+    Yours,
+    terminal::{TerminalDown, TerminalUp},
 };
 use std::sync::Arc;
 use std::{
@@ -115,7 +116,13 @@ fn start<T: Send + 'static>(
 ) -> (mpsc::UnboundedSender<T>, mpsc::Receiver<Down>) {
     let (up, ups) = mpsc::unbounded_channel();
     let (downs, down) = mpsc::channel(256);
-    let hello = crate::Greeting::Hello { protocol: PROTOCOL, window: window.into(), short_times: true, changes: true };
+    let hello = crate::Greeting::Hello {
+        protocol: PROTOCOL,
+        window: window.into(),
+        short_times: true,
+        changes: true,
+        leaves_out: true,
+    };
     tasks::spawn(
         Client {
             road: Arc::new(road),
@@ -280,6 +287,12 @@ impl<R: Road, T: Send> Client<R, T> {
                     let (to, mut up, seen) = (self.address)(up);
                     let before = seen.is_some_and(|n| n != self.welcomes);
                     if before && matches!(&up, Up::Get { get, .. } if is_show(get)) {
+                        continue;
+                    }
+                    // The window says again what of this still counts.
+                    if before
+                        && let Up::Terminal { up: TerminalUp::Type { .. } | TerminalUp::Again { .. }, .. } = &up
+                    {
                         continue;
                     }
                     if to.is_none_or(|id| *self.kept.host.get_or_insert(id) == id) {

@@ -454,6 +454,35 @@ async fn a_relay_that_nobody_runs_does_not_answer_and_the_engine_hears_it_in_tim
     assert!(began.elapsed() < Duration::from_secs(10), "the engine has given up before");
 }
 
+/// Nobody waits three minutes to hear that there is no internet: a window asks its engine while that still calls.
+#[tokio::test]
+async fn a_window_hears_from_its_engine_whether_there_is_any_internet() {
+    use nova_link::Road;
+    let by_itself = device(&MemoryLookup::new()).await;
+    let relays = RelayMode::Custom("http://127.0.0.1:1".parse::<iroh::RelayUrl>().unwrap().into());
+    let builder = Endpoint::builder(presets::Minimal).clear_ip_transports();
+    let cut = Identity::open(support::Memory::new()).unwrap().bind(builder, relays).await.unwrap();
+    for (device, is) in [(by_itself, true), (cut, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (_control, _run) = start(dir.path(), &device).await;
+        let (mut ear, line, send) = nova_link::open(nova_link::Local::of(dir.path()).unwrap().dial().await.unwrap());
+        let task = tokio::spawn(send);
+        line.send(nova_link::Out::words(&Up::Hello { protocol: PROTOCOL, window: "walk".into() }).unwrap());
+        let began = std::time::Instant::now();
+        line.send(nova_link::Out::words(&Up::Get { id: 7, get: nova_model::Get::Online }).unwrap());
+        let online = loop {
+            match timeout(HANGS, ear.next::<Down>()).await.unwrap().unwrap() {
+                Down::Got { id: 7, got } => break got,
+                _ => {}
+            }
+        };
+        assert!(matches!(online, Ok(nova_model::Got::Online(it)) if it == is), "{online:?}");
+        assert!(began.elapsed() < Duration::from_secs(9), "the window waits no longer");
+        task.abort();
+        device.close().await;
+    }
+}
+
 #[cfg(feature = "relay-test")]
 #[tokio::test]
 async fn a_relay_that_runs_answers_and_not_after_it_ended() {
@@ -483,4 +512,43 @@ async fn six_digits_are_looked_at_before_anybody_is_called() {
         std::io::ErrorKind::PermissionDenied,
         "these are good, so the engine is asked"
     );
+}
+
+#[tokio::test]
+async fn whoever_joins_hears_whether_it_was_the_digits_or_the_link() {
+    use nova_road::Unpaired;
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let book = MemoryLookup::new();
+    let (left, right) = tokio::join!(device(&book), device(&book));
+    let (host, run_a) = start(a.path(), &left).await;
+    let (window, run_b) = start(b.path(), &right).await;
+    let why = async |link: &str, digits: &str| {
+        let error = window.pair(link, digits).await.unwrap_err();
+        Unpaired::of(&error).unwrap_or_else(|| panic!("{error:?}"))
+    };
+    let offer = host.invite().await.unwrap();
+    let mut wrong = offer.digits().to_owned().into_bytes();
+    wrong[0] = b'0' + (wrong[0] - b'0' + 1) % 10;
+    let wrong = String::from_utf8(wrong).unwrap();
+    for _ in 0..3 {
+        assert_eq!(why(offer.link(), &wrong).await, Unpaired::Digits);
+    }
+    assert_eq!(why(offer.link(), offer.digits()).await, Unpaired::Spent, "three wrong ones were enough");
+    let offer = host.invite().await.unwrap();
+    host.cancel().await.unwrap();
+    assert_eq!(why(offer.link(), offer.digits()).await, Unpaired::Spent, "it was taken back");
+    // What was wrong before is not said of the next one, and one that works is used up.
+    let offer = host.invite().await.unwrap();
+    assert_eq!(window.pair(offer.link(), offer.digits()).await.unwrap(), left.id());
+    host.remove(right.id()).await.unwrap();
+    assert_eq!(why(offer.link(), offer.digits()).await, Unpaired::Spent);
+    // Whoever is a guest there gets no more with other digits. It answered, so nobody says that it does not.
+    let one = host.invite_thread(nova_model::ThingId::new()).await.unwrap();
+    window.pair(one.link(), one.digits()).await.unwrap();
+    let all = host.invite().await.unwrap();
+    let error = window.pair(all.link(), all.digits()).await.unwrap_err();
+    assert_eq!((Unpaired::of(&error), &*error.to_string()), (None, "Nova could not pair these devices."));
+    drop(run_a);
+    drop(run_b);
+    tokio::join!(left.close(), right.close());
 }

@@ -25,6 +25,8 @@ use uuid::Uuid;
 /// So often it is asked for again while it shows, and after one that gave nothing.
 const AGAIN: Ms = 5_000;
 const LATER: Ms = 60_000;
+/// So long after its card a letter can take to stand in the list.
+const SOON: Ms = 10_000;
 /// How long it says what was done, with the way back.
 pub(crate) const JUST: Ms = 6_000;
 /// So often it is looked whether what is kept of another computer is still what that one has.
@@ -54,6 +56,11 @@ pub(crate) enum Of {
     Copy,
     Tells,
     Moved,
+    /// What is attached to this letter, and one of it.
+    Files(i64),
+    /// The same of the letter that this card is about.
+    CardFiles(DecisionId),
+    Attached(Id, String),
     /// A letter that the person writes, and what was asked for it.
     Letter(Uuid, wrote::Did),
     Names(String),
@@ -424,6 +431,8 @@ pub struct Came {
     turn: u64,
     /// All that is said beside the talks, and of each source what it is called on the computers that have it.
     whole: Option<Stream>,
+    /// Its `letters`, to look one up.
+    letters: HashSet<DecisionId>,
     /// Only what came to this computer shows.
     only: Option<HostId>,
     sources: Vec<Vec<(HostId, String)>>,
@@ -464,7 +473,8 @@ fn stands(look: &Look, it: &Talk) -> (bool, bool, Ms) {
         return (false, false, if way == MailWay::NoAnswer { it.at } else { -it.at });
     }
     match look.which {
-        Which::Open if look.words.trim().is_empty() => (!it.waits, it.bulk, -it.at),
+        // Everything goes by time, also what went to many.
+        Which::Open if look.words.trim().is_empty() => (!it.waits, look.worth && it.bulk, -it.at),
         Which::Later if look.words.trim().is_empty() => (false, false, it.until.unwrap_or(Ms::MAX)),
         _ => (false, false, -it.at),
     }
@@ -487,9 +497,20 @@ impl Came {
         (all().count(), talks + open + places)
     }
 
+    /// What stands there is what is looked for now, and not what was looked for before. More of it can be on its way.
+    pub fn shows_looked(&self) -> bool {
+        let is_on = |it: &&Part| self.only.is_none_or(|on| on == it.on);
+        self.parts.iter().filter(is_on).any(|it| it.stream.is_some() && is_alike(&it.look, &self.look))
+    }
+
     /// All that is said beside the talks, of all computers together.
     pub fn stream(&self) -> Option<&Stream> {
         self.whole.as_ref()
+    }
+
+    /// Whether this card is that of a letter in it. There can be thousands of both.
+    pub fn has_letter(&self, card: DecisionId) -> bool {
+        self.letters.contains(&card)
     }
 
     /// Every single one. Not for anything that is asked in a picture: there can be thousands (`many`, `nth` and `of`).
@@ -516,7 +537,7 @@ impl Came {
         // Who has not answered yet what one looks for now is not among those who have.
         let now = |it: &Part| it.stream.is_some() && is_alike(&it.look, &self.look);
         let is_on = |it: &Part| self.only.is_none_or(|on| on == it.on);
-        let some = self.parts.iter().filter(|it| is_on(it)).any(now);
+        let some = self.shows_looked();
         let shown: Vec<_> =
             (0..self.parts.len()).filter(|n| is_on(&self.parts[*n]) && (!some || now(&self.parts[*n]))).collect();
         let mut at = vec![0; self.parts.len()];
@@ -661,6 +682,7 @@ impl Came {
             // As if it were gone from the other one.
             self.doubles.iter().for_each(|one| moves(it, one, Stand::Done));
         }
+        self.letters = whole.iter().flat_map(|it| it.letters.iter().copied()).collect();
         (self.whole, self.sources) = (whole, sources);
         let sifts = self.sums_sifts();
         if let Some(it) = &mut self.whole {
@@ -814,7 +836,7 @@ impl Desk {
     pub fn came_stands(&self) -> u64 {
         let mut turn = DefaultHasher::new();
         let rows = self.rows.turns();
-        (self.came.turn, rows.decided, rows.works).hash(&mut turn);
+        (self.came.turn, rows.decided, rows.works, self.given_turn()).hash(&mut turn);
         (0..self.hosts.len()).for_each(|h| self.away(h).hash(&mut turn));
         turn.finish()
     }
@@ -1022,11 +1044,22 @@ impl Desk {
     }
 
     /// It waits for a word of the person, and they neither answered its card nor put it away a moment ago.
-    pub fn is_waiting(&self, it: &Talk) -> bool {
+    pub fn is_waiting(&self, it: &One) -> bool {
+        self.is_asking(it) && !self.is_with_agent(it.id)
+    }
+
+    /// Somebody asks something in it and has no answer yet, also when an agent is at it.
+    pub fn is_asking(&self, it: &Talk) -> bool {
         let card = it.card.and_then(|id| self.decision(id));
         it.waits
             && matches!(it.stand, Stand::New | Stand::Seen)
             && card.is_none_or(|it| it.state == Decided::Open && it.later.is_none_or(|until| until <= self.now))
+    }
+
+    /// An agent is at this talk now. When it was done with it once, is at its limit, or nobody knows whether it works, the
+    /// person has the next word.
+    fn is_with_agent(&self, id: Id) -> bool {
+        self.is_at_it(About::Talk(id))
     }
 
     /// How many things need the person: what holds up work, and who waits for a word of theirs. It is the one number for
@@ -1035,15 +1068,19 @@ impl Desk {
         self.needs().len() + self.waiting().count()
     }
 
-    /// Cards of letters that a list of talks shows as talks. Not one that somebody waits with, and not one with an answer
-    /// that is ready or did not go out: these are a question to the person.
+    /// Cards of letters that a list of talks shows as talks, also when somebody asks something in them. Not one with an
+    /// answer that is ready or did not go out: that one is a question to the person.
     pub fn letters_as_talks(&self) -> Vec<DecisionId> {
-        let plain = |id: &DecisionId| {
-            self.is_news(Need::Decision(*id))
-                && self.decision(*id).is_some_and(|it| it.draft.is_empty() && it.came.is_empty() && !it.busy)
-        };
+        let plain = |id: &DecisionId| self.decision(*id).is_some_and(nova_model::Decision::is_plain);
         let all = self.came.stream().into_iter().flat_map(|it| &it.letters);
         all.copied().filter(plain).collect()
+    }
+
+    /// Whether this card is no line of its own in a list of talks: its letter stands there, or comes there in a moment.
+    pub fn is_a_letter(&self, card: DecisionId) -> bool {
+        let Some(it) = self.decision(card).filter(|it| it.is_plain()) else { return false };
+        let new = it.source == nova_model::MAIL && !it.same.is_empty() && (0..SOON).contains(&(self.now - it.made));
+        new || self.came.has_letter(card)
     }
 
     /// Who can read what the rules leave open: the agents that are signed in on one of the computers and can read without
@@ -1162,6 +1199,7 @@ impl Desk {
     pub(crate) fn came_lost(&mut self, h: usize) {
         self.sends_lost(h);
         let Some(on) = self.hosts[h].id else { return };
+        self.attached_lost(on);
         self.letters_lost(on);
         if let Some(part) = self.came.part(on) {
             if part.waits {
@@ -1988,7 +2026,9 @@ impl Desk {
             (Of::Talk | Of::Whole, Ok(GotBrain::Talk { id, entries, facts })) => {
                 let id = Id { on, n: id };
                 if self.came.talk.as_ref().is_some_and(|it| it.0 == id) {
+                    let newest = entries.last().map(|it| it.id);
                     self.came.talk = Some((id, entries, facts));
+                    newest.into_iter().for_each(|it| self.asks_attached(id, it));
                     self.show(Show::Control);
                 }
             }
@@ -2035,6 +2075,21 @@ impl Desk {
             (Of::Tells, Ok(GotBrain::Tells(who))) => {
                 let here = self.hosts.iter().find(|it| it.road.as_deref() == Some(HERE)).and_then(|it| it.id);
                 self.told_who(here == Some(who), u64::MAX);
+            }
+            (Of::Files(letter), got) => {
+                self.attached_came(
+                    on,
+                    letter,
+                    if let Ok(GotBrain::Files { files, .. }) = got { Some(files) } else { None },
+                );
+            }
+            (Of::CardFiles(card), Ok(GotBrain::Files { letter, files })) => {
+                self.files_of_card(card, Id { on, n: letter }, files);
+            }
+            (Of::CardFiles(_), _) => {}
+            (Of::Attached(id, part), got) => {
+                let got = got.map(|it| if let GotBrain::Attached(path) = it { path } else { String::new() });
+                self.wanted_came((id, part), got);
             }
             (Of::Letter(it, did), got) => self.letter_did(on, id, it, did, got),
             (Of::Names(words), got) => {

@@ -428,3 +428,40 @@ fn a_pointer_that_nobody_moves_holds_nothing_open() {
     }
     assert!(seen.iter().all(|it| it.1 == 1), "where it lies, how many turns are folded, and all rows: {seen:?}");
 }
+
+/// The first turn of a new talk, right before its work goes into its line and after that: the answer stays where it is.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_first_turn_of_a_talk() {
+    let mut t = Told::new();
+    t.s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    // What stood there is no more: it begins with the message.
+    t.n = 0;
+    hears(&mut t, said("The total on the receipt is one cent less than at the till. Can you find out why?"));
+    let parts = [
+        ("I'll look where the two totals part.", ["src/till.ts", "src/receipt.ts", "src/basket.ts"], "git log -3"),
+        ("Now the receipt rounds once, at the end.", ["src/money.ts", "src/tax.ts", "src/total.ts"], "npm test"),
+        ("The whole shop has to agree with it.", ["src/shop.ts", "src/day.ts", "src/week.ts"], "npm run build"),
+    ];
+    for (says, files, runs) in parts {
+        hears(&mut t, words(says));
+        for file in files {
+            hears(&mut t, Body::Call(read(file)));
+            t.s.run(300.0);
+        }
+        hears(&mut t, Body::Call(ran(runs, "")));
+        t.s.run(600.0);
+    }
+    hears(
+        &mut t,
+        words("The receipt rounded twice. It rounds once at the end now, and is the same as what the till prints."),
+    );
+    ends(&mut t, Why::Done);
+    t.works(false);
+    t.s.run(700.0);
+    t.s.shot("first-turn-1-before");
+    assert_eq!(folded(&t), 0);
+    t.s.run(2_500.0);
+    t.s.shot("first-turn-2-after");
+    assert_eq!(folded(&t), 1);
+}

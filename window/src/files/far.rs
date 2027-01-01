@@ -8,12 +8,12 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use nova_desk::{Reach, View};
 use nova_model::files::{self, FileKind};
-use nova_model::{FilePiece, Get, Got as Answer, ItemId, Kind, Ms, No, NoCode, ThingId, Up, far_page};
+use nova_model::{FilePiece, Get, Got as Answer, ItemId, Kind, Ms, No, NoCode, STOP_WAITS, ThingId, Up, far_page};
 
 use super::read::{self, Got, Reading, SIDE, Seen, Stamps};
 use super::{Files, beside, came, kind, path, shots};
 use crate::lately::{Kept, Lately};
-use crate::nova::{Nova, Post};
+use crate::nova::{Nova, Post, now};
 use crate::shown::pictures::{self, Wants};
 use crate::talk::sees;
 
@@ -96,6 +96,8 @@ enum Small {
 }
 
 struct Opening {
+    /// When it was pressed.
+    at: Ms,
     road: String,
     from: ThingId,
     front: View,
@@ -169,7 +171,12 @@ fn behind(address: &str) -> &str {
     address.find(['?', '#']).map_or("", |at| &address[at..])
 }
 
-pub use beside::{Goes, comes, leaves, named, turn, wants};
+pub use beside::{Goes, comes, goes, leaves, loads, named, turn, wants};
+
+/// The page wrote this address itself, `/about` say. It is still the file that it was, for each file has a host of its own.
+pub fn is_written(address: &str) -> bool {
+    far_page::of(address).is_some_and(|it| it.right.is_some() || it.name.is_empty())
+}
 
 /// What a page is called that the engine has at this address: by its file there.
 pub fn at(nova: &Nova, thing: ThingId, address: &str) -> Option<String> {
@@ -208,16 +215,42 @@ pub fn open(nova: &mut Nova, from: ThingId, name: String, alone: bool) {
             nova.act(|d| d.keep_tab(View::Thing(from)));
             let opens = &mut nova.my::<Files>().far.opens;
             opens.retain(|_, pending| pending.from != from);
-            opens.insert(id, Opening { road, from, front, apart });
+            opens.insert(id, Opening { at: now(), road, from, front, apart });
         }
         None => {
             let name = on(nova, from).unwrap_or("The other computer").to_owned();
+            let is = nova.desk.computer_for(from).map_or("is away", |it| it.is_gone());
             nova.tell(if nova.desk.road_to(from).is_some() {
-                format!("{name} is away")
+                format!("{name} {is}")
             } else {
                 format!("Its files lie on {name}. Open it there")
             });
         }
+    }
+}
+
+/// That computer is away after all. What was pressed there is over, also once it is back.
+pub fn away(nova: &mut Nova, road: &str) {
+    drops(nova, |it| it.road == road, "is away");
+}
+
+/// A press counts for half a minute. Hours later its file would come in front of what one does then, and take the keyboard.
+/// Gives when the next one is over.
+pub fn gives_up(nova: &mut Nova) -> Option<f64> {
+    let now = now();
+    let late = |it: &Opening| it.at + STOP_WAITS <= now;
+    if nova.see::<Files>().far.opens.values().any(late) {
+        drops(nova, late, "is not answering");
+    }
+    let next = nova.see::<Files>().far.opens.values().map(|it| it.at + STOP_WAITS).min()?;
+    Some(nova.clock + (next - now) as f64 / 1_000.0)
+}
+
+fn drops(nova: &mut Nova, which: impl Fn(&Opening) -> bool, is: &str) {
+    let over: Vec<_> = nova.quiet::<Files>().far.opens.extract_if(|_, it| which(it)).map(|it| it.1.from).collect();
+    if let Some(from) = over.first() {
+        let name = on(nova, *from).unwrap_or("The other computer").to_owned();
+        nova.tell(format!("{name} {is}"));
     }
 }
 
@@ -256,7 +289,7 @@ pub fn keeps_shots(nova: &Nova, thing: ThingId) -> Option<String> {
         return Some(OWNER.into());
     }
     let away = computer.reach == Reach::Away || nova.desk.road_to(thing).is_none();
-    away.then(|| format!("On {}, which is away", computer.name))
+    away.then(|| format!("On {}, which {}", computer.name, computer.is_gone()))
 }
 
 /// The picture that an answer names, for its place.
@@ -460,7 +493,9 @@ fn look(nova: &mut Nova, thing: ThingId) {
         return not(nova, thing, GONE.into(), GONE);
     }
     let Some(it) = nova.see::<Files>().far.all.get(&thing) else { return };
-    if it.waits.is_none() {
+    // Nobody brings it now: the page says so, and asks anew once its computer is back.
+    let gone = || nova.desk.computer_for(thing).is_some_and(|it| it.reach == Reach::Away);
+    if it.waits.is_none() || gone() {
         let at = it.bytes.len() as u64;
         goes_on(nova, thing, at);
     }
@@ -472,13 +507,18 @@ fn goes_on(nova: &mut Nova, thing: ThingId, at: u64) {
     // A page that is there stays, also when it went on to one that is not here yet.
     let stands = matches!(nova.see::<Files>().open.get(&thing).and_then(|it| it.got.as_ref()), Some(Got::Page));
     let none = nova.see::<Files>().far.all.get(&thing).is_some_and(|it| it.shown.is_none());
-    if id.is_none() && none && !stands {
-        let computer = nova.desk.computer_for(thing);
-        let why = match computer {
-            Some(it) if it.room => OWNER.into(),
-            it => format!("{} is away", it.map_or("The other computer", |it| it.name)),
-        };
-        not(nova, thing, why, "Its computer is away");
+    let why = match nova.desk.computer_for(thing).filter(|_| none && !stands) {
+        // At the start of a window its line is not there yet, and an empty page would say nothing.
+        Some(it) if id.is_some() && it.reach == Reach::Coming => {
+            Some((nova_desk::words::connects(it.name), "Connecting"))
+        }
+        _ if id.is_some() || !none || stands => None,
+        Some(it) if it.room => Some((OWNER.into(), nova.desk.away_from(thing))),
+        Some(it) => Some((format!("{} {}", it.name, it.is_gone()), nova.desk.away_from(thing))),
+        None => Some(("The other computer is away".into(), nova.desk.away_from(thing))),
+    };
+    if let Some((why, short)) = why {
+        not(nova, thing, why, short);
     }
     if let Some(it) = nova.my::<Files>().far.all.get_mut(&thing) {
         it.waits = id;
@@ -505,6 +545,8 @@ pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Answer, No>) {
         }
         return;
     }
+    // One that comes too late is that also before the next picture says so.
+    gives_up(nova);
     let far = &nova.see::<Files>().far;
     if let Some(pending) = far.opens.get(&id) {
         if pending.road != road {
@@ -922,7 +964,8 @@ pub mod tests {
         two_files(Layout::Sidebar, true);
     }
 
-    // The link resends unanswered Gets after a break. Only removal or a different host cancels an open.
+    // The link resends unanswered Gets after a break. Removal and a different host cancel an open, and so does a computer that
+    // says that it goes. This said "Asleep" here, from before a break had a word of its own.
     #[test]
     fn a_remote_file_survives_a_break_only_with_the_same_computer() {
         for same in [false, true] {
@@ -933,7 +976,7 @@ pub mod tests {
             super::open(n, talk, "notes.md".into(), false);
             let request = MINE + n.see::<Files>().far.asked;
             assert_eq!(n.see::<Files>().far.opens.len(), 1);
-            n.hear("other", vec![Down::Bye { words: "Asleep".into() }]);
+            n.hear("other", vec![Down::Bye { words: nova_model::COMING.into() }]);
             let host = Host {
                 id: if same { old } else { HostId::new() },
                 name: "Studio".into(),
@@ -1134,9 +1177,10 @@ pub mod tests {
             s.window.nova.asked.clear();
             super::super::open(&mut s.window.nova, first, "prices.md", false);
             let id = opening(&s);
-            s.run(48.0);
-            let n = &mut s.window.nova;
             let asks = |up: &&Up| matches!(up, Up::Get { get: Get::File { name, .. }, .. } if name == "prices.md");
+            // It goes out once what stood before it is on the disk.
+            s.until("it is asked for", |s| s.window.nova.asked.iter().any(|up| asks(&up)));
+            let n = &mut s.window.nova;
             let asked: Vec<_> = n.asked.iter().filter(asks).collect();
             assert!(
                 matches!(asked[..], [Up::Get { get: Get::File { thing, .. }, .. }] if *thing == first),
@@ -1355,6 +1399,92 @@ pub mod tests {
         assert!(s.window.nova.note().is_some_and(|it| format!("{it:?}").contains("Studio is away")));
         s.run(48.0);
         assert!(s.all(".file-line").is_empty());
+    }
+
+    /// Its line broke, and hours later the answer comes. The file would come in front of what one does by then.
+    #[test]
+    fn a_press_on_a_file_counts_for_half_a_minute_and_not_once_its_computer_is_away() {
+        use crate::nova::WALL;
+        struct Back;
+        impl Drop for Back {
+            fn drop(&mut self) {
+                WALL.set(None);
+            }
+        }
+        let _back = Back;
+        let (mut s, talk) = far();
+        let front = s.window.nova.desk.front();
+        let pressed = crate::nova::now();
+        WALL.set(Some(pressed));
+        let coming = || vec![Down::Bye { words: nova_link::COMING.into() }];
+        s.window.nova.hear("other", coming());
+        super::super::open(&mut s.window.nova, talk, "notes.md", false);
+        let id = opening(&s);
+        WALL.set(Some(pressed + nova_model::STOP_WAITS - 1_000));
+        s.run(48.0);
+        assert!(!s.window.nova.note().is_some_and(|it| it.contains("Studio")), "it still waits for the line");
+        WALL.set(Some(pressed + nova_model::STOP_WAITS));
+        s.run(48.0);
+        assert_eq!(s.window.nova.note().unwrap_or_default(), "Studio is not answering");
+        hear(&mut s.window.nova, id, piece(u64::MAX, SIZE, 7, ""));
+        assert_eq!(s.window.nova.desk.front(), front, "nobody waits for it any more");
+
+        super::super::open(&mut s.window.nova, talk, "notes.md", false);
+        let id = opening(&s);
+        s.window.nova.hear("other", vec![Down::Bye { words: nova_model::AWAY.into() }]);
+        s.run(48.0);
+        assert_eq!(s.window.nova.note().unwrap_or_default(), "Studio is away");
+        hear(&mut s.window.nova, id, piece(u64::MAX, SIZE, 7, ""));
+        assert_eq!(s.window.nova.desk.front(), front);
+    }
+
+    /// Its answer and the end of the half minute can come before the same picture, and the answer first.
+    #[test]
+    fn a_file_that_comes_half_a_minute_after_the_press_stays_away_from_what_one_does_then() {
+        use crate::nova::WALL;
+        struct Back;
+        impl Drop for Back {
+            fn drop(&mut self) {
+                WALL.set(None);
+            }
+        }
+        let _back = Back;
+        let (mut s, talk) = far();
+        let front = s.window.nova.desk.front();
+        let pressed = crate::nova::now();
+        for (waits, comes) in [(nova_model::STOP_WAITS, false), (nova_model::STOP_WAITS - 1, true)] {
+            WALL.set(Some(pressed));
+            super::super::open(&mut s.window.nova, talk, "notes.md", false);
+            let id = opening(&s);
+            WALL.set(Some(pressed + waits));
+            hear(&mut s.window.nova, id, piece(u64::MAX, SIZE, 7, ""));
+            assert_eq!(s.window.nova.desk.front() != front, comes, "after {waits} ms");
+            let note = s.window.nova.note().unwrap_or_default();
+            assert_eq!(note, "Studio is not answering", "after {waits} ms");
+        }
+    }
+
+    /// The window begins with this file in front, and the line to its computer is not there yet. The page was empty for good.
+    #[test]
+    fn a_page_of_a_file_says_what_it_waits_for_and_when_nobody_brings_it() {
+        let (mut s, talk) = far();
+        super::super::open(&mut s.window.nova, talk, "notes.md", false);
+        let id = opening(&s);
+        hear(&mut s.window.nova, id, piece(u64::MAX, SIZE, 7, ""));
+        let page = s.window.nova.here().expect("its page");
+        let says = |s: &mut Screen| {
+            looks(&mut s.window.nova, page);
+            s.run(300.0);
+            s.says(".pane.on")
+        };
+        let bye = |words: &str| vec![Down::Bye { words: words.into() }];
+        s.window.nova.hear("other", bye(nova_link::COMING));
+        s.window.nova.my::<Files>().far.all.clear();
+        assert!(says(&mut s).contains("Connecting to Studio"), "{}", s.says(".pane.on"));
+        let asked = waits(&s).expect("the question waits for the line");
+        s.window.nova.hear("other", bye(nova_model::AWAY));
+        assert!(says(&mut s).contains("Studio is away"), "{}", s.says(".pane.on"));
+        assert_eq!(waits(&s), None, "it asks anew once that one is back, and not for {asked}");
     }
 
     const UPDATE: &str = "Update Nova on Studio first";

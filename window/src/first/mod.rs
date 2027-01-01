@@ -186,16 +186,14 @@ pub fn github(nova: &mut Nova, command: &str) {
         nova.my::<Minute>().signs.retain(|it| it.terminal != id);
         nova.act(|d| d.under_all(|d| d.settle(id, true)));
     }
-    let shown = command == known::GITHUB_SIGNS_IN || nova.desk.over() != nova_desk::Over::Settings;
+    let shown = command == known::GITHUB_SIGNS_IN || !control::connected::in_front(nova);
     // Whoever went somewhere else meanwhile stays there, and the line leads to it.
     let alone = round::is_alone(nova);
     let shown = shown && !alone;
     let terminal = if shown {
         terminal::beside(nova, command.into(), Some(NAME))
-    } else if alone {
-        round::behind(nova, command.into(), NAME)
     } else {
-        terminal::under(nova, command.into(), NAME)
+        round::behind(nova, command.into(), NAME)
     };
     let mine = nova.my::<Minute>();
     mine.signs.push(Runs { terminal, command: command.into(), brings: None, over: None, then: None, asked: false });
@@ -250,7 +248,7 @@ fn github_goes_on(nova: &mut Nova) {
             control::is_in(nova, &works::Want::GitHub);
         }
         let why = did_not_install("GitHub", &said);
-        if failed && nova.desk.over() != nova_desk::Over::Settings {
+        if failed && !control::connected::in_front(nova) {
             tells(nova, id, None, format!("GitHub did not install. {why}"));
         }
         return gets(nova, if failed { Gets::Failed(why) } else { Gets::No });
@@ -298,7 +296,7 @@ fn tells(nova: &mut Nova, terminal: ThingId, page: Option<ThingId>, words: Strin
     });
 }
 
-/// Whoever opened Connections reads it there, and the note would lie over the list.
+/// Whoever opened Connections reads it there, and the note would say it twice.
 fn read_there(nova: &mut Nova) {
     if nova.see::<Minute>().told.is_none() || !control::connected::in_front(nova) {
         return;

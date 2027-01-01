@@ -39,6 +39,11 @@ fn gear(s: &mut Screen) {
     s.run(400.0);
 }
 
+/// The page Connections, and no settings over it.
+fn there(s: &Screen) -> bool {
+    !s.all(".shop").is_empty() && s.all(".sheet:not(.bye) .set").is_empty()
+}
+
 /// What the wide card is about, and the names of the small ones.
 fn cards(s: &Screen) -> (String, Vec<String>) {
     // What a Mac has to allow has a test of its own.
@@ -102,7 +107,7 @@ fn a_ring_at_the_gear_leads_to_what_is_not_set_up_until_i_say_not_now() {
     s.run(400.0);
     // What was put off is still one press away.
     s.press("#card-computer .act");
-    s.until("where one adds it", |s| s.says(".set-head h2") == "Connections" && !s.all("#add-device").is_empty());
+    s.until("where one adds it", |s| there(s) && !s.all("#shop-shut").is_empty());
 }
 
 /// A press on a card that lacks something makes it the wide one, and one on what is done leads to its page.
@@ -178,7 +183,7 @@ fn the_card_of_a_new_tab_does_what_it_says() {
     let mut s = knows(Screen::new());
     s.until("it was looked", |s| !s.all(".start-card").is_empty());
     s.press(".start-card .act.main");
-    s.until("where the other computer comes in", |s| s.says(".set-head h2") == "Connections");
+    s.until("where the other computer comes in", |s| !s.all(".shop").is_empty());
     s.key(stencil_ui::Key::Escape, stencil_ui::Modifiers::default());
     s.run(600.0);
     // Who can be chosen among stands in the settings.
@@ -212,7 +217,7 @@ fn when_all_is_done_the_set_up_stands_below_the_keys_with_a_way_to_change_each()
     assert_eq!(s.says("#card-services-do"), "Connect");
     s.press("#card-agent .card-change");
     s.run(400.0);
-    assert_eq!(s.says(".set-head h2"), "Connections");
+    assert_eq!(s.all(".shop").len(), 1, "the page of the connections");
 }
 
 #[test]
@@ -224,7 +229,7 @@ fn the_card_that_i_press_is_the_wide_one() {
     assert_eq!(cards(&s), ("Your other computer".into(), vec!["Pretend".into(), "Services".into()]));
     s.press("#card-agent .card-whole");
     s.run(400.0);
-    assert_eq!(s.says(".set-head h2"), "Connections");
+    assert!(there(&s), "{}", s.text());
 }
 
 /// The buttons on the cards that lead further do it from here, also when the card is not the wide one.
@@ -253,7 +258,7 @@ fn passwords_and_services_begin_at_the_button_of_their_card() {
     gear(&mut s);
     s.press("#card-services .act");
     s.run(400.0);
-    assert_eq!(s.says(".set-head h2"), "Connections");
+    assert!(there(&s), "{}", s.text());
     let field = s.window.ui.focused().expect("one can write at once");
     assert_eq!(s.window.ui.attr(field, "id").and_then(|it| it.text()).as_deref(), Some("connect"));
 }
@@ -302,7 +307,8 @@ fn the_plans_stand_on_the_card_and_the_free_one_says_what_it_does_with_my_words(
         s.says(".card-wide").contains("Stencil may train on what you send, until you turn that off in your account")
     );
     s.press("#card-else");
-    s.until("all of them", |s| s.says(".set-head h2") == "Connections" && !s.all("#program-0").is_empty());
+    s.until("all of them", |s| there(s) && !s.all("#program-0").is_empty());
+    gear(&mut s);
     s.press("#list-set-up");
     s.run(400.0);
     s.press("#plan-omp");
@@ -891,4 +897,29 @@ fn what_is_left_is_the_same_number_wherever_it_stands() {
     s.run(400.0);
     // What it shall do first is for the box alone, so there is no ring at the gear and no word on the new tab.
     assert_eq!(mark(&s) == "", s.all(".start-card, .start-line").is_empty(), "{} {}", mark(&s), on_the_tab(&s));
+}
+
+/// `NOVA_PICTURES=<folder>`: the lines at the left with their signs, folded out, folded and narrow.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_signs_at_the_left() {
+    let mut s = knows(crate::six::with("claude"));
+    let shows = |s: &mut Screen, name: &str, sizes: &[(f32, f32)]| {
+        for (look, says) in [("night", "night"), ("black", "ultra-black")] {
+            s.window.nova.act(|d| d.set("frame", look));
+            s.run(600.0);
+            crate::ribbon::knows();
+            for _ in 0..60 {
+                s.frame();
+                s.image();
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            }
+            s.shots(&format!("144-{name}-{says}"), sizes, 500.0);
+        }
+    };
+    gear(&mut s);
+    shows(&mut s, "folded", &[(1440.0, 900.0), (480.0, 800.0)]);
+    s.press("#list-general");
+    s.run(400.0);
+    shows(&mut s, "open", &[(1440.0, 900.0), (480.0, 800.0)]);
 }

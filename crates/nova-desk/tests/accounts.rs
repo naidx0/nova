@@ -277,6 +277,49 @@ fn an_answer_from_before_the_sign_out_does_not_say_that_the_old_account_is_in() 
     assert_eq!(asks(d).len(), 1, "it is asked anew, or nothing would ever say it");
 }
 
+/// The engine answers as soon as the first agent spoke, and is asked again for the others, but not for good. On a slow computer
+/// each new account began that anew, all of them counted as one, and after four nobody asked for the others any more.
+#[test]
+fn after_many_changes_of_accounts_the_agents_that_speak_later_are_still_asked_for() {
+    for looks in [false, true] {
+        let mut w = World::new(info(vec![account("", "Home", true)], ""));
+        let d = &mut w.app.desk;
+        let asks = |d: &mut nova_desk::Desk| {
+            let all = d.take().into_iter();
+            let get = |it| if let Out::Say { up: Up::Get { id, get: Get::Agents }, .. } = it { Some(id) } else { None };
+            all.filter_map(get).last()
+        };
+        // One that has not spoken yet does not say whether somebody is signed in.
+        let codex = |version: &str| AgentInfo {
+            name: "codex".into(),
+            label: "Codex".into(),
+            version: Some(version.into()),
+            signed_in: (!version.is_empty()).then_some(true),
+            ..info(vec![], "")
+        };
+        let says = |d: &mut nova_desk::Desk, id, codex| {
+            let all = vec![info(vec![account("", "Home", true)], ""), codex];
+            d.hear(&road(0), Down::Got { id, got: Ok(Got::Agents(all)) });
+        };
+        for n in 0..8 {
+            if looks {
+                d.look_again();
+            } else {
+                d.do_account(
+                    0,
+                    DoAccount::Name { agent: "claude".into(), account: "".into(), name: format!("Home {n}") },
+                );
+            }
+            let id = asks(d).unwrap();
+            says(d, id, codex(""));
+        }
+        let id = asks(d).expect("Codex has not spoken yet");
+        says(d, id, codex("1.0.0"));
+        assert_eq!(d.agents_at(0).unwrap()[1].version.as_deref(), Some("1.0.0"));
+        assert_eq!(asks(d), None, "all have spoken");
+    }
+}
+
 /// The engine of a computer can be older than this window. What it does not know it did not do.
 #[test]
 fn an_engine_that_does_not_know_a_sign_out_says_no_and_the_account_is_as_it_was() {
@@ -322,6 +365,28 @@ fn what_a_check_heard_in_a_talk_comes_into_the_list_before_the_next_check() {
     assert_eq!(d.agents_at(0).unwrap()[0].signed_in, Some(true));
     d.check(0, part());
     assert_eq!(gets(d).len(), 1);
+}
+
+/// A check is only about the account in use. Whoever looked at an agent while its others were asked never heard of them.
+#[test]
+fn what_the_other_accounts_say_counts_also_when_a_check_began_meanwhile() {
+    let two = |second| info(vec![account("", "Home", true), account("2", "Work", second)], "");
+    let mut w = World::new(two(true));
+    let d = &mut w.app.desk;
+    let gets = |d: &mut nova_desk::Desk| {
+        let all = d.take().into_iter();
+        let get = |it| if let Out::Say { up: Up::Get { id, get }, .. } = it { Some((id, get)) } else { None };
+        all.filter_map(get).filter(|it| matches!(it.1, Get::Agents | Get::Check(_))).collect::<Vec<_>>()
+    };
+    gets(d);
+    d.look_again();
+    let list = gets(d);
+    assert!(matches!(list[..], [(_, Get::Agents)]), "{list:?}");
+    d.check(0, nova_model::health::Part::Agent("claude".into()));
+    assert_eq!(gets(d).len(), 1, "the check is on its way");
+    d.hear(&road(0), Down::Got { id: list[0].0, got: Ok(Got::Agents(vec![two(false)])) });
+    let is = d.accounts(0, "claude").unwrap().get("2").unwrap().signed_in;
+    assert_eq!(is, Some(false), "somebody signed out of it");
 }
 
 /// Each time that something of it was another one has a line, in order, with all that its engine wrote down. The name of an

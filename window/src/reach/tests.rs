@@ -121,25 +121,28 @@ fn what_is_in_front_goes_with_the_words_until_it_is_taken_off() {
 #[test]
 fn nova_opens_a_list_of_the_settings_for_me_and_its_key_leads_back() {
     let mut s = screen();
-    let front = s.window.nova.desk.front();
     s.key(Key::Char('j'), ctrl());
     s.run(300.0);
     for (n, (what, name)) in
         [("connections", "Connections"), ("keys", "Keys"), ("settings", "Appearance")].into_iter().enumerate()
     {
         s.say(&format!(r#"tool app {{"do":"show","what":"{what}"}}"#));
-        s.until(name, |s| s.says(".set-head h2") == name && s.all(".from-nova").is_empty());
+        s.until(name, |s| {
+            let there = if what == "connections" { !s.all(".shop").is_empty() } else { s.says(".set-head h2") == name };
+            there && s.all(".from-nova").is_empty()
+        });
         s.until("it rests", |s| !s.window.nova.desk.paper(nova(s)).works);
         s.key(Key::Char('j'), ctrl());
         s.until("its talk again", |s| !s.all(".from-nova textarea").is_empty() && s.all(".set").is_empty());
         s.run(300.0);
         assert_eq!(s.all(".from-nova .row-mine").len(), n + 1);
-        assert!(s.says(".from-nova .answer").contains("In front: Settings."), "{}", s.says(".from-nova .answer"));
+        let front = if what == "connections" { "In front: Connections." } else { "In front: Settings." };
+        assert!(s.says(".from-nova .answer").contains(front), "{}", s.says(".from-nova .answer"));
     }
     s.key(Key::Char('j'), ctrl());
     s.run(300.0);
     assert!(s.all(".from-nova").is_empty());
-    assert_eq!(s.window.nova.desk.front(), front);
+    assert_eq!(s.window.nova.desk.front(), View::Connections, "that one is a page, in a tab of its own");
 }
 
 #[test]
@@ -1056,6 +1059,29 @@ fn a_routine_opens_as_one_form_with_all_that_can_be_changed() {
     s.until("it is saved", |s| s.window.nova.desk.routine(id).unwrap().when.words() == "weekdays at 7:00");
     s.run(300.0);
     assert!(nothing_new(&s) && all(&s)[1] == "Weekdays at 7:00", "{:?}", all(&s));
+}
+
+/// Nobody finds out by a message that a routine was in their mailbox: they say so, and under it stands what it never does.
+#[test]
+fn a_routine_reads_pages_as_me_only_where_i_turn_it_on() {
+    let mut s = screen();
+    let id = makes(&mut s, "Every day at 9 say Two orders");
+    place(&mut s);
+    s.press(&format!("#itself-{id} .entry"));
+    s.run(300.0);
+    let on = |s: &Screen| s.window.nova.desk.routine(id).unwrap().as_you;
+    let line = format!("#itself-{id} .does-as-you");
+    assert_eq!(s.says(&line), "On pages as youIt only reads there. Writing, sending and buying it leaves to you.");
+    assert!(!on(&s), "it is off to begin with");
+    for now in [true, false] {
+        s.press(&format!("#as-you-{id}"));
+        s.until("the switch", |s| on(s) == now);
+        s.run(100.0);
+        let node = s.one(&format!("#as-you-{id}"));
+        let checked = s.window.ui.attr(node, "aria-checked").and_then(|it| it.text());
+        assert_eq!(checked.as_deref(), Some(&*now.to_string()));
+    }
+    assert!(s.window.nova.desk.routine(id).unwrap().paused.is_none(), "that is another switch");
 }
 
 /// Its name, its times and what it does are changed each in a field of its own, and what cannot be is said.

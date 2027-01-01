@@ -373,6 +373,7 @@ async fn one_whose_talk_never_came_goes_on_here_with_its_order() {
     near.does(Act::GoOn { thing: old, new, on: None }).await;
     until_row(&mut near, new, "it is done here", |it| !it.busy() && it.line.contains("All of it")).await;
     assert!(it.told(0).contains("say One costs 1 euro"), "{}", it.told(0));
+    until_row(&mut near, old, "the one before is not at work beside it", |it| !it.busy() && it.line == STOPPED).await;
 }
 
 /// The step of a plan goes along with its helper, and the plan hears what came of all of it.
@@ -548,7 +549,7 @@ async fn a_step_that_had_a_copy_here_and_goes_back_can_be_begun_again() {
     until_row(&mut far, there, "it is there", |it| !it.name.is_empty()).await;
     let step = plan(&near).unwrap().steps[0].clone();
     assert!(step.on.is_some() && !step.copy, "{step:?}");
-    near.does(Act::Plan(plans::DoPlan::Stop { thing: it.boss, step: Some(step.id) })).await;
+    near.does(Act::Plan(plans::DoPlan::Stop { thing: it.boss, step: Some(step.id), seen: None })).await;
     until(&mut near, "it is over", |s| !plan(s).unwrap().steps[0].at_work()).await;
     let (step, times) = plan(&near).map(|it| (it.steps[0].id, it.steps[0].before.len() as u32)).unwrap();
     near.does(Act::Plan(plans::DoPlan::Again { thing: it.boss, step, times })).await;

@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 
 use nova_desk::{Absent, Entry, View, words};
-use nova_model::{Kind, Ms, Profile, ThingId};
+use nova_model::{Kind, Ms, Profile, Thing, ThingId};
 use stencil_ui::{Document, NodeId, ui};
 
 use super::hits::{self, Hit, Is};
@@ -22,6 +22,7 @@ pub const HINT: &str = "Address, or words to look for";
 /// Seconds until it looks again what runs here, and when nobody touched the window for a while. On a Mac each look starts a program.
 const LOOKS: f64 = 3.0;
 const RESTS: f64 = 60.0;
+const ALREADY: &str = "Open already, go there";
 /// So many pages are offered below the box of a new tab.
 const OFFERS: usize = 4;
 
@@ -36,11 +37,25 @@ pub struct Here {
 /// Everything there is to choose, in the order in which it stands there.
 pub fn all(nova: &Nova, thing: ThingId) -> Vec<Hit> {
     let web = seen(nova);
-    hits::hits(nova.desk.paper(thing).text, &web.known, &web.here.all, &nova.desk, now(), None)
+    let typed = nova.desk.paper(thing).text;
+    let mut all = hits::hits(typed, &web.known, &web.here.all, &nova.desk, now(), None);
+    // In the half of a split it would be torn out of its tab, so there it is only offered.
+    if !typed.trim().is_empty() && is_alone(nova, thing) && nova.desk.in_a_tab().is_none() {
+        let at = |t: &Thing| match &t.kind {
+            Kind::Page { url, .. } => Some(super::page(nova, t.id).map_or(&**url, |it| &*it.address).to_owned()),
+            _ => None,
+        };
+        hits::already(&mut all, &nova.desk, at);
+    }
+    all
+}
+
+fn is_alone(nova: &Nova, thing: ThingId) -> bool {
+    nova.desk.tab().is_some_and(|t| t.views() == [View::New(thing)])
 }
 
 pub fn takes(nova: &mut Nova, thing: ThingId, hit: Hit) {
-    let alone = nova.desk.tab().is_some_and(|t| t.views() == [View::New(thing)]);
+    let alone = is_alone(nova, thing);
     match hit.is {
         _ if nova.desk.in_a_tab().is_some() => {
             nova.act(|d| d.typed(thing, ""));
@@ -53,7 +68,7 @@ pub fn takes(nova: &mut Nova, thing: ThingId, hit: Hit) {
             nova.act(|d| d.typed(thing, ""));
             nova.act(|d| d.finds_into(thing, page));
         }
-        Is::Open(page) => {
+        Is::Open(page) | Is::There(page) => {
             let empty = nova.desk.tab().map(|t| t.id);
             nova.act(|d| {
                 d.typed(thing, "");
@@ -145,10 +160,13 @@ fn line(
 ) -> NodeId {
     let address = bare(&hit.address);
     let with = nova.desk.searches().0;
+    let twice = format!("{ALREADY}. {} opens it again", crate::keys::here("Ctrl Enter"));
     let (first, second) = match hit.is {
         Is::Look => (format!("Search {with}"), &*hit.name),
         Is::Typed => (format!("Open {address}"), ""),
         Is::Open(_) => (hit.name.clone(), there),
+        Is::There(_) if chosen => (hit.name.clone(), &*twice),
+        Is::There(_) => (hit.name.clone(), ALREADY),
         _ => (hit.name.clone(), address),
     };
     // What says the same twice says it once.
@@ -275,14 +293,22 @@ fn picture(doc: &mut Document, at: NodeId, nova: &Nova, hit: &Hit) -> NodeId {
     node
 }
 
-/// What stands before the name of an open page: the site's own picture, or the globe until it said one, and in their place
-/// that something in it needs the person.
-pub fn mark(doc: &mut Document, at: NodeId, nova: &Nova, thing: Option<ThingId>, calls: bool) -> NodeId {
-    let open = thing.and_then(|it| super::page(nova, it));
-    // What a page asks in a tab that nobody looks at would never be seen.
-    let calls = calls || thing.is_some_and(|it| super::wishes::asks(nova, it));
+/// Whether something in this page needs the person: what a site asks, and what its agent cannot do itself. In a tab that
+/// nobody looks at neither would ever be seen.
+pub fn needs_me(nova: &Nova, thing: ThingId) -> bool {
+    super::wishes::asks(nova, thing) || super::page(nova, thing).is_some_and(super::hand::wants_me)
+}
+
+/// It is on its way, and nothing of it is there yet.
+fn comes(nova: &Nova, thing: ThingId) -> bool {
+    let web = seen(nova);
+    web.trouble.is_none() && super::page(nova, thing).is_some_and(|it| it.loading && it.trouble.is_none() && !it.sleeps)
+}
+
+/// The site's own picture of an open page, when it said one.
+pub fn icon(nova: &Nova, thing: Option<ThingId>) -> Option<&super::Pixels> {
     // One that sleeps since the last time was not loaded yet, but its site is known.
-    let icon = match open {
+    match thing.and_then(|it| super::page(nova, it)) {
         Some(page) if !page.address.is_empty() => {
             page.icon.as_ref().or_else(|| seen(nova).known.icon(&page.address).filter(|_| page.loading))
         }
@@ -290,12 +316,26 @@ pub fn mark(doc: &mut Document, at: NodeId, nova: &Nova, thing: Option<ThingId>,
             .and_then(|it| super::address_of(nova, it))
             .filter(|(_, whose)| *whose == Profile::Mine)
             .and_then(|(it, _)| seen(nova).known.icon(it)),
-    };
-    let Some(icon) = icon.filter(|_| !calls) else {
+    }
+}
+
+/// What stands before the name of an open page: the site's own picture, or the globe until it said one, and in their place
+/// that something in it needs the person.
+pub fn mark(doc: &mut Document, at: NodeId, nova: &Nova, thing: Option<ThingId>, calls: bool) -> NodeId {
+    let calls = calls || thing.is_some_and(|it| needs_me(nova, it));
+    let node = if let Some(icon) = icon(nova, thing).filter(|_| !calls) {
+        site(doc, at, icon)
+    } else {
         // Where a service asks for the Allow there is a page and no thing.
         let kind = thing.map_or(Icon::Globe, |it| crate::marks::of(nova, Some(it)));
-        return crate::marks::what(doc, at, kind, calls);
+        crate::marks::what(doc, at, kind, calls)
     };
+    doc.toggle_class(node, "comes", !calls && thing.is_some_and(|it| comes(nova, it)));
+    node
+}
+
+/// The picture of a site where its name is.
+pub fn site(doc: &mut Document, at: NodeId, icon: &super::Pixels) -> NodeId {
     let mut place = NodeId::default();
     let node = ui!(retain doc, at =>
         <span class="mark"><i ref={&mut place} class="site-mark"></i></span>

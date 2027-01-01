@@ -24,11 +24,9 @@ pub struct All(HashSet<ThingId>);
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId) -> NodeId {
     let all = nova.desk.offered(new);
     let (many, shown) = (all.len(), shown(nova, new, &all).len());
-    // As high as they stand there, so that the box keeps its place for as many as fit over it.
+    // They grow upwards from the box, which keeps its place (`fresh::fit`), and end under the head of the pane.
     if let Some(dock) = doc.closest(at, ".dock") {
-        let high = 48.0 + ROW * shown.min(10) as f32 + if shown < many { 32.0 } else { 0.0 };
-        let (high, least) = if many > 0 { (high, 48.0) } else { (0.0, 12.0) };
-        doc.style(dock).var("--offers", &format!("{high}px")).var("--over-least", &format!("{least}px"));
+        doc.style(dock).var("--over-least", if many > 0 { "48px" } else { "12px" });
     }
     ui!(retain doc, at =>
         <div>

@@ -158,6 +158,42 @@ fn what_somebody_opened_in_the_turn_before_stays_open_when_the_next_one_ends() {
     assert_eq!(sees[..3], open, "nobody shut it: {sees:#?}");
 }
 
+/// "What one opened by hand stays open, also when a message is sent from this window" (LEAD of 31 December, #743). Who leaves the
+/// talk and comes back finds it folded.
+#[test]
+fn what_is_open_stays_when_one_sends_and_not_when_one_leaves() {
+    let mut w = Works::new();
+    w.reads();
+    w.says("I look at it.");
+    w.does(read("src/pay.rs"));
+    w.press("Read pay.rs");
+    w.says("Both round.");
+    w.over(Why::Done);
+    let open = w.sees();
+    // As the window does for a message that it sends.
+    w.0.app.desk.stand(w.1, u64::MAX);
+    w.0.act();
+    assert_eq!(w.sees(), open);
+    w.0.app.desk.go(View::Control);
+    w.0.act();
+    w.0.app.desk.go(View::Thing(w.1));
+    w.0.act();
+    let folded = ["= Read pay.rs", "\"Both round.\""];
+    assert_eq!(w.sees(), folded);
+    // It is the same for a turn that ended a moment ago.
+    w.says("I test it.");
+    w.does(ran("npm test"));
+    w.press("Ran the tests");
+    w.says("It works.");
+    w.add(Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
+    w.0.app.desk.go(View::Control);
+    w.0.act();
+    w.0.app.desk.go(View::Thing(w.1));
+    w.0.act();
+    assert_eq!(w.sees()[..2], folded);
+    assert!(w.sees().contains(&"= Ran the tests".to_owned()), "{:#?}", w.sees());
+}
+
 /// "What is no step stays as it is: a question, a card, pictures and files of the answer, helpers that still work" (99, point 4). One
 /// was sent, works on behind the turn, and the turn is over.
 #[test]
