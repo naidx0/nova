@@ -16,21 +16,36 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::Arc,
-    time::Instant,
+    time::{Duration, Instant, SystemTime},
 };
 
 pub const PLACES: [&str; 5] = ["a repository", "one inside another", "a worktree", "with text=auto", "no repository"];
 
-fn git(at: &Path, args: &[&str]) {
+fn git(at: &Path, args: &[&str]) -> String {
     let who = ["-c", "user.name=Kim", "-c", "user.email=kim@example.com", "-c", "protocol.file.allow=always"];
     let said = Command::new(find("git").unwrap()).current_dir(at).args(who).args(args).output().unwrap();
     assert!(said.status.success(), "{args:?}: {}", String::from_utf8_lossy(&said.stderr));
+    String::from_utf8(said.stdout).unwrap()
 }
 
 pub fn write(root: &Path, path: &str, text: &str) {
     let to = root.join(path);
     fs::create_dir_all(to.parent().unwrap()).unwrap();
     fs::write(to, text).unwrap();
+}
+
+/// Every branch of this repository is as it was an hour ago.
+pub fn settles(root: &Path) {
+    let dirs = git(root, &["rev-parse", "--git-dir", "--git-common-dir"]);
+    let mut left: Vec<_> =
+        dirs.lines().flat_map(|it| ["packed-refs", "refs"].map(|name| root.join(it).join(name))).collect();
+    while let Some(it) = left.pop() {
+        if it.is_dir() {
+            left.extend(fs::read_dir(it).unwrap().map(|it| it.unwrap().path()));
+        } else if let Ok(file) = fs::File::options().write(true).open(it) {
+            file.set_modified(SystemTime::now() - Duration::from_secs(3_600)).unwrap();
+        }
+    }
 }
 
 /// A project as most are: it came from somewhere, somebody works in a branch of their own, and two commits were not sent yet.
@@ -79,6 +94,7 @@ pub fn place(room: &Path, which: &str) -> PathBuf {
         git(&root, &["add", "-A"]);
         git(&root, &["commit", "-qm", n]);
     }
+    settles(&root);
     root
 }
 

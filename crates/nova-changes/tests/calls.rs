@@ -228,6 +228,34 @@ fn a_look_asks_git_no_more_often_when_there_are_more_pictures() {
     assert_eq!(look(2), look(40), "for 2 and for 40 new pictures");
 }
 
+/// Git was asked for all branches with each look, and they are the same for hours. The files in which they stand say when one is another.
+#[test]
+fn a_look_asks_for_the_branches_only_when_one_of_them_is_another() {
+    let _alone = ALONE.lock().unwrap_or_else(|it| it.into_inner());
+    let calls = tempfile::tempdir().unwrap();
+    let w = World::new();
+    let look = || count(calls.path(), &mut || drop(w.look(Span::Folder)));
+    let later = || {
+        starts::settles(&w.root);
+        look();
+        [look(), look()]
+    };
+    assert_eq!(later(), [1, 1], "nothing is new");
+    for line in [&["branch", "other"][..], &["pack-refs", "--all"], &["update-ref", "-d", "refs/heads/other"]] {
+        w.git(line);
+        assert_eq!(look(), 2, "{line:?}");
+        assert_eq!(later(), [1, 1], "a while after {line:?}");
+    }
+    let (many, head) = (w.root.join(".git/refs/heads/many"), w.git(&["rev-parse", "HEAD"]));
+    fs::create_dir(&many).unwrap();
+    (0..120).for_each(|n| fs::write(many.join(n.to_string()), &head).unwrap());
+    assert_eq!(later(), [2, 2], "so many files that git is as quick");
+    fs::remove_dir_all(&many).unwrap();
+    assert_eq!(later(), [1, 1], "a few again");
+    fs::create_dir(w.root.join(".git/reftable")).unwrap();
+    assert_eq!(later(), [2, 2], "where these files say nothing of the branches");
+}
+
 /// An agent that wrote 20 files had started git 46 times, and one look at what goes out 19 times. On Windows each start is about 50 ms,
 /// and a scanner for viruses looks at each.
 #[test]
@@ -270,10 +298,10 @@ fn a_turn_and_a_look_start_git_a_few_times_wherever_the_project_lies() {
         is("20 files", 5, turn(true, 60..80, "twenty"));
         is("20 files of a command", 5, turn(false, 100..120, "command"));
         is("the first look", 7, look(Span::Folder));
-        is("another look", 2, look(Span::Folder));
+        is("another look", 1, look(Span::Folder));
         starts::write(&root, "src/2/2.txt", "once more");
-        is("a look after a change", 6, look(Span::Folder));
-        is("a look at the last turn", 6, look(Span::Last));
+        is("a look after a change", 5, look(Span::Folder));
+        is("a look at the last turn", 5, look(Span::Last));
     }
     assert!(all.is_empty(), "\n{all}");
 }
@@ -299,6 +327,7 @@ fn a_turn_that_went_to_another_branch_starts_git_no_more_often_with_more_commits
         }
         w.git(&["checkout", "-q", "other"]);
         w.book.ends(run).unwrap();
+        starts::settles(&w.root);
         let look = || {
             count(calls.path(), &mut || {
                 let look = w.look(Span::Last);
