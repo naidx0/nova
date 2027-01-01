@@ -848,5 +848,7 @@ async fn an_agent_that_only_reads_does_not_ask_for_old_sessions() {
     assert!(w.asks(thing).is_empty() && w.words(thing)[0].contains("only read"), "{:?}", w.words(thing));
 }
 
+/// The second look of the same, at what was mended.
+mod again;
 /// What somebody found who read this piece and did not build it.
 mod read;

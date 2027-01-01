@@ -394,7 +394,7 @@ impl Inner {
             return no(NoCode::Invalid, "A commit needs a message.");
         }
         let old = self.repo.head();
-        if old != shown.now.head {
+        if old != shown.head {
             return no(NoCode::Late, "Somebody else has just committed here. Look again, then commit.");
         }
         let was =

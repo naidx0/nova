@@ -570,7 +570,7 @@ fn a_job_reads_in_both_directions() {
     let down =
         serde_json::to_value(Down::Jobs(vec![Job { state: JobState::Stopped, settled: true, ..it.clone() }])).unwrap();
     assert_eq!((&down["jobs"][0]["state"], &down["jobs"][0]["settled"]), (&json!("stopped"), &json!(true)));
-    let act = serde_json::to_value(Act::Job { thing: it.thing, job: it.id, on: true }).unwrap();
+    let act = serde_json::to_value(Act::Job { thing: it.thing, job: it.id, on: true, since: None }).unwrap();
     assert_eq!(act, json!({"job": {"thing": it.thing, "job": it.id, "on": true}}));
 }
 

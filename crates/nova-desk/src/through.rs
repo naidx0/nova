@@ -6,11 +6,7 @@
 //! something else than a moment ago, waits a blink before it takes an answer.
 
 use crate::{
-    Button, Card, Desk, Letter, Need, Press, Project, Strip, View,
-    card::{letter, says_chosen},
-    inbox::service,
-    ways,
-    went::CLEARED,
+    Button, Card, Desk, Letter, Need, Press, Project, Strip, View, card::letter, inbox::service, ways, went::CLEARED,
     words,
 };
 use nova_model::{
@@ -110,6 +106,11 @@ impl Just {
     /// When it was answered, if it can be taken back.
     pub fn undoes(&self) -> Option<Ms> {
         self.undo.then(|| self.until - UNDO)
+    }
+
+    /// The same press did something with letters, too, and all of it comes back together.
+    fn is_with_letters(&self, d: &Desk) -> bool {
+        self.undoes().is_some_and(|at| d.undoes_came() == Some(at))
     }
 }
 
@@ -276,6 +277,11 @@ impl Through {
         self.just.iter().map(|it| (it.above, it.id))
     }
 
+    /// These of them that say it in the list. What the same press did with letters says it for both.
+    pub fn said(&self, d: &Desk) -> impl Iterator<Item = (usize, u64)> {
+        self.just.iter().filter(|it| !it.is_with_letters(d)).map(|it| (it.above, it.id))
+    }
+
     /// When that was answered last which can be taken back.
     pub fn undoes(&self) -> Option<Ms> {
         self.just.iter().rev().find_map(Just::undoes)
@@ -415,7 +421,7 @@ impl Through {
         let now = d.now();
         for i in (0..self.just.len()).rev() {
             // What one press cleared together with letters is offered as long as these are, and then says itself that it is over.
-            let with = self.just[i].undoes().is_some_and(|at| d.undoes_came() == Some(at));
+            let with = self.just[i].is_with_letters(d);
             if self.just[i].until <= now && !with || !self.just[i].of.counts(d) {
                 let gone = self.just.remove(i);
                 self.just.iter_mut().filter(|it| it.above > gone.above).for_each(|it| it.above -= 1);
@@ -552,7 +558,7 @@ impl Through {
         let mine = self.at.as_ref().is_some_and(|at| is(&at));
         let title = if let [(need, _)] = &all[..] { d.title_of(*need) } else { format!("{} chosen", all.len()) };
         let one = all.first().and_then(|it| if let Need::Decision(id) = it.0 { d.decision(id) } else { None });
-        let chose = label.map_or_else(|| d.later().1.into(), |it| one.map_or(it.clone(), |one| says_chosen(one, &it)));
+        let chose = label.map_or_else(|| d.later().1.into(), |it| one.map_or(it.clone(), |one| d.chosen(one, &it)));
         self.marks.retain(|need| !all.iter().any(|it| it.0 == *need));
         let of = Of::All(all.into_iter().map(|it| it.1).collect());
         self.answered(d, first, title, chose, true, of);
@@ -811,9 +817,12 @@ impl Through {
         self.clear_decisions(d, all);
     }
 
-    pub fn clear_in(&mut self, d: &mut Desk, shown: &HashSet<At>) {
+    /// Gives how many these were.
+    pub fn clear_in(&mut self, d: &mut Desk, shown: &HashSet<At>) -> usize {
         let all = self.clears_in(d, shown);
+        let many = all.len();
         self.clear_decisions(d, all);
+        many
     }
 
     fn clear_decisions(&mut self, d: &mut Desk, all: Vec<DecisionId>) {
@@ -912,7 +921,7 @@ impl Through {
         if q.sessions && answer == Answer::Picked(vec![0]) {
             return Then::Sessions(thing, ask);
         }
-        let chose = crate::row::chose(&answer, q.choices, q.always);
+        let chose = crate::row::chose(&answer, q.choices, q.always, q.wants.is_some());
         // What an agent was allowed to do it does at once, and what is said to it is said.
         let (title, undo) = (q.text.to_owned(), q.wants.is_none() && q.window.is_none() && (q.free || !own));
         self.ticks.remove(&ask);
@@ -944,7 +953,7 @@ impl Through {
             self.write(At::Need(Need::Decision(id)), Writes::Which(id));
             return Then::Nothing;
         }
-        let (chose, begins) = (says_chosen(it, &way.label), way.label == START);
+        let (chose, begins) = (d.chosen(it, &way.label), way.label == START);
         let (title, there) = (it.title.clone(), way.does == Does::There);
         let undo = there || way.does == Does::Back;
         if there && let Some(then) = self.asks(d, id, Some(choice), |d| d.decide(id, choice)) {

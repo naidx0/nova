@@ -413,3 +413,86 @@ fn a_branch_that_begins_here_brings_nothing() {
     });
     assert_eq!((seen(&w, Span::Last), came(&w)), (vec![("own.txt".into(), Became::Changed, 1, 1)], 0));
 }
+
+/// The turn is over, the person pulls and commits.
+#[test]
+fn a_pull_after_the_turn_is_no_reason_to_refuse_a_commit() {
+    let w = apart();
+    turn(&w, |w| {
+        w.write("own.txt", TEN.replace("9\n", "nine\n"));
+        w.write("note.txt", "note\n");
+    });
+    w.git(&["merge", "-q", "--ff-only", "other"]);
+    let look = w.look(Span::Last);
+    let got = w.book.commit_all(w.thing, Span::Last, "One", &look.id);
+    assert_eq!(got.err().map(|e| e.words), None);
+}
+
+/// The turn pulled, or went to another branch. The person commits one file, then the other.
+#[test]
+fn after_a_turn_that_went_elsewhere_there_can_be_two_commits() {
+    for step in [["merge", "-q", "--ff-only", "other"].as_slice(), &["checkout", "-q", "other"]] {
+        let w = apart();
+        turn(&w, |w| {
+            w.git(step);
+            w.write("own.txt", TEN.replace("9\n", "nine\n"));
+            w.write("note.txt", "note\n");
+        });
+        for path in ["own.txt", "note.txt"] {
+            w.book.keep(w.thing, Span::Last, &all(&w.file(Span::Last, path)), true).unwrap();
+            let kept = w.look(Span::Last).kept;
+            let got = w.book.commit(w.thing, Span::Last, "One", kept);
+            assert_eq!(got.err().map(|e| e.words), None, "{path}");
+        }
+    }
+}
+
+/// The turn pulled, and the person goes on in a file of it.
+#[test]
+fn a_file_that_the_person_goes_on_with_is_still_here() {
+    let w = apart();
+    turn(&w, |w| {
+        w.git(&["merge", "-q", "--ff-only", "other"]);
+        w.write("own.txt", TEN.replace("9\n", "nine\n"));
+    });
+    w.write("own.txt", TEN.replace("9\n", "nine\n").replace("1\n", "one\n"));
+    assert_eq!(w.file(Span::Last, "own.txt").away, None);
+}
+
+/// The same with a file that the turn made, and right beside its lines. Commit takes it along, and it is known as committed.
+#[test]
+fn going_on_beside_the_lines_of_a_turn_that_pulled_leaves_them_here() {
+    let w = apart();
+    let (own, note) = (TEN.replace("9\n", "nine\n"), "a\nb\n");
+    turn(&w, |w| {
+        w.git(&["merge", "-q", "--ff-only", "other"]);
+        w.write("own.txt", &own);
+        w.write("note.txt", note);
+    });
+    w.write("own.txt", own.replace("nine\n", "nine\nand a half\n"));
+    w.write("note.txt", "a\nb\nc\n");
+    let look = w.look(Span::Last);
+    let away: Vec<_> = look.files.iter().map(|it| (&*it.path, it.away.as_deref())).collect();
+    assert_eq!(away, [("note.txt", None), ("own.txt", None)]);
+    w.book.commit_all(w.thing, Span::Last, "One", &look.id).unwrap();
+    assert_eq!(w.git(&["show", "HEAD:own.txt"]), own);
+    assert_eq!(w.git(&["show", "HEAD:note.txt"]), note);
+    assert!(w.look(Span::Last).files.iter().all(|it| it.committed), "both are in the last commit");
+}
+
+/// What the turn did was put aside, and the person begins these files anew: that is not its work.
+#[test]
+fn a_file_begun_anew_on_another_branch_is_not_what_the_turn_left() {
+    let w = apart();
+    turn(&w, |w| {
+        w.git(&["merge", "-q", "--ff-only", "other"]);
+        w.write("own.txt", TEN.replace("9\n", "nine\n"));
+        w.write("note.txt", "a\nb\n");
+    });
+    w.git(&["stash", "-q", "-u"]);
+    w.write("own.txt", TEN.replace("1\n", "one\n"));
+    w.write("note.txt", "a\n");
+    for path in ["own.txt", "note.txt"] {
+        assert_eq!(w.file(Span::Last, path).away.as_deref(), Some(""), "{path}");
+    }
+}

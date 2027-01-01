@@ -131,7 +131,7 @@ pub struct Inbox {
     /// Held from working that out until it is said, so that no older list comes after a newer one. Taken before `brain`.
     saying: Mutex<()>,
     /// How far the Inbox had turned when they were told, and the open cards of letters then.
-    told: Mutex<Option<(u64, HashMap<i64, DecisionId>)>>,
+    told: Mutex<Option<(u64, Cards)>>,
     /// The cards that went with their talks when these were done, by the number with which it is taken back.
     closed: Mutex<HashMap<i64, Vec<DecisionId>>>,
     gone: Mutex<Went>,
@@ -212,6 +212,9 @@ fn about(subject: &str) -> &str {
 fn line_of(batch: i64) -> ItemId {
     ItemId(Uuid::new_v5(&Uuid::NAMESPACE_OID, format!("nova inbox {batch}").as_bytes()))
 }
+
+/// The open cards of the letters of each talk, the oldest first. The newest one is what the talk is answered with.
+pub type Cards = HashMap<i64, Vec<DecisionId>>;
 
 /// It gives letters and is no mailbox: all of these are one source.
 fn is_other_post(it: &Server) -> bool {
@@ -334,18 +337,18 @@ impl Inbox {
     }
 
     /// The cards of these talks. What stands as a card is answered there.
-    fn carded(&self, letters: &HashMap<i64, DecisionId>, talks: &mut [Talk]) {
+    fn carded(&self, letters: &Cards, talks: &mut [Talk]) {
         let cards = crate::lock(&self.cards);
         for talk in talks {
             let service = talk.url.as_deref().filter(|_| matches!(talk.kind, Kind::Service | Kind::Message));
             talk.card = service
                 .and_then(|url| Some(cards.as_ref()?.get(page(url))?.0))
-                .or_else(|| letters.get(&talk.id).copied());
+                .or_else(|| letters.get(&talk.id)?.last().copied());
         }
     }
 
     /// All that waits for the person, but for what is a question of its own: that is counted there.
-    fn waiting(&self, b: &Brain, letters: &HashMap<i64, DecisionId>) -> nova_brain::Result<Vec<Talk>> {
+    fn waiting(&self, b: &Brain, letters: &Cards) -> nova_brain::Result<Vec<Talk>> {
         let mut all = b.waiting()?;
         self.carded(letters, &mut all);
         let cards = crate::lock(&self.cards);
@@ -620,14 +623,14 @@ impl Host {
         self.inbox.with(|b| b.all_took(since)).unwrap_or_default().into_iter().map(one).collect()
     }
 
-    /// Which talk has which open card of a letter.
-    pub fn letters_of(self: &Arc<Self>) -> Result<HashMap<i64, DecisionId>, No> {
+    /// Which talk has which open cards of its letters.
+    pub fn letters_of(self: &Arc<Self>) -> Result<Cards, No> {
         let letters = self.letter_cards();
         self.inbox.with(|b| {
-            let mut of = HashMap::new();
+            let mut of = Cards::new();
             for (ext, id) in letters {
                 if let Some(talk) = b.talk_of(&ext)? {
-                    of.insert(talk, id);
+                    of.entry(talk).or_default().push(id);
                 }
             }
             Ok(of)
@@ -642,7 +645,7 @@ impl Host {
 
     /// Without `always` nothing is said while everything in the Inbox is as it was when that was said last: a computer where
     /// nothing comes in is quiet.
-    fn says_waits(self: &Arc<Self>, always: bool) {
+    pub(crate) fn says_waits(self: &Arc<Self>, always: bool) {
         let _saying = crate::lock(&self.inbox.saying);
         let Ok(letters) = self.letters_of() else { return };
         if let Ok((all, turned)) = self.inbox.with(|b| Ok((self.inbox.waiting(b, &letters)?, b.turned()))) {
@@ -675,7 +678,7 @@ impl Host {
     /// The cards of these talks are done. Gives which.
     pub fn closes(self: &Arc<Self>, talks: &[i64]) -> Vec<DecisionId> {
         let Ok(letters) = self.letters_of() else { return vec![] };
-        let ids: Vec<_> = talks.iter().filter_map(|it| letters.get(it).copied()).collect();
+        let ids: Vec<_> = talks.iter().filter_map(|it| letters.get(it)).flatten().copied().collect();
         let closed = self.write(Keep::Soon, |w| {
             let mut closed = vec![];
             for id in ids {
@@ -1457,7 +1460,7 @@ impl Host {
                     host.inbox.carded(&letters, &mut it.talks);
                     let waits = host.inbox.waiting(b, &letters)?;
                     it.waits = waits.len() as u32;
-                    it.letters = letters.values().copied().collect();
+                    it.letters = letters.values().flatten().copied().collect();
                     it.letters.sort_unstable();
                     Ok((it, waits))
                 })?;
@@ -1561,7 +1564,7 @@ impl Host {
             Ok((it, said))
         })?;
         self.inbox.carded(&letters, &mut stream.talks);
-        stream.letters = letters.into_values().collect();
+        stream.letters = letters.into_values().flatten().collect();
         stream.letters.sort_unstable();
         // The clock alone makes nothing new.
         stream.now = 0;

@@ -11,7 +11,8 @@ use nova_desk::{HERE, Out, Show};
 use nova_model::brain::{AskBrain, DoFeed, DoTalk, Entry, GotBrain, How, Kind, Met, Moved, Same, Stand, Stream, Talk};
 use nova_model::servers::{Reach, Server, Works};
 use nova_model::{
-    AgentInfo, Along, Body, Down, FROM_INBOX, Get, Got, HostId, Kind as Of, Letter, Row, ServerId, Thing, ThingId, Up,
+    AgentInfo, Along, AtLimit, Body, Decision, DecisionId, Down, FROM_INBOX, Get, Got, HostId, Kind as Of, Letter,
+    MAIL, Mark, Row, ServerId, Thing, ThingId, Up, Work,
 };
 use world::*;
 
@@ -1533,4 +1534,123 @@ fn all_that_was_said_in_a_meeting_goes_with_it() {
     w.adds(thing, &[About::Talk(w.id(0, 9))]);
     w.rest();
     assert_eq!(w.app.desk.lies(&in_box(&w, thing)[0]), Lies::Cut);
+}
+
+impl World {
+    /// Somebody asks the person something, and an agent on this computer has been given it and is done.
+    fn an_agent_was_done(&mut self) -> (ThingId, About) {
+        self.all[0].came[0].waits = true;
+        self.looks();
+        self.says_who_waits();
+        assert_eq!(self.app.desk.needs_me(), 1);
+        let about = About::Talk(self.id(0, 1));
+        self.app.desk.send_to_agent(&[about], None);
+        self.rest();
+        let thing = self.sessions()[0].id;
+        self.stands_so(thing, |it| it.mark = Mark::Working { work: Work::Think });
+        assert_eq!(self.app.desk.needs_me(), 0, "an agent is at it");
+        self.stands_so(thing, |it| it.mark = Mark::Seen);
+        assert_eq!(self.app.desk.needs_me(), 1, "the person has the next word");
+        (thing, about)
+    }
+
+    fn stands_so(&mut self, thing: ThingId, how: impl FnOnce(&mut Thing)) {
+        self.all[0].change(thing, how);
+        self.rest();
+    }
+}
+
+/// Read for #747. An agent that can do nothing for days holds no question back.
+#[test]
+fn what_an_agent_at_its_limit_has_still_needs_the_person() {
+    let mut w = World::with_agents();
+    let (thing, _) = w.an_agent_was_done();
+    w.stands_so(thing, |it| (it.mark, it.limit) = (Mark::Stopped, Some(AtLimit { until: None })));
+    assert_eq!(w.app.desk.needs_me(), 1, "nobody works on it");
+}
+
+/// Read for #747. The session goes on with something else, and the letter has no answer yet.
+#[test]
+fn a_question_does_not_go_again_when_its_agent_works_on_something_else() {
+    let mut w = World::with_agents();
+    let (thing, _) = w.an_agent_was_done();
+    w.app.desk.typed(thing, "Now paint the shop");
+    w.app.desk.send(thing, None);
+    w.rest();
+    w.stands_so(thing, |it| it.mark = Mark::Working { work: Work::Think });
+    assert_eq!(w.app.desk.needs_me(), 1, "it was given back once");
+}
+
+/// Read for #747. The session was put away, or its turn was taken back before anything came of it.
+#[test]
+fn a_question_is_there_again_when_its_session_does_nothing_and_was_put_away() {
+    let mut w = World::with_agents();
+    let (thing, _) = w.an_agent_was_done();
+    w.stands_so(thing, |it| (it.mark, it.settled) = (Mark::Idle, true));
+    assert_eq!(w.app.desk.needs_me(), 1);
+}
+
+/// Read for #747. It works on a computer that has gone, and nobody knows whether it still does.
+#[test]
+fn a_question_is_there_when_the_computer_of_its_agent_is_away() {
+    let mut w = World::with_agents();
+    w.all[1].came[0].waits = true;
+    w.looks();
+    w.says_who_waits();
+    let about = About::Talk(w.id(0, 1));
+    w.all[0].came[0].waits = true;
+    w.looks();
+    w.says_who_waits();
+    let had = w.app.desk.needs_me();
+    w.app.desk.send_to_agent(&[about], None);
+    w.rest();
+    let thing = w.sessions()[0].id;
+    w.stands_so(thing, |it| it.mark = Mark::Working { work: Work::Think });
+    assert_eq!(w.app.desk.needs_me(), had - 1);
+    w.cut(0);
+    let on = w.app.desk.stands_with(about);
+    assert_eq!(w.app.desk.needs_me(), had, "{on:?}");
+}
+
+/// Read for #747. The clock of the other computer is five minutes ahead.
+#[test]
+fn a_card_from_a_clock_that_is_ahead_stands_there_at_once_when_no_talk_has_it() {
+    let mut w = World::new(1);
+    let now = w.app.desk.now();
+    let card = |made: i64| {
+        let mut it = Decision::new(DecisionId::new(), MAIL, "Bo", "Friday", made);
+        it.same = "friday@example.com".into();
+        it
+    };
+    let (ahead, old) = (card(now + 300_000), card(now - 60_000));
+    let ids = [ahead.id, old.id];
+    w.all[0].write(vec![Row::Decision(ahead), Row::Decision(old)], vec![]);
+    w.rest();
+    assert_eq!(
+        ids.map(|it| w.app.desk.is_a_letter(it)),
+        [false, false],
+        "no talk has them, so they stand by themselves"
+    );
+}
+
+/// That its agent was done with it is known after a new start too, and a new press gives it to that agent once more.
+#[test]
+fn a_question_stays_there_after_a_new_start_until_it_is_given_once_more() {
+    let mut w = World::with_agents();
+    let (thing, about) = w.an_agent_was_done();
+    w.app.close_and_open(&mut w.all);
+    w.rest();
+    w.looks();
+    w.says_who_waits();
+    w.stands_so(thing, |it| it.mark = Mark::Working { work: Work::Think });
+    assert_eq!(w.app.desk.needs_me(), 1, "it was given back once");
+    w.stands_so(thing, |it| it.mark = Mark::Seen);
+    w.say_plums();
+    w.adds(thing, &[about]);
+    w.rest();
+    w.app.desk.typed(thing, "And now?");
+    w.app.desk.send(thing, None);
+    w.rest();
+    w.stands_so(thing, |it| it.mark = Mark::Working { work: Work::Think });
+    assert_eq!(w.app.desk.needs_me(), 0, "it has it again");
 }

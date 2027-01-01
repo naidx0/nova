@@ -90,8 +90,7 @@ pub fn as_talks(d: &Desk, page: &Page) -> HashSet<DecisionId> {
 
 /// What agents ask and services want that was put off. A letter that was stands among the letters.
 pub fn put_off(d: &Desk) -> Vec<(Ms, Need)> {
-    let letters = d.came().stream().map_or(&[][..], |it| &it.letters);
-    let letter = |need: &Need| matches!(need, Need::Decision(id) if letters.contains(id));
+    let letter = |need: &Need| matches!(need, Need::Decision(id) if d.came().has_letter(*id));
     d.put_away().iter().copied().filter(|it| it.0 < CLEARED && !letter(&it.1)).collect()
 }
 
@@ -103,7 +102,7 @@ pub fn again(d: &Desk, all: &[(usize, &One)]) -> Ms {
 
 /// A letter goes under its sender, as long as it needs nothing.
 pub fn sender(d: &Desk, it: &Talk) -> Option<u64> {
-    let plain = it.kind == Kind::Mail && !it.who.is_empty() && it.stand != Stand::Later && !d.is_waiting(it);
+    let plain = it.kind == Kind::Mail && !it.who.is_empty() && it.stand != Stand::Later && !d.is_asking(it);
     plain.then(|| {
         let mut key = DefaultHasher::new();
         (&it.feed, &it.who).hash(&mut key);
@@ -118,14 +117,12 @@ pub fn clears(nova: &mut Nova) {
         let seen = table::seen(d, page, clock);
         let ids: Vec<_> = talks(d, page)
             .into_iter()
-            .filter(|it| seen.talks.contains(&it.1.id) && !d.is_waiting(it.1))
+            .filter(|it| seen.talks.contains(&it.1.id) && !d.is_asking(it.1))
             .map(|it| it.1.id)
             .collect();
-        if page.asks_here() {
-            page.through.clear_in(d, &seen.asks);
-        }
+        let asks = if page.asks_here() { page.through.clear_in(d, &seen.asks) } else { 0 };
         if !ids.is_empty() {
-            let says = format!("{} that needed no answer", words::many(ids.len(), "thing", "things"));
+            let says = format!("{} that needed no answer", words::many(ids.len() + asks, "thing", "things"));
             d.do_talks(ids, DoTalk::Done, &says);
         }
     });
@@ -700,11 +697,12 @@ fn whole(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &One) -> 
     let card = card.and_then(|at| Some((at, page.through.card(&nova.desk, at)?)));
     // The letter stands here whole already, and what makes it done above it. Its answer is what is left.
     let card = card.map(|(at, card)| if it.kind == Kind::Mail { (at, answers_of(card)) } else { (at, card) });
+    // In Important all are important, so none of them says why.
+    let why = Some(&it.why).filter(|why| may_judge(it) && !why.is_empty() && !(it.worth && came.look.worth));
     // Where one can write letters they have a box of their own, with all to whom they go.
     let writes = nova.desk.writes_to(id).is_some();
     let written = letter_box::under(&nova.desk, page, id);
     let card = if writes { card.and_then(|(at, card)| Some((at, no_field(card, written.is_some())?))) } else { card };
-    let why = Some(&it.why).filter(|why| may_judge(it) && !why.is_empty());
     let why = why.map(|why| because(it.worth, why));
     let met = it.met.as_deref().map(|met| [words::met(&met.who), nova.desk.how_long(it).unwrap_or_default()]);
     let met = met.map(|all| all.into_iter().filter(|it| !it.is_empty()).collect::<Vec<_>>().join(". "));
@@ -736,7 +734,8 @@ fn whole(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &One) -> 
         if let Some((asks, card)) = card.as_ref() { <div>{|doc: &mut Document, at| inbox::more(doc, at, nova, page, *asks, card)}</div> }
         if may && !away && nova.desk.nova_with(id).is_some() {
             <div class="mail-ask">{|doc: &mut Document, at| begun(doc, at, page, (ASK, "Ask Nova about it", id.to_string()), move |n, text| asks_nova(n, id, text))}</div>
-        } else if !may && !away && (it.feed != "slack" || nova.desk.servers().iter().any(|it| it.reach.is_slack())) {
+        // Only where an agent has the letter and can read no further.
+        } else if !may && !away && nova.desk.stands_with(About::Talk(id)).is_some() && (it.feed != "slack" || nova.desk.servers().iter().any(|it| it.reach.is_slack())) {
             <div class="centre-ways">{|doc: &mut Document, at| { let key = it.feed.clone(); can(doc, at, "let-read", &format!("Let agents read {name}"), move |n| { let key = key.clone(); looks(n, |it| it.feed = Some(key)); }) }}</div>
         }
         // Under everything else: they come after the letter that one reads, and nothing of it moves for them.

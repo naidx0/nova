@@ -217,7 +217,46 @@ fn what_a_page_of_a_group_opens_is_in_that_group() {
     for (from, name) in [(a, "map"), (b, "other")] {
         s.does(|d| _ = d.page_from(from, format!("https://{name}.example/"), name, true));
     }
-    assert_eq!(s.strip(), "Trip(a map) b c d e other");
+    assert_eq!(s.strip(), "Trip(a map) b other c d e");
+}
+
+/// Read an hour with 25 tabs: a link that opened behind stood at place 26, and the row shows eleven.
+#[test]
+fn what_a_page_opens_stands_beside_it_one_after_the_other() {
+    let (mut s, [a, b, _, d, _]) = stage();
+    let page = |name: &str| Kind::Page { url: format!("https://{name}.example/"), profile: Profile::Mine };
+    s.does(|desk| desk.go(View::Thing(b)));
+    // With the middle button, twice, and once by the page itself.
+    for name in ["one", "two"] {
+        s.does(|desk| {
+            let stands = desk.opens_in_a_tab(false);
+            desk.page_as_tab(b, page(name), name);
+            desk.opened_in_a_tab(stands);
+        });
+    }
+    s.does(|desk| _ = desk.page_from(b, "https://three.example/".into(), "three", true));
+    assert_eq!(s.strip(), "a b one two three c d e");
+    assert_eq!(s.app.desk.front(), View::Thing(b), "one stays where one is");
+    // What one of them opens stands beside that one, and the next of the first still behind all of them.
+    let two = s.app.desk.tabs().iter().find(|it| it.look.name == "two").unwrap().main.thing().unwrap();
+    s.does(|desk| _ = desk.page_from(two, "https://deep.example/".into(), "deep", true));
+    s.does(|desk| _ = desk.page_from(b, "https://four.example/".into(), "four", true));
+    assert_eq!(s.strip(), "a b one two deep three four c d e");
+    // In front it stands there too, and so does what another page opens.
+    s.does(|desk| desk.go(View::Thing(d)));
+    s.does(|desk| desk.page_as_tab(d, page("front"), "front"));
+    assert_eq!(s.strip(), "a b one two deep three four c d front e");
+    // One that the person carried away is no neighbour any more.
+    let (one, first) = (s.tab(b), s.tab(a));
+    s.does(|desk| desk.put_down(Hold::Tab(one), Onto::Strip(Some(first))));
+    s.does(|desk| _ = desk.page_from(b, "https://five.example/".into(), "five", true));
+    assert_eq!(s.strip(), "b five a one two deep three four c d front e");
+    // A new tab that nobody opened from a page stands at the end, as ever.
+    s.does(|desk| {
+        let new = desk.new_tab(Strip::Browser);
+        desk.start(new, Kind::Page { url: "https://last.example/".into(), profile: Profile::Mine }, "last");
+    });
+    assert!(s.strip().ends_with(" e last"), "{}", s.strip());
 }
 
 #[test]

@@ -61,7 +61,8 @@ fn works(nova: &Nova, thread: ThingId) -> bool {
 /// An agent wants something of a page. Only of one that is an agent's, whatever the engine thinks. One of the person it may
 /// read where it was when they named it, and it does not keep it.
 pub fn asked(nova: &mut Nova, ask: PageAsk) {
-    let PageAsk { id, page, by, limit, want, given, person } = ask;
+    let PageAsk { id, page, by, limit, want, given, person, alone } = ask;
+    let person = person || alone.as_ref().is_some_and(|it| it.person);
     signed::follows(nova);
     #[cfg(test)]
     if let Some(site) = super::page(nova, page).and_then(|it| site_of(&it.address))
@@ -74,8 +75,19 @@ pub fn asked(nova: &mut Nova, ask: PageAsk) {
             Some(Agents::Ask) => "",
             Some(Agents::Never) | None => "Loaves for nobody",
         };
+        // As the page does it where nobody sits: a press that goes further is not done.
+        let left = alone.is_some().then(|| match &want {
+            PageWant::Run { program, .. } => program.split_once("press(\"").and_then(|(_, it)| it.split_once('"')),
+            PageWant::Look => None,
+        });
+        let left = left.flatten().map(|(what, _)| nova_model::Undone {
+            does: "Press".into(),
+            what: what.into(),
+            site: site.clone(),
+        });
         let signed = (may == Some(Agents::Ask)).then_some(site);
-        let answer = PageAnswer { ok: signed.is_none(), text: text.into(), signed, ..Default::default() };
+        let ok = signed.is_none() && left.is_none();
+        let answer = PageAnswer { ok, text: text.into(), signed, left, ..Default::default() };
         return nova.ask(page, Up::Paged { id, answer });
     }
     let at = seen(nova).id(page).filter(|_| is_agents(nova, page) || want == PageWant::Look);
@@ -91,7 +103,7 @@ pub fn asked(nova: &mut Nova, ask: PageAsk) {
         pages.person(at, by.0, person);
     }
     let post = nova.post();
-    let ask = Ask { by: by.0, want, limit: Duration::from_millis(limit.into()) };
+    let ask = Ask { by: by.0, want, limit: Duration::from_millis(limit.into()), alone };
     let run = pages.ask_run(at, ask, move |answer| {
         post.send(move |n| {
             if web(n).asked.remove(&id).is_some() {
@@ -139,6 +151,7 @@ pub(super) fn said(nova: &Nova, page: ThingId, it: Answer) -> PageAnswer {
         seen: it.seen,
         sign_in: it.sign_in,
         signed,
+        left: it.left,
         extended,
         set: None,
         drew: None,
@@ -211,9 +224,14 @@ pub fn waits_there(nova: &Nova, by: ThingId) -> bool {
     seen(nova).open.values().any(|it| waits(it) && it.hand.as_ref().is_some_and(|hand| hand.by == by))
 }
 
+/// Its agent said what only the person can do there, and waits.
+pub(super) fn wants_me(page: &super::Page) -> bool {
+    page.hand.as_ref().is_some_and(|h| h.turn.is_some())
+}
+
 /// The person has it, and the agent waits for them.
 pub(super) fn waits(page: &super::Page) -> bool {
-    page.held == Holder::Person || page.hand.as_ref().is_some_and(|h| h.turn.is_some())
+    page.held == Holder::Person || wants_me(page)
 }
 
 /// Nobody has it: an agent may work there.
