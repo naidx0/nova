@@ -147,7 +147,8 @@ fn a_line_keeps_its_place_however_high_what_it_opens_is() {
 /// (99, 130, #743): it came down by the height of the step, also under a press on that line.
 #[test]
 fn a_step_that_one_shut_goes_into_its_line_and_takes_nothing_along() {
-    for presses in [false, true] {
+    // The pointer only goes, it presses that line, or it goes and presses in the next picture, as a finger does.
+    for (goes, presses) in [(true, false), (false, true), (true, true)] {
         let mut t = Told::new();
         t.s.window.ui.set_viewport(860.0, 620.0, 1.0);
         (0..12).for_each(|n| hears(&mut t, words(&format!("Part {n} of the days before is right."))));
@@ -169,15 +170,16 @@ fn a_step_that_one_shut_goes_into_its_line_and_takes_nothing_along() {
         let line = |t: &Told| t.s.all(".told-quiet")[0];
         let was = t.s.rect(line(&t))[1];
         assert_eq!(says(&t, line(&t)), "Read first.ts", "what one shut waits under the pointer");
+        if goes {
+            t.s.over_nothing();
+        }
         if presses {
             let line = line(&t);
             t.s.press_with(line, PointerButton::Primary);
-        } else {
-            t.s.over_nothing();
         }
         for picture in 0..60 {
             let now = t.s.rect(line(&t))[1];
-            assert!((now - was).abs() <= 1.0, "pressed: {presses}, picture {picture}: {was} -> {now}");
+            assert!((now - was).abs() <= 1.0, "goes: {goes}, presses: {presses}, picture {picture}: {was} -> {now}");
             t.s.frame();
         }
         assert_eq!(says(&t, line(&t)), "Read 1 file, ran 1 command", "and then it is in its line");
