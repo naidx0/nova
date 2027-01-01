@@ -7,7 +7,7 @@ use nova_model::ThingId;
 use stencil_image::Limits;
 use stencil_ui::{Document, Event, NodeId, ui};
 
-use super::hand::{let_go_on, waits};
+use super::hand::{let_go_on, page_of, waits};
 use super::{Page, page, seen};
 use crate::files::Seen;
 use crate::nova::Nova;
@@ -17,46 +17,54 @@ use crate::talk::going::{End, Line, NAME, RUNS};
 use crate::talk::sees;
 use crate::{terminal, windows};
 
-/// Seconds from one picture to the next, and how wide it is in dots.
-const EACH: f64 = 1.0;
-const DOTS: u32 = 960;
+/// How wide a picture is at the most, in dots.
+const DOTS: u32 = 1_400;
 /// How long one rests on a page until it is large, in thousandths of a second.
 const RESTS: f64 = 600.0;
 
-/// The page that is large, its newest picture with a number, and when the next is due.
+/// The page that is large, and its newest picture with a number.
 #[derive(Default)]
-pub struct Glance(Option<(ThingId, u32, Option<Seen>, f64)>);
+pub struct Glance(Option<(ThingId, u32, Option<Seen>)>);
 
-/// Before each picture: the large one gets a new one each second. Gives when the next is due.
-pub fn turn(nova: &mut Nova) -> Option<f64> {
-    let (thing, .., due) = *nova.see::<Glance>().0.as_ref()?;
+/// Before each picture: it goes with the menu, and once the person has to do something there.
+pub fn turn(nova: &mut Nova) {
+    let Some((thing, ..)) = nova.see::<Glance>().0 else { return };
     if nova.unseen || !nova.is_open(NAME) || page(nova, thing).is_none_or(waits) {
-        nova.my::<Glance>().0 = None;
-        return None;
+        goes(nova, None);
     }
-    if nova.clock < due {
-        return Some(due);
+}
+
+/// From now on this one is large. While it is, its page gives a picture whenever something changed there (`eyes.rs`).
+fn goes(nova: &mut Nova, to: Option<ThingId>) {
+    let was = nova.see::<Glance>().0.as_ref().map(|it| it.0);
+    if was == to {
+        return;
     }
-    let next = nova.clock + EACH;
-    nova.my::<Glance>().0.iter_mut().for_each(|it| it.3 = next);
-    #[cfg(test)]
-    super::web(nova).did(thing, format_args!("glance {DOTS}"));
-    let post = nova.post();
-    seen(nova).with(thing, |pages, id| {
-        pages.glance(id, DOTS, move |jpeg| {
-            let Some(jpeg) = jpeg else { return };
-            std::thread::spawn(move || {
-                if let Some(dots) = Limits::EMBEDDED.decode_premul(&jpeg) {
-                    post.send(move |n| came(n, thing, Seen::dots(dots)));
-                }
-            });
-        })
+    nova.my::<Glance>().0 = to.map(|it| (it, 0, None));
+    for (thing, on) in was.map(|it| (it, false)).into_iter().chain(to.map(|it| (it, true))) {
+        #[cfg(test)]
+        super::web(nova).did(thing, format_args!("rests {on}"));
+        seen(nova).with(thing, |pages, id| pages.rests_on(id, on));
+    }
+}
+
+/// The page gave a picture. True when only the large one shows it: then its agent is at work on another page.
+pub(super) fn hears(nova: &Nova, thing: ThingId, by: ThingId, jpeg: &str) -> bool {
+    if nova.see::<Glance>().0.as_ref().is_none_or(|it| it.0 != thing) {
+        return false;
+    }
+    let (post, jpeg) = (nova.post(), jpeg.to_owned());
+    std::thread::spawn(move || {
+        if let Some(dots) = Limits::EMBEDDED.decode_premul(&nova_pages::bytes(&jpeg)) {
+            let dots = super::no_wider(dots, DOTS);
+            post.send(move |n| came(n, thing, Seen::dots(dots)));
+        }
     });
-    Some(next)
+    page_of(nova, by) != Some(thing)
 }
 
 pub(super) fn came(nova: &mut Nova, thing: ThingId, new: Seen) {
-    if let Some((_, n, seen, _)) = nova.my::<Glance>().0.as_mut().filter(|it| it.0 == thing) {
+    if let Some((_, n, seen)) = nova.my::<Glance>().0.as_mut().filter(|it| it.0 == thing) {
         (*n, *seen) = (*n + 1, Some(new));
     }
 }
@@ -64,18 +72,12 @@ pub(super) fn came(nova: &mut Nova, thing: ThingId, new: Seen) {
 /// The pointer came to a line of the menu, or went.
 pub fn rests(doc: &mut Document, ev: &Event, thing: Option<ThingId>) {
     let at = ev.current;
-    doc.debounce(at, if thing.is_some() { RESTS } else { 0.0 }, move |doc| {
-        soon(doc, move |n| {
-            if n.see::<Glance>().0.as_ref().map(|it| it.0) != thing {
-                n.my::<Glance>().0 = thing.map(|it| (it, 0, None, 0.0));
-            }
-        })
-    });
+    doc.debounce(at, if thing.is_some() { RESTS } else { 0.0 }, move |doc| soon(doc, move |n| goes(n, thing)));
 }
 
 /// The large one, with its first picture.
 pub fn large(nova: &Nova) -> Option<(ThingId, u32, &Seen)> {
-    nova.see::<Glance>().0.as_ref().and_then(|(thing, n, seen, _)| Some((*thing, *n, seen.as_ref()?)))
+    nova.see::<Glance>().0.as_ref().and_then(|(thing, n, seen)| Some((*thing, *n, seen.as_ref()?)))
 }
 
 /// Over the menu.

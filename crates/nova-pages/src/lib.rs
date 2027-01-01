@@ -9,6 +9,7 @@
 pub mod chrome;
 mod crosses;
 pub mod extension;
+mod eyes;
 mod far;
 pub mod fresh;
 mod hand;
@@ -388,7 +389,8 @@ pub enum News {
     },
     /// What the agent does there now, for whoever watches its talk. No word that it writes stands in it.
     Does(String),
-    /// What it has in front of it, while `Pages::follow` asks for that: a JPEG in base64 with no password in it, and how
+    /// What it has in front of it, while `Pages::follow` asks for that and whenever that changed: a JPEG in base64 with no
+    /// password in it, and how
     /// large that part of the page is in its own points.
     Before {
         jpeg: String,

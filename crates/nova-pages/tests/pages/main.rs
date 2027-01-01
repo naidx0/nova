@@ -24,8 +24,6 @@ mod speed;
 mod whose;
 mod world;
 
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::time::Duration;
 
 use agent::{sleeps, slow_program};
@@ -1170,28 +1168,37 @@ fn a_page_in_the_background_runs_at_full_speed_as_long_as_an_agent_has_it() {
     w.until("its sleep", || w.heard(page, |n| *n == News::Asleep(true)));
 }
 
+/// Who rests on the line of a page over the box sees it at once, also when it rests, and then only what changes.
 #[test]
-fn a_small_picture_comes_once_a_second_and_wakes_nobody() {
+fn a_page_that_one_rests_on_is_seen_and_one_that_sleeps_is_not_woken() {
     let (_data, w) = world();
-    let page = w.open("/count");
+    let page = w.open("/ticks");
     w.look(page, false);
-    let glance = || {
-        let slot = Rc::new(RefCell::new(None));
-        let to = slot.clone();
-        w.pages.glance(page, 128, move |it| *to.borrow_mut() = Some(it));
-        w.until("an answer", || slot.borrow().is_some());
-        slot.take().expect("an answer")
+    let pictures = || {
+        let of = |(id, n): &(PageId, News)| match n {
+            News::Before { jpeg, .. } if *id == page => Some(nova_pages::bytes(jpeg)),
+            _ => None,
+        };
+        w.news.borrow().iter().filter_map(of).collect::<Vec<_>>()
     };
-    let picture = glance().expect("a picture");
-    assert_eq!(w.size_of(&picture), Some((128, 80)));
-    assert!(picture.len() < 20_000, "{}", picture.len());
-    assert!(glance().is_none(), "not again at once");
-    w.wait(Duration::from_millis(1000));
-    assert!(glance().is_some());
+    w.wait(Duration::from_millis(500));
+    assert!(pictures().is_empty(), "nobody rests there");
+    w.pages.rests_on(page, true);
+    w.until("a picture", || !pictures().is_empty());
+    let bytes = pictures().remove(0);
+    let (wide, high) = w.size_of(&bytes).expect("one that can be read");
+    assert!((1200..=1360).contains(&wide) && high * 8 == wide * 5, "{wide} by {high}");
+    assert!(bytes.len() < 400_000, "{}", bytes.len());
+    w.news.borrow_mut().clear();
+    w.wait(Duration::from_millis(1500));
+    assert!(pictures().is_empty(), "nothing changed");
+    w.pages.rests_on(page, false);
     w.pages.leave(page, w.agent);
     w.until("its sleep", || w.heard(page, |n| *n == News::Asleep(true)));
     w.news.borrow_mut().clear();
-    assert!(glance().is_none(), "it sleeps, and shows what it showed");
+    w.pages.rests_on(page, true);
+    w.wait(Duration::from_millis(1000));
+    assert!(pictures().is_empty(), "it sleeps, and shows what it showed");
     assert!(!w.heard(page, |n| *n == News::Asleep(false)));
 }
 

@@ -65,6 +65,8 @@ mod back_read_tests;
 #[cfg(test)]
 mod back_tests;
 #[cfg(test)]
+mod live_tests;
+#[cfg(test)]
 mod long_tests;
 pub mod may;
 mod opened;

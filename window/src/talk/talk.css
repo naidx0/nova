@@ -425,16 +425,23 @@
 .in-story .seen-strip .seen-tile { flex: none; width: 118px; }
 /* What an agent has in front of it, as wide as the words. Its place has its size before there is a picture. */
 .sees .work-head { height: 28px; font: var(--second); }
+/* What it does there ends where the picture ends, so the name takes no more than it needs. */
+.in-story .sees .work-head > .work-line { flex: 0 1 auto; width: auto; }
 .sees-does { flex: 1; min-width: 0; display: flex; justify-content: flex-end; gap: 6px; font: var(--second); color: var(--words2); }
 .sees-does.asks { color: var(--ask-words); }
+/* Its last letter stands over the edge of the picture, and not where a longer one would fade. */
+.sees-does .fades { margin-right: -14px; }
 .seen-shot, .seen-old { position: relative; display: block; overflow: hidden; transition: opacity var(--goes) var(--lands); }
-.seen-shot { width: 100%; padding-bottom: 62.5%; margin: 1px 0 5px; border-radius: var(--r-sheet); }
+.seen-shot { width: 100%; padding-bottom: 62.5%; margin: 1px 0 5px; border-radius: var(--r-row); }
+/* One thin line lies round every picture, over its dots: a black page ends somewhere too, and nothing stands beside the line.
+   It comes with the picture. A place that still waits for one is no box. */
+:is(.seen-stage[data-drawn], .now-live[data-drawn], .page-look)::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: var(--shot-edge); pointer-events: none; }
 /* In a low pane what stands over it has room as well. */
 @container pane (max-height: 640px) { .sees:not(.sees-small) .work-head { width: 72%; } .seen-shot { width: 72%; padding-bottom: 45%; } }
 .sees-small .sees-does { flex: 0 1 auto; margin-left: 10px; }
 .sees-small .seen-shot { width: 240px; height: 150px; padding: 0; border-radius: var(--r-row); }
 .seen-shot:hover, .seen-old:hover { opacity: 0.9; }
-.seen-stage { position: absolute; inset: 0; }
+.seen-stage { position: absolute; inset: 0; border-radius: inherit; }
 /* The pictures that were read, under the line that says so. Each place has its size before there is a picture. */
 .read-shots { display: flex; align-items: center; gap: 6px; padding: 4px 0 8px 26px; }
 .read-shots.read-none { display: none; }
@@ -1019,7 +1026,7 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 .talk-does .line-stop { pointer-events: none; opacity: 0; }
 .talk-does:is(:hover, :has(:focus-visible)) .line-stop { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
 .act.going-end { height: 24px; }
-.page-look { position: absolute; right: 0; bottom: calc(100% + 8px); width: min(480px, calc(100vw - 16px)); height: 300px; border-radius: var(--r-row); overflow: hidden; pointer-events: none; animation: appears var(--comes) var(--lands); }
+.page-look { position: absolute; right: 0; bottom: calc(100% + 8px); width: min(480px, 100%); padding-bottom: min(300px, 62.5%); border-radius: var(--r-row); overflow: hidden; pointer-events: none; animation: appears var(--comes) var(--lands); }
 
 /* Those that one turn put on some work, in its block in the talk: a line of 32 for each. Their signs stand under the head. */
 .who-helps { margin: 0 -10px; }

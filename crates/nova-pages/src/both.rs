@@ -23,7 +23,7 @@ use crate::signs::Signing;
 use crate::starts::{self, How};
 use crate::{
     Answer, Ask, Download, End, Holder, Lacks, News, OUT_OF_SIGHT, PageId, Part, Place, Profile, SMALL_OUT_OF_SIGHT,
-    Stands, Start, Told, Turn, Uuid, Want, parts, program,
+    Stands, Start, Told, Turn, Uuid, Want, eyes, parts, program,
 };
 
 pub type Done = Box<dyn FnOnce(Answer)>;
@@ -68,8 +68,6 @@ const WEIGH: u64 = 200 << 20;
 const WEIGH_WITH_ROOM: u64 = 500 << 20;
 /// So often it looks whether there is still memory for those that sleep.
 const LOOKS_AGAIN: Duration = Duration::from_secs(30);
-/// So often a page gives a small picture of itself.
-const GLANCES: Duration = Duration::from_millis(950);
 /// What an agent hears of a page whose program ended after it did something there.
 const LOST: &str = "The page was loaded again. What you did on it is gone: look again.";
 /// When the engine threw something instead of doing it.
@@ -591,26 +589,21 @@ impl Pages {
         }
     }
 
-    /// A small picture of it as JPEG, so many points wide, for a line that says what goes on there. None when it had one less
-    /// than a second ago, and for a page that sleeps: that one still shows what it showed.
-    pub fn glance(&self, id: PageId, wide: u32, done: impl FnOnce(Option<Vec<u8>>) + 'static) {
-        let (says, fails) = either(done);
-        let asked = self.with(id, |page| {
-            let soon = page.glanced.get().is_some_and(|at| at.elapsed() < GLANCES);
-            if soon || page.asleep.get().is_some() || !page.shared.board().open {
-                return says(None);
-            }
-            page.glanced.set(Some(Instant::now()));
-            page.glance(wide, says);
+    /// While somebody watches the talk of its agent, `News::Does` says what that does there, and `News::Before` comes whenever
+    /// something changed on the page that it used last. Whoever comes sees it at once, so a look begins anew then.
+    pub fn follow(&self, id: PageId, on: bool) {
+        self.with(id, |page| {
+            page.shared.note(|board| (board.followed, board.eyes) = (on, if on { 0 } else { board.eyes }));
+            self.0.eyes(page);
         });
-        if asked.is_none() {
-            fails(None);
-        }
     }
 
-    /// While somebody watches the talk of its agent, `News::Before` comes after what it does there.
-    pub fn follow(&self, id: PageId, on: bool) {
-        self.with(id, |page| page.shared.board().followed = on);
+    /// Somebody rests on its line: `News::Before` comes of this one, whichever its agent used last.
+    pub fn rests_on(&self, id: PageId, on: bool) {
+        self.with(id, |page| {
+            page.shared.note(|board| (board.rested, board.eyes) = (on, if on { 0 } else { board.eyes }));
+            self.0.eyes(page);
+        });
     }
 
     /// So many bytes the program of this page has in memory. Nothing when it draws others, too, or nobody can say it.
@@ -815,6 +808,7 @@ impl Inner {
             self.held(page, holder);
             // One that nobody has any more may sleep.
             page.rest();
+            self.eyes(page);
         }
     }
 
@@ -886,7 +880,7 @@ impl Inner {
         // The program looks at the clock itself; this is for one that cannot.
         self.timer(id, Timer::Limit, ask.limit + Duration::from_millis(20));
 
-        if !program::start(page.shared.clone(), run, ask, fresh) {
+        if !program::start(page.shared.clone(), run, ask) {
             self.finish(&page, End::Failed);
         }
     }
@@ -907,6 +901,44 @@ impl Inner {
         if let Some(other) = other {
             other.rest();
         }
+        self.eyes(page);
+    }
+
+    /// Who watches an agent sees the page that it used last, and who rests on a line that one. Not while it sleeps: then it
+    /// shows what it showed.
+    fn eyes(&self, page: &Page) {
+        let set = |it: &Page, last: bool| {
+            let run = self.runs.get();
+            let begins = it.shared.note(|board| {
+                let on = it.asleep.get().is_none()
+                    && matches!(board.holder, Holder::Agent(_))
+                    && (board.rested || board.followed && last);
+                if on == (board.eyes != 0) {
+                    return false;
+                }
+                board.eyes = if on { run } else { 0 };
+                on
+            });
+            if begins {
+                self.runs.set(run + 1);
+                if !eyes::start(it.shared.clone(), run) {
+                    it.shared.note(|board| board.eyes = 0);
+                }
+            }
+        };
+        if !page.lent() {
+            let covers = {
+                let board = page.shared.board();
+                board.eyes != 0 && board.pictured
+            };
+            set(page, false);
+            // Whoever covered the passwords for a picture was stopped in the middle, and the person goes on there.
+            if covers && let Some(page) = self.page(page.id) {
+                page.corner("nova.cover(false)", |_| {});
+            }
+            return;
+        }
+        self.of_one(page).iter().enumerate().for_each(|(n, it)| set(it, n == 0));
     }
 
     /// Ends what runs on a page and gives the answer, whatever its thread is doing. Nothing it still asks for is done.
@@ -956,7 +988,10 @@ impl Inner {
                 }
             }
             Job::Tell { page, run, news } => {
-                if let Some(page) = self.live(page, run) {
+                // The person can have taken it since that was pictured.
+                let shows =
+                    |page: &Rc<Page>| !matches!(news, News::Before { .. }) || eyes::may_see(&page.shared.board());
+                if let Some(page) = self.live(page, run).filter(shows) {
                     self.tell(page.id, news);
                 }
             }
@@ -980,7 +1015,7 @@ impl Inner {
     pub fn live(&self, page: PageId, run: u64) -> Option<Rc<Page>> {
         self.page(page).filter(|page| {
             let board = page.shared.board();
-            board.run == run && board.cut.is_none()
+            board.lets(run)
         })
     }
 
@@ -1205,7 +1240,6 @@ pub struct Page {
     answer: Cell<bool>,
     /// See `IS_PAPER`, also of a part of it.
     pub paper: Cell<bool>,
-    glanced: Cell<Option<Instant>>,
     /// Its view is gone while it sleeps.
     pub away: Cell<bool>,
     pub deaths: RefCell<Vec<Instant>>,
@@ -1301,7 +1335,6 @@ impl Page {
             lost: Default::default(),
             answer: Default::default(),
             paper: Default::default(),
-            glanced: Default::default(),
             away: Default::default(),
             deaths: Default::default(),
             hung: Default::default(),
@@ -2055,6 +2088,7 @@ impl Page {
         self.asleep.set(Some(Instant::now()));
         self.tell(News::Asleep(true));
         if let Some(inner) = self.up.upgrade() {
+            inner.eyes(self);
             if self.loads_again() {
                 inner.timer(self.id, Timer::LongRest, LOOKS_AGAIN);
             }

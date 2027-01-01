@@ -10557,8 +10557,20 @@ fn looks_at(s: &mut Screen, name: &str, pictures: &[&str]) -> nova_model::ThingI
     page
 }
 
-fn says_looks(
+pub(super) fn says_looks(
     s: &mut Screen,
+    t: nova_model::ThingId,
+    page: Option<nova_model::ThingId>,
+    name: &str,
+    pictures: &[&str],
+) {
+    says_looks_from(s, nova_desk::HERE, t, page, name, pictures);
+}
+
+/// The same from the computer at the end of this road.
+pub(super) fn says_looks_from(
+    s: &mut Screen,
+    road: &str,
     t: nova_model::ThingId,
     page: Option<nova_model::ThingId>,
     name: &str,
@@ -10599,7 +10611,7 @@ fn says_looks(
         older: Some(false),
         anew: true,
     };
-    s.window.nova.act(|d| d.hear(nova_desk::HERE, down));
+    s.window.nova.act(|d| d.hear(road, down));
     s.run(200.0);
 }
 
@@ -10650,7 +10662,8 @@ fn one_sees_what_an_agent_has_in_front_of_it_in_one_place() {
         s.until("the picture", |s| shows(s) == Some(n));
         let stage = s.one(".seen-shot .seen-stage");
         assert_eq!(super::sees::held_images(&s.window.ui, stage), n as usize, "both images during the fade");
-        s.run(300.0);
+        // One that follows sooner is there at once (`live_tests`), and this is about one that fades.
+        s.run(1_100.0);
         let held = super::sees::held_images(&s.window.ui, stage);
         println!("live preview: {held} image(s) at rest after frame {n}");
         assert_eq!(held, 1, "release the old image after the fade");
