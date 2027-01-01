@@ -20,7 +20,11 @@ pub use lean::{gives_back, heap, heard, lean};
 #[cfg(windows)]
 pub use seen::{Seen, seen};
 #[cfg(windows)]
+mod told;
+#[cfg(windows)]
 pub use system::{programs, started};
+#[cfg(windows)]
+pub use told::told;
 
 /// Once the window of this thread is small for so long, others may have the memory that `draws` keeps for it. When it comes
 /// back it has its share again.

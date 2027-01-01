@@ -1020,6 +1020,9 @@ impl Tree {
     }
 }
 
+#[cfg(all(test, windows))]
+mod store;
+
 #[cfg(test)]
 mod tests {
     use super::*;
