@@ -6,8 +6,11 @@ use std::{
     path::Path,
 };
 
-/// The file is made small again when it got bigger than this.
-const BIG: u64 = 1 << 20;
+/// With so much in it the rows are to have them: whoever opens the file after a kill reads all of it. Thirty agents write so
+/// much in ten seconds.
+const FULL: u64 = 1 << 19;
+/// It is made small again when it got bigger than this.
+const BIG: u64 = 1 << 16;
 
 /// More words for an item, and how many bytes it had before them.
 pub(crate) type Piece = (ItemId, u64, String);
@@ -19,11 +22,13 @@ thread_local! {
 }
 
 /// The words that stream, piece by piece, in a small file beside the big one: whoever sees them can be sure that they are
-/// there after a kill. As a write of its own in the big file each few letters would cost a page of 4 KB or more. It
-/// holds a second of them, then the big file has them.
+/// there after a kill. As a write of its own in the big file each few letters would cost a page of 4 KB or more, and there
+/// all that was said so far is written anew with them. It holds some seconds of them, then the big file has them.
 pub(crate) struct Pieces {
     file: File,
     end: u64,
+    /// So much may be in it.
+    most: u64,
     /// The file stands at `end`: what was written last went there whole.
     there: bool,
 }
@@ -36,7 +41,16 @@ impl Pieces {
         file.read_to_end(&mut all)?;
         let lines = all.split_inclusive(|b| *b == b'\n').filter(|line| line.ends_with(b"\n"));
         let pieces = lines.map_while(|line| serde_json::from_slice(line).ok()).collect();
-        Ok((Self { file, end: all.len() as u64, there: false }, pieces))
+        Ok((Self { file, end: all.len() as u64, most: FULL, there: false }, pieces))
+    }
+
+    pub fn is_full(&self) -> bool {
+        self.end >= self.most
+    }
+
+    /// The rows could not take them now. Not with each piece it is tried again.
+    pub fn waits(&mut self) {
+        self.most = self.end + FULL / 8;
     }
 
     pub fn add(&mut self, item: ItemId, at: u64, more: &str) -> io::Result<()> {
@@ -71,7 +85,7 @@ impl Pieces {
         if self.end > BIG {
             self.file.set_len(BIG)?;
         }
-        self.end = 0;
+        (self.end, self.most) = (0, FULL);
         Ok(())
     }
 }

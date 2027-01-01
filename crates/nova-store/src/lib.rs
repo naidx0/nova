@@ -30,7 +30,7 @@ use pieces::{Piece, Pieces};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     fmt, io,
     path::{Path, PathBuf},
     sync::atomic::{AtomicI64, Ordering::Relaxed},
@@ -147,6 +147,13 @@ pub struct News {
 struct Growing {
     item: Item,
     saved: usize,
+}
+
+impl Growing {
+    /// It has words that its row has not.
+    fn is_ahead(&self) -> bool {
+        streams(&self.item.body).is_some_and(|text| text.len() > self.saved)
+    }
 }
 
 /// What SQLite holds for every file that this program has open. In bytes.
@@ -318,13 +325,15 @@ impl Store {
 
     /// Words that were on their way into their rows when the last host ended.
     fn take_in(&mut self, pieces: Vec<Piece>) -> Result<()> {
-        for (id, at, more) in pieces {
-            if !self.growing.contains_key(&id)
-                && let Ok((Some(item), _)) = self.write(Keep::Soon, |w| w.item(id))
-                && let Some(saved) = streams(&item.body).map(str::len)
-            {
-                self.growing.insert(id, Growing { item, saved });
+        // There can be thousands of a few items. Damage to one of those must not cost the others.
+        let ids: HashSet<ItemId> = pieces.iter().map(|it| it.0).collect();
+        let all = |w: &mut Write| Ok(ids.iter().filter_map(|id| w.item(*id).ok()?).collect::<Vec<_>>());
+        for item in self.write(Keep::Soon, all)?.0 {
+            if let Some(saved) = streams(&item.body).map(str::len) {
+                self.growing.insert(item.id, Growing { item, saved });
             }
+        }
+        for (id, at, more) in pieces {
             // Those from before the last save are in it already.
             if self.length(id) == Some(at) {
                 self.push(id, &more);
@@ -390,7 +399,7 @@ impl Store {
         _ = self.db.release_memory();
     }
 
-    /// For searching beside the writer, without holding it up.
+    /// For searching beside the writer, without holding it up. Words that still stream are not there yet: see `save_words`.
     pub fn finder(&self) -> Result<Finder> {
         Finder::open(&self.file)
     }
@@ -524,6 +533,8 @@ impl Store {
         self.db.pragma_update(None, "wal_autocheckpoint", USUAL)?;
         let (last, _) = done?;
         if last {
+            // Words of it that streamed until just now, too.
+            self.save_words()?;
             // The log is the last place that has it. It cannot be emptied while someone searches.
             let busy: bool = self.db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
             if !busy {
@@ -627,7 +638,15 @@ impl Store {
         let Some(at) = self.length(item) else { return Ok(None) };
         self.pieces.add(item, at, more)?;
         self.push(item, more);
+        if self.pieces.is_full() && self.save_words().is_err() {
+            self.pieces.waits();
+        }
         Ok(Some(at))
+    }
+
+    /// Whether something is still being said. Nothing: all words are in their rows.
+    pub fn grows(&self) -> bool {
+        !self.growing.is_empty()
     }
 
     fn length(&self, item: ItemId) -> Option<u64> {
@@ -643,13 +662,13 @@ impl Store {
         }
     }
 
-    /// Puts the words that came since the last time into their rows. The windows have them already.
+    /// Puts the words that came since the last time into their rows. The windows have them already, and whoever asks this store.
+    /// Others see them in the file only after this.
     pub fn save_words(&mut self) -> Result<()> {
-        // Once a second while an agent speaks, so it never waits for the disk, whatever was written before it.
+        // Again and again while an agent speaks, so it never waits for the disk, whatever was written before it.
         self.keeps(Keep::Soon)?;
         let rev = self.rev + 1;
-        let fresh = |g: &&mut Growing| streams(&g.item.body).is_some_and(|text| text.len() > g.saved);
-        let mut grown: Vec<_> = self.growing.values_mut().filter(fresh).collect();
+        let mut grown: Vec<_> = self.growing.values_mut().filter(|it| it.is_ahead()).collect();
         if grown.is_empty() {
             return Ok(self.pieces.wipe()?);
         }

@@ -971,13 +971,23 @@ fn who_begins_has_auto_and_one_offer_and_who_worked_here_keeps_what_holds() {
     }
 }
 
-/// Puts streamed words into their rows once a second while there are any, and does nothing at rest.
+/// So long words that stream may be in the small file alone.
+const ALONE: Duration = Duration::from_secs(10);
+
+/// Puts streamed words into their rows now and then while there are any, and right behind the last ones. Does nothing at rest.
 async fn save_words(host: Arc<Host>) {
     loop {
         host.grown.notified().await;
-        sleep(Duration::from_secs(1)).await;
-        // What cannot be saved now stays beside them and is tried again with the next words.
-        let _ = host.core().store.save_words();
+        let until = Instant::now() + ALONE;
+        loop {
+            sleep(Duration::from_secs(1)).await;
+            let mut core = host.core();
+            if !core.store.grows() || Instant::now() >= until {
+                // What cannot be saved now stays beside them and is tried again with the next words.
+                let _ = core.store.save_words();
+                break;
+            }
+        }
     }
 }
 
