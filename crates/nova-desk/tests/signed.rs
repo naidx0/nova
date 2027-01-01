@@ -464,7 +464,7 @@ fn whoever_is_asked_reads_what_they_sign_out_of_and_on_which_computers() {
         ("Shop", &[MAC][..], "Sign out of Shop on Mac?"),
         ("Shop", &[MAC, ATTIC], "Sign out of Shop on Mac and Attic?"),
         ("Claude Code", &[STUDIO], "Sign out of Claude Code on Studio?"),
-        ("everything", &[MAC, STUDIO, ATTIC], "Sign out of everything on all your computers?"),
+        ("everything", &[MAC, STUDIO, ATTIC], "Sign out of everything on all computers?"),
     ] {
         assert_eq!(it.app.desk.asks_sign_out(name, on), asks);
     }
