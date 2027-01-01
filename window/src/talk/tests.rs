@@ -7769,8 +7769,8 @@ fn what_closes_while_the_end_is_on_its_way_lets_no_line_tremble() {
 fn a_turn_that_ends_while_its_end_is_on_its_way_brings_no_line_down() {
     let long = "say One.\nread a.ts\nsay Two.\nread b.ts\nsay Three.\nread c.ts\nsay Four.\nread d.ts\nsay Five.\n";
     let (mut wrong, mut parts) = (vec![], 0);
-    // At this larger size the height of the talk is no whole number, and it came down in each of these five on a Mac.
-    for (many, larger) in [(6, 0), (5, 2), (6, 2), (9, 2), (10, 2), (12, 2)] {
+    // At a larger size the height of the talk is no whole number, and it came down in each of the last five on a Mac.
+    for (many, larger) in [(6, 0), (5, 2), (2, 3), (3, 3), (4, 3), (6, 3), (7, 3)] {
         let step = 17.0;
         let mut s = Screen::new();
         s.window.ui.set_viewport(1000.0, 520.0, 1.0);
@@ -7796,15 +7796,20 @@ fn a_turn_that_ends_while_its_end_is_on_its_way_brings_no_line_down() {
         s.goes_on("over");
         s.comes("it is over", |s| s.window.nova.desk.running().is_empty());
         way.push(s.rect(row)[1]);
+        // A second after its end all of the turn goes into one line, and this one is gone.
         for _ in 0..60 {
             s.frame_at(s.now + step);
+            if !s.window.ui.is_attached(row) {
+                break;
+            }
             way.push(s.rect(row)[1]);
         }
+        assert!(way.len() > 40, "{many} pictures, {larger} larger: it was gone after {}", way.len());
         if way.windows(2).any(|it| it[1] > it[0] + 0.6) {
             wrong.push(format!("{many} pictures, {larger} larger: {way:?}"));
         }
     }
-    assert!(parts >= 4, "only {parts} of six stood on a part of a pixel, and that is what this is about");
+    assert!(parts >= 4, "only {parts} of seven stood on a part of a pixel, and that is what this is about");
     assert!(wrong.is_empty(), "it came down: {wrong:#?}");
 }
 
