@@ -140,6 +140,8 @@ enum Note {
     },
     /// It was at work before the folder was noted.
     Late,
+    /// It never was.
+    Never,
 }
 
 impl Diary {
@@ -168,6 +170,13 @@ impl Diary {
         let why = host.write(Keep::Soon, |w| Ok(why(&w.newest(thing, 0, 40)?, self.run, item))).unwrap_or_default();
         if let Some(notes) = &self.notes {
             let _ = notes.send(Note::Step { item, path, why });
+        }
+    }
+
+    /// The turn did not come about: what is different since then is nobody's work in it.
+    pub fn never_was(self) {
+        if let Some(notes) = &self.notes {
+            let _ = notes.send(Note::Never);
         }
     }
 
@@ -357,6 +366,10 @@ impl Host {
             let Ok(Ok(book)) = begun.await else { return Default::default() };
             says.send_replace(Some(Instant::now()));
             while let Some(note) = told.recv().await {
+                if matches!(note, Note::Never) {
+                    let _ = spawn_blocking(move || book.never_was(run)).await;
+                    return Default::default();
+                }
                 let book = book.clone();
                 let _ = spawn_blocking(move || match note {
                     Note::Step { item, path, why } => book.step(run, Some(item), path.as_deref(), &why),
@@ -364,6 +377,7 @@ impl Host {
                         book.late(run);
                         Ok(())
                     }
+                    Note::Never => Ok(()),
                 })
                 .await;
             }

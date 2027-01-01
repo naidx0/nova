@@ -464,6 +464,15 @@ impl Book {
         wrote
     }
 
+    /// A turn that was about to begin did not. One that changed nothing is not remembered.
+    pub fn never_was(&self, run: RunId) -> Result<()> {
+        let mut it = self.inner();
+        it.going.remove(&run);
+        it.repo.hushes();
+        let before = it.state.jobs.iter().rfind(|j| j.run == run).map(|it| it.before.clone());
+        before.map_or(Ok(()), |before| it.note(vec![State::ends(run, before)], true))
+    }
+
     /// When a file of code that this turn changed, by a step or with one of these, was last another one: its folder knows, also of
     /// what a command wrote. In a turn that changed no code each file counts. For what is gone the folder says it in which it
     /// was, or the nearest one that is there. Nothing: there is none.

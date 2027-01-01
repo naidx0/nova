@@ -3082,6 +3082,9 @@ impl Worker {
             }
             Ok(true)
         });
+        if !matches!(claimed, Ok(true)) {
+            diary.take().into_iter().for_each(changes::Diary::never_was);
+        }
         match claimed {
             Ok(true) => {}
             // Taken back while the program started.
