@@ -385,6 +385,9 @@ fn three_hundred_skills_are_as_quick_as_five() {
             cookbook::open(data);
             (0..n).for_each(|n| cookbook::put(data, &format!("skill-{n:03}"), "What it is for"));
         });
+        let work = s.folder().join("shop");
+        std::fs::create_dir_all(&work).unwrap();
+        s.window.nova.act(|d| d.make_project(0, "Shop", Some(work.to_string_lossy().into_owned())));
         s.press("#settings");
         s.press("#to-connections");
         s.until("all of them", |s| s.says("#skills") == format!("Skills{n}"));
