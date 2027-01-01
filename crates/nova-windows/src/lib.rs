@@ -65,7 +65,7 @@ pub use mac::{
 pub use sys::Live;
 pub use uuid::Uuid;
 #[cfg(windows)]
-pub use win::{Does, Over, Plays, asks_for_messages, holds, listen, messages, page_of_messages};
+pub use win::{Does, Over, Plays, With, asks_for_messages, holds, listen, messages, page_of_messages};
 
 /// Whether the system of the person writes "5 PM" and not "17:00". Only a Mac and Windows are asked.
 pub fn in_halves() -> bool {

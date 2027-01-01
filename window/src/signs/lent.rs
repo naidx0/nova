@@ -5,7 +5,7 @@
 //!
 //! What plays them on a Mac and on Windows is in `nova-windows`. On Linux nothing does, and there only tests lend any.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
@@ -111,6 +111,10 @@ pub struct Lends {
     /// How each looked, and since when.
     seen: Vec<(NodeId, Looks, f64)>,
     pub out: HashMap<NodeId, Looks>,
+    /// Those that are ours again with this picture, and that it has elsewhere or nowhere in sight.
+    pub moved: HashSet<NodeId>,
+    /// Somebody would see it when this picture comes late.
+    pub hand: bool,
     looked: f64,
 }
 
@@ -127,7 +131,13 @@ impl Lends {
             return false;
         }
         let was = std::mem::replace(&mut self.out, now);
-        for node in was.keys().filter(|it| !self.out.contains_key(it)) {
+        self.hand = crate::pace::busy(doc);
+        self.moved.clear();
+        for (node, was) in was.iter().filter(|it| !self.out.contains_key(it.0)) {
+            let elsewhere = |it: &NativeLayer| it.rect.is_none_or(|it| in_dots(doc, it)[..2] != was.at[..2]);
+            if self.layers.iter().find(|it| it.node == *node).is_some_and(elsewhere) {
+                self.moved.insert(*node);
+            }
             if doc.take_state::<Lent>(*node).is_some() {
                 clock::lends(doc, *node, false);
                 doc.mark_repaint(*node);
@@ -147,6 +157,7 @@ impl Lends {
     fn calm(&mut self, doc: &mut Document) -> Option<HashMap<NodeId, Looks>> {
         if !asks(doc) || doc.state::<Cannot>(doc.root()).is_some() {
             self.seen.clear();
+            self.layers.clear();
             return None;
         }
         doc.native_layers(&mut self.layers, &mut self.holes);
@@ -282,9 +293,12 @@ fn looks(doc: &Document, layer: &NativeLayer, later: &[NativeLayer], holes: &[Na
     } else {
         (What::Line, clock::line(doc)?)
     };
-    let dots = f64::from(doc.scale);
-    let at = [rect.x, rect.y, rect.w, rect.h].map(|it| f64::from(it) * dots);
-    Some(Looks { what, since, at, light: layer.alpha, dots })
+    Some(Looks { what, since, at: in_dots(doc, rect), light: layer.alpha, dots: doc.scale.into() })
+}
+
+/// Its left, top, width and height in the window.
+fn in_dots(doc: &Document, it: Rect) -> [f64; 4] {
+    [it.x, it.y, it.w, it.h].map(|it| f64::from(it) * f64::from(doc.scale))
 }
 
 #[derive(Default)]
@@ -351,13 +365,11 @@ impl Signs {
     /// Right before a picture goes out. When the system does not take one of them, all are ours again with the next picture, and
     /// stay so.
     pub fn goes_out(&mut self) -> bool {
-        if !std::mem::take(&mut self.changed) {
-            return true;
-        }
+        self.changed = false;
         let (Some(starts), Some(window)) = (self.starts, self.window) else { return true };
         let (letters, made) = (&self.letters, &mut self.made);
         let play = |node: &NodeId, player: &Player, it: &Looks| plays(player, it, starts, letters.get(node), made);
-        let took = self.players.follow(window, &self.lends.out, play);
+        let took = self.players.follow(window, &self.lends, play);
         self.fails |= !took;
         took
     }
