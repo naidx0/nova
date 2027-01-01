@@ -93,3 +93,28 @@ impl Seal {
 		immediate.clear_state();
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::Seal;
+	use crate::gpu::{Adapter, InstanceDesc, d3d11::Direct3D11};
+
+	#[test]
+	fn nova_what_seals_a_window_is_compiled_once_and_kept() {
+		let dir = std::env::temp_dir().join(format!("nova-seal-{}", std::process::id()));
+		crate::set_shader_cache(dir.clone());
+		let device = pollster::block_on(async {
+			for adapter in Adapter::<Direct3D11>::list(InstanceDesc::default()).await {
+				if let Ok(device) = adapter.open().await {
+					return device;
+				}
+			}
+			panic!("no Direct3D 11 device");
+		});
+		let kept = || std::fs::read_dir(&dir).map_or(0, Iterator::count);
+		let before = kept();
+		Seal::new(&device.0.raw.0).unwrap();
+		assert_eq!(kept() - before, 2, "both of its programs lie on the disk");
+		let _ = std::fs::remove_dir_all(dir);
+	}
+}
