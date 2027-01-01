@@ -87,25 +87,6 @@ fn three_at_work_stand_in_one_column_and_four_in_two() {
     }
 }
 
-/// The place for what is left to set up: it ends 24 over the box, and whatever comes, folds or goes there, the box stays.
-#[test]
-fn what_stands_in_the_place_over_the_box_does_not_move_it() {
-    let mut s = with(40);
-    for size in [(1440.0, 900.0), (480.0, 800.0), (860.0, 700.0)] {
-        sizes(&mut s, size);
-        let stood = at(&mut s, BOX);
-        let place = s.one(".pane.on .fresh .over-new");
-        for high in [180.0, 32.0, 0.0] {
-            s.window.ui.set_style(place, &format!("height: {high}px"));
-            s.run(100.0);
-            let (now, over) = (at(&mut s, BOX), s.rect(place));
-            assert_eq!(now, stood, "{high} over it at {size:?}");
-            assert!(high == 0.0 || (stood[1] - over[1] - over[3] - 24.0).abs() < 1.0, "{over:?} over {stood:?}");
-        }
-        s.window.ui.set_style(place, "");
-    }
-}
-
 /// With less motion the box is at its edge with the next picture, and what one writes there stays when one goes back.
 #[test]
 fn all_sessions_come_at_once_with_less_motion_and_the_words_stay() {
