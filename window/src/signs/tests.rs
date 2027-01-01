@@ -343,6 +343,61 @@ fn the_light_and_the_line_are_those_of_the_drawing() {
     }
 }
 
+/// "Hexagon arc in list and the other one into the chat": wherever a session is one of many a line runs round a hexagon, and the
+/// seven cells stand over the box of its talk. By what one sees: our own names for the two have misled us before.
+#[test]
+fn a_line_runs_wherever_a_session_is_one_of_many_and_seven_cells_stand_over_its_box() {
+    /// What lies there in the picture, against the ground between the middle and what goes round it.
+    fn looks(s: &mut Screen, what: &str) -> &'static str {
+        let at = *s.all(what).first().unwrap_or_else(|| panic!("no {what}"));
+        let ([left, top, wide, _], scale, image) = (s.rect(at), s.window.ui.scale, s.image());
+        let dot = |x: f32, y: f32| {
+            let [x, y] = [left + x * wide, top + y * wide].map(|it| (it * scale) as usize);
+            i32::from(image.pixels[y * image.width as usize + x].0[1])
+        };
+        let is = |x, y| (dot(x, y) - dot(0.5, 0.24)).abs() > 12;
+        // The line goes over the upper corner. Two of the cells lie at both sides of that, and nothing between them.
+        match (is(0.5, 0.115), is(0.6725, 0.2012)) {
+            (true, true) => "a line",
+            (false, true) => "cells",
+            _ => "nothing",
+        }
+    }
+    let begins = |words: &str| {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        s.say(words);
+        let home = s.window.nova.here().unwrap();
+        (s, home)
+    };
+    let mut seen = vec![];
+    let (mut s, home) = begins("plan say Swept, say Mopped\nwait");
+    s.until("its list", |s| !s.all(&format!("#doing-{home}")).is_empty());
+    s.run(600.0);
+    for (place, what) in
+        [("box", ".talk-does .glyph"), ("list", ".session.busy .stands .glyph"), ("tab", ".tab .sign .glyph")]
+    {
+        seen.push((place, looks(&mut s, what)));
+    }
+    s.press(&format!("#doing-{home}"));
+    s.run(600.0);
+    seen.push(("its own list", looks(&mut s, ".plan-of-list.now .glyph")));
+    s.press("#control");
+    s.sifts(&["In progress"]);
+    s.run(600.0);
+    seen.push(("a row of the Inbox", looks(&mut s, ".row-of .glyph")));
+    let (mut s, home) = begins(r#"tool plan {"title": "Two", "steps": [{"words": "wait"}, {"words": "say Good"}]}"#);
+    s.until("the plan", |s| s.window.nova.desk.plan(home).is_some() && s.window.nova.desk.running().is_empty());
+    s.run(64.0);
+    s.press(&format!("#change-{home}"));
+    s.press("#start-plan");
+    s.until("it begins", |s| !s.all(".pl-works .glyph").is_empty());
+    s.run(600.0);
+    seen.push(("plan", looks(&mut s, ".pl-works .glyph")));
+    let should = seen.iter().map(|it| (it.0, if it.0 == "box" { "cells" } else { "a line" })).collect::<Vec<_>>();
+    assert_eq!(seen, should);
+}
+
 /// "The rotation on the little hexagon spinner is okay but it's a little bit iffy" (31 December). A fifth of a dot was left between
 /// two cells, so the six ran into one ring. At 14 points and one dot for each, as on a screen of 1920 x 1080, a whole one stays.
 #[test]
