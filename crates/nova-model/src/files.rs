@@ -456,11 +456,7 @@ pub fn git_file(top: &Path, name: &str) -> Result<Option<PathBuf>, Far> {
     git_keeps(top, Some(name), &|it| it.read_link().ok())
 }
 
-fn git_keeps(
-    top: &Path,
-    name: Option<&str>,
-    link: &dyn Fn(&Path) -> Option<PathBuf>,
-) -> Result<Option<PathBuf>, Far> {
+fn git_keeps(top: &Path, name: Option<&str>, link: &dyn Fn(&Path) -> Option<PathBuf>) -> Result<Option<PathBuf>, Far> {
     // All these names have most of their way in common.
     let known = RefCell::new(HashMap::new());
     let link = |at: &Path| known.borrow_mut().entry(at.to_owned()).or_insert_with(|| link(at)).clone();
