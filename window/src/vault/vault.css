@@ -53,8 +53,14 @@
 .vault-from b { font: var(--interface); color: var(--words); }
 .vault-from span { flex: 1; text-align: right; color: var(--words3); }
 .vault-from > div > i { display: grid; place-items: center; width: 18px; color: var(--words2); }
-.vault-from em { display: grid; place-items: center; color: var(--words2); }
+.vault-from em { width: 16px; display: grid; place-items: center; color: var(--words2); }
 .vault-first > .act.bare { color: var(--words3); }
+.vault-from .site-mark { width: 18px; height: 18px; }
+.vault-big { display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 6px; }
+.vault-big .site-mark { width: 40px; height: 40px; }
+.vault-steps { width: min(460px, 100% - 48px); margin-bottom: 8px; }
+.vault-steps > div > i { color: var(--words3); font-style: normal; }
+.vault-first > .vault-quiet { margin: 0 0 10px; }
 .vault-site { position: absolute; inset: 0; z-index: 0; display: grid; place-items: center; border-radius: var(--r-pane); background: rgb(251 251 249); }
 .vault-site-in { width: min(296px, 80%); font: var(--interface); color: rgb(34 34 34); }
 .vault-site-in b { display: block; margin: 30px 0 14px; font: var(--title); color: rgb(24 24 24); }

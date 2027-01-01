@@ -1,4 +1,4 @@
-//! `NOVA_PICTURES=<folder>` and `vault::pictures --ignored`: what #752 shows before anything is built.
+//! `NOVA_PICTURES=<folder>` and `vault::pictures_tests --ignored`: what #752 shows before anything is built.
 
 use nova_desk::{HERE, Hold, Onto, Side, Strip, View};
 use nova_model::{
@@ -9,6 +9,8 @@ use stencil_ui::{InputEvent, Key, Modifiers, Pointer};
 
 use super::{Has, Vault};
 use crate::pages::look_tests::{starts, talks};
+use crate::pages::set_up;
+use crate::pages::set_up_tests::{at_home, browser};
 use crate::tests::Screen;
 
 const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (860.0, 900.0)];
@@ -79,13 +81,100 @@ fn page(s: &mut Screen, of: ThingId) {
     s.run(700.0);
 }
 
+/// The signs of Chrome and Edge as they come out of their programs on this computer. Their folders are made up and hold nothing.
+fn signs(s: &mut Screen) {
+    let mut any = false;
+    at_home(s, |home| {
+        for name in ["Chrome", "Edge"] {
+            browser(home, name, &["Default"], &["https://bread.example/"], &[]);
+            let sign = nova_pages::programs::place(name).and_then(|it| nova_pages::programs::sign(&it, 96));
+            any |= sign.is_some();
+            std::fs::write(home.join("programs").join(name), sign.map(|it| it.dots).unwrap_or_default()).unwrap();
+        }
+    });
+    set_up::finds(&mut s.window.nova);
+    s.until("the browsers", |s| set_up::here(&s.window.nova).count() == 2);
+    if any {
+        s.until("their signs", |s| set_up::has_signs(&s.window.nova));
+        s.run(400.0);
+    }
+}
+
+fn stands(name: &str, has: Has) {
+    each(name, |s, _, _| {
+        signs(s);
+        s.window.nova.my::<Vault>().has = has;
+        s.window.nova.act(|d| d.go(View::Vault));
+    });
+}
+
+/// The first page with the real signs, as it is on the system that this runs on.
+#[test]
+#[ignore = "pictures to look at"]
+fn the_first_page_with_real_signs() {
+    stands("1-first", if cfg!(windows) { Has::Beside } else { Has::Nothing });
+}
+
+/// Windows, from the first page until the file is gone.
+#[test]
+#[ignore = "pictures to look at"]
+fn the_way_through_a_file() {
+    for (name, has) in
+        [("w1-first", Has::Alone), ("w2-chrome", Has::Waits), ("w3-hello", Has::Asks), ("w4-in", Has::Filed)]
+    {
+        stands(name, has);
+    }
+}
+
+/// What Chrome and Edge do with the address of their own page when another program passes it, in a folder that is new and
+/// empty and goes afterwards. `opens.txt` says it.
+#[test]
+#[ignore = "starts the browsers of this computer"]
+fn what_a_browser_does_with_its_own_address() {
+    use std::io::{Read, Write};
+    let mut all = String::new();
+    for (name, address) in [
+        ("Chrome", "chrome://password-manager/settings"),
+        ("Edge", "edge://wallet/passwords"),
+        ("Edge", "edge://settings/passwords"),
+    ] {
+        let Some(program) = nova_pages::programs::place(name) else { continue };
+        let folder = std::env::temp_dir().join(format!("nova-empty-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut runs = std::process::Command::new(program)
+            .arg(format!("--user-data-dir={}", folder.display()))
+            .args(["--no-first-run", "--remote-debugging-port=0", address])
+            .spawn()
+            .unwrap();
+        let mut says = "it did not answer".to_owned();
+        for _ in 0..60 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let Ok(port) = std::fs::read_to_string(folder.join("DevToolsActivePort")) else { continue };
+            // What stands first may still be on its way.
+            std::thread::sleep(std::time::Duration::from_secs(4));
+            let Ok(mut line) = std::net::TcpStream::connect(format!("127.0.0.1:{}", port.lines().next().unwrap())) else {
+                continue;
+            };
+            line.set_read_timeout(Some(std::time::Duration::from_secs(3))).unwrap();
+            line.write_all(b"GET /json/list HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").unwrap();
+            let mut got = vec![];
+            _ = line.read_to_end(&mut got);
+            let got = String::from_utf8_lossy(&got).into_owned();
+            says = got.lines().filter(|it| it.contains("\"url\"") || it.contains("\"title\"")).collect::<Vec<_>>().join(" ");
+            break;
+        }
+        _ = runs.kill();
+        _ = runs.wait();
+        _ = std::fs::remove_dir_all(&folder);
+        all += &format!("{name} {address} -> {says}\n");
+    }
+    println!("{all}");
+    std::fs::write(std::path::Path::new(&std::env::var("NOVA_PICTURES").unwrap()).join("opens.txt"), all).unwrap();
+}
+
 #[test]
 #[ignore = "pictures to look at"]
 fn the_first_time() {
-    each("1-first", |s, _, _| {
-        s.window.nova.my::<Vault>().has = Has::Nothing;
-        s.window.nova.act(|d| d.go(View::Vault));
-    });
     each("2-came", |s, _, _| {
         s.window.nova.my::<Vault>().has = Has::Came;
         s.window.nova.act(|d| d.go(View::Vault));

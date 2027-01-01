@@ -2,16 +2,17 @@
 //! nothing of it reads, keeps or fills in anything.
 
 #[cfg(test)]
-mod pictures;
+mod pictures_tests;
 
 use nova_desk::Show;
+use nova_model::computer::Kind;
 use stencil_ui::{Document, NodeId, Sheet, sheet, ui};
 
 use crate::areas::Area;
 use crate::marks;
 use crate::news::News;
 use crate::nova::Nova;
-use crate::pages::{Pixels, boxes, made_up};
+use crate::pages::{Pixels, boxes, made_up, set_up};
 use crate::press::press;
 use crate::rove::several;
 use crate::start::Icon;
@@ -20,7 +21,18 @@ pub const SHEET: Sheet = sheet!("vault.css");
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Has {
+    /// On a Mac.
     Nothing,
+    /// On Windows, where the person has a Mac too.
+    Beside,
+    /// On Windows, with nothing else.
+    Alone,
+    /// Chrome is open, and Nova waits for its file.
+    Waits,
+    /// The file is there, and Windows Hello asks.
+    Asks,
+    /// Out of that file.
+    Filed,
     Came,
     #[default]
     All,
@@ -132,7 +144,7 @@ impl Area for Page {
         let its = nova.see::<Vault>();
         ui!(retain doc, self.0 =>
             <div class="vault" class:vault-opened={its.open}>
-                if its.has == Has::Nothing { {|doc: &mut Document, at| nothing(doc, at)} } else { {|doc: &mut Document, at| all(doc, at, its)} }
+                if matches!(its.has, Has::Nothing | Has::Beside | Has::Alone) { {|doc: &mut Document, at| nothing(doc, at, nova, its.has)} } else if matches!(its.has, Has::Waits | Has::Asks) { {|doc: &mut Document, at| file(doc, at, nova, its.has)} } else { {|doc: &mut Document, at| all(doc, at, its)} }
             </div>
         );
     }
@@ -141,9 +153,9 @@ impl Area for Page {
 fn line(doc: &mut Document, at: NodeId, its: &Vault) -> NodeId {
     ui!(retain doc, at =>
         <div class="vault-line">
-            if its.has == Has::Came {
+            if matches!(its.has, Has::Came | Has::Filed) {
                 <i class="vault-good"><i:check/></i>
-                <p><b>"214 are in"</b><span>"38 were there twice, and 9 older ones lie behind their newer one"</span></p>
+                <p><b>{if its.has == Has::Came { "214 are in" } else { "214 are in, and the file is deleted" }}</b><span>"38 were there twice, and 9 older ones lie behind their newer one"</span></p>
                 <button class="act bare">"Undo"</button>
             } else {
                 <p><b>"Cedar Bank shares its password with 4 other sites"</b></p>
@@ -167,7 +179,7 @@ fn all(doc: &mut Document, at: NodeId, its: &Vault) -> NodeId {
                 {|doc: &mut Document, at| line(doc, at, its)}
                 <div class="vault-row vault-cols"><span>"Site"</span><span class="vault-who">"Signs in as"</span><span class="vault-may">"Agents"</span><span class="vault-last">"Last used"</span></div>
                 for (n, it) in ALL.iter().enumerate(), key = it.name {
-                    <button class="vault-row" class:on={its.open && n == 0} on:click={press(|n| { let it = n.my::<Vault>(); it.open = !it.open; })}>
+                    <button class="row vault-row" class:on={its.open && n == 0} on:click={press(|n| { let it = n.my::<Vault>(); it.open = !it.open; })}>
                         <span class="vault-of"><i>{|doc: &mut Document, at| boxes(doc, at, Some(&sign(n)))}</i><b class="fades">{it.name}</b></span>
                         <span class="vault-who fades">{it.who}</span>
                         <span class="vault-may">{it.agents}</span>
@@ -206,23 +218,61 @@ fn opened(doc: &mut Document, at: NodeId) -> NodeId {
     )
 }
 
-fn nothing(doc: &mut Document, at: NodeId) -> NodeId {
-    let from = [
-        (Icon::Globe, "Chrome", "", true),
-        (Icon::Globe, "Edge", "", true),
-        (Icon::Desktop, "Desk", "9 that are not here", true),
-        (Icon::Globe, "Safari", "Saves a file first", false),
-    ];
+fn nothing(doc: &mut Document, at: NodeId, nova: &Nova, has: Has) -> NodeId {
+    const FILE: &str = "Over a file";
+    let from: &[(Option<Icon>, &str, &str, bool)] = match has {
+        Has::Beside => &[
+            (Some(marks::computer(Kind::Macbook)), "MacBook Pro", "214 that are not here", true),
+            (None, "Chrome", FILE, false),
+            (None, "Edge", FILE, false),
+        ],
+        Has::Alone => &[(None, "Chrome", FILE, true), (None, "Edge", FILE, false)],
+        _ => &[
+            (None, "Chrome", "", true),
+            (None, "Edge", "", true),
+            (Some(marks::computer(Kind::Desktop)), "Desk", "9 that are not here", true),
+            (None, "Safari", FILE, false),
+        ],
+    };
     ui!(retain doc, at =>
         <div class="vault-first">
             <h2>"Bring your passwords in, once"</h2>
             <div class="vault-from">
-                for (mark, name, many, on) in from.into_iter(), key = name {
-                    <div><i><i:{mark}/></i><b>{name}</b><span>{many}</span><em>if on { <i:check/> }</em></div>
+                for (mark, name, many, on) in from.iter().copied(), key = name {
+                    <div><i>{|doc: &mut Document, at| match mark {
+                        Some(mark) => ui!(retain doc, at => <i:{mark}/>),
+                        None => set_up::sign_at(doc, at, nova, name),
+                    }}</i><b>{name}</b><span>{many}</span><em>if on { <i:check/> }</em></div>
                 }
             </div>
             <button class="act main large">"Bring them in"</button>
             <button class="act bare">"From another password manager"</button>
+        </div>
+    )
+}
+
+/// The way through the file that Chrome saves.
+fn file(doc: &mut Document, at: NodeId, nova: &Nova, has: Has) -> NodeId {
+    let steps = [
+        ("1", "Paste the copied address", "Ctrl+V, Enter"),
+        ("2", "Press \"Download file\" there", "Windows may ask for your PIN"),
+        ("3", "Save it in Downloads", ""),
+    ];
+    let waits = has == Has::Waits;
+    ui!(retain doc, at =>
+        <div class="vault-first">
+            <i class="vault-big">{|doc: &mut Document, at| set_up::sign_at(doc, at, nova, "Chrome")}</i>
+            <h2>{if waits { "Chrome is open" } else { "214 passwords from Chrome" }}</h2>
+            if waits {
+                <div class="vault-from vault-steps">
+                    for (n, says, more) in steps.into_iter(), key = n { <div><i>{n}</i><b>{says}</b><span>{more}</span></div> }
+                </div>
+                <p class="vault-quiet">"Nova sees the file, brings it in and deletes it."</p>
+                <button class="act bare">"Choose the file yourself"</button>
+            } else {
+                <p class="vault-quiet">"Windows Hello asks whether it is you. Then they are in, and the file is deleted."</p>
+                <button class="act bare">"Not now"</button>
+            }
         </div>
     )
 }
