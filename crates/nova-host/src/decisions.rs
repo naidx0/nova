@@ -31,6 +31,7 @@ use nova_model::{
     Who, WorkspaceId, servers::May,
 };
 use nova_store::{Error, Keep, News, Result, Wait, Write, now};
+pub(crate) use outside::has_left;
 use outside::{Going, Held, Out};
 pub use outside::{Source, clean, nothing_goes, watch};
 pub use pages::Pages;

@@ -4,9 +4,13 @@
 //! And what they signed out of, here or on another computer. Each keeps all of it for whom it is for, and what Nova itself has
 //! the key to ends here at once.
 
+mod leaves;
+
+pub(crate) use leaves::{GITHUB, came_in, is_in, leaves};
+
 use crate::{Core, Host, failed, servers};
 use nova_model::{
-    Down, HostId, Ms, No, OutOf, SignOut, Signed, SignedSite,
+    Down, Ms, No, OutOf, SignOut, Signed, SignedSite,
     signed::{FORGETS, MOST},
 };
 use nova_store::{Keep, Write};
@@ -38,11 +42,21 @@ fn joined(had: &[SignedSite], new: Vec<SignedSite>, now: Ms) -> Vec<SignedSite> 
     all
 }
 
-/// What the person signed out of, put to what is known, and done as far as it is for this computer and needs no browser. All
-/// of it when that is news.
-pub fn outs(w: &mut Write, here: HostId, new: &[SignOut]) -> nova_store::Result<Option<Signed>> {
-    let mut it = kept(w)?;
+/// What the person signed out of, put to what is known, and done as far as Nova itself has the key to it. All of it when that
+/// is news.
+pub fn outs(w: &mut Write, host: &Host, new: &[SignOut]) -> nova_store::Result<Option<Signed>> {
+    let (mut it, here) = (kept(w)?, host.me.id);
     let mut all = SignOut::last(it.outs.iter().chain(new).cloned());
+    // Out of everything is a word for each account as well, for each of them can have to wait.
+    if let Some(every) = all.iter().find(|one| one.on == here && one.of == OutOf::All).cloned() {
+        if every.waits() {
+            let each = host.can_leave(w)?.into_iter().map(|of| SignOut { of, ..every.clone() });
+            all = SignOut::last(all.into_iter().chain(each));
+        } else if every.stays {
+            let of_it = |one: &&mut SignOut| one.on == here && one.at == every.at && one.waits();
+            all.iter_mut().filter(of_it).for_each(|one| one.stays = true);
+        }
+    }
     all.retain(|one| !one.is_over(w.now));
     if all.len() > MOST {
         all.sort_by_key(|one| one.at);
@@ -58,7 +72,7 @@ pub fn outs(w: &mut Write, here: HostId, new: &[SignOut]) -> nova_store::Result<
                 servers::signs_out(w, id, one.at)?;
                 one.done = true;
             }
-            // The websites wait for a window.
+            // The websites wait for a window, and agents for who works with them: see `leaves`.
             OutOf::All => {
                 for service in w.servers()? {
                     servers::signs_out(w, service.id, one.at)?;

@@ -159,6 +159,21 @@ impl<G: Gh> GitHub<G> {
     }
 }
 
+/// Where somebody is signed in, and as whom, as `gh auth status` says it, also of a sign-in that is worth nothing any more.
+/// Before 2.40 there was one at each, and that command took no name.
+fn accounts(said: &str) -> Vec<(&str, Option<&str>)> {
+    fn one(line: &str) -> Option<(&str, Option<&str>)> {
+        let (_, who) = line.split_once("ogged in to ").or_else(|| line.split_once(" log in to "))?;
+        let mut words = who.split_whitespace();
+        match (words.next()?, words.next()?, words.next()?) {
+            (host, "account", name) => Some((host, Some(name))),
+            (host, "as", _) => Some((host, None)),
+            _ => None,
+        }
+    }
+    said.lines().filter_map(one).collect()
+}
+
 impl<G: Gh> Source for GitHub<G> {
     fn name(&self) -> &'static str {
         "github"
@@ -197,6 +212,17 @@ impl<G: Gh> Source for GitHub<G> {
             );
         }
         say(Is::SignedOut, "Its program gh answers, and says that nobody is signed in.")
+    }
+
+    fn signs_out(&self) -> Option<health::Seen> {
+        if let Ok(said) = self.gh.say(&self.folder, &["auth", "status"], "") {
+            for (host, name) in accounts(&format!("{}\n{}", said.out, said.err)) {
+                let mut args = vec!["auth", "logout", "--hostname", host];
+                args.extend(name.into_iter().flat_map(|name| ["--user", name]));
+                _ = self.gh.say(&self.folder, &args, "");
+            }
+        }
+        self.stands()
     }
 
     fn watch(&self, _: &[Rule], memory: &mut Value) -> Result<Seen, Cannot> {

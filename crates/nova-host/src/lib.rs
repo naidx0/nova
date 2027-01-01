@@ -481,6 +481,8 @@ struct Host {
     brought: door::Brought,
     /// A window shows how busy this computer is.
     looked_at: Notify,
+    /// The person signed out of something.
+    leaving: Notify,
     takes: takes::Seen,
     holding: left::Holding,
     /// Nova is at something, so a thread that rests may matter to that.
@@ -792,6 +794,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         door: watch::Sender::new(is_open),
         brought: door::Brought::default(),
         looked_at: Notify::new(),
+        leaving: Notify::new(),
         takes: takes::Seen::default(),
         holding: left::Holding::default(),
         servers: servers::Servers::new(keys, limits.servers),
@@ -848,6 +851,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "connections", servers::keep));
     running.spawn(loops::keeps(host.clone(), "the load", load::tell));
     running.spawn(loops::keeps(host.clone(), "usage", logs::keep));
+    running.spawn(loops::keeps(host.clone(), "signing out", signed::leaves));
     running.spawn(loops::keeps(host.clone(), "the door for programs", door::keep));
     running.spawn(loops::keeps(host.clone(), "files of programs", door::clears));
     running.spawn(loops::keeps(host.clone(), "skills put aside", skills::gone::keep));
@@ -1832,7 +1836,7 @@ impl Host {
                     return Ok(vec![]);
                 }
                 if let Act::SignOuts(all) = &it.act {
-                    signed = signed::outs(w, self.me.id, all)?;
+                    signed = signed::outs(w, self, all)?;
                     return Ok(vec![]);
                 }
                 tools::relay::refuses(w, &it.act)?;
@@ -1859,6 +1863,7 @@ impl Host {
                     }
                     if let Some(signed) = signed {
                         core.say_signed(signed);
+                        self.leaving.notify_one();
                     }
                     // A workspace without a session has no room whose change would say it.
                     if matches!(it.act, Act::Room(nova_model::rooms::DoRoom::End { .. })) {
@@ -2419,9 +2424,12 @@ impl Host {
         let out = agent.program().is_some_and(nova_agents::process::is_out);
         let info = AgentInfo { waits: waits || info.waits, out, ..info };
         if in_use && self.core().changes(name) == programs {
-            if info.signed_in == Some(false) {
+            if let Some(is) = info.signed_in {
                 let key = self.key_in_use(name);
-                self.core().plan_of_nobody(&key);
+                let _ = self.write(Keep::Soon, |w| signed::is_in(w, &key, is));
+                if !is {
+                    self.core().plan_of_nobody(&key);
+                }
             }
             let silent = info.version.as_ref().is_some_and(String::is_empty);
             if silent || !info.says_who && info.signed_in == Some(false) {
