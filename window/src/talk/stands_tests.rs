@@ -101,12 +101,20 @@ fn presses(t: &mut Told, line: NodeId, worst: &mut Worst, when: &str) {
     t.s.press_with(line, PointerButton::Primary);
     for picture in 0..40 {
         dump(t, when, &picture.to_string());
-        // Its row can be drawn anew for that, and is the same one all the same.
-        let same =
-            t.s.all(".talk-row")
-                .into_iter()
-                .find(|it| line_of(&t.s.window.ui, *it).map(|it| it.0) == row.map(|it| it.0));
-        let now = if t.s.window.ui.is_attached(line) { Some(line) } else { same };
+        // Its row can be drawn anew for that, and is the same one all the same. A line with one step alone gives its place to that
+        // step, and is the line of another one then.
+        let of = thing(&t.s);
+        let step = t.s.window.nova.desk.gave_place(of).filter(|it| row.as_ref().is_some_and(|row| row.0 == it.0));
+        let id = step.map(|it| it.1).or(row.as_ref().map(|it| it.0));
+        let all = t.s.all(".talk-row");
+        let same = all.into_iter().find(|it| line_of(&t.s.window.ui, *it).map(|it| it.0) == id);
+        // The line in it, as it was the line that was pressed.
+        let its = |it| t.s.window.ui.query_all_in(it, "[aria-expanded]").ok().and_then(|it| it.first().copied());
+        let now = match step {
+            None if t.s.window.ui.is_attached(line) => Some(line),
+            None => same,
+            Some(_) => same.and_then(its),
+        };
         if let Some(now) = now {
             let way = (t.s.rect(now)[1] - was).abs();
             ways.push(t.s.rect(now)[1]);
@@ -272,7 +280,7 @@ fn a_talk_that_gets_shorter_than_its_page_takes_nobody_along_who_reads_further_u
 fn a_step_that_waited_becomes_the_line_where_it_stands() {
     let mut t = Told::new();
     t.s.window.ui.set_viewport(860.0, 620.0, 1.0);
-    (0..6).for_each(|n| hears(&mut t, words(&format!("Part {n} of the days before is right."))));
+    (0..2).for_each(|n| hears(&mut t, words(&format!("Part {n} of the days before is right."))));
     hears(&mut t, Body::Call(read("src/first.ts")));
     t.s.run(1_000.0);
     let find = |t: &Told, says: &str| {
