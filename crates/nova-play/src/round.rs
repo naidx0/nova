@@ -13,7 +13,7 @@ use crate::{
     world::{GUEST, PHONE, Paired, World},
 };
 use nova_desk::View;
-use nova_model::{Act, ActId, Body, Do, Row, Up};
+use nova_model::{Act, ActId, Body, Do, Outcome, Row, Up};
 use std::{
     collections::{BTreeMap, BTreeSet},
     process::ExitCode,
@@ -193,9 +193,7 @@ fn compare(world: &mut World, store: &Shop, steps: &[Step], books: &[Book], day:
                 _ => None,
             });
             let choice = u32::from(step.verb != Verb::PhoneChoose);
-            let expected = if day == Weather::Host {
-                nova_model::AskState::Over
-            } else if matches!(step.verb, Verb::Later | Verb::InboxUndo) {
+            let expected = if matches!(step.verb, Verb::Later | Verb::InboxUndo) {
                 nova_model::AskState::Open
             } else if step.verb == Verb::InboxReply {
                 nova_model::AskState::Answered(nova_model::Answer::Words(step.words()))
@@ -234,8 +232,43 @@ fn on_its_way(world: &World, books: &[Book]) -> bool {
     some
 }
 
+/// A computer that did something else with what was on its way than it says.
+fn unlike(book: &mut Book, plant: &str) {
+    let all = book.items.iter_mut().map(|it| &mut it.body);
+    match plant {
+        // Its question went with the engine.
+        "over" => all.for_each(|it| {
+            if let Body::Ask(ask) = it {
+                ask.state = nova_model::AskState::Over;
+            }
+        }),
+        // A Stop did not reach what went on.
+        "runs" => all.for_each(|it| {
+            if let Body::Ended(end) = it
+                && end.why == nova_model::Why::Stopped
+            {
+                end.why = nova_model::Why::Done;
+            }
+        }),
+        "unheard" => book.heard.clear(),
+        // Each message once more than it was told, and so also one that was taken back.
+        "twice" => {
+            let said =
+                all.filter_map(|it| if let Body::Said(it) = it { Some(it.text.replace('\n', " / ")) } else { None });
+            let more: Vec<_> = said.chain(book.heard.iter().filter(|it| it.contains("You asked: ")).cloned()).collect();
+            book.heard.extend(more);
+        }
+        _ => {}
+    }
+}
+
 async fn play(world: &mut World, steps: &[Step], day: Weather, plant: &str) -> Result<String> {
     let store = Shop::new(world, steps).await?;
+    if day == Weather::Host && plant != "quick" {
+        // What goes on after the new start is still at work when the presses arrive.
+        let goes_on = world.hosts[0].dir.path().join("goes-on");
+        std::fs::write(goes_on, "say I went on\nwait").map_err(crate::setup)?;
+    }
     let mut wire = Wire::new(world)?;
     world.pass(500).await?;
     if matches!(plant, "mute" | "early" | "misread" | "misname" | "stay" | "tombstone" | "older" | "untold") {
@@ -247,11 +280,13 @@ async fn play(world: &mut World, steps: &[Step], day: Weather, plant: &str) -> R
         world.players[0].send(1, Up::Do(Do { id: ActId::new(), act }), "")?;
     }
     day.start(world);
-    let mut receipts: Vec<(Verb, Receipt)> = Vec::new();
+    let mut receipts: Vec<(Verb, Receipt, Vec<ActId>)> = Vec::new();
     for step in steps {
         inputs::sees(world, &store, *step).await?;
+        let before: BTreeSet<_> = world.players[step.who].sent.keys().copied().collect();
         let receipt = inputs::press(world, &store, &mut wire, *step)?;
-        receipts.push((step.verb, receipt));
+        let sent = world.players[step.who].sent.keys().copied().filter(|id| !before.contains(id)).collect();
+        receipts.push((step.verb, receipt, sent));
         world.pass(10).await?;
         wire.read()?;
     }
@@ -299,6 +334,7 @@ async fn play(world: &mut World, steps: &[Step], day: Weather, plant: &str) -> R
             }
         }
     }
+    unlike(&mut books[0], plant);
     if plant == "shadow"
         && let Some(step) = steps.iter().find(|s| s.verb == Verb::PlanTell)
         && let Some(thread) = store.ready[&step.index].thread
@@ -308,28 +344,12 @@ async fn play(world: &mut World, steps: &[Step], day: Weather, plant: &str) -> R
     }
     compare(world, &store, steps, &books, day)?;
     let mut marks = vec![];
-    for (step, (verb, receipt)) in steps.iter().zip(receipts) {
+    for (step, (verb, receipt, sent)) in steps.iter().zip(receipts) {
         let checked = wire.check(verb, receipt, &books[0])?;
-        let ended = day == Weather::Host
-            && matches!(
-                verb,
-                Verb::Answer
-                    | Verb::Stop
-                    | Verb::StopCall
-                    | Verb::TakeBack
-                    | Verb::SendNow
-                    | Verb::PhoneStop
-                    | Verb::PhoneStopCall
-                    | Verb::PhoneTakeBack
-                    | Verb::PhoneNow
-                    | Verb::InboxPress
-                    | Verb::InboxReply
-                    | Verb::InboxHalt
-                    | Verb::PhoneChoose
-                    | Verb::PhonePicks
-                    | Verb::Later
-                    | Verb::InboxUndo
-            );
+        // It came too late, and the window said so.
+        let who = &world.players[step.who];
+        let late = |id: &ActId| who.cut_off.contains(id) && who.done.get(id).is_some_and(|it| *it != Outcome::Ok);
+        let ended = sent.iter().any(late);
         let tag = if ended {
             '!'
         } else if verb == Verb::PhoneRead && world.players[step.who].copies.reopened.contains(&step.index) {
@@ -415,7 +435,7 @@ fn attempt(paired: &Paired, seed: u64, name: &str, day: Weather, steps: Vec<Step
             "mute-twice" if count <= 2 => "mute",
             "flicker"
                 if trial.len() > 1
-                    || (matches!(trial,[s] if s.verb==Verb::Answer) && std::mem::take(&mut first_single)) =>
+                    || (matches!(trial,[s] if s.verb==Verb::StopCall) && std::mem::take(&mut first_single)) =>
             {
                 "mute"
             }
@@ -559,6 +579,11 @@ fn series(args: &[String]) -> Result<()> {
                 | "travels"
                 | "late"
                 | "stuck"
+                | "quick"
+                | "over"
+                | "runs"
+                | "unheard"
+                | "twice"
         ) {
             return Err(bad());
         }
