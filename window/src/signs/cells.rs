@@ -274,7 +274,7 @@ pub fn points([from, long, _]: Run) -> [[f64; 2]; 61] {
     std::array::from_fn(|n| along(from + long * n as f64 / 60.0, 0.0))
 }
 
-/// How many of them were made.
+// How many of them were made.
 #[cfg(test)]
 thread_local!(pub static EDGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
 
