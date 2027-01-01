@@ -370,7 +370,7 @@ impl Host {
             let before = before.await.ok().flatten();
             let programs = host.core().programs;
             let now = if before.is_some() { host.who_is_in(&*agent).await } else { None };
-            if host.core().programs != programs {
+            if host.core().programs < programs {
                 // Somebody signed in or out meanwhile, and this can be about the one before.
                 host.spawn(host.clone().finds_who(key.clone()));
             } else if now.is_some() {
