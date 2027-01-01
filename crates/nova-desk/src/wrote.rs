@@ -532,6 +532,10 @@ impl Desk {
             }
             Ok(GotBrain::Letter(it)) => {
                 had.kept = Some(asks);
+                // Its computer has the words now. That a press on Send did not arrive stays said.
+                if did != Did::Rest && !had.missed {
+                    had.wrong.clear();
+                }
                 let clock = if let Stage::Holds(_) = it.stage { it.at } else { now };
                 self.letter_in(on, *it, clock);
             }
