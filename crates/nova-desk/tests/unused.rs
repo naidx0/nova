@@ -1451,3 +1451,185 @@ fn a_link_to_a_page_that_closed_when_the_work_was_over_opens_that_one_beside_its
     }
     assert_eq!(w.all[0].things().len(), all + 2);
 }
+
+/// Read by who did not build it: what a person does while an agent is done with its pages.
+mod read {
+    use super::*;
+
+    /// Till is done, and the person is in another session with still hands.
+    fn done(w: &mut World, till: ThingId, stock: ThingId) {
+        w.app.desk.go(View::Thing(stock));
+        is(w, till, Mark::Fresh);
+        a_moment(w);
+    }
+
+    /// Of two agents one opened a page and the other one works in it. That it is done says nothing about the other.
+    #[test]
+    fn a_page_in_which_another_agent_works_stays() {
+        let (mut w, [till, shop, stock], [_, prices]) = watched();
+        is(&mut w, shop, WORKS);
+        w.all[0].change(prices, |it| it.with = Some(shop));
+        w.rest();
+        done(&mut w, till, stock);
+        assert!(w.app.desk.has_tab(View::Thing(prices)));
+    }
+
+    #[test]
+    fn of_two_agents_only_the_pages_of_the_one_that_is_done_leave() {
+        let (mut w, [till, shop, stock], [_, prices]) = watched();
+        is(&mut w, shop, WORKS);
+        w.app.desk.go(View::Thing(shop));
+        let seen = works_in(&mut w, shop, "seen");
+        w.app.desk.watch(seen);
+        w.rest();
+        let bread = works_in(&mut w, shop, "bread");
+        done(&mut w, till, stock);
+        assert_eq!(open(&w, &[prices, seen, bread]), [false, true, true]);
+    }
+
+    /// The key has what the person closed last, whatever went by itself after it.
+    #[test]
+    fn the_key_opens_first_what_the_person_closed() {
+        let (mut w, [till, shop, stock], [_, prices]) = watched();
+        w.app.desk.go(View::Thing(shop));
+        let tab = w.app.desk.tab().unwrap().id;
+        w.app.desk.close_tab(tab);
+        w.rest();
+        done(&mut w, till, stock);
+        assert!(!w.app.desk.has_tab(View::Thing(prices)));
+        w.app.desk.run(Command::Reopen);
+        w.rest();
+        assert_eq!(w.app.desk.front(), View::Thing(shop));
+        w.app.desk.run(Command::Reopen);
+        w.rest();
+        assert_eq!(w.app.desk.front(), View::Thing(prices));
+    }
+
+    /// In halves beside each other both are in sight, and neither goes.
+    #[test]
+    fn a_page_in_the_other_half_stays_while_one_looks_at_it() {
+        let (mut w, [till, _, stock], [first, prices]) = watched();
+        w.app.desk.go(View::Thing(stock));
+        let pane = w.app.desk.tab().unwrap().panes()[0].id;
+        w.app.desk.put_down(Hold::Thing(prices), Onto::Pane(pane, Side::Right));
+        w.rest();
+        is(&mut w, till, Mark::Fresh);
+        a_moment(&mut w);
+        assert!(w.app.desk.has_tab(View::Thing(prices)), "pulled, and in sight");
+        assert!(w.app.desk.has_tab(View::Thing(first)));
+    }
+
+    /// Stop ends the work, and the agent goes on with the next message: the page is beside it once more, and only once.
+    #[test]
+    fn after_stop_and_go_on_the_page_is_there_once() {
+        let (mut w, [till, _, stock], [_, prices]) = watched();
+        for _ in 0..3 {
+            w.app.desk.go(View::Thing(stock));
+            is(&mut w, till, Mark::Stopped);
+            a_moment(&mut w);
+            assert!(!w.app.desk.has_tab(View::Thing(prices)));
+            assert_eq!(closed(&w).iter().filter(|it| it.0 == "prices").count(), 1);
+            is(&mut w, till, WORKS);
+            w.app.desk.works_again(prices);
+            w.rest();
+            assert!(w.app.desk.has_tab(View::Thing(prices)));
+            assert!(closed(&w).iter().all(|it| it.0 != "prices"));
+            assert_eq!(w.app.desk.front(), View::Thing(stock), "the person stays where they are");
+        }
+    }
+
+    /// Something is in the hand, a menu is open or the pointer lies on the tabs: nothing goes from under it.
+    #[test]
+    fn nothing_goes_while_something_is_in_the_hand() {
+        let (mut w, [till, _, stock], [_, prices]) = watched();
+        w.app.desk.in_hand(true);
+        done(&mut w, till, stock);
+        later(&mut w, 60 * SECOND);
+        assert!(w.app.desk.has_tab(View::Thing(prices)));
+        w.app.desk.in_hand(false);
+        a_moment(&mut w);
+        assert!(!w.app.desk.has_tab(View::Thing(prices)));
+    }
+
+    /// Twenty pages leave at once, and nothing the person closed is pushed out of what they can have back.
+    #[test]
+    fn many_pages_push_out_nothing_that_the_person_closed() {
+        let (mut w, [till, shop, stock], _) = watched();
+        w.app.desk.go(View::Thing(shop));
+        let tab = w.app.desk.tab().unwrap().id;
+        w.app.desk.close_tab(tab);
+        for round in 0..6 {
+            is(&mut w, till, WORKS);
+            w.app.desk.go(View::Thing(till));
+            (0..20).for_each(|n| _ = works_in(&mut w, till, &format!("p{round}x{n}")));
+            done(&mut w, till, stock);
+        }
+        assert!(closed(&w).iter().any(|it| it.0 == "Shop"), "{:?}", closed(&w).len());
+        assert_eq!(line(&w), None);
+    }
+
+    /// The session and its pages are on another computer. What is in them shows in this window, so the same holds for them.
+    fn far(room: bool) -> (World, ThingId, ThingId, Vec<ThingId>) {
+        let mut w = World::new(2);
+        w.all[1].room = room;
+        w.all[0].make_nova();
+        w.rest();
+        w.app.desk.close_tabs_after(12);
+        let (stock, till) = (w.thread(0, "Stock"), w.thread(1, "Till"));
+        here(&mut w, 11);
+        w.all[1].change(till, |it| it.mark = WORKS);
+        w.rest();
+        w.app.desk.go(View::Thing(till));
+        let pages = ["first", "prices", "shop"].map(|name| {
+            let (id, space, now) = (ThingId(w.all[1].id()), w.app.desk.thing(till).unwrap().workspace, w.app.now);
+            let url = if name == "shop" { "http://localhost:3000/".into() } else { format!("https://{name}.example") };
+            let new = Thing::new(id, space, Kind::Page { url, profile: Profile::Agents }, name.into(), now);
+            w.all[1].put(Thing { from: Some(till), behind: true, ..new });
+            w.rest();
+            if name == "first" {
+                w.app.desk.watch(id);
+                w.rest();
+            }
+            id
+        });
+        assert_eq!(open(&w, &pages), [true; 3]);
+        (w, till, stock, pages.into())
+    }
+
+    fn far_is_done(w: &mut World, till: ThingId, stock: ThingId) {
+        w.app.desk.go(View::Thing(stock));
+        let now = w.app.now;
+        w.all[1].change(till, |it| (it.mark, it.touched) = (Mark::Fresh, now));
+        w.rest();
+        a_moment(w);
+    }
+
+    #[test]
+    fn a_page_of_another_computer_leaves_as_those_of_this_one() {
+        let (mut w, till, stock, pages) = far(false);
+        far_is_done(&mut w, till, stock);
+        assert_eq!(open(&w, &pages), [true, false, true], "watched, done with, the last one of a server of their own");
+        w.app.desk.run(Command::Reopen);
+        w.rest();
+        assert_eq!(w.app.desk.front(), View::Thing(pages[1]));
+    }
+
+    #[test]
+    fn a_page_of_another_computer_in_which_something_is_stays() {
+        let (mut w, till, stock, pages) = far(false);
+        w.app.desk.pages_awake([pages[1]].into());
+        far_is_done(&mut w, till, stock);
+        assert_eq!(open(&w, &pages), [true; 3]);
+    }
+
+    /// While that computer is not there nobody knows whether its agent is done.
+    #[test]
+    fn nothing_leaves_while_its_computer_is_away() {
+        let (mut w, _, stock, pages) = far(false);
+        w.app.desk.go(View::Thing(stock));
+        w.away(1);
+        a_moment(&mut w);
+        later(&mut w, 60 * SECOND);
+        assert_eq!(open(&w, &pages), [true; 3]);
+    }
+}

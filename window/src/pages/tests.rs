@@ -6346,6 +6346,68 @@ fn a_page_that_loads_when_the_work_ends_closes_once_it_is_there_and_rests() {
     assert!(!s.window.nova.desk.has_tab(View::Thing(its[1])));
 }
 
+/// Its work is over, and its pages rest.
+fn is_done(s: &mut Screen, talk: ThingId, all: u32) {
+    for n in 1..=all {
+        super::hear(&mut s.window.nova, PageId(FIRST + n), News::Held(Holder::Nobody));
+        super::hear(&mut s.window.nova, PageId(FIRST + n), News::Asleep(true));
+    }
+    s.window.nova.act(|d| d.stop(talk));
+    s.until("it stopped", |s| !s.window.nova.desk.thing(talk).unwrap().busy());
+}
+
+/// Nobody does anything for five seconds.
+fn still(s: &mut Screen) {
+    crate::nova::WALL.set(Some(crate::nova::now() + 5_000));
+    s.jump(5.0);
+    s.run(600.0);
+}
+
+/// The pointer lies on a tab, and the person may press there any moment. None goes from under it, and no other comes there.
+#[test]
+fn no_tab_goes_while_the_pointer_is_on_the_tabs() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    let talk = talk_at_work(&mut s);
+    s.window.nova.act(|d| assert!(d.set("agents-pages", "on")));
+    let sites = ["shop", "bank", "tea"].map(|it| (format!("https://{it}.example"), it));
+    let its = works_on(&mut s, talk, &sites.each_ref().map(|(url, name)| (url.as_str(), *name, "Reads")));
+    let open = |s: &Screen| its.iter().map(|it| s.window.nova.desk.has_tab(View::Thing(*it))).collect::<Vec<_>>();
+    let cross = s.one("[aria-label=\"Close bank\"]");
+    let stood = s.middle(cross);
+    s.over(cross);
+    is_done(&mut s, talk, 3);
+    for n in 0..8 {
+        s.over(s.one(if n % 2 == 0 { "[aria-label=\"Close bank\"]" } else { "[aria-label=\"Close tea\"]" }));
+        crate::nova::WALL.set(Some(crate::nova::now() + 1_000));
+        s.jump(1.0);
+    }
+    assert_eq!(open(&s), [true; 3]);
+    assert_eq!(s.middle(s.one("[aria-label=\"Close bank\"]")), stood);
+    s.over_nothing();
+    still(&mut s);
+    assert_eq!(open(&s).iter().filter(|it| **it).count(), 1, "the one in sight stays");
+}
+
+/// It plays, or a film of it runs: it is there until that ends, and then it goes as the others do.
+#[test]
+fn a_page_that_plays_sound_stays_until_it_is_quiet() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    let talk = talk_at_work(&mut s);
+    s.window.nova.act(|d| assert!(d.set("agents-pages", "on")));
+    let sites = ["shop", "bank", "tea"].map(|it| (format!("https://{it}.example"), it));
+    let its = works_on(&mut s, talk, &sites.each_ref().map(|(url, name)| (url.as_str(), *name, "Reads")));
+    let open = |s: &Screen| its.iter().map(|it| s.window.nova.desk.has_tab(View::Thing(*it))).collect::<Vec<_>>();
+    super::hear(&mut s.window.nova, PageId(FIRST + 2), News::Sound { plays: true, silent: false });
+    is_done(&mut s, talk, 3);
+    still(&mut s);
+    let was = open(&s);
+    super::hear(&mut s.window.nova, PageId(FIRST + 2), News::Sound { plays: false, silent: false });
+    still(&mut s);
+    assert_eq!((was, open(&s)), (vec![true, true, false], vec![true, false, false]), "the first one is in sight");
+}
+
 /// `NOVA_PICTURES=<folder>`, run with `--ignored`: a session while its agent reads five pages, and a moment after that.
 #[test]
 #[ignore = "it makes pictures"]
@@ -6376,6 +6438,9 @@ fn pages_of_an_agent_before_and_after_its_work() {
         s.jump(5.0);
         s.run(600.0);
         s.picture(&folder.join(format!("{wide}-2-done.png")));
+        s.press("#closed-tabs");
+        s.run(600.0);
+        s.picture(&folder.join(format!("{wide}-3-closed.png")));
         crate::nova::WALL.set(None);
     }
 }
