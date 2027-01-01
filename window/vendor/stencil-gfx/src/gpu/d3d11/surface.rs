@@ -454,10 +454,10 @@ impl Surface {
 				(chain, waitable, alpha, Some(previous))
 			},
 			old => {
-				if let Some(old) = old {
-					drop(old);
-					flush_back_buffer(immediate);
-				}
+				// Nova: also where a frame that waited was the last to hold it. A
+				// chain ends with the flush after that.
+				drop(old);
+				flush_back_buffer(immediate);
 				let (chain, waitable, alpha) = self.create(DXGI_SWAP_CHAIN_DESC1 {
 					Width:       width,
 					Height:      height,
@@ -553,6 +553,14 @@ impl backend::Surface<Direct3D11> for Surface {
 		crate::trial("before the pictures of the window");
 		// Swapchain calls are serialized with the immediate context's calls.
 		let mut immediate = shared.immediate.lock();
+		// Nova: a frame that is drawn and still waits holds the chain. A window
+		// gets no second one of its own while the first lives, so the next frame
+		// asks for it ([`Acquired::Outdated`]).
+		let waits = |swap: &Swap| !swap.keeps_buffers(&config, alpha) && !swap.is_free();
+		if self.composition.is_none() && self.swap.as_ref().is_some_and(waits) {
+			self.swap = None;
+			return Ok(());
+		}
 		let swap = self.swap(config, alpha, &mut immediate);
 		drop(immediate);
 		crate::trial("the pictures of the window");
