@@ -445,10 +445,10 @@ impl Area for Left {
 
     fn fit(&mut self, doc: &mut Document, nova: &Nova) {
         if let Some(list) = self.lines.filter(|list| doc.items_pending(*list)) {
-            bind(doc, list, nova);
+            bind(doc, list, nova, false);
         }
         if let Some(list) = self.rest.filter(|list| doc.items_pending(*list)) {
-            bind_settled(doc, list, nova, &nova.desk.put_by());
+            bind_settled(doc, list, nova, &nova.desk.put_by(), false);
         }
         let asks: Vec<_> = crate::press::made_in::<AsHigh>(doc, self.at)
             .into_iter()
@@ -579,7 +579,7 @@ impl Area for Away {
 
     fn fit(&mut self, doc: &mut Document, nova: &Nova) {
         if let Some(list) = self.rest.filter(|list| doc.items_pending(*list)) {
-            bind_settled(doc, list, nova, &nova.desk.put_by());
+            bind_settled(doc, list, nova, &nova.desk.put_by(), false);
         }
     }
 }
@@ -652,12 +652,17 @@ fn visible(doc: &mut Document, host: NodeId, nova: &Nova, lines: &[Line]) -> Nod
     if let Some(i) = naming {
         doc.reveal_item(list, i, ScrollBlock::Nearest);
     }
-    bind(doc, list, nova);
+    bind(doc, list, nova, true);
     list
 }
 
-fn bind(doc: &mut Document, list: NodeId, nova: &Nova) {
+/// The rows in sight, and a few. `drawn`: something changed in the list. Else one only scrolls, and those that stand there are
+/// as they were: to build each of them anew for every turn of the wheel was most of what that cost.
+fn bind(doc: &mut Document, list: NodeId, nova: &Nova, drawn: bool) {
     doc.bind_item_rows(list, |doc, i, _, old| {
+        if let Some(at) = old.filter(|_| !drawn) {
+            return at;
+        }
         let at = old.unwrap_or_else(|| doc.create(Tag::Div));
         let line = nova.desk.left()[i];
         doc.toggle_class(at, "line", true);
@@ -685,12 +690,16 @@ fn long(doc: &mut Document, host: NodeId, nova: &Nova, all: &[ThingId]) -> NodeI
     if let Some(i) = naming {
         doc.reveal_item(list, i, ScrollBlock::Nearest);
     }
-    bind_settled(doc, list, nova, all);
+    bind_settled(doc, list, nova, all, true);
     list
 }
 
-fn bind_settled(doc: &mut Document, list: NodeId, nova: &Nova, all: &[ThingId]) {
+/// As `bind`.
+fn bind_settled(doc: &mut Document, list: NodeId, nova: &Nova, all: &[ThingId], drawn: bool) {
     doc.bind_item_rows(list, |doc, i, _, old| {
+        if let Some(at) = old.filter(|_| !drawn) {
+            return at;
+        }
         let at = old.unwrap_or_else(|| doc.create(Tag::Div));
         doc.toggle_class(at, "line", true);
         doc.toggle_class(at, "holds", true);
