@@ -135,6 +135,36 @@ Run [53095087331](https://github.com/naidx0/nova/actions/runs/53095087331), eigh
 | the same, one session changes | 218 ms | 191 ms | own work 50 and 43 ms |
 | the same, fifty change at once | 215 ms | 187 ms | own work 61 and 54 ms |
 
+Words that stream, twenty rounds of eight seconds with the same answer, by turns:
+
+| | 0.0.11 | 0.0.12 |
+|---|---|---|
+| Pictures in eight seconds | 182 | 184 |
+| The window's own work for one of them, the middle | 2.50 ms | 2.69 ms |
+| the same, 19 of 20 are within | 4.44 ms | 4.73 ms |
+| Processor of the window in these eight seconds | 17.33 s | 18.02 s |
+| Processor of the engine in them | 0.37 s | 0.48 s |
+
+The processor of the window is that of a machine without a graphics card: nearly all of it is Windows drawing with its own program.
+
+A page that is scrolled, fifteen rounds with the wheel, the wheel turned fast and a touchpad, pictures that came late:
+
+| | 0.0.11 | 0.0.12 | Edge on the same machine |
+|---|---|---|---|
+| Nothing else goes on | 0 of 14,284 | 0 of 14,279 | 0 of 14,278 |
+| Four agents work beside it | 3 of 14,292 | 6 of 14,279 | |
+
+Five pages in the browser, three runs each, all programs of Nova together and what WebView2 reserves of it:
+
+| Moment | All of Nova, 0.0.11 | 0.0.12 | Reserved by the pages, 0.0.11 | 0.0.12 |
+|---|---|---|---|---|
+| After the start | 121 MB | 129 MB | 0 MB | 0 MB |
+| Five pages open | 424 MB | 419 MB | 423 MB | 416 MB |
+| One in sight, a minute later | 346 MB | 351 MB | 371 MB | 366 MB |
+| One in sight, after half an hour | 292 MB | 282 MB | 377 MB | 269 MB |
+| The five asleep | 75 MB | 79 MB | 380 MB | 269 MB |
+| All closed, a minute later | 121 MB | 78 MB | 116 MB | 110 MB |
+
 At rest, one hour reckoned out of a watched minute, 155 programs running:
 
 | | Processor of the window, 0.0.11 | 0.0.12 | Processor of the engine, 0.0.11 | 0.0.12 |
