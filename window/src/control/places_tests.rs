@@ -201,6 +201,8 @@ fn a_first_page_goes_on_with_what_works_on_the_other_computer() {
     assert!(says.contains("Codex") && says.contains("Works while Desk is on"), "{says}");
     assert!(!says.contains("Grok"), "nobody is signed in there: {says}");
     assert!(b.says(".minute").contains("Sign in to Grok Build"), "and one can still have it here");
+    let signs: Vec<_> = b.all(".pane.on button").into_iter().map(|it| b.window.ui.text_content(it)).collect();
+    assert_eq!(signs.iter().filter(|it| it.starts_with("Sign in")).count(), 1, "one at a time: {signs:?}");
     b.press("#lends-all");
     b.run(300.0);
     assert!(!under(&b, THERE).is_empty(), "all of the same list");
