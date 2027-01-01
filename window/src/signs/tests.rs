@@ -1125,8 +1125,8 @@ fn what_the_system_shows_of_lit_words_looks_as_what_we_paint() {
         let root = s.window.ui.root();
         s.window.ui.set_state(root, May(true));
         let does = if long {
-            // What it says before it begins is what this line says while the step is in sight.
-            format!("say {}\nrun npm test\nwait", "Good, I check the till and what was paid back, ".repeat(5))
+            // What a command is for is what this line says of it.
+            format!("run npm run till ## {}\nwait", "Check the till and what was paid back, ".repeat(6))
         } else {
             "wait".into()
         };

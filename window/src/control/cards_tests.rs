@@ -892,3 +892,28 @@ fn what_is_left_is_the_same_number_wherever_it_stands() {
     // What it shall do first is for the box alone, so there is no ring at the gear and no word on the new tab.
     assert_eq!(mark(&s) == "", s.all(".start-card, .start-line").is_empty(), "{} {}", mark(&s), on_the_tab(&s));
 }
+
+/// `NOVA_PICTURES=<folder>`: the lines at the left with their signs, folded out, folded and narrow.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_signs_at_the_left() {
+    let mut s = knows(crate::six::with("claude"));
+    let shows = |s: &mut Screen, name: &str, sizes: &[(f32, f32)]| {
+        for (look, says) in [("night", "night"), ("black", "ultra-black")] {
+            s.window.nova.act(|d| d.set("frame", look));
+            s.run(600.0);
+            crate::ribbon::knows();
+            for _ in 0..60 {
+                s.frame();
+                s.image();
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            }
+            s.shots(&format!("144-{name}-{says}"), sizes, 500.0);
+        }
+    };
+    gear(&mut s);
+    shows(&mut s, "folded", &[(1440.0, 900.0), (480.0, 800.0)]);
+    s.press("#list-general");
+    s.run(400.0);
+    shows(&mut s, "open", &[(1440.0, 900.0), (480.0, 800.0)]);
+}

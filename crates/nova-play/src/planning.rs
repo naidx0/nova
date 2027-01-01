@@ -28,7 +28,7 @@ pub fn prepare(desk: &mut Desk, thing: ThingId, verb: Verb) -> Option<DoPlan> {
         PlanBegin => desk.plan(thing)?.start(),
         PlanStop => {
             desk.start_plan(thing);
-            DoPlan::Stop { thing, step: Some(step) }
+            DoPlan::Stop { thing, step: Some(step), seen: None }
         }
         PlanRemove => DoPlan::Remove { thing },
         PlanKeep => {

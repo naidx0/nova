@@ -307,6 +307,27 @@ fn one_whose_computer_is_away_says_where_it_lies_and_comes_by_itself() {
     assert!(!a.s.window.ui.painted::<Stage>(shot).unwrap().is_tiny, "all of it");
 }
 
+/// No line to it comes about for a minute, and nobody knows why. It may be awake.
+#[test]
+fn one_whose_computer_only_does_not_answer_does_not_say_that_it_is_away() {
+    let mut a = afar("Good");
+    a.comes("```pictures\n/shop/one.png | Night\n```\n");
+    a.s.window.nova.hear(ROAD, vec![Down::Bye { words: nova_model::COMING.into() }]);
+    a.s.run(400.0);
+    assert_eq!(a.says_why(), [""; 0], "a line is made, and nothing is known yet");
+    let now = crate::nova::now();
+    a.s.window.nova.act(|d| {
+        d.time(now);
+        (0..14).for_each(|n| d.time(now + n * 5_000));
+    });
+    a.s.run(400.0);
+    assert_eq!(a.says_why(), ["On Studio, which is not answering"]);
+    comes_back(&mut a.s, a.host);
+    let (id, _) = a.asked();
+    a.gives_whole(id, &png(480, 300));
+    a.s.until("it stands there", |s| stand(s) == 1);
+}
+
 /// The line broke while one was on its way. It is not asked for a second time beside the first.
 #[test]
 fn one_that_was_on_its_way_when_the_line_broke_still_comes() {

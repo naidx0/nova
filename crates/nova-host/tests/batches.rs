@@ -171,7 +171,7 @@ async fn a_batch_goes_with_its_session() {
 }
 
 fn press(batch: BatchId, things: &[ThingId], does: DoBatch) -> Act {
-    Act::Batch { batch, things: things.to_vec(), does, at: None }
+    Act::Batch { batch, things: things.to_vec(), does, at: None, tasks: vec![], with: vec![] }
 }
 
 fn stopped(w: &Window, id: ThingId) -> bool {
@@ -207,6 +207,35 @@ async fn one_stop_ends_exactly_those_it_was_pressed_for() {
     assert!(!p.at().join("go").exists() && p.w.thing(late).mark != Mark::Fresh);
 }
 
+/// The press was long on its way. One of them ended meanwhile, and the person gave it something else.
+#[tokio::test]
+async fn one_stop_for_several_leaves_what_began_since_and_says_so() {
+    let mut p = Shop::open().await;
+    p.w.say(p.boss, &[start("One", "say 1"), start("Two", "wait")].join("\n")).await;
+    let (one, two) = (p.rests("One").await, p.helper("Two").await);
+    p.w.until("it is at it", |w| w.thing(two).busy()).await;
+    let batch = p.batch(one).id;
+    let tasks = [one, two].map(|id| p.w.thing(id).task).to_vec();
+    p.w.say(one, "wait").await;
+    p.w.until("at something else", |w| w.thing(one).busy()).await;
+    let press = |things: &[ThingId], tasks: &[u32]| {
+        let (things, tasks) = (things.to_vec(), tasks.to_vec());
+        Act::Batch { batch, things, does: DoBatch::Stop, tasks, with: vec![], at: None }
+    };
+    p.w.look_at(p.boss).await;
+    p.w.ok(press(&[one, two], &tasks)).await;
+    p.w.until("the other one ended", |w| stopped(w, two)).await;
+    assert!(p.w.thing(one).busy(), "it goes on");
+    let says = "One had ended. What runs there now goes on.";
+    p.w.until("the person reads it", |w| w.notes(p.boss).contains(&says)).await;
+    let only = p.w.act(press(&[one], &tasks[..1])).await;
+    let Outcome::No(no) = only else { panic!("{only:?}") };
+    assert_eq!((no.code, &*no.words), (NoCode::Late, HAD_ENDED_GOES_ON));
+    // What stands there now, and a window that says no numbers.
+    p.w.ok(press(&[one], &[p.w.thing(one).task])).await;
+    p.w.until("it ended", |w| stopped(w, one)).await;
+}
+
 /// Within an agent's program that is the call, and the turn goes on.
 #[tokio::test]
 async fn a_helper_within_a_program_is_stopped_and_put_away_with_the_others() {
@@ -237,7 +266,15 @@ async fn what_one_press_puts_away_one_press_brings_back() {
     let batch = p.batch(one).id;
     p.w.ok(Act::Settle { id: one, settled: true, at: None }).await;
     let at = p.w.thing(three).touched + 5;
-    p.w.ok(Act::Batch { batch, things: vec![one, two, three], does: DoBatch::PutAway, at: Some(at) }).await;
+    p.w.ok(Act::Batch {
+        batch,
+        things: vec![one, two, three],
+        does: DoBatch::PutAway,
+        at: Some(at),
+        tasks: vec![],
+        with: vec![],
+    })
+    .await;
     let is = |w: &Window, away: &[ThingId]| all.iter().all(|id| w.thing(*id).settled == away.contains(id));
     p.w.until("they are away", |w| is(w, &[one, two, three])).await;
     let its = p.batch(one);
@@ -363,11 +400,13 @@ async fn only_what_is_new_goes_over_the_line_with_three_and_with_five_hundred_he
         assert_eq!(w.act(Act::Rename { id: all[0], name: "Another name".into() }).await, Outcome::Ok);
         w.until("its name", |w| w.thing(all[0]).name == "Another name").await;
         let change = costs(&mut w);
-        let put = Act::Batch { batch, things: all.clone(), does: DoBatch::PutAway, at: None };
+        let put =
+            Act::Batch { batch, things: all.clone(), does: DoBatch::PutAway, at: None, tasks: vec![], with: vec![] };
         assert_eq!(w.act(put).await, Outcome::Ok);
         w.until("all away", |w| all.iter().all(|id| w.thing(*id).settled)).await;
         let away = costs(&mut w);
-        let back = Act::Batch { batch, things: vec![], does: DoBatch::BringBack, at: None };
+        let back =
+            Act::Batch { batch, things: vec![], does: DoBatch::BringBack, at: None, tasks: vec![], with: vec![] };
         assert_eq!(w.act(back).await, Outcome::Ok);
         w.until("all back", |w| all.iter().all(|id| !w.thing(*id).settled)).await;
         let back = costs(&mut w);
@@ -410,7 +449,14 @@ async fn only_those_of_the_press_come_back() {
     let _engine = Engine::start(folder.path());
     let mut w = Window::open(folder.path());
     w.until("all of them", |w| all.iter().all(|id| w.things.contains_key(id))).await;
-    let act = |things: &[ThingId], does| Act::Batch { batch, things: things.to_vec(), does, at: None };
+    let act = |things: &[ThingId], does| Act::Batch {
+        batch,
+        things: things.to_vec(),
+        does,
+        at: None,
+        tasks: vec![],
+        with: vec![],
+    };
     w.ok(act(&all, DoBatch::PutAway)).await;
     w.ok(act(&all[..1], DoBatch::BringBack)).await;
     w.until("one is back", |w| !w.thing(all[0]).settled && w.batches[&batch].away.len() == 2).await;
@@ -453,7 +499,8 @@ async fn a_kill_in_the_middle_of_a_press_leaves_all_of_it_or_nothing() {
         let mut engine = Engine::start(folder.path());
         let mut w = Window::open(folder.path());
         w.until("all of them", |w| all.iter().all(|id| w.things.contains_key(id))).await;
-        let act = Act::Batch { batch, things: all.clone(), does: DoBatch::PutAway, at: None };
+        let act =
+            Act::Batch { batch, things: all.clone(), does: DoBatch::PutAway, at: None, tasks: vec![], with: vec![] };
         w.send(Up::Do(Do { id: ActId(uuid::Uuid::new_v4()), act }));
         tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
         engine.kill();

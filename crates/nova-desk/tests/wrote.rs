@@ -151,6 +151,51 @@ fn words_that_were_typed_stay_when_the_line_breaks_and_an_older_look_does_not_ta
     assert_eq!(w.all[LAPTOP].wrote.as_ref().unwrap()[0].says.text, "Page four is right.");
 }
 
+/// Its words are on their way when the line breaks, and for more than a minute there is none. Nobody knows that the computer with
+/// the mailbox is away, and the letter does not say it. It says how it stands for as long as they are not there, also when the
+/// window has made a new line meanwhile.
+#[test]
+fn a_letter_does_not_say_of_a_computer_that_only_does_not_answer_that_it_is_away() {
+    let mut w = World::new();
+    let id = w.begins(Begins::Answer);
+    w.rest();
+    w.types(id, "Page four is right.");
+    w.app.now += 1_000;
+    w.app.desk.time(w.app.now);
+    w.app.desk.writing_turn();
+    let says = |w: &World| {
+        let it = w.app.desk.letter(id).unwrap();
+        assert_eq!(it.it.says.text, "Page four is right.");
+        it.wrong.clone()
+    };
+    let goes_on = |w: &mut World, ms: i64| {
+        for _ in 0..ms / 1_000 {
+            w.app.now += 1_000;
+            w.app.desk.time(w.app.now);
+            w.app.desk.writing_turn();
+        }
+    };
+    let road = w.app.road(LAPTOP);
+    w.app.desk.hear(&road, nova_model::Down::Bye { words: nova_model::COMING.into() });
+    goes_on(&mut w, 50_000);
+    assert_eq!(says(&w), "", "they wait in the link, and it is back in a moment");
+    goes_on(&mut w, 20_000);
+    assert_eq!(says(&w), "Laptop is not answering");
+    w.app.link_anew(&mut w.all, LAPTOP);
+    goes_on(&mut w, 50_000);
+    assert_eq!(says(&w), "Connecting to Laptop");
+    goes_on(&mut w, 20_000);
+    assert_eq!(says(&w), "Laptop is not answering");
+    w.app.link_anew(&mut w.all, LAPTOP);
+    w.rest();
+    goes_on(&mut w, 1_000);
+    assert_eq!(says(&w), "", "it is there again");
+    goes_on(&mut w, 10_000);
+    w.rest();
+    assert_eq!(says(&w), "");
+    assert_eq!(w.all[LAPTOP].wrote.as_ref().unwrap()[0].says.text, "Page four is right.", "it is kept there");
+}
+
 #[test]
 fn a_press_on_send_ends_with_the_line_and_the_words_after_it_are_kept() {
     let mut w = World::new();
@@ -179,6 +224,46 @@ fn a_press_on_send_ends_with_the_line_and_the_words_after_it_are_kept() {
     w.rest();
     assert!(matches!(w.app.desk.letter(id).unwrap().it.stage, Stage::Holds(_)));
     assert_eq!(w.app.desk.letter(id).unwrap().wrong, "");
+}
+
+/// The line breaks once more before the person pressed Send again. The letter goes on saying that this press did not arrive. It said
+/// that the computer is away, and nothing took that back when it was there again. Who presses meanwhile hears why nothing goes.
+#[test]
+fn a_press_that_did_not_arrive_stays_said_when_the_line_breaks_once_more() {
+    for presses in [false, true] {
+        let mut w = World::new();
+        let id = w.begins(Begins::Answer);
+        w.rest();
+        w.types(id, "Page four is right.");
+        w.after(1_000);
+        assert!(w.app.desk.send_letter(id));
+        w.app.cut(&mut w.all, LAPTOP);
+        for _ in 0..2 {
+            w.app.desk.look_at_came();
+            w.after(6_000);
+        }
+        let says = |w: &World| w.app.desk.letter(id).unwrap().wrong.clone();
+        assert!(says(&w).contains("did not go"), "{}", says(&w));
+        w.app.cut(&mut w.all, LAPTOP);
+        w.types(id, "Page five is wrong.");
+        w.app.now += 6_000;
+        w.app.desk.time(w.app.now);
+        w.app.desk.writing_turn();
+        assert!(says(&w).contains("did not go"), "while it is away: {}", says(&w));
+        if presses {
+            assert!(!w.app.desk.send_letter(id));
+            assert_eq!(says(&w), "Laptop is away");
+        }
+        w.rest();
+        w.after(6_000);
+        w.after(6_000);
+        assert_eq!(says(&w).contains("did not go"), !presses, "when it is back: {}", says(&w));
+        assert_eq!(says(&w).is_empty(), presses);
+        assert_eq!(w.all[LAPTOP].wrote.as_ref().unwrap()[0].says.text, "Page five is wrong.", "it is kept there");
+        assert!(w.app.desk.send_letter(id));
+        w.rest();
+        assert_eq!(says(&w), "");
+    }
 }
 
 #[test]

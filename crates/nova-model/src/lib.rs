@@ -18,6 +18,7 @@ pub mod errands;
 pub mod far_page;
 pub mod files;
 pub mod goals;
+pub mod harmless;
 pub mod health;
 mod hides;
 mod id;

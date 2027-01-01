@@ -183,8 +183,6 @@ fn what_was_changed_stands_in_the_bubble_and_the_rest_in_the_card() {
     assert_eq!(bubble(&s), "Order untilThu 18 MarchThe rest as you guessed");
 }
 
-/// One press answers a question of which one takes one, and "Next" the others. The card stays as high as it is, nothing beside
-/// it moves, and what moves in it is laid out once.
 /// What was given stands in one column beside what was asked, also when both are long and there is little room.
 #[test]
 fn in_the_bubble_question_and_answer_stand_in_two_columns() {
@@ -208,6 +206,8 @@ fn in_the_bubble_question_and_answer_stand_in_two_columns() {
     }
 }
 
+/// One press answers a question of which one takes one, and "Next" the others. The card stays as high as it is, nothing beside
+/// it moves, and what moves in it is laid out once.
 #[test]
 fn answered_it_closes_and_the_next_one_opens_and_nothing_else_moves() {
     let mut s = answer(&format!("{EASTER}\nThen I begin with the page.\n"));
