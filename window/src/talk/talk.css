@@ -801,6 +801,7 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 .folders-high { top: 92px; left: calc(50% - min(238px, 50vw - 16px)); width: min(476px, 100vw - 32px); }
 .folders-high .folders { width: 100%; }
 .folders-all { max-height: min(272px, calc(50vh - 120px)); margin-top: 4px; }
+.at-press .folders-all { max-height: min(272px, 50vh - 120px, var(--room) - 120px); }
 .folder-row { display: flex; align-items: center; padding: 0; }
 .folder-one { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 10px; padding: 0 10px; text-align: left; }
 .folder-one > svg, .folder-now { flex: none; color: var(--words3); }

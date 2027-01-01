@@ -310,9 +310,11 @@
 .slim .opened-go { justify-content: center; padding: 0; }
 
 /* Sessions of other programs. */
-div.bring-place { width: min(580px, 100vw - 32px); left: calc(50% - min(290px, 50vw - 16px)); top: max(64px, calc(50vh - 253px)); }
+div.bring-place { width: min(580px, 100vw - 32px); }
+div.bring-place:not(.at-press) { left: calc(50% - min(290px, 50vw - 16px)); top: max(64px, calc(50vh - 253px)); }
 .bring-sheet { display: flex; flex-direction: column; height: min(506px, calc(100vh - 128px)); }
-.bring-few .bring-sheet { height: auto; }
+.at-press > .bring-sheet { height: min(506px, var(--room)); }
+.bring-few > .bring-sheet { height: auto; }
 .bring-sheet .bring-head { padding: 10px 10px 14px; }
 .bring-find { flex: none; display: flex; align-items: center; min-height: 44px; padding-right: 10px; }
 .bring-find .bring-types { flex: 1; min-width: 0; margin: 4px 10px; }

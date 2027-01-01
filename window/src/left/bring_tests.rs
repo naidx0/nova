@@ -252,7 +252,6 @@ fn import_stands_where_one_looks_for_old_sessions() {
     s.say("say In Nova");
     let opened = |s: &mut Screen, by: &str| {
         s.until(by, |s| s.all(".bring-row").len() == 1);
-        s.until("the settings went", |s| s.all(".settings-page").is_empty());
         s.press("#bring-close");
         s.run(400.);
     };
@@ -262,6 +261,7 @@ fn import_stands_where_one_looks_for_old_sessions() {
     s.run(300.);
     s.press("#import-sessions");
     opened(&mut s, "from the settings");
+    assert_eq!(s.all(".settings-page").len(), 1, "it opens at its button, and that is there when it closed");
     for words in ["import", "old sessions", "continue"] {
         let found = s.window.nova.desk.can_do(words);
         assert!(found.iter().take(3).any(|it| it.name == "Import sessions"), "{words}: {found:?}");

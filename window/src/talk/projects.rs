@@ -127,7 +127,7 @@ pub fn choose(nova: &mut Nova, thing: ThingId, place: String) {
 }
 
 pub fn open(nova: &mut Nova, group: Option<String>) {
-    show(nova, None, Under::Window, String::new(), group);
+    show(nova, None, nova.at_press(), String::new(), group);
 }
 
 fn show(nova: &mut Nova, thing: Option<ThingId>, under: Under, place: String, group: Option<String>) {

@@ -163,10 +163,21 @@ pub fn open(n: &mut Nova) {
     opens(n, String::new(), None);
 }
 
-/// From a page or a sheet that lies over the talk, which goes first.
+/// From the settings or a sheet over them, which stay, or from the search, which goes first.
 pub fn open_alone(n: &mut Nova) {
-    n.shut();
+    if n.desk.over() == Over::Find {
+        n.shut();
+    }
     open(n);
+}
+
+fn is_up(n: &Nova) -> bool {
+    n.is_open(NAME) || n.is_open_over(NAME)
+}
+
+/// Over the settings it goes alone.
+fn shuts(n: &mut Nova) {
+    if n.is_open_over(NAME) { n.shut_over() } else { n.shut() }
 }
 
 /// Whether this answer can be given now. A yes to an agent that wants old sessions opens the list with its words in the search,
@@ -194,16 +205,22 @@ fn opens(n: &mut Nova, find: String, ask: Option<(ThingId, AskId)>) {
             look(n);
         }
     }
-    if !n.is_open(NAME) {
+    if !is_up(n) {
         sheet(n);
     }
 }
 
 fn sheet(n: &mut Nova) {
-    n.sheet(Under::Window, NAME, |doc, at, _| {
+    let under = n.at_press();
+    let make = |doc: &mut Document, at, _: &Nova| -> Box<dyn Area> {
         doc.add_class(at, "bring-place");
         Box::new(Sheet(at))
-    });
+    };
+    if n.desk.over() == Over::Settings || n.is_over_all() {
+        n.sheet_over(under, NAME, make)
+    } else {
+        n.sheet(under, NAME, make)
+    }
 }
 
 fn look(n: &mut Nova) {
@@ -319,7 +336,7 @@ fn ends(n: &mut Nova) {
     if !came.is_empty() {
         closes(n);
     }
-    let looks = n.is_open(NAME);
+    let looks = is_up(n);
     if !missed.is_empty() {
         n.my::<Bring>().report = Some(Report { all: came.len() + missed.len(), missed, seen: false });
         return;
@@ -332,6 +349,10 @@ fn ends(n: &mut Nova) {
             format!("{} sessions are here", came.len())
         });
     }
+    // What came is in front now, and nothing lies over it.
+    if n.is_open_over(NAME) {
+        n.shut_over();
+    }
     n.shut();
     // Who chose them for an agent is with that one.
     if let (Some(first), None) = (came.first(), ask) {
@@ -343,7 +364,7 @@ fn ends(n: &mut Nova) {
 /// held is let go.
 pub fn turn(n: &mut Nova) {
     // The settings lie over it, and it is gone when they close.
-    let (open, free) = (n.is_open(NAME) && n.desk.over() == Over::Nothing, n.nothing_is_open());
+    let (open, free) = (n.is_open(NAME) && n.desk.over() == Over::Nothing || n.is_open_over(NAME), n.nothing_is_open());
     let it = n.quiet::<Bring>();
     if let Some(report) = &mut it.report {
         if open || !free {
@@ -453,7 +474,7 @@ impl Area for Sheet {
                         }
                     </div>
                     <div class="room-ends bring-ends">
-                        <button id="bring-close" class="act bare" on:click={press(Nova::shut)}>"Close"</button>
+                        <button id="bring-close" class="act bare" on:click={press(shuts)}>"Close"</button>
                         <button id="bring-look" class="act main" on:click={press(look)}>"Look again"</button>
                     </div>
                 } else if let Some(batch) = &it.batch {
@@ -466,7 +487,7 @@ impl Area for Sheet {
                         for (i, issue) in it.issues.iter().enumerate(), key = i { <p class="room-more">{issue}</p> }
                     </div>
                     <div class="room-ends bring-ends">
-                        <button id="bring-close" class="act bare" on:click={press(Nova::shut)}>"Close"</button>
+                        <button id="bring-close" class="act bare" on:click={press(shuts)}>"Close"</button>
                         <button id="bring-look" class="act main" on:click={press(look)}>"Look again"</button>
                     </div>
                 } else {
@@ -497,7 +518,7 @@ impl Area for Sheet {
                     <p class="room-more bring-goes">{goes_on(count, only_read)}</p>
                     <div class="room-ends bring-ends">
                         <span class="room-more">"The originals stay as they are."</span>
-                        <button id="bring-close" class="act bare" on:click={press(Nova::shut)}>"Cancel"</button>
+                        <button id="bring-close" class="act bare" on:click={press(shuts)}>"Cancel"</button>
                         <button id="bring-now" class="act main" disabled={count == 0} on:click={press(begin)}>{label}</button>
                     </div>
                 }
