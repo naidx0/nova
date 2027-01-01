@@ -44,8 +44,9 @@ pub fn give(dir: &Path) -> bool {
     }
     let mut whole = true;
     for bytes in BROUGHT {
-        let Some(all) = crate::brought::unpacked(bytes) else { return false };
-        for it in all {
+        // One after the other: this runs in the window too, and its heap never gives back what it once had.
+        for it in crate::brought::ones(bytes) {
+            let Some(it) = it else { return false };
             let key = key(&it, &compiler);
             key.store(dir, &it.code);
             // The kit tells nobody when it could not be written, and compiles it at every start: up to 15 s for one.

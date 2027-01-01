@@ -44,47 +44,57 @@ pub fn unpacked(bytes: &[u8]) -> Option<Vec<One>> {
     ones(bytes).collect()
 }
 
-/// The same, one after the other. What is no such file ends with `None`.
-pub fn ones(bytes: &[u8]) -> Ones {
-    Ones(at_once(bytes).map_or_else(|| vec![None], |all| all.into_iter().map(Some).collect()).into_iter())
+/// The same, one after the other: all at once they take ten times the room of the file. What is no such file ends with `None`.
+pub fn ones(bytes: &[u8]) -> Ones<'_> {
+    Ones(Some(DeflateDecoder::new(bytes)))
 }
 
-pub struct Ones(std::vec::IntoIter<Option<One>>);
+pub struct Ones<'a>(Option<DeflateDecoder<&'a [u8]>>);
 
-impl Ones {
+impl Ones<'_> {
     /// How much of the file is still to be read.
     #[cfg(test)]
-    fn left(&self) -> u64 {
-        0
+    fn left(&self) -> usize {
+        self.0.as_ref().map_or(0, |it| it.get_ref().len())
     }
 }
 
-impl Iterator for Ones {
+impl Iterator for Ones<'_> {
     type Item = Option<One>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.0.next()
+        let from = self.0.as_mut()?;
+        let mut long = [0; 4];
+        let one = match from.read(&mut long[..1]) {
+            Ok(0) => None,
+            Ok(_) => Some(from.read_exact(&mut long[1..]).ok().and_then(|()| one(from, long))),
+            Err(_) => Some(None),
+        };
+        if !matches!(one, Some(Some(_))) {
+            self.0 = None;
+        }
+        one
     }
 }
 
-fn at_once(bytes: &[u8]) -> Option<Vec<One>> {
-    // The shipped bundle expands about fivefold. This is only a hint: larger results still grow.
-    let mut all = Vec::with_capacity(bytes.len().min(1 << 20) * 5);
-    DeflateDecoder::new(bytes).read_to_end(&mut all).ok()?;
-    let mut left = &all[..];
-    let mut piece = || {
-        let long = u32::from_le_bytes(*left.split_off(..4)?.first_chunk()?);
-        left.split_off(..long as usize)
+/// Its source is so `long`.
+fn one(from: &mut impl Read, long: [u8; 4]) -> Option<One> {
+    let source = String::from_utf8(piece(from, long)?).ok()?;
+    let mut next = || {
+        let mut long = [0; 4];
+        from.read_exact(&mut long).ok()?;
+        piece(from, long)
     };
-    let mut ones = vec![];
-    while let Some(source) = piece() {
-        let mut text = || String::from_utf8(piece()?.to_vec()).ok();
-        let (entry, profile) = (text()?, text()?);
-        let flags = u32::from_le_bytes(*piece()?.first_chunk()?);
-        let source = String::from_utf8(source.to_vec()).ok()?;
-        ones.push(One { source, entry, profile, flags, code: piece()?.to_vec() });
-    }
-    Some(ones)
+    let (entry, profile) = (String::from_utf8(next()?).ok()?, String::from_utf8(next()?).ok()?);
+    let flags = u32::from_le_bytes(*next()?.first_chunk()?);
+    Some(One { source, entry, profile, flags, code: next()? })
+}
+
+fn piece(from: &mut impl Read, long: [u8; 4]) -> Option<Vec<u8>> {
+    let long = u32::from_le_bytes(long) as usize;
+    // Nobody takes the word of a broken file for how much room it needs.
+    let mut all = Vec::with_capacity(long.min(1 << 20));
+    (from.take(long as u64).read_to_end(&mut all).ok()? == long).then_some(all)
 }
 
 /// Which kit these come from, what of it takes part, and the sum of the ribbon's own: another one can ask for others.
