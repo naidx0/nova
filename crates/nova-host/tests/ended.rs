@@ -332,9 +332,9 @@ async fn what_an_agent_ran_from_the_store_of_windows_ends_with_the_engine_or_whe
     w.ok(Act::Program { agent: "claude".into(), file: Some(file.clone()) }).await;
     let talks = [w.thread_with(pick_of("claude")).await, w.thread_with(pick_of("claude")).await];
     // One of an engine beside this one, and one that nobody marked.
-    let another = |mark: Option<uuid::Uuid>| {
+    let another = |mark: Option<uuid::Uuid>, how: &str| {
         let mut it = Command::new(&file);
-        it.args(["store", "goes"]).env_remove(runs::SESSION).envs(mark.map(|it| (runs::SESSION, it.to_string())));
+        it.args(["store", how]).env_remove(runs::SESSION).envs(mark.map(|it| (runs::SESSION, it.to_string())));
         let mut it = it.stdout(std::process::Stdio::piped()).spawn().unwrap();
         // Not to the end: the one of the Store has that end of the pipe too.
         let mut id = String::new();
@@ -344,8 +344,8 @@ async fn what_an_agent_ran_from_the_store_of_windows_ends_with_the_engine_or_whe
         id.trim().parse::<u32>().unwrap()
     };
     // What the agent opened for the person in a window. That of the Store itself stands in the tests of `nova-agents`.
-    let window = Command::new("charmap").env(runs::SESSION, talks[1].to_string()).spawn().unwrap().id();
-    let others = [another(Some(uuid::Uuid::now_v7())), another(None), window];
+    let window = another(Some(talks[1].0), "window");
+    let others = [another(Some(uuid::Uuid::now_v7()), "goes"), another(None, "goes"), window];
     let lives = |id: u32| runs::born(id).is_some();
     let (mut all, mut wrong) = (Ends(others.to_vec(), talks), vec![]);
     for (thing, leaves) in talks.into_iter().zip([true, false]) {

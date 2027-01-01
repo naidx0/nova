@@ -234,7 +234,11 @@ pub fn start() -> String {
         }
         #[cfg(windows)]
         Some("store") => {
-            of_the_store();
+            match env::args().nth(2).as_deref() {
+                // One with a window, which its command has left.
+                Some("window") => println!("{}", Command::new("charmap").spawn().map_or(0, |it| it.id())),
+                _ => of_the_store(),
+            }
             if env::args().nth(2).as_deref() == Some("stays") {
                 sleep(Duration::from_secs(40));
             }
