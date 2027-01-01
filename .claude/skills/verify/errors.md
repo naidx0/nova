@@ -29,7 +29,7 @@ Git joins them without a conflict and each was green.
 
 ## 6. Only on the other system
 **Try:** `window-types.sh` for both. Paths with `C:\`, `C:/`, `\\server\share`, blanks and `~`. A file that is open cannot be deleted on Windows. A pipe with the name of a file. As root no file is forbidden, so a test of rights is green for nothing.
-**Was so:** a file on the drive `D:` called somebody named "D" in a room. An import used on a Mac alone was a warning on Windows, and the run was red.
+**Was so:** a file on the drive `D:` called somebody named "D" in a room. An import used on a Mac alone was a warning on Windows, and the run was red. A number of a program that Windows gave again at once: 2 of 20 rounds were red, and no single one. A run whose tests were through and that did not end: a program that a test had left behind held the end of its pipe. A test that ended the Windows Terminal by number took the whole machine with it, for that is one program for all its windows.
 
 ## 7. By the clock
 **Try:** search your test for a number of milliseconds. It waits for a thing that happens and not for a time. A time is compared with another one measured in the same job.

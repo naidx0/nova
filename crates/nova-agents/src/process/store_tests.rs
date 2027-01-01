@@ -320,30 +320,35 @@ async fn what_a_shell_of_the_person_left_is_theirs_when_a_command_gets_its_numbe
     assert_eq!((named, lives(mine)), (false, true), "it was taken for the agent's, and ended with it");
 }
 
-/// A command of the agent has ended. Later a shell of the person in a terminal that the agent had opened gets its number, starts
-/// something and ends too: that began after the command was gone, so the command cannot have started it.
+/// Commands of the agent have ended. Later a shell of the person in a terminal that the agent had opened gets the number of one,
+/// starts something and ends too: that began after the command was gone, so the command cannot have started it. Windows says who
+/// started it, so here it really gives such a number again.
 #[tokio::test]
 async fn what_began_after_a_command_was_gone_is_not_by_that_command() {
     let (mut ends, (session, mut it, _keep)) = (Ends(vec![]), rests().await);
-    let command = starts(&mut it, "usual", &mut ends).await;
-    assert!(it.tree.sees(&runs::procs()).unwrap().contains(&command), "the command is not in the job");
-    assert!(
-        std::process::Command::new("taskkill")
-            .args(["/F", "/PID", &command.to_string()])
-            .output()
-            .unwrap()
-            .status
-            .success()
-    );
-    until("the command lives on", || !lives(command)).await;
+    let mut commands = vec![];
+    for _ in 0..40 {
+        commands.push(starts(&mut it, "usual", &mut ends).await);
+    }
+    let known = it.tree.sees(&runs::procs()).unwrap();
+    assert!(commands.iter().all(|id| known.contains(id)), "not all are in the job");
+    let mut kill = std::process::Command::new("taskkill");
+    kill.arg("/F").args(commands.iter().flat_map(|id| ["/PID".to_owned(), id.to_string()]));
+    assert!(kill.output().unwrap().status.success());
+    until("the commands live on", || !commands.iter().any(|id| lives(*id))).await;
     _ = it.tree.sees(&runs::procs()).unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
-    let mine = ends.with(said("1", Some(session), 1)[0]);
-    // Nobody can ask Windows for a number. So only this is changed: who started it, and that one is gone as well.
-    let mut list = runs::procs();
-    assert!(list.iter().all(|it| it.id != command), "somebody has the number now, this says nothing");
-    list.iter_mut().filter(|it| it.id == mine).for_each(|it| it.parent = command);
-    let named = it.tree.sees(&list).unwrap().contains(&mine);
+    let (end, mut tries) = (Instant::now() + Duration::from_secs(90), 0);
+    let mine = loop {
+        assert!(Instant::now() < end, "Windows gave none of the numbers again in {tries} tries, this says nothing");
+        tries += 1;
+        let id = ends.with(said("1", Some(session), 1)[0]);
+        if nova_first::start(id, runs::SESSION).is_some_and(|it| commands.contains(&it.by)) {
+            break id;
+        }
+    };
+    println!("the number came again after {tries} tries");
+    let named = it.tree.sees(&runs::procs()).unwrap().contains(&mine);
     it.tree.end();
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!((named, lives(mine)), (false, true), "it was taken for the agent's, and ended with it");
