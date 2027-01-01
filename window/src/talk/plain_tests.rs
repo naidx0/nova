@@ -192,15 +192,12 @@ fn who_works_for_nova_gets_through_in_the_same_place() {
     };
     let before = places(&mut s);
     assert_eq!(s.each(".row-job .helper-name > .fades"), ["Taxes", "Rent"]);
-    let all: Vec<_> = s.window.nova.desk.errands().iter().filter_map(|it| it.thing).collect();
-    for it in all {
-        s.window.nova.act(|d| d.stop(it));
-    }
-    s.until("both stand still", |s| s.all(".row-job .crew-over").len() == 2);
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("both are through", |s| s.all(".row-job .crew-over").len() == 2);
     s.run(600.0);
     let after = places(&mut s);
     assert_eq!(after[..before.len()], before[..], "nothing that stood there moved");
-    assert_eq!(s.each(".row-job .helper-now"), ["Set aside", "Set aside"]);
+    assert_eq!(s.each(".row-job .helper-now"), ["All is paid", "All is paid"]);
 }
 
 /// "Hotel in Os": the end of a name stood in the soft edge, with room for it.

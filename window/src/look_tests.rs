@@ -3250,7 +3250,9 @@ fn who_worked_for_nova() {
         it.s.until("its words", |s| s.says(".talk").contains("I tell you what they find."));
         it.shot("1-sent");
         std::fs::write(it.s.folder().join("go"), "").unwrap();
-        it.s.until("what came of them", |s| s.says(".row-answer").contains("You owe") && !s.window.nova.desk.paper(of).works);
+        it.s.until("what came of them", |s| {
+            s.says(".row-answer").contains("You owe") && !s.window.nova.desk.paper(of).works
+        });
         it.shot("2-both-are-done");
     });
 }
