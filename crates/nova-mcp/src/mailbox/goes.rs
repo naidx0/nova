@@ -199,7 +199,7 @@ impl Mailbox {
         }))
     }
 
-    /// The files that lie in it are put into this folder.
+    /// The files that lie in it are put into this folder, beside those that the person chose.
     pub(super) fn files(&mut self, id: &str, folder: &Path) -> Came<Value> {
         let letter = self.piece_of(id, &format!("BODY.PEEK[]<0.{LARGE}>"))?;
         if letter.len() >= LARGE {
@@ -207,7 +207,9 @@ impl Mailbox {
         }
         let Some(letter) = read(&letter) else { return no("This letter cannot be read.") };
         let kept = |why: std::io::Error| Fault::No(format!("Its files cannot be kept: {why}"));
-        let (mut had, mut all, mut nameless) = (HashSet::new(), vec![], 0);
+        let lies = fs::read_dir(folder).into_iter().flatten().flatten();
+        let mut had: HashSet<_> = lies.map(|it| it.file_name().to_string_lossy().to_lowercase()).collect();
+        let (mut all, mut nameless) = (vec![], 0);
         for part in letter.attachments() {
             // What only stands in the letter as a picture of it has no name.
             let Some(name) = part.attachment_name() else {

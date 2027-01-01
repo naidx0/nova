@@ -64,8 +64,10 @@ pub struct Letter {
     here: bool,
     /// Its words were on their way when the window closed. Unless its engine has a newer one, they are the last.
     perhaps: bool,
-    /// It is known that the last press on Send did not arrive, and it says so until the next one.
+    /// The last press on Send did not arrive or was refused, or nobody knows. It says so until the next one.
     missed: bool,
+    /// What stood in it when its mailbox was asked once more.
+    again: Option<Says>,
 }
 
 /// One of which its engine does not have all, as it lies on this computer.
@@ -138,9 +140,10 @@ impl Desk {
         self.writing().any(|it| going(it) || it.sends() || it.broke.is_some())
     }
 
-    /// The answer to this letter that one began.
+    /// The answer to this letter that one began. One that goes on to somebody else is none.
     pub fn letter_to(&self, of: Id) -> Option<&Letter> {
-        self.writing().find(|it| it.is_draft() && (it.of == Some(of) || it.on == of.on && it.it.talk == Some(of.n)))
+        let answers = |it: &&Letter| it.is_draft() && it.it.begins != Begins::Forward;
+        self.writing().filter(answers).find(|it| (it.of == Some(of) || it.on == of.on && it.it.talk == Some(of.n)))
     }
 
     /// Where a letter can go from now. The mailbox that one looks at comes first, then those of this computer.
@@ -454,13 +457,20 @@ impl Desk {
         let name = self.came_at(on).map(|h| self.nick(h)).unwrap_or_default();
         for it in self.writes.all.iter_mut().filter(|it| it.on == on) {
             if it.broke.take_if(|since| *since < asked).is_some() && it.it.stage == Stage::Draft {
-                (it.wrong, it.missed) = (words::did_not_arrive(&name), true);
+                it.missed = true;
+                if ids.contains(&it.it.id) {
+                    it.wrong = words::did_not_arrive(&name);
+                } else {
+                    // One that went is not named any more after a while. Its words stay here.
+                    (it.it.stage, it.typed) = (Stage::Unknown, None);
+                    it.wrong.clear();
+                }
             }
         }
         self.writes.all.retain(|it| {
             let gone = it.on == on && it.kept.is_some_and(|since| since < asked) && !ids.contains(&it.it.id);
             // What one still writes in is not taken from under the hands.
-            !gone || it.typed.is_some() || it.asks.is_some()
+            !gone || it.typed.is_some() || it.asks.is_some() || it.missed && it.it.stage == Stage::Unknown
         });
         self.letters_here(false);
         self.writes.all.sort_by_key(|it| (it.it.at != 0, -it.it.at));
@@ -473,10 +483,20 @@ impl Desk {
         let (now, asks) = (self.now, self.asks);
         let Some(had) = self.letter_mut(id) else { return };
         had.asks.take_if(|it| it.0 == ask);
+        let again = had.again.take_if(|_| did == Did::Begins);
         match got {
             Ok(GotBrain::Letter(mut it)) if did == Did::Begins => {
+                let sends = had.sends();
                 // What was typed meanwhile stands over what it brings.
-                let typed = std::mem::take(&mut had.it.says);
+                let mut typed = std::mem::take(&mut had.it.says);
+                // Nobody changed this since it was asked once more: what its engine says of it is the newer one.
+                if let Some(was) = again.filter(|_| !sends) {
+                    for (now, was) in [(&mut typed.to, was.to), (&mut typed.cc, was.cc), (&mut typed.bcc, was.bcc)] {
+                        if *now == was {
+                            now.clear();
+                        }
+                    }
+                }
                 // One that is asked again had them already.
                 if !typed.text.is_empty() && it.begins == Begins::Forward && had.begins {
                     it.says.text.insert_str(0, &typed.text);
@@ -515,7 +535,8 @@ impl Desk {
                     had.wrong = no.words;
                     had.typed = had.typed.map(|_| now + LATER);
                 }
-                Did::Sends => had.wrong = no.words,
+                // The words of that press are nowhere but here.
+                Did::Sends => (had.wrong, had.typed, had.missed) = (no.words, Some(now + PAUSE), true),
                 Did::Keeps => (had.wrong, had.typed) = (no.words, Some(now + LATER)),
                 Did::Rest => self.say_note(&no.words),
             },
@@ -582,6 +603,13 @@ impl Desk {
 
     /// It is asked again to whom it goes.
     pub fn begin_again(&mut self, id: Uuid) {
+        if let Some(it) = self.letter_mut(id).filter(|it| !it.begins) {
+            it.again = Some(it.it.says.clone());
+            // Its engine sees by them whether the person named somebody else.
+            if it.typed.is_some() {
+                self.asks_letter(id, Did::Keeps);
+            }
+        }
         self.asks_letter(id, Did::Begins);
         self.show(Show::Control);
     }

@@ -465,10 +465,13 @@ impl Host {
         let server = self.mailbox_of(&it.feed)?;
         if it.begins == Begins::Forward {
             let it = self.changes_letter(it.id, |it| {
-                it.comes = true;
+                it.comes = !it.lacks.is_empty();
                 it.wrong.clear();
                 Ok(it.clone())
             })?;
+            if !it.comes {
+                return Ok(it);
+            }
             let (host, id, ext) = (self.clone(), it.id, it.lacks.clone());
             tokio::spawn(async move { host.brings_files(id, &server, &ext).await });
             return Ok(it);
@@ -476,6 +479,10 @@ impl Host {
         let heads = self.heads_of(&server, &it.lacks).await;
         let heads = heads.ok_or_else(|| no(NoCode::Failed, "Its mailbox does not answer now. Try it again."))?;
         self.changes_letter(it.id, |it| {
+            // The press on Send came first: it goes to whom the box showed then.
+            if it.lacks.is_empty() {
+                return Ok(it.clone());
+            }
             let own = address_of(server.reach.mailbox().unwrap_or_default());
             let from = if heads.sender.is_empty() { heads.from.first() } else { Some(&heads.sender) };
             let from = from.map(|it| address_of(it)).unwrap_or_default();
@@ -502,6 +509,15 @@ impl Host {
     /// The files that lie in a letter which goes on to somebody else.
     async fn brings_files(self: &Arc<Self>, id: Uuid, server: &Server, ext: &str) {
         let folder = self.letter_folder(id);
+        // What an earlier try left is no file of this letter.
+        _ = self.changes_letter(id, |it| {
+            for lies in fs::read_dir(&folder).into_iter().flatten().flatten() {
+                if it.files.iter().all(|had| *had.name != *lies.file_name()) {
+                    _ = fs::remove_file(lies.path());
+                }
+            }
+            Ok(())
+        });
         let came = self.calls_mailbox(server, FILES, &json!({"id": ext, "folder": folder})).await;
         let done = self.changes_letter(id, |it| {
             it.comes = false;
