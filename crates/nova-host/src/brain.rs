@@ -349,6 +349,11 @@ impl Inbox {
         is
     }
 
+    /// Who says what waits. That one looks into the Inbox first.
+    fn says(&self) -> MutexGuard<'_, ()> {
+        crate::lock(&self.saying)
+    }
+
     pub fn waits(&self) -> MutexGuard<'_, Vec<Talk>> {
         crate::lock(&self.waits)
     }
@@ -673,7 +678,7 @@ impl Host {
     /// Without `always` nothing is said while everything in the Inbox is as it was when that was said last: a computer where
     /// nothing comes in is quiet.
     pub(crate) fn says_waits(self: &Arc<Self>, always: bool) {
-        let _saying = crate::lock(&self.inbox.saying);
+        let _saying = self.inbox.says();
         let Ok(letters) = self.letters_of() else { return };
         if let Ok((all, turned)) = self.inbox.with(|b| Ok((self.inbox.waiting(b, &letters)?, b.turned()))) {
             let now = Some((turned, letters));
@@ -2195,6 +2200,33 @@ mod tests {
             inbox.with(|b| b.ask("SELECT count(*) FROM found", "orchard", Some(&space.to_string()))).unwrap().ids
         };
         assert_eq!((found(old), found(new)), (vec![0], vec![1]));
+    }
+
+    /// A long talk was written here, and `hears` waited for that on a thread of the engine. What it had just woken stood
+    /// behind it: a new window got its welcome, and then nothing for half a minute.
+    #[test]
+    fn who_waits_for_the_inbox_holds_up_nothing_else() {
+        let folder = tempfile::tempdir().unwrap();
+        let inbox = Arc::new(Inbox::open(folder.path()));
+        for waits in [|it: &Inbox| drop(it.with(|_| Ok(()))), |it: &Inbox| drop(it.says())] {
+            let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).build().unwrap();
+            let (wakes, woken) = tokio::sync::oneshot::channel();
+            let (says, said) = std::sync::mpsc::channel();
+            let held = (crate::lock(&inbox.brain), crate::lock(&inbox.saying));
+            runtime.spawn(async move {
+                woken.await.unwrap();
+                says.send(()).unwrap();
+            });
+            let one = inbox.clone();
+            let waiting = runtime.spawn(async move {
+                wakes.send(()).unwrap();
+                waits(&one);
+            });
+            let went_on = said.recv_timeout(std::time::Duration::from_secs(5));
+            drop(held);
+            runtime.block_on(waiting).unwrap();
+            assert!(went_on.is_ok(), "what was woken waits for the Inbox too");
+        }
     }
 
     /// Once the first letters of a mailbox had come, 16 MB of the file stayed in memory as long as the engine ran.
