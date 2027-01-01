@@ -195,9 +195,10 @@ fn general_folds_out_with_its_parts_under_it_and_stays_as_i_left_it() {
     let all: Vec<_> = ["Set up", "General"].into_iter().chain(PARTS).chain(["Connections", "Keys"]).collect();
     assert_eq!(names(&s), all);
     assert!(open(&s) && s.says(".set-head h2") == "Appearance", "the first of them shows");
-    // The parts stand further in than what is beside General.
-    let left = |s: &mut Screen, name: &str| s.rect(s.one(&format!("#list-{name} .set-list-name")))[0];
-    assert!(left(&mut s, "browser") > left(&mut s, "keys") + 8.0);
+    // All signs are in one column, so what comes after the parts stands apart from them.
+    let top = |s: &mut Screen, name: &str| s.rect(s.one(&format!("#list-{name}")))[1];
+    let inside = top(&mut s, "computers") - top(&mut s, "notifications");
+    assert!(top(&mut s, "connected") - top(&mut s, "computers") > inside + 8.0);
     s.press("#list-browser");
     s.run(200.0);
     s.press("#list-general");
@@ -460,9 +461,9 @@ fn a_way_that_was_found_keeps_the_keys() {
 #[test]
 fn every_line_at_the_left_has_its_sign_and_all_of_them_stand_in_one_column() {
     let mut s = opened();
-    let stands = |s: &Screen| {
+    let stands = |s: &mut Screen| {
         let lines = s.all(".set-list").len();
-        let signs: Vec<_> = s.all(".set-list > .set-sign").into_iter().map(|it| s.rect(it)).collect();
+        let signs: Vec<_> = s.all(".set-list > .set-mark").into_iter().map(|it| s.rect(it)).collect();
         let names: Vec<_> = s.all(".set-list-name").into_iter().map(|it| s.rect(it)).collect();
         assert_eq!((signs.len(), names.len()), (lines, lines), "one before each");
         assert!(signs.iter().all(|it| it[2] == 16.0 && it[3] == 16.0), "{signs:?}");
@@ -470,14 +471,14 @@ fn every_line_at_the_left_has_its_sign_and_all_of_them_stand_in_one_column() {
         assert!(signs.iter().all(|it| it[0] == sign) && names.iter().all(|it| it[0] == name), "{signs:?} {names:?}");
         (lines, sign, name)
     };
-    let folded = stands(&s);
+    let folded = stands(&mut s);
     s.press("#list-general");
     s.run(600.0);
-    let open = stands(&s);
+    let open = stands(&mut s);
     assert_eq!((folded.0 + 5, folded.1, folded.2), open);
     s.window.ui.set_viewport(480.0, 800.0, 1.0);
     s.run(400.0);
-    assert_eq!(s.all(".set-list > .set-sign").len(), open.0, "also where they stand beside each other");
+    assert_eq!(s.all(".set-list > .set-mark").len(), open.0, "also where they stand beside each other");
 }
 
 /// What a page was called until now is what somebody types who looks for it.

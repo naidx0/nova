@@ -18,7 +18,10 @@
 .set-head { flex: none; display: flex; align-items: center; padding: 14px 0 0 10px; }
 .set-head h2 { flex: 1; font: var(--title); letter-spacing: -0.01em; }
 .set-place { display: contents; }
-.set-inside { padding-left: 26px; animation: appears var(--changes) var(--lands); }
+/* The signs are in one column and the names in another, whether a part of General or not. What comes after the last part stands apart. */
+.set-mark { flex: none; width: 16px; height: 16px; }
+.set-inside { animation: appears var(--changes) var(--lands); }
+.set-last { margin-bottom: 10px; }
 .set-general > .caret { margin-left: auto; color: var(--words3); }
 .set-general[aria-expanded="true"] > .caret { transform: rotate(180deg); }
 .set-side { flex: none; width: 176px; display: flex; flex-direction: column; }
@@ -430,6 +433,7 @@
   .set-lists { align-self: flex-start; width: auto; max-width: calc(100% - 28px); margin: 10px 14px 0; flex-direction: row; padding: 2px; border-radius: 16px; background: var(--soft); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; scroll-padding: 0 28px; scroll-timeline-name: --lists; scroll-timeline-axis: x; animation: ways-go both; animation-timeline: --lists; }
   .set-lists .set-list { flex: none; width: auto; height: 28px; padding: 0 10px; border-radius: var(--r-pill); color: var(--words3); white-space: nowrap; }
   .set-general > .caret { margin-left: 4px; }
+  .set-last { margin-bottom: 0; }
   .set-lists .set-list.on { background: var(--picked); color: var(--words); }
   .set-page { --hang: 4px; min-height: 0; padding: 0 8px 0 26px; }
   .card-plans { grid-template-columns: repeat(2, minmax(0, 1fr)); }

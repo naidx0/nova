@@ -1890,6 +1890,21 @@ fn over_head(doc: &mut Document, ev: &mut Event) {
     ev.prevent();
 }
 
+/// What stands before its name.
+fn sign_of(list: List) -> Icon {
+    match list {
+        List::SetUp => Icon::Goal,
+        List::Appearance => Icon::Half,
+        List::Agents => Icon::Cell,
+        List::Browser => Icon::Globe,
+        List::Notifications => Icon::Bell,
+        List::Computers => crate::marks::computer(Default::default()),
+        List::Connected => Icon::Plug,
+        List::Keys => Icon::Keyboard,
+        List::Inbox | List::Nova => Icon::Settings,
+    }
+}
+
 /// The pages as they stand, also those that are folded. What is left to set up is on top, and when nothing is it can still be
 /// changed at the end.
 fn in_order(nova: &Nova) -> Vec<List> {
@@ -1924,11 +1939,11 @@ fn settings(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) {
             {|doc: &mut Document, at| settings::finds(doc, at, page)}
             <div class="set-lists" role="tablist" aria-label="Settings" aria-orientation="vertical">
                 for it in lists, key = it.map_or("general", |it| it.1) { <div class="set-place">if let Some((list, key, name)) = it {
-                    <button id={format!("list-{key}")} class="row set-list" class:set-inside={GENERAL.contains(&list)} class:on={shows(list)} role="tab"
-                        aria-selected={shows(list).to_string()} on:click={press(move |n| open(n, list))}><span class="set-list-name">{name}</span>
+                    <button id={format!("list-{key}")} class="row set-list" class:set-inside={GENERAL.contains(&list)} class:set-last={GENERAL.last() == Some(&list)} class:on={shows(list)} role="tab"
+                        aria-selected={shows(list).to_string()} on:click={press(move |n| open(n, list))}><i:{sign_of(list)} class="set-mark"/><span class="set-list-name">{name}</span>
                         if list == List::SetUp && left > 0 { <span class="set-count digits">{left.to_string()}</span> }</button>
                 } else {
-                    <button id="list-general" class="row set-list set-general" class:on={!parts && !seeks && GENERAL.contains(&now)} aria-expanded={parts.to_string()} on:click={press(general)}><span class="set-list-name">"General"</span><i:{Icon::ChevronDown12} class="caret"/></button>
+                    <button id="list-general" class="row set-list set-general" class:on={!parts && !seeks && GENERAL.contains(&now)} aria-expanded={parts.to_string()} on:click={press(general)}><i:{Icon::Settings} class="set-mark"/><span class="set-list-name">"General"</span><i:{Icon::ChevronDown12} class="caret"/></button>
                 }</div> }
             </div>
             </div>
