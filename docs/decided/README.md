@@ -3,6 +3,146 @@
 In their own words. This stands above DESIGN.md, a session's own judgment and a reader's finding. Who builds something that one sees reads it first,
 and names the number in the commit. Only a new word of the owner changes a line here. Green marks what was liked, red what was not.
 
+## 190. What they like, and it stays
+
+**Liked**, 1 January 2027. The page with what is new in 0.0.13 and 0.0.14, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8291068530)
+
+> Done is a light blue. Yes, and the lines, yes, for sure. Making sure we maximize colors. Where you open you can follow. […] The copy "stands by the words" is obviously good. The hour stands once […] I like the clear kind of glassy popups. Those are pretty good. […] Pictures that fade out are better.
+
+**So:** All of that stays. Colour goes where it says something: done, needs you, failed, added and taken away. It is no decoration.
+
+**Where it stands:** In 0.0.14
+
+## 189. The brand rests
+
+**Decided**, 1 January 2027. [Their words](https://github.com/naidx0/nova/issues/753#issuecomment-8291068530)
+
+> Star looks okay, logo. I wouldn't work with the branding too hard right now.
+
+**So:** The star stays as it is since 0.0.13. Nobody draws icons or works on "Name and look" until they ask for it. It stands above 106, 137, 146 and 150.
+
+**Where it stands:** Nothing to build
+
+## 188. The button for signing in stands out, and as whom is read at once
+
+**Asked for**, 1 January 2027. The drawings for sign-ins on all computers and for the vault, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8291068530)
+
+> the intuitive vision thing: the sign-in button just to pop in. User sign-in is easier to see, stuff like that.
+
+**So:** One filled "Sign in" in each place, and right beside it the account, never only in a hint. It holds for 164 and for 165.
+
+**Where it stands:** In the vault, #752, and in the page with the sign-ins of all computers
+
+## 187. "Compact memory" in one line, and while a session rests where an agent can
+
+**Asked for**, 1 January 2027. [Their words](https://github.com/naidx0/nova/issues/753#issuecomment-8291252205)
+
+> Compaction should be a little bit cleaner for a [one] line and say "compact memory." Should we figure out maybe idle compaction in the background and stuff like that if we can?
+
+**So:** One quiet line with these words for all agents. Whether it can go by itself while a session rests is measured for each agent first, with what it costs.
+
+**Where it stands:** Being built for 0.0.15
+
+## 186. The plan: a small list under the pointer, and quieter when it opens
+
+**Asked for**, 1 January 2027. [Their words](https://github.com/naidx0/nova/issues/753#issuecomment-8291252205)
+
+> This plan thing's okay as well but just make it a little bit cleaner if you can, in terms of when the plan opens up. […] If you hover the plan thing, it shows you a small plan list, something like that could be pretty nice.
+
+**So:** Whoever rests the pointer on the line of a plan sees its steps in a small list. Opened, it has fewer lines and less text.
+
+**Where it stands:** Being built for 0.0.15
+
+## 185. The view of helpers, second round: Crews as its base, and nothing said twice
+
+**Decided**, 1 January 2027. Four drawings of the view of helpers, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8291252205)
+
+> Crews: "this is nice. This is a cool idea. […] I like mostly that the page is also very nice and improves." […] Out and back: "looks horrible". […] "a little bit repetitive. We don't want that repetitive". […] Look up the Grok Build. […] Find something nice.
+
+**So:** Crews goes on, with the page of Tracks and the talk of Who and when. Out and back is gone. Nothing stands there twice. Before the next drawings one looks at how Grok Build does it. It goes on from 173.
+
+**Where it stands:** Second round of drawings
+
+## 184. What an agent made is a card that one presses
+
+**Asked for**, 1 January 2027. [Their words](https://github.com/naidx0/nova/issues/753#issuecomment-8291252205)
+
+> Make sure, the same way Claude dumps artifacts, it's very easy for me to see these things. Now we can artifact output somewhere where I can click it because sometimes you hide it behind an embedded link and it's hard to follow along with.
+
+**So:** A page, a document or a picture that an agent made stands as a card with its name and sign, also when it lies outside the project, came by a command, or is only named in a sentence.
+
+**Where it stands:** Being built for 0.0.15
+
+## 183. Two computers: what differs is found before the press, each with a proposal
+
+**Asked for**, 1 January 2027. [Their words](https://github.com/naidx0/nova/issues/753#issuecomment-8291068530)
+
+> Should be a nice computer sync and then any conflict management, maybe figure out beforehand, help that out.
+
+**So:** Before anything goes over, Nova has found what both computers have in different versions. Each has a proposal for which one stays, and why. It goes on from 113.
+
+**Where it stands:** Being built for 0.0.15
+
+## 182. What one watches while an agent works is as light as in 0.0.10
+
+**Asked for**, 1 January 2027, and five times before. [Their words](https://github.com/naidx0/nova/issues/753#issuecomment-8291068530), and [once more](https://github.com/naidx0/nova/issues/753#issuecomment-8291252205)
+
+> I just want to reiterate 0.09 or 0.01. They had a really good streaming, really good live streaming update system and it's kind of like OMP. […] Watching is very text-heavy in the thing. […] right now it's a little bit iffy to follow through with. When you unfolded it in those modes, it was really poor. I kind of like the sectioned folds but this one, just the streaming in real time, is off.
+
+**So:** A step is said once, in one place, in words that do not change. The last three stay in sight, older ones go into one line that counts. What one opens afterwards is what stood there. The same turn played through both versions is the measure: 189 new words in 0.0.10, 422 in 0.0.14. The folds with the agent's own sentence stay. It stands above 99 and 139 where they say otherwise.
+
+**Where it stands:** Being built for 0.0.15, [#755](https://github.com/naidx0/nova/issues/755), part 5
+
+## 181. A press on what is done opens it there and takes nobody away
+
+**Asked for**, 1 January 2027. Nova's own talk with those who worked for it, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8291068530)
+
+> Click done and it's like, "Oh I see it." But when I click done it actually throws me off, kind of, throws me off somewhere so that's annoying.
+
+**So:** What somebody brought opens under the line that one pressed. The way to their session is a small "Open" beside it, and it opens beside what one reads, never in its place.
+
+**Where it stands:** Being built for 0.0.15
+
+## 180. Connections that one follows at once, and two pages with less text
+
+**Asked for**, 1 January 2027. [Their words](https://github.com/naidx0/nova/issues/753#issuecomment-8291068530)
+
+> Connections are a little bit hard to follow I will say, so cleaning that would be awesome. […] Which version is where? That's good, that's definitely good. Once again, very text-heavy. […] Proper list of sources if you want to click it. Still, spacing of those is a little off.
+
+**So:** Fewer sections, one line for each thing with its icon, its name and one button, words only where something is wrong. The versions of the computers with half of their words. The sources of an answer on one grid. It goes on from 147, 160 and 161.
+
+**Where it stands:** Being built for 0.0.15, #755, part 4
+
+## 179. What opens, opens where one pressed
+
+**Asked for**, 1 January 2027. The drawings for sign-ins on all computers, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8291068530)
+
+> Make sure, once again, popups pop in the right spot. Say, desk sign out, desk is kind of popping up in the middle of the whole screen. Make sure it pops up in the right sections over the right areas
+
+**So:** What a press opens stands at the thing that was pressed and covers neither it nor its line. In the middle is only the search, and what comes without a press.
+
+**Where it stands:** Being built for 0.0.15, #755, part 3
+
+## 178. A helper has the icon of its provider, and several are stacked
+
+**Decided**, 1 January 2027. [Their words](https://github.com/naidx0/nova/issues/753#issuecomment-8291068530), and [once more](https://github.com/naidx0/nova/issues/753#issuecomment-8291252205)
+
+> I think we should have the provider icons instead of our little hexagon guys. […] Make sure we can stack icons as well and show icons in the list in the sidebar. That's really important. […] you see the 8 done, for example, on Tracks, side by side by side. It looks ugly.
+
+**So:** No coloured cell for a helper any more. Its real icon says who it is, a small mark at its foot says when something happened. Several overlap, and from four on it is two and "+2" (118).
+
+**Where it stands:** Being built for 0.0.15, #755, part 2
+
+## 177. Normal words in the whole app, and fewer of them
+
+**Asked for**, 1 January 2027. [Their words](https://github.com/naidx0/nova/issues/753#issuecomment-8291068530)
+
+> Some of the English that I see is a little bit throwing me off sometimes, with the words we use to explain stuff, right, like "start it again," "carry on without it, let it go on." What do these words mean? It's like "resume," "begin," "allow," these words. […] The hour stands once, as he says, and that goes on by itself. The word "reuse" is bad.
+
+**So:** Every word that a person reads is one that they know from every other app: Resume, Restart, Skip, Allow, Cancel, Undo, offline, email. One thing has one word everywhere. The list is `docs/words.md`, and whoever writes a new word looks there first.
+
+**Where it stands:** Being built for 0.0.15, #755, part 1
+
 ## 176. A computer that was updated shows its models with their numbers
 
 **Asked for**, 1 January 2027. Nova 0.0.13 on their own computers, [the piece](https://github.com/naidx0/nova/issues/753#issuecomment-8289263271)
