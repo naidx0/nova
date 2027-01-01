@@ -526,17 +526,20 @@ fn pictures_of_what_works_where() {
     }
 }
 
-/// "Sign out" at a service, here with a sign-in of its own on each computer, ends both. Or the one here alone.
+/// "Sign out" at a service, here with a sign-in of its own on each computer, ends both. Or only the one that it was pressed for:
+/// the opened row has the one of the other computer too.
 #[test]
 fn a_service_is_signed_out_on_all_computers() {
     use nova_model::servers::Login;
     let site = Orchard::open();
-    for (answer, left) in [("#yes", 0), ("#yes-aside", 1)] {
+    for (at, answer, left) in [(0, "#yes", (0, 0)), (0, "#yes-aside", (0, 1)), (1, "#yes-aside", (1, 0))] {
         let (_a, mut b) = two(&site, false);
         no(&mut b);
         b.until("the service", |s| s.window.nova.desk.servers().len() == 1);
         let row = format!("#server-{}", b.window.nova.desk.servers()[0].id);
-        b.until("it can be had here", |s| !s.all(&row).is_empty() && s.says(&row).contains("Sign in here too"));
+        b.until("it works through the other one", |s| !s.all(&row).is_empty() && s.says(&row).contains("Through Desk"));
+        b.run(600.0);
+        assert_eq!(b.act_says(&row), "Sign in here too");
         let went = b.window.nova.went.len();
         b.acts(&row);
         b.until("the browser", |s| s.window.nova.went.len() > went);
@@ -550,17 +553,20 @@ fn a_service_is_signed_out_on_all_computers() {
         };
         b.until("one is in on both", |s| who(s) == (1, 1));
         b.run(600.0);
-        let here = b.window.nova.desk.servers().into_iter().find(|it| b.window.nova.desk.host_of(it.id.0) == Some(0));
-        let open = b.opens(&format!("#server-{}", here.unwrap().id));
-        b.press(&format!("{open} [data-does=\"more\"]"));
+        let of = |s: &Screen, at: usize| {
+            let d = &s.window.nova.desk;
+            d.servers().iter().find(|it| d.host_of(it.id.0) == Some(at)).unwrap().id
+        };
+        b.opens(&format!("#server-{}", of(&b, 0)));
+        b.press(&format!("#more-server-{}", of(&b, at)));
         b.choose("Sign out");
         b.run(300.0);
         assert_eq!(b.says(".yes-title"), "Sign out of 127-0-0-1 on all computers?");
-        assert_eq!(b.says("#yes-aside"), "Only on Laptop");
+        assert_eq!(b.says("#yes-aside"), ["Only on Laptop", "Only on Desk"][at]);
         assert_eq!(who(&b), (1, 1), "first comes the answer");
         b.press(answer);
-        b.until("one is out", |s| who(s) == (0, left));
+        b.until("one is out", |s| who(s) == left);
         b.run(600.0);
-        assert_eq!(who(&b), (0, left), "{answer}");
+        assert_eq!(who(&b), left, "{at} {answer}");
     }
 }
