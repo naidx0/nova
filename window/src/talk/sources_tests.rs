@@ -349,6 +349,31 @@ fn sources_have_a_number_only_where_the_answer_has_one() {
     assert!(edges(&mut s, ".read-one", ".read-sign").iter().all(|it| it.abs() < 0.6));
 }
 
+/// Two are told from each other without one. From three on the number says which is meant.
+#[test]
+fn two_sources_have_no_number_and_three_have() {
+    for many in [2, 3] {
+        let pages = [1, 2, 3].map(|n| page(n, &format!("https://harbour.example/{n}"), &format!("Ferry {n}"), ""));
+        let read = Read { pages: pages.into_iter().take(many).collect(), stands: true, ..Read::default() };
+        let text = "It leaves every 20 minutes [1](https://harbour.example/1), on Sundays until eight [2](https://harbour.example/2).";
+        let mut s = answered(text, Some(read));
+        s.press(".row-newest .read-pages");
+        s.run(600.0);
+        assert_eq!((s.all(".read-one").len(), s.all(".read-n").len()), (many, if many < 3 { 0 } else { 3 }));
+    }
+}
+
+/// The answer names it, and nobody saw that it was opened.
+#[test]
+fn a_source_that_nobody_opened_says_so() {
+    let pages = vec![page(1, "https://harbour.example/1", "Ferry", "")];
+    let text = "It leaves every 20 minutes [1](https://harbour.example/1), and it costs 4 euros [2](https://town.example/prices).";
+    let mut s = answered(text, Some(Read { pages, stands: true, ..Read::default() }));
+    s.press(".row-newest .read-pages");
+    s.run(600.0);
+    assert_eq!(s.each(".read-one .read-site"), ["harbour.example", "Not opened"]);
+}
+
 /// A word of the answer that leads to the web has the small sign of its site before it, as soon as that is known.
 #[test]
 fn a_link_in_the_text_has_the_sign_of_its_site() {

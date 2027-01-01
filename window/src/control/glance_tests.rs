@@ -138,7 +138,7 @@ fn all_that_one_has_is_one_list_and_each_thing_stands_there_once() {
         s.run(600.0);
         let heads = heads(&mut s);
         let names: Vec<_> = heads.iter().map(|it| &*it.0).collect();
-        assert_eq!(names, ["Needs you", "Services", "Agents", "Computers"], "{wide}");
+        assert_eq!(names, ["Needs you", "Services", "Agents", "Computers", "Suggested"], "{wide}");
         assert!(heads.windows(2).all(|it| it[0].1 < it[1].1), "{wide}: {heads:?}");
         let all = s.each(".shop-side b");
         for name in ["Linear", "Antigravity", "Grok Build", "Notion", "GitHub", "Claude Code", "OMP", "Skills", "Desk"]
@@ -163,6 +163,52 @@ fn all_that_one_has_is_one_list_and_each_thing_stands_there_once() {
     assert!(text.split_whitespace().count() < 60, "{text}");
 }
 
+/// What fits next is the last part of the same list, in the form of all others: its sign, its name and one press. So adding it
+/// is one press, and nobody has to find the page for that first. What it is good for is under the pointer.
+#[test]
+fn what_fits_next_is_the_last_part_of_the_list() {
+    let (mut s, _desk, _engine) = plenty();
+    assert_eq!(s.each(".shop-next b"), ["Skills of Claude Code", "Figma", "Sentry"]);
+    assert_eq!(s.each(".shop-next .act"), ["Import", "Connect", "Connect"]);
+    assert_eq!(s.all(".shop-next .icon").len(), 3, "each can be sent away");
+    for no in ["Agents could", "All agents would", "You are often there"] {
+        assert!(!s.says(".shop-next").contains(no), "{}", s.says(".shop-next"));
+    }
+    let figma = s.all(".shop-next .shop-what")[1];
+    let title = s.window.ui.attr(figma, "title").and_then(|it| Some(it.text()?.into_owned()));
+    assert_eq!(title.as_deref(), Some("Agents could read your designs"));
+    let [next, row] = [".shop-next .shop-need", ".shop-yours .shop-line"].map(|it| s.rect(s.all(it)[0]));
+    assert!((next[3] - row[3]).abs() < 0.6, "as high as all others: {next:?} {row:?}");
+}
+
+/// A mailbox goes by who keeps it, and whose it is stands at the right.
+#[test]
+fn a_mailbox_goes_by_its_service_and_its_address_stands_at_the_right() {
+    let mut s = Screen::new();
+    connected(&mut s);
+    has(&mut s, vec![mailbox("ada@gmail.com"), mailbox("ada@example.com")]);
+    let all: Vec<_> = s.all(".shop-yours [id^=\"server-\"]");
+    let says: Vec<_> = all.iter().map(|it| s.window.ui.text_content(s.part(*it, "b"))).collect();
+    assert_eq!(says, ["Email", "Gmail"]);
+    for (it, address) in all.into_iter().zip(["ada@example.com", "ada@gmail.com"]) {
+        let ([x, _, w, _], [left, _, room, _]) = (s.rect(s.part(it, ".shop-whose")), s.rect(it));
+        assert!(s.window.ui.text_content(it).contains(address) && x + w > left + room - 30.0, "{address}");
+    }
+}
+
+/// One thing alone that needs the person has the one button that is filled. With two of them that is the one for all.
+#[test]
+fn one_button_is_filled_and_never_two() {
+    let mut s = Screen::new();
+    connected(&mut s);
+    has(&mut s, vec![expired("linear")]);
+    s.until("it needs the person", |s| s.each(".shop-needs b") == ["Linear"]);
+    assert_eq!(s.each(".shop-side .act.main"), ["Sign in again"]);
+    has(&mut s, vec![expired("linear"), expired("notion")]);
+    s.until("both need the person", |s| s.all(".shop-needs .shop-need").len() == 2);
+    assert_eq!(s.each(".shop-side .act.main"), ["Sign in to all"]);
+}
+
 /// One thing takes the place of the list. The way back leads to the line that one came from, with a press or Escape.
 #[test]
 fn what_one_opens_stands_in_the_place_of_the_list_and_back_is_where_one_was() {
@@ -170,12 +216,16 @@ fn what_one_opens_stands_in_the_place_of_the_list_and_back_is_where_one_was() {
     s.window.ui.set_viewport(480.0, 500.0, 1.0);
     s.run(400.0);
     for by_key in [false, true] {
-        let row = s.all(".shop-line[id^=\"computer-\"]").into_iter().last().unwrap();
-        s.window.ui.scroll_into_view(row, stencil_ui::ScrollBlock::Nearest);
+        // Somewhere in the middle of it, and the line in the middle of the page.
+        let side = s.one(".shop-side");
+        s.window.ui.set_scroll(side, 0.0, 170.0);
         s.run(300.0);
+        let row = s.all(".shop-line").into_iter().find(|it| s.rect(*it)[1] > 260.0).unwrap();
+        let name = s.window.ui.text_content(s.part(row, "b"));
+        let stood = s.rect(row);
         s.press_with(row, stencil_ui::PointerButton::Primary);
         s.run(400.0);
-        assert!(s.all(".shop-yours").is_empty() && s.says(".shop-of h2") == "Desk", "{}", s.text());
+        assert!(s.all(".shop-yours").is_empty() && s.says(".shop-of h2") == name, "{}", s.text());
         let (page, head) = (s.rect(s.one(".shop-side")), s.rect(s.one(".shop-of h2")));
         assert!(head[1] >= page[1] && head[1] < page[1] + 60.0, "from its top: {head:?}");
         if by_key {
@@ -184,11 +234,9 @@ fn what_one_opens_stands_in_the_place_of_the_list_and_back_is_where_one_was() {
             s.press("#shop-shut")
         }
         s.run(400.0);
+        assert!(s.says(".shop-line.here").starts_with(&name), "{name}");
         let it = s.rect(s.one(".shop-line.here"));
-        assert!(
-            s.says(".shop-line.here").starts_with("Desk") && it[1] >= page[1] && it[1] < page[1] + page[3],
-            "{it:?}"
-        );
+        assert!((it[1] - stood[1]).abs() < 0.6, "at the same place on the screen: {stood:?} {it:?}");
     }
 }
 
@@ -202,9 +250,8 @@ fn what_one_can_add_has_a_page_of_its_own() {
     let on = s.window.ui.focused().and_then(|it| Some(s.window.ui.attr(it, "id")?.text()?.into_owned()));
     assert_eq!(on.as_deref(), Some("connect"), "one can type at once");
     for it in [
-        "#next-skills",
-        "#next-figma",
-        "#next-sentry",
+        "#connect-figma",
+        "#connect-sentry",
         "#connect-slack",
         "#add-skills",
         "#add-mailbox",
@@ -214,9 +261,15 @@ fn what_one_can_add_has_a_page_of_its_own() {
     ] {
         assert_eq!(s.all(it).len(), 1, "{it} in {}", s.text());
     }
-    assert!(s.all("#connect-figma").is_empty(), "once is enough");
-    let firsts = [".shop-next b", ".shop-grid .shop-one b"].map(|what| s.rect(s.all(what)[0])[0]);
-    assert!((firsts[0] - firsts[1]).abs() < 0.6, "the names begin at one edge: {firsts:?}");
+    // By what they are for, and each says it in a word or two.
+    let heads = s.each(".shop-adds h3");
+    assert!(
+        heads.starts_with(&["Work", "Email and meetings", "Design", "Code", "Business"].map(String::from)),
+        "{heads:?}"
+    );
+    assert!(s.says("#connect-figma").contains("Designs"), "{}", s.says("#connect-figma"));
+    let group = s.one(".shop-grid[aria-label=\"Design\"]");
+    assert!(s.window.ui.text_content(group).contains("Figma"));
     s.press("#shop-shut");
     s.run(400.0);
     assert_eq!(s.all(".shop-yours").len(), 1);

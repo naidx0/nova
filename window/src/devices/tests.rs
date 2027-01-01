@@ -218,7 +218,7 @@ fn a_link_and_six_digits_bring_the_work_of_one_computer_into_the_window_of_anoth
     b.until("the session of the other computer", |s| s.window.nova.desk.thing(thing).is_some());
     b.until("its row", |s| s.says(".shop-yours [id^=\"computer-\"]") == "Desk");
     assert!(
-        b.told("#this-computer").contains("This one"),
+        b.told("#this-computer").contains("This computer"),
         "among several it has its name: {}",
         b.told("#this-computer")
     );

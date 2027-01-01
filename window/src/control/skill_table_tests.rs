@@ -455,10 +455,11 @@ fn apart() -> Screen {
 #[test]
 fn skills_that_only_one_agent_has_come_over_with_one_press() {
     let mut s = apart();
-    s.every();
-    s.until("what only some agents have", |s| {
-        s.says("#next-skills").contains("Skills of Claude Code and CodexAll agents would have letters, pays and tables")
-    });
+    s.until("what only some agents have", |s| s.says("#next-skills").contains("Skills of Claude Code and Codex"));
+    let what = s.one("#next-skills .shop-what");
+    let gets = s.window.ui.attr(what, "title").and_then(|it| Some(it.text()?.into_owned()));
+    assert_eq!(gets.as_deref(), Some("All agents would have letters, pays and tables"));
+    assert_eq!(s.says("#skills-over"), "Import");
     shows_skills(&mut s);
     assert_eq!(names(&s), ["deploy"], "nothing came by itself");
     s.press("#skills-over");
@@ -472,7 +473,6 @@ fn skills_that_only_one_agent_has_come_over_with_one_press() {
 #[test]
 fn skills_that_one_does_not_want_over_are_not_offered_again() {
     let mut s = apart();
-    s.every();
     s.until("what only some agents have", |s| !s.all("#next-skills").is_empty());
     s.press("#next-not-skills");
     s.run(300.0);
@@ -488,7 +488,6 @@ fn skills_that_one_does_not_want_over_are_not_offered_again() {
     shows_skills(&mut s);
     s.until("the table has them", |s| !s.all("#skills-over").is_empty());
     s.home();
-    s.every();
     assert!(s.all(".shop-next").is_empty(), "{}", s.says(".shop-next"));
 }
 
@@ -496,7 +495,6 @@ fn skills_that_one_does_not_want_over_are_not_offered_again() {
 #[test]
 fn a_skill_that_cannot_come_is_told_once_and_not_for_ever() {
     let mut s = apart();
-    s.every();
     s.until("what only some agents have", |s| !s.all("#skills-over").is_empty());
     s.press("#skills-over");
     s.until("one stays, and why", |s| s.says(".shop-next").contains("pays did not come. A key is in it"));
@@ -521,7 +519,6 @@ fn shows_skills(s: &mut Screen) {
 #[ignore = "pictures to look at"]
 fn pictures_of_skills_that_only_one_agent_has() {
     let mut s = apart();
-    s.every();
     s.until("what only some agents have", |s| !s.all("#skills-over").is_empty());
     s.over_nothing();
     let sizes = [(1440.0, 900.0), (860.0, 900.0), (480.0, 800.0)];

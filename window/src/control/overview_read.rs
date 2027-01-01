@@ -103,7 +103,6 @@ fn what_the_pointer_is_at_stays_while_something_comes_that_needs_the_person() {
 #[test]
 fn two_quick_presses_on_not_now_are_for_one() {
     let (mut s, _) = page(0);
-    s.every();
     let all = s.each(".shop-next .shop-need b");
     assert_eq!(all.len(), 3);
     let first = s.all("[id^=\"next-not-\"]")[0];
@@ -126,7 +125,6 @@ fn where_the_person_was_stays_in_the_window() {
     s.run(300.0);
     s.press("#connections");
     s.run(1_000.0);
-    s.every();
     s.press("#next-not-figma");
     s.run(1_500.0);
     super::connected::checks(&mut s.window.nova);
@@ -163,7 +161,6 @@ fn where_the_person_was_stays_in_the_window() {
 #[test]
 fn not_now_holds_in_a_new_window_and_after_more_visits() {
     let (mut s, _) = page(0);
-    s.every();
     s.press("#next-not-figma");
     s.over_nothing();
     s.run(500.0);
@@ -172,7 +169,6 @@ fn not_now_holds_in_a_new_window_and_after_more_visits() {
         was_at(&mut s, "https://www.figma.com/file/2");
     }
     connected(&mut s);
-    s.every();
     s.run(500.0);
     assert!(s.all("#next-not-figma").is_empty());
 }

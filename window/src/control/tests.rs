@@ -1590,9 +1590,9 @@ fn what_nova_works_with_says_how_it_stands_and_no_row_moves_while_it_shows() {
     let all = [
         "GitHub, not signed in, needs you",
         "Codex, not signed in, needs you",
-        "Pretend, signed in, Default agent",
+        "Pretend, signed in, Default",
         "Claude Code, 2.1.290, 2.1.358 is there",
-        "MacBook Pro, This one",
+        "MacBook Pro, This computer",
     ];
     assert_eq!(rows(&s), all, "what needs the person stands on top");
     assert_eq!(s.each(".shop-side h3"), ["Needs you", "Agents", "Computers"], "its one service stands on top");
@@ -2278,7 +2278,7 @@ fn an_agent_is_added_chosen_signed_out_and_removed_with_two_presses_each() {
             .filter(|it| ["Claude", "Codex", "Pretend"].iter().any(|name| it.starts_with(name)))
             .collect::<Vec<_>>()
     };
-    assert_eq!(agents(&s), ["Pretend, signed in, Default agent", "Claude Code, signed in"]);
+    assert_eq!(agents(&s), ["Pretend, signed in, Default", "Claude Code, signed in"]);
     s.adds("#add-agent");
     s.until("the one that is not here", |s| hears(s, "Codex, not on this computer, goes with a ChatGPT plan"));
     assert_eq!(s.act_says("#program-2"), "Install");
@@ -2287,11 +2287,11 @@ fn an_agent_is_added_chosen_signed_out_and_removed_with_two_presses_each() {
     assert_eq!(agents(&s).len(), 2, "{:?}", agents(&s));
 
     // The usual one says so, and new sessions begin with it.
-    assert!(s.told("#program-0").contains("Default agent") && !s.told("#program-1").contains("Default agent"));
+    assert!(s.told("#program-0").contains("Default") && !s.told("#program-1").contains("Default"));
     s.opens("#program-1");
     s.press("#open-program-1 [data-does=\"usual\"]");
     s.run(200.0);
-    assert!(s.told("#program-1").contains("Default agent") && !s.told("#program-0").contains("Default agent"));
+    assert!(s.told("#program-1").contains("Default") && !s.told("#program-0").contains("Default"));
     s.press("#new-tab");
     s.run(300.0);
     assert!(s.says(".model").starts_with("Opus 5.6"), "{}", s.says(".model"));
@@ -2350,7 +2350,7 @@ fn what_one_has_stands_before_what_one_could_have_and_the_field_is_on_top() {
     s.run(300.0);
     s.adds("#add-agent");
     s.until("those that are not here", |s| hears(s, "Codex, not on this computer, goes with a ChatGPT plan"));
-    assert!(!s.says(".shop").contains("Default agent"), "one alone is always the usual one");
+    assert!(!s.says(".shop").contains("Default"), "one alone is always the usual one");
     s.home();
     assert_eq!(s.each(".shop-head"), ["Services", "Agents", "Computers"]);
     let y = |s: &mut Screen, what: &str| {

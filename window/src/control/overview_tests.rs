@@ -49,10 +49,9 @@ fn comes_back(s: &mut Screen) {
     s.run(400.0);
 }
 
-/// The same, and to what one could add.
-fn comes_to_add(s: &mut Screen) {
+/// The same, and the pointer is nowhere near.
+fn comes_to_all(s: &mut Screen) {
     comes_back(s);
-    s.every();
     s.over_nothing();
     s.run(300.0);
 }
@@ -89,14 +88,15 @@ fn what_works_is_one_line_each_and_says_nothing_but_its_name() {
 #[test]
 fn a_site_that_one_is_often_at_is_a_reason_and_one_visit_is_none() {
     let mut s = arrives(0);
-    s.every();
     assert!(s.all(".shop-next").is_empty(), "without a reason nothing is offered");
     was_at(&mut s, "https://linear.app/shop/issue/1", &[0, 3, 9]);
     was_at(&mut s, "https://www.figma.com/file/1", &[1]);
     was_at(&mut s, "https://www.notion.so/a", &[30, 31, 32]);
-    comes_to_add(&mut s);
+    comes_to_all(&mut s);
     assert_eq!(s.each(".shop-next .shop-need b"), ["Linear"]);
-    assert_eq!(s.says(".shop-next .shop-need span > span"), "Agents could read your tickets");
+    let what = s.one(".shop-next .shop-what");
+    let gets = s.window.ui.attr(what, "title").and_then(|it| Some(it.text()?.into_owned()));
+    assert_eq!(gets.as_deref(), Some("Agents could read your tickets"));
     // Not now is for good, also in a window that begins anew.
     s.press("#next-not-linear");
     s.run(300.0);
@@ -105,11 +105,11 @@ fn a_site_that_one_is_often_at_is_a_reason_and_one_visit_is_none() {
     s.over_nothing();
     s.run(300.0);
     assert!(s.all(".shop-next").is_empty());
-    comes_to_add(&mut s);
+    comes_to_all(&mut s);
     assert!(s.all(".shop-next").is_empty());
     let mut s = s.again();
     connected(&mut s);
-    s.every();
+    comes_to_all(&mut s);
     assert!(s.all(".shop-next").is_empty());
 }
 
@@ -119,7 +119,7 @@ fn what_would_help_is_connected_with_its_one_press_and_then_it_is_gone_from_ther
     nova_desk::services::pretend("Linear", &site.link());
     let mut s = arrives(0);
     was_at(&mut s, "https://linear.app/shop", &[0, 1, 2]);
-    comes_to_add(&mut s);
+    comes_to_all(&mut s);
     s.press("#next-linear");
     s.until("it asks once", |s| !s.all("#yes").is_empty());
     s.press("#yes");
@@ -127,7 +127,7 @@ fn what_would_help_is_connected_with_its_one_press_and_then_it_is_gone_from_ther
     // This one has no issues to give, so it stands on top with that, and not once more under it.
     let has = |s: &Screen| s.each(":is(.shop-needs, .shop-yours) b").iter().filter(|it| *it == "Linear").count();
     s.until("it is among what one has", |s| has(s) == 1);
-    s.every();
+    s.over_nothing();
     s.run(300.0);
     assert!(s.all(".shop-next").is_empty(), "{}", s.says(".shop-side"));
 }
@@ -213,8 +213,9 @@ fn what_one_could_add_is_all_there_at_once() {
     ] {
         was_at(&mut s, site, &days);
     }
-    comes_to_add(&mut s);
+    comes_to_all(&mut s);
     assert_eq!(s.all(".shop-next .shop-need").len(), 3, "three at most");
+    s.every();
     assert!(s.all(".shop-one").len() > 30 && !s.all("#add-mailbox").is_empty());
 }
 
@@ -244,14 +245,10 @@ fn no_letter_on_the_page_is_thicker_than_the_words_around_it() {
     looks(
         &s,
         &[".shop h2", ".shop h3", ".shop b", ".shop .act", ".shop .shop-line"],
-        &[".shop-needs .shop-sign", ".shop-yours .shop-sign"],
+        &[".shop-needs .shop-sign", ".shop-yours .shop-sign", ".shop-next .shop-sign"],
     );
     s.every();
-    looks(
-        &s,
-        &[".shop h2", ".shop h3", ".shop b", ".shop .act", ".shop .shop-what span"],
-        &[".shop-next .shop-sign", ".shop-grid .shop-sign"],
-    );
+    looks(&s, &[".shop h2", ".shop h3", ".shop b", ".shop .act", ".shop .shop-what span"], &[".shop-grid .shop-sign"]);
 }
 
 /// None of them is on this computer.
@@ -301,27 +298,20 @@ fn cut(s: &mut Screen, it: stencil_ui::NodeId) -> bool {
     ui.text_rects(from, to).iter().any(|it| it.x + it.w > x + w - 13.4)
 }
 
-/// "Agents could read the errors of your programs there" ended in the edge of a narrow window.
+/// "Agents could read the errors of your programs there" ended in the edge of a narrow window. What a service is for stands in
+/// its tile now, and is read to its end there.
 #[test]
 fn what_one_gets_by_a_service_is_read_to_its_end_in_a_narrow_window() {
     let mut s = arrives(0);
-    s.window.ui.set_viewport(480.0, 800.0, 1.0);
-    let all: Vec<_> = nova_desk::services::all().filter(|it| it.gets().is_some()).collect();
-    assert!(all.len() > 15, "{}", all.len());
-    for it in &all {
-        was_at(&mut s, &format!("https://{}/", it.site()), &[0, 1, 2]);
-    }
-    let mut seen = 0;
-    while seen < all.len() {
-        comes_to_add(&mut s);
-        let now = s.all(".shop-next .shop-need .shop-what > span");
-        assert!(!now.is_empty(), "{seen} of {}", all.len());
-        for it in now {
-            assert!(!cut(&mut s, it), "{}", s.window.ui.text_content(it));
-            seen += 1;
+    s.every();
+    for wide in [1440.0, 860.0, 480.0] {
+        s.window.ui.set_viewport(wide, 800.0, 1.0);
+        s.run(300.0);
+        let all = s.all(".shop-one .shop-what > *");
+        assert!(all.len() > 50, "{}", all.len());
+        for it in all {
+            assert!(!cut(&mut s, it), "{wide}: {}", s.window.ui.text_content(it));
         }
-        let keys: Vec<_> = all.iter().filter(|it| !s.all(&format!("#next-{}", it.key)).is_empty()).collect();
-        s.window.nova.act(|d| keys.iter().for_each(|it| d.needs_not(it.key)));
     }
 }
 

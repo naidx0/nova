@@ -48,7 +48,7 @@ fn the_settings_and_the_bottom_line_change_in_the_same_picture_and_nothing_is_cu
         ("waits for 12 sessions and 2 programs", "It finishes when 12 sessions and 2 programs are done", &|it| {
             it.engine = Some(runs.clone())
         }),
-        ("Now on 0.0.9", "is the newest", &|it| it.new = Some(v)),
+        ("Now on 0.0.9", "Latest version", &|it| it.new = Some(v)),
         ("No room for the update", "No room for the update", &|it| it.line = Line::Full("full".into())),
         ("Update did not come", "Update could not be checked. Nova tries again by itself", &|it| {
             it.line = Line::Refused { why: "why".into(), long: true }

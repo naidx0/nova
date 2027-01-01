@@ -659,7 +659,7 @@ fn the_list_and_the_card_say_in_one_sentence_what_works_through_the_other_comput
     let there = [("codex", "Codex"), ("grok", "Grok Build")];
     let here = [("codex", "Codex", Is::Out), ("grok", "Grok Build", Is::Out)];
     let (mut a, mut b, makers) = two(&there, &here, None);
-    b.until("the list", |s| s.says(".shop-side").matches("Through Desk").count() == 2);
+    b.until("the list", |s| s.says(".shop-side").matches("On Desk").count() == 2);
     b.leaves();
     b.run(400.0);
     assert_eq!(b.says(".whole-sums"), "1 works here, 2 work through Desk");

@@ -481,7 +481,7 @@ pub mod tests {
         s.window.nova.my::<Said>().line = Line::Nothing;
         s.window.nova.my::<Said>().look = Look::Looked(crate::nova::now());
         s.run(48.0);
-        assert_eq!(s.says(".update-stands"), format!("{} is the newest", built()));
+        assert_eq!(s.says(".update-stands"), format!("Latest version: {}", built()));
         s.shots("updates", &[(1440.0, 900.0), (480.0, 800.0)], 300.0);
     }
 
@@ -527,7 +527,7 @@ pub mod tests {
         assert!(s.all(".foot-news").is_empty(), "{}", s.says(".foot-news"));
         s.sheet("computers");
         s.until("the settings", |s| !s.all("#newer-look").is_empty());
-        assert_eq!(s.says(".update-stands"), format!("{} is the newest", built()));
+        assert_eq!(s.says(".update-stands"), format!("Latest version: {}", built()));
         assert!(asks.try_iter().all(|it| it.starts_with("GET /latest.txt ")), "nothing is fetched");
     }
 
