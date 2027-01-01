@@ -193,6 +193,7 @@ fn with_six_that_need_somebody_each_has_its_press_and_none_moves_by_it() {
     }
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.run(600.0);
+    assert_eq!(s.all(".shop-grid .shop-one").len() % 3, 0, "whole rows, also after the window was narrow");
     // One signs in elsewhere while the pointer is at another one.
     let node = s.all(".shop-needs .shop-need")[3];
     let act = s.part(node, ".act");

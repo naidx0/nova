@@ -536,7 +536,8 @@ pub fn fit(doc: &mut Document, nova: &Nova) {
     let (Some(whole), Some(grid)) = (first(".shop-in:not(.whole)"), first(".shop-grid")) else { return };
     let all = doc.query_all_in(grid, ".shop-one").unwrap_or_default();
     let Some(one) = all.first().map(|it| doc.rect(*it).raw()).filter(|it| it.h > 0.0) else { return };
-    let row = all.iter().take_while(|it| (doc.rect(**it).raw().y - one.y).abs() < 1.0).count();
+    // As many as fit side by side. Those that stand there can be fewer, when the window was narrower before.
+    let row = (((doc.rect(grid).raw().w + 1.0) / one.w) as usize).max(1);
     let rows = all.len().div_ceil(row);
     let spare = (doc.rect(side).raw().h - doc.rect(whole).raw().h) / one.h;
     let rows = rows.saturating_add_signed(spare.floor() as isize).clamp(1, ROWS);

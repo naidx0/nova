@@ -522,7 +522,7 @@ impl Page {
             due = turn.next;
             let opens = self.skills.turn(d);
             self.open = self.open.or(opens);
-            if shop::has_more(d, self) {
+            if self.rises.get() || shop::has_more(d, self) {
                 // Until the pointer comes back, for it may ask for something only in a moment.
                 (self.stands, self.at_side) = (None, false);
             }
