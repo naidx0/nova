@@ -651,6 +651,8 @@ pub struct SheetInfo<'a> {
 	pub name:       &'a str,
 	/// Rules it filed.
 	pub rules:      usize,
+	/// Nova: of how many of them the selectors lie there taken apart.
+	pub asked:      usize,
 	/// The text it was parsed from: rule lines and columns point into it.
 	pub source:     &'a str,
 	/// The file `css reload` reads it from again: a compiled sheet's
@@ -2009,6 +2011,7 @@ impl Document {
 			.map(|s| SheetInfo {
 				name:       &s.name,
 				rules:      s.rules.len(),
+				asked:      s.rules.iter().filter(|rule| !rule.selectors.is_empty()).count(),
 				source:     &s.source,
 				file:       s.file.as_deref(),
 				user_agent: s.origin == SheetOrigin::UserAgent,
