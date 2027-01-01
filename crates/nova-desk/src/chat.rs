@@ -3195,8 +3195,12 @@ impl Chat {
                     }
             };
             let gone: Vec<_> = lines.iter().filter(|it| goes(&it.1)).collect();
+            let passes = || {
+                #[cfg(test)]
+                tests::PASSED.set(tests::PASSED.get() + 1);
+            };
             let its = |i: &Item| {
-                gone.iter().any(|it| it.1.contains(&i.n))
+                gone.iter().inspect(|_| passes()).any(|it| it.1.contains(&i.n))
                     && !crate::story::is_thought(i)
                     && (self.is_step(i) || has_picture(i))
                     && !matches!(&i.body, Body::Call(call) if call.is_in_nova() && !crate::story::failed(i))
@@ -4791,6 +4795,32 @@ mod tests {
         chat.take(vec![item(STEPS + 2, 9_000, Some(1), Body::Ended(Ended::default()))]);
         assert_eq!(READ.get(), 2 * STEPS, "it is over, and nothing is read again");
         assert!(most <= 4, "asked {most} times for each of them");
+    }
+
+    /// A turn that goes on all night has thousands of steps, and its chapter says how many of them are done. For each further
+    /// one every line of it was looked for by its name, past all that came after it, and every step in each of the lines, three
+    /// times: 25 ms with three thousand steps, and 8 in 0.0.11.
+    #[test]
+    fn one_more_step_in_a_long_turn_passes_by_each_of_them_a_few_times() {
+        let any = |n: u64, state: CallState| {
+            let (tool, target) = match n % 4 {
+                0 => (Tool::Read, format!("part-{n}.rs")),
+                1 => (Tool::Run, format!("cargo test part_{n}")),
+                2 => (Tool::Write, format!("part-{n}.rs")),
+                _ => (Tool::Search, format!("fn part_{n}")),
+            };
+            item(n, 1, Some(1), Body::Call(Call { tool, target, state, ..Call::default() }))
+        };
+        for steps in [100, 400] {
+            let mut chat = Chat::new(ThingId(id(0)), false);
+            chat.begin(vec![item(1, 1, Some(1), said(Sent::Taken))]);
+            chat.take((2..steps).map(|n| any(n, CallState::Done)).collect());
+            assert!(chat.slots.iter().any(|it| it.id.part == Part::Past), "no line over those that are done");
+            PASSED.set(0);
+            chat.take(vec![any(steps, CallState::Running)]);
+            let passed = PASSED.get();
+            assert!(passed <= 10 * steps, "entries and lines passed by for one more of {steps} steps: {passed}");
+        }
     }
 
     /// Steps that come one by one and become others leave the same red as all of them read at once.
