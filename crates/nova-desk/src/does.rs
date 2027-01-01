@@ -231,7 +231,11 @@ impl Desk {
             })
             .chain(plain(Doable::Weighs, WEIGHS, "ram size large heavy slow what takes uses much"))
             .chain(plain(Doable::Updates, "Updates of Nova", "version newest check release changelog what is new"))
-            .chain(plain(Doable::Import, IMPORT, "old continue resume history bring over move earlier previous past t3 code"))
+            .chain(plain(
+                Doable::Import,
+                IMPORT,
+                "old continue resume history bring over move earlier previous past t3 code",
+            ))
             .chain(plain(Doable::Terminal, "New terminal", "shell console command open"))
             .chain(
                 PLUGS
