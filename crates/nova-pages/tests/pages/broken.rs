@@ -72,6 +72,35 @@ fn trying_again_says_that_it_loads_and_why_it_did_not_come() {
     assert!(w.heard(page, |n| *n == News::Loading));
 }
 
+/// Nobody is told off for what they did on purpose, and a file that came is no page that did not.
+#[test]
+fn what_one_stops_or_leaves_and_a_file_that_comes_are_no_page_that_did_not_come() {
+    let (_data, w) = world();
+    let page = w.open_as(Profile::Mine, "/me");
+    let fails = || w.heard(page, |n| matches!(n, News::Failed(_)));
+    w.clear();
+    w.pages.go(page, &w.site.at("/never"));
+    w.until("that it loads", || w.heard(page, |n| *n == News::Loading));
+    w.wait(Duration::from_millis(500));
+    w.pages.stop(page);
+    w.until("the end of it", || w.heard(page, |n| *n == News::Loaded { ok: false }));
+    w.wait(Duration::from_secs(2));
+    assert!(!fails(), "one stops it: {:?}", w.news.borrow());
+    w.clear();
+    w.pages.go(page, &w.site.at("/never"));
+    w.until("that it loads", || w.heard(page, |n| *n == News::Loading));
+    w.wait(Duration::from_millis(500));
+    w.pages.go(page, &w.site.at("/words"));
+    w.until("the other page", || w.heard(page, |n| *n == News::Loaded { ok: true }));
+    w.wait(Duration::from_secs(2));
+    assert!(!fails(), "one leaves it: {:?}", w.news.borrow());
+    w.clear();
+    w.pages.go(page, &w.site.at("/file"));
+    w.until("the file", || w.heard(page, |n| matches!(n, News::Download { state: Download::Done, .. })));
+    w.wait(Duration::from_secs(1));
+    assert!(!fails(), "a file: {:?}", w.news.borrow());
+}
+
 /// A site whose proof nobody knows, as somebody has it who builds one on their own computer.
 struct Unproven(Child);
 
