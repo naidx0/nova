@@ -390,7 +390,43 @@ mod key_tests {
         assert!(from.connect(addr.clone(), ALPN).await.is_err(), "too often");
         end.send(()).expect("still there");
         tells.await.expect("ends");
-        drop(UdpSocket::bind(at).expect("nobody listens there"));
+        // The system takes a moment to let go of it.
+        let free = async {
+            while UdpSocket::bind(at).is_err() {
+                sleep(Duration::from_millis(20)).await;
+            }
+        };
+        timeout(Duration::from_secs(10), free).await.expect("nobody listens there");
         tokio::join!(from.close(), host.close(), window.close());
+    }
+
+    /// Through a real relay and no other way: neither end has a socket that is open to its own network.
+    #[cfg(feature = "relay-test")]
+    #[tokio::test]
+    async fn the_words_go_through_a_relay_alone() {
+        use iroh_relay::server::{RelayConfig, Server, ServerConfig};
+        let mut settings = ServerConfig::default();
+        settings.relay = Some(RelayConfig::new((std::net::Ipv4Addr::LOCALHOST, 0)));
+        let relay = Server::spawn(settings).await.expect("relay");
+        let url: iroh::RelayUrl = format!("http://{}", relay.http_addr().expect("address")).parse().expect("address");
+        let online = async || {
+            let who = Identity::open(Arc::new(Temporary::default())).expect("temporary key");
+            let ways = Endpoint::builder(presets::Minimal).clear_ip_transports();
+            who.bind(ways, RelayMode::Custom(url.clone().into())).await.expect("online")
+        };
+        let (host, window) = tokio::join!(online(), online());
+        let words = Words::new();
+        let teller = Teller::listens(&host, words, DAY, "a link".into()).await.expect("listens");
+        assert!(teller.at.bound_sockets().is_empty(), "nothing of the own network leads there");
+        let (end, over) = oneshot::channel::<()>();
+        let tells = tokio::spawn(teller.tells(async { _ = over.await }));
+        assert_eq!(finds(&window, words, DAY).await.expect("link").as_str(), "a link");
+        assert_eq!(finds(&window, words, DAY + 1).await.expect("link").as_str(), "a link");
+        end.send(()).expect("still there");
+        tells.await.expect("ends");
+        assert!(finds(&window, words, DAY).await.is_err(), "and then nobody is there");
+        drop(relay);
+        assert!(Teller::listens(&host, words, DAY, "a link".into()).await.is_err(), "no relay, no words");
+        tokio::join!(host.close(), window.close());
     }
 }
