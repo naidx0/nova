@@ -227,6 +227,7 @@ fn guess(nova: &Nova, around: &rows::Around, i: usize) -> f32 {
     let line = if inside { LINE - 2.0 } else { LINE };
     // One line. Taken for higher, what is over it came down by the rest a picture later.
     let own = match row.is {
+        Is::Said(Message { by_nova: Some(_), open: false, .. }) => 24.0,
         Is::Said(Message { by: Who::Me, text, open: false, .. }) if rows::is_long(text) => 280.0,
         Is::Words { text, .. } => 24.0 * lines(text),
         Is::Said(Message { by: Who::Me, text, .. }) => 16.0 + 24.0 * lines(text),

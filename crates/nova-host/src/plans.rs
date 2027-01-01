@@ -823,7 +823,7 @@ fn begin(
             // An agent may have written them, and what other steps came to stands behind them.
             foreign::wrote(w, thing, item)?;
             foreign::sees(w, thing, home.id)?;
-            orders.extend(acts::generated(w, thing, item, &step.words, How::Next, |_| true)?);
+            orders.extend(acts::tried(w, thing, item, &step.words, step.before.len(), How::Next, |_| true)?);
             (step.state, step.thing) = (State::Works, Some(thing));
             None
         }
@@ -876,9 +876,9 @@ pub fn begins_there(
             w.keep(BEHIND, step.id.0, Some(&behind))?;
             w.keep(DOES, thing.0, Some(&Does { plan, step: step.id }))?;
             (step.state, step.thing) = (State::Works, Some(thing));
-            let words = step.words.clone();
+            let (words, times) = (step.words.clone(), step.before.len());
             w.put_plan(it.clone())?;
-            orders.extend(acts::generated(w, thing, item, &words, How::Next, |_| true)?);
+            orders.extend(acts::tried(w, thing, item, &words, times, How::Next, |_| true)?);
         }
     }
     w.put_plan(it.clone())?;

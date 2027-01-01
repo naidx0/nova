@@ -341,6 +341,9 @@ th {font:var(--goes);color:var(--quiet)}
 .reads details>small {display:block;max-width:none;white-space:normal;overflow-wrap:anywhere;line-height:24px}
 .step>button:active,.changed:active,.worked:active {background:none;color:var(--ink)}
 .step>button>:nth-child(2) {flex:0 1000 auto;color:var(--hint)}
+.of-nova {display:flex;align-items:baseline;gap:8px;color:var(--quiet)}
+.of-nova>span {min-width:0;overflow-wrap:anywhere}
+.of-nova>small {flex:none}
 .step .came {flex:none;max-width:55%;margin-left:auto;color:var(--hint)}
 .wrong .came,.step.wrong .came,.less {color:var(--alert)}
 .added {color:var(--good)}

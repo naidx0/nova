@@ -344,6 +344,9 @@ pub struct Says {
     /// These words are in the name of the person.
     #[serde(default)]
     pub mine: bool,
+    /// Nova wrote them all the same, as `tools::by_nova` has it. Nothing also from before 0.0.13.
+    #[serde(default)]
+    pub by_nova: Option<u32>,
     /// Somebody waits for what comes of it.
     #[serde(default)]
     pub waits: bool,

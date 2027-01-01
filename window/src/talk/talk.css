@@ -560,6 +560,10 @@
 .work-line { display: flex; align-items: center; gap: 10px; width: max-content; max-width: 100%; height: 28px; font: var(--work); color: var(--words3); }
 .work-line .ico { width: 15px; height: 15px; }
 .verb { flex: none; }
+/* What Nova said to the agent: which step begins here. */
+.of-nova-line { display: flex; gap: 10px; min-width: 0; }
+.of-nova-says { min-width: 0; color: var(--words2); }
+.of-nova-before { flex: none; }
 /* Work that stands together: small signs of its kinds and all of it in words, in one grey. */
 .steps-signs { display: flex; flex: none; gap: 7px; }
 .steps-many { min-width: 3.5em; }

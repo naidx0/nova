@@ -740,7 +740,7 @@ pub fn say(w: &mut Write, to: &Thing, item: ItemId, text: &str, files: &[String]
     if let Some(why) = shut(&it) {
         return refuse(NoCode::Failed, why);
     }
-    if !files.is_empty() {
+    if files.iter().any(|it| !it.starts_with(nova_model::tools::BY_NOVA)) {
         return refuse(NoCode::Invalid, format!("These files lie on this computer, and it works on {name}."));
     }
     let (by, mine) = match by {
@@ -773,6 +773,7 @@ pub fn say(w: &mut Write, to: &Thing, item: ItemId, text: &str, files: &[String]
         how,
         tells: told,
         mine,
+        by_nova: nova_model::tools::by_nova(files),
         waits: false,
         sums: false,
         hops: w.chain(by)?.hops + 1,
@@ -920,6 +921,7 @@ pub(super) fn says_home(
         how: if when == Hurry::Now { How::Now } else { How::Next },
         tells: None,
         mine: false,
+        by_nova: None,
         waits: false,
         sums: false,
         hops,
@@ -2357,7 +2359,7 @@ impl Host {
         let has = |name: &str| self.has(name);
         let order = if it.mine {
             foreign::wrote(w, it.thing, it.item)?;
-            acts::generated(w, it.thing, it.item, &it.text, it.how, has)?
+            acts::passed_on(w, it.thing, it.item, &it.text, it.by_nova, it.how, has)?
         } else {
             acts::say(w, it.thing, it.item, &it.text, &[], None, Who::Agent(it.by), it.how, has)?
         };

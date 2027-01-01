@@ -192,6 +192,8 @@ pub struct Message<'a> {
     pub now: bool,
     /// All of a long one is seen.
     pub open: bool,
+    /// Nova wrote it and not the person: a quiet line, and how often the same step of a plan was tried here before.
+    pub by_nova: Option<u32>,
 }
 
 impl Message<'_> {
@@ -459,13 +461,17 @@ fn is(item: &Item, me: ThingId, sending: bool, wall: Wall) -> Is<'_> {
             let (to, text) = nova_model::to_helpers(text)
                 .filter(|_| !matches!(by, Who::Agent(_)))
                 .map_or((None, text), |(names, text)| (Some(words::to(&names)), text));
+            let by_nova = nova_model::tools::by_nova(files);
+            // To the agent it is an order, and to who reads along it is what happened.
+            let text = if by_nova.is_some() && text == nova_model::GO_ON { words::WENT_ON } else { text };
             Is::Said(Message {
                 by,
+                by_nova,
                 asked: asked.filter(|_| each.is_empty()),
                 text,
                 each,
                 // There they only say whom it is for.
-                files: if to.is_some() { &[] } else { files },
+                files: if to.is_some() || by_nova.is_some() { &[] } else { files },
                 to,
                 waits_for: pick.as_ref().filter(|_| *sent == Sent::Waiting && !sending),
                 reads: match sent {
