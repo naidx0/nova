@@ -34,6 +34,13 @@ pub enum Lacks {
     Away,
 }
 
+/// Where an agent may go at all: to sites, and to what lies here or on another computer of the person.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+pub fn is_for_agents(address: &str) -> bool {
+    let web = ["http:", "https:", "about:", "blob:", "data:", "file:"];
+    web.iter().any(|it| address.starts_with(it))
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Says {
     pub code: u16,
@@ -134,6 +141,25 @@ fn kind(end: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A page of another computer has a scheme of its own on a Mac, and an agent there opens its own pages.
+    #[test]
+    fn an_agent_goes_to_sites_and_to_pages_of_other_computers_and_to_none_of_the_engine() {
+        let far = nova_model::far_page::address(Uuid::from_u128(5), "in/index.html");
+        for it in [&*far, "https://shop.example/", "about:blank", "blob:https://shop.example/4"] {
+            assert!(is_for_agents(it), "{it}");
+        }
+        for it in [
+            "edge://settings",
+            "chrome://version",
+            "chrome-extension://abc/a.html",
+            "webkit-extension://abc/a.html",
+            "nova-far://abc/a.html",
+            "nova-far:",
+        ] {
+            assert!(!is_for_agents(it), "{it}");
+        }
+    }
 
     fn wants(name: &str, part: Option<(u64, Option<u64>)>) -> Wants {
         Wants { no: 1, place: Uuid::nil(), name: name.into(), part }
