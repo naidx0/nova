@@ -2051,6 +2051,7 @@ fn in_novas_talk_an_answer_is_nearer_to_its_question_than_to_the_next_one() {
 fn a_question_grows_out_of_the_box_also_while_one_types() {
     let mut s = talk(&format!("say Before it{}\nhold\nchoose Left, Right", "\\n\\nAnd more".repeat(40)));
     s.until("an answer", |s| s.says(".answer").contains("Before it"));
+    s.reads_all();
     s.types("half a tho");
     s.run(600.0);
     let answer = s.all(".answer")[0];
@@ -5354,6 +5355,7 @@ fn a_table_that_came_under_the_hand_is_copied_with_its_cells_apart() {
         nova_desk::HERE,
         vec![Down::Grow { thing, item, at: leads.len() as u64, text: include_str!("answers/23-report.md").into() }],
     );
+    s.reads_all();
     s.run(700.0);
     let [x, y, wide, high] = s.rect(s.all(".answer td")[9]);
     let to = (x + wide - 1.0, y + high - 8.0);
@@ -5392,6 +5394,7 @@ fn a_table_that_came_under_the_hand_is_copied_from_the_menu_with_its_cells_apart
         nova_desk::HERE,
         vec![Down::Grow { thing, item, at: leads.len() as u64, text: include_str!("answers/23-report.md").into() }],
     );
+    s.reads_all();
     s.run(700.0);
     let [x, y, wide, high] = s.rect(s.all(".answer td")[9]);
     let to = (x + wide - 1.0, y + high - 8.0);

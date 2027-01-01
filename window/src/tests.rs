@@ -456,6 +456,12 @@ impl Screen {
         }
     }
 
+    /// Until all words that came are there. What comes in one piece is written a line at a time, a long one for two seconds.
+    pub fn reads_all(&mut self) {
+        self.frame();
+        self.until("all that it says is there", |s| s.window.nova.flow.next().is_none());
+    }
+
     /// What was pressed in here goes out once the disk has it, and that is some pictures later on a Mac. For a second window that
     /// nobody draws after that.
     pub fn goes_out(&mut self) {
