@@ -633,56 +633,94 @@ async fn one_that_came_over_goes_on_in_a_copy() {
     }
 }
 
-/// Brings all that the list has while somebody types elsewhere. How long all of it took, and how long each of their lines waited,
-/// the shortest first.
-async fn types_meanwhile(home: &Path, many: usize) -> (Duration, Vec<Duration>) {
+/// What came while one line elsewhere waited, at most. Not how long that was: each line waits until it is on the disk, and with a
+/// busy disk one such wait alone took 413 ms of 3.5 s here.
+#[derive(Debug, Default)]
+struct Meanwhile {
+    lines: usize,
+    sessions: usize,
+    entries: i64,
+}
+
+/// Brings all that the list has while somebody does something elsewhere, again and again.
+async fn brings_meanwhile(home: &Path, many: usize, does: impl AsyncFn(&mut Window, usize)) -> Meanwhile {
     let _engine = Engine::start(home);
     let mut w = Window::open(home);
     let mut other = Window::open(home);
-    let project = WorkspaceId::new();
-    other.ok(Act::MakeWorkspace { id: project, name: "Elsewhere".into(), folder: None }).await;
+    other.until("its name", |w| w.nova.is_some()).await;
     let rows = looks(&mut w).await.rows;
     assert_eq!(rows.len(), many);
-    let began = Instant::now();
-    let all = tokio::spawn(async move {
-        for row in &rows {
-            w.ok(brings(row)).await;
+    // How far it is written down, also where nobody sees it yet.
+    let db = rusqlite::Connection::open(home.join("nova.db")).unwrap();
+    let written = || db.query_row("SELECT ifnull(max(key), 0) FROM items", [], |r| r.get::<_, i64>(0)).unwrap();
+    let came = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let all = tokio::spawn({
+        let came = came.clone();
+        async move {
+            for row in &rows {
+                w.ok(brings(row)).await;
+                came.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
         }
-        w
     });
-    let mut waits = vec![];
+    let so_far = || (came.load(std::sync::atomic::Ordering::SeqCst), written());
+    let mut most = Meanwhile::default();
     while !all.is_finished() {
-        let at = Instant::now();
-        other.ok(Act::RenameWorkspace { id: project, name: format!("Elsewhere {}", waits.len()) }).await;
-        waits.push(at.elapsed());
+        let before = so_far();
+        does(&mut other, most.lines).await;
+        let after = so_far();
+        most.lines += 1;
+        most.sessions = most.sessions.max(after.0 - before.0);
+        // One that begins lies far behind the one before it.
+        let more = after.1 - before.1;
+        most.entries = most.entries.max(if more < 1 << 32 { more } else { after.1 & 0xffff_ffff });
         other.wait(2).await;
     }
     all.await.unwrap();
-    let took = began.elapsed();
-    waits.sort();
-    let (middle, longest) = (waits[waits.len() / 2], waits.last().unwrap());
-    eprintln!("{many} came in {took:?}. {} lines elsewhere waited {middle:?}, at most {longest:?}", waits.len());
-    (took, waits)
+    eprintln!("{many} came. At most, while one line waited: {most:?}");
+    most
 }
 
-/// Three hundred sessions come, and somebody types elsewhere. A log is read before the store is held, so nobody waits for one
-/// to be read.
+/// Three hundred sessions come, and somebody types elsewhere. Each of their lines has its turn after a few of them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_line_elsewhere_does_not_wait_while_many_come() {
     let folder = tempfile::tempdir().unwrap();
     let home = folder.path();
     // Much to read, and little to keep.
-    let result = json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "x".repeat(20_000)}]}});
     for n in 0..300 {
-        let mut lines = vec![claude(home, &format!("s{n}"), &format!("Task {n}"))];
-        for _ in 0..20 {
-            lines.extend([result.clone(), answers("Done.")]);
-        }
-        log(home, &format!(".claude/projects/a/s{n}.jsonl"), &lines);
+        much_to_read(home, &format!("s{n}"), 20, 20);
     }
-    let (took, waits) = types_meanwhile(home, 300).await;
-    // Compared with all of it in the same job, whatever machine this is.
-    assert!(waits.len() > 50 && *waits.last().unwrap() < took / 10, "{:?} of {took:?}", waits.last());
+    let project = WorkspaceId::new();
+    let most = brings_meanwhile(home, 300, async |other, n| {
+        if n == 0 {
+            other.ok(Act::MakeWorkspace { id: project, name: "Elsewhere".into(), folder: None }).await;
+        }
+        other.ok(Act::RenameWorkspace { id: project, name: format!("Elsewhere {n}") }).await;
+    })
+    .await;
+    assert!(most.lines > 50 && most.sessions <= 10, "{most:?}");
+}
+
+/// A log is read before the store is held. What they ask for meanwhile needs the store and not the disk.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn while_a_log_is_read_everybody_else_has_their_turn() {
+    let folder = tempfile::tempdir().unwrap();
+    let home = folder.path();
+    much_to_read(home, "one", 3_000, 1);
+    let most = brings_meanwhile(home, 1, async |other, _| {
+        other.no(Act::RenameWorkspace { id: WorkspaceId::new(), name: "Nowhere".into() }).await;
+    })
+    .await;
+    assert!(most.lines > 10, "{most:?}");
+}
+
+/// So many results of tools, which do not come over, and so many answers, which do.
+fn much_to_read(home: &Path, session: &str, results: usize, keeps: usize) {
+    let result = json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "x".repeat(20_000)}]}});
+    let mut lines = vec![claude(home, session, &format!("Task {session}"))];
+    lines.extend(std::iter::repeat_n(result, results));
+    lines.extend(std::iter::repeat_n(answers("Done."), keeps));
+    log(home, &format!(".claude/projects/a/{session}.jsonl"), &lines);
 }
 
 /// And one that has gone on for months: it is written down in parts, and others have their turn between them.
@@ -693,8 +731,11 @@ async fn a_line_elsewhere_does_not_wait_while_a_very_long_one_comes() {
     let mut lines = vec![claude(home, "long", "Read me")];
     lines.extend(std::iter::repeat_n(answers("an answer with some words in it"), 40_000));
     log(home, ".claude/projects/a/long.jsonl", &lines);
-    let (took, waits) = types_meanwhile(home, 1).await;
-    assert!(*waits.last().unwrap() < took / 10, "{:?} of {took:?}", waits.last());
+    let most = brings_meanwhile(home, 1, async |other, _| {
+        other.no(Act::RenameWorkspace { id: WorkspaceId::new(), name: "Nowhere".into() }).await;
+    })
+    .await;
+    assert!(most.entries > 0 && most.entries <= 4_000, "{most:?}");
 }
 
 /// A session whose agent is at work, in a project of this folder.
