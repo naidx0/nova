@@ -297,7 +297,7 @@ fn a_frame_from_another_site_is_seen_pressed_and_typed_into() {
 
 /// A page that holds a frame, once that is there, and how often the button in the frame was pressed so far.
 fn framed(w: &World, how: &str) -> PageId {
-    let came = |w: &World| w.site.asked().iter().filter(|it| it.contains(" /counts ")).count();
+    let came = |w: &World| w.site.asked().iter().filter(|it| it.contains(" /in-the-frame ")).count();
     let before = came(w);
     let page = w.open(&format!("/framed?{how}"));
     w.until("its frame", || came(w) > before);

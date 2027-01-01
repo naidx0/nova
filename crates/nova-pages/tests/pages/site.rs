@@ -69,7 +69,7 @@ impl Site {
 
 fn framed(how: &str, port: u16) -> String {
     const ROOM: &str = "style='display:block;width:300px;height:100px'";
-    let at = format!("http://localhost:{port}/counts");
+    let at = format!("http://localhost:{port}/in-the-frame");
     let frame = format!("<iframe width=300 height=100 frameborder=0 src={at}></iframe>");
     let part = |mode: &str| {
         format!(
@@ -262,7 +262,7 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         )),
         // A page of another site in one of the ways a page can hold it, and something beside it that is its own.
         "/framed" => page(&format!("<h1>Around</h1><p id=out>0</p>{}", framed(query, port))),
-        "/counts" => page(
+        "/in-the-frame" => page(
             "<style>body,p{margin:0}button{width:280px;height:80px}</style><button onclick=\"fetch('/counted')\">Count</button>",
         ),
         "/way" => (format!("Location: /{}\r\n", field(query, "to")), String::new()),
