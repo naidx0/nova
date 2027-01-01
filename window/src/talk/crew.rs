@@ -777,8 +777,10 @@ pub fn sign(doc: &mut Document, at: NodeId, it: &Helper) -> NodeId {
     let far = match fares {
         _ if it.asks => Far::Waits,
         _ if it.took.is_some() && it.failed => Far::Stopped,
+        Fares::Waits | Fares::Stopped { failed: false } if it.limit && it.away.is_none() => Far::Limit,
+        // As its turn has it in the talk. Its own drawing would be pale here, and one of these looks like a warning.
         Fares::Aside | Fares::Stopped { failed: false } if it.took.is_some() => {
-            return signs::who(doc, at, it.who, true);
+            return ui!(retain doc, at => <i:{Icon::Stopped} class="sign-shape sign-stopped"/>);
         }
         _ if it.took.is_some_and(|took| (0..JUST).contains(&(now() - it.since - took))) => return signs::done(doc, at),
         _ if it.took.is_some() => Far::Done,
@@ -964,8 +966,8 @@ fn goes_on(
     let (again, without) = (next.first().copied(), next.get(1).copied());
     ui!(retain doc, at =>
         <div class="helper-acts goes-on">
-            if let Some(again) = again { <button class="act" class:main={without.is_some()} class:bare={without.is_none()} data-does="again" title={nova_desk::then(again)} aria-label={format!("{again}: {name}")} on:click={press(move |n| n.act_then_type(|d| d.again(id)))}>{again}</button> }
-            if let Some(says) = without { <button class="act bare" data-does="without" title={nova_desk::then(says)} aria-label={format!("{says}: {name}")} on:click={press(move |n| n.act_then_type(|d| d.settle(id, true)))}>{says}</button> }
+            if let Some(again) = again { <button class="act" class:main={without.is_some()} data-does="again" title={nova_desk::then(again)} aria-label={format!("{again}: {name}")} on:click={press(move |n| n.act_then_type(|d| d.again(id)))}>{again}</button> }
+            if let Some(says) = without { <button class="act bare or-sign" data-does="without" title={nova_desk::then(says)} aria-label={format!("{says}: {name}")} on:click={press(move |n| n.act_then_type(|d| d.settle(id, true)))}><i:x/><span>{says}</span></button> }
             if let Some(way) = elsewhere { {|doc: &mut Document, at| super::relay::button(doc, at, id, way, false, "card", name)} }
         </div>
     )
@@ -992,12 +994,12 @@ fn take_over(doc: &mut Document, at: NodeId, of: ThingId, name: &str, copy: &Cop
         <div class="helper-acts">
             if changed {
                 <button class="act" aria-label={format!("Take over what {name} changed")} on:click={press(move |n| n.act_then_type(|d| d.take_copy(of, true)))}>"Take over"</button>
-                <button class="act bare" aria-label={format!("Look at what {name} changed")} on:click={press(move |n| n.act(|d| d.go(View::Changes(of))))}>"Look"</button>
+                <button class="act bare or-sign" title="Look" aria-label={format!("Look at what {name} changed")} on:click={press(move |n| n.act(|d| d.go(View::Changes(of))))}><i:{Icon::Diff}/><span>"Look"</span></button>
             } else {
                 <button class="act bare" aria-label={format!("Open the copy of {name}")} on:click={press(move |n| n.file(folder.clone().into(), false))}>"Open its folder"</button>
             }
-            <button id={away.clone()} class="act bare" aria-label={format!("Throw away the copy of {name}")} aria-haspopup={asks.then_some("menu")}
-                on:click={press(move |n| if asks { throws(n, of, away.clone()) } else { n.act_then_type(|d| d.take_copy(of, false)) })}>"Throw away"</button>
+            <button id={away.clone()} class="act bare or-sign" title="Throw away" aria-label={format!("Throw away the copy of {name}")} aria-haspopup={asks.then_some("menu")}
+                on:click={press(move |n| if asks { throws(n, of, away.clone()) } else { n.act_then_type(|d| d.take_copy(of, false)) })}><i:{Icon::Trash}/><span>"Throw away"</span></button>
         </div>
     )
 }

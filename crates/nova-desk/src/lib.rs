@@ -3828,9 +3828,12 @@ impl Desk {
             // One without a row of its own has none among all of them.
             it.who = place;
             self.filled(it);
-            it.away = away.clone().filter(|_| it.took.is_none());
+            // Also one that works on a computer of its own, which can be away while that of its session is there.
+            let gone = || it.thing.and_then(|id| self.absent_from(id));
+            it.away = if it.took.is_none() { away.clone().or_else(gone) } else { None };
             it.starts = it.thing.and_then(|id| self.starts_now(id));
-            it.elsewhere = it.thing.filter(|_| it.starts.is_some()).and_then(|id| self.goes_on_with(id));
+            let may = it.starts.is_some() || it.away.is_some();
+            it.elsewhere = it.thing.filter(|_| may).and_then(|id| self.goes_on_with(id));
         }
         all.sort_by_key(|h| (h.thing != Some(thing), !h.asks, !h.waits(), h.since, h.thing));
         all
@@ -3984,6 +3987,7 @@ impl Desk {
                 it.line = if t.line == words::WAITS { words::AT_WORK.into() } else { t.line.clone() };
             }
             it.asked = t.call.map(|it| it.0).or(it.asked);
+            it.limit = t.limit.is_some();
             (it.steps, it.busy) = (t.steps, matches!(t.mark, Mark::Working { work } if work != Work::Think));
             it.part = hops::part_of(t).unwrap_or_default().into();
             it.on = self.far_from_sender(t);

@@ -5261,7 +5261,7 @@ fn pictures_of_a_page_that_does_not_come() {
 const FIRST: u32 = 40;
 
 /// The agent of this talk opened these to work on them, and has them in its hand. As the engine tells it.
-fn works_on(s: &mut Screen, talk: ThingId, all: &[(&str, &str, &str)]) -> Vec<ThingId> {
+pub(crate) fn works_on(s: &mut Screen, talk: ThingId, all: &[(&str, &str, &str)]) -> Vec<ThingId> {
     use nova_model::{Down, Row, Thing};
     let its: Vec<_> = all
         .iter()
@@ -5297,7 +5297,14 @@ fn works_on(s: &mut Screen, talk: ThingId, all: &[(&str, &str, &str)]) -> Vec<Th
     its
 }
 
-fn talk_at_work(s: &mut Screen) -> ThingId {
+/// The engine says this of one of those pages.
+pub(crate) fn hears_its_own(s: &mut Screen, thing: ThingId, news: News) {
+    let id = it(s, thing).id.expect("the engine has it");
+    super::hear(&mut s.window.nova, id, news);
+    s.run(64.0);
+}
+
+pub(crate) fn talk_at_work(s: &mut Screen) -> ThingId {
     s.until("the engine", |s| s.window.nova.desk.nova().is_some());
     s.press("#new-tab");
     s.say("wait");
@@ -6024,13 +6031,13 @@ fn pages_of_an_earlier_turn_are_no_activity_and_can_be_closed_there() {
     );
     assert_eq!(s.each(".over-sign"), ["1"], "the same address twice is one");
     s.press(".over-sign");
-    assert_eq!(s.each(".going-go .fades"), ["shop.example", "4 earlier pages"]);
+    assert_eq!(s.each(".going-go .going-name"), ["shop.example", "4 earlier pages"]);
     let fold = s.one(".going-go[aria-expanded]");
     let stood = s.rect(fold);
     s.press_with(fold, PointerButton::Primary);
     s.run(300.0);
     assert_eq!(
-        s.each(".going-go .fades"),
+        s.each(".going-go .going-name"),
         ["shop.example", "127.0.0.1:4012", "github.com", "docs.example", "rooms.example", "4 earlier pages"]
     );
     assert!((s.rect(fold)[1] - stood[1]).abs() < 1.0, "it stays under the pointer");

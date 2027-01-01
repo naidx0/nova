@@ -2,7 +2,7 @@
 //! talk. Resting on a page there shows it large, and a press brings it beside the talk. The page is the same all the time, and
 //! its agent notices nothing.
 
-use nova_desk::View;
+use nova_desk::{View, words};
 use nova_model::ThingId;
 use stencil_image::Limits;
 use stencil_ui::{Document, Event, NodeId, ui};
@@ -13,7 +13,7 @@ use crate::files::Seen;
 use crate::nova::Nova;
 use crate::press::{opens, press, soon};
 use crate::start::Icon;
-use crate::talk::going::{End, Line, NAME};
+use crate::talk::going::{End, Line, NAME, RUNS};
 use crate::talk::sees;
 use crate::{terminal, windows};
 
@@ -130,7 +130,7 @@ pub fn lines(doc: &Document, nova: &Nova, talk: ThingId) -> [Vec<Line>; 3] {
             key: format!("window-to-{talk}"),
             sign: Icon::Monitor,
             name: name.into(),
-            says: turn.unwrap_or_default().into(),
+            says: turn.unwrap_or(words::AT_WORK).into(),
             holds: None,
             alone: None,
             calls: turn.is_some(),
@@ -145,7 +145,9 @@ pub fn lines(doc: &Document, nova: &Nova, talk: ThingId) -> [Vec<Line>; 3] {
     [
         now,
         earlier,
-        shells.filter_map(|it| tool(nova, vec![it], nova.desk.thing(it)?.name.clone(), Icon::Terminal)).collect(),
+        shells
+            .filter_map(|it| tool(nova, vec![it], [nova.desk.thing(it)?.name.clone(), RUNS.into()], Icon::Terminal))
+            .collect(),
     ]
 }
 
@@ -154,7 +156,7 @@ pub fn key_of(thing: ThingId) -> String {
     format!("page-to-{thing}")
 }
 
-fn tool(nova: &Nova, all: Vec<ThingId>, name: String, sign: Icon) -> Option<Line> {
+fn tool(nova: &Nova, all: Vec<ThingId>, [name, says]: [String; 2], sign: Icon) -> Option<Line> {
     let thing = *all.last()?;
     let since = nova.desk.thing(thing).map(|it| it.made);
     let end = End {
@@ -166,7 +168,7 @@ fn tool(nova: &Nova, all: Vec<ThingId>, name: String, sign: Icon) -> Option<Line
         key: key_of(thing),
         sign,
         name,
-        says: String::new(),
+        says,
         holds: None,
         alone: None,
         calls: false,
@@ -183,7 +185,12 @@ fn one(nova: &Nova, address: &str, all: Vec<ThingId>) -> Line {
     let it = page(nova, thing);
     let name =
         Some(site(address)).filter(|it| !it.is_empty()).unwrap_or(nova.desk.look(View::Thing(thing)).name).to_owned();
-    let line = tool(nova, all, name, Icon::Globe).expect("there is one");
+    // What its agent does there, and of one that rests what it is called.
+    let does = it.filter(|it| it.hand.is_some()).map(|it| &*it.does);
+    let called = nova.desk.thing(thing).map(|it| &*it.name).filter(|it| *it != name);
+    let says = does.filter(|it| !it.is_empty()).or(called).filter(|it| !it.is_empty());
+    let says = says.unwrap_or(if does.is_some() { words::AT_WORK } else { "Open" }).to_owned();
+    let line = tool(nova, all, [name, says], Icon::Globe).expect("there is one");
     let Some(hand) = it.and_then(|it| it.hand.as_ref()) else { return line };
     let (turn, since) = (hand.turn.clone(), line.since.max(Some(hand.since)));
     // While the person has to do something there, nothing of it is shown elsewhere.

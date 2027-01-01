@@ -413,8 +413,8 @@ fn what_is_told_of_a_turn_that_stopped_stands_right_behind_that_word() {
         shop.s.window.ui.set_viewport(wide, 800.0, 2.0);
         shop.s.run(600.0);
         shop.s.shot(&format!("stopped-{wide}"));
-        let [word, copy, under] =
-            [".row-ended .told-end", ".row-ended .told-copy", ".row-ended .ended"].map(|it| shop.s.rect(shop.s.one(it)));
+        let [word, copy, under] = [".row-ended .told-end", ".row-ended .told-copy", ".row-ended .ended"]
+            .map(|it| shop.s.rect(shop.s.one(it)));
         let gap = copy[0] - word[0] - word[2];
         assert!((0.0..16.0).contains(&gap), "{gap} between them at {wide}: {word:?}, {copy:?}");
         assert!((copy[1] + copy[3] / 2.0 - word[1] - word[3] / 2.0).abs() <= 1.0, "on one line: {word:?}, {copy:?}");
@@ -1012,20 +1012,109 @@ fn upright_strokes_say_how_far_a_plan_is() {
     assert_eq!((says(&shop), shop.s.says(".step-now")), ([1, 1, 1], "sleep 60000".into()));
     let line = shop.s.one(&format!("#doing-{home}"));
     assert_eq!(name(&shop.s, line), "sleep 60000, step 2 of 3, at work", "who does not see it hears the numbers");
-    // Side by side with the ground between them, each as high as the others: full, half lit and pale.
+    // Side by side with the ground between them, each as high as the others: what is done is blue, what runs is the brightest of
+    // all, and what comes next is pale.
     shop.s.window.ui.set_viewport(1440.0, 900.0, 4.0);
     shop.s.run(400.0);
     let [x, y, w, h] = shop.s.rect(shop.s.one(".talk-now .plan-strokes"));
     assert_eq!((w, h), (10.0, 12.0));
     let image = shop.s.image();
-    let at = |right: f32, down: f32| image.pixel(((x + right) * 4.0) as u32, ((y + down) * 4.0) as u32).0[0];
+    let at = |right: f32, down: f32| image.pixel(((x + right) * 4.0) as u32, ((y + down) * 4.0) as u32).rgb();
+    let blue = |it: stencil_ui::color::Rgb8| i32::from(it.0[2]) - i32::from(it.0[0]);
     for down in [2.0, 6.0, 10.0] {
         let [first, gap, second, other, third] = [1.0, 3.0, 5.0, 7.0, 9.0].map(|right| at(right, down));
-        let ground = gap.max(other);
-        assert!(
-            first > second && second > third && third > ground + 10,
-            "{down}: {first} {second} {third} on {ground}"
-        );
+        let says = format!("{down}: {first:?} {second:?} {third:?} on {gap:?}");
+        assert!(blue(first) > 40 && blue(second) < 8 && blue(third) < 8, "{says}");
+        assert!(first.contrast(gap) >= 4.5 && second.contrast(first) >= 1.3 && first.contrast(third) >= 3.0, "{says}");
+        assert!(third.0[0] > gap.0[0].max(other.0[0]) + 10, "{says}");
+    }
+}
+
+/// "Better color on the plan bars, like a lighter blue when done maybe": what is done was grey in the line, grey on the page and
+/// green where a helper did it. It is one blue wherever a plan is drawn, and a step that failed or runs has none of it.
+#[test]
+fn what_is_done_in_a_plan_has_one_colour_wherever_it_is_drawn() {
+    use stencil_ui::css::Property;
+    let colours = |s: &Screen, of: &str| -> Vec<_> {
+        let ink = |it| s.window.ui.node(it).style().computed.color(Property::Color).to_rgba8();
+        s.all(of).into_iter().map(ink).collect()
+    };
+    let done = |s: &Screen| {
+        let style = &s.window.ui.node(s.one(".window")).style().computed;
+        style.var_color("--plan-done").expect("a colour of its own").to_rgba8()
+    };
+    let steps = json!([
+        {"words": "say One"}, {"words": "say Two", "needs": [], "helper": true},
+        {"words": "fail The till is locked", "needs": [], "helper": true}, {"words": "sleep 60000"},
+    ]);
+    let mut shop = Shop::with(json!({"title": "Four", "steps": steps}));
+    shop.press("#start-plan");
+    shop.until("two are done, one failed and one runs", |it| {
+        it.steps.iter().filter(|it| it.state == State::Done).count() == 2
+            && it.steps.iter().any(|it| matches!(it.state, State::Stopped(_)))
+    });
+    shop.s.run(2_500.0);
+    let blue = done(&shop.s);
+    assert_eq!(colours(&shop.s, ".plan .pl-step .pl-tick"), [blue], "{}", shop.page());
+    assert_eq!(colours(&shop.s, ".plan .pl-step .sign-done"), [blue], "{}", shop.page());
+    assert!(colours(&shop.s, ".plan .pl-step .sign-wrong").iter().all(|it| *it != blue));
+    // The list that an agent keeps for itself, beside its talk and out of the box.
+    for wide in [1440.0, 700.0] {
+        let mut shop = own_list_at_work();
+        at(&mut shop, wide);
+        // The step that the list has its ring at is the one that runs here too.
+        let sign = shop.s.one(".step-now .plan-strokes");
+        assert_eq!(super::strokes::says(&shop.s.window.ui, sign), [2, 1, 2], "{wide}");
+        shop.press(&format!("#doing-{}", shop.home));
+        shop.s.run(500.0);
+        assert_eq!(colours(&shop.s, ".plan-of-list.past .plan-tick"), [blue; 2], "{wide}: {}", shop.s.text());
+        assert!(colours(&shop.s, ".plan-of-list:not(.past) .plan-tick").iter().all(|it| *it != blue), "{wide}");
+    }
+}
+
+const OWN: &str =
+    "+Read how the till rounds, +Round each line once, Tell the kitchen of it, Run the tests, Write it down";
+
+/// An agent in the middle of the list that it keeps for itself.
+fn own_list_at_work() -> Shop {
+    let mut s = Screen::new();
+    s.say(&format!("say Each line of the till is rounded once now. I tell the kitchen next.\nplan {OWN}\nwait"));
+    let home = s.window.nova.here().unwrap();
+    s.until("its list", |s| !s.all(&format!("#doing-{home}")).is_empty());
+    s.run(64.0);
+    Shop { s, home }
+}
+
+/// `NOVA_PICTURES=<folder>`: real plans in the middle of their work, in each place where one is drawn. `NOVA_LOOK` tries another
+/// colour: `:root { --plan-done: #a8d0ff; }`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_what_is_done_in_a_plan() {
+    for look in ["ultra", "night"] {
+        for (wide, high) in [(1440.0, 900.0), (480.0, 800.0)] {
+            let size = format!("{look}-{wide}");
+            let steps = json!([
+                {"words": "say Open from 11 to 16"}, {"words": "say The page shows Sunday", "needs": [], "helper": true},
+                {"words": "fail The table of taxes is locked", "needs": [], "helper": true},
+                {"words": "sleep 60000"}, {"words": "Tell everybody"}, {"words": "Look whether the bus comes"},
+            ]);
+            let why = "People ask for it every week, and the bakery next door is open as well.";
+            let mut shop = Shop::with(json!({"title": "Open the shop on Sundays too", "why": why, "steps": steps}));
+            shop.s.window.nova.act(|d| _ = d.set("frame", look));
+            shop.press("#start-plan");
+            shop.until("it is in the middle", |it| {
+                it.steps.iter().filter(|it| it.state == State::Done).count() == 2
+                    && it.steps.iter().any(|it| matches!(it.state, State::Stopped(_)))
+            });
+            shop.s.run(2_500.0);
+            shop.s.still_at(&format!("plan-page-{size}"), wide, high);
+            let mut shop = own_list_at_work();
+            shop.s.window.nova.act(|d| _ = d.set("frame", look));
+            shop.s.still_at(&format!("plan-line-{size}"), wide, high);
+            shop.press(&format!("#doing-{}", shop.home));
+            shop.s.run(500.0);
+            shop.s.still_at(&format!("plan-list-{size}"), wide, high);
+        }
     }
 }
 
