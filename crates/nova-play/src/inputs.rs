@@ -431,7 +431,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             return send(get(Get::Inbox(AskBrain::Feed { key: "meetings".into(), does })), invalid);
         }
         GetPlaces => return send(get(Get::Places(work.thread)), None),
-        GetElsewhere => return send(get(Get::Elsewhere(work.thread)), None),
+        // Only a session with an agent goes on elsewhere, and whether one of these has one hangs on what was pressed before.
+        GetElsewhere => return send(get(Get::Elsewhere(gone)), Some(NoCode::Failed)),
         GetShow => {
             let what = nova_model::InFront::Page(nova_model::ThingId::new());
             return send(get(Get::Show { thing: work.thread, what }), missing);
