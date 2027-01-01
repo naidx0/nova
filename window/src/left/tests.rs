@@ -73,7 +73,7 @@ fn a_pointer_that_rests_on_a_session_gets_a_card_beside_it() {
         s.window.nova.act(|d| d.show_lines(lines));
         s.run(100.0);
         let facts = s.each(".about-says");
-        assert_eq!(facts[..2], ["No project", "MacBook Pro"]);
+        assert_eq!(facts[..2], ["Home", "MacBook Pro"]);
         assert_eq!((s.says(".about-facts"), s.all(".about-sign .ico").len()), (facts.concat(), facts.len()));
     }
     let rect = |s: &mut Screen, node| s.window.ui.rect(node).raw();
@@ -416,18 +416,17 @@ fn a_session_says_in_which_folder_it_works_and_on_which_computer() {
     s.window.nova.act(|d| d.show_lines(Lines::Three));
     s.run(100.0);
     assert_eq!(s.each(".session .works-in .far"), ["MacBook"; 2]);
-    assert_eq!(s.says(".session .works-in .fades"), "\n", "to be in no project is nothing to say");
-    for (lines, says) in [(Lines::One, &[][..]), (Lines::Two, &["MacBook"; 2])] {
+    assert_eq!(s.each(".session .works-in .fades"), ["Home"; 2], "no project is a place too");
+    for (lines, says) in [(Lines::One, &[][..]), (Lines::Two, &["HomeMacBook"; 2])] {
         s.window.nova.act(|d| d.show_lines(lines));
         s.run(100.0);
         assert_eq!(s.each(".session .works-in"), says);
     }
 }
 
-/// A session in no project has nothing before its computer, which then begins the line, also under the pointer. Beside a
-/// project the computer ends it.
+/// The folder begins the line and the computer ends it, in a project as in none.
 #[test]
-fn the_computer_begins_the_line_where_no_project_does() {
+fn the_computer_ends_the_line_beside_every_folder() {
     let mut s = Screen::new();
     two(&mut s);
     third_in_shop(&mut s);
@@ -438,19 +437,10 @@ fn the_computer_begins_the_line_where_no_project_does() {
     s.still("list-both");
     let mut seen = [0, 0];
     for row in s.all(".session") {
-        let [name, end, far] = [".name", ".end", ".far"].map(|it| s.part(row, it));
-        let [name, end, at] = [name, end, far].map(|it| s.rect(it));
-        let shop = s.window.ui.text_content(row).contains("Shop");
-        seen[usize::from(shop)] += 1;
-        if shop {
-            assert!((at[0] + at[2] - end[0] - end[2]).abs() < 0.6, "beside a project it ends the line: {at:?} {end:?}");
-        } else {
-            assert!((at[0] - name[0]).abs() < 0.6, "it begins where the name does: {at:?} {name:?}");
-            s.over(row);
-            s.run(300.0);
-            let part = s.window.ui.node(far).style().computed.number(stencil_ui::css::Property::Opacity);
-            assert_eq!(part, Some(1.0), "nothing comes over it, so it stays");
-        }
+        let [name, folder, end, far] = [".name", ".where-it-works", ".end", ".far"].map(|it| s.rect(s.part(row, it)));
+        seen[usize::from(s.window.ui.text_content(row).contains("Shop"))] += 1;
+        assert!((folder[0] - name[0]).abs() < 0.6, "it begins where the name does: {folder:?} {name:?}");
+        assert!((far[0] + far[2] - end[0] - end[2]).abs() < 0.6, "it ends the line: {far:?} {end:?}");
     }
     assert_eq!(seen, [2, 1]);
 }
@@ -1476,7 +1466,7 @@ fn a_row_that_is_my_turn_says_the_thing_itself_and_is_one_line_once_it_is_read()
     s.until("it was read", |s| s.all(".session.ready").is_empty());
     s.over_nothing();
     s.run(400.0);
-    assert_eq!(mine(&s, all[3], ".works-in"), mine(&s, all[3], ".far-name"));
+    assert_eq!(mine(&s, all[3], ".works-in"), format!("Home{}", mine(&s, all[3], ".far-name")));
     assert!(!mine(&s, all[3], ".end").is_empty());
     // With three lines the project is there all the time, and a word when the person has to come. What it does is not in the list.
     s.window.nova.act(|d| d.set("lines", "3"));
@@ -1485,7 +1475,8 @@ fn a_row_that_is_my_turn_says_the_thing_itself_and_is_one_line_once_it_is_read()
     // "Needs you" in the list and over the box, and the word for what is done is the owner's: "not just an icon" (#730).
     assert_eq!([all[0], all[2], all[3]].map(word), ["Needs you", "Failed", ""]);
     assert!(
-        all.iter().all(|id| !mine(&s, *id, "").contains("prices.csv") && mine(&s, *id, ".where-it-works").is_empty())
+        all.iter()
+            .all(|id| !mine(&s, *id, "").contains("prices.csv") && mine(&s, *id, ".works-in").starts_with("Home"))
     );
 }
 
@@ -2376,7 +2367,7 @@ fn a_tile_says_who_it_is_soon_and_settings_make_it_slim_and_whole() {
     assert!(s.all("#about").is_empty(), "not while it only passes");
     s.run(100.0);
     assert!(!s.says(".about-name").is_empty() && named.starts_with(&s.says(".about-name")), "{named}");
-    assert_eq!(s.each(".about-says")[..2], ["No project", "MacBook Pro"], "what a tile leaves out");
+    assert_eq!(s.each(".about-says")[..2], ["Home", "MacBook Pro"], "what a tile leaves out");
     let card = s.rect(s.one("#about"));
     assert!(card[0] >= crate::panes::SLIM, "beside the tiles: {card:?}");
     s.press_with(tile, PointerButton::Secondary);
