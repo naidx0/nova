@@ -294,8 +294,7 @@ fn over_the_box_each_has_the_sign_that_it_has_in_the_talk() {
         let (to, _) = w.puts(What::Helper, name);
         let id = nova_model::ErrandId(w.all[0].id());
         let state = nova_model::Stands::AtIt;
-        let it =
-            nova_model::Errand { id, rev: 0, what: name.into(), thing: Some(to), state, made: now, touched: now };
+        let it = nova_model::Errand { id, rev: 0, what: name.into(), thing: Some(to), state, made: now, touched: now };
         w.all[0].write(vec![nova_model::Row::Errand(it)], vec![]);
     }
     w.says("Two are on it.");

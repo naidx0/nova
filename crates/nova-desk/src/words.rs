@@ -1490,6 +1490,12 @@ impl Ends {
         format!("{of}{} done", many(self.all, "helper", "helpers"))
     }
 
+    /// The same of what Nova gave away: "2 tasks done", "1 of 2 tasks done"
+    pub fn tasks(self) -> String {
+        let of = if self.done() < self.all { format!("{} of ", self.done()) } else { String::new() };
+        format!("{of}{} done", many(self.all, "task", "tasks"))
+    }
+
     /// "1 failed"
     pub fn broke(self) -> Option<String> {
         (self.failed > 0).then(|| format!("{} {FAILED}", self.failed))
