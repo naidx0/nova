@@ -3,7 +3,7 @@
 
 use crate::{Button, Card, Desk, Need, Press, Shows, Sign, View, came::Id, words};
 use nova_model::{
-    Answer, Decision, Does, Mark, Ms, ThingId, Tool,
+    Answer, Decision, Does, Ms, ThingId, Tool,
     brain::{self, DoTalk},
 };
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -188,10 +188,11 @@ impl Desk {
     /// All that could reach the person now, and since when. In their order, the newest of a kind first.
     pub fn tells(&self) -> Vec<(About, Ms)> {
         let needs = self.needs().iter().filter_map(|it| Some((About::Need(*it), self.need_since(*it)?)));
-        let done = self.awake().filter(|it| it.mark == Mark::Fresh && it.is_thread() && it.from.is_none());
+        // Asked in every picture, so nobody goes through all that is open for it.
+        let done = self.rows.fresh().map(|it| (About::Done(it.id), it.touched));
         needs
             .chain(self.waiting().map(|it| (About::Talk(it.id), it.at)))
-            .chain(done.map(|it| (About::Done(it.id), it.touched)))
+            .chain(done)
             .collect()
     }
 
