@@ -626,6 +626,7 @@ def main():
     ask.add_argument("--afar", action="store_true", help="how it is seen over Remote Desktop (afar.py)")
     ask.add_argument("--grows", action="store_true")
     ask.add_argument("--scrolls", action="store_true")
+    ask.add_argument("--at-work", action="store_true", help="with --scrolls: only beside four agents that write")
     ask.add_argument("--streams", action="store_true")
     ask.add_argument("--draws", action="store_true")
     ask.add_argument("--opens", action="store_true")
@@ -678,7 +679,7 @@ def main():
             return opens.by_turns(programs, min(ask.rounds, 8))
         if ask.scrolls:
             import scrolls_windows
-            return scrolls_windows.scrolls(programs, ask.rounds, room, out)
+            return scrolls_windows.scrolls(programs, ask.rounds, room, out, ask.at_work)
         if ask.holds:
             for it in programs:
                 print(f"\n== {it.name}")
