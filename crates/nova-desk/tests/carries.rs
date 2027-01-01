@@ -8,7 +8,7 @@ use nova_desk::{
     carry::{Carrying, Fits, Head, Is, Next},
 };
 use nova_model::{
-    carry::{AskCarry, Beside, Carried, Carries, Coming, Ticked},
+    carry::{AskCarry, Beside, Carried, Carries, Coming, Stays, Swapped, Ticked},
     servers::{AskServer, DoServer, Login, Plugin, Reach, Works},
     *,
 };
@@ -937,4 +937,170 @@ fn the_engine_here_hears_which_settings_and_extensions_there_are() {
     assert!(two.asked().is_empty());
     two.new_engine();
     assert!(matches!(&two.asked()[..], [AskCarry::Has(all)] if all.len() == 3));
+}
+
+/// Both have it, and the two are not the same: changed here and there so many hours ago. None: nobody knows when.
+fn differ(here: Carried, there: Carried, now: i64, hours: [Option<i64>; 2]) -> Coming {
+    let at = hours.map(|it| it.map(|it| now - it * 3_600_000));
+    let here = Carried { at: at[0], stamp: Uuid::now_v7(), ..here };
+    Coming {
+        it: Carried { at: at[1], stamp: Uuid::now_v7(), ..there },
+        beside: Beside::Other(at[0]),
+        here: Some(here),
+        decided: false,
+    }
+}
+
+fn twice(it: Carried, now: i64, hours: [Option<i64>; 2]) -> Coming {
+    differ(it.clone(), it, now, hours)
+}
+
+/// What the engine was asked to do with each that both have.
+fn sides(asked: Vec<AskCarry>) -> Vec<(String, Stays)> {
+    let brings = |it| if let AskCarry::Bring { all, .. } = it { all } else { vec![] };
+    let all = asked.into_iter().flat_map(brings);
+    all.filter_map(|it| Some((it.key, it.over?.stays))).collect()
+}
+
+fn why(two: &Two, key: &str, stays: Option<Stays>) -> String {
+    let line = two.now().lines().iter().find(|it| it.it.key == key).unwrap();
+    two.app.desk.carry_why(line, stays.unwrap_or(line.stays))
+}
+
+/// The line says how many differ, each has a proposal with its reason by the one rule, and one press takes all of them. What
+/// was replaced comes back with one press, at the computer where it was, and the two are not offered again.
+#[test]
+fn what_differs_is_counted_has_a_proposal_and_goes_with_the_one_press() {
+    let mut two = Two::new();
+    let now = two.app.now;
+    let all = || {
+        vec![
+            missing(carried(Carries::Skill, "stock")),
+            twice(carried(Carries::Skill, "tea"), now, [Some(72), Some(0)]),
+            differ(setting("frame", "night"), setting("frame", "black"), now, [Some(0), Some(72)]),
+            twice(carried(Carries::Plugin, "lint"), now, [None, Some(0)]),
+        ]
+    };
+    two.looks(all());
+    assert_eq!(two.line(), ("1 only on Studio, 3 different".into(), Some(Next::Sync)));
+    assert_eq!(two.now().heads()[0].0, Head::Different);
+    assert_eq!(why(&two, "tea", None), "Newer, changed today");
+    assert_eq!(why(&two, "frame", None), "Newer, changed today");
+    assert_eq!(why(&two, "lint", None), "Age unknown, both stay");
+    assert_eq!(why(&two, "tea", Some(Stays::Here)), "Your choice");
+    assert_eq!(why(&two, "tea", Some(Stays::Both)), "Both stay");
+    let side = |key: &str| two.app.desk.carry_sides(two.now().lines().iter().find(|it| it.it.key == key).unwrap());
+    assert_eq!(side("frame"), ["Night", "Black"]);
+    assert_eq!(side("lint"), ["Age unknown", "Changed today"]);
+
+    two.asked();
+    two.brings();
+    two.rest();
+    let mut went = sides(two.asked());
+    went.sort_by(|a, b| a.0.cmp(&b.0));
+    let want = [("frame", Stays::Here), ("lint", Stays::Both), ("tea", Stays::There)];
+    assert_eq!(went, want.map(|it| (it.0.to_owned(), it.1)));
+    assert_eq!(two.line(), ("stock and tea came from Studio, Theme went there".into(), Some(Next::Back)));
+    assert_eq!(two.app.desk.setting("frame").unwrap().now, "night", "what stays here is not touched");
+
+    // Also after a start of the window.
+    two.app.close_and_open(&mut two.all);
+    two.rest();
+    two.app.notes.clear();
+    let road = two.app.road(1);
+    assert_eq!(two.app.desk.carried(&road), Some(3), "both stayed of one, so nothing of it goes back");
+    two.app.desk.carry_back(&road, &[]);
+    two.rest();
+    let undo = two.asked().into_iter().find_map(|it| match it {
+        AskCarry::Undo { here, there, .. } => Some((here.len(), there.len())),
+        _ => None,
+    });
+    assert_eq!(undo, Some((1, 1)));
+    assert!(two.app.notes.contains(&"Theme and tea are as before.".to_owned()), "{:?}", two.app.notes);
+    assert_eq!(two.app.desk.carried(&road), None);
+}
+
+/// Where the proposal is that both stay there is nothing to press for, and one still can choose. What one left stays left.
+#[test]
+fn where_nobody_knows_which_is_newer_one_only_chooses() {
+    let mut two = Two::new();
+    let now = two.app.now;
+    let all = || vec![twice(carried(Carries::Skill, "tea"), now, [None, None])];
+    two.looks(all());
+    assert_eq!(two.line(), ("1 different on Studio".into(), None));
+    let tea = two.now().lines()[0].tick();
+    let road = two.app.road(1);
+    two.app.desk.carry_leaves(&road, vec![tea]);
+    assert_eq!(two.line(), (String::new(), None));
+    two.rest();
+    assert_eq!(sides(two.asked()), [("tea".to_owned(), Stays::Both)]);
+    // The engines remember it, and say so with the next look.
+    two.looks(all().into_iter().map(|it| Coming { decided: true, ..it }).collect());
+    assert_eq!(two.line(), (String::new(), None));
+    assert_eq!(why(&two, "tea", None), "Both stay");
+    // Whoever thinks better of it takes one of them all the same.
+    let mut tea = two.now().lines()[0].tick();
+    tea.over.as_mut().unwrap().stays = Stays::There;
+    two.app.desk.carry_bring(&road, Some(&[tea]));
+    two.rest();
+    assert_eq!(two.line(), ("tea came from Studio".into(), Some(Next::Back)));
+}
+
+/// No press for many lets agents do more, whichever of the two would stay.
+#[test]
+fn a_setting_with_which_agents_may_do_more_is_no_difference_to_settle() {
+    let mut two = Two::new();
+    let now = two.app.now;
+    for (here, there) in [("on", "off"), ("off", "on")] {
+        two.looks(vec![differ(setting("visits", here), setting("visits", there), now, [Some(9), Some(1)])]);
+        assert_eq!(two.line(), (String::new(), None), "{here}");
+        two.picks(&["visits"]);
+        two.rest();
+        assert!(sides(two.asked()).is_empty());
+    }
+}
+
+/// What another computer changed here is said here, with the way back. A setting is set by the window, and never one with which
+/// agents may do more, whatever that computer says.
+#[test]
+fn what_another_computer_changed_here_is_said_and_goes_back_from_here() {
+    let mut two = Two::new();
+    let now = two.app.now;
+    let one = |key: &str, kind, sets: Option<&str>, at| Swapped {
+        id: Uuid::now_v7(),
+        kind,
+        key: key.into(),
+        name: key.into(),
+        at,
+        by: Some("Studio".into()),
+        sets: sets.map(Into::into),
+    };
+    two.all[MAC].carry_swaps = vec![
+        one("tea", Carries::Skill, None, now),
+        one("frame", Carries::Setting, Some("black"), now),
+        one("visits", Carries::Setting, Some("on"), now),
+        one("old", Carries::Skill, None, now - 25 * 3_600_000),
+    ];
+    let may = two.app.desk.setting("visits").unwrap().now;
+    two.app.desk.carry_extensions(vec![]);
+    two.app.close_and_open(&mut two.all);
+    two.app.desk.carry_extensions(vec![]);
+    two.rest();
+    assert_eq!(two.app.desk.setting("frame").unwrap().now, "black");
+    assert_eq!(two.app.desk.setting("visits").unwrap().now, may);
+    let said = two.app.desk.carry_changed();
+    assert_eq!((said.len(), &*said[0].0), (1, "Studio"));
+    assert!(said[0].1.starts_with("Studio changed tea, Theme and "), "{said:?}");
+    // First what it is now, and then that it is set.
+    let asked = two.asked();
+    let set = asked.iter().position(|it| matches!(it, AskCarry::Set(all) if all.len() == 2)).expect("it is set");
+    let has = |it: &AskCarry| matches!(it, AskCarry::Has(all) if all.iter().any(|it| it.key == "frame" && it.value.as_deref() == Some("black")));
+    assert!(asked[..set].iter().any(has), "{asked:?}");
+    two.app.desk.carry_changed_back("Studio");
+    two.rest();
+    assert!(
+        two.asked()
+            .iter()
+            .any(|it| matches!(it, AskCarry::Undo { here, there, .. } if here.len() == 3 && there.is_empty()))
+    );
 }
