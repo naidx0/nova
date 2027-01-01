@@ -1,4 +1,4 @@
-use crate::{Growing, News, PAGE, PLACES, Result, SHORT, column, json, no, streams};
+use crate::{Growing, LONG, News, PLACES, Result, SHORT, column, json, no, streams};
 use nova_model::{
     AskState, Body, CallState, Decision, Gone, InRow, Item, ItemId, Kind, Ms, NoCode, Rev, RoomId, Row, RunId, Sent,
     Thing, ThingId, Workspace, WorkspaceId, of_account,
@@ -381,7 +381,7 @@ impl Write<'_> {
     fn keep_item(&mut self, item: &Item) -> Result<()> {
         let key = save(&self.db, item)?;
         match looked_for(&item.body) {
-            Some(text) if text.len() >= PAGE => {
+            Some(text) if text.len() >= LONG => {
                 self.db.prepare_cached("DELETE FROM words_wait WHERE key = ?")?.execute([key])?;
                 index(&self.db, key, text)?;
             }

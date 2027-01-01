@@ -86,7 +86,7 @@ async fn at_rest_it_goes_at_once_and_the_talk_goes_on_in_the_next() {
     assert!(w.notes(thing).is_empty(), "{:?}", w.notes(thing));
 }
 
-/// An older one would know nothing of what still waits for the index.
+/// An older one that comes after it has nothing to put into the index at its start.
 #[tokio::test]
 async fn all_that_was_said_is_in_the_index_before_it_goes() {
     let (folder, mut host, mut w, thing) = desk().await;

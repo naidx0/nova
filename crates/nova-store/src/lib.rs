@@ -62,9 +62,11 @@ const COMES: i64 = -1;
 const LOG: i64 = 4 << 20;
 /// SQLite's own number: with so many pages in the log, whoever writes moves them into the file.
 const USUAL: i32 = 1_000;
-/// A text of so many letters fills about a page of the index of the search, and so do shorter ones together. With less at once as
-/// many pages are written again and again, and while more go in everybody else waits longer.
-pub const PAGE: usize = 4_000;
+/// Once texts of so many letters wait for the index of the search they go in together. With less at once it writes as many pages
+/// again and again. With more they would need a second page of the file while they wait, and that is written with each of them.
+pub const PAGE: usize = 2_800;
+/// A text of so many letters goes in by itself and at once: beside the others it would not fit into that page.
+const LONG: usize = 1_000;
 /// A shorter text counts as one of so many letters, because it is read by itself.
 const SHORT: usize = 250;
 const FULL: &str = "The disk is full, so Nova could not save. Make some room and try again.";
