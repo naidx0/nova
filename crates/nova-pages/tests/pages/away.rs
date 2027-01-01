@@ -666,3 +666,26 @@ pub const ALL: &[(&str, fn())] = &[
     ),
     ("the_three_used_last_are_three_of_all_windows", the_three_used_last_are_three_of_all_windows),
 ];
+
+/// What Windows showed until now where a page does not come. `NOVA_PICTURES=<folder>`.
+#[cfg(windows)]
+#[test]
+#[ignore = "a picture to look at"]
+fn picture_of_what_the_engine_shows_for_a_page_that_does_not_come() {
+    let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) else { return };
+    std::fs::create_dir_all(&folder).expect("a folder");
+    let (_data, w) = crate::world();
+    let room = crate::world::Room::new(w.window);
+    let page = w.open_as(Profile::Mine, "/me");
+    w.pages.place(page, room.place([0, 0, 2288, 1500], 2.0, false));
+    w.clear();
+    w.pages.go(page, "https://orchard.example/plums");
+    w.until("its end", || w.heard(page, |n| matches!(n, News::Loaded { ok: false })));
+    w.wait(std::time::Duration::from_secs(2));
+    let still = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let to = still.clone();
+    w.pages.still(page, move |jpeg| *to.borrow_mut() = Some(jpeg));
+    w.until("its picture", || still.borrow().is_some());
+    std::fs::write(folder.join("engine.jpg"), still.take().flatten().expect("a picture")).expect("it is written");
+    eprintln!("heard {:?}", w.news.borrow());
+}
