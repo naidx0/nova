@@ -299,13 +299,9 @@ pub fn news(nova: &mut Nova) {
 
 /// The newest that is known: what one of the computers of the person has, or what is ready here.
 pub(super) fn newest(nova: &Nova) -> Version {
-    if let Line::Ready(ready) = nova.see::<Said>().line { ready.max(newest_there(nova)) } else { newest_there(nova) }
-}
-
-/// What one of them has already, or this one.
-fn newest_there(nova: &Nova) -> Version {
+    let ready = if let Line::Ready(ready) = nova.see::<Said>().line { Some(ready) } else { None };
     let all = nova.desk.own_computers().into_iter().filter_map(|(_, it)| it.version?.parse::<Version>().ok());
-    all.fold(place::mine(), Version::max)
+    all.chain(ready).fold(place::mine(), Version::max)
 }
 
 /// Another computer that is not on the newest that is known.
@@ -313,14 +309,12 @@ pub(super) struct Behind {
     pub name: String,
     pub road: String,
     pub here: bool,
-    /// It has an older one than another computer, and not only than the one that is ready.
-    pub older: bool,
     /// The two no longer understand each other.
     pub strange: bool,
 }
 
 fn behind(nova: &Nova) -> Vec<Behind> {
-    let (there, newest) = (newest_there(nova), newest(nova));
+    let newest = newest(nova);
     let is_older = |it: &str, than: Version| beside(it, &than.whole()) == Beside::Older;
     let all = nova.desk.own_computers().into_iter();
     all.filter_map(|(_, it)| {
@@ -330,7 +324,6 @@ fn behind(nova: &Nova) -> Vec<Behind> {
             name: it.name.into(),
             road: road.into(),
             here: it.reach != Reach::Away || it.strange,
-            older: is_older(theirs, there),
             strange: it.strange,
         })
     })
@@ -393,74 +386,56 @@ fn does(nova: &mut Nova, road: &str, what: Does) {
     news(nova);
 }
 
-/// What stands there before the press: what is so, what happens where, and the button.
+/// What stands over the lines of two or more before the press: what is so, what happens, and the button.
 pub(super) struct Offer {
     pub words: String,
     pub under: String,
     pub button: &'static str,
 }
 
-pub(super) fn offer(all: &[Behind], this: bool, many: usize) -> Option<Offer> {
-    let names = |which: &dyn Fn(&Behind) -> bool| {
-        let names: Vec<_> = all.iter().filter(|it| which(it)).map(|it| it.name.clone()).collect();
-        if names.len() > 3 { format!("{} computers", names.len()) } else { words::and(names) }
+/// Which they are is said in the line of each.
+pub(super) fn offer(all: &[Behind], this: bool, many: usize) -> Offer {
+    let older = all.len() + usize::from(this);
+    let strange: Vec<_> = all.iter().filter(|it| it.strange).map(|it| it.name.clone()).collect();
+    let (who, button) = match (older == many, many) {
+        (true, 2) => ("Both".into(), "Update both"),
+        (true, _) => ("All".into(), "Update all"),
+        _ => (older.to_string(), "Update them"),
     };
-    let one = all.len() == 1;
-    let words = if all.is_empty() {
-        return None;
-    } else if all.iter().any(|it| it.strange) {
-        format!("The Nova on {} does not fit this one", names(&|it| it.strange))
-    } else if all.iter().all(|it| it.older) {
-        format!("{} {} an older Nova", names(&|_| true), if one { "has" } else { "have" })
+    let words = if strange.is_empty() {
+        format!("{who} computers have an older Nova")
     } else {
-        format!("{} {} the update, too", names(&|_| true), if one { "needs" } else { "need" })
+        format!("The Nova on {} does not fit this one", words::and(strange))
     };
     let later = all.iter().filter(|it| !it.here).count();
     let mut under = match later {
-        0 if one => "It gets the newest now".into(),
-        0 => "They get the newest now".into(),
-        _ if one => "It gets the newest when it is back".into(),
-        later if later == all.len() => "They get the newest when they are back".into(),
-        later => {
-            let back = if later == 1 { "it is" } else { "they are" };
-            format!("They get the newest now, {} when {back} back", names(&|it| !it.here))
-        }
+        0 => "They get the newest now".to_owned(),
+        later if later == older => "They get the newest when they are back".into(),
+        _ => "They get the newest now, or when they are back".into(),
     };
     if this {
         under += ". This computer goes last";
     }
-    let button = match (this, many) {
-        (true, ..=2) => "Update both",
-        (true, _) => "Update all",
-        (false, _) if one => "Update it",
-        (false, _) => "Update them",
-    };
-    Some(Offer { words, under, button })
+    Offer { words, under, button }
 }
 
-/// The same when this one is older than another of them.
-fn offer_here(all: &[Behind], many: usize) -> Offer {
-    if all.is_empty() {
-        let (words, under) = ("This computer has an older Nova".into(), "It gets the newest now".into());
-        return Offer { words, under, button: "Update it" };
+/// Of the one that is older, in its own line: what its press cannot do at once.
+fn alone(it: &Behind) -> Option<&'static str> {
+    match (it.here, it.strange) {
+        (false, _) => Some("Gets the newest when it is back"),
+        (_, true) => Some("Does not fit this one"),
+        _ => None,
     }
-    let names = if all.len() > 2 {
-        format!("{} computers", all.len())
-    } else {
-        all.iter().map(|it| it.name.as_str()).collect::<Vec<_>>().join(", ")
-    };
-    let it = offer(all, true, many);
-    Offer {
-        words: format!("{names} and this computer have an older Nova"),
-        under: it.map(|it| it.under).unwrap_or_default(),
-        button: if many > 2 && all.len() + 1 == many {
-            "Update all"
-        } else if all.len() == 1 {
-            "Update both"
-        } else {
-            "Update them"
-        },
-    }
+}
+
+/// The same press in the line of this computer, when only this one is older than another of them.
+pub(super) fn is_for_this(nova: &Nova) -> bool {
+    let all = behind(nova);
+    all.is_empty() && is_behind(nova) && takes_part(nova, &all)
+}
+
+pub(super) fn button(doc: &mut Document, at: NodeId, words: &str) -> NodeId {
+    ui!(retain doc, at => <button id="update-all" class="act" on:click={press(begins)}>{words}</button>)
 }
 
 /// What another computer has: "Nova 0.0.13", and behind it how that is beside the newest, when they differ.
@@ -579,13 +554,10 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let looked = matches!(said.look, Look::Looked(_)) || matches!(said.line, Line::Ready(_));
     // One that cannot be told is not offered once more.
     let left: Vec<_> = all.into_iter().filter(|it| !runs.iter().any(|run| run.0 == it.road && run.2)).collect();
-    let (this, many) = (takes_part(nova, &left), others.len() + 1);
-    let offer = match (last, this && is_behind(nova)) {
-        (true, _) => None,
-        (_, true) if !left.iter().any(|it| it.strange) => Some(offer_here(&left, many)),
-        _ => offer(&left, this, many),
-    };
-    let well = alike && offer.is_none() && !others.is_empty() && newest == mine;
+    let this = takes_part(nova, &left);
+    let one = if let ([one], false) = (&left[..], this || last) { Some(one) } else { None };
+    let offer = (left.len() + usize::from(this) > 1 && !left.is_empty() && !last).then(|| offer(&left, this, others.len() + 1));
+    let well = alike && left.is_empty() && !others.is_empty() && newest == mine;
     let lines: Vec<_> = others
         .iter()
         .enumerate()
@@ -596,6 +568,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                 it.road.map_or_else(|| n.to_string(), Into::into),
                 it.name,
                 has(it.version, away, newest, looked, alike),
+                one.filter(|one| it.road == Some(one.road.as_str())),
                 run,
             )
         })
@@ -606,15 +579,17 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
             for it in offer, key = it.button {
                 <div class="settings-line settings-told">
                     <span>{&it.words}<span class="settings-about">{&it.under}</span></span>
-                    <button id="update-all" class="act" on:click={press(begins)}>{it.button}</button>
+                    {|doc: &mut Document, at| button(doc, at, it.button)}
                 </div>
             }
-            for (road, name, has, run) in lines, key = road.clone() {
+            for (road, name, has, older, run) in lines, key = road.clone() {
                 <div class="settings-line settings-told update-one" class:update-runs={run.is_some()}>
                     <span>{name}<span class="settings-about update-has">{&has}</span>
+                        if let Some(words) = older.and_then(alone) { <span class="settings-about update-then">{words}</span> }
                         if let Some((_, it, _)) = run { <span class="settings-about update-state" title={it.tip.clone()}>{&it.words}</span> }
                     </span>
                     for what in run.and_then(|it| it.1.does), key = what.word() { <button class="act update-other" on:click={press({ let road = road.clone(); move |n| does(n, &road, what) })}>{what.word()}</button> }
+                    if older.is_some() { {|doc: &mut Document, at| button(doc, at, "Update it")} }
                 </div>
             }
             if last { <div class="settings-line settings-told update-last"><span>"This computer"<span class="settings-about">"Goes last"</span></span></div> }

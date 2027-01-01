@@ -313,7 +313,12 @@ fn the_list_offers_them_until_one_came_or_it_was_closed() {
 #[test]
 #[ignore = "pictures to look at"]
 fn pictures_of_the_ways_to_old_sessions() {
-    let mut s = Screen::new();
+    // With the agents that people have.
+    let mut s = Screen::with(|data| {
+        crate::pages::second_hour_tests::desk(data);
+        let plays = r#"{"What sold best in autumn?": "say Green tea, with 214 cups a day."}"#;
+        std::fs::write(data.join("plays.json"), plays).unwrap();
+    });
     let home = s.folder().to_owned();
     for (n, said) in
         ["Mend the checkout", "Paint the door of the shop", "Write the letter to all customers"].iter().enumerate()
@@ -332,7 +337,7 @@ fn pictures_of_the_ways_to_old_sessions() {
         s.run(300.);
     };
     both(&mut s, "first");
-    s.say("say In Nova");
+    s.say("What sold best in autumn?");
     s.until("the list", |s| !s.all("#list-more").is_empty());
     s.run(600.);
     both(&mut s, "list");

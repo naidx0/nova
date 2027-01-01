@@ -92,6 +92,8 @@ pub struct Item<'a> {
     /// No row of this list has a sign, so the words begin at the edge.
     pub bare: bool,
     pub title: String,
+    /// The whole title is under the pointer.
+    pub tips: bool,
     /// It needs nothing, or is off.
     pub dim: bool,
     /// One grey word or two behind it.
@@ -147,7 +149,7 @@ pub fn draw(doc: &mut Document, at: NodeId, page: &Page, row: At, it: &Item) -> 
                             <span class="entry-sign">if let Some(sign) = &it.sign { <span>{|doc: &mut Document, at| sign(doc, at)}</span> }</span>
                         }
                         <span class="entry-words">
-                            <span class="entry-title" class:dim={it.dim} class:fades={!open}>{&it.title}</span>
+                            <span class="entry-title" title={it.tips.then(|| it.title.clone())} class:dim={it.dim} class:fades={!open}>{&it.title}</span>
                             if !it.about.is_empty() { <span class="entry-about" class:fades={!open} class:asks={it.calls}>{&it.about}</span> }
                         </span>
                     </button>
