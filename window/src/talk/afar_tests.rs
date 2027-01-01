@@ -535,7 +535,7 @@ fn film_of_what_an_agent_saw_on_another_computer() {
 fn shows(a: &mut Afar, urls: &[&str]) {
     a.put(ItemId::new(), Body::Words { text: String::new(), done: true });
     let mut it = serde_json::to_value(a.all.pop().unwrap()).unwrap();
-    it["made"] = serde_json::json!({ "urls": urls });
+    it["body"]["words"]["made"] = serde_json::json!({ "urls": urls });
     a.all.push(serde_json::from_value(it).unwrap());
     a.hears(false);
 }
@@ -551,7 +551,19 @@ fn what_an_agent_shows_on_another_computer_is_a_card_while_it_works() {
     a.hears(false);
     assert_eq!((a.s.each(".made-name"), a.s.all(".row-made").len()), (vec!["tea.png".to_owned()], 1));
     a.s.press(".made-go");
-    a.s.until("its place", |s| s.says(".file-size").contains("On the way"));
+    // Its computer says first which file that is.
+    let (id, it) = (far::tests::opening(&a.s), png(400, 300));
+    let gives = |a: &mut Afar, id: u64, to: usize| {
+        let (path, piece) = (r"C:\shop\target\tea.png".into(), BASE64_STANDARD.encode(&it[..to]));
+        a.answers(id, Ok(Got::File(FilePiece { path, written: 7, size: it.len() as u64, at: 0, piece })));
+    };
+    gives(&mut a, id, 0);
+    a.s.until("its place beside the talk", |s| !s.window.nova.desk.tools_of(a.talk).is_empty());
+    let page = a.s.window.nova.desk.tools_of(a.talk)[0];
+    a.s.until("a question", |s| far::waits(&s.window.nova, page).is_some());
+    let id = far::waits(&a.s.window.nova, page).unwrap();
+    gives(&mut a, id, it.len());
+    a.s.until("all of it", |s| s.says(".file-size") == "400 by 300");
 }
 
 /// For who looks at them.

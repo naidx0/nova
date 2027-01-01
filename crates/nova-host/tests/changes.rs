@@ -576,7 +576,8 @@ async fn what_a_turn_showed_is_under_its_end_however_that_comes() {
     w.until("its card", |w| cards(w, thing) == [["out/b.md"]]).await;
     engine.kill_and_start();
     w.until("the host is back", |w| w.starts.len() == 2).await;
-    w.ended(thing, 2).await;
+    // Its agent goes on then, and that is a turn of its own, which may be over before one looks.
+    w.until("the end of what was cut off", |w| w.ends(thing).len() >= 2).await;
     assert_eq!((made(&w, thing, 1), cards(&w, thing).len()), (vec!["out/b.md".to_owned()], 0));
 }
 

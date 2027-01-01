@@ -827,7 +827,9 @@ fn what_is_shown_while_the_agent_works_stands_there_as_a_card_and_then_under_its
     assert_eq!(s.window.nova.desk.running().len(), 1, "it still works");
     assert_eq!((s.each(".made-name"), s.all(".row-made").len()), (vec!["report.md".to_owned()], 1));
     // It stands where the agent speaks of it.
-    let words = s.all(".row-answer").into_iter().find(|it| s.window.ui.text_content(*it).contains("I show")).unwrap();
+    // As long as it works these are the first line of its steps.
+    let words = s.all(".row-answer, .row-heads");
+    let words = words.into_iter().find(|it| s.window.ui.text_content(*it).contains("I show")).unwrap();
     let (words, card) = (s.rect(words), s.rect(s.one(".row-made")));
     assert!(card[1] >= words[1] + words[3] - 0.5 && card[1] < words[1] + words[3] + 40.0, "{card:?} under {words:?}");
     go(&s, "one");
@@ -1254,14 +1256,17 @@ fn pictures_of_what_is_shown_at_work() {
         (
             "three",
             format!(
-                "{makes}\nquiet report.md # The shop in winter\nquiet chart.svg {CHART}\n\
+                "{makes}\n\
                  say The first draft stands: [the page]({page}). The [report](report.md) and the [chart](chart.svg) are in it."
             ),
             3,
         ),
         ("opened", format!("{makes}\nsay I show it to you.\ntool open {{\"what\":\"{page}\"}}"), 1),
     ] {
-        let (mut s, _) = talk("It stands in [pay.ts](pay.ts): two coins.", &[("pay.ts", b"let tea = 2;")]);
+        let (mut s, _) = talk(
+            "It stands in [pay.ts](pay.ts): two coins.",
+            &[("pay.ts", b"let tea = 2;"), ("report.md", REPORT.as_bytes()), ("chart.svg", CHART.as_bytes())],
+        );
         s.say(&format!(
             "{shows}\nran npm test => ok\nran ls => ok\nsay I check the rest.\nran date => ok\nhold\nsay All is done."
         ));
