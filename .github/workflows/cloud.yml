@@ -32,7 +32,7 @@ jobs:
     strategy: { fail-fast: false, matrix: { include: "${{ fromJSON(needs.asks.outputs.jobs) }}" } }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.on }}
-    timeout-minutes: 90
+    timeout-minutes: 170
     steps:
       - run: git config --global core.autocrlf false; git config --global core.longpaths true
       - uses: actions/checkout@v5
@@ -91,7 +91,9 @@ jobs:
               before="${BASH_REMATCH[1]}" second="${BASH_REMATCH[3]:-$GITHUB_SHA}"
               git fetch -q --unshallow origin
               git checkout -q "$before"; build before; git checkout -q "$second"
-              exes+=("$RUNNER_TEMP/before.exe")
+              # Only on this branch: the version between the two stands beside them, in the same job.
+              git checkout -q a997ab370; build third; git checkout -q "$second"
+              exes+=("$RUNNER_TEMP/before.exe" "$RUNNER_TEMP/third.exe")
             else more="$ONLY"; fi
             build this
             # The program that measures is this commit's, whatever it measures.
