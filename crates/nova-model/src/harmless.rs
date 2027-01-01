@@ -206,7 +206,15 @@ pub fn only_opens(address: &str) -> bool {
     let ends = (path.len() > 1 || plain.contains('?'))
         && end.len() < LONG
         && end.first().is_some_and(|it| is(DOES_FIRST, it) || is(DOES_LAST, it));
-    is_web(address) && !ends && !parts.iter().any(told)
+    // `?action=follow`: what stands there is an order, whatever else the word can be.
+    let order = |it: &str| {
+        let Some((name, value)) = it.split_once('=') else { return false };
+        let value = words(&apart(value));
+        matches!(&*name.to_lowercase(), "action" | "act" | "do" | "op" | "cmd" | "task" | "method" | "_method")
+            && value.first().is_some_and(|it| is(DOES_FIRST, it) || is(DOES_LAST, it))
+    };
+    let orders = plain.split(['?', '#', '&', ';']).any(order);
+    is_web(address) && !ends && !orders && !parts.iter().any(told)
 }
 
 /// An address of the web, without a name and a password before its house, and written as a browser reads it.
@@ -288,7 +296,13 @@ pub fn carries(address: &str) -> bool {
     let (path, rest) = within.split_at(within.find(['?', '#']).unwrap_or(within.len()));
     let long = |all: &str, by: &[char], most: usize| plainly(all).split(by).any(|it| it.chars().count() >= most);
     let key = |it: &str| it.len() >= VALUE && has_key(&format!("https://a.example/{it}"));
-    long(rest, &['?', '#', '&', '=', ';'], VALUE) || long(path, &['/'], 80) || plainly(path).split('/').any(key)
+    // Cut into short ones it is the same.
+    let values = plainly(rest)
+        .split(['?', '#', '&', ';'])
+        .filter_map(|it| Some(it.split_once('=')?.1.chars().count()))
+        .sum::<usize>();
+    let many = values >= 2 * VALUE || plainly(path).chars().count() >= 100;
+    many || long(rest, &['?', '#', '&', '=', ';'], VALUE) || long(path, &['/'], 80) || plainly(path).split('/').any(key)
 }
 
 /// A key that was cut into short pieces: `8f-K2-Lq-9Z`.

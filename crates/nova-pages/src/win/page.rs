@@ -348,6 +348,8 @@ impl Page {
         self.signals(session);
         if session.is_empty() {
             self.watched.set(false);
+            // A new engine has another name for it. With the old one every document here would count as one within the page.
+            self.main.take();
             if self.shared.board().nobody.is_some() {
                 self.watches();
             }
