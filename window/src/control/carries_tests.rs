@@ -703,7 +703,8 @@ fn pictures_of_what_both_have_differently() {
     visits(&mut b, "2 only on Studio, 2 different");
     shots(&mut b, "night-1-line");
     goes_away(&mut b);
-    connects(&mut a, &sites[1].link());
+    a.window.nova.act(|d| d.ask_server(AskServer::Add { text: sites[1].link(), mail: false }));
+    a.until("the service of the other one", |s| s.window.nova.desk.servers().iter().any(|it| it.login.is_some()));
     visits(&mut b, "2 only on Studio, 3 different");
     for look in ["night", "black", "dusk"] {
         b.window.nova.act(|d| assert!(d.set("frame", look)));
