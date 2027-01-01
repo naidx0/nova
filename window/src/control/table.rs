@@ -733,7 +733,7 @@ impl Page {
     }
 
     /// The keys go on to the line after this one, or before it when it is the last.
-    fn passes(&mut self, d: &Desk, gone: Is) {
+    pub fn passes(&mut self, d: &Desk, gone: Is) {
         if self.here() != Some(gone) {
             return;
         }

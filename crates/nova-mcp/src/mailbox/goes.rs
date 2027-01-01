@@ -140,14 +140,15 @@ fn plain(name: &str) -> String {
     if name.is_empty() { "file".into() } else { name.into() }
 }
 
-/// The same name with a number, when there is one like it already.
-fn free(name: String, had: &mut HashSet<String>) -> String {
+/// The same name with a number, when there is one like it already. The disk knows which spellings are one name to it.
+fn free(name: String, had: &mut HashSet<String>, folder: &Path) -> String {
     let (stem, end) = match name.rfind('.').filter(|at| *at > 0) {
         Some(at) => name.split_at(at),
         None => (&*name, ""),
     };
     let more = (2..).map(|n| format!("{stem} {n}{end}"));
-    let new = std::iter::once(name.clone()).chain(more).find(|it| had.insert(it.to_lowercase()));
+    let new =
+        std::iter::once(name.clone()).chain(more).find(|it| had.insert(it.to_lowercase()) && !folder.join(it).exists());
     new.unwrap_or_default()
 }
 
@@ -216,7 +217,7 @@ impl Mailbox {
                 nameless += usize::from(part.content_id().is_none());
                 continue;
             };
-            let name = free(plain(name), &mut had);
+            let name = free(plain(name), &mut had, folder);
             let (path, bytes) = (folder.join(&name), part.decoded());
             fs::create_dir_all(folder).map_err(kept)?;
             fs::write(&path, &*bytes).map_err(kept)?;

@@ -39,6 +39,8 @@ struct Post {
     refuses: Vec<String>,
     /// So long it thinks about a letter before it takes it.
     thinks: Duration,
+    /// It says nothing of the head of a letter until it may.
+    holds: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -139,6 +141,10 @@ impl PostOffice {
 
     pub fn thinks(&self, long: Duration) {
         self.post().thinks = long;
+    }
+
+    pub fn holds(&self, holds: bool) {
+        self.post().holds = holds;
     }
 
     /// Whoever writes to this address hears that nobody lives there.
@@ -449,6 +455,9 @@ fn imap(mut wire: TcpStream, post: &Mutex<Post>) -> io::Result<()> {
             }
             write!(wire, "{tag} OK fetched\r\n")?;
         } else if let Some(rest) = what.strip_prefix("UID FETCH ") {
+            while rest.contains("PEEK[HEADER]") && lock(post).holds {
+                thread::sleep(Duration::from_millis(5));
+            }
             for number in rest.split(' ').next().unwrap_or_default().split(',') {
                 let at = number.parse::<usize>().unwrap_or(0).wrapping_sub(1);
                 let letter = lock(post).folder(&folder).get(at).cloned();

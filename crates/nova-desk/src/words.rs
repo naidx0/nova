@@ -249,6 +249,8 @@ pub(crate) fn did_not_arrive(computer: &str) -> String {
     format!("It did not go, the line{to} broke. Press Send again.")
 }
 
+pub(crate) const FIRST_ONE_WENT: &str = "The first one has gone, with the words before. These have not.";
+
 pub(crate) fn of_letter(it: &nova_model::wrote::Wrote, words: &str) -> String {
     let name = if it.says.subject.is_empty() { "Your letter" } else { &it.says.subject };
     format!("{name}: {words}")

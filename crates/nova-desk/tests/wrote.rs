@@ -531,3 +531,76 @@ fn the_address_that_comes_later_stands_in_the_box_unless_one_named_another() {
         assert_eq!(w.all[LAPTOP].wrote.as_ref().unwrap()[0].says, it.it.says);
     }
 }
+
+/// Send was pressed while its mailbox still says to whom it goes. It goes as soon as that is there, and only to whom one
+/// would think.
+#[test]
+fn a_press_on_send_waits_for_the_address() {
+    for how in ["goes", "says nothing", "undo", "breaks"] {
+        let mut w = World::new();
+        w.all[LAPTOP].mute = how == "says nothing";
+        let id = w.begins(Begins::Answer);
+        w.types(id, "Page four is right.");
+        assert!(w.app.desk.send_letter(id), "{how}: the press counts");
+        assert!(w.app.desk.letter(id).unwrap().is_soon() && w.app.desk.has_letter_going(), "{how}");
+        w.types(id, "Other words");
+        if how == "undo" {
+            w.app.desk.take_letter_back(id);
+        } else if how == "breaks" {
+            w.app.cut(&mut w.all, LAPTOP);
+        }
+        w.rest();
+        w.after(6_000);
+        let it = w.app.desk.letter(id).unwrap();
+        assert!(!it.is_soon(), "{how}");
+        assert_eq!(&*it.it.says.text, "Page four is right.", "{how}: what goes is what stood there");
+        let goes = how == "goes";
+        assert_eq!((matches!(it.it.stage, Stage::Holds(_)), w.sent()), (goes, usize::from(goes)), "{how}: {it:?}");
+        let said = w.app.notes.iter().any(|it| it.contains("has not gone"));
+        assert_eq!(said, matches!(how, "says nothing" | "breaks"), "{how}: {:?}", w.app.notes);
+    }
+}
+
+/// The first one went while the line was broken, and one wrote other words since. They are not called sent, and they are
+/// still here after the window was closed.
+#[test]
+fn words_written_after_a_letter_that_went_are_not_called_sent_and_stay() {
+    for closes in [false, true] {
+        let mut w = World::new();
+        let id = w.begins(Begins::Answer);
+        w.rest();
+        w.types(id, "Page four is right.");
+        w.after(1_000);
+        let says = w.app.desk.letter(id).unwrap().it.says.clone();
+        assert!(w.app.desk.send_letter(id));
+        w.app.cut(&mut w.all, LAPTOP);
+        w.all[LAPTOP].hears_letter(DoLetter::Send { id, says });
+        w.all[LAPTOP].letters_go();
+        let went = w.all[LAPTOP].wrote.replace(vec![]).unwrap();
+        w.types(id, "Page five is wrong, too.");
+        w.rest();
+        w.app.desk.look_at_came();
+        w.after(6_000);
+        assert_eq!(w.app.desk.letter(id).unwrap().it.stage, Stage::Unknown);
+        w.types(id, "Page five is wrong, and six.");
+        w.after(6_000);
+        assert_eq!(w.app.desk.letter(id).unwrap().wrong, "", "nothing new is known");
+        if closes {
+            w.app.close_and_open(&mut w.all);
+            w.rest();
+            w.app.desk.look_at_came();
+            w.after(6_000);
+        }
+        let it = w.app.desk.letter(id).unwrap();
+        assert_eq!((it.it.stage, &*it.it.says.text), (Stage::Unknown, "Page five is wrong, and six."), "{closes}");
+        w.all[LAPTOP].wrote = Some(went);
+        for _ in 0..2 {
+            assert!(w.app.desk.send_letter(id));
+            w.rest();
+            w.after(6_000);
+            let it = w.app.desk.letter(id).unwrap();
+            assert_eq!((it.is_draft(), &*it.it.says.text), (true, "Page five is wrong, and six."), "{it:?}");
+            assert!(it.wrong.contains("The first one has gone"), "{}", it.wrong);
+        }
+    }
+}
