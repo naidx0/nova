@@ -25,6 +25,8 @@ use crate::nova::Nova;
 use crate::press::{hand, press, rests, soon, taken};
 use crate::start::Icon;
 
+#[cfg(test)]
+pub mod at_press_tests;
 mod picks;
 #[cfg(test)]
 pub mod tests;
