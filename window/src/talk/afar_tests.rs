@@ -531,6 +531,57 @@ fn film_of_what_an_agent_saw_on_another_computer() {
     films(&mut a.s, 60);
 }
 
+/// What its agent shows, as the engine there writes it.
+fn shows(a: &mut Afar, urls: &[&str]) {
+    a.put(ItemId::new(), Body::Words { text: String::new(), done: true });
+    let mut it = serde_json::to_value(a.all.pop().unwrap()).unwrap();
+    it["made"] = serde_json::json!({ "urls": urls });
+    a.all.push(serde_json::from_value(it).unwrap());
+    a.hears(false);
+}
+
+const SHOWN: &str = "file:///C:/shop/target/tea.png";
+
+#[test]
+fn what_an_agent_shows_on_another_computer_is_a_card_while_it_works() {
+    let mut a = of(0, false, false);
+    a.put(ItemId::new(), Body::Words { text: "The first one is there.".into(), done: true });
+    shows(&mut a, &[SHOWN]);
+    a.put(ItemId::new(), Body::Words { text: "I draw the next.".into(), done: true });
+    a.hears(false);
+    assert_eq!((a.s.each(".made-name"), a.s.all(".row-made").len()), (vec!["tea.png".to_owned()], 1));
+    a.s.press(".made-go");
+    a.s.until("its place", |s| s.says(".file-size").contains("On the way"));
+}
+
+/// For who looks at them.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_what_an_agent_shows_on_another_computer() {
+    let takes = |s: &mut Screen, name: &str| {
+        for (look, wide, high) in
+            [("black", 1440.0, 900.0), ("black", 480.0, 800.0), ("night", 1440.0, 900.0), ("night", 480.0, 800.0)]
+        {
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            s.still_at(&format!("afar-{name}-{look}-{wide}"), wide, high);
+        }
+    };
+    let all = [SHOWN, "file:///C:/shop/target/proof/index.html"];
+    let mut a = of(0, false, false);
+    a.put(ItemId::new(), Body::Words { text: "The first ones are there.".into(), done: true });
+    shows(&mut a, &all);
+    a.put(ItemId::new(), Body::Words { text: "I draw the next.".into(), done: true });
+    a.hears(false);
+    takes(&mut a.s, "1-at-work");
+    let at = a.all.len() - 2;
+    a.all[at].body = Body::Words { text: String::new(), done: true };
+    a.put(ItemId::new(), Body::Words { text: "All is done.".into(), done: true });
+    let made = all.map(str::to_owned).to_vec();
+    a.put(ItemId::new(), Body::Ended(Ended { why: Why::Done, took: 34_000, made, ..Ended::default() }));
+    a.hears(true);
+    takes(&mut a.s, "2-ended");
+}
+
 /// For who looks at them.
 #[test]
 #[ignore = "pictures to look at"]
