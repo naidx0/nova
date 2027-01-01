@@ -65,6 +65,96 @@ pub const ALL: &[(&str, fn())] = &[
     ),
 ];
 
+/// Windows alone: the engine of a Mac asks Nova before it asks a site. A site is asked once for an address, and with the sign-in
+/// that counts there.
+#[cfg(windows)]
+#[test]
+fn a_page_of_an_agent_asks_before_it_goes() {
+    let (_data, w) = world();
+    let there = Site::new();
+    let mine = w.open_as(Profile::Mine, "/single");
+    w.until("the word", || w.heard(mine, |n| matches!(n, News::Signed { .. })));
+    w.pages.sites(vec![(site(&w), true), (format!("127.0.0.1:{}", there.port), false)]);
+    w.pages.may_use(w.agent, &format!("127.0.0.1:{}", there.port), false);
+    let asked = |site: &Site, way: &str| {
+        w.wait(Duration::from_millis(400));
+        let all: Vec<_> = site.asked().into_iter().filter(|it| it.contains(&format!("/asked-by?{way} "))).collect();
+        all.iter().filter_map(|it| it.rsplit(' ').next()).map(str::to_owned).collect::<Vec<_>>()
+    };
+    let ways = format!("/ways?{}", there.port);
+    let mut wrong = vec![];
+    for (way, does) in [
+        ("goto", format!("goto(\"{}\")", there.at("/asked-by?goto"))),
+        ("link", "press(\"Link\")".into()),
+        ("leads", "press(\"Sent on\")".into()),
+        ("form", "press(\"Send\")".into()),
+        ("itself", "press(\"By itself\")".into()),
+    ] {
+        let its = w.open_as(ACCOUNT, &ways);
+        let program = format!("{does}; waitFor({{ address: \"asked-by\" }}); return read(\"css=#who\")");
+        let said = w.does(its, &program);
+        let by = asked(&there, way);
+        // A form that was sent has its words before the name.
+        let once = by.len() == 1 && by[0].ends_with("nobody");
+        if said != "nobody" || !once {
+            wrong.push(format!("{way}: {said}, asked by {by:?}"));
+        }
+        w.pages.close(its);
+    }
+    for (way, path) in [("frame", "/frame-at-once"), ("later", "/frame-later")] {
+        let its = w.open_as(ACCOUNT, &format!("{path}?{}", there.port));
+        w.until("the page", || w.heard(its, |n| matches!(n, News::Loaded { .. })));
+        w.wait(Duration::from_millis(900));
+        let by = asked(&there, way);
+        if !by.is_empty() || !w.look(its, true).contains("Around") {
+            wrong.push(format!("{way}: asked by {by:?}"));
+        }
+        w.pages.close(its);
+    }
+    // The other way: from where it is nobody to where it may be the person.
+    let its = w.opens(ACCOUNT, &format!("http://localhost:{}/one", w.site.port));
+    let to = w.site.at("/asked-by?back");
+    let said = w.does(its, &format!("goto(\"{to}\"); return read(\"css=#who\")"));
+    let by = asked(&w.site, "back");
+    if said != "ada" || by != ["ada"] {
+        wrong.push(format!("back: {said}, asked by {by:?}"));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The same address by turns, in a page of the person, which asks nobody, and in one of an agent.
+#[cfg(windows)]
+#[test]
+#[ignore = "it only measures"]
+fn how_long_a_document_waits_for_the_word() {
+    let (_data, w) = world();
+    let pages = [Profile::Mine, ACCOUNT].map(|it| w.open_as(it, "/one"));
+    let mut took = [vec![], vec![]];
+    for n in 0..24 {
+        for (page, took) in pages.iter().zip(&mut took) {
+            let program = format!("goto(\"{}\")", w.site.at(&format!("/two?{n}")));
+            let began = std::time::Instant::now();
+            let slot = w.start(*page, Want::Run { program, folder: None }, Duration::from_secs(20));
+            w.until("an answer", || slot.borrow().is_some());
+            let at = slot.take().expect("an answer").0;
+            // The first ones warm it up.
+            if n >= 4 {
+                took.push((at - began).as_secs_f64() * 1000.0);
+            }
+        }
+    }
+    for (who, took) in ["the person's", "an agent's"].iter().zip(&mut took) {
+        took.sort_by(f64::total_cmp);
+        println!(
+            "a page of {who}: middle {:.1} ms, from {:.1} to {:.1}, of {}",
+            took[10],
+            took[0],
+            took[19],
+            took.len()
+        );
+    }
+}
+
 fn site(w: &World) -> String {
     format!("127.0.0.1:{}", w.site.port)
 }
