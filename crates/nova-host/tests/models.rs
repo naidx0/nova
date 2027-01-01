@@ -358,6 +358,7 @@ async fn a_storm_of_switches_during_tools_and_stops_loses_nothing_and_ends_at_th
         w.all(thing).filter_map(of).collect::<Vec<_>>()
     };
     let open = |w: &Window, item| w.sent(item).is_none_or(|sent| matches!(sent, Sent::Waiting | Sent::Starting));
+    let mut pressed = ActId::new();
     for hard in [false, true] {
         for round in 0..40 {
             let n = all.len();
@@ -390,12 +391,16 @@ async fn a_storm_of_switches_during_tools_and_stops_loses_nothing_and_ends_at_th
                     }
                 }
             };
-            d.w.send(Up::Do(Do { id: ActId::new(), act }));
+            pressed = ActId::new();
+            d.w.send(Up::Do(Do { id: pressed, act }));
             d.w.wait(dice(80)).await;
             if hard && round % 13 == 12 {
                 d.host.kill_and_start();
             }
         }
+        // The next engine answers what was pressed before it gives its list. Behind one more answer the list is here as well.
+        d.w.until("an answer to the last one", |w| w.done.iter().any(|(id, _)| *id == pressed)).await;
+        d.w.workspace().await;
         d.w.until("rest", |w| !w.busy(thing) && all.iter().all(|(item, _)| !open(w, *item))).await;
         if !hard {
             let cut: Vec<_> = calls(&d.w).into_iter().filter(|it| it.1 != CallState::Done).collect();
