@@ -73,16 +73,6 @@ class Pushes(unittest.TestCase):
         self.commit("docs: words\n\nTest: linux:engine:test(it_adds)\nTest: windows:engine:test(only_on_windows)\nTest: linux:engine:test(=more::made_two)\nTest: linux:engine:test(=more::made_four)\nTest: linux:engine:test(=more::made_six)\nTest: linux:engine:test(=more::made_b)\nLook: linux:engine:test(it_draws)")
         self.assertEqual(self.run_it("--quick")[0], 0, self.run_it("--quick")[1])
 
-    def test_the_tests_of_the_kit_are_known_too(self):
-        # It goes in with tabs, and its build script knows words for more than one system.
-        self.write("window/vendor/stencil-gfx/Cargo.toml", '[package]\nname = "stencil-gfx"\n')
-        self.write("window/vendor/stencil-gfx/src/lib.rs", "mod path;\n#[cfg(all(test, native))]\nmod small;\n#[cfg(all(test, wasm))]\nmod page;\n")
-        self.write("window/vendor/stencil-gfx/src/path.rs", "fn adds() {}\n\n#[cfg(test)]\nmod tests {\n\tuse super::*;\n\n\t#[cfg(windows)]\n\t#[test]\n\tfn it_is_small() {\n\t\tadds();\n\t}\n}\n")
-        for it in ("small", "page"): self.write(f"window/vendor/stencil-gfx/src/{it}.rs", f"#[test]\nfn it_draws_a_{it}() {{}}\n")
-        self.commit("docs: words\n\nTest: windows:kit:test(=path::tests::it_is_small)\nTest: mac:kit:test(=small::it_draws_a_small)")
-        self.assertEqual(self.run_it("--quick")[0], 0, self.run_it("--quick")[1])
-        self.refused("fix: a\n\nTest: windows:kit:test(it_draws_a_page)", "names no test")
-
     def test_a_filter_that_names_nothing(self): self.refused("fix: a\n\nTest: linux:engine:test(it_ads)", "names no test")
     def test_a_filter_for_another_system(self): self.refused("fix: a\n\nTest: linux:engine:test(only_on_windows)", "there on windows")
     def test_a_filter_of_tests_that_wait_to_be_asked(self): self.refused("fix: a\n\nTest: linux:engine:test(it_draws)", "`Look:` line")

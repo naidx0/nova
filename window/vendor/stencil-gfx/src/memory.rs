@@ -85,6 +85,9 @@ pub struct Memory {
 	/// Nova: names of `ClearType` letters, one for each letter and ink. Not
 	/// on the card, but in what the program holds. Windows alone has any.
 	pub names:       usize,
+	/// Nova: the store of outlines that more than one picture draws, such as
+	/// signs and drawings.
+	pub outlines:    u64,
 	/// Uploaded images (pictures, deferred rasters, captured frames).
 	pub images:      u64,
 	/// Freed image textures kept for reuse.
@@ -103,6 +106,7 @@ impl Memory {
 			.sum::<u64>()
 			+ self.recycler
 			+ self.glyphs
+			+ self.outlines
 			+ self.images
 			+ self.free_images
 	}

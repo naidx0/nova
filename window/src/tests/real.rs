@@ -259,8 +259,9 @@ impl Real {
             }
         };
         turns(self, false);
-        let mut best: Option<(f64, usize, f64, stencil_ui::gfx::Image)> = None;
-        let mut moments: Vec<Vec<(String, f64, f64)>> = vec![];
+        let to = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from);
+        let mut moments: Vec<(f64, Vec<(String, f64, f64)>)> = vec![];
+        let mut painted = vec![];
         // Every 2 ms: with 4 one of 1,600 signs lay so far between two of them that one dot was off by 50.
         for ms in (-120..=20).step_by(FINE).map(f64::from) {
             assert!(read + ms > self.s.now, "our clock was there already");
@@ -277,25 +278,26 @@ impl Real {
                 }
                 (name.clone(), most, sum / f64::from(w * h))
             };
-            let all: Vec<_> = places.iter().map(of).collect();
-            let sum: f64 = all.iter().map(|it| it.2).sum();
-            if best.as_ref().is_none_or(|it| sum < it.0) {
-                best = Some((sum, moments.len(), ms, ours));
-            }
-            moments.push(all);
+            moments.push((ms, places.iter().map(of).collect()));
+            painted.extend(to.is_some().then_some(ours));
         }
         turns(self, true);
         self.s.draws.as_mut().unwrap().1.forget_screen();
-        let (_, at, ms, ours) = best.expect("some moments");
-        // All of them are of that moment, give or take half a picture of a screen. We paint a sign thirty times a second, so
-        // ours is up to one such step behind the one of the system.
-        let nearest = |n: usize| {
+        // All of them are of that moment, give or take half a picture of a screen. A sign goes on thirty times a second, so one
+        // of the two can be one such step behind the other.
+        let nearest = |at: usize, n: usize| {
             let far = if places[n].1.contains("glyph") { 32 } else { 8 } / FINE;
             let near = &moments[at.saturating_sub(far)..(at + far + 1).min(moments.len())];
-            near.iter().map(|all| &all[n]).min_by(|a, b| a.2.total_cmp(&b.2)).cloned()
+            near.iter().map(|it| &it.1[n]).min_by(|a, b| a.2.total_cmp(&b.2)).cloned()
         };
-        let all: Vec<_> = (0..places.len()).filter_map(nearest).collect();
-        if let Some(to) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) {
+        let all = |at: usize| -> Vec<_> { (0..places.len()).filter_map(|n| nearest(at, n)).collect() };
+        // That moment is the one at which they fit best with the time each of them has. By what they are off at one and the
+        // same moment a sign one step behind took it along, and then the light at the edge, which glides, was off by 22 to
+        // 32 ms in 5 of 80 pictures at GitHub.
+        let sums: Vec<f64> = (0..moments.len()).map(|at| all(at).iter().map(|it| it.2).sum()).collect();
+        let at = (0..sums.len()).min_by(|a, b| sums[*a].total_cmp(&sums[*b])).expect("some moments");
+        let (all, ms) = (all(at), moments[at].0);
+        if let Some(to) = to {
             std::fs::create_dir_all(&to).unwrap();
             let write = |which: &str, dots: &[stencil_ui::color::Rgba8]| {
                 let file = to.join(format!("{name}-{which}.png"));
@@ -303,7 +305,7 @@ impl Real {
             };
             let seen: Vec<_> = seen.iter().map(|[r, g, b]| stencil_ui::color::Rgba8([*r, *g, *b, 255])).collect();
             write("screen", &seen);
-            write("ours", &ours.pixels);
+            write("ours", &painted[at].pixels);
         }
         (all, ms)
     }
@@ -378,9 +380,9 @@ fn after_other_dots_and_another_card_each_sign_is_on_the_screen_once() {
 #[test]
 fn no_sign_is_missing_on_the_screen_while_they_go_to_the_system_and_come_back() {
     let Some(mut it) = Real::new(1.0) else { return };
-    // The one in the tab is nearly as bright all the time. The one in the talk goes from dark to bright by itself.
+    // The one over the box is nearly as bright all the time. The arc in the tab and in the list grows and shrinks by itself.
     let signs = it.places().into_iter().filter(|it| it.1.contains("glyph")).map(|it| it.2);
-    let ends = watches(signs.min_by_key(|it| it[1]).expect("a sign"));
+    let ends = watches(signs.max_by_key(|it| it[1]).expect("a sign"));
     it.lives(1600);
     let (mut turns, mut when) = (0, vec![]);
     // A busy computer needs longer until they are at rest: with twelve tries it was there and back 8 times, and nothing was wrong.
@@ -438,7 +440,8 @@ fn lights(all: &[(f64, f64)]) -> [f64; 3] {
     [sorted[0] / middle, middle, sorted[sorted.len() - 1] / middle]
 }
 
-/// A list over all else with nothing in it but the sign of an agent at work, and room for that to go up and down.
+/// A list over all else with nothing in it but the sign of an agent at work, and room for that to go up and down. It is the one
+/// that is as bright all the time: of the arc one could not tell whether it is missing or only short.
 fn one_in_a_list(s: &mut Screen) {
     let doc = &mut s.window.ui;
     let (body, list, row) = (doc.body(), doc.create(stencil_ui::Tag::Div), doc.create(stencil_ui::Tag::Div));
@@ -448,7 +451,7 @@ fn one_in_a_list(s: &mut Screen) {
     let place = "position: fixed; left: 300px; top: 100px; width: 200px; height: 400px; overflow-y: auto";
     doc.set_style(list, format!("{place}; background: #202020; z-index: 99999"));
     doc.set_style(row, "display: flex; box-sizing: border-box; height: 1200px; padding: 300px 0 0 60px");
-    crate::signs::ring(doc, row, false);
+    crate::signs::over_box(doc, row);
 }
 
 /// The system plays a sign, and the list in which that stands goes on: by itself, and under a hand that turns the wheel. In every

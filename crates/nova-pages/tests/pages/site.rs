@@ -279,6 +279,8 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         "/club" => page("<h1>Members</h1><form>Name <input autocomplete=username> Password <input type=password></form>"),
         "/drips" => page(&format!("<h1>The beginning</h1>{DROP}<h2>The end</h2>")),
         // All of it is there but one picture, and that takes long.
+        // It goes on by itself for three seconds, and then it rests.
+        "/ticks" => page("<h1 id=n>0</h1><button onclick=\"let i=0;const t=setInterval(()=>{n.textContent=++i;if(i===30)clearInterval(t)},100)\">Count</button>"),
         "/late-picture" => page("<h1>Here</h1><img src=/late.png>"),
         "/late.png" => {
             std::thread::sleep(Duration::from_secs(9));

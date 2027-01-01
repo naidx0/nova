@@ -4397,6 +4397,7 @@ impl Renderer {
 			glyphs: self.sh.atlas.bytes(),
 			letters: self.sh.atlas.counts()[0],
 			names: self.sh.atlas.counts()[1],
+			outlines: self.sh.path_store.bytes(),
 			images: self.sh.images.values().map(ImageEntry::bytes).sum(),
 			free_images: self.sh.free_images.bytes,
 			largest: each,
@@ -4591,17 +4592,17 @@ impl Renderer {
 		// Presentation damage is trustworthy only when the last presented frame
 		// is still what the screen shows (not forgotten/skipped/resized/etc.),
 		// had the same placement and background, and both frames are retained
-		// root blits without hoisted pieces. Nova: or drawn into the surface.
+		// root blits without hoisted pieces.
 		let base = (drawn.placement, drawn.background);
 		let damage = (self.screen.is_some() && self.present_damage_base == Some(base))
 			.then(|| drawn.present_damage.take())
 			.flatten();
-		let next_base = (matches!(drawn.root, Root::Blit(_) | Root::Onto) && drawn.pieces.is_none())
-			.then_some(base);
+		let next_base =
+			(matches!(drawn.root, Root::Blit(_)) && drawn.pieces.is_none()).then_some(base);
 		// Until this present shows, the screen may hold anything.
 		self.screen = None;
 		self.present_damage_base = None;
-		let mut drawable = if let Some(drawable) = drawn.drawable.take() {
+		let drawable = if let Some(drawable) = drawn.drawable.take() {
 			self.root.gives_back();
 			drawable
 		} else {
@@ -4612,11 +4613,11 @@ impl Renderer {
 					return skip;
 				},
 			};
+			drawable.set_damage(damage);
 			// Nova: a copy, and none of the frames that are drawn into them.
 			drawable.hold(0);
 			drawable
 		};
-		drawable.set_damage(damage);
 		before_present();
 		#[cfg(native)]
 		if self.shows_ahead(gpu, surface) {
@@ -5198,9 +5199,6 @@ impl Renderer {
 			let target = Target { texture, bind, w, h, busy: false, released: 0, used: 0 };
 			let kept = drawable.before().cloned();
 			drawable.hold(self.root.draw_onto(target, drawable.held(), kept));
-			if self.root.timings.opaque {
-				drawable.is_opaque();
-			}
 		}
 		self.frame_version = version;
 		self.composed = composed;

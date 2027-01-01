@@ -761,10 +761,6 @@ impl<A: Pairable, B: Pairable> Drawable<Either<A, B>> for Either<A::Drawable, B:
 		each!(self, drawable => drawable.hold(frame), drawable.hold(frame));
 	}
 
-	fn is_opaque(&mut self) {
-		each!(self, drawable => drawable.is_opaque(), drawable.is_opaque());
-	}
-
 	fn before(&self) -> Option<Either<A::Texture, B::Texture>> {
 		each!(self, drawable => drawable.before().map(Either::A), drawable.before().map(Either::B))
 	}

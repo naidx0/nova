@@ -499,7 +499,8 @@
 .now-does { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font: var(--row-second); color: var(--words3); overflow-wrap: anywhere; }
 .now-does.asks { color: var(--ask-words); }
 .now-picture { position: relative; flex: none; display: grid; place-items: center; width: 102px; height: 64px; overflow: hidden; border-radius: var(--r-row); background: var(--soft); color: var(--words3); }
-.now-live { position: absolute; inset: 0; }
+.now-live { position: absolute; inset: 0; border-radius: inherit; }
+.now-live[data-drawn]::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: var(--shot-edge); pointer-events: none; }
 .now-rests { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 var(--side); font: var(--interface); color: var(--words); }
 .now-rests > .fades { flex: 1; }
 .now-gone { color: var(--words3); }

@@ -1,6 +1,6 @@
 //! Where and how a helper ran: the name of its computer in its line, and the rest under the pointer.
 
-use nova_desk::{Absent, Desk, RanOn, words};
+use nova_desk::{Desk, RanOn, words};
 use nova_model::ThingId;
 use stencil_ui::{Document, NodeId, ui};
 
@@ -67,8 +67,8 @@ pub fn letters(name: &str) -> String {
 }
 
 /// Where it ran, by the name of that computer. One that is away has its sign before it.
-pub fn on(doc: &mut Document, at: NodeId, it: &RanOn, gone: Option<&Absent>) -> NodeId {
-    let away = gone.or(it.away.as_ref());
+pub fn on(doc: &mut Document, at: NodeId, it: &RanOn) -> NodeId {
+    let away = it.away.as_ref();
     let node = ui!(retain doc, at =>
         <span class="helpers-on">
             if let Some(away) = away { {|doc: &mut Document, at| signs::gone(doc, at, away, false)} }
@@ -77,7 +77,7 @@ pub fn on(doc: &mut Document, at: NodeId, it: &RanOn, gone: Option<&Absent>) -> 
     );
     match away.cloned() {
         Some(away) => {
-            let says = (it.says != away.nick && gone.is_none()).then(|| format!("{}. ", it.says)).unwrap_or_default();
+            let says = (it.says != away.nick).then(|| format!("{}. ", it.says)).unwrap_or_default();
             clock::names(doc, node, "title", away.seen, move |ms| format!("{says}{}", away.tells(ms)));
         }
         None => clock::forgets(doc, node, "title", &it.says),

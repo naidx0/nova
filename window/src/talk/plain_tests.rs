@@ -2,7 +2,7 @@
 
 use nova_desk::View;
 use nova_model::tools::{Did, What};
-use nova_model::{Body, Call, CallState, Ended, Said, Sent, ThingId, Tool, Who, Why, tools};
+use nova_model::{Body, Call, CallState, Down, Ended, Mark, Row, Said, Sent, Thing, ThingId, Tool, Who, Why, tools};
 use stencil_ui::{Key, Modifiers, NodeId, PointerButton};
 
 use super::tests::{hears, messenger, thing};
@@ -125,29 +125,95 @@ fn an_answer_of_nova_has_the_edge_of_its_bubble_and_that_of_its_words_and_no_oth
     }
 }
 
+/// Who works for it stands in its message from when it went out. A link under the words would be the same once more.
 #[test]
-fn a_session_that_nova_started_is_named_once_by_its_words_or_by_a_link() {
+fn a_session_that_nova_started_has_its_line_and_no_link_beside_it() {
     let (mut s, to) = with_a_session();
     let started = || did(What::Helper, to, "Taxes");
+    let lines = |s: &mut Screen| (s.each(".row-job .helper-name > .fades"), s.all(".row-job .helper-sign").len());
+    let one = (vec!["Taxes".to_owned()], 1);
     // No words yet.
     hears(&mut s, [mine("Look at the taxes"), started()]);
-    assert_eq!((s.each(".session-link"), s.all(".session-link .who").len()), (vec!["Taxes".to_owned()], 1));
+    assert_eq!((lines(&mut s), s.all(".session-link").len()), (one.clone(), 0));
     assert!(!s.text().contains("Started a helper"), "{}", s.text());
     // They name it.
     let named = format!("I am [looking at your taxes](nova:{}).", tools::short(to.0));
     hears(&mut s, [mine("Look at the taxes"), started(), words(named), end()]);
-    assert_eq!(
-        (s.all(".session-link").len(), s.each(".answer .helper-named")),
-        (0, vec!["looking at your taxes".to_owned()])
-    );
-    // They do not: it stands under them, once.
+    assert_eq!((lines(&mut s), s.all(".session-link").len()), (one.clone(), 0));
+    assert_eq!(s.each(".answer .helper-named"), ["looking at your taxes"]);
+    // They do not.
     hears(&mut s, [mine("Look at the taxes"), started(), words("I am at it."), end()]);
-    assert_eq!(s.each(".session-link"), ["Taxes"]);
-    let (link, bubble) = (s.one(".bubbles .session-link"), s.one(".row-answer .bubble"));
-    let (link_at, bubble_at) = (s.rect(link), s.rect(bubble));
-    assert!(link_at[1] >= bubble_at[1] + bubble_at[3], "{link_at:?} under {bubble_at:?}");
-    s.press_with(link, PointerButton::Primary);
+    assert_eq!((lines(&mut s), s.all(".session-link").len()), (one, 0));
+    let (line, bubble) = (s.one(".row-job .helper"), s.one(".row-answer .bubble"));
+    let (line_at, bubble_at) = (s.rect(line), s.rect(bubble));
+    assert!(line_at[1] + line_at[3] <= bubble_at[1] + 0.6, "where it went out: {line_at:?} over {bubble_at:?}");
+    s.press_with(line, PointerButton::Primary);
     s.until("its page", |s| s.window.nova.here() == Some(to));
+}
+
+/// It helps nobody: the sign of the first helper stood before it, which was that of somebody else.
+#[test]
+fn a_session_that_nova_only_told_something_has_the_sign_of_a_session() {
+    let (mut s, helps) = with_a_session();
+    let it = s.window.nova.desk.thing(helps).unwrap().clone();
+    let own = Thing::new(ThingId::new(), it.workspace, it.kind, "Garden".into(), crate::nova::now());
+    let (to, rev) = (own.id, it.rev + 1000);
+    let row = Row::Thing(Thing { rev, mark: Mark::Seen, ..own });
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Rows { rev, rows: vec![row], anew: false }));
+    let gave = [did(What::Helper, helps, "Taxes"), did(What::Told, to, "Garden")];
+    hears(&mut s, [mine("Tell the garden, too")].into_iter().chain(gave).chain([words("Done."), end()]));
+    assert_eq!(s.each(".row-job .helper-name > .fades"), ["Taxes", "Garden"]);
+    assert_eq!(s.all(".row-job .helper-sign .who").len(), 1, "only the helper has the sign of one");
+    assert!(s.all(".row-job .helper-acts").is_empty(), "what to do with it is decided there");
+    let line = s.all(".row-job .helper")[1];
+    s.press_with(line, PointerButton::Primary);
+    s.until("its page", |s| s.window.nova.here() == Some(to));
+}
+
+/// One reads under it and over it while they work. What they do, and that they are through, comes into the same lines.
+#[test]
+fn who_works_for_nova_gets_through_in_the_same_place() {
+    let mut s = messenger();
+    for name in ["Taxes", "Rent"] {
+        s.say(&format!(
+            "> Look after this: {name}\ncall start {{\"words\": \"> go on\\nhold\\nsay All is paid\", \"name\": \"{name}\"}}\nsay On it"
+        ));
+        s.until("it is at work, and Nova rests", |s| {
+            s.window.nova.desk.errands().iter().any(|it| it.what == name && it.thing.is_some())
+                && !s.window.nova.desk.paper(thing(s)).works
+        });
+    }
+    s.run(600.0);
+    let places = |s: &mut Screen| {
+        let all = s.all(".row-job .helper, .row-answer .bubble, .row-mine .bubble");
+        let all: Vec<_> = all.into_iter().map(|it| s.rect(it)).collect();
+        // The talk goes along with its end, and all in it as one.
+        all.iter().map(|it| [it[0], it[1] - all[0][1], it[2], it[3]]).collect::<Vec<_>>()
+    };
+    let before = places(&mut s);
+    assert_eq!(s.each(".row-job .helper-name > .fades"), ["Taxes", "Rent"]);
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("both are through", |s| s.all(".row-job .crew-over").len() == 2);
+    s.run(600.0);
+    let after = places(&mut s);
+    assert_eq!(after[..before.len()], before[..], "nothing that stood there moved");
+    assert_eq!(s.each(".row-job .helper-now"), ["All is paid", "All is paid"]);
+}
+
+/// "Hotel in Os": the end of a name stood in the soft edge, with room for it.
+#[test]
+fn a_name_under_the_words_of_nova_stands_there_whole() {
+    let (mut s, to) = with_a_session();
+    hears(&mut s, [did(What::Answers, to, "Hello"), words("Two are due."), end()]);
+    for (wide, high) in [(1440.0, 900.0), (480.0, 800.0)] {
+        s.window.ui.set_viewport(wide, high, 2.0);
+        s.run(500.0);
+        let (link, name) = (s.one(".session-link"), s.one(".session-link .fades"));
+        let ([x, _, w, _], [at, _, long, _]) = (s.rect(link), s.rect(name));
+        assert!(at + long <= x + w + 0.6, "{wide}: the name ends at {}, its room at {}", at + long, x + w);
+        let (has, needs) = (s.window.ui.box_size(name).w, s.window.ui.scroll_size(name).w);
+        assert!(needs <= has + 0.6, "{wide}: the name needs {needs} and has {has}");
+    }
 }
 
 /// It led to the session, which nobody expects of their own words.
