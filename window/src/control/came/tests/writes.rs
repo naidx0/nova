@@ -556,9 +556,9 @@ fn while_a_letter_stands_open_no_letter_key_does_anything_but_write() {
     let (begins, draft) = (at(&s), "Gladly, else x1/zl");
     plain(&mut s, Key::Enter);
     s.until("its box", |s| !s.all("#letter-text").is_empty());
-    plain(&mut s, Key::Char('k'));
+    // They came at one moment, and the first one stays the first one when it is read. Here it went to the end, so one had to go up.
+    plain(&mut s, Key::Char('j'));
     assert_ne!(at(&s), begins);
-    // All three came in the same second, so the next one is not always the same.
     let all = s.all(".mail-one");
     let lunch = all.into_iter().find(|it| s.window.ui.text_content(*it).contains("Lunch on Friday")).unwrap();
     s.press_with(lunch, PointerButton::Primary);

@@ -181,6 +181,30 @@ fn whether_anybody_reads_an_answer_and_who_else_gets_it_is_known_of_a_letter() {
     assert_eq!(it.stream(&sent, NOW).unwrap().talks[0].others, Some(2));
 }
 
+/// Several can come in one second. The one that was read went under those that nobody had read, while one was at it, and the
+/// next one after it was another one.
+#[test]
+fn of_letters_that_came_in_one_moment_the_one_that_is_read_stays_where_it_is() {
+    for worth in [false, true] {
+        let (_folder, mut it) = brain();
+        let plums = |n: &str| Came { important: Some(true), ..came(n, n, "ada@example.com", HOUR, "They are ripe.") };
+        it.put("mail", &["1", "2", "3"].map(plums), None, NOW).unwrap();
+        let look = Look { worth, count: 50, ..Look::default() };
+        let seen = |it: &Brain| {
+            let all = it.stream(&look, NOW).unwrap().talks;
+            all.into_iter().map(|it| (it.id, it.title, it.stand)).collect::<Vec<_>>()
+        };
+        let of = |all: &[(i64, String, Stand)]| all.iter().map(|it| it.1.clone()).collect::<Vec<_>>();
+        let all = ["About 1", "About 2", "About 3"];
+        assert_eq!(of(&seen(&it)), all, "{worth}");
+        for at in [0, 1] {
+            it.does(&[seen(&it)[at].0], &DoTalk::Seen, "you", NOW).unwrap();
+            let now = seen(&it);
+            assert_eq!((of(&now), now[at].2), (all.map(String::from).to_vec(), Stand::Seen), "{worth}");
+        }
+    }
+}
+
 #[test]
 fn of_two_that_came_in_one_moment_the_second_stays_the_last_word() {
     let (_folder, mut it) = brain();
