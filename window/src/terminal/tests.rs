@@ -1049,3 +1049,75 @@ fn a_terminal_whose_computer_is_away_keeps_its_rows_and_says_which_come_later() 
         assert_eq!(s.each(".term-lacks"), if rests { vec![LATER] } else { vec![] });
     }
 }
+
+/// What goes to the shell of another computer, in its order.
+fn goes(s: &mut Screen) -> Vec<u8> {
+    let all = std::mem::take(&mut s.window.nova.asked).into_iter().filter_map(|up| match up {
+        Up::Terminal { up: nova_model::terminal::TerminalUp::Type { bytes, .. }, .. } => Some(bytes),
+        _ => None,
+    });
+    all.flatten().collect()
+}
+
+/// While its line is made anew for a moment nothing is lost. After a few seconds nothing waits any more, and it says so.
+#[test]
+fn what_one_types_into_a_terminal_goes_there_while_its_line_stands() {
+    use crate::nova::{WALL, now};
+    use nova_model::{Down, Host, HostId, PROTOCOL, Row, RunId, StartId, Thing, Workspace, terminal::*};
+    const LOST: &str = "What you typed did not go there";
+    for (seconds, before) in [(2, true), (3_600, true), (3_600, false)] {
+        let (mut s, id, space) = (Screen::new(), ThingId::new(), WorkspaceId::new());
+        let (host, run) = (HostId::new(), RunId::new());
+        let thing = Thing { rev: 1, ..Thing::new(id, space, Kind::Terminal { shell: None }, "Shop".into(), 1) };
+        let project = Workspace { rev: 1, ..Workspace::new(space, "Shop".into(), None, 1) };
+        let rows = vec![Row::Workspace(project), Row::Thing(thing)];
+        let home = ThingId::new();
+        crate::files::far::tests::links(&mut s, ("other", "Studio", host), home, rows);
+        show(&mut s, id);
+        let screen = |s: &mut Screen| {
+            let mut screen = nova_terminal::Screen::new(Size { cols: 80, rows: 24 }, run, 0);
+            screen.take(b"$ ");
+            let frame = screen.frame(&mut nova_terminal::Seen::default()).unwrap();
+            let down = TerminalDown::Frame(Box::new(frame));
+            s.window.nova.hear("other", vec![Down::Terminal { thing: id, down }]);
+            s.run(48.0);
+        };
+        screen(&mut s);
+        goes(&mut s);
+        s.window.nova.hear("other", vec![Down::Bye { words: nova_model::COMING.into() }]);
+        let start = now();
+        WALL.set(Some(start + 1));
+        // Typed right after the break, or when it lasted already.
+        if !before {
+            WALL.set(Some(start + seconds * 1_000 - 500));
+        }
+        super::paste(&mut s.window.nova, id, "echo late");
+        super::typed(&mut s.window.nova, id, b"\r");
+        s.run(48.0);
+        WALL.set(Some(start + seconds * 1_000));
+        s.run(48.0);
+        goes(&mut s);
+        let back = Host {
+            id: host,
+            name: "Studio".into(),
+            system: "macos".into(),
+            laptop: false,
+            made: None,
+            version: "1".into(),
+        };
+        let back = Down::Welcome { protocol: PROTOCOL, host: back, start: StartId::new(), nova: home };
+        s.window.nova.hear("other", vec![back]);
+        screen(&mut s);
+        let (went, says) = (goes(&mut s), s.each(".term-lacks"));
+        if seconds == 2 {
+            assert_eq!((went, says), (b"echo late\r".to_vec(), vec![]), "the line was back soon");
+        } else {
+            assert_eq!((went, says), (vec![], vec![LOST.to_string()]), "typed right after the break: {before}");
+            s.shot("terminal-did-not-go");
+            super::typed(&mut s.window.nova, id, b"ls\r");
+            s.run(48.0);
+            assert_eq!((goes(&mut s), s.all(".term-lacks").len()), (b"ls\r".to_vec(), 0), "it goes on");
+        }
+        WALL.set(None);
+    }
+}
