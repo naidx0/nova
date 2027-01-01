@@ -1266,6 +1266,9 @@
 .shop-needs .shop-what span { color: var(--stopped); }
 .shop-needs .shop-what span.asks { color: var(--ask-words); }
 .shop-needs .shop-what span.good { color: var(--good); }
+/* Without any of them it comes first. */
+.shop-agents { margin-bottom: 26px; }
+.shop-agents h2 { margin-bottom: 10px; }
 /* What works, each only by its sign: its name comes under the pointer. */
 .shop-works { margin-bottom: 20px; }
 .shop-signs { display: flex; flex-wrap: wrap; gap: 2px; margin: 4px 0 0 -9px; }
