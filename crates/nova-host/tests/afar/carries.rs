@@ -227,10 +227,29 @@ async fn what_was_ticked_comes_and_nothing_else_and_looking_brings_nothing() {
 
     // With the store that is there already it goes away again whole.
     let (id, skill) = (SkillGoneId::new(), SkillId::Home("team/notes".into()));
-    near.does(Act::RemoveSkill { id, workspace: it.space, skill }).await;
+    near.does(Act::RemoveSkill { id, workspace: it.space, skill, is: None }).await;
     assert!(!skills.join("team/notes").exists());
     near.does(Act::BringSkill { id, workspace: it.space }).await;
     assert_eq!(files(&skills.join("team/notes")), files(&from));
+}
+
+/// To take it back takes away what came, and nothing that the person made of it since.
+#[tokio::test]
+async fn a_skill_that_one_changed_since_it_came_stays() {
+    let (it, mut near, _far) = Two::new().await;
+    skill(it.folders[1].path(), "notes", "As it was");
+    let all = looks(&mut near).await;
+    assert_eq!(brings(&mut near, ticks(&all)).await.iter().filter_map(|it| it.why.clone()).count(), 0);
+    let mine = it.folders[0].path().join(".agents/skills/notes");
+    let (skill, is) = (SkillId::Home("notes".into()), Some(the(&all, "notes").it.stamp));
+    let goes = || Act::RemoveSkill { id: SkillGoneId::new(), workspace: it.space, skill: skill.clone(), is };
+    fs::write(mine.join("mine.md"), "My own.").unwrap();
+    let Outcome::No(no) = near.act(goes()).await else { panic!("what the person wrote went away") };
+    assert_eq!(no.words, "notes stays, for you changed it here since.");
+    assert!(mine.join("mine.md").exists() && mine.join("SKILL.md").exists());
+    fs::remove_file(mine.join("mine.md")).unwrap();
+    near.does(goes()).await;
+    assert!(!mine.exists());
 }
 
 /// What is on both and not the same stays as it is on each, also when somebody says yes to it.

@@ -481,7 +481,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         // None is there, so none goes and none comes back.
         RemoveSkill => {
             let (id, skill) = (nova_model::SkillGoneId::new(), nova_model::SkillId::Project("notes".into()));
-            return send(act(Act::RemoveSkill { id, workspace: work.project, skill }), missing);
+            return send(act(Act::RemoveSkill { id, workspace: work.project, skill, is: None }), missing);
         }
         BringSkill => {
             let id = nova_model::SkillGoneId::new();

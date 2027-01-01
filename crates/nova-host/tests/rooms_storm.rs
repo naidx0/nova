@@ -289,7 +289,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         }
         67 => {
             let skill = nova_model::SkillId::Home("notes".into());
-            Act::RemoveSkill { id: nova_model::SkillGoneId(id), workspace, skill }
+            Act::RemoveSkill { id: nova_model::SkillGoneId(id), workspace, skill, is: None }
         }
         74 => Act::Board { id: thing, board: nova_model::Board { on: true, at: 1 } },
         73 => Act::Batch {

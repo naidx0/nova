@@ -1,7 +1,8 @@
-//! What another computer of the person has for this one, in one line with one press, and the question at the one that has it.
-//! So far it is the saved passwords. This window makes a key for each request and opens with it what comes. The window over
-//! there shows who asks and what goes, each with a tick, and after the yes and Windows Hello or Touch ID it seals that. The
-//! engines in between carry one piece that they cannot read, see `passwords.rs` of `nova-host`.
+//! The saved passwords that another computer of the person has for this one, and the question at the one that has them. This
+//! window makes a key for each request and opens with it what comes. The window over there shows who asks and what goes, each
+//! with a tick, and after the yes and Windows Hello or Touch ID it seals that. The engines in between carry one piece that
+//! they cannot read, see `passwords.rs` of `nova-host`. All else that a computer has comes without that, and the line with
+//! its press is for both (`control/carries.rs`).
 //!
 //! What came, what is saved at both and what the person left out over there is settled: it is not offered again, whatever
 //! becomes of it. Each has a number for that (`Marks`) and no name, and the same name at the same site has the same number.
@@ -24,7 +25,7 @@ use uuid::Uuid;
 use super::brings::{self, count, fitted};
 use super::{set_up, signed};
 use crate::control;
-use crate::float::{Ask, Group, Pick, Picks, Yes};
+use crate::float::{Ask, Group, Pick, Picks, Ticks, Yes};
 use crate::nova::Nova;
 use crate::start::Icon;
 
@@ -32,6 +33,7 @@ use crate::start::Icon;
 pub const MINE: u64 = 1 << 47;
 const NOT_GIVEN: &str = concat!(hello!(), " did not open, so nothing went");
 const OVER: &str = "That computer does not wait any more. Press there again";
+const BRINGS: &str = "Bring over";
 /// So many stand there without a press.
 const FEW: usize = 8;
 
@@ -139,7 +141,7 @@ fn read<T: DeserializeOwned + Default>(kept: &[(String, Vec<u8>)], piece: &str) 
     bytes.and_then(|it| serde_json::from_slice(it).ok()).unwrap_or_default()
 }
 
-/// One computer that has something, as it stands in "Set up this computer" and on the first page after pairing.
+/// What is said of the passwords of one computer, and of what its press does.
 pub struct Line {
     pub road: String,
     pub name: String,
@@ -154,8 +156,14 @@ pub struct Line {
     pub knows: bool,
 }
 
-/// All of them, also one that has nothing: there it says so. What else than passwords a computer has goes into the same
-/// words, and `bring` begins it with the same press.
+impl Line {
+    /// Some are new there, and a press brings them.
+    pub fn is_new(&self) -> bool {
+        self.next == Some(BRINGS)
+    }
+}
+
+/// All computers, also one that has nothing: there it says so.
 pub fn lines(nova: &Nova) -> Vec<Line> {
     let (d, its) = (&nova.desk, nova.see::<Crossing>());
     let one = |(at, it): (usize, Computer<'_>)| {
@@ -177,9 +185,7 @@ pub fn lines(nova: &Nova) -> Vec<Line> {
             Some((Is::Rests, Some(Ok(has)))) => match has.new(&its.settled) {
                 (_, 0) => ("No passwords are saved there".into(), None, false),
                 (0, _) => ("No new passwords".into(), None, true),
-                (new, all) => {
-                    (count(new, if new == all { "passwords" } else { "new passwords" }), Some("Bring over"), false)
-                }
+                (new, all) => (count(new, if new == all { "passwords" } else { "new passwords" }), Some(BRINGS), false),
             },
             Some((Is::Rests, None)) | None => (String::new(), None, false),
         };
@@ -346,6 +352,14 @@ fn settles(nova: &mut Nova, marks: impl IntoIterator<Item = u64>) {
     }
 }
 
+/// The person does not want those that are new there. An older Nova says only how many they are, so they stay on offer.
+pub fn leaves(nova: &mut Nova, road: &str) {
+    if let Some(Some(Ok(Has::Which(all)))) = nova.see::<Crossing>().there.get(road).map(|it| &it.has) {
+        let all = all.clone();
+        settles(nova, all);
+    }
+}
+
 /// Before each picture: who looks at this wants to know what there is, and who closed the question said no.
 pub(super) fn turn(nova: &mut Nova) {
     signed::tells_doors(nova);
@@ -393,7 +407,8 @@ pub fn counts(nova: &Nova) -> bool {
     nova.see::<Crossing>().waits.values().any(|it| matches!(it.1, What::Count))
 }
 
-fn in_sight(nova: &Nova) -> bool {
+/// Somebody looks at what the other computers have.
+pub fn in_sight(nova: &Nova) -> bool {
     let list = || control::connected::in_front(nova) && works::several(&nova.desk);
     set_up::is_open(nova) || list() || control::whole::in_sight(nova)
 }
@@ -469,13 +484,15 @@ pub fn asked(nova: &mut Nova, road: &str, ask: PasswordsAsk) {
     let pick = |it: &(String, String)| Pick {
         name: it.0.strip_prefix("https://").unwrap_or(&it.0).into(),
         under: it.1.clone(),
+        does: String::new(),
         on: !settled.contains(&its(it)),
     };
     let (one, two) = all.split_at(first);
     let mut picks = vec![
-        Group { name: "Banks and mail", open: true, all: one.iter().map(pick).collect() },
+        Group { name: "Banks and mail", ticks: Ticks::All, open: true, all: one.iter().map(pick).collect() },
         Group {
             name: if first == 0 { "Sites" } else { "Other sites" },
+            ticks: Ticks::All,
             open: two.len() <= FEW,
             all: two.iter().map(pick).collect(),
         },

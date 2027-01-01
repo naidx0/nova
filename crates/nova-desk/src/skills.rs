@@ -278,14 +278,25 @@ impl Desk {
         if !goes || self.skills_went.iter().any(same) {
             return;
         }
-        self.takes_skill(project, skill.id.clone(), skill.name.clone());
+        if let Some(h) = self.host_of(project.0) {
+            self.takes_skill(h, project, skill.id.clone(), skill.name.clone(), None);
+        }
     }
 
-    pub(crate) fn takes_skill(&mut self, project: WorkspaceId, skill: SkillId, name: String) {
+    /// `is`: only as long as it is still the one that came with this stamp.
+    pub(crate) fn takes_skill(
+        &mut self,
+        h: usize,
+        project: WorkspaceId,
+        skill: SkillId,
+        name: String,
+        is: Option<uuid::Uuid>,
+    ) -> SkillGoneId {
         let id = SkillGoneId::new();
         self.skills_went.push(Went { id, project, skill: skill.clone(), name, is: Is::Going, back: false });
-        self.act(project.0, Act::RemoveSkill { id, workspace: project, skill });
+        self.act_on(h, project.0, Act::RemoveSkill { id, workspace: project, skill, is });
         self.show(Show::Control);
+        id
     }
 
     /// One that went from here, or one of `skills_gone`.
@@ -305,6 +316,9 @@ impl Desk {
 
     /// Its computer did it, or said why not.
     pub(crate) fn skill_moved(&mut self, id: SkillGoneId, back: bool, done: bool) {
+        if !back {
+            self.carry_put_aside(id, done);
+        }
         let Some(at) = self.skills_went.iter().position(|it| it.id == id) else { return };
         match (back, done) {
             (false, false) => _ = self.skills_went.remove(at),

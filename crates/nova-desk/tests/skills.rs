@@ -389,7 +389,9 @@ fn a_skill_goes_and_comes_back_by_the_engine_of_its_own_computer() {
     d.remove_skill(project, &own);
     d.remove_skill(project, &own);
     let all = acted(&mut d);
-    let [(road, act, Act::RemoveSkill { id, workspace, skill })] = &all[..] else { panic!("not once: {all:?}") };
+    let [(road, act, Act::RemoveSkill { id, workspace, skill, is: None })] = &all[..] else {
+        panic!("not once: {all:?}")
+    };
     assert_eq!((&**road, *workspace, skill), ("two", project, &own.id));
     let is = |d: &Desk| d.skills_went().iter().map(|it| (it.id, it.is)).collect::<Vec<_>>();
     assert_eq!(is(&d), [(*id, Is::Going)]);
