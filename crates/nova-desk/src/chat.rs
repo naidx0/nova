@@ -8,6 +8,8 @@
 //! In Nova's own talk no step has a row while a turn runs: one line says what it does now. After it all of them are under
 //! one slot behind its words, and come behind that when it opens.
 
+mod entries;
+
 use crate::proof::Proof;
 use crate::{
     hops::{self, Talk, Talks},
@@ -16,6 +18,7 @@ use crate::{
     weighs,
     words::{self, Ends},
 };
+use entries::Entries;
 pub use nova_model::Wrote as File;
 use nova_model::files::{self, FileKind, one_thing};
 use nova_model::{
@@ -428,7 +431,7 @@ pub(crate) struct Chat {
     pub(crate) keeps: Keeps,
     /// It has let go of what steps said that nobody has open.
     pub(crate) is_cut: bool,
-    items: VecDeque<Item>,
+    items: Entries,
     /// Items below a place that is not loaded, kept up to date until the person gets there.
     below: BTreeMap<u64, Item>,
     /// The person reads further up, and not at the end.
@@ -800,9 +803,8 @@ impl Chat {
         };
         let wrote: Vec<_> = self.items.iter().take(goes).filter_map(files).collect();
         self.wrote.extend(wrote);
-        self.items.drain(..goes);
+        self.items.lets_go(..goes);
         self.begins = self.from();
-        self.items.shrink_to_fit();
         self.below.retain(|_, i| waits(i));
         self.made.retain(|id, _| !gone.contains(&id.item));
         self.kept.lets_go(&gone);
@@ -887,7 +889,7 @@ impl Chat {
 
     /// Far enough for any turn, and never a walk through a very long thread.
     pub fn newest(&self) -> impl Iterator<Item = &Item> {
-        self.items.iter().rev().take(2_000)
+        self.items.last(2_000)
     }
 
     /// The newest card with questions, when its agent went on with work behind it and the person has begun nothing else since:
@@ -979,12 +981,7 @@ impl Chat {
     }
 
     fn place(&self, id: ItemId) -> Option<usize> {
-        // What changes is nearly always near the end.
-        let passes = |_: &Item| {
-            #[cfg(test)]
-            tests::PASSED.set(tests::PASSED.get() + 1);
-        };
-        self.items.iter().inspect(|it| passes(it)).rposition(|i| i.id == id)
+        self.items.place(id)
     }
 
     pub fn item(&self, id: ItemId) -> Option<&Item> {
@@ -1035,7 +1032,7 @@ impl Chat {
                     continue;
                 }
                 // A hole. The newest counts; the rest is there when someone scrolls up to it.
-                self.below.extend(self.items.drain(..).map(|i| (i.n, i)));
+                self.below.extend(self.items.take_all().into_iter().map(|i| (i.n, i)));
                 self.forgets();
             }
             if let Body::Ended(Ended { why: Why::Limit { until: Some(until) }, .. }) = &item.body
@@ -1051,7 +1048,7 @@ impl Chat {
                     continue;
                 }
                 whole |= is_work(&self.items[at]) != is_work(&item);
-                self.items[at] = item;
+                self.items.set(at, item);
             }
             dirty.push(n);
             self.joins(&mut dirty);
@@ -1206,7 +1203,7 @@ impl Chat {
                 && item.rev >= self.items[place].rev
             {
                 new.push(item.n);
-                self.items[place] = item;
+                self.items.set(place, item);
             }
         }
         if new.is_empty() {
@@ -1223,7 +1220,7 @@ impl Chat {
             let mut apart = self.below.values_mut().chain(self.above.values_mut());
             return apart.find(|i| i.id == id).is_some_and(|i| add(i, at, more));
         };
-        let item = &mut self.items[place];
+        let item = self.items.change(place);
         let before = length(item);
         if !add(item, at, more) {
             return false;
@@ -1409,7 +1406,7 @@ impl Chat {
 
     /// The thread from the beginning: what was here before is void. Rows that are the same stay as they are.
     pub fn begin(&mut self, items: Vec<Item>) {
-        let old: HashMap<u64, Item> = self.items.drain(..).map(|i| (i.n, i)).collect();
+        let old: HashMap<u64, Item> = self.items.take_all().into_iter().map(|i| (i.n, i)).collect();
         self.below.clear();
         self.above.clear();
         self.forgets();
@@ -1422,7 +1419,7 @@ impl Chat {
         self.kept = Default::default();
         self.items.iter().for_each(|i| _ = self.kept.read(i, &self.wrong));
         self.is_cut = self.items.iter().any(|i| is_cut_by(i) > 0);
-        let turns = self.items.make_contiguous().split(is_end);
+        let turns = self.items.as_slice().split(is_end);
         let wrong = turns.flat_map(|turn| self.kept.still_wrong(turn.iter())).collect();
         let was = std::mem::replace(&mut self.wrong, wrong);
         let other = |i: &Item| old.get(&i.n) != Some(i) || was.contains(&i.id) != self.wrong.contains(&i.id);
@@ -1594,7 +1591,7 @@ impl Chat {
     }
 
     pub fn items(&self) -> impl Iterator<Item = &nova_model::Item> {
-        self.below.values().chain(&self.items).chain(self.above.values())
+        self.below.values().chain(self.items.iter()).chain(self.above.values())
     }
 
     /// No row is another one since they were asked for.
@@ -3104,7 +3101,11 @@ impl Chat {
     /// What failed among these places and nothing put right: "1 failed", or nothing.
     fn failed(&self, places: std::ops::Range<u64>, is: impl Fn(&Item) -> bool) -> String {
         let steps: Vec<_> = places.filter_map(|n| self.at(n)).filter(|i| is(i)).collect();
-        Some(crate::story::came_of(&steps, &self.wrong)).filter(|it| it.0).map_or_else(String::new, |it| it.1)
+        self.failed_of(&steps)
+    }
+
+    fn failed_of(&self, steps: &[&Item]) -> String {
+        Some(crate::story::came_of(steps, &self.wrong)).filter(|it| it.0).map_or_else(String::new, |it| it.1)
     }
 
     /// Of what is done in a chapter of a turn that stands the last few lines stay, and all before them is one line over them. Of one
@@ -3195,24 +3196,28 @@ impl Chat {
                     }
             };
             let gone: Vec<_> = lines.iter().filter(|it| goes(&it.1)).collect();
-            let passes = || {
-                #[cfg(test)]
-                tests::PASSED.set(tests::PASSED.get() + 1);
-            };
-            let its = |i: &Item| {
-                gone.iter().inspect(|_| passes()).any(|it| it.1.contains(&i.n))
-                    && !crate::story::is_thought(i)
+            let its = |i: &&Item| {
+                !crate::story::is_thought(i)
                     && (self.is_step(i) || has_picture(i))
                     && !matches!(&i.body, Body::Call(call) if call.is_in_nova() && !crate::story::failed(i))
             };
-            let steps = (first..until).filter_map(|n| self.at(n)).filter(|i| its(i)).count();
+            // Each place of them once, also where the line of a message that was read later stands between two others.
+            let mut places: Vec<_> = gone.iter().map(|it| it.1.clone()).collect();
+            places.sort_unstable_by_key(|it| it.start);
+            let mut from = first;
+            let places = places.into_iter().flat_map(|it| {
+                let it = it.start.max(from)..it.end.min(until);
+                from = from.max(it.end);
+                it
+            });
+            let done: Vec<_> = places.filter_map(|n| self.at(n)).filter(its).collect();
             // One line says no less than that of it would.
             if !gone.is_empty() {
                 // Also of one that was shut, and goes long after those around it.
                 let went = to.wrapping_shl(16).wrapping_add(gone.len() as u64);
                 self.lines_went.set(self.lines_went.get().wrapping_add(went));
             }
-            if steps == 0 {
+            if done.is_empty() {
                 // Thoughts alone say nothing of what was done, and they are in the line of the first step.
                 for (at, _) in gone.iter().rev() {
                     slots.remove(*at);
@@ -3220,8 +3225,7 @@ impl Chat {
                 continue;
             }
             let (id, open) = (past, shows);
-            let failed = self.failed(first..until, its);
-            let done: Vec<_> = (first..until).filter_map(|n| self.at(n)).filter(|i| its(i)).collect();
+            let failed = self.failed_of(&done);
             let alone = gone.len() == 1 && done.len() == 1;
             // One alone says what its own line said.
             let one = if let [one] = done[..] {
@@ -4757,7 +4761,8 @@ mod tests {
             PASSED.set(0);
             chat.take_older((0..300).rev().map(any).collect());
             assert_eq!(chat.from(), 0);
-            assert_eq!(PASSED.get(), 0, "entries passed by for a page, {here} were here");
+            // The end of the last turn is looked at three times, and its newest step is found from there.
+            assert_eq!(PASSED.get(), 6, "entries passed by for a page, {here} were here");
         }
     }
 
