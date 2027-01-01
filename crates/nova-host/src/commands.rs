@@ -384,7 +384,14 @@ pub struct Lost {
 
 /// The first line is what the person sees of it.
 const LOST: &str = "Nova ended, and what you waited for ended with it.";
-const GOES_ON: &str = "Nobody knows how far it came. See what is done already, do nothing a second time, and go on.";
+const HOW_FAR: &str = "Nobody knows how far it came.";
+const GOES_ON: &str = "See what is done already, do nothing a second time, and go on.";
+
+/// The line that the person sees of such a message, and what its session hears later, when nothing goes on by itself.
+pub(crate) fn only_lost(text: &str) -> Option<(&'static str, String)> {
+    let all = text.strip_suffix(GOES_ON)?.trim_end();
+    all.starts_with(LOST).then(|| (LOST, all.into()))
+}
 
 /// By thread: how many timers its agent has set for itself.
 const TIMERS: &str = "timers";
@@ -471,11 +478,13 @@ pub fn tells_lost(w: &mut Write, lost: Vec<Lost>, soon: bool, orders: &mut Vec<(
         if waited.is_empty() {
             continue;
         }
-        let text = format!("{LOST}\n{}\n{GOES_ON}", named(&waited.join(", ")));
+        let text = format!("{LOST}\n{}\n{HOW_FAR}", named(&waited.join(", ")));
         if !soon || w.thing(thing)?.is_none_or(|it| it.busy()) {
             hold(w, thing, &text)?;
         } else {
-            orders.extend(crate::acts::next(w, thing, ItemId::new(), &text, nova_model::Who::Agent(thing))?);
+            let (id, text) = (ItemId::new(), format!("{text} {GOES_ON}"));
+            crate::again::hears_lost(w, thing, id)?;
+            orders.extend(crate::acts::next(w, thing, id, &text, nova_model::Who::Agent(thing))?);
         }
     }
     Ok(())
