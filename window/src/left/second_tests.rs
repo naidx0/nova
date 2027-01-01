@@ -257,6 +257,34 @@ fn a_session_in_no_project_says_home_at_its_foot() {
     assert_eq!(s.each(&foot), ["Home"]);
 }
 
+/// In the box of a new one and in the list that opens there it is the same word. A folder of the person that is called Home is
+/// another one, and says where it lies.
+#[test]
+fn where_one_chooses_no_project_is_home_too() {
+    let mut s = Screen::new();
+    s.until("agents", |s| s.all(".agents-come").is_empty());
+    assert_eq!(s.says(".box .word"), "Home", "where it goes when nobody chooses");
+    s.say("say Hello");
+    s.until("an answer", |s| s.says(".answer").contains("Hello") && s.window.nova.desk.running().is_empty());
+    let own = s.folder().join("mine").join("Home");
+    std::fs::create_dir_all(&own).unwrap();
+    s.window.nova.act(|d| d.make_project(0, "Home", Some(own.to_string_lossy().into_owned())));
+    s.press("#new-tab");
+    s.run(300.0);
+    assert_eq!(s.says(".box .word"), "Home");
+    s.press(".box .word");
+    s.run(400.0);
+    let all: Vec<_> =
+        s.each(".folder-name").into_iter().zip(s.each(".folder-where")).filter(|it| it.0 == "Home").collect();
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert!(all.iter().any(|it| it.1 == "Nova's own folder") && all.iter().any(|it| it.1.contains("mine")), "{all:?}");
+    assert_eq!(s.all(".folder-now").len(), 1, "one of them is where it goes");
+    s.types("home");
+    s.run(200.0);
+    assert!(s.each(".folder-where").iter().any(|it| it == "Nova's own folder"), "{:?}", s.each(".folder-where"));
+    assert!(!s.text().contains("No project"), "{}", s.text());
+}
+
 /// One more, who helps this one.
 fn helped(s: &mut Screen, name: &str) {
     let of = s.window.nova.desk.things().find(|it| it.name == name).unwrap().clone();
