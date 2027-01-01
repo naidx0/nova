@@ -50,13 +50,19 @@ fn folders(w: &mut World, many: usize) {
     let shop = w.all[0].spaces()[0];
     for n in 0..9 {
         let id = w.all[0].thread(shop, &format!("new {n}"));
-        w.all[0].change(id, |it| it.touched += 1_000_000);
+        w.all[0].change(id, |it| it.moment = Some(it.made + 1_000_000));
     }
     for n in 0..many {
         let space = w.all[0].space(&format!("Folder {n}"));
         w.all[0].thread(space, &format!("old {n}"));
     }
     w.rest();
+    // As at the next start: who has a place in Default is looked at anew.
+    for _ in 0..2 {
+        w.app.desk.more_default();
+        w.act();
+    }
+    assert_eq!(heads(w).iter().filter(|it| it.starts_with("Folder")).count(), many.min(6));
 }
 
 fn kept(w: &World, at: usize) -> Option<Sorted> {
@@ -308,7 +314,7 @@ fn who_never_moved_one_has_the_list_as_it_was() {
     for (n, hold) in [true, false, true, false].into_iter().enumerate() {
         w.app.desk.hold(hold);
         w.act();
-        let ids: Vec<ThingId> = w.app.desk.things().filter(|it| it.is_thread()).map(|it| it.id).collect();
+        let ids: Vec<ThingId> = w.app.desk.things().filter(|it| it.name.starts_with("new")).map(|it| it.id).collect();
         let marks = [Mark::Fresh, Mark::Asks, Mark::Seen, Mark::Idle];
         w.all[0].change(ids[n], |it| (it.mark, it.touched) = (marks[n], it.touched + n as Ms));
         w.rest();

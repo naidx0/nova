@@ -824,6 +824,7 @@ async fn the_phone_has_the_groups_where_the_person_put_them() {
     let mut phone = Window::new(dir.path(), Saved::new(), 45);
     phone.until("the same there", |v| v["left"][1]["group"] == "Weekend").await;
     window.desk.put_head("Weekend", Some(""));
+    window.until("over Default there", |v| v["left"][0]["group"] == "Weekend").await;
     phone.until("over Default", |v| v["left"][0]["group"] == "Weekend" && v["left"][1]["default"] == true).await;
 }
 
