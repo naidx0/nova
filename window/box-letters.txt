@@ -1,0 +1,6 @@
+rests, night: 0 of 165376 dots show a letter, by 1 of 255 at most
+rests, ultra: 0 of 165376 dots show a letter, by 1 of 255 at most
+works, night: 0 of 165376 dots show a letter, by 1 of 255 at most
+works, ultra: 0 of 165376 dots show a letter, by 1 of 255 at most
+nova, night: 0 of 102752 dots show a letter, by 2 of 255 at most
+nova, ultra: 0 of 102752 dots show a letter, by 2 of 255 at most

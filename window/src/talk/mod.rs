@@ -1086,8 +1086,14 @@ impl Area for Talk {
         {
             return;
         }
-        // Of a talk whose beginning is still to come the end stands over the box, and not under the head: what comes goes over it.
-        doc.toggle_class(self.scroll, "has-older", nova.desk.around(self.thing).older);
+        // One that opens without its beginning stands at the box with its end, until what comes over that fills the page.
+        let lacked = doc.has_class(self.scroll, "has-older");
+        let opens = lacked || self.at_once == f64::INFINITY;
+        let short = opens && nova.desk.around(self.thing).older && doc.max_scroll(self.scroll).y < 1.0;
+        if lacked && !short && self.at_once.is_finite() {
+            self.at_once = nova.clock;
+        }
+        doc.toggle_class(self.scroll, "has-older", short);
         // One that opens is read from its end: else the rows at its beginning were built first, and never seen.
         if self.eye.follows.get() && doc.mounted_items(self.list).is_empty() {
             let end = doc.max_scroll(self.scroll).y;

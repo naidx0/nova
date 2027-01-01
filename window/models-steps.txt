@@ -1,0 +1,6 @@
+wheel: 976 in all, at most 16.4 from one picture to the next
+wheel: -976 in all, at most 16.4 from one picture to the next
+touchpad: 976 in all, at most 9.0 from one picture to the next
+touchpad: -976 in all, at most 9.0 from one picture to the next
+keys down: 976 in all, at most 6.6 from one picture to the next
+keys up: -976 in all, at most 7.8 from one picture to the next
