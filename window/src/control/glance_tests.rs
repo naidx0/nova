@@ -121,3 +121,128 @@ fn pictures_of_connections_at_a_glance() {
         }
     }
 }
+
+/// Where each part of the list begins, by its words.
+fn heads(s: &mut Screen) -> Vec<(String, f32)> {
+    let all = s.all(".shop-side h3").into_iter().map(|it| (s.window.ui.text_content(it), s.rect(it)[1]));
+    all.collect()
+}
+
+/// "Connections are a little bit hard to follow". One list, read from top to bottom, and each thing stands there once.
+#[test]
+fn all_that_one_has_is_one_list_and_each_thing_stands_there_once() {
+    let (mut s, _desk, _engine) = plenty();
+    for (wide, high) in [(1440.0, 900.0), (860.0, 900.0), (480.0, 800.0)] {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        s.over_nothing();
+        s.run(600.0);
+        let heads = heads(&mut s);
+        let names: Vec<_> = heads.iter().map(|it| &*it.0).collect();
+        assert_eq!(names, ["Needs you", "Services", "Agents", "Computers"], "{wide}");
+        assert!(heads.windows(2).all(|it| it[0].1 < it[1].1), "{wide}: {heads:?}");
+        let all = s.each(".shop-side b");
+        for name in ["Linear", "Antigravity", "Grok Build", "Notion", "GitHub", "Claude Code", "OMP", "Skills", "Desk"]
+        {
+            assert_eq!(all.iter().filter(|it| *it == name).count(), 1, "{wide}: {name} in {all:?}");
+        }
+        assert_eq!(s.each(".shop-needs b"), ["Linear", "Antigravity", "Grok Build"], "{wide}");
+        // Every name begins at one edge, and every line ends at one.
+        let lefts: Vec<_> = s.all(".shop-side b").into_iter().map(|it| s.rect(it)[0]).collect();
+        assert!(lefts.iter().all(|it| (it - lefts[0]).abs() < 0.6), "{wide}: {lefts:?}");
+        let page = s.rect(s.one(".shop-side"));
+        for it in s.all(".shop-line, .shop-need, .shop-side .act") {
+            let [x, _, w, _] = s.rect(it);
+            assert!(w > 0.0 && x >= page[0] && x + w <= page[0] + page[2], "{wide}: {}", s.window.ui.text_content(it));
+        }
+    }
+    // What the button says already has no words of its own.
+    let text = s.says(".shop-side");
+    for no in ["Not signed in", "Sign-in expired", "Works", "Overview", "need you", "What do you work with?"] {
+        assert!(!text.contains(no), "{no} in {text}");
+    }
+    assert!(text.split_whitespace().count() < 60, "{text}");
+}
+
+/// One thing takes the place of the list. The way back leads to the line that one came from, with a press or Escape.
+#[test]
+fn what_one_opens_stands_in_the_place_of_the_list_and_back_is_where_one_was() {
+    let (mut s, _desk, _engine) = plenty();
+    s.window.ui.set_viewport(480.0, 500.0, 1.0);
+    s.run(400.0);
+    for by_key in [false, true] {
+        let row = s.all(".shop-line[id^=\"computer-\"]").into_iter().last().unwrap();
+        s.window.ui.scroll_into_view(row, stencil_ui::ScrollBlock::Nearest);
+        s.run(300.0);
+        s.press_with(row, stencil_ui::PointerButton::Primary);
+        s.run(400.0);
+        assert!(s.all(".shop-yours").is_empty() && s.says(".shop-of h2") == "Desk", "{}", s.text());
+        let (page, head) = (s.rect(s.one(".shop-side")), s.rect(s.one(".shop-of h2")));
+        assert!(head[1] >= page[1] && head[1] < page[1] + 60.0, "from its top: {head:?}");
+        if by_key {
+            s.key(stencil_ui::Key::Escape, Default::default())
+        } else {
+            s.press("#shop-shut")
+        }
+        s.run(400.0);
+        let it = s.rect(s.one(".shop-line.here"));
+        assert!(
+            s.says(".shop-line.here").starts_with("Desk") && it[1] >= page[1] && it[1] < page[1] + page[3],
+            "{it:?}"
+        );
+    }
+}
+
+/// All that one can add is one press away, and everything that was behind "Show all" stands there at once.
+#[test]
+fn what_one_can_add_has_a_page_of_its_own() {
+    let (mut s, _desk, _engine) = plenty();
+    s.press("#shop-add");
+    s.run(400.0);
+    assert!(s.all(".shop-yours").is_empty());
+    let on = s.window.ui.focused().and_then(|it| Some(s.window.ui.attr(it, "id")?.text()?.into_owned()));
+    assert_eq!(on.as_deref(), Some("connect"), "one can type at once");
+    for it in [
+        "#next-skills",
+        "#next-figma",
+        "#next-sentry",
+        "#connect-slack",
+        "#add-skills",
+        "#add-mailbox",
+        "#add-agent",
+        "#add-meetings",
+        "#setup-here",
+    ] {
+        assert_eq!(s.all(it).len(), 1, "{it} in {}", s.text());
+    }
+    assert!(s.all("#connect-figma").is_empty(), "once is enough");
+    s.press("#shop-shut");
+    s.run(400.0);
+    assert_eq!(s.all(".shop-yours").len(), 1);
+}
+
+/// It says there how far it is, so the page does not stay at what one could add.
+#[test]
+fn what_one_just_added_shows_in_the_list() {
+    let site = super::orchard::Orchard::open();
+    let (mut s, _desk, _engine) = plenty();
+    s.press("#shop-add");
+    s.run(400.0);
+    super::tests::connects(&mut s, &site.link());
+    s.until("the list", |s| !s.all(".shop-yours").is_empty());
+}
+
+/// Nobody has a service yet: one line says where the first one comes from.
+#[test]
+fn without_a_service_the_list_leads_to_the_first_one() {
+    let mut s = Screen::new();
+    connected(&mut s);
+    s.over_nothing();
+    s.run(400.0);
+    if !s.all("#add-service").is_empty() {
+        s.press("#add-service");
+        s.run(400.0);
+        assert_eq!(s.says(".shop-of h2"), "Add");
+        return;
+    }
+    panic!("{}", s.says(".shop-side"));
+}

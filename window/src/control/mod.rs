@@ -21,6 +21,8 @@ mod cards_tests;
 mod carries_tests;
 pub mod connect;
 pub mod connected;
+#[cfg(test)]
+pub mod glance_tests;
 pub mod goes;
 mod hint;
 pub mod inbox;
@@ -39,8 +41,6 @@ pub mod now;
 mod opened_tests;
 #[cfg(test)]
 pub mod orchard;
-#[cfg(test)]
-pub mod glance_tests;
 #[cfg(test)]
 mod overview_read;
 #[cfg(test)]
