@@ -685,6 +685,11 @@ fn a_session_says_where_it_is_whichever_is_in_front() {
         assert!(w.app.shows.contains(&Show::Thing(one)), "{:?}", w.app.shows);
     }
     assert_eq!(says(&w, one), ["PC", "Shop", "main", "16%"]);
+    // In no project it is where Nova keeps its files, and that has a name too.
+    let home = w.all[0].space(nova_desk::words::FIRST_SPACE);
+    w.all[0].change(one, |it| it.workspace = home);
+    w.rest();
+    assert_eq!(says(&w, one), ["PC", "Home", "main", "16%"]);
     w.app.desk.say_or_not(Fact::Folder);
     assert_eq!(says(&w, one), ["PC", "main", "16%"]);
 }
