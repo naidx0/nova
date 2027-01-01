@@ -98,14 +98,24 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
         return looks_on(doc, dock, nova, thing, asked);
     }
     let footer = !new && !said;
+    // Not where a view was split, for there the open tabs stand over the box, and not while somebody writes.
+    let sets_up = new
+        && own
+        && first.is_none()
+        && !asked.open()
+        && nova.desk.paper(thing).text.is_empty()
+        && nova.desk.side_for(thing).is_none()
+        && nova.desk.offered(thing).is_empty();
     let whole = new && !asked.open() && crate::control::whole::on_page(nova, thing);
     ui!(retain doc, dock =>
         <div class="dock-in" class:talk-footer={footer} class:no-agent={first.is_some()} class:writes-on={first.as_ref().is_some_and(|it| it.writes())}
             on:pointerdown={move |doc: &mut Document, ev: &mut Event| if !new && !said { float::asks(doc, ev, foot::chooses) }}>
         if first.is_none() && crate::files::kept::of(nova, thing).is_some() { {|doc: &mut Document, at| crate::files::kept::pill(doc, at, nova, thing)} }
         if let Some(it) = &first { if whole { <div class="minute-whole">{|doc: &mut Document, at| crate::control::whole::card(doc, at, nova)}</div> }
+            <div class="minute-ribbon">{|doc: &mut Document, at| crate::control::cards::ribbon(doc, at, nova)}</div>
             <div class="minute">{|doc: &mut Document, at| crate::first::draw(doc, at, nova, thing, it)}</div>
             <div class="minute-kinds">{|doc: &mut Document, at| fresh::kinds(doc, at, nova, thing)}</div> }
+        if sets_up { {|doc: &mut Document, at| crate::control::cards::on_tab(doc, at, nova, thing)} }
         <div class="over-lines">
             {|doc: &mut Document, at| windows::lines(doc, at, nova, thing)}
             if !asked.open() {
@@ -449,8 +459,8 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     let doing = nova.desk.doing(thing).filter(|_| goal.is_none());
     let offer = nova.desk.plan(thing).filter(|it| it.waits());
     // At the side it is all there, and only the person starts it.
-    let doing =
-        doing.filter(|it| !plans::beside(nova, thing) && (!it.page || offer.is_none() || !nova.desk.is_guest(thing)));
+    let doing = doing
+        .filter(|it| !plans::says(nova, thing, it.page) && (!it.page || offer.is_none() || !nova.desk.is_guest(thing)));
     let off = offer.filter(|it| plans::put_off(nova, it) && !plans::beside(nova, thing) && !nova.desk.is_guest(thing));
     let (crew, going) = (Crew::of(nova, thing), Going::of(doc, nova, thing));
     let page = doing.as_ref().is_some_and(|it| it.page);
@@ -753,6 +763,13 @@ fn plus(nova: &mut Nova, thing: ThingId) {
     if windows::offers(nova) {
         let shows = item(Icon::Monitor, windows::NAME, move |n| windows::choose(n, thing, None));
         all.insert(1, in_box(Some(Of::Computers), shows));
+    }
+    let paper = nova.desk.paper(thing);
+    let said = !paper.text.trim().is_empty() || !paper.files.is_empty();
+    if paper.works && said && nova.desk.takes_at_work(thing) && nova.desk.questions(thing).is_empty() {
+        let waits = item(Icon::Clock, words::SEND_LATER, move |n| send_as(n, thing, None, Some(How::Next)));
+        all.insert(0, waits.keys(&here("Ctrl+Enter")));
+        all.insert(1, MenuItem::separator());
     }
     let able = names::lines(nova, thing);
     if !able.is_empty() {

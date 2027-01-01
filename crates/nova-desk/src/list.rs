@@ -26,7 +26,7 @@ use uuid::Uuid;
 #[derive(Default)]
 pub(crate) struct List {
     /// In no tab, and not settled or still at work.
-    threads: Vec<ThingId>,
+    pub(crate) threads: Vec<ThingId>,
     settled: Arc<Vec<ThingId>>,
     /// What those were made of.
     calm: Calm,
@@ -512,9 +512,8 @@ impl Desk {
         self.places.tabs.iter().filter(|t| !self.is_novas(t)).enumerate().map(one).collect()
     }
 
-    /// What the person put away: what is settled, and the terminals without a session whose tab they closed, because those
-    /// run on. A page that is closed is only closed. A settled one stays here while it is open to be read. What was put
-    /// away last is first.
+    /// What the person put away: the sessions that are settled. A tab that is closed is only closed, and the small arrow at
+    /// the tabs has it. A settled one stays here while it is open to be read. What was put away last is first.
     pub fn put_by(&self) -> Vec<ThingId> {
         let mut all: Vec<ThingId> = self.all_put_by().collect();
         all.sort_by_key(|id| self.thing(*id).map(put_away));
@@ -547,11 +546,9 @@ impl Desk {
     }
 
     fn all_put_by(&self) -> impl Iterator<Item = ThingId> {
-        let runs = |id: &&ThingId| self.thing(**id).is_some_and(|t| matches!(t.kind, Kind::Terminal { .. }));
-        let closed = self.list.threads.iter().filter(runs).copied();
         let open = self.places.tabs.iter().flat_map(Tab::views).filter_map(|v| self.talk_in(v));
-        let read = open.filter(|id| self.thing(*id).is_some_and(|t| self.settled_on_its_own(t)));
-        self.list.settled.iter().copied().chain(closed).chain(read)
+        let read = open.filter(|id| self.thing(*id).is_some_and(|t| t.is_thread() && self.settled_on_its_own(t)));
+        self.list.settled.iter().copied().chain(read)
     }
 
     /// Everything in no tab that is not settled, newest first. What still works stays here also when it is.
@@ -802,6 +799,7 @@ impl Desk {
             .chain(self.stops_due())
             .chain(self.missed_due())
             .chain(self.escape_due())
+            .chain(self.goes_in_due())
             .chain(self.lets_go_next())
             .chain(self.list.away.first().map(|(until, _)| *until))
             .chain(asks)
@@ -1048,7 +1046,8 @@ impl Desk {
             self.list.settled.clone()
         } else {
             let there = |it: &&Thing| {
-                !list.calm.open.contains(&it.id)
+                it.is_thread()
+                    && !list.calm.open.contains(&it.id)
                     && !list.calm.goes.contains(&it.id)
                     && !self.unlisted(it.id)
                     && !self.by_itself(it)
@@ -1083,7 +1082,8 @@ impl Desk {
     /// Whether the lists that are only made anew after some changes are those that one gets who makes them every time.
     fn lists_fit(&self) -> bool {
         let open: HashSet<_> = self.places.tabs.iter().filter(|t| !self.is_novas(t)).flat_map(Tab::views).collect();
-        let mut settled: Vec<_> = self.things().filter(|it| it.settled && it.mark != Mark::Asks).collect();
+        let mut settled: Vec<_> =
+            self.things().filter(|it| it.is_thread() && it.settled && it.mark != Mark::Asks).collect();
         settled.retain(|it| !open.contains(&View::Thing(it.id)) && !self.unlisted(it.id));
         settled.retain(|it| !self.still_stands(it));
         settled.retain(|it| !self.by_itself(it) && self.carrier(it.id).is_none() && self.settled_on_its_own(it));

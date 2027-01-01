@@ -27,8 +27,9 @@ fn acts(w: &World) -> Vec<Act> {
     sent(w).into_iter().map(|it| it.act).collect()
 }
 
-/// The line is given up for a new one, and nobody has greeted at its end.
+/// The line broke and is given up for a new one, and nobody has greeted at its end.
 fn anew(w: &mut World) {
+    w.app.breaks(&mut w.all, 0);
     w.app.link_anew(&mut w.all, 0);
     w.act();
 }
@@ -175,74 +176,92 @@ fn a_stop_that_nobody_answered_goes_out_once_more_with_a_new_link() {
     assert_eq!(sent(&w).len(), 1, "too late");
 }
 
-/// They start or name something, and by the time of the next line that could be wrong. So the person hears which it was, and
-/// decides.
+/// By the time of the next line it could be wrong. So the person hears which it was, and decides.
 #[test]
 fn what_went_away_with_its_link_says_so_and_can_be_done_then() {
-    type Press = fn(&mut Desk, ThingId, JobId);
-    let all: [(&str, Press); 2] =
-        [("started Shop", |d, t, job| d.turn_job(t, job, true)), ("named Payments anew", |d, t, _| d.name_anew(t))];
-    for (what, press) in all {
-        for left in [false, true] {
-            let mut w = World::new(1);
-            let t = w.thread(0, "Payments");
-            w.app.desk.hear(&road(0), Down::Jobs(vec![job(t, 5, JobState::Stopped)]));
-            w.rest();
-            (w.app.ups.clear(), w.app.notes.clear());
-            if !left {
-                // What its agent may do goes first, and has no answer yet.
-                w.app.desk.let_here(t, Rights::Reads);
-            }
-            press(&mut w.app.desk, t, JobId(Uuid::from_u128(5)));
-            w.act();
-            let first = sent(&w);
-            assert_eq!(first.len(), 1, "{what}");
-            anew(&mut w);
-            assert_eq!(w.app.notes, Vec::<String>::new(), "nobody can do it before there is a line");
-            w.rest();
-            let says = if left { "No answer" } else { "Not sent" };
-            assert_eq!(w.app.notes, [format!("{says}: {what} [Do it now]")]);
-            let mine = |w: &World| sent(w).into_iter().filter(|it| !matches!(it.act, Act::RightsHere { .. }));
-            assert_eq!(mine(&w).count(), usize::from(left), "{what}: it goes nowhere by itself");
-            w.app.desk.do_missed();
-            w.app.desk.do_missed();
-            w.act();
-            let all: Vec<_> = mine(&w).collect();
-            assert_eq!(all.len(), 1 + usize::from(left), "{what}: once");
-            assert!(!left || all[0] == all[1], "{what}: with its name, so that it is done once");
+    for left in [false, true] {
+        let mut w = World::new(1);
+        let t = w.thread(0, "Payments");
+        w.rest();
+        (w.app.ups.clear(), w.app.notes.clear());
+        if !left {
+            // What its agent may do goes first, and has no answer yet.
+            w.app.desk.let_here(t, Rights::Reads);
         }
+        w.app.desk.name_anew(t);
+        w.act();
+        assert_eq!(sent(&w).len(), 1);
+        anew(&mut w);
+        assert_eq!(w.app.notes, Vec::<String>::new(), "nobody can do it before there is a line");
+        w.rest();
+        let says = if left { "No answer" } else { "Not sent" };
+        assert_eq!(w.app.notes, [format!("{says}: named Payments anew [Do it now]")]);
+        let mine = |w: &World| sent(w).into_iter().filter(|it| !matches!(it.act, Act::RightsHere { .. }));
+        assert_eq!(mine(&w).count(), usize::from(left), "it goes nowhere by itself");
+        w.app.desk.do_missed();
+        w.app.desk.do_missed();
+        w.act();
+        let all: Vec<_> = mine(&w).collect();
+        assert_eq!(all.len(), 1 + usize::from(left), "once");
+        assert!(!left || all[0].act == all[1].act && all[0].id != all[1].id, "it is a press of now");
     }
+}
+
+/// A start goes out with the next line as a Stop does, for half a minute. Without an answer by then the person decides, and
+/// that press is a new one: what has the name of the old one is let go by the link, for its age and without a word.
+#[test]
+fn a_start_goes_out_with_the_next_line_and_without_an_answer_it_can_be_pressed_again() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "Payments");
+    w.app.desk.hear(&road(0), Down::Jobs(vec![job(t, 5, JobState::Stopped)]));
+    w.rest();
+    (w.app.ups.clear(), w.app.notes.clear());
+    let press = |w: &mut World| {
+        w.app.desk.turn_job(t, JobId(Uuid::from_u128(5)), true);
+        w.act();
+    };
+    press(&mut w);
+    let first = sent(&w);
+    anew(&mut w);
+    assert_eq!(w.app.notes, Vec::<String>::new());
+    w.rest();
+    assert_eq!(sent(&w), [&first[..], &first[..]].concat(), "the same once more, so that it is done once");
+    (w.app.ups.clear(), w.app.notes.clear());
+    w.app.desk.hear(&road(0), Down::Jobs(vec![job(t, 5, JobState::Stopped)]));
+    press(&mut w);
+    w.app.now += 30_000;
+    w.act();
+    assert_eq!(w.app.notes, ["No answer: started Shop [Do it now]"]);
+    w.app.desk.do_missed();
+    w.act();
+    let all = sent(&w);
+    assert_eq!(all.len(), 2);
+    assert!(all[0].act == all[1].act && all[0].id != all[1].id);
 }
 
 /// Meanwhile somebody started it, or did more there. Then nothing is offered that does something else than it was.
 #[test]
 fn what_cannot_be_done_as_it_was_is_only_told() {
-    for (gone, says) in [(true, "Not sent: started Shop"), (false, "Not sent: named Payments anew")] {
+    for (gone, says) in [(true, "No answer: started Shop"), (false, "Not sent: named Payments anew")] {
         let mut w = World::new(1);
         let t = w.thread(0, "Payments");
         w.app.desk.hear(&road(0), Down::Jobs(vec![job(t, 5, JobState::Stopped)]));
         w.rest();
         w.app.notes.clear();
-        w.app.desk.let_here(t, Rights::Reads);
         if gone {
             w.app.desk.turn_job(t, JobId(Uuid::from_u128(5)), true);
-        } else {
-            w.app.desk.name_anew(t);
-        }
-        w.act();
-        anew(&mut w);
-        if gone {
-            let host = w.all[0].me.clone();
-            let (start, nova) = (StartId(w.all[0].id()), ThingId(host.id.0));
-            w.app.desk.hear(&road(0), Down::Welcome { protocol: PROTOCOL, host, start, nova });
-            w.app.desk.hear(&road(0), Down::Jobs(vec![job(t, 9, JobState::Runs)]));
-            w.rest();
-        } else {
-            // No line comes about.
-            assert!(w.app.desk.due().is_some_and(|at| at <= w.app.now + 30_000), "the window sleeps through it");
-            w.app.now += 30_000;
             w.act();
+            w.app.desk.hear(&road(0), Down::Jobs(vec![job(t, 5, JobState::Runs)]));
+        } else {
+            w.app.desk.let_here(t, Rights::Reads);
+            w.app.desk.name_anew(t);
+            w.act();
+            // No line comes about.
+            anew(&mut w);
         }
+        assert!(w.app.desk.due().is_some_and(|at| at <= w.app.now + 30_000), "the window sleeps through it");
+        w.app.now += 30_000;
+        w.act();
         assert_eq!(w.app.notes, [says]);
         w.app.desk.do_missed();
         w.act();
@@ -266,7 +285,8 @@ fn several_that_did_not_go_say_so_once() {
     let first = sent(&w);
     w.app.desk.do_missed();
     w.act();
-    assert_eq!(sent(&w)[3..], first);
+    let acts = |all: &[Do]| all.iter().map(|it| it.act.clone()).collect::<Vec<_>>();
+    assert_eq!(acts(&sent(&w)[3..]), acts(&first));
 }
 
 /// Pressed while the line is made or gone it says so there, and does not wait for a day when that is wrong.
@@ -288,11 +308,19 @@ fn what_begins_something_says_at_once_that_there_is_no_line() {
         w.act();
         let who = if away { words::COMPUTER_AWAY } else { words::COMPUTER_SILENT };
         let presses: [fn(&mut Desk, ThingId); 2] = [|d, t| d.name_anew(t), |d, t| d.goes_on_with_account(t)];
-        for press in presses {
+        for (starts, press) in [false, true].into_iter().zip(presses) {
             (w.app.ups.clear(), w.app.notes.clear());
             press(&mut w.app.desk, t);
             w.act();
-            assert_eq!(w.app.notes, [words::no_change(who)], "away: {away}");
+            if starts && !away {
+                // What begins something waits for the line, for half a minute.
+                assert_eq!(w.app.notes, Vec::<String>::new());
+                w.app.now += 30_000;
+                w.act();
+                assert_eq!(w.app.notes, [words::no_start(who)]);
+            } else {
+                assert_eq!(w.app.notes, [words::no_change(who)], "away: {away}");
+            }
         }
         w.app.now += 2 * 60 * 60_000;
         w.rest();
@@ -313,6 +341,7 @@ fn servers_stand_there_while_the_line_is_made_and_their_stop_waits() {
         if opened {
             w.app.close_and_open(&mut w.all);
         } else {
+            w.app.breaks(&mut w.all, 0);
             w.app.link_anew(&mut w.all, 0);
         }
         assert_eq!(w.app.desk.computers()[0].reach, Reach::Coming);
@@ -383,8 +412,8 @@ fn what_somebody_did_meanwhile_is_told_at_the_press() {
     w.rest();
     w.app.desk.turn_job(t, JobId(Uuid::from_u128(5)), true);
     w.act();
-    anew(&mut w);
-    w.rest();
+    w.app.now += 30_000;
+    w.act();
     assert_eq!(w.app.notes.last().unwrap(), "No answer: started Shop [Do it now]");
     w.app.desk.hear(&road(0), Down::Jobs(vec![job(t, 5, JobState::Runs)]));
     w.app.notes.clear();

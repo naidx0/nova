@@ -2020,6 +2020,15 @@ impl App {
 
     /// The connection breaks.
     pub fn cut(&mut self, computers: &mut [Engine], at: usize) {
+        self.ends(computers, at, nova_model::AWAY);
+    }
+
+    /// The line broke, and nobody knows yet whether that computer is away.
+    pub fn breaks(&mut self, computers: &mut [Engine], at: usize) {
+        self.ends(computers, at, nova_model::COMING);
+    }
+
+    fn ends(&mut self, computers: &mut [Engine], at: usize, words: &str) {
         let link = &mut self.links[at];
         if let Some(line) = link.at.take() {
             computers[at].lines.remove(&line);
@@ -2029,7 +2038,7 @@ impl App {
             link.old.clear();
             self.desk.time(self.now);
             let road = self.road(at);
-            self.desk.hear(&road, Down::Bye { words: nova_model::AWAY.into() });
+            self.desk.hear(&road, Down::Bye { words: words.into() });
         }
     }
 

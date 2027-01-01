@@ -27,6 +27,8 @@ pub struct Waits<'a> {
     pub short: Option<&'static str>,
     /// It is in the turn already, and not read as far as anybody knows.
     pub there: bool,
+    /// It went into the work, so it stands there as one that was sent. The others wait for the end of it.
+    pub sent: bool,
     /// It can still be changed and taken away.
     pub changes: bool,
     /// "Send now".
@@ -67,13 +69,52 @@ fn is_same(it: &Waits, words: &Words) -> bool {
 /// So long after the last letter its computer hears the draft, and at least so often that the person is still there.
 const TELLS: Ms = 700;
 const AGAIN: Ms = SILENT / 3;
+/// An engine that has a message hands it over right behind that. So long after it one that still waits says so.
+const GOES: Ms = 1_000;
+/// The same when nothing at all came back from its engine.
+const SILENT_LINE: Ms = 10_000;
 
 impl Desk {
     /// In the order in which they go.
     pub fn said_waiting(&self, thing: ThingId) -> Vec<Waits<'_>> {
         let Some(chat) = self.chat(thing) else { return vec![] };
         let held = self.thing(thing).and_then(|it| it.waiting.held.as_deref());
-        chat.listed().iter().filter_map(|id| self.one_waits(thing, chat, held, *id)).collect()
+        let mut all: Vec<_> = chat.listed().iter().filter_map(|id| self.one_waits(thing, chat, held, *id)).collect();
+        // What goes into the work is read before what waits for its end.
+        all.sort_by_key(|it| !it.sent);
+        all
+    }
+
+    /// It goes into the turn that runs, so it stands there as sent from now on. One whose agent takes nothing meanwhile waits.
+    pub(crate) fn goes_in(&mut self, thing: ThingId, item: ItemId) {
+        if self.thing(thing).is_some_and(nova_model::Thing::busy) && self.takes_at_work(thing) {
+            // One that its engine has already is only handed over.
+            let has = self.chat(thing).is_some_and(|it| it.item(item).is_some());
+            self.goes_in.push((thing, item, self.now + if has { GOES } else { SILENT_LINE }));
+        }
+    }
+
+    /// Its engine has these. From then on it says soon whether they wait.
+    pub(crate) fn goes_in_heard(&mut self, items: &[Item]) {
+        let until = self.now + GOES;
+        for it in self.goes_in.iter_mut().filter(|it| items.iter().any(|item| item.id == it.1)) {
+            it.2 = it.2.min(until);
+        }
+    }
+
+    /// Whether who works there takes words before the end of the turn.
+    pub fn takes_at_work(&self, thing: ThingId) -> bool {
+        self.can_at_work(thing).is_some_and(|can| can.steer)
+    }
+
+    pub(crate) fn goes_in_due(&self) -> Option<Ms> {
+        self.goes_in.iter().map(|it| it.2).min()
+    }
+
+    /// The time went on.
+    pub(crate) fn goes_in_over(&mut self) {
+        let over: Vec<_> = self.goes_in.extract_if(.., |it| it.2 <= self.now).collect();
+        over.into_iter().for_each(|it| self.show(Show::Box(it.0)));
     }
 
     fn one_waits<'a>(
@@ -98,6 +139,11 @@ impl Desk {
         let gone = self.wants_back.contains(&id);
         let changes = !elsewhere && !gone && (!there || can.take_back || can.leaves_out);
         let after = chat.keeps_waiting().filter(|_| there);
+        let away = matches!(typed.map(|it| &it.state), Some(State::Away(_) | State::Lost(_)));
+        let goes = !there && !away && !elsewhere && !gone && edit.is_none();
+        let goes = goes && self.goes_in.iter().any(|it| it.1 == id && self.now < it.2);
+        let next = said.pick.as_ref().filter(|_| !there).and_then(|it| self.answers_next(thing, it));
+        let goes = goes && next.is_none();
         let mut short = None;
         let mut names = |says: String| {
             short = Some(words::AFTER_STEP);
@@ -113,9 +159,9 @@ impl Desk {
                 Some(words::WERE_CHANGING.into())
             }
             _ if let Some(call) = after => names(words::reads_after(&words::short(&call.tool, &call.target))),
-            _ if there => Some(words::SENT.into()),
+            _ if there || goes => Some(words::SENT.into()),
             _ if sending || edit.is_some() => None,
-            _ if let Some(next) = said.pick.as_ref().and_then(|it| self.answers_next(thing, it)) => Some(next),
+            _ if next.is_some() => next,
             // Of those behind it that says nothing new.
             _ if first => {
                 chat.holding().and_then(|call| names(words::waits_behind(&words::short(&call.tool, &call.target))))
@@ -133,6 +179,7 @@ impl Desk {
             note,
             short,
             there,
+            sent: there || goes,
             changes,
             now: typed.is_none() && said.sent != Sent::NotSent && !sending && !gone && (!there || after.is_some()),
             edit,

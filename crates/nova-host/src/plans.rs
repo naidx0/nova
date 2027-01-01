@@ -833,6 +833,9 @@ pub fn begins_there(
         (_, Err(why)) => step.state = State::Stopped(words::line(&why.words)),
         // One that was written before this was refused.
         (_, Ok(_)) if step.apart() => step.state = State::Stopped(NO_COPY.into()),
+        (_, Ok(_)) if crate::routines::alone(w, home.id)? => {
+            step.state = State::Stopped(tools::afar::ONLY_HERE.into());
+        }
         (Some(pick), Ok((on, repo))) => {
             let (thing, item) = (ThingId::new(), ItemId::new());
             let start = tools::afar::Begin {

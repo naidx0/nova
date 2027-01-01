@@ -6,7 +6,7 @@ use nova_model::{
     plans::{By, DoPlan, Plan, State, Step},
 };
 use stencil_ui::input::FieldIdentity;
-use stencil_ui::{Document, Event, Key, NodeId, Sheet, sheet, ui};
+use stencil_ui::{Document, Event, Key, NodeId, ScrollBlock, Sheet, sheet, ui};
 
 use super::{
     Caret, Field, Plans, enter, field_id, fields, focus_is, folds, glass, hand_on_all, home, is_long, join, moves,
@@ -38,13 +38,32 @@ pub struct Page {
     why: [NodeId; 2],
     /// The line that had the keyboard in the last picture.
     writes: Option<u32>,
+    /// It is the list of the agent and not a plan with its fields.
+    list: bool,
+    goes: Goes,
+}
+
+/// The list goes with the step it is at, as a talk goes with its end. Who scrolled is left alone until that step is in sight.
+struct Goes {
+    step: Option<usize>,
+    /// How far it was scrolled in the last picture.
+    down: f32,
+    along: bool,
 }
 
 impl Page {
     pub fn new(doc: &mut Document, host: NodeId, thing: ThingId, _: &Nova) -> Self {
         let at = ui!(retain doc, host => <div class="plan"></div>);
         links::listen(doc, at, thing);
-        Self { thing, at, page: NodeId::default(), why: Default::default(), writes: None }
+        Self {
+            thing,
+            at,
+            page: NodeId::default(),
+            why: Default::default(),
+            writes: None,
+            list: false,
+            goes: Goes { step: None, down: 0.0, along: true },
+        }
     }
 }
 
@@ -60,10 +79,12 @@ impl Area for Page {
             return;
         }
         // Without a plan of Nova's it is the list that the agent keeps for itself, to be read.
-        if nova.desk.plan(thing).is_none()
-            && !nova.see::<Plans>().writes.contains(&thing)
-            && nova.desk.list_of(thing).is_some()
-        {
+        let list = super::is_list(nova, thing);
+        if std::mem::replace(&mut self.list, list) != list {
+            // One side shows one thing.
+            doc.children(self.at).to_vec().into_iter().for_each(|it| doc.remove(it));
+        }
+        if list {
             ui!(retain doc, self.at =>
                 <div class="pl-all">
                     <div ref={&mut self.page} id={page_id(thing)} class="pl-page scrolls" role="group" aria-label={words::OWN_LIST} tabindex="0">
@@ -119,6 +140,10 @@ impl Area for Page {
     }
 
     fn fit(&mut self, doc: &mut Document, nova: &Nova) {
+        if self.list {
+            let step = nova.desk.doing(self.thing).filter(|it| !it.page).map(|it| it.at);
+            return self.goes.fit(doc, self.page, step);
+        }
         pull::carry(doc, self.page, Some(nova.larger()));
         if doc.contains(self.why[0]) {
             let [shown, all] = self.why.map(|it| doc.rect(it).raw().h);
@@ -134,6 +159,25 @@ impl Area for Page {
         if std::mem::replace(&mut self.writes, writes) != writes {
             soon(doc, move |n| focus_is(n, thing, writes));
         }
+    }
+}
+
+impl Goes {
+    fn fit(&mut self, doc: &mut Document, page: NodeId, step: Option<usize>) {
+        let rows = doc.query_all_in(page, ".plan-of-list").unwrap_or_default();
+        let row = |step: Option<usize>| step.and_then(|it| rows.get(it).copied());
+        // This comes only with something new, so a step can have changed since the person scrolled.
+        if (doc.node(page).scroll.y - self.down).abs() > 1.0
+            && let Some(was) = row(self.step)
+        {
+            let (it, room) = (doc.rect(was).raw(), doc.rect(page).raw());
+            self.along = it.y < room.y + room.h && it.y + it.h > room.y;
+        }
+        let Some(now) = row(step) else { return };
+        if std::mem::replace(&mut self.step, step) != step && self.along {
+            doc.scroll_into_view(now, ScrollBlock::Nearest);
+        }
+        self.down = doc.node(page).scroll.y;
     }
 }
 

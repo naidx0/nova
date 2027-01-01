@@ -346,7 +346,7 @@ fn one_line_says_that_the_computer_of_a_session_is_away() {
     [0, 1].map(|at| goes(&mut app, at, nova_model::AWAY));
     let mini = Some(computer::Kind::Mini);
     // By the short name that it has in the list.
-    let away = Some(("Mini is away".into(), "Your words wait here".into(), mini, true));
+    let away = Some(("Mini is away".into(), "What you write goes out when it is back".into(), mini, true));
     assert_eq!((line(&app, here), line(&app, there)), (None, away));
     // One that answers and lets nobody in said why, and that counts more.
     goes(&mut app, 1, "It is not open to you.");
@@ -382,7 +382,17 @@ fn what_its_sender_knows_of_it_counts_beside_the_session_itself() {
     hosts[0].put(copy.clone());
     app.settle(&mut hosts, &mut rng);
     assert_eq!(line(&app), Some(("Mac mini is away".into(), far, Next::Elsewhere)));
-    assert!(app.desk.helpers_of(boss).iter().any(|it| it.thing == Some(id) && it.elsewhere.is_some()));
+    let can = |app: &App| app.desk.helpers_of(boss).iter().any(|it| it.thing == Some(id) && it.elsewhere.is_some());
+    assert!(can(&app));
+    // The line to the computer of its session is made anew: the press stays where it is, and nobody calls that one away.
+    let home = app.road(0);
+    app.desk.hear(&home, nova_model::Down::Bye { words: nova_model::COMING.into() });
+    assert!(can(&app));
+    assert_eq!(line(&app).unwrap().2, Next::Elsewhere);
+    assert!(app.desk.places_for(id).iter().all(|it| it.why.is_none()), "{:?}", app.desk.places_for(id));
+    // The new line is there. Nothing comes over the old one any more.
+    app.link_anew(&mut hosts, 0);
+    app.settle(&mut hosts, &mut rng);
 
     copy.relay.to = Some(next);
     copy.settled = true;
@@ -464,6 +474,85 @@ fn a_yes_that_is_given_at_another_computer_has_no_button_here() {
     hosts[0].put(copy);
     app.settle(&mut hosts, &mut rng);
     assert_eq!(line(&app), Some(waits));
+}
+
+/// The line to its computer was being made anew. Two hours later an agent began that nobody waited for any more, and until
+/// then the press was gone.
+#[test]
+fn a_start_that_no_line_came_for_in_half_a_minute_goes_nowhere_and_says_so() {
+    use nova_desk::{Reach, words};
+    use nova_model::{Act, Down, HostId, Lacks, Place, Up};
+    // "Start now", "Start on Desk" and "Go on at Desk", and whether it had left as the line broke.
+    for (how, left) in (0..3).flat_map(|how| [(how, false), (how, true)]) {
+        let mut host = Engine::new("PC", 7);
+        host.calm = true;
+        let space = host.space("Shop");
+        let (boss, id) = (host.thread(space, "Boss"), host.thread(space, "Part"));
+        let kind = Kind::Thread { pick: Some(Pick { agent: "claude".into(), model: None, effort: None }) };
+        host.change(id, |t| {
+            (t.from, t.kind) = (Some(boss), kind.clone());
+            if how < 2 {
+                (t.waits, t.lacks, t.line) = (true, Some(Lacks::Memory), "Waits for memory".into());
+                t.mark = Mark::Working { work: Work::Think };
+            } else {
+                (t.mark, t.line) = (Mark::Seen, nova_model::STOPPED.into());
+            }
+        });
+        let desk = HostId::new();
+        host.places = vec![Place { host: desk, name: "Desk".into(), why: None }];
+        let (mut app, mut hosts, mut rng) = (App::new(2, 1), [host, Engine::new("Desk", 8)], Rng(1));
+        app.settle(&mut hosts, &mut rng);
+        app.desk.go(View::Thing(boss));
+        app.settle(&mut hosts, &mut rng);
+        let can = |app: &App| match how {
+            0 => app.desk.helper(id).unwrap().starts.is_some(),
+            1 => app.desk.helper(id).unwrap().elsewhere.is_some(),
+            _ => app.desk.can_go_on(id),
+        };
+        assert!(can(&app), "{how}: the press is there");
+        let presses = |app: &mut App| if how == 0 { app.desk.start_now(id) } else { app.desk.go_on_at(id, desk) };
+        let road = app.road(0);
+        let starts = |up: &Up| matches!(up, Up::Do(it) if matches!(it.act, Act::StartNow { .. } | Act::GoOn { .. }));
+        let sent = |app: &App| app.ups.iter().filter(|up| starts(up)).count();
+        if !left {
+            app.link_anew(&mut hosts, 0);
+            app.act(&mut hosts);
+            assert_eq!(app.desk.computers()[0].reach, Reach::Coming);
+        }
+        app.notes.clear();
+        let pressed = app.now;
+        presses(&mut app);
+        app.act(&mut hosts);
+        assert_eq!((sent(&app), app.notes.len()), (usize::from(left), 0), "{how}, it left: {left}");
+        if left {
+            app.desk.hear(&road, Down::Bye { words: nova_model::COMING.into() });
+            app.act(&mut hosts);
+        }
+        assert!(app.desk.due().is_some_and(|at| at <= pressed + 30_000), "{how}: the window sleeps through it");
+        app.now = pressed + 29_999;
+        app.act(&mut hosts);
+        assert_eq!(app.notes, Vec::<String>::new(), "{how}: too early");
+        app.now = pressed + 30_000;
+        app.act(&mut hosts);
+        // One that left can have arrived.
+        let says = match (left, how) {
+            (false, _) => words::no_start(words::COMPUTER_SILENT),
+            (true, 2) => "No answer: went on with Part".into(),
+            (true, _) => "No answer: started Part now".into(),
+        };
+        assert_eq!(app.notes, [says], "{how}, it left: {left}");
+        // Only its computer knows where else there is room, so that press is there again as soon as this one is back.
+        assert_eq!(can(&app), how != 1, "{how}: the press is there again");
+        if !left {
+            app.now += 2 * 60 * 60_000;
+            app.settle(&mut hosts, &mut rng);
+            assert_eq!(sent(&app), 0, "{how}: an agent begins that nobody waits for any more");
+            assert!(can(&app), "{how}: it can still be pressed");
+            presses(&mut app);
+            app.settle(&mut hosts, &mut rng);
+            assert_eq!(sent(&app), 1, "{how}: pressed again it goes out");
+        }
+    }
 }
 
 /// A person starts one that waits for room at once, and is told before what that means when memory is short. Where another

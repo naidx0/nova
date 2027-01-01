@@ -112,7 +112,7 @@ pub use card::{Button, Card, Goes, Letter, Press, Shows, letter, sends};
 pub use chart::{Did, Dot, SOURCE};
 pub use chat::{AGAIN as START_AGAIN, Command as Runs, File, Helper, Part, RowId, Splice, Thinks, ink, then};
 pub use control::{Done, ways};
-pub use does::{BROKE, CanDo, Doable, Where};
+pub use does::{BROKE, CanDo, Doable, Where, telling};
 pub use drafts::With;
 pub use eight::Leaves;
 pub use find::Hit;
@@ -174,6 +174,8 @@ use uuid::Uuid;
 /// The road to the computer that the person sits at.
 pub const HERE: &str = "here";
 const PAGE: u32 = 100;
+/// So many rows back a list is looked for that stands at the side of its talk.
+const LIST_BACK: usize = 2_000;
 /// How many a page has on the way to something far back. An engine never gives more at once, whatever its version.
 const FAR: u32 = 500;
 /// And when the page before was light: it holds up nothing that comes behind it for longer than a usual one.
@@ -657,6 +659,8 @@ pub struct Desk {
     edits: BTreeMap<ThingId, waits::Edit>,
     /// Escape was pressed in its box, and when.
     escaped: Option<(ThingId, Ms)>,
+    /// What was said into the work a moment ago, and until when it stands there as sent by itself: `waits.rs`.
+    goes_in: Vec<(ThingId, ItemId, Ms)>,
     /// Where the key that goes through what waits led, and from where.
     led: Option<turns::Led>,
     /// What is sent from this new tab begins behind it, and the tab stays an empty one.
@@ -1028,6 +1032,7 @@ impl Desk {
         self.comes_back();
         self.tell_edits();
         self.escape_over(None);
+        self.goes_in_over();
         self.give_up_stops();
         self.give_up_missed();
         self.chats.iter_mut().for_each(|it| it.time(now));
@@ -1117,11 +1122,12 @@ impl Desk {
         // This link was told nothing yet.
         let (mut told, mut gone) = (vec![], vec![]);
         for (about, slip) in self.slips.iter_mut().filter(|(_, s)| s.h == h) {
-            // A Stop that nobody answered goes out with the next one, as long as it may wait at all. Its computer does it once.
+            // A Stop or a start that nobody answered goes out with the next one, as long as it may wait at all. Its computer does
+            // it once.
             slip.acts.retain(|s| {
-                let stays = !acts::passes(&s.act) || acts::stops(&s.act) && !s.done;
+                let stays = !acts::passes(&s.act) || (s.act.stops() || s.act.starts()) && !s.done;
                 if !stays && !s.done && !acts::is_quiet(&s.act) {
-                    gone.push((*about, (s.id, s.act.clone(), s.left)));
+                    gone.push((*about, (s.act.clone(), s.left)));
                 }
                 stays
             });
@@ -1234,6 +1240,7 @@ impl Desk {
                 self.told = true;
                 // Since when it asks is in there.
                 self.stale |= self.list.asks().any(|t| t == thing);
+                self.goes_in_heard(&items);
                 let start = self.hosts[h].start;
                 let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing) else { return };
                 if older.is_none() && !chat.loaded() {
@@ -1324,8 +1331,22 @@ impl Desk {
         }
     }
 
+    /// The line broke, and nobody knows yet whether it is away. What is asked meanwhile waits, and nothing is refused.
+    fn comes_again(&mut self, h: usize) {
+        let host = &mut self.hosts[h];
+        if host.reach == Reach::Here {
+            (host.reach, host.seen) = (Reach::Coming, self.now);
+            self.keep_host(h);
+            self.came_lost(h);
+            self.reached(h);
+        }
+    }
+
     /// Its link ended, or never came about.
     fn bye(&mut self, h: usize, words: String) {
+        if words == nova_model::COMING {
+            return self.comes_again(h);
+        }
         let host = &mut self.hosts[h];
         match std::mem::replace(&mut host.reach, Reach::Away) {
             // Not let in, and it says why already.
@@ -1335,6 +1356,8 @@ impl Desk {
             Reach::Here => host.seen = self.now,
         }
         host.trouble = words;
+        // Nobody knows what runs there until it says so again.
+        host.jobs.clear();
         self.keep_host(h);
         self.came_lost(h);
         self.reached(h);
@@ -2413,6 +2436,31 @@ impl Desk {
     /// The last turn there left a list with something still to do, and it has no place yet.
     pub fn left_list(&self, thing: ThingId) -> bool {
         self.has_no_side(thing) && self.plan(thing).is_none() && self.list_of(thing).is_some_and(|it| !it.over())
+    }
+
+    /// After a start only the newest of a talk is here. The list of its agent can still come with what was before that.
+    pub fn list_comes(&self, thing: ThingId) -> bool {
+        let more = |it: &Chat| !it.loaded() || it.older() && it.newest().count() < LIST_BACK;
+        // A page of the web has no talk, and one that nobody has open does not come.
+        self.thing(thing).is_some_and(Thing::is_thread)
+            && self.places.tab_of(View::Thing(thing)).is_some()
+            && self.list_of(thing).is_none()
+            && self.chat(thing).is_none_or(more)
+    }
+
+    /// Whether the page before what is here was not asked for yet.
+    pub fn seeks_list(&self, thing: ThingId) -> bool {
+        let asks = |it: &Chat| it.loaded() && !it.coming() && !it.paging && it.sought != it.from();
+        self.list_comes(thing) && self.chat(thing).is_some_and(asks)
+    }
+
+    /// One page further back.
+    pub fn seek_list(&mut self, thing: ThingId) {
+        if self.ask_older(thing, PAGE)
+            && let Some(chat) = self.chats.iter_mut().find(|it| it.thing == thing)
+        {
+            chat.sought = chat.from();
+        }
     }
 
     fn has_no_side(&self, thing: ThingId) -> bool {
@@ -3855,7 +3903,8 @@ impl Desk {
     /// Its computer is away, so what of it is not here comes later: "come when Mini is back".
     pub fn comes_when(&self, thing: ThingId) -> Option<String> {
         let host = &self.hosts[self.host_of(thing.0)?];
-        (host.reach != Reach::Here).then(|| format!("come when {} is back", host.called()))
+        // While only its line is made anew nobody knows that it is away.
+        (host.reach == Reach::Away).then(|| format!("come when {} is back", host.called()))
     }
 
     /// The command that runs in a thread or what is thought there, and what it has printed until now.

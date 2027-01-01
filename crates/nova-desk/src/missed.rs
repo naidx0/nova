@@ -1,7 +1,7 @@
 //! Presses that count only at once and went away with the link that they were for. The person hears which, as soon as their
 //! computer is there again and it is known whether they can still be done.
 
-use nova_model::{Act, ActId, JobState, Ms, ThingId, plans::DoPlan};
+use nova_model::{Act, JobState, Ms, ThingId, plans::DoPlan};
 use uuid::Uuid;
 
 use crate::{Desk, Reach, Show, words};
@@ -12,8 +12,6 @@ const WAITS: Ms = 30_000;
 pub(crate) struct Missed {
     h: usize,
     about: Uuid,
-    /// Its name stays: when it had arrived after all, its computer does it once.
-    id: ActId,
     act: Act,
     /// A link had it, so its computer may have done it.
     left: bool,
@@ -26,9 +24,14 @@ pub(crate) struct Missed {
 
 impl Desk {
     /// One that went away with the link of this computer.
-    pub(crate) fn missed(&mut self, h: usize, about: Uuid, (id, act, left): (ActId, Act, bool)) {
+    pub(crate) fn missed(&mut self, h: usize, about: Uuid, (act, left): (Act, bool)) {
+        let it = self.not_heard(h, about, act, left);
+        self.missed.push(it);
+    }
+
+    pub(crate) fn not_heard(&self, h: usize, about: Uuid, act: Act, left: bool) -> Missed {
         let (task, says) = (self.thing(ThingId(about)).map(|it| it.task), self.did(about, &act));
-        self.missed.push(Missed { h, about, id, act, left, task, says, since: self.now });
+        Missed { h, about, act, left, task, says, since: self.now }
     }
 
     /// The list of this computer is whole, so it is known what stands there now.
@@ -50,7 +53,7 @@ impl Desk {
         self.missed.iter().map(|it| it.since + WAITS).min()
     }
 
-    fn says_missed(&mut self, all: Vec<Missed>) {
+    pub(crate) fn says_missed(&mut self, all: Vec<Missed>) {
         if all.is_empty() {
             return;
         }
@@ -68,7 +71,8 @@ impl Desk {
                 return;
             }
             if self.still_can(&it) {
-                self.note_as(it.h, it.about, it.id, it.act);
+                // It is pressed anew. Under its old name the link lets go what it is too late for, without a word.
+                self.note(it.h, it.about, it.act);
                 self.send_off(it.h, it.about);
             } else {
                 late.push(it.says);

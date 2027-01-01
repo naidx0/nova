@@ -177,8 +177,8 @@ impl Desk {
             return vec![];
         }
         let away = |(h, it): (usize, &'_ Piece)| match &it.on {
-            Some((on, _)) => !self.hosts.iter().any(|host| host.id == Some(*on) && host.reach == Reach::Here),
-            None => self.hosts[h].reach != Reach::Here,
+            Some((on, _)) => !self.hosts.iter().any(|host| host.id == Some(*on) && host.reach != Reach::Away),
+            None => self.away(h),
         };
         let all = self.library_with_code().into_iter().filter(|it| away(*it));
         let names: BTreeSet<_> = all.map(|(h, it)| it.on.as_ref().map_or(&*self.hosts[h].name, |on| &on.1)).collect();
