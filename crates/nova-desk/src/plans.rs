@@ -92,6 +92,35 @@ impl<'a> Doing<'a> {
         })
     }
 
+    pub fn done(&self) -> usize {
+        self.steps.iter().filter(|(far, _)| *far == Far::Done).count()
+    }
+
+    /// The steps that are left, each by its place.
+    pub fn left(&self) -> Vec<usize> {
+        (0..self.steps.len()).filter(|at| self.steps[*at].0 != Far::Done).collect()
+    }
+
+    /// Those of them that have a line where there are so many lines, and how many more there are. All that is done has one
+    /// line, and so has how many more. Two that failed go first, then what runs, then what comes, and they stand as in the plan.
+    pub fn near(&self, lines: usize) -> (Vec<usize>, usize) {
+        let mut left = self.left();
+        let room = lines - usize::from(self.done() > 0);
+        if left.len() <= room {
+            return (left, 0);
+        }
+        let failed: Vec<_> = left.iter().copied().filter(|at| self.steps[*at].0 == Far::Stopped).take(2).collect();
+        left.sort_by_key(|at| match self.steps[*at].0 {
+            _ if *at == self.at || failed.contains(at) => 0,
+            Far::Works | Far::Waits | Far::Limit => 1,
+            Far::ToCome => 2,
+            Far::Stopped | Far::Done => 3,
+        });
+        let more = left.split_off(room - 1).len();
+        left.sort_unstable();
+        (left, more)
+    }
+
     pub fn count(&self) -> String {
         if self.steps.len() == 1 { "one step".into() } else { format!("{} steps", self.steps.len()) }
     }
