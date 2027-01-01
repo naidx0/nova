@@ -657,7 +657,8 @@ impl Screen {
         let line = self.one(row);
         self.window.ui.scroll_into_view(line, stencil_ui::ScrollBlock::Nearest);
         self.run(64.0);
-        line
+        // What came meanwhile may have drawn it anew.
+        self.one(row)
     }
 
     /// One line of the page Connections opened at the right. This is what it stands in there.
