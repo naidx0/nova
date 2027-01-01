@@ -435,3 +435,16 @@ fn sense(first: bool) -> vec4f {
 	let mean = y / count;
 	return vec4f(sqrt(max(y2 / count - mean * mean, 0.0)), mean, 0.0, 1.0);
 }
+
+// Nova: one color over what is drawn anew (mode 8), and the statistics of a
+// backdrop (mode 20), each without the other filters. Windows without a
+// graphics card translates a whole program for each state it is drawn in.
+@fragment
+fn fs_one_color() -> @location(0) vec4f {
+	return fp.v[0];
+}
+
+@fragment
+fn fs_sense(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	return sense(i32(pos.x) == i32(fp.v[1].x));
+}

@@ -2469,6 +2469,10 @@ struct CompactRaster {
 	painted_path: gpu::Pipeline,
 	clipped_path: gpu::Pipeline,
 	stroke:       gpu::Pipeline,
+	/// Nova: two of the filters alone ([`Raster::one_color`],
+	/// [`Raster::how_bright`]).
+	one_color:    gpu::Pipeline,
+	how_bright:   gpu::Pipeline,
 	paints:       Vec<Option<gpu::Pipeline>>,
 	composites:   [(BlendMode, gpu::Pipeline); 7],
 }
@@ -2479,6 +2483,7 @@ impl CompactRaster {
 		fill: &Spec<'_>,
 		painted: &Spec<'_>,
 		flat: &Spec<'_>,
+		filter: &Spec<'_>,
 		blends: [(BlendMode, &Spec<'_>); 7],
 	) -> Self {
 		let mut shape = fill.desc();
@@ -2497,8 +2502,23 @@ impl CompactRaster {
 		let mut stroke = painted.desc();
 		stroke.label = "stencil solid stroke";
 		stroke.fragment = "fs_solid_stroke";
-		let [fill, shape, path, painted_path, clipped_path, stroke] =
-			device.pipelines([painted.desc(), shape, path, painted_path, clipped_path, stroke]);
+		let mut one_color = filter.desc();
+		one_color.label = "stencil one color";
+		one_color.fragment = "fs_one_color";
+		let mut how_bright = filter.desc();
+		how_bright.label = "stencil how bright";
+		how_bright.fragment = "fs_sense";
+		let [fill, shape, path, painted_path, clipped_path, stroke, one_color, how_bright] = device
+			.pipelines([
+				painted.desc(),
+				shape,
+				path,
+				painted_path,
+				clipped_path,
+				stroke,
+				one_color,
+				how_bright,
+			]);
 		let descs = blends.map(|(mode, spec)| {
 			let mut desc = flat.desc();
 			desc.label = spec.label;
@@ -2519,6 +2539,8 @@ impl CompactRaster {
 			painted_path,
 			clipped_path,
 			stroke,
+			one_color,
+			how_bright,
 			composites,
 			paints: Vec::new(),
 		}
@@ -2565,6 +2587,8 @@ impl Raster {
 					painted_path: target(&compact.painted_path),
 					clipped_path: target(&compact.clipped_path),
 					stroke:       target(&compact.stroke),
+					one_color:    target(&compact.one_color),
+					how_bright:   target(&compact.how_bright),
 					paints:       compact.paints.iter().map(|p| p.as_ref().map(target)).collect(),
 					composites:   compact.composites.each_ref().map(|(mode, p)| (*mode, target(p))),
 				})
@@ -2871,6 +2895,7 @@ impl Raster {
 				&fill,
 				&simple("stencil painted box", "vs_prim", "fs_painted_box"),
 				&comp_pathless,
+				&filter,
 				[
 					(BlendMode::Normal, &comp_normal),
 					(BlendMode::Screen, &comp_screen),
@@ -3100,6 +3125,27 @@ impl Raster {
 		#[cfg(all(test, native))]
 		crate::nova_small_tests::went_over("all filters");
 		&self.filter
+	}
+
+	/// Nova: what goes over a part before it is drawn anew ([`fmode::FILL`]),
+	/// alone for a canvas that draws with small programs.
+	pub(crate) fn one_color(&self, small: bool) -> &gpu::Pipeline {
+		let Some(compact) = self.compact.as_ref().filter(|_| small) else {
+			return self.filter();
+		};
+		#[cfg(all(test, native))]
+		crate::nova_small_tests::went_over("one color");
+		&compact.one_color
+	}
+
+	/// Nova: what measures a backdrop ([`fmode::SENSE`]), likewise.
+	pub(crate) fn how_bright(&self, small: bool) -> &gpu::Pipeline {
+		let Some(compact) = self.compact.as_ref().filter(|_| small) else {
+			return self.filter();
+		};
+		#[cfg(all(test, native))]
+		crate::nova_small_tests::went_over("how bright");
+		&compact.how_bright
 	}
 
 	/// The pipelines a draw with `p` takes, one pass each: its first
