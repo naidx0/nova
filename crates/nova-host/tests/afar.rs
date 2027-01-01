@@ -1281,7 +1281,7 @@ async fn a_stop_there_is_also_for_the_message_that_it_takes_back() {
     let row = until_row(&mut near, id, "it rests", |it| !it.busy() && it.line == "One").await;
     let item = ItemId::new();
     let (text, files, pick) = ("wait".into(), vec![], None);
-    near.does(Act::Say { thing: id, item, text, files, pick, how: How::Next, chosen: vec![] }).await;
+    near.does(Act::Say { thing: id, item, text, files, pick, how: How::Next, chosen: vec![], by_hand: vec![] }).await;
     until_row(&mut near, id, "at it", |it| it.busy() && it.task > row.task).await;
     near.does(Act::Halt { thing: id, task: row.task, now: false, with: vec![item] }).await;
     until_row(&mut near, id, "it stopped", |it| !it.busy()).await;

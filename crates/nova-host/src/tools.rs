@@ -48,6 +48,7 @@ use tokio::{
 use uuid::Uuid;
 
 pub mod afar;
+pub mod meant;
 pub mod moves;
 pub mod relay;
 mod repo;
@@ -1389,6 +1390,7 @@ impl Host {
             let (found, news) = core.store.write(Keep::Soon, |w| {
                 let me = self.me(w, thing)?;
                 let named = self.one(w, &me, &what).transpose().or_else(|| self.named(w, &me, &what).transpose());
+                let named = named.or_else(|| self.named_in_words(w, &me, &what).transpose());
                 if let Some(mut other) = named.transpose()? {
                     self.uses(w, &needed, thing, &mut other)?;
                     let name = other.name.clone();
@@ -2474,6 +2476,16 @@ impl Host {
                 when = Hurry::Now;
             }
         }
+        // Nobody is asked for a stop, for no yes allows it elsewhere.
+        let to = if when == Hurry::Instead || text.trim().is_empty() {
+            to.to_owned()
+        } else {
+            match self.tells_whom(who, to).await? {
+                Ok(to) => to,
+                Err(waits) => return Ok(waits),
+            }
+        };
+        let to = &*to;
         // What to answer, and to whom the call holds the line.
         let (said, holds) = self.change(|w| {
             let me = self.sender(w, who)?;
@@ -4178,7 +4190,7 @@ fn open_asks(w: &Write, thing: ThingId) -> Result<Vec<Ask>> {
 /// How a thread looks that has no turn but waits for something.
 pub fn waiting(w: &Write, thing: ThingId) -> Result<Option<(Mark, String)>> {
     if let Some(ask) = open_asks(w, thing)?.last() {
-        return Ok(Some((Mark::Asks, words::line(&ask.text))));
+        return Ok(Some((Mark::Asks, words::line(ask.for_agents()))));
     }
     // Who works for Nova stands in its list. Nova itself is free for the next thing, and a stop is not for them.
     let free = w.thing(thing)?.as_ref().is_some_and(errands::is_nova);
@@ -4293,6 +4305,7 @@ pub fn answered(
         }
         _ => "I do not want to answer this. Decide yourself, or leave it.".into(),
     };
+    let tells = meant::answered(w, thing, id, answer, &by)?;
     match w.wait(id)? {
         Some(wait) if wait.held => {
             let answer = match by {
@@ -4307,6 +4320,10 @@ pub fn answered(
             let then = goals::answered(w, thing, id, &words, &by)?;
             if then.is_some() {
                 return Ok(then);
+            }
+            if tells == Some(false) {
+                // It does not hear what the other session is called.
+                asked = nova_model::WITHOUT_NAME.into();
             }
             let text = format!("You asked: {asked}\nMy answer: {words}");
             let Some(text) = crate::again::all_answered(w, thing, id, text)? else { return Ok(None) };
@@ -5721,7 +5738,7 @@ fn talk(thing: &Thing, items: Vec<Item>, last: u64, news: impl FnOnce(Vec<Uuid>)
                 }
             ),
             Body::Plan(plan) => words::plan(plan),
-            Body::Ask(ask) => format!("Asks the person: {} ({})", ask.text, asked(ask)),
+            Body::Ask(ask) => format!("Asks the person: {} ({})", ask.for_agents(), asked(ask)),
             Body::Ended(ended) => match &ended.why {
                 Why::Done => continue,
                 Why::Stopped => "The person stopped it.".into(),

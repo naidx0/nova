@@ -153,6 +153,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
                 pick: None,
                 how,
                 chosen: vec![],
+                by_hand: vec![],
             }
         }
         11 => Act::TakeBack { item: ItemId(id) },
@@ -744,7 +745,18 @@ async fn the_time_that_a_no_takes_does_not_say_whether_something_is_there() {
     owner.does(Act::Make { id: other, workspace: house.space, kind: Kind::Room, name: None }).await;
     let item = ItemId::new();
     let text = "x".repeat(900 << 10);
-    owner.does(Act::Say { thing: other, item, text, files: vec![], pick: None, how: How::Next, chosen: vec![] }).await;
+    owner
+        .does(Act::Say {
+            thing: other,
+            item,
+            text,
+            files: vec![],
+            pick: None,
+            how: How::Next,
+            chosen: vec![],
+            by_hand: vec![],
+        })
+        .await;
     let (_, mut ada) = house.guest(&mut owner, May::Ask, See::All, "Ada").await;
     let mut times = [vec![], vec![]];
     for n in 0..1_000 {

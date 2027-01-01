@@ -876,6 +876,12 @@ fn says_why(w: &mut Write, thing: ThingId, text: &str, took: &mut Took) -> Resul
     Ok(())
 }
 
+/// Whether this is the one elsewhere that started it.
+pub(super) fn is_home(w: &Write, me: &Me, to: &str) -> Result<bool> {
+    let called = |it: &Owner| it.names.get(&it.by).is_some_and(|name| name.eq_ignore_ascii_case(to.trim()));
+    Ok(owner(w, me.thing.id)?.is_some_and(|it| is(it.by.0, to) || called(&it)))
+}
+
 /// What a session here says to the one that started it from elsewhere. Nothing: somebody else is meant.
 pub(super) fn says_home(
     w: &mut Write,
@@ -884,11 +890,11 @@ pub(super) fn says_home(
     (to, text): (&str, &str),
     (when, wait): (Hurry, bool),
 ) -> Result<Option<String>> {
-    let Some(it) = owner(w, me.thing.id)? else { return Ok(None) };
-    let name = it.names.get(&it.by).cloned().unwrap_or_default();
-    if !is(it.by.0, to) && !name.eq_ignore_ascii_case(to.trim()) {
+    if !is_home(w, me, to)? {
         return Ok(None);
     }
+    let Some(it) = owner(w, me.thing.id)? else { return Ok(None) };
+    let name = it.names.get(&it.by).cloned().unwrap_or_default();
     let there = format!("{} \"{}\" on {}", short(it.by.0), plain(&name), plain(&it.computer));
     if when == Hurry::Instead || text.trim().is_empty() {
         return refuse(NoCode::Invalid, "It started you. You can tell it something, but not stop it.");
