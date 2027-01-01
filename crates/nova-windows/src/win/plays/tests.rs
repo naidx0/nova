@@ -272,50 +272,86 @@ fn a_film_goes_round_in_its_place_and_nowhere_else() {
     assert!(seen.iter().all(|it| *it == [GROUND; 3]), "it was taken away");
 }
 
+/// A sign that covers half of what lies under it, at its place for good.
+fn half(w: &World, at: Room) -> Plays {
+    let it = Plays::new(&w.over).unwrap();
+    assert!(it.turns(&[Still { wide: 18, high: 16, dots: HALF.repeat(18 * 16) }], &[0.0, 1.0], at, 0.0, 1.0));
+    it
+}
+const HALF: [u8; 4] = [60, 90, 30, 128];
+
+/// Every dot of this place and of a line around it: `under` lies there, and over it `sign`. Around it is ground.
+fn has(w: &World, when: &str, at: Room, under: impl Fn(i32, i32) -> [u8; 3], sign: bool) {
+    let (left, top, wide) = (at.left - 1, at.top - 1, at.wide() + 2);
+    let (seen, _) = w.screen(room(left, top, wide, at.high() + 2));
+    for (n, seen) in seen.iter().enumerate() {
+        let (x, y) = (left + n as i32 % wide, top + n as i32 / wide);
+        let inside = (at.left..at.right).contains(&x) && (at.top..at.bottom).contains(&y);
+        let under = if inside { under(x, y) } else { [GROUND; 3] }.map(f64::from);
+        let lit = [0, 1, 2].map(|k| f64::from(HALF[k]) + under[k] * 127.0 / 255.0);
+        let should = if inside && sign { lit } else { under };
+        let off = (0..3).map(|k| (f64::from(seen[k]) - should[k]).abs()).fold(0.0, f64::max);
+        assert!(off <= 2.0, "{when}, at {x} {y}: {seen:?} for {should:?}");
+    }
+}
+
+/// Another dot at each place, so that a still of a wrong one is another one. So is that of another picture, `n`.
+fn dots(n: i32) -> impl Fn(i32, i32) -> [u8; 3] + Copy {
+    move |x, y| [(x * 5 % 200) as u8, (y * 7 % 200) as u8, (90 + 40 * n) as u8]
+}
+
 /// While a picture is on its way to the screen nobody knows which refresh it will be there with. Its places show until then what
 /// it has: under a sign that comes, and where one goes. All other dots wait for the picture.
 #[test]
 fn until_a_picture_is_there_its_places_show_what_it_has() {
     let Some(w) = world() else { return };
-    let still = Still { wide: 18, high: 16, dots: [60, 90, 30, 128].repeat(18 * 16) };
-    let sign = |at| {
-        let it = Plays::new(&w.over).unwrap();
-        assert!(it.turns(std::slice::from_ref(&still), &[0.0, 1.0], at, 0.0, 1.0));
-        it
-    };
-    let places = [room(30, 40, 18, 16), room(90, 40, 18, 16)];
-    let (goes, comes) = (sign(places[0]), sign(places[1]));
-    w.shows(&[&goes]);
-    // Another dot at each place, so that a still of a wrong one is another one.
-    let has = |x: i32, y: i32| [(x * 5 % 200) as u8, (y * 7 % 200) as u8, 90];
+    let [left, right] = [room(30, 40, 18, 16), room(90, 40, 18, 16)];
+    let (goes, comes) = (half(&w, left), half(&w, right));
     let ground = |_: i32, _: i32| [GROUND; 3];
-    let lit = |under: [u8; 3]| [0, 1, 2].map(|k| f64::from(still.dots[k]) + f64::from(under[k]) * 127.0 / 255.0);
-    // Of both places and a line around them: what lies there, and whether a sign is over it.
-    type Is<'a> = (&'a dyn Fn(i32, i32) -> [u8; 3], bool);
-    let looks = |when: &str, is: [Is; 2]| {
-        w.lives(150);
-        for (at, (under, sign)) in places.into_iter().zip(is) {
-            let (left, top) = (at.left - 1, at.top - 1);
-            let (seen, _) = w.screen(room(left, top, at.wide() + 2, at.high() + 2));
-            for (n, seen) in seen.iter().enumerate() {
-                let (x, y) = (left + n as i32 % (at.wide() + 2), top + n as i32 / (at.wide() + 2));
-                let inside = (at.left..at.right).contains(&x) && (at.top..at.bottom).contains(&y);
-                let should = match (inside, sign) {
-                    (false, _) => [f64::from(GROUND); 3],
-                    (true, false) => under(x, y).map(f64::from),
-                    (true, true) => lit(under(x, y)),
-                };
-                let off = (0..3).map(|k| (f64::from(seen[k]) - should[k]).abs()).fold(0.0, f64::max);
-                assert!(off <= 2.0, "{when}, at {x} {y}: {seen:?} for {should:?}");
-            }
-        }
-    };
-    looks("before", [(&ground, true), (&ground, false)]);
+    w.shows(&[&goes]);
+    w.lives(150);
+    has(&w, "before", left, ground, true);
+    has(&w, "before", right, ground, false);
     let (before, after) = w.over.changes(&[&comes], vec![goes]);
-    before.unwrap()(&w.picture(has));
-    looks("while it is on its way", [(&has, false), (&has, true)]);
+    before.unwrap()(&w.picture(dots(0)));
+    w.lives(150);
+    has(&w, "while it is on its way", left, dots(0), false);
+    has(&w, "while it is on its way", right, dots(0), true);
     after.unwrap()();
-    looks("once it is there", [(&ground, false), (&ground, true)]);
+    w.lives(150);
+    has(&w, "once it is there", left, ground, false);
+    has(&w, "once it is there", right, ground, true);
+}
+
+/// A sign that goes again, and one that comes again, while the pictures before are still on their way. What the newest of them
+/// has is what one sees, and once that one is there nothing of an older one is left, whoever says so first.
+#[test]
+fn of_two_pictures_on_their_way_the_newer_one_is_seen() {
+    let Some(w) = world() else { return };
+    let at = room(30, 40, 18, 16);
+    let ground = |_: i32, _: i32| [GROUND; 3];
+    let (one, two) = (half(&w, at), half(&w, at));
+    let (before, first) = w.over.changes(&[&one], vec![]);
+    before.unwrap()(&w.picture(dots(0)));
+    w.lives(150);
+    has(&w, "it came", at, dots(0), true);
+    let (before, second) = w.over.changes(&[], vec![one]);
+    before.unwrap()(&w.picture(dots(1)));
+    w.lives(150);
+    has(&w, "it went before the first was there", at, dots(1), false);
+    let (before, third) = w.over.changes(&[&two], vec![]);
+    before.unwrap()(&w.picture(dots(2)));
+    w.lives(150);
+    has(&w, "another came before the second was there", at, dots(2), true);
+    first.unwrap()();
+    w.lives(150);
+    has(&w, "the first is there", at, dots(2), true);
+    third.unwrap()();
+    w.lives(150);
+    has(&w, "the third is there, and so was the second", at, ground, true);
+    second.unwrap()();
+    w.lives(150);
+    has(&w, "nobody waits any more", at, ground, true);
 }
 
 #[test]
