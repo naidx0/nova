@@ -6162,6 +6162,42 @@ mod tests {
 		assert_eq!(made(&renderer), [true, false, false]);
 	}
 
+	/// Nova: 2 MB of a window's programs are never drawn with there. They lie
+	/// on the disk, and one that is drawn with after all is there also when
+	/// somebody has emptied the folder.
+	#[cfg(windows)]
+	#[test]
+	fn nova_what_nobody_draws_with_lies_on_the_disk_alone() {
+		let dir = std::env::temp_dir().join(format!("nova-waits-{}", std::process::id()));
+		crate::set_shader_cache(dir.clone());
+		let gpu = crate::test_gpu::device().expect("GPU device");
+		if !gpu.device.info().is_warp() {
+			return;
+		}
+		gpu.warm();
+		let mut renderer = Renderer::new(&gpu);
+		let raster = renderer.sh.pipes.drawable(TARGET_FORMAT, 1);
+		let large =
+			[Pipe::Prim, Pipe::PrimPathless, Pipe::Comp(BlendMode::Normal), Pipe::Comp(BlendMode::Xor)];
+		for pipe in large {
+			let kept = raster.pipeline(pipe).d3d11_waits_with();
+			assert!(kept < 20_000, "{pipe:?} keeps {kept} bytes that nobody asked for");
+		}
+		std::fs::remove_dir_all(&dir).unwrap();
+		gpu::WHOLE.store(true, std::sync::atomic::Ordering::Relaxed);
+		let mut scene = Scene::new(Rgba8::TRANSPARENT);
+		use crate::{Gradient, GradientGeometry, Stop};
+		let geometry = GradientGeometry::Linear { start: Vec2::ZERO, end: Vec2::new(8.0, 0.0) };
+		let stops = [0.0, 1.0].map(|offset| Stop { offset, color: Rgba::WHITE });
+		let paint = Paint::Gradient(Gradient::new(geometry, stops));
+		scene.fill(Rect::new(0.0, 0.0, 8.0, 8.0), Radii::ZERO, &paint);
+		let pixels = renderer
+			.render_to_premul_rgba(&gpu, &scene, &mut NoGlyphs, [8, 8], 1.0, Rgba::TRANSPARENT)
+			.unwrap();
+		assert_eq!(pixels[4 * 8 + 4].0, [255; 4]);
+		assert!(renderer.sh.pipes.drawable(TARGET_FORMAT, 1).pipeline(Pipe::PrimPathless).d3d11_made());
+	}
+
 	#[cfg(windows)]
 	#[test]
 	fn d3d11_frames_reuse_the_workers_pipelines_at_every_sample_count() {

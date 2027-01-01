@@ -1140,6 +1140,15 @@ impl Pipeline {
 	pub(crate) fn d3d11_made(&self) -> bool {
 		matches!(&self.raw, Some(Either::A(it)) if it.is_made())
 	}
+
+	/// Nova: how many bytes of code it keeps in memory until then.
+	#[cfg(test)]
+	pub(crate) fn d3d11_waits_with(&self) -> usize {
+		match &self.raw {
+			Some(Either::A(it)) => it.waits_with(),
+			_ => 0,
+		}
+	}
 }
 
 impl<B: Backend> Pipeline<B> {

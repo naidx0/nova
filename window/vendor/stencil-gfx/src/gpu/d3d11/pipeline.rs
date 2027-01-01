@@ -351,6 +351,12 @@ impl Pipeline {
 	pub fn is_made(&self) -> bool {
 		self.0.shaders.get().is_some()
 	}
+
+	/// What it keeps in memory until it is made.
+	pub fn waits_with(&self) -> usize {
+		let code = self.0.code.lock();
+		code.as_ref().map_or(0, |it| it.vertex.len() + it.pixel.len())
+	}
 }
 
 /// Both stages of a pipeline, compiled.
