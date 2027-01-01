@@ -123,11 +123,12 @@ fn a_page_of_an_agent_asks_before_it_goes() {
     w.pages.close(its);
     // The other way: from where it is nobody to where it may be the person.
     let its = w.opens(ACCOUNT, &format!("http://localhost:{}/one", w.site.port));
-    let to = w.site.at("/asked-by?back");
+    let to = w.site.at("/asked-by?back#part");
     let said = w.does(its, &format!("goto(\"{to}\"); return read(\"css=#who\")"));
     let by = asked(&w.site, "back");
-    if said != "ada" || by != ["ada"] {
-        wrong.push(format!("back: {said}, asked by {by:?}"));
+    let whole = w.heard(its, |n| matches!(n, News::Address(it) if it.ends_with("?back#part")));
+    if said != "ada" || by != ["ada"] || !whole {
+        wrong.push(format!("back: {said}, asked by {by:?}, with its part: {whole}"));
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }

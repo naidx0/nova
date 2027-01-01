@@ -281,7 +281,7 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
             "<h1>Ways</h1><a href='http://127.0.0.1:{query}/asked-by?link'>Link</a> <a href='/sent-on?{query}'>Sent on</a>
             <form method=post action='http://127.0.0.1:{query}/asked-by?form'><button>Send</button></form>
             <button onclick=\"location='http://127.0.0.1:{query}/asked-by?itself'\">By itself</button>
-            <button onclick=\"open('http://127.0.0.1:{query}/asked-by?window')\">In a window</button>"
+            <button onclick=\"window.open('http://127.0.0.1:{query}/asked-by?window')\">In a window</button>"
         )),
         "/frame-at-once" => page(&format!("<h1>Around</h1><iframe src='http://127.0.0.1:{query}/asked-by?frame'></iframe>")),
         "/frame-later" => page(&format!("<h1>Around</h1><iframe src='http://localhost:{port}/goes-to?{query}'></iframe>")),
