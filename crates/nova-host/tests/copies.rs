@@ -234,7 +234,9 @@ async fn handover_waits_while_git_merges_a_helpers_copy() {
     use std::os::unix::fs::PermissionsExt;
     let mut shop = Shop::open().await;
     let one = shop.helps("One", "edit pay.ts charge(cart.total) => once(cart)").await;
-    // Start just with the saved copy, so there is no worker for either thread.
+    // Start just with the saved copy, so there is no worker for either thread. The main session has heard of it by then: cut
+    // off in that turn it would go on after the start, and its end waits for the same git.
+    shop.w.ended(shop.home, 2).await;
     shop.host.kill();
     let home = shop.room.path().join("nova");
     let git = shop.room.path().join("git");
