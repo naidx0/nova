@@ -415,6 +415,12 @@ pub fn is_signed(nova: &mut Nova, url: &str, png: &[u8]) {
     web(nova).known.has_icon(url, png);
 }
 
+/// The person was there then.
+#[cfg(test)]
+pub fn was_at(nova: &mut Nova, address: &str, at: nova_model::Ms) {
+    _ = web(nova).known.came(address, "", at);
+}
+
 pub fn has_sign(nova: &Nova, url: &str) -> bool {
     seen(nova).known.icon(url).is_some()
 }
