@@ -476,7 +476,7 @@ fn a_line_of_the_list_gives_its_place_away_in_one_movement() {
 #[test]
 fn a_line_goes_over_another_on_a_ground_of_its_own() {
     let mut s = six();
-    // On Windows no colour is all there, on purpose (`letters::alike`). As whole as the ground of the window is, and no less.
+    // As whole as the ground of the window is, and no less.
     let whole = s.window.ui.node(s.window.ui.body()).style().computed.color(Property::BackgroundColor).a();
     assert!(whole > 0.99, "the window has a ground: {whole}");
     let unpins: Scene = ("It is not pinned any more", |s| {
