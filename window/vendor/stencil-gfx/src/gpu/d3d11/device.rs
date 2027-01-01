@@ -96,6 +96,8 @@ pub(super) struct Shared {
 	warp: bool,
 	pub faults: Arc<Faults>,
 	commands: Arc<Pool>,
+	/// Nova: its shaders, each once.
+	pub made: super::pipeline::Made,
 	/// The debug layer's messages, under validation.
 	pub messages: Option<ID3D11InfoQueue>,
 	lost: AtomicBool,
@@ -130,6 +132,7 @@ impl Shared {
 			warp,
 			faults,
 			commands: Arc::default(),
+			made: super::pipeline::Made::default(),
 			messages,
 			lost: AtomicBool::new(false),
 			reason: Mutex::new(None),
@@ -561,6 +564,23 @@ impl Write {
 pub struct Device(pub(super) Arc<Shared>);
 
 impl Device {
+	/// Nova: what was let go of is given back (0), also what the last draw still holds (1), and what the driver keeps for later (2).
+	#[cfg(test)]
+	pub(crate) fn nova_lets_go(&self, how: u8) {
+		use windows::core::Interface as _;
+		let immediate = self.0.lock();
+		// SAFETY: the context is locked, and the device is there.
+		unsafe {
+			if how > 0 {
+				immediate.context.ClearState();
+			}
+			immediate.context.Flush();
+			if how > 1 {
+				self.0.device.cast::<windows::Win32::Graphics::Dxgi::IDXGIDevice3>().unwrap().Trim();
+			}
+		}
+	}
+
 	/// Normally just copy, without touching the context. At the soft limit,
 	/// schedule a drain even if nobody submits. If staging is exhausted,
 	/// apply the write directly in queue order, without another allocation.

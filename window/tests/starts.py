@@ -404,6 +404,7 @@ def says(name, win, line):
     stats = stats.get("stats") or stats
     card = stats.get("gpu") or {}
     stacks = [n for n, kind, *_ in all_ if kind == "stack"]
+    print(f"HOLDS {name:44} at {time.time() * 1000:.0f}", flush=True) if "NOVA_PROGRAMS" in os.environ else None
     print(f"HOLDS {name:44} {run.memory_info().private / 1e6:6.1f} MB, in RAM {run.memory_info().rss / 1e6:6.1f}, {run.num_threads()} threads with {sum(stacks) / 1e6:.1f}, nodes {stats.get('nodes')}, images {stats.get('images')}")
     print(f"      the card: {json.dumps(card)[:700]}")
     sizes = collections.Counter()
@@ -421,6 +422,22 @@ def says(name, win, line):
 FENCE = "```"
 # So many MB more than after its start may a window hold after a whole day and five minutes of rest.
 MORE = 30
+
+
+def programs(program, kind, out):
+    """What each drawing program of the kit takes, by the moment of the day at which it was drawn first, in some ways to have them."""
+    for way in ({"NOVA_COMPACT": "0", "NOVA_ONE": "0"}, {"NOVA_COMPACT": "0", "NOVA_ONE": "1"}, {"NOVA_COMPACT": "1", "NOVA_ONE": "1"}):
+        name = "-".join(f"{it[5:].lower()}{is_}" for it, is_ in way.items())
+        print(f"\n== {name}", flush=True)
+        os.environ.update(way)
+        # Each way with programs of its own in the folder, so that none is translated in the start that counts.
+        fills(program, f"{kind}-{name}")
+        holds(program, f"{kind}-{name}", 1)
+        os.environ["NOVA_PROGRAMS"] = str(to := out / f"programs-{name}.txt")
+        began = time.time()
+        try: holds(program, f"{kind}-{name}", 1)
+        finally: os.environ.pop("NOVA_PROGRAMS")
+        print(f"began {began * 1000:.0f}\n" + to.read_text(errors="replace"), flush=True)
 
 
 def holds(program, kind, rounds=3, many=10):
@@ -602,6 +619,7 @@ def main():
     ask.add_argument("--proof", action="store_true")
     ask.add_argument("--tools", action="store_true")
     ask.add_argument("--holds", action="store_true")
+    ask.add_argument("--programs", action="store_true", help="what each drawing program of the kit takes")
     ask.add_argument("--parts", action="store_true")
     ask.add_argument("--ways", nargs="?", const="all", help="with --parts: what each word to the engine of the pages brings, or only those of these numbers: 0,7,8")
     ask.add_argument("--heavy", action="store_true", help="with --parts: pages that hold as much as those of people")
@@ -660,6 +678,7 @@ def main():
         if ask.scrolls:
             import scrolls_windows
             return scrolls_windows.scrolls(programs, ask.rounds, room, out)
+        if ask.programs: return globals()["programs"](programs[0], "warm-2000", out)
         if ask.holds:
             for it in programs:
                 print(f"\n== {it.name}")

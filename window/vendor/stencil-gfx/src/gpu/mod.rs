@@ -317,6 +317,17 @@ impl Device<Native> {
 	}
 }
 
+#[cfg(windows)]
+impl Device<Native> {
+	/// Nova: to see what gives memory back. See `nova_what_each_program_takes`.
+	#[cfg(test)]
+	pub(crate) fn nova_lets_go(&self, how: u8) {
+		if let Either::A(it) = self.0.raw.nova_either() {
+			it.nova_lets_go(how);
+		}
+	}
+}
+
 #[cfg(native)]
 const fn readback_len<B: Backend>(texture: &Texture<B>, rect: [u32; 4]) -> usize {
 	rect[2] as usize * rect[3] as usize * texture.format.texel_bytes() as usize
