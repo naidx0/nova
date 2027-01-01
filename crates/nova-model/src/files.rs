@@ -7,7 +7,8 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{
     borrow::Cow,
-    collections::BTreeSet,
+    cell::RefCell,
+    collections::{BTreeSet, HashMap},
     io,
     path::{Component, Path, PathBuf},
 };
@@ -460,7 +461,10 @@ fn git_keeps(
     name: Option<&str>,
     link: &dyn Fn(&Path) -> Option<PathBuf>,
 ) -> Result<Option<PathBuf>, Far> {
-    let within = |at: &Path, name: &str| seen_from(at, name, link).ok_or(Far);
+    // All these names have most of their way in common.
+    let known = RefCell::new(HashMap::new());
+    let link = |at: &Path| known.borrow_mut().entry(at.to_owned()).or_insert_with(|| link(at)).clone();
+    let within = |at: &Path, name: &str| seen_from(at, name, &link).ok_or(Far);
     let says = |at: &Path, name: &str| Ok(std::fs::read_to_string(within(at, name)?).unwrap_or_default());
     let git = within(top, ".git")?;
     let dir = match std::fs::read_to_string(&git) {
