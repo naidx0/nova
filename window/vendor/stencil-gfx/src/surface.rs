@@ -439,6 +439,12 @@ impl Surface {
 		self.inner.buffer_free()
 	}
 
+	/// Nova: for the tests of a window.
+	#[cfg(all(test, windows))]
+	pub(crate) const fn inner(&self) -> &gpu::Surface {
+		&self.inner
+	}
+
 	/// Nova: lets the renderer that presents here let go of the surfaces no
 	/// frame took for a while.
 	#[cfg(target_os = "macos")]

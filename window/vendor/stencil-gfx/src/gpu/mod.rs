@@ -1694,6 +1694,26 @@ impl<B: Backend> Surface<B> {
 	}
 }
 
+/// Nova: what the tests of a window ask of its buffers.
+#[cfg(all(test, windows))]
+impl Surface {
+	/// The texels of the frame that it showed last, row by row.
+	pub(crate) fn front(&self) -> Vec<[u8; 4]> {
+		let Either::A(raw) = &self.raw else {
+			unreachable!("the tests ask for Direct3D 11")
+		};
+		raw.front()
+	}
+
+	/// Puts `texel` into the last corner of the buffer that is drawn into next.
+	pub(crate) fn mark(&self, texel: [u8; 4]) {
+		let Either::A(raw) = &self.raw else {
+			unreachable!("the tests ask for Direct3D 11")
+		};
+		raw.mark(texel);
+	}
+}
+
 /// One frame of a surface: rendered into, then shown by
 /// [`Device::submit`].
 #[derive(Debug)]

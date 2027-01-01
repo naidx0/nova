@@ -90,8 +90,12 @@ mod limits;
 mod memory;
 #[cfg(feature = "custom-gpu")]
 mod node;
+#[cfg(all(test, any(target_os = "macos", windows)))]
+mod nova_scenes;
 #[cfg(all(test, native))]
 mod nova_small_tests;
+#[cfg(all(test, windows))]
+mod nova_surface_tests;
 #[cfg(all(test, target_os = "macos"))]
 mod nova_tests;
 mod options;

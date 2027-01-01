@@ -1,0 +1,236 @@
+//! Nova: a window on Windows draws into the very buffers that it shows
+//! (`canvas/onto.rs`), as one on a Mac does (`nova_tests.rs`).
+
+use std::num::NonZeroIsize;
+
+use stencil_color::Rgba;
+use windows::{
+	Win32::{
+		Foundation::HWND,
+		System::RemoteDesktop::ProcessIdToSessionId,
+		UI::WindowsAndMessaging::{
+			CreateWindowExW, DestroyWindow, WS_EX_NOREDIRECTIONBITMAP, WS_POPUP,
+		},
+	},
+	core::{PCWSTR, w},
+};
+
+use crate::{
+	Gpu, Presented, Renderer, Scene, Surface,
+	nova_scenes::{NoGlyphs, SIZE, crowded, list, next, squares},
+};
+
+/// Half of what lies behind such a window comes through.
+const GLASS: Rgba = Rgba([1.0, 1.0, 1.0, 0.5]);
+
+/// A window of the system that nobody sees, for as long as its surface lives.
+struct Place(HWND);
+
+impl Drop for Place {
+	fn drop(&mut self) {
+		// SAFETY: made below, by this thread.
+		unsafe { DestroyWindow(self.0) }.unwrap();
+	}
+}
+
+struct Window {
+	/// Goes before the window that it lies over.
+	surface: Surface,
+	_place:  Place,
+	size:    [u32; 2],
+	clear:   Rgba,
+}
+
+impl Window {
+	/// `None` in the session of the services, where Windows makes no swapchain,
+	/// and beside Direct3D 11.
+	fn new(gpu: &Gpu, clear: Rgba) -> Option<Self> {
+		let mut session = 0;
+		// SAFETY: `session` outlives the call that fills it in.
+		unsafe { ProcessIdToSessionId(std::process::id(), &raw mut session) }.unwrap();
+		if session == 0 || gpu.api() != crate::gpu::Api::Direct3D11 {
+			return None;
+		}
+		let (style, [wide, high]) = (WS_EX_NOREDIRECTIONBITMAP, SIZE.map(|it| it as i32));
+		// SAFETY: a hidden window of a system class.
+		let hwnd = unsafe {
+			CreateWindowExW(
+				style,
+				w!("STATIC"),
+				PCWSTR::null(),
+				WS_POPUP,
+				0,
+				0,
+				wide,
+				high,
+				None,
+				None,
+				None,
+				None,
+			)
+		}
+		.unwrap();
+		let place = Place(hwnd);
+		let it = NonZeroIsize::new(hwnd.0 as isize).unwrap();
+		// SAFETY: the window goes after the surface.
+		let mut surface = unsafe { Surface::from_hwnd(gpu, it) }.unwrap();
+		surface.set_opaque(gpu, clear.0[3] == 1.0);
+		let mut window = Self { surface, _place: place, size: SIZE, clear };
+		window.becomes(gpu, SIZE);
+		Some(window)
+	}
+
+	fn becomes(&mut self, gpu: &Gpu, size: [u32; 2]) {
+		self.surface.configure(gpu, size[0], size[1]);
+		self.size = size;
+	}
+
+	/// As the shell does it: the drawing first, then the showing.
+	fn draws(&mut self, gpu: &Gpu, renderer: &mut Renderer, scene: &Scene) -> Presented {
+		renderer.draw(gpu, &mut self.surface, scene, &mut NoGlyphs, 1.0, self.clear);
+		renderer.present(gpu, &mut self.surface)
+	}
+
+	/// What it shows now.
+	fn front(&self) -> Vec<[u8; 4]> {
+		self.surface.settle();
+		self.surface.inner().front()
+	}
+
+	/// It shows the same as this scene drawn whole, dot by dot. By one of 255
+	/// a dot may differ: what shines through a blur is blurred anew only where
+	/// it changed.
+	fn is_whole(&self, gpu: &Gpu, whole: &mut Renderer, scene: &Scene, when: &str) {
+		whole.release_side_canvases();
+		let expected = whole
+			.render_to_premul_rgba(gpu, scene, &mut NoGlyphs, self.size, 1.0, self.clear)
+			.unwrap();
+		let front = self.front();
+		assert_eq!(front.len(), expected.len(), "{when}");
+		for (n, (&[b, g, r, a], is)) in front.iter().zip(expected).enumerate() {
+			let (wide, has) = (self.size[0] as usize, [r, g, b, a]);
+			let same = (0..4).all(|i| has[i].abs_diff(is.0[i]) <= 1);
+			assert!(same, "{when}, at {},{}: {has:?} for {:?}", n % wide, n / wide, is.0);
+		}
+	}
+}
+
+/// The window's picture and the one that is drawn on are one: none of its own
+/// lies beside the buffers, and none is copied as a whole.
+#[test]
+fn nova_a_window_draws_into_the_buffer_that_it_shows() {
+	let gpu = Gpu::new().unwrap();
+	let Some(mut window) = Window::new(&gpu, Rgba::WHITE) else { return };
+	let mut renderer = Renderer::new(&gpu);
+	let mut colors: Vec<u64> = (0..84).collect();
+	for n in 0..6 {
+		colors[n] = 500 + n as u64;
+		assert_eq!(window.draws(&gpu, &mut renderer, &squares(&colors)), Presented::Shown);
+	}
+	renderer.trim_fragments();
+	assert_eq!(renderer.memory(0).root.frames, 0, "bytes of a picture of its own");
+	let timings = renderer.frame_timings();
+	assert_eq!((timings.passes, timings.created), (1, 0), "one pass and no target");
+}
+
+/// Each buffer gets a mark in a corner that no frame changes, before it is
+/// drawn into. It stays where only what changed is drawn and copied, and goes
+/// with a frame that draws all.
+#[test]
+fn nova_a_frame_touches_nothing_but_what_changed() {
+	let gpu = Gpu::new().unwrap();
+	let Some(mut window) = Window::new(&gpu, Rgba::WHITE) else { return };
+	let mut renderer = Renderer::new(&gpu);
+	let mut colors: Vec<u64> = (0..84).collect();
+	for n in 0..12_u8 {
+		colors[usize::from(n % 5)] = 500 + u64::from(n);
+		let mark = [n + 1, 2, 3, 255];
+		window.surface.settle();
+		window.surface.inner().mark(mark);
+		assert_eq!(window.draws(&gpu, &mut renderer, &squares(&colors)), Presented::Shown);
+		// Until then there is one that holds no frame yet.
+		if n >= 4 {
+			assert_eq!(window.front().last(), Some(&mark), "frame {n} touched the corner");
+		}
+	}
+	window.clear = Rgba::BLACK;
+	assert_eq!(window.draws(&gpu, &mut renderer, &squares(&colors)), Presented::Shown);
+	assert_eq!(window.front().last(), Some(&[0, 0, 0, 255]), "another ground");
+}
+
+/// Every buffer that shows holds the same as one that was drawn whole, however
+/// far it was behind: after small changes, large ones, none, frames that were
+/// drawn and never shown, another size, and what the same canvas draws between.
+#[test]
+fn nova_a_buffer_brought_up_to_date_shows_the_same_as_a_whole_one() {
+	let gpu = Gpu::new().unwrap();
+	for clear in [Rgba::WHITE, GLASS] {
+		let Some(mut window) = Window::new(&gpu, clear) else { return };
+		let (mut renderer, mut whole) = (Renderer::new(&gpu), Renderer::new(&gpu));
+		let mut colors: Vec<u64> = (0..84).collect();
+		let (list, mut scrolled, mut pane) = (list(), 0.0, None);
+		let mut seed = 7;
+		for step in 0..80 {
+			// A few frames in a row go through all of them.
+			for _ in 0..=next(&mut seed, 3) {
+				let changes = match next(&mut seed, 12) {
+					0 => 0,
+					1 => 84,
+					n => n / 3 + 1,
+				};
+				for _ in 0..changes {
+					colors[next(&mut seed, 84) as usize] = next(&mut seed, 1000);
+				}
+				match next(&mut seed, 6) {
+					0 => scrolled = next(&mut seed, 2400) as f32,
+					1 => scrolled += 7.0,
+					2 => pane = Some(next(&mut seed, 400) as f32),
+					3 => pane = None,
+					_ => {},
+				}
+				let scene = crowded(&colors, &list, scrolled, pane);
+				match next(&mut seed, 16) {
+					0 | 1 => {
+						// Drawn, and the next one is drawn over it.
+						renderer.draw(&gpu, &mut window.surface, &scene, &mut NoGlyphs, 1.0, clear);
+						colors[3] = next(&mut seed, 1000);
+					},
+					2 => renderer.forget_screen(),
+					3 | 4 => {
+						// The same canvas draws something else between two frames.
+						renderer.render_offscreen(
+							&gpu,
+							&squares(&[1]),
+							&mut NoGlyphs,
+							90,
+							64,
+							1.0,
+							Rgba::BLACK,
+						);
+					},
+					n @ (5 | 6) => {
+						if n == 6 {
+							// One is drawn and not shown when the size changes.
+							renderer.draw(&gpu, &mut window.surface, &scene, &mut NoGlyphs, 1.0, clear);
+						}
+						let size = if window.size == SIZE { [860, 700] } else { SIZE };
+						window.becomes(&gpu, size);
+					},
+					7 => {
+						// Seen through for a moment, in the same buffers.
+						for opaque in [false, clear.0[3] == 1.0] {
+							window.surface.set_opaque(&gpu, opaque);
+						}
+					},
+					_ => {},
+				}
+				let scene = crowded(&colors, &list, scrolled, pane);
+				let shown = window.draws(&gpu, &mut renderer, &scene);
+				assert_eq!(shown, Presented::Shown, "step {step}");
+			}
+			let scene = crowded(&colors, &list, scrolled, pane);
+			window.is_whole(&gpu, &mut whole, &scene, &format!("step {step}, {clear:?}"));
+		}
+	}
+	assert_eq!(gpu.failures(), 0);
+}
