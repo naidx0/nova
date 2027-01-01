@@ -105,6 +105,12 @@ pub struct Talk {
     pub asks: String,
     /// Sent to many at once.
     pub bulk: bool,
+    /// So many more get an answer to all than an answer. Nothing: nobody knows it, or an older engine says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub others: Option<u32>,
+    /// A program wrote it, and nobody reads an answer to it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deaf: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<Ms>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
