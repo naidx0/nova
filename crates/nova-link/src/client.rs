@@ -203,6 +203,9 @@ impl<R: Road, T: Send> Client<R, T> {
         let mut gone: Proof = None;
         while !self.done() {
             let (began, done) = (Instant::now(), self.kept.done);
+            // From before the dial: who wakes while it comes to its end calls only once, and that counts for the rest after it.
+            let road = self.road.clone();
+            let mut calls = road.calls();
             // Once read, a last reply must survive a failed write even if the window is full.
             if let Some(bye) = self.talk(&mut gone).await.unwrap_or_else(|why| Refusal::notice(&why)) {
                 self.hear(bye).await;
@@ -231,8 +234,6 @@ impl<R: Road, T: Send> Client<R, T> {
             let wake = self.wake.clone();
             let foreground = wake.notified();
             tokio::pin!(foreground);
-            let road = self.road.clone();
-            let mut calls = road.calls();
             while !self.done() {
                 let broke = self.broke;
                 tokio::select! {
