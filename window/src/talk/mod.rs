@@ -399,6 +399,9 @@ pub struct Talk {
     was_shut: Option<f64>,
     /// When rows came or went last.
     changed: f64,
+    /// When the talk got shorter than the place where somebody reads further up. Free room under it keeps their row, and they see its
+    /// end without having gone there: nothing leads them away until something new comes or they turn the wheel.
+    keeps_up: Option<f64>,
     /// How the rows stood when it was pressed, until they stand still again.
     lines: Vec<Row>,
     /// How they stood when a step went into the line over it.
@@ -836,6 +839,14 @@ impl Talk {
         }
     }
 
+    /// The line that was pressed last is open.
+    fn reads_line(&self, doc: &Document) -> bool {
+        let row = self.line_row.and_then(|id| {
+            doc.children(self.list).iter().copied().find(|it| rows::line_of(doc, *it).is_some_and(|it| it.0 == id))
+        });
+        row.and_then(|it| doc.query_all_in(it, "[aria-expanded=true]").ok()).is_some_and(|it| !it.is_empty())
+    }
+
     /// How high the last line of what it does stands there, and nothing when words or a card are behind it.
     fn newest(&self, doc: &Document) -> f32 {
         self.lines(doc).last().filter(|it| is_work(doc, it.1)).map_or(0.0, |it| it.3)
@@ -1247,6 +1258,11 @@ impl Area for Talk {
                 let last = nova.desk.row_ids(thing).last();
                 last.is_some_and(|(it, _)| self.all.iter().all(|was| was.item != it.item))
             };
+            if self.keeps_up.is_some() && new() {
+                self.keeps_up = None;
+                // Who opened a line there reads that.
+                self.eye.follows.set(!self.reads_line(doc));
+            }
             if did.is_none() && (nova.clock >= self.shuts || new()) {
                 self.was_shut = None;
             }
@@ -1541,12 +1557,20 @@ impl Area for Talk {
         // A thought that was longer than its page shows how it begins, or its page would be empty.
         let begins = self.thought.1.filter(|it| thought && doc.is_attached(*it));
         let begins = begins.map_or(f32::INFINITY, |it| (doc.offset_in(it, self.scroll).y - TOP * part).max(0.0));
+        // Who reads further up keeps their row, whatever gets shorter under it by itself.
+        let above = !self.eye.follows.get() && self.back_to.is_none() && nova.clock >= self.shuts;
+        let begins = if above { self.eye.y.get() } else { begins };
         let held = (self.stood.min(begins) + under - 0.01).ceil();
         let lost = held - self.depth(doc);
         // Held where next to nothing of it is left it would be an empty page.
         let stays = !put_away && doc.offset_in(self.end, self.scroll).y - (held - under) >= SHOWS * part;
-        let holds = self.eye.follows.get() || nova.clock < self.shuts;
-        if holds && self.at_once != f64::INFINITY && lost > 0.5 && folds && stays {
+        let holds = (self.eye.follows.get() || nova.clock < self.shuts) && folds;
+        self.keeps_up = self.keeps_up.filter(|at| above && self.eye.turned.get().is_none_or(|it| it <= *at));
+        if (holds || above) && self.at_once != f64::INFINITY && lost > 0.5 && stays {
+            if above {
+                self.keeps_up = Some(doc.now);
+                self.eye.shuts.set(true);
+            }
             // What it did went into its line, what it thought made room for words, or a card was answered. All over it stays
             // where it is, and what comes next takes that room.
             self.stood = held - under;
@@ -1589,9 +1613,11 @@ impl Area for Talk {
         }
         // Who is led to a row at the end, or in a talk that is seen whole, is at the end, though nothing moved for it.
         let stays = doc.scroll_target(self.scroll).is_none() && !doc.items_pending(self.list);
-        self.eye.shuts.set(nova.clock < self.shuts);
+        self.eye.shuts.set(nova.clock < self.shuts || self.keeps_up.is_some());
         let left = doc.max_scroll(self.scroll).y - self.eye.room.get() - doc.node(self.scroll).scroll.y;
-        if !self.eye.follows.get() && self.back_to.is_none() && stays && left < 2.0 {
+        // The free room is taken, and the end is out of sight again.
+        self.keeps_up = self.keeps_up.filter(|_| left < 2.0);
+        if !self.eye.follows.get() && self.back_to.is_none() && self.keeps_up.is_none() && stays && left < 2.0 {
             // While something folds or is shut the talk can get shorter than its page by itself. Who reads further up is no reader of its end for
             // that, or all would come down to where that was.
             let turned = self.eye.turned.get().is_some_and(|it| doc.now - it < SOON * 1_000.0);
