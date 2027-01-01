@@ -249,7 +249,8 @@ fn what_an_update_waits_for_is_said_once_by_name_and_then_only_in_the_settings()
     s.sheet("computers");
     s.until("the way to it", |s| s.says("#update-now") == "Finish now");
     assert!(s.text().contains("It finishes when 1 program is done"));
-    let about = s.one(".settings-about[role=status]");
+    // On a Mac each thing that Nova may do there says how it stands, too.
+    let about = s.one(".update-stands[role=status]");
     let names = s.window.ui.attr(about, "title").and_then(|it| it.text());
     assert_eq!(
         names.as_deref(),

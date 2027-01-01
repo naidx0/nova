@@ -434,7 +434,9 @@ fn put_away_and_opened_again_nothing_jumps_and_its_head_stays_in_sight() {
         no_jump(&way, &format!("{size:?}, opened again"));
         let ([_, top, _, tall], to) = (s.rect(all[1]), s.rect(s.one(".dock"))[1]);
         assert!(top >= from, "{size:?}: its head is at {top}, over {from}");
-        assert!(top + tall <= to || top < from + 13.0, "{size:?}: {top} and {tall} go under {to}");
+        // Where it has no room its head is right under the part over which the talk goes out of sight. That was 12 once.
+        let highest = from + crate::talk::GONE;
+        assert!(top + tall <= to || top < highest + 1.0, "{size:?}: {top} and {tall} go under {to}, from {highest} on");
     }
 }
 

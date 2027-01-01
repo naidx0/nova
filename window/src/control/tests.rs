@@ -5181,7 +5181,12 @@ fn what_stands_under_each_other_begins_on_one_edge() {
         settings(&mut s, name);
         s.run(300.0);
         assert_eq!(
-            begins(&mut s, ".set-head, .set .centre-head, .set .plug-head, .set .settings-line").len(),
+            // What Nova may do on a Mac has a sign that hangs left of its words, and the words are on the edge of the others.
+            begins(
+                &mut s,
+                ".set-head, .set .centre-head, .set .plug-head, .set .settings-line:not(.right-line), .set .right-line .right-name"
+            )
+            .len(),
             1,
             "{name}"
         );
