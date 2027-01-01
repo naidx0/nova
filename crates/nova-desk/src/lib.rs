@@ -3529,6 +3529,11 @@ impl Desk {
         }
     }
 
+    /// What its computer has to tell of this talk is still on its way.
+    pub fn catches_up(&self, thing: ThingId) -> bool {
+        self.chat(thing).is_some_and(Chat::lacks)
+    }
+
     /// Whether anything stands in this talk at that place or behind it.
     pub fn went_on(&self, thing: ThingId, from: u64) -> bool {
         self.chat(thing).is_some_and(|chat| chat.at(from).is_some())
