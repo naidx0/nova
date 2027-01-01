@@ -1497,3 +1497,170 @@ fn own_words_to_a_question_that_is_answered_elsewhere_stay_where_they_are() {
         assert!(has_keys(&s, ".small"), "side {side}: the keys are for the lines, and not for the box");
     }
 }
+
+/// Sixteen letters, so that the list goes on under the edge. The newest stands on top.
+fn many() -> (Screen, ThingId) {
+    let names: Vec<(String, String)> = (0..16).map(|n| (format!("Writer {n}"), format!("Letter {n}"))).collect();
+    session_of(move |data| {
+        let all: Vec<_> = names.iter().map(|(who, title)| (&**who, &**title, true)).collect();
+        letters(data, &all)
+    })
+}
+
+/// How far down its list is.
+fn down(s: &Screen) -> f32 {
+    s.window.ui.node(s.one(".small .mail-list")).scroll.y
+}
+
+/// A press on the line with this title, where the pointer is now.
+fn opens(s: &mut Screen, title: &str) {
+    let line = s.all(".small .mail-one").into_iter().find(|it| s.window.ui.text_content(*it).contains(title)).unwrap();
+    s.press_with(line, PointerButton::Primary);
+    s.run(400.0);
+}
+
+/// Only the feed stands there, under one line with its name, the search and the filter. One press, and the letter has the whole
+/// side with the way back at its top left. Back, Escape, the button for it at the mouse and two fingers lead to the feed where
+/// it stood.
+#[test]
+fn at_the_side_stands_the_feed_and_one_press_gives_a_letter_all_of_it() {
+    use stencil_ui::{InputEvent, Pointer, ScrollPhase};
+    let (mut s, _) = many();
+    asks(&mut s);
+    s.until("its lines", |s| s.all(".small .mail-one").len() > 8);
+    assert_eq!(s.each(".small .mail-title")[0], "Letter 15", "the newest is on top");
+    let [head, name, find, sift] =
+        [".small-head", ".small-name", "#inbox-find", ".small-head #filter-by"].map(|it| s.rect(s.one(it)));
+    for it in [name, find, sift] {
+        assert!(it[1] >= head[1] && it[1] + it[3] <= head[1] + head[3], "all in one line: {it:?} {head:?}");
+    }
+    let list = s.one(".small .mail-list");
+    s.window.ui.set_scroll(list, 0.0, 180.0);
+    s.run(100.0);
+    let (stood, side) = (down(&s), s.rect(aside(&s)[0]));
+    assert!(stood > 100.0, "{stood}");
+    for way in ["back", "escape", "mouse", "fingers"] {
+        opens(&mut s, "Letter 9");
+        assert_eq!(s.says(".small .mail-head"), "Letter 9", "{way}");
+        let (open, back) = (s.rect(s.one(".small .mail-side")), s.rect(s.one("#inbox-back")));
+        assert!(
+            open[2] > side[2] - 2.0 && open[3] > side[3] - 60.0,
+            "{way}: it has all of the side: {open:?} {side:?}"
+        );
+        assert!(back[0] - side[0] < 20.0 && back[1] - side[1] < 12.0, "{way}: at the top left: {back:?} {side:?}");
+        assert_eq!(s.says("#inbox-back"), "Back");
+        assert!(s.all(".small .mail-back").iter().all(|it| s.rect(*it)[2] == 0.0), "{way}: one way back is enough");
+        let (x, y) = s.middle(s.one(".small .mail-open"));
+        match way {
+            "back" => s.press("#inbox-back"),
+            "escape" => plain(&mut s, Key::Escape),
+            "mouse" => s.press_at(x, y, PointerButton::Back),
+            _ => {
+                let (pointer, mods) = (Pointer::default(), Modifiers::default());
+                s.does(InputEvent::PointerMove { x, y, pointer, mods });
+                for (dx, phase) in [
+                    (0.0, ScrollPhase::Began),
+                    (90.0, ScrollPhase::Changed),
+                    (90.0, ScrollPhase::Changed),
+                    (0.0, ScrollPhase::Ended),
+                ] {
+                    s.does(InputEvent::FingerSwipe { x, y, dx, dy: 0.0, phase });
+                    s.frame();
+                }
+            }
+        }
+        s.run(500.0);
+        assert!(s.all(".small .mail-side").is_empty(), "{way}: only the feed again");
+        assert_eq!((down(&s), places(&s)), (stood, (0, 1)), "{way}: it stands where it stood");
+        assert!(has_keys(&s, ".small"), "{way}");
+    }
+}
+
+/// What a letter is about stands in a card beside its line while the pointer rests there, and at once for who comes by key. It
+/// lies over no line, does not grow, and goes with the pointer and with a press.
+#[test]
+fn a_letter_says_what_it_is_about_beside_its_line() {
+    const CARD: &str = "#letter-about";
+    let (mut s, _) = session_of(|data| {
+        letters(data, &FOUR);
+        asks_for_a_day(data);
+    });
+    asks(&mut s);
+    s.until("its lines", |s| s.all(".small .mail-one").len() == 5);
+    let line = |s: &Screen, title: &str| {
+        let all = s.all(".small .mail-one");
+        all.into_iter().find(|it| s.window.ui.text_content(*it).contains(title)).unwrap()
+    };
+    let one = line(&s, "The visit");
+    s.over(one);
+    s.run(150.0);
+    assert!(s.all(CARD).is_empty(), "not while the pointer only passes");
+    s.run(400.0);
+    let says = s.says(CARD);
+    for it in ["Elif", "The visit", "Can you come on Thursday?", "ada@example.com"] {
+        assert!(says.contains(it), "{it}: {says}");
+    }
+    let (card, row, side) = (s.rect(s.one(CARD)), s.rect(one), s.rect(aside(&s)[0]));
+    assert!(card[0] + card[2] <= side[0] && card[0] >= 0.0, "beside the side: {card:?} {side:?}");
+    assert!((card[1] - row[1]).abs() < 2.0, "as high as its line: {card:?} {row:?}");
+    s.run(2_000.0);
+    assert_eq!(s.rect(s.one(CARD)), card, "nothing comes in late");
+    // The next one has its own at once.
+    let next = line(&s, "Plums");
+    s.over(next);
+    s.run(60.0);
+    assert!(s.says(CARD).contains("Plums"), "{}", s.says(CARD));
+    s.press_with(next, PointerButton::Primary);
+    s.run(400.0);
+    assert!(s.all(CARD).is_empty(), "it is read now");
+    plain(&mut s, Key::Escape);
+    s.run(600.0);
+    assert!(s.all(CARD).is_empty(), "one knows what was just read");
+    plain(&mut s, Key::Down);
+    assert!(!s.all(CARD).is_empty(), "by key each says it");
+    s.over_nothing();
+    plain(&mut s, Key::Escape);
+    s.run(400.0);
+    assert!(s.all(CARD).is_empty() && places(&s) == (0, 0));
+}
+
+/// A sixth letter that wants something.
+fn asks_for_a_day(data: &std::path::Path) {
+    use nova_brain::Came;
+    let mut it = Brain::open(&data.join("brain.db")).unwrap();
+    let now = crate::nova::now();
+    let one = Came {
+        ext: "day".into(),
+        talk: "day".into(),
+        title: "The visit".into(),
+        handle: "elif@example.com".into(),
+        name: "Elif".into(),
+        at: now - 1_000,
+        text: "Hello Ada,\n\nthe rooms are ready and the key is at the door. Can you come on Thursday?".into(),
+        important: Some(true),
+        ..Came::default()
+    };
+    it.put("ada", &[one], None, now).unwrap();
+}
+
+/// A row that an agent left in the talk opens its letter at the side of that session. Without the session in front it is the
+/// whole Inbox, as before.
+#[test]
+fn a_row_of_an_agent_opens_its_letter_at_the_side_of_its_session() {
+    use nova_model::tools::Lead;
+    let (mut s, of) = session();
+    asks(&mut s);
+    s.until("its lines", |s| s.all(".small .mail-one").len() == 4);
+    let id = s.window.nova.desk.came().talks().find(|it| it.title == "Plums").unwrap().id;
+    plain(&mut s, Key::Escape);
+    assert_eq!(places(&s), (0, 0));
+    super::came::leads(&mut s.window.nova, Some(id.on), Some(Lead::Letter(id.n, "Plums".into())));
+    s.until("the letter", |s| s.says(".small .mail-head") == "Plums");
+    assert_eq!((places(&s), s.window.nova.desk.session_here()), ((0, 1), Some(of)), "the session is still there");
+    super::came::leads(&mut s.window.nova, Some(id.on), Some(Lead::Inbox("lease".into())));
+    s.until("what is found", |s| s.each(".small .mail-title") == ["The lease"]);
+    assert_eq!(places(&s), (0, 1));
+    s.window.nova.act(|d| d.go(View::Control));
+    super::came::leads(&mut s.window.nova, Some(id.on), Some(Lead::Letter(id.n, "Plums".into())));
+    s.until("the letter in the whole Inbox", |s| s.says(".inbox:not(.small) .mail-head") == "Plums");
+}
