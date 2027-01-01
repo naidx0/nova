@@ -17,6 +17,9 @@
   .minute-ribbon + .minute .minute-why { margin-top: 0; }
 }
 .minute-whole { margin-bottom: 28px; }
+/* The card stands where the ribbon would lie and where one alone goes up to. */
+.minute-whole + .minute-ribbon { display: none; }
+.minute-whole + .minute-ribbon + .minute > .minute-in.one { margin-top: 0; }
 .minute-plans { max-width: 424px; margin: 0 auto; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .minute-plan { width: 136px; height: 92px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; border-radius: var(--r-sheet); background: var(--kind); color: var(--words); font: var(--name); }
 /* One line or two, the marks stand in one row. */

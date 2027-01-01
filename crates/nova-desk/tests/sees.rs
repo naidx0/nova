@@ -5981,6 +5981,31 @@ fn remote_model_a_new_tab_uses_the_computer_that_will_answer() {
     assert_eq!(said.pick.as_ref().unwrap().model.as_deref(), Some("gpt-6-luna"));
 }
 
+/// Nobody can answer on this computer and somebody can on the other one. The first page asked there which plan one has, under
+/// the agents that worked.
+#[test]
+fn a_new_tab_stands_where_somebody_can_answer_when_nobody_can_here() {
+    let mut w = World { app: App::here(2, 1), ..two_catalogs() };
+    w.all[0].agents.iter_mut().for_each(|it| (it.version, it.models) = (None, vec![]));
+    w.rest();
+    let d = &mut w.app.desk;
+    let t = d.new_tab(Strip::Agent);
+    assert_eq!((d.host_for(t), d.nobody(t), d.could(t).is_none()), (1, false, true));
+    assert_eq!(d.pick_of(t).unwrap().agent, "codex");
+    // Whoever takes this computer by hand, or brings somebody here, is asked as before, and it stays so.
+    d.choose_computer(t, 0);
+    assert!(d.host_for(t) == 0 && d.could(t).is_some());
+    let t = d.new_tab(Strip::Agent);
+    d.stays_here(t);
+    assert!(d.host_for(t) == 0 && d.could(t).is_some());
+    // Somebody came here: it is this one again.
+    w.all[0].agents = agents();
+    w.app.desk.look_again();
+    w.rest();
+    let t = w.app.desk.new_tab(Strip::Agent);
+    assert_eq!(w.app.desk.host_for(t), 0);
+}
+
 #[test]
 fn remote_model_the_same_program_can_offer_different_models_and_efforts() {
     let mut w = two_catalogs();

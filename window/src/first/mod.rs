@@ -1119,6 +1119,11 @@ impl Stands {
     pub fn writes(&self) -> bool {
         matches!(self, Self::Comes { .. } | Self::Press { details: Some(_), .. })
     }
+
+    /// Here one signs in already, or is asked to.
+    pub fn signs(&self) -> bool {
+        matches!(self, Self::Comes { .. } | Self::Press { press: "Sign in", .. })
+    }
 }
 
 pub fn minute(nova: &Nova, thing: ThingId) -> Option<Stands> {

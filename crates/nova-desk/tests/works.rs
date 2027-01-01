@@ -764,11 +764,20 @@ fn lacks(two: &Two) -> Vec<(String, bool)> {
 
 #[test]
 fn how_a_computer_stands_is_said_in_one_line() {
-    let says = |here, missing| works::Sum { here, missing, through: vec![], lacks: vec![] }.says();
+    let mut two = Two::new(&["Mac", "Desk"]);
+    two.rest();
+    let d = &two.app.desk;
+    let through = |here, n, nowhere| {
+        let through = if n == 0 { vec![] } else { vec![(DESK, n)] };
+        works::Sum { here, nowhere, through, ..works::Sum::default() }.says(d)
+    };
+    let says = |here, nowhere| through(here, 0, nowhere);
     assert_eq!(says(1, 4), "1 works here, 4 need a sign-in");
     assert_eq!(says(9, 1), "9 work here, 1 needs a sign-in");
     assert_eq!(says(3, 0), "3 work here");
     assert_eq!(says(0, 2), "Nothing works here yet, 2 need a sign-in");
+    assert_eq!(through(0, 3, 0), "3 work through Desk");
+    assert_eq!(through(2, 1, 1), "2 work here, 1 works through Desk, 1 needs a sign-in");
 }
 
 /// A plan stays with its computer: signed out here it is missing, also where the other one has it. Where even its program is
@@ -820,7 +829,7 @@ fn what_works_through_the_other_computer_is_not_missing() {
         two.set(DESK, kind, there);
         two.rest();
         assert_eq!(lacks(&two).len(), usize::from(missing), "{case}: {:?}", lacks(&two));
-        let through = matches!(kind, Kind::Service | Kind::Program | Kind::Mailbox) && there == Good && here != Good;
+        let through = there == Good && here != Good;
         let sum = two.list.sum(&two.app.desk).unwrap();
         assert_eq!(sum.through, if through { vec![(DESK, 1)] } else { vec![] }, "{case}");
     }
@@ -835,7 +844,7 @@ fn the_sum_is_the_same_with_and_without_the_list() {
     two.set(DESK, Kind::Service, Good);
     two.rest();
     let sum = two.list.sum(&two.app.desk).unwrap();
-    assert_eq!((sum.here, sum.missing, &*sum.through), (1, 2, &[(DESK, 1)][..]));
+    assert_eq!((sum.here, sum.missing, sum.nowhere, &*sum.through), (1, 2, 1, &[(DESK, 2)][..]));
     let again = Connected::default().sum(&two.app.desk).unwrap();
     assert_eq!(sum, again);
     let alone = Two::new(&["Mac"]);

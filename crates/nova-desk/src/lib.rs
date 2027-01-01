@@ -2968,6 +2968,17 @@ impl Desk {
     /// The project a thread is in or, on an empty page, would be made in: what was chosen there, that of the first
     /// thing beside it, or of where the person came from.
     pub fn project_of(&self, thing: ThingId) -> Option<WorkspaceId> {
+        let usual = || {
+            let its = self.places.tab_of(View::New(thing))?.project?;
+            // It can stand on another computer than the last one, where nobody answers now.
+            let there = self.host_of(its.0).is_none_or(|h| h == self.host_for(thing));
+            (there && self.thing(ThingId(its.0)).is_none()).then_some(its)
+        };
+        self.project_chosen(thing).or_else(usual)
+    }
+
+    /// The same without the project of where the person came from, which nobody chose for this one.
+    pub(crate) fn project_chosen(&self, thing: ThingId) -> Option<WorkspaceId> {
         // Nothing can be started in a room of somebody else.
         let mine = |t: ThingId| self.rows.get(&t.0).is_some_and(|r| !self.hosts[r.h].room());
         // Nova itself is in none, and so is what it starts by itself: that has the id of Nova where a project stands.
@@ -2977,7 +2988,7 @@ impl Desk {
         let tab = self.places.tab_of(View::New(thing));
         let beside = || tab?.views().into_iter().filter_map(View::thing).find_map(of);
         let chosen = || self.slips.get(&thing.0)?.project.filter(real);
-        of(thing).or_else(chosen).or_else(beside).or_else(|| tab?.project.filter(real))
+        of(thing).or_else(chosen).or_else(beside)
     }
 
     pub fn go_tab(&mut self, id: TabId) {

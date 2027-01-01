@@ -261,25 +261,18 @@ fn pairs(t: &mut Two, looks: bool) {
     };
     shot(t, false, "everything-works");
     shot(t, true, "first-window");
-    t.b.press("[id^=\"setup-start-\"]");
-    shot(t, true, "set-up-menu");
-    t.b.press("#set-computer");
+    t.b.press("#has-nova");
     shot(t, true, "link-wanted");
     t.a.press("#connections");
     shot(t, false, "connections");
-    if t.a.s.all("#add-computer").is_empty() {
-        t.a.press("#shop-every");
-        shot(t, false, "show-all");
-    }
     t.a.press("#add-computer");
-    shot(t, false, "add-a-computer");
-    t.a.press("#add-device");
     assert!(t.both("the digits", |a, _| !a.all("#device-digits").is_empty()));
     t.goes(200.0);
-    let link = t.a.s.clipboard().expect("it is copied already");
+    shot(t, false, "add-a-computer");
+    t.a.press("#device-link");
+    let link = t.a.s.clipboard().expect("it is copied");
     let digits: String = t.a.s.says("#device-digits").chars().filter(char::is_ascii_digit).collect();
     t.a.says(&format!("the link has {} letters", link.len()));
-    shot(t, false, "link-and-digits");
     t.b.s.does(InputEvent::Paste(link));
     t.b.s.run(100.0);
     if looks {
