@@ -1770,7 +1770,8 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         if nova.desk.came_due().is_some_and(|at| at <= now) {
             nova.act(Desk::look_at_came);
         }
-        came = nova.desk.came_due();
+        // Beside the Inbox in the same tab, what goes there at its time is the earlier one.
+        came = came.into_iter().chain(nova.desk.came_due()).min();
     }
     let came = came.into_iter().chain(writes).min().map(|at| nova.clock + (at - now).max(0) as f64 / 1000.0);
     let still = nova.see::<Mine>().0.borrow().own.turn();
