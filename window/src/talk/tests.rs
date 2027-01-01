@@ -9071,23 +9071,28 @@ fn a_question_brings_no_list_into_the_talk() {
     );
     s.until("it measures", |s| s.says(".talk-says").contains("measure"));
     s.run(400.0);
-    let list = |s: &Screen| s.each(".talk .card-name").concat();
-    assert_eq!(list(&s), "");
+    // It is there all the time, and has no room while the line says it.
+    let list = |s: &mut Screen| {
+        let mut all = s.all(".talk .card-name");
+        all.retain(|it| s.rect(*it)[3] > 0.0);
+        all.into_iter().map(|it| s.window.ui.text_content(it)).collect::<String>()
+    };
+    assert_eq!(list(&mut s), "");
     let was = s.rect(s.one(".talk-rows .bubble"))[1];
     std::fs::write(s.folder().join("go"), "").unwrap();
     s.until("it asks", |s| !s.window.nova.desk.questions(thing(s)).is_empty());
     s.run(600.0);
     let is = s.rect(s.one(".talk-rows .bubble"))[1];
-    assert_eq!((list(&s).as_str(), is), ("", was), "what stood there is pushed down");
+    assert_eq!((list(&mut s).as_str(), is), ("", was), "what stood there is pushed down");
     s.types("1");
     s.key(Key::Enter, Modifiers::default());
     s.until("it goes on", |s| s.window.nova.desk.questions(thing(s)).is_empty());
     s.run(600.0);
-    assert_eq!(list(&s), "");
+    assert_eq!(list(&mut s), "");
     std::fs::write(s.folder().join("last"), "").unwrap();
     s.until("it is over", |s| !s.window.nova.desk.paper(thing(s)).works);
     s.run(900.0);
-    assert!(list(&s).starts_with("The agent's list"), "what it did not do stays to be seen: {}", s.text());
+    assert!(list(&mut s).starts_with("The agent's list"), "what it did not do stays to be seen: {}", s.text());
 }
 
 /// In a small window the page of a helper covers its session. When that asks something one reads it there, and one press goes to
