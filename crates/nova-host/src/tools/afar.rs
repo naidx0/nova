@@ -113,6 +113,9 @@ struct Far {
     /// That computer takes each call and says nothing, as an older Nova does. So it is awake, and nobody calls it away.
     #[serde(default)]
     mute: bool,
+    /// A message came from there, and the row that belongs to it did not yet: that is in the last part of the same news.
+    #[serde(default)]
+    row_due: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -538,7 +541,7 @@ fn shows(w: &mut Write, thing: ThingId, far: &Far) -> Result<()> {
     // Until these words are here with its row, they are perhaps being worked on there, and the Stop is for that.
     for (_, it) in waits.iter().filter(|it| perhaps.contains(&it.0)) {
         let came = brings_words(&it.is).map_or(Ok(true), |it| Ok::<_, Error>(w.item(it)?.is_some()))?;
-        if !came && !row.busy() && shut(far).is_none() {
+        if (!came || far.row_due) && !row.busy() && shut(far).is_none() {
             (row.mark, row.settled) = (Mark::Working { work: Work::Think }, false);
         }
     }
@@ -1121,6 +1124,9 @@ fn takes(w: &mut Write, from: HostId, start: StartId, news: FarNews) -> Result<T
             }
             if matches!(item.body, Body::Said(_)) {
                 w.keep::<String>(FIRST, item.thing.0, None)?;
+                if !it.row_due {
+                    w.keep(FAR, item.thing.0, Some(&Far { row_due: true, ..it }))?;
+                }
             }
             w.put_item(item)?;
         }
@@ -1134,7 +1140,7 @@ fn takes(w: &mut Write, from: HostId, start: StartId, news: FarNews) -> Result<T
     }
     for row in news.things {
         if let Some(it) = mine(w, row.id)? {
-            let far = Far { row: Some(row.clone()), begun: true, never: false, unknown: false, ..it };
+            let far = Far { row: Some(row.clone()), begun: true, never: false, unknown: false, row_due: false, ..it };
             keeps(w, row.id, &far)?;
         }
     }
@@ -3417,6 +3423,7 @@ fn stands_there(w: &mut Write, home: &Home, it: &Begin) -> Result<()> {
         same: None,
         ends: false,
         mute: false,
+        row_due: false,
     };
     w.keep(FAR, it.new.0, Some(&far))?;
     w.put_thing(there)?;
