@@ -358,7 +358,8 @@ fn a_page_that_comes_back_takes_only_what_belongs_to_it() {
 }
 
 /// What a page shows when somebody signs out of its site is from before. No picture of that is kept, however the page stood then:
-/// awake for a moment longer, in the window, or asleep and looked at once more. Once the site has loaded again it is one as any.
+/// awake for a moment longer, in the window, or asleep and looked at once more. What was asked for before that and came after it
+/// is from before too. Once the site has loaded again it is one as any.
 #[cfg_attr(windows, test)]
 fn what_stood_on_a_page_before_a_sign_out_is_never_shown_again() {
     let (_data, w) = crate::world();
@@ -366,16 +367,21 @@ fn what_stood_on_a_page_before_a_sign_out_is_never_shown_again() {
     // None of them goes before they signed out.
     w.pages.away_after(Duration::from_secs(600));
     let who = r#"return read("css=#out")"#;
-    let inside = || left(&w, "/pass", r#"press("Sign in")"#);
+    let enters = |path: &str| left(&w, path, r#"press("Sign in")"#);
+    let inside = || enters("/pass");
     let asleep = inside();
     w.until("its sleep", || w.heard(asleep, |n| *n == News::Asleep(true)));
-    let [awake, front, anew] = std::array::from_fn(|_| inside());
+    let [awake, front, anew, sent] = std::array::from_fn(|_| inside());
+    let history = enters("/pass-in-history");
     shows(&w, awake);
     let (room, place) = pane(&w, 700, 500);
     w.pages.place(front, place);
     w.wait(Duration::from_secs(1));
+    w.clear();
+    w.pages.go(sent, &w.site.at("/pass-late"));
+    w.until("that it is asked for", || w.site.asked().iter().any(|it| it.contains("/pass-late")));
     w.pages.sign_out(&w.site.at("/home"));
-    w.wait(Duration::from_secs(1));
+    w.until("what was asked for before", || w.heard(sent, |n| matches!(n, News::Loaded { .. })));
     w.pages.place(front, None);
     // A window has one at a time.
     drop(room);
@@ -384,12 +390,15 @@ fn what_stood_on_a_page_before_a_sign_out_is_never_shown_again() {
     w.pages.reload(anew);
     w.until("the page anew", || w.heard(anew, |n| matches!(n, News::Loaded { .. })));
     shows(&w, anew);
+    shows(&w, sent);
     three(&w);
     w.pages.away_after(LONG);
     let all = [
         (asleep, "one that slept, and somebody looked at it once more"),
         (awake, "one that was awake a moment longer"),
         (front, "one that stood in the window"),
+        (sent, "one whose next page was on its way"),
+        (history, "one that keeps its pass in the history of its tab"),
         (anew, "one that loaded again"),
     ];
     all.iter().for_each(|(page, what)| goes(&w, *page, what));
