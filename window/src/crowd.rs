@@ -291,7 +291,8 @@ fn after_lunch_the_inbox_says_what_ended_meanwhile() {
 fn who_stands_at_a_limit_says_when_it_goes_on_and_nothing_is_red() {
     let mut s = some();
     let id = begin(&mut s, AGENTS[12].0, Some(AGENTS[12].1), AGENTS[12].2);
-    s.until("the limit", |s| s.window.nova.desk.needs().len() == 1);
+    s.until("the limit", |s| s.window.nova.desk.goes_on_later(id).is_some());
+    assert!(s.window.nova.desk.needs().is_empty(), "it goes on by itself");
     s.run(300.0);
     // Since 25 December what is done and unread comes to a place before it: that is the person's turn, and this is not. Here
     // those fill the list, so it is one press away.

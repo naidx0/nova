@@ -782,6 +782,43 @@ async fn what_the_card_of_its_thread_sets_going_the_step_goes_on_with() {
     assert_eq!((&*shop.step(0).came, shop.began(0)), ("Paid", 1));
 }
 
+/// The limit of its agent is no fault. The session stands at it like any other, and is not called failed.
+#[tokio::test]
+async fn a_step_at_the_limit_of_its_agent_has_not_failed() {
+    for helper in [false, true] {
+        let mut shop = Shop::open().await;
+        shop.written(json!({"steps": [
+            {"words": "say Read"}, {"words": "say I begin\nlimit 60", "helper": helper}, {"words": "say Last"},
+        ]}))
+        .await;
+        shop.start().await;
+        shop.until("it stands", |it| matches!(it.steps[1].state, State::Stopped(_))).await;
+        let (home, at) = (shop.home, shop.thread_of(1).await);
+        shop.w.until("nobody works", |w| !w.thing(home).busy() && !w.thing(at).busy()).await;
+        shop.w.wait(100).await;
+        for thing in [home, at] {
+            let it = shop.w.thing(thing);
+            assert!(it.limit.is_some() || it.mark != Mark::Stopped, "{helper}: {:?} {}", it.mark, it.line);
+        }
+        assert!(shop.w.thing(at).limit.is_some(), "its own session says until when");
+        assert_eq!(shop.step(2).state, State::Todo);
+    }
+}
+
+/// It goes on by itself once its limit is over. Who stops the plan meant that, too.
+#[tokio::test]
+async fn a_plan_that_is_stopped_at_its_limit_does_not_go_on_by_itself() {
+    let mut shop = Shop::open().await;
+    shop.written(json!({"steps": [{"words": "say I begin\nlimit 60"}, {"words": "say Last"}]})).await;
+    shop.start().await;
+    shop.until("it stands", |it| it.steps[0].state.at_limit()).await;
+    let goes_on = |w: &Window| w.decisions.iter().any(|it| matches!(it.state, Decided::Chosen { .. }));
+    shop.w.until("it goes on by itself", goes_on).await;
+    shop.does(DoPlan::Stop { thing: shop.home, step: None, seen: None }).await;
+    shop.w.until("it does not any more", |w| !goes_on(w)).await;
+    assert!(shop.w.decisions.iter().all(|it| it.state != Decided::Open), "and nobody is asked about it");
+}
+
 #[tokio::test]
 async fn stop_ends_what_runs_and_what_would_come() {
     let mut shop = Shop::open().await;

@@ -430,9 +430,8 @@ impl Host {
 
     /// Whether a helper without a program may begin with this message now. If not it stands in line, and hears of it.
     pub fn takes_place(self: &Arc<Self>, thing: ThingId, item: ItemId, pick: &Pick) -> bool {
-        loops::held(self, "places", || {
-            self.write(Keep::Soon, |w| w.thing(thing)).ok().flatten().map(|it| it.name).unwrap_or_default()
-        });
+        let name = || self.write(Keep::Soon, |w| w.thing(thing)).ok().flatten().map(|it| it.name).unwrap_or_default();
+        loops::held(self, "places", name);
         let at_once = |w: &mut Write| {
             let wants = w.kept::<ItemId>(AT_ONCE, thing.0)?;
             Ok(wants == Some(item) || wants.is_some() && tools::is_tried_again(w, item)?)
@@ -460,7 +459,9 @@ impl Host {
         if has.unwrap_or_else(|_| stands(vec![])) {
             return true;
         }
-        let mine = self.gives_places().contains(&thing);
+        loops::held(self, "gives", name);
+        // Or one that asked at the same moment was quicker, and gave it to this one.
+        let mine = self.gives_places().contains(&thing) || self.swarm.all().works.contains(&thing);
         if !mine && self.swarm.all().line.len() == 1 {
             self.swarm.moves.notify_one();
         }

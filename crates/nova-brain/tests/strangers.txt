@@ -1,0 +1,42 @@
+# Made-up letters of people to whom the person never wrote. All went to the person alone, all by the hand of somebody with a name.
+# needs: one wants an answer. sells: one wants to sell something.
+needs | en | My order has not come | I ordered two jars of plum jam on 18 December, number 2041, as a present. They have not come. Where are they?
+needs | en | Key for number 14 | I am the new neighbour on the second floor. The key for the yard does not turn. Do you have another one?
+needs | en | Your talk in March | We have you down for ten o'clock on the first day. Do you need a screen, or do you bring your own?
+needs | en | Found your wallet | I found a wallet on the 7:40 train with this address in it. How can I give it back to you?
+needs | en | The flat in Mill Lane | My sister and I would like to see the flat. Is it still free?
+needs | en | A mistake in your guide | Step four says to press the red button, but mine has none. Is it the blue one?
+needs | en | Reference for Tom | Tom gave us your name. He would begin with us in May. Would you hire him again?
+needs | de | Meine Bestellung fehlt | Ich habe am 12. zwei Gläser bestellt, Nummer 2077. Sie sind nicht da. Wo sind sie?
+needs | de | Ihr Auto steht im Hof | Morgen kommt der Bagger, und Ihr Wagen steht genau davor. Können Sie ihn bis acht Uhr wegfahren?
+needs | de | Klassenfahrt | Ich bin die neue Lehrerin von Mia. Darf sie am Freitag mit ins Schwimmbad?
+needs | de | Rechnung 311 | Auf der Rechnung steht ein Tisch, wir haben aber nur Stühle bekommen. Was sollen wir tun?
+needs | de | Wohnung in der Mühlgasse | Ich habe die Anzeige gesehen. Ist die Wohnung noch frei?
+needs | de | Interview für die Schülerzeitung | Wir sind zwei aus der neunten Klasse und schreiben über alte Läden. Dürfen wir Sie besuchen?
+needs | de | Der Schlüssel | Ihr Vater hat mir den Schlüssel für den Keller gegeben. Wem soll ich ihn bringen?
+needs | fr | Ma commande | J'ai commandé deux pots de confiture le 15, numéro 2093. Rien n'est arrivé. Où sont-ils ?
+needs | fr | Votre chien | J'ai trouvé un chien brun avec votre adresse au cou. Quand pouvez-vous venir ?
+needs | fr | La chambre pour juin | Nous serions deux, du 3 au 7. La chambre est-elle libre ?
+needs | fr | Erreur dans la recette | Vous écrivez 300 g de sel. Est-ce que ce n'est pas 30 ?
+needs | fr | Le rendez-vous de lundi | Le docteur est malade lundi. Est-ce que mardi à dix heures vous convient ?
+needs | fr | Le mur du jardin | Je suis le voisin du 9. Le mur est tombé cette nuit. Pouvez-vous passer le voir ?
+sells | en | Quick question | I looked at your shop this morning, and it loads in six seconds. We bring such shops under two. Do you have fifteen minutes on Thursday?
+sells | en | Re: our talk | I wanted to come back to my letter of last week. We fill rooms like yours in winter. Is Tuesday at ten good for you?
+sells | en | Your guide | I loved what you wrote about old presses. We have a tool that prints guides like that one. May I send you a free one?
+sells | en | Three customers a week | We bring three new customers a week to shops in your street. Who decides about that at your place?
+sells | en | Link to your page | I write about gardens. Your page on pears would go well with mine. What would a link cost?
+sells | en | Cheaper power | Your neighbours at number 12 pay a third less for power since May. Would you like to know how?
+sells | en | A developer for you | I have two developers who are free from January, both with ten years in shops. Are you looking for somebody?
+sells | de | Kurze Frage | Ich habe Ihren Laden gesehen und eine Idee für mehr Kunden am Montag. Haben Sie morgen zehn Minuten Zeit?
+sells | de | Ihre Webseite | Mir ist aufgefallen, dass Ihre Seite auf dem Handy langsam ist. Wir beheben das in einer Woche. Darf ich Sie anrufen?
+sells | de | Strom für die Backstube | Viele Betriebe in Ihrer Straße zahlen zu viel. Was zahlen Sie im Monat?
+sells | de | Nachfrage | Ich hatte Ihnen letzte Woche wegen der neuen Kasse geschrieben. Passt es Ihnen am Donnerstag um zehn?
+sells | de | Gutes Papier | Wir haben einen Posten schweres Papier zum halben Preis. Wie viel brauchen Sie im Jahr?
+sells | de | Fachkräfte ab März | Ich vertrete drei Bäcker, die ab März frei sind. Suchen Sie gerade jemanden?
+sells | de | Ihr Dach | Wir waren nebenan auf dem Dach und haben gesehen, dass bei Ihnen Ziegel fehlen. Sollen wir einmal nachsehen?
+sells | fr | Une petite question | J'ai vu votre boutique hier. Nous aidons des boutiques comme la vôtre à vendre plus. Avez-vous dix minutes jeudi ?
+sells | fr | Votre site | Votre page s'ouvre en six secondes. Nous la rendons rapide en une semaine. Puis-je vous appeler ?
+sells | fr | Suite à ma lettre | Je reviens vers vous pour la nouvelle caisse. Est-ce que mardi vous convient ?
+sells | fr | Des clients en hiver | Nous remplissons des salles comme la vôtre en janvier. Qui s'en occupe chez vous ?
+sells | fr | Un lot de papier | Il nous reste du papier épais à moitié prix. Combien en prenez-vous par an ?
+sells | fr | Un vendeur pour mars | Je connais un bon vendeur, libre dès mars. Cherchez-vous quelqu'un ?

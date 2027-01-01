@@ -429,6 +429,8 @@ fn what_is_sent_from_further_down_begins_a_talk_as_always() {
         }
         s.say("say Hello");
         s.until("an answer", |s| s.says(".answer").contains("Hello"));
+        // Its foot has more room once it is over, and with quick pictures the engine is not that far yet.
+        s.until("what it took stands under it", |s| !s.all(".pane.on .row-told").is_empty());
         s.run(600.0);
         [".pane.on .box", ".pane.on .answer"].map(|it| at(&mut s, it))
     };

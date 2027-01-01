@@ -552,3 +552,53 @@ async fn whoever_joins_hears_whether_it_was_the_digits_or_the_link() {
     drop(run_b);
     tokio::join!(left.close(), right.close());
 }
+
+/// What the page shows in place of 110 letters. They lead to the link of today, and from there on all is as it was.
+#[tokio::test]
+async fn four_words_lead_to_the_open_link_and_to_nothing_else() {
+    use nova_road::{Unpaired, Words};
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let book = MemoryLookup::new();
+    let (left, right) = tokio::join!(device(&book), device(&book));
+    let (left, right) = (left.in_book(&book), right.in_book(&book));
+    let (host, run_a) = start(a.path(), &left).await;
+    let (window, run_b) = start(b.path(), &right).await;
+    let why = async |words: &str, digits: &str| {
+        let error = window.pair(words, digits).await.unwrap_err();
+        Unpaired::of(&error).unwrap_or_else(|| panic!("{error:?}"))
+    };
+    assert!(host.words().await.is_err(), "no code is open");
+    let one = host.invite_thread(nova_model::ThingId::new()).await.unwrap();
+    assert!(host.words().await.is_err(), "a guest gets none");
+    drop(one);
+
+    let offer = host.invite().await.unwrap();
+    let shown = host.words().await.unwrap();
+    assert!(Words::read(shown.text()).is_ok());
+    let mut wrong = offer.digits().to_owned().into_bytes();
+    wrong[0] = b'0' + (wrong[0] - b'0' + 1) % 10;
+    assert_eq!(why(shown.text(), std::str::from_utf8(&wrong).unwrap()).await, Unpaired::Digits);
+    let text = shown.text().to_uppercase().replace(' ', "-");
+    assert_eq!(window.pair(&text, offer.digits()).await.unwrap(), left.id());
+    // The code is used, so nobody is there any more.
+    assert_eq!(why(shown.text(), offer.digits()).await, Unpaired::Words);
+
+    // Taken back.
+    host.remove(right.id()).await.unwrap();
+    let offer = host.invite().await.unwrap();
+    let shown = host.words().await.unwrap();
+    host.cancel().await.unwrap();
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(why(shown.text(), offer.digits()).await, Unpaired::Words);
+    // The page with them is closed, and the link is still good.
+    let offer = host.invite().await.unwrap();
+    let shown = host.words().await.unwrap();
+    let text = shown.text().to_owned();
+    drop(shown);
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(why(&text, offer.digits()).await, Unpaired::Words);
+    assert_eq!(window.pair(offer.link(), offer.digits()).await.unwrap(), left.id());
+    drop(run_a);
+    drop(run_b);
+    tokio::join!(left.close(), right.close());
+}

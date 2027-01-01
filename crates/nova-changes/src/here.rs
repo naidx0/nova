@@ -9,13 +9,20 @@ use crate::{
 };
 use std::{
     collections::{BTreeMap, VecDeque},
+    fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
     sync::Arc,
+    time::{Duration, SystemTime},
 };
 
 /// So many answers about commits are kept, none of them larger than so many bytes.
 const KEEPS: usize = 32;
 const LARGE: usize = 256 << 10;
+/// Where branches stand in more files than this, git is asked each time: to look at so many takes as long.
+const FILES: usize = 100;
+/// A file that changed only so long ago can change once more and look the same: some disks count whole seconds, and two at a time.
+const SETTLED: Duration = Duration::from_secs(3);
 
 /// What git makes a short name longer by, the first that fits.
 const PLACES: [(&str, &str); 5] =
@@ -26,10 +33,20 @@ pub struct Here {
     pub head: Option<String>,
     pub branch: Option<String>,
     set: Option<Arc<settings::Known>>,
-    /// By their whole names: the commit, and the name behind it when it is only another one for that.
-    refs: BTreeMap<String, (String, String)>,
+    refs: Arc<Refs>,
     /// Folders in which git finds a name as it stands.
     dirs: Vec<PathBuf>,
+}
+
+/// By their whole names: the commit, and the name behind it when it is only another one for that.
+type Refs = BTreeMap<String, (String, String)>;
+type Files = Vec<(PathBuf, settings::Stamp)>;
+
+/// All branches as git said them, what it was asked, and how the files lay then in which they stand.
+pub struct Branches {
+    ask: Vec<String>,
+    files: Files,
+    all: Arc<Refs>,
 }
 
 /// What git said of commits, as long as nothing says that they are read in another way.
@@ -120,15 +137,7 @@ impl Repo {
         for name in here.remotes().into_iter().chain(word.as_deref()) {
             ask.extend([format!("refs/tags/{name}"), format!("refs/{name}")]);
         }
-        let form = "--format=%(objectname) %(refname) %(symref)";
-        let ask: Vec<&str> = ["for-each-ref", form].into_iter().chain(ask.iter().map(String::as_str)).collect();
-        let said = self.mine.word(&ask).unwrap_or_default();
-        let one = |line: &str| {
-            let mut parts = line.splitn(3, ' ').map(str::to_owned);
-            let (id, name) = (parts.next()?, parts.next()?);
-            Some((name, (id, parts.next().unwrap_or_default())))
-        };
-        here.refs = said.lines().filter_map(one).collect();
+        here.refs = self.branches(ask, &here.dirs);
         here.branch = word.and_then(|it| here.named(&it, &dir)).unwrap_or_else(|| out::branch(self));
 
         let replaced = here.refs.iter().filter(|it| it.0.starts_with("refs/replace/"));
@@ -139,6 +148,26 @@ impl Repo {
             self.said = Said { reads, ..Said::default() };
         }
         here
+    }
+
+    /// Git is asked only when one of the files is another in which they stand.
+    fn branches(&mut self, ask: Vec<String>, dirs: &[PathBuf]) -> Arc<Refs> {
+        // Before git reads them: what changes meanwhile is another the next time.
+        let files = files(dirs);
+        if let Some(known) = self.branches.as_ref().filter(|it| it.ask == ask && Some(&it.files) == files.as_ref()) {
+            return known.all.clone();
+        }
+        let form = "--format=%(objectname) %(refname) %(symref)";
+        let words: Vec<&str> = ["for-each-ref", form].into_iter().chain(ask.iter().map(String::as_str)).collect();
+        let said = self.mine.word(&words);
+        let one = |line: &str| {
+            let mut parts = line.splitn(3, ' ').map(str::to_owned);
+            let (id, name) = (parts.next()?, parts.next()?);
+            Some((name, (id, parts.next().unwrap_or_default())))
+        };
+        let all: Arc<Refs> = Arc::new(said.as_deref().unwrap_or_default().lines().filter_map(one).collect());
+        self.branches = files.filter(|_| said.is_ok()).map(|files| Branches { ask, files, all: all.clone() });
+        all
     }
 
     /// The commit of a branch by its whole name.
@@ -188,4 +217,38 @@ impl Repo {
         let key = said_to(&["rev-parse", &format!("{commit}^{{tree}}")], "");
         self.said.all.iter().find(|it| it.0 == key).map(|it| it.1.trim_end())
     }
+}
+
+/// Every file in which git keeps the names of branches, and how it lies there. None: it keeps them in another way, they are many, or one
+/// of them is so new that it can change once more and look the same.
+fn files(dirs: &[PathBuf]) -> Option<Files> {
+    let common = dirs.last()?;
+    if common.join("reftable").exists() {
+        return None;
+    }
+    // A second work tree has some of its own. Most are in the one that all share.
+    let mut left: Vec<_> = dirs.iter().map(|it| it.join("refs")).collect();
+    left.dedup();
+    let mut all = vec![common.join("packed-refs")];
+    while let Some(folder) = left.pop() {
+        let inside = match fs::read_dir(folder) {
+            Err(why) if why.kind() == ErrorKind::NotFound => continue,
+            it => it.ok()?,
+        };
+        for it in inside {
+            let it = it.ok()?;
+            let kind = it.file_type().ok()?;
+            if kind.is_symlink() || all.len() + left.len() > FILES {
+                return None;
+            }
+            if kind.is_dir() { left.push(it.path()) } else { all.push(it.path()) }
+        }
+    }
+    let now = SystemTime::now();
+    let settled = |at: SystemTime| now.duration_since(at).is_ok_and(|it| it > SETTLED);
+    let one = |it: PathBuf| {
+        let is = stamp(&it);
+        is.is_none_or(|(_, at)| at.is_some_and(settled)).then_some((it, is))
+    };
+    all.into_iter().map(one).collect()
 }

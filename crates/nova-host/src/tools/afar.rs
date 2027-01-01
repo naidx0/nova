@@ -742,7 +742,7 @@ pub fn say(w: &mut Write, to: &Thing, item: ItemId, text: &str, files: &[String]
     if let Some(why) = shut(&it) {
         return refuse(NoCode::Failed, why);
     }
-    if !files.is_empty() {
+    if files.iter().any(|it| !it.starts_with(nova_model::tools::BY_NOVA)) {
         return refuse(NoCode::Invalid, format!("These files lie on this computer, and it works on {name}."));
     }
     let (by, mine) = match by {
@@ -775,6 +775,7 @@ pub fn say(w: &mut Write, to: &Thing, item: ItemId, text: &str, files: &[String]
         how,
         tells: told,
         mine,
+        by_nova: nova_model::tools::by_nova(files),
         waits: false,
         sums: false,
         hops: w.chain(by)?.hops + 1,
@@ -922,6 +923,7 @@ pub(super) fn says_home(
         how: if when == Hurry::Now { How::Now } else { How::Next },
         tells: None,
         mine: false,
+        by_nova: None,
         waits: false,
         sums: false,
         hops,
@@ -936,7 +938,7 @@ pub(super) fn says_home(
 pub fn step_went(w: &mut Write, me: &Me, call: Uuid, done: bool, came: Option<&str>) -> Result<Option<String>> {
     let Some(it) = owner(w, me.thing.id)?.filter(|it| it.step) else { return Ok(None) };
     let Some(came) = came else { return refuse(NoCode::Invalid, plans::WHY) };
-    did_as(w, me, ItemId(call), What::Plan, Some(it.by), came)?;
+    did_as(w, me, ItemId(call), What::Plan, Some(it.by), "")?;
     let step = FarStep { item: ItemId(call), thing: me.thing.id, done, came: came.into() };
     w.keep(OUT, call, Some(&(it.host, Goes::Step(step.clone()))))?;
     w.keep(OWNER, me.thing.id.0, Some(&Owner { went: Some(step), ..it }))?;
@@ -2367,7 +2369,7 @@ impl Host {
         let has = |name: &str| self.has(name);
         let order = if it.mine {
             foreign::wrote(w, it.thing, it.item)?;
-            acts::generated(w, it.thing, it.item, &it.text, it.how, has)?
+            acts::passed_on(w, it.thing, it.item, &it.text, it.by_nova, it.how, has)?
         } else {
             acts::say(w, it.thing, it.item, &it.text, &[], None, Who::Agent(it.by), it.how, has)?
         };

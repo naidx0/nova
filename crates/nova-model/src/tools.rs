@@ -982,6 +982,15 @@ pub fn is_for(files: &[String], names: &[&str], it: &Thing) -> bool {
 /// Among the files of a message to Nova: the person wants a routine of these words.
 pub const ROUTINE: &str = "nova:routine";
 
+/// Among the files of a message: Nova wrote it in the name of the person, so nobody shows it as words of theirs. Behind it
+/// stands how often the same step of a plan was tried here before.
+pub const BY_NOVA: &str = "nova:wrote/";
+
+/// How often it was tried before, of a message that Nova wrote.
+pub fn by_nova(files: &[String]) -> Option<u32> {
+    files.iter().find_map(|it| it.strip_prefix(BY_NOVA)).map(|it| it.parse().unwrap_or(0))
+}
+
 /// How a thread, page, terminal or sentence is named to a model: the end of its id. In a link `nova:9f3ab2`.
 pub fn short(id: Uuid) -> String {
     let all = id.simple().to_string();

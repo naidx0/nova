@@ -10,6 +10,8 @@ table, and nobody sees it. Runs on Windows, a Mac and Linux.
 """
 import argparse, collections, json, os, pathlib, shutil, statistics, subprocess, sys, tempfile
 
+from starts_git import as_a_person_has_it
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PICTURE = 1000 / 120
 TEST = "begins_tests::how_soon_a_turn_begins"
@@ -47,7 +49,7 @@ def built(commit, room):
 
 def measured(exe, at):
     # No program with our code starts without a place of its own (`tools/apart`).
-    own = {**os.environ, "NOVA_SETUP_TRY": str(exe.parent / "own")}
+    own = {**as_a_person_has_it(), "NOVA_SETUP_TRY": str(exe.parent / "own")}
     out = run(exe, "--exact", TEST, "--ignored", "--nocapture", "--test-threads=1", cwd=at, env=own, stdout=subprocess.PIPE).stdout.decode()
     # The first line can stand behind the name of the test.
     rows = [it[it.index("begins\t"):].split("\t") for it in out.splitlines() if "begins\t" in it]

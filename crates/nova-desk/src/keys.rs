@@ -7,6 +7,8 @@ use crate::{Side, Strip, words};
 pub enum Command {
     /// A new tab on this side of the strip.
     New(Strip),
+    /// The same in the half of a split that has the keyboard.
+    NewHere,
     /// The tab. What is in it goes on.
     Close,
     /// The last closed tab.
@@ -69,6 +71,8 @@ pub const KEYS: &[(&str, Command, &str)] = &[
     ("Ctrl+Shift+Enter", Command::Alone, "Only this pane, and all back"),
     ("Ctrl+D", Command::Split(Side::Right), "New session beside"),
     ("Ctrl+Shift+D", Command::Split(Side::Down), "New session below"),
+    // On a Mac it is Control T, beside Command T (`here` and `desk_key` in the window). Ctrl with Alt types letters elsewhere.
+    ("Alt+T", Command::NewHere, "New tab in this half"),
     ("Ctrl+Tab", Command::LastTab, "Last used tab"),
     ("Ctrl+Shift+Tab", Command::LastTabBack, "The other way round"),
     ("Ctrl+1", Command::Tab(1), "Tab 1"),

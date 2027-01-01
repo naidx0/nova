@@ -616,15 +616,19 @@ impl Desk {
         });
         old.extend(rest);
         // Those in a group that wait for the person, those that failed, and all of them in the order in which they stand.
+        // One at its limit that asks keeps the place it has, and counts here as it does in the Inbox.
+        let limit = |t: &Thing, sign: Sign| sign == Sign::Limit && stuck.contains(&t.id);
         let stuck_in = |all: &[&Stands<'_>]| {
-            let asks = |t: &Thing| waits.contains(&t.id);
+            let asks = |t: &Thing, sign: Sign| waits.contains(&t.id) || limit(t, sign);
             let mut its: Vec<_> =
-                all.iter().filter(|(t, sign)| asks(t) || *sign == Sign::Stopped).map(|it| it.0).collect();
-            its.sort_unstable_by_key(|t| (!asks(t), place(t)));
-            let count = its.iter().filter(|t| asks(t)).count();
-            (count as u32, (its.len() - count) as u32, its.into_iter().map(|t| t.id).collect::<Vec<_>>())
+                all.iter().filter(|(t, sign)| asks(t, *sign) || *sign == Sign::Stopped).copied().collect();
+            its.sort_unstable_by_key(|(t, sign)| (!asks(t, *sign), place(t)));
+            let count = its.iter().filter(|(t, sign)| asks(t, *sign)).count();
+            (count as u32, (its.len() - count) as u32, its.into_iter().map(|it| it.0.id).collect::<Vec<_>>())
         };
-        let (asks, failed, stuck) = stuck_in(&loose.iter().collect::<Vec<_>>());
+        // Without a place there it still asks.
+        let more = old.iter().filter(|(t, sign)| limit(t, *sign));
+        let (asks, failed, stuck) = stuck_in(&loose.iter().chain(more).collect::<Vec<_>>());
         new.stuck = stuck;
         loose.sort_unstable_by_key(|it| needs_it(it, true));
         // The panes in front have a place there, those who come first to one, and beside them who had one.

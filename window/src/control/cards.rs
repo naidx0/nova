@@ -263,7 +263,7 @@ fn name(nova: &Nova, step: Step) -> String {
         Step::Passwords => "Passwords".into(),
         Step::Services => "Services".into(),
         Step::Allows => "What this Mac allows".into(),
-        Step::Computer => "Computers".into(),
+        Step::Computer => "A second computer".into(),
         Step::Phone => "Phone".into(),
     }
 }
@@ -279,7 +279,7 @@ fn asks(nova: &Nova, step: Step) -> String {
         Step::Passwords => "Your passwords".into(),
         Step::Services => "What you work with".into(),
         Step::Allows => "What this Mac allows".into(),
-        Step::Computer => "Your other computer".into(),
+        Step::Computer => "Go on at a second computer".into(),
         Step::Phone => "Your phone".into(),
     }
 }

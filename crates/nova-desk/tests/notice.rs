@@ -196,3 +196,34 @@ fn another_question_has_another_key_and_the_same_one_keeps_it() {
     assert_eq!(again.key(), key, "until when it would be put away is no other question");
     assert!(matches!(again.answers.last().unwrap().does, Act::Press(Press::Later(_))));
 }
+
+/// The Inbox counts a session at its limit that asks how it goes on, so the head of the list does too: one number for what waits.
+#[test]
+fn a_limit_that_asks_counts_at_the_head_of_the_list_as_it_does_in_the_inbox() {
+    let mut w = World::new();
+    let head = |w: &World| {
+        let asks = |it: &nova_desk::Left| if let nova_desk::Left::Default { asks, .. } = it { Some(*asks) } else { None };
+        w.app.desk.left().iter().find_map(asks).unwrap() as usize
+    };
+    w.trouble("The plan's limit is reached", "This session stands still.", Some(w.app.now + 3_600_000));
+    assert_eq!((head(&w), w.app.desk.needs_me()), (1, 1));
+}
+
+/// What a session asked for the night is no work: the list and the line over the box say the same time.
+#[test]
+fn the_list_and_the_box_count_a_turn_from_the_same_moment() {
+    let mut w = World::new();
+    let thread = w.all[0].thread(w.space, "Night");
+    let works = Mark::Working { work: nova_model::Work::Think };
+    let now = w.all[0].now;
+    w.all[0].change(thread, |it| {
+        it.mark = works;
+        it.times = nova_model::Times::default();
+        it.times.note(&works, now - 32_000_000);
+        it.times.note(&Mark::Asks, now - 31_998_000);
+        it.times.note(&works, now - 1_000);
+    });
+    w.rest();
+    let said = [w.app.desk.entry(thread).unwrap().since, w.app.desk.began(thread)];
+    assert_eq!(said, [Some(now - 3_000); 2]);
+}

@@ -7,6 +7,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use nova_keys::{Key, Lock};
 use nova_model::origin_of;
 use nova_model::passwords::{Sealed, Wish};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -28,11 +29,19 @@ fn of(id: Uuid) -> String {
     format!("nova.passwords.v1 {id}")
 }
 
+/// The number of one saved password for the computer with this public id, see `Marks`.
+pub fn mark(of: &str, origin: &str, name: &str) -> u64 {
+    // None of the three has a line break in it, so no two of them make the same words.
+    let all = Sha256::digest(format!("nova.passwords.mark.v1\n{of}\n{origin}\n{name}"));
+    all.iter().take(8).fold(0, |sum, byte| sum << 8 | u64::from(*byte))
+}
+
 impl Asking {
     /// None: the system has no random numbers, and then nothing is asked.
     pub fn new() -> Option<Self> {
         let key = Key::once()?;
-        Some(Self { wish: Wish { id: Uuid::now_v7(), lock: BASE64.encode(key.lock().bytes()) }, key })
+        let wish = Wish { id: Uuid::now_v7(), lock: BASE64.encode(key.lock().bytes()), only: vec![] };
+        Some(Self { wish, key })
     }
 
     pub fn wish(&self) -> &Wish {
@@ -146,17 +155,30 @@ mod tests {
         assert!(other.opens(&sealed).is_err());
         // The same key under another number.
         let (wish, asks) = (one.wish().clone(), one);
-        let (sealed, _) = all.gives(&Wish { id: Uuid::now_v7(), lock: wish.lock }, &picked(&[0])).unwrap();
+        let (sealed, _) = all.gives(&Wish { id: Uuid::now_v7(), ..wish }, &picked(&[0])).unwrap();
         assert!(asks.opens(&sealed).is_err());
         for broken in ["", "AAAA", "not base64!"] {
             assert!(Asking::new().unwrap().opens(&Sealed(broken.into())).is_err());
         }
     }
 
+    /// They are kept, and the other computer makes them too, perhaps with another Nova: this number is for ever.
+    #[test]
+    fn a_mark_is_the_same_everywhere_and_another_one_for_each_place_name_and_computer() {
+        let it = mark("the first", "https://bread.example", "ada");
+        assert_eq!(it, 0x7372889431f8851b);
+        let others = [
+            mark("the second", "https://bread.example", "ada"),
+            mark("the first", "https://bread.example", "bob"),
+            mark("the first", "http://bread.example", "ada"),
+        ];
+        assert!(!others.contains(&it), "{others:?}");
+    }
+
     #[test]
     fn a_request_that_everybody_could_open_gets_nothing() {
         for lock in [String::new(), "AAAA".into(), BASE64.encode([0; 32])] {
-            assert!(with_all().gives(&Wish { id: Uuid::now_v7(), lock }, &picked(&[0])).is_err());
+            assert!(with_all().gives(&Wish { id: Uuid::now_v7(), lock, only: vec![] }, &picked(&[0])).is_err());
         }
     }
 

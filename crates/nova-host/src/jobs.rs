@@ -12,6 +12,7 @@ use crate::{
 };
 use nova_agents::{
     ends,
+    pauses::{Asked, Pausing},
     runs::{self, Proc, Ran, bare},
 };
 use nova_model::{
@@ -75,7 +76,7 @@ pub static LOOKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsi
 #[derive(Default)]
 pub struct Jobs {
     known: Mutex<Known>,
-    look: Notify,
+    look: Arc<Notify>,
     /// One look at a time, or two would find the same one new.
     looking: tokio::sync::Mutex<()>,
     /// The last one, for whoever asks what else runs.
@@ -83,6 +84,11 @@ pub struct Jobs {
     /// The terminals that belong to a session, as of the last look, and that one of them showed something since.
     beside: Mutex<HashSet<ThingId>>,
     shows: Notify,
+    /// The compilers of agents that stand still while memory is short.
+    pauses: Pausing,
+    /// What Windows has outside of the jobs of its programs, as the next engine finds it.
+    #[cfg(windows)]
+    left: Mutex<Vec<(u32, i64)>>,
 }
 
 #[derive(Default)]
@@ -386,6 +392,17 @@ impl Host {
         seen().map(|it| it.1)
     }
 
+    /// For the next engine, should this one be killed.
+    #[cfg(windows)]
+    fn writes_down_left(&self) {
+        let (now, mut was) = (runs::beside(), crate::lock(&self.jobs.left));
+        // A copy of the folder is not this one.
+        let said = serde_json::json!([self.folder, now]).to_string();
+        if *was != now && std::fs::write(self.folder.join(crate::LEFT), said).is_ok() {
+            *was = now;
+        }
+    }
+
     /// Everything that runs for sessions now, and what the person stopped. The windows hear it when it is not as before.
     fn sees_jobs(self: &Arc<Self>) -> bool {
         #[cfg(feature = "pretend")]
@@ -394,6 +411,8 @@ impl Host {
         let look = Arc::new(runs::Look::now());
         *crate::lock(&self.jobs.seen) = Some((Instant::now(), look.clone()));
         let mut all: Vec<(Ran, Option<ThingId>)> = runs::all_in(&look).into_iter().map(|it| (it, None)).collect();
+        #[cfg(windows)]
+        self.writes_down_left();
         let owners = self.write(Keep::Soon, |w| {
             let mut found = vec![];
             for it in &shells {
@@ -419,6 +438,8 @@ impl Host {
             for id in &sessions {
                 // One that this engine never had belongs to another.
                 let thing = match w.row(id.0)? {
+                    // A command in a terminal is told of by its terminal.
+                    Some(Row::Thing(thing)) if matches!(thing.kind, Kind::Terminal { .. }) => continue,
                     Some(Row::Thing(thing)) => thing,
                     Some(Row::Gone(Gone::Thing(_))) => {
                         gone.insert(*id);
@@ -438,9 +459,29 @@ impl Host {
             }
             Ok((kept, w.rev()))
         });
-        let Ok((kept, seen)) = read else { return true };
+        let Ok((kept, seen)) = read else {
+            // Nobody knows now whose command is whose.
+            self.jobs.pauses.lets_go();
+            return true;
+        };
         // Whose session was deleted while they ran.
-        all.iter().filter(|it| gone.contains(&ThingId(it.0.session))).for_each(|it| _ = runs::stop(&it.0));
+        // On Windows that ended with its program, and what goes on there may be the person's.
+        let of_gone = |it: &&(Ran, _)| cfg!(unix) && gone.contains(&ThingId(it.0.session));
+        all.iter().filter(of_gone).for_each(|it| _ = runs::stop(&it.0));
+        // Not what the person started in a terminal, and nothing of another Nova.
+        let ours = all.iter().filter(|it| it.1.is_none() && of.contains_key(&ThingId(it.0.session)));
+        let short = self.is_short();
+        self.jobs.pauses.look(short, || {
+            let next = self.jobs.look.clone();
+            Asked {
+                short,
+                look: look.clone(),
+                all: ours.map(|it| it.0.clone()).collect(),
+                at: nova_store::now(),
+                folder: nova_terminal::pty::folder,
+                tells: Box::new(move || next.notify_one()),
+            }
+        });
 
         let now = nova_store::now();
         let known = &mut *self.jobs();
@@ -798,7 +839,9 @@ impl Host {
                     continue;
                 }
                 let runs = known.jobs.iter().filter(its).filter(|it| it.state == JobState::Runs);
-                let ids: Vec<JobId> = runs.map(|it| it.id).collect();
+                // Nobody pressed the Stop of one that Nova only names.
+                let sure = |it: &&Job| known.ran.get(&it.id).is_none_or(|it| it.sure);
+                let ids: Vec<JobId> = runs.filter(sure).map(|it| it.id).collect();
                 let owes = self.write(Keep::Soon, |w| w.kept::<bool>(RESUMES, thing.0));
                 let owes = matches!(owes, Ok(Some(false)));
                 let over = |it: &&Job| owes && it.settled && it.state == JobState::Stopped;
@@ -879,6 +922,11 @@ impl Host {
         self.write(Keep::Soon, waits).unwrap_or(false)
     }
 
+    /// How many compilers of agents wait until there is memory for them again.
+    pub fn builds_that_wait(&self) -> u32 {
+        self.jobs.pauses.waits()
+    }
+
     /// How long until the next look when nothing happens before, at least how long after a terminal showed something, and all
     /// whose end it has to know of. `since`: how long nothing happened.
     fn pause(self: &Arc<Self>, since: Duration) -> (Duration, Duration, Vec<Proc>) {
@@ -902,6 +950,8 @@ impl Host {
         } else {
             (since / PART).clamp(often, RESTS)
         };
+        // Memory runs full in seconds, also while nobody has a window open.
+        let pause = if self.builds_that_wait() > 0 || works && self.is_short() { pause.min(LOOKS) } else { pause };
         (pause, pause.min(often), all)
     }
 }

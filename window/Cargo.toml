@@ -73,6 +73,9 @@ winresource = { version = "0.1.34", default-features = false }
 # The tests hold its threads back: what has no turn yet is waited for by nobody.
 stencil-thread = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
 nova-brain = { path = "../crates/nova-brain" }
+# How often what writes the log is woken, and something to write.
+stencil-trace = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 # A mailbox from before lies in the file of the engine before it begins.
 rusqlite = { version = "0.44", features = ["bundled", "fallible_uint", "functions", "hooks", "limits"] }
 nova-host = { path = "../crates/nova-host", features = ["pretend"] }
@@ -249,9 +252,13 @@ x11rb = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd3
 # An emoji in a drawing made the kit keep a copy of its whole font, 192 MB: `vendor/stencil-text/README.md`.
 [patch."https://github.com/stencil-hq/tern"]
 stencil-text = { path = "vendor/stencil-text" }
+# What keeps the sheets of a window, for a change of ours: `vendor/stencil-ui/README.md`.
+stencil-ui = { path = "vendor/stencil-ui" }
 # What draws the window, for a change of ours: `vendor/stencil-gfx/README.md`.
 stencil-gfx = { path = "vendor/stencil-gfx" }
 # What draws Markdown, for a change of ours: `vendor/stencil-markdown-view/README.md`.
 stencil-markdown-view = { path = "vendor/stencil-markdown-view" }
 # Drawings that nobody sees any more go: `vendor/stencil-diagram-view/README.md`.
 stencil-diagram-view = { path = "vendor/stencil-diagram-view" }
+# What writes the log, and sleeps until there is something: `vendor/stencil-trace/README.md`.
+stencil-trace = { path = "vendor/stencil-trace" }

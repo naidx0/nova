@@ -1716,3 +1716,23 @@ async fn answering_an_agent_question_after_turn_ends_or_stops_is_refused_as_late
     let item2 = w.all(thing).find(|it| it.id == ItemId(ask2.0)).unwrap();
     assert!(matches!(&item2.body, Body::Ask(a) if a.state == AskState::Over), "{item2:?}");
 }
+
+/// "Done in 9 h" stood under two seconds of work, for the person had slept over its question.
+#[tokio::test]
+async fn what_a_turn_took_leaves_out_what_it_waited_for_the_person() {
+    let folder = tempfile::tempdir().unwrap();
+    let _host = Engine::start(folder.path());
+    let mut w = Window::open(folder.path());
+    w.ok(Act::Rights(Rights::Asks)).await;
+    let thing = w.thread().await;
+    w.say(thing, "ask npm test\nsay Good").await;
+    w.until("a question", |w| w.asks(thing).len() == 1).await;
+    w.wait(2_500).await;
+    let ask = w.asks(thing)[0].id;
+    w.ok(Act::Answer { ask, answer: Answer::Allow }).await;
+    w.ended(thing, 1).await;
+    let all: Vec<_> = w.all(thing).collect();
+    let (first, last) = (all.first().unwrap().at, all.last().unwrap());
+    let Body::Ended(ended) = &last.body else { panic!("{last:?}") };
+    assert!(ended.took > 0 && last.at - first - ended.took >= 2_400, "{} of {}", ended.took, last.at - first);
+}

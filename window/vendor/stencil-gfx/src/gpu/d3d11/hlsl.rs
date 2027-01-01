@@ -36,6 +36,8 @@ use naga::{
 	valid::ModuleInfo,
 };
 
+use crate::gpu::cache::{Digest, digest};
+
 /// A register file of a shader stage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Class {
@@ -151,6 +153,13 @@ pub struct Hlsl {
 	/// The vertex input location carrying `instance_index`, if the stage
 	/// reads it.
 	pub instance_index: Option<u32>,
+}
+
+impl Hlsl {
+	/// Nova: names it, for what FXC makes of it.
+	pub fn name(&self) -> Digest {
+		digest(&(&*self.source, &*self.entry))
+	}
 }
 
 /// The FXC profile of `stage`.

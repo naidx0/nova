@@ -161,6 +161,11 @@ impl Service {
         host(address).is_some_and(|it| of(it, self.site))
     }
 
+    /// Where its own pages are.
+    pub fn site(&self) -> &'static str {
+        self.site
+    }
+
     /// What one gets by it, for whoever is there often and has it not connected. Without an answer it is not offered.
     pub fn gets(&self) -> Option<String> {
         let what = match self.key {

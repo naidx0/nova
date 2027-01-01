@@ -197,6 +197,18 @@ impl Desk {
         self.own_novas().any(|(_, it)| it.renews)
     }
 
+    /// A session that a limit cut off goes on by itself once that is over. One switch for all own computers.
+    pub fn resumes(&self) -> bool {
+        self.own_novas().all(|(_, it)| !it.stays)
+    }
+
+    pub fn resume_or_not(&mut self) {
+        let on = !self.resumes();
+        for id in self.own_novas().map(|(_, it)| it.id).collect::<Vec<_>>() {
+            self.act(id.0, Act::Resumes { id, on });
+        }
+    }
+
     /// Which browser agents use, on all own computers alike. Where they differ it is the one that lets them the least.
     pub fn browser(&self) -> Browser {
         let is = |by| self.own_novas().any(|(_, it)| it.browser == by);

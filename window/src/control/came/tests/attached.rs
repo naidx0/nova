@@ -71,9 +71,11 @@ fn what_came_with_a_letter_stands_under_it_by_its_whole_name_and_nothing_of_it_i
     std::fs::write(downloads.join("offer.html"), "mine").unwrap();
     for _ in 0..2 {
         let page = s.all(".came-file")[1];
+        // What was told at the first press still stands at the second one.
+        let told = s.window.nova.notes.len();
         s.press_with(page, PointerButton::Primary);
         s.until("it is told", |s| {
-            s.window.nova.note().is_some_and(|it| it.contains("offer (2).html is in downloads."))
+            s.window.nova.notes[told..].iter().any(|it| it.contains("offer (2).html is in downloads."))
         });
         s.run(300.0);
     }

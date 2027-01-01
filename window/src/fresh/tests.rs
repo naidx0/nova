@@ -1142,7 +1142,8 @@ const IDEAS: [&str; 4] = [
 fn four_ideas_stand_under_the_box_until_a_first_work_was_begun() {
     for (n, words) in IDEAS.into_iter().enumerate() {
         let mut s = Screen::new();
-        s.until("who answers", |s| !s.all(".now-ready").is_empty());
+        // The line is there before, for what it will say.
+        s.until("who answers", |s| !s.says(".now-ready").is_empty());
         assert_eq!(s.each(".idea"), IDEAS);
         s.press(&format!("#idea-{n}"));
         s.until("it goes", |s| !s.all(".said").is_empty());

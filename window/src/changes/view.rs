@@ -469,12 +469,13 @@ fn bring_back(nova: &mut Nova, thing: ThingId) {
     }
 }
 
-fn span_says(span: Span) -> &'static str {
+fn span_says(pane: Option<&Pane>, span: Span) -> &'static str {
     match span {
+        _ if pane.and_then(|it| it.look.as_ref()).is_some_and(|it| it.plan && it.span == span) => "The plan",
         Span::Last => "Last turn",
         Span::Folder => "Not committed",
         Span::Branch => "Branch",
-        Span::Job(_) | Span::Since(_) | Span::At(_) => "This turn",
+        Span::Job(_) | Span::Since(_) | Span::Plan(..) | Span::At(_) => "This turn",
     }
 }
 
@@ -495,7 +496,7 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, named: 
     let pane = nova.see::<Changes>().panes.get(&thing);
     let look = pane.and_then(|it| it.look.as_deref()).filter(|it| it.count > 0);
     let files = look.map(|it| (words::many(it.count as usize, "file", "files"), it));
-    let says = span_says(pane.map_or(Span::Last, |it| it.span));
+    let says = span_says(pane, pane.map_or(Span::Last, |it| it.span));
     let notes = look.map(|it| it.notes.join(" ")).filter(|it| !it.is_empty());
     ui!(retain doc, at =>
         <div class="ch-line-top">
@@ -516,10 +517,10 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, named: 
 fn which(nova: &mut Nova, thing: ThingId) {
     let pane = nova.see::<Changes>().panes.get(&thing);
     let now = pane.map_or(Span::Last, |it| it.span);
-    let job = Some(now).filter(|it| span_says(*it) == "This turn");
+    let job = Some(now).filter(|it| !matches!(it, Span::Last | Span::Folder | Span::Branch));
     let all = job.into_iter().chain([Span::Last, Span::Folder, Span::Branch]);
     let one = |span| {
-        choice(span_says(span), span == now, move |n| {
+        choice(span_says(pane, span), span == now, move |n| {
             choose_span(n, thing, span);
             n.focus_box();
         })

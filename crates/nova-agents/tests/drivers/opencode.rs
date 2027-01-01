@@ -263,6 +263,9 @@ async fn quotas_waits_busy_providers_and_sign_in_are_different() {
         let lines = talk.turn().await;
         let end = lines.last().unwrap();
         assert!(end.starts_with("ended ") && end.to_lowercase().contains(&ending.to_lowercase()), "{ask}: {lines:?}");
+        // A quota can be that of an account that pays by use. Too many at once, or the free one of a day, passes.
+        let pays = lines.iter().any(|line| line == "pays");
+        assert_eq!(pays, ["quota", "reset", "bad wait"].contains(&ask), "{ask}: {lines:?}");
     }
 }
 

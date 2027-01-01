@@ -121,4 +121,4 @@ button.plan-off { min-width: 0; flex: none; gap: 8px; }
 .plan-of-list > span:last-child { min-width: 0; text-wrap: balance; }
 .plan-of-list .plan-tick .ico { width: 15px; height: 15px; }
 .plan-of-list.past { color: var(--row-rests); }
-.plan-of-list.now { font-weight: 500; color: var(--words); }
+.plan-of-list.now { font-weight: var(--found); color: var(--words); }

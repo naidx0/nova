@@ -21,6 +21,10 @@ pub struct Times {
     pub later: Option<Ms>,
     /// When something last came of its work, to half a minute. Nothing while it rests.
     pub heard: Ms,
+    /// When the turn began that goes on, and how long it waited for the person until now, what they still let it wait left
+    /// out. Nothing while none does, and from an engine from before 0.0.13.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn: Option<(Ms, Ms)>,
 }
 
 /// So often it is written down that an agent still says something.
@@ -52,10 +56,30 @@ impl Times {
         self.later = self.later.filter(|_| waits == Some(true));
         let goes_on = self.last.last().filter(|it| it.until.is_none()).map(|it| it.waits);
         if waits != goes_on {
+            let waited = now - self.last.last().filter(|_| goes_on == Some(true)).map_or(now, |it| it.from);
+            self.turn = waits.map(|_| self.turn.filter(|_| goes_on.is_some()).unwrap_or((now, 0)));
+            self.turn.iter_mut().for_each(|it| it.1 += waited.max(0));
             self.end(now);
             self.heard = if waits.is_some() { now } else { 0 };
             self.last.extend(waits.map(|waits| Stretch { from: now, until: None, waits }));
         }
+    }
+
+    /// Another turn begins where one ended, and the thread stands as before.
+    pub fn next_turn(&mut self, now: Ms) {
+        self.turn = self.turn.map(|_| (now, 0));
+    }
+
+    /// How long the turn that goes on waited for the person until then, also when it still does.
+    pub fn waited(&self, now: Ms) -> Ms {
+        let still = self.last.last().filter(|it| it.until.is_none() && it.waits).map_or(0, |it| (now - it.from).max(0));
+        self.turn.map_or(0, |it| it.1 + still)
+    }
+
+    /// Since when it works, as if it had never waited for the person: one clock for a turn, wherever that is said.
+    pub fn works_since(&self) -> Option<Ms> {
+        let goes = self.last.last().filter(|it| it.until.is_none() && !it.waits)?;
+        Some(self.turn.map_or(goes.from, |(began, waited)| began + waited))
     }
 
     /// What goes on ended then. That may be a while ago, when nobody was there to say so.
@@ -94,6 +118,22 @@ mod tests {
 
     const WORKS: Mark = Mark::Working { work: Work::Think };
     const MINUTE: Ms = 60_000;
+
+    /// One clock for a turn: it stands while the person is asked, and begins anew with the next one.
+    #[test]
+    fn a_turn_counts_from_its_message_on_without_what_it_waited_for_the_person() {
+        let mut it = Times::default();
+        it.note(&WORKS, 1_000);
+        assert_eq!((it.works_since(), it.waited(3_000)), (Some(1_000), 0));
+        it.note(&Mark::Asks, 3_000);
+        assert_eq!((it.works_since(), it.waited(9 * HOUR)), (None, 9 * HOUR - 3_000), "it still waits");
+        it.note(&WORKS, 9 * HOUR);
+        assert_eq!(it.works_since(), Some(9 * HOUR - 2_000), "two seconds of work are behind it");
+        it.next_turn(10 * HOUR);
+        assert_eq!((it.works_since(), it.waited(10 * HOUR)), (Some(10 * HOUR), 0));
+        it.note(&Mark::Fresh, 11 * HOUR);
+        assert_eq!((it.turn, it.works_since()), (None, None));
+    }
 
     #[test]
     fn work_and_waiting_are_kept_apart_and_only_work_is_summed() {

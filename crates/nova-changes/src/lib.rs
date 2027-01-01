@@ -31,6 +31,7 @@ pub use git::{Gh, Heard, NO_GH, Own, Program, Result, Said, find};
 pub use parcel::{Weighs, is_key};
 pub use patch::is_picture;
 pub use repo::LARGE;
+pub use see::Surely;
 
 use came::Last;
 use git::no;
@@ -89,7 +90,7 @@ pub struct Shelf {
     settled: Condvar,
     looks: Arc<see::Looks>,
     /// Whether git here can bring back what changed in a copy.
-    merges: OnceLock<bool>,
+    merges: Arc<OnceLock<bool>>,
 }
 
 /// Those that are just made or cleared away, by where they lie, and how often that was begun.
@@ -120,7 +121,7 @@ impl Shelf {
             copies: Mutex::default(),
             settled: Condvar::new(),
             looks: Arc::default(),
-            merges: OnceLock::new(),
+            merges: Arc::default(),
         }
     }
 
@@ -151,7 +152,7 @@ impl Shelf {
             }
             let Some(tools) = (self.tools)() else { return no(NoCode::Failed, NO_GIT) };
             let repo = if folder.is_dir() {
-                Repo::open(folder, &tools.git, &self.home)
+                Repo::open(folder, &tools.git, &self.home, self.merges.clone())
             } else {
                 no(NoCode::Missing, format!("The folder {} is not there.", folder.display()))
             };
@@ -463,14 +464,13 @@ impl Book {
         wrote
     }
 
-    /// A turn that was about to begin never did: what is different since then is nobody's work in it. As one that changed
-    /// nothing it is not remembered.
+    /// A turn that was about to begin did not. One that changed nothing is not remembered.
     pub fn never_was(&self, run: RunId) -> Result<()> {
         let mut it = self.inner();
         it.going.remove(&run);
         it.repo.hushes();
         it.lets_go();
-        let before = it.state.jobs.iter().rfind(|j| j.run == run).map(|j| j.before.clone());
+        let before = it.state.jobs.iter().rfind(|j| j.run == run).map(|it| it.before.clone());
         before.map_or(Ok(()), |before| it.note(vec![State::ends(run, before)], true))
     }
 

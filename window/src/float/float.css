@@ -22,12 +22,23 @@
 .yes-picks { width: 100%; max-height: min(320px, 50vh - 96px); margin-top: 14px; overflow-y: auto; text-align: left; }
 .yes-group-top { display: flex; align-items: center; gap: 4px; }
 .yes-group-top > .act { width: 60px; }
+/* It only folds, and many stand under each other: a ground for each that is open would be louder than what it opened. */
+.yes-group-top > .act:not(:hover) { background: none; }
 .yes-picks .yes-along { flex: 1; width: 100%; min-width: 0; margin-top: 0; }
 .yes-picks .yes-box { flex: none; }
 .yes-pick-name { flex: 1 1 auto; min-width: 0; color: var(--words); text-align: left; }
 .yes-many { flex: none; color: var(--on-glass); }
-.yes-pick-under { flex: 0 1 auto; min-width: 0; max-width: 50%; color: var(--on-glass); font: var(--second); }
+/* A name has up to half of the line, and what is said of it all the rest. */
 .yes-group-in { padding-left: 26px; }
+.yes-group-in .yes-pick-name { flex: 0 1 auto; max-width: 50%; }
+.yes-pick-under { flex: 1 1 0; min-width: 0; color: var(--on-glass); font: var(--second); text-align: right; }
+/* What it starts or reads is there whole, under its name. */
+.yes-picks .yes-along.tall { flex-wrap: wrap; height: auto; padding-top: 7px; padding-bottom: 7px; row-gap: 2px; }
+.yes-pick-does { flex: 0 0 100%; padding-left: 26px; color: var(--on-glass); font: var(--second); text-align: left; overflow-wrap: anywhere; }
+/* Nothing to take away or to add: its words stand where those of the others do. */
+.yes-still { margin: 0; }
+.yes-still:hover { background: none; }
+.yes-group-top > .yes-still { padding-left: 36px; }
 .yes-ways { display: flex; justify-content: center; gap: 8px; margin-top: 20px; }
 .yes-along + .yes-ways { margin-top: 12px; }
 .yes-done { display: flex; align-items: center; justify-content: center; gap: 8px; font: var(--name); color: var(--words); animation: appears var(--comes) var(--lands); }

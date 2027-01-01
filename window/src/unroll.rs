@@ -106,7 +106,7 @@ mod tests {
         ("fresh/going.rs", 1, "rolls"),
         ("left/mod.rs", 4, "rolls, and the list: glide::slide"),
         ("pages/does.rs", 1, "rolls"),
-        ("pages/signed.rs", 1, "rolls"),
+        ("pages/signed.rs", 2, "rolls"),
         ("panes/mod.rs", 1, "a menu"),
         ("plans/view.rs", 3, "the page: glide, .pl-in, and a sheet"),
         ("plans/glass.rs", 1, "a sheet"),
@@ -120,7 +120,7 @@ mod tests {
         ("talk/passed.rs", 2, "rolls"),
         ("talk/proof.rs", 3, "rolls"),
         ("talk/opened.rs", 8, "rolls, and rows that come: Talk::unfolds"),
-        ("talk/rows.rs", 7, "rolls, and rows that come: Talk::unfolds"),
+        ("talk/rows.rs", 8, "rolls, and rows that come: Talk::unfolds"),
         ("talk/sees.rs", 2, "rolls"),
         ("talk/sources.rs", 2, "rolls"),
         ("top/bundles.rs", 1, "the tabs"),
@@ -138,7 +138,8 @@ mod tests {
                 if it.is_dir() {
                     left.push(it);
                 } else if name.ends_with(".rs") && !name.contains("tests") && name != "unroll.rs" {
-                    let many = std::fs::read_to_string(&it).unwrap().matches("aria-expanded=").count();
+                    // With the space before it: what only looks for one that is open, `[aria-expanded=true]`, folds nothing.
+                    let many = std::fs::read_to_string(&it).unwrap().matches(" aria-expanded=").count();
                     found.extend((many > 0).then_some((name, many)));
                 }
             }

@@ -515,9 +515,9 @@ pub(crate) fn search(matches: &Value, files: &Value) -> Option<String> {
     matches.as_u64().map(|n| count(n, "match", "matches")).or_else(|| files.as_u64().map(|n| count(n, "file", "files")))
 }
 
-/// What came of a command.
-pub fn ran(output: &str, exit: Option<i64>) -> String {
-    match (tests(output), exit) {
+/// What came of a command. A number of tests in what it printed is none of its own where it only reads: `tail` of an old log.
+pub fn ran(command: &str, output: &str, exit: Option<i64>) -> String {
+    match (tests(output).filter(|_| !nova_model::only_reads(command)), exit) {
         (Some(Tests { failed: 0, passed: 0, none: true, .. }), _) => nova_model::NO_TESTS.into(),
         (Some(Tests { failed: 0, passed, .. }), _) => format!("{passed} passed"),
         (Some(Tests { failed, passed: 0, .. }), _) => format!("{failed} failed"),
@@ -1224,15 +1224,29 @@ mod tests {
 
     #[test]
     fn a_command_is_told_by_its_tests_its_exit_or_its_lines() {
-        assert_eq!(ran("a\nb\n", Some(0)), "2 lines");
-        assert_eq!(ran("", None), "no output");
-        assert_eq!(ran("oh no", Some(3)), "exit 3");
-        assert_eq!(ran("Tests: 2 failed, 2 total\nThe build failed", Some(1)), "2 failed");
+        assert_eq!(ran("ls", "a\nb\n", Some(0)), "2 lines");
+        assert_eq!(ran("true", "", None), "no output");
+        assert_eq!(ran("make", "oh no", Some(3)), "exit 3");
+        assert_eq!(ran("npm test && npm run build", "Tests: 2 failed, 2 total\nThe build failed", Some(1)), "2 failed");
         let cargo = "test result: ok. 40 passed; 0 failed; 0 ignored\n\ntest result: ok. 8 passed; 0 failed";
-        assert_eq!(ran(cargo, Some(0)), "48 passed");
-        assert_eq!(ran("Summary [0.1s] 5 tests run: 3 passed, 2 failed, 0 skipped", Some(100)), "2 failed, 3 passed");
-        assert_eq!(ran("Test Files  2 passed (2)\n     Tests  9 passed (9)", Some(0)), "9 passed");
-        assert_eq!(ran("the exam was passed", Some(0)), "1 line");
+        assert_eq!(ran("cargo test", cargo, Some(0)), "48 passed");
+        assert_eq!(
+            ran("cargo nextest run", "Summary [0.1s] 5 tests run: 3 passed, 2 failed, 0 skipped", Some(100)),
+            "2 failed, 3 passed"
+        );
+        assert_eq!(ran("npx vitest run", "Test Files  2 passed (2)\n     Tests  9 passed (9)", Some(0)), "9 passed");
+        assert_eq!(ran("npm test", "the exam was passed", Some(0)), "1 line");
+    }
+
+    /// The owner saw "1 failed" in red at a command that had read an old log with `tail`, and nothing had failed.
+    #[test]
+    fn what_an_old_log_says_of_tests_is_not_what_came_of_reading_it() {
+        let log = "FAIL src/pay.test.ts\nTests: 1 failed, 3 passed";
+        assert_eq!(ran("tail -5 old.log", log, Some(0)), "2 lines");
+        assert_eq!(ran("grep -c failed old.log", log, Some(2)), "exit 2");
+        for runs in ["npm test 2>&1 | tail -5", "npm run coverage | tail -5", "bash all.sh", ""] {
+            assert_eq!(ran(runs, log, Some(0)), "1 failed, 3 passed", "{runs}");
+        }
     }
 
     /// Lines as these programs print them. "47 passed" under "1 failed" is not all of it.
@@ -1285,17 +1299,17 @@ mod tests {
                 "1 failed, 11 passed",
             ),
         ] {
-            assert_eq!(ran(out, Some(0)), says, "{program}: {out}");
+            assert_eq!(ran("npm test", out, Some(0)), says, "{program}: {out}");
         }
         // pytest without its frame, and what others count.
-        assert_eq!(ran("1 error in 0.12s", Some(1)), "1 failed");
+        assert_eq!(ran("pytest", "1 error in 0.12s", Some(1)), "1 failed");
         for out in ["2 errors in 3 files", "✖ 3 problems (2 errors, 1 warning)", "1 error generated."] {
-            assert_eq!(ran(out, Some(1)), "exit 1", "{out}");
+            assert_eq!(ran("npm test", out, Some(1)), "exit 1", "{out}");
         }
         // The name of a test is no count.
         let names =
             " ✓ 2 failed payments are shown\n ✓ says 3 errors\n Test Files  1 passed (1)\n      Tests  2 passed (2)";
-        assert_eq!(ran(names, Some(0)), "2 passed");
+        assert_eq!(ran("npx vitest run", names, Some(0)), "2 passed");
     }
 
     #[test]
@@ -1308,10 +1322,18 @@ mod tests {
             "No test files found, exiting with code 0",
             "collected 0 items\n\n==== no tests ran in 0.01s ====",
         ] {
-            assert_eq!(ran(out, Some(0)), "no tests", "{out}");
+            assert_eq!(ran("npm test", out, Some(0)), "no tests", "{out}");
+            assert_eq!(ran("cat old.log", out, Some(0)), lines(out), "{out}");
         }
-        assert_eq!(ran("ok  \tshop\t0.01s\n?   \tshop/till\t[no test files]", Some(0)), "2 lines", "some ran");
-        assert_eq!(ran("running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 9 filtered out", Some(0)), "0 passed");
+        assert_eq!(
+            ran("go test ./...", "ok  \tshop\t0.01s\n?   \tshop/till\t[no test files]", Some(0)),
+            "2 lines",
+            "some ran"
+        );
+        assert_eq!(
+            ran("cargo test", "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 9 filtered out", Some(0)),
+            "0 passed"
+        );
     }
 
     #[test]

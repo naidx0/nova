@@ -405,7 +405,7 @@ pub struct Tab {
     /// The same, for as long as it is closed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) by_itself: bool,
-    /// The tab with the page that opened this one. Only as long as this window lives.
+    /// The tab with the page that opened this one, or the Inbox. Only as long as this window lives.
     #[serde(skip)]
     from: Option<TabId>,
 }
@@ -1024,6 +1024,33 @@ impl Places {
         }
     }
 
+    /// An empty page stands in this pane, as large as it was, and what stood there is a tab of its own right behind.
+    pub fn makes_room(&mut self, tab: TabId, pane: PaneId, new: View, strip: Strip) {
+        let (id, own) = (self.id(), self.id());
+        let Some(at) = self.tabs.iter().position(|it| it.id == tab) else { return };
+        let project = self.tabs[at].project;
+        let home = &mut self.tabs[at];
+        let Some(Tree::Pane { view, tabs, .. }) = home.tree.part(pane) else { return };
+        let (was, tabs) = (std::mem::replace(view, new), std::mem::take(tabs));
+        let tree = Tree::Pane { id: own, view: was, tabs, hidden: false, of: None };
+        let group = home.group.clone();
+        let tab = Tab {
+            id,
+            strip,
+            tree,
+            at: own,
+            full: None,
+            talk: None,
+            project,
+            group,
+            closed: None,
+            tidied: false,
+            by_itself: false,
+            from: None,
+        };
+        self.tabs.insert(at + 1, tab);
+    }
+
     /// Puts something somewhere else. `strip` is the side for a tab of its own.
     pub fn put(&mut self, held: Held, onto: Onto, strip: Strip) {
         let with = |id: PaneId| self.tabs.iter().find(|t| t.all().0.iter().any(|p| p.id == id));
@@ -1286,6 +1313,18 @@ impl Places {
             self.now = self.used.first().copied().filter(|id| *id != CENTRE);
         }
         tab
+    }
+
+    /// The Inbox opened this one, or led to it: whoever closes it is back there.
+    pub(crate) fn of_control(&mut self, id: TabId) {
+        self.tab_mut(id).into_iter().for_each(|it| it.from = Some(CENTRE));
+    }
+
+    /// Without this one the person is in the Inbox again, where they came from.
+    pub(crate) fn leads_to_control(&self, id: TabId) -> bool {
+        self.now == Some(id)
+            && self.opened_by(id) == Some(CENTRE)
+            && self.used.iter().find(|it| **it != id).is_none_or(|it| *it == CENTRE)
     }
 
     /// The open tabs, the one used last first.

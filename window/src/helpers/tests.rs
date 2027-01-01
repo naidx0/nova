@@ -973,8 +973,9 @@ fn a_press_on_each_of_three_opens_exactly_that_talk() {
         assert_eq!((s.window.nova.desk.looked_at(of), here(s)), (Some(it), name(s, it)), "{from}");
         assert_eq!(s.all(&format!(".helpers-talk:not(.bye) [id=\"{}\"]", box_id(it))).len(), 1, "{from}: its box");
     };
-    s.watch();
     for it in who.iter().chain([&who[0]]).copied() {
+        // The press took the glass away, for now the side shows them.
+        s.watch();
         let its = name(&s, it);
         let lines = s.all(".crew-glass .helper");
         assert_eq!(lines.len(), 3);
@@ -1096,6 +1097,35 @@ fn every_press_on_one_leads_to_its_talk_beside_the_session() {
     super::shows(&mut s.window.nova, of, who[1]);
     s.run(300.0);
     assert_eq!((s.window.nova.desk.front(), s.window.nova.desk.tabs().len()), (View::Thing(who[1]), tabs + 1));
+}
+
+/// The glass over the box has the same ones. Once the side shows them it would only lie over what one just wrote.
+#[test]
+fn the_glass_goes_as_soon_as_the_side_shows_who_helps() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1600.0, 900.0, 1.0);
+    let (of, _) = job(&mut s, 3, 0);
+    let glass = |s: &Screen| s.all(".over-crew:not(.bye) .crew-glass").len();
+    for press in [".crew-glass .helper", "#crew-see", ".job .helper"] {
+        s.watch();
+        assert_eq!(glass(&s), 1);
+        s.press_with(s.all(press)[0], PointerButton::Primary);
+        s.run(600.0);
+        let d = &s.window.nova.desk;
+        assert!(d.tab().is_some_and(|it| it.pane_of(View::Helpers(of)).is_some()), "{press}");
+        assert_eq!(glass(&s), 0, "{press}");
+        // To the list, too, one comes by presses alone. So no line has the ring of the keys, until the next key.
+        if d.looked_at(of).is_some() {
+            s.press_with(s.one(".helpers-back"), PointerButton::Primary);
+            s.run(400.0);
+        }
+        assert!(s.all(".helpers-line:focus-visible").is_empty(), "{press}");
+        goes(&mut s, Key::Down);
+        assert_eq!(s.all(".helpers-line:focus-visible").len(), 1, "{press}");
+        s.window.nova.act_then_type(|d| d.shut_tool(View::Helpers(of)));
+        s.run(400.0);
+        assert_eq!(glass(&s), 0, "it does not come back by itself");
+    }
 }
 
 /// `NOVA_PICTURES=<folder>`: three, twelve and a hundred, and one that is gone to, wide and narrow, in three looks.

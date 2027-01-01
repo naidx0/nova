@@ -31,14 +31,18 @@
   --selection: rgb(250 250 250 / 22%);
   --claude: #d97757; --codex: #c4cede; --gemini: #5c8cff; --grok: #d6d6d6; --xai: #9a8ee6; --google: #57b368; --meta: #4f94f5; --amazon: #f2a33c;
 
-  /* Type: size, line, weight. `font: var(--talk)`. No sheet writes a size of its own: a test looks. */
-  --title: 500 20px/28px 'Geist'; --typed: 400 14.5px/22px 'Geist'; --talk: 400 14.5px/22px 'Geist'; --interface: 400 13.5px/18px 'Geist';
-  --nova: 500 16px/20px 'Geist'; --row-name: 500 14.5px/18px 'Geist'; --row-still: 400 14.5px/18px 'Geist'; --row-strong: 600 14.5px/18px 'Geist'; --row-second: 400 13.5px/17px 'Geist'; --row-state: 500 13.5px/17px 'Geist'; --about: 500 13.5px/18px 'Geist'; --gauge-foot: 400 12.5px/16px 'Geist'; --work: 400 13.5px/18px 'Geist'; --tab: 400 13.5px/18px 'Geist'; --second: 400 12.5px/16px 'Geist'; --placed: 400 12.5px/16px 'Geist'; --end: 400 12.5px/16px 'Geist';
+  /* Type: size, line, weight. `font: var(--talk)`. No sheet writes a size of its own: a test looks.
+     There are two weights. All is calm, also a title, a name and a button, and only what has to be found first among its
+     equals is not: a question, a line that was not read, the step one is at, a bold word. `--inked` is calm on a fine screen.
+     A sheet that changes the weight alone names one of these, and a test looks at that too. */
+  --calm-weight: 400; --inked: 430; --found: 500;
+  --title: 400 20px/28px 'Geist'; --typed: 400 14.5px/22px 'Geist'; --talk: 400 14.5px/22px 'Geist'; --interface: 400 13.5px/18px 'Geist';
+  --nova: 400 16px/20px 'Geist'; --row-name: 500 14.5px/18px 'Geist'; --row-still: 400 14.5px/18px 'Geist'; --row-second: 400 13.5px/17px 'Geist'; --row-state: 500 13.5px/17px 'Geist'; --about: 400 13.5px/18px 'Geist'; --gauge-foot: 400 12.5px/16px 'Geist'; --work: 400 13.5px/18px 'Geist'; --tab: 400 13.5px/18px 'Geist'; --second: 400 12.5px/16px 'Geist'; --placed: 400 12.5px/16px 'Geist'; --end: 400 12.5px/16px 'Geist';
   --foot: 400 12.5px/16px 'Geist'; --gauge-type: 400 11.5px/14px 'Geist'; --code: 400 13px/22px 'Geist Mono';
-  --name: 500 13.5px/18px 'Geist'; --cap: 500 13.5px/18px 'Geist'; --asked: 500 14.5px/22px 'Geist'; --count: 500 11.5px/14px 'Geist';
+  --name: 400 13.5px/18px 'Geist'; --cap: 400 13.5px/18px 'Geist'; --asked: 500 14.5px/22px 'Geist'; --count: 500 11.5px/14px 'Geist';
   --output-type: 400 12.5px/19px 'Geist Mono';
   /* Over the box of a new tab, what one looks for, and digits that are read out across a room. */
-  --hello: 500 25px/32px 'Geist'; --finds: 500 17.5px/24px 'Geist'; --aloud: 500 35px/42px 'Geist';
+  --hello: 400 25px/32px 'Geist'; --finds: 400 17.5px/24px 'Geist'; --aloud: 400 35px/42px 'Geist';
   /* In a wide room what one reads and types is half a step larger. */
   --talk-wide: 400 15px/24px 'Geist'; --asked-wide: 500 15px/24px 'Geist';
 

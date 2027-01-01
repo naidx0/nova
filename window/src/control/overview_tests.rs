@@ -128,6 +128,59 @@ fn what_would_help_is_connected_with_its_one_press_and_then_it_is_gone_from_ther
     assert!(s.all(".shop-next").is_empty(), "{}", s.says(".shop-side"));
 }
 
+/// The page opens where the pointer lies, and a service asks for its sign-in only a moment after it came. Its line comes all
+/// the same: the head said "needs you", and there was nothing to press until the pointer went away.
+#[test]
+fn what_one_just_connected_gets_its_line_also_under_a_pointer_that_rests() {
+    let site: Arc<Orchard> = Orchard::open();
+    let mut s = arrives(0);
+    site.holds(true);
+    super::tests::connects(&mut s, &site.link());
+    s.until("it is there", |s| s.window.nova.desk.servers().len() == 1);
+    s.run(400.0);
+    s.over_nothing();
+    s.run(100.0);
+    s.over(s.one(".shop-side .shop-in"));
+    s.run(100.0);
+    assert!(s.all(".shop-needs").is_empty(), "nobody knows yet that it wants a sign-in: {}", s.says(".shop-side"));
+    site.holds(false);
+    s.until("its sign-in waits", |s| {
+        s.window.nova.desk.servers()[0].login == Some(nova_model::servers::Login::Waiting)
+    });
+    s.run(400.0);
+    assert_eq!(s.each(".shop-needs .shop-need .act"), ["Cancel"], "{}", s.says(".shop-side"));
+}
+
+/// The same for one that does not work after all: the head says so, and under it stands why.
+#[test]
+fn what_one_just_connected_and_does_not_work_gets_its_line_under_the_pointer_too() {
+    let door = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let link = format!("http://{}/mcp", door.local_addr().unwrap());
+    let waits = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let it = Arc::clone(&waits);
+    super::orchard::serve(door, move |_, _, _| {
+        while it.load(std::sync::atomic::Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        None
+    });
+    let mut s = arrives(0);
+    super::tests::connects(&mut s, &link);
+    s.until("it is there", |s| s.window.nova.desk.servers().len() == 1);
+    s.run(400.0);
+    s.over_nothing();
+    s.run(100.0);
+    s.over(s.one(".shop-side .shop-in"));
+    s.run(100.0);
+    assert!(s.all(".shop-needs").is_empty(), "nobody knows yet: {}", s.says(".shop-side"));
+    waits.store(false, std::sync::atomic::Ordering::SeqCst);
+    s.until("it does not answer", |s| {
+        matches!(s.window.nova.desk.servers()[0].works, nova_model::servers::Works::No(_))
+    });
+    s.run(400.0);
+    assert_eq!(s.all(".shop-needs .shop-need").len(), 1, "{}", s.says(".shop-side"));
+}
+
 /// At most one screen, also with six that need the person and with all that could help.
 #[test]
 fn the_first_page_is_one_screen() {
@@ -157,6 +210,37 @@ fn the_first_page_is_one_screen() {
     s.press("#shop-every");
     s.run(300.0);
     assert!(s.all(".shop-one").len() > 30 && !s.all("#add-mailbox").is_empty());
+}
+
+/// "Some of the fonts look very thick": one line on the page is thicker, the one that says that something needs the person, and
+/// no other letter shouts beside it. The signs at the right are as calm as those at the left.
+#[test]
+fn no_letter_on_the_page_is_thicker_than_the_words_around_it() {
+    use stencil_ui::css::Property;
+    let mut s = arrives(2);
+    was_at(&mut s, "https://linear.app/a", &[0, 1, 2]);
+    comes_back(&mut s);
+    assert_eq!(s.says(".shop-side h2"), "2 need you");
+    let weight = |s: &Screen, it| s.window.ui.node(it).style().computed.number(Property::FontWeight);
+    for what in [".shop h2", ".shop h3", ".shop b", ".shop .act", ".shop .shop-what span", ".shop .shop-line"] {
+        let all = s.all(what);
+        assert!(!all.is_empty(), "{what}");
+        for it in all {
+            let words = s.window.ui.text_content(it);
+            let is = if words == "2 need you" { 500.0 } else { 400.0 };
+            assert_eq!(weight(&s, it), Some(is), "{what}: {words}");
+        }
+    }
+    let colour = |s: &Screen, what: &str| {
+        let all: Vec<_> =
+            s.all(what).into_iter().map(|it| s.window.ui.node(it).style().computed.color(Property::Color)).collect();
+        assert!(!all.is_empty(), "{what}");
+        all
+    };
+    let left = colour(&s, ".shop-yours .shop-sign")[0];
+    for what in [".shop-needs .shop-sign", ".shop-works .shop-sign", ".shop-next .shop-sign", ".shop-grid .shop-sign"] {
+        assert!(colour(&s, what).iter().all(|it| *it == left), "{what}");
+    }
 }
 
 #[test]

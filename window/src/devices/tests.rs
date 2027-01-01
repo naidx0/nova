@@ -40,7 +40,7 @@ async fn device(book: &MemoryLookup, own: Arc<Memory>) -> Device {
         .unwrap()
         .address_lookup(book.clone());
     let identity = Identity::open(own).unwrap();
-    let device = identity.bind(builder, RelayMode::Disabled).await.unwrap();
+    let device = identity.bind(builder, RelayMode::Disabled).await.unwrap().in_book(book);
     book.set_endpoint_info(EndpointAddr::new(device.id()).with_ip_addr(device.sockets()[0]));
     device
 }
@@ -127,9 +127,7 @@ fn runs(path: std::path::PathBuf, name: String, book: MemoryLookup, own: Arc<Mem
 /// Where another computer is added, from the page Connections.
 pub fn another(s: &mut Screen) {
     if s.all("#join").is_empty() {
-        s.press("#overview");
-        s.run(300.0);
-        s.adds("#add-computer");
+        s.press("#add-computer");
         s.run(300.0);
     }
 }
@@ -155,7 +153,10 @@ pub fn joined(a: &mut Screen, book: &MemoryLookup) -> (Screen, String) {
 /// What the first window shows: the link and the digits.
 pub fn shown(s: &mut Screen) -> (String, String) {
     connected(s);
-    s.press("#add-device");
+    // Those before were used, or their time was over.
+    if !s.all("#add-device").is_empty() {
+        s.press("#add-device");
+    }
     s.until("the digits", |s| !s.all("#device-digits").is_empty());
     let Step::Offer { made: Some(it), .. } = &s.window.nova.see::<Devices>().step else { panic!("no digits") };
     (it.link().into(), it.digits().into())
@@ -402,8 +403,8 @@ fn the_digits_go_with_the_list_with_cancel_and_with_their_time() {
         |s: &Screen| matches!(s.window.nova.see::<Devices>().step, Step::No) && s.all("#device-digits").is_empty();
     let (_, digits) = shown(&mut s);
     assert_eq!(s.says("#device-digits"), digits);
-    s.press("#device-cancel");
-    assert!(gone(&s), "Cancel leaves the digits");
+    s.press("#shop-shut");
+    assert!(gone(&s), "whoever closes it leaves the digits");
     let (_, next) = shown(&mut s);
     assert_ne!(digits, next);
     // Somebody who changes their mind quickly still gets digits that are good.
@@ -420,7 +421,8 @@ fn the_digits_go_with_the_list_with_cancel_and_with_their_time() {
     s.run(64.0);
     assert!(gone(&s), "whoever closes it leaves the digits");
     s.leaves();
-    connected(&mut s);
+    s.press("#connections");
+    s.run(64.0);
     assert!(gone(&s), "and they do not come back");
     shown(&mut s);
     let until = s.window.nova.clock + DEVICE_CODE.as_secs_f64();
@@ -477,20 +479,30 @@ fn an_offer_that_no_engine_makes_says_so() {
     assert!(!s.says(".device-trouble").is_empty());
 }
 
-/// Two presses on each side: the plug and one more. The link and the digits do the rest.
+/// "Add a computer" stands at the left with the computers and shows the link and the digits at once. The link and the digits
+/// do the rest, and the one that showed them says who came, where they stood: it was back at the beginning as if nothing had
+/// been done.
 #[test]
-fn a_second_computer_joins_with_two_presses_on_each_side() {
+fn add_a_computer_shows_the_link_and_the_digits_at_once_and_says_who_came() {
     let book = MemoryLookup::new();
     let (mut a, mut b) = (screen("Desk", &book), screen("Laptop", &book));
     a.press("#connections");
-    another(&mut a);
-    a.press("#add-device");
+    let (head, at) = (a.rect(a.one("#this-computer")), a.rect(a.one("#add-computer")));
+    assert!(
+        at[1] >= head[1] + head[3] && at[1] < head[1] + 2.0 * head[3],
+        "right under the computers: {head:?} {at:?}"
+    );
+    a.press("#add-computer");
     a.until("the digits", |s| !s.all("#device-digits").is_empty());
     a.run(64.0);
-    let link = a.clipboard().expect("the link is copied already");
+    // Who wants to paste a link here, sent from the other one, still has it.
+    assert_eq!(a.clipboard(), None, "nothing is copied before somebody asks for it");
+    let place = a.rect(a.one("#device-digits"));
+    a.press("#device-link");
+    let link = a.clipboard().expect("the link is copied");
     let digits = a.says("#device-digits");
     b.press("#connections");
-    another(&mut b);
+    b.press("#add-computer");
     b.press("#join");
     b.does(InputEvent::Paste(link));
     b.run(64.0);
@@ -500,6 +512,109 @@ fn a_second_computer_joins_with_two_presses_on_each_side() {
     assert!(matches!(b.window.nova.see::<Devices>().step, Step::Join { busy: false }), "five are not enough");
     b.types(&digits[5..]);
     b.until("the other computer", |s| s.window.nova.roads().len() == 2);
+    a.until("that it worked", |s| !s.all(".device-came").is_empty());
+    assert!(a.all("#device-digits").is_empty() && a.all("#join").is_empty(), "nothing is offered again");
+    assert_eq!(a.says(".device-came"), "Another computer is connected", "it did not say its name yet");
+    b.until("the question", |s| !s.all("#yes").is_empty());
+    b.press("#yes");
+    let end = Instant::now() + Duration::from_secs(20);
+    while a.says(".device-came") != "Laptop is connected" {
+        assert!(Instant::now() < end, "{}", a.says(".shop"));
+        [&mut a, &mut b].map(|it| it.run(16.0));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let says = a.rect(a.one(".device-came"));
+    assert!(says[1] < place[1] + place[3], "where the digits stood: {says:?} {place:?}");
+    // Whoever has a third one goes on from there.
+    a.press("#add-device");
+    a.until("new digits", |s| !s.all("#device-digits").is_empty());
+}
+
+/// 110 letters had to get from one computer to the other, by a mail to oneself. Four words are read from one screen and typed
+/// at the other. They stand in no clipboard, no title and no notice.
+#[test]
+fn four_words_and_six_digits_are_all_that_one_carries_over() {
+    let book = MemoryLookup::new();
+    let (mut a, mut b) = (screen("Desk", &book), screen("Laptop", &book));
+    a.press("#connections");
+    a.press("#add-computer");
+    a.until("the words", |s| !s.all("#device-words").is_empty());
+    a.run(64.0);
+    let (words, digits) = (a.says("#device-words"), a.says("#device-digits"));
+    let all: Vec<_> = words.split(' ').collect();
+    assert_eq!(all.len(), 4, "{words}");
+    assert!(a.rect(a.one("#device-words"))[1] < a.rect(a.one("#device-digits"))[1]);
+    assert_eq!((a.says("#device-link"), a.clipboard(), a.window.nova.note()), ("Copy the link".into(), None, None));
+    assert!(!a.says(".shop").contains("nova://"), "{}", a.says(".shop"));
+
+    b.press("#connections");
+    b.press("#add-computer");
+    b.press("#join");
+    let (field, six) = (b.one("#join-link"), b.one("#join-digits"));
+    // One that is not among them is named as soon as it is whole.
+    b.types("mapel");
+    b.run(64.0);
+    assert!(b.all(".device-trouble").is_empty(), "it is still being typed");
+    b.types(" ");
+    b.run(64.0);
+    assert_eq!(b.says(".device-trouble"), "\"mapel\" is none of these words");
+    (0..6).for_each(|_| b.backspace());
+    b.run(64.0);
+    assert!(b.all(".device-trouble").is_empty());
+    b.types(&all[..3].join(" "));
+    b.types(" ");
+    b.run(64.0);
+    assert!(b.all(".device-trouble").is_empty() && b.window.ui.focused() == Some(field));
+    let last = all[3];
+    b.types(&last[..last.len() - 1]);
+    b.run(64.0);
+    assert_eq!(b.window.ui.focused(), Some(field), "the last one is not whole");
+    b.types(&last[last.len() - 1..]);
+    b.run(64.0);
+    assert_eq!(b.window.ui.focused(), Some(six), "four words lead to the digits");
+    b.types(&digits);
+    b.until("the other computer", |s| s.window.nova.roads().len() == 2);
+    a.until("that it worked", |s| !s.all(".device-came").is_empty());
+    assert!(a.all("#device-words").is_empty() && a.all("#device-link").is_empty());
+}
+
+/// They are typed wrong, or nobody shows them any more. Then the words are what one looks at again, and not the digits.
+#[test]
+fn words_that_lead_nowhere_are_typed_again() {
+    let book = MemoryLookup::new();
+    let (mut a, mut b) = (screen("Desk", &book), screen("Laptop", &book));
+    connected(&mut a);
+    a.press("#add-computer");
+    a.until("the words", |s| !s.all("#device-words").is_empty());
+    let (words, digits) = (a.says("#device-words"), a.says("#device-digits"));
+    a.press("#shop-shut");
+    a.run(300.0);
+    connected(&mut b);
+    b.press("#join");
+    b.types("abandon ability able abandon");
+    enter(&mut b);
+    b.types("123456");
+    enter(&mut b);
+    b.run(64.0);
+    assert_eq!(b.says(".device-trouble"), "One of these words is another one");
+    b.press("#device-cancel");
+    joins_with(&mut b, &words, &digits);
+    b.until("a no", |s| s.says(".device-trouble") == "No computer shows these words now");
+    assert_eq!(b.window.ui.focused(), Some(b.one("#join-link")));
+}
+
+/// Without a relay, or with an engine from before, there are no words. Then the link stands there as it did.
+#[test]
+fn where_there_are_no_words_the_link_stands_in_their_place() {
+    let mut a = screen("Desk", &MemoryLookup::new());
+    let (link, digits) = shown(&mut a);
+    a.until("the words", |s| !s.all("#device-words").is_empty());
+    if let Step::Offer { words, .. } = &mut a.window.nova.my::<Devices>().step {
+        *words = Lead::No;
+    }
+    a.run(64.0);
+    assert!(a.says("#device-link").contains(&link) && a.all("#device-words").is_empty());
+    assert_eq!(a.says("#device-digits"), digits);
 }
 
 /// What to do there is the head of it, and nothing explains the buttons.
@@ -509,7 +624,7 @@ fn a_device_is_added_without_a_line_that_explains() {
     connected(&mut s);
     step(&mut s.window.nova, Step::Sample);
     s.run(200.0);
-    let head = "On the other computer: Connections, I have a link";
+    let head = "On the other computer: Connections, Add a computer, I have a code";
     assert_eq!((s.says(".connect-whose").as_str(), s.all(".connect-words").len()), (head, 0));
 }
 
@@ -521,9 +636,13 @@ fn a_key_that_waits_for_me_is_told_where_my_devices_stand() {
     looked(&mut s.window.nova, Err(io::ErrorKind::ConnectionRefused.into()));
     s.run(64.0);
     assert!(s.all(".device-trouble").is_empty(), "no way outside is no news");
-    looked(&mut s.window.nova, Err(io::Error::new(io::ErrorKind::ResourceBusy, "Press Add a device.")));
-    s.run(64.0);
-    assert_eq!(s.says(".device-trouble"), "Press Add a device.");
+    s.press("#shop-shut");
+    looked(&mut s.window.nova, Err(io::Error::new(io::ErrorKind::ResourceBusy, "Press Show a new link.")));
+    s.run(300.0);
+    // It is told first: with the link the system asks for the key, and nobody would know why.
+    s.press("#add-computer");
+    s.run(300.0);
+    assert!(s.says(".device-trouble") == "Press Show a new link." && s.all("#device-digits").is_empty());
     shown(&mut s);
     assert!(s.all(".device-trouble").is_empty(), "it was pressed");
 }
@@ -532,7 +651,7 @@ fn a_key_that_waits_for_me_is_told_where_my_devices_stand() {
 fn words_that_are_no_link_are_sent_to_nobody() {
     let mut s = screen("Desk", &MemoryLookup::new());
     joins_with(&mut s, "https://example.com", "123456");
-    assert_eq!(s.says(".device-trouble"), "Paste the link and all six digits");
+    assert_eq!(s.says(".device-trouble"), "Fill in the words or the link, and all six digits");
     assert!(matches!(s.window.nova.see::<Devices>().step, Step::Join { busy: false }));
     let (says, link) = (s.one(".device-trouble"), s.one("#join-link"));
     assert!(s.rect(says)[1] < s.rect(link)[1], "in sight, over the fields that it is about");
@@ -553,7 +672,7 @@ fn whoever_joins_reads_whether_it_was_the_digits_or_the_link() {
     assert_eq!(b.says(".device-trouble"), "These are not the right digits");
     b.shots("devices-wrong-digits", &[(420.0, 800.0), (1440.0, 800.0)], 400.0);
     // The one who showed them takes them back.
-    a.press("#device-cancel");
+    a.press("#shop-shut");
     a.until("no digits", |s| s.all("#device-digits").is_empty());
     a.run(400.0);
     b.types(&digits);

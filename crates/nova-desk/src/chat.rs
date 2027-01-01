@@ -480,8 +480,12 @@ pub(crate) struct Chat {
     hand: Option<u64>,
     /// Where the open chapter of the turn that goes on begins. Those before it are folded.
     pub(crate) chapter: u64,
+    /// Of each plan that is through the place of its first message and of its last end.
+    pub(crate) throughs: Vec<(u64, u64)>,
     /// From where on the lines of each chapter stand, by its first place.
     lines_from: RefCell<BTreeMap<u64, u64>>,
+    /// The line that was pressed last, and the step that it gave its place to.
+    gave_place: Option<(RowId, RowId)>,
     /// The lines that count with one step alone, and that step.
     lines_of_one: RefCell<HashMap<RowId, RowId>>,
     /// The steps that somebody shut, and whose hand is still there. They go into the line over them when that is gone. Several
@@ -642,12 +646,14 @@ pub(crate) fn says(item: &Item) -> Option<String> {
     }
 }
 
-/// Words that have not come yet, or never did.
+/// Words that have not come yet, or never did, and what is said elsewhere.
 pub(crate) fn is_blank(item: &Item) -> bool {
     match &item.body {
         Body::Words { text, done } => nova_model::signals::is_silent(text, !done),
         // Of a thought there may be marks alone, "**" or a line, and no word that one can read.
         Body::Thought { text, .. } => !text.contains(char::is_alphanumeric),
+        // How its step of a plan went, which stands there.
+        Body::Did(did) => did.what == What::Plan && did.name.is_empty() && did.no.is_none(),
         _ => false,
     }
 }
@@ -1285,8 +1291,10 @@ impl Chat {
         // A line with one step alone says what that one says, and opens it where it stands.
         let one = self.lines_of_one.borrow().get(&id).copied().filter(|_| !self.is_open(id));
         if let Some(one) = one {
-            return self.unfold(one);
+            self.unfold(one);
+            return self.gave_place = Some((id, one));
         }
+        self.gave_place = None;
         // What several steps say in one row opens into those steps, and each of them as a row of its own does.
         let id = match self.made(id) {
             Some(Made::Live(it)) if it.many > 1 => RowId { part: Part::Bunch, ..id },
@@ -1345,7 +1353,12 @@ impl Chat {
         if step && !open.is_empty() {
             self.shut_at.insert(n);
         } else {
-            self.shut_at.remove(&n);
+            // Who presses what holds several steps means all of them.
+            let its = |at: &u64| match id.part {
+                Part::Past => self.chapter_of(*at) == self.chapter_of(n),
+                _ => (first..=last).contains(at),
+            };
+            self.shut_at = self.shut_at.iter().copied().filter(|at| !its(at)).collect();
         }
         // So does a kind, and what is open in it does not stay behind.
         if let (Part::Kind, false, Some(one)) = (id.part, open.is_empty(), self.item(id.item).cloned()) {
@@ -1630,6 +1643,11 @@ impl Chat {
         true
     }
 
+    /// The line that was pressed last, when it had one step alone, and that step.
+    pub fn gave_place(&self) -> Option<(RowId, RowId)> {
+        self.gave_place
+    }
+
     /// A step stands closed until it is pressed.
     pub fn is_open(&self, id: RowId) -> bool {
         self.unfolded.contains(&id)
@@ -1714,7 +1732,14 @@ impl Chat {
         if hand != Hand::Above && !self.shut_at.is_empty() {
             let gone: Vec<_> = self.shut_at.iter().copied().filter(|n| at != Some(*n)).collect();
             self.shut_at.retain(|n| at == Some(*n));
-            gone.into_iter().for_each(|n| self.refresh(n, n, &[], &[]));
+            let went = gone.into_iter().map(|n| {
+                self.refresh(n, n, &[], &[]);
+                self.lines_went.get()
+            });
+            // Each says what went in around it. The last one alone can say what stood there before.
+            if let Some(all) = went.reduce(u64::wrapping_add) {
+                self.lines_went.set(all);
+            }
         }
     }
 
@@ -1753,6 +1778,7 @@ impl Chat {
     fn is_step(&self, item: &Item) -> bool {
         match &item.body {
             _ if self.is_letter(item) => false,
+            Body::Did(_) if is_blank(item) => false,
             // Whom Nova put on something, what it does by itself and what it sees is told to the person, with a press that goes there.
             // The person sees it where it was said, and can take it back.
             Body::Did(did) if did.set.is_some() || did.sorted.is_some() || did.what == What::Removed => false,
@@ -2384,6 +2410,16 @@ impl Chat {
         if late != self.late || dirty.iter().any(|n| self.is_late(*n)) {
             (self.late, first, last) = (late, 0, u64::MAX);
         }
+        // A plan that is through is told under its last step, and no longer under each of them.
+        let all_of_them: Vec<u64> =
+            if first == 0 && last == u64::MAX { (self.from()..self.end()).collect() } else { vec![] };
+        for n in dirty.iter().chain(&all_of_them).copied() {
+            let Some(from) = self.at(n).and_then(crate::proof::through).map(|it| it.from) else { continue };
+            if !self.throughs.contains(&(from, n)) {
+                self.throughs.push((from, n));
+                first = first.min(from);
+            }
+        }
         let other = self.judges(dirty);
         let mut all = vec![];
         let dirty = if other.is_empty() {
@@ -2564,7 +2600,7 @@ impl Chat {
                 if !ended.made.is_empty() {
                     new.push(slot(n, END, item.id, Part::Made, same(n)));
                 }
-                if ended.why != Why::Done
+                if (ended.why != Why::Done || ended.gave_up.is_some())
                     && ended.goes_on.is_none()
                     && ended.steered.is_none()
                     && !(ended.why == Why::Stopped && self.a_no_ended(n))
@@ -2586,7 +2622,7 @@ impl Chat {
                     new.push(slot(n, END + 2, item.id, Part::Saw, clean && made.get(&id) == Some(&saw)));
                     now_made.push((id, saw));
                 }
-                if !files.is_empty() {
+                if !files.is_empty() && !self.is_told_later(n) {
                     let (id, files) = (RowId { item: item.id, part: Part::Files }, Made::Files(files, proof));
                     new.push(slot(n, END + 3, item.id, Part::Files, made.get(&id) == Some(&files)));
                     now_made.push((id, files));
@@ -3097,13 +3133,16 @@ impl Chat {
             }
         }
         self.lines_went.set(0);
-        self.lines_of_one.borrow_mut().clear();
+        // Only those of the chapters that are looked at here: nothing is known of the others, and they stand as they stood.
+        self.lines_of_one.borrow_mut().retain(|line, _| self.item(line.item).is_some());
         let mut stood = self.lines_from.borrow_mut();
         // Also in the turns before: a hand that comes there would take lines out of theirs again.
         stood.retain(|first, _| *first >= self.from());
         for (first, lines) in chapters.into_iter().rev() {
             let until = (first..self.end()).find(|n| self.at(*n).is_some_and(|i| self.parts_heads(i)));
             let until = until.unwrap_or(self.end());
+            let here = |line: &RowId| self.item(line.item).is_some_and(|i| (first..until).contains(&i.n));
+            self.lines_of_one.borrow_mut().retain(|line, _| !here(line));
             // What each line says, and up to where among the slots it stands with what is open under it.
             let ends = lines.iter().skip(1).map(|it| it.1).chain([until]);
             // A helper that was sent has a line of its own, and works on when the step before it is long done.
@@ -3405,7 +3444,10 @@ impl Chat {
     pub(crate) fn outcome(&self, end: &Item) -> Option<Close> {
         let Body::Ended(ended) = &end.body else { return None };
         let (fails, tests) = self.last_tests(end).unwrap_or_default();
-        let (is, says) = words::outcome(&ended.why, self.took(end), fails)?;
+        let (is, says) = match ended.why {
+            Why::Done if ended.gave_up.is_some() => words::gave_up(self.took(end)),
+            _ => words::outcome(&ended.why, self.took(end), fails)?,
+        };
         Some(Close { is, says, tests })
     }
 
@@ -3533,6 +3575,12 @@ impl Chat {
             Body::Thought { .. } => true,
             _ => false,
         })
+    }
+
+    /// All of it was asked for, and until the answer comes its last turn has no end here. One who works has none either.
+    pub fn lacks_end(&self) -> bool {
+        let waits = |i: &Item| matches!(i.body, Body::Said(_) | Body::Note(_) | Body::Shared(_));
+        self.asked != 0 && (self.items.is_empty() || self.turn().any(|i| !waits(i)))
     }
 
     /// How the last turn that is over ended.
@@ -3738,6 +3786,9 @@ impl Chat {
 
     /// What the turn that ends here changed, by file, in the order it was touched.
     fn files(&self, end: &Item) -> Vec<File> {
+        if let Some(plan) = crate::proof::through(end) {
+            return plan.files.clone();
+        }
         let mut files: Vec<File> = vec![];
         let wrote = self.before(end.n).filter(|i| i.run == end.run).filter_map(|i| match &i.body {
             Body::Call(call) if call.tool == Tool::Write => Some((call, call.changes?)),

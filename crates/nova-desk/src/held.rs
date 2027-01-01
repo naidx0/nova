@@ -73,6 +73,8 @@ struct By {
     kin: HashMap<ThingId, BTreeSet<ThingId>>,
     /// Those that help and failed or ask.
     troubled: BTreeSet<ThingId>,
+    /// Those of the awake ones that are done and nobody looked at yet.
+    fresh: BTreeSet<ThingId>,
     /// Those that their computer put away by itself, until the person has heard of it.
     tidied: BTreeSet<ThingId>,
     pages: BTreeSet<ThingId>,
@@ -133,6 +135,9 @@ impl By {
         if troubles(it) {
             self.troubled.insert(id);
         }
+        if is_fresh(it) {
+            self.fresh.insert(id);
+        }
         if it.tidied && it.settled {
             self.tidied.insert(id);
         }
@@ -164,6 +169,7 @@ impl By {
             less(&mut self.kin, of, &id);
         }
         self.troubled.remove(&id);
+        self.fresh.remove(&id);
         self.tidied.remove(&id);
         self.pages.remove(&id);
         if let Some(group) = grouped(it)
@@ -187,6 +193,11 @@ fn troubles(it: &Thing) -> bool {
     it.from.is_some()
         && it.is_thread()
         && (it.mark == Mark::Asks || it.undecided() && it.fares(Ms::MIN) == (Fares::Stopped { failed: true }))
+}
+
+/// It is done, nobody looked at it yet, and it helps no other one.
+fn is_fresh(it: &Thing) -> bool {
+    is_awake(it) && it.mark == Mark::Fresh && it.is_thread() && it.from.is_none()
 }
 
 impl Rows {
@@ -286,6 +297,10 @@ impl Rows {
 
     pub fn troubled(&self) -> impl Iterator<Item = &Thing> {
         self.of(self.by.troubled.iter())
+    }
+
+    pub fn fresh(&self) -> impl Iterator<Item = &Thing> {
+        self.of(self.by.fresh.iter())
     }
 
     pub fn tidied(&self) -> impl Iterator<Item = &Thing> {

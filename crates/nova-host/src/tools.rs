@@ -4373,7 +4373,8 @@ fn deliver_by(w: &mut Write, thing: ThingId, text: String, by: Who) -> Result<Op
 
 fn delivers_as(w: &mut Write, thing: ThingId, item: ItemId, text: String, by: Who) -> Result<Option<(ThingId, Order)>> {
     let then = if by == Who::Me {
-        acts::generated(w, thing, item, &text, How::Now, |_| true)?
+        // An answer of the person is theirs, though Nova puts it beside its question.
+        acts::passed_on(w, thing, item, &text, None, How::Now, |_| true)?
     } else {
         acts::say(w, thing, item, &text, &[], None, by, How::Now, |_| true)?
     };

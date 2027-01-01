@@ -14,7 +14,7 @@ use std::{
     collections::{BTreeMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
-    sync::PoisonError,
+    sync::{OnceLock, PoisonError},
     thread::{self, sleep},
     time::Duration,
 };
@@ -45,11 +45,7 @@ impl Shelf {
         });
         let below = (self.tools)().zip(top.and_then(|top| folder.strip_prefix(top).ok()));
         let (tools, below) = below.ok_or("There is no copy of this project: that needs git and a first commit.")?;
-        // Asked once: it does not change while Nova runs.
-        let new = *self.merges.get_or_init(|| {
-            Program::new(tools.git.clone(), Path::new(".")).word(&["--version"]).is_ok_and(|it| can_merge(&it))
-        });
-        new.then(|| below.into()).ok_or("There is no copy of this project: git on this computer is older than 2.38 and could not bring the changes back.")
+        is_new(&tools.git, &self.merges).then(|| below.into()).ok_or("There is no copy of this project: git on this computer is older than 2.38 and could not bring the changes back.")
     }
 
     /// Makes one. What a kill left of an earlier one there goes first.
@@ -226,7 +222,14 @@ fn whole(at: &Path) -> PathBuf {
     above.zip(at.file_name()).map_or_else(|| at.into(), |(above, name)| above.join(name))
 }
 
-/// `git version 2.39.5 (Apple Git-154)`: `merge-tree --write-tree` came with 2.38.
+/// Git here can merge two trees, and one pack holds all that one call writes. Asked once: it does not change while Nova runs.
+pub fn is_new(git: &Path, known: &OnceLock<bool>) -> bool {
+    *known.get_or_init(|| {
+        Program::new(git.into(), Path::new(".")).reads_none().word(&["--version"]).is_ok_and(|it| can_merge(&it))
+    })
+}
+
+/// `git version 2.39.5 (Apple Git-154)`: `merge-tree --write-tree` came with 2.38, and one pack for all with 2.37.
 fn can_merge(version: &str) -> bool {
     let numbers = version.split(' ').nth(2).unwrap_or_default().split('.').map_while(|it| it.parse::<u32>().ok());
     numbers.take(2).ge([2, 38])

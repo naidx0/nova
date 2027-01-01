@@ -162,6 +162,8 @@ pub struct Engine {
     pub carry_fails: Vec<(String, String)>,
     /// The other computer went away before these.
     pub carry_waits: Vec<String>,
+    /// Skills that the person changed since they came.
+    pub skills_changed: Vec<String>,
 }
 
 /// One window's connection, as the host sees it, with what is on its way.
@@ -243,6 +245,7 @@ impl Engine {
             carry_asked: vec![],
             carry_fails: vec![],
             carry_waits: vec![],
+            skills_changed: vec![],
             given: HashMap::new(),
             full: false,
             batched: vec![],
@@ -708,6 +711,7 @@ impl Engine {
                 }
                 let got = match get {
                     Get::Sessions => Got::Sessions(Default::default()),
+                    Get::SessionsThere => Got::SessionsThere(false),
                     Get::Bring { name, last, .. } => Got::Brought(last.then(|| format!("/there/{name}"))),
                     Get::Older { thing, before, count, light } => {
                         let all = self.file.items.get(&thing).map_or(&[][..], |i| &i[..]);
@@ -1156,6 +1160,11 @@ impl Engine {
             }
             Act::NameAnew { id } => self.with(id, |t| t.name = "Named anew".into()),
             Act::Names { id, on } => self.with(id, |t| t.unnamed = !on),
+            Act::Resumes { id, on } if id.0 == self.me.id.0 && thing(&self.file, id).is_some() => {
+                self.change(id, |t| t.stays = !on);
+                Outcome::Ok
+            }
+            Act::Resumes { .. } => no(NoCode::Missing),
             // The main session is deliberately absent from things(), which with() searches.
             Act::Renews { id, on } if id.0 == self.me.id.0 && thing(&self.file, id).is_some() => {
                 self.change(id, |t| t.renews = on);
@@ -1480,6 +1489,17 @@ impl Engine {
                 self.parts.insert(part, Ok(stands));
                 Outcome::Ok
             }
+            // As `servers::perform` in `nova-host`.
+            Act::Server(servers::DoServer::Drop { id }) => {
+                self.write(vec![Fact::Gone(Gone::Server(id))], vec![]);
+                Outcome::Ok
+            }
+            // As `remove_skill` in `nova-host`.
+            Act::RemoveSkill { skill: SkillId::Home(key), is: Some(_), .. } if self.skills_changed.contains(&key) => {
+                let words = format!("{key} stays, for you changed it here since.");
+                Outcome::No(No { code: NoCode::Invalid, words })
+            }
+            Act::RemoveSkill { .. } => Outcome::Ok,
             _ => no(NoCode::Late),
         };
         self.file.acts.insert(it.id, outcome.clone());

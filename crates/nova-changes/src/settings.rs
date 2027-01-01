@@ -27,6 +27,11 @@ const SINGLE: [(&str, &str); 4] =
 /// How git puts a text together that has no driver.
 const TEXT: &str = "git merge-file -q --marker-size=%L -L ours -L base -L theirs %A %O %B";
 
+/// What git starts while it reads a file or puts two together. Nova asks it for no other program of these kinds.
+#[cfg(windows)]
+const STARTS: [(&str, &str); 4] =
+    [("filter", "clean"), ("filter", "smudge"), ("filter", "process"), ("merge", "driver")];
+
 /// The parts of a filter, and what each is when nobody named one.
 const FILTER: [(&str, &str); 4] = [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")];
 /// What `git lfs install --local` writes: the program is the one that the person has.
@@ -61,9 +66,16 @@ pub struct Known {
     all: BTreeMap<String, String>,
     /// Where the settings of the whole computer lie.
     system: BTreeSet<PathBuf>,
+    /// Git starts each filter through its shell. One of a single word it starts by itself.
+    #[cfg(windows)]
+    pub by_shell: bool,
 }
 
 impl Known {
+    fn holds(&self) -> bool {
+        self.from.iter().all(|(file, was)| stamp(file) == *was)
+    }
+
     /// As `git config --get` says it. The first and the last part of the name in small letters.
     pub fn get(&self, name: &str) -> Option<&str> {
         self.all.get(name).map(|it| it.trim_end_matches(['\n', '\r'])).filter(|it| !it.is_empty())
@@ -89,7 +101,7 @@ impl Known {
 
     /// Files of the person and of the computer that can say how one below `root` is kept. None: only git knows where they are.
     pub fn attributes(&self, root: &Path) -> Option<Vec<PathBuf>> {
-        let home = env::home_dir().unwrap_or_default();
+        let home = home();
         let own = match self.all.get("core.attributesfile").map(|it| (it, it.strip_prefix("~/"))) {
             Some((_, Some(below))) => home.join(below),
             Some((it, None)) if it.starts_with(['~', '%']) => return None,
@@ -106,6 +118,19 @@ impl Known {
         let all = self.system.iter().cloned().chain(places).map(|it| it.join("gitattributes"));
         Some(all.chain([own]).collect())
     }
+}
+
+/// Where git looks for what is the person's.
+pub fn home() -> PathBuf {
+    #[cfg(windows)]
+    {
+        let set = |name: &str| env::var_os(name).filter(|it| !it.is_empty());
+        let drive = || Some([set("HOMEDRIVE")?, set("HOMEPATH")?].into_iter().collect::<std::ffi::OsString>());
+        let there = drive().filter(|it| Path::new(it).is_dir());
+        set("HOME").or(there).or_else(|| set("USERPROFILE")).map(PathBuf::from).unwrap_or_default()
+    }
+    #[cfg(not(windows))]
+    env::home_dir().unwrap_or_default()
 }
 
 /// As it is given to git, for one call.
@@ -138,24 +163,30 @@ fn quoted(word: &str) -> String {
 impl Folder {
     /// `dir`: its git folder. `common`: the settings that all checkouts of it have.
     pub fn new(bare: Program, dir: &Path, common: PathBuf) -> Self {
-        let home = env::home_dir().unwrap_or_default();
+        let home = home();
         // Another branch can bring other settings with it.
-        let files = vec![
+        let mut files = vec![
             common,
             dir.join("config.worktree"),
             dir.join("HEAD"),
             home.join(".gitconfig"),
             home.join(".config/git/config"),
         ];
+        files.extend(env::var_os("GIT_CONFIG_GLOBAL").map(PathBuf::from));
         Self { bare, files, known: Mutex::default() }
+    }
+
+    /// The same as `now`, and nothing where nobody asked yet.
+    #[cfg(windows)]
+    pub fn known(&self) -> Option<Arc<Known>> {
+        let asked = self.known.lock().unwrap_or_else(PoisonError::into_inner).is_some();
+        asked.then(|| self.now().ok()).flatten()
     }
 
     /// Asked anew when one of the files is another. Each start of git takes time.
     pub fn now(&self) -> Result<Arc<Known>> {
         let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(known) = &*known
-            && known.from.iter().all(|(file, was)| stamp(file) == *was)
-        {
+        if let Some(known) = known.as_ref().filter(|it| it.holds()) {
             return Ok(known.clone());
         }
         let ask = ["config", "--list", "--show-scope", "--show-origin", "-z"];
@@ -181,7 +212,7 @@ impl Folder {
             if section.starts_with("include")
                 && let (Some(file), Some(value)) = (&file, value)
             {
-                let below = value.strip_prefix("~/").map(|it| env::home_dir().unwrap_or_default().join(it));
+                let below = value.strip_prefix("~/").map(|it| home().join(it));
                 files.insert(below.unwrap_or_else(|| file.parent().unwrap_or(file).join(value)));
             }
             system.extend(file.as_ref().filter(|_| scope == "system").and_then(|it| it.parent()).map(Path::to_owned));
@@ -192,6 +223,10 @@ impl Folder {
             it.value.is_none_or(|it| ["true", "yes", "on", "1"].contains(&it.to_ascii_lowercase().as_str()))
         });
         let (closes, closed) = closes(&all);
+        #[cfg(windows)]
+        let by_shell = all.iter().filter(|it| STARTS.contains(&(it.section, it.last))).all(|it| {
+            it.value.is_none_or(|it| it.is_empty() || it.contains(|c| "|&;<>()$`\\\"' \t\n*?[#~=%".contains(c)))
+        });
         let all = all.iter().map(|it| (it.key.to_owned(), it.value.unwrap_or_default().to_owned())).collect();
         Known {
             from: files.into_iter().map(|it| (it.clone(), stamp(&it))).collect(),
@@ -200,6 +235,8 @@ impl Folder {
             closed,
             all,
             system,
+            #[cfg(windows)]
+            by_shell,
         }
     }
 }

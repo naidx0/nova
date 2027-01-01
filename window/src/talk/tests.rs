@@ -336,6 +336,72 @@ fn a_choice_that_is_typed_is_chosen() {
     }
 }
 
+/// A yes that is written out is the button, which lights up before Enter. What stood in the box before the question came allows
+/// nothing, and a digit does not either.
+#[test]
+fn a_yes_that_is_typed_allows_and_one_from_before_does_not() {
+    for (typed, lit, heard) in [
+        ("yes", vec!["Allow"], "Allow"),
+        ("ok, do it", vec!["Allow"], "Allow"),
+        ("no", vec!["Do not allow"], "Deny"),
+        ("Always allow this", vec!["Always allow this"], "AllowAlways"),
+        ("1", vec![], "Deny"),
+        ("yes, but keep the newest", vec![], "Deny"),
+    ] {
+        let mut s = Screen::new();
+        s.asks_first();
+        s.say("ask rm -r old");
+        s.until("a question", |s| !s.all(".question .pill").is_empty());
+        s.run(400.0);
+        s.types(typed);
+        s.run(100.0);
+        assert_eq!(s.each(".question .lit-one"), lit, "{typed}");
+        assert_eq!(s.text().contains("Do this instead"), lit.is_empty(), "{typed}");
+        s.key(Key::Enter, Modifiers::default());
+        s.until("it is answered", |s| s.says(".answer").contains("Heard ") && s.all(".question").is_empty());
+        s.until("it is over", |s| !s.window.nova.desk.paper(thing(s)).works);
+        let says = s.says(".answer");
+        let says = says.split("Heard ").nth(1).and_then(|it| it.split(|it: char| !it.is_alphabetic()).next());
+        assert_eq!(says, Some(heard), "{typed}");
+        assert_eq!(
+            s.each(".bubble").iter().any(|it| it.trim() == typed),
+            lit.is_empty(),
+            "{typed}: {:?}",
+            s.each(".bubble")
+        );
+    }
+    let mut s = Screen::new();
+    s.asks_first();
+    s.say("hold go\nask rm -r old");
+    s.until("it works", |s| s.window.nova.desk.paper(thing(s)).works);
+    s.types("yes");
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("a question", |s| !s.all(".question .pill").is_empty());
+    s.run(400.0);
+    assert!(s.all(".question .lit-one").is_empty(), "it was typed for something else");
+    s.key(Key::Enter, Modifiers::default());
+    s.run(600.0);
+    assert!(!s.text().contains("Heard Allow"), "{}", s.text());
+}
+
+/// Who writes "do not allow" has "do" in the box on the way, and Enter comes too early at times.
+#[test]
+fn on_the_way_to_a_no_nothing_ever_says_allow() {
+    let mut s = Screen::new();
+    s.asks_first();
+    s.say("ask rm -r old");
+    s.until("a question", |s| !s.all(".question .pill").is_empty());
+    s.run(400.0);
+    let mut lit = vec![];
+    for letter in "do not allow".chars() {
+        s.types(&letter.to_string());
+        s.run(50.0);
+        lit.push(s.each(".question .lit-one"));
+    }
+    assert_eq!(lit.pop().unwrap(), ["Do not allow"]);
+    assert!(lit.iter().all(Vec::is_empty), "{lit:?}");
+}
+
 /// Each helper asks the same thing. Only the name and the question id differ.
 fn helpers_asking(count: usize) -> Screen {
     let mut words = String::new();
@@ -4314,16 +4380,11 @@ fn the_pointer_on_the_line_shows_who_helps_and_a_press_leads_to_the_talk_of_one(
     s.over(line(&s));
     s.run(500.0);
     assert!(there(&s), "one can go into it");
-    let (x, y) = s.middle(line(&s));
     s.press_with(line(&s), PointerButton::Primary);
     s.until("its page", |s| s.all(".talk").len() == 2 && !s.all(".looks-on").is_empty());
     s.run(600.0);
     s.shot("hover-open");
-    assert!(s.window.ui.hit_test(x, y).and_then(|it| s.window.ui.closest(it, ".box-above")).is_some());
-    assert!(there(&s), "the pointer is still on the glass");
-    s.over_nothing();
-    s.run(500.0);
-    assert!(!there(&s));
+    assert!(!there(&s), "the side shows it now, and the pointer that still rests there holds nothing open");
 }
 
 #[test]
@@ -9807,7 +9868,8 @@ fn the_keys_of_text_are_left_to_the_text() {
     if mac {
         all.extend([Key::Left, Key::Right, Key::Up, Key::Down, Key::Backspace].map(|key| (key, first)));
         all.extend([Key::Up, Key::Down].map(|key| (key, word)));
-        all.extend("aebfpnhdkyt".chars().map(|c| (Key::Char(c), held(false, true, false))));
+        // Not Control T any more: with it one opens a new tab in the half of a split (158), and it changed no text before.
+        all.extend("aebfpnhdky".chars().map(|c| (Key::Char(c), held(false, true, false))));
     } else {
         all.extend([(Key::Char('y'), first), (Key::Home, first), (Key::End, first)]);
     }
@@ -12525,3 +12587,15 @@ fn how_long_the_box_takes_after_many_messages() {
 }
 
 mod read;
+
+/// "9 h ago" lay half under "Go on now".
+#[test]
+fn copy_and_the_time_have_their_own_place_over_what_one_can_press_at_a_limit() {
+    let mut s = talk("say I begin.\nedit bread.md Rye\nlimit 300");
+    s.until("its buttons", |s| !s.all(".goes-on .act").is_empty());
+    s.run(600.0);
+    let told = s.rect(s.one(".row-newest .told"));
+    for it in s.all(".goes-on > *") {
+        assert!(s.rect(it)[1] >= told[1] + told[3] - 2.0, "{told:?} {:?}", s.rect(it));
+    }
+}

@@ -661,6 +661,8 @@ struct Speaks {
     /// The talk is older than this process, and how much was used in it before is not known yet.
     unknown_before: bool,
     limit: Option<i64>,
+    /// What is used up is not the plan but credits.
+    credits: bool,
     /// Tool and input of every call that has not ended, and the call that started the helper whose it is.
     calls: HashMap<String, (String, Value, String)>,
     /// What it calls the job of each call that can run on behind.
@@ -961,6 +963,7 @@ impl Speak for Speaks {
             }
             "rate_limit_event" if line["rate_limit_info"]["status"] == "rejected" => {
                 self.limit = line["rate_limit_info"]["resetsAt"].as_i64().map(|at| at * 1000);
+                self.credits = line["rate_limit_info"]["errorCode"] == "credits_required";
             }
             "stream_event" if !helper => self.streamed(&line["event"], desk),
             "assistant" if !helper => self.wrote(&line, desk),
@@ -1368,7 +1371,12 @@ impl Speaks {
             let file = words::end_of(text(&line["output_file"]));
             // The last line there is its own.
             let printed = file.rsplit_once("\n[exited with code ").map_or(&*file, |(printed, _)| printed);
-            (words::ran(printed, exit), words::said(printed), words::inked(printed), words::proven(printed, true))
+            (
+                words::ran(&call.target, printed, exit),
+                words::said(printed),
+                words::inked(printed),
+                words::proven(printed, true),
+            )
         } else {
             (String::new(), words::said(report(summary)), vec![], Proven::default())
         };
@@ -1462,6 +1470,7 @@ impl Speaks {
         } else if line["is_error"] != true {
             Why::Done
         } else if line["api_error_status"] == 429 && self.limit.is_some() {
+            desk.pays(self.credits || !crate::limits::is_everyday(&said));
             Why::Limit { until: self.limit.take() }
         } else {
             Why::Failed(said)
@@ -1514,14 +1523,14 @@ fn came(name: &str, input: &Value, block: &Value, result: &Value, desk: &Desk) -
     let result_words = if failed {
         let said = said.replace("<tool_use_error>", "").replace("</tool_use_error>", "");
         match said.strip_prefix("Exit code ").map(|rest| rest.split_once('\n').unwrap_or((rest, ""))) {
-            Some((exit, output)) => words::ran(output, exit.trim().parse().ok()),
+            Some((exit, output)) => words::ran(text(&input["command"]), output, exit.trim().parse().ok()),
             None => words::one_line(&words::plain(&said), 80),
         }
     } else {
         match tool {
             Tool::Read => result["file"]["content"].as_str().map(words::lines),
             Tool::Search => words::search(&result["numMatches"], &result["numFiles"]),
-            Tool::Run => result["stdout"].as_str().map(|out| words::ran(out, None)),
+            Tool::Run => result["stdout"].as_str().map(|out| words::ran(text(&input["command"]), out, None)),
             Tool::Write if result["type"] == "create" => Some(nova_model::NEW_FILE.into()),
             _ => None,
         }

@@ -10,7 +10,8 @@ use std::rc::Rc;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, SystemTime};
 
-use nova_desk::Over;
+use nova_desk::carry::Next;
+use nova_desk::{Over, Show};
 use nova_model::ThingId;
 use nova_pages::fresh::{self, Fresh};
 use nova_pages::origin_of;
@@ -24,7 +25,7 @@ use super::brings::{self, bin, chooses, count};
 use super::sign_ins;
 use super::{Pixels, crossing, icon, seen, signed, web};
 use crate::areas::Area;
-use crate::control::connect;
+use crate::control::{carries, connect};
 use crate::devices;
 use crate::float::{Ask, Under};
 use crate::marks;
@@ -162,6 +163,8 @@ pub(super) struct SetUp {
     pub waits: Option<Arc<()>>,
     /// The glass that is open.
     open: Weak<()>,
+    /// A question stands in its place, and this is where it stood: it is back when that is answered.
+    back: Option<(String, bool)>,
     stood: bool,
     /// It opened where no site stood yet. The first ones come when it is closed, so that nothing moves under the pointer.
     bare: bool,
@@ -212,11 +215,12 @@ pub fn finds(nova: &mut Nova) {
     });
 }
 
-/// The one that the person uses comes first: Edge is on every Windows, whoever uses it or not.
+/// The one that the person uses comes first, and Edge last: it is on every Windows, whoever uses it or not.
 fn are_here(home: &std::path::Path) -> Vec<(PathBuf, Other)> {
     let mut all: Vec<_> = others(home).into_iter().filter_map(|it| Some((program(home, it.name)?, it))).collect();
     let usual = usual(home).unwrap_or_default();
-    all.sort_by_key(|it| !usual.contains(it.1.name));
+    let by_itself = |name: &str| !cfg!(target_os = "macos") && name == "Edge";
+    all.sort_by_key(|it| (!usual.contains(it.1.name), by_itself(it.1.name)));
     all
 }
 
@@ -633,6 +637,12 @@ pub(super) fn turn(nova: &mut Nova) {
             all.shuts();
         }
     }
+    if its(nova).back.is_some()
+        && !nova.asks_something()
+        && let Some((under, short)) = mine(nova).back.take()
+    {
+        self::open(nova, &under, short);
+    }
     asks_about_the_file(nova);
 }
 
@@ -692,24 +702,28 @@ const AGAIN: &str = "Sites ask you to sign in again";
 impl Area for Glass {
     fn draw(&mut self, doc: &mut Document, nova: &Nova, news: &News) {
         let first = std::mem::take(&mut self.first);
-        if !first && !news.own::<super::Web>() && !news.own::<crossing::Crossing>() {
+        let carries = news.any(|show| matches!(show, Show::Control));
+        if !first && !carries && !news.own::<super::Web>() && !news.own::<crossing::Crossing>() {
             return;
         }
         let (all, short, node) = (its(nova), self.short, self.at);
         let several = all.several();
         let sessions = if short { vec![] } else { devices::sessions(nova) };
-        let over = if short { vec![] } else { crossing::lines(nova) };
+        let over = if short { vec![] } else { carries::lines(nova) };
         ui!(retain doc, node =>
             <div class="set-up scrolls" on:keydown={move |doc: &mut Document, ev: &mut Event| {
                 rove::along(doc, ev, node, "button:not([disabled])", [&[Key::Up], &[Key::Down]]);
             }}>
-                for (n, it) in over.iter().enumerate(), key = it.road.clone() { <div class="set-more">{|doc: &mut Document, at| from_there(doc, at, n, it)}</div> }
+                for (n, it) in over.iter().enumerate(), key = (it.road.clone(), it.passwords) {
+                    <div class="set-more">if it.chooses { {|doc: &mut Document, at| offers(doc, at, n, it, &self.under, short)} } else { {|doc: &mut Document, at| from_there(doc, at, n, it)} }</div>
+                }
                 if !over.is_empty() { <div class="set-apart"></div> }
                 if several { <div class="set-more">{|doc: &mut Document, at| everything(doc, at, nova)}</div> }
                 for it in all.browsers.iter(), key = it.other.name { <div class="set-more">{|doc: &mut Document, at| one(doc, at, nova, it, several && all.came().is_some())}</div> }
                 {|doc: &mut Document, at| passwords(doc, at, nova)}
                 <div class="set-more">{|doc: &mut Document, at| row(doc, at, "set-file", |doc, at| boxed(doc, at, Of::Files, Icon::FileText), "A file", End::Says("Bookmarks or passwords".into()), chooses)}</div>
                 if !short {
+                    <div class="set-more">{|doc: &mut Document, at| row(doc, at, "set-sessions", |doc, at| boxed(doc, at, Of::Agents, Icon::ArrowDown), crate::left::bring::NAME, End::Says("From other programs".into()), crate::left::bring::open_alone)}</div>
                     <div class="set-apart"></div>
                     for (n, (sign, name, does)) in sessions.into_iter().enumerate(), key = name.clone() {
                         <div class="set-more">{|doc: &mut Document, at| {
@@ -797,18 +811,40 @@ fn everything(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     row(doc, at, "set-all", |doc, at| boxed(doc, at, Of::Web, Icon::ArrowDown), "Bring over everything", end, takes_all)
 }
 
-/// What another computer of the person has for this one.
-fn from_there(doc: &mut Document, at: NodeId, n: usize, it: &crossing::Line) -> NodeId {
-    let end = match it.next {
-        Some(next) => End::More(vec![it.says.clone()], next),
+/// Something is new on another computer. One press brings it, and one shows all of it first, so the line itself is no press.
+fn offers(doc: &mut Document, at: NodeId, n: usize, it: &carries::Line, under: &str, short: bool) -> NodeId {
+    let (road, back) = (it.road.clone(), (under.to_owned(), short));
+    let chooses = move |n: &mut Nova| {
+        carries::chooses(n, &road);
+        if n.asks_something() {
+            mine(n).back = Some(back.clone());
+        }
+    };
+    ui!(retain doc, at =>
+        <div class="row set-line set-two tall">
+            <i class="set-sign">{|doc: &mut Document, at| boxed(doc, at, Of::Computers, marks::computer(it.made))}</i>
+            <span class="set-words"><span class="set-name fades">{format!("From {}", it.name)}</span><span class="set-under" aria-live="polite">{&it.says}</span></span>
+            <button id={format!("set-choose-{n}")} class="act bare" on:click={press(chooses)}>"Choose"</button>
+            if let Some(does) = it.next { <button id={format!("set-over-{n}")} class="act set-next" on:click={press({ let road = it.road.clone(); move |n| carries::goes(n, &road, does) })}>{does.says()}</button> }
+        </div>
+    )
+}
+
+/// What came from another computer of the person, and what is on its way.
+fn from_there(doc: &mut Document, at: NodeId, n: usize, it: &carries::Line) -> NodeId {
+    // The whole line is the press here. So what came only stands there, and is taken back where a button says it.
+    let next = it.next.filter(|next| *next != carries::Does::Things(Next::Back));
+    let end = match next {
+        Some(next) => End::More(vec![it.says.clone()], next.says()),
         None if it.came => End::Tick(it.says.clone(), None),
+        None if it.works => End::Works("Comes in"),
         None => End::Says(it.says.clone()),
     };
-    let (road, presses) = (it.road.clone(), it.next.is_some());
+    let (road, does) = (it.road.clone(), next.or(it.old.then_some(carries::Does::Passwords(""))));
     let sign = |doc: &mut Document, at| boxed(doc, at, Of::Computers, marks::computer(it.made));
     row(doc, at, &format!("set-over-{n}"), sign, &format!("From {}", it.name), end, move |n| {
-        if presses {
-            crossing::bring(n, &road);
+        if let Some(does) = does {
+            carries::goes(n, &road, does);
         }
     })
 }

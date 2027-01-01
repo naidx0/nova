@@ -764,12 +764,13 @@ impl Fake for Codex {
             End::Stopped => self.over("interrupted", Value::Null),
             End::Failed(words) => self.over("failed", json!({"message": words, "codexErrorInfo": "serverOverloaded"})),
             End::Limit => {
-                let limits = json!({"primary": {"usedPercent": 100, "resetsAt": 1_800_000_000}, "secondary": null});
+                let (kind, says) = reached();
+                let mut limits = json!({"primary": {"usedPercent": 100, "resetsAt": 1_800_000_000}, "secondary": null});
+                if !kind.is_empty() {
+                    limits["rateLimitReachedType"] = kind.into();
+                }
                 send(json!({"method": "account/rateLimits/updated", "params": {"rateLimits": limits}}));
-                self.over(
-                    "failed",
-                    json!({"message": "You've hit your limit", "codexErrorInfo": "usageLimitExceeded"}),
-                );
+                self.over("failed", json!({"message": says, "codexErrorInfo": "usageLimitExceeded"}));
             }
         }
     }

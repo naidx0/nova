@@ -355,6 +355,10 @@ pub enum Act {
         id: SkillGoneId,
         workspace: WorkspaceId,
         skill: crate::SkillId,
+        /// Only as long as it is still this one, by the stamp with which it came from another computer. An older engine does
+        /// not know it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        is: Option<uuid::Uuid>,
     },
     /// Back to where it was. What stands there by now is not overwritten.
     BringSkill {
@@ -437,6 +441,11 @@ pub enum Act {
     },
     /// Whether the Nova of this computer keeps the programs of its agents up to date.
     Renews {
+        id: ThingId,
+        on: bool,
+    },
+    /// Whether a session on the computer of this Nova goes on by itself once the limit that cut it off is over.
+    Resumes {
         id: ThingId,
         on: bool,
     },

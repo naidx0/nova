@@ -1,7 +1,11 @@
-//! What another computer of the person has for this one, in one line with one press, and the question at the one that has it.
-//! So far it is the saved passwords. This window makes a key for each request and opens with it what comes. The window over
-//! there shows who asks and what goes, each with a tick, and after the yes and Windows Hello or Touch ID it seals that. The
-//! engines in between carry one piece that they cannot read, see `passwords.rs` of `nova-host`.
+//! The saved passwords that another computer of the person has for this one, and the question at the one that has them. This
+//! window makes a key for each request and opens with it what comes. The window over there shows who asks and what goes, each
+//! with a tick, and after the yes and Windows Hello or Touch ID it seals that. The engines in between carry one piece that
+//! they cannot read, see `passwords.rs` of `nova-host`. All else that a computer has comes without that, and the line with
+//! its press is for both (`control/carries.rs`).
+//!
+//! What came, what is saved at both and what the person left out over there is settled: it is not offered again, whatever
+//! becomes of it. Each has a number for that (`Marks`) and no name, and the same name at the same site has the same number.
 //!
 //! Only the engine of this very computer is listened to. Whoever has a window of theirs open on another computer can
 //! neither see the question there nor answer it.
@@ -9,17 +13,19 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::mem::take;
 
-use nova_desk::{Computer, GAVE, HERE, Reach, works};
+use nova_desk::{Computer, GAVE, HERE, MARKS, Reach, works};
 use nova_model::computer::Kind;
-use nova_model::passwords::{AskPasswords, Gives, GotPasswords, PasswordsAsk, Wish};
+use nova_model::passwords::{AskPasswords, Gives, GotPasswords, Marks, PasswordsAsk, Wish};
 use nova_model::{Get, Got, No, Up, site_of};
-use nova_pages::{Asking, hello};
+use nova_pages::{Asking, hello, mark};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
 use super::brings::{self, count, fitted};
 use super::{set_up, signed};
 use crate::control;
-use crate::float::{Ask, Group, Pick, Picks, Yes};
+use crate::float::{Ask, Group, Pick, Picks, Ticks, Yes};
 use crate::nova::Nova;
 use crate::start::Icon;
 
@@ -27,23 +33,42 @@ use crate::start::Icon;
 pub const MINE: u64 = 1 << 47;
 const NOT_GIVEN: &str = concat!(hello!(), " did not open, so nothing went");
 const OVER: &str = "That computer does not wait any more. Press there again";
+const BRINGS: &str = "Bring over";
 /// So many stand there without a press.
 const FEW: usize = 8;
 
 /// What another computer has, and how far it is on its way here.
 #[derive(Default)]
 struct There {
-    /// How many passwords. None: it did not say so far.
-    many: Option<Result<u32, String>>,
+    /// None: it did not say so far.
+    has: Option<Result<Has, String>>,
     is: Is,
+}
+
+enum Has {
+    /// The marks of its passwords.
+    Which(Vec<u64>),
+    /// An older Nova says only how many.
+    Many(u32),
+}
+
+impl Has {
+    /// How many of them are new here, and how many there are.
+    fn new(&self, settled: &BTreeSet<u64>) -> (usize, usize) {
+        match self {
+            Self::Which(all) => (all.iter().filter(|it| !settled.contains(it)).count(), all.len()),
+            Self::Many(many) => (*many as usize, *many as usize),
+        }
+    }
 }
 
 #[derive(Default)]
 enum Is {
     #[default]
     Rests,
-    /// The system asks here first, so that what comes can be sealed.
-    Opens,
+    /// The system asks here first, so that what comes can be sealed. In it are the marks of what was new at the press. None:
+    /// the person wants all of them once more, or nobody knows which are new.
+    Opens(Vec<u64>),
     /// It is asked there, under this number. The key is in here and nowhere else.
     Asks(Asking, u64),
     /// So many are new here, and so many had no room.
@@ -73,6 +98,8 @@ struct Question {
 /// They are on their way to this computer, and the question in the window hears how it ends.
 struct Went {
     device: String,
+    /// The marks of those without a tick.
+    left: Vec<u64>,
     /// So many did not open here.
     stay: usize,
     /// The line to the engine broke meanwhile, so they may have gone all the same.
@@ -96,16 +123,25 @@ pub struct Crossing {
     /// The computers that got passwords from here, by their public id. No site and no name, and no number either: what went
     /// at one time is less than what such a computer has.
     gave: BTreeSet<String>,
+    /// The marks of what is not offered again: to this computer, and by this one to those that asked here.
+    settled: BTreeSet<u64>,
+    /// The public id of this computer, once another one said which passwords it has.
+    me: Option<String>,
 }
 
 impl Crossing {
     pub fn knows(&mut self, kept: &[(String, Vec<u8>)]) {
-        let gave = kept.iter().find(|(name, _)| name == GAVE);
-        self.gave = gave.and_then(|(_, bytes)| serde_json::from_slice(bytes).ok()).unwrap_or_default();
+        self.gave = read(kept, GAVE);
+        self.settled = read(kept, MARKS);
     }
 }
 
-/// One computer that has something, as it stands in "Set up this computer" and on the first page after pairing.
+fn read<T: DeserializeOwned + Default>(kept: &[(String, Vec<u8>)], piece: &str) -> T {
+    let bytes = kept.iter().find(|(name, _)| name == piece).map(|it| &it.1);
+    bytes.and_then(|it| serde_json::from_slice(it).ok()).unwrap_or_default()
+}
+
+/// What is said of the passwords of one computer, and of what its press does.
 pub struct Line {
     pub road: String,
     pub name: String,
@@ -114,12 +150,20 @@ pub struct Line {
     /// What the press does.
     pub next: Option<&'static str>,
     pub came: bool,
+    /// There is nothing new. It is no news, and a press asks for all of them once more.
+    pub old: bool,
     /// It said what it has. One that could not is no news where nobody asked for it.
     pub knows: bool,
 }
 
-/// All of them, also one that has nothing: there it says so. What else than passwords a computer has goes into the same
-/// words, and `bring` begins it with the same press.
+impl Line {
+    /// Some are new there, and a press brings them.
+    pub fn is_new(&self) -> bool {
+        self.next == Some(BRINGS)
+    }
+}
+
+/// All computers, also one that has nothing: there it says so.
 pub fn lines(nova: &Nova) -> Vec<Line> {
     let (d, its) = (&nova.desk, nova.see::<Crossing>());
     let one = |(at, it): (usize, Computer<'_>)| {
@@ -127,23 +171,26 @@ pub fn lines(nova: &Nova) -> Vec<Line> {
         let there = its.there.get(road);
         let begun = there.is_some_and(|it| !matches!(it.is, Is::Rests));
         // While its line is made anew what it has stays in sight.
-        let known = it.reach == Reach::Coming && there.is_some_and(|it| it.many.is_some());
+        let known = it.reach == Reach::Coming && there.is_some_and(|it| it.has.is_some());
         if it.reach != Reach::Here && !begun && !known {
             return None;
         }
         let name = d.nick(at);
-        let (says, next, came) = match there.map(|it| (&it.is, &it.many)) {
-            Some((Is::Opens, _)) => (concat!(hello!(), " asks you first").into(), Some("Cancel"), false),
+        let (says, next, came) = match there.map(|it| (&it.is, &it.has)) {
+            Some((Is::Opens(_), _)) => (concat!(hello!(), " asks you first").into(), Some("Cancel"), false),
             Some((Is::Asks(..), _)) => (format!("Say yes on {name}"), Some("Cancel"), false),
             Some((Is::Came(0, 0), _)) => ("All passwords are here already".into(), None, true),
             Some((Is::Came(new, lost), _)) => (fitted(*new, *lost), None, true),
             Some((Is::Wrong(why), _) | (Is::Rests, Some(Err(why)))) => (why.clone(), Some("Try again"), false),
-            Some((Is::Rests, Some(Ok(0)))) => ("No passwords are saved there".into(), None, false),
-            Some((Is::Rests, Some(Ok(many)))) => (count(*many as usize, "passwords"), Some("Bring over"), false),
+            Some((Is::Rests, Some(Ok(has)))) => match has.new(&its.settled) {
+                (_, 0) => ("No passwords are saved there".into(), None, false),
+                (0, _) => ("No new passwords".into(), None, true),
+                (new, all) => (count(new, if new == all { "passwords" } else { "new passwords" }), Some(BRINGS), false),
+            },
             Some((Is::Rests, None)) | None => (String::new(), None, false),
         };
-        let knows = there.is_some_and(|it| matches!(it.many, Some(Ok(_))));
-        Some(Line { road: road.into(), name, made: it.made, says, next, came, knows })
+        let knows = there.is_some_and(|it| matches!(it.has, Some(Ok(_))));
+        Some(Line { road: road.into(), name, made: it.made, says, next, came, old: came && !begun, knows })
     };
     d.own_computers().into_iter().filter_map(one).collect()
 }
@@ -162,18 +209,23 @@ pub fn bring(nova: &mut Nova, road: &str) {
     let there = its.there.entry(road.into()).or_default();
     match take(&mut there.is) {
         // The question of the system stays on the screen, and what is said to it begins nothing here.
-        Is::Opens => return,
+        Is::Opens(_) => return,
         Is::Asks(asking, _) => {
             asks(nova, AskPasswords::Leave(asking.wish().id));
             return;
         }
-        // It did not even say how many it has.
-        _ if matches!(there.many, Some(Err(_))) => {
-            there.many = None;
+        // It did not even say what it has.
+        _ if matches!(there.has, Some(Err(_))) => {
+            there.has = None;
             its.counted.remove(road);
             return;
         }
-        _ => there.is = Is::Opens,
+        _ => {
+            there.is = Is::Opens(match &there.has {
+                Some(Ok(Has::Which(all))) => all.iter().copied().filter(|it| !its.settled.contains(it)).collect(),
+                _ => vec![],
+            })
+        }
     }
     if std::mem::replace(&mut its.opens, true) {
         return;
@@ -182,21 +234,32 @@ pub fn bring(nova: &mut Nova, road: &str) {
     signed::seals(nova, |n, opened| {
         let its = n.my::<Crossing>();
         its.opens = false;
-        let all = its.there.iter().filter(|(_, it)| matches!(it.is, Is::Opens));
-        let all: Vec<_> = all.map(|(road, _)| road.clone()).collect();
-        for road in all {
-            let is = begins(n, &road, opened.clone());
+        let all = its.there.iter_mut().filter_map(|(road, it)| match &mut it.is {
+            Is::Opens(only) => Some((road.clone(), take(only))),
+            _ => None,
+        });
+        for (road, only) in all.collect::<Vec<_>>() {
+            let is = begins(n, &road, only, opened.clone());
             n.my::<Crossing>().there.entry(road).or_default().is = is;
         }
     });
 }
 
-fn begins(nova: &mut Nova, road: &str, opened: Result<(), String>) -> Is {
+fn begins(nova: &mut Nova, road: &str, mut only: Vec<u64>, opened: Result<(), String>) -> Is {
+    if !only.is_empty() {
+        let settled = &nova.see::<Crossing>().settled;
+        only.retain(|it| !settled.contains(it));
+        // Another window of this computer brought them while the system asked.
+        if only.is_empty() {
+            return Is::Rests;
+        }
+    }
     let new = || Asking::new().ok_or_else(|| "This computer gave no random numbers. Try again".to_owned());
     match opened.and_then(|()| new()) {
         Err(why) => Is::Wrong(why),
         Ok(it) => {
-            let id = asks(nova, AskPasswords::Bring { road: road.into(), wish: it.wish().clone() });
+            let wish = Wish { only, ..it.wish().clone() };
+            let id = asks(nova, AskPasswords::Bring { road: road.into(), wish });
             nova.my::<Crossing>().waits.insert(id, (road.into(), What::Bring));
             Is::Asks(it, id)
         }
@@ -213,31 +276,51 @@ pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Got, No>) {
         return went(nova, it, got.is_ok());
     }
     let Some((from, what)) = its.waits.remove(&id) else { return };
-    let there = its.there.entry(from.clone()).or_default();
     if matches!(what, What::Count) {
-        there.many = Some(match got {
-            Ok(Got::Passwords(GotPasswords::Count(many))) => Ok(many),
+        let has = match got {
+            Ok(Got::Passwords(GotPasswords::Which(marks))) => Ok(which(nova, marks)),
+            Ok(Got::Passwords(GotPasswords::Count(many))) => Ok(Has::Many(many)),
             Ok(_) => Err("It did not say what it has".into()),
             Err(no) => Err(no.words),
-        });
+        };
+        let its = nova.my::<Crossing>();
+        let there = its.there.entry(from).or_default();
+        // What came stands there until it was seen, but for something that is new since then.
+        if matches!(&has, Ok(it @ Has::Which(_)) if it.new(&its.settled).0 > 0) && matches!(there.is, Is::Came(..)) {
+            there.is = Is::Rests;
+        }
+        there.has = Some(has);
         return;
     }
+    let there = its.there.entry(from.clone()).or_default();
     // Taken back meanwhile, and perhaps asked again: this answer is for a key that is gone.
     if !matches!(&there.is, Is::Asks(_, of) if *of == id) {
         return;
     }
     let Is::Asks(asking, _) = take(&mut there.is) else { return };
+    // What was new there is gone since. What there is now is asked anew.
+    if matches!(got, Ok(Got::Passwords(GotPasswords::Count(_)))) {
+        its.counted.remove(&from);
+        return;
+    }
     let came = match got {
-        Ok(Got::Passwords(GotPasswords::Sealed(sealed))) => {
-            asking.opens(&sealed).and_then(|all| signed::logins(nova).keep_all(all))
-        }
+        Ok(Got::Passwords(GotPasswords::Sealed(sealed))) => asking.opens(&sealed).and_then(|all| {
+            let names: Vec<_> = all.iter().map(|it| (it.origin.clone(), it.name.clone())).collect();
+            signed::logins(nova).keep_all(all).map(|(new, lost)| (names, new, lost))
+        }),
         Ok(_) => Err("Something else came, and nothing was kept".into()),
         Err(no) => Err(no.words),
     };
     let is = match came {
-        Ok((new, lost)) => {
+        Ok((mut names, new, lost)) => {
             signed::doors(nova, &new);
             brings::done(nova);
+            // What had no room is not here, and is still to come.
+            let keys = signed::logins(nova);
+            names.retain(|(door, name)| lost == 0 || keys.names(door).is_ok_and(|all| all.contains(name)));
+            if let Some(me) = nova.see::<Crossing>().me.clone() {
+                settles(nova, names.iter().map(|(door, name)| mark(&me, door, name)));
+            }
             Is::Came(new.len(), lost)
         }
         Err(why) => Is::Wrong(why),
@@ -245,7 +328,39 @@ pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Got, No>) {
     nova.my::<Crossing>().there.entry(from).or_default().is = is;
 }
 
-/// Before each picture: who looks at this wants to know how many there are, and who closed the question said no.
+/// Another computer said which passwords it has. What the person left out there and what is saved here as well is settled.
+fn which(nova: &mut Nova, marks: Marks) -> Has {
+    let Marks { of, all, left } = marks;
+    settles(nova, left);
+    if all.iter().any(|it| !nova.see::<Crossing>().settled.contains(it)) {
+        let here: Vec<_> = saved(nova).0.iter().map(|(door, name)| mark(&of, door, name)).collect();
+        settles(nova, here.into_iter().filter(|it| all.contains(it)));
+    }
+    nova.my::<Crossing>().me = Some(of);
+    Has::Which(all)
+}
+
+/// These are not offered again. Every window of this computer knows it, also after a new start.
+fn settles(nova: &mut Nova, marks: impl IntoIterator<Item = u64>) {
+    let settled = &mut nova.my::<Crossing>().settled;
+    let had = settled.len();
+    settled.extend(marks);
+    if settled.len() > had {
+        let bytes = serde_json::to_vec(settled).unwrap_or_default();
+        crate::over::shares(nova, MARKS, &bytes);
+        nova.keep(MARKS, Some(bytes));
+    }
+}
+
+/// The person does not want those that are new there. An older Nova says only how many they are, so they stay on offer.
+pub fn leaves(nova: &mut Nova, road: &str) {
+    if let Some(Some(Ok(Has::Which(all)))) = nova.see::<Crossing>().there.get(road).map(|it| &it.has) {
+        let all = all.clone();
+        settles(nova, all);
+    }
+}
+
+/// Before each picture: who looks at this wants to know what there is, and who closed the question said no.
 pub(super) fn turn(nova: &mut Nova) {
     signed::tells_doors(nova);
     let shut = nova.see::<Crossing>().question.as_ref().filter(|it| !nova.asks_or_does(it.asks)).map(|it| it.id);
@@ -257,9 +372,14 @@ pub(super) fn turn(nova: &mut Nova) {
         if !nova.see::<Crossing>().counted.is_empty() {
             let its = nova.my::<Crossing>();
             its.counted.clear();
-            // What came was seen. The next time it is a line like any other.
-            let seen = its.there.values_mut().filter(|it| !matches!(it.is, Is::Opens | Is::Asks(..)));
-            seen.for_each(|it| it.is = Is::Rests);
+            for it in its.there.values_mut() {
+                match it.is {
+                    Is::Opens(_) | Is::Asks(..) => {}
+                    // That was seen. What the other one had before is no word any more about what is new.
+                    Is::Came(..) => *it = There::default(),
+                    Is::Rests | Is::Wrong(_) => it.is = Is::Rests,
+                }
+            }
         }
         return;
     }
@@ -275,7 +395,20 @@ pub(super) fn turn(nova: &mut Nova) {
     }
 }
 
-fn in_sight(nova: &Nova) -> bool {
+/// Something was asked for, and no answer came so far.
+#[cfg(test)]
+pub fn waits(nova: &Nova) -> bool {
+    !nova.see::<Crossing>().waits.is_empty()
+}
+
+/// The same for what the other computers have.
+#[cfg(test)]
+pub fn counts(nova: &Nova) -> bool {
+    nova.see::<Crossing>().waits.values().any(|it| matches!(it.1, What::Count))
+}
+
+/// Somebody looks at what the other computers have.
+pub fn in_sight(nova: &Nova) -> bool {
     let list = || control::connected::in_front(nova) && works::several(&nova.desk);
     set_up::is_open(nova) || list() || control::whole::in_sight(nova)
 }
@@ -318,12 +451,24 @@ pub fn asked(nova: &mut Nova, road: &str, ask: PasswordsAsk) {
     if road != HERE {
         return;
     }
-    let (all, unread) = saved(nova);
-    let PasswordsAsk { id, device, name, wish } = ask;
+    let (mut all, unread) = saved(nova);
+    let PasswordsAsk { id, device, name, wish, which } = ask;
+    let its = |(door, name): &(String, String)| mark(&device, door, name);
+    if let Some(wish) = wish.as_ref().filter(|it| !it.only.is_empty()) {
+        all.retain(|it| wish.only.contains(&its(it)));
+    }
+    let settled = &nova.see::<Crossing>().settled;
     // Whoever knows of none does not say no in place of the person: another window may know of some.
     let Some(wish) = wish.filter(|_| !all.is_empty()) else {
-        let many = Gives::Count(u32::try_from(all.len()).unwrap_or(u32::MAX));
-        let gives = if all.is_empty() && unread > 0 { Gives::Unread } else { many };
+        let gives = if all.is_empty() && unread > 0 {
+            Gives::Unread
+        } else if which && !all.is_empty() {
+            let all: Vec<_> = all.iter().map(its).collect();
+            let left = all.iter().copied().filter(|it| settled.contains(it)).collect();
+            Gives::Which(Marks { of: device, all, left })
+        } else {
+            Gives::Count(u32::try_from(all.len()).unwrap_or(u32::MAX))
+        };
         asks(nova, AskPasswords::Says { id, gives: Some(gives) });
         return;
     };
@@ -335,16 +480,19 @@ pub fn asked(nova: &mut Nova, road: &str, ask: PasswordsAsk) {
         None => name,
     };
     let first = all.iter().take_while(|(door, _)| comes_first(door)).count();
-    let pick = |(door, name): &(String, String)| Pick {
-        name: door.strip_prefix("https://").unwrap_or(door).into(),
-        under: name.clone(),
-        on: true,
+    // What they left out before has no tick, so that nobody gives it by mistake.
+    let pick = |it: &(String, String)| Pick {
+        name: it.0.strip_prefix("https://").unwrap_or(&it.0).into(),
+        under: it.1.clone(),
+        does: String::new(),
+        on: !settled.contains(&its(it)),
     };
     let (one, two) = all.split_at(first);
     let mut picks = vec![
-        Group { name: "Banks and mail", open: true, all: one.iter().map(pick).collect() },
+        Group { name: "Banks and mail", ticks: Ticks::All, open: true, all: one.iter().map(pick).collect() },
         Group {
             name: if first == 0 { "Sites" } else { "Other sites" },
+            ticks: Ticks::All,
             open: two.len() <= FEW,
             all: two.iter().map(pick).collect(),
         },
@@ -387,7 +535,9 @@ fn gives(nova: &mut Nova, yes: Yes) {
         let Some(it) = n.my::<Crossing>().question.take_if(|it| it.id == id) else {
             return yes.ends(n, Err(OVER.into()));
         };
-        let picked: Vec<_> = yes.picks.on().into_iter().filter_map(|at| it.all.get(at).cloned()).collect();
+        let on = yes.picks.on();
+        let (picked, left): (Vec<_>, Vec<_>) = it.all.iter().enumerate().partition(|(at, _)| on.contains(at));
+        let picked: Vec<_> = picked.into_iter().map(|(_, it)| it.clone()).collect();
         match opened.and_then(|()| all.gives(&it.wish, &picked)) {
             Err(why) => {
                 let again = question(&it.name, yes.picks.clone(), it.unread, Some(why));
@@ -395,8 +545,9 @@ fn gives(nova: &mut Nova, yes: Yes) {
                 yes.asks(n, again);
             }
             Ok((sealed, stay)) => {
+                let left = left.into_iter().map(|(_, (door, name))| mark(&it.device, door, name)).collect();
                 let sent = asks(n, AskPasswords::Says { id, gives: Some(Gives::Sealed(sealed)) });
-                n.my::<Crossing>().went.insert(sent, Went { device: it.device, stay, breaks: false, yes });
+                n.my::<Crossing>().went.insert(sent, Went { device: it.device, left, stay, breaks: false, yes });
             }
         }
     });
@@ -404,10 +555,13 @@ fn gives(nova: &mut Nova, yes: Yes) {
 
 /// The engine took them, or nobody waited any more.
 fn went(nova: &mut Nova, it: Went, took: bool) {
-    if (took || it.breaks) && nova.my::<Crossing>().gave.insert(it.device) {
-        let bytes = serde_json::to_vec(&nova.see::<Crossing>().gave).unwrap_or_default();
-        crate::over::shares(nova, GAVE, &bytes);
-        nova.keep(GAVE, Some(bytes));
+    if took || it.breaks {
+        settles(nova, it.left);
+        if nova.my::<Crossing>().gave.insert(it.device) {
+            let bytes = serde_json::to_vec(&nova.see::<Crossing>().gave).unwrap_or_default();
+            crate::over::shares(nova, GAVE, &bytes);
+            nova.keep(GAVE, Some(bytes));
+        }
     }
     if !took {
         return it.yes.ends(nova, Err(OVER.into()));
@@ -420,9 +574,17 @@ fn went(nova: &mut Nova, it: Went, took: bool) {
 
 /// Another window of this computer gave some. Gives what is on the disk with it.
 pub fn gave_too(nova: &mut Nova, theirs: &[u8]) -> Vec<u8> {
-    let gave = &mut nova.my::<Crossing>().gave;
-    gave.extend(serde_json::from_slice::<BTreeSet<_>>(theirs).unwrap_or_default());
-    serde_json::to_vec(gave).unwrap_or_default()
+    both(&mut nova.my::<Crossing>().gave, theirs)
+}
+
+/// The same for what is settled.
+pub fn settled_too(nova: &mut Nova, theirs: &[u8]) -> Vec<u8> {
+    both(&mut nova.my::<Crossing>().settled, theirs)
+}
+
+fn both<T: Ord + Serialize + DeserializeOwned>(mine: &mut BTreeSet<T>, theirs: &[u8]) -> Vec<u8> {
+    mine.extend(serde_json::from_slice::<BTreeSet<T>>(theirs).unwrap_or_default());
+    serde_json::to_vec(mine).unwrap_or_default()
 }
 
 /// The question goes, and nobody said no to it. What went already has its own end.

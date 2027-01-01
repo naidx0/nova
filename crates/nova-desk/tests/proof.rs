@@ -73,7 +73,8 @@ impl Turn {
 
     /// Tests that ran so long, behind the turn or in front of it.
     pub fn long(&mut self, target: &str, out: &str, took: i64, behind: bool) -> &mut Self {
-        let (tool, target, result, state) = (Tool::Run, target.into(), nova_agents::ran(out, Some(0)), CallState::Done);
+        let (tool, target, result, state) =
+            (Tool::Run, target.into(), nova_agents::ran(target, out, Some(0)), CallState::Done);
         self.put(Body::Call(Call {
             tool,
             target,
@@ -200,6 +201,12 @@ fn code_that_changed_without_a_test_says_so() {
         let mut t = Turn::new();
         t.wrote("src/till.ts", 3, 1, "").ran(target, result, "").ends();
         assert_eq!(t.tests(), None, "{target}");
+    }
+    // What only reads an old log ran none, and that is said, also where an older engine took the log's count for its own.
+    for result in ["1 failed", "12 passed", "3 lines"] {
+        let mut t = Turn::new();
+        t.wrote("src/till.ts", 3, 1, "").ran("tail -5 old.log", result, "ok 1\n12 passed, 1 failed\nTook 2 s").ends();
+        assert_eq!(t.tests(), is(Stand::Never, "No tests ran"), "{result}");
     }
     let mut t = Turn::new();
     t.wrote("src/till.ts", 3, 1, "").call(Tool::Agent, "Try it", CallState::Done, "It is well", "").ends();
@@ -460,6 +467,28 @@ fn where_nobody_knows_what_changed_nothing_is_green() {
     t.ended.seen = Some(false);
     t.ran("npm test", "48 passed", "").wrote("src/till.ts", 3, 1, "").ends();
     assert_eq!(t.tests(), is(Stand::Changed, "Changed after the tests"));
+}
+
+/// With a whole plan the same counts for all its turns. What nobody saw in one that was over before the tests ran lay there when
+/// they did, and takes nothing from them.
+#[test]
+fn of_a_plan_only_what_nobody_saw_since_the_tests_takes_the_green() {
+    for (first, last, stands) in
+        [(false, true, is(Stand::Passed, "48 tests passed")), (true, false, is(Stand::Unsaid, "The tests ran"))]
+    {
+        let mut t = Turn::new();
+        t.ended.seen = Some(first);
+        t.wrote("src/till.ts", 3, 1, "").ends();
+        let run = t.run.unwrap();
+        t.again();
+        t.ended.seen = Some(last);
+        let files = vec![nova_model::Wrote { path: "src/till.ts".into(), added: 3, removed: 1, new: false }];
+        let turns = [run, t.run.unwrap()];
+        t.ended.plan = Some(Box::new(Through { from: 1, turns, steps: 2, helpers: 0, took: 54_000, files, unsure: 0 }));
+        t.ran("npm test", "48 passed", "").ends();
+        assert_eq!(t.tests(), stands);
+        assert_eq!(t.proof().unwrap().plan.unwrap(), "2 steps in 54 s");
+    }
 }
 
 #[test]

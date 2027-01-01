@@ -98,7 +98,11 @@ pub struct Left {
 }
 
 #[cfg(test)]
-thread_local! { pub static DRAWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+thread_local! {
+    pub static DRAWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many rows were built or built anew.
+    pub static BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 impl Left {
     /// `over`: over the window, and not beside the panes, because there is no room.
@@ -304,11 +308,15 @@ impl Area for Left {
         let turned = std::mem::replace(&mut self.slim, slim(nova)) != slim(nova);
         let about = |show: &Show| match show {
             Show::List | Show::Tabs | Show::Thing(_) | Show::Computers | Show::Control => true,
-            // Something was laid into the box of one that is not before the eyes.
-            Show::Box(id) => !unsent::is_seen(nova, *id),
+            // Something was laid into the box of one that is not before the eyes. A new tab has no row, whatever one types there.
+            Show::Box(id) => nova.desk.thing(*id).is_some() && !unsent::is_seen(nova, *id),
             _ => false,
         };
-        let own = news.own::<Mine>() || news.own::<pages::Web>() || news.own::<edge::Edges>() || turned;
+        let own = news.own::<Mine>()
+            || news.own::<bring::Offers>()
+            || news.own::<pages::Web>()
+            || news.own::<edge::Edges>()
+            || turned;
         let changed = news.any(about) || own;
         // The card is about somebody by itself.
         if !self.over && (changed || news.own::<card::Rests>()) {
@@ -392,6 +400,12 @@ impl Area for Left {
                     </div>
                 }
                 <div class="left-rest"></div>
+                if !tiles && !lines.is_empty() && bring::is_offered(nova) {
+                    <div class="bring-offers">
+                        <button id="bring-old" class="row" on:click={press(bring::open)}><i:{Icon::ArrowDown}/><span class="fades">{bring::NAME}</span></button>
+                        <button id="bring-never" class="icon small" title="Do not show this again" aria-label={format!("Do not show {} again", bring::NAME)} on:click={press(bring::closes)}><i:x/></button>
+                    </div>
+                }
                 if many > 0 {
                 if tiles {
                     <button id="settled" class="head" aria-haspopup="dialog" title={words::SETTLED} aria-label={heard.clone()}
@@ -441,10 +455,10 @@ impl Area for Left {
 
     fn fit(&mut self, doc: &mut Document, nova: &Nova) {
         if let Some(list) = self.lines.filter(|list| doc.items_pending(*list)) {
-            bind(doc, list, nova);
+            bind(doc, list, nova, false);
         }
         if let Some(list) = self.rest.filter(|list| doc.items_pending(*list)) {
-            bind_settled(doc, list, nova, &nova.desk.put_by());
+            bind_settled(doc, list, nova, &nova.desk.put_by(), false);
         }
         let asks: Vec<_> = crate::press::made_in::<AsHigh>(doc, self.at)
             .into_iter()
@@ -454,8 +468,10 @@ impl Area for Left {
             })
             .collect();
         let mine = nova.see::<Mine>();
-        let (held, knows) = (!mine.highs.is_empty(), asks.iter().all(|(id, high)| mine.asks.get(id) == Some(high)));
-        if held || !knows {
+        let held = !mine.highs.is_empty();
+        // Only what is new: whatever is handed over asks for one more picture, and so the pointer in the list asked for all of them.
+        let new = |(id, high): &(ThingId, u32)| mine.asks.get(id) != Some(high) || held && !mine.highs.contains_key(id);
+        if asks.iter().any(new) {
             soon(doc, move |n| {
                 let mine = n.quiet::<Mine>();
                 if held {
@@ -575,7 +591,7 @@ impl Area for Away {
 
     fn fit(&mut self, doc: &mut Document, nova: &Nova) {
         if let Some(list) = self.rest.filter(|list| doc.items_pending(*list)) {
-            bind_settled(doc, list, nova, &nova.desk.put_by());
+            bind_settled(doc, list, nova, &nova.desk.put_by(), false);
         }
     }
 }
@@ -648,12 +664,17 @@ fn visible(doc: &mut Document, host: NodeId, nova: &Nova, lines: &[Line]) -> Nod
     if let Some(i) = naming {
         doc.reveal_item(list, i, ScrollBlock::Nearest);
     }
-    bind(doc, list, nova);
+    bind(doc, list, nova, true);
     list
 }
 
-fn bind(doc: &mut Document, list: NodeId, nova: &Nova) {
+/// The rows in sight, and a few. `drawn`: something changed in the list. Else one only scrolls, and those that stand there are
+/// as they were: to build each of them anew for every turn of the wheel was most of what that cost.
+fn bind(doc: &mut Document, list: NodeId, nova: &Nova, drawn: bool) {
     doc.bind_item_rows(list, |doc, i, _, old| {
+        if let Some(at) = old.filter(|_| !drawn) {
+            return at;
+        }
         let at = old.unwrap_or_else(|| doc.create(Tag::Div));
         let line = nova.desk.left()[i];
         doc.toggle_class(at, "line", true);
@@ -681,12 +702,16 @@ fn long(doc: &mut Document, host: NodeId, nova: &Nova, all: &[ThingId]) -> NodeI
     if let Some(i) = naming {
         doc.reveal_item(list, i, ScrollBlock::Nearest);
     }
-    bind_settled(doc, list, nova, all);
+    bind_settled(doc, list, nova, all, true);
     list
 }
 
-fn bind_settled(doc: &mut Document, list: NodeId, nova: &Nova, all: &[ThingId]) {
+/// As `bind`.
+fn bind_settled(doc: &mut Document, list: NodeId, nova: &Nova, all: &[ThingId], drawn: bool) {
     doc.bind_item_rows(list, |doc, i, _, old| {
+        if let Some(at) = old.filter(|_| !drawn) {
+            return at;
+        }
         let at = old.unwrap_or_else(|| doc.create(Tag::Div));
         doc.toggle_class(at, "line", true);
         doc.toggle_class(at, "holds", true);
@@ -931,6 +956,8 @@ fn crew(doc: &mut Document, at: NodeId, all: &[(ThingId, Fares)], away: bool) ->
 /// computer stand under it. With three the project stands over it, with a word at its end when the person has to come, and
 /// under it the computer and the time.
 fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -> NodeId {
+    #[cfg(test)]
+    BUILT.set(BUILT.get() + 1);
     let Some(entry) = nova.desk.entry(id) else { return at };
     let (lines, settled) = (nova.desk.lines(), place == Place::Settled);
     let tile = slim(nova) && !settled;

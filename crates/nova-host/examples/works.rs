@@ -12,6 +12,13 @@
 //!
 //! What it holds: after its start, and after a whole day and so many seconds of rest. Thirty sessions, ten of them with 400 steps that
 //! print 5 to 50 KB, and somebody who opens them, looks for words and goes away again. All as fast as it goes.
+//!
+//!     cargo run --release -p nova-host --example works all 60 target/release/nova-host [another nova-host ...]
+//!
+//! What all of it holds together: the engine and every program that it started, by kind, on a day of so many minutes by the clock on
+//! the wall. Thirty sessions of which up to ten are at work, and one person who goes from one to the next. Each agent has a program of
+//! its own that holds as much as a real one (`WORKS_HOLDS`, in MB) and starts Nova's tools as a real one does. They read and write for
+//! half a minute each time, or so many times longer (`WORKS_SLOW`). Several engines have the same day at the same time. Linux.
 #![allow(clippy::unwrap_used, unused_imports)]
 
 #[path = "../tests/desk/mod.rs"]
@@ -21,6 +28,7 @@ use desk::*;
 use nova_model::*;
 use serde_json::{Value, json};
 use std::{
+    collections::{BTreeMap, HashMap, HashSet},
     io::{BufRead, Write},
     path::Path,
     process::{Child, Command, ExitCode, Stdio},
@@ -176,6 +184,38 @@ impl Speaks {
     }
 }
 
+/// What a real one holds for itself alone after an hour of work, in MB: Claude Code 2.1, read from `smaps_rollup` on Linux. What its
+/// own file takes besides is there once for all of them.
+const HOLDS: usize = 150;
+
+/// The programs with tools that it is given, started and asked what they can do, as a real one does it.
+fn servers(args: &[String]) -> Vec<Child> {
+    let config = args.iter().position(|it| it == "--mcp-config").and_then(|at| args.get(at + 1));
+    let config: Value = config.and_then(|it| serde_json::from_str(it).ok()).unwrap_or_default();
+    let Some(all) = config["mcpServers"].as_object() else { return vec![] };
+    let starts = |it: &Value| {
+        let words = it["args"].as_array().into_iter().flatten().filter_map(Value::as_str);
+        // The value of what it is to know stands in its own environment already, under the same name.
+        let mut run = Command::new(it["command"].as_str()?);
+        let mut run = run.args(words).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().ok()?;
+        let mut asks = run.stdin.take()?;
+        for ask in [
+            json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                "clientInfo": {"name": "works", "version": "1"}}}),
+            json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+        ] {
+            writeln!(asks, "{ask}").ok()?;
+        }
+        let mut says = std::io::BufReader::new(run.stdout.take()?).lines();
+        says.by_ref().take(2).for_each(drop);
+        // It ends when nobody speaks with it any more, and that is when this program ends.
+        std::mem::forget((asks, says));
+        Some(run)
+    };
+    all.values().filter_map(starts).collect()
+}
+
 fn speaks(args: &[String]) {
     if args.first().is_some_and(|it| it == "auth") {
         return println!("{{\"loggedIn\": true, \"email\": \"someone@example.com\"}}");
@@ -186,6 +226,10 @@ fn speaks(args: &[String]) {
     if !args.iter().any(|it| it == "--input-format") {
         return println!("Pear");
     }
+    let holds = std::env::var("WORKS_HOLDS").ok().and_then(|it| it.parse().ok()).unwrap_or(0usize);
+    // Written, so it is there and not only promised.
+    let _holds = std::hint::black_box(vec![7u8; holds << 20]);
+    let _servers = if holds > 0 { servers(args) } else { vec![] };
     let (says, hears) = mpsc::channel::<(Value, u64, usize)>();
     std::thread::spawn(move || {
         let mut one = Speaks { message: 0, index: 0, call: 0, luck: std::process::id(), apart: true };
@@ -362,7 +406,7 @@ async fn begins(engine: &Path) -> Engine {
 /// One more session, and what it is to do.
 async fn session(w: &mut Window, space: WorkspaceId, name: String, words: &str) -> ThingId {
     let thing = ThingId::new();
-    let kind = Kind::Thread { pick: Some(Pick { agent: "claude".into(), model: Some("big".into()), effort: None }) };
+    let kind = Kind::Thread { pick: Some(big()) };
     w.ok(Act::Make { id: thing, workspace: space, kind, name: Some(name) }).await;
     w.say(thing, words).await;
     thing
@@ -419,6 +463,203 @@ async fn day(engine: &Path, seconds: u64) -> [f64; 3] {
     [first, last.max(most), rests]
 }
 
+/// A day that is the same each time. Minutes.
+struct Luck(u64);
+
+impl Luck {
+    fn of(&mut self, from: f64, to: f64) -> f64 {
+        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        from + (to - from) * (self.0 >> 33) as f64 / f64::from(1u32 << 31)
+    }
+}
+
+const AT_WORK: &str = "agents at work";
+const AT_REST: &str = "agents that rest";
+
+fn big() -> Pick {
+    Pick { agent: "claude".into(), model: Some("big".into()), effort: None }
+}
+
+/// What a program is, and what it holds for itself alone, in MB.
+type Kinds = BTreeMap<&'static str, (usize, f64)>;
+
+/// The engine and all below it.
+#[derive(Default)]
+struct Counts {
+    kinds: Kinds,
+    /// The programs of agents that are there, and how many seconds of a processor all of them took until now, with those that ended.
+    agents: Vec<u32>,
+    took: f64,
+}
+
+/// `works`: the sessions that are at work.
+#[cfg(target_os = "linux")]
+fn all_of(engine: u32, works: &HashSet<String>) -> Counts {
+    let read = |id: u32, what: &str| std::fs::read(format!("/proc/{id}/{what}")).unwrap_or_default();
+    let all = std::fs::read_dir("/proc").unwrap().filter_map(|it| it.ok()?.file_name().to_str()?.parse::<u32>().ok());
+    let stat = |id: u32| {
+        let all = String::from_utf8_lossy(&read(id, "stat")).into_owned();
+        let all: Vec<u64> =
+            all.rsplit(')').next()?.split_whitespace().skip(1).map(|it| it.parse().unwrap_or(0)).collect();
+        // Its own, and that of those it waited for.
+        Some((*all.first()? as u32, all.get(10..14)?.iter().sum::<u64>() as f64 / 100.0))
+    };
+    let stats: HashMap<u32, (u32, f64)> = all.filter_map(|id| Some((id, stat(id)?))).collect();
+    let parents: HashMap<u32, u32> = stats.iter().map(|(id, it)| (*id, it.0)).collect();
+    let mut counts = Counts::default();
+    for &id in parents.keys() {
+        let mut at = id;
+        while at != engine
+            && let Some(next) = parents.get(&at)
+        {
+            at = *next;
+        }
+        if at != engine {
+            continue;
+        }
+        let words = String::from_utf8_lossy(&read(id, "cmdline")).replace('\0', " ");
+        let env = String::from_utf8_lossy(&read(id, "environ")).into_owned();
+        let session = env.split('\0').find_map(|it| it.strip_prefix("NOVA_SESSION=")).unwrap_or_default();
+        let own = String::from_utf8_lossy(&read(id, "status")).into_owned();
+        let Some(own) = own.lines().find_map(|it| it.strip_prefix("RssAnon:")) else { continue };
+        let own = own.trim().trim_end_matches(" kB").parse::<f64>().unwrap_or(0.0) * 1024.0 / 1e6;
+        let rests = !works.contains(session);
+        let kind = match () {
+            () if id == engine => "the engine",
+            () if words.contains(" mcp ") && rests => "Nova's tools of an agent that rests",
+            () if words.contains(" mcp ") => "Nova's tools of an agent at work",
+            () if words.contains("--input-format") && rests => AT_REST,
+            () if words.contains("--input-format") => AT_WORK,
+            () => "what agents run, and all else",
+        };
+        if [AT_REST, AT_WORK].contains(&kind) {
+            counts.agents.push(id);
+        }
+        counts.took += stats[&id].1;
+        let sum = counts.kinds.entry(kind).or_default();
+        *sum = (sum.0 + 1, sum.1 + own);
+    }
+    counts
+}
+
+#[cfg(not(target_os = "linux"))]
+fn all_of(_: u32, _: &HashSet<String>) -> Counts {
+    panic!("this is counted on Linux");
+}
+
+/// One person and thirty sessions, so many minutes by the clock: what every program holds, on average and at most, and how many of the
+/// messages to an old session found its program there.
+async fn all(engine: &Path, minutes: u64) -> String {
+    let Engine { host, space, mut w, _dir, .. } = begins(engine).await;
+    let id = host.0[0].id();
+    let (mut luck, began, end) = (Luck(7), Instant::now(), Duration::from_secs(minutes * 60));
+    let slow: f64 = std::env::var("WORKS_SLOW").ok().and_then(|it| it.parse().ok()).unwrap_or(1.0);
+    // Each session, and how many messages it still gets. Those that wait for the person, the one that waits longest first.
+    let (mut made, mut left, mut waits) = (vec![], vec![], Vec::<usize>::new());
+    let (mut sum, mut most, mut looks, mut all_most) = (Kinds::new(), Kinds::new(), 0usize, 0.0f64);
+    let (mut shown, mut next, mut count) = (None::<ThingId>, Instant::now(), Instant::now());
+    let (mut found, mut old, mut at_work) = (0, 0, 0usize);
+    let (mut begun, mut took_all) = (HashSet::new(), 0.0);
+    let mut rests = HashMap::<usize, bool>::new();
+    while began.elapsed() < end {
+        w.wait(200).await;
+        for at in 0..made.len() {
+            let busy = w.busy(made[at]);
+            // It came to rest since the last look.
+            if !busy && rests.insert(at, true) == Some(false) {
+                waits.push(at);
+            }
+        }
+        if count <= Instant::now() {
+            count += Duration::from_secs(3);
+            let works: HashSet<_> = made.iter().filter(|it| w.busy(**it)).map(|it| it.to_string()).collect();
+            at_work += works.len();
+            looks += 1;
+            let now = all_of(id, &works);
+            all_most = all_most.max(now.kinds.values().map(|it| it.1).sum());
+            (begun, took_all) = (&begun | &now.agents.into_iter().collect(), now.took);
+            for (kind, (many, mb)) in now.kinds {
+                let all = sum.entry(kind).or_default();
+                *all = (all.0 + many, all.1 + mb);
+                let top = most.entry(kind).or_default();
+                *top = (top.0.max(many), top.1.max(mb));
+            }
+        }
+        if next > Instant::now() {
+            continue;
+        }
+        // Where nobody waits for them they begin another one, and never have more than ten in hand.
+        let busy = made.iter().filter(|it| w.busy(**it)).count();
+        let goes_on = !waits.is_empty() && (busy + waits.len() >= 10 || made.len() == 30 || luck.of(0.0, 1.0) < 0.7);
+        let at = if goes_on {
+            if luck.of(0.0, 1.0) < 0.3 { waits.pop().unwrap() } else { waits.remove(0) }
+        } else if made.len() < 30 && busy + waits.len() < 10 {
+            let thing = ThingId::new();
+            let kind = Kind::Thread { pick: Some(big()) };
+            w.ok(Act::Make { id: thing, workspace: space, kind, name: Some(format!("Part {}", made.len())) }).await;
+            made.push(thing);
+            left.push(luck.of(2.0, 6.0) as usize);
+            made.len() - 1
+        } else {
+            continue;
+        };
+        let thing = made[at];
+        if let Some(last) = shown.replace(thing).filter(|it| *it != thing) {
+            w.send(Up::Close { thing: last });
+        }
+        w.look_at(thing).await;
+        w.ok(Act::Seen { id: thing }).await;
+        // They read what it did, and write for a while: the window says so with the first letter.
+        w.wait((slow * luck.of(8.0, 30.0) * 1_000.0) as u64).await;
+        if left[at] > 0 {
+            if goes_on {
+                let there = all_of(id, &HashSet::from([thing.to_string()]));
+                old += 1;
+                found += there.kinds.get(AT_WORK).map_or(0, |it| it.0.min(1));
+            }
+            w.send(Up::Soon(Some(Soon { thing, workspace: space, pick: big() })));
+            w.wait((slow * luck.of(4.0, 10.0) * 1_000.0) as u64).await;
+        }
+        next = Instant::now() + Duration::from_secs_f64(slow * luck.of(3.0, 12.0));
+        if left[at] == 0 {
+            continue;
+        }
+        left[at] -= 1;
+        let steps = luck.of(1.0, 30.0) as usize;
+        w.say(
+            thing,
+            &format!("Read so many steps: {steps} and work for so many seconds: {}", luck.of(120.0, 540.0) as u64),
+        )
+        .await;
+        rests.insert(at, false);
+        // What a window keeps is not what is asked here.
+        w.items.clear();
+    }
+    let each = looks as f64;
+    let mut says =
+        format!("| Kind | Programs, on average | at most | MB, on average | at most |\n|---|---:|---:|---:|---:|\n");
+    for (kind, (many, mb)) in &sum {
+        let top = most[kind];
+        says += &format!("| {kind} | {:.1} | {} | {:.0} | {:.0} |\n", *many as f64 / each, top.0, mb / each, top.1);
+    }
+    let whole: f64 = sum.values().map(|it| it.1).sum();
+    says += &format!(
+        "| **all of it** | {:.1} | | **{:.0}** | {all_most:.0} |\n",
+        sum.values().map(|it| it.0).sum::<usize>() as f64 / each,
+        whole / each
+    );
+    says += &format!(
+        "{} sessions, {:.1} at work on average. For {found} of {old} messages to an old session its program was there with the first \
+         letter. {} programs of agents began, and all together took {took_all:.0} s of a processor",
+        made.len(),
+        at_work as f64 / each,
+        begun.len()
+    );
+    drop(host);
+    sleep(Duration::from_secs(1));
+    says
+}
+
 /// One such minute, and what the engine took of it: hundredths of one core.
 async fn minute(engine: &Path, seconds: u64, agents: usize) -> f64 {
     let Engine { host, space, mut w, _dir, .. } = begins(engine).await;
@@ -446,6 +687,10 @@ async fn minute(engine: &Path, seconds: u64, agents: usize) -> f64 {
     (now - was) / over * 100.0
 }
 
+fn number_of(n: usize, usual: u64) -> u64 {
+    std::env::args().nth(n).and_then(|it| it.parse().ok()).unwrap_or(usual)
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     if Path::new(&args[0]).file_stem().is_some_and(|it| it == "claude") {
@@ -453,7 +698,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let whole = args.get(1).is_some_and(|it| it == "day");
-    let number = |n: usize, usual| args.get(n).and_then(|it| it.parse().ok()).unwrap_or(usual);
+    let number = |n: usize, usual| number_of(n, usual);
     let (seconds, agents) = (number(1, 60), number(2, 6) as usize);
     let programs: Vec<_> = args.iter().skip(3).map(|it| std::path::absolute(it).unwrap()).collect();
     let rounds = std::env::var("WORKS_ROUNDS").ok().and_then(|it| it.parse().ok()).unwrap_or(1);
@@ -466,6 +711,28 @@ fn main() -> ExitCode {
                 program.display(),
                 rests - first
             );
+        }
+        return ExitCode::SUCCESS;
+    }
+    if args.get(1).is_some_and(|it| it == "all") {
+        if std::env::var_os("WORKS_HOLDS").is_none() {
+            // SAFETY: no other thread of this program reads it yet.
+            unsafe { std::env::set_var("WORKS_HOLDS", HOLDS.to_string()) };
+        }
+        // The same day at the same time, each on a thread of its own.
+        let days: Vec<_> = programs
+            .into_iter()
+            .map(|it| {
+                std::thread::spawn(move || {
+                    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+                    let says = runtime.block_on(all(&it, number_of(2, 60)));
+                    (it, says)
+                })
+            })
+            .collect();
+        for day in days {
+            let (program, says) = day.join().unwrap();
+            println!("\n{}\n\n{says}", program.display());
         }
         return ExitCode::SUCCESS;
     }

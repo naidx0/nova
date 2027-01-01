@@ -39,6 +39,20 @@ fn read() -> Read {
     }
 }
 
+/// As its agent wrote it, with a number behind what it has from a page, and a word that leads to one.
+const CITED: &str = "## The ferry to the island\n\nIt leaves every 20 minutes from the old pier. Grown-ups pay **6 euros**, children \
+    half of that [1](https://town.example/prices#adults). On Sundays the last one goes at eight in the evening, and the [harbour](https://harbour.example/ferry) \
+    says so too.\n\n- Bicycles have a place on the lower deck [2](https://boats.example/sunday).";
+
+/// With when each was read: so many minutes ago.
+fn read_then() -> Read {
+    let mut all = read();
+    for (page, ago) in all.pages.iter_mut().zip([5, 5, 64, 65, 65, 3_000]) {
+        page.at = crate::nova::now() - ago * 60_000;
+    }
+    all
+}
+
 /// So many, with names that no line has room for.
 fn many() -> Read {
     let long = "How the ferry to the island came to be what it is, told by those who built it and by those who go with it every day of the year";
@@ -227,6 +241,70 @@ fn one_press_shows_which_pages_and_one_more_what_could_not_be_read() {
     assert_eq!(s.all(".read-one").len(), 0);
 }
 
+/// "Proper citations on that when you expand as well is very important": the number of the answer, the title, the site, when it
+/// was read, and what the answer has from it. A press opens the page where the answer says.
+#[test]
+fn opened_each_page_has_its_number_its_time_and_the_sentence_that_rests_on_it() {
+    let mut s = answered(CITED, Some(read_then()));
+    let line = s.rect(s.one(".row-newest .told"));
+    s.press(".row-newest .read-pages");
+    leaves(&mut s);
+    s.run(600.0);
+    assert_eq!(s.each(".read-one .read-n"), ["1", "2", "3", "4"]);
+    assert_eq!(
+        s.each(".read-one .read-name"),
+        ["What it costs", "Boats on Sundays", "The ferry to the island", "sea.example/boats"]
+    );
+    assert_eq!(s.each(".read-one .read-site"), ["town.example", "boats.example", "harbour.example"]);
+    assert_eq!(
+        s.each(".read-one .read-when"),
+        ["1 h ago", "2 days ago", "5 min ago"],
+        "nobody knows when of the last one"
+    );
+    assert_eq!(
+        s.each(".read-one .read-says"),
+        [
+            "Grown-ups pay 6 euros, children half of that.",
+            "Bicycles have a place on the lower deck.",
+            "On Sundays the last one goes at eight in the evening, and the harbour says so too.",
+        ]
+    );
+    // The first one is as far under the line of the answer as one is from the next: from letters to letters.
+    let tops: Vec<_> = s.all(".read-one .read-name").into_iter().map(|it| s.rect(it)).collect();
+    let middle = |it: [f32; 4]| it[1] + it[3] / 2.0;
+    assert!((middle(tops[0]) - middle(line) - 24.0).abs() <= 1.0, "{line:?} {:?}", tops[0]);
+    let first = s.all(".read-one")[0];
+    s.press_with(first, PointerButton::Primary);
+    s.until("the page", |s| pages(s).iter().any(|it| it == "https://town.example/prices#adults"));
+}
+
+/// Without a sentence they are one line each, as far from each other as the first from the line over it.
+#[test]
+fn the_first_line_is_as_far_under_its_row_as_the_others_from_each_other() {
+    let mut s = answered(TEXT, Some(read()));
+    s.press(".row-newest .read-pages");
+    leaves(&mut s);
+    s.run(600.0);
+    let mut all = vec![s.one(".row-newest .told .read-pages")];
+    all.extend(s.all(".read-one .read-name"));
+    all.push(s.one(".read-rest"));
+    let middles: Vec<_> = all.into_iter().map(|it| s.rect(it)).map(|it| it[1] + it[3] / 2.0).collect();
+    let far: Vec<_> = middles.windows(2).map(|it| it[1] - it[0]).collect();
+    assert!(far.len() == 5 && far.iter().all(|it| (it - 24.0).abs() <= 0.6), "{far:?}");
+}
+
+/// A word of the answer that leads to the web has the small sign of its site before it, as soon as that is known.
+#[test]
+fn a_link_in_the_text_has_the_sign_of_its_site() {
+    let mut s = answered("Good.", None);
+    signs(&mut s, &SIGNS);
+    comes(&mut s, CITED, Some(read_then()));
+    s.run(300.0);
+    let sign = s.one(".row-newest .answer .link-to .link-pic");
+    assert!(s.window.ui.children(sign).is_empty(), "its own in place of the globe");
+    assert_eq!(s.rect(sign)[2], 14.0);
+}
+
 #[test]
 fn the_keys_alone_reach_the_list() {
     let mut s = answered(TEXT, Some(read()));
@@ -296,9 +374,11 @@ fn a_number_that_an_agent_wrote_for_a_page_is_small_and_leads_there() {
 #[ignore = "it makes pictures"]
 fn pictures_of_where_an_answer_comes_from() {
     let named = TEXT.replace("**6 euros**", "**6 euros** [1](https://town.example/prices)");
-    for (name, text, read) in
-        [("site", &*named, read()), ("hundred", "It was built by those who go with it every day.", many())]
-    {
+    for (name, text, read) in [
+        ("cited", CITED, read_then()),
+        ("site", &*named, read()),
+        ("hundred", "It was built by those who go with it every day.", many()),
+    ] {
         let mut s = super::tests::talk("say Good");
         s.until("it rests", |s| s.says(".answer").contains("Good") && s.window.nova.desk.running().is_empty());
         crate::nova::WALL.set(Some(60_000));

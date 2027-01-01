@@ -1,6 +1,10 @@
 //! Where a branch goes, asked as it was asked until now: one git for each question. Nova's answer has to be the same word for word.
 #![allow(clippy::unwrap_used)]
 
+#[path = "../examples/starts.rs"]
+#[allow(dead_code)]
+mod starts;
+
 use crate::world;
 
 use nova_changes::find;
@@ -135,6 +139,9 @@ fn same(w: &World, what: &str) {
 fn after_each(w: &World, lines: &[&[&str]]) {
     same(w, "at the beginning");
     for (n, line) in lines.iter().enumerate() {
+        // It was so for a while, and Nova has seen it: then it does not ask for the branches again.
+        starts::settles(&w.root);
+        _ = w.book.look(w.thing, Span::Folder, "");
         let _ = Asks(w).word(line);
         // A question in the old way is about 40 starts of git, and one takes long there. `rows.rs` compares all of it.
         if !cfg!(windows) || n % 6 == 0 || n + 1 == lines.len() {
@@ -153,6 +160,36 @@ const EMPTY: [&str; 4] = ["commit", "-q", "--allow-empty", "-m"];
 
 fn commit(words: &str) -> Vec<&str> {
     EMPTY.into_iter().chain([words]).collect()
+}
+
+/// A second work tree of a repository has names of its own.
+#[test]
+fn a_name_that_only_this_work_tree_has() {
+    let w = World::new();
+    far(&w, "origin");
+    w.git(&["push", "-q", "origin", "main"]);
+    let second = w.room.path().join("second");
+    w.git(&["worktree", "add", "-q", "-b", "worktree/a", &second.to_string_lossy()]);
+    let shelf = shelf(w.room.path(), None);
+    let second = World { book: shelf.book(&second).unwrap(), root: second, thing: w.thing, room: w.room };
+    after_each(&second, &[&["update-ref", "refs/worktree/a", "HEAD"], &["update-ref", "-d", "refs/worktree/a"]]);
+}
+
+/// Some disks count only whole seconds. What changed just now can change again, and its file looks as before.
+#[test]
+fn a_branch_that_changes_twice_in_one_moment() {
+    let w = World::new();
+    far(&w, "origin");
+    w.git(&["push", "-q", "origin", "main"]);
+    w.git(&commit("One"));
+    w.git(&commit("Two"));
+    let file = w.root.join(".git/refs/remotes/origin/main");
+    w.git(&["update-ref", "refs/remotes/origin/main", "HEAD~1"]);
+    let time = fs::metadata(&file).unwrap().modified().unwrap();
+    same(&w, "the first time");
+    w.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    fs::File::options().write(true).open(&file).unwrap().set_modified(time).unwrap();
+    same(&w, "the second time");
 }
 
 #[test]
@@ -186,7 +223,10 @@ fn a_branch_from_its_first_commit_to_its_last() {
         vec!["switch", "-q", "main"],
         commit("Beside it"),
         vec!["push", "-q", "origin", "main"],
+        // One that is made while another branch is chosen here.
+        vec!["tag", "feature/pay"],
         vec!["switch", "-q", "feature/pay"],
+        vec!["tag", "-d", "feature/pay"],
         vec!["merge", "-q", "--no-ff", "-m", "Both", "main"],
         vec!["checkout", "-q", "--detach"],
         vec!["switch", "-q", "feature/pay"],
@@ -231,6 +271,11 @@ fn the_place_that_the_settings_name() {
             &["remote", "set-head", "b/slash", "trunk"],
             &["symbolic-ref", "refs/remotes/b/slash/HEAD", "refs/remotes/b/slash/gone"],
             &["symbolic-ref", "refs/remotes/b/slash/HEAD", "refs/heads/main"],
+            // It is then where this folder stands, and that changes without any branch.
+            &["symbolic-ref", "refs/remotes/b/slash/HEAD", "HEAD"],
+            &["switch", "-q", "--detach", "HEAD~1"],
+            &["switch", "-q", "--detach", "work"],
+            &["switch", "-q", "work"],
             &["update-ref", "--no-deref", "refs/remotes/b/slash/HEAD", "HEAD"],
             &["update-ref", "-d", "refs/remotes/b/slash/main"],
             &["remote", "remove", "b/slash"],

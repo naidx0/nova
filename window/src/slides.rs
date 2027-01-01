@@ -97,7 +97,8 @@ fn six() -> Screen {
     s.window.ui.set_viewport(1100.0, 620.0, 2.0);
     s.window.rate.screen = 120.0;
     s.over_nothing();
-    s.run(600.0);
+    // What is left to set up is said two seconds after the start. That came into the new tab while something slid.
+    s.run(2600.0);
     // The time at the wall stands from here on. Where these tests take longer than a minute the six ages in the list got from
     // "now" to "1 min" while something slid, and were counted as laid out for that.
     WALL.set(Some(crate::nova::now()));
