@@ -1,7 +1,7 @@
 //! Offer one transport version at a time on a private endpoint.
 use super::*;
 use crate::control::Temporary;
-use iroh::{EndpointAddr, address_lookup::memory::MemoryLookup};
+use iroh::address_lookup::memory::MemoryLookup;
 use nova_link::{Door as _, Road as _};
 
 async fn device(book: &MemoryLookup) -> Device {
@@ -62,6 +62,21 @@ async fn only_a_paired_host_can_wake_a_waiting_window() {
     host.tells(window.id(), crate::wire::AWAKE).await.expect("paired knock");
     assert_eq!(awake.try_recv().expect("ready"), host.id());
     tokio::join!(host.close(), window.close());
+}
+
+/// Some routers give another port to each look at the address outside, two or three times a minute.
+#[test]
+fn another_port_alone_is_no_other_network() {
+    let id = SecretKey::generate().public();
+    let at = |all: &[&str]| {
+        all.iter().fold(EndpointAddr::new(id), |it, ip| it.with_ip_addr(ip.parse().expect("an address")))
+    };
+    let home = places(&at(&["192.168.1.7:4000", "203.0.113.9:5001"]));
+    assert_eq!(home, places(&at(&["203.0.113.9:61022", "192.168.1.7:4000"])));
+    assert_ne!(home, places(&at(&["192.168.1.7:4000"])));
+    assert_ne!(home, places(&at(&["192.168.1.7:4000", "198.51.100.4:5001"])));
+    let relay = "https://relay.example".parse().expect("a relay");
+    assert_ne!(home, places(&at(&["192.168.1.7:4000", "203.0.113.9:5001"]).with_relay_url(relay)));
 }
 
 /// The lid is shut, and with it the network goes or changes. Whoever said goodbye is not there before it is awake.

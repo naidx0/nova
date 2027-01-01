@@ -6,12 +6,13 @@ use crate::{
     wire::{self, ALPN, CONTINUE, OPEN, PAIR, READY, RESUME, SINGLE, gone},
 };
 use iroh::{
-    Endpoint, EndpointId, RelayMap, RelayMode, SecretKey, Watcher,
+    Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, SecretKey, TransportAddr, Watcher,
     endpoint::{Builder, Connection, IncomingAddr, RecvStream, RelayStatus, SendStream, Side, presets},
 };
 use nova_link::{Later, Stream};
 use nova_model::ThingId;
 use std::{
+    collections::BTreeSet,
     io,
     net::SocketAddr,
     pin::Pin,
@@ -74,6 +75,11 @@ impl Identity {
             awake: broadcast::channel(64).0,
         })
     }
+}
+
+/// Where this computer can be found, without the ports.
+fn places(addr: &EndpointAddr) -> BTreeSet<TransportAddr> {
+    addr.addrs.iter().cloned().collect()
 }
 
 impl Device {
@@ -334,7 +340,7 @@ impl Device {
     async fn reopen(&self, host: EndpointId) -> io::Result<Connection> {
         let mut anew = self.access.anew.subscribe();
         let mut network = self.endpoint.watch_addr();
-        let before = network.get();
+        let before = places(&network.get());
         let mut moved = false;
         loop {
             if self.access.astray(host) {
@@ -348,7 +354,7 @@ impl Device {
                         biased;
                         result = &mut attempt => return result,
                         Ok(id) = anew.recv() => if id == host { break },
-                        Ok(addr) = network.updated(), if !moved => if addr != before && !addr.addrs.is_empty() {
+                        Ok(addr) = network.updated(), if !moved => if places(&addr) != before && !addr.addrs.is_empty() {
                             moved = true;
                             break;
                         },
@@ -382,7 +388,7 @@ impl Device {
             let mut waiting = JoinSet::new();
             let mut known = JoinSet::new();
             let mut network = device.endpoint.watch_addr();
-            let mut before = network.get();
+            let mut before = places(&network.get());
             let mut relay = device.endpoint.home_relay_status();
             let stands = |all: &Vec<RelayStatus>| all.iter().any(RelayStatus::is_connected);
             // A line present when the door opened may have gone before this task got its first turn.
@@ -407,7 +413,7 @@ impl Device {
                     }
                     Some(_) = announcements.join_next(), if !announcements.is_empty() => {}
                     // Another network, or the same one again after the lid was closed. Without any there is nothing to ask.
-                    Ok(addr) = network.updated() => if std::mem::replace(&mut before, addr.clone()) != addr && !addr.addrs.is_empty() {
+                    Ok(addr) = network.updated() => if std::mem::replace(&mut before, places(&addr)) != places(&addr) && !addr.addrs.is_empty() {
                         let device = device.clone();
                         announcements.spawn(async move { timeout(ANSWERS, async { device.comes_back().await; Ok(()) }).await });
                     },
