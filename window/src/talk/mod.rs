@@ -176,6 +176,8 @@ const ONE: f32 = 24.0;
 /// So much under a line that was pressed is seen at the least: three lines of what it opened. And so much of a talk that holds
 /// its place.
 const SHOWS: f32 = 72.0;
+/// The air between a card that was opened again and the box.
+const CLEAR: f32 = 8.0;
 /// The air over the first thing in sight.
 const TOP: f32 = 12.0;
 /// Over so much of its upper edge the talk goes out of sight.
@@ -1493,8 +1495,10 @@ impl Area for Talk {
             let now = doc.rect(line).raw();
             // What it opens comes under it, however high that is, also when it is a part of what is held here. It goes up only when
             // not one line of that would be in sight, and then until there are three.
-            // What proves work stands at the very end, where nobody would see it open: that comes up as a whole.
-            let shows = proof::opened(doc, line).map(|it| it.max(SHOWS * part));
+            // What proves work stands at the very end, where nobody would see it open: that comes up as a whole. So does a card,
+            // which one answers: where there is no room for all of it, from its head on.
+            let card = doc.has_class(line, "ask-card").then(|| now.h - high + CLEAR * part);
+            let shows = proof::opened(doc, line).or(card).map(|it| it.max(SHOWS * part));
             let ends = rect.y + rect.h - dock * part - room - now.h.min(high);
             let hides = open(doc, line) && ends - stood < shows.unwrap_or(ONE * part);
             let least = (ends - shows.unwrap_or(SHOWS * part)).max(rect.y + TOP * part);

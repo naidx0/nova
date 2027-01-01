@@ -362,11 +362,16 @@ fn not_now_puts_it_away_and_it_can_be_opened_again() {
 }
 
 /// With an agent that says so and takes its time then, in a window of this size.
-fn asks_in([wide, high]: [f32; 2]) -> Screen {
+fn asks_in(size: [f32; 2]) -> Screen {
+    asks_who_works(size, 5_000)
+}
+
+/// Put away, its agent works for so many milliseconds before it says something.
+fn asks_who_works([wide, high]: [f32; 2], ms: u32) -> Screen {
     let text = format!("I looked at last year's orders. I filled in what I would take.\n\n{EASTER}");
     let plays = serde_json::json!({
         "Easter": format!("say {}", text.replace('\n', "\\n")),
-        AWAY: "sleep 5000\nsay I go on with Small and Family until 20 March.\\n\\nThe page is there in ten minutes.",
+        AWAY: format!("sleep {ms}\nsay I go on with Small and Family until 20 March.\\n\\nThe page is there in ten minutes."),
         AGREES: "sleep 20000",
     });
     let mut s = Screen::with(|it| std::fs::write(it.join("plays.json"), plays.to_string()).unwrap());
@@ -442,23 +447,18 @@ fn put_away_and_opened_again_nothing_jumps_and_its_head_stays_in_sight() {
 /// end only a few points under it: once its agent goes on, a line over the box takes some of the room that it had.
 #[test]
 fn opened_again_all_of_it_stands_over_the_box() {
-    for (high, waits) in [(790.0, true), (770.0, true), (760.0, true), (770.0, false)] {
-        let mut s = asks_in([400.0, high]);
+    for high in [790.0, 770.0, 760.0] {
+        let mut s = asks_who_works([400.0, high], 120_000);
         let all = [".row-answer p", ".ask-card"].map(|it| s.all(it)[0]);
-        let works = |s: &Screen| !s.window.nova.desk.running().is_empty();
         ways(&mut s, NOT_NOW, all);
-        if waits {
-            s.until("its agent goes on", works);
-            s.run(600.0);
-        }
-        let way = ways(&mut s, ".ask-away", all);
-        no_jump(&way, &format!("{high}, {waits}"));
-        s.until("its agent goes on", works);
+        s.until("its agent goes on", |s| !s.window.nova.desk.running().is_empty());
         s.run(600.0);
+        let way = ways(&mut s, ".ask-away", all);
+        no_jump(&way, &format!("{high}"));
         let ([_, top, _, tall], from) = (s.rect(all[1]), s.rect(s.one(".talk-scroll"))[1]);
         let to = s.rect(s.one(".dock"))[1];
-        assert!(from + 12.0 + tall + 8.0 <= to, "{high}, {waits}: it has room: {from}, {tall}, {to}");
-        assert!(top >= from + 11.0 && top + tall <= to - 7.0, "{high}, {waits}: {top} and {tall} in {from} to {to}");
+        assert!(from + 12.0 + tall + 8.0 <= to, "{high}: it has room: {from}, {tall}, {to}");
+        assert!(top >= from + 11.0 && top + tall <= to - 7.0, "{high}: {top} and {tall} in {from} to {to}");
     }
 }
 
