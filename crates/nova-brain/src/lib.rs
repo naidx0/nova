@@ -33,6 +33,7 @@ pub use rusqlite::{Error, ErrorCode as Code};
 use std::{
     borrow::Cow,
     cell::OnceCell,
+    cmp::Reverse,
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
@@ -1636,7 +1637,26 @@ impl Brain {
             format!("{with} {select} WHERE {filter} ORDER BY {order} LIMIT ?")
         };
         let who = ", h.mine, (SELECT name FROM people WHERE id = h.person)";
+        // All that came, from everywhere: who waits, and then what is new or was read. Each of the three lies by its time in an
+        // index, so a page of it is read and not all there is, to be put in order. What is chosen by more than that can be rare.
+        let all =
+            Look { count: look.count, days: look.days.clone(), keep: look.keep, bare: look.bare, ..Look::default() };
         let mut talks = match &hits {
+            None if *look == all => {
+                let of = |which: &str, index: &str| {
+                    let select = TALK.replace(" FROM talks t", &format!(" FROM talks t INDEXED BY {index}"));
+                    let sql = format!("{select} WHERE {which} AND {filter} ORDER BY t.at DESC, t.stand, t.id LIMIT ?");
+                    ask(&sql, [fit.clone(), vec![most.clone()]].concat())
+                };
+                let mut talks = of("t.waits = 1", "talks_waits")?;
+                if talks.len() <= count {
+                    let mut more = of("t.waits = 0 AND t.stand = 0", "talks_stand")?;
+                    more.extend(of("t.waits = 0 AND t.stand = 1", "talks_stand")?);
+                    more.sort_by_key(|it| Reverse(it.at));
+                    talks.extend(more);
+                }
+                talks
+            }
             None => ask(&list("", " FROM talks t"), [fit, vec![most]].concat())?,
             Some(Hits { common: Some(common), mine, .. }) => {
                 let from = format!("{who} FROM entries h CROSS JOIN talks t ON t.id = h.talk");
