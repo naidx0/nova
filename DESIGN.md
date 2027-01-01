@@ -135,6 +135,10 @@ A row says whose it is in `stands` ([rows.rs](window/src/talk/rows.rs)), and its
 
 [beat.md](window/src/talk/beat.md) has every line of a long talk with its edge and its distances at 480, 860 and 1440, and `talk::beat_tests` compares.
 
+## A new tab
+
+`Ctrl+T` opens one, and the plus says so. In the empty half of a split stands `New tab` with a key of its own, `Alt+T`, which makes a whole new tab of that half. Beside a talk that stands there already the same key puts a new tab in its place, and the talk is a tab of its own again. On a Mac these are Command T and Control T. Ctrl with Alt is no key of Nova on Windows: many keyboards write letters with it.
+
 ## Memory
 
 What Nova knows is shown in three ways, and a switch beside the field turns them: "Picture", "Words" and "Use". There is no color on any of them.

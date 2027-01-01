@@ -99,4 +99,9 @@
 .lasts[aria-label="Go on with"] { --goes-rests: var(--words2); }
 /* The open tabs over the box of a half. Of many the rest rolls. */
 .open-here { padding: 0 0 16px; }
+.open-here-head { display: flex; align-items: center; }
+.open-here-head > .head { flex: 1; width: auto; min-width: 0; }
+/* The other thing that can come here. Its key stands on the edge on which the times of the lines end. */
+.open-here-new { flex: none; margin-right: 2px; padding: 0 7px 0 10px; color: var(--words2); }
+.open-here-new:hover { color: var(--words); }
 .open-here-rows { max-height: 360px; overflow-y: auto; scrollbar-width: none; }
