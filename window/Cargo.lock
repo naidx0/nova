@@ -3948,6 +3948,7 @@ dependencies = [
 name = "nova-road"
 version = "0.0.12"
 dependencies = [
+ "argon2",
  "iroh",
  "js-sys",
  "n0-future",
