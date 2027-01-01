@@ -380,18 +380,7 @@ fn no_sign_is_missing_on_the_screen_while_they_go_to_the_system_and_come_back() 
     let Some(mut it) = Real::new(1.0) else { return };
     // The one in the tab is nearly as bright all the time. The one in the talk goes from dark to bright by itself.
     let signs = it.places().into_iter().filter(|it| it.1.contains("glyph")).map(|it| it.2);
-    let [x, y, w, h] = signs.min_by_key(|it| it[1]).expect("a sign");
-    let ends = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let end = ends.clone();
-    let watches = std::thread::spawn(move || {
-        let mut all = vec![];
-        while !end.load(std::sync::atomic::Ordering::Relaxed) {
-            let dots = screen([x, y, w, h]);
-            let ground = dots[0].map(f64::from);
-            all.push((clock(), dots.iter().map(|it| (f64::from(it[0]) - ground[0]).abs()).sum::<f64>()));
-        }
-        all
-    });
+    let ends = watches(signs.min_by_key(|it| it[1]).expect("a sign"));
     it.lives(1600);
     let (mut turns, mut when) = (0, vec![]);
     for _ in 0..12 {
@@ -404,12 +393,8 @@ fn no_sign_is_missing_on_the_screen_while_they_go_to_the_system_and_come_back() 
         it.lives(400);
         turns += usize::from(ours && !it.places().is_empty());
     }
-    ends.store(true, std::sync::atomic::Ordering::Relaxed);
-    let all = watches.join().unwrap();
-    let mut sorted: Vec<_> = all.iter().map(|it| it.1).collect();
-    sorted.sort_by(f64::total_cmp);
-    let middle = sorted[sorted.len() / 2];
-    let (least, most) = (sorted[0] / middle, sorted[sorted.len() - 1] / middle);
+    let all = ends();
+    let [least, middle, most] = lights(&all);
     let mut told = format!(
         "{} looks at the screen, {turns} times there and back: from {least:.2} to {most:.2} of the usual light\n",
         all.len()
@@ -422,6 +407,130 @@ fn no_sign_is_missing_on_the_screen_while_they_go_to_the_system_and_come_back() 
     notes("there-and-back", &told);
     assert!(turns >= 10, "{told}");
     assert!(least > 0.8 && most < 1.2, "{told}");
+}
+
+/// Looks at this place of the screen again and again, until what it gives is called: when each look was, and how much light lay
+/// there on the ground of its first dot.
+fn watches([x, y, w, h]: [i32; 4]) -> impl FnOnce() -> Vec<(f64, f64)> {
+    let ends = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let end = ends.clone();
+    let looks = std::thread::spawn(move || {
+        let mut all = vec![];
+        while !end.load(std::sync::atomic::Ordering::Relaxed) {
+            let dots = screen([x, y, w, h]);
+            let ground = f64::from(dots[0][0]);
+            all.push((clock(), dots.iter().map(|it| (f64::from(it[0]) - ground).abs()).sum::<f64>()));
+        }
+        all
+    });
+    move || {
+        ends.store(true, std::sync::atomic::Ordering::Relaxed);
+        looks.join().unwrap()
+    }
+}
+
+/// The light that is usual, between how many times of it at least and at most.
+fn lights(all: &[(f64, f64)]) -> [f64; 3] {
+    let mut sorted: Vec<_> = all.iter().map(|it| it.1).collect();
+    sorted.sort_by(f64::total_cmp);
+    let middle = sorted[sorted.len() / 2];
+    [sorted[0] / middle, middle, sorted[sorted.len() - 1] / middle]
+}
+
+/// A list over all else with nothing in it but the sign of an agent at work, and room for that to go up and down.
+fn one_in_a_list(s: &mut Screen) {
+    let doc = &mut s.window.ui;
+    let (body, list, row) = (doc.body(), doc.create(stencil_ui::Tag::Div), doc.create(stencil_ui::Tag::Div));
+    doc.append(body, list);
+    doc.append(list, row);
+    doc.add_class(list, "one-in-a-list");
+    let place = "position: fixed; left: 300px; top: 100px; width: 200px; height: 400px; overflow-y: auto";
+    doc.set_style(list, format!("{place}; background: #202020; z-index: 99999"));
+    doc.set_style(row, "display: flex; box-sizing: border-box; height: 1200px; padding: 300px 0 0 60px");
+    crate::signs::ring(doc, row, false);
+}
+
+/// The system plays a sign, and the list in which that stands goes on: by itself, and under a hand that turns the wheel. In every
+/// look at the screen the sign is there, where it was or where it goes. By itself it is there once. Under a hand the picture
+/// does not wait for the system, so for a moment it may be there twice.
+#[test]
+fn a_sign_that_moves_on_is_never_missing_on_the_screen() {
+    let Some(mut it) = Real::with(1.0, one_in_a_list) else { return };
+    let list = it.s.one(".one-in-a-list");
+    it.s.window.ui.set_scroll(list, 0.0, 100.0);
+    it.lives(1000);
+    let [x, _, w, _] = it.places().first().expect("the system has it").2;
+    let ends = watches([x, 110, w, 380]);
+    it.lives(600);
+    // How far in each picture, in how many of them, and whether a hand does it.
+    let ways = [
+        ("by itself, 24 dots", 24.0, 1, false),
+        ("by itself, 4 dots", 4.0, 1, false),
+        ("glides by itself", 4.0, 6, false),
+        ("the wheel, 24 dots", 24.0, 1, true),
+        ("the wheel, 4 dots", 4.0, 1, true),
+        ("the wheel goes on", 24.0, 4, true),
+    ];
+    let (mut when, mut turns) = (vec![], 0);
+    for n in 0..8 * ways.len() {
+        let (what, by, pictures, hand) = ways[n / 8];
+        let waits = clock();
+        while it.places().is_empty() && clock() - waits < 3.0 {
+            it.lives(30);
+        }
+        // All that was there for its way to the system is gone again.
+        it.lives(150);
+        let had = !it.places().is_empty();
+        when.push((what, clock()));
+        for _ in 0..pictures {
+            let by = if n % 2 == 0 { by } else { -by };
+            if hand {
+                let (x, y) = it.s.middle(list);
+                let (phase, mods) = (stencil_ui::ScrollPhase::default(), stencil_ui::Modifiers::default());
+                let turn = stencil_ui::InputEvent::Wheel {
+                    x,
+                    y,
+                    dx: 0.0,
+                    dy: by,
+                    precise: true,
+                    phase,
+                    momentum: phase,
+                    mods,
+                };
+                it.s.does(turn);
+            } else {
+                let at = it.s.window.ui.node(list).scroll.y;
+                it.s.window.ui.set_scroll(list, 0.0, at + by);
+            }
+            it.lives(12);
+        }
+        turns += usize::from(had && it.places().is_empty());
+        it.lives(120);
+    }
+    let all = ends();
+    let [_, middle, _] = lights(&all);
+    let (mut told, mut wrong) = (format!("{} looks at the screen, {turns} times it came home\n", all.len()), vec![]);
+    for (what, _, _, hand) in ways {
+        let of = |at: f64| when.iter().rfind(|it| it.1 <= at).filter(|it| it.0 == what).map(|it| (at - it.1) * 1000.0);
+        let its: Vec<_> = all.iter().filter_map(|(at, light)| Some((of(*at)?, light / middle))).collect();
+        let (least, most) = its.iter().fold((f64::MAX, 0.0_f64), |(a, b), it| (a.min(it.1), b.max(it.1)));
+        let at = |twice: bool| {
+            let all = its.iter().filter(|it| if twice { it.1 > 1.2 } else { it.1 < 0.8 });
+            all.map(|it| it.0.round()).collect::<Vec<_>>()
+        };
+        let (none, twice) = (at(false), at(true));
+        told += &format!(
+            "{what}: {} looks, {least:.2} to {most:.2} of the usual light; not there {none:?}, twice {twice:?} ms after it\n",
+            its.len()
+        );
+        if !none.is_empty() || !hand && !twice.is_empty() && !what.starts_with("glides") {
+            wrong.push(what);
+        }
+    }
+    println!("{told}");
+    notes("moves-on", &told);
+    assert!(turns >= 40, "{told}");
+    assert!(wrong.is_empty(), "{wrong:?}\n{told}");
 }
 
 /// Seconds that all processors together were busy so far, and those of this program.
