@@ -111,6 +111,16 @@ fn a_page_of_an_agent_asks_before_it_goes() {
         }
         w.pages.close(its);
     }
+    // A window that the page opens has the sign-in of the page until it is known where it goes.
+    let its = w.open_as(ACCOUNT, &ways);
+    w.clear();
+    w.run(its, "press(\"In a window\")");
+    w.wait(Duration::from_secs(3));
+    let by = asked(&there, "window");
+    if by != ["nobody"] {
+        wrong.push(format!("window: asked by {by:?}, {:?}", w.news.borrow()));
+    }
+    w.pages.close(its);
     // The other way: from where it is nobody to where it may be the person.
     let its = w.opens(ACCOUNT, &format!("http://localhost:{}/one", w.site.port));
     let to = w.site.at("/asked-by?back");
