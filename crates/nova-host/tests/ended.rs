@@ -341,9 +341,8 @@ async fn what_an_agent_ran_from_the_store_of_windows_ends_with_the_engine_or_whe
         all.push(id);
         let began = lives(id);
         if leaves {
-            let me = std::env::current_exe().unwrap();
-            let mut asks = crate::leave::Asks::of(&work.folder(), &me).await;
-            asks.say(&me, true);
+            // At rest it goes at once for another version, and any other program will do for that.
+            let mut asks = crate::leave::Asks::of(&work.folder(), Path::new(&file)).await;
             asks.until(Stays::Leaves).await;
             work.engine.wait().unwrap();
         } else {
