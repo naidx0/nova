@@ -82,6 +82,11 @@ impl Gh for PretendGh {
                 _ => said(0, "Logged in to github.com account someone (keyring)", ""),
             };
         }
+        if args[..2] == ["auth", "logout"] {
+            all["does"] = "out".into();
+            self.write(&all, &args.join(" "));
+            return said(0, "", "Logged out of github.com account someone");
+        }
         if does == "out" {
             return said(4, "", "To get started with GitHub CLI, please run: gh auth login");
         }

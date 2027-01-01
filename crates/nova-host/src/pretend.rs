@@ -61,6 +61,8 @@
 //! one, by the names in `Can`, and with `"holds": false` it cannot be told to ask or only to read. Without a version it is not there. One that hangs answers once
 //! the file no longer says so, and the log says `hangs` when somebody began to wait for it. One that talks says who is signed in and its models only in a talk, and the log says
 //! `opens <name>` for each that was opened only to hear that. With `"accounts": false` it can have no further sign-in. Work they do as this one does.
+//! The log says `signs out <name>` when Nova ran the command for that, and with `"leaves": "never"` it says that it did and stays in, with
+//! `"fails"` it cannot.
 //!
 //! With a folder `accounts` beside the log the person can have several sign-ins at each of them. Somebody is signed in to a
 //! further one while there is a file `in` in its folder, and the log says `home <folder>` at each start.
@@ -221,6 +223,12 @@ impl Agent for Another {
         Help { sign_in: self.types("touch", "New-Item"), sign_out: self.types("rm", "Remove-Item"), ..Help::default() }
     }
 
+    fn signs_out(&self) -> Later<'_, bool> {
+        let name = self.home.file_name().unwrap_or_default().display();
+        Log(self.works.log.clone()).note(&format!("signs out {name}"));
+        Box::pin(async { fs::remove_file(self.home.join("in")).is_ok() })
+    }
+
     fn start(&self, start: Start) -> Later<'_, Session> {
         Log(self.works.log.clone()).note(&format!("home {}", self.home.file_name().unwrap_or_default().display()));
         self.works.starts(start, !self.is_in())
@@ -373,6 +381,20 @@ impl Agent for MadeUp {
         let own = own["sign_in"].as_str().and_then(|it| Some(format!("{}logout", it.strip_suffix("login")?)));
         let sign_out = leaves.then(|| own.unwrap_or_else(|| "echo Goodbye".into()));
         Help { sign_in: Some("echo Welcome".into()), sign_out, no_model, ..Help::default() }
+    }
+
+    fn signs_out(&self) -> Later<'_, bool> {
+        Log(self.works.log.clone()).note(&format!("signs out {}", self.name));
+        let mut all = made_up(&self.file);
+        let mut left = false;
+        for it in all.iter_mut().filter(|it| it["name"] == *self.name && it["leaves"] != "fails") {
+            it["signed_in"] = (it["leaves"] == "never").into();
+            left = true;
+        }
+        // Whoever reads it meanwhile finds all of it.
+        let part = self.file.with_file_name("agents.part");
+        let wrote = fs::write(&part, json!(all).to_string()).and_then(|()| fs::rename(part, &self.file));
+        Box::pin(async move { left && wrote.is_ok() })
     }
 
     fn waits_unseen(&self) -> bool {

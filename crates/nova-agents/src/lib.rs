@@ -230,6 +230,13 @@ pub trait Agent: Send + Sync {
     fn help(&self) -> Help {
         Help::default()
     }
+
+    /// Runs what `help` says for signing out. True: its program says that it did. Nobody hears what else it says, for that can
+    /// name the account.
+    fn signs_out(&self) -> Later<'_, bool> {
+        Box::pin(async { false })
+    }
+
     /// One answer in words to one question, with nothing to act with: no tools, no files, nothing kept. An agent that
     /// cannot promise that says nothing.
     fn think(&self, _question: String) -> Later<'_, Option<String>> {
