@@ -352,17 +352,17 @@ fn answers_go_into_the_index_together() {
     let id = thing.id;
     store.write(Keep::Soon, |w| w.put_thing(thing)).unwrap();
     let mut all = vec![];
-    for n in 1..=320 {
+    for n in 1..=240 {
         let body = Body::Words { text: format!("Part {n} is done, and its test is green."), done: true };
         store.write(Keep::Soon, |w| w.add(id, ItemId::new(), None, body)).unwrap();
         pages(&store);
         store.indexes(crate::PAGE).unwrap();
         let wrote = pages(&store);
-        assert_eq!(wrote > 0, n % 16 == 0, "{wrote} pages after {n}");
+        assert_eq!(wrote > 0, n % 12 == 0, "{wrote} pages after {n}");
         all.extend((wrote > 0).then_some(wrote));
     }
     all.sort_unstable();
-    assert!(all.len() == 20 && all[10] <= 10, "for sixteen: {all:?}");
+    assert!(all.len() == 20 && all[10] <= 10, "for twelve: {all:?}");
     let body = Body::Words { text: "This one is long. ".repeat(300), done: true };
     store.write(Keep::Soon, |w| w.add(id, ItemId::new(), None, body)).unwrap();
     pages(&store);
@@ -380,7 +380,7 @@ fn what_waits_for_the_index_stays_in_one_page_of_the_file() {
     let id = thing.id;
     store.write(Keep::Soon, |w| w.put_thing(thing)).unwrap();
     for n in 0..1_200 {
-        // Of every length, one after the other and in a colourful row, up to more than two of these pages.
+        // Of every length, one after the other and then mixed, up to more than these pages hold.
         let length = if n < 600 { n * 17 } else { n * 7_919 % 5_000 };
         let body = Body::Words { text: "a".repeat(length), done: true };
         store.write(Keep::Soon, |w| w.add(id, ItemId::new(), None, body)).unwrap();

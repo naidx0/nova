@@ -408,7 +408,7 @@ async fn killed_at_any_moment_nothing_is_lost_or_sent_twice() {
 }
 
 /// What a window was told is on the disk. So whoever looks for it finds it at once, however far it was on its way into the index:
-/// ten of these fill a page of that.
+/// seven of these go in together.
 #[tokio::test]
 async fn killed_at_any_moment_what_was_told_is_found_at_once() {
     let (folder, mut host, mut w, _) = desk().await;
