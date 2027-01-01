@@ -677,8 +677,8 @@ impl Page {
         let some = self.at.is_none() && !self.reading();
         let may = !asks && !self.had && !self.through.waits_back();
         self.first = stays.or_else(|| lines.keys.first().copied().filter(|_| may)).filter(|_| some);
-        // As long as the list is on its way another one can come first.
-        self.had |= d.is_all_looked() && (self.first.is_some() || asks || !some);
+        // Also while more is on its way: whoever sees a line under the keys must not clear another one when it goes.
+        self.had |= d.came().shows_looked() && (self.first.is_some() || asks || !some);
     }
 
     /// The keys are at this line. `reads`: and it is read beside the table.
