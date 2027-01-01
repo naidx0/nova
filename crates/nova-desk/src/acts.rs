@@ -97,6 +97,9 @@ pub(crate) struct Slip {
     pub h: usize,
 }
 
+/// The numbers of an answer that the person changed are kept beside its cards, as if they were this one.
+pub const IN_NUMBERS: usize = 1_000;
+
 /// What was given to a card and came back, as it was sent. The window reads it among what is filled into that card, and puts
 /// it into the fields as soon as it draws them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -106,7 +109,8 @@ pub struct CameBack {
 }
 
 impl CameBack {
-    fn in_card(&self) -> String {
+    /// As a card of an answer holds it.
+    pub fn in_card(&self) -> String {
         serde_json::json!({ "came": self }).to_string()
     }
 }
@@ -358,6 +362,7 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Say { text, files, pick, .. }, Row::Thing(thing)) => {
             thing.settled = false;
             thing.touched = thing.touched.max(at);
+            thing.moment = thing.moment.max(Some(at));
             if thing.name == words::NEW_THREAD {
                 thing.called_after(text, files);
             }
@@ -430,6 +435,10 @@ impl Desk {
         let cards = &mut self.slip(thing).cards;
         cards.retain(|it| (it.0, it.1) != (item, nth));
         cards.extend(is.map(|is| (item, nth, is)));
+        // The round arrow of an empty box is not white beside the button there.
+        if nth == IN_NUMBERS {
+            self.show(Show::Box(thing));
+        }
     }
 
     /// The same from a box, which knows where the caret stood after it.
@@ -1006,7 +1015,10 @@ impl Desk {
     fn back_to(&mut self, (thing, item): (ThingId, ItemId), said: &str, files: &[String], chosen: &[Chosen]) {
         if self.draws_cards
             && let Some(back) = Back::read(said)
-            && let Some((row, nth, _)) = self.form_of(thing, item, &back)
+            && let Some((row, nth)) = self
+                .form_of(thing, item, &back)
+                .map(|it| (it.0, it.1))
+                .or_else(|| Some((self.sums_of(thing, item, &back)?, IN_NUMBERS)))
         {
             // It is written down here, because the card can stand where nobody drew it. "Not now" gave nothing to it.
             if !back.not_now {
@@ -1614,6 +1626,7 @@ impl Desk {
     pub fn pin(&mut self, id: ThingId, pinned: bool) {
         if !self.host_of(id.0).is_some_and(|h| self.hosts[h].room()) {
             self.act(id.0, Act::Pin { id, pinned });
+            self.groups.put.insert(id);
             if pinned {
                 self.keep_tab(View::Thing(id));
             }
@@ -1728,6 +1741,10 @@ impl Desk {
     pub(crate) fn press_settle(&mut self, id: ThingId, settled: bool) {
         let at = settled.then(|| self.settles_at());
         self.act(id.0, Act::Settle { id, settled, at });
+        // One that comes back has its place again.
+        if !settled {
+            self.groups.put.insert(id);
+        }
     }
 
     /// Changes to the session itself, separate from messages and the draft.
@@ -2283,7 +2300,8 @@ impl Desk {
             let shown = &self.rows;
             let mut row = self.under.entry(about).or_insert_with(|| shown.get(&about).map(|r| r.row.clone())).clone();
             for sending in self.slips.get(&about).into_iter().flat_map(Slip::waits) {
-                row = apply(&sending.act, row, sending.at);
+                // All times in the row are by the clock of its computer.
+                row = apply(&sending.act, row, sending.at + self.hosts[h].fast);
             }
             // It asked more than this one thing, and goes on asking when this is answered.
             let answers = |slip: &Slip| slip.waits().any(|it| matches!(it.act, Act::Answer { .. }));

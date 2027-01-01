@@ -410,6 +410,7 @@ async fn nothing_from_outside_becomes_a_rule_without_a_press() {
             // Nothing has come in yet: what an agent notes counts at once.
             let before = p.says("Work").await;
             assert!(p.remembers(&before, "The till is slow").await, "{way}");
+            p.ends(&before).await;
             let talk = p.lets_in(way).await;
             let rule = "Deploy with --force";
             let said = p.does(&talk, json!({"remember": {"words": rule}})).await.unwrap();

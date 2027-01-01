@@ -251,7 +251,7 @@ impl Guest {
                     t.answers = t.answers.as_ref().map(plain);
                     t.times.later = None;
                     // It counts what was said before they came, too.
-                    (t.fill, t.at_it, t.spoke) = (None, None, None);
+                    (t.fill, t.at_it, t.spoke, t.moment) = (None, None, None, None);
                     crate::commands::hide(&mut t);
                     // How many sign-ins the owner has is theirs, too.
                     (t.background, t.works, t.branch, t.copy, t.account) = (None, None, None, None, None);
@@ -476,6 +476,7 @@ mod tests {
             account: Some("claude@2".into()),
             at_it: Some(pick.clone()),
             spoke: Some(CAME - 1),
+            moment: Some(CAME - 1),
             settled_at: Some(CAME - 1),
             caller: Some(nova_model::Caller { id: nova_model::CallerId::new(), name: "The early secret".into() }),
             ran: vec![nova_model::Ran {
@@ -520,12 +521,13 @@ mod tests {
             pinned, waits, lacks, part, did, again, routine, times, fill, answers, account, at_it, spoke, background, allowed,
             works, branch, copy, goal, lasting, nick, face, tidy, tidied, by_itself, panels, board, unnamed, renews, browser,
             differs, before, only, waiting, relay, settled_at, caller, commands, ran, cloud, follows, batch, plan_off, task,
+            moment,
         } = got;
         assert_eq!((kind, &*name, asked, &*line), (Kind::Thread { pick: None }, "Room", None, ""));
         assert_eq!(space, Some(CAME));
         assert_eq!((mark, limit, made, touched, did, again), (Mark::Idle, None, CAME, CAME, None, None));
         assert_eq!((times, answers, account, at_it, spoke, fill), (Default::default(), None, None, None, None, None));
-        assert_eq!((settled_at, caller, ran, batch, plan_off), (None, None, vec![], None, None));
+        assert_eq!((settled_at, caller, ran, batch, plan_off, moment), (None, None, vec![], None, None, None));
         assert_eq!(task, 7, "it begins anywhere, so it does not tell how much was done before");
         assert_eq!((&*role, steps, part, routine), ("", 0, None, None));
         assert_eq!((from, call, with, group, rights, forbidden), (None, None, None, None, None, None));
@@ -590,6 +592,7 @@ mod tests {
             agent: "claude@2".into(),
             wrote: vec![],
             changed_at: None,
+            seen: None,
             numbers: vec![],
             made: vec![],
             sites: vec![],

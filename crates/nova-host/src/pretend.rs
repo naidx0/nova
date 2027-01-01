@@ -46,8 +46,8 @@
 //! Given a goal it plays the file `goal` beside the log: what stands before the first line `---` to say which command decides
 //! it, and at each turn that Nova gives it one more part. The last part stays the last.
 //!
-//! Nova itself makes a routine of a sentence with a time in it. A run that was cut off says only that it goes on, when it
-//! had begun, or plays the next line of `left` if there is one.
+//! Nova itself makes a routine of a sentence with a time in it. One that was cut off says only that it went on, when it had
+//! begun, or plays the file `goes-on` beside the log.
 //!
 //! A file `plays.json` beside the log says what it does at a sentence of a person, `{"Are we open on Sundays?": "say Yes."}`,
 //! so that a picture shows what people say and not the script behind it. Said into its turn, it says what a `say` there has.
@@ -75,7 +75,7 @@
 //! `gullible` beside the log it does what the thing itself says, as the worst agent would.
 
 use crate::{
-    Keys, Limits, Options,
+    Keys, Limits, Options, again,
     copies::CLASH,
     decisions::{GitHub, Pages, PretendGh},
     errands::{AT, NOBODY, WRITTEN},
@@ -832,6 +832,7 @@ pub fn fill(all: &mut Options, quick: bool) {
             servers: Patience { start: 2_000, silent: 2_500 },
             check: ms(1_000),
             place: ms(1_000),
+            undo: ms(600),
             ..all.limits
         };
     }
@@ -1128,7 +1129,7 @@ impl Talk {
             } else {
                 self.waits.remove(0)
             };
-            let (cut_off, before) = (text.starts_with(CUT_OFF), self.log.read());
+            let (cut_off, before) = ([CUT_OFF, again::GOES_ON].iter().any(|it| text.starts_with(it)), self.log.read());
             self.log.note(&format!("say {text}"));
             // A step of a plan has an id of its own, whoever does it.
             let step = text.split_once(STEP).filter(|(before, _)| before.is_empty() || cut_off);
@@ -1153,7 +1154,7 @@ impl Talk {
             // What it had heard before it was cut off it remembers, as the real ones do.
             let began = format!("began {me}");
             if cut_off && (me.is_empty() || before.lines().any(|line| line == began)) {
-                text = if self.log.has_left() { self.log.left() } else { "say I went on".into() };
+                text = fs::read_to_string(self.log.0.with_file_name("goes-on")).unwrap_or("say I went on".into());
             } else if !me.is_empty() {
                 self.log.note(&began);
             }
@@ -1383,9 +1384,11 @@ impl Talk {
                     // `choose Where to? Here: free, There`, or only what there is.
                     let (asks, rest) = match rest.split_once("? ") {
                         Some((asks, rest)) => (format!("{asks}?"), rest),
+                        // Nothing to choose from: one answers in words.
+                        None if rest.ends_with('?') => (rest.to_owned(), ""),
                         None => ("Which one?".into(), rest),
                     };
-                    let options = rest.split(", ").map(choice).collect();
+                    let options = rest.split(", ").filter(|it| !it.is_empty()).map(choice).collect();
                     let kind = AskKind::Choice { options, many: false, free: step != "choose" };
                     if step == "also" {
                         self.asks(kind, &asks).await?;
@@ -2008,10 +2011,18 @@ impl Talk {
 }
 
 /// Only in memory. With a file `no-keys` in the folder it takes none, with `slow-keys` it needs a moment to forget one. With
-/// `older-keys` they lie in the keychain, and what stands in that file is what the person says there: `yes` or `no`.
+/// `older-keys` they lie in the keychain, and what stands in that file is what the person says there: `yes` or `no`. With
+/// `kept-keys` they lie in that file, and the next engine has them, too.
 pub struct PretendKeys {
     pub folder: PathBuf,
     pub all: Mutex<HashMap<String, String>>,
+}
+
+impl PretendKeys {
+    fn kept(&self) -> Option<HashMap<String, String>> {
+        let text = std::fs::read_to_string(self.folder.join("kept-keys")).ok()?;
+        Some(serde_json::from_str(&text).unwrap_or_default())
+    }
 }
 
 impl Keys for PretendKeys {
@@ -2019,7 +2030,8 @@ impl Keys for PretendKeys {
         if self.folder.join("older-keys").exists() {
             return Err(nova_keys::OLDER.into());
         }
-        Ok(crate::lock(&self.all).get(of).cloned())
+        let here = crate::lock(&self.all).get(of).cloned();
+        Ok(here.or_else(|| self.kept()?.remove(of)))
     }
 
     fn put(&self, of: &str, value: &str) -> std::result::Result<(), String> {
@@ -2027,6 +2039,10 @@ impl Keys for PretendKeys {
             return Err(NO_STORE.into());
         }
         crate::lock(&self.all).insert(of.into(), value.into());
+        if let Some(mut kept) = self.kept() {
+            kept.insert(of.into(), value.into());
+            _ = std::fs::write(self.folder.join("kept-keys"), serde_json::to_string(&kept).unwrap_or_default());
+        }
         Ok(())
     }
 

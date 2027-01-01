@@ -738,6 +738,11 @@ fn stops(w: &mut Write, thing: ThingId, item: ItemId, orders: &mut Vec<(ThingId,
     Ok(true)
 }
 
+/// Whether a thread is at a step now.
+pub fn is_step(w: &Write, thing: ThingId) -> Result<bool> {
+    Ok(w.plans()?.iter().any(|it| it.steps.iter().any(|step| step.thing == Some(thing) && step.at_work())))
+}
+
 /// Whether the thread itself could do a step now.
 pub fn free(w: &Write, thing: ThingId) -> Result<bool> {
     let said = w.unfinished(thing)?.iter().any(|item| matches!(item.body, Body::Said(_)));

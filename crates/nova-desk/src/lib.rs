@@ -84,6 +84,7 @@ pub mod steps;
 mod story;
 pub use deeds::{Now, OPENS, OpenPlace, Opened, Uses, WayTo};
 pub use story::{BLOCK, Tally};
+pub use story::{CARD, CLOCK};
 mod missed;
 pub mod panels;
 mod swap;
@@ -102,15 +103,16 @@ pub mod went;
 pub mod whence;
 pub mod words;
 pub mod works;
+pub mod wrote;
 
 pub use absent::Absent;
-pub use acts::{CameBack, LineNote};
+pub use acts::{CameBack, IN_NUMBERS, LineNote};
 pub use away::Back;
 pub use batches::{Batch, ByBatch, Next};
 pub use bundles::{Bundle, COLOURS};
 pub use card::{Button, Card, Goes, Letter, Press, Shows, letter, sends};
 pub use chart::{Did, Dot, SOURCE};
-pub use chat::{AGAIN as START_AGAIN, Command as Runs, File, Helper, Part, RowId, Splice, Thinks, ink, then};
+pub use chat::{AGAIN as START_AGAIN, Command as Runs, File, Hand, Helper, Part, RowId, Splice, Thinks, ink, then};
 pub use control::{Done, ways};
 pub use does::{BROKE, CanDo, Doable, Where, telling};
 pub use drafts::With;
@@ -158,6 +160,7 @@ use nova_model::{
     files::Files,
     health::{Device, Logged, Part as Of, Spending, Used},
     parts,
+    sums::{self, Sums},
 };
 use places::Places;
 use serde::{Deserialize, Serialize};
@@ -406,6 +409,8 @@ pub(crate) struct Host {
     half: bool,
     /// The list is read from the beginning, and this is what was in it so far. The rest is void when all of it is there.
     named: Option<HashSet<Uuid>>,
+    /// How far its clock is ahead of this one.
+    fast: Ms,
     /// The link was told to watch the list.
     watching: bool,
     /// The answer to this question comes when all of the list is there.
@@ -603,6 +608,7 @@ pub struct Desk {
     luck: Luck,
     outs: Vec<Out>,
     came: came::Came,
+    writes: wrote::Writes,
     to_agents: went::Given,
     /// Files on their way to another computer, and where those that arrived lie here.
     gifts: HashMap<Uuid, given::Gift>,
@@ -693,6 +699,7 @@ pub struct Desk {
     taste: Taste,
     taste_was: taste::Was,
     groups: groups::Groups,
+    newer: groups::Newer,
     kept_places: Vec<u8>,
     /// What was read at the start was compared with what is so now.
     wrote_places: bool,
@@ -895,6 +902,8 @@ impl Desk {
                 desk.read_carried(&bytes)
             } else if name == went::WENT {
                 desk.read_went(&bytes)
+            } else if name == wrote::PIECE {
+                desk.read_letters(&bytes)
             } else if name.starts_with("came-") {
                 desk.read_came(&name, &bytes)
             } else if name.starts_with("host-") {
@@ -1187,6 +1196,7 @@ impl Desk {
                 let answer = answer.unwrap_or_else(|text| nova_model::PageAnswer { text, ..Default::default() });
                 self.tell(h, Up::Paged { id: it.id, answer });
             }
+            Down::Clock(says) => self.heard_clock(h, says),
             Down::Again { page } => self.opened_again(page),
             // Whoever draws the line has these.
             Down::Busy(_) => {}
@@ -1588,13 +1598,18 @@ impl Desk {
                 let inside = |it: &Thing| it.inside && matches!(it.mark, nova_model::Mark::Working { .. });
                 let word = a.touched != b.touched;
                 let order = word && !(inside(&a) && inside(&b))
-                    || (a.settled, a.settled_at, a.pinned, a.from) != (b.settled, b.settled_at, b.pinned, b.from);
+                    || (a.settled, a.settled_at, a.pinned, a.from, a.moment)
+                        != (b.settled, b.settled_at, b.pinned, b.from, b.moment);
                 // Even a rename alone can change the initials and the ends of similar names in the list.
                 let place = (a.workspace, &a.group, &a.name) != (b.workspace, &b.group, &b.name);
                 // Whether it waits for a place, and whether what it changed waits for the person.
                 let stands = |it: &Thing| (it.mark, it.limit, it.waits, it.waits());
-                // No list asks at what it works, only whether it does: its own row says that.
-                let lists = |it: &Thing| (std::mem::discriminant(&it.mark), it.limit, it.waits, it.waits());
+                // No list asks at what it works, only whether it does: its own row says that. One that was stopped says so in its line
+                // alone, and waits for none of its commands any more (`Thing::fares`).
+                let lists = |it: &Thing| {
+                    let stopped = it.line == nova_model::STOPPED;
+                    (std::mem::discriminant(&it.mark), it.limit, it.waits, it.waits(), stopped)
+                };
                 // What it began and still waits for, one by one: its row says how many or which.
                 let runs = (&a.commands, &a.background) != (&b.commands, &b.background);
                 let does = a.mark != b.mark || word || runs;
@@ -1749,6 +1764,10 @@ impl Desk {
                     self.show(Show::Control);
                 }
                 if let Some(Said::Thing(t)) = &new {
+                    let host = &self.hosts[h];
+                    if old.is_none() && host.listed() && host.named.is_none() {
+                        self.newer.hears(t);
+                    }
                     // Its tab can be from before it was made.
                     self.places.begun(t.id, None);
                     self.show(Show::Thing(thing));
@@ -1763,6 +1782,7 @@ impl Desk {
 
     /// A thing is gone, with everything that showed it. What was typed for it stays, and Control says so.
     fn forget(&mut self, thing: ThingId, h: usize) {
+        self.newer.forget(thing);
         let (was, was_here) = (self.places.now, self.in_sight().iter().any(|v| v.thing() == Some(thing)));
         self.places.take_out(&[thing], true);
         self.begin_anew(was);
@@ -3167,6 +3187,7 @@ impl Desk {
         if self.focus && !focus {
             // Perhaps to go on with it on another device.
             self.write_drafts(true);
+            self.keeps_letters(true);
         }
         self.note_front(focus);
         self.somebody_is_here();
@@ -3200,6 +3221,18 @@ impl Desk {
             let Is::Words { text, .. } = row.is else { return None };
             let (nth, form) = parts::forms(text).enumerate().find(|it| it.1.hears(back))?;
             (chat.item(row.id.item)?.n <= last).then_some((row.id, nth, form))
+        })
+    }
+
+    /// The same for numbers of an answer that the person changed: in which row they are.
+    pub fn sums_of(&self, thing: ThingId, item: ItemId, back: &parts::Back) -> Option<RowId> {
+        let chat = self.chat(thing)?;
+        let last = chat.stands_under(item);
+        (0..self.rows(thing)).rev().find_map(|i| {
+            let row = self.row(thing, i)?;
+            let Is::Words { text, .. } = row.is else { return None };
+            (sums::may_change(text) && Sums::of(text).hears(back).is_some()).then_some(())?;
+            (chat.item(row.id.item)?.n <= last).then_some(row.id)
         })
     }
 
@@ -3455,6 +3488,23 @@ impl Desk {
     pub fn stand(&mut self, thing: ThingId, from: u64) {
         if let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing) {
             chat.stand(from);
+        }
+    }
+
+    /// Whether anything stands in this talk at that place or behind it.
+    pub fn went_on(&self, thing: ThingId, from: u64) -> bool {
+        self.chat(thing).is_some_and(|chat| chat.at(from).is_some())
+    }
+
+    /// It is another when something that is done went into the line over it.
+    pub fn went_in(&self, thing: ThingId) -> [u64; 2] {
+        self.chat(thing).map_or([0; 2], Chat::went_in)
+    }
+
+    /// Where somebody is in this talk now: nothing folds under a hand, and it does when that is gone.
+    pub fn hand_at(&mut self, thing: ThingId, hand: Hand) {
+        if let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing) {
+            chat.hand(hand);
         }
     }
 
@@ -3930,6 +3980,11 @@ impl Desk {
         self.chat(thing)?.ends_from()
     }
 
+    /// Whether this row is in the turn whose end stands before `from`.
+    pub fn is_of_turn(&self, thing: ThingId, from: u64, item: ItemId) -> bool {
+        self.chat(thing).is_some_and(|chat| chat.is_of_turn(from, item))
+    }
+
     /// The thought that streams in a session, or the last one until it speaks.
     pub fn thinks(&self, thing: ThingId) -> Option<Thinks<'_>> {
         self.chat(thing)?.thinks()
@@ -4343,6 +4398,8 @@ impl Desk {
         self.goes();
         self.keeps_where_one_reads(true);
         self.write_drafts(true);
+        self.keeps_letters(true);
+        self.letters_here(true);
         self.tell_uses(true);
         self.writes_came();
         (0..self.hosts.len()).for_each(|h| self.keep_host(h));
@@ -4473,6 +4530,7 @@ impl Desk {
             let thing = self.chats[at].thing;
             if !near[..front].contains(&thing) {
                 self.chats[at].stand(u64::MAX);
+                self.chats[at].hand(Hand::Away);
             }
             if let Some((_, position)) = order.get_mut(&thing) {
                 *position = Some(at);

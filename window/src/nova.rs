@@ -18,6 +18,7 @@ use stencil_window::{Host, Wake};
 use crate::disk::{Disk, Lies};
 use crate::engine::{Engine, Hears, Talk};
 use crate::flow::Flow;
+use crate::left::bring;
 use crate::news::News;
 use crate::own::Own;
 use crate::{
@@ -857,6 +858,8 @@ impl Nova {
                 Down::Busy(load) => foot::heard(self, road, load),
                 Down::ComesNewest if road == HERE => setup::comes_newest(self),
                 Down::Does { thing, id, is, said } => terminal::does(self, thing, id, is, said),
+                Down::Got { id, got } if id > bring::MINE => bring::hear(self, id, got),
+                Down::Done { id, outcome } if bring::did(self, id) => bring::done(self, outcome),
                 Down::Passwords(ask) => pages::crossing::asked(self, road, ask),
                 Down::Got { id, got } if id > pages::crossing::MINE => pages::crossing::hear(self, road, id, got),
                 Down::Got { id, got } if id > talk::there::MINE => talk::there::hear(self, road, id, got),
@@ -897,6 +900,8 @@ impl Nova {
                         talk::there::away(self, road);
                     }
                     if let Down::Welcome { host, .. } = &down {
+                        // Before the answers that came along with it: they are of a line that was not known yet.
+                        bring::welcome(self, road);
                         let old = self.desk.host_on(road);
                         let returning = self.talks.get_mut(road).map_or(old.is_some(), Talk::welcomed);
                         if old.is_some_and(|old| old != host.id) {
@@ -937,6 +942,7 @@ impl Nova {
         }
         if list {
             setup::listed(self);
+            bring::listed(self);
         }
     }
 
@@ -987,6 +993,7 @@ impl Nova {
         let going = crate::fresh::going::turn(self);
         let shell = terminal::turn(self);
         changes::turn(self);
+        bring::turn(self);
         let writes = plans::turn(self);
         let comes = control::turn(self);
         let page = pages::turn(self);

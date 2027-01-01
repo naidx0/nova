@@ -277,33 +277,55 @@ fn a_question_that_is_open_leaves_it_to_the_foot() {
     assert_eq!(s.each(".foot-away"), ["Mac Studio is away. What you write goes out when it is back"]);
 }
 
-/// In the list the computer below a session is that sign, so its end says when something came last. With one line there is no
-/// computer below, and the sign of one that was at work stands at the end, where "Away" was.
+/// In the list it is the sign alone (decided 88), with one and two lines at the end of the row and with three where the computer
+/// stands else. What was at work says since when its computer is away. The card of the session has its name.
 #[test]
 fn in_the_list_the_computer_of_a_session_is_that_sign() {
     let (mut s, works, rests) = studio(5 * 60_000 + 20_000);
     let mut lacks = Lacks::default();
     let part = |id: ThingId, part: &str| format!(".session:has(#side-{id}) {part}");
-    for lines in [Lines::Two, Lines::Three] {
+    for (lines, place) in [(Lines::One, ".moon"), (Lines::Two, ".moon"), (Lines::Three, ".far")] {
         s.window.nova.act(|d| d.show_lines(lines));
         s.run(400.0);
         for id in [works, rests] {
-            lacks.signs(&s, &part(id, ".far"), 1, false);
+            let row = part(id, "");
+            let icons = s.all(&part(id, &format!("{place} .gone-is .ico"))).len();
+            let all = s.all(&part(id, ".gone-is")).len();
+            lacks.so(&format!("{lines:?}: one sign with its mark"), icons == 2 && all == 1, (icons, all));
+            lacks.so(&format!("{lines:?}: and no name"), !s.each(&row).concat().contains("Studio"), s.each(&row));
         }
-        let ends = s.each(".session .end");
-        lacks.so("its end says a time", ends.iter().all(|it| it != "Away"), ends);
+        let ends = [works, rests].map(|id| s.says(&part(id, ".end")));
+        lacks.so(&format!("{lines:?}: its end says since when"), ends == ["5 min", "40 min"], ends);
         let line = heard(&s, s.one(&format!("#side-{works}")));
-        lacks.so("it is heard once", !line.contains("Away"), line);
+        lacks.so("it is heard once", line.contains(SAYS) && !line.contains("Away"), line);
     }
     s.window.nova.act(|d| d.show_lines(Lines::One));
     s.run(400.0);
-    lacks.signs(&s, &part(works, ".end"), 1, false);
-    lacks.signs(&s, &part(rests, ".end"), 0, false);
     s.over(s.one(&format!("#side-{works}")));
     s.run(700.0);
     let card = s.says("#about");
-    lacks.so("the card of the session", card.contains(SAYS) && !card.contains("Away"), card);
+    lacks.so("the card of the session", card.contains(SAYS) && card.contains("Away"), card);
     lacks.end();
+}
+
+/// Of two that are away and look the same the sign says of neither which it is, so their names stand there.
+#[test]
+fn two_that_are_away_and_look_the_same_have_their_names_in_the_list() {
+    let (mut s, works, _) = studio(5 * 60_000);
+    let row = format!(".session:has(#side-{works})");
+    assert!(!s.says(&row).contains("Studio"), "{}", s.says(&row));
+    let now = crate::nova::now();
+    s.window.nova.act(|d| {
+        d.link("ssh:other");
+        let host = Host { name: "Attic".into(), made: Some(nova_model::computer::Kind::Studio), ..mac(HostId::new()) };
+        d.hear("ssh:other", Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+        d.hear("ssh:other", Down::Rows { rev: 1, rows: vec![], anew: true });
+        d.hear("ssh:other", Down::Bye { words: nova_model::AWAY.into() });
+        d.time(now);
+        d.show_lines(Lines::Three);
+    });
+    s.run(400.0);
+    assert!(s.says(&row).contains("Studio"), "{}", s.says(&row));
 }
 
 /// The list of all who help, a new tab, a new session that is to go there, and what is connected.
@@ -358,7 +380,7 @@ fn a_session_that_works_elsewhere_has_the_sign_of_that_computer() {
     });
     s.run(500.0);
     let says = "Mini is away, last seen 5 min ago";
-    assert_eq!(s.each(&format!(".session:has(#side-{works}) .far .gone")), ["Mini"], "{}", s.text());
+    assert_eq!(s.all(&format!(".session:has(#side-{works}) .moon .gone-is")).len(), 1, "{}", s.text());
     assert_eq!((s.each(".talk-relay"), title(&s, s.one(".talk-relay b"))), (vec!["Mini is away".into()], says.into()));
     let line = heard(&s, s.one(&format!("#side-{works}")));
     assert!(line.contains(says) && !line.contains("waits here"), "{line}");

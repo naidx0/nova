@@ -169,11 +169,31 @@ fn a_number_is_shown_as_its_agent_writes_numbers() {
         ("-50,000 to 50,000", -1250.0, "-1,250"),
         ("$-500 to $1,500", -500.0, "-$500"),
         ("1 % to 8 % by 0.5 %, *4 %", 4.0, "4.0 %"),
+        ("1 000 to 5 000", 2500.0, "2 500"),
+        ("1 000 to 5 000 by 100, *2 500", 5000.0, "5 000"),
+        ("1\u{202f}000 € to 5\u{202f}000 €, *2\u{202f}500 €", 2500.0, "2\u{202f}500 €"),
+        ("0 to 12 000 km", 900.0, "900 km"),
+        ("1'000 to 5'000", 2500.0, "2'500"),
     ] {
         let it = number(&format!("? | {line}"));
         assert_eq!(it.says(is), says, "{line}");
         assert_eq!(it.of(says), Some(is), "{line}: and read again");
     }
+}
+
+/// Nobody means one with so many digits, and its smallest step would be nothing. It stands there as its words.
+#[test]
+fn a_number_with_more_digits_than_anybody_reads_is_none() {
+    let long = |digits: usize| format!("0.{}1", "0".repeat(digits - 2));
+    let ends = |digits: usize| format!("0 to {}", long(digits));
+    assert!(matches!(field(&format!("? | {}", ends(40))), Field::Number(_)));
+    for digits in [41, 400] {
+        assert_eq!(field(&format!("? | {}", ends(digits))), words(&ends(digits), ""), "{digits}");
+        let zeros = format!("{} to 5", "0".repeat(digits));
+        assert_eq!(field(&format!("? | {zeros}")), words(&zeros, ""), "{digits}");
+    }
+    let Field::Number(it) = field("? | 0 to 5, *2") else { panic!() };
+    assert_eq!(it.of(&long(400)), None);
 }
 
 /// What a person types is read as one writes it, never past the ends. A step ends on the next one that there is.
@@ -204,6 +224,57 @@ fn a_number_is_read_as_one_types_it_and_goes_in_steps() {
         (is, all)
     });
     assert_eq!(all.1.join(" "), "0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 1.0");
+}
+
+/// `1.125` is a little more than one or more than a thousand. A number knows its own point and how many digits it shows, and
+/// that decides. It never becomes a thousand times as much because the smaller one lies below its least.
+#[test]
+fn three_digits_behind_a_sign_are_read_as_the_number_is_written() {
+    for (line, typed, is) in [
+        ("0 to 5000 by 0.125, *2.5", "1.125", 1.125),
+        ("0 to 5000 by 0.125, *2.5", "-1.125", -1.125),
+        ("0 to 5000 by 0.125, *2.5", "\u{2212}1.125", -1.125),
+        ("0 to 5000 by 0.125, *2.5", "1,125", 1.125),
+        ("2 to 5000 by 0.125, *2.5", "1.125", 1.125),
+        ("0 to 5000 by 0,125, *2,5", "1,125", 1.125),
+        ("0 to 5,000 by 0.125, *2.5", "1.125", 1.125),
+        ("0 to 5,000 by 0.125, *2.5", "1,125", 1125.0),
+        ("0 to 5.000 by 0,125, *2,5", "1.125", 1125.0),
+        ("0 to 5.000 by 0,125, *2,5", "1,125", 1.125),
+        ("0 to 5,000 by 0.125, *2.5", "1,125.250", 1125.25),
+        ("0 to 5 000 by 0.125, *2.5", "1 125", 1125.0),
+        ("0 to 5000 by 0.25, *2.5", "1.125", 1.125),
+        ("0 to 5000 by 0.25, *2.5", "1,125", 1125.0),
+        ("0 kg to 5000 kg by 0.125, *2.5 kg", "1.125 kg", 1.125),
+        ("0 to 5000 by 0.125", "1234.500", 1234.5),
+        ("0 to 5000 by 0.25", "1234,500", 1234.5),
+        ("0 to 5000", "1.125", 1125.0),
+        ("0 to 5000", "1,125", 1125.0),
+        ("0 to 5 by 0.25", "1,125", 1.125),
+    ] {
+        let Field::Number(it) = field(&format!("? | {line}")) else { panic!("no number: {line}") };
+        assert_eq!(it.typed(typed), Some(is), "{typed} in {line}");
+        let now = it.of(typed).unwrap();
+        assert_eq!(it.of(&it.says(now)), Some(now), "{} in {line}", it.says(now));
+    }
+}
+
+/// What one types has no more digits than Nova shows, or a sum would hang on something that nobody sees.
+#[test]
+fn a_number_is_what_it_shows() {
+    let number = |line: &str| if let Field::Number(it) = field(line) { it } else { panic!("no number: {line}") };
+    let seat = number("A seat | €35 to €60, *€45");
+    for (typed, is) in [("42.40", 42.0), ("42.5", 43.0), ("59.99", 60.0), ("35.2", 35.0)] {
+        assert_eq!(seat.of(typed), Some(is), "{typed}");
+    }
+    let rate = number("Rate | 1.5 % to 6 % by 0.05, *3.1 %");
+    assert_eq!([rate.of("2.047"), rate.of("2.044")], [2.05, 2.04].map(Some));
+    for it in [seat, rate] {
+        for n in 0..500 {
+            let is = it.of(&format!("{:.3}", it.low + (it.high - it.low) * f64::from(n) / 500.0)).unwrap();
+            assert_eq!(it.of(&it.says(is)), Some(is), "{is}");
+        }
+    }
 }
 
 #[test]
