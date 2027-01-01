@@ -727,7 +727,8 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 /* One soft ground lies round the box (decided 134): the talk goes on there, blurred and dimmed, behind the line that is said over the
    box and behind the computer and the numbers under it. It is no plate: it begins out of nothing, has no corner and no side, and is
    over soon behind the box, whose own glass shows the colour of the talk. What is bright is held at a third of white first, so that
-   one reads both lines over a white page too, and the colour of the page itself stays as it is. */
+   one reads both lines over a white page too, and the colour of the page itself stays as it is. With 52 in place of 58 the letters of
+   who reads further up shone through in black on Windows. */
 .dock {
   --round-box: blur(12px) brightness(3) brightness(0.3334); --soft-sides: linear-gradient(to right, transparent, #000 12px, #000 calc(100% - 12px), transparent);
   --ground-1: color-mix(in srgb, var(--page) 20%, transparent); --ground-2: color-mix(in srgb, var(--page) 58%, transparent); --ground-3: color-mix(in srgb, var(--page) 30%, transparent); --ground-4: color-mix(in srgb, var(--page) 66%, transparent);
