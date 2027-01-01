@@ -641,7 +641,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                             } else {
                                 signs::helper(doc, at, who, far)
                             }}</span> }
-                            {|doc: &mut Document, at| plans::strokes::draw(doc, at, &it.steps.iter().map(|it| it.0).collect::<Vec<_>>())}<span class="fades">{&it.says}</span>
+                            {|doc: &mut Document, at| plans::strokes::draw(doc, at, &it.each().collect::<Vec<_>>())}<span class="fades">{&it.says}</span>
                         </button>
                         if page && offer.is_none() && !nova.desk.is_guest(thing) {
                             <button id={format!("remove-plan-{thing}")} class="icon small step-gone" title="Remove the plan" aria-label="Remove the plan"

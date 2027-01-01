@@ -10,6 +10,8 @@
   --words: #f5f5f5; --words2: #cdcdcd; --words3: #a6a6a6; --step: #a8a8a8; --helps: #969696;
   --twig: #383838; --to-come: #484848; --gauge: #a8a8a8; --gauge-all: #8a8a8a; --gauge-line: #8c8c8c;
   --good: #1fb85c; --ask: #6ea4ff; --ask-words: #6ea4ff; --link: #9cbcf2; --stopped: #ff6b57; --idle: #999999; --at-rest: #7d7d7d; --idle-on-glass: #c9c9c9; --hand: #2563d9; --on-white: #0b0b0b;
+  /* What is done in a plan: lighter than the blue that calls the person, and not as light as what runs. */
+  --plan-done: #a3cdff;
 
   /* Not named on that page: what stands on these, and what lies over a surface that it does not know. */
   --box: #3a3a3a; --box-rim: #4a4a4a; --page-near: color-mix(in srgb, var(--page) 93%, transparent); --kind-on: #202020; --row-rests: #a3a3a3; --row-read: #c4c4c4; --row-works: #dcdcdc; --row-light: #ffffff; --row-shade: #747474;
