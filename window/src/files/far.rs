@@ -284,7 +284,7 @@ pub fn keeps_shots(nova: &Nova, thing: ThingId) -> Option<String> {
         return Some(OWNER.into());
     }
     let away = computer.reach == Reach::Away || nova.desk.road_to(thing).is_none();
-    away.then(|| format!("On {}, which {}", computer.name, computer.is_gone()))
+    away.then(|| format!("On {}, which is away", computer.name))
 }
 
 /// The picture that an answer names, for its place.
@@ -505,7 +505,7 @@ fn goes_on(nova: &mut Nova, thing: ThingId, at: u64) {
     let why = match nova.desk.computer_for(thing).filter(|_| none && !stands) {
         // At the start of a window its line is not there yet, and an empty page would say nothing.
         Some(it) if id.is_some() && it.reach == Reach::Coming => {
-            Some((nova_desk::words::connects(it.name), "Connecting"))
+            Some((format!("Connecting to {}", it.name), "Connecting"))
         }
         _ if id.is_some() || !none || stands => None,
         Some(it) if it.room => Some((OWNER.into(), nova.desk.away_from(thing))),

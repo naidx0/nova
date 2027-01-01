@@ -1,4 +1,3 @@
-import {lies} from "./ago.mjs"
 import {absent, ago, asleep, button, clock, el, icon, keep, logo, lower, lowered, node, replace, sheet, sign, watcher, who} from "./kit.mjs"
 
 const history = el("history")
@@ -351,7 +350,7 @@ const sight = new IntersectionObserver(all => {
 let loads
 export const loader = it => { loads = it }
 function peek() {
-    const files = [], away = shownNow && absent(shownNow), why = away ? lies(away) : ""
+    const files = [], away = shownNow && absent(shownNow), why = away ? `On ${away.nick}, which is away` : ""
     for (const tile of near) {
         const at = tile.place
         if (tile.parentElement?.matches(".shot") && !firsts.has(at) && tile.textContent !== why) tile.textContent = why
