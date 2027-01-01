@@ -45,6 +45,7 @@ pub mod signals;
 mod site;
 mod skills;
 pub mod sources;
+pub mod sums;
 pub mod terminal;
 mod thing;
 pub mod times;

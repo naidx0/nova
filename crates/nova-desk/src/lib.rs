@@ -104,7 +104,7 @@ pub mod words;
 pub mod works;
 
 pub use absent::Absent;
-pub use acts::{CameBack, LineNote};
+pub use acts::{CameBack, IN_NUMBERS, LineNote};
 pub use away::Back;
 pub use batches::{Batch, ByBatch, Next};
 pub use bundles::{Bundle, COLOURS};
@@ -158,6 +158,7 @@ use nova_model::{
     files::Files,
     health::{Device, Logged, Part as Of, Spending, Used},
     parts,
+    sums::{self, Sums},
 };
 use places::Places;
 use serde::{Deserialize, Serialize};
@@ -3178,6 +3179,18 @@ impl Desk {
             let Is::Words { text, .. } = row.is else { return None };
             let (nth, form) = parts::forms(text).enumerate().find(|it| it.1.hears(back))?;
             (chat.item(row.id.item)?.n <= last).then_some((row.id, nth, form))
+        })
+    }
+
+    /// The same for numbers of an answer that the person changed: in which row they are.
+    pub fn sums_of(&self, thing: ThingId, item: ItemId, back: &parts::Back) -> Option<RowId> {
+        let chat = self.chat(thing)?;
+        let last = chat.stands_under(item);
+        (0..self.rows(thing)).rev().find_map(|i| {
+            let row = self.row(thing, i)?;
+            let Is::Words { text, .. } = row.is else { return None };
+            (sums::may_change(text) && Sums::of(text).hears(back).is_some()).then_some(())?;
+            (chat.item(row.id.item)?.n <= last).then_some(row.id)
         })
     }
 

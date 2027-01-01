@@ -18,6 +18,7 @@ use stencil_ui::gfx::Vec2;
 use stencil_ui::input::FieldIdentity;
 use stencil_ui::{Document, Event, Key, NodeId, PointerButton, ScrollBehavior, ScrollBlock, Sheet, sheet, ui};
 
+use super::amount::{self, bare};
 use super::picks::within;
 use crate::glide::{self, SLIDES};
 use crate::helpers;
@@ -349,7 +350,7 @@ impl Held {
         let mut files = files.to_vec();
         let mut file = |name: String| Some(files.remove(files.iter().position(|it| own_name(it) == name)?));
         let given = form.questions().zip(&back.lines).map(|(question, told)| match told.how {
-            How::Guessed | How::Never => None,
+            How::Guessed | How::Never | How::Follows => None,
             How::Open => (!question.field.guess().is_empty()).then(Vec::new),
             How::Changed | How::Given => {
                 let given = question.given(&told.is).into_iter();
@@ -753,44 +754,16 @@ fn list(
     node
 }
 
-/// Only its digits: the unit stands beside the field, and nobody has to type it.
-fn bare(all: &Number, is: f64) -> String {
-    Number { before: String::new(), after: String::new(), ..all.clone() }.says(is)
-}
-
 /// `typed`: what stands there, when that is not the guess.
 fn number(doc: &mut Document, at: NodeId, n: usize, name: &str, all: &Number, typed: Option<&str>) -> NodeId {
     let is = typed.map_or(all.guess, |it| all.of(it));
     let shown = typed.map_or_else(|| is.map_or_else(String::new, |it| bare(all, it)), str::to_owned);
-    let far = is.map(|it| ((it - all.low) / (all.high - all.low)) as f32);
-    let ends = [all.low, all.high];
-    let long = ends.iter().map(|it| bare(all, *it).chars().count()).max().unwrap_or(1).max(3);
-    let (mut field, mut rail) = (NodeId::default(), NodeId::default());
-    let node = ui!(retain doc, at =>
+    ui!(retain doc, at =>
         <div class="ask-with ask-amount">
-            <label class="ask-of">if !all.before.is_empty() { <span>{&all.before}</span> }
-                <input ref={&mut field} class="ask-number digits" inputmode="decimal" role="spinbutton" aria-label={name} aria-valuemin={all.low.to_string()} aria-valuemax={all.high.to_string()}
-                    on:input={move |doc: &mut Document, ev: &mut Event| types(doc, ev, n)}/>
-            if !all.after.is_empty() { <span>{&all.after}</span> }</label>
-            <div ref={&mut rail} class="ask-pull" class:is-nothing={far.is_none()} aria-hidden="true" on:pointerdown={move |doc: &mut Document, ev: &mut Event| pulls(doc, ev, n, true)}
-                on:pointermove={move |doc: &mut Document, ev: &mut Event| pulls(doc, ev, n, false)} on:lostpointercapture={|doc: &mut Document, ev: &mut Event| doc.remove_class(ev.current, "is-held")}>
-                <div class="ask-rail"><div class="ask-lit"></div></div>
-                <div class="ask-run"><div class="ask-way"><i class="ask-knob"></i></div></div>
-                <div class="ask-ends digits"><span>{all.says(ends[0])}</span><span>{all.says(ends[1])}</span></div>
-            </div>
+            {|doc: &mut Document, at| amount::field(doc, at, all, (name, &shown, is), false, move |doc, ev| types(doc, ev, n))}
+            {|doc: &mut Document, at| amount::rail(doc, at, all, is, move |doc, ev, down| pulls(doc, ev, n, down))}
         </div>
-    );
-    doc.style(field).var("--long", long as f32);
-    doc.style(rail).var("--at", far.unwrap_or(0.0));
-    match is {
-        Some(is) => {
-            doc.set_attr(field, "aria-valuenow", is.to_string());
-            doc.set_attr(field, "aria-valuetext", all.says(is));
-        }
-        None => ["aria-valuenow", "aria-valuetext"].into_iter().for_each(|it| doc.remove_attr(field, it)),
-    }
-    doc.sync_input_value(field, FieldIdentity::Stable, &shown);
-    node
+    )
 }
 
 /// Any day. One week is in sight, with a way to the ones beside it.
@@ -1106,35 +1079,16 @@ fn number_of(doc: &Document, at: NodeId) -> Option<(usize, Number, Option<f64>)>
     Some((n, all.clone(), is))
 }
 
-/// So many steps further, or so many tenths of the whole way.
-fn steps(doc: &mut Document, at: NodeId, by: i32, tenth: bool) {
-    let Some((n, all, is)) = number_of(doc, at) else { return };
-    let by = if tenth { by * ((all.high - all.low) / all.by / 10.0).clamp(1.0, 1e6) as i32 } else { by };
-    let to = is.map_or(all.low, |it| all.step(it, by));
-    gives(doc, at, n, Some(vec![bare(&all, to)]));
-}
-
 /// The hand has the rail, and the number goes along with it.
 fn pulls(doc: &mut Document, ev: &mut Event, n: usize, down: bool) {
-    let rail = ev.current;
-    if down {
-        if ev.button != PointerButton::Primary || !is_meant(doc, ev) {
-            return;
-        }
-        taken(ev);
-        doc.set_pointer_capture(rail);
-        doc.add_class(rail, "is-held");
-        if let Some(field) = doc.parent(rail).and_then(|it| drawn_in(doc, it, ".ask-number")) {
-            doc.focus(field);
-        }
-    } else if !doc.has_class(rail, "is-held") {
+    if down && ev.button == PointerButton::Primary && !is_meant(doc, ev) {
         return;
     }
-    let (Some(at), Some(run)) = (card_of(doc, rail), drawn_in(doc, rail, ".ask-run")) else { return };
-    let run = doc.rect_now(run).raw();
-    let far = f64::from(((ev.x - run.x) / run.w.max(1.0)).clamp(0.0, 1.0));
-    if let Some((_, all, _)) = number_of(doc, at).filter(|it| it.0 == n) {
-        gives(doc, at, n, Some(vec![bare(&all, all.near(all.low + (all.high - all.low) * far))]));
+    let Some(at) = card_of(doc, ev.current) else { return };
+    let Some((_, all, _)) = number_of(doc, at).filter(|it| it.0 == n) else { return };
+    let field = drawn_in(doc, at, &format!("{OPEN} .ask-number"));
+    if let Some(to) = amount::pulled(doc, ev, down, field, &all) {
+        gives(doc, at, n, Some(vec![bare(&all, to)]));
     }
 }
 
@@ -1212,10 +1166,12 @@ fn keys(doc: &mut Document, ev: &mut Event) {
             doc.focus(pick);
             picks(doc, pick, nth, false);
         }
-        Some(key @ (Key::Up | Key::Down | Key::PageUp | Key::PageDown)) if is(doc, ".ask-number") => {
+        Some(Key::Up | Key::Down | Key::PageUp | Key::PageDown) if is(doc, ".ask-number") => {
             taken(ev);
-            let by = if matches!(key, Key::Up | Key::PageUp) { 1 } else { -1 };
-            steps(doc, at, by, matches!(key, Key::PageUp | Key::PageDown));
+            let Some((n, all, is)) = number_of(doc, at) else { return };
+            if let Some(to) = amount::stepped(&all, is, ev.key) {
+                gives(doc, at, n, Some(vec![bare(&all, to)]));
+            }
         }
         Some(key @ (Key::Left | Key::Right | Key::Up | Key::Down)) if is(doc, ".ask-day") => {
             taken(ev);
@@ -1472,7 +1428,7 @@ fn is_wanted(doc: &mut Document, at: NodeId) {
 
 /// All of it stands in sight over the box, or where there is no room for that the question that is open. The box lies over the
 /// end of what one scrolls, and an answer can be higher than its window, with the card anywhere in it.
-fn comes_up(doc: &mut Document, at: NodeId) {
+pub fn comes_up(doc: &mut Document, at: NodeId) {
     let Some(talk) = doc.closest(at, ".talk").filter(|_| doc.closest(at, ".dock").is_none()) else { return };
     let [Some(scroll), Some(dock)] = [".talk-scroll", ".dock"].map(|it| drawn_in(doc, talk, it)) else { return };
     let (top, end) = (doc.rect(scroll).raw().y + talk::GONE, doc.rect(dock).raw().y);
@@ -1579,12 +1535,15 @@ fn leaves_from(doc: &mut Document, at: NodeId, place: Place) {
 
 /// In the bubble of the person: what is not as it was guessed. The card has the rest.
 pub fn bubble(doc: &mut Document, at: NodeId, back: &Back) -> NodeId {
-    let own: Vec<_> = back.lines.iter().filter(|it| matches!(it.how, How::Changed | How::Given)).collect();
+    let own: Vec<_> =
+        back.lines.iter().filter(|it| matches!(it.how, How::Changed | How::Given | How::Follows)).collect();
+    let sums = back.lines.iter().any(|it| it.how == How::Follows);
     let guessed = back.lines.iter().any(|it| it.how == How::Guessed);
     let rest = match (own.is_empty(), guessed) {
         _ if back.not_now => "Not now",
         (true, true) => "As you guessed",
         (true, false) => "All left open",
+        (false, true) if sums => "The rest as it was",
         (false, true) => "The rest as you guessed",
         (false, false) if own.len() < back.lines.len() => "The rest left open",
         (false, false) => "",

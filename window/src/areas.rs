@@ -53,6 +53,7 @@ const SHEETS: &[Sheet] = &[
     talk::SHEET,
     shown::SHEET,
     shown::card::SHEET,
+    shown::SUMS,
     fresh::SHEET,
     first::SHEET,
     foot::SHEET,

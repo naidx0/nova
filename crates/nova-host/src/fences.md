@@ -1,8 +1,8 @@
 One number is a sentence, several to compare are a chart or a table. What they decide is a choice, your advice starred. What only they know is one form before you begin, each with your guess, starred, and why you ask. What you can find out you never ask.
 Give the rows to `show`, or write a fence into your answer: one thing a line, the first may be `title X`. What they press comes as their next message.
 ```choice
-*Loft | €320 | 40 seats
-Barn | €180 | No heating
+*Loft | €320 a day | Seats: 40
+Barn | €180 a day | Seats: 25
 One more offer first
 ```
 A form:
@@ -15,6 +15,21 @@ What stands on it?
 ```
 ```numbers
 Orders | 1,240 | +12% | 31, 35, 48
+```
+A sum they may change, and what follows from it by rule, all in one answer:
+```numbers
+Guests | 10 to 60 by 2, *24
+*Together | Guests * €45 + €320
+With {Guests} guests it is {Together}.
+```
+```chart
+title Where it goes
+Food | Guests * €45
+Room | €320
+```
+```chart
+Years | *New one | Repair
+0 to 6 | €14,500 + Years * €4,800 | €3,900 + Years * €8,340
 ```
 ```steps
 done Export

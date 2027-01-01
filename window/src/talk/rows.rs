@@ -706,7 +706,10 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     let words = if let Is::Words { text, .. } = &row.is { *text } else { "" };
     let blocks = words.contains("```") || words.contains("~~~");
     let asks = blocks && shown::parts::may_ask(words);
-    let heard = asks.then(|| heard(nova, thing, i)).flatten();
+    let changes = blocks && nova_model::sums::may_change(words);
+    let heard = (asks || changes).then(|| heard(nova, thing, i)).flatten();
+    let sums = changes.then(|| shown::sums::Heard::of(nova, (thing, row.id), words, heard.is_some())).flatten();
+    let answered = asks.then(|| replied(nova, thing, row.id.item, words)).flatten();
     let cards = asks.then(|| shown::card::All::of(nova, thing, row.id, words, heard.is_some()));
     let runs = nova.desk.runs_at(thing, i);
     let shown = Shown {
@@ -718,9 +721,9 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
             hash.finish() | 1
         },
         id: row.id,
-        heard: cards.as_ref().map(|cards| {
+        heard: (asks || changes).then(|| {
             let mut hash = DefaultHasher::new();
-            (heard, cards).hash(&mut hash);
+            (heard, &answered, &cards, &sums).hash(&mut hash);
             hash.finish()
         }),
         version: row.version,
@@ -814,12 +817,18 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     doc.toggle_class(node, "row-proves", kind(&row.is) == "row-files" && nova.desk.proof(thing, i).is_some());
     doc.toggle_class(node, "row-newest", shown.told == Some(true));
     doc.toggle_class(node, "row-lists", shown.lists);
+    if whole && sums.is_some() {
+        shown::sums::comes_whole(doc, node);
+    }
     draw(doc, node, nova, thing, row, shown, told.map(|it| (it, below, pages)));
     swap::begins(doc, node, &runs);
     if let Some(cards) = cards {
         let kept = nova.see::<shown::picks::Kept>().of(thing, shown.id);
-        shown::picks::stands(doc, node, (thing, shown.id), heard, kept, whole);
+        shown::picks::stands(doc, node, (thing, shown.id), answered.as_deref(), kept, whole);
         shown::card::stands(doc, node, (thing, shown.id), cards);
+    }
+    if let Some(sums) = sums {
+        shown::sums::stands(doc, node, (thing, shown.id), sums, whole);
     }
     if blocks && matches!(shown.kind, "row-answer") {
         crate::pages::tiny_stands(doc, node, thing);
@@ -830,6 +839,27 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     doc.toggle_class(node, "row-large", large);
     doc.set_state(node, shown);
     node
+}
+
+/// What the person said to what this answer asks, also while that waits to be read. Numbers of it that they sent alone leave
+/// it open, and what was taken with them stands before them.
+fn replied(nova: &Nova, thing: ThingId, item: ItemId, words: &str) -> Option<String> {
+    let mine = |it: &'_ nova_model::Item| match &it.body {
+        nova_model::Body::Said(it) if it.by == Who::Me && !it.left_out && it.sent != nova_model::Sent::TakenBack => {
+            Some(it.text.clone())
+        }
+        _ => None,
+    };
+    for text in nova.desk.below(thing, item).filter_map(mine) {
+        let Some(back) = nova_model::parts::Back::read(&text).filter(|it| shown::sums::hears(nova, words, it)) else {
+            return Some(text);
+        };
+        let taken: Vec<_> = back.taken().collect();
+        if !taken.is_empty() {
+            return Some(shown::picks::lines(&taken));
+        }
+    }
+    None
 }
 
 /// What the person said next.
@@ -1617,7 +1647,7 @@ fn arrives(doc: &mut Document, at: NodeId, thing: ThingId, item: ItemId, it: &Me
             }
             if it.again { <button class="act bare" on:click={press(move |n| n.act(|d| d.send_again(thing, item)))}>{words::SEND_AGAIN}</button> }
             if it.now { <button class="act bare" title={words::WHAT_NOW} on:click={press(move |n| n.act_then_type(|d| d.send_now(thing, item)))}>{words::SEND_NOW}</button> }
-            if it.back { <button class="act bare" on:click={press(move |n| if own { shown::card::comes_back(n, thing, item, (&text, &files), false); n.act_then_type(|d| d.take_back(thing, item)) } else { n.act(|d| d.take_back(thing, item)) })}>{it.back_says()}</button> }
+            if it.back { <button class="act bare" on:click={press(move |n| if own { shown::comes_back(n, thing, item, (&text, &files), [false; 2]); n.act_then_type(|d| d.take_back(thing, item)) } else { n.act(|d| d.take_back(thing, item)) })}>{it.back_says()}</button> }
         </div>
     )
 }
