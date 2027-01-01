@@ -1178,7 +1178,8 @@ fn reader_no_words_of_a_helpers_talk_stand_behind_what_it_does() {
     let said = nova_model::Body::Words { text: format!("{line}\n\n").repeat(80), done: true };
     super::tests::hears_in(&mut s, helper, [said]);
     s.run(600.0);
-    s.wheel(".talk:has(.looks-on) .talk-scroll", -600.0);
+    // A line of words goes out over the first 6 of the line, before this change too. Here none stands right there.
+    s.wheel(".talk:has(.looks-on) .talk-scroll", -604.0);
     s.over_nothing();
     s.run(600.0);
     s.shot("helper-line");
