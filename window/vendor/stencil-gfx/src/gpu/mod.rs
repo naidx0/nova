@@ -1719,6 +1719,16 @@ impl Surface {
 		raw.front()
 	}
 
+	/// Of each frame that it showed since this was asked last, whether it was
+	/// made opaque before, and where it is new by what Windows was told, as
+	/// left, top, right and bottom (nothing: anywhere).
+	pub(crate) fn shown(&self) -> Vec<(bool, Vec<[i32; 4]>)> {
+		let Either::A(raw) = &self.raw else {
+			unreachable!("the tests ask for Direct3D 11")
+		};
+		raw.shown()
+	}
+
 	/// Gives its window a chain of its own, before the first one is made.
 	pub(crate) fn alone(&mut self) {
 		let Either::A(raw) = &mut self.raw else {
