@@ -12568,3 +12568,15 @@ fn how_long_the_box_takes_after_many_messages() {
 }
 
 mod read;
+
+/// "9 h ago" lay half under "Go on now".
+#[test]
+fn copy_and_the_time_have_their_own_place_over_what_one_can_press_at_a_limit() {
+    let mut s = talk("say I begin.\nedit bread.md Rye\nlimit 300");
+    s.until("its buttons", |s| !s.all(".goes-on .act").is_empty());
+    s.run(600.0);
+    let told = s.rect(s.one(".row-newest .told"));
+    for it in s.all(".goes-on > *") {
+        assert!(s.rect(it)[1] >= told[1] + told[3] - 2.0, "{told:?} {:?}", s.rect(it));
+    }
+}
