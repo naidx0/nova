@@ -1877,6 +1877,21 @@ fn a_menu_that_is_longer_than_its_place_ends_softly() {
     assert!(top + high <= y + h && strong(&mut s, top, high) > row - 30, "the last one is there, whole");
 }
 
+/// The ring of one at work is smaller than the other signs. In the list of all tabs its name began further left than theirs (#747).
+#[test]
+fn in_the_list_of_all_tabs_every_name_begins_at_one_place() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(900.0, 660.0, 1.0);
+    standing(&mut s, 12);
+    s.press("#more-tabs");
+    s.run(400.0);
+    let mut at: Vec<_> =
+        s.all(".all-open .all-go > .fades").into_iter().map(|it| s.rect(it)[0].round() as i32).collect();
+    assert!(at.len() > 8 && !s.all(".all-open .all-go > .glyph").is_empty(), "one of them works: {at:?}");
+    at.dedup();
+    assert_eq!(at.len(), 1, "{at:?}");
+}
+
 /// `NOVA_PICTURES=<folder>`, run with `--ignored`.
 #[test]
 #[ignore = "pictures to look at"]
