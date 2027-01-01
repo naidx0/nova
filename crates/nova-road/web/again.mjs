@@ -14,6 +14,9 @@ export const happened = (online, relay) =>
 export const stands = (online, fresh, reach) =>
     reach === "Away" ? reach : !online ? "Offline" : !fresh && reach === "Here" ? "Connecting" : reach
 
+/** The word for that. Of a computer that only does not answer nobody knows that it is away. */
+export const reachWord = (reach, silent) => reach === "Away" && silent ? "Not answering" : reach
+
 /** Nothing goes to the computer now: it is away, or this phone has no net. */
 export const isCut = reach => reach === "Away" || reach === "Offline"
 

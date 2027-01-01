@@ -234,8 +234,9 @@ pub const SHOWS_LATER: &str = "The conversation shows when it is back";
 pub fn shows_when(name: &str) -> String {
     format!("The conversation shows when {name} is back")
 }
-pub(crate) fn it_is_away(computer: &str) -> String {
-    if computer.is_empty() { COMPUTER_AWAY.into() } else { format!("{computer} is away") }
+/// While a line to it is made.
+pub fn connects(computer: &str) -> String {
+    format!("Connecting to {computer}")
 }
 
 /// Of a letter that was sent in that moment.
@@ -263,6 +264,8 @@ pub(crate) fn did_not_go(it: &nova_model::wrote::Wrote) -> String {
 }
 
 pub const COMPUTER_AWAY: &str = "Its computer is away";
+/// Of a computer to which no line came about in a minute. It can be awake in a net that lets nothing through.
+pub const SILENT: &str = "Not answering";
 /// No line came about, and nobody knows whether it is away.
 pub const COMPUTER_SILENT: &str = "Its computer is not answering";
 /// The computer did not take what they chose, and a question is open.
@@ -1156,8 +1159,14 @@ pub fn presses_missed<'a>(did: impl Iterator<Item = &'a str>, left: bool) -> Str
     }
 }
 
-pub fn lost(computer: &str) -> String {
-    format!("{} is away. This goes on when it is back", or_computer(computer))
+/// `is`: "is away", or that it does not answer.
+pub fn lost(computer: &str, is: &str) -> String {
+    format!("{} {is}. This goes on when it is back", or_computer(computer))
+}
+
+/// Behind the name of a computer from which nothing comes. Away is only one that said so, or that is known to be.
+pub fn is_gone(silent: bool) -> &'static str {
+    if silent { "is not answering" } else { "is away" }
 }
 
 /// Under a message that waits: this command runs before it.
@@ -1712,9 +1721,8 @@ pub fn effort(id: &str) -> String {
 }
 
 /// Of these computers only names and last lines are found.
-pub fn not_searched(away: &[&str]) -> Option<String> {
-    let away = are_away(away.iter().map(|it| (*it).into()).collect())?;
-    Some(format!("{away} Only names and last lines from there are searched."))
+pub fn not_searched(gone: &str) -> String {
+    format!("{gone} Only names and last lines from there are searched.")
 }
 
 /// Why something that was sent is not in the list. `old`: these computers cannot say what was sent.
@@ -1726,9 +1734,14 @@ pub fn of_sent(sorting: bool, old: Vec<String>) -> Option<String> {
     (!all.is_empty()).then(|| all.join(" "))
 }
 
-pub fn are_away(all: Vec<String>) -> Option<String> {
-    let are = if all.len() == 1 { "is" } else { "are" };
-    (!all.is_empty()).then(|| format!("{} {are} away.", and(all)))
+/// `silent`: these do not answer, and nobody knows why.
+pub fn are_away(away: Vec<String>, silent: Vec<String>) -> Option<String> {
+    let says = |all: Vec<String>, how: &str| {
+        let are = if all.len() == 1 { "is" } else { "are" };
+        (!all.is_empty()).then(|| format!("{} {are} {how}.", and(all)))
+    };
+    let all: Vec<_> = says(away, "away").into_iter().chain(says(silent, "not answering")).collect();
+    (!all.is_empty()).then(|| all.join(" "))
 }
 
 pub fn who_should(agent: &str) -> String {

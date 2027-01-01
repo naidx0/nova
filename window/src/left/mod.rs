@@ -967,8 +967,8 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let same = entry.line.trim().trim_end_matches('.') == entry.name.trim().trim_end_matches('.');
     // The sign of its computer says that it is away, and nothing else does.
     let gone = entry.absent.as_ref().filter(|it| !it.engine);
-    let does =
-        if same || entry.line == state || gone.is_some() && entry.line == words::AWAY { "" } else { &*entry.line };
+    let says_it = |word: &str| gone.is_some_and(|it| it.word() == word);
+    let does = if same || entry.line == state || says_it(&entry.line) { "" } else { &*entry.line };
     let waits = nova.desk.waits_for(id);
     // The person's turn: the sign says how it stands, and the thing itself has the second line.
     let turn = !tile && !settled && matches!(sign, Sign::NeedsYou | Sign::New | Sign::Stopped);
@@ -976,8 +976,8 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let wants = nova_model::first_line(wants).trim();
     let wants = Some(wants).filter(|it| turn && !it.is_empty() && ![state, stands, entry.name].contains(it));
     let stands = if turn || sign == Sign::Waits { "" } else { stands };
-    let stands = if gone.is_some() && stands == words::AWAY { "" } else { stands };
-    let word = if gone.is_some() && word == words::AWAY { "" } else { word };
+    let stands = if says_it(stands) { "" } else { stands };
+    let word = if says_it(word) { "" } else { word };
     // What it asks, what went wrong and its last words say that themselves.
     let says = if wants.is_some() { "" } else { word };
     let stays = if pinned { "Pinned" } else { "" };
@@ -1044,7 +1044,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let far = |doc: &mut Document, at: NodeId, alone: bool| {
         ui!(retain doc, at => <span class="far" class:alone={alone}>
             if let Some(it) = gone {
-                if lines == Lines::Three { {|doc: &mut Document, at| signs::asleep(doc, at, it.made)} }
+                if lines == Lines::Three { {|doc: &mut Document, at| signs::asleep(doc, at, it.made, it.silent)} }
                 // Its sign alone does not say which of two that look the same it is, and a second line is never empty.
                 if two || alone && lines == Lines::Two { <span class="far-name">{&it.nick}</span> }
             } else { <i:{marks::computer(entry.made)}/><span class="far-name">{&entry.nick}</span> }
@@ -1145,7 +1145,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                     </span>
                 }
                 }
-                if let Some(it) = sleeps { <span class="moon">{|doc: &mut Document, at| signs::asleep(doc, at, it.made)}</span> }
+                if let Some(it) = sleeps { <span class="moon">{|doc: &mut Document, at| signs::asleep(doc, at, it.made, it.silent)}</span> }
             </button>
             if pages::listens(nova, Some(id)) { {|doc: &mut Document, at| pages::live(doc, at, nova, Some(id))} }
             if own && !naming && !tile {

@@ -807,8 +807,9 @@ impl Chat {
                     said.reads = None;
                 }
                 (said.note, said.again, said.back) = match typed.map(|it| &it.state) {
+                    Some(State::Comes) => (None, false, true),
                     Some(State::Away(computer)) => (Some(words::waits_for(computer)), false, true),
-                    Some(State::Lost(computer)) => (Some(words::lost(computer)), false, false),
+                    Some(State::Lost(computer, is)) => (Some(words::lost(computer, is)), false, false),
                     Some(State::Refused(why)) => (Some(words::not_sent(why)), true, true),
                     // Of one that goes out now a note would stand there for one picture and push what is under it down.
                     None if self.goes != Some(item.id) => (said.note.take(), said.again, said.back),

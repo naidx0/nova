@@ -2338,9 +2338,10 @@ impl Desk {
             let state = match &s.no {
                 Some(why) => State::Refused(why.clone()),
                 None if s.said && host.reach == Reach::Away && host.road.as_deref() != Some(HERE) => {
-                    State::Lost(host.called().into())
+                    State::Lost(host.called().into(), crate::words::is_gone(host.trouble == crate::words::SILENT))
                 }
                 None if s.said || host.reach == Reach::Here => State::Going,
+                None if host.reach == Reach::Coming => State::Comes,
                 None => State::Away(host.called().into()),
             };
             let said = Said {
@@ -2364,6 +2365,11 @@ impl Desk {
         let answers =
             slip.waits().filter_map(|s| if let Act::Answer { ask, .. } = &s.act { Some(ItemId(ask.0)) } else { None });
         answers.for_each(|it| chat.touch(it));
+    }
+
+    /// Words that the person sent have not left this device.
+    pub fn waits_to_go(&self, thing: ThingId) -> bool {
+        self.slips.get(&thing.0).is_some_and(Slip::waits_to_go)
     }
 
     /// A message handed to the link can still be waiting for the host to mark its thread as working.

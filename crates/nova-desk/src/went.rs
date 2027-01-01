@@ -111,7 +111,7 @@ pub enum Lies {
     /// Only its newest part goes along.
     Cut,
     Comes,
-    /// The computer with this name has it, and is away.
+    /// Its computer has it, and nothing comes from there. This says so.
     Away(String),
     Gone,
 }
@@ -587,7 +587,8 @@ impl Desk {
             None => match about_of(&it.about) {
                 // The list may show something else now. Whether it is still there says its computer.
                 Some(About::Talk(id)) => {
-                    self.is_of(id).filter(|_| self.kept_whole(id).is_none()).map_or(Lies::Here, Lies::Away)
+                    let gone = self.absent_of(id).filter(|_| self.kept_whole(id).is_none());
+                    gone.map_or(Lies::Here, |it| Lies::Away(it.says()))
                 }
                 Some(of) if self.about_it(of).is_none() => Lies::Gone,
                 Some(_) => Lies::Here,
@@ -609,7 +610,7 @@ impl Desk {
         let lacks = |it: &&Letter| !matches!(self.to_agents.texts.get(&it.about), Some(Text::Here { .. }));
         let Some(it) = all.iter().find(lacks) else { return true };
         match self.lies(it) {
-            Lies::Away(name) => self.say_note(&format!("Not sent: {name} has \"{}\" and is away.", it.says)),
+            Lies::Away(says) => self.say_note(&format!("Not sent: {says}, and \"{}\" is there.", it.says)),
             Lies::Gone => self.say_note(&format!("Not sent: \"{}\" is not in the Inbox any more.", it.says)),
             _ => self.to_agents.goes = Some(Goes { thing, how, until: self.now + WAITS }),
         }

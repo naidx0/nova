@@ -622,8 +622,11 @@ impl Desk {
             let what = it.called();
             all.push(Goes { before: "Next by itself, in ".into(), time: Some(at), behind: format!(": {what}.") });
         }
-        let away = self.own_computers().into_iter().filter(|(_, it)| it.reach != crate::Reach::Here);
-        all.extend(words::are_away(away.map(|(_, it)| it.name.to_owned()).collect()).map(Goes::plain));
+        // One whose line is being made may be here in a moment.
+        let gone = self.own_computers().into_iter().map(|it| it.1).filter(|it| it.reach == crate::Reach::Away);
+        let (silent, away): (Vec<_>, Vec<_>) = gone.partition(|it| it.words == words::SILENT);
+        let called = |all: Vec<crate::Computer<'_>>| all.into_iter().map(|it| it.name.to_owned()).collect();
+        all.extend(words::are_away(called(away), called(silent)).map(Goes::plain));
         all
     }
 }

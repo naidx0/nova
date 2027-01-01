@@ -196,6 +196,10 @@ const IN_TABS: usize = 40;
 const LEFT: Ms = 60_000;
 /// And so long after it no more of it stays than what one sees when one comes back, and the engine has the rest.
 const RESTS: Ms = 300_000;
+/// So long a line may take to come about. Nearly all do in a few seconds, also in a bad net.
+const COMES: Ms = 60_000;
+/// Nobody looks so much later than it wanted to unless this computer slept.
+const LATE: Ms = 5_000;
 
 /// What the app does, in this order.
 #[derive(Clone, Debug, PartialEq)]
@@ -472,6 +476,8 @@ pub(crate) struct Host {
     silent: (usize, u8),
     changed: bool,
     looked: Looked,
+    /// Since when its line is being made.
+    coming: Ms,
     /// The last word about each sentence sent since this computer was reached.
     told: HashMap<MemoryId, (Ms, String)>,
     /// A room that is no more. Its place stays, because the others are known by theirs.
@@ -1037,6 +1043,7 @@ impl Desk {
     /// The time now. Say it before anything else that happened.
     pub fn time(&mut self, now: Ms) {
         self.now = now;
+        self.comes_no_more();
         self.again_is_over();
         self.comes_back();
         self.tell_edits();
@@ -1084,7 +1091,7 @@ impl Desk {
         }
         self.hosts.iter_mut().filter(|h| h.road.as_deref() == Some(road)).for_each(|h| h.road = None);
         self.hosts[h].road = Some(road.into());
-        self.hosts[h].reach = Reach::Coming;
+        (self.hosts[h].reach, self.hosts[h].coming) = (Reach::Coming, self.now);
         self.tells_apart();
         self.unlinked(h);
         // What still has to arrive there can change what it says of its agents, and goes first.
@@ -1345,7 +1352,7 @@ impl Desk {
     fn comes_again(&mut self, h: usize) {
         let host = &mut self.hosts[h];
         if host.reach == Reach::Here {
-            (host.reach, host.seen) = (Reach::Coming, self.now);
+            (host.reach, host.seen, host.coming) = (Reach::Coming, self.now, self.now);
             self.keep_host(h);
             self.came_lost(h);
             self.reached(h);
@@ -1373,6 +1380,28 @@ impl Desk {
         self.reached(h);
         // Nobody waits for its list now.
         self.list_in();
+    }
+
+    /// A line that is not there after so long ends the waiting: that computer does not answer, and why nobody knows. Nova goes on
+    /// trying. The window comes back for that moment. Whoever comes much later slept in between and did not try, so it counts
+    /// anew.
+    fn comes_no_more(&mut self) {
+        for h in 0..self.hosts.len() {
+            let (now, host) = (self.now, &mut self.hosts[h]);
+            if host.reach != Reach::Coming || host.road.is_none() {
+                continue;
+            }
+            match now - host.coming - COMES {
+                ..0 => {}
+                0..LATE => self.bye(h, words::SILENT.into()),
+                _ => host.coming = now,
+            }
+        }
+    }
+
+    /// When the next one has been made for so long.
+    pub(crate) fn comes_until(&self) -> Option<Ms> {
+        self.hosts.iter().filter(|it| it.reach == Reach::Coming && it.road.is_some()).map(|it| it.coming + COMES).min()
     }
 
     /// A computer came or went: whatever says so looks different.
