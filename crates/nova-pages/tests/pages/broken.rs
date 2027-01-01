@@ -115,7 +115,7 @@ fn a_site_that_proves_nothing_still_has_the_way_on_that_the_engine_gives() {
     let _site = Unproven::new(&folder, port);
     let program = format!(
         r##"try {{ goto("https://localhost:{port}/") }} catch {{ say("it did not come") }}
-        try {{ waitFor("ERR_CERT", 6); return "a way on" }} catch {{ return "nothing" }}"##
+        try {{ waitFor("ERR_CERT", 6); return "a way on" }} catch {{ return "nothing but: " + read() }}"##
     );
     assert_eq!(w.does(page, &program), "it did not come\na way on");
     assert!(!w.heard(page, |n| matches!(n, News::Failed(_))), "{:?}", w.news.borrow());
