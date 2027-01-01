@@ -25,6 +25,12 @@ platform = 'cfg(windows)'
 filter = 'package(nova-changes) & test(/^clears_storm::/)'
 slow-timeout = { period = "60s", terminate-after = 10 }
 
+# Each lets a hundred pairs of computers lose each other and find each other again.
+[[profile.default.overrides]]
+platform = 'cfg(windows)'
+filter = 'package(nova-road) & test(/::found::/)'
+slow-timeout = { period = "60s", terminate-after = 10 }
+
 # It only measures: a new start a hundred and fifty times.
 [[profile.default.overrides]]
 filter = 'test(how_often_the_first_page_of_a_start_waits)'
