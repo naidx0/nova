@@ -195,6 +195,10 @@ pub struct Limits {
     pub idle: Duration,
     /// The same while no window shows it. Windows lets nobody rename or delete a folder that a program works in.
     pub unseen: Duration,
+    /// The same for one whose answer nobody has seen yet. Whoever opens that has it back while they read.
+    pub fresh: Duration,
+    /// For so long after it came an answer is one that somebody opens to write on.
+    pub news: Duration,
     /// The same with a timer, a browser or a helper in it, which end with it. Whether they are over it may never say.
     pub inside: Duration,
     /// How long Nova may be silent when something is said while it is at something else.
@@ -290,6 +294,8 @@ impl Default for Limits {
             idle: Duration::from_secs(10 * 60),
             // Whoever starts to write has it back before they send, see `Host::soon`.
             unseen: Duration::from_secs(if cfg!(windows) { 60 } else { 2 * 60 }),
+            fresh: Duration::from_secs(20),
+            news: Duration::from_secs(30 * 60),
             inside: Duration::from_secs(4 * 60 * 60),
             word: Duration::from_millis(1_500),
             // What the vendors keep ready for five minutes is still there, so this costs a tenth.

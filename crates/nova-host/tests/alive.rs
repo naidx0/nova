@@ -768,10 +768,93 @@ async fn to_and_fro_between_four_sessions_starts_none_anew_each_time() {
     }
 }
 
-/// Two minutes out of sight, where it was ten. Windows lets nobody rename a folder in which a program works, so one there.
+/// Two minutes out of sight, where it was ten. Windows lets nobody rename a folder in which a program works, so one there. One
+/// whose answer nobody has seen has twenty seconds, for it is back when somebody opens that within half an hour.
 #[test]
 fn out_of_sight_an_agent_rests_for_two_minutes() {
-    assert_eq!(Limits::default().unseen, Duration::from_secs(if cfg!(windows) { 60 } else { 120 }));
+    let Limits { unseen, fresh, news, .. } = Limits::default();
+    assert_eq!(unseen, Duration::from_secs(if cfg!(windows) { 60 } else { 120 }));
+    assert_eq!((fresh, news), (Duration::from_secs(20), Duration::from_secs(30 * 60)));
+}
+
+/// Ten sessions are at work and one person goes from one to the next: most of those that had ended rested for nothing, and went
+/// before anybody came. Now only one that somebody has read stays for who comes back to it.
+#[tokio::test]
+async fn an_agent_whose_answer_nobody_has_seen_goes_soon() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
+    let (fresh, long) = (Duration::from_millis(500), Duration::from_secs(60));
+    let _host = Here::with(folder.path(), &[&a], Limits { fresh, unseen: long, idle: long, ..Limits::default() });
+    let mut w = Window::open(folder.path());
+    let (read, reads) = worked(&mut w, &mut programs).await;
+    w.ok(Act::Seen { id: read }).await;
+    let (_, unread) = worked(&mut w, &mut programs).await;
+    timeout(LONG_ENOUGH, unread.events.closed()).await.expect("it rests for who never comes");
+    w.wait(1_000).await;
+    assert!(!reads.events.is_closed(), "whoever read it and comes back finds nobody");
+}
+
+/// Somebody works in six sessions in turn and is back at each within ten minutes. So each stayed for ten, and five others pushed
+/// it out before they came: four rested all the time, and nobody ever found one.
+#[tokio::test]
+async fn one_that_others_push_out_anyway_does_not_stay_for_who_comes_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
+    let (unseen, long) = (Duration::from_millis(300), Duration::from_secs(60));
+    let _host = Here::with(folder.path(), &[&a], Limits { unseen, idle: long, ..Limits::default() });
+    let mut w = Window::open(folder.path());
+    let mut all = vec![];
+    for _ in 0..6 {
+        all.push(worked(&mut w, &mut programs).await.0);
+    }
+    w.look_at(all[0]).await;
+    w.say(all[0], "go on").await;
+    let mut p = programs.next().await;
+    p.answer("yes").await;
+    w.ended(all[0], 2).await;
+    w.send(Up::Close { thing: all[0] });
+    timeout(LONG_ENOUGH, p.events.closed()).await.expect("it rests for ten minutes, and five others come before");
+    // One that is still among the last four when they come stays as ever.
+    w.look_at(all[0]).await;
+    w.say(all[0], "go on").await;
+    let mut p = programs.next().await;
+    p.answer("yes").await;
+    w.ended(all[0], 3).await;
+    w.send(Up::Close { thing: all[0] });
+    w.wait(1_500).await;
+    assert!(!p.events.is_closed(), "whoever goes to and fro starts it anew each time");
+}
+
+/// What it left running has ended, long after anybody looked, and it is about to say what came of it. Claude Code says both, one right
+/// after the other, and Nova let it go in between.
+#[tokio::test]
+async fn an_agent_that_says_that_its_command_has_ended_has_a_while_to_wake() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
+    let (unseen, wakes) = (Duration::from_millis(200), Duration::from_secs(2));
+    let _host = Here::with(folder.path(), &[&a], Limits { unseen, wakes, ..Limits::default() });
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "run the tests").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    p.tell(Event::Left(1, vec!["cargo test".into()])).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    w.send(Up::Close { thing });
+    w.wait(1_000).await;
+    assert!(!p.is_gone(), "it went, and what it started with it");
+    p.tell(Event::Left(0, vec![])).await;
+    w.wait(500).await;
+    assert!(!p.is_gone(), "it went before it could say what came of it");
+    p.tell(Event::Began(None)).await;
+    p.tell(Event::Words { part: "w".into(), more: "All tests are green.".into() }).await;
+    p.tell(Event::Ended(None, Why::Done)).await;
+    w.look_at(thing).await;
+    w.ended(thing, 2).await;
+    assert_eq!(w.words(thing), ["All tests are green."]);
+    w.send(Up::Close { thing });
+    timeout(LONG_ENOUGH, p.events.closed()).await.expect("it stays though nothing runs");
 }
 
 /// Four stay beside those that somebody looks at. They are there for nine of ten messages that found one of five, and three

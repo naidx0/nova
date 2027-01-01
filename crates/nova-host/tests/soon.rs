@@ -15,7 +15,7 @@ use std::{
     },
     time::Duration,
 };
-use tokio::time::{Instant, sleep};
+use tokio::time::{Instant, sleep, timeout};
 
 const NONE: Duration = Duration::ZERO;
 
@@ -496,4 +496,169 @@ async fn none_comes_back_when_its_plan_is_used_up_or_memory_is_short() {
     writes(&w, &new);
     w.wait(400).await;
     assert!(programs.none(), "also in a new tab");
+}
+
+/// An answer that came while nobody looked, and its agent has gone since.
+async fn unread(w: &mut Window, programs: &mut Programs) -> ThingId {
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "Hello").await;
+    w.send(Up::Close { thing });
+    let mut p = programs.next().await;
+    p.answer("Here I am.").await;
+    w.until("the answer", |w| w.things[&thing].mark == Mark::Fresh).await;
+    p.gone().await;
+    thing
+}
+
+/// As the window says it when it stands in front.
+async fn opens(w: &mut Window, thing: ThingId) {
+    w.look_at(thing).await;
+    w.ok(Act::Seen { id: thing }).await;
+    w.until("it is read", |w| w.things[&thing].mark == Mark::Seen).await;
+}
+
+/// How long one reads at least. An agent is back within that.
+const READS: Duration = Duration::from_millis(2_500);
+
+/// Who opens a new answer mostly writes next. Its agent began with the first letter, and whoever sent one word or put something
+/// in waited for that.
+#[tokio::test]
+async fn whoever_opens_a_new_answer_has_its_agent_back_while_they_read() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::with(folder.path(), &[&a], rests());
+    let mut w = Window::open(folder.path());
+    let thing = unread(&mut w, &mut programs).await;
+    opens(&mut w, thing).await;
+    let before = stands(&w, thing);
+    let mut p = timeout(READS, programs.next()).await.expect("they read, and it is not there yet");
+    assert_eq!(p.resume.as_deref(), Some("a-talk"), "it knows what was said");
+    w.wait(300).await;
+    assert_eq!(stands(&w, thing), before, "nobody said anything yet");
+    w.say(thing, "And now?").await;
+    p.answer("Still here.").await;
+    w.ended(thing, 2).await;
+    assert_eq!(w.words(thing), ["Here I am.", "Still here."]);
+    assert!(programs.none(), "it was started twice");
+}
+
+/// It rests there as one that never went: whoever writes a word and takes it out again keeps it, and so does who thinks for long.
+#[tokio::test]
+async fn one_that_came_back_for_who_reads_stays_as_long_as_they_read() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::with(folder.path(), &[&a], Limits { soon: Duration::from_millis(600), ..rests() });
+    let mut w = Window::open(folder.path());
+    let thing = unread(&mut w, &mut programs).await;
+    opens(&mut w, thing).await;
+    let mut p = timeout(READS, programs.next()).await.expect("they read, and it is not there yet");
+    w.wait(1_500).await;
+    assert!(!p.is_gone(), "they read for longer than one waits for a word");
+    writes(&w, &Soon { thing, workspace: w.things[&thing].workspace, pick: pick_of("a") });
+    w.wait(300).await;
+    w.send(Up::Soon(None));
+    w.wait(1_000).await;
+    assert!(!p.is_gone() && programs.none(), "they still read");
+    w.send(Up::Close { thing });
+    p.gone().await;
+}
+
+/// Whoever goes through them with the keys reads one of them, and only that one begins. Never do two of them wait.
+#[tokio::test]
+async fn whoever_goes_through_new_answers_starts_only_the_one_that_they_read() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::with(folder.path(), &[&a], rests());
+    let mut w = Window::open(folder.path());
+    let mut all = vec![];
+    for _ in 0..4 {
+        all.push(unread(&mut w, &mut programs).await);
+    }
+    for thing in &all {
+        opens(&mut w, *thing).await;
+        if thing != all.last().unwrap() {
+            w.wait(100).await;
+            w.send(Up::Close { thing: *thing });
+        }
+    }
+    let mut p = timeout(READS, programs.next()).await.expect("they read, and it is not there yet");
+    w.wait(1_500).await;
+    assert!(programs.none(), "one that they passed began, too");
+    let more = unread(&mut w, &mut programs).await;
+    assert!(!p.is_gone(), "they can still see it");
+    opens(&mut w, more).await;
+    timeout(READS, p.gone()).await.expect("two wait");
+    programs.next().await;
+}
+
+/// What came long ago is only read, and what was read already is looked up. Nobody begins for that.
+#[tokio::test]
+async fn an_answer_from_long_ago_or_one_that_was_read_starts_nobody() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::with(folder.path(), &[&a], Limits { news: Duration::from_millis(1_500), ..rests() });
+    let mut w = Window::open(folder.path());
+    let thing = unread(&mut w, &mut programs).await;
+    opens(&mut w, thing).await;
+    let mut p = timeout(READS, programs.next()).await.expect("they read, and it is not there yet");
+    w.send(Up::Close { thing });
+    p.gone().await;
+    opens(&mut w, thing).await;
+    let old = unread(&mut w, &mut programs).await;
+    w.wait(1_600).await;
+    opens(&mut w, old).await;
+    w.wait(READS.as_millis() as u64).await;
+    assert!(programs.none(), "somebody began");
+}
+
+/// One waits for what somebody writes elsewhere. It does not go because they look at another answer meanwhile.
+#[tokio::test]
+async fn a_new_answer_takes_no_agent_from_who_writes() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::with(folder.path(), &[&a], rests());
+    let mut w = Window::open(folder.path());
+    let news = unread(&mut w, &mut programs).await;
+    let soon = tab(&mut w, pick_of("a")).await;
+    writes(&w, &soon);
+    let mut p = programs.next().await;
+    opens(&mut w, news).await;
+    timeout(READS, programs.next()).await.expect("they read, and it is not there yet");
+    w.wait(300).await;
+    assert!(!p.is_gone(), "it went while they wrote");
+    sends(&mut w, &soon, "Hello").await;
+    p.answer("Here I am.").await;
+    w.ended(soon.thing, 1).await;
+}
+
+/// Its plan is used up, nobody is signed in there, or memory is short: then it begins for a message at most, and says nothing.
+#[tokio::test]
+async fn a_new_answer_starts_nobody_who_could_not_answer() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    static SHORT: AtomicBool = AtomicBool::new(true);
+    let _host = Here::with(folder.path(), &[&a], Limits { short: |_| SHORT.load(SeqCst), ..rests() });
+    let mut w = Window::open(folder.path());
+    let first = unread(&mut w, &mut programs).await;
+    let second = unread(&mut w, &mut programs).await;
+    // The engine looks for that every second or so.
+    w.wait(3_000).await;
+    opens(&mut w, first).await;
+    let before = stands(&w, first);
+    w.wait(READS.as_millis() as u64).await;
+    assert!(programs.none(), "memory is short");
+    assert_eq!(stands(&w, first), before);
+    SHORT.store(false, SeqCst);
+    w.wait(3_000).await;
+    w.say(first, "And now?").await;
+    let mut p = programs.next().await;
+    let span = health::Span { minutes: Some(300), model: String::new(), percent: 100, until: Some(i64::MAX) };
+    p.tell(nova_agents::Event::Used(vec![span], String::new())).await;
+    p.answer("Still here.").await;
+    w.ended(first, 2).await;
+    opens(&mut w, second).await;
+    let before = stands(&w, second);
+    w.wait(READS.as_millis() as u64).await;
+    assert!(programs.none(), "its plan is used up");
+    assert_eq!(stands(&w, second), before);
 }
