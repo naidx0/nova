@@ -399,6 +399,45 @@ fn two_changes_that_go_out_with_one_picture_both_wait_until_it_is_seen() {
     has(&w, "once it is there", right, ground, true);
 }
 
+type Changes = (Option<With>, Option<Behind>, Option<Does>);
+
+/// As the kit does it with the changes that wait for a picture of a window: see its `beside`. What is left of them is for once
+/// the picture was seen.
+fn goes_out(picture: &ID3D11Texture2D, waits: &mut Vec<Changes>) -> Vec<Does> {
+    let (mut behind, mut seen) = (vec![], vec![]);
+    for it in waits.drain(..) {
+        it.0.into_iter().for_each(|does| does(picture));
+        behind.extend(it.1);
+        seen.extend(it.2);
+    }
+    behind.into_iter().enumerate().for_each(|(n, does)| does(n == 0));
+    seen
+}
+
+/// As before, and with the picture of the first change goes out one in which no sign comes or goes. What lay there for that
+/// picture is gone with the next one all the same.
+#[test]
+fn a_still_goes_with_the_next_picture_whatever_else_went_out_with_its_own() {
+    let Some(w) = world() else { return };
+    let at = room(30, 40, 18, 16);
+    let ground = |_: i32, _: i32| [GROUND; 3];
+    let goes = half(&w, at);
+    w.shows(&[&goes]);
+    w.lives(150);
+    let nothing = || w.over.changes(&[], vec![], vec![], false);
+    let mut waits = vec![w.over.changes(&[], vec![goes], vec![], false), nothing()];
+    let seen = goes_out(&w.picture(dots(0)), &mut waits);
+    w.lives(150);
+    has(&w, "its own picture", at, dots(0), false);
+    waits.push(nothing());
+    goes_out(&w.picture(ground), &mut waits);
+    w.lives(150);
+    has(&w, "the next one", at, ground, false);
+    seen.into_iter().for_each(|does| does());
+    w.lives(150);
+    has(&w, "whoever comes late", at, ground, false);
+}
+
 /// A sign that goes again, and one that comes again, while the pictures before are still on their way. What the newest of them
 /// has is what one sees, and once that one is there nothing of an older one is left, whoever says so first.
 #[test]
