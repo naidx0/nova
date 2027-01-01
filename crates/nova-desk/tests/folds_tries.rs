@@ -398,10 +398,10 @@ fn a_line_with_one_step_alone_opens_that_step_with_one_press() {
     }
 }
 
-/// A line with one step alone is that step, also when the first one of its part stands over it: one shut that and is still there (99,
-/// #743). It had the name of the first one, and pressed, the window took the line that came of that for the one that was pressed.
+/// A line with one step alone gives its place to that step, and the desk says so. The step over it, that one shut before, is the line of
+/// its part then, with the same name: the window took that line for the one that was pressed (99, #743, storm 50).
 #[test]
-fn a_line_with_one_step_alone_has_the_name_of_that_step() {
+fn a_line_with_one_step_alone_says_which_step_takes_its_place() {
     let mut w = Works::new();
     w.reads();
     let first = w.does(read("src/first.ts"));
@@ -412,17 +412,17 @@ fn a_line_with_one_step_alone_has_the_name_of_that_step() {
         let at = w.sees().iter().position(|it| it.contains(says)).unwrap_or_else(|| panic!("{says}: {:#?}", w.sees()));
         w.0.app.desk.row(w.1, at).unwrap().id
     };
-    let hand = row(&w, "first.ts");
-    w.0.app.desk.hand_at(w.1, Hand::At(hand));
+    w.0.app.desk.hand_at(w.1, Hand::At(row(&w, "first.ts")));
     w.press("Read first.ts");
+    assert_eq!(w.0.app.desk.gave_place(w.1), None, "a step stands for itself");
     let line = row(&w, "npm run shop");
-    assert_eq!((line.item, line.part), (second.id, Part::Past), "{:#?}", w.sees());
     w.press("npm run shop");
     w.0.app.desk.hand_at(w.1, Hand::At(row(&w, "npm run shop")));
     w.0.act();
-    assert_eq!(row(&w, "npm run shop").item, second.id);
-    let line = row(&w, "first.ts");
-    assert_eq!((line.item, line.part), (first.id, Part::Past), "{:#?}", w.sees());
+    let step = row(&w, "npm run shop");
+    assert_eq!((step.item, line.part), (second.id, Part::Past), "{:#?}", w.sees());
+    assert_eq!(w.0.app.desk.gave_place(w.1), Some((line, step)));
+    assert_eq!(row(&w, "first.ts"), RowId { item: first.id, part: Part::Past }, "{:#?}", w.sees());
 }
 
 /// "Never under a hand" and "who presses a line keeps that line under the pointer" (LEAD, 31 December, #743). One shuts a step and is
