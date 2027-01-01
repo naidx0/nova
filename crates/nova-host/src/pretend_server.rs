@@ -185,7 +185,8 @@ impl PretendServer {
 
     fn log(&self, words: &str) {
         let log = OpenOptions::new().create(true).append(true).open(self.folder.join("log"));
-        _ = log.and_then(|mut log| writeln!(log, "{words}"));
+        // In one piece. Who kills it between the words and the end of the line leaves the next one a line with two beginnings.
+        _ = log.and_then(|mut log| log.write_all(format!("{words}\n").as_bytes()));
     }
 
     fn is(&self, word: &str) -> bool {
