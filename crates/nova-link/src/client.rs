@@ -197,6 +197,28 @@ async fn news(broke: Option<Instant>, gone: &mut Proof) -> &'static str {
     AWAY
 }
 
+/// Whether the other computer said that it is awake. Some roads hear it only while this is waited for.
+struct Calls<'a> {
+    comes: Later<'a, ()>,
+    came: bool,
+}
+
+impl Calls<'_> {
+    /// Ends when it says so, and only once.
+    async fn come(&mut self) {
+        if self.came {
+            return pending().await;
+        }
+        (&mut self.comes).await;
+        self.came = true;
+    }
+}
+
+async fn come(calls: &mut Option<Calls<'_>>) {
+    let Some(calls) = calls else { return pending().await };
+    calls.come().await;
+}
+
 impl<R: Road, T: Send> Client<R, T> {
     async fn run(mut self) {
         let mut wait = SOON;
@@ -205,9 +227,9 @@ impl<R: Road, T: Send> Client<R, T> {
             let (began, done) = (Instant::now(), self.kept.done);
             // From before the dial: who wakes while it comes to its end calls only once, and that counts for the rest after it.
             let road = self.road.clone();
-            let mut calls = road.calls();
+            let mut calls = Some(Calls { comes: road.calls(), came: false });
             // Once read, a last reply must survive a failed write even if the window is full.
-            if let Some(bye) = self.talk(&mut gone).await.unwrap_or_else(|why| Refusal::notice(&why)) {
+            if let Some(bye) = self.talk(&mut gone, &mut calls).await.unwrap_or_else(|why| Refusal::notice(&why)) {
                 self.hear(bye).await;
                 gone = None;
             }
@@ -234,7 +256,8 @@ impl<R: Road, T: Send> Client<R, T> {
             let wake = self.wake.clone();
             let foreground = wake.notified();
             tokio::pin!(foreground);
-            while !self.done() {
+            let mut calls = calls.unwrap_or_else(|| Calls { comes: road.calls(), came: false });
+            while !self.done() && !calls.came {
                 let broke = self.broke;
                 tokio::select! {
                     up = self.window() => if let Some(up) = up {
@@ -243,7 +266,7 @@ impl<R: Road, T: Send> Client<R, T> {
                     words = news(broke, &mut gone) => self.says(words, &mut gone).await,
                     () = sleep_until(until) => break,
                     () = &mut foreground => break,
-                    () = &mut calls => break,
+                    () = calls.come() => break,
                 }
             }
         }
@@ -401,8 +424,9 @@ impl<R: Road, T: Send> Client<R, T> {
         }
     }
 
-    /// One connection, until it breaks or is not needed any more.
-    async fn talk(&mut self, gone: &mut Proof) -> io::Result<Option<Down>> {
+    /// One connection, until it breaks or is not needed any more. `calls` ends with the welcome: whoever waits for one holds a
+    /// place at the engine here, and the line can stand for days.
+    async fn talk(&mut self, gone: &mut Proof, calls: &mut Option<Calls<'_>>) -> io::Result<Option<Down>> {
         let road = Arc::clone(&self.road);
         let dial = || Box::pin(async { timeout(WELCOME, road.dial()).await.map_err(|_| io::ErrorKind::TimedOut)? });
         // A press dials once more beside the one on its way and never ends that: on a slow relay whoever taps still gets there.
@@ -429,6 +453,7 @@ impl<R: Road, T: Send> Client<R, T> {
                     }
                 }
                 words = news(broke, gone) => self.says(words, gone).await,
+                () = come(calls) => {}
             }
         };
         let (mut ear, line, send) = open(stream);
@@ -445,6 +470,7 @@ impl<R: Road, T: Send> Client<R, T> {
                         biased;
                         first = &mut first => break first.map_err(|_| io::ErrorKind::TimedOut)??,
                         words = news(broke, gone) => self.says(words, gone).await,
+                        () = come(calls) => {}
                     }
                 }
             };
@@ -452,6 +478,7 @@ impl<R: Road, T: Send> Client<R, T> {
                 return Ok(matches!(first, Down::Bye { .. }).then_some(first));
             }
             welcomed = true;
+            *calls = None;
             self.hear(first).await;
             *gone = None;
             // The sender can leave during the dial. Retrying its acts must not reclaim a replacement's tabs.
