@@ -50,6 +50,16 @@ struct Pending {
 	bytes:   Vec<u8>,
 	/// Lines dropped since the last write because `bytes` was full.
 	dropped: u64,
+	/// Nova: they wait for no more: one is a warning or an error, there are
+	/// [`WAKE`] bytes, or somebody asked.
+	urgent:  bool,
+}
+
+impl Pending {
+	/// Nova: whether there is nothing to write.
+	const fn is_empty(&self) -> bool {
+		self.bytes.is_empty() && self.dropped == 0
+	}
 }
 
 /// The file on disk.
@@ -92,22 +102,28 @@ pub fn flush() {
 /// Wakes the writer for the buffered lines, without waiting for it.
 pub fn flush_soon() {
 	let Some(shared) = LOG.get() else { return };
-	let pending = !shared.pending.lock().bytes.is_empty();
+	let pending = {
+		let mut pending = shared.pending.lock();
+		pending.urgent = !pending.is_empty();
+		pending.urgent
+	};
 	if pending {
 		shared.wake.notify_one();
 	}
 }
 
 impl Shared {
-	/// The writer thread: writes what is buffered every [`INTERVAL`], or as
-	/// soon as a warning, an error or [`WAKE`] bytes arrive.
+	/// The writer thread: writes what is buffered an [`INTERVAL`] after its
+	/// first line, or as soon as a warning, an error or [`WAKE`] bytes arrive.
+	/// Nova: it sleeps until there is a line, and does not look each interval.
 	fn run(&self) {
 		loop {
 			{
 				let mut pending = self.pending.lock();
-				if pending.bytes.is_empty() {
-					self.wake.wait_for(&mut pending, INTERVAL);
-				}
+				self.wake.wait_while(&mut pending, |it| it.is_empty());
+				self
+					.wake
+					.wait_while_for(&mut pending, |it| !it.urgent, INTERVAL);
 			}
 			self.write_pending();
 		}
@@ -118,6 +134,7 @@ impl Shared {
 		let mut disk = self.disk.lock();
 		let (bytes, dropped) = {
 			let mut pending = self.pending.lock();
+			pending.urgent = false;
 			let bytes = std::mem::take(&mut pending.bytes);
 			(bytes, std::mem::take(&mut pending.dropped))
 		};
@@ -195,12 +212,15 @@ impl Write for Line<'_> {
 	fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
 		let wake = {
 			let mut pending = self.shared.pending.lock();
+			// Nova: the writer sleeps while there is nothing.
+			let first = pending.is_empty();
 			if pending.bytes.len() + buf.len() > MAX_PENDING {
 				pending.dropped += 1;
-				return Ok(buf.len());
+			} else {
+				pending.bytes.extend_from_slice(buf);
+				pending.urgent |= self.urgent || pending.bytes.len() >= WAKE;
 			}
-			pending.bytes.extend_from_slice(buf);
-			self.urgent || pending.bytes.len() >= WAKE
+			first || pending.urgent
 		};
 		if wake {
 			self.shared.wake.notify_one();
