@@ -366,9 +366,9 @@ fn a_window_hears_of_each_step_that_goes_into_the_line() {
 fn two_steps_that_one_shut_further_up_both_go_into_the_line() {
     let mut w = Works::new();
     w.does(read("src/pay.rs"));
-    w.does(ran("npm run shop"));
-    w.does(ran("npm run till"));
     for step in ["npm run shop", "npm run till"] {
+        // One opens it while it is the newest, and then it stays a row of its own.
+        w.does(ran(step));
         w.press(step);
     }
     w.does(read("src/tax.rs"));
