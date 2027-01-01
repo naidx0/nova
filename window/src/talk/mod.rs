@@ -657,7 +657,8 @@ impl Talk {
         let top = doc.offset_in(self.scroll, doc.root()).y;
         let all = self.lines(doc);
         let over = all.iter().position(|it| it.1 == row).unwrap_or(0);
-        all[..=over.min(all.len().saturating_sub(1))]
+        // With the one right under it: what the row itself opened is not known either.
+        all[..all.len().min(over + 2)]
             .windows(2)
             .any(|two| two[0].2 + two[0].3 > top && (two[1].2 - two[0].2 - two[0].3).abs() > 0.5)
     }
