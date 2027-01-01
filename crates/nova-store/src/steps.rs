@@ -370,6 +370,27 @@ fn answers_go_into_the_index_together() {
     assert_eq!(pages(&store), 0, "the long one waited");
 }
 
+/// What waits is written again with each text that comes to it. A second page of the file would be made, written and cleared again
+/// every few texts, and then an answer of a few hundred words costs more than when it goes in at once.
+#[test]
+fn what_waits_for_the_index_stays_in_one_page_of_the_file() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&folder.path().join("nova.db")).unwrap();
+    let thing = Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Room, "One".into(), 1);
+    let id = thing.id;
+    store.write(Keep::Soon, |w| w.put_thing(thing)).unwrap();
+    for n in 0..1_200 {
+        // Of every length, one after the other and in a colourful row, up to more than two of these pages.
+        let length = if n < 600 { n * 17 } else { n * 7_919 % 5_000 };
+        let body = Body::Words { text: "a".repeat(length), done: true };
+        store.write(Keep::Soon, |w| w.add(id, ItemId::new(), None, body)).unwrap();
+        let pages = "SELECT count(*) FROM dbstat WHERE name = 'words_wait'";
+        let pages: i64 = store.db.query_row(pages, [], |r| r.get(0)).unwrap();
+        assert_eq!(pages, 1, "text {n} of {length} letters");
+        store.indexes(crate::PAGE).unwrap();
+    }
+}
+
 /// Each step of an agent changes the row of its session a few times.
 #[test]
 fn a_session_that_changes_is_looked_up_once() {
