@@ -1489,6 +1489,11 @@ impl Engine {
                 self.parts.insert(part, Ok(stands));
                 Outcome::Ok
             }
+            // As `servers::perform` in `nova-host`.
+            Act::Server(servers::DoServer::Drop { id }) => {
+                self.write(vec![Fact::Gone(Gone::Server(id))], vec![]);
+                Outcome::Ok
+            }
             // As `remove_skill` in `nova-host`.
             Act::RemoveSkill { skill: SkillId::Home(key), is: Some(_), .. } if self.skills_changed.contains(&key) => {
                 let words = format!("{key} stays, for you changed it here since.");
