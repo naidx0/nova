@@ -772,3 +772,23 @@ async fn neither_a_guest_nor_an_agent_takes_one_away() {
         assert!(there(&folder), "{what}");
     }
 }
+
+/// What came from another computer goes again with one press, also on a new one that has no project so far.
+#[tokio::test]
+async fn one_for_all_projects_goes_where_there_is_none() {
+    let at = Place::new();
+    let notes = skill(at.home(), "notes");
+    let own = skill(at.work.path(), "own");
+    let _engine = Engine::start(at.home());
+    let mut w = Window::open(at.home());
+    let nowhere = WorkspaceId::new();
+    let (_, act) = away(nowhere, local("own"));
+    assert_eq!(w.no(act).await, NoCode::Missing);
+    let (id, act) = away(nowhere, home("notes"));
+    w.ok(act).await;
+    assert!(!there(&notes) && there(&own));
+    // And from the first project on it can come back.
+    let space = project(&mut w, at.work.path()).await;
+    w.ok(Act::BringSkill { id, workspace: space }).await;
+    assert!(there(&notes));
+}
