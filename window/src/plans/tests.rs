@@ -2354,3 +2354,43 @@ fn the_list_at_the_side_becomes_the_plan_that_one_makes_of_it() {
     assert_eq!(focused(&shop.s), "Title", "the caret stands in its first field");
     assert!(shop.has("say Mopped") && shop.there("#start-plan"), "{}", shop.page());
 }
+
+/// A session went on at another computer, and its plan stayed. Here it can be read, and nothing offers to start it.
+#[test]
+fn the_plan_of_one_that_went_on_elsewhere_has_no_start() {
+    use nova_model::{Down, Elsewhere, Host, HostId, Leaving, Row};
+    let steps = json!({"title": "Sundays", "steps": [{"words": "say One"}, {"words": "say Two", "helper": true}]});
+    let mut shop = Shop::unopened(steps);
+    let home = shop.home;
+    assert!(shop.there(".plan-comes"));
+    shop.press(&format!("#{}", box_id(home)));
+    shop.types("half a word");
+    let mut row = shop.s.window.nova.desk.thing(home).unwrap().clone();
+    let studio = Host {
+        id: HostId::new(),
+        name: "Studio".into(),
+        system: "macos".into(),
+        laptop: false,
+        made: None,
+        version: "1".into(),
+    };
+    row.elsewhere = Some(Box::new(Elsewhere { host: studio, nick: None, thing: ThingId::new(), way: Leaving::Went }));
+    row.rev += 1_000;
+    let rows = Down::Rows { rev: row.rev, rows: vec![Row::Thing(row)], anew: false };
+    shop.s.window.nova.act(|d| d.hear(nova_desk::HERE, rows));
+    shop.s.run(600.0);
+    shop.s.shot("plan-went-elsewhere");
+    assert!(shop.s.says(".talk-relay").contains("Went on at Studio"));
+    let sent = shop.s.window.nova.asked.len();
+    shop.key(Key::Enter);
+    shop.s.run(300.0);
+    let does = |up: &nova_model::Up| matches!(up, nova_model::Up::Do(_));
+    println!("Enter: {:?}", shop.s.window.nova.asked[sent..].iter().filter(|it| does(it)).collect::<Vec<_>>());
+    assert_eq!(shop.s.window.nova.desk.paper(home).text, "half a word", "they stand nowhere else");
+    assert!(!shop.there(".plan-comes") && !shop.there(".plan-starts"), "it offers to start what stays");
+    super::open(&mut shop.s.window.nova, home);
+    shop.s.run(400.0);
+    shop.s.shot("plan-went-elsewhere-page");
+    assert!(shop.has("Sundays"), "one can still read it");
+    assert!(!shop.there("#start-plan"), "{}", shop.page());
+}
