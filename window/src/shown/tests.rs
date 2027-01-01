@@ -190,7 +190,9 @@ fn what_one_points_at_in_a_chart_can_be_read_and_stands_still() {
         .all(".graph-row.lit .digits")
         .into_iter()
         .map(|it| (ui.text_content(it), ui.node(it).style().computed.color(Property::Color).a()));
-    assert_eq!(read.collect::<Vec<_>>(), [("40".to_owned(), 1.0), ("40%".to_owned(), 1.0)]);
+    // letters.rs says why Windows never has all of it.
+    let full = if cfg!(windows) { 0.997 } else { 1.0 };
+    assert_eq!(read.collect::<Vec<_>>(), [("40".to_owned(), full), ("40%".to_owned(), full)]);
     assert!(!ui.animations().iter().any(|it| it.node == part), "it goes on moving");
     // The small window over every program is called as a chart is that one points at.
     let strong = |s: &Screen| {

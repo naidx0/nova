@@ -723,7 +723,7 @@ impl World {
         }
         // So do the rows of what sessions say to each other, one for each of them, and all that is in them. Any of these can be
         // gone to, and is seen whole then.
-        for item in &self.chat.items {
+        for item in self.chat.items.iter() {
             let Some(Is::Passed { all, .. }) = self.chat.talks_at(item, true) else { continue };
             let (mut others, mut said) = (HashSet::new(), HashSet::new());
             if let Some(it) = all.iter().find(|it| !others.insert(it.other)) {
@@ -742,6 +742,13 @@ impl World {
             }
             if self.all[it.n as usize - 1].rev != it.rev && !self.held.contains_key(&it.n) {
                 return Some(format!("{} is an old one", it.n));
+            }
+        }
+        // By its name each is found where it is, and none that is not here.
+        for it in &self.all {
+            let here = it.n.checked_sub(from).map(|at| at as usize).filter(|at| *at < self.chat.items.len());
+            if self.chat.place(it.id) != here {
+                return Some(format!("{} is looked for at {:?} and is at {here:?}", it.n, self.chat.place(it.id)));
             }
         }
         // Whoever only follows the splices has the same rows.

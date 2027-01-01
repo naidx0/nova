@@ -48,7 +48,6 @@
 
 use std::{fmt::Debug, future::Future, ops::Range, pin::Pin, sync::Arc};
 
-use stencil_color::PremulRgba;
 use stencil_math::Rect;
 
 use super::{
@@ -351,13 +350,6 @@ pub trait Commands<B: Backend>: Sendable + Debug + 'static {
 	/// Limits draws to `rect` (`[x, y, width, height]`): never empty, inside
 	/// the attachment and the pass's area.
 	fn scissor(&mut self, rect: [u32; 4]);
-
-	/// Nova: makes the texels of `rect`, inside the pass's area, this color,
-	/// before its draws. False: it has no way without a pipeline, and nothing
-	/// was recorded.
-	fn empties(&mut self, _rect: [u32; 4], _color: PremulRgba) -> bool {
-		false
-	}
 
 	/// Draws with `pipeline` from here on.
 	fn pipeline(&mut self, pipeline: &B::Pipeline);

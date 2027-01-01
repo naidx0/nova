@@ -29,6 +29,12 @@ pub(super) fn listen(doc: &mut Document, scroll: NodeId, eye: Rc<Eye>) {
     doc.set_state(scroll, Looks(eye));
 }
 
+/// For tests: whether the talk goes on with its end for who looks here.
+#[cfg(test)]
+pub(super) fn follows(doc: &Document, scroll: NodeId) -> bool {
+    doc.state::<Looks>(scroll).is_some_and(|it| it.0.follows.get())
+}
+
 /// To the end, and with it as it grows.
 pub(super) fn to_end(doc: &mut Document, eye: &Eye) {
     eye.follows.set(true);

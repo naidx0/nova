@@ -22,6 +22,10 @@ const THINKS: Duration = Duration::from_secs(45);
 const SOON: Duration = Duration::from_secs(3);
 /// Between two pictures for the person's eyes lies so much at the least.
 const LOOKS: Duration = Duration::from_millis(500);
+/// And so many times what the last one took: between two steps, where the agent waits for it, and while that waits anyway.
+const SHARE: [u32; 2] = [10, 4];
+/// After so many that are the same the window stands still, and nobody pictures it again until the next step.
+const SAME: u32 = 3;
 
 type Still<'a> = Box<dyn Fn(bool) -> Step<()> + 'a>;
 
@@ -52,6 +56,8 @@ struct Hand<R> {
     /// When whoever watches may get the next picture, and where was pressed last.
     next: Cell<Option<Instant>>,
     pressed: Cell<Option<(i32, i32)>>,
+    /// The last picture, how long it took, and how many in a row were like it.
+    shown: RefCell<(Vec<u8>, Duration, u32)>,
 }
 
 /// An agent that never gets an answer waits for ever, so it gets one also when Nova itself breaks here.
@@ -75,6 +81,7 @@ pub fn work<R: Reach + 'static>(line: Line, reach: R, title: String, program: St
         last: RefCell::default(),
         next: Cell::new(None),
         pressed: Cell::new(None),
+        shown: RefCell::default(),
     };
     let done = match want {
         Want::Look { all } => {
@@ -91,12 +98,13 @@ pub fn work<R: Reach + 'static>(line: Line, reach: R, title: String, program: St
                 if changes {
                     hand.line.note(|board| board.did.begins(name, args));
                 }
+                hand.shown.borrow_mut().2 = 0;
                 let done = hand.act(name, args);
                 if changes && done != Err(No::Over) {
                     hand.line.note(|board| board.did.ends(done.is_ok()));
                 }
                 if !matches!(name, "say" | "picture" | "yourTurn") {
-                    hand.shows();
+                    hand.shows(SHARE[0]);
                 }
                 done
             };
@@ -135,7 +143,7 @@ impl<R: Reach> Hand<R> {
         self.line.go()?;
         match name {
             "say" => self.line.say(text(0)),
-            "pause" => self.line.pause(seconds(0, 1.0))?,
+            "pause" => self.waits(seconds(0, 1.0))?,
             "look" => {
                 self.step("Reads", "");
                 return self.look(arg(0)["all"] == true).map(Value::from);
@@ -289,16 +297,46 @@ impl<R: Reach> Hand<R> {
         Ok(Value::Null)
     }
 
-    /// For whoever watches its talk: at most a picture in 500 ms, and nine tenths of the time none is made. What goes wrong
-    /// here is nothing the agent has to know.
-    fn shows(&self) {
+    /// The program waits, and hardly longer because somebody watches: they see what goes on in the window meanwhile.
+    fn waits(&self, time: Duration) -> Step<()> {
+        let until = Instant::now() + time;
+        loop {
+            let now = Instant::now();
+            let (took, same) = {
+                let it = self.shown.borrow();
+                (it.1, it.2)
+            };
+            let left = until.saturating_duration_since(now);
+            let next = self.next.get().map_or(Duration::ZERO, |at| at.saturating_duration_since(now));
+            let watched = self.line.shared.followed.load(Ordering::Relaxed);
+            if !watched || same >= SAME || next + took >= left {
+                return self.line.pause(left);
+            }
+            self.line.pause(next)?;
+            self.shows(SHARE[1]);
+        }
+    }
+
+    /// For whoever watches its talk: at most a picture in 500 ms, and most of the time none is made. What goes wrong here is
+    /// nothing the agent has to know.
+    fn shows(&self, share: u32) {
         let (watched, began) = (self.line.shared.followed.load(Ordering::Relaxed), Instant::now());
         if !watched || self.line.over() || self.next.get().is_some_and(|at| began < at) {
             return;
         }
         let picture = self.reach.picture(None);
-        self.next.set(Some(Instant::now() + LOOKS.max(began.elapsed() * 10)));
-        if let Ok(it) = picture {
+        let took = began.elapsed();
+        self.next.set(Some(Instant::now() + LOOKS.max(took * share)));
+        let mut shown = self.shown.borrow_mut();
+        shown.1 = took;
+        let new = picture.as_ref().is_ok_and(|it| it.png != shown.0);
+        shown.2 = if new { 0 } else { shown.2 + 1 };
+        if let Ok(it) = picture
+            && (new || self.pressed.get().is_some())
+            // The person can have taken it meanwhile.
+            && !self.line.over()
+        {
+            shown.0.clone_from(&it.png);
             let at = |v: i32, from: i32| f64::from(v - from) * it.scale;
             let press = self.pressed.take().map(|(x, y)| [at(x, it.corner.0), at(y, it.corner.1)]);
             self.line.shared.tell(News::Before { png: it.png, press });
@@ -474,7 +512,7 @@ impl<R: Reach> Hand<R> {
                 let all = words::short(&all);
                 return Err(No::Why(format!("Waited {:.0} s in vain. The window says: {all}", most.as_secs_f64())));
             }
-            self.line.pause(Duration::from_millis(200))?;
+            self.waits(Duration::from_millis(200))?;
         }
     }
 

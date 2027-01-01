@@ -4397,6 +4397,7 @@ impl Renderer {
 			glyphs: self.sh.atlas.bytes(),
 			letters: self.sh.atlas.counts()[0],
 			names: self.sh.atlas.counts()[1],
+			outlines: self.sh.path_store.bytes(),
 			images: self.sh.images.values().map(ImageEntry::bytes).sum(),
 			free_images: self.sh.free_images.bytes,
 			largest: each,
@@ -4616,7 +4617,7 @@ impl Renderer {
 			drawable.hold(0);
 			drawable
 		};
-		drawable.set_damage(damage.filter(|_| !crate::TELLS_NOTHING.load(std::sync::atomic::Ordering::Relaxed)));
+		drawable.set_damage(damage);
 		before_present();
 		#[cfg(native)]
 		if self.shows_ahead(gpu, surface) {
@@ -5198,7 +5199,7 @@ impl Renderer {
 			let target = Target { texture, bind, w, h, busy: false, released: 0, used: 0 };
 			let kept = drawable.before().cloned();
 			drawable.hold(self.root.draw_onto(target, drawable.held(), kept));
-			if self.root.timings.opaque && !crate::SEALS.load(std::sync::atomic::Ordering::Relaxed) {
+			if self.root.timings.opaque {
 				drawable.is_opaque();
 			}
 		}

@@ -119,11 +119,6 @@ mod web_background;
 use std::sync::Arc;
 
 pub use atlas::AtlasGeometry;
-/// Trial: glass as before, each picture drawn over once more, and Windows told of no part.
-pub static AS_BEFORE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-pub static SEALS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-pub static TELLS_NOTHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-pub static EMPTIES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub use bins::BinDisc;
 pub use bridge::{BoxBridge, BridgeAxis};
 pub use custom::{

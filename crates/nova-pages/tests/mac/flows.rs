@@ -42,7 +42,7 @@ all! {
     a_page_says_that_it_is_heard_can_be_silenced_and_is_still_once_it_is_closed,
     what_the_engine_throws_ends_nothing,
     a_page_in_the_background_runs_at_full_speed_as_long_as_an_agent_has_it,
-    a_small_picture_comes_once_a_second_and_wakes_nobody,
+    a_page_that_one_rests_on_is_seen_and_one_that_sleeps_is_not_woken,
     a_line_ahead_of_the_person_asks_for_nothing_and_is_the_one_they_use,
     a_page_lies_in_the_room_it_is_given_and_grows_with_it,
     a_live_page_below_the_window_takes_only_uncovered_presses,
@@ -515,30 +515,38 @@ fn a_page_in_the_background_runs_at_full_speed_as_long_as_an_agent_has_it() {
     w.hears(page, &News::Asleep(true));
 }
 
-fn a_small_picture_comes_once_a_second_and_wakes_nobody() {
+/// Who rests on the line of a page over the box sees it at once, also when it rests, and then only what changes.
+fn a_page_that_one_rests_on_is_seen_and_one_that_sleeps_is_not_woken() {
     let (_data, w) = world();
-    let page = w.open("/count");
+    let page = w.open("/ticks");
     w.does(page, "look()");
-    let glance = || {
-        let slot = Rc::new(RefCell::new(None));
-        let to = slot.clone();
-        w.pages.glance(page, 128, move |it| *to.borrow_mut() = Some(it));
-        w.until("an answer", || slot.borrow().is_some());
-        slot.take().expect("an answer")
+    let pictures = || {
+        let of = |(id, n): &(PageId, News)| match n {
+            News::Before { jpeg, .. } if *id == page => Some(nova_pages::bytes(jpeg)),
+            _ => None,
+        };
+        w.news.borrow().iter().filter_map(of).collect::<Vec<_>>()
     };
-    let bytes = glance().expect("a picture");
+    w.wait(Duration::from_millis(500));
+    assert!(pictures().is_empty(), "nobody rests there");
+    w.pages.rests_on(page, true);
+    w.until("a picture", || !pictures().is_empty());
+    let bytes = pictures().remove(0);
     let picture = objc2_app_kit::NSBitmapImageRep::imageRepWithData(&objc2_foundation::NSData::with_bytes(&bytes))
         .expect("one that can be read");
     let (wide, high) = (picture.pixelsWide(), picture.pixelsHigh());
-    assert!((wide == 128 || wide == 256) && high * 8 == wide * 5, "{wide} by {high}");
-    assert!(bytes.len() < 20_000, "{}", bytes.len());
-    assert!(glance().is_none(), "not again at once");
-    w.wait(Duration::from_millis(1000));
-    assert!(glance().is_some());
+    assert!(wide >= 1200 && high * 8 == wide * 5, "{wide} by {high}");
+    assert!(bytes.len() < 400_000, "{}", bytes.len());
+    w.clear();
+    w.wait(Duration::from_millis(1500));
+    assert!(pictures().is_empty(), "nothing changed");
+    w.pages.rests_on(page, false);
     w.pages.leave(page, w.agent);
     w.hears(page, &News::Asleep(true));
     w.clear();
-    assert!(glance().is_none(), "it sleeps, and shows what it showed");
+    w.pages.rests_on(page, true);
+    w.wait(Duration::from_millis(1000));
+    assert!(pictures().is_empty(), "it sleeps, and shows what it showed");
     assert!(!w.heard(page, |n| *n == News::Asleep(false)));
 }
 

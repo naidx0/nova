@@ -8,7 +8,6 @@
 
 use std::{ops::Range, sync::Arc};
 
-use stencil_color::PremulRgba;
 use stencil_math::Rect;
 
 use super::{
@@ -625,11 +624,6 @@ impl<A: Pairable, B: Pairable> Commands<Either<A, B>> for EitherCommands<A::Comm
 			return;
 		}
 		each!(&mut self.raw, commands => commands.scissor(rect), commands.scissor(rect));
-	}
-
-	fn empties(&mut self, rect: [u32; 4], color: PremulRgba) -> bool {
-		!self.skipped
-			&& each!(&mut self.raw, commands => commands.empties(rect, color), commands.empties(rect, color))
 	}
 
 	fn pipeline(&mut self, pipeline: &Either<A::Pipeline, B::Pipeline>) {

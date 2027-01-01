@@ -386,10 +386,7 @@ impl Canvas {
 					}
 					pass.viewport(Rect::new(0.0, 0.0, extent[0] as f32, extent[1] as f32));
 					let mut bound = Bound::default();
-					// Nova: first without a program, where that can be.
-					let emptied =
-						|pass: &mut gpu::Pass<'_>| clear.is_some_and(|color| pass.empties(rects, color));
-					if partial_clear && !emptied(&mut pass) {
+					if partial_clear {
 						pass.pipeline(raster.one_color(self.compact));
 						pass.bind(0, &frame.filter, &[self.bufs.clear_params]);
 						pass.bind(1, &dummy.bind, &[]);

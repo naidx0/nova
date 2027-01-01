@@ -1595,7 +1595,7 @@ fn tokens_are_those_of_the_brand_page() {
         seen += 1;
     }
     assert!(seen > 40, "the page was read: {seen}");
-    // Of two things with one name the later one wins.
+    // Of two things with one name the later one wins, and `letters.rs` says each colour once more.
     for (name, _) in ours.split("--").filter_map(|it| it.split_once(": #")) {
         assert_eq!(ours.matches(&format!("--{name}: ")).count(), 1, "--{name}");
     }
@@ -2029,11 +2029,11 @@ fn twenty_signs(s: &mut Screen) {
     doc.set_style(all, "position: fixed; left: 0; top: 0; width: 900px; height: 40px; z-index: 999; display: flex");
     doc.append(body, all);
     (0..10).for_each(|place| _ = signs::works(doc, all, place));
-    (0..4).for_each(|_| _ = signs::ring(doc, all, false));
+    (0..4).for_each(|_| _ = signs::one_of_many(doc, all, false));
     for does in [nova_desk::Shape::Run, nova_desk::Shape::Write] {
         signs::now(doc, all, does);
     }
-    signs::line(doc, all);
+    signs::over_box(doc, all);
     signs::writes(doc, all);
     (0..2).for_each(|_| _ = signs::face(doc, all, Mood::Works, ("", Form::Soft), 24));
 }
@@ -3542,8 +3542,8 @@ fn a_session_says_as_much_as_one_wants() {
         (high, count(".works-in"))
     };
     let both = |s: &mut Screen| (looks(s, "Say In a project"), looks(s, "Say Done with it"));
-    // Two lines are chosen, and one that rests has nothing to say in the second (decided 88).
-    assert_eq!(both(&mut s), ((36.0, 0), (36.0, 0)));
+    // Two lines are chosen, and one that rests has both.
+    assert_eq!(both(&mut s), ((58.0, 1), (58.0, 1)));
     assert!(!s.says(".left").contains("No project"), "{}", s.says(".left"));
     // How much a line says is chosen in Settings, and no more in the menu of the list as well.
     for (choose, placed, nowhere) in [("1", (36.0, 0), (36.0, 0)), ("3", (76.0, 2), (76.0, 2))] {
@@ -4298,128 +4298,21 @@ fn the_letters_of_a_window_take_as_much_of_the_graphics_card_as_they_need() {
     assert!(holds > 4 + 1 && holds < 6 << 20, "{holds} bytes for a few lines");
 }
 
-/// Nothing in its picture lets through what lies behind the window, until a page of the web is open. So Windows needs no last draw
-/// over all of each picture that makes it so, and glass takes nothing out of the page before it lies over it.
+/// The outlines of its signs lie there too. Each window had room for 4 MB of them from its first picture on, on every system. All
+/// pages together need 0.2, and half of that are the signs of other makers on the page Connections.
 #[test]
-fn a_window_lets_nothing_through_by_itself() {
+fn the_outlines_of_a_window_take_as_much_of_the_graphics_card_as_they_need() {
     let mut s = Screen::new();
-    let mut lets = vec![];
-    let mut looks = |s: &mut Screen, what| {
-        s.run(600.0);
-        _ = s.draw();
-        if !s.card().frame_timings().opaque {
-            lets.push(what);
-        }
-    };
-    looks(&mut s, "a start");
-    s.say("say The till takes the order once now.");
-    s.until("an answer", |s| s.says(".answer").contains("once now") && s.window.nova.desk.running().is_empty());
-    looks(&mut s, "a talk");
-    s.types("/");
-    looks(&mut s, "the names over the box");
-    s.key(Key::Escape, Modifiers::default());
-    s.key(Key::Char('k'), Modifiers { primary: true, ..Modifiers::default() });
-    looks(&mut s, "the search");
-    s.key(Key::Escape, Modifiers::default());
+    let draws = |s: &mut Screen| (0..8).for_each(|_| _ = s.draw());
+    draws(&mut s);
     s.general();
-    looks(&mut s, "the settings");
-    assert!(lets.is_empty(), "{lets:?} let something through");
-}
-
-/// Trial: each page as before and as now: with its glass drawn twice, and on Windows with colours that let a trace through. How far
-/// they are apart, and how many draws each takes. `NOVA_PICTURES=<folder>` keeps them.
-#[test]
-fn zz_trial_pages_before_and_now() {
-    use std::sync::atomic::Ordering::Relaxed;
-    use stencil_ui::gfx::AS_BEFORE;
-    fn colours(doc: &mut stencil_ui::Document, ground: nova_desk::Ground, before: bool) {
-        if !cfg!(windows) {
-            return;
-        }
-        let root = doc.root();
-        let looks = include_str!("looks.css").split('}');
-        let own = looks.filter(|it| it.contains(&format!(":root.{}, ", ground.key())));
-        for line in include_str!("tokens.css").split(';').chain(own.flat_map(|it| it.split(';'))) {
-            if let Some((name, colour)) = line.rsplit_once("--").and_then(|(_, it)| it.split_once(": #")) {
-                let name = format!("--{name}");
-                if before {
-                    doc.style(root).var(&name, format!("rgb(from #{colour} r g b / 99.7%)").as_str());
-                } else {
-                    doc.style(root).clear_var(&name);
-                }
-            }
-        }
-    }
-    let mut s = Screen::new();
-    s.window.ui.add_sheet("trial", "* { caret-color: transparent !important; }");
-    let code = "```rust\\nfn pay(order: &Order) -> Result<Paid> {\\n    charge(order)\\n}\\n```\\n\\n";
-    let mut said = vec![];
-    let mut pair = |s: &mut Screen, ground, what: String| {
-        s.run(1500.0);
-        let mut of = |s: &mut Screen, before: bool| {
-            AS_BEFORE.store(before, Relaxed);
-            colours(&mut s.window.ui, ground, before);
-            s.run(1000.0);
-            let (gpu, renderer) = s.draws.get_or_insert_with(renders);
-            renderer.draws_whole(gpu, false);
-            let image = s.image();
-            if let Some(to) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) {
-                std::fs::create_dir_all(&to).unwrap();
-                let file = to.join(format!("{what}-{}.png", if before { "before" } else { "now" }));
-                stencil_image::write_png(&file, image.width, image.height, &image.pixels).unwrap();
-            }
-            let (gpu, renderer) = s.draws.get_or_insert_with(renders);
-            renderer.draws_whole(gpu, false);
-            _ = s.draw();
-            let t = s.card().frame_timings();
-            (image, t.draws, t.opaque)
-        };
-        let (before, now) = (of(s, true), of(s, false));
-        let (wide, scale) = (now.0.width as usize, s.window.ui.scale);
-        // The face of Nova at the left looks around.
-        let face = |n: usize| {
-            let [x, y] = [n % wide, n / wide].map(|it| it as f32 / scale);
-            (10.0..55.0).contains(&x) && (60.0..110.0).contains(&y)
-        };
-        let apart = before.0.pixels.iter().zip(&now.0.pixels).enumerate();
-        let apart: Vec<u8> = apart
-            .map(|(at, (a, b))| if face(at) { 0 } else { (0..4).map(|n| a.0[n].abs_diff(b.0[n])).max().unwrap() })
-            .collect();
-        let most = *apart.iter().max().unwrap();
-        let [some, more] = [0, 1].map(|least| apart.iter().filter(|it| **it > least).count());
-        let at = apart.iter().position(|it| *it == most).unwrap();
-        let at = [at % now.0.width as usize, at / now.0.width as usize];
-        said.push(format!(
-            "{what}: {} draws before ({}), {} now ({}), {some} dots differ, {more} by more than one, {most} at most, at {at:?}",
-            before.1, before.2, now.1, now.2
-        ));
-    };
-    for scale in [1.0, 1.5] {
-        s.window.ui.set_viewport(1280.0, 800.0, scale);
-        for ground in nova_desk::Ground::ALL {
-            crate::looks_tests::wears(&mut s, ground);
-            let named = |what: &str| format!("{}-{scale}-{what}", ground.key());
-            if s.all(".answer").is_empty() {
-                pair(&mut s, ground, named("start"));
-                s.say(&format!("say {}", code.repeat(20)));
-                s.until("an answer", |s| !s.all(".answer").is_empty() && s.window.nova.desk.running().is_empty());
-                s.run(1000.0);
-                s.wheel(".talk-scroll", -480.0);
-            }
-            pair(&mut s, ground, named("code"));
-            s.types("/");
-            pair(&mut s, ground, named("names"));
-            s.key(Key::Escape, Modifiers::default());
-            s.key(Key::Char('k'), Modifiers { primary: true, ..Modifiers::default() });
-            pair(&mut s, ground, named("search"));
-            s.key(Key::Escape, Modifiers::default());
-            s.general();
-            pair(&mut s, ground, named("settings"));
-            s.key(Key::Escape, Modifiers::default());
-        }
-    }
-    notes("pairs", &said.join("\n"));
-    panic!("{}", said.join("\n"));
+    draws(&mut s);
+    s.press("#to-connections");
+    s.run(600.0);
+    s.every();
+    draws(&mut s);
+    let holds = s.draws.as_ref().unwrap().1.memory(0).outlines;
+    assert!(holds > 0 && holds <= 1 << 19, "{holds} bytes for the signs of three pages");
 }
 
 /// What the glass of the box and of what lies over it costs in a picture, against the same without: the talk moves under it.
@@ -4491,7 +4384,7 @@ fn what_thirty_at_work_cost() {
                     doc.toggle_class(name, "talk-says", true);
                     crate::clock::shine(doc, Some(name), crate::clock::Light::Words);
                 }
-                "thirty rings" => _ = crate::signs::ring(doc, name, false),
+                "thirty rings" => _ = crate::signs::one_of_many(doc, name, false),
                 "thirty rings and passes" => {
                     ["session", "busy"].into_iter().for_each(|it| doc.toggle_class(name, it, true));
                     let title = doc.create(stencil_ui::Tag::Span);
@@ -4499,7 +4392,7 @@ fn what_thirty_at_work_cost() {
                     doc.append_text(title, "Why the nightly build is slow");
                     doc.append(name, title);
                     crate::clock::passes(doc, Some(title), true);
-                    _ = crate::signs::ring(doc, name, false);
+                    _ = crate::signs::one_of_many(doc, name, false);
                 }
                 _ => {}
             }

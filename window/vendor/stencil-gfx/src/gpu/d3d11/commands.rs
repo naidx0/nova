@@ -66,8 +66,6 @@ pub(super) enum Command {
 	End,
 	Viewport(Rect),
 	Scissor([u32; 4]),
-	/// Nova: a part of the target becomes one color.
-	Empty(usize),
 	Pipeline(Pipeline),
 	Bind {
 		group:    u32,
@@ -98,21 +96,12 @@ pub(super) enum Command {
 
 /// Reuses empty recorder storage across recording and submission threads.
 #[derive(Debug, Default)]
-pub(super) struct Pool {
-	idle:    Mutex<Vec<Recorded>>,
-	/// Nova: a part of a target is emptied with Windows' own call, and not with
-	/// a program. Without a graphics card it runs that for every pixel.
-	empties: bool,
-}
+pub(super) struct Pool(Mutex<Vec<Recorded>>);
 
 impl Pool {
-	pub(super) fn new(empties: bool) -> Self {
-		Self { idle: Mutex::default(), empties }
-	}
-
 	/// A recorder on this device, with spare storage when available.
 	pub(super) fn recorder(self: &Arc<Self>) -> Commands {
-		let recorded = self.idle.lock().pop().unwrap_or_default();
+		let recorded = self.0.lock().pop().unwrap_or_default();
 		Commands { recorded, pool: Arc::clone(self) }
 	}
 
@@ -127,8 +116,7 @@ impl Pool {
 		recorded.list.clear();
 		recorded.passes.clear();
 		recorded.copies.clear();
-		recorded.empties.clear();
-		let mut idle = self.idle.lock();
+		let mut idle = self.0.lock();
 		if idle.len() < 16 {
 			idle.push(recorded);
 		}
@@ -138,10 +126,9 @@ impl Pool {
 /// The compact command list and its larger payloads, indexed by command.
 #[derive(Debug, Default)]
 pub(super) struct Recorded {
-	pub(super) list:    Vec<Command>,
-	pub(super) passes:  Vec<Begin>,
-	pub(super) copies:  Vec<TexelCopy>,
-	pub(super) empties: Vec<([u32; 4], PremulRgba)>,
+	pub(super) list:   Vec<Command>,
+	pub(super) passes: Vec<Begin>,
+	pub(super) copies: Vec<TexelCopy>,
 }
 
 /// A recorder: the commands it took.
@@ -197,16 +184,6 @@ impl backend::Commands<Direct3D11> for Commands {
 
 	fn scissor(&mut self, rect: [u32; 4]) {
 		self.recorded.list.push(Command::Scissor(rect));
-	}
-
-	fn empties(&mut self, rect: [u32; 4], color: PremulRgba) -> bool {
-		let empties = self.pool.empties && crate::EMPTIES.load(std::sync::atomic::Ordering::Relaxed);
-		if empties {
-			let index = self.recorded.empties.len();
-			self.recorded.empties.push((rect, color));
-			self.recorded.list.push(Command::Empty(index));
-		}
-		empties
 	}
 
 	fn pipeline(&mut self, pipeline: &Pipeline) {

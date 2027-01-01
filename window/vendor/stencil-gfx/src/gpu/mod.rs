@@ -109,7 +109,6 @@ use backend::{
 	Surface as _,
 };
 use parking_lot::Mutex;
-use stencil_color::PremulRgba;
 use stencil_hash::HashMap;
 use stencil_math::Rect;
 
@@ -1459,17 +1458,6 @@ impl<B: Backend> Pass<'_, B> {
 			raw.scissor(rect);
 			self.scissor = rect;
 		}
-	}
-
-	/// Nova: makes the texels of `rects` inside the pass's area this color,
-	/// without a pipeline. False: it cannot, and nothing happened.
-	pub fn empties(&mut self, rects: &[[u32; 4]], color: PremulRgba) -> bool {
-		let Some(raw) = &mut self.raw else {
-			return false;
-		};
-		rects
-			.iter()
-			.all(|&rect| raw.empties(clip(rect, self.area), color))
 	}
 
 	/// Draws with `pipeline` from here on.

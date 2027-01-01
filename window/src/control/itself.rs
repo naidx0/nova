@@ -313,7 +313,7 @@ fn acts(doc: &mut Document, at: NodeId, nova: &Nova, it: &Routine, key: &str) ->
     let lacks = nova.desk.routine_lacks(it);
     ui!(retain doc, at =>
         <div class="entry-turns">
-            if stuck(it) { <span>{|doc: &mut Document, at| marks::draw(doc, at, Sign::Stopped, Icon::Wrong)}</span> } else if nova.desk.waits_in(it) { <i class="needs"><i:{Icon::Asks}/></i> } else if runs(it).is_some() { <span>{|doc: &mut Document, at| signs::ring(doc, at, false)}</span> }
+            if stuck(it) { <span>{|doc: &mut Document, at| marks::draw(doc, at, Sign::Stopped, Icon::Wrong)}</span> } else if nova.desk.waits_in(it) { <i class="needs"><i:{Icon::Asks}/></i> } else if runs(it).is_some() { <span>{|doc: &mut Document, at| signs::one_of_many(doc, at, false)}</span> }
             if let Some(service) = lacks { {|doc: &mut Document, at| connects(doc, at, service)} } else if !on { <button class="act pill" data-does="on" aria-label={format!("Turn on {}", it.called())} on:click={{
                 let key = format!("switch-{key}");
                 press(move |n| {

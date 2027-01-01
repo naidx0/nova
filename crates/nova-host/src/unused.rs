@@ -59,6 +59,17 @@ impl There {
         self.looked = now;
     }
 
+    /// The computer slept in the middle of the look that goes on. No look takes so long.
+    fn slept(&self, now: Ms) -> bool {
+        now > self.looked + HOUR
+    }
+
+    /// The look is through, and the next one comes after this.
+    fn waits(&mut self, now: Ms, wait: Ms) {
+        // From its beginning when it slept, or nobody would ever see that.
+        self.next = Some(if self.slept(now) { self.looked } else { now } + wait);
+    }
+
     /// How long somebody still has to be there.
     fn left(&self) -> Ms {
         (THERE - self.long).max(0)
@@ -208,19 +219,21 @@ impl Host {
             let nowhere = Links::default();
             let links = if round.led { &round.links } else { &nowhere };
             let around = core.around(self, &needed, Some(&round.ran), Some(links));
-            let left = {
-                let mut there = crate::lock(&self.unused.there);
-                there.looks(at);
-                there.left()
-            };
-            let ((long, found), news) = core.store.write(Keep::Soon, |w| {
+            loops::held(self, "looks", String::new);
+            let ((long, found, left), news) = core.store.write(Keep::Soon, |w| {
+                // By one clock with what is old enough: between two looks at it the computer may fall asleep.
+                let left = {
+                    let mut there = crate::lock(&self.unused.there);
+                    there.looks(w.now);
+                    there.left()
+                };
                 if anew {
                     uses::count_anew(w, self.nova)?;
                 }
                 uses::counted(w, self.nova)?;
-                let Some(long) = after(w, self.nova)? else { return Ok((None, Found::default())) };
+                let Some(long) = after(w, self.nova)? else { return Ok((None, Found::default(), left)) };
                 let found = if untold > 0 { Found::default() } else { look(w, &around, &open, long, round.behind)? };
-                Ok((Some(long), found))
+                Ok((Some(long), found, left))
             })?;
             self.after(&mut core, news);
             let Some(long) = long else { return Ok(None) };
@@ -250,7 +263,11 @@ impl Host {
             }
             let needed = core.needed(self);
             let around = core.around(self, &needed, programs.as_ref(), links.as_ref());
-            let (_, news) = core.store.write(Keep::Disk, |w| put_away(w, &around, long, &found.may))?;
+            loops::held(self, "puts", String::new);
+            let (_, news) = core.store.write(Keep::Disk, |w| {
+                let slept = crate::lock(&self.unused.there).slept(w.now);
+                if slept { Ok(vec![]) } else { put_away(w, &around, long, &found.may) }
+            })?;
             self.after(&mut core, news);
             drop(core);
             self.look_at_jobs();
@@ -274,7 +291,7 @@ pub async fn keep(host: Arc<Host>) {
         loops::point(&host, "tidying");
         match host.puts_unused_away(&mut round).await {
             Ok(Some(wait)) => {
-                crate::lock(&host.unused.there).next = Some(now() + wait.as_millis() as Ms);
+                crate::lock(&host.unused.there).waits(now(), wait.as_millis() as Ms);
                 let _ = timeout(wait, chosen).await;
             }
             Ok(None) => chosen.await,

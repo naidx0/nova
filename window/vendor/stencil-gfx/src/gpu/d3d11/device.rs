@@ -129,7 +129,7 @@ impl Shared {
 			mapped_storage,
 			warp,
 			faults,
-			commands: Arc::new(Pool::new(warp)),
+			commands: Arc::default(),
 			messages,
 			lost: AtomicBool::new(false),
 			reason: Mutex::new(None),

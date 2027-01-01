@@ -10,7 +10,6 @@ use std::{
 	time::Duration,
 };
 
-use stencil_color::PremulRgba;
 use stencil_math::Rect;
 use windows::{
 	Win32::{
@@ -273,10 +272,6 @@ impl Immediate {
 				Command::End => self.end(shared, &mut state),
 				Command::Viewport(rect) => self.viewport(*rect),
 				Command::Scissor(rect) => self.scissor(*rect),
-				Command::Empty(index) => {
-					let (rect, color) = &recorded.empties[*index];
-					self.empty(*rect, color, &state);
-				},
 				Command::Pipeline(pipeline) => self.pipeline(shared, pipeline, &mut state),
 				Command::Bind { group, bindings, offsets } => {
 					let bit = 1_u8 << *group;
@@ -534,14 +529,6 @@ impl Immediate {
 	fn scissor(&self, rect: [u32; 4]) {
 		// SAFETY: one rectangle.
 		unsafe { self.context.RSSetScissorRects(Some(&[corners(rect)])) };
-	}
-
-	/// Nova: makes `rect` of the pass's target this color, whatever is bound.
-	fn empty(&self, rect: [u32; 4], color: &PremulRgba, state: &State<'_>) {
-		if let Some(rtv) = state.pass.and_then(|begin| begin.color.0.rtv.as_ref()) {
-			// SAFETY: a live view of the target, and one rectangle.
-			unsafe { self.context.ClearView(rtv, &color.0, Some(&[corners(rect)])) };
-		}
 	}
 
 	/// Draws with `pipeline` from here on.

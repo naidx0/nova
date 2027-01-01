@@ -23,7 +23,7 @@ pub fn looks(sign: Sign) -> (&'static str, Option<Picture>) {
         Sign::NeedsYou => ("asks", Some(Picture::Is(Icon::Asks))),
         Sign::New => ("ready", Some(Picture::Is(Icon::Done))),
         Sign::Stopped => ("wrong", Some(Picture::Is(Icon::Wrong))),
-        Sign::Works(_) => ("busy", Some(Picture::Ring)),
+        Sign::Works(_) => ("busy", Some(Picture::Works)),
         Sign::Waits => ("read holds", Some(Picture::Is(Icon::Waits))),
         Sign::Limit => ("read holds", Some(Picture::Is(Icon::Limit))),
         Sign::None | Sign::Seen => ("read", None),
@@ -44,13 +44,13 @@ pub fn word(nova: &Nova, thing: Option<ThingId>, sign: Sign) -> String {
 
 pub enum Picture {
     Is(Icon),
-    Ring,
+    Works,
 }
 
 pub fn picture(doc: &mut Document, at: NodeId, it: Picture) -> NodeId {
     match it {
         Picture::Is(icon) => ui!(retain doc, at => <i:{icon}/>),
-        Picture::Ring => signs::ring(doc, at, false),
+        Picture::Works => signs::one_of_many(doc, at, false),
     }
 }
 
@@ -59,7 +59,7 @@ pub fn draw(doc: &mut Document, at: NodeId, sign: Sign, is: Icon) -> NodeId {
     ui!(retain doc, at =>
         <span class="mark">
             match sign {
-                Sign::Works(_) => <span class="at-work">{|doc: &mut Document, at| signs::ring(doc, at, false)}</span>,
+                Sign::Works(_) => <span class="at-work">{|doc: &mut Document, at| signs::one_of_many(doc, at, false)}</span>,
                 Sign::NeedsYou => <i class="needs"><i:asks/></i>,
                 Sign::New => <span class="done"><i:done/></span>,
                 Sign::Stopped => <span class="cut"><i:wrong/></span>,
@@ -70,9 +70,9 @@ pub fn draw(doc: &mut Document, at: NodeId, sign: Sign, is: Icon) -> NodeId {
     )
 }
 
-/// The same as small as in the list, where what works has only a ring.
+/// The same as small as in the list, where what works has only that sign.
 pub fn small(doc: &mut Document, at: NodeId, sign: Sign, is: Icon) -> NodeId {
-    if matches!(sign, Sign::Works(_)) { signs::ring(doc, at, false) } else { draw(doc, at, sign, is) }
+    if matches!(sign, Sign::Works(_)) { signs::one_of_many(doc, at, false) } else { draw(doc, at, sign, is) }
 }
 
 /// What it is, or that something in it needs the person.

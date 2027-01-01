@@ -77,6 +77,37 @@ async fn in_the_morning_what_was_used_stands_there_and_the_rest_goes_once_somebo
     assert!(!w.thing(old).settled);
 }
 
+/// It falls asleep in the middle of a look: before that one asks what is old enough, and before it puts away what it found.
+/// That look is one of the first moments after the sleep, too.
+#[tokio::test]
+async fn a_computer_that_sleeps_in_the_middle_of_a_look_has_slept() {
+    for held in ["looks", "puts"] {
+        let folder = tempfile::tempdir().unwrap();
+        let _host = host(folder.path());
+        let mut w = Window::open(folder.path());
+        uses(&w, vec![]);
+        let (used, old) = (session(&mut w).await, session(&mut w).await);
+        after(&mut w, 12).await;
+        there(&mut w, used, 12).await;
+        // The second only comes when something is old enough.
+        later(if held == "puts" { 13 * HOUR } else { 0 });
+        let [holds, is_held] = ["holds", "held"].map(|it| folder.path().join(format!("{it}-{held}")));
+        std::fs::write(&holds, "").unwrap();
+        for _ in 0..200 {
+            if is_held.exists() {
+                break;
+            }
+            there(&mut w, used, 1).await;
+        }
+        assert!(is_held.exists(), "{held}: no look came there");
+        later(13 * HOUR);
+        std::fs::remove_file(&holds).unwrap();
+        there(&mut w, used, 3).await;
+        assert!(!w.thing(old).settled, "{held}: it went in the first moment after a sleep");
+        goes(&mut w, used, old).await;
+    }
+}
+
 #[tokio::test]
 async fn as_it_came_nothing_goes_and_what_is_chosen_counts_at_once() {
     let folder = tempfile::tempdir().unwrap();

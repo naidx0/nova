@@ -216,12 +216,16 @@ impl World {
     }
 
     /// Lets the window live until something is so.
-    pub fn until(&self, what: &str, mut so: impl FnMut() -> bool) {
+    pub fn until(&self, what: &str, so: impl FnMut() -> bool) {
+        self.until_within(Duration::from_secs(20), what, so);
+    }
+
+    pub fn until_within(&self, most: Duration, what: &str, mut so: impl FnMut() -> bool) {
         // The first engine of a computer takes up to half a minute to begin, and that is not what is tested.
         let from = Instant::now();
         while !so() {
             let over = match self.began.get() {
-                Some(began) => from.max(began).elapsed() >= Duration::from_secs(20),
+                Some(began) => from.max(began).elapsed() >= most,
                 None => from.elapsed() >= Duration::from_secs(90),
             };
             if over {
