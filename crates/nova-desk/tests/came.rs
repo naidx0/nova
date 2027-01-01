@@ -1632,3 +1632,25 @@ fn a_card_from_a_clock_that_is_ahead_stands_there_at_once_when_no_talk_has_it() 
         "no talk has them, so they stand by themselves"
     );
 }
+
+/// That its agent was done with it is known after a new start too, and a new press gives it to that agent once more.
+#[test]
+fn a_question_stays_there_after_a_new_start_until_it_is_given_once_more() {
+    let mut w = World::with_agents();
+    let (thing, about) = w.an_agent_was_done();
+    w.app.close_and_open(&mut w.all);
+    w.rest();
+    w.looks();
+    w.says_who_waits();
+    w.stands_so(thing, |it| it.mark = Mark::Working { work: Work::Think });
+    assert_eq!(w.app.desk.needs_me(), 1, "it was given back once");
+    w.stands_so(thing, |it| it.mark = Mark::Seen);
+    w.say_plums();
+    w.adds(thing, &[about]);
+    w.rest();
+    w.app.desk.typed(thing, "And now?");
+    w.app.desk.send(thing, None);
+    w.rest();
+    w.stands_so(thing, |it| it.mark = Mark::Working { work: Work::Think });
+    assert_eq!(w.app.desk.needs_me(), 0, "it has it again");
+}

@@ -89,8 +89,7 @@ pub fn as_talks(d: &Desk, page: &Page) -> HashSet<DecisionId> {
 
 /// What agents ask and services want that was put off. A letter that was stands among the letters.
 pub fn put_off(d: &Desk) -> Vec<(Ms, Need)> {
-    let letters = d.came().stream().map_or(&[][..], |it| &it.letters);
-    let letter = |need: &Need| matches!(need, Need::Decision(id) if letters.contains(id));
+    let letter = |need: &Need| matches!(need, Need::Decision(id) if d.came().has_letter(*id));
     d.put_away().iter().copied().filter(|it| it.0 < CLEARED && !letter(&it.1)).collect()
 }
 

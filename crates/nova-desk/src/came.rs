@@ -4,7 +4,7 @@
 
 use crate::models::models;
 use crate::notice::About;
-use crate::table::{Line, SPANS, State};
+use crate::table::{Line, SPANS};
 use crate::{Asked, Desk, HERE, Need, Reach, Show, weighs, words};
 use nova_model::{
     Decided, DecisionId, Get, Got, HostId, Ms, No, Pick, Server, ThingId,
@@ -423,6 +423,8 @@ pub struct Came {
     turn: u64,
     /// All that is said beside the talks, and of each source what it is called on the computers that have it.
     whole: Option<Stream>,
+    /// Its `letters`, to look one up.
+    letters: HashSet<DecisionId>,
     /// Only what came to this computer shows.
     only: Option<HostId>,
     sources: Vec<Vec<(HostId, String)>>,
@@ -490,6 +492,11 @@ impl Came {
     /// All that is said beside the talks, of all computers together.
     pub fn stream(&self) -> Option<&Stream> {
         self.whole.as_ref()
+    }
+
+    /// Whether this card is that of a letter in it. There can be thousands of both.
+    pub fn has_letter(&self, card: DecisionId) -> bool {
+        self.letters.contains(&card)
     }
 
     /// Every single one. Not for anything that is asked in a picture: there can be thousands (`many`, `nth` and `of`).
@@ -661,6 +668,7 @@ impl Came {
             // As if it were gone from the other one.
             self.doubles.iter().for_each(|one| moves(it, one, Stand::Done));
         }
+        self.letters = whole.iter().flat_map(|it| it.letters.iter().copied()).collect();
         (self.whole, self.sources) = (whole, sources);
         let sifts = self.sums_sifts();
         if let Some(it) = &mut self.whole {
@@ -1029,9 +1037,10 @@ impl Desk {
             && card.is_none_or(|it| it.state == Decided::Open && it.later.is_none_or(|until| until <= self.now))
     }
 
-    /// An agent was given this talk and is not done with it. When it is, or was stopped, the person has the next word.
+    /// An agent is at this talk now. When it was done with it once, is at its limit, or nobody knows whether it works, the
+    /// person has the next word.
     fn is_with_agent(&self, id: Id) -> bool {
-        matches!(self.stands_with(About::Talk(id)), Some(State::WithAgent | State::AgentAsks))
+        self.is_at_it(About::Talk(id))
     }
 
     /// How many things need the person: what holds up work, and who waits for a word of theirs. It is the one number for
@@ -1051,8 +1060,8 @@ impl Desk {
     /// Whether this card is no line of its own in a list of talks: its letter stands there, or comes there in a moment.
     pub fn is_a_letter(&self, card: DecisionId) -> bool {
         let Some(it) = self.decision(card).filter(|it| it.is_plain()) else { return false };
-        let new = it.source == nova_model::MAIL && !it.same.is_empty() && self.now - it.made < SOON;
-        new || self.came.stream().is_some_and(|it| it.letters.contains(&card))
+        let new = it.source == nova_model::MAIL && !it.same.is_empty() && (0..SOON).contains(&(self.now - it.made));
+        new || self.came.has_letter(card)
     }
 
     /// Who can read what the rules leave open: the agents that are signed in on one of the computers and can read without
