@@ -1364,7 +1364,7 @@ async fn types(at: &Path, w: &mut Window) -> Vec<String> {
 pub(crate) async fn begins(at: &Path, w: &mut Window, command: &str) -> (Typed, uuid::Uuid) {
     let shell = Some(if cfg!(windows) { "cmd.exe" } else { "/bin/sh" }.into());
     let (terminal, id) = (w.make(Kind::Terminal { shell }).await, uuid::Uuid::new_v4());
-    let mut own = Raw::open(at).await;
+    let own = Raw::open(at).await;
     own.say(&Up::Watch { since: None });
     own.say(&Up::Get { id: 9, get: Get::Runs { thing: terminal, id, command: command.into() } });
     (Typed(own), id)
