@@ -4,7 +4,8 @@ use super::*;
 use crate::gives::files_tests::{comes, drops};
 use nova_mcp::pretend_post::PostOffice;
 use nova_model::servers::Reach;
-use std::{fs, time::Duration};
+use std::fs;
+use stencil_ui::{InputEvent, Pointer};
 
 fn ctrl() -> Modifiers {
     Modifiers { primary: true, ..Modifiers::default() }
@@ -365,7 +366,7 @@ fn send_before_the_address_is_there_goes_with_it_and_to_no_other_one() {
         let (post, mut s) = with(&[letter]);
         presses(&mut s, ".mail-one");
         s.until("its words", |s| !s.all(".mail-word").is_empty());
-        post.thinks(Duration::from_millis(900));
+        post.holds(true);
         plain(&mut s, Key::Char('r'));
         s.until("its box", |s| !s.all("#letter-text").is_empty());
         s.types("Gladly");
@@ -375,9 +376,9 @@ fn send_before_the_address_is_there_goes_with_it_and_to_no_other_one() {
         s.shot(&format!("letter-soon-{goes}"));
         let there = (s.says(".letter-goes"), s.all("#letter-text").len());
         assert!(there.0.contains("Undo") && there.1 == 0, "the press counts: {there:?}");
+        post.holds(false);
         if goes {
             s.until("it waits", |s| s.says(".letter-goes").contains("Goes in"));
-            post.thinks(Duration::ZERO);
             assert!(went(&mut s, &post).contains("RCPT TO:<dan@example.com>"));
         } else {
             s.until("it says why", |s| s.window.nova.note().is_some_and(|it| it.contains("has not gone")));
@@ -387,6 +388,93 @@ fn send_before_the_address_is_there_goes_with_it_and_to_no_other_one() {
             assert!(value(&s, "#letter-to").contains("orchard@example.com") && post.sent().is_empty());
         }
     }
+}
+
+/// Two presses at once on "Send", or its keys held down. Behind the letter that goes the half answer to somebody else comes
+/// into the box, and that one stays.
+#[test]
+fn a_second_press_on_send_does_not_send_the_letter_that_came_into_the_box() {
+    for how in ["double", "keys", "held"] {
+        let (_post, mut s) = with(&[LEASE]);
+        presses(&mut s, ".mail-one");
+        s.until("its words", |s| s.says(".mail-open").contains("until autumn"));
+        plain(&mut s, Key::Char('r'));
+        s.until("to whom", |s| !s.all("#letter-to").is_empty() && value(s, "#letter-to").contains("bo@example.com"));
+        s.press("#letter-text");
+        s.types("Half an answer");
+        s.key(Key::Escape, Modifiers::default());
+        s.until("it lies there", |s| s.says(".letter-row").contains("Half an answer"));
+        plain(&mut s, Key::Char('f'));
+        s.until("its file", |s| s.says(".letter-file").contains("lease.txt"));
+        s.press("#letter-to");
+        s.types("dan@example.com");
+        s.run(900.0);
+        let ((x, y), button) = (s.middle(s.one("[data-does=send-letter]")), PointerButton::Primary);
+        let (pointer, mods) = (Pointer::default(), Modifiers::default());
+        let goes = |s: &Screen| s.window.nova.desk.writing().filter(|it| !it.is_draft() || it.sends()).count();
+        if how == "keys" {
+            s.key(Key::Enter, ctrl());
+            s.until("the other one", |s| {
+                s.all("#letter-to").first().is_some() && value(s, "#letter-to").contains("bo@")
+            });
+            s.press("#letter-text");
+            s.key(Key::Enter, ctrl());
+        } else {
+            let down = |s: &mut Screen, (x, y), clicks| {
+                s.does(InputEvent::PointerMove { x, y, pointer, mods });
+                s.does(InputEvent::PointerDown { x, y, button, clicks, pointer, mods });
+            };
+            down(&mut s, (x, y), 1);
+            if how == "held" {
+                // The button is down still while the letter goes in another way.
+                let of = |it: &&nova_desk::wrote::Letter| it.it.begins == nova_model::wrote::Begins::Forward;
+                let id = s.window.nova.desk.writing().find(of).unwrap().it.id;
+                assert!(s.window.nova.act(|d| d.send_letter(id)));
+            } else {
+                s.does(InputEvent::PointerUp { x, y, button, pointer, mods });
+            }
+            s.until("the other one", |s| {
+                s.all("#letter-to").first().is_some() && value(s, "#letter-to").contains("bo@")
+            });
+            let (x, y) = s.middle(s.one("[data-does=send-letter]"));
+            if how == "held" {
+                s.run(900.0);
+            } else {
+                down(&mut s, (x, y), 2);
+            }
+            s.does(InputEvent::PointerUp { x, y, button, pointer, mods });
+        }
+        s.run(200.0);
+        assert_eq!(goes(&s), 1, "{how}: only the one to Dan");
+        // And later a press on it counts.
+        s.run(900.0);
+        s.press("[data-does=send-letter]");
+        s.until("both", |s| goes(s) == 2);
+    }
+}
+
+/// Nobody knows whether it went, and its mailbox does not take it a second time.
+#[test]
+fn a_send_again_that_is_refused_says_why() {
+    let (post, mut s) = with(&[LUNCH]);
+    presses(&mut s, ".mail-one");
+    s.until("its words", |s| s.says(".mail-open").contains("the river"));
+    plain(&mut s, Key::Char('r'));
+    s.until("to whom", |s| !s.all("#letter-to").is_empty() && value(s, "#letter-to").contains("dan@example.com"));
+    s.types("Gladly");
+    post.cut(Some(nova_mcp::pretend_post::Cut::After));
+    s.key(Key::Enter, ctrl());
+    s.until("nobody knows", |s| s.says(".letter-row").contains("Perhaps sent"));
+    post.cut(None);
+    s.press(".letter-row");
+    s.until("its box", |s| s.says(".letter-wrong").contains("Nobody knows"));
+    let id = s.window.nova.desk.writing().next().unwrap().it.id;
+    s.window.nova.act(|d| d.type_letter(id, |it| it.to = vec!["Dan".into()]));
+    s.run(900.0);
+    s.press("[data-does=send-letter]");
+    s.until("one hears it also elsewhere", |s| s.window.nova.note().is_some_and(|it| it.contains("Dan is no address")));
+    s.press(".letter-row");
+    s.until("why", |s| s.says(".letter-wrong").contains("Dan is no address"));
 }
 
 #[test]
