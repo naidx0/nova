@@ -13,10 +13,10 @@ use nova_pages::{
 use serde::{Deserialize, Serialize};
 use stencil_ui::{Document, NodeId, ui};
 
-use super::{brings, fills, known, page, page_mut, seen, web, wishes};
+use super::{brings, fills, known, names, page, page_mut, seen, web, wishes};
 use crate::control::{Entry, can, switch};
 use crate::float::Under;
-use crate::nova::Nova;
+use crate::nova::{Nova, now};
 use crate::press::press;
 use crate::start::Icon;
 
@@ -24,6 +24,7 @@ pub const PIECE: &str = "signed-in";
 /// So many with only a password stand among the others.
 const FEW: usize = 8;
 const ANEW: &str = "site-password";
+const ADDS: &str = "site-adds";
 const NOT_FILLED: &str = concat!(hello!(), " did not open, so nothing was filled in.");
 const NOT_KEPT: &str = concat!(hello!(), " did not open, so nothing was kept.");
 const ANOTHER: &str = concat!(
@@ -1113,6 +1114,31 @@ fn sign_out(nova: &mut Nova, site: &str) {
     seen(nova).pages.iter().for_each(|pages| pages.sign_out(&address));
 }
 
+/// Which site these words are, by its address or its name, when they are one.
+pub fn named(words: &str) -> Option<String> {
+    nova_desk::words::address(words).map(|it| it.1).or_else(|| names::site(words).map(|it| it.name))
+}
+
+/// What was typed or pasted where one adds a site: its page is there, and one signs in as anywhere. What is no site is
+/// looked for.
+pub fn adds(nova: &mut Nova, words: &str) {
+    let (words, known) = (words.trim(), &seen(nova).known);
+    if words.is_empty() {
+        return;
+    }
+    let to = nova_desk::words::address(words).map(|it| it.0);
+    let to = to.or_else(|| names::site(words).map(|it| it.address));
+    let to = to.or_else(|| known.meant(words, now()).map(|it| it.address.clone()));
+    if let Some(to) = to.or_else(|| nova.desk.search(words).map(|it| it.0)) {
+        goes(nova, &to);
+    }
+    nova.later(|doc, _| {
+        if let Some(field) = doc.get_element_by_id(ADDS) {
+            doc.set_input_value(field, "");
+        }
+    });
+}
+
 /// There is something to say about websites.
 pub fn has_any(nova: &Nova) -> bool {
     !sites(nova).is_empty() || fills::any(nova)
@@ -1143,10 +1169,10 @@ pub fn rows(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     };
     ui!(retain doc, at =>
         <div class="plug-sites" role="group" aria-label="Websites">
+            <div class="site-adds">{|doc: &mut Document, at| Entry { id: ADDS, name: "Address or name of a site", begins: "", secret: false, types: None, enter: Rc::new(adds), leave: None }.draw(doc, at)}</div>
             if any {
                 <div class="plug-kind">{|doc: &mut Document, at| brings::button(doc, at, nova)}</div>
             }
-            if any || fills::any(nova) { <div>{|doc: &mut Document, at| fills::draw(doc, at, nova)}</div> }
             <div>{|doc: &mut Document, at| list(doc, at, &out)}</div>
             // A line for one alone would be as long as its row.
             if on.len() > 1 {
@@ -1167,6 +1193,7 @@ pub fn rows(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
             if folds {
                 <div class="centre-ends"><button id="all-kept" class="act bare need-quiet" on:click={press(|n| web(n).signed.all_kept = true)}>{format!("Show {kept} websites with a password")}</button></div>
             }
+            if any || fills::any(nova) { <div>{|doc: &mut Document, at| fills::draw(doc, at, nova)}</div> }
         </div>
     )
 }

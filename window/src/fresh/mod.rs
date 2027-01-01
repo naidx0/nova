@@ -93,7 +93,7 @@ pub fn ways(nova: &Nova, thing: ThingId) -> Vec<Way> {
     // Half a name that begins a site one knows means that site, as in every browser.
     let begins = |hit: &Hit| pages::bare(&hit.address).to_lowercase().starts_with(&typed.to_lowercase());
     let (sure, other): (Vec<_>, Vec<_>) =
-        pages::fits(nova, thing).into_iter().partition(|it| matches!(it.is, Is::Typed | Is::There(_)) || begins(it));
+        pages::fits(nova, thing).into_iter().partition(|it| matches!(it.is, Is::Typed | Is::Named | Is::There(_)) || begins(it));
     // A file of the project is meant before a site that would be called so: `README.md`.
     let file = file(nova, thing, typed);
     let sure = sure.into_iter().filter(|it| file.is_none() || it.is != Is::Typed);

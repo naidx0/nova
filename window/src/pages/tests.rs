@@ -2433,6 +2433,29 @@ fn pictures_of_the_list_of_sites() {
     }
 }
 
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`: where one adds a site.
+#[test]
+#[ignore = "it makes pictures"]
+fn pictures_of_adding_a_site() {
+    let mut s = Screen::new();
+    many_sites(&mut s);
+    let wide = [(1440.0, 900.0), (600.0, 800.0)];
+    websites(&mut s);
+    for look in ["ultra", "night"] {
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        s.press("#connections");
+        s.run(300.0);
+        s.press("#site-adds");
+        s.instead("youtube");
+        s.shots(&format!("3-list-{look}"), &wide, 600.0);
+        s.instead("");
+        new_page(&mut s);
+        s.types("youtube");
+        s.shots(&format!("3-new-{look}"), &wide, 600.0);
+        s.instead("");
+    }
+}
+
 /// `NOVA_PICTURES=<folder>`, run with `--ignored`: a site that threw the person out.
 #[test]
 #[ignore = "it makes pictures"]
