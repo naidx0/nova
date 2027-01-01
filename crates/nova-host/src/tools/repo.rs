@@ -247,6 +247,34 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
+    /// Two that come at the same moment never share a folder, for who fails takes its own away again.
+    #[test]
+    fn each_that_is_brought_has_a_folder_of_its_own() {
+        let home = tempfile::tempdir().unwrap();
+        let from = home.path().join("from");
+        std::fs::create_dir_all(&from).unwrap();
+        let git = |args: &[&str]| git(&from).unwrap().run(args, b"").unwrap();
+        git(&["init", "-q"]);
+        git(&["symbolic-ref", "HEAD", "refs/heads/main"]);
+        git(&["-c", "user.name=x", "-c", "user.email=x", "commit", "-q", "--allow-empty", "-m", "x"]);
+        let bundle = Bundle(home.path().join("bundle"));
+        git(&["bundle", "create", "-q", &bundle.0.to_string_lossy(), "main"]);
+        let repo = of(&from).unwrap();
+        for _ in 0..12 {
+            let at_once = std::sync::Barrier::new(12);
+            let all: Vec<_> = std::thread::scope(|s| {
+                let one = || {
+                    at_once.wait();
+                    unpacks(home.path(), &repo, &bundle).map(|it| it.0)
+                };
+                let all: Vec<_> = (0..12).map(|_| s.spawn(one)).collect();
+                all.into_iter().map(|it| it.join().unwrap().unwrap()).collect()
+            });
+            let apart: std::collections::HashSet<_> = all.iter().collect();
+            assert_eq!(apart.len(), all.len(), "{all:?}");
+        }
+    }
+
     /// Only what lies nowhere else keeps a folder that was brought.
     #[test]
     fn what_was_brought_is_known_from_what_came_after() {
