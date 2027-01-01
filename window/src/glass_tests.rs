@@ -162,7 +162,8 @@ fn decided_everything_that_floats_is_glass() {
         s.press("button[aria-label^=\"Model\"]");
         s.run(400.0);
         let menu = glass(&s, s.one(".sheet"));
-        assert!((0.01..=0.1).contains(&menu.0) && menu.1, "{look:?}, the models: {menu:?}");
+        // "A little bit less transparent" than the 2 to 6 of 100 before.
+        assert!((0.2..=0.4).contains(&menu.0) && menu.1, "{look:?}, the models: {menu:?}");
         s.key(Key::Escape, Modifiers::default());
         s.run(400.0);
         s.types("/");
@@ -392,7 +393,8 @@ fn quiet_words_are_read_over_white_on_each_kind_of_glass() {
             if kind != "deep" {
                 doc_background(&mut s, behind, "#101030");
                 let plain = s.image().pixel(450, 350).0;
-                if plain[2].saturating_sub(plain[0]) < 24 {
+                // 24 before the owner wanted a little less to come through.
+                if plain[2].saturating_sub(plain[0]) < 18 {
                     wrong.push(format!("{look:?}: dark blue became {plain:?}"));
                 }
             }
@@ -577,7 +579,7 @@ fn a_question_at_the_box_has_the_ground_of_a_question_and_not_that_of_a_menu() {
     let (own, blurs) = glass(&s, place);
     let style = &s.window.ui.node(s.window.ui.root()).style().computed;
     let menu = style.var_color("--opens-fill").unwrap().a();
-    assert!(blurs && own > 0.5 && own > menu * 4.0, "{own} of its own, a menu has {menu}, blurs: {blurs}");
+    assert!(blurs && own > 0.5 && own > menu * 1.5, "{own} of its own, a menu has {menu}, blurs: {blurs}");
 }
 
 const RECEIPT: &str = "The second press now returns the first receipt.\\n\\n```rust\\nfn pay(order: &Order) -> Result<Paid> {\\n    if !seen.insert(order.id) { return Ok(Paid::Before); }\\n    charge(order)\\n}\\n```\\n\\n";

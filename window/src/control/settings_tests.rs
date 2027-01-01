@@ -226,7 +226,7 @@ fn general_folds_out_with_its_parts_under_it_and_stays_as_i_left_it() {
 fn the_lines_of_a_page_stand_in_the_right_order() {
     let mut s = opened();
     for (name, all) in [
-        ("appearance", &["frame", "size", "lines", "slim"][..]),
+        ("appearance", &["frame", "glass", "size", "lines", "slim"][..]),
         (
             "agents",
             &[
