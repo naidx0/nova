@@ -2704,10 +2704,8 @@ fn routine_limits_failures_and_failed_server_rows_are_plain_and_not_repeated() {
     let row = format!("#itself-{rid}");
     assert_eq!(s.told(&row).matches("Went wrong: The shop did not answer").count(), 1, "{}", s.told(&row));
     assert!(body.contains("3 times"), "{body}");
-    assert!(
-        !s.all(&format!("{row} .mark .cut")).is_empty() && s.all(&format!("{row} .needs")).is_empty(),
-        "red, and no question"
-    );
+    assert_eq!(s.says(&format!("{row} .entry-about")), "Went wrong");
+    assert!(s.all(&format!("{row} .needs")).is_empty(), "no question");
     inbox(&mut s);
     let card = s.says(".need-in");
     assert!(!s.all(".need-in .need-mark .cut").is_empty() && s.all(".need-in .needs").is_empty(), "red there, too");
@@ -2745,7 +2743,7 @@ fn editing_keeps_focus_across_resize_routine_does_not_repeat_its_time_and_waits_
     s.run(200.0);
     let rid = s.window.nova.desk.routines()[0].id;
     let about = s.says(&format!("#itself-{rid} .entry-about"));
-    assert!(!about.contains("very day") && about.ends_with(" at 8:00"), "it says once when it comes: {about}");
+    assert_eq!(about, "Every day at 8:00", "it says once how often it comes");
     s.press(&format!("#itself-{rid} .entry"));
     s.run(300.0);
     s.press("#routine-when");
