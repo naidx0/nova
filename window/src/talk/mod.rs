@@ -252,7 +252,7 @@ pub fn looks_at(nova: &mut Nova, thing: ThingId, card: (NodeId, f32), sent: bool
 
 /// Which row was on top in the talks that went out of sight, and how far down in it one was. That row the desk keeps too.
 #[derive(Default)]
-struct Places(RefCell<HashMap<ThingId, (RowId, f32)>>);
+struct Places(RefCell<HashMap<ThingId, (RowId, f32, f32)>>);
 
 /// Where the person looks. The listeners of the talk change it, too.
 #[derive(Default)]
@@ -353,11 +353,11 @@ pub struct Talk {
     /// It began with this row again, and still stands there.
     began: Option<usize>,
     /// The same, and how far down in it one stood, until it is laid out.
-    back_to: Option<(RowId, f32)>,
+    back_to: Option<(RowId, f32, f32)>,
     /// That row was there in the picture before.
     back_there: bool,
     /// The row on top and how far down in it one is, for who reads further up.
-    stands: Option<(RowId, f32)>,
+    stands: Option<(RowId, f32, f32)>,
     writing: Option<RowId>,
     /// From when on the end is there at once, by the clock. It is still to come: without end.
     at_once: f64,
@@ -490,9 +490,9 @@ impl Talk {
     }
 
     /// Where one stood when it went out of sight, if that row is there.
-    fn stood_at(&self, nova: &Nova) -> Option<(usize, RowId, f32)> {
-        let (id, down) = *nova.see::<Places>().0.borrow().get(&self.thing)?;
-        Some((nova.desk.row_ids(self.thing).position(|it| it.0 == id)?, id, down))
+    fn stood_at(&self, nova: &Nova) -> Option<(usize, RowId, f32, f32)> {
+        let (id, down, high) = *nova.see::<Places>().0.borrow().get(&self.thing)?;
+        Some((nova.desk.row_ids(self.thing).position(|it| it.0 == id)?, id, down, high))
     }
 
     /// Every row that is near the eye, as it is now. One that looks the same is left alone.
@@ -1022,7 +1022,7 @@ impl Area for Talk {
                 let looked_for = matches!(show, Show::At { .. });
                 let stood = self.stood_at(nova).filter(|_| !looked_for);
                 let row = &stood.map_or(*row, |it| it.0);
-                self.back_to = stood.map(|it| (it.1, it.2));
+                self.back_to = stood.map(|it| (it.1, it.2, it.3));
                 self.back_there = false;
                 self.eye.back.set(self.back_to.is_some());
                 self.began = Some(*row).filter(|_| !looked_for);
@@ -1110,7 +1110,7 @@ impl Area for Talk {
             self.bind(doc, nova);
         }
         // How far down in a long row that is shows only when it is there.
-        if let Some((id, down)) = self.back_to {
+        if let Some((id, down, high)) = self.back_to {
             doc.rect(self.scroll);
             let row = nova.desk.row_ids(self.thing).position(|it| it.0 == id).filter(|_| !self.eye.follows.get());
             // The first picture still takes a row for as high as it was guessed, and one can have stood further down in it.
@@ -1121,7 +1121,11 @@ impl Area for Talk {
             self.back_there = row.is_some_and(|row| doc.mounted_items(self.list).contains(&row));
             doc.wake_at(doc.now);
             if let Some(row) = row {
-                let y = doc.item_top(self.list, row) + down * nova.larger();
+                // In a pane of another width its lines are longer or shorter, and the same line lies further up or down in it.
+                let top = doc.item_top(self.list, row);
+                let now = doc.item_element(self.list, row).map_or(0.0, |it| doc.rect(it).raw().h) / nova.larger();
+                let down = if down > 0.0 && high > 0.0 && now > 0.0 { down * now / high } else { down };
+                let y = top + down * nova.larger();
                 self.eye.y.set(y.clamp(0.0, doc.max_scroll(self.scroll).y));
                 doc.set_scroll(self.scroll, 0.0, self.eye.y.get());
                 doc.rect(self.scroll);
@@ -1357,7 +1361,8 @@ impl Area for Talk {
             // The row over the one that it began with shows its edge there, and nobody went up to it.
             self.began = self.began.filter(|row| (first..=first + 1).contains(row));
             let row = self.began.unwrap_or(first);
-            self.stands = nova.desk.on_top(thing, row).map(|id| (id, (y - doc.item_top(self.list, row)) / part));
+            let high = doc.item_element(self.list, row).map_or(0.0, |it| doc.rect(it).raw().h) / part;
+            self.stands = nova.desk.on_top(thing, row).map(|id| (id, (y - doc.item_top(self.list, row)) / part, high));
         }
         if let Some(from) = nova.desk.stands_from(thing, first) {
             soon(doc, move |n| n.act(|d| d.stand(thing, from)));
