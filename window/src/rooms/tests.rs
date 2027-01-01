@@ -1333,3 +1333,26 @@ fn from_the_menu_it_asks_before_it_is_shared() {
         }
     }
 }
+
+/// The card of what was shared, and the question before something is: each at what was pressed.
+#[test]
+fn a_shared_file_opens_at_its_card() {
+    use crate::float::at_press_tests::{presses, stands_at};
+    let mut two = Two::new();
+    two.comes(&[], "Ben");
+    let thing = two.thing;
+    escape(&mut two.a);
+    let file = two.a.window.nova.data.join("prices.txt");
+    std::fs::write(&file, "Coffee 3\nTea 2").unwrap();
+    two.a.window.nova.act(|d| d.attach(thing, vec![file.display().to_string()]));
+    two.a.window.nova.focus_box();
+    two.a.run(48.0);
+    two.a.say("Our prices");
+    two.here("its card", |s| card(s, thing).is_some());
+    two.there("the card", |s| s.says(".room-card").contains("prices.txt"));
+    let id = card(&two.b, thing).unwrap().id;
+    let was = presses(&mut two.b, &format!("#card-{id}"));
+    two.there("its words", |s| s.says(".room-reads").contains("Coffee 3"));
+    two.b.run(400.0);
+    stands_at(&mut two.b, &was);
+}
