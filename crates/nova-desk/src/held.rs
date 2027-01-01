@@ -433,6 +433,23 @@ mod tests {
         assert!(places >= 2_000 && room < its / 20, "{places} places take {room} bytes beside the {its} of the rows");
     }
 
+    /// Each step of a session changes its row, and the time of it every second. Nobody asks for new memory for that.
+    #[test]
+    fn a_row_that_changes_stays_where_it_lies() {
+        let mut rows = Rows::default();
+        let mut puts = |n: u64, name: &str| {
+            let it = Thing::new(ThingId(id(n)), WorkspaceId(id(99)), Kind::Thread { pick: None }, name.into(), 1);
+            let old = rows.insert(id(n), Held::new(0, Row::Thing(it)));
+            let (new, old) = (rows.get(&id(n)).unwrap(), old.and_then(|it| Some(Thing::seen(&it.row)?.name.clone())));
+            (std::ptr::from_ref(new).addr(), Thing::seen(&new.row).unwrap().name.clone(), old)
+        };
+        let (first, other) = (puts(1, "a"), puts(2, "b"));
+        assert_ne!(first.0, other.0);
+        for (was, now) in [("a", "c"), ("c", "d"), ("d", "e")] {
+            assert_eq!(puts(1, now), (first.0, now.into(), Some(was.into())));
+        }
+    }
+
     /// A step of one that helps goes through nothing that is settled.
     #[test]
     fn whoever_is_settled_is_not_gone_through_for_what_goes_on() {
