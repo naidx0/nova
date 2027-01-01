@@ -1217,6 +1217,68 @@ fn what_200_turns_with_things_cost() {
     assert!(took[380] < 8.0);
 }
 
+/// `NOVA_PICTURES=<folder>`: a page in "target" that is linked at work, then under the end, the same with three things, and one
+/// that was opened beside.
+#[test]
+#[ignore = "for looking at"]
+fn pictures_of_what_is_shown_at_work() {
+    const PAGE: &str =
+        "<title>The tea shop</title><body style='font:20px sans-serif;margin:48px'><h1>The tea shop</h1>";
+    let takes = |s: &mut Screen, name: &str| {
+        for (look, wide, high) in [
+            ("black", 1440.0, 900.0),
+            ("black", 480.0, 800.0),
+            ("night", 1440.0, 900.0),
+            ("night", 480.0, 800.0),
+            ("dusk", 1440.0, 900.0),
+        ] {
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            s.window.ui.set_viewport(wide, high, 2.0);
+            for _ in 0..12 {
+                s.run(100.0);
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            // Nobody writes to an agent as we do to the pretended one.
+            for (said, words) in
+                s.all(".bubble p").into_iter().zip(["What does a cup cost?", "Make a page for the shop."])
+            {
+                s.window.ui.set_text(said, words);
+            }
+            s.still(&format!("{name}-{look}-{wide}"));
+        }
+    };
+    let page = "target/proof/index.html";
+    let makes = format!("quiet {page} {PAGE}\nran npm run build => ok");
+    for (name, shows, most) in [
+        ("one", format!("{makes}\nsay The first draft stands: [the page]({page})."), 1),
+        (
+            "three",
+            format!(
+                "{makes}\nquiet report.md # The shop in winter\nquiet chart.svg {CHART}\n\
+                 say The first draft stands: [the page]({page}). The [report](report.md) and the [chart](chart.svg) are in it."
+            ),
+            3,
+        ),
+        ("opened", format!("{makes}\nsay I show it to you.\ntool open {{\"what\":\"{page}\"}}"), 1),
+    ] {
+        let (mut s, _) = talk("It stands in [pay.ts](pay.ts): two coins.", &[("pay.ts", b"let tea = 2;")]);
+        s.say(&format!(
+            "{shows}\nran npm test => ok\nran ls => ok\nsay I check the rest.\nran date => ok\nhold\nsay All is done."
+        ));
+        s.until("what it does then", |s| s.text().contains("I check the rest"));
+        // Nova before this had none: its pictures are taken with the same talk.
+        for _ in 0..60 {
+            s.run(50.0);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        println!("{name}: {} of {most} at work", s.all(".made-one").len());
+        takes(&mut s, &format!("{name}-1-at-work"));
+        std::fs::write(s.folder().join("go"), "").unwrap();
+        s.until("the end", |s| s.window.nova.desk.running().is_empty());
+        takes(&mut s, &format!("{name}-2-ended"));
+    }
+}
+
 /// `NOVA_PICTURES=<folder>`: one thing, five, one that runs, one that is gone, made again, one kept over the box.
 #[test]
 #[ignore = "for looking at"]
