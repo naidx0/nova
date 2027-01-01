@@ -6,10 +6,10 @@
 //! Only the engine of this very computer is listened to. Whoever has a window of theirs open on another computer can
 //! neither see the question there nor answer it.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::mem::take;
 
-use nova_desk::{Computer, GAVE, HERE, Reach, works};
+use nova_desk::{CAME, Computer, GAVE, HERE, Reach, works};
 use nova_model::computer::Kind;
 use nova_model::passwords::{AskPasswords, Gives, GotPasswords, PasswordsAsk, Wish};
 use nova_model::{Get, Got, No, Up, site_of};
@@ -96,12 +96,15 @@ pub struct Crossing {
     /// The computers that got passwords from here, by their public id. No site and no name, and no number either: what went
     /// at one time is less than what such a computer has.
     gave: BTreeSet<String>,
+    /// The computers whose passwords came here, and how many each had then. Only what it has more is offered again.
+    came: BTreeMap<String, u32>,
 }
 
 impl Crossing {
     pub fn knows(&mut self, kept: &[(String, Vec<u8>)]) {
-        let gave = kept.iter().find(|(name, _)| name == GAVE);
-        self.gave = gave.and_then(|(_, bytes)| serde_json::from_slice(bytes).ok()).unwrap_or_default();
+        let bytes = |of: &str| kept.iter().find(|(name, _)| name == of).map(|(_, bytes)| &bytes[..]);
+        self.gave = bytes(GAVE).and_then(|it| serde_json::from_slice(it).ok()).unwrap_or_default();
+        self.came = bytes(CAME).and_then(|it| serde_json::from_slice(it).ok()).unwrap_or_default();
     }
 }
 
@@ -114,6 +117,8 @@ pub struct Line {
     /// What the press does.
     pub next: Option<&'static str>,
     pub came: bool,
+    /// It came at an earlier visit, and there is nothing new. Only whoever looks for it still has a line of it.
+    pub old: bool,
     /// It said what it has. One that could not is no news where nobody asked for it.
     pub knows: bool,
 }
@@ -139,11 +144,16 @@ pub fn lines(nova: &Nova) -> Vec<Line> {
             Some((Is::Came(new, lost), _)) => (fitted(*new, *lost), None, true),
             Some((Is::Wrong(why), _) | (Is::Rests, Some(Err(why)))) => (why.clone(), Some("Try again"), false),
             Some((Is::Rests, Some(Ok(0)))) => ("No passwords are saved there".into(), None, false),
-            Some((Is::Rests, Some(Ok(many)))) => (count(*many as usize, "passwords"), Some("Bring over"), false),
+            Some((Is::Rests, Some(Ok(many)))) => match its.came.get(road) {
+                Some(had) if many <= had => ("Passwords came over".into(), None, true),
+                Some(had) => (count((many - had) as usize, "new passwords"), Some("Bring over"), false),
+                None => (count(*many as usize, "passwords"), Some("Bring over"), false),
+            },
             Some((Is::Rests, None)) | None => (String::new(), None, false),
         };
+        let old = came && !begun;
         let knows = there.is_some_and(|it| matches!(it.many, Some(Ok(_))));
-        Some(Line { road: road.into(), name, made: it.made, says, next, came, knows })
+        Some(Line { road: road.into(), name, made: it.made, says, next, came, old, knows })
     };
     d.own_computers().into_iter().filter_map(one).collect()
 }
@@ -220,6 +230,13 @@ pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Got, No>) {
             Ok(_) => Err("It did not say what it has".into()),
             Err(no) => Err(no.words),
         });
+        // Asked right after they came, it is what it had then. Later it may be less, and what is kept there after that is new.
+        if let (Some(Ok(many)), Some(had)) = (&there.many, its.came.get(&from).copied())
+            && (*many < had || matches!(there.is, Is::Came(..)))
+        {
+            let many = *many;
+            knows_all(nova, from, many);
+        }
         return;
     }
     // Taken back meanwhile, and perhaps asked again: this answer is for a key that is gone.
@@ -238,11 +255,35 @@ pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Got, No>) {
         Ok((new, lost)) => {
             signed::doors(nova, &new);
             brings::done(nova);
+            let many = nova.see::<Crossing>().there.get(&from).and_then(|it| it.many.clone());
+            // What had no room here is still to come.
+            if let (0, Some(Ok(many))) = (lost, many) {
+                knows_all(nova, from.clone(), many);
+                // Some may have been kept there since it was asked.
+                nova.my::<Crossing>().counted.remove(&from);
+            }
             Is::Came(new.len(), lost)
         }
         Err(why) => Is::Wrong(why),
     };
     nova.my::<Crossing>().there.entry(from).or_default().is = is;
+}
+
+/// All of them came here.
+fn knows_all(nova: &mut Nova, from: String, many: u32) {
+    if nova.my::<Crossing>().came.insert(from, many) == Some(many) {
+        return;
+    }
+    let bytes = serde_json::to_vec(&nova.see::<Crossing>().came).unwrap_or_default();
+    crate::over::shares(nova, CAME, &bytes);
+    nova.keep(CAME, Some(bytes));
+}
+
+/// Another window of this computer heard it. Gives what is on the disk with it.
+pub fn came_too(nova: &mut Nova, theirs: &[u8]) -> Vec<u8> {
+    let came = &mut nova.my::<Crossing>().came;
+    came.extend(serde_json::from_slice::<BTreeMap<_, _>>(theirs).unwrap_or_default());
+    serde_json::to_vec(came).unwrap_or_default()
 }
 
 /// Before each picture: who looks at this wants to know how many there are, and who closed the question said no.

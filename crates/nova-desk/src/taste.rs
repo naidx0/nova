@@ -17,10 +17,12 @@ use crate::{Desk, Out};
 pub const PIECE: &str = "taste";
 /// The computers that got passwords from here. Only the window reads it.
 pub const GAVE: &str = "gave-passwords";
+/// The computers whose passwords came here, and how many each had then. Only the window reads it.
+pub const CAME: &str = "passwords-came";
 /// The sites where passwords are kept, whichever window kept them. Only the window reads it.
 pub const DOORS: &str = "kept-doors";
 /// The pieces that are the same in every window of the person, by their names.
-pub const SHARED: [&str; 6] = [PIECE, STARS, crate::chart::INDEX, crate::habits::PIECE, GAVE, DOORS];
+pub const SHARED: [&str; 7] = [PIECE, STARS, crate::chart::INDEX, crate::habits::PIECE, GAVE, CAME, DOORS];
 
 /// What agents do where the person is signed in and said nothing of that site.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

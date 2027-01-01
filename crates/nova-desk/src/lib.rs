@@ -172,7 +172,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use taste::Taste;
-pub use taste::{DOORS, GAVE, Ground, SHARED, SignIns};
+pub use taste::{CAME, DOORS, GAVE, Ground, SHARED, SignIns};
 pub use unused::{Closed, WentAway};
 use uuid::Uuid;
 
