@@ -458,8 +458,10 @@ impl Area for Left {
             })
             .collect();
         let mine = nova.see::<Mine>();
-        let (held, knows) = (!mine.highs.is_empty(), asks.iter().all(|(id, high)| mine.asks.get(id) == Some(high)));
-        if held || !knows {
+        let held = !mine.highs.is_empty();
+        // Only what is new: whatever is handed over asks for one more picture, and so the pointer in the list asked for all of them.
+        let new = |(id, high): &(ThingId, u32)| mine.asks.get(id) != Some(high) || held && !mine.highs.contains_key(id);
+        if asks.iter().any(new) {
             soon(doc, move |n| {
                 let mine = n.quiet::<Mine>();
                 if held {
