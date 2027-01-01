@@ -50,6 +50,8 @@ pub struct Over {
     beats: f64,
     /// How many changes there were.
     changes: Cell<u64>,
+    /// No picture went out yet behind that of the last one.
+    newest: Cell<bool>,
     one: One,
 }
 
@@ -63,13 +65,15 @@ pub struct Plays {
 /// A sign, and where it lies.
 type Hangs = (IDCompositionVisual2, Room);
 
-/// Those that change hands with one picture, for the two threads that do it, one after the other.
+/// Those that change hands with one picture, for the threads that do it, one after the other.
 struct Given {
     device: IDCompositionDevice3,
     all: IDCompositionVisual2,
     between: IDCompositionVisual2,
     come: Vec<Hangs>,
     go: Vec<Hangs>,
+    /// Those that go, and that the picture has elsewhere.
+    moved: Vec<IDCompositionVisual2>,
     /// Which change it is.
     n: u64,
     one: One,
@@ -86,7 +90,7 @@ type One = Arc<Mutex<Leaves>>;
 
 /// What is done with a picture right before it goes out.
 pub type With = Box<dyn FnOnce(&ID3D11Texture2D) + Send>;
-/// What is done once it is on the screen.
+/// What is done right behind it, or once it is on the screen.
 pub type Does = Box<dyn FnOnce() + Send>;
 
 /// Until the system has what was told to it. The picture that goes out behind that can be on the screen a refresh before it, and
@@ -129,6 +133,7 @@ impl Over {
                     known: RefCell::default(),
                     beats: beats as f64,
                     changes: Cell::default(),
+                    newest: Cell::default(),
                     one: One::default(),
                 })
             }
@@ -141,37 +146,53 @@ impl Over {
         tries.shines(&dot, [0.0, 0.0, 0.0, 1.0], &dot, place, [0.0, 1.0], 0.0, 1.0).then_some(over)
     }
 
-    /// What has to be done with the next picture of the window, before it goes out and once it is on the screen. That picture has
-    /// none any more of those that come, and has those again that go. The system takes it up a refresh or some later than what
-    /// is told to it here, and nobody knows how many. So until then each of these places shows a still of what the picture has
-    /// there: under a sign that comes, and in place of one that goes, as `far` from there as the picture has it. `waits`: until
-    /// they are seen (`until_seen`), so that no sign is there twice either. A hand at work would feel that.
-    pub fn changes(&self, come: &[&Plays], go: Vec<(Plays, [f64; 2])>, waits: bool) -> (Option<With>, Option<Does>) {
-        if come.is_empty() && go.is_empty() {
-            return (None, None);
+    /// What has to be done with the next picture of the window: before it goes out, right behind it, and once it is on the screen.
+    /// That picture has none any more of those that come, and has those again that go. The system takes it up a refresh or some
+    /// later than what is told to it here, or earlier, and nobody knows which. So until then each of these places shows a still of
+    /// what the picture has there: under a sign that comes, and in place of one that goes. `waits`: until they are seen
+    /// (`until_seen`). A hand at work would feel that.
+    ///
+    /// Those that `moved` go too, and the picture has them elsewhere, for their list goes on. They get no still: it would lie over
+    /// the pictures behind this one. They go right behind it, and for a refresh they may be there twice.
+    pub fn changes(
+        &self,
+        come: &[&Plays],
+        go: Vec<Plays>,
+        moved: Vec<Plays>,
+        waits: bool,
+    ) -> (Option<With>, Option<Does>, Option<Does>) {
+        let stills = !come.is_empty() || !go.is_empty();
+        // What lies there for the picture before goes behind this one.
+        if !stills && moved.is_empty() && !self.newest.take() {
+            return (None, None, None);
         }
-        let hangs = |it: &Plays| (it.clip.clone(), it.at.get());
         self.changes.update(|it| it + 1);
+        self.newest.set(stills);
+        let hangs = |it: &Plays| (it.clip.clone(), it.at.get());
         let given = Arc::new(Given {
             device: self.device.clone(),
             all: self.all.clone(),
             between: self.between.clone(),
             come: come.iter().map(|it| hangs(it)).collect(),
-            go: go.iter().map(|(it, far)| (it.clip.clone(), beside(it.at.get(), *far))).collect(),
+            go: go.iter().map(hangs).collect(),
+            moved: moved.iter().map(|it| it.clip.clone()).collect(),
             n: self.changes.get(),
             one: self.one.clone(),
         });
-        let then = given.clone();
+        let (then, last) = (given.clone(), given.clone());
         // When one of them fails the graphics card was lost, and then all of it is made anew.
         let before = move |picture: &ID3D11Texture2D| {
             if given.change(picture).is_ok() && waits {
                 until_seen(given);
             }
         };
-        let after = move || {
-            let _ = then.leave();
+        let behind = move || {
+            let _ = then.leave(then.n - 1, &then.moved);
         };
-        (Some(Box::new(before)), Some(Box::new(after)))
+        let seen = move || {
+            let _ = last.leave(last.n, &[]);
+        };
+        (stills.then(|| Box::new(before) as With), Some(Box::new(behind)), stills.then(|| Box::new(seen) as Does))
     }
 
     fn alone(&self) -> MutexGuard<'_, Leaves> {
@@ -280,12 +301,13 @@ impl Given {
         }
     }
 
-    /// What was there for this picture goes, and for those before it: none of them can come any more.
-    fn leave(&self) -> Result<()> {
+    /// What was there for this picture goes, and for those before it: none of them can come any more. And so do these.
+    fn leave(&self, picture: u64, moved: &[IDCompositionVisual2]) -> Result<()> {
         let mut leaves = self.one.lock().unwrap_or_else(PoisonError::into_inner);
         // SAFETY: as above.
         unsafe {
-            leaves.extract_if(.., |it| it.0 <= self.n).try_for_each(|it| self.all.RemoveVisual(&it.1))?;
+            moved.iter().try_for_each(|it| self.all.RemoveVisual(it))?;
+            leaves.extract_if(.., |it| it.0 <= picture).try_for_each(|it| self.all.RemoveVisual(&it.1))?;
             self.device.Commit()
         }
     }
@@ -324,16 +346,6 @@ impl Given {
             still.SetOffsetY2(top as f32)?;
             Ok(still)
         }
-    }
-}
-
-/// The place so far from this one, with each dot that it only touches.
-fn beside(it: Room, [x, y]: [f64; 2]) -> Room {
-    Room {
-        left: it.left + x.floor() as i32,
-        top: it.top + y.floor() as i32,
-        right: it.right + x.ceil() as i32,
-        bottom: it.bottom + y.ceil() as i32,
     }
 }
 

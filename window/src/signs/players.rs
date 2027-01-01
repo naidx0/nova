@@ -93,16 +93,14 @@ impl Players {
     pub fn follow(
         &mut self,
         window: isize,
-        Lends { out, back, hand, .. }: &Lends,
+        Lends { out, moved, hand, .. }: &Lends,
         mut plays: impl FnMut(&NodeId, &Player, &Looks) -> bool,
     ) -> bool {
         let Some(over) = self.over.get().cloned() else { return out.is_empty() };
-        // Where the picture has none of them any more its place is the one that it had.
-        let far = |node: &NodeId| back.get(node).copied().unwrap_or_default();
-        let (mut go, mut come): (Vec<_>, Vec<_>) = (
-            self.all.extract_if(|node, _| !out.contains_key(node)).map(|(node, it)| (it.1, far(&node))).collect(),
-            vec![],
-        );
+        let (mut go, mut moves, mut come) = (vec![], vec![], vec![]);
+        for (node, (_, player)) in self.all.extract_if(|node, _| !out.contains_key(node)) {
+            if moved.contains(&node) { moves.push(player) } else { go.push(player) }
+        }
         let mut took = true;
         for (node, looks) in out {
             if self.all.get(node).is_some_and(|it| it.0 == *looks) {
@@ -110,15 +108,15 @@ impl Players {
             }
             match Player::new(&over).filter(|player| plays(node, player, looks)) {
                 Some(player) => {
-                    go.extend(self.all.insert(*node, (*looks, player)).map(|it| (it.1, [0.0; 2])));
+                    go.extend(self.all.insert(*node, (*looks, player)).map(|it| it.1));
                     come.push(*node);
                 }
                 None => took = false,
             }
         }
         let come: Vec<_> = come.iter().filter_map(|node| self.all.get(node)).map(|it| &it.1).collect();
-        let (before, after) = over.changes(&come, go, !hand);
-        stencil_ui::gfx::with_next_picture(window, before, after);
+        let (before, behind, seen) = over.changes(&come, go, moves, !hand);
+        stencil_ui::gfx::with_next_picture(window, stencil_ui::gfx::Beside { before, behind, seen });
         took
     }
 }

@@ -10,37 +10,44 @@ use std::{
 
 use windows::Win32::Graphics::{Direct3D11::ID3D11Texture2D, Dwm::DwmFlush};
 
-/// Done with the picture, on the thread that presents it: all of it is drawn, and nobody has seen it yet.
 pub type With = Box<dyn FnOnce(&ID3D11Texture2D) + Send>;
-/// Done on a thread of its own.
 pub type Does = Box<dyn FnOnce() + Send>;
 
-/// Which window, and what is done before and after its next picture.
-type Next = (isize, Option<With>, Option<Does>);
-static NEXT: Mutex<Vec<Next>> = Mutex::new(vec![]);
+/// What is done around a picture of a window.
+#[derive(Default)]
+pub struct Beside {
+	/// Right before it goes out, on the thread that presents it: all of it is drawn, and nobody has seen it yet.
+	pub before: Option<With>,
+	/// Right behind it, on that thread, and once the card is through with it. What the system is told then it takes up no
+	/// earlier than the picture.
+	pub behind: Option<Does>,
+	/// As soon as somebody can see it, on a thread of its own.
+	pub seen: Option<Does>,
+}
 
-/// Does the first right before the next picture of `window` (its `HWND`) is presented, and the second as soon as
-/// somebody can see that picture.
-pub fn with_next_picture(window: isize, before: Option<With>, after: Option<Does>) {
-	if before.is_some() || after.is_some() {
+/// For which windows.
+static NEXT: Mutex<Vec<(isize, Beside)>> = Mutex::new(vec![]);
+
+/// Does this with the next picture of `window`, its `HWND`.
+pub fn with_next_picture(window: isize, does: Beside) {
+	if does.before.is_some() || does.behind.is_some() || does.seen.is_some() {
 		NEXT
 			.lock()
 			.unwrap_or_else(PoisonError::into_inner)
-			.push((window, before, after));
+			.push((window, does));
 	}
 }
 
 /// What waits for a picture of `window`, in the order it came.
-pub(super) fn take(window: isize) -> (Vec<With>, Vec<Does>) {
+pub(super) fn take(window: isize) -> (Vec<With>, Vec<Does>, Vec<Does>) {
 	let mut next = NEXT.lock().unwrap_or_else(PoisonError::into_inner);
-	let (before, after): (Vec<_>, Vec<_>) = next
-		.extract_if(.., |it| it.0 == window)
-		.map(|it| (it.1, it.2))
-		.unzip();
-	(
-		before.into_iter().flatten().collect(),
-		after.into_iter().flatten().collect(),
-	)
+	let (mut before, mut behind, mut seen) = (vec![], vec![], vec![]);
+	for (_, does) in next.extract_if(.., |it| it.0 == window) {
+		before.extend(does.before);
+		behind.extend(does.behind);
+		seen.extend(does.seen);
+	}
+	(before, behind, seen)
 }
 
 /// Does `all` once `shown` says that the picture is on the screen, and lets nobody wait for that. It asks after each refresh.

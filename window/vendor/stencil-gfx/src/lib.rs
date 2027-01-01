@@ -134,7 +134,7 @@ pub use filter_graph::{
 pub use glass::Glass;
 pub use gpu::Error;
 #[cfg(windows)]
-pub use gpu::d3d11::beside::with_next_picture;
+pub use gpu::d3d11::beside::{Beside, with_next_picture};
 pub use gradient::{AlphaInterpolation, Gradient, GradientColorSpace, GradientGeometry, Spread};
 pub use image::{Image, ImageData, ImageFormat, ImageRegion};
 pub use memory::{CanvasMemory, FragmentMemory, Memory};

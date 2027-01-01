@@ -713,7 +713,7 @@ fn the_system_has_the_signs_only_while_nothing_about_them_changes() {
     doc.set_style(menu, "position: absolute; left: 0; top: 0; width: 60px; height: 60px; background: #222");
     assert!(goes(&mut doc, &mut lends, 1.0) > 0);
     assert_eq!(lent(&doc), [false; 3], "a menu lies over one of them");
-    assert_eq!([0, 1].map(|n| lends.back[&signs[n]]), [[0.0; 2]; 2], "they stand where they stood");
+    assert!(lends.moved.is_empty(), "they stand where they stood");
     assert!(goes(&mut doc, &mut lends, 1000.0) > 20, "they stand still");
     doc.remove(menu);
     goes(&mut doc, &mut lends, 600.0);
@@ -722,7 +722,7 @@ fn the_system_has_the_signs_only_while_nothing_about_them_changes() {
     doc.set_scroll(list, 0.0, 6.0);
     goes(&mut doc, &mut lends, 1.0);
     assert_eq!(lent(&doc), [false; 3], "they were scrolled");
-    assert_eq!([0, 1].map(|n| lends.back[&signs[n]]), [[0.0, -12.0]; 2], "by 6 points, with two dots to each");
+    assert!([0, 1].iter().all(|n| lends.moved.contains(&signs[*n])), "they stand elsewhere");
     goes(&mut doc, &mut lends, 600.0);
     assert!(lent(&doc)[0]);
     let row = doc.parent(signs[0]).unwrap();

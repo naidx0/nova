@@ -158,9 +158,10 @@ impl World {
 
     /// With a picture that is nothing but ground, and is on the screen at once.
     fn changes(&self, come: &[&Plays], go: Vec<Plays>) {
-        let (before, after) = self.over.changes(come, go.into_iter().map(|it| (it, THERE)).collect(), true);
+        let (before, behind, seen) = self.over.changes(come, go, vec![], true);
         before.unwrap()(&self.picture(|_, _| [GROUND; 3]));
-        after.unwrap()();
+        behind.unwrap()();
+        seen.unwrap()();
     }
 
     /// One of the whole window, as the kit gives it. `dot`: its red, green and blue there.
@@ -279,8 +280,6 @@ fn half(w: &World, at: Room) -> Plays {
     it
 }
 const HALF: [u8; 4] = [60, 90, 30, 128];
-/// The picture has it where it was.
-const THERE: [f64; 2] = [0.0; 2];
 
 /// Every dot of this place and of a line around it: `under` lies there, and over it `sign`. Around it is ground.
 fn has(w: &World, when: &str, at: Room, under: impl Fn(i32, i32) -> [u8; 3], sign: bool) {
@@ -314,36 +313,63 @@ fn until_a_picture_is_there_its_places_show_what_it_has() {
     w.lives(150);
     has(&w, "before", left, ground, true);
     has(&w, "before", right, ground, false);
-    let (before, after) = w.over.changes(&[&comes], vec![(goes, THERE)], true);
+    let (before, behind, seen) = w.over.changes(&[&comes], vec![goes], vec![], true);
     before.unwrap()(&w.picture(dots(0)));
     w.lives(150);
     has(&w, "while it is on its way", left, dots(0), false);
     has(&w, "while it is on its way", right, dots(0), true);
-    after.unwrap()();
+    behind.unwrap()();
+    w.lives(150);
+    has(&w, "nobody has seen it yet", left, dots(0), false);
+    has(&w, "nobody has seen it yet", right, dots(0), true);
+    seen.unwrap()();
     w.lives(150);
     has(&w, "once it is there", left, ground, false);
     has(&w, "once it is there", right, ground, true);
 }
 
-/// The list of a sign went on with the picture in which it is ours again. Until that is there one sees the sign where it goes, and
-/// where it was there is nothing: the picture before has none, and nobody sees a part of the new one at a place of the old.
+/// The list of a sign went on with the picture in which it is ours again, and goes on with the next ones. So the system has the
+/// sign where it was until that picture has gone out, and then nothing of it lies anywhere. Nobody waits for that.
 #[test]
-fn one_that_moves_on_is_seen_where_the_picture_has_it() {
+fn one_that_moves_on_leaves_nothing_there() {
     let Some(w) = world() else { return };
-    let (at, to) = (room(30, 40, 18, 16), room(33, 64, 18, 17));
+    let at = room(30, 40, 18, 16);
+    let ground = |_: i32, _: i32| [GROUND; 3];
+    let moves = half(&w, at);
+    w.shows(&[&moves]);
+    w.lives(150);
+    let (before, behind, seen) = w.over.changes(&[], vec![], vec![moves], true);
+    assert!(before.is_none() && seen.is_none());
+    has(&w, "before the picture", at, ground, true);
+    behind.unwrap()();
+    w.lives(150);
+    has(&w, "behind it", at, ground, false);
+}
+
+/// What lies there for one picture is gone with the next one, in which everything may be elsewhere, whoever has seen the first.
+/// After that nothing is told to the system.
+#[test]
+fn no_still_outlives_the_next_picture() {
+    let Some(w) = world() else { return };
+    let at = room(30, 40, 18, 16);
     let ground = |_: i32, _: i32| [GROUND; 3];
     let goes = half(&w, at);
     w.shows(&[&goes]);
     w.lives(150);
-    has(&w, "before", at, ground, true);
-    let (before, after) = w.over.changes(&[], vec![(goes, [3.0, 24.5])], false);
+    let (before, behind, seen) = w.over.changes(&[], vec![goes], vec![], false);
     before.unwrap()(&w.picture(dots(0)));
+    behind.unwrap()();
     w.lives(150);
-    has(&w, "where it was", at, ground, false);
-    has(&w, "where it goes", to, dots(0), false);
-    after.unwrap()();
+    has(&w, "its own picture", at, dots(0), false);
+    let (before, behind, nobody) = w.over.changes(&[], vec![], vec![], false);
+    assert!(before.is_none() && nobody.is_none());
+    behind.unwrap()();
     w.lives(150);
-    has(&w, "once the picture is there", to, ground, false);
+    has(&w, "the next one", at, ground, false);
+    assert!(w.over.changes(&[], vec![], vec![], false).1.is_none());
+    seen.unwrap()();
+    w.lives(150);
+    has(&w, "whoever comes late", at, ground, false);
 }
 
 /// A sign that goes again, and one that comes again, while the pictures before are still on their way. What the newest of them
@@ -354,15 +380,15 @@ fn of_two_pictures_on_their_way_the_newer_one_is_seen() {
     let at = room(30, 40, 18, 16);
     let ground = |_: i32, _: i32| [GROUND; 3];
     let (one, two) = (half(&w, at), half(&w, at));
-    let (before, first) = w.over.changes(&[&one], vec![], true);
+    let (before, _, first) = w.over.changes(&[&one], vec![], vec![], true);
     before.unwrap()(&w.picture(dots(0)));
     w.lives(150);
     has(&w, "it came", at, dots(0), true);
-    let (before, second) = w.over.changes(&[], vec![(one, THERE)], true);
+    let (before, _, second) = w.over.changes(&[], vec![one], vec![], true);
     before.unwrap()(&w.picture(dots(1)));
     w.lives(150);
     has(&w, "it went before the first was there", at, dots(1), false);
-    let (before, third) = w.over.changes(&[&two], vec![], true);
+    let (before, _, third) = w.over.changes(&[&two], vec![], vec![], true);
     before.unwrap()(&w.picture(dots(2)));
     w.lives(150);
     has(&w, "another came before the second was there", at, dots(2), true);

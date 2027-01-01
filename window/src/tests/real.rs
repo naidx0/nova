@@ -5,7 +5,7 @@ use std::num::NonZeroIsize;
 use std::sync::{Arc, Mutex};
 
 use stencil_ui::NodeId;
-use stencil_ui::gfx::{Gpu, Surface, with_next_picture};
+use stencil_ui::gfx::{Beside, Gpu, Surface, with_next_picture};
 use stencil_window::Extension;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
@@ -202,13 +202,13 @@ impl Real {
         if goes {
             let from = from.clone();
             let begins = move |_: &_| *from.lock().unwrap() = clock();
-            with_next_picture(self.window.0 as isize, Some(Box::new(begins)), None);
+            with_next_picture(self.window.0 as isize, Beside { before: Some(Box::new(begins)), ..Default::default() });
         }
         assert!(self.signs.goes_out(), "the system took them");
         if goes {
             let waited = self.waited.clone();
             let ends = move |_: &_| waited.lock().unwrap().push((clock() - *from.lock().unwrap()) * 1000.0);
-            with_next_picture(self.window.0 as isize, Some(Box::new(ends)), None);
+            with_next_picture(self.window.0 as isize, Beside { before: Some(Box::new(ends)), ..Default::default() });
         }
         let (scale, ground) = (ui.scale, ui.canvas_color());
         let (scene, fonts) = ui.last_frame();
