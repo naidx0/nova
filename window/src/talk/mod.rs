@@ -623,7 +623,11 @@ impl Talk {
 }
 
 #[cfg(test)]
-thread_local! { static DRAWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+thread_local! {
+    static DRAWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How often a talk asked before a picture who works.
+    pub static ASKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 impl Talk {
     /// It came from the talk, or it went and what stands over it comes down onto the box.
@@ -1637,6 +1641,8 @@ impl Area for Talk {
         }
         // What it does now has one place, as high as a thought of two lines. A step of one line leaves the rest of it free, and what
         // comes there next moves nothing.
+        #[cfg(test)]
+        ASKS.set(ASKS.get() + usize::from(doc.max_scroll(self.scroll).y > 0.5));
         let works = doc.max_scroll(self.scroll).y > 0.5 && nova.desk.at_work(self.thing).is_some();
         let newest = if works { self.newest(doc) } else { 0.0 };
         let free = if newest > 0.0 { (PLACE * nova.larger() - newest / part).max(0.0) } else { 0.0 };

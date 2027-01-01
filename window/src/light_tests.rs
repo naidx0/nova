@@ -384,6 +384,23 @@ fn a_letter_in_a_new_tab_draws_nothing_of_the_list() {
     assert_eq!((crate::left::DRAWS.get() - from.0, crate::left::BUILT.get() - from.1), (0, 0));
 }
 
+/// Who works is a whole row of the list to the desk, with its name, its computer and its line. The talk asked for that before each
+/// picture, for the room under a line of work, also where it ends in words.
+#[test]
+fn a_letter_under_an_answer_does_not_ask_who_works() {
+    let mut it = Talk::of(20);
+    letter(&mut it.s, 0);
+    it.s.run(100.0);
+    let talk = it.s.one(".talk-scroll");
+    assert!(it.s.window.ui.max_scroll(talk).y > 100.0, "it is longer than its page");
+    let from = crate::talk::ASKS.get();
+    for n in 1..8 {
+        letter(&mut it.s, n);
+        it.s.frame();
+    }
+    assert_eq!(crate::talk::ASKS.get() - from, 0, "times for seven letters");
+}
+
 /// To find what a letter can mean goes through all sessions and all pages that one knows. Once it is handed on, and once it is
 /// drawn. It was done in each picture too, as long as there were words in the box.
 #[test]
