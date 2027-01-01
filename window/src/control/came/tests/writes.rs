@@ -4,7 +4,7 @@ use super::*;
 use crate::gives::files_tests::{comes, drops};
 use nova_mcp::pretend_post::PostOffice;
 use nova_model::servers::Reach;
-use std::fs;
+use std::{fs, time::Duration};
 
 fn ctrl() -> Modifiers {
     Modifiers { primary: true, ..Modifiers::default() }
@@ -311,6 +311,78 @@ fn try_again_brings_the_address_for_its_answers_into_the_box() {
     let there = (value(&s, "#letter-to"), value(&s, "#letter-text"));
     assert!(there.0.contains("orchard@example.com") && !there.0.contains("ada@example.com"), "{there:?}");
     assert_eq!(there.1, "I have one.");
+}
+
+/// What one writes stands beside the list already. Its line comes when one leaves it, so nothing moves under the pointer.
+#[test]
+fn what_one_begins_to_write_moves_nothing_in_the_list() {
+    let (_post, mut s) = with(&[LUNCH, LEASE]);
+    presses(&mut s, ".mail-one");
+    s.until("its words", |s| !s.all(".mail-word").is_empty());
+    s.run(300.0);
+    let places = |s: &mut Screen| s.all(".mail-one").into_iter().map(|at| s.rect(at)[1]).collect::<Vec<_>>();
+    let was = places(&mut s);
+    plain(&mut s, Key::Char('r'));
+    s.until("to whom", |s| !s.all("#letter-to").is_empty() && !value(s, "#letter-to").is_empty());
+    s.types("Half an answer");
+    s.until("it is kept", |s| s.window.nova.desk.writing().any(|it| it.is_kept()));
+    s.run(900.0);
+    assert_eq!((places(&mut s), s.all(".letter-row").len()), (was.clone(), 0));
+    s.press("[data-does=leave]");
+    s.until("its line", |s| s.says(".letter-row").contains("Half an answer"));
+    // One that had its line already keeps it.
+    s.press(".letter-row");
+    s.until("its box", |s| !s.all("#letter-text").is_empty());
+    s.run(300.0);
+    assert_eq!(s.all(".letter-row").len(), 1);
+}
+
+#[test]
+fn after_send_the_next_letter_opens_and_undo_brings_this_one_back() {
+    let (_post, mut s) = with(&[LUNCH, LEASE, PROOF]);
+    presses(&mut s, ".mail-one");
+    s.until("its words", |s| !s.all(".mail-word").is_empty());
+    let (first, all) = (s.says(".mail-open .mail-head"), s.each(".mail-one .mail-title"));
+    plain(&mut s, Key::Char('r'));
+    s.until("to whom", |s| !s.all("#letter-to").is_empty() && !value(s, "#letter-to").is_empty());
+    s.types("Gladly");
+    s.key(Key::Enter, ctrl());
+    s.until("it waits", |s| s.says(".letter-goes").contains("Undo"));
+    s.run(300.0);
+    assert_eq!(s.says(".mail-open .mail-head"), all[1], "the next one, and not {first}");
+    assert!(s.all(".letter").is_empty() && s.all(".letter-row").is_empty());
+    plain(&mut s, Key::Char('z'));
+    s.until("its box", |s| !s.all("#letter-text").is_empty());
+    assert_eq!((s.says(".mail-open .mail-head"), &*value(&s, "#letter-text")), (first, "Gladly"));
+}
+
+/// Ctrl Enter while "To" still says "One moment".
+#[test]
+fn send_before_the_address_is_there_goes_with_it_and_to_no_other_one() {
+    for (letter, goes) in [(LUNCH, true), (LADDERS, false)] {
+        let (post, mut s) = with(&[letter]);
+        presses(&mut s, ".mail-one");
+        s.until("its words", |s| !s.all(".mail-word").is_empty());
+        post.thinks(Duration::from_millis(400));
+        plain(&mut s, Key::Char('r'));
+        s.until("its box", |s| !s.all("#letter-text").is_empty());
+        s.types("Gladly");
+        assert_eq!(value(&s, "#letter-to"), "");
+        s.key(Key::Enter, ctrl());
+        s.run(50.0);
+        assert!(s.says(".letter-goes").contains("Undo") && s.all("#letter-text").is_empty(), "the press counts");
+        if goes {
+            s.until("it waits", |s| s.says(".letter-goes").contains("Goes in"));
+            post.thinks(Duration::ZERO);
+            assert!(went(&mut s, &post).contains("RCPT TO:<dan@example.com>"));
+        } else {
+            s.until("it says why", |s| s.window.nova.note().is_some_and(|it| it.contains("has not gone")));
+            s.until("its line", |s| s.says(".letter-row").contains("Gladly"));
+            s.press(".letter-row");
+            s.until("its box", |s| s.says(".letter-elsewhere").contains("another address"));
+            assert!(value(&s, "#letter-to").contains("orchard@example.com") && post.sent().is_empty());
+        }
+    }
 }
 
 #[test]

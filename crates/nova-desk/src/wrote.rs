@@ -92,6 +92,11 @@ impl Letter {
         self.kept.is_some() || self.here
     }
 
+    /// Send was pressed, and it goes as soon as its mailbox has said to whom.
+    pub fn is_soon(&self) -> bool {
+        false
+    }
+
     /// The press on Send is on its way.
     pub fn sends(&self) -> bool {
         self.asks.is_some_and(|it| it.1 == Did::Sends)
