@@ -262,3 +262,33 @@ fn no_row_moves_while_the_keyboard_is_in_the_list() {
     let order = |all: &[(ThingId, [i32; 4])]| all.iter().map(|it| it.0).collect::<Vec<_>>();
     assert_eq!(order(&rows(&mut s)), order(&before), "the rows go from under the eye of who reads them by key");
 }
+
+/// The keys let go when they leave the list, and when nobody pressed one for half a minute: then the rows go to their places.
+#[test]
+fn the_rows_go_to_their_places_when_the_keyboard_leaves_the_list_or_rests_for_long() {
+    for leaves in [true, false] {
+        let mut s = Screen::new();
+        let mut crowd = Crowd::new(&mut s, 30);
+        s.over_nothing();
+        let [second, third] = [1, 2].map(|at| rows(&mut s)[at].0);
+        let line = s.one(&format!("#side-{second}, #in-{second}"));
+        s.window.ui.focus(line);
+        s.key(Key::Down, Modifiers::default());
+        let asks = crowd.all[12].1.id;
+        crowd.change(&mut s, 12, |it, now| (it.mark, it.line, it.moment) = (Mark::Asks, LONG.into(), Some(now)));
+        // Somebody reads, and goes on with the next key.
+        s.run(20_000.0);
+        assert!(rows(&mut s)[0].0 != asks && rows(&mut s)[2].0 == third, "leaves: {leaves}");
+        s.key(Key::Down, Modifiers::default());
+        s.run(20_000.0);
+        assert!(rows(&mut s)[0].0 != asks && rows(&mut s)[2].0 == third, "leaves: {leaves}");
+        if leaves {
+            s.press(".pane.on .field");
+            s.over_nothing();
+            s.run(600.0);
+        } else {
+            s.run(11_000.0);
+        }
+        assert_eq!(rows(&mut s)[0].0, asks, "leaves: {leaves}");
+    }
+}
