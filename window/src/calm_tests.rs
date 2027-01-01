@@ -435,21 +435,24 @@ fn two_thousand_sessions() {
     assert!(whole > 50_000.0, "{whole}: all of them are in the list");
     let mut timed = |s: &mut Screen, what: &str, does: &mut dyn FnMut(&mut Screen, usize)| {
         let mut measured = 0;
-        let mut took = vec![];
+        let (mut works, mut draws, mut took) = (0.0, 0.0, vec![]);
         for n in 0..140 {
             let it = s.moment_of(|s| does(s, n));
             measured = measured.max(s.all(".list .as-high").len());
             // The window's own work for this picture and the drawing of it, once what comes first is over.
             if n >= 20 {
+                (works, draws) = (works + it.works, draws + it.draws);
                 took.push(it.works + it.draws);
             }
         }
         took.sort_by(f64::total_cmp);
         let late = took.iter().filter(|it| **it > LATE).count();
         println!(
-            "MANY {what}: middle {:.2}, longest {:.2}, late {late} of {}, measured {measured}",
+            "MANY {what}: middle {:.2}, longest {:.2}, works {:.2}, draws {:.2}, late {late} of {}, measured {measured}",
             took[60],
             took[119],
+            works / took.len() as f64,
+            draws / took.len() as f64,
             took.len()
         );
     };
