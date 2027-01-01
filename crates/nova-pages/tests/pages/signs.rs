@@ -429,12 +429,34 @@ fn nova_never_puts_an_old_key_in_the_place_of_a_new_one() {
         let (writes, keys) = (writes.take(), crate::site::keys(&w.site.log().lock().expect("the list")));
         let old = writes.iter().filter(|(value, last)| value < last).count();
         all.push(format!(
-            "{profile:?}, busy {busy} ms: {keys} keys, {} written back, {old} of them old, signed out: {out:?}, {writes:?}",
+            "{profile:?}, busy {busy} ms: {keys} keys, {} written back, {old} of them old, signed out: {out:?}",
             writes.len()
         ));
     }
     println!("{}", all.join("\n"));
     assert!(all.iter().all(|it| it.contains("signed out: []")), "{}", all.join("\n"));
+}
+
+/// The site gives a new key at every visit, and Nova closes the moment it is there. The next engine has that one. That of a
+/// Mac lives on in this program: there `the_newest_key_comes_back_after_a_restart` starts another.
+#[cfg(windows)]
+#[test]
+fn the_newest_key_comes_back_into_the_next_engine() {
+    let data = Data::new();
+    for last in 0..4 {
+        let w = World::new(data.path());
+        w.site.log().lock().expect("the list").push(format!("gave key {last}"));
+        let page = w.open_as(Profile::Mine, "/key-once");
+        w.until("an answer", || {
+            w.heard(page, |n| matches!(n, News::Title(it) if it == "has it" || it == "signed out"))
+        });
+        let out: Vec<_> = w.site.asked().into_iter().filter(|it| it.starts_with("signed out")).collect();
+        assert!(out.is_empty(), "start {last}: {out:?}");
+        // Also where the person closed that tab first, and with it goes the last view that the engine had.
+        if last % 2 == 1 {
+            w.pages.close(page);
+        }
+    }
 }
 
 /// A session that ends with the engine by the site's own word, as most are.

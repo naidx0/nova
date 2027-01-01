@@ -56,7 +56,7 @@ const ASKS_FOR_A_KEY: &str = "(() => { const all = globalThis.CredentialsContain
     if (args[0]?.publicKey && args[0].mediation !== 'conditional') globalThis.novaKey?.('');
     return Reflect.apply(does, on, args) } }) })()";
 
-type Reply = Box<dyn FnOnce(std::result::Result<Value, String>)>;
+pub type Reply = Box<dyn FnOnce(std::result::Result<Value, String>)>;
 
 /// What a page has on Windows beside what each has.
 #[derive(Default)]
@@ -142,6 +142,10 @@ struct Seat {
 impl Page {
     fn control(&self) -> Option<Rc<Control>> {
         self.control.borrow().clone()
+    }
+
+    pub fn view(&self) -> Option<ICoreWebView2_11> {
+        Some(self.control()?.view.clone())
     }
 
     /// The engine that it lives in.
@@ -307,6 +311,16 @@ impl Page {
         if self.waits_for_extensions(&control.view) {
             return;
         }
+        if self.uses() != Profile::Mine {
+            return self.begins();
+        }
+        // The engine can be a new one, and then what was kept is to be back before the site is asked for anything.
+        let page = Rc::downgrade(self);
+        self.stands_by(move || page.upgrade().iter().for_each(|page| page.begins()));
+    }
+
+    fn begins(self: &Rc<Self>) {
+        let Some(control) = self.control() else { return };
         if let Some(inner) = self.up.upgrade().filter(|_| self.uses() == Profile::Mine) {
             inner.leaves.take().iter().for_each(|address| self.forgets(address));
         }
@@ -398,7 +412,14 @@ impl Page {
             }
             if let Some(control) = self.control.take() {
                 control.stand_up();
-                let _ = control.controller.Close();
+                let is = |it: &Page| it.uses() == Profile::Mine && it.control.borrow().is_some();
+                let last = |inner: &Rc<super::Inner>| {
+                    self.uses() == Profile::Mine && !inner.pages.borrow().iter().any(|it| it.id != self.id && is(it))
+                };
+                match self.up.upgrade().filter(last) {
+                    Some(inner) => inner.closes_last(&control.view, &control.controller),
+                    None => drop(control.controller.Close()),
+                }
             }
         }
     }
@@ -1361,35 +1382,7 @@ impl Page {
         if method == "Input.dispatchKeyEvent" {
             self.in_tab.set(None);
         }
-        let reply = Rc::new(Cell::new(Some(reply)));
-        let answer = reply.clone();
-        let refused = format!("The engine did not do {method}");
-        let why = |refused: &str, why: windows::core::Error| format!("{refused}: {}", why.message());
-        let said = refused.clone();
-        let is_tree = method == crate::look::TREE;
-        let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, text| {
-            if let Some(reply) = answer.take() {
-                reply(match result {
-                    Ok(()) => crate::look::answer(is_tree, &text),
-                    Err(no) => Err(reason(&text).unwrap_or_else(|| why(&said, no))),
-                });
-            }
-            Ok(())
-        }));
-        let (method, params) = (HSTRING::from(method), HSTRING::from(params.to_string()));
-        // SAFETY: a live view on its own thread; the strings outlive the call.
-        let asked = unsafe {
-            if session.is_empty() {
-                control.view.CallDevToolsProtocolMethod(&method, &params, &done)
-            } else {
-                control.view.CallDevToolsProtocolMethodForSession(&HSTRING::from(session), &method, &params, &done)
-            }
-        };
-        if let Err(no) = asked
-            && let Some(reply) = reply.take()
-        {
-            reply(Err(why(&refused, no)));
-        }
+        ask_view(&control.view, session, method, params, reply);
     }
 
     /// Only the one that waits for its first address has drawn nothing yet.
@@ -1981,6 +1974,39 @@ impl Control {
                 let _ = seat.device.Commit();
             }
         }
+    }
+}
+
+/// One DevTools call. `reply` is called once.
+pub fn ask_view(view: &ICoreWebView2_11, session: &str, method: &str, params: &Value, reply: Reply) {
+    let reply = Rc::new(Cell::new(Some(reply)));
+    let answer = reply.clone();
+    let refused = format!("The engine did not do {method}");
+    let why = |refused: &str, why: windows::core::Error| format!("{refused}: {}", why.message());
+    let said = refused.clone();
+    let is_tree = method == crate::look::TREE;
+    let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, text| {
+        if let Some(reply) = answer.take() {
+            reply(match result {
+                Ok(()) => crate::look::answer(is_tree, &text),
+                Err(no) => Err(reason(&text).unwrap_or_else(|| why(&said, no))),
+            });
+        }
+        Ok(())
+    }));
+    let (method, params) = (HSTRING::from(method), HSTRING::from(params.to_string()));
+    // SAFETY: a live view on its own thread; the strings outlive the call.
+    let asked = unsafe {
+        if session.is_empty() {
+            view.CallDevToolsProtocolMethod(&method, &params, &done)
+        } else {
+            view.CallDevToolsProtocolMethodForSession(&HSTRING::from(session), &method, &params, &done)
+        }
+    };
+    if let Err(no) = asked
+        && let Some(reply) = reply.take()
+    {
+        reply(Err(why(&refused, no)));
     }
 }
 

@@ -27,6 +27,7 @@ all! {
     title_address_icon_history_and_zoom,
     a_session_that_a_site_renews_lasts_when_nova_closes,
     a_session_that_a_site_renews_lasts_when_its_tab_closes,
+    the_newest_key_comes_back_after_a_restart,
     a_session_that_a_site_renews_is_there_after_a_restart,
     sign_ins_of_another_browser_are_there_after_a_restart,
     where_the_person_is_signed_in_already_nothing_comes_in,
@@ -1047,7 +1048,7 @@ fn a_sign_in_without_another_page_lasts_too() {
     w.pages.place(page, room.place());
     w.wait(Duration::from_secs(2));
     press(&w, &room, middle(&w, &room, "button"));
-    w.until("that it lasts", || cookie(&w, &room, "room").is_some_and(|it| !it.isSessionOnly()));
+    w.until("that it lasts", || cookie(&w, &room, "nova-keeps.room").is_some_and(|it| !it.isSessionOnly()));
 }
 
 /// The person closes Nova and does not mean to sign out.
@@ -1057,19 +1058,20 @@ fn a_sign_in_that_a_site_ends_with_the_browser_lasts() {
     let page = w.open_as(Profile::Mine, "/session");
     w.pages.place(page, room.place());
     w.until("the word", || w.heard(page, |n| matches!(n, News::Signed { .. })));
-    let looks = || cookie(&w, &room, "auth_token").expect("the cookie");
-    assert!(looks().isSessionOnly());
+    assert!(cookie(&w, &room, "auth_token").expect("the cookie").isSessionOnly());
     w.pages.sites(vec![(format!("127.0.0.1:{}", w.site.port), false)]);
     w.pages.go(page, &w.site.at("/home"));
     w.wait(Duration::from_secs(1));
-    let it = looks();
+    // A site can renew its own at any moment, so that one is left as it is, and a copy beside it lasts.
+    assert!(cookie(&w, &room, "auth_token").expect("the cookie").isSessionOnly());
+    let it = cookie(&w, &room, "nova-keeps.auth_token").expect("the copy");
     let days = it.expiresDate().map_or(0.0, |ends| ends.timeIntervalSinceNow() / 86400.0);
     assert!(!it.isSessionOnly() && (29.0..31.0).contains(&days), "{days} days");
     // Else it is all as the site gave it.
     assert!(it.isHTTPOnly() && !it.isSecure());
     assert_eq!(
         (&*it.value().to_string(), &*it.domain().to_string(), &*it.path().to_string()),
-        ("8c1", "127.0.0.1", "/")
+        ("8c1", "127.0.0.1", "/nova-keeps/")
     );
     assert_eq!(it.sameSitePolicy().map(|how| how.to_string()).as_deref(), Some("lax"));
 }
@@ -3065,6 +3067,11 @@ fn keeps_cookie(
     there.take()
 }
 
+/// Whether a copy stands beside it that comes back into the next engine.
+fn lasts(w: &World, store: &objc2_web_kit::WKWebsiteDataStore) -> bool {
+    keeps_cookie(w, store, "nova-keeps.room").is_some_and(|it| !it.isSessionOnly())
+}
+
 /// The site renews its session by itself, as every page that asks for news does, and then the person closes Nova.
 fn a_session_that_a_site_renews_lasts_when_nova_closes() {
     let (data, w) = world();
@@ -3073,17 +3080,17 @@ fn a_session_that_a_site_renews_lasts_when_nova_closes() {
     w.pages.place(page, room.place());
     // SAFETY: a live view on its own thread.
     let store = unsafe { room.page().expect("a page").configuration().websiteDataStore() };
-    w.until("that it lasts", || keeps_cookie(&w, &store, "room").is_some_and(|it| !it.isSessionOnly()));
+    w.until("that it lasts", || lasts(&w, &store));
     w.wait(Duration::from_secs(1));
     w.js(&room, "(fetch('/quiet').then(() => document.title = 'renewed'), 1)");
     w.until("the new one", || w.heard(page, |n| *n == News::Title("renewed".into())));
     w.wait(Duration::from_secs(8));
-    let before = keeps_cookie(&w, &store, "room").expect("the cookie").isSessionOnly();
+    let before = lasts(&w, &store);
     drop(w);
     let w = World::new(data.path());
     w.wait(Duration::from_secs(2));
-    let after = keeps_cookie(&w, &store, "room").expect("the cookie").isSessionOnly();
-    assert_eq!((before, after), (false, false), "(8 s after it was renewed, after Nova closed): goes with the engine");
+    let after = lasts(&w, &store);
+    assert_eq!((before, after), (true, true), "(8 s after it was renewed, after Nova closed): goes with the engine");
 }
 
 /// The same where the person closes the tab right after it, and nobody is there any more to say so.
@@ -3094,7 +3101,7 @@ fn a_session_that_a_site_renews_lasts_when_its_tab_closes() {
     w.pages.place(page, room.place());
     // SAFETY: a live view on its own thread.
     let store = unsafe { room.page().expect("a page").configuration().websiteDataStore() };
-    w.until("that it lasts", || keeps_cookie(&w, &store, "room").is_some_and(|it| !it.isSessionOnly()));
+    w.until("that it lasts", || lasts(&w, &store));
     // All that came of its first load is over.
     w.wait(Duration::from_secs(6));
     w.js(&room, "(fetch('/quiet').then(() => document.title = 'renewed'), 1)");
@@ -3102,10 +3109,36 @@ fn a_session_that_a_site_renews_lasts_when_its_tab_closes() {
     w.wait(Duration::from_millis(300));
     w.pages.close(page);
     w.wait(Duration::from_secs(3));
-    assert!(!keeps_cookie(&w, &store, "room").expect("the cookie").isSessionOnly(), "it goes with the engine");
+    assert!(lasts(&w, &store), "it goes with the engine");
 }
 
 const RENEWS: &str = "NOVA_TEST_RENEWS";
+
+/// Each time another program, and the site gives a new key at every visit. Nova closes the moment it is there, and the site
+/// signs out whoever comes with an older one.
+fn the_newest_key_comes_back_after_a_restart() {
+    if let Some(data) = std::env::var_os(RENEWS) {
+        let w = World::new(std::path::Path::new(&data));
+        let last = std::env::var("NOVA_TEST_DOES").expect("which one it gave");
+        w.site.log().lock().expect("the list").push(format!("gave key {last}"));
+        let page = w.open_as(Profile::Mine, "/key-once");
+        w.until("an answer", || {
+            w.heard(page, |n| matches!(n, News::Title(it) if it == "has it" || it == "signed out"))
+        });
+        let out = w.site.asked().iter().any(|it| it.starts_with("signed out"));
+        return println!("out {out} gave {}", crate::site::keys(&w.site.log().lock().expect("the list")));
+    }
+    let data = Data::new();
+    for last in 0..4 {
+        let next = std::process::Command::new(std::env::current_exe().expect("this program"))
+            .args(["--exact", "the_newest_key_comes_back_after_a_restart"])
+            .envs([(RENEWS, data.path().as_os_str()), ("NOVA_TEST_DOES", last.to_string().as_ref())])
+            .output();
+        let next = next.expect("its words");
+        let said = String::from_utf8_lossy(&[next.stdout, next.stderr].concat()).into_owned();
+        assert!(said.contains(&format!("out false gave {}", last + 1)), "{last}: {said}");
+    }
+}
 
 /// Each time another program, as after a restart: one that closes right after the site renewed its session, one that ends
 /// without a word some seconds after it, and each time the next one.
@@ -3121,7 +3154,7 @@ fn a_session_that_a_site_renews_is_there_after_a_restart() {
         if does == "looks" {
             return println!("there {}", keeps_cookie(&w, &store, "room").is_some());
         }
-        w.until("that it lasts", || keeps_cookie(&w, &store, "room").is_some_and(|it| !it.isSessionOnly()));
+        w.until("that it lasts", || lasts(&w, &store));
         w.js(&room, "(fetch('/quiet').then(() => document.title = 'renewed'), 1)");
         w.until("the new one", || w.heard(page, |n| *n == News::Title("renewed".into())));
         if does == "ends" {
@@ -3174,12 +3207,13 @@ fn all_cookies(w: &World, store: &objc2_web_kit::WKWebsiteDataStore) -> Vec<Stri
     let block = RcBlock::new(move |all: NonNull<NSArray<NSHTTPCookie>>| {
         // SAFETY: the engine hands over a live list.
         let all = unsafe { all.as_ref() };
+        let own = |it: &Retained<NSHTTPCookie>| it.domain().to_string() != "nova.invalid";
         let line = |it: Retained<NSHTTPCookie>| {
             let (ends, how) = (it.expiresDate().map(|it| it.timeIntervalSince1970() as i64), it.sameSitePolicy());
             let flags = [it.isSecure(), it.isHTTPOnly()];
             format!("{} {} {}={} {ends:?} {flags:?} {how:?}", it.domain(), it.path(), it.name(), it.value())
         };
-        *into.borrow_mut() = Some(all.iter().map(line).collect());
+        *into.borrow_mut() = Some(all.iter().filter(own).map(line).collect());
     });
     // SAFETY: on the main thread.
     unsafe { store.httpCookieStore().getAllCookies(&block) };

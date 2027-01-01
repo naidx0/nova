@@ -116,6 +116,8 @@ struct Inner {
     extensions: OnceCell<Option<Rc<extensions::Extensions>>>,
     /// The cookies of the person's own pages, once one was there.
     cookies: OnceCell<Retained<WKHTTPCookieStore>>,
+    /// The person's own pages that wait until what was kept is back in a new engine, each with where it goes. None: it is.
+    waits: RefCell<Option<Vec<(Weak<Page>, String)>>>,
     /// The sites the person opened though they proved nothing, each with what it showed. Until Nova ends.
     anyway: RefCell<HashMap<String, Retained<NSArray>>>,
     /// The sites that may know where the person is, until Nova ends.
@@ -180,6 +182,7 @@ impl Pages {
             maker: RefCell::new(crate::signs::MAKER.into()),
             extensions: OnceCell::new(),
             cookies: OnceCell::new(),
+            waits: RefCell::default(),
             anyway: RefCell::default(),
         })))
     }
@@ -257,8 +260,8 @@ pub fn safely<R>(does: impl FnOnce() -> R) -> Option<R> {
 
 impl Drop for Pages {
     fn drop(&mut self) {
-        safely(|| self.0.makes_last_now());
         self.close_all();
+        safely(|| self.0.makes_last_now());
         self.0.own.close();
         if let Some(watch) = &self.0.no_echo {
             // SAFETY: what the system gave us for this.

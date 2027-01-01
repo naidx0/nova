@@ -1,8 +1,6 @@
 //! Signing in: a person's sign-in is offered to be kept, filled in with a press, and lasts. An agent works with it only
 //! where the person said so. Part of `win` and of `mac`, whose pages have the cookies and Nova's corner for it.
 
-#[cfg(windows)]
-use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -11,8 +9,6 @@ use serde_json::{Value, json};
 use super::both::{Page, Timer, all_pages};
 use super::{Inner, Pages};
 use crate::line::Job;
-#[cfg(windows)]
-use crate::signs::lasting;
 use crate::signs::{Agents, Sent, has_marks, list_of, signed_in};
 use crate::{End, Form, Holder, Logins, Making, News, Offer, PageId, Profile, Secret, Uuid, origin_of, site_of};
 
@@ -407,7 +403,7 @@ impl Page {
     /// The page fetched something by itself, and with that a site can renew a sign-in, or make one.
     pub fn fetched(self: &Rc<Self>) {
         if self.uses() == Profile::Mine {
-            self.lasts(&self.shared.board().address.clone());
+            self.lasts();
             self.came_in();
         }
     }
@@ -490,7 +486,7 @@ impl Page {
         let new = self.signing.borrow_mut().form.replace(form) != Some(2);
         let address = self.shared.board().address.clone();
         if form == 0 {
-            self.lasts(&address);
+            self.lasts();
         }
         let origin = origin_of(&address);
         if form == 2 {
@@ -543,7 +539,7 @@ impl Page {
         let form = self.signing.borrow().form;
         let decided = self.signing.borrow_mut().sent.take_if(|sent| form == Some(0) || sent.at.elapsed() > DECIDED);
         let Some(sent) = decided.filter(|_| matches!(form, Some(0 | 3))) else { return self.waits_for_site() };
-        self.lasts(&address);
+        self.lasts();
         let (page, at) = (Rc::downgrade(self), address.clone());
         self.cookies(&address, move |all| {
             if let Some(page) = page.upgrade() {
@@ -564,37 +560,6 @@ impl Page {
         let offer = Offer { origin: sent.origin.clone(), name: sent.name.clone(), other };
         self.signing.borrow_mut().offered = Some(sent);
         self.tell(News::Offers(Some(offer)));
-    }
-
-    /// What a site keeps only until the engine ends is to last: the person closes Nova and does not mean to sign out. Nobody
-    /// says there when a site keeps something, so each page looks when it is there.
-    #[cfg(windows)]
-    pub fn lasts(self: &Rc<Self>, address: &str) {
-        self.lasts_now(address, Rc::default());
-    }
-
-    /// `open`: how many answers of the engine are still to come.
-    #[cfg(windows)]
-    pub fn lasts_now(self: &Rc<Self>, address: &str, open: Rc<Cell<usize>>) {
-        let (page, address) = (Rc::downgrade(self), address.to_owned());
-        open.set(open.get() + 1);
-        self.cookies(&address.clone(), move |all| {
-            let last = lasting(&all, &address, now());
-            let done = move || open.set(open.get() - 1);
-            match page.upgrade().filter(|_| !last.is_empty()) {
-                Some(page) => {
-                    #[cfg(debug_assertions)]
-                    last.iter().for_each(|it| {
-                        crate::writes_back(
-                            it["name"].as_str().unwrap_or_default(),
-                            it["value"].as_str().unwrap_or_default(),
-                        );
-                    });
-                    page.call("", "Network.setCookies", &json!({ "cookies": last }), Box::new(move |_| done()));
-                }
-                None => done(),
-            }
-        });
     }
 
     /// It stands at a site where nobody knows of a sign-in, and may have come there by a door elsewhere: then what the site
@@ -640,7 +605,7 @@ impl Page {
         let Some(inner) = self.up.upgrade() else { return };
         let is_mine = self.uses() == Profile::Mine;
         if is_mine && site_of(&address).is_some() {
-            self.lasts(&address);
+            self.lasts();
         }
         if is_mine {
             inner.tells_opener(self);

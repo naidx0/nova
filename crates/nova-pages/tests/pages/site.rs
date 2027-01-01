@@ -157,9 +157,12 @@ pub fn keys(all: &[String]) -> u32 {
 /// can be a thief: so do all that turn their keys round.
 fn new_key(cookie: &str, all: &mut Vec<String>) -> (String, String) {
     let has = cookie.split("; ").find_map(|it| it.strip_prefix("key="));
-    let last = all.iter().rev().find_map(|it| it.strip_prefix("gave key ")).map(str::to_owned);
+    let last = all.iter().rev().find_map(|it| it.strip_prefix("gave key ")).filter(|it| *it != "0").map(str::to_owned);
     if last.as_deref() != has {
-        all.push(format!("signed out: came with {has:?} after {last:?}"));
+        // No key stands in a list, also none of these: only how far behind it was.
+        let number = |it: Option<&str>| it.and_then(|it| it.parse::<u32>().ok()).unwrap_or_default();
+        let behind = number(last.as_deref()).saturating_sub(number(has));
+        all.push(format!("signed out: {behind} keys behind, with one {}", has.is_some()));
         return ("Cache-Control: no-store\r\nWWW-Authenticate: Key\r\n".into(), String::new());
     }
     let next = last.and_then(|it| it.parse::<u32>().ok()).unwrap_or_default() + 1;
@@ -507,6 +510,7 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         "/kode" => page("<h1>Fast da</h1><form><label>Ziffern <input autocomplete=one-time-code></label><button>Weiter</button></form>"),
         // It asks for news all the time, and each answer brings the next key.
         "/keys-turn" => page("<p>News</p><script>(async()=>{for(;;){const it=await fetch('/key');if(!it.ok){document.title='signed out';break}await it.text()}})()</script>"),
+        "/key-once" => page("<script>fetch('/key').then(async it=>{await it.text();document.title=it.ok?'has it':'signed out'})</script>"),
         "/onsite" => page("<button onclick=\"fetch('/quiet')\">Sign in</button>"),
         "/plans" => page("<h1>Your account</h1><label>Plan <input id=plan></label><button>Choose</button>"),
         "/browser" => page("<p id=who></p><script>who.textContent=[navigator.userAgent,navigator.language,navigator.platform,screen.width,devicePixelRatio,navigator.hardwareConcurrency,Intl.DateTimeFormat().resolvedOptions().timeZone].join()</script>"),

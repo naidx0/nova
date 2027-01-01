@@ -456,7 +456,7 @@ impl Page {
 
     fn load(self: &Rc<Self>, address: &str) {
         let Some(view) = self.roused() else { return };
-        if self.waits_for_extensions(address) {
+        if self.waits_for_keys(address) || self.waits_for_extensions(address) {
             return self.tell(News::Loading);
         }
         if let Some(inner) = self.up.upgrade().filter(|inner| inner.own(address).is_some() != self.own.get()) {

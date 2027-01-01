@@ -6,6 +6,7 @@ mod both;
 mod brings;
 #[cfg(any(feature = "door", debug_assertions))]
 mod by_hand;
+mod cookies;
 mod ear;
 mod extends;
 mod far;
@@ -31,8 +32,8 @@ use std::time::{Duration, Instant};
 
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_BROWSER_PROCESS_EXIT_KIND_FAILED, COREWEBVIEW2_BROWSER_PROCESS_EXIT_KIND_NORMAL,
-    COREWEBVIEW2_SCROLLBAR_STYLE_FLUENT_OVERLAY, CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2Environment,
-    ICoreWebView2Environment10, ICoreWebView2EnvironmentOptions,
+    COREWEBVIEW2_SCROLLBAR_STYLE_FLUENT_OVERLAY, CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2Controller3,
+    ICoreWebView2Environment, ICoreWebView2Environment10, ICoreWebView2EnvironmentOptions,
 };
 use webview2_com::{BrowserProcessExitedEventHandler, CreateCoreWebView2EnvironmentCompletedHandler};
 use windows::Win32::Foundation::{ERROR_SHARING_VIOLATION, HWND, LPARAM, LRESULT, WPARAM};
@@ -175,6 +176,8 @@ struct Inner {
     ahead: ahead::Ahead,
     /// What rings for which page, and when. The system does not say how long a timer has left.
     rings: RefCell<Vec<(PageId, Timer, Instant)>>,
+    /// The last views with the person's sign-ins, and whether what the engine has was looked at once more: then it goes.
+    closing: RefCell<Vec<(ICoreWebView2Controller3, bool)>>,
 }
 
 /// Windows 11 brings it. On a Windows 10 that never got it the system only says that it cannot find a file.
@@ -340,6 +343,7 @@ impl Pages {
             extensions: extends::Extensions::default(),
             ahead: ahead::Ahead::default(),
             rings: RefCell::default(),
+            closing: RefCell::default(),
         });
         // SAFETY: both hold a pointer to `inner`, which `drop` takes away from them before `inner` goes.
         unsafe {
@@ -394,8 +398,8 @@ impl Drop for Pages {
     fn drop(&mut self) {
         self.0.small_ends(None);
         self.0.no_lines();
-        let quit = self.0.makes_last_now();
         self.close_all();
+        let quit = self.0.makes_last_now();
         self.0.up.take();
         // SAFETY: after this nobody holds the pointer to `Inner` any more.
         unsafe {
@@ -473,32 +477,6 @@ impl Inner {
             None => self.leaves.borrow_mut().push(address.into()),
         }
         page.is_some()
-    }
-
-    /// Nova closes, and what a site renewed a moment ago is to last too. The engine answers in milliseconds, or never. A page
-    /// that sleeps renewed nothing since, and answers nobody.
-    fn makes_last_now(&self) -> Option<i32> {
-        let mut quit = None;
-        let (open, end) = (Rc::new(Cell::new(0)), Instant::now() + Duration::from_secs(1));
-        for page in self.pages.borrow().iter().filter(|it| it.uses() == Profile::Mine && it.asleep.get().is_none()) {
-            page.lasts_now(&page.shared.board().address.clone(), open.clone());
-        }
-        while open.get() > 0 && Instant::now() < end {
-            // SAFETY: the plain message loop of this thread. The window itself hears nothing any more: it is about to go.
-            unsafe {
-                let mut message = MSG::default();
-                MsgWaitForMultipleObjects(None, false, 10, QS_ALLINPUT);
-                while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
-                    if message.message == WM_QUIT {
-                        quit = Some(message.wParam.0 as i32);
-                    } else if message.hwnd != self.window {
-                        let _ = TranslateMessage(&message);
-                        DispatchMessageW(&message);
-                    }
-                }
-            }
-        }
-        quit
     }
 
     fn gone(self: &Rc<Self>, id: PageId) {
@@ -768,6 +746,7 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: L
                 }
             }
             FILL => inner.before_screen.fill(inner.window, w.0 != 0),
+            cookies::CLOSES => inner.closes_those(false),
             extends::ENDS => inner.small_ends(Some(w.0)),
             COME_BACK => {
                 if let Some(page) = inner.keyboard.get().and_then(|id| inner.page(id)).filter(|p| p.placed()) {
