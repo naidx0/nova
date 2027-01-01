@@ -259,8 +259,9 @@ impl Real {
             }
         };
         turns(self, false);
-        let mut best: Option<(f64, usize, f64, stencil_ui::gfx::Image)> = None;
-        let mut moments: Vec<Vec<(String, f64, f64)>> = vec![];
+        let to = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from);
+        let mut moments: Vec<(f64, Vec<(String, f64, f64)>)> = vec![];
+        let mut painted = vec![];
         // Every 2 ms: with 4 one of 1,600 signs lay so far between two of them that one dot was off by 50.
         for ms in (-120..=20).step_by(FINE).map(f64::from) {
             assert!(read + ms > self.s.now, "our clock was there already");
@@ -277,25 +278,26 @@ impl Real {
                 }
                 (name.clone(), most, sum / f64::from(w * h))
             };
-            let all: Vec<_> = places.iter().map(of).collect();
-            let sum: f64 = all.iter().map(|it| it.2).sum();
-            if best.as_ref().is_none_or(|it| sum < it.0) {
-                best = Some((sum, moments.len(), ms, ours));
-            }
-            moments.push(all);
+            moments.push((ms, places.iter().map(of).collect()));
+            painted.extend(to.is_some().then_some(ours));
         }
         turns(self, true);
         self.s.draws.as_mut().unwrap().1.forget_screen();
-        let (_, at, ms, ours) = best.expect("some moments");
-        // All of them are of that moment, give or take half a picture of a screen. We paint a sign thirty times a second, so
-        // ours is up to one such step behind the one of the system.
-        let nearest = |n: usize| {
+        // All of them are of that moment, give or take half a picture of a screen. A sign goes on thirty times a second, so one
+        // of the two can be one such step behind the other.
+        let nearest = |at: usize, n: usize| {
             let far = if places[n].1.contains("glyph") { 32 } else { 8 } / FINE;
             let near = &moments[at.saturating_sub(far)..(at + far + 1).min(moments.len())];
-            near.iter().map(|all| &all[n]).min_by(|a, b| a.2.total_cmp(&b.2)).cloned()
+            near.iter().map(|it| &it.1[n]).min_by(|a, b| a.2.total_cmp(&b.2)).cloned()
         };
-        let all: Vec<_> = (0..places.len()).filter_map(nearest).collect();
-        if let Some(to) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) {
+        let all = |at: usize| -> Vec<_> { (0..places.len()).filter_map(|n| nearest(at, n)).collect() };
+        // That moment is the one at which they fit best with the time each of them has. By what they are off at one and the
+        // same moment a sign one step behind took it along, and then the light at the edge, which glides, was off by 22 to
+        // 32 ms in 5 of 80 pictures at GitHub.
+        let sums: Vec<f64> = (0..moments.len()).map(|at| all(at).iter().map(|it| it.2).sum()).collect();
+        let at = (0..sums.len()).min_by(|a, b| sums[*a].total_cmp(&sums[*b])).expect("some moments");
+        let (all, ms) = (all(at), moments[at].0);
+        if let Some(to) = to {
             std::fs::create_dir_all(&to).unwrap();
             let write = |which: &str, dots: &[stencil_ui::color::Rgba8]| {
                 let file = to.join(format!("{name}-{which}.png"));
@@ -303,7 +305,7 @@ impl Real {
             };
             let seen: Vec<_> = seen.iter().map(|[r, g, b]| stencil_ui::color::Rgba8([*r, *g, *b, 255])).collect();
             write("screen", &seen);
-            write("ours", &ours.pixels);
+            write("ours", &painted[at].pixels);
         }
         (all, ms)
     }
