@@ -547,7 +547,8 @@ async fn whoever_opens_a_new_answer_has_its_agent_back_while_they_read() {
 async fn one_that_came_back_for_who_reads_stays_as_long_as_they_read() {
     let folder = tempfile::tempdir().unwrap();
     let (a, mut programs) = Puppet::new("a", NONE);
-    let _host = Here::with(folder.path(), &[&a], Limits { soon: Duration::from_millis(600), ..rests() });
+    let (soon, idle) = (Duration::from_millis(600), Duration::from_secs(6));
+    let _host = Here::with(folder.path(), &[&a], Limits { soon, idle, ..rests() });
     let mut w = Window::open(folder.path());
     let thing = unread(&mut w, &mut programs).await;
     opens(&mut w, thing).await;
@@ -596,13 +597,13 @@ async fn whoever_goes_through_new_answers_starts_only_the_one_that_they_read() {
 async fn an_answer_from_long_ago_or_one_that_was_read_starts_nobody() {
     let folder = tempfile::tempdir().unwrap();
     let (a, mut programs) = Puppet::new("a", NONE);
-    let _host = Here::with(folder.path(), &[&a], Limits { news: Duration::from_millis(1_500), ..rests() });
+    let (news, idle) = (Duration::from_millis(1_500), Duration::from_millis(600));
+    let _host = Here::with(folder.path(), &[&a], Limits { news, idle, ..rests() });
     let mut w = Window::open(folder.path());
     let thing = unread(&mut w, &mut programs).await;
     opens(&mut w, thing).await;
-    let mut p = timeout(READS, programs.next()).await.expect("they read, and it is not there yet");
+    timeout(READS, programs.next()).await.expect("they read, and it is not there yet").gone().await;
     w.send(Up::Close { thing });
-    p.gone().await;
     opens(&mut w, thing).await;
     let old = unread(&mut w, &mut programs).await;
     w.wait(1_600).await;
@@ -616,7 +617,8 @@ async fn an_answer_from_long_ago_or_one_that_was_read_starts_nobody() {
 async fn a_new_answer_takes_no_agent_from_who_writes() {
     let folder = tempfile::tempdir().unwrap();
     let (a, mut programs) = Puppet::new("a", NONE);
-    let _host = Here::with(folder.path(), &[&a], rests());
+    let (fresh, unseen) = (Duration::from_millis(200), Duration::from_secs(60));
+    let _host = Here::with(folder.path(), &[&a], Limits { fresh, unseen, ..limits() });
     let mut w = Window::open(folder.path());
     let news = unread(&mut w, &mut programs).await;
     let soon = tab(&mut w, pick_of("a")).await;

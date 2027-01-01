@@ -113,7 +113,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{Notify, Semaphore, mpsc, watch},
+    sync::{Notify, Semaphore, mpsc, oneshot, watch},
     task::{JoinSet, spawn_blocking},
     time::{Instant, sleep, timeout, timeout_at},
 };
@@ -345,6 +345,8 @@ const PART: usize = 1 << 17;
 const STARTS: usize = 4;
 const HELLO: Duration = Duration::from_secs(10);
 const LOOK: Duration = Duration::from_secs(20);
+/// Who goes through talks with the keys stays for less than this in each.
+const PASSES: Duration = Duration::from_secs(1);
 
 /// Who wants to know how an agent is.
 #[derive(Clone, Copy, PartialEq)]
@@ -528,6 +530,10 @@ struct Core {
     door: door::Lines,
     /// The threads that a window showed a while ago or shows now.
     sight: HashMap<ThingId, Sight>,
+    /// Those that came to rest last, the newest at the end, whether their program is still there or not. So many as may stay.
+    rested: Vec<ThingId>,
+    /// Its agent is back because somebody opened its new answer, and no message came yet.
+    opened: Option<ThingId>,
     /// This engine ends now, so nothing begins here any more. What was kept goes on in the next one.
     leaves: bool,
     /// A window went that did not tell what was used there.
@@ -726,6 +732,8 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             freely: vec![],
             door: door::Lines::default(),
             sight: HashMap::new(),
+            rested: vec![],
+            opened: None,
             leaves: false,
             untold: false,
         }),
@@ -1680,6 +1688,7 @@ impl Host {
         if core.workers.contains_key(&soon.thing) {
             return self.order(core, soon.thing, Order::Soon(soon));
         }
+        core.opened.take_if(|it| *it == soon.thing);
         // Whether there is room can take a while to tell. Nobody waits for that, and the message may be here before.
         let host = self.clone();
         self.spawn(async move {
@@ -1688,6 +1697,29 @@ impl Host {
             if room && core.soon.as_ref().is_some_and(|(at, it)| (*at, it) == (window, &soon)) {
                 host.order(core, soon.thing, Order::Soon(soon));
             }
+        });
+    }
+
+    /// Somebody opens an answer that nobody had seen yet, and most write then. So its agent is back while they read, and rests from
+    /// there on like one that never went. Whoever goes through them with the keys starts none that they pass, and only one waits
+    /// like that. It is nobody's wish yet, so where it cannot be nothing is said.
+    fn brings_back(self: &Arc<Self>, soon: Soon) {
+        let host = self.clone();
+        self.spawn(async move {
+            sleep(PASSES).await;
+            let out = host.is_out(&soon.pick.agent) || host.at_its_limit(&soon.pick) || host.is_short();
+            if out || !host.shows(soon.thing) || !spawn_blocking(host.limits.spare).await.unwrap_or(false) {
+                return;
+            }
+            let core = &mut *host.core();
+            let back = core.store.write(Keep::Soon, |w| turn::comes_back(w, &soon));
+            if core.workers.contains_key(&soon.thing) || !matches!(back, Ok((Some(true), _))) {
+                return;
+            }
+            if let Some(other) = core.opened.replace(soon.thing).and_then(|it| core.workers.get(&it)) {
+                let _ = other.send(Order::Goes(oneshot::channel().0));
+            }
+            host.order(core, soon.thing, Order::Soon(soon));
         });
     }
 
@@ -1714,7 +1746,7 @@ impl Host {
             Some(Ok(bring::Old::Lies { at, .. })) => Some(bring::Lies(self.clone(), *at)),
             _ => None,
         };
-        let mut begins = false;
+        let (mut begins, mut opened) = (false, None);
         let mut core = self.core();
         if let Some(who) = guest
             && !rooms::allows(&mut core.store, who, &it.act)
@@ -1733,6 +1765,7 @@ impl Host {
                     goals::wished(self, w, *thing, text)?;
                 }
                 match it.act {
+                    Act::Seen { id } => opened = turn::news(w, id, self.limits.news)?,
                     Act::Rights(_) => health::chosen(w, it.id, None)?,
                     Act::RightsHere { thing, .. } => health::chosen(w, it.id, Some(thing))?,
                     Act::AgentMay { ref agent, .. } => health::chosen(w, it.id, Some(health::about_agent(agent)))?,
@@ -1806,6 +1839,7 @@ impl Host {
                     {
                         self.has_heard();
                     }
+                    opened.into_iter().for_each(|it| self.brings_back(it));
                     if let (Act::StartNow { thing, .. }, true) = (&it.act, begins) {
                         self.swarm.begins(*thing);
                         orders.push((*thing, Order::Look));
@@ -2473,7 +2507,9 @@ impl Host {
             self.answers.notify_waiters();
         }
         // Its message is here, so what waited for that is its own from now on. That somebody signed in or out is none.
-        core.soon.take_if(|(_, it)| it.thing == thing && !matches!(order, Order::Soon(_) | Order::SignedOut(_)));
+        let its_own = !matches!(order, Order::Soon(_) | Order::SignedOut(_));
+        core.soon.take_if(|(_, it)| it.thing == thing && its_own);
+        core.opened.take_if(|it| *it == thing && its_own);
         let order = match core.workers.get(&thing) {
             Some(worker) => match worker.send(order) {
                 Ok(()) => return,
@@ -2585,8 +2621,9 @@ impl Core {
         self.sight.retain(|_, it| it.shows || it.at.elapsed() < soon);
         let was = self.sight.get(&thing).map(|it| (it.shows, it.back));
         if was.is_none_or(|(was, _)| was != shows) {
-            // Shown again it is still there only when that was soon.
-            let back = was.is_some_and(|(_, back)| back || shows);
+            // Shown again it is still there only when that was soon. And where as many others came to rest after it as may stay,
+            // they push it out before anybody comes back the next time, so it does not rest for that.
+            let back = was.is_some_and(|(_, back)| if shows { self.rested.contains(&thing) } else { back });
             self.sight.insert(thing, Sight { at: Instant::now(), shows, back });
         }
     }

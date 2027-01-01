@@ -832,7 +832,7 @@ async fn an_agent_that_says_that_its_command_has_ended_has_a_while_to_wake() {
     let folder = tempfile::tempdir().unwrap();
     let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
     let (unseen, wakes) = (Duration::from_millis(200), Duration::from_secs(2));
-    let _host = Here::with(folder.path(), &[&a], Limits { unseen, wakes, ..Limits::default() });
+    let _host = Here::with(folder.path(), &[&a], Limits { unseen, wakes, idle: wakes, ..Limits::default() });
     let mut w = Window::open(folder.path());
     let thing = w.thread_with(pick_of("a")).await;
     w.say(thing, "run the tests").await;
