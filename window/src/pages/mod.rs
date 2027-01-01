@@ -1205,6 +1205,11 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
     if whole::hear(nova, thing, &says) {
         return;
     }
+    match says {
+        Says::Focus(true) | Says::Held(Holder::Person) => nova.act(|d| d.takes_hold(nova_desk::View::Thing(thing))),
+        Says::Held(Holder::Agent(_)) => nova.act(|d| d.works_again(thing)),
+        _ => {}
+    }
     #[cfg(target_os = "macos")]
     if let Says::Focus(true) = says {
         return webkit_pressed(nova, thing, id);

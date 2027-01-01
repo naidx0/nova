@@ -376,7 +376,14 @@ impl Desk {
         });
         // Its session is open nowhere yet, or in another window.
         let all = open.into_iter().chain(talk.into_iter().flat_map(|it| self.tools_of(it)).map(View::Thing));
-        match self.page_among(from, &page, all.collect::<Vec<_>>()) {
+        let all: Vec<_> = all.collect();
+        // One that its agent worked in and that closed when that was over comes back as it was, also with the agent's sign-ins.
+        let left = || {
+            let Kind::Page { url, .. } = &page else { return None };
+            let its = Kind::Page { url: url.clone(), profile: Profile::Agents };
+            self.page_among(from, &its, self.places.left_by_itself(View::Thing(talk?)))
+        };
+        match self.page_among(from, &page, all).or_else(left) {
             Some(open) => self.go(open),
             None => drop(self.start_beside(from, page, name)),
         }

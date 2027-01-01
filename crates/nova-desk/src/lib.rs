@@ -1678,6 +1678,7 @@ impl Desk {
                     if matches!(b.kind, Kind::Page { .. } | Kind::Terminal { .. }) && !known {
                         let was = self.places.now;
                         self.places.behind.remove(&thing);
+                        self.places.lent.retain(|it| *it != thing);
                         self.places.take_out(&[thing], false);
                         self.begin_anew(was);
                     }
@@ -2368,6 +2369,7 @@ impl Desk {
         self.stale = true;
         // Also when it is in front already, but behind that.
         self.put_over(Over::Nothing);
+        self.takes_hold(view);
         match view {
             View::Control => self.places.control(),
             View::Thing(_) if self.apart.is_some() => self.go_in_a_tab(view),
@@ -2706,6 +2708,7 @@ impl Desk {
     /// The person chose a tool by its tab.
     pub fn choose_tool(&mut self, view: View) {
         self.stale = true;
+        self.takes_hold(view);
         self.places.find(view);
     }
 
@@ -2759,7 +2762,7 @@ impl Desk {
     pub(crate) fn can_reopen(&mut self, view: View) {
         let of = self.places.tab_of(view).and_then(|tab| self.whose_side(tab, tab.pane_of(view)?));
         if let Some(of) = of.filter(|_| !matches!(view, View::New(_) | View::Inbox(_))) {
-            self.places.closed_tool(view, View::Thing(of), self.now);
+            self.places.closed_tool(view, View::Thing(of), self.now, false);
         }
     }
 
@@ -2815,6 +2818,7 @@ impl Desk {
                 self.places.behind.insert(id);
             }
             self.back_beside(from, id);
+            self.lends(id);
             return self.shows_asked(id);
         }
         if self.goes_behind(from, id) {
@@ -2822,12 +2826,16 @@ impl Desk {
             return;
         }
         self.places.open(view, self.strip(view), None, false);
+        self.lends(id);
     }
 
     /// Its agent opened an address that it has already. The page stands where it stood.
     fn opened_again(&mut self, page: ThingId) {
         let Some(from) = self.thing(page).and_then(|it| it.from) else { return };
         self.stale = true;
+        if self.places.lent.contains(&page) {
+            self.lends(page);
+        }
         if !self.goes_behind(from, page) {
             self.places.behind.remove(&page);
         }
@@ -3124,7 +3132,10 @@ impl Desk {
             (_, Onto::Tab(id)) | (Hold::Tab(id), _) => self.places.tab(id).map(Tab::front),
             _ => None,
         };
-        [Some(view), onto_tab].into_iter().flatten().for_each(|it| self.keep_tab(it));
+        for it in [Some(view), onto_tab].into_iter().flatten() {
+            self.takes_hold(it);
+            self.keep_tab(it);
+        }
         if let Some((tool, talk)) = self.into_side(held, onto) {
             self.places.take_out(&[tool], false);
             self.stand_beside(talk, View::Thing(tool), true);

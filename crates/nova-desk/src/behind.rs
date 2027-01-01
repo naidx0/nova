@@ -85,6 +85,30 @@ impl Desk {
         }
     }
 
+    /// This page came by itself, for its agent to work in. Its session may stand in no tab yet, and brings it along later.
+    pub(crate) fn lends(&mut self, page: ThingId) {
+        let is_page = |it: &Thing| matches!(it.kind, Kind::Page { .. }) && works_in(it);
+        if !self.places.behind.contains(&page) && self.thing(page).is_some_and(is_page) {
+            self.places.lent.retain(|it| *it != page);
+            self.places.lent.push(page);
+        }
+    }
+
+    /// Its agent works in it again after it left because the work was over: it comes beside the session as it did before.
+    pub fn works_again(&mut self, page: ThingId) {
+        let Some(from) = self.thing(page).and_then(|it| it.from) else { return };
+        if !self.goes_behind(from, page) && self.places.comes_back(View::Thing(page)) {
+            self.stale = true;
+            self.places.behind.remove(&page);
+            self.opened_by(from, page);
+        }
+    }
+
+    /// The person did something with it, so it stays until they close it.
+    pub fn takes_hold(&mut self, view: View) {
+        self.places.lent.retain(|it| View::Thing(*it) != view);
+    }
+
     /// The person wants to see it: it stands in the side of its session, and so do the next ones that its agent works in.
     pub fn watch(&mut self, tool: ThingId) {
         self.places.behind.remove(&tool);
@@ -98,6 +122,7 @@ impl Desk {
         let was = self.places.now;
         self.places.take_out(&[tool], false);
         self.begin_anew(was);
+        self.places.lent.retain(|it| *it != tool);
         self.places.behind.insert(tool);
         self.watches(tool, false);
     }
