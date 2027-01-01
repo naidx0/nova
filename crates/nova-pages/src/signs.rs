@@ -868,7 +868,7 @@ pub fn asks(what: &str) -> String {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::collections::BTreeMap;
 
     use super::*;
@@ -1232,6 +1232,137 @@ mod tests {
         assert!(!holds(&keys.0, "tiger-1"), "what stands behind it in the row is sealed too");
         assert_eq!(all.secret(site, "ada"), Ok(Some(Secret::new("tiger-1".into()))));
         assert!(all.names(shut).is_err(), "and nobody calls it empty");
+    }
+
+    /// Nova ends in the middle: this many calls are still heard. `took`: the last one was, and nobody heard back.
+    struct Ends(Rc<Tiny>, Cell<usize>, bool);
+
+    impl Ends {
+        fn hears<T>(&self, does: impl Fn() -> Result<T, String>) -> Result<T, String> {
+            let left = self.1.get();
+            self.1.set(left.saturating_sub(1));
+            if left > 1 || left == 1 && !self.2 {
+                return does();
+            }
+            if left == 1 {
+                _ = does();
+            }
+            Err("Nova is gone.".into())
+        }
+    }
+
+    impl Keys for Ends {
+        fn read(&self, of: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+            self.hears(|| self.0.read(of))
+        }
+        fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
+            self.hears(|| self.0.write(of, bytes))
+        }
+        fn remove(&self, of: &str) -> Result<(), String> {
+            self.hears(|| self.0.remove(of))
+        }
+    }
+
+    /// The sealed one is there and opens before the open one goes.
+    #[test]
+    fn nothing_that_is_kept_is_lost_wherever_the_sealing_ends() {
+        let all = [
+            ("https://a.example", "ada", "tiger-1"),
+            ("https://a.example", "bob", "lion-2"),
+            ("https://b.example", "ada", "bear-3"),
+        ];
+        let sites = ["https://a.example".to_owned(), "https://b.example".to_owned()];
+        let mut beside = false;
+        for (calls, took) in (0..60).flat_map(|n| [(n, false), (n, true)]) {
+            let tiny = Rc::new(Tiny::default());
+            let open = Logins::new(tiny.clone());
+            all.iter().for_each(|it| open.keep(it.0, it.1, Secret::new(it.2.into())).unwrap());
+            _ = Logins::new(Rc::new(Ends(tiny.clone(), Cell::new(calls), took))).opens(b"signed by one", &sites);
+            let at = format!("after {calls} calls, {took}");
+            for site in &sites {
+                // What each published Nova since 0.0.3 makes of it: words that it fills in, or sealed ones that it asks Hello for.
+                let lines: Vec<(String, Value)> = serde_json::from_slice(&tiny.read(site).unwrap().unwrap()).unwrap();
+                assert!(lines.iter().all(|it| it.1.is_string() || it.1["sealed"].is_string()), "{at}");
+                beside |= lines.iter().any(|it| it.1.is_object()) && holds(&tiny, "lion-2");
+            }
+            let next = Logins::new(tiny.clone());
+            assert_eq!(next.names(&sites[0]).unwrap(), ["bob", "ada"], "{at}");
+            assert_eq!(next.opens(b"signed by one", &sites), Ok(Opened::Fine), "{at}");
+            for (site, name, words) in all {
+                assert_eq!(next.secret(site, name), Ok(Some(Secret::new(words.into()))), "{at}");
+                assert!(!holds(&tiny, words), "{at}: the next time goes on with it");
+            }
+        }
+        assert!(beside, "both lie there until the sealed one was read back");
+    }
+
+    /// Writes down something else than it was given, and says that all is well.
+    struct Wrong(Tiny);
+
+    impl Keys for Wrong {
+        fn read(&self, of: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+            self.0.read(of)
+        }
+        fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
+            let words = String::from_utf8_lossy(bytes).replace("\"sealed\":\"", "\"sealed\":\"AAAA");
+            self.0.write(of, if of == LOCK { bytes } else { words.as_bytes() })
+        }
+        fn remove(&self, of: &str) -> Result<(), String> {
+            self.0.remove(of)
+        }
+    }
+
+    #[test]
+    fn the_open_one_stays_when_what_was_read_back_does_not_open() {
+        let (keys, site) = (Rc::new(Wrong(Tiny::default())), "https://a.example");
+        let all = Logins::new(keys);
+        all.keep(site, "ada", Secret::new("tiger-1".into())).unwrap();
+        all.opens(b"signed by one", &[site.into()]).unwrap();
+        assert_eq!(all.secret(site, "ada"), Ok(Some(Secret::new("tiger-1".into()))));
+    }
+
+    /// As in Windows, where an entry takes only so much, and a sealed one is longer.
+    struct Tight(Tiny);
+
+    impl Keys for Tight {
+        fn read(&self, of: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+            self.0.read(of)
+        }
+        fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
+            if bytes.len() > 400 { Err(NO_ROOM.into()) } else { self.0.write(of, bytes) }
+        }
+        fn remove(&self, of: &str) -> Result<(), String> {
+            self.0.remove(of)
+        }
+    }
+
+    #[test]
+    fn a_site_with_too_many_keeps_all_and_holds_up_no_other() {
+        let (keys, full, next) = (Rc::new(Tight(Tiny::default())), "https://a.example", "https://b.example");
+        let all = Logins::new(keys.clone());
+        let words = |n: usize| format!("tiger-{n}");
+        (0..8).for_each(|n| all.keep(full, &format!("ada{n}"), Secret::new(words(n))).unwrap());
+        all.keep(next, "bob", Secret::new("lion-2".into())).unwrap();
+        assert_eq!(all.opens(b"signed by one", &[full.into(), next.into()]), Ok(Opened::Fine));
+        let open = (0..8).filter(|n| holds(&keys.0, &words(*n))).count();
+        assert!((1..7).contains(&open), "as many as there is room for are sealed, {open} are not");
+        for n in 0..8 {
+            assert_eq!(all.secret(full, &format!("ada{n}")), Ok(Some(Secret::new(words(n)))));
+        }
+        assert!(!holds(&keys.0, "lion-2"), "what stands behind it is sealed");
+    }
+
+    /// Nobody named its site when Hello was asked. It is opened now, and Hello was.
+    #[test]
+    fn what_lies_open_is_sealed_when_it_is_opened_anyway() {
+        let (tiny, site) = (Rc::new(Tiny::default()), "https://a.example");
+        let all = Logins::new(tiny.clone());
+        all.keep(site, "ada", Secret::new("tiger-1".into())).unwrap();
+        assert_eq!(all.opens(b"signed by one", &[]), Ok(Opened::Fine));
+        for _ in 0..2 {
+            assert_eq!(all.secret(site, "ada"), Ok(Some(Secret::new("tiger-1".into()))));
+            assert!(!holds(&tiny, "tiger-1"));
+        }
     }
 
     #[test]

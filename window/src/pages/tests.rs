@@ -4044,6 +4044,78 @@ fn only_the_very_first_password_that_is_kept_asks_hello() {
     assert_eq!((after(&s).0, all.is_open()), (0, false));
 }
 
+/// Nobody knows then whether it can be sealed, and it would lie there open.
+#[test]
+fn nothing_is_kept_while_hello_does_not_answer() {
+    let mut s = Screen::new();
+    let thing = page(&mut s);
+    signed(&mut s);
+    hello(&mut s, [Hello::NoAnswer, me()]);
+    offers(&mut s, "ada");
+    s.press(".page-sign .page-does");
+    assert!(it(&s, thing).offer.is_some() && s.window.nova.note().is_some_and(|it| it.contains("nothing was kept")));
+    s.press(".page-sign .page-does");
+    assert!(it(&s, thing).offer.is_none() && super::signed::logins(&mut s.window.nova).can_seal());
+}
+
+/// There was none at the first password. The second one is sealed, and the first with it.
+#[test]
+fn a_hello_that_is_set_up_meanwhile_seals_what_is_there_and_what_comes() {
+    let mut s = Screen::new();
+    page(&mut s);
+    signed(&mut s);
+    let keys = std::rc::Rc::new(super::signed::Memory::default());
+    web(&mut s.window.nova).signed.logins = Some(Logins::new(keys.clone()));
+    let holds = |words: &str| String::from_utf8_lossy(&keys.read(DOOR).unwrap().unwrap()).contains(words);
+    super::signed::logins(&mut s.window.nova).keep(DOOR, "ada", Secret::new("first-word".into())).unwrap();
+    super::signed::doors(&mut s.window.nova, &[(DOOR.into(), "ada".into())]);
+    hello(&mut s, [Hello::NotThere, me()]);
+    forms(&mut s, &["ada"]);
+    s.press(".page-sign .page-way");
+    assert_eq!((after(&s), holds("first-word")), ((1, 1), true));
+    websites(&mut s);
+    let line = format!("Set up {HELLO}");
+    assert_eq!(s.says(".plug-sites").contains(&line), cfg!(windows), "{}", s.says(".plug-sites"));
+    row(&mut s);
+    s.press("[id='site-shop.example'] [data-does=anew]");
+    s.types("second-word");
+    s.key(Key::Enter, PLAIN);
+    s.run(64.0);
+    assert_eq!(after(&s).0, 2, "it is asked again when something is to be kept");
+    assert!(!holds("first-word") && !holds("second-word") && holds("sealed"));
+    assert!(!s.says(".plug-sites").contains(&line) && s.says("[id='site-shop.example']").contains("sealed. "));
+}
+
+/// As in Windows, whose store takes only so much for one site.
+#[derive(Default)]
+struct Tight(super::signed::Memory);
+impl Keys for Tight {
+    fn read(&self, of: &str) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>, String> {
+        self.0.read(of)
+    }
+    fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
+        if bytes.len() > 400 { Err("No room.".into()) } else { self.0.write(of, bytes) }
+    }
+    fn remove(&self, of: &str) -> Result<(), String> {
+        self.0.remove(of)
+    }
+}
+
+#[test]
+fn a_site_with_no_room_for_all_of_them_sealed_says_so() {
+    let mut s = Screen::new();
+    page(&mut s);
+    signed(&mut s);
+    let all = Logins::new(std::rc::Rc::new(Tight::default()));
+    (0..8).for_each(|n| all.keep(DOOR, &format!("ada{n}"), Secret::new("first-word".into())).unwrap());
+    web(&mut s.window.nova).signed.logins = Some(all);
+    hello(&mut s, [me()]);
+    forms(&mut s, &["ada1"]);
+    s.press(".page-sign .page-way");
+    let says = row(&mut s);
+    assert!(says.contains("no room to seal all of them for this site") && !says.contains(", sealed. "), "{says}");
+}
+
 /// I set Windows up anew, and it has another key.
 #[test]
 fn another_hello_is_said_and_the_new_password_is_kept_with_it() {
