@@ -2511,6 +2511,49 @@ fn a_window_that_goes_to_another_screen_and_back_has_the_same_dots() {
     same(shows(&mut s, 2.0, 100), 1, "from a new renderer");
 }
 
+/// Where the dots are that are others, and when they are: by time, by pictures, or after another scale.
+#[test]
+fn which_dots_of_a_tab_are_others() {
+    let mut s = Screen::new();
+    s.say("say The same words, **bold** and `code`");
+    s.until("the end", |s| !s.all(".told").is_empty());
+    let shows = |s: &mut Screen, scale: f32, ms: f64| {
+        s.window.ui.set_viewport(1200.0, 800.0, scale);
+        (0..5).for_each(|_| {
+            s.frame();
+            s.image();
+        });
+        s.run(ms);
+        let image = s.image();
+        let [x, y, w, h] = s.rect(s.one(".tab.on")).map(|it| (it * scale) as usize);
+        let dots: Vec<_> =
+            (y..y + h).flat_map(|y| image.pixels[y * image.width as usize + x..][..w].to_vec()).collect();
+        (w, dots)
+    };
+    let other = |a: &(usize, Vec<_>), b: &(usize, Vec<_>)| {
+        let all = a.1.iter().zip(&b.1).enumerate().filter(|it| it.1.0 != it.1.1);
+        let all: Vec<_> = all.map(|(n, it)| format!("{},{} {:?} {:?}", n % a.0, n / a.0, it.0, it.1)).collect();
+        format!("{} of {} wide {}: {}", all.len(), a.1.len(), a.0, all[..all.len().min(12)].join(" | "))
+    };
+    let html = |s: &mut Screen| format!("{} {}", s.says(".tab.on"), s.all(".tab.on *").len());
+    let mut told = vec![html(&mut s)];
+    let first = shows(&mut s, 1.0, 1000.0);
+    told.push(html(&mut s));
+    let again = shows(&mut s, 1.0, 1000.0);
+    told.push(format!("again: {}", other(&first, &again)));
+    let third = shows(&mut s, 1.0, 4000.0);
+    told.push(format!("five seconds later: {}", other(&again, &third)));
+    shows(&mut s, 2.0, 1000.0);
+    let back = shows(&mut s, 1.0, 1000.0);
+    told.push(format!("back from two: {}", other(&third, &back)));
+    told.push(format!("the first and the last: {}", other(&first, &back)));
+    s.draws = None;
+    let fresh = shows(&mut s, 1.0, 1000.0);
+    told.push(format!("a new renderer: {}", other(&back, &fresh)));
+    told.push(html(&mut s));
+    panic!("\n{}", told.join("\n"));
+}
+
 /// The letters a renderer keeps are numbered by the document they came from. Another document has other fonts under these
 /// numbers, so its words got letters of two weights when one renderer drew both. In a window that is one document and one
 /// renderer from its first picture to its last, whatever comes and goes in it.
