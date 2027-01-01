@@ -11,6 +11,7 @@ use nova_mcp::{
 use nova_model::{
     Decided, Ms, No, NoCode, Server,
     brain::{AskBrain, GotBrain},
+    files,
     servers::is_address,
     wrote::{Begins, DoLetter, HEAVY, Heads, Paper, Says, Stage, Wrote, address_of, subject, whom},
 };
@@ -366,7 +367,10 @@ impl Host {
                 let (stem, end) = plain.rfind('.').filter(|at| *at > 0).map_or((&*plain, ""), |at| plain.split_at(at));
                 let name = std::iter::once(plain.clone())
                     .chain((2..).map(|n| format!("{stem} {n}{end}")))
-                    .find(|name| it.files.iter().all(|had| !had.name.eq_ignore_ascii_case(name)))
+                    .find(|name| {
+                        // The disk knows which spellings are one name to it.
+                        it.files.iter().all(|had| !had.name.eq_ignore_ascii_case(name)) && !folder.join(name).exists()
+                    })
                     .unwrap_or_default();
                 fs::create_dir_all(&folder).map_err(cannot)?;
                 fs::rename(&part, folder.join(&name)).map_err(cannot)?;
@@ -511,8 +515,10 @@ impl Host {
         let folder = self.letter_folder(id);
         // What an earlier try left is no file of this letter.
         _ = self.changes_letter(id, |it| {
+            // The disk can give a name back in another spelling than it got.
+            let own: Vec<_> = it.files.iter().filter_map(|it| files::real(folder.join(&it.name)).ok()).collect();
             for lies in fs::read_dir(&folder).into_iter().flatten().flatten() {
-                if it.files.iter().all(|had| *had.name != *lies.file_name()) {
+                if files::real(lies.path()).is_ok_and(|it| !own.contains(&it)) {
                     _ = fs::remove_file(lies.path());
                 }
             }

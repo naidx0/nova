@@ -169,6 +169,26 @@ fn throws(nova: &mut Nova, id: Uuid) {
     nova.later(|doc, _| super::inbox(doc));
 }
 
+/// Which letter stands in the box, and since when by the clock of the pictures.
+struct Stands(Uuid, f64);
+
+/// The letter in whose box the button went down.
+struct Down(Uuid);
+
+/// So long after another letter came into the box a press is for the one before.
+const MEANT: f64 = 500.0;
+
+/// The press on Send, of a key or of the pointer. It counts only for the letter that one saw.
+fn presses(doc: &mut Document, ev: &Event, id: Uuid) {
+    let (root, now) = (doc.root(), doc.now);
+    let down = doc.take_state::<Down>(root).is_none_or(|it| it.0 == id);
+    let stands = doc.state::<Stands>(root).is_some_and(|it| it.0 == id && now - it.1 >= MEANT);
+    // A screen reader presses without a pointer, and nothing else stood there for it.
+    if stands && (down || ev.clicks == 0) {
+        hand(doc, move |n| sends(n, id));
+    }
+}
+
 /// It goes on to the next one, as after Clear.
 fn sends(nova: &mut Nova, id: Uuid) {
     let goes = change(nova, |page, d| {
@@ -349,7 +369,7 @@ fn key(
     let typed = parts(doc.input_value(ev.current)).last().map(|it| it.trim().to_owned()).unwrap_or_default();
     let taken_now = takes_now(&typed, nth).and_then(|nth| found.get(nth)).filter(|it| fits(it, &typed));
     match ev.key {
-        Some(Key::Enter) if ev.mods.primary => hand(doc, move |n| sends(n, id)),
+        Some(Key::Enter) if ev.mods.primary => presses(doc, ev, id),
         Some(Key::Enter | Key::Tab)
             if !ev.mods.shift
                 && let Some(name) = taken_now =>
@@ -460,7 +480,7 @@ pub fn draw(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Let
     let files = !it.it.files.is_empty() || !gifts.is_empty() || it.it.comes;
     let wrong = [&it.wrong, &it.it.wrong].into_iter().find(|it| !it.is_empty());
     let unknown = it.it.stage == Stage::Unknown;
-    let wrong = if unknown {
+    let wrong = if unknown && it.wrong.is_empty() {
         Some("Nobody knows whether it went. Look in your mailbox before you send it again.".to_owned())
     } else {
         wrong.map(|it| it.trim_end_matches('.').to_owned() + ".")
@@ -503,7 +523,8 @@ pub fn draw(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Let
         </div> }
         if let Some(wrong) = wrong { <p class="letter-wrong" role="status"><span>{wrong}</span>if again { <button class="act" data-does="again" on:click={press(move |n| n.act(|d| d.begin_again(id)))}>"Try again"</button> }</p> }
         <div class="letter-acts">
-            <button class="act large main" data-does="send-letter" disabled={it.sends() || it.begins} on:click={press(move |n| sends(n, id))}>{if unknown { "Send again" } else { "Send" }}<kbd>{crate::keys::here("Ctrl Enter")}</kbd></button>
+            <button class="act large main" data-does="send-letter" disabled={it.sends() || it.begins} 
+                on:pointerdown={move |doc: &mut Document, _: &mut Event| { let root = doc.root(); doc.set_state(root, Down(id)); }} on:click={move |doc: &mut Document, ev: &mut Event| presses(doc, ev, id)}>{if unknown { "Send again" } else { "Send" }}<kbd>{crate::keys::here("Ctrl Enter")}</kbd></button>
             <button class="icon" data-does="attach" title="Attach files, up to 25 MB. You can also drop them here." aria-label="Attach files" on:click={press(move |n| chooses(n, id))}><i:{Icon::Paperclip}/></button>
             <span class="letter-grows"></span>
             <button class="act bare" data-does="leave" title="Not now, Esc. It stays as a draft." on:click={press(move |n| leaves(n, id))}>"Not now"</button>
@@ -511,6 +532,12 @@ pub fn draw(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Let
         </div>
     </div>);
     fills(doc, text, it, &says.text, |had| had == says.text);
+    let (root, now) = (doc.root(), doc.now);
+    let was = doc.state::<Stands>(root).map(|it| it.0);
+    if was != Some(id) {
+        // Where no other one stood before, no press can be meant for it.
+        doc.set_state(root, Stands(id, if was.is_some() { now } else { f64::NEG_INFINITY }));
+    }
     node
 }
 

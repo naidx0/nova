@@ -68,6 +68,8 @@ pub struct Letter {
     missed: bool,
     /// What stood in it when its mailbox was asked once more.
     again: Option<Says>,
+    /// The words of the last press on Send, as long as nobody knows whether they went.
+    pressed: Option<Says>,
     /// When Send was pressed, while its mailbox still says to whom it goes.
     pub soon: Option<Ms>,
 }
@@ -82,6 +84,9 @@ struct Here {
     waits: Vec<String>,
     /// It was given to a line that held.
     perhaps: bool,
+    /// Perhaps it went with these words. Its engine names it no more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pressed: Option<Says>,
 }
 
 impl Letter {
@@ -97,6 +102,11 @@ impl Letter {
     /// Send was pressed, and it goes as soon as its mailbox has said to whom.
     pub fn is_soon(&self) -> bool {
         self.soon.is_some()
+    }
+
+    /// Nobody knows whether it went, and its engine names it no more: its words are only here.
+    fn is_lost(&self) -> bool {
+        self.missed && self.it.stage == Stage::Unknown
     }
 
     /// The press on Send is on its way.
@@ -221,6 +231,9 @@ impl Desk {
         match asked {
             Some(ask) => {
                 it.asks = Some((ask, did));
+                if did == Did::Sends && !it.is_lost() {
+                    it.pressed = Some(it.it.says.clone());
+                }
                 it.missed &= did == Did::Keeps;
                 if !it.missed {
                     it.wrong.clear();
@@ -238,7 +251,12 @@ impl Desk {
         let Some(it) = self.letter_mut(id).filter(|it| it.is_draft() && !it.is_soon()) else { return };
         let was = it.it.says.clone();
         change(&mut it.it.says);
-        if it.it.says != was {
+        if it.it.says == was {
+            return;
+        }
+        if it.is_lost() {
+            self.letters_here(false);
+        } else {
             it.typed = Some(now + PAUSE);
         }
     }
@@ -489,7 +507,7 @@ impl Desk {
         self.writes.all.retain(|it| {
             let gone = it.on == on && it.kept.is_some_and(|since| since < asked) && !ids.contains(&it.it.id);
             // What one still writes in is not taken from under the hands.
-            !gone || it.typed.is_some() || it.asks.is_some() || it.missed && it.it.stage == Stage::Unknown
+            !gone || it.typed.is_some() || it.asks.is_some() || it.is_lost()
         });
         self.letters_here(false);
         self.writes.all.sort_by_key(|it| (it.it.at != 0, -it.it.at));
@@ -545,6 +563,18 @@ impl Desk {
                     self.does_letter(DoLetter::File { id, path, gift: false });
                 }
             }
+            // Other words than those that went. They are no letter that was sent.
+            Ok(GotBrain::Letter(it))
+                if did == Did::Sends
+                    && matches!(it.stage, Stage::Sent(_))
+                    && had.it.stage == Stage::Unknown
+                    && had.pressed.as_ref().is_some_and(|it| *it != had.it.says) =>
+            {
+                had.missed = true;
+                had.wrong = words::FIRST_ONE_WENT.into();
+                let words = words::of_letter(&had.it, &had.wrong);
+                self.say_note(&words);
+            }
             Ok(GotBrain::Letter(it)) => {
                 had.kept = Some(asks);
                 let clock = if let Stage::Holds(_) = it.stage { it.at } else { now };
@@ -562,7 +592,12 @@ impl Desk {
                     had.typed = had.typed.map(|_| now + LATER);
                 }
                 // The words of that press are nowhere but here.
-                Did::Sends => (had.wrong, had.typed, had.missed) = (no.words, Some(now + PAUSE), true),
+                Did::Sends => {
+                    (had.wrong, had.missed) = (no.words, true);
+                    had.typed = (!had.is_lost()).then_some(now + PAUSE);
+                    let words = words::of_letter(&had.it, &had.wrong);
+                    self.say_note(&words);
+                }
                 Did::Keeps => (had.wrong, had.typed) = (no.words, Some(now + LATER)),
                 Did::Rest => self.say_note(&no.words),
             },
@@ -599,10 +634,11 @@ impl Desk {
         for (it, line) in self.writes.all.iter_mut().zip(lines) {
             let new = it.typed.is_some() || it.asks.is_some() || it.begins || it.perhaps;
             let has = it.it.says != Says::default() || !it.waits.is_empty();
-            it.here = new && has && it.is_draft() && (leaves || !line);
+            it.here = has && it.is_draft() && (it.is_lost() || new && (leaves || !line));
             if it.here {
-                let Letter { on, begins, of, waits, .. } = it.clone();
-                all.push(Here { on, it: it.it.clone(), begins, of, waits, perhaps: line || it.perhaps });
+                let Letter { on, begins, of, waits, pressed, .. } = it.clone();
+                let (perhaps, pressed) = (line || it.perhaps, pressed.filter(|_| it.is_lost()));
+                all.push(Here { on, it: it.it.clone(), begins, of, waits, perhaps, pressed });
             }
         }
         if all != self.writes.here {
@@ -615,10 +651,12 @@ impl Desk {
         let Ok(all) = serde_json::from_slice::<Vec<Here>>(bytes) else { return false };
         self.writes.here.clone_from(&all);
         let now = self.now;
-        self.writes.all.extend(all.into_iter().map(|Here { on, it, begins, of, waits, perhaps }| {
-            let perhaps = perhaps && !begins;
-            let (typed, kept) = ((!perhaps).then_some(now), (!begins).then_some(0));
-            Letter { on, it, begins, of, waits, perhaps, typed, kept, turn: 1, here: true, ..Letter::default() }
+        self.writes.all.extend(all.into_iter().map(|Here { on, it, begins, of, waits, perhaps, pressed }| {
+            let missed = pressed.is_some();
+            let perhaps = perhaps && !begins && !missed;
+            let (typed, kept) = ((!perhaps && !missed).then_some(now), (!begins).then_some(0));
+            let of_it = Letter { missed, pressed, turn: 1, here: true, ..Letter::default() };
+            Letter { on, it, begins, of, waits, perhaps, typed, kept, ..of_it }
         }));
         true
     }
