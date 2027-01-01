@@ -1,6 +1,6 @@
 # An hour with agents at work
 
-Eight in the morning. Somebody keeps the web shop of a bakery, and agents do most of the typing. Yesterday evening three of them were left at work. Nova stayed open. `window/src/hour_agents.rs` plays this, a picture at each step: in Ultra black at 1440, and once at 860.
+Eight in the morning. Somebody keeps the web shop of a bakery, and agents do most of the typing. Yesterday evening three of them were left at work. Nova stayed open. `window/src/hour_agents_tests.rs` plays this, a picture at each step: in Ultra black at 1440, and once at 860.
 
 What one wants stands first, then what one does, then what may go wrong there.
 
