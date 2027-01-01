@@ -253,10 +253,9 @@ pub fn brings_over(nova: &mut Nova, road: &str, picked: Option<&[Ticked]>) {
 
 /// Away again with one press, what came with the last one from that computer, and what the extensions kept here.
 pub fn takes_back(nova: &mut Nova, road: &str) {
-    let names = nova.desk.carry_back(road);
-    let all = seen(nova).extensions.all.iter().filter(|it| names.contains(&it.name)).map(|it| it.key.clone());
-    for key in all.collect::<Vec<_>>() {
-        removes(nova, &key);
+    let here: Vec<_> = seen(nova).extensions.all.iter().filter_map(|it| it.key.parse().ok()).collect();
+    for key in nova.desk.carry_back(road, &here) {
+        removes(nova, &key.to_string());
     }
 }
 
@@ -271,12 +270,12 @@ fn next(nova: &mut Nova) {
 fn came_over(nova: &mut Nova, it: Result<Extension, String>) {
     let Some((offer, on)) = mine(nova).next.pop_front() else { return };
     let there = seen(nova).extensions.all.iter().any(|it| it.name == offer.name);
-    let went = match it {
-        Ok(_) if there => Err("It is here already".into()),
-        Ok(it) => puts(nova, Extension { on, ..it }),
-        Err(why) => Err(why),
+    let (id, why) = match it {
+        Ok(_) if there => (None, Some("It is here already".into())),
+        Ok(it) => (it.key.parse().ok(), puts(nova, Extension { on, ..it }).err()),
+        Err(why) => (None, Some(why)),
     };
-    nova.desk.carry_came(Carries::Extension, offer.name, None, went.err());
+    nova.desk.carry_came(Carries::Extension, offer.name, id, why);
 }
 
 // On the line of a page.

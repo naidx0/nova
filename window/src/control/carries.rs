@@ -32,6 +32,8 @@ struct Looked {
     asked: HashSet<String>,
     /// When one of these lines was pressed last.
     pressed: Option<f64>,
+    /// The person wants to see all that this one has, as soon as it has said it.
+    wants: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -151,18 +153,19 @@ fn draws(doc: &mut Document, at: NodeId, all: &[Line], id: &str, back: Option<us
 pub fn of(doc: &mut Document, node: NodeId, nova: &Nova, at: usize, road: &str) -> NodeId {
     let d = &nova.desk;
     let all: Vec<_> = news(nova).into_iter().filter(|it| it.road == road).collect();
-    let things = all.iter().find(|it| !it.passwords && !it.works);
     let here = d.own_computers().iter().any(|(h, it)| *h == at && it.reach == Reach::Here);
-    let chooses_too = here && things.is_none() && !all.iter().any(|it| it.works);
+    // Not while a line has a press of its own, or something is on its way.
+    let busy =
+        nova.see::<Looked>().wants.is_some() || all.iter().any(|it| it.works || !it.passwords && it.next.is_some());
     let back = d.carried(road).filter(|_| all.iter().all(|it| it.next != Some(Does::Things(Next::Back))));
     // It stands in the line that says what came, and by itself where no line says it any more.
     let under = back.filter(|_| !all.iter().any(Line::tells_what_came));
     ui!(retain doc, node =>
         <div>
             <div>{|doc: &mut Document, at| draws(doc, at, &all, "its", back)}</div>
-            if chooses_too || under.is_some() {
+            if here && !busy || under.is_some() {
                 <div class="centre-ways">
-                    if chooses_too { <button id="its-choose" class="act bare need-quiet" on:click={press({ let road = road.to_owned(); move |n| looks(n, &road) })}>{Next::Bring.says()}</button> }
+                    if here && !busy { <button id="its-choose" class="act bare need-quiet" on:click={press({ let road = road.to_owned(); move |n| looks(n, &road) })}>{Next::Bring.says()}</button> }
                     if let Some(many) = under { {|doc: &mut Document, at| goes_back(doc, at, road, many)} }
                 </div>
             }
@@ -172,7 +175,7 @@ pub fn of(doc: &mut Document, node: NodeId, nova: &Nova, at: usize, road: &str) 
 
 fn goes_back(doc: &mut Document, at: NodeId, road: &str, many: usize) -> NodeId {
     let road = road.to_owned();
-    ui!(retain doc, at => <button id="its-back" class="act bare need-quiet" on:click={press(move |n| takes_back(n, &road))}>{format!("{} {many}", Next::Back.says())}</button>)
+    ui!(retain doc, at => <button id="its-back" class="act bare need-quiet" on:click={press(move |n| goes(n, &road, Does::Things(Next::Back)))}>{format!("{} {many}", Next::Back.says())}</button>)
 }
 
 /// The press on such a line.
@@ -189,13 +192,11 @@ pub fn goes(nova: &mut Nova, road: &str, does: Does) {
         Does::Things(Next::Cancel) => nova.desk.carry_shut(road),
         Does::Things(Next::Again) => asks(nova, road, true),
         Does::Things(Next::Back) if last.is_some_and(|last| clock - last < TWICE) => {}
-        Does::Things(Next::Back) => takes_back(nova, road),
+        Does::Things(Next::Back) => {
+            extensions::takes_back(nova, road);
+            nova.quiet::<Looked>().asked.remove(road);
+        }
     }
-}
-
-fn takes_back(nova: &mut Nova, road: &str) {
-    extensions::takes_back(nova, road);
-    nova.quiet::<Looked>().asked.remove(road);
 }
 
 fn asks(nova: &mut Nova, road: &str, pressed: bool) {
@@ -207,10 +208,18 @@ fn asks(nova: &mut Nova, road: &str, pressed: bool) {
 pub fn turn(nova: &mut Nova) {
     if !crossing::in_sight(nova) {
         if !nova.see::<Looked>().asked.is_empty() {
-            nova.quiet::<Looked>().asked.clear();
+            let its = nova.quiet::<Looked>();
+            (its.asked, its.wants) = Default::default();
             nova.desk.carry_seen();
         }
         return;
+    }
+    let wants = nova.see::<Looked>().wants.clone();
+    if let Some(road) = wants.filter(|road| !nova.desk.carrying(road).is_some_and(Carrying::looks)) {
+        nova.quiet::<Looked>().wants = None;
+        if can_choose(nova, &road) {
+            nova.asks_by_itself(|n| chooses(n, &road));
+        }
     }
     let (all, asked) = (nova.desk.own_computers(), &nova.see::<Looked>().asked);
     // The engine here is who asks.
@@ -225,12 +234,17 @@ pub fn turn(nova: &mut Nova) {
     }
 }
 
+fn can_choose(nova: &Nova, road: &str) -> bool {
+    nova.desk.carrying(road).is_some_and(|it| it.is == Is::There && !it.heads().is_empty())
+}
+
 /// All that it has for this computer, also when nothing of it is new. What one does not know yet is asked for first.
 fn looks(nova: &mut Nova, road: &str) {
-    match nova.desk.carrying(road).is_some_and(|it| it.is == Is::There && !it.heads().is_empty()) {
-        true => chooses(nova, road),
-        false => asks(nova, road, true),
+    if can_choose(nova, road) {
+        return chooses(nova, road);
     }
+    asks(nova, road, true);
+    nova.quiet::<Looked>().wants = Some(road.to_owned());
 }
 
 fn groups(nova: &Nova, it: &Carrying) -> Picks {
@@ -262,7 +276,8 @@ fn chooses(nova: &mut Nova, road: &str) {
     let along = new().then_some("The passwords too");
     let no = all.iter().any(|it| it.1).then(|| {
         let (all, road) = (all.clone(), road.to_owned());
-        let does = move |n: &mut Nova| leaves(n, &road, all.iter().filter(|it| it.1).map(|it| it.0.clone()), true);
+        let named = along.is_some();
+        let does = move |n: &mut Nova| leaves(n, &road, all.iter().filter(|it| it.1).map(|it| it.0.clone()), named);
         ("Leave them", Rc::new(does) as Rc<dyn Fn(&mut Nova)>)
     });
     let road = road.to_owned();

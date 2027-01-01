@@ -211,6 +211,11 @@ impl Carrying {
         &self.lines
     }
 
+    /// It was asked what there is, and has not said it so far.
+    pub fn looks(&self) -> bool {
+        self.looks.is_some()
+    }
+
     /// What can come, by its kind, and at the end what stays.
     pub fn heads(&self) -> Vec<(Head, Vec<&Line>)> {
         let mut all: Vec<(Head, Vec<&Line>)> = vec![];
@@ -303,7 +308,7 @@ struct One {
     kind: Carries,
     key: String,
     name: String,
-    /// Of a plugin or a service: how this computer calls it.
+    /// Of a plugin, a service or an extension: how this computer calls the one that came.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     id: Option<Uuid>,
     /// Of a setting: what it was before, and what it is since.
@@ -402,7 +407,7 @@ impl Desk {
             },
             Is::Comes => (format!("{} in", comes(&left, "come")), None),
             Is::Waits => {
-                let rest = format!("{} when {} is back", comes(&left, "come"), it.from);
+                let rest = format!("{} when {} is back", comes(&it.of(of_engine), "come"), it.from);
                 let words = if came.is_empty() { rest } else { format!("{} came, {rest}", names(&came)) };
                 (words, Some(Next::Cancel))
             }
@@ -422,13 +427,18 @@ impl Desk {
         self.show(Show::Control);
     }
 
-    /// The person wants no more of what waits for this computer. It is offered as before.
+    /// The person wants no more of what waits for this computer. It is offered as before. An extension comes from its maker, and
+    /// goes on.
     pub fn carry_shut(&mut self, road: &str) {
         let Some(at) = self.carry.there.iter().position(|it| it.road == road && it.is == Is::Waits) else { return };
         let it = &mut self.carry.there[at];
-        it.lines.iter_mut().filter(|it| it.came.is_none()).for_each(|it| it.ticked = false);
+        it.lines.iter_mut().filter(|it| of_engine(it)).for_each(|it| it.ticked = false);
+        it.is = Is::Comes;
         self.carry_ends(at);
-        self.carry.there[at].is = Is::There;
+        let it = &mut self.carry.there[at];
+        if it.is == Is::Came {
+            it.is = Is::There;
+        }
         self.show(Show::Control);
     }
 
@@ -746,59 +756,70 @@ impl Desk {
         self.last_carried(road).map(|at| self.carry.brought[at].all.len())
     }
 
-    /// Takes away what came with the last press. What the person made their own since stays, and says so. Gives the names of
-    /// the extensions, for the window has those.
-    pub fn carry_back(&mut self, road: &str) -> Vec<String> {
+    /// Takes away what came with the last press. What the person made their own since stays, and says so. `extensions`: those that
+    /// are here, for the window has them. Gives the ones that it has to take away.
+    pub fn carry_back(&mut self, road: &str, extensions: &[Uuid]) -> Vec<Uuid> {
         let Some(home) = here(self).filter(|h| !self.away(*h)) else {
             self.say_note(&format!("{}. Try again", words::ENGINE_AWAY));
             return vec![];
         };
         let Some(at) = self.last_carried(road) else { return vec![] };
-        let all = self.carry.brought.remove(at).all;
-        let mut names: Vec<_> = all.iter().map(|it| it.name.clone()).collect();
         // The engine takes skills away for a project, also those that all have. A new computer has none so far.
         let project = self.usual_space(home).unwrap_or(NOWHERE);
-        let (mut extensions, mut stays) = (vec![], vec![]);
-        for it in all {
-            match (it.kind, it.id) {
-                (Carries::Extension, _) => extensions.push(it.name),
-                (Carries::Setting, _) => {
-                    let now = self.setting(&it.key).map(|it| it.now);
-                    if let Some((was, is)) = it.set.filter(|(_, is)| now.as_ref() == Some(is)) {
-                        debug_assert_ne!(was, is);
-                        self.set(&it.key, &was);
-                    }
+        let (mut gone, mut stays, mut takes) = (vec![], vec![], vec![]);
+        for One { kind, key, name, id, set } in self.carry.brought.remove(at).all {
+            let why = match (kind, id) {
+                (Carries::Extension, Some(id)) if extensions.contains(&id) => {
+                    takes.push(id);
+                    None
                 }
-                (Carries::Skill, _) => self.takes_skill(home, project, SkillId::Home(it.key), it.name),
+                (Carries::Setting, _) => match set.filter(|it| self.setting(&key).is_some_and(|now| now.now == it.1)) {
+                    Some((was, _)) => {
+                        self.set(&key, &was);
+                        None
+                    }
+                    None => Some("you changed it here since".into()),
+                },
+                (Carries::Skill, _) => {
+                    self.takes_skill(home, project, SkillId::Home(key), name.clone());
+                    None
+                }
                 (Carries::Plugin, Some(id)) => {
                     let own = self.plugins.iter().find(|had| had.id == id).map_or(&[][..], |had| &had.servers);
-                    match own.iter().filter_map(|it| self.server(*it)).find_map(given) {
-                        Some(why) => stays.push((it.name, why)),
-                        None => self.ask_server(AskServer::RemovePlugin { id }),
+                    let why = own.iter().filter_map(|it| self.server(*it)).find_map(given);
+                    if why.is_none() {
+                        self.ask_server(AskServer::RemovePlugin { id });
                     }
+                    why
                 }
-                (Carries::Service, Some(id)) => match self.server(ServerId(id)).map(given) {
-                    Some(Some(why)) => stays.push((it.name, why)),
-                    Some(None) => self.do_server(DoServer::Drop { id: ServerId(id) }),
-                    None => {}
-                },
-                (Carries::Plugin | Carries::Service, None) => {}
+                (Carries::Service, Some(id)) if let Some(why) = self.server(ServerId(id)).map(given) => {
+                    if why.is_none() {
+                        self.do_server(DoServer::Drop { id: ServerId(id) });
+                    }
+                    why
+                }
+                // The person took it away themselves since. One of that name that is here now is theirs.
+                _ => continue,
+            };
+            match why {
+                Some(why) => stays.push((name, why)),
+                None => gone.push(name),
             }
         }
-        names.retain(|name| stays.iter().all(|it| it.0 != *name));
-        if !names.is_empty() {
-            let is = if names.len() == 1 { "is" } else { "are" };
+        if !gone.is_empty() {
+            let is = if gone.len() == 1 { "is" } else { "are" };
             let from = self.hosts.iter().position(|it| it.road.as_deref() == Some(road));
-            let (gone, from) = (named(names), from.map(|at| self.nick(at)).unwrap_or_default());
+            let (gone, from) = (named(gone), from.map(|at| self.nick(at)).unwrap_or_default());
             self.say_note(&format!("{gone} {is} gone again. {from} keeps its own."));
         }
         for (name, why) in stays {
             self.say_note(&format!("{name} stays, for {why}."));
         }
         self.keep_carried();
-        self.carry.there.retain(|it| it.road != road);
+        // The next press is on its way, and has nothing to do with this one.
+        self.carry.there.retain(|it| it.road != road || matches!(it.is, Is::Comes | Is::Waits));
         self.show(Show::Control);
-        extensions
+        takes
     }
 
     /// Which extensions there are here. The window says it when it begins and with each change.

@@ -548,7 +548,8 @@ fn one_press_takes_away_again_what_came() {
         missing(setting("lines", "3")),
     ]);
     two.brings();
-    two.app.desk.carry_came(Carries::Extension, "Vimium", None, None);
+    let vimium = Uuid::now_v7();
+    two.app.desk.carry_came(Carries::Extension, "Vimium", Some(vimium), None);
     two.rest();
     // As it lies on the disk, for a start of the window has to know it.
     let of = |two: &Two, name: &str| -> Uuid {
@@ -575,7 +576,7 @@ fn one_press_takes_away_again_what_came() {
     let road = two.app.road(1);
     assert_eq!(two.app.desk.carried(&road), Some(7));
     two.app.ups.clear();
-    assert_eq!(two.app.desk.carry_back(&road), ["Vimium"]);
+    assert_eq!(two.app.desk.carry_back(&road, &[Uuid::now_v7(), vimium]), [vimium]);
     two.app.act(&mut two.all);
     let removes =
         |up: &Up| matches!(up, Up::Get { get: Get::Server(AskServer::RemovePlugin { id }), .. } if *id == lint);
@@ -587,11 +588,14 @@ fn one_press_takes_away_again_what_came() {
     let now = |key: &str| two.app.desk.setting(key).unwrap().now;
     assert_eq!((now("frame"), now("lines")), ("night".into(), "1".into()));
     // Only what went is said to be gone.
-    let stays = ["Lines per session stays, for you changed it here since.", "signed stays, for you signed in to it here since."];
+    let stays = [
+        "Lines per session stays, for you changed it here since.",
+        "signed stays, for you signed in to it here since.",
+    ];
     assert_eq!(two.app.notes, ["5 are gone again. Studio keeps its own.", stays[0], stays[1]]);
     assert_eq!(two.app.desk.carried(&road), None);
     assert_eq!(two.line(), (String::new(), None));
-    assert_eq!(two.app.desk.carry_back(&road), Vec::<String>::new());
+    assert_eq!(two.app.desk.carry_back(&road, &[vimium]), Vec::<Uuid>::new());
 }
 
 /// What came with an older press goes again while the next one is on its way, and that one goes on: it says what came of it, and
@@ -607,7 +611,7 @@ fn an_older_press_is_taken_back_while_the_next_one_is_on_its_way() {
     brings(&mut two, &[(Carries::Skill, "tea")]);
     two.rest();
     brings(&mut two, &[(Carries::Skill, "rice"), (Carries::Extension, "Vimium")]);
-    two.app.desk.carry_back(&road);
+    two.app.desk.carry_back(&road, &[]);
     assert_eq!(two.line(), ("rice and Vimium come in".into(), None));
     two.app.desk.carry_came(Carries::Extension, "Vimium", None, None);
     two.rest();
@@ -618,7 +622,7 @@ fn an_older_press_is_taken_back_while_the_next_one_is_on_its_way() {
     two.all[MAC].carry_waits = vec!["milk".into()];
     brings(&mut two, &[(Carries::Skill, "milk")]);
     two.rest();
-    two.app.desk.carry_back(&road);
+    two.app.desk.carry_back(&road, &[]);
     assert_eq!(two.line(), ("milk comes when Studio is back".into(), Some(Next::Cancel)));
 }
 
