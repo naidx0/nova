@@ -106,7 +106,7 @@ mod tests {
         ("fresh/going.rs", 1, "rolls"),
         ("left/mod.rs", 4, "rolls, and the list: glide::slide"),
         ("pages/does.rs", 1, "rolls"),
-        ("pages/signed.rs", 1, "rolls"),
+        ("pages/signed.rs", 2, "rolls"),
         ("panes/mod.rs", 1, "a menu"),
         ("plans/view.rs", 3, "the page: glide, .pl-in, and a sheet"),
         ("plans/glass.rs", 1, "a sheet"),

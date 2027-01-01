@@ -286,12 +286,15 @@ fn many(
     side: Side,
     (id, name): (&'static str, &'static str),
     n: usize,
+    out: usize,
 ) -> NodeId {
     let on = page.open.is_none() && page.side == side;
     ui!(retain doc, at =>
         <button id={id} class="shop-line" class:shop-skills={side == Side::Skills} class:on={on} aria-pressed={on.to_string()} on:click={Press::clone(&goes(side.clone()))}>
             <i class="shop-sign"><i:{if side == Side::Skills { Icon::Skill } else { Icon::Globe }}/></i>
-            <b class="fades">{name}</b>if n > 0 { <span class="shop-end digits">{n.to_string()}</span> }
+            <b class="fades">{name}</b>
+            if out > 0 { <span class="shop-end digits asks">{format!("{out} signed out")}</span> }
+            else if n > 0 { <span class="shop-end digits">{n.to_string()}</span> }
         </button>
     )
 }
@@ -317,7 +320,7 @@ fn yours(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     ui!(retain doc, at =>
         <div class="shop-yours-in" on:pointerenter={|doc: &mut Document, _: &mut Event| soon(doc, |n| connected::rests(n, true))} on:pointerleave={|doc: &mut Document, _: &mut Event| soon(doc, |n| connected::rests(n, false))}>
             <button id="overview" class="shop-line" class:on={first} aria-pressed={first.to_string()} on:click={Press::clone(&goes(Side::Shop))}><i class="shop-sign"><i:{Icon::Grid}/></i><b class="fades">"Overview"</b></button>
-            if page.skills.any() { <div>{|doc: &mut Document, at| many(doc, at, page, Side::Skills, ("skills", "Skills"), page.skills.many())}</div> }
+            if page.skills.any() { <div>{|doc: &mut Document, at| many(doc, at, page, Side::Skills, ("skills", "Skills"), page.skills.many(), 0)}</div> }
             for (n, name, all) in groups.iter().filter(|it| !it.2.is_empty() || it.0 == 0 && !removed.is_empty()), key = *name {
                 <div role="group" aria-label={*name}>
                     <h3 class="shop-head">{*name}</h3>
@@ -338,7 +341,7 @@ fn yours(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
             if browser {
                 <div role="group" aria-label="Browser">
                     <h3 class="shop-head">"Browser"</h3>
-                    if signed::has_any(nova) { <div>{|doc: &mut Document, at| many(doc, at, page, Side::Sites, ("websites", "Websites"), sites)}</div> }
+                    if signed::has_any(nova) { <div>{|doc: &mut Document, at| many(doc, at, page, Side::Sites, ("websites", "Websites"), sites, signed::out(nova))}</div> }
                     for it in extended.iter(), key = it.key.clone() {
                         <div>{|doc: &mut Document, at| {
                             let side = Side::Extension(it.key.clone());
