@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 
 use nova_desk::{Absent, Entry, View, words};
-use nova_model::{Kind, Ms, Profile, ThingId};
+use nova_model::{Kind, Ms, Profile, Thing, ThingId};
 use stencil_ui::{Document, NodeId, ui};
 
 use super::hits::{self, Hit, Is};
@@ -41,7 +41,11 @@ pub fn all(nova: &Nova, thing: ThingId) -> Vec<Hit> {
     let mut all = hits::hits(typed, &web.known, &web.here.all, &nova.desk, now(), None);
     // In the half of a split it would be torn out of its tab, so there it is only offered.
     if !typed.trim().is_empty() && is_alone(nova, thing) && nova.desk.in_a_tab().is_none() {
-        hits::already(&mut all, &nova.desk);
+        let at = |t: &Thing| match &t.kind {
+            Kind::Page { url, .. } => Some(super::page(nova, t.id).map_or(&**url, |it| &*it.address).to_owned()),
+            _ => None,
+        };
+        hits::already(&mut all, &nova.desk, at);
     }
     all
 }

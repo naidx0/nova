@@ -35,12 +35,20 @@ pub enum Is {
     There(ThingId),
 }
 
-/// In a new tab: what is meant first is open under this very address. Its part behind `#` is a place in the page.
-pub fn already(all: &mut Vec<Hit>, desk: &Desk) {
+/// In a new tab: what is meant first is open under this very address. Where in it one is, behind `#`, counts only when it was
+/// said: it can be another letter. `at`: where an open page is now, which the desk hears only when it has loaded.
+pub fn already(all: &mut Vec<Hit>, desk: &Desk, at: impl Fn(&Thing) -> Option<String>) {
     let Some(first) = all.first().filter(|it| it.is != Is::Look) else { return };
-    let page = |address: &str| bare(address.split('#').next().unwrap_or(address)).to_owned();
-    let same = |t: &&Thing| matches!(&t.kind, Kind::Page { url, .. } if page(url) == page(&first.address));
-    let Some(there) = desk.open_pages().find(same) else { return };
+    let parts = |address: &str| {
+        let (page, place) = address.split_once('#').unwrap_or((address, ""));
+        (bare(page).to_owned(), place.to_owned())
+    };
+    let (page, place) = parts(&first.address);
+    let is_meant = |url: &str| {
+        let (its, at) = parts(url);
+        its == page && (place.is_empty() || at == place)
+    };
+    let Some(there) = desk.open_pages().find(|t| at(t).is_some_and(|it| is_meant(&it))) else { return };
     let name = if first.is == Is::Typed { named(&there.name, &first.address) } else { first.name.clone() };
     let it = Hit { is: Is::There(there.id), address: first.address.clone(), name };
     all.retain(|hit| hit.is != Is::Open(there.id));
