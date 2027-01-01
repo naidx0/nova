@@ -724,8 +724,8 @@ mod late_receipts {
         priority(Receipt::FreshRefusal).await;
     }
 
-    /// One works, R is for it and reaches it right before its end, and what waits is for another agent.
-    async fn another_is_next(w: &mut Window, programs: &mut Programs) -> (ThingId, Program, String, [ItemId; 2]) {
+    /// One works, R is for it and has reached it, and what waits is for another agent.
+    async fn has_both(w: &mut Window, programs: &mut Programs) -> (ThingId, Program, [String; 2], [ItemId; 2]) {
         let thing = w.thread_with(pick_of("a")).await;
         w.say(thing, "P").await;
         let mut p = programs.next().await;
@@ -736,10 +736,16 @@ mod late_receipts {
         *pick = Some(pick_of("a"));
         w.ok(act).await;
         let key = steer_r(&mut p).await;
+        (thing, p, [first, key], [r, u])
+    }
+
+    /// Its turn is over, and it has not said yet what became of R.
+    async fn another_is_next(w: &mut Window, programs: &mut Programs) -> (ThingId, Program, String, [ItemId; 2]) {
+        let (thing, p, [first, key], both) = has_both(w, programs).await;
         p.end(first, Why::Done).await;
         w.until("the end of its turn", |w| w.ends(thing).len() == 1).await;
-        assert_eq!(w.sent(r), Some(Sent::Unsure));
-        (thing, p, key, [r, u])
+        assert_eq!(w.sent(both[0]), Some(Sent::Unsure));
+        (thing, p, key, both)
     }
 
     /// A program of this agent begins, reads this and is done with it.
@@ -797,6 +803,69 @@ mod late_receipts {
         p.gone().await;
         w.ended(thing, 2).await;
         assert_eq!(both.map(|id| w.sent(id)), [Some(Sent::Unsure), Some(Sent::Taken)]);
+    }
+
+    /// It was stopped for somebody else, and begins one more turn with what it had not read, as Claude Code does.
+    async fn stops_and_begins_again(mut p: Program, [first, key]: [String; 2]) -> Program {
+        assert_eq!(p.hear().await, Tell::Stop);
+        p.end(first, Why::Stopped).await;
+        p.tell(Event::Began(None)).await;
+        p.tell(Event::Steered { key, taken: true }).await;
+        p
+    }
+
+    /// The person does not want to wait, and it was stopped for that.
+    #[tokio::test]
+    async fn sent_now_to_another_agent_it_waits_for_no_receipt() {
+        let folder = tempfile::tempdir().unwrap();
+        let ((a, mut of_a), (b, mut of_b)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
+        let _host = Here::start(folder.path(), &[&a, &b]);
+        let mut w = Window::open(folder.path());
+        let (thing, p, keys, both) = has_both(&mut w, &mut of_a).await;
+        w.ok(Act::SendNow { item: both[1] }).await;
+        let mut p = stops_and_begins_again(p, keys).await;
+        reads(&mut of_b, "U").await;
+        p.gone().await;
+        w.ended(thing, 2).await;
+        assert_eq!(w.ends(thing), [Why::Stopped, Why::Done]);
+        assert_eq!(both.map(|id| w.sent(id)), [Some(Sent::Unsure), Some(Sent::Taken)]);
+    }
+
+    #[tokio::test]
+    async fn another_agent_that_takes_over_waits_for_no_receipt() {
+        let folder = tempfile::tempdir().unwrap();
+        let ((a, mut of_a), (b, mut of_b)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
+        let _host = Here::start(folder.path(), &[&a, &b]);
+        let mut w = Window::open(folder.path());
+        let (thing, p, keys, both) = has_both(&mut w, &mut of_a).await;
+        w.ok(Act::Switch { thing, pick: pick_of("b") }).await;
+        let mut p = stops_and_begins_again(p, keys).await;
+        let mut other = of_b.next().await;
+        for words in [TAKES_OVER, "U"] {
+            let (key, text) = next_say(&mut other).await;
+            assert!(text.ends_with(words), "{text}");
+            other.tell(Event::Began(Some(key.clone()))).await;
+            other.end(key, Why::Done).await;
+        }
+        p.gone().await;
+        w.ended(thing, 3).await;
+        assert_eq!(both.map(|id| w.sent(id)), [Some(Sent::Unsure), Some(Sent::Taken)]);
+    }
+
+    /// The one that waits for that word has not begun, so one press takes it back.
+    #[tokio::test]
+    async fn a_stop_takes_back_the_one_that_waits_for_a_receipt() {
+        let folder = tempfile::tempdir().unwrap();
+        let ((a, mut of_a), (b, mut of_b)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
+        let _host = Here::start(folder.path(), &[&a, &b]);
+        let mut w = Window::open(folder.path());
+        let (thing, p, key, [r, u]) = another_is_next(&mut w, &mut of_a).await;
+        w.ok(Act::Stop { thing }).await;
+        w.until("it rests", |w| !w.busy(thing)).await;
+        p.tell(Event::Steered { key, taken: true }).await;
+        w.until("its receipt", |w| w.sent(r) == Some(Sent::Taken)).await;
+        assert_eq!(w.sent(u), Some(Sent::NotSent));
+        assert!(of_b.none());
     }
 }
 
