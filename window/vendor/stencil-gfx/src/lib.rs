@@ -1540,6 +1540,7 @@ impl Gpu {
 	/// [`Self::warm_background`] finishes, frames skip those effects and
 	/// redraw as each lands, so a caller of this calls it next.
 	pub fn warm(&self) {
+		trial("before the programs of the first picture");
 		let mut pipelines = self.pipelines.lock();
 		let pipes = pipelines.get_or_insert_with(|| renderer::Pipelines::new(&self.device));
 		#[cfg(windows)]
@@ -1548,6 +1549,7 @@ impl Gpu {
 			// their FXC compiles until phase 2 (`Self::warm_background`).
 			pipes.sync_custom_inner(&self.device, false);
 			pipes.warm_d3d11_core(&self.device);
+			trial("the programs of the first picture");
 			return;
 		}
 		// Filters registered before the device opened start building here,
@@ -1596,7 +1598,9 @@ impl Gpu {
 			pipes.sync_custom_inner(&self.device, false);
 			pipes.clone()
 		};
+		trial("before the other programs");
 		pipes.warm_rest(&self.device, !self.never_msaa);
+		trial("the other programs");
 	}
 
 	/// Announces a [`Self::warm`] on another thread: until it finishes,
@@ -1969,6 +1973,34 @@ impl Gpu {
 	pub fn flush(&self) {
 		self.device.submit([], None);
 	}
+}
+
+/// Nova, a trial: who writes down what is there now.
+pub static TRIAL: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
+
+pub(crate) fn trial(name: &str) {
+	if let Some(it) = TRIAL.get() {
+		it(name);
+	}
+}
+
+/// The first ones, and then each that is twice as many.
+#[cfg(windows)]
+pub(crate) fn trial_picture(what: &str) {
+	static MANY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+	let n = MANY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+	if n < 8 || (n / 2).is_power_of_two() {
+		trial(&format!("picture {} {what}", n / 2 + 1));
+	}
+}
+
+/// Nova, a trial: one of the words of `NOVA_TRY`.
+pub fn tries(what: &str) -> bool {
+	static TRIES: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+	TRIES
+		.get_or_init(|| std::env::var("NOVA_TRY").unwrap_or_default())
+		.split(',')
+		.any(|it| it == what)
 }
 
 /// How devices look for adapters: debug builds turn on the graphics API's

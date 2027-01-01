@@ -511,7 +511,6 @@ fn boxes(ground: Rgba8, one: Rect, asks: Option<&SenseSink>) -> Scene {
 /// What changed is emptied before it is drawn anew, and a menu asks how bright
 /// it is behind it. Both are a few lines of the program of all filters, and
 /// Windows without a card translated all of that for them, four times over.
-/// There a part is emptied with no program at all.
 #[test]
 fn nova_a_part_is_emptied_and_measured_without_the_program_of_all_filters() {
 	let _alone = ALONE.lock();
@@ -543,11 +542,7 @@ fn nova_a_part_is_emptied_and_measured_without_the_program_of_all_filters() {
 	let (small, whole) = (frames(false), frames(true));
 	let with = |all: &[(Vec<&'static str>, _)]| all.iter().map(|it| it.0.clone()).collect::<Vec<_>>();
 	assert_eq!(with(&whole), [vec![], vec!["all filters"], vec!["all filters"]]);
-	let emptied = match gpu.api() {
-		crate::gpu::Api::Direct3D11 => vec![],
-		_ => vec!["one color"],
-	};
-	assert_eq!(with(&small), [vec![], emptied, vec!["how bright"]]);
+	assert_eq!(with(&small), [vec![], vec!["one color"], vec!["how bright"]]);
 	for n in 0..3 {
 		assert!(small[n].1 == whole[n].1, "picture {n} is another one");
 	}

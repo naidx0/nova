@@ -110,7 +110,6 @@ use backend::{
 };
 use parking_lot::Mutex;
 use stencil_hash::HashMap;
-use stencil_color::PremulRgba;
 use stencil_math::Rect;
 
 #[cfg(any(target_os = "linux", target_os = "android", windows, test))]
@@ -1461,17 +1460,6 @@ impl<B: Backend> Pass<'_, B> {
 		}
 	}
 
-	/// Nova: makes the texels of `rects` inside the pass's area this color,
-	/// without a pipeline. False: it cannot, and nothing happened.
-	pub fn empties(&mut self, rects: &[[u32; 4]], color: PremulRgba) -> bool {
-		let Some(raw) = &mut self.raw else {
-			return false;
-		};
-		rects
-			.iter()
-			.all(|&rect| raw.empties(clip(rect, self.area), color))
-	}
-
 	/// Draws with `pipeline` from here on.
 	pub fn pipeline(&mut self, pipeline: &Pipeline<B>) {
 		let fits = admit(
@@ -1731,15 +1719,6 @@ impl Surface {
 		raw.front()
 	}
 
-	/// How many texels of that frame were made opaque, and how many Windows was
-	/// told of as new.
-	pub(crate) fn took(&self) -> [u64; 2] {
-		let Either::A(raw) = &self.raw else {
-			unreachable!("the tests ask for Direct3D 11")
-		};
-		raw.took()
-	}
-
 	/// Gives its window a chain of its own, before the first one is made.
 	pub(crate) fn alone(&mut self) {
 		let Either::A(raw) = &mut self.raw else {
@@ -1796,11 +1775,6 @@ impl<B: Backend> Drawable<B> {
 	/// Nova: [`backend::Drawable::hold`].
 	pub(crate) fn hold(&mut self, frame: u64) {
 		self.raw.hold(frame);
-	}
-
-	/// Nova: [`backend::Drawable::draws`].
-	pub(crate) fn draws(&mut self, parts: Option<&[[u32; 4]]>) {
-		self.raw.draws(parts);
 	}
 
 	/// Nova: [`backend::Drawable::before`].

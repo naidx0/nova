@@ -5198,7 +5198,6 @@ impl Renderer {
 			let target = Target { texture, bind, w, h, busy: false, released: 0, used: 0 };
 			let kept = drawable.before().cloned();
 			drawable.hold(self.root.draw_onto(target, drawable.held(), kept));
-			drawable.draws(self.root.damage.redraw.as_deref());
 		}
 		self.frame_version = version;
 		self.composed = composed;

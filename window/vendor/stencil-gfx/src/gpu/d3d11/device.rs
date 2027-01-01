@@ -129,7 +129,7 @@ impl Shared {
 			mapped_storage,
 			warp,
 			faults,
-			commands: Arc::new(Pool::new(warp)),
+			commands: Arc::default(),
 			messages,
 			lost: AtomicBool::new(false),
 			reason: Mutex::new(None),
@@ -629,9 +629,8 @@ impl Device {
 			immediate.replay(shared, &commands);
 		}
 		immediate.close_stamps();
-		let parts = present.as_ref().and_then(Drawable::parts);
 		if let Some(drawable) = &present {
-			drawable.seal(immediate, parts.as_deref());
+			drawable.seal(immediate);
 		}
 		immediate.mark_submission(shared);
 		if present.is_none() {
@@ -654,7 +653,7 @@ impl Device {
 				.iter_mut()
 				.filter_map(|it| it[0].take())
 				.for_each(|does| does());
-			let presented = surface::present(shared, &drawable, parts.as_deref());
+			let presented = surface::present(shared, &drawable);
 			let after = beside.iter_mut().filter_map(|it| it[1].take()).collect();
 			super::beside::once_shown(after, drawable.shown());
 			presented?;
