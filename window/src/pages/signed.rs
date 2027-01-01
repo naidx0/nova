@@ -1,19 +1,19 @@
 //! Where the person is signed in. The window knows the sites, and who signs in there by name; the passwords go from the
 //! page into the key store of the system and back, and never through here, but for one that is typed anew.
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use nova_desk::{DOORS, SignIns, Strip, View};
 use nova_model::{Kind, Profile, SiteMay, ThingId};
 use nova_pages::{
-    Agents, Form, Hello, Holder, Keys, Logins, May, Offer, Opened, Secret, Start, hello, scheme, site_of,
+    Agents, Code, Form, Hello, Holder, Keys, Logins, May, Offer, Opened, Secret, Start, hello, scheme, site_of,
 };
 use serde::{Deserialize, Serialize};
 use stencil_ui::{Document, NodeId, ui};
 
-use super::{brings, fills, known, names, page, page_mut, seen, web, wishes};
+use super::{brings, fills, known, locks, names, page, page_mut, seen, web, wishes};
 use crate::control::{Entry, can, switch};
 use crate::float::Under;
 use crate::nova::{Nova, now};
@@ -25,37 +25,26 @@ pub const PIECE: &str = "signed-in";
 const FEW: usize = 8;
 const ANEW: &str = "site-password";
 const ADDS: &str = "site-adds";
-const NOT_FILLED: &str = concat!(hello!(), " did not open, so nothing was filled in.");
-const NOT_KEPT: &str = concat!(hello!(), " did not open, so nothing was kept.");
-const ANOTHER: &str = concat!(
+const NOT_FILLED: &str = concat!(hello!(), " didn't confirm, so nothing was filled in.");
+const NOT_KEPT: &str = concat!(hello!(), " didn't confirm, so nothing was saved.");
+pub(super) const CHANGED: &str = concat!(
+    "Something on this computer changed how passwords are protected. It may have read those you saved since ",
     hello!(),
-    " was set up anew. What the old one sealed does not open any more: write those passwords once and keep them again."
-);
-const CHANGED: &str = concat!(
-    "Something on this computer changed how the passwords are locked. It may know those that you kept since ",
-    hello!(),
-    " was last asked: change them at their sites, and keep them again."
+    " last asked you. Change them on their sites and save them again."
 );
 /// Where they lie. A Mac ties its key store to programs that Apple signed for, so there it is a file of Nova's.
 #[cfg(target_os = "macos")]
 macro_rules! lie {
     () => {
-        "The passwords lie in a file that only this Mac can read"
+        "Passwords are stored in a file only this Mac can read"
     };
 }
 #[cfg(not(target_os = "macos"))]
 macro_rules! lie {
     () => {
-        "The passwords lie in the key store of this computer"
+        "Passwords are stored in this computer's credential store"
     };
 }
-/// Above the sites where nothing can seal what is kept. One that is open says it itself.
-#[cfg(target_os = "macos")]
-const NOTHING_SEALS: &str =
-    "Give this Mac a password, and Nova locks yours with it. Until then any program you run can open them.";
-#[cfg(not(target_os = "macos"))]
-const NOTHING_SEALS: &str =
-    "Set up Windows Hello, and Nova locks your passwords with it. Until then any program you run can open them.";
 /// Said where agents are let in, and nowhere else.
 const TERMS: &str = "Some sites close accounts for this";
 
@@ -161,8 +150,6 @@ pub struct Signed {
     opened: Opened,
     /// What is kept at the site that is open is sealed, as it was read last.
     sealed: bool,
-    /// Hello was asked, and the store had no room to seal all of that site.
-    full: bool,
     /// What Hello says in a test, one after the other, and how often it was asked.
     #[cfg(test)]
     pub hello: (std::collections::VecDeque<Hello>, u32),
@@ -179,7 +166,7 @@ pub struct Signed {
 
 /// Whether this computer has Windows Hello.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-enum Has {
+pub(super) enum Has {
     #[default]
     Unknown,
     None,
@@ -213,6 +200,14 @@ impl Signed {
         if self.has_hello != Has::Unfit || !one {
             self.has_hello = if one { Has::One } else { Has::None };
         }
+    }
+
+    pub(super) fn has_hello(&self) -> Has {
+        self.has_hello
+    }
+
+    pub(super) fn opened(&self) -> Opened {
+        self.opened
     }
 
     fn nothing_seals(&self) -> bool {
@@ -253,33 +248,39 @@ impl Signed {
 
 /// For a window that only pretends: gone with it.
 #[derive(Default)]
-pub(super) struct Memory(RefCell<HashMap<String, Vec<u8>>>);
+pub(super) struct Memory(Mutex<HashMap<String, Vec<u8>>>);
+
+impl Memory {
+    fn all(&self) -> std::sync::MutexGuard<'_, HashMap<String, Vec<u8>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
 
 impl Keys for Memory {
     fn read(&self, of: &str) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>, String> {
-        Ok(self.0.borrow().get(of).cloned().map(zeroize::Zeroizing::new))
+        Ok(self.all().get(of).cloned().map(zeroize::Zeroizing::new))
     }
     fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
-        self.0.borrow_mut().insert(of.into(), bytes.into());
+        self.all().insert(of.into(), bytes.into());
         Ok(())
     }
     fn remove(&self, of: &str) -> Result<(), String> {
-        self.0.borrow_mut().remove(of);
+        self.all().remove(of);
         Ok(())
     }
 }
 
 /// Where the system keeps them. A walk over the real window has a name of its own there.
-fn keys(nova: &Nova) -> Rc<dyn Keys> {
+fn keys(nova: &Nova) -> Arc<dyn Keys> {
     #[cfg(all(windows, feature = "harness"))]
     if let Ok(name) = std::env::var("NOVA_SITES_KEYS") {
-        return Rc::new(nova_pages::SystemKeys::new(&name, "".as_ref()));
+        return Arc::new(nova_pages::SystemKeys::new(&name, "".as_ref()));
     }
     #[cfg(any(windows, target_os = "macos"))]
     if !nova.pretend && !cfg!(test) {
-        return Rc::new(nova_pages::SystemKeys::new(&crate::setup::sites(), &nova.data.join("pages")));
+        return Arc::new(nova_pages::SystemKeys::new(&crate::setup::sites(), &nova.data.join("pages")));
     }
-    Rc::new(Memory::default())
+    Arc::new(Memory::default())
 }
 
 pub fn logins(nova: &mut Nova) -> Logins {
@@ -326,6 +327,39 @@ fn hello(nova: &mut Nova, then: impl FnOnce(&mut Nova, Hello) + Send + 'static) 
     }
 }
 
+/// Whether the key with which it signs is still on this computer. Asks nobody. Where it is gone, or nobody knows, nothing new
+/// is locked for it.
+pub(super) fn holds(nova: &mut Nova, then: impl FnOnce(&mut Nova, Option<bool>) + Send + 'static) {
+    let signs = seen(nova).locks.signs;
+    let says = move |n: &mut Nova, there: Option<bool>| {
+        // It signed since this was asked, perhaps with a new one.
+        let there = if seen(n).locks.signs == signs { there } else { Some(true) };
+        logins(n).locks(there == Some(true));
+        web(n).locks.holds = there;
+        then(n, there);
+    };
+    #[cfg(test)]
+    {
+        let there = seen(nova).signed.hello_holds.unwrap_or(Some(true));
+        says(nova, there);
+    }
+    #[cfg(all(feature = "harness", not(test)))]
+    says(nova, Some(pretends(false).is_some_and(|it| it != "none")));
+    #[cfg(not(any(test, feature = "harness")))]
+    {
+        #[cfg(any(windows, target_os = "macos"))]
+        if !nova.pretend {
+            // There Windows says that there is none, and it is at the computer itself all the same.
+            if nova_first::remote() {
+                return says(nova, None);
+            }
+            let post = nova.post();
+            return logins(nova).hello_holds(move |there| post.send(move |n: &mut Nova| says(n, there)));
+        }
+        says(nova, Some(false));
+    }
+}
+
 /// What the file says that a walk names in `NOVA_HELLO`. Each question is written down beside it.
 #[cfg(all(feature = "harness", not(test)))]
 fn pretends(asked: bool) -> Option<String> {
@@ -340,7 +374,7 @@ fn pretends(asked: bool) -> Option<String> {
 
 /// Whether there is one, for the row that says how the passwords lie. Asks nobody.
 #[cfg_attr(any(test, not(any(windows, target_os = "macos"))), allow(unused_variables))]
-fn looks_for_hello(nova: &mut Nova) {
+pub(super) fn looks_for_hello(nova: &mut Nova) {
     #[cfg(all(feature = "harness", not(test)))]
     {
         web(nova).signed.has(Some(pretends(false).is_some_and(|it| it != "none")));
@@ -352,36 +386,12 @@ fn looks_for_hello(nova: &mut Nova) {
     }
 }
 
-/// How the passwords lie there, in one sentence.
+/// How those of one site lie there. What one can do about it stands above all sites.
 fn lies(signed: &Signed) -> &'static str {
-    match signed.has_hello {
-        _ if signed.opened == Opened::Changed => CHANGED,
-        _ if signed.full => concat!(
-            lie!(),
-            ". It has no room to seal all of them for this site, so some are open to any program that runs as you. Forget \
-             those that you do not need."
-        ),
-        _ if signed.sealed => {
-            concat!(
-                lie!(),
-                ", sealed. ",
-                hello!(),
-                " opens them until this computer locks, sleeps or turns its screen off."
-            )
-        }
-        Has::One => concat!(
-            lie!(),
-            ", open to any program that runs as you. The next time you fill one in, Nova asks ",
-            hello!(),
-            " to seal them."
-        ),
-        Has::Unfit => {
-            concat!(lie!(), ", open to any program that runs as you, because this ", hello!(), " cannot seal them.")
-        }
-        Has::None if cfg!(any(windows, target_os = "macos")) => {
-            concat!(lie!(), ", open to any program that runs as you, because ", hello!(), " is not set up.")
-        }
-        _ => concat!(lie!(), " and nowhere else."),
+    if signed.sealed {
+        concat!(lie!(), ", locked. ", hello!(), " opens them until this computer locks or sleeps.")
+    } else {
+        concat!(lie!(), ", not locked.")
     }
 }
 
@@ -396,8 +406,9 @@ fn after_hello(nova: &mut Nova, then: impl FnOnce(&mut Nova) + Send + 'static) {
     }
 }
 
-/// Asks it each time, also when all is open already. `sure`: what goes on then leaves this computer, or comes to it and has to
-/// be sealed. So a system that does not say whether it can ask counts as a no.
+/// Asks it each time, also when all is open already. `sure`: what goes on then leaves this computer, or comes from another one,
+/// or is nothing without it. So a system that does not say whether it can ask counts as a no. What lies open is locked
+/// afterwards: the person came for something else.
 pub(super) fn says_hello(
     nova: &mut Nova,
     not: &'static str,
@@ -415,6 +426,7 @@ pub(super) fn says_hello(
         let all = logins(n);
         let signed = &mut web(n).signed;
         signed.hello_asks = false;
+        let mut opens = false;
         match says {
             Hello::Closed => return then(n, Err(not.into())),
             Hello::NoAnswer if sure => return then(n, Err(not.into())),
@@ -423,37 +435,54 @@ pub(super) fn says_hello(
             Hello::Unfit => signed.has_hello = Has::Unfit,
             Hello::Signed(it) => {
                 signed.has_hello = Has::One;
-                // Also what another window kept while nothing could seal.
                 let doors: Vec<_> = signed.kept.iter().cloned().collect();
                 match all.opens(&it, &doors) {
                     Ok(opened) => {
-                        signed.opened = opened;
+                        (signed.opened, opens) = (opened, true);
+                        let locks = &mut web(n).locks;
+                        (locks.holds, locks.signs) = (Some(true), locks.signs + 1);
                         match opened {
                             Opened::Fine => {}
-                            Opened::Another => n.tell(ANOTHER),
+                            Opened::Reset => locks.reset = true,
                             Opened::Changed => n.warn(CHANGED, true),
                         }
                     }
-                    // Without the lock it would lie open there, and the word that it is kept would take the place of why.
-                    Err(why) if not == NOT_KEPT => return then(n, Err(why)),
-                    Err(why) => n.tell(why),
+                    // What is open can be filled in all the same. All else would go on as if it were locked.
+                    Err(why) if not == NOT_FILLED => n.tell(why),
+                    Err(why) => return then(n, Err(why)),
                 }
             }
         }
         then(n, Ok(()));
+        if opens {
+            locks::looks(n);
+            locks::asks_lately(n);
+        }
     });
 }
 
 /// The same as `sealing` for what the person waits for: it also hears that nothing opened. Where Hello does not say whether
-/// it is there nothing is kept, for it would lie open.
-pub(super) fn seals(nova: &mut Nova, then: impl FnOnce(&mut Nova, Result<(), String>) + Send + 'static) {
-    // One that was not set up can be there by now, and says at once when it is not.
-    if seen(nova).signed.has_hello == Has::Unfit || logins(nova).can_seal() {
+/// it is there, what the person typed or brought is kept open and locked the next time. `sure`: what comes from another
+/// computer is not.
+pub(super) fn seals(nova: &mut Nova, sure: bool, then: impl FnOnce(&mut Nova, Result<(), String>) + Send + 'static) {
+    let all = logins(nova);
+    if all.is_open() {
         then(nova, Ok(()));
     } else if seen(nova).signed.hello_asks {
         then(nova, Err(NOT_KEPT.into()));
+    } else if all.code() == Code::NoVault && !all.can_seal() {
+        // One that was not set up can be there by now, and says at once when it is not.
+        if seen(nova).signed.has_hello == Has::Unfit {
+            return then(nova, Ok(()));
+        }
+        says_hello(nova, NOT_KEPT, sure, then);
     } else {
-        says_hello(nova, NOT_KEPT, true, then);
+        holds(nova, move |n, there| match there {
+            Some(true) => then(n, Ok(())),
+            Some(false) => says_hello(n, NOT_KEPT, sure, then),
+            None if sure => then(n, Err(NOT_KEPT.into())),
+            None => then(n, Ok(())),
+        });
     }
 }
 
@@ -461,7 +490,7 @@ pub(super) fn seals(nova: &mut Nova, then: impl FnOnce(&mut Nova, Result<(), Str
 pub(super) fn sealing(nova: &mut Nova, then: impl FnOnce(&mut Nova) + Send + 'static) {
     // A second press while the question stands there is the same press.
     let stands = seen(nova).signed.hello_asks;
-    seals(nova, move |n, opened| match opened {
+    seals(nova, false, move |n, opened| match opened {
         Ok(()) => then(n),
         Err(_) if stands => {}
         Err(why) => n.tell(why),
@@ -702,6 +731,7 @@ pub(super) fn doors(nova: &mut Nova, new: &[(String, String)]) {
         }
     }
     changed(nova);
+    locks::recounts(nova);
 }
 
 pub fn offers(nova: &mut Nova, thing: ThingId, offer: Option<Offer>) {
@@ -923,6 +953,7 @@ fn answers(nova: &mut Nova, thing: ThingId, yes: bool) {
         it.never = !yes;
     }
     changed(nova);
+    locks::recounts(nova);
     nova.focus_box();
 }
 
@@ -948,7 +979,7 @@ pub(super) fn fills_in(nova: &mut Nova, thing: ThingId, name: &str) {
     seen(nova).with(thing, |pages, id| {
         pages.fill(id, name, move |done| {
             if let Err(why) = done {
-                post.send(move |n: &mut Nova| n.tell(why));
+                post.send(move |n: &mut Nova| n.tell(locks::far(n).map_or(why, Into::into)));
             }
         });
     });
@@ -1059,9 +1090,13 @@ pub fn foot(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
     )
 }
 
+/// An origin as one says it.
+pub(super) fn said_site(origin: &str) -> &str {
+    origin.split_once("://").map_or(origin, |(_, site)| site.strip_prefix("www.").unwrap_or(site))
+}
+
 fn asks(offer: &Offer) -> String {
-    let site =
-        offer.origin.split_once("://").map_or(&*offer.origin, |(_, site)| site.strip_prefix("www.").unwrap_or(site));
+    let site = said_site(&offer.origin);
     match (offer.name.is_empty(), offer.other) {
         (true, _) => format!("Keep the password for {site}?"),
         (_, true) => format!("Keep the new password of {}?", offer.name),
@@ -1075,15 +1110,32 @@ fn reads(nova: &mut Nova, site: &str) {
     let all = logins(nova);
     let signed = &mut web(nova).signed;
     let doors = signed.all.iter().find(|it| it.site == site).map_or(vec![], |it| it.doors.clone());
-    let open = doors.iter().any(|door| all.lies_open(door));
-    (signed.sealed, signed.full) = (all.can_seal() && !open, all.is_open() && open);
+    signed.sealed = !doors.iter().any(|door| all.lies_open(door));
     signed.names.extend(doors.into_iter().map(|door| (door.clone(), all.names(&door))));
+}
+
+/// The site that is open, once more.
+pub(super) fn reads_open(nova: &mut Nova) {
+    if let Some(site) = seen(nova).signed.open.clone() {
+        reads(nova, &site);
+    }
+}
+
+/// Something of these was removed.
+pub(super) fn went(nova: &mut Nova, doors: Vec<String>) {
+    let all = logins(nova);
+    let signed = &mut web(nova).signed;
+    signed.names.clear();
+    signed.settles(&all, doors);
+    reads_open(nova);
+    changed(nova);
+    locks::looks(nova);
 }
 
 /// The list came in front.
 pub fn look(nova: &mut Nova) {
     nova.heeds();
-    looks_for_hello(nova);
+    locks::looks_in(nova);
     let all: Vec<_> = sites(nova).iter().filter(|it| !it.only_kept()).map(|it| it.address.clone()).collect();
     all.iter().for_each(|address| looks_at(nova, address));
 }
@@ -1119,6 +1171,7 @@ pub(super) fn forget(nova: &mut Nova, door: &str, name: &str) {
     signed.settles(&all, [door.to_owned()]);
     signed.names.insert(door.into(), all.names(door));
     changed(nova);
+    locks::recounts(nova);
 }
 
 /// The same for a test, which has no row to press.
@@ -1205,7 +1258,7 @@ pub fn rows(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
             if any {
                 <div class="plug-kind">{|doc: &mut Document, at| brings::button(doc, at, nova)}</div>
             }
-            if cfg!(any(windows, target_os = "macos")) && signed.has_hello == Has::None && open.is_none() && keeps_any(nova) { <p class="connected-when site-says">{NOTHING_SEALS}</p> }
+            <div>{|doc: &mut Document, at| locks::draw(doc, at, nova)}</div>
             <div>{|doc: &mut Document, at| list(doc, at, &out)}</div>
             // A line for one alone would be as long as its row.
             if on.len() > 1 {
@@ -1310,7 +1363,7 @@ fn more(doc: &mut Document, at: NodeId, nova: &Nova, it: &Site) -> NodeId {
                     }
                 </div>
             }
-            if !kept.is_empty() { <p class:connected-when={signed.opened != Opened::Changed}>{lies(signed)}</p> }
+            if !kept.is_empty() { <p class="connected-when">{lies(signed)}</p> }
             for (origin, what, on) in may.iter(), key = format!("{origin} {what:?}") {
                 <div class="connected-line"><span>{format!("{} may {}", known::site(origin), wishes::may(*what))}</span>
                     {|doc: &mut Document, at| { let (origin, what, on) = (origin.clone(), *what, *on); switch(doc, at, &format!("may-{what:?}-{}", known::site(&origin)), &format!("{} may {}", known::site(&origin), wishes::may(what)), on, move |n| lets(n, &origin, what, !on)) }}

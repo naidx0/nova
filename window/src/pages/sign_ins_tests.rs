@@ -2,6 +2,7 @@
 //! system and Nova's own engine say is said here: no test reaches the keychain or the store of a browser.
 
 use std::path::PathBuf;
+use std::sync::atomic::Ordering::SeqCst;
 use std::sync::mpsc::{Sender, channel};
 
 use nova_pages::Secret;
@@ -175,7 +176,7 @@ fn what_i_kept_or_signed_in_to_since_then_is_mine_and_stays() {
 fn what_i_do_in_another_window_counts_too() {
     let (mut s, _) = begins_with(&["Ada"]);
     has(&mut s, &["bread.example", "shop.example"], &[(DOOR, "ada"), (DOOR, "bob")]);
-    let keys = std::rc::Rc::new(signed::Memory::default());
+    let keys = std::sync::Arc::new(signed::Memory::default());
     web(&mut s.window.nova).signed.logins = Some(nova_pages::Logins::new(keys.clone()));
     opened(&mut s);
     asked(&mut s);
@@ -221,16 +222,16 @@ fn what_the_engine_did_not_let_go_can_be_undone_once_more() {
 
 /// A key store that says no for a while.
 #[derive(Default)]
-struct Shut(signed::Memory, std::cell::Cell<bool>);
+struct Shut(signed::Memory, std::sync::atomic::AtomicBool);
 impl nova_pages::Keys for Shut {
     fn read(&self, of: &str) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>, String> {
         self.0.read(of)
     }
     fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
-        if self.1.get() { Err("The keychain is locked.".into()) } else { self.0.write(of, bytes) }
+        if self.1.load(SeqCst) { Err("The keychain is locked.".into()) } else { self.0.write(of, bytes) }
     }
     fn remove(&self, of: &str) -> Result<(), String> {
-        if self.1.get() { Err("The keychain is locked.".into()) } else { self.0.remove(of) }
+        if self.1.load(SeqCst) { Err("The keychain is locked.".into()) } else { self.0.remove(of) }
     }
 }
 
@@ -238,7 +239,7 @@ impl nova_pages::Keys for Shut {
 #[test]
 fn an_undo_that_did_not_work_can_be_pressed_again() {
     let (mut s, _) = begins_with(&["Ada"]);
-    let keys = std::rc::Rc::new(Shut::default());
+    let keys = std::sync::Arc::new(Shut::default());
     web(&mut s.window.nova).signed.logins = Some(nova_pages::Logins::new(keys.clone()));
     has(&mut s, &["shop.example"], &[(DOOR, "ada"), ("https://news.example", "ada")]);
     opened(&mut s);
@@ -248,13 +249,13 @@ fn an_undo_that_did_not_work_can_be_pressed_again() {
     s.key(Key::Escape, PLAIN);
     s.run(600.0);
     general(&mut s);
-    keys.1.set(true);
+    keys.1.store(true, SeqCst);
     undone(&mut s);
     let logins = signed::logins(&mut s.window.nova);
     let there = |of: &str| logins.names(of).unwrap().len();
     assert_eq!((there(DOOR), there("https://news.example")), (1, 1));
     assert!(s.text().contains("The keychain is locked."), "{}", s.text());
-    keys.1.set(false);
+    keys.1.store(false, SeqCst);
     undone(&mut s);
     assert_eq!((there(DOOR), there("https://news.example")), (0, 0));
     assert!(s.all("#undo-sign-ins").is_empty(), "nothing is left to undo");

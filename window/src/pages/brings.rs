@@ -197,7 +197,7 @@ fn comes_in(nova: &mut Nova, file: Option<PathBuf>, it: Brought, yes: Yes) {
         return yes.ends(nova, Ok(()));
     };
     let many = all.len();
-    signed::seals(nova, move |n, opened| match opened.and_then(|()| signed::logins(n).keep_all(all)) {
+    signed::seals(nova, false, move |n, opened| match opened.and_then(|()| signed::logins(n).keep_all(all)) {
         Err(why) => yes.ends(n, Err(why)),
         Ok((new, lost)) => {
             signed::doors(n, &new);

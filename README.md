@@ -79,7 +79,7 @@ Without a valid snapshot, Nova keeps using your custom `window/comparison.csv` i
 
 ## Your data
 
-Nova has no server of its own that sees your work, and it sends no usage data. Your sessions lie in a folder on your computer, passwords in the store of your system. What you write to an agent goes to the maker of that agent, as it does without Nova. Nova asks GitHub whether there is a new version.
+Nova has no server of its own that sees your work, and it sends no usage data. Your sessions lie in a folder on your computer, passwords in the store of your system. Where Windows Hello or Touch ID is set up, they are locked with it and open until the computer locks or sleeps, or Nova ends. Save the recovery code that Nova offers under Websites: it opens them on the same computer after Windows Hello was reset, or when Touch ID no longer does. What you write to an agent goes to the maker of that agent, as it does without Nova. Nova asks GitHub whether there is a new version.
 
 To take Nova off, open Settings, General, Computers, More, and choose "Take Nova off this computer".
 

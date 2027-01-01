@@ -1,6 +1,7 @@
 //! Pages without a screen, so without the engine that draws them: what the window does with keys, words and what a page
 //! says of itself.
 
+use std::sync::atomic::Ordering::SeqCst;
 use std::time::{Duration, Instant};
 
 use nova_desk::{Command, Hold, Onto, Side, SignIns, Strip, View};
@@ -261,7 +262,7 @@ fn keyboard(s: &Screen) -> Option<ThingId> {
 }
 
 /// What the engine was asked to do with pages, of one kind.
-fn did(s: &Screen, kind: &str) -> Vec<(ThingId, String)> {
+pub(super) fn did(s: &Screen, kind: &str) -> Vec<(ThingId, String)> {
     let all = seen(&s.window.nova).did.iter();
     all.filter_map(|(at, what)| Some((*at, what.strip_prefix(kind)?.to_owned()))).collect()
 }
@@ -2265,13 +2266,13 @@ fn whose_page_fills_the_screen_stands_there_for_three_seconds() {
 
 // Where one is signed in.
 
-const DOOR: &str = "https://shop.example";
+pub(super) const DOOR: &str = "https://shop.example";
 
 fn offers(s: &mut Screen, name: &str) {
     says(s, News::Offers(Some(Offer { origin: DOOR.into(), name: name.into(), other: false })));
 }
 
-fn signed(s: &mut Screen) {
+pub(super) fn signed(s: &mut Screen) {
     says(
         s,
         News::Signed {
@@ -2282,7 +2283,7 @@ fn signed(s: &mut Screen) {
     );
 }
 
-fn forms(s: &mut Screen, names: &[&str]) {
+pub(super) fn forms(s: &mut Screen, names: &[&str]) {
     says(s, News::SignIn(Some(Form { origin: DOOR.into(), names: names.iter().map(|n| (*n).to_owned()).collect() })));
 }
 
@@ -2926,7 +2927,7 @@ fn a_site_has_a_row_in_connections_with_everything_in_it() {
 }
 
 /// Connections, with the websites opened.
-fn websites(s: &mut Screen) {
+pub(super) fn websites(s: &mut Screen) {
     s.press("#connections");
     s.run(64.0);
     if s.all(".plug-sites").is_empty() {
@@ -3121,7 +3122,7 @@ fn what_cannot_be_kept_is_said_in_the_same_place_and_nothing_came() {
     s.run(300.0);
     s.press("#yes");
     s.until("it says why", |s| !s.all("#yes-close").is_empty());
-    assert!(s.says(".yes-title").contains("nothing was kept"), "{}", s.says(".yes-title"));
+    assert!(s.says(".yes-title").contains("nothing was saved"), "{}", s.says(".yes-title"));
     assert!(s.all("#yes, #yes-no, #yes-along").is_empty());
     assert!(file.exists() && !seen(&s.window.nova).known.is_marked("https://bread.example/"));
     s.press("#yes-close");
@@ -3496,7 +3497,7 @@ fn the_menu_of_bring_over_stays_within_the_page() {
 fn how_long_the_window_is_busy_with_what_comes_over() {
     use nova_pages::others::{Login, Page};
     let data = tempfile::tempdir().unwrap();
-    let all = nova_pages::Logins::new(std::rc::Rc::new(nova_pages::SystemKeys::new("nova.test.v1", data.path())));
+    let all = nova_pages::Logins::new(std::sync::Arc::new(nova_pages::SystemKeys::new("nova.test.v1", data.path())));
     all.opens(b"what Hello signs for me", &[]).unwrap();
     let timed = |does: &mut dyn FnMut()| {
         let at = std::time::Instant::now();
@@ -3848,7 +3849,7 @@ impl Keys for Narrow {
 fn a_file_stays_while_it_has_a_password_that_did_not_fit() {
     let mut s = Screen::new();
     page(&mut s);
-    web(&mut s.window.nova).signed.logins = Some(Logins::new(std::rc::Rc::new(Narrow::default())));
+    web(&mut s.window.nova).signed.logins = Some(Logins::new(std::sync::Arc::new(Narrow::default())));
     s.press("#connections");
     let words = "url,username,password\nhttps://a.example/,ada,word\nhttps://many.example/,ada,word\n";
     let file = brings(&mut s, words);
@@ -3861,11 +3862,17 @@ fn a_file_stays_while_it_has_a_password_that_did_not_fit() {
     assert!(kept(&mut s, "https://many.example").is_empty());
 }
 
-fn hello(s: &mut Screen, says: impl IntoIterator<Item = Hello>) {
+pub(super) fn hello(s: &mut Screen, says: impl IntoIterator<Item = Hello>) {
     super::web(&mut s.window.nova).signed.hello.0.extend(says);
 }
 
-fn me() -> Hello {
+/// What lay open is locked, and all of them are counted.
+pub fn settles(s: &mut Screen) {
+    s.until("they are counted", |s| seen(&s.window.nova).locks.is_done());
+    s.run(64.0);
+}
+
+pub(super) fn me() -> Hello {
     Hello::Signed(zeroize::Zeroizing::new(b"what Hello signs for me".to_vec()))
 }
 
@@ -3901,13 +3908,13 @@ fn hello_is_asked_at_the_first_filling_in_and_not_again() {
 
 /// Its store takes everything but the lock with which passwords are sealed.
 #[derive(Default)]
-struct NoLock(super::signed::Memory, std::cell::Cell<bool>);
+struct NoLock(super::signed::Memory, std::sync::atomic::AtomicBool);
 impl Keys for NoLock {
     fn read(&self, of: &str) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>, String> {
         self.0.read(of)
     }
     fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
-        if of == "lock" && !self.1.get() { Err("The store is busy.".into()) } else { self.0.write(of, bytes) }
+        if of == "vault" && !self.1.load(SeqCst) { Err("The store is busy.".into()) } else { self.0.write(of, bytes) }
     }
     fn remove(&self, of: &str) -> Result<(), String> {
         self.0.remove(of)
@@ -3919,7 +3926,7 @@ impl Keys for NoLock {
 fn nothing_is_kept_when_what_seals_it_could_not_be_written() {
     let mut s = Screen::new();
     page(&mut s);
-    let keys = std::rc::Rc::new(NoLock::default());
+    let keys = std::sync::Arc::new(NoLock::default());
     web(&mut s.window.nova).signed.logins = Some(Logins::new(keys.clone()));
     s.press("#connections");
     hello(&mut s, [me(), me()]);
@@ -3933,7 +3940,7 @@ fn nothing_is_kept_when_what_seals_it_could_not_be_written() {
     s.press("#yes-close");
     s.run(300.0);
     // The next time it works, and it is sealed.
-    keys.1.set(true);
+    keys.1.store(true, SeqCst);
     brings(&mut s, words);
     says_yes(&mut s);
     let kept = keys.read("https://shop.example").unwrap().expect("it is kept");
@@ -3954,15 +3961,17 @@ fn without_hello_it_is_as_before_and_the_row_says_so() {
         assert_eq!(after(&s), (1, n), "it is not looked for each time");
     }
     assert!(!all.can_seal() && s.window.nova.note().is_none());
-    let says = row(&mut s);
-    assert_eq!(
-        says.contains(&format!("open to any program that runs as you, because {HELLO} is not set up")),
-        cfg!(any(windows, target_os = "macos")),
-        "{says}"
-    );
+    assert!(row(&mut s).contains(", not locked."));
+    settles(&mut s);
+    let says = s.says(".site-says");
+    assert!(says.contains("to lock your saved passwords. Until then, other programs on this"), "{says}");
+    assert!(!says.contains("Touch ID"), "a Mac without a password is not helped by that");
+    s.press("#sets-up-hello");
+    let page = if cfg!(target_os = "macos") { "x-apple.systempreferences:" } else { "ms-settings:signinoptions" };
+    assert!(s.window.nova.went.last().is_some_and(|it| it.starts_with(page)), "{:?}", s.window.nova.went);
 }
 
-fn row(s: &mut Screen) -> String {
+pub(super) fn row(s: &mut Screen) -> String {
     websites(s);
     s.run(64.0);
     s.press("[id='site-shop.example'] .plug-entry");
@@ -3982,7 +3991,9 @@ fn a_hello_that_cannot_seal_is_not_said_to_be_missing() {
         assert_eq!(after(&s), (1, n), "it is filled in, and nobody is asked for nothing again");
     }
     let says = row(&mut s);
-    assert!(says.contains(&format!("because this {HELLO} cannot seal them")) && !says.contains("not set up"), "{says}");
+    assert!(says.contains(", not locked."), "{says}");
+    settles(&mut s);
+    assert_eq!(s.says(".site-says"), format!("This {HELLO} can't lock your saved passwords."));
 }
 
 /// How far down the words go that lie over the page.
@@ -3994,11 +4005,18 @@ fn ends(s: &mut Screen) -> f32 {
 /// My Hello is the same, and still the half that seals is not ours.
 #[test]
 fn a_changed_lock_is_said_in_the_note_and_in_the_row() {
-    let keys = std::rc::Rc::new(super::signed::Memory::default());
+    let keys = std::sync::Arc::new(super::signed::Memory::default());
     let before = Logins::new(keys.clone());
     before.opens(b"what Hello signs for me", &[]).unwrap();
     before.keep(DOOR, "ada", Secret::new("first-word".into())).unwrap();
-    keys.write("lock", &[7; 32]).unwrap();
+    let vault = |keys: &super::signed::Memory| -> serde_json::Value {
+        serde_json::from_slice(&keys.read("vault").unwrap().unwrap()).unwrap()
+    };
+    // The one that somebody else puts there says that it is of my Hello.
+    let (mut mine, theirs) = (vault(&keys), std::sync::Arc::new(super::signed::Memory::default()));
+    Logins::new(theirs.clone()).opens(b"what Hello signs for them", &[]).unwrap();
+    mine["lock"] = vault(&theirs)["lock"].take();
+    keys.write("vault", &serde_json::to_vec(&mine).unwrap()).unwrap();
     let mut s = Screen::new();
     let thing = page(&mut s);
     signed(&mut s);
@@ -4008,7 +4026,7 @@ fn a_changed_lock_is_said_in_the_note_and_in_the_row() {
     s.press(".page-sign .page-way");
     assert_eq!(after(&s), (1, 1));
     let said = s.window.nova.note().unwrap_or_default().to_owned();
-    assert!(said.contains("changed how the passwords are locked") && !said.contains("set up anew"), "{said}");
+    assert!(said.contains("changed how passwords are protected") && !said.contains("reset"), "{said}");
     says(&mut s, News::SignIn(None));
     s.window.nova.tell("Copied.");
     s.run(400.0);
@@ -4025,7 +4043,8 @@ fn a_changed_lock_is_said_in_the_note_and_in_the_row() {
         "seen, and there is more about it"
     );
     s.window.nova.act(|d| d.go(View::Thing(thing)));
-    assert!(row(&mut s).contains("change them at their sites"), "a note goes, and this is to be read again");
+    websites(&mut s);
+    assert!(s.says(".site-says").contains("Change them on their sites"), "a note goes, and this is to be read again");
 }
 
 #[test]
@@ -4036,7 +4055,7 @@ fn only_the_very_first_password_that_is_kept_asks_hello() {
     hello(&mut s, [Hello::Closed, me()]);
     offers(&mut s, "ada");
     s.press(".page-sign .page-does");
-    assert!(it(&s, thing).offer.is_some() && s.window.nova.note().is_some_and(|it| it.contains("nothing was kept")));
+    assert!(it(&s, thing).offer.is_some() && s.window.nova.note().is_some_and(|it| it.contains("nothing was saved")));
     s.press(".page-sign .page-does");
     assert!(it(&s, thing).offer.is_none());
     offers(&mut s, "bob");
@@ -4044,7 +4063,7 @@ fn only_the_very_first_password_that_is_kept_asks_hello() {
     assert_eq!(after(&s).0, 2);
 
     // The next time Nova begins it can seal, and has to ask before it opens. No to a question asks nobody.
-    let keys = std::rc::Rc::new(super::signed::Memory::default());
+    let keys = std::sync::Arc::new(super::signed::Memory::default());
     Logins::new(keys.clone()).opens(b"what Hello signs for me", &[]).unwrap();
     let mut s = Screen::new();
     page(&mut s);
@@ -4059,7 +4078,7 @@ fn only_the_very_first_password_that_is_kept_asks_hello() {
     s.run(64.0);
     let row = "[id='site-shop.example']";
     s.press(&format!("{row} .plug-entry"));
-    assert!(s.says(row).contains(&format!("sealed. {HELLO} opens them")), "{}", s.says(row));
+    assert!(s.says(row).contains(&format!(", locked. {HELLO} opens them")), "{}", s.says(row));
     s.press(&format!("{row} [data-does=anew]"));
     s.types("second-word");
     s.key(Key::Enter, PLAIN);
@@ -4084,12 +4103,7 @@ fn hello_is_asked_again_after_the_computer_was_locked() {
     nova_pages::closes();
     assert_eq!([fills(&mut s), fills(&mut s), fills(&mut s)], [(2, 2), (3, 3), (3, 4)]);
     let says = row(&mut s);
-    assert!(
-        says.contains(&format!(
-            "sealed. {HELLO} opens them until this computer locks, sleeps or turns its screen off."
-        )),
-        "{says}"
-    );
+    assert!(says.contains(&format!(", locked. {HELLO} opens them until this computer locks or sleeps.")), "{says}");
 }
 
 /// Its answer lay there while the computer was locked.
@@ -4111,37 +4125,39 @@ fn a_yes_from_before_the_computer_was_locked_fills_in_nothing() {
     assert!(s.window.nova.note().is_some_and(|it| it.contains("nothing was filled in")));
 }
 
-/// Nobody knows then whether it can be locked. The password was typed, so it is kept.
+/// Nobody knows then whether it can be locked. The password was typed, so it is kept, says how it lies there, and is locked
+/// the next time.
 #[test]
 fn what_is_kept_while_hello_does_not_answer_is_locked_the_next_time() {
     let mut s = Screen::new();
     let thing = page(&mut s);
     signed(&mut s);
+    let keys = std::sync::Arc::new(super::signed::Memory::default());
+    web(&mut s.window.nova).signed.logins = Some(Logins::new(keys.clone()));
+    let holds = |words: &str| String::from_utf8_lossy(&keys.read(DOOR).unwrap().unwrap()).contains(words);
     hello(&mut s, [Hello::NoAnswer]);
     offers(&mut s, "ada");
     s.press(".page-sign .page-does");
     assert!(it(&s, thing).offer.is_none() && s.window.nova.note().is_none(), "{:?}", s.window.nova.note());
-}
-
-/// It was taken away in the settings of the system, so what is new is not locked for what nobody can open.
-#[test]
-fn a_lock_whose_key_is_gone_is_used_no_more() {
-    let keys = std::rc::Rc::new(super::signed::Memory::default());
-    Logins::new(keys.clone()).opens(b"what Hello signed before", &[]).unwrap();
-    let mut s = Screen::new();
-    page(&mut s);
-    signed(&mut s);
-    web(&mut s.window.nova).signed.logins = Some(Logins::new(keys));
-    super::signed::logins(&mut s.window.nova).keep(DOOR, "ada", Secret::new("first-word".into())).unwrap();
+    // The engine would have kept it.
+    let all = super::signed::logins(&mut s.window.nova);
+    all.keep(DOOR, "ada", Secret::new("first-word".into())).unwrap();
     super::signed::doors(&mut s.window.nova, &[(DOOR.into(), "ada".into())]);
-    web(&mut s.window.nova).signed.hello_holds = Some(Some(false));
-    hello(&mut s, [Hello::NotThere]);
     row(&mut s);
     s.press("[id='site-shop.example'] [data-does=anew]");
     s.types("second-word");
+    hello(&mut s, [Hello::NoAnswer]);
     s.key(Key::Enter, PLAIN);
     s.run(64.0);
-    assert!(super::signed::logins(&mut s.window.nova).lies_open(DOOR), "nobody could open it");
+    assert!(holds("second-word"));
+    settles(&mut s);
+    assert!(s.says("[id='site-shop.example']").contains(", not locked."), "{}", s.says("[id='site-shop.example']"));
+    hello(&mut s, [me()]);
+    s.window.nova.act(|d| d.go(View::Thing(thing)));
+    forms(&mut s, &["ada"]);
+    s.press(".page-sign .page-way");
+    settles(&mut s);
+    assert!(holds("sealed") && !holds("second-word"));
 }
 
 /// There was none at the first password. The second one is sealed, and the first with it.
@@ -4150,7 +4166,7 @@ fn a_hello_that_is_set_up_meanwhile_seals_what_is_there_and_what_comes() {
     let mut s = Screen::new();
     page(&mut s);
     signed(&mut s);
-    let keys = std::rc::Rc::new(super::signed::Memory::default());
+    let keys = std::sync::Arc::new(super::signed::Memory::default());
     web(&mut s.window.nova).signed.logins = Some(Logins::new(keys.clone()));
     let holds = |words: &str| String::from_utf8_lossy(&keys.read(DOOR).unwrap().unwrap()).contains(words);
     super::signed::logins(&mut s.window.nova).keep(DOOR, "ada", Secret::new("first-word".into())).unwrap();
@@ -4161,15 +4177,17 @@ fn a_hello_that_is_set_up_meanwhile_seals_what_is_there_and_what_comes() {
     assert_eq!((after(&s), holds("first-word")), ((1, 1), true));
     websites(&mut s);
     let line = format!("Set up {HELLO}");
-    assert_eq!(s.says(".plug-sites").contains(&line), cfg!(windows), "{}", s.says(".plug-sites"));
+    settles(&mut s);
+    assert_eq!(s.says(".plug-sites").contains(&line), !cfg!(target_os = "macos"), "{}", s.says(".plug-sites"));
     row(&mut s);
     s.press("[id='site-shop.example'] [data-does=anew]");
     s.types("second-word");
     s.key(Key::Enter, PLAIN);
     s.run(64.0);
     assert_eq!(after(&s).0, 2, "it is asked again when something is to be kept");
+    settles(&mut s);
     assert!(!holds("first-word") && !holds("second-word") && holds("sealed"));
-    assert!(s.says("[id='site-shop.example']").contains("sealed. "));
+    assert!(s.says("[id='site-shop.example']").contains(", locked. "));
     s.press("[id='site-shop.example'] .plug-entry");
     assert!(!s.says(".plug-sites").contains(&line), "{}", s.says(".plug-sites"));
 }
@@ -4184,30 +4202,35 @@ impl Keys for Tight {
     fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
         if bytes.len() > 400 { Err("No room.".into()) } else { self.0.write(of, bytes) }
     }
+    fn room(&self) -> usize {
+        400
+    }
     fn remove(&self, of: &str) -> Result<(), String> {
         self.0.remove(of)
     }
 }
 
 #[test]
-fn a_site_with_no_room_for_all_of_them_sealed_says_so() {
+fn a_site_that_is_full_goes_on_beside_it_and_all_of_it_is_locked() {
     let mut s = Screen::new();
     page(&mut s);
     signed(&mut s);
-    let all = Logins::new(std::rc::Rc::new(Tight::default()));
+    let all = Logins::new(std::sync::Arc::new(Tight::default()));
     (0..8).for_each(|n| all.keep(DOOR, &format!("ada{n}"), Secret::new("first-word".into())).unwrap());
-    web(&mut s.window.nova).signed.logins = Some(all);
+    web(&mut s.window.nova).signed.logins = Some(all.clone());
     hello(&mut s, [me()]);
     forms(&mut s, &["ada1"]);
     s.press(".page-sign .page-way");
+    settles(&mut s);
     let says = row(&mut s);
-    assert!(says.contains("no room to seal all of them for this site") && !says.contains(", sealed. "), "{says}");
+    assert!(says.contains(", locked. ") && !all.lies_open(DOOR), "{says}");
+    assert_eq!(all.names(DOOR).unwrap().len(), 8);
 }
 
 /// I set Windows up anew, and it has another key.
 #[test]
 fn another_hello_is_said_and_the_new_password_is_kept_with_it() {
-    let keys = std::rc::Rc::new(super::signed::Memory::default());
+    let keys = std::sync::Arc::new(super::signed::Memory::default());
     let before = Logins::new(keys.clone());
     before.opens(b"what Hello signed before", &[]).unwrap();
     before.keep(DOOR, "ada", Secret::new("first-word".into())).unwrap();
@@ -4215,10 +4238,12 @@ fn another_hello_is_said_and_the_new_password_is_kept_with_it() {
     page(&mut s);
     signed(&mut s);
     super::web(&mut s.window.nova).signed.logins = Some(Logins::new(keys));
+    super::signed::doors(&mut s.window.nova, &[(DOOR.into(), "ada".into())]);
     hello(&mut s, [me()]);
     forms(&mut s, &["ada"]);
     s.press(".page-sign .page-way");
-    assert!(s.window.nova.note().is_some_and(|it| it.contains("was set up anew")), "{:?}", s.window.nova.note());
+    settles(&mut s);
+    assert!(s.window.nova.note().is_some_and(|it| it.contains("was reset.")), "{:?}", s.window.nova.note());
     assert_eq!(after(&s), (1, 1), "the engine says what became of this one");
 }
 

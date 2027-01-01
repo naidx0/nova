@@ -177,7 +177,7 @@ fn comes(nova: &mut Nova, from: &'static str, it: SignIns) {
     if it.logins.is_empty() {
         return goes_in(nova, from, it);
     }
-    signed::seals(nova, move |n, opened| match opened {
+    signed::seals(nova, false, move |n, opened| match opened {
         Ok(()) if is_off(n) => {}
         Ok(()) => goes_in(n, from, it),
         Err(why) => ends(n, Is::Wrong(why)),

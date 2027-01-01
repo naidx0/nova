@@ -6,6 +6,7 @@ use std::io::{ErrorKind, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -63,12 +64,18 @@ impl SystemKeys {
             Err(why) if why.kind() == ErrorKind::NotFound => return self.sweeps(since),
             bytes => bytes.map_err(|_| NO_ANSWER)?,
         };
-        if let Some(all) = Self::opens(since, &bytes) {
-            return Ok(all);
+        // Once can be chance: then the chip only had something else to do.
+        for n in 0..3 {
+            std::thread::sleep(Duration::from_millis(150) * n);
+            if let Some(all) = Self::opens(since, &bytes) {
+                return Ok(all);
+            }
         }
         // Of another Mac, when this chip does its work for a new one. It is put aside, for that Mac can still open it.
-        Chip::makes(false).ok_or(NO_ANSWER)?;
-        std::fs::rename(&self.file, self.file.with_extension("other")).map_err(|_| NO_ANSWER)?;
+        Chip::makes(false).and_then(|it| Chip::load(&it, None)?.says()).ok_or(NO_ANSWER)?;
+        let mut names = (1..).map(|n| if n == 1 { "other".into() } else { format!("other-{n}") });
+        let aside = names.find_map(|it| Some(self.file.with_extension(it)).filter(|it| !it.exists()));
+        std::fs::rename(&self.file, aside.ok_or(NO_ANSWER)?).map_err(|_| NO_ANSWER)?;
         Ok(All::default())
     }
 
@@ -221,7 +228,13 @@ mod tests {
         assert_eq!(std::fs::read_to_string(data.path().join("test.other")).unwrap(), other);
         keys.write("https://a.example", b"anew").unwrap();
         assert_eq!(read("https://a.example"), Some(b"anew".to_vec()));
+        // It happens once more, and the first one is not written over.
+        std::fs::write(&file, "nothing").unwrap();
+        assert_eq!(read("https://a.example"), None);
+        let aside = |it: &str| std::fs::read_to_string(data.path().join(it)).unwrap();
+        assert_eq!((aside("test.other"), aside("test.other-2")), (other, "nothing".into()));
     }
+
     #[test]
     fn one_that_the_keychain_did_not_hand_over_says_so_until_it_is_there_anew() {
         let data = tempfile::tempdir().unwrap();

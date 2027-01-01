@@ -114,8 +114,8 @@ pub fn forget(folder: &Path, sites: &str) -> std::result::Result<(), String> {
         away(&nova_keys::SystemKeys::new("nova.road.v1", folder), &slot.to_string())?;
     }
     let sites = nova_keys::SystemKeys::new(sites, folder);
-    // The lock of them last: without it nobody opens what is still there.
-    ["https://", "http://", "lock"].into_iter().try_for_each(|begin| away(&sites, begin))
+    // What opens them last: without it nobody opens what is still there.
+    ["https://", "http://", "lock", "vault"].into_iter().try_for_each(|begin| away(&sites, begin))
 }
 
 #[cfg(not(windows))]

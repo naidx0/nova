@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use nova_pages::*;
@@ -54,31 +55,31 @@ const PASS: &str = "tiger-4711-ada";
 
 /// A key store in memory. The real one is only for the tests below that say so.
 #[derive(Default)]
-struct Pretend(RefCell<BTreeMap<String, Vec<u8>>>);
+struct Pretend(Mutex<BTreeMap<String, Vec<u8>>>);
 
 impl Keys for Pretend {
     fn read(&self, of: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
-        Ok(self.0.borrow().get(of).cloned().map(Zeroizing::new))
+        Ok(self.0.lock().unwrap().get(of).cloned().map(Zeroizing::new))
     }
     fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
-        self.0.borrow_mut().insert(of.into(), bytes.into());
+        self.0.lock().unwrap().insert(of.into(), bytes.into());
         Ok(())
     }
     fn remove(&self, of: &str) -> Result<(), String> {
-        self.0.borrow_mut().remove(of);
+        self.0.lock().unwrap().remove(of);
         Ok(())
     }
 }
 
 struct Here {
     w: World,
-    keys: Rc<Pretend>,
+    keys: Arc<Pretend>,
     logins: Logins,
 }
 
 impl Here {
     fn new(data: &Path) -> Self {
-        let (w, keys) = (World::with_keyboard(data), Rc::new(Pretend::default()));
+        let (w, keys) = (World::with_keyboard(data), Arc::new(Pretend::default()));
         let logins = Logins::new(keys.clone());
         w.pages.logins_in(logins.clone());
         Self { w, keys, logins }
@@ -189,11 +190,11 @@ fn a_sign_in_that_worked_is_offered_and_kept_in_one_entry() {
     h.w.until("the offer", || h.offer(page).is_some());
     assert_eq!(h.offer(page), Some(Offer { origin: h.origin(), name: "ada".into(), other: false }));
     assert_eq!(h.form(page), None, "no form stands there any more");
-    assert!(h.keys.0.borrow().is_empty(), "nothing is kept before the person says so");
+    assert!(h.keys.0.lock().unwrap().is_empty(), "nothing is kept before the person says so");
     h.w.pages.keep(page, true).expect("kept");
     assert_eq!(h.offer(page), None);
     assert_eq!(h.logins.names(&h.origin()).expect("names"), ["ada"]);
-    assert_eq!(h.keys.0.borrow().len(), 1);
+    assert_eq!(h.keys.0.lock().unwrap().len(), 1);
     // The same again is nothing new, and another password is.
     let page = h.door();
     h.signs_in(page, "ada", PASS);
@@ -366,8 +367,9 @@ fn a_form_in_a_frame_is_not_the_pages_own() {
 fn a_sealed_one_is_filled_in_only_after_hello() {
     let (_data, mut h) = here();
     h.keeps("ada");
-    h.logins.opens(b"signed by me", &[h.origin()]).expect("sealed");
-    let lies = |h: &Here| h.keys.0.borrow().values().any(|it| String::from_utf8_lossy(it).contains(PASS));
+    h.logins.opens(b"signed by me", &[h.origin()]).expect("open");
+    h.logins.seals(&[h.origin()]);
+    let lies = |h: &Here| h.keys.0.lock().unwrap().values().any(|it| String::from_utf8_lossy(it).contains(PASS));
     assert!(!lies(&h));
     // Nova begins again.
     let begins = |h: &mut Here| {
@@ -377,7 +379,7 @@ fn a_sealed_one_is_filled_in_only_after_hello() {
     begins(&mut h);
     let page = h.door();
     assert_eq!(h.form(page).map(|f| f.names), Some(vec!["ada".into()]), "who it is one sees before");
-    assert!(h.fills(page, "ada").is_err_and(|why| why.contains(&format!("{HELLO} sealed"))));
+    assert!(h.fills(page, "ada").is_err_and(|why| why.contains(&format!("{HELLO} didn't open it"))));
     h.signs_in(page, "ada", PASS);
     h.w.wait(Duration::from_secs(5));
     assert_eq!(h.offer(page), None, "it is kept, and nobody can say whether it is another");
@@ -389,9 +391,9 @@ fn a_sealed_one_is_filled_in_only_after_hello() {
 
     // Another Hello opens nothing. What it cannot open can be kept again.
     begins(&mut h);
-    assert_eq!(h.logins.opens(b"signed by another", &[h.origin()]), Ok(Opened::Another));
+    assert_eq!(h.logins.opens(b"signed by another", &[h.origin()]), Ok(Opened::Reset));
     let page = h.door();
-    assert!(h.fills(page, "ada").is_err_and(|why| why.contains(&format!("Another {HELLO}"))));
+    assert!(h.fills(page, "ada").is_err_and(|why| why.contains(&format!("{HELLO} was reset"))));
     h.signs_in(page, "ada", PASS);
     h.w.until("the offer", || h.offer(page).is_some());
     assert!(h.offer(page).is_some_and(|o| o.other));
@@ -779,8 +781,8 @@ fn the_real_store_has_one_entry_and_none_afterwards() {
     struct Gone(String, String);
     impl Drop for Gone {
         fn drop(&mut self) {
-            for of in [&*self.1, "lock"] {
-                _ = SystemKeys::new(&self.0, "".as_ref()).remove(of);
+            for of in [self.1.clone(), format!("{} 2", self.1), format!("{} 3", self.1), "vault".into()] {
+                _ = SystemKeys::new(&self.0, "".as_ref()).remove(&of);
             }
         }
     }
@@ -788,7 +790,7 @@ fn the_real_store_has_one_entry_and_none_afterwards() {
     let h = Here::new(data.path());
     let store = format!("nova.sites.test-{}", std::process::id());
     let _gone = Gone(store.clone(), h.origin());
-    let logins = Logins::new(Rc::new(SystemKeys::new(&store, "".as_ref())));
+    let logins = Logins::new(Arc::new(SystemKeys::new(&store, "".as_ref())));
     h.w.pages.logins_in(logins.clone());
     let listed = || {
         let all = std::process::Command::new("cmdkey").arg("/list").output().expect("the system's own tool");
@@ -819,11 +821,22 @@ fn the_real_store_has_one_entry_and_none_afterwards() {
         String::from_utf8_lossy(&bytes).into_owned()
     };
     assert!(raw().contains(PASS));
-    logins.opens(b"signed by me", &[h.origin()]).expect("sealed");
+    logins.opens(b"signed by me", &[h.origin()]).expect("open");
+    logins.seals(&[h.origin()]);
     assert!(!raw().contains(PASS) && !raw().contains("bob-word") && raw().contains("sealed"));
     let page = h.door();
     assert_eq!(h.fills(page, "ada"), Ok(()));
-    logins.forget(&h.origin(), "ada").expect("gone");
-    logins.forget(&h.origin(), "bob").expect("gone");
-    assert!(listed().iter().all(|line| line.contains("lock")), "of a site nothing stays");
+    // More than one entry of it takes.
+    let more: Vec<_> = (0..25).map(|n| format!("somebody{n}@honeyjar.example")).collect();
+    more.iter().for_each(|it| logins.keep(&h.origin(), it, Secret::new("made-up-word".into())).expect("kept"));
+    assert_eq!(logins.names(&h.origin()).expect("names").len(), 27);
+    assert!(listed().iter().any(|line| line.contains(&format!("{} 2", h.origin()))));
+    let next = Logins::new(Arc::new(SystemKeys::new(&store, "".as_ref())));
+    next.opens(b"signed by me", &[]).expect("open");
+    let (open, locked) = (0, 27);
+    assert_eq!(next.seals(&[h.origin()]), Counts { open, locked, stuck: 0 });
+    for it in more.iter().map(|it| &**it).chain(["ada", "bob"]) {
+        logins.forget(&h.origin(), it).expect("gone");
+    }
+    assert!(listed().iter().all(|line| !line.contains(&h.origin())), "of a site nothing stays");
 }

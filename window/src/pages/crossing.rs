@@ -231,7 +231,7 @@ pub fn bring(nova: &mut Nova, road: &str) {
         return;
     }
     // Before anybody goes to the other computer: what comes is sealed at once, and nobody has to come back for that.
-    signed::seals(nova, |n, opened| {
+    signed::seals(nova, true, |n, opened| {
         let its = n.my::<Crossing>();
         its.opens = false;
         let all = its.there.iter_mut().filter_map(|(road, it)| match &mut it.is {

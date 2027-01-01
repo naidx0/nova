@@ -2,6 +2,8 @@
 //! a window of its own, so no test lets it come so far.
 
 use std::ptr::null_mut;
+use std::sync::Arc;
+use std::time::Duration;
 
 use nova_keys::{Chip, Keys};
 use objc2::rc::Retained;
@@ -45,12 +47,25 @@ pub fn hello_there(then: impl FnOnce(Option<bool>) + Send + 'static) {
 }
 
 /// Asks the person. `then` is called on another thread.
-pub fn hello_signs(keys: &dyn Keys, then: impl FnOnce(Hello) + Send + 'static) {
-    let kept = ours(keys);
+pub fn hello_signs(keys: Arc<dyn Keys>, then: impl FnOnce(Hello) + Send + 'static) {
     std::thread::spawn(move || {
+        let kept = ours(&*keys);
         // One that can ask and has no key for it: something is wrong with the key, and the person said nothing.
         let there = if kept.is_none() && there() { None } else { Some(kept.is_some()) };
         then(Hello::of(there, || load(&kept?, true)?.says().map(Hello::Signed)));
+    });
+}
+
+/// Whether the key that signs is still there and of use to this Mac. Asks nobody. None: it cannot be read, or the chip does
+/// nothing at all now. `then` is called on another thread.
+pub fn hello_holds(keys: Arc<dyn Keys>, then: impl FnOnce(Option<bool>) + Send + 'static) {
+    std::thread::spawn(move || {
+        then(match keys.read(OF) {
+            Ok(Some(kept)) if is_ours(&kept) => Some(true),
+            Ok(Some(_)) if !does_its_work() => None,
+            Ok(_) => Some(false),
+            Err(_) => None,
+        });
     });
 }
 
@@ -60,14 +75,48 @@ fn load(from: &[u8], asks: bool) -> Option<Chip> {
     Chip::load(from, Some(unsafe { &*Retained::as_ptr(&person).cast::<CFType>() }))
 }
 
-/// The key that lies there, or a new one. One that does its work without its person was put there by somebody else.
+/// It works here, and not without its person.
+fn is_ours(kept: &[u8]) -> bool {
+    // Once can be chance: then the chip only had something else to do.
+    (0..TRIES).any(|n| {
+        std::thread::sleep(AGAIN * n);
+        load(kept, false).is_some_and(|key| key.says().is_none())
+    })
+}
+
+const TRIES: u32 = 3;
+const AGAIN: Duration = Duration::from_millis(150);
+
+/// The chip makes a key that wants its person, and loads it.
+fn does_its_work() -> bool {
+    Chip::makes(true).is_some_and(|it| load(&it, false).is_some())
+}
+
+/// The key that lies there, or a new one where this chip has no use for that, as on another Mac. It is never written over: it
+/// stays beside the new one. One that does its work without its person was put there by somebody else.
 fn ours(keys: &dyn Keys) -> Option<Zeroizing<Vec<u8>>> {
-    let is_ours = |kept: &Zeroizing<Vec<u8>>| load(kept, false).is_some_and(|key| key.says().is_none());
-    if let Some(kept) = keys.read(OF).ok()?.filter(is_ours) {
-        return Some(kept);
+    let kept = keys.read(OF).ok()?;
+    if let Some(kept) = kept.as_ref().filter(|it| is_ours(it)) {
+        return Some(kept.clone());
     }
     let new = Zeroizing::new(Chip::makes(true)?);
+    // A chip that loads none at all now says nothing of the one that lies there.
+    load(&new, false)?;
+    if let Some(kept) = kept {
+        keys.write(&beside(keys)?, &kept).ok()?;
+    }
     keys.write(OF, &new).ok().map(|()| new)
+}
+
+/// The next free place beside it.
+fn beside(keys: &dyn Keys) -> Option<String> {
+    for n in 2.. {
+        let of = format!("{OF} {n}");
+        if keys.read(&of).ok()?.is_none() {
+            return Some(of);
+        }
+    }
+    None
 }
 
 /// With keys that the chip makes for this test alone. Nobody is asked anything.

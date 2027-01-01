@@ -86,25 +86,24 @@ impl Logins {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
-    use std::cell::RefCell;
     use std::collections::HashMap;
-    use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
 
     use super::*;
 
     #[derive(Default)]
-    struct Memory(RefCell<HashMap<String, Vec<u8>>>);
+    struct Memory(Mutex<HashMap<String, Vec<u8>>>);
 
     impl nova_keys::Keys for Memory {
         fn read(&self, of: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
-            Ok(self.0.borrow().get(of).cloned().map(Zeroizing::new))
+            Ok(self.0.lock().unwrap().get(of).cloned().map(Zeroizing::new))
         }
         fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
-            self.0.borrow_mut().insert(of.into(), bytes.into());
+            self.0.lock().unwrap().insert(of.into(), bytes.into());
             Ok(())
         }
         fn remove(&self, of: &str) -> Result<(), String> {
-            self.0.borrow_mut().remove(of);
+            self.0.lock().unwrap().remove(of);
             Ok(())
         }
     }
@@ -120,7 +119,7 @@ mod tests {
     }
 
     fn with_all() -> Logins {
-        let all = Logins::new(Rc::new(Memory::default()));
+        let all = Logins::new(Arc::new(Memory::default()));
         all.keep_all(ALL.iter().map(|(origin, name, words)| one(origin, name, words)).collect()).unwrap();
         all
     }
@@ -191,7 +190,7 @@ mod tests {
         assert_eq!((missed, plain(&asks.opens(&sealed).unwrap())), (1, ALL[2..].to_vec()));
         assert!(with_all().gives(Asking::new().unwrap().wish(), &some[1..]).is_err(), "an empty piece says nothing");
         // Sealed here by a Hello that nobody asked yet: it stays shut, and goes nowhere either.
-        let keys = Rc::new(Memory::default());
+        let keys = Arc::new(Memory::default());
         let shut = Logins::new(keys.clone());
         shut.opens(b"what Hello signed", &[]).unwrap();
         shut.keep_all(vec![one("https://bread.example", "ada", "made-up-1")]).unwrap();
@@ -230,7 +229,7 @@ mod tests {
     /// Nothing that is here already is written over.
     #[test]
     fn what_came_leaves_what_is_here_as_it_is() {
-        let here = Logins::new(Rc::new(Memory::default()));
+        let here = Logins::new(Arc::new(Memory::default()));
         here.keep("https://bread.example", "ada", Secret::new("my-own".into())).unwrap();
         let asks = Asking::new().unwrap();
         let (sealed, _) = with_all().gives(asks.wish(), &picked(&[0, 1, 2])).unwrap();

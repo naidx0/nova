@@ -57,7 +57,7 @@ use crate::signs::Sites;
 use crate::{Hear, Logins, May, Mouse, News, OUT_OF_SIGHT, Ours, PageId, Place, Profile, Watch};
 use both::{Page, Timer};
 pub use extensions::extends;
-pub use hello::{hello_signs, hello_there};
+pub use hello::{hello_holds, hello_signs, hello_there};
 pub use left::hears as hears_them_go;
 pub use page::Was;
 

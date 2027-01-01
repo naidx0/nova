@@ -31,6 +31,25 @@ pub fn hello_there(then: impl FnOnce(Option<bool>) + Send + 'static) {
     std::thread::spawn(move || then(there()));
 }
 
+/// Whether the key that signs is still there: it goes when Hello is taken away or set up anew. Asks nobody. None: it did not
+/// say. `then` is called on another thread.
+pub fn hello_holds(then: impl FnOnce(Option<bool>) + Send + 'static) {
+    std::thread::spawn(move || {
+        then(match there() {
+            Some(true) => holds(KeyCredentialManager::OpenAsync(NAME).and_then(|it| it.join()?.Status())),
+            it => it,
+        });
+    });
+}
+
+fn holds(key: Result<KeyCredentialStatus>) -> Option<bool> {
+    match key {
+        Ok(KeyCredentialStatus::Success) => Some(true),
+        Ok(KeyCredentialStatus::NotFound) => Some(false),
+        _ => None,
+    }
+}
+
 /// Asks the person. The first time it makes the key as well, and Windows asks twice. `then` is called on another thread.
 pub fn hello_signs(then: impl FnOnce(Hello) + Send + 'static) {
     std::thread::spawn(move || {
@@ -98,6 +117,16 @@ fn comes_in_front() {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    #[test]
+    fn only_a_key_that_windows_says_is_gone_is_gone() {
+        assert_eq!(holds(Ok(KeyCredentialStatus::Success)), Some(true));
+        assert_eq!(holds(Ok(KeyCredentialStatus::NotFound)), Some(false));
+        for it in [KeyCredentialStatus::UnknownError, KeyCredentialStatus::SecurityDeviceLocked] {
+            assert_eq!(holds(Ok(it)), None);
+        }
+        assert_eq!(holds(Err(windows::core::Error::from_hresult(windows::core::HRESULT(-1)))), None);
+    }
 
     /// With keys that Windows makes for this test alone. Nobody is asked anything. With the other padding Windows signs
     /// alike twice too when it is asked this way, but nothing in the signature says that it always will.

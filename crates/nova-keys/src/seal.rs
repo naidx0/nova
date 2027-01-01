@@ -1,5 +1,5 @@
 //! What is kept is sealed. To seal takes one half of a key, and that half lies beside what it sealed. To open takes the
-//! other half, which is made anew out of what Windows Hello signs and is written down nowhere.
+//! other half. That is written down only wrapped: in what Windows Hello signs, or in another thing that only its person has.
 
 use aes_gcm::aead::{Aead, Payload};
 use aes_gcm::{Aes256Gcm, KeyInit};
@@ -79,6 +79,31 @@ impl Lock {
     }
 }
 
+/// By chance, from the system.
+pub fn by_chance(into: &mut [u8]) -> Option<()> {
+    getrandom::fill(into).ok()
+}
+
+/// For what opens a key. Not with a half that anybody can read: only who holds `with` can have made it, so what comes out
+/// is what went in. `of`: as with what is sealed.
+pub fn wraps(with: &[u8], words: &[u8], of: &str) -> Option<Vec<u8>> {
+    let mut once = [0; HALF];
+    getrandom::fill(&mut once).ok()?;
+    let rest = wrapping(with, &once)?.encrypt(&Default::default(), Payload { msg: words, aad: of.as_bytes() }).ok()?;
+    Some([&once[..], &rest].concat())
+}
+
+pub fn unwraps(with: &[u8], wrapped: &[u8], of: &str) -> Option<Zeroizing<Vec<u8>>> {
+    let (once, rest) = wrapped.split_first_chunk::<HALF>()?;
+    let words = wrapping(with, once)?.decrypt(&Default::default(), Payload { msg: rest, aad: of.as_bytes() });
+    words.ok().map(Zeroizing::new)
+}
+
+/// Each time another one, as `seals`.
+fn wrapping(with: &[u8], once: &[u8; HALF]) -> Option<Aes256Gcm> {
+    Aes256Gcm::new_from_slice(&**made(with, &[b"nova.sites.v1 wrap", once])).ok()
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -99,6 +124,23 @@ mod tests {
             std::slice::from_raw_parts(first, HALF)
         };
         assert_eq!(left, [0; HALF]);
+    }
+
+    #[test]
+    fn what_is_wrapped_comes_out_only_with_the_same_and_only_as_it_went_in() {
+        let wrapped = wraps(b"what Hello signed", b"a key", "lock hello").unwrap();
+        assert_eq!(unwraps(b"what Hello signed", &wrapped, "lock hello").unwrap().as_slice(), b"a key");
+        assert!(unwraps(b"what another signed", &wrapped, "lock hello").is_none());
+        assert!(unwraps(b"what Hello signed", &wrapped, "other hello").is_none(), "it was laid beside another lock");
+        assert_ne!(wraps(b"what Hello signed", b"a key", "lock hello").unwrap(), wrapped);
+        for n in 0..wrapped.len() {
+            let mut other = wrapped.clone();
+            other[n] ^= 1;
+            assert!(unwraps(b"what Hello signed", &other, "lock hello").is_none(), "byte {n} was changed");
+        }
+        // Who knows only the half that seals cannot make one.
+        let forged = Key::of(b"what Hello signed").lock().seal(b"a key", "lock hello").unwrap();
+        assert!(unwraps(b"what Hello signed", &forged, "lock hello").is_none());
     }
 
     #[test]

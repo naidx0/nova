@@ -317,7 +317,10 @@
 .plug-entry > :first-child { flex: none; width: 18px; }
 .plug-mark { flex: none; color: var(--words); }
 .site-adds { margin-bottom: 12px; }
-.site-says { margin: 12px 0; }
+.site-says { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 12px 0; }
+.site-says > p { flex: 1 1 240px; }
+.site-says > .act.bare { flex: none; background: var(--under); color: var(--words); }
+.site-says > .act.bare:hover { background: var(--soft-on); }
 .plug-mark.all-on .ico { width: 12px; height: 12px; margin: 3px; color: var(--words3); }
 .plug-what { flex: 1; min-width: 0; }
 .plug-what b { display: block; font: var(--row-still); }

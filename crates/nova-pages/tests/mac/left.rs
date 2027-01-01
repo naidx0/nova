@@ -37,19 +37,16 @@ fn what_was_opened_closes_when_the_mac_says_that_the_person_goes() {
             unsafe { center.post_notification(Some(&CFString::from_str(name)), std::ptr::null(), None, true) };
         }
     };
-    for name in ["com.apple.screenIsLocked", "com.apple.screensaver.didstart"] {
-        assert!(closes(long, tells(name)), "{name}");
+    assert!(closes(long, tells("com.apple.screenIsLocked")));
+    // What the screen shows when nobody is there is no lock.
+    for name in ["com.apple.screenIsUnlocked", "com.apple.screensaver.didstart"] {
+        assert!(!closes(short, tells(name)), "{name}");
     }
-    assert!(!closes(short, tells("com.apple.screenIsUnlocked")));
     // SAFETY: names of the system's.
-    let (goes, back) = unsafe {
+    let (goes, stays) = unsafe {
         (
-            [
-                NSWorkspaceWillSleepNotification,
-                NSWorkspaceScreensDidSleepNotification,
-                NSWorkspaceSessionDidResignActiveNotification,
-            ],
-            NSWorkspaceDidWakeNotification,
+            [NSWorkspaceWillSleepNotification, NSWorkspaceSessionDidResignActiveNotification],
+            [NSWorkspaceDidWakeNotification, NSWorkspaceScreensDidSleepNotification],
         )
     };
     let center = NSWorkspace::sharedWorkspace().notificationCenter();
@@ -57,6 +54,8 @@ fn what_was_opened_closes_when_the_mac_says_that_the_person_goes() {
         // SAFETY: as above, and nothing goes with it.
         assert!(closes(long, || unsafe { center.postNotificationName_object(name, None) }), "{name}");
     }
-    // SAFETY: as above.
-    assert!(!closes(short, || unsafe { center.postNotificationName_object(back, None) }));
+    for name in stays {
+        // SAFETY: as above.
+        assert!(!closes(short, || unsafe { center.postNotificationName_object(name, None) }), "{name}");
+    }
 }

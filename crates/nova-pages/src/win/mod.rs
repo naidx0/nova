@@ -56,7 +56,7 @@ use crate::{
 };
 use both::{Page, Timer};
 pub use extends::extends;
-pub use hello::{hello_goes, hello_signs, hello_there};
+pub use hello::{hello_goes, hello_holds, hello_signs, hello_there};
 pub use left::hears as hears_them_go;
 pub use page::Was;
 

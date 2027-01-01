@@ -566,7 +566,7 @@ fn takes_file(nova: &mut Nova) {
             Ok(all) if all.is_empty() => mine(n).keys = Keys::Wrong("There are no passwords in that file.".into()),
             Ok(all) => {
                 let many = all.len();
-                signed::seals(n, move |n, opened| match opened.and_then(|()| signed::logins(n).keep_all(all)) {
+                signed::seals(n, false, move |n, opened| match opened.and_then(|()| signed::logins(n).keep_all(all)) {
                     Err(why) => mine(n).keys = Keys::Wrong(why),
                     Ok((new, lost)) => {
                         signed::doors(n, &new);

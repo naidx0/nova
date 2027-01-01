@@ -36,6 +36,7 @@ pub mod signins;
 mod signs;
 mod starts;
 mod times;
+mod vault;
 #[cfg(windows)]
 mod win;
 mod zip;
@@ -56,7 +57,7 @@ pub use nova_keys::{Keys, SystemKeys};
 pub use nova_model::{Alone, Undone, origin_of, site_of};
 pub use rests::{Free, Memory, alone};
 pub use shut::{Shut, Small, Told, shut_in};
-pub use signs::{Agents, Form, HELLO, Hello, Logins, Offer, Opened, Secret, closes, closings};
+pub use signs::{Agents, Code, Counts, Form, HELLO, Hello, Logins, Offer, Opened, Secret, closes, closings};
 pub use starts::{Start, scheme};
 pub use times::{Load, Spent};
 pub use uuid::Uuid;

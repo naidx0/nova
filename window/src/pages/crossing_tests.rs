@@ -2,6 +2,7 @@
 //! engine. All sites and passwords are made up, and Windows Hello or Touch ID says what the test says.
 
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use iroh::address_lookup::memory::MemoryLookup;
 use nova_model::passwords::{AskPasswords, Gives, GotPasswords, PasswordsAsk, Sealed, Wish};
@@ -425,7 +426,8 @@ fn offers(a: &mut Screen, b: &mut Screen) -> String {
 fn only_what_is_new_at_the_other_computer_is_offered_again() {
     let mut keys = None;
     let (mut a, mut b) = two_of(|a| keys = Some(shuts(a, &ALL, &[])));
-    let shut = |all: &[&'static str]| *keys.as_ref().unwrap().1.borrow_mut() = (!all.is_empty()).then(|| all.to_vec());
+    let shut =
+        |all: &[&'static str]| *keys.as_ref().unwrap().1.lock().unwrap() = (!all.is_empty()).then(|| all.to_vec());
     shut(&[]);
     b.press(LINE);
     both(&mut a, &mut b, "how many there are", |_, b| b.says(LINE).contains("4 passwords"));
@@ -528,16 +530,16 @@ fn what_came_is_known_also_when_the_desk_could_not_say_meanwhile_what_it_has() {
     let mut keys = None;
     let (mut a, mut b) = two_of(|a| keys = Some(shuts(a, &ALL, &[])));
     let keys = keys.unwrap();
-    let error = keys.1.take();
+    let error = keys.1.lock().unwrap().take();
     b.press(LINE);
     both(&mut a, &mut b, "how many there are", |_, b| b.says(LINE).contains("4 passwords"));
     asks(&mut a, &mut b);
-    *keys.1.borrow_mut() = error;
+    *keys.1.lock().unwrap() = error;
     goes_away(&mut b);
     b.press("#connections");
     b.run(64.0);
     both(&mut a, &mut b, "that it cannot be read", |_, b| !crossing::counts(&b.window.nova));
-    keys.1.take();
+    keys.1.lock().unwrap().take();
     a.press("#yes");
     both(&mut a, &mut b, "they came", |_, b| !crossing::waits(&b.window.nova));
     assert!(has(&mut b, ALL[2].0, ALL[2].1).is_some());
@@ -548,7 +550,7 @@ fn what_came_is_known_also_when_the_desk_could_not_say_meanwhile_what_it_has() {
 #[test]
 fn what_had_no_room_here_stays_on_offer() {
     let (mut a, mut b) = two();
-    web(&mut b.window.nova).signed.logins = Some(Logins::new(Rc::new(Narrow::default())));
+    web(&mut b.window.nova).signed.logins = Some(Logins::new(Arc::new(Narrow::default())));
     asks(&mut a, &mut b);
     come(&mut a, &mut b);
     assert!(b.says(LINE).contains("2 passwords, 2 did not fit"), "{}", b.says(LINE));
@@ -612,14 +614,14 @@ fn a_site_that_could_not_be_read_when_the_others_went_is_still_to_come() {
     let mut keys = None;
     let (mut a, mut b) = two_of(|a| keys = Some(shuts(a, &ALL, &[])));
     let keys = keys.unwrap();
-    keys.1.take();
+    keys.1.lock().unwrap().take();
     b.press(LINE);
     both(&mut a, &mut b, "how many there are", |_, b| b.says(LINE).contains("4 passwords"));
-    *keys.1.borrow_mut() = Some(vec![ALL[2].0]);
+    *keys.1.lock().unwrap() = Some(vec![ALL[2].0]);
     asks(&mut a, &mut b);
     come(&mut a, &mut b);
     assert_eq!(offers(&mut a, &mut b), "", "nobody can read it over there");
-    keys.1.take();
+    keys.1.lock().unwrap().take();
     for _ in 0..2 {
         let says = offers(&mut a, &mut b);
         assert!(says.contains("From Desk: 1 new password"), "{says}");
@@ -820,7 +822,7 @@ impl Keys for Narrow {
 #[test]
 fn a_site_that_the_key_store_does_not_take_keeps_no_other_from_coming() {
     let (mut a, mut b) = two();
-    web(&mut b.window.nova).signed.logins = Some(Logins::new(Rc::new(Narrow::default())));
+    web(&mut b.window.nova).signed.logins = Some(Logins::new(Arc::new(Narrow::default())));
     asks(&mut a, &mut b);
     a.press("#yes");
     both(&mut a, &mut b, "how it ended", |_, b| !b.says(LINE).contains("Say yes on Desk"));
@@ -833,10 +835,10 @@ fn a_site_that_the_key_store_does_not_take_keeps_no_other_from_coming() {
 
 /// A key store that gives an error: for all, or for these places.
 #[derive(Default)]
-struct Shut(signed::Memory, std::cell::RefCell<Option<Vec<&'static str>>>);
+struct Shut(signed::Memory, Mutex<Option<Vec<&'static str>>>);
 impl Keys for Shut {
     fn read(&self, of: &str) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>, String> {
-        let shut = self.1.borrow().as_ref().is_some_and(|it| it.is_empty() || it.contains(&of));
+        let shut = self.1.lock().unwrap().as_ref().is_some_and(|it| it.is_empty() || it.contains(&of));
         if shut { Err("It gave no answer.".into()) } else { self.0.read(of) }
     }
     fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String> {
@@ -847,11 +849,11 @@ impl Keys for Shut {
     }
 }
 
-fn shuts(s: &mut Screen, all: &[(&str, &str, &str)], places: &[&'static str]) -> Rc<Shut> {
-    let keys = Rc::new(Shut::default());
+fn shuts(s: &mut Screen, all: &[(&str, &str, &str)], places: &[&'static str]) -> Arc<Shut> {
+    let keys = Arc::new(Shut::default());
     web(&mut s.window.nova).signed.logins = Some(Logins::new(keys.clone()));
     saves(s, all);
-    *keys.1.borrow_mut() = Some(places.to_vec());
+    *keys.1.lock().unwrap() = Some(places.to_vec());
     keys
 }
 
@@ -867,16 +869,16 @@ fn a_key_store_that_cannot_be_read_is_not_one_without_passwords() {
         assert!(says.contains("The passwords on Desk could not be read") && says.contains("Try again"), "{says}");
     };
     wrong(&b);
-    let opens = keys.1.take();
+    let opens = keys.1.lock().unwrap().take();
     b.press(LINE);
     both(&mut a, &mut b, "how many there are", |_, b| b.says(LINE).contains("4 passwords"));
     // It was well when they were counted, and is not when they are to go.
-    *keys.1.borrow_mut() = opens;
+    *keys.1.lock().unwrap() = opens;
     b.press(LINE);
     both(&mut a, &mut b, "how it ended", |_, b| b.says(LINE).contains("Try again"));
     wrong(&b);
     assert!(a.all("#yes-picks").is_empty() && nothing(&mut b));
-    keys.1.take();
+    keys.1.lock().unwrap().take();
     asks(&mut a, &mut b);
     assert_eq!(a.says("#yes"), "Give 4");
 }
@@ -933,11 +935,11 @@ fn every_window_asks_for_all_that_any_window_kept() {
 }
 
 /// Two large windows of this computer over one key store.
-fn windows() -> (Screen, Screen, Rc<Shut>) {
+fn windows() -> (Screen, Screen, Arc<Shut>) {
     let mut one = Screen::new();
     let mut other = one.second();
     crate::over::larges::there_are(&[&one.window.nova, &other.window.nova]);
-    let keys = Rc::new(Shut::default());
+    let keys = Arc::new(Shut::default());
     let all = Logins::new(keys.clone());
     for s in [&mut one, &mut other] {
         web(&mut s.window.nova).signed.logins = Some(all.clone());
@@ -977,7 +979,7 @@ fn the_name_of_a_site_goes_with_the_last_password_there() {
     signed::forget(&mut other.window.nova, ALL[3].0, "ada");
     hear_each_other(&mut one, &mut other);
     // It cannot be read, so it may be there.
-    *keys.1.borrow_mut() = Some(vec![ALL[2].0]);
+    *keys.1.lock().unwrap() = Some(vec![ALL[2].0]);
     signed::kept_too(&mut other.window.nova, b"[false,[]]");
     for s in [&one, &other] {
         assert_eq!(signed::kept_doors(&s.window.nova), [ALL[2].0]);
@@ -1003,7 +1005,7 @@ fn hello_seals_what_any_window_kept() {
     assert!(open(), "nobody was asked so far");
     hello(&mut other, [opens()]);
     signed::sealing(&mut other.window.nova, |_| ());
-    assert!(!open());
+    other.until("it is locked", |_| !open());
 }
 
 /// Where the passwords come to: whether they can be sealed here is a question to the system. No answer to it is no "there is
@@ -1024,7 +1026,7 @@ fn nothing_is_kept_while_the_system_does_not_say_whether_it_can_seal() {
         b.press(LINE);
         b.run(300.0);
         let says = b.says(LINE);
-        assert!(says.contains("nothing was kept") && says.contains("Try again"), "{before}: {says}");
+        assert!(says.contains("nothing was saved") && says.contains("Try again"), "{before}: {says}");
         assert_eq!(brings(&b), 0, "nobody is asked for what could not be kept");
         hello(&mut b, [opens()]);
         asks(&mut a, &mut b);
@@ -1281,7 +1283,7 @@ fn pictures_of_passwords_that_could_not_be_read() {
     b.shots("unread-1-none-of-them", &SIZES, 400.0);
     b.window.ui.set_viewport(1440.0, 900.0, 2.0);
     b.run(300.0);
-    *keys.1.borrow_mut() = Some(vec!["https://bank.example"]);
+    *keys.1.lock().unwrap() = Some(vec!["https://bank.example"]);
     b.press(LINE);
     both(&mut a, &mut b, "how many there are", |_, b| b.says(LINE).contains("3 passwords"));
     asks(&mut a, &mut b);
