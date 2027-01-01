@@ -4399,8 +4399,7 @@ fn two_are_cleared_with_two_presses_in_one_place() {
 #[test]
 fn clear_counts_also_when_the_line_changes_while_the_button_is_down() {
     let post = tempfile::tempdir().unwrap();
-    let mut s = Screen::new();
-    letters_come(&mut s, post.path());
+    let mut s = with_letters(post.path());
     opens(&mut s);
     s.until("the letters", |s| s.all(".mail-one").len() == 2);
     // The last of them, so that one that comes in moves it.
