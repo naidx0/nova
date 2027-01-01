@@ -1119,7 +1119,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
                 } else {
                 if !settled {
                     <span class="stands">
-                        if busy { <span class="ring-in" exit={signs::GIVES}>{|doc: &mut Document, at| signs::ring(doc, at, false)}</span> }
+                        if busy { <span class="ring-in" exit={signs::GIVES}>{|doc: &mut Document, at| signs::one_of_many(doc, at, false)}</span> }
                         else if let Some(it) = picture { {|doc: &mut Document, at| marks::picture(doc, at, it)} }
                         else { <i:rests class="idle"/> }
                     </span>

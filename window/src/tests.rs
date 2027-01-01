@@ -2029,11 +2029,11 @@ fn twenty_signs(s: &mut Screen) {
     doc.set_style(all, "position: fixed; left: 0; top: 0; width: 900px; height: 40px; z-index: 999; display: flex");
     doc.append(body, all);
     (0..10).for_each(|place| _ = signs::works(doc, all, place));
-    (0..4).for_each(|_| _ = signs::ring(doc, all, false));
+    (0..4).for_each(|_| _ = signs::one_of_many(doc, all, false));
     for does in [nova_desk::Shape::Run, nova_desk::Shape::Write] {
         signs::now(doc, all, does);
     }
-    signs::line(doc, all);
+    signs::over_box(doc, all);
     signs::writes(doc, all);
     (0..2).for_each(|_| _ = signs::face(doc, all, Mood::Works, ("", Form::Soft), 24));
 }
@@ -4384,7 +4384,7 @@ fn what_thirty_at_work_cost() {
                     doc.toggle_class(name, "talk-says", true);
                     crate::clock::shine(doc, Some(name), crate::clock::Light::Words);
                 }
-                "thirty rings" => _ = crate::signs::ring(doc, name, false),
+                "thirty rings" => _ = crate::signs::one_of_many(doc, name, false),
                 "thirty rings and passes" => {
                     ["session", "busy"].into_iter().for_each(|it| doc.toggle_class(name, it, true));
                     let title = doc.create(stencil_ui::Tag::Span);
@@ -4392,7 +4392,7 @@ fn what_thirty_at_work_cost() {
                     doc.append_text(title, "Why the nightly build is slow");
                     doc.append(name, title);
                     crate::clock::passes(doc, Some(title), true);
-                    _ = crate::signs::ring(doc, name, false);
+                    _ = crate::signs::one_of_many(doc, name, false);
                 }
                 _ => {}
             }

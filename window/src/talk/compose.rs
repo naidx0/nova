@@ -599,7 +599,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                                 } else if room {
                                     {|doc: &mut Document, at| marks::draw(doc, at, Sign::Waits, Icon::Waits)}
                                 } else {
-                                    {|doc: &mut Document, at| signs::line(doc, at)}
+                                    {|doc: &mut Document, at| signs::over_box(doc, at)}
                                     <span class="talk-since">{|doc: &mut Document, at| clock::draw(doc, at, since)}</span>
                                 }
                                 // Nobody works at a limit, and that can be so for hours: no second is counted for it.

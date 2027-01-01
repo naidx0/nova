@@ -10051,8 +10051,8 @@ fn a_word_is_chosen_with_the_pointer_and_copied() {
     assert_eq!(value(&s), "halfway", "and one writes on at once");
 }
 
-/// "Above the chat box should probably use line" (31 December). It is one sign whatever the agent does, and the words beside it say
-/// what that is. Before, the cells wrote while the answer came, and turned while the model thought.
+/// "The hexagon rotation thing in list should come above the chatbox" (1 January). It is one sign whatever the agent does, and the
+/// words beside it say what that is. Before, the cells wrote while the answer came, and turned while the model thought.
 #[test]
 fn over_the_box_one_sign_stands_for_all_kinds_of_work() {
     // It thinks for a while first, or a busy machine draws its first picture of it when it writes already.
@@ -10073,7 +10073,7 @@ fn over_the_box_one_sign_stands_for_all_kinds_of_work() {
         }
     }
     assert!(seen.len() > 1, "it did more than one thing: {seen:?}");
-    assert!(seen.iter().all(|(_, (sign, cells))| !cells && *sign == seen[0].1.0), "one line that goes on: {seen:?}");
+    assert!(seen.iter().all(|(_, (sign, cells))| !cells && *sign == seen[0].1.0), "one sign that goes on: {seen:?}");
 }
 
 #[test]

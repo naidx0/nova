@@ -378,9 +378,9 @@ fn after_other_dots_and_another_card_each_sign_is_on_the_screen_once() {
 #[test]
 fn no_sign_is_missing_on_the_screen_while_they_go_to_the_system_and_come_back() {
     let Some(mut it) = Real::new(1.0) else { return };
-    // The one in the tab is nearly as bright all the time. The one in the talk goes from dark to bright by itself.
+    // The one over the box is nearly as bright all the time. The arc in the tab and in the list grows and shrinks by itself.
     let signs = it.places().into_iter().filter(|it| it.1.contains("glyph")).map(|it| it.2);
-    let ends = watches(signs.min_by_key(|it| it[1]).expect("a sign"));
+    let ends = watches(signs.max_by_key(|it| it[1]).expect("a sign"));
     it.lives(1600);
     let (mut turns, mut when) = (0, vec![]);
     // A busy computer needs longer until they are at rest: with twelve tries it was there and back 8 times, and nothing was wrong.
@@ -438,7 +438,8 @@ fn lights(all: &[(f64, f64)]) -> [f64; 3] {
     [sorted[0] / middle, middle, sorted[sorted.len() - 1] / middle]
 }
 
-/// A list over all else with nothing in it but the sign of an agent at work, and room for that to go up and down.
+/// A list over all else with nothing in it but the sign of an agent at work, and room for that to go up and down. It is the one
+/// that is as bright all the time: of the arc one could not tell whether it is missing or only short.
 fn one_in_a_list(s: &mut Screen) {
     let doc = &mut s.window.ui;
     let (body, list, row) = (doc.body(), doc.create(stencil_ui::Tag::Div), doc.create(stencil_ui::Tag::Div));
@@ -448,7 +449,7 @@ fn one_in_a_list(s: &mut Screen) {
     let place = "position: fixed; left: 300px; top: 100px; width: 200px; height: 400px; overflow-y: auto";
     doc.set_style(list, format!("{place}; background: #202020; z-index: 99999"));
     doc.set_style(row, "display: flex; box-sizing: border-box; height: 1200px; padding: 300px 0 0 60px");
-    crate::signs::ring(doc, row, false);
+    crate::signs::over_box(doc, row);
 }
 
 /// The system plays a sign, and the list in which that stands goes on: by itself, and under a hand that turns the wheel. In every

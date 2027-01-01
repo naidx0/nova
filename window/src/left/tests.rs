@@ -1316,9 +1316,9 @@ fn sign_at(s: &mut Screen, [x, y]: [f32; 2]) -> i32 {
 /// "Out of the dot of a session at rest, over into the tick": the ring was there and gone in one picture.
 #[test]
 fn the_ring_comes_out_of_the_dot_and_goes_out_in_its_place() {
-    // The middle, and the cell at the right.
+    // The middle, and a place on the way where the line also stands with less motion.
     const MIDDLE: [f32; 2] = [0.5, 0.5];
-    const RIGHT: [f32; 2] = [0.845, 0.5];
+    const LEFT: [f32; 2] = [0.155, 0.5];
     for calm in [false, true] {
         let mut s = Screen::new();
         s.window.ui.set_viewport(1200.0, 800.0, 2.0);
@@ -1339,11 +1339,16 @@ fn the_ring_comes_out_of_the_dot_and_goes_out_in_its_place() {
             physical: Default::default(),
         });
         s.comes("its ring", |s| !s.all(".session.busy .stands .glyph").is_empty());
-        let (dot, first) = (sign_at(&mut s, MIDDLE), sign_at(&mut s, RIGHT));
+        let (dot, first) = (sign_at(&mut s, MIDDLE), sign_at(&mut s, LEFT));
         assert!(dot > 20, "the middle is there at once: {dot}");
-        assert_eq!(first < 8, !calm, "the others come out of it: {first}, less motion: {calm}");
-        s.run(400.0);
-        assert!(sign_at(&mut s, RIGHT) > 20, "and all of them are there");
+        assert_eq!(first < 8, !calm, "the line comes out of it: {first}, less motion: {calm}");
+        // It runs, so it is not at every place at once: within a round it comes by here.
+        let mut line = 0;
+        for _ in 0..28 {
+            s.run(50.0);
+            line = line.max(sign_at(&mut s, LEFT));
+        }
+        assert!(line > 20, "and the line is there: {line}");
 
         s.goes_on("on");
         s.until("it asks", |s| !s.all(".session.asks .stands .ico").is_empty());

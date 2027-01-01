@@ -15,7 +15,7 @@ use stencil_ui::gfx::Rect;
 use stencil_ui::{Document, NativeHole, NativeLayer, NativeView, NodeId, PaintCx};
 use stencil_window::{Extension, Host};
 
-use super::cells::{COMES, Cells, EARLY, Line, Ring};
+use super::cells::{Arc, COMES, Cells, EARLY, Hexagon};
 use super::gleam::{self, Gleam};
 use super::letters::{self, Letters};
 use super::players::Players;
@@ -226,7 +226,7 @@ impl Looks {
 
 /// It stands still, and asks for no pictures.
 fn rests(doc: &Document, node: NodeId) -> bool {
-    doc.painted::<Ring>(node).is_some_and(|it| it.still) || doc.painted::<Cells>(node).is_some_and(|it| it.still)
+    doc.painted::<Arc>(node).is_some_and(|it| it.still) || doc.painted::<Cells>(node).is_some_and(|it| it.still)
 }
 
 fn ours(doc: &Document, layer: &NativeLayer) -> bool {
@@ -264,10 +264,10 @@ fn looks(doc: &Document, layer: &NativeLayer, later: &[NativeLayer], holes: &[Na
         }
     }
     let now = doc.now;
-    let (what, since) = if let Some(it) = doc.painted::<Ring>(node) {
-        (What::Sign(Plays::Ring, it.ink), -EARLY)
-    } else if let Some(it) = doc.painted::<Line>(node) {
-        (What::Sign(Plays::Line, it.ink), -EARLY)
+    let (what, since) = if let Some(it) = doc.painted::<Arc>(node) {
+        (What::Sign(Plays::Arc, it.ink), -EARLY)
+    } else if let Some(it) = doc.painted::<Hexagon>(node) {
+        (What::Sign(Plays::Hexagon, it.ink), -EARLY)
     } else if let Some(it) = doc.painted::<Dots>(node) {
         (What::Sign(Plays::Dots, it.ink), 0.0)
     } else if let Some(it) = doc.painted::<Cells>(node) {

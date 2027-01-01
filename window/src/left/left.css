@@ -106,7 +106,7 @@
 /* Each line of the list `holds`, so this is for all, and what follows has its own colour. */
 .holds .stands { color: var(--step); }
 .holds .stands .glyph { color: inherit; }
-/* Of the light only one cell is as bright as that. So all of it is no brighter than what turned there. */
+/* The line is as bright as the name beside it, and what it runs on stays far behind both. */
 .holds .stands .ring-in .glyph { color: var(--words); }
 .asks .stands { color: var(--ask); }
 .ready .stands { color: var(--good); }
