@@ -147,20 +147,23 @@ impl Repo {
     }
 
     pub fn open(folder: &Path, git: &Path, home: &Path) -> Result<Self> {
-        let plain = Program::new(git.into(), folder).reads_none();
-        let ask =
-            "rev-parse --path-format=absolute --show-toplevel --absolute-git-dir --git-path objects --git-path index";
-        let ask: Vec<&str> = ask.split(' ').collect();
-        let said = plain.say(&ask, b"", LOOK)?;
-        let answer = String::from_utf8_lossy(&said.out).into_owned();
-        let mut lines = answer.lines().map(PathBuf::from);
-        let (root, git_dir, objects, index) = match (lines.next(), lines.next(), lines.next(), lines.next()) {
-            (Some(root), Some(git_dir), objects, index @ Some(_)) if said.status.success() => {
-                (root, Some(git_dir), objects, index)
+        let finds = || {
+            let plain = Program::new(git.into(), folder).reads_none();
+            let ask = "rev-parse --path-format=absolute --show-toplevel --absolute-git-dir --git-path objects --git-path index";
+            let ask: Vec<&str> = ask.split(' ').collect();
+            let said = plain.say(&ask, b"", LOOK)?;
+            let answer = String::from_utf8_lossy(&said.out).into_owned();
+            let mut lines = answer.lines().map(PathBuf::from);
+            match (lines.next(), lines.next(), lines.next(), lines.next()) {
+                (Some(root), Some(git_dir), objects, index @ Some(_)) if said.status.success() => {
+                    Ok((root, Some(git_dir), objects, index))
+                }
+                _ if said.err.contains("not a git repository") => Ok((folder.to_path_buf(), None, None, None)),
+                _ => no(NoCode::Failed, complaint(&said.err)),
             }
-            _ if said.err.contains("not a git repository") => (folder.to_path_buf(), None, None, None),
-            _ => return no(NoCode::Failed, complaint(&said.err)),
         };
+        let (root, git_dir, objects, index) =
+            if is_in_none(folder) { (folder.to_path_buf(), None, None, None) } else { finds()? };
         let root = files::real(&root).unwrap_or(root);
         // Beside the objects, also for a second checkout.
         let settings = objects.as_ref().and_then(|it| it.parent()).map(|it| it.join("config"));
@@ -839,6 +842,13 @@ impl Repo {
         let bytes = fs::read(&place).ok().filter(|b| b.len() as u64 >= about.len().min(1))?;
         self.mine.name(&["hash-object", "-w", &format!("--path={path}"), "--stdin"], &bytes).ok()
     }
+}
+
+/// Git finds no repository from here: it goes up from folder to folder, by the one name or by the other, and none has a `.git` or is
+/// one itself. So nobody has to ask it.
+fn is_in_none(folder: &Path) -> bool {
+    let none = |it: &Path| it.ancestors().all(|it| !files::has_git(it) && !it.join("HEAD").exists());
+    none(folder) && files::real(folder).is_ok_and(|it| none(&it))
 }
 
 /// What stands in a file of attributes, or that there is none. None: it is no plain small file. A folder can come from anywhere, and
