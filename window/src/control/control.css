@@ -386,6 +386,11 @@
 .device .centre-ways > .act.bare:first-child { margin-left: -10px; }
 /* The dots begin where the words do, and not the room around them. */
 .plug-more .icon.mid:first-child { margin-left: -6px; }
+/* It worked, in the place where the digits stood. */
+.device-came { display: flex; align-items: center; gap: 10px; min-height: 34px; font: var(--name); color: var(--words); animation: appears var(--changes) var(--lands); }
+.device-came .ico { flex: none; color: var(--ok-ink); }
+.shop-others { margin-top: 16px; }
+.shop-others > .act.bare:first-child { margin-left: -10px; }
 .act.device-sure { color: var(--stopped); }
 .device-trouble { padding: 4px 10px; }
 .device .device-trouble { padding: 0; }

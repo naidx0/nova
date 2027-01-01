@@ -73,6 +73,8 @@ impl Area for Page {
         let mine = |show: &Show| match show {
             Show::Plan(it) | Show::Chat(it) => *it == thing,
             Show::Thing(_) | Show::List | Show::Models | Show::Computers => true,
+            // Whether a step at its limit goes on by itself is said there.
+            Show::Control => nova.desk.plan(thing).is_some_and(|it| it.steps.iter().any(|step| step.state.at_limit())),
             _ => false,
         };
         if !news.any(mine) && !news.own::<Plans>() {
@@ -234,7 +236,7 @@ pub fn reads(doc: &mut Document, at: NodeId, words: &str) -> NodeId {
 pub fn sign(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, step: &Step, nth: usize) -> NodeId {
     let far = nova_desk::far(step);
     let who = if step.by == By::Here { Some(thing) } else { step.thing };
-    if far == Far::Works && who.is_some_and(|it| nova.desk.waits_for_plan(it).is_some()) {
+    if far == Far::Limit || far == Far::Works && who.is_some_and(|it| nova.desk.waits_for_plan(it).is_some()) {
         return marks::draw(doc, at, Sign::Limit, Icon::Limit);
     }
     if step.by != By::Here {
@@ -247,6 +249,8 @@ pub fn sign(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, step: &
             Far::Waits => <i class="needs"><i:asks/></i>,
             Far::Done => <i class="pl-tick"><i:check/></i>,
             Far::Stopped => <i class="pl-cross"><i:x/></i>,
+            // Drawn above.
+            Far::Limit => {},
         }</span>
     )
 }
@@ -376,7 +380,7 @@ fn about(doc: &mut Document, at: NodeId, nova: &Nova, it: &Plan, step: &Step, at
         .map(|(nth, one)| (named(step.id, nth, &one), one))
         .collect();
     // The words with the hour in them change at midnight and in the last minute.
-    let plan = step.thing.filter(|_| step.then.is_none()).and_then(|it| nova.desk.waits_for_plan(it));
+    let plan = nova.desk.step_opens(step);
     let says = |doc: &mut Document, at: NodeId, one: &Under| match plan.filter(|_| one.of == "now") {
         Some(plan) => clock::plan_opens(doc, at, plan),
         None => ui!(retain doc, at => <span>{&one.says}</span>),

@@ -45,6 +45,8 @@ use one::One;
 pub use one::report_release;
 pub use place::Here;
 use place::{Begun, Line, Look};
+#[cfg(test)]
+pub use place::tests::here_for_a_test;
 pub use place::{command, data, here, settles, sites};
 use stands::{Does, Say, Small, State};
 

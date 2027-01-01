@@ -18,8 +18,8 @@ const LOOK: Duration = Duration::from_millis(100);
 /// What the windows on this computer hear then. Elsewhere it is a line that broke, as the next engine is there in a moment, and
 /// nobody calls this computer away for that.
 const CHANGES: &str = "Nova finishes its update.";
-/// What every window hears, also those on other computers.
-const STOPPED: &str = "Nova was stopped on this computer. It goes on when somebody starts it there.";
+/// What every window hears. One on another computer puts "there" in place of "on this computer".
+const STOPPED: &str = "Nova was stopped on this computer. Start it again to go on.";
 
 /// Which program lies there. One that was put in the place of another is another one.
 type Which = (PathBuf, u64, Option<SystemTime>);

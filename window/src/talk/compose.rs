@@ -117,7 +117,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
         <div class="dock-in" class:talk-footer={footer} class:no-agent={first.is_some()} class:writes-on={first.as_ref().is_some_and(|it| it.writes())}
             on:pointerdown={move |doc: &mut Document, ev: &mut Event| if !new && !said { float::asks(doc, ev, foot::chooses) }}>
         if first.is_none() && crate::files::kept::of(nova, thing).is_some() { {|doc: &mut Document, at| crate::files::kept::pill(doc, at, nova, thing)} }
-        if let Some(it) = &first { if whole { <div class="minute-whole">{|doc: &mut Document, at| crate::control::whole::card(doc, at, nova)}</div> }
+        if let Some(it) = &first { if whole { <div class="minute-whole">{|doc: &mut Document, at| crate::control::whole::card(doc, at, nova, it.signs())}</div> }
             <div class="minute-ribbon">{|doc: &mut Document, at| crate::control::cards::ribbon(doc, at, nova)}</div>
             <div class="minute">{|doc: &mut Document, at| crate::first::draw(doc, at, nova, thing, it)}</div>
             <div class="minute-kinds">{|doc: &mut Document, at| fresh::kinds(doc, at, nova, thing)}</div> }
@@ -359,7 +359,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
             if nova.desk.nobody(thing) && nova.desk.could(thing).is_none() && !page {
                 <p class="nobody-there">"Sign in to an agent there first"</p>
             }
-            if whole { <div>{|doc: &mut Document, at| crate::control::whole::card(doc, at, nova)}</div> }
+            if whole { <div>{|doc: &mut Document, at| crate::control::whole::card(doc, at, nova, false)}</div> }
             <div id={format!("under-{thing}")}>{|doc: &mut Document, at| fresh::draw(doc, at, nova, thing)}</div>
         }
         </div>

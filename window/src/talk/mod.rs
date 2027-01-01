@@ -181,6 +181,8 @@ const GIVES: f64 = 1.0;
 const FLOATS: f32 = 36.0;
 /// This far from the end a button leads there.
 const FAR: f32 = 120.0;
+/// A line of the talk. With less than that below, nothing of it goes out before the box.
+const UNDER: f32 = 24.0;
 /// A thought of two lines.
 const PLACE: f32 = 52.0;
 /// One line of what a step says.
@@ -1727,6 +1729,7 @@ impl Area for Talk {
         let up = !self.eye.follows.get() || opened.is_some();
         doc.toggle_class(self.at, "looks-up", up && end - y > FAR * part);
         doc.toggle_class(self.at, "before-the-end", up && end - y > part);
+        doc.toggle_class(self.at, "goes-under", up && end - y > UNDER * part);
         // What it did is put away where nobody sees it: over the first row in sight.
         let (thing, first) = (self.thing, doc.visible_items(self.list).start);
         self.stands = None;

@@ -363,6 +363,23 @@ impl Question<'_> {
     pub fn says(&self) -> &str {
         self.answer.as_deref().or(self.yours.as_deref()).unwrap_or("Not answered")
     }
+
+    /// The button that these words are, when it asks for leave: a yes, a no, or what the button itself says. None: they say
+    /// more than that, or it has answers of its own. Whoever shows a box must know that the words were begun for this one.
+    pub fn means(&self, text: &str) -> Option<Answer> {
+        self.wants.as_ref()?;
+        let text = text.trim().to_lowercase().replace('\u{2019}', "'");
+        if self.always.is_some_and(|it| it.to_lowercase() == text) {
+            return Some(Answer::AllowAlways);
+        }
+        let said: Vec<_> = text.split([' ', '\n', ',', '.', '!']).filter(|it| !it.is_empty()).collect();
+        if words::NO.contains(&&*said.join(" ")) {
+            return Some(Answer::Deny);
+        }
+        let yes = said.iter().any(|it| words::YES.contains(it))
+            && said.iter().all(|it| words::YES.contains(it) || words::WITH_YES.contains(it));
+        yes.then_some(Answer::Allow)
+    }
 }
 
 /// How a turn ended. Each has a sign of its own.
