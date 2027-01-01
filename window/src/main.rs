@@ -62,6 +62,8 @@ mod heap;
 mod helpers;
 #[cfg(test)]
 mod hour;
+#[cfg(test)]
+mod hour_agents;
 mod invites;
 #[cfg(test)]
 mod keyboard;
