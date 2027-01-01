@@ -220,9 +220,10 @@ fn what_was_added_at_one_computer_comes_to_the_other_with_one_press_and_goes_aga
     b.run(600.0);
     assert_eq!(b.says("#its-back"), "Take back 6");
     b.press("#its-back");
-    b.until("nothing of it", |s| s.window.nova.desk.plugins.is_empty() && !has(s, "stock"));
+    let gone = |s: &Screen| s.window.nova.desk.plugins.is_empty() && !has(s, "stock") && s.all("#its-back").is_empty();
+    b.until("nothing of it", gone);
     b.run(400.0);
-    assert!(extensions::names(&b.window.nova).is_empty() && b.all("#its-back").is_empty());
+    assert!(extensions::names(&b.window.nova).is_empty() && gone(&b));
     assert_eq!(is(&b, "frame"), "night");
     assert!(has(&b, "tea"), "what was here before stays");
     a.run(16.0);
@@ -264,7 +265,7 @@ fn what_one_leaves_is_not_offered_again_and_can_still_be_chosen() {
     // The press after that takes it back. The second one of a quick double press does not.
     assert_eq!(line(&b).1, ["Take back"]);
     b.press("#over-0");
-    b.until("it is gone", |s| !has(s, "soup"));
+    b.until("it is gone", |s| !has(s, "soup") && line(s).0.is_empty());
     b.run(600.0);
     assert_eq!(line(&b).0, "");
     assert!(b.all(".shop-next").is_empty(), "a head with nothing under it");
@@ -287,7 +288,7 @@ fn what_one_leaves_is_not_offered_again_and_can_still_be_chosen() {
     assert!(!b.all("#yes[disabled]").is_empty() && b.says("#yes-no") == "Cancel");
     b.press("#yes-pick-0-1");
     b.press("#yes");
-    b.until("the stock", |s| has(s, "stock"));
+    b.until("the stock", |s| has(s, "stock") && s.says(".whole-line").contains("stock came over"));
     b.run(400.0);
     assert!(b.says(".whole-line").contains("stock came over") && !has(&b, "soup"));
     a.run(16.0);
@@ -339,11 +340,12 @@ fn what_one_added_oneself_since_stays() {
     b.run(600.0);
     b.press("#its-back");
     b.press("#its-back");
-    b.until("the soup is gone", |s| !has(s, "soup"));
+    let next = |s: &Screen, skill: &str| !has(s, skill) && !s.all("#its-back").is_empty();
+    b.until("the soup is gone", |s| next(s, "soup"));
     b.run(1_000.0);
     assert!(has(&b, "stock"));
     b.press("#its-back");
-    b.until("the stock is gone", |s| !has(s, "stock"));
+    b.until("the stock is gone", |s| next(s, "stock"));
     b.run(1_000.0);
     b.press("#its-back");
     b.run(1_000.0);
