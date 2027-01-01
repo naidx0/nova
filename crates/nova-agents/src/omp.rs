@@ -1357,9 +1357,12 @@ fn came(name: &str, input: &Value, result: &Value, failed: bool, desk: &Desk) ->
         _ => CallState::Done,
     };
     let changes = (tool == Tool::Write && !failed).then(|| changes(name, input, details)).flatten();
-    let inked = if tool == Tool::Run { words::inked(printed) } else { vec![] };
+    let (inked, proven) = match tool {
+        Tool::Run => (words::inked(printed), words::proven(printed, true)),
+        _ => Default::default(),
+    };
     let holds = holds(name, input);
-    Call { out, inked, tool, target, why: why(input), result, state, changes, saw, holds, ..Call::default() }
+    Call { out, inked, tool, target, why: why(input), result, state, changes, saw, holds, proven, ..Call::default() }
 }
 
 /// Where its model writes what a step is for. It takes that out of what the tool gets.

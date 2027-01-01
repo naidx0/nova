@@ -216,9 +216,39 @@ pub const COMMAND_UNSEEN: &str = "Nova cannot see whether your command still run
 pub const NOT_LET: &str = "macOS has not allowed it yet. In System Settings, Privacy & Security, turn on ChatGPT Computer Use \
 under Accessibility and under Screen Recording.";
 
+/// The `result` of a command that looked for tests and found none.
+pub const NO_TESTS: &str = "no tests";
+
+/// What says that a command went well when it is over.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Proven {
+    /// How it ended, as its agent says it.
+    #[default]
+    Exit,
+    /// What it printed counts all its tests, and none of them failed.
+    Count,
+    /// Its agent says that it ended well, and what it printed speaks of an error.
+    Unsure,
+    /// Its agent says that it ended well, and what it printed counts in a way that Nova does not know.
+    Strange,
+    /// Nothing: its agent only says that it is over. Also for what a later Nova wrote.
+    #[serde(other)]
+    Nothing,
+}
+
+impl Proven {
+    pub fn is_exit(&self) -> bool {
+        *self == Self::Exit
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Call {
     pub tool: Tool,
+    /// What says that a command that is over went well.
+    #[serde(default, skip_serializing_if = "Proven::is_exit")]
+    pub proven: Proven,
     /// A path below the workspace folder, a command, an address or what was searched for.
     pub target: String,
     /// What a command is for, in the words of its agent. Empty: it did not say.
@@ -612,6 +642,10 @@ pub struct Ended {
     /// Nothing: none was, the folder is watched by nobody, or an engine from before 0.0.12 ended it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_at: Option<Ms>,
+    /// Whether Nova knows all that its commands changed. `false`: another agent worked in the same folder, or git did not say
+    /// it. Nothing: none ran, or an engine from before asked nobody.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<bool>,
     /// What the same command measured before the first change and after the last one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub numbers: Vec<crate::proof::Measured>,

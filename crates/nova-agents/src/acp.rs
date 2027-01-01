@@ -16,7 +16,8 @@ use crate::{
 };
 use nova_model::health::Used;
 use nova_model::{
-    AgentInfo, Answer, AskKind, Call, CallState, Can, Choice, ModelInfo, Pick, Rights, Slash, Spent, Tool, Wants, Why,
+    AgentInfo, Answer, AskKind, Call, CallState, Can, Choice, ModelInfo, Pick, Proven, Rights, Slash, Spent, Tool,
+    Wants, Why,
 };
 use serde_json::{Value, json};
 use std::{
@@ -1637,7 +1638,16 @@ impl Speaks {
             let unheard = clock && update["will_wake"] != true;
             desk.call(
                 id,
-                Call { state, report_exit, unheard, result, out: words::said(said), inked: words::inked(said), ..call },
+                Call {
+                    state,
+                    report_exit,
+                    unheard,
+                    result,
+                    proven: words::proven(said, exit.is_some()),
+                    out: words::said(said),
+                    inked: words::inked(said),
+                    ..call
+                },
             );
         }
         desk.runs_on(&self.background);
@@ -2067,7 +2077,10 @@ fn describe(call: &Value, desk: &Desk) -> Call {
     };
     let why = purpose(call, &tool, &target);
     let saw = if state == CallState::Done { words::saw(content().map(|part| &part["content"])) } else { String::new() };
-    Call { out, inked, tool, target, why, result, state, changes, saw, titled, ..Call::default() }
+    // Some only say that a command is over.
+    let over = tool == Tool::Run && state == CallState::Done;
+    let proven = if over { words::proven(&printed, exit.is_some()) } else { Proven::default() };
+    Call { out, inked, tool, target, why, result, state, changes, saw, titled, proven, ..Call::default() }
 }
 
 /// What a step is for, when the program says that: Grok beside its command, others as the title of the call. A title that

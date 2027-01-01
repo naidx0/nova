@@ -3390,7 +3390,8 @@ impl Worker {
             pieces.ends();
         }
         if let Some(diary) = t.diary.take() {
-            (ended.wrote, ended.changed_at) = diary.ends().await;
+            let told = diary.ends().await;
+            (ended.wrote, ended.changed_at, ended.seen) = (told.wrote, told.changed_at, told.seen);
         }
         let mut seen: Vec<library::Seen> = vec![];
         let mut rows = None;

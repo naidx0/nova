@@ -42,7 +42,7 @@ use std::{
 pub use straight::Straight;
 pub use talk::holds;
 use tokio::sync::mpsc;
-pub use words::{Away, THEIRS, is_outside, opens_outside, talk_is_gone};
+pub use words::{Away, THEIRS, is_outside, opens_outside, proven, ran, talk_is_gone};
 
 pub type Later<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
