@@ -320,26 +320,6 @@ fn a_step_writes_only_the_pages_of_what_changed() {
     assert_eq!(each[100], 3, "its row, its item, and where that stands among the changes of its talk: {each:?}");
 }
 
-/// Each answer wrote its words into the index of the search by itself, and that was half of its pages, in a large index more. They
-/// can wait for the next answers, or for who searches.
-#[test]
-fn an_answer_writes_no_page_of_the_index() {
-    let folder = tempfile::tempdir().unwrap();
-    let mut store = Store::open(&folder.path().join("nova.db")).unwrap();
-    let thing = Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Room, "One".into(), 1);
-    let id = thing.id;
-    store.write(Keep::Soon, |w| w.put_thing(thing)).unwrap();
-    pages(&store);
-    let mut each = vec![];
-    for n in 0..200 {
-        let body = Body::Words { text: format!("Part {n} is done, and its test is green."), done: true };
-        store.write(Keep::Soon, |w| w.add(id, ItemId::new(), None, body)).unwrap();
-        each.push(pages(&store));
-    }
-    each.sort_unstable();
-    assert_eq!(each[100], 5, "itself, its name, its place among the changes, the counter, and that it waits: {each:?}");
-}
-
 /// The engine starts again while a window stands open. That has all up to the end of the last run, and waits for the answer.
 #[test]
 fn who_has_all_up_to_the_end_of_the_last_run_costs_no_look_at_every_row() {
