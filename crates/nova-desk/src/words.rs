@@ -25,6 +25,8 @@ pub const NEW_THREAD: &str = nova_model::NEW;
 pub const FIRST_SPACE: &str = "Home";
 /// What the code calls that one, so that a folder of the person with the same name is never taken for it.
 pub const NO_PROJECT: &str = "No project";
+/// What it is, where one chooses it.
+pub const OWN_FOLDER: &str = "Nova's own folder";
 /// A session that Nova itself started, in the place of its project.
 pub const WORKER: &str = "Nova worker";
 pub const PLAN: &str = "Plan";
