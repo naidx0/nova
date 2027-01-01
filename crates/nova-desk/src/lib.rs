@@ -3400,9 +3400,10 @@ impl Desk {
     }
 
     /// The card with questions that waits while its agent works on, in which answer that is, which card of it, and the words of
-    /// that answer. Whether it was answered stands `below` it.
+    /// that answer. Whether it was answered stands `below` it. One that the person put aside waits there until they answer it.
     pub fn loose(&self, thing: ThingId) -> Option<(ItemId, usize, &str)> {
-        self.chat(thing).filter(|_| !self.is_nova(thing))?.loose()
+        let chat = self.chat(thing).filter(|_| !self.is_nova(thing))?;
+        chat.loose().or_else(|| self.card_aside(thing, chat))
     }
 
     /// What this thread waits to be told, oldest first. It can be answered with the thread open nowhere. Nothing while
@@ -3425,7 +3426,7 @@ impl Desk {
         let Some(by) = first.map(|it| it.helper) else { return vec![] };
         let all = all.into_iter().filter(|it| it.helper == by && plain(it));
         let all: Vec<_> = all.map(|it| (row::question(it, false), self.would_take(thing, it))).collect();
-        let filled = |it: &Question<'_>| self.in_cards(thing, ItemId(it.id.0)).next().is_some();
+        let filled = |it: &Question<'_>| self.in_cards(thing, ItemId(it.id.0)).any(|it| it.0 == 0);
         if all.len() > 1 || all.iter().any(|it| filled(&it.0)) { all } else { vec![] }
     }
 

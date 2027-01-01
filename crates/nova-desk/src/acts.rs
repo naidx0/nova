@@ -608,6 +608,7 @@ impl Desk {
             return;
         }
         self.keep_tab(View::Thing(thing));
+        self.past_open_cards(thing);
         let pick = self.message_pick(thing);
         let mut behind = None;
         if self.places.holds(View::New(thing)) && !self.rows.contains_key(&thing.0) {
