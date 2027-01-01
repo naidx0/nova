@@ -1199,6 +1199,19 @@ async fn what_one_presses_is_shown_with_rows_too() {
             json!([["Orders", 14, 11, "9, 12, 11, 14"], ["Sent back", 1, null]]),
             "```numbers\ntitle Yesterday\nOrders | 14 | The day before: 11 | 9, 12, 11, 14\nSent back | 1\n```",
         ),
+        // What the person can change, what follows from it, and a sentence with both.
+        (
+            "numbers",
+            "Party",
+            &[],
+            json!([
+                ["Guests", "10 to 60 by 2, *24"],
+                ["*Together", "Guests * \u{20ac}45"],
+                ["With {Guests} it is {Together}."],
+                ["Or {a head | \u{20ac}30 to \u{20ac}60, *45}."]
+            ]),
+            "```numbers\ntitle Party\nGuests | 10 to 60 by 2, *24\n*Together | Guests * \u{20ac}45\nWith {Guests} it is {Together}.\nOr {a head | \u{20ac}30 to \u{20ac}60, *45}.\n```",
+        ),
         (
             "steps",
             "",
@@ -1229,6 +1242,19 @@ async fn what_one_presses_is_shown_with_rows_too() {
         assert!(said.len() == 1 && said[0].starts_with("No: ") && said[0].contains(says), "{said:?}");
     }
     assert_eq!(p.w.words(one).len(), words + many, "none of them is shown");
+}
+
+/// What an agent reads about numbers that a person may change is something that Nova reads itself.
+#[tokio::test]
+async fn the_example_of_numbers_that_one_can_change_can_be_changed() {
+    let mut p = Place::new();
+    let space = p.project("shop").await;
+    let one = p.thread(space, "Party").await;
+    let said = p.does(one, &tool("show", json!({"as": "numbers"}))).await;
+    let sums = nova_model::sums::Sums::of(&said[0]);
+    assert_eq!(sums.free().count(), 1, "{said:?}");
+    let now = sums.reckon(|_| None);
+    assert!(now.iter().all(|it| it.is_finite()) && now.len() > 5, "{now:?}");
 }
 
 #[tokio::test]
@@ -1364,9 +1390,9 @@ async fn nova_tells_a_running_thread_something_once_also_over_a_kill() {
     assert_eq!((p.w.ends(search).len(), by_nova(&p)), (0, 1));
     assert_eq!(p.did(nova), [(What::Told, Some(search), "Speed up the search".into())]);
     p.kill().await;
-    p.w.until("rest", |w| !w.busy(search)).await;
+    p.w.ended(search, 2).await;
     p.w.wait(200).await;
-    assert_eq!((by_nova(&p), p.w.ends(search), p.said(other).len()), (1, vec![Why::CutOff], 0));
+    assert_eq!((by_nova(&p), p.w.ends(search), p.said(other).len()), (1, vec![Why::CutOff, Why::Done], 0));
 }
 
 /// Agents do not have to ask for it: whoever is at work reads the words of another one now, not when it is done.
@@ -3240,7 +3266,7 @@ async fn an_agent_that_looks_for_a_part_of_nova_hears_which_tool_it_is() {
         ("inbox", "`inbox` with words"),
         ("routine", "`settings` with what"),
         ("plan", "`plan` with a title"),
-        ("settings", "Settings, General"),
+        ("settings", "Settings, General, Agents"),
         ("permissions", "What agents may do"),
         ("window", "`borrow` asks"),
     ] {
@@ -3335,11 +3361,20 @@ async fn a_program_on_a_page_is_not_done_again_after_the_engine_was_killed() {
     p.w.send(Up::Pages(vec![page]));
     p.w.say(one, &tool("run", json!({"page": short(page.0), "program": "press(1)"}))).await;
     p.w.until("the program", |w| w.pages.len() == 1).await;
+    // The program goes another way than the line that names the step, and may be there first. Of its own tools Nova shows none.
+    let db = rusqlite::Connection::open(p.folder.path().join("nova.db")).unwrap();
+    db.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+    let steps = "SELECT count(*) FROM kept WHERE kind = 'uses-of-nova'";
+    p.w.until("the step", |_| db.query_row(steps, [], |it| it.get::<_, i64>(0)).unwrap() == 1).await;
+    drop(db);
     p.kill().await;
     p.w.send(Up::Pages(vec![page]));
-    p.w.ended(one, 2).await;
+    // It goes on by itself, and hears that nobody knows what came of this step.
+    p.w.ended(one, 3).await;
     p.w.wait(1_000).await;
-    assert_eq!((p.w.pages.len(), p.w.ends(one).last()), (1, Some(&Why::CutOff)));
+    assert_eq!((p.w.pages.len(), &p.w.ends(one)[1..]), (1, &[Why::CutOff, Why::Done][..]));
+    let heard = told(p.folder.path()).into_iter().rfind(|l| l.starts_with("say Nova ended in the middle")).unwrap();
+    assert!(heard.contains("This had no answer yet: / <data") && heard.contains("nova run"), "{heard}");
     p.w.assert_closed(one);
     // Said again by the person it is another press, and it goes out.
     p.w.say(one, &tool("run", json!({"page": short(page.0), "program": "press(2)"}))).await;

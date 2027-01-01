@@ -308,6 +308,10 @@ impl Tree {
     /// Pulls every edge no further than what stands at its sides needs, from the whole `room` on.
     fn make_room(&mut self, room: f32, needs: impl Fn(&Pane) -> f32 + Copy) {
         let Self::Split { down, share, parts, .. } = self else { return };
+        // Those before it need all there is.
+        if room <= 0.0 {
+            return;
+        }
         let mut rooms = [room, room];
         if !*down && !parts.iter().any(Self::is_hidden) {
             let (least, most) = (parts[0].least(needs) / room, 1.0 - parts[1].least(needs) / room);

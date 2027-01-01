@@ -1097,7 +1097,7 @@ fn the_settings_open_the_list_of_the_box_for_new_sessions() {
         s.key(Key::Escape, Modifiers::default());
         s.run(400.0);
 
-        s.general();
+        s.sheet("agents");
         s.until("the line", |s| !s.all("#begins-with").is_empty());
         assert_eq!(s.says("#begins-with"), "Opus 5.6High", "{wide}");
         assert!(s.all("#default-model").is_empty(), "{wide}: one choice, and not first an agent and then a model");
@@ -1204,7 +1204,7 @@ fn opens_for_new(s: &mut Screen) {
 fn in_the_settings_the_list_adds_an_agent_too() {
     let mut s = screen(lacking);
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
-    s.general();
+    s.sheet("agents");
     s.until("the line", |s| !s.all("#begins-with").is_empty());
     opens_for_new(&mut s);
     s.press(".models-add");
@@ -1425,7 +1425,7 @@ fn pictures_of_the_one_list_in_the_box_and_in_the_settings() {
             s.shot(&format!("57-{look}-{wide}-box"));
             s.key(Key::Escape, Modifiers::default());
             s.run(400.0);
-            s.general();
+            s.sheet("agents");
             s.until("the line", |s| !s.all("#begins-with").is_empty());
             opens_for_new(&mut s);
             s.shot(&format!("59-{look}-{wide}-list"));

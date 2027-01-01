@@ -399,6 +399,16 @@ fn the_whole_request_can_fail_and_says_so() {
     assert!(matches!(two.app.desk.carrying().unwrap().is, Is::No(_)), "there is nobody to ask");
 }
 
+/// The engine here makes its line anew, as when a new Nova begins. It is asked all the same, and answers when it is back.
+#[test]
+fn a_look_while_the_line_is_made_anew_waits_for_it() {
+    let mut two = Two::new();
+    let (home, road) = (two.app.road(MAC), two.app.road(1));
+    two.app.desk.hear(&home, nova_model::Down::Bye { words: nova_model::COMING.into() });
+    two.app.desk.carry_from(&road, fits());
+    assert_eq!(two.app.desk.carrying().unwrap().is, Is::Looks);
+}
+
 /// The other computer, or a room of somebody else, is never this one, and an unknown road asks nobody.
 #[test]
 fn only_from_another_own_computer() {

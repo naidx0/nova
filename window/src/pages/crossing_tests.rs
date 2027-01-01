@@ -361,6 +361,22 @@ fn a_question_goes_with_the_engine_that_asked_it_and_nobody_said_no() {
     assert!(said(&s).is_empty(), "{:?}", said(&s));
 }
 
+/// Its line broke for a moment and is made anew. What that computer has stays in sight, so that nothing jumps under the
+/// pointer. Once it is away it has no line there.
+#[test]
+fn what_a_computer_has_stays_in_sight_while_its_line_is_made_anew() {
+    let (_a, b) = two();
+    let mut b = alone(b);
+    let own = b.window.nova.desk.own_computers().into_iter();
+    let there = own.filter_map(|(_, it)| it.road.map(str::to_owned)).find(|it| *it != HERE).expect("the Desk");
+    let says = |s: &Screen| crossing::lines(&s.window.nova).into_iter().map(|it| it.says).collect::<Vec<_>>();
+    assert_eq!(says(&b), ["4 passwords"]);
+    b.window.nova.hear(&there, vec![Down::Bye { words: nova_model::COMING.into() }]);
+    assert_eq!(says(&b), ["4 passwords"], "its line is made anew");
+    b.window.nova.hear(&there, vec![Down::Bye { words: nova_model::AWAY.into() }]);
+    assert_eq!(says(&b), [""; 0], "it is away");
+}
+
 /// The engine did not say yet that it took them, and the next computer asks. Each has its own end.
 #[test]
 fn what_went_comes_to_its_end_while_the_next_one_asks() {

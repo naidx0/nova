@@ -5,7 +5,7 @@ use nova_model::{
     Get, Ms, ThingId,
     brain::LETTERS,
     health::{Amount, Span, Spending, Theirs, Untold, Used, Whose},
-    of_account, prices,
+    model_name, of_account, prices,
 };
 use std::{cmp::Reverse, collections::BTreeMap};
 
@@ -697,8 +697,12 @@ pub(crate) fn plan_name(agent: &str, plan: &str) -> String {
     [pays(agent), &words::paid_plan(plan)].join(" ").trim().to_owned()
 }
 
-/// The same plan, seen from two computers: it begins anew at the same moments.
+/// The same plan, seen from two computers: that of one account. Where one of them does not say whose it is, it is the same
+/// when it begins anew at the same moments.
 fn same_plan(a: &Used, b: &Used) -> bool {
+    if let Some((of, its)) = a.of.zip(b.of) {
+        return a.agent == b.agent && of == its;
+    }
     let of = |all: &Used, like: &Span| {
         all.spans.iter().find(|it| (it.minutes, &it.model) == (like.minutes, &like.model)).and_then(|it| it.until)
     };
@@ -750,42 +754,12 @@ fn calendar(day: i64) -> (i64, i64, i64) {
     (of_year - (153 * month + 2) / 5 + 1, month, era * 400 + year + i64::from(month >= 10))
 }
 
-/// A model that no list has a name for, by its id: "claude-opus-5-6[1m]" is "Opus 5.6", "gpt-6.2-sol" is "GPT-6.2 Sol".
-pub(crate) fn model_name(id: &str) -> String {
-    let id = id.split('[').next().unwrap_or(id);
-    let id = id.rsplit('/').next().unwrap_or(id);
-    let id = id.strip_prefix("claude-").unwrap_or(id);
-    let number = |it: &str| it.starts_with(|c: char| c.is_ascii_digit());
-    let mut name = String::new();
-    let mut before = "";
-    for part in id.split('-').filter(|it| !(it.len() == 8 && it.bytes().all(|b| b.is_ascii_digit()))) {
-        let between = match before {
-            "" => "",
-            "gpt" => "-",
-            it if number(it) && number(part) => ".",
-            _ => " ",
-        };
-        name.push_str(between);
-        name.push_str(&if part == "gpt" { "GPT".into() } else { words::capital(part) });
-        before = part;
-    }
-    name
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn names_and_days_are_short_and_right() {
-        for (id, says) in [
-            ("claude-opus-5-6[1m]", "Opus 5.6"),
-            ("claude-haiku-5-5-20260801", "Haiku 5.5"),
-            ("gpt-6.2-sol", "GPT-6.2 Sol"),
-            ("ollama/qwen4", "Qwen4"),
-        ] {
-            assert_eq!(model_name(id), says);
-        }
+    fn days_are_short_and_right() {
         for (day, says) in [(0, "1 January"), (20_445, "23 December"), (19_782, "29 February"), (19_783, "1 March")] {
             assert_eq!(date(day), says);
         }

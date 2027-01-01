@@ -10,7 +10,7 @@ struct Can {
     says: &'static str,
 }
 
-const ALL: [Can; 16] = [
+const ALL: [Can; 17] = [
     CANVAS,
     Can {
         words: "model effort quota",
@@ -45,7 +45,7 @@ const ALL: [Can; 16] = [
     Can {
         words: "settings setting preferences permission permissions allow allowed",
         tool: "settings",
-        says: "Settings: `settings` without anything lists them, and changes one when the person asks. What agents may do: the person opens Settings, General, \"What agents may do\".",
+        says: "Settings: `settings` without anything lists them, and changes one when the person asks. What agents may do: the person opens Settings, General, Agents.",
     },
     Can {
         words: "plan",
@@ -76,6 +76,11 @@ const ALL: [Can; 16] = [
         words: "connector connection connected integration",
         tool: "find_tool",
         says: "Connected services: `find_tool` with the service or the task, then `use_tool`.",
+    },
+    Can {
+        words: "import imported t3 t3code",
+        tool: "use_tool",
+        says: "Old sessions of T3 Code, Claude Code, Codex, OMP and Grok Build: `use_tool` with tool \"bring\" and arguments {\"find\": \"words from its name\"}. The person chooses what comes.",
     },
     Can { words: "chart graph", tool: "show", says: "Chart: `show`, or a fence in your answer." },
     Can {
@@ -137,6 +142,7 @@ mod tests {
             ("inbox", "Inbox:", true),
             ("routine", "Routine:", true),
             ("plan", "Plan:", true),
+            ("bring over my T3 sessions", "Old sessions", false),
             ("lend me a window", "Window", false),
             ("canvas of the login bug", "Canvas:", false),
         ] {
