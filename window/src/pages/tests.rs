@@ -6994,3 +6994,17 @@ fn pages_of_an_agent_before_and_after_its_work() {
         crate::nova::WALL.set(None);
     }
 }
+
+/// On a desktop that nobody sees Windows calls a window covered, in its answer to the call that shows a picture. Who stands in for
+/// that call there (`unseen.rs`), and the meter behind it, know only the calls that stand in their table.
+#[test]
+fn each_call_that_shows_a_picture_on_windows_is_known_to_who_stands_in_for_it() {
+    let kit = include_str!("../../vendor/stencil-gfx/src/gpu/d3d11/surface.rs");
+    let here = include_str!("unseen.rs");
+    for call in ["Present", "Present1"].into_iter().filter(|it| kit.contains(&format!(".raw.{it}("))) {
+        assert!(
+            here.contains(&format!(".{call}), ")),
+            "the kit shows pictures with {call}, and nobody stands in for it"
+        );
+    }
+}
