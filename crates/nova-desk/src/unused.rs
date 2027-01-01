@@ -5,7 +5,7 @@ use crate::{
     Desk, View,
     places::{Tab, TabId},
     settings,
-    words::many,
+    words::{door, many},
 };
 use nova_model::{Act, Job, JobState, Kind, Mark, Ms, Thing, ThingId};
 use std::collections::{BTreeSet, HashSet};
@@ -107,7 +107,8 @@ impl Desk {
     }
 
     /// The pages beside a session that came only for its agent to work in, when that is over, and from when on each may go.
-    /// One in sight waits until the person goes elsewhere. What was done while nobody was here they see first.
+    /// One in sight waits until the person goes elsewhere. What was done while nobody was here they see first. The last one of
+    /// a server of their own stays with its session: it is mostly what the work was for.
     fn pages_leave(&self) -> impl Iterator<Item = (ThingId, Ms)> {
         let on = self.nova().is_some() && self.closes_tabs_after() > 0;
         let seen = self.in_sight();
@@ -116,9 +117,18 @@ impl Desk {
             let by = self.thing(it.from?)?;
             let placed = it.wanted || it.group.is_some() || it.with.is_some_and(|with| with != by.id);
             let stays = placed || seen.contains(&view) || !self.has_tab(view) || !self.is_through(by);
+            let stays = stays || self.last_served(by.id) == Some(*id);
             (!stays && self.loses_nothing(view, &self.hands.awake))
                 .then(|| (*id, if by.touched < self.hands.came { self.hands.came + FIRST } else { 0 }))
         })
+    }
+
+    /// The page of a server on one of the person's own computers to which this agent went last.
+    fn last_served(&self, by: ThingId) -> Option<ThingId> {
+        let own = |id: ThingId| self.host_of(id.0).is_some_and(|h| !self.hosts[h].room());
+        let served = |it: &Thing| matches!(&it.kind, Kind::Page { url, .. } if door(url).is_some());
+        let its = |id: &ThingId| self.thing(*id).is_some_and(|it| it.from == Some(by) && served(it)) && own(*id);
+        self.places.lent.iter().rev().copied().find(its)
     }
 
     /// Each can be opened again as a tab that closed by itself. No line tells of them: that would be one after each piece of
@@ -136,7 +146,7 @@ impl Desk {
         self.places.take_out(pages, false);
         self.begin_anew(was);
         for page in pages {
-            self.places.lent.remove(page);
+            self.places.lent.retain(|it| it != page);
             self.places.behind.insert(*page);
         }
     }

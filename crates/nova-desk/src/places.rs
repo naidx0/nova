@@ -794,9 +794,9 @@ pub(crate) struct Places {
     pub behind: BTreeSet<ThingId>,
     pub watches: BTreeMap<ThingId, bool>,
     /// The pages that came into a tab by themselves, for an agent to work in. When the work is over they leave it again. What
-    /// the person did something with is none of these.
-    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
-    pub lent: BTreeSet<ThingId>,
+    /// the person did something with is none of these. The one that its agent opened last is the last.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lent: Vec<ThingId>,
     /// The pages and terminals in tabs that were put away already when the person opened them, and since when.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub away: BTreeMap<ThingId, Ms>,
@@ -1392,6 +1392,13 @@ impl Places {
             return;
         };
         self.stands_again(last);
+    }
+
+    /// What went out of the side of this session by itself and is open nowhere.
+    pub(crate) fn left_by_itself(&self, of: View) -> Vec<View> {
+        let its = |it: &Tab| it.was_beside().filter(|it| it.0 == of).map(|it| it.1);
+        let all = self.all_closed().filter(|it| it.by_itself).filter_map(its);
+        all.filter(|it| self.tab_of(*it).is_none()).collect()
     }
 
     /// Whether this went out of the side of its session by itself and is open nowhere. It is among the closed ones no more.

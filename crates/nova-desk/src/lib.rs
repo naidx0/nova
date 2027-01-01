@@ -1674,7 +1674,7 @@ impl Desk {
                     if matches!(b.kind, Kind::Page { .. } | Kind::Terminal { .. }) && !known {
                         let was = self.places.now;
                         self.places.behind.remove(&thing);
-                        self.places.lent.remove(&thing);
+                        self.places.lent.retain(|it| *it != thing);
                         self.places.take_out(&[thing], false);
                         self.begin_anew(was);
                     }
@@ -2823,6 +2823,9 @@ impl Desk {
     fn opened_again(&mut self, page: ThingId) {
         let Some(from) = self.thing(page).and_then(|it| it.from) else { return };
         self.stale = true;
+        if self.places.lent.contains(&page) {
+            self.lends(page);
+        }
         if !self.goes_behind(from, page) {
             self.places.behind.remove(&page);
         }

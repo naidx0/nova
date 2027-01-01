@@ -1708,7 +1708,7 @@ impl Desk {
         let was = self.places.now;
         things.iter().for_each(|it| {
             self.places.behind.remove(it);
-            self.places.lent.remove(it);
+            self.places.lent.retain(|lent| lent != it);
             self.places.watches.remove(it);
         });
         self.stands_alone(own);
