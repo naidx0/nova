@@ -400,6 +400,25 @@ fn what_is_done_is_green_until_one_has_seen_it() {
     }
 }
 
+/// Beside it stands no icon of its provider any more, and of its word there is nothing: what it waits for has that room.
+#[test]
+fn what_one_waits_for_is_whole_on_the_page() {
+    let (mut s, of, _) = with(&STATES);
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    crate::helpers::sees(&mut s.window.nova, of);
+    s.run(600.0);
+    let (says, time) = (s.one(".helpers-waits > .fades"), s.one(".helpers-line:has(.helpers-waits) .helper-time"));
+    let (all, room) = (s.window.ui.scroll_size(says).w, s.window.ui.box_size(says).w);
+    assert!(all <= room, "{all} in {room}");
+    // The time stands at the end of a place that is as wide as the word and itself.
+    let ui = &s.window.ui;
+    let text = std::iter::successors(Some(time), |it| ui.children(*it).first().copied()).last().unwrap();
+    let [from, to] = [0, ui.text_content(text).len()].map(|at| stencil_ui::TextPos::new(ui, text, at));
+    let begins = ui.text_rects(from, to).iter().map(|it| it.x).fold(f32::MAX, f32::min);
+    let [x, _, w, _] = s.rect(says);
+    assert!(x + w <= begins, "over the time: {x} {w} {begins}");
+}
+
 /// One that helps nobody and runs in this agent.
 fn becomes(s: &mut Screen, id: ThingId, agent: &str, is: Is) {
     let mut it = s.window.nova.desk.thing(id).unwrap().clone();
