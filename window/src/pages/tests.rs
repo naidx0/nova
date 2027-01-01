@@ -5213,6 +5213,31 @@ fn a_tab_has_the_name_of_its_page_as_soon_as_it_is_known() {
     assert!(super::page(&s.window.nova, front(&s).unwrap()).unwrap().loading, "the rest still comes");
 }
 
+/// Half an hour picture by picture: for two seconds after a name came the tab took no other, also not of another page.
+#[test]
+fn back_and_forward_again_give_the_tab_its_name_at_once() {
+    let mut s = Screen::new();
+    page(&mut s);
+    came(&mut s, "Bread");
+    s.until("its tab", |s| s.says(".tab.on").contains("Bread"));
+    s.run(3_000.0);
+    for (at, name) in [("lamps", "Lamps"), ("bread", "Bread"), ("lamps", "Lamps")] {
+        says(&mut s, News::Loading);
+        says(&mut s, News::Address(format!("https://example.test/{at}")));
+        says(&mut s, News::Title(name.into()));
+        says(&mut s, News::Loaded { ok: true });
+        s.run(200.0);
+        assert!(s.says(".tab.on").contains(name), "{}", s.says(".tab.on"));
+    }
+    // One page that counts in its title is told of as seldom as before.
+    let before = s.says(".tab.on");
+    for n in 1..5 {
+        says(&mut s, News::Title(format!("Lamps ({n})")));
+        s.run(100.0);
+    }
+    assert_eq!(s.says(".tab.on"), before);
+}
+
 /// Half an hour picture by picture: between two sites the new address stood beside the name of the old page, also at a sign-in.
 #[test]
 fn the_name_of_the_page_before_never_stands_beside_another_site() {
