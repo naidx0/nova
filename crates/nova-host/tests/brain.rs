@@ -280,6 +280,8 @@ async fn all_of_a_list_goes_as_one_and_comes_back_as_one() {
         text: "It is out.".into(),
         bulk,
         asks: Some(n == 41),
+        alone: n == 42 || n == 43,
+        seen: n == 43,
         ..Default::default()
     };
     b.put("old", &(1..=50).map(|n| came(n, n % 5 == 0)).collect::<Vec<_>>(), None, now).unwrap();
@@ -294,13 +296,13 @@ async fn all_of_a_list_goes_as_one_and_comes_back_as_one() {
     let how = How { rest: Some(Box::new(rest)), ..How::default() };
     let did = s.asked(AskBrain::Do { talks, does: DoTalk::Done, how }).await;
     let GotBrain::DidAll { batch, rest } = did else { panic!("{did:?}") };
-    assert_eq!(rest, [("old".to_owned(), 39)], "from the eleventh on, but for the one that waits");
+    assert_eq!(rest, [("old".to_owned(), 38)], "from the eleventh on, but for the one that waits and one to read");
     let left = |it: Stream| {
         let mut left: Vec<_> = it.talks.into_iter().map(|it| it.title).collect();
         left.sort();
         left
     };
-    assert_eq!(left(s.stream(Which::Open).await), ["Letter 1", "Letter 3", "Letter 41"]);
+    assert_eq!(left(s.stream(Which::Open).await), ["Letter 1", "Letter 3", "Letter 41", "Letter 42"]);
     s.asked(AskBrain::Undo(batch)).await;
     assert_eq!(s.stream(Which::Open).await.talks.len(), 50);
 }

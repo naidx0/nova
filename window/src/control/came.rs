@@ -119,7 +119,7 @@ pub fn clears(nova: &mut Nova) {
         let seen = table::seen(d, page, clock);
         let ids: Vec<_> = talks(d, page)
             .into_iter()
-            .filter(|it| seen.talks.contains(&it.1.id) && !d.is_asking(it.1))
+            .filter(|it| seen.talks.contains(&it.1.id) && !d.is_asking(it.1) && !it.1.stays())
             .map(|it| it.1.id)
             .collect();
         let asks = if page.asks_here() { page.through.clear_in(d, &seen.asks) } else { 0 };

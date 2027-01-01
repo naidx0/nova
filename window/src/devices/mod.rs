@@ -9,11 +9,11 @@ use std::time::Duration;
 
 use nova_desk::{HERE, Reach};
 use nova_model::{Get, Got, No, Up};
-use nova_road::{Control, DEVICE_CODE, EndpointId, Invitation, Peer, Unpaired};
+use nova_road::{Control, DEVICE_CODE, EndpointId, Invitation, MANY, NoWords, Peer, Shown, Unpaired, Words};
 use stencil_ui::{Document, Event, NodeId, ScrollBlock, ui};
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::oneshot::{Receiver, channel};
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 
 use crate::areas::Area;
 use crate::control;
@@ -45,7 +45,7 @@ pub enum Step {
     #[default]
     No,
     /// The link and the digits for another device. Nothing until the engine made them.
-    Offer { made: Option<Invitation>, until: f64, before: Vec<EndpointId>, phone: Option<Squares> },
+    Offer { made: Option<Invitation>, words: Lead, until: f64, before: Vec<EndpointId>, phone: Option<Squares> },
     /// Those that another computer shows are typed here.
     Join { busy: bool },
     /// The other one came, with the link and the digits from here. What it is as long as it did not say more.
@@ -102,6 +102,14 @@ pub struct Devices {
     online: Option<(u64, bool)>,
     /// Done when the last thing about digits is.
     digits: Option<Receiver<()>>,
+}
+
+/// What leads to the link that is shown.
+pub enum Lead {
+    Comes,
+    Is(Shown),
+    /// Without a relay, with an engine from before and for a phone.
+    No,
 }
 
 /// Whether another computer may use this one, too.
@@ -264,6 +272,7 @@ pub fn offer(nova: &mut Nova, phone: Option<String>) {
         nova,
         Step::Offer {
             made: None,
+            words: if phone.is_some() { Lead::No } else { Lead::Comes },
             until: f64::INFINITY,
             before,
             phone: phone.map(|page| Squares { page, ..Squares::default() }),
@@ -287,11 +296,15 @@ pub fn offer(nova: &mut Nova, phone: Option<String>) {
             let answer = answer.and_then(|new| Ok((page.map(|page| Squares::of(page, &new)).transpose()?, new)));
             match answer {
                 Ok((squares, new)) => {
+                    let leads = squares.is_none();
                     if let Step::Offer { made, until, phone, .. } = &mut it.step {
                         (*made, *until, *phone) = (Some(new), clock + DEVICE_CODE.as_secs_f64(), squares);
                     }
                     it.next_look = clock + LOOK;
                     shows(nova);
+                    if leads {
+                        words(nova, count);
+                    }
                 }
                 Err(why) => {
                     step(nova, Step::No);
@@ -302,7 +315,23 @@ pub fn offer(nova: &mut Nova, phone: Option<String>) {
     );
 }
 
-fn copies(nova: &mut Nova, link: String) {
+/// The digits do not wait for them. Who gets none still has the link.
+fn words(nova: &mut Nova, count: u64) {
+    ask(
+        nova,
+        |c| async move { timeout(SAYS_WHY, c.words()).await.map_err(|_| io::ErrorKind::TimedOut)? },
+        move |nova, answer| {
+            let it = nova.my::<Devices>();
+            if it.count == count
+                && let Step::Offer { words, .. } = &mut it.step
+            {
+                *words = answer.map_or(Lead::No, Lead::Is);
+            }
+        },
+    );
+}
+
+pub fn copies(nova: &mut Nova, link: String) {
     nova.copy(link);
     nova.tell("Copied. Give the digits another way.");
 }
@@ -383,12 +412,42 @@ fn is_whole(link: &str) -> bool {
     link.trim().strip_prefix("nova://join/#").is_some_and(|it| it.len() == 97)
 }
 
+/// A link, or what somebody begins to type as one.
+fn is_link(text: &str) -> bool {
+    text.contains([':', '/'])
+}
+
+/// The link or all four words, to their last letter: whoever types the last word is not led away from it.
+fn leads(text: &str) -> bool {
+    let whole = |it: &Words| {
+        let (typed, words) = (text.to_lowercase(), it.text());
+        text.ends_with(|c: char| !c.is_alphanumeric())
+            || words.rsplit(' ').next().is_some_and(|last| typed.ends_with(last))
+    };
+    is_whole(text) || Words::read(text).is_ok_and(|it| whole(&it))
+}
+
+/// What is wrong with the words so far. One that is still being typed is not wrong yet.
+fn wrong(text: &str) -> Option<String> {
+    let done = text.trim_end_matches(char::is_alphanumeric);
+    let many = text.split(|c: char| !c.is_alphanumeric()).filter(|it| !it.is_empty()).count();
+    match Words::read(if many > MANY { text } else { done }) {
+        _ if is_link(text) => None,
+        Err(why @ NoWords::Unknown(_)) => Some(why.to_string()),
+        Err(NoWords::Count) if many > MANY => Some(NoWords::Count.to_string()),
+        Err(NoWords::Wrong) => Some(NoWords::Wrong.to_string()),
+        _ => None,
+    }
+}
+
 /// So long a press waits before it says why nobody comes. It goes on behind that.
 const SAYS_WHY: Duration = Duration::from_secs(15);
 /// So long the engine can take to find out whether there is any internet.
 const ASKS_WHY: Duration = Duration::from_secs(9);
 
-/// With a link and six digits in their places.
+const NEEDS: &str = "Fill in the words or the link, and all six digits";
+
+/// With the words or a link, and six digits, in their places.
 fn connect(nova: &mut Nova, link: &str, digits: &str) {
     let it = nova.my::<Devices>();
     let Step::Join { busy } = &mut it.step else { return };
@@ -398,8 +457,15 @@ fn connect(nova: &mut Nova, link: &str, digits: &str) {
     let link = link.trim().to_owned();
     // As they are shown, and as people write them.
     let six: String = digits.chars().filter(|c| !c.is_whitespace()).collect();
-    if !link.starts_with(INVITES) || six.len() != 6 || !six.bytes().all(|b| b.is_ascii_digit()) {
-        it.trouble = Some("Paste the link and all six digits".into());
+    let no = match Words::read(&link) {
+        _ if link.starts_with(INVITES) => None,
+        Ok(_) => None,
+        Err(why @ (NoWords::Unknown(_) | NoWords::Wrong)) if !is_link(&link) => Some(why.to_string()),
+        Err(_) => Some(NEEDS.into()),
+    };
+    let six_is = six.len() == 6 && six.bytes().all(|b| b.is_ascii_digit());
+    if let Some(no) = no.or_else(|| (!six_is).then(|| NEEDS.into())) {
+        it.trouble = Some(no);
         return;
     }
     (*busy, it.trouble) = (true, None);
@@ -439,7 +505,8 @@ fn connect(nova: &mut Nova, link: &str, digits: &str) {
                     let it = nova.my::<Devices>();
                     (it.step, it.trouble) = (Step::Join { busy: false }, Some(why.to_string()));
                     control::itself::fill(nova, DIGITS, "");
-                    nova.focus_on(DIGITS, None);
+                    let words = Unpaired::of(&why) == Some(Unpaired::Words);
+                    nova.focus_on(if words { LINK } else { DIGITS }, None);
                 }
                 Err(_) => {}
             }
@@ -641,9 +708,9 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     // What is to be done, or the question itself: no line under it explains the buttons.
     let name = match &it.step {
         Step::No | Step::Came(..) => String::new(),
-        Step::Join { .. } => "I have a link".into(),
+        Step::Join { .. } => "I have a code".into(),
         Step::Offer { phone: Some(_), .. } => "Scan this with your phone".into(),
-        _ => "On the other computer: Connections, Add a computer, I have a link".into(),
+        _ => "On the other computer: Connections, Add a computer, I have a code".into(),
     };
     ui!(retain doc, at =>
         <div>
@@ -653,9 +720,11 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                     match &it.step {
                         Step::Offer { made: None, .. } => <p class="connect-words" role="status">"One moment"</p>,
                         Step::Offer { made: Some(made), phone: Some(it), .. } => <div>{|doc: &mut Document, at| scans(doc, at, it, made.digits())}</div>,
+                        Step::Offer { made: Some(made), words: Lead::Is(words), .. } => <div>{|doc: &mut Document, at| reads(doc, at, Some(words.text()), made.digits())}</div>,
+                        Step::Offer { made: Some(made), words: Lead::Comes, .. } => <div>{|doc: &mut Document, at| reads(doc, at, None, made.digits())}</div>,
                         Step::Offer { made: Some(made), .. } => <div>{|doc: &mut Document, at| offers(doc, at, made.link(), made.digits())}</div>,
                         #[cfg(test)]
-                        Step::Sample => <div>{|doc: &mut Document, at| offers(doc, at, &tests::link(), "000000")}</div>,
+                        Step::Sample => <div>{|doc: &mut Document, at| reads(doc, at, Some("able baby cable dad"), "000000")}</div>,
                         Step::Join { busy } => <div>{|doc: &mut Document, at| joins(doc, at, *busy, it.trouble.as_deref())}</div>,
                         Step::No | Step::Came(..) => {}
                     }
@@ -674,6 +743,26 @@ fn who(nova: &Nova, id: EndpointId, what: &str) -> String {
     computer
         .filter(|it| !it.is_empty())
         .unwrap_or_else(|| nova_desk::connected::called(d, *id.as_bytes()).unwrap_or(what).into())
+}
+
+/// The link, where the words stand in its place: for who wants to send it after all.
+pub fn link_aside(nova: &Nova) -> Option<String> {
+    let Step::Offer { made: Some(made), words, phone: None, .. } = &nova.see::<Devices>().step else { return None };
+    (!matches!(words, Lead::No)).then(|| made.link().into())
+}
+
+/// Read from this screen and typed at the other.
+fn reads(doc: &mut Document, at: NodeId, words: Option<&str>, digits: &str) -> NodeId {
+    ui!(retain doc, at =>
+        <div class="device">
+            if let Some(words) = words {
+                <p id="device-words" class="device-digits device-words" role="text" aria-label={format!("Words {words}")}>{words}</p>
+            } else {
+                <p class="device-digits device-words" aria-hidden="true">"\u{a0}"</p>
+            }
+            <div>{|doc: &mut Document, at| six(doc, at, "device", digits)}</div>
+        </div>
+    )
 }
 
 fn offers(doc: &mut Document, at: NodeId, link: &str, digits: &str) -> NodeId {
@@ -718,15 +807,26 @@ fn fields(doc: &Document) -> (String, String) {
     (of(LINK), of(DIGITS))
 }
 
-/// The whole link leads on to the digits, and the sixth of them connects: there is nothing left to press.
+/// The whole link or the fourth word leads on to the digits, and the sixth of them connects: there is nothing left to press.
 fn fills(doc: &mut Document) {
     let (link, digits) = fields(doc);
-    let whole = is_whole(&link);
+    let whole = leads(&link);
     if whole && digits.is_empty() {
         focus(doc, DIGITS);
     } else if whole && digits.chars().filter(char::is_ascii_digit).count() == 6 {
         typed(doc);
     }
+}
+
+/// A word that is none is named while one still looks at it, and what was said before is over.
+fn spells(doc: &mut Document) {
+    let no = wrong(&fields(doc).0);
+    hand(doc, move |n| {
+        if matches!(n.see::<Devices>().step, Step::Join { busy: false }) && n.see::<Devices>().trouble != no {
+            n.my::<Devices>().trouble = no;
+        }
+    });
+    fills(doc);
 }
 
 /// What stands in both fields, for the engine. Whoever is at the link still has the digits to fill in.
@@ -748,7 +848,7 @@ fn joins(doc: &mut Document, at: NodeId, busy: bool, no: Option<&str>) -> NodeId
         <div class="device">
             <p class="connect-words">"On your other computer, open Connections and press Add a computer. Its agents and services work here while it is online."</p>
             if let Some(why) = no { <p class="connect-came wrong device-trouble" role="alert">{why}</p> }
-            <input id={LINK} class="types centre-entry" type="text" autocomplete="off" placeholder="The link" aria-label="The link" on:input={move |doc: &mut Document, _: &mut Event| fills(doc)} on:keydown={move |doc: &mut Document, ev: &mut Event| keys(doc, ev)}/>
+            <input id={LINK} class="types centre-entry" type="text" autocomplete="off" placeholder="The four words, or the link" aria-label="The four words, or the link" on:input={move |doc: &mut Document, _: &mut Event| spells(doc)} on:keydown={move |doc: &mut Document, ev: &mut Event| keys(doc, ev)}/>
             <input id={DIGITS} class="types centre-entry" type="text" autocomplete="off" placeholder="The six digits" aria-label="The six digits" on:input={move |doc: &mut Document, _: &mut Event| fills(doc)} on:keydown={move |doc: &mut Document, ev: &mut Event| keys(doc, ev)}/>
             <div class="centre-ways">
                 <button id="device-connect" class="act main" disabled={busy} on:click={move |doc: &mut Document, _: &mut Event| typed(doc)}>{if busy { "Connecting" } else { "Connect" }}</button>

@@ -1,12 +1,13 @@
 //! How many programs of agents live while nothing happens, for how long after their last use, and when one goes.
 #![allow(clippy::unwrap_used)]
 
-use crate::{desk, leave::Asks};
+use crate::{desk, leave::Asks, thrift::Tools};
 
 use desk::{puppet::*, *};
 use nova_agents::{Agent, Event, Later, Session, Start, Tell};
 use nova_host::Limits;
-use nova_model::*;
+use nova_model::{tools::short, *};
+use serde_json::json;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -21,6 +22,8 @@ use tokio::{sync::mpsc, time::timeout};
 /// One program: whose it is, when its last turn ended and when it went.
 struct Life {
     agent: String,
+    /// The session that it is for.
+    of: Option<String>,
     rests: Instant,
     gone: Option<Instant>,
     resumed: bool,
@@ -72,7 +75,9 @@ impl Agent for Counted {
             let at = {
                 let mut all = lives.lock().unwrap();
                 let agent = self.name.clone();
-                all.push(Life { agent, rests: now, gone: None, resumed: start.resume.is_some() });
+                let env = start.tools.iter().flat_map(|it| &it.env);
+                let of = env.clone().find(|it| it.0 == nova_agents::runs::SESSION).map(|it| it.1.clone());
+                all.push(Life { agent, of, rests: now, gone: None, resumed: start.resume.is_some() });
                 all.len() - 1
             };
             let _ = events.send(Event::Ready { resume: Some("a-talk".into()), model: None }).await;
@@ -803,10 +808,153 @@ async fn to_and_fro_between_four_sessions_starts_none_anew_each_time() {
     }
 }
 
-/// Two minutes out of sight, where it was ten. Windows lets nobody rename a folder in which a program works, so one there.
+/// Two minutes out of sight, where it was ten. Windows lets nobody rename a folder in which a program works, so one there. One
+/// whose answer nobody has seen has twenty seconds where they come late, for it is back when somebody opens that within half an hour.
 #[test]
 fn out_of_sight_an_agent_rests_for_two_minutes() {
-    assert_eq!(Limits::default().unseen, Duration::from_secs(if cfg!(windows) { 60 } else { 120 }));
+    let Limits { unseen, fresh, news, .. } = Limits::default();
+    assert_eq!(unseen, Duration::from_secs(if cfg!(windows) { 60 } else { 120 }));
+    assert_eq!((fresh, news), (Duration::from_secs(20), Duration::from_secs(30 * 60)));
+}
+
+/// Twenty seconds and two minutes, for a test.
+fn comes_late() -> Limits {
+    let (fresh, unseen) = (Duration::from_millis(300), Duration::from_secs(4));
+    Limits { fresh, unseen, idle: Duration::from_secs(60), ..Limits::default() }
+}
+
+/// An answer that nobody opened before its agent went.
+async fn read_late(w: &mut Window, programs: &mut Programs) -> ThingId {
+    let (thing, p) = worked(w, programs).await;
+    timeout(LONG_ENOUGH, p.events.closed()).await.expect("it rests for who never comes");
+    w.ok(Act::Seen { id: thing }).await;
+    thing
+}
+
+/// Ten sessions are at work and one person goes from one to the next. Where they came too late for the last answer, the next agent
+/// would rest for nothing, too, and goes soon. Only one that somebody has read stays for who comes back to it.
+#[tokio::test]
+async fn an_agent_whose_answer_nobody_has_seen_goes_soon() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
+    let _host = Here::with(folder.path(), &[&a], comes_late());
+    let mut w = Window::open(folder.path());
+    read_late(&mut w, &mut programs).await;
+    // This one came while they looked at it, and that says nothing of when they come to one.
+    let (read, reads) = worked(&mut w, &mut programs).await;
+    w.ok(Act::Seen { id: read }).await;
+    let (_, unread) = worked(&mut w, &mut programs).await;
+    timeout(Duration::from_secs(2), unread.events.closed()).await.expect("it rests for who never comes");
+    assert!(!reads.events.is_closed(), "whoever read it and comes back finds nobody");
+}
+
+/// Somebody answers each within a minute or two. Each agent went after twenty seconds and began again when they came: fourteen starts
+/// more in three quarters of an hour, and no program fewer.
+#[tokio::test]
+async fn an_agent_waits_for_who_is_quick_to_open_its_answer() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
+    let _host = Here::with(folder.path(), &[&a], comes_late());
+    let mut w = Window::open(folder.path());
+    let (_, p) = worked(&mut w, &mut programs).await;
+    w.wait(1_500).await;
+    assert!(!p.events.is_closed(), "nobody knows yet when they come");
+    read_late(&mut w, &mut programs).await;
+    let (quick, _p) = worked(&mut w, &mut programs).await;
+    w.wait(1_500).await;
+    w.ok(Act::Seen { id: quick }).await;
+    let (_, p) = worked(&mut w, &mut programs).await;
+    w.wait(1_500).await;
+    assert!(!p.events.is_closed(), "it begins anew for each answer that they open");
+}
+
+/// Two agents talk to each other, and the person looks at neither. What one says next comes within a minute and opens nothing before,
+/// so the other one is there as long as ever.
+#[tokio::test]
+async fn an_agent_that_another_one_asks_rests_as_long_as_ever() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
+    let _host = Here::by(folder.path(), &[&a], comes_late(), Some(("nova".into(), vec!["mcp".into()])));
+    let mut w = Window::open(folder.path());
+    let other = read_late(&mut w, &mut programs).await;
+    let asks = w.thread_with(pick_of("a")).await;
+    w.say(asks, "ask the other one").await;
+    let mut it = programs.next().await;
+    it.begin().await;
+    let mut tools = Tools::of(folder.path(), &it.proof, &it.who).await;
+    let ask = json!({"name": "say", "arguments": {"to": short(other.0), "words": "How far are you?"}});
+    tools.say("tools/call", ask).await;
+    w.until("whether it may", |w| w.asks(asks).len() == 1).await;
+    let ask = w.asks(asks)[0].id;
+    w.ok(Act::Answer { ask, answer: Answer::Picked(vec![0]) }).await;
+    let mut p = programs.next().await;
+    p.answer("Half of it is done.").await;
+    w.until("its answer", |w| w.things[&other].line == "Half of it is done." && !w.busy(other)).await;
+    w.wait(1_500).await;
+    assert!(!p.is_gone(), "the next question waits for its start");
+}
+
+/// Somebody works in six sessions in turn and is back at each within ten minutes. So each stayed for ten, and five others pushed
+/// it out before they came: four rested all the time, and nobody ever found one.
+#[tokio::test]
+async fn one_that_others_push_out_anyway_does_not_stay_for_who_comes_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
+    let (unseen, long) = (Duration::from_millis(300), Duration::from_secs(60));
+    let _host = Here::with(folder.path(), &[&a], Limits { unseen, idle: long, ..Limits::default() });
+    let mut w = Window::open(folder.path());
+    let mut all = vec![];
+    for _ in 0..6 {
+        all.push(worked(&mut w, &mut programs).await.0);
+    }
+    w.look_at(all[0]).await;
+    w.say(all[0], "go on").await;
+    let mut p = programs.next().await;
+    p.answer("yes").await;
+    w.ended(all[0], 2).await;
+    w.send(Up::Close { thing: all[0] });
+    timeout(LONG_ENOUGH, p.events.closed()).await.expect("it rests for ten minutes, and five others come before");
+    // One that is still among the last four when they come stays as ever.
+    w.look_at(all[0]).await;
+    w.say(all[0], "go on").await;
+    let mut p = programs.next().await;
+    p.answer("yes").await;
+    w.ended(all[0], 3).await;
+    w.send(Up::Close { thing: all[0] });
+    w.wait(1_500).await;
+    assert!(!p.events.is_closed(), "whoever goes to and fro starts it anew each time");
+}
+
+/// What it left running has ended, long after anybody looked, and it is about to say what came of it. Claude Code says both, one right
+/// after the other, and Nova let it go in between.
+#[tokio::test]
+async fn an_agent_that_says_that_its_command_has_ended_has_a_while_to_wake() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
+    let (unseen, wakes) = (Duration::from_millis(200), Duration::from_secs(2));
+    let _host = Here::with(folder.path(), &[&a], Limits { unseen, wakes, idle: wakes, ..Limits::default() });
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "run the tests").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    p.tell(Event::Left(1, vec!["cargo test".into()])).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    w.send(Up::Close { thing });
+    w.wait(1_000).await;
+    assert!(!p.is_gone(), "it went, and what it started with it");
+    p.tell(Event::Left(0, vec![])).await;
+    w.wait(500).await;
+    assert!(!p.is_gone(), "it went before it could say what came of it");
+    p.tell(Event::Began(None)).await;
+    p.tell(Event::Words { part: "w".into(), more: "All tests are green.".into() }).await;
+    p.tell(Event::Ended(None, Why::Done)).await;
+    w.look_at(thing).await;
+    w.ended(thing, 2).await;
+    assert_eq!(w.words(thing), ["All tests are green."]);
+    w.send(Up::Close { thing });
+    timeout(LONG_ENOUGH, p.events.closed()).await.expect("it stays though nothing runs");
 }
 
 /// Four stay beside those that somebody looks at. They are there for nine of ten messages that found one of five, and three
@@ -1099,7 +1247,7 @@ async fn ten_agents_at_rest() {
 /// A made-up day in which a minute is 40 ms: 30 sessions of seven agents, each worked in for half an hour and some come back
 /// to later, two windows and a phone that show one session each. On a calm day a session begins every 14 minutes, on a full
 /// one every 3. The third is a person who goes to and fro between four sessions, two or three minutes with each, for two
-/// hours. Helpers are not in it: their programs go as soon as they are done.
+/// hours. They open a talk, read for half a minute and write. Helpers are not in it: their programs go as soon as they are done.
 /// `cargo nextest run -p nova-host --run-ignored all -E 'test(a_day_of_programs)' --no-capture` prints how many programs live
 /// and why. Each has a program with Nova's tools beside it, and the servers that its person gave it.
 /// "Before" is ten minutes out of sight and nothing before Enter, as it was on a Mac and Linux.
@@ -1131,6 +1279,9 @@ async fn a_day_of_programs() {
             ready,
             idle: scaled(real.idle),
             unseen: MINUTE * unseen,
+            fresh: scaled(real.fresh),
+            news: scaled(real.news),
+            passes: scaled(real.passes),
             inside: scaled(real.inside),
             soon: scaled(real.soon),
             wakes: scaled(real.wakes),
@@ -1155,6 +1306,7 @@ async fn a_day_of_programs() {
         let day = day(day_is);
         let later = later(&day);
         let mut next = day.into_iter().peekable();
+        let (mut found, mut known) = (0, std::collections::HashSet::new());
         for minute in 0..minutes_long {
             while let Some((_, n, words)) = next.next_if(|it| it.0 <= minute) {
                 // The person looks at the one they write to. The phone and the other window stay behind.
@@ -1163,6 +1315,11 @@ async fn a_day_of_programs() {
                     windows[at].send(Up::Close { thing: old });
                 }
                 windows[at].send(Up::Open { thing: sessions[n], since: None, last: 100 });
+                windows[at].ok(Act::Seen { id: sessions[n] }).await;
+                tokio::time::sleep(MINUTE / 2).await;
+                let of = sessions[n].to_string();
+                let is_there = |it: &Life| it.of.as_ref() == Some(&of) && it.gone.is_none();
+                found += usize::from(!known.insert(n) && lives.lock().unwrap().iter().any(is_there));
                 windows[at].say(sessions[n], words).await;
             }
             tokio::time::sleep_until((began + MINUTE * (minute + 1)).into()).await;
@@ -1186,14 +1343,13 @@ async fn a_day_of_programs() {
             );
         }
         let sum = |of: fn(&(usize, usize)) -> usize| alive.iter().map(of).sum::<usize>() as f64 / alive.len() as f64;
-        let anew = all.iter().filter(|it| it.resumed).count();
         sums.push(format!(
             "| {day_is} | {unseen} min | {ready} | {} | {:.1} | {} | {:.1} | {} of {later} |",
             all.len(),
             sum(|it| it.0),
             alive.iter().map(|it| it.0).max().unwrap_or_default(),
             sum(|it| it.1),
-            later.saturating_sub(anew),
+            found,
         ));
     }
     println!(
