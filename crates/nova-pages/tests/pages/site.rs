@@ -55,6 +55,10 @@ impl Site {
         Self { port, asked }
     }
 
+    pub fn log(&self) -> Arc<Mutex<Vec<String>>> {
+        self.asked.clone()
+    }
+
     pub fn asked(&self) -> Vec<String> {
         self.asked.lock().expect("the list").clone()
     }
@@ -120,7 +124,10 @@ fn serve(stream: TcpStream, port: u16, all: &Asked) -> Option<()> {
         all.iter().filter(|it| it.contains(&format!(" {path} "))).count()
     };
     let (path, query) = path.split_once('?').unwrap_or((&path, ""));
-    let (more, page) = answer(path, query, &body, &cookie, port);
+    let (more, page) = match path {
+        "/next-key" => new_key(&cookie, &mut *all.lock().ok()?),
+        _ => answer(path, query, &body, &cookie, port),
+    };
     let mut stream = stream;
     let code = if more.contains("Location:") {
         "302 Found"
@@ -168,6 +175,28 @@ fn serve(stream: TcpStream, port: u16, all: &Asked) -> Option<()> {
         stream.write_all(part.as_bytes()).ok()?;
     }
     Some(())
+}
+
+/// The last key that it gave.
+pub fn keys(all: &[String]) -> u32 {
+    all.iter().rev().find_map(|it| it.strip_prefix("gave key ")?.parse().ok()).unwrap_or_default()
+}
+
+/// A new key at every use, as long as the browser is open. Who comes with one that was used already is signed out, for that
+/// can be a thief: so do all that turn their keys round.
+fn new_key(cookie: &str, all: &mut Vec<String>) -> (String, String) {
+    let has = cookie.split("; ").find_map(|it| it.strip_prefix("key="));
+    let last = all.iter().rev().find_map(|it| it.strip_prefix("gave key ")).filter(|it| *it != "0").map(str::to_owned);
+    if last.as_deref() != has {
+        // No key stands in a list, also none of these: only how far behind it was.
+        let number = |it: Option<&str>| it.and_then(|it| it.parse::<u32>().ok()).unwrap_or_default();
+        let behind = number(last.as_deref()).saturating_sub(number(has));
+        all.push(format!("signed out: {behind} keys behind, with one {}", has.is_some()));
+        return ("Cache-Control: no-store\r\nWWW-Authenticate: Key\r\n".into(), String::new());
+    }
+    let next = last.and_then(|it| it.parse::<u32>().ok()).unwrap_or_default() + 1;
+    all.push(format!("gave key {next}"));
+    (format!("Cache-Control: no-store\r\nSet-Cookie: key={next}; Path=/; HttpOnly\r\n"), next.to_string())
 }
 
 fn sid(cookie: &str) -> &str {
@@ -517,6 +546,9 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         "/session" => ("Set-Cookie: auth_token=8c1; Path=/; HttpOnly; SameSite=Lax\r\nLocation: /home\r\n".into(), String::new()),
         "/anmelden" => page("<h1>Willkommen</h1><form><label>Kennwort <input type=password></label><button>Weiter</button></form>"),
         "/kode" => page("<h1>Fast da</h1><form><label>Ziffern <input autocomplete=one-time-code></label><button>Weiter</button></form>"),
+        // It asks for news all the time, and each answer brings the next key.
+        "/keys-turn" => page("<p>News</p><script>(async()=>{for(;;){const it=await fetch('/next-key');if(!it.ok){document.title='signed out';break}await it.text()}})()</script>"),
+        "/key-once" => page("<script>fetch('/next-key').then(async it=>{await it.text();document.title=it.ok?'has it':'signed out'})</script>"),
         "/onsite" => page("<button onclick=\"fetch('/quiet')\">Sign in</button>"),
         "/plans" => page("<h1>Your account</h1><label>Plan <input id=plan></label><button>Choose</button>"),
         "/browser" => page("<p id=who></p><script>who.textContent=[navigator.userAgent,navigator.language,navigator.platform,screen.width,devicePixelRatio,navigator.hardwareConcurrency,Intl.DateTimeFormat().resolvedOptions().timeZone].join()</script>"),

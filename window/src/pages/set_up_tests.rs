@@ -184,6 +184,23 @@ fn a_browser_with_nothing_in_it_says_that_and_is_no_fault() {
     assert!(s.says("#set-chrome").contains("Nothing there"), "{}", s.says("#set-chrome"));
 }
 
+/// Edge is on every Windows, whoever uses it or not. What the person opens their links with stands first.
+#[test]
+fn the_browser_that_the_person_uses_comes_first() {
+    for usual in ["Brave", "Chrome"] {
+        let (mut s, _) = begins(|home| {
+            for it in ["Chrome", "Edge", "Brave"] {
+                browser(home, it, &["Default"], &["https://bread.example/"], &[]);
+            }
+            std::fs::write(home.join("programs/usual"), format!("{usual} Browser")).unwrap();
+        });
+        opened(&mut s);
+        let all = s.each(".set-up .set-name");
+        let rest = ["Chrome", "Edge", "Brave"].into_iter().filter(|it| *it != usual);
+        assert_eq!(all[1..4], [usual].into_iter().chain(rest).collect::<Vec<_>>());
+    }
+}
+
 /// The sign of a browser comes out of its program. Nothing stands in for one that has none, and the names begin on one edge.
 #[test]
 fn a_browser_shows_its_own_sign_and_one_that_has_none_only_its_name() {
