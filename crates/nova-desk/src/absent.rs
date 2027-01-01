@@ -15,6 +15,8 @@ pub struct Absent {
     pub seen: Ms,
     /// The person sits at that computer, so it is not away, and only Nova's engine is.
     pub engine: bool,
+    /// No line to it came about, and nobody knows why. It may be awake.
+    pub silent: bool,
     /// What the person sends there waits here.
     pub waits: bool,
     /// The reason that it gave. Empty when it says nothing at all.
@@ -24,7 +26,7 @@ pub struct Absent {
 impl Absent {
     /// Who is away, in words.
     pub fn says(&self) -> String {
-        if self.engine { words::ENGINE_AWAY.into() } else { format!("{} is away", self.nick) }
+        if self.engine { words::ENGINE_AWAY.into() } else { format!("{} {}", self.nick, words::is_gone(self.silent)) }
     }
 
     /// Beside that, what it means: the reason that it gave, or that what one sends waits.
@@ -53,12 +55,13 @@ impl Desk {
     pub fn absent(&self, h: usize) -> Option<Absent> {
         let it = self.hosts.get(h).filter(|it| it.reach == Reach::Away)?;
         let trouble = &*it.trouble;
-        let why = if [nova_model::AWAY, words::AWAY].contains(&trouble) { "" } else { trouble };
+        let why = if [nova_model::AWAY, words::AWAY, words::SILENT].contains(&trouble) { "" } else { trouble };
         Some(Absent {
             nick: self.nick(h),
             made: self.computer(h).made,
             seen: it.seen,
             engine: it.road.as_deref() == Some(HERE),
+            silent: trouble == words::SILENT,
             // In a room of somebody else only who may write there sends anything.
             waits: !it.room(),
             why: why.into(),
@@ -77,6 +80,7 @@ impl Desk {
                 made: on.made,
                 seen,
                 engine: false,
+                silent: false,
                 waits: false,
                 why: String::new(),
             });

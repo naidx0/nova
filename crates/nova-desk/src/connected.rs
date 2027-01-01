@@ -458,7 +458,8 @@ impl Connected {
         let mut local = None;
         if let Some(there) = at.and_then(|at| d.computer_of(at)).filter(|_| it.on && mailbox.is_none()) {
             let signs = it.login.is_some_and(|login| login != Login::Saved);
-            let away = !d.is_there(it);
+            // While its line is being made it stands as it was.
+            let away = at.is_some_and(|at| d.away(at));
             let signed = it.login == Some(Login::Saved) && it.works == Works::Yes;
             if (signs || away || signed)
                 && matches!(it.reach, NetReach::Address(_))
@@ -943,7 +944,7 @@ fn of_computer(d: &Desk, at: usize, row: Row) -> Stands {
         Reach::Away => {
             let says = &d.hosts[at].trouble;
             // One that answers and lets nobody in says why. One that is silent is mostly asleep.
-            let why = !says.is_empty() && says != nova_model::AWAY;
+            let why = !says.is_empty() && ![nova_model::AWAY, words::SILENT].contains(&&**says);
             let silent = Some(it.seen).filter(|seen| !why && *seen > 0);
             let about = match (why, silent) {
                 (true, _) => says.as_str(),

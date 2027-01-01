@@ -104,7 +104,7 @@ impl Desk {
             Some(says)
         };
         let note = match typed.map(|it| &it.state) {
-            Some(State::Away(name) | State::Lost(name)) => Some(words::waits_for(name)),
+            Some(State::Away(name) | State::Lost(name, _)) => Some(words::waits_for(name)),
             _ if elsewhere => Some(words::CHANGED_ELSEWHERE.into()),
             _ if edit.is_some() && !self.thing(thing).is_some_and(nova_model::Thing::busy) => {
                 Some(words::WAITS_FOR_YOU.into())

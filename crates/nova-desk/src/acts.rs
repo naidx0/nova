@@ -2281,9 +2281,10 @@ impl Desk {
             let state = match &s.no {
                 Some(why) => State::Refused(why.clone()),
                 None if s.said && host.reach == Reach::Away && host.road.as_deref() != Some(HERE) => {
-                    State::Lost(host.called().into())
+                    State::Lost(host.called().into(), crate::words::is_gone(host.trouble == crate::words::SILENT))
                 }
-                None if s.said || host.reach == Reach::Here => State::Going,
+                // Nor is one away whose line is being made: it goes with that.
+                None if s.said || host.reach != Reach::Away => State::Going,
                 None => State::Away(host.called().into()),
             };
             let said = Said {

@@ -174,7 +174,9 @@ fn may(desk: &Desk, thread: ThingId) -> May {
     match desk.computers().first() {
         Some(c) if c.reach == Reach::Here => room.may(),
         // Only a local break can queue a message. A refusal or an unknown reason cannot.
-        Some(c) if c.reach == Reach::Coming || c.words == nova_link::AWAY => room.may().min(May::Write),
+        Some(c) if c.reach == Reach::Coming || [nova_link::AWAY, words::SILENT].contains(&&*c.words) => {
+            room.may().min(May::Write)
+        }
         _ => May::Read,
     }
 }
@@ -987,7 +989,7 @@ pub fn picture(desk: &Desk, last: &mut Pictures) -> Picture {
     let rest = json!({
         "computer":computers.first().map(|c|c.name), "made":computers.first().map(|c|c.made.key()), "status":computers.first().map(|c|&c.words),
         // For the sign of one that is away: the short name, what it is, and when it was here last. A guest hears nothing of that.
-        "which":desk.own_computers().first().filter(|_| owner).map(|(at, c)| json!({"nick":desk.nick(*at), "made":c.made.key(), "seen":c.seen})),
+        "which":desk.own_computers().first().filter(|_| owner).map(|(at, c)| json!({"nick":desk.nick(*at), "made":c.made.key(), "seen":c.seen, "silent":c.words == words::SILENT})),
         "owner":owner, "room":room, "people":people, "guest":guest,
         "unsent":guest && current.is_some_and(|id|unsent(desk,id)),
         "model":current.filter(|id|owner && !inside(desk, *id)).map(|id| desk.pick_words(id)),

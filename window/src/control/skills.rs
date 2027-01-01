@@ -411,7 +411,7 @@ fn is_away(doc: &mut Document, at: NodeId, it: &Absent) -> NodeId {
     if it.engine {
         return ui!(retain doc, at => <p class="connected-when">{it.says()}</p>);
     }
-    ui!(retain doc, at => <p class="connected-when skill-away">{|doc: &mut Document, at| signs::gone(doc, at, it, false)}<span>" is away"</span></p>)
+    ui!(retain doc, at => <p class="connected-when skill-away">{|doc: &mut Document, at| signs::gone(doc, at, it, false)}<span>{format!(" {}", nova_desk::words::is_gone(it.silent))}</span></p>)
 }
 
 /// In place of one that was taken away.

@@ -217,6 +217,13 @@ pub struct Look<'a> {
     pub kind: Option<&'a Kind>,
 }
 
+impl Computer<'_> {
+    /// Behind its name, when nothing comes from there.
+    pub fn is_gone(&self) -> &'static str {
+        words::is_gone(self.words == words::SILENT)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Computer<'a> {
     /// Its own name, also of the one that the person sits at: it is called the same on all of them.
@@ -316,7 +323,11 @@ impl Desk {
 
     /// Why nothing comes from there.
     pub(crate) fn who_is_away(&self, h: usize) -> &'static str {
-        if self.hosts[h].road.as_deref() == Some(HERE) { words::ENGINE_AWAY } else { words::COMPUTER_AWAY }
+        match &self.hosts[h] {
+            it if it.road.as_deref() == Some(HERE) => words::ENGINE_AWAY,
+            it if it.trouble == words::SILENT => words::COMPUTER_SILENT,
+            _ => words::COMPUTER_AWAY,
+        }
     }
 
     /// The same of the one that this is on.
@@ -808,6 +819,7 @@ impl Desk {
             .chain(self.chats.iter().filter_map(Chat::next_hour))
             .chain(self.list.changing)
             .chain(self.rooms_due())
+            .chain(self.comes_until())
             .min()
     }
 

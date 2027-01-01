@@ -376,7 +376,7 @@ pub(crate) enum State {
     /// The name of the computer it waits for.
     Away(String),
     /// It was on its way when the line to this computer broke, so nobody here knows whether it came there.
-    Lost(String),
+    Lost(String, &'static str),
     Refused(String),
 }
 

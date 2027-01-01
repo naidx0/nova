@@ -473,7 +473,7 @@ pub(crate) fn says(c: &Connected, d: &Desk, same: &Same, row: Row, place: Place,
     let gone = |does| Stands {
         title: own.title.clone(),
         idle: true,
-        about: format!("{nick} is away"),
+        about: d.absent(at).map_or_else(|| format!("{nick} is away"), |it| it.says()),
         away: Some(at),
         does,
         ..Stands::default()

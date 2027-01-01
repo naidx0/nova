@@ -1000,7 +1000,7 @@ pub fn state(nova: &Nova, it: &Letter) -> Option<String> {
     match nova.desk.lies(it) {
         Lies::Here | Lies::Comes => None,
         Lies::Cut => Some("Only the last of it".into()),
-        Lies::Away(name) => Some(format!("{name} is away")),
+        Lies::Away(says) => Some(says),
         Lies::Gone => Some("Not in the Inbox any more".into()),
     }
 }

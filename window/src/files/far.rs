@@ -8,12 +8,12 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use nova_desk::{Reach, View};
 use nova_model::files::{self, FileKind};
-use nova_model::{FilePiece, Get, Got as Answer, ItemId, Kind, Ms, No, NoCode, ThingId, Up, far_page};
+use nova_model::{FilePiece, Get, Got as Answer, ItemId, Kind, Ms, No, NoCode, STOP_WAITS, ThingId, Up, far_page};
 
 use super::read::{self, Got, Reading, SIDE, Seen, Stamps};
 use super::{Files, beside, came, kind, path, shots};
 use crate::lately::{Kept, Lately};
-use crate::nova::{Nova, Post};
+use crate::nova::{Nova, Post, now};
 use crate::talk::sees;
 
 /// The window's own count for this starts here.
@@ -80,6 +80,8 @@ type Whole = ((Ms, u64), Arc<Vec<u8>>);
 impl Kept for Whole {}
 
 struct Opening {
+    /// When it was pressed.
+    at: Ms,
     road: String,
     from: ThingId,
     front: View,
@@ -192,16 +194,42 @@ pub fn open(nova: &mut Nova, from: ThingId, name: String, alone: bool) {
             nova.act(|d| d.keep_tab(View::Thing(from)));
             let opens = &mut nova.my::<Files>().far.opens;
             opens.retain(|_, pending| pending.from != from);
-            opens.insert(id, Opening { road, from, front, apart });
+            opens.insert(id, Opening { at: now(), road, from, front, apart });
         }
         None => {
             let name = on(nova, from).unwrap_or("The other computer").to_owned();
+            let is = nova.desk.computer_for(from).map_or("is away", |it| it.is_gone());
             nova.tell(if nova.desk.road_to(from).is_some() {
-                format!("{name} is away")
+                format!("{name} {is}")
             } else {
                 format!("Its files lie on {name}. Open it there")
             });
         }
+    }
+}
+
+/// That computer is away after all. What was pressed there is over, also once it is back.
+pub fn away(nova: &mut Nova, road: &str) {
+    drops(nova, |it| it.road == road, "is away");
+}
+
+/// A press counts for half a minute. Hours later its file would come in front of what one does then, and take the keyboard.
+/// Gives when the next one is over.
+pub fn gives_up(nova: &mut Nova) -> Option<f64> {
+    let now = now();
+    let late = |it: &Opening| it.at + STOP_WAITS <= now;
+    if nova.see::<Files>().far.opens.values().any(late) {
+        drops(nova, late, "is not answering");
+    }
+    let next = nova.see::<Files>().far.opens.values().map(|it| it.at + STOP_WAITS).min()?;
+    Some(nova.clock + (next - now) as f64 / 1_000.0)
+}
+
+fn drops(nova: &mut Nova, which: impl Fn(&Opening) -> bool, is: &str) {
+    let over: Vec<_> = nova.quiet::<Files>().far.opens.extract_if(|_, it| which(it)).map(|it| it.1.from).collect();
+    if let Some(from) = over.first() {
+        let name = on(nova, *from).unwrap_or("The other computer").to_owned();
+        nova.tell(format!("{name} {is}"));
     }
 }
 
@@ -339,7 +367,9 @@ fn look(nova: &mut Nova, thing: ThingId) {
         return not(nova, thing, GONE.into(), GONE);
     }
     let Some(it) = nova.see::<Files>().far.all.get(&thing) else { return };
-    if it.waits.is_none() {
+    // Nobody brings it now: the page says so, and asks anew once its computer is back.
+    let gone = || nova.desk.computer_for(thing).is_some_and(|it| it.reach == Reach::Away);
+    if it.waits.is_none() || gone() {
         let at = it.bytes.len() as u64;
         goes_on(nova, thing, at);
     }
@@ -351,13 +381,18 @@ fn goes_on(nova: &mut Nova, thing: ThingId, at: u64) {
     // A page that is there stays, also when it went on to one that is not here yet.
     let stands = matches!(nova.see::<Files>().open.get(&thing).and_then(|it| it.got.as_ref()), Some(Got::Page));
     let none = nova.see::<Files>().far.all.get(&thing).is_some_and(|it| it.shown.is_none());
-    if id.is_none() && none && !stands {
-        let computer = nova.desk.computer_for(thing);
-        let why = match computer {
-            Some(it) if it.room => OWNER.into(),
-            it => format!("{} is away", it.map_or("The other computer", |it| it.name)),
-        };
-        not(nova, thing, why, "Its computer is away");
+    let why = match nova.desk.computer_for(thing).filter(|_| none && !stands) {
+        // At the start of a window its line is not there yet, and an empty page would say nothing.
+        Some(it) if id.is_some() && it.reach == Reach::Coming => {
+            Some((format!("Connecting to {}", it.name), "Connecting"))
+        }
+        _ if id.is_some() || !none || stands => None,
+        Some(it) if it.room => Some((OWNER.into(), nova.desk.away_from(thing))),
+        Some(it) => Some((format!("{} {}", it.name, it.is_gone()), nova.desk.away_from(thing))),
+        None => Some(("The other computer is away".into(), nova.desk.away_from(thing))),
+    };
+    if let Some((why, short)) = why {
+        not(nova, thing, why, short);
     }
     if let Some(it) = nova.my::<Files>().far.all.get_mut(&thing) {
         it.waits = id;

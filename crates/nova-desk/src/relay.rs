@@ -267,7 +267,7 @@ impl Desk {
     pub fn places_for(&self, id: ThingId) -> Vec<Place> {
         let on = self.is_where(id);
         let known = |(_, it): (usize, crate::Computer<'_>)| {
-            let why = (it.reach == Reach::Away).then(|| "away".into());
+            let why = (it.reach == Reach::Away).then(|| it.is_gone().trim_start_matches("is ").into());
             Some(Place { host: self.host_on(it.road?)?, name: it.name.into(), why })
         };
         let mut all = if self.can_start_elsewhere(id) {
