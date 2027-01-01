@@ -22,7 +22,7 @@ const ITSELF: [(&str, &str, &str); 14] = [
 ];
 
 /// Files whose addresses are asked, opened or typed only after a press of the person, or are never asked.
-const PRESSED: [(&str, &str); 35] = [
+const PRESSED: [(&str, &str); 36] = [
     ("crates/nova-agents/src/claude.rs", "\"Get it\" opens this page"),
     ("crates/nova-agents/src/codex.rs", "\"Get it\" opens this page"),
     ("crates/nova-agents/src/runs.rs", "a door of this computer"),
@@ -50,6 +50,7 @@ const PRESSED: [(&str, &str); 35] = [
     ("window/src/changes/view.rs", "where one gets Git"),
     ("window/src/control/cookbook.rs", "a link as an example"),
     ("window/src/control/orchard.rs", "only in tests"),
+    ("window/src/control/overview_read.rs", "only in tests"),
     ("window/src/control/skills.rs", "a link as an example"),
     ("window/src/files/mod.rs", "where one gets Blender"),
     ("window/src/pages/extensions.rs", "an extension that one adds"),

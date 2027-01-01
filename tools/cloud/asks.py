@@ -6,6 +6,7 @@ for, and keeps the folder with the run.
 in one job. `<commit>..<commit>` measures the second one instead of this. Without a commit it is this one alone.
 `Test: windows:start:--git <commit>` counts and measures how often both start git, see window/tests/starts_git.py.
 `Test: windows:start:--begins <commit>` measures how soon both answer a letter and Enter, see window/tests/begins.py.
+`Test: windows:start:--list <commit>` measures what a list of 2,000 sessions costs in both, see window/tests/list_beside.py.
 `Test: windows:kit:test(name)` runs the tests of `window/vendor/stencil-gfx`."""
 import json, re, sys
 

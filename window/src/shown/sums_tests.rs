@@ -680,10 +680,12 @@ fn what_another_one_sends_leaves_what_i_pulled() {
         b.instead(theirs);
         b.run(100.0);
         enters(&mut b);
+        b.goes_out();
         s.until("the other one said it", |s| told(s).len() == 2 + 2 * n && s.window.nova.desk.running().is_empty());
         s.run(600.0);
         assert!(stands(&s).starts_with(both), "{both}: {}", stands(&s));
         enters(&mut s);
+        s.goes_out();
         s.until("both are said", |s| told(s).len() == 3 + 2 * n && s.window.nova.desk.running().is_empty());
         let all = told(&s);
         let [guests, seat] = [0, 1].map(|n| both.split(' ').nth(n).unwrap());

@@ -406,7 +406,7 @@ impl Lines {
     }
 
     /// The letters of this sender that are one line.
-    fn letters(&self, d: &Desk, key: u64) -> Vec<Id> {
+    pub fn letters(&self, d: &Desk, key: u64) -> Vec<Id> {
         match self.places.get(&Is::Same(key)).map(|it| &self.all[it.0]) {
             Some(Slot::Same { all, .. }) => all.iter().filter_map(|n| Some(d.came().nth(*n)?.id)).collect(),
             _ => vec![],
@@ -931,7 +931,7 @@ pub fn taken(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
             }
         </div>)
     };
-    row::chosen(doc, at, talks + asks, acts, press(|n| change(n, |page, d| page.lets_go(d))))
+    row::chosen(doc, at, talks + asks, 0, acts, press(|n| change(n, |page, d| page.lets_go(d))))
 }
 
 /// The edge of a column that one pulls. `to`: 1 at its right, and less than nothing at its left.
@@ -1341,7 +1341,7 @@ fn line(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, it: &Line<Is
     };
     let mut button = NodeId::default();
     let node = ui!(retain doc, host => <div class="mail-row" class:here={on} class:mail-taken={taken} class:joins-up={has.joins[0]} class:joins-down={has.joins[1]} class:mail-deep={has.deep} 
-        on:pointerenter={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| points(n, Some(is)))}
+        on:pointerenter={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| { points(n, Some(is)); hint::enters(n, is); })}
         on:pointermove={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| hint::over(n, is))} on:pointerleave={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| hint::out(n, is))}>
         <button ref={&mut button} id={id.clone()} class="row mail-one" class:on={on} class:unseen={it.unseen} class:mail-waits={it.needs} class:mail-same={has.same.is_some()} aria-current={on.to_string()} aria-expanded={has.same.map(|it| it.1.to_string())}
             on:pointerdown={move |doc: &mut Document, ev: &mut Event| {

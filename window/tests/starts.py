@@ -616,11 +616,7 @@ def main():
     ask.add_argument("--kinds", default="cold,warm,warm-2000")
     ask.add_argument("--rest", nargs="?", const="front,behind,away,shut,terminal,server")
     ask.add_argument("--seconds", type=int, default=60)
-    ask.add_argument("--list", help="what 2,000 sessions cost in the side list, beside this commit (list_beside.py)")
     ask = ask.parse_args()
-    if ask.list:
-        import list_beside
-        return list_beside.beside(ask.list, min(ask.rounds, 6))
     if ask.tools:
         import tools_weigh
         # Beside it the tools by themselves: so much is only the window around them.

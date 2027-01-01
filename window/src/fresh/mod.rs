@@ -386,7 +386,7 @@ pub fn draw(doc: &mut Document, at_: NodeId, nova: &Nova, thing: ThingId) -> Nod
     let blank = nova.desk.paper(thing).text.is_empty();
     let lately = sessions(nova, thing).1;
     let (more, down) = (goes_on(nova, thing), nova.see::<Down>().0.contains(&thing));
-    ui!(retain doc, at_ =>
+    let others = ui!(retain doc, at_ =>
         <div class="others" class:by-talk={nova.desk.side_for(thing).is_some()} on:keydown={move |doc: &mut Document, ev: &mut Event| walks(doc, ev, thing)}>
             if let Some(talk) = side {
                 {|doc: &mut Document, at| runs::draw(doc, at, nova, thing, talk)}
@@ -432,7 +432,9 @@ pub fn draw(doc: &mut Document, at_: NodeId, nova: &Nova, thing: ThingId) -> Nod
             }
             if web && blank { {|doc: &mut Document, at| bundles::kept(doc, at, nova)} }
         </div>
-    )
+    );
+    doc.take_state::<First>(others);
+    others
 }
 
 #[cfg(test)]
@@ -589,13 +591,25 @@ fn shows_all(doc: &mut Document, dock: NodeId, under: NodeId, thing: ThingId, to
     }
 }
 
+/// The first under the box of what has more rows or fewer, as it was found after the last drawing.
+struct First(Option<NodeId>);
+
+/// Who pulls an edge asks for it in every picture, so it is looked for only when something was drawn or when it went.
+fn first(doc: &mut Document, under: NodeId) -> Option<NodeId> {
+    let others = doc.children(under).first().copied()?;
+    if let Some(&First(it)) = doc.state::<First>(others)
+        && it.is_none_or(|it| doc.is_attached(it))
+    {
+        return it;
+    }
+    let it = drawn_in(doc, others, ":is(.now-on, .lasts, .all-sessions)");
+    doc.set_state(others, First(it));
+    it
+}
+
 /// Only as many stand under the box as there is room for. While the pointer is on them nothing changes under it.
 fn fits(doc: &mut Document, dock: NodeId, under: NodeId, nova: &Nova, thing: ThingId) {
-    let Some(first) =
-        drawn_in(doc, under, ":is(.now-on, .lasts, .all-sessions)").filter(|_| !going::is_held(nova, thing))
-    else {
-        return;
-    };
+    let Some(first) = first(doc, under).filter(|_| !going::is_held(nova, thing)) else { return };
     let (page, first) = (doc.rect(dock).raw(), doc.rect(first).raw().y);
     let free = (page.y + page.h - first) / nova.larger() - FADES;
     let (busy, d) = (going::sessions(nova), &nova.desk);

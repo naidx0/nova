@@ -212,8 +212,19 @@ pub fn finds(nova: &mut Nova) {
     });
 }
 
+/// The one that the person uses comes first: Edge is on every Windows, whoever uses it or not.
 fn are_here(home: &std::path::Path) -> Vec<(PathBuf, Other)> {
-    others(home).into_iter().filter_map(|it| Some((program(home, it.name)?, it))).collect()
+    let mut all: Vec<_> = others(home).into_iter().filter_map(|it| Some((program(home, it.name)?, it))).collect();
+    let usual = usual(home).unwrap_or_default();
+    all.sort_by_key(|it| !usual.contains(it.1.name));
+    all
+}
+
+fn usual(_home: &std::path::Path) -> Option<String> {
+    #[cfg(test)]
+    return std::fs::read_to_string(_home.join("programs/usual")).ok();
+    #[cfg(not(test))]
+    nova_pages::programs::usual()
 }
 
 fn stand(nova: &mut Nova, here: Vec<(PathBuf, Other)>) {

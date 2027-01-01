@@ -403,6 +403,30 @@ fn a_stop_names_what_the_same_press_takes_back() {
     assert_eq!(acts(&w), [Act::TakeBack { item }, halt]);
 }
 
+/// It has left, and its computer has not said yet that it has it. The Stop is for that one as well, or it stands there as "Not
+/// sent", and what it answered does not ask again.
+#[test]
+fn a_stop_takes_back_what_has_only_just_left() {
+    let mut w = World::new(1);
+    w.app.die();
+    let t = works(&mut w, "Payments");
+    let run = Some(RunId(w.all[0].id()));
+    let first = w.all[0].item(t, run, Body::Words { text: "I look.".into(), done: true });
+    w.all[0].write(vec![], vec![first]);
+    w.rest();
+    w.app.ups.clear();
+    w.app.desk.typed(t, "Count them");
+    w.app.desk.send(t, None);
+    w.act();
+    let [Act::Say { item, .. }] = acts(&w)[..] else { panic!("{:?}", acts(&w)) };
+    w.app.desk.stop(t);
+    w.act();
+    let halt = Act::Halt { thing: t, task: 7, now: false, with: vec![item] };
+    assert_eq!(acts(&w)[1..], [Act::TakeBack { item }, halt]);
+    w.rest();
+    assert_eq!(w.app.desk.paper(t).text, "Count them");
+}
+
 /// One that the person cannot do any more, because somebody else did it, says that, and nothing is gone without a word.
 #[test]
 fn what_somebody_did_meanwhile_is_told_at_the_press() {

@@ -441,8 +441,9 @@ const GIVES: [&str; 2] = ["no-step", "no-keys"];
 /// can have shorter words, and what comes and goes with each step is worse than what is not there.
 struct Gave(Option<nova_model::Ms>, f32, usize);
 
-/// The words of what runs now, in that line.
-struct Now(Option<NodeId>);
+/// The words of what runs now, in that line, and those of the step of the plan when somebody waits beside it. Who pulls an edge
+/// asks for them in every picture.
+struct Now(Option<NodeId>, Option<NodeId>);
 
 /// Once it is laid out: the words of what runs now get the room of the line.
 pub(super) fn fits(doc: &mut Document, nova: &Nova, thing: ThingId) {
@@ -456,10 +457,7 @@ pub(super) fn fits(doc: &mut Document, nova: &Nova, thing: ThingId) {
         }
     };
     wears(doc, gave);
-    let Some(Now(Some(says))) = doc.state::<Now>(line) else { return };
-    let says = *says;
-    let waits = drawn_in(doc, line, ".key-leads").is_some();
-    let step = drawn_in(doc, line, ".step-now .fades").filter(|_| waits);
+    let Some(&Now(Some(says), step)) = doc.state::<Now>(line) else { return };
     let cut = |doc: &mut Document, it: NodeId| doc.rect(it).raw().w < doc.scroll_size(it).w - 0.5;
     // Beside who waits half a word of the plan says nothing either.
     while gave < GIVES.len() && (cut(doc, says) || gave == 0 && step.is_some_and(|it| cut(doc, it))) {
@@ -666,7 +664,9 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     clock::shine(doc, shining, clock::Light::Words);
     if let Some(line) = doc.get_element_by_id(&line_of(thing)) {
         let says = drawn_in(doc, line, ".talk-does .talk-says");
-        doc.set_state(line, Now(says));
+        let waits = drawn_in(doc, line, ".key-leads").is_some();
+        let step = if waits { drawn_in(doc, line, ".step-now .fades") } else { None };
+        doc.set_state(line, Now(says, step));
     }
     if held.is_some() && doc.get_element_by_id(&crew::switch(thing)) != held {
         focus(doc, &crew::switch(thing));

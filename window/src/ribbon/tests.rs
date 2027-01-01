@@ -1000,7 +1000,7 @@ fn the_dark_end_of_a_ribbon_is_what_it_lies_on_in_every_look() {
     each_place(|s, name, place| {
         for look in nova_desk::Ground::ALL {
             s.window.nova.act(|d| d.set("frame", look.key()));
-            for (wide, high) in [(1440.0, 900.0), (480.0, 800.0)] {
+            for (wide, high) in [(1440.0, 900.0), (480.0, 1000.0)] {
                 s.window.ui.set_viewport(wide, high, 1.0);
                 s.over_nothing();
                 s.run(900.0);
@@ -1043,7 +1043,7 @@ fn pictures_of_the_one_ribbon() {
     each_place(|s, name, place| {
         for look in nova_desk::Ground::ALL {
             s.window.nova.act(|d| d.set("frame", look.key()));
-            for (wide, high) in [(1440.0, 900.0), (480.0, 800.0)] {
+            for (wide, high) in [(1440.0, 900.0), (480.0, 1000.0)] {
                 s.window.ui.set_viewport(wide, high, 2.0);
                 s.over_nothing();
                 s.run(900.0);
