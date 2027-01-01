@@ -671,6 +671,27 @@ fn who_did_not_say_it_is_asked_too_and_nobody_else_is() {
     assert_eq!(it.app.desk.says_later(&shop).as_deref(), Some("Signs out of Studio after its update"));
 }
 
+/// No engine signs an agent out under a session that works with it.
+#[test]
+fn a_row_says_that_an_agent_signs_out_after_its_work() {
+    let mut it = All::new(2);
+    it.all[STUDIO].agents = vec![agent("codex", "Codex", Some(true))];
+    let space = it.all[STUDIO].space("shop");
+    let pay = it.all[STUDIO].thread(space, "Pay");
+    it.all[STUDIO].change(pay, |t| {
+        t.at_it = Some(Pick { agent: "codex".into(), model: None, effort: None });
+        t.mark = Mark::Working { work: Work::Think };
+    });
+    it.rest();
+    let codex = What::Agent("codex".into());
+    it.app.desk.sign_out(&codex, &[STUDIO]);
+    it.rest();
+    assert_eq!(it.app.desk.says_later(&codex).as_deref(), Some("Signs out of Studio after its work"));
+    it.all[STUDIO].change(pay, |t| t.mark = Mark::Seen);
+    it.rest();
+    assert_eq!(it.app.desk.says_later(&codex).as_deref(), Some("Signs out of Studio"));
+}
+
 /// The press was here, and there it comes later. Until then the row says so.
 #[test]
 fn a_row_says_which_computer_has_still_to_sign_out() {
