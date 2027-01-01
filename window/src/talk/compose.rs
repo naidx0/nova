@@ -1,7 +1,7 @@
 //! The box: one calm surface with the words and below them what goes with them. Above it only words float.
 
 use nova_desk::went::{Lies, about_of};
-use nova_desk::{Computer, Leads, Round, Shape, Sign, View, words};
+use nova_desk::{Computer, Leads, Round, Sign, View, words};
 use nova_model::{Along, Answer, AskId, How, Letter, ThingId, begins_large, rooms::May, routines, tools::ROUTINE};
 use stencil_kit::MenuItem;
 use stencil_ui::input::FieldIdentity;
@@ -16,7 +16,8 @@ use crate::float::Under;
 use crate::keys::here;
 use crate::left::change::guest;
 use crate::nova::{Nova, box_id};
-use crate::press::{drawn, focus, hand, in_box, item, open, opens, press};
+use crate::panes::OVER;
+use crate::press::{drawn, drawn_in, focus, hand, in_box, item, open, opens, press};
 use crate::signs;
 use crate::signs::boxed::Of;
 use crate::start::Icon;
@@ -58,7 +59,6 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
     let answers_to = asked.says(doc, nova, thing);
     let hint = own_words.as_ref().map_or(paper.hint, |it| &*it.1);
     let new = nova.desk.thing(thing).is_none();
-    let seen = doc.state::<StepSeen>(dock).is_some_and(|it| it.0);
     let over = rooms::shut(nova, thing);
     let reads = over || nova.desk.room(thing).is_some_and(|room| room.may() == May::Read);
     let hint = if over { rooms::ENDED } else { hint };
@@ -132,7 +132,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                 {|doc: &mut Document, at| crate::first::wrong(doc, at, nova, thing)}
             }
         </div>
-        {|doc: &mut Document, at| above(doc, at, nova, thing, asked, seen)}
+        {|doc: &mut Document, at| above(doc, at, nova, thing, asked)}
         if new && !page && !asked.open() && first.is_none() { <div>{|doc: &mut Document, at| fresh::half::draw(doc, at, nova, thing)}</div> }
         if says { <p class="now-ready" role="status"><span class:comes={ready.is_none()}>{ready.unwrap_or_default()}</span></p> }
         <div ref={&mut place} class:over-box={!said}>
@@ -409,22 +409,66 @@ fn round(doc: &mut Document, at: NodeId, thing: ThingId, button: Round, own: Opt
 /// The key that goes through what waits for the person.
 const WAITING: nova_desk::Key = nova_desk::Key { ctrl: true, cmd: false, shift: true, alt: false, name: "a" };
 
+const WAITS_FOR_YOU: &str = "1 waits for you";
+
 /// Where that key leads, said only over the box that one writes in. A new tab has those that wait under its box.
 pub(super) fn leads(nova: &Nova, thing: ThingId) -> Option<Leads> {
+    if asks_behind(nova, thing).is_some() {
+        return Some(Leads::On(1));
+    }
     (nova.desk.front() == View::Thing(thing)).then(|| nova.desk.key_leads()).flatten()
 }
 
-/// What it does now stands in the talk where one sees it.
-pub(super) struct StepSeen(pub bool);
+/// In a small window the page of a helper covers its session. That one, while it asks the person something.
+fn asks_behind(nova: &Nova, helper: ThingId) -> Option<ThingId> {
+    let of = nova.desk.thing(helper).filter(|it| it.inside)?.from?;
+    let covers = nova.wide < OVER && nova.desk.tab().is_some_and(|it| it.pane_of(View::Helpers(of)).is_some());
+    (covers && !nova.desk.questions(of).is_empty()).then_some(of)
+}
 
 /// The line over the box.
 pub fn line_of(thing: ThingId) -> String {
     format!("talk-now-{thing}")
 }
 
+/// What leaves that line when the words of what runs now do not fit whole beside it, one after the other: the words of the plan,
+/// whose strokes stay, and the keys beside who waits.
+const GIVES: [&str; 2] = ["no-step", "no-keys"];
+
+/// How much of that went, in which turn and in how much room. While both are the same nothing of it comes back: the next step
+/// can have shorter words, and what comes and goes with each step is worse than what is not there.
+struct Gave(Option<nova_model::Ms>, f32, usize);
+
+/// The words of what runs now, in that line.
+struct Now(Option<NodeId>);
+
+/// Once it is laid out: the words of what runs now get the room of the line.
+pub(super) fn fits(doc: &mut Document, nova: &Nova, thing: ThingId) {
+    let Some(line) = doc.get_element_by_id(&line_of(thing)) else { return };
+    let (began, room) = (nova.desk.began(thing), doc.rect(line).raw().w);
+    let had = doc.state::<Gave>(line).filter(|it| it.0 == began && (it.1 - room).abs() < 0.5).map(|it| it.2);
+    let mut gave = had.unwrap_or(0);
+    let wears = |doc: &mut Document, gave: usize| {
+        for (n, class) in GIVES.into_iter().enumerate() {
+            if n < gave { doc.add_class(line, class) } else { doc.remove_class(line, class) }
+        }
+    };
+    wears(doc, gave);
+    let Some(Now(Some(says))) = doc.state::<Now>(line) else { return };
+    let says = *says;
+    let cut = |doc: &mut Document| doc.rect(says).raw().w < doc.scroll_size(says).w - 0.5;
+    while gave < GIVES.len() && cut(doc) {
+        gave += 1;
+        wears(doc, gave);
+    }
+    if had != Some(gave) {
+        doc.set_state(line, Gave(began, room, gave));
+    }
+}
+
 /// One line without a ground: what it does this moment, the step of the plan it is at, and at the right end a sign for who
 /// helps, for pages and for commands that run on. Nothing to say: nothing there.
-fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &Asked, seen: bool) -> NodeId {
+fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &Asked) -> NodeId {
     // The Inbox, unless something else was opened in the same place meanwhile.
     let inbox = beside::is_over(nova, thing) && !nova.is_open_in_box(thing);
     let asks = asked.open() || plans::stands(nova, thing).is_some();
@@ -489,24 +533,9 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
     } else {
         now
     };
-    // How many run at once no row says, and "Could not stop it" is about the command that this line names.
-    // Nor that it waits, for those who help or until its plan opens.
-    let own =
-        runs.len() > 1 || one.is_some_and(|it| it.3) || plan.is_some() || !nova.desk.waits_for_help(thing).is_empty();
-    // What one sees in the talk is not said a second time under it: there stands what all of it is for, and how long that takes.
-    let now = now.map(|(since, says)| {
-        let quiet = [words::WRITES, words::WAITS, words::LOOKS, words::STOPS_NEXT].contains(&&*says)
-            || words::tries(&says)
-            || words::is_silent(&says);
-        let seen = seen && !quiet && !own;
-        // Whatever it says, the time is that of the turn: a clock that began again with each step would jump.
-        match nova.desk.chapter(thing) {
-            Some((Some(name), began)) if seen => (began, name),
-            Some((None, began)) if seen && says != words::THINKING => (began, words::AT_WORK.into()),
-            Some((_, began)) => (began, says),
-            None => (since, says),
-        }
-    });
+    // What runs at this moment, and never the heading that stands over it in the talk. The time is that of the turn: a clock that
+    // began again with each step would jump.
+    let now = now.map(|(since, says)| (nova.desk.began(thing).unwrap_or(since), says));
     // That a computer is away says the line over this one (`relay`), and that the engine is gone the foot.
     let away =
         nova.desk.absent_from(thing).filter(|it| !it.engine || nova.desk.thing(thing).is_some_and(|it| it.busy()));
@@ -615,7 +644,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                     }
                     if let Some(leads) = &leads {
                         <button class="key-leads" class:calls-you={matches!(leads, Leads::On(_))} on:click={press(|n| crate::keys::does(n, WAITING))}>
-                            <span class="fades">{match leads { Leads::On(1) => "1 waits for you".into(), Leads::On(many) => format!("{many} wait for you"), Leads::Back(to) => format!("Back to {to}") }}</span>
+                            <span class="fades">{match leads { Leads::On(1) => WAITS_FOR_YOU.into(), Leads::On(many) => format!("{many} wait for you"), Leads::Back(to) => format!("Back to {to}") }}</span>
                             <span class="tab-key">{crate::keys::here("Ctrl+Shift+A")}</span>
                         </button>
                     }
@@ -630,6 +659,10 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
         </div>
     );
     clock::shine(doc, shining, clock::Light::Words);
+    if let Some(line) = doc.get_element_by_id(&line_of(thing)) {
+        let says = drawn_in(doc, line, ".talk-does .talk-says");
+        doc.set_state(line, Now(says));
+    }
     if held.is_some() && doc.get_element_by_id(&crew::switch(thing)) != held {
         focus(doc, &crew::switch(thing));
     }
@@ -668,7 +701,10 @@ fn looks_on(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
     ui!(retain doc, dock =>
         <div class="dock-in">
         <div class="box-above"><div class="looks-now">{|doc: &mut Document, at| crew::line(doc, at, nova, thing, &it)}
-                if !next.is_empty() { {|doc: &mut Document, at| crew::ways(doc, at, thing, from, next)} }</div>
+                if !next.is_empty() { {|doc: &mut Document, at| crew::ways(doc, at, thing, from, next)} }
+                if let Some(of) = asks_behind(nova, thing) {
+                    <button class="key-leads calls-you" on:click={press(move |n| n.act_then_type(|d| d.goes_home(of)))}><span class="fades">{WAITS_FOR_YOU}</span></button>
+                }</div>
             for (item, says) in waits.iter(), key = item.0 {
                 <div class="looks-waits"><span class="looks-says fades">{says}</span><span class="looks-when">{if works { "Waits until it is done" } else { "Waits for its turn" }}</span>
                     <button class="act bare" on:click={press({ let item = *item; move |n| n.act_then_type(|d| if let Some(from) = from { d.take_back(from, item) }) })}>{words::TAKE_BACK}</button></div>

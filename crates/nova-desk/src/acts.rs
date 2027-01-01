@@ -2346,7 +2346,7 @@ impl Desk {
         let Some(slip) = self.slips.get(&thing.0) else { return };
         let mine = |s: &Sending| {
             if let Act::Answer { ask, answer } = &s.act {
-                (*ask == q.id).then(|| crate::row::chose(answer, q.choices, q.always))
+                (*ask == q.id).then(|| crate::row::chose(answer, q.choices, q.always, q.wants.is_some()))
             } else {
                 None
             }

@@ -2521,6 +2521,15 @@ impl Desk {
         }
     }
 
+    /// From what covers it back to this session, whose side is put away and not ended.
+    pub fn goes_home(&mut self, thing: ThingId) {
+        self.go(View::Thing(thing));
+        let pane = self.tab().and_then(|it| it.pane_of(View::Thing(thing)));
+        if let Some(pane) = pane.filter(|it| self.aside(*it) == Some(Aside::Shown)) {
+            self.turn_side(pane);
+        }
+    }
+
     pub(crate) fn talk_in(&self, view: View) -> Option<ThingId> {
         view.thing().filter(|t| view == View::Thing(*t) && self.thing(*t).is_some_and(Thing::is_thread))
     }
@@ -3972,10 +3981,9 @@ impl Desk {
         self.chat(thing).map(Chat::tally)
     }
 
-    /// What it set out to do, in its own words, and since when its turn goes on.
-    pub fn chapter(&self, thing: ThingId) -> Option<(Option<String>, Ms)> {
-        let chat = self.chat(thing)?;
-        Some((chat.sets_out(), chat.began()?))
+    /// Since when its turn goes on.
+    pub fn began(&self, thing: ThingId) -> Option<Ms> {
+        self.chat(thing)?.began()
     }
 
     /// What the agent does this moment, and since when. The talk has what it did.
@@ -4049,7 +4057,17 @@ impl Desk {
     /// It has nothing in hand itself, and those it asked are at work: how many, and since when the first of them.
     fn helped(&self, thing: ThingId, chat: &Chat) -> Option<(Ms, String)> {
         let all = self.waits_for_all(thing, chat);
-        Some((all.iter().map(|it| it.since).min()?, words::waits_for_help(&all)))
+        let says = if chat.was_stopped() { words::help_goes_on(&all) } else { words::waits_for_help(&all) };
+        Some((all.iter().map(|it| it.since).min()?, says))
+    }
+
+    /// Those that go on although the person stopped their session, and that can be ended from here.
+    pub fn help_to_stop(&self, thing: ThingId) -> Vec<ThingId> {
+        if !self.chat(thing).is_some_and(Chat::was_stopped) {
+            return vec![];
+        }
+        let all = self.waits_for_help(thing);
+        all.iter().filter_map(|it| it.thing).filter(|it| self.can_stop(*it)).collect()
     }
 
     /// Those at work while the session itself has nothing to do but wait for them, who needs the person first.

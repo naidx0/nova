@@ -473,7 +473,7 @@ impl Card {
         match () {
             () if question.field == Field::Never => "No field for this".into(),
             () if !given.is_empty() => reads(question, given),
-            () if self.touched(n).is_some() => "Skipped".into(),
+            () if self.touched(n).is_some() => words::SKIPPED.into(),
             () => "Nothing yet".into(),
         }
     }
@@ -510,6 +510,11 @@ impl Card {
     /// The first question behind the open one that nobody touched.
     fn next(&self) -> Option<usize> {
         (self.held.open + 1..self.count()).find(|n| self.touched(*n).is_none())
+    }
+
+    /// The first one that nobody touched.
+    fn untouched(&self) -> Option<usize> {
+        (0..self.count()).find(|n| self.touched(*n).is_none())
     }
 
     fn title(&self) -> String {
@@ -1253,31 +1258,35 @@ fn answers(doc: &mut Document, asks: &Asks, all: Vec<Answer>) {
     });
 }
 
-/// The person wrote in the box instead: that is for the one that is open, as one of its answers when it is called so. What they
-/// gave to others goes with it, and the rest is left open.
+/// The person wrote in the box instead: that is for the one that is open, as one of its answers when it is called so or by its
+/// number. Then the next one that nobody touched opens, and with the last of them all of it goes.
 pub fn answers_in_words(nova: &mut Nova, (thing, first): (ThingId, AskId), words: String) {
     nova.later(move |doc, _| {
         let is = |it: &Card| it.asks.as_ref().is_some_and(|it| it.thing == thing);
         let cards = within(doc, doc.root(), ".over-card:not(.card-goes) .ask-card").into_iter();
         let at = cards.filter_map(|it| doc.parent(it)).find(|it| doc.state::<Card>(*it).is_some_and(is));
-        let Some((card, asks)) = at.and_then(|it| doc.state::<Card>(it)).and_then(|it| Some((it, it.asks.clone()?)))
-        else {
+        let Some((at, card)) = at.and_then(|at| Some((at, doc.state::<Card>(at)?))) else {
             // It went in this very moment, and the words are not lost with it.
             return hand(doc, move |n| n.act(|d| d.answer_in_words(thing, first, &words)));
         };
-        let own = |n: usize| {
-            let Some(Field::List { all, .. }) = card.question(n).map(|it| &it.field) else { return None };
-            let called = all.iter().position(|it| it.name.to_lowercase() == words.to_lowercase());
-            let nth = || words.parse::<usize>().ok()?.checked_sub(1).filter(|it| *it < all.len());
-            called.or_else(nth).map(|it| Answer::Picked(vec![it as u32]))
+        let n = card.held.open;
+        let called = match card.question(n).map(|it| &it.field) {
+            Some(Field::List { all, .. }) => {
+                let nth = || words.parse::<usize>().ok()?.checked_sub(1).filter(|it| *it < all.len());
+                let called = all.iter().position(|it| it.name.to_lowercase() == words.to_lowercase()).or_else(nth);
+                called.map(|it| all[it].name.clone())
+            }
+            _ => None,
         };
-        let all = (0..card.count()).map(|n| match card.touched(n) {
-            _ if n == card.held.open => own(n).unwrap_or_else(|| Answer::Words(words.clone())),
-            Some(true) => card.answer(n),
-            _ => Answer::Deny,
-        });
-        let all = all.collect();
-        answers(doc, &asks, all);
+        gives(doc, at, n, Some(vec![called.unwrap_or(words)]));
+        let Some(card) = doc.state::<Card>(at) else { return };
+        if let Some(next) = card.next().or_else(|| card.untouched()) {
+            return opens(doc, at, next);
+        }
+        let all = (0..card.count()).map(|n| card.answer(n)).collect();
+        if let Some(asks) = card.asks.clone() {
+            answers(doc, &asks, all);
+        }
     });
 }
 

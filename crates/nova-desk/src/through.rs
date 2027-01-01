@@ -6,11 +6,7 @@
 //! something else than a moment ago, waits a blink before it takes an answer.
 
 use crate::{
-    Button, Card, Desk, Letter, Need, Press, Project, Strip, View,
-    card::{letter, says_chosen},
-    inbox::service,
-    ways,
-    went::CLEARED,
+    Button, Card, Desk, Letter, Need, Press, Project, Strip, View, card::letter, inbox::service, ways, went::CLEARED,
     words,
 };
 use nova_model::{
@@ -562,7 +558,7 @@ impl Through {
         let mine = self.at.as_ref().is_some_and(|at| is(&at));
         let title = if let [(need, _)] = &all[..] { d.title_of(*need) } else { format!("{} chosen", all.len()) };
         let one = all.first().and_then(|it| if let Need::Decision(id) = it.0 { d.decision(id) } else { None });
-        let chose = label.map_or_else(|| d.later().1.into(), |it| one.map_or(it.clone(), |one| says_chosen(one, &it)));
+        let chose = label.map_or_else(|| d.later().1.into(), |it| one.map_or(it.clone(), |one| d.chosen(one, &it)));
         self.marks.retain(|need| !all.iter().any(|it| it.0 == *need));
         let of = Of::All(all.into_iter().map(|it| it.1).collect());
         self.answered(d, first, title, chose, true, of);
@@ -925,7 +921,7 @@ impl Through {
         if q.sessions && answer == Answer::Picked(vec![0]) {
             return Then::Sessions(thing, ask);
         }
-        let chose = crate::row::chose(&answer, q.choices, q.always);
+        let chose = crate::row::chose(&answer, q.choices, q.always, q.wants.is_some());
         // What an agent was allowed to do it does at once, and what is said to it is said.
         let (title, undo) = (q.text.to_owned(), q.wants.is_none() && q.window.is_none() && (q.free || !own));
         self.ticks.remove(&ask);
@@ -957,7 +953,7 @@ impl Through {
             self.write(At::Need(Need::Decision(id)), Writes::Which(id));
             return Then::Nothing;
         }
-        let (chose, begins) = (says_chosen(it, &way.label), way.label == START);
+        let (chose, begins) = (d.chosen(it, &way.label), way.label == START);
         let (title, there) = (it.title.clone(), way.does == Does::There);
         let undo = there || way.does == Does::Back;
         if there && let Some(then) = self.asks(d, id, Some(choice), |d| d.decide(id, choice)) {

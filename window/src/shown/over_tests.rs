@@ -498,7 +498,8 @@ fn what_nobody_answered_is_left_open() {
     }
 }
 
-/// Words in the box are the answer to the one that is open. What was chosen before goes with them, and the rest is left open.
+/// Words in the box are the answer to the one that is open, and the next one that nobody touched opens. Only the last one sends:
+/// a no to what one did not come to yet would be made up (#747).
 #[test]
 fn words_in_the_box_answer_the_open_one() {
     let mut s = asks_three();
@@ -508,7 +509,52 @@ fn words_in_the_box_answer_the_open_one() {
     s.types("Only the two of us");
     assert_eq!(s.says(".is-answer"), "Your answer to \"Who may change a day?\"");
     s.key(Key::Enter, PLAIN);
-    assert_eq!(all_heard(&mut s), ["Picked([2])", "Words(\"Only the two of us\")", "Deny"]);
+    s.run(400.0);
+    assert_eq!((open(&s), s.window.nova.desk.questions(thing(&s)).len()), ("From when on?".into(), 3));
+    assert_eq!(lines(&s), ["Which library?: none", "Who may change a day?: Only the two of us"]);
+    s.types("After Easter");
+    s.key(Key::Enter, PLAIN);
+    assert_eq!(all_heard(&mut s), ["Picked([2])", "Words(\"Only the two of us\")", "Words(\"After Easter\")"]);
+}
+
+/// By the keys alone, as fast as one types: a number, Enter, a number, Enter. The keyboard is in the box all the time.
+#[test]
+fn a_number_and_enter_answer_one_after_the_other() {
+    let mut s = asks_three();
+    for (number, next) in [("2", "Who may change a day?"), ("1", "From when on?")] {
+        s.types(number);
+        s.key(Key::Enter, PLAIN);
+        s.run(400.0);
+        assert_eq!((open(&s).as_str(), is_in(&s, ".box")), (next, true));
+    }
+    s.types("2");
+    s.key(Key::Enter, PLAIN);
+    assert_eq!(all_heard(&mut s), ["Picked([1])", "Picked([0])", "Picked([1])"]);
+}
+
+/// Who answers the last one first is asked for those before it, and what one skips by hand counts as looked at.
+#[test]
+fn the_ones_before_it_open_too_and_one_that_is_skipped_does_not() {
+    let mut s = asks_three();
+    hit(&mut s, ".over-card .ask-line", 1);
+    s.run(300.0);
+    s.window.nova.focus_box();
+    s.run(48.0);
+    s.types("1");
+    s.key(Key::Enter, PLAIN);
+    s.run(400.0);
+    assert_eq!(open(&s), "Which library?");
+    s.press(".over-card [data-does=\"skip\"]");
+    s.run(400.0);
+    s.window.nova.focus_box();
+    s.run(48.0);
+    assert_eq!(open(&s), "Who may change a day?");
+    s.types("2");
+    s.key(Key::Enter, PLAIN);
+    assert_eq!(all_heard(&mut s), ["Deny", "Picked([1])", "Picked([0])"]);
+    // Nobody forbade anything, so nothing says so.
+    let says = s.text();
+    assert!(says.contains("Which library? Skipped") && !says.contains("Not allowed"), "{says}");
 }
 
 /// Before Enter one reads which of them the words are for, in the empty box and beside what one types, and it is always the one that
@@ -533,7 +579,13 @@ fn the_box_says_which_of_them_its_words_answer() {
     s.window.nova.focus_box();
     s.run(48.0);
     s.key(Key::Enter, PLAIN);
-    assert_eq!(all_heard(&mut s), ["Deny", "Words(\"After Easter\")", "Deny"]);
+    s.run(400.0);
+    // It is taken, and nothing goes out before the others were looked at (#747).
+    assert_eq!(
+        (lines(&s)[1].as_str(), s.window.nova.desk.questions(thing(&s)).len()),
+        ("Who may change a day?: After Easter", 3)
+    );
+    assert_eq!(hint(&s).trim(), "Your answer to \"From when on?\"");
 }
 
 /// Over the box while its agent works on, the words in it are for the agent and answer nothing, and it says nothing else.

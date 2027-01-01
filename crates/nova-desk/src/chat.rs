@@ -3464,6 +3464,12 @@ impl Chat {
         self.newest().find(|i| is_end(i)).map(|i| i.id)
     }
 
+    /// The person stopped its last turn, and nothing began since.
+    pub fn was_stopped(&self) -> bool {
+        let last = self.newest().find(|i| is_end(i) || matches!(&i.body, Body::Said(it) if it.by == Who::Me));
+        last.is_some_and(|i| matches!(&i.body, Body::Ended(it) if it.why == Why::Stopped))
+    }
+
     /// The turn that runs, its newest first.
     fn turn(&self) -> impl Iterator<Item = &Item> {
         self.items.iter().rev().take_while(|i| !is_end(i))
@@ -3489,16 +3495,6 @@ impl Chat {
     /// What came of the turn that goes on, until now.
     pub fn tally(&self) -> crate::story::Tally {
         crate::story::tally(self.turn())
-    }
-
-    /// What the agent said before it began with what it does now, without its full stop.
-    pub fn sets_out(&self) -> Option<String> {
-        self.slots.iter().rev().find_map(|it| match self.made.get(&it.id) {
-            Some(Made::Head { says, works: true, .. }) => {
-                Some(nova_model::plain_line(says).trim_end_matches(['.', ':', '\u{2026}']).to_owned())
-            }
-            _ => None,
-        })
     }
 
     pub fn began(&self) -> Option<Ms> {
