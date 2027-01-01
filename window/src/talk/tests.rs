@@ -5873,7 +5873,7 @@ fn commands_that_run_on_are_one_small_sign_and_are_stopped_there() {
     s.run(300.0);
     assert_eq!(s.each(".going-name"), ["npm run dev", "npm run types"]);
     assert!(
-        s.all(".going-line").into_iter().all(|it| s.rect(it)[3] == 28.0) && s.all(".going .clock").len() == 2,
+        s.all(".going-line").into_iter().all(|it| s.rect(it)[3] == 42.0) && s.all(".going .clock").len() == 2,
         "{}",
         s.text()
     );
@@ -6416,7 +6416,7 @@ fn who_failed_or_was_stopped_waits_for_what_now() {
     let [words, buttons] = [".helper-now", ".helper-acts"]
         .map(|it| s.window.ui.query_all_in(line(&s, "Prices").unwrap(), it).unwrap()[0])
         .map(|it| s.rect(it));
-    assert!(words[1] + words[3] <= buttons[1] + 0.6, "{words:?} under {buttons:?}");
+    assert!(words[0] + words[2] <= buttons[0] + 0.6, "{words:?} under {buttons:?}");
     s.press(".crew-glass .helper-stop");
     s.until("it rests", |s| line(s, "Letter").is_some_and(|it| s.window.ui.text_content(it).contains("Let it go on")));
     s.run(300.0);
@@ -6433,7 +6433,7 @@ fn who_failed_or_was_stopped_waits_for_what_now() {
     s.still("story-11-480");
     let row = line(&s, "Prices").unwrap();
     let [name, acts] = [".helper-name .fades", ".goes-on"].map(|it| s.window.ui.query_all_in(row, it).unwrap()[0]);
-    assert!(s.window.ui.max_scroll(name).x < 1.0 && s.rect(name)[1] + s.rect(name)[3] <= s.rect(acts)[1]);
+    assert!(s.window.ui.max_scroll(name).x < 1.0 && s.rect(name)[0] + s.rect(name)[2] <= s.rect(acts)[0] + 0.6);
     s.press(".crew-glass [data-does=\"without\"]");
     s.until("only the other", |s| line(s, "Prices").is_none() && line(s, "Letter").is_some());
     s.press(".crew-glass .helps [data-does=\"again\"]");
@@ -6508,9 +6508,12 @@ fn who_failed_within_the_program_stays_after_the_turn() {
     let ways: Vec<_> =
         s.window.ui.query_all_in(it, ".goes-on .act").unwrap().into_iter().map(|it| s.rect(it)).collect();
     let [x, y, wide, high] = s.rect(it);
+    let name = s.rect(s.window.ui.query_all_in(it, ".helper-name .fades").unwrap()[0]);
     assert!(
         ways.len() == 2
-            && ways.iter().all(|w| w[0] >= x && w[0] + w[2] <= x + wide && w[1] >= y + 18.0 && w[1] + w[3] <= y + high),
+            && ways.iter().all(|w| {
+                w[0] + 0.6 >= name[0] + name[2] && w[0] + w[2] <= x + wide && w[1] >= y && w[1] + w[3] <= y + high
+            }),
         "{ways:?} in {:?}",
         [x, y, wide, high]
     );

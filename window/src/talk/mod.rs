@@ -127,6 +127,8 @@ mod sources_tests;
 #[cfg(test)]
 mod story_tests;
 #[cfg(test)]
+mod stopped_tests;
+#[cfg(test)]
 mod stream_tests;
 mod swap;
 #[cfg(test)]
