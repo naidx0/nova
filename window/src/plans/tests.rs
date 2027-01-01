@@ -362,6 +362,33 @@ fn a_step_that_stopped_says_why_and_again_begins_anew_with_its_history() {
     assert_eq!(shop.s.window.nova.here(), first, "one can read what was tried");
 }
 
+/// The agent said that it could not. So its turn ends with that word and why, not with "Done", and the large button is the one
+/// that helps: nothing runs that could be stopped.
+#[test]
+fn where_a_step_stopped_the_turn_ends_with_why_and_the_plan_offers_again() {
+    let why = "src/button.ts is open in another session";
+    let stops = format!("call plan {{\"state\": \"stopped\", \"came\": \"{why}\"}}\nsay I leave it.");
+    let mut shop = Shop::with(json!({"title": "Taxes", "steps": [
+        {"words": "say Read"}, {"words": stops}, {"words": "say Written down"},
+    ]}));
+    shop.press("#start-plan");
+    shop.until("it stopped", |it| matches!(it.steps[1].state, State::Stopped(_)));
+    let thing = shop.plan().thing;
+    shop.s.window.nova.act(|d| d.go(View::Thing(thing)));
+    shop.s.until("its end", |s| s.says(".row-ended .ended-how").contains("Stopped after"));
+    shop.s.run(300.0);
+    assert!(shop.s.all(".row-ended .end-failed").len() == 1, "{}", shop.s.text());
+    assert_eq!(shop.s.says(".ended").trim(), why);
+    assert!(!shop.s.text().contains("Planned src"), "{}", shop.s.text());
+
+    shop.s.window.nova.act(|d| d.go(View::Plan(thing)));
+    shop.s.run(300.0);
+    assert!(shop.there("#again-plan") && !shop.there("#stop-plan"), "{}", shop.page());
+    shop.s.shot("stands-still");
+    shop.press("#again-plan");
+    shop.until("it was tried again", |it| it.steps[1].before.len() == 1 && !it.at_work());
+}
+
 /// A limit is no fault: the step has the clock and not the cross, the list is not red, and it says that it goes on by itself. After
 /// "Do not" it says when that could be.
 #[test]
