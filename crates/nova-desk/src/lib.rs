@@ -3351,7 +3351,7 @@ impl Desk {
     }
 
     /// Which rows it has, and the number that is another one whenever a row looks different.
-    pub fn row_ids(&self, thing: ThingId) -> impl ExactSizeIterator<Item = (RowId, u32)> {
+    pub fn row_ids(&self, thing: ThingId) -> impl ExactSizeIterator<Item = (RowId, u32)> + DoubleEndedIterator {
         self.chat(thing).map_or(&[][..], Chat::rows).iter().map(|slot| (slot.id, slot.version))
     }
 

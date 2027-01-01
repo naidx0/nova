@@ -417,6 +417,8 @@
 .told-line:is(:hover, [aria-expanded="true"]) { color: var(--words); }
 .told-came { padding: 2px 0 8px; font: var(--output-type); color: var(--output); user-select: text; }
 .told-came pre { max-height: 320px; font: var(--output-type); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Its newest line has room over the box. */
+@container pane (max-height: 640px) { .told-came pre { max-height: 200px; } }
 .told-came p { color: var(--words3); }
 /* Pictures stand beside each other, each as wide as it has to be. */
 .in-story .seen-strip .seen-row { display: flex; gap: 10px; }
