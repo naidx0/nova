@@ -65,6 +65,7 @@ mod running;
 mod said;
 mod servers;
 mod show;
+mod signed;
 pub mod site;
 mod skills;
 mod sources;
@@ -1547,6 +1548,7 @@ impl Host {
                     say(line, &Down::Plans(core.plans.clone()));
                     say(line, &Down::Jobs(jobs));
                     say(line, &Down::Waits(waits.clone()));
+                    say(line, &Down::Signed(core.store.write(Keep::Soon, |w| signed::kept(w))?.0));
                     say(line, &Down::Rights(core.store.write(Keep::Soon, |w| health::rights(w))?.0));
                     say(line, &Down::Freely(core.freely.clone()));
                     say(line, &Down::Door(core.the_door()?));
@@ -2084,7 +2086,13 @@ impl Host {
                 }
                 self.spawn(async move { give(host.asked_to_carry(ask).await.map(Got::Carry)) });
             }
-            Get::Signed(_) => give(Err(no(NoCode::Invalid, "It cannot do that yet."))),
+            Get::Signed(all) => {
+                // The browser that it is about is only in those.
+                if !self.core().windows.get(&window).is_some_and(Window::is_here) {
+                    return give(Err(no(NoCode::Forbidden, "Open Nova on that computer itself.")));
+                }
+                give(self.says_signed(all).map(|()| Got::Signed));
+            }
             Get::Passwords(ask) => {
                 // The yes to it is worth something only from who sits here.
                 if !self.core().windows.get(&window).is_some_and(Window::is_here) {
