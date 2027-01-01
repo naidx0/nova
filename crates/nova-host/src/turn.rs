@@ -18,8 +18,8 @@ use crate::{
 };
 use nova_agents::{Event, Session, SkillFile, Start, Tell, process::by_shell};
 use nova_model::{
-    Answer, Ask, AskId, AskKind, AskState, AtLimit, Background, Body, Call, CallState, Copying, Ended, Fill, HELPER,
-    Item, ItemId, Kind, Mark, Ms, NOT_BACK, NoCode, Pick, Profile, Ran, Rev, Rights, Row, RunId, SHORTENED, Said, Sent,
+    Answer, Ask, AskId, AskKind, AskState, AtLimit, Background, Body, Call, CallState, Compacted, Copying, Ended, Fill,
+    HELPER, Item, ItemId, Kind, Mark, Ms, NOT_BACK, NoCode, Pick, Profile, Ran, Rev, Rights, Row, RunId, Said, Sent,
     Soon, Spent, Thing, ThingId, Tool, WORDS, Who, Why, Work, given_name, of_account,
     proof::{self, Measured},
     says_nothing,
@@ -645,6 +645,7 @@ fn end_turn(
             | Body::Plan(_)
             | Body::Ended(_)
             | Body::Note(_)
+            | Body::Compacted(_)
             | Body::Shared(_)
             | Body::Speaks(_)
             | Body::Unknown(_) => {
@@ -1079,7 +1080,9 @@ fn waits_again(
     let Some(mut item) = w.item(item)?.filter(|it| it.run == Some(run)) else { return Ok(AtPlan::Ends) };
     let newest = w.newest(item.thing, 0, 100)?;
     let came = |it: &Item| {
-        it.run == Some(run) && it.id != item.id && !matches!(it.body, Body::Note(_) | Body::Speaks(_) | Body::Ended(_))
+        it.run == Some(run)
+            && it.id != item.id
+            && !matches!(it.body, Body::Note(_) | Body::Compacted(_) | Body::Speaks(_) | Body::Ended(_))
     };
     if !can_wait(w, &item)? || newest.iter().any(came) {
         return Ok(AtPlan::Ends);
@@ -1447,7 +1450,17 @@ fn showing(it: &mut Thing, now: Ms, mark: Mark, line: Option<String>) {
 fn fills(w: &mut Write, thing: ThingId, fill: Fill) -> Result<()> {
     w.change_thing(thing, |it| {
         it.fill = Some(Fill { shortened: it.fill.map_or(0, |before| before.shortened), ..fill });
-    })
+    })?;
+    // Some say how small it got only now, when they are asked.
+    if let Some(mut item) = w.newest(thing, 0, 1)?.pop()
+        && let Body::Compacted(it) = &mut item.body
+        && it.now.is_none()
+        && it.was.is_some_and(|was| fill.used < was)
+    {
+        it.now = Some(fill.used);
+        w.put_item(item)?;
+    }
+    Ok(())
 }
 
 /// Which model it really is: the person may have left that to the program. In a room there are many.
@@ -1470,22 +1483,23 @@ fn runs_as(live: Option<&Live>, agent: &str) -> Pick {
     Pick { agent: agent.into(), model, effort }
 }
 
-fn summed(name: &str) -> String {
-    format!("Earlier messages are summed up now. {name} gives the new size with its next answer.")
-}
-
 /// Nova does that by itself all the time, and says nothing of it.
-fn shortened(host: &Arc<Host>, thing: ThingId, note: &str) -> Result<()> {
+fn shortened(host: &Arc<Host>, thing: ThingId, mut it: Compacted) -> Result<()> {
     host.passes.forgets(thing);
     host.write(Keep::Soon, |w| {
         tools::says_again(w, thing)?;
-        w.change_thing(thing, |it| it.fill.iter_mut().for_each(|fill| fill.shortened += 1))?;
+        w.change_thing(thing, |row| {
+            if let Some(fill) = &mut row.fill {
+                fill.shortened += 1;
+                it.was = it.was.or(Some(fill.used));
+            }
+        })?;
         memory::forgot(w, thing)?;
         whereabouts::forgot(w, thing)?;
         if thing == host.nova {
             return own::forgot(w, thing);
         }
-        w.add(thing, ItemId::new(), None, Body::Note(note.into())).map(drop)
+        w.add(thing, ItemId::new(), None, Body::Compacted(it)).map(drop)
     })
 }
 
@@ -1493,7 +1507,7 @@ fn shortened(host: &Arc<Host>, thing: ThingId, note: &str) -> Result<()> {
 const TOLD_ANEW: &str = "The old talk was gone, so the agent was told it anew.";
 
 fn not_shorter(w: &mut Write, thing: ThingId, why: &str) -> Result<()> {
-    let note = Body::Note(format!("The memory of the agent is as before: {why}"));
+    let note = Body::Note(format!("Its memory was not compacted: {why}"));
     w.add(thing, ItemId::new(), None, note).map(drop)
 }
 
@@ -2330,8 +2344,7 @@ impl Worker {
                     Some(Event::Efforts { model, efforts }) => host.hears_efforts(&live.agent, &model, efforts),
                     Some(Event::Used(spans, plan)) => live.says_used(&host, self.thing, spans, plan),
                     Some(Event::Fill(fill)) => drop(host.write(Keep::Soon, |w| fills(w, self.thing, fill))),
-                    Some(Event::Shortened) => shortened(&host, self.thing, SHORTENED).unwrap_or_default(),
-                    Some(Event::Summed(name)) => shortened(&host, self.thing, &summed(&name)).unwrap_or_default(),
+                    Some(Event::Shortened(it)) => shortened(&host, self.thing, it).unwrap_or_default(),
                     Some(Event::Named(name)) => drop(self.called(&name)),
                     Some(Event::Offers(words)) => drop(host.write(Keep::Soon, |w| offers(w, self.thing, &words))),
                     Some(Event::Gone(_)) | None => self.let_go(),
@@ -3817,8 +3830,7 @@ impl Worker {
                 host.write(Keep::Soon, |w| t.mark(w, thing, Work::Think, Some(line.into())))?;
             }
             Event::Shortens(_) => {}
-            Event::Shortened => shortened(&host, thing, SHORTENED)?,
-            Event::Summed(name) => shortened(&host, thing, &summed(&name))?,
+            Event::Shortened(it) => shortened(&host, thing, it)?,
             Event::Named(name) => self.called(&name)?,
             Event::Note(words) => {
                 host.write(Keep::Soon, |w| {

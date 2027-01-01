@@ -304,6 +304,11 @@ pub(crate) fn seen(item: &Item) -> Option<Shot<'_>> {
 }
 
 impl<'a> Line<'a> {
+    /// The memory of the agent was compacted here.
+    pub fn is_compacted(&self) -> bool {
+        self.verb == words::COMPACTED
+    }
+
     /// All of it is in the line, so a press has nothing to open. Of a command it is worth a word that nothing came out.
     pub fn is_bare(&self) -> bool {
         let more = || {
@@ -315,7 +320,8 @@ impl<'a> Line<'a> {
                 || self.looks.is_some()
         };
         self.sorted.is_some()
-            || self.out.trim().is_empty() && (self.thought || self.did.is_some() && !self.live && !more())
+            || self.out.trim().is_empty()
+                && (self.thought || self.is_compacted() || self.did.is_some() && !self.live && !more())
     }
 
     /// What came of it, in a word or two. "2 failed" and "exit 1" say that it failed, and more. One with a key is not said.
@@ -563,6 +569,12 @@ fn is(item: &Item, me: ThingId, sending: bool, wall: Wall) -> Is<'_> {
         Body::Ask(ask) => Is::Ask(question(ask, sending)),
         Body::Ended(ended) => Is::End(words::end(&ended.why, wall.now, wall.ahead).unwrap_or_default()),
         Body::Note(text) => Is::End(text.clone()),
+        Body::Compacted(it) => Is::Work(Line {
+            verb: words::COMPACTED,
+            thing: words::compacted(it),
+            out: (&*it.says).into(),
+            ..Line::default()
+        }),
         Body::Shared(it) => Is::Shared(it),
         Body::Speaks(who) => Is::Speaks(who),
         Body::Unknown(_) => Is::End(words::NEWER_ITEM.into()),

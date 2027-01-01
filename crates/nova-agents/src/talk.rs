@@ -11,8 +11,8 @@ use crate::{
 };
 use nova_model::health::Span;
 use nova_model::{
-    Answer, AskKind, Call, CallState, Choice, Fill, ModelInfo, Ms, NOT_ENDED, Phase, Pick, Plan, Spent, Step, Tool,
-    Wants, Why,
+    Answer, AskKind, Call, CallState, Choice, Compacted, Fill, ModelInfo, Ms, NOT_ENDED, Phase, Pick, Plan, Spent,
+    Step, Tool, Wants, Why,
 };
 use serde_json::Value;
 use std::{
@@ -558,14 +558,9 @@ impl Desk {
         }
     }
 
-    pub fn shortened(&mut self) {
+    pub fn shortened(&mut self, it: Compacted) {
         self.shortens(false);
-        self.events.push(Event::Shortened);
-    }
-
-    pub fn summed(&mut self, name: &str) {
-        self.shortens(false);
-        self.events.push(Event::Summed(name.into()));
+        self.events.push(Event::Shortened(it));
     }
 
     pub fn left(&mut self, count: usize, names: Vec<String>) {

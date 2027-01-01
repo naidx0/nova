@@ -13,8 +13,8 @@ use crate::{
 use base64::Engine;
 use nova_model::health::Used as Limits;
 use nova_model::{
-    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Choice, ModelInfo, Phase, Pick, Plan, Rights, Slash,
-    Spent, Tool, Wants, Why, files,
+    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Choice, Compacted, ModelInfo, Phase, Pick, Plan, Rights,
+    Slash, Spent, Tool, Wants, Why, files,
 };
 use serde_json::{Value, json};
 use std::{
@@ -746,7 +746,9 @@ impl Speak for Speaks {
                 let nth = line["attempt"].as_u64().zip(line["maxAttempts"].as_u64());
                 desk.again(words::no_answer(None, text(&line["errorMessage"])), line["delayMs"].as_f64(), nth);
             }
-            "auto_compaction_end" if line["result"].is_object() && line["aborted"] != true => self.shortened(desk),
+            "auto_compaction_end" if line["result"].is_object() && line["aborted"] != true => {
+                self.shortened(&line["result"], desk)
+            }
             "auto_compaction_end" => desk.shortens(false),
             "todo_updated" => plan(&line["phases"], desk),
             "subagent_lifecycle" => self.helper(&line["payload"], desk),
@@ -818,7 +820,7 @@ impl Speaks {
         let error = || Why::Failed(text(&line["error"]).into());
         match id {
             SHORTEN if good => {
-                self.shortened(desk);
+                self.shortened(data, desk);
                 desk.ended(None, Why::Done);
             }
             SHORTEN => desk.ended(None, error()),
@@ -912,8 +914,12 @@ impl Speaks {
     }
 
     /// How full its memory is after that, it says only when asked.
-    fn shortened(&mut self, desk: &mut Desk) {
-        desk.shortened();
+    fn shortened(&mut self, came: &Value, desk: &mut Desk) {
+        desk.shortened(Compacted {
+            was: came["tokensBefore"].as_u64(),
+            now: None,
+            says: text(&came["summary"]).into(),
+        });
         desk.send(json!({"id": FILL, "type": "get_state"}));
     }
 

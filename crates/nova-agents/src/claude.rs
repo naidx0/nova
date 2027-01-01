@@ -12,8 +12,8 @@ use crate::{
 };
 use nova_model::health::{Amount, Span, Used, Who};
 use nova_model::{
-    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Fill, ModelInfo, Parts, Pick, Proven, Rights, Slash,
-    Spent, Step, StepState, Tool, Wants, Why, model_name,
+    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Compacted, Fill, ModelInfo, Parts, Pick, Proven, Rights,
+    Slash, Spent, Step, StepState, Tool, Wants, Why, model_name,
 };
 use serde_json::{Value, json};
 use std::{
@@ -652,6 +652,8 @@ struct Speaks {
     plan_asked: Arc<Mutex<PlanAsked>>,
     /// Its memory is made shorter now because we asked, and whether it was.
     shortens: Option<bool>,
+    /// Its memory was compacted. The next line of the talk has what it still knows.
+    compacted: Option<Compacted>,
     /// What goes out once it has the model for it.
     held: Option<(String, Vec<PathBuf>)>,
     /// How often it was asked for a model.
@@ -882,6 +884,15 @@ impl Speak for Speaks {
         if self.is_named(&line) && !init && line["type"] != "result" {
             desk.began();
         }
+        if !helper
+            && ["user", "assistant", "stream_event", "result"].contains(&text(&line["type"]))
+            && let Some(mut it) = self.compacted.take()
+        {
+            if line["isSynthetic"] == true {
+                it.says = summary(text(&line["message"]["content"])).into();
+            }
+            desk.shortened(it);
+        }
         match text(&line["type"]) {
             "control_response" => self.answered(&line["response"], desk),
             "control_request" => self.asked(line, desk),
@@ -958,7 +969,9 @@ impl Speak for Speaks {
             }
             "system" if line["subtype"] == "compact_boundary" && !helper => {
                 self.shortens = self.shortens.map(|_| true);
-                desk.shortened();
+                let sizes = &line["compact_metadata"];
+                let [was, now] = ["pre_tokens", "post_tokens"].map(|it| sizes[it].as_u64());
+                self.compacted = Some(Compacted { was, now, says: String::new() });
                 self.ask_fill(desk);
             }
             "rate_limit_event" if line["rate_limit_info"]["status"] == "rejected" => {
@@ -986,6 +999,13 @@ impl Speak for Speaks {
             _ => {}
         }
     }
+}
+
+/// What it says to itself of the talk so far, without what stands around it for the program.
+fn summary(says: &str) -> &str {
+    let says = says.split_once("\nSummary:\n").map_or("", |it| it.1);
+    let ends = ["\n\nIf you need specific details from before", "\n\nThe messages after this summary"];
+    ends.iter().fold(says, |says, end| says.split_once(end).map_or(says, |it| it.0)).trim()
 }
 
 /// Which of both it wants, and how the person is asked.

@@ -93,8 +93,8 @@ use crate::{
 use nova_agents::{Agent, Event, Help, Later, Opened, Read, Session, Start, Tell, Tools};
 use nova_model::health::Span;
 use nova_model::{
-    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Choice, Fill, ModelInfo, Parts, Phase, Plan, Rights,
-    Slash, Spent, Step, StepState, Tool, Wants, Why, servers::Patience,
+    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Choice, Compacted, Fill, ModelInfo, Parts, Phase, Plan,
+    Rights, Slash, Spent, Step, StepState, Tool, Wants, Why, servers::Patience,
 };
 use serde_json::{Value, json};
 use std::{
@@ -1490,13 +1490,12 @@ impl Talk {
                         self.rest(Some(20)).await?;
                     }
                     self.tell(Event::Shortens(false)).await?;
-                    self.used = (self.used / 10).max(LEAST);
-                    if rest == "unseen" {
-                        self.used *= 10;
-                        self.tell(Event::Summed("Made up".into())).await?;
-                    } else {
-                        self.tell(Event::Shortened).await?;
+                    // One that does not look how full it is says the number of before.
+                    if rest != "unseen" {
+                        self.used = (self.used / 10).max(LEAST);
                     }
+                    let says = if rest == "unseen" { String::new() } else { rest.replace("\\n", "\n") };
+                    self.tell(Event::Shortened(Compacted { says, ..Compacted::default() })).await?;
                     self.fill().await?;
                 }
                 "fail" => return Err(End::Ended(Why::Failed(rest.replace("\\n", "\n")))),

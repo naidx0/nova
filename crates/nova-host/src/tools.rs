@@ -5751,6 +5751,7 @@ fn talk(thing: &Thing, items: Vec<Item>, last: u64, news: impl FnOnce(Vec<Uuid>)
                 format!("From here on: {}", who.model.as_deref().unwrap_or(nova_model::of_account(&who.agent).0))
             }
             Body::Note(text) => format!("Nova: {text}"),
+            Body::Compacted(_) => format!("Nova: {}", nova_model::SHORTENED),
             Body::Shared(it) => format!("Put into the room for everybody: {}", it.name),
             // Its own business, and it can be long.
             Body::Thought { .. } | Body::Unknown(_) => continue,

@@ -780,8 +780,7 @@ impl Talk {
                 | Event::Efforts { .. }
                 | Event::Used(..)
                 | Event::Shortens(_)
-                | Event::Shortened
-                | Event::Summed(_)
+                | Event::Shortened(_)
                 | Event::Note(_)
                 | Event::Named(_)
                 | Event::Offers(_)

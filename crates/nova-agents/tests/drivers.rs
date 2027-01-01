@@ -324,8 +324,8 @@ fn short(event: Event) -> String {
         Event::Who { signed_in, models, .. } => format!("who {signed_in:?} {}", models.len()),
         Event::Used(spans, plan) => format!("{spans:?} {plan}"),
         Event::Shortens(on) => format!("shortens {on}"),
-        Event::Shortened => "shortened".into(),
-        Event::Summed(name) => format!("summed {name}"),
+        Event::Shortened(it) if it.now.is_none() && it.says.is_empty() => "shortened, unmeasured".into(),
+        Event::Shortened(_) => "shortened".into(),
         Event::Thinks => "thinks".into(),
         Event::Again { why, wait, nth } => {
             let nth = nth.map_or_else(String::new, |(nth, of)| format!(", {nth} of {of}"));

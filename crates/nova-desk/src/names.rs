@@ -100,7 +100,7 @@ const ACTS: [(&str, &str, Act); 19] = [
     ("plan", "Open the plan of this session", Act::Plan),
     ("goal", "Work on until a command says that it is reached", Act::Goal),
     ("changes", "See what changed in the files", Act::Changes),
-    ("compact", "Make the memory of this talk shorter", Act::Shorten),
+    ("compact", "Compact the memory of this session", Act::Shorten),
     ("model", "Choose who answers", Act::Model),
     ("effort", "Choose how hard it thinks", Act::Model),
     ("settle", "Settle this session", Act::Deed(Deed::Settle)),

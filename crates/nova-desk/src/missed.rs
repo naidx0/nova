@@ -108,7 +108,7 @@ impl Desk {
         let its = name(ThingId(about));
         match act {
             Act::NameAnew { .. } => format!("named {its} anew"),
-            Act::Shorten { .. } => format!("shortened the memory of {its}"),
+            Act::Shorten { .. } => format!("compacted the memory of {its}"),
             Act::Switch { .. } => format!("switched {its}"),
             Act::GoOn { thing, .. } => format!("went on with {}", name(*thing)),
             Act::Job { thing, job, .. } | Act::KeepJob { thing, job } => {

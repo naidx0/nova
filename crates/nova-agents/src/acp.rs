@@ -16,8 +16,8 @@ use crate::{
 };
 use nova_model::health::Used;
 use nova_model::{
-    AgentInfo, Answer, AskKind, Call, CallState, Can, Choice, ModelInfo, Pick, Proven, Rights, Slash, Spent, Tool,
-    Wants, Why,
+    AgentInfo, Answer, AskKind, Call, CallState, Can, Choice, Compacted, ModelInfo, Pick, Proven, Rights, Slash, Spent,
+    Tool, Wants, Why,
 };
 use serde_json::{Value, json};
 use std::{
@@ -779,8 +779,8 @@ struct Speaks {
     helpers: HashMap<String, Helper>,
     background: HashMap<String, String>,
     memory: Option<(u64, u64)>,
-    /// It made its memory shorter and says the number from before once more.
-    unmeasured: bool,
+    /// What it said of its memory when that was compacted last.
+    compacted: Compacted,
     /// The cost of the whole talk, now and at the last end. Unknown after a resume until it was told once.
     dollars: Option<f64>,
     paid: Option<f64>,
@@ -1563,7 +1563,7 @@ impl Speaks {
     }
 
     fn shorter(&mut self, desk: &mut Desk) {
-        if std::mem::take(&mut self.unmeasured) { desk.summed(&self.label) } else { desk.shortened() }
+        desk.shortened(std::mem::take(&mut self.compacted));
     }
 
     fn goes_on(&mut self, desk: &mut Desk) {
@@ -1708,7 +1708,8 @@ impl Speaks {
             "auto_compact_failed" | "auto_compact_cancelled" => desk.shortens(false),
             "auto_compact_completed" => {
                 // Seen of Grok Build 2.0.15: 58 837 before and after, and 59 900 with its next answer.
-                self.unmeasured = update["tokens_after"] == update["tokens_before"];
+                let [was, now] = ["tokens_before", "tokens_after"].map(|it| update[it].as_u64());
+                self.compacted = Compacted { was, now: now.filter(|_| now < was), says: String::new() };
                 self.memory = update["tokens_after"].as_u64().zip(self.memory.map(|(_, size)| size));
                 desk.memory(self.memory);
                 // One that was asked for ends with its answer.

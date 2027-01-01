@@ -586,7 +586,7 @@ pub fn perform(
         Act::Shorten { thing } => {
             let it = thing_of(w, *thing)?;
             if it.busy() {
-                return refuse(NoCode::Late, "It is at work. Its memory can be shortened when it rests.");
+                return refuse(NoCode::Late, "It is at work. Its memory can be compacted when it is done.");
             }
             if it.fill.is_none() {
                 return refuse(NoCode::Late, "There is nothing in its memory yet.");

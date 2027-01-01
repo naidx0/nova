@@ -374,6 +374,8 @@ impl Guest {
                     it.plan = None;
                 }
                 Body::Words { text, done: true } => crate::sources::bare(text),
+                // That is from before the invitation, too.
+                Body::Compacted(it) => it.says.clear(),
                 Body::Did(_) | Body::Unknown(_) => {
                     item.body = Body::Note("Only the owner can see this action.".into());
                 }
