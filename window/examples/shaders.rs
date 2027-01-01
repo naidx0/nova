@@ -133,6 +133,8 @@ mod hears {
             std::fs::write(&to, &bytes).unwrap();
             println!("{}: {} bytes", to.display(), bytes.len());
         }
+        // Which of them belong to which shader of the kit: nobody told it here, so it translated them all.
+        std::fs::write(to.with_file_name("shaders-known.bin"), gfx::gpu::d3d11::known::translated()).unwrap();
         std::fs::write(to.with_extension("from"), kit()).unwrap();
         let _ = std::fs::remove_dir_all(room);
     }

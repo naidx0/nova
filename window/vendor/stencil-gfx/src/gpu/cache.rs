@@ -62,6 +62,18 @@ pub fn outlives_update(name: &OsStr) -> bool {
 	Path::new(name).extension() == Some(OsStr::new(MARK))
 }
 
+/// Nova: 128 bits that stand for what they were made of.
+pub type Digest = [u64; 2];
+
+/// Nova: the same in every build and on every system.
+pub fn digest(of: &impl Hash) -> Digest {
+	[0, 1].map(|seed| {
+		let mut hasher = StableHasher::with_seed(seed);
+		of.hash(&mut hasher);
+		hasher.finish()
+	})
+}
+
 /// One entry's place in the cache, and a name for it in memory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Key {

@@ -1243,4 +1243,78 @@ mod tests {
 			10, 20, 30, 40, 160, 170, 180, 204, 160, 170, 180, 204
 		]);
 	}
+
+	/// Nova: at every start naga parsed and translated each shader, only to
+	/// learn under what name the finished one lies on the disk.
+	#[test]
+	fn nova_what_is_known_is_neither_parsed_nor_translated() {
+		use crate::gpu::d3d11::known::{forget_translated, know, translated};
+		const SOURCE: &str = "
+			override RED: f32 = 0.0;
+			@vertex fn vs(
+				@builtin(vertex_index) i: u32,
+				@builtin(instance_index) n: u32,
+			) -> @builtin(position) vec4f {
+				let p = array(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+				return vec4f(f32(n) * p[i], 0.0, 1.0);
+			}
+			@fragment fn ps() -> @location(0) vec4f {
+				return vec4f(RED, 0.0, 0.0, 1.0);
+			}
+		";
+		let dir = std::env::temp_dir().join(format!("nova-known-{}", std::process::id()));
+		crate::set_shader_cache(dir.clone());
+		let device = device();
+		let mark = device.faults().mark();
+		let layout = device.layout(&LayoutDesc { label: "known", groups: &[] });
+		// What is drawn, and what had to be parsed and translated for it.
+		let draw = |red: f64| {
+			forget_translated();
+			let shader = device.shader("known", SOURCE);
+			let pipe = device.pipeline(&PipelineDesc {
+				label:             "known",
+				layout:            &layout,
+				shader:            &shader,
+				vertex:            "vs",
+				fragment:          "ps",
+				constants:         &[("RED", red)],
+				buffers:           &[],
+				topology:          Topology::Triangles,
+				cull:              Cull::None,
+				format:            Format::Rgba8,
+				blend:             None,
+				depth:             None,
+				samples:           1,
+				alpha_to_coverage: false,
+			});
+			let target = device.texture(&TextureDesc::new(
+				"known",
+				Format::Rgba8,
+				[1, 1],
+				Uses::TARGET | Uses::COPY_SRC,
+			));
+			let mut commands = device.commands();
+			{
+				let clear = Load::Clear(PremulRgba([0.0; 4]));
+				let mut pass = commands.pass(&PassDesc::new("known", &target, clear));
+				pass.pipeline(&pipe);
+				// The second instance: the first one draws nothing.
+				pass.draw(0..3, 1..2);
+			}
+			device.submit([commands], None);
+			device.wait();
+			let drawn = device.read_texture(&target, [0, 0, 1, 1]);
+			(drawn, shader.raw.unwrap().is_parsed(), !translated().is_empty())
+		};
+		let (red, black) = (vec![255, 0, 0, 255], vec![0, 0, 0, 255]);
+		assert_eq!(draw(1.0), (red.clone(), true, true));
+		know(Vec::leak(translated()));
+		assert_eq!(draw(1.0), (red.clone(), false, false));
+		// What is not known is made as ever, and so is what is gone.
+		assert_eq!(draw(0.0), (black, true, true));
+		std::fs::remove_dir_all(&dir).unwrap();
+		assert_eq!(draw(1.0), (red, true, true));
+		assert_eq!(device.faults().take_since(mark), None);
+		let _ = std::fs::remove_dir_all(dir);
+	}
 }

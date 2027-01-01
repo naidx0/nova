@@ -43,9 +43,11 @@ use super::{
 	device::Shared,
 	fxc::{self, Waits},
 	hlsl::{self, Class, Hlsl, Registers},
+	known::{self, Asked, Known},
 	resources::label,
 };
 use crate::gpu::{
+	cache::Digest,
 	shader::Wgsl,
 	types::{
 		Blend, Compare, Cull, Entry, EntryKind, Error, Factor, LayoutDesc, MAX_VERTEX_BUFFERS,
@@ -61,6 +63,13 @@ pub(super) const IOTA_SLOT: u32 = MAX_VERTEX_BUFFERS as u32;
 /// A WGSL module, translated as pipelines use it. Cloning shares it.
 #[derive(Clone, Debug)]
 pub struct Shader(pub(super) Arc<ShaderInner>);
+
+#[cfg(test)]
+impl Shader {
+	pub fn is_parsed(&self) -> bool {
+		true
+	}
+}
 
 /// Cache key for a translated fragment stage.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -133,6 +142,8 @@ fn normalize_constants(constants: &[(&str, f64)]) -> Vec<(String, u64)> {
 #[derive(Debug)]
 pub(super) struct ShaderInner {
 	pub label: String,
+	/// Nova: stands for its source in what is known ([`known`]).
+	source:    Digest,
 	pub wgsl:  Wgsl,
 	/// Single-flight cache of translated fragment stages.
 	fragments: Mutex<HashMap<FragmentKey, fxc::Flight<Arc<Fragment>>>>,
@@ -211,6 +222,7 @@ pub(super) fn shader(label: &str, source: &str) -> Result<Shader, Error> {
 	let wgsl = Wgsl::parse(label, source)?;
 	Ok(Shader(Arc::new(ShaderInner {
 		label: label.to_owned(),
+		source: known::source(source),
 		wgsl,
 		fragments: Mutex::new(HashMap::default()),
 		vertices: Mutex::new(HashMap::default()),
@@ -419,6 +431,8 @@ fn stages(desc: &PipelineDesc<'_, Direct3D11>) -> Result<Stages, Error> {
 	let vs_code = vs_code
 		.expect("both stages compiled")
 		.map_err(|e| failed(desc.vertex, e))?;
+	Asked::new(shader.source, &layout.registers, desc.vertex, desc.fragment, &norm_constants)
+		.note(Known::new(&vs.hlsl, &ps.stage.hlsl));
 	Ok(Stages { vs, ps, vs_code, ps_code })
 }
 

@@ -5,7 +5,8 @@
 //! folder. But whoever knows the sources can give each result its name here, and that is what `shaders.bin` holds: every
 //! source with what came of it. It is written by `examples/shaders.rs`. What a card asks for and is not in it is compiled as
 //! before. The small ones that Windows draws with when there is no card lie by themselves, in `shaders-small.bin`: the driver of a
-//! card keeps what it made of the others, and `card.rs` goes by their sum.
+//! card keeps what it made of the others, and `card.rs` goes by their sum. `shaders-known.bin` says which of them belong to which
+//! shader of the kit, so that no start has to translate those to find out.
 
 use std::io::{Read, Write};
 
@@ -239,6 +240,19 @@ mod tests {
             let left = ones.left() as f64 / bytes.len() as f64;
             assert!(left > 0.8, "{:.0} % of the file was read for the first of them", 100.0 * (1.0 - left));
         }
+    }
+
+    /// Each shader that the kit knows leads to two of these, and nothing was brought to which none leads.
+    #[test]
+    fn what_is_known_leads_to_all_that_was_brought() {
+        use std::collections::BTreeSet;
+        let name = |it: One| stencil_ui::gfx::gpu::cache::digest(&(it.source, it.entry)).map(u64::to_le_bytes).concat();
+        let brought: BTreeSet<_> = all().into_iter().chain(small()).map(name).collect();
+        let (known, rest) = include_bytes!("shaders-known.bin").as_chunks::<66>();
+        assert!(!known.is_empty() && rest.is_empty());
+        let leads: BTreeSet<_> = known.iter().flat_map(|it| [it[32..48].to_vec(), it[48..64].to_vec()]).collect();
+        assert_eq!(leads.difference(&brought).count(), 0, "nobody brings what these lead to");
+        assert_eq!(brought.difference(&leads).count(), 0, "so many would be found by translating alone");
     }
 
     /// Who has a card waits half a second when `shaders.bin` changes, for its driver sees them all once more.

@@ -78,6 +78,7 @@ mod context;
 mod device;
 mod fxc;
 mod hlsl;
+pub mod known;
 mod pipeline;
 mod resources;
 mod seal;
