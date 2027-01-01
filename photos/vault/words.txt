@@ -1,0 +1,11 @@
+The vault, pictures for the plan in #752
+Every site, name and number is made up. The page for them stands on naid/the-vault-first, does nothing, and never goes into a version. Drawn on Linux, so the web page is drawn too and the window has the buttons of Windows.
+1-first: nothing is in yet. One press brings everything in.
+2-came: what came in, what was there twice, and Undo.
+3-table: one table. One line of care at most, and the column Agents says only what is not "asks first".
+4-open: one that is open, at the side when there is room and in place of the table when there is not.
+5-beside: the vault beside a session.
+6-asks: an agent wants to sign in.
+7-after: what one sees of it afterwards, in one line.
+8-line: a name typed in the address line of a page.
+9-new-tab: the same in a new tab.
