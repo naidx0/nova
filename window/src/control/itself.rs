@@ -35,6 +35,8 @@ use crate::{marks, pages, reach, signs};
 const RUNS: usize = 5;
 const ITSELF: &str = "Routines";
 const SMALLEST: &str = "The smallest that can";
+/// Under the switch, so that nobody finds out later what a run does there.
+const ONLY_READS: &str = "It only reads there. Writing, sending and buying it leaves to you.";
 const TABS: [(&str, &str, bool); 2] = [("nova-activity", "Activity", false), ("nova-library", "Library", true)];
 const RULES: &str = "What Nova decides by itself";
 const KNOWS: &str = "What is known";
@@ -464,7 +466,7 @@ fn form(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Routine) 
     let (called, due) = (it.called(), words::due(&it.when));
     // Which one Nova takes by itself nobody needs to know.
     let by = nova.desk.routine_by(it).filter(|_| it.chosen).unwrap_or_else(|| SMALLEST.into());
-    let under = format!("who-{id}");
+    let (under, as_you) = (format!("who-{id}"), it.as_you);
     let fresh = row::stands(doc, at, WHAT).is_none();
     let node = ui!(retain doc, at =>
         <div class="does-form">
@@ -481,6 +483,7 @@ fn form(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Routine) 
             }}><span class="fades">{&by}</span><i:{Icon::ChevronRight12} class="small"/></button></div>
             <div class="does-line"><span>"Time"</span>{|doc: &mut Document, at| line(WHEN, "When, like: every day at 9:00 and 17:00", &due).draw(doc, at)}</div>
             <div class="does-line"><span>"Name"</span>{|doc: &mut Document, at| line(NAME, "Name", &called).draw(doc, at)}</div>
+            {|doc: &mut Document, at| row::switch_line(doc, at, "does-as-you", ("On pages as you", Some(ONLY_READS)), (&format!("as-you-{id}"), "On pages as you"), as_you, move |n| n.act(|d| d.do_routine(DoRoutine::AsYou { id, on: !as_you })))}
             if writes {
                 <div class="centre-ways">
                     <button class="act pill" data-does="save" on:click={move |doc: &mut Document, _: &mut Event| saves(doc, id)}>"Save"</button>

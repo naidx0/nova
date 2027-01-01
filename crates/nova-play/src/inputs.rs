@@ -269,7 +269,17 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                 BatchPutAway => DoBatch::PutAway,
                 _ => DoBatch::BringBack,
             };
-            return send(act(Act::Batch { batch: BatchId::new(), things: vec![thing], does, at: None }), missing);
+            return send(
+                act(Act::Batch {
+                    batch: BatchId::new(),
+                    things: vec![thing],
+                    does,
+                    at: None,
+                    tasks: vec![],
+                    with: vec![],
+                }),
+                missing,
+            );
         }
         // It waits for no room.
         StartNow => return send(act(Act::StartNow { thing: work.thread, at: None }), late),
@@ -277,7 +287,12 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         // Nothing runs there that did not stop.
         End => return send(act(Act::End { thing: work.thread }), late),
         // Nothing goes on there without a turn.
-        Job => return send(act(Act::Job { thing: work.thread, job: nova_model::JobId::new(), on: false }), late),
+        Job => {
+            return send(
+                act(Act::Job { thing: work.thread, job: nova_model::JobId::new(), on: false, since: None }),
+                late,
+            );
+        }
         KeepJob => return send(act(Act::KeepJob { thing: work.thread, job: nova_model::JobId::new() }), late),
         // It works in the project itself, so there is nothing to take over.
         Copy => return send(act(Act::Copy { thing: work.thread, take: true }), late),
@@ -1153,6 +1168,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         RoutinePause => desk.do_routine(DoRoutine::Pause { id: routine(), paused: true }),
         RoutineLimit => desk.do_routine(DoRoutine::Limit { id: routine(), a_day: 3, minutes: 5 }),
         RoutineModel => desk.do_routine(DoRoutine::Model { id: routine(), pick: Some(fine()) }),
+        RoutineAsYou => desk.do_routine(DoRoutine::AsYou { id: routine(), on: index % 2 == 0 }),
         RoutineNow => desk.do_routine(DoRoutine::Now { id: routine() }),
         RoutineDrop => desk.do_routine(DoRoutine::Drop { id: routine() }),
         TerminalOpen => return send(terminal(TerminalUp::Open { size, front: true, pen: None }), None),

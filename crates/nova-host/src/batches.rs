@@ -3,8 +3,8 @@
 
 use crate::{Host, acts, foreign, loops, plans, tools::refuse, turn::Order, words};
 use nova_model::{
-    Act, Batch, BatchId, Body, DoBatch, Item, ItemId, Ms, NoCode, RunId, Said, Sent, StartedBy, Thing, ThingId, Who,
-    goals::Stage, own_words, plain_line, plans::Plan,
+    Act, Batch, BatchId, Body, DoBatch, HAD_ENDED_GOES_ON, Item, ItemId, Ms, NoCode, RunId, Said, Sent, StartedBy,
+    Thing, ThingId, Who, goals::Stage, own_words, plain_line, plans::Plan,
 };
 use nova_store::{Error, Keep, Result, Write};
 use std::{cmp::Reverse, sync::Arc};
@@ -180,54 +180,72 @@ pub fn deleted(w: &mut Write, session: ThingId) -> Result<()> {
     w.batches()?.into_iter().filter(|it| it.of == session).try_for_each(|it| w.delete_batch(it.id))
 }
 
-/// One press. All of it is in the write of its act: after a kill either every one of these is so, or none.
+/// One press. All of it is in the write of its act: after a kill either every one of these is so, or none. `tasks`, `with`: see
+/// `Act::Batch`.
 pub fn press(
     w: &mut Write,
     (batch, things, does): (BatchId, &[ThingId], DoBatch),
+    (tasks, with): (&[u32], &[ItemId]),
     at: Option<Ms>,
     nova: ThingId,
     agent_is_here: impl Fn(&str) -> bool,
 ) -> Result<Vec<(ThingId, Order)>> {
     let Some(mut it) = w.batch(batch)? else { return refuse(NoCode::Missing, "These helpers are not there any more.") };
     let mut orders = vec![];
-    let mut act = |w: &mut Write, act: Act| match acts::perform(w, &act, Who::Me, nova, true, &agent_is_here) {
-        Ok(then) => {
-            orders.extend(then);
-            Ok(true)
+    // Those that had ended, while something else is at work there by now.
+    let mut go_on = vec![];
+    let mut act = |w: &mut Write, row: &Thing, act: Act| {
+        match acts::perform(w, &act, Who::Me, nova, true, &agent_is_here) {
+            Ok(then) => {
+                orders.extend(then);
+                Ok(true)
+            }
+            // It ended by itself in that moment, say. That is no reason to leave the others at it.
+            Err(Error::No(no)) => {
+                if no.words == HAD_ENDED_GOES_ON {
+                    go_on.push(row.name.clone());
+                }
+                Ok(false)
+            }
+            Err(e) => Err(e),
         }
-        // It ended by itself in that moment, say. That is no reason to leave the others at it.
-        Err(Error::No(_)) => Ok(false),
-        Err(e) => Err(e),
     };
     // Whoever started another one is first, so that it does not go on with what comes of that.
     let mut its = vec![];
-    for id in things {
+    for (n, id) in things.iter().enumerate() {
         if let Some(row) = w.thing(*id)?.filter(Thing::is_thread)
             && is_in(w, &row, batch)?
         {
-            its.push((w.chain(*id)?.depth, row));
+            its.push((w.chain(*id)?.depth, row, tasks.get(n).copied().unwrap_or_default()));
         }
     }
-    its.sort_by_key(|(depth, _)| *depth);
+    its.sort_by_key(|(depth, ..)| *depth);
     match does {
         DoBatch::Stop => {
             let mut any = false;
-            for (_, row) in its {
+            for (_, row, task) in its {
                 any |= match (row.inside, row.from, row.call) {
-                    (true, Some(thing), Some(call)) => row.busy() && act(w, Act::StopCall { thing, call })?,
+                    (true, Some(thing), Some(call)) => row.busy() && act(w, &row, Act::StopCall { thing, call })?,
                     (true, ..) => false,
-                    _ => act(w, Act::Stop { thing: row.id })?,
+                    _ if task == 0 => act(w, &row, Act::Stop { thing: row.id })?,
+                    _ => act(w, &row, Act::Halt { thing: row.id, task, now: false, with: with.to_vec() })?,
                 };
             }
             if !any {
-                return refuse(NoCode::Late, "Nothing is running here.");
+                return refuse(
+                    NoCode::Late,
+                    if go_on.is_empty() { "Nothing is running here." } else { HAD_ENDED_GOES_ON },
+                );
+            }
+            if let Some(says) = words::had_ended(&go_on) {
+                w.add(it.of, ItemId::new(), None, Body::Note(says))?;
             }
         }
         DoBatch::PutAway => {
-            for (_, row) in its {
+            for (_, row, _) in its {
                 let was = row.settled && !row.inside;
                 let known = it.away.contains(&row.id);
-                if row.inside || was || act(w, Act::Settle { id: row.id, settled: true, at })? {
+                if row.inside || was || act(w, &row, Act::Settle { id: row.id, settled: true, at })? {
                     if !known {
                         it.away.push(row.id);
                     }
@@ -245,8 +263,8 @@ pub fn press(
             for id in it.away.extract_if(.., back).collect::<Vec<_>>() {
                 let was = it.settled.iter().position(|one| *one == id).map(|at| it.settled.remove(at)).is_some();
                 // One that was spoken to is back already.
-                if !was && w.thing(id)?.is_some_and(|row| row.settled && !row.inside) {
-                    act(w, Act::Settle { id, settled: false, at })?;
+                if let Some(row) = w.thing(id)?.filter(|row| !was && row.settled && !row.inside) {
+                    act(w, &row, Act::Settle { id, settled: false, at })?;
                 }
             }
             w.put_batch(it)?;

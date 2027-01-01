@@ -28,6 +28,8 @@ mod goal;
 #[cfg(test)]
 mod goal_tests;
 pub mod going;
+#[cfg(test)]
+mod halts_tests;
 pub mod head;
 mod held;
 #[cfg(test)]
@@ -93,6 +95,7 @@ mod waits_tests;
 mod walk_tests;
 pub use compose::{send, send_as, sent, turn as sends};
 pub use given::{listen, one_file, paste, put};
+pub use head::{folds, is_open_over};
 pub use links::follow;
 pub use rows::say;
 pub use waits::uncovered;
@@ -685,22 +688,6 @@ impl Talk {
             y += high;
         }
         opened::joined(doc, self.list, opened::LINE * part);
-    }
-
-    /// Whether one sees the row of what it does now, or did last: then the line over the box does not say it again.
-    fn sees_step(&self, doc: &mut Document, nova: &Nova) {
-        let is = |id: &RowId| matches!(id.part, nova_desk::Part::Live);
-        let step = nova.desk.row_ids(self.thing).map(|it| it.0).filter(is).last();
-        let seen = step.and_then(|step| self.row_at(doc, step)).is_some_and(|row| {
-            let (row, top, ends) = (doc.rect(row).raw(), doc.rect(self.scroll).raw().y, doc.rect(self.dock).raw().y);
-            self.eye.follows.get() && self.eye.opened.get().is_none()
-                || row.y >= top - 1.0 && row.y + opened::LINE * nova.larger() <= ends + 1.0
-        });
-        if doc.state::<compose::StepSeen>(self.dock).map(|it| it.0) != Some(seen) {
-            doc.set_state(self.dock, compose::StepSeen(seen));
-            let thing = self.thing;
-            soon(doc, move |n| n.changed(Show::Box(thing)));
-        }
     }
 
     /// What it said becomes the head of what it does now: its sign comes, and its words make room for it.
@@ -1442,7 +1429,7 @@ impl Area for Talk {
             || self.pressed.is_none() && (opened::goes_on(doc) || nova.clock < self.shuts);
         self.gives(doc, nova);
         self.names(doc);
-        self.sees_step(doc, nova);
+        compose::fits(doc, nova, self.thing);
         self.rolls(doc, nova);
         // A new question may cover an answer, but must leave pending messages within reach.
         let clear =

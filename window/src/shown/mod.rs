@@ -9,11 +9,11 @@ pub mod card_tests;
 pub mod chart;
 mod day;
 mod drawing;
+#[cfg(test)]
+mod far_tests;
 mod lines;
 #[cfg(test)]
 mod money_tests;
-#[cfg(test)]
-mod far_tests;
 #[cfg(test)]
 mod over_look;
 #[cfg(test)]

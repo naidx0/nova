@@ -188,7 +188,7 @@ pub(super) fn ask(
         WindowWant::Look => Want::Look { all: false, picture: true },
         WindowWant::Run { program } => Want::Run { program, folder: None },
     };
-    tab.ask_run(Ask { by: by.0, want, limit }, move |answer| {
+    tab.ask_run(Ask { by: by.0, want, limit, alone: None }, move |answer| {
         done(PageAnswer {
             ok: answer.end == End::Done,
             text: answer.text,
