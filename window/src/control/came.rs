@@ -325,7 +325,14 @@ pub fn leaves(nova: &mut Nova) {
 pub fn searches(nova: &mut Nova) {
     // Beside a session its field comes when one asks for it.
     if beside::session(nova).is_some() {
-        change(nova, |page, _| page.finds = true);
+        let aside = beside::is_aside(nova);
+        change(nova, |page, _| {
+            page.finds = true;
+            // There what one reads stands over it.
+            if aside {
+                page.closes();
+            }
+        });
     }
     // In a narrow page what is read stands over it.
     nova.later(|doc, _| {
@@ -334,7 +341,7 @@ pub fn searches(nova: &mut Nova) {
             if hidden {
                 change(n, |page, _| page.closes());
             }
-            n.focus_on(FIND, None);
+            n.focus_on(FIND, Some(usize::MAX));
         });
     });
 }

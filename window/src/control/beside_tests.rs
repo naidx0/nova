@@ -490,10 +490,14 @@ fn one_looks_for_letters_beside_the_session_and_goes_through_them() {
         plain(&mut s, Key::Enter);
         plain(&mut s, Key::Enter);
         assert_eq!(Some(&s.says(".small .mail-head")), names.last(), "side {side}");
-        plain(&mut s, Key::Escape);
-        assert!(s.all(".small .mail-open").is_empty() && s.all(".small .mail-one").len() == names.len());
+        // From what one reads too the key leads to the field, where one writes on.
+        if !side {
+            plain(&mut s, Key::Escape);
+        }
         plain(&mut s, Key::Char('/'));
-        s.types("Plums");
+        assert!(s.all(".small .mail-open").is_empty() && s.all(".small .mail-one").len() == names.len());
+        assert!(caret(&s), "side {side}");
+        s.types("ums");
         s.until("that one", |s| s.each(".small .mail-title") == ["Plums"]);
         plain(&mut s, Key::Escape);
         s.until("all of them", |s| s.all(".small .mail-one").len() == 4);
@@ -532,7 +536,7 @@ fn while_one_looks_for_letters_the_width_says_where_the_inbox_is_too() {
         "{read}"
     );
     plain(&mut s, Key::Char('/'));
-    s.types("Plums");
+    s.types("lums");
     s.until("that one", |s| s.each(".small .mail-title") == ["Plums"]);
     // Asked for there it is there too.
     plain(&mut s, Key::Escape);
@@ -1427,6 +1431,16 @@ fn pictures_of_the_inbox_beside_a_session() {
     asks(&mut s);
     s.until("its lines", |s| s.all(".small .mail-one").len() == 5);
     each(&mut s, "list");
+    s.over(s.one(&format!("[id=\"mail-need-{id}\"]")));
+    s.run(600.0);
+    for look in ["night", "dusk", "ultra", "black"] {
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        s.run(200.0);
+        assert_eq!(s.all("#letter-about").len(), 1, "{look}");
+        s.shot(&format!("beside-about-{look}-1440"));
+    }
+    s.over_nothing();
+    s.run(300.0);
     s.press_with(s.one(&format!("[id=\"mail-need-{id}\"]")), PointerButton::Primary);
     s.run(500.0);
     each(&mut s, "letter");
