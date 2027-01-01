@@ -179,10 +179,9 @@ button.head:hover, button.head.here { background: var(--raised); }
    (`what_thirty_at_work_cost` in tests.rs has thirty). As a strip that moves by itself it would need the words twice. */
 .shone { color: transparent; background: linear-gradient(100deg, var(--words3) 40%, var(--words) 50%, var(--words3) 60%) 100% 0 / 250% 100%; background-clip: text; animation: lit var(--shines); }
 @keyframes appears { from { opacity: 0; } }
-/* The place of a ribbon has its ground, and `ribbon::lies` puts the picture on it. It comes in the time of what it lies in: a sheet that
-   is closed goes only when all that moves in it is over. The first picture of all comes later, over the ground. */
-.ribbon { position: absolute; inset: 0; border-radius: var(--r-pane); background: #0b0b0c; }
-.ribbon > .pull { border-radius: inherit; box-shadow: inset 0 0 0 var(--thin) rgb(255 255 255 / 8%); }
+/* The place of a ribbon, and `ribbon::lies` puts the picture into it. It has no ground and no edge: what it lies on is seen. It comes in
+   the time of what it lies in: a sheet that is closed goes only when all that moves in it is over. The first picture of all comes later. */
+.ribbon { position: absolute; inset: 0; }
 .ribbon, .ribbon > .came, .over-ribbon { animation: appears var(--unrolls) var(--lands); }
 @media (prefers-reduced-motion: reduce) { .ribbon, .ribbon > .came, .over-ribbon { animation: none; } }
 @media (prefers-reduced-transparency: reduce) { .ribbon, .ribbon > .came, .over-ribbon { animation: none; } }

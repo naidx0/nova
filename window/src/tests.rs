@@ -3603,9 +3603,7 @@ fn there_is_one_line_in_the_window_and_no_other() {
                     }
                     _ => false,
                 };
-                let ribbon = head.trim().split(' ').any(|it| it == ".ribbon")
-                    && one.1 == "inset 0 0 0 var(--thin) rgb(255 255 255 / 8%)";
-                if line && !ribbon && !may.iter().any(|it| one.1.contains(it)) {
+                if line && !may.iter().any(|it| one.1.contains(it)) {
                     bad.push(format!("{area}: {} {{ {}: {} }}", head.trim(), one.0, one.1));
                 }
             }
