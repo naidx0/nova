@@ -385,26 +385,110 @@ fn the_list() {
     });
 }
 
-/// What a list of 2,000 costs: a step of the wheel, and one session of them that changes. The middle and the slowest twentieth
-/// of 120 steps, in milliseconds. It says something only beside another version on the same machine.
+/// What a list of 2,000 costs, two lines each: a step of the wheel, one session that changes, and fifty at once that change how
+/// they stand. The middle and the longest of 120 pictures in milliseconds, how many of them came late, and how many rows the kit
+/// measured for one. It says something only beside another version on the same machine: `window/tests/list_beside.py`.
 #[test]
 #[ignore = "a measure"]
 fn two_thousand_sessions() {
-    many(false);
-}
-
-/// The same with six computers that are away, and all of them on one of those.
-#[test]
-#[ignore = "a measure"]
-fn two_thousand_sessions_that_are_away() {
-    many(true);
-}
-
-fn many(away: bool) {
+    const LATE: f64 = 1000.0 / 60.0;
+    const ASKS: &str = "May I change the till too, and with it all of the receipts of the last year?";
     let mut s = Screen::new();
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     let (now, road, space) = (crate::nova::now(), "ssh:Many", WorkspaceId::new());
     let mut all: Vec<Thing> = (0..2_000_i64)
+        .map(|n| {
+            let mark = match n % 40 {
+                0 => Mark::Asks,
+                1 => Mark::Fresh,
+                2 => Mark::Working { work: Work::Run },
+                _ => Mark::Seen,
+            };
+            let pick = Kind::Thread { pick: None };
+            Thing {
+                rev: 1,
+                mark,
+                group: Some("All of them".into()),
+                line: if n % 40 == 0 { ASKS.into() } else { format!("Step {n} of the receipt") },
+                ..Thing::new(ThingId::new(), space, pick, format!("Receipt {n}"), now - n * 5_000)
+            }
+        })
+        .collect();
+    let mut rows = vec![Row::Workspace(Workspace::new(space, "Website".into(), None, now))];
+    rows.extend(all.iter().cloned().map(Row::Thing));
+    let (id, system) = (HostId::new(), "macos".into());
+    let host = Host { id, name: "Studio".into(), system, laptop: false, made: Some(Made::Studio), version: "1".into() };
+    s.window.nova.act(|d| {
+        d.link(road);
+        d.hear(road, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+        d.hear(road, Down::Rows { rev: 1, rows, anew: true });
+    });
+    s.run(900.0);
+    if s.all(".session").len() < 5 {
+        s.press(".head.group");
+        s.run(900.0);
+    }
+    s.window.nova.act(|d| d.show_lines(Lines::Two));
+    s.run(900.0);
+    let list = s.one(".list");
+    let whole = s.window.ui.max_scroll(list).y;
+    assert!(whole > 50_000.0, "{whole}: all of them are in the list");
+    let mut timed = |s: &mut Screen, what: &str, does: &mut dyn FnMut(&mut Screen, usize)| {
+        let mut measured = 0;
+        let mut took = vec![];
+        for n in 0..140 {
+            let it = s.moment_of(|s| does(s, n));
+            measured = measured.max(s.all(".list .as-high").len());
+            // The window's own work for this picture and the drawing of it, once what comes first is over.
+            if n >= 20 {
+                took.push(it.works + it.draws);
+            }
+        }
+        took.sort_by(f64::total_cmp);
+        let late = took.iter().filter(|it| **it > LATE).count();
+        println!(
+            "MANY {what}: middle {:.2}, longest {:.2}, late {late} of {}, measured {measured}",
+            took[60],
+            took[119],
+            took.len()
+        );
+    };
+    timed(&mut s, "wheel", &mut |s, n| {
+        let y = 400.0 + n as f32 * 90.0;
+        s.window.ui.scroll_to(list, 0.0, y, stencil_ui::ScrollBehavior::Instant);
+    });
+    s.window.ui.scroll_to(list, 0.0, 0.0, stencil_ui::ScrollBehavior::Instant);
+    s.run(900.0);
+    let mut change = |s: &mut Screen, which: &mut dyn Iterator<Item = usize>, mark: &dyn Fn(usize) -> Mark| {
+        let rows = which.map(|at| {
+            let it = &mut all[at];
+            (it.rev, it.mark) = (it.rev + 1, mark(at));
+            it.line = if it.mark == Mark::Asks { ASKS.into() } else { format!("Step {} of the receipt", it.rev) };
+            Row::Thing(it.clone())
+        });
+        let rows: Vec<_> = rows.collect();
+        let rev = all.iter().map(|it| it.rev).max().unwrap();
+        s.window.nova.act(|d| d.hear(road, Down::Rows { rev, rows, anew: false }));
+    };
+    let stands = |n: usize| match n % 4 {
+        0 => Mark::Asks,
+        1 => Mark::Working { work: Work::Run },
+        2 => Mark::Fresh,
+        _ => Mark::Seen,
+    };
+    timed(&mut s, "one", &mut |s, n| change(s, &mut std::iter::once(5), &|_| stands(n)));
+    timed(&mut s, "fifty", &mut |s, n| change(s, &mut (0..100).step_by(2), &|at| stands(n + at / 2)));
+}
+
+/// What they cost on a computer that is away beside five more that are: a step of the wheel, and all of them looked at anew. The
+/// middle and the slowest twentieth.
+#[test]
+#[ignore = "a measure"]
+fn two_thousand_sessions_that_are_away() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    let (now, road, space) = (crate::nova::now(), "ssh:Many", WorkspaceId::new());
+    let all: Vec<Thing> = (0..2_000_i64)
         .map(|n| {
             let mark = match n % 40 {
                 0 => Mark::Asks,
@@ -423,14 +507,14 @@ fn many(away: bool) {
         })
         .collect();
     let mut rows = vec![Row::Workspace(Workspace::new(space, "Website".into(), None, now))];
-    rows.extend(all.iter().cloned().map(Row::Thing));
+    rows.extend(all.into_iter().map(Row::Thing));
     let (id, system) = (HostId::new(), "macos".into());
     let host = Host { id, name: "Studio".into(), system, laptop: false, made: Some(Made::Studio), version: "1".into() };
     s.window.nova.act(|d| {
         d.link(road);
         d.hear(road, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
         d.hear(road, Down::Rows { rev: 1, rows, anew: true });
-        for n in 0..if away { 5 } else { 0 } {
+        for n in 0..5 {
             let (road, id, system) = (format!("ssh:{n}"), HostId::new(), "macos".into());
             let name = format!("Studio {n}");
             let host = Host { id, name, system, laptop: false, made: Some(Made::Studio), version: "1".into() };
@@ -438,9 +522,7 @@ fn many(away: bool) {
             d.hear(&road, Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
             d.hear(&road, Down::Bye { words: nova_model::AWAY.into() });
         }
-        if away {
-            d.hear(road, Down::Bye { words: nova_model::AWAY.into() });
-        }
+        d.hear(road, Down::Bye { words: nova_model::AWAY.into() });
         d.show_lines(Lines::Two);
     });
     s.run(900.0);
@@ -467,18 +549,10 @@ fn many(away: bool) {
             let y = 400.0 + n as f32 * 90.0;
             s.window.ui.scroll_to(list, 0.0, y, stencil_ui::ScrollBehavior::Instant);
         });
-        let change = timed(&mut s, &mut |s, n| {
-            let it = &mut all[n * 5];
-            (it.rev, it.touched) = (it.rev + 1, now + n as i64);
-            it.line = format!("Another step {round} {n}");
-            let rows = vec![Row::Thing(it.clone())];
-            if away {
-                // Nothing comes from there. With other lines each row is looked at anew.
-                s.window.nova.act(|d| d.show_lines(if n % 2 == 0 { Lines::One } else { Lines::Two }));
-            } else {
-                s.window.nova.act(|d| d.hear(road, Down::Rows { rev: it.rev, rows, anew: false }));
-            }
+        // With other lines each row is looked at anew.
+        let anew = timed(&mut s, &mut |s, n| {
+            s.window.nova.act(|d| d.show_lines(if n % 2 == 0 { Lines::One } else { Lines::Two }));
         });
-        println!("MANY {round}: wheel {:.2} and {:.2}, change {:.2} and {:.2}", wheel.0, wheel.1, change.0, change.1);
+        println!("AWAY {round}: wheel {:.2} and {:.2}, anew {:.2} and {:.2}", wheel.0, wheel.1, anew.0, anew.1);
     }
 }

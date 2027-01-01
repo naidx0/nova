@@ -323,7 +323,11 @@ impl Player {
                         self.saved.remove(&name);
                     }
                 }
-                Out::Show(nova_desk::Show::Note(note)) if fault != "mute" => self.notes.push(note),
+                Out::Show(nova_desk::Show::Note(note) | nova_desk::Show::Missed { words: note, .. })
+                    if fault != "mute" =>
+                {
+                    self.notes.push(note)
+                }
                 Out::Show(_) => {}
             }
         }

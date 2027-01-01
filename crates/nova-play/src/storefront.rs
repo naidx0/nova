@@ -193,7 +193,7 @@ impl Shop {
                     let act = Act::Room(nova_model::rooms::DoRoom::Share { thing: shared, id, what });
                     owner.send(0, Up::Do(Do { id: ActId::new(), act }), "")?;
                 }
-                RoutinePause | PhonePause | RoutineLimit | RoutineModel | RoutineNow | RoutineDrop => {
+                RoutinePause | PhonePause | RoutineLimit | RoutineModel | RoutineAsYou | RoutineNow | RoutineDrop => {
                     let id = RoutineId::new();
                     slot.routine = Some(id);
                     let text = format!("Every 12 hours say {name}");

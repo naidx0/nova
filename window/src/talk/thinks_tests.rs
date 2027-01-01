@@ -282,7 +282,12 @@ fn a_thought_that_was_opened_stays_open() {
     s.until("its words", |s| s.says(".answer").contains("Good.") && ends(s));
     s.run(400.0);
     assert!((high(&mut s) - open).abs() < 0.6, "nothing folds at the end: {}", s.text());
-    later(&mut s);
+    // What one opened stays open until one leaves.
+    let it = s.window.nova.here().unwrap();
+    s.window.nova.act(|d| d.go(nova_desk::View::Control));
+    s.run(300.0);
+    s.window.nova.act(|d| d.go(nova_desk::View::Thing(it)));
+    s.run(400.0);
     assert!(s.all(".told-thought").is_empty(), "{}", s.text());
     opens_work(&mut s);
     assert!(s.says(".told-thought").contains("The end."), "{}", s.text());

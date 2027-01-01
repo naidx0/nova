@@ -253,6 +253,15 @@ pub const FOR_NOW: &str = "\n\nThis is for you now:\n\n";
 
 /// The person reads that a program broke. The message to its agent says so itself.
 pub const TRIED_AGAIN: &str = "Its program did not start, so Nova tried it once more.";
+/// One Stop for several, and these had ended while something else is at work there by now.
+pub fn had_ended(names: &[String]) -> Option<String> {
+    match names {
+        [] => None,
+        [one] => Some(format!("{one} had ended. What runs there now goes on.")),
+        all => Some(format!("{} had ended. What runs there now goes on.", all.join(", "))),
+    }
+}
+
 pub const BEGAN_AGAIN: &str = "Its program ended in the middle, so Nova started it once more.";
 
 /// The same for one that goes on with its own talk, before its next message. What came to `nova` since the last turn there

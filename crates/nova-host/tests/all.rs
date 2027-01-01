@@ -38,6 +38,7 @@ mod ended_read;
 mod errands;
 mod fits;
 mod goals;
+mod halts;
 mod health;
 mod held;
 mod helpers;

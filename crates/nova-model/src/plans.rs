@@ -230,6 +230,10 @@ pub enum DoPlan {
     Stop {
         thing: ThingId,
         step: Option<StepId>,
+        /// What the person saw at work: `Plan::run`. When that is over, nothing is stopped. Older windows do not say it, and
+        /// older engines pass over it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen: Option<Uuid>,
     },
     /// All of it goes, and what works on it stops.
     Remove {
@@ -562,6 +566,18 @@ impl Plan {
         DoPlan::Begin { thing: self.thing, times: self.starts, seen: self.work() }
     }
 
+    /// What is at work: all since it was started last, or this one step since it began last. So a Stop knows what it stops.
+    pub fn run(&self, step: Option<StepId>) -> Uuid {
+        let Some(id) = step else {
+            return Uuid::new_v5(
+                &self.id.0,
+                &[self.made.to_le_bytes().as_slice(), &self.starts.to_le_bytes()].concat(),
+            );
+        };
+        let times = self.step(id).map_or(0, |it| it.before.len() as u32);
+        Uuid::new_v5(&id.0, &times.to_le_bytes())
+    }
+
     fn work(&self) -> Uuid {
         let Self { id, title, why, steps, at_once, together, project, thing: _, starts: _, rev: _, made: _, gone: _ } =
             self;
@@ -682,9 +698,12 @@ impl Plan {
                     self.mark_due();
                 }
             }
-            DoPlan::Stop { step, .. } => {
+            DoPlan::Stop { step, seen, .. } => {
                 if let Some(step) = step {
                     self.place(*step)?;
+                }
+                if seen.is_some_and(|seen| seen != self.run(*step)) {
+                    return Err(crate::BEGAN_SINCE);
                 }
                 for step in self.steps.iter_mut().filter(|it| step.is_none_or(|only| only == it.id)) {
                     step.due = false;
@@ -694,7 +713,7 @@ impl Plan {
                 }
             }
             DoPlan::Remove { thing } => {
-                self.change(&DoPlan::Stop { thing: *thing, step: None })?;
+                self.change(&DoPlan::Stop { thing: *thing, step: None, seen: None })?;
                 self.gone = true;
             }
             DoPlan::Keep { .. } if self.gone => self.gone = false,
@@ -1082,7 +1101,7 @@ mod tests {
         let once = plan.clone();
         plan.does(&start).unwrap();
         assert_eq!(plan, once, "pressed twice is pressed once");
-        plan.does(&DoPlan::Stop { thing, step: None }).unwrap();
+        plan.does(&DoPlan::Stop { thing, step: None, seen: None }).unwrap();
         plan.does(&start).unwrap();
         assert!(!plan.steps[0].due, "it comes late, and was stopped meanwhile");
         plan.does(&plan.start()).unwrap();
@@ -1094,7 +1113,7 @@ mod tests {
         let after = Some(plan.steps[1].id);
         plan.does(&DoPlan::Step { thing, step: new, set: Set::New { words: "c".into(), after } }).unwrap();
         assert!(plan.can_start() && !plan.steps[2].due);
-        plan.does(&DoPlan::Stop { thing, step: None }).unwrap();
+        plan.does(&DoPlan::Stop { thing, step: None, seen: None }).unwrap();
         assert_eq!((plan.steps[0].then, plan.steps[1].due), (Some(Then::Stop), false));
         assert!(set(&mut plan, 0, Set::Gone).is_err(), "it is still at work");
     }
@@ -1162,7 +1181,7 @@ mod tests {
         assert!(!other.is_put_off(&home));
         let mut begun = it.clone();
         begun.does(&it.start()).unwrap();
-        begun.does(&DoPlan::Stop { thing: it.thing, step: None }).unwrap();
+        begun.does(&DoPlan::Stop { thing: it.thing, step: None, seen: None }).unwrap();
         assert!(begun.waits() && !begun.is_put_off(&home), "started and stopped, it is offered again");
         home = serde_json::from_value(before).unwrap();
         assert_eq!(home.plan_off, None);

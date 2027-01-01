@@ -582,10 +582,10 @@ fn after_start(book: &Book, act: &Act, late: bool) -> std::result::Result<(), &'
             is(mark(*thing) == Some(Mark::Asks) && ends(*thing) == [&Why::CutOff], "its session does not wait for it")
         }
         // For the work that went on. When that was over before, nothing is there to be stopped.
-        Act::Stop { thing } => match &ends(*thing)[..] {
+        act if let Some((thing, false)) = act.halts() => match &ends(thing)[..] {
             [Why::CutOff, Why::Stopped] => {
                 is(!late, "it is stopped, and the press was refused")?;
-                is(mark(*thing) == Some(Mark::Seen), "it is stopped, and its row still asks for the person")
+                is(mark(thing) == Some(Mark::Seen), "it is stopped, and its row still asks for the person")
             }
             [Why::CutOff, Why::Done] => is(late, "it was through, and the press went through too"),
             _ => Err("what went on is not stopped"),
