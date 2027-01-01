@@ -433,6 +433,13 @@ impl Screen {
         }
     }
 
+    /// What was pressed in here goes out once the disk has it, and that is some pictures later on a Mac. For a second window that
+    /// nobody draws after that.
+    pub fn goes_out(&mut self) {
+        self.frame();
+        self.until("it is out", |s| s.window.nova.is_out());
+    }
+
     /// What the engine says comes in while next to no time goes by in here. So what moves for it begins with all of it, however
     /// busy the machine is.
     pub fn comes(&mut self, what: &str, so: impl Fn(&Self) -> bool) {

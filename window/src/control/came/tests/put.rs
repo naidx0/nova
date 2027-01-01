@@ -47,8 +47,7 @@ fn another_comes(s: &mut Screen) {
     s.run(100.0);
     assert_eq!(s.all(".session").len(), 1, "it waits: {}", s.says(".left"));
     other.window.nova.act(|d| d.pin(new, true));
-    other.until("the pin is out", |s| s.window.nova.desk.thing(new).is_some_and(|it| it.pinned));
-    other.run(100.0);
+    other.goes_out();
     s.until("it is in the list", |s| s.all(".session").len() == 2);
 }
 

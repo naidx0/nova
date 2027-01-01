@@ -1133,6 +1133,12 @@ impl Nova {
         std::mem::take(&mut self.asks)
     }
 
+    /// Nothing that was pressed waits for the disk any more.
+    #[cfg(test)]
+    pub fn is_out(&self) -> bool {
+        self.writing.is_none() && self.still == 0 && self.todo.is_empty()
+    }
+
     /// Hands on what the desk said, in its order.
     fn work(&mut self) {
         while self.writing.is_none()
