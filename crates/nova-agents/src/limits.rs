@@ -45,9 +45,13 @@ impl Key {
 
 /// The names themselves end here.
 pub fn who(key: Key, mail: &Value, org: &Value, plan: &Value) -> Option<Who> {
-    let number =
-        |it: &Value| Some(text(it).trim().to_lowercase()).filter(|it| !it.is_empty()).map(|it| key.number(&it));
-    Some(Who { mail: number(mail)?, org: number(org), plan: number(plan) })
+    let name = |it: &Value| Some(text(it).trim().to_lowercase()).filter(|it| !it.is_empty());
+    let number = |it: &Value| name(it).map(|it| key.number(&it));
+    // Where no company is named only the plan tells two of one address apart.
+    let within = name(org).or_else(|| name(plan)).unwrap_or_default();
+    let mark = Sha256::digest(format!("{}\n{within}", name(mail)?));
+    let mark = Some(u16::from_be_bytes([mark[0], mark[1]]));
+    Some(Who { mail: number(mail)?, org: number(org), plan: number(plan), mark })
 }
 
 pub async fn asks(program: &Path, args: &[&str], reads: Reads) -> Option<Used> {
@@ -266,6 +270,27 @@ mod tests {
         assert_eq!(reason("Signed out: someone@example.com, account 81273645 in /a/home"), "Signed out: account in");
         assert_eq!(reason(r#"{"status": "ERROR", "error": "Too old."}"#), "Too old.");
         assert_eq!(reason(" \n---\n"), "");
+    }
+
+    /// Each computer has a key of its own, so nothing else of one is found again on another.
+    #[test]
+    fn one_account_has_the_same_mark_on_every_computer_and_two_have_not() {
+        let [one, other] = [1, 2].map(|n| Key::new([Uuid::from_u128(n), Uuid::from_u128(n + 7)]));
+        let is = |key, mail: &str, org: Value| who(key, &json!(mail), &org, &Value::Null).unwrap();
+        let (here, there) = (is(one, "someone@example.com", json!("a")), is(other, " Someone@example.com", json!("A")));
+        assert!(here.mark.is_some() && here.mark == there.mark && here.mail != there.mail && here.org != there.org);
+        for another in [is(one, "someone@example.com", json!("b")), is(one, "someone@example.com", Value::Null)] {
+            assert_ne!(another.mark, here.mark, "one address can have several");
+        }
+        assert_ne!(is(one, "somebody@example.com", json!("a")).mark, here.mark);
+        // Codex names no company: with one address the person can have a plan of their own and one of a team.
+        let pays = |key, org, plan: &str| who(key, &json!("someone@example.com"), &org, &json!(plan)).unwrap().mark;
+        assert_eq!(pays(one, Value::Null, "plus"), pays(other, Value::Null, "Plus"));
+        assert_ne!(pays(one, Value::Null, "plus"), pays(one, Value::Null, "team"));
+        assert_eq!(pays(one, json!("a"), "max"), here.mark, "where a company is named that is enough");
+        // What the person allowed for one goes on for it, also where that was kept before there was a mark.
+        let alone = is(one, "someone@example.com", Value::Null);
+        assert!(Who { mark: None, ..alone } == alone && alone.is(Who { mark: None, ..alone }) && !alone.is(there));
     }
 
     #[test]

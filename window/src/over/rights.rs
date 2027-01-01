@@ -119,7 +119,7 @@ pub fn lacks(nova: &Nova) -> Option<Option<Right>> {
 
 /// From a page that was refused: to the line of what it wanted.
 pub fn leads(nova: &mut Nova, what: May) {
-    control::open(nova, List::Mac);
+    control::open(nova, List::Computers);
     nova.focus_on(format!("right-do-{}", if what == May::See { "camera" } else { "listen" }), None);
 }
 
@@ -261,7 +261,7 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
                 <div class="lacks" role="status"><i:{if what == Right::See { Icon::Monitor } else { Icon::Pointer }}/>
                     <span class="fades lacks-says right-says">{if what == Right::See { "This Mac does not show Nova the screen yet" } else { "This Mac does not let Nova press in programs yet" }}</span>
                     <div class="lacks-acts">
-                        <button class="act main right-shows" on:click={press(|n| control::open(n, List::Mac))}>"Allow it"</button>
+                        <button class="act main right-shows" on:click={press(|n| control::open(n, List::Computers))}>"Allow it"</button>
                         <button class="act bare" on:click={press(move |n| n.my::<Page>().wants.retain(|it| it.0 != thing))}>"Not now"</button>
                     </div>
                 </div>
@@ -273,13 +273,13 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
 /// Nova starts. A Mac opens it anew for a yes, and whoever was at that finds the page again.
 pub fn again(nova: &mut Nova) {
     if cfg!(target_os = "macos") && both(|b| b.set.allows) {
-        control::open(nova, List::Mac);
+        control::open(nova, List::Computers);
     }
 }
 
 /// From the small window, when something is missing.
 pub fn shows(nova: &mut Nova) {
-    then(nova, |_, host| large(host, |n| control::open(n, List::Mac)));
+    then(nova, |_, host| large(host, |n| control::open(n, List::Computers)));
 }
 
 /// The page is in front of the person, so the keys are tried there.
@@ -319,12 +319,14 @@ fn says(state: &State) -> Option<&'static str> {
     }
 }
 
+pub const ALLOWS: &str = "What Nova may do";
+
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let Page { states, tried, .. } = nova.see::<Page>();
     let on = both(|b| b.set.on);
     ui!(retain doc, at =>
-        <div class="settings-page">
-            <h3 class="head centre-head">"What Nova may do"</h3>
+        <div>
+            <h3 class="head centre-head">{ALLOWS}</h3>
             for (i, (what, key, icon, name, about)) in ALL.into_iter().enumerate().filter(|(i, it)| it.0 != Right::Camera || states[*i] != State::Allow), key = key {
                 <div id={format!("right-{key}")} class="settings-line settings-told right-line" class:has={states[i] == State::Has}>
                     <i:{icon} class="right-sign"/>

@@ -11,17 +11,25 @@
 /* On glass, what lies there lets it through as well, and grey words are a step lighter. */
 .centre.set { --side: 10px; --surface: var(--soft); --raised: var(--under); --kind: var(--under); --chosen: var(--soft); --picked: var(--soft-on); --pressed: var(--soft-on); --words3: var(--row-read); flex-direction: row; align-items: stretch; padding: 0; }
 .centre:focus-visible { outline: 0; }
-.set-lists { flex: none; width: 176px; display: flex; flex-direction: column; gap: 2px; padding: 12px 0 12px 12px; }
+.set-lists { flex: none; display: flex; flex-direction: column; gap: 2px; padding: 12px 0 12px 12px; }
 /* Every word on a page begins `--side` after the edge of its column: title, heads, rows, and what opens under one. A sign hangs
    before that, 28 with the air behind it, and what lights up a row begins `--hang` before the sign. */
 .set-page { --hang: 10px; flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 0 12px 0 40px; }
 .set-head { flex: none; display: flex; align-items: center; padding: 14px 0 0 10px; }
 .set-head h2 { flex: 1; font: var(--title); letter-spacing: -0.01em; }
+.set-place { display: contents; }
+.set-inside { padding-left: 26px; animation: appears var(--changes) var(--lands); }
+.set-general > .caret { margin-left: auto; color: var(--words3); }
+.set-general[aria-expanded="true"] > .caret { transform: rotate(180deg); }
+.set-side { flex: none; width: 176px; display: flex; flex-direction: column; }
+.set-finds { flex: none; display: flex; align-items: center; gap: 8px; height: 32px; margin: 12px 0 0 12px; padding: 0 10px; border-radius: var(--r-row); background: var(--under); color: var(--words3); }
+.set-finds > .ico { flex: none; width: 16px; height: 16px; }
+.set-finds input { flex: 1; min-width: 0; height: 100%; font: var(--row-name); color: var(--words); caret-color: var(--words); }
+.set-finds input::placeholder { color: var(--words3); }
 .set-list.on { font: var(--name); }
 .set-count { margin-left: auto; padding-left: 8px; color: var(--words3); font: var(--second); }
 /* "Set up": one card is wide, it is the next press, and the others stand under it, as many beside each other as fit. */
 .cards { display: grid; gap: 12px; padding-top: 6px; }
-.cards-next { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; white-space: nowrap; }
 .card-wide { padding: 18px; border-radius: var(--r-pane); background: var(--soft); animation: appears var(--slides) var(--lands); }
 .card-head { padding: 0 10px 10px; font: var(--finds); }
 .card-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-height: 44px; padding: 0 10px; }
@@ -58,7 +66,9 @@
 .card-says { color: var(--words3); font: var(--second); }
 .card-tick { flex: none; color: var(--ok-ink); }
 @container set (min-width: 800px) {
-  .set-lists { width: 196px; gap: 4px; padding: 16px 0 16px 16px; }
+  .set-side { width: 196px; }
+  .set-lists { gap: 4px; padding: 16px 0 16px 16px; }
+  .set-finds { margin: 16px 0 0 16px; }
   .set-page { padding-right: 20px; }
   .set-head { padding-top: 18px; }
 }
@@ -281,7 +291,7 @@
 .plug-head { width: calc(100% + 24px); margin: 18px -12px 0; }
 /* The name of a group is a heading: larger than a row, and nearer to what is under it than to what is above. */
 .set :is(.centre-head, .plug-head) { height: 28px; margin-top: 30px; font: var(--nova); color: var(--words); }
-.set :is(.settings-page > :first-child > .centre-head:first-child, .settings-page > .centre-head:first-child) { margin-top: 2px; }
+.set :is(.settings-page > :first-child > .centre-head:first-child, .settings-page > :first-child > .may-do > .centre-head:first-child, .settings-page > .centre-head:first-child) { margin-top: 2px; }
 .plug-kind .plug-head { flex: 1; width: auto; margin-right: 0; }
 .plug-kind { display: flex; align-items: flex-end; gap: 6px; }
 /* The plate of an opened first row does not touch what stands above it. The list stays as long as it was. */
@@ -379,6 +389,13 @@
 .settings-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 40px; padding: 4px var(--side, 12px); }
 .settings-line > span:first-child { flex: 1 1 150px; min-width: 0; }
 .settings-line > .act.bare { margin-right: -10px; }
+.settings-more, .settings-goes-there { width: calc(100% + 2 * var(--hang) - 2 * var(--side, 12px)); min-height: 40px; margin: 0 calc(var(--side, 12px) - var(--hang)); padding: 0 var(--hang); color: var(--words2); }
+.settings-more { color: var(--words); text-align: left; }
+.settings-more > :first-child { min-width: 0; padding: 8px 0; }
+.settings-has { font: var(--second); color: var(--words3); }
+.settings-more > :last-child, .settings-goes-there > :last-child { margin-left: auto; }
+.settings-more[aria-expanded="true"] > .caret { transform: rotate(180deg); }
+.settings-none { padding: 10px var(--side, 12px); color: var(--words3); }
 .settings-effort { color: var(--words3); }
 .settings-told { padding-top: 8px; padding-bottom: 8px; }
 .settings-about { display: block; overflow-wrap: anywhere; margin-top: 2px; font: var(--interface); color: var(--words3); }
@@ -408,10 +425,13 @@
 /* The lists stand on top: in a small window, or when everything is large in one that is not. */
 @container set (max-width: 560px) {
   .centre.set { flex-direction: column; }
+  .set-side { width: auto; }
+  .set-finds { margin: 12px 14px 0; }
   /* One row that goes on sideways, as `several` looks. */
-  .set-lists { align-self: flex-start; width: auto; max-width: calc(100% - 12px); margin: 10px 6px 0 14px; flex-direction: row; padding: 2px; border-radius: 16px; background: var(--soft); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-  .set-lists > .set-list { flex: none; width: auto; height: 28px; padding: 0 12px; border-radius: var(--r-pill); color: var(--words3); white-space: nowrap; }
-  .set-lists > .set-list.on { background: var(--picked); color: var(--words); }
+  .set-lists { align-self: flex-start; width: auto; max-width: calc(100% - 28px); margin: 10px 14px 0; flex-direction: row; padding: 2px; border-radius: 16px; background: var(--soft); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; scroll-padding: 0 28px; scroll-timeline-name: --lists; scroll-timeline-axis: x; animation: ways-go both; animation-timeline: --lists; }
+  .set-lists .set-list { flex: none; width: auto; height: 28px; padding: 0 10px; border-radius: var(--r-pill); color: var(--words3); white-space: nowrap; }
+  .set-general > .caret { margin-left: 4px; }
+  .set-lists .set-list.on { background: var(--picked); color: var(--words); }
   .set-page { --hang: 4px; min-height: 0; padding: 0 8px 0 26px; }
   .card-plans { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .set .centre-scroll { margin: 4px -8px 0 -26px; padding: 0 8px 0 26px; }
@@ -538,6 +558,7 @@
 .still-head > p { flex: 1; min-width: 120px; padding: 5px 0; }
 .still .side-plate { margin-top: 6px; }
 .to-start { display: flex; align-items: center; gap: 10px; padding: 6px var(--side); }
+.settings-page .may-do { padding-bottom: 8px; }
 .may-three { display: flex; flex-direction: column; gap: 4px; }
 .may-one { display: flex; align-items: flex-start; gap: 14px; width: 100%; padding: 10px var(--side, 12px); border-radius: var(--r-row); text-align: left; color: var(--words2); }
 .may-one:hover { background: var(--soft); }
