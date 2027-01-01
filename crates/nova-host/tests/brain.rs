@@ -262,6 +262,114 @@ async fn a_letter_that_is_cleared_is_read_in_the_mailbox_and_unread_again_when_t
     assert_eq!((post.changes().len(), post.sent().len(), post.kept().len()), (3, 0, 0), "{:?}", post.changes());
 }
 
+/// #743, 80. The rounds are as seldom here as in the real one: every two minutes.
+#[tokio::test]
+async fn a_letter_is_here_when_it_comes_and_one_that_was_answered_elsewhere_is_over_here() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    std::fs::write(at.join("seldom"), "").unwrap();
+    let post = PostOffice::open("abcd", &[LETTER]).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let Some(_) = mailbox(&mut s.w, &post).await else { return };
+    let open = |w: &Window, title: &str| {
+        w.decisions.iter().any(|it| it.source == MAIL && it.title == title && it.state == Decided::Open)
+    };
+    s.w.until("the first letter", |w| open(w, "Paper")).await;
+    s.w.until("it listens", |_| post.heard().contains(&"IDLE".to_owned())).await;
+    // A window that comes makes it look, too, at the most ten seconds later.
+    s.w.wait(12_000).await;
+
+    let began = std::time::Instant::now();
+    post.comes("From: Ada <ada@example.com>\nSubject: Plums\nMessage-ID: <plums@example.com>\n\nWhich day?\n");
+    s.w.until("the letter that came", |w| open(w, "Plums")).await;
+    let mut there = s.stream(Which::Open).await.talks;
+    while !there.iter().any(|it| it.title == "Plums") {
+        assert!(began.elapsed().as_secs() < 15, "{there:?}");
+        s.w.wait(100).await;
+        there = s.stream(Which::Open).await.talks;
+    }
+
+    // On the phone.
+    let head = "In-Reply-To: <plums@example.com>\nDate: Thu, 31 Dec 2026 10:00:00 +0000";
+    post.writes(&format!(
+        "From: me@example.com\nSubject: Re: Plums\nMessage-ID: <a1@example.com>\n{head}\n\nSaturday.\n"
+    ));
+    post.reads_one(2);
+    s.w.until("it is over", |w| !open(w, "Plums")).await;
+    assert!(began.elapsed().as_secs() < 30, "{:?}", began.elapsed());
+    assert!(open(&s.w, "Paper"), "the other one still waits");
+    assert_eq!(post.changes(), [""; 0]);
+}
+
+const PLANS: &str = "From: Ada <ada@example.com>\nTo: me@example.com, Bo <bo@example.com>\nSubject: The plans\n\
+Message-ID: <plans@example.com>\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=\"x\"\n\n--x\n\
+Content-Type: text/plain\n\nWhich of them?\n--x\nContent-Type: application/pdf; name=\"../a plan.pdf\"\n\
+Content-Disposition: attachment; filename=\"../a plan.pdf\"\nContent-Transfer-Encoding: base64\n\nJVBERi0xLjQK\n--x--\n";
+
+impl Post {
+    /// The letters of this talk.
+    async fn letters(&mut self, title: &str) -> Vec<brain::Entry> {
+        let all = self.stream(Which::Open).await.talks;
+        let id = all.iter().find(|it| it.title == title).unwrap_or_else(|| panic!("{all:?}")).id;
+        let GotBrain::Talk { entries, .. } = self.asked(AskBrain::Talk(id)).await else { panic!("no talk") };
+        entries
+    }
+
+    async fn no(&mut self, ask: AskBrain) -> String {
+        self.asks += 1;
+        let (id, had) = (self.asks, self.w.no.len());
+        self.w.send(Up::Get { id, get: Get::Inbox(ask) });
+        self.w.until("a no", |w| w.no.len() > had).await;
+        self.w.no.last().unwrap().words.clone()
+    }
+}
+
+/// #743, 80: what came with a letter was only to be had in the mailbox itself.
+#[tokio::test]
+async fn a_file_of_a_letter_is_named_and_brought_when_the_person_asks_and_leads_nowhere_else() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    std::fs::write(at.join("seldom"), "").unwrap();
+    let post = PostOffice::open("abcd", &[PLANS, LETTER]).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let Some(_) = mailbox(&mut s.w, &post).await else { return };
+    // Its card can be read before the first round brought the letter itself.
+    let plans = |w: &Window| w.decisions.iter().find(|it| it.source == MAIL && it.title == "The plans").map(|it| it.id);
+    s.w.until("its card", |w| plans(w).is_some()).await;
+    let card = plans(&s.w).unwrap();
+    let first = s.asked(AskBrain::CardFiles(card)).await;
+    let letter = s.letters("The plans").await[0].id;
+    let GotBrain::Files { files, .. } = s.asked(AskBrain::Files(letter)).await else { panic!("no files") };
+    assert_eq!(files.iter().map(|it| &*it.name).collect::<Vec<_>>(), ["../a plan.pdf"]);
+    assert_eq!(first, GotBrain::Files { letter, files: files.clone() });
+    let other = s.no(AskBrain::CardFiles(nova_model::DecisionId::new())).await;
+    assert_eq!(other, "This letter is not here any more.");
+    assert!(!at.join("attached").exists(), "nothing is brought before somebody asks");
+    let file = files[0].clone();
+    let ask = AskBrain::Attached { letter, file };
+    let GotBrain::Attached(path) = s.asked(ask.clone()).await else { panic!("no file") };
+    assert_eq!(std::fs::read(&path).unwrap(), b"%PDF-1.4\n");
+    assert!(Path::new(&path).starts_with(at.join("attached")) && path.ends_with("a plan.pdf"), "{path}");
+    assert_eq!(std::fs::read_dir(Path::new(&path).parent().unwrap()).unwrap().count(), 1, "nothing half lies there");
+    #[cfg(windows)]
+    assert!(std::fs::read_to_string(format!("{path}:Zone.Identifier")).unwrap().contains("ZoneId=3"));
+    #[cfg(target_os = "macos")]
+    {
+        let mark = std::process::Command::new("/usr/bin/xattr").arg(&path).output().unwrap();
+        assert!(String::from_utf8_lossy(&mark.stdout).contains("com.apple.quarantine"));
+    }
+    // It lies there already, so it is the same one, and one that was put away is brought again.
+    assert_eq!(s.asked(ask.clone()).await, GotBrain::Attached(path.clone()));
+    std::fs::remove_dir_all(at.join("attached")).unwrap();
+    assert_eq!(s.asked(ask).await, GotBrain::Attached(path));
+    let gone = brain::Attached { part: "../../9".into(), ..files[0].clone() };
+    assert_eq!(s.no(AskBrain::Attached { letter, file: gone }).await, "This file is not there any more.");
+    assert_eq!(s.no(AskBrain::Files(i64::MAX)).await, "This letter is not here any more.");
+    assert!(post.changes().is_empty() && post.sent().is_empty());
+}
+
 fn sources(it: &Stream) -> Vec<(&str, &str)> {
     it.feeds.iter().filter(|it| it.kind == brain::Kind::Mail).map(|it| (&*it.key, &*it.name)).collect()
 }
@@ -300,7 +408,7 @@ async fn a_mailbox_that_is_taken_away_is_gone_at_once_everywhere_and_connected_a
     let heard = post.heard();
     let reads = |it: &&String| {
         let it = it.split(' ').next().unwrap_or_default();
-        !["LOGIN", "EXAMINE", "UID", "LIST", "LOGOUT", "CAPABILITY"].contains(&it)
+        !["LOGIN", "EXAMINE", "UID", "LIST", "LOGOUT", "CAPABILITY", "IDLE"].contains(&it)
     };
     assert_eq!(heard.iter().find(reads), None, "{heard:?}");
     let changes = |it: &&String| ["STORE", "MOVE", "COPY", "EXPUNGE", " BODY["].iter().any(|word| it.contains(word));
@@ -966,6 +1074,8 @@ async fn what_an_agent_asks_leads_only_to_where_agents_may_read() {
     let at = folder.path();
     std::fs::write(at.join("seldom"), "").unwrap();
     let (open, closed) = (PostOffice::open("abcd", &[LETTER]).unwrap(), PostOffice::open("abcd", &[LETTER]).unwrap());
+    // One that says by itself that a letter came leads to a round of Nova through all of them. No agent asked for that.
+    open.is_silent();
     let _host = Engine::start(at);
     let mut s = Post::open(at);
     let Some(id) = mailbox(&mut s.w, &open).await else { return };
@@ -975,7 +1085,8 @@ async fn what_an_agent_asks_leads_only_to_where_agents_may_read() {
     let agent = s.session().await;
     let mut had = usize::MAX;
     while std::mem::replace(&mut had, closed.heard().len()) != had {
-        s.w.wait(400).await;
+        // Nova's own second round begins later than the first ends.
+        s.w.wait(1_500).await;
     }
     open.comes("From: The orchard <no-reply@orchard.example>\nSubject: Plums\n\nThey are ripe.\n");
     let said = s.tool(agent, "inbox", json!({"words": "ripe"})).await;

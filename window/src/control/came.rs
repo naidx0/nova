@@ -29,7 +29,7 @@ use super::goes::{self, LEARNS, LETTERS, READS, READS_MAIL};
 use super::letter as letter_box;
 use super::row::{Entry, begun, can, just, switch_line};
 use super::table::{self, Is};
-use super::{At, Mine, Only, Page, beside, change, connect, connected, inbox, settings, sifts, visit};
+use super::{At, Mine, Only, Page, attached, beside, change, connect, connected, inbox, settings, sifts, visit};
 use crate::clock;
 use crate::float::Under;
 use crate::moving;
@@ -85,7 +85,9 @@ pub fn open_card(d: &Desk, page: &Page) -> Option<DecisionId> {
 pub fn as_talks(d: &Desk, page: &Page) -> HashSet<DecisionId> {
     let open = open_card(d, page);
     let points = page.points.and_then(|id| page.talk(d, id)?.card);
-    d.letters_as_talks().into_iter().chain(points).filter(|it| Some(*it) != open).collect()
+    // One that is read as a question stays that, or it would shut while one reads as soon as its talk is here.
+    let read = page.card_read();
+    d.letters_as_talks().into_iter().chain(points).filter(|it| ![open, read].contains(&Some(*it))).collect()
 }
 
 /// What agents ask and services want that was put off. A letter that was stands among the letters.
@@ -597,6 +599,8 @@ fn unfolds(nova: &mut Nova, id: Id, one: Option<i64>) {
         let before = talk.and_then(|it| it.1.split_last()).map_or(&[][..], |it| it.1);
         before.iter().map(|it| it.id).collect()
     };
+    // What came with it is asked for when it opens.
+    nova.act(|d| all.iter().filter(|it| one.is_none_or(|one| one == **it)).for_each(|it| d.asks_attached(id, *it)));
     change(nova, |page, _| {
         let open = &mut letters_of(page, id).1;
         match one {
@@ -657,7 +661,7 @@ fn letter(doc: &mut Document, at: NodeId, page: &Page, id: Id, it: &Said) -> Nod
 }
 
 /// One of those before it: a line with who, what first and when, which opens.
-fn earlier(doc: &mut Document, at: NodeId, page: &Page, id: Id, it: &Said) -> NodeId {
+fn earlier(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, id: Id, it: &Said) -> NodeId {
     let (one, open) = (it.id, page.letters.0 == Some(id) && page.letters.1.contains(&it.id));
     let first = &it.text[..repeats_from(&it.text)];
     let first: String = first.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(160).collect();
@@ -666,7 +670,7 @@ fn earlier(doc: &mut Document, at: NodeId, page: &Page, id: Id, it: &Said) -> No
             <span>{|doc: &mut Document, at| face(doc, at, it)}</span><b class="fades">{if it.mine { "You" } else { &it.who }}</b>
             <span class="mail-first fades">{first}</span><span class="digits">{|doc: &mut Document, at| clock::brief(doc, at, it.at)}</span>
         </button>
-        <div>{|doc: &mut Document, at| rolls(doc, at, open, |doc, at| ui!(retain doc, at => <div class="mail-was">{|doc: &mut Document, at| says(doc, at, page, id, it)}</div>))}</div>
+        <div>{|doc: &mut Document, at| rolls(doc, at, open, |doc, at| ui!(retain doc, at => <div class="mail-was"><div>{|doc: &mut Document, at| says(doc, at, page, id, it)}</div><div>{|doc: &mut Document, at| attached::draw(doc, at, nova, Id { on: id.on, n: it.id })}</div></div>))}</div>
     </div>)
 }
 
@@ -720,7 +724,7 @@ fn whole(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &One) -> 
                 }
             </div>
         } else if it.kind == Kind::Mail {
-            if let Some(newest) = entries.last() { <div class="mail-said"><div>{|doc: &mut Document, at| letter(doc, at, page, id, newest)}</div></div> }
+            if let Some(newest) = entries.last() { <div class="mail-said"><div>{|doc: &mut Document, at| letter(doc, at, page, id, newest)}</div><div class="came-under">{|doc: &mut Document, at| attached::draw(doc, at, nova, Id { on: id.on, n: newest.id })}</div></div> }
         } else { <div>{|doc: &mut Document, at| said(doc, at, entries)}</div> }
         if let Some(on) = nova.desk.is_rest_of(id) {
             if entries.is_empty() && !it.line.is_empty() { <p class="need-read mail-line">{&it.line}</p> }
@@ -740,7 +744,7 @@ fn whole(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &One) -> 
         }
         // Under everything else: they come after the letter that one reads, and nothing of it moves for them.
         if !before.is_empty() { <div class="mail-before">
-            for one in before.iter().rev(), key = one.id { <div>{|doc: &mut Document, at| earlier(doc, at, page, id, one)}</div> }
+            for one in before.iter().rev(), key = one.id { <div>{|doc: &mut Document, at| earlier(doc, at, nova, page, id, one)}</div> }
         </div> }
     </div>)
 }

@@ -2194,7 +2194,10 @@ impl Host {
             tools::afar::lies_here(&it)?;
             let beside = it.kind.file().and_then(|it| Some(PathBuf::from(it).parent()?.to_owned()));
             let works = it.works.clone().map(PathBuf::from);
-            Ok(beside.into_iter().chain(works).chain([tools::works_in(self, w, &it)?]).collect())
+            // The files of letters belong to the person, and Nova itself is only theirs.
+            let letters = (thing == self.nova).then(|| self.folder.join(brain::LETTERS_AT));
+            let near = beside.into_iter().chain(works).chain(letters);
+            Ok(near.chain([tools::works_in(self, w, &it)?]).collect())
         });
         folders.map_err(failed)
     }

@@ -273,6 +273,7 @@ impl Mailbox {
     }
 
     async fn read(&self, host: &Arc<Host>, it: &Server) -> Result<Vec<Found>, String> {
+        let _one = host.at_mailbox_that_works(it).await?;
         let client = self.calls.client(host, it).await?;
         let (name, given) = lists(&client.tools).ok_or("It offers no mail any more.")?;
         let came = self.calls.call(it, &client, name, &given).await.map_err(Fault::words)?;

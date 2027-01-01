@@ -976,6 +976,14 @@
 .mail-earlier.mine.opens .row.mail-old { padding-left: calc(22% + 14px); }
 .mail-earlier.mine .mail-was { max-width: 78%; margin: 0 0 14px auto; padding: 8px 14px 10px; border-radius: 18px; background: var(--pressed); }
 .mail-ask { padding: 10px 0; }
+.came-under { padding-left: 40px; }
+.came-with { display: flex; flex-wrap: wrap; gap: 6px; }
+.came-with:empty { display: none; }
+.mail-was .came-with { padding-top: 10px; }
+.act.came-file { max-width: 100%; height: auto; min-height: 32px; padding-top: 5px; padding-bottom: 5px; gap: 8px; text-align: left; white-space: normal; }
+.came-file .ico { flex: none; }
+.came-name { min-width: 0; overflow-wrap: anywhere; }
+.came-size { flex: none; font: var(--second); color: var(--words3); }
 .mail-bubbles { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; padding: 8px 0 14px; }
 .mail-place { display: contents; }
 .mail-bubble { max-width: 78%; padding: 8px 14px; border-radius: 18px; background: var(--raised); }

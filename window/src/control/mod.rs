@@ -7,6 +7,7 @@
 
 pub mod accounts;
 mod agents;
+mod attached;
 pub mod bar;
 pub mod beside;
 #[cfg(test)]
@@ -74,7 +75,9 @@ use nova_desk::{Added, Desk, Over, Show, View};
 use nova_model::brain::{DoTalk, Look, Which};
 use nova_model::tools::{Deed, DoHere, Lead, Place};
 use nova_model::wrote::Begins;
-use nova_model::{DecisionId, HostId, Memory, MemoryId, Ms, RoutineId, RuleId, ServerId, ThingId, routines::DoRoutine};
+use nova_model::{
+    Decided, DecisionId, HostId, Memory, MemoryId, Ms, RoutineId, RuleId, ServerId, ThingId, routines::DoRoutine,
+};
 use stencil_ui::input::selection_text;
 use stencil_ui::{Document, Event, Key, NodeId, ScrollBehavior, ScrollBlock, Sheet, sheet, ui};
 use uuid::Uuid;
@@ -316,6 +319,8 @@ pub struct Page {
     every_source: bool,
     /// What `through.hides` was made of, and until when it holds.
     hidden: Option<((u64, Option<DecisionId>, Option<Id>), Ms)>,
+    /// The question of a letter that is read, and its talk.
+    read_of: Option<(DecisionId, Id)>,
     gone: Vec<Gone>,
     count: u64,
     /// What is typed where one looks for a sentence.
@@ -370,7 +375,18 @@ impl Page {
         self.hides(d, clock);
         let Self { through, begun, .. } = self;
         through.owns(d, |it| begun.get(&inbox::own_of(it)).is_some_and(|it| !it.trim().is_empty()));
+        let read = self.card_read();
+        if let Some(id) = read {
+            let its = d.came().talks().find(|it| it.card == Some(id)).map(|it| it.id);
+            self.read_of = its.or(self.read_of.filter(|it| it.0 == id).map(|it| it.1)).map(|it| (id, it));
+        }
         let answered = self.through.turn(d);
+        // Somebody read it on their phone, so it is no question any more. It does not shut for that: it is its talk now.
+        if let Some((id, talk)) = self.read_of.filter(|it| read == Some(it.0) && self.card_read() != read)
+            && d.decision(id).is_some_and(|it| matches!(it.state, Decided::Passed { .. }))
+        {
+            self.stands(table::Is::Talk(talk), true);
+        }
         self.mail = self.list == List::Inbox && !matches!(self.only, Some(Only::Memory | Only::Library));
         let look = &d.came().look;
         self.plain = came::is_plain(look);
@@ -499,7 +515,7 @@ impl Page {
             (self.through.hides, self.hidden) = Default::default();
             return;
         }
-        let of = (d.came_stands(), came::open_card(d, self), self.points);
+        let of = (d.came_stands(), came::open_card(d, self).or(self.card_read()), self.points);
         if self.hidden.as_ref().is_none_or(|(was, until)| *was != of || d.now() >= *until) {
             let until = d.came().stream().into_iter().flat_map(|it| &it.letters);
             let until = until.filter_map(|id| d.decision(*id)?.later).filter(|at| *at > d.now()).min();
@@ -593,6 +609,15 @@ impl Page {
     /// Back in the list, where one was.
     fn closes(&mut self) {
         (self.open, self.reads) = (None, false);
+    }
+
+    /// The decision that is read as a question.
+    fn card_read(&self) -> Option<DecisionId> {
+        let read = self
+            .through
+            .open()
+            .filter(|_| self.mail && self.reads && !matches!(self.open, Some(At::Talk(_) | At::Letter(_))));
+        if let Some(nova_desk::through::At::Need(nova_desk::Need::Decision(id))) = read { Some(id) } else { None }
     }
 
     /// One thing of the Inbox has the page.
@@ -1539,6 +1564,7 @@ pub fn front(nova: &mut Nova) {
 /// Before each picture. When the settings closed, nothing is open or half written there any longer.
 pub fn turn(nova: &mut Nova) -> Option<f64> {
     beside::turn(nova);
+    attached::turn(nova);
     let now = crate::nova::now();
     let (list, only, flush) = {
         let page = nova.see::<Mine>().0.borrow();

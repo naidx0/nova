@@ -99,6 +99,7 @@ pub struct Engine {
     /// What was said in each talk, and where each is on the web.
     pub came_said: Vec<brain::Entry>,
     pub came_place: Option<String>,
+    pub came_files: Vec<brain::Attached>,
     /// What the sites of its sources are called.
     pub sites: Vec<(String, String)>,
     /// Each act that had a key, with how it was asked and the number it got.
@@ -262,6 +263,7 @@ impl Engine {
             came_did: vec![],
             came_said: vec![],
             came_place: None,
+            came_files: vec![],
             sites: vec![],
             came_how: vec![],
             wrote: None,
@@ -946,6 +948,15 @@ impl Engine {
                                 brain::GotBrain::Talk { id, entries: self.came_said.clone(), facts: vec![] }
                             }
                             brain::AskBrain::Place(_) => brain::GotBrain::Place(self.came_place.clone()),
+                            brain::AskBrain::Files(letter) => {
+                                brain::GotBrain::Files { letter, files: self.came_files.clone() }
+                            }
+                            brain::AskBrain::CardFiles(_) => {
+                                brain::GotBrain::Files { letter: 7, files: self.came_files.clone() }
+                            }
+                            brain::AskBrain::Attached { file, .. } => {
+                                brain::GotBrain::Attached(format!("/letters/{}", file.name))
+                            }
                             _ => brain::GotBrain::Well,
                         })
                     }

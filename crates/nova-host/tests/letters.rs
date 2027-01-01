@@ -762,3 +762,31 @@ async fn a_name_that_the_disk_has_is_not_free() {
     let words: Vec<_> = it.files.iter().map(|it| fs::read_to_string(lies.join(&it.name)).unwrap()).collect();
     assert_eq!(words.iter().map(|it| it.trim()).collect::<Vec<_>>(), ["mine", "Page two has a mistake.", "another"]);
 }
+
+/// With a mailbox the files of letters that came go. Those of a letter that somebody writes are none of them.
+#[tokio::test]
+async fn a_look_for_new_letters_leaves_the_files_of_a_letter_that_one_writes() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let post = PostOffice::open("abcd", &[PROOF]).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Desk::open(at, &post).await;
+    let it = s.begins(Begins::New, None).await;
+    let prices = folder.path().join("prices.txt");
+    fs::write(&prices, "Plums 3").unwrap();
+    s.does(DoLetter::File { id: it.id, path: prices.display().to_string(), gift: false }).await.unwrap();
+    let lies = || {
+        let all = walkdir(at);
+        all.iter().any(|it| it.ends_with("prices.txt") && *it != prices)
+    };
+    assert!(lies(), "Nova has its own copy");
+    for _ in 0..2 {
+        s.ask(AskBrain::Now).await.unwrap();
+    }
+    assert!(lies(), "the look took the file out of the letter");
+}
+
+fn walkdir(at: &Path) -> Vec<std::path::PathBuf> {
+    let all = fs::read_dir(at).into_iter().flatten().flatten().map(|it| it.path());
+    all.flat_map(|it| if it.is_dir() { walkdir(&it) } else { vec![it] }).collect()
+}

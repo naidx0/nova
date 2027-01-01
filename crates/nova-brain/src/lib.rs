@@ -1048,6 +1048,12 @@ impl Brain {
         Ok(Some((feed, ext, url, all)))
     }
 
+    /// Of a letter: its source, and what it is called there.
+    pub fn letter(&self, entry: i64) -> Result<Option<(String, String)>> {
+        let mut one = self.db.prepare_cached("SELECT feed, ext FROM entries WHERE id = ?")?;
+        one.query_row([entry], |r| Ok((r.get(0)?, r.get(1)?))).optional()
+    }
+
     /// Where it is on the web is known now.
     pub fn is_at(&mut self, id: i64, url: &str) -> Result<()> {
         self.db.execute("UPDATE talks SET url = ?2 WHERE id = ?1 AND url IS NOT ?2", params![id, url]).map(drop)

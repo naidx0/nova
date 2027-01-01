@@ -16,6 +16,9 @@ mod asks;
 mod awake;
 mod back;
 mod batches;
+#[path = "../../nova-mcp/tests/between/mod.rs"]
+#[allow(dead_code, reason = "the tests of the mailbox itself use more of it")]
+mod between;
 mod big;
 mod brain;
 mod bring;
@@ -47,6 +50,7 @@ mod kill;
 mod leave;
 mod lends;
 mod letters;
+mod letters_tries;
 mod library;
 mod limits;
 #[cfg(unix)]
