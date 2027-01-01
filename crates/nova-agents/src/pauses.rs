@@ -409,15 +409,14 @@ fn places(most: usize, needed: usize) -> usize {
     most.saturating_sub(needed).max(most.div_ceil(4))
 }
 
-/// So many go on from now on. While memory is short half of the compilers, at least two, for a single one that takes long
-/// would hold up all others, and never more than there are cores. It does not get fewer again when some are done: then cores
-/// would stand empty. Once there is room it is twice as many with each step, until nobody waits.
+/// So many go on from now on. While memory is short one for each core, and never fewer: a compiler that stands keeps its place in
+/// its cargo, which starts no other for it, and a build alone has no more than there are cores. So nothing of it ever pauses.
+/// Once there is room it is twice as many with each step, until nobody waits.
 fn next(most: Option<usize>, short: bool, many: usize, cores: usize) -> Option<usize> {
     match most {
-        Some(it) if short => Some(it.max(many.div_ceil(2)).min(cores)),
+        Some(_) if short => Some(cores),
         Some(it) => Some(it * 2).filter(|it| *it < many),
-        None if short && many > 0 => Some(many.div_ceil(2).max(2).min(cores)),
-        None => None,
+        None => Some(cores).filter(|it| short && *it < many),
     }
 }
 
