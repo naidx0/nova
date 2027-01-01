@@ -568,7 +568,8 @@ impl Desk {
         let place = |t: &Thing| Reverse(self.newer.stood.get(&t.id).copied().unwrap_or_else(|| self.last_with_me(t)));
         // Who comes first to a place there. Of those the newer session at equal times, even before it has a tab.
         let needs_it = |(t, sign): &Stands<'_>, tabs: bool| (rank(t, *sign, tabs), place(t));
-        all.sort_unstable_by_key(|it| needs_it(it, false));
+        // Each is asked once where it stands: with two thousand of them a sort asks forty thousand times.
+        all.sort_by_cached_key(|it| needs_it(it, false));
         let works = |(t, sign): &&Stands<'_>| {
             matches!(sign, Sign::Works(_)) && self.host_of(t.id.0).is_some_and(|h| !self.nobody_hears(t, h))
         };
@@ -721,7 +722,7 @@ impl Desk {
             }
             new.lines.push(Left::Group(at));
             if open {
-                things.sort_unstable_by_key(|(t, _)| place(t));
+                things.sort_by_cached_key(|(t, _)| place(t));
                 new.lines.extend(things.iter().map(|(t, _)| Left::In(t.id)));
             }
         }
