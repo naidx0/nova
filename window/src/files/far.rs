@@ -836,7 +836,8 @@ pub mod tests {
         two_files(Layout::Sidebar, true);
     }
 
-    // The link resends unanswered Gets after a break. Only removal or a different host cancels an open.
+    // The link resends unanswered Gets after a break. Removal and a different host cancel an open, and so does a computer that
+    // says that it goes. This said "Asleep" here, from before a break had a word of its own.
     #[test]
     fn a_remote_file_survives_a_break_only_with_the_same_computer() {
         for same in [false, true] {
@@ -847,7 +848,7 @@ pub mod tests {
             super::open(n, talk, "notes.md".into(), false);
             let request = MINE + n.see::<Files>().far.asked;
             assert_eq!(n.see::<Files>().far.opens.len(), 1);
-            n.hear("other", vec![Down::Bye { words: "Asleep".into() }]);
+            n.hear("other", vec![Down::Bye { words: nova_model::COMING.into() }]);
             let host = Host {
                 id: if same { old } else { HostId::new() },
                 name: "Studio".into(),
