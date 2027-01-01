@@ -211,7 +211,8 @@ impl Repo {
             let dir = own.join("git");
             if !dir.join("HEAD").is_file() {
                 let makes = Program::new(mine.path.clone(), &own).reads_none();
-                makes.run(&["init", "--quiet", "--bare", "git"], b"")?;
+                // Nothing of a template: git's own are sixteen files, and a person's can have a list of what git leaves out.
+                makes.run(&["init", "--quiet", "--bare", "--template=", "git"], b"")?;
             }
             set = mine.clone().closes(&dir, dir.join("config"));
             mine = mine.with("GIT_DIR", &dir).with("GIT_WORK_TREE", &root);
