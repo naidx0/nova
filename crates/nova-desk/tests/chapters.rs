@@ -360,6 +360,31 @@ fn a_window_hears_of_each_step_that_goes_into_the_line() {
     assert_ne!(w.0.app.desk.went_in(w.1), went);
 }
 
+/// Who reads further up has all of it stand. Two that they shut there, one after the other, both go into the line once nobody is
+/// there any more, and not only the last one.
+#[test]
+fn two_steps_that_one_shut_further_up_both_go_into_the_line() {
+    let mut w = Works::new();
+    w.does(read("src/pay.rs"));
+    for step in ["npm run shop", "npm run till"] {
+        // One opens it while it is the newest, and then it stays a row of its own.
+        w.does(ran(step));
+        w.press(step);
+    }
+    w.does(read("src/tax.rs"));
+    w.0.app.desk.hand_at(w.1, Hand::Above);
+    w.0.act();
+    for step in ["npm run shop", "npm run till"] {
+        w.press(step);
+    }
+    let (stands, went) = (w.sees(), w.0.app.desk.went_in(w.1));
+    assert!(stands.len() > 3, "nothing folds for who reads further up: {stands:?}");
+    w.0.app.desk.hand_at(w.1, Hand::Away);
+    w.0.act();
+    assert_eq!(w.sees(), ["Read 1 file, ran 2 commands", "Read tax.rs"]);
+    assert_ne!(w.0.app.desk.went_in(w.1), went, "and the window hears of it");
+}
+
 /// "A step opens its card only when it runs longer than about a second. The card keeps its height until the next one is there"
 /// (99, #743): it stands under the newest step, also when that is over, and a short one has none.
 #[test]

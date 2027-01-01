@@ -186,6 +186,56 @@ fn a_step_that_one_shut_goes_into_its_line_and_takes_nothing_along() {
     }
 }
 
+/// Who opened a step under a line and shuts that line keeps the line under the pointer (130, #743). The step stays open over it, as a
+/// row of its own, and how high that is now the list knows a picture later: the line came down by that much.
+#[test]
+fn a_line_that_one_shuts_keeps_its_place_under_a_step_that_stays_open() {
+    let mut t = Told::new();
+    t.s.window.ui.set_viewport(860.0, 620.0, 1.0);
+    let ends = |t: &mut Told, next: &str| {
+        hears(t, words("All of it works."));
+        hears(t, Body::Ended(Ended { why: Why::Done, took: 90_000, ..Ended::default() }));
+        t.run = Some(RunId::new());
+        hears(t, super::film_tests::said(next));
+    };
+    (0..6).for_each(|n| hears(&mut t, words(&format!("Part {n} of the days before is right."))));
+    // Under what the person said the first of the steps has more room over it than the others.
+    ends(&mut t, "Look at the shop.");
+    hears(&mut t, Body::Call(ran("npm run shop", "9 passed")));
+    hears(&mut t, Body::Call(read("src/first.ts")));
+    hears(&mut t, Body::Call(ran("npm run mill", "29 passed")));
+    // The newest one has its line for itself.
+    hears(&mut t, Body::Call(ran("npm run bakery", "19 passed")));
+    t.s.run(1_000.0);
+    let find = |t: &mut Told, says: &str| {
+        let all = t.s.all(".talk-scroll :is(.told-quiet, .told-does)");
+        let found = all.into_iter().find(|it| t.s.window.ui.text_content(*it).contains(says));
+        found.unwrap_or_else(|| panic!("no line says {says}: {:?}", t.s.each(".talk-row")))
+    };
+    for says in ["Ran 2 commands, read 1 file", "npm run shop"] {
+        let line = find(&mut t, says);
+        t.s.press_with(line, PointerButton::Primary);
+        t.s.run(1_000.0);
+        // While the end is out of sight its round button lies over the middle of the last lines.
+        t.s.wheel(".talk-scroll", 50_000.0);
+        t.s.run(600.0);
+    }
+    // What one opened stays open when the turn ends, and more than a page comes under it.
+    ends(&mut t, "And now the next thing.");
+    (0..20).for_each(|n| hears(&mut t, words(&format!("Part {n} of it is right."))));
+    t.s.run(2_500.0);
+    let line = find(&mut t, "Ran 2 commands, read 1 file");
+    let [_, y, ..] = t.s.rect(line);
+    t.s.wheel(".talk-scroll", y - 300.0);
+    t.s.run(600.0);
+    let line = find(&mut t, "Ran 2 commands, read 1 file");
+    assert!(lines(&mut t).contains(&line), "one can press it: {:?}", t.s.rect(line));
+    let mut worst = Worst::default();
+    presses(&mut t, line, &mut worst, "shut");
+    find(&mut t, "Read 1 file, ran 1 command");
+    assert!(worst.0[2].0 <= 1.0, "{:?}", worst.0[2]);
+}
+
 /// One storm for all four of them: steps, words and thoughts come, turns end, lines are opened and shut, one goes up and down, leaves
 /// and comes back. `NOVA_STORMS=<how many>` for more of them. The largest jump of each is said.
 #[test]
