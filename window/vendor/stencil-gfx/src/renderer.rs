@@ -189,6 +189,7 @@ pub enum Pipe {
 	/// shapes.
 	CompactComp(BlendMode),
 	/// Borderless fill with a built-in or registered paint under rounded clips.
+	/// Nova: with a built-in one an edge without a pattern too.
 	PaintedFill(Option<PaintKind>),
 	/// Solid fill whose clips include shape sets but no retained paths.
 	ShapeFill,
@@ -196,6 +197,11 @@ pub enum Pipe {
 	SolidPath,
 	/// Painted retained path with only rounded clips.
 	PaintedPath,
+	/// Nova: solid retained path whose clips include retained paths but no
+	/// shape sets.
+	ClippedPath,
+	/// Nova: solid line with only rounded clips.
+	SolidStroke,
 	/// Normal-blend composite whose shape and clips are rounded rects (no
 	/// `ShapeSet` or retained path), reading its instance once per vertex.
 	CompPathless,
@@ -782,6 +788,8 @@ struct CustomPaint {
 	label:    &'static str,
 	wgsl:     Cow<'static, str>,
 	pipeline: OnceLock<gpu::Pipeline>,
+	/// Nova: [`PaintPipes::small`], where the card draws with such. It is there before `pipeline` is.
+	small:    OnceLock<gpu::Pipeline>,
 	/// Nova: no frame waits for it ([`crate::register_paint_beside`]), and whether somebody builds it already.
 	beside:   Option<std::sync::atomic::AtomicBool>,
 }
@@ -789,7 +797,7 @@ struct CustomPaint {
 #[cfg(windows)]
 impl CustomPaint {
 	fn new((label, wgsl, beside): (&'static str, Cow<'static, str>, bool)) -> Arc<Self> {
-		Arc::new(Self { label, wgsl, pipeline: OnceLock::new(), beside: beside.then(Default::default) })
+		Arc::new(Self { label, wgsl, pipeline: OnceLock::new(), small: OnceLock::new(), beside: beside.then(Default::default) })
 	}
 
 	fn ready(&self) -> Option<&gpu::Pipeline> {
@@ -798,10 +806,12 @@ impl CustomPaint {
 
 	fn pipeline(&self, device: &gpu::Device, main_layout: &gpu::Layout) -> &gpu::Pipeline {
 		self.pipeline.get_or_init(|| {
-			let module =
-				sampled_shader(device, self.label, &format!("{PRIM_SOURCE}{}", self.wgsl), 1, true);
-			let spec = Spec::paint(self.label, main_layout, &module, TARGET_FORMAT, 1);
-			device.effect_pipeline(&spec.desc())
+			let small = device.info().uses_compact_pipelines();
+			let built = PaintPipes::new(device, main_layout, self.label, &self.wgsl, TARGET_FORMAT, 1, small);
+			if let Some(small) = built.small {
+				let _ = self.small.set(small);
+			}
+			built.full
 		})
 	}
 }
@@ -2452,6 +2462,8 @@ struct CompactRaster {
 	shape:        gpu::Pipeline,
 	path:         gpu::Pipeline,
 	painted_path: gpu::Pipeline,
+	clipped_path: gpu::Pipeline,
+	stroke:       gpu::Pipeline,
 	paints:       Vec<Option<gpu::Pipeline>>,
 	composites:   [(BlendMode, gpu::Pipeline); 7],
 }
@@ -2473,8 +2485,15 @@ impl CompactRaster {
 		let mut painted_path = painted.desc();
 		painted_path.label = "stencil painted path";
 		painted_path.fragment = "fs_painted_path";
-		let [fill, shape, path, painted_path] =
-			device.pipelines([painted.desc(), shape, path, painted_path]);
+		let mut clipped_path = painted.desc();
+		clipped_path.label = "stencil clipped path";
+		clipped_path.fragment = "fs_solid_path";
+		clipped_path.constants = &[("SHAPE_CLIPS", 0.0)];
+		let mut stroke = painted.desc();
+		stroke.label = "stencil solid stroke";
+		stroke.fragment = "fs_solid_stroke";
+		let [fill, shape, path, painted_path, clipped_path, stroke] =
+			device.pipelines([painted.desc(), shape, path, painted_path, clipped_path, stroke]);
 		let descs = blends.map(|(mode, spec)| {
 			let mut desc = flat.desc();
 			desc.label = spec.label;
@@ -2488,7 +2507,16 @@ impl CompactRaster {
 		let mut built = device.pipelines(descs).into_iter();
 		let composites =
 			blends.map(|(mode, _)| (mode, built.next().expect("one pipeline per blend")));
-		Self { fill, shape, path, painted_path, composites, paints: Vec::new() }
+		Self {
+			fill,
+			shape,
+			path,
+			painted_path,
+			clipped_path,
+			stroke,
+			composites,
+			paints: Vec::new(),
+		}
 	}
 
 	fn composite(&self, mode: BlendMode) -> &gpu::Pipeline {
@@ -2524,7 +2552,18 @@ impl Raster {
 			samples,
 			prim: target(&self.prim),
 			prim_pathless: target(&self.prim_pathless),
-			compact: None,
+			compact: self.compact.as_ref().map(|compact| {
+				Box::new(CompactRaster {
+					fill:         target(&compact.fill),
+					shape:        target(&compact.shape),
+					path:         target(&compact.path),
+					painted_path: target(&compact.painted_path),
+					clipped_path: target(&compact.clipped_path),
+					stroke:       target(&compact.stroke),
+					paints:       compact.paints.iter().map(|p| p.as_ref().map(target)).collect(),
+					composites:   compact.composites.each_ref().map(|(mode, p)| (*mode, target(p))),
+				})
+			}),
 			comp_pathless: target(&self.comp_pathless),
 			narrow: self.narrow.as_ref().map(|narrow| {
 				Box::new(NarrowRaster {
@@ -2825,7 +2864,7 @@ impl Raster {
 			Box::new(CompactRaster::new(
 				device,
 				&fill,
-				&simple("stencil painted fill", "vs_prim", "fs_painted_fill"),
+				&simple("stencil painted box", "vs_prim", "fs_painted_box"),
 				&comp_pathless,
 				[
 					(BlendMode::Normal, &comp_normal),
@@ -2968,6 +3007,16 @@ impl Raster {
 				*slot = Some(ready.d3d11_target(self.format, 1));
 			}
 		}
+		if let Some(compact) = &mut self.compact {
+			compact.paints.resize(shared.len().max(compact.paints.len()), None);
+			for (slot, paint) in compact.paints.iter_mut().zip(shared) {
+				if slot.is_none()
+					&& let Some(small) = paint.ready().and_then(|_| paint.small.get())
+				{
+					*slot = Some(small.d3d11_target(self.format, 1));
+				}
+			}
+		}
 	}
 
 	/// Builds each newly registered `paint_main` for general primitives
@@ -3073,6 +3122,8 @@ impl Raster {
 			Pipe::ShapeFill => &self.compact.as_ref().unwrap().shape,
 			Pipe::SolidPath => &self.compact.as_ref().unwrap().path,
 			Pipe::PaintedPath => &self.compact.as_ref().unwrap().painted_path,
+			Pipe::ClippedPath => &self.compact.as_ref().unwrap().clipped_path,
+			Pipe::SolidStroke => &self.compact.as_ref().unwrap().stroke,
 			Pipe::PaintedFill(None) => &self.compact.as_ref().unwrap().fill,
 			Pipe::PaintedFill(Some(kind)) => self.compact.as_ref().unwrap().paints[kind.slot()]
 				.as_ref()

@@ -892,13 +892,22 @@ impl AdapterInfo {
 		}
 	}
 
+	/// Nova: Windows' software renderer (WARP). It translates a shader at its
+	/// first draw, once more for each blend state and each format of a target,
+	/// and keeps about 64 KB for each 1,100 bytes of it.
+	pub(crate) fn is_warp(&self) -> bool {
+		self.api == Api::Direct3D11 && self.kind == AdapterKind::Cpu
+	}
+
 	/// GPUs where smaller specialized pipelines pay off over uber-shaders:
-	/// llvmpipe (per-draw JIT cost) and Qualcomm Adreno (tight GPR budget).
+	/// llvmpipe (per-draw JIT cost), WARP (memory) and Qualcomm Adreno (tight
+	/// GPR budget).
 	pub(crate) fn uses_compact_pipelines(&self) -> bool {
 		if WHOLE.load(Ordering::Relaxed) {
 			return false;
 		}
 		self.is_llvmpipe()
+			|| self.is_warp()
 			|| (matches!(self.api, Api::Vulkan | Api::OpenGl | Api::OpenGlEs)
 				&& (self.vendor == 0x5143 || self.name.contains("Adreno")))
 	}

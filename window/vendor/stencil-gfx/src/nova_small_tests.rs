@@ -288,6 +288,8 @@ fn nova_a_small_program_draws_what_the_whole_one_draws() {
 		Pipe::ShapeFill,
 		Pipe::SolidPath,
 		Pipe::PaintedPath,
+		Pipe::ClippedPath,
+		Pipe::SolidStroke,
 	];
 	let all: Vec<_> = all.into_iter().chain(modes.map(Pipe::CompactComp)).collect();
 	let [small, whole] = drew;

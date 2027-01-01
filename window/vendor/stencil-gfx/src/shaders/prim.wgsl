@@ -913,16 +913,15 @@ fn fs_solid_path(in: VOut) -> @location(0) vec4f {
 	return pr.color * path_cov(pr.extra, in.p, g.scale) * clip;
 }
 
+// Nova: no branch around the paint, as in fs_prim: WARP draws with these too.
 @fragment
 fn fs_painted_path(in: VOut) -> @location(0) vec4f {
 	let pr = prims.at[in.idx];
 	let clip = prim_clip(pr, in.p);
 	let cov = path_cov(pr.extra, in.p, g.scale);
-	if cov <= 0.0 {
-		return vec4f(0.0);
-	}
 	let paint_position = mat2x2f(pr.p0.xy, pr.p0.zw) * in.p + pr.p1.xy;
-	return paint_main(pr, paint_position, in.pos.xy - g.viewport) * (cov * clip);
+	let ink = paint_main(pr, paint_position, in.pos.xy - g.viewport);
+	return select(vec4f(0.0), ink * (cov * clip), cov > 0.0);
 }
 
 // A borderless painted box: the RRECT/INK_FILL case of fs_prim without
@@ -932,10 +931,42 @@ fn fs_painted_fill(in: VOut) -> @location(0) vec4f {
 	let pr = prims.at[in.idx];
 	let clip = prim_clip(pr, in.p);
 	let outer = rrect_cov(in.p, pr.rect, pr.r0, pr.r1, prim_exponent(pr));
-	if outer <= 0.0 {
-		return vec4f(0.0);
+	let ink = paint_main(pr, in.p, in.pos.xy - g.viewport);
+	return select(vec4f(0.0), ink * outer * clip, outer > 0.0);
+}
+
+// Nova: what a box covers, or its edge without a pattern: shade_rrect without
+// dashes and without a color for each side.
+fn plain_rrect_cov(pr: Prim, p: vec2f) -> f32 {
+	let e = prim_exponent(pr);
+	let w = pr.p0;
+	let ir = vec4f(pr.rect.x + w.w, pr.rect.y + w.x, pr.rect.z - w.y - w.w, pr.rect.w - w.x - w.z);
+	var inner = 0.0;
+	if any(w != vec4f(0.0)) && ir.z > 0.0 && ir.w > 0.0 {
+		let k = apex_scale(e);
+		let i0 = max(pr.r0 - vec4f(w.w, w.x, w.y, w.x) * k, vec4f(0.0));
+		let i1 = max(pr.r1 - vec4f(w.y, w.z, w.w, w.z) * k, vec4f(0.0));
+		inner = rrect_cov(p, ir, i0, i1, e);
 	}
-	return paint_main(pr, in.p, in.pos.xy - g.viewport) * outer * clip;
+	return rrect_cov(p, pr.rect, pr.r0, pr.r1, e) * (1.0 - inner);
+}
+
+// Nova: fs_painted_fill with a plain edge as well, for the built-in paints.
+@fragment
+fn fs_painted_box(in: VOut) -> @location(0) vec4f {
+	let pr = prims.at[in.idx];
+	let clip = prim_clip(pr, in.p);
+	let cov = plain_rrect_cov(pr, in.p);
+	let ink = paint_main(pr, in.p, in.pos.xy - g.viewport);
+	return select(vec4f(0.0), ink * cov * clip, cov > 0.0);
+}
+
+// Nova: a line in one color.
+@fragment
+fn fs_solid_stroke(in: VOut) -> @location(0) vec4f {
+	let pr = prims.at[in.idx];
+	let clip = prim_clip(pr, in.p);
+	return pr.color * shade_stroke(pr, in.p) * clip;
 }
 
 @fragment
