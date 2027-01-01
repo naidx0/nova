@@ -41,6 +41,10 @@ pub fn went_over(with: &'static str) {
 	});
 }
 
+/// [`Renderer::draws_whole`] holds for all that is drawn in this process, so one
+/// of these draws at a time.
+static ALONE: Mutex<()> = Mutex::new(());
+
 /// Two of 255: what is rounded in another order.
 const MAY: u8 = 2;
 /// Ultra black, Night and Dusk, and what is lighter than all of them.
@@ -337,6 +341,7 @@ fn differs(one: &Image, other: &Image) -> (u8, [usize; 2]) {
 /// Each of them draws here, and two of 255 are between it and the whole one at most.
 #[test]
 fn nova_a_small_program_draws_what_the_whole_one_draws() {
+	let _alone = ALONE.lock();
 	let gpu = Gpu::new().unwrap();
 	if !gpu.device.info().uses_compact_pipelines() {
 		return;
@@ -382,6 +387,8 @@ fn nova_a_small_program_draws_what_the_whole_one_draws() {
 		Pipe::PaintedPath,
 		Pipe::ClippedPath,
 		Pipe::SolidStroke,
+		Pipe::PaintedText,
+		Pipe::MovingText,
 	];
 	let all: Vec<_> = all.into_iter().chain(modes.map(Pipe::CompactComp)).collect();
 	let [small, whole] = drew;
@@ -405,6 +412,7 @@ fn nova_a_small_program_draws_what_the_whole_one_draws() {
 /// 85 pieces, and in the middle of a movement.
 #[test]
 fn nova_words_that_move_need_no_large_program() {
+	let _alone = ALONE.lock();
 	let gpu = Gpu::new().unwrap();
 	if !gpu.device.info().uses_compact_pipelines() {
 		return;
@@ -427,6 +435,7 @@ fn nova_words_that_move_need_no_large_program() {
 /// Windows without a card translated a program of 45 pieces, for one arrow.
 #[test]
 fn nova_a_sign_that_turns_is_cut_only_where_it_reaches_over_its_edge() {
+	let _alone = ALONE.lock();
 	let gpu = Gpu::new().unwrap();
 	if !gpu.device.info().uses_compact_pipelines() {
 		return;
@@ -504,6 +513,7 @@ fn boxes(ground: Rgba8, one: Rect, asks: Option<&SenseSink>) -> Scene {
 /// Windows without a card translated all of that for them, four times over.
 #[test]
 fn nova_a_part_is_emptied_and_measured_without_the_program_of_all_filters() {
+	let _alone = ALONE.lock();
 	let gpu = Gpu::new().unwrap();
 	if !gpu.device.info().uses_compact_pipelines() {
 		return;
@@ -565,6 +575,7 @@ fn pieces() -> usize {
 #[cfg(windows)]
 #[test]
 fn nova_what_windows_translates_without_a_card_is_little() {
+	let _alone = ALONE.lock();
 	let gpu = Gpu::new().unwrap();
 	let info = gpu.device.info();
 	if info.api != crate::gpu::Api::Direct3D11 || info.kind != crate::gpu::AdapterKind::Cpu {
@@ -588,6 +599,7 @@ fn nova_what_windows_translates_without_a_card_is_little() {
 #[cfg(windows)]
 #[test]
 fn nova_what_windows_translates_for_a_part_without_a_card_is_little() {
+	let _alone = ALONE.lock();
 	let gpu = Gpu::new().unwrap();
 	let info = gpu.device.info();
 	if info.api != crate::gpu::Api::Direct3D11 || info.kind != crate::gpu::AdapterKind::Cpu {
