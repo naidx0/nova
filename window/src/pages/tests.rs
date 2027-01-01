@@ -5026,7 +5026,13 @@ fn enter_in_a_new_tab_goes_to_the_tab_that_has_this_very_address() {
     s.until("its name", |s| s.window.nova.desk.thing(one).is_some_and(|t| t.name == "Bread and salt"));
     let tabs = s.window.nova.desk.tabs().len();
     let pages = |s: &Screen| s.window.nova.desk.open_pages().count();
-    for typed in ["example.test/start", "https://example.test/start#salt"] {
+    for (at, typed) in [
+        ("https://example.test/start", "example.test/start"),
+        // Where in the page I am says nothing about which page I mean, unless I say it.
+        ("https://example.test/start#salt", "https://example.test/start"),
+        ("https://example.test/start#salt", "https://example.test/start#salt"),
+    ] {
+        hears(&mut s, one, News::Address(at.into()));
         new_page(&mut s);
         s.types(typed);
         s.run(48.0);
@@ -5038,6 +5044,19 @@ fn enter_in_a_new_tab_goes_to_the_tab_that_has_this_very_address() {
         s.key(Key::Enter, PLAIN);
         s.run(200.0);
         assert_eq!((front(&s), s.window.nova.desk.tabs().len()), (Some(one), tabs), "{typed}: the empty one is closed");
+    }
+    // What stands behind `#` can be another letter or another part, so there I am not led to the one that is open.
+    for (at, typed) in [
+        ("https://example.test/start#inbox", "https://example.test/start#sent"),
+        ("https://example.test/start", "https://example.test/start#sent"),
+    ] {
+        hears(&mut s, one, News::Address(at.into()));
+        new_page(&mut s);
+        s.types(typed);
+        s.run(48.0);
+        assert!(!s.says(".goes.at").contains("Open already"), "{typed} while {at} is open");
+        s.key(Key::Char('w'), CTRL);
+        s.run(200.0);
     }
     // Another page of the same site is another one.
     new_page(&mut s);
