@@ -21,6 +21,7 @@ mod card;
 pub mod carry;
 mod chart;
 mod chat;
+pub mod cites;
 mod command;
 pub mod connected;
 mod control;
@@ -670,6 +671,8 @@ pub struct Desk {
     /// What the host said about rows that have something laid over them.
     under: HashMap<Uuid, Option<Said>>,
     slips: BTreeMap<Uuid, Slip>,
+    /// The empty halves that are a whole new tab: they offer none that is open.
+    whole_halves: HashSet<ThingId>,
     /// What each act that waits is about.
     acts: HashMap<ActId, Uuid>,
     seq: u64,
@@ -3235,6 +3238,7 @@ impl Desk {
     pub fn run(&mut self, command: Command) {
         match command {
             Command::New(strip) => drop(self.new_tab(strip)),
+            Command::NewHere => self.new_here(),
             // The window has a place for it beside a session, and that is no matter of the desk.
             Command::Control | Command::Inbox => self.go(View::Control),
             Command::Settings if self.over() == Over::Settings => self.put_over(Over::Nothing),

@@ -159,6 +159,37 @@ fn the_first_page_is_one_screen() {
     assert!(s.all(".shop-one").len() > 30 && !s.all("#add-mailbox").is_empty());
 }
 
+/// "Some of the fonts look very thick": one line on the page is thicker, the one that says that something needs the person, and
+/// no other letter shouts beside it. The signs at the right are as calm as those at the left.
+#[test]
+fn no_letter_on_the_page_is_thicker_than_the_words_around_it() {
+    use stencil_ui::css::Property;
+    let mut s = arrives(2);
+    was_at(&mut s, "https://linear.app/a", &[0, 1, 2]);
+    comes_back(&mut s);
+    assert_eq!(s.says(".shop-side h2"), "2 need you");
+    let weight = |s: &Screen, it| s.window.ui.node(it).style().computed.number(Property::FontWeight);
+    for what in [".shop h2", ".shop h3", ".shop b", ".shop .act", ".shop .shop-what span", ".shop .shop-line"] {
+        let all = s.all(what);
+        assert!(!all.is_empty(), "{what}");
+        for it in all {
+            let words = s.window.ui.text_content(it);
+            let is = if words == "2 need you" { 500.0 } else { 400.0 };
+            assert_eq!(weight(&s, it), Some(is), "{what}: {words}");
+        }
+    }
+    let colour = |s: &Screen, what: &str| {
+        let all: Vec<_> =
+            s.all(what).into_iter().map(|it| s.window.ui.node(it).style().computed.color(Property::Color)).collect();
+        assert!(!all.is_empty(), "{what}");
+        all
+    };
+    let left = colour(&s, ".shop-yours .shop-sign")[0];
+    for what in [".shop-needs .shop-sign", ".shop-works .shop-sign", ".shop-next .shop-sign", ".shop-grid .shop-sign"] {
+        assert!(colour(&s, what).iter().all(|it| *it == left), "{what}");
+    }
+}
+
 #[test]
 fn in_a_narrow_window_the_same_page_comes_first() {
     let mut s = arrives(1);

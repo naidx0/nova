@@ -58,7 +58,7 @@
 /* A little softer than white, so that what the agent makes bold stands out as the verbs of its steps do. */
 .answer .md { font: var(--talk); color: var(--answer); max-width: none; }
 /* A little more ink with grayscale smoothing, without changing the size or line spacing. */
-.retina-type .answer .md, .retina-type :is(.bubble, .waits-says), .retina-type .talk-now .talk-runs { font-weight: 430; }
+.retina-type .answer .md, .retina-type :is(.bubble, .waits-says), .retina-type .talk-now .talk-runs { font-weight: var(--inked); }
 /* What belongs together stands together: 8 from the words that lead to a list, a table or code, 12 from one thought to the next,
    20 before another part. Air always hangs under the one before, so nothing moves when the next one comes. */
 .answer .md p, .answer .md blockquote { margin: 0 0 16px; }
@@ -69,13 +69,12 @@
 .answer .md > .leads { margin-top: 20px; }
 .answer .md > :is(h1, h2, h3, h4, .titled) + .leads { margin-top: 0; }
 .answer .md:last-child > :last-child, .answer .md:last-child > :last-child > :last-child { margin-bottom: 0; }
-.answer .md :is(h1, h2, h3, h4), .answer .md > .titled { margin: 28px 0 6px; font: var(--talk); font-size: calc(1em + 1.5px); line-height: calc(1em + 8px); font-weight: 600; color: var(--words); }
+.answer .md :is(h1, h2, h3, h4), .answer .md > .titled { margin: 28px 0 6px; font: var(--talk); font-size: calc(1em + 1.5px); line-height: calc(1em + 8px); font-weight: var(--found); color: var(--words); }
 .answer .md :is(h1, h2) { margin: 36px 0 8px; font-size: calc(1em + 3.5px); }
 .answer .md h1 { font-size: calc(1em + 7px); }
 .answer .md :is(h1, h2, h3) + :is(h2, h3, h4, .titled) { margin-top: 16px; }
 .answer .md:first-child > :first-child, .answer .md:first-child > :first-child > :first-child { margin-top: 0; }
-.answer .md strong { font-weight: 500; color: var(--words); }
-.answer .md > .titled strong { font-weight: 600; }
+.answer .md strong { font-weight: var(--found); color: var(--words); }
 /* Geist has no slanted letters, and those of another font would stand out by mistake. */
 .answer .md em { font-style: normal; color: var(--words); }
 .answer .md ul, .answer .md ol { padding-left: 20px; }
@@ -94,7 +93,7 @@
 .answer .md :is(a, .ilink) { color: inherit; text-decoration: none; }
 /* No ground: in a report every third word is a name. */
 .answer .md code { font: var(--code); font-size: 0.9em; line-height: 20px; }
-.answer .md strong code { font-weight: 500; }
+.answer .md strong code { font-weight: var(--found); }
 /* What opens is a word of its sentence in the pale blue, with the sign of what it is. No line ends between the two: what stands there is a space that does not break. */
 .answer .md .link-to { color: var(--link); font: inherit; cursor: pointer; }
 .answer .md .link-to.did-line { color: var(--words3); cursor: default; text-decoration: none; }
@@ -234,7 +233,7 @@
 .under { display: flex; align-items: center; gap: 4px; padding-top: 2px; font: var(--second); color: var(--words3); }
 .ended { padding: 6px 0; font: var(--second); color: var(--words3); }
 /* How a turn ended: a sign of its own for each way, in one place under its last words. */
-.told-end { display: inline-flex; align-items: center; gap: 7px; min-width: 0; font: var(--second); font-weight: 500; color: var(--words2); }
+.told-end { display: inline-flex; align-items: center; gap: 7px; min-width: 0; font: var(--second); color: var(--words2); }
 .told-end .ico { flex: none; width: 15px; height: 15px; color: var(--words3); }
 .end-done .ico { color: var(--ok-ink); }
 :is(.end-wrong, .end-failed) .ico { color: var(--bad); }
@@ -303,7 +302,7 @@
 :is(.told-head, .told-quiet) .arrow .ico { width: 9px; height: 9px; }
 :is(.told-head, .told-quiet)[aria-expanded="true"] .arrow { transform: rotate(90deg); }
 :is(.told-head, .told-service, .told-file, .told-quiet, .told-line):focus-visible { outline-offset: 3px; border-radius: 4px; }
-.told-head { height: 30px; font: var(--asked); color: var(--words2); }
+.told-head { height: 30px; font: var(--talk); color: var(--words2); }
 .told-head.open, .told-head.wrong, .told-head:hover { color: var(--words); }
 .told-head.open .arrow { opacity: 0; transition: opacity var(--comes) var(--lands), transform var(--unrolls) var(--lands); }
 .told-head.open:is(:hover, :focus-visible) .arrow { opacity: 1; }
@@ -315,7 +314,7 @@
 .told-sign { flex: none; display: grid; place-items: center; width: 16px; height: 22px; margin-right: 9px; }
 .told-over { display: grid; place-items: center; width: 16px; height: 16px; color: var(--ok-ink); }
 .told-name { min-width: 0; user-select: text; }
-.told-name .md :is(p, li) { margin: 0; font: var(--asked); color: var(--words); }
+.told-name .md :is(p, li) { margin: 0; font: var(--talk); color: var(--words); }
 .told-chapter .arrow { flex: none; display: grid; place-items: center; width: 9px; height: 22px; margin-left: 6px; color: var(--words3); opacity: 0; transition: opacity var(--comes) var(--lands), transform var(--unrolls) var(--lands); }
 .told-chapter .arrow .ico { width: 9px; height: 9px; }
 .told-chapter:is(:hover, :focus-visible, [aria-expanded="false"]) .arrow { opacity: 1; }
@@ -486,7 +485,7 @@
 .job .job-head { flex: 0 1 auto; width: max-content; gap: 7px; }
 .job .job-head .arrow { flex: none; }
 .job-model { flex: 0 1 auto; min-width: 0; max-width: min(228px, 42vw); margin-right: 0; font: var(--second); color: var(--words2); }
-.job.working .job-name { color: var(--answer); font-weight: 500; }
+.job.working .job-name { color: var(--answer); font-weight: var(--found); }
 .job .hop-all { display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 6px; color: var(--words3); }
 .job .hop-all .ico { width: 13px; height: 13px; }
 /* Beside the one that helps its words end where the numbers do, and not the room around them. */
@@ -624,14 +623,23 @@
 .read-sign > :is(.ico, svg) { display: block; width: 14px; height: 14px; }
 .row-lists .told { --told: auto; opacity: 1; }
 /* It lies in the room under its answer, and has the same under itself: opened it moves nothing over it. */
-.read-all { max-height: 360px; margin: 1px -12px calc(21px - var(--lifts, 0px)); padding: 0 12px; }
+.read-all { max-height: 360px; margin: 8px -12px calc(14px - var(--lifts, 0px)); padding: 0 12px; }
 .row-stays + .row-read, .row-large.row-whole:not(.row-told) + .row-told:not(.row-newest) + .row-read { --lifts: 22px; }
 :is(.row-stays, .row-large.row-whole:not(.row-told) + .row-told:not(.row-newest)) + .row-read > * { position: relative; top: -22px; }
 .act.bare.read-line { display: flex; align-items: center; justify-content: flex-start; gap: 0; width: 100%; min-width: 0; height: 24px; padding: 0; font: var(--work); color: var(--words2); text-align: left; }
 .act.bare.read-line:is(:hover, [aria-expanded="true"]) { color: var(--words); background: none; }
-.read-one .read-sign { margin-right: 9px; color: var(--words3); }
-.act.bare > .read-name { flex: 0 1 auto; margin-right: 0; padding-right: 7px; mask-image: linear-gradient(to right, #000 calc(100% - 7px), transparent); }
+/* As in a book: its number, and under its title what the answer has from it. */
+.act.bare.read-one { align-items: flex-start; height: auto; min-height: 24px; white-space: normal; }
+.read-one .read-sign { margin: 5px 9px 0 0; color: var(--words3); }
+.read-n { flex: none; width: 22px; color: var(--words3); font: var(--second); line-height: 24px; }
+.read-long .read-n { width: 26px; }
+.read-about { flex: 1; min-width: 0; }
+.read-top { display: flex; align-items: center; height: 24px; }
+.read-when { flex: none; margin-left: auto; padding-left: 12px; color: var(--words3); font: var(--second); }
+.read-says { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 0 0 6px; color: var(--words3); font: var(--second); overflow-wrap: anywhere; }
+.read-top > .read-name { flex: 0 1 auto; margin-right: 0; padding-right: 7px; mask-image: linear-gradient(to right, #000 calc(100% - 7px), transparent); }
 .read-site { flex: none; max-width: 38%; padding-left: 10px; color: var(--words3); font: var(--second); }
+.act.bare.read-no > .read-name { flex: 0 1 auto; margin-right: 0; padding-right: 7px; mask-image: linear-gradient(to right, #000 calc(100% - 7px), transparent); }
 .act.bare.read-rest, .act.bare.read-no, .read-own { color: var(--words3); }
 .read-own { height: 24px; margin: 0; font: var(--work); line-height: 24px; }
 /* A file belongs to the answer directly above it. Keep one gap between them. */
@@ -690,7 +698,7 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 .proof-room i { display: block; height: 8px; border-radius: 0 4px 4px 0; background: var(--at-rest); }
 .proof-bar.now i { background: var(--ask); }
 .proof-value { flex: none; min-width: 74px; text-align: right; }
-.proof-bar.now .proof-value { font-weight: 500; color: var(--words); }
+.proof-bar.now .proof-value { font-weight: var(--found); color: var(--words); }
 .proof-file { width: 100%; display: flex; align-items: center; gap: 12px; height: 30px; }
 .proof-file .fades { flex: 1 1 0; min-width: 0; text-decoration: underline; text-decoration-color: var(--words3); }
 .proof-file:hover .fades { color: var(--words); text-decoration-color: var(--words); }
@@ -710,7 +718,7 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 .changed .lines { gap: 6px; }
 .card { display: inline-grid; vertical-align: top; max-width: 100%; padding: 14px 18px 14px 14px; gap: 4px; border-radius: var(--r-pane); background: var(--raised); }
 .card.away, .plan-beside .card.at-side { display: none; }
-.card-name { display: flex; align-items: baseline; gap: 7px; font: var(--asked); }
+.card-name { display: flex; align-items: baseline; gap: 7px; font: var(--talk); }
 .card-name span { font: var(--interface); color: var(--words3); }
 .todo { display: flex; gap: 8px; color: var(--words2); }
 .todo.now { color: var(--words); }
@@ -720,7 +728,7 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 .answered { display: flex; gap: 9px; padding: 6px 0; font: var(--work); color: var(--words3); }
 .answered svg { flex: none; width: 16px; height: 16px; margin-top: 2px; }
 .answered code { margin: 0 6px 0 4px; font: var(--code); line-height: 20px; color: var(--words2); }
-.answered b { font-weight: 400; color: var(--words); }
+.answered b { font-weight: var(--calm-weight); color: var(--words); }
 .answer-waits { margin-left: 8px; font: var(--second); }
 
 /* The box floats over the end of its talk. Its 16 and the 12 before its words are the 28 of a row of the talk. */
@@ -1014,7 +1022,7 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 .helper-picture { flex: none; align-self: center; width: 44px; height: 28px; border-radius: 5px; overflow: hidden; }
 .helper-sign { flex: none; display: grid; place-items: center; width: 16px; height: 18px; color: var(--words3); }
 /* The kind that has no room goes to a second line, which nobody sees: a cut one says nothing. */
-.helper-name { display: flex; flex-wrap: wrap; align-items: baseline; min-width: 0; height: 18px; overflow: hidden; font-weight: 500; color: var(--words); }
+.helper-name { display: flex; flex-wrap: wrap; align-items: baseline; min-width: 0; height: 18px; overflow: hidden; color: var(--words); }
 .helper-name .fades { flex: 0 1 auto; margin-right: 0; }
 .helper-role { flex: none; margin-left: 8px; white-space: nowrap; font: var(--second); color: var(--idle); }
 /* The name before it has the room of its fade. */
@@ -1026,8 +1034,8 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 /* As bright as the line under them, or nobody sees it from the side. */
 .helper-step .step-lit { --calm: var(--words3); --light: var(--words); }
 .helper-step .shines { --row-works: var(--words3); --row-shade: var(--idle); }
-.helpers-sent .sent-says { color: var(--words2); font-weight: 400; }
-.sent-says { flex: none; color: var(--words); font-weight: 500; }
+.helpers-sent .sent-says { color: var(--words2); }
+.sent-says { flex: none; color: var(--words); }
 .sign-shape { width: 16px; height: 16px; }
 .sign-done { color: var(--good); }
 .sign-wrong { color: var(--bad); }
@@ -1154,7 +1162,7 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 .crew-list .crew-card { content-visibility: auto; contain-intrinsic-height: 42px; }
 .crew-list .helper { gap: 10px; height: 42px; padding: 3px 37px 3px 10px; }
 .crew-list .helper-sign { align-self: center; }
-.crew-list .helper-name { font: var(--row-name); }
+.crew-list .helper-name { font: var(--row-still); }
 .crew-list .helper-role { color: var(--words3); }
 /* Here it is always seen, so it counts at once. */
 .crew-list .helps .helper-end { top: 1px; right: 8px; opacity: 1; pointer-events: auto; animation: none; }

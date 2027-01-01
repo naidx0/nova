@@ -405,6 +405,25 @@ fn own_words_are_an_answer_and_escape_leaves_the_question() {
     s.until("it heard them", |s| s.log().contains("Blue, please"));
 }
 
+/// Of eleven the first nine have a number. From one of them the arrows go on to the others, and so do their first letters.
+#[test]
+fn of_more_than_nine_answers_the_others_are_reached_by_arrow_and_letter() {
+    let mut s = Screen::new();
+    let one = asks(
+        &mut s,
+        "free Aachen, Berlin, Bremen, Cologne, Dresden, Essen, Freiburg, Goslar, Hamburg, Jena, Kassel\nwait",
+    );
+    inbox(&mut s);
+    assert_eq!(s.each(".need-large .need-answer kbd"), ["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+    s.window.ui.focus(s.one(&format!("#need-{one} [data-does=\"choice-8\"]")));
+    key(&mut s, Key::Down);
+    assert_eq!(s.window.ui.focused(), Some(s.one(&format!("#need-{one} [data-does=\"choice-9\"]"))));
+    key(&mut s, Key::Char('k'));
+    assert_eq!(s.window.ui.focused(), Some(s.one(&format!("#need-{one} [data-does=\"choice-10\"]"))));
+    key(&mut s, Key::Enter);
+    s.until("the eleventh", |s| s.log().contains("Picked([10])"));
+}
+
 #[test]
 fn enter_is_for_the_button_that_has_the_ring_and_else_for_what_is_large() {
     let mut s = Screen::new();

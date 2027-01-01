@@ -15,7 +15,7 @@
 /* What stands here is seen until the system has drawn the picture over it, and where it has none. */
 .lend-picture, .lent-live { display: grid; place-items: center; background: var(--raised); color: var(--words3); }
 .lend-picture { width: 100%; height: 148px; margin-bottom: 6px; border-radius: var(--r-row); }
-.lend-tile .lend-name { margin-right: 0; padding-left: 2px; font: var(--second); font-weight: 550; color: var(--words); }
+.lend-tile .lend-name { margin-right: 0; padding-left: 2px; font: var(--second); color: var(--words); }
 .lend-more { padding: 0 2px; font: var(--end); color: var(--on-glass); overflow-wrap: anywhere; }
 /* How a tab of Chrome gets here. It stays in sight below the windows, which scroll. */
 .lend-foot:empty { display: none; }

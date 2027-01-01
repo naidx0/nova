@@ -1,11 +1,13 @@
 //! Where an answer comes from, when it was looked up on the web: its last line says how many pages that was, and one press
 //! lists them under that line.
 
+use nova_desk::cites::{Cited, Cites, cited};
 use nova_desk::{RowId, sources};
 use nova_model::{ThingId, sources::Read};
 use stencil_ui::{Document, Event, NodeId, ui};
 
 use super::rows::unfold;
+use crate::clock;
 use crate::nova::Nova;
 use crate::start::Icon;
 
@@ -50,10 +52,11 @@ pub fn pages(
     )
 }
 
-/// Where all of it is, when it is of, how it was read, and what has its text from it. For the pointer.
-fn more(read: &Read, it: &sources::Source) -> String {
-    let how = it.page.map_or_else(
-        || "Opened by the agent itself".to_owned(),
+/// Where all of it is, when it is of, how it was read, and what has its text from it. For the pointer, and what else the answer
+/// has from it.
+fn more(read: &Read, it: &Cited) -> String {
+    let how = it.page.page.map_or_else(
+        || if it.only_named { String::new() } else { "Opened by the agent itself".to_owned() },
         |page| {
             let on = page.on.as_ref().map(|it| format!("on {it}"));
             let signed = page.signed.then(|| "with a sign-in".to_owned());
@@ -61,18 +64,29 @@ fn more(read: &Read, it: &sources::Source) -> String {
             [sources::day(&page.dated), on, signed, before].into_iter().flatten().collect::<Vec<_>>().join(", ")
         },
     );
-    let copies = it.copies.iter().map(|it| format!("Same text: {}", it.address));
+    let copies = it.page.copies.iter().map(|it| format!("Same text: {}", it.address));
     let how = Some(how).filter(|it| !it.is_empty());
-    std::iter::once(it.address.to_owned()).chain(how).chain(copies).collect::<Vec<_>>().join("\n")
+    let says = it.says.iter().skip(1).cloned();
+    std::iter::once(it.page.address.to_owned()).chain(how).chain(copies).chain(says).collect::<Vec<_>>().join("\n")
 }
 
-/// Its sign, its title, its site. One that only has its address says that once.
-fn one(doc: &mut Document, at: NodeId, nova: &Nova, read: &Read, it: &sources::Source) -> NodeId {
+/// Its number, its sign, its title, its site and when it was read, and under that what the answer has from it. One that only has
+/// its address says that once.
+fn one(doc: &mut Document, at: NodeId, nova: &Nova, read: &Read, it: &Cited) -> NodeId {
+    let page = &it.page;
+    let when = page.page.map(|it| it.at).filter(|it| *it > 0);
     ui!(retain doc, at =>
-        <button class="act bare read-line read-one" data-go={it.address} title={more(read, it)}>
-            {|doc: &mut Document, at| sign(doc, at, nova, it.address)}
-            <span class="read-name fades">{it.name}</span>
-            if it.name != sources::bare(it.address) { <span class="read-site fades">{it.site}</span> }
+        <button class="act bare read-line read-one" data-go={it.to} title={more(read, it)}>
+            <span class="read-n digits">{it.n.to_string()}</span>
+            {|doc: &mut Document, at| sign(doc, at, nova, page.address)}
+            <span class="read-about">
+                <span class="read-top"><span class="read-name fades">{page.name}</span>
+                    if page.name != sources::bare(page.address) { <span class="read-site fades">{page.site}</span> }
+                    if it.only_named { <span class="read-when">"Only named"</span> }
+                    else if let Some(when) = when { <span class="read-when">{|doc: &mut Document, at| clock::ago(doc, at, when)}</span> }
+                </span>
+                if let Some(says) = it.says.first() { <span class="read-says">{says}</span> }
+            </span>
         </button>
     )
 }
@@ -99,12 +113,14 @@ fn not(doc: &mut Document, at: NodeId, read: &Read) -> NodeId {
 
 fn all(doc: &mut Document, at: NodeId, nova: &Nova, (thing, id): (ThingId, RowId), read: &Read, rest: bool) -> NodeId {
     let unread = RowId { part: nova_desk::Part::Unread, ..id };
-    let list = sources::list(read);
+    let cites = Cites::of(nova.desk.whole_answer(thing, id.item).unwrap_or_default());
+    let list = cited(read, &cites);
+    let long = list.iter().any(|it| it.n > 99);
     // Then the searches are all there is, and one press is enough.
     let alone = list.is_empty() && read.unread().next().is_none();
     ui!(retain doc, at =>
-        <div class="read-all scrolls">
-            for it in list, key = it.address.to_owned() { <div>{|doc: &mut Document, at| one(doc, at, nova, read, &it)}</div> }
+        <div class="read-all scrolls" class:read-long={long}>
+            for it in list, key = it.page.address.to_owned() { <div>{|doc: &mut Document, at| one(doc, at, nova, read, &it)}</div> }
             if alone {
                 <div>{|doc: &mut Document, at| searches(doc, at, read)}</div>
             } else if let Some(says) = sources::rest(read) {

@@ -92,6 +92,7 @@ fn typed(chord: Chord) -> Option<(Key, Modifiers)> {
         0x26 => Key::Up,
         0x27 => Key::Right,
         0x28 => Key::Down,
+        0x54 if chord.alt && !chord.ctrl => Key::Char('t'),
         letter @ (0x30..=0x39 | 0x41..=0x5a) if chord.ctrl => Key::Char(char::from_u32(letter)?.to_ascii_lowercase()),
         f @ 0x70..=0x7b => Key::F((f - 0x6f) as u8),
         0x6b | 0xbb if chord.ctrl => Key::Char('+'),
