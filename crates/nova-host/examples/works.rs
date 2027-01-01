@@ -17,8 +17,8 @@
 //!
 //! What all of it holds together: the engine and every program that it started, by kind, on a day of so many minutes by the clock on
 //! the wall. Thirty sessions of which up to ten are at work, and one person who goes from one to the next. Each agent has a program of
-//! its own that holds as much as a real one (`WORKS_HOLDS`, in MB) and starts Nova's tools as a real one does. Several engines have
-//! the same day at the same time. Linux.
+//! its own that holds as much as a real one (`WORKS_HOLDS`, in MB) and starts Nova's tools as a real one does. They read and write for
+//! half a minute each time, or so many times longer (`WORKS_SLOW`). Several engines have the same day at the same time. Linux.
 #![allow(clippy::unwrap_used, unused_imports)]
 
 #[path = "../tests/desk/mod.rs"]
@@ -542,6 +542,7 @@ async fn all(engine: &Path, minutes: u64) -> String {
     let Engine { host, space, mut w, _dir, .. } = begins(engine).await;
     let id = host.0[0].id();
     let (mut luck, began, end) = (Luck(7), Instant::now(), Duration::from_secs(minutes * 60));
+    let slow: f64 = std::env::var("WORKS_SLOW").ok().and_then(|it| it.parse().ok()).unwrap_or(1.0);
     // Each session, and how many messages it still gets. Those that wait for the person, the one that waits longest first.
     let (mut made, mut left, mut waits) = (vec![], vec![], Vec::<usize>::new());
     let (mut sum, mut most, mut looks, mut all_most) = (Kinds::new(), Kinds::new(), 0usize, 0.0f64);
@@ -598,7 +599,7 @@ async fn all(engine: &Path, minutes: u64) -> String {
         w.look_at(thing).await;
         w.ok(Act::Seen { id: thing }).await;
         // They read what it did, and write for a while: the window says so with the first letter.
-        w.wait((luck.of(8.0, 30.0) * 1_000.0) as u64).await;
+        w.wait((slow * luck.of(8.0, 30.0) * 1_000.0) as u64).await;
         if left[at] > 0 {
             if goes_on {
                 let there = all_of(id, &HashSet::from([thing.to_string()]));
@@ -606,9 +607,9 @@ async fn all(engine: &Path, minutes: u64) -> String {
                 found += there.kinds.get(AT_WORK).map_or(0, |it| it.0.min(1));
             }
             w.send(Up::Soon(Some(Soon { thing, workspace: space, pick: big() })));
-            w.wait((luck.of(4.0, 10.0) * 1_000.0) as u64).await;
+            w.wait((slow * luck.of(4.0, 10.0) * 1_000.0) as u64).await;
         }
-        next = Instant::now() + Duration::from_secs_f64(luck.of(3.0, 12.0));
+        next = Instant::now() + Duration::from_secs_f64(slow * luck.of(3.0, 12.0));
         if left[at] == 0 {
             continue;
         }
