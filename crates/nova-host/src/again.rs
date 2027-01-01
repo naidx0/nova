@@ -5,7 +5,7 @@
 
 use crate::{Host, acts, commands, goals, health, plans, routines, there::End, tools, turn, waiting, words};
 use nova_model::{
-    Answer, AskKind, AskState, Body, CallState, Item, ItemId, Kind, Pick, Rights, RunId, Said, Sent, ThingId, Tool,
+    Answer, Ask, AskKind, AskState, Body, CallState, Item, ItemId, Kind, Pick, Rights, RunId, Said, Sent, ThingId, Tool,
     Wants, Who, Why, of_account,
 };
 use nova_store::{Result, Turn, Wait, Write};
@@ -43,6 +43,9 @@ struct Stands {
     says: String,
     /// What the person said to those that they have answered.
     answers: Vec<String>,
+    /// The same without each yes and no to a step. This counts also when nothing of that turn goes on.
+    #[serde(default)]
+    words: Vec<String>,
     /// What waited behind that turn, and goes then.
     after: Vec<ItemId>,
 }
@@ -100,6 +103,10 @@ pub fn ends(w: &mut Write, thing: ThingId) -> Result<bool> {
     }
     let Some(stands) = w.kept::<Stands>(STANDS, thing.0)? else { return Ok(waited) };
     w.keep::<Stands>(STANDS, thing.0, None)?;
+    if !stands.words.is_empty() {
+        // They stand at their questions as answered. Its agent hears them with what the person says next.
+        commands::hold(w, thing, &stands.words.join("\n\n"))?;
+    }
     for id in stands.asks {
         let Some(mut item) = w.item(id)? else { continue };
         // One that its agent asked with Nova's own tool stands there as after any turn.
@@ -309,7 +316,7 @@ fn stands(w: &mut Write, thing: ThingId, turn: &Turn, open: &[Item], asks: Vec<I
         }
     }
     let (agent, asks_) = (turn.agent.clone(), asks.iter().map(|it| it.id).collect());
-    w.keep(STANDS, thing.0, Some(&Stands { agent, asks: asks_, says, answers: vec![], after }))?;
+    w.keep(STANDS, thing.0, Some(&Stands { agent, asks: asks_, says, answers: vec![], words: vec![], after }))?;
     for mut item in asks.into_iter().filter(|it| it.run.is_some()) {
         let id = item.id;
         item.run = None;
@@ -324,6 +331,10 @@ fn stands(w: &mut Write, thing: ThingId, turn: &Turn, open: &[Item], asks: Vec<I
 /// goes: it would only ask for that step again. Then all of them go together.
 pub fn all_answered(w: &mut Write, thing: ThingId, id: ItemId, text: String) -> Result<Option<String>> {
     let Some(mut stands) = w.kept::<Stands>(STANDS, thing.0)? else { return Ok(Some(text)) };
+    let step = |it: Item| matches!(it.body, Body::Ask(Ask { kind: AskKind::Permission { .. }, .. }));
+    if !w.item(id)?.is_some_and(step) {
+        stands.words.push(text.clone());
+    }
     stands.answers.push(text);
     for ask in stands.asks.iter().filter(|it| **it != id) {
         if w.item(*ask)?.is_some_and(|it| matches!(it.body, Body::Ask(ask) if ask.state == AskState::Open)) {
