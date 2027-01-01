@@ -35,8 +35,8 @@ pub mod tests;
 pub mod tidied_tests;
 mod yes;
 
-pub use picks::{Group, Pick, Picks, Ticks};
 use by::By;
+pub use picks::{Group, Pick, Picks, Ticks};
 pub use yes::{Ask, Writes, Yes};
 
 pub const SHEET: Sheet = sheet!("float.css");
@@ -245,6 +245,12 @@ impl Nova {
         name: &'static str,
         make: impl Fn(&mut Document, NodeId, &Self) -> Box<dyn Area> + 'static,
     ) {
+        // A narrow window has the list in a sheet, which makes way with all that is in it.
+        let goes = name != crate::left::OVER && self.is_open(crate::left::OVER) && self.by().is_some();
+        let under = match under {
+            Under::Node(_) | Under::Below(_) | Under::Beside(_) if goes => self.at_press(),
+            under => under,
+        };
         let again = self.is_open_at(name, &under);
         if self.desk.over() != Over::Nothing {
             self.act(|d| d.run(Command::Escape));
@@ -588,7 +594,17 @@ impl Float {
     }
 
     pub fn new(window: NodeId) -> Self {
-        Self { window, sheet: None, top: None, hung: false, stands: Default::default(), from: None, noted: None, round: false, went: None }
+        Self {
+            window,
+            sheet: None,
+            top: None,
+            hung: false,
+            stands: Default::default(),
+            from: None,
+            noted: None,
+            round: false,
+            went: None,
+        }
     }
 
     /// Over the foot of the window, under the pane that it is about or that is in front, where nothing is read. When the foot is full there, over that

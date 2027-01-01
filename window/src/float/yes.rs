@@ -228,7 +228,8 @@ fn shows(nova: &mut Nova) {
     if !nova.see::<Top>().0.as_ref().is_some_and(|open| open.name == NAME) {
         let make = |doc: &mut Document, at, nova: &Nova| -> Box<dyn Area> { Box::new(Glass::new(doc, at, nova)) };
         let by = nova.see::<Asked>().all.front().and_then(|it| it.by.clone());
-        nova.my::<Top>().0 = Some(Open { name: NAME, under: by.map_or(Under::Window, Under::Pressed), make: Rc::new(make) });
+        nova.my::<Top>().0 =
+            Some(Open { name: NAME, under: by.map_or(Under::Window, Under::Pressed), make: Rc::new(make) });
     }
 }
 
