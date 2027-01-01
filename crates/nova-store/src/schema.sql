@@ -10,7 +10,9 @@ CREATE TABLE IF NOT EXISTS starts (id BLOB PRIMARY KEY, last INTEGER) WITHOUT RO
 -- Workspaces, things and decisions: everything a window watches, by `rev`. Something deleted stays as a `gone` row, so
 -- a window that was away hears of it. It gets a new key then: what lies at the old one belongs to nobody any more.
 CREATE TABLE IF NOT EXISTS rows (key INTEGER PRIMARY KEY, id BLOB NOT NULL UNIQUE, rev INTEGER NOT NULL, json TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS rows_rev ON rows (rev);
+-- Each step of an agent wrote a page of an index by `rev`. Which rows changed since this start is in memory (`Lately`), and who
+-- was away for longer is told after a look at all rows. An engine from before makes the index again when it gets this file.
+DROP INDEX IF EXISTS rows_rev;
 
 -- `key` is the thing's own key times 2^32 plus the item's place, so a thread lies together, in order.
 -- `open` is 1 while something is still to come: a message that waits, words that stream, a call, a question.

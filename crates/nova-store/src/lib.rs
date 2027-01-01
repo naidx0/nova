@@ -30,7 +30,7 @@ use pieces::{Piece, Pieces};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fmt, io,
     path::{Path, PathBuf},
     sync::atomic::{AtomicI64, Ordering::Relaxed},
@@ -156,6 +156,26 @@ impl Growing {
     }
 }
 
+/// Which rows changed since this start, by when they last did. Every window that comes back and the Inbox ask for these.
+#[derive(Default)]
+struct Lately {
+    rows: BTreeSet<(Rev, Uuid)>,
+    when: HashMap<Uuid, Rev>,
+}
+
+impl Lately {
+    fn put(&mut self, id: Uuid, rev: Rev) {
+        if let Some(was) = self.when.insert(id, rev) {
+            self.rows.remove(&(was, id));
+        }
+        self.rows.insert((rev, id));
+    }
+
+    fn since(&self, rev: Rev) -> impl Iterator<Item = Uuid> {
+        self.rows.range((rev + 1, Uuid::nil())..).map(|it| it.1)
+    }
+}
+
 /// What SQLite holds for every file that this program has open. In bytes.
 pub fn sqlite_holds() -> usize {
     // SAFETY: it only gives a number.
@@ -170,6 +190,9 @@ pub struct Store {
     rev: Rev,
     /// What stands in `host`, see `LAGS`.
     noted: Rev,
+    /// What it was when this start began, and the rows that changed after it.
+    began: Rev,
+    lately: Lately,
     keep: Keep,
     growing: HashMap<ItemId, Growing>,
     pieces: Pieces,
@@ -312,6 +335,8 @@ impl Store {
             start,
             rev,
             noted: rev,
+            began: rev,
+            lately: Lately::default(),
             keep: Keep::Disk,
             growing,
             pieces,
@@ -447,6 +472,9 @@ impl Store {
             }
         }
         for row in &news.rows {
+            if let Some(id) = row.id() {
+                self.lately.put(id, news.rev);
+            }
             if let Row::Gone(nova_model::Gone::Thing(thing)) = row {
                 self.growing.retain(|_, g| g.item.thing != *thing);
             }
@@ -552,9 +580,21 @@ impl Store {
 
     /// Every row that changed after `since`, oldest change first. From 0 what is gone is left out.
     pub fn rows(&self, since: Rev) -> Result<Vec<Row>> {
-        let mut rows = self.db.prepare_cached("SELECT json FROM rows WHERE rev > ? ORDER BY rev")?;
-        let all = rows.query_map([since], column)?.collect::<rusqlite::Result<Vec<Row>>>()?;
-        Ok(all.into_iter().filter(|r| since > 0 || !matches!(r, Row::Gone(_))).collect())
+        let when = |r: &rusqlite::Row| Ok(((r.get::<_, i64>(1)?, r.get::<_, i64>(2)?), column::<Row>(r)?));
+        let mut all = vec![];
+        if since < self.began {
+            let mut rows = self.db.prepare_cached("SELECT json, rev, key FROM rows WHERE rev > ?")?;
+            for row in rows.query_map([since], when)? {
+                all.push(row?);
+            }
+        } else {
+            let mut row = self.db.prepare_cached("SELECT json, rev, key FROM rows WHERE id = ?")?;
+            for id in self.lately.since(since) {
+                all.extend(row.query_row([id], when).optional()?);
+            }
+        }
+        all.sort_unstable_by_key(|it| it.0);
+        Ok(all.into_iter().map(|it| it.1).filter(|r| since > 0 || !matches!(r, Row::Gone(_))).collect())
     }
 
     /// The newest `last` items, those that changed after `since` (unless 0), and, wherever they stand, those that stream and
