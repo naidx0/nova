@@ -130,3 +130,10 @@
 .system button:hover { background: var(--pressed); }
 .system #close:hover { background: #c42b1c; color: #fff; }
 .system svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1; }
+/* All tabs, under the small arrow. The open ones roll by themselves, so that what was closed is always in sight. */
+.all-tabs { width: 332px; padding: 8px; }
+.all-open { max-height: 260px; margin-top: 6px; overflow-y: auto; }
+.all-tabs .row > .fades { flex: 1; min-width: 0; text-align: left; }
+.all-head { padding: 10px 10px 4px; font: var(--second); color: var(--words3); }
+.all-when { flex: none; font: var(--second); color: var(--words3); }
+.all-sweep { margin-top: 6px; }
