@@ -264,6 +264,25 @@ mod programs {
     }
 }
 
+/// Git for Windows as a person has it, for a window that was started from the desktop: what lies in the path is a small program
+/// that starts git itself. The shell in which GitHub runs these tests has git itself there, and says more.
+#[cfg(windows)]
+fn as_a_person_has_it() -> std::path::PathBuf {
+    use std::env;
+    let git = find("git").unwrap();
+    let cmd =
+        git.ancestors().map(|it| it.join("cmd")).find(|it| it.join("git.exe").is_file()).expect("Git for Windows");
+    let windows = std::path::PathBuf::from(env::var_os("SystemRoot").unwrap());
+    let path = env::join_paths([windows.join("System32"), windows, cmd.clone()]).unwrap();
+    // Safety: `ALONE` keeps other tests out of the settings of this program.
+    unsafe { env::set_var("PATH", path) };
+    for it in ["HOME", "MSYSTEM", "EXEPATH", "PLINK_PROTOCOL", "TMPDIR", "TERM", "SHLVL"] {
+        // Safety: as above.
+        unsafe { env::remove_var(it) };
+    }
+    cmd.join("git.exe")
+}
+
 /// One git was three programs: the small one that Git for Windows has before it, git itself, and a console for both that nobody
 /// sees. A scanner for viruses looks at each.
 #[cfg(windows)]
@@ -272,6 +291,7 @@ fn a_start_of_git_is_one_program_and_no_more() {
     use std::{os::windows::process::CommandExt, process::Command};
     let _alone = ALONE.lock().unwrap_or_else(|it| it.into_inner());
     world::alone();
+    let git = as_a_person_has_it();
     // A console counts, or this would prove nothing.
     let mut before = programs::all();
     for (flags, wanted) in [(0x0800_0000, 2), (0x0000_0008, 1)] {
@@ -280,39 +300,95 @@ fn a_start_of_git_is_one_program_and_no_more() {
         before = programs::all();
     }
 
-    let (room, calls) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let root = starts::place(room.path(), "a repository");
-    let shelf = Shelf::new(room.path().join("nova"), || Some(Tools { git: find("git").unwrap(), gh: None }));
     let (mut all, mut gits) = (String::new(), 0);
-    let mut is = |what: &str, f: &mut dyn FnMut()| {
-        let before = programs::all();
-        let started = count(calls.path(), f);
-        let programs = programs::all() - before;
-        gits += started;
-        if programs != started {
-            all += &format!("{what}: {programs} programs for {started} of git\n");
+    for which in ["a repository", "no repository"] {
+        let (room, calls) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (root, git) = (starts::place(room.path(), which), git.clone());
+        let shelf = Shelf::new(room.path().join("nova"), move || Some(Tools { git: git.clone(), gh: None }));
+        let mut is = |what: &str, f: &mut dyn FnMut()| {
+            let before = programs::all();
+            let started = count(calls.path(), f);
+            let programs = programs::all() - before;
+            gits += started;
+            if programs != started {
+                all += &format!("{which}, {what}: {programs} programs for {started} of git\n");
+            }
+        };
+        let mut book = None;
+        is("a project opens", &mut || book = Some(shelf.book(&root).unwrap()));
+        let book = book.unwrap();
+        let (thing, run) = (ThingId::new(), RunId::new());
+        is("a turn begins", &mut || book.begins(thing, run).unwrap());
+        starts::write(&root, "src/1/1.txt", "one");
+        is("it ends", &mut || drop(book.ends(run).unwrap()));
+        is("another one", &mut || {
+            let run = RunId::new();
+            book.begins(thing, run).unwrap();
+            starts::write(&root, "src/3/3.txt", "three");
+            book.ends(run).unwrap();
+        });
+        is("a look", &mut || drop(book.look(thing, Span::Folder, "").unwrap()));
+        starts::write(&root, "src/2/2.txt", "two");
+        is("a look after a change", &mut || drop(book.look(thing, Span::Folder, "").unwrap()));
+        if which == "a repository" {
+            is("its branches", &mut || drop(book.names().unwrap()));
         }
-    };
-    let mut book = None;
-    is("a project opens", &mut || book = Some(shelf.book(&root).unwrap()));
-    let book = book.unwrap();
-    let (thing, run) = (ThingId::new(), RunId::new());
-    is("a turn begins", &mut || book.begins(thing, run).unwrap());
-    starts::write(&root, "src/1/1.txt", "one");
-    is("it ends", &mut || drop(book.ends(run).unwrap()));
-    is("a look", &mut || drop(book.look(thing, Span::Folder, "").unwrap()));
-    starts::write(&root, "src/2/2.txt", "two");
-    is("a look after a change", &mut || drop(book.look(thing, Span::Folder, "").unwrap()));
-    is("its branches", &mut || drop(book.names().unwrap()));
-    assert!(all.is_empty() && gits > 5, "{gits} of git\n{all}");
+    }
+    assert!(all.is_empty() && gits > 20, "{gits} of git\n{all}");
 }
 
-/// Without a console git gives none to what it starts, and Windows would open one on the desktop for the next one in the row.
+/// The small program before git says where the shell lies, and `git-lfs`, and all else of Git for Windows. Nova says it when it
+/// starts git without that one: git itself does so only since some years, and not when a shell of its kind has started Nova.
+#[cfg(windows)]
+#[test]
+fn what_git_starts_finds_the_same_as_behind_the_small_program() {
+    use nova_changes::Program;
+    let _alone = ALONE.lock().unwrap_or_else(|it| it.into_inner());
+    world::alone();
+    let git = as_a_person_has_it();
+    let room = tempfile::tempdir().unwrap();
+    let root = starts::place(room.path(), "a repository");
+    for shell in [None, Some("MINGW64"), Some("MSYS")] {
+        // Safety: as in `as_a_person_has_it`.
+        match shell {
+            Some(it) => unsafe { std::env::set_var("MSYSTEM", it) },
+            None => unsafe { std::env::remove_var("MSYSTEM") },
+        }
+        let finds = |git: &Program| {
+            let said = git.run(&["-c", "alias.finds=!env", "finds"], b"").unwrap();
+            let said = String::from_utf8(said).unwrap();
+            ["PATH", "HOME", "MSYSTEM", "PLINK_PROTOCOL", "TMPDIR", "TERM"].map(|name| {
+                let is = |it: &&str| it.split_once('=').is_some_and(|it| it.0 == name);
+                said.lines().find(is).unwrap_or_default().to_owned()
+            })
+        };
+        let looks = Program::new(git.clone(), &root);
+        // What a person presses for goes through the small program.
+        let (is, was) = (finds(&looks), finds(&looks.pressed()));
+        assert!(was[0].contains("/usr/bin"), "{was:#?}");
+        assert_eq!(is, was, "started from {shell:?}");
+    }
+
+    // A filter of theirs that lies only there does its work.
+    let w = World::new();
+    let ran = w.room.path().join("ran");
+    let loud = format!("tr a-z A-Z | tee -a \"{}\"", ran.display().to_string().replace('\\', "/"));
+    w.git(&["config", "--global", "filter.loud.clean", &loud]);
+    w.git(&["config", "--global", "filter.loud.required", "true"]);
+    w.write(".gitattributes", "*.loud filter=loud\n");
+    w.write("a.loud", "one\n");
+    w.look(Span::Folder);
+    assert!(fs::read_to_string(&ran).is_ok_and(|it| it.starts_with("ONE\n")), "{:?}", fs::read_to_string(&ran));
+}
+
+/// Without a console git gives none to what it starts, and Windows would open one on the desktop for the next one in the row. The
+/// shell makes one that nobody sees. A filter of one word is started without the shell.
 #[cfg(windows)]
 #[test]
 fn a_filter_of_the_person_opens_no_window() {
     use std::{os::windows::process::CommandExt, process::Command, thread, time::Duration};
     let _alone = ALONE.lock().unwrap_or_else(|it| it.into_inner());
+    as_a_person_has_it();
     let opens = |f: &mut dyn FnMut(&dyn Fn() -> bool)| {
         let before = programs::windows();
         let new = || programs::windows().difference(&before).next().is_some();
@@ -334,23 +410,29 @@ fn a_filter_of_the_person_opens_no_window() {
             thread::sleep(Duration::from_millis(10));
         }
     });
-    let w = World::new();
-    let ran = w.room.path().join("ran");
-    let slow = format!(
-        "ping -n 3 127.0.0.1 >/dev/null; echo over >>\"{}\"; cat",
-        ran.display().to_string().replace('\\', "/")
-    );
-    w.git(&["config", "--global", "filter.slow.clean", &slow]);
-    w.write(".gitattributes", "*.slow filter=slow\n");
-    w.write("a.slow", "one\n");
-    opens(&mut |new| {
-        thread::scope(|scope| {
-            let looks = scope.spawn(|| w.look(Span::Folder));
-            while !looks.is_finished() {
-                assert!(!new(), "a window opened while git looked");
-                thread::sleep(Duration::from_millis(10));
-            }
-        });
-    });
-    assert!(ran.exists(), "the filter never ran");
+    for (w, folder) in [(World::new(), "a repository"), (World::plain(), "no repository")] {
+        let ran = w.room.path().join("ran");
+        let slow = format!(
+            "ping -n 3 127.0.0.1 >/dev/null; echo over >>\"{}\"; cat",
+            ran.display().to_string().replace('\\', "/")
+        );
+        // The second one does what stands in the file, line by line.
+        let lines = format!("@ping -n 3 127.0.0.1 >nul\r\n@echo over >>\"{}\"\r\n", ran.display());
+        for (name, filter, text) in [("slow", &*slow, "one\n"), ("word", "cmd", &*lines)] {
+            run(w.room.path(), &["config", "--global", &format!("filter.{name}.clean"), filter]);
+            w.write(".gitattributes", "*.slow filter=slow\n*.word filter=word\n");
+            w.write(&format!("a.{name}"), text);
+            opens(&mut |new| {
+                thread::scope(|scope| {
+                    let looks = scope.spawn(|| w.look(Span::Folder));
+                    while !looks.is_finished() {
+                        assert!(!new(), "a window opened while git looked at {folder}, for {filter}");
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                });
+            });
+            assert!(ran.exists(), "the filter never ran in {folder}: {filter}");
+            fs::remove_file(&ran).unwrap();
+        }
+    }
 }
