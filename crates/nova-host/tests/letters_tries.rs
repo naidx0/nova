@@ -238,3 +238,27 @@ async fn an_agent_gets_no_file_of_a_letter() {
         assert!(tool == "list_unread_mail" || said.starts_with("No: "), "{tool}: {said}");
     }
 }
+
+/// One wrote twice, and each letter asks something and brings a file. Under each question stands its own.
+#[tokio::test]
+async fn under_each_question_of_one_talk_stand_the_files_of_its_own_letter() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let second = with("second.txt", "Two")
+        .replace("Message-ID: <bill@example.com>", "Message-ID: <again@example.com>\nReferences: <bill@example.com>");
+    let post = PostOffice::open("abcd", &[&with("first.txt", "One"), &second]).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Inbox::open(at);
+    let Some(_) = s.connects(&post.imap, &post.smtp).await else { return };
+    s.letter("The bill").await;
+    assert_eq!(s.talks().await.len(), 1, "both are one talk");
+    let mail = |w: &Window| {
+        w.decisions.iter().filter(|it| it.source == MAIL).map(|it| (it.same.clone(), it.id)).collect::<Vec<_>>()
+    };
+    s.w.until("both questions", |w| mail(w).len() == 2).await;
+    for (same, card) in mail(&s.w) {
+        let Ok(GotBrain::Files { files, .. }) = s.asks(AskBrain::CardFiles(card)).await else { panic!("no files") };
+        let own = if same.contains("again") { "second.txt" } else { "first.txt" };
+        assert_eq!(files.iter().map(|it| &*it.name).collect::<Vec<_>>(), [own], "{same}");
+    }
+}
