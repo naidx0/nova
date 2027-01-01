@@ -460,7 +460,8 @@ impl Host {
             return true;
         }
         loops::held(self, "gives", name);
-        let mine = self.gives_places().contains(&thing);
+        // Or one that asked at the same moment was quicker, and gave it to this one.
+        let mine = self.gives_places().contains(&thing) || self.swarm.all().works.contains(&thing);
         if !mine && self.swarm.all().line.len() == 1 {
             self.swarm.moves.notify_one();
         }
