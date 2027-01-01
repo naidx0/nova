@@ -559,6 +559,50 @@ fn what_had_no_room_here_stays_on_offer() {
     assert_eq!((a.says("#yes"), a.each(PICKS)), ("Give 2".into(), vec!["bread.example".to_owned(); 2]));
 }
 
+/// The system still asks in this window when the other one of this computer brings them. Then there is nothing left to ask the
+/// Desk for, and no question comes up there with what is here already.
+#[test]
+fn what_the_other_window_brought_meanwhile_is_not_asked_for_again() {
+    let (mut a, mut b) = two();
+    let mut other = b.second();
+    crate::over::larges::there_are(&[&b.window.nova, &other.window.nova]);
+    web(&mut b.window.nova).signed.hello_stands = Some(vec![]);
+    b.press(LINE);
+    b.run(64.0);
+    visits(&mut a, &mut other);
+    other.press("#over-0");
+    both(&mut a, &mut other, "the question", |a, _| !a.all("#yes-picks").is_empty());
+    a.run(400.0);
+    a.press("#yes");
+    both(&mut a, &mut other, "they came", |_, other| !crossing::waits(&other.window.nova));
+    b.run(64.0);
+    for says in web(&mut b.window.nova).signed.hello_stands.take().unwrap() {
+        says(&mut b.window.nova, opens());
+    }
+    b.run(300.0);
+    assert_eq!(brings(&b), 0, "{}", b.says(LINE));
+    assert!(b.says(LINE).contains("No new passwords"), "{}", b.says(LINE));
+}
+
+/// The only new one is forgotten at the Desk between the count and the press. Nobody is asked there, and the line says what is so
+/// now: not that the Desk has none, and not the same press again.
+#[test]
+fn a_new_one_that_is_gone_before_the_press_is_no_error() {
+    let (mut a, mut b) = two();
+    asks(&mut a, &mut b);
+    come(&mut a, &mut b);
+    saves(&mut a, &[NEW]);
+    let says = offers(&mut a, &mut b);
+    assert!(says.contains("From Desk: 1 new password"), "{says}");
+    signed::forget(&mut a.window.nova, NEW.0, NEW.1);
+    b.press("#over-0");
+    both(&mut a, &mut b, "that it is gone", |_, b| !crossing::waits(&b.window.nova) && b.all("#over-0").is_empty());
+    assert!(a.all("#yes-picks").is_empty() && !b.text().contains("No passwords are saved"), "{}", b.says(".shop"));
+    b.adds("#setup-here");
+    b.run(300.0);
+    assert!(b.says(LINE).contains("No new passwords"), "{}", b.says(LINE));
+}
+
 /// It could be read when they were counted, and not when they went. Nobody left it out, so it is still to come.
 #[test]
 fn a_site_that_could_not_be_read_when_the_others_went_is_still_to_come() {
