@@ -135,8 +135,10 @@ fn shows(nova: &mut Nova, thing: ThingId, what: InFront, then: &'static str) {
         return nova.tell(format!("It is on {name}. Open it there"));
     };
     // While its line is made anew the question waits for that.
-    if nova.desk.computer_at(&road).is_none_or(|it| it.reach == Reach::Away) {
-        return nova.tell(format!("{name} is away"));
+    let gone =
+        nova.desk.computer_at(&road).map_or(Some("is away"), |it| (it.reach == Reach::Away).then(|| it.is_gone()));
+    if let Some(is) = gone {
+        return nova.tell(format!("{name} {is}"));
     }
     asks(nova, Press { id: 0, at: now(), road, thing, what, then });
 }

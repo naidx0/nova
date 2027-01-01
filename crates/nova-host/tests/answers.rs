@@ -33,9 +33,10 @@ async fn a_thread_says_which_model_answers_and_when_that_changes() {
     let Kind::Thread { pick: chosen } = &w.thing(thing).kind else { panic!() };
     assert_eq!(chosen, &Some(nobody), "what the person chose is still theirs: nothing");
     host.kill_and_start();
-    w.until("it was cut off", |w| !w.busy(thing)).await;
-    assert_eq!(answers(&w, thing), Some(pick("claude-sonnet-5-6")));
-    assert_eq!(gave(&w, thing), ["fine", "claude-sonnet-5-6"].map(|name| Some(name.into())));
+    // What was cut off keeps the name of who gave it, and who goes on with it says their own.
+    w.ended(thing, 3).await;
+    assert_eq!(answers(&w, thing), Some(pick("fine")));
+    assert_eq!(gave(&w, thing), ["fine", "claude-sonnet-5-6", "fine"].map(|name| Some(name.into())));
 }
 
 /// One that says nothing about it takes nothing away.

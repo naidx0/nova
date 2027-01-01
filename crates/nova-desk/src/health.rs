@@ -110,6 +110,11 @@ impl Desk {
         self.hosts.get(at).filter(|h| h.agents_known).map(|h| &h.agents[..])
     }
 
+    /// That computer said, now or an earlier time, what is there: its rows and its agents.
+    pub fn knows(&self, at: usize) -> bool {
+        self.hosts.get(at).is_some_and(|h| h.agents_known && h.since.is_some())
+    }
+
     /// What is used of the plans of a computer. A stretch that is over by now says nothing any more.
     pub fn plans_at(&self, at: usize) -> Vec<Used> {
         let counts = |it: &Span| it.until.is_none_or(|until| until > self.now);

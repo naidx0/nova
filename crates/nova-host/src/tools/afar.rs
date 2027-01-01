@@ -419,10 +419,25 @@ fn works_on(is: &ToDo) -> bool {
     }
 }
 
-/// It is stopped there before anything that waits is done. `turn`: only a turn, and nothing that it left.
-fn wants_stop(w: &mut Write, host: HostId, thing: ThingId, turn: bool) -> Result<()> {
-    let waits = orders_for(w, thing)?.into_iter().filter(|(_, it)| works_on(&it.is)).map(|it| it.0).collect();
-    wants(w, host, thing, ToDo::Stop { thing, instead: waits, all: false, turn })
+/// The work that this one was at when its computer said so last. Nothing: that one does not count.
+fn task(it: &Far) -> Option<u32> {
+    it.row.as_ref().map(|it| it.task).filter(|it| *it > 0)
+}
+
+/// It is stopped there before anything that waits is done. `turn`: only a turn, and nothing that it left. `task`: what stood
+/// there for whoever pressed it. `with`: what the same press takes back.
+fn wants_stop(w: &mut Write, it: &Far, thing: ThingId, turn: bool, task: Option<u32>, with: &[ItemId]) -> Result<()> {
+    let waits: Vec<_> = orders_for(w, thing)?.into_iter().filter(|(_, it)| works_on(&it.is)).collect();
+    // One of these can be at work there already, and the Stop is for that too.
+    let says = |it: &Kept| match &it.is {
+        ToDo::Say(says) => Some(says.item),
+        ToDo::Act(act) if let Act::Say { item, .. } = &**act => Some(*item),
+        _ => None,
+    };
+    let task = task.filter(|_| waits.iter().all(|it| says(&it.1).is_some()));
+    let with = with.iter().copied().chain(waits.iter().filter_map(|it| says(&it.1))).collect();
+    let instead = waits.into_iter().map(|it| it.0).collect();
+    wants(w, it.on.host.id, thing, ToDo::Stop { thing, instead, all: false, turn, task, with })
 }
 
 /// It stops there with all that it started there, also when it rests itself. False: it works here.
@@ -433,7 +448,12 @@ pub fn stops_all(w: &mut Write, thing: ThingId) -> Result<bool> {
     }
     if shut(&it).is_none() {
         let waits = orders_for(w, thing)?.into_iter().filter(|(_, it)| works_on(&it.is)).map(|it| it.0).collect();
-        wants(w, it.on.host.id, thing, ToDo::Stop { thing, instead: waits, all: true, turn: false })?;
+        wants(
+            w,
+            it.on.host.id,
+            thing,
+            ToDo::Stop { thing, instead: waits, all: true, turn: false, task: None, with: vec![] },
+        )?;
         keeps(w, thing, &it)?;
     }
     Ok(true)
@@ -479,7 +499,8 @@ fn shows(w: &mut Write, thing: ThingId, far: &Far) -> Result<()> {
             times: nova_model::Times { later: mine.times.later, ..row.times.clone() },
             ..row.clone()
         },
-        None => mine.clone(),
+        // Its own computer counts, and has not said anything yet.
+        None => Thing { task: 0, ..mine.clone() },
     };
     // Nobody will say any more that what it waited for is over.
     if shut(far).is_some() {
@@ -559,6 +580,7 @@ fn about(w: &Write, act: &Act) -> Result<Option<ThingId>> {
         | Act::Job { thing, .. }
         | Act::KeepJob { thing, .. }
         | Act::End { thing }
+        | Act::Halt { thing, .. }
         | Act::Shorten { thing }
         | Act::Switch { thing, .. }
         | Act::Copy { thing, .. }
@@ -581,6 +603,9 @@ pub fn perform(w: &mut Write, act: &Act, by: &Who) -> Result<Option<Then>> {
     let Some(thing) = about(w, act)? else { return Ok(None) };
     let Some(it) = far(w, thing)? else { return Ok(None) };
     let name = called(&it.on);
+    // What the person saw there. A window of before says only whom it stops, and then it is what stands here.
+    let (pressed, with) =
+        if let Act::Halt { task, with, .. } = act { (Some(*task), &**with) } else { (task(&it), &[][..]) };
     let there = |w: &mut Write| wants(w, it.on.host.id, thing, ToDo::Act(Box::new(act.clone())));
     match act {
         Act::Later { .. } => return Ok(None),
@@ -606,12 +631,13 @@ pub fn perform(w: &mut Write, act: &Act, by: &Who) -> Result<Option<Then>> {
     if let Some(why) = shut(&it) {
         return refuse(NoCode::Failed, why);
     }
-    if matches!(act, Act::Stop { .. }) && goes_nowhere(w, thing)? {
+    let stops = act.halts().is_some_and(|(_, now)| !now);
+    if stops && goes_nowhere(w, thing)? {
         return Ok(Some(None));
     }
     given_there(w, act, &name)?;
     // A stop waits for it, and goes there before all else.
-    if it.on.away.is_some() && *by == Who::Me && !matches!(act, Act::Stop { .. }) {
+    if it.on.away.is_some() && *by == Who::Me && !stops {
         return refuse(NoCode::Failed, format!("{name} is away. Try again when it is back."));
     }
     match act {
@@ -628,7 +654,7 @@ pub fn perform(w: &mut Write, act: &Act, by: &Who) -> Result<Option<Then>> {
                 w.change_thing(id, |it| it.settled = false)?;
             }
         }
-        Act::Stop { .. } => {
+        Act::Stop { .. } | Act::Halt { now: false, .. } => {
             let (busy, left) = w.thing(thing)?.map_or((false, false), |it| (it.busy(), !it.commands.is_empty()));
             let guest = matches!(by, Who::Person(_));
             if !busy && !left {
@@ -637,7 +663,15 @@ pub fn perform(w: &mut Write, act: &Act, by: &Who) -> Result<Option<Then>> {
             if !busy && guest {
                 return refuse(NoCode::Forbidden, crate::rooms::NOT_THEIRS);
             }
-            wants_stop(w, it.on.host.id, thing, guest)?;
+            wants_stop(w, &it, thing, guest, pressed, with)?;
+        }
+        Act::End { .. } if let Some(task) = pressed => {
+            wants(
+                w,
+                it.on.host.id,
+                thing,
+                ToDo::Act(Box::new(Act::Halt { thing, task, now: true, with: with.to_vec() })),
+            )?;
         }
         _ => there(w)?,
     }
@@ -748,7 +782,7 @@ pub fn at_it(w: &Write, thing: ThingId, item: ItemId) -> Result<bool> {
 /// The step of a plan that it does is to stop.
 pub fn stops(w: &mut Write, thing: ThingId) -> Result<()> {
     let Some(it) = far(w, thing)?.filter(|it| shut(it).is_none()) else { return Ok(()) };
-    wants_stop(w, it.on.host.id, thing, false)?;
+    wants_stop(w, &it, thing, false, task(&it), &[])?;
     keeps(w, thing, &it)
 }
 
@@ -884,6 +918,10 @@ fn is_told(w: &Write, item: ItemId, it: &mut Far) -> Result<()> {
         && let Some(row) = it.row.as_mut().filter(|it| !it.busy())
     {
         (row.mark, row.line) = (Mark::Working { work: Work::Think }, words::STARTING.into());
+        // That computer counts the same way, and a Stop that is pressed before it says so is for this work.
+        if row.task > 0 {
+            row.next_task();
+        }
     }
     Ok(())
 }
@@ -932,6 +970,7 @@ fn done(w: &mut Write, id: Uuid, outcome: Outcome) -> Result<Took> {
     let name = called(&it.on);
     let stopped = matches!(&outcome, Outcome::No(no) if no.words == STOPPED);
     let why = if let Outcome::No(no) = &outcome { Some(no.words.clone()) } else { None };
+    let goes_on = why.as_deref() == Some(nova_model::HAD_ENDED_GOES_ON);
     match (&is, why) {
         (ToDo::Start(_), None) => it.begun = true,
         (ToDo::Start(_), Some(why)) => {
@@ -951,6 +990,9 @@ fn done(w: &mut Write, id: Uuid, outcome: Outcome) -> Result<Took> {
                 }
                 it.same = Some(why);
             }
+            if act.halts().is_some() && goes_on {
+                w.add(thing, ItemId::new(), None, Body::Note(nova_model::HAD_ENDED_GOES_ON.into()))?;
+            }
             // The words of the person are not lost: they stand in the box of the talk again.
             if let Act::Say { item, text, .. } = &**act {
                 let back = DoDraft {
@@ -969,6 +1011,10 @@ fn done(w: &mut Write, id: Uuid, outcome: Outcome) -> Result<Took> {
             }
         }
         (ToDo::Rights { rights, .. }, _) => it.rights = *rights,
+        // Whoever pressed Stop here read that it stops as soon as that computer is back.
+        (ToDo::Stop { .. }, Some(why)) if goes_on => {
+            w.add(thing, ItemId::new(), None, Body::Note(why))?;
+        }
         // It works from now on, and its row says that in a moment.
         (ToDo::Say(says), None) => is_told(w, says.item, &mut it)?,
         (ToDo::Act(act), None) => match &**act {
@@ -2023,8 +2069,8 @@ impl Host {
             _ => None,
         };
         let done = match it.is {
-            ToDo::Stop { thing, instead, all, turn } => {
-                let runs = self.write(Keep::Disk, |w| {
+            ToDo::Stop { thing, instead, all, turn, task, with } => {
+                let (runs, rests) = self.write(Keep::Disk, |w| {
                     // What came on another line can still stand behind this one. It is not done any more.
                     for id in instead {
                         if w.kept::<Outcome>(&kind, id)?.is_none() {
@@ -2032,12 +2078,21 @@ impl Host {
                         }
                     }
                     let mine = owner(w, thing)?.is_some_and(|it| it.host == from.id);
-                    let runs = mine && w.thing(thing)?.is_some_and(|it| it.busy() || !turn && !it.commands.is_empty());
+                    let row = w.thing(thing)?.filter(|_| mine);
+                    let works = row.filter(|it| it.busy() || !turn && !it.commands.is_empty());
+                    let is_at = acts::is_at(w, thing, &with)?;
+                    let same = |it: &Thing| it.task == 0 || is_at || task.is_none_or(|task| it.task == task);
+                    let runs = works.as_ref().is_some_and(same);
+                    // It rests already, which is what was wanted, or something else is at work here by now.
+                    let rests = match works {
+                        Some(_) if !runs => Outcome::No(no(NoCode::Late, nova_model::HAD_ENDED_GOES_ON)),
+                        _ => Outcome::Ok,
+                    };
                     if !runs && !all {
-                        // It rests already, which is what was wanted. When this comes again it is not about what came after.
-                        w.keep(&kind, id, Some(&Outcome::Ok))?;
+                        // When this comes again it is not about what came after.
+                        w.keep(&kind, id, Some(&rests))?;
                     }
-                    Ok(runs)
+                    Ok((runs, rests))
                 })?;
                 if all || turn && runs {
                     // Only turns: what one left running stays.
@@ -2053,7 +2108,7 @@ impl Host {
                     self.write(Keep::Disk, |w| w.keep(&kind, id, Some(&outcome)))?;
                     Ok(outcome)
                 } else {
-                    Ok(Outcome::Ok)
+                    Ok(rests)
                 }
             }
             ToDo::Act(mut act) => {

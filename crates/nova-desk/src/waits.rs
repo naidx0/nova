@@ -139,7 +139,7 @@ impl Desk {
         let gone = self.wants_back.contains(&id);
         let changes = !elsewhere && !gone && (!there || can.take_back || can.leaves_out);
         let after = chat.keeps_waiting().filter(|_| there);
-        let away = matches!(typed.map(|it| &it.state), Some(State::Away(_) | State::Lost(_)));
+        let away = matches!(typed.map(|it| &it.state), Some(State::Comes | State::Away(_) | State::Lost(..)));
         let goes = !there && !away && !elsewhere && !gone && edit.is_none();
         let goes = goes && self.goes_in.iter().any(|it| it.1 == id && self.now < it.2);
         let next = said.pick.as_ref().filter(|_| !there).and_then(|it| self.answers_next(thing, it));
@@ -150,7 +150,7 @@ impl Desk {
             Some(says)
         };
         let note = match typed.map(|it| &it.state) {
-            Some(State::Away(name) | State::Lost(name)) => Some(words::waits_for(name)),
+            Some(State::Away(name) | State::Lost(name, _)) => Some(words::waits_for(name)),
             _ if elsewhere => Some(words::CHANGED_ELSEWHERE.into()),
             _ if edit.is_some() && !self.thing(thing).is_some_and(nova_model::Thing::busy) => {
                 Some(words::WAITS_FOR_YOU.into())
@@ -531,7 +531,9 @@ impl Desk {
     }
 
     /// A stop puts all that waits back into the box, and of the one that is being changed the new words.
-    pub(crate) fn all_back(&mut self, thing: ThingId) {
+    /// Those that its computer has: they are to come back from there.
+    pub(crate) fn all_back(&mut self, thing: ThingId) -> Vec<ItemId> {
+        let mut left = vec![];
         let listed = self.chat(thing).map(|it| it.listed().to_vec()).unwrap_or_default();
         let mut all = self.chat(thing).map(Chat::unread).unwrap_or_default();
         // Those that never left are in no turn that its computer knows of.
@@ -557,11 +559,14 @@ impl Desk {
                     // Its old words are in no box, and no Undo is about it.
                     self.removed.push((thing, item, Undo::Never));
                     self.take_back(thing, item);
+                    left.push(item);
                 }
             } else {
                 self.take_back(thing, item);
+                left.push(item);
             }
         }
+        left
     }
 
     /// Until then the window that changes a message there may still say something.

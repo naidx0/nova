@@ -52,8 +52,8 @@ pub fn folders(at: &str) -> std::io::Result<Folders> {
 /// So much of a file goes at once: it has to be over before a line that often breaks does.
 const PIECE: u64 = 128 << 10;
 
-/// What stands from there on in the file that this names in one of these folders.
-pub fn file(folders: &[PathBuf], name: &str, at: u64) -> io::Result<FilePiece> {
+/// The file that this names in one of these folders, by its real place.
+fn named(folders: &[PathBuf], name: &str) -> io::Result<(fs::File, FilePiece)> {
     let mut all = folders.iter().filter_map(|it| files::within(it, name));
     let path = match files::whole(name) {
         // One that is whole needs no folder.
@@ -66,16 +66,46 @@ pub fn file(folders: &[PathBuf], name: &str, at: u64) -> io::Result<FilePiece> {
     if !is.is_file() {
         return Err(if is.is_dir() { io::ErrorKind::IsADirectory } else { io::ErrorKind::InvalidInput }.into());
     }
-    let mut file = fs::File::open(&path)?;
+    let file = fs::File::open(&path)?;
     let is = file.metadata()?;
+    let written = is.modified()?.duration_since(std::time::UNIX_EPOCH).map_or(0, |it| it.as_millis() as _);
+    let words = path.to_string_lossy().into();
+    Ok((file, FilePiece { path: words, written, size: is.len(), at: 0, piece: String::new() }))
+}
+
+/// What stands from there on in it.
+pub fn file(folders: &[PathBuf], name: &str, at: u64) -> io::Result<FilePiece> {
+    let (mut file, is) = named(folders, name)?;
     let mut piece = vec![];
-    if at < is.len() {
+    if at < is.size {
         file.seek(SeekFrom::Start(at))?;
         file.take(PIECE).read_to_end(&mut piece)?;
     }
-    let written = is.modified()?.duration_since(std::time::UNIX_EPOCH).map_or(0, |it| it.as_millis() as _);
-    let path = path.to_string_lossy().into();
-    Ok(FilePiece { path, written, size: is.len(), at, piece: BASE64_STANDARD.encode(piece) })
+    Ok(FilePiece { at, piece: BASE64_STANDARD.encode(piece), ..is })
+}
+
+/// So much of a file says whether it is a picture, and a larger one is not opened only to be made small.
+const BEGINS: u64 = 4 << 10;
+const OPENS: u64 = 64 << 20;
+
+/// The picture that this names, for a place with so many dots. None in it: it is no picture. One that cannot be made small
+/// has no piece, and says how large it is.
+pub fn picture(folders: &[PathBuf], name: &str, dots: [u32; 2]) -> io::Result<Option<FilePiece>> {
+    let (mut file, is) = named(folders, name)?;
+    let mut bytes = vec![];
+    (&mut file).take(BEGINS).read_to_end(&mut bytes)?;
+    if !nova_small::is_picture(&bytes) {
+        return Ok(None);
+    }
+    if is.size > OPENS {
+        return Ok(Some(is));
+    }
+    // It can grow meanwhile.
+    file.take(OPENS).read_to_end(&mut bytes)?;
+    Ok(Some(match nova_small::placed(bytes, dots) {
+        Some(small) => FilePiece { size: small.len() as u64, piece: BASE64_STANDARD.encode(small), ..is },
+        None => is,
+    }))
 }
 
 /// The repository that this is in, or the folder of the session.

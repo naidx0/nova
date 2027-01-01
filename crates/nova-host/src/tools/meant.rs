@@ -325,7 +325,9 @@ fn needs_no_answer(w: &mut Write, thing: ThingId, id: ThingId) -> Result<()> {
 impl Host {
     /// Whether there is a person here whose words can be a yes, and an agent that may act on them.
     fn takes_words(&self, w: &Write, me: &Me) -> Result<bool> {
-        Ok(!me.nova && Self::has_person(w, me.thing.id)? && health::rights_of(w, me.thing.id)? != Rights::Reads)
+        // A run that reads pages as the person has their sign-ins, and still nobody sits there.
+        let here = !me.nova && !me.alone && Self::has_person(w, me.thing.id)?;
+        Ok(here && health::rights_of(w, me.thing.id)? != Rights::Reads)
     }
 
     fn is_another(&self, me: &Me, it: &Thing) -> bool {

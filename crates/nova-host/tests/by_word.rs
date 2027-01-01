@@ -384,6 +384,21 @@ async fn a_routine_and_who_only_reads_are_refused_as_before() {
     assert!(p.w.words(run).iter().any(|it| it.starts_with("No: ")), "{:?}", p.w.words(run));
     assert!(p.w.asks(run).is_empty() && p.heard(far) == 0);
 
+    // Neither is there anybody beside a helper of a run that reads pages as the person.
+    let id = RoutineId::new();
+    let helper = json!({"name": "Hand", "words": format!("say {ASKS}\n{}\nsay Over", tells(&short(far.0)))});
+    let text = format!("Every hour: tool start {helper}");
+    p.w.ok(Act::Routine(DoRoutine::Put { id, text, project: Some(shop), name: None })).await;
+    p.w.ok(Act::Routine(DoRoutine::AsYou { id, on: true })).await;
+    p.w.ok(Act::Routine(DoRoutine::Now { id })).await;
+    let hand = |w: &Window| w.things.values().find(|t| t.name == "Hand").map(|t| t.id);
+    p.w.until("its helper", |w| hand(w).is_some()).await;
+    let hand = hand(&p.w).unwrap();
+    p.w.look_at(hand).await;
+    p.w.until("the end of the helper", |w| !w.ends(hand).is_empty()).await;
+    assert!(p.w.words(hand).iter().any(|it| it.starts_with("No: ")), "{:?}", p.w.words(hand));
+    assert!(p.w.asks(hand).is_empty() && p.heard(far) == 0);
+
     let one = p.thread(shop, "Till").await;
     p.w.ok(Act::RightsHere { thing: one, rights: Some(Rights::Reads) }).await;
     p.plays(ASKS, &tells(&short(far.0)));

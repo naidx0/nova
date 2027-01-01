@@ -171,6 +171,7 @@ async fn a_guest_gets_whole_rows_and_no_piece_of_the_owners() {
             window: "raw".into(),
             short_times: true,
             changes: true,
+            leaves_out: true,
         };
         line.send(nova_link::Out::words(&hello).expect("words"));
         line.send(nova_link::Out::words(&Up::Watch { since: None }).expect("words"));

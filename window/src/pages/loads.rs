@@ -14,6 +14,21 @@ use crate::start::Icon;
 pub struct Load {
     file: PathBuf,
     state: Download,
+    /// Those that came before it, and nobody was done with.
+    more: Vec<PathBuf>,
+}
+
+impl Load {
+    /// Without the one that it speaks of: what came before is still there.
+    fn rest(mut self) -> Option<Self> {
+        let file = self.more.pop()?;
+        Some(Self { file, state: Download::Done, more: self.more })
+    }
+
+    /// What is told of on the next page: what came, and nothing that did not.
+    pub fn stays(self) -> Option<Self> {
+        if self.state == Download::Done { Some(self) } else { self.rest() }
+    }
 }
 
 /// It is not whole yet.
@@ -36,6 +51,18 @@ fn says(file: &Path, state: Download) -> String {
     }
 }
 
+/// All that came, by the last one.
+fn all(load: &Load) -> String {
+    let more = load.more.len();
+    if more == 0 || load.state != Download::Done {
+        return says(&load.file, load.state);
+    }
+    let folder = load.file.parent();
+    let same = load.more.iter().all(|it| it.parent() == folder);
+    let lie = folder.and_then(Path::file_name).filter(|_| same).map(|it| format!(" in {}", it.to_string_lossy()));
+    format!("{} and {more} more are{}.", name(&load.file), lie.as_deref().unwrap_or(" here"))
+}
+
 pub fn came(nova: &mut Nova, thing: ThingId, file: PathBuf, state: Download) {
     let front = super::front(nova) == Some(thing);
     let words = says(&file, state);
@@ -47,7 +74,10 @@ pub fn came(nova: &mut Nova, thing: ThingId, file: PathBuf, state: Download) {
         return page.load.iter_mut().filter(|it| it.file == file).for_each(|it| it.state = state);
     }
     if mine {
-        page.load = Some(Load { file, state });
+        let before = page.load.take().and_then(Load::stays);
+        let mut more = before.map_or(vec![], |it| it.more.into_iter().chain([it.file]).collect());
+        more.retain(|it| *it != file);
+        page.load = Some(Load { file, state, more });
     }
     if !mine || !front {
         nova.tell(words);
@@ -79,7 +109,7 @@ fn stop(nova: &mut Nova, thing: ThingId) {
     let Some(load) = page.load.take() else { return };
     let file = load.file.clone();
     // Where nothing else stands, the way to begin it again does.
-    page.load = alone.then_some(Load { state: Download::Stopped, ..load });
+    page.load = if alone { Some(Load { state: Download::Stopped, ..load }) } else { load.rest() };
     #[cfg(test)]
     super::web(nova).did(thing, format_args!("stop {}", file.display()));
     seen(nova).with(thing, |pages, id| pages.stop_download(id, &file));
@@ -90,6 +120,9 @@ fn again(nova: &mut Nova, thing: ThingId) {
     #[cfg(test)]
     super::web(nova).did(thing, format_args!("again {}", load.file.display()));
     seen(nova).with(thing, |pages, id| pages.gets_again(id, &load.file));
+    if let Some(page) = page_mut(nova, thing) {
+        page.load = load.rest();
+    }
 }
 
 fn goes(nova: &mut Nova, thing: ThingId, shows: bool) {
@@ -109,7 +142,10 @@ pub fn alone(nova: &Nova, thing: ThingId) -> bool {
 fn ways(doc: &mut Document, at: NodeId, thing: ThingId, load: &Load, alone: bool) -> NodeId {
     ui!(retain doc, at =>
         <span class="page-sign-acts">
-            if load.state == Download::Done {
+            if load.state == Download::Done && !load.more.is_empty() {
+                <button class="act page-way main page-does" data-does="show" title="In their folder" on:click={press(move |n| goes(n, thing, true))}>"Show them"</button>
+            }
+            if load.state == Download::Done && load.more.is_empty() {
                 <button class="act page-way" data-does="show" title="In its folder" on:click={press(move |n| goes(n, thing, true))}>"Show it"</button>
                 <button class="act page-way main page-does" data-does="open" on:click={press(move |n| goes(n, thing, false))}>"Open it"</button>
             }
@@ -129,7 +165,7 @@ fn ways(doc: &mut Document, at: NodeId, thing: ThingId, load: &Load, alone: bool
 
 /// How far it is counts on. A number in the name of the file is no number that changes.
 fn said(doc: &mut Document, at: NodeId, load: &Load) -> NodeId {
-    let words = says(&load.file, load.state);
+    let words = all(load);
     let (part, rest) = if let Download::Comes(part) = load.state {
         (format!("{part}%"), words.strip_prefix(&format!("{part}%")).unwrap_or(&words))
     } else {

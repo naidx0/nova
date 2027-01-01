@@ -3,6 +3,7 @@
 use crate::{terminal, turn::Order};
 use nova_model::{ItemId, RunId, ThingId};
 use nova_store::{Result, Write};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 const OPEN: &str = "command-wait";
@@ -38,6 +39,13 @@ struct Wait {
     stopped: bool,
 }
 
+impl Wait {
+    /// Its session goes on when it ends.
+    fn is_open(&self) -> bool {
+        !(self.unknown || self.server || self.deferred || self.quiet)
+    }
+}
+
 pub fn begin(w: &mut Write, owner: ThingId, id: Uuid, run: Option<RunId>, explicit: bool) -> Result<()> {
     let quiet = run.map_or(Ok(false), |run| crate::turn::stopping(w, run))?;
     if quiet && explicit {
@@ -57,10 +65,14 @@ const LETTERS: usize = 99;
 
 /// The row is a view of the waits, never the authority for delivering an exit.
 pub fn pending(w: &Write, owner: ThingId) -> Result<Vec<String>> {
+    names(w, |it| it.owner == owner && it.is_open())
+}
+
+fn names(w: &Write, which: impl Fn(&Wait) -> bool) -> Result<Vec<String>> {
     let mut names = vec![];
     let mut more = 0;
     for (id, wait) in w.all_kept::<Wait>(OPEN)? {
-        if wait.owner != owner || wait.unknown || wait.server || wait.deferred || wait.quiet {
+        if !which(&wait) {
             continue;
         }
         if names.len() == NAMED {
@@ -255,10 +267,21 @@ struct Held {
     offered: Option<(ItemId, usize)>,
 }
 
-fn hold(w: &mut Write, owner: ThingId, text: &str) -> Result<()> {
+pub(crate) fn hold(w: &mut Write, owner: ThingId, text: &str) -> Result<()> {
     let mut held = w.kept::<Held>(HELD, owner.0)?.unwrap_or_default();
     held.lines.push(text.into());
     w.keep(HELD, owner.0, Some(&held))
+}
+
+/// Those that begin so are not to be said any more.
+pub(crate) fn lets_go(w: &mut Write, owner: ThingId, begins: &str) -> Result<()> {
+    let Some(mut held) = w.kept::<Held>(HELD, owner.0)? else { return Ok(()) };
+    let gone = |it: &String| it.starts_with(begins);
+    if let Some((_, count)) = &mut held.offered {
+        *count -= held.lines.iter().take(*count).filter(|it| gone(it)).count();
+    }
+    held.lines.retain(|it| !gone(it));
+    w.keep(HELD, owner.0, (!held.lines.is_empty()).then_some(&held))
 }
 
 /// Preparing a prompt is not a receipt. Stop may still get there first.
@@ -319,7 +342,7 @@ fn deliver(w: &mut Write, wait: Wait, text: &str) -> Result<crate::acts::Then> {
         hold(w, owner, text)?;
         return Ok(None);
     }
-    crate::acts::next(w, owner, ItemId::new(), text, Who::Agent(owner))
+    crate::acts::by_itself(w, owner, |w| crate::acts::next(w, owner, ItemId::new(), text, Who::Agent(owner)))
 }
 
 fn is_helper(w: &Write, id: Uuid) -> Result<bool> {
@@ -347,6 +370,123 @@ pub fn interrupted(w: &mut Write, id: Uuid) -> Result<()> {
         }
         let name = nova_model::tools::short(id);
         hold(w, wait.owner, &format!("Command {name} was interrupted before its exit code arrived."))?;
+    }
+    Ok(())
+}
+
+/// What stood behind the turn of a session at rest as the last engine ended: what it waited for, and its servers, for which
+/// nobody waits.
+pub struct Lost {
+    thing: ThingId,
+    waited: Vec<String>,
+    servers: Vec<String>,
+}
+
+/// The first line is what the person sees of it.
+const LOST: &str = "Nova ended, and what you waited for ended with it.";
+const HOW_FAR: &str = "Nobody knows how far it came.";
+const GOES_ON: &str = "See what is done already, do nothing a second time, and go on.";
+
+/// The line that the person sees of such a message, and what its session hears later, when nothing goes on by itself.
+pub(crate) fn only_lost(text: &str) -> Option<(&'static str, String)> {
+    let all = text.strip_suffix(GOES_ON)?.trim_end();
+    all.starts_with(LOST).then(|| (LOST, all.into()))
+}
+
+/// By thread: how many timers its agent has set for itself.
+const TIMERS: &str = "timers";
+
+pub fn timers(w: &mut Write, thing: ThingId, count: usize) -> Result<()> {
+    w.keep(TIMERS, thing.0, Some(&count).filter(|it| **it > 0))
+}
+
+/// Whether some session has something that ends with this engine and is waited for.
+pub fn waits(w: &Write) -> Result<bool> {
+    if !w.all_kept::<usize>(TIMERS)?.is_empty() || w.all_kept::<Wait>(OPEN)?.iter().any(|(_, it)| !it.stopped) {
+        return Ok(true);
+    }
+    w.busy()?.into_iter().try_fold(false, |is, it| Ok(is || w.left(it)?))
+}
+
+/// The person wanted the end, and no timer is to be told of after a later one.
+pub fn forgets_timers(w: &mut Write) -> Result<()> {
+    w.all_kept::<usize>(TIMERS)?.into_iter().try_for_each(|(id, _)| timers(w, ThingId(id), 0))
+}
+
+/// After a start, before anything is cut off. `busy`: where something may be open. Those are not told of each by itself.
+pub fn lost(w: &mut Write, busy: &[ThingId]) -> Result<Vec<Lost>> {
+    let all = w.all_kept::<Wait>(OPEN)?;
+    let timed: HashMap<_, _> = w.all_kept::<usize>(TIMERS)?.into_iter().map(|(id, n)| (ThingId(id), n)).collect();
+    forgets_timers(w)?;
+    let mut things: Vec<_> = all.iter().map(|it| it.1.owner).chain(busy.iter().chain(timed.keys()).copied()).collect();
+    things.sort_unstable();
+    things.dedup();
+    let mut lost = vec![];
+    for thing in things {
+        let Some(row) = w.thing(thing)?.filter(|it| !it.settled) else { continue };
+        if crate::tools::afar::is_far(w, thing)? {
+            continue;
+        }
+        let timers = timed.get(&thing).map(|it| if *it == 1 { "a timer".into() } else { format!("{it} timers") });
+        // What else ran behind a turn that was cut off is told with that.
+        if w.turn(thing)?.is_some() {
+            lost.extend(timers.map(|it| Lost { thing, waited: vec![it], servers: vec![] }));
+            continue;
+        }
+        let open = |it: &Wait| it.owner == thing && it.is_open() && !it.stopped;
+        // What runs in a terminal says there that it ended.
+        let serves = |it: &Wait| it.owner == thing && it.server && !(it.explicit || it.quiet || it.stopped);
+        let (mut waited, mut servers) = (names(w, open)?, names(w, serves)?);
+        // Some programs say only that something runs on.
+        if !all.iter().any(|it| it.1.owner == thing) && row.mark != nova_model::Mark::Stopped {
+            match row.background {
+                Some(it) if it.serves => servers = it.names,
+                Some(it) => {
+                    waited = if it.names.is_empty() { vec!["What you had left running".into()] } else { it.names }
+                }
+                None => {}
+            }
+        }
+        waited.extend(timers);
+        if waited.is_empty() && servers.is_empty() {
+            continue;
+        }
+        for (id, _) in all.iter().filter(|(_, it)| open(it) || serves(it)) {
+            w.keep::<Wait>(OPEN, *id, None)?;
+        }
+        refresh(w, thing)?;
+        crate::jobs::put_away(w, thing)?;
+        lost.push(Lost { thing, waited, servers });
+    }
+    Ok(lost)
+}
+
+/// And once all that was cut off has its end: each session hears it once. One that waited goes on by itself. One that goes on
+/// anyway hears it with that, and one that only had a server with the next message, as do all when nobody was here for long.
+pub fn tells_lost(w: &mut Write, lost: Vec<Lost>, soon: bool, orders: &mut Vec<(ThingId, Order)>) -> Result<()> {
+    for Lost { thing, waited, servers } in lost {
+        let mut note = servers.clone();
+        note.extend(waited.iter().filter(|_| !soon).cloned());
+        if !note.is_empty() {
+            let note = format!("Ended with Nova: {}", crate::words::clip(&note.join(", "), LETTERS));
+            w.add(thing, ItemId::new(), None, nova_model::Body::Note(note))?;
+        }
+        if !servers.is_empty() {
+            let all = servers.join(", ");
+            hold(w, thing, &format!("Nova ended, and these servers of yours ended with it.\n{}", named(&all)))?;
+        }
+        if waited.is_empty() {
+            continue;
+        }
+        let text = format!("{LOST}\n{}\n{HOW_FAR}", named(&waited.join(", ")));
+        if !soon || w.thing(thing)?.is_none_or(|it| it.busy()) {
+            hold(w, thing, &text)?;
+        } else {
+            let (id, text) = (ItemId::new(), format!("{text} {GOES_ON}"));
+            crate::again::hears_lost(w, thing, id)?;
+            let goes = |w: &mut Write| crate::acts::next(w, thing, id, &text, nova_model::Who::Agent(thing));
+            orders.extend(crate::acts::by_itself(w, thing, goes)?);
+        }
     }
     Ok(())
 }

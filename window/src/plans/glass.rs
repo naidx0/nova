@@ -295,7 +295,7 @@ fn does(it: &Plan, step: &Step) -> Vec<Does> {
     let done = step.state == State::Done;
     add(step.done_when.is_empty() && !done, "say-done", "Say what tells that it is done", "", Act::SaysDone);
     let stops = (step.at_work() && step.then.is_none()) || step.due;
-    add(stops, "stop-step", "Stop this step", "", Act::Plan(DoPlan::Stop { thing, step: Some(id) }));
+    add(stops, "stop-step", "Stop this step", "", Act::Plan(DoPlan::Stop { thing, step: Some(id), seen: None }));
     add(step.state != State::Todo && step.then != Some(Then::Again), "again-step", "Do it again", "", Act::Again);
     add(it.steps.first().is_some_and(|it| it.id != id), "move-up", "Move up", up, Act::Moves(false));
     add(it.steps.last().is_some_and(|it| it.id != id), "move-down", "Move down", down, Act::Moves(true));
@@ -345,7 +345,7 @@ pub fn of_list(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> N
                         <li>
                             if let Some((name, count)) = part(it, i) { <p class="plan-part"><span class="fades">{name}</span><span class="digits">{|doc: &mut Document, at| crate::count::bare(doc, at, &count)}</span></p> }
                             <div class="plan-of-list" class:past={*far == Far::Done} class:now={Some(i) == at_step}>
-                                <span class="plan-tick">if *far == Far::Done { <i:check/> } else if Some(i) == at_step && limit { {|doc: &mut Document, at| crate::marks::draw(doc, at, Sign::Limit, Icon::Limit)} } else if Some(i) == at_step { {|doc: &mut Document, at| crate::signs::work(doc, at, crate::signs::does(nova, thing))} } else { <i class="pl-nth digits">{(i + 1).to_string()}</i> }</span>
+                                <span class="plan-tick">if *far == Far::Done { <i:check/> } else if Some(i) == at_step && limit { {|doc: &mut Document, at| crate::marks::draw(doc, at, Sign::Limit, Icon::Limit)} } else if Some(i) == at_step { {|doc: &mut Document, at| crate::signs::ring(doc, at, false)} } else { <i class="pl-nth digits">{(i + 1).to_string()}</i> }</span>
                                 <span>{words}</span>
                             </div>
                         </li>

@@ -547,7 +547,7 @@ fn one_page_leads_to_what_a_mac_has_to_allow_and_nobody_meets_it_unasked() {
     control::open(&mut s.window.nova, control::List::Computers);
     s.run(400.0);
     let text = s.says(".set-page");
-    for says in ["This Mac", "See the screen", "Press for me", "Listen", "Press them once to try"] {
+    for says in ["Computers", "See the screen", "Press for me", "Listen", "Press them once to try"] {
         assert!(text.contains(says), "{says} in {text}");
     }
     let asked = |s: &Screen| s.window.nova.see::<rights::Page>().asked.clone();

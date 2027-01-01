@@ -1207,6 +1207,19 @@ async fn what_one_presses_is_shown_with_rows_too() {
             json!([["Orders", 14, 11, "9, 12, 11, 14"], ["Sent back", 1, null]]),
             "```numbers\ntitle Yesterday\nOrders | 14 | The day before: 11 | 9, 12, 11, 14\nSent back | 1\n```",
         ),
+        // What the person can change, what follows from it, and a sentence with both.
+        (
+            "numbers",
+            "Party",
+            &[],
+            json!([
+                ["Guests", "10 to 60 by 2, *24"],
+                ["*Together", "Guests * \u{20ac}45"],
+                ["With {Guests} it is {Together}."],
+                ["Or {a head | \u{20ac}30 to \u{20ac}60, *45}."]
+            ]),
+            "```numbers\ntitle Party\nGuests | 10 to 60 by 2, *24\n*Together | Guests * \u{20ac}45\nWith {Guests} it is {Together}.\nOr {a head | \u{20ac}30 to \u{20ac}60, *45}.\n```",
+        ),
         (
             "steps",
             "",
@@ -1237,6 +1250,19 @@ async fn what_one_presses_is_shown_with_rows_too() {
         assert!(said.len() == 1 && said[0].starts_with("No: ") && said[0].contains(says), "{said:?}");
     }
     assert_eq!(p.w.words(one).len(), words + many, "none of them is shown");
+}
+
+/// What an agent reads about numbers that a person may change is something that Nova reads itself.
+#[tokio::test]
+async fn the_example_of_numbers_that_one_can_change_can_be_changed() {
+    let mut p = Place::new();
+    let space = p.project("shop").await;
+    let one = p.thread(space, "Party").await;
+    let said = p.does(one, &tool("show", json!({"as": "numbers"}))).await;
+    let sums = nova_model::sums::Sums::of(&said[0]);
+    assert_eq!(sums.free().count(), 1, "{said:?}");
+    let now = sums.reckon(|_| None);
+    assert!(now.iter().all(|it| it.is_finite()) && now.len() > 5, "{now:?}");
 }
 
 #[tokio::test]
@@ -1372,9 +1398,9 @@ async fn nova_tells_a_running_thread_something_once_also_over_a_kill() {
     assert_eq!((p.w.ends(search).len(), by_nova(&p)), (0, 1));
     assert_eq!(p.did(nova), [(What::Told, Some(search), "Speed up the search".into())]);
     p.kill().await;
-    p.w.until("rest", |w| !w.busy(search)).await;
+    p.w.ended(search, 2).await;
     p.w.wait(200).await;
-    assert_eq!((by_nova(&p), p.w.ends(search), p.said(other).len()), (1, vec![Why::CutOff], 0));
+    assert_eq!((by_nova(&p), p.w.ends(search), p.said(other).len()), (1, vec![Why::CutOff, Why::Done], 0));
 }
 
 /// Agents do not have to ask for it: whoever is at work reads the words of another one now, not when it is done.
@@ -2445,6 +2471,50 @@ async fn a_routine_that_runs_alone_never_gets_to_a_sign_in() {
     assert!(p.w.asks(run).is_empty());
 }
 
+/// Nobody sits at the run of a routine, so nobody is asked for a sign-in there, also not at a page that is another's.
+#[tokio::test]
+async fn a_routine_that_reads_as_me_asks_nobody_for_a_sign_in() {
+    let mut p = Place::new();
+    let space = p.project("shop").await;
+    let one = p.thread(space, "Clerk").await;
+    p.w.ok(Act::Rights(Rights::Auto)).await;
+    p.does(one, &tool("open", json!({"what": "https://x.example/home"}))).await;
+    let page = p.w.things.values().find(|t| t.from == Some(one)).unwrap().clone();
+    assert!(page.person, "the specimen: its own agent may be the person there");
+    p.w.send(Up::Pages(vec![page.id]));
+    let own = tool("read", json!({"what": short(page.id.0)}));
+    let id = RoutineId::new();
+    let run = json!({"page": short(page.id.0), "program": "type(\"Words\", \"Hello\")"});
+    let asks = tool("run", json!({"page": run["page"], "program": run["program"], "ask": "Shall I write it?"}));
+    let run = tool("run", run);
+    let text = format!("Every hour: {own}\n{run}\n{asks}\nsay Over");
+    p.w.ok(Act::Routine(DoRoutine::Put { id, text, project: Some(space), name: None })).await;
+    p.w.ok(Act::Routine(DoRoutine::AsYou { id, on: true })).await;
+    p.w.ok(Act::Routine(DoRoutine::Now { id })).await;
+    let alone = |w: &Window| w.things.values().find(|t| t.routine.is_some()).map(|t| t.id);
+    p.w.until("its run", |w| alone(w).is_some()).await;
+    let run = alone(&p.w).unwrap();
+    // It may read the page of another. A window that says that they are signed in there, and that they are to be asked, gets a no.
+    p.w.until("a look", |w| !w.pages.is_empty()).await;
+    // An older window knows nothing of what is left out, so it gives no sign-in.
+    let nobody = Some(Alone { person: true, only: Some(vec![]), then: vec![] });
+    assert_eq!((p.w.pages[0].by, p.w.pages[0].person, &p.w.pages[0].alone), (run, false, &nobody));
+    let signed = PageAnswer { signed: Some("x.example".into()), ..Default::default() };
+    p.w.send(Up::Paged { id: p.w.pages[0].id, answer: signed });
+    p.w.until("the no", |w| !w.may.is_empty()).await;
+    assert_eq!(p.w.may, [(run, "x.example".to_owned(), SiteMay::No)]);
+    let words = PageAnswer { ok: true, text: "2 loaves".into(), ..Default::default() };
+    p.w.until("a second look", |w| w.pages.len() == 2).await;
+    p.w.send(Up::Paged { id: p.w.pages[1].id, answer: words });
+    p.w.look_at(run).await;
+    p.w.ended(run, 1).await;
+    let heard = p.w.words(run);
+    for no in ["This page is another session's", "nobody is asked before a program"] {
+        assert!(heard.iter().any(|it| it.contains(no)), "{no}: {heard:#?}");
+    }
+    assert_eq!((p.w.pages.len(), p.w.asks(run).len()), (2, 0), "it worked on it");
+}
+
 /// Nobody presses for a while. The agent is not kept, asks no second time, and what is said later still counts.
 #[tokio::test]
 async fn a_question_for_a_sign_in_waits_and_the_answer_counts_later() {
@@ -3350,11 +3420,20 @@ async fn a_program_on_a_page_is_not_done_again_after_the_engine_was_killed() {
     p.w.send(Up::Pages(vec![page]));
     p.w.say(one, &tool("run", json!({"page": short(page.0), "program": "press(1)"}))).await;
     p.w.until("the program", |w| w.pages.len() == 1).await;
+    // The program goes another way than the line that names the step, and may be there first. Of its own tools Nova shows none.
+    let db = rusqlite::Connection::open(p.folder.path().join("nova.db")).unwrap();
+    db.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+    let steps = "SELECT count(*) FROM kept WHERE kind = 'uses-of-nova'";
+    p.w.until("the step", |_| db.query_row(steps, [], |it| it.get::<_, i64>(0)).unwrap() == 1).await;
+    drop(db);
     p.kill().await;
     p.w.send(Up::Pages(vec![page]));
-    p.w.ended(one, 2).await;
+    // It goes on by itself, and hears that nobody knows what came of this step.
+    p.w.ended(one, 3).await;
     p.w.wait(1_000).await;
-    assert_eq!((p.w.pages.len(), p.w.ends(one).last()), (1, Some(&Why::CutOff)));
+    assert_eq!((p.w.pages.len(), &p.w.ends(one)[1..]), (1, &[Why::CutOff, Why::Done][..]));
+    let heard = told(p.folder.path()).into_iter().rfind(|l| l.starts_with("say Nova ended in the middle")).unwrap();
+    assert!(heard.contains("This had no answer yet: / <data") && heard.contains("nova run"), "{heard}");
     p.w.assert_closed(one);
     // Said again by the person it is another press, and it goes out.
     p.w.say(one, &tool("run", json!({"page": short(page.0), "program": "press(2)"}))).await;

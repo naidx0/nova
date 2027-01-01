@@ -576,7 +576,7 @@ async fn step_stopped(w: &mut Window, home: ThingId) {
 #[tokio::test]
 async fn stopping_the_plan_cancels_a_switch_while_the_first_agent_stops() {
     let (mut t, home, _) = switching_step().await;
-    t.w.ok(Act::Plan(DoPlan::Stop { thing: home, step: None })).await;
+    t.w.ok(Act::Plan(DoPlan::Stop { thing: home, step: None, seen: None })).await;
     t.w.until("the switch was withdrawn", |w| {
         w.all(t.thing).any(|i| matches!(&i.body, Body::Said(s) if s.takes_over(t.thing) && s.sent == Sent::TakenBack))
     })
@@ -594,7 +594,7 @@ async fn stopping_a_switched_step_wins_even_if_the_new_agent_finishes() {
     t.a.end(t.first, Why::Stopped).await;
     let mut b = t.of_b.next().await;
     let key = b.begin().await;
-    t.w.ok(Act::Plan(DoPlan::Stop { thing: home, step: Some(step) })).await;
+    t.w.ok(Act::Plan(DoPlan::Stop { thing: home, step: Some(step), seen: None })).await;
     assert!(matches!(b.hear().await, Tell::Stop));
     b.end(key, Why::Done).await;
     t.w.ended(t.thing, 2).await;
@@ -835,8 +835,13 @@ async fn a_storm_of_choices_and_dead_engines_loses_nothing_and_answers_nothing_t
         let into = |line: &String| line.starts_with(&format!("steer {text}"));
         let steered = told(folder.path()).iter().filter(|line| into(line)).count();
         let (sent, times) = (w.sent(*item).unwrap(), times_told(folder.path(), text) + steered);
-        *ways.entry(format!("{sent:?}, told {times}")).or_insert(0) += 1;
-        assert!(if sent == Sent::Taken { times == 1 } else { times <= 1 }, "{text} {sent:?} was told {times} times");
+        // On its way as an engine ended: it went along with what Nova said about that.
+        let along =
+            |i: &Item| matches!(&i.body, Body::Said(it) if it.by == Who::Agent(thing) && it.text.contains(text));
+        let along = w.all(thing).filter(|i| along(i)).count();
+        *ways.entry(format!("{sent:?}, told {times}, along {along}")).or_insert(0) += 1;
+        assert!(times <= 1 && along <= 1, "{text} {sent:?} was told {times} times, and went along {along} times");
+        assert!(sent != Sent::Taken || times + along > 0, "{text} was told {times} times");
         assert!(sent != Sent::NotSent || times == 0, "{text}");
     }
     let took = w

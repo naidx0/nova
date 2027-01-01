@@ -422,6 +422,7 @@ impl Window {
             Down::Rights(it) => self.rights = Some(it),
             Down::Plans(it) => self.used = it,
             Down::ComesNewest
+            | Down::Clock(_)
             | Down::Devices(_)
             | Down::Door(_)
             | Down::Busy(_)

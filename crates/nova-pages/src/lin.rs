@@ -43,6 +43,7 @@ never! {
     was(id: PageId) -> Option<Was>;
     open_again(profile: Profile, address: &str, was: Was) -> PageId;
     open_for(by: Uuid, person: bool, profile: Profile, address: &str) -> PageId;
+    only_reads(id: PageId);
     downloads_into(folder: &Path);
     stands(id: PageId, how: Stands, tab: Option<u64>);
     has_ground();

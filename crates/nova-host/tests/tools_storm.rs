@@ -231,6 +231,8 @@ async fn storm(seed: u64) {
 fn compare(seed: u64, w: &Window, truth: &Truth, log: &[String], stopped: &BTreeSet<ThingId>, answers: &[Answered]) {
     // What agents heard: how often each message, by its first word.
     let mut heard: HashMap<&str, usize> = HashMap::new();
+    // The same with Nova's words that it may not have reached them.
+    let mut along: HashMap<&str, usize> = HashMap::new();
     // What calls gave back.
     let mut gave: HashMap<&str, (&str, bool)> = HashMap::new();
     let mut results = vec![];
@@ -247,8 +249,18 @@ fn compare(seed: u64, w: &Window, truth: &Truth, log: &[String], stopped: &BTree
                 assert!(gave.insert(token, (said, refused)).is_none(), "seed {seed}: done twice: {line}");
             }
             results.push(said);
+        } else if line.starts_with("say Nova ended in the middle of this") {
+            // What was on its way as the engine ended goes along with these words of Nova.
+            for own in line.split("it may not have reached you:").skip(1) {
+                let own = own.split_once("\">").map_or(own, |(_, words)| words);
+                if let Some(token) = tokens(own).next() {
+                    *along.entry(token).or_default() += 1;
+                }
+            }
         } else if (line.starts_with("say ") || line.starts_with("steer ")) && !line.contains("What you waited for") {
-            let own = line.split_once("\">").map_or(line.as_str(), |(_, words)| words);
+            // What Nova has to say about the engine before stands behind it.
+            let line = line.split(" /  / Nova ended").next().unwrap();
+            let own = line.split_once("\">").map_or(line, |(_, words)| words);
             if let Some(token) = tokens(own).next() {
                 *heard.entry(token).or_default() += 1;
             }
@@ -258,7 +270,9 @@ fn compare(seed: u64, w: &Window, truth: &Truth, log: &[String], stopped: &BTree
     let mut waited: HashMap<ThingId, Vec<&str>> = HashMap::new();
     for item in w.items.values().flat_map(|all| all.values()) {
         if let Body::Said(s) = &item.body {
-            if s.by == Who::Agent(item.thing) {
+            if s.by == Who::Agent(item.thing) && s.text.starts_with("Nova ended in the middle") {
+                // What was on its way goes along with it, and is counted by itself.
+            } else if s.by == Who::Agent(item.thing) {
                 waited.entry(item.thing).or_default().push(&s.text);
             } else if s.text.starts_with("You asked: ") {
                 // An answer. It is counted below.
@@ -269,11 +283,23 @@ fn compare(seed: u64, w: &Window, truth: &Truth, log: &[String], stopped: &BTree
     }
     for (token, all) in &said {
         assert_eq!(all.len(), 1, "seed {seed}: {token} was said {all:?}");
-        let times = heard.get(token).copied().unwrap_or_default();
+        let [times, along] = [&heard, &along].map(|it| it.get(token).copied().unwrap_or_default());
+        assert!(along <= 1, "seed {seed}: {token} went along {along} times");
+        if all[0].2 == Sent::Taken && times + along == 0 {
+            for l in log {
+                if l.contains(*token) {
+                    println!("LOG {l}");
+                }
+            }
+            for i in w.all(all[0].0) {
+                println!("ITEM {:?} {:?} {:?}", i.n, i.run, i.body);
+            }
+        }
         match all[0].2 {
+            Sent::Taken if along == 1 => assert!(times <= 1, "seed {seed}: {token} was heard {times} times"),
             Sent::Taken => assert_eq!(times, 1, "seed {seed}: {token} was taken"),
             Sent::Unsure => assert!(times <= 1, "seed {seed}: {token} is unsure, and was heard {times} times"),
-            Sent::NotSent | Sent::TakenBack => assert_eq!(times, 0, "seed {seed}: {token} was not sent"),
+            Sent::NotSent | Sent::TakenBack => assert_eq!(times + along, 0, "seed {seed}: {token} was not sent"),
             other => panic!("seed {seed}: {token} is still {other:?}"),
         }
     }

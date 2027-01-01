@@ -618,7 +618,7 @@ async fn a_session_hears_that_the_clock_ended_its_command() {
 }
 
 #[tokio::test]
-async fn a_late_exit_after_restart_mentions_only_interrupted_commands_once() {
+async fn after_a_restart_each_session_hears_once_that_its_command_or_server_ended() {
     let folder = tempfile::tempdir().unwrap();
     let (a, mut programs) = Puppet::new("a", NONE);
     let host = Here::start(folder.path(), &[&a]);
@@ -642,18 +642,23 @@ async fn a_late_exit_after_restart_mentions_only_interrupted_commands_once() {
     let mut w = Window::open(folder.path());
     for (thing, server, _old) in threads {
         w.look_at(thing).await;
-        assert_eq!(w.all(thing).filter(|it| matches!(it.body, Body::Said(_))).count(), 1);
-        w.say(thing, "resume work").await;
+        // Whoever waited for a command goes on by itself. Nobody waits for a server: its session hears it with the next one.
+        if server {
+            assert_eq!(w.notes(thing), ["Ended with Nova: check"]);
+            assert_eq!(w.all(thing).filter(|it| matches!(it.body, Body::Said(_))).count(), 1);
+            w.say(thing, "resume work").await;
+        }
         let mut p = programs.next().await;
         let Tell::Say { key, text, .. } = p.hear().await else { panic!("no message") };
-        assert!(text.contains("resume work"), "{text}");
-        assert_eq!(text.matches("was interrupted").count(), usize::from(!server), "{text}");
+        assert_eq!(text.contains("resume work"), server, "{text}");
+        assert_eq!(text.matches("Nova ended, and").count(), 1, "{text}");
+        assert!(text.contains(if server { "servers of yours ended" } else { "what you waited for ended" }), "{text}");
         p.tell(Event::Began(Some(key.clone()))).await;
         p.end(key, Why::Done).await;
         w.ended(thing, 2).await;
         w.say(thing, "continue").await;
         let Tell::Say { text, .. } = p.hear().await else { panic!("no message") };
-        assert!(!text.contains("was interrupted"), "{text}");
+        assert!(text.contains("continue") && !text.contains("Nova ended"), "{text}");
     }
 }
 
@@ -896,6 +901,15 @@ async fn with_the_program_or_the_host_everything_behind_ends() {
         }
         w.until("the end of all", |w| calls(w, thing).iter().all(|c| c.state == CallState::CutOff)).await;
         w.ended(it, 1).await;
+        if killed {
+            // The one who waited for them goes on with that, once.
+            let mut p = programs.next().await;
+            let Tell::Say { key, text, .. } = p.hear().await else { panic!("nobody told it") };
+            assert!(text.contains("Nova ended, and what you waited for") && text.contains("serve"), "{text}");
+            p.tell(Event::Began(Some(key.clone()))).await;
+            p.end(key, Why::Done).await;
+            w.ended(thing, 2).await;
+        }
         w.assert_closed(it);
         w.assert_closed(thing);
         assert_eq!((w.ends(it), &w.thing(it).mark), (vec![Why::CutOff], &Mark::Stopped), "killed: {killed}");
@@ -1173,10 +1187,16 @@ async fn command_wait_keeps_a_delivered_answer_across_restart() {
     let mut w = Window::open(folder.path());
     w.until("its row", |w| w.things.contains_key(&thing)).await;
     w.look_at(thing).await;
-    w.until("it is over", |w| w.thing(thing).fares(0) == Fares::Done && !w.notes(thing).is_empty()).await;
-    assert!(w.notes(thing).iter().any(|line| line.contains("Exit status unknown")), "{:?}", w.notes(thing));
-    assert!(w.words(thing).contains(&"Here is the answer"));
-    assert_eq!(w.all(thing).filter(|it| matches!(it.body, Body::Said(_))).count(), 1);
+    // It goes on by itself with what became of the command, and what it had answered is neither lost nor said again.
+    let mut p = programs.next().await;
+    let Tell::Say { key, text, .. } = p.hear().await else { panic!("nobody told it") };
+    assert!(text.contains("Nova ended, and what you waited for ended with it.") && text.contains("check"), "{text}");
+    p.tell(Event::Began(Some(key.clone()))).await;
+    p.end(key, Why::Done).await;
+    w.ended(thing, 2).await;
+    w.until("it is over", |w| w.thing(thing).fares(0) == Fares::Done).await;
+    assert_eq!(w.words(thing).iter().filter(|it| **it == "Here is the answer").count(), 1);
+    assert_eq!(w.all(thing).filter(|it| matches!(it.body, Body::Said(_))).count(), 2);
 }
 
 #[tokio::test]
