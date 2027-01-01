@@ -7765,6 +7765,56 @@ fn what_closes_while_the_end_is_on_its_way_lets_no_line_tremble() {
     assert!(wrong.is_empty(), "it came down: {wrong:#?}");
 }
 
+/// The turn is over while its end is still on its way. The line over the box goes, and the talk gets the room of it in that same
+/// picture. That was reckoned from the part of a pixel on which it stood, and what one read came down by one.
+#[test]
+fn a_turn_that_ends_while_its_end_is_on_its_way_brings_no_line_down() {
+    let long = "say One.\nread a.ts\nsay Two.\nread b.ts\nsay Three.\nread c.ts\nsay Four.\nread d.ts\nsay Five.\n";
+    let (mut wrong, mut parts) = (vec![], 0);
+    // At a larger size the height of the talk is no whole number, and it came down in each of the last five on a Mac.
+    for (many, larger) in [(6, 0), (5, 2), (2, 3), (3, 3), (4, 3), (6, 3), (7, 3)] {
+        let step = 17.0;
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1000.0, 520.0, 1.0);
+        s.window.nova.act(|d| (0..larger).for_each(|_| d.resize(1)));
+        // Words with nothing after them would be its answer, and all before that would go into one line.
+        s.say(&format!("{long}read e.ts\nhold\nran npm test => 12 passed\nran npm run lint => 0 errors\nhold over"));
+        // What the person wrote says all of this as well.
+        let told = |s: &Screen| s.says(".talk-row:not(.row-mine)");
+        s.until("the step after the last words", |s| told(s).contains("Five.") && told(s).contains("e.ts"));
+        s.run(1500.0);
+        let is = |it: &NodeId| s.window.ui.text_content(*it).contains("Four.");
+        let row = s.all(".row-heads").into_iter().find(is).unwrap();
+        let (before, from) = (told(&s), std::time::Instant::now());
+        s.goes_on("go");
+        // The second of the two needs a moment to come as well.
+        s.comes("the last steps", |s| told(s) != before && from.elapsed().as_millis() > 500);
+        for _ in 0..many {
+            s.frame_at(s.now + step);
+        }
+        let mut way = vec![s.rect(row)[1]];
+        let y = s.window.ui.node(s.one(".talk-scroll")).scroll.y;
+        parts += usize::from(y.fract() > 0.02 && y.fract() < 0.98);
+        s.goes_on("over");
+        s.comes("it is over", |s| s.window.nova.desk.running().is_empty());
+        way.push(s.rect(row)[1]);
+        // A second after its end all of the turn goes into one line, and this one is gone.
+        for _ in 0..60 {
+            s.frame_at(s.now + step);
+            if !s.window.ui.is_attached(row) {
+                break;
+            }
+            way.push(s.rect(row)[1]);
+        }
+        assert!(way.len() > 40, "{many} pictures, {larger} larger: it was gone after {}", way.len());
+        if way.windows(2).any(|it| it[1] > it[0] + 0.6) {
+            wrong.push(format!("{many} pictures, {larger} larger: {way:?}"));
+        }
+    }
+    assert!(parts >= 4, "only {parts} of seven stood on a part of a pixel, and that is what this is about");
+    assert!(wrong.is_empty(), "it came down: {wrong:#?}");
+}
+
 /// A long turn that thinks, reads, runs, asks helpers and writes. In every picture of it one line at the most says what goes
 /// on, and nothing that this line says stands in the talk as well. Pictures of five moments with `NOVA_PICTURES`.
 #[test]

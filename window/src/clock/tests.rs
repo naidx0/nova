@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use nova_desk::words;
 use nova_model::Ms;
 use stencil_effects::glyph::DocumentGlyphEffects;
-use stencil_ui::{Document, NodeId, Tag, ui};
+use stencil_ui::{Document, NodeId, Tag, css::Property, ui};
 
 use super::{AT_REST, Beat, CROSSES, HOUR, MINUTE, PASSES, Passes, TOGETHER, Was, brief, lasts, turn};
 use crate::nova::WALL;
@@ -276,6 +276,11 @@ fn ten_that_work() -> Screen {
     s.press("#new-tab");
     s.window.ui.blur();
     s.until("ten rows that count", |s| s.all(".session .end .clock").len() == 10);
+    // The card about the set up comes once all was looked at, and its ribbon fades in once the program that draws it is made,
+    // however long that takes here. A picture of it begins that. Both are over before the ten seconds begin.
+    s.until("the card about the set up", |s| !s.all(".start-card").is_empty());
+    s.image();
+    s.until("what draws its ribbon", |_| crate::ribbon::ready());
     // The wall goes with the pictures from here on, and no light goes over the titles for the next 21 s.
     let past = PASSES - s.now % PASSES + CROSSES + 200.0;
     let end = s.now + past;
@@ -289,9 +294,26 @@ fn ten_that_work() -> Screen {
     s
 }
 
+/// Each part of the window as it stands in this picture.
+fn looks(s: &Screen) -> Vec<(NodeId, String)> {
+    let ui = &s.window.ui;
+    let one = |it: &NodeId| {
+        let (name, at) = (ui.attr(*it, "class").and_then(|it| it.text()).unwrap_or_default(), ui.rect_now(*it).raw());
+        let style = &ui.node(*it).style().computed;
+        let (seen, color) = (style.number(Property::Opacity), style.color(Property::Color).0);
+        format!("{name} at {} {}, {} by {}, {seen:?} {color:?}", at.x, at.y, at.w, at.h)
+    };
+    s.all("*").iter().map(|it| (*it, one(it))).collect()
+}
+
+/// What is not as it was, the first few of them.
+fn other(was: &[(NodeId, String)], is: &[(NodeId, String)]) -> Vec<String> {
+    is.iter().filter(|it| !was.contains(it)).take(4).map(|it| it.1.clone()).collect()
+}
+
 /// Ten seconds of them: how often a time was another one, the pictures between that, those in which a digit was on its way,
 /// and what a second takes.
-fn ten_seconds(s: &mut Screen) -> (usize, Vec<i32>, usize, f64) {
+fn ten_seconds(s: &mut Screen) -> (usize, Vec<(i32, Vec<String>)>, usize, f64) {
     const ENDS: &str = ".session .end .clock";
     let gpu = crate::tests::gpu();
     let mut renderer = stencil_ui::gfx::Renderer::new(&gpu);
@@ -308,6 +330,7 @@ fn ten_seconds(s: &mut Screen) -> (usize, Vec<i32>, usize, f64) {
     s.window.ui.scene(&gpu, &mut renderer);
     let (wall, from) = (crate::nova::now(), s.now);
     let (mut was, mut changed, mut between, mut rolled, mut took) = (s.each(ENDS), 0, vec![], 0, 0.0);
+    let mut looked = looks(s);
     for n in 1..=600 {
         let at = f64::from(n) * 1000.0 / 60.0;
         WALL.set(Some(wall + at as Ms));
@@ -323,7 +346,10 @@ fn ten_seconds(s: &mut Screen) -> (usize, Vec<i32>, usize, f64) {
         if says != was {
             (was, changed) = (says, changed + 1);
         } else if drawn {
-            between.push(n);
+            between.push((n, other(&looked, &looks(s))));
+        }
+        if drawn {
+            looked = looks(s);
         }
     }
     (changed, between, rolled, took / 10.0)
@@ -789,6 +815,68 @@ fn words_that_are_held_do_not_come_sooner_for_a_small_step_of_the_wall() {
     WALL.set(Some(second + 1_000));
     s.frame();
     assert_eq!(says(&s), "two");
+    WALL.set(None);
+}
+
+/// The window is woken by the clock of its pictures, and a slow picture before that made it a few milliseconds early. What was
+/// held stood there then, and again with the second: two pictures for one.
+#[test]
+fn a_window_that_wakes_a_little_early_waits_for_its_second() {
+    let (mut s, _, place) = still();
+    let node = super::holds(&mut s.window.ui, place, "one", true);
+    let says = |s: &Screen| s.window.ui.text_content(node);
+    let asked = |s: &Screen| s.window.ui.state::<Beat>(s.window.ui.root()).unwrap().asked.unwrap().0;
+    let second = crate::nova::now() / 1_000 * 1_000 + 5_000;
+    s.now += (second + 500 - crate::nova::now()) as f64;
+    WALL.set(Some(second + 500));
+    s.frame();
+    super::held(&mut s.window.ui, node, "two");
+    for early in [40, 12] {
+        let due = asked(&s);
+        WALL.set(Some(second + 1_000 - early));
+        s.frame_at(due.max(s.now + 1.0));
+        assert_eq!(says(&s), "one", "{early} ms before its second");
+    }
+    super::held(&mut s.window.ui, node, "three");
+    let due = asked(&s);
+    assert!(due - s.now <= 12.0, "it asks for what is left, and not for {} ms", due - s.now);
+    WALL.set(Some(second + 1_001));
+    s.frame_at(due);
+    assert_eq!(says(&s), "three");
+    // Where the wall does not go on at all, the clock of the pictures counts.
+    super::held(&mut s.window.ui, node, "four");
+    WALL.set(Some(second + 1_980));
+    s.frame();
+    for _ in 0..3 {
+        if says(&s) != "four" {
+            let due = asked(&s);
+            s.frame_at(due.max(s.now + 1.0));
+        }
+    }
+    assert_eq!(says(&s), "four");
+    WALL.set(None);
+}
+
+/// A picture that took 85 ms made the window wake 85 ms before the second, as what was left was reckoned from its end and asked
+/// for from its beginning. What was held stood there then, and again with the second: two pictures for one.
+#[test]
+fn a_slow_picture_does_not_wake_the_window_before_its_second() {
+    let (mut s, _, place) = still();
+    let node = super::holds(&mut s.window.ui, place, "one", true);
+    let second = crate::nova::now() / 1_000 * 1_000 + 5_000;
+    let (from, begins) = (s.now + (second + 500 - crate::nova::now()) as f64, second + 500);
+    WALL.set(Some(begins));
+    s.frame_at(from);
+    // It is still the same picture for the document, and at the wall this much of it is over.
+    for (took, words) in [(85, "two"), (300, "three")] {
+        WALL.set(Some(begins + took));
+        super::held(&mut s.window.ui, node, words);
+    }
+    let due = s.window.ui.state::<Beat>(s.window.ui.root()).unwrap().asked.unwrap().0;
+    assert_eq!(due - from, 500.0, "from the beginning of the picture to its second");
+    WALL.set(Some(begins + (due - from) as Ms));
+    s.frame_at(due);
+    assert_eq!(s.window.ui.text_content(node), "three");
     WALL.set(None);
 }
 

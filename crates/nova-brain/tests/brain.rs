@@ -1823,35 +1823,43 @@ fn mail_ways_direction_survives_reopening_and_a_late_model_answer() {
     assert_eq!(json!(all(&it).talks[0])["mine"], false);
 }
 
-#[test]
-fn mail_ways_first_pages_among_a_hundred_thousand_letters() {
+/// A mailbox of so many letters, each a talk of its own. One comes every ten minutes: a hundred thousand are two years.
+fn letters(many: u32) -> (tempfile::TempDir, Brain) {
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("brain.db");
     let db = rusqlite::Connection::open(&file).unwrap();
     db.execute_batch(include_str!("../src/schema.sql")).unwrap();
-    db.execute_batch(
+    db.execute_batch(&format!(
         "BEGIN;
          INSERT INTO feeds(key,kind,name) VALUES('mail','mail','Mail');
-         WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100000)
+         WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<{many})
          INSERT INTO talks(id, feed, ext, title, at, many, stand, line)
-         SELECT i,'mail',i,'Proof '||i,1800000000000-i*10000,1,i%2,'Ready?' FROM n;
+         SELECT i,'mail',i,'Proof '||i,1800000000000-i*600000,1,i%2,'Ready?' FROM n;
          INSERT INTO entries(id,talk,feed,ext,mine,at,text) SELECT id,id,feed,ext,id%2,at,line FROM talks;
-         COMMIT;",
-    )
+         COMMIT;"
+    ))
     .unwrap();
     drop(db);
     let mut it = Brain::open(&file).unwrap();
     sorts(&mut it);
+    (folder, it)
+}
+
+#[test]
+fn mail_ways_first_pages_among_a_hundred_thousand_letters() {
+    let ((_few, few), (_folder, it)) = (letters(1_000), letters(100_000));
     for way in ["Received", "Sent", "NoAnswer"] {
         let page = mail_page(&it, way, NOW, "");
-        // The fastest of some is what the work itself takes. The rest is what else this computer does.
-        let times = (0..5).map(|_| {
+        let took = |it: &Brain| {
             let start = std::time::Instant::now();
-            mail_page(&it, way, NOW, "");
+            mail_page(it, way, NOW, "");
             start.elapsed()
-        });
-        let elapsed = times.min().unwrap();
-        println!("{way}: {elapsed:?}");
+        };
+        // Beside a mailbox with a hundredth of the letters, in the same moment on the same computer. The fastest of some is
+        // what the work itself takes, the rest is what else this computer does.
+        let times: Vec<_> = (0..9).map(|_| (took(&few), took(&it))).collect();
+        let (small, large) = (times.iter().map(|it| it.0).min().unwrap(), times.iter().map(|it| it.1).min().unwrap());
+        println!("{way}: {large:?}, among a thousand {small:?}");
         assert_eq!(page.open, 100_000);
         assert_eq!(page.worth, 100_000);
         assert_eq!(page.talks.len(), 50);
@@ -1865,9 +1873,7 @@ fn mail_ways_first_pages_among_a_hundred_thousand_letters() {
                 _ => 99999,
             }
         );
-        if cfg!(target_os = "macos") {
-            assert!(elapsed.as_millis() < 50, "{way}: {elapsed:?}");
-        }
+        assert!(large < small * 10, "{way}: {large:?} among a hundred thousand letters, {small:?} among a thousand");
     }
 }
 

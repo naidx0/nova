@@ -302,13 +302,18 @@ impl Table {
             (wide.clamp(3, 44), all().skip(1).any(|it| !it.is_empty()) && all().skip(1).all(|it| number(it)))
         });
         let columns = columns.collect();
-        let end = |it: &mut u32, more: usize| {
-            *it += more as u32;
-            *it
-        };
-        let of_cells = rows.iter().flatten().scan(0, |at, it| Some(end(at, it.len()))).collect();
-        let of_rows = rows.iter().scan(0, |at, it| Some(end(at, it.len()))).collect();
-        Self { all: rows.iter().flatten().map(|it| &**it).collect(), cells: of_cells, rows: of_rows, columns }
+        // Each is as large as it has to be from the start: what grows and is cut off then keeps its place on a Mac.
+        let flat = || rows.iter().flatten();
+        let mut all = String::with_capacity(flat().map(String::len).sum());
+        let (mut of_cells, mut of_rows) = (Vec::with_capacity(flat().count()), Vec::with_capacity(rows.len()));
+        for row in &rows {
+            for cell in row {
+                all += cell;
+                of_cells.push(all.len() as u32);
+            }
+            of_rows.push(of_cells.len() as u32);
+        }
+        Self { all: all.into(), cells: of_cells.into(), rows: of_rows.into(), columns }
     }
 
     pub fn len(&self) -> usize {

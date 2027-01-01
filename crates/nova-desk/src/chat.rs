@@ -820,6 +820,9 @@ impl Chat {
         self.made.shrink_to_fit();
         let over = self.items.iter().rev().find(|i| is_end(i)).map_or(0, |end| end.n).min(self.stands);
         self.kept.rests(self.items.iter().take_while(|i| i.n < over));
+        // A map on a Mac keeps twice the room after a few of its rows were made anew.
+        self.slots.shrink_to_fit();
+        self.made.shrink_to_fit();
     }
 
     /// What it let go of was not all that lies before its first item.

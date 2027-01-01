@@ -1177,9 +1177,10 @@ pub mod tests {
             s.window.nova.asked.clear();
             super::super::open(&mut s.window.nova, first, "prices.md", false);
             let id = opening(&s);
-            s.run(48.0);
-            let n = &mut s.window.nova;
             let asks = |up: &&Up| matches!(up, Up::Get { get: Get::File { name, .. }, .. } if name == "prices.md");
+            // It goes out once what stood before it is on the disk.
+            s.until("it is asked for", |s| s.window.nova.asked.iter().any(|up| asks(&up)));
+            let n = &mut s.window.nova;
             let asked: Vec<_> = n.asked.iter().filter(asks).collect();
             assert!(
                 matches!(asked[..], [Up::Get { get: Get::File { thing, .. }, .. }] if *thing == first),

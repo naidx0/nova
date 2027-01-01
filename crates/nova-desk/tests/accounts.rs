@@ -277,6 +277,49 @@ fn an_answer_from_before_the_sign_out_does_not_say_that_the_old_account_is_in() 
     assert_eq!(asks(d).len(), 1, "it is asked anew, or nothing would ever say it");
 }
 
+/// The engine answers as soon as the first agent spoke, and is asked again for the others, but not for good. On a slow computer
+/// each new account began that anew, all of them counted as one, and after four nobody asked for the others any more.
+#[test]
+fn after_many_changes_of_accounts_the_agents_that_speak_later_are_still_asked_for() {
+    for looks in [false, true] {
+        let mut w = World::new(info(vec![account("", "Home", true)], ""));
+        let d = &mut w.app.desk;
+        let asks = |d: &mut nova_desk::Desk| {
+            let all = d.take().into_iter();
+            let get = |it| if let Out::Say { up: Up::Get { id, get: Get::Agents }, .. } = it { Some(id) } else { None };
+            all.filter_map(get).last()
+        };
+        // One that has not spoken yet does not say whether somebody is signed in.
+        let codex = |version: &str| AgentInfo {
+            name: "codex".into(),
+            label: "Codex".into(),
+            version: Some(version.into()),
+            signed_in: (!version.is_empty()).then_some(true),
+            ..info(vec![], "")
+        };
+        let says = |d: &mut nova_desk::Desk, id, codex| {
+            let all = vec![info(vec![account("", "Home", true)], ""), codex];
+            d.hear(&road(0), Down::Got { id, got: Ok(Got::Agents(all)) });
+        };
+        for n in 0..8 {
+            if looks {
+                d.look_again();
+            } else {
+                d.do_account(
+                    0,
+                    DoAccount::Name { agent: "claude".into(), account: "".into(), name: format!("Home {n}") },
+                );
+            }
+            let id = asks(d).unwrap();
+            says(d, id, codex(""));
+        }
+        let id = asks(d).expect("Codex has not spoken yet");
+        says(d, id, codex("1.0.0"));
+        assert_eq!(d.agents_at(0).unwrap()[1].version.as_deref(), Some("1.0.0"));
+        assert_eq!(asks(d), None, "all have spoken");
+    }
+}
+
 /// The engine of a computer can be older than this window. What it does not know it did not do.
 #[test]
 fn an_engine_that_does_not_know_a_sign_out_says_no_and_the_account_is_as_it_was() {

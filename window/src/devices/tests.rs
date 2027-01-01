@@ -830,7 +830,17 @@ fn a_yes_that_only_the_other_computer_can_give_is_led_to_and_not_given_here() {
     a.run(600.0);
     a.press(".question .pill:not(.main)");
     a.until("it is answered there", |s| s.all(".question").is_empty());
-    b.until("it goes on by itself", |s| s.all(".talk-relay").is_empty() && s.text().contains("Not now"));
+    // The answer leaves that window only with a later picture than the one that shows it: first it is on the disk.
+    let on = |s: &Screen| s.all(".talk-relay").is_empty() && s.text().contains("Not now");
+    for _ in 0..200 {
+        a.run(16.0);
+        b.run(16.0);
+        if on(&b) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    b.until("it goes on by itself", on);
 }
 
 #[test]

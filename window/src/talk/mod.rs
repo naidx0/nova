@@ -1513,7 +1513,9 @@ impl Area for Talk {
         if high < self.air && self.at_once != f64::INFINITY {
             // What is read never comes down by itself: what is new goes up into the air that the box left.
             // The end is a whole number, and by less than one pixel this would come to no end.
-            let new = doc.max_scroll(self.scroll).y - covers * self.eye.room.get() - doc.node(self.scroll).scroll.y;
+            // On its way there it stands on a part of one, and by that part it came down: here, too, it goes to the next whole one.
+            let y = (doc.node(self.scroll).scroll.y - 0.01).ceil();
+            let new = doc.max_scroll(self.scroll).y - covers * self.eye.room.get() - y;
             // The end lies on whole dots. What is less than one is nothing new, and taken away it would shake the talk.
             let new = if new < 1.0 { 0.0 } else { new };
             high = high.max(self.air - new / part);
