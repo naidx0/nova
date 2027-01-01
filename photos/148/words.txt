@@ -1,0 +1,2 @@
+Say something about one step
+Press a step of a plan before it starts, say what to change in it, and the agent gets your words, with why the plan is so under its title.
