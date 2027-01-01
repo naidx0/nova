@@ -176,18 +176,19 @@ fn what_was_added_at_one_computer_comes_to_the_other_with_one_press_and_goes_aga
     connects(&mut a, &site.link());
     let mut b = laptop(&mut a, &book, own.path());
 
-    visits(&mut b, "From Studio: 2 plugins, 2 skills, 2 extensions and 2 settings");
-    assert_eq!(line(&b).1, ["Choose", "Bring over"]);
+    visits(&mut b, "8 only on Studio, 1 different");
+    assert_eq!(line(&b).1, ["Choose", "Sync"]);
     b.press("#over-choose-0");
     b.run(500.0);
-    assert_eq!(b.says("#yes-picks + .yes-ways #yes"), "Bring over 8");
-    // All of it has no room at once, so one sees what kinds there are and opens the one that matters.
-    assert!(b.all(".yes-group-in").is_empty());
-    let many = ["2", "2", "2", "2", "0 of 1", "3"];
-    let kinds = ["Plugins", "Skills", "Extensions", "Settings", "What agents may do", "Stay there"];
+    assert_eq!(b.says("#yes-picks + .yes-ways #yes"), "Sync 9");
+    // All of it has no room at once, so one sees what kinds there are and opens the one that matters. Of two that differ one
+    // sees both.
+    assert_eq!((b.all(".yes-group-in").len(), b.each(".differs .yes-pick-name")), (1, vec!["tea".to_owned()]));
+    let many = ["1", "2", "2", "2", "2", "0 of 1", "2"];
+    let kinds = ["Different", "Plugins", "Skills", "Extensions", "Settings", "What agents may do", "Stay there"];
     assert_eq!(b.each(".yes-group-top .yes-pick-name"), kinds);
     assert_eq!(b.each(".yes-group-top .yes-many"), many);
-    kinds.iter().for_each(|it| folds(&mut b, it));
+    kinds[1..].iter().for_each(|it| folds(&mut b, it));
     let service = b.window.nova.desk.servers()[0].name.clone();
     let plugins = [pick(&service, "Sign in here afterwards", true), pick("lint", "Helps with lint.", true)];
     assert_eq!(picks(&b, "Plugins"), plugins);
@@ -208,9 +209,7 @@ fn what_was_added_at_one_computer_comes_to_the_other_with_one_press_and_goes_aga
     assert!(!b.each(".yes-group-top [role=checkbox]").iter().any(|it| it.contains("may do")));
     // Why some cannot come, for whoever wants to know.
     let stays: HashMap<_, _> = picks(&b, "Stay there").into_iter().map(|it| (it.0, (it.1, it.2))).collect();
-    for (name, why) in
-        [("till", "A key is in it: run.sh"), ("tea", "Different here"), ("Own Hat", "It came from a file")]
-    {
+    for (name, why) in [("till", "A key is in it: run.sh"), ("Own Hat", "It came from a file")] {
         assert!(stays[name].0.contains(why) && stays[name].1.is_none(), "{name}: {stays:?}");
     }
     assert!(!b.text().contains(KEY));
@@ -218,14 +217,14 @@ fn what_was_added_at_one_computer_comes_to_the_other_with_one_press_and_goes_aga
     assert!(b.window.nova.desk.plugins.is_empty() && !has(&b, "stock") && extensions::names(&b.window.nova).is_empty());
     assert_eq!((b.window.nova.desk.servers().len(), is(&b, "frame")), (1, "night".into()), "the one of the Studio");
 
-    let soup = b.one("#yes-pick-1-0");
+    let soup = b.one("#yes-pick-2-0");
     b.window.ui.scroll_into_view(soup, ScrollBlock::Nearest);
     b.run(200.0);
     b.press_with(soup, PointerButton::Primary);
     b.press("#yes");
-    b.until("all of it", |s| line(s).0.contains("came over"));
+    b.until("all of it", |s| line(s).0.contains("came from"));
     b.run(400.0);
-    let says = "From Studio: 6 came over. Vimium did not. Its maker took Vimium back.";
+    let says = "6 came from Studio. Vimium did not. Its maker took Vimium back.";
     assert_eq!(line(&b), (says.into(), vec!["Look again".into()]));
     b.until("the plugin", |s| s.window.nova.desk.plugins.len() == 1);
     assert!(has(&b, "stock") && !has(&b, "soup") && !has(&b, "till"));
@@ -242,7 +241,7 @@ fn what_was_added_at_one_computer_comes_to_the_other_with_one_press_and_goes_aga
     // Away again with one press, from the page of that computer.
     b.press("[id^=computer-]");
     b.run(600.0);
-    assert_eq!(b.says("#its-back"), "Take back 6");
+    assert_eq!(b.says("#its-back"), "Undo 6");
     b.press("#its-back");
     let gone = |s: &Screen| s.window.nova.desk.plugins.is_empty() && !has(s, "stock") && s.all("#its-back").is_empty();
     b.until("nothing of it", gone);
@@ -287,7 +286,7 @@ fn what_one_leaves_is_not_offered_again_and_can_still_be_chosen() {
     assert!(has(&b, "soup") && !has(&b, "stock"));
     b.run(600.0);
     // The press after that takes it back. The second one of a quick double press does not.
-    assert_eq!(line(&b).1, ["Take back"]);
+    assert_eq!(line(&b).1, ["Undo"]);
     b.press("#over-0");
     b.until("it is gone", |s| !has(s, "soup") && line(s).0.is_empty());
     b.run(600.0);
@@ -587,7 +586,7 @@ fn a_computer_that_takes_the_pairing_back_gives_nothing_more() {
     let (book, own) = (MemoryLookup::new(), tempfile::tempdir().unwrap());
     let mut a = studio(&book, own.path());
     let mut b = laptop(&mut a, &book, own.path());
-    visits(&mut b, "From Studio: 1 plugin, 2 skills, 2 extensions and 2 settings");
+    visits(&mut b, "7 only on Studio, 1 different");
     a.until("the row of the other one", |s| !s.all("[id^=phone-]").is_empty());
     for what in ["[id^=phone-]", "[data-does=remove]", "[data-does=remove]"] {
         a.window.ui.scroll_into_view(a.all(what)[0], ScrollBlock::Center);
@@ -599,7 +598,7 @@ fn a_computer_that_takes_the_pairing_back_gives_nothing_more() {
     if !b.all("#over-0").is_empty() {
         b.press("#over-0");
     }
-    b.until("an answer", |s| !line(s).0.contains("come in") && !line(s).1.contains(&"Bring over".to_owned()));
+    b.until("an answer", |s| !line(s).0.contains(" sync") && !line(s).1.contains(&"Sync".to_owned()));
     assert!(!has(&b, "stock") && b.window.nova.desk.plugins.is_empty());
 }
 
@@ -619,7 +618,7 @@ fn pictures_of_what_comes_from_another_computer() {
     };
     let comes = |s: &mut Screen| {
         s.press("#connections");
-        s.until("what the Studio has", |s| line(s).0.contains("2 skills"));
+        s.until("what the Studio has", |s| line(s).0.contains("only on Studio"));
         s.run(600.0);
     };
     for look in ["night", "black"] {
@@ -650,7 +649,7 @@ fn pictures_of_what_comes_from_another_computer() {
     }
     comes(&mut b);
     b.press("#over-0");
-    b.until("all of it", |s| line(s).0.contains("came over"));
+    b.until("all of it", |s| line(s).0.contains("came from"));
     b.until("the plugin", |s| s.window.nova.desk.plugins.len() == 1);
     b.shots("alike-3-came", &SIZES, 400.0);
     wide(&mut b);

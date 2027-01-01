@@ -307,7 +307,7 @@ impl Next {
             Self::Bring => "Bring over",
             Self::Sync => "Sync",
             Self::Cancel => "Cancel",
-            Self::Back => "Take back",
+            Self::Back => "Undo",
             Self::Again => "Look again",
         }
     }
