@@ -390,6 +390,8 @@ pub struct Talk {
     pressed: Option<(NodeId, f32, f32)>,
     /// The row of the line that was pressed last. It can be drawn anew, and is the same one all the same.
     line_row: Option<RowId>,
+    /// That row goes from where its line stood: how far down in it that is can be another then.
+    by_line: Option<RowId>,
     /// Until then the line that was shut gets lower, and what it leaves free under the talk stays free: else all would come down,
     /// and the line would go from under the pointer.
     shuts: f64,
@@ -642,6 +644,17 @@ impl Talk {
         let most = doc.max_scroll(self.scroll).y;
         let lacks = doc.offset_in(self.end, self.scroll).y + doc.box_size(self.end).h - doc.box_size(self.scroll).h;
         if most > 0.0 { most } else { lacks.min(0.0) }
+    }
+
+    /// How high a row is that changed the list knows a picture later, and the row itself at once. What stands under it, as this row,
+    /// is elsewhere then. `row`: one that is in sight, and of those over it only the ones in sight count.
+    fn is_late(&self, doc: &Document, row: NodeId) -> bool {
+        let top = doc.offset_in(self.scroll, doc.root()).y;
+        let all = self.lines(doc);
+        let over = all.iter().position(|it| it.1 == row).unwrap_or(0);
+        all[..=over.min(all.len().saturating_sub(1))]
+            .windows(2)
+            .any(|two| two[0].2 + two[0].3 > top && (two[1].2 - two[0].2 - two[0].3).abs() > 0.5)
     }
 
     fn lines(&self, doc: &Document) -> Vec<Row> {
@@ -1125,6 +1138,7 @@ impl Area for Talk {
             let high = doc.rect(line.0).raw().h;
             (self.pressed, self.at_once, self.softly) = (Some((line.0, line.1, high)), nova.clock, nova.clock + SOON);
             self.line_row = doc.closest(line.0, ".talk-row").and_then(|it| rows::line_of(doc, it)).map(|it| it.0);
+            self.by_line = self.line_row.filter(|_| !did.is_some_and(|it| it.leaves));
             // A key opens without movement, but a card is answered by key as by hand.
             let still =
                 crate::pace::at_once(doc) || doc.has_class(doc.root(), "by-key") && !did.is_some_and(|it| it.leaves);
@@ -1602,7 +1616,10 @@ impl Area for Talk {
         };
         self.pressed = self.pressed.filter(|it| doc.is_attached(it.0) && nova.clock - self.at_once < UNROLLED);
         if let Some((line, stood, high)) = self.pressed {
-            let now = doc.rect(line).raw();
+            let row = doc.closest(line, ".talk-row");
+            // Where it ends, also while its row is on its way there.
+            let mut now = doc.rect(line).raw();
+            now.y -= row.map_or(0.0, |it| crate::glide::off(doc, it).y);
             // What it opens comes under it, however high that is, also when it is a part of what is held here. It goes up only when
             // not one line of that would be in sight, and then until there are three.
             // What proves work stands at the very end, where nobody would see it open: that comes up as a whole. So does a card,
@@ -1626,8 +1643,14 @@ impl Area for Talk {
             }
             self.eye.y.set(y.clamp(0.0, doc.max_scroll(self.scroll).y));
             doc.set_scroll(self.scroll, 0.0, self.eye.y.get());
-            // How high it is what it opened is known to the list in the next picture.
-            if y > self.eye.y.get() + 0.5 {
+            if let Some((id, row)) = self.by_line.take().zip(row)
+                && let Some(it) = self.lines.iter_mut().find(|it| it.0 == id)
+            {
+                it.2 = stood - (doc.rect(line).raw().y - doc.rect(row).raw().y);
+            }
+            // How high it is what it opened is known to the list in the next picture, and so is what changed over it: a step that
+            // one opened stays there as a row of its own when its line is shut.
+            if y > self.eye.y.get() + 0.5 || row.is_some_and(|it| self.is_late(doc, it)) {
                 doc.wake_at(doc.now);
             } else {
                 self.pressed = None;
