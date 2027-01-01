@@ -261,6 +261,13 @@ impl Screen {
         renderer.take_gpu_times().last().copied().unwrap_or_default()
     }
 
+    /// How wide and high the picture is that the kit keeps of this part of the window, in points.
+    pub fn drawn_at(&self, node: NodeId) -> [f32; 2] {
+        let id = self.window.ui.fragment_roots().into_iter().find(|it| it.0 == node).expect("a part drawn by itself").1;
+        let all = self.draws.as_ref().expect("a picture").1.memory(usize::MAX).largest;
+        all.iter().find(|it| it.id == id).expect("its picture").px.map(|it| it as f32 / self.window.ui.scale)
+    }
+
     /// What the pretend agent was told.
     pub fn log(&self) -> String {
         std::fs::read_to_string(self.data.path().join("pretend.log")).unwrap_or_default()
