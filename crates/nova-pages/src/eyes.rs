@@ -206,6 +206,23 @@ mod tests {
         assert_eq!(page.in_ms(900), (0, 0), "the person has it");
     }
 
+    /// A page that loads again keeps its thread, and one that goes for good has none that would hold it for a day.
+    #[test]
+    fn a_page_that_goes_for_good_leaves_nobody_who_looks() {
+        let page = Page::new();
+        page.in_ms(700);
+        page.shared.note(|board| (board.open, board.loading) = (false, true));
+        page.in_ms(400);
+        page.shared.note(|board| (board.open, board.loading) = (true, false));
+        page.in_ms(700);
+        page.changes();
+        assert_eq!(page.in_ms(900).0, 1, "it is there again");
+        let held = Arc::strong_count(&page.shared);
+        page.shared.note(Board::unwatched);
+        page.in_ms(300);
+        assert!(held > 1 && Arc::strong_count(&page.shared) == 1, "{held} held it");
+    }
+
     /// A drawing that stands still could move at any time, and nobody can say so. It is looked at some times and then left.
     #[test]
     fn what_goes_on_out_of_sight_wakes_nobody_for_long() {

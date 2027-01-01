@@ -236,6 +236,11 @@ impl Board {
         run == self.run && self.cut.is_none() || self.is_eyes(run)
     }
 
+    /// It goes for good. Nobody can say any more that they stopped looking, so whoever looks for them ends here.
+    pub fn unwatched(&mut self) {
+        (self.followed, self.rested, self.eyes) = (false, false, 0);
+    }
+
     fn is_eyes(&self, run: u64) -> bool {
         run != 0 && run == self.eyes
     }
