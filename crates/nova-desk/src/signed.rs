@@ -268,6 +268,11 @@ impl Desk {
         self.agents_at(h).into_iter().flatten().any(|it| it.name == *name && it.can.signs_out)
     }
 
+    /// What they are asked before that. `name`: as people call it, or "everything".
+    pub fn asks_sign_out(&self, name: &str, _on: &[usize]) -> String {
+        format!("Sign out of {name}?")
+    }
+
     /// The person signs out of this on these computers. Each does it as soon as it has heard it.
     pub fn sign_out(&mut self, what: &What, on: &[usize]) {
         let outs = self.outs();

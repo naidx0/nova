@@ -144,7 +144,7 @@ pub fn signs_out(nova: &mut Nova, at: usize, agent: &str, command: &str) {
     };
     let ask = Ask {
         sign,
-        title: format!("Sign out of {label}?"),
+        title: nova.desk.asks_sign_out(&label, &[at]),
         line: format!("Also {reaches}"),
         yes: "Sign out",
         does: Box::new(does),

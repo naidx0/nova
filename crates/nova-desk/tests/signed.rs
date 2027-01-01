@@ -455,6 +455,25 @@ fn a_word_names_a_thing_as_it_is_called_there() {
     );
 }
 
+/// The question stands alone in front of everything, so it says of what and where.
+#[test]
+fn whoever_is_asked_reads_what_they_sign_out_of_and_on_which_computers() {
+    let mut it = All::new(3);
+    it.rest();
+    for (name, on, asks) in [
+        ("Shop", &[MAC][..], "Sign out of Shop on Mac?"),
+        ("Shop", &[MAC, ATTIC], "Sign out of Shop on Mac and Attic?"),
+        ("Claude Code", &[STUDIO], "Sign out of Claude Code on Studio?"),
+        ("everything", &[MAC, STUDIO, ATTIC], "Sign out of everything on all your computers?"),
+    ] {
+        assert_eq!(it.app.desk.asks_sign_out(name, on), asks);
+    }
+    // Who has one computer hears its name all the same.
+    let mut one = All::new(1);
+    one.rest();
+    assert_eq!(one.app.desk.asks_sign_out("everything", &[MAC]), "Sign out of everything on Mac?");
+}
+
 /// An older Nova says nothing of its websites and does not know these words. It hears them when it is a newer one.
 #[test]
 fn an_older_nova_hears_it_once_it_is_a_newer_one() {
