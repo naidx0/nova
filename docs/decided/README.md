@@ -3,6 +3,66 @@
 In their own words. This stands above DESIGN.md, a session's own judgment and a reader's finding. Who builds something that one sees reads it first,
 and names the number in the commit. Only a new word of the owner changes a line here. Green marks what was liked, red what was not.
 
+## 196. Themes: Grok Build's look for work, Aside's for the browser
+
+**Liked**, 1 January 2027. Other apps, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8292980358)
+
+> I like the XAI Grok theme […] and the Aside AI browser theme. The [Grok] build, the [Grok] bot, or just general coding work stuff like that. It looks pretty clean and it's a pretty safe checkpoint. Then Aside AI for the browser feel stuff like that.
+
+**So:** Both are drawn beside what Nova looks like today, in the same window with the same content: Grok Build for sessions, steps and plans, Aside for pages, tabs and the address line. Only what they pick is built. No colour or letter of others is taken over as it is.
+
+**Where it stands:** Drawings after the other pieces of 0.0.15
+
+## 195. What lies over a page or a picture in a session can always be read
+
+**Not like this**, 1 January 2027. The list of helpers over a page that an agent made, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8292980358)
+
+> Some stuff back there in the background looks a little weird and off. […] See the kind of weird blur sometimes of the field and stuff above the card.
+
+**So:** Whatever opens over a live page or a picture has its glass from its first moment, in all four looks. Over the box everything fades, and no upright edge is seen at its sides (156).
+
+**Where it stands:** Being built for 0.0.15, [#755](https://github.com/naidx0/nova/issues/755), part 6
+
+## 194. The computer that one sits at comes first, and the foot shows the one that one looks at
+
+**Not like this**, 1 January 2027. A new tab on the second computer, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8292980358)
+
+> It wants me to choose MacBook first. […] The footer shows MacBook statistics in terms of disk space, etc., when I'm in the browser or on my desktop, right? It's pulling up and showing the wrong information on that end.
+
+**So:** A new tab begins at the computer that it is opened on. The name, the disk and the memory at the foot are always those of the computer that the tab belongs to, also for a page.
+
+**Where it stands:** Being built for 0.0.15
+
+## 193. A question can be put aside, and nothing is sent by it
+
+**Not like this**, 1 January 2027. The card with several questions, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8292980358)
+
+> The pop-up is pretty good but I want to be able to minimize this question pop-up. I'm going to click "Not Now" but it just sends a "Not Now" message in the chat, which doesn't make any sense.
+
+**So:** "Minimize" makes one line over the box out of it, with what was picked kept, and a click opens it again. It is no yes and no no. "Not now" is gone there. One way for a question, a card, a permission and a plan. It goes on from 55 and 90.
+
+**Where it stands:** Being built for 0.0.15, #755, part 6
+
+## 192. Groups in the list can be dragged into another order
+
+**Asked for**, 1 January 2027. [Their words](https://github.com/naidx0/nova/issues/753#issuecomment-8292607398)
+
+> make sure people can also drag and organize groups on the side rail
+
+**So:** The head of a group is taken and put elsewhere, by hand and with the keys, and the order is the same in every window.
+
+**Where it stands:** Being built for 0.0.15
+
+## 191. A long line stays inside its column
+
+**Not like this**, 1 January 2027. The line for all steps of a helper, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8292607398)
+
+> subagent sometimes too long, fix, it goes beyond boundaries
+
+**So:** It fades at the edge of its column, and the arrow and what failed stay in sight. In one line for many steps a site says its name and never its address.
+
+**Where it stands:** Built, comes with 0.0.15
+
 ## 190. What they like, and it stays
 
 **Liked**, 1 January 2027. The page with what is new in 0.0.13 and 0.0.14, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8291068530)
@@ -53,15 +113,19 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 **Where it stands:** Being built for 0.0.15
 
-## 185. The view of helpers, second round: Crews as its base, and nothing said twice
+## 185. The view of helpers, third round: a card that opens into a table
 
 **Decided**, 1 January 2027. Four drawings of the view of helpers, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8291252205)
 
 > Crews: "this is nice. This is a cool idea. […] I like mostly that the page is also very nice and improves." […] Out and back: "looks horrible". […] "a little bit repetitive. We don't want that repetitive". […] Look up the Grok Build. […] Find something nice.
 
-**So:** Crews goes on, with the page of Tracks and the talk of Who and when. Out and back is gone. Nothing stands there twice. Before the next drawings one looks at how Grok Build does it. It goes on from 173.
+And of the second round, [their words](https://github.com/naidx0/nova/issues/753#issuecomment-8292980358):
 
-**Where it stands:** Second round of drawings
+> When it's running it looks okay. You have a mission and you have your subagents in line. Also a nice card. […] Doesn't show the intuitive high level of what computer. […] the table format's a little bit cleaner. I like the expandable card but it should probably expand to the table format. […] all these things look like you can interact with them with the arrows but you can't.
+
+**So:** While helpers run there is one card with the task and its helpers in line. It opens into a table in which one sees at once which computer each one runs on. Nothing stands there twice, and what has an arrow opens. It goes on from 173.
+
+**Where it stands:** Third round of drawings, nothing is built before they say yes
 
 ## 184. What an agent made is a card that one presses
 
@@ -125,11 +189,13 @@ and names the number in the commit. Only a new word of the owner changes a line 
 
 ## 178. A helper has the icon of its provider, and several are stacked
 
-**Decided**, 1 January 2027. [Their words](https://github.com/naidx0/nova/issues/753#issuecomment-8291068530), and [once more](https://github.com/naidx0/nova/issues/753#issuecomment-8291252205)
+**Decided**, 1 January 2027. [Their words](https://github.com/naidx0/nova/issues/753#issuecomment-8291068530), [once more](https://github.com/naidx0/nova/issues/753#issuecomment-8291252205), and [the newest](https://github.com/naidx0/nova/issues/753#issuecomment-8292980358)
 
 > I think we should have the provider icons instead of our little hexagon guys. […] Make sure we can stack icons as well and show icons in the list in the sidebar. That's really important. […] you see the 8 done, for example, on Tracks, side by side by side. It looks ugly.
 
-**So:** No coloured cell for a helper any more. Its real icon says who it is, a small mark at its foot says when something happened. Several overlap, and from four on it is two and "+2" (118).
+> The hexagons around the logos, I don't love at all. […] I don't like one ink probably. […] If we can have just the icon instead of the hexagon, just the icon, and some type of status emoji or status thing. We have the moon icon for sleeping devices. We can have a little icon as well depending on the state. […] With color I think it looks okay. Also a bit much sometimes but I think it's better than without in my opinion. […] I'm not positive on that
+
+**So:** Only the maker's logo, in its own colours, also when it is done: no cell, no circle and no ground around it. At its corner a small sign says the state: works, waits, stopped, failed, done, asleep. Several overlap, three at most, and from four on it is two and "+2" (118). Whether there is colour stands in one place, as they are not sure of it.
 
 **Where it stands:** Being built for 0.0.15, #755, part 2
 
