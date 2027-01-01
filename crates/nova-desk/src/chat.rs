@@ -766,7 +766,10 @@ impl Chat {
         };
         let most = self.items.iter().take(most).position(waits).unwrap_or(most);
         let last = |is: fn(&Item) -> bool| self.items.iter().rposition(is);
+        // Who read further up finds their line in the first picture when they come back, with some rows over it.
+        let read = self.reads_where().flatten().and_then(|(id, _)| self.place(id)).map(|at| at.saturating_sub(20));
         let spoken_of = [
+            read,
             self.wish().and_then(|it| self.place(it.id)),
             last(|i| matches!(&i.body, Body::Said(it) if it.by == Who::Me)),
             last(|i| matches!(i.body, Body::Words { done: true, .. })),
