@@ -2284,6 +2284,100 @@ fn forms(s: &mut Screen, names: &[&str]) {
     says(s, News::SignIn(Some(Form { origin: DOOR.into(), names: names.iter().map(|n| (*n).to_owned()).collect() })));
 }
 
+/// The site threw the person out: what says that they are in is gone.
+fn thrown_out(s: &mut Screen) {
+    let all = &mut web(&mut s.window.nova).signed.all;
+    all.iter_mut().find(|it| it.site == "shop.example").unwrap().signed = false;
+    says(s, News::Loaded { ok: true });
+    s.run(300.0);
+}
+
+fn went(s: &Screen) -> Vec<String> {
+    super::did(&s.window.nova).iter().filter(|it| it.1.starts_with("go ")).map(|it| it.1.clone()).collect()
+}
+
+/// "The UX isn't that easy as well for relogging into websites." One heard of it only in Connections.
+#[test]
+fn a_site_that_wants_a_new_sign_in_says_so_on_its_page_and_in_its_tab_and_one_press_leads_there() {
+    const AGAIN: &str = ".page-sign [aria-label='Sign in again to shop.example']";
+    let mut s = Screen::new();
+    page(&mut s);
+    says(&mut s, News::Address("https://www.shop.example/login".into()));
+    forms(&mut s, &[]);
+    signed(&mut s);
+    says(&mut s, News::Loading);
+    says(&mut s, News::Address("https://www.shop.example/orders".into()));
+    came(&mut s, "Orders");
+    assert!(s.all(AGAIN).is_empty() && s.all(".tab-out").is_empty(), "one is in");
+    thrown_out(&mut s);
+    assert!(s.says(".page-sign").contains("You are signed out of shop.example"), "{}", s.says(".page-sign"));
+    assert_eq!(s.all(".tab-out").len(), 1);
+    s.press(AGAIN);
+    assert_eq!(went(&s), ["go https://www.shop.example/login"], "where its form stood");
+    // The form is there, and the one sign-in that is kept goes in with the same press.
+    says(&mut s, News::Loading);
+    says(&mut s, News::Address("https://www.shop.example/login".into()));
+    came(&mut s, "Sign in");
+    forms(&mut s, &["ada"]);
+    assert_eq!(super::did(&s.window.nova).last().unwrap().1, "fill ada");
+    assert!(s.all(".page-sign").is_empty(), "nothing to press while it goes in");
+    signed(&mut s);
+    s.run(300.0);
+    assert!(s.all(AGAIN).is_empty() && s.all(".tab-out").is_empty(), "it goes by itself");
+}
+
+#[test]
+fn with_two_sign_ins_one_chooses_and_without_one_the_form_is_enough() {
+    let out = || {
+        let mut s = Screen::new();
+        page(&mut s);
+        says(&mut s, News::Address("https://www.shop.example/orders".into()));
+        signed(&mut s);
+        thrown_out(&mut s);
+        s.press(".page-sign [aria-label^='Sign in again']");
+        says(&mut s, News::Loading);
+        says(&mut s, News::Address("https://www.shop.example/home".into()));
+        came(&mut s, "Sign in");
+        s
+    };
+    let fills = |s: &Screen| super::did(&s.window.nova).iter().filter(|it| it.1.starts_with("fill")).count();
+    let mut s = out();
+    forms(&mut s, &["ada", "bob"]);
+    assert_eq!((fills(&s), s.all(".page-sign [aria-label^='Sign in as']").len()), (0, 2));
+    let mut s = out();
+    forms(&mut s, &[]);
+    assert_eq!((fills(&s), s.all(".page-sign").len()), (0, 0));
+}
+
+/// Who wants to be out there is not asked at each page, and the next sign-in begins anew.
+#[test]
+fn who_stays_signed_out_says_so_once() {
+    let mut s = Screen::new();
+    let thing = page(&mut s);
+    says(&mut s, News::Address("https://www.shop.example/orders".into()));
+    signed(&mut s);
+    thrown_out(&mut s);
+    s.press(".page-sign [aria-label='Not now']");
+    says(&mut s, News::Loading);
+    came(&mut s, "Orders");
+    s.run(300.0);
+    assert!(s.all(".page-sign").is_empty() && s.all(".tab-out").is_empty());
+    signed(&mut s);
+    thrown_out(&mut s);
+    assert_eq!(s.all(".page-sign").len(), 1);
+    // Signed out in Nova itself, and a page of an agent.
+    signed(&mut s);
+    super::signed::signs_out(&mut s.window.nova, "shop.example");
+    says(&mut s, News::Loading);
+    came(&mut s, "Orders");
+    assert!(s.all(".page-sign").is_empty(), "they pressed that");
+    signed(&mut s);
+    thrown_out(&mut s);
+    is_numbered(&mut s, thing).held = Holder::Agent(uuid::Uuid::nil());
+    says(&mut s, News::Title("Orders".into()));
+    assert!(s.all(".page-sign").is_empty());
+}
+
 #[test]
 fn a_sign_in_is_offered_once_and_no_is_no() {
     let mut s = Screen::new();

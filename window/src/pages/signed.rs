@@ -974,6 +974,12 @@ pub(super) fn forget(nova: &mut Nova, door: &str, name: &str) {
     changed(nova);
 }
 
+/// The same for a test, which has no row to press.
+#[cfg(test)]
+pub(super) fn signs_out(nova: &mut Nova, site: &str) {
+    sign_out(nova, site);
+}
+
 fn sign_out(nova: &mut Nova, site: &str) {
     #[cfg(target_os = "macos")]
     super::sign_ins::is_theirs(site);
