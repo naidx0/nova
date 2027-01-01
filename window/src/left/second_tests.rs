@@ -3,7 +3,8 @@
 use nova_desk::{HERE, Lines};
 use nova_model::computer::Kind as Made;
 use nova_model::{
-    Down, Host, HostId, Kind, Mark, PROTOCOL, Row, StartId, Thing, ThingId, Work, Workspace, WorkspaceId,
+    Down, Elsewhere, Host, HostId, Kind, Leaving, Mark, PROTOCOL, Row, StartId, Thing, ThingId, Work, Workspace,
+    WorkspaceId,
 };
 
 use stencil_ui::css::Property;
@@ -283,6 +284,46 @@ fn where_one_chooses_no_project_is_home_too() {
     s.run(200.0);
     assert!(s.each(".folder-where").iter().any(|it| it == "Nova's own folder"), "{:?}", s.each(".folder-where"));
     assert!(!s.text().contains("No project"), "{}", s.text());
+}
+
+/// A second computer that looks the same goes too. The question has the line, and the name of its computer is on the card.
+#[test]
+fn a_question_keeps_its_line_when_two_computers_that_look_the_same_are_away() {
+    let mut s = a_list(false);
+    let name = "Letter to all customers";
+    turns(&mut s, name, Mark::Asks, LONG);
+    goes(&mut s, false);
+    let stood = s.rect(row(&s, name))[3];
+    assert!(stood > 58.0, "{stood}");
+    let now = crate::nova::now();
+    s.window.nova.act(|d| {
+        let (id, system, version) = (HostId::new(), "windows".into(), "1".into());
+        let host = Host { id, name: "Attic".into(), system, laptop: false, made: Some(Made::Desktop), version };
+        d.link("ssh:attic");
+        d.hear("ssh:attic", Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+        d.hear("ssh:attic", Down::Rows { rev: 1, rows: vec![], anew: true });
+        d.hear("ssh:attic", Down::Bye { words: nova_model::AWAY.into() });
+        d.time(now);
+    });
+    s.run(500.0);
+    assert!(words(&s, "Family tree", ".far-name")[0].contains("Desktop"), "both are away and look the same");
+    assert_eq!((words(&s, name, ".asks-whole"), s.rect(row(&s, name))[3]), (vec![LONG.to_owned()], stood));
+    assert_eq!(s.window.ui.query_all_in(row(&s, name), ".gone-is").unwrap().len(), 1, "its sign is still there");
+}
+
+/// Nobody read its answer yet, and then it went on at the other computer.
+#[test]
+fn one_that_went_on_elsewhere_says_where_also_while_nobody_read_it() {
+    let mut s = a_list(false);
+    let name = "Prices for the summer";
+    let mut it = s.window.nova.desk.things().find(|it| it.name == name).unwrap().clone();
+    let (id, system, version) = (s.window.nova.desk.host_on(ROAD).unwrap(), "windows".into(), "1".into());
+    let host = Host { id, name: "Desktop".into(), system, laptop: false, made: Some(Made::Desktop), version };
+    it.elsewhere = Some(Box::new(Elsewhere { host, nick: None, thing: ThingId::new(), way: Leaving::Went }));
+    it.rev += 1;
+    s.window.nova.act(|d| d.hear(HERE, Down::Rows { rev: it.rev, rows: vec![Row::Thing(it)], anew: false }));
+    s.run(500.0);
+    assert_eq!(words(&s, name, ".works-in"), ["Went on at Desktop"]);
 }
 
 /// One more, who helps this one.
