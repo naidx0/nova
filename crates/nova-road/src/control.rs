@@ -101,6 +101,18 @@ async fn read<T: DeserializeOwned>(stream: &mut dyn Stream) -> io::Result<T> {
     Ok(value)
 }
 
+/// The words of an open code, and the line to the engine that keeps them good.
+pub struct Shown {
+    text: Zeroizing<String>,
+    _line: Box<dyn Stream>,
+}
+
+impl Shown {
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
+
 /// A local handle, safe to clone into another window or runtime. The engine owns the keys.
 #[derive(Clone)]
 pub struct Control(Local);
@@ -158,6 +170,11 @@ impl Control {
             }
         };
         Ok((Invitation { link, digits }, hears))
+    }
+
+    /// Four words that lead to the link of the code that is open now. They are good as long as this is kept.
+    pub async fn words(&self) -> io::Result<Shown> {
+        Err(io::ErrorKind::Unsupported.into())
     }
 
     pub async fn cancel(&self) -> io::Result<()> {

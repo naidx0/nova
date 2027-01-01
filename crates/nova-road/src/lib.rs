@@ -33,7 +33,7 @@ pub use words::{MANY, NoWords, Words};
 #[cfg(not(target_arch = "wasm32"))]
 mod control;
 #[cfg(not(target_arch = "wasm32"))]
-pub use control::{Control, host, host_by, host_relayed};
+pub use control::{Control, Shown, host, host_by, host_relayed};
 
 #[cfg(any(test, target_arch = "wasm32"))]
 mod browser;
