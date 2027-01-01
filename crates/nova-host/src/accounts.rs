@@ -566,7 +566,6 @@ impl Host {
     /// began with them has the next message.
     fn another_is_in(self: &Arc<Self>, core: &mut crate::Core, key: &str) {
         core.forget_plan(key);
-        self.swarm.another_account(key);
         let all: Vec<_> = core.workers.keys().copied().collect();
         for id in all {
             let spoke = core.store.write(Keep::Soon, |w| Ok(w.talk(id, key)? != (None, 0)));
@@ -575,6 +574,8 @@ impl Host {
                 self.order(core, id, crate::turn::Order::SignedOut(key.into()));
             }
         }
+        // Whoever waits at that limit goes on now, and not with a program of the one before.
+        self.swarm.another_account(key);
         // One that waits in a new tab has no talk yet.
         let name = of_account(key).0;
         if let Some(window) = core.soon.as_ref().filter(|(_, it)| it.pick.agent == name).map(|it| it.0) {
