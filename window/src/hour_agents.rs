@@ -306,7 +306,7 @@ fn hour(wide: f32, high: f32) {
     h.press_says(".pane.on button", "in 1 file");
     h.step("08-its-lines");
     h.presses(".pane.on, .changes");
-    h.press_says(".pane.on button", "photos.ts");
+    h.press_says(".pane.on button", "photos.ts+");
     h.step("08b-beside");
     h.presses("body");
     h.press_says("button", "Commit");
@@ -450,7 +450,7 @@ fn hour(wide: f32, high: f32) {
     h.step("43-what-it-did");
     h.press_says(".pane.on button", "in 2 files");
     h.step("44-the-lines");
-    h.press_says(".pane.on button", "pay.ts");
+    h.press_says(".pane.on button", "pay.ts+");
     h.step("45-take-back");
     h.presses("body");
     h.press_says("button", "Commit");
