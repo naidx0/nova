@@ -1634,6 +1634,26 @@ async fn a_session_at_its_limit_says_when_it_goes_on() {
     assert!(row["stands"].as_str().unwrap().contains(':'), "{row}");
 }
 
+/// It goes on by itself when its plan opens, and on the phone one can say no to that as well.
+#[tokio::test]
+async fn what_goes_on_by_itself_says_so_on_the_phone_and_can_be_told_not_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut win = Window::new(dir.path(), Saved::new(), 1);
+    win.until("the first list", |v| v["reach"] == "Here").await;
+    win.press(json!({"action":"new"}));
+    let thread = win.screen()["current"].clone();
+    win.press(json!({"action":"edit","thread":thread,"text":"say I begin\nlimit 95"}));
+    win.press(json!({"action":"send","thread":thread}));
+    win.desk.time(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64);
+    let says = |v: &Value| v["later"][1].as_str().unwrap_or_default().to_owned();
+    let view = win.until("when it goes on", |v| says(v).starts_with("It goes on by itself ")).await;
+    assert_eq!((&view["later"][2], &view["inbox"]["count"][0]), (&json!("Do not"), &json!(0)), "nobody is asked");
+    win.press(json!({"action":"stays","thread":thread,"decision":view["later"][0]}));
+    let view = win.until("it asks", |v| v["inbox"]["count"][0] == 1).await;
+    assert_eq!(view["later"], Value::Null);
+}
+
 /// A session whose next message waits for its plan, and all that the phone shows then.
 async fn at_its_limit(win: &mut Window) -> (Value, Value) {
     win.until("the first list", |v| v["reach"] == "Here").await;

@@ -189,6 +189,8 @@ async fn nothing_changes_the_account_at_a_limit_but_a_press() {
     let mut w = Window::open(at);
     second(&mut w, at, "2").await;
     let (one, other) = (w.thread_with(pick()).await, w.thread_with(pick()).await);
+    // Who wants to be asked. Else it would go on by itself then, with this account.
+    w.ok(Act::Resumes { id: w.nova.unwrap(), on: false }).await;
     w.say(one, "say One\nlimit 60").await;
     w.until("at its limit", |w| w.things[&one].limit.is_some()).await;
     w.until("a card", |w| w.decisions.iter().any(|it| it.source == "trouble" && it.state == Decided::Open)).await;

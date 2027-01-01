@@ -171,6 +171,7 @@ impl Sending {
                     | Act::Panels { .. }
                     | Act::Board { .. }
                     | Act::Names { .. }
+                    | Act::Resumes { .. }
                     | Act::Renews { .. }
                     | Act::Browses { .. }
                     | Act::AgentMay { .. }
@@ -323,6 +324,7 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Panels { panels, .. }, Row::Thing(thing)) => thing.panels = Some(panels.clone()),
         (Act::Board { board, .. }, Row::Thing(thing)) => thing.board = Some(*board),
         (Act::Names { on, .. }, Row::Thing(thing)) => thing.unnamed = !on,
+        (Act::Resumes { on, .. }, Row::Thing(thing)) => thing.stays = !on,
         (Act::Renews { on, .. }, Row::Thing(thing)) => thing.renews = *on,
         (Act::Browses { by, .. }, Row::Thing(thing)) => thing.browser = *by,
         (Act::Nick { nick, .. }, Row::Thing(thing)) => thing.nick = (!nick.is_empty()).then(|| nick.clone()),
