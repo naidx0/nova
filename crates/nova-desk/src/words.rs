@@ -157,7 +157,7 @@ pub const ALLOW_LASTING: &str = "Always allow this, in every session";
 pub const ALLOW_THEIRS: &str = "Always, by its program's own rules";
 pub const DISALLOW: &str = "Take back what is always allowed";
 pub const DENY: &str = "Do not allow";
-/// Each of them says yes by itself to what an agent wants to do.
+/// Each of them says yes by itself to what an agent wants to do, but for "do", which needs one more.
 pub(crate) const YES: [&str; 10] = ["yes", "y", "yeah", "ok", "okay", "sure", "allow", "go", "do", "run"];
 /// They may stand beside one that does.
 pub(crate) const WITH_YES: [&str; 3] = ["ahead", "it", "please"];
