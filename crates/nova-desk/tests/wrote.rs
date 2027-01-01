@@ -188,7 +188,10 @@ fn a_letter_does_not_say_of_a_computer_that_only_does_not_answer_that_it_is_away
     assert_eq!(says(&w), "Laptop is not answering");
     w.app.link_anew(&mut w.all, LAPTOP);
     w.rest();
-    w.after(6_000);
+    goes_on(&mut w, 1_000);
+    assert_eq!(says(&w), "", "it is there again");
+    goes_on(&mut w, 10_000);
+    w.rest();
     assert_eq!(says(&w), "");
     assert_eq!(w.all[LAPTOP].wrote.as_ref().unwrap()[0].says.text, "Page four is right.", "it is kept there");
 }

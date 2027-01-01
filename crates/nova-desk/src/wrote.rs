@@ -194,10 +194,14 @@ impl Desk {
         Some(id)
     }
 
-    /// Why it cannot go to its computer now. Of one to which a line is made nobody knows that it is away.
+    /// Why it cannot go to its computer now, and nothing when it can. Of one to which a line is made nobody knows that it is away.
     fn keeps_letter_here(&self, on: HostId) -> String {
         let Some(h) = self.came_at(on) else { return words::COMPUTER_AWAY.into() };
-        self.absent(h).map_or_else(|| words::connects(&self.nick(h)), |it| it.says())
+        match self.absent(h) {
+            Some(it) => it.says(),
+            None if self.hosts[h].reach == Reach::Here => String::new(),
+            None => words::connects(&self.nick(h)),
+        }
     }
 
     fn asks_letter(&mut self, id: Uuid, did: Did) {
@@ -216,16 +220,13 @@ impl Desk {
         let (asked, later) =
             (if away { None } else { self.ask_came(on, Of::Letter(id, did), AskBrain::Letter(ask)) }, self.now + LATER);
         let wrong = self.keeps_letter_here(on);
-        let here = self.came_at(on).is_some_and(|h| self.hosts[h].reach == Reach::Here);
         let Some(it) = self.letter_mut(id) else { return };
         match asked {
             Some(ask) => {
                 it.asks = Some((ask, did));
                 it.missed &= did == Did::Keeps;
-                // While there is no line it waits in the link, and what the letter says of that stays true.
-                if !it.missed && here {
-                    it.wrong.clear();
-                } else if !it.missed && !it.wrong.is_empty() {
+                // While there is no line it waits in the link, and a letter that has said so goes on saying it.
+                if !it.missed && !it.wrong.is_empty() {
                     it.wrong = wrong;
                 }
                 it.typed.take_if(|_| did != Did::Begins);
@@ -656,7 +657,9 @@ impl Desk {
             let it = &mut self.writes.all[n];
             debug_assert!(it.asks == Some((ask, did)));
             it.asks = None;
-            it.wrong = wrong;
+            if !it.missed {
+                it.wrong = wrong;
+            }
             if did == Did::Keeps || it.it.says != Says::default() {
                 it.typed = Some(now + LATER);
             }
