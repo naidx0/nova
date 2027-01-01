@@ -195,3 +195,162 @@ fn a_turn_that_went_to_another_branch_starts_git_no_more_often_with_more_commits
     assert_eq!(looks(12), few, "for 2 and for 12 commits");
     assert!(few[1] <= 2, "another look: {few:?}");
 }
+
+/// What Windows starts for what this program starts.
+#[cfg(windows)]
+mod programs {
+    use std::{
+        collections::BTreeSet,
+        mem::size_of_val,
+        ptr::{null, null_mut},
+        sync::LazyLock,
+    };
+    use windows_sys::{
+        Win32::{
+            Foundation::{HWND, LPARAM},
+            System::{
+                JobObjects::{
+                    AssignProcessToJobObject, CreateJobObjectW, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+                    JobObjectBasicAccountingInformation, QueryInformationJobObject,
+                },
+                Threading::GetCurrentProcess,
+            },
+            UI::WindowsAndMessaging::{EnumWindows, IsWindowVisible},
+        },
+        core::BOOL,
+    };
+
+    /// How many there were until now, also those that are over, and with each the host of a console that it got for itself.
+    pub fn all() -> usize {
+        static JOB: LazyLock<usize> = LazyLock::new(|| {
+            // SAFETY: plain calls, and the job is there for as long as this program.
+            unsafe {
+                let job = CreateJobObjectW(null(), null());
+                assert!(!job.is_null() && AssignProcessToJobObject(job, GetCurrentProcess()) != 0);
+                job as usize
+            }
+        });
+        let mut is = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        let long = size_of_val(&is) as u32;
+        // SAFETY: as long as it says.
+        let said = unsafe {
+            QueryInformationJobObject(
+                *JOB as _,
+                JobObjectBasicAccountingInformation,
+                (&raw mut is).cast(),
+                long,
+                null_mut(),
+            )
+        };
+        assert!(said != 0);
+        is.TotalProcesses as usize
+    }
+
+    /// All windows that somebody could see.
+    pub fn windows() -> BTreeSet<usize> {
+        unsafe extern "system" fn one(window: HWND, all: LPARAM) -> BOOL {
+            // SAFETY: `all` is the set below, which waits for the end of this.
+            unsafe {
+                if IsWindowVisible(window) != 0 {
+                    (*(all as *mut BTreeSet<usize>)).insert(window as usize);
+                }
+            }
+            1
+        }
+        let mut all = BTreeSet::new();
+        // SAFETY: it calls `one` for each of them before it is back.
+        unsafe { EnumWindows(Some(one), (&raw mut all) as LPARAM) };
+        all
+    }
+}
+
+/// One git was three programs: the small one that Git for Windows has before it, git itself, and a console for both that nobody
+/// sees. A scanner for viruses looks at each.
+#[cfg(windows)]
+#[test]
+fn a_start_of_git_is_one_program_and_no_more() {
+    use std::{os::windows::process::CommandExt, process::Command};
+    let _alone = ALONE.lock().unwrap_or_else(|it| it.into_inner());
+    world::alone();
+    // A console counts, or this would prove nothing.
+    let mut before = programs::all();
+    for (flags, wanted) in [(0x0800_0000, 2), (0x0000_0008, 1)] {
+        assert!(Command::new("cmd.exe").args(["/d", "/c", "exit 0"]).creation_flags(flags).status().unwrap().success());
+        assert_eq!(programs::all() - before, wanted, "a shell with {flags:#x}");
+        before = programs::all();
+    }
+
+    let (room, calls) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = starts::place(room.path(), "a repository");
+    let shelf = Shelf::new(room.path().join("nova"), || Some(Tools { git: find("git").unwrap(), gh: None }));
+    let (mut all, mut gits) = (String::new(), 0);
+    let mut is = |what: &str, f: &mut dyn FnMut()| {
+        let before = programs::all();
+        let started = count(calls.path(), f);
+        let programs = programs::all() - before;
+        gits += started;
+        if programs != started {
+            all += &format!("{what}: {programs} programs for {started} of git\n");
+        }
+    };
+    let mut book = None;
+    is("a project opens", &mut || book = Some(shelf.book(&root).unwrap()));
+    let book = book.unwrap();
+    let (thing, run) = (ThingId::new(), RunId::new());
+    is("a turn begins", &mut || book.begins(thing, run).unwrap());
+    starts::write(&root, "src/1/1.txt", "one");
+    is("it ends", &mut || drop(book.ends(run).unwrap()));
+    is("a look", &mut || drop(book.look(thing, Span::Folder, "").unwrap()));
+    starts::write(&root, "src/2/2.txt", "two");
+    is("a look after a change", &mut || drop(book.look(thing, Span::Folder, "").unwrap()));
+    is("its branches", &mut || drop(book.names().unwrap()));
+    assert!(all.is_empty() && gits > 5, "{gits} of git\n{all}");
+}
+
+/// Without a console git gives none to what it starts, and Windows would open one on the desktop for the next one in the row.
+#[cfg(windows)]
+#[test]
+fn a_filter_of_the_person_opens_no_window() {
+    use std::{os::windows::process::CommandExt, process::Command, thread, time::Duration};
+    let _alone = ALONE.lock().unwrap_or_else(|it| it.into_inner());
+    let opens = |f: &mut dyn FnMut(&dyn Fn() -> bool)| {
+        let before = programs::windows();
+        let new = || programs::windows().difference(&before).next().is_some();
+        f(&new);
+    };
+    // One that gets a console for everybody to see is seen, or this would prove nothing.
+    opens(&mut |new| {
+        let mut ping =
+            Command::new("ping.exe").args(["-n", "30", "127.0.0.1"]).creation_flags(0x0000_0010).spawn().unwrap();
+        let seen = (0..1_000).any(|_| {
+            thread::sleep(Duration::from_millis(10));
+            new()
+        });
+        ping.kill().unwrap();
+        ping.wait().unwrap();
+        assert!(seen, "no window of a console is ever seen here");
+        // The next part begins without it.
+        while new() {
+            thread::sleep(Duration::from_millis(10));
+        }
+    });
+    let w = World::new();
+    let ran = w.room.path().join("ran");
+    let slow = format!(
+        "ping -n 3 127.0.0.1 >/dev/null; echo over >>\"{}\"; cat",
+        ran.display().to_string().replace('\\', "/")
+    );
+    w.git(&["config", "--global", "filter.slow.clean", &slow]);
+    w.write(".gitattributes", "*.slow filter=slow\n");
+    w.write("a.slow", "one\n");
+    opens(&mut |new| {
+        thread::scope(|scope| {
+            let looks = scope.spawn(|| w.look(Span::Folder));
+            while !looks.is_finished() {
+                assert!(!new(), "a window opened while git looked");
+                thread::sleep(Duration::from_millis(10));
+            }
+        });
+    });
+    assert!(ran.exists(), "the filter never ran");
+}

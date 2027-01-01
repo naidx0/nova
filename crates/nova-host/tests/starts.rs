@@ -77,8 +77,9 @@ fn git(folder: &Path, args: &[&str]) -> Command {
 /// Not the small program that Git for Windows puts before it, which starts this one.
 fn own_git() -> PathBuf {
     let git = nova_changes::find("git").unwrap();
-    let own = git.ancestors().nth(2).unwrap().join("mingw64/bin/git.exe");
-    if own.is_file() { own } else { git }
+    let top = git.ancestors().nth(2).unwrap();
+    let own = ["ucrt64", "mingw64"].map(|it| top.join(it).join("bin/git.exe")).into_iter().find(|it| it.is_file());
+    own.unwrap_or(git)
 }
 
 fn project(room: &Path) -> PathBuf {
@@ -125,6 +126,7 @@ fn what_a_start_takes() {
     assert!(built.success());
     let at = project(room.path());
     let found = nova_changes::find("git").unwrap();
+    writeln!(out, "git is found in {}, and is itself {}", found.display(), own_git().display()).unwrap();
 
     // Every kind in every way, by turns, so that what else the computer does meets all of them.
     type Makes<'a> = Box<dyn Fn() -> Command + 'a>;
@@ -191,6 +193,8 @@ fn what_a_start_takes() {
         }
     }
 
+    keeps(&out);
+
     // Many at once, as when several sessions wake: each of ten wants eight programs, one after the other.
     writeln!(
         out,
@@ -227,6 +231,8 @@ fn what_a_start_takes() {
         }
     }
 
+    keeps(&out);
+
     // What looks for a program costs before it is started.
     let searches: [(&str, &dyn Fn() -> bool); 5] = [
         ("an agent that is not there is looked for", &|| {
@@ -249,7 +255,9 @@ fn what_a_start_takes() {
         writeln!(out, "| {name} | {} |", of(all)).unwrap();
     }
 
+    keeps(&out);
     terminals(&mut out);
+    keeps(&out);
 
     // What stays with each program that stays, as an agent does.
     #[cfg(windows)]
@@ -278,6 +286,11 @@ fn what_a_start_takes() {
     }
     #[cfg(windows)]
     surroundings(&mut out, &at, &found);
+    keeps(&out);
+}
+
+/// What there is until now, so that it is there also when a later part never ends.
+fn keeps(out: &str) {
     println!("{out}");
     if let Some(folder) = std::env::var_os("NOVA_PICTURES") {
         fs::create_dir_all(&folder).unwrap();
@@ -379,6 +392,8 @@ fn terminals(out: &mut String) {
                 took[2].push(done);
             }
             hold.hang_up();
+            // Where no one hears that, as below GitHub's own program.
+            hold.kill();
             drop((hold, input, said));
             wait.done();
         }
