@@ -852,7 +852,8 @@ impl Talk {
         let row = self.line_row.and_then(|id| {
             doc.children(self.list).iter().copied().find(|it| rows::line_of(doc, *it).is_some_and(|it| it.0 == id))
         });
-        row.and_then(|it| doc.query_all_in(it, "[aria-expanded=true]").ok()).is_some_and(|it| !it.is_empty())
+        let open = |it: &NodeId| doc.attr(*it, "aria-expanded").and_then(|it| it.text()).is_some_and(|it| it == "true");
+        row.and_then(|it| doc.query_all_in(it, "[aria-expanded]").ok()).is_some_and(|all| all.iter().any(open))
     }
 
     /// How high the last line of what it does stands there, and nothing when words or a card are behind it.

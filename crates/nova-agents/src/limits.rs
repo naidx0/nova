@@ -43,7 +43,6 @@ impl Key {
     }
 }
 
-/// The names themselves end here.
 /// Whether its maker says that the everyday limit of a plan was reached, which passes by itself, and not one of credits or of
 /// money. What was reached stands first: behind it an everyday one offers credits, and one of money can name the hour of the
 /// other. Whatever does not clearly say the first is the second.
@@ -71,6 +70,7 @@ pub fn is_everyday(says: &str) -> bool {
     reached && first.contains("limit") && !MONEY.iter().any(|it| first.contains(it))
 }
 
+/// The names themselves end here.
 pub fn who(key: Key, mail: &Value, org: &Value, plan: &Value) -> Option<Who> {
     let name = |it: &Value| Some(text(it).trim().to_lowercase()).filter(|it| !it.is_empty());
     let number = |it: &Value| name(it).map(|it| key.number(&it));
