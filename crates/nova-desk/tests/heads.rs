@@ -29,7 +29,7 @@ fn puts(w: &mut World, name: &str, before: Option<&str>) {
     w.act();
 }
 
-/// One session in Default, and three groups of the person.
+/// One session in Default, and three groups of the person. The folder here is called "Shop", so none of them is.
 fn world(computers: usize) -> World {
     let mut w = World::new(computers);
     for at in 0..computers {
@@ -37,11 +37,11 @@ fn world(computers: usize) -> World {
         w.app.link_anew(&mut w.all, at);
     }
     w.thread(0, "Open");
-    for name in ["Shop", "Taxes", "Website"] {
+    for name in ["Print", "Taxes", "Website"] {
         w.app.desk.make_group(name);
     }
     w.rest();
-    assert_eq!(heads(&w), ["Default", "Shop", "Taxes", "Website"]);
+    assert_eq!(heads(&w), ["Default", "Print", "Taxes", "Website"]);
     w
 }
 
@@ -66,16 +66,16 @@ fn kept(w: &World, at: usize) -> Option<Sorted> {
 #[test]
 fn a_head_goes_up_and_down_and_over_default() {
     let mut w = world(1);
-    puts(&mut w, "Website", Some("Shop"));
-    assert_eq!(heads(&w), ["Default", "Website", "Shop", "Taxes"]);
+    puts(&mut w, "Website", Some("Print"));
+    assert_eq!(heads(&w), ["Default", "Website", "Print", "Taxes"]);
     puts(&mut w, "Taxes", Some(""));
-    assert_eq!(heads(&w), ["Taxes", "Default", "Website", "Shop"]);
+    assert_eq!(heads(&w), ["Taxes", "Default", "Website", "Print"]);
     puts(&mut w, "Taxes", None);
-    assert_eq!(heads(&w), ["Default", "Website", "Shop", "Taxes"]);
+    assert_eq!(heads(&w), ["Default", "Website", "Print", "Taxes"]);
     puts(&mut w, "", Some("Taxes"));
-    assert_eq!(heads(&w), ["Website", "Shop", "Default", "Taxes"]);
+    assert_eq!(heads(&w), ["Website", "Print", "Default", "Taxes"]);
     w.rest();
-    assert_eq!(heads(&w), ["Website", "Shop", "Default", "Taxes"]);
+    assert_eq!(heads(&w), ["Website", "Print", "Default", "Taxes"]);
 }
 
 /// What stands under a head goes with it.
@@ -94,7 +94,7 @@ fn the_sessions_go_with_their_head() {
 #[test]
 fn a_head_that_stays_where_it_is_is_told_to_nobody() {
     let mut w = world(1);
-    for (name, before) in [("Shop", Some("Taxes")), ("Website", None), ("Shop", Some("Shop")), ("Nobody", None)] {
+    for (name, before) in [("Print", Some("Taxes")), ("Website", None), ("Print", Some("Print")), ("Nobody", None)] {
         puts(&mut w, name, before);
     }
     w.rest();
@@ -107,13 +107,13 @@ fn what_i_never_moved_stands_as_before_behind_what_i_did() {
     let mut w = world(1);
     folders(&mut w, 3);
     let was = heads(&w);
-    assert_eq!(was[..4], ["Default", "Shop", "Taxes", "Website"]);
+    assert_eq!(was[..4], ["Default", "Print", "Taxes", "Website"]);
     puts(&mut w, "Website", Some(""));
-    assert_eq!(heads(&w)[..4], ["Website", "Default", "Shop", "Taxes"]);
+    assert_eq!(heads(&w)[..4], ["Website", "Default", "Print", "Taxes"]);
     assert_eq!(heads(&w)[4..], was[4..]);
     w.app.desk.make_group("Kitchen");
     w.rest();
-    assert_eq!(heads(&w)[..5], ["Website", "Default", "Kitchen", "Shop", "Taxes"]);
+    assert_eq!(heads(&w)[..5], ["Website", "Default", "Kitchen", "Print", "Taxes"]);
 }
 
 /// While the pointer is over the list nothing moves by itself. What I put there does, at once.
@@ -122,23 +122,23 @@ fn under_the_pointer_only_my_own_hand_moves_a_head() {
     let mut w = world(1);
     let mut other = App::new(1, 17);
     other.settle(&mut w.all, &mut w.rng);
-    ["Shop", "Taxes", "Website"].iter().for_each(|it| _ = other.desk.make_group(it));
+    ["Print", "Taxes", "Website"].iter().for_each(|it| _ = other.desk.make_group(it));
     other.settle(&mut w.all, &mut w.rng);
     w.app.desk.hold(true);
     w.act();
     other.now += 1_000;
     other.act(&mut w.all);
-    other.desk.put_head("Website", Some("Shop"));
+    other.desk.put_head("Website", Some("Print"));
     other.settle(&mut w.all, &mut w.rng);
     w.rest();
-    assert_eq!(heads(&w), ["Default", "Shop", "Taxes", "Website"], "it waits for the pointer");
+    assert_eq!(heads(&w), ["Default", "Print", "Taxes", "Website"], "it waits for the pointer");
     w.app.desk.hold(false);
     w.rest();
-    assert_eq!(heads(&w), ["Default", "Website", "Shop", "Taxes"]);
+    assert_eq!(heads(&w), ["Default", "Website", "Print", "Taxes"]);
     w.app.desk.hold(true);
     w.act();
     puts(&mut w, "Taxes", Some(""));
-    assert_eq!(heads(&w), ["Taxes", "Default", "Website", "Shop"]);
+    assert_eq!(heads(&w), ["Taxes", "Default", "Website", "Print"]);
 }
 
 #[test]
@@ -150,9 +150,9 @@ fn after_a_restart_they_stand_as_i_put_them_also_before_any_computer_answers() {
     w.app.cut(&mut w.all, 0);
     w.act();
     let early = heads(&w);
-    assert_eq!(early.iter().filter(|it| *it != "Default").collect::<Vec<_>>(), ["Website", "Shop", "Taxes"]);
+    assert_eq!(early.iter().filter(|it| *it != "Default").collect::<Vec<_>>(), ["Website", "Print", "Taxes"]);
     w.rest();
-    assert_eq!(heads(&w), ["Website", "Default", "Shop", "Taxes"]);
+    assert_eq!(heads(&w), ["Website", "Default", "Print", "Taxes"]);
 }
 
 /// Of two windows that put something at once the later one counts, whichever of them hears first.
@@ -165,7 +165,7 @@ fn all_windows_have_one_order() {
         for app in [&mut w.app, &mut other] {
             app.desk.shares("taste", &[]);
         }
-        ["Shop", "Taxes", "Website"].iter().for_each(|it| _ = other.desk.make_group(it));
+        ["Print", "Taxes", "Website"].iter().for_each(|it| _ = other.desk.make_group(it));
         other.act(&mut w.all);
         other.desk.shares("taste", &[]);
         other.now = w.app.now + 500;
@@ -183,7 +183,7 @@ fn all_windows_have_one_order() {
         }
         (w.act(), other.act(&mut w.all));
         for app in [&w.app, &other] {
-            assert_eq!(heads_of(app), ["Taxes", "Default", "Shop", "Website"], "turned {turned}");
+            assert_eq!(heads_of(app), ["Taxes", "Default", "Print", "Website"], "turned {turned}");
         }
         w.rest();
         other.settle(&mut w.all, &mut w.rng);
@@ -209,9 +209,9 @@ fn as_i_put_them_they_stand_on_all_my_computers() {
     // A window at the other computer, which has nothing of this one, shows the same.
     let mut there = App::new(2, 23);
     there.settle(&mut w.all, &mut w.rng);
-    ["Shop", "Taxes", "Website"].iter().for_each(|it| _ = there.desk.make_group(it));
+    ["Print", "Taxes", "Website"].iter().for_each(|it| _ = there.desk.make_group(it));
     there.settle(&mut w.all, &mut w.rng);
-    assert_eq!(heads_of(&there), ["Website", "Taxes", "Default", "Shop"]);
+    assert_eq!(heads_of(&there), ["Website", "Taxes", "Default", "Print"]);
 }
 
 /// An engine from before says no to it. Nobody has to read that, and here it holds all the same.
@@ -224,11 +224,11 @@ fn beside_an_older_nova_it_holds_here_and_nobody_is_told_off() {
     w.app.notes.clear();
     puts(&mut w, "Taxes", Some(""));
     w.rest();
-    assert_eq!(heads(&w), ["Taxes", "Default", "Shop", "Website"]);
+    assert_eq!(heads(&w), ["Taxes", "Default", "Print", "Website"]);
     assert_eq!((&w.app.notes, kept(&w, 0)), (&vec![], None));
     w.app.close_and_open(&mut w.all);
     w.rest();
-    assert_eq!(heads(&w), ["Taxes", "Default", "Shop", "Website"]);
+    assert_eq!(heads(&w), ["Taxes", "Default", "Print", "Website"]);
     // Once it is a newer one it gets the order, and says it to the others.
     w.all[1].old = false;
     w.app.link_anew(&mut w.all, 1);
@@ -245,18 +245,18 @@ fn a_group_keeps_its_place_with_another_name_and_leaves_none_when_it_goes() {
     puts(&mut w, "Taxes", Some(""));
     w.app.desk.rename_group("Taxes", "Year 2026");
     w.rest();
-    assert_eq!(heads(&w), ["Year 2026", "Default", "Shop", "Website"]);
+    assert_eq!(heads(&w), ["Year 2026", "Default", "Print", "Website"]);
     // Into one that has its own place.
-    puts(&mut w, "Shop", Some(""));
-    w.app.desk.rename_group("Year 2026", "Shop");
+    puts(&mut w, "Print", Some(""));
+    w.app.desk.rename_group("Year 2026", "Print");
     w.rest();
-    assert_eq!(heads(&w), ["Shop", "Default", "Website"]);
-    w.app.desk.drop_group("Shop");
+    assert_eq!(heads(&w), ["Print", "Default", "Website"]);
+    w.app.desk.drop_group("Print");
     w.rest();
     assert_eq!(heads(&w), ["Default", "Website"]);
-    w.app.desk.make_group("Shop");
+    w.app.desk.make_group("Print");
     w.rest();
-    assert_eq!(heads(&w), ["Default", "Shop", "Website"], "it is a new one");
+    assert_eq!(heads(&w), ["Default", "Print", "Website"], "it is a new one");
 }
 
 #[test]
