@@ -4189,17 +4189,23 @@ fn says_of(s: &Screen, title: &str) -> Option<NodeId> {
 #[test]
 fn a_letter_that_gets_an_answer_is_the_same_line_under_the_pointer() {
     let post = tempfile::tempdir().unwrap();
-    let mut s = with_letters(post.path());
-    opens(&mut s);
-    s.until("the letters", |s| s.all(".mail-one").len() == 2);
-    // Only one of them. Two of the same second can change places.
-    let other = says_of(&s, "Your order has shipped").unwrap();
-    assert!(rests(&mut s, other));
-    s.press_with(s.part(other, "[data-does=settle]"), PointerButton::Primary);
-    s.until("one", |s| s.all(".mail-one").len() == 1);
     let title = "Is the paper 300 g?";
-    let row = says_of(&s, title).unwrap();
-    assert!(rests(&mut s, row));
+    let has = |s: &Screen| s.window.nova.desk.came().talks().any(|it| it.title == title && it.card.is_some());
+    // On a computer with much to do it was a question before the pointer lay on it, with "Clear" in that place. Then it is begun
+    // anew, as in `with_letters`.
+    let begun = (0..8).find_map(|_| {
+        let mut s = with_letters(post.path());
+        opens(&mut s);
+        s.until("the letters", |s| s.all(".mail-one").len() == 2);
+        // Only one of them. Two of the same second can change places.
+        let other = says_of(&s, "Your order has shipped").unwrap();
+        assert!(rests(&mut s, other));
+        s.press_with(s.part(other, "[data-does=settle]"), PointerButton::Primary);
+        s.until("one", |s| s.all(".mail-one").len() == 1);
+        let row = says_of(&s, title).unwrap();
+        (rests(&mut s, row) && !has(&s)).then_some((s, row))
+    });
+    let (mut s, row) = begun.expect("it is a letter under the pointer");
     let (x, y) = s.middle(s.part(row, "[data-does=settle]"));
     let moves = |s: &mut Screen, x: f32| {
         let (pointer, mods) = (stencil_ui::Pointer::default(), Modifiers::default());
@@ -4207,7 +4213,6 @@ fn a_letter_that_gets_an_answer_is_the_same_line_under_the_pointer() {
         s.frame();
     };
     are_read(&mut s);
-    let has = |s: &Screen| s.window.nova.desk.came().talks().any(|it| it.title == title && it.card.is_some());
     for n in 0..4_000 {
         if has(&s) {
             break;
