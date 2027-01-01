@@ -226,8 +226,8 @@ pub fn measured<'a>(items: impl Iterator<Item = &'a Item>, ended: &Ended) -> Vec
     for run in runs {
         let Body::Call(call) = &run.body else { continue };
         let key = (call.target.trim(), &*call.at);
-        // What came of it, or what it printed, can say that it ran tests, whatever it is called.
-        let tested = call.result == crate::NO_TESTS || counts(call);
+        // What came of it can say that it ran tests, whatever it is called.
+        let tested = call.result == crate::NO_TESTS || ["passed", "failed"].iter().any(|it| call.result.ends_with(it));
         if call.state != CallState::Done || call.behind || key.0.is_empty() || tested || makes(key.0) {
             continue;
         }
@@ -380,17 +380,12 @@ struct Said {
     name: String,
 }
 
-/// A script can have started tests, and then only its output says so.
-fn counts(call: &Call) -> bool {
-    [&call.result, &call.out].iter().any(|it| crate::counts_tests(it))
-}
-
 /// The lines of both that are the same but for one number with its unit. A line that stands there twice says nothing of which is
 /// which.
 fn differ(was: &Item, now: &Item) -> Vec<Measured> {
     let (Body::Call(a), Body::Call(b)) = (&was.body, &now.body) else { return vec![] };
     let read = |call: &Call| {
-        let tests = counts(call);
+        let tests = ["passed", "failed"].iter().any(|it| call.result.ends_with(it));
         let mut all: Vec<Said> = vec![];
         for line in call.out.lines().filter(|it| !is_own_clock(it, tests)) {
             // Tables have as much air before a number as it leaves.
@@ -522,9 +517,6 @@ mod tests {
             it
         };
         assert_eq!(says(&[run(1, "3.2"), wrote(2, "pay.ts"), run(3, "1.1")], &Ended::default()), [""; 0]);
-        // A script started them, so its result is no number of tests.
-        let all = |s: &str| format!("==== 12 passed in {s}s ====");
-        assert_eq!(of(&all("1.23"), &all("1.10")), [""; 0]);
         assert_eq!(
             of("Time: 3.2 s", "Time: 1.1 s"),
             ["Time 3.2 to 1.1 s"],

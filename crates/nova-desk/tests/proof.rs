@@ -202,14 +202,6 @@ fn code_that_changed_without_a_test_says_so() {
         t.wrote("src/till.ts", 3, 1, "").ran(target, result, "").ends();
         assert_eq!(t.tests(), None, "{target}");
     }
-    // Nothing in its name says so, and its engine does not either. What it printed does.
-    let mut t = Turn::new();
-    t.wrote("src/till.ts", 3, 1, "").ran("bash all.sh", "3 lines", "ok 1\n12 passed\nTook 2 s").ends();
-    assert_eq!(t.tests(), None, "some can have run");
-    // And without a count it is a script that nobody knows, as `make` is.
-    let mut t = Turn::new();
-    t.wrote("src/till.ts", 3, 1, "").ran("bash all.sh", "2 lines", "ok 1\nTook 2 s").ends();
-    assert_eq!(t.tests(), None, "some can have run");
     // What only reads an old log ran none, and that is said, also where an older engine took the log's count for its own.
     for result in ["1 failed", "12 passed", "3 lines"] {
         let mut t = Turn::new();

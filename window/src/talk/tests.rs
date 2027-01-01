@@ -3293,7 +3293,7 @@ fn thoughts_stand_whole_between_the_steps_where_they_were_thought() {
 #[test]
 fn a_row_is_never_wider_than_the_talk_and_its_count_is_whole() {
     let mut s = talk(
-        "ran node a-file-with-a-very-long-name-that-nobody-reads-to-its-end-in-a-narrow-window.test.mjs --all --of --them => 1 passed\nsay I look.",
+        "ran find . -name a-file-with-a-very-long-name-that-nobody-reads-to-its-end-in-a-narrow-window -print -exec wc -l => 1 passed\nsay I look.",
     );
     s.until("it rests", |s| s.says(".answer").contains("I look") && !s.window.nova.desk.paper(thing(s)).works);
     later(&mut s);
@@ -7712,7 +7712,7 @@ fn what_failed_and_is_put_right_moves_nothing_over_it() {
     let long = "say One.\nread a.ts\nsay Two.\nread b.ts\nsay Three.\nread c.ts\nsay Four.\nread d.ts\nsay Five.\n";
     let mut s = Screen::new();
     s.window.ui.set_viewport(1000.0, 900.0, 1.0);
-    s.say(&format!("{long}read e.ts, f.ts, g.ts\nran npm test => 2 failed\nran npm run e2e => 1 failed\nhold\nran npm test => 12 passed\nran npm run e2e => 3 passed\nsay It is green, and all of it stands where it stood before.\nwait"));
+    s.say(&format!("{long}read e.ts, f.ts, g.ts\nran npm test => 2 failed\nran npm run lint => 1 failed\nhold\nran npm test => 12 passed\nran npm run lint => 0 errors\nsay It is green, and all of it stands where it stood before.\nwait"));
     s.until("it is red", |s| s.says(".told-now:not(.bye)").contains("1 failed"));
     s.run(1500.0);
     assert_eq!(
@@ -7741,7 +7741,7 @@ fn what_closes_while_the_end_is_on_its_way_lets_no_line_tremble() {
     for step in [12.0, 14.0, 17.0] {
         let mut s = Screen::new();
         s.window.ui.set_viewport(1000.0, 900.0, 1.0);
-        s.say(&format!("{long}read e.ts, f.ts, g.ts\nran npm test => 2 failed\nran npm run e2e => 1 failed\nhold\nran npm test => 12 passed\nran npm run e2e => 3 passed\nsay It is green, and all of it stands where it stood before.\nwait"));
+        s.say(&format!("{long}read e.ts, f.ts, g.ts\nran npm test => 2 failed\nran npm run lint => 1 failed\nhold\nran npm test => 12 passed\nran npm run lint => 0 errors\nsay It is green, and all of it stands where it stood before.\nwait"));
         s.until("it is red", |s| s.says(".told-now:not(.bye)").contains("1 failed"));
         s.run(1500.0);
         let red = s.one(".told-quiet");
@@ -10894,7 +10894,7 @@ fn long_turn(rounds: usize) -> String {
         );
         all += &format!("read src/a{n}.ts\nread src/b{n}.ts\nread src/c{n}.ts\nthink Hm.\n");
         all += &format!("ran rg \"charge(\" src/{n} => 6 places\nran npm test => 2 failed\nran npm test => 2 failed\n");
-        all += if n == 3 { "ran npm run e2e => 1 failed\n" } else { "" };
+        all += if n == 3 { "ran adb install app => 1 failed\n" } else { "" };
         all += &format!("edit src/pay{n}.ts one\\ntwo\\nthree\nran npm test => {} passed\n", 14 + n);
     }
     all + "say A second tap is ignored now, so nobody pays twice."

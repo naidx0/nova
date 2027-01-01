@@ -66,7 +66,7 @@ fn turn(chapters: usize, end: &str) -> String {
         );
         all += &format!("read src/a{n}.ts\nread src/b{n}.ts\n");
         all += &if n == 2 {
-            "ran npm run e2e => 1 failed\n".into()
+            "ran adb install app => 1 failed\n".into()
         } else {
             format!("edit src/pay{n}.ts one\\ntwo\nran npm test => {} passed\n", 14 + n)
         };

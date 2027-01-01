@@ -515,9 +515,9 @@ pub(crate) fn search(matches: &Value, files: &Value) -> Option<String> {
     matches.as_u64().map(|n| count(n, "match", "matches")).or_else(|| files.as_u64().map(|n| count(n, "file", "files")))
 }
 
-/// What came of a command. A number of tests in what it printed is its own only when it ran some: `tail` of an old log prints it too.
+/// What came of a command. A number of tests in what it printed is none of its own where it only reads: `tail` of an old log.
 pub fn ran(command: &str, output: &str, exit: Option<i64>) -> String {
-    match (tests(output).filter(|_| nova_model::runs_tests(command)), exit) {
+    match (tests(output).filter(|_| !nova_model::only_reads(command)), exit) {
         (Some(Tests { failed: 0, passed: 0, none: true, .. }), _) => nova_model::NO_TESTS.into(),
         (Some(Tests { failed: 0, passed, .. }), _) => format!("{passed} passed"),
         (Some(Tests { failed, passed: 0, .. }), _) => format!("{failed} failed"),
@@ -1244,7 +1244,9 @@ mod tests {
         let log = "FAIL src/pay.test.ts\nTests: 1 failed, 3 passed";
         assert_eq!(ran("tail -5 old.log", log, Some(0)), "2 lines");
         assert_eq!(ran("grep -c failed old.log", log, Some(2)), "exit 2");
-        assert_eq!(ran("npm test 2>&1 | tail -5", log, Some(0)), "1 failed, 3 passed");
+        for runs in ["npm test 2>&1 | tail -5", "npm run coverage | tail -5", "bash all.sh", ""] {
+            assert_eq!(ran(runs, log, Some(0)), "1 failed, 3 passed", "{runs}");
+        }
     }
 
     /// Lines as these programs print them. "47 passed" under "1 failed" is not all of it.

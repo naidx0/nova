@@ -1503,8 +1503,8 @@ impl Speaks {
                 if over {
                     let said = text(&item["aggregatedOutput"]);
                     let exit = item["exitCode"].as_i64();
-                    // Of a read or a search the target is no command.
-                    let command = if call.tool == Tool::Run { &*call.target } else { "" };
+                    // Of a read or a search the target is no command, and Codex says that it is nothing else.
+                    let command = if call.tool == Tool::Run { &*call.target } else { "cat" };
                     call.result = words::ran(command, said, exit);
                     if of.is_none() && desk.awaits_exit(id) {
                         if exit.is_none() {

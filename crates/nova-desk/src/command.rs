@@ -1434,7 +1434,7 @@ mod tests {
     /// Of each program what is known, and beside it what looks nearly the same and is something else.
     #[test]
     fn only_what_is_known_for_sure_has_a_name() {
-        let (mut wrong, mut unseen) = (vec![], Vec::<&str>::new());
+        let mut wrong = vec![];
         for (what, all) in [
             (
                 For::Tests,
@@ -1622,61 +1622,8 @@ mod tests {
             ),
         ] {
             wrong.extend(all.iter().map(|it| (*it, read(it).what, what)).filter(|it| it.1 != it.2));
-            unseen.extend(all.iter().filter(|it| read(it).what == For::Tests && !nova_model::runs_tests(it)));
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
-        assert!(unseen.is_empty(), "what tests say counts there: {unseen:#?}");
-    }
-
-    /// Where the row says "Ran the tests", what those said is believed.
-    #[test]
-    fn what_is_known_as_a_run_of_tests_is_one_for_its_numbers_too() {
-        let programs = [
-            "npm test",
-            "npm t",
-            "npm -w shop t",
-            "npm run test",
-            "npm run tests:all",
-            "npm run test.unit",
-            "pnpm test:ci",
-            "pnpm run test:e2e",
-            "yarn t",
-            "bun test",
-            "cargo test",
-            "cargo +nightly nextest r",
-            "go test ./...",
-            "swift test",
-            "dotnet test",
-            "make test",
-            "mvn test",
-            "gradle test",
-            "xcodebuild -scheme Shop test",
-            "pytest",
-            "python -m pytest",
-            "python3 -m jest",
-            "jest",
-            "mocha src",
-            "vitest",
-            "vitest run",
-            "playwright test",
-            "rspec",
-            "phpunit",
-            "ctest -j4",
-        ];
-        let mut known = 0;
-        for program in programs {
-            for before in
-                ["", "CI=1 ", "env TZ=UTC ", "time ", "npx -y ", "cd shop && ", "set -e\n", "# don't\n", ".bin/"]
-            {
-                for after in ["", " 2>&1 | tail -5", " > /dev/null", "; echo $?", " || true", " \\\n"] {
-                    let command = format!("{before}{program}{after}");
-                    let is = read(&command).what == For::Tests;
-                    known += usize::from(is);
-                    assert!(!is || nova_model::runs_tests(&command), "{command}");
-                }
-            }
-        }
-        assert!(known > 1_000, "only {known} of them are known at all");
     }
 
     #[test]

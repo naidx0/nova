@@ -382,8 +382,7 @@ impl Chat {
     fn speaks_of_tests(&self, item: &Item) -> bool {
         let Some(call) = call(item).filter(|it| it.state != CallState::Refused) else { return false };
         let known = self.kept.get(item);
-        // An engine says so only of a command that runs tests by its words. What another one printed says it here.
-        let counts = || [&call.result, &call.out].iter().any(|it| nova_model::counts_tests(it));
+        let counts = || many(call, "passed").is_some() || many(call, words::FAILED).is_some();
         match known.tests {
             command::Tests::Named => true,
             command::Tests::Unknown => counts(),

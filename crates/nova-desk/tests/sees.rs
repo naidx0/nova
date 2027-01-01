@@ -2829,9 +2829,9 @@ fn an_opened_turn_is_told_by_its_chapters() {
     press(&mut w, 1);
     let first = ["2 thinks Where?\n\nHm.", "2 Ran the tests 2 times, read 2 files and 2 more steps"];
     assert_eq!(told(&w), [&chapters[..2], &first, &chapters[2..]].concat());
-    // That opens into its steps, and what was done twice has its last result. A number of tests counts only where tests ran.
+    // That opens into its steps, and what was done twice has its last result.
     press(&mut w, 3);
-    let steps = ["3 Read a.ts: ", "3 Read b.ts: ", "3 Ran npm test: 2 failed", "3 Ran make: ", "3 Ran make: "];
+    let steps = ["3 Read a.ts: ", "3 Read b.ts: ", "3 Ran npm test: 2 failed", "3 Ran make: 1 failed", "3 Ran make: "];
     assert_eq!(told(&w), [&chapters[..2], &first, &steps, &chapters[2..]].concat());
     assert!(matches!(&w.rows(t)[8], Is::Work(it) if it.wrong.is_none()), "it went well in the end");
     // The head closes it.
@@ -19271,9 +19271,12 @@ fn an_old_log_that_was_only_read_is_no_test_that_failed() {
             assert_eq!(passed, Some(46), "{target}, {says}: only a run of tests counts");
         }
     }
-    let (red, sees, passed) = of(Tool::Run, "npm test 2>&1 | tail -5", "2 failed");
-    assert!(red && sees.contains("2 failed"), "{sees}");
-    assert_eq!(passed, Some(0));
+    // Behind a pipe only the number says it. What nobody knows keeps it too.
+    for runs in ["npm test 2>&1 | tail -5", "npm run coverage | tail -5", "bash all.sh"] {
+        let (red, sees, passed) = of(Tool::Run, runs, "2 failed");
+        assert!(red && sees.contains("2 failed"), "{runs}: {sees}");
+        assert_eq!(passed, Some(0), "{runs}");
+    }
     // The engine read all of it. What is kept of a long one ends before its tests.
     let long = format!("cat > a.test.ts <<'EOF'\n{}…", "test('a')\n".repeat(700));
     let (red, sees, passed) = of(Tool::Run, &long, "2 failed");
@@ -19282,25 +19285,6 @@ fn an_old_log_that_was_only_read_is_no_test_that_failed() {
     let (red, sees, passed) = of(Tool::Run, "cargo nextest run", "3 passed");
     assert!(!red && sees.contains("3 passed"), "{sees}");
     assert_eq!(passed, Some(3));
-}
-
-/// A lint runs no tests, so a number of them in what it printed is not its own. That it failed it says by how it ended.
-#[test]
-fn a_lint_that_fails_is_red_by_how_it_ended() {
-    for (state, says, wrong) in [
-        (CallState::Failed, "exit 1", true),
-        (CallState::Failed, "1 failed", true),
-        (CallState::Done, "1 failed", false),
-        (CallState::Done, "", false),
-    ] {
-        let mut w = Works::new();
-        w.says("I check the style.");
-        went(&mut w, Tool::Run, "npm run lint", state, says);
-        let live = !reds(&w.0, w.1).is_empty();
-        w.says("That is all.");
-        shut(&mut w, Why::Done);
-        assert_eq!((live, !reds(&w.0, w.1).is_empty()), (wrong, wrong), "{state:?}, {says}: {:?}", w.sees());
-    }
 }
 
 /// How a pipe ends is how its last part does, and one that searches ends with 1 when there is nothing to find.

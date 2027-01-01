@@ -327,20 +327,20 @@ impl Call {
         self.result == NO_TESTS || self.result.split(", ").all(one)
     }
 
-    /// What came of it, in the words of its engine. Empty where that is a number of tests and it ran none: an older engine took
+    /// What came of it, in the words of its engine. Empty where that is a number of tests and it only read: an older engine took
     /// it from whatever a command printed, also from an old log.
     pub fn own_result(&self) -> &str {
         // Of a long command the end is not kept, and there its tests can stand.
-        let ran_none = || match self.tool {
-            Tool::Run => !self.target.ends_with('…') && !crate::runs_tests(&self.target),
+        let only_reads = || match self.tool {
+            Tool::Run => !self.target.ends_with('…') && crate::only_reads(&self.target),
             // Codex says so of a command that only reads.
             Tool::Read | Tool::Search => true,
             _ => false,
         };
-        if self.counts() && !self.tested && ran_none() { "" } else { &self.result }
+        if self.counts() && !self.tested && only_reads() { "" } else { &self.result }
     }
 
-    /// Before its command is made shorter: whether the number in its result is that of its own tests.
+    /// Before its command is made shorter: whether the number in its result stays one of its own.
     pub fn knows_its_tests(&mut self) {
         self.tested = self.tool == Tool::Run && self.counts() && !self.own_result().is_empty();
     }
@@ -377,13 +377,11 @@ impl Item {
     /// Of a step that is over only the last line of what it said, and a few of one that failed.
     pub fn cut(&mut self) {
         let Body::Call(it) = &mut self.body else { return };
-        // What a helper said begins its line. Of a patch of several files only this says which they were, and of a script whose
-        // name says nothing of tests that some can have run.
+        // What a helper said begins its line. Of a patch of several files only this says which they were.
         if it.state == CallState::Running
             || it.tool == Tool::Agent
             || it.out.len() <= SHORT
             || it.tool == Tool::Write && crate::proof::is_several(it)
-            || it.tool == Tool::Run && !crate::counts_tests(&it.result) && crate::counts_tests(&it.out)
         {
             return;
         }
@@ -838,10 +836,6 @@ fn a_step_is_cut_to_its_last_lines_and_says_so() {
     let why = "line 37\n\nline 38\n\nline 39\n\nline 40";
     assert_eq!(cut(step(Tool::Run, CallState::Failed, "exit 1", &long)), (why.into(), 72));
     assert_eq!(cut(step(Tool::Run, CallState::Done, "2 failed", &long)), (why.into(), 72));
-    // Where only the output says that tests can have run, it stays: the end of a turn would say that none did.
-    let some = long.clone() + "12 passed\nTook 2 s";
-    assert_eq!(cut(step(Tool::Run, CallState::Done, "82 lines", &some)), (some.clone(), 0));
-    assert_eq!(cut(step(Tool::Run, CallState::Done, "12 passed", &some)), ("Took 2 s".into(), 81));
     // One long line stays what it is, and so do what still runs, what a helper said and what is short.
     let one = "a".repeat(5_000);
     assert_eq!(cut(step(Tool::Run, CallState::Done, "ok", &one)), (one.clone(), 0));
