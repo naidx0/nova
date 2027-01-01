@@ -504,7 +504,7 @@ fn it_waits_for_the_model_only_until_something_came_back() {
         }
         w.rest();
         let says = w.app.desk.at_work(t).map(|it| it.1).unwrap_or_default();
-        if says != "Shortening its memory" {
+        if says != "Compacting memory" {
             wrong.push(format!("it shortens, turn over {ended}: {says:?}"));
         }
     }

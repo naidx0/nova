@@ -11068,7 +11068,7 @@ fn the_line_of_the_context_answers_the_pointer_and_shows_where_it_compacts() {
     let mut layer = stencil_kit::TooltipLayer::default();
     assert!(layer.sync(&mut s.window.ui), "it has a hint");
     s.run(400.0);
-    assert_eq!(s.says(".tooltip"), "Context 40%, 80k of 200k, compacts by itself at 80%");
+    assert_eq!(s.says(".tooltip"), "Context 40%, 80k of 200k, compacts at 80%");
 }
 
 /// For now: what the glass over a talk and questions look like.

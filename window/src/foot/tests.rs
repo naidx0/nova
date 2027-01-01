@@ -1624,7 +1624,7 @@ fn what_fills_the_context_opens_over_its_number() {
             (number[0] + number[2] - more[0] - more[2]).abs() < 9.0 && more[1] + more[3] <= number[1],
             "{more:?} over {number:?} at {wide}"
         );
-        assert!(!s.says(".foot-more").contains("Shortened"), "nobody did that");
+        assert!(!s.says(".foot-more").contains("Compacted"), "nobody did that");
         s.key(stencil_ui::Key::Escape, Default::default());
         s.run(300.0);
     }
@@ -1638,7 +1638,7 @@ fn what_fills_the_context_opens_over_its_number() {
     s.run(200.0);
     s.press_with(s.one(&format!("#says-context-{thing}")), stencil_ui::PointerButton::Primary);
     s.run(300.0);
-    assert!(s.each(".foot-fills").iter().any(|it| it.starts_with("Shortened5")), "{:?}", s.each(".foot-fills"));
+    assert!(s.each(".foot-fills").iter().any(|it| it.starts_with("Compacted5")), "{:?}", s.each(".foot-fills"));
 }
 
 /// Long names give way, and how full the context is stays. In the foot the memory of the computer goes first.

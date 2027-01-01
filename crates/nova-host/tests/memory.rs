@@ -1,4 +1,4 @@
-//! How full the memory of an agent is, with what, and "Shorten now".
+//! How full the memory of an agent is, with what, and "Compact now".
 #![allow(clippy::unwrap_used)]
 
 use crate::desk;
@@ -82,12 +82,14 @@ async fn a_press_makes_it_shorter_once_and_the_thread_rests_as_before() {
 }
 
 #[tokio::test]
-async fn one_that_does_not_look_how_full_it_is_now_is_not_said_to_be_shorter() {
+async fn one_that_does_not_look_how_full_it_is_now_gives_no_new_size() {
     let (_folder, _host, mut w, thing) = desk().await;
     w.say(thing, "full 90\nshorten unseen\nsay And on").await;
     w.ended(thing, 1).await;
-    let says = "Earlier messages are summed up now. Made up gives the new size with its next answer.";
-    assert_eq!(w.notes(thing), [says]);
+    assert_eq!(w.notes(thing), [SHORTENED]);
+    let sizes =
+        w.all(thing).find_map(|it| if let Body::Compacted(it) = &it.body { Some((it.was, it.now)) } else { None });
+    assert_eq!(sizes, Some((Some(180_000), None)));
 }
 
 #[tokio::test]
@@ -103,7 +105,7 @@ async fn what_it_cannot_do_it_says_and_nobody_has_to_help() {
     w.ended(thing, 2).await;
     w.ok(Act::Shorten { thing }).await;
     w.until("why not", |w| !w.notes(thing).is_empty() && !w.busy(thing)).await;
-    assert_eq!(w.notes(thing), ["The memory of the agent is as before: There is too little in it."]);
+    assert_eq!(w.notes(thing), ["Its memory was not compacted: There is too little in it."]);
     let it = w.thing(thing);
     assert_eq!((&*it.line, &it.mark, it.fill.unwrap().shortened), ("Hello again", &Mark::Seen, 0));
     assert!(w.decisions.iter().all(|it| it.state != Decided::Open), "{:?}", w.decisions);
@@ -287,7 +289,7 @@ async fn a_kill_in_the_middle_leaves_the_thread_as_it_was() {
     w.until("the agent does it again", |_| asked(&folder) == 2).await;
     w.ok(Act::Stop { thing }).await;
     w.until("it rests again", |w| !w.busy(thing) && !w.notes(thing).is_empty()).await;
-    assert_eq!(w.notes(thing), ["The memory of the agent is as before: you stopped it"]);
+    assert_eq!(w.notes(thing), ["Its memory was not compacted: you stopped it"]);
     assert_eq!(w.thing(thing).fill.unwrap().shortened, 0);
     w.say(thing, "say Three").await;
     w.ended(thing, 3).await;

@@ -347,7 +347,7 @@ async fn a_memory_that_was_being_shortened_as_nova_broke_is_as_before_and_says_s
     w.ended(thing, 1).await;
     breaks(folder.path(), "turns", 1);
     w.ok(Act::Shorten { thing }).await;
-    let says = "The memory of the agent is as before: Nova broke here.";
+    let says = "Its memory was not compacted: Nova broke here.";
     w.until("it says so", |w| w.notes(thing) == [says] && !w.busy(thing)).await;
     w.say(thing, "say Again").await;
     w.ended(thing, 2).await;

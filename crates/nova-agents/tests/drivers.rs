@@ -3282,15 +3282,15 @@ async fn how_full_its_memory_is_and_with_what_as_far_as_it_says() {
     });
 }
 
-/// Nova said that its memory was shorter, and the number stood where it was.
+/// Nova said that its memory was shorter, and the number stood where it was. It says that it was compacted, and no size.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_grok_that_does_not_look_how_full_it_is_now_is_not_said_to_be_shorter() {
+async fn a_grok_that_does_not_look_how_full_it_is_now_gives_no_new_size() {
     let mut talk = of(FAKES[6], Rights::All, "unmeasured").await;
     talk.say("hello").await;
     talk.turn().await;
     talk.shorten().await;
     let lines = told(talk.turn().await);
-    assert!(lines.contains(&"summed Grok Build".into()) && !lines.contains(&"shortened".into()), "{lines:?}");
+    assert!(lines.contains(&"shortened, unmeasured".into()) && !lines.contains(&"shortened".into()), "{lines:?}");
     assert_eq!(lines.last().unwrap(), "ended Done");
 }
 
