@@ -11,9 +11,13 @@ use crate::world::World;
 impl World {
     /// Starts something and hands back where its answer will be.
     pub fn start(&self, id: PageId, want: Want, limit: Duration) -> Rc<RefCell<Option<(Instant, Answer)>>> {
+        self.begins(id, Ask { by: self.agent, want, limit, alone: None })
+    }
+
+    fn begins(&self, id: PageId, ask: Ask) -> Rc<RefCell<Option<(Instant, Answer)>>> {
         let slot = Rc::new(RefCell::new(None));
         let into = slot.clone();
-        self.pages.ask(id, Ask { by: self.agent, want, limit }, move |answer| {
+        self.pages.ask(id, ask, move |answer| {
             assert!(into.borrow_mut().replace((Instant::now(), answer)).is_none(), "answered twice");
         });
         slot
@@ -21,6 +25,13 @@ impl World {
 
     pub fn ask(&self, id: PageId, want: Want) -> Answer {
         let slot = self.start(id, want, Duration::from_secs(18));
+        self.until("an answer", || slot.borrow().is_some());
+        slot.take().expect("an answer").1
+    }
+
+    /// `alone`: nobody sits at the agent.
+    pub fn ask_as(&self, id: PageId, want: Want, alone: Option<Alone>) -> Answer {
+        let slot = self.begins(id, Ask { by: self.agent, want, limit: Duration::from_secs(18), alone });
         self.until("an answer", || slot.borrow().is_some());
         slot.take().expect("an answer").1
     }

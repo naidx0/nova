@@ -116,7 +116,13 @@ fn start<T: Send + 'static>(
 ) -> (mpsc::UnboundedSender<T>, mpsc::Receiver<Down>) {
     let (up, ups) = mpsc::unbounded_channel();
     let (downs, down) = mpsc::channel(256);
-    let hello = crate::Greeting::Hello { protocol: PROTOCOL, window: window.into(), short_times: true, changes: true };
+    let hello = crate::Greeting::Hello {
+        protocol: PROTOCOL,
+        window: window.into(),
+        short_times: true,
+        changes: true,
+        leaves_out: true,
+    };
     tasks::spawn(
         Client {
             road: Arc::new(road),

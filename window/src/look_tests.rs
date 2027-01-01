@@ -146,7 +146,7 @@ fn seen(s: &mut Screen, what: &str) -> Option<NodeId> {
 }
 
 /// Six agents are here, and the pretended one is not named.
-fn starts(before: impl FnOnce(&Path)) -> Screen {
+pub fn starts(before: impl FnOnce(&Path)) -> Screen {
     let mut s = Screen::with(|data| {
         agents(data, &six());
         before(data);

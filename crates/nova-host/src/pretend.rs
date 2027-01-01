@@ -1842,6 +1842,8 @@ impl Talk {
         if called.contains("__") && self.server.as_ref().is_none_or(|s| !s.listed.contains(&called)) {
             self.of_server("tools/list", json!({})).await?;
         }
+        // In the words of a routine the sign is one that means nothing.
+        let given = given.replace('\u{ff04}', "$");
         let given = given.replace("$opened", &self.opened).replace("$found", &self.found);
         let given: Value = serde_json::from_str(&given).unwrap_or(Value::Null);
         self.parts += 1;

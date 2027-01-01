@@ -7,6 +7,7 @@ use house::*;
 use nova_link::Accepted;
 use nova_model::{
     rooms::{Called, Chosen, DoRoom, May, See, Share},
+    routines::DoRoutine,
     *,
 };
 use tokio::time::timeout;
@@ -740,6 +741,35 @@ async fn an_agent_in_a_room_is_nowhere_the_owner() {
     assert_eq!(asks(&owner).len(), 1, "it got at the one from before");
     assert!(!owner.heard.iter().any(|it| matches!(it, Down::PageMay { .. })));
     assert!(!owner.items().iter().any(|it| matches!(it.body, Body::Ask(_))));
+}
+
+/// The run of a routine is no way around that: once somebody else is at its table, it is nowhere the owner.
+#[tokio::test]
+async fn a_run_in_a_room_is_nowhere_the_owner() {
+    let (mut house, mut owner) = House::new().await;
+    let id = RoutineId::new();
+    let read = r#"tool read {"what": "$opened"}"#;
+    let open = |n: u32| format!(r#"tool open {{"what": "https://x{n}.example/home"}}"#);
+    let text = format!("Every hour: {}\n{read}\n{read}\n{}\nsay It is over", open(1), open(2));
+    owner.does(Act::Routine(DoRoutine::Put { id, text, project: None, name: None })).await;
+    owner.does(Act::Routine(DoRoutine::AsYou { id, on: true })).await;
+    owner.does(Act::Routine(DoRoutine::Now { id })).await;
+    owner.until("its page", |s| last_page(s).is_some()).await;
+    let page = last_page(&owner).unwrap();
+    owner.up(&Up::Pages(vec![page.id]));
+    let asks = |s: &Seat| -> Vec<PageAsk> {
+        s.heard.iter().filter_map(|it| if let Down::Page(ask) = it { Some(ask.clone()) } else { None }).collect()
+    };
+    owner.until("a look", |s| asks(s).len() == 1).await;
+    assert!(asks(&owner)[0].alone.as_ref().is_some_and(|it| it.person));
+    house.thread = page.from.unwrap();
+    owner.open(house.thread);
+    let (_, _ada) = house.guest(&mut owner, May::Read, See::All, "Ada").await;
+    let answer = PageAnswer { ok: true, text: "Bread".into(), ..Default::default() };
+    owner.up(&Up::Paged { id: asks(&owner)[0].id, answer });
+    owner.until_said("It is over").await;
+    assert_eq!(last_page(&owner).unwrap().id, page.id, "it opened another");
+    assert!(asks(&owner)[1..].iter().all(|it| !it.person && !it.alone.as_ref().unwrap().person), "{:?}", asks(&owner));
 }
 
 // A silent call keeps its answer out of the next search. Read exactly what the fake agent got back.

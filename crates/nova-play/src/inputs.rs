@@ -1168,6 +1168,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         RoutinePause => desk.do_routine(DoRoutine::Pause { id: routine(), paused: true }),
         RoutineLimit => desk.do_routine(DoRoutine::Limit { id: routine(), a_day: 3, minutes: 5 }),
         RoutineModel => desk.do_routine(DoRoutine::Model { id: routine(), pick: Some(fine()) }),
+        RoutineAsYou => desk.do_routine(DoRoutine::AsYou { id: routine(), on: index % 2 == 0 }),
         RoutineNow => desk.do_routine(DoRoutine::Now { id: routine() }),
         RoutineDrop => desk.do_routine(DoRoutine::Drop { id: routine() }),
         TerminalOpen => return send(terminal(TerminalUp::Open { size, front: true, pen: None }), None),

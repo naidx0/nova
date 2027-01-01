@@ -770,6 +770,8 @@
 .side-plate .does-line > .types:not(.line), .does-line > .does-who { flex: 1; min-width: 0; width: auto; height: 32px; margin: 0 -8px 0 0; padding: 0 8px; }
 .does-line > .does-who { justify-content: space-between; color: var(--words); }
 .does-line > .does-who:hover { background: var(--raised); }
+.does-as-you { display: flex; align-items: center; gap: 12px; padding: 4px 0; }
+.does-as-you > span { flex: 1; min-width: 0; }
 .does-form > .centre-ways { padding-top: 6px; }
 /* The ground of a field lies around the words, which stay on the line of the row. */
 .side-plate .types:not(.line) { width: calc(100% + 16px); margin: 0 -8px; padding-left: 8px; padding-right: 8px; }
