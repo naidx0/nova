@@ -1181,7 +1181,14 @@ fn pictures_of_routines() {
 #[test]
 #[ignore = "pictures to look at"]
 fn pictures_of_the_list_of_routines() {
-    let mut s = screen();
+    // With the agents that people have.
+    let mut s = Screen::with(|data| {
+        crate::pages::second_hour_tests::desk(data);
+        std::fs::write(data.join("plays.json"), r#"{"Mend the checkout": "say The checkout works again."}"#).unwrap();
+    });
+    s.until("Nova is known", |s| s.window.nova.desk.nova().is_some());
+    s.say("Mend the checkout");
+    s.until("an answer", |s| s.says(".answer").contains("works again"));
     place(&mut s);
     let orders = makes(&mut s, "Every day at 9 say Two orders came in, and one of them is urgent");
     let shop = makes(&mut s, "Every day at 8:30 fail The shop does not answer");
@@ -1229,6 +1236,12 @@ fn pictures_of_the_list_of_routines() {
         s.window.ui.set_viewport(1440.0, 900.0, 2.0);
         s.run(400.0);
     };
+    s.window.nova.act(|d| d.make_panel(Some(472)));
+    s.window.nova.changed(nova_desk::Show::Tabs);
+    s.over_nothing();
+    s.still_at("153-wide-night-1440", 1440.0, 900.0);
+    s.window.nova.act(|d| d.make_panel(None));
+    s.window.nova.changed(nova_desk::Show::Tabs);
     for look in ["night", "black", "dusk"] {
         s.window.nova.act(|d| _ = d.set("frame", look));
         shots(&mut s, &format!("list-{look}"), "#routines");
@@ -1362,41 +1375,47 @@ fn whole(s: &mut Screen, name: &str) {
     assert!(!fades, "{says} fades");
 }
 
-/// Beside the talk is little room, and the time left "What came in over" of a name.
+/// So that the eye goes down one line: in a narrow list how often it comes stands under each name, also under one that had room
+/// beside it, and in a wide list in a column of its own. No name is cut for it.
 #[test]
-fn the_name_of_a_routine_is_never_cut_for_its_time() {
+fn how_often_a_routine_comes_stands_in_the_same_place_for_all() {
     let mut s = screen();
     place(&mut s);
-    let ids =
-        [("Orders", "every day at 9"), ("What came in overnight", "every day at 9 and 17")].map(|(name, when)| {
-            // Two that do the same would be one.
-            let what = format!("say {name}");
-            let id = makes(&mut s, &format!("Every day at 9 {what}"));
-            s.window.nova.act(|d| _ = d.change_routine(id, [name, when, &what]));
-            id
-        });
-    s.until("their names", |s| s.says(".nova-does").contains("overnight"));
-    s.until("both of its times", |s| s.window.nova.desk.routines().iter().any(|it| it.when.times().len() == 2));
-    s.run(300.0);
-    for (id, under) in ids.into_iter().zip([false, true]) {
-        whole(&mut s, &format!("#itself-{id} .entry-title"));
-        let [row, words, name, time] = ["", " .entry-words", " .entry-title", " .entry-about"]
-            .map(|it| s.rect(s.one(&format!("#itself-{id}{it}"))));
-        // With the same room above and under one line or two.
-        assert_eq!(row[3] - words[3], 26.0, "{row:?} {words:?}");
-        assert_eq!(time[1] >= name[1] + name[3] - 0.5, under, "{name:?} {time:?}");
-        assert!(!under || name[2] > words[2] - 0.5, "it has the whole line: {name:?} in {words:?}");
-        // Its time stays where it is when its row opens.
-        s.press(&format!("#itself-{id} .entry"));
+    let all =
+        [("Orders", "every day at 9"), ("What came in overnight", "every day at 9 and 17"), ("Shop", "fridays at 16")];
+    let ids = all.map(|(name, when)| {
+        // Two that do the same would be one.
+        let what = format!("say {name}");
+        let id = makes(&mut s, &format!("Every day at 9 {what}"));
+        s.window.nova.act(|d| _ = d.change_routine(id, [name, when, &what]));
+        id
+    });
+    s.until("their times", |s| s.says(".nova-does").contains("Fridays") && s.says(".nova-does").contains("and 17:00"));
+    for (panel, under) in [(None, true), (Some(472), false)] {
+        s.window.nova.act(|d| d.make_panel(panel));
+        s.window.nova.changed(nova_desk::Show::Tabs);
         s.run(600.0);
-        let open = s.rect(s.one(&format!("#itself-{id} .entry-about")));
-        let ends = |it: [f32; 4], fades: f32| it[0] + it[2] - fades;
-        assert!((ends(open, 0.0) - ends(time, 14.0)).abs() < 1.0, "{time:?} {open:?}");
-        // And what it does begins as far under two lines as under one.
-        let [words, does] = [".entry-words", "#routine-what"].map(|it| s.rect(s.one(&format!("#itself-{id} {it}"))));
-        assert_eq!(does[1] - words[1] - words[3], 13.0, "{words:?} {does:?}");
-        s.press(&format!("#itself-{id} .entry"));
-        s.run(600.0);
+        let mut at = vec![];
+        for id in ids {
+            whole(&mut s, &format!("#itself-{id} .entry-title"));
+            let of = |s: &mut Screen, it: &str| s.rect(s.one(&format!("#itself-{id} {it}")));
+            let [head, words, name, time, switch] =
+                [".entry-head", ".entry-words", ".entry-title", ".entry-about", ".centre-switch"]
+                    .map(|it| of(&mut s, it));
+            assert!(head[3] >= 44.0, "{head:?}");
+            let [above, below] = [words[1] - head[1], head[1] + head[3] - words[1] - words[3]];
+            assert!((above - below).abs() < 1.0, "as much room above as below: {head:?} {words:?}");
+            assert_eq!(time[1] >= name[1] + name[3] - 0.5, under, "{name:?} {time:?}");
+            at.push((time[0], name[0], switch[0]));
+            // It stays where it is when its row opens.
+            s.press(&format!("#itself-{id} .entry"));
+            s.run(600.0);
+            assert_eq!(of(&mut s, ".entry-about")[0], time[0]);
+            s.press(&format!("#itself-{id} .entry"));
+            s.run(600.0);
+        }
+        assert!(at.iter().all(|it| *it == at[0]), "{at:?}");
+        assert_eq!(at[0].0 == at[0].1, under, "{at:?}");
     }
 }
 
