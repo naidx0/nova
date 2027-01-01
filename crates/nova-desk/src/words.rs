@@ -814,7 +814,9 @@ fn of_a_kind(tool: &Tool, calls: &[&Call], counts: bool) -> String {
     let all =
         calls.iter().filter_map(|it| lines_of(it)).fold([0, 0], |sum, it| [sum[0] + it.added, sum[1] + it.removed]);
     let figures = if counts && all != [0, 0] { format!(" {}", lines(all[0], all[1])) } else { String::new() };
-    format!("{verb} {}{figures}", many_of(tool, calls)).trim_start().into()
+    // "Searched, read 4 files", and not "searched 1 time" (99, #743).
+    let many = if *tool == Tool::Search && calls.len() == 1 { String::new() } else { many_of(tool, calls) };
+    format!("{verb} {many}{figures}").trim().into()
 }
 
 /// What was done with Nova's own tools, those with one verb: "worked on shop.html 3 times", "told Till and 2 more".
@@ -1102,13 +1104,18 @@ pub fn no_stop(away: &str) -> String {
     format!("{away}, so nothing there can be stopped now.")
 }
 
+/// The same of what would have begun there.
+pub fn no_start(away: &str) -> String {
+    format!("{away}, so nothing there can be started now.")
+}
+
 /// The same of what counts only at once.
 pub fn no_change(away: &str) -> String {
     format!("{away}, so nothing there was changed.")
 }
 
 pub fn lost(computer: &str) -> String {
-    format!("{} is away. It goes on when that is back", or_computer(computer))
+    format!("{} is away. This goes on when it is back", or_computer(computer))
 }
 
 /// Under a message that waits: this command runs before it.
@@ -1132,8 +1139,7 @@ pub fn not_sent(why: &str) -> String {
 
 pub const AWAY: &str = "Away";
 /// What that means, and the same as short as it stands at the box.
-pub const WAITS_FOR_IT: &str = "What you send waits here until it is back";
-pub const WAITS_HERE: &str = "Your words wait here";
+pub const GOES_LATER: &str = "What you write goes out when it is back";
 
 /// Behind that, when it was seen so long ago.
 pub fn last_seen(ms: Ms) -> String {
@@ -1193,13 +1199,27 @@ pub fn ago(ms: Ms) -> String {
     if ms < 60_000 { "now".into() } else { span(ms) }
 }
 
-/// What stands at the end of a group: how many are in it, and of a folded one that some of them wait for the person.
-pub fn in_group(asks: u32, count: u32, open: bool) -> String {
-    match asks {
-        1 if !open => "1 needs you".into(),
-        2.. if !open => format!("{asks} need you"),
-        _ => count.to_string(),
+/// What stands at the end of a group: how many of them wait for the person and how many failed, else how many are in it.
+pub fn in_group(asks: u32, failed: u32, count: u32) -> String {
+    match (need_you(asks), fell(failed)) {
+        (asks, failed) if asks.is_empty() && failed.is_empty() => count.to_string(),
+        (asks, failed) if asks.is_empty() || failed.is_empty() => asks + &failed,
+        (asks, failed) => format!("{asks}, {failed}"),
     }
+}
+
+/// Nothing when nobody does.
+pub fn need_you(asks: u32) -> String {
+    match asks {
+        0 => String::new(),
+        1 => "1 needs you".into(),
+        _ => format!("{asks} need you"),
+    }
+}
+
+/// Nothing when none did.
+pub fn fell(failed: u32) -> String {
+    if failed == 0 { String::new() } else { format!("{failed} {FAILED}") }
 }
 
 /// How long something takes or took, in words for a sentence.
@@ -1774,6 +1794,13 @@ pub fn to(names: &[&str]) -> (String, Option<String>) {
 /// A message that answers a question goes to the agent with that question in front. The question, and what the person said.
 pub fn answers(text: &str) -> Option<(&str, &str)> {
     text.strip_prefix("You asked: ")?.split_once("\nMy answer: ")
+}
+
+/// One picture that an answer shows, `shots/before.png | Before`: its file, and what stands under it.
+pub fn shot(line: &str) -> Option<(&str, &str)> {
+    let (path, says) = line.split_once('|').unwrap_or((line, ""));
+    let (path, says) = (path.trim(), says.trim());
+    (!path.is_empty() && !says.contains('|') && !path.contains("://")).then_some((path, says))
 }
 
 /// An answer on its way: where its last thought begins, and that thought as it will look.

@@ -136,19 +136,27 @@ pub struct Raw {
 impl Raw {
     pub async fn open(folder: &Path) -> Self {
         let end = Instant::now() + LONG_ENOUGH;
-        let stream = loop {
+        loop {
             match Local::of(folder).unwrap().dial().await {
-                Ok(stream) => break stream,
+                Ok(stream) => {
+                    let (ear, line, send) = nova_link::open(stream);
+                    tokio::spawn(send);
+                    let mut raw = Self { ear, line };
+                    raw.say(&Up::Hello { protocol: PROTOCOL, window: "raw".into() });
+                    // A program that the engine before was just starting still has its door for a moment, and ends the line
+                    // before a word. A real window calls again then, too.
+                    match timeout(LONG_ENOUGH, raw.ear.next()).await.expect("nothing came") {
+                        Ok(first) => {
+                            assert!(matches!(first, Down::Welcome { .. }));
+                            return raw;
+                        }
+                        Err(e) => assert!(Instant::now() < end, "{e}"),
+                    }
+                }
                 Err(e) => assert!(Instant::now() < end, "{e}"),
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
-        };
-        let (ear, line, send) = nova_link::open(stream);
-        tokio::spawn(send);
-        let mut raw = Self { ear, line };
-        raw.say(&Up::Hello { protocol: PROTOCOL, window: "raw".into() });
-        assert!(matches!(raw.hear().await, Down::Welcome { .. }));
-        raw
+        }
     }
 
     pub fn say(&self, up: &impl serde::Serialize) {
@@ -414,6 +422,7 @@ impl Window {
             Down::Rights(it) => self.rights = Some(it),
             Down::Plans(it) => self.used = it,
             Down::ComesNewest
+            | Down::Clock(_)
             | Down::Devices(_)
             | Down::Door(_)
             | Down::Busy(_)

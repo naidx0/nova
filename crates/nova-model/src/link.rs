@@ -17,6 +17,8 @@ use uuid::Uuid;
 
 /// The local notice when there is no reply. The host can send its own reason for closing instead.
 pub const AWAY: &str = "Nova's engine is not answering. What you send waits here until it is back.";
+/// Said only by the link in this program: the line broke, and nobody knows yet whether the computer there is away.
+pub const COMING: &str = "Connecting";
 /// The line broke after something that is said only once. See `Get::is_once`.
 pub const BROKE: &str = "The line broke. Nobody knows whether it went.";
 /// It answers, and this computer may not use it, or no longer.
@@ -232,6 +234,9 @@ pub enum Down {
         /// The one main agent of this host: a thread like others, but in no list, and it always stays.
         nova: ThingId,
     },
+    /// What its clock says now, to who watches the list, so that all windows put what happened on several computers into one
+    /// order. An older window passes over this, and an older engine does not say it.
+    Clock(Ms),
     /// The person wants the newest Nova on this computer, and said so at another one of theirs. The window that is open here
     /// gets it and changes over, and says how far it is with `Up::Newest`. An older window passes over this.
     ComesNewest,
@@ -504,6 +509,8 @@ pub enum Get {
     },
     /// The skills this computer found for the project.
     Skills(WorkspaceId),
+    /// What other programs on this computer wrote down. Only a press asks for it, and only in a window of this computer.
+    Sessions,
     /// Which of them the person can take away, and which were. Git is asked for it, so it comes by itself.
     SkillWays(WorkspaceId),
     /// What is used of the plans, asked now and not after a turn. Only for the owner.
@@ -588,6 +595,15 @@ pub enum Get {
     Seen {
         thing: ThingId,
         item: ItemId,
+    },
+    /// The picture that an answer in `thing` names, for its place in a window or on a phone of the person: with no more than
+    /// so many `dots`, wide and high, all of it at once and never more than 512 KB. `name` and where it may lie are as in
+    /// `File`, and the answer is one. One without a piece is a picture that cannot be made small there: whoever asks takes it
+    /// as a `File`. What is no picture by its first bytes is a no that is `Failed`. Only for the owner.
+    Picture {
+        thing: ThingId,
+        name: String,
+        dots: [u32; 2],
     },
     /// The person lets this computer use the one they sit at: with this link and these digits it pairs, as if they had been
     /// typed here. Only for the owner.
@@ -743,6 +759,7 @@ pub enum Got {
     Names(crate::files::Files),
     Slashes(Vec<Slash>),
     Skills(Vec<crate::Skill>),
+    Sessions(crate::Sessions),
     SkillWays(crate::SkillWays),
     SkillLinks(Vec<crate::SkillLink>),
     Plans(Vec<Used>),

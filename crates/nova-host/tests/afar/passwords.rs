@@ -478,6 +478,27 @@ async fn an_older_nova_over_there_and_one_that_is_away_are_said() {
     assert_eq!(no.words, "The other computer is away. Try again when it is back.");
 }
 
+/// Nobody knows whether that computer is away, as when it wakes just now or its line only broke. Then nobody says so: it is
+/// asked until it answers, and the question comes up there.
+#[tokio::test]
+async fn a_computer_whose_line_only_broke_is_not_called_away_but_asked_once_it_is_back() {
+    let (it, mut near, mut far) = Two::new().await;
+    it.wire.unsure.store(true, SeqCst);
+    it.wire.cut();
+    let wire = it.wire.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        wire.mend();
+    });
+    let (_, _, id) = brings(&near);
+    let came = tokio::select! {
+        ask = question(&mut far, 0) => ask,
+        no = said(&mut near, id) => panic!("nobody was asked there: {no:?}"),
+    };
+    assert_eq!(gets(&mut far, yes(&came)).await, Ok(GotPasswords::Heard));
+    assert!(matches!(said(&mut near, id).await, Ok(GotPasswords::Sealed(_))));
+}
+
 /// An agent has no tool for any of it, whoever it works for: none by that name, and none that takes a word for it.
 #[test]
 fn no_tool_of_an_agent_has_a_word_for_saved_passwords() {

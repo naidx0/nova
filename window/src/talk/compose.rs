@@ -98,14 +98,24 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
         return looks_on(doc, dock, nova, thing, asked);
     }
     let footer = !new && !said;
+    // Not where a view was split, for there the open tabs stand over the box, and not while somebody writes.
+    let sets_up = new
+        && own
+        && first.is_none()
+        && !asked.open()
+        && nova.desk.paper(thing).text.is_empty()
+        && nova.desk.side_for(thing).is_none()
+        && nova.desk.offered(thing).is_empty();
     let whole = new && !asked.open() && crate::control::whole::on_page(nova, thing);
     ui!(retain doc, dock =>
         <div class="dock-in" class:talk-footer={footer} class:no-agent={first.is_some()} class:writes-on={first.as_ref().is_some_and(|it| it.writes())}
             on:pointerdown={move |doc: &mut Document, ev: &mut Event| if !new && !said { float::asks(doc, ev, foot::chooses) }}>
         if first.is_none() && crate::files::kept::of(nova, thing).is_some() { {|doc: &mut Document, at| crate::files::kept::pill(doc, at, nova, thing)} }
         if let Some(it) = &first { if whole { <div class="minute-whole">{|doc: &mut Document, at| crate::control::whole::card(doc, at, nova)}</div> }
+            <div class="minute-ribbon">{|doc: &mut Document, at| crate::control::cards::ribbon(doc, at, nova)}</div>
             <div class="minute">{|doc: &mut Document, at| crate::first::draw(doc, at, nova, thing, it)}</div>
             <div class="minute-kinds">{|doc: &mut Document, at| fresh::kinds(doc, at, nova, thing)}</div> }
+        if sets_up { {|doc: &mut Document, at| crate::control::cards::on_tab(doc, at, nova, thing)} }
         <div class="over-lines">
             {|doc: &mut Document, at| windows::lines(doc, at, nova, thing)}
             if !asked.open() {
@@ -465,12 +475,6 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
         || nova.desk.prints(thing).is_some()
         || runs.iter().any(|it| prints::into(nova, thing, it.is).is_some());
     let one = if let [it] = &runs[..] { Some((it.id, it.is, it.stops, it.stays)) } else { None };
-    let does = match now.as_ref().map(|(_, says)| says.as_str()) {
-        Some(words::WRITES) => Shape::Write,
-        Some(words::WAITS | words::AT_WORK | words::THINKING) => Shape::Think,
-        Some(says) if words::tries(says) => Shape::Think,
-        _ => signs::does(nova, thing),
-    };
     // Its program waits before it asks the model again. A reader hears that it does so, and not each second.
     let until = nova
         .desk
@@ -560,7 +564,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                                 } else if room {
                                     {|doc: &mut Document, at| marks::draw(doc, at, Sign::Waits, Icon::Waits)}
                                 } else {
-                                    {|doc: &mut Document, at| signs::now(doc, at, does)}
+                                    {|doc: &mut Document, at| signs::line(doc, at)}
                                     <span class="talk-since">{|doc: &mut Document, at| clock::draw(doc, at, since)}</span>
                                 }
                                 // Nobody works at a limit, and that can be so for hours: no second is counted for it.

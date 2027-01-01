@@ -94,6 +94,8 @@ pub struct Puppet {
     name: &'static str,
     /// It cannot start.
     pub broken: AtomicBool,
+    /// It cannot open an old talk, and begins a new one gladly.
+    pub lost: AtomicBool,
     /// The result of the next and following looks, when the test changes it between prompts.
     pub info: Mutex<Option<AgentInfo>>,
     /// How long it takes to say what it can do.
@@ -111,9 +113,18 @@ pub struct Puppet {
     /// What it was asked beside every talk, and what it says to that. Nothing: it cannot be asked.
     pub thinks: Mutex<Vec<String>>,
     pub says: Mutex<Option<String>>,
-    /// What is used of its plan, which it says only when it is asked.
+    /// What is used of its plan, which it says only when it is asked. So often it was, and while the test holds `plan_waits` its
+    /// answer, which is made up by then, is on its way.
     pub plan: Mutex<Option<health::Used>>,
+    pub plan_asked: AtomicU64,
+    pub plan_waits: tokio::sync::Mutex<()>,
     pub who: Mutex<Option<health::Who>>,
+    /// What it says when it is there that the copy of a session is called. Nothing: it knows that later, as some do.
+    pub copies: Mutex<Option<String>>,
+    /// While the test holds this, who that is comes no further.
+    pub who_waits: tokio::sync::Mutex<()>,
+    /// Nobody is signed in to it, as its program says when it is looked at.
+    pub out: AtomicBool,
     started: mpsc::UnboundedSender<Program>,
 }
 
@@ -142,11 +153,12 @@ impl Puppet {
 
     pub fn with(name: &'static str, look: Duration, says_left: bool) -> (Arc<Self>, Programs) {
         let (started, programs) = mpsc::unbounded_channel();
-        let (broken, slow, starts, most, leaves_a_trace) = Default::default();
-        let (thinks, says, plan, who) = Default::default();
+        let (broken, lost, slow, starts, most, leaves_a_trace) = Default::default();
+        let (thinks, says, plan, plan_asked, plan_waits, who, who_waits, out, copies) = Default::default();
         let new = Self {
             name,
             broken,
+            lost,
             info: Mutex::default(),
             look,
             looking: Default::default(),
@@ -159,7 +171,12 @@ impl Puppet {
             thinks,
             says,
             plan,
+            plan_asked,
+            plan_waits,
             who,
+            copies,
+            who_waits,
+            out,
             started,
         };
         (Arc::new(new), Programs(programs))
@@ -233,7 +250,7 @@ impl Agent for Puppet {
                 name,
                 label,
                 version: None,
-                signed_in: Some(true),
+                signed_in: Some(!self.out.load(SeqCst)),
                 models: vec![],
                 can,
                 says_who: false,
@@ -244,11 +261,19 @@ impl Agent for Puppet {
     }
 
     fn plan(&self) -> Later<'_, Option<health::Used>> {
-        Box::pin(async { self.plan.lock().unwrap().clone() })
+        Box::pin(async {
+            let said = self.plan.lock().unwrap().clone();
+            self.plan_asked.fetch_add(1, SeqCst);
+            drop(self.plan_waits.lock().await);
+            said
+        })
     }
 
     fn who(&self, _: nova_agents::Key) -> Later<'_, Option<health::Who>> {
-        Box::pin(async { *self.who.lock().unwrap() })
+        Box::pin(async {
+            drop(self.who_waits.lock().await);
+            *self.who.lock().unwrap()
+        })
     }
 
     fn plan_after(&self) -> bool {
@@ -274,8 +299,14 @@ impl Agent for Puppet {
             let (events, heard) = mpsc::channel(64);
             if self.broken.load(SeqCst) {
                 let _ = events.send(Event::Gone(Why::Failed("Not signed in.".into()))).await;
+            } else if self.lost.load(SeqCst) && start.resume.is_some() {
+                let why = format!("{} does not have this talk any more.", self.name);
+                let _ = events.send(Event::Gone(Why::Failed(why))).await;
             } else {
-                let _ = events.send(Event::Ready { resume: Some(format!("{}-talk", self.name)), model: None }).await;
+                let copies = start.resume.clone().filter(|it| nova_agents::original(it).is_some());
+                let copies = copies.map(|it| self.copies.lock().unwrap().clone().unwrap_or(it));
+                let talk = copies.unwrap_or_else(|| format!("{}-talk", self.name));
+                let _ = events.send(Event::Ready { resume: Some(talk), model: None }).await;
                 let who = start.tools.as_ref().map(|it| it.args.iter().skip(1).cloned().collect()).unwrap_or_default();
                 let proof =
                     start.tools.and_then(|it| it.env.into_iter().next()).map(|(_, proof)| proof).unwrap_or_default();

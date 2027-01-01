@@ -1,3 +1,5 @@
+import {isCut} from "./again.mjs"
+
 const el = id => document.getElementById(id)
 const peopleButton = el("people")
 const room = el("room")
@@ -62,8 +64,9 @@ export function people(view, reach, press) {
             return
         }
     }
-    const {guest, unsent} = view
-    const key = JSON.stringify([view.people, guest, unsent, reach, view.note])
+    // It connects, and nobody knows for how long: then the room can go from this phone alone, as when the computer is away.
+    const {guest, unsent} = view, cut = isCut(reach) || !!view.trouble
+    const key = JSON.stringify([view.people, guest, unsent, reach, cut, view.note])
     if (key === last) return
     last = key
     peopleButton.hidden = false
@@ -80,8 +83,8 @@ export function people(view, reach, press) {
     }))
     el("rename").disabled = !me || reach !== "Here"
     el("leaveRoom").hidden = !guest
-    el("leaveRoom").disabled = el("go").disabled = reach === "Connecting"
-    el("roomNote").textContent = guest && reach === "Away" ? "Leave to remove this room from your phone." :
+    el("leaveRoom").disabled = el("go").disabled = reach === "Connecting" && !cut
+    el("roomNote").textContent = guest && cut ? "Leave to remove this room from your phone." :
         reach !== "Here" ? "Waiting for the computer." :
         was && was !== me ? "Your name changed. Cancel and check it again." : view.note || ""
     const leave = discard => {

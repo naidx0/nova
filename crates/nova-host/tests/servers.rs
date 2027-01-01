@@ -58,6 +58,11 @@ impl Shop {
         Self { at: tempfile::tempdir().unwrap() }
     }
 
+    /// Without a key, for an engine that keeps none.
+    pub(crate) fn plain(&self) -> String {
+        json!({"mcpServers": {"shop": {"command": NOVA, "args": ["pretend-server", self.at.path()]}}}).to_string()
+    }
+
     fn config(&self, name: &str) -> String {
         let args = ["pretend-server".into(), self.at.path().display().to_string()];
         json!({"mcpServers": {name: {"command": NOVA, "args": args, "env": {"TOKEN": SECRET}}}}).to_string()
