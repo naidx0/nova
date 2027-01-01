@@ -6060,13 +6060,14 @@ fn a_new_session_with_something_begins_where_that_lies() {
 }
 
 /// The other computer was used last and its lid closes. A new tab still stood on it, and what one wrote there waited for it.
+/// Since 194 a new one is where the person sits from the start, and only who chose the other one waits for it.
 #[test]
 fn a_new_tab_is_on_a_computer_that_is_on_and_goes_back_when_nothing_was_written() {
     // What the person does in the tab before the other one is away, what meanwhile, and where it is then and after.
     for (case, by_hand, meanwhile, then, after) in [
-        ("empty", false, &[][..], 0, 1),
+        ("empty", false, &[][..], 0, 0),
         ("with words", false, &["In the meantime"][..], 0, 0),
-        ("emptied again", false, &["No", ""][..], 0, 1),
+        ("emptied again", false, &["No", ""][..], 0, 0),
         ("chosen by hand", true, &[][..], 1, 1),
         ("chosen by hand, with words", true, &["When it is back"][..], 1, 1),
     ] {
@@ -6081,7 +6082,7 @@ fn a_new_tab_is_on_a_computer_that_is_on_and_goes_back_when_nothing_was_written(
         w.rest();
         let d = &mut w.app.desk;
         let t = d.new_tab(Strip::Agent);
-        assert_eq!(d.host_for(t), 1, "{case}: on the one that was used last, as ever");
+        assert_eq!(d.host_for(t), 0, "{case}: where one sits, not on the one that was used last");
         if by_hand {
             d.choose_computer(t, 1);
         }
