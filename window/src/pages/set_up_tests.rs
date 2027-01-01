@@ -184,10 +184,11 @@ fn a_browser_with_nothing_in_it_says_that_and_is_no_fault() {
     assert!(s.says("#set-chrome").contains("Nothing there"), "{}", s.says("#set-chrome"));
 }
 
-/// Edge is on every Windows, whoever uses it or not. What the person opens their links with stands first.
+/// "It's not the one I want for sure." Edge is on every Windows, whoever uses it or not. What the person opens their links with
+/// stands first, and Edge last unless it is that one. Nobody puts it on a Mac without wanting it.
 #[test]
 fn the_browser_that_the_person_uses_comes_first() {
-    for usual in ["Brave", "Chrome"] {
+    for usual in ["Brave", "Chrome", "Firefox", "Edge"] {
         let (mut s, _) = begins(|home| {
             for it in ["Chrome", "Edge", "Brave"] {
                 browser(home, it, &["Default"], &["https://bread.example/"], &[]);
@@ -196,8 +197,9 @@ fn the_browser_that_the_person_uses_comes_first() {
         });
         opened(&mut s);
         let all = s.each(".set-up .set-name");
-        let rest = ["Chrome", "Edge", "Brave"].into_iter().filter(|it| *it != usual);
-        assert_eq!(all[1..4], [usual].into_iter().chain(rest).collect::<Vec<_>>());
+        let rest = if cfg!(target_os = "macos") { ["Chrome", "Edge", "Brave"] } else { ["Chrome", "Brave", "Edge"] };
+        let first = rest.into_iter().filter(|it| *it == usual);
+        assert_eq!(all[1..4], first.chain(rest.into_iter().filter(|it| *it != usual)).collect::<Vec<_>>());
     }
 }
 
