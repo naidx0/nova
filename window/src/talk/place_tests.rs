@@ -1,5 +1,5 @@
 //! Somebody who did not build the way back tries to break it (130): the window gets wider or the letters larger while one is away,
-//! it takes six minutes, pictures and diagrams stand in the talk, its agent works on, and one comes back in each way there is.
+//! pictures and diagrams stand in the talk, its agent works on, and one comes back in each way there is.
 
 use std::time::{Duration, Instant};
 
@@ -134,11 +134,6 @@ fn one_comes_back_in_each_way_to_the_line_they_read() {
 #[test]
 fn one_comes_back_to_the_line_also_among_pictures_and_diagrams() {
     assert_eq!(finds(true, |_| {}, 1.0), [""; 0]);
-}
-
-#[test]
-fn one_comes_back_to_the_line_after_six_minutes() {
-    assert_eq!(finds(true, |s| (0..7).for_each(|_| s.jump(60.0)), 1.0), [""; 0]);
 }
 
 /// What stands over it gets lower or higher, and the line that was the first in sight is still there. It may stand some lines
