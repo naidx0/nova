@@ -1681,7 +1681,9 @@ fn a_line_that_goes_elsewhere_leaves_the_keys_nowhere() {
     let mut s =
         Screen::with(|data| letters(data, &[("Cleo", "Plums", true), ("Bo", "Apples", true), ("Dan", "Pears", true)]));
     opens(&mut s);
-    s.until("the letters", |s| s.all(".mail-one").len() == 3);
+    // As long as the list is on its way another line can come first, and the first one is under no keys yet.
+    s.until("the letters, and no more come", |s| s.all(".mail-one").len() == 3 && s.window.nova.desk.is_all_looked());
+    s.frame();
     let first = |s: &Screen| s.window.nova.see::<Mine>().0.borrow().here();
     let mut elsewhere = |s: &mut Screen, left: usize| {
         let Some(table::Is::Talk(id)) = first(s) else { panic!("{:?}", first(s)) };
