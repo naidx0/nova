@@ -528,7 +528,7 @@ impl Page {
                 at => at,
             };
             (self.at, self.open) = (self.at.map(follows), self.open.map(follows));
-            if shop::has_more(d, self) {
+            if self.rises.get() || shop::has_more(d, self) {
                 // Until the pointer comes back, for it may ask for something only in a moment.
                 (self.stands, self.at_side) = (None, false);
             }
