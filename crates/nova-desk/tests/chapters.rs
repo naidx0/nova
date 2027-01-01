@@ -1041,3 +1041,70 @@ fn a_paragraph_is_the_head_as_a_whole_or_an_answer_as_a_whole() {
     let all = sees(&format!("{long}\n\n{short}"));
     assert!(heads(&all, short) && !heads(&all, "swipes"), "{all:#?}");
 }
+
+/// "If it's like 'read this and this file' instead of 'read this, then read this', there can be some type of intuitive folding for
+/// repeats" (#730). While it works the line that counts does that. In a part that one opens three or more of a kind in a row are one
+/// line, and that opens (LEAD, 1 January, #755).
+#[test]
+fn in_a_part_that_one_opens_three_of_a_kind_in_a_row_are_one_line() {
+    let mut w = Works::new();
+    w.says("I look at how both round.");
+    for n in 0..5 {
+        w.does(read(&format!("src/{n}.rs")));
+    }
+    w.does(ran("npm run one"));
+    w.does(ran("npm run two"));
+    for n in 0..3 {
+        w.does(changed(&format!("src/b{n}.rs"), 2, 1));
+    }
+    // What failed and what the tests say is never in such a line, and a thought parts them.
+    w.does(ran("npm run three"));
+    w.does(Call { state: CallState::Failed, ..call(Tool::Run, "npm run four", "exit 2") });
+    w.does(call(Tool::Run, "npm test", "46 passed"));
+    w.does(ran("npm run five"));
+    w.does(read("src/c.rs"));
+    w.add(Body::Thought { text: "Hm.".into(), took: Some(900) });
+    w.does(read("src/d.rs"));
+    w.does(read("src/e.rs"));
+    let works = w.sees();
+    assert!(works[1].contains("Read 6 files, ran 6 commands, changed 3 files"), "{works:#?}");
+    w.says("Both round once now.");
+    w.0.app.desk.stand(w.1, u64::MAX);
+    w.add(Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
+    w.press("= ");
+    w.press("I look at how both round.");
+    let all = |open: &str, files: &[&str]| {
+        let before = ["I look at how both round.".to_owned(), format!(". Read 5 files{open}")];
+        let after = [
+            ". npm run one",
+            ". npm run two",
+            ". Changed 3 files +6 -3",
+            ". npm run three",
+            ". npm run four | exit 2",
+            ". Run the tests | 46 passed",
+            ". npm run five",
+            ". Read c.rs",
+            ". (Hm.)",
+            ". Read d.rs",
+            ". Read e.rs",
+        ];
+        before.into_iter().chain(files.iter().chain(&after).map(|it| (*it).to_owned())).collect::<Vec<_>>()
+    };
+    let sees = |w: &Works| {
+        let all = w.sees();
+        let from = all.iter().position(|it| it.contains("I look at how")).unwrap();
+        let head = "I look at how both round.".to_owned();
+        [&[head][..], &all[from + 1..all.iter().position(|it| it.contains("once now")).unwrap()]].concat()
+    };
+    let shut = all("", &[]);
+    assert_eq!(sees(&w), shut);
+    w.press("Read 5 files");
+    let files = [". Read 0.rs", ". Read 1.rs", ". Read 2.rs", ". Read 3.rs", ". Read 4.rs"];
+    assert_eq!(sees(&w), all(", open", &files));
+    // One of them is opened and shut in it, and the line stays where it is.
+    w.press("Read 3.rs");
+    w.press("Read 3.rs");
+    assert_eq!(sees(&w), all(", open", &files));
+    w.press("Read 5 files");
+    assert_eq!(sees(&w), shut);
+}
