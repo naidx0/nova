@@ -847,12 +847,29 @@ fn holds_git(nova: &Path) -> std::path::PathBuf {
 }
 
 /// Whether this stands in what Nova remembers of changes.
-#[cfg(unix)]
 fn keeps(nova: &Path, words: &str) -> bool {
     let books = fs::read_dir(nova.join("changes")).into_iter().flatten().flatten();
     // What a turn adds stands beside the whole, one line each.
     let files = books.flat_map(|it| ["state.json", "steps.jsonl"].map(|name| it.path().join(name)));
     files.filter_map(|it| fs::read_to_string(it).ok()).any(|it| it.contains(words))
+}
+
+/// First a message waited until its turn was on the disk, and only then for git. Both can be done at once: it goes when both are
+/// through.
+#[tokio::test]
+async fn git_looks_while_the_turn_goes_to_the_disk() {
+    let room = tempfile::tempdir().unwrap();
+    let nova = room.path().join("nova");
+    let (_engine, mut w, thing) = begin(room.path()).await;
+    fs::write(nova.join("holds-claims"), thing.to_string()).unwrap();
+    let item = w.say(thing, "edit pay.ts free\\n").await;
+    w.until("its turn is about to go to the disk", |_| nova.join("held-claims").exists()).await;
+    w.until("git has looked", |_| keeps(&nova, "\"before\"")).await;
+    assert_eq!((w.sent(item), times_told(&nova, "edit")), (Some(Sent::Waiting), 0), "nobody was told before that");
+    fs::remove_file(nova.join("holds-claims")).unwrap();
+    w.ended(thing, 1).await;
+    let look = look(&mut w, thing).await;
+    assert_eq!((look.files.len(), &*look.files[0].path, look.notes.len()), (1, "pay.ts", 0), "{:?}", look.notes);
 }
 
 /// Every turn waited 20 s for it, and "Waiting for the model" stood there.

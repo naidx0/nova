@@ -3006,6 +3006,7 @@ impl Worker {
         let message = if let What::Message(item, said, pick) = what { Some((item, *said, pick)) } else { None };
         let folder = self.live.as_ref().map(|it| it.folder.display().to_string()).unwrap_or_default();
         let rights = self.live.as_ref().map(|it| it.rights);
+        crate::loops::held(&host, "claims", || self.thing.to_string());
         let claimed = host.write(Keep::Disk, |w| {
             if shortens.is_some() {
                 return Ok(true);
