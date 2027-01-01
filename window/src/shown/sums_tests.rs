@@ -878,13 +878,15 @@ fn a_storm_of_broken_fences_is_drawn() {
         }
         let at = s.window.ui.create(stencil_ui::Tag::Div);
         s.window.ui.append(row, at);
-        let begun = std::time::Instant::now();
+        // What others do on this machine in the meantime is no work of ours.
+        let begun = worked();
         let end = (0..=text.len() / 2).rfind(|it| text.is_char_boundary(*it)).unwrap_or(0);
         say(&mut s.window.ui, at, &text[..end], Some(""));
         say(&mut s.window.ui, at, &text, None);
         s.frame();
-        if begun.elapsed().as_millis() > 400 {
-            slow.push((n, begun.elapsed(), text.clone()));
+        let took = worked() - begun;
+        if took > 0.4 {
+            slow.push((n, took, text.clone()));
         }
         let seen = s.window.ui.text_content(at);
         let letters = |it: &str| it.chars().any(|it| it.is_ascii_digit() || it.is_alphabetic());

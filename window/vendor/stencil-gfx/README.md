@@ -36,8 +36,10 @@ it can go to a newer kit, or to them.
   first draw and keeps that: 129 pieces of 64 KB for the large one. Three more are small now, for what Nova draws: an edge in a
   gradient, a line, and a path within another (`ClippedPath`, `SolidStroke` in `renderer.rs`). Two are of the program that has all
   filters in it: what goes over a part before that is drawn anew, and what measures a backdrop (`one_color`, `how_bright` there). For
-  them it was translated four times, 160 pieces. `nova_small_tests.rs` draws each small one beside its large one. And it is given a
-  program when something is first drawn with it (`PipelineInner::shaders` in `gpu/d3d11/pipeline.rs`).
+  them it was translated four times, 160 pieces. All shadows have one program and not three (`push_prim` in `plan/prims.rs`),
+  and words with a gradient over them or with letters that move have small ones too (`glyph_run` in `plan/content.rs`).
+  `nova_small_tests.rs` draws each small one beside its large one. And it is given a program when something is first drawn with it
+  (`PipelineInner::shaders` in `gpu/d3d11/pipeline.rs`).
 - What the compiler made of a program is held until a pipeline has it, where the disk keeps it (`bytecode` in `gpu/d3d11/fxc.rs`, on
   Windows), and without a graphics card that of one that nobody draws with is not held either (`Waits` there). Theirs holds all of
   them, 3 MB.

@@ -205,6 +205,10 @@ pub enum Pipe {
 	ClippedPath,
 	/// Nova: solid line with only rounded clips.
 	SolidStroke,
+	/// Nova: atlas text under a built-in paint with only rounded clips.
+	PaintedText,
+	/// Nova: solid atlas text with letters that move, under rounded clips.
+	MovingText,
 	/// Normal-blend composite whose shape and clips are rounded rects (no
 	/// `ShapeSet` or retained path), reading its instance once per vertex.
 	CompPathless,
@@ -2469,6 +2473,8 @@ struct CompactRaster {
 	painted_path: gpu::Pipeline,
 	clipped_path: gpu::Pipeline,
 	stroke:       gpu::Pipeline,
+	painted_text: gpu::Pipeline,
+	moving_text:  gpu::Pipeline,
 	/// Nova: two of the filters alone ([`Raster::one_color`],
 	/// [`Raster::how_bright`]).
 	one_color:    gpu::Pipeline,
@@ -2502,23 +2508,41 @@ impl CompactRaster {
 		let mut stroke = painted.desc();
 		stroke.label = "stencil solid stroke";
 		stroke.fragment = "fs_solid_stroke";
+		let mut painted_text = painted.desc();
+		painted_text.label = "stencil painted text";
+		painted_text.fragment = "fs_painted_text";
+		let mut moving_text = painted.desc();
+		moving_text.label = "stencil moving text";
+		moving_text.fragment = "fs_moving_text";
 		let mut one_color = filter.desc();
 		one_color.label = "stencil one color";
 		one_color.fragment = "fs_one_color";
 		let mut how_bright = filter.desc();
 		how_bright.label = "stencil how bright";
 		how_bright.fragment = "fs_sense";
-		let [fill, shape, path, painted_path, clipped_path, stroke, one_color, how_bright] = device
-			.pipelines([
-				painted.desc(),
-				shape,
-				path,
-				painted_path,
-				clipped_path,
-				stroke,
-				one_color,
-				how_bright,
-			]);
+		let [
+			fill,
+			shape,
+			path,
+			painted_path,
+			clipped_path,
+			stroke,
+			painted_text,
+			moving_text,
+			one_color,
+			how_bright,
+		] = device.pipelines([
+			painted.desc(),
+			shape,
+			path,
+			painted_path,
+			clipped_path,
+			stroke,
+			painted_text,
+			moving_text,
+			one_color,
+			how_bright,
+		]);
 		let descs = blends.map(|(mode, spec)| {
 			let mut desc = flat.desc();
 			desc.label = spec.label;
@@ -2539,6 +2563,8 @@ impl CompactRaster {
 			painted_path,
 			clipped_path,
 			stroke,
+			painted_text,
+			moving_text,
 			one_color,
 			how_bright,
 			composites,
@@ -2587,6 +2613,8 @@ impl Raster {
 					painted_path: target(&compact.painted_path),
 					clipped_path: target(&compact.clipped_path),
 					stroke:       target(&compact.stroke),
+					painted_text: target(&compact.painted_text),
+					moving_text:  target(&compact.moving_text),
 					one_color:    target(&compact.one_color),
 					how_bright:   target(&compact.how_bright),
 					paints:       compact.paints.iter().map(|p| p.as_ref().map(target)).collect(),
@@ -3182,6 +3210,8 @@ impl Raster {
 			Pipe::PaintedPath => &self.compact.as_ref().unwrap().painted_path,
 			Pipe::ClippedPath => &self.compact.as_ref().unwrap().clipped_path,
 			Pipe::SolidStroke => &self.compact.as_ref().unwrap().stroke,
+			Pipe::PaintedText => &self.compact.as_ref().unwrap().painted_text,
+			Pipe::MovingText => &self.compact.as_ref().unwrap().moving_text,
 			Pipe::PaintedFill(None) => &self.compact.as_ref().unwrap().fill,
 			Pipe::PaintedFill(Some(kind)) => self.compact.as_ref().unwrap().paints[kind.slot()]
 				.as_ref()

@@ -384,6 +384,24 @@ fn a_yes_that_is_typed_allows_and_one_from_before_does_not() {
     assert!(!s.text().contains("Heard Allow"), "{}", s.text());
 }
 
+/// Who writes "do not allow" has "do" in the box on the way, and Enter comes too early at times.
+#[test]
+fn on_the_way_to_a_no_nothing_ever_says_allow() {
+    let mut s = Screen::new();
+    s.asks_first();
+    s.say("ask rm -r old");
+    s.until("a question", |s| !s.all(".question .pill").is_empty());
+    s.run(400.0);
+    let mut lit = vec![];
+    for letter in "do not allow".chars() {
+        s.types(&letter.to_string());
+        s.run(50.0);
+        lit.push(s.each(".question .lit-one"));
+    }
+    assert_eq!(lit.pop().unwrap(), ["Do not allow"]);
+    assert!(lit.iter().all(Vec::is_empty), "{lit:?}");
+}
+
 /// Each helper asks the same thing. Only the name and the question id differ.
 fn helpers_asking(count: usize) -> Screen {
     let mut words = String::new();
@@ -10034,7 +10052,8 @@ fn a_word_is_chosen_with_the_pointer_and_copied() {
 /// what that is. Before, the cells wrote while the answer came, and turned while the model thought.
 #[test]
 fn over_the_box_one_sign_stands_for_all_kinds_of_work() {
-    let mut s = talk("say One two three four five six seven eight nine ten eleven twelve\nsleep 700");
+    // It thinks for a while first, or a busy machine draws its first picture of it when it writes already.
+    let mut s = talk("sleep 500\nsay One two three four five six seven eight nine ten eleven twelve\nsleep 700");
     let cells = |s: &Screen| {
         let sign = s.all(".talk-now .talk-does .glyph").first().copied()?;
         Some((sign, s.window.ui.painted::<crate::signs::Cells>(sign).is_some()))

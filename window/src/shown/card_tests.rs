@@ -888,6 +888,8 @@ fn a_stop_brings_an_answer_back_into_its_card_wherever_that_stands() {
         let given = s.window.nova.desk.said_waiting(talk)[0].text.to_owned();
 
         let mut b = s.beside();
+        // In a test both have one folder, and this one still wrote into it a second later: it took away what the other had kept.
+        drop(s);
         b.window.nova.act(|d| d.go(nova_desk::View::Thing(talk)));
         b.until("it waits here too", |b| !b.all(".waits-line").is_empty());
         b.run(600.0);

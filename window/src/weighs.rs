@@ -274,6 +274,11 @@ pub mod trial {
 
     /// So much is there now.
     pub fn at(name: &str) {
+        // Only for `starts.py --heap`: so the same program can be measured otherwise too.
+        static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !*ASKED.get_or_init(|| std::env::var_os("NOVA_TRY").is_some()) {
+            return;
+        }
         let since = BEGAN.get_or_init(std::time::Instant::now).elapsed().as_secs_f64() * 1e3;
         let ours = [of_us(), MOST.swap(NOW.load(Relaxed), Relaxed).max(0) as usize];
         let now = (name.to_owned(), since, held(), ours, private());

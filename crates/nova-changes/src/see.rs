@@ -906,7 +906,10 @@ impl Inner {
             all.sort_by_key(|(_, s)| s.at);
             for (who, step) in all {
                 // In a job that is how it began, and others may have written since.
-                if step.was.is_some() && who != Who::Other && (told == By::Any || versions.is_empty()) {
+                if step.was.is_some()
+                    && who != Who::Other
+                    && (told == By::Any || versions.is_empty() || others.is_empty())
+                {
                     versions.push((Who::Unclear, text(&step.was)?));
                 }
                 versions.push((who, text(&step.is)?));

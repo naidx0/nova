@@ -153,7 +153,7 @@ impl One {
     pub fn is_small(&self) -> bool {
         match &*self.entry {
             "fs_painted_box" | "fs_painted_fill" | "fs_painted_path" | "fs_solid_path" | "fs_solid_stroke" => true,
-            "fs_one_color" | "fs_sense" => true,
+            "fs_one_color" | "fs_sense" | "fs_painted_text" | "fs_moving_text" => true,
             "fs_comp_flat" => self.source.contains("LOCAL_SHAPES = true"),
             "fs_fill" => self.source.contains("SHAPE_CLIPS = true"),
             _ => false,

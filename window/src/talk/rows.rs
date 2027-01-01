@@ -2388,11 +2388,14 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
         let Need::Decision(id) = it else { return false };
         nova.desk.decision(*id).is_some_and(|it| it.source == "trouble" && it.is_about(thing))
     });
+    // The list can know of it before the end of the turn is here. Said at once it would go down under the pointer.
+    let early = nova.desk.lacks_end(thing);
+    let helps = helps.filter(|_| !early);
     let ways = helps.and_then(|it| nova.desk.card(it, None)).map_or_else(Vec::new, |it| it.answers);
     // The message itself has that button.
     let ways: Vec<_> = ways.into_iter().filter(|it| it.words != words::SEND_IT_AGAIN).collect();
     // It goes on by itself at that hour. Another agent or account could still go on at once.
-    let later = if helps.is_none() { nova.desk.goes_on_later(thing) } else { None };
+    let later = if helps.is_none() && !early { nova.desk.goes_on_then(thing) } else { None };
     let past = (helps.is_some() || later.is_some()).then(|| control::accounts::Past::of(nova, thing)).flatten();
     // What signs in is typed at this computer.
     let no_plan = nova.desk.no_plan_at(thing).filter(|it| nova_desk::connected::here(&nova.desk) == Some(it.0));

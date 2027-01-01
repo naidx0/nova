@@ -454,10 +454,10 @@ impl Surface {
 				(chain, waitable, alpha, Some(previous))
 			},
 			old => {
-				if let Some(old) = old {
-					drop(old);
-					flush_back_buffer(immediate);
-				}
+				// Nova: also where a frame that waited was the last to hold it. A
+				// chain ends with the flush after that.
+				drop(old);
+				flush_back_buffer(immediate);
 				let (chain, waitable, alpha) = self.create(DXGI_SWAP_CHAIN_DESC1 {
 					Width:       width,
 					Height:      height,
@@ -553,6 +553,14 @@ impl backend::Surface<Direct3D11> for Surface {
 		crate::trial("before the pictures of the window");
 		// Swapchain calls are serialized with the immediate context's calls.
 		let mut immediate = shared.immediate.lock();
+		// Nova: a frame that is drawn and still waits holds the chain. A window
+		// gets no second one of its own while the first lives, so the next frame
+		// asks for it ([`Acquired::Outdated`]).
+		let waits = |swap: &Swap| !swap.keeps_buffers(&config, alpha) && !swap.is_free();
+		if self.composition.is_none() && self.swap.as_ref().is_some_and(waits) {
+			self.swap = None;
+			return Ok(());
+		}
 		let swap = self.swap(config, alpha, &mut immediate);
 		drop(immediate);
 		crate::trial("the pictures of the window");
@@ -771,6 +779,31 @@ impl Surface {
 			immediate.context.Unmap(&copy, 0);
 			texels
 		}
+	}
+
+	/// As where nothing can be composed: the window itself has the chain.
+	pub(in crate::gpu) fn alone(&mut self) {
+		let shared = Arc::clone(&self.shared);
+		let _immediate = shared.immediate.lock();
+		self.composition = None;
+	}
+
+	/// Whether Windows makes another chain of this kind while this one lives.
+	pub(in crate::gpu) fn another(&self) -> bool {
+		let chain = &self.swap.as_ref().expect("a surface that is set up").chain;
+		let _immediate = self.shared.immediate.lock();
+		// SAFETY: a chain as this one is, for the live window or for nothing. It
+		// is let go at once.
+		unsafe {
+			let desc = chain.raw.GetDesc1().unwrap();
+			let (factory, device) = (&self.shared.factory, &self.shared.device);
+			if self.composition.is_some() {
+				factory.CreateSwapChainForComposition(device, &desc, None::<&IDXGIOutput>)
+			} else {
+				factory.CreateSwapChainForHwnd(device, self.hwnd, &desc, None, None::<&IDXGIOutput>)
+			}
+		}
+		.is_ok()
 	}
 
 	/// Puts `texel` into the last corner of the buffer that is drawn into next.

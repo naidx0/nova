@@ -673,7 +673,10 @@ impl Canvas {
 					_ => pipe,
 				}
 			} else if pipe == Pipe::Shadow {
-				if p.p0[0] * surf.scale < 0.1 {
+				// Nova: where each is translated at its first draw, one draws all.
+				if self.compact {
+					pipe
+				} else if p.p0[0] * surf.scale < 0.1 {
 					Pipe::ShadowSharp
 				} else if p.clip == NONE && p.p0[1] <= 0.5 {
 					Pipe::ShadowSimple

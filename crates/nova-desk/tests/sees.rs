@@ -9417,6 +9417,29 @@ fn a_line_that_names_an_hour_is_another_one_once_that_is_over() {
     assert_eq!(w.app.desk.due(), None);
 }
 
+/// Its session goes on by itself then. Right under that line the hour is not said a second time, and it is where something else came between the two.
+#[test]
+fn what_goes_on_when_its_plan_opens_says_the_hour_where_the_line_over_it_does_not() {
+    let mut w = World::new(1);
+    let t = w.thread(0, "One");
+    let until = w.app.now + 3_600_000;
+    let id = DecisionId(w.all[0].id());
+    let mut card = Decision::new(id, "trouble", "The plan's limit is reached", "", w.app.now);
+    (card.about, card.holds, card.until) = (Some((t, None)), true, Some(until));
+    card.choices = vec![Way::new("Go on then", Does::Back), Way::new("Leave it", Does::Back)];
+    card.state = Decided::Chosen { choice: 0, at: w.app.now };
+    w.all[0].change(t, |t| (t.mark, t.limit) = (Mark::Stopped, Some(AtLimit { until: Some(until) })));
+    w.all[0].write(vec![Fact::Decision(card)], vec![]);
+    w.all[0].add(t, Body::Ended(Ended { why: Why::Limit { until: Some(until) }, ..Ended::default() }));
+    w.rest();
+    let at = w.app.desk.goes_on_later(t).unwrap().1.strip_prefix("It goes on by itself ").unwrap().to_owned();
+    assert!(matches!(&w.rows(t)[..], [Is::Over(it, _)] if it.says.ends_with(&format!("It opens again {at}."))), "{:?}", w.rows(t));
+    assert_eq!(w.app.desk.goes_on_then(t), Some((id, "Then it goes on by itself".into())));
+    w.all[0].add(t, Body::Words { text: "One more thing".into(), done: true });
+    w.rest();
+    assert_eq!(w.app.desk.goes_on_then(t), Some((id, format!("It goes on by itself {at}"))), "{:?}", w.rows(t));
+}
+
 #[test]
 fn the_same_place_with_another_engine_keeps_the_old_one_as_last_seen() {
     let mut w = World::new(1);

@@ -722,6 +722,41 @@ async fn a_cleared_letter_is_not_named_as_waiting_by_a_look_that_began_before() 
     assert!(!back.get(), "it was cleared: {:?}", s.w.waits);
 }
 
+/// What is written into the Inbox can take long, as the whole of a long talk does. Who waited for that did so on a thread of
+/// the engine, and what stood in line there waited too: a new window got its welcome, and then nothing.
+#[test]
+fn a_new_window_has_its_list_while_somebody_holds_the_inbox() {
+    // With one thread it is always that one. With two it is so now and then.
+    for threads in [1, 2] {
+        let folder = tempfile::tempdir().unwrap();
+        let at = folder.path();
+        let run = |n| tokio::runtime::Builder::new_multi_thread().worker_threads(n).enable_all().build().unwrap();
+        // The windows have threads of their own, as in a program of their own.
+        let (engine, windows) = (run(threads), run(2));
+        engine.spawn(nova_host::run(crate::rests::options(at)));
+        while !at.join("host.lock").exists() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let took = windows.block_on(async {
+            let mut first = Post::open(at);
+            let thing = first.w.thread().await;
+            first.asked(AskBrain::Now).await;
+            let file = rusqlite::Connection::open(at.join("brain.db")).unwrap();
+            file.execute_batch("BEGIN IMMEDIATE").unwrap();
+            first.w.send(Up::Get { id: 5, get: Get::Inbox(AskBrain::Now) });
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let began = std::time::Instant::now();
+            let mut new = Window::open(at);
+            new.until("its list", |w| w.things.contains_key(&thing)).await;
+            let took = began.elapsed();
+            file.execute_batch("ROLLBACK").unwrap();
+            took
+        });
+        engine.shutdown_background();
+        assert!(took < Duration::from_secs(2), "with {threads} threads the list came after {took:?}");
+    }
+}
+
 /// Every window that shows the list asks for it again when that is said, on every computer of the person.
 #[tokio::test]
 async fn a_look_that_finds_nothing_new_says_nothing_and_a_letter_that_needs_nobody_is_said_once() {

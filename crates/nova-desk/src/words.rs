@@ -157,7 +157,7 @@ pub const ALLOW_LASTING: &str = "Always allow this, in every session";
 pub const ALLOW_THEIRS: &str = "Always, by its program's own rules";
 pub const DISALLOW: &str = "Take back what is always allowed";
 pub const DENY: &str = "Do not allow";
-/// Each of them says yes by itself to what an agent wants to do.
+/// Each of them says yes by itself to what an agent wants to do, but for "do", which needs one more.
 pub(crate) const YES: [&str; 10] = ["yes", "y", "yeah", "ok", "okay", "sure", "allow", "go", "do", "run"];
 /// They may stand beside one that does.
 pub(crate) const WITH_YES: [&str; 3] = ["ahead", "it", "please"];
@@ -1065,6 +1065,9 @@ pub fn goes_on_when(until: Ms, now: Ms, ahead: Ms) -> String {
 pub fn goes_on_itself(until: Ms, now: Ms, ahead: Ms) -> String {
     if until <= now { "It goes on".into() } else { format!("It goes on by itself {}", when(until, now, ahead)) }
 }
+
+/// The same right under a line that says the hour.
+pub const THEN_BY_ITSELF: &str = "Then it goes on by itself";
 
 /// Takes that back.
 pub const DO_NOT: &str = "Do not";

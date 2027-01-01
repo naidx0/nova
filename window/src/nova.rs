@@ -1040,6 +1040,12 @@ impl Nova {
         self.stirred = true;
     }
 
+    /// Something was done since the last picture, and nobody sees it yet.
+    #[cfg(test)]
+    pub fn is_stirred(&self) -> bool {
+        self.stirred
+    }
+
     fn frame(&self) -> Frame {
         let is = [self.narrow, self.screen, self.roomy, self.tall, self.unseen, self.undrawn, self.rests, self.returns];
         (is, [self.wide, self.high])

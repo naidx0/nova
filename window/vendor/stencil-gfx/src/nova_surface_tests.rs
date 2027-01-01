@@ -45,6 +45,11 @@ impl Window {
 	/// `None` in the session of the services, where Windows makes no swapchain,
 	/// and beside Direct3D 11.
 	fn new(gpu: &Gpu, clear: Rgba) -> Option<Self> {
+		Self::of(gpu, clear, false)
+	}
+
+	/// `alone`: with a chain of its own, as where nothing can be composed.
+	fn of(gpu: &Gpu, clear: Rgba, alone: bool) -> Option<Self> {
 		let mut session = 0;
 		// SAFETY: `session` outlives the call that fills it in.
 		unsafe { ProcessIdToSessionId(std::process::id(), &raw mut session) }.unwrap();
@@ -74,6 +79,9 @@ impl Window {
 		let it = NonZeroIsize::new(hwnd.0 as isize).unwrap();
 		// SAFETY: the window goes after the surface.
 		let mut surface = unsafe { Surface::from_hwnd(gpu, it) }.unwrap();
+		if alone {
+			surface.inner_mut().alone();
+		}
 		surface.set_opaque(gpu, clear.0[3] == 1.0);
 		let mut window = Self { surface, _place: place, size: SIZE, clear };
 		window.becomes(gpu, SIZE);
@@ -233,4 +241,37 @@ fn nova_a_buffer_brought_up_to_date_shows_the_same_as_a_whole_one() {
 		}
 	}
 	assert_eq!(gpu.failures(), 0);
+}
+
+/// A frame is drawn and waits to be shown, and in that moment the window gets
+/// larger. The frame holds buffers of the chain, so nobody can resize that one,
+/// and a window with a chain of its own gets no second one while the first
+/// lives. The next frame is there all the same, and nothing failed.
+#[test]
+fn nova_a_window_that_grows_while_a_frame_waits_shows_the_next_one() {
+	let gpu = Gpu::new().unwrap();
+	for alone in [false, true] {
+		let Some(mut window) = Window::of(&gpu, Rgba::WHITE, alone) else { return };
+		let (mut renderer, mut whole) = (Renderer::new(&gpu), Renderer::new(&gpu));
+		let mut colors: Vec<u64> = (0..84).collect();
+		for n in 0..8_usize {
+			let when = format!("{n}, alone: {alone}");
+			colors[n] = 500 + n as u64;
+			assert_eq!(window.draws(&gpu, &mut renderer, &squares(&colors)), Presented::Shown, "{when}");
+			colors[n + 20] = 600 + n as u64;
+			let (waits, clear) = (squares(&colors), window.clear);
+			assert!(renderer.draw(&gpu, &mut window.surface, &waits, &mut NoGlyphs, 1.0, clear), "{when}");
+			assert_eq!(window.surface.inner().another(), !alone, "a second chain, {when}");
+			window.becomes(&gpu, if n % 2 == 0 { [860, 700] } else { SIZE });
+			if n % 4 > 1 {
+				// It is still to be shown, and is too small or too large by now.
+				assert_eq!(renderer.present(&gpu, &mut window.surface), Presented::Late, "{when}");
+			}
+			colors[n + 40] = 700 + n as u64;
+			let scene = squares(&colors);
+			assert_eq!(window.draws(&gpu, &mut renderer, &scene), Presented::Shown, "{when}");
+			window.is_whole(&gpu, &mut whole, &scene, &when);
+		}
+		assert_eq!(gpu.failures(), 0, "alone: {alone}");
+	}
 }

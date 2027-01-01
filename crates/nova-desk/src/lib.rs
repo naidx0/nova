@@ -1988,7 +1988,11 @@ impl Desk {
             return;
         }
         let (_, asked) = entry.remove();
-        self.chats.iter_mut().filter(|c| c.asked == id).for_each(|c| c.asked = 0);
+        for chat in self.chats.iter_mut().filter(|c| c.asked == id) {
+            // What stood back for its end can be there now.
+            self.outs.extend(chat.lacks_end().then_some(Out::Show(Show::Chat(chat.thing))));
+            chat.asked = 0;
+        }
         match (asked, got) {
             (Asked::Fence, _) if self.hosts[h].fence == id => self.all_there(h),
             (Asked::Fence | Asked::Open, _) => {}
@@ -4163,11 +4167,19 @@ impl Desk {
         self.chat(thing).is_some_and(|it| it.item(item).is_some_and(|item| it.turn_of(item.n).is_some()))
     }
 
+    /// The end of its last turn is still on its way here. Nothing comes from a computer that is away.
+    pub fn lacks_end(&self, thing: ThingId) -> bool {
+        let here = self.host_of(thing.0).is_some_and(|h| self.hosts[h].reach == Reach::Here);
+        here && self.chat(thing).is_some_and(Chat::lacks_end)
+    }
+
     /// Since when its turn goes on, without the time in which it waited for the person.
     pub fn began(&self, thing: ThingId) -> Option<Ms> {
-        let waited = self.thing(thing).and_then(|it| it.times.turn).map_or(0, |it| it.1);
-        // Where nobody knows the beginning it stays so.
-        self.chat(thing)?.began().map(|at| if at > 0 { at + waited } else { at })
+        let times = self.thing(thing).map(|it| &it.times);
+        let waited = times.and_then(|it| it.turn).map_or(0, |it| it.1);
+        // Where nobody knows the beginning it stays so. Before the talk is here the list knows it.
+        let began = self.chat(thing).and_then(Chat::began).map(|at| if at > 0 { at + waited } else { at });
+        began.or_else(|| times?.works_since())
     }
 
     /// What the agent does this moment, and since when. The talk has what it did.

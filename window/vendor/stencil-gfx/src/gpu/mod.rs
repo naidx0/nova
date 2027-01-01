@@ -1719,6 +1719,22 @@ impl Surface {
 		raw.front()
 	}
 
+	/// Gives its window a chain of its own, before the first one is made.
+	pub(crate) fn alone(&mut self) {
+		let Either::A(raw) = &mut self.raw else {
+			unreachable!("the tests ask for Direct3D 11")
+		};
+		raw.alone();
+	}
+
+	/// Whether Windows would make another chain of this kind beside it.
+	pub(crate) fn another(&self) -> bool {
+		let Either::A(raw) = &self.raw else {
+			unreachable!("the tests ask for Direct3D 11")
+		};
+		raw.another()
+	}
+
 	/// Puts `texel` into the last corner of the buffer that is drawn into next.
 	pub(crate) fn mark(&self, texel: [u8; 4]) {
 		let Either::A(raw) = &self.raw else {
