@@ -26,7 +26,9 @@ use super::{Chord, Engine, wishes};
 use crate::line::Board;
 use crate::signs::list_of;
 use crate::times::{FIRST_SEEN, Worked};
-use crate::{Button, Dialog, Does, Download, May, Mouse, News, OUT_OF_SIGHT, Place, Profile, Turn, Watch, origin_of};
+use crate::{
+    Button, Dialog, Does, Download, May, Mouse, News, OUT_OF_SIGHT, Place, Profile, Turn, Watch, origin_of, site_of,
+};
 
 /// The background of a page before it has drawn, so a new page never flashes white.
 fn before_first_paint() -> COREWEBVIEW2_COLOR {
@@ -324,6 +326,7 @@ impl Page {
                 let _ = args.SetNewWindow(&control.view);
                 let _ = args.SetHandled(true);
                 let _ = wait.Complete();
+                self.asks_its_name();
             } else if let Some(address) = self.address.borrow().clone() {
                 self.shared.note(|board| board.loading = true);
                 self.navigate(&control, &address);
@@ -353,14 +356,10 @@ impl Page {
             self.watched.set(false);
             // A new engine has another name for it. With the old one every document here would count as one within the page.
             self.main.take();
-            let page = Rc::downgrade(self);
-            let is_called = move |tree: std::result::Result<Value, String>| {
-                let id = tree.ok().and_then(|it| it["frameTree"]["frame"]["id"].as_str().map(str::to_owned));
-                if let (Some(page), Some(id)) = (page.upgrade(), id) {
-                    *page.main.borrow_mut() = id;
-                }
-            };
-            self.call("", "Page.getFrameTree", &json!({}), Box::new(is_called));
+            // A window that a page opened gets another document of its own in `begin`, with another name.
+            if self.opener.borrow().is_none() {
+                self.asks_its_name();
+            }
             if self.profile != Profile::Mine || self.shared.board().nobody.is_some() {
                 self.watches();
             }
@@ -377,6 +376,20 @@ impl Page {
             "Page.addScriptToEvaluateOnNewDocument",
             &json!({ "source": TAKES_A_FILE, "runImmediately": true }),
         );
+    }
+
+    /// Without it a frame that loads before the page itself has loaded anything would count as the page.
+    fn asks_its_name(self: &Rc<Self>) {
+        let page = Rc::downgrade(self);
+        let is_called = move |tree: std::result::Result<Value, String>| {
+            let id = tree.ok().and_then(|it| it["frameTree"]["frame"]["id"].as_str().map(str::to_owned));
+            if let (Some(page), Some(id)) = (page.upgrade(), id)
+                && page.main.borrow().is_empty()
+            {
+                *page.main.borrow_mut() = id;
+            }
+        };
+        self.call("", "Page.getFrameTree", &json!({}), Box::new(is_called));
     }
 
     /// Whatever a page of an agent loads as a document, and each frame in it, waits until `goes_there` has spoken. The engine
@@ -431,7 +444,8 @@ impl Page {
             // A page that is closed before then lets the request go on.
             let gone = move |_| page.upgrade().iter().for_each(|page| page.starts_again());
             self.call("", "Fetch.failRequest", &fails, Box::new(gone));
-        } else if !whole && !(self.may_hold(to) && self.far_may(to)) {
+        } else if !whole && site_of(to).is_some() && !self.may_hold(to) {
+            // What is of no site asks nobody, and `FrameNavigationStarting` has the word there.
             self.fire(session, "Fetch.failRequest", &json!({ "requestId": id, "errorReason": "Aborted" }));
         } else {
             self.fire(session, "Fetch.continueRequest", &json!({ "requestId": id }));
