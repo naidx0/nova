@@ -482,3 +482,25 @@ fn pictures_of_a_morning_with_agents() {
 fn pictures_of_a_morning_with_agents_in_a_small_window() {
     hour(860.0, 700.0);
 }
+
+/// Somebody is asked whether a command may run, and answers with the hands on the keys: each way in a session of its own.
+#[test]
+#[ignore = "pictures"]
+fn pictures_of_a_yes_that_is_typed() {
+    for (n, words) in ["", "1", "yes", "allow", "ok, do it"].into_iter().enumerate() {
+        let s = crate::six::with("claude");
+        plays(s.folder());
+        let mut h = Hour { s, wide: 9.0, does: 0, ahead: 0 };
+        h.s.window.nova.act(|d| _ = d.set("frame", "black"));
+        h.s.asks_first();
+        h.says(REFUND);
+        let of = h.here();
+        h.until("it asks", of, |it| *it == Mark::Asks);
+        h.s.types(words);
+        h.step(&format!("{n}-typed"));
+        h.key(Key::Enter, NONE);
+        h.lives(1200.0);
+        h.step(&format!("{n}-enter"));
+        eprintln!("SAID {words:?}: {:?} {:?}", h.mark(of), h.s.each(".bubble, .answer"));
+    }
+}
