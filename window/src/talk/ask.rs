@@ -11,8 +11,8 @@ use stencil_ui::{Document, Event, ExitTransition, Key, NodeId, ScrollBlock, ui};
 use super::goal;
 use crate::float::Under;
 use crate::nova::{Nova, box_id};
-use crate::press::{focus, opens, press};
-use crate::shown::card::{self, Over};
+use crate::press::{focus, made, opens, press};
+use crate::shown::card::{self, Over, OverBox};
 use crate::start::Icon;
 use crate::{helpers, plans, rove, windows};
 
@@ -99,7 +99,10 @@ impl Asked {
         ui!(retain doc, at =>
             <div class="over-cards">
                 for it in self.over.iter(), key = it.key() {
-                    <div class="over-card" class:was-seen={seen} exit={ExitTransition::class("card-goes")}>{|doc: &mut Document, at| it.draw(doc, at)}</div>
+                    <div class="over-card" class:was-seen={seen} exit={ExitTransition::class("card-goes")}>{|doc: &mut Document, at| {
+                        made::<OverBox>(doc, at);
+                        it.draw(doc, at)
+                    }}</div>
                 }
             </div>
         )

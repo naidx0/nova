@@ -152,6 +152,12 @@ pub fn page_ground(ground: Ground) -> u8 {
 }
 
 /// A document of Nova's in the colours of this look.
+#[cfg(test)]
+thread_local! {
+    /// How often all that is laid out was gone through to fit it: once more in a picture in which that wrote anything.
+    pub static FITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub fn stands_on(ui: &mut Document, ground: Ground) {
     let (root, body) = (ui.root(), ui.body());
     for own in [Ground::Dusk, Ground::Black] {
@@ -546,6 +552,9 @@ impl Window {
         }
         let jobs = press::take(&mut self.ui);
         let some = !jobs.is_empty();
+        if some {
+            self.nova.stirs();
+        }
         jobs.into_iter().for_each(|job| job(&mut self.nova));
         if let Some(next) = self.nova.turn() {
             self.wake(next);
@@ -717,6 +726,7 @@ impl Doc for Window {
         self.nova.clock = self.ui.now / 1000.0;
         if self.rate.touched(&self.ui) {
             self.nova.desk.hands_are_here();
+            self.nova.stirs();
         }
         let desk = &self.nova.desk;
         let hidden = self.rate.hidden(&mut self.ui, || !desk.busy_now().is_empty());
@@ -834,6 +844,8 @@ impl Doc for Window {
 
     fn fit(&mut self, _: f64) -> bool {
         self.drawing = true;
+        #[cfg(test)]
+        FITS.set(FITS.get() + 1);
         let (ui, nova) = (&mut self.ui, &self.nova);
         self.areas.iter_mut().for_each(|area| area.fit(ui, nova));
         false

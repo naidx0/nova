@@ -137,6 +137,10 @@ pub struct Nova {
     note: Option<(String, f64)>,
     /// When what nobody looks at since the last change of tabs lets go of what can be had again. A picture is made for it.
     lets_go: Option<f64>,
+    /// All parts were asked, and there is nothing to do.
+    idle: Option<Idle>,
+    /// Something happened since.
+    stirred: bool,
     /// Over whose pane it stands. Without one, or when that is not in sight, over the pane in front.
     note_at: Option<ThingId>,
     /// What can be done about what the note says, and its word.
@@ -196,6 +200,19 @@ pub fn now() -> Ms {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as Ms)
 }
 
+/// What the frame writes down of itself before a picture.
+type Frame = ([bool; 8], [f32; 2]);
+
+/// Since when nobody has anything to do, when somebody will next, and what the frame was then. By the clock of the pictures.
+struct Idle {
+    since: f64,
+    next: Option<f64>,
+    frame: Frame,
+}
+
+/// After so long, in seconds, all are asked again. So who changes something and says nothing of it is seen all the same.
+const IDLE: f64 = 0.1;
+
 /// Where the pieces of this window lie.
 pub fn lies(data: &Path, small: bool, no: u32) -> Lies {
     let first = data.join("window");
@@ -220,6 +237,12 @@ fn marks(road: &str, all: &[Down], [greeting, words]: [&'static str; 2]) {
     };
     says(greeting, |it| matches!(it, Down::Welcome { .. }));
     says(words, |it| matches!(it, Down::Items { .. }));
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often all parts were asked whether something is to be done.
+    pub static TURNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl Nova {
@@ -318,6 +341,8 @@ impl Nova {
             saves: vec![],
             note: None,
             lets_go: None,
+            idle: None,
+            stirred: false,
             note_at: None,
             way: None,
             warning: None,
@@ -361,6 +386,7 @@ impl Nova {
     pub fn once_on_disk(&mut self, then: impl FnOnce(&mut Self, bool) + 'static) {
         self.at_once = true;
         self.confirms.push(Box::new(then));
+        self.stirs();
         self.turn();
         self.at_once = false;
     }
@@ -388,6 +414,7 @@ impl Nova {
 
     /// Something the person did, for the desk.
     pub fn act<T>(&mut self, does: impl FnOnce(&mut Desk) -> T) -> T {
+        self.stirs();
         self.desk.time(now());
         let is = does(&mut self.desk);
         if let Some(it) = self.desk.take_going_on() {
@@ -417,6 +444,7 @@ impl Nova {
 
     /// What an area remembers for itself. Whoever draws from it is drawn again.
     pub fn my<T: Default + 'static>(&mut self) -> &mut T {
+        self.stirs();
         self.news.add_own::<T>();
         self.own.my()
     }
@@ -433,6 +461,7 @@ impl Nova {
     /// Something only the drawn window can do: the keyboard, a place to scroll to, a menu. It happens after the next
     /// drawing.
     pub fn later(&mut self, does: impl FnOnce(&mut Document, &Self) + 'static) {
+        self.stirs();
         self.later.push(Box::new(does));
     }
 
@@ -565,7 +594,7 @@ impl Nova {
         self.notes.push(words.clone());
         self.note = Some((words, self.clock + READ));
         (self.way, self.note_at) = (None, None);
-        self.news.add(Show::Note(String::new()));
+        self.changed(Show::Note(String::new()));
     }
 
     /// The same about what the person did in the pane of this one, wherever the keyboard is.
@@ -610,13 +639,13 @@ impl Nova {
     /// The person has seen what it was a warning about.
     pub fn heeds(&mut self) {
         self.warning = None;
-        self.news.add(Show::Note(String::new()));
+        self.changed(Show::Note(String::new()));
     }
 
     /// What was said is not so any more.
     pub fn untell(&mut self) {
         self.note = None;
-        self.news.add(Show::Note(String::new()));
+        self.changed(Show::Note(String::new()));
     }
 
     pub fn note(&self) -> Option<&str> {
@@ -848,6 +877,7 @@ impl Nova {
     }
 
     pub(crate) fn hear(&mut self, road: &str, all: Vec<Down>) {
+        self.stirs();
         #[cfg(feature = "measure")]
         marks(road, &all, ["met", "read"]);
         let mut rest = vec![];
@@ -989,11 +1019,31 @@ impl Nova {
     pub fn listen(&mut self) -> bool {
         let said: Vec<_> = self.said.try_iter().collect();
         let some = !said.is_empty();
+        self.stirred |= some;
         said.into_iter().for_each(|said| said(self));
         some
     }
 
-    /// Before each picture. Gives when the next one is due though nothing happens.
+    /// Something happened: before the next picture all parts are asked what it means to them.
+    pub fn stirs(&mut self) {
+        self.stirred = true;
+    }
+
+    fn frame(&self) -> Frame {
+        let is = [self.narrow, self.screen, self.roomy, self.tall, self.unseen, self.undrawn, self.rests, self.returns];
+        (is, [self.wide, self.high])
+    }
+
+    /// Until when nobody has to be asked, if nothing happened since all parts were.
+    fn idle_until(&self) -> Option<f64> {
+        let it =
+            self.idle.as_ref().filter(|it| !self.stirred && it.frame == self.frame() && self.desk.has_told_all())?;
+        let until = it.next.into_iter().fold(it.since + IDLE, f64::min);
+        (it.since..until).contains(&self.clock).then_some(until)
+    }
+
+    /// Before each picture. Gives when the next one is due though nothing happens. Then, as while only a light goes over a line,
+    /// nobody is asked what there is to do: that took a fifth of such a picture.
     pub fn turn(&mut self) -> Option<f64> {
         self.desk.time(now());
         // Uncovering the same talk must catch up with words delivered on this first visible frame.
@@ -1001,6 +1051,13 @@ impl Nova {
         let comes = std::mem::replace(&mut self.reads, front) != front;
         let mut all = self.flow.out_of(|it| self.unseen || comes && Some(it) == front);
         all.extend(self.flow.step(self.clock));
+        if all.is_empty()
+            && let Some(until) = self.idle_until()
+        {
+            return self.flow.wakes(crate::start::LATER).into_iter().chain([until]).reduce(f64::min);
+        }
+        #[cfg(test)]
+        TURNS.set(TURNS.get() + 1);
         all.into_iter().for_each(|(road, down)| self.tells(&road, down));
         self.act(|_| ());
         reach::turn(self);
@@ -1077,6 +1134,8 @@ impl Nova {
                 }
             }
         }
+        // All that was done until now is taken.
+        self.stirred = false;
         // A terminal that was just made has to be there first.
         terminal::asks_engine(self);
         self.work();
@@ -1098,8 +1157,13 @@ impl Nova {
         let stands = crate::press::turn(self);
         self.lets_go = self.lets_go.filter(|at| self.clock < *at);
         let all = [note, stands, write, shell, writes, looks, going, comes, page, lent, digits, voice, held, letters];
-        let all = all.into_iter().chain([self.lets_go, again, shows, opens]).flatten();
-        self.flow.wakes(crate::start::LATER).into_iter().chain(all).reduce(f64::min)
+        let next = all.into_iter().chain([self.lets_go, again, shows, opens]).flatten().reduce(f64::min);
+        // Words are for their talk alone. All else is drawn first, and that can leave something to do.
+        let waits = !(self.first.is_empty() && self.later.is_empty() && self.does.is_empty() && self.asks.is_empty())
+            || !(self.dialogs.is_empty() && self.saves.is_empty());
+        let calm = self.news.is_only(|it| matches!(it, Show::Rows { .. })) && !waits && !self.stirred;
+        self.idle = calm.then(|| Idle { since: self.clock, next, frame: self.frame() });
+        self.flow.wakes(crate::start::LATER).into_iter().chain(next).reduce(f64::min)
     }
 
     pub fn take_news(&mut self) -> News {
@@ -1113,11 +1177,13 @@ impl Nova {
     /// Something for an agent. After the next drawing, and at once when there is none. Whoever answers does it with `post`,
     /// which wakes a window that nobody sees too.
     pub fn does(&mut self, does: impl FnOnce(&mut Document, &Self) + 'static) {
+        self.stirs();
         self.does.push(Box::new(does));
     }
 
     /// Something that has to be looked up in the window, for the next picture and not the one after it.
     pub fn does_first(&mut self, does: impl FnOnce(&mut Document, &Self) + 'static) {
+        self.stirs();
         self.first.push(Box::new(does));
     }
 
@@ -1139,6 +1205,7 @@ impl Nova {
 
     /// Something the frame itself saw.
     pub fn changed(&mut self, show: Show) {
+        self.stirs();
         self.news.add(show);
     }
 
