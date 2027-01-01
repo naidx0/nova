@@ -97,19 +97,29 @@ fn no_agent(d: &Desk) -> bool {
     here(d).and_then(|at| d.agents_at(at)).is_some_and(|all| all.iter().all(|it| it.version.is_none()))
 }
 
+/// None is here and none works through another computer. Whatever one connects, nobody uses it before one is there, so the
+/// page begins with those that one can get.
+fn lacks_agents(d: &Desk, page: &Page) -> bool {
+    let works = |row: &Row| {
+        let it = page.connected.stands(d, *row);
+        // While the other computer is on its way it counts already, or the page would change as soon as it is there.
+        let there = it.away.is_none() && page.connected.place(d, *row).at == works::Where::There;
+        row.group() == AGENTS && !it.bad && (there || !it.idle)
+    };
+    no_agent(d) && !page.connected.rows().iter().any(works)
+}
+
 /// An agent that is not on this computer is something to add, and so is a phone.
 fn is_offer(d: &Desk, page: &Page, row: Row) -> bool {
     if row == Row::Offer {
         return true;
     }
-    // Whoever has none at all needs one before anything else, so they stand there.
-    if no_agent(d) {
-        return false;
-    }
     let it = page.connected.stands(d, row);
     let brings = matches!(it.does, Some((_, Does::Run(_) | Does::Page(_) | Does::Program(_) | Does::Back(_))));
+    // The first one stays among the others while it comes.
+    let comes = no_agent(d) && matches!(it.does, Some((_, Does::Terminal)));
     let there = page.connected.place(d, row).at == works::Where::There;
-    it.idle && brings && !there && matches!(row, Row::Agent(_) | Row::Theirs { .. })
+    it.idle && (brings || comes) && !there && matches!(row, Row::Agent(_) | Row::Theirs { .. })
 }
 
 /// Of this kind, those that the person has. What was just removed is gone, and one of a plugin is a part of that.
@@ -143,7 +153,7 @@ pub struct Stood {
 }
 
 fn holds_now(nova: &Nova, page: &Page) -> Stood {
-    let (d, over, apart) = (&nova.desk, carries::any(nova), skills::are_apart(&nova.desk));
+    let (d, over, apart) = (&nova.desk, carries::any(nova), skills::would_help(&nova.desk));
     let lacks = if round::of_all(nova) { vec![] } else { page.connected.lacks(d) };
     let before = [also(page, &lacks), whole::first(&lacks)].into_iter().flatten().filter(|_| lacks.len() > 1).collect();
     let all: Vec<_> = (0..GROUPS.len()).flat_map(|group| of(d, page, group)).collect();
@@ -200,6 +210,7 @@ pub fn needs(d: &Desk, page: &Page) -> Vec<At> {
 }
 
 const GROUPS: [&str; 3] = ["Services", "Agents", "Computers"];
+const AGENTS: usize = 1;
 const COMPUTERS: usize = 2;
 
 /// Everything the keys can go to, from top to bottom.
@@ -387,7 +398,7 @@ fn others(nova: &Nova, page: &Page) -> Vec<Else> {
     if cfg!(target_os = "macos") && !came::has(nova, "messages") {
         all.insert(4, ("add-messages", Icon::MessageSquare, "Messages on this Mac", came::adds_messages));
     }
-    // With all of them here there is none to add, and without any those that one could get stand at the left already.
+    // With all of them here there is none to add, and without any the page begins with those that one could get.
     if !adds_agents(&nova.desk, page) {
         all.retain(|it| it.0 != "add-agent");
     }
@@ -483,8 +494,15 @@ fn shop(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
         page.room
     };
     let pages = extensions::offered(nova);
+    let none = lacks_agents(d, page);
     ui!(retain doc, at =>
         <div class="shop-in" class:whole={page.plugs.every || !quiet}>
+            if none {
+                <section class="shop-agents" aria-label="Agents">
+                    <h2>"No agent is on this computer yet"</h2>
+                    {|doc: &mut Document, at| agents(doc, at, nova, page)}
+                </section>
+            }
             if !needs.is_empty() || goes {
                 <section class="shop-needs" aria-label="Needs you" on:pointerenter={|doc: &mut Document, _: &mut Event| soon(doc, |n| connected::rests(n, true))} on:pointerleave={|doc: &mut Document, _: &mut Event| soon(doc, |n| connected::rests(n, false))}>
                     <div class="shop-needs-head"><h2>{says.as_deref().unwrap_or_default()}</h2>if every { <button id="sign-in-all" class="act main" on:click={press(round::all)}>"Sign in to all"</button> }</div>
@@ -495,7 +513,7 @@ fn shop(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
             }
             if !well.is_empty() {
                 <section class="shop-works" aria-label="Works">
-                    if needs.is_empty() && !goes { <h2>{says.as_deref().unwrap_or_default()}</h2> } else { <h3>"Works"</h3> }
+                    if needs.is_empty() && !goes && !none { <h2>{says.as_deref().unwrap_or_default()}</h2> } else { <h3>"Works"</h3> }
                     <div class="shop-signs">for it in well.iter(), key = row::id_of(it.at) {
                         <button id={format!("works-{}", row::id_of(it.at))} title={&it.name} aria-label={&it.name} on:click={Press::clone(&opens(it.at))}><i class="shop-sign">{|doc: &mut Document, at| mark(doc, at, &it.mark)}</i></button>
                     }</div>
@@ -509,7 +527,7 @@ fn shop(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
                     for it in next.iter().copied(), key = it.key { <div>{|doc: &mut Document, at| help(doc, at, d, it)}</div> }
                 </section>
             }
-            if says.is_some() { <h3 class="shop-ask">"What do you work with?"</h3> } else { <h2>"What do you work with?"</h2> }
+            if says.is_some() || none { <h3 class="shop-ask">"What do you work with?"</h3> } else { <h2>"What do you work with?"</h2> }
             <div class="shop-field">{|doc: &mut Document, at| connect::draw(doc, at, nova, page, None)}</div>
             if quiet {
                 <div class="shop-grid" role="group" aria-label="Services">
@@ -654,14 +672,14 @@ fn of_skill(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &skill
 pub fn adds_agents(d: &Desk, page: &Page) -> bool {
     // Those that nobody asked for are among the rows only once one looks at all of them.
     let more = || here(d).and_then(|at| d.agents_at(at)).is_some_and(|all| all.iter().any(|it| it.version.is_none()));
-    let offers = page.connected.rows().iter().any(|row| row.group() == 1 && is_offer(d, page, *row));
-    !no_agent(d) && (offers || !page.connected.every && more())
+    let offers = page.connected.rows().iter().any(|row| row.group() == AGENTS && is_offer(d, page, *row));
+    !lacks_agents(d, page) && (offers || !page.connected.every && more())
 }
 
 /// Agents that are not here, each with the press that brings it.
 fn agents(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let d = &nova.desk;
-    let rows = page.connected.rows().iter().copied().filter(|row| row.group() == 1 && is_offer(d, page, *row));
+    let rows = page.connected.rows().iter().copied().filter(|row| row.group() == AGENTS && is_offer(d, page, *row));
     let all: Vec<_> = rows.map(|row| connected::line(nova, page, row)).collect();
     ui!(retain doc, at =>
         <div>

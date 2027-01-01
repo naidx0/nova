@@ -94,7 +94,7 @@ fn a_site_that_one_is_often_at_is_a_reason_and_one_visit_is_none() {
     was_at(&mut s, "https://www.notion.so/a", &[30, 31, 32]);
     comes_back(&mut s);
     assert_eq!(s.each(".shop-next .shop-need b"), ["Linear"]);
-    assert_eq!(s.says(".shop-next .shop-need span > span"), "Agents could read your tickets there");
+    assert_eq!(s.says(".shop-next .shop-need span > span"), "Agents could read your tickets");
     // Not now is for good, also in a window that begins anew.
     s.press("#next-not-linear");
     s.run(300.0);
@@ -260,6 +260,88 @@ fn in_a_narrow_window_the_same_page_comes_first() {
     s.key(Key::Escape, Default::default());
     s.run(200.0);
     assert!(shown(&mut s, ".shop-side"));
+}
+
+/// None of them is on this computer.
+fn without_any() -> Screen {
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("only-those"), "").unwrap();
+        let one = |(name, label): (&str, &str)| json!({"name": name, "label": label});
+        let all = [("claude", "Claude Code"), ("codex", "Codex"), ("grok", "Grok Build"), ("omp", "OMP")];
+        tells(data, "agents.json", &json!(all.into_iter().map(one).collect::<Vec<_>>()));
+    });
+    connected(&mut s);
+    s.over_nothing();
+    s.run(400.0);
+    s
+}
+
+/// Nobody uses what one connects before an agent is there. The page did not say so, and in a narrow window it showed none
+/// of them: whoever came over "Choose one" had nothing to choose.
+#[test]
+fn without_any_agent_the_page_begins_with_those_that_one_can_get() {
+    let mut s = without_any();
+    for wide in [1440.0, 480.0] {
+        s.window.ui.set_viewport(wide, 800.0, 1.0);
+        s.run(500.0);
+        assert_eq!(s.each(".shop-side h2"), ["No agent is on this computer yet"], "{wide}");
+        assert_eq!(s.each(".shop-side .shop-way b"), ["Claude Code", "Codex", "Grok Build", "OMP"], "{wide}");
+        assert_eq!(s.each(".shop-side .shop-way .act"), ["Install"; 4], "{wide}");
+        for it in s.all(".shop-side .shop-way .act") {
+            let [_, y, w, h] = s.rect(it);
+            assert!(w > 0.0 && y > 0.0 && y + h < 800.0, "one sees it without a turn of the wheel: {y} at {wide}");
+        }
+        let at = |s: &mut Screen, what: &str| s.rect(s.all(what)[0])[1];
+        assert!(at(&mut s, ".shop-way") < at(&mut s, ".shop-ask"), "first an agent, then what it uses");
+        // Once is enough.
+        assert!(s.each(".shop-yours .shop-line b").iter().all(|it| it != "Codex"), "{}", s.says(".shop-yours"));
+    }
+    s.press("#does-program-0");
+    s.until("it comes", |s| !s.all(".term").is_empty());
+}
+
+/// Whether the words of this one go into the edge where they fade.
+fn cut(s: &mut Screen, it: stencil_ui::NodeId) -> bool {
+    let [x, _, w, _] = s.rect(it);
+    let ui = &s.window.ui;
+    let text = *ui.children(it).first().expect("words");
+    let [from, to] = [0, ui.text_content(text).len()].map(|at| stencil_ui::TextPos::new(ui, text, at));
+    ui.text_rects(from, to).iter().any(|it| it.x + it.w > x + w - 13.4)
+}
+
+/// "Agents could read the errors of your programs there" ended in the edge of a narrow window.
+#[test]
+fn what_one_gets_by_a_service_is_read_to_its_end_in_a_narrow_window() {
+    let mut s = arrives(0);
+    s.window.ui.set_viewport(480.0, 800.0, 1.0);
+    let all: Vec<_> = nova_desk::services::all().filter(|it| it.gets().is_some()).collect();
+    assert!(all.len() > 15, "{}", all.len());
+    for it in &all {
+        was_at(&mut s, &format!("https://{}/", it.site()), &[0, 1, 2]);
+    }
+    let mut seen = 0;
+    while seen < all.len() {
+        comes_back(&mut s);
+        let now = s.all(".shop-next .shop-need .shop-what > span");
+        assert!(!now.is_empty(), "{seen} of {}", all.len());
+        for it in now {
+            assert!(!cut(&mut s, it), "{}", s.window.ui.text_content(it));
+            seen += 1;
+        }
+        let keys: Vec<_> = all.iter().filter(|it| !s.all(&format!("#next-{}", it.key)).is_empty()).collect();
+        s.window.nova.act(|d| keys.iter().for_each(|it| d.needs_not(it.key)));
+    }
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_first_page_without_any_agent() {
+    let mut s = without_any();
+    was_at(&mut s, "https://sentry.io/a", &[0, 1, 2]);
+    was_at(&mut s, "https://posthog.com/a", &[0, 1, 4]);
+    comes_back(&mut s);
+    s.over_nothing();
+    s.shots("overview-none", &[(1440.0, 900.0), (860.0, 900.0), (480.0, 800.0)], 600.0);
 }
 
 #[test]

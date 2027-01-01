@@ -35,7 +35,7 @@ beforehand to be drawn unseen (`pages/unseen.rs`): on a real card that can make 
 `--parts`: where the memory lies, the window, the engine and the pages each by itself, see `parts_hold.py`.
 `--draws`: what the drawing holds, and what of it goes out of sight, on the screen itself, see `draws_hold.py`.
 `--grows`: what of the window itself grows with pages, step by step, see `parts_grow.py`.
-`--streams`: instead of all that, what words that stream cost, see `streams.py`.
+`--streams`: instead of all that, what words that stream cost, see `streams.py`. With `--scrolls` beside it both are measured, this first.
 `--scrolls`: instead of all that, how a long page scrolls in Nova and in a plain window of the same engine, see `scrolls_windows.py`.
 `--opens`: instead of all that, how long the first opening of a menu, the settings and a diagram takes, see `opens.py`.
 `--tools`: only what the program with Nova's tools holds that each agent gets, see `tools_weigh.py`.
@@ -626,9 +626,10 @@ def main():
     ask.add_argument("--afar", action="store_true", help="how it is seen over Remote Desktop (afar.py)")
     ask.add_argument("--grows", action="store_true")
     ask.add_argument("--scrolls", action="store_true")
+    ask.add_argument("--at-work", action="store_true", help="with --scrolls: only beside four agents that write")
     ask.add_argument("--streams", action="store_true")
     ask.add_argument("--draws", action="store_true")
-    ask.add_argument("--opens", action="store_true")
+    ask.add_argument("--opens", nargs="?", type=int, const=0, help="so many rounds, without a number 8 at the most")
     ask.add_argument("--kinds", default="cold,warm,warm-2000")
     ask.add_argument("--rest", nargs="?", const="front,behind,away,shut,terminal,server")
     ask.add_argument("--seconds", type=int, default=60)
@@ -672,13 +673,17 @@ def main():
             return rest(programs, ask.seconds, ask.rest.split(","))
         if ask.streams:
             import streams
-            return streams.by_turns(programs, ask.rounds)
-        if ask.opens:
+            streams.by_turns(programs, ask.rounds)
+            # Both words in one line: to build two versions takes longer than to measure them.
+            if not ask.scrolls: return
+        if ask.opens is not None:
             import opens
-            return opens.by_turns(programs, min(ask.rounds, 8))
+            opens.by_turns(programs, ask.opens or min(ask.rounds, 8))
+            # Both in one job, so that the two programs are built once.
+            if not ask.holds: return
         if ask.scrolls:
             import scrolls_windows
-            return scrolls_windows.scrolls(programs, ask.rounds, room, out)
+            return scrolls_windows.scrolls(programs, ask.rounds, room, out, ask.at_work)
         if ask.holds:
             for it in programs:
                 print(f"\n== {it.name}")

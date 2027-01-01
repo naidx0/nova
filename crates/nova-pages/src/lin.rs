@@ -77,8 +77,8 @@ never! {
     shows_last(id: PageId, on: bool);
     lasts() -> (usize, usize);
     still(id: PageId, done: impl FnOnce(Option<Vec<u8>>) + 'static);
-    glance(id: PageId, wide: u32, done: impl FnOnce(Option<Vec<u8>>) + 'static);
     follow(id: PageId, on: bool);
+    rests_on(id: PageId, on: bool);
     weighs(id: PageId) -> Option<u64>;
     doing(id: PageId) -> Option<crate::Doing>;
     worked(id: PageId) -> Option<Duration>;

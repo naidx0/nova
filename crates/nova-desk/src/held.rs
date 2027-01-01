@@ -10,6 +10,8 @@ use std::mem::{Discriminant, discriminant};
 use nova_model::{Decided, Fares, InRow, Kind, Mark, Ms, Row, Thing, ThingId};
 use uuid::Uuid;
 
+use crate::weighs;
+
 #[derive(Clone)]
 pub(crate) struct Held {
     pub h: usize,
@@ -37,7 +39,8 @@ impl Held {
 
 #[derive(Default)]
 pub(crate) struct Rows {
-    all: HashMap<Uuid, Held>,
+    /// Each lies beside its place: a row has 1.6 KB, and a table up to twice as many places as rows.
+    all: HashMap<Uuid, Box<Held>>,
     by: By,
     /// What went in or out that the list of the settled ones is made of, and what says who helps whom.
     turns: Turns,
@@ -202,14 +205,22 @@ fn is_fresh(it: &Thing) -> bool {
 
 impl Rows {
     pub fn insert(&mut self, id: Uuid, mut held: Held) -> Option<Held> {
-        let old = self.all.remove(&id);
-        self.turned(old.as_ref(), Some(&held));
+        let its = self.all.remove(&id);
+        self.turned(its.as_deref(), Some(&held));
         held.turn = self.turns.all;
-        if let Some(old) = &old {
+        if let Some(old) = &its {
             self.by.goes_out(id, old);
         }
         self.by.goes_in(id, &held);
-        self.all.insert(id, held);
+        // One that only changes keeps its piece: that comes with each step of a session.
+        let (its, old) = match its {
+            Some(mut its) => {
+                let old = std::mem::replace(&mut *its, held);
+                (its, Some(old))
+            }
+            None => (Box::new(held), None),
+        };
+        self.all.insert(id, its);
         old
     }
 
@@ -217,7 +228,7 @@ impl Rows {
         let old = self.all.remove(id)?;
         self.turned(Some(&old), None);
         self.by.goes_out(*id, &old);
-        Some(old)
+        Some(*old)
     }
 
     /// All that is on one computer is on the other from now on.
@@ -251,8 +262,14 @@ impl Rows {
         self.all.reserve(more);
     }
 
+    /// How many places the table has, and what they take beside the rows that are in it.
+    pub fn places(&self) -> (usize, usize) {
+        let many = self.all.capacity();
+        (many, weighs::room::<(Uuid, Box<Held>)>(many))
+    }
+
     pub fn get(&self, id: &Uuid) -> Option<&Held> {
-        self.all.get(id)
+        self.all.get(id).map(Box::as_ref)
     }
 
     pub fn contains_key(&self, id: &Uuid) -> bool {
@@ -261,7 +278,7 @@ impl Rows {
 
     /// Every single one. Not for anything that is asked in a picture.
     pub fn iter(&self) -> impl Iterator<Item = (&Uuid, &Held)> {
-        self.all.iter().inspect(|_| self.sees())
+        self.all.iter().inspect(|_| self.sees()).map(|(id, it)| (id, &**it))
     }
 
     pub fn keys(&self) -> impl Iterator<Item = &Uuid> {
@@ -332,7 +349,7 @@ impl Rows {
 
     fn looked(&self, id: &Uuid) -> Option<&Held> {
         self.sees();
-        self.all.get(id)
+        self.get(id)
     }
 
     pub fn is_odd(&self, h: usize) -> bool {
@@ -408,6 +425,37 @@ mod tests {
             most = most.max(rows.all.len());
         }
         assert!(most > 40, "{most} rows are too few to say anything");
+    }
+
+    /// A table has up to twice as many places as rows, and each took the 1.6 KB of a row, also an empty one: half of the 7 MB for
+    /// 2,000 sessions were there for nobody.
+    #[test]
+    fn a_place_without_a_row_takes_next_to_nothing() {
+        let mut rows = Rows::default();
+        rows.reserve(2_000);
+        for n in 0..2_000 {
+            let it = Thing::new(ThingId(id(n)), WorkspaceId(id(9_999)), Kind::Thread { pick: None }, "a".into(), 1);
+            rows.insert(id(n), Held::new(0, Row::Thing(it)));
+        }
+        let ((places, room), its) = (rows.places(), weighs::room::<Held>(2_000));
+        assert!(places >= 2_000 && room < its / 20, "{places} places take {room} bytes beside the {its} of the rows");
+    }
+
+    /// Each step of a session changes its row, and the time of it every second. Nobody asks for new memory for that.
+    #[test]
+    fn a_row_that_changes_stays_where_it_lies() {
+        let mut rows = Rows::default();
+        let mut puts = |n: u64, name: &str| {
+            let it = Thing::new(ThingId(id(n)), WorkspaceId(id(99)), Kind::Thread { pick: None }, name.into(), 1);
+            let old = rows.insert(id(n), Held::new(0, Row::Thing(it)));
+            let (new, old) = (rows.get(&id(n)).unwrap(), old.and_then(|it| Some(Thing::seen(&it.row)?.name.clone())));
+            (std::ptr::from_ref(new).addr(), Thing::seen(&new.row).unwrap().name.clone(), old)
+        };
+        let (first, other) = (puts(1, "a"), puts(2, "b"));
+        assert_ne!(first.0, other.0);
+        for (was, now) in [("a", "c"), ("c", "d"), ("d", "e")] {
+            assert_eq!(puts(1, now), (first.0, now.into(), Some(was.into())));
+        }
     }
 
     /// A step of one that helps goes through nothing that is settled.

@@ -40,7 +40,7 @@ pub fn keep(root: &Path, version: &str) {
 /// for some small ones beside them.
 #[cfg(windows)]
 pub fn give(dir: &Path) -> bool {
-    let Some(compiler) = compiler() else { return false };
+    let compiler = known::compiler();
     let mark = dir.join("brought");
     let expected = format!("{}\n{compiler}", env!("NOVA_SHADER_BUNDLE"));
     if std::fs::read(&mark).is_ok_and(|given| given == expected.as_bytes()) {
@@ -51,7 +51,7 @@ pub fn give(dir: &Path) -> bool {
         // One after the other: this runs in the window too, and its heap never gives back what it once had.
         for it in crate::brought::ones(bytes) {
             let Some(it) = it else { return false };
-            let key = key(&it, &compiler);
+            let key = key(&it, compiler);
             key.store(dir, &it.code);
             // The kit tells nobody when it could not be written, and compiles it at every start: up to 15 s for one.
             whole &= key.path(dir).is_file();
@@ -74,23 +74,6 @@ const KNOWN: &[u8] = include_bytes!("shaders-known.bin");
 fn key(it: &crate::brought::One, compiler: &str) -> cache::Key {
     let source = cache::digest(&(&*it.source, &*it.entry));
     cache::Key::new("dxbc", &(source, &*it.profile, it.flags, compiler))
-}
-
-/// What tells this compiler from another, word for word as the kit has it (`identity` in its `fxc.rs`): a test says when that
-/// is no longer so.
-#[cfg(windows)]
-fn compiler() -> Option<String> {
-    use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
-    use windows::core::w;
-    let mut path = [0; 1024];
-    // SAFETY: the system's own library, which the kit loads right after this and nobody lets go; it writes no more than fits.
-    let long = unsafe {
-        let it = LoadLibraryExW(w!("d3dcompiler_47.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
-        GetModuleFileNameW(Some(it), &mut path)
-    };
-    let path = String::from_utf16_lossy(path.get(..long as usize)?);
-    let is = std::fs::metadata(&path).ok()?;
-    Some(format!("{path} {} {:?}", is.len(), is.modified().ok()))
 }
 
 /// The kit gives the last ones that the first picture needs to its threads for what has time, and then the picture waits for
@@ -268,6 +251,33 @@ mod tests {
         assert!(me.status.success(), "{}", String::from_utf8_lossy(&me.stdout));
     }
 
+    /// Its file has 5 MB, and every window opened it only to learn what it is called.
+    #[cfg(windows)]
+    #[test]
+    fn a_start_on_windows_that_compiles_nothing_loads_no_compiler() {
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows::core::w;
+        const ROOT: &str = "NOVA_TEST_NO_COMPILER";
+        if let Some(root) = std::env::var_os(ROOT) {
+            let root = std::path::Path::new(&root);
+            keep(root, "1.0");
+            assert!(super::give(&root.join("1.0")));
+            super::make(super::GpuOptions::default(), true).unwrap();
+            // SAFETY: it only asks.
+            let there = unsafe { GetModuleHandleW(w!("d3dcompiler_47.dll")) };
+            assert!(there.is_err(), "the compiler is there");
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        assert!(super::give(&root.path().join("1.0")));
+        let me = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "shaders::tests::a_start_on_windows_that_compiles_nothing_loads_no_compiler"])
+            .env(ROOT, root.path())
+            .output()
+            .unwrap();
+        assert!(me.status.success(), "{}", String::from_utf8_lossy(&me.stdout));
+    }
+
     /// Not finished, the program of a ribbon takes the compiler of Windows more than ten seconds, and the window waits for it.
     /// The control: with its own one gone the kit makes it, and this test sees that.
     #[cfg(windows)]
@@ -280,10 +290,10 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         assert!(super::give(dir.path()));
-        let compiler = super::compiler().unwrap();
+        let compiler = super::known::compiler();
         let mut its: Vec<_> = super::BROUGHT.into_iter().flat_map(|it| crate::brought::unpacked(it).unwrap()).collect();
         its.retain(|it| it.source.contains("rb_sheet"));
-        let its: Vec<_> = its.iter().map(|it| super::key(it, &compiler).path(dir.path())).collect();
+        let its: Vec<_> = its.iter().map(|it| super::key(it, compiler).path(dir.path())).collect();
         assert!(!its.is_empty() && its.iter().all(|it| it.is_file()), "the ribbon's own was not brought: {its:?}");
         let all = || {
             dir.path().read_dir().unwrap().map(|it| it.unwrap().file_name()).collect::<std::collections::BTreeSet<_>>()
@@ -326,9 +336,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let dir = dir.path();
         let mark = dir.join("brought");
-        let compiler = super::compiler().unwrap();
+        let compiler = super::known::compiler();
         // A previous build of this version knew only the compiler.
-        fs::write(&mark, &compiler).unwrap();
+        fs::write(&mark, compiler).unwrap();
         assert!(super::give(dir));
         let name = dir
             .read_dir()

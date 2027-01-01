@@ -3112,6 +3112,9 @@ fn content_ink(doc: &Document, node: NodeId, n: &Node, mut r: gfx::Rect) -> gfx:
 /// disc around the current image of its transform origin that reaches the
 /// farthest corner of its ink. `to_parent` is its current local → parent
 /// transform. Ticks of the slot then stay inside what the parent measured.
+///
+/// Nova: what only slides is on its way ([`slide_way`]) and nowhere else.
+/// Where that is less than the disc, it is what the parent measures.
 fn slot_envelope(doc: &Document, c: NodeId, style: &ComputedStyle, to_parent: &Mat4) -> gfx::Rect {
 	let n = doc.node(c);
 	let o = geometry::box_transform_origin(n, style);
@@ -3122,7 +3125,35 @@ fn slot_envelope(doc: &Document, c: NodeId, style: &ComputedStyle, to_parent: &M
 		.into_iter()
 		.map(|c| c.distance(o))
 		.fold(0.0, f32::max);
-	gfx::Rect::from_center_size(centre, gfx::Size::new(2.0 * radius, 2.0 * radius))
+	let disc = gfx::Rect::from_center_size(centre, gfx::Size::new(2.0 * radius, 2.0 * radius));
+	slide_way(doc, c, to_parent, &extent)
+		.filter(|way| way.w * way.h < disc.w * disc.h)
+		.unwrap_or(disc)
+}
+
+/// Nova: all that `c`, with `extent` as its ink, covers in its parent from one
+/// end of its slide to the other. `None` when its slot does not only slide it.
+/// The margin is twice that of the slot's own proof, which then holds.
+fn slide_way(doc: &Document, c: NodeId, to_parent: &Mat4, extent: &gfx::Rect) -> Option<gfx::Rect> {
+	let [min, max] = doc.anim.value_slots.slide(c)?;
+	if crate::extension::affects_subtree(doc, c) {
+		return None;
+	}
+	let now = match geometry::node_transform(doc, c) {
+		Some(transform) => geometry::as_translation(&transform)?,
+		None => Vec2::ZERO,
+	};
+	let at = |to: Vec2| {
+		geometry::map_rect(&(*to_parent * Mat4::from_translation((to - now).extend(0.0))), extent)
+	};
+	let way = at(min).union(&at(max));
+	let edge = way
+		.right()
+		.abs()
+		.max(way.bottom().abs())
+		.max(way.x.abs())
+		.max(way.y.abs());
+	Some(way.outset(1.0 / 32.0 + edge * 32.0 * f32::EPSILON))
 }
 
 /// What `node`'s transform slot may draw within without a full emit: the

@@ -465,6 +465,45 @@ fn skills_that_only_one_agent_has_come_over_with_one_press() {
     assert!(s.all("#skills-over").is_empty(), "nothing more to bring");
 }
 
+/// "Not now" stood beside all that the page offers, and not beside the skills: they stood there for ever for whoever does
+/// not want them. The table of the skills still has them.
+#[test]
+fn skills_that_one_does_not_want_over_are_not_offered_again() {
+    let mut s = apart();
+    s.until("what only some agents have", |s| !s.all("#next-skills").is_empty());
+    s.press("#next-not-skills");
+    s.run(300.0);
+    // Nothing moves up under the pointer.
+    assert!(s.says(".shop-next").contains("Not offered again"), "{}", s.says(".shop-side"));
+    assert!(s.all("#skills-over").is_empty());
+    s.over_nothing();
+    s.run(300.0);
+    assert!(s.all(".shop-next").is_empty(), "{}", s.says(".shop-next"));
+    let mut s = s.again();
+    s.press("#settings");
+    s.press("#to-connections");
+    shows_skills(&mut s);
+    s.until("the table has them", |s| !s.all("#skills-over").is_empty());
+    s.press("#overview");
+    s.run(300.0);
+    assert!(s.all(".shop-next").is_empty(), "{}", s.says(".shop-next"));
+}
+
+/// One that cannot come said so on the first page for ever, and nothing there took it away.
+#[test]
+fn a_skill_that_cannot_come_is_told_once_and_not_for_ever() {
+    let mut s = apart();
+    s.until("what only some agents have", |s| !s.all("#skills-over").is_empty());
+    s.press("#skills-over");
+    s.until("one stays, and why", |s| s.says(".shop-next").contains("pays did not come. A key is in it"));
+    s.press("#next-not-skills");
+    s.over_nothing();
+    s.run(300.0);
+    assert!(s.all(".shop-next").is_empty(), "{}", s.says(".shop-next"));
+    shows_skills(&mut s);
+    assert!(s.says(".skills-ends").contains("pays did not come. A key is in it"), "the table still says it");
+}
+
 fn shows_skills(s: &mut Screen) {
     // What could come over can be known before what is here.
     s.until("the skills", |s| !s.all("#skills").is_empty());

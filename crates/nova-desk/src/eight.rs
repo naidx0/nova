@@ -67,10 +67,7 @@ impl Desk {
     /// Each of this block, and how much of a claim it has to a line.
     pub(crate) fn of_block(&self, thing: ThingId, row: RowId) -> Option<Vec<(ThingId, u8)>> {
         let chat = self.chat(thing)?;
-        let who = chat.job(chat.item(row.item)?.n).into_iter().filter_map(|it| match &it.body {
-            nova_model::Body::Did(did) => did.thing,
-            _ => None,
-        });
+        let who = chat.job(chat.item(row.item)?.n).into_iter().filter_map(crate::chat::given_to);
         let asking = self.helpers_asking(thing);
         let claim = |id| {
             let it = self.thing(id)?;

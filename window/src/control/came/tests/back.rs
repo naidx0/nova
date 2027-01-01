@@ -67,6 +67,8 @@ fn reads(s: &mut Screen, title: &str) -> Seen {
     let line = s.all(".mail-one").into_iter().find(|it| s.window.ui.text_content(*it).contains(title)).unwrap();
     s.press_with(line, PointerButton::Primary);
     s.until("it is read", |s| s.says(".mail-open").contains(title));
+    // Its head stands there at once, and its words come from the engine. Before that there is nothing to go down in.
+    s.until("its words", |s| s.window.ui.max_scroll(s.one(".mail-open")).y > 90.0);
     s.run(600.0);
     s.wheel(".mail-open", 90.0);
     s.run(600.0);
@@ -77,6 +79,9 @@ fn reads(s: &mut Screen, title: &str) -> Seen {
 
 fn is_again(s: &mut Screen, was: &Seen, how: &str) {
     s.until("the Inbox", |s| s.window.nova.desk.front() == View::Control && !s.all(".mail-list").is_empty());
+    // When another letter was read meanwhile, the words of this one come from the engine once more.
+    let down = was.2 as f32;
+    s.comes("its words", |s| was.2 == 0 || s.all(".mail-open").iter().any(|it| s.window.ui.max_scroll(*it).y >= down));
     s.run(1_000.0);
     assert_eq!(&seen(s), was, "{how}");
 }

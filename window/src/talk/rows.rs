@@ -1210,7 +1210,7 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
                     // The face stands at the head of the talk and nowhere in it.
                     ui!(retain doc, at => <div class="bubbles">
                         <div class="bubble">{|doc: &mut Document, at| say(doc, at, text, waits)}</div>
-                        for (to, name, place) in unnamed, key = to { <div class="unnamed">{|doc: &mut Document, at| session(doc, at, to, name, place)}</div> }
+                        for (to, name, helps) in unnamed, key = to { <div class="unnamed">{|doc: &mut Document, at| session(doc, at, to, name, helps)}</div> }
                     </div>)
                 } else {
                     say(doc, at, text, waits)
@@ -1255,15 +1255,6 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
             _ = itself(doc, node, &it)
         }
         Is::Work(it) if it.did == Some(What::Answers) => _ = answers(doc, node, thing, id, &it),
-        Is::Work(it)
-            if shown.messenger
-                && it.did == Some(What::Helper)
-                && it.wrong.is_none()
-                && let Some(to) = it.to.and_then(View::thing) =>
-        {
-            let place = nova.desk.helper(to).map_or(0, |it| it.who);
-            _ = session(doc, node, to, &it.thing, place)
-        }
         // Until its turn is over what it looks at stands there as it is seen now, and moves nothing as it gets small.
         Is::Work(it) if shown.inside > 0 && shown.sees.is_none() && !it.pictures.is_empty() => {
             _ = sees::strip(doc, node, nova, thing, id, &it)
@@ -2248,14 +2239,16 @@ fn answers(doc: &mut Document, node: NodeId, thing: ThingId, id: RowId, it: &Lin
 }
 
 /// A session that Nova put on something, as it stands in its words when they name it.
-fn session(doc: &mut Document, node: NodeId, to: ThingId, name: &str, place: usize) -> NodeId {
+fn session(doc: &mut Document, node: NodeId, to: ThingId, name: &str, helps: bool) -> NodeId {
     ui!(retain doc, node =>
-        <button class="act bare session-link" title="Go to its page" on:click={press::opens(move |n| n.act_then_type(|d| goes(d, View::Thing(to))))}>{|doc: &mut Document, at| crate::signs::who(doc, at, place, false)}<span class="fades">{name}</span></button>
+        <button class="act bare session-link" title="Go to its page" on:click={press::opens(move |n| n.act_then_type(|d| goes(d, View::Thing(to))))}>if helps { {|doc: &mut Document, at| crate::signs::named(doc, at, to)} } else { <i:{Icon::MessageSquare}/> }<span class="fades">{name}</span></button>
     )
 }
 
-fn unnamed(nova: &Nova, thing: ThingId, id: RowId) -> Vec<(ThingId, &str, usize)> {
-    nova.desk.row_ids(thing).position(|it| it.0 == id).map_or_else(Vec::new, |row| nova.desk.unnamed(thing, row))
+fn unnamed(nova: &Nova, thing: ThingId, id: RowId) -> Vec<(ThingId, &str, bool)> {
+    let Some(row) = nova.desk.row_ids(thing).position(|it| it.0 == id) else { return vec![] };
+    let helps = |it| nova.desk.thing(it).is_some_and(|it| it.from.is_some());
+    nova.desk.unnamed(thing, row).into_iter().map(|(it, name)| (it, name, helps(it))).collect()
 }
 
 /// What became of a line of a change.
@@ -2395,7 +2388,7 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
     // The message itself has that button.
     let ways: Vec<_> = ways.into_iter().filter(|it| it.words != words::SEND_IT_AGAIN).collect();
     // It goes on by itself at that hour. Another agent or account could still go on at once.
-    let later = if helps.is_none() && !early { nova.desk.goes_on_later(thing) } else { None };
+    let later = if helps.is_none() && !early { nova.desk.goes_on_then(thing) } else { None };
     let past = (helps.is_some() || later.is_some()).then(|| control::accounts::Past::of(nova, thing)).flatten();
     // What signs in is typed at this computer.
     let no_plan = nova.desk.no_plan_at(thing).filter(|it| nova_desk::connected::here(&nova.desk) == Some(it.0));

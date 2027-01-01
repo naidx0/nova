@@ -14,6 +14,10 @@ the kit's workspace here. `LICENSE` and `rustfmt.toml` are those of the kit.
 
 `start::tests::a_rule_of_the_sheets_has_no_room_for_what_it_does_not_ask_for` in `window/src` counts all of it.
 
+- What only slides counts for the part around it as the way that it goes, and no longer as a whole circle as wide as it is
+  (`slide_way` in `paint/emit.rs`), where that is less. The head of the window was drawn 250 points high for a tab that slid in it,
+  with each of its layers, and is 50 now. `slides::what_slides_in_the_head_makes_it_no_higher` in `window/src` holds it.
+
 Its tests read letters, pages and pictures from all over the kit, so they run in a copy of the kit at that commit: put this `src` in
 place of its `lib/ui/src`, and the letters that `lib/text/tests/fixtures/NOTICE.md` names beside that file, then
 `cargo nextest run -p stencil-ui --all-features`.

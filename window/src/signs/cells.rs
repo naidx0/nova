@@ -1,6 +1,8 @@
-//! What says that an agent is at work: a light that goes round seven cells in every list, a line that runs along a hexagon
-//! over the box, and in the talk seven cells that show what is done this second.
+//! What says that an agent is at work: the arc in every list, a line that runs round a cell, the hexagon over the box, seven
+//! cells that a light goes round, and in the talk seven cells that show what is done this second. Arc and hexagon are the
+//! owner's words for the two: by other names of ours each stood in the place of the other.
 
+use std::cell::RefCell;
 use std::f64::consts::TAU;
 use std::sync::LazyLock;
 
@@ -92,17 +94,18 @@ fn fill(cx: &mut PaintCx<'_>, all: &[Bit]) {
     }
 }
 
-/// A session at work: seven cells that stand, and a light with a tail that goes round the outer six. The clock is the same for
-/// all, so forty of them go as one and cost the same few pictures. With less motion it only gets brighter and darker.
-pub struct Ring {
+/// A session at work, where it is one of many: a line that runs along a hexagon round a cell. The clock is the same for all, so
+/// forty of them go as one and cost the same pictures. With less motion it only gets brighter and darker.
+pub struct Arc {
     pub still: bool,
     pub ink: Rgba,
     /// When it came into the place of a dot, by the clock of the document.
     pub came: Option<f64>,
 }
 
-/// What stands over the box while an agent is at work: a line that runs along a hexagon round a cell.
-pub struct Line {
+/// What stands over the box while an agent is at work: seven cells that stand, and a light with a tail that goes round the outer
+/// six.
+pub struct Hexagon {
     pub ink: Rgba,
     pub came: Option<f64>,
 }
@@ -111,18 +114,24 @@ pub struct Line {
 pub const LAP: f64 = 1.25;
 /// Milliseconds that a picture of the light stays at least where we paint it: so it asks for no more than the Comb that turned
 /// before it. Whatever else brings a picture shows it as it is then.
-const ARCS: f64 = 1000.0 / 12.0;
+const LIGHTS: f64 = 1000.0 / 12.0;
 /// So many milliseconds a sign takes to come out of the dot. The system has none before that (`lent::CALM`).
 pub const COMES: f64 = 250.0;
 /// Half the dot of a session at rest, in the width of a sign.
 const DOT: f64 = 0.25;
 
 /// A cell of half a width of 1. Every one is this, only sized and moved, so forty signs cost no edge more than one.
-static EDGE: LazyLock<Option<Path>> = LazyLock::new(|| {
-    let mut path = PathBuilder::with_capacity(12);
-    path.push_polyline(&blunt([0.0; 2], 1.0, 0.0).map(|[x, y]| Vec2::new(x as f32, y as f32)), true);
+static EDGE: LazyLock<Option<Path>> = LazyLock::new(|| closed(blunt([0.0; 2], 1.0, 0.0)));
+
+fn closed<const N: usize>(edge: [[f64; 2]; N]) -> Option<Path> {
+    let mut path = PathBuilder::with_capacity(N);
+    path.push_polyline(&edge.map(|[x, y]| Vec2::new(x as f32, y as f32)), true);
     path.finish()
-});
+}
+
+// The whole way of the arc and the line on it, as they were made last in a square of 1. All arcs of a picture show the same
+// moment, so this serves a list of any length.
+thread_local!(static LAST: RefCell<[(Run, Option<Path>); 2]> = const { RefCell::new([([0.0; 3], None), ([0.0; 3], None)]) });
 
 fn cell(cx: &mut PaintCx<'_>, ([x, y], half, light): Bit, ink: Rgba) {
     let (Some(edge), place) = (&*EDGE, cx.content.raw()) else { return };
@@ -141,14 +150,45 @@ fn comes(cx: &mut PaintCx<'_>, came: &mut Option<f64>, calm: bool) -> [f64; 2] {
     [out(since / 200.0), soft((since - 50.0) / 200.0)]
 }
 
-impl Painted for Ring {
+impl Painted for Hexagon {
+    fn paint(&mut self, cx: &mut PaintCx<'_>) {
+        if !cx.in_view(cx.content) {
+            return;
+        }
+        let calm = cx.doc.reduced_motion;
+        let held = under::holds(cx);
+        let ink = cx.style.color(Property::Color);
+        if lent::is(cx, &mut self.ink) {
+            return;
+        }
+        let breath = if calm { breathes(cx, held) } else { 1.0 };
+        let t = if calm { 0.0 } else { (held.unwrap_or(crate::pace::clock(cx.doc)) + EARLY) / 1000.0 };
+        let [middle, others] = comes(cx, &mut self.came, crate::pace::at_once(cx.doc) || held.is_some());
+        for ((at, half, light), n) in hexagon(t).into_iter().zip(0..) {
+            let (half, comes) = if n == MIDDLE { (mix(DOT, half, middle), 1.0) } else { (half, others) };
+            cell(cx, (at, half, light * breath * comes), ink);
+        }
+        if !calm && !cx.doc.occluded() && held.is_none() {
+            // Every third of the pictures that the other signs have, or it wakes the window between them.
+            let signs = crate::pace::signs(cx.doc);
+            let every = (LIGHTS / signs - 1e-3).ceil().max(1.0);
+            cx.request_frame_at(next(t, signs / 1000.0, every) * 1000.0 - EARLY);
+        }
+    }
+}
+
+/// The way of one that only waits. No part of it is brighter than another, so nobody takes it for one that runs, and its cell is
+/// full.
+const WAITS: [Run; 1] = [[0.0, 1.0, 0.32]];
+
+impl Painted for Arc {
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
         if !cx.in_view(cx.content) {
             return;
         }
         let calm = self.still || cx.doc.reduced_motion;
         let held = under::holds(cx);
-        let ink = cx.style.color(Property::Color);
+        let (place, ink) = (cx.content.raw(), cx.style.color(Property::Color));
         if lent::is(cx, &mut self.ink) {
             return;
         }
@@ -156,49 +196,22 @@ impl Painted for Ring {
         let breath = if calm && !self.still { breathes(cx, held) } else { 1.0 };
         let t = if calm { 0.0 } else { (held.unwrap_or(crate::pace::clock(cx.doc)) + EARLY) / 1000.0 };
         let [middle, others] = comes(cx, &mut self.came, crate::pace::at_once(cx.doc) || held.is_some());
-        for ((at, half, light), n) in arc(t).into_iter().zip(0..) {
-            let it = match (self.still, n) {
-                (true, MIDDLE) => (at, half, 1.0),
-                (true, _) => (at, half, 0.32),
-                (false, MIDDLE) => (at, mix(DOT, half, middle), light * breath),
-                (false, _) => (at, half, light * breath * others),
-            };
-            cell(cx, it, ink);
-        }
-        if !calm && !cx.doc.occluded() && held.is_none() {
-            // Every third of the pictures that the other signs have, or it wakes the window between them.
-            let signs = crate::pace::signs(cx.doc);
-            let every = (ARCS / signs - 1e-3).ceil().max(1.0);
-            cx.request_frame_at(next(t, signs / 1000.0, every) * 1000.0 - EARLY);
-        }
-    }
-}
-
-impl Painted for Line {
-    fn paint(&mut self, cx: &mut PaintCx<'_>) {
-        if !cx.in_view(cx.content) {
-            return;
-        }
-        let calm = cx.doc.reduced_motion;
-        let held = under::holds(cx);
-        let (place, ink) = (cx.content.raw(), cx.style.color(Property::Color));
-        if lent::is(cx, &mut self.ink) {
-            return;
-        }
-        let breath = if calm { breathes(cx, held) } else { 1.0 };
-        let t = if calm { 0.0 } else { (held.unwrap_or(crate::pace::clock(cx.doc)) + EARLY) / 1000.0 };
-        let [middle, others] = comes(cx, &mut self.came, crate::pace::at_once(cx.doc) || held.is_some());
-        let ((at, half, light), runs) = line(t);
+        let ((at, half, light), runs) = arc(t);
+        let (light, runs) = if self.still { (1.0, &WAITS[..]) } else { (light, &runs[..]) };
         cell(cx, (at, mix(DOT, half, middle), light * breath), ink);
-        for run in runs {
-            let edge = edge(run).map(|[x, y]| Vec2::new(place.x + x as f32 * place.w, place.y + y as f32 * place.w));
-            let mut path = PathBuilder::with_capacity(edge.len());
-            path.push_polyline(&edge, true);
-            if let Some(path) = path.finish() {
-                let ink = ink.with_alpha((run[2] * breath * others) as f32);
-                cx.scene.fill_path(&path, FillRule::NonZero, Affine2::IDENTITY, &Paint::Solid(ink));
+        let to = Affine2::from_scale_angle_translation(Vec2::splat(place.w), 0.0, Vec2::new(place.x, place.y));
+        LAST.with_borrow_mut(|last| {
+            for ((of, path), run) in last.iter_mut().zip(runs) {
+                // The light is no part of an edge.
+                if of[..2] != run[..2] {
+                    (*of, *path) = (*run, closed(edge(*run)));
+                }
+                if let Some(path) = path {
+                    let ink = ink.with_alpha((run[2] * breath * others) as f32);
+                    cx.scene.fill_path(path, FillRule::NonZero, to, &Paint::Solid(ink));
+                }
             }
-        }
+        });
         if !calm && !cx.doc.occluded() && held.is_none() {
             cx.request_frame_at(next(t, crate::pace::signs(cx.doc) / 1000.0, 1.0) * 1000.0 - EARLY);
         }
@@ -220,7 +233,7 @@ const WAY: f64 = 0.345;
 const CORNER: f64 = 0.148;
 
 /// The cells at this second in a square of 1: the six by the clock, and the middle.
-pub fn arc(t: f64) -> [Bit; 7] {
+pub fn hexagon(t: f64) -> [Bit; 7] {
     // After a round it is where it began, also after a week.
     let head = t.rem_euclid(LAP) / LAP * 6.0;
     std::array::from_fn(|i| {
@@ -261,8 +274,14 @@ pub fn points([from, long, _]: Run) -> [[f64; 2]; 61] {
     std::array::from_fn(|n| along(from + long * n as f64 / 60.0, 0.0))
 }
 
+// How many of them were made.
+#[cfg(test)]
+thread_local!(pub static EDGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
 /// The edge of the line on that part, with round ends. The kit makes those of a few straight pieces, and at 14 points one sees it.
-pub fn edge([from, long, _]: Run) -> [[f64; 2]; 144] {
+fn edge([from, long, _]: Run) -> [[f64; 2]; 144] {
+    #[cfg(test)]
+    EDGES.set(EDGES.get() + 1);
     let at = |n: usize, beside: f64| along(from + long * n as f64 / 60.0, beside * WIDE / 2.0);
     // Half round an end, from one side of the line to the other.
     let end = |of: usize, n: usize, beside: f64| {
@@ -280,7 +299,7 @@ pub fn edge([from, long, _]: Run) -> [[f64; 2]; 144] {
 }
 
 /// The cell in the middle at this second in a square of 1, the whole way, and the line on it.
-pub fn line(t: f64) -> (Bit, [Run; 2]) {
+pub fn arc(t: f64) -> (Bit, [Run; 2]) {
     // It grows and shrinks once in two rounds, and then it is where it began, also after a week.
     let head = t.rem_euclid(2.0 * LAP) / LAP;
     let long = 0.4 + 0.12 * (head * TAU / 2.0).sin();

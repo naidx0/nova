@@ -5,7 +5,7 @@ use std::num::NonZeroIsize;
 use std::sync::{Arc, Mutex};
 
 use stencil_ui::NodeId;
-use stencil_ui::gfx::{Gpu, Surface, with_next_picture};
+use stencil_ui::gfx::{Beside, Gpu, Surface, with_next_picture};
 use stencil_window::Extension;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
@@ -201,13 +201,14 @@ impl Real {
         let from = Arc::new(Mutex::new(0.0));
         if goes {
             let from = from.clone();
-            with_next_picture(self.window.0 as isize, [Some(Box::new(move || *from.lock().unwrap() = clock())), None]);
+            let begins = move |_: &_| *from.lock().unwrap() = clock();
+            with_next_picture(self.window.0 as isize, Beside { before: Some(Box::new(begins)), ..Default::default() });
         }
         assert!(self.signs.goes_out(), "the system took them");
         if goes {
             let waited = self.waited.clone();
-            let ends = move || waited.lock().unwrap().push((clock() - *from.lock().unwrap()) * 1000.0);
-            with_next_picture(self.window.0 as isize, [Some(Box::new(ends)), None]);
+            let ends = move |_: &_| waited.lock().unwrap().push((clock() - *from.lock().unwrap()) * 1000.0);
+            with_next_picture(self.window.0 as isize, Beside { before: Some(Box::new(ends)), ..Default::default() });
         }
         let (scale, ground) = (ui.scale, ui.canvas_color());
         let (scene, fonts) = ui.last_frame();
@@ -258,8 +259,9 @@ impl Real {
             }
         };
         turns(self, false);
-        let mut best: Option<(f64, usize, f64, stencil_ui::gfx::Image)> = None;
-        let mut moments: Vec<Vec<(String, f64, f64)>> = vec![];
+        let to = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from);
+        let mut moments: Vec<(f64, Vec<(String, f64, f64)>)> = vec![];
+        let mut painted = vec![];
         // Every 2 ms: with 4 one of 1,600 signs lay so far between two of them that one dot was off by 50.
         for ms in (-120..=20).step_by(FINE).map(f64::from) {
             assert!(read + ms > self.s.now, "our clock was there already");
@@ -276,25 +278,26 @@ impl Real {
                 }
                 (name.clone(), most, sum / f64::from(w * h))
             };
-            let all: Vec<_> = places.iter().map(of).collect();
-            let sum: f64 = all.iter().map(|it| it.2).sum();
-            if best.as_ref().is_none_or(|it| sum < it.0) {
-                best = Some((sum, moments.len(), ms, ours));
-            }
-            moments.push(all);
+            moments.push((ms, places.iter().map(of).collect()));
+            painted.extend(to.is_some().then_some(ours));
         }
         turns(self, true);
         self.s.draws.as_mut().unwrap().1.forget_screen();
-        let (_, at, ms, ours) = best.expect("some moments");
-        // All of them are of that moment, give or take half a picture of a screen. We paint a sign thirty times a second, so
-        // ours is up to one such step behind the one of the system.
-        let nearest = |n: usize| {
+        // All of them are of that moment, give or take half a picture of a screen. A sign goes on thirty times a second, so one
+        // of the two can be one such step behind the other.
+        let nearest = |at: usize, n: usize| {
             let far = if places[n].1.contains("glyph") { 32 } else { 8 } / FINE;
             let near = &moments[at.saturating_sub(far)..(at + far + 1).min(moments.len())];
-            near.iter().map(|all| &all[n]).min_by(|a, b| a.2.total_cmp(&b.2)).cloned()
+            near.iter().map(|it| &it.1[n]).min_by(|a, b| a.2.total_cmp(&b.2)).cloned()
         };
-        let all: Vec<_> = (0..places.len()).filter_map(nearest).collect();
-        if let Some(to) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) {
+        let all = |at: usize| -> Vec<_> { (0..places.len()).filter_map(|n| nearest(at, n)).collect() };
+        // That moment is the one at which they fit best with the time each of them has. By what they are off at one and the
+        // same moment a sign one step behind took it along, and then the light at the edge, which glides, was off by 22 to
+        // 32 ms in 5 of 80 pictures at GitHub.
+        let sums: Vec<f64> = (0..moments.len()).map(|at| all(at).iter().map(|it| it.2).sum()).collect();
+        let at = (0..sums.len()).min_by(|a, b| sums[*a].total_cmp(&sums[*b])).expect("some moments");
+        let (all, ms) = (all(at), moments[at].0);
+        if let Some(to) = to {
             std::fs::create_dir_all(&to).unwrap();
             let write = |which: &str, dots: &[stencil_ui::color::Rgba8]| {
                 let file = to.join(format!("{name}-{which}.png"));
@@ -302,7 +305,7 @@ impl Real {
             };
             let seen: Vec<_> = seen.iter().map(|[r, g, b]| stencil_ui::color::Rgba8([*r, *g, *b, 255])).collect();
             write("screen", &seen);
-            write("ours", &ours.pixels);
+            write("ours", &painted[at].pixels);
         }
         (all, ms)
     }
@@ -372,27 +375,18 @@ fn after_other_dots_and_another_card_each_sign_is_on_the_screen_once() {
 }
 
 /// They go to the system and come back again and again, and somebody watches the screen all the time. No picture lacks one, and
-/// none has one twice: then the sign would be much brighter.
+/// none has one twice: then the sign would be brighter. Its dots are half clear, and twice over each other they have 1.48 to 1.56
+/// of the usual light. 1.5 was allowed here before, so what this looks for was found only now and then.
 #[test]
 fn no_sign_is_missing_on_the_screen_while_they_go_to_the_system_and_come_back() {
     let Some(mut it) = Real::new(1.0) else { return };
-    // The one in the tab is nearly as bright all the time. The one in the talk goes from dark to bright by itself.
+    // The one over the box is nearly as bright all the time. The arc in the tab and in the list grows and shrinks by itself.
     let signs = it.places().into_iter().filter(|it| it.1.contains("glyph")).map(|it| it.2);
-    let [x, y, w, h] = signs.min_by_key(|it| it[1]).expect("a sign");
-    let ends = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let end = ends.clone();
-    let watches = std::thread::spawn(move || {
-        let mut all = vec![];
-        while !end.load(std::sync::atomic::Ordering::Relaxed) {
-            let dots = screen([x, y, w, h]);
-            let ground = dots[0].map(f64::from);
-            all.push((clock(), dots.iter().map(|it| (f64::from(it[0]) - ground[0]).abs()).sum::<f64>()));
-        }
-        all
-    });
+    let ends = watches(signs.max_by_key(|it| it[1]).expect("a sign"));
     it.lives(1600);
     let (mut turns, mut when) = (0, vec![]);
-    for _ in 0..12 {
+    // A busy computer needs longer until they are at rest: with twelve tries it was there and back 8 times, and nothing was wrong.
+    while turns < 12 && when.len() < 2 * 40 {
         when.push(("to us", clock()));
         it.s.window.rate.far = true;
         it.lives(120);
@@ -402,24 +396,151 @@ fn no_sign_is_missing_on_the_screen_while_they_go_to_the_system_and_come_back() 
         it.lives(400);
         turns += usize::from(ours && !it.places().is_empty());
     }
-    ends.store(true, std::sync::atomic::Ordering::Relaxed);
-    let all = watches.join().unwrap();
-    let mut sorted: Vec<_> = all.iter().map(|it| it.1).collect();
-    sorted.sort_by(f64::total_cmp);
-    let middle = sorted[sorted.len() / 2];
-    let (least, most) = (sorted[0] / middle, sorted[sorted.len() - 1] / middle);
+    let all = ends();
+    let [least, middle, most] = lights(&all);
     let mut told = format!(
         "{} looks at the screen, {turns} times there and back: from {least:.2} to {most:.2} of the usual light\n",
         all.len()
     );
-    for (at, light) in all.iter().filter(|it| !(0.6..1.4).contains(&(it.1 / middle))) {
+    for (at, light) in all.iter().filter(|it| !(0.85..1.15).contains(&(it.1 / middle))) {
         let last = when.iter().rfind(|it| it.1 <= *at).map(|(to, then)| (*to, ((at - then) * 1000.0).round()));
         told += &format!("  {:.2}, {last:?} ms ago\n", light / middle);
     }
     println!("{told}");
     notes("there-and-back", &told);
     assert!(turns >= 10, "{told}");
-    assert!(least > 0.5 && most < 1.5, "{told}");
+    assert!(least > 0.8 && most < 1.2, "{told}");
+}
+
+/// Looks at this place of the screen again and again, until what it gives is called: when each look was, and how much light lay
+/// there on the ground of its first dot.
+fn watches([x, y, w, h]: [i32; 4]) -> impl FnOnce() -> Vec<(f64, f64)> {
+    let ends = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let end = ends.clone();
+    let looks = std::thread::spawn(move || {
+        let mut all = vec![];
+        while !end.load(std::sync::atomic::Ordering::Relaxed) {
+            let dots = screen([x, y, w, h]);
+            let ground = f64::from(dots[0][0]);
+            all.push((clock(), dots.iter().map(|it| (f64::from(it[0]) - ground).abs()).sum::<f64>()));
+        }
+        all
+    });
+    move || {
+        ends.store(true, std::sync::atomic::Ordering::Relaxed);
+        looks.join().unwrap()
+    }
+}
+
+/// The light that is usual, between how many times of it at least and at most.
+fn lights(all: &[(f64, f64)]) -> [f64; 3] {
+    let mut sorted: Vec<_> = all.iter().map(|it| it.1).collect();
+    sorted.sort_by(f64::total_cmp);
+    let middle = sorted[sorted.len() / 2];
+    [sorted[0] / middle, middle, sorted[sorted.len() - 1] / middle]
+}
+
+/// A list over all else with nothing in it but the sign of an agent at work, and room for that to go up and down. It is the one
+/// that is as bright all the time: of the arc one could not tell whether it is missing or only short.
+fn one_in_a_list(s: &mut Screen) {
+    let doc = &mut s.window.ui;
+    let (body, list, row) = (doc.body(), doc.create(stencil_ui::Tag::Div), doc.create(stencil_ui::Tag::Div));
+    doc.append(body, list);
+    doc.append(list, row);
+    doc.add_class(list, "one-in-a-list");
+    let place = "position: fixed; left: 300px; top: 100px; width: 200px; height: 400px; overflow-y: auto";
+    doc.set_style(list, format!("{place}; background: #202020; z-index: 99999"));
+    doc.set_style(row, "display: flex; box-sizing: border-box; height: 1200px; padding: 300px 0 0 60px");
+    crate::signs::over_box(doc, row);
+}
+
+/// The system plays a sign, and the list in which that stands goes on: by itself, and under a hand that turns the wheel. In every
+/// look at the screen the sign is there, where it was or where it goes. In both places it is for no longer than two refreshes:
+/// nothing of what is there for its way home lies over the pictures behind that one, in which the list goes on.
+#[test]
+fn a_sign_that_moves_on_is_never_missing_on_the_screen() {
+    const TWO: f64 = 40.0;
+    // Only a window that has drawn says which signs the system may have.
+    let Some(mut it) = Real::with(1.0, |_| ()) else { return };
+    one_in_a_list(&mut it.s);
+    let list = it.s.one(".one-in-a-list");
+    it.s.window.ui.set_scroll(list, 0.0, 100.0);
+    it.lives(1000);
+    let [x, _, w, _] = it.places().first().expect("the system has it").2;
+    let ends = watches([x, 110, w, 380]);
+    it.lives(600);
+    // How far in each picture, in how many of them, and whether a hand does it.
+    let ways = [
+        ("by itself, 24 dots", 24.0, 1, false),
+        ("by itself, 4 dots", 4.0, 1, false),
+        ("glides by itself", 4.0, 6, false),
+        ("the wheel, 24 dots", 24.0, 1, true),
+        ("the wheel, 4 dots", 4.0, 1, true),
+        ("the wheel goes on", 24.0, 4, true),
+    ];
+    let (mut when, mut turns) = (vec![], 0);
+    for n in 0..8 * ways.len() {
+        let (what, by, pictures, hand) = ways[n / 8];
+        let waits = clock();
+        while it.places().is_empty() && clock() - waits < 3.0 {
+            it.lives(30);
+        }
+        // All that was there for its way to the system is gone again.
+        it.lives(150);
+        let had = !it.places().is_empty();
+        when.push((what, clock()));
+        for _ in 0..pictures {
+            let by = if n % 2 == 0 { by } else { -by };
+            if hand {
+                let (x, y) = it.s.middle(list);
+                let (phase, mods) = (stencil_ui::ScrollPhase::default(), stencil_ui::Modifiers::default());
+                let turn = stencil_ui::InputEvent::Wheel {
+                    x,
+                    y,
+                    dx: 0.0,
+                    dy: by,
+                    precise: true,
+                    phase,
+                    momentum: phase,
+                    mods,
+                };
+                it.s.does(turn);
+            } else {
+                let at = it.s.window.ui.node(list).scroll.y;
+                it.s.window.ui.set_scroll(list, 0.0, at + by);
+            }
+            it.lives(12);
+        }
+        it.lives(120);
+        turns += usize::from(had && it.places().is_empty());
+    }
+    let all = ends();
+    let [_, middle, _] = lights(&all);
+    let (mut told, mut wrong) = (format!("{} looks at the screen, {turns} times it came home\n", all.len()), vec![]);
+    for (what, ..) in ways {
+        let (mut looks, mut least, mut most, mut none, mut twice) = (0, f64::MAX, 0.0_f64, vec![], vec![]);
+        for (n, (_, from)) in when.iter().enumerate().filter(|it| it.1.0 == what) {
+            let until = when.get(n + 1).map_or(f64::MAX, |it| it.1);
+            let its = all.iter().filter(|it| (*from..until).contains(&it.0));
+            let its: Vec<_> = its.map(|(at, light)| ((at - from) * 1000.0, light / middle)).collect();
+            looks += its.len();
+            least = its.iter().fold(least, |a, it| a.min(it.1));
+            most = its.iter().fold(most, |a, it| a.max(it.1));
+            none.extend(its.iter().filter(|it| it.1 < 0.8).map(|it| it.0.round()));
+            // From the first look that shows both to the last.
+            let both: Vec<_> = its.iter().filter(|it| it.1 > 1.2).map(|it| it.0).collect();
+            twice.extend(both.first().map(|first| (both[both.len() - 1] - first).round()));
+        }
+        told += &format!("{what}: {looks} looks, {least:.2} to {most:.2} of the usual light; ");
+        told += &format!("not there {none:?} ms after it began, twice for {twice:?} ms\n");
+        if !none.is_empty() || twice.iter().any(|it| *it > TWO) {
+            wrong.push(what);
+        }
+    }
+    println!("{told}");
+    notes("moves-on", &told);
+    assert!(turns >= 40, "{told}");
+    assert!(wrong.is_empty(), "{wrong:?}\n{told}");
 }
 
 /// Seconds that all processors together were busy so far, and those of this program.

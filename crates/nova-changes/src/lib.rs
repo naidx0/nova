@@ -460,7 +460,8 @@ impl Book {
         it.note(vec![State::ends(run, after)], true)?;
         // One that changed nothing is not remembered.
         let wrote = there(&it).map_or(Ok(Some(vec![])), |job| it.wrote(&it.state.jobs[job]));
-        it.lets_go();
+        let Inner { repo, state, going, .. } = &mut *it;
+        repo.goes_on(|tree| state.jobs.iter().any(|it| it.before.tree == *tree && going.contains(&it.run)));
         wrote
     }
 
@@ -469,7 +470,6 @@ impl Book {
         let mut it = self.inner();
         it.going.remove(&run);
         it.repo.hushes();
-        it.lets_go();
         let before = it.state.jobs.iter().rfind(|j| j.run == run).map(|it| it.before.clone());
         before.map_or(Ok(()), |before| it.note(vec![State::ends(run, before)], true))
     }
@@ -504,12 +504,6 @@ fn changed(it: &std::fs::Metadata) -> Option<Ms> {
 }
 
 impl Inner {
-    /// Of turns that go on no more nobody asks what the files were when they began.
-    fn lets_go(&mut self) {
-        let Self { repo, state, going, .. } = self;
-        repo.goes_on(|tree| state.jobs.iter().any(|it| it.before.tree == *tree && going.contains(&it.run)));
-    }
-
     /// What is different after this job and in none of its steps, in reading order. Nothing at all when another one was at work
     /// here meanwhile: nobody knows whose it is then.
     fn wrote(&self, job: &Job) -> Result<Option<Vec<Wrote>>> {

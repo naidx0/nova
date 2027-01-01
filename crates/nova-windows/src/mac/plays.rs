@@ -1,5 +1,8 @@
 //! A small sign that the system plays over the picture of our window. Nova draws nothing while it goes on.
 
+use std::cell::RefCell;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol};
 use objc2::{MainThreadMarker, sel};
@@ -54,23 +57,27 @@ impl Plays {
     /// comes again. `at`: where, in dots of the window. `began`: when
     /// the first one was there, by the clock of the system. `light`: how much of it shows.
     pub fn turns(&self, all: &[Still], times: &[f64], at: Room, began: f64, light: f32) -> bool {
-        let images: Vec<_> = all.iter().filter_map(image).collect();
         let whole = times.last().copied().unwrap_or_default();
-        if images.is_empty() || images.len() != all.len() || times.len() != all.len() + 1 || whole <= 0.0 {
-            return self.hide();
-        }
+        let images = round(all).filter(|_| times.len() == all.len() + 1 && whole > 0.0);
+        let Some(images) = images else { return self.hide() };
         let turns = CAKeyframeAnimation::animationWithKeyPath(Some(&NSString::from_str("contents")));
         let times: Vec<_> = times.iter().map(|it| NSNumber::new_f64(it / whole)).collect();
         // SAFETY: pictures for contents, and one time more than there are of them, as this kind wants it.
         unsafe {
-            turns.setValues(Some(&NSArray::from_retained_slice(&images)));
+            turns.setValues(Some(&images));
             turns.setCalculationMode(kCAAnimationDiscrete);
         }
         turns.setKeyTimes(Some(&NSArray::from_retained_slice(&times)));
         turns.setDuration(whole);
         turns.setRepeatCount(f32::INFINITY);
         self.goes(&turns, began, 30.0);
-        self.lies(at, [0.0, 0.0, f64::from(at.wide()), f64::from(at.high())], light, Some(&images[0]), Some(&turns));
+        self.lies(
+            at,
+            [0.0, 0.0, f64::from(at.wide()), f64::from(at.high())],
+            light,
+            images.firstObject().as_deref(),
+            Some(&turns),
+        );
         true
     }
 
@@ -194,6 +201,30 @@ fn at_once(does: impl FnOnce()) {
     CATransaction::commit();
 }
 
+/// So many rounds are kept.
+const KEEPS: usize = 12;
+// As on Windows: all that show the same have the same pictures, or the system holds them once for each sign of a list.
+thread_local!(static KNOWN: RefCell<Vec<(u64, Retained<NSArray>)>> = const { RefCell::new(vec![]) });
+
+/// The pictures of a round, as the system wants them.
+fn round(all: &[Still]) -> Option<Retained<NSArray>> {
+    let mut of = DefaultHasher::new();
+    all.iter().for_each(|it| (it.wide, it.high, &it.dots).hash(&mut of));
+    let of = of.finish();
+    KNOWN.with_borrow_mut(|known| {
+        if let Some(at) = known.iter().position(|it| it.0 == of) {
+            known[..=at].rotate_right(1);
+            return Some(known[0].1.clone());
+        }
+        let images: Vec<_> = all.iter().filter_map(image).collect();
+        let images =
+            (!images.is_empty() && images.len() == all.len()).then(|| NSArray::from_retained_slice(&images))?;
+        known.truncate(KEEPS - 1);
+        known.insert(0, (of, images.clone()));
+        Some(images)
+    })
+}
+
 fn image(it: &Still) -> Option<Retained<AnyObject>> {
     let bytes = CFData::from_bytes(&it.dots);
     let provider = CGDataProvider::with_cf_data(Some(&bytes))?;
@@ -226,6 +257,18 @@ fn image(it: &Still) -> Option<Retained<AnyObject>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Forty at work in a list show the same 75 pictures. Each had its own, and that were 12 MB.
+    #[test]
+    fn who_shows_the_same_round_has_the_same_pictures() {
+        let of =
+            |light: u8| -> Vec<_> { (0..3).map(|n| Still { wide: 2, high: 2, dots: vec![light + n; 16] }).collect() };
+        let [one, same, other] = [of(1), of(1), of(9)].map(|it| round(&it).expect("pictures"));
+        assert!(Retained::as_ptr(&one) == Retained::as_ptr(&same), "made twice");
+        assert!(Retained::as_ptr(&one) != Retained::as_ptr(&other), "those of another");
+        assert_eq!((one.count(), other.count()), (3, 3));
+        assert!(round(&[]).is_none() && round(&[Still { wide: 2, high: 2, dots: vec![] }]).is_none());
+    }
 
     /// Core Animation writes the course of a transaction into what is added in it.
     #[test]

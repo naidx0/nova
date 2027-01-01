@@ -106,7 +106,7 @@
 /* Each line of the list `holds`, so this is for all, and what follows has its own colour. */
 .holds .stands { color: var(--step); }
 .holds .stands .glyph { color: inherit; }
-/* Of the light only one cell is as bright as that. So all of it is no brighter than what turned there. */
+/* The line is as bright as the name beside it, and what it runs on stays far behind both. */
 .holds .stands .ring-in .glyph { color: var(--words); }
 .asks .stands { color: var(--ask); }
 .ready .stands { color: var(--good); }
@@ -184,6 +184,11 @@
 /* Which computer it is on, in one column with how it stands. It ends where the time does, and alone it begins the line. */
 .far { flex: none; display: flex; align-items: center; gap: 5px; }
 .far > .ico { flex: none; }
+/* Of one that is away: what it says of itself stands where a corner of the computer is left out, so both are clear. */
+.far-gone { position: relative; flex: none; display: grid; width: 16px; height: 16px; }
+.far-gone .gone-is { margin: 0; }
+.far-gone .gone-is .ico:first-child { width: 16px; height: 16px; opacity: 1; clip-path: polygon(0 0, 100% 0, 100% 42%, 52% 42%, 52% 100%, 0 100%); }
+.far-gone :is(.gone-is .gone-mark, .gone-asks) { position: absolute; right: -1px; bottom: 0; width: 8px !important; height: 8px !important; color: var(--words); }
 .far-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .works-in .grows { margin-right: 0; }
 /* The sign of a computer that is away ends 14 before the row, on the line of the name, and the time 12 before it. */

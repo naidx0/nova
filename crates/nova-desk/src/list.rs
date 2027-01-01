@@ -102,6 +102,8 @@ pub struct Open<'a> {
 pub struct Project<'a> {
     pub id: WorkspaceId,
     pub name: &'a str,
+    /// The same as a person reads it: also where they work in no project there is one.
+    pub reads: &'a str,
     pub folder: Option<&'a str>,
     /// Which computer it is on, when there are several.
     pub computer: Option<&'a str>,
@@ -156,6 +158,8 @@ pub struct Entry<'a> {
     pub seen: Option<Ms>,
     /// The project or the folder that its agent works in, by its name.
     pub project: &'a str,
+    /// The same as a person reads it: also where they work in no project there is one.
+    pub reads: &'a str,
     /// Which computer it is on, when there are several.
     pub computer: Option<&'a str>,
     /// The same, always, and whether that is a laptop.
@@ -427,9 +431,9 @@ impl Desk {
         all.into_iter().map(|(space, h)| self.as_project(space, h)).collect()
     }
 
-    fn as_project<'a>(&'a self, space: &'a Workspace, h: usize) -> Project<'a> {
+    pub(crate) fn as_project<'a>(&'a self, space: &'a Workspace, h: usize) -> Project<'a> {
         let (folder, computer) = (space.folder.as_deref(), self.computer_of(h));
-        Project { id: space.id, name: called(space), folder, computer, away: self.away(h) }
+        Project { id: space.id, name: called(space), reads: &space.name, folder, computer, away: self.away(h) }
     }
 
     /// The one of them that this is.
@@ -623,9 +627,9 @@ impl Desk {
         } else {
             self.helped_line(thing).unwrap_or_else(|| thing.line.clone())
         };
-        let project = match thing.from {
-            Some(from) if self.is_nova(from) && thing.is_thread() => words::WORKER,
-            _ => self.elsewhere(id).map_or_else(|| self.folder_of(thing), |it| it.1),
+        let (project, reads) = match thing.from {
+            Some(from) if self.is_nova(from) && thing.is_thread() => (words::WORKER, words::WORKER),
+            _ => self.elsewhere(id).map_or_else(|| self.folder_names(thing), |it| (it.1, it.1)),
         };
         // Nobody has to be told of the one they sit at.
         let computer = self.computer_of(h).filter(|_| self.hosts[h].road.as_deref() != Some(HERE));
@@ -661,6 +665,7 @@ impl Desk {
             absent,
             seen: (away && matches!(thing.mark, Mark::Working { .. })).then_some(seen),
             project,
+            reads,
             computer,
             on,
             laptop,

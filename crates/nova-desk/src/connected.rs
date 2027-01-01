@@ -714,11 +714,14 @@ impl Connected {
         let shown = !rows.is_empty();
         for row in &all {
             if !rows.contains(row) {
-                // What one just connected stands where one looks. The next time it has its place among the others.
-                let first = shown && matches!(row, Row::Server(_));
-                let to =
-                    if first { Some(0) } else { rows.iter().position(|it| at[it] > at[row]) }.unwrap_or(rows.len());
-                rows.insert(to, *row);
+                // What one just connected stands where one looks, and below those that are there while somebody is at them. The
+                // next time it has its place among the others.
+                let to = match row {
+                    Row::Server(_) if shown && self.still => rows.iter().position(|it| it.group() > row.group()),
+                    Row::Server(_) if shown => Some(0),
+                    _ => rows.iter().position(|it| at[it] > at[row]),
+                };
+                rows.insert(to.unwrap_or(rows.len()), *row);
             }
         }
         self.rows = rows;
