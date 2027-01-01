@@ -25,6 +25,8 @@ const ALL: [(&str, &str, &str); 4] = [
     ("https://mail.example", "ada", "made-up-4"),
 ];
 const LINE: &str = "#set-over-0";
+/// The same while something is new of which one can choose. Two presses stand in it then, and `LINE` is the one that brings all.
+const OFFERS: &str = ".set-two";
 /// The sites in the question, without the names of their groups.
 const PICKS: &str = "[id^=\"yes-pick-\"] .yes-pick-name";
 const NOBODY: &str = "a computer that nobody paired";
@@ -1137,7 +1139,7 @@ fn one_press_brings_the_passwords_and_all_else_that_is_new_there() {
         saves(a, &ALL);
         cookbook::put(&a.window.nova.data, "stock", "Count what is left.");
     });
-    both(&mut a, &mut b, "all of it", |_, b| b.says(LINE).contains("stock and 4 passwords"));
+    both(&mut a, &mut b, "all of it", |_, b| b.says(OFFERS).contains("stock and 4 passwords"));
     assert_eq!(b.all("[id^=set-over-]").len(), 1);
     b.press(LINE);
     both(&mut a, &mut b, "the question there", |a, _| !a.all("#yes-picks").is_empty());
@@ -1180,7 +1182,7 @@ fn leaving_a_list_leaves_no_passwords_that_it_does_not_name() {
         saves(a, &ALL);
         cookbook::put(&a.window.nova.data, "stock", "Count what is left.");
     });
-    both(&mut a, &mut b, "all of it", |_, b| b.says(LINE).contains("stock and 4 passwords"));
+    both(&mut a, &mut b, "all of it", |_, b| b.says(OFFERS).contains("stock and 4 passwords"));
     b.press(LINE);
     both(&mut a, &mut b, "the question there", |a, _| !a.all("#yes-picks").is_empty());
     both(&mut a, &mut b, "the skill", |_, b| b.says(LINE).contains("stock came over"));

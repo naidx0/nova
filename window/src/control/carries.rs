@@ -210,11 +210,11 @@ pub fn turn(nova: &mut Nova) {
         if !nova.see::<Looked>().asked.is_empty() {
             let its = nova.quiet::<Looked>();
             (its.asked, its.wants) = Default::default();
-            nova.desk.carry_seen();
+            nova.desk.carry_seen(nova.clock);
         }
         return;
     }
-    nova.desk.carry_reads();
+    nova.desk.carry_reads(nova.clock);
     let wants = nova.see::<Looked>().wants.clone();
     if let Some(road) = wants.filter(|road| !nova.desk.carrying(road).is_some_and(Carrying::looks)) {
         nova.quiet::<Looked>().wants = None;

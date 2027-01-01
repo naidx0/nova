@@ -479,12 +479,12 @@ impl Desk {
     }
 
     /// What these lines say is in front of somebody.
-    pub fn carry_reads(&mut self) {
+    pub fn carry_reads(&mut self, _now: f64) {
         self.carry.there.iter_mut().filter(|it| it.is == Is::Came).for_each(|it| it.read = true);
     }
 
     /// Nobody looks at it any more. What is on its way goes on, and what came while nobody looked is still to be read.
-    pub fn carry_seen(&mut self) {
+    pub fn carry_seen(&mut self, _now: f64) {
         self.carry.there.retain(|it| match it.is {
             Is::Came => !it.read,
             Is::No(_) => false,

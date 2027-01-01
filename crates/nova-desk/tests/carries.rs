@@ -85,10 +85,20 @@ impl Two {
     fn looks(&mut self, all: Vec<Coming>) {
         self.all[MAC].carries = Ok(all);
         let road = self.app.road(1);
-        self.app.desk.carry_reads();
-        self.app.desk.carry_seen();
+        self.leaves();
         self.app.desk.carry_from(&road, fits(), false);
         self.rest();
+    }
+
+    /// It was in front of them for so many seconds, and they go somewhere else.
+    fn looked(&mut self, long: f64) {
+        self.app.desk.carry_reads(0.0);
+        self.app.desk.carry_reads(long);
+        self.app.desk.carry_seen(long);
+    }
+
+    fn leaves(&mut self) {
+        self.looked(2.0);
     }
 
     fn brings(&mut self) -> Vec<(String, bool)> {
@@ -250,7 +260,7 @@ fn what_is_settled_is_not_offered_again() {
     two.rest();
     assert_eq!(two.brought(), [["jam", "soup", "stock"]]);
     assert_eq!(two.line(), ("jam, soup and stock came over".into(), Some(Next::Back)));
-    two.app.desk.carry_seen();
+    two.leaves();
     assert_eq!(two.line(), (String::new(), None), "it was seen");
     // The person threw them away here, so they are missing. Nobody offers them, and the one that is new stands alone.
     two.looks(all());
@@ -326,7 +336,6 @@ fn what_lets_agents_do_more_comes_only_when_it_is_picked() {
     two.looks(more());
     two.picks(&["visits"]);
     assert_eq!((now(&two, "visits"), now(&two, "sign-ins")), ("on".into(), "ask".into()), "only by its own");
-    two.app.desk.carry_seen();
     two.looks(vec![missing(setting("sign-ins", "never"))]);
     assert!(two.line().1 == Some(Next::Bring), "this one lets them do less: {:?}", two.line());
 }
@@ -473,7 +482,7 @@ fn the_rest_waits_for_a_computer_that_went_away_and_comes_when_it_is_back() {
     let road = two.app.road(1);
 
     // It is seen away and comes back: only the rest is asked for, by the same stamp. Nobody has to look at it for that.
-    two.app.desk.carry_seen();
+    two.leaves();
     two.app.cut(&mut two.all, 1);
     two.app.act(&mut two.all);
     assert!(two.brought().is_empty());
@@ -520,8 +529,7 @@ fn what_came_is_said_until_somebody_has_read_it() {
     let vimium = || missing(carried(Carries::Extension, "Vimium"));
     two.looks(vec![missing(carried(Carries::Skill, "tea")), vimium()]);
     two.brings();
-    two.app.desk.carry_reads();
-    two.app.desk.carry_seen();
+    two.leaves();
     two.rest();
     let why = || Some("Its maker took Vimium back.".to_owned());
     two.app.desk.carry_came(&road, Carries::Extension, "Vimium", None, why());
@@ -533,11 +541,18 @@ fn what_came_is_said_until_somebody_has_read_it() {
     two.rest();
     assert_eq!(two.line(), says);
     // It was not in front of them so far.
-    two.app.desk.carry_seen();
+    two.app.desk.carry_seen(60.0);
     assert_eq!(two.line(), says);
-    two.app.desk.carry_reads();
+    // Nobody reads that in a moment, and two moments are no longer look.
+    two.looked(0.5);
+    assert_eq!(two.line(), says);
+    two.app.desk.carry_reads(60.0);
+    two.app.desk.carry_seen(60.5);
+    assert_eq!(two.line(), says);
+    two.app.desk.carry_reads(70.0);
+    two.app.desk.carry_reads(75.0);
     assert_eq!(two.line(), says, "it stands there as long as they look at it");
-    two.app.desk.carry_seen();
+    two.app.desk.carry_seen(75.0);
     assert_eq!(two.line(), (String::new(), None));
     two.app.desk.carry_from(&road, fits(), false);
     two.rest();

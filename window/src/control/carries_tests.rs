@@ -107,8 +107,14 @@ fn visits(s: &mut Screen, says: &str) {
     s.run(400.0);
 }
 
-/// Somewhere else, where nothing of it stands.
+/// Somewhere else, after one has read what stands there.
 fn goes_away(s: &mut Screen) {
+    s.run(2_000.0);
+    passes_on(s);
+}
+
+/// The same without a look at it.
+fn passes_on(s: &mut Screen) {
     s.press("#control");
     s.run(400.0);
     assert!(!s.text().contains("From Studio"), "{}", s.text());
@@ -326,7 +332,7 @@ fn what_came_while_one_was_elsewhere_is_said_when_one_comes_back() {
     let mut b = laptop(&mut a, &book, own.path());
     visits(&mut b, "From Studio: stock and Vimium");
     b.press("#over-0");
-    goes_away(&mut b);
+    passes_on(&mut b);
     let came = |s: &Screen| {
         let all = s.window.nova.desk.own_computers().into_iter().filter_map(|it| it.1.road);
         all.filter_map(|road| s.window.nova.desk.carrying(road)).any(|it| it.is == Is::Came)
@@ -353,8 +359,8 @@ fn where_one_sets_a_computer_up_one_can_choose_as_well() {
     let (mut b, _) = joined(&mut a, &book);
     no(&mut b);
     b.adds("#setup-here");
-    let offers = |s: &Screen| s.each(".set-up [id^=set-][id$=\"-0\"]") == ["Choose", "Bring over"];
-    b.until("what there is", |s| offers(s) && s.says(".set-up").contains("soup and stock"));
+    let offers = |s: &Screen| s.each(".set-two .act") == ["Choose", "Bring over"];
+    b.until("what there is", |s| offers(s) && s.says(".set-two").contains("soup and stock"));
     b.run(400.0);
     b.press("#set-choose-0");
     b.run(500.0);
@@ -485,7 +491,15 @@ fn pictures_of_what_comes_from_another_computer() {
         wide(&mut b);
         folds(&mut b, "Plugins");
         folds(&mut b, "Skills");
+        folds(&mut b, "Extensions");
         b.shots(&format!("alike-{look}-2-opens"), &SIZES, 400.0);
+        wide(&mut b);
+        b.key(Key::Escape, Default::default());
+        b.run(400.0);
+        b.adds("#setup-here");
+        b.until("what there is", |s| !s.all("#set-choose-0").is_empty());
+        b.run(600.0);
+        b.shots(&format!("alike-{look}-2-sets-up"), &SIZES, 400.0);
         wide(&mut b);
         b.key(Key::Escape, Default::default());
         b.run(400.0);
