@@ -30,6 +30,8 @@ fn third_in_shop(s: &mut Screen) {
     let new = s.window.nova.here().unwrap();
     s.window.nova.act(|d| d.choose_project(new, shop));
     s.say("say The third");
+    // Its line can be there before it begins to work, and then nothing runs yet either.
+    s.until("an answer", |s| s.says(".answer").contains("The third"));
     s.until("all three", |s| s.all(".session").len() == 3 && s.window.nova.desk.running().is_empty());
 }
 
