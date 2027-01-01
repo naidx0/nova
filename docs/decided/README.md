@@ -3,6 +3,156 @@
 In their own words. This stands above DESIGN.md, a session's own judgment and a reader's finding. Who builds something that one sees reads it first,
 and names the number in the commit. Only a new word of the owner changes a line here. Green marks what was liked, red what was not.
 
+## 165. Signed in on all of one's computers, and out of all of them
+
+**Asked for**, 1 January 2027. The page with all that is new in 0.0.12
+
+> When I talked about logins across devices, unified logins, sign out, stuff like that
+
+**So:** Where one is signed in stands in one place for all computers, and one press signs out everywhere. It goes on from 113 and stays the first wish. What is a secret of one computer stays there.
+
+**Where it stands:** Its first part is in 0.0.13, "Your computers alike": plugins, skills, extensions and settings come over with one press. Sign-ins come next.
+
+## 164. The vault comes next
+
+**Decided**, 1 January 2027. The page with all that is new in 0.0.12
+
+> A vault shouldn't be built in this run. […] so vault should be next as well. You can use the vault options that are available, obviously, as well.
+
+**So:** Nothing of it is in 0.0.13. First a plan with pictures, and it is built once the owner has seen that. The password programs that one has stay usable (79, 104).
+
+**Where it stands:** [#752](https://github.com/naidx0/nova/issues/752). The plan is before the owner.
+
+## 163. What got heavier is taken back
+
+**Decided**, 1 January 2027. The page with all that is new in 0.0.12
+
+> I see what stuff got heavier and that's a big problem. / The biggest part is these underload and these windows. Performance lanes are just a very important part. […] just send out each kind of component, like idle memory, just regular memory loads, stuff like that
+
+**So:** One builder for each part: at rest, memory at work, drawing, the engine, Windows. Each version is measured beside the two before it, and what is still heavier is said with its number.
+
+**Where it stands:** 0.0.13 takes less memory than 0.0.11 in every row on a PC with a graphics card. Still heavier are the wheel over a very long list where no graphics card draws, and many tabs on a Mac ([#750](https://github.com/naidx0/nova/issues/750)).
+
+## 162. The Inbox can do what a mail program can
+
+**Asked for**, 1 January 2027. The page with all that is new in 0.0.12
+
+> Letters in the inbox: definitely get in the inbox, much more native to its actual features, stuff like that. / Inbox inside of a session, definitely good, definitely better. Making sure agents can interact with just about anything, read anything, understand anything.
+
+**So:** It goes on from 80. And what one sees in Nova an agent can read and work with, too.
+
+**Where it stands:** In 0.0.13: "Clear all" in one press, back where one was, an agent's words as the answer, only buttons that do something. The rest of the list comes after it.
+
+## 161. An answer from the web has a proper list of its sources
+
+**Decided**, 1 January 2027. The page with all that is new in 0.0.12
+
+> Could icons see where an answer comes from that has citations? Not very necessary but I can see sometimes where you want to use that. Proper citations on that when you expand as well is very important.
+
+**So:** The signs of the sites stay. Opened it is a list: the title, the site, and what it was used for (60).
+
+**Where it stands:** In 0.0.13
+
+## 160. Each computer says its version, and one press makes all the same
+
+**Asked for**, 1 January 2027. The page with all that is new in 0.0.12
+
+> updating all computers at once, making sure it's unanimous, seeing what version that computer's on, stuff like that
+
+**So:** The version stands beside each computer at all times, and an older one gets the newest with one press.
+
+**Where it stands:** In 0.0.13
+
+## 159. No key with two digits on a question card
+
+**Not like this**, 1 January 2027. The page with all that is new in 0.0.12
+
+> Just the numbers: fine. The hexagon around the numbers is actually pretty cool but I think the double digits, it just gets difficult to actually write and use.
+
+**So:** The first nine answers have a number. The others are found by their first letters (55).
+
+**Where it stands:** In 0.0.13
+
+## 158. The split says its own key for a new tab
+
+**Asked for**, 1 January 2027. The page with all that is new in 0.0.12
+
+> One tab at the split, open tabs, the split. Yeah me, I don't really mind that. Show it's like Control-T to open a new tab. It's in the split, Command-T to open a new tab in general.
+
+**So:** At the empty half stands "New tab" with a key of its own, and the key for a new tab in general beside it (47).
+
+**Where it stands:** In 0.0.13
+
+## 157. Pictures in the Library show their upper half and fade out
+
+**Asked for**, 1 January 2027. The page with all that is new in 0.0.12
+
+> Library and pictures: better. Just show faded halves for visuals.
+
+**So:** A picture or a chart fades out as a document does, so all cards are one family.
+
+**Where it stands:** In 0.0.13
+
+## 156. The ground round the box fades without an edge
+
+**Not like this**, 1 January 2027. The page with all that is new in 0.0.12
+
+> the soft ground, aka blur, still looks like a hard cutoff. It's getting better. Looks decent, not good
+
+**So:** The talk goes out over four lines before the box, and no side of that ground is an edge (52, 134).
+
+**Where it stands:** Mended in 0.0.13. The owner has not said anything about it yet.
+
+## 155. Sessions from before come in with "Import"
+
+**Asked for**, 1 January 2027. The page with all that is new in 0.0.12
+
+> Old sessions: have some word where you can import or choose. Continue sessions is a big one.
+
+**So:** The word is "Import". It stands at the list and in the settings, one chooses which, and a session that came goes on with its agent.
+
+**Where it stands:** In 0.0.13
+
+## 154. One part at a time, and what is done folds while the agent works
+
+**Liked**, 1 January 2027. The page with all that is new in 0.0.12
+
+> One left edge. It's important we stream one part at a time. […] A finish step folds away. […] That's what it should look like and work. While it still works it should fold steps that it completed. We can organize like a new tab, nice and centered. Show the step under, etc. Show stuff that's going on. Make it very intuitive.
+
+**So:** 64, 99 and 116 stay as they are. Said to be good on the same page: the box (51), Memory in cards (94), clear glass on what pops up (108), questions in the box (55), meetings in the Inbox (46).
+
+**Where it stands:** In 0.0.12
+
+## 153. In the list a routine is its name, how often it runs, and a switch
+
+**Decided**, 1 January 2027. The page with all that is new in 0.0.12
+
+> if you're not editing a routine, just show the title, the frequency, and a toggle. If you want maybe that's it. When you click on the toggle it's on and off. When you click on the actual routine you see the extra stuff.
+
+**So:** One line each and nothing else. A press on the line opens the form with all the rest (123), the switch never does.
+
+**Where it stands:** In 0.0.13
+
+## 152. Letters are lighter
+
+**Not like this**, 1 January 2027. The page with all that is new in 0.0.12
+
+> Connections look a billion times better, more organized. Some of the fonts, the tunings here, look very thick
+
+**So:** Bold is only what must be found first among its equals. First on Connections, then everywhere.
+
+**Where it stands:** In 0.0.13
+
+## 151. The star a little larger, and a new sign stands on its own
+
+**Decided**, 1 January 2027. The page with all that is new in 0.0.12
+
+> [the sign of the app:] It can be maybe 2% to 5% bigger
+
+**So:** A new sign is not drawn from the ribbon, one has to know it alone. Until one is clearly better than today's, today's stays (106, 150).
+
+**Where it stands:** The star is four percent larger in 0.0.13. New signs are being drawn with the owner.
+
 ## 150. The brand goes on calm and flat
 
 **Asked for**, 31 December 2026. The ribbons, three new icons and the ideas for the website
