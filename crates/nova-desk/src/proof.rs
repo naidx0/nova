@@ -325,10 +325,13 @@ impl Chat {
     /// How many passed in this run, which went well, where all of it is certain, and else what is not: somebody counted at least
     /// one, nothing speaks against it, they ran here, and since they began came nothing but looking.
     fn sure(&self, end: &Item, ended: &Ended, run: &Item) -> Result<usize, &'static str> {
-        let counted = call(run).filter(|it| it.proven != Proven::Unsure && self.kept.get(run).proves);
-        let Some(n) = counted.and_then(|it| many(it, "passed")).filter(|n| *n > 0) else {
-            return Err("The command does not say for sure how they ended");
-        };
+        let of = call(run).filter(|_| self.kept.get(run).proves).ok_or("The command does not say how they ended")?;
+        match of.proven {
+            Proven::Unsure => return Err("It printed something that speaks of an error"),
+            Proven::Strange => return Err("Nova does not know who counted them"),
+            _ => {}
+        }
+        let n = many(of, "passed").filter(|n| *n > 0).ok_or("It does not say how many passed")?;
         if self.is_elsewhere(end, run) {
             return Err("Nova does not know whether they ran in the right folder");
         }

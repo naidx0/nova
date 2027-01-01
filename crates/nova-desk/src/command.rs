@@ -1203,6 +1203,8 @@ fn is_blind(parts: &[(After, Pipe)]) -> bool {
     parts.iter().any(|it| picks(it) || cut(it) || is_script(&it.1[0]) && !all_there(it))
         // One that failed does not hold the next one back.
         || parts.iter().filter(tests).skip(1).any(|it| it.0 != After::Well)
+        // A pipe hides how the first of two ended, and with that the next one begins all the same.
+        || parts.iter().filter(tests).rev().skip(1).any(|it| it.1.len() > 1)
 }
 
 /// What a project calls its tests, and what goes through all of its parts. All others here run the tests themselves.

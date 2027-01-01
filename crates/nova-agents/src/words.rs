@@ -500,8 +500,11 @@ fn counts_all(output: &str) -> bool {
 pub fn proven(output: &str, known: bool) -> Proven {
     match (counts_all(output), known) {
         (true, _) => Proven::Count,
-        (_, true) if tests(output).is_none_or(|it| it.clean) => Proven::Exit,
-        (_, true) => Proven::Unsure,
+        (_, true) => match tests(output) {
+            Some(it) if it.strange => Proven::Strange,
+            Some(it) if !it.clean => Proven::Unsure,
+            _ => Proven::Exit,
+        },
         _ => Proven::Nothing,
     }
 }
@@ -511,11 +514,12 @@ pub fn proven(output: &str, known: bool) -> Proven {
 fn speaks_against(line: &str) -> bool {
     const BEGINS: [&str; 10] =
         ["FAIL", "FAILED", "ERROR", "ERR!", "FATAL", "Failed!", "Killed", "Aborted", "ELIFECYCLE", "Traceback"];
-    const SAYS: [&str; 10] = [
+    const SAYS: [&str; 11] = [
         " target failed",
         " targets failed",
         " did not run",
         "not met",
+        ": *** ",
         "not reached",
         "does not meet",
         "panicked at",
@@ -542,7 +546,7 @@ fn speaks_against(line: &str) -> bool {
     begins && !none || SAYS.iter().any(|it| line.contains(it)) || ends_badly(line)
 }
 
-/// "exit 1", "EXIT: 2", "rc=1", "exited with code 101".
+/// "exit 1", "EXIT: 2", "rc=1", "exited with code 101", "Command exited with non-zero status 1".
 fn ends_badly(line: &str) -> bool {
     let low = line.to_lowercase();
     let words: Vec<&str> = low.split(|c: char| !c.is_alphanumeric()).filter(|it| !it.is_empty()).collect();
@@ -553,8 +557,10 @@ fn ends_badly(line: &str) -> bool {
         return number(code);
     }
     words.iter().enumerate().filter(|it| ["exit", "exited", "exitcode"].contains(it.1)).any(|(at, _)| {
-        let more = words[at + 1..].iter().take(4);
-        more.copied().find(|it| !["with", "code", "status", "is", "was"].contains(it)).is_some_and(number)
+        let more = words[at + 1..].iter().take(6);
+        more.copied()
+            .find(|it| !["with", "code", "non", "zero", "status", "is", "was"].contains(it))
+            .is_some_and(number)
     })
 }
 
@@ -566,8 +572,10 @@ struct Tests {
     whole: bool,
     /// Its program says that there were none.
     none: bool,
-    /// A program that is known here counted them, and nothing in all of it speaks against that.
+    /// Nothing in all of it speaks against that.
     clean: bool,
+    /// No program that is known here counted them.
+    strange: bool,
 }
 
 /// The numbers in a line that sums up: "3 passed, 1 error in 0.50s", "Tests:  2 failed, 46 passed, 48 total". And whether that is
@@ -675,7 +683,9 @@ fn tests(output: &str) -> Option<Tests> {
     all.whole &= !against;
     all.clean = !against;
     match loose {
-        Some((passed, failed)) if !counted => Some(Tests { passed, failed, ..Tests::default() }),
+        Some((passed, failed)) if !counted => {
+            Some(Tests { passed, failed, clean: !against, strange: !against, ..Tests::default() })
+        }
         _ => (counted || all.none).then_some(all),
     }
 }
