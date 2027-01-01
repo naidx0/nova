@@ -396,6 +396,65 @@ fn a_session_begins_in_any_folder_of_the_other_computer() {
     assert_eq!(b.says(".foot-away"), "Desk is away. What you write goes out when it is back");
 }
 
+/// A word for a folder stands in the box of a new session, under that of a tab for a page, and at the foot of one that has
+/// begun. The folders of the other computer hang at the one that was pressed, and what one takes there counts.
+#[test]
+fn the_folders_of_the_other_computer_open_at_each_word_for_a_folder() {
+    let book = MemoryLookup::new();
+    let mut a = screen("Desk", &book);
+    let there = tempfile::tempdir().unwrap();
+    let there = nova_model::files::real(there.path()).unwrap();
+    std::fs::create_dir(there.join("shop")).unwrap();
+    let (mut b, road) = joined(&mut a, &book);
+    b.until("the question", |s| !s.all("#yes-no").is_empty());
+    b.press("#yes-no");
+    b.run(400.0);
+    b.leaves();
+    b.window.nova.act(|d| d.new_tab(nova_desk::Strip::Agent));
+    let at = b.window.nova.desk.own_computers().iter().find(|(_, it)| it.road == Some(&*road)).unwrap().0;
+    let goes_there = |b: &mut Screen| {
+        let thing = b.window.nova.desk.front().thing().unwrap();
+        b.window.nova.act(|d| d.choose_computer(thing, at));
+        b.run(200.0);
+        thing
+    };
+    let opens = |b: &mut Screen, word: &str| {
+        b.press(word);
+        b.run(300.0);
+        b.press(".folders-system .folder-one");
+        b.until("its folders", |s| !s.all("#elsewhere-take").is_empty());
+        b.run(400.0);
+        let (sheet, node) = (b.one(".sheet:not(.bye)"), b.one(word));
+        let (sheet, at) = (b.rect(sheet), b.rect(node));
+        let beside = sheet[0] <= at[0] + at[2] && at[0] <= sheet[0] + sheet[2];
+        let gap = (at[1] - sheet[1] - sheet[3]).max(sheet[1] - at[1] - at[3]);
+        assert!(beside && (0.0..=12.0).contains(&gap), "{word} at {at:?}, and the sheet at {sheet:?}");
+    };
+    b.press("#new-page");
+    goes_there(&mut b);
+    opens(&mut b, "#new-project");
+    b.key(Key::Escape, Modifiers::default());
+    b.run(400.0);
+    b.press("#new-tab");
+    b.run(200.0);
+    let thing = goes_there(&mut b);
+    b.until("who can answer there", |s| s.all(".agents-come").is_empty());
+    opens(&mut b, &format!("#project-{thing}"));
+    b.key(Key::Escape, Modifiers::default());
+    b.run(400.0);
+    b.types("say Hello from there");
+    enter(&mut b);
+    b.until("an answer", |s| s.says(".answer").contains("Hello from there"));
+    opens(&mut b, &format!("#says-folder-{thing}"));
+    let path = b.one("#elsewhere-path");
+    b.window.ui.focus(path);
+    b.window.ui.set_input_value(path, &there.join("shop").to_string_lossy());
+    enter(&mut b);
+    b.until("one goes on into it", |s| s.says("#elsewhere-take") == "Work in shop");
+    b.press("#elsewhere-take");
+    b.until("it works there", |s| s.says(&format!("#says-folder-{thing}")) == "shop");
+}
+
 #[test]
 fn the_digits_go_with_the_list_with_cancel_and_with_their_time() {
     let mut s = screen("Desk", &MemoryLookup::new());
