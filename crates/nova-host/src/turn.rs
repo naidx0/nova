@@ -1491,7 +1491,8 @@ fn shortened(host: &Arc<Host>, thing: ThingId, mut it: Compacted) -> Result<()> 
         w.change_thing(thing, |row| {
             if let Some(fill) = &mut row.fill {
                 fill.shortened += 1;
-                it.was = it.was.or(Some(fill.used));
+                // Its program may have said the new size already.
+                it.was = it.was.or(Some(fill.used).filter(|was| it.now.is_none_or(|now| now < *was)));
             }
         })?;
         memory::forgot(w, thing)?;

@@ -612,7 +612,7 @@ struct Speaks {
     turn: Option<String>,
     /// The next turn is the one that we asked for to make its memory shorter.
     shortens: bool,
-    /// So much was in its memory when it began to make it shorter.
+    /// So much was in its memory before this turn, or when it began to make it shorter.
     was: Option<u64>,
     /// The turn our prompt is in, once it said so.
     ours: Option<String>,
@@ -872,6 +872,7 @@ impl Speaks {
     fn anew(&mut self) {
         self.turns += 1;
         (self.ours, self.over, self.before) = (None, None, None);
+        self.was = self.memory().map(|it| it.0).or(self.was);
         self.now = Value::Null;
         self.said.clear();
         // What runs behind prints on, whatever is asked next.
@@ -1340,7 +1341,7 @@ impl Speaks {
             }
             "item/reasoning/summaryPartAdded" if self.said.contains(part) => desk.thought(part, "\n\n"),
             "item/started" if params["item"]["type"] == "contextCompaction" => {
-                self.was = self.memory().map(|it| it.0);
+                self.was = self.memory().map(|it| it.0).or(self.was);
                 desk.shortens(true);
             }
             // Most of its models give no words for it.
@@ -1357,7 +1358,11 @@ impl Speaks {
             "item/started" => self.item(&params["item"], false, desk),
             "item/completed" if params["item"]["type"] == "contextCompaction" => {
                 let (was, now) = (self.was.take(), self.memory().map(|it| it.0));
-                desk.shortened(Compacted { was, now: now.filter(|_| now < was), says: String::new() });
+                desk.shortened(Compacted {
+                    was,
+                    now: now.filter(|now| was.is_none_or(|was| *now < was)),
+                    says: String::new(),
+                });
             }
             "item/completed" => self.item(&params["item"], true, desk),
             "turn/plan/updated" => {
