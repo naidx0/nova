@@ -14,80 +14,47 @@ use objc2_foundation::*;
 use objc2_web_kit::{WKHTTPCookieStore, WKWebsiteDataRecord, WKWebsiteDataStore};
 use serde_json::{Value, json};
 
-use super::both::{Page, Timer};
-use super::{Inner, Pages, later};
+use super::both::{NOBODY, Page, Timer, any_renews};
+use super::{Inner, Pages};
 use crate::signins::{Came, Cookie, Named, SameSite, Took, site_at};
-use crate::signs::{ASIDE, Does, KEEPS, KNOWN, LASTS, Secret, Stands, TURNS, signed_in, stand_by};
-use crate::{PageId, Profile, site_of};
+use crate::signs::{LASTS, Secret, signed_in};
+use crate::{Profile, site_of};
 
-/// Stands for the store itself among the pages.
-const NOBODY: PageId = PageId(0);
-
-/// So long after a page came, or its form went, it is looked at what the site keeps: it keeps several things in a row.
-pub const SOON: Duration = Duration::from_millis(700);
-/// And so long after a press: many a site signs in on the page that is there already.
-pub const LATER: Duration = Duration::from_secs(5);
-/// So long Nova waits for the engine when it closes, and a page for what the engine is to have before it loads.
+/// So long after the last page closed what it had asked for may still come.
+const SOON: Duration = Duration::from_millis(700);
+/// The same when Nova closes, which nobody is to wait for.
+const ON_ITS_WAY: Duration = Duration::from_millis(100);
+/// So long Nova waits for the engine when it closes.
 const CLOSES: Duration = Duration::from_secs(1);
-/// So long what a closed page had asked for may still come.
-const ON_ITS_WAY: Duration = Duration::from_millis(50);
 
 impl Inner {
-    /// The engine can say when a site keeps something, but stops saying it after a few seconds. So it is looked at when
-    /// something happened that can be a sign-in.
-    pub fn looks_in(self: &Rc<Self>, time: Duration) {
-        let left = |timer: &Retained<NSTimer>| timer.fireDate().timeIntervalSinceNow();
-        let sooner = self.timers.borrow().get(&(NOBODY, Timer::Kept)).is_some_and(|it| left(it) <= time.as_secs_f64());
-        if !sooner {
-            self.timer(NOBODY, Timer::Kept, time);
-        }
+    /// What a site means to end with the browser lasts: the person closes Nova, their tabs come back, and they never meant to
+    /// sign out. Every browser that opens its tabs again does the same. Only while no page can renew one: see `any_renews`.
+    pub fn makes_last(&self) {
+        self.makes_all_last(|| {});
     }
 
-    /// A copy of each of the person's that goes with the engine stands beside it, and comes back into a new one: see
-    /// `signs::stand_by`. `may`: whether it is still wanted when the engine has answered. `done` once all of it is in.
-    fn stands_by(&self, last: bool, may: impl Fn() -> bool + 'static, done: impl FnOnce() + 'static) {
-        let Some(store) = self.cookies.get().cloned() else { return done() };
-        let to = store.clone();
-        every(&store, move |all| {
-            if !may() {
-                return;
-            }
-            let now = NSDate::now().timeIntervalSince1970() as i64;
-            let does = stand_by(&all.iter().map(|it| stands(it)).collect::<Vec<_>>(), now, last);
-            let one = after(does.len() + 1, done);
-            for what in does {
-                let new = match what {
-                    Does::Goes(at) => {
-                        // SAFETY: on the main thread, where the answer comes too, here and below.
-                        unsafe { to.deleteCookie_completionHandler(&all[at], Some(&one)) };
-                        continue;
-                    }
-                    Does::Copies(at, before) => copy_of(&all[at], before),
-                    Does::Back(at) => {
-                        let own = own_of(&all[at]);
-                        #[cfg(debug_assertions)]
-                        own.iter().for_each(|it| crate::writes_back(&it.name().to_string(), &it.value().to_string()));
-                        own
-                    }
-                    Does::Knows => known(),
-                };
-                match new {
-                    Some(new) => unsafe { to.setCookie_completionHandler(&new, Some(&one)) },
-                    None => one.call(()),
-                }
+    fn makes_all_last(&self, done: impl FnOnce() + 'static) {
+        let Some(cookies) = self.cookies.get().filter(|_| !any_renews()).cloned() else { return done() };
+        let to = cookies.clone();
+        has(&cookies, move |all| {
+            // One can have opened since it was asked.
+            let all: Vec<_> =
+                all.iter().filter(|it| it.isSessionOnly() && !any_renews()).filter_map(|it| with_days(it)).collect();
+            let one = after(all.len() + 1, done);
+            for cookie in all {
+                #[cfg(debug_assertions)]
+                crate::writes_back(&cookie.name().to_string(), &cookie.value().to_string());
+                // SAFETY: on the main thread, where the answer comes too.
+                unsafe { to.setCookie_completionHandler(&cookie, Some(&one)) };
             }
             one.call(());
         });
     }
 
-    pub fn makes_last(&self) {
-        self.stands_by(false, || true, || {});
-    }
-
-    /// Nova closes, and what a site renewed a moment ago is to last too. Every page is closed, so after what was still on its
-    /// way nothing renews one any more. The engine answers in milliseconds, or never.
+    /// Nova closes, and its pages are closed. The engine answers in milliseconds, or never.
     pub fn makes_last_now(&self) {
-        if self.cookies.get().is_none() {
+        if self.cookies.get().is_none() || any_renews() {
             return;
         }
         let open = Rc::new(Cell::new(true));
@@ -101,7 +68,7 @@ impl Inner {
         };
         waits(ON_ITS_WAY);
         let all = open.clone();
-        self.stands_by(true, || true, move || all.set(false));
+        self.makes_all_last(move || all.set(false));
         waits(CLOSES);
     }
 
@@ -182,6 +149,16 @@ impl Pages {
     }
 }
 
+fn with_days(it: &NSHTTPCookie) -> Option<Retained<NSHTTPCookie>> {
+    let its = NSMutableDictionary::dictionaryWithDictionary(&*it.properties()?);
+    // SAFETY: names of the system's and what it wants for them.
+    unsafe {
+        its.removeObjectForKey(NSHTTPCookieDiscard);
+        its.insert(NSHTTPCookieExpires, &NSDate::dateWithTimeIntervalSinceNow(LASTS));
+        NSHTTPCookie::cookieWithProperties(&its)
+    }
+}
+
 /// Calls it once it was called so many times itself.
 fn after(many: usize, then: impl FnOnce() + 'static) -> RcBlock<dyn Fn()> {
     let (open, then) = (Cell::new(many), Cell::new(Some(then)));
@@ -256,70 +233,8 @@ fn came_at(site: String, its: &[Value]) -> Came {
     Came { site, address: format!("https://{at}"), marks }
 }
 
-/// All that the engine has of the sites. What Nova set beside them is none of theirs.
-fn has(store: &WKHTTPCookieStore, then: impl FnOnce(Vec<Retained<NSHTTPCookie>>) + 'static) {
-    every(store, |mut all| {
-        all.retain(|it| it.domain().to_string() != KNOWN && !it.path().to_string().starts_with(ASIDE));
-        then(all);
-    });
-}
-
-/// How the system calls the page around one, where the engine keeps those apart.
-const AROUND: &str = "StoragePartition";
-
-fn stands(it: &NSHTTPCookie) -> Stands {
-    let [host, path, name] = named(it);
-    let around = it.properties().and_then(|its| its.objectForKey(&*NSString::from_str(AROUND)));
-    let around = around.and_then(|it| it.downcast::<NSString>().ok()).map(|it| it.to_string()).unwrap_or_default();
-    let ends = it.expiresDate().filter(|_| !it.isSessionOnly()).map(|it| it.timeIntervalSince1970() as i64);
-    Stands { host, path, name, around, value: it.value().to_string(), ends }
-}
-
-/// The same with another name and place, and with days or without.
-fn as_it_is(it: &NSHTTPCookie, name: &str, path: &str, days: bool) -> Option<Retained<NSHTTPCookie>> {
-    let its = NSMutableDictionary::dictionaryWithDictionary(&*it.properties()?);
-    // SAFETY: names of the system's and what it wants for them.
-    unsafe {
-        its.removeObjectForKey(NSHTTPCookieDiscard);
-        its.removeObjectForKey(NSHTTPCookieExpires);
-        its.removeObjectForKey(NSHTTPCookieMaximumAge);
-        its.insert(NSHTTPCookieName, &NSString::from_str(name));
-        its.insert(NSHTTPCookiePath, &NSString::from_str(path));
-        if days {
-            its.insert(NSHTTPCookieExpires, &NSDate::dateWithTimeIntervalSinceNow(LASTS));
-        } else {
-            its.insert(NSHTTPCookieDiscard, &NSString::from_str("TRUE"));
-        }
-        NSHTTPCookie::cookieWithProperties(&its)
-    }
-}
-
-fn copy_of(it: &NSHTTPCookie, before: &str) -> Option<Retained<NSHTTPCookie>> {
-    as_it_is(it, &format!("{before}{}", it.name()), &format!("{ASIDE}{}", it.path()), true)
-}
-
-fn own_of(copy: &NSHTTPCookie) -> Option<Retained<NSHTTPCookie>> {
-    let (name, path) = (copy.name().to_string(), copy.path().to_string());
-    let name = [KEEPS, TURNS].into_iter().find_map(|before| name.strip_prefix(before))?;
-    as_it_is(copy, name, path.strip_prefix(ASIDE)?, false)
-}
-
-fn known() -> Option<Retained<NSHTTPCookie>> {
-    let its = NSMutableDictionary::<NSHTTPCookiePropertyKey, AnyObject>::new();
-    let words = NSString::from_str;
-    // SAFETY: as above.
-    unsafe {
-        its.insert(NSHTTPCookieDomain, &words(KNOWN));
-        its.insert(NSHTTPCookiePath, &words("/"));
-        its.insert(NSHTTPCookieName, &words("here"));
-        its.insert(NSHTTPCookieValue, &words("1"));
-        its.insert(NSHTTPCookieDiscard, &words("TRUE"));
-        NSHTTPCookie::cookieWithProperties(&its)
-    }
-}
-
 /// All that the engine has.
-fn every(store: &WKHTTPCookieStore, then: impl FnOnce(Vec<Retained<NSHTTPCookie>>) + 'static) {
+fn has(store: &WKHTTPCookieStore, then: impl FnOnce(Vec<Retained<NSHTTPCookie>>) + 'static) {
     let then = Cell::new(Some(then));
     let there = RcBlock::new(move |all: NonNull<NSArray<NSHTTPCookie>>| {
         // SAFETY: the engine hands over a live list.
@@ -388,7 +303,7 @@ fn held(it: &NSHTTPCookie) -> Cookie {
     Cookie { host, path, name, value, ends, secure: it.isSecure(), http_only: it.isHTTPOnly(), same_site }
 }
 
-/// As the engine has them. One that goes with the browser lasts as long as a copy of Nova's does.
+/// As the engine has them. One that goes with the browser lasts as long as Nova's own do: see `makes_last`.
 fn made(it: &Cookie) -> Option<Retained<NSHTTPCookie>> {
     let its = NSMutableDictionary::<NSHTTPCookiePropertyKey, AnyObject>::new();
     let ends = match it.ends {
@@ -440,37 +355,13 @@ impl Page {
         unsafe { store.httpCookieStore().getAllCookies(&there) };
     }
 
-    pub fn lasts(&self) {
-        if let Some(inner) = self.up.upgrade().filter(|_| self.uses() == Profile::Mine) {
-            inner.looks_in(SOON);
-        }
-    }
-
-    /// True when it has to wait for what comes back into a new engine. It loads when that is there.
-    pub fn waits_for_keys(self: &Rc<Self>, address: &str) -> bool {
-        let Some(inner) = self.up.upgrade().filter(|_| self.uses() == Profile::Mine) else { return false };
-        if inner.cookies.get().is_none() {
-            let Some(store) = self.store() else { return false };
+    /// Its view goes, and with the last one nobody renews what a site keeps any more.
+    pub fn leaves_its_keys(&self) {
+        if let Some((inner, store)) = self.up.upgrade().zip(self.store()).filter(|_| self.renews()) {
             // SAFETY: a live store, on the main thread.
             inner.cookies.get_or_init(|| unsafe { store.httpCookieStore() });
-            *inner.waits.borrow_mut() = Some(vec![]);
-            let (up, still) = (Rc::downgrade(&inner), Rc::downgrade(&inner));
-            let goes = move || {
-                let waits = up.upgrade().and_then(|inner| inner.waits.take());
-                for (page, address) in waits.into_iter().flatten() {
-                    page.upgrade().iter().for_each(|page| page.go(&address));
-                }
-            };
-            // One that hears nothing goes on without, and then nothing comes back behind it any more.
-            let anyway = goes.clone();
-            later(CLOSES, &RcBlock::new(move |_: NonNull<NSTimer>| anyway()));
-            inner.stands_by(false, move || still.upgrade().is_some_and(|it| it.waits.borrow().is_some()), goes);
+            inner.timer(NOBODY, Timer::Kept, SOON);
         }
-        let mut waits = inner.waits.borrow_mut();
-        let Some(waits) = waits.as_mut() else { return false };
-        waits.retain(|it| !it.0.ptr_eq(&Rc::downgrade(self)));
-        waits.push((Rc::downgrade(self), address.into()));
-        true
     }
 
     /// Asks Nova's corner of the page itself.

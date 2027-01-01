@@ -116,8 +116,6 @@ struct Inner {
     extensions: OnceCell<Option<Rc<extensions::Extensions>>>,
     /// The cookies of the person's own pages, once one was there.
     cookies: OnceCell<Retained<WKHTTPCookieStore>>,
-    /// The person's own pages that wait until what was kept is back in a new engine, each with where it goes. None: it is.
-    waits: RefCell<Option<Vec<(Weak<Page>, String)>>>,
     /// The sites the person opened though they proved nothing, each with what it showed. Until Nova ends.
     anyway: RefCell<HashMap<String, Retained<NSArray>>>,
     /// The sites that may know where the person is, until Nova ends.
@@ -182,7 +180,6 @@ impl Pages {
             maker: RefCell::new(crate::signs::MAKER.into()),
             extensions: OnceCell::new(),
             cookies: OnceCell::new(),
-            waits: RefCell::default(),
             anyway: RefCell::default(),
         })))
     }

@@ -3,7 +3,7 @@
 //! into the store, and from there back into a page of the same site when the person presses.
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 use std::hash::{BuildHasher, RandomState};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -809,91 +809,26 @@ fn only_words_of_signing_in_mean_it() {
     }
 }
 
-/// One cookie of the person's store, in as much as its copy goes by it.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct Stands {
-    /// With the dot before it, where it is for everything below that name.
-    pub host: String,
-    pub path: String,
-    pub name: String,
-    /// Of the page around it, where the engine keeps those apart.
-    pub around: String,
-    pub value: String,
-    /// In seconds since 1970. None: it goes with the engine.
-    pub ends: Option<i64>,
-}
-
-/// What is to be done about one of them, by its place in the list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Does {
-    /// A copy of this one is to stand beside it, with this before its name.
-    Copies(usize, &'static str),
-    /// The engine is new and has it no more: this copy is the site's own again, as it was.
-    Back(usize),
-    /// This copy goes.
-    Goes(usize),
-    /// The engine is not new any more: the sign for that goes in, and ends with the engine.
-    Knows,
-}
-
-/// Where the sign stands that this engine is not new any more. Nobody has that name.
-pub const KNOWN: &str = "nova.invalid";
-/// Before the path of a copy. No site is asked for anything there, so no copy is ever sent.
-pub const ASIDE: &str = "/nova-keeps";
-/// Before the name of a copy that comes back in the next engine.
-pub const KEEPS: &str = "nova-keeps.";
-/// The site gave another one in its place since this engine runs. Until Nova closes this copy can be one that is old already,
-/// and a site that gets an old one signs the person out everywhere. So after a crash it does not come back.
-pub const TURNS: &str = "nova-turns.";
-
-/// What a site means to end with the browser lasts: the person closes Nova, their tabs come back, and they never meant to sign
-/// out. Every browser that opens its tabs again does the same. The engine can give one more days only by writing it again, and
-/// the site may have renewed it since it was read: then the old one would stand in the place of the new one. So nobody
-/// touches the site's own. A copy stands beside it, and comes back only into an engine that has none. `last`: every page is
-/// closed, and nothing renews them any more.
-pub fn stand_by(all: &[Stands], now: i64, last: bool) -> Vec<Does> {
-    fn of(it: &Stands) -> Option<(&'static str, [&str; 4])> {
-        let path = it.path.strip_prefix(ASIDE)?;
-        let before = [KEEPS, TURNS].into_iter().find(|before| it.name.starts_with(before))?;
-        Some((before, [&it.host, path, &it.name[before.len()..], &it.around]))
-    }
-    let mut copies: HashMap<_, Vec<_>> = HashMap::new();
-    let mut own = HashMap::new();
-    for (at, it) in all.iter().enumerate().filter(|(_, it)| it.host != KNOWN) {
-        match of(it) {
-            Some((before, what)) => copies.entry(what).or_default().push((at, before)),
-            None => drop(own.insert([&*it.host, &it.path, &it.name, &it.around], at)),
+/// Those of the engine's that would go with it, each as it is but with days.
+#[cfg_attr(not(windows), allow(dead_code, reason = "the engine of a Mac has them in its own words"))]
+pub fn lasting(all: &Value, now: f64) -> Vec<Value> {
+    let last = |c: &Value| {
+        let mut new = c.clone();
+        let it = new.as_object_mut()?;
+        for gone in ["size", "session", "sameParty", "partitionKeyOpaque"] {
+            it.remove(gone);
         }
-    }
-    let mut does = vec![];
-    if !all.iter().any(|it| it.host == KNOWN) {
-        for (what, its) in &copies {
-            for (at, before) in its {
-                match (*before, own.contains_key(what)) {
-                    (KEEPS, false) => does.push(Does::Back(*at)),
-                    (KEEPS, true) => {}
-                    _ => does.push(Does::Goes(*at)),
-                }
-            }
+        // Without a dot it belongs to this one host, and the engine takes that only from an address.
+        let host = c["domain"].as_str()?;
+        if !host.starts_with('.') {
+            let safe = if c["secure"] == true || c["sourceScheme"] == "Secure" { "s" } else { "" };
+            it.remove("domain");
+            it.insert("url".into(), json!(format!("http{safe}://{host}/")));
         }
-        does.push(Does::Knows);
-        return does;
-    }
-    for (what, at) in own.iter().filter(|(_, at)| all[**at].ends.is_none()) {
-        let its = copies.remove(what).unwrap_or_default();
-        let turned = its.iter().any(|(copy, before)| *before == TURNS || all[*copy].value != all[*at].value);
-        let wants = if turned && !last { TURNS } else { KEEPS };
-        does.extend(its.iter().filter(|it| it.1 != wants).map(|it| Does::Goes(it.0)));
-        let holds = |copy: &Stands| {
-            copy.value == all[*at].value && copy.ends.is_some_and(|ends| ends > now + LASTS as i64 - 86400)
-        };
-        if !its.iter().any(|(copy, before)| *before == wants && holds(&all[*copy])) {
-            does.push(Does::Copies(*at, wants));
-        }
-    }
-    // Signed out, or the site says by now how long it lasts.
-    does.extend(copies.into_values().flatten().map(|it| Does::Goes(it.0)));
-    does
+        it.insert("expires".into(), json!((now + LASTS).round()));
+        Some(new)
+    };
+    list_of(all).filter(|c| c["session"] == true).filter_map(last).collect()
 }
 
 /// Where Google makes a password for a program. It opens the whole mailbox, so agents see and do nothing there, and what was
@@ -1355,110 +1290,11 @@ mod tests {
             cookie("bot", "x", true, 1800.0), cookie("seen", "1", false, 9e9)] });
         assert_eq!(it.marks(&after, 0.0), ["sid"]);
         assert!(has_marks(&after, &["sid".into()]) && !has_marks(&json!({ "cookies": [] }), &["sid".into()]));
-    }
-
-    /// An engine as far as it matters here: what the site did, and what Nova does about it.
-    #[derive(Default)]
-    struct Engine(Vec<Stands>);
-
-    impl Engine {
-        fn site(&mut self, value: &str, ends: Option<i64>) {
-            self.0.retain(|it| it.name != "sid");
-            let it = |value: &str| Stands {
-                host: "a.example".into(),
-                path: "/".into(),
-                name: "sid".into(),
-                value: value.into(),
-                ends,
-                ..Stands::default()
-            };
-            self.0.extend((!value.is_empty()).then(|| it(value)));
-        }
-
-        fn looks(&mut self, last: bool) {
-            let before = self.own();
-            let all = self.0.clone();
-            for what in stand_by(&all, 0, last) {
-                let new = match what {
-                    Does::Copies(at, before) => {
-                        let it = all[at].clone();
-                        let (name, path) = (format!("{before}{}", it.name), format!("{ASIDE}{}", it.path));
-                        Stands { name, path, ends: Some(LASTS as i64), ..it }
-                    }
-                    Does::Back(at) => Stands { name: "sid".into(), path: "/".into(), ends: None, ..all[at].clone() },
-                    Does::Goes(at) => {
-                        self.0.retain(|it| *it != all[at]);
-                        continue;
-                    }
-                    Does::Knows => Stands { host: KNOWN.into(), ..Stands::default() },
-                };
-                self.0.retain(|it| (&it.host, &it.path, &it.name) != (&new.host, &new.path, &new.name));
-                self.0.push(new);
-            }
-            assert!(before.is_none() || before == self.own(), "nobody touches the site's own");
-        }
-
-        fn ends(&mut self) {
-            self.0.retain(|it| it.ends.is_some());
-        }
-
-        fn own(&self) -> Option<(String, Option<i64>)> {
-            self.0.iter().find(|it| it.name == "sid").map(|it| (it.value.clone(), it.ends))
-        }
-
-        fn begins(mut self) -> Option<String> {
-            self.ends();
-            self.looks(false);
-            self.own().map(|it| it.0)
-        }
-    }
-
-    fn with(all: &[&str]) -> Engine {
-        let mut engine = Engine::default();
-        engine.looks(false);
-        for value in all {
-            engine.site(value, None);
-            engine.looks(false);
-        }
-        engine
-    }
-
-    /// Nova wrote the site's own cookie again to give it days, and the site had renewed it since it was read.
-    #[test]
-    fn a_copy_stands_beside_and_comes_back_into_a_new_engine() {
-        assert_eq!(with(&["1"]).begins().as_deref(), Some("1"), "also after a crash");
-        let mut closed = with(&["1", "2"]);
-        closed.site("3", None);
-        closed.looks(true);
-        assert_eq!(closed.begins().as_deref(), Some("3"));
-        // Settled: a look that finds nothing new does nothing.
-        let it = with(&["1"]);
-        assert_eq!(stand_by(&it.0, 0, false), []);
-        assert!(!stand_by(&it.0, 2 * 86400, false).is_empty(), "the days of a copy begin anew while the site is used");
-    }
-
-    #[test]
-    fn an_old_one_never_comes_back() {
-        // The site renewed it again since the last look, and then everything crashed.
-        let mut crashed = with(&["1", "2"]);
-        crashed.site("3", None);
-        assert_eq!(crashed.begins(), None, "one sign-in is the price");
-        // It was there in the new engine before Nova came to it.
-        let mut there = with(&["1"]);
-        there.ends();
-        there.site("2", None);
-        there.looks(false);
-        assert_eq!(there.own().map(|it| it.0).as_deref(), Some("2"));
-        there.looks(false);
-        assert_eq!(there.begins(), None);
-    }
-
-    #[test]
-    fn who_signed_out_stays_out_and_what_has_days_of_its_own_gets_no_copy() {
-        assert_eq!(with(&["1", ""]).begins(), None);
-        let mut lasts = with(&["1"]);
-        lasts.site("2", Some(50));
-        lasts.looks(true);
-        assert_eq!(lasts.0.len(), 2, "its own, and the sign of the engine");
+        let last = lasting(&after, 100.0);
+        assert_eq!(last.len(), 1, "only what would go with the engine");
+        assert_eq!(
+            (&last[0]["url"], &last[0]["domain"], &last[0]["expires"]),
+            (&json!("http://a.example/"), &Value::Null, &json!(100.0 + LASTS))
+        );
     }
 }

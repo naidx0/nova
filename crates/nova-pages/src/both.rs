@@ -111,7 +111,6 @@ pub enum Timer {
     #[cfg(target_os = "macos")]
     Cancelled,
     /// Whether a site keeps something of the person that would go with the engine. Of no page.
-    #[cfg(target_os = "macos")]
     Kept,
     /// The program of the page that is kept ready.
     #[cfg(target_os = "macos")]
@@ -160,6 +159,15 @@ impl In {
     pub fn now(&self) -> Up {
         self.0.borrow().clone()
     }
+}
+
+/// Stands for none among the pages.
+pub const NOBODY: PageId = PageId(0);
+
+/// Whether a page in any window can renew what its site keeps for the person. The engine gives no way to write one only if it
+/// is still the same, and a site that gets an old one back signs the person out. So nothing is written while this is true.
+pub fn any_renews() -> bool {
+    all_pages().iter().any(|page| page.renews())
 }
 
 /// All pages of all windows.
@@ -1064,10 +1072,8 @@ impl Inner {
 
     fn rings(self: &Rc<Self>, id: PageId, what: Timer) {
         self.stop_timer(id, what);
-        #[cfg(target_os = "macos")]
         if what == Timer::Kept {
-            self.makes_last();
-            return;
+            return self.makes_last();
         }
         let Some(page) = self.page(id) else { return };
         match what {
@@ -1093,7 +1099,6 @@ impl Inner {
             Timer::Whose => page.said_whose(),
             #[cfg(target_os = "macos")]
             Timer::Cancelled => page.did_not_come(),
-            #[cfg(target_os = "macos")]
             Timer::Kept => {}
             // The engine starts it with the first question. An empty address would stay behind as a way back.
             #[cfg(target_os = "macos")]

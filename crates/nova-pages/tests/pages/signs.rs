@@ -1,7 +1,7 @@
 //! Where the person is signed in: it lasts, it is kept in the key store alone, and no agent gets the password. The same
 //! on every system, but for what the system's own tools say.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::rc::Rc;
@@ -43,6 +43,10 @@ pub const ALL: &[(&str, fn())] = &[
     ("what_a_script_fills_in_and_sends_is_hidden_too", what_a_script_fills_in_and_sends_is_hidden_too),
     ("no_file_holds_the_name_or_the_password", no_file_holds_the_name_or_the_password),
     ("nova_never_puts_an_old_key_in_the_place_of_a_new_one", nova_never_puts_an_old_key_in_the_place_of_a_new_one),
+    (
+        "a_window_that_closes_leaves_the_keys_of_the_other_alone",
+        a_window_that_closes_leaves_the_keys_of_the_other_alone,
+    ),
 ];
 
 /// What the test site takes from ada. Nobody may find it anywhere else.
@@ -435,6 +439,33 @@ fn nova_never_puts_an_old_key_in_the_place_of_a_new_one() {
     }
     println!("{}", all.join("\n"));
     assert!(all.iter().all(|it| it.contains("signed out: []")), "{}", all.join("\n"));
+}
+
+/// Two windows have one engine. Who closes the one leaves what the sites in the other are renewing as it is.
+#[cfg_attr(windows, test)]
+fn a_window_that_closes_leaves_the_keys_of_the_other_alone() {
+    let data = Data::new();
+    let other = World::new(data.path());
+    let page = other.open_as(Profile::Mine, "/keys-turn");
+    other.looks(page);
+    other.until("the first keys", || crate::site::keys(&other.site.log().lock().expect("the list")) > 20);
+    let writes: Rc<Cell<u32>> = Rc::default();
+    let into = writes.clone();
+    WRITES_BACK.set(Some(Box::new(move |_, _| into.set(into.get() + 1))));
+    for closes_its_tab_first in [true, false] {
+        let w = World::new(data.path());
+        let its = w.open_as(Profile::Mine, "/quiet");
+        w.until("its page", || w.heard(its, |n| matches!(n, News::Loaded { .. })));
+        if closes_its_tab_first {
+            w.pages.close(its);
+            w.wait(Duration::from_secs(2));
+        }
+        drop(w);
+        other.wait(Duration::from_secs(1));
+    }
+    WRITES_BACK.set(None);
+    let out: Vec<_> = other.site.asked().into_iter().filter(|it| it.starts_with("signed out")).collect();
+    assert_eq!((writes.get(), &*out), (0, &[][..]));
 }
 
 /// The site gives a new key at every visit, and Nova closes the moment it is there. The next engine has that one. That of a

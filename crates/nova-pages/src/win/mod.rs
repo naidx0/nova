@@ -32,8 +32,8 @@ use std::time::{Duration, Instant};
 
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_BROWSER_PROCESS_EXIT_KIND_FAILED, COREWEBVIEW2_BROWSER_PROCESS_EXIT_KIND_NORMAL,
-    COREWEBVIEW2_SCROLLBAR_STYLE_FLUENT_OVERLAY, CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2Controller3,
-    ICoreWebView2Environment, ICoreWebView2Environment10, ICoreWebView2EnvironmentOptions,
+    COREWEBVIEW2_SCROLLBAR_STYLE_FLUENT_OVERLAY, CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2Environment,
+    ICoreWebView2Environment10, ICoreWebView2EnvironmentOptions,
 };
 use webview2_com::{BrowserProcessExitedEventHandler, CreateCoreWebView2EnvironmentCompletedHandler};
 use windows::Win32::Foundation::{ERROR_SHARING_VIOLATION, HWND, LPARAM, LRESULT, WPARAM};
@@ -176,8 +176,7 @@ struct Inner {
     ahead: ahead::Ahead,
     /// What rings for which page, and when. The system does not say how long a timer has left.
     rings: RefCell<Vec<(PageId, Timer, Instant)>>,
-    /// The last views with the person's sign-ins, and whether what the engine has was looked at once more: then it goes.
-    closing: RefCell<Vec<(ICoreWebView2Controller3, bool)>>,
+    closing: RefCell<Vec<cookies::Last>>,
 }
 
 /// Windows 11 brings it. On a Windows 10 that never got it the system only says that it cannot find a file.
@@ -227,13 +226,14 @@ fn runs_out() -> bool {
 }
 
 /// In the order of their numbers, for a number is all that the system gives back.
-const TIMERS: [Timer; 13] = [
+const TIMERS: [Timer; 14] = [
     Timer::Rest,
     Timer::LongRest,
     Timer::Limit,
     Timer::Taken,
     Timer::Fetched,
     Timer::Whole,
+    Timer::Kept,
     Timer::Seen,
     Timer::Ends,
     Timer::Left,

@@ -411,10 +411,9 @@ impl Page {
         self.shared.note(|board| board.hides(secret.words().to_owned()));
     }
 
-    /// The page fetched something by itself, and with that a site can renew a sign-in, or make one.
+    /// The page fetched something by itself, and with that a site can make a sign-in.
     pub fn fetched(self: &Rc<Self>) {
         if self.uses() == Profile::Mine {
-            self.lasts();
             self.came_in();
         }
     }
@@ -496,9 +495,6 @@ impl Page {
         let form = if form == 4 { 0 } else { form };
         let new = self.signing.borrow_mut().form.replace(form) != Some(2);
         let address = self.shared.board().address.clone();
-        if form == 0 {
-            self.lasts();
-        }
         let origin = origin_of(&address);
         if form == 2 {
             let mut it = self.signing.borrow_mut();
@@ -550,7 +546,6 @@ impl Page {
         let form = self.signing.borrow().form;
         let decided = self.signing.borrow_mut().sent.take_if(|sent| form == Some(0) || sent.at.elapsed() > DECIDED);
         let Some(sent) = decided.filter(|_| matches!(form, Some(0 | 3))) else { return self.waits_for_site() };
-        self.lasts();
         let (page, at) = (Rc::downgrade(self), address.clone());
         self.cookies(&address, move |all| {
             if let Some(page) = page.upgrade() {
@@ -571,6 +566,12 @@ impl Page {
         let offer = Offer { origin: sent.origin.clone(), name: sent.name.clone(), other };
         self.signing.borrow_mut().offered = Some(sent);
         self.tell(News::Offers(Some(offer)));
+    }
+
+    /// A site can renew what it keeps for the person here at any moment. In the one that is kept ready there is none yet.
+    pub fn renews(&self) -> bool {
+        let ready = self.up.upgrade().and_then(|inner| inner.spare.get());
+        self.uses() == Profile::Mine && self.view().is_some() && ready != Some(self.id)
     }
 
     /// It stands at a site where nobody knows of a sign-in, and may have come there by a door elsewhere: then what the site
@@ -615,9 +616,6 @@ impl Page {
         let address = self.shared.board().address.clone();
         let Some(inner) = self.up.upgrade() else { return };
         let is_mine = self.uses() == Profile::Mine;
-        if is_mine && site_of(&address).is_some() {
-            self.lasts();
-        }
         if is_mine {
             inner.tells_opener(self);
             self.came_in();

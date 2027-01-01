@@ -1,5 +1,5 @@
-//! What the engine has of the person's sites: a copy of each that goes with the engine stands beside it, and comes back into
-//! a new one. See `signs::stand_by`.
+//! What a site means to end with the browser lasts: the person closes Nova, their tabs come back, and they never meant to sign
+//! out. It gets its days when the last page that could renew it goes: see `both::any_renews`.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -12,59 +12,76 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::Interface;
 
 use super::Inner;
-use super::both::Page;
-use super::page::ask_view as ask;
-use crate::Profile;
-use crate::signs::{ASIDE, Does, KEEPS, KNOWN, LASTS, Stands, TURNS, list_of, stand_by};
+use super::both::{NOBODY, Timer, any_renews};
+use super::page::ask_view;
+use crate::signs::lasting;
 
 /// To our own window: a view that was the last one may go now. Nothing closes one from inside its own answer.
 pub const CLOSES: u32 = WM_APP + 4;
+/// So long what a page that closed just now had asked for may still come.
+const ON_ITS_WAY: Duration = Duration::from_millis(100);
 
-impl Page {
-    /// A site can have given something that goes with the engine.
-    pub fn lasts(&self) {
-        if self.uses() == Profile::Mine {
-            self.stands_by(|| {});
-        }
-    }
-
-    pub fn stands_by(&self, done: impl FnOnce() + 'static) {
-        match self.view() {
-            Some(view) => stands_by(&view, false, done),
-            None => done(),
-        }
-    }
+/// The last view with the person's sign-ins stays until the engine was asked through it, and the engine can end with it.
+pub struct Last {
+    view: ICoreWebView2_11,
+    controller: ICoreWebView2Controller3,
+    done: bool,
 }
 
 impl Inner {
-    /// The last view with the person's sign-ins. With it the engine can end, and what it has then is what comes back: so
-    /// nothing may renew one any more, and it is looked at once more before the view goes.
+    /// It is offline until it goes, so nothing in it renews anything.
     pub fn closes_last(self: &Rc<Self>, view: &ICoreWebView2_11, controller: &ICoreWebView2Controller3) {
-        self.closing.borrow_mut().push((controller.clone(), false));
         // SAFETY: a live view on its own thread. One that sleeps answers nobody.
         let _ = unsafe { view.cast::<ICoreWebView2_3>().and_then(|view| view.Resume()) };
         let off = json!({ "offline": true, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1 });
-        ask(view, "", "Network.emulateNetworkConditions", &off, Box::new(|_| {}));
-        let (again, controller, up) = (view.clone(), controller.clone(), Rc::downgrade(self));
+        ask_view(view, "", "Network.emulateNetworkConditions", &off, Box::new(|_| {}));
+        self.closing.borrow_mut().push(Last { view: view.clone(), controller: controller.clone(), done: false });
+        self.timer(NOBODY, Timer::Kept, ON_ITS_WAY);
+    }
+
+    pub fn makes_last(self: &Rc<Self>) {
+        let Some(view) = self.closing.borrow().last().map(|it| it.view.clone()) else { return };
+        let its: Vec<_> = self.closing.borrow().iter().map(|it| it.controller.clone()).collect();
+        let (up, to) = (Rc::downgrade(self), view.clone());
         let goes = move || {
             let Some(inner) = up.upgrade() else { return };
-            inner.closing.borrow_mut().iter_mut().filter(|it| it.0 == controller).for_each(|it| it.1 = true);
+            let mut all = inner.closing.borrow_mut();
+            all.iter_mut().filter(|it| its.contains(&it.controller)).for_each(|it| it.done = true);
             // SAFETY: a live window of our own.
             let _ = unsafe { PostMessageW(Some(inner.own), CLOSES, WPARAM(0), LPARAM(0)) };
         };
-        // Twice: what a page that closed just now had asked for can still come behind the first.
-        stands_by(view, true, move || stands_by(&again, true, goes));
+        let there = move |all: Result<Value, String>| {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |it| it.as_secs_f64());
+            // One can have opened since it was asked.
+            let all = if any_renews() { vec![] } else { lasting(&all.unwrap_or_default(), now) };
+            let (open, goes) = (Cell::new(all.len() + 1), Cell::new(Some(goes)));
+            let one = Rc::new(move || {
+                open.set(open.get() - 1);
+                if open.get() == 0 {
+                    goes.take().into_iter().for_each(|goes| goes());
+                }
+            });
+            // One by one: the engine takes none of a list in which it does not take one.
+            for it in all {
+                #[cfg(debug_assertions)]
+                crate::writes_back(it["name"].as_str().unwrap_or_default(), it["value"].as_str().unwrap_or_default());
+                let one = one.clone();
+                ask_view(&to, "", "Network.setCookie", &it, Box::new(move |_| one()));
+            }
+            one();
+        };
+        ask_view(&view, "", "Network.getAllCookies", &json!({}), Box::new(there));
     }
 
-    /// Those that were looked at, or all.
+    /// Those that were asked, or all.
     pub fn closes_those(&self, all: bool) {
-        let goes: Vec<_> = self.closing.borrow_mut().extract_if(.., |it| all || it.1).collect();
+        let goes: Vec<_> = self.closing.borrow_mut().extract_if(.., |it| all || it.done).collect();
         // SAFETY: live controllers on their own thread, or ones that say no.
-        goes.iter().for_each(|it| drop(unsafe { it.0.Close() }));
+        goes.iter().for_each(|it| drop(unsafe { it.controller.Close() }));
     }
 
-    /// Nova closes, and what a site renewed a moment ago is to last too. The engine answers in milliseconds, or never. Says
-    /// with which word the program was told to end meanwhile.
+    /// Nova closes, and its pages are closed. The engine answers in milliseconds, or never. Says with which word the program
+    /// was told to end meanwhile.
     pub fn makes_last_now(&self) -> Option<i32> {
         let (mut quit, end) = (None, Instant::now() + Duration::from_secs(1));
         while !self.closing.borrow().is_empty() && Instant::now() < end {
@@ -85,90 +102,4 @@ impl Inner {
         self.closes_those(true);
         quit
     }
-}
-
-fn stands_by(view: &ICoreWebView2_11, last: bool, done: impl FnOnce() + 'static) {
-    let to = view.clone();
-    let there = move |all: Result<Value, String>| {
-        // Without an answer nobody knows what is there, and nothing is done about it.
-        let Ok(all) = all else { return done() };
-        let all: Vec<_> = list_of(&all).collect();
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |it| it.as_secs_f64());
-        let does = stand_by(&all.iter().map(|it| stands(it)).collect::<Vec<_>>(), now as i64, last);
-        let (open, done) = (Cell::new(does.len() + 1), Cell::new(Some(done)));
-        let one = Rc::new(move || {
-            open.set(open.get() - 1);
-            if open.get() == 0 {
-                done.take().into_iter().for_each(|done| done());
-            }
-        });
-        for what in does {
-            let (method, which) = match what {
-                Does::Goes(at) => ("Network.deleteCookies", goes(all[at])),
-                Does::Copies(at, before) => {
-                    let [name, path] = ["name", "path"].map(|it| all[at][it].as_str().unwrap_or_default());
-                    let (name, path) = (format!("{before}{name}"), format!("{ASIDE}{path}"));
-                    ("Network.setCookie", as_it_is(all[at], &name, &path, Some(now + LASTS)))
-                }
-                Does::Back(at) => {
-                    let [name, path] = ["name", "path"].map(|it| all[at][it].as_str().unwrap_or_default());
-                    let name = [KEEPS, TURNS].into_iter().find_map(|before| name.strip_prefix(before)).unwrap_or(name);
-                    #[cfg(debug_assertions)]
-                    crate::writes_back(name, all[at]["value"].as_str().unwrap_or_default());
-                    let path = path.strip_prefix(ASIDE).unwrap_or(path);
-                    ("Network.setCookie", as_it_is(all[at], name, path, None))
-                }
-                Does::Knows => {
-                    let known = json!({ "name": "here", "value": "1", "url": format!("https://{KNOWN}/") });
-                    ("Network.setCookie", known)
-                }
-            };
-            let one = one.clone();
-            ask(&to, "", method, &which, Box::new(move |_| one()));
-        }
-        one();
-    };
-    ask(view, "", "Network.getAllCookies", &json!({}), Box::new(there));
-}
-
-fn stands(it: &Value) -> Stands {
-    let words = |what: &str| it[what].as_str().unwrap_or_default().to_owned();
-    Stands {
-        host: words("domain"),
-        path: words("path"),
-        name: words("name"),
-        around: it.get("partitionKey").map(Value::to_string).unwrap_or_default(),
-        value: words("value"),
-        ends: it["expires"].as_f64().filter(|_| it["session"] != true).map(|ends| ends as i64),
-    }
-}
-
-fn goes(it: &Value) -> Value {
-    let mut which = json!({ "name": it["name"], "domain": it["domain"], "path": it["path"] });
-    if let Some(around) = it.get("partitionKey") {
-        which["partitionKey"] = around.clone();
-    }
-    which
-}
-
-/// The same with another name and place, and with days or without.
-fn as_it_is(it: &Value, name: &str, path: &str, ends: Option<f64>) -> Value {
-    let mut new = it.clone();
-    let Some(its) = new.as_object_mut() else { return new };
-    for gone in ["size", "session", "sameParty", "expires", "partitionKeyOpaque"] {
-        its.remove(gone);
-    }
-    // Without a dot it belongs to this one host, and the engine takes that only from an address.
-    let host = it["domain"].as_str().unwrap_or_default();
-    if !host.starts_with('.') {
-        let safe = it["secure"] == true || it["sourceScheme"] == "Secure";
-        its.remove("domain");
-        its.insert("url".into(), json!(format!("http{}://{host}/", if safe { "s" } else { "" })));
-    }
-    its.insert("name".into(), json!(name));
-    its.insert("path".into(), json!(path));
-    if let Some(ends) = ends {
-        its.insert("expires".into(), json!(ends.round()));
-    }
-    new
 }

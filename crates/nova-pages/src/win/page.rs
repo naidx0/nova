@@ -21,7 +21,7 @@ use windows::Win32::UI::Shell::{ASSOCF_IS_PROTOCOL, ASSOCSTR_FRIENDLYAPPNAME, As
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, Interface, Owned, PWSTR, Result, w};
 
-use super::both::{DRAWS, IS_PAPER, Page, Timer, lies_in};
+use super::both::{DRAWS, IS_PAPER, Page, Timer, any_renews, lies_in};
 use super::{Chord, Engine, wishes};
 use crate::line::Board;
 use crate::signs::list_of;
@@ -316,16 +316,6 @@ impl Page {
         if self.waits_for_extensions(&control.view) {
             return;
         }
-        if self.uses() != Profile::Mine {
-            return self.begins();
-        }
-        // The engine can be a new one, and then what was kept is to be back before the site is asked for anything.
-        let page = Rc::downgrade(self);
-        self.stands_by(move || page.upgrade().iter().for_each(|page| page.begins()));
-    }
-
-    fn begins(self: &Rc<Self>) {
-        let Some(control) = self.control() else { return };
         if let Some(inner) = self.up.upgrade().filter(|_| self.uses() == Profile::Mine) {
             inner.leaves.take().iter().for_each(|address| self.forgets(address));
         }
@@ -456,11 +446,7 @@ impl Page {
             }
             if let Some(control) = self.control.take() {
                 control.stand_up();
-                let is = |it: &Page| it.uses() == Profile::Mine && it.control.borrow().is_some();
-                let last = |inner: &Rc<super::Inner>| {
-                    self.uses() == Profile::Mine && !inner.pages.borrow().iter().any(|it| it.id != self.id && is(it))
-                };
-                match self.up.upgrade().filter(last) {
+                match self.up.upgrade().filter(|_| self.uses() == Profile::Mine && !any_renews()) {
                     Some(inner) => inner.closes_last(&control.view, &control.controller),
                     None => drop(control.controller.Close()),
                 }
