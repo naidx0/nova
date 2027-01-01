@@ -180,6 +180,34 @@ fn a_second_session_at_the_same_limit_goes_on_too_and_is_told_not_to_alone() {
     assert!(s.says(".pane.on .goes-on").contains("It goes on by itself at "), "{}", s.says(".pane.on .goes-on"));
 }
 
+/// The list knows of the limit before the talk that one comes to has its end. "Do not" stood there at once then, and went down
+/// by as much as it is high when the end came: a press went past it.
+#[test]
+fn what_one_can_press_at_a_limit_comes_with_the_end_of_the_turn_and_not_before() {
+    let mut s = Screen::new();
+    let both = ["One", "Two"].map(|says| {
+        s.press("#new-tab");
+        s.run(100.0);
+        s.say(&format!("say {says}\nhold\nlimit 95"));
+        s.until("it is at work", |s| s.says(".pane.on .answer").contains(says));
+        s.window.nova.here().unwrap()
+    });
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("both stand still", |s| both.iter().all(|it| s.window.nova.desk.goes_on_later(*it).is_some()));
+    // The first one was out of sight when it ended.
+    s.window.nova.act(|d| d.go(View::Thing(both[0])));
+    let mut stood = vec![];
+    for _ in 0..60 {
+        s.frame();
+        if s.says(".pane.on .answer").contains("One") {
+            stood.extend(s.all(".pane.on #goes-not").first().map(|it| s.rect(*it)[1]));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    stood.dedup();
+    assert_eq!(stood.len(), 1, "it stands still from the first moment on: {stood:?}");
+}
+
 /// Said as long as it is so, and not a moment longer.
 #[cfg(unix)]
 #[test]
