@@ -187,7 +187,7 @@ fn words_come(nova: &mut Nova) {
     let post = nova.post();
     nova.system(move |host| {
         if let Some(words) = host.clipboard_text() {
-            post.send(|n| n.later(|doc, _| _ = doc.handle_input(stencil_ui::InputEvent::Paste(words))));
+            post.send(|n| n.later(|doc, _| crate::talk::pastes(doc, words)));
         }
     });
 }

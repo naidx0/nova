@@ -186,15 +186,18 @@ mod unix {
 
     /// Everything that Nova asks git for. A new one has no line here, and then these tests are red until somebody has
     /// thought about it.
-    const CALLS: [(&str, Call); 42] = [
+    const CALLS: [(&str, Call); 47] = [
         ("add", Word),
         ("am", Word),
         ("branch", Looks),
+        ("bundle", Looks),
         ("cat-file", Looks),
         ("check-attr", Looks),
         ("check-ref-format", Looks),
         ("cherry-pick", Word),
         ("clean", Word),
+        // From a folder of this computer, and what comes of it is none of anybody's yet.
+        ("clone", Looks),
         ("commit", Pressed),
         ("commit-tree", Looks),
         ("config", Looks),
@@ -216,8 +219,12 @@ mod unix {
         ("push", Pressed),
         ("read-tree", Looks),
         ("rebase", Word),
+        // The one that `clone` left.
+        ("remote", Looks),
+        // The folder of that name. A newer git has a word for it, too.
+        ("refs", Word),
         ("reset", Looks),
-        // This and show-index only read objects, in a repository of Nova's own that no folder has a setting in.
+        // This and show-index only read objects.
         ("rev-list", Looks),
         ("rev-parse", Looks),
         ("revert", Word),
@@ -226,6 +233,8 @@ mod unix {
         ("switch", Pressed),
         ("symbolic-ref", Looks),
         ("update-index", Looks),
+        // Only in a repository that Nova has just made.
+        ("update-ref", Looks),
         ("var", Looks),
         ("version", Looks),
         ("worktree", Looks),
@@ -433,6 +442,19 @@ mod unix {
         new.look(w.thing, Span::Folder, "").unwrap();
         new.ready("Ada Lovelace ada@example.com").unwrap();
         assert_eq!(began(), BTreeSet::new(), "helpers worked in copies");
+
+        // It goes to another computer, and what is new there comes after it. The settings here can name what they want.
+        let (parcel, moved) = (room.join("parcel"), room.join("moved"));
+        let packed = nova.packs(&w.root, None, 1 << 30, &parcel).unwrap();
+        nova.unpacks(&parcel, &packed, None, &moved, 1 << 30).unwrap();
+        run(&moved, &["checkout", "-qf"]);
+        let head = run(&moved, &["rev-parse", "HEAD"]);
+        let packed = nova.packs(&w.root, Some(head.trim()), 1 << 30, &parcel).unwrap();
+        nova.unpacks(&parcel, &packed, Some(&w.root), &room.join("moved again"), 1 << 30).unwrap();
+        assert!(nova.lays_in(&parcel, &packed, &moved, 1 << 30).unwrap());
+        let packed = nova.packs(&plain, None, 1 << 30, &parcel).unwrap();
+        nova.unpacks(&parcel, &packed, None, &room.join("plain again"), 1 << 30).unwrap();
+        assert_eq!(began(), BTreeSet::new(), "it went to another computer");
 
         // A month later nobody needs most of it any more. A large file is kept in a pack.
         fs::write(plain.join("film.bin"), vec![7; 9_000_000]).unwrap();

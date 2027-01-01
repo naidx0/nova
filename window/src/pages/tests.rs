@@ -5213,6 +5213,31 @@ fn a_tab_has_the_name_of_its_page_as_soon_as_it_is_known() {
     assert!(super::page(&s.window.nova, front(&s).unwrap()).unwrap().loading, "the rest still comes");
 }
 
+/// Half an hour picture by picture: for two seconds after a name came the tab took no other, also not of another page.
+#[test]
+fn back_and_forward_again_give_the_tab_its_name_at_once() {
+    let mut s = Screen::new();
+    page(&mut s);
+    came(&mut s, "Bread");
+    s.until("its tab", |s| s.says(".tab.on").contains("Bread"));
+    s.run(3_000.0);
+    for (at, name) in [("lamps", "Lamps"), ("bread", "Bread"), ("lamps", "Lamps")] {
+        says(&mut s, News::Loading);
+        says(&mut s, News::Address(format!("https://example.test/{at}")));
+        says(&mut s, News::Title(name.into()));
+        says(&mut s, News::Loaded { ok: true });
+        s.run(200.0);
+        assert!(s.says(".tab.on").contains(name), "{}", s.says(".tab.on"));
+    }
+    // One page that counts in its title is told of as seldom as before.
+    let before = s.says(".tab.on");
+    for n in 1..5 {
+        says(&mut s, News::Title(format!("Lamps ({n})")));
+        s.run(100.0);
+    }
+    assert_eq!(s.says(".tab.on"), before);
+}
+
 /// Half an hour picture by picture: between two sites the new address stood beside the name of the old page, also at a sign-in.
 #[test]
 fn the_name_of_the_page_before_never_stands_beside_another_site() {
@@ -6222,5 +6247,120 @@ fn photos_of_setting_up_this_computer() {
             s.key(Key::Escape, PLAIN);
             s.run(400.0);
         }
+    }
+}
+
+/// Three pages came beside a session for its agent to work in: the first is in sight, in the second the person pressed.
+#[test]
+fn a_page_its_agent_is_done_with_closes_and_is_there_again_when_it_works_in_it_again() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    let talk = talk_at_work(&mut s);
+    s.window.nova.act(|d| assert!(d.set("agents-pages", "on")));
+    let sites = ["shop", "bank", "tea"].map(|it| (format!("https://{it}.example"), it));
+    let its = works_on(&mut s, talk, &sites.each_ref().map(|(url, name)| (url.as_str(), *name, "Reads")));
+    let open = |s: &Screen| its.iter().map(|it| s.window.nova.desk.has_tab(View::Thing(*it))).collect::<Vec<_>>();
+    super::hear(&mut s.window.nova, PageId(FIRST + 2), News::Focus(true));
+    super::hear(&mut s.window.nova, PageId(FIRST + 2), News::Focus(false));
+    // Five seconds in which nobody does anything.
+    let rests = |s: &mut Screen| {
+        crate::nova::WALL.set(Some(crate::nova::now() + 5_000));
+        s.jump(5.0);
+    };
+    for n in 1..4 {
+        super::hear(&mut s.window.nova, PageId(FIRST + n), News::Held(Holder::Nobody));
+        super::hear(&mut s.window.nova, PageId(FIRST + n), News::Asleep(true));
+    }
+    rests(&mut s);
+    assert_eq!(open(&s), [true; 3], "its agent is at work");
+    s.window.nova.act(|d| d.stop(talk));
+    s.until("it stopped", |s| !s.window.nova.desk.thing(talk).unwrap().busy());
+    rests(&mut s);
+    assert_eq!(open(&s), [true, true, false]);
+    assert!(super::page(&s.window.nova, its[2]).is_none(), "and its program ends");
+    // The next message leads the agent there once more.
+    s.say("wait");
+    s.until("its turn", |s| s.window.nova.desk.paper(talk).stops);
+    s.run(100.0);
+    assert_eq!(open(&s), [true, true, false], "it did nothing there yet");
+    let page = PageId(FIRST + 9);
+    web(&mut s.window.nova).open.get_mut(&its[2]).expect("an agent has it, so it is there").id = Some(page);
+    super::hear(&mut s.window.nova, page, News::Held(Holder::Agent(talk.0)));
+    s.run(100.0);
+    assert_eq!(open(&s), [true; 3]);
+    // What the person puts away while it works stays away.
+    s.window.nova.act(|d| d.put_behind(its[2]));
+    super::hear(&mut s.window.nova, page, News::Held(Holder::Agent(talk.0)));
+    s.run(100.0);
+    assert_eq!(open(&s), [true, true, false]);
+}
+
+/// It went on a moment before the work was over. First it has to be there, and its row and its link lead to where it was last.
+#[test]
+fn a_page_that_loads_when_the_work_ends_closes_once_it_is_there_and_rests() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    let talk = talk_at_work(&mut s);
+    s.window.nova.act(|d| assert!(d.set("agents-pages", "on")));
+    let its = works_on(
+        &mut s,
+        talk,
+        &[("https://shop.example", "Shop", "Reads"), ("https://bank.example/a", "Bank", "Reads")],
+    );
+    let bank = PageId(FIRST + 2);
+    let hears = |s: &mut Screen, news| super::hear(&mut s.window.nova, bank, news);
+    let rests = |s: &mut Screen| {
+        crate::nova::WALL.set(Some(crate::nova::now() + 5_000));
+        s.jump(5.0);
+    };
+    hears(&mut s, News::Loading);
+    hears(&mut s, News::Address("https://bank.example/b".into()));
+    hears(&mut s, News::Held(Holder::Nobody));
+    s.window.nova.act(|d| d.stop(talk));
+    s.until("it stopped", |s| !s.window.nova.desk.thing(talk).unwrap().busy());
+    rests(&mut s);
+    assert!(s.window.nova.desk.has_tab(View::Thing(its[1])), "it is on its way");
+    hears(&mut s, News::Title("Accounts".into()));
+    hears(&mut s, News::Loaded { ok: true });
+    rests(&mut s);
+    assert!(s.window.nova.desk.has_tab(View::Thing(its[1])), "nothing says yet that nothing is in it");
+    let told = &super::page(&s.window.nova, its[1]).unwrap().told;
+    assert_eq!(told.0, "https://bank.example/b", "its computer knows that before it goes");
+    hears(&mut s, News::Asleep(true));
+    rests(&mut s);
+    assert!(!s.window.nova.desk.has_tab(View::Thing(its[1])));
+}
+
+/// `NOVA_PICTURES=<folder>`, run with `--ignored`: a session while its agent reads five pages, and a moment after that.
+#[test]
+#[ignore = "it makes pictures"]
+fn pages_of_an_agent_before_and_after_its_work() {
+    let folder = std::path::PathBuf::from(std::env::var("NOVA_PICTURES").unwrap());
+    for wide in [1440, 860] {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(wide as f32, 900.0, 1.0);
+        let talk = talk_at_work(&mut s);
+        s.window.nova.act(|d| assert!(d.set("agents-pages", "on")));
+        let all = [
+            ("https://lamps.example", "Lamps"),
+            ("https://linen.example", "Linen prices"),
+            ("https://wood.example", "Oak and ash"),
+            ("http://localhost:3000/", "My shop"),
+            ("https://paint.example", "Paint"),
+        ];
+        works_on(&mut s, talk, &all.map(|(url, name)| (url, name, "Reads")));
+        s.run(600.0);
+        s.picture(&folder.join(format!("{wide}-1-at-work.png")));
+        for n in 1..6 {
+            super::hear(&mut s.window.nova, PageId(FIRST + n), News::Held(Holder::Nobody));
+            super::hear(&mut s.window.nova, PageId(FIRST + n), News::Asleep(true));
+        }
+        s.window.nova.act(|d| d.stop(talk));
+        s.until("it stopped", |s| !s.window.nova.desk.thing(talk).unwrap().busy());
+        crate::nova::WALL.set(Some(crate::nova::now() + 5_000));
+        s.jump(5.0);
+        s.run(600.0);
+        s.picture(&folder.join(format!("{wide}-2-done.png")));
+        crate::nova::WALL.set(None);
     }
 }

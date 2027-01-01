@@ -75,7 +75,16 @@ async fn looks(road: nova_road::Road) -> bool {
     let road = &road;
     let once = || async move {
         let (mut ear, line, send) = open(road.dial().await.ok()?);
-        line.send(Out::words(&Between::Helpers(Helps::Look { repo: None, stands: false, room_for: None })).ok()?);
+        line.send(
+            Out::words(&Between::Helpers(Helps::Look {
+                repo: None,
+                stands: false,
+                room_for: None,
+                takes: None,
+                arrives: None,
+            }))
+            .ok()?,
+        );
         tokio::select! {
             _ = send => None,
             it = ear.next::<Looked>() => it.ok(),

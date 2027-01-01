@@ -15,6 +15,7 @@ mod batches;
 mod behind;
 pub mod brings;
 mod bundles;
+mod by_hand;
 pub mod came;
 mod card;
 pub mod carry;
@@ -49,6 +50,7 @@ mod kept;
 mod keys;
 pub mod known;
 mod leans;
+pub mod leaving;
 mod letters;
 mod line;
 mod list;
@@ -589,6 +591,8 @@ enum Asked {
     Hops(ThingId, Option<u64>),
     /// Where the work of this helper can go on.
     Places(ThingId),
+    /// Where all of this session can go on.
+    Elsewhere(ThingId),
 }
 
 /// Ids out of the time and the luck the app gave.
@@ -630,6 +634,7 @@ pub struct Desk {
     /// Where the work of those in sight can go on, as the engine says, with how all stood when it was asked.
     goes_to: HashMap<ThingId, ((u64, Vec<Reach>), Option<Vec<nova_model::Place>>)>,
     rooms: relay::Rooms,
+    goes_where: leaving::Where,
     /// Of those that work on another computer: which one has the session that sent them, how far it knows them to be, and since
     /// when it hears nothing from there.
     sent_far: HashMap<ThingId, (usize, nova_model::Relay, Option<Ms>)>,
@@ -1674,6 +1679,7 @@ impl Desk {
                     if matches!(b.kind, Kind::Page { .. } | Kind::Terminal { .. }) && !known {
                         let was = self.places.now;
                         self.places.behind.remove(&thing);
+                        self.places.lent.retain(|it| *it != thing);
                         self.places.take_out(&[thing], false);
                         self.begin_anew(was);
                     }
@@ -1736,8 +1742,13 @@ impl Desk {
                     self.show(Show::Box(thing));
                     self.chats.iter_mut().filter(|it| it.thing == thing).for_each(Chat::touch_names);
                 }
-                if (a.again, a.plan_off) != (b.again, b.plan_off) {
+                if (a.again, a.plan_off, &a.elsewhere) != (b.again, b.plan_off, &b.elsewhere) {
                     self.show(Show::Box(thing));
+                }
+                if a.elsewhere != b.elsewhere {
+                    // Its row says where it went, and can be another height for that.
+                    self.stale = true;
+                    self.show(Show::Thing(thing));
                 }
                 if a.nick != b.nick {
                     // It stands on every session of that computer, and where computers are listed.
@@ -2055,6 +2066,7 @@ impl Desk {
             (Asked::SignIn(_), Ok(_)) => self.say_note("Update Nova on this computer to sign in."),
             (Asked::Hops(work, before), got) => self.letters_came(work, before, got),
             (Asked::Places(thing), got) => self.places_came(thing, got),
+            (Asked::Elsewhere(thing), got) => self.elsewhere_came(thing, got),
             (Asked::Check(part), got) => self.checked(h, id, part, got),
             (Asked::Whole(thing), got) => {
                 let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing) else { return };
@@ -2358,6 +2370,7 @@ impl Desk {
         self.stale = true;
         // Also when it is in front already, but behind that.
         self.put_over(Over::Nothing);
+        self.takes_hold(view);
         match view {
             View::Control => self.places.control(),
             View::Thing(_) if self.apart.is_some() => self.go_in_a_tab(view),
@@ -2696,6 +2709,7 @@ impl Desk {
     /// The person chose a tool by its tab.
     pub fn choose_tool(&mut self, view: View) {
         self.stale = true;
+        self.takes_hold(view);
         self.places.find(view);
     }
 
@@ -2749,7 +2763,7 @@ impl Desk {
     pub(crate) fn can_reopen(&mut self, view: View) {
         let of = self.places.tab_of(view).and_then(|tab| self.whose_side(tab, tab.pane_of(view)?));
         if let Some(of) = of.filter(|_| !matches!(view, View::New(_) | View::Inbox(_))) {
-            self.places.closed_tool(view, View::Thing(of), self.now);
+            self.places.closed_tool(view, View::Thing(of), self.now, false);
         }
     }
 
@@ -2805,6 +2819,7 @@ impl Desk {
                 self.places.behind.insert(id);
             }
             self.back_beside(from, id);
+            self.lends(id);
             return self.shows_asked(id);
         }
         if self.goes_behind(from, id) {
@@ -2812,12 +2827,16 @@ impl Desk {
             return;
         }
         self.places.open(view, self.strip(view), None, false);
+        self.lends(id);
     }
 
     /// Its agent opened an address that it has already. The page stands where it stood.
     fn opened_again(&mut self, page: ThingId) {
         let Some(from) = self.thing(page).and_then(|it| it.from) else { return };
         self.stale = true;
+        if self.places.lent.contains(&page) {
+            self.lends(page);
+        }
         if !self.goes_behind(from, page) {
             self.places.behind.remove(&page);
         }
@@ -3114,7 +3133,10 @@ impl Desk {
             (_, Onto::Tab(id)) | (Hold::Tab(id), _) => self.places.tab(id).map(Tab::front),
             _ => None,
         };
-        [Some(view), onto_tab].into_iter().flatten().for_each(|it| self.keep_tab(it));
+        for it in [Some(view), onto_tab].into_iter().flatten() {
+            self.takes_hold(it);
+            self.keep_tab(it);
+        }
         if let Some((tool, talk)) = self.into_side(held, onto) {
             self.places.take_out(&[tool], false);
             self.stand_beside(talk, View::Thing(tool), true);

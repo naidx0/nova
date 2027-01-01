@@ -260,7 +260,18 @@ impl<'a> Said<'a> {
         while let Some((_, more)) = rest.split_once(' ').filter(|it| nova_model::is_small(it.0)) {
             rest = more;
         }
-        (!rest.is_empty()).then(|| Said::new(rest, first_word(rest)))
+        if rest.is_empty() {
+            return None;
+        }
+        let word = first_word(rest);
+        // A number tells which one it is, and the word before it what.
+        let at = self.name.len() - rest.len();
+        let before = self.name[..at].trim_end().rfind(' ').map_or(0, |it| it + 1);
+        if at == 0 || word.contains(char::is_alphabetic) {
+            return Some(Said::new(rest, word));
+        }
+        let (name, short) = (&self.name[before..], &self.name[before..at + word.len()]);
+        Some(Said { name, short, first: first_word(short), word })
     }
 }
 

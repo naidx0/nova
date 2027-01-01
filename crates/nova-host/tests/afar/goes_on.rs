@@ -327,7 +327,7 @@ async fn a_computer_that_is_away_is_said_and_nothing_is_lost() {
     let desk = place(&places(&mut near, old).await, "Desk");
     it.wire.cut();
     let all = places(&mut near, old).await;
-    assert_eq!(all[1], Place { host: desk, name: "Desk".into(), why: Some("away".into()) });
+    assert_eq!(all[1], Place::new(desk, "Desk", Some("away".into())));
     let (second, third) = (ThingId::new(), ThingId::new());
     near.does(Act::GoOn { thing: old, new: second, on: Some(desk) }).await;
     let row = until_row(&mut near, second, "it says why", |it| !it.busy()).await;

@@ -1179,6 +1179,7 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 /* One thin edge, as even all round, and no shadow: also where it is solid. */
 .box { position: relative; border-radius: var(--r-box); box-shadow: var(--writes-edge); --words2: var(--on-glass); --words3: var(--writes-quiet); }
 .box.glass { --pop-fill: color-mix(in srgb, var(--writes) 62%, transparent); --pop-filter: var(--writes-filter); }
+.box-left { display: none; }
 @media (prefers-reduced-transparency: reduce) { .box { background: var(--box-ground); backdrop-filter: none; } }
 .question-place:not(.glass) { background: var(--page); }
 .talk-now { --calm: var(--on-glass); --words2: var(--on-glass); }

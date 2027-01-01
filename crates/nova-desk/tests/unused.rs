@@ -1198,3 +1198,256 @@ fn a_view_that_was_split_comes_back_from_a_sweep_as_it_was() {
     w.app.desk.go(front);
     assert_eq!(*w.app.desk.tab().unwrap(), shape);
 }
+
+/// A page that the agent of this session opens to work in.
+fn works_in(w: &mut World, talk: ThingId, name: &str) -> ThingId {
+    let (id, space, now) = (ThingId(w.all[0].id()), w.app.desk.thing(talk).unwrap().workspace, w.app.now);
+    let site = Kind::Page { url: format!("https://{name}.example"), profile: Profile::Agents };
+    let new = Thing::new(id, space, site, name.into(), now);
+    w.all[0].put(Thing { from: Some(talk), behind: true, ..new });
+    w.rest();
+    id
+}
+
+fn is(w: &mut World, talk: ThingId, mark: Mark) {
+    let now = w.app.now;
+    w.all[0].change(talk, |it| (it.mark, it.touched) = (mark, now));
+    w.rest();
+}
+
+const WORKS: Mark = Mark::Working { work: Work::Run };
+
+/// Till works, is in front, and the person watches its first page. The second one came beside it by itself.
+fn watched() -> (World, [ThingId; 3], [ThingId; 2]) {
+    let (mut w, all) = three();
+    let till = all[0];
+    is(&mut w, till, WORKS);
+    w.app.desk.go(View::Thing(till));
+    let first = works_in(&mut w, till, "first");
+    w.app.desk.watch(first);
+    w.rest();
+    let prices = works_in(&mut w, till, "prices");
+    assert_eq!(open(&w, &[first, prices]), [true, true]);
+    (w, all, [first, prices])
+}
+
+/// They did something, and then their hands rest for a moment.
+fn a_moment(w: &mut World) {
+    w.app.desk.somebody_is_here();
+    w.act();
+    later(w, 5 * SECOND);
+}
+
+#[test]
+fn a_page_its_agent_worked_in_leaves_when_the_work_is_over_and_can_be_opened_again() {
+    let (mut w, [till, _, stock], [first, prices]) = watched();
+    a_moment(&mut w);
+    assert!(w.app.desk.has_tab(View::Thing(prices)), "its agent is at work");
+    is(&mut w, till, Mark::Asks);
+    a_moment(&mut w);
+    assert!(w.app.desk.has_tab(View::Thing(prices)), "it waits for the person, and goes on then");
+    w.app.desk.somebody_is_here();
+    w.act();
+    is(&mut w, till, Mark::Fresh);
+    later(&mut w, 2 * SECOND);
+    assert!(w.app.desk.has_tab(View::Thing(prices)), "nothing goes under their hands");
+    later(&mut w, 2 * SECOND);
+    assert_eq!(open(&w, &[till, first, prices]), [true, true, false], "the first one they wanted to see");
+    assert!(!w.app.desk.thing(prices).unwrap().settled && !w.app.desk.needs_page(prices));
+    assert_eq!(line(&w), None, "nobody has to read that after each piece of work");
+    assert_eq!(closed(&w)[0].0, "prices");
+    assert!(closed(&w)[0].1, "it closed by itself");
+    // It does not come with its session again, also not tomorrow.
+    w.app.desk.go(View::Thing(stock));
+    w.app.close_and_open(&mut w.all);
+    w.rest();
+    w.app.desk.go(View::Thing(till));
+    w.rest();
+    assert!(!w.app.desk.has_tab(View::Thing(prices)));
+    // The key has it back beside its session, and then it is the person's.
+    w.app.desk.go(View::Thing(stock));
+    w.app.desk.run(Command::Reopen);
+    w.rest();
+    assert_eq!(w.app.desk.front(), View::Thing(prices));
+    assert!(w.app.desk.tab().unwrap().views().contains(&View::Thing(till)));
+    w.app.desk.go(View::Thing(stock));
+    a_moment(&mut w);
+    assert!(w.app.desk.has_tab(View::Thing(prices)));
+}
+
+#[test]
+fn with_never_no_page_of_an_agent_leaves_and_with_every_other_choice_it_does() {
+    for (hours, stays) in [(0, true), (1, false), (12, false), (168, false)] {
+        let (mut w, [till, ..], [_, prices]) = watched();
+        w.app.desk.close_tabs_after(hours);
+        is(&mut w, till, Mark::Fresh);
+        a_moment(&mut w);
+        assert_eq!(w.app.desk.has_tab(View::Thing(prices)), stays, "{hours}");
+        let says = if stays { "" } else { "Pages your agents are done with close at once" };
+        assert_eq!(w.app.desk.setting("tidy-tabs").unwrap().about, says);
+    }
+}
+
+/// One line for each thing that makes it the person's, or in which something would be lost.
+#[test]
+fn a_page_of_an_agent_stays_when_the_person_had_it_or_something_is_in_it() {
+    type Does = fn(&mut World, ThingId);
+    let all: [(&str, Does); 8] = [
+        ("chose its tab", |w, it| w.app.desk.choose_tool(View::Thing(it))),
+        ("went to it", |w, it| w.app.desk.go(View::Thing(it))),
+        ("pulled it into the row", |w, it| w.app.desk.put_down(Hold::Thing(it), Onto::Strip(None))),
+        ("pinned it", |w, it| w.all[0].change(it, |t| t.pinned = true)),
+        ("put it into a group", |w, it| w.all[0].change(it, |t| t.group = Some("Prices".into()))),
+        ("asked for it", |w, it| w.all[0].change(it, |t| t.wanted = true)),
+        ("it plays, or holds half a form", |w, it| w.app.desk.pages_awake([it].into())),
+        ("nothing", |_, _| {}),
+    ];
+    for (did, does) in all {
+        let (mut w, [till, _, stock], [_, prices]) = watched();
+        does(&mut w, prices);
+        w.rest();
+        w.app.desk.go(View::Thing(stock));
+        is(&mut w, till, Mark::Fresh);
+        a_moment(&mut w);
+        assert_eq!(w.app.desk.has_tab(View::Thing(prices)), did != "nothing", "{did}");
+    }
+}
+
+#[test]
+fn the_work_is_not_over_while_a_session_waits_for_something() {
+    type Does = fn(&mut World, ThingId);
+    let all: [(&str, Does); 5] = [
+        ("a command runs on", |w, it| w.all[0].change(it, |it| it.commands = vec!["Bash".into()])),
+        ("it tries again later", |w, it| w.all[0].change(it, |it| it.again = Some(1))),
+        ("one that helps works", |w, it| {
+            let helper = w.thread(0, "Helper");
+            w.all[0].change(helper, |new| (new.from, new.mark) = (Some(it), WORKS));
+        }),
+        ("one that helps asks", |w, it| {
+            let helper = w.thread(0, "Helper");
+            w.all[0].change(helper, |new| (new.from, new.mark) = (Some(it), Mark::Asks));
+        }),
+        ("nothing", |_, _| {}),
+    ];
+    for (why, does) in all {
+        let (mut w, [till, ..], [_, prices]) = watched();
+        does(&mut w, till);
+        is(&mut w, till, Mark::Seen);
+        a_moment(&mut w);
+        assert_eq!(w.app.desk.has_tab(View::Thing(prices)), why != "nothing", "{why}");
+    }
+}
+
+#[test]
+fn a_page_of_an_agent_that_stands_in_front_stays_until_the_person_goes_elsewhere() {
+    let (mut w, [till, _, stock], [first, prices]) = watched();
+    w.app.desk.settle(first, true);
+    w.rest();
+    assert!(w.app.desk.tab().unwrap().panes().iter().any(|it| it.view == View::Thing(prices)));
+    is(&mut w, till, Mark::Fresh);
+    a_moment(&mut w);
+    assert!(w.app.desk.has_tab(View::Thing(prices)));
+    // Also after a new start. That counts as coming back, with ten minutes in which all stands as it stood.
+    w.app.close_and_open(&mut w.all);
+    w.rest();
+    here(&mut w, 12);
+    a_moment(&mut w);
+    assert!(w.app.desk.has_tab(View::Thing(prices)));
+    w.app.desk.go(View::Thing(stock));
+    a_moment(&mut w);
+    assert!(!w.app.desk.has_tab(View::Thing(prices)));
+}
+
+/// An agent was done at night. Whoever comes back sees for ten minutes what stood there.
+#[test]
+fn what_was_done_while_nobody_was_here_waits_for_the_person() {
+    let (mut w, [till, ..], [_, prices]) = watched();
+    later(&mut w, 120 * MINUTE);
+    is(&mut w, till, Mark::Fresh);
+    later(&mut w, 60 * MINUTE);
+    assert!(w.app.desk.has_tab(View::Thing(prices)));
+    here(&mut w, 9);
+    later(&mut w, 10 * SECOND);
+    assert!(w.app.desk.has_tab(View::Thing(prices)));
+    here(&mut w, 2);
+    later(&mut w, 10 * SECOND);
+    assert!(!w.app.desk.has_tab(View::Thing(prices)));
+}
+
+/// Its session had no tab when the page came, and brought it along when the person looked at it.
+#[test]
+fn a_page_that_came_beside_its_session_later_leaves_as_well() {
+    let (mut w, [till, _, stock], _) = watched();
+    let tab = w.app.desk.tab().unwrap().id;
+    w.app.desk.close_tab(tab);
+    w.rest();
+    let tea = works_in(&mut w, till, "tea");
+    assert!(!w.app.desk.has_tab(View::Thing(tea)));
+    w.app.desk.go(View::Thing(till));
+    w.rest();
+    assert!(w.app.desk.has_tab(View::Thing(tea)));
+    is(&mut w, till, Mark::Fresh);
+    w.app.desk.go(View::Thing(stock));
+    a_moment(&mut w);
+    assert!(!w.app.desk.has_tab(View::Thing(tea)));
+}
+
+/// A page of a server on the person's own computer.
+fn serves(w: &mut World, talk: ThingId, name: &str, port: u16) -> ThingId {
+    let id = works_in(w, talk, name);
+    let url = format!("http://localhost:{port}/");
+    w.all[0].change(id, |it| it.kind = Kind::Page { url, profile: Profile::Agents });
+    w.rest();
+    id
+}
+
+/// That is mostly what the work was for.
+#[test]
+fn the_last_page_of_an_own_server_stays_when_the_work_is_over() {
+    let (mut w, [till, _, stock], [_, prices]) = watched();
+    let [shop, desk] = [("shop", 3000), ("desk", 5173)].map(|(name, port)| serves(&mut w, till, name, port));
+    let tea = works_in(&mut w, till, "tea");
+    w.app.desk.go(View::Thing(stock));
+    is(&mut w, till, Mark::Fresh);
+    a_moment(&mut w);
+    assert_eq!(open(&w, &[prices, shop, desk, tea]), [false, false, true, false]);
+    // The next piece of work ends with the other one: its agent goes there once more.
+    is(&mut w, till, WORKS);
+    w.app.desk.hear(&road(0), Down::Again { page: shop });
+    w.rest();
+    assert_eq!(open(&w, &[shop, desk]), [true, true]);
+    is(&mut w, till, Mark::Fresh);
+    a_moment(&mut w);
+    assert_eq!(open(&w, &[shop, desk]), [true, false]);
+    // After twelve hours it goes with the tab of its session.
+    w.app.desk.somebody_is_here();
+    is(&mut w, till, Mark::Seen);
+    night(&mut w);
+    assert_eq!(open(&w, &[till, shop]), [false, false]);
+}
+
+/// The agent looked at it with sign-ins of its own, and a link in an answer is opened with those of the person.
+#[test]
+fn a_link_to_a_page_that_closed_when_the_work_was_over_opens_that_one_beside_its_session() {
+    let (mut w, [till, _, stock], [first, prices]) = watched();
+    is(&mut w, till, Mark::Fresh);
+    a_moment(&mut w);
+    assert!(!w.app.desk.has_tab(View::Thing(prices)));
+    let all = w.all[0].things().len();
+    let link = |url: &str| Kind::Page { url: url.into(), profile: Profile::Mine };
+    w.app.desk.page_beside(till, link("https://prices.example/"), "prices");
+    w.rest();
+    assert_eq!((w.app.desk.front(), w.all[0].things().len()), (View::Thing(prices), all));
+    assert!(w.app.desk.tab().unwrap().views().contains(&View::Thing(till)));
+    // It is the person's now.
+    w.app.desk.go(View::Thing(stock));
+    a_moment(&mut w);
+    assert!(w.app.desk.has_tab(View::Thing(prices)));
+    // One that stands there with the sign-ins of the agent is another one, as ever, and so is another address.
+    for url in ["https://first.example/", "https://prices.example/tea"] {
+        w.app.desk.page_beside(till, link(url), "new");
+        w.rest();
+        assert!(![first, prices].map(View::Thing).contains(&w.app.desk.front()), "{url}");
+    }
+    assert_eq!(w.all[0].things().len(), all + 2);
+}

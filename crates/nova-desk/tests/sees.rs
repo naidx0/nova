@@ -1145,8 +1145,11 @@ fn what_failed_is_said_when_nothing_put_it_right() {
         assert_eq!(wrong(&w), ["Running the tests: 2 failed", "Searching the project: "]);
         if right {
             ran(&mut w, "npm test -- pay", CallState::Done, "3 passed");
+            // The first line had one step alone and opened that one (LEAD, 1 January, #743): the next ones are in a line again.
+            opens_all(&mut w.0, w.1);
             assert_eq!(broken(&w), [true, false, false], "a part of them is not all");
             ran(&mut w, "npm test -- --verbose", CallState::Done, "14 passed");
+            opens_all(&mut w.0, w.1);
             assert_eq!(broken(&w), [false; 4]);
             assert_eq!(wrong(&w)[0], "Running the tests: 2 failed", "red in its line for good (#730)");
         }

@@ -1065,6 +1065,7 @@ async fn words_for_a_helper_do_not_wait_for_another_of_its_name() {
             pick: None,
             how: How::Next,
             chosen: vec![],
+            by_hand: vec![],
         })
         .await;
     }

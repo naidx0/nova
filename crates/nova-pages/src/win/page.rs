@@ -529,6 +529,7 @@ impl Page {
     }
 
     fn died(self: &Rc<Self>, words: &str) {
+        self.loses();
         self.shared.note(|board| {
             board.sessions.clear();
             board.document += 1;
@@ -953,6 +954,7 @@ impl Page {
 
     /// Ends the program that draws it. It stays where it is and loads again when someone wants it, or now if someone does.
     pub fn ends(self: &Rc<Self>) {
+        self.loses();
         self.away.set(true);
         self.takes_back();
         self.older.borrow_mut().extend(self.past.take());

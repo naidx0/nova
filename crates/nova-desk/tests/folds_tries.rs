@@ -353,6 +353,51 @@ fn a_line_of_a_turn_before_counts_the_same_while_a_hand_is_under_it() {
     assert_eq!(w.sees(), open);
 }
 
+/// "The line that counts with one step alone should open that step with one press" (LEAD, 1 January, #743). It opened to a row that
+/// said the same once more, and only a press on that one showed what came out.
+#[test]
+fn a_line_with_one_step_alone_opens_that_step_with_one_press() {
+    for later in [false, true] {
+        let mut w = Works::new();
+        w.reads();
+        w.does(Call { out: "46 passed".into(), ..ran("npm test") });
+        w.runs(read("src/till.rs"));
+        let was = w.sees();
+        let at =
+            |w: &Works| w.sees().iter().position(|it| it.contains("npm test") || it.contains("Ran the tests")).unwrap();
+        let line = at(&w);
+        let press = |w: &mut Works| {
+            let id = w.0.app.desk.row(w.1, line).unwrap().id;
+            w.0.app.desk.unfold(w.1, id);
+            w.0.act();
+        };
+        press(&mut w);
+        let open = |w: &Works| {
+            (0..w.0.app.desk.rows(w.1))
+                .filter_map(|at| match w.0.app.desk.row(w.1, at)?.is {
+                    Is::Live { it, .. } => it.open.as_ref().map(|it| (at, it.out.clone())),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(open(&w), [(line, "46 passed".to_owned())], "where the line stood: {:#?}", w.sees());
+        assert_eq!(w.sees().len(), was.len(), "nothing says it twice: {:#?}", w.sees());
+        if later {
+            // Another one is done: what is open stays, and the line counts the rest.
+            w.does(ran("npm run lint"));
+            assert_eq!(open(&w).len(), 1, "{:#?}", w.sees());
+        }
+        // Once more, and with the hand gone, it is the line again.
+        press(&mut w);
+        w.0.app.desk.hand_at(w.1, Hand::Away);
+        w.0.act();
+        assert_eq!(open(&w), [], "{:#?}", w.sees());
+        if !later {
+            assert_eq!(w.sees(), was);
+        }
+    }
+}
+
 /// "Never under a hand" and "who presses a line keeps that line under the pointer" (LEAD, 31 December, #743). One shuts a step and is
 /// still there: it went into the line over it with that press, and something else stood under the pointer. It goes when the hand does.
 #[test]

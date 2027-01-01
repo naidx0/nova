@@ -90,6 +90,7 @@ async fn one_sentence_to_nova_and_it_runs_every_day_and_says_so_in_the_talk() {
         pick: Some(pick("fine")),
         how: How::Next,
         chosen: vec![],
+        by_hand: vec![],
     };
     w.ok(act).await;
     w.until("it stands there", |w| w.routines.len() == 1).await;
