@@ -655,6 +655,9 @@ pub struct Ended {
     /// The limit that ended it is one of credits or money, or its program did not say which. Nothing goes on by itself then.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pays: bool,
+    /// It did a step of a plan and said that it could not: why. An older window passes over it and says "Done".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gave_up: Option<String>,
     /// What the person could say next, when its program had an idea. It comes a moment later than the rest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offers: Option<String>,

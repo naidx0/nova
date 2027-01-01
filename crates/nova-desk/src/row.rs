@@ -787,7 +787,8 @@ impl Chat {
             }
             Some(Made::Ends(end, worked)) => {
                 let Body::Ended(ended) = &item.body else { return None };
-                let why = words::end(&ended.why, wall.now, wall.ahead).unwrap_or_default();
+                let why =
+                    words::end(&ended.why, wall.now, wall.ahead).or_else(|| ended.gave_up.clone()).unwrap_or_default();
                 match end.clone() {
                     Some(end) if end.is == End::Stopped && !worked => Is::End(end.says),
                     Some(end) => Is::Over(end, why),

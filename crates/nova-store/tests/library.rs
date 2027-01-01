@@ -285,6 +285,7 @@ fn what_was_made_before_is_known_from_the_talks() {
         goes_on: None,
         steered: None,
         pays: false,
+        gave_up: None,
         made: vec![at_shop("before.md"), "http://localhost:3000/".into()],
         sites: vec![],
         changed_at: None,

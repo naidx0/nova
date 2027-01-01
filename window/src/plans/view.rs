@@ -447,6 +447,7 @@ fn foot(doc: &mut Document, at: NodeId, nova: &Nova, it: &Plan) -> NodeId {
         None => nova_desk::plan_says(it),
     };
     // It counts only among helpers: the thread itself does one after the other.
+    let again = nova.desk.again_all(it);
     let helpers = it.real().filter(|step| step.by != By::Here && step.state != State::Done).count();
     ui!(retain doc, at =>
         <div class="pl-foot-place">if some || list.is_some() {
@@ -457,7 +458,13 @@ fn foot(doc: &mut Document, at: NodeId, nova: &Nova, it: &Plan) -> NodeId {
                     <button id={glass::rules_id(thing)} class="act bare" aria-haspopup="dialog" on:click={press(move |n| glass::rules(n, thing))}>{at_a_time(it.at_once)}</button>
                 }
                 if some { <button id="remove-plan" class="act bare" on:click={press(move |n| super::remove(n, thing))}>"Remove"</button> }
-                if some && nova_desk::goes(it) {
+                if !again.is_empty() {
+                    <button id="again-plan" class="act large" on:click={press(move |n| {
+                        hand_on_all(n);
+                        n.act(|d| again.iter().for_each(|it| d.do_plan(it.clone())));
+                        home(n, thing);
+                    })}>"Again"</button>
+                } else if some && nova_desk::goes(it) {
                     <button id="stop-plan" class="act large" on:click={press(move |n| { n.act(|d| d.do_plan(DoPlan::Stop { thing, step: None, seen: None })); home(n, thing); })}>{words::STOP}</button>
                 }
                 if some && it.can_start() && !nova.desk.is_left(thing) { <button id="start-plan" class="act main large pl-start" on:click={press(move |n| start(n, thing, rev))}>"Start"</button> }

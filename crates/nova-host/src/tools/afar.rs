@@ -934,7 +934,7 @@ pub(super) fn says_home(
 pub fn step_went(w: &mut Write, me: &Me, call: Uuid, done: bool, came: Option<&str>) -> Result<Option<String>> {
     let Some(it) = owner(w, me.thing.id)?.filter(|it| it.step) else { return Ok(None) };
     let Some(came) = came else { return refuse(NoCode::Invalid, plans::WHY) };
-    did_as(w, me, ItemId(call), What::Plan, Some(it.by), came)?;
+    did_as(w, me, ItemId(call), What::Plan, Some(it.by), "")?;
     let step = FarStep { item: ItemId(call), thing: me.thing.id, done, came: came.into() };
     w.keep(OUT, call, Some(&(it.host, Goes::Step(step.clone()))))?;
     w.keep(OWNER, me.thing.id.0, Some(&Owner { went: Some(step), ..it }))?;

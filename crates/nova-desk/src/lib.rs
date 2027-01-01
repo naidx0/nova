@@ -4004,7 +4004,7 @@ impl Desk {
         // Each step reads the whole talk again, mostly from the cache. Who does not say how much of it says too much.
         let read = spent.input.zip(spent.cached).map(|(all, cached)| all.saturating_sub(cached));
         let model = it.model.as_ref().map(|model| self.model_called(thing, model));
-        let done = it.why == nova_model::Why::Done;
+        let done = it.why == nova_model::Why::Done && it.gave_up.is_none();
         // What proves its work stands in that line instead.
         let plain = done && self.proof(thing, row).is_none();
         let ended = Some(end).filter(|end| plain && chat.worked(end)).and_then(|end| chat.outcome(end));

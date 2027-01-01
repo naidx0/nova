@@ -626,7 +626,10 @@ fn follow(
             step.state = match (why, behind.says.take()) {
                 _ if asked => stopped(BY_YOU),
                 (_, Some((true, came))) => done(step, came),
-                (Why::Done | Why::CutOff, Some((false, why))) => State::Stopped(why),
+                (Why::Done | Why::CutOff, Some((false, why))) => {
+                    gave_up(w, thing, n, &why)?;
+                    State::Stopped(why)
+                }
                 (Why::Done, None) => {
                     let came = gave(w, thing, run)?.map_or_else(|| "Done".into(), |text| words::line(&text));
                     done(step, came)
@@ -698,6 +701,14 @@ fn brings(w: &mut Write, thing: ThingId) -> Result<Option<State>> {
         }
         Copying::There | Copying::Goes(_) => Some(State::Works),
     })
+}
+
+/// Where the turn ends stands the same as at its step: nobody reads "Done" of what was not done.
+fn gave_up(w: &mut Write, thing: ThingId, n: u64, why: &str) -> Result<()> {
+    let Some(mut item) = w.newest_before(thing, 0, n + 1, 1)?.pop().filter(|it| it.n == n) else { return Ok(()) };
+    let Body::Ended(end) = &mut item.body else { return Ok(()) };
+    end.gave_up = Some(why.to_owned());
+    w.put_item(item)
 }
 
 fn done(step: &mut Step, came: String) -> State {
@@ -1227,7 +1238,8 @@ fn own(w: &mut Write, me: &Me, call: Uuid, state: Option<PlanState>, came: Optio
     let Some(came) = came else {
         return refuse(NoCode::Invalid, WHY);
     };
-    tools::did_as(w, me, ItemId(call), Doing::Plan, Some(it.thing), &came)?;
+    // Its words stand at the step, so the talk has no second line of them.
+    tools::did_as(w, me, ItemId(call), Doing::Plan, Some(it.thing), "")?;
     if step.at_work() {
         w.keep(BEHIND, step.id.0, Some(&Behind { says: Some((is_done, came)), ..behind }))?;
         return Ok("The person sees this beside the step when your turn ends.".into());

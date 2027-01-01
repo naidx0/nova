@@ -1703,6 +1703,11 @@ pub fn outcome(why: &Why, took: Ms, fails: bool) -> Option<(End, String)> {
     })
 }
 
+/// The same of one that did a step of a plan and said that it could not.
+pub fn gave_up(took: Ms) -> (End, String) {
+    (End::Failed, format!("Stopped after {}", counts(took.max(1_000))))
+}
+
 /// What came of one time that something happened by itself.
 pub fn came(came: &Came) -> String {
     match came {
