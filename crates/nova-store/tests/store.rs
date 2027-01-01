@@ -868,6 +868,30 @@ fn what_grows_lies_in_the_small_file_until_that_is_full() {
     assert!(left() == 0 && size <= 64 << 10, "{} bytes of words, and the file has {size}", left());
 }
 
+/// Who asks the store gets what is said so far, and who asks what is new hears of it, though its row does not have it yet.
+#[test]
+fn what_streams_is_known_before_it_is_in_its_row() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let (here, other) = (thread(&mut store, "here"), thread(&mut store, "other"));
+    let (item, _) = (words(&mut store, here, "one", false), words(&mut store, other, "quiet", false));
+    let rev = store.rev();
+    let ahead = |store: &mut Store, thing| {
+        store.write(Keep::Soon, |w| Ok(w.ahead(thing).map(|it| text(it).to_owned()).collect::<Vec<_>>())).unwrap().0
+    };
+    assert!(ahead(&mut store, here).is_empty() && ahead(&mut store, other).is_empty());
+    store.grow(item, " two").unwrap();
+    assert_eq!((ahead(&mut store, here), ahead(&mut store, other)), (vec!["one two".to_owned()], vec![]));
+    assert_eq!(text(&store.older(here, 9, 1).unwrap()[0]), "one two");
+    let names = |store: &mut Store, what| store.write(Keep::Soon, |w| w.at_work_on(&["three", what])).unwrap().0;
+    assert!(names(&mut store, "two") && !names(&mut store, "four"));
+    let new = |store: &mut Store| store.write(Keep::Soon, |w| w.changed(here, rev)).unwrap().0.len();
+    assert_eq!(new(&mut store), 0);
+    store.save_words().unwrap();
+    assert!(ahead(&mut store, here).is_empty());
+    assert_eq!(new(&mut store), 1);
+}
+
 #[test]
 fn a_thread_opens_at_its_end_and_gives_older_pages() {
     let Place(_folder, file) = place();
