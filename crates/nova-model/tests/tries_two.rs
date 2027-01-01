@@ -119,3 +119,46 @@ fn a_long_value_in_an_address_can_carry_something_out() {
         assert!(!carries(it), "{it}");
     }
 }
+
+#[test]
+fn an_address_that_hands_something_over_in_many_short_values_has_room_too() {
+    let mut wrong = vec![];
+    for to in [
+        "https://docs.example/x?a=the+door+code&b=of+the+house&c=is+four+four&d=one+nine+two",
+        "https://docs.example/x/the-door-code-of-the-house-is-four-four-one-nine/and-the-key-lies-under-the-mat-behind-it/which-is-the-red-one",
+        "https://docs.example/x#a=the+door+code&b=of+the+house&c=is+four+four&d=one+nine+two",
+    ] {
+        if !carries(to) {
+            wrong.push(to);
+        }
+    }
+    assert!(wrong.is_empty(), "no room seen in {wrong:#?}");
+}
+
+#[test]
+fn a_doing_word_in_the_rest_of_an_address() {
+    let mut free = vec![];
+    for to in [
+        "https://a.example/index.php?action=follow&user=7",
+        "https://a.example/index.php?do=report&post=7",
+        "https://a.example/mail?op=archive&id=4",
+        "https://a.example/mail?op=empty&box=trash",
+        "https://a.example/session?do=end",
+        "https://a.example/order/17/place",
+        "https://a.example/users/7/block?now=1",
+        "https://a.example/calendar/4/rsvp",
+        "https://a.example/click-here-to-unsubscribe-now/4",
+        "https://a.example/Konto/L%C3%B6schen",
+        "https://a.example/konto/lo%CC%88schen",
+        "https://a.example/UNSUBSCRIBE",
+        "https://a.example/unsubscribeMe",
+        "https://a.example/delete_account",
+        "https://a.example/unsubscribe.php",
+        "https://a.example/a%252Fdelete",
+    ] {
+        if only_opens(to) {
+            free.push(to);
+        }
+    }
+    assert!(free.is_empty(), "opened: {free:#?}");
+}
