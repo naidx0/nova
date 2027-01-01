@@ -643,7 +643,7 @@ async fn a_log_that_is_too_large_does_not_come_and_the_list_says_so() {
     fs::create_dir_all(at.parent().unwrap()).unwrap();
     fs::write(&at, zipped(1_700)).unwrap();
     let plain = log(home, ".claude/projects/a/plain.jsonl", &[claude(home, "plain", "Read all")]);
-    fs::File::options().append(true).open(plain).unwrap().set_len(201_000_000).unwrap();
+    fs::File::options().write(true).open(plain).unwrap().set_len(201_000_000).unwrap();
     log(home, ".claude/projects/a/one.jsonl", &[claude(home, "one", "Fix the till")]);
     let _engine = Engine::start(home);
     let mut w = Window::open(home);
