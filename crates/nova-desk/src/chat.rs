@@ -1338,7 +1338,12 @@ impl Chat {
         if step && !open.is_empty() {
             self.shut_at.insert(n);
         } else {
-            self.shut_at.remove(&n);
+            // Who presses what holds several steps means all of them.
+            let its = |at: &u64| match id.part {
+                Part::Past => self.chapter_of(*at) == self.chapter_of(n),
+                _ => (first..=last).contains(at),
+            };
+            self.shut_at = self.shut_at.iter().copied().filter(|at| !its(at)).collect();
         }
         // So does a kind, and what is open in it does not stay behind.
         if let (Part::Kind, false, Some(one)) = (id.part, open.is_empty(), self.item(id.item).cloned()) {
