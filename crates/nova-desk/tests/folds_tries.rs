@@ -238,3 +238,56 @@ fn the_line_that_counts_stays_open_when_the_next_part_begins() {
         assert!(is(&w), "a head over it: {says}, the line that was opened is gone: {:#?}", w.sees());
     }
 }
+
+/// Opens a talk whose one turn has so many items, a paragraph and then three steps, and goes up in it to its beginning.
+/// Gives how long the slowest answer took the desk.
+fn goes_up(many: usize, over: bool, steps: bool) -> [f64; 2] {
+    let mut w = World::new(1);
+    let space = w.all[0].spaces()[0];
+    let (t, run) = (w.all[0].thread(space, "Long"), Some(RunId(w.all[0].id())));
+    let one = |n: usize| match if steps { n % 4 } else { 0 } {
+        0 => Body::Words { text: format!("Now I look at part {n}:"), done: true },
+        1 => Body::Call(ran(&format!("cargo test part_{n}"))),
+        2 => Body::Call(read(&format!("src/part_{n}.rs"))),
+        _ => Body::Call(call(Tool::Search, &format!("src/part_{n}.rs"), "")),
+    };
+    let ended = Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() });
+    let all: Vec<_> = (0..many).map(one).chain(over.then_some(ended)).collect();
+    let items = all.into_iter().map(|body| w.all[0].item(t, run, body)).collect();
+    w.all[0].write(vec![], items);
+    w.rest();
+    w.app.desk.go(View::Thing(t));
+    let (mut most, mut sum) = (0.0_f64, 0.0);
+    let mut turn = |w: &mut World| {
+        let began = std::time::Instant::now();
+        w.rest();
+        let took = began.elapsed().as_secs_f64() * 1000.0;
+        (most, sum) = (most.max(took), sum + took);
+    };
+    turn(&mut w);
+    while w.app.desk.around(t).older {
+        w.app.desk.scrolled_up(t);
+        turn(&mut w);
+    }
+    [most, sum]
+}
+
+#[test]
+#[ignore = "a measurement"]
+fn how_long_it_takes_to_go_up_in_a_long_turn() {
+    for (over, steps) in [(false, true), (true, true), (false, false), (true, false)] {
+        for many in [500, 1_000, 2_000, 4_000] {
+            let [most, sum] = goes_up(many, over, steps);
+            println!("over {over}, steps {steps}, {many} items: {most:.0} ms for the slowest, {sum:.0} ms in all");
+        }
+    }
+}
+
+/// What is put away of a turn is worked out once for all its rows. Else twice as many paragraphs take four times as long, and
+/// a page that came is not shown for half a second.
+#[test]
+fn a_turn_of_many_paragraphs_does_not_hold_up_who_goes_up_in_it() {
+    let least = |many| (0..3).map(|_| goes_up(many, true, false)[0]).fold(f64::MAX, f64::min);
+    let (few, many) = (least(250), least(1_000));
+    assert!(many < 9.0 * few, "{many:.0} ms for the slowest page of 1,000 paragraphs, and {few:.0} ms for 250");
+}

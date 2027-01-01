@@ -534,6 +534,7 @@ const HEAD: u32 = 1 << 16;
 const END: u32 = 1 << 31;
 
 /// The places of a turn between which its steps are put away, and before which its words are too.
+#[derive(Clone, Copy)]
 pub(crate) struct Away {
     pub first: u64,
     pub last: u64,
@@ -1758,6 +1759,20 @@ impl Chat {
         self.steps(first, end)
     }
 
+    /// The same for one row after the other. It is worked out once for all of a turn, which can have thousands.
+    fn aways(&self) -> impl Fn(u64) -> Option<Away> {
+        let last = Cell::new(None);
+        move |n| match last.get() {
+            Some((first, end, away)) if (first..=end).contains(&n) => away,
+            _ => {
+                let (first, end) = self.turn_of(n).unwrap_or((n, u64::MAX));
+                let away = self.away(n);
+                last.set(Some((first, end, away)));
+                away
+            }
+        }
+    }
+
     /// From where on the steps stand when this row is the first in sight, if that is further on than now. A turn of which one
     /// step can be seen keeps them all.
     pub fn stands_from(&self, row: usize) -> Option<u64> {
@@ -2829,6 +2844,7 @@ impl Chat {
         again: &HashMap<RowId, Vec<u64>>,
         version: impl Fn(RowId, Option<&Made>) -> u32,
     ) -> Vec<(RowId, Made)> {
+        let away = self.aways();
         let mut rests = vec![];
         // A message can stand at another place than its own, so then it is looked for by its name.
         let its = |slot: &Slot| {
@@ -2881,7 +2897,7 @@ impl Chat {
             let mates = if many > 0 { 0 } else { slots[at..].iter().take_while(|it| helped(it)).count() };
             let live = slots[at..at + mates].iter().filter_map(|it| self.at(it.n)).filter(|i| is_live(i)).count();
             // Who was sent has one line, and so have those that are done: it says how many, and opens into them.
-            if (live > 0 || mates > 1) && self.away(slots[at].n).is_none_or(|it| !self.is_away(slots[at].n, &it)) {
+            if (live > 0 || mates > 1) && away(slots[at].n).is_none_or(|it| !self.is_away(slots[at].n, &it)) {
                 let all: Vec<&Item> = slots[at..at + mates].iter().filter_map(|it| self.at(it.n)).collect();
                 let open =
                     slots[at..at + mates].iter().any(|it| self.unfolded.contains(&RowId { part: Part::Rest, ..it.id }));
@@ -2917,7 +2933,7 @@ impl Chat {
                 at += 1 + if open { mates } else { 0 };
                 continue;
             }
-            if self.away(slots[at].n).is_some_and(|it| slots[at].n <= it.last) {
+            if away(slots[at].n).is_some_and(|it| slots[at].n <= it.last) {
                 at += many.max(1);
                 continue;
             }
@@ -2958,6 +2974,7 @@ impl Chat {
     /// What the agent says before it begins with something stands over it as its head, and says what came of it. Nova never makes
     /// one up: where nothing was said the steps stand by themselves.
     fn heads(&self, slots: &mut Vec<Slot>, version: impl Fn(RowId, &Made) -> u32) -> Vec<(RowId, Made)> {
+        let away = self.aways();
         let mut heads = vec![];
         if self.nova {
             return heads;
@@ -2974,7 +2991,7 @@ impl Chat {
         };
         let mut at = 0;
         while at < slots.len() {
-            let Some((item, text)) = words(&slots[at]).filter(|it| self.away(it.0.n).is_none()) else {
+            let Some((item, text)) = words(&slots[at]).filter(|it| away(it.0.n).is_none()) else {
                 at += 1;
                 continue;
             };
@@ -3029,6 +3046,7 @@ impl Chat {
     /// Of what is done in a chapter of a turn that stands the last few lines stay, and all before them is one line over them. Of one
     /// that is over, and that nothing was said before, all is one line: it has no head to go under.
     fn folds_lines(&self, slots: &mut Vec<Slot>, version: impl Fn(RowId, &Made) -> u32) -> Vec<(RowId, Made)> {
+        let away = self.aways();
         let mut made = vec![];
         if self.nova {
             return made;
@@ -3046,7 +3064,7 @@ impl Chat {
             }
             let Some(n) = self.item(slot.id.item).map(|i| i.n) else { continue };
             if chapters.is_empty() || (from..n).any(|n| self.at(n).is_some_and(|i| self.parts_heads(i))) {
-                parts = Some(self.chapter_of(n)).filter(|_| self.away(n).is_none());
+                parts = Some(self.chapter_of(n)).filter(|_| away(n).is_none());
                 parts.into_iter().for_each(|first| chapters.push((first, vec![])));
             }
             from = n;
