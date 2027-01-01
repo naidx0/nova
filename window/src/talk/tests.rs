@@ -2786,6 +2786,62 @@ fn a_word_in_long_code_makes_only_its_last_lines_anew() {
     assert!(read, "line 256 was not looked at");
 }
 
+/// What stands in it and where, from top to bottom. The words that fade in stand in spans of their own.
+fn looks(doc: &mut stencil_ui::Document, at: NodeId, top: f32, all: &mut Vec<String>) {
+    for it in doc.children(at).to_vec() {
+        if doc.node(it).is_text() || doc.has_class(it, "comes") {
+            continue;
+        }
+        let r = doc.rect(it).raw();
+        let is = ["leads", "titled", "to-do", "tasks", "task", "done", "even", "broad", "md-recs", "sorts", "printed"];
+        let is: Vec<_> = is.into_iter().filter(|class| doc.has_class(it, class)).collect();
+        // What is not seen has no place.
+        let place = if r.w * r.h == 0.0 { [0.0; 4] } else { [r.x, r.y - top, r.w, r.h] };
+        let place = place.map(|it| (it * 2.0).round() / 2.0);
+        all.push(format!("{:?} {is:?} {place:?} {:?}", doc.node(it).tag(), doc.text_content(it)));
+        looks(doc, it, top, all);
+    }
+}
+
+/// An answer comes in parts, each in a place of its own, and how far two things stand from each other goes by what both are. In
+/// every step it stands there as one that was there at once: the line under a heading was 12 further down until one came back.
+#[test]
+fn an_answer_that_comes_in_steps_stands_as_one_that_was_there_at_once() {
+    let all = "# Tea in winter\n\n**Green** sold best, as `sales.csv` says.\n\n## Why\n\n### What they say\n\nIt is warm.\n\n\
+        **Next steps**\n\n**More** of it is on its way.\n\nThen:\n\n- Fewer cups\n- **More** sugar\n\n**Cups** stay.\n\n\
+        > So it is.\n\n---\n\n**Prices**\n\n#### In March\n\n| Kind | Sold |\n|---|---|\n| Green | 41 |\n\nThat is all.";
+    let mut s = talk("say Good");
+    s.until("an answer", |s| s.says(".answer").contains("Good"));
+    s.window.ui.set_viewport(900.0, 4000.0, 1.0);
+    let row = s.window.ui.body();
+    let doc = &mut s.window.ui;
+    let mut place = |doc: &mut stencil_ui::Document| {
+        let at = doc.create(Tag::Div);
+        doc.set_style(at, "position: absolute; top: 0; left: 0; width: 566px");
+        doc.append(row, at);
+        at
+    };
+    let grows = place(doc);
+    for end in (1..all.len()).step_by(3).chain([all.len(), all.len() + 1]) {
+        let text = &all[..end.min(all.len())];
+        super::rows::say(doc, grows, text, (end <= all.len()).then_some(""));
+        let (from, last) = nova_desk::words::on_its_way(text);
+        let once = place(doc);
+        super::rows::say(doc, once, &format!("{}{last}", &text[..from]), None);
+        let [is, would] = [grows, once].map(|at| {
+            let (top, mut all) = (doc.rect(at).raw().y, vec![]);
+            // What they are in is no part of the answer.
+            for part in doc.query_all_in(at, ".answer > .md").unwrap() {
+                looks(doc, part, top, &mut all);
+            }
+            all
+        });
+        let other = is.iter().zip(&would).find(|(a, b)| a != b);
+        assert!(other.is_none() && is.len() == would.len(), "at {end}: {other:#?}\n{text}");
+        doc.remove(once);
+    }
+}
+
 /// Of a long list or table only its end is made anew with each word. After every step it stands there as one that was made as a
 /// whole: the same things, words, numbers and places, also where a mark opens, air comes between two, or something else follows.
 #[test]
@@ -2834,23 +2890,6 @@ fn a_long_list_or_table_that_grows_is_as_one_made_at_once() {
     s.window.ui.set_viewport(900.0, 4000.0, 1.0);
     let row = s.window.ui.body();
     const PLACE: &str = "position: absolute; top: 0; left: 0; width: 566px";
-    // The words that fade in stand in spans of their own.
-    fn looks(doc: &mut stencil_ui::Document, at: NodeId, top: f32, all: &mut Vec<String>) {
-        for it in doc.children(at).to_vec() {
-            if doc.node(it).is_text() || doc.has_class(it, "comes") {
-                continue;
-            }
-            let r = doc.rect(it).raw();
-            let is =
-                ["leads", "titled", "to-do", "tasks", "task", "done", "even", "broad", "md-recs", "sorts", "printed"];
-            let is: Vec<_> = is.into_iter().filter(|class| doc.has_class(it, class)).collect();
-            // What is not seen has no place.
-            let place = if r.w * r.h == 0.0 { [0.0; 4] } else { [r.x, r.y - top, r.w, r.h] };
-            let place = place.map(|it| (it * 2.0).round() / 2.0);
-            all.push(format!("{:?} {is:?} {place:?} {:?}", doc.node(it).tag(), doc.text_content(it)));
-            looks(doc, it, top, all);
-        }
-    }
     for (name, text) in texts {
         let doc = &mut s.window.ui;
         let grows = doc.create(Tag::Div);
