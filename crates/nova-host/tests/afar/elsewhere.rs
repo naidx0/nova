@@ -535,3 +535,197 @@ async fn what_was_half_unpacked_goes_when_nova_begins_again() {
     }
     assert!(whole.exists());
 }
+
+// From here on: of somebody who read it.
+
+/// So many bytes that no program makes smaller.
+fn noise(many: usize) -> Vec<u8> {
+    let mut seed = 7_u64;
+    let one = || {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) as u8
+    };
+    std::iter::repeat_with(one).take(many).collect()
+}
+
+/// Point 3. While it is unpacked another one takes the place that was free before. That one is not thrown away.
+#[tokio::test]
+async fn read_a_folder_that_was_put_there_meanwhile_stays() {
+    let (it, mut near, _far) = Two::new().await;
+    let host = desk(&mut near, it.boss).await.host;
+    std::fs::write(it.shop(0).join("large.bin"), noise(60_000_000)).unwrap();
+    let new = ThingId::new();
+    near.does(Act::GoElsewhere { thing: it.boss, new, on: Some(host) }).await;
+    let all = it.folders[1].path().join("brought");
+    let half = || {
+        let all = std::fs::read_dir(&all).into_iter().flatten().flatten();
+        all.into_iter().any(|it| it.file_name().to_string_lossy().ends_with(".half"))
+    };
+    let begun = async {
+        while !half() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    timeout(LONG_ENOUGH, begun).await.unwrap();
+    // As a branch that is brought for a helper of another session does it.
+    std::fs::create_dir(all.join("shop")).unwrap();
+    std::fs::write(all.join("shop/mine.txt"), "of another session\n").unwrap();
+    let over = |it: &Thing| it.elsewhere.is_none() || way(it) == Some(Leaving::Went);
+    until_row(&mut near, it.boss, "it is over", over).await;
+    quiet(&mut near).await;
+    assert!(all.join("shop/mine.txt").exists(), "the folder of another session was thrown away");
+}
+
+/// Points 1 and 5. Nova is ended while all of it is packed or sent. No copy of the talk and the folder is left.
+#[tokio::test]
+async fn read_what_was_packed_when_nova_ended_does_not_stay() {
+    let (mut it, mut near, _far) = Two::new().await;
+    let host = desk(&mut near, it.boss).await.host;
+    std::fs::write(it.shop(0).join("large.bin"), noise(30_000_000)).unwrap();
+    near.does(Act::GoElsewhere { thing: it.boss, new: ThingId::new(), on: Some(host) }).await;
+    let comes = it.folders[1].path().join("comes");
+    let begun = async {
+        while std::fs::read_dir(&comes).map_or(0, Iterator::count) == 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    timeout(LONG_ENOUGH, begun).await.unwrap();
+    // A program that is killed clears nothing away, so what it had then is put back.
+    let home = it.folders[0].path().to_path_buf();
+    let goes = || {
+        let all = std::fs::read_dir(&home).unwrap().flatten().map(|it| it.path());
+        all.filter(|it| it.file_name().unwrap().to_string_lossy().starts_with("goes-")).collect::<Vec<_>>()
+    };
+    let was = goes().pop().expect("what is sent");
+    it.ends(0);
+    std::fs::create_dir_all(&was).unwrap();
+    std::fs::write(was.join("talk"), "all that was said\n").unwrap();
+    it.starts(0);
+    let mut near = it.seat(0).await;
+    until_row(&mut near, it.boss, "it went", |it| way(it) == Some(Leaving::Went)).await;
+    quiet(&mut near).await;
+    assert!(!was.exists(), "{was:?}");
+}
+
+/// Point 1. A key that the person once gave it in a message.
+#[tokio::test]
+async fn read_a_key_that_was_given_along_stays_and_is_named() {
+    let (it, mut near, mut far) = Two::new().await;
+    let below = format!("{}/id_rsa", ThingId::new().0.simple());
+    let pasted = it.folders[0].path().join("pasted").join(&below);
+    std::fs::create_dir_all(pasted.parent().unwrap()).unwrap();
+    std::fs::write(&pasted, "-----BEGIN OPENSSH PRIVATE KEY-----\npretend\n").unwrap();
+    let Act::Say { thing, item, text, pick, how, chosen, .. } = say(it.boss, "say Read", How::Next) else { panic!() };
+    near.does(Act::Say { thing, item, text, files: vec![pasted.display().to_string()], pick, how, chosen }).await;
+    until_row(&mut near, it.boss, "it rests", |it| !it.busy() && it.line == "Read").await;
+    let place = desk(&mut near, it.boss).await;
+    let new = ThingId::new();
+    near.does(Act::GoElsewhere { thing: it.boss, new, on: Some(place.host) }).await;
+    gone(&mut near, &mut far, (it.boss, new)).await;
+    let went = it.folders[1].path().join("pasted").join(&below).exists();
+    assert_eq!((went, place.stays.iter().any(|it| it.contains("id_rsa"))), (false, true));
+}
+
+/// Point 2. The person let this one only read. There all only read by now, and that is changed later.
+#[tokio::test]
+async fn read_rights_that_were_chosen_for_it_count_there_also_later() {
+    let (it, mut near, mut far) = Two::new().await;
+    let host = desk(&mut near, it.boss).await.host;
+    near.does(Act::RightsHere { thing: it.boss, rights: Some(Rights::Reads) }).await;
+    far.does(Act::Rights(Rights::Reads)).await;
+    let new = ThingId::new();
+    near.does(Act::GoElsewhere { thing: it.boss, new, on: Some(host) }).await;
+    gone(&mut near, &mut far, (it.boss, new)).await;
+    far.does(Act::Rights(Rights::All)).await;
+    quiet(&mut far).await;
+    let rights = rows(&far)[&new].rights.map(|it| it.rights);
+    assert_eq!(rights, Some(Rights::Reads), "what was chosen for it is forgotten there");
+}
+
+/// Point 4. Neither a guest in it nor a helper makes one go, and one with others in it stays.
+#[tokio::test]
+async fn read_no_guest_sends_one_away_and_one_with_guests_stays() {
+    let (it, mut near, far) = Two::new().await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, "say One").await;
+    until_row(&mut near, it.boss, "it rests", |it| !it.busy() && it.line == "One").await;
+    let host = desk(&mut near, it.boss).await.host;
+    let mut ada = people::guest(&it, &mut near, it.boss).await;
+    let new = ThingId::new();
+    for seat in [&mut ada, &mut near] {
+        let no = seat.act(Act::GoElsewhere { thing: it.boss, new, on: Some(host) }).await;
+        assert!(matches!(no, Outcome::No(_)), "{no:?}");
+    }
+    quiet(&mut near).await;
+    assert!(rows(&near)[&it.boss].elsewhere.is_none() && !rows(&far).contains_key(&new));
+}
+
+/// Point 4. Somebody is let in after the press, while it still works. Then it stays as well.
+#[tokio::test]
+async fn read_one_that_others_came_into_after_the_press_stays() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    let host = desk(&mut near, it.boss).await.host;
+    asks(&mut near, it.boss, "hold\nsay One").await;
+    until_row(&mut near, it.boss, "it works", Thing::busy).await;
+    until_told(&it, 0, "hold").await;
+    let new = ThingId::new();
+    near.does(Act::GoElsewhere { thing: it.boss, new, on: Some(host) }).await;
+    let _ada = people::guest(&it, &mut near, it.boss).await;
+    std::fs::write(it.folders[0].path().join("go"), "").unwrap();
+    until_row(&mut near, it.boss, "it rests", |it| !it.busy() && it.line == "One").await;
+    let over = |it: &Thing| it.elsewhere.is_none() || way(it) == Some(Leaving::Went);
+    until_row(&mut near, it.boss, "it is over", over).await;
+    quiet(&mut near).await;
+    quiet(&mut far).await;
+    let (here, there) = (way(&rows(&near)[&it.boss]), rows(&far).contains_key(&new));
+    assert_eq!((here, there), (None, false), "it went away from under the others");
+}
+
+/// Point 5. The disk there is full just when it becomes that computer's own. The project there is as it was, or it is there.
+#[tokio::test]
+async fn read_a_full_disk_when_it_is_handed_over_leaves_both_as_they_were() {
+    let (it, mut near, _far) = Two::new().await;
+    let pasted = it.folders[0].path().join("pasted").join(ThingId::new().0.simple().to_string()).join("list.txt");
+    std::fs::create_dir_all(pasted.parent().unwrap()).unwrap();
+    std::fs::write(&pasted, "a list\n").unwrap();
+    let Act::Say { thing, item, text, pick, how, chosen, .. } = say(it.boss, "say Read", How::Next) else { panic!() };
+    near.does(Act::Say { thing, item, text, files: vec![pasted.display().to_string()], pick, how, chosen }).await;
+    until_row(&mut near, it.boss, "it rests", |it| !it.busy() && it.line == "Read").await;
+    wrote(&it, 0, "till.txt", "two\n");
+    let host = desk(&mut near, it.boss).await.host;
+    // Nothing can be written there where such files lie.
+    std::fs::write(it.folders[1].path().join("pasted"), "").unwrap();
+    near.does(Act::GoElsewhere { thing: it.boss, new: ThingId::new(), on: Some(host) }).await;
+    until_row(&mut near, it.boss, "it is closed or stays", |it| {
+        it.elsewhere.is_none() || way(it) == Some(Leaving::Closed)
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    quiet(&mut near).await;
+    let here = way(&rows(&near)[&it.boss]);
+    assert_eq!((here, &*till(&it.shop(1))), (None, "one\n"), "closed here, and the project there is another one");
+}
+
+/// Point 5. It was closed here, and then that computer is no longer one of the person's. It is not lost for them.
+#[tokio::test]
+async fn read_one_that_was_handed_to_a_computer_that_is_no_longer_paired_can_be_had_back() {
+    for _ in 0..8 {
+        let (it, mut near, _far) = Two::new().await;
+        let host = desk(&mut near, it.boss).await.host;
+        near.does(Act::GoElsewhere { thing: it.boss, new: ThingId::new(), on: Some(host) }).await;
+        let over = |it: &Thing| matches!(way(it), Some(Leaving::Closed | Leaving::Went));
+        until_row(&mut near, it.boss, "it is closed here", over).await;
+        it.wire.cut();
+        quiet(&mut near).await;
+        if way(&rows(&near)[&it.boss]) != Some(Leaving::Closed) {
+            continue;
+        }
+        it.wire.paired.store(false, SeqCst);
+        tokio::time::sleep(Duration::from_secs(8)).await;
+        let back = near.act(Act::GoElsewhere { thing: it.boss, new: ThingId::new(), on: None }).await;
+        assert!(!matches!(back, Outcome::No(_)), "{back:?}");
+        return;
+    }
+    panic!("it was never caught in between");
+}
