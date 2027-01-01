@@ -553,7 +553,7 @@ fn what_new_files_cost() {
     world::alone();
     let (room, git) = (tempfile::tempdir().unwrap(), find("git").unwrap());
     let work = room.path().join("work");
-    for n in 0..300 {
+    for n in 0..2_000 {
         starts::write(
             &work,
             &format!("{}/{n}.txt", n % 20),
@@ -594,9 +594,9 @@ fn what_new_files_cost() {
     writeln!(out, "\n| files | `core.autocrlf` | {} |", WAYS.map(|it| it.0).join(" | ")).unwrap();
     writeln!(out, "|---:|---|{}", "---:|".repeat(WAYS.len())).unwrap();
     for ends in ["false", "true"] {
-        for many in [1, 5, 20, 40, 300] {
+        for (many, rounds) in [(1, 15), (5, 15), (20, 15), (40, 15), (300, 7), (2_000, 3)] {
             let mut took = WAYS.map(|_| vec![]);
-            for round in 0..if many > 100 { 7 } else { 15 } {
+            for round in 0..rounds {
                 for n in 0..WAYS.len() {
                     let n = (n + round) % WAYS.len();
                     took[n].push(adds(WAYS[n].1, ends, many, None));
