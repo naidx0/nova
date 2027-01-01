@@ -1,0 +1,546 @@
+//! The head of a group is taken and put elsewhere, by hand, by key and from its menu, and a session goes into a new group
+//! that waits at the end of the list. Every name here is made up.
+
+use nova_model::ThingId;
+use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, PointerType};
+
+use super::tests::with;
+use crate::table::tests::{row_of, sessions};
+use crate::tests::Screen;
+
+const HEADS: &str = ".left .list .line:not(.bye) :is(#default, .head.group)";
+const SESSIONS: &str = ".left .list .line:not(.bye) .session";
+const ALT: Modifiers = Modifiers { alt: true, primary: false, secondary: false, shift: false, alt_right: false };
+
+fn id(s: &Screen, it: NodeId) -> String {
+    s.window.ui.attr(it, "id").unwrap().text().unwrap().into_owned()
+}
+
+/// By where one sees them, from top to bottom.
+fn heads(s: &mut Screen) -> Vec<String> {
+    let mut all: Vec<_> = s.all(HEADS).into_iter().map(|it| (s.rect(it)[1], id(s, it))).collect();
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    all.into_iter().map(|it| it.1.trim_start_matches("group-").to_owned()).collect()
+}
+
+fn head(s: &Screen, name: &str) -> NodeId {
+    s.one(&format!(
+        ".left .line:not(.bye) [id=\"{}\"]",
+        if name == "default" { name.into() } else { format!("group-{name}") }
+    ))
+}
+
+fn at(s: &mut Screen, name: &str) -> (f32, f32) {
+    let node = head(s, name);
+    s.middle(node)
+}
+
+/// Twelve sessions, three in each of four. All are open.
+fn house() -> Screen {
+    let of = [None, Some("Shop"), Some("Taxes"), Some("Website")];
+    open(with(12, |n, it| it.group = of[n as usize % 4].map(Into::into)), 4)
+}
+
+fn open(mut s: Screen, many: usize) -> Screen {
+    s.until("all heads", |s| s.all(HEADS).len() == many);
+    for it in heads(&mut s).into_iter().filter(|it| it != "default") {
+        if !s.window.nova.desk.is_unfolded(Some(&it)) {
+            s.window.nova.act(|d| d.fold_group(&it));
+        }
+    }
+    s.run(600.0);
+    s
+}
+
+fn moves(s: &mut Screen, (x, y): (f32, f32)) {
+    s.does(InputEvent::PointerMove { x, y, pointer: Pointer::default(), mods: Modifiers::default() });
+    s.frame();
+}
+
+fn lets_go(s: &mut Screen, (x, y): (f32, f32)) {
+    let (button, pointer, mods) = (PointerButton::Primary, Pointer::default(), Modifiers::default());
+    s.does(InputEvent::PointerUp { x, y, button, pointer, mods });
+    s.run(600.0);
+}
+
+/// Whether any computer of the person heard of an order.
+fn told(s: &Screen) -> Option<Vec<String>> {
+    s.window.nova.desk.own_novas().find_map(|it| Some(it.1.heads.as_ref()?.hand.clone()))
+}
+
+/// Nobody would know where to let go between forty sessions, so all groups fold as soon as one goes.
+#[test]
+fn a_head_is_taken_to_the_top_and_all_groups_are_open_again() {
+    let mut s = house();
+    assert_eq!(heads(&mut s), ["default", "Shop", "Taxes", "Website"]);
+    let (rows, from) = (s.all(SESSIONS).len(), at(&mut s, "Website"));
+    assert_eq!(rows, 12);
+    s.carries(from, (from.0, from.1 - 30.0));
+    s.run(300.0);
+    assert_eq!(s.all(SESSIONS).len(), 0, "they are folded");
+    let (held, tops) = (at(&mut s, "Website"), heads(&mut s));
+    assert!((held.1 - (from.1 - 30.0)).abs() < 1.5, "{held:?} is under the hand at {from:?}");
+    assert_eq!(tops, ["default", "Shop", "Website", "Taxes"], "the others make room before one lets go");
+    let top = at(&mut s, "default");
+    moves(&mut s, (from.0, top.1 - 4.0));
+    s.run(300.0);
+    assert_eq!(heads(&mut s), ["Website", "default", "Shop", "Taxes"]);
+    assert_eq!(told(&s), None, "not before one lets go");
+    lets_go(&mut s, (from.0, top.1 - 4.0));
+    assert_eq!(heads(&mut s), ["Website", "default", "Shop", "Taxes"]);
+    assert_eq!(s.all(SESSIONS).len(), rows, "open again as they were");
+    s.until("the engine has it", |s| told(s).is_some_and(|it| it == ["Website"]));
+    // Nothing of it is left over, and a press is a press.
+    assert!(s.all(".in-the-hand").is_empty() && !crate::moving::is_held(&s.window.nova));
+    s.press("#group-Website");
+    s.run(400.0);
+    assert!(!s.window.nova.desk.is_unfolded(Some("Website")));
+    assert_eq!(s.all(SESSIONS).len(), rows - 3);
+}
+
+/// Also Default goes, and behind the last one.
+#[test]
+fn default_goes_below_the_others() {
+    let mut s = house();
+    let from = at(&mut s, "default");
+    s.carries(from, (from.0, from.1 + 12.0));
+    s.run(300.0);
+    let last = at(&mut s, "Website");
+    moves(&mut s, (from.0, last.1 + 6.0));
+    lets_go(&mut s, (from.0, last.1 + 6.0));
+    assert_eq!(heads(&mut s), ["Shop", "Taxes", "Website", "default"]);
+    assert_eq!(s.all(SESSIONS).len(), 12);
+}
+
+/// From the first picture on it does not leave the hand, also in a list that was scrolled and that folds over it.
+#[test]
+fn the_head_stays_under_the_hand_while_the_list_folds() {
+    for many in [24, 400] {
+        let of = ["Kitchen", "Shop", "Taxes", "Website"];
+        let mut s = open(with(many, |n, it| it.group = Some(of[n as usize % 4].into())), 5);
+        let node = head(&s, "Shop");
+        let list = s.window.ui.closest(node, ".list").unwrap();
+        let down = s.rect(node)[1] - s.rect(list)[1] - 200.0;
+        s.window.ui.set_scroll(list, 0.0, down.max(0.0));
+        s.run(200.0);
+        let from = at(&mut s, "Shop");
+        let (pointer, mods, button) = (Pointer::default(), Modifiers::default(), PointerButton::Primary);
+        moves(&mut s, from);
+        s.does(InputEvent::PointerDown { x: from.0, y: from.1, button, clicks: 1, pointer, mods });
+        s.frame();
+        for step in 1..24 {
+            let y = from.1 + step as f32;
+            moves(&mut s, (from.0, y));
+            let now = at(&mut s, "Shop").1;
+            assert!((now - y).abs() < 6.5, "{many}: {now} and the hand at {y}, step {step}");
+        }
+        s.run(200.0);
+        assert!((at(&mut s, "Shop").1 - from.1 - 23.0).abs() < 1.5);
+        assert_eq!(s.all(SESSIONS).len(), 0);
+        // And it is not lost when all opens again around it.
+        let below = at(&mut s, "Taxes");
+        moves(&mut s, (from.0, below.1 + 4.0));
+        s.run(200.0);
+        let held = at(&mut s, "Shop").1;
+        lets_go(&mut s, (from.0, below.1 + 4.0));
+        let now = at(&mut s, "Shop").1;
+        assert!((now - held).abs() < 40.0, "{many}: let go at {held} it stands at {now}");
+    }
+}
+
+/// Escape, the right button, a window that loses the keyboard, and its own place.
+#[test]
+fn a_head_that_is_not_put_elsewhere_leaves_all_as_it_was() {
+    for how in ["Escape", "right", "away", "itself"] {
+        let mut s = house();
+        let (was, from) = (heads(&mut s), at(&mut s, "Website"));
+        s.carries(from, (from.0, from.1 - 80.0));
+        s.run(200.0);
+        let mut to = (from.0, from.1 - 80.0);
+        match how {
+            "Escape" => s.key(Key::Escape, Modifiers::default()),
+            "away" => crate::moving::breaks(&mut s.window.ui),
+            "right" => {
+                let (button, pointer, mods) = (PointerButton::Secondary, Pointer::default(), Modifiers::default());
+                s.does(InputEvent::PointerDown { x: to.0, y: to.1, button, clicks: 1, pointer, mods });
+                s.does(InputEvent::PointerUp { x: to.0, y: to.1, button, pointer, mods });
+            }
+            _ => {
+                to = from;
+                moves(&mut s, to);
+            }
+        }
+        s.run(300.0);
+        lets_go(&mut s, to);
+        assert_eq!((heads(&mut s), s.all(SESSIONS).len(), told(&s)), (was, 12, None), "{how}");
+        assert!((at(&mut s, "Website").1 - from.1).abs() < 1.5, "{how}");
+        assert!(s.all(".in-the-hand").is_empty() && s.all(".pop:not(.closing)").is_empty(), "{how}");
+    }
+}
+
+/// As with a tab: less than five points are a press.
+#[test]
+fn a_press_that_moves_a_little_opens_and_folds_as_before() {
+    let mut s = house();
+    let from = at(&mut s, "Taxes");
+    for open in [false, true] {
+        s.pulls(from, (from.0 + 2.0, from.1 + 3.0));
+        s.run(600.0);
+        assert_eq!(s.window.nova.desk.is_unfolded(Some("Taxes")), open);
+        assert_eq!(told(&s), None);
+    }
+}
+
+/// A finger that goes on at once scrolls. One that rested takes hold.
+#[test]
+fn a_finger_rests_first() {
+    for (rests, goes) in [(0.0, false), (400.0, true)] {
+        let mut s = house();
+        let (from, was) = (at(&mut s, "Website"), heads(&mut s));
+        let pointer = Pointer { kind: PointerType::Touch, id: 7, pressure: 0.5, ..Pointer::default() };
+        let (button, mods) = (PointerButton::Primary, Modifiers::default());
+        s.does(InputEvent::PointerDown { x: from.0, y: from.1, button, clicks: 1, pointer, mods });
+        s.run(rests);
+        for step in 1..=12 {
+            s.does(InputEvent::PointerMove { x: from.0, y: from.1 - step as f32 * 4.0, pointer, mods });
+            s.frame();
+        }
+        assert_eq!(s.all(SESSIONS).is_empty(), goes, "rested for {rests}");
+        s.run(200.0);
+        s.does(InputEvent::PointerUp { x: from.0, y: from.1 - 48.0, button, pointer, mods });
+        s.run(600.0);
+        assert_eq!(heads(&mut s) != was, goes);
+    }
+}
+
+/// Nothing opens under the hand, and the menu of a head does not come from a pull.
+#[test]
+fn a_pull_opens_no_menu_and_folds_nothing_for_good() {
+    let mut s = house();
+    let open = |s: &Screen| ["Shop", "Taxes", "Website"].map(|it| s.window.nova.desk.is_unfolded(Some(it)));
+    s.press("#group-Shop");
+    s.run(600.0);
+    let was = open(&s);
+    let from = at(&mut s, "Taxes");
+    s.pulls(from, (from.0, from.1 - 60.0));
+    s.run(900.0);
+    assert_eq!((open(&s), was), (was, [false, true, true]));
+    assert!(s.all(".pop:not(.closing)").is_empty());
+}
+
+/// As in the list of the foot and with the panels of Memory. The keys stay on it.
+#[test]
+fn with_alt_and_an_arrow_a_head_goes_up_and_down() {
+    let mut s = house();
+    let node = head(&s, "Shop");
+    s.window.ui.focus(node);
+    s.key(Key::Up, ALT);
+    s.run(400.0);
+    assert_eq!(heads(&mut s), ["Shop", "default", "Taxes", "Website"]);
+    s.key(Key::Up, ALT);
+    s.run(400.0);
+    assert_eq!(heads(&mut s)[0], "Shop", "there is nothing over it");
+    for _ in 0..2 {
+        s.key(Key::Down, ALT);
+        s.run(400.0);
+    }
+    assert_eq!(heads(&mut s), ["default", "Taxes", "Shop", "Website"]);
+    let here = s.window.ui.focused().unwrap();
+    assert_eq!(id(&s, here), "group-Shop");
+    let it = head(&s, "default");
+    s.window.ui.focus(it);
+    s.key(Key::Down, ALT);
+    s.run(400.0);
+    assert_eq!(heads(&mut s), ["Taxes", "default", "Shop", "Website"]);
+    assert_eq!(s.all(SESSIONS).len(), 12, "nothing folds for that");
+    // On a session the same keys are for nobody.
+    let row = s.all(".left .session .what")[0];
+    s.window.ui.focus(row);
+    s.key(Key::Up, ALT);
+    s.run(400.0);
+    assert_eq!(heads(&mut s), ["Taxes", "default", "Shop", "Website"]);
+}
+
+/// By key it glides, as the cards over the foot do. With less motion it is there.
+#[test]
+fn by_key_both_glide_and_with_less_motion_they_are_there() {
+    for less in [false, true] {
+        let mut s = house();
+        s.window.ui.set_reduced_motion(less);
+        s.run(100.0);
+        let node = head(&s, "Website");
+        s.window.ui.focus(node);
+        s.run(100.0);
+        let was = at(&mut s, "Website").1;
+        s.key(Key::Up, ALT);
+        let way: Vec<_> = (0..6).map(|_| (s.frame(), at(&mut s, "Website").1).1).collect();
+        s.run(400.0);
+        let end = at(&mut s, "Website").1;
+        assert!(was - end > 100.0, "{was} {end}");
+        let between = way.iter().filter(|it| **it < was - 1.0 && **it > end + 1.0).count();
+        assert_eq!(between >= 2, !less, "from {was} to {end}: {way:?}");
+    }
+}
+
+fn menu(s: &mut Screen, name: &str) -> Vec<String> {
+    let node = head(s, name);
+    s.press_with(node, PointerButton::Secondary);
+    s.run(300.0);
+    let all = s.each(".pop:not(.closing) .mi");
+    all.into_iter().filter(|it| it.starts_with("Move ")).map(|it| it[..9].trim().to_owned()).collect()
+}
+
+fn chooses(s: &mut Screen, says: &str) {
+    let all = s.all(".pop:not(.closing) .mi");
+    let line = all.into_iter().find(|it| s.window.ui.text_content(*it).starts_with(says)).unwrap();
+    s.press_with(line, PointerButton::Primary);
+    s.run(600.0);
+}
+
+#[test]
+fn the_menu_of_a_head_moves_it_and_leaves_out_what_cannot_be() {
+    let mut s = house();
+    assert_eq!(menu(&mut s, "default"), ["Move down"]);
+    chooses(&mut s, "Move down");
+    assert_eq!(heads(&mut s), ["Shop", "default", "Taxes", "Website"]);
+    assert_eq!(menu(&mut s, "Taxes"), ["Move up", "Move down"]);
+    chooses(&mut s, "Move up");
+    assert_eq!(heads(&mut s), ["Shop", "Taxes", "default", "Website"]);
+    assert_eq!(menu(&mut s, "Website"), ["Move up"]);
+}
+
+/// With nothing but Default there is no order.
+#[test]
+fn a_head_that_is_alone_goes_nowhere() {
+    let mut s = with(3, |_, _| {});
+    s.run(400.0);
+    assert_eq!(menu(&mut s, "default"), [""; 0]);
+    s.key(Key::Escape, Modifiers::default());
+    s.run(300.0);
+    let from = at(&mut s, "default");
+    s.carries(from, (from.0, from.1 + 60.0));
+    assert_eq!(s.all(SESSIONS).len(), 3);
+    assert!((at(&mut s, "default").1 - from.1).abs() < 0.5);
+}
+
+/// The other window of the person, and the same one after a restart.
+#[test]
+fn another_window_and_the_next_start_have_the_same_order() {
+    let (mut s, all) = sessions(&["Till", "Receipt", "Berth"]);
+    for (id, name) in all[..2].iter().zip(["Shop", "Taxes"]) {
+        s.window.nova.act(|d| d.put_in_group(*id, Some(name)));
+    }
+    s.until("three heads", |s| s.all(HEADS).len() == 3);
+    let mut two = s.second();
+    two.until("three there", |s| s.all(HEADS).len() == 3);
+    two.run(400.0);
+    s.run(600.0);
+    let (from, to) = (at(&mut s, "Taxes"), at(&mut s, "default"));
+    s.pulls(from, (from.0, to.1 - 40.0));
+    s.run(600.0);
+    let order = heads(&mut s);
+    assert_eq!(order[0], "Taxes");
+    two.until("the other one has it", |s| told(s).is_some());
+    two.run(600.0);
+    assert_eq!(heads(&mut two), order);
+    drop(two);
+    let mut s = s.again();
+    s.until("three again", |s| s.all(HEADS).len() == 3);
+    assert_eq!(heads(&mut s), order);
+}
+
+/// Only signs, and the list that lies over the page in a small window.
+#[test]
+fn a_head_is_taken_in_the_slim_list_and_in_the_one_over_the_page() {
+    for small in [false, true] {
+        let mut s = house();
+        if small {
+            s.window.ui.set_viewport(480.0, 800.0, 1.0);
+            s.run(600.0);
+            s.press("#fold");
+        } else {
+            s.key(Key::Char('b'), Modifiers { primary: true, ..Modifiers::default() });
+        }
+        s.run(600.0);
+        assert!(if small { s.all(".left.over").len() == 1 } else { s.window.nova.slim() });
+        // An open group has no tile of its own where there are only signs.
+        for name in ["Shop", "Taxes", "Website"] {
+            s.window.nova.act(|d| d.fold_group(name));
+        }
+        s.run(600.0);
+        let (from, to) = (at(&mut s, "Website"), at(&mut s, "Shop"));
+        s.pulls(from, (from.0, to.1 - 4.0));
+        s.run(600.0);
+        assert_eq!(heads(&mut s), ["default", "Website", "Shop", "Taxes"], "small {small}");
+        if small {
+            assert_eq!(s.all(".left.over").len(), 1, "the list stays there");
+        }
+    }
+}
+
+/// So many that what is drawn is only what one sees. A head goes as it does with ten, and the list is not made for it again.
+#[test]
+fn with_two_thousand_sessions_a_head_goes_as_with_ten() {
+    let mut s = open(with(2_000, |n, it| it.group = Some(format!("Group{}", n % 9))), 10);
+    assert_eq!(s.all(".left-lines").len(), 1);
+    let list = s.one(".left .list");
+    let from = {
+        s.window.ui.set_scroll(list, 0.0, 0.0);
+        s.run(200.0);
+        at(&mut s, "Group0")
+    };
+    s.carries(from, (from.0, from.1 + 30.0));
+    s.run(300.0);
+    assert_eq!((s.all(HEADS).len(), s.all(SESSIONS).len()), (10, 0));
+    let (drawn, built) = (super::DRAWS.get(), super::BUILT.get());
+    for step in 0..60 {
+        moves(&mut s, (from.0, from.1 + 30.0 + step as f32 * 4.0));
+    }
+    assert_eq!((super::DRAWS.get(), super::BUILT.get()), (drawn, built), "the hand alone draws no line anew");
+    lets_go(&mut s, (from.0, from.1 + 266.0));
+    assert!(super::BUILT.get() - built < 200, "{} rows for one order", super::BUILT.get() - built);
+    let all: Vec<_> = s.window.nova.desk.left().to_vec();
+    let order = all.into_iter().filter_map(|it| match it {
+        nova_desk::Left::Group(at) => s.window.nova.desk.group(at).map(|it| it.name.clone()),
+        nova_desk::Left::Default { .. } => Some("default".into()),
+        _ => None,
+    });
+    let order: Vec<_> = order.collect();
+    let now = order.iter().position(|it| it == "Group0").unwrap();
+    assert!(now > 3 && order.len() == 10, "{order:?}");
+}
+
+/// More heads than there is room for: at the edge the list goes on under the hand, and no further than to the last one.
+#[test]
+fn at_the_edge_the_list_goes_on_under_a_head() {
+    let mut s = with(40, |n, it| it.group = Some(format!("Group{:02}", n)));
+    s.until("all", |s| s.window.nova.desk.left().len() == 41);
+    s.window.ui.set_viewport(1440.0, 600.0, 1.0);
+    s.run(600.0);
+    let (from, list) = (at(&mut s, "Group00"), s.one(".left .list"));
+    let [_, y, _, h] = s.rect(list);
+    s.carries(from, (from.0, y + h - 8.0));
+    s.run(4_000.0);
+    let down = s.window.ui.node(list).scroll.y;
+    assert!(down > 300.0, "{down}");
+    lets_go(&mut s, (from.0, y + h - 8.0));
+    let all = s.window.nova.desk.left().len();
+    let last = s.window.nova.desk.left()[all - 1];
+    let nova_desk::Left::Group(it) = last else { panic!("{last:?}") };
+    assert_eq!(s.window.nova.desk.group(it).unwrap().name, "Group00");
+}
+
+/// A group that somebody else removes while it is in the hand, and one that comes: nothing breaks.
+#[test]
+fn what_goes_while_it_is_in_the_hand_is_put_nowhere() {
+    let mut s = house();
+    s.window.nova.act(|d| _ = d.make_group("Kitchen"));
+    s.run(600.0);
+    let from = at(&mut s, "Kitchen");
+    s.carries(from, (from.0, from.1 + 30.0));
+    s.window.nova.act(|d| d.drop_group("Kitchen"));
+    s.run(200.0);
+    lets_go(&mut s, (from.0, from.1 + 30.0));
+    assert_eq!(heads(&mut s), ["default", "Shop", "Taxes", "Website"]);
+    assert_eq!((s.all(SESSIONS).len(), told(&s)), (12, None));
+}
+
+const NEW: &str = "#new-group";
+
+/// It stands there only for a hand, and nothing moves for it.
+#[test]
+fn a_session_let_go_on_new_group_is_the_first_in_it_and_its_name_is_written() {
+    let (mut s, all) = sessions(&["Till", "Receipt", "Berth"]);
+    s.window.nova.act(|d| _ = d.make_group("Shop"));
+    s.run(600.0);
+    assert!(s.all(NEW).is_empty());
+    let row = row_of(&s, all[0]);
+    let stood: Vec<_> = s.all(".left .line").into_iter().map(|it| s.rect(it)).collect();
+    let from = s.middle(row);
+    s.carries(from, (from.0 + 40.0, from.1 + 2.0));
+    s.run(200.0);
+    assert_eq!(s.says(NEW), "New group");
+    let now: Vec<_> = s.all(".left .line").into_iter().map(|it| s.rect(it)).collect();
+    assert_eq!(now, stood, "nothing moves for it");
+    let place = s.one(NEW);
+    let to = s.middle(place);
+    moves(&mut s, to);
+    moves(&mut s, to);
+    assert_eq!(s.says(".gives-to"), "Into a new group");
+    lets_go(&mut s, to);
+    let of = |s: &Screen, id: ThingId| s.window.nova.desk.thing(id).unwrap().group.clone();
+    assert_eq!(of(&s, all[0]).as_deref(), Some("New group"));
+    assert!(s.all(NEW).is_empty(), "the hand is empty");
+    assert_eq!(s.all("#naming").len(), 1);
+    assert!(s.window.ui.focused() == Some(s.one("#naming")), "one writes at once");
+    s.window.nova.act(|d| d.rename_group("New group", "Taxes"));
+    s.run(300.0);
+    assert_eq!(of(&s, all[0]).as_deref(), Some("Taxes"));
+}
+
+/// Escape leaves no group. What cannot be in one has no such line: a page, and the head of a group.
+#[test]
+fn new_group_is_there_only_for_a_session() {
+    let (mut s, all) = sessions(&["Till", "Receipt"]);
+    s.window.nova.act(|d| _ = d.make_group("Shop"));
+    s.run(600.0);
+    let row = row_of(&s, all[0]);
+    let from = s.middle(row);
+    s.carries(from, (from.0 + 40.0, from.1));
+    s.run(100.0);
+    let to = s.middle(s.one(NEW));
+    moves(&mut s, to);
+    s.key(Key::Escape, Modifiers::default());
+    s.run(600.0);
+    assert!(s.all(NEW).is_empty());
+    assert_eq!(s.window.nova.desk.own_groups(), ["Shop"]);
+    // Its tab is the session too.
+    let tabs = s.window.nova.desk.tabs();
+    let tab = tabs.iter().find(|it| it.main.thing() == Some(all[0])).unwrap().id;
+    drop(tabs);
+    let tab = s.one(&format!("#tab-{tab}"));
+    let from = s.middle(tab);
+    let list = s.one(".left .list");
+    let to = s.middle(list);
+    s.carries(from, to);
+    s.run(100.0);
+    assert_eq!(s.all(NEW).len(), 1);
+    s.key(Key::Escape, Modifiers::default());
+    s.run(600.0);
+    let terminal = crate::terminal::tests::shell(&mut s);
+    s.run(300.0);
+    let tabs = s.window.nova.desk.tabs();
+    let tab = tabs.iter().find(|it| it.main.thing() == Some(terminal)).unwrap().id;
+    drop(tabs);
+    let tab = s.one(&format!("#tab-{tab}"));
+    let from = s.middle(tab);
+    s.carries(from, to);
+    s.run(100.0);
+    assert!(s.all(NEW).is_empty());
+    s.key(Key::Escape, Modifiers::default());
+    s.run(600.0);
+    let from = at(&mut s, "Shop");
+    s.carries(from, (from.0, from.1 - 30.0));
+    s.run(100.0);
+    assert!(s.all(NEW).is_empty());
+}
+
+/// In a list that goes on below the window it is in sight all the same.
+#[test]
+fn new_group_is_in_sight_in_a_long_list_and_over_the_page() {
+    let (mut s, all) = sessions(&["Till"]);
+    s.window.ui.set_viewport(480.0, 800.0, 1.0);
+    s.run(600.0);
+    s.press("#fold");
+    s.run(400.0);
+    let row = row_of(&s, all[0]);
+    let from = s.middle(row);
+    s.carries(from, (from.0 + 30.0, from.1 + 4.0));
+    s.run(200.0);
+    let to = s.middle(s.one(NEW));
+    moves(&mut s, to);
+    moves(&mut s, to);
+    lets_go(&mut s, to);
+    assert_eq!(s.window.nova.desk.thing(all[0]).unwrap().group.as_deref(), Some("New group"));
+    assert_eq!(s.all(".left.over #naming").len(), 1);
+}

@@ -1209,6 +1209,15 @@ impl Engine {
                 });
                 Outcome::Ok
             }
+            Act::Heads { .. } if self.old => no(NoCode::Invalid),
+            Act::Heads { id, heads } => {
+                self.change(id, |t| {
+                    if t.heads.as_ref().is_none_or(|it| it.at <= heads.at) {
+                        t.heads = Some(heads)
+                    }
+                });
+                Outcome::Ok
+            }
             Act::Board { .. } if self.old => no(NoCode::Invalid),
             Act::Board { id, board } => {
                 self.change(id, |t| {

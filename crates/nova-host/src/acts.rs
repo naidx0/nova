@@ -248,6 +248,11 @@ pub fn perform(
                 w.put_thing(Thing { panels: Some(panels.clone()), ..thing })?;
             }
         }
+        Act::Heads { id, .. } => {
+            if *id != nova {
+                return refuse(NoCode::Invalid, "Only Nova has this order.");
+            }
+        }
         Act::Board { id, board } => {
             if *id != nova {
                 return refuse(NoCode::Invalid, "Only Nova has this choice.");

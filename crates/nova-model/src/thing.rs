@@ -267,6 +267,10 @@ pub struct Thing {
     /// On Nova itself: in which order the person wants the panels of what is known. Nothing: as they come.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub panels: Option<Sorted>,
+    /// On Nova itself: in which order the person put the heads of the list of sessions, by their names. The empty one is
+    /// Default. Nothing: as they come. An older version loses it here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heads: Option<Sorted>,
     /// On Nova itself: whether the helpers of a session are shown as a board. Nothing: as a list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub board: Option<Board>,
@@ -647,6 +651,7 @@ impl Thing {
             tidied: false,
             by_itself: false,
             panels: None,
+            heads: None,
             board: None,
             unnamed: false,
             stays: false,

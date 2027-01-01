@@ -339,6 +339,9 @@ impl Desk {
         self.things().filter(|t| !t.kind.is_site() && t.group.as_deref() == Some(name)).map(|t| t.id).collect()
     }
 
+    /// The person puts this head before that one, or behind all that show. The empty name is Default.
+    pub fn put_head(&mut self, _name: &str, _before: Option<&str>) {}
+
     /// Opens a group, or folds it again.
     pub fn fold_group(&mut self, name: &str) {
         if !self.places.open.remove(name) {

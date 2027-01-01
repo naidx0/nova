@@ -28,6 +28,8 @@ mod card;
 pub mod change;
 pub mod edge;
 #[cfg(test)]
+mod heads_tests;
+#[cfg(test)]
 mod read_tests;
 #[cfg(test)]
 mod second_tests;
