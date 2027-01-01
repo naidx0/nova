@@ -86,8 +86,10 @@ impl Desk {
 
     /// The computers that could not be asked, in words. Of these only names and last lines are found.
     pub fn not_searched(&self) -> Option<String> {
-        let away = self.hosts.iter().filter(|h| h.reach == Reach::Away && h.id.is_some());
-        words::not_searched(&away.map(|h| &*h.called).collect::<Vec<_>>())
+        let gone = self.hosts.iter().filter(|h| h.reach == Reach::Away && h.id.is_some());
+        let (silent, away): (Vec<_>, Vec<_>) = gone.partition(|h| h.trouble == words::SILENT);
+        let called = |all: Vec<&crate::Host>| all.into_iter().map(|h| h.called.clone()).collect();
+        words::are_away(called(away), called(silent)).map(|it| words::not_searched(&it))
     }
 
     /// Asks a computer when it is here and has nothing else to look for.
@@ -396,5 +398,6 @@ impl Desk {
         }
         let new = self.new_tab(if page.file().is_some() { crate::Strip::Agent } else { crate::Strip::Browser });
         self.start_from(from, new, page, name);
+        self.places.stands_beside(View::Thing(new), View::Thing(from));
     }
 }

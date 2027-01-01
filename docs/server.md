@@ -51,6 +51,6 @@ An agent needs its own program and its own sign-in on that computer, as it does 
 
 **A newer Nova** is taken only when it is signed with our key. It waits until no session works. When it does not run, or dies early three times, the one before comes back.
 
-**When the computer goes down in the middle of work**, the session says that it was cut off. A message that was not sent yet asks you before it goes, so nothing is done twice.
+**When the power goes or Nova breaks down in the middle of work** and it is there again within an hour, each session goes on by itself, once. Its agent hears that it was cut off and which step had no answer yet, and looks what is done before it does that again, so nothing is done twice. What stood at a question to you stands there again and waits for your answer, and with several questions for all of them. A Stop ends all of that for good. When it takes longer than an hour, or Nova ends again in the same turn, the session says that it was cut off and rests, and its helpers rest with it. What you had written behind that turn still goes by itself. Only a message of which nobody knows whether it arrived asks you before it goes again. What you end yourself, with `nova stop` or a restart of the computer, is cut off the same way and rests.
 
 **What it takes.** The program is one file of 26 MB. At rest it has about 23 MB of memory, and as much with 200 sessions. The agents take what they take.

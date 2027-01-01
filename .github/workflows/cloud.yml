@@ -79,6 +79,8 @@ jobs:
             python window/tests/starts.py --help > /dev/null
             # Only git is started then, and no window is built: `Test: windows:start:--git <a commit before>`.
             if [[ "$ONLY" == --git\ * ]]; then python window/tests/starts_git.py ${ONLY#--git }; exit; fi
+            # And this one builds the tests of both windows: `Test: windows:start:--begins <a commit before>`.
+            if [[ "$ONLY" == --begins\ * ]]; then python window/tests/begins.py ${ONLY#--begins }; exit; fi
             build() { (cd window; cargo build --release --locked --features measure); cp window/target/release/nova-window.exe "$RUNNER_TEMP/$1.exe"; }
             read -r first more <<< "$ONLY" || true
             exes=(window/target/release/nova-window.exe)

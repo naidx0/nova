@@ -251,6 +251,7 @@ fn a_site_says_by_its_own_cookie_that_i_am_signed_in() {
         by: w.agent,
         want: Want::Run { program: "pause(8)".into(), folder: None },
         limit: Duration::from_secs(20),
+        alone: None,
     };
     let ended: Rc<RefCell<Option<End>>> = Rc::default();
     let into = ended.clone();
@@ -407,8 +408,12 @@ fn an_agent_has_my_sign_in_only_where_i_let_it_and_only_there() {
     // It comes there in the middle of its work: it stops at the door, and says how far it came.
     let theirs = |id| w.pages.leave(id, w.agent);
     theirs(its);
-    let asks =
-        |by, program: String| Ask { by, want: Want::Run { program, folder: None }, limit: Duration::from_secs(20) };
+    let asks = |by, program: String| Ask {
+        by,
+        want: Want::Run { program, folder: None },
+        limit: Duration::from_secs(20),
+        alone: None,
+    };
     let page = w.opens(ACCOUNT, &other);
     let second = Uuid::from_u128(77);
     let said: Rc<RefCell<Option<Answer>>> = Rc::default();

@@ -1,7 +1,7 @@
 //! What an agent did, in few words. And what keeps odd text from doing harm.
 
 use base64::Engine;
-use nova_model::{Changes, INKED, Ink, Rights, Step, StepState, Tool, files};
+use nova_model::{Changes, INKED, Ink, Proven, Rights, Step, StepState, Tool, files};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -107,6 +107,38 @@ pub fn talk_is_gone(why: &str) -> bool {
         || why.contains(" can't go on with an old talk.")
 }
 
+/// In `Start::resume` before the name of a session that Nova did not begin. Its program goes on in a copy, and until that has
+/// a name of its own the original stays marked so. An older Nova does not find such a session and leaves it alone.
+const COPY: &str = "fork:";
+
+/// To go on with a copy of this one.
+pub fn copy_of(original: &str) -> String {
+    format!("{COPY}{original}")
+}
+
+/// Which session is to be copied before anything is said in it.
+pub fn original(resume: &str) -> Option<&str> {
+    resume.strip_prefix(COPY)
+}
+
+/// Whether what its program calls the talk now is a copy. The name of the original is none, and neither is no name: what is
+/// said next would go into the session of somebody else.
+pub fn is_copy(original: &str, now: &str) -> bool {
+    !now.is_empty() && now != original
+}
+
+/// Said when it is none.
+pub fn no_copy(label: &str) -> String {
+    format!("{label}{NO_COPY} Nova stopped it, so that nothing goes into the original.")
+}
+
+const NO_COPY: &str = " made no copy of this session.";
+
+/// Whether that is why it ended.
+pub fn made_no_copy(why: &str) -> bool {
+    why.contains(NO_COPY)
+}
+
 /// Whether these words of a program say that there is no such talk, and nothing else. What it does not find can also be who
 /// is signed in.
 pub(crate) fn no_such_talk(said: &str, talk: &str) -> bool {
@@ -202,6 +234,11 @@ impl Folder {
         ways.extend(files::real(path).map(|path| slashes(&path.to_string_lossy())));
         ways.dedup();
         Self(ways)
+    }
+
+    /// As a log names it. It can be gone, or at another computer, so nobody looks for it.
+    pub fn recorded(path: &str) -> Self {
+        Self(vec![slashes(path)])
     }
 
     /// The path below the folder, or the whole path when it is somewhere else.
@@ -479,33 +516,225 @@ pub(crate) fn search(matches: &Value, files: &Value) -> Option<String> {
 }
 
 /// What came of a command. A number of tests in what it printed is its own only when it ran some: `tail` of an old log prints it too.
-pub(crate) fn ran(command: &str, output: &str, exit: Option<i64>) -> String {
+pub fn ran(command: &str, output: &str, exit: Option<i64>) -> String {
     match (tests(output).filter(|_| nova_model::runs_tests(command)), exit) {
-        (Some(tests), _) => tests,
+        (Some(Tests { failed: 0, passed: 0, none: true, .. }), _) => nova_model::NO_TESTS.into(),
+        (Some(Tests { failed: 0, passed, .. }), _) => format!("{passed} passed"),
+        (Some(Tests { failed, passed: 0, .. }), _) => format!("{failed} failed"),
+        (Some(Tests { failed, passed, .. }), _) => format!("{failed} failed, {passed} passed"),
         (None, Some(exit)) if exit != 0 => format!("exit {exit}"),
         _ => lines(output),
     }
 }
 
-/// `48 passed`, from the last line of a test run that says so. Cargo says it once per program, so those add up.
-fn tests(output: &str) -> Option<String> {
-    let mut sum: Option<(u64, u64)> = None;
-    for line in output.lines().filter(|line| line.contains("passed") || line.contains("failed")) {
-        let parts: Vec<&str> =
-            line.split(|char: char| !char.is_alphanumeric()).filter(|part| !part.is_empty()).collect();
-        let count = |what| parts.windows(2).find(|two| two[1] == what).and_then(|two| two[0].parse::<u64>().ok());
-        let (passed, failed) = match (count("passed"), count("failed")) {
-            (None, None) => continue,
-            (passed, failed) => (passed.unwrap_or(0), failed.unwrap_or(0)),
-        };
-        let before = sum.filter(|_| line.starts_with("test result:")).unwrap_or_default();
-        sum = Some((before.0 + passed, before.1 + failed));
+/// Whether what a command printed counts all of its tests, says that none failed, and holds nothing that speaks against it. That is
+/// all that one can go by when a `| tail` stands between the tests and how they ended.
+fn counts_all(output: &str) -> bool {
+    tests(output).is_some_and(|it| it.whole && it.failed == 0 && it.passed > 0)
+}
+
+/// What says that a command that is over went well. `known`: its agent says how it ended.
+pub fn proven(output: &str, known: bool) -> Proven {
+    match (counts_all(output), known) {
+        (true, _) => Proven::Count,
+        (_, true) => match tests(output) {
+            Some(it) if it.strange => Proven::Strange,
+            Some(it) if !it.clean => Proven::Unsure,
+            _ => Proven::Exit,
+        },
+        _ => Proven::Nothing,
     }
-    sum.map(|(passed, failed)| match failed {
-        0 => format!("{passed} passed"),
-        _ if passed == 0 => format!("{failed} failed"),
-        _ => format!("{failed} failed, {passed} passed"),
+}
+
+/// Whether this line says that something failed: "FAIL src/till.test.ts", "Error: no tax", "npm error code 1", "exit 1", and that
+/// a run fell short of something. No later count makes that good again. The name of a test stands behind a sign.
+fn speaks_against(line: &str) -> bool {
+    const BEGINS: [&str; 10] =
+        ["FAIL", "FAILED", "ERROR", "ERR!", "FATAL", "Failed!", "Killed", "Aborted", "ELIFECYCLE", "Traceback"];
+    const SAYS: [&str; 11] = [
+        " target failed",
+        " targets failed",
+        " did not run",
+        "not met",
+        ": *** ",
+        "not reached",
+        "does not meet",
+        "panicked at",
+        "core dumped",
+        "BUILD FAIL",
+        "Segmentation fault",
+    ];
+    let line = line.trim_start_matches(['=', '!', '-', ' ', '\t']);
+    let words: Vec<&str> = line.split_whitespace().take(12).collect();
+    let Some(first) = words.first() else { return false };
+    let next = words.get(1).copied().unwrap_or_default();
+    let low = first.to_lowercase();
+    // "Failures: 0"
+    let none = next.trim_end_matches([',', '.']) == "0";
+    let names =
+        low.ends_with(':') && ["error:", "err:", "fail", "fatal:", "interrupted:"].iter().any(|it| low.contains(it));
+    let begins = BEGINS.contains(first)
+        || names
+        || low.starts_with("error[")
+        || first.starts_with("ERR_")
+        || low == "error" && (next == "Command" || next.starts_with("TS"))
+        || *first == "npm" && ["ERR!", "error"].contains(&next)
+        || next == "interrupted";
+    begins && !none || SAYS.iter().any(|it| line.contains(it)) || ends_badly(line)
+}
+
+/// "exit 1", "EXIT: 2", "rc=1", "exited with code 101", "Command exited with non-zero status 1".
+fn ends_badly(line: &str) -> bool {
+    let low = line.to_lowercase();
+    let words: Vec<&str> = low.split(|c: char| !c.is_alphanumeric()).filter(|it| !it.is_empty()).collect();
+    let number = |it: &str| it.parse::<u32>().is_ok_and(|it| it != 0);
+    if let [name, code] = words[..]
+        && ["rc", "ec", "code", "status"].contains(&name)
+    {
+        return number(code);
+    }
+    words.iter().enumerate().filter(|it| ["exit", "exited", "exitcode"].contains(it.1)).any(|(at, _)| {
+        let more = words[at + 1..].iter().take(6);
+        more.copied()
+            .find(|it| !["with", "code", "non", "zero", "status", "is", "was"].contains(it))
+            .is_some_and(number)
     })
+}
+
+#[derive(Default)]
+struct Tests {
+    passed: u64,
+    /// With those that broke before they could fail, and those that took too long.
+    failed: u64,
+    whole: bool,
+    /// Its program says that there were none.
+    none: bool,
+    /// Nothing in all of it speaks against that.
+    clean: bool,
+    /// No program that is known here counted them.
+    strange: bool,
+}
+
+/// The numbers in a line that sums up: "3 passed, 1 error in 0.50s", "Tests:  2 failed, 46 passed, 48 total". And whether that is
+/// such a line at all, for the name of a test can have such words too.
+fn sums_up(line: &str) -> Option<(Option<u64>, Option<u64>)> {
+    const HEADS: [&str; 8] =
+        ["test result:", "Tests:", "Test Suites:", "Test Files ", "Tests ", "Summary [", "Errors ", "Cancelled "];
+    let line = line.trim_start();
+    let ruled = line.starts_with("==");
+    let line = line.trim_start_matches(['=', ' ']);
+    let head = HEADS.iter().any(|it| line.starts_with(it));
+    let words: Vec<&str> = line.split(|c: char| !c.is_alphanumeric()).filter(|it| !it.is_empty()).collect();
+    let number = |at: usize| words.get(at)?.parse::<u64>().ok();
+    // "in 0.12s", and not "in 3 files".
+    let took = words.last().and_then(|it| it.strip_suffix('s'));
+    let timed = took.is_some_and(|it| !it.is_empty() && it.bytes().all(|b| b.is_ascii_digit()));
+    let after = |at: usize| words.get(at + 1).copied().unwrap_or_default();
+    // It stands alone, or with other numbers and how long it took. "2 failed payments are shown" is a name.
+    let bare = |at: usize| {
+        words.get(at + 2).is_none_or(|it| it.starts_with(|c: char| c.is_ascii_digit()) || ["in", "out"].contains(it))
+    };
+    if !head && !(number(0).is_some() && bare(0) && !line.contains('%')) {
+        return None;
+    }
+    let (mut passed, mut failed) = (None, None);
+    for at in 0..words.len() {
+        let Some(n) = number(at) else { continue };
+        match (after(at), words.get(at + 2).copied().unwrap_or_default()) {
+            ("passed" | "passing", _) => passed = passed.or(Some(n)),
+            ("failed" | "failing", _) | ("timed", "out") => failed = Some(failed.unwrap_or(0) + n),
+            // Alone it can be what a compiler counts.
+            ("error" | "errors", next)
+                if ruled || head || passed.is_some() || failed.is_some() || next == "in" && timed =>
+            {
+                failed = Some(failed.unwrap_or(0) + n);
+            }
+            _ => {}
+        }
+    }
+    (passed.is_some() || failed.is_some()).then_some((passed, failed))
+}
+
+/// What a test run says of itself. Its last count counts, and Cargo has one for each program, so those add up. A failure that was
+/// counted once stays: of two that run one after the other, the second one does not know of the first.
+fn tests(output: &str) -> Option<Tests> {
+    let output = bare(output);
+    let lines = || output.lines().map(str::trim_end);
+    // "ok  	shop/pay	0.01s [no tests to run]", "?   	shop/pay	[no test files]"
+    let go = |it: &str| it.starts_with("ok  \t") || it.starts_with("?   \t");
+    let empty = |it: &str| {
+        let it = it.trim_start_matches(['=', ' ', '\t']);
+        go(it) && (it.ends_with("[no test files]") || it.ends_with("[no tests to run]"))
+            || [
+                "No tests found",
+                "Error: No tests found",
+                "No test files found",
+                "no tests ran",
+                "collected 0 items",
+                "error: no tests to run",
+            ]
+            .iter()
+            .any(|says| it.starts_with(says))
+    };
+    let mut all = Tests { none: lines().any(empty) && !lines().any(|it| go(it) && !empty(it)), ..Tests::default() };
+    // Which test files there were stands in a line of its own, over that of the tests.
+    let (mut counted, mut files, mut loose) = (false, false, None);
+    // The last word can be how it ended, alone: `echo $?`.
+    let last = lines().rfind(|it| !it.trim().is_empty()).and_then(|it| it.trim().parse::<u32>().ok());
+    let mut against = last.is_some_and(|it| it != 0);
+    for line in lines() {
+        let start = line.trim_start();
+        let Some((passed, failed)) = sums_up(line) else {
+            // "Error: No tests found" says how many there were, and how it ended says whether that is bad.
+            let bad = speaks_against(line) && !empty(line);
+            // Cargo begins with the next program, and its count is still to come.
+            if bad || start.starts_with("running ") && (start.ends_with(" test") || start.ends_with(" tests")) {
+                all.whole = false;
+                all.none = false;
+            }
+            against |= bad;
+            if line.contains("passed") || line.contains("failed") {
+                loose = in_passing(line).or(loose);
+            }
+            continue;
+        };
+        (counted, all.none) = (true, all.none && passed.unwrap_or(0) == 0);
+        let (cargo, was) = (start.starts_with("test result:"), all.failed);
+        if let Some(passed) = passed {
+            all.passed = if cargo { all.passed + passed } else { passed };
+        }
+        all.failed = match failed {
+            Some(more) if cargo => was + more,
+            Some(more) if more > 0 => more,
+            _ => was,
+        };
+        files |= start.starts_with("Test Suites:") || start.starts_with("Test Files ");
+        if passed.is_some() {
+            let timed = start.rsplit_once(" in ").is_some_and(|it| it.1.starts_with(|c: char| c.is_ascii_digit()));
+            all.whole = cargo
+                || timed
+                || start.starts_with("Summary [")
+                || files && (start.starts_with("Tests:") && start.contains(" total") || start.starts_with("Tests "));
+        }
+    }
+    all.whole &= !against;
+    all.clean = !against;
+    match loose {
+        Some((passed, failed)) if !counted => {
+            Some(Tests { passed, failed, clean: !against, strange: !against, ..Tests::default() })
+        }
+        _ => (counted || all.none).then_some(all),
+    }
+}
+
+/// Such a count in a line that says something else too: "Done: 40 passed, 2 failed".
+fn in_passing(line: &str) -> Option<(u64, u64)> {
+    let parts: Vec<&str> = line.split(|char: char| !char.is_alphanumeric()).filter(|part| !part.is_empty()).collect();
+    let count = |what| parts.windows(2).find(|two| two[1] == what).and_then(|two| two[0].parse::<u64>().ok());
+    match (count("passed"), count("failed")) {
+        (None, None) => None,
+        (passed, failed) => Some((passed.unwrap_or(0), failed.unwrap_or(0))),
+    }
 }
 
 pub(crate) fn sum(a: Changes, b: Changes) -> Changes {
@@ -1016,6 +1245,93 @@ mod tests {
         assert_eq!(ran("tail -5 old.log", log, Some(0)), "2 lines");
         assert_eq!(ran("grep -c failed old.log", log, Some(2)), "exit 2");
         assert_eq!(ran("npm test 2>&1 | tail -5", log, Some(0)), "1 failed, 3 passed");
+    }
+
+    /// Lines as these programs print them. "47 passed" under "1 failed" is not all of it.
+    #[test]
+    fn a_failure_that_was_counted_is_not_lost_under_a_later_count() {
+        for (program, out, says) in [
+            (
+                "playwright",
+                "  1 failed\n    [chromium] › till.spec.ts:9:1 › rounds ───\n  47 passed (12.3s)",
+                "1 failed, 47 passed",
+            ),
+            ("playwright", "  1 flaky\n  2 timed out\n  3 skipped\n  40 passed (31.0s)", "2 failed, 40 passed"),
+            (
+                "pytest",
+                "ERROR tests/till.py - ImportError: no tax\n==== 3 passed, 1 error in 0.50s ====",
+                "1 failed, 3 passed",
+            ),
+            ("pytest", "==== 1 failed, 8 passed, 2 warnings, 2 errors in 1.02s ====", "3 failed, 8 passed"),
+            ("pytest", "!!!! Interrupted: 1 error during collection !!!!\n==== 1 error in 0.12s ====", "1 failed"),
+            (
+                "vitest",
+                " Test Files  1 failed | 2 passed (3)\n      Tests  9 passed (9)\n   Duration  1.20s",
+                "1 failed, 9 passed",
+            ),
+            (
+                "vitest",
+                " Test Files  2 passed (2)\n      Tests  9 passed (9)\n     Errors  1 error",
+                "1 failed, 9 passed",
+            ),
+            (
+                "vitest",
+                " Test Files  1 failed | 1 passed (2)\n      Tests  2 failed | 7 passed (9)",
+                "2 failed, 7 passed",
+            ),
+            (
+                "jest",
+                "Test Suites: 1 failed, 2 passed, 3 total\nTests:       12 passed, 12 total",
+                "1 failed, 12 passed",
+            ),
+            ("mocha", "  12 passing (40ms)\n  2 failing\n\n  1) till rounds:", "2 failed, 12 passed"),
+            ("two", "Tests: 2 failed, 3 passed, 5 total\n\nTests: 9 passed, 9 total", "2 failed, 9 passed"),
+            (
+                "nextest",
+                "     Summary [   1.2s] 9 tests run: 7 passed, 1 failed, 1 timed out, 0 skipped",
+                "2 failed, 7 passed",
+            ),
+            (
+                "cargo",
+                "test result: FAILED. 7 passed; 1 failed; 0 ignored\n\ntest result: ok. 4 passed; 0 failed",
+                "1 failed, 11 passed",
+            ),
+        ] {
+            assert_eq!(ran("npm test", out, Some(0)), says, "{program}: {out}");
+        }
+        // pytest without its frame, and what others count.
+        assert_eq!(ran("pytest", "1 error in 0.12s", Some(1)), "1 failed");
+        for out in ["2 errors in 3 files", "✖ 3 problems (2 errors, 1 warning)", "1 error generated."] {
+            assert_eq!(ran("npm test", out, Some(1)), "exit 1", "{out}");
+        }
+        // The name of a test is no count.
+        let names =
+            " ✓ 2 failed payments are shown\n ✓ says 3 errors\n Test Files  1 passed (1)\n      Tests  2 passed (2)";
+        assert_eq!(ran("npx vitest run", names, Some(0)), "2 passed");
+    }
+
+    #[test]
+    fn where_no_test_was_found_that_is_said() {
+        for out in [
+            "?   \tshop\t[no test files]\n?   \tshop/till\t[no test files]",
+            "ok  \tshop\t0.01s [no tests to run]",
+            "No tests found, exiting with code 0",
+            "Error: No tests found",
+            "No test files found, exiting with code 0",
+            "collected 0 items\n\n==== no tests ran in 0.01s ====",
+        ] {
+            assert_eq!(ran("npm test", out, Some(0)), "no tests", "{out}");
+            assert_eq!(ran("cat old.log", out, Some(0)), lines(out), "{out}");
+        }
+        assert_eq!(
+            ran("go test ./...", "ok  \tshop\t0.01s\n?   \tshop/till\t[no test files]", Some(0)),
+            "2 lines",
+            "some ran"
+        );
+        assert_eq!(
+            ran("cargo test", "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 9 filtered out", Some(0)),
+            "0 passed"
+        );
     }
 
     #[test]

@@ -13,6 +13,20 @@ pub(crate) enum For {
     Other,
 }
 
+/// Whether tests run in it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Tests {
+    /// Surely none.
+    #[default]
+    None,
+    /// A script or a program that is not known: anything can run in it.
+    Unknown,
+    /// Its words name some. Which of them ran, and how they ended, its line does not say.
+    Named,
+    /// It runs tests, and whatever else it does is not what fails.
+    Sure,
+}
+
 /// What stands before a part, in the way of its shell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum After {
@@ -531,6 +545,12 @@ const PRINT_VALUES: [&str; 7] =
     ["FORCE_COLOR", "NO_COLOR", "CLICOLOR_FORCE", "CARGO_TERM_COLOR", "RUST_BACKTRACE", "RUST_LOG", "TERM"];
 const VALUES: [&str; 5] = ["CI", "NODE_ENV", "TZ", "LANG", "LC_ALL"];
 
+/// `uv run pytest`, `bundle exec rspec`.
+const BEGINS: [(&str, &str); 6] =
+    [("uv", "run"), ("poetry", "run"), ("pipenv", "run"), ("pdm", "run"), ("bundle", "exec"), ("pnpm", "exec")];
+/// They stand in the folder of a project and are the program that they are called after.
+const OF_THE_PROJECT: [(&str, &str); 2] = [("gradlew", "gradle"), ("mvnw", "mvn")];
+
 /// The name of a value that is set there: `CI=1`.
 fn value(word: &str) -> Option<&str> {
     let name = word.split_once('=')?.0;
@@ -546,6 +566,8 @@ fn program(words: &[String]) -> Option<(&str, &[String])> {
             Some(name) if PRINT_VALUES.contains(&name) || VALUES.contains(&name) => words = &words[1..],
             Some(_) => return None,
             None if ["env", "time", "bunx", "uvx"].contains(&&**first) => words = &words[1..],
+            // They begin another program with the packages of the project.
+            None if words.get(1).is_some_and(|it| BEGINS.contains(&(first, it))) => words = &words[2..],
             None if first == "npx" => {
                 words = &words[1..];
                 if words.first().is_some_and(|it| it == "-y" || it == "--yes") {
@@ -557,6 +579,9 @@ fn program(words: &[String]) -> Option<(&str, &[String])> {
     }
     let (first, mut rest) = words.split_first()?;
     let (folder, mut name) = first.rsplit_once('/').unwrap_or(("bin", first));
+    if let Some((_, own)) = OF_THE_PROJECT.iter().find(|it| it.0 == name) {
+        return Some((own, rest));
+    }
     // Anything can be called like one of these. Those that were installed lie in such a folder.
     if !["bin", ".bin"].contains(&folder.rsplit('/').next().unwrap_or_default()) {
         return None;
@@ -804,6 +829,256 @@ fn is_nothing(words: &[String]) -> bool {
     }
 }
 
+/// It only puts the lines of the code in order: `cargo fmt`.
+fn puts_in_order(words: &[String]) -> bool {
+    let words: Vec<&str> = words.iter().map(|it| &**it).collect();
+    matches!(
+        words[..],
+        ["cargo", "fmt"] | ["cargo", "fmt", "--all"] | ["go", "fmt", ..] | ["gofmt", "-w", _] | ["ruff", "format", ..]
+    )
+}
+
+/// These only look, write down, or carry files about.
+const LOOKS: [&str; 74] = [
+    "cat",
+    "ls",
+    "cd",
+    "pwd",
+    "echo",
+    "printf",
+    "sed",
+    "awk",
+    "head",
+    "tail",
+    "wc",
+    "sort",
+    "uniq",
+    "cut",
+    "tr",
+    "column",
+    "tree",
+    "stat",
+    "file",
+    "du",
+    "df",
+    "which",
+    "type",
+    "whereis",
+    "mkdir",
+    "rmdir",
+    "rm",
+    "mv",
+    "cp",
+    "ln",
+    "touch",
+    "chmod",
+    "chown",
+    "diff",
+    "cmp",
+    "patch",
+    "jq",
+    "yq",
+    "xxd",
+    "md5",
+    "md5sum",
+    "shasum",
+    "sha256sum",
+    "date",
+    "sleep",
+    "true",
+    "false",
+    "test",
+    "[",
+    "[[",
+    "export",
+    "set",
+    "unset",
+    "ps",
+    "kill",
+    "lsof",
+    "curl",
+    "wget",
+    "open",
+    "tar",
+    "zip",
+    "unzip",
+    "gzip",
+    "basename",
+    "dirname",
+    "realpath",
+    "readlink",
+    "tee",
+    "uname",
+    "whoami",
+    "id",
+    "clear",
+    "gh",
+    "less",
+];
+/// They look through the code or put its lines in order, and run none of it.
+const READS_CODE: [&str; 13] = [
+    "rustfmt",
+    "prettier",
+    "eslint",
+    "tsc",
+    "biome",
+    "black",
+    "ruff",
+    "isort",
+    "gofmt",
+    "mypy",
+    "pyright",
+    "oxlint",
+    "shellcheck",
+];
+/// What a project calls such a thing among its scripts, up to the first ":".
+const QUIET_SCRIPTS: [&str; 17] = [
+    "build",
+    "lint",
+    "format",
+    "fmt",
+    "bench",
+    "benchmark",
+    "dev",
+    "start",
+    "serve",
+    "preview",
+    "watch",
+    "typecheck",
+    "types",
+    "tsc",
+    "clean",
+    "docs",
+    "storybook",
+];
+const CARGO_QUIET: [&str; 15] = [
+    "fmt", "clippy", "check", "bench", "build", "doc", "add", "remove", "tree", "metadata", "update", "clean", "fix",
+    "install", "fetch",
+];
+/// Programs that run tests and do not say so in their name.
+const RUNNERS: [&str; 31] = [
+    "ci",
+    "e2e",
+    "cypress",
+    "rspec",
+    "pytest",
+    "jest",
+    "vitest",
+    "mocha",
+    "playwright",
+    "phpunit",
+    "pest",
+    "ctest",
+    "tox",
+    "nox",
+    "karma",
+    "ava",
+    "tap",
+    "minitest",
+    "behave",
+    "cucumber",
+    "detox",
+    "maestro",
+    "bats",
+    "nextest",
+    "junit",
+    "unittest",
+    "doctest",
+    "jasmine",
+    "wdio",
+    "nightwatch",
+    "pre-commit",
+];
+/// What stands around commands in a script.
+const AROUND: [&str; 16] = [
+    "then", "do", "else", "elif", "if", "while", "until", "!", "{", "sudo", "nohup", "exec", "command", "env", "time",
+    "npx",
+];
+
+/// Its words name tests: `test:e2e`, `testDebugUnitTest`, `run-tests.sh`.
+pub(crate) fn names_tests(words: &[String]) -> bool {
+    words.iter().any(|word| {
+        let low = word.to_lowercase();
+        let has = |it: &str| {
+            ["test", "spec", "check", "verif"].iter().any(|word| it.starts_with(word)) || RUNNERS.contains(&it)
+        };
+        RUNNERS.contains(&&*low) || low.split(|c: char| !c.is_alphanumeric()).any(has)
+    })
+}
+
+/// Whether one command of all that stand there runs tests.
+fn does(words: &[String]) -> Tests {
+    let mut words = words;
+    while words.first().is_some_and(|it| value(it).is_some() || AROUND.contains(&&**it)) {
+        words = &words[1..];
+    }
+    let Some(first) = words.first() else { return Tests::None };
+    if ["for", "case", "in", "done", "fi", "esac", "}", "]", "]]", "&"].contains(&&**first) {
+        return Tests::None;
+    }
+    let named = || if names_tests(words) { Tests::Named } else { Tests::Unknown };
+    if let Some((name, rest)) = program(words) {
+        let goal = |of: &[&str]| rest.iter().any(|it| of.contains(&it.rsplit(':').next().unwrap_or(it)));
+        match (name, of_program(name, rest).map(|it| it.what)) {
+            (_, Some(For::Tests)) => return Tests::Named,
+            // Their build runs the tests too, when there are some.
+            ("gradle" | "mvn", _) => {
+                let tests = goal(&["build", "check", "package", "install", "verify", "assemble"]) || names_tests(rest);
+                return if tests { Tests::Named } else { Tests::Unknown };
+            }
+            ("make" | "docker", Some(For::Build)) => return Tests::Unknown,
+            (_, Some(For::Build | For::Packages | For::Search | For::Git)) => return Tests::None,
+            _ => {}
+        }
+    }
+    let name = first.rsplit(['/', '\\']).next().unwrap_or(first);
+    let name = name.strip_suffix(".exe").unwrap_or(name);
+    let sub = words.get(1).map_or("", |it| &**it);
+    match name {
+        "find" | "fd" if words.iter().any(|it| it.starts_with("-exec") || it == "-x") => named(),
+        "find" | "fd" | "rg" | "grep" | "egrep" | "fgrep" | "ag" | "git" => Tests::None,
+        "cargo" if CARGO_QUIET.contains(&sub) => Tests::None,
+        "npm" | "pnpm" | "yarn" | "bun" => {
+            let script = words[1..].iter().find(|it| !it.starts_with('-') && *it != "run" && *it != "run-script");
+            let part = script.map_or("", |it| it.split([':', '.']).next().unwrap_or(it));
+            if QUIET_SCRIPTS.contains(&part) && !names_tests(script.map_or(&[], std::slice::from_ref)) {
+                return Tests::None;
+            }
+            named()
+        }
+        _ if READS_CODE.contains(&name) => Tests::None,
+        _ if LOOKS.contains(&name) => Tests::None,
+        _ => named(),
+    }
+}
+
+/// The commands in something that `parts_of` does not follow: loops, texts that are handed on, values from elsewhere. Rather one
+/// too many, which nobody knows then, than one that is not seen.
+fn roughly(command: &str) -> Vec<Vec<String>> {
+    let (mut all, mut ends) = (vec![], None::<String>);
+    for line in command.lines() {
+        if let Some(end) = &ends {
+            if line.trim() == end {
+                ends = None;
+            }
+            continue;
+        }
+        if let Some((_, rest)) = line.split_once("<<").filter(|it| !it.1.starts_with('<')) {
+            let word = rest.trim_start_matches(['-', ' ', '\'', '"', '\\', '~']);
+            let word: String = word.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+            ends = Some(word).filter(|it| !it.is_empty());
+        }
+        for part in line.replace("$(", ";").split([';', '|', '&', '(', ')', '`']) {
+            let words = part.split_whitespace().map(|it| it.trim_matches(['\'', '"']).to_owned());
+            let words: Vec<_> = words.filter(|it| !it.is_empty() && !it.starts_with(['>', '<', '#'])).collect();
+            if !words.is_empty() {
+                all.push(words);
+            }
+        }
+    }
+    all
+}
+
 /// What it is for. All parts of it are for the same, or nobody can say it in a word.
 fn of(parts: &[(After, Pipe)]) -> For {
     let one = |(after, pipe): &(After, Pipe)| {
@@ -817,7 +1092,10 @@ fn of(parts: &[(After, Pipe)]) -> For {
             () => Some(program(first).and_then(|it| of_program(it.0, it.1)).map_or(For::Other, |it| it.what)),
         }
     };
-    let mut all = parts.iter().filter_map(one);
+    // Who puts its lines in order before the tests still runs the tests.
+    let from = parts.iter().position(|it| one(it) == Some(For::Tests)).unwrap_or(0);
+    let orders = |(at, it): &(usize, &(After, Pipe))| *at < from && it.1.len() == 1 && puts_in_order(&it.1[0]);
+    let mut all = parts.iter().enumerate().filter(|it| !orders(it)).filter_map(|it| one(it.1));
     let first = all.next().unwrap_or(For::Other);
     if all.all(|it| it == first) { first } else { For::Other }
 }
@@ -879,11 +1157,199 @@ pub(crate) struct Read {
     pub stands: Option<String>,
     /// It goes to other places than that, or nobody knows where it goes.
     pub goes: bool,
+    pub tests: Tests,
+    /// What it prints does not say how all of it went either: lines were picked out of it, its beginning alone is there, or it
+    /// went on after tests that failed.
+    pub blind: bool,
+    /// `does` without what stands around its tests.
+    pub tries: String,
+    /// It says itself that it does this in another folder: `cd ../other && npm test`, `npm --prefix ../other test`.
+    pub elsewhere: bool,
+    /// It reads, searches, or lets git show or keep what is there. Nothing that tests see is another one after it.
+    pub looks: bool,
+    /// The same, with checks among them that write nothing into the sources: `cargo clippy`, `tsc`. The settings of a project can
+    /// let them do so all the same.
+    pub checks: bool,
+}
+
+/// How each of these does it, and whether it needs what came before.
+fn says_what(parts: &[&(After, Pipe)]) -> String {
+    let mut does = String::new();
+    for (after, pipe) in parts {
+        does += match after {
+            After::Well => "\u{1}&&",
+            After::Wrong => "\u{1}||",
+            After::Any => "\u{1};",
+        };
+        for (at, command) in pipe.iter().enumerate().filter(|it| it.0 == 0 || !shows(it.1)) {
+            does += if at == 0 { "" } else { "\u{1}|" };
+            for word in bare(command) {
+                does += "\u{2}";
+                does += word;
+            }
+        }
+    }
+    does
+}
+
+/// The end of what tests print says how all of them went. No other piece of it does.
+fn is_blind(parts: &[(After, Pipe)]) -> bool {
+    let tests = |it: &&(After, Pipe)| all_do(&it.1) != Tests::None;
+    let picks = |it: &(After, Pipe)| it.1.iter().skip(1).any(|it| !["tail", "cat"].contains(&&*it[0]));
+    let goes_on = |it: &String| ["--no-fail-fast", "--keep-going", "--no-bail", "--workspaces"].contains(&&**it);
+    let cut = |it: &(After, Pipe)| it.1.len() > 1 && it.1[0].iter().any(goes_on);
+    // A script can begin many of them, one after the other, and nobody sees whether the ends of all are there.
+    let all_there = |it: &(After, Pipe)| it.1.iter().skip(1).all(|it| it[0] == "cat");
+    parts.iter().any(|it| picks(it) || cut(it) || is_script(&it.1[0]) && !all_there(it))
+        // One that failed does not hold the next one back.
+        || parts.iter().filter(tests).skip(1).any(|it| it.0 != After::Well)
+        // A pipe hides how the first of two ended, and with that the next one begins all the same.
+        || parts.iter().filter(tests).rev().skip(1).any(|it| it.1.len() > 1)
+}
+
+/// What a project calls its tests, and what goes through all of its parts. All others here run the tests themselves.
+fn is_script(words: &[String]) -> bool {
+    program(words).is_some_and(|(name, rest)| match name {
+        "npm" | "pnpm" | "yarn" | "make" | "mvn" | "gradle" | "docker" => true,
+        "bun" => rest.first().is_some_and(|it| it == "run"),
+        _ => false,
+    })
+}
+
+/// Whether one command only looks at what is there, or puts it into git as it is.
+fn only_looks(words: &[String]) -> bool {
+    const NAMES: [&str; 25] = [
+        "ls",
+        "pwd",
+        "which",
+        "whereis",
+        "true",
+        "test",
+        "[",
+        "stat",
+        "du",
+        "df",
+        "basename",
+        "dirname",
+        "realpath",
+        "readlink",
+        "uname",
+        "whoami",
+        "diff",
+        "cmp",
+        "nl",
+        "dir",
+        "type",
+        "get-content",
+        "get-childitem",
+        "select-string",
+        "test-path",
+    ];
+    if is_nothing(words) || shows(words) {
+        return true;
+    }
+    let Some((name, rest)) = program(words) else { return false };
+    let known = || of_program(name, rest).map(|it| it.what);
+    match name {
+        "git" => {
+            const SHOW: [&str; 8] = ["status", "diff", "log", "show", "blame", "rev-parse", "add", "commit"];
+            let own = if rest.first().is_some_and(|it| it == "-C") { 2 } else { 0 };
+            let sub = rest.iter().skip(own).find(|it| *it != "--no-pager");
+            sub.is_some_and(|it| SHOW.contains(&&**it)) && known() == Some(For::Git)
+        }
+        "find" => {
+            const DOES: [&str; 4] = ["-exec", "-ok", "-delete", "-f"];
+            // "-fprint", "-fls". What only follows links or asks for the kind of a system is not used here.
+            !rest.iter().any(|it| DOES.iter().any(|does| it.starts_with(does)))
+        }
+        "gh" => {
+            const SHOWS: [&str; 5] = ["view", "list", "status", "diff", "checks"];
+            rest.get(1).is_some_and(|it| SHOWS.contains(&&**it))
+        }
+        _ => NAMES.contains(&&*name.to_lowercase()) || known() == Some(For::Search),
+    }
+}
+
+/// Programs that check the sources: what they are called with, what has to stand there too, and with which beginnings of a word
+/// they write, take other settings or run something else.
+const CHECKS: [(&str, &str, &[&str], &[&str]); 13] = [
+    ("cargo", "check", &[], &["--fix", "--config"]),
+    ("cargo", "build", &[], &["--fix", "--config"]),
+    ("cargo", "clippy", &[], &["--fix", "--config"]),
+    ("cargo", "fmt", &["--check"], &["--emit", "--config"]),
+    ("tsc", "", &[], &["--init", "--build", "-b", "--out", "--declarationdir", "--generate"]),
+    ("eslint", "", &[], &["--fix", "--init", "-o", "--output"]),
+    ("biome", "check", &[], &["--fix", "--write", "--apply"]),
+    ("ruff", "check", &[], &["--fix", "--config", "--add-noqa", "-o", "--output-file"]),
+    ("prettier", "", &["--check", "-c"], &["--write", "-w", "-cw"]),
+    ("mypy", "", &[], &["--install", "--junit"]),
+    ("pyright", "", &[], &["--createstub", "--writebaseline"]),
+    ("go", "build", &[], &["-mod", "--mod", "-toolexec", "--toolexec", "-o", "--o"]),
+    ("go", "vet", &[], &["-mod", "--mod", "-fix", "--fix", "-vettool", "--vettool", "-toolexec", "--toolexec"]),
+];
+
+/// Only when the program itself stands there: what `npm run lint` begins nobody knows.
+fn only_checks(words: &[String]) -> bool {
+    let Some((name, rest)) = program(words) else { return false };
+    let rest = if name == "cargo" && rest.first().is_some_and(|it| it.starts_with('+')) { &rest[1..] } else { rest };
+    CHECKS.iter().any(|(its, sub, needs, writes)| {
+        // Some of them read their flags however they are written.
+        let writes = |it: &String| writes.iter().any(|flag| it.to_lowercase().starts_with(flag));
+        *its == name
+            && (sub.is_empty() || rest.first().is_some_and(|it| it == sub))
+            && (needs.is_empty() || rest.iter().any(|it| needs.contains(&&**it)))
+            && !rest.iter().any(writes)
+    })
+}
+
+fn all_look(parts: &[(After, Pipe)], or: fn(&[String]) -> bool) -> bool {
+    parts.iter().all(|it| (only_looks(&it.1[0]) || or(&it.1[0])) && it.1[1..].iter().all(|it| shows(it)))
+}
+
+/// One of its words says another place than that where it stands.
+fn says_a_place(words: &[String]) -> bool {
+    const TAKES: [&str; 9] =
+        ["-C", "--prefix", "--cwd", "--dir", "--manifest-path", "--rootdir", "--rootDir", "--root", "--package-path"];
+    words.iter().any(|it| {
+        let (name, value) = it.split_once('=').unwrap_or((it, ""));
+        TAKES.contains(&name) || it.starts_with("..") && !it.starts_with("...") || value.starts_with("..")
+    })
 }
 
 /// One that starts at the top: every shell gets there from anywhere.
 pub(crate) fn is_whole(folder: &str) -> bool {
     folder.starts_with(['/', '~', '\\']) || folder.as_bytes().get(1) == Some(&b':')
+}
+
+fn all_do(commands: &[Vec<String>]) -> Tests {
+    commands.iter().map(|it| does(it)).max().unwrap_or_default()
+}
+
+/// Whether the second one tries no more than the first: the same, or a part of it, which is said with more words after it.
+pub(crate) fn tries_all(whole: &Read, part: &Read) -> bool {
+    /// With these it tries others, or tries them in another way.
+    const OTHERS: [&str; 15] = [
+        "ignored",
+        "features",
+        "workspace",
+        "--all",
+        "config",
+        "project",
+        "release",
+        "profile",
+        "--prefix",
+        "--cwd",
+        "...",
+        "--target",
+        "--env",
+        "--mode",
+        "--dir",
+    ];
+    let Some(more) = part.tries.strip_prefix(&whole.tries) else { return false };
+    let other = |it: &str| OTHERS.iter().any(|word| it.contains(word)) || ["-c", "-C", "-w", "-m", "-r"].contains(&it);
+    // Another command after it is no part of it.
+    let words = more.starts_with('\u{2}') && !more.contains('\u{1}');
+    more.is_empty() || whole.what == For::Tests && words && !more.split('\u{2}').any(other)
 }
 
 pub(crate) fn read(command: &str) -> Read {
@@ -899,23 +1365,16 @@ pub(crate) fn read(command: &str) -> Read {
             hides: command.contains(['|', ';', '\n', '&']),
             stands: None,
             goes: !alone && command.split(|c: char| c.is_whitespace() || ";&|(){}".contains(c)).any(word),
+            tests: all_do(&roughly(command)),
+            blind: true,
+            tries: command.into(),
+            elsewhere: false,
+            looks: false,
+            checks: false,
         };
     };
-    let mut does = String::new();
-    for (after, pipe) in &parts {
-        does += match after {
-            After::Well => "\u{1}&&",
-            After::Wrong => "\u{1}||",
-            After::Any => "\u{1};",
-        };
-        for (at, command) in pipe.iter().enumerate().filter(|it| it.0 == 0 || !shows(it.1)) {
-            does += if at == 0 { "" } else { "\u{1}|" };
-            for word in bare(command) {
-                does += "\u{2}";
-                does += word;
-            }
-        }
-    }
+    let what = named(command, &parts);
+    let tests = all_do(&parts.iter().flat_map(|it| it.1.iter().cloned()).collect::<Vec<_>>());
     let hides = parts.iter().any(|it| it.1.len() > 1) || parts.iter().skip(1).any(|it| it.0 != After::Well);
     // In a pipe each part has a shell of its own.
     let moves = |it: &(After, Pipe)| it.1.len() == 1 && goes(&it.1[0]);
@@ -925,7 +1384,28 @@ pub(crate) fn read(command: &str) -> Read {
         _ => None,
     });
     let many = parts.iter().filter(|it| moves(it)).count();
-    Read { what: named(command, &parts), does, hides, goes: many > usize::from(stands.is_some()), stands }
+    let stood = first.filter(|_| stands.is_some());
+    let tried = |(at, it): &(usize, &(After, Pipe))| {
+        Some(*at) != stood && (moves(it) || !is_nothing(&it.1[0]) && !puts_in_order(&it.1[0]))
+    };
+    let tries: Vec<_> = parts.iter().enumerate().filter(tried).map(|it| it.1).collect();
+    // A "\\" ends no word in every shell. It only looks where all of them read it so.
+    let other = command.contains('\\').then(|| parts_of(command, true));
+    let looks = |or| all_look(&parts, or) && other.iter().all(|it| it.as_ref().is_some_and(|it| all_look(it, or)));
+    Read {
+        what,
+        looks: looks(|_| false),
+        checks: looks(only_checks),
+        elsewhere: first.is_some() || parts.iter().any(|it| moves(it) || says_a_place(&it.1[0])),
+        does: says_what(&parts.iter().collect::<Vec<_>>()),
+        hides,
+        goes: many > usize::from(stands.is_some()),
+        stands,
+        tests: if what == For::Tests { Tests::Sure } else { tests },
+        blind: is_blind(&parts),
+        // What stands before the first of them is no part of it.
+        tries: says_what(&tries).trim_start_matches(['\u{1}', '&', '|', ';']).into(),
+    }
 }
 
 /// Where it ends with 1 that says only that there was nothing to find: whatever could end so searches. How a pipe ends is how

@@ -26,7 +26,7 @@ use std::{
 use tokio::time::timeout;
 use uuid::Uuid;
 
-const LABEL: &str = "OMP";
+pub(super) const LABEL: &str = "OMP";
 
 /// Everything it may tell that is used here.
 const EVENTS: [&str; 12] = [
@@ -1357,9 +1357,12 @@ fn came(name: &str, input: &Value, result: &Value, failed: bool, desk: &Desk) ->
         _ => CallState::Done,
     };
     let changes = (tool == Tool::Write && !failed).then(|| changes(name, input, details)).flatten();
-    let inked = if tool == Tool::Run { words::inked(printed) } else { vec![] };
+    let (inked, proven) = match tool {
+        Tool::Run => (words::inked(printed), words::proven(printed, true)),
+        _ => Default::default(),
+    };
     let holds = holds(name, input);
-    Call { out, inked, tool, target, why: why(input), result, state, changes, saw, holds, ..Call::default() }
+    Call { out, inked, tool, target, why: why(input), result, state, changes, saw, holds, proven, ..Call::default() }
 }
 
 /// Where its model writes what a step is for. It takes that out of what the tool gets.
@@ -1426,7 +1429,7 @@ fn silent(name: &str) -> bool {
 }
 
 /// The tool, and what it was used on.
-fn what(name: &str, input: &Value, desk: &Desk) -> (Tool, String) {
+pub(super) fn what(name: &str, input: &Value, desk: &Desk) -> (Tool, String) {
     let first = |names: &[&str]| words::one_line(names.iter().find_map(|name| input[name].as_str()).unwrap_or(""), 200);
     let path = text(&input["path"]);
     match name {

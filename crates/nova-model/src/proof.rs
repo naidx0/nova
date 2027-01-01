@@ -8,7 +8,7 @@ use std::collections::HashMap;
 /// So many numbers at most, the largest change first.
 pub const MOST: usize = 4;
 /// The clock of the files and that of the engine are not quite the same one.
-const CLOCKS: Ms = 100;
+pub const CLOCKS: Ms = 100;
 
 /// A number that the same command printed before the first change and after the last one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +62,16 @@ pub fn is_code(path: &str) -> bool {
     ];
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_lowercase();
     NAMES.contains(&&*name) || name.rsplit_once('.').is_some_and(|(_, end)| ENDS.contains(&end))
+}
+
+/// Whether this file is only for people to read, so that no test sees it: a `.md`, a text among the documents, the licence.
+pub fn is_reading(path: &str) -> bool {
+    let low = path.to_lowercase();
+    let mut parts = low.rsplit(['/', '\\']);
+    let name = parts.next().unwrap_or_default();
+    name.ends_with(".md")
+        || name.ends_with(".txt") && parts.any(|it| ["doc", "docs"].contains(&it))
+        || ["license", "licence"].contains(&name.strip_suffix(".txt").unwrap_or(name))
 }
 
 /// "3 files": of a patch of several Codex says only how many they were.
@@ -123,6 +133,77 @@ pub fn is_last(run: &Item, last: Option<u64>, ended: &Ended) -> bool {
     last.is_none_or(|last| last < run.n) && ended.changed_at.is_none_or(|at| at <= end + CLOCKS)
 }
 
+/// These test, build, install or look through the code, by the names of the programs and of what a project calls such a script.
+const MAKES: [&str; 45] = [
+    "build",
+    "install",
+    "compile",
+    "compileall",
+    "check",
+    "clippy",
+    "lint",
+    "ci",
+    "add",
+    "e2e",
+    "tsc",
+    "webpack",
+    "vite",
+    "rollup",
+    "esbuild",
+    "gradle",
+    "gradlew",
+    "mvn",
+    "mvnw",
+    "ninja",
+    "cmake",
+    "ctest",
+    "xcodebuild",
+    "jest",
+    "mocha",
+    "playwright",
+    "cypress",
+    "phpunit",
+    "tox",
+    "nox",
+    "nextest",
+    "karma",
+    "ava",
+    "verify",
+    "package",
+    "assemble",
+    "sync",
+    "restore",
+    "publish",
+    "pack",
+    "eslint",
+    "prettier",
+    "ruff",
+    "mypy",
+    "turbo",
+];
+
+/// Whether something in this command tests, builds or brings in packages. The times and the sizes that it prints are its own
+/// then, and no number of the work.
+pub fn makes(command: &str) -> bool {
+    command.split([';', '|', '&', '(', ')', '\n']).any(|part| {
+        // Without the folders in a path, for one of them can be called "build".
+        let words = part.split_whitespace().take(6).filter(|it| !it.starts_with('-') && !it.contains('='));
+        let words: Vec<_> = words.map(|it| it.rsplit(['/', '\\']).next().unwrap_or(it).to_lowercase()).collect();
+        let begins = |all: &[&str]| {
+            let pieces = |it: &String| {
+                it.split(|c: char| !c.is_alphanumeric()).any(|it| all.iter().any(|word| it.starts_with(word)))
+            };
+            words.iter().any(pieces)
+        };
+        let named = |it: &String| it.split(|c: char| !c.is_alphanumeric()).any(|it| MAKES.contains(&it));
+        !begins(&["bench"])
+            && (begins(&["test", "spec", "pytest", "vitest", "rspec", "unittest"])
+                || part.contains("--test")
+                || words.iter().any(named)
+                || words.first().is_some_and(|it| it == "make"))
+    })
+}
+
 /// What the same command measured before the first change of this turn and after its last one. `items`: all of the turn that
 /// `ended` ends, in any order.
 pub fn measured<'a>(items: impl Iterator<Item = &'a Item>, ended: &Ended) -> Vec<Measured> {
@@ -145,7 +226,9 @@ pub fn measured<'a>(items: impl Iterator<Item = &'a Item>, ended: &Ended) -> Vec
     for run in runs {
         let Body::Call(call) = &run.body else { continue };
         let key = (call.target.trim(), &*call.at);
-        if call.state != CallState::Done || call.behind || key.0.is_empty() {
+        // What came of it, or what it printed, can say that it ran tests, whatever it is called.
+        let tested = call.result == crate::NO_TESTS || counts(call);
+        if call.state != CallState::Done || call.behind || key.0.is_empty() || tested || makes(key.0) {
             continue;
         }
         if run.n < first {
@@ -297,13 +380,17 @@ struct Said {
     name: String,
 }
 
+/// A script can have started tests, and then only its output says so.
+fn counts(call: &Call) -> bool {
+    [&call.result, &call.out].iter().any(|it| crate::counts_tests(it))
+}
+
 /// The lines of both that are the same but for one number with its unit. A line that stands there twice says nothing of which is
 /// which.
 fn differ(was: &Item, now: &Item) -> Vec<Measured> {
     let (Body::Call(a), Body::Call(b)) = (&was.body, &now.body) else { return vec![] };
     let read = |call: &Call| {
-        // A script can have started them, and then only the output says so.
-        let tests = [&call.result, &call.out].iter().any(|it| crate::counts_tests(it));
+        let tests = counts(call);
         let mut all: Vec<Said> = vec![];
         for line in call.out.lines().filter(|it| !is_own_clock(it, tests)) {
             // Tables have as much air before a number as it leaves.
@@ -443,6 +530,41 @@ mod tests {
             ["Time 3.2 to 1.1 s"],
             "of a program that runs no tests it is one"
         );
+    }
+
+    /// The times of its files and of its steps are those of the program, however it writes them.
+    #[test]
+    fn what_tests_builds_or_installs_measures_nothing_of_the_work() {
+        let of = |command: &str, before: &str, after: &str| {
+            says(&[ran(1, command, before), wrote(2, "pay.ts"), ran(3, command, after)], &Ended::default())
+        };
+        for (command, line) in [
+            ("npx vitest run", " ✓ src/till.test.ts (4 tests) # ms"),
+            ("npm test", "PASS src/till.test.ts (# ms)"),
+            ("go test ./...", "ok  \tshop/till\t#s"),
+            ("npm run test:e2e", "till # ms"),
+            ("uv run pytest --durations=3", "#s call tests/till.py::test_week"),
+            ("cd web && npm run build", "dist/till.js # kB"),
+            ("npm ci", "added 9 packages in # s"),
+            ("./gradlew build", "till # ms"),
+            ("cargo build --timings", "till # s"),
+            ("npm run bench && npm test", "till # ms"),
+        ] {
+            let line = |n: &str| line.replace('#', n);
+            assert_eq!(of(command, &line("12"), &line("15")), [""; 0], "{command}");
+        }
+        // What came of it says that it ran tests, whatever its name is.
+        let run = |n, ms: u32| {
+            let mut it = ran(n, "./all.sh", &format!("till {ms} ms"));
+            if let Body::Call(call) = &mut it.body {
+                call.result = "48 passed".into();
+            }
+            it
+        };
+        assert_eq!(says(&[run(1, 12), wrote(2, "pay.ts"), run(3, 15)], &Ended::default()), [""; 0]);
+        for command in ["npm run bench", "cargo bench", "python3 week.py", "go run ./cmd/week", "make bench"] {
+            assert_eq!(of(command, "week 12 ms", "week 15 ms"), ["week 12 to 15 ms"], "{command}");
+        }
     }
 
     #[test]

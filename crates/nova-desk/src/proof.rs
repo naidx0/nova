@@ -5,13 +5,14 @@
 use crate::{
     File,
     chat::{Chat, Made, Part, RowId},
-    command::For,
+    command::{self, For},
     deeds, words,
 };
 use nova_model::{
-    Body, Call, CallState, Ended, Item, Ms, Tool, plugs,
+    Body, Call, CallState, Ended, Item, Ms, NO_TESTS, Proven, Tool, plugs,
     proof::{self, Measured, each_file, is_code, is_several},
 };
+use std::cell::LazyCell;
 
 /// So many names of tests, and so many files, stand there by themselves.
 const NAMES: usize = 8;
@@ -44,6 +45,25 @@ pub enum Stand {
     Unsaid,
     /// Code changed, and none ran.
     Never,
+}
+
+/// A command with tests in it that went well.
+struct Well<'a> {
+    item: &'a Item,
+    read: command::Read,
+}
+
+/// How one run of tests ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum How {
+    Bad,
+    Good,
+    /// It is over, and nobody knows how it went.
+    Unsaid,
+    /// It was cut off, or runs on.
+    Unended,
+    /// There was no test in it.
+    Empty,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -197,20 +217,81 @@ impl Chat {
         })
     }
 
-    /// How the tests stand, and the run that says so. Nothing where nobody can know whether any ran.
+    /// How this run of tests ended. Nothing for all else, and for one that was not allowed.
+    fn how(&self, item: &Item) -> Option<How> {
+        let known = self.kept.get(item);
+        let call = call(item).filter(|it| known.what == For::Tests && it.state != CallState::Refused)?;
+        let empty = call.result == NO_TESTS || call.state == CallState::Done && call.result == "0 passed";
+        Some(match call.state {
+            CallState::Running | CallState::CutOff => How::Unended,
+            _ if empty => {
+                if known.hides {
+                    How::Unsaid
+                } else {
+                    How::Empty
+                }
+            }
+            _ if crate::story::failed(item) => How::Bad,
+            _ if known.proves => How::Good,
+            _ => How::Unsaid,
+        })
+    }
+
+    /// Whether this one, which went well, tried in the same place all that the other one tried.
+    fn covers(&self, good: &Well, other: &Item, tries: &command::Read) -> bool {
+        let between = good.item.n.min(other.n)..good.item.n.max(other.n);
+        command::tries_all(&good.read, tries)
+            && call(good.item).zip(call(other)).is_some_and(|(a, b)| a.at == b.at)
+            && self.kept.is_same_place(good.item, other, between.filter_map(|n| self.at(n)))
+    }
+
+    /// All in the turn that ends here that ran tests and went well, the newest first.
+    fn well<'a>(&'a self, end: &'a Item) -> Vec<Well<'a>> {
+        let well = |i: &&Item| {
+            let known = self.kept.get(i);
+            known.proves && known.tests != command::Tests::None && self.how(i) != Some(How::Empty)
+        };
+        let read = |item: &'a Item| Some(Well { item, read: command::read(&call(item)?.target) });
+        self.before(end.n).filter(well).filter_map(read).collect()
+    }
+
+    /// Whether one after it that went well put this step right.
+    fn put_right(&self, well: &[Well], step: &Item) -> bool {
+        let Some(tries) = call(step).map(|it| command::read(&it.target)) else { return false };
+        well.iter().take_while(|it| it.item.n > step.n).any(|it| self.covers(it, step, &tries))
+    }
+
+    /// Whether the last run of the tests that ended in the turn that ends here fails, or one before it that nothing put right, and
+    /// what it said. Nothing where that is not sure. For the quiet line of an answer.
+    pub(crate) fn last_tests(&self, end: &Item) -> Option<(bool, String)> {
+        let runs: Vec<_> = self.before(end.n).filter_map(|i| Some((i, self.how(i)?))).collect();
+        let well = LazyCell::new(|| self.well(end));
+        let bad = runs.iter().find(|it| it.1 == How::Bad && !self.put_right(&well, it.0));
+        let ended = || runs.iter().find(|it| matches!(it.1, How::Good | How::Unsaid)).filter(|it| it.1 == How::Good);
+        deeds::tested(bad.or_else(ended)?.0, &self.kept)
+    }
+
+    /// How the tests stand, and the run that says so. Nothing where nobody can know whether any ran, or how they ended.
     fn tests_of<'a>(&'a self, end: &'a Item, ended: &Ended) -> Option<(Tests, Option<&'a Item>)> {
         let quiet = |is, says: &str| Tests { is, says: says.into() };
-        let [last, bad] = self.last_tests(end);
-        if let Some(run) = bad.as_ref().or(last.as_ref().filter(|it| it.1.0)).map(|it| it.0) {
+        let runs: Vec<_> = self.steps_of(end).filter_map(|i| Some((i, self.how(i)?))).collect();
+        let of = |how: How| runs.iter().filter(move |it| it.1 == how).map(|it| it.0);
+        // In a turn of many hours there are thousands, and mostly nothing asks for them.
+        let well = LazyCell::new(|| self.well(end));
+        if let Some(run) = of(How::Bad).find(|i| !self.put_right(&well, i)) {
             let says = match call(run).and_then(|it| many(it, words::FAILED)).filter(|n| *n > 0) {
                 Some(n) => words::many(n, "test failed", "tests failed"),
                 None => "The tests failed".into(),
             };
             return Some((Tests { is: Stand::Failed, says }, Some(run)));
         }
-        let Some((run, (_, says))) = last else {
-            let mut some = self.steps_of(end).filter(|i| self.kept.get(i).what == For::Tests);
-            if let Some(run) = some.find(|i| call(i).is_some_and(|it| it.state != CallState::Refused)) {
+        // Tests can be in it, and nobody knows whether they went well.
+        if self.steps_of(end).any(|i| self.speaks_of_tests(i) && !self.kept.get(i).proves && !self.put_right(&well, i))
+        {
+            return None;
+        }
+        let Some(run) = runs.iter().find(|it| matches!(it.1, How::Good | How::Unsaid)).map(|it| it.0) else {
+            if let Some(run) = of(How::Unended).next() {
                 return Some((quiet(Stand::Unended, "The tests did not end"), Some(run)));
             }
             return (!self.steps_of(end).any(|i| self.may_test(i)))
@@ -221,43 +302,110 @@ impl Chat {
         if !proof::is_last(run, changed, ended) {
             return Some((quiet(Stand::Changed, "Changed after the tests"), Some(run)));
         }
-        // A command wrote what counts, nobody knows when, and one that may have done it ran after the tests.
-        let writes = |i: &Item| {
-            i.n > run.n
-                && call(i).is_some_and(|it| it.tool == Tool::Run && it.state != CallState::Refused)
-                && matches!(self.kept.get(i).what, For::Script | For::Other)
-        };
-        if ended.changed_at.is_none()
-            && ended.wrote.iter().any(|it| any || is_code(&it.path))
-            && self.steps_of(end).any(writes)
-        {
-            return None;
-        }
-        if !self.kept.get(run).went_well() {
+        // One that does not say how it ended counts, unless one that says it tried the same.
+        if let Some(run) = of(How::Unsaid).find(|i| !self.put_right(&well, i)) {
             return Some((quiet(Stand::Unsaid, "The tests ran"), Some(run)));
         }
-        Some((Tests { is: Stand::Passed, says }, Some(run)))
+        let last = |i: &Item| {
+            let run = well.iter().find(|it| it.item.n == run.n);
+            run.zip(call(i)).is_some_and(|(run, it)| self.covers(run, i, &command::read(&it.target)))
+        };
+        if let Some(cut) = of(How::Unended).find(|i| !last(i) && !self.put_right(&well, i)) {
+            return Some((quiet(Stand::Unended, "The tests did not end"), Some(cut)));
+        }
+        Some((
+            match self.sure(end, ended, run) {
+                Ok(n) => Tests { is: Stand::Passed, says: words::many(n, "test passed", "tests passed") },
+                Err(_) => quiet(Stand::Unsaid, "The tests ran"),
+            },
+            Some(run),
+        ))
     }
 
-    /// Tests can have run in this step, though nobody can be sure: somebody else worked, or the words of the command or what came of
-    /// it speak of some.
+    /// How many passed in this run, which went well, where all of it is certain, and else what is not: somebody counted at least
+    /// one, nothing speaks against it, they ran here, and since they began came nothing but looking.
+    fn sure(&self, end: &Item, ended: &Ended, run: &Item) -> Result<usize, &'static str> {
+        let of = call(run).filter(|_| self.kept.get(run).proves).ok_or("The command does not say how they ended")?;
+        match of.proven {
+            Proven::Unsure => return Err("It printed something that speaks of an error"),
+            Proven::Strange => return Err("Nova does not know who counted them"),
+            _ => {}
+        }
+        let n = many(of, "passed").filter(|n| *n > 0).ok_or("It does not say how many passed")?;
+        if self.is_elsewhere(end, run) {
+            return Err("Nova does not know whether they ran in the right folder");
+        }
+        // The engine asks the folder at the end, and says when it could not know.
+        if ended.seen == Some(false) {
+            return Err("Nova could not see whether something changed after them");
+        }
+        let can_change = |i: &Item| {
+            let sent = matches!(i.body, Body::Did(_)) && ended.seen == Some(true);
+            i.n > run.n || i.n < run.n && !sent && self.kept.still_works(i, run.at)
+        };
+        let leaves = |i: &Item| {
+            let known = self.kept.get(i);
+            known.leaves || known.checks && ended.seen == Some(true)
+        };
+        let since = ended.changed_at.is_some_and(|at| at > run.at + proof::CLOCKS);
+        if since || self.steps_of(end).any(|i| can_change(i) && !leaves(i)) {
+            return Err("Something else ran or changed after they began");
+        }
+        Ok(n)
+    }
+
+    /// Whether these tests can be those of another folder than the one that the work was in: the command says so, its shell went
+    /// somewhere before, or its program says one that is not over all that the steps wrote.
+    fn is_elsewhere(&self, end: &Item, run: &Item) -> bool {
+        if self.kept.get(run).elsewhere || self.kept.can_stand_elsewhere(run) {
+            return true;
+        }
+        let at = call(run).map_or("", |it| it.at.trim_end_matches(['/', '\\']));
+        if at.is_empty() {
+            return false;
+        }
+        let below = |path: &str| path.strip_prefix(at).is_some_and(|it| it.starts_with(['/', '\\']));
+        // A file says its whole path, and its name in the folder of the work. What stands before that name is this folder.
+        let fits = |it: &Call| {
+            let all = proof::each_file(it).unwrap_or_default();
+            let name = all.first().map_or(&*it.target, |it| it.0);
+            let folder = it.at.strip_suffix(name).map(|it| it.trim_end_matches(['/', '\\']));
+            below(&it.at)
+                && folder.is_none_or(|it| it == at || below(it))
+                && !all.iter().any(|it| command::is_whole(it.0))
+        };
+        let mut wrote = self.steps_of(end).filter_map(call).filter(|it| it.tool == Tool::Write).peekable();
+        wrote.peek().is_none() || !wrote.all(fits)
+    }
+
+    /// Its words or what came of it speak of tests, and it is not known as a run of some.
+    fn speaks_of_tests(&self, item: &Item) -> bool {
+        let Some(call) = call(item).filter(|it| it.state != CallState::Refused) else { return false };
+        let known = self.kept.get(item);
+        // An engine says so only of a command that runs tests by its words. What another one printed says it here.
+        let counts = || [&call.result, &call.out].iter().any(|it| nova_model::counts_tests(it));
+        match known.tests {
+            command::Tests::Named => true,
+            command::Tests::Unknown => counts(),
+            command::Tests::None | command::Tests::Sure => false,
+        }
+    }
+
+    /// Tests can have run in this step, though nobody can be sure: somebody else worked, or a program did that nobody knows.
     fn may_test(&self, item: &Item) -> bool {
         let Some(call) = call(item).filter(|it| it.state != CallState::Refused) else {
             return matches!(&item.body, Body::Did(did) if did.what == nova_model::tools::What::Helper);
         };
-        let speaks = || {
-            let mut words = call.target.split(|c: char| !c.is_alphanumeric());
-            words.any(|it| ["test", "spec", "check"].iter().any(|word| it.to_lowercase().starts_with(word)))
-        };
-        // An older engine has it in the result of any command.
-        let counts = || [&call.result, &call.out].iter().any(|it| nova_model::counts_tests(it));
-        call.tool == Tool::Agent
-            || call.tool == Tool::Run
-                && matches!(self.kept.get(item).what, For::Script | For::Other)
-                && (speaks() || counts())
+        match &call.tool {
+            Tool::Agent => true,
+            Tool::Run => matches!(self.kept.get(item).tests, command::Tests::Named | command::Tests::Unknown),
+            Tool::Other(name) => command::names_tests(std::slice::from_ref(name)),
+            _ => false,
+        }
     }
 
-    /// What was measured in one and the same place.
+    /// What was measured in one and the same place, by something that does not test or build itself: ends that were kept before
+    /// can have such.
     fn numbers(&self, ended: &Ended) -> Vec<Measured> {
         let there = |it: &&Measured| {
             let [from, to] = it.runs;
@@ -265,7 +413,7 @@ impl Chat {
                 .zip(self.at(to))
                 .is_none_or(|(a, b)| self.kept.is_same_place(a, b, (from..to).filter_map(|n| self.at(n))))
         };
-        ended.numbers.iter().filter(there).cloned().collect()
+        ended.numbers.iter().filter(|it| !proof::makes(&it.command)).filter(there).cloned().collect()
     }
 
     /// The runs of the same tests before this one that failed, the newest first.
@@ -290,11 +438,20 @@ impl Chat {
                 let rest = more.into_iter().chain(passed.filter(|n| *n > 0).map(|n| format!("{n} passed")));
                 Ran { failed, rest: rest.collect::<Vec<_>>().join(", "), ..of }
             }
+            Stand::Changed if !self.kept.get(run).proves => {
+                Ran { rest: "They ran before the last change".into(), ..of }
+            }
             Stand::Changed => {
                 let says = passed.map_or_else(|| "The tests passed".into(), all);
                 Ran { rest: format!("{says} before the last change"), ..of }
             }
             Stand::Unended => Ran { rest: "They did not come to their end".into(), ..of },
+            Stand::Unsaid if self.kept.get(run).proves => {
+                let Body::Ended(ended) = &end.body else { return of };
+                let why = self.sure(end, ended, run).err().unwrap_or_default();
+                let says = passed.filter(|n| *n > 0).map(|n| format!("{n} passed. ")).unwrap_or_default();
+                Ran { rest: format!("{says}{why}"), ..of }
+            }
             Stand::Unsaid | Stand::Never => Ran { rest: "The command does not say how they ended".into(), ..of },
             Stand::Passed => {
                 let before: Vec<_> = self.failed_before(end, run).filter_map(call).collect();

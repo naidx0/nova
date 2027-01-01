@@ -21,7 +21,7 @@ pub use find::{Finder, Hit};
 pub use hops::step_of;
 pub use library::place;
 pub use tools::{Chain, Wait};
-pub use write::{Turn, Write};
+pub use write::{Coming, Turn, Write};
 
 use nova_model::{
     Act, Body, Do, Half, HostId, Item, ItemId, Ms, No, NoCode, Outcome, Rev, Row, Since, StartId, Tail, ThingId,
@@ -51,6 +51,8 @@ const VERSION: i64 = 1;
 /// ahead, so a rev that a window saw is never given to something else.
 const SKIP: Rev = 1 << 20;
 const PLACES: i64 = 1 << 32;
+/// In `clearing`, of a place that is being written: how far it is cleared away. An older version begins with it at once.
+const COMES: i64 = -1;
 /// How big the log may stay, in bytes.
 const LOG: i64 = 4 << 20;
 /// SQLite's own number: with so many pages in the log, whoever writes moves them into the file.
@@ -220,6 +222,8 @@ impl Store {
         let no_moments =
             version != 0 && !tx.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'moments'")?.exists([])?;
         tx.execute_batch(include_str!("schema.sql"))?;
+        // Whoever wrote there is no more.
+        tx.execute("UPDATE clearing SET until = 0 WHERE until = ?", [COMES])?;
         if no_moments {
             moments::begins(&tx)?;
         }
@@ -485,7 +489,7 @@ impl Store {
     /// also after a restart. Nobody can see what is left of it: this is only about the disk.
     pub fn clear(&mut self) -> Result<bool> {
         // The index first: it is there after each part.
-        let next = "SELECT key, until FROM clearing ORDER BY key LIMIT 1";
+        let next = "SELECT key, until FROM clearing WHERE until >= 0 ORDER BY key LIMIT 1";
         let next = self.db.prepare_cached(next)?.query_row([], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
         let Some((key, until)) = next else { return Ok(false) };
         let step =

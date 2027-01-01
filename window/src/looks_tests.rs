@@ -183,11 +183,12 @@ fn the_box_has_one_edge_all_round_and_no_shadow() {
             let image = s.image();
             s.shot(&format!("box-{}-{typed}", ground.key()));
             let at = |x: f32, y: f32| i16::from(image.pixel((x * 2.0) as u32, (y * 2.0) as u32).rgb().0[0]);
-            // The dots of what is free lie on the upper edge: the edge is what is between them.
-            let mut top: Vec<_> = (0..200_u8).map(|n| at(x + w * 0.6 + f32::from(n) * 0.5, y + 0.5)).collect();
+            // The edge is one dot of the screen, so the outermost one is asked. The dots of what is free lie on the upper edge: the
+            // edge is what is between them.
+            let mut top: Vec<_> = (0..200_u8).map(|n| at(x + w * 0.6 + f32::from(n) * 0.5, y + 0.25)).collect();
             top.sort_unstable();
             let (middle, half) = (x + w / 2.0, y + h / 2.0);
-            let edge = [top[100], at(x + 0.5, half), at(x + w - 0.5, half), at(middle, y + h - 0.5)];
+            let edge = [top[100], at(x + 0.25, half), at(x + w - 0.25, half), at(middle, y + h - 0.25)];
             let inside = at(middle, y + h - 3.0);
             let even = edge.iter().max().unwrap() - edge.iter().min().unwrap() <= 3;
             if !even || edge.iter().any(|it| !(12..=40).contains(&(it - inside))) {

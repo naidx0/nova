@@ -13,8 +13,6 @@ use nova_model::{
 };
 use std::collections::{HashMap, HashSet};
 
-/// So many chapters with something to see stand open, the last ones.
-const OPEN: usize = 4;
 /// So many changed files show their lines in one chapter.
 const FILES: usize = 2;
 /// What came of a call to a service is one figure, or it is not said.
@@ -30,6 +28,11 @@ pub(crate) struct Told {
     /// The places it is made of.
     pub of: Vec<u64>,
 }
+
+/// So long a step runs until what it says stands under it.
+pub const CARD: Ms = 1_000;
+/// So long it has to run until a clock counts it.
+pub const CLOCK: Ms = 2_000;
 
 pub(crate) fn is_thought(item: &Item) -> bool {
     matches!(item.body, Body::Thought { .. })
@@ -150,20 +153,6 @@ struct Says {
 }
 
 impl Chat {
-    /// What is still broken stands under a turn that is put away, also when its agent says that all is well. Who failed there
-    /// and was set aside since keeps a line, which says that.
-    pub(crate) fn broken(&self, it: &Away) -> Vec<Told> {
-        let steps = || (it.first..=it.last).filter(|n| self.is_away(*n, it)).filter_map(|n| self.at(n));
-        let bad = steps().filter(|i| self.wrong.contains(&i.id)).collect::<Vec<_>>();
-        let mut told = vec![];
-        for all in [bad, steps().filter(|i| is_aside(i)).collect()] {
-            if let Some(first) = all.first() {
-                self.quiet(&all, true, (first.id, it.first), &mut told);
-            }
-        }
-        told
-    }
-
     /// All rows of what was put away in `it`, in their order.
     pub(crate) fn story(&self, it: &Away) -> Vec<Told> {
         let all = (it.first..=it.last).filter_map(|n| self.at(n));
@@ -195,18 +184,13 @@ impl Chat {
             told.sort_by_key(|it| (it.n, it.order));
             return told;
         }
-        let last = chapters.len() - 1;
-        let shows = |at: &usize| *at == last || chapters[*at].iter().any(|i| shows(i));
-        let open: HashSet<_> = (0..=last).rev().filter(shows).take(OPEN).collect();
-        for (at, it) in chapters.iter().enumerate() {
-            self.chapter(it, wrong, open.contains(&at), &mut told);
-        }
+        chapters.iter().for_each(|it| self.chapter(it, wrong, &mut told));
         told.sort_by_key(|it| (it.n, it.order));
         told
     }
 
-    /// `opens`: it stands open until the person shuts it.
-    fn chapter(&self, items: &[&Item], wrong: &HashSet<ItemId>, opens: bool, told: &mut Vec<Told>) {
+    /// Its line, and all of it under that once somebody opened it.
+    fn chapter(&self, items: &[&Item], wrong: &HashSet<ItemId>, told: &mut Vec<Told>) {
         let Some(first) = items.first() else { return };
         let text =
             |i: &&Item| if let Body::Words { text, .. } = &i.body { Some((i.id, step_name(text)?)) } else { None };
@@ -215,7 +199,7 @@ impl Chat {
         let at = names.iter().position(|it| it.1.next).unwrap_or(0);
         let named = if names.is_empty() { None } else { Some(names.swap_remove(at)) };
         let id = RowId { item: first.id, part: Part::Chapter };
-        let open = self.is_open(id) != opens;
+        let open = self.is_open(id);
         let steps: Vec<_> = items.iter().copied().filter(|i| !is_words(i)).collect();
         let mut services: Vec<&'static str> = vec![];
         for it in steps.iter().filter_map(|i| call(i)).filter(|_| !open) {
@@ -356,18 +340,31 @@ impl Chat {
             Body::Did(did) => is_small(did),
             _ => false,
         };
+        // "A step opens its card only when it runs longer than about a second" (99, #743).
+        let long = |i: &&Item| !call(i).is_some_and(|it| it.took.is_some_and(|took| took < CARD));
         let places = if runs {
-            crate::deeds::places(&items.iter().copied().filter(|i| small(&i) && !has_picture(i)).collect::<Vec<_>>())
+            let steps = items.iter().copied().filter(|i| small(&i) && !has_picture(i));
+            crate::deeds::places(&steps.filter(long).collect::<Vec<_>>())
         } else {
             vec![]
         };
+        // It is the one that one sees now, and has its line for itself.
+        let newest = items.last().filter(|i| i.n >= self.chapter).map(|i| i.id);
         let step = |item: &Item, open| {
             let under = places.iter().find(|it| it.0 == item.id).map_or(OpenPlace::No, |it| it.1);
-            crate::deeds::step(item, &self.kept, self.wrong.contains(&item.id), under, open)
+            let mut it = crate::deeds::step(item, &self.kept, self.wrong.contains(&item.id), under, open)?;
+            // One that is done is a line, also when it failed: that stands in it, in red.
+            if under == OpenPlace::No {
+                (it.last, it.inked, it.more) = Default::default();
+            }
+            Some(it)
         };
         // What somebody opened they read, and it stays a line of its own.
         let stands_alone = |i: &Item| {
-            self.wrong.contains(&i.id) || is_not_let(i) || self.is_open(RowId { item: i.id, part: Part::Live })
+            newest == Some(i.id)
+                || self.wrong.contains(&i.id)
+                || is_not_let(i)
+                || self.is_open(RowId { item: i.id, part: Part::Live })
         };
         let (mut seen, mut steps): (Vec<&Item>, Vec<(&Item, Option<crate::deeds::Kind>)>) = (vec![], vec![]);
         let bunches = |steps: &mut Vec<(&Item, Option<crate::deeds::Kind>)>, told: &mut Vec<Told>| {
@@ -397,7 +394,8 @@ impl Chat {
                 // They stand under it, wherever their own places are.
                 for (item, order) in all.iter().zip(ITEM + 1..).filter(|_| shows) {
                     let open = self.is_open(RowId { item: item.id, part: Part::Step });
-                    let took = call(item).and_then(|it| it.took).and_then(words::took).unwrap_or_default();
+                    let took = call(item).and_then(|it| it.took).filter(|took| *took >= CLOCK);
+                    let took = took.and_then(words::took).unwrap_or_default();
                     let it = crate::deeds::step(item, &self.kept, false, OpenPlace::No, open);
                     let it = it.map(|it| crate::deeds::Now { took, ..it });
                     told.extend(it.map(|it| Told { n: first.n, order, ..row(item, Part::Step, 3, it) }));
@@ -415,7 +413,10 @@ impl Chat {
             let row = match &item.body {
                 Body::Thought { .. } => {
                     let id = RowId { item: item.id, part: Part::Item };
-                    let live = matches!(item.body, Body::Thought { took: None, .. }) && self.turn_of(item.n).is_none();
+                    // Over, it stands as it came until something newer is there: it gets no lower for its end alone.
+                    let last = self.newest().next().is_some_and(|it| it.id == item.id);
+                    let live = matches!(item.body, Body::Thought { took, .. } if took.is_none() || last)
+                        && self.turn_of(item.n).is_none();
                     let made = Some(Made::Thought { open: self.is_open(id), live });
                     Told { n: item.n, order: ITEM, id, inside: 2, made, of: vec![item.n] }
                 }
@@ -474,7 +475,7 @@ impl Chat {
 }
 
 /// The person has to do something about it, in the settings of their computer, and its row leads there.
-fn is_not_let(item: &Item) -> bool {
+pub(crate) fn is_not_let(item: &Item) -> bool {
     call(item).is_some_and(|it| it.result == nova_model::NOT_LET)
 }
 
@@ -545,12 +546,6 @@ fn is_change(item: &Item) -> bool {
     call(item)
         .is_some_and(|it| it.tool == Tool::Write && words::lines_of(it).is_some_and(|it| it.added + it.removed > 0))
         && !failed(item)
-}
-
-/// A person wants to see this of a turn that is over.
-fn shows(item: &Item) -> bool {
-    let of_service = |it: &Call| matches!(&it.tool, Tool::Other(name) if nova_model::used::service(name).is_some());
-    has_picture(item) || is_change(item) || call(item).is_some_and(of_service)
 }
 
 /// Behind the head, a chapter, a rest and all that a rest opens into, which begin with it.

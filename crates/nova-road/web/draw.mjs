@@ -1,4 +1,4 @@
-import {isCut} from "./again.mjs"
+import {isCut, reachWord} from "./again.mjs"
 import {away, inbox} from "./inbox.mjs"
 import {WAITS, absent, ago, asleep, button, el, icon, lower, lowered, node, sheet} from "./kit.mjs"
 import {leaves, sessions} from "./list.mjs"
@@ -136,13 +136,16 @@ function header(view, screen, thread, own) {
     el("title").textContent = list ? view.computer === "web" ? "Nova" : view.computer : screen === "control" ? "Inbox" :
         thread?.new ? "New session" : thread?.name || "New session"
     el("where").textContent = screen === "rows" && thread?.project || ""
-    el("reach").textContent = el("reach").dataset.state = view.reach
+    el("reach").dataset.state = view.reach
+    el("reach").textContent = reachWord(view.reach, view.silent)
+    // What is in the way is said also while it still connects.
+    const cut = isCut(view.reach) || !!view.trouble
     const gone = !view.saved && !view.trouble && absent(view)
     if (gone) el("notice").replaceChildren(asleep(gone, ""), WAITS + ".")
     else el("notice").textContent = view.saved
         ? "Saved messages. " + (view.trouble || "Waiting for your computer.")
-        : !view.owner && isCut(view.reach) ? view.status || "Waiting to reconnect to this room."
-        : isCut(view.reach) ? view.trouble ? view.trouble + " " + WAITS + "." : WAITS + "." : ""
+        : !view.owner && cut ? view.status || view.trouble || "Waiting to reconnect to this room."
+        : cut ? view.trouble ? view.trouble + " " + WAITS + "." : WAITS + "." : ""
     el("draft").placeholder = view.room === "read" && view.reach !== "Here" ? "" :
         view.room === "read" ? "You can read here" :
         view.room === "write" ? "Write to everybody here" :
