@@ -94,6 +94,42 @@ impl Desk {
         Some(it)
     }
 
+    /// Whether the computer of this one is away and another that is away has the same sign. `alike`: `away_alike`.
+    pub fn stands_alike(&self, thing: ThingId, alike: &[bool]) -> bool {
+        match self.host_of(thing.0) {
+            Some(h) if self.away(h) => alike.get(h) == Some(&true),
+            // What works on another computer says that itself, and there are few of those.
+            _ => {
+                self.thing(thing).is_some_and(|it| it.on.is_some())
+                    && self.absent_from(thing).is_some_and(|it| !it.engine && self.looks_like_another(&it))
+            }
+        }
+    }
+
+    /// Whether another computer that is away has the same sign.
+    pub fn looks_like_another(&self, it: &Absent) -> bool {
+        let same = |h: &usize| self.absent(*h).is_some_and(|other| !other.engine && other.made == it.made);
+        (0..self.hosts.len()).filter(same).any(|h| self.nick(h) != it.nick)
+    }
+
+    /// The same of each computer by its number, for who asks it of every row: once for each, and not once for each row.
+    pub fn away_alike(&self) -> Vec<bool> {
+        let away = |h: usize| self.away(h) && self.hosts[h].road.as_deref() != Some(HERE);
+        let all: Vec<_> = (0..self.hosts.len()).filter(|h| away(*h)).map(|h| (h, self.computer(h).made)).collect();
+        let mut alike = vec![false; self.hosts.len()];
+        if all.len() < 2 {
+            return alike;
+        }
+        let nicks = self.nicks(None);
+        // One at no road any more is not among them.
+        let nick = |h| nicks.iter().find(|it| it.0 == h).map_or_else(|| self.nick(h), |it| it.1.clone());
+        let all: Vec<_> = all.into_iter().map(|(h, made)| (h, made, nick(h))).collect();
+        for (h, made, nick) in &all {
+            alike[*h] = all.iter().any(|it| it.1 == *made && it.2 != *nick);
+        }
+        alike
+    }
+
     /// Or that is at the end of this road.
     pub fn absent_at(&self, road: &str) -> Option<Absent> {
         self.absent(self.hosts.iter().position(|it| it.road.as_deref() == Some(road))?)

@@ -131,6 +131,7 @@ fn start<T: Send + 'static>(
             away: None,
             broke: None,
             leave: None,
+            early: false,
         }
         .run(),
     );
@@ -166,6 +167,8 @@ struct Client<R, T> {
     broke: Option<Instant>,
     /// The window has gone. Until then its acts may still find the host.
     leave: Option<Instant>,
+    /// The window said its last word before it was on this line.
+    early: bool,
 }
 
 /// Ends once it is certain that the host is away. From a break on until the next greeting, or until the window heard it.
@@ -199,6 +202,9 @@ impl<R: Road, T: Send> Client<R, T> {
                 gone = None;
             }
             self.pay().await;
+            for id in self.kept.once.clone() {
+                self.says_broke(id).await;
+            }
             // A host that was there a moment ago is worth trying at once; one that is not, or ends the line right away
             // with nothing done, less and less often.
             let failed = self.away.is_some() || gone.is_some() || began.elapsed() < WORKS && self.kept.done == done;
@@ -266,7 +272,8 @@ impl<R: Road, T: Send> Client<R, T> {
                         return None;
                     };
                     // Even a word for a different host consumes its place in the queue.
-                    let stale = self.kept.start.is_some() && self.kept.before_welcome != Some(0);
+                    self.early = self.kept.before_welcome != Some(0);
+                    let stale = self.kept.start.is_some() && self.early;
                     if let Some(left) = &mut self.kept.before_welcome {
                         *left = left.saturating_sub(1);
                     }
@@ -308,6 +315,13 @@ impl<R: Road, T: Send> Client<R, T> {
                 self.owed = Some(Down::Done { id: it.id, outcome: Outcome::No(no) });
                 self.pay().await;
             }
+            Up::Get { id, get } if get.is_once() => {
+                self.kept.once.push(id);
+                if self.early || out.is_none() {
+                    self.says_broke(id).await;
+                    return None;
+                }
+            }
             up => self.kept.keep(up),
         }
         out
@@ -320,6 +334,12 @@ impl<R: Road, T: Send> Client<R, T> {
             Some(until) => timeout(until.saturating_duration_since(Instant::now()), room).await.ok()?.ok(),
             None => room.await.ok(),
         }
+    }
+
+    /// To whoever asked something that is said only once: it is not known what became of it, and it does not go again.
+    async fn says_broke(&mut self, id: u64) {
+        let no = No { code: NoCode::Failed, words: nova_model::BROKE.into() };
+        self.hear(Down::Got { id, got: Err(no) }).await;
     }
 
     async fn pay(&mut self) {
@@ -502,6 +522,8 @@ struct Kept {
     /// them was worth it.
     done: usize,
     gets: Vec<(u64, Get)>,
+    /// Those on their way that are never asked again.
+    once: Vec<u64>,
     pages: Option<Vec<ThingId>>,
     keeps: Option<Vec<ThingId>>,
     rests: Option<Vec<ThingId>>,
@@ -665,13 +687,14 @@ impl Kept {
                 self.done += usize::from(mine);
                 mine
             }
-            Down::Got { id, .. } => take(&mut self.gets, |(get, _)| get == id),
+            Down::Got { id, .. } => take(&mut self.gets, |(get, _)| get == id) || take(&mut self.once, |get| get == id),
             Down::Terminal { down, .. } => {
                 self.done += usize::from(matches!(down, TerminalDown::Typed { .. }));
                 true
             }
             Down::Bye { .. }
             | Down::ComesNewest
+            | Down::Clock(_)
             | Down::Does { .. }
             | Down::Page(_)
             | Down::Window(_)

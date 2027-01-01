@@ -14,6 +14,7 @@ mod chapters;
 mod does;
 mod door;
 mod drafts;
+mod folds_tries;
 mod habits;
 mod health;
 mod helpers;
@@ -30,6 +31,8 @@ mod panels;
 mod picker;
 mod plans;
 mod proof;
+mod proof_storm;
+mod read_proof;
 mod real;
 mod saw;
 mod sees;
@@ -45,6 +48,7 @@ mod waits;
 mod weighs;
 mod whence;
 mod works;
+mod wrote;
 
 #[test]
 fn every_file_is_in_it() {

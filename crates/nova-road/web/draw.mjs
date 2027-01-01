@@ -138,12 +138,14 @@ function header(view, screen, thread, own) {
     el("where").textContent = screen === "rows" && thread?.project || ""
     el("reach").dataset.state = view.reach
     el("reach").textContent = reachWord(view.reach, view.silent)
+    // What is in the way is said also while it still connects.
+    const cut = isCut(view.reach) || !!view.trouble
     const gone = !view.saved && !view.trouble && absent(view)
     if (gone) el("notice").replaceChildren(asleep(gone, ""), WAITS + ".")
     else el("notice").textContent = view.saved
         ? "Saved messages. " + (view.trouble || "Waiting for your computer.")
-        : !view.owner && isCut(view.reach) ? view.status || "Waiting to reconnect to this room."
-        : isCut(view.reach) ? view.trouble ? view.trouble + " " + WAITS + "." : WAITS + "." : ""
+        : !view.owner && cut ? view.status || view.trouble || "Waiting to reconnect to this room."
+        : cut ? view.trouble ? view.trouble + " " + WAITS + "." : WAITS + "." : ""
     el("draft").placeholder = view.room === "read" && view.reach !== "Here" ? "" :
         view.room === "read" ? "You can read here" :
         view.room === "write" ? "Write to everybody here" :

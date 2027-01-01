@@ -232,6 +232,34 @@ pub const SHOWS_LATER: &str = "The conversation shows when it is back";
 pub fn shows_when(name: &str) -> String {
     format!("The conversation shows when {name} is back")
 }
+pub(crate) fn it_is_away(computer: &str) -> String {
+    if computer.is_empty() { COMPUTER_AWAY.into() } else { format!("{computer} is away") }
+}
+
+/// Of a letter that was sent in that moment.
+pub(crate) fn line_broke(computer: &str) -> String {
+    let (it, to) = if computer.is_empty() { ("it", String::new()) } else { (computer, format!(" to {computer}")) };
+    format!("The line{to} broke. You see here whether it went once {it} is back.")
+}
+pub(crate) fn did_not_arrive(computer: &str) -> String {
+    let to = if computer.is_empty() { String::new() } else { format!(" to {computer}") };
+    format!("It did not go, the line{to} broke. Press Send again.")
+}
+
+pub(crate) fn of_letter(it: &nova_model::wrote::Wrote, words: &str) -> String {
+    let name = if it.says.subject.is_empty() { "Your letter" } else { &it.says.subject };
+    format!("{name}: {words}")
+}
+
+/// Of a letter that the person sent.
+pub(crate) fn did_not_go(it: &nova_model::wrote::Wrote) -> String {
+    let name = if it.says.subject.is_empty() { "Your letter" } else { &it.says.subject };
+    if it.stage == nova_model::wrote::Stage::Unknown {
+        return format!("Nobody knows whether \"{name}\" went. Look in your mailbox.");
+    }
+    format!("\"{name}\" came back. {}.", it.wrong.trim_end_matches('.'))
+}
+
 pub const COMPUTER_AWAY: &str = "Its computer is away";
 /// Of a computer to which no line came about in a minute. It can be awake in a net that lets nothing through.
 pub const SILENT: &str = "Not answering";
@@ -788,7 +816,9 @@ fn of_a_kind(tool: &Tool, calls: &[&Call], counts: bool) -> String {
     let all =
         calls.iter().filter_map(|it| lines_of(it)).fold([0, 0], |sum, it| [sum[0] + it.added, sum[1] + it.removed]);
     let figures = if counts && all != [0, 0] { format!(" {}", lines(all[0], all[1])) } else { String::new() };
-    format!("{verb} {}{figures}", many_of(tool, calls)).trim_start().into()
+    // "Searched, read 4 files", and not "searched 1 time" (99, #743).
+    let many = if *tool == Tool::Search && calls.len() == 1 { String::new() } else { many_of(tool, calls) };
+    format!("{verb} {many}{figures}").trim().into()
 }
 
 /// What was done with Nova's own tools, those with one verb: "worked on shop.html 3 times", "told Till and 2 more".
@@ -1177,13 +1207,27 @@ pub fn ago(ms: Ms) -> String {
     if ms < 60_000 { "now".into() } else { span(ms) }
 }
 
-/// What stands at the end of a group: how many are in it, and of a folded one that some of them wait for the person.
-pub fn in_group(asks: u32, count: u32, open: bool) -> String {
-    match asks {
-        1 if !open => "1 needs you".into(),
-        2.. if !open => format!("{asks} need you"),
-        _ => count.to_string(),
+/// What stands at the end of a group: how many of them wait for the person and how many failed, else how many are in it.
+pub fn in_group(asks: u32, failed: u32, count: u32) -> String {
+    match (need_you(asks), fell(failed)) {
+        (asks, failed) if asks.is_empty() && failed.is_empty() => count.to_string(),
+        (asks, failed) if asks.is_empty() || failed.is_empty() => asks + &failed,
+        (asks, failed) => format!("{asks}, {failed}"),
     }
+}
+
+/// Nothing when nobody does.
+pub fn need_you(asks: u32) -> String {
+    match asks {
+        0 => String::new(),
+        1 => "1 needs you".into(),
+        _ => format!("{asks} need you"),
+    }
+}
+
+/// Nothing when none did.
+pub fn fell(failed: u32) -> String {
+    if failed == 0 { String::new() } else { format!("{failed} {FAILED}") }
 }
 
 /// How long something takes or took, in words for a sentence.
@@ -1762,6 +1806,13 @@ pub fn to(names: &[&str]) -> (String, Option<String>) {
 /// A message that answers a question goes to the agent with that question in front. The question, and what the person said.
 pub fn answers(text: &str) -> Option<(&str, &str)> {
     text.strip_prefix("You asked: ")?.split_once("\nMy answer: ")
+}
+
+/// One picture that an answer shows, `shots/before.png | Before`: its file, and what stands under it.
+pub fn shot(line: &str) -> Option<(&str, &str)> {
+    let (path, says) = line.split_once('|').unwrap_or((line, ""));
+    let (path, says) = (path.trim(), says.trim());
+    (!path.is_empty() && !says.contains('|') && !path.contains("://")).then_some((path, says))
 }
 
 /// An answer on its way: where its last thought begins, and that thought as it will look.

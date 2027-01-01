@@ -300,6 +300,32 @@ fn the_arrow_goes_through_them() {
     assert_eq!(says(&w, t), ["One."]);
 }
 
+/// The same with numbers that one changed in an answer: taken back they are in that answer again, and its lines in no box.
+#[test]
+fn numbers_that_are_taken_back_come_into_no_box() {
+    let answer = "```numbers\ntitle The party\nGuests | 10 to 60 by 2, *24\n*Together | Guests * €45\n```";
+    let lines = "The party\nGuests | 30 | changed\nTogether | €1,350 | follows";
+    let (mut w, t) = at_work(&["One."]);
+    w.app.desk.draws_cards();
+    w.all[0].add(t, Body::Words { text: answer.into(), done: true });
+    w.rest();
+    w.app.desk.say_back(t, lines, vec![]);
+    w.act();
+    w.rest();
+    let given = of(&w, t, lines);
+    assert!(w.app.desk.edit_next(t, false));
+    assert_ne!(w.app.desk.edits(t).map(|it| it.0), Some(given), "the arrow passes over it");
+    w.app.desk.let_go(t);
+    w.app.desk.take_back(t, given);
+    w.act();
+    w.rest();
+    assert_eq!((says(&w, t), w.app.desk.paper(t).text), (vec!["One.".into()], ""));
+    let is_answer = |it: &&Item| matches!(&it.body, Body::Words { text, .. } if text == answer);
+    let row = w.all[0].file.items[&t].iter().find(is_answer).unwrap().id;
+    let kept: Vec<_> = w.app.desk.in_cards(t, row).collect();
+    assert!(kept.len() == 1 && kept[0].1.contains("Guests | 30 | changed"), "{kept:?}");
+}
+
 /// What was given to a card is changed in the card, and its lines are nothing that a person writes. The arrow passes over them,
 /// and taken back they come into no box but into the card: from its agent, with a stop, and while its computer is away. When the
 /// card is not here nothing else has them, so then they do.

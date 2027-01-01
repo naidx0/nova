@@ -1,6 +1,6 @@
 import {gone, lasts, says} from "./ago.mjs"
 import {CELL, ICONS, INKS, WHO, mark} from "./dots.mjs"
-import {atwork} from "./signs.mjs"
+import {atwork, later} from "./signs.mjs"
 
 export const el = id => document.getElementById(id)
 export function node(tag, cls = "", text = "") {
@@ -93,17 +93,18 @@ function times() {
     // No longer than a timer can be.
     timer = setTimeout(times, Math.min(next, 86_400_000))
 }
-function drawMark(canvas, time = 0) {
+function drawMark(canvas, time = performance.now()) {
     const size = Number(canvas.dataset.size)
     const ink = [245,245,245]
-    if (canvas.dataset.busy) atwork(canvas, reduce.matches ? .6 : time / 1000, canvas.dataset.busy, size, ink)
+    if (canvas.dataset.busy) atwork(canvas, time / 1000, canvas.dataset.busy, size, ink, reduce.matches)
     else mark(canvas, 0, {size, busy:false, ink})
 }
 function tick(time) {
     frame = undefined
-    if (document.hidden || !visible.size || reduce.matches) return
-    for (const canvas of visible) drawMark(canvas, time)
-    frame = requestAnimationFrame(tick)
+    if (document.hidden || !visible.size) return
+    // What is away is seen, too, and is no canvas.
+    for (const canvas of visible) if (canvas.dataset.busy) drawMark(canvas, time)
+    frame = later(tick, reduce.matches)
 }
 export const watcher = new IntersectionObserver(entries => {
     for (const e of entries) {

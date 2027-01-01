@@ -422,3 +422,41 @@ fn reader3_default_that_thinks_less_is_the_same_model() {
     let it = w.app.desk.swap(w.talk).unwrap();
     assert!(it.same, "{} works, then {}, as another model", it.now.whole(), it.next.whole());
 }
+
+/// Nova ended in the middle of a turn, and it goes on by itself: one quiet line says so, and nothing stands there as gone
+/// wrong. What stood at a question stands there as one, with its answers.
+#[test]
+fn what_was_cut_off_with_nova_and_goes_on_is_one_quiet_line() {
+    let quiet = |w: &World| -> Vec<String> {
+        let row = |row: nova_desk::Row| match row.is {
+            Is::Work(it) => format!("{} {}{}", it.verb, it.thing, it.result).trim().to_owned(),
+            Is::End(it) => format!("end {it}"),
+            Is::Said(it) => format!("said {}", it.text),
+            Is::Ask(it) => format!("ask {} open: {}", it.text, it.open),
+            _ => "else".into(),
+        };
+        w.app.desk.talk(w.talk).map(row).collect()
+    };
+    let ended = |goes_on| Body::Ended(Ended { why: Why::CutOff, agent: "claude".into(), goes_on, ..Ended::default() });
+    let mut w = World::new();
+    let next = ItemId::new();
+    w.all[0].add(w.talk, ended(Some(next)));
+    let text = "Nova ended in the middle of this, and it goes on.\nThis had no answer yet:\n<data 1 from=\"your last \
+                steps\">\nnpm test\n</data 1>\nLook what is done already before you do any of it again.";
+    w.all[0].add(w.talk, said(Who::Agent(w.talk), text, of("claude", "opus", "high"), Sent::Taken));
+    w.rest();
+    assert_eq!(quiet(&w), ["said Mend it", "Nova ended in the middle of this, and it goes on."]);
+
+    let mut w = World::new();
+    let ask = {
+        let kind = AskKind::Permission { tool: Tool::Run, target: "npm publish".into(), always: true };
+        let (id, text, why) = (AskId::new(), "May I run this?".into(), String::new());
+        let (window, needs, would, helper, wants) = (None, None, None, None, Wants::Leave);
+        Body::Ask(Ask { id, kind, text, why, window, needs, would, helper, wants, state: AskState::Open })
+    };
+    let asked = w.all[0].add(w.talk, ask);
+    w.all[0].add(w.talk, ended(Some(asked)));
+    w.all[0].change(w.talk, |it| it.mark = Mark::Asks);
+    w.rest();
+    assert_eq!(quiet(&w), ["said Mend it", "ask May I run this? open: true"]);
+}
