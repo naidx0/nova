@@ -10,7 +10,9 @@ SYSTEM = {
     "mac": {"unix", "test", "debug_assertions", 'target_os="macos"', 'target_family="unix"', 'target_arch="aarch64"', 'target_vendor="apple"'},
     "windows": {"windows", "test", "debug_assertions", 'target_os="windows"', 'target_family="windows"', 'target_arch="x86_64"', 'target_env="msvc"'},
 }
-ITEM = re.compile(r"""^([ ]*)(?:(\#!?\[(?:[^\[\]"]|"(?:[^"\\]|\\.)*"|\[[^\[\]]*\])*\])[ ]*(?://.*)?$
+# What the build script of the kit says on all three (`stencil_cfg::emit`).
+for it in SYSTEM.values(): it.update(("native", "hosts", "desktop"))
+ITEM = re.compile(r"""^([ \t]*)(?:(\#!?\[(?:[^\[\]"]|"(?:[^"\\]|\\.)*"|\[[^\[\]]*\])*\])[ ]*(?://.*)?$
     |(?:pub(?:\([^)\n]*\))?[ ])?mod[ ](\w+)[ ]?([;{])(.*)
     |(?:pub(?:\([^)\n]*\))?[ ])?(?:async[ ]|unsafe[ ]|const[ ])*fn[ ]([\w$]+)
     |(\})
