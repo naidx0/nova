@@ -667,7 +667,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     let clock = nova.clock;
     signed::follows(nova);
     arrives(nova);
-    tiny::rests(nova);
+    let passed = tiny::rests(nova);
     brings::tells(nova);
     crossing::turn(nova);
     seen(nova).pages.iter().for_each(|pages| pages.covered(nova.unseen));
@@ -681,7 +681,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
             warms_in(nova, WARM);
         }
     }
-    let mut next = warm(nova);
+    let mut next = earlier(warm(nova), passed);
     let shown: HashSet<ThingId> = panes.iter().filter_map(|p| of(nova, p.view)).collect();
     if panes.iter().any(|p| matches!(p.view, View::New(thing) if begins(nova, thing))) {
         next = earlier(next, fresh::look_here(nova));
