@@ -2570,7 +2570,7 @@ async fn what_a_person_says_finds_its_way_with_what_each_program_was_told() {
         ("Click through that program for me", &["other programs", "`borrow`"]),
         ("Which computer are you on?", &["in Nova on MacBook (macOS)"]),
         ("Do this on my PC", &["Desktop (connected)", "on another they start a session"]),
-        ("Send it to my phone", &["iPhone (away)"]),
+        ("Send it to my phone", &["iPhone (closed)"]),
         ("What plan am I on?", &["on their plan Max"]),
         ("Which model are you?", &["as Opus 5.6 of Claude Code"]),
         ("May you just do it?", &["nobody checks", "pay only as asked"]),

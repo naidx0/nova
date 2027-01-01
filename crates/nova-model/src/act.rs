@@ -22,6 +22,47 @@ pub struct Do {
     pub act: Act,
 }
 
+/// So long after the press what ends or begins something still counts. A Stop names no turn: later it would end one that the
+/// person never meant.
+pub const STOP_WAITS: Ms = 30_000;
+
+impl Do {
+    /// Whether it must not go out any more. Its id says when it was pressed, by the clock of this computer.
+    pub fn is_too_late(&self) -> bool {
+        // Not `ActId::new()`: ids never go back, so after the clock was set back each Stop would seem to be old.
+        self.is_too_late_at(uuid::Timestamp::now(uuid::NoContext))
+    }
+
+    fn is_too_late_at(&self, now: uuid::Timestamp) -> bool {
+        (self.act.stops() || self.act.starts())
+            && self.id.0.get_timestamp().is_some_and(|then| {
+                let ((now, b), (then, a)) = (now.to_unix(), then.to_unix());
+                (now as Ms - then as Ms) * 1_000 + (Ms::from(b) - Ms::from(a)) / 1_000_000 >= STOP_WAITS
+            })
+    }
+}
+
+impl Act {
+    /// Ends what runs there when it arrives.
+    pub fn stops(&self) -> bool {
+        matches!(
+            self,
+            Self::Stop { .. }
+                | Self::StopCall { .. }
+                | Self::Job { on: false, .. }
+                | Self::SendNow { .. }
+                | Self::End { .. }
+                | Self::Plan(DoPlan::Stop { .. })
+                | Self::Batch { does: crate::DoBatch::Stop, .. }
+        )
+    }
+
+    /// Somebody or something goes on there when it arrives.
+    pub fn starts(&self) -> bool {
+        matches!(self, Self::StartNow { .. } | Self::GoOn { .. } | Self::Switch { .. } | Self::Job { on: true, .. })
+    }
+}
+
 /// Where another one begins in the place of one that waits. The window makes the id, as for `Make`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartAt {
@@ -429,4 +470,27 @@ pub enum NoCode {
     Forbidden,
     Invalid,
     Failed,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// This computer's clock was ahead, one pressed something, and the clock was put right. Ids go on from the highest one
+    /// that there was: by them each Stop from then on was old at once, and the agent worked on.
+    #[test]
+    fn a_stop_counts_its_age_by_the_clock_also_after_that_was_set_back() {
+        let at = |s: u64| uuid::Timestamp::from_unix(uuid::NoContext, s, 0);
+        let id = |s| ActId(uuid::Uuid::new_v7(at(s)));
+        let stop = |s| Do { id: id(s), act: Act::Stop { thing: ThingId::new() } };
+        let pressed = 1_790_000_000;
+        assert!(!stop(pressed).is_too_late_at(at(pressed + 29)));
+        assert!(stop(pressed).is_too_late_at(at(pressed + 30)));
+        assert!(!stop(pressed).is_too_late_at(at(pressed - 3_600)), "it was pressed before the clock was set back");
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        // Other ids of this program are an hour ahead.
+        let _ahead = id(now + 3_600);
+        assert!(!stop(now).is_too_late());
+        assert!(stop(now - 40).is_too_late());
+    }
 }

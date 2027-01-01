@@ -896,6 +896,9 @@ impl Nova {
                         windows::left(self, road);
                         pages::crossing::left(self, road);
                     }
+                    if matches!(&down, Down::Bye { words } if words != nova_model::COMING) {
+                        talk::there::away(self, road);
+                    }
                     if let Down::Welcome { host, .. } = &down {
                         // Before the answers that came along with it: they are of a line that was not known yet.
                         bring::welcome(self, road);
@@ -907,6 +910,7 @@ impl Nova {
                         } else if returning {
                             self.retire_turns(road);
                         }
+                        talk::there::back(self, road);
                     }
                     // Who may come here, or where this window may go, can be another one now.
                     if road == HERE && matches!(down, Down::Devices(_)) {
@@ -1009,6 +1013,7 @@ impl Nova {
         let lent = windows::turn(self);
         let voice = talk::voice::turn(self);
         let digits = rooms::turn(self);
+        let shows = talk::there::turn(self);
         let mut outs: VecDeque<_> = std::mem::take(&mut self.early).into_iter().chain(self.desk.take()).collect();
         while let Some(out) = outs.pop_front() {
             match out {
@@ -1071,7 +1076,7 @@ impl Nova {
         let stands = crate::press::turn(self);
         self.lets_go = self.lets_go.filter(|at| self.clock < *at);
         let all = [note, stands, write, shell, writes, looks, going, comes, page, lent, digits, voice, held, letters];
-        let all = all.into_iter().chain([self.lets_go, again]).flatten();
+        let all = all.into_iter().chain([self.lets_go, again, shows]).flatten();
         self.flow.wakes(crate::start::LATER).into_iter().chain(all).reduce(f64::min)
     }
 
