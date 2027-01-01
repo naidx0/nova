@@ -487,3 +487,20 @@ fn a_talk_on_its_way_to_its_end_is_laid_out_once_in_a_picture() {
     assert!(alone > 20, "on its way in {alone} pictures without new words");
     assert!(twice <= 2, "{twice} of {alone} pictures were laid out more than once");
 }
+
+/// Each turn of the wheel asked all parts of the window what there is to do, though it only moves the page.
+#[test]
+fn a_turn_of_the_wheel_asks_no_part_of_the_window() {
+    let mut it = Talk::of(12);
+    it.s.run(300.0);
+    let talk = it.s.one(".talk-scroll");
+    let (from, y) = (crate::nova::TURNS.get(), it.s.window.ui.node(talk).scroll.y);
+    for _ in 0..60 {
+        turns(&mut it.s, talk, -20.0);
+        it.s.frame();
+    }
+    let asked = crate::nova::TURNS.get() - from;
+    assert!(y - it.s.window.ui.node(talk).scroll.y > 1_000.0, "the talk did not go up");
+    // Ten times a second they are asked in any case.
+    assert!(asked <= 20, "asked {asked} times for sixty turns of the wheel");
+}
