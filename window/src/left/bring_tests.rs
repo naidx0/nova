@@ -155,9 +155,13 @@ fn what_did_not_come_is_said_until_the_person_saw_it() {
     s.key(Key::Escape, Modifiers::default());
     s.until("the report", |s| s.all(".bring-missed .room-who").len() == 2);
     let says = s.says(".bring-sheet");
-    for has in
-        ["58 of 60 came.", "Task 3", "It no longer is.", "Task 58", "This changed since the list was made. Refresh it."]
-    {
+    for has in [
+        "Imported 58 of 60.",
+        "Task 3",
+        "This no longer exists.",
+        "Task 58",
+        "This changed since the list was made. Refresh it.",
+    ] {
         assert!(says.contains(has), "{has} in {says}");
     }
     s.shots("bring-missed", &[(860., 660.), (1440., 900.)], 320.);

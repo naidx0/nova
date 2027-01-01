@@ -242,7 +242,7 @@ fn what_was_added_at_one_computer_comes_to_the_other_with_one_press_and_goes_aga
     // Away again with one press, from the page of that computer.
     b.press("[id^=computer-]");
     b.run(600.0);
-    assert_eq!(b.says("#its-back"), "Take back 6");
+    assert_eq!(b.says("#its-back"), "Undo 6");
     b.press("#its-back");
     let gone = |s: &Screen| s.window.nova.desk.plugins.is_empty() && !has(s, "stock") && s.all("#its-back").is_empty();
     b.until("nothing of it", gone);
@@ -283,11 +283,11 @@ fn what_one_leaves_is_not_offered_again_and_can_still_be_chosen() {
     visits(&mut b, "From Studio: soup");
     assert_eq!(looks(&b), before + 2);
     b.press("#over-0");
-    b.until("the soup", |s| line(s).0 == "From Studio: soup came over");
+    b.until("the soup", |s| line(s).0 == "Imported soup");
     assert!(has(&b, "soup") && !has(&b, "stock"));
     b.run(600.0);
     // The press after that takes it back. The second one of a quick double press does not.
-    assert_eq!(line(&b).1, ["Take back"]);
+    assert_eq!(line(&b).1, ["Undo"]);
     b.press("#over-0");
     b.until("it is gone", |s| !has(s, "soup") && line(s).0.is_empty());
     b.run(600.0);
@@ -313,9 +313,9 @@ fn what_one_leaves_is_not_offered_again_and_can_still_be_chosen() {
     assert!(!b.all("#yes[disabled]").is_empty() && b.says("#yes-no") == "Cancel");
     b.press("#yes-pick-0-1");
     b.press("#yes");
-    b.until("the stock", |s| has(s, "stock") && s.says(".whole-line").contains("stock came over"));
+    b.until("the stock", |s| has(s, "stock") && s.says(".whole-line").contains("Imported stock"));
     b.run(400.0);
-    assert!(b.says(".whole-line").contains("stock came over") && !has(&b, "soup"));
+    assert!(b.says(".whole-line").contains("Imported stock") && !has(&b, "soup"));
     a.run(16.0);
 }
 
@@ -373,7 +373,7 @@ fn where_one_sets_a_computer_up_one_can_choose_as_well() {
     b.run(500.0);
     b.press("#yes-pick-0-0");
     b.press("#yes");
-    b.until("the stock", |s| has(s, "stock") && s.says("#set-over-0").contains("stock came over"));
+    b.until("the stock", |s| has(s, "stock") && s.says("#set-over-0").contains("Imported stock"));
     b.run(400.0);
     assert!(!has(&b, "soup") && b.all("#set-choose-0").is_empty() && b.all("#yes-picks").is_empty());
     a.run(16.0);

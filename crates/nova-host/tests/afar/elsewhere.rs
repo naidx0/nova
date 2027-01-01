@@ -105,7 +105,7 @@ async fn a_session_goes_on_at_another_computer_with_its_talk_and_what_is_unsaved
     nothing_left(&it, 1);
     assert_eq!(
         notes(&it, 1, new).await,
-        ["This came from Laptop. It goes on in the project till here. Stayed there: .env."]
+        ["Moved from Laptop. It continues in the project till here. Not moved: .env."]
     );
     let drafts = far.heard.iter().any(|it| format!("{it:?}").contains("half a word"));
     assert!(drafts, "what was typed in the box is there");
@@ -117,7 +117,7 @@ async fn a_session_goes_on_at_another_computer_with_its_talk_and_what_is_unsaved
     asks(&mut far, new, "say I know").await;
     far.until_said("I know").await;
     let told = it.told(1);
-    assert!(told.contains("Honey is sold out") && told.contains("Stayed there: .env."), "{told}");
+    assert!(told.contains("Honey is sold out") && told.contains("Not moved: .env."), "{told}");
 
     // Here nobody writes any more, nothing is left in the box, and one can put it away.
     let gone = |it: &Down| matches!(it, Down::Rows { rows, .. } if rows.iter().any(|it| matches!(it, Row::Gone(Gone::Draft(_)))));
@@ -170,7 +170,7 @@ async fn what_stands_in_the_way_is_said_before_anybody_presses() {
 async fn an_agent_that_is_not_there_or_not_signed_in_is_said_and_refused() {
     let all = json!({"Outside": ["o1"], "Gone": ["g1"]});
     let (it, mut near, _far) = with_agents(all, json!({"Outside": ["o1"]})).await;
-    for (agent, says) in [("Outside", "Outside is not signed in there"), ("Gone", "Gone is not there")] {
+    for (agent, says) in [("Outside", "Outside isn't signed in there"), ("Gone", "Gone is not there")] {
         let pick = Pick { agent: agent.into(), model: None, effort: None };
         near.does(Act::Pick { id: it.boss, pick }).await;
         // Its agent has to have been looked at there.
@@ -800,7 +800,7 @@ async fn a_file_of_this_computer_that_a_waiting_message_names_stays_and_is_named
     });
     assert_eq!(files.unwrap(), [it.shop(1).join("till.txt").display().to_string()]);
     let notes = notes(&it, 1, new).await;
-    assert!(notes.iter().any(|it| it.contains("Stayed there: elsewhere on this one.txt.")), "{notes:?}");
+    assert!(notes.iter().any(|it| it.contains("Not moved: elsewhere on this one.txt.")), "{notes:?}");
 }
 
 /// What another paired computer says to the second one, in place of the first.
@@ -1021,7 +1021,7 @@ mod writes {
         assert!(desk(&mut near, it.boss).await.plan, "it stays, and that is said before anybody presses");
         let new = went(&it, &mut near, &mut far, it.boss).await;
         let says = notes(&it, 1, new).await;
-        assert!(says.iter().any(|it| it.contains("Its plan stayed there.")), "{says:?}");
+        assert!(says.iter().any(|it| it.contains("Its plan wasn't moved.")), "{says:?}");
         quiet(&mut far).await;
         println!("plan there: {:?}", plan(&far).map(|it| (it.thing == new, it.steps.len())));
         println!("said there: {:?}", notes(&it, 1, new).await);

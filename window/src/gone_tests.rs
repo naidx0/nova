@@ -205,7 +205,7 @@ fn a_computer_that_is_away_is_said_once_in_its_session() {
     let once = |lacks: &mut Lacks, s: &Screen| {
         lacks.so(
             "one line",
-            s.each(".talk-relay") == ["Studio is awayWhat you write goes out when it is back"],
+            s.each(".talk-relay") == ["Studio is awayMessages send when it's back online"],
             s.each(".talk-relay"),
         );
         lacks.so("with its sign", s.all(".talk-relay .gone-mark").len() == 1, s.all(".talk-relay .gone-mark"));
@@ -286,7 +286,7 @@ fn a_helper_that_is_looked_at_says_it_once_as_well() {
     s.run(400.0);
     let says = |s: &Screen| (s.each(".talk-relay"), s.each(".foot-away"));
     let (line, foot) = (
-        "Studio is awayWhat you write goes out when it is back",
+        "Studio is awayMessages send when it's back online",
         "Mac Studio is offline. Messages send when it's back online",
     );
     // No talk of that computer is in sight in the list.

@@ -973,7 +973,7 @@ async fn a_chosen_agent_gives_a_guest_no_more_than_their_right() {
     }
     // One that its owner never asked here is not theirs to bring, whatever the words beside it say.
     let typed = ada.says(thing, "@other\nsay no").await;
-    assert!(matches!(&typed, Outcome::No(no) if no.words == "other is not in this room."), "{typed:?}");
+    assert!(matches!(&typed, Outcome::No(no) if no.words == "other isn't in this session."), "{typed:?}");
     for word in ["other", "pretend"] {
         assert_eq!(ada.act(chooses(thing, &format!("@{word}\nsay no"), word, agent("other"))).await, typed);
     }
@@ -993,7 +993,7 @@ async fn typed_words_call_the_agent_first_and_then_a_whole_name() {
     assert_eq!(ben.says(thing, "@codex\nsay hello").await, Outcome::Ok);
     assert_eq!(owner.says(thing, "@Codex, @pretend smith\nsay hello").await, Outcome::Ok);
     let no = ben.says(thing, "@other\nsay hello").await;
-    assert!(matches!(&no, Outcome::No(no) if no.words == "other is not in this room."), "{no:?}");
+    assert!(matches!(&no, Outcome::No(no) if no.words == "other isn't in this session."), "{no:?}");
     assert_eq!(asked(&house), 0, "{}", house.log());
     // A name with an agent's word in it leaves the word itself alone, and is told whole.
     assert_eq!(owner.says(thing, "@Pretend Smith wants @agent\nsay both").await, Outcome::Ok);

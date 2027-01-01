@@ -154,7 +154,7 @@ fn span(s: &Screen, thing: ThingId) -> String {
     s.says(&format!("#changes-span-{thing}"))
 }
 
-const ALL: &str = "0 of 4 parts decided";
+const ALL: &str = "0 of 4 changes reviewed";
 
 const TESTS: (&str, &str) = ("Tests", "cart.count() => cart.count() ?? 0");
 
@@ -219,7 +219,7 @@ fn what_a_helper_changed_in_its_own_copy_is_looked_at_taken_over_or_thrown_away(
         .filter_map(|it| Some(s.window.ui.attr(it, "title")?.text()?.into_owned()))
         .collect::<String>();
     assert!(
-        told.contains("In a separate copy of the project, under 1 MB. The .env of the project is not in it."),
+        told.contains("In a separate copy of the project, under 1 MB. It doesn't include the project's .env."),
         "{told}"
     );
     let ends: Vec<_> = s.all(".helper-acts").into_iter().map(|it| s.rect(it)).map(|it| it[0] + it[2]).collect();
@@ -330,7 +330,7 @@ fn i_read_the_change_undo_a_part_and_commit_the_rest() {
     // The first part, with keys: the count that nobody asked for.
     s.key(Key::Down, NONE);
     s.key(Key::Delete, NONE);
-    did(&mut s, thing, "1 of 4 parts decided");
+    did(&mut s, thing, "1 of 4 changes reviewed");
     let pay = || fs::read_to_string(work.join("src/pay.ts")).unwrap();
     assert!(!pay().contains("?? 0") && pay().contains("cart.payment"));
     presses(&mut s, "back", thing);
@@ -339,12 +339,12 @@ fn i_read_the_change_undo_a_part_and_commit_the_rest() {
     assert!(s.all(".ch-back").is_empty(), "there is nothing more to bring back");
     // The keys are for what came back.
     s.key(Key::Delete, NONE);
-    did(&mut s, thing, "1 of 4 parts decided");
+    did(&mut s, thing, "1 of 4 changes reviewed");
 
     // The next two are picked with Enter, and the keys go on by themselves.
     s.key(Key::Enter, NONE);
     s.key(Key::Enter, NONE);
-    did(&mut s, thing, "3 of 4 parts decided");
+    did(&mut s, thing, "3 of 4 changes reviewed");
     let kept = pane(&s, thing).files().iter().map(|f| f.parts[0].kept).collect::<Vec<_>>();
     assert_eq!(kept, [Kept::All, Kept::All, Kept::No]);
     assert_eq!(commits(&s, thing), "Commit 2 of 3");
@@ -384,7 +384,7 @@ fn one_press_commits_all_that_is_shown() {
     // Somebody who reads has nothing to decide first.
     assert_eq!(commits(&s, thing), "Commit");
     presses(&mut s, "commit", thing);
-    did(&mut s, thing, "4 of 4 parts decided");
+    did(&mut s, thing, "4 of 4 changes reviewed");
     assert_eq!(git(&work, &["log", "--format=%s"]).lines().count(), 2);
     assert_eq!(git(&work, &["status", "--porcelain"]), "?? notes.txt\n");
     // It is still there to be read, and there is nothing left to commit or undo.
@@ -516,7 +516,7 @@ fn undo_comes_under_the_pointer_and_goes_with_it() {
     s.run(48.0);
     assert_eq!(s.one(".ch-undo-at .ch-undo"), undo, "it does not run away from who wants to press it");
     s.press_with(undo, PointerButton::Primary);
-    did(&mut s, thing, "1 of 4 parts decided");
+    did(&mut s, thing, "1 of 4 changes reviewed");
     let pay = fs::read_to_string(work.join("src/pay.ts")).unwrap();
     assert!(pay.contains("?? 0") && !pay.contains("cart.payment"), "{pay}");
     s.over(count);
@@ -526,7 +526,7 @@ fn undo_comes_under_the_pointer_and_goes_with_it() {
     presses(&mut s, "back", thing);
     did(&mut s, thing, ALL);
     s.press(".ch-page .ch-undo-file");
-    did(&mut s, thing, "2 of 4 parts decided");
+    did(&mut s, thing, "2 of 4 changes reviewed");
     assert_eq!(git(&work, &["status", "--porcelain"]), "?? made.log\n?? src/payment.ts\n");
     s.key(Key::Char('z'), Modifiers { primary: true, ..NONE });
     did(&mut s, thing, ALL);
@@ -545,7 +545,7 @@ fn undo_lies_over_no_word_of_a_long_line() {
     let long = "const words = [".to_owned() + &"one, two, ".repeat(40) + "]";
     asks(&mut s, thing, &format!("edit long.ts {long}\nsay Second is done."), "Second is done.");
     s.to_changes("");
-    did(&mut s, thing, "0 of 1 parts decided");
+    did(&mut s, thing, "0 of 1 changes reviewed");
     for wide in [1440.0, 1000.0, 860.0] {
         s.window.ui.set_viewport(wide, 800.0, 1.0);
         s.over_nothing();
@@ -592,7 +592,7 @@ fn undo_stands_on_the_first_line_in_sight_of_a_long_part() {
     let long: String = (0..300).map(|n| format!("const n{n} = {n}\\n")).collect();
     asks(&mut s, thing, &format!("edit long.ts {long}\nsay Second is done."), "Second is done.");
     s.to_changes("");
-    did(&mut s, thing, "0 of 1 parts decided");
+    did(&mut s, thing, "0 of 1 changes reviewed");
     s.wheel(".ch-page", 2100.0);
     s.until("lines in the middle", |s| quiet(s, thing) && heard(s).iter().any(|it| it.contains("const n110 ")));
     let it = line(&s, "const n110 ");
@@ -653,7 +653,7 @@ fn i_read_what_was_done_before_i_read_a_line() {
     let small = "edit src/pay.ts return cart.count() => return cart.count() ?? 0\nsay It counts.";
     let (mut s, thing, _) = begin_with(Screen::new(), |_| (), small, "It counts.");
     s.to_changes("pay.ts");
-    did(&mut s, thing, "0 of 1 parts decided");
+    did(&mut s, thing, "0 of 1 changes reviewed");
     assert!(
         s.all(".ch-map").is_empty() && heard(&s).contains(&"Added:   return cart.count() ?? 0".into()),
         "{:?}",
@@ -767,7 +767,7 @@ fn a_picture_that_changed_is_seen_before_and_now() {
     assert!((s.rect(cut)[0] - x - w * 0.9).abs() < 2.0, "it is where one let go");
     s.press_with(stage, PointerButton::Primary);
     s.key(Key::Left, NONE);
-    assert_eq!(says(&s), "45% as it was");
+    assert_eq!(says(&s), "45% before");
     // It is thrown away with nothing: what the engine laid out is in Nova's own folder.
     let kept = fs::read_dir(s.window.nova.data.join("previews/both")).unwrap().count();
     assert_eq!((kept, git(&work, &["status", "--porcelain"]).lines().count()), (4, 3));
@@ -952,11 +952,11 @@ fn a_word_on_a_line_goes_with_my_next_words_and_the_answer_is_read_with_the_rest
     presses(&mut s, "commit", thing);
     s.until("one commit", |_| git(&work, &["log", "--format=%s"]).lines().count() == 2);
     // It stays, done. New work is what one sees next.
-    did(&mut s, thing, "4 of 4 parts decided");
+    did(&mut s, thing, "4 of 4 changes reviewed");
     assert_eq!(span(&s, thing), "This turn");
     s.press(&format!("#{}", box_id(thing)));
     asks(&mut s, thing, "edit src/pay.ts cart.take() => cart.takes()\nsay It takes.", "It takes.");
-    did(&mut s, thing, "0 of 1 parts decided");
+    did(&mut s, thing, "0 of 1 changes reviewed");
     assert_eq!(span(&s, thing), "Last turn");
 }
 
@@ -1068,7 +1068,7 @@ fn the_lines_of_a_file_stand_right_under_its_name() {
     let (mut s, thing, _) = begin(|_| ());
     asks(&mut s, thing, "edit src/pay.ts cart.take() => cart.takes()\nsay It takes.", "It takes.");
     s.to_changes("");
-    did(&mut s, thing, "0 of 1 parts decided");
+    did(&mut s, thing, "0 of 1 changes reviewed");
     let mut edge = |what: &str| s.window.ui.rect(s.all(what)[0]).raw();
     let (name, first) = (edge(".ch-page .ch-head"), edge(".ch-code"));
     assert_eq!((name.h, first.y - name.y - name.h, first.h), (36.0, 0.0, 22.0));
@@ -1489,7 +1489,7 @@ fn a_pull_request_is_read_where_its_lines_are_and_answered_with_what_the_agent_s
     s.to_changes("pay.ts");
     s.until("the pull request", |s| quiet(s, thing) && !s.all(".ch-pull").is_empty() && heard(s).len() > 5);
     from_the_top(&mut s);
-    assert_eq!(s.says(".ch-page .ch-pull"), "Pay once#71 check failedGive it to the agent");
+    assert_eq!(s.says(".ch-page .ch-pull"), "Pay once#71 check failedAsk agent to fix");
     assert_eq!(
         stands(&s, thing)[..7],
         [Row::Pull, Row::Check(1), Row::Talk(0), Row::Seen, Row::File(0), Row::Talk(2), Row::Talk(1)]
@@ -1834,7 +1834,7 @@ fn a_comparison_that_nobody_looks_at_keeps_the_lines_that_one_comes_back_to() {
 fn a_comparison_whose_computer_is_away_keeps_its_lines_and_says_which_come_later() {
     use crate::lately::STAYS;
     use crate::rest_tests::{apart, goes_away};
-    const LATER: &str = "More lines come when Nova's engine is back";
+    const LATER: &str = "More lines load when Nova's engine is back";
     let long: String = (0..4_000).map(|n| format!("export const price{n} = total({n})\n")).collect();
     for rests in [false, true] {
         let (s, engine) = apart();
@@ -2031,8 +2031,8 @@ fn the_large_button_stays_in_its_place_when_a_part_was_undone() {
     s.key(Key::Down, NONE);
     s.key(Key::Down, NONE);
     s.key(Key::Delete, NONE);
-    did(&mut s, thing, "1 of 4 parts decided");
-    assert_eq!(s.says(".ch-back"), "UndoneBring back");
+    did(&mut s, thing, "1 of 4 changes reviewed");
+    assert_eq!(s.says(".ch-back"), "UndoneRestore");
     assert_eq!(place(&mut s), before);
 }
 
@@ -2139,10 +2139,10 @@ fn pictures_of_the_changes() {
     s.press_with(name, PointerButton::Primary);
     s.key(Key::Down, NONE);
     s.key(Key::Delete, NONE);
-    did(&mut s, thing, "1 of 4 parts decided");
+    did(&mut s, thing, "1 of 4 changes reviewed");
     take(&mut s, "undone");
     s.key(Key::Enter, NONE);
-    did(&mut s, thing, "2 of 4 parts decided");
+    did(&mut s, thing, "2 of 4 changes reviewed");
     take(&mut s, "picked");
     s.press(&format!("#changes-message-{thing}"));
     take(&mut s, "message");
@@ -2366,7 +2366,7 @@ fn a_computer_without_git_can_bring_it() {
     let pane = s.window.nova.my::<super::Changes>().panes.get_mut(&thing).unwrap();
     *pane = super::Pane { trouble: Some(nova_model::NO_GIT.into()), ..Default::default() };
     s.run(100.0);
-    assert_eq!(s.says(".ch-none"), "Git is not on this computer, so Nova cannot tell what changed.Install Git");
+    assert_eq!(s.says(".ch-none"), "Git isn't installed on this computer, so Nova can't show changes.Install Git");
     let [button, all] = ["#bring-git", ".ch-none"].map(|it| s.all(it)[0]).map(|it| s.rect(it)[2]);
     assert!(button < all / 2.0, "a button is as wide as its words");
     super::back(&mut s.window.nova);

@@ -116,7 +116,7 @@ fn a_letter_on_an_empty_place_in_the_list_begins_a_session_with_it() {
     let row = row_of(&s, "The boat");
     let (from, to) = (middle(&mut s, row), empty_place(&mut s));
     s.carries(from, to);
-    assert_eq!(s.says(".gives-to"), "New session with this letter");
+    assert_eq!(s.says(".gives-to"), "New session with this email");
     let (light, list, last) = (s.one(".lands"), left_of(&mut s), under_all(&mut s));
     let light = s.rect(light);
     assert!(is_in(list, light) && light[1] >= last - 1.0, "{light:?} in {list:?} under {last}");
@@ -334,7 +334,7 @@ fn in_a_narrow_window_the_list_comes_and_a_session_takes_it() {
 #[test]
 fn in_a_narrow_window_an_empty_place_of_the_list_begins_a_session() {
     let (mut s, to) = at_480(empty_place);
-    assert_eq!(s.says(".gives-to"), "New session with this letter");
+    assert_eq!(s.says(".gives-to"), "New session with this email");
     lets_go(&mut s, to);
     s.until("the chip", |s| s.all(".chip-letter").len() == 1);
     s.run(400.0);

@@ -99,8 +99,8 @@ fn a_new_drawing_is_kept_with_its_first_stroke_and_comes_back() {
     s.run(3_000.0);
     assert!(!file.exists(), "nothing was drawn yet");
     assert_eq!(s.says(".tab.on"), "Drawing");
-    assert_eq!(s.says(".canvas-hint"), "Draw, or say what to draw");
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    assert_eq!(s.says(".canvas-hint"), "Draw, or describe what to draw");
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     assert!(s.all(".canvas-hint").is_empty());
     assert_eq!(count(&s), 1);
     holds(&mut s, &file, 1);
@@ -108,7 +108,7 @@ fn a_new_drawing_is_kept_with_its_first_stroke_and_comes_back() {
     assert_eq!(left, ["Drawing.canvas.stx"], "nothing else is left beside it");
 
     // The window goes in the middle of the next one.
-    draws(&mut s, "Box", (600.0, 200.0), (700.0, 320.0));
+    draws(&mut s, "Rectangle", (600.0, 200.0), (700.0, 320.0));
     let mut s = s.again();
     ready(&mut s);
     s.until("both are there", |s| count(s) == 2);
@@ -127,7 +127,7 @@ fn the_next_one_has_a_name_of_its_own() {
     s.key(Key::Enter, NONE);
     s.until("the second", |s| s.says(".tab.on") == "Drawing 2");
     ready(&mut s);
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     holds(&mut s, &work.join("Drawing 2.canvas.stx"), 1);
     assert!(!work.join("Drawing.canvas.stx").exists());
 }
@@ -137,7 +137,7 @@ fn the_next_one_has_a_name_of_its_own() {
 fn it_keeps_its_steps_while_another_tab_is_in_front() {
     let (mut s, work) = begun();
     let file = work.join("Drawing.canvas.stx");
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     holds(&mut s, &file, 1);
     let (thing, camera) = (here(&s), view(&s).editor().camera());
     s.press("#new-tab");
@@ -157,14 +157,14 @@ fn it_keeps_its_steps_while_another_tab_is_in_front() {
 fn what_somebody_else_wrote_comes_in_and_nothing_is_lost() {
     let (mut s, work) = begun();
     let file = work.join("Drawing.canvas.stx");
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     holds(&mut s, &file, 1);
     let mut theirs = lies(&file).unwrap();
     let mut one = theirs.shapes[0].clone();
     (one.id, one.x) = (Ids::new(77).mint(), one.x + 400.0);
     theirs.shapes.push(one);
     std::fs::write(&file, export::file(&Doc::new(theirs))).unwrap();
-    draws(&mut s, "Box", (300.0, 400.0), (500.0, 520.0));
+    draws(&mut s, "Rectangle", (300.0, 400.0), (500.0, 520.0));
     s.until("theirs is in ours", |s| count(s) == 3);
     holds(&mut s, &file, 3);
 }
@@ -174,9 +174,9 @@ fn what_somebody_else_wrote_comes_in_and_nothing_is_lost() {
 fn what_somebody_else_wrote_is_kept_with_ours_when_the_tab_goes() {
     let (mut s, work) = begun();
     let file = work.join("Drawing.canvas.stx");
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     holds(&mut s, &file, 1);
-    draws(&mut s, "Box", (300.0, 400.0), (500.0, 520.0));
+    draws(&mut s, "Rectangle", (300.0, 400.0), (500.0, 520.0));
     let mut theirs = lies(&file).unwrap();
     let mut one = theirs.shapes[0].clone();
     (one.id, one.x) = (Ids::new(77).mint(), one.x + 400.0);
@@ -197,7 +197,7 @@ fn the_keys_of_the_window_stay_its_own_and_letters_choose_what_one_draws_with() 
     assert_eq!(tool(&s), Tool::Geo(Form::Rect));
     s.key(Key::Char('v'), NONE);
     assert_eq!(tool(&s), Tool::Select);
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
 
     let mut both = vec![];
     for (name, does, _) in nova_desk::KEYS.iter().filter(|it| it.1 != Asks::Escape) {
@@ -243,7 +243,7 @@ fn drawing(s: &Screen) -> ThingId {
 #[test]
 fn shapes_are_copied_as_shapes_and_words_are_written_into_them() {
     let (mut s, _) = begun();
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     s.key(Key::Char('c'), MAIN);
     let clip = view(&s).copy().expect("it is chosen");
     let copied = stencil_ui::ClipboardData {
@@ -273,7 +273,7 @@ fn what_belongs_to_a_shape_stands_beside_it() {
     let one = |s: &Screen| view(s).editor().doc().snapshot().shapes[0].clone();
     let words = |it: &Shape| if let Kind::Geo(it) = &it.kind { it.label.style.color } else { panic!("{it:?}") };
     assert!(s.all(".canvas-beside").is_empty());
-    draws(&mut s, "Box", (300.0, 300.0), (500.0, 420.0));
+    draws(&mut s, "Rectangle", (300.0, 300.0), (500.0, 420.0));
     // It waits until one rests, which 300 were too short for.
     s.run(600.0);
     let [x, y, w, h] = s.rect(s.one(".canvas-beside"));
@@ -282,7 +282,7 @@ fn what_belongs_to_a_shape_stands_beside_it() {
     let blue = format!(".canvas-beside [aria-label=\"{}\"]", Swatch::BLUE.label());
     s.press(&blue);
     let plain = one(&s);
-    s.press(".canvas-beside [aria-label=\"Filled\"]");
+    s.press(".canvas-beside [aria-label=\"Light fill\"]");
     let thin = one(&s);
     assert_eq!(of(&thin.kind), Ground::Thin);
     assert_ne!(words(&thin), Color::Swatch(Swatch::BLUE), "nobody could read it");
@@ -310,7 +310,7 @@ fn the_colours_wait_until_one_rests_and_lie_over_nothing() {
     // Three boxes under each other, with no room for it between them.
     let boxes = [(200.0, 280.0), (320.0, 400.0), (440.0, 520.0)];
     for (n, (top, foot)) in boxes.into_iter().enumerate() {
-        draws(&mut s, "Box", (300.0, top), (500.0, foot));
+        draws(&mut s, "Rectangle", (300.0, top), (500.0, foot));
         s.run(48.0);
         assert!(glass(&mut s).is_none(), "one draws on");
         s.key(Key::Enter, NONE);
@@ -335,10 +335,10 @@ fn the_colours_wait_until_one_rests_and_lie_over_nothing() {
     let right = at(&mut s, 500.0, 320.0).0;
     let is = glass(&mut s).expect("it is chosen");
     assert!(is[0] >= right, "beside it, where nothing is: {is:?} {right}");
-    s.press(".canvas-beside [aria-label=\"Filled\"]");
+    s.press(".canvas-beside [aria-label=\"Light fill\"]");
     s.run(300.0);
     assert_eq!(glass(&mut s), Some(is), "it does not go away under the hand");
-    s.press(".canvas-bar [aria-label=\"Box\"]");
+    s.press(".canvas-bar [aria-label=\"Rectangle\"]");
     s.run(300.0);
     assert!(glass(&mut s).is_none(), "the next one may begin right there");
 }
@@ -348,7 +348,7 @@ fn the_colours_wait_until_one_rests_and_lie_over_nothing() {
 fn the_colours_look_for_another_side_when_one_sees_it_smaller() {
     let (mut s, _) = begun();
     for (top, foot) in [(200.0, 280.0), (380.0, 460.0)] {
-        draws(&mut s, "Box", (300.0, top), (500.0, foot));
+        draws(&mut s, "Rectangle", (300.0, top), (500.0, foot));
         s.run(900.0);
     }
     let ids: Vec<_> = view(&s).editor().doc().paint_order().to_vec();
@@ -417,16 +417,16 @@ fn the_rest_is_under_the_small_arrow_and_the_last_one_stands_beside_it() {
     }
     chooses(&mut s, "Diamond");
     assert_eq!((tool(&s), lit(&s)), (Tool::Geo(Form::Diamond), "Diamond".into()));
-    s.press(".canvas-bar [aria-label=\"Box\"]");
-    s.press(".canvas-bar [aria-label=\"Box\"]");
+    s.press(".canvas-bar [aria-label=\"Rectangle\"]");
+    s.press(".canvas-bar [aria-label=\"Rectangle\"]");
     assert!(s.all(".pop:not(.closing) .mi").is_empty(), "nothing is hidden under a second press");
-    assert_eq!((lit(&s), named(&s, ".canvas-last")), ("Box".into(), "Diamond".into()));
+    assert_eq!((lit(&s), named(&s, ".canvas-last")), ("Rectangle".into(), "Diamond".into()));
     s.press(".canvas-last");
     assert_eq!((tool(&s), lit(&s)), (Tool::Geo(Form::Diamond), "Diamond".into()));
     s.press(".canvas-bar [aria-label=\"Frame\"]");
     assert_eq!(lit(&s), "Frame");
-    s.press(".canvas-bar [aria-label=\"Box\"]");
-    assert_eq!(lit(&s), "Box", "for the kit both are one tool");
+    s.press(".canvas-bar [aria-label=\"Rectangle\"]");
+    assert_eq!(lit(&s), "Rectangle", "for the kit both are one tool");
     s.key(Key::Char('o'), NONE);
     assert_eq!((lit(&s), named(&s, ".canvas-last")), ("Circle".into(), "Circle".into()));
     for pen in ['p', 'd'] {
@@ -442,7 +442,7 @@ fn the_rest_is_under_the_small_arrow_and_the_last_one_stands_beside_it() {
 #[test]
 fn the_bar_fits_and_does_not_jump() {
     let (mut s, _) = begun();
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     let id = view(&s).editor().doc().snapshot().shapes[0].id;
     for wide in [480.0, 860.0, 1440.0] {
         s.window.ui.set_viewport(wide, 660.0, 1.0);
@@ -523,7 +523,7 @@ fn an_agent_is_asked_beside_the_drawing_about_what_is_chosen() {
     assert_eq!(s.says(".given .chip"), "Drawing");
     assert_eq!(s.all(".canvas .cv").len(), 1, "it is still in sight");
 
-    draws(&mut s, "Box", (200.0, 200.0), (400.0, 320.0));
+    draws(&mut s, "Rectangle", (200.0, 200.0), (400.0, 320.0));
     s.key(Key::Enter, NONE);
     s.run(48.0);
     s.types("Checkout");
@@ -663,7 +663,7 @@ pub(super) fn steps(file: &str, steps: serde_json::Value) -> String {
 fn an_agent_draws_with_its_tool_and_one_step_takes_all_of_it_back() {
     let (mut s, work) = begun();
     let file = work.join("Drawing.canvas.stx");
-    draws(&mut s, "Box", (200.0, 200.0), (380.0, 300.0));
+    draws(&mut s, "Rectangle", (200.0, 200.0), (380.0, 300.0));
     holds(&mut s, &file, 1);
     let thing = here(&s);
     let shapes = |s: &Screen| view_of(s, thing).editor().doc().snapshot().shapes;
@@ -698,7 +698,7 @@ fn an_agent_draws_with_its_tool_and_one_step_takes_all_of_it_back() {
 fn the_view_goes_along_with_what_an_agent_draws_and_not_when_the_person_moved_it() {
     let (mut s, work) = begun();
     let file = work.join("Drawing.canvas.stx");
-    draws(&mut s, "Box", (200.0, 200.0), (380.0, 300.0));
+    draws(&mut s, "Rectangle", (200.0, 200.0), (380.0, 300.0));
     holds(&mut s, &file, 1);
     let thing = here(&s);
     s.press(".canvas-ask");
@@ -798,7 +798,7 @@ fn the_talk_says_what_was_drawn_and_a_press_shows_it() {
 fn a_drawing_is_called_after_the_first_words_on_it() {
     let (mut s, work) = begun();
     let file = work.join("Drawing.canvas.stx");
-    draws(&mut s, "Box", (200.0, 200.0), (380.0, 300.0));
+    draws(&mut s, "Rectangle", (200.0, 200.0), (380.0, 300.0));
     holds(&mut s, &file, 1);
     assert_eq!(s.says(".tab.on"), "Drawing");
     let thing = here(&s);
@@ -890,10 +890,10 @@ fn what_was_drawn_is_on_the_disk_for_good_when_it_rests_and_when_it_closes() {
     use super::keeps::{Keeps, Way};
     let (mut s, work) = begun();
     let way = s.window.nova.see::<Way>().clone();
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     s.until("it rests", |_| way.fast() == (1, 0));
     let one = lies(&work.join("Drawing.canvas.stx")).unwrap();
-    draws(&mut s, "Box", (600.0, 200.0), (700.0, 320.0));
+    draws(&mut s, "Rectangle", (600.0, 200.0), (700.0, 320.0));
     let next = s.again();
     assert_eq!(way.fast(), (2, 0), "the window waited for it");
 
@@ -921,7 +921,7 @@ fn a_stroke_is_on_the_disk_at_once_when_nobody_looks_any_more() {
     for (how, goes) in ways {
         let (mut s, work) = begun();
         let (way, file) = (s.window.nova.see::<Way>().clone(), work.join("Drawing.canvas.stx"));
-        draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+        draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
         assert!(!file.exists(), "{how}: it is written while one draws");
         goes(&mut s);
         // It looks four times a second whether it is covered. It would rest after this.
@@ -949,7 +949,7 @@ fn a_stroke_goes_to_the_disk_also_when_no_picture_comes_any_more() {
         s.frame();
         std::thread::sleep(Duration::from_millis(5));
     }
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     assert!(!file.exists());
     s.window.ui.set_occluded(true);
     let end = Instant::now() + Duration::from_secs(5);
@@ -967,9 +967,9 @@ fn a_stroke_goes_to_the_disk_also_when_no_picture_comes_any_more() {
 fn a_window_that_closes_takes_the_last_stroke_and_the_words_with_it() {
     let (mut s, work) = begun();
     let file = work.join("Drawing.canvas.stx");
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     holds(&mut s, &file, 1);
-    draws(&mut s, "Box", (600.0, 200.0), (700.0, 320.0));
+    draws(&mut s, "Rectangle", (600.0, 200.0), (700.0, 320.0));
     s.key(Key::Enter, NONE);
     s.types("Basket");
     let _next = s.again();
@@ -983,7 +983,7 @@ fn a_window_that_closes_takes_the_last_stroke_and_the_words_with_it() {
 fn two_calls_right_after_each_other_draw_on_the_same_drawing() {
     let (mut s, work) = begun();
     let (thing, file) = (here(&s), work.join("Drawing.canvas.stx"));
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     holds(&mut s, &file, 1);
     s.key(Key::Char('w'), MAIN);
     s.until("no pane has it", |s| s.all(".canvas").is_empty());
@@ -1077,7 +1077,7 @@ fn how_large_one_sees_it_is_in_sight_and_can_be_changed_there() {
     assert_eq!(s.says(".canvas-zoom"), "37%");
     to(&mut s, "100%");
     assert_eq!((now(&s).zoom, s.says(".canvas-zoom").as_str()), (1.0, "100%"));
-    to(&mut s, "All of it");
+    to(&mut s, "Fit to screen");
     let [_, _, w, h] = s.rect(s.one(".canvas-place"));
     let all = view(&s).editor().doc().content().unwrap();
     assert!(super::sees(&all, &now(&s), stencil_math::DVec2::new(w.into(), h.into())));
@@ -1094,13 +1094,13 @@ fn a_menu_shows_no_key_that_the_window_has() {
     use super::out::is_of_the_window;
     use stencil_canvas::view::{MenuCommand, menu_items};
     let (mut s, _) = begun();
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     let all = menu_items(&view(&s).editor().menu());
     let double = all.iter().find(|it| it.command == Some(MenuCommand::Run(Command::Duplicate))).unwrap();
     assert!(is_of_the_window(double.keys.as_ref().unwrap()), "or this proves nothing: {double:?}");
     // The colours come when one rests.
     s.run(600.0);
-    let more = s.one(".canvas-beside [aria-label=\"What else\"]");
+    let more = s.one(".canvas-beside [aria-label=\"More\"]");
     s.press_with(more, stencil_ui::PointerButton::Primary);
     s.run(100.0);
     let says = s.each(".pop:not(.closing) .mi");
@@ -1146,13 +1146,13 @@ fn the_file_follows_the_name_that_the_person_gives() {
     let (mut s, work) = begun();
     let (old, new) = (work.join("Drawing.canvas.stx"), work.join("Now next.canvas.stx"));
     let thing = here(&s);
-    draws(&mut s, "Box", (200.0, 200.0), (380.0, 300.0));
+    draws(&mut s, "Rectangle", (200.0, 200.0), (380.0, 300.0));
     holds(&mut s, &old, 1);
     s.press(".canvas-ask");
     s.run(300.0);
     let to = super::asks::beside(&s.window.nova, thing).unwrap();
     // The last stroke is still on its way when it gets its name.
-    draws(&mut s, "Box", (200.0, 360.0), (380.0, 440.0));
+    draws(&mut s, "Rectangle", (200.0, 360.0), (380.0, 440.0));
     s.window.nova.act(|d| d.rename(thing, "Now / next"));
     holds(&mut s, &new, 2);
     s.until("the old one is gone", |_| !old.exists());
@@ -1179,7 +1179,7 @@ fn the_file_follows_the_name_that_the_person_gives() {
     std::fs::write(work.join("Taken.canvas.stx"), "theirs").unwrap();
     s.window.nova.act(|d| d.rename(thing, "Chosen"));
     s.run(300.0);
-    draws(&mut s, "Box", (200.0, 460.0), (380.0, 520.0));
+    draws(&mut s, "Rectangle", (200.0, 460.0), (380.0, 520.0));
     holds(&mut s, &new, 4);
     assert_eq!(std::fs::read_to_string(work.join("Taken.canvas.stx")).unwrap(), "theirs");
 }
@@ -1240,7 +1240,7 @@ fn framed(s: &mut Screen) {
     s.run(100.0);
     assert_eq!(frames::called(view(s).editor().doc(), &frame(s)), "Checkout");
     for (words, from, to) in [("Pay", (300.0, 250.0), (400.0, 320.0)), ("Ship", (800.0, 200.0), (900.0, 300.0))] {
-        draws(s, "Box", from, to);
+        draws(s, "Rectangle", from, to);
         s.key(Key::Enter, NONE);
         s.run(48.0);
         s.types(words);
@@ -1291,7 +1291,7 @@ fn a_frame_takes_along_what_lies_on_it() {
     assert!((all.x - 1.0).abs() < 0.01 && (all - its).length() < 0.01, "{all:?} {its:?}");
 
     // One made after it was in the hand is a shape of its own, also when it lies there.
-    draws(&mut s, "Box", (450.0, 250.0), (550.0, 320.0));
+    draws(&mut s, "Rectangle", (450.0, 250.0), (550.0, 320.0));
     let parts = view(&s).editor().doc().snapshot().shapes;
     assert_eq!((parts.len(), parts.iter().filter(|it| it.parent.is_some()).count()), (6, 2));
     s.key(Key::Char('z'), MAIN);
@@ -1404,7 +1404,7 @@ fn an_agent_draws_into_a_frame_by_its_name() {
 fn a_step_is_taken_back_with_a_press() {
     let (mut s, _) = begun();
     assert!(s.all(".canvas-steps").is_empty(), "nothing was done yet");
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     let can = |s: &Screen| {
         (
             s.all(".canvas-steps [aria-label=\"Undo\"]:not([disabled])").len(),
@@ -1462,7 +1462,7 @@ fn every_key_of_the_drawing_is_in_one_list() {
     assert!(row[2] > sheet[2] - 40.0, "{row:?} in {sheet:?}");
     s.key(Key::Escape, NONE);
     assert!(s.all(".canvas-keys").is_empty());
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     s.press(".canvas-zoom");
     s.run(100.0);
     chooses(&mut s, "Keyboard shortcuts");
@@ -1475,7 +1475,7 @@ fn every_key_of_the_drawing_is_in_one_list() {
     assert!(s.all(".canvas-keys").is_empty(), "the keyboard is still that of the drawing");
     ask(&mut s);
     // A press beside it shuts it and draws nothing.
-    draws(&mut s, "Box", (300.0, 400.0), (500.0, 500.0));
+    draws(&mut s, "Rectangle", (300.0, 400.0), (500.0, 500.0));
     assert_eq!((s.all(".canvas-keys").len(), count(&s)), (0, 1));
     s.key(Key::Char('v'), NONE);
     ask(&mut s);
@@ -1499,7 +1499,7 @@ fn three(s: &mut Screen) {
 #[test]
 fn one_goes_to_a_frame_by_its_name_and_from_one_to_the_next() {
     let (mut s, _) = begun();
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     let had = view(&s).editor().landing();
     s.key(Key::PageDown, NONE);
     assert!(s.all("[id^=\"canvas-frames-\"]").is_empty());
@@ -1835,7 +1835,7 @@ fn with_checkout(s: &mut Screen, file: &Path, more: Option<&str>) -> Snapshot {
 fn a_frame_that_comes_piece_by_piece_is_still_one() {
     let (mut s, work) = begun();
     let (thing, file) = (here(&s), work.join("Drawing.canvas.stx"));
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     holds(&mut s, &file, 1);
     s.run(1_000.0);
     let theirs = with_checkout(&mut s, &file, None);
@@ -1867,7 +1867,7 @@ fn a_frame_with_two_names_keeps_the_one_that_somebody_wrote() {
     for (other, stays) in [("Frame", false), ("Later", true)] {
         let (mut s, work) = begun();
         let file = work.join("Drawing.canvas.stx");
-        draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+        draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
         holds(&mut s, &file, 1);
         s.run(1_000.0);
         let theirs = with_checkout(&mut s, &file, Some(other));
@@ -1899,7 +1899,7 @@ fn a_file_that_is_no_picture_says_what_can_be_put_there() {
     let tabs = s.all(".tab").len();
     let (letter, wrong, logo) = (work.join("letter.txt"), work.join("wrong.png"), work.join("logo.png"));
     std::fs::write(&letter, "Dear all").unwrap();
-    std::fs::write(&wrong, "This is no picture").unwrap();
+    std::fs::write(&wrong, "isn't an image").unwrap();
     let (mut png, pixels) = (vec![], vec![stencil_ui::color::Rgba8([200, 30, 30, 255]); 40 * 30]);
     stencil_image::encode_png(40, 30, &pixels, &mut png).unwrap();
     std::fs::write(&logo, png).unwrap();
@@ -1921,7 +1921,7 @@ fn a_file_that_is_no_picture_says_what_can_be_put_there() {
 #[test]
 fn what_is_said_of_a_drop_stands_over_the_drawing() {
     let (mut s, work) = begun();
-    draws(&mut s, "Box", (200.0, 200.0), (380.0, 300.0));
+    draws(&mut s, "Rectangle", (200.0, 200.0), (380.0, 300.0));
     holds(&mut s, &work.join("Drawing.canvas.stx"), 1);
     s.press(".canvas-ask");
     s.run(300.0);
@@ -1946,7 +1946,7 @@ fn the_handles_of_what_is_chosen_are_seen_on_the_ground_and_on_a_line() {
     for ground in ["night", "ultra"] {
         let (mut s, _) = begun();
         s.window.nova.act(|d| d.set("frame", ground));
-        draws(&mut s, "Box", (300.0, 250.0), (500.0, 400.0));
+        draws(&mut s, "Rectangle", (300.0, 250.0), (500.0, 400.0));
         s.run(300.0);
         let corners = {
             let view = view(&s);
@@ -1973,7 +1973,7 @@ fn the_handles_of_what_is_chosen_are_seen_on_the_ground_and_on_a_line() {
 fn the_words_of_a_chip_end_before_its_cross() {
     let (mut s, _) = begun();
     let thing = here(&s);
-    draws(&mut s, "Box", (200.0, 200.0), (380.0, 300.0));
+    draws(&mut s, "Rectangle", (200.0, 200.0), (380.0, 300.0));
     s.window.nova.act(|d| d.rename(thing, "The way of an order from the shop window to the parcel"));
     s.press(".canvas-ask");
     s.run(300.0);
@@ -1991,7 +1991,7 @@ fn the_words_of_a_chip_end_before_its_cross() {
 fn an_agent_knows_what_the_person_means() {
     let (mut s, work) = begun();
     framed(&mut s);
-    draws(&mut s, "Box", (500.0, 250.0), (600.0, 320.0));
+    draws(&mut s, "Rectangle", (500.0, 250.0), (600.0, 320.0));
     s.run(100.0);
     let thing = here(&s);
     let doc = |s: &Screen| Doc::new(view_of(s, thing).editor().doc().snapshot());
@@ -2374,7 +2374,7 @@ fn a_drawing_is_saved_as_a_png() {
 #[test]
 fn a_step_is_done_again_with_each_of_its_keys() {
     let (mut s, _) = begun();
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     let shift = Modifiers { shift: true, ..MAIN };
     // With Shift some systems say the large letter.
     let both = [(Key::Char('z'), shift), (Key::Char('Z'), shift), (Key::Char('y'), MAIN)];
@@ -2405,7 +2405,7 @@ fn without_an_agent_a_drawing_leads_to_the_sign_in() {
         ready(&mut s);
         let thing = here(&s);
         assert!(s.window.nova.desk.nobody(thing), "or the rest proves nothing");
-        assert_eq!(s.says(".canvas-hint"), "Draw, or say what to draw");
+        assert_eq!(s.says(".canvas-hint"), "Draw, or describe what to draw");
         assert_eq!(s.says(".canvas-ask"), "Ask");
         s.press(way);
         s.until("the sign-in beside it", |s| s.says(".minute").contains("Sign in to Codex"));
@@ -2643,7 +2643,7 @@ fn an_agent_draws_a_whole_board_while_nobody_sees_the_window() {
 fn what_an_agent_draws_in_a_covered_pane_is_in_its_file_at_once() {
     let (mut s, work) = begun();
     let (thing, file) = (here(&s), work.join("Drawing.canvas.stx"));
-    draws(&mut s, "Box", (200.0, 200.0), (380.0, 300.0));
+    draws(&mut s, "Rectangle", (200.0, 200.0), (380.0, 300.0));
     holds(&mut s, &file, 1);
     s.press(".canvas-ask");
     s.run(300.0);
@@ -3026,7 +3026,7 @@ fn what_is_chosen_becomes_a_set() {
     for (n, file) in [name.clone(), format!("{name} 2")].into_iter().enumerate() {
         view(&s).edit(&mut s.window.ui, |it, _| it.select(&[id]));
         s.run(600.0);
-        s.press(".canvas-beside [aria-label=\"What else\"]");
+        s.press(".canvas-beside [aria-label=\"More\"]");
         s.run(100.0);
         chooses(&mut s, "Save as shape set");
         let path = nova_model::plugs::sets::own(&s.window.nova.data).join(format!("{file}.canvas.stx"));
@@ -3045,7 +3045,7 @@ fn what_is_chosen_becomes_a_set() {
 fn an_agent_uses_a_set_by_its_name_and_makes_one() {
     use serde_json::json;
     let (mut s, work) = begun();
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     let file = work.join("Drawing.canvas.stx");
     holds(&mut s, &file, 1);
     let thing = here(&s);
@@ -3171,7 +3171,7 @@ fn how_the_sets_look() {
         let own = nova_model::plugs::sets::own(&s.window.nova.data);
         let name = "Everything that the till of a small shop needs in spring.canvas.stx";
         std::fs::copy(own.join("Steps.canvas.stx"), theirs.join(name)).unwrap();
-        draws(&mut s, "Box", (100.0, 200.0), (260.0, 300.0));
+        draws(&mut s, "Rectangle", (100.0, 200.0), (260.0, 300.0));
         opens_more(&mut s);
         s.shots("canvas-sets", &[(wide, high)], 400.0);
         let menu = s.all(".pop:not(.closing)")[0];
@@ -3344,7 +3344,7 @@ fn a_drawing_stays_when_its_file_cannot_be_read_any_more() {
     for folder in [false, true].into_iter().filter(|it| !it || cfg!(unix)) {
         let (mut s, work) = begun();
         let (thing, file) = (here(&s), work.join("Drawing.canvas.stx"));
-        draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+        draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
         holds(&mut s, &file, 1);
         // Nova looks at the file twice before it reads it, and only one that it has seen can be gone.
         lives(&mut s, 1_500);
@@ -3355,7 +3355,7 @@ fn a_drawing_stays_when_its_file_cannot_be_read_any_more() {
         let stands = |s: &Screen| by_name(&s.window.ui, thing).is_some();
         // Nova tries at once to keep it, and why that fails can take the place of the first word before the next picture.
         let said = |s: &Screen, words: &str| s.window.nova.notes.iter().position(|it| it.ends_with(words));
-        let stays = |s: &Screen| said(s, "The drawing stays here, and Nova goes on trying.");
+        let stays = |s: &Screen| said(s, "The drawing stays here, and Nova keeps trying.");
         s.until("it was looked at", |s| !stands(s) || stays(s).is_some());
         assert!(stands(&s), "the sheet is gone: {}", s.text());
         let why = if folder { "a file has the same name as its folder" } else { "a folder has the same name" };
@@ -3363,7 +3363,7 @@ fn a_drawing_stays_when_its_file_cannot_be_read_any_more() {
         s.until("it is said why", |s| s.window.nova.note().is_some_and(|it| it.ends_with(&why)));
         assert!(stays(&s) < said(&s, &why), "{:?}", s.window.nova.notes);
 
-        draws(&mut s, "Box", (600.0, 200.0), (800.0, 320.0));
+        draws(&mut s, "Rectangle", (600.0, 200.0), (800.0, 320.0));
         // It is looked at again and again meanwhile.
         lives(&mut s, 1_500);
         assert!(stands(&s) && count(&s) == 2);
@@ -3480,7 +3480,7 @@ fn nova_does_not_close_over_a_drawing_that_the_disk_refuses_without_a_word() {
         let told = told.borrow();
         assert_eq!(told.len(), 1, "behind {behind}, closed {closed}");
         assert!(
-            told[0].starts_with("The drawing “Drawing” could not be saved: a file stands where its folder should be"),
+            told[0].starts_with("Couldn't save the drawing “Drawing”: a file has the same name as its folder"),
             "{}",
             told[0]
         );
@@ -3538,11 +3538,11 @@ fn a_closed_drawing_that_the_disk_refused_gets_there_by_itself() {
 fn what_the_disk_refused_is_there_at_the_next_start_and_goes_on() {
     let (mut s, work) = begun();
     let (thing, file) = (here(&s), work.join("Drawing.canvas.stx"));
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     holds(&mut s, &file, 1);
     lives(&mut s, 1_500);
     let gone = Gone::folder(&mut s, thing, &work);
-    draws(&mut s, "Box", (600.0, 200.0), (800.0, 320.0));
+    draws(&mut s, "Rectangle", (600.0, 200.0), (800.0, 320.0));
     let copy = super::aside::of(&s.window.nova, thing);
     s.until("a copy, also for a window that is killed", |_| copy.exists());
 
@@ -3559,7 +3559,7 @@ fn what_the_disk_refused_is_there_at_the_next_start_and_goes_on() {
     }
     for says in &*told.borrow() {
         assert!(
-            says.starts_with("The drawing “Drawing” could not be saved: a file stands where its folder should be"),
+            says.starts_with("Couldn't save the drawing “Drawing”: a file has the same name as its folder"),
             "{says}"
         );
         assert!(says.ends_with("It returns when Nova restarts."), "{says}");
@@ -3600,7 +3600,7 @@ fn a_closed_drawing_that_the_disk_refused_goes_on_at_the_next_start() {
     s.until("it is said", |s| {
         let note = s.window.nova.note().unwrap_or_default();
         note.starts_with(
-            "The drawing “Drawing” is back, but still cannot be saved: a file stands where its folder should be",
+            "The drawing “Drawing” was restored but still can't be saved: a file has the same name as its folder",
         )
     });
     assert!(copy.exists());
@@ -3616,7 +3616,7 @@ fn a_closed_drawing_that_the_disk_refused_goes_on_at_the_next_start() {
 fn what_a_killed_window_could_not_save_is_in_its_file_at_the_next_start() {
     let (mut s, work) = begun();
     let (thing, file) = (here(&s), work.join("Drawing.canvas.stx"));
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     holds(&mut s, &file, 1);
     lives(&mut s, 300);
     let was = lies(&file).unwrap();
@@ -3630,7 +3630,7 @@ fn what_a_killed_window_could_not_save_is_in_its_file_at_the_next_start() {
     let mut s = s.again();
     s.until("it is said", |s| {
         let note = s.window.nova.note();
-        note == Some("The drawing “Drawing” could not be saved last time, and is in its file now.")
+        note == Some("The drawing “Drawing” wasn't saved last time. It's saved now.")
     });
     assert_eq!(lies(&file).unwrap().shapes.len(), 2);
     assert!(!copy.exists());
@@ -3645,10 +3645,10 @@ fn an_older_file_does_not_take_the_place_of_what_could_not_be_saved() {
     let (mut s, work) = begun();
     let (thing, file) = (here(&s), work.join("Drawing.canvas.stx"));
     let may = |mode| std::fs::set_permissions(&work, std::fs::Permissions::from_mode(mode)).unwrap();
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     holds(&mut s, &file, 1);
     may(0o500);
-    draws(&mut s, "Box", (600.0, 200.0), (800.0, 320.0));
+    draws(&mut s, "Rectangle", (600.0, 200.0), (800.0, 320.0));
     let copy = super::aside::of(&s.window.nova, thing);
     s.until("a copy", |_| copy.exists());
     s.window.nova.told = Some(Box::new(|_| ()));
@@ -3829,7 +3829,7 @@ fn a_drawing_whose_file_became_something_else_goes_on_beside_it() {
         let what = format!("behind {behind}, draws on {draws_on}");
         let (mut s, work) = begun();
         let (thing, file) = (here(&s), work.join("Drawing.canvas.stx"));
-        draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+        draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
         holds(&mut s, &file, 1);
         // Nobody else has this name, also when nothing is in its file.
         std::fs::write(work.join("Drawing 2.canvas.stx"), "").unwrap();
@@ -3846,7 +3846,7 @@ fn a_drawing_whose_file_became_something_else_goes_on_beside_it() {
             if behind {
                 super::agent::asked(&mut s.window.nova, ask);
             } else {
-                draws(&mut s, "Box", (600.0, 200.0), (800.0, 320.0));
+                draws(&mut s, "Rectangle", (600.0, 200.0), (800.0, 320.0));
             }
         }
         let (to, many) = (work.join("Drawing 3.canvas.stx"), 1 + usize::from(draws_on));
@@ -3861,7 +3861,7 @@ fn a_drawing_whose_file_became_something_else_goes_on_beside_it() {
         s.until("no copy waits", |_| !copy.exists());
         // It goes on there, and closing asks nothing: a question would end the test.
         if !behind {
-            draws(&mut s, "Box", (300.0, 400.0), (500.0, 520.0));
+            draws(&mut s, "Rectangle", (300.0, 400.0), (500.0, 520.0));
             holds(&mut s, &to, many + 1);
         }
         let mut s = s.again();
@@ -3878,7 +3878,7 @@ fn a_drawing_whose_file_became_something_else_goes_on_beside_it() {
 fn a_named_drawing_goes_on_under_the_next_name() {
     let (mut s, work) = begun();
     let thing = here(&s);
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     holds(&mut s, &work.join("Drawing.canvas.stx"), 1);
     s.window.nova.act(|d| d.rename(thing, "Plan"));
     let file = work.join("Plan.canvas.stx");
@@ -3897,12 +3897,12 @@ fn a_named_drawing_goes_on_under_the_next_name() {
 fn half_a_drawing_is_waited_for() {
     let (mut s, work) = begun();
     let file = work.join("Drawing.canvas.stx");
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     holds(&mut s, &file, 1);
     let (all, way) = (std::fs::read(&file).unwrap(), s.window.nova.see::<super::Way>().clone());
     let tried = way.tried();
     std::fs::write(&file, &all[..all.len() / 2]).unwrap();
-    draws(&mut s, "Box", (600.0, 200.0), (800.0, 320.0));
+    draws(&mut s, "Rectangle", (600.0, 200.0), (800.0, 320.0));
     s.until("it was tried", |_| way.tried() > tried);
     std::fs::write(&file, &all).unwrap();
     holds(&mut s, &file, 2);
@@ -3915,7 +3915,7 @@ fn half_a_drawing_is_waited_for() {
 fn a_window_takes_only_its_own_copies_and_those_of_one_that_is_gone() {
     let (mut s, work) = begun();
     let file = work.join("Drawing.canvas.stx");
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     holds(&mut s, &file, 1);
     let is = lies(&file).unwrap();
     let data = s.folder().to_path_buf();
@@ -3950,7 +3950,7 @@ fn what_a_closed_window_could_not_save_is_put_together_with_ours() {
 fn both_copies_get_there(refused: bool, joined: bool) {
     let (mut s, work) = begun();
     let (thing, file) = (here(&s), work.join("Drawing.canvas.stx"));
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     holds(&mut s, &file, 1);
     let was = lies(&file).unwrap();
     let data = s.folder().to_path_buf();
@@ -3989,7 +3989,7 @@ fn both_copies_get_there(refused: bool, joined: bool) {
 fn a_drawing_whose_name_changes_only_in_large_and_small_letters_stays() {
     let (mut s, work) = begun();
     let thing = here(&s);
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     s.window.nova.act(|d| d.rename(thing, "drawing"));
     let new = work.join("drawing.canvas.stx");
     s.until("its file has the name", |s| {
@@ -4011,7 +4011,7 @@ fn a_drawing_whose_name_changes_only_in_large_and_small_letters_stays() {
 fn a_half_that_was_left_beside_a_drawing_goes_when_it_is_opened() {
     let (mut s, work) = begun();
     let file = work.join("Drawing.canvas.stx");
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     holds(&mut s, &file, 1);
     let left = work.join(".Drawing.canvas.stx.part");
     let half = std::fs::File::create_new(&left).unwrap();
@@ -4030,7 +4030,7 @@ fn nothing_is_written_through_a_link_that_somebody_laid_beside_it() {
     let theirs = s.folder().join("theirs");
     std::fs::write(&theirs, "theirs").unwrap();
     symlink(&theirs, work.join(".Drawing.canvas.stx.part")).unwrap();
-    draws(&mut s, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     holds(&mut s, &work.join("Drawing.canvas.stx"), 1);
     assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "theirs", "a drawing");
 
@@ -4052,7 +4052,7 @@ fn what_a_second_window_could_not_save_goes_to_the_one_that_stays() {
     let (mut one, work) = begun();
     let (thing, file) = (here(&one), work.join("Drawing.canvas.stx"));
     larges::there_are(&[&one.window.nova]);
-    draws(&mut one, "Box", (300.0, 200.0), (500.0, 320.0));
+    draws(&mut one, "Rectangle", (300.0, 200.0), (500.0, 320.0));
     holds(&mut one, &file, 1);
     let parts = |one: &mut Screen| {
         let tab = one.window.nova.desk.tab().unwrap().id;
@@ -4067,7 +4067,7 @@ fn what_a_second_window_could_not_save_goes_to_the_one_that_stays() {
     assert_eq!((two.window.nova.no, here(&two), count(&two)), (2, thing, 1));
     lives(&mut two, 1_500);
     let gone = Gone::folder(&mut two, thing, &work);
-    draws(&mut two, "Box", (600.0, 200.0), (800.0, 320.0));
+    draws(&mut two, "Rectangle", (600.0, 200.0), (800.0, 320.0));
     let copy = super::aside::of(&two.window.nova, thing);
     two.until("a copy", |_| copy.exists());
     let data = one.folder().to_path_buf();

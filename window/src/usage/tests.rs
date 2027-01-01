@@ -112,7 +112,7 @@ fn a_mark_in_each_limit_stands_where_even_use_would_be_and_goes_on_with_the_time
     let bar = s.one(".usage-limit .pace[aria-valuenow='34']");
     let says = |s: &Screen, what: &str| s.window.ui.attr(bar, what).unwrap().text().unwrap().into_owned();
     for what in ["title", "aria-valuetext"] {
-        assert_eq!(says(&s, what), "34% used, 71% of the week is over: at this pace it lasts.");
+        assert_eq!(says(&s, what), "34% used, 71% of the week is over. At this pace it will last.");
     }
     assert_eq!((says(&s, "role"), says(&s, "tabindex")), ("meter".into(), "0".into()));
     // At both ends it stays in the bar.
@@ -1019,7 +1019,7 @@ fn the_account_in_use_is_named_whatever_is_known_of_it() {
     set_up(&mut s, &[]);
     agents(&mut s, &[], "3", true);
     assert_eq!(s.all(".usage-plan:not(.usage-joins)").len(), 4);
-    assert_eq!(s.says(".usage-besides"), "Also set upClaude Code, Lessons");
+    assert_eq!(s.says(".usage-besides"), "Also connectedClaude Code, Lessons");
     agents(&mut s, &[], "4", true);
     assert!(s.all(".usage-besides").is_empty());
     assert_eq!(s.each(".usage-join"), ["Claude CodeHomeSign in", "AntigravitySign in"]);
@@ -1491,11 +1491,11 @@ fn everything_processed_counts_and_says_its_kinds_and_its_cost() {
     s.press("#usage-quarter");
     // 223,320 for each of the parts of a day, three of them on average for ninety days, a thousand each.
     assert_eq!(s.says(".usage-total"), "60.3B");
-    assert_eq!(s.says(".usage-since").find("Known in full: Claude Code from "), Some(0));
+    assert_eq!(s.says(".usage-since").find("Complete since Claude Code from "), Some(0));
     let words = s.each(".usage-word");
     assert_eq!(
         words,
-        ["Input from cache58.8B", "Read new241M", "Kept in cache1B", "Written241M60.3M of it thinking"],
+        ["Input from cache58.8B", "Read new241M", "Written to cache1B", "Written241M60.3M of it thinking"],
         "the thinking is a part of one of them and no kind beside it"
     );
     let bar = s.rect(s.one(".usage-bar"));
@@ -1513,10 +1513,7 @@ fn everything_processed_counts_and_says_its_kinds_and_its_cost() {
     let free = |it: &String| matches!(it.split(' ').next(), Some("$0" | "$0.00"));
     assert!(!s.each(".usage-cost, .usage-costs").iter().any(free), "{costs:?}");
     let plan = s.window.ui.attr(s.one(".usage-costs"), "title").unwrap().text().unwrap().into_owned();
-    assert_eq!(
-        plan,
-        "What this would cost at pay-per-use prices. 1.5B tokens are not in it, as nobody knows their price."
-    );
+    assert_eq!(plan, "What this would cost at pay-per-use prices. Not included: 1.5B tokens with no known price.");
     assert_eq!(s.says(".usage-costs"), "at least $23,317 at list prices", "it does not look as if that was all");
     assert!(s.all(".usage-where").is_empty(), "all of it from elsewhere says the sum once more");
     // The same by days, the last one first, and where there is one of the other list nothing of it is left.
@@ -1630,13 +1627,16 @@ fn what_nobody_told_is_not_nothing_and_a_card_says_credits_and_money() {
     assert_eq!(s.each(".usage-extra"), ["Extra usage$12.50 of $50", "Credits42 left"]);
     let (kept, wrote) =
         (|s: &mut Screen| s.each(".usage-word")[2].clone(), |s: &mut Screen| s.each(".usage-word")[3].clone());
-    assert_eq!(kept(&mut s), "Kept in cacheat least3M");
+    assert_eq!(kept(&mut s), "Written to cacheat least3M");
     assert!(wrote(&mut s).ends_with("at least 1M of it thinking"), "{}", wrote(&mut s));
     assert_eq!(s.each(".usage-made"), ["Opus 5.6Anthropic", "GPT-6.3 AstraOpenAI"]);
     let place = s.rect(s.one("#usage-provider-codex"));
     s.press("#usage-provider-codex");
     s.run(400.0);
-    assert_eq!((kept(&mut s), wrote(&mut s)), ("Kept in cachenot told".into(), "Written2Mthinking not told".into()));
+    assert_eq!(
+        (kept(&mut s), wrote(&mut s)),
+        ("Written to cachenot told".into(), "Written2Mthinking not reported".into())
+    );
     assert_eq!(s.rect(s.one("#usage-provider-codex")), place, "what was pressed stays under the pointer");
     s.press("#usage-provider-codex");
     // The narrowest is what the largest letters leave of 480.

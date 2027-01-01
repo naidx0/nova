@@ -1425,7 +1425,7 @@ fn one_sees_which_agent_has_a_page_and_gives_it_back_with_one_press() {
     let (thread, page) = at_work(&mut s);
     assert_eq!(s.says(".over-sign"), "1");
     go(&mut s, page);
-    assert_eq!(s.says(".page-yours"), "Nova uses this pageTake back");
+    assert_eq!(s.says(".page-yours"), "Nova is using this pageTake over");
     s.press(".page-yours .page-take");
     says(&mut s, News::Held(Holder::Person));
     assert!(s.says(".page-yours").contains("You're in control. The agent is paused."));
@@ -3004,8 +3004,8 @@ fn passwords_come_out_of_a_file_into_the_key_store_and_nowhere_else() {
     words += &format!("shop,{DOOR}/login,ada,older-word\nshop,{DOOR}/,bob,bobs-word\napp,android://x@y/,ada,no-site\n");
     (0..20).for_each(|n| words += &format!("s,https://site{n}.example/,ada,word-{n}\n"));
     let file = brings(&mut s, &words);
-    assert_eq!(s.says(".yes-title"), "Bring in your passwords?");
-    assert_eq!(s.says(".yes-line"), "saved by a browser, 22 passwords, 1 password of no website stays in the file");
+    assert_eq!(s.says(".yes-title"), "Import your passwords?");
+    assert_eq!(s.says(".yes-line"), "saved by a browser, 22 passwords, 1 password without a website stays in the file");
     assert_eq!(all.names(DOOR).unwrap(), ["ada"], "nothing before I say so");
     says_yes(&mut s);
     assert_eq!(all.names(DOOR).unwrap(), ["ada", "bob"]);
@@ -3122,7 +3122,7 @@ fn a_file_that_cannot_be_moved_is_said_in_a_few_words_and_the_passwords_came() {
     let file = brings(&mut s, "url,username,password\nhttps://a.example/,ada,word\n");
     std::fs::remove_file(&file).unwrap();
     says_yes(&mut s);
-    assert_eq!(s.window.nova.note(), Some("saved by a browser is still where it was."));
+    assert_eq!(s.window.nova.note(), Some("saved by a browser wasn't moved."));
     assert_eq!(super::signed::logins(&mut s.window.nova).names("https://a.example").unwrap(), ["ada"]);
 }
 
@@ -3184,7 +3184,7 @@ fn what_safari_saved_comes_over_when_i_let_it_go_and_no_agent_gets_it() {
     lets_go(&mut s, &file);
     s.until("it asks", |s| !s.all(ASKS).is_empty());
     s.run(300.0);
-    assert_eq!(s.says(".yes-title"), "Bring in your passwords?");
+    assert_eq!(s.says(".yes-title"), "Import your passwords?");
     let says = s.says(".yes-line");
     assert_eq!(says, "Safari.zip, 1 password, 1 bookmark, 1 card and 1 code stay in the file");
     assert_eq!(at_the_box(&s), [""; 0]);
@@ -4293,7 +4293,7 @@ fn a_download_says_where_it_is() {
         (folder.path().join("report.pdf"), ".page-load [data-does=show]", ".page-load [data-does=open]");
     std::fs::write(&file, "words").unwrap();
     loads(&mut s, &file, Download::Started);
-    assert!(s.says(".page-load").contains("report.pdf is being downloaded."), "{}", s.says(".page-load"));
+    assert!(s.says(".page-load").contains("Downloading report.pdf"), "{}", s.says(".page-load"));
     assert!(
         s.all(shows).is_empty() && s.all(".page-trouble").is_empty(),
         "it is not there yet, and the page stays in sight"
@@ -4410,7 +4410,7 @@ fn a_page_that_is_only_a_file_says_so_in_its_middle() {
     let file = std::env::temp_dir().join("tool.zip");
     loads(&mut s, &file, Download::Started);
     says(&mut s, News::Loaded { ok: false });
-    assert!(s.says(".page-trouble").contains("tool.zip is being downloaded."), "{}", s.says(".page-trouble"));
+    assert!(s.says(".page-trouble").contains("Downloading tool.zip"), "{}", s.says(".page-trouble"));
     assert_eq!(keyboard(&s), None, "there is no page that could take Tab: it leads to Stop");
     loads(&mut s, &file, Download::Done);
     assert_eq!(s.all(".page-trouble [data-does=open]").len(), 1);
@@ -5843,7 +5843,7 @@ fn files_that_came_are_counted_until_i_close_it() {
     // One that is stopped takes the others with it into no hole.
     let four = folder.path().join("four.zip");
     loads(&mut s, &four, Download::Started);
-    assert!(says_so(&s).contains("four.zip is being downloaded."));
+    assert!(says_so(&s).contains("Downloading four.zip"));
     s.press(".page-load [data-does=stop]");
     assert!(says_so(&s).contains("three.pdf and 2 more are in "), "{}", says_so(&s));
     assert_eq!(

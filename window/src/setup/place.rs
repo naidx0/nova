@@ -389,7 +389,7 @@ pub mod tests {
         let full = no_place(&io::ErrorKind::StorageFull.into());
         assert_eq!(full, "Not enough disk space to install Nova. Free up space and open it again");
         let other = no_place(&io::Error::other("Nova can't be installed in there. Another app is already there."));
-        assert_eq!(other, "Nova couldn't be installed: Another program lies in there, so Nova cannot go there");
+        assert_eq!(other, "Nova couldn't be installed: Nova can't be installed in there. Another app is already there");
     }
 
     #[test]

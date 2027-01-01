@@ -240,7 +240,7 @@ mod tests {
             (State::Newest(None), "", "Not checked yet; Check"),
             (State::Newest(Some(5)), "", "Nova is up to date (ago); Check"),
             (State::Looks, "", "Checking (turns)"),
-            (State::Comes(V, 40), "", "Downloading 0.0.8, 40%"),
+            (State::Comes(V, 40), "", "Getting 0.0.8, 40%"),
             (
                 State::Ready(V),
                 "Nova 0.0.8 is ready; Update",
@@ -355,10 +355,7 @@ mod tests {
         said.look = Look::Looks;
         assert_eq!(now(&said, Some(true)), State::Over(State::New(V).into(), State::Looks.into()));
         let (foot, set) = now(&said, Some(false)).says();
-        assert_eq!(
-            (words(&foot.unwrap()), words(&set)),
-            ("Updated to 0.0.8; What's new".into(), "Updates are off".into())
-        );
+        assert_eq!((words(&foot.unwrap()), words(&set)), ("Now on 0.0.8; What's new".into(), "Updates are off".into()));
         said.new = None;
         said.line = Line::Refused { why: "x".into(), long: true };
         said.look = Look::Looks;

@@ -236,7 +236,7 @@ fn that_helpers_were_sent_has_no_second_sign_of_work() {
     s.watch();
     assert_eq!(
         (s.says(".helpers-done").as_str(), s.all(".helpers-done .glyph").len(), s.all(".crew-glass .who").len()),
-        ("Sent helpers, 1 failed", 0, 1)
+        ("Started helpers, 1 failed", 0, 1)
     );
     s.shot("helpers-two-ended");
 }
@@ -276,7 +276,7 @@ fn a_box_without_a_session_has_no_line_of_its_context() {
     s.until("the box", |s| !s.all(".box").is_empty());
     assert!(s.all(".edge").is_empty(), "a new tab");
     s.say("say Good");
-    s.until("it rests", |s| s.says(".answer").contains("OK"));
+    s.until("it rests", |s| s.says(".answer").contains("Good"));
     assert_eq!(s.all(".edge").len(), 1);
     s.press(".side-turns");
     s.run(300.0);
@@ -402,7 +402,7 @@ fn a_talk_alone_has_no_head_and_its_buttons_lie_over_it() {
 fn a_head_comes_over_a_short_talk_in_one_movement() {
     let mut s = Screen::new();
     s.say("say Good");
-    rests(&mut s, "OK");
+    rests(&mut s, "Good");
     let stands = |s: &mut Screen| s.rect(s.one(".row-mine .bubble"))[1];
     let first = stands(&mut s);
     for (from, to) in [(first, first + 48.0), (first + 48.0, first)] {

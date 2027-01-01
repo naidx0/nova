@@ -176,11 +176,9 @@ fn the_page_of_the_keys_says_them() {
     s.until("the keys", |s| !s.all(".settings-keys").is_empty());
     let all = s.each(".settings-keys .settings-line");
     let enter = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
-    for says in [
-        format!("Send when the agent is done{enter}Enter"),
-        "Stop the agentEscEsc".into(),
-        "What you said beforeUp".into(),
-    ] {
+    for says in
+        [format!("Send when the agent is done{enter}Enter"), "Stop the agentEscEsc".into(), "Previous messageUp".into()]
+    {
         assert!(all.contains(&says), "{says}: {all:?}");
     }
 }

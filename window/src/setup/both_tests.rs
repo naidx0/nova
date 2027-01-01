@@ -363,11 +363,11 @@ fn a_press_is_followed_there_step_by_step_and_nothing_is_cut_off_without_a_yes()
     presses(&mut s, ".update-other");
     assert_eq!(mini.asked(), Newest { begins: false, now: true });
     mini.says(HowNew::Changes { version: "9.0.0".into() });
-    s.until("that it changes over", |s| lines(s) == ["Mac miniChanges over to 9.0"]);
+    s.until("that it changes over", |s| lines(s) == ["Mac miniUpdating to 9.0"]);
     // The old engine goes and the new one answers. Nobody says away meanwhile, and nothing is cut off there again.
     mini.hangs_up();
     assert_eq!(mini.hears(), Newest { begins: true, now: false });
-    assert_eq!(lines(&s), ["Mac miniChanges over to 9.0"]);
+    assert_eq!(lines(&s), ["Mac miniUpdating to 9.0"]);
     // It has one that this window could not find a moment ago, so nothing is asked of this computer.
     s.window.nova.my::<Said>().look = Look::Looked(crate::nova::now());
     mini.greets(&mut s, "9.0.0");
@@ -545,7 +545,7 @@ fn one_that_is_away_gets_it_when_it_is_back_also_from_the_next_window() {
     s.window.nova.my::<Said>().line = Line::Ready(NEXT);
     s.run(48.0);
     presses(&mut s, "#update-all");
-    s.until("what is to come", |s| lines(s) == ["Mac miniGets it when it is backCancel"]);
+    s.until("what is to come", |s| lines(s) == ["Mac miniUpdates when it's back onlineCancel"]);
     // Nobody waits days for it: this one goes.
     s.press("#settings-close");
     rests(&mut s, 60_000);
@@ -579,7 +579,7 @@ fn what_is_still_to_come_can_be_taken_back() {
     mini.sleeps(&mut s);
     s.run(48.0);
     presses(&mut s, "#update-all");
-    s.until("what is to come", |s| lines(s) == ["Mac miniGets it when it is backCancel"]);
+    s.until("what is to come", |s| lines(s) == ["Mac miniUpdates when it's back onlineCancel"]);
     assert_eq!(kept(&s).unwrap()["others"][0], mini.road.as_str());
     presses(&mut s, ".update-other");
     s.until("the offer again", |s| lines(s).is_empty() && !s.all("#update-all").is_empty());
@@ -603,7 +603,7 @@ fn one_that_is_no_longer_connected_is_told_nothing() {
 /// 68: a computer that is awake was called away.
 #[test]
 fn one_that_this_window_talks_with_is_never_called_away() {
-    assert_eq!(tells(&Stands::Away, true).words, "Asking");
+    assert_eq!(tells(&Stands::Away, true).words, "Connecting");
     assert_eq!(tells(&Stands::Away, false).words, "Updates when it's back online");
 }
 
@@ -619,7 +619,9 @@ fn an_older_one_that_cannot_be_told_is_updated_there_once_and_is_not_offered_aga
         mini.hears();
         mini.hangs_up();
     }
-    s.until("what helps", |s| lines(s) == ["Mac miniIts Nova is too old to be told. Update it there once"]);
+    s.until("what helps", |s| {
+        lines(s) == ["Mac miniNova is too old there to update from here. Update it on that computer once"]
+    });
     assert!(s.all("#update-all").is_empty(), "a button that does nothing");
     assert_eq!(kept(&s), None);
 }
@@ -649,7 +651,7 @@ fn one_that_fell_back_says_so_and_can_be_asked_again() {
 fn a_computer_on_which_a_press_changes_nothing_is_not_offered_again() {
     for (far, words) in [
         (HowNew::Cannot, "Mac miniThat copy does not update itself. Download there"),
-        (HowNew::Newest, "Mac miniHas the newest"),
+        (HowNew::Newest, "Mac miniUp to date"),
     ] {
         let mut s = Screen::new();
         both().forgets();
@@ -691,7 +693,7 @@ fn each_state() -> Vec<(Stands, &'static str)> {
     let says = |far| Stands::Says(HowFar { host: host("Mac mini", "0.0.1"), far });
     let v = || "9.0.0".to_owned();
     vec![
-        (Stands::Dials, "Asking"),
+        (Stands::Dials, "Connecting"),
         (Stands::NotBack, "Restarting to update"),
         (Stands::Old, "Nova is too old there to update from here. Update it on that computer once"),
         (says(HowNew::Looks), "Checking"),

@@ -332,7 +332,7 @@ fn a_page_whose_computer_goes_away_keeps_what_came_says_so_and_goes_on_when_it_i
     comes_back(&mut s, on);
     s.until("it is asked for", |s| !beside::asked(&s.window.nova, "other").is_empty());
     s.run(700.0);
-    assert_eq!(line(&s), "Coming from Studio");
+    assert_eq!(line(&s), "Loading from Studio");
     studio.serves(&mut s);
     s.run(48.0);
     assert_eq!(beside::gave(&mut s.window.nova), [(one, Ok(Part { size: 3, at: 0, bytes: b"one".to_vec() }))]);
@@ -356,7 +356,7 @@ fn the_line_over_a_page_says_at_once_that_its_computer_went_and_that_it_is_back(
     assert_eq!(line(&s), "on Studio");
     studio.wants(&mut s, page, "one.png", None);
     s.run(700.0);
-    assert_eq!(line(&s), "Coming from Studio");
+    assert_eq!(line(&s), "Loading from Studio");
     goes_away(&mut s);
     assert_eq!(line(&s), "Studio is offline", "and it waits for a picture");
     // Long after what lay beside it was forgotten here.

@@ -867,7 +867,7 @@ fn a_key_store_that_cannot_be_read_is_not_one_without_passwords() {
     both(&mut a, &mut b, "what it has", |_, b| b.says(LINE).contains("passwords"));
     let wrong = |b: &Screen| {
         let says = b.says(LINE);
-        assert!(says.contains("Couldn't read The passwords on Desk") && says.contains("Try again"), "{says}");
+        assert!(says.contains("Couldn't read the passwords on Desk") && says.contains("Try again"), "{says}");
     };
     wrong(&b);
     let opens = keys.1.take();
@@ -1154,7 +1154,7 @@ fn one_press_brings_the_passwords_and_all_else_that_is_new_there() {
     assert_eq!(b.all("[id^=set-over-]").len(), 1);
     b.press(LINE);
     both(&mut a, &mut b, "the question there", |a, _| !a.all("#yes-picks").is_empty());
-    both(&mut a, &mut b, "the skill", |_, b| b.says(LINE).contains("stock came over"));
+    both(&mut a, &mut b, "the skill", |_, b| b.says(LINE).contains("Imported stock"));
     assert!(b.says("#set-over-1").contains("Approve on Desk"), "{}", b.text());
     // The line of what came is no button for anything here.
     b.press(LINE);
@@ -1182,7 +1182,7 @@ fn one_press_brings_the_passwords_and_all_else_that_is_new_there() {
     assert_eq!((b.says("#yes-along"), b.says("#yes")), ("Also passwords".into(), "Import 1".into()));
     b.press("#yes-along");
     b.press("#yes");
-    both(&mut a, &mut b, "the soup", |_, b| b.text().contains("soup came over"));
+    both(&mut a, &mut b, "the soup", |_, b| b.text().contains("Imported soup"));
     assert!(!b.text().contains("new password") && a.all("#yes-picks").is_empty(), "left out: {}", b.text());
 }
 
@@ -1196,7 +1196,7 @@ fn leaving_a_list_leaves_no_passwords_that_it_does_not_name() {
     both(&mut a, &mut b, "all of it", |_, b| b.says(OFFERS).contains("stock and 4 passwords"));
     b.press(LINE);
     both(&mut a, &mut b, "the question there", |a, _| !a.all("#yes-picks").is_empty());
-    both(&mut a, &mut b, "the skill", |_, b| b.says(LINE).contains("stock came over"));
+    both(&mut a, &mut b, "the skill", |_, b| b.says(LINE).contains("Imported stock"));
     // They read that it came. Nobody answered at the Desk so far, and something else is new there.
     b.run(2_000.0);
     goes_away(&mut b);
@@ -1211,7 +1211,7 @@ fn leaving_a_list_leaves_no_passwords_that_it_does_not_name() {
     a.run(400.0);
     a.press("#yes-no");
     both(&mut a, &mut b, "the no", |_, b| b.text().contains("Desk gave none"));
-    assert_eq!(offers(&mut a, &mut b), "From Desk: 4 passwordsBring over");
+    assert_eq!(offers(&mut a, &mut b), "From Desk: 4 passwordsImport");
 }
 
 /// A line with the name of that computer alone says nothing where another one of it stands already.
@@ -1223,7 +1223,7 @@ fn a_computer_that_has_not_said_how_many_it_has_stands_there_once() {
     b.run(16.0);
     let all = b.each(".set-line");
     assert!(all.iter().all(|it| it != "From Desk"), "{all:?}");
-    let says = |s: &Screen| s.each(".set-line").contains(&"From DeskNo passwords are saved there".to_owned());
+    let says = |s: &Screen| s.each(".set-line").contains(&"From DeskNo passwords saved there".to_owned());
     both(&mut a, &mut b, "how many it has", |_, b| says(b));
 }
 

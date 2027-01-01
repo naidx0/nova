@@ -498,7 +498,11 @@ fn a_session_goes_by_one_press_into_the_project_of_the_folder_that_it_works_in()
     s.press_with(other, PointerButton::Secondary);
     s.run(300.0);
     // One with a tab can also move to its own window, which has nothing to do with a project.
-    assert!(!says(&s).iter().any(|it| it.starts_with("Move to")), "nothing is known of that one: {:?}", says(&s));
+    assert!(
+        !says(&s).iter().any(|it| it.starts_with("Move to") && it != "Move to new window"),
+        "nothing is known of that one: {:?}",
+        says(&s)
+    );
     s.key(Key::Escape, Modifiers::default());
     s.run(300.0);
     s.press_with(one, PointerButton::Secondary);
@@ -1268,7 +1272,7 @@ fn every_state_that_one_waits_for_has_its_word_in_the_list_and_for_a_reader() {
     s.over(s.all(".list .session.holds")[0]);
     s.run(600.0);
     let says = s.says(".about-stands");
-    assert!(says.starts_with("Waits for ") || says.starts_with("Until "), "{says}");
+    assert!(says.starts_with("Waiting for ") || says.starts_with("Until "), "{says}");
 }
 
 #[test]
@@ -1839,7 +1843,7 @@ fn the_menu_of_a_session_has_three_kinds_of_things_each_by_itself() {
         [
             vec!["RenameF2", "Suggest a new name", "Pin", "Copy link"],
             // Its tab is one of two, so it can go into a window of its own.
-            vec!["Give to\u{2026}", "Move to new window", "Open beside", "Add to group", "Lines per session"],
+            vec!["Give to…", "Move to new window", "Open beside", "Add to group", "Lines per session"],
             vec![nova_desk::words::SETTLE, "Delete"]
         ]
     );
@@ -2039,12 +2043,12 @@ fn enter_before_the_disk_answers_opens_the_very_path_or_nothing() {
         let node = s.one(it);
         s.rect(node)
     });
-    assert_eq!((&*s.says(".folders .models-none"), says[1] < row[1]), ("Can't find this folder.", true));
+    assert_eq!((&*s.says(".folders .models-none"), says[1] < row[1]), ("This folder doesn't exist.", true));
     assert!(s.all(".folder-row.on").is_empty());
     s.key(Key::Enter, Modifiers::default());
     s.run(200.0);
     assert_eq!((s.window.nova.here(), s.window.nova.desk.tabs().len()), (here, tabs));
-    assert_eq!(s.says(".folders .models-none"), "Can't find this folder.");
+    assert_eq!(s.says(".folders .models-none"), "This folder doesn't exist.");
     s.key(Key::Escape, Modifiers::default());
     s.run(300.0);
     opens_a_folder(&mut s);
@@ -2078,12 +2082,12 @@ fn a_path_typed_by_hand_is_said_to_be_missing_only_after_enter_while_something_b
     types(&mut s, "e", &["te-two", "tea-old"]);
     let tabs = s.window.nova.desk.tabs().len();
     s.key(Key::Enter, Modifiers::default());
-    assert_eq!(s.says(".folders .models-none"), "Can't find this folder.");
+    assert_eq!(s.says(".folders .models-none"), "This folder doesn't exist.");
     assert_eq!((s.window.nova.desk.tabs().len(), s.all(".folder-row.on").len()), (tabs, 0));
     types(&mut s, "a", &["tea-old"]);
     // Where nothing begins so it is said at once.
     s.does(InputEvent::Text("x".into()));
-    s.until("the disk answers", |s| s.says(".folders-all") == "Can't find this folder.");
+    s.until("the disk answers", |s| s.says(".folders-all") == "This folder doesn't exist.");
 }
 
 #[test]
@@ -2161,7 +2165,7 @@ fn a_path_that_is_not_there_offers_no_project_from_elsewhere() {
     let tabs = s.window.nova.desk.tabs().len();
     opens_a_folder(&mut s);
     pastes_and_presses(&mut s, "~/shop", &[Key::Enter]);
-    s.until("the disk answers", |s| s.says(".folders-all") == "Can't find this folder.");
+    s.until("the disk answers", |s| s.says(".folders-all") == "This folder doesn't exist.");
     assert_eq!(folders(&s).len(), 1, "{:?}", folders(&s));
     assert_eq!(s.window.nova.desk.tabs().len(), tabs);
 }

@@ -89,10 +89,7 @@ fn what_went_by_itself_is_said_in_one_line_and_one_press_brings_it_back() {
     later(&mut s, 5_000);
     s.run(400.0);
     let says = s.says(LINE);
-    assert!(
-        says.starts_with("Nova settled 2 sessions that you had not used for 12 hours and closed 2 tabs."),
-        "{says}"
-    );
+    assert!(says.starts_with("Nova settled 2 sessions you hadn't used for 12 hours and closed 2 tabs."), "{says}");
     assert!(!has_tab(&s, all[0]) && !has_tab(&s, all[1]) && has_tab(&s, all[2]));
     // Words that go by themselves stand there for a moment, and then the line again.
     s.window.nova.tell("Pushed");

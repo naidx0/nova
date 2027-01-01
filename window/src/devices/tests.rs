@@ -986,7 +986,7 @@ fn a_yes_that_only_the_other_computer_can_give_is_led_to_and_not_given_here() {
     b.until("it is there", |s| helper(s).is_some());
     let clerk = helper(&b).unwrap();
     b.window.nova.act(|d| d.go(nova_desk::View::Thing(clerk)));
-    let waits = "Waiting for your approval on DeskMay I use the window \"Invoices\"?";
+    let waits = "Waiting for your approval on DeskLet this agent use the window \"Invoices\"?";
     b.until("one line says so", |s| s.says(".talk-relay").starts_with(waits));
     assert!(b.all(".question").is_empty(), "nothing here says yes");
     assert_eq!(b.each(".talk-relay button"), ["Open there"]);
@@ -1003,7 +1003,7 @@ fn a_yes_that_only_the_other_computer_can_give_is_led_to_and_not_given_here() {
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    assert_eq!((a.window.nova.here(), b.window.nova.note()), (Some(clerk), Some("Open on Desk now. Say yes there")));
+    assert_eq!((a.window.nova.here(), b.window.nova.note()), (Some(clerk), Some("Open on Desk now. Approve it there")));
     a.until("it is asked there", |s| s.each(".question .pill") == ["Share window", "Not now"]);
     a.in_all_looks("yes-here");
     // It is on its way into its place, and until then a press there meets the talk behind it.

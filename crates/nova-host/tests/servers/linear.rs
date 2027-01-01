@@ -572,7 +572,7 @@ async fn a_question_is_answered_also_when_many_wrote_after_it() {
     linear.looks(&mut w, "ListIssues").await;
     w.ok(says(one(&w, "And the other one?").id, "No")).await;
     w.until("it is gone", |w| lost(w).is_some()).await;
-    assert_eq!(lost(&w).unwrap(), "No\nWhat you answer was changed there, or is gone.");
+    assert_eq!(lost(&w).unwrap(), "No\nWhat you're replying to was changed or removed.");
     assert_eq!(linear.told("PostComment").len(), 1);
 }
 

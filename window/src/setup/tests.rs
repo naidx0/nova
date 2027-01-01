@@ -30,7 +30,7 @@ fn the_bottom_line_says_that_a_new_one_is_ready_and_nothing_of_one_that_was_not_
     assert!(s.all(".foot-news").is_empty(), "{}", s.says(".foot-news"));
     s.window.nova.my::<Said>().line = refused(true);
     s.run(48.0);
-    assert_eq!(s.says(".foot-news"), "Update did not comeCheck");
+    assert_eq!(s.says(".foot-news"), "Update failedCheck");
 }
 
 /// The two draw from one place, so a change that comes while the settings are open is in both at once, and whole.

@@ -572,7 +572,7 @@ async fn what_another_one_cannot_begin_waits_again_for_the_first_plan() {
             q.end(key, Why::Limit { until: Some(until + HOUR) }).await;
             "b has also reached its limit."
         } else {
-            "b could not begin. Not signed in."
+            "b couldn't start. Not signed in."
         };
         w.until("why", |w| w.notes(thing) == [why]).await;
         w.until("it waits again, and says until when", |w| stands_until(w, thing, until)).await;
@@ -696,7 +696,7 @@ async fn when_the_chosen_one_has_nothing_left_either_all_waits_and_nothing_goes_
             q.end(key, Why::Limit { until: Some(until + HOUR) }).await;
             "b has also reached its limit."
         } else {
-            "b could not begin. Not signed in."
+            "b couldn't start. Not signed in."
         };
         w.until("why", |w| w.notes(thing) == [why]).await;
         w.until("it waits", |w| stands_until(w, thing, until)).await;

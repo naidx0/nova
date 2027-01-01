@@ -356,7 +356,7 @@ fn a_step_that_stopped_says_why_and_again_begins_anew_with_its_history() {
     let step = &shop.plan().steps[0];
     assert_eq!((&*step.came, step.before.len()), ("Paid", 1));
     let past = format!("#past-{id}");
-    assert_eq!(shop.s.says(&past).trim(), "Once before: The bank is closed");
+    assert_eq!(shop.s.says(&past).trim(), "Tried once before: The bank is closed");
     nameless(&mut shop.s);
     shop.press(&past);
     assert_eq!(shop.s.window.nova.here(), first, "one can read what was tried");
@@ -483,7 +483,7 @@ fn a_step_at_the_limit_of_its_agent_waits_and_says_when_it_goes_on() {
         shop.s.press_with(at, PointerButton::Primary);
     };
     press(&mut shop, "Cancel");
-    shop.s.until("it waits for the person", |s| s.says(&under).contains("Plan opens at "));
+    shop.s.until("it waits for the person", |s| s.says(&under).contains("Plan resets at "));
     assert!(!shop.there(&format!("#again-{}", shop.ids()[1])), "it would only meet the limit again");
     press(&mut shop, "Go on at ");
     shop.s.until("it says so", |s| s.says(&under).contains("Resumes automatically at "));
@@ -509,7 +509,7 @@ fn what_is_done_keeps_its_words_while_the_next_step_waits_for_the_plan() {
     shop.s.run(600.0);
     let under = |at: usize| shop.s.says(&format!("#under-{}", shop.ids()[at])).trim().to_owned();
     assert_eq!([under(0), under(1)], ["It is ten to four", "Two of them"]);
-    assert!(under(2).starts_with("Plan opens at "), "{}", under(2));
+    assert!(under(2).starts_with("Plan resets at "), "{}", under(2));
 }
 
 #[test]

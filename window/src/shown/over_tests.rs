@@ -122,7 +122,7 @@ fn sent_from_over_the_box_it_goes() {
     assert_eq!(says, AGREES.replace("Small, Family | as you guessed", "Small | changed"));
     s.run(400.0);
     assert!(s.all(".over-card").is_empty() && is_in(&s, ".box"));
-    assert_eq!(bubble(&s), "Which boxes?SmallThe rest as you guessed");
+    assert_eq!(bubble(&s), "Which boxes?SmallThe rest as guessed");
     assert_eq!((s.all(".talk-scroll .ask-card.is-over").len(), lines(&s)[0].as_str()), (1, "Which boxes?: Small"));
 }
 
@@ -466,7 +466,7 @@ fn several_questions_of_one_moment_stand_on_one_card() {
     let mut s = asks_three();
     assert_eq!((s.all(OVER).len(), s.all(".question").len()), (1, 0));
     assert_eq!((s.says(".over-card .ask-title"), open(&s)), ("3 questions".into(), "Which library?".into()));
-    assert_eq!(lines(&s), ["Who may change a day?: Nothing yet", "From when on?: Nothing yet"]);
+    assert_eq!(lines(&s), ["Who may change a day?: Not answered", "From when on?: Nothing yet"]);
     assert_eq!(s.each(".ask-body.is-open .ask-one b"), ["temporal", "date-fns", "none"]);
     assert_eq!(on(&s), ["temporal"]);
     let [first, second] = [0, 1].map(|n| s.rect(s.all(".ask-body.is-open .ask-one")[n]));

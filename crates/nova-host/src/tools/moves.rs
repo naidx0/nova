@@ -1000,7 +1000,7 @@ impl Host {
                 stayed = with(project.packed.stays.clone(), stayed);
                 match place {
                     Some(it) => {
-                        note += &format!(" It goes on in the project {} here.", plain(&it.name));
+                        note += &format!(" It continues in the project {} here.", plain(&it.name));
                         (it.id, it.folder.map(PathBuf::from))
                     }
                     None => {
@@ -1031,19 +1031,19 @@ impl Host {
             }
         };
         if let Some((name, why)) = half {
-            note += &format!(" Look at the project {} here. {why}", plain(&name));
+            note += &format!(" Check the project {} here. {why}", plain(&name));
         }
         if !stayed.is_empty() {
-            note += &format!(" {} there: {}.", nova_model::afar::STAYED, nova_model::afar::some_of(&stayed, 0, 3));
+            note += &format!(" {}: {}.", nova_model::afar::STAYED, nova_model::afar::some_of(&stayed, 0, 3));
         }
         if moved.plan {
-            note += " Its plan stayed there.";
+            note += " Its plan wasn't moved.";
         }
         let Kind::Thread { pick: Some(pick) } = &old_row.kind else { return odd() };
         let pick = crate::accounts::plain(pick);
         let pick = self.meant(pick.clone(), true).unwrap_or_else(|_| {
             note +=
-                &format!(" {} does not have its model here, so it takes the usual one.", self.label_of(&pick.agent));
+                &format!(" {} doesn't have its model here, so it uses the default model.", self.label_of(&pick.agent));
             Pick { model: None, effort: None, ..pick }
         });
         w.put_thing(Thing {

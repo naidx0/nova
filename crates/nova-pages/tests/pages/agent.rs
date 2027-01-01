@@ -1126,7 +1126,7 @@ fn whoever_follows_sees_what_the_agent_sees() {
     let most = began.elapsed().as_millis() / 250 + 2;
     let all = pictures();
     assert!((1..=most as usize).contains(&all.len()), "{} in {:?}", all.len(), began.elapsed());
-    assert_eq!(does()[0], "Types into Name");
+    assert_eq!(does()[0], "Typing into Name");
     assert!(!does().iter().any(|it| it.contains("tiger") || it.contains("Ada")), "{:?}", does());
     let bytes = nova_pages::bytes(&all[0].0);
     assert!(

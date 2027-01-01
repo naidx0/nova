@@ -653,12 +653,12 @@ fn the_list_and_the_card_say_in_one_sentence_what_works_through_the_other_comput
     let there = [("codex", "Codex"), ("grok", "Grok Build")];
     let here = [("codex", "Codex", Is::Out), ("grok", "Grok Build", Is::Out)];
     let (mut a, mut b, makers) = two(&there, &here, None);
-    b.until("the list", |s| s.says(".shop-side h2").contains("through Desk"));
-    assert_eq!(b.says(".shop-side h2"), "1 works here, 2 work through Desk");
+    b.until("the list", |s| s.says(".shop-side h2").contains("via Desk"));
+    assert_eq!(b.says(".shop-side h2"), "1 works here, 2 work via Desk");
     b.leaves();
     b.run(400.0);
-    assert_eq!(b.says(".whole-sums"), "1 works here, 2 work through Desk");
-    assert_eq!(b.says("#whole-card").matches("through Desk").count(), 1, "once is enough: {}", b.says("#whole-card"));
+    assert_eq!(b.says(".whole-sums"), "1 works here, 2 work via Desk");
+    assert_eq!(b.says("#whole-card").matches("via Desk").count(), 1, "once is enough: {}", b.says("#whole-card"));
     a.run(16.0);
     drop(makers);
 }

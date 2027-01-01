@@ -85,7 +85,7 @@ fn a_goal_begins_with_what_one_wrote_and_says_over_the_box_how_far_it_is() {
     assert!(s.says(".goal-limits").contains("% of your week."), "{}", s.says(".goal-limits"));
     let why = s.says(".question .why");
     assert!(
-        why.contains("Nobody may change bench. speed.txt may change."),
+        why.contains("No one can change bench. speed.txt can change."),
         "what is below bench is a part of it: {why}"
     );
 

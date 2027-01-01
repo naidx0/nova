@@ -1217,7 +1217,7 @@ fn the_limits_at_the_foot_have_the_mark_of_the_pace_too() {
     marked(&mut s, "#activity");
     let bar = s.all("#activity .pace")[0];
     let says = s.window.ui.attr(bar, "title").unwrap().text().unwrap().into_owned();
-    assert_eq!(says, "34% used, 50% of the week is over: at this pace it lasts.");
+    assert_eq!(says, "34% used, 50% of the week is over. At this pace it will last.");
 }
 
 /// "When you right-click anywhere in the footer bar, it could open up the actual editing system."

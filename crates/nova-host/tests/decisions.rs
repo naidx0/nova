@@ -101,7 +101,7 @@ async fn a_pull_request_is_merged_once_also_when_two_windows_press() {
     let (mut one, mut two) = (Window::open(folder.path()), Window::open(folder.path()));
     let it = card(&mut one, "Merge \"Search fix\"?").await;
     card(&mut two, "Merge \"Search fix\"?").await;
-    assert_eq!((it.why.as_str(), it.lines), ("All checks passed and one reviewer agrees.", Some((41, 12))));
+    assert_eq!((it.why.as_str(), it.lines), ("All checks passed and one reviewer approved.", Some((41, 12))));
     assert_eq!(it.choices[0].does, Does::Final, "the card says before the press that nobody takes it back");
     let act = press(&it, "Merge");
     let (a, b) = tokio::join!(one.act(act.clone()), two.act(act.clone()));
@@ -317,7 +317,7 @@ async fn of_two_runs_the_card_says_how_many_run_again() {
         let now = titled(&w, "Checks failed on").unwrap();
         assert_eq!(
             (&now.state, &*now.came),
-            (&Decided::Open, "1 of 2 runs again. GitHub says: This run cannot be started again.")
+            (&Decided::Open, "1 of 2 is running again. GitHub says: This run cannot be started again.")
         );
         assert_eq!(log(folder.path()).len(), 1, "{refused}: the other one was tried all the same");
     }

@@ -414,10 +414,7 @@ mod tests {
             "Can read and change b.example, and sees your sign-ins."
         );
         let many = ["https://a.example/*", "https://b.example/*", "https://c.example/*", "https://d.example/*"];
-        assert_eq!(
-            some(&many),
-            "It reads and changes pages of a.example, b.example and 2 more sites, and sees your sign-ins."
-        );
+        assert_eq!(some(&many), "Can read and change a.example, b.example and 2 more sites, and sees your sign-ins.");
     }
 
     #[test]
@@ -425,13 +422,10 @@ mod tests {
         let it = read(
             r#"{"name": "It", "devtools_page": "a.html", "permissions": ["bookmarks", "tabs"], "optional_permissions": ["nativeMessaging"]}"#,
         );
-        assert_eq!(
-            it.not,
-            "Parts of it will not work: its panel for developers, your bookmarks, its program on this computer."
-        );
+        assert_eq!(it.not, "Some features won't work: its developer tools panel, your bookmarks, its companion app.");
         // Windows has these.
         let it = read(r#"{"name": "It", "permissions": ["history", "fontSettings", "idle", "proxy"]}"#);
-        let not = "Parts of it will not work: your history, its list of fonts, locking when you are away, another way to the web.";
+        let not = "Some features won't work: your history, font settings, locking when you're away, proxy settings.";
         assert_eq!(it.not, if cfg!(windows) { "" } else { not });
         assert_eq!(read(r#"{"name": "It", "permissions": ["tabs"]}"#).not, "");
     }

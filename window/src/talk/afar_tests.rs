@@ -278,7 +278,7 @@ fn large_it_comes_with_a_press_and_who_goes_back_waits_for_nothing() {
     let first = a.s.all(".read-tiny")[0];
     a.s.press_with(first, PointerButton::Primary);
     let foot = |s: &Screen| s.says(".file-size");
-    a.s.until("its place", |s| foot(s) == "1 of 3On the way");
+    a.s.until("its place", |s| foot(s) == "1 of 3Loading");
     assert_eq!((a.s.says(".file-line b"), a.s.says(".tool-name")), ("im_0.png".into(), "im_0.png".into()));
     let page = a.s.window.nova.desk.tools_of(a.talk)[0];
     let waits = move |s: &Screen| far::waits(&s.window.nova, page);
@@ -291,16 +291,16 @@ fn large_it_comes_with_a_press_and_who_goes_back_waits_for_nothing() {
     a.gives(id, 100, one.len() as u64, &one[100..]);
     a.s.until("all of it", |s| foot(s) == "1 of 31600 by 1000");
     a.s.key(Key::Right, NONE);
-    a.s.until("the next one is asked for", |s| foot(s) == "2 of 3On the way" && waits(s).is_some());
+    a.s.until("the next one is asked for", |s| foot(s) == "2 of 3Loading" && waits(s).is_some());
     let late = waits(&a.s).unwrap();
     a.s.key(Key::Right, NONE);
-    a.s.until("the last one", |s| foot(s) == "3 of 3On the way" && waits(s).is_some_and(|it| it != late));
+    a.s.until("the last one", |s| foot(s) == "3 of 3Loading" && waits(s).is_some_and(|it| it != late));
     a.gives(late, 0, two.len() as u64, &two);
     a.s.run(200.0);
-    assert_eq!(foot(&a.s), "3 of 3On the way", "that is another one");
+    assert_eq!(foot(&a.s), "3 of 3Loading", "that is another one");
     let asked = waits(&a.s);
     a.s.key(Key::Left, NONE);
-    a.s.until("back", |s| foot(s) == "2 of 3On the way" && waits(s).is_some_and(|it| Some(it) != asked));
+    a.s.until("back", |s| foot(s) == "2 of 3Loading" && waits(s).is_some_and(|it| Some(it) != asked));
     a.s.key(Key::Left, NONE);
     a.s.until("it is still here", |s| foot(s) == "1 of 31600 by 1000");
     a.s.run(2_500.0);
@@ -330,7 +330,7 @@ fn the_arrows_go_past_one_that_is_gone_and_back_from_one_that_is_away() {
     a.s.run(100.0);
     assert_eq!(waits(&a.s), None, "nobody asks for it again");
     a.s.key(Key::Right, NONE);
-    a.s.until("the third", |s| foot(s) == "3 of 4On the way" && waits(s).is_some());
+    a.s.until("the third", |s| foot(s) == "3 of 4Loading" && waits(s).is_some());
     a.s.key(Key::Left, NONE);
     a.s.until("the first, past the one that is gone", |s| foot(s) == "1 of 41600 by 1000");
     a.s.window.nova.act(|d| d.hear(ROAD, Down::Bye { words: String::new() }));
@@ -402,7 +402,7 @@ fn a_late_no_is_not_about_the_next_one() {
     crate::files::steps(&mut a.s.window.nova, page, false);
     a.no(id, NoCode::Missing);
     a.s.until("the third", |s| {
-        s.says(".file-size") == "3 of 3On the way" && far::waits(&s.window.nova, page).is_some_and(|it| it != id)
+        s.says(".file-size") == "3 of 3Loading" && far::waits(&s.window.nova, page).is_some_and(|it| it != id)
     });
     assert!(a.s.all(".read-gone").is_empty());
 }
@@ -428,7 +428,7 @@ fn one_that_is_gone_says_so_again_after_a_while() {
     a.s.press(".file-back");
     // This one was let go in that time too, so it comes once more.
     a.s.until("and the arrow goes on", |s| {
-        s.says(".file-size") == "1 of 3On the way" && far::waits(&s.window.nova, page).is_some()
+        s.says(".file-size") == "1 of 3Loading" && far::waits(&s.window.nova, page).is_some()
     });
     let (id, one) = (far::waits(&a.s.window.nova, page).unwrap(), png(1600, 1000));
     a.gives(id, 0, one.len() as u64, &one);

@@ -161,7 +161,7 @@ fn a_press_on_a_step_goes_to_the_very_place_or_says_what_to_do() {
     assert_eq!(a.s.window.nova.desk.front(), front, "the page of a bank does not open here");
     a.press("Bank");
     let id = a.asks().unwrap().0;
-    let shut = "Nova is not open on Studio. Open it there first";
+    let shut = "Nova isn't open on Studio. Open it there first";
     assert_eq!(a.hears(id, no(NoCode::Late, &format!("{shut}."))), shut);
 
     // Taken back meanwhile, and a Nova there from before this.
@@ -682,7 +682,7 @@ fn all_of_a_session_goes_on_elsewhere_from_its_menu() {
     let stays = [".env", "id_rsa", "prod.key", "deploy.pem"].map(String::from).to_vec();
     let places = vec![
         Place { stays, along: vec!["server.key".into()], plan: true, ..Place::new(desk, "Desk", None) },
-        Place::new(attic, "Attic", Some("Codex is not signed in there".into())),
+        Place::new(attic, "Attic", Some("Codex isn't signed in there".into())),
         Place::new(barn, "Barn", Some("away".into())),
     ];
     a.hears(asked.expect("Studio is asked"), Ok(Got::Places(places)));
@@ -696,7 +696,7 @@ fn all_of_a_session_goes_on_elsewhere_from_its_menu() {
     assert_eq!(a.s.each(".leaving-to .room-called"), ["Desk", "Attic", "Barn"]);
     assert_eq!(
         a.s.each(".leaving-to .room-more"),
-        ["Without .env and 3 more", "Includes server.key from its commits", "Codex is not signed in there", "Away"]
+        ["Without .env and 3 more", "Includes server.key from its commits", "Codex isn't signed in there", "Away"]
     );
     assert_eq!(a.s.says(".leaving .room-words"), "The plan stays on this computer.");
     assert_eq!(a.s.all(".leaving-to:disabled").len(), 2);

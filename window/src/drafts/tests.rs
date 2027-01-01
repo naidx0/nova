@@ -198,7 +198,7 @@ fn a_file_that_cannot_go_stays_at_the_box_and_so_do_the_words() {
     let shop = two.laptop.folder().join("Shop");
     std::fs::create_dir(&shop).unwrap();
     let shop = shop.to_string_lossy().into_owned();
-    for (it, why) in [(film, "film.mov is too large. Up to 32 MB can go"), (shop, "Shop cannot be read as a file")] {
+    for (it, why) in [(film, "film.mov is too large. The limit is 32 MB"), (shop, "Shop can't be read")] {
         two.laptop.window.nova.act(|d| d.attach(thing, vec![it.clone()]));
         for _ in 0..2 {
             two.laptop.window.nova.tell("");

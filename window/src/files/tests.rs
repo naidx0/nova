@@ -1922,14 +1922,14 @@ fn a_small_picture_stays_with_its_card_and_goes_a_while_after_it() {
 fn a_file_whose_tab_was_closed_comes_back_as_one_left_it() {
     let (mut s, _) = opened("report.md", REPORT.as_bytes(), ".file-column h1");
     button(&mut s, "Source");
-    s.until("its text", |s| !s.all("[aria-label=\"As it looks\"]").is_empty() && read_files(s) == 1);
+    s.until("its text", |s| !s.all("[aria-label=\"Preview\"]").is_empty() && read_files(s) == 1);
     let thing = file(&s);
     let tab = s.window.nova.desk.tab().unwrap().id;
     s.window.nova.act(|d| d.close_tab(tab));
     s.run(400.0);
     assert_eq!(read_files(&s), 0, "what was in it stays in memory");
     s.window.nova.act(|d| d.go(View::Thing(thing)));
-    s.until("its text again", |s| !s.all("[aria-label=\"As it looks\"]").is_empty() && read_files(s) == 1);
+    s.until("its text again", |s| !s.all("[aria-label=\"Preview\"]").is_empty() && read_files(s) == 1);
 }
 
 #[test]

@@ -1312,7 +1312,10 @@ async fn it_is_said_once_of_each_agent_that_asks_first_and_of_none_that_cannot()
         w.ended(thing, n + 1).await;
     }
     assert!(matches!(&w.ends(thing)[0], Why::Failed(it) if it.contains("can't be set to ask")), "{:?}", w.ends(thing));
-    assert_eq!(w.notes(thing), ["one has no Auto, so it asks first.", "two has no Auto, so it asks first."]);
+    assert_eq!(
+        w.notes(thing),
+        ["one doesn't support Auto, so it asks first.", "two doesn't support Auto, so it asks first."]
+    );
 }
 
 /// A device that was away for a week does not widen what was narrowed at the computer meanwhile.

@@ -546,7 +546,7 @@ fn a_routine_says_in_the_talk_that_it_was_made_and_that_it_ran_and_both_lead_to_
     assert!(s.says(&row).starts_with("Say Two orders"), "a line begins large, however it was said: {}", s.says(&row));
     s.press(&format!("{row} [data-does=\"now\"]"));
     s.until("it ran, and says why and what came of it", |s| {
-        s.says(".itself-line").ends_with(", tried by you") && s.says(".answer").contains("Two orders")
+        s.says(".itself-line").ends_with(", started by you") && s.says(".answer").contains("Two orders")
     });
     s.until("and there, too", |s| s.says(&format!("{row} .centre-runs")).contains("Two orders"));
     // Shut, the line brings it back with the row open.
@@ -1073,7 +1073,7 @@ fn a_routine_reads_pages_as_me_only_where_i_turn_it_on() {
     s.run(300.0);
     let on = |s: &Screen| s.window.nova.desk.routine(id).unwrap().as_you;
     let line = format!("#itself-{id} .does-as-you");
-    assert_eq!(s.says(&line), "On pages as youIt only reads there. Writing, sending and buying it leaves to you.");
+    assert_eq!(s.says(&line), "On pages as youIt can only read there. Posting, sending and buying is left to you.");
     assert!(!on(&s), "it is off to begin with");
     for now in [true, false] {
         s.press(&format!("#as-you-{id}"));

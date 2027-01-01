@@ -176,7 +176,7 @@ fn under_the_box_of_a_helper_elsewhere_stands_its_computer() {
     assert_eq!(s.says(&format!("{button} .fades")), "Mac mini");
     s.press(&button);
     s.run(200.0);
-    assert_eq!(s.says(".note:not(.bye)"), "It works on Mac mini");
+    assert_eq!(s.says(".note:not(.bye)"), "This runs on Mac mini");
     assert!(s.all(".foot-more").is_empty(), "nothing opens that would be empty");
 }
 
@@ -699,7 +699,7 @@ fn the_block_in_the_talk_counts_what_the_lines_beside_it_say() {
                 "Failed" => "failed",
                 "Stopped" => "stopped",
                 "Dismissed" => "set aside",
-                _ => "at work",
+                _ => "working",
             };
             *lines.entry(part.to_owned()).or_insert(0) += 1;
         }
@@ -1371,7 +1371,7 @@ fn a_helper_is_given_by_the_keys_of_its_line() {
     s.window.ui.focus(line);
     s.key(Key::F(10), Modifiers { shift: true, ..Modifiers::default() });
     s.run(300.0);
-    assert_eq!(s.each(".pop:not(.closing) .mi"), ["Open", "Give to\u{2026}"]);
+    assert_eq!(s.each(".pop:not(.closing) .mi"), ["Open", "Give to…"]);
     s.choose("Give to\u{2026}");
     s.run(300.0);
     let first = s.each(".pop:not(.closing) .mi").remove(0);

@@ -442,7 +442,7 @@ async fn half_a_sentence_from_the_desk_is_finished_on_the_phone_and_nothing_is_l
     assert_eq!((&there["draft"], &there["also"]["text"]), (&json!("say Half a loaf"), &json!("say Half a sentence")));
     assert_eq!(
         (&here["also"]["on"], &there["also"]["on"]),
-        (&json!("Also typed on Workshop"), &json!("Also typed on Phone"))
+        (&json!("Also edited on Workshop"), &json!("Also edited on Phone"))
     );
     assert_eq!(here["also"]["ways"], json!([["take", "Use it"], ["both", "Both"], ["leave", "Leave it"]]));
     let take = json!({"action":"draft","thread":thread,"draft":there["also"]["draft"],"rev":there["also"]["rev"],"with":"take"});
@@ -1038,7 +1038,7 @@ async fn a_model_chosen_on_the_phone_is_for_that_chat_until_one_press_makes_it_m
         }
     };
     let screen = timeout(Duration::from_secs(20), wrong(&mut phone)).await.expect("what is wrong");
-    assert_eq!((&screen["lacks"], &screen["model"]), (&json!("OpenCode is not signed in on that computer"), &own));
+    assert_eq!((&screen["lacks"], &screen["model"]), (&json!("OpenCode isn't signed in on that computer"), &own));
     // Nobody signs in from the phone, so what waits under "Add an agent" only says where.
     let chat = screen["current"].clone();
     phone.press(json!({"action":"models","thread":chat}));
@@ -1766,7 +1766,7 @@ async fn a_step_whose_helper_waits_for_its_plan_is_not_at_work_on_the_phone() {
     win.flush();
     let screen = win.until("the plan", |v| !v["plan"].is_null()).await;
     win.press(offered(&screen["plan"], "Start"));
-    let screen = win.until("it waits", |v| lines_of(v).contains("Plan opens ")).await;
+    let screen = win.until("it waits", |v| lines_of(v).contains("Plan resets ")).await;
     assert_eq!(states(&screen), ["waiting for the plan to reset"]);
 }
 

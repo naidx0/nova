@@ -142,7 +142,7 @@ async fn one_sentence_to_nova_and_it_runs_every_day_and_says_so_in_the_talk() {
     // Begun by hand it does not say that the clock did it.
     w.ok(Act::Routine(DoRoutine::Now { id })).await;
     done(&mut w, id, 3).await;
-    let by_hand = |it: &Item| matches!(&it.body, Body::Did(did) if did.name.starts_with("Say 14 orders") && did.name.ends_with(", tried by you") && did.thing.is_some());
+    let by_hand = |it: &Item| matches!(&it.body, Body::Did(did) if did.name.starts_with("Say 14 orders") && did.name.ends_with(", started by you") && did.thing.is_some());
     w.until("its line in the talk", |w| w.all(nova).any(by_hand)).await;
 }
 
@@ -449,7 +449,7 @@ async fn a_model_that_is_gone_is_forgotten_and_the_smallest_one_there_does_it_at
     w.ok(Act::Routine(DoRoutine::Model { id, pick: Some(pick.clone()) })).await;
     clock.is(next(&w, id) + 1);
     w.until("the person is asked", |w| open(w).len() == 1).await;
-    assert_eq!(open(&w)[0].why, "claude-sonnet-5-6 is gone. Choose another model for it.");
+    assert_eq!(open(&w)[0].why, "claude-sonnet-5-6 is no longer available. Choose another model.");
     assert_eq!((&w.routines[&id].pick, begun(&w, id).len()), (&Some(pick), 4));
 }
 

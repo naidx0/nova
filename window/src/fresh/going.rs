@@ -344,9 +344,9 @@ fn reads(doc: &mut Document, under: NodeId, larger: f32) {
         let second = doc.query_all_in(row, ".goes-second").unwrap_or_default();
         let Some(second) = second.first().copied().filter(|_| doc.state::<Fitted>(row) != Some(&now)) else { continue };
         doc.set_state(row, now);
-        doc.remove_class(second, "offline");
+        doc.remove_class(second, "away");
         let cut = doc.rect(second).raw().w < READ * larger && doc.max_scroll(second).x > 1.0;
-        doc.toggle_class(second, "offline", cut);
+        doc.toggle_class(second, "away", cut);
     }
 }
 

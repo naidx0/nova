@@ -148,7 +148,7 @@ fn who_agrees_presses_once() {
     // What stands there now is what was said, and nothing of it is pressed.
     assert!(s.all(".ask-card :is(button, input, textarea)").is_empty(), "{:?}", s.each(".ask-card button"));
     assert_eq!(lines(&s)[..2], ["Which boxes?: Small and Family", "Order until: Sat 20 March"]);
-    assert_eq!(lines(&s)[4], "A picture for the top: Left open");
+    assert_eq!(lines(&s)[4], "A picture for the top: Skipped");
     assert_eq!(bubble(&s), "Used the agent's guesses");
 }
 
@@ -181,7 +181,7 @@ fn what_was_changed_stands_in_the_bubble_and_the_rest_in_the_card() {
     assert_eq!(open(&s), "Order until");
     hit(&mut s, ".ask-body.is-open .ask-day", 3);
     assert_eq!(said(&mut s, SEND), AGREES.replace("2027-03-20 | as you guessed", "2027-03-18 | changed"));
-    assert_eq!(bubble(&s), "Order untilThu 18 MarchThe rest as you guessed");
+    assert_eq!(bubble(&s), "Order untilThu 18 MarchThe rest as guessed");
 }
 
 /// What was given stands in one column beside what was asked, also when both are long and there is little room.
@@ -579,7 +579,7 @@ fn what_still_waits_for_its_agent_was_answered_too() {
     s.run(400.0);
     assert!(s.all(SEND).is_empty() && s.all(".ask-card button").is_empty(), "nobody sends it twice");
     assert_eq!(lines(&s)[0], "Which boxes?: Small");
-    let given = "Which boxes?SmallThe rest as you guessed";
+    let given = "Which boxes?SmallThe rest as guessed";
     assert_eq!(s.each(".waits-says"), [given], "it looks as it will once it is sent");
     let waits = s.one(".waits-says");
     s.window.ui.focus(waits);
@@ -1925,7 +1925,7 @@ fn an_answered_card_has_one_blue_sign() {
         "no number is left: {:?}",
         s.each(".is-over .ask-sign")
     );
-    assert_eq!(lines(&s)[9], "Who drives at night?: Left open");
+    assert_eq!(lines(&s)[9], "Who drives at night?: Skipped");
 }
 
 /// `NOVA_PICTURES=<folder>`: twelve questions, as they come, with the tenth open, the last one open, and answered.

@@ -99,7 +99,7 @@ fn the_plus_lends_a_window_with_three_presses() {
     s.press("#window-0");
     s.run(300.0);
     assert!(s.all(".lend-sheet").is_empty());
-    assert_eq!(s.says(".lent-pill"), "Nova may use this windowStop lending");
+    assert_eq!(s.says(".lent-pill"), "Nova can use this windowStop sharing");
     let front = s.window.nova.desk.front();
     assert!(shown(&s, thing) && front == View::Thing(thing), "it is shown beside the session, where one types on");
     s.say("tool read {\"what\":\"Order form\"}");
@@ -186,7 +186,7 @@ fn a_program_that_is_not_open_opens_once_after_the_question_and_its_window_is_le
     did(&mut s);
     borrows(&mut s, "Ledger");
     s.until("it is found", |s| s.says(".meant") == "Ledger isn't open yet.");
-    assert_eq!(s.says(".question .pill"), "Open and lend\nOpen and lend all of Ledger\nNot now");
+    assert_eq!(s.says(".question .pill"), "Open and share\nOpen and share all of Ledger\nNot now");
     assert!(!did(&mut s).contains(&"starts"), "nothing opens by asking");
     let asked = |s: &Screen| {
         let question =
@@ -196,7 +196,7 @@ fn a_program_that_is_not_open_opens_once_after_the_question_and_its_window_is_le
     let opens = "Open Ledger?".to_owned();
     assert_eq!(asked(&s), (opens.clone(), opens.clone()), "no window is there to use");
     s.press(".question .pill:nth-child(2)");
-    s.until("it opens", |s| s.says(".meant") == "Ledger is opening.");
+    s.until("it opens", |s| s.says(".meant") == "Opening Ledger");
     assert_eq!(s.says(".question .pill"), "Not now", "it opens once, and one can still say no");
     assert_eq!(asked(&s).0, opens, "the words stay while it opens");
     // A window that shows for a moment only, as many programs begin, and one of another program.
@@ -225,7 +225,7 @@ fn a_no_while_a_program_opens_lends_nothing() {
     s.press(".question .pill:nth-child(1)");
     s.press(".question .pill");
     s.run(100.0);
-    assert_eq!(s.says(".meant"), "Ledger is opening.", "a double press is no no");
+    assert_eq!(s.says(".meant"), "Opening Ledger", "a double press is no no");
     s.run(400.0);
     s.press(".question .pill");
     s.until("it hears the no", |s| told(s).contains("Do without that window"));
@@ -242,7 +242,7 @@ fn a_program_that_opens_no_window_is_said_and_not_opened_again() {
     borrows(&mut s, "Ledger");
     s.until("it is found", |s| s.says(".meant").contains("isn't open yet."));
     s.press(".question .pill:nth-child(1)");
-    s.until("it opens", |s| s.says(".meant") == "Ledger is opening.");
+    s.until("it opens", |s| s.says(".meant") == "Opening Ledger");
     s.window.nova.my::<Lending>().opening.hurries();
     s.until("it is said", |s| s.text().contains("Ledger showed no window that Nova can lend."));
     s.until("the person chooses", |s| s.says(".meant") == "You choose the window next.");
@@ -260,12 +260,12 @@ fn a_program_that_is_lent_window_by_window_opens_without_the_answer_for_all_of_i
     installed(&mut s, "Terminal", false);
     borrows(&mut s, "Terminal");
     s.until("it is found", |s| s.says(".meant") == "Terminal isn't open yet.");
-    assert_eq!(s.says(".question .pill"), "Open and lend\nNot now");
+    assert_eq!(s.says(".question .pill"), "Open and share\nNot now");
     s.press(".question .pill:nth-child(1)");
-    s.until("it opens", |s| s.says(".meant") == "Terminal is opening.");
+    s.until("it opens", |s| s.says(".meant") == "Opening Terminal");
     lies_open(&mut s, vec![Open { of: None, ..of(22, "Prompt", "Terminal", 30) }]);
     s.until("it has it", |s| told(s).contains("lends it to you"));
-    s.until("one window alone", |s| s.says(".lent-pill") == "Nova may use this windowStop lending");
+    s.until("one window alone", |s| s.says(".lent-pill") == "Nova can use this windowStop sharing");
 }
 
 /// An agent asks for a window, and the question stands there.
@@ -307,7 +307,7 @@ fn a_yes_for_a_program_lends_its_other_windows_without_a_question_until_it_is_ta
     s.press(".question .pill:nth-child(2)");
     s.until("it has it", |s| told(s).contains("lends it to you"));
     assert_eq!(names(&s), ["Stock list"]);
-    s.until("one sees that it is all of it", |s| s.says(".lent-pill") == "Nova can use all of ShopStop lending");
+    s.until("one sees that it is all of it", |s| s.says(".lent-pill") == "Nova can use all of ShopStop sharing");
 
     did(&mut s);
     borrows_unasked(&mut s, "Order form");
@@ -341,7 +341,7 @@ fn a_whole_program_is_one_press_from_its_end_while_an_agent_works_in_it() {
     s.say("wait");
     s.until("it works", |s| !s.window.nova.desk.running().is_empty());
     news(&mut s, News::Held(Holder::Agent(Uuid::now_v7())));
-    assert!(s.says(".lent-pill").starts_with("Nova uses this windowStop lending"), "{}", s.says(".lent-pill"));
+    assert!(s.says(".lent-pill").starts_with("Nova is using this windowStop sharing"), "{}", s.says(".lent-pill"));
     did(&mut s);
     s.key(Key::Escape, Modifiers::default());
     s.run(100.0);
@@ -477,7 +477,7 @@ fn where_only_single_windows_are_lent_nothing_offers_the_whole_program() {
 fn one_pill_under_the_picture_says_who_has_it_and_what_one_can_do() {
     let (mut s, thing) = start();
     lend(&mut s, thing);
-    assert_eq!(s.says(".lent-pill"), "Nova may use this windowStop lending");
+    assert_eq!(s.says(".lent-pill"), "Nova can use this windowStop sharing");
     assert!(!s.says(".dock-in").contains("Order form"), "and nothing of it above the box: {}", s.says(".dock-in"));
     assert!(!s.says(".left").contains("Order form"), "nor in the list: it is inside its session");
     s.say("wait");
@@ -485,15 +485,15 @@ fn one_pill_under_the_picture_says_who_has_it_and_what_one_can_do() {
 
     news(&mut s, News::Held(Holder::Agent(Uuid::now_v7())));
     news(&mut s, News::Step("Presses \"Save\"".into()));
-    assert_eq!(s.says(".lent-pill"), "Nova uses this windowTake back");
+    assert_eq!(s.says(".lent-pill"), "Nova is using this windowTake over");
     news(&mut s, News::Small(true));
-    assert_eq!(s.says(".lent-pill"), "Made small, so the picture stands stillTake back");
+    assert_eq!(s.says(".lent-pill"), "Minimized, so the preview is pausedTake over");
     news(&mut s, News::Small(false));
     news(&mut s, News::Mouse(Some("to press \"Save\"".into())));
     s.until("it asks for the mouse", |s| s.says(".asked").contains("Let Nova use your mouse to press \"Save\"?"));
     assert!(s.says(".question .why").starts_with("In \"Order form\", on the computer "), "{}", s.says(".question"));
-    assert_eq!(s.says(".question .pill"), "Let it press\nNot now");
-    assert_eq!(s.says(".lent-pill"), "Needs your mouseLet it press");
+    assert_eq!(s.says(".question .pill"), "Allow mouse\nNot now");
+    assert_eq!(s.says(".lent-pill"), "Needs your mouseAllow mouse");
     s.until("its row says so", |s| s.all(".session.asks").len() == 1);
     assert_eq!(did(&mut s), Vec::<&str>::new());
     // A question that follows another within a second ignores a press for 350 ms.
@@ -521,12 +521,12 @@ fn one_pill_under_the_picture_says_who_has_it_and_what_one_can_do() {
     s.until("and once more", |s| s.says(".asked").contains("Pay"));
     news(&mut s, News::Mouse(None));
     s.until("nobody has to answer", |s| s.all(".question").is_empty());
-    assert_eq!(s.says(".lent-pill"), "Nova uses this windowTake back");
+    assert_eq!(s.says(".lent-pill"), "Nova is using this windowTake over");
 
     news(&mut s, News::Held(Holder::Person));
     assert_eq!(s.says(".lent-pill"), "You have itLet it go on");
     news(&mut s, News::YourTurn("Type your name, then I go on.".into()));
-    assert_eq!(s.says(".lent-pill"), "Your turn hereLet it go on");
+    assert_eq!(s.says(".lent-pill"), "Your turnLet it continue");
     let _ = did(&mut s);
     s.press(".lent-pill button");
     assert_eq!(did(&mut s), ["give back"]);
@@ -997,7 +997,7 @@ fn it_goes_on_after(press: &str) {
     news(&mut s, News::YourTurn("Type your name, then I go on.".into()));
     s.until("the question", |s| s.says(".question").contains("Type your name"));
     s.run(250.0);
-    assert_eq!(s.says(".lent-pill"), "Your turn hereLet it go on");
+    assert_eq!(s.says(".lent-pill"), "Your turnLet it continue");
     assert_eq!(s.window.nova.desk.button(thing), nova_desk::Round::Rests, "nobody works, so there is nothing to stop");
     s.press(press);
     s.until("the agent hears it", |s| s.text().contains("I am done in the window. Go on."));
@@ -1468,7 +1468,7 @@ fn cutting_a_refused_look_does_not_stop_the_one_using_the_tab() {
 fn a_tab_of_chrome_goes_to_the_talk_that_is_open() {
     let (mut s, thing) = start();
     let said = tab(&mut s, 1, "Till");
-    assert_eq!(s.says(".tab-line"), "May use TillStop lending");
+    assert_eq!(s.says(".tab-line"), "May use TillStop sharing");
     let line = s.one(".tab-line");
     let name = s.window.ui.attr(line, "aria-label").and_then(|it| it.text()).unwrap_or_default().into_owned();
     assert_eq!(name, "Till, a tab of Chrome", "whoever only hears it knows which one");
@@ -1486,8 +1486,8 @@ fn a_tab_of_chrome_goes_to_the_talk_that_is_open() {
     s.say("tool read {\"what\":\"Till\"}");
     // The first ten numbers are not those of a program that an agent runs.
     s.until("its agent works there", |_| said.lock().unwrap().iter().any(|w| w["id"].as_u64() > Some(9)));
-    s.until("the line says so", |s| s.says(".tab-line") == "Works on TillTake back");
-    assert_eq!(s.text().matches("Take back").count(), 1, "one, and nowhere else");
+    s.until("the line says so", |s| s.says(".tab-line") == "Works on TillTake over");
+    assert_eq!(s.text().matches("Take over").count(), 1, "one, and nowhere else");
 
     s.press(".tab-does");
     s.until("the agent hears that it was taken", |s| told(s).contains("the person took the page"));
@@ -1496,7 +1496,7 @@ fn a_tab_of_chrome_goes_to_the_talk_that_is_open() {
     s.run(100.0);
     assert_eq!(s.says(".tab-line"), "You have TillLet it go on");
     s.press(".tab-does");
-    s.until("it is free", |s| s.says(".tab-line") == "May use TillStop lending");
+    s.until("it is free", |s| s.says(".tab-line") == "May use TillStop sharing");
 
     // One press ends it here, and Chrome is told.
     s.press(".tab-does");
@@ -1566,7 +1566,7 @@ fn what_was_lent_in_a_new_tab_ends_when_that_is_left_unused() {
     s.run(100.0);
     assert_ne!(s.window.nova.here(), Some(thing));
     let said = tab(&mut s, 1, "Till");
-    assert_eq!(s.says(".tab-line"), "May use TillStop lending", "one sees it before the first word");
+    assert_eq!(s.says(".tab-line"), "May use TillStop sharing", "one sees it before the first word");
     s.window.nova.act(|d| d.go(View::Thing(thing)));
     s.run(100.0);
     assert!(ended(&said), "an empty tab goes when it is left, and what it had is given back");
@@ -1777,7 +1777,7 @@ fn a_picture_that_the_system_ends_says_so_and_the_window_stays_lent() {
     assert_eq!(s.says(".lent-live"), "");
     news(&mut s, News::Unseen(true));
     assert_eq!(s.says(".lent-live"), "macOS won't let Nova show this window. It's still shared.");
-    assert_eq!(s.says(".lent-pill"), "Nova may use this windowStop lending");
+    assert_eq!(s.says(".lent-pill"), "Nova can use this windowStop sharing");
     news(&mut s, News::Unseen(false));
     assert_eq!(s.says(".lent-live"), "");
 }
@@ -1796,7 +1796,7 @@ fn matching_windows_take_back_the_one_chosen_in_the_sheet() {
     s.until("the agent starts", |s| !s.window.nova.desk.running().is_empty());
     news(&mut s, News::Held(Holder::Agent(thing.0)));
     news(&mut s, News::Step("Presses \"Save\"".into()));
-    assert_eq!(s.says(".lent-pill"), "Nova uses this windowTake back");
+    assert_eq!(s.says(".lent-pill"), "Nova is using this windowTake over");
     let _ = did(&mut s);
     s.press(".lent-pill button");
     assert_eq!(did(&mut s), ["take"]);

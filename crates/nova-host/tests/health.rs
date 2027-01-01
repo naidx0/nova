@@ -177,7 +177,7 @@ async fn one_that_hangs_one_that_lies_and_one_that_is_gone_hold_up_nobody() {
     assert!(lies.words.contains("doesn't report if you're signed in"), "{lies:?}");
     let gone = &of("gone").0;
     assert_eq!(gone.is, Is::Missing);
-    assert!(gone.words.starts_with("Nova looked for nova-no-such-agent in "), "{gone:?}");
+    assert!(gone.words.starts_with("Nova searched for nova-no-such-agent in "), "{gone:?}");
     assert_eq!((of("out").0.is, of("fine").0.is), (Is::SignedOut, Is::Good));
 
     // It was not cut off in the middle: it may just have been renewing its sign-in.
@@ -325,7 +325,7 @@ async fn the_way_for_phones_says_which_part_of_it_is_broken() {
     let cases = [
         (Some(Ok(None)), Is::Unused, "yet"),
         (Some(way(4, true)), Is::Good, "A relay responds"),
-        (Some(way(4, false)), Is::Wrong, "None of 4 relays answered. This computer has no network"),
+        (Some(way(4, false)), Is::Wrong, "None of 4 relays responded. This computer has no network"),
         (Some(Err(io::ErrorKind::PermissionDenied.into())), Is::Wrong, "key store"),
         (None, Is::Silent, "within 1 seconds"),
     ];

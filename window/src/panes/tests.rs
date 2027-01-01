@@ -513,7 +513,7 @@ fn a_talk_has_the_button_of_its_side_and_the_side_the_same_cross() {
     s.until("one again", |s| s.all(".pane").len() == 1);
     s.key(Key::Char('d'), Modifiers { primary: true, ..Modifiers::default() });
     s.until("two", |s| s.all(".pane").len() == 2);
-    assert_eq!(signs(&s, 0), ["More", "Show the side, 1 in it", "Close pane"]);
+    assert_eq!(signs(&s, 0), ["More", "Show side pane, 1 in it", "Close pane"]);
 }
 
 fn twelve_pages() -> Screen {
@@ -1096,7 +1096,7 @@ fn others_and_all_close_from_the_menu_of_a_tab_and_undo_has_them_back() {
     s.run(300.0);
     asks_tab(&mut s, "localhost:3100", "Close all");
     assert_eq!(s.window.nova.desk.tabs_beside(talk), [View::Thing(id)]);
-    assert!(s.says(".note").starts_with("12 pages closed, and one that runs stays"), "{}", s.says(".note"));
+    assert!(s.says(".note").starts_with("12 pages closed. One is still running and stays open"), "{}", s.says(".note"));
     // Closed by itself it goes on, which is said with the way to stop it.
     s.press(".tool .cross");
     s.run(300.0);

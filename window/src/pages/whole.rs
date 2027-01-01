@@ -384,7 +384,7 @@ mod tests {
         web(&mut s.window.nova).tiny.pretend();
         says_page(&mut s, PAGE);
         let line = |s: &Screen| s.each(".inlay-lacks:not([hidden])").join("");
-        s.until("that it is not there", |s| line(s) == "rooms.json is not in the folder of this session.");
+        s.until("that it is not there", |s| line(s) == "rooms.json isn't in this session's folder.");
         s.until("a page without it", |s| asked(s).as_deref() == Some("null"));
         let file = folder(&s).join("rooms.json");
         for title in ["May", "June"] {
@@ -393,7 +393,7 @@ mod tests {
             assert_eq!(line(&s), "");
         }
         std::fs::write(&file, r#"{"title":"#).unwrap();
-        s.until("that somebody writes it", |s| line(s) == "rooms.json is not whole JSON yet.");
+        s.until("that somebody writes it", |s| line(s) == "rooms.json isn't complete JSON yet.");
         assert!(asked(&s).is_some_and(|it| it.contains("June")), "and what it said counts meanwhile");
         std::fs::write(&file, format!("[{}1]", "1,".repeat(MOST as usize))).unwrap();
         s.until("that it is too long", |s| line(s) == "rooms.json is too long for a page.");
@@ -409,7 +409,7 @@ mod tests {
         std::fs::write(&file, r#"{"title":"August"}"#).unwrap();
         s.until("August", |s| holds(s).contains("August"));
         std::fs::remove_file(&file).unwrap();
-        s.until("that it is gone", |s| line(s) == "rooms.json is not in the folder of this session.");
+        s.until("that it is gone", |s| line(s) == "rooms.json isn't in this session's folder.");
         assert_eq!(holds(&s), "null", "no number stands there that is not true any more");
     }
 
@@ -539,7 +539,7 @@ mod tests {
         std::fs::remove_file(works(&s).join("rooms.json")).unwrap();
         s.until("that it is gone", |s| !web_of(s).open[&it].whole.as_ref().unwrap().why.is_empty());
         // In the same picture. The line waited until something else changed there.
-        assert_eq!(s.says(".file-lies"), "rooms.json is not in the folder of this session.");
+        assert_eq!(s.says(".file-lies"), "rooms.json isn't in this session's folder.");
         assert_eq!(s.says(".file-line b"), "Rooms May", "and not where Nova keeps it");
         assert_eq!(web_of(&s).open[&it].whole.as_ref().unwrap().data.as_deref(), Some("null"));
     }

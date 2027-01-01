@@ -129,7 +129,7 @@ fn somebody_is_invited_writes_asks_the_agent_and_is_let_go_with_one_press() {
     let mut two = Two::new();
     two.comes(&["#may-ask"], "Ben");
     let thing = two.thing;
-    assert!(two.a.says(".room-person").contains("BenCan write and ask the agent"), "{}", two.a.says(".room-sheet"));
+    assert!(two.a.says(".room-person").contains("BenCan use the agent"), "{}", two.a.says(".room-sheet"));
     // What was there before is not theirs, nor is anything else of that computer.
     assert_eq!(two.b.window.nova.here(), Some(thing), "the room is in front");
     assert!(!two.b.text().contains("Before anybody"), "{}", two.b.text());
@@ -440,7 +440,7 @@ fn a_file_that_goes_with_a_message_is_read_by_everybody_until_it_is_ended() {
     assert_eq!(heard, "prices.txt, for everybody here, take away");
     two.a.say("Our prices");
     two.here("its card", |s| card(s, thing).is_some());
-    two.there("the card", |s| s.says(".room-card").contains("prices.txtA file, as it was when shared"));
+    two.there("the card", |s| s.says(".room-card").contains("prices.txtFile, as it was when shared"));
     let id = card(&two.b, thing).unwrap().id;
     two.b.press(&format!("#card-{id}"));
     two.there("its words", |s| s.says(".room-reads").contains("Coffee 3") && s.says(".room-reads").contains("Tea 2"));
@@ -455,7 +455,7 @@ fn a_file_that_goes_with_a_message_is_read_by_everybody_until_it_is_ended() {
     two.a.press(&format!("#unshare-{id}"));
     two.there("it goes from the screen", |s| s.says(".room-reads").contains("This is no longer shared."));
     assert!(!two.b.text().contains("Coffee 3"), "{}", two.b.text());
-    two.here("and says so here", |s| s.says(".room-card").contains("prices.txtNot shared any more"));
+    two.here("and says so here", |s| s.says(".room-card").contains("prices.txtNo longer shared"));
 }
 
 #[test]
@@ -1281,7 +1281,7 @@ fn a_guest_sees_nothing_of_what_works_where() {
         "Needs the other",
         "Needs another",
         "Works while",
-        "Works through",
+        "Works via",
         "Sign in to all",
         "a sign-in",
         "Desk",

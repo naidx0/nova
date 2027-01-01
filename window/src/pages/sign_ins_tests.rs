@@ -433,7 +433,7 @@ fn the_line_says_what_came_and_what_did_not() {
     let marks = vec!["auth_token".into()];
     let sites = vec![Came { marks, ..none("c.example") }];
     let some = brings(&mut s, Took { sites, cookies: vec![came("c.example")], missing: 1, ..Took::default() });
-    assert!(some.contains("1 site. Some sites may ask you again"), "{some}");
+    assert!(some.contains("1 site. Some sites may ask you to sign in again"), "{some}");
 }
 
 /// The question of the system still stands there, and the answer to it comes when nobody wants it any more.

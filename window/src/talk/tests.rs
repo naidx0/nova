@@ -690,7 +690,7 @@ fn the_answers_to_a_question_stand_on_one_line() {
     s.run(300.0);
     line(&mut s, 2);
     // Until 29 December a 1 and Enter allowed it here. No digit does: one is typed by habit.
-    assert_eq!(s.says(".question .pill"), "Allow\nDo not allow");
+    assert_eq!(s.says(".question .pill"), "Allow\nDon't allow");
     s.types("1");
     assert!(s.all(".question .lit-one").is_empty(), "a 1 stands for nothing");
     s.backspace();
@@ -829,7 +829,7 @@ fn a_step_opens_into_what_came_out_of_it() {
     assert!(s.all(".in-story").is_empty(), "the middle button does not unfold a command");
     s.press(".took");
     s.run(300.0);
-    assert_eq!(s.says(".in-story"), "Ran the tests12 passed", "in words, and no command");
+    assert_eq!(s.says(".in-story"), "Ran tests12 passed", "in words, and no command");
     assert_eq!(
         s.text().matches(took.trim_start_matches("Done in ")).count(),
         1,
@@ -1358,7 +1358,7 @@ fn a_step_that_went_wrong_is_quiet_and_says_why_on_a_press() {
     s.press(".told-quiet");
     s.run(300.0);
     // Since what was opened says why it did not open, so does what was read.
-    assert_eq!(s.says(".work-line"), "Could not readsomething that is not therenot found");
+    assert_eq!(s.says(".work-line"), "Couldn't readsomething that doesn't existnot found");
     let colour =
         |s: &Screen, it: &str| s.window.ui.node(s.one(it)).style().computed.color(stencil_ui::css::Property::Color);
     assert_eq!(s.all(".work .cut, .told-quiet.wrong").len(), 0);
@@ -2712,7 +2712,7 @@ fn what_a_step_says_stays_where_it_is_when_it_is_done_again() {
     // The one before is the line that counts, in its place, and the new one stands under it (99, #743).
     assert_eq!(
         (s.each(".told-quiet"), s.each(".told-does")),
-        (vec!["Ran tests".into()], vec!["Ran the tests12 passed".to_owned()])
+        (vec!["Ran tests".into()], vec!["Ran tests12 passed".to_owned()])
     );
     assert_eq!(s.rect(s.one(".told-quiet"))[1], once[1], "it keeps its place");
     later(&mut s);
@@ -8656,7 +8656,7 @@ fn a_command_that_cannot_be_ended_by_itself_offers_to_stop_the_turn() {
     let mut s = talk("say I test it.\nwait");
     s.until("it works", |s| s.says(".answer").contains("I test it."));
     stays(&mut s, crate::nova::now() - 65_000);
-    assert_eq!(s.says(".talk-stays"), "Could not stop itStop the turn");
+    assert_eq!(s.says(".talk-stays"), "Couldn't stop itStop the agent");
     // That it works keeps its room. With less of it the time goes, then the sentence, and the way out stays.
     for (wide, time, why) in [(1440.0, true, true), (640.0, false, true), (400.0, false, false)] {
         s.window.ui.set_viewport(wide, 900.0, 1.0);
@@ -11087,7 +11087,7 @@ fn the_line_of_the_context_answers_the_pointer_and_shows_where_it_compacts() {
     let mut layer = stencil_kit::TooltipLayer::default();
     assert!(layer.sync(&mut s.window.ui), "it has a hint");
     s.run(400.0);
-    assert_eq!(s.says(".tooltip"), "Context 40%, 80k of 200k, compacts by itself at 80%");
+    assert_eq!(s.says(".tooltip"), "Context 40%, 80k of 200k, compacts automatically at 80%");
 }
 
 /// For now: what the glass over a talk and questions look like.

@@ -460,9 +460,9 @@ async fn a_check_that_the_agent_wrote_is_said_to_be_its_own() {
     let words = shed.w.words(shed.it).join("\n");
     assert!(words.contains("No: Git sees no hidden/check.txt here"), "{words}");
     for says in [
-        "The agent wrote tests/check.txt for this, so look closer.",
-        "Nobody may change tests.",
-        " speed.txt may change.",
+        "The agent wrote tests/check.txt for this, so check it carefully.",
+        "No one can change tests.",
+        " speed.txt can change.",
     ] {
         assert!(ask.why.contains(says), "{says}: {ask:?}");
     }

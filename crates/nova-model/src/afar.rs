@@ -452,7 +452,7 @@ pub struct FarStep {
 }
 
 /// Before the names of what did not go along with a session.
-pub const STAYED: &str = "Stayed";
+pub const STAYED: &str = "Not moved";
 
 /// The first of these names, and how many more there are. `more`: so many are not even in the list.
 pub fn some_of(names: &[String], more: u32, most: usize) -> String {

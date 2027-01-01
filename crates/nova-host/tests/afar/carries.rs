@@ -245,7 +245,7 @@ async fn a_skill_that_one_changed_since_it_came_stays() {
     let goes = || Act::RemoveSkill { id: SkillGoneId::new(), workspace: it.space, skill: skill.clone(), is };
     fs::write(mine.join("mine.md"), "My own.").unwrap();
     let Outcome::No(no) = near.act(goes()).await else { panic!("what the person wrote went away") };
-    assert_eq!(no.words, "notes stays, for you changed it here since.");
+    assert_eq!(no.words, "notes wasn't deleted because you changed it here.");
     assert!(mine.join("mine.md").exists() && mine.join("SKILL.md").exists());
     fs::remove_file(mine.join("mine.md")).unwrap();
     near.does(goes()).await;
@@ -461,7 +461,7 @@ async fn what_cannot_work_here_says_why_in_one_line() {
     assert_eq!(stays(the(&all, "papers")), "It uses a folder that isn't on this computer");
     assert_eq!(stays(the(&all, "post")), "Email passwords stay on Desk. Add the account here");
     assert!(!serde_json::to_string(&all).unwrap().contains("shop@example.com"));
-    assert_eq!(stays(the(&all, "tea")), "tea-brew is here already");
+    assert_eq!(stays(the(&all, "tea")), "tea-brew is already here");
     let came = brings(&mut near, ticks(&all)).await;
     assert!(came.iter().all(|it| it.why.is_some()), "{came:?}");
     assert!(servers(&near).is_empty() && plugins(&mut near).await.is_empty());

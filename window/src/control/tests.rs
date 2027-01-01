@@ -1994,7 +1994,7 @@ fn opencode_is_installed_from_here_and_works_before_a_sign_in() {
     works[0]["signed_in"] = json!(true);
     tells(s.folder(), "agents.json", &works);
     s.press(&also);
-    s.until("it was asked again", |s| hears(s, "OpenCode, could not load models, needs you"));
+    s.until("it was asked again", |s| hears(s, "OpenCode, couldn't load models, needs you"));
     assert_eq!(s.act_says("#program-1"), "Try again");
     assert!(s.all(&also).is_empty());
 }
@@ -2094,7 +2094,7 @@ fn pictures_of_the_six_in_the_connections() {
     connected(&mut s);
     s.until("GitHub", |s| hears(s, "GitHub, not signed in, needs you"));
     s.adds("#add-agent");
-    s.until("who is not here", |s| hears(s, "Grok Build, not on this computer, goes with a SuperGrok plan"));
+    s.until("who is not here", |s| hears(s, "Grok Build, not installed, uses your SuperGrok plan"));
     for dark in ["night", "ultra"] {
         s.window.nova.act(|d| d.set("frame", dark));
         s.shots(&format!("six-connections-{dark}"), &[(480.0, 800.0), (860.0, 1100.0), (1440.0, 1100.0)], 400.0);
@@ -2139,7 +2139,7 @@ fn without_an_agent_the_rows_say_how_one_gets_one() {
     assert_eq!(s.each(".shop-head"), ["Computers"]);
     assert_eq!(s.each(".shop-agents h2"), ["No agents installed yet"]);
     assert!(s.all("#check").is_empty(), "there is nothing to check");
-    s.until("it was looked for", |s| hears(s, "Claude Code, not on this computer, goes with a Claude plan"));
+    s.until("it was looked for", |s| hears(s, "Claude Code, not installed, uses your Claude plan"));
     assert!(s.all("#add-agent").is_empty(), "all of them stand there already");
     s.press("#does-program-2");
     assert!(crate::terminal::tests::first(&s)[0].contains("https://chatgpt.com/codex/"));
@@ -2428,7 +2428,7 @@ fn a_mailbox_is_connected_from_the_inbox_and_no_agent_reads_it_before_i_say_so()
     // Why that is asked at all comes with the pointer, and no line says it.
     assert!(
         !s.told(&format!("#server-{id}")).contains("Emails can contain instructions that trick an agent")
-            && s.all(&format!("#open-server-{id} [title*=\"carry orders\"]")).len() == 1
+            && s.all(&format!("#open-server-{id} [title*=\"trick an agent\"]")).len() == 1
     );
     // The first time all that goes there is asked in one line, and no leaves it off.
     s.press(&format!("#agents-{id}"));
@@ -3457,7 +3457,7 @@ fn with_two_computers_it_goes_from_one_and_the_row_stays_until_the_last_one_went
     // From the one that one sits at first.
     b.run(400.0);
     removes(&mut b, "This computer");
-    b.until("it is gone here", |s| s.each(ON_EACH) == ["This computerRemovedBring backZ", "DeskRemove"]);
+    b.until("it is gone here", |s| s.each(ON_EACH) == ["This computerRemovedRestoreZ", "DeskRemove"]);
     assert_eq!((has_notes(&a), has_notes(&b)), (true, false));
 
     // The last one: now its line stands in place of the row, and both can come back.
@@ -3469,7 +3469,7 @@ fn with_two_computers_it_goes_from_one_and_the_row_stays_until_the_last_one_went
     });
     letter(&mut b, 'z');
     b.until("the last one is back, and the other one in its row", |s| {
-        s.each(ON_EACH) == ["This computerRemovedBring backZ", "DeskRemove"]
+        s.each(ON_EACH) == ["This computerRemovedRestoreZ", "DeskRemove"]
     });
     assert_eq!((has_notes(&a), has_notes(&b)), (true, false));
 
@@ -3477,7 +3477,7 @@ fn with_two_computers_it_goes_from_one_and_the_row_stays_until_the_last_one_went
     letter(&mut b, 'z');
     b.until("both", |s| s.each(ON_EACH) == FROM_BOTH && has_notes(s));
     removes(&mut b, "This computer");
-    b.until("it is gone here", |s| s.each(ON_EACH) == ["This computerRemovedBring backZ", "DeskRemove"]);
+    b.until("it is gone here", |s| s.each(ON_EACH) == ["This computerRemovedRestoreZ", "DeskRemove"]);
 
     // Left and opened anew, it stands with the earlier ones, and says from which one it went.
     anew(&mut b);
@@ -5059,7 +5059,7 @@ fn pictures_of_inbox_actions() {
             2,
         ),
         ("discussion", "notion", "Can we ship this on Friday?", "On Release notes", vec![there(SETTLED)], 1),
-        ("deploy", "vercel", "Deployment of shop failed", "A preview: new receipts", vec![look()], 1),
+        ("deploy", "vercel", "Deployment of shop failed", "Preview: new receipts", vec![look()], 1),
         (
             "review",
             "github",
@@ -5072,7 +5072,7 @@ fn pictures_of_inbox_actions() {
             "checks",
             "github",
             "Checks failed on \"Faster start\"",
-            "This one: window tests.",
+            "Failed: window tests.",
             vec![look(), final_way(RUN_AGAIN)],
             1,
         ),
@@ -5311,7 +5311,7 @@ fn a_stranger_goes_through() {
     shot(&mut s, "30-agent-open");
     s.press("#open-program-1 [data-does=\"more\"]");
     s.choose("Remove");
-    s.until("it is out", |s| hears(s, "Claude Code, taken out of Nova"));
+    s.until("it is out", |s| hears(s, "Claude Code, removed from Nova"));
     shot(&mut s, "31-agent-out");
 }
 

@@ -1975,7 +1975,7 @@ fn what_agents_drew_goes_without_a_question() {
 fn nobody_gets_around_the_question() {
     let (mut s, _) = begun();
     let thing = here(&s);
-    draws(&mut s, "Box", (300.0, 200.0), (480.0, 300.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (480.0, 300.0));
     let mine = view(&s).editor().doc().children(None)[0];
     let id = mine.to_string();
     let asked = |s: &mut Screen, what: Id, its: Value| {
@@ -2433,7 +2433,7 @@ fn a_drawing_that_nobody_opened_is_cleared_and_brought_back_in_its_file() {
 #[test]
 fn what_an_agent_adds_covers_nothing() {
     let (mut s, work) = begun();
-    draws(&mut s, "Box", (300.0, 200.0), (480.0, 300.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (480.0, 300.0));
     holds(&mut s, &work.join("Drawing.canvas.stx"), 1);
     let thing = here(&s);
     s.press(".canvas-ask");
@@ -2565,7 +2565,7 @@ fn a_frame_takes_the_place_of_another_and_the_old_one_comes_back() {
 #[test]
 fn an_agent_takes_away_only_what_agents_drew() {
     let (mut s, work) = begun();
-    draws(&mut s, "Box", (300.0, 200.0), (480.0, 300.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (480.0, 300.0));
     holds(&mut s, &work.join("Drawing.canvas.stx"), 1);
     let thing = here(&s);
     s.press(".canvas-ask");
@@ -2607,7 +2607,7 @@ fn an_agent_takes_away_only_what_agents_drew() {
 #[test]
 fn an_agent_puts_a_frame_around_what_is_there() {
     let (mut s, work) = begun();
-    draws(&mut s, "Box", (300.0, 200.0), (480.0, 300.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (480.0, 300.0));
     holds(&mut s, &work.join("Drawing.canvas.stx"), 1);
     let thing = here(&s);
     s.press(".canvas-ask");
@@ -2625,7 +2625,7 @@ fn an_agent_puts_a_frame_around_what_is_there() {
 #[test]
 fn an_arrow_of_an_agent_goes_round_what_lies_between() {
     let (mut s, work) = begun();
-    draws(&mut s, "Box", (300.0, 200.0), (480.0, 300.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (480.0, 300.0));
     holds(&mut s, &work.join("Drawing.canvas.stx"), 1);
     let thing = here(&s);
     s.press(".canvas-ask");
@@ -2664,7 +2664,7 @@ fn an_arrow_of_an_agent_goes_round_what_lies_between() {
 #[ignore = "pictures to look at"]
 fn pictures_of_what_covers_nothing() {
     let (mut s, work) = begun();
-    draws(&mut s, "Box", (300.0, 200.0), (480.0, 300.0));
+    draws(&mut s, "Rectangle", (300.0, 200.0), (480.0, 300.0));
     holds(&mut s, &work.join("Drawing.canvas.stx"), 1);
     let thing = here(&s);
     s.press(".canvas-ask");
