@@ -544,18 +544,24 @@ fn row_of(
             } else {
                 String::new()
             };
+            // One without a model has nothing to open, only its press.
+            let (thing, none) = (c.thing, (many == 0).then(|| it.clone()));
+            let opens = move |nova: &mut Nova| match &none {
+                Some(it) => goes_on(nova, thing, it),
+                None => nova.act(|d| d.open_provider(n)),
+            };
             ui!(retain doc, at =>
                 <div class="row models-provider" class:on={on} class:open={open}>
-                    <button class="models-opens" tabindex="-1" aria-expanded={open.to_string()} on:click={press(move |n_| n_.act(|d| d.open_provider(n)))}>
+                    <button class="models-opens" tabindex="-1" aria-expanded={(many > 0).then(|| open.to_string())} on:click={press(opens)}>
                         <i:{marks::agent(&it.agent)} class="models-mark"/>
                         <b>{&it.label}</b>
                         <span class="fades models-whose">{if says.is_empty() { &it.whose } else { &says }}</span>
                     </button>
                     {|doc: &mut Document, at| does(doc, at, c.thing, it)}
                     // Behind the press for more plans, so that all numbers and arrows stand in their columns. It opens as well.
-                    <button class="models-ends" tabindex="-1" aria-hidden="true" on:click={press(move |n_| n_.act(|d| d.open_provider(n)))}>
+                    if many > 0 { <button class="models-ends" tabindex="-1" aria-hidden="true" on:click={press(move |n_| n_.act(|d| d.open_provider(n)))}>
                         <span class="models-many digits">{many.to_string()}</span><span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span>
-                    </button>
+                    </button> }
                 </div>
             )
         }
@@ -597,25 +603,37 @@ fn row_of(
 
 /// What stands on the line of an agent: the one thing to do about it.
 fn does(doc: &mut Document, at: NodeId, thing: ThingId, it: &Provider) -> NodeId {
-    let says = it.does.as_ref().map(|it| it.0);
-    let it = it.clone();
+    let all = [&it.also, &it.does].into_iter().flatten().cloned().collect::<Vec<_>>();
     ui!(retain doc, at =>
-        <div class="models-press">if let Some(says) = says { <button class="act bare models-does" tabindex="-1" on:click={press(move |n| goes_on(n, thing, &it))}>{says}</button> }</div>
+        <div class="models-press">
+            for (says, does) in all.into_iter(), key = says {
+                <button class="act bare models-does" tabindex="-1" on:click={press({
+                    let agent = it.agent.clone();
+                    let at = it.at;
+                    move |n| acts(n, thing, (at, &agent), &does)
+                })}>{says}</button>
+            }
+        </div>
     )
 }
 
 /// The press on it.
 fn goes_on(nova: &mut Nova, thing: ThingId, it: &Provider) {
-    let Some((_, does)) = &it.does else { return };
+    if let Some((_, does)) = &it.does {
+        acts(nova, thing, (it.at, &it.agent), does);
+    }
+}
+
+fn acts(nova: &mut Nova, thing: ThingId, (at, agent): (usize, &str), does: &Does) {
     let for_new = thing == ThingId::default();
     shuts(nova);
     match does {
         // This list has gone, so the next one hangs from where it did.
         Does::Uses(_) => {
             let from = if for_new { nova.see::<From>().0.clone() } else { format!("model-{thing}") };
-            first::offers(nova, &it.agent, Under::Node(from))
+            first::offers(nova, agent, Under::Node(from))
         }
-        does => connected::act(nova, Row::Agent(it.at), does),
+        does => connected::act(nova, Row::Agent(at), does),
     }
 }
 
@@ -649,8 +667,11 @@ fn keys(doc: &mut Document, ev: &mut Event) {
         if held && n.desk.choosing().is_some_and(|c| c.ends(does)) {
             return;
         }
-        let other = |c: &Choosing| {
-            if let Some(InList::Other(i)) = c.at() { Some((c.thing, c.others[i].clone())) } else { None }
+        let other = |c: &Choosing| match c.at()? {
+            InList::Other(i) => Some((c.thing, c.others[i].clone())),
+            // It has nothing to open.
+            InList::Provider(i) if c.offers(i) == 0 => Some((c.thing, c.providers[i].clone())),
+            _ => None,
         };
         if let Some((thing, it)) = n.desk.choosing().and_then(other).filter(|_| does == Move::Enter) {
             return goes_on(n, thing, &it);

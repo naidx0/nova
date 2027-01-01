@@ -149,7 +149,8 @@ fn border_pattern(p: vec2f, pr: Prim, ring: f32) -> f32 {
 	}
 	let w = pr.p0[side];
 	let unit = select(max(3.0 * w, 2.0), w, style > 1.5);
-	let per = at.z / max(1.0, round(at.z / (2.0 * unit)));
+	// Nova: round dots stand three widths apart, so one sees each of them.
+	let per = at.z / max(1.0, round(at.z / (select(2.0, 4.0, style > 1.5) * unit)));
 	if per <= 0.0 {
 		return ring;
 	}

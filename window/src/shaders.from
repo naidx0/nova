@@ -1,3 +1,3 @@
-source = "git+https://github.com/stencil-hq/tern?rev=17a8e817a18b5f6e85438fd484e678fdceae648a#17a8e817a18b5f6e85438fd484e678fdceae648a"
+source = "git+https://github.com/stencil-hq/tern?rev=b95936d4132c6ff8bd33cd3e0d81c36a9e714685#b95936d4132c6ff8bd33cd3e0d81c36a9e714685"
 stencil_effects::Effects, crate::ribbon::Ribbon
-ribbon.wgsl ac71ec07aa60b3c9
+ribbon.wgsl 0cfa7888c9c39b91

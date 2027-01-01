@@ -15,6 +15,7 @@ it can go to a newer kit, or to them.
 - Glass that lets what lies behind it be seen has a filter of its own (`ClearGlass` in `scene.rs`, `plan/effects.rs` and `shaders/filter.wgsl`).
 - A path read from the atlas has the same dots as one that is drawn (`whole_samples` in `shaders/prim.wgsl`). The kit has paths there only on Linux without a card, and on Adreno.
 - The rim of a box says how its pixels are laid on also where it covers nothing, and a letter that stands still is read in the middle of its own dots (`shaders/prim.wgsl`). On Windows without a graphics card a ring lost its foot on an odd row, and a digit changed beside one that rolled.
+- Round dots around a box stand three widths apart, not one (`shaders/prim.wgsl`), so one sees each of them.
 - A window draws into the very surface that it shows, and has no picture of its own beside that (`canvas/onto.rs`, on a Mac).
   What that one lacks is drawn, for a copy makes the driver hold memory for copies. So what it draws into is BGRA there
   (`TARGET_FORMAT`). What a node of others renders stays RGBA (`RENDER_FORMAT` in `node.rs`), for `stencil-model` knows no other.
