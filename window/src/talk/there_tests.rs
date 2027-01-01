@@ -758,6 +758,7 @@ fn the_one_that_was_left_says_where_it_went_and_has_no_box() {
     a.s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     a.s.run(400.0);
     assert_eq!(a.s.says(".talk-relay b"), "Went on at Desk");
+    assert_eq!(a.s.says(".left .on .works-in"), "Went on at Desk", "the list hears of it at once");
     for (lines, place) in [(Lines::One, ".end"), (Lines::Two, ".works-in"), (Lines::Three, ".works-in .comes-for")] {
         a.s.window.nova.act(|d| d.show_lines(lines));
         a.s.run(400.0);
