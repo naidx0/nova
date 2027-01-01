@@ -60,13 +60,13 @@ pub(crate) fn comes(w: &mut Write, mut it: Server) -> Result<()> {
     if it.on {
         it.is_tried_anew();
     }
-    w.put_server(it)
+    w.server_again(it)
 }
 
 /// For good, and its keys with it.
 pub(crate) fn ends(w: &mut Write, it: Server) -> Result<()> {
     let id = it.id;
-    w.put_server(it)?;
+    w.server_again(it)?;
     perform(w, &DoServer::Drop { id }).map(|_| ())
 }
 
