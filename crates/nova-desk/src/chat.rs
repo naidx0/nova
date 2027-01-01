@@ -1712,7 +1712,14 @@ impl Chat {
         if hand != Hand::Above && !self.shut_at.is_empty() {
             let gone: Vec<_> = self.shut_at.iter().copied().filter(|n| at != Some(*n)).collect();
             self.shut_at.retain(|n| at == Some(*n));
-            gone.into_iter().for_each(|n| self.refresh(n, n, &[], &[]));
+            let went = gone.into_iter().map(|n| {
+                self.refresh(n, n, &[], &[]);
+                self.lines_went.get()
+            });
+            // Each says what went in around it. The last one alone can say what stood there before.
+            if let Some(all) = went.reduce(u64::wrapping_add) {
+                self.lines_went.set(all);
+            }
         }
     }
 
