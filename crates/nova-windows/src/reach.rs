@@ -87,6 +87,11 @@ pub trait Reach {
     fn menu(&self, path: &[String]) -> Step<()>;
     /// One of `KEYS`, or one letter.
     fn key(&self, part: Option<&Part>, key: &str) -> Step<()>;
+    /// The same with Ctrl, or Cmd on a Mac, held: one of `KEYS`, or one letter or digit.
+    fn held_key(&self, part: Option<&Part>, key: &str, shift: bool) -> Step<()>;
+    /// From one place to another, both counted from the corner, as the program would hear it of a mouse. `still` as for
+    /// `mouse`.
+    fn drag(&self, from: (i32, i32), to: (i32, i32), still: &dyn Fn(bool) -> Step<()>) -> Step<()>;
     /// False at the end.
     fn scroll(&self, part: Option<&Part>, down: bool) -> Step<bool>;
     fn bring_into_sight(&self, part: &Part) -> Step<()>;

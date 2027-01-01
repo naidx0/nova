@@ -22,13 +22,20 @@ beforehand to be drawn unseen (`pages/unseen.rs`): on a real card that can make 
 
 `cold`: no shader was ever put into its folder. `warm`: it ran before, and its engine runs, as after closing the window.
 `--why`: one more start of the first program with the kit's profile: which threads, which calls, what waits.
-`--holds`: instead of all that, a day in short: sessions come and go, and what the window has in memory at each moment, by whom.
+`--holds`: instead of all that, a day in short: sessions come and go, many words stream, and what the window has in memory at each moment, by whom.
+`--floor`: what Nova holds above the empty page that the makers of the kit measure, both built and measured in the same job, red when
+ that is more than 30 MB, a minute after the start and in use.
+`--day`: a whole day (`whole_day.py`), what the window holds in each part of it by owner, and red when more than 30 MB of it stay.
+ Windows writes down who asked for what is still there. What its stand-in for a graphics card holds (`d3d10warp.dll`) is said by
+ itself and is not in the 30: who has a card has none of it.
 `--budget`: red when the first one is a tenth slower than the one before it, or its first picture often lacks something.
 `--rest`: no start, but what one hour costs in which nobody does anything (`rests.py`).
 `--afar`: no start, but how Nova is seen over Remote Desktop (`afar.py`).
 `--proof`: that the budget sees it. One program against itself has to be green, and red when it is held back by a tenth.
 `--parts`: where the memory lies, the window, the engine and the pages each by itself, see `parts_hold.py`.
+`--draws`: what the drawing holds, and what of it goes out of sight, on the screen itself, see `draws_hold.py`.
 `--grows`: what of the window itself grows with pages, step by step, see `parts_grow.py`.
+`--streams`: instead of all that, what words that stream cost, see `streams.py`.
 `--scrolls`: instead of all that, how a long page scrolls in Nova and in a plain window of the same engine, see `scrolls_windows.py`.
 `--tools`: only what the program with Nova's tools holds that each agent gets, see `tools_weigh.py`.
 """
@@ -412,6 +419,8 @@ def says(name, win, line):
 
 
 FENCE = "```"
+# So many MB more than after its start may a window hold after a whole day and five minutes of rest.
+MORE = 30
 
 
 def holds(program, kind, rounds=3, many=10):
@@ -444,6 +453,18 @@ def holds(program, kind, rounds=3, many=10):
             does(*['key Cmd+w'] * many, rest=0.15)
             time.sleep(12)
             says("  their tabs closed", win, line)
+        # Words that come in, one answer after the other in one session.
+        does('click "#new-tab"', 'click ".pane.on .talk .field"', 'commit "say Now many words."', 'click ".pane.on .send"', rest=1)
+        for turn in range(1, 13):
+            does('click ".pane.on .talk .field"', 'commit "stream 10"', "key Enter", rest=4)
+            # An answer gets larger while words come in. Of its words only the first 200 letters are told.
+            stand = lambda: [it["rect"] for it in line("tree .pane.on .answer").get("nodes") or []]
+            early = stand(); time.sleep(3)
+            if stand() == early: raise SystemExit(f"nothing was written in answer {turn}: {early}")
+            time.sleep(4.5)
+            if turn in (1, 4, 12): says(f"{turn} answers of ten seconds streamed", win, line)
+        does("key Cmd+w", rest=12)
+        says("  its tab closed", win, line)
         does('click "#settings"', rest=2)
         says("the settings are open", win, line)
         does("key Escape", rest=12)
@@ -451,6 +472,82 @@ def holds(program, kind, rounds=3, many=10):
         time.sleep(60)
         says("a minute later", win, line)
     finally: ends(win.at)
+
+
+def kits_page(room):
+    """The program by which the makers of the kit measure an empty page (`bench/perf`, `startup`), built from the kit that Nova has."""
+    rev = re.search(r'stencil-ui = .*rev = "(.{7})', pathlib.Path(__file__).parents[1].joinpath("Cargo.toml").read_text())[1]
+    home = pathlib.Path(os.environ.get("CARGO_HOME") or pathlib.Path.home() / ".cargo")
+    kit = next((home / "git/checkouts").glob(f"tern-*/{rev}"))
+    # Its lock file is written anew by a build, and cargo's own folder is not ours.
+    at = room / "kit"
+    for it in ("lib", "vendor", "bench", ".cargo"): shutil.copytree(kit / it, at / it)
+    for it in ("Cargo.toml", "rust-toolchain.toml"): shutil.copy(kit / it, at)
+    subprocess.run(["cargo", "build", "--release", "-q", "-p", "ui-bench", "--target-dir", str(at / "target")], cwd=at / "bench", check=True)
+    return at / "target/release/ui-bench-stencil.exe"
+
+
+def floor(programs, room, rounds=3):
+    """In MB that each asked for, a minute after its start: the kit's page, Nova that nobody touched, and Nova with four talks opened."""
+    page, rows = kits_page(room), collections.OrderedDict()
+    for turn in range(rounds):
+        at = room / f"page-{turn}"; at.mkdir()
+        win = Window([str(page), "--case", "startup", "--idle-ms", "3600000"], at / "log.txt")
+        try:
+            time.sleep(60)
+            rows.setdefault("the kit's empty page", []).append(psutil.Process(win.pid).memory_info().private / 1e6)
+        finally: win.end()
+        if "first_frame" not in (said := (at / "log.txt").read_text(errors="replace")): raise SystemExit(f"the kit's page drew nothing: {said[-600:]}")
+        for it in programs:
+            for used in (False, True):
+                kind = f"floor-{turn}-{used}"
+                win = it.start(kind); born = time.time()
+                try:
+                    line = Control(win.port)
+                    for n in range(4 * used):
+                        words = f"say **Part {n}** " + "\\n\\n".join(f"Part {it} of what was said, with words enough to fill a line or two." for it in range(40))
+                        for word in ('click "#new-tab"', 'click ".pane.on .talk .field"', "commit " + json.dumps(words), 'click ".pane.on .send"'):
+                            if not (said := line(word)).get("ok"): raise SystemExit(f"{word}: {said}")
+                            time.sleep(0.4)
+                        time.sleep(2)
+                    time.sleep(max(0, born + 60 - time.time()))
+                    rows.setdefault(f"{it.name}, {'in use' if used else 'at rest'}", []).append(psutil.Process(win.pid).memory_info().private / 1e6)
+                finally: ends(win.at)
+        print("FLOOR", turn, {name: round(all_[-1], 1) for name, all_ in rows.items()}, flush=True)
+    page = middle(rows["the kit's empty page"])
+    for name, all_ in rows.items(): print(f"FLOOR {name:24} {middle(all_):6.1f} MB, {middle(all_) - page:+6.1f} beside the kit's")
+    over = {name: middle(all_) - page for name, all_ in rows.items() if name.startswith("this") and middle(all_) - page > MORE}
+    if over: raise SystemExit(f"more than {MORE} MB above the kit's empty page: " + ", ".join(f"{name} {mb:.0f}" for name, mb in over.items()))
+
+
+def day(program, rest, out):
+    """The day of `whole_day.py` in the real window, and what is left of it. In MB, by the system's count of what is its own."""
+    import whole_day
+    win = program.start("day")
+    whole_day.begun(whole_day.Line(win.port), win.at / "data", lambda: (win.end(), ends(win.at)))
+    win = program.start("day")
+    run, line = psutil.Process(win.pid), whole_day.Line(win.port)
+    # From the first rest on, so that only what the day adds is told.
+    asks = lambda *words: subprocess.run(["wpr", *map(str, words)], check=True, stdout=subprocess.DEVNULL)
+
+    def tells(when):
+        own, it, tabs = run.memory_info().private / 1e6, line("stats"), len(line.tabs())
+        by = whole_day.owners(line, win.at / "data")
+        print(f"DAY {program.name}, {when}: {own:.0f} MB; {it.get('nodes')} nodes, {it.get('images')} pictures, {tabs} tabs")
+        print(whole_day.card(it))
+        print("".join(f"      {mb:8.2f} MB  {name}\n" for name, mb in by.items() if mb >= 0.05), end="", flush=True)
+        if not began: began.append(asks("-start", "VirtualAllocation", "-filemode"))
+        return own
+    began = []
+    try:
+        first, last = whole_day.lives(line, win.at / "data", tells, rest)
+        asks("-stop", win.at / "asked.etl")
+        import draws_hold
+        whose = draws_hold.keeps(win.at / "asked.etl", win.pid, out / f"day-{program.name}.txt.gz")
+    finally: ends(win.at)
+    card = whose.get("d3d10warp.dll", 0)
+    print(f"THE DAY LEFT {last - first:.0f} MB in {program.name}, {card:.0f} of them with the stand-in for a card. So {last - first - card:.0f}, of at most {MORE}", flush=True)
+    return last - first - card
 
 
 def turns(programs, kinds, rounds, held={}):
@@ -506,9 +603,16 @@ def main():
     ask.add_argument("--tools", action="store_true")
     ask.add_argument("--holds", action="store_true")
     ask.add_argument("--parts", action="store_true")
+    ask.add_argument("--ways", nargs="?", const="all", help="with --parts: what each word to the engine of the pages brings, or only those of these numbers: 0,7,8")
+    ask.add_argument("--heavy", action="store_true", help="with --parts: pages that hold as much as those of people")
+    ask.add_argument("--tabs", type=int, default=5, help="with --parts: so many pages are open, 5 to 40")
+    ask.add_argument("--day", action="store_true")
+    ask.add_argument("--floor", action="store_true")
     ask.add_argument("--afar", action="store_true", help="how it is seen over Remote Desktop (afar.py)")
     ask.add_argument("--grows", action="store_true")
     ask.add_argument("--scrolls", action="store_true")
+    ask.add_argument("--streams", action="store_true")
+    ask.add_argument("--draws", action="store_true")
     ask.add_argument("--kinds", default="cold,warm,warm-2000")
     ask.add_argument("--rest", nargs="?", const="front,behind,away,shut,terminal,server")
     ask.add_argument("--seconds", type=int, default=60)
@@ -527,6 +631,10 @@ def main():
     os.environ["STARTS_OUT"] = str(out)
     room = pathlib.Path(tempfile.mkdtemp(prefix="starts-"))
     if ask.proof: ask.exes = ask.exes[:1] * 2
+    if ask.draws:
+        # A program of its own: this one stands on a desktop that nobody sees.
+        it = subprocess.run([sys.executable, "-B", str(pathlib.Path(__file__).with_name("draws_hold.py")), *(str(it.resolve()) for it in ask.exes), *["--why"] * ask.why])
+        raise SystemExit(it.returncode)
     kinds, names = ask.kinds.split(","), ["this", "before", "third"][:len(ask.exes)]
     programs = [Program(exe.resolve(), name, room) for exe, name in zip(ask.exes, names)]
     if not SCREEN: print("NO SCREEN: session 0. The card draws, nothing is shown, and no key is measured")
@@ -537,10 +645,18 @@ def main():
             return parts_grow.main(programs[0], min(ask.rounds, 3), parts_hold.serves(), ask.exes[0])
         if ask.parts:
             import parts_hold
-            return parts_hold.main(programs, min(ask.rounds, 3))
+            return parts_hold.ways(programs[0], min(ask.rounds, 2), ask.ways) if ask.ways else parts_hold.main(programs, min(ask.rounds, 3), "heavy" if ask.heavy else "page", min(max(ask.tabs, 5), 40))
+        if ask.floor: return floor(programs, room, min(ask.rounds, 3))
+        if ask.day:
+            left = [day(it, 300, out) for it in programs]
+            if left[0] > MORE: raise SystemExit(f"THE DAY LEFT {left[0]:.0f} MB, and {MORE} are the most")
+            return
         if ask.rest:
             from rests import rest
             return rest(programs, ask.seconds, ask.rest.split(","))
+        if ask.streams:
+            import streams
+            return streams.by_turns(programs, ask.rounds)
         if ask.scrolls:
             import scrolls_windows
             return scrolls_windows.scrolls(programs, ask.rounds, room, out)

@@ -701,7 +701,7 @@ pub const PARTY: &str = "The room holds sixty, and the kitchen counts in pairs:\
 pub const VISIT: &str = "I looked at both calendars. These are free:\n\n```day\ntitle When shall they come?\n2027-01-05 | 9:00, 10:30, 14:00, 16:30\n2027-01-07 | 11:00, 15:00\n2027-01-08 | 9:30\n2027-01-12 | 10:00, 13:30\n2027-01-15 | 9:00, 9:30, 10:00\n```\n";
 
 /// These are words of the person.
-fn said(text: &str) -> Body {
+pub fn said(text: &str) -> Body {
     Body::Said(nova_model::Said {
         by: nova_model::Who::Me,
         text: text.into(),
@@ -792,7 +792,7 @@ fn an_answer_that_asks_twice_is_answered_once_and_an_old_one_shows_what_was_chos
 const SEND: &str = "[data-does=send-picks]";
 const ALL_THREE: [&str; 3] = [ROOM, PARTY, VISIT];
 
-fn wrote(text: &str) -> Body {
+pub fn wrote(text: &str) -> Body {
     Body::Words { text: text.into(), done: true }
 }
 
@@ -1184,6 +1184,48 @@ fn a_picture_in_an_answer_stands_there_without_a_copy_of_it() {
     assert_eq!(there(&s), 0);
     s.press_with(s.all(".tab")[0], PointerButton::Primary);
     s.until("it was read again", |s| there(s) == 1 && copies(&s.window.nova).len() == 1);
+}
+
+/// After a day twenty of them, 11 MB, still lay in a window that nobody had touched for five minutes.
+#[test]
+fn the_copies_of_pictures_in_answers_are_gone_when_nobody_was_there_for_five_minutes() {
+    use super::pictures::copies;
+    let mut s = Screen::new();
+    let one = dots(&s, "one.png", 400, 200, [9, 90, 9]).replace('\\', "/");
+    s.say(&format!("say ```pictures\\n{one} | Night\\n```"));
+    s.until("it is there", |s| s.all(".part-open:not([disabled])").len() == 1);
+    s.press("#new-tab");
+    s.run(400.0);
+    s.jump(180.0);
+    assert_eq!(copies(&s.window.nova).len(), 1, "somebody may come back");
+    s.jump(120.0);
+    assert_eq!(copies(&s.window.nova).len(), 0);
+}
+
+/// A window that is made small for the night gets no more pictures. Its clock stood with the last one, and all that was left
+/// shortly before stayed until somebody looked.
+#[test]
+fn a_window_that_nobody_sees_lets_go_of_the_copies_too() {
+    use super::pictures::copies;
+    let mut s = Screen::new();
+    let one = dots(&s, "one.png", 400, 200, [9, 90, 9]).replace('\\', "/");
+    s.say(&format!("say ```pictures\\n{one} | Night\\n```"));
+    s.until("it is there", |s| s.all(".part-open:not([disabled])").len() == 1);
+    s.press("#new-tab");
+    s.run(400.0);
+    s.window.rate.covered = Some(|_| true);
+    s.window.ui.set_occluded(true);
+    (s.window.goes, s.window.looks) = (std::time::Duration::from_millis(50), false);
+    s.frame();
+    assert_eq!(copies(&s.window.nova).len(), 1, "somebody may come back");
+    // The last picture was five minutes ago. From here on the kit only asks what is new when something wakes it.
+    s.window.shown = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(300));
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !copies(&s.window.nova).is_empty() {
+        assert!(std::time::Instant::now() < end, "it stays until somebody looks");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        stencil_window::Doc::refresh(&mut s.window);
+    }
 }
 
 /// The words of one that is named are others once the answer is whole, and what came behind it was cut where it stood before.

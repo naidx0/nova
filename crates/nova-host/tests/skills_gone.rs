@@ -684,6 +684,25 @@ async fn one_with_an_open_file_stays_as_it_was() {
     w.ok(away(space, home("notes")).1).await;
 }
 
+/// Another program that looks a file through as it lies down holds it for a moment, and nobody is to press again for that.
+#[cfg(windows)]
+#[tokio::test]
+async fn one_with_a_file_that_is_open_for_a_moment_goes() {
+    let at = Place::new();
+    let folder = rich(at.home(), "notes");
+    let _engine = Engine::start(at.home());
+    let mut w = Window::open(at.home());
+    let space = project(&mut w, at.work.path()).await;
+    let open = fs::File::open(folder.join("scripts/run.sh")).unwrap();
+    let looks = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        drop(open);
+    });
+    w.ok(away(space, home("notes")).1).await;
+    looks.join().unwrap();
+    assert!(!folder.exists());
+}
+
 /// For one of the home folder in every project, for one of a project in each that works in this folder.
 #[tokio::test]
 async fn the_turn_that_runs_goes_on_and_the_next_one_begins_without_it() {

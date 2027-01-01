@@ -2,10 +2,11 @@
 
 use crate::{Desk, words};
 use nova_model::{
-    Act, Body, ItemId, Kind, Ms, Pick, PlanId, Row, StepId, StepState, Thing, ThingId, Who, called, plain,
+    Act, Body, ItemId, Kind, Ms, Pick, PlanId, Rev, Row, StepId, StepState, Thing, ThingId, Who, called, plain,
     plans::{By, DoPlan, Holds, Plan, Set, State, Step, Then, What, Wish},
 };
 use std::collections::HashSet;
+use uuid::Uuid;
 
 /// How far a step is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,8 +40,39 @@ impl<'a> Doing<'a> {
         let first = |far: &Far| steps.iter().position(|(is, _)| is == far);
         let at = [Far::Waits, Far::Works, Far::Stopped, Far::ToCome].iter().find_map(first).unwrap_or(0);
         let named = !it.title.is_empty() && (it.over() || !it.begun());
-        let says = if named { plain(&it.title) } else { steps.get(at)?.1.clone() };
+        // Nobody is at the next step until somebody presses Start.
+        let rests = it.begun() && !goes(it) && steps.get(at)?.0 == Far::ToCome;
+        let says = if named {
+            plain(&it.title)
+        } else if rests {
+            words::left(steps.iter().filter(|(far, _)| *far == Far::ToCome).count())
+        } else {
+            steps.get(at)?.1.clone()
+        };
         (!steps.is_empty()).then_some(Self { steps, at, says, page: true, parts: vec![] })
+    }
+
+    fn of_list(list: &'a nova_model::Plan) -> Option<Self> {
+        let one = |step: &nova_model::Step| match step.state {
+            StepState::Done => Far::Done,
+            StepState::Now => Far::Works,
+            StepState::Todo => Far::ToCome,
+        };
+        let begins = list.phases.iter().scan(0, |at, part| Some(std::mem::replace(at, *at + part.steps.len())));
+        let named = begins.zip(&list.phases).filter(|(_, part)| !part.name.is_empty() && !part.steps.is_empty());
+        let parts = named.map(|(from, part)| (from, &*part.name)).collect();
+        let steps: Vec<_> = list.phases.iter().flat_map(|p| &p.steps).map(|it| (one(it), called(&it.text))).collect();
+        // Between two steps it is at the next one.
+        let done = steps.iter().filter(|(far, _)| *far == Far::Done).count();
+        let now = steps.iter().position(|(far, _)| *far == Far::Works);
+        let at = now.unwrap_or(done.min(steps.len().saturating_sub(1)));
+        let says = steps.get(at)?.1.clone();
+        Some(Self { steps, at, says, page: false, parts })
+    }
+
+    /// Each step is done.
+    pub fn over(&self) -> bool {
+        self.steps.iter().all(|(far, _)| *far == Far::Done)
     }
 
     /// How far each step is, those around the one it is at when there are many.
@@ -152,33 +184,29 @@ fn past_says(step: &Step) -> Option<String> {
 }
 
 impl Desk {
-    /// Nothing when nothing is left to do.
+    /// What goes on by a plan or a list. Nothing when nothing of it is left to do.
     pub fn doing(&self, thing: ThingId) -> Option<Doing<'_>> {
         if let Some(it) = self.plan(thing).filter(|it| !it.over()).and_then(Doing::of) {
             return Some(it);
         }
-        let (_, list) = self.plan_now(thing)?;
-        let one = |step: &'_ nova_model::Step| match step.state {
-            StepState::Done => Far::Done,
-            StepState::Now => Far::Works,
-            StepState::Todo => Far::ToCome,
-        };
-        let begins = list.phases.iter().scan(0, |at, part| Some(std::mem::replace(at, *at + part.steps.len())));
-        let named = begins.zip(&list.phases).filter(|(_, part)| !part.name.is_empty() && !part.steps.is_empty());
-        let parts = named.map(|(from, part)| (from, &*part.name)).collect();
-        let steps: Vec<_> = list.phases.iter().flat_map(|p| &p.steps).map(|it| (one(it), called(&it.text))).collect();
-        // Between two steps it is at the next one.
-        let done = steps.iter().filter(|(far, _)| *far == Far::Done).count();
-        let now = steps.iter().position(|(far, _)| *far == Far::Works);
-        let at = now.unwrap_or(done.min(steps.len().saturating_sub(1)));
-        let says = steps.get(at)?.1.clone();
-        Some(Doing { steps, at, says, page: false, parts })
+        Doing::of_list(self.plan_now(thing)?.1).filter(|it| !it.over())
+    }
+
+    /// The list that the agent keeps for itself, also when all of it is done.
+    pub fn list_of(&self, thing: ThingId) -> Option<Doing<'_>> {
+        Doing::of_list(self.own_list(thing)?.1)
     }
 
     /// What stands quietly under a step, when there is more to say than its words.
     pub fn step_says(&self, it: &Plan, at: usize) -> Option<String> {
         let step = it.steps.get(at)?;
-        let line = || self.thing(step.thing?).map(|thing| thing.line.clone());
+        let line = || {
+            let thing = step.thing?;
+            match self.waits_for_plan(thing) {
+                Some((until, ahead)) => Some(words::plan_opens(until, self.now(), ahead)),
+                None => self.thing(thing).map(|thing| thing.line.clone()),
+            }
+        };
         let said = match &step.state {
             State::Works | State::Waits => match step.then {
                 Some(Then::Stop) => "Stops now".into(),
@@ -253,10 +281,10 @@ impl Desk {
         [last, &step.folder].map(|to| if to.is_empty() { format!("{name}{on}") } else { format!("{name} in {to}{on}") })
     }
 
-    /// Since when a step is at work, when it has a thread of its own.
+    /// Since when a step is at work, when it has a thread of its own. While that waits for its plan nobody works.
     pub fn step_since(&self, it: &Plan, step: &Step) -> Option<Ms> {
         let thing = step.thing.filter(|thing| *thing != it.thing && step.state == State::Works)?;
-        self.thing(thing).map(|thing| thing.made)
+        self.thing(thing).filter(|it| !it.waits_for_plan()).map(|thing| thing.made)
     }
 
     /// The plan of a thread, as soon as something is in it.
@@ -336,10 +364,13 @@ impl Desk {
         others.filter(|it| seen.insert((it.agent.clone(), it.model.clone()))).collect()
     }
 
-    pub fn do_plan(&mut self, act: DoPlan) {
+    pub fn do_plan(&mut self, mut act: DoPlan) {
         let (thing, about) = (act.thing(), PlanId::of(act.thing()).0);
         let Some(h) = self.host_of(thing.0) else { return };
-        if matches!(act, DoPlan::Stop { .. }) {
+        if let DoPlan::Stop { step, seen, .. } = &mut act {
+            // Its computer does not have this one yet, so it cannot have begun anew there.
+            let new = matches!(self.under.get(&about), Some(None));
+            *seen = self.plan(thing).filter(|_| !new).map(|it| it.run(*step));
             if self.away(h) {
                 return self.say_note(&words::no_stop(self.who_is_away(h)));
             }
@@ -375,6 +406,40 @@ impl Desk {
             self.stale = true;
             self.places.forget(crate::View::Plan(thing));
         }
+    }
+
+    /// The person put this offer away, here or on another of their computers. A plan that is written anew is offered again.
+    pub fn is_put_off(&self, it: &Plan) -> bool {
+        let slip = self.slips.get(&PlanId::of(it.thing).0);
+        let pressed = slip.into_iter().flat_map(|slip| slip.waits()).filter_map(|sending| match sending.act {
+            Act::Plan(DoPlan::PutOff { version, away, .. }) => Some((version, away)),
+            _ => None,
+        });
+        match pressed.last() {
+            Some((version, away)) if version == it.version() => away,
+            _ => self.thing(it.thing).is_some_and(|home| it.is_put_off(home)),
+        }
+    }
+
+    /// Puts the offer that stands there away for every window and computer of the person. That version, for `plan_back`.
+    pub fn put_plan_off(&mut self, thing: ThingId) -> Option<Uuid> {
+        let version = self.plan(thing).filter(|it| it.waits() && !self.is_guest(thing))?.version();
+        self.do_plan(DoPlan::PutOff { thing, version, away: true });
+        Some(version)
+    }
+
+    pub fn plan_back(&mut self, thing: ThingId, version: Uuid) {
+        self.off_only_here.retain(|it| it.0 != thing);
+        self.do_plan(DoPlan::PutOff { thing, version, away: false });
+    }
+
+    /// Offers that were put away and whose computer has a Nova that cannot keep that. Whoever asks keeps it for itself.
+    pub fn take_off_only_here(&mut self) -> Vec<(ThingId, Rev)> {
+        let all = std::mem::take(&mut self.off_only_here);
+        let now = |(thing, version): (ThingId, Uuid)| {
+            self.plan(thing).filter(|it| it.version() == version).map(|it| (thing, it.rev))
+        };
+        all.into_iter().filter_map(now).collect()
     }
 
     pub fn start_plan(&mut self, thing: ThingId) {

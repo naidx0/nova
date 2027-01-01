@@ -4,7 +4,7 @@
 
 use base64::Engine as _;
 use nova_desk::*;
-use nova_model::{Row as Fact, files::Files, *};
+use nova_model::{Row as Fact, carry, files::Files, wrote, *};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use uuid::Uuid;
@@ -87,6 +87,10 @@ pub struct Engine {
     pub hops: Option<Vec<nova_model::Hop>>,
     pub asked_hops: usize,
     pub asked_names: usize,
+    /// Where the work of a helper can go on, how often somebody asked that, and what a person had begin.
+    pub places: Vec<nova_model::Place>,
+    pub asked_places: usize,
+    pub starts: Vec<(ThingId, Option<HostId>)>,
     /// What lies in its Inbox, and what was done with it.
     pub came: Vec<brain::Talk>,
     /// The keys of the sources of its Inbox.
@@ -95,10 +99,22 @@ pub struct Engine {
     /// What was said in each talk, and where each is on the web.
     pub came_said: Vec<brain::Entry>,
     pub came_place: Option<String>,
+    pub came_files: Vec<brain::Attached>,
     /// What the sites of its sources are called.
     pub sites: Vec<(String, String)>,
     /// Each act that had a key, with how it was asked and the number it got.
     pub came_how: Vec<(brain::How, i64)>,
+    /// The letters that the person writes there. None: it is from before that.
+    pub wrote: Option<Vec<wrote::Wrote>>,
+    pub wrote_did: Vec<wrote::DoLetter>,
+    /// Why the mailbox does not take the next one.
+    pub wrote_wrong: String,
+    /// That mailbox does not answer, so nobody says whom a letter names.
+    pub mute: bool,
+    /// Nobody gets to this computer now.
+    pub off: bool,
+    /// Whom one finds there by a few letters.
+    pub known: Vec<String>,
     /// It is from before one kept what another one has.
     pub came_old: bool,
     /// It still works out who wrote last in what is from before.
@@ -129,11 +145,21 @@ pub struct Engine {
     pub given: HashMap<Uuid, Vec<u8>>,
     /// Its disk is, so it takes no file.
     pub full: bool,
+    /// Each press for a whole batch, as it came.
+    pub batched: Vec<Act>,
+    /// It says no to them.
+    pub no_batch: bool,
     /// What each part answers when it is asked how it stands. One that is not here says nothing at all.
     pub parts: HashMap<health::Part, Result<health::Health, No>>,
     /// An `old` one tells nobody else of them.
     pub plugins: Vec<servers::Plugin>,
     pub asked_plugins: usize,
+    /// What another computer of the person has, as this one says it. What was asked of it, and why some of it did not come.
+    pub carries: Result<Vec<carry::Coming>, No>,
+    pub carry_asked: Vec<carry::AskCarry>,
+    pub carry_fails: Vec<(String, String)>,
+    /// The other computer went away before these.
+    pub carry_waits: Vec<String>,
 }
 
 /// One window's connection, as the host sees it, with what is on its way.
@@ -211,8 +237,14 @@ impl Engine {
             parts: HashMap::new(),
             plugins: vec![],
             asked_plugins: 0,
+            carries: Ok(vec![]),
+            carry_asked: vec![],
+            carry_fails: vec![],
+            carry_waits: vec![],
             given: HashMap::new(),
             full: false,
+            batched: vec![],
+            no_batch: false,
             paces: vec![],
             made: vec![],
             times: Some(Given::default()),
@@ -224,12 +256,22 @@ impl Engine {
             hops: Some(vec![]),
             asked_hops: 0,
             asked_names: 0,
+            places: vec![],
+            asked_places: 0,
+            starts: vec![],
             came: vec![],
             came_did: vec![],
             came_said: vec![],
             came_place: None,
+            came_files: vec![],
             sites: vec![],
             came_how: vec![],
+            wrote: None,
+            wrote_did: vec![],
+            wrote_wrong: String::new(),
+            mute: false,
+            off: false,
+            known: vec![],
             came_old: false,
             came_sorting: false,
             made_old: false,
@@ -321,6 +363,7 @@ impl Engine {
                 Fact::Server(it) => it.rev = rev,
                 Fact::Plan(it) => it.rev = rev,
                 Fact::Draft(it) => it.rev = rev,
+                Fact::Batch(it) => it.rev = rev,
                 Fact::Unknown(odd) => odd["routine"]["rev"] = rev.into(),
                 Fact::Gone(_) => {}
             }
@@ -400,8 +443,12 @@ impl Engine {
 
     pub fn change(&mut self, id: ThingId, change: impl FnOnce(&mut Thing)) {
         if let Some((_, Fact::Thing(thing))) = self.file.rows.get(&id.0) {
-            let mut thing = thing.clone();
+            let (mut thing, was) = (thing.clone(), thing.mark.clone());
             change(&mut thing);
+            // As an engine writes it down when a question comes.
+            if thing.mark == Mark::Asks && was != Mark::Asks {
+                thing.moment = thing.moment.max(Some(self.now));
+            }
             self.put(thing);
         }
     }
@@ -510,6 +557,7 @@ impl Engine {
         let mut line = Line::default();
         let nova = ThingId(if self.room { Uuid::nil() } else { self.me.id.0 });
         line.down.push_back(Down::Welcome { protocol: PROTOCOL, host: self.me.clone(), start: self.start, nova });
+        line.down.push_back(Down::Clock(self.now));
         self.lines.insert(self.lined, line);
         self.lined
     }
@@ -603,6 +651,24 @@ impl Engine {
                     line.down.push_back(Down::Got { id, got });
                     return true;
                 }
+                if let Get::Carry(ask) = &get {
+                    self.carry_asked.push(ask.clone());
+                    let came = |it: &carry::Ticked| {
+                        let why = self.carry_fails.iter().find(|no| no.0 == it.key).map(|no| no.1.clone());
+                        let has_id = matches!(it.kind, carry::Carries::Plugin | carry::Carries::Service);
+                        let waits = self.carry_waits.contains(&it.key);
+                        let why = why.or(waits.then(|| "The other computer is away.".into()));
+                        let id = (has_id && why.is_none()).then(Uuid::now_v7);
+                        carry::Arrived { kind: it.kind, key: it.key.clone(), id, why, waits }
+                    };
+                    let got = match ask {
+                        carry::AskCarry::Has(_) => Ok(carry::GotCarry::Has),
+                        carry::AskCarry::From { .. } => self.carries.clone().map(carry::GotCarry::There),
+                        carry::AskCarry::Bring { all, .. } => Ok(carry::GotCarry::Came(all.iter().map(came).collect())),
+                    };
+                    line.down.push_back(Down::Got { id, got: got.map(Got::Carry) });
+                    return true;
+                }
                 if let Get::Bring { name, .. } = &get
                     && self.full
                 {
@@ -617,6 +683,7 @@ impl Engine {
                     there.extend(base64::prelude::BASE64_STANDARD.decode(piece).unwrap());
                 }
                 self.asked_names += usize::from(matches!(get, Get::Names { .. }));
+                self.asked_places += usize::from(matches!(get, Get::Places(_)));
                 if let Get::Hops { before, .. } = &get {
                     self.asked_hops += 1;
                     let older = |it: &&nova_model::Hop| before.is_none_or(|n| it.n < n);
@@ -637,6 +704,7 @@ impl Engine {
                     return true;
                 }
                 let got = match get {
+                    Get::Sessions => Got::Sessions(Default::default()),
                     Get::Bring { name, last, .. } => Got::Brought(last.then(|| format!("/there/{name}"))),
                     Get::Older { thing, before, count, light } => {
                         let all = self.file.items.get(&thing).map_or(&[][..], |i| &i[..]);
@@ -654,6 +722,7 @@ impl Engine {
                     }
                     Get::Agents => Got::Agents(self.agents.clone()),
                     Get::Find { text, count } => Got::Find(self.file.find(&text, count)),
+                    Get::Places(_) => Got::Places(self.places.clone()),
                     Get::Names { .. } => Got::Names(Files::of("/shop".into(), self.names.clone())),
                     Get::Slashes { typed, .. } => {
                         Got::Slashes(if typed || !self.waits_for_slash { self.slashes.clone() } else { vec![] })
@@ -661,13 +730,16 @@ impl Engine {
                     Get::Skills(_) if !self.skills.is_empty() => Got::Skills(self.skills.clone()),
                     Get::Skills(_) => Got::Skills(vec![]),
                     Get::SkillWays(_) => Got::SkillWays(SkillWays::default()),
+                    Get::OwnSkills(_) => Got::OwnSkills(OwnSkills::default()),
                     Get::SkillLinks { .. } => Got::SkillLinks(vec![]),
                     Get::Plans => Got::Plans(vec![]),
                     Get::Paces => Got::Paces(self.paces.clone()),
                     Get::Running => Got::Running(vec![]),
                     Get::Spent { .. } => Got::Spent(self.spent.clone()),
                     Get::Logged { .. } => Got::Logged(self.logged.clone()),
+                    Get::Holds => Got::Holds(vec![]),
                     Get::Takes { .. } => Got::Takes(self.takes.clone()),
+                    Get::Held => Got::Held(Default::default()),
                     Get::Prints { .. } => Got::Prints { text: String::new(), had: 0, over: true },
                     Get::Library => Got::Library(self.made.iter().take(LIBRARY).cloned().collect()),
                     Get::Given => match &self.times {
@@ -721,6 +793,7 @@ impl Engine {
                         let feeds = self.feeds.iter().map(|key| brain::Feed {
                             key: key.clone(),
                             name: key.clone(),
+                            kind: if key == "meetings" { brain::Kind::Meeting } else { brain::Kind::default() },
                             open: self.came.iter().filter(is).filter(|it| it.feed == *key).count() as u32,
                             site: self.sites.iter().find(|it| it.0 == *key).map(|it| it.1.clone()).unwrap_or_default(),
                             ..Default::default()
@@ -729,6 +802,9 @@ impl Engine {
                         Got::Inbox(brain::GotBrain::Stream(brain::Stream {
                             ways: !self.came_old,
                             sorting: self.came_sorting,
+                            writes: self.wrote.is_some(),
+                            wrote: self.wrote.clone().unwrap_or_default(),
+                            now: self.now,
                             feeds,
                             open: talks.len() as u32,
                             talks,
@@ -797,6 +873,39 @@ impl Engine {
                         let was = self.came_how.iter().find(|it| it.0.key == how.key).map_or(0, |it| it.1);
                         Got::Inbox(brain::GotBrain::Did(was))
                     }
+                    Get::Inbox(brain::AskBrain::Letter(it)) => {
+                        let gone =
+                            |had: &wrote::Wrote| !matches!(had.stage, wrote::Stage::Draft | wrote::Stage::Unknown);
+                        let had = self.wrote.iter().flatten().find(|had| had.id == it.id());
+                        if matches!(it, wrote::DoLetter::Keep { .. }) && had.is_some_and(gone) {
+                            let words = "It has gone already.".into();
+                            let no = Down::Got { id, got: Err(No { code: NoCode::Late, words }) };
+                            line.down.push_back(no);
+                            return true;
+                        }
+                        self.wrote_did.push(it.clone());
+                        // It was written long ago, and it went: a second press on Send says so.
+                        if let (wrote::DoLetter::Send { .. }, Some(had)) = (&it, had)
+                            && let wrote::Stage::Sent(_) = had.stage
+                        {
+                            let it = Got::Inbox(brain::GotBrain::Letter(Box::new(had.clone())));
+                            line.down.push_back(Down::Got { id, got: Ok(it) });
+                            return true;
+                        }
+                        if let wrote::DoLetter::Send { says, .. } = &it
+                            && let Some(who) = says.to.iter().find(|it| !it.contains('@'))
+                        {
+                            let no = No { code: NoCode::Invalid, words: format!("{who} is no address.") };
+                            line.down.push_back(Down::Got { id, got: Err(no) });
+                            return true;
+                        }
+                        let all = self.wrote.get_or_insert_default();
+                        Got::Inbox(writes_letter(&mut self.now, all, &self.came, &self.given, it, self.mute))
+                    }
+                    Get::Inbox(brain::AskBrain::Names(words)) => {
+                        let fits = |it: &&String| it.to_lowercase().contains(&words.to_lowercase());
+                        Got::Inbox(brain::GotBrain::Names(self.known.iter().filter(fits).cloned().collect()))
+                    }
                     Get::Inbox(mut it) => {
                         if let brain::AskBrain::Do { how, talks, .. } = &mut it {
                             let how = std::mem::take(how);
@@ -840,6 +949,15 @@ impl Engine {
                                 brain::GotBrain::Talk { id, entries: self.came_said.clone(), facts: vec![] }
                             }
                             brain::AskBrain::Place(_) => brain::GotBrain::Place(self.came_place.clone()),
+                            brain::AskBrain::Files(letter) => {
+                                brain::GotBrain::Files { letter, files: self.came_files.clone() }
+                            }
+                            brain::AskBrain::CardFiles(_) => {
+                                brain::GotBrain::Files { letter: 7, files: self.came_files.clone() }
+                            }
+                            brain::AskBrain::Attached { file, .. } => {
+                                brain::GotBrain::Attached(format!("/letters/{}", file.name))
+                            }
                             _ => brain::GotBrain::Well,
                         })
                     }
@@ -849,15 +967,19 @@ impl Engine {
                     | Get::Renew(_)
                     | Get::Changes(_)
                     | Get::Check(_)
+                    | Get::Carry(_)
                     | Get::Server(_)
                     | Get::Shared { .. }
                     | Get::Showed { .. }
                     | Get::Folders(_)
-                    | Get::Places(_)
                     | Get::Show { .. }
                     | Get::File { .. }
                     | Get::Seen { .. }
+                    | Get::Picture { .. }
                     | Get::Join { .. }
+                    | Get::Online
+                    | Get::Carry(_)
+                    | Get::Passwords(_)
                     | Get::Unknown(_) => Got::Find(vec![]),
                 };
                 line.down.push_back(Down::Got { id, got: Ok(got) });
@@ -881,6 +1003,7 @@ impl Engine {
             | Up::Yours(_)
             | Up::Uses(_)
             | Up::Rests(_)
+            | Up::Newest(_)
             | Up::Keeps(_) => {}
         }
         true
@@ -900,6 +1023,22 @@ impl Engine {
         }
         if let Some(line) = self.lines.get_mut(&at) {
             line.down.push_back(page);
+        }
+    }
+
+    /// The time to take it back is over: it goes, or the mailbox says why not.
+    /// Its answer gets lost.
+    pub fn hears_letter(&mut self, it: wrote::DoLetter) -> brain::GotBrain {
+        let all = self.wrote.get_or_insert_default();
+        writes_letter(&mut self.now, all, &self.came, &self.given, it, self.mute)
+    }
+
+    pub fn letters_go(&mut self) {
+        for it in self.wrote.iter_mut().flatten().filter(|it| matches!(it.stage, wrote::Stage::Holds(_))) {
+            self.now += 1;
+            it.at = self.now;
+            it.wrong = std::mem::take(&mut self.wrote_wrong);
+            it.stage = if it.wrong.is_empty() { wrote::Stage::Sent(self.now) } else { wrote::Stage::Draft };
         }
     }
 
@@ -953,7 +1092,7 @@ impl Engine {
                 None => no(NoCode::Missing),
                 Some(_) if text.contains("refuse") => no(NoCode::Invalid),
                 Some(mut t) => {
-                    (t.touched, t.settled) = (now, false);
+                    (t.touched, t.moment, t.settled) = (now, t.moment.max(Some(now)), false);
                     if t.name == "New session" {
                         t.name = text.lines().next().unwrap_or("").chars().take(48).collect();
                     }
@@ -999,6 +1138,10 @@ impl Engine {
             }),
             Act::Move { id, workspace } => self.with(id, |t| t.workspace = workspace),
             Act::Job { .. } => no(NoCode::Late),
+            Act::StartNow { thing, at } => {
+                self.starts.push((thing, at.map(|it| it.on)));
+                Outcome::Ok
+            }
             Act::Group { id, group } => self.with(id, |t| t.group = group),
             Act::Nick { id, nick } => {
                 self.change(id, |t| t.nick = (!nick.is_empty()).then_some(nick));
@@ -1050,6 +1193,15 @@ impl Engine {
                 });
                 Outcome::Ok
             }
+            Act::Board { .. } if self.old => no(NoCode::Invalid),
+            Act::Board { id, board } => {
+                self.change(id, |t| {
+                    if t.board.is_none_or(|old| old.at <= board.at) {
+                        t.board = Some(board)
+                    }
+                });
+                Outcome::Ok
+            }
             Act::DropLasting(it) => {
                 self.change(ThingId(self.me.id.0), |t| t.lasting.retain(|one| *one != it));
                 Outcome::Ok
@@ -1062,6 +1214,34 @@ impl Engine {
                 self.with(id, |t| t.kind = Kind::Thread { pick: Some(pick) })
             }
             Act::Disallow { thing } => self.with(thing, |t| t.allowed = false),
+            Act::Batch { .. } if self.no_batch => no(NoCode::Late),
+            Act::Batch { batch, ref things, does, at, .. } => {
+                self.batched.push(it.act.clone());
+                let Some(Fact::Batch(mut its)) = row(&self.file, batch.0) else { return no(NoCode::Missing) };
+                let at = Thing::pressed_at(at, now);
+                use nova_model::DoBatch::*;
+                let things = match does {
+                    BringBack => its.away.extract_if(.., |it| things.is_empty() || things.contains(it)).collect(),
+                    _ => things.clone(),
+                };
+                let was = |id: &ThingId| self.things().iter().any(|t| t.id == *id && t.settled && !t.inside);
+                if does == PutAway {
+                    its.settled.extend(things.iter().copied().filter(was));
+                }
+                let stay = std::mem::take(&mut its.settled);
+                for id in things.iter().filter(|id| does == Stop || !stay.contains(id)) {
+                    self.change(*id, |t| match does {
+                        Stop => (t.mark, t.line) = (Mark::Seen, nova_model::STOPPED.into()),
+                        does => t.pressed(does == PutAway, at),
+                    });
+                }
+                its.settled = stay.into_iter().filter(|id| does != BringBack || !things.contains(id)).collect();
+                if does == PutAway {
+                    its.away.extend(things);
+                }
+                self.write(vec![Fact::Batch(its)], vec![]);
+                Outcome::Ok
+            }
             Act::Settle { id, settled, at } => {
                 let now = self.now;
                 self.with(id, |t| t.pressed(settled, Thing::pressed_at(at, now)))
@@ -1153,6 +1333,13 @@ impl Engine {
                 self.write(vec![], vec![item]);
                 Outcome::Ok
             }
+            Act::Halt { thing: id, task, .. } => match thing(&self.file, id) {
+                Some(it) if it.busy() && it.task == task => {
+                    self.change(id, |it| it.mark = Mark::Idle);
+                    Outcome::Ok
+                }
+                _ => no(NoCode::Late),
+            },
             Act::StopCall { thing, call } => {
                 let mut all = self.file.items.get(&thing).into_iter().flatten();
                 let Some(mut item) = all.find(|i| i.id == call).cloned() else { return no(NoCode::Missing) };
@@ -1211,6 +1398,18 @@ impl Engine {
                 let lines = one.into_iter().flat_map(|it| &mut it.did);
                 lines.filter(|it| line.is_none_or(|n| n == it.n)).for_each(|it| it.back = !again);
                 Outcome::Ok
+            }
+            Act::Plan(plans::DoPlan::PutOff { .. }) if self.room => no(NoCode::Forbidden),
+            Act::Plan(plans::DoPlan::PutOff { .. }) if self.old => no(NoCode::Invalid),
+            Act::Plan(plans::DoPlan::PutOff { thing: home, version, away }) => {
+                match (row(&self.file, PlanId::of(home).0), thing(&self.file, home)) {
+                    (Some(Fact::Plan(plan)), Some(mut home)) => {
+                        plan.puts_off(&mut home, version, away);
+                        self.put(home);
+                        Outcome::Ok
+                    }
+                    _ => no(NoCode::Missing),
+                }
             }
             Act::Plan(it) => {
                 let mut plan = match row(&self.file, PlanId::of(it.thing()).0) {
@@ -1560,10 +1759,11 @@ impl Link {
             }
             Up::Close { thing } => drop(self.open.remove(&thing)),
             Up::Do(it) => self.acts.push(it),
+            Up::Get { get, .. } if get.is_once() && (self.away || self.at.is_none()) => return,
             Up::Get { id, get } => self.gets.push((id, get)),
             Up::Hello { .. } | Up::Terminal { .. } | Up::Pages(_) | Up::Lent(_) | Up::Busy(_) | Up::Paged { .. } => {}
             Up::Soon(_) | Up::Offers(_) | Up::Prints(_) => {}
-            Up::Yours(_) | Up::Keeps(_) | Up::Uses(_) | Up::Rests(_) => {}
+            Up::Yours(_) | Up::Keeps(_) | Up::Uses(_) | Up::Rests(_) | Up::Newest(_) => {}
         }
         if let Some(line) = self.at.filter(|_| !self.away).and_then(|at| computer.lines.get_mut(&at)) {
             line.up.push_back(up);
@@ -1616,6 +1816,7 @@ impl Link {
             | Down::Does { .. }
             | Down::Page(_)
             | Down::Window(_)
+            | Down::Another(_)
             | Down::Here(_)
             | Down::Again { .. }
             | Down::SetHere(_)
@@ -1626,10 +1827,13 @@ impl Link {
             | Down::Plans(_)
             | Down::Rights(_)
             | Down::Freely(_)
+            | Down::Passwords(_)
             | Down::Door(_)
             | Down::Jobs(_)
             | Down::Waits(_)
             | Down::Renewal(_)
+            | Down::ComesNewest
+            | Down::Clock(_)
             | Down::Busy(_) => true,
         }
     }
@@ -1642,6 +1846,63 @@ impl Link {
         let gets = self.gets.iter().map(|(id, get)| Up::Get { id: *id, get: get.clone() });
         acts.chain(open).chain(self.watch.map(|since| Up::Watch { since })).chain(gets).collect()
     }
+}
+
+/// As `nova_host::wrote` does it.
+fn writes_letter(
+    now: &mut Ms,
+    all: &mut Vec<wrote::Wrote>,
+    came: &[brain::Talk],
+    given: &HashMap<Uuid, Vec<u8>>,
+    it: wrote::DoLetter,
+    mute: bool,
+) -> brain::GotBrain {
+    use wrote::{Begins, DoLetter, Paper, Stage, Wrote};
+    *now += 1;
+    let (id, now) = (it.id(), *now);
+    if let DoLetter::Begin { id, feed, begins, talk } = &it
+        && all.iter().all(|it| it.id != *id)
+    {
+        let of = came.iter().find(|it| Some(it.id) == *talk);
+        let mut new = Wrote { id: *id, feed: feed.clone(), begins: *begins, talk: *talk, ..Wrote::default() };
+        if let Some(of) = of.filter(|_| *begins != Begins::Forward) {
+            new.says.subject = format!("Re: {}", of.title);
+            new.lacks = "proof@example.com".into();
+        } else if mute && *begins == Begins::Forward {
+            (new.says.text, new.lacks) = ("\n\nFrom: Ada".into(), "proof@example.com".into());
+        }
+        all.push(new);
+    }
+    let Some(one) = all.iter_mut().find(|it| it.id == id) else { return brain::GotBrain::Well };
+    one.at = now;
+    match it {
+        DoLetter::Begin { .. } if mute || one.lacks.is_empty() => {}
+        DoLetter::Begin { .. } => {
+            let who = &came.iter().find(|it| Some(it.id) == one.talk).unwrap().who;
+            if one.begins != Begins::Forward {
+                one.says.to = vec![format!("{who} <{}@example.com>", who.to_lowercase())];
+            }
+            one.lacks.clear();
+        }
+        DoLetter::Keep { says, .. } => one.says = says,
+        DoLetter::File { path, .. } => {
+            let name = path.rsplit('/').next().unwrap().to_owned();
+            one.files.push(Paper { name, size: given.values().map(|it| it.len() as u64).max().unwrap_or(1) });
+        }
+        DoLetter::NoFile { name, .. } => one.files.retain(|it| it.name != name),
+        DoLetter::From { feed, .. } => one.feed = feed,
+        DoLetter::Send { says, .. } => {
+            one.says = says;
+            one.wrong.clear();
+            one.stage = Stage::Holds(now + wrote::HOLDS);
+        }
+        DoLetter::Back(_) => one.stage = Stage::Draft,
+        DoLetter::Drop(id) => {
+            all.retain(|it| it.id != id);
+            return brain::GotBrain::Well;
+        }
+    }
+    brain::GotBrain::Letter(Box::new(one.clone()))
 }
 
 /// The program around a desk: it does what it is told, in order.
@@ -1786,6 +2047,9 @@ impl App {
                     self.shows.push(Show::Rows { thing, splice: Splice { at, gone, new } });
                 }
                 Out::Show(Show::Note(words)) => self.notes.push(words),
+                Out::Show(Show::Missed { words, again }) => {
+                    self.notes.push(if again { format!("{words} [Do it now]") } else { words })
+                }
                 Out::Show(show) => self.shows.push(show),
             }
         }
@@ -1852,6 +2116,9 @@ impl App {
                 self.cut(computers, at);
                 return true;
             }
+            if computers[at].off {
+                return false;
+            }
             link.at = Some(computers[at].dial());
             return true;
         }
@@ -1904,6 +2171,15 @@ impl App {
 
     /// The connection breaks.
     pub fn cut(&mut self, computers: &mut [Engine], at: usize) {
+        self.ends(computers, at, nova_model::AWAY);
+    }
+
+    /// The line broke, and nobody knows yet whether that computer is away.
+    pub fn breaks(&mut self, computers: &mut [Engine], at: usize) {
+        self.ends(computers, at, nova_model::COMING);
+    }
+
+    fn ends(&mut self, computers: &mut [Engine], at: usize, words: &str) {
         let link = &mut self.links[at];
         if let Some(line) = link.at.take() {
             computers[at].lines.remove(&line);
@@ -1911,9 +2187,11 @@ impl App {
         if !link.away {
             link.away = true;
             link.old.clear();
+            // The link says this only once, and here the window hears nothing of that but the end of the line.
+            link.gets.retain(|(_, get)| !get.is_once());
             self.desk.time(self.now);
             let road = self.road(at);
-            self.desk.hear(&road, Down::Bye { words: nova_model::AWAY.into() });
+            self.desk.hear(&road, Down::Bye { words: words.into() });
         }
     }
 

@@ -5,7 +5,7 @@ use std::cell::OnceCell;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use chrono::{DateTime, Local, Timelike};
+use chrono::{DateTime, Datelike, Local, Timelike};
 use nova_model::Ms;
 use nova_pages::others::Page;
 use serde::{Deserialize, Serialize};
@@ -48,6 +48,9 @@ pub struct Visit {
     /// They did so in Nova, whatever another browser knew of it before or after.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     starred: bool,
+    /// On which days before the last one they were there in Nova: one bit for each day, the lowest for the last one itself.
+    #[serde(default, skip_serializing_if = "none_of")]
+    days: u16,
     /// Something of it came over from another browser, and so much is the person's own in Nova.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     own: Option<Own>,
@@ -68,6 +71,20 @@ struct Own {
 
 fn is_none(parts: &[u16; PARTS]) -> bool {
     parts.iter().all(|it| *it == 0)
+}
+
+fn none_of(days: &u16) -> bool {
+    *days == 0
+}
+
+/// The day at the wall, counted through.
+fn day(at: Ms) -> i64 {
+    DateTime::from_timestamp_millis(at).map_or(0, |it| i64::from(it.with_timezone(&Local).num_days_from_ce()))
+}
+
+/// So many days ago, as the bits of `Visit::days` move for it.
+fn later(days: u16, by: i64) -> u16 {
+    u32::try_from(by).ok().and_then(|by| days.checked_shl(by)).unwrap_or(0)
 }
 
 /// Which part of the day this is.
@@ -131,6 +148,8 @@ pub struct Known {
     folders: OnceCell<BTreeMap<String, Vec<String>>>,
     /// An address of each site where the person was in Nova, the last one first. It is kept as the folders are.
     recent: OnceCell<Vec<String>>,
+    /// How many another browser brought. The settings ask it with every picture.
+    imported: OnceCell<usize>,
     /// What came over and was taken away, as it was.
     gone: Vec<Visit>,
 }
@@ -243,6 +262,7 @@ impl Known {
             around,
             folders: OnceCell::new(),
             recent: OnceCell::new(),
+            imported: OnceCell::new(),
             gone: vec![],
         }
     }
@@ -288,6 +308,8 @@ impl Known {
         let address = key(address);
         let visit =
             self.all.entry(address.into()).or_insert_with(|| Visit { address: address.into(), ..Visit::default() });
+        visit.days =
+            if visit.own().times == 0 { 1 } else { later(visit.days | 1, day(now) - day(visit.own().last)) | 1 };
         (visit.times, visit.last) = (visit.times + 1, now);
         if let Some(own) = &mut visit.own {
             *own = Own { times: own.times + 1, last: now };
@@ -347,7 +369,12 @@ impl Known {
 
     /// So many pages are there only, or came to be worth more, because another browser knew them.
     pub fn imported(&self) -> usize {
-        self.all.values().filter(|it| it.own.is_some_and(|own| own != Own { times: it.times, last: it.last })).count()
+        *self.imported.get_or_init(|| {
+            #[cfg(test)]
+            SORTS.set(SORTS.get() + 1);
+            let brought = |it: &&Visit| it.own.is_some_and(|own| own != Own { times: it.times, last: it.last });
+            self.all.values().filter(brought).count()
+        })
     }
 
     /// What came over goes again. What the person did in Nova stays, and so does every bookmark. Until Nova closes it can come
@@ -509,9 +536,15 @@ impl Known {
         self.files(address)
     }
 
+    /// What was counted of them is counted again when somebody asks. Every change ends in what is written.
+    fn changed(&mut self) {
+        self.recent.take();
+        self.imported.take();
+    }
+
     /// What is written when this one changed.
     fn files(&mut self, address: &str) -> Option<Files> {
-        self.recent.take();
+        self.changed();
         self.lately.insert(address.into());
         if self.lately.len() <= FEW {
             let lately: Vec<_> = self.lately.iter().filter_map(|it| self.all.get(it)).collect();
@@ -523,7 +556,7 @@ impl Known {
     /// All of them. What is gone is gone from the file too.
     fn whole(&mut self) -> Option<Files> {
         self.cuts();
-        self.recent.take();
+        self.changed();
         self.lately.clear();
         Some(vec![(PIECE, serde_json::to_vec(&self.all.values().collect::<Vec<_>>()).ok()?), (LATELY, b"[]".to_vec())])
     }
@@ -564,6 +597,14 @@ impl Known {
         let own = self.all.get(key(address)).and_then(|it| it.icon.as_ref());
         let near = || around(address).into_iter().find_map(|at| self.around.get(&at));
         self.icons.get(own.or_else(near).map_or_else(|| old_name(site(address)), String::clone).as_str())
+    }
+
+    /// On how many of the last fourteen days the person was in Nova at a page that is one of these.
+    pub fn days(&self, now: Ms, is: impl Fn(&str) -> bool) -> u32 {
+        let today = day(now);
+        let of = |it: &Visit| later(it.days | 1, today - day(it.own().last));
+        let all = self.all.values().filter(|it| it.own().times > 0 && is(&it.address)).map(of);
+        (all.fold(0, |all, it| all | it) & 0x3fff).count_ones()
     }
 
     /// The sites used most and last in Nova, each with the address in it that is used most. What another browser knew helps
@@ -653,6 +694,22 @@ mod tests {
             (0..*times).for_each(|_| drop(known.came(address, title, *last)));
         }
         known
+    }
+
+    #[test]
+    fn the_days_on_which_one_was_somewhere_are_counted_and_not_the_visits() {
+        const DAY: Ms = 24 * 3_600_000;
+        let now = 1_790_000_000_000;
+        let mut known = Known::default();
+        for (ago, page) in [(40, "a"), (9, "a"), (9, "b"), (3, "a"), (0, "b"), (0, "b")] {
+            known.came(&format!("https://linear.app/{page}"), "", now - ago * DAY);
+        }
+        known.came("https://elsewhere.test/", "", now);
+        let linear = |it: &str| it.contains("linear.app");
+        assert_eq!(known.days(now, linear), 3, "9, 3 and 0 days ago");
+        assert_eq!(known.days(now + 5 * DAY, linear), 2, "the first is fourteen days ago by then");
+        assert_eq!(known.days(now + 30 * DAY, linear), 0);
+        assert_eq!(known.days(now, |it| it.contains("nowhere")), 0);
     }
 
     #[test]

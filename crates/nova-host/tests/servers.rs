@@ -14,6 +14,8 @@ use crate::house;
 mod crosses;
 #[path = "servers/linear.rs"]
 mod linear;
+#[path = "servers/once.rs"]
+mod once;
 #[path = "servers/pressed.rs"]
 mod pressed;
 #[path = "servers/rank.rs"]
@@ -26,6 +28,8 @@ mod search;
 mod sign_in;
 #[path = "servers/slack.rs"]
 mod slack;
+#[path = "servers/uses.rs"]
+mod uses;
 
 use desk::*;
 use nova_mcp::pretend_post::PostOffice;
@@ -52,6 +56,11 @@ pub(crate) struct Shop {
 impl Shop {
     pub(crate) fn new() -> Self {
         Self { at: tempfile::tempdir().unwrap() }
+    }
+
+    /// Without a key, for an engine that keeps none.
+    pub(crate) fn plain(&self) -> String {
+        json!({"mcpServers": {"shop": {"command": NOVA, "args": ["pretend-server", self.at.path()]}}}).to_string()
     }
 
     fn config(&self, name: &str) -> String {
@@ -159,7 +168,7 @@ fn files(at: &Path) -> Vec<PathBuf> {
     all.flat_map(|path| if path.is_dir() { files(&path) } else { vec![path] }).collect()
 }
 
-fn holds(at: &Path, words: &str) -> Vec<PathBuf> {
+pub fn holds(at: &Path, words: &str) -> Vec<PathBuf> {
     let has = |path: &PathBuf| fs::read(path).is_ok_and(|all| all.windows(words.len()).any(|w| w == words.as_bytes()));
     files(at).into_iter().filter(has).collect()
 }

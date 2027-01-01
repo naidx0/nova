@@ -251,4 +251,57 @@ async fn an_agent_of_another_computer_does_not_turn_the_switch_either() {
     owner.does(Act::Server(DoServer::Agents { id, on: true })).await;
     owner.until("the last row", |s| s.heard.iter().rev().any(|d| matches!(d, Down::Rows { rows, .. } if rows.iter().any(|r| matches!(r, Row::Server(it) if it.agents))))).await;
     assert_eq!(is(&owner), Some((Works::Yes, false)));
+
+    // Both calls count here, where the service is. Whose agent it was the line does not say, and a window there may ask.
+    far.up(&Up::Get { id: 48, get: Get::Server(AskServer::Uses) });
+    let said = |down: &Down| match down {
+        Down::Got { id: 48, got: Ok(Got::ServerUses(it)) } => Some(it.uses.clone()),
+        _ => None,
+    };
+    far.until("what was used", |s| s.heard.iter().any(|it| said(it).is_some())).await;
+    let uses = far.heard.iter().find_map(said).unwrap();
+    let [(server, one)] = &uses[..] else { panic!("one service, not {uses:?}") };
+    assert_eq!((*server, one.times, &*one.agent), (id, 2, ""));
+}
+
+/// Each agent there has a line of its own, and all lead to one program. It goes on when one of the lines ends.
+#[tokio::test]
+async fn agents_of_another_computer_share_a_server_that_keeps_nothing() {
+    let (house, mut owner) = house::House::new().await;
+    let there = Shop::new();
+    there.behave("modern");
+    let text = format!("{NOVA} pretend-server {}", there.at.path().display());
+    let id = add(house.folder.path(), &text).await.unwrap()[0];
+    let works = |down: &Down| matches!(down, Down::Rows { rows, .. } if rows.iter().any(|row| matches!(row, Row::Server(it) if it.id == id && it.works == Works::Yes)));
+    owner.until("it works", |s| s.heard.iter().any(works)).await;
+    there.none_runs(Duration::from_secs(5)).await;
+    let tried = there.times("start in ");
+    let (mut ear, _line) = agent_there(&house, &Across::ServiceList { workspace: house.space, reads: false }).await;
+    let Some(Ok(FromService::List { services, .. })) = hears(&mut ear).await else { panic!("no list") };
+    let choice = uuid::Uuid::new_v5(&id.0, services[0].tools[0].to_string().as_bytes()).simple().to_string();
+    let find = |what: &str| {
+        Across::ServiceCall(ServiceCall {
+            id: uuid::Uuid::now_v7(),
+            workspace: house.space,
+            reads: false,
+            server: services[0].name.clone(),
+            choice: choice[..16].to_owned(),
+            arguments: json!({"what": what}),
+        })
+    };
+    let says = |came: Option<Result<FromService, No>>| match came {
+        Some(Ok(FromService::Answer(it))) => it.0["content"][0]["text"].as_str().unwrap().to_owned(),
+        _ => panic!("no answer"),
+    };
+    let (mut first, one) = agent_there(&house, &find("tea")).await;
+    let (mut second, other) = agent_there(&house, &find("milk")).await;
+    assert_eq!(says(hears(&mut first).await), "find: tea");
+    assert_eq!(says(hears(&mut second).await), "find: milk");
+    one.end(None);
+    assert!(hears(&mut first).await.is_none());
+    other.send(Out::words(&find("rice")).unwrap());
+    assert_eq!(says(hears(&mut second).await), "find: rice");
+    assert_eq!((there.times("start in ") - tried, there.running()), (1, 1));
+    other.end(None);
+    there.none_runs(Duration::from_secs(5)).await;
 }

@@ -7,7 +7,9 @@
 #![cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code, reason = "only a lent tab is there"))]
 
 pub mod chrome;
+mod crosses;
 pub mod extension;
+mod far;
 pub mod fresh;
 mod hand;
 #[cfg(target_os = "macos")]
@@ -22,11 +24,14 @@ mod look;
 #[cfg(target_os = "macos")]
 mod mac;
 pub mod others;
+mod parts;
 mod program;
 pub mod programs;
 mod reads;
 mod rests;
 mod shut;
+#[cfg(target_os = "macos")]
+pub mod signins;
 mod signs;
 mod starts;
 mod times;
@@ -39,13 +44,15 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
+pub use crosses::Asking;
+pub use far::{Lacks, Part, Wants};
 #[cfg(target_os = "linux")]
 pub use lin::{Pages, Was, extends, hello_there};
 pub use log::Doing;
 #[cfg(target_os = "macos")]
 pub use mac::{Pages, Was, extends, hello_there, stays_dark, window_of};
 pub use nova_keys::{Keys, SystemKeys};
-pub use nova_model::{origin_of, site_of};
+pub use nova_model::{Alone, Undone, origin_of, site_of};
 pub use rests::{Free, Memory};
 pub use shut::{Shut, Small, Told, shut_in};
 pub use signs::{Agents, Form, HELLO, Hello, Logins, Offer, Opened, Secret};
@@ -67,6 +74,21 @@ pub fn fills_the_screen(address: &str) -> String {
 pub use win::{LOSES_THE_END, SAYS_NO, TOLD};
 #[cfg(windows)]
 pub use win::{Pages, Was, extends, hello_goes, hello_there};
+
+/// A test hears of each cookie that is about to be written back: its name and what is in it.
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub type HearsWrites = Box<dyn Fn(&str, &str)>;
+#[cfg(debug_assertions)]
+thread_local! {
+    #[doc(hidden)]
+    pub static WRITES_BACK: std::cell::RefCell<Option<HearsWrites>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(all(debug_assertions, any(windows, target_os = "macos")))]
+fn writes_back(name: &str, value: &str) {
+    WRITES_BACK.with_borrow(|hears| hears.iter().for_each(|it| it(name, value)));
+}
 
 /// What lies behind a page before it draws, and where it has not grown as fast as its room: one grey, as the window has it.
 static GROUND: AtomicU8 = AtomicU8::new(17);
@@ -328,6 +350,9 @@ pub enum News {
     /// The person did something in it and it does not answer, or it does again. Loading it again ends what it is at.
     Hangs(bool),
     Asleep(bool),
+    /// It was put away and loads again, and now it has drawn itself where one stood on it. Until then `Pages::last` is what one
+    /// saw of it.
+    Drawn,
     /// Something in it is to be heard, or would be if it was not silenced.
     Sound {
         plays: bool,
@@ -388,6 +413,8 @@ pub enum News {
     AsPerson(bool),
     /// How far the person is where passwords for programs are made. `None`: they are not there, or not any more.
     Makes(Option<Making>),
+    /// A page that lies on another computer wants this of it. `Pages::brings` answers, whatever became of it.
+    Wants(Wants),
     /// The number of the app called Nova that stands on this page of Slack. It is no secret, and all that is read there.
     App(String),
 }
@@ -420,6 +447,8 @@ pub struct Ask {
     pub by: Uuid,
     pub want: Want,
     pub limit: Duration,
+    /// Nobody sits at this agent: it only reads, and ends with `End::Left` before anything else.
+    pub alone: Option<Alone>,
 }
 
 /// What stands on the page where one makes a password for a program.
@@ -445,6 +474,8 @@ pub enum End {
     /// The person is signed in where the page is, and did not say yet whether this agent may use that: `Pages::may_use`.
     /// Without a text nothing was done at all.
     Signed,
+    /// Nobody sits at this agent, and this goes further than reading: `Answer::left`.
+    Left,
     /// Passwords for programs are made there, and that is the person's alone.
     Maker,
     /// Whoever asked wanted it to end.
@@ -464,6 +495,8 @@ pub struct Answer {
     pub pictures: Vec<String>,
     /// What the page looked like for the talk, not for the model: a small JPEG in base64.
     pub seen: Option<String>,
+    /// With `End::Left`: what it did not do.
+    pub left: Option<Undone>,
     /// Whether one signs in on what a picture shows.
     pub sign_in: Option<bool>,
     /// The pages of the web that it read, in their order.

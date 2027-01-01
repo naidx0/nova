@@ -3,7 +3,7 @@
 
 use nova_desk::notice::{self, About, Reply};
 use nova_desk::through::{At, Then, Through, Writes};
-use nova_desk::{Button, Card, Desk, Need, Press, Shape, Shows, Sign, View, sends, services};
+use nova_desk::{Button, Card, Desk, Need, Press, Shows, Sign, View, sends, services};
 use nova_model::{Answer, Checked, DecisionId, MAIL, SERVICES};
 use stencil_ui::input::FieldIdentity;
 use stencil_ui::{Document, Event, Key, NodeId, ui};
@@ -163,7 +163,10 @@ pub fn replies(nova: &mut Nova, of: About, leads: View, it: &Reply) {
             }
             presses(nova, &Button { words: it.words.clone(), note: String::new(), main: it.main, does: does.clone() });
         }
-        notice::Act::Talk(id, does) => nova.act(|d| d.do_talks(vec![*id], does.clone(), &it.words)),
+        notice::Act::Talk(id, does) => {
+            let says = nova.desk.says_done_with(does, &it.words);
+            nova.act(|d| d.do_talks(vec![*id], does.clone(), &says));
+        }
         notice::Act::Open => opens(nova, of, leads),
         notice::Act::Goes => {}
     }
@@ -187,6 +190,11 @@ pub fn pressed(nova: &mut Nova, does: &Press) {
 }
 
 fn goes(nova: &mut Nova, does: &Press, press: impl FnOnce(&mut Through, &mut Desk) -> Then) {
+    if let Press::Write(id) = does
+        && super::letter::begins_at_card(nova, *id)
+    {
+        return;
+    }
     // An answer that is pressed in a letter leaves the keys at the letter.
     change(nova, |page, _| page.at = page.open.filter(|it| matches!(it, super::At::Talk(_))));
     answers(nova, press);
@@ -229,9 +237,11 @@ pub fn more(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, at: At, 
             }
             for (i, words) in card.speaks.iter().enumerate(), key = i { <p class="need-why">{words}</p> }
             <div class="need-shows">{|doc: &mut Document, host| shows(doc, host, nova, through, at, card, reply.is_some())}</div>
+            // Where the letter itself is read, they stand under that.
+            if let (At::Need(Need::Decision(id)), false) = (at, matches!(page.open, Some(super::At::Talk(_)))) && super::attached::has(nova, id) { <div>{|doc: &mut Document, at| super::attached::of_card(doc, at, nova, id)}</div> }
             if let Some((head, lines)) = card.checked.split_first() {
                 <div class="need-checked" role="status">
-                    <p class="need-would">if reads { {|doc: &mut Document, at| signs::work(doc, at, Shape::Read)} }<span>{&head.1}</span></p>
+                    <p class="need-would">if reads { {|doc: &mut Document, at| signs::reads(doc, at)} }<span>{&head.1}</span></p>
                     for (i, (good, says)) in lines.iter().enumerate(), key = i {
                         <p class="need-said" class:need-good={*good == Some(true)}><i:{if *good == Some(true) { Icon::Check12 } else { Icon::X12 }}/><span>{says}</span></p>
                     }

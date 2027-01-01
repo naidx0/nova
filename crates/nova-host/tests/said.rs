@@ -198,13 +198,19 @@ async fn a_program_with_work_left_running_is_not_idle() {
     w.ended(thing, 3).await;
     drop(host);
     let _host = Here::with(folder.path(), &[&a], soon_idle());
-    w.until("a note", |w| w.notes(thing).len() == 1).await;
-    w.until("the row", |w| w.thing(thing).mark == Mark::Stopped).await;
-    assert!(w.thing(thing).background.is_none());
-    // And the agent hears of it when it goes on.
-    w.say(thing, "well?").await;
-    let Tell::Say { text, .. } = programs.next().await.hear().await else { panic!("not a message") };
-    assert!(text.contains("what it had left running") && text.ends_with("well?"), "{text:?}");
+    // The agent goes on by itself with that. Nobody has to ask it.
+    let mut p = programs.next().await;
+    let Tell::Say { key, text, .. } = p.hear().await else { panic!("not a message") };
+    assert!(
+        text.contains("Nova ended, and what you waited for") && text.contains("What you had left running"),
+        "{text:?}"
+    );
+    w.until("the row", |w| w.thing(thing).background.is_none()).await;
+    p.tell(Event::Began(Some(key.clone()))).await;
+    p.words("w", "I ran it again.").await;
+    p.tell(Event::Ended(Some(key), Why::Done)).await;
+    w.ended(thing, 4).await;
+    assert_eq!(w.words(thing).last(), Some(&"I ran it again."));
 }
 
 /// Most programs do not say what they left running, and the system does. Where nothing ran, their end says nothing that a
@@ -274,12 +280,12 @@ async fn a_program_that_nobody_looks_at_leaves_its_folder_soon() {
     assert!(!p.events.is_closed(), "its build was cut off");
 }
 
-/// Each holds 40 to 150 MB, so with many sessions open that is most of what they take.
+/// Each holds 40 to 150 MB, so with many sessions open that is most of what they take. Here with room for five of them.
 #[tokio::test]
 async fn five_programs_stay_ready_and_the_one_that_rested_longest_goes() {
     let folder = tempfile::tempdir().unwrap();
     let (a, mut programs) = Puppet::new("a", NONE);
-    let _host = Here::start(folder.path(), &[&a]);
+    let _host = Here::with(folder.path(), &[&a], Limits { ready: 5, ..Limits::default() });
     let mut w = Window::open(folder.path());
     let mut all = vec![];
     for n in 0..7 {
@@ -1359,7 +1365,7 @@ pub(crate) mod start_stop {
                 if let Some(go) = first {
                     tokio::task::block_in_place(|| go.recv_timeout(LONG_ENOUGH)).unwrap();
                 }
-                Session { tell, events: heard }
+                Session { tell, events: heard, straight: Default::default() }
             })
         }
     }

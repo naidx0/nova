@@ -102,6 +102,14 @@ pub fn perform(w: &mut Write, act: &DoPlan, agent_is_here: impl Fn(&str) -> bool
         return refuse(NoCode::Missing, "This is not there any more.");
     };
     let mut before = of(w, home.id)?;
+    if let DoPlan::PutOff { version, away, .. } = act {
+        let mut now = home.clone();
+        before.puts_off(&mut now, *version, *away);
+        if now != home {
+            w.put_thing(now)?;
+        }
+        return Ok(None);
+    }
     if !matches!(act, DoPlan::Remove { .. } | DoPlan::Keep { .. } | DoPlan::Stop { .. }) {
         let old = before.gone;
         before = before.open().or_else(|why| refuse(NoCode::Late, why))?;
@@ -224,7 +232,7 @@ pub fn deleted(w: &mut Write, thing: ThingId) -> Result<()> {
 /// The person stopped a thread in which nothing runs but its plan.
 pub fn stop(w: &mut Write, thing: ThingId) -> Result<()> {
     let Some(mut it) = w.plan(PlanId::of(thing))?.filter(Plan::at_work) else { return Ok(()) };
-    let _ = it.does(&DoPlan::Stop { thing, step: None });
+    let _ = it.does(&DoPlan::Stop { thing, step: None, seen: None });
     w.put_plan(it)
 }
 
@@ -244,6 +252,16 @@ fn does(w: &Write, thing: ThingId) -> Result<Option<(Plan, Step, Behind)>> {
     let step = it.step(does.step).filter(|step| step.thing == Some(thing)).cloned();
     let behind = w.kept::<Behind>(BEHIND, does.step.0)?;
     Ok(step.zip(behind).map(|(step, behind)| (it, step, behind)))
+}
+
+/// The plan whose step it does.
+pub fn plan_of(w: &Write, helper: ThingId) -> Result<Option<Plan>> {
+    Ok(does(w, helper)?.map(|it| it.0))
+}
+
+/// The plan whose step begins with this message.
+pub fn step_of(w: &Write, thing: ThingId, item: ItemId) -> Result<Option<Plan>> {
+    Ok(does(w, thing)?.filter(|(.., behind)| behind.first == item || behind.item == item).map(|it| it.0))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -611,7 +629,8 @@ fn follow(
                     behind.again += 1;
                     behind.item = ItemId::new();
                     w.keep(BEHIND, step.id.0, Some(&behind))?;
-                    orders.extend(acts::generated(w, thing, behind.item, GO_ON, How::Next, |_| true)?);
+                    let goes = |w: &mut Write| acts::generated(w, thing, behind.item, GO_ON, How::Next, |_| true);
+                    orders.extend(acts::by_itself(w, thing, goes)?);
                     State::Works
                 }
                 (Why::Stopped, _) => stopped(BY_YOU),
@@ -719,6 +738,11 @@ fn stops(w: &mut Write, thing: ThingId, item: ItemId, orders: &mut Vec<(ThingId,
     Ok(true)
 }
 
+/// Whether a thread is at a step now.
+pub fn is_step(w: &Write, thing: ThingId) -> Result<bool> {
+    Ok(w.plans()?.iter().any(|it| it.steps.iter().any(|step| step.thing == Some(thing) && step.at_work())))
+}
+
 /// Whether the thread itself could do a step now.
 pub fn free(w: &Write, thing: ThingId) -> Result<bool> {
     let said = w.unfinished(thing)?.iter().any(|item| matches!(item.body, Body::Said(_)));
@@ -738,6 +762,7 @@ fn begin(
         return Ok(());
     }
     let (plan, workspace) = (it.id, it.project.unwrap_or(home.workspace));
+    let batch = crate::batches::of_plan(it);
     let step = &mut it.steps[at];
     if let Some(on) = step.on.clone().filter(|_| step.by != By::Here) {
         // Nova asks that computer first, and what it says decides.
@@ -757,8 +782,10 @@ fn begin(
         Some(pick) => {
             let (thing, item) = (if step.by == By::Here { home.id } else { ThingId::new() }, ItemId::new());
             if thing != home.id {
+                let batch = crate::batches::joins_plan(w, home, batch)?;
                 w.put_thing(Thing {
                     from: Some(home.id),
+                    batch,
                     copy: step.apart().then(|| host.copied(w, thing, workspace)).transpose()?,
                     ..Thing::new(
                         thing,
@@ -811,6 +838,9 @@ pub fn begins_there(
         (_, Err(why)) => step.state = State::Stopped(words::line(&why.words)),
         // One that was written before this was refused.
         (_, Ok(_)) if step.apart() => step.state = State::Stopped(NO_COPY.into()),
+        (_, Ok(_)) if crate::routines::alone(w, home.id)? => {
+            step.state = State::Stopped(tools::afar::ONLY_HERE.into());
+        }
         (Some(pick), Ok((on, repo))) => {
             let (thing, item) = (ThingId::new(), ItemId::new());
             let start = tools::afar::Begin {
@@ -820,6 +850,7 @@ pub fn begins_there(
                 named: true,
                 follows: None,
                 part: None,
+                batch: crate::batches::joins_plan(w, &home, crate::batches::of_plan(&before))?,
                 copy: false,
             };
             tools::afar::begins_there(w, &tools::afar::Home { me: &home, space, on, repo }, start)?;

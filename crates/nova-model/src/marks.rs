@@ -3,7 +3,8 @@
 
 use std::borrow::Cow;
 
-const BEGINS: char = '\u{e200}';
+/// Where one begins.
+pub const BEGINS: char = '\u{e200}';
 const ENDS: char = '\u{e201}';
 const PARTS: char = '\u{e202}';
 
@@ -35,6 +36,11 @@ fn reads(mark: &str) -> String {
 pub struct Marks(Option<(String, String)>);
 
 impl Marks {
+    /// Something of it was held back, until it is whole.
+    pub fn waits(&self) -> bool {
+        self.0.is_some()
+    }
+
     pub fn join(&mut self, part: &str, more: String) -> String {
         let waits = self.0.take().filter(|(of, _)| of == part).map(|(_, waits)| waits);
         if waits.is_none() && !more.contains(BEGINS) {

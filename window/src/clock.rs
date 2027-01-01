@@ -17,6 +17,8 @@ mod tests;
 struct Since {
     at: Ms,
     says: Rc<dyn Fn(Ms) -> String>,
+    /// At this time of the wall it is asked again.
+    next: Ms,
 }
 
 /// Before other words, as a talk says it. It has room for the longest it can say, so that those never move.
@@ -29,6 +31,11 @@ pub fn short(doc: &mut Document, at: NodeId, since: Ms) -> NodeId {
     counts(doc, at, since, words::clock)
 }
 
+/// The same for a step, and nothing until it is worth to be said.
+pub fn step(doc: &mut Document, at: NodeId, since: Ms) -> NodeId {
+    counts(doc, at, since, |ms| if ms < nova_desk::CLOCK { String::new() } else { words::clock(ms) })
+}
+
 /// Beside a question between agents.
 pub fn waits(doc: &mut Document, at: NodeId, since: Ms) -> NodeId {
     counts(doc, at, since, words::no_answer)
@@ -38,34 +45,36 @@ pub fn waits(doc: &mut Document, at: NodeId, since: Ms) -> NodeId {
 /// which is less than nothing before.
 pub fn until(doc: &mut Document, at: NodeId, then: Ms, says: impl Fn(Ms) -> String + 'static) -> NodeId {
     let node = ui!(retain doc, at => <span></span>);
-    beats_with(doc, node, Since { at: then, says: Rc::new(says) }, wall(doc));
+    beats_with(doc, node, then, Rc::new(says), wall(doc));
     node
 }
 
 /// What stands there with the next second.
 struct Held(Rc<RefCell<String>>);
 
-/// Other words for what `holds` made: nothing is drawn for them before that second.
-pub fn held(doc: &Document, node: NodeId, words: &str) {
-    if let Some(it) = doc.state::<Held>(node) {
-        words.clone_into(&mut it.0.borrow_mut());
+/// Other words for what `holds` made: nothing is drawn for them before the next second.
+pub fn held(doc: &mut Document, node: NodeId, words: &str) {
+    let Some(it) = doc.state::<Held>(node).filter(|it| *it.0.borrow() != words) else { return };
+    words.clone_into(&mut it.0.borrow_mut());
+    let next = (wall(doc) / 1_000 + 1) * 1_000;
+    if let Some(it) = doc.state_mut::<Since>(node) {
+        it.next = next;
     }
+    comes(doc, next);
 }
 
-/// Words that come as often as a program says something, and stand there anew only with the next second: in the picture that the
-/// clock beside them needs anyway. `now`: they stand there at once.
+/// Words that come as often as a program says something, and stand there anew only with the next second: mostly the clock beside
+/// them needs that picture anyway. `now`: they stand there at once.
 pub fn holds(doc: &mut Document, at: NodeId, words: &str, now: bool) -> NodeId {
     let node = ui!(retain doc, at => <pre></pre>);
-    let had = doc.state::<Held>(node).map(|it| it.0.clone());
-    let is_new = had.is_none();
-    let held = had.unwrap_or_default();
-    words.clone_into(&mut held.borrow_mut());
-    if is_new || now {
-        let says = held.clone();
-        let wall = wall(doc);
-        beats_with(doc, node, Since { at: wall, says: Rc::new(move |_| says.borrow().clone()) }, wall);
-        doc.set_state(node, Held(held));
+    if doc.state::<Held>(node).is_some() && !now {
+        held(doc, node, words);
+        return node;
     }
+    let held = Rc::new(RefCell::new(words.to_owned()));
+    let (says, wall) = (held.clone(), wall(doc));
+    doc.set_state(node, Held(held));
+    beats_with(doc, node, wall, Rc::new(move |_| says.borrow().clone()), wall);
     node
 }
 
@@ -97,6 +106,13 @@ pub fn tells(doc: &mut Document, at: NodeId, then: Ms, says: impl Fn(Ms) -> Stri
     node
 }
 
+/// Until when a plan is at its limit, and how far the hours of the person are ahead. These words change at midnight and in the last
+/// minute, so they are looked at on the hours of the person.
+pub fn plan_opens(doc: &mut Document, at: NodeId, (until, ahead): (Ms, Ms)) -> NodeId {
+    let hour = until - (until + ahead).rem_euclid(HOUR);
+    tells(doc, at, hour, move |ms| words::plan_opens(until, hour + ms, ahead))
+}
+
 /// The same for what is only heard or stands under the pointer: this attribute of a node that has it from here alone.
 pub fn names(
     doc: &mut Document,
@@ -117,11 +133,15 @@ pub fn silent(heard: Ms, wall: Ms) -> bool {
 const MINUTE: Ms = 60_000;
 const HOUR: Ms = 60 * MINUTE;
 
-// A new clock joins the last beat. Reading the wall separately can split one second across two pictures.
-struct Beat(Ms, Vec<NodeId>);
-
-/// It does not beat, as nobody sees the window.
-struct Rests;
+/// All that count. The window wakes when the first of them says something else. Until then one that comes counts from the same
+/// second: to read the wall for each of them can split one second across two pictures.
+struct Beat {
+    all: Vec<NodeId>,
+    wall: Ms,
+    next: Ms,
+    /// The moment of the document for that, and none while nobody sees the window.
+    asked: Option<(f64, TimerId)>,
+}
 
 /// This attribute says the same from now on, whatever counted in it.
 pub fn forgets(doc: &mut Document, node: NodeId, attribute: &'static str, words: &str) {
@@ -134,7 +154,8 @@ pub fn forgets(doc: &mut Document, node: NodeId, attribute: &'static str, words:
 }
 
 fn wall(doc: &Document) -> Ms {
-    doc.state::<Beat>(doc.root()).map_or_else(now, |beat| beat.0)
+    let now = now();
+    doc.state::<Beat>(doc.root()).map_or(now, |beat| now.min(beat.next - 1).max(beat.wall))
 }
 
 fn counts(doc: &mut Document, at: NodeId, since: Ms, says: fn(Ms) -> String) -> NodeId {
@@ -144,11 +165,10 @@ fn counts(doc: &mut Document, at: NodeId, since: Ms, says: fn(Ms) -> String) -> 
         return ui!(retain doc, at => <span></span>);
     }
     let node = ui!(retain doc, at => <span class="digits clock" class:long={seconds(since, wall) >= MINUTE}></span>);
-    beats_with(doc, node, Since { at: since, says: Rc::new(move |ms| says(ms.max(0))) }, wall);
+    beats_with(doc, node, since, Rc::new(move |ms| says(ms.max(0))), wall);
     node
 }
 
-/// From now on this node says anew with each second.
 /// A line in the colours of its program, as it stands there.
 struct Inked(String);
 
@@ -183,56 +203,121 @@ const INKS: [&str; 9] = [
     "ink-quiet",
 ];
 
-fn beats_with(doc: &mut Document, node: NodeId, it: Since, wall: Ms) {
+/// From here on this node counts with the others. How long it can rest is found out with their next beat, and not each time that
+/// a row is drawn anew.
+fn beats_with(doc: &mut Document, node: NodeId, at: Ms, says: Rc<dyn Fn(Ms) -> String>, wall: Ms) {
     let root = doc.root();
-    stands(doc, node, &(it.says)(whole(it.at, wall)));
-    if doc.state::<Since>(node).is_none() {
-        if let Some(beat) = doc.state_mut::<Beat>(root) {
-            beat.1.push(node);
-        } else {
-            schedule(doc, Beat(wall, vec![node]));
-        }
+    stands(doc, node, &says(whole(at, wall)));
+    let (is_new, is_held) = (doc.state::<Since>(node).is_none(), doc.state::<Held>(node).is_some());
+    let next = if is_held { Ms::MAX } else { (wall / 1_000 + 1) * 1_000 };
+    doc.set_state(node, Since { at, says, next });
+    if doc.state::<Beat>(root).is_none() {
+        doc.set_state(root, Beat { all: vec![], wall, next: Ms::MAX, asked: None });
     }
-    doc.set_state(node, it);
+    let beat = doc.state_mut::<Beat>(root).expect("it was just put there");
+    beat.wall = wall;
+    if is_new {
+        beat.all.push(node);
+    }
+    comes(doc, next);
 }
 
-fn schedule(doc: &mut Document, beat: Beat) {
-    let root = doc.root();
-    let next = (1_000 - beat.0 % 1_000) as f64;
-    doc.set_state(root, beat);
-    if doc.occluded() {
-        doc.set_state(root, Rests);
-    } else {
-        doc.after_for(root, next, beats);
+/// One of them says something else then, and the window wakes for the first. Not while nobody sees it: `turn` asks again with
+/// the first picture that somebody can see.
+fn comes(doc: &mut Document, next: Ms) {
+    let (root, is_seen) = (doc.root(), !doc.occluded());
+    let Some(beat) = doc.state_mut::<Beat>(root).filter(|it| next < it.next) else { return };
+    beat.next = next;
+    if let Some((_, before)) = beat.asked.take() {
+        doc.cancel_timer_for(root, before);
+    }
+    if is_seen {
+        let (begun, wall) = together(doc);
+        let left = (next - wall).max(0) as f64;
+        let at = begun + left + if left > 1_000.0 { LATER } else { 0.0 };
+        let asked = (at, doc.after_for(root, at - doc.now, beats));
+        doc.state_mut::<Beat>(root).expect("it was just there").asked = Some(asked);
+    }
+}
+
+/// When the picture began, by the clock of the document and by the one at the wall. The first stands still while a picture is
+/// worked out, and the other goes on: what is left until a second is reckoned from here.
+#[derive(Clone, Copy)]
+struct Begun(f64, Ms);
+
+/// As early as can be in each picture.
+pub fn begins(doc: &mut Document) {
+    let (root, it) = (doc.root(), Begun(doc.now, now()));
+    if doc.state::<Begun>(root).is_none_or(|before| before.0 != it.0) {
+        doc.set_state(root, it);
+    }
+}
+
+/// Two moments that are the same one, for both clocks.
+fn together(doc: &mut Document) -> (f64, Ms) {
+    let (root, wall) = (doc.root(), now());
+    match doc.state::<Begun>(root) {
+        Some(&Begun(at, then)) if (then..then + MINUTE).contains(&wall) => (at, then),
+        // There was no picture yet, or the clock at the wall was put right since then.
+        _ => {
+            doc.set_state(root, Begun(doc.now, wall));
+            (doc.now, wall)
+        }
     }
 }
 
 fn beats(doc: &mut Document) {
-    let root = doc.root();
+    begins(doc);
+    let (root, wall) = (doc.root(), now());
+    let Some(mut beat) = doc.take_state::<Beat>(root) else { return };
+    if let Some((_, before)) = beat.asked.take() {
+        doc.cancel_timer_for(root, before);
+    }
     if doc.occluded() {
-        doc.set_state(root, Rests);
+        doc.set_state(root, beat);
         return;
     }
-    let Some(mut beat) = doc.take_state::<Beat>(root) else { return };
-    beat.0 = now();
-    beat.1.retain(|&node| {
-        let Some(it) = doc.state::<Since>(node).cloned() else { return false };
-        let long = whole(it.at, beat.0);
-        stands(doc, node, &(it.says)(long));
-        doc.toggle_class(node, "long", long >= MINUTE);
+    // The clock of the pictures was a little ahead of the wall. To draw what is due now would be to draw twice for one second.
+    // Where the wall stands still nothing is waited for.
+    if wall > beat.wall && (1..=AHEAD).contains(&(beat.next - wall)) {
+        let next = std::mem::replace(&mut beat.next, Ms::MAX);
+        beat.wall = wall;
+        doc.set_state(root, beat);
+        return comes(doc, next);
+    }
+    // It was put back, so what was to come next comes later.
+    let back = wall < beat.wall;
+    // What was asked for is due, also where the two clocks do not go on together.
+    let due = wall.max(beat.next);
+    let mut next = Ms::MAX;
+    beat.all.retain(|&node| {
+        let Some(mut it) = doc.state::<Since>(node).cloned() else { return false };
+        if back || it.next <= due {
+            let long = whole(it.at, wall);
+            let words = (it.says)(long);
+            stands(doc, node, &words);
+            doc.toggle_class(node, "long", long >= MINUTE);
+            // What is held is another one only when somebody says so.
+            it.next = if doc.state::<Held>(node).is_some() {
+                Ms::MAX
+            } else {
+                wall / 1_000 * 1_000 + same_for(&it, long, &words)
+            };
+            doc.set_state(node, it.clone());
+        }
+        next = next.min(it.next);
         true
     });
-    if !beat.1.is_empty() {
-        schedule(doc, beat);
+    if !beat.all.is_empty() {
+        doc.set_state(root, Beat { wall, next: Ms::MAX, ..beat });
+        comes(doc, next);
     }
 }
 
-/// With the first picture that somebody can see all say the right time again.
-pub fn goes_on(doc: &mut Document) {
-    let root = doc.root();
-    if doc.take_state::<Rests>(root).is_some() {
-        beats(doc);
-    }
+/// So long it says the same: mostly until the next second or minute, and else for an hour or a day.
+fn same_for(it: &Since, long: Ms, words: &str) -> Ms {
+    let soon = (1..=60).map(|n| n * 1_000).find(|&more| (it.says)(long + more) != words);
+    soon.unwrap_or_else(|| if long < 0 { MINUTE } else { lasts(long, words, &*it.says) - long })
 }
 
 /// Something that was, and that says by itself how long ago. The window asks once for the moment in which the first of all
@@ -266,9 +351,9 @@ struct Passes {
 
 /// Those that change so close to each other do it in one picture. Nobody is told the wrong time for longer than that.
 const TOGETHER: Ms = 10_000;
-/// The same in a window that nobody touched for a while. One picture alone takes 90 MB for a moment, and ten sessions in the
-/// list can ask for ten of them in a minute. With the first touch all are right.
-const AT_REST: Ms = 30_000;
+/// The same in a window that nobody touched for a while: one picture a minute, for all. One alone takes 90 MB for a moment, and ten
+/// sessions in the list can ask for ten of them. With the first touch all are right.
+const AT_REST: Ms = MINUTE;
 
 fn timed(doc: &mut Document, at: NodeId, then: Ms, says: fn(Ms) -> String) -> NodeId {
     // Something without a beginning says no time.
@@ -351,9 +436,20 @@ fn lasts(long: Ms, words: &str, says: &dyn Fn(Ms) -> String) -> Ms {
 /// Before each picture. The window wakes for the next of them, and not while nobody sees it. A computer that slept and a clock
 /// that was put right are found here too: only the clock at the wall counts.
 pub fn turn(doc: &mut Document) {
-    let (root, wall, clock) = (doc.root(), now(), doc.now);
     if doc.occluded() {
         return;
+    }
+    let (root, wall, clock, (begun, then)) = (doc.root(), now(), doc.now, together(doc));
+    if let Some(it) = doc.state_mut::<Beat>(root) {
+        // Its second is over, or the clock was put back.
+        if wall < it.wall || wall >= it.next {
+            beats(doc);
+        } else if it.next < Ms::MAX && it.asked.is_none_or(|(at, _)| at - begun > (it.next - then) as f64 + LATER) {
+            // It is right until then, only the window would wake too late: nobody saw it, the computer slept, or the clock was
+            // put forward a little. So it asks anew, and what is held goes on waiting for its second.
+            let next = std::mem::replace(&mut it.next, Ms::MAX);
+            comes(doc, next);
+        }
     }
     let Some(mut passes) = doc.take_state::<Passes>(root) else { return };
     // It was put back, so what was to come next comes later.
@@ -383,7 +479,7 @@ pub fn turn(doc: &mut Document) {
         passes.first = first;
         passes.wakes = next.into_iter().filter(|it| *it - first <= together).max().unwrap_or(first);
     }
-    let wakes = clock + (passes.wakes - wall) as f64 + LATER;
+    let wakes = begun + (passes.wakes - then) as f64 + LATER;
     if passes.asked.is_none_or(|(at, _)| at <= clock || (at - wakes).abs() > 1_000.0) {
         if let Some((_, before)) = passes.asked {
             doc.cancel_timer_for(root, before);
@@ -402,13 +498,17 @@ pub fn changes(doc: &Document) -> bool {
 /// can see.
 pub fn sleeps(doc: &mut Document) {
     let root = doc.root();
-    if let Some((_, asked)) = doc.state_mut::<Passes>(root).and_then(|passes| passes.asked.take()) {
+    let passes = doc.state_mut::<Passes>(root).and_then(|it| it.asked.take());
+    let beat = doc.state_mut::<Beat>(root).and_then(|it| it.asked.take());
+    for (_, asked) in passes.into_iter().chain(beat) {
         doc.cancel_timer_for(root, asked);
     }
 }
 
 /// The two clocks do not go by the same milliseconds, and to wake a little too early would be to wake twice.
 const LATER: f64 = 20.0;
+/// What wakes the window no more than this before its second was meant for that second.
+const AHEAD: Ms = 50;
 
 /// Count the same wall-clock boundaries while running and when the final duration arrives.
 pub fn seconds(start: Ms, end: Ms) -> Ms {
@@ -610,7 +710,7 @@ pub fn title(doc: &Document, node: NodeId) -> bool {
 /// Whether a light that we draw is on its way over a title or a helper now.
 pub fn crosses(doc: &mut Document) -> bool {
     let root = doc.root();
-    if doc.now % PASSES > CROSSES || crate::pace::afar(doc) {
+    if doc.now % PASSES > CROSSES || crate::pace::at_once(doc) {
         return false;
     }
     let Some(mut lights) = doc.take_state::<Lights>(root) else { return false };

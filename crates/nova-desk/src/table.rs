@@ -4,7 +4,7 @@
 use crate::{
     Desk, Need, Sign,
     notice::{About, Notice, Tells},
-    words,
+    usage, words,
 };
 use nova_model::{
     ASKS_REVIEW, HostId, Ms,
@@ -117,6 +117,19 @@ pub enum MadeBy {
     Newest,
 }
 
+/// As what one sees that which Nova knows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryAs {
+    Words,
+    /// How often sessions were given it.
+    Use,
+    /// Also what an older window makes of one that it does not know.
+    #[default]
+    #[serde(other)]
+    Picture,
+}
+
 /// How the person made it. Nothing is as wide as it comes.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -192,6 +205,7 @@ pub struct Line<'a, T> {
     pub about: Cow<'a, str>,
     pub source: Cow<'a, str>,
     pub state: State,
+    /// When it came, and in Later when it comes back.
     pub at: Ms,
     /// It stands over all others.
     pub needs: bool,
@@ -236,6 +250,17 @@ pub fn day(at: Ms, now: Ms, ahead: Ms) -> &'static str {
     }
 }
 
+/// On which day it comes back.
+fn day_of_return(at: Ms, now: Ms, ahead: Ms) -> Cow<'static, str> {
+    let day = day_of(at, ahead);
+    match day - day_of(now, ahead) {
+        ..=0 => "Today".into(),
+        1 => "Tomorrow".into(),
+        2..=6 => usage::weekday(day).into(),
+        _ => usage::dated(day, day_of(now, ahead)).into(),
+    }
+}
+
 /// Sorted, and in its parts. What needs the person is always the first. `ahead`: how far the clock at the wall is.
 pub fn parts<'a, T>(mut all: Vec<Line<'a, T>>, sorts: Sorts, by: Together, now: Ms, ahead: Ms) -> Vec<Part<'a, T>> {
     let order = |a: &Line<T>, b: &Line<T>| {
@@ -244,6 +269,8 @@ pub fn parts<'a, T>(mut all: Vec<Line<'a, T>>, sorts: Sorts, by: Together, now: 
             Column::About => reads(&a.title, &b.title),
             Column::Source => reads(&a.source, &b.source),
             Column::State => a.state.cmp(&b.state),
+            // What comes back first is first.
+            Column::When if a.state == State::Later && b.state == State::Later => a.at.cmp(&b.at),
             Column::When => b.at.cmp(&a.at),
         };
         let is = if sorts.turned { is.reverse() } else { is };
@@ -256,6 +283,7 @@ pub fn parts<'a, T>(mut all: Vec<Line<'a, T>>, sorts: Sorts, by: Together, now: 
     for line in all {
         let name: Cow<str> = match by {
             _ if line.needs => NEEDS.into(),
+            Together::Day if line.state == State::Later => day_of_return(line.at, now, ahead),
             Together::Day => day(line.at, now, ahead).into(),
             Together::Source => line.source.clone(),
             Together::Person => line.who.clone(),
@@ -318,19 +346,21 @@ impl Desk {
     /// Something that came in. `feed`: what its place is called.
     pub fn line_of_talk<'a, T>(&self, is: T, it: &'a Talk, feed: &'a str) -> Line<'a, T> {
         let (title, about) = beside(it);
+        let met = it.met.as_deref();
+        let long = met.and_then(words::took_a_meeting);
         let session = it.thing.filter(|_| it.kind == Kind::Agent).and_then(|id| self.entry(id));
         let works = session.as_ref().is_some_and(|it| matches!(it.sign, Sign::Works(_)));
         Line {
             is,
             who: match it.hit_mine {
-                Some(true) => "You",
-                Some(false) => it.hit_who.as_deref().filter(|name| !name.is_empty()).unwrap_or(feed),
-                None if it.who.is_empty() => feed,
-                None => &it.who,
-            }
-            .into(),
+                Some(true) => "You".into(),
+                Some(false) => it.hit_who.as_deref().filter(|name| !name.is_empty()).unwrap_or(feed).into(),
+                None if let Some(who) = met.and_then(|it| words::met_short(&it.who)) => who.into(),
+                None if it.who.is_empty() || met.is_some() => feed.into(),
+                None => it.who.as_str().into(),
+            },
             title: title.into(),
-            about: about.into(),
+            about: long.map_or(about.into(), |long| format!("{long}. {about}").trim_end().to_owned().into()),
             source: feed.into(),
             state: match it.stand {
                 Stand::Done => State::Done,
@@ -339,7 +369,7 @@ impl Desk {
                 Stand::New => State::New,
                 Stand::Seen => State::Read,
             },
-            at: it.at,
+            at: it.until.filter(|_| it.stand == Stand::Later).unwrap_or(it.at),
             needs: false,
             unseen: it.stand == Stand::New,
         }

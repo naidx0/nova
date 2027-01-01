@@ -281,6 +281,322 @@ mod breaks {
     }
 }
 
+/// Another computer: that it is away has to be certain before anybody says so.
+mod unsure {
+    use nova_link::{AWAY, COMING, Later, Missed, Road, Stream, connect, connect_window, until_known};
+    use nova_model::{Down, Get, Host, HostId, InFront, PROTOCOL, StartId, ThingId, Up, terminal::TerminalUp};
+    use std::{io, sync::Arc, time::Duration};
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex},
+        sync::{Mutex, Notify, mpsc, watch},
+        time::{Instant, sleep, timeout},
+    };
+
+    const PATIENCE: Duration = Duration::from_secs(2);
+
+    #[derive(Clone)]
+    struct There {
+        pipes: Arc<Mutex<mpsc::UnboundedReceiver<DuplexStream>>>,
+        dials: mpsc::UnboundedSender<Instant>,
+        gone: watch::Sender<bool>,
+        calls: Arc<Notify>,
+    }
+
+    impl Road for There {
+        fn patience(&self) -> Duration {
+            PATIENCE
+        }
+
+        fn gone(&self) -> Later<'_, ()> {
+            Box::pin(async {
+                let _ = self.gone.subscribe().wait_for(|gone| *gone).await;
+            })
+        }
+
+        fn calls(&self) -> Later<'_, ()> {
+            Box::pin(self.calls.notified())
+        }
+
+        fn dial(&self) -> Later<'_, io::Result<Box<dyn Stream>>> {
+            Box::pin(async {
+                let _ = self.dials.send(Instant::now());
+                let stream = self.pipes.lock().await.try_recv().map_err(|_| io::ErrorKind::NotConnected)?;
+                Ok(Box::new(stream) as Box<dyn Stream>)
+            })
+        }
+    }
+
+    fn there() -> (There, mpsc::UnboundedSender<DuplexStream>, mpsc::UnboundedReceiver<Instant>) {
+        let ((pipes, rx), (dials, dialled)) = (mpsc::unbounded_channel(), mpsc::unbounded_channel());
+        let road =
+            There { pipes: Arc::new(Mutex::new(rx)), dials, gone: watch::Sender::new(false), calls: Arc::default() };
+        (road, pipes, dialled)
+    }
+
+    async fn welcomes(pipes: &mpsc::UnboundedSender<DuplexStream>) -> DuplexStream {
+        welcomes_as(pipes, HostId::new()).await
+    }
+
+    async fn welcomes_as(pipes: &mpsc::UnboundedSender<DuplexStream>, id: HostId) -> DuplexStream {
+        let (mut pipe, stream) = duplex(4096);
+        pipes.send(stream).expect("the window dials");
+        greets(&mut pipe, id).await;
+        pipe
+    }
+
+    async fn greets(pipe: &mut DuplexStream, id: HostId) {
+        let n = pipe.read_u32_le().await.expect("hello");
+        pipe.read_exact(&mut vec![0; n as usize]).await.expect("hello");
+        let host =
+            Host { id, name: "far".into(), system: "test".into(), laptop: false, made: None, version: "0".into() };
+        let words = Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() };
+        let words = serde_json::to_vec(&words).expect("message");
+        pipe.write_u32_le(words.len() as u32).await.expect("size");
+        pipe.write_all(&words).await.expect("message");
+    }
+
+    /// The number of the next question that comes there.
+    async fn asked(pipe: &mut DuplexStream) -> u64 {
+        loop {
+            let mut words = vec![0; pipe.read_u32_le().await.expect("size") as usize];
+            pipe.read_exact(&mut words).await.expect("message");
+            if let Ok(Up::Get { id, .. }) = serde_json::from_slice(&words) {
+                return id;
+            }
+        }
+    }
+
+    fn says(words: &str) -> Option<Down> {
+        Some(Down::Bye { words: words.into() })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_break_is_called_away_only_once_that_is_certain() {
+        let (road, pipes, _dials) = there();
+        let (_up, mut down) = connect(road.clone(), "window");
+        let pipe = welcomes(&pipes).await;
+        assert!(matches!(down.recv().await, Some(Down::Welcome { .. })));
+        let broke = Instant::now();
+        drop(pipe);
+        assert_eq!(down.recv().await, says(COMING), "nobody knows yet");
+        assert!(broke.elapsed() >= PATIENCE, "a short break is nobody's business");
+        sleep(Duration::from_secs(600)).await;
+        assert!(down.is_empty(), "it is said once, and nothing that is not known");
+        road.gone.send_replace(true);
+        assert_eq!(timeout(Duration::from_millis(100), down.recv()).await.expect("at once"), says(AWAY));
+        road.gone.send_replace(false);
+        let _pipe = welcomes(&pipes).await;
+        assert!(matches!(down.recv().await, Some(Down::Welcome { .. })));
+        sleep(Duration::from_secs(60)).await;
+        assert!(down.is_empty());
+    }
+
+    fn show() -> Get {
+        Get::Show { thing: ThingId::new(), what: InFront::Page(ThingId::new()) }
+    }
+
+    /// Somebody pressed there where a step leads to, and the line broke. With this computer without a net nobody ever knows
+    /// whether the other one is away, and hours later its page came in front there. How long a press counts only the window
+    /// knows, and it asks once more by itself. What one wanted to know is asked for in any case.
+    #[tokio::test(start_paused = true)]
+    async fn what_was_to_come_in_front_there_is_never_asked_again_by_the_link() {
+        for away in [false, true] {
+            let ((road, pipes, _dials), host) = (there(), HostId::new());
+            let (up, mut down) = connect(road.clone(), "window");
+            let mut pipe = welcomes_as(&pipes, host).await;
+            assert!(matches!(down.recv().await, Some(Down::Welcome { .. })));
+            for (id, get) in [(1, show()), (2, Get::Agents)] {
+                up.send(Up::Get { id, get }).expect("the link");
+                assert_eq!(asked(&mut pipe).await, id);
+            }
+            drop(pipe);
+            assert_eq!(down.recv().await, says(COMING));
+            // The line is still being made.
+            up.send(Up::Get { id: 3, get: show() }).expect("the link");
+            sleep(Duration::from_secs(3_600)).await;
+            if away {
+                road.gone.send_replace(true);
+                assert_eq!(down.recv().await, says(AWAY));
+                road.gone.send_replace(false);
+            }
+            let mut pipe = welcomes_as(&pipes, host).await;
+            assert_eq!(asked(&mut pipe).await, 2, "away: {away}");
+            assert!(matches!(down.recv().await, Some(Down::Welcome { .. })));
+            up.send(Up::Get { id: 4, get: show() }).expect("the link");
+            assert_eq!(asked(&mut pipe).await, 4, "away: {away}");
+        }
+    }
+
+    /// The lid was closed while the first dial still ran, so the link had not even taken it. That was before the greeting too.
+    #[tokio::test(start_paused = true)]
+    async fn what_was_to_come_in_front_there_and_was_said_before_the_greeting_does_not_go_out_after_it() {
+        for first in [true, false] {
+            let ((road, pipes, _dials), host) = (there(), HostId::new());
+            let (mut up, mut down) = connect_window(road.clone(), "window", Arc::default());
+            let (mut pipe, stream) = duplex(4096);
+            pipes.send(stream).expect("the window dials");
+            if !first {
+                greets(&mut pipe, host).await;
+                assert!(matches!(down.recv().await, Some(Down::Welcome { .. })));
+                up.welcomed();
+                drop(pipe);
+                assert_eq!(down.recv().await, says(COMING));
+                let (next, stream) = duplex(4096);
+                pipes.send(stream).expect("the window dials");
+                pipe = next;
+            }
+            // Its dial has come through, and the greeting has not.
+            sleep(Duration::from_secs(3)).await;
+            up.say(None, Up::Get { id: 1, get: show() });
+            up.say(None, Up::Get { id: 2, get: Get::Agents });
+            greets(&mut pipe, host).await;
+            assert!(matches!(down.recv().await, Some(Down::Welcome { .. })));
+            up.welcomed();
+            assert_eq!(asked(&mut pipe).await, 2, "the first greeting: {first}");
+            up.say(None, Up::Get { id: 3, get: show() });
+            assert_eq!(asked(&mut pipe).await, 3, "the first greeting: {first}");
+        }
+    }
+
+    /// The window says again what still counts, once it knows that the line is back.
+    #[tokio::test(start_paused = true)]
+    async fn what_one_types_into_a_terminal_goes_there_while_its_line_stands() {
+        let ((road, pipes, _dials), host) = (there(), HostId::new());
+        let (mut up, mut down) = connect_window(road.clone(), "window", Arc::default());
+        let mut pipe = welcomes_as(&pipes, host).await;
+        assert!(matches!(down.recv().await, Some(Down::Welcome { .. })));
+        up.welcomed();
+        drop(pipe);
+        assert_eq!(down.recv().await, says(COMING));
+        let (next, stream) = duplex(4096);
+        pipes.send(stream).expect("the window dials");
+        pipe = next;
+        // Its dial has come through, and the greeting has not.
+        sleep(Duration::from_secs(3)).await;
+        let (pen, run) = (uuid::Uuid::now_v7(), nova_model::RunId::new());
+        let types = |at, bytes: &[u8]| Up::Terminal {
+            thing: ThingId::new(),
+            up: TerminalUp::Type { pen, run, at, bytes: bytes.to_vec() },
+        };
+        up.say(None, types(0, b"one"));
+        greets(&mut pipe, host).await;
+        assert!(matches!(down.recv().await, Some(Down::Welcome { .. })));
+        up.welcomed();
+        up.say(None, types(3, b"two"));
+        let first = loop {
+            let mut words = vec![0; pipe.read_u32_le().await.expect("size") as usize];
+            pipe.read_exact(&mut words).await.expect("message");
+            if let Ok(Up::Terminal { up: TerminalUp::Type { bytes, .. }, .. }) = serde_json::from_slice(&words) {
+                break bytes;
+            }
+        };
+        assert_eq!(String::from_utf8_lossy(&first), "two");
+    }
+
+    /// It said goodbye, so nobody has to wait for anything but the patience.
+    #[tokio::test(start_paused = true)]
+    async fn who_said_goodbye_is_away_when_the_patience_ends() {
+        let (road, pipes, _dials) = there();
+        let (_up, mut down) = connect(road.clone(), "window");
+        let pipe = welcomes(&pipes).await;
+        assert!(matches!(down.recv().await, Some(Down::Welcome { .. })));
+        road.gone.send_replace(true);
+        let broke = Instant::now();
+        drop(pipe);
+        assert_eq!(down.recv().await, says(AWAY));
+        assert!(broke.elapsed() < PATIENCE + Duration::from_millis(100), "after {:?}", broke.elapsed());
+    }
+
+    /// The first dials fail while the net of this computer comes up.
+    #[tokio::test(start_paused = true)]
+    async fn who_was_never_reached_is_not_called_away_before_that_is_certain() {
+        let (road, pipes, _dials) = there();
+        let (_up, mut down) = connect(road.clone(), "window");
+        sleep(Duration::from_secs(60)).await;
+        assert!(down.is_empty(), "the window says by itself that it is connecting");
+        let _pipe = welcomes(&pipes).await;
+        assert!(matches!(down.recv().await, Some(Down::Welcome { .. })));
+
+        let (road, _pipes, _dials) = there();
+        road.gone.send_replace(true);
+        let (_up, mut down) = connect(road, "window");
+        assert_eq!(timeout(Duration::from_millis(100), down.recv()).await.expect("at once"), says(AWAY));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_computer_that_calls_is_dialled_at_once() {
+        let (road, _pipes, mut dials) = there();
+        let (_up, _down) = connect(road.clone(), "window");
+        sleep(Duration::from_secs(60)).await;
+        while dials.try_recv().is_ok() {}
+        // Two seconds lie between two dials by now, and this is right behind one.
+        dials.recv().await.expect("a dial");
+        sleep(Duration::from_millis(100)).await;
+        let called = Instant::now();
+        road.calls.notify_waiters();
+        let at = dials.recv().await.expect("a dial");
+        assert!(at - called < Duration::from_millis(10), "after {:?}", at - called);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_question_waits_as_long_as_it_is_not_known() {
+        let (least, most) = (Duration::from_secs(3), Duration::from_secs(45));
+        let begun = Instant::now();
+        let (road, ..) = there();
+        let answers = || async { (begun.elapsed() > Duration::from_secs(20)).then_some("yes") };
+        assert_eq!(until_known(&road, least, most, answers).await, Ok("yes"), "one that was slow is not away");
+
+        let begun = Instant::now();
+        assert_eq!(until_known(&road, least, most, || async { None::<()> }).await, Err(Missed::Unknown));
+        assert_eq!(begun.elapsed().as_secs(), most.as_secs());
+
+        // Known for long. It can be back since, so it is asked all the same.
+        road.gone.send_replace(true);
+        let begun = Instant::now();
+        let silent = std::future::pending::<Option<()>>;
+        assert_eq!(until_known(&road, least, most, silent).await, Err(Missed::Away));
+        assert_eq!(begun.elapsed().as_secs(), least.as_secs());
+        // Where every try fails at once three of them do.
+        let begun = Instant::now();
+        assert_eq!(until_known(&road, least, most, || async { None::<()> }).await, Err(Missed::Away));
+        assert!(begun.elapsed() < Duration::from_secs(1), "after {:?}", begun.elapsed());
+        let answers = || async {
+            sleep(Duration::from_secs(1)).await;
+            Some("back")
+        };
+        assert_eq!(until_known(&road, least, most, answers).await, Ok("back"));
+    }
+
+    /// It was away when the question came, and calls while the first try is still on its way.
+    #[tokio::test(start_paused = true)]
+    async fn one_that_wakes_while_it_is_asked_is_away_no_more() {
+        let (least, most) = (Duration::from_secs(3), Duration::from_secs(45));
+        let (road, ..) = there();
+        road.gone.send_replace(true);
+        let wakes = async {
+            sleep(Duration::from_secs(1)).await;
+            road.gone.send_replace(false);
+        };
+        let slow = || async {
+            sleep(Duration::from_secs(5)).await;
+            Some("awake")
+        };
+        let (known, ()) = tokio::join!(until_known(&road, least, most, slow), wakes);
+        assert_eq!(known, Ok("awake"));
+    }
+
+    /// Who asks for one short time only gives the same for both, and the clock of the whole question starts a moment earlier.
+    #[tokio::test(start_paused = true)]
+    async fn one_that_is_away_is_called_so_also_when_all_the_time_is_over_at_once() {
+        let (least, most) = (Duration::from_millis(3_001), Duration::from_secs(3));
+        let silent = std::future::pending::<Option<()>>;
+        let (road, ..) = there();
+        assert_eq!(until_known(&road, least, most, silent).await, Err(Missed::Unknown));
+        road.gone.send_replace(true);
+        assert_eq!(until_known(&road, least, most, silent).await, Err(Missed::Away));
+    }
+}
+
 /// Whoever taps again and again while a slow relay works must still get there.
 #[tokio::test(start_paused = true)]
 async fn presses_never_end_a_dial_that_is_on_its_way() {

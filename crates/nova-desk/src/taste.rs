@@ -15,8 +15,12 @@ use crate::places::Fact;
 use crate::{Desk, Out};
 
 pub const PIECE: &str = "taste";
+/// The computers that got passwords from here. Only the window reads it.
+pub const GAVE: &str = "gave-passwords";
+/// The sites where passwords are kept, whichever window kept them. Only the window reads it.
+pub const DOORS: &str = "kept-doors";
 /// The pieces that are the same in every window of the person, by their names.
-pub const SHARED: [&str; 4] = [PIECE, STARS, crate::chart::INDEX, crate::habits::PIECE];
+pub const SHARED: [&str; 6] = [PIECE, STARS, crate::chart::INDEX, crate::habits::PIECE, GAVE, DOORS];
 
 /// What agents do where the person is signed in and said nothing of that site.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,6 +122,8 @@ pub(crate) struct Taste {
     pub not_now: BTreeSet<(Option<WorkspaceId>, String)>,
     /// Whether updates of agents shall come by themselves was asked, and is not asked again.
     pub asked_updates: bool,
+    /// What is not set up and the person does not want now.
+    pub put_off: crate::steps::Kept,
     /// GitHub was there when it was asked last.
     pub github: bool,
     /// The person said that an admin has to let Nova into their Slack first.
@@ -146,8 +152,12 @@ pub(crate) struct Taste {
     pub pages_beside: bool,
     /// What agents open without being asked is only a row in the talk.
     pub no_opens: bool,
+    /// The parts of "General" stand under it in the settings.
+    pub general: bool,
     /// Agents may look up where the person was on the web.
     pub shows_visits: bool,
+    /// Nova offers to bring the sign-ins of another browser of this Mac too.
+    pub brings_sign_ins: bool,
     /// Whether agents work with the sign-ins of the person.
     pub sign_ins: SignIns,
     /// The sites for which the person said it otherwise: open to agents, or closed.
@@ -336,7 +346,7 @@ mod tests {
             "groups": ["Release"], "bundled": {}, "lines": "three", "quiet": ["branch"], "also": ["network"], "no_disk": true,
             "foot": ["memory", "processor"], "no_help": ["slips"], "no_number": true, "looked": 7, "not_now": [], "github": true,
             "pick": null, "picks": {}, "named": ["@pay.ts"], "search": "https://find.example/?q=%s", "silent": true,
-            "size": 120, "pages_beside": true, "shows_visits": true, "sign_ins": "never", "signed": {"shop.example": true}, "marks_bar": true, "black_frame": true, "nova_seen": 9,
+            "size": 120, "pages_beside": true, "shows_visits": true, "brings_sign_ins": true, "sign_ins": "never", "signed": {"shop.example": true}, "marks_bar": true, "black_frame": true, "nova_seen": 9,
             "table": crate::table::Table { together: crate::table::Together::State, reads: Some(400), ..Default::default() },
         })
     }

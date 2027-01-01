@@ -43,7 +43,8 @@ async fn pair_once_work_after_reopening_and_lose_access_even_in_an_open_stream()
     let road = window.pair(invite.link(), invite.digits()).await.unwrap();
     let refused = other.pair(invite.link(), invite.digits()).await.err().expect("link already taken");
     assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
-    assert_eq!(refused.to_string(), "Nova could not pair these devices.");
+    // It says so by now, and no longer only that it did not work.
+    assert_eq!(nova_road::Unpaired::of(&refused), Some(nova_road::Unpaired::Spent));
     assert!(host.devices().unwrap().iter().any(|p| p.id == window.id() && p.incoming && !p.outgoing));
     assert!(window.devices().unwrap().iter().any(|p| p.id == host.id() && !p.incoming && p.outgoing));
     assert!(host.road(window.id()).is_err());
@@ -146,6 +147,39 @@ async fn a_valid_quic_identity_without_a_grant_gets_no_stream() {
     }
     assert!(host.devices().unwrap().is_empty());
     tokio::join!(host.close(), visitor.close());
+}
+
+/// Only a link that is no good any more is called so. A request that broke off says nothing about it.
+#[tokio::test]
+async fn a_request_that_breaks_off_does_not_make_a_good_link_a_bad_one() {
+    use iroh::endpoint::ConnectionError;
+    let book = MemoryLookup::new();
+    let host = local(&book, Memory::new()).await;
+    let _door = host.door();
+    let visitor = Endpoint::builder(presets::Minimal)
+        .clear_ip_transports()
+        .relay_mode(RelayMode::Disabled)
+        .bind_addr("127.0.0.1:0")
+        .unwrap()
+        .bind()
+        .await
+        .unwrap();
+    let invite = host.invite().await.unwrap();
+    let good = u128::from_str_radix(invite.link().rsplit_once('.').unwrap().1, 16).unwrap();
+    for (id, reason) in [(good, &b""[..]), (good ^ 1, b"spent")] {
+        let at = EndpointAddr::new(host.id()).with_ip_addr(host.sockets()[0]);
+        let peer = visitor.connect(at, nova_road::ALPN).await.unwrap();
+        let (mut send, _recv) = peer.open_bi().await.unwrap();
+        send.write_all(&[&[2], &id.to_be_bytes()[..]].concat()).await.unwrap();
+        send.finish().unwrap();
+        let ConnectionError::ApplicationClosed(close) = timeout(HANGS, peer.closed()).await.unwrap() else {
+            panic!("no answer")
+        };
+        assert_eq!((close.error_code.into_inner(), &close.reason[..]), (1, reason));
+    }
+    let window = local(&book, Memory::new()).await;
+    window.pair(invite.link(), invite.digits()).await.expect("it is still good");
+    tokio::join!(host.close(), window.close(), visitor.close());
 }
 
 /// When each of two computers uses the other one there are two connections, and what goes on the older one counts as well.
@@ -575,6 +609,59 @@ async fn a_computer_that_is_taken_away_forgets_the_other_one_too() {
 }
 
 /// Each says no after 20 ms. One after another they take more than a second, in which the way may come back by itself.
+/// Two windows are open. The second one reads what was said before the other computer slept only after that is awake again.
+#[tokio::test]
+async fn a_goodbye_from_before_it_woke_says_nothing_any_more() {
+    let book = MemoryLookup::new();
+    let (host, window) = (local(&book, Memory::new()).await, local(&book, Memory::new()).await);
+    let (mut door, _hears) = (host.door(), window.door());
+    let invite = host.invite().await.unwrap();
+    let road = window.pair(invite.link(), invite.digits()).await.unwrap();
+    let mut lines = vec![];
+    for n in 0..2 {
+        let mut here = road.dial().await.unwrap();
+        here.write_u8(n).await.unwrap();
+        let mut there = timeout(HANGS, door.next()).await.unwrap().unwrap();
+        assert_eq!(there.read_u8().await.unwrap(), n);
+        lines.push((here, there));
+    }
+    let (mut late, _there) = lines.pop().unwrap();
+    let (mut first, _too) = lines.pop().unwrap();
+    let calls = road.calls();
+    host.leaves();
+    assert!(timeout(HANGS, first.read_u8()).await.unwrap().is_err());
+    timeout(HANGS, road.gone()).await.expect("it said so");
+    host.back().await;
+    timeout(HANGS, calls).await.expect("it calls");
+    assert!(!nova_link::is_gone(&road).await, "it is awake");
+    assert!(timeout(HANGS, late.read_u8()).await.unwrap().is_err());
+    assert!(!nova_link::is_gone(&road).await, "that was said before it slept");
+    tokio::join!(host.close(), window.close());
+}
+
+/// Whoever was let into one session learns that the line is lost, as ever, and not that the person shut their computer.
+#[tokio::test]
+async fn a_guest_hears_no_goodbye() {
+    let book = MemoryLookup::new();
+    let host = local(&book, Memory::new()).await;
+    let (window, guest) = (local(&book, Memory::new()).await, local(&book, Memory::new()).await);
+    let (_door, _hears) = (host.door(), window.door());
+    let invite = host.invite().await.unwrap();
+    let own = window.pair(invite.link(), invite.digits()).await.unwrap();
+    let invite = host.invite_thread(nova_model::ThingId::new()).await.unwrap();
+    let lent = guest.pair(invite.link(), invite.digits()).await.unwrap();
+    let (mut mine, mut theirs) = (own.dial().await.unwrap(), lent.dial().await.unwrap());
+    mine.write_u8(1).await.unwrap();
+    theirs.write_u8(1).await.unwrap();
+    host.leaves();
+    timeout(HANGS, own.gone()).await.expect("the person's own window hears it");
+    assert!(timeout(Duration::from_millis(500), lent.gone()).await.is_err(), "the guest was told");
+    assert!(!nova_link::is_gone(&lent).await);
+    let again = timeout(Duration::from_millis(500), lent.dial()).await;
+    assert!(!nova_link::is_gone(&lent).await && !again.is_ok_and(|it| it.is_err()), "nor does one who calls again");
+    tokio::join!(host.close(), window.close(), guest.close());
+}
+
 #[tokio::test]
 async fn relays_are_asked_all_at_once() {
     let mut all = vec![];

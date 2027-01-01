@@ -1,21 +1,58 @@
 //! How far a helper is with the parts of its work, and who goes on with that where: when it was stopped, or its computer is
 //! away. Of every other session the same line says only that.
 
-use nova_model::{Act, Body, CallState, Fares, Get, Got, HostId, Ms, No, Place, Relay, Thing, ThingId, Tool, computer};
+use nova_model::{
+    Act, Body, CallState, Fares, Get, Got, HostId, Kind, Lacks, Ms, No, Place, Relay, StartAt, Thing, ThingId, Tool,
+    WorkspaceId, computer,
+};
+
+use std::collections::HashMap;
 
 use crate::{Asked, Desk, Reach, Said, Show, View};
 
 pub const ELSEWHERE: &str = "Go on elsewhere";
+pub const START_ELSEWHERE: &str = "Start elsewhere";
+/// Before "Start now", where memory is what is missing.
+const MAY_SLOW: &str = "Other programs may get slow";
+/// Another computer gets room, or loses it, and nobody tells of that.
+const ROOM_CHANGES: Ms = 15_000;
+
+/// Those that wait where all of this is the same can begin on the same computers: the one of their session, their project,
+/// the one they wait at, and their agent.
+type Alike = (usize, WorkspaceId, Option<HostId>, String);
+
+/// Where those can begin that wait for room, as far as anybody said.
+#[derive(Default)]
+pub(crate) struct Rooms(HashMap<Alike, Asks>);
+
+struct Asks {
+    at: Ms,
+    reach: Vec<Reach>,
+    places: Option<Vec<Place>>,
+}
 
 /// The one line over the box of a session that does not go on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stands {
     pub head: String,
     pub says: String,
-    /// The sign of its computer, and whether that is away.
+    /// The sign of its computer, and whether that is gone.
     pub made: Option<computer::Kind>,
-    pub asleep: bool,
+    pub gone: Option<Gone>,
     pub next: Next,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gone {
+    Away,
+    /// It only does not answer, and may be awake.
+    Silent,
+}
+
+impl Gone {
+    fn of(it: &crate::Absent) -> Self {
+        if it.silent { Self::Silent } else { Self::Away }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,11 +116,54 @@ impl Desk {
             Fares::Done | Fares::Aside => false,
             _ => away && !it.settled,
         };
+        stands && self.has_others(it, home, relay)
+    }
+
+    /// Another one of the same session can take over its work on another computer, as far as this window knows.
+    fn has_others(&self, it: &Thing, home: usize, relay: &Relay) -> bool {
         let sent = it.from.is_some_and(|it| self.thing(it).is_some_and(Thing::is_thread));
-        let reached = self.hosts[home].reach == Reach::Here && !self.hosts[home].room();
+        let reached = !self.away(home) && !self.hosts[home].room();
         // One computer alone has no other.
-        let other = self.sent_far.contains_key(&id) || self.own_computers().iter().any(|it| it.0 != home);
-        stands && sent && reached && other && relay.to.is_none()
+        let other = self.sent_far.contains_key(&it.id) || self.own_computers().iter().any(|it| it.0 != home);
+        sent && reached && other && relay.to.is_none()
+    }
+
+    /// It waits for room, which a person can do something about. Not for its plan, and an older Nova does not say what is
+    /// missing and knows no such press. Not once somebody pressed.
+    fn waits_for_room(&self, id: ThingId) -> Option<(&Thing, Lacks)> {
+        let it = self.thing(id).filter(|it| it.waits && it.limit.is_none() && !it.inside)?;
+        let lacks = it.lacks?;
+        let starts = |it: &Act| matches!(it, Act::StartNow { thing, .. } if *thing == id);
+        let pressed = [Some(id), it.from].into_iter().flatten().any(|about| self.is_on_its_way(about, starts));
+        (!pressed).then_some((it, lacks))
+    }
+
+    /// The person pressed that, and it was not refused.
+    fn is_on_its_way(&self, about: ThingId, is: impl Fn(&Act) -> bool) -> bool {
+        self.slips.get(&about.0).is_some_and(|it| it.acts.iter().any(|it| it.no.is_none() && is(&it.act)))
+    }
+
+    /// Whether it can begin at once, past the line, and what that means for the computer it is on. Empty: nothing to speak of.
+    pub fn starts_now(&self, id: ThingId) -> Option<&'static str> {
+        let (it, lacks) = self.waits_for_room(id)?;
+        let (home, ..) = self.sent(it)?;
+        let reached = !self.away(home) && !self.hosts[home].room();
+        reached.then_some(if lacks == Lacks::Memory { MAY_SLOW } else { "" })
+    }
+
+    fn can_start_elsewhere(&self, id: ThingId) -> bool {
+        let Some((it, _)) = self.waits_for_room(id) else { return false };
+        self.sent(it).is_some_and(|(home, relay, _)| self.has_others(it, home, relay))
+    }
+
+    fn alike(&self, id: ThingId) -> Option<Alike> {
+        let it = self.thing(id)?;
+        let agent = if let Kind::Thread { pick: Some(pick) } = &it.kind { pick.agent.clone() } else { String::new() };
+        Some((self.sent(it)?.0, it.workspace, self.is_where(id), agent))
+    }
+
+    fn is_where(&self, id: ThingId) -> Option<HostId> {
+        self.thing(id).and_then(|it| it.on.as_ref()).map(|on| on.host.id).or_else(|| self.is_on(id))
     }
 
     /// Who does the work of this one now, at the end of all that went on with it.
@@ -99,8 +179,8 @@ impl Desk {
         self.computer_for(id).map(|it| it.name.to_owned()).unwrap_or_default()
     }
 
-    fn sleeps_at(&self, id: ThingId) -> bool {
-        self.absent_from(id).is_some_and(|it| !it.engine)
+    fn gone_at(&self, id: ThingId) -> Option<Gone> {
+        self.absent_from(id).filter(|it| !it.engine).map(|it| Gone::of(&it))
     }
 
     /// Why it does not go on, or who goes on with it. While it works its own line and its computer under the box say all.
@@ -112,7 +192,8 @@ impl Desk {
     /// Its computer is away. In the window that is said here and nowhere else, and the list has its small sign (decided 67).
     fn stands_away(&self, id: ThingId) -> Option<Stands> {
         let it = self.absent_from(id).filter(|it| !it.engine)?;
-        Some(Stands { head: it.says(), says: it.means().into(), made: Some(it.made), asleep: true, next: Next::Back })
+        let gone = Some(Gone::of(&it));
+        Some(Stands { head: it.says(), says: it.means().into(), made: Some(it.made), gone, next: Next::Back })
     }
 
     /// Whether a session in sight says over its box that the computer at the end of this road is away. A question that is open
@@ -142,28 +223,28 @@ impl Desk {
             let left = now.and_then(|now| self.left_there(it, now));
             let says = far.into_iter().chain(left).collect::<Vec<_>>().join(". ");
             let made = now.and_then(|now| self.made_like(now.id));
-            let asleep = now.is_some_and(|now| self.sleeps_at(now.id));
-            return Some(Stands { head, says, made, asleep, next: Next::Leads(now.map(|it| it.id)) });
+            let gone = now.and_then(|now| self.gone_at(now.id));
+            return Some(Stands { head, says, made, gone, next: Next::Leads(now.map(|it| it.id)) });
         }
         let far = progress(relay);
         if self.can_go_on(id) {
             let stands = if it.stands(Ms::MIN) == (Fares::Stopped { failed: true }) { "Failed" } else { "Stopped" };
-            let gone = self.sent_far.get(&id).is_some_and(|it| it.2.is_some());
-            let gone = gone.then(|| format!("{} is away", self.works_at(id)));
-            let asleep = gone.is_some() || self.sleeps_at(id);
-            let head = self.absent_from(id).map(|it| it.says()).or(gone).unwrap_or_else(|| stands.into());
+            let away = self.sent_far.get(&id).is_some_and(|it| it.2.is_some());
+            let gone = self.gone_at(id).or(away.then_some(Gone::Away));
+            let away = away.then(|| format!("{} is away", self.works_at(id)));
+            let head = self.absent_from(id).map(|it| it.says()).or(away).unwrap_or_else(|| stands.into());
             let says = if far.is_empty() { "It kept no list, so the next one looks first".into() } else { far };
             // There is no press then, so the line says why.
             let says = match &self.places_for(id)[..] {
                 [Place { name, why: Some(why), .. }] => format!("{says}. {name}: {why}"),
                 _ => says,
             };
-            return Some(Stands { head, says, made: self.made_like(id), asleep, next: Next::Elsewhere });
+            return Some(Stands { head, says, made: self.made_like(id), gone, next: Next::Elsewhere });
         }
         if let Some((at, asks)) = self.yes_at(id) {
             let head = format!("Waits for a yes at {at}");
-            let (made, asleep) = (self.made_like(id), self.sleeps_at(id));
-            return Some(Stands { head, says: asks.into(), made, asleep, next: Next::Waits });
+            let (made, gone) = (self.made_like(id), self.gone_at(id));
+            return Some(Stands { head, says: asks.into(), made, gone, next: Next::Waits });
         }
         None
     }
@@ -198,46 +279,83 @@ impl Desk {
     /// The computers on which another one can go on, each with what stands in the way. Until the engine has looked, only what
     /// this window knows. Where the first one is it goes on by itself.
     pub fn places_for(&self, id: ThingId) -> Vec<Place> {
-        let on = self.thing(id).and_then(|it| it.on.as_ref()).map(|on| on.host.id).or_else(|| self.is_on(id));
+        let on = self.is_where(id);
         let known = |(_, it): (usize, crate::Computer<'_>)| {
-            let why = (it.reach != Reach::Here).then(|| "away".into());
+            let why = (it.reach == Reach::Away).then(|| it.is_gone().trim_start_matches("is ").into());
             Some(Place { host: self.host_on(it.road?)?, name: it.name.into(), why })
         };
-        let all = self.goes_to.get(&id).and_then(|it| it.1.clone());
-        let mut all = all.unwrap_or_else(|| self.own_computers().into_iter().filter_map(known).collect());
+        let mut all = if self.can_start_elsewhere(id) {
+            // Whether there is room this window does not know by itself.
+            self.alike(id).and_then(|it| self.rooms.0.get(&it)?.places.clone()).unwrap_or_default()
+        } else {
+            let all = self.goes_to.get(&id).and_then(|it| it.1.clone());
+            all.unwrap_or_else(|| self.own_computers().into_iter().filter_map(known).collect())
+        };
         all.retain(|it| Some(it.host) != on);
         all
     }
 
     /// What the press says that lets it go on, and where it does. Nothing for where: there are several, and one is chosen.
     /// Nothing at all: there is only one, and something stands in its way.
+    /// One that waits begins there, where there is room now.
     pub fn goes_on_with(&self, id: ThingId) -> Option<(String, Option<HostId>)> {
+        let here = |it: &Place| Some(it.host) == self.hosts[self.home()].id;
+        if self.can_start_elsewhere(id) {
+            let mut all = self.places_for(id);
+            all.retain(|it| it.why.is_none());
+            return match &all[..] {
+                [] => None,
+                [it] if here(it) => Some(("Start here".into(), Some(it.host))),
+                [it] => Some((format!("Start on {}", it.name), Some(it.host))),
+                _ => Some((START_ELSEWHERE.into(), None)),
+            };
+        }
         if !self.can_go_on(id) {
             return None;
         }
         match &self.places_for(id)[..] {
             [] | [Place { why: Some(_), .. }] => None,
-            [it] if Some(it.host) == self.hosts[self.home()].id => Some(("Go on here".into(), Some(it.host))),
+            [it] if here(it) => Some(("Go on here".into(), Some(it.host))),
             [it] => Some((format!("Go on at {}", it.name), Some(it.host))),
             _ => Some((ELSEWHERE.into(), None)),
         }
     }
 
-    /// Another one does there what this one did not.
+    /// Another one does there what this one did not, or did not begin yet.
     pub fn go_on_at(&mut self, id: ThingId, on: HostId) {
-        if !self.can_go_on(id) {
+        let waits = self.can_start_elsewhere(id);
+        if !waits && !self.can_go_on(id) {
             return;
         }
         // The computer of its session decides, not the one on which it was.
         let Some(of) = self.thing(id).and_then(|it| it.from) else { return };
+        if !self.starts_here(of) {
+            return;
+        }
         let new = ThingId(self.luck.id(self.now));
         self.leads.push(id);
-        self.act(of.0, Act::GoOn { thing: id, new, on: Some(on) });
+        let act = if waits {
+            Act::StartNow { thing: id, at: Some(StartAt { new, on }) }
+        } else {
+            Act::GoOn { thing: id, new, on: Some(on) }
+        };
+        self.act(of.0, act);
+        if waits {
+            self.shows_who_waits();
+        }
+    }
+
+    /// A person has it begin at once, past the line.
+    pub fn start_now(&mut self, id: ThingId) {
+        if self.starts_now(id).is_some() {
+            self.act(id.0, Act::StartNow { thing: id, at: None });
+            self.shows_who_waits();
+        }
     }
 
     /// Before the press the choice says where a folder is missing, so the engine is asked as soon as somebody sees it.
     pub(crate) fn look_at_places(&mut self) {
-        if !self.told && !self.sight_changed() {
+        if !self.told && !self.sight_changed() && self.rooms_due().is_none_or(|at| at > self.now) {
             return;
         }
         self.lead_on();
@@ -247,10 +365,11 @@ impl Desk {
         }
         all.sort_unstable();
         all.dedup();
-        all.retain(|it| self.can_go_on(*it));
-        self.goes_to.retain(|it, _| all.contains(it));
         // Something else may stand in the way when one comes or goes.
         let reach: Vec<_> = self.hosts.iter().map(|it| it.reach).collect();
+        self.look_for_room(&all, &reach);
+        all.retain(|it| self.can_go_on(*it));
+        self.goes_to.retain(|it, _| all.contains(it));
         for id in all {
             let Some((rev, h)) = self.thing(id).and_then(|it| Some((it.rev, self.sent(it)?.0))) else { continue };
             let is = (rev, reach.clone());
@@ -262,8 +381,51 @@ impl Desk {
         }
     }
 
+    /// For all that wait in the same way one question is enough. It is asked again after a while, for as long as one of them is
+    /// in sight.
+    fn look_for_room(&mut self, all: &[ThingId], reach: &[Reach]) {
+        let wait = all.iter().filter(|it| self.can_start_elsewhere(**it));
+        let wait: HashMap<Alike, ThingId> = wait.filter_map(|it| Some((self.alike(*it)?, *it))).collect();
+        self.rooms.0.retain(|it, _| wait.contains_key(it));
+        for (alike, id) in wait {
+            let was = self.rooms.0.get(&alike);
+            if was.is_some_and(|it| it.reach == reach && it.at + ROOM_CHANGES > self.now) {
+                continue;
+            }
+            let (h, places) = (alike.0, was.and_then(|it| it.places.clone()));
+            self.rooms.0.insert(alike, Asks { at: self.now, reach: reach.to_vec(), places });
+            self.ask(h, Asked::Places(id), Get::Places(id));
+        }
+    }
+
+    /// When to ask again where there is room.
+    pub(crate) fn rooms_due(&self) -> Option<Ms> {
+        self.rooms.0.values().map(|it| it.at + ROOM_CHANGES).min()
+    }
+
+    fn rooms_came(&mut self, id: ThingId, all: Vec<Place>) {
+        let Some(alike) = self.alike(id) else { return };
+        let Some(it) = self.rooms.0.get_mut(&alike).filter(|it| it.places.as_ref() != Some(&all)) else { return };
+        it.places = Some(all);
+        self.shows_who_waits();
+    }
+
+    /// What one can do for those that wait is another now, and none of their rows says so.
+    pub(crate) fn shows_who_waits(&mut self) {
+        self.told = true;
+        let wait: Vec<_> = self.awake().filter(|it| it.waits).map(|it| (it.id, it.from)).collect();
+        for (id, of) in wait {
+            self.show(Show::Box(id));
+            of.into_iter().for_each(|of| self.show(Show::Thing(of)));
+        }
+    }
+
     pub(crate) fn places_came(&mut self, id: ThingId, got: Result<Got, No>) {
-        if let (Ok(Got::Places(all)), Some(it)) = (got, self.goes_to.get_mut(&id)) {
+        if self.thing(id).is_some_and(|it| it.waits) {
+            if let Ok(Got::Places(all)) = got {
+                self.rooms_came(id, all);
+            }
+        } else if let (Ok(Got::Places(all)), Some(it)) = (got, self.goes_to.get_mut(&id)) {
             it.1 = Some(all);
             self.show(Show::Box(id));
             // Its card there has the same press.
@@ -278,9 +440,11 @@ impl Desk {
         for id in std::mem::take(&mut self.leads) {
             let Some(it) = self.thing(id) else { continue };
             let Some(to) = self.at_last(it).map(|it| it.id) else {
-                let waits = it.from.and_then(|of| self.slips.get(&of.0)).is_some_and(|it| {
-                    it.acts.iter().any(|it| it.no.is_none() && matches!(it.act, Act::GoOn { thing, .. } if thing == id))
-                });
+                let goes = |it: &Act| match it {
+                    Act::GoOn { thing, .. } | Act::StartNow { thing, at: Some(_) } => *thing == id,
+                    _ => false,
+                };
+                let waits = it.from.is_some_and(|of| self.is_on_its_way(of, goes));
                 if waits || it.relay.to.is_some() {
                     self.leads.push(id);
                 }

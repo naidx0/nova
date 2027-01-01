@@ -7,7 +7,7 @@ use stencil_ui::NodeId;
 const BOAT: &str = "The boat for the week in May";
 
 /// The room under the last line of the list, where nothing is.
-fn empty_place(s: &mut Screen) -> (f32, f32) {
+pub fn empty_place(s: &mut Screen) -> (f32, f32) {
     let [x, top, w, high] = left_of(s);
     let at = (x + w / 2.0, under_all(s) + 120.0);
     assert!(at.1 < top + high - 60.0, "there is no empty place: {at:?}");
@@ -34,13 +34,20 @@ fn over_a_session(s: &mut Screen) -> ThingId {
     thing_of(s, line)
 }
 
-/// Another window began a session. Nobody draws that one any more after this, so its message has to be out before.
+/// Another window began a session. While a hand is over the list that waits (decided 88), and a pin does not. Nobody draws
+/// that window any more after this, so its messages have to be out before.
 fn another_comes(s: &mut Screen) {
     let mut other = s.beside();
     other.until("the engine", |s| s.window.nova.desk.nova().is_some());
     other.press("#new-tab");
     other.say("say The till is near");
     other.until("its answer", |s| s.says(".answer").contains("The till is near"));
+    let new = other.window.nova.here().unwrap();
+    s.until("it is known", |s| s.window.nova.desk.entry(new).is_some());
+    s.run(100.0);
+    assert_eq!(s.all(".session").len(), 1, "it waits: {}", s.says(".left"));
+    other.window.nova.act(|d| d.pin(new, true));
+    other.goes_out();
     s.until("it is in the list", |s| s.all(".session").len() == 2);
 }
 

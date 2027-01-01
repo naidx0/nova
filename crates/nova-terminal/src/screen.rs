@@ -303,6 +303,13 @@ impl Screen {
         self.term.grid_mut().truncate();
     }
 
+    /// So many bytes it has in memory: what stands on it, and what has left it.
+    pub fn holds(&self) -> usize {
+        let grid = self.term.grid();
+        let rows = grid.total_lines() * grid.columns();
+        rows * size_of::<alacritty_terminal::term::cell::Cell>() + self.history.holds()
+    }
+
     /// Whether `presses` has something to do.
     pub fn is_loose(&self) -> bool {
         self.history.is_loose()

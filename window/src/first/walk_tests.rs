@@ -275,9 +275,9 @@ fn walk_of_those_who_have_an_agent_already() {
     // Something else.
     let mut s = place.screen(&[]);
     s.press(".minute-else");
-    s.until("the list of agents", |s| !s.all(".plugs").is_empty());
+    s.until("the list of agents", |s| !s.all(".shop").is_empty());
     s.run(500.0);
-    told += &format!("something else: {}\n", s.says(".plugs").replace('\n', " / "));
+    told += &format!("something else: {}\n", s.says(".shop").replace('\n', " / "));
     shows(&mut s, "7-something-else");
     s.key(Key::Escape, Default::default());
     keeps("walk-there.txt", &told);

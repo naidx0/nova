@@ -57,6 +57,119 @@ fn what_waits_is_said_in_its_order() {
     assert_eq!(order.last().map(String::as_str), Some("nova 4711"), "{order:?}");
 }
 
+/// What Nova hears of words, without what else a hand did.
+fn of_words(does: &str) -> String {
+    order("", &format!("tells(); {does}")).into_iter().filter(|it| it != "typed did").collect::<Vec<_>>().join("|")
+}
+
+/// Only a page in which nothing was typed is put away, so Nova hears of the first letter, and when a hand took all of it out.
+#[test]
+fn nova_knows_whether_words_of_a_hand_stand_there() {
+    let writes = r#"name.value = "x"; happens("input", name);"#;
+    let empties = r#"name.value = ""; happens("input", name);"#;
+    let also = r#"key(paper, "a");"#;
+    for (how, does, told) in [
+        ("a letter, and another", format!("{writes}{writes}"), "typed here"),
+        ("taken out by hand", format!("{writes}{empties}"), "typed here|typed none"),
+        ("and written again", format!("{writes}{empties}{writes}"), "typed here|typed none|typed here"),
+        ("another place still has some", format!("{writes}{also}{empties}"), "typed here"),
+        ("emptied by the site", format!(r#"{writes} name.value = ""; passes(9000);"#), "typed here"),
+        ("in a frame", format!("globalThis.top = {{}}; {writes}{empties}"), "typed inside"),
+    ] {
+        assert_eq!(of_words(&does), told, "{how}");
+    }
+}
+
+/// What cannot be seen from outside is taken for written, and a picture is no word.
+#[test]
+fn what_nobody_can_look_into_counts_as_written() {
+    let host = r#"const host = element({ localName: "x-field" }); delete host.value;"#;
+    for (how, does, told) in [
+        ("a part that is closed", format!(r#"{host} happens("input", host);"#), "typed here"),
+        ("a picture alone", r#"paper.querySelector = () => ({}); happens("input", paper);"#.into(), "typed here"),
+        ("an editor that is empty", r#"paper.querySelector = () => null; happens("input", paper);"#.into(), ""),
+    ] {
+        assert_eq!(of_words(&does), told, "{how}");
+    }
+}
+
+/// One who tried a filter and took it back left nothing there. A site may have changed it by itself before the hand came.
+#[test]
+fn a_choice_counts_only_when_it_is_other_than_the_page_had_it() {
+    let has = r#"const input = { localName: "input" }, box = element({ ...input, type: "checkbox", value: "on", checked: true });
+        const slider = element({ ...input, type: "range", value: "50" }), list = element({ localName: "select", value: "a", options: [{ selected: true }, { selected: false }] });
+        const a = element({ ...input, type: "radio", name: "size", value: "a", checked: true }), b = element({ ...a, value: "b", checked: false });
+        a.form = b.form = { elements: [name, a, b] };
+        const hand = (it, does, at = it) => { happens("pointerdown", at); does(); happens("input", it); };
+        const ticks = () => hand(box, () => box.checked = !box.checked);
+        const slides = (to) => hand(slider, () => slider.value = to);
+        const picks = (n) => hand(list, () => list.options.forEach((it, at) => it.selected = at === n));
+        const takes = (it) => hand(it, () => { a.checked = it === a; b.checked = it === b; });"#;
+    for (how, does, told) in [
+        ("a box", "ticks()", "typed here"),
+        ("a box, and back", "ticks(); ticks()", "typed here|typed none"),
+        ("three times", "ticks(); ticks(); ticks()", "typed here|typed none|typed here"),
+        (
+            "by its words",
+            "hand(box, () => box.checked = false, element({ closest: (it) => it === 'label' ? { control: box } : null })); ticks()",
+            "typed here|typed none",
+        ),
+        (
+            "with the keys",
+            r#"key(box, " "); box.checked = false; happens("input", box); ticks()"#,
+            "typed here|typed none",
+        ),
+        ("a slider", "slides('70')", "typed here"),
+        ("a slider, and back", "slides('70'); slides('50')", "typed here|typed none"),
+        ("a list", "picks(1)", "typed here"),
+        ("a list, and back", "picks(1); picks(0)", "typed here|typed none"),
+        ("one of two", "takes(b)", "typed here"),
+        ("one of two, and back", "takes(b); takes(a)", "typed here|typed none"),
+        ("back, but words stand there", r#"ticks(); name.value = "x"; happens("input", name); ticks()"#, "typed here"),
+        ("changed by nobody knows what", r#"box.checked = false; happens("input", box)"#, "typed here"),
+    ] {
+        assert_eq!(of_words(&format!("{has} {does}")), told, "{how}");
+    }
+}
+
+/// A page that was only read goes after half an hour. Nova hears once of each document that somebody did something in it.
+#[test]
+fn nova_knows_whether_a_hand_did_something_there() {
+    let press = r#"happens("pointerdown", element({ localName: "p" }));"#;
+    for (how, does, told) in [
+        ("a press", press.to_owned(), "did"),
+        ("another one", format!("{press}{press}"), "did"),
+        ("a key", r#"key(element({ localName: "p" }), "j");"#.into(), "did"),
+        ("a film that is stopped", r#"happens("pause", element({ localName: "video", muted: false }));"#.into(), "did"),
+        ("one without sound that begins by itself", r#"happens("play", element({ muted: true }));"#.into(), ""),
+        ("the wheel", r#"happens("wheel", element({}));"#.into(), ""),
+        ("on the way out of the tab", r#"key(paper, "Control"); key(paper, "Tab", { ctrlKey: true });"#.into(), ""),
+        ("by a script", r#"happens("pointerdown", paper, { isTrusted: false });"#.into(), ""),
+    ] {
+        let said = order("", &format!("tells(); {does}"));
+        let did: Vec<_> = said.iter().filter_map(|it| it.strip_prefix("typed ")).filter(|it| *it == "did").collect();
+        assert_eq!(did.join("|"), told, "{how}");
+    }
+}
+
+/// Many an editor takes the key for itself and writes the letter by script. The engine says nothing of an input then.
+#[test]
+fn a_letter_that_the_site_writes_itself_counts_as_typed() {
+    for (how, does, told) in [
+        ("a letter", r#"key(paper, "a")"#, "typed here"),
+        ("one that needs two keys", r#"key(paper, "@", { ctrlKey: true, altKey: true })"#, "typed here"),
+        ("in a field", r#"key(name, "a")"#, "typed here"),
+        ("what was copied", r#"happens("paste", paper)"#, "typed here"),
+        ("copies", r#"key(paper, "c", { ctrlKey: true }); key(paper, "c", { metaKey: true })"#, ""),
+        ("goes down", r#"key(paper, "ArrowDown")"#, ""),
+        ("where nothing is written", r#"key(element({ localName: "p" }), " ")"#, ""),
+        ("on a box to tick", r#"key(element({ localName: "input", type: "checkbox" }), " ")"#, ""),
+        ("by a script", r#"key(paper, "a", { isTrusted: false })"#, ""),
+    ] {
+        assert_eq!(of_words(does), told, "{how}");
+    }
+}
+
 const CARD: &str = "4111111111111111";
 
 /// By what the site calls the field, and a number by itself. Whoever filled it in: a person, a password manager or a site.
@@ -94,6 +207,45 @@ fn a_card_and_a_code_are_hidden_from_an_agent() {
     let does = r#"Object.assign(name, { autocomplete: "cc-number", value: "378282246310005" }); order.push(...nova.secrets().all);"#;
     let said = order("", does);
     assert!(["3782 822463 10005", "3782-822463-10005"].iter().all(|it| said.contains(&(*it).to_owned())), "{said:?}");
+}
+
+/// Also where the site has no name for it that every browser knows.
+#[test]
+fn a_field_for_a_code_that_was_sent_is_told_from_every_other_field() {
+    let asks = |field: &str| {
+        order("", &format!(r#"Object.assign(name, {{ {field} }}); order.push(nova.asksCode());"#)) == ["true"]
+    };
+    for field in [
+        r#"autocomplete: "one-time-code""#,
+        r#"name: "otp""#,
+        r#"placeholder: "Verification code""#,
+        r#"labels: [{ textContent: "Enter the 6-digit code" }]"#,
+        r#"labels: [{ textContent: "Confirmation code" }]"#,
+        r#"placeholder: "Login code""#,
+        r#"labels: [{ textContent: "Code" }]"#,
+        r#"name: "code", labels: [{ textContent: "Enter the code to restore access" }]"#,
+        // So many sites call it, and it is also what stands on the back of a card. Its own mark says which one it is.
+        r#"autocomplete: "one-time-code", labels: [{ textContent: "Security code" }]"#,
+    ] {
+        assert!(asks(field), "{field}");
+    }
+    for field in [
+        r#"name: "user""#,
+        r#"name: "postcode""#,
+        r#"labels: [{ textContent: "Promo code" }]"#,
+        r#"labels: [{ textContent: "Country code" }]"#,
+        r#"name: "code", labels: [{ textContent: "Product code" }]"#,
+        r#"name: "code", placeholder: "Invitation code""#,
+        // Nobody can type into these.
+        r#"type: "checkbox", labels: [{ textContent: "Two-factor authentication" }]"#,
+        r#"type: "radio", name: "otp_method""#,
+        r#"placeholder: "Security code (3 digits)""#,
+        r#"autocomplete: "cc-csc""#,
+        r#"autocomplete: "one-time-code", getClientRects: () => []"#,
+        r#"autocomplete: "one-time-code", disabled: true"#,
+    ] {
+        assert!(!asks(field), "{field}");
+    }
 }
 
 #[test]

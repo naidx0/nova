@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::rc::Rc;
 
-use nova_desk::{LineNote, View};
+use nova_desk::{LineNote, View, Weight, written};
 use nova_model::changes::{
     AskChanges, DoChanges, FileChange, GoesOut, GotChanges, Is, Kept, Line, Look, Part, Span, What,
 };
@@ -28,6 +28,7 @@ use nova_model::{
 };
 use stencil_ui::ScrollBlock;
 
+use crate::lately::STAYS;
 use crate::nova::Nova;
 use pull::Pulled;
 use rows::{Folds, Row, Rows, picked, rows};
@@ -124,6 +125,10 @@ struct Pane {
     /// The same once it is committed. The next look says what goes out.
     sent: Option<Vec<String>>,
     pull: Pulled,
+    /// Since when nobody looks at it, until it let go of what nobody comes back to.
+    left: Option<f64>,
+    /// Lines in sight are not here, and why.
+    lacks: Option<String>,
 }
 
 /// Which of the words is being written, and what they were before.
@@ -145,6 +150,17 @@ impl Pane {
     fn line(&self, file: u32, part: u32, n: u32) -> Option<&Rc<Line>> {
         let (_, part) = self.part(file, part)?;
         self.lines.get(&part.id)?.get(n as usize)?.as_ref()
+    }
+
+    /// Some of those in sight are not here.
+    fn lacks_lines(&self) -> bool {
+        let seen = self.seen.borrow();
+        self.rows.all.iter().take(seen.end).skip(seen.start).any(|row| match *row {
+            Row::Line(f, p, n) => self.line(f, p, n).is_none(),
+            Row::Pair(f, p, a, b) => [a, b].into_iter().flatten().any(|n| self.line(f, p, n).is_none()),
+            Row::More => true,
+            _ => false,
+        })
     }
 
     /// The file and the place of a part, by its id.
@@ -174,6 +190,29 @@ impl Pane {
         self.turn += 1;
     }
 
+    /// Nobody looks at it. Whoever comes back begins at the top: the lines of two pages stay there. The engine has the others,
+    /// and the rows are made again from the files.
+    fn rests(&mut self) {
+        let pages = 2 * self.seen.borrow().len();
+        let mut near = HashMap::new();
+        for row in self.rows.all.iter().take(pages) {
+            let (f, p, lines) = match *row {
+                Row::Line(f, p, n) => (f, p, [Some(n), None]),
+                Row::Pair(f, p, a, b) => (f, p, [a, b]),
+                _ => continue,
+            };
+            let Some((_, part)) = self.part(f, p) else { continue };
+            for n in lines.into_iter().flatten() {
+                let Some(line) = self.line(f, p, n) else { continue };
+                // No longer than it has to be: a part can have 50,000 lines.
+                let all: &mut Vec<_> = near.entry(part.id.clone()).or_default();
+                all.resize(all.len().max(n as usize + 1), None);
+                all[n as usize] = Some(line.clone());
+            }
+        }
+        (self.lines, self.rows) = (near, Rc::default());
+    }
+
     /// Everything that the keys can be for, in reading order, each with its key and whether it was decided.
     fn stops(&self) -> impl Iterator<Item = (String, bool)> {
         stops(self.files(), &self.folds)
@@ -194,6 +233,12 @@ impl Pane {
             Some(file) if file.id == id => file.parts[0].id.clone(),
             _ => id.into(),
         }
+    }
+
+    /// The folder has it, and not only another branch. Under its name stands which.
+    fn is_here(&self, id: &str) -> bool {
+        let of = |f: &&FileChange| f.id == id || f.parts.iter().any(|p| p.id == id);
+        self.files().iter().find(of).is_none_or(|f| f.away.is_none())
     }
 
     /// Everything of a file, or of a part. Of the part with chosen lines only those.
@@ -265,9 +310,10 @@ impl Pane {
     }
 }
 
-/// Nobody has to look at it again.
+/// Nobody has to look at it again, or nothing can be done with it here.
 fn decided(file: &FileChange) -> bool {
     match &file.parts[..] {
+        _ if file.away.is_some() => true,
         [] => file.kept || file.committed,
         parts => parts.iter().all(|p| matches!(p.kept, Kept::All | Kept::Committed)),
     }
@@ -296,6 +342,16 @@ fn row_of(pane: &Pane, id: &str) -> Option<usize> {
     }
     let at = pane.files().iter().position(|f| f.id == id)?;
     pane.rows.heads.get(at).copied()
+}
+
+/// The lines of changes that somebody looked at, and the lists of files they belong to.
+pub fn weighs(nova: &Nova) -> Weight {
+    let panes = || nova.see::<Changes>().panes.values();
+    let lines = || panes().flat_map(|it| it.lines.values().flatten().flatten());
+    let looks = panes().filter_map(|it| it.look.as_deref()).map(written).sum::<usize>();
+    let rows: usize = panes().map(|it| it.rows.all.capacity() * size_of::<rows::Row>()).sum();
+    let bytes = looks + rows + lines().map(|it| size_of::<Line>() + it.text.capacity()).sum::<usize>();
+    Weight { what: "lines of changes", many: lines().count(), bytes }
 }
 
 pub fn page_id(thing: ThingId) -> String {
@@ -425,17 +481,43 @@ pub fn turn(nova: &mut Nova) {
         let before = std::mem::replace(&mut nova.my::<Changes>().shown, shown.clone());
         // Pictures are large. They are made again with the next look.
         for gone in before.iter().filter(|it| !shown.contains(it)) {
-            nova.my::<Changes>().panes.get_mut(gone).into_iter().for_each(|pane| pane.both = both::Boths::default());
+            let left = Some(nova.clock);
+            nova.my::<Changes>()
+                .panes
+                .get_mut(gone)
+                .into_iter()
+                .for_each(|pane| (pane.both, pane.left) = (both::Boths::default(), left));
         }
         for thing in shown.iter().filter(|it| !before.contains(it)) {
             let pane = nova.my::<Changes>().panes.entry(*thing).or_default();
-            pane.pull.fresh = true;
+            (pane.pull.fresh, pane.left) = (true, None);
+            if pane.rows.all.is_empty() && pane.look.is_some() {
+                pane.lay_out();
+            }
             if !pane.looking {
                 look(nova, *thing);
             }
         }
     }
+    let now = nova.clock;
+    let long = |it: &(&ThingId, &Pane)| it.1.left.is_some_and(|at| now > at + STAYS);
+    // Nobody could bring its lines again while its computer is away.
+    let rest = nova.see::<Changes>().panes.iter().filter(long).map(|it| *it.0);
+    for thing in rest.filter(|it| nova.desk.reaches(*it)).collect::<Vec<_>>() {
+        if let Some(pane) = nova.quiet::<Changes>().panes.get_mut(&thing) {
+            pane.left = None;
+            pane.rests();
+        }
+    }
     for thing in &shown {
+        let away = nova.desk.comes_when(*thing);
+        let Some(pane) = nova.see::<Changes>().panes.get(thing) else { continue };
+        let lacks = away.filter(|_| pane.lacks_lines()).map(|why| format!("More lines {why}"));
+        if pane.lacks != lacks
+            && let Some(pane) = nova.my::<Changes>().panes.get_mut(thing)
+        {
+            pane.lacks = lacks;
+        }
         let told = nova.desk.notes(*thing);
         if nova.see::<Changes>().panes.get(thing).is_some_and(|p| p.told_words != told) {
             let told = told.to_vec();
@@ -827,7 +909,8 @@ fn take_lines(pane: &mut Pane, file: u32, from: u32, lines: Vec<Line>) {
     for part in &file.parts {
         let end = start + part.lines;
         if at < end {
-            let known = pane.lines.entry(part.id.clone()).or_insert_with(|| vec![None; part.lines as usize]);
+            let known = pane.lines.entry(part.id.clone()).or_default();
+            known.resize(part.lines as usize, None);
             while at < end {
                 let Some(line) = lines.next() else { return };
                 known[(at - start) as usize] = Some(Rc::new(line));
@@ -899,7 +982,7 @@ pub fn done(nova: &mut Nova, id: ActId, outcome: Outcome) {
 /// Picks a part, a file or the chosen lines for the commit, or no longer, and goes on to the next. It shows at once, before the engine has said so.
 fn keep(nova: &mut Nova, thing: ThingId, id: &str) {
     let Some(pane) = nova.my::<Changes>().panes.get_mut(&thing) else { return };
-    let Some(what) = pane.what(id) else { return };
+    let Some(what) = pane.what(id).filter(|_| pane.is_here(id)) else { return };
     let kept = !pane.stops().any(|(i, done)| i == id && done);
     if what.lines.is_none()
         && let Some(look) = &mut pane.look
@@ -933,7 +1016,7 @@ fn look_span(pane: &Pane) -> Span {
 
 fn drop_it(nova: &mut Nova, thing: ThingId, id: &str) {
     let Some(pane) = nova.my::<Changes>().panes.get_mut(&thing) else { return };
-    let Some(what) = pane.what(id).filter(|_| !pane.goes(id)) else { return };
+    let Some(what) = pane.what(id).filter(|_| !pane.goes(id) && pane.is_here(id)) else { return };
     (pane.some, pane.at) = (None, Some(id.to_owned()));
     let span = look_span(pane);
     act(nova, DoChanges::Drop { thing, span, what });

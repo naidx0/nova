@@ -25,12 +25,14 @@ use crate::nova::Nova;
 use crate::press::{hand, press, rests, soon, taken};
 use crate::start::Icon;
 
+mod picks;
 #[cfg(test)]
 pub mod tests;
 #[cfg(test)]
 pub mod tidied_tests;
 mod yes;
 
+pub use picks::{Group, Pick, Picks};
 pub use yes::{Ask, Writes, Yes};
 
 pub const SHEET: Sheet = sheet!("float.css");
@@ -262,12 +264,26 @@ impl Nova {
         self.small && name == crate::reach::NAME || self.see::<Mine>().0.as_ref().is_some_and(|open| open.name == name)
     }
 
+    /// Something lies over the talk in which somebody may be in the middle of something: the search, a sheet, a question or
+    /// the settings, but not their page with the news of Nova. Connections, too, where one signs in and pastes keys.
+    pub fn is_covered(&self) -> bool {
+        self.desk.over() != Over::Nothing && !crate::control::is_computers(self)
+            || crate::control::connected::in_front(self)
+            || self.see::<Mine>().0.is_some()
+            || self.see::<Top>().0.is_some()
+    }
+
     pub fn is_open_over(&self, name: &str) -> bool {
         self.see::<Top>().0.as_ref().is_some_and(|open| open.name == name)
     }
 
     pub fn is_open_at(&self, name: &str, under: &Under) -> bool {
         self.see::<Mine>().0.as_ref().is_some_and(|open| open.name == name && open.under == *under)
+    }
+
+    /// Neither a sheet nor a menu nor the settings lie over the window.
+    pub fn nothing_is_open(&self) -> bool {
+        self.desk.over() == Over::Nothing && self.see::<Mine>().0.is_none() && self.see::<Top>().0.is_none()
     }
 
     /// The sheet that is open stands in the view of this box.
@@ -410,7 +426,7 @@ fn place(doc: &mut Document, nova: &Nova, under: &Under) -> Option<(AnchorPlacem
         }
         Under::Row { wide, .. } => {
             let node = pressed?;
-            let (at, row) = (doc.rect(node).raw(), doc.closest(node, ".plug-row").unwrap_or(node));
+            let (at, row) = (doc.rect(node).raw(), doc.closest(node, ".plug-row, .shop-is").unwrap_or(node));
             let row = doc.rect(row).raw();
             Anchor::Rect(PxRect::<WindowPx>::new(Rect::new(row.x + row.w - wide * larger, at.y, wide * larger, at.h)))
         }
@@ -435,25 +451,38 @@ fn place(doc: &mut Document, nova: &Nova, under: &Under) -> Option<(AnchorPlacem
         }
         _ => Anchor::Node(pressed?),
     };
+    // What stands above a box leaves the row of tabs in sight, where the panes are as wide as it.
+    let panes = match under {
+        Under::Above { .. } => pressed.and_then(|it| doc.closest(it, ".panes")),
+        _ => None,
+    };
+    let tabs = panes.map_or(0.0, |it| doc.rect(it).raw().y);
+    let within = panes.filter(|it| match under {
+        Under::Above { wide, .. } => doc.rect(*it).raw().w >= (wide + 16.0) * larger,
+        _ => false,
+    });
     let (prefer, gap) = match under {
         Under::Below(_) | Under::Row { .. } => (Side::Below, 4.0),
-        // It gets higher and lower while it is open and never changes its side for that: it takes the one with more room.
+        // It gets higher and lower while it is open and never changes its side for that: it takes the one with more
+        // room. Above that begins under the row of tabs.
         Under::Above { place, .. }
             if doc
                 .get_element_by_id(place)
                 .map(|it| doc.rect(it).raw())
-                .is_some_and(|at| doc.viewport.h - at.y - at.h > at.y) =>
+                .is_some_and(|at| doc.viewport.h - at.y - at.h > at.y - tabs) =>
         {
             (Side::Below, 8.0)
         }
         _ => (Side::Above, 8.0),
     };
-    // What stands above a box leaves the row of tabs in sight, where the panes are as wide as it.
-    let within = match under {
-        Under::Above { wide, .. } => pressed
-            .and_then(|it| doc.closest(it, ".panes"))
-            .filter(|it| doc.rect(*it).raw().w >= (wide + 16.0) * larger),
-        _ => None,
+    // Under a box there are no tabs, and it may go to the edge of the window. What it hangs from reaches up to the other
+    // edge then, so that it does not turn round and lie over the tabs.
+    let (anchor, within) = match anchor {
+        Anchor::Rect(at) if matches!((under, prefer), (Under::Above { .. }, Side::Below)) => {
+            let at = at.raw();
+            (Anchor::Rect(PxRect::<WindowPx>::new(Rect::new(at.x, 0.0, at.w, at.y + at.h))), None)
+        }
+        anchor => (anchor, within),
     };
     Some((
         AnchorPlacement { anchor, prefer, gap: gap * larger, margin: 8.0 * larger },
@@ -530,8 +559,13 @@ impl Float {
             r
         };
         let own = all(doc, ".note button");
-        let pressed: Vec<Rect> =
-            all(doc, PRESSED).into_iter().filter(|it| !own.contains(it)).map(|it| seen(doc, it)).filter(near).collect();
+        // What lies behind the settings is not pressed.
+        let reached = |doc: &Document, it: NodeId| {
+            sheet.is_none() || [".sheet", ".foot"].iter().any(|what| doc.closest(it, what).is_some())
+        };
+        let mut pressed = all(doc, PRESSED);
+        pressed.retain(|it| !own.contains(it) && reached(doc, *it));
+        let pressed: Vec<Rect> = pressed.into_iter().map(|it| seen(doc, it)).filter(near).collect();
         // How much it lies over, and then how much it nearly touches.
         let covers = |top: f32| {
             let all = |around: f32| {
@@ -584,6 +618,8 @@ impl Float {
         let node = doc.create(Tag::Div);
         doc.add_class(node, "sheet");
         doc.add_class(node, "glass");
+        // One reads whole lists there, as in Settings: "too transparent to read anything" (decided 88).
+        doc.toggle_class(node, "deep", matches!(open.name, crate::left::OVER | nova_desk::words::SETTLED));
         // Its glass lies in it by itself: `.foot-glass`.
         doc.toggle_class(node, "foot-holds", open.name == crate::foot::ACTIVITY);
         doc.set_attr(node, "role", "dialog");

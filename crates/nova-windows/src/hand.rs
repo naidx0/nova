@@ -25,7 +25,22 @@ const LOOKS: Duration = Duration::from_millis(500);
 
 type Still<'a> = Box<dyn Fn(bool) -> Step<()> + 'a>;
 
-const HELPERS: &str = "look press type choose menu key scroll waitFor read picture mouse yourTurn warn pause";
+/// Where something is done, counted from the corner of the window.
+struct Target<'a> {
+    /// Empty for a place in a picture.
+    name: String,
+    at: (i32, i32),
+    /// Whether what was meant is still there.
+    still: Still<'a>,
+}
+
+impl Target<'_> {
+    fn said<'b>(&'b self, place: &'b str) -> &'b str {
+        if self.name.is_empty() { place } else { &self.name }
+    }
+}
+
+const HELPERS: &str = "look press type choose menu key drag scroll waitFor read picture mouse yourTurn warn pause";
 
 struct Hand<R> {
     line: Line,
@@ -72,7 +87,7 @@ pub fn work<R: Reach + 'static>(line: Line, reach: R, title: String, program: St
         Want::Run { program } => {
             let breath = line.clone();
             let act = move |name: &str, args: &[Value]| {
-                let changes = matches!(name, "press" | "type" | "choose" | "menu" | "key" | "mouse");
+                let changes = matches!(name, "press" | "type" | "choose" | "menu" | "key" | "drag" | "mouse");
                 if changes {
                     hand.line.note(|board| board.did.begins(name, args));
                 }
@@ -194,9 +209,48 @@ impl<R: Reach> Hand<R> {
                 }
                 self.reach.menu(&path)?;
             }
+            "key" if text(0).trim().len() > 1 && text(0).contains('+') => {
+                let (key, shift) = words::held(&text(0))?;
+                let part = if arg(1).is_null() { None } else { Some(self.find(arg(1), |_| ("Presses", text(0)))?) };
+                match &part {
+                    Some(part) => self.comes_to(part, "Presses", &text(0))?,
+                    None => self.step("Presses", &text(0)),
+                }
+                // Mail and chats send with the first. The others delete a file or a message, and only words in a field.
+                let last = match &*key {
+                    "Enter" | "d" => true,
+                    "Delete" | "Backspace" => !part.as_ref().is_some_and(|p| p.field),
+                    _ => false,
+                };
+                if last {
+                    let parts = if key == "Enter" { self.seen(false)? } else { vec![] };
+                    let button = parts.iter().find(|p| p.seen && is_last(p));
+                    let what = button.map_or("what is chosen".into(), Part::name_or_role);
+                    let (with, key) = (if shift { "Shift+" } else { "" }, words::upper(&key));
+                    self.warns(format!("press {}+{with}{key}, which sends or deletes {what}", words::HELD))?;
+                }
+                self.reach.held_key(part.as_ref(), &key, shift)?;
+            }
+            "drag" => {
+                if arg(0).is_null() || arg(1).is_null() {
+                    return Err("Say what to drag and where to: drag(\"Card\", \"Done\").".into());
+                }
+                let from = self.target(arg(0), "Drags")?;
+                let to = self.target(arg(1), "Drags")?;
+                self.step("Drags", &from.name);
+                if words::is_final(&to.name) || words::is_bin(&to.name) {
+                    self.warns(format!(
+                        "drag {} to \"{}\"",
+                        from.said("a thing"),
+                        words::short(to.name.trim_matches('"'))
+                    ))?;
+                }
+                let still = |over| (from.still)(over).and_then(|()| (to.still)(over));
+                self.reach.drag(from.at, to.at, &still)?;
+            }
             "key" => {
                 if text(0).chars().count() != 1 && !KEYS.split(' ').any(|it| it == text(0)) {
-                    let words = "cannot be pressed in the background. Say Enter, Tab, Escape, F2, ArrowDown, PageDown or one letter, or \
+                    let words = "cannot be pressed in the background. Say Enter, Tab, Escape, F2, ArrowDown, PageDown or one letter, some of them with Ctrl or Cmd, or \
                                  use menu(\"File > Save\")";
                     return Err(No::Why(format!("\"{}\" {words}.", text(0))));
                 }
@@ -471,24 +525,28 @@ impl<R: Reach> Hand<R> {
         Ok((at, Box::new(still)))
     }
 
+    /// A thing in sight, or a place in the last picture.
+    fn target(&self, what: &Value, how: &'static str) -> Step<Target<'_>> {
+        if what["x"].is_number() {
+            let (at, still) = self.place(what)?;
+            return Ok(Target { name: String::new(), at, still });
+        }
+        let part = self.find(what, named(how))?;
+        if !part.seen || !part.room.any() {
+            return Err(part.no("is out of sight. Scroll to it first."));
+        }
+        self.goes(&part, how, &part.short_name());
+        let ((x, y), corner) = (part.room.middle(), self.reach.corner());
+        let place = part.room.moved(-corner.0, -corner.1);
+        let name = part.name_or_role();
+        let still = Box::new(move |_| self.is_still_there(&part, place));
+        Ok(Target { name, at: (x - corner.0, y - corner.1), still })
+    }
+
     /// The one thing that is not done in the background, so each time it is the person who says yes.
     fn mouse(&self, what: &Value, how: Press) -> Step<()> {
-        let (words, at, still): (_, _, Still) = if what["x"].is_number() {
-            let (at, still) = self.place(what)?;
-            ("to press the place it means".to_owned(), at, still)
-        } else {
-            let part = self.find(what, named("Presses"))?;
-            if !part.seen {
-                return Err(part.no("is out of sight. Scroll to it first."));
-            }
-            self.goes(&part, "Presses", &part.short_name());
-            let (x, y) = part.room.middle();
-            let corner = self.reach.corner();
-            let words = format!("to press {}", part.name_or_role());
-            let place = part.room.moved(-corner.0, -corner.1);
-            let still = move |_| self.is_still_there(&part, place);
-            (words, (x - corner.0, y - corner.1), Box::new(still))
-        };
+        let to = self.target(what, "Presses")?;
+        let words = format!("to press {}", to.said("the place it means"));
         self.line.shared.note(|board| (board.mouse, board.asks_mouse) = (None, Some(words.clone())));
         self.line.shared.acts(|act| (act.how, act.what) = ("Needs your mouse", String::new()));
         self.line.shared.tell(News::Mouse(Some(words)));
@@ -498,7 +556,7 @@ impl<R: Reach> Hand<R> {
         self.line.shared.tell(News::Mouse(None));
         match yes? {
             // They may have thought for a while. The yes was for what they saw then.
-            Some(true) => self.reach.mouse(at, how, &*still),
+            Some(true) => self.reach.mouse(to.at, how, &*to.still),
             Some(false) => Err("The person said no to this press with their mouse. Find another way, or ask.".into()),
             None => Err("The person did not answer. Nothing was pressed. Go on without it, or ask them.".into()),
         }

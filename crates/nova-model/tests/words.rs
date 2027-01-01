@@ -537,6 +537,11 @@ fn what_one_presses_is_known_by_its_name_in_a_list() {
     assert_eq!(line("```choice\n*Loft \\| new | \u{20ac}320\nBarn | \u{20ac}180\n```"), "Loft | new");
     assert_eq!(line("```numbers\n\nOrders | 14 | 9, 12, 14\n```\nMore."), "Orders");
     assert_eq!(line("```steps\ndone Photos | 3.1 GB\nnow: Prices\n```"), "Photos");
+    assert_eq!(line("```chart\ntitle Where the money goes\nFood | Guests * 45\n```"), "Where the money goes");
+    assert_eq!(
+        line("```numbers\nWith {guests | 10 to 60, *24} it is {Together | guests * 45}.\n```"),
+        "With guests it is Together."
+    );
     assert_eq!(line("```choice\ntitle Loft | Barn?\n*Loft\nBarn\n```"), "Loft | Barn?");
     let all =
         "Two things first.\n\n```ask\ntitle Before I begin\nWhen? | a day\nWho pays? | *We, You\n```\n\nThen I go on.";
@@ -565,7 +570,7 @@ fn a_job_reads_in_both_directions() {
     let down =
         serde_json::to_value(Down::Jobs(vec![Job { state: JobState::Stopped, settled: true, ..it.clone() }])).unwrap();
     assert_eq!((&down["jobs"][0]["state"], &down["jobs"][0]["settled"]), (&json!("stopped"), &json!(true)));
-    let act = serde_json::to_value(Act::Job { thing: it.thing, job: it.id, on: true }).unwrap();
+    let act = serde_json::to_value(Act::Job { thing: it.thing, job: it.id, on: true, since: None }).unwrap();
     assert_eq!(act, json!({"job": {"thing": it.thing, "job": it.id, "on": true}}));
 }
 
@@ -582,5 +587,12 @@ fn a_helper_that_waits_reads_in_both_directions() {
     let waits = Thing { waits: true, part: Some("Read the pages".into()), did: Some(7), ..new };
     let said = serde_json::to_value(&waits).unwrap();
     assert_eq!((&said["waits"], &said["part"], &said["did"]), (&true.into(), &"Read the pages".into(), &7.into()));
-    assert_eq!(serde_json::from_value::<Thing>(said).unwrap(), waits);
+    assert_eq!(serde_json::from_value::<Thing>(said.clone()).unwrap(), waits);
+    let lacks = |word: &str| {
+        let mut said = said.clone();
+        said["lacks"] = word.into();
+        serde_json::from_value::<Thing>(said).unwrap().lacks
+    };
+    assert_eq!([lacks("memory"), lacks("processor")], [Some(Lacks::Memory), Some(Lacks::Processor)]);
+    assert_eq!(lacks("something newer"), Some(Lacks::Room));
 }

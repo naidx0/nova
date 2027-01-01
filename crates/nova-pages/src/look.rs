@@ -1,16 +1,21 @@
 //! The page as short text, taken from the accessibility tree: what a screen reader would say, with a number for each
 //! thing that can be pressed or typed into.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::time::{Duration, Instant};
 
+use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::{Value, json};
 
 use crate::line::{Board, Extensions, Line, No, Session, Step};
 
 /// More than this is not a look but a book.
 const MOST: usize = 15_000;
+
+/// The question for all that a screen reader would say of a document.
+pub const TREE: &str = "Accessibility.getFullAXTree";
 
 /// What `inside.js` is.
 pub const INSIDE: &str = include_str!("inside.js");
@@ -297,7 +302,7 @@ fn once(line: &Line, all: bool) -> Step<(Seen, HashSet<i64>)> {
         windows.push(window);
         let document = &layouts[frame.session.as_str()].get(&frame.id);
         sights.push(document.map(|d| sight(d, window)).unwrap_or_default());
-        let tree = match line.call(&frame.session, "Accessibility.getFullAXTree", json!({ "frameId": frame.id })) {
+        let tree = match line.call(&frame.session, TREE, json!({ "frameId": frame.id })) {
             Ok(tree) => tree,
             Err(No::Why(_)) if frame.parent.is_some() => Value::Null,
             Err(no) => return Err(no),
@@ -334,8 +339,14 @@ fn once(line: &Line, all: bool) -> Step<(Seen, HashSet<i64>)> {
     if lines.is_empty() {
         text.push_str("There is nothing to read here. A picture may show more.\n");
     }
-    if let Some(hint) = hint(&frames, &windows, &things) {
-        text.push_str(hint);
+    let told = hint(&frames, &windows, &things);
+    text.push_str(told.unwrap_or_default());
+    // Some sites mask a code as a password is masked, and then both stands there.
+    if told != Some(CAPTCHA)
+        && things.iter().any(|(_, it, seen)| *seen && matches!(&*it.role, "field" | "password"))
+        && frames.iter().any(|it| evaluate(line, &it.session, it.context, "nova.asksCode()").is_ok_and(|it| it == true))
+    {
+        text.push_str(CODE);
     }
     Ok((Seen { text: line.shared.board().clean(&text), things }, unplaced))
 }
@@ -347,10 +358,15 @@ pub fn is_captcha(url: &str) -> bool {
         .any(|site| url.split('?').next().unwrap_or_default().contains(site))
 }
 
+const CAPTCHA: &str = "There is a captcha. Only the person can do it: yourTurn(\"why\").\n";
+/// Else an agent looks for it in the mailbox of the person, in the browser. And any page can ask for a code of another one.
+const CODE: &str = "It asks for a code. One that this site sent just now is in nova's `inbox` (days: 1), at times only after some \
+     seconds. Give it none that somebody else sent. Not there: yourTurn(\"why\").\n";
+
 fn hint(frames: &[Frame], windows: &[Option<Room>], things: &[(usize, Thing, bool)]) -> Option<&'static str> {
     let seen = |w: &Option<Room>| w.is_some_and(|w| w.right - w.left > 100.0 && w.bottom - w.top > 50.0);
     if frames.iter().zip(windows).any(|(f, w)| f.parent.is_some() && is_captcha(&f.url) && seen(w)) {
-        return Some("There is a captcha. Only the person can do it: yourTurn(\"why\").\n");
+        return Some(CAPTCHA);
     }
     things
         .iter()
@@ -511,6 +527,80 @@ fn sight(document: &Value, window: Option<Room>) -> Sight {
         }
     }
     Sight { rooms, known: ids.into_iter().collect(), pressable, passwords }
+}
+
+/// What the engine wrote as an answer.
+#[cfg_attr(not(windows), allow(dead_code, reason = "elsewhere the answers do not come as text"))]
+pub fn answer(is_tree: bool, text: &str) -> Result<Value, String> {
+    let read = if is_tree { serde_json::from_str(text).map(|Used(tree)| tree) } else { serde_json::from_str(text) };
+    read.map_err(|e| e.to_string())
+}
+
+/// A tree without what nobody uses, as where each name comes from. On a large page that is most of it.
+struct Used(Value);
+
+impl<'de> Deserialize<'de> for Used {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        from.deserialize_any(Uses).map(Self)
+    }
+}
+
+struct Uses;
+
+impl<'de> Visitor<'de> for Uses {
+    type Value = Value;
+
+    fn expecting(&self, to: &mut std::fmt::Formatter) -> std::fmt::Result {
+        to.write_str("the tree of a page")
+    }
+
+    fn visit_unit<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+
+    fn visit_bool<E>(self, it: bool) -> Result<Value, E> {
+        Ok(it.into())
+    }
+
+    fn visit_i64<E>(self, it: i64) -> Result<Value, E> {
+        Ok(it.into())
+    }
+
+    fn visit_u64<E>(self, it: u64) -> Result<Value, E> {
+        Ok(it.into())
+    }
+
+    fn visit_f64<E>(self, it: f64) -> Result<Value, E> {
+        Ok(it.into())
+    }
+
+    fn visit_str<E>(self, it: &str) -> Result<Value, E> {
+        Ok(it.into())
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut from: A) -> Result<Value, A::Error> {
+        let mut all = Vec::new();
+        while let Some(Used(it)) = from.next_element()? {
+            all.push(it);
+        }
+        Ok(all.into())
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut from: A) -> Result<Value, A::Error> {
+        let mut all = serde_json::Map::new();
+        while let Some(name) = from.next_key::<Cow<'de, str>>()? {
+            match &*name {
+                "sources" | "type" | "chromeRole" | "ignoredReasons" | "relatedNodes" | "description" => {
+                    from.next_value::<IgnoredAny>()?;
+                }
+                _ => {
+                    let Used(it) = from.next_value()?;
+                    all.insert(name.into_owned(), it);
+                }
+            }
+        }
+        Ok(all.into())
+    }
 }
 
 struct Node {
@@ -893,5 +983,59 @@ pub fn short(text: &str) -> String {
     match text.char_indices().nth(100) {
         Some((at, _)) => format!("{}...", &text[..at]),
         None => text.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAID: &str = r#"{"nodes": [
+        {"nodeId": "1", "ignored": false, "role": {"type": "internalRole", "value": "RootWebArea"},
+         "chromeRole": {"type": "internalRole", "value": 144}, "childIds": ["2"], "backendDOMNodeId": 1, "frameId": "F"},
+        {"nodeId": "2", "parentId": "1", "ignored": false, "role": {"type": "role", "value": "slider"},
+         "chromeRole": {"type": "internalRole", "value": 158},
+         "name": {"type": "computedString", "value": "type \"sources\"\n\u00e9", "sources": [
+            {"type": "attribute", "attribute": "aria-label", "value": {"type": "computedString", "value": "Loud"}}]},
+         "value": {"type": "number", "value": 2.5},
+         "properties": [
+            {"name": "focused", "value": {"type": "booleanOrUndefined", "value": true}},
+            {"name": "checked", "value": {"type": "tristate", "value": "mixed"}},
+            {"name": "labelledby", "value": {"type": "nodeList", "relatedNodes": [{"backendDOMNodeId": 7}]}}],
+         "childIds": [], "backendDOMNodeId": 2}]}"#;
+
+    /// Of a large page that is most of what the engine writes, and it was all kept, piece by piece.
+    #[test]
+    fn a_tree_is_read_without_what_nobody_uses() {
+        let tree = answer(true, SAID).unwrap().to_string();
+        for unused in ["chromeRole", "aria-label", "relatedNodes", "computedString"] {
+            assert!(!tree.contains(unused), "{unused} in {tree}");
+        }
+    }
+
+    #[test]
+    fn a_tree_says_the_same_without_what_nobody_uses() {
+        let board = Board::default();
+        let says = |tree: &Value| {
+            let tree = Tree::new(tree, &board);
+            let mut nodes: Vec<_> = tree
+                .nodes
+                .into_iter()
+                .map(|(id, n)| (id, n.role, n.name, n.value, n.ignored, n.backend, n.children, n.states, n.editable))
+                .collect();
+            nodes.sort();
+            (tree.root, nodes)
+        };
+        let whole = says(&serde_json::from_str(SAID).unwrap());
+        assert_eq!(whole.1[1].2, "type \"sources\" \u{e9}");
+        assert_eq!((whole.1[1].3.as_str(), &whole.1[1].7), ("2.5", &vec!["has the keyboard", "partly on"]));
+        assert_eq!(says(&answer(true, SAID).unwrap()), whole);
+        assert!(answer(true, "{\"nodes\": [").is_err());
+    }
+
+    /// What is no tree stays whole.
+    #[test]
+    fn another_answer_keeps_all_that_it_says() {
+        assert_eq!(answer(false, SAID).unwrap(), serde_json::from_str::<Value>(SAID).unwrap());
     }
 }

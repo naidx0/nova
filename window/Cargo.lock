@@ -3715,7 +3715,7 @@ dependencies = [
 
 [[package]]
 name = "nova-agents"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3734,16 +3734,17 @@ dependencies = [
 
 [[package]]
 name = "nova-brain"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "nova-model",
  "rusqlite",
+ "serde",
  "serde_json",
 ]
 
 [[package]]
 name = "nova-call"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "base64 0.22.1",
  "nova-link",
@@ -3756,7 +3757,7 @@ dependencies = [
 
 [[package]]
 name = "nova-changes"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "chrono",
  "nova-first",
@@ -3771,7 +3772,7 @@ dependencies = [
 
 [[package]]
 name = "nova-chrome"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "nova-first",
  "nova-link",
@@ -3783,7 +3784,7 @@ dependencies = [
 
 [[package]]
 name = "nova-desk"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "base64 0.22.1",
  "nova-model",
@@ -3794,7 +3795,7 @@ dependencies = [
 
 [[package]]
 name = "nova-first"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "libc",
  "objc2",
@@ -3804,7 +3805,7 @@ dependencies = [
 
 [[package]]
 name = "nova-host"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3839,7 +3840,7 @@ dependencies = [
 
 [[package]]
 name = "nova-keys"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -3860,7 +3861,7 @@ dependencies = [
 
 [[package]]
 name = "nova-link"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "bytes",
  "n0-future",
@@ -3874,7 +3875,7 @@ dependencies = [
 
 [[package]]
 name = "nova-mcp"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -3895,7 +3896,7 @@ dependencies = [
 
 [[package]]
 name = "nova-model"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "serde",
  "serde_json",
@@ -3904,12 +3905,15 @@ dependencies = [
 
 [[package]]
 name = "nova-pages"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
+ "aes",
  "base64 0.22.1",
  "block2",
+ "cbc",
  "dispatch2",
  "flate2",
+ "hmac",
  "libc",
  "nova-first",
  "nova-keys",
@@ -3924,6 +3928,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha1",
  "sha2",
  "uuid",
  "webview2-com",
@@ -3933,7 +3938,7 @@ dependencies = [
 
 [[package]]
 name = "nova-program"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "rquickjs",
  "serde_json",
@@ -3941,7 +3946,7 @@ dependencies = [
 
 [[package]]
 name = "nova-road"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "iroh",
  "js-sys",
@@ -3968,7 +3973,7 @@ dependencies = [
 
 [[package]]
 name = "nova-setup"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "ed25519-dalek",
  "nova-first",
@@ -3984,7 +3989,7 @@ dependencies = [
 
 [[package]]
 name = "nova-small"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "image-webp",
  "png",
@@ -3993,7 +3998,7 @@ dependencies = [
 
 [[package]]
 name = "nova-store"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "nova-model",
  "rusqlite",
@@ -4004,7 +4009,7 @@ dependencies = [
 
 [[package]]
 name = "nova-terminal"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "alacritty_terminal",
  "flate2",
@@ -4017,7 +4022,7 @@ dependencies = [
 
 [[package]]
 name = "nova-window"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -4044,6 +4049,7 @@ dependencies = [
  "serde",
  "serde_json",
  "stencil-canvas",
+ "stencil-diagram-view",
  "stencil-effects",
  "stencil-harness",
  "stencil-highlight",
@@ -4073,7 +4079,7 @@ dependencies = [
 
 [[package]]
 name = "nova-windows"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "base64 0.22.1",
  "block2",
@@ -6231,7 +6237,6 @@ dependencies = [
 [[package]]
 name = "stencil-diagram-view"
 version = "0.1.0"
-source = "git+https://github.com/stencil-hq/tern?rev=b95936d4132c6ff8bd33cd3e0d81c36a9e714685#b95936d4132c6ff8bd33cd3e0d81c36a9e714685"
 dependencies = [
  "flume",
  "parking_lot",

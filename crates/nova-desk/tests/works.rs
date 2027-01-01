@@ -241,7 +241,6 @@ type Case = (Where, Option<usize>, Option<&'static str>);
 /// The press that signs in or brings it here, where it is signed out or not here at all.
 fn brings(kind: Kind, here: Set) -> Option<&'static str> {
     match (kind, here) {
-        (Kind::Agent("opencode"), Missing) => Some("Get it here"),
         (Kind::Agent(_), Missing) => Some("Install here"),
         // It takes the plans of others, so one says which.
         (Kind::Agent("omp"), SignedOut) => Some("Choose"),
@@ -772,11 +771,10 @@ fn each_agent_that_one_can_sign_in_to_with_one_press_is_missing() {
             two.set(DESK, Kind::Agent(name), there);
             two.rest();
             let label = nova_desk::known::label(name).unwrap().to_owned();
-            // OMP asks first which plan it is to use, and nothing brings OpenCode here.
+            // OMP asks first which plan it is to use.
             let one = match (name, here) {
                 ("omp", _) => None,
                 (_, SignedOut) => Some((label, false)),
-                ("opencode", _) => None,
                 (_, Missing) if there == Good => Some((label, true)),
                 _ => None,
             };
@@ -910,4 +908,18 @@ fn one_that_is_wanted_is_found_again_after_it_came() {
     two.set(MAC, Kind::Agent("codex"), Good);
     two.asks_again("codex");
     assert!(works::is_in(&two.app.desk, &want));
+}
+
+/// 93: with one computer, too, one press signs in to all that ran out. There is still nothing to sum up.
+#[test]
+fn one_computer_alone_knows_what_one_press_can_sign_in_to() {
+    let mut alone = Two::new(&["Mac"]);
+    alone.set(MAC, Kind::Agent("grok"), SignedOut);
+    alone.set(MAC, Kind::Agent("codex"), Good);
+    alone.set(MAC, Kind::Service, SignedOut);
+    alone.rest();
+    let lacks = alone.list.lacks(&alone.app.desk);
+    assert_eq!(lacks.len(), 2, "{lacks:?}");
+    assert!(lacks.iter().all(|it| !it.comes), "nothing is installed that nobody asked for");
+    assert_eq!(alone.list.sum(&alone.app.desk), None);
 }

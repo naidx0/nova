@@ -112,7 +112,20 @@ impl Desk {
         if let Some(pick) = self
             .pick_of(thing)
             .filter(|_| self.thing(thing).is_some_and(|it| it.limit.is_some()) || self.no_plan_at(thing).is_some())
+            && self.starts_here(thing)
         {
+            self.act(thing.0, Act::Switch { thing, pick });
+            self.show(Show::Box(thing));
+        }
+    }
+
+    /// The person gave what stands at a limit to another agent: it goes there at once, with the talk.
+    pub fn gives_to(&mut self, thing: ThingId, pick: Pick) {
+        if self.thing(thing).is_some_and(|it| it.limit.is_some()) && self.only_now(thing) {
+            let slip = self.slip(thing);
+            slip.pick = None;
+            slip.picked = false;
+            self.has_used(thing, &pick);
             self.act(thing.0, Act::Switch { thing, pick });
             self.show(Show::Box(thing));
         }

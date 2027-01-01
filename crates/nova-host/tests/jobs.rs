@@ -300,13 +300,13 @@ async fn a_server_in_a_terminal_of_the_session_goes_with_it_and_any_other_termin
     let own: Vec<_> =
         own.into_iter().filter(|it| it.0.is_some() || it.1.is_some_and(|port| ours.contains(&port))).collect();
     assert_eq!(own, [(Some(made[1]), Some(mine.port()))], "that of the session is among its jobs");
-    let stops = |thing: ThingId| Act::Job { thing, job: JobId(thing.0), on: false };
+    let stops = |thing: ThingId| Act::Job { thing, job: JobId(thing.0), on: false, since: None };
     assert_eq!(p.w.no(stops(ThingId::new())).await, NoCode::Late, "no such terminal");
     // I stop it by itself, and start it again in the same terminal.
-    p.w.ok(Act::Job { thing: one, job: job.id, on: false }).await;
+    p.w.ok(Act::Job { thing: one, job: job.id, on: false, since: None }).await;
     p.w.until("stopped", |w| w.jobs.iter().any(|it| it.state == JobState::Stopped && !it.settled) && !till.open())
         .await;
-    p.w.ok(Act::Job { thing: one, job: job.id, on: true }).await;
+    p.w.ok(Act::Job { thing: one, job: job.id, on: true, since: None }).await;
     p.w.until("runs", |w| on(w, one) == [till.port()]).await;
     assert_eq!((p.w.jobs[0].id, p.w.jobs[0].terminal), (job.id, Some(made[0])));
     p.settle(one, true).await;
@@ -316,7 +316,32 @@ async fn a_server_in_a_terminal_of_the_session_goes_with_it_and_any_other_termin
     p.w.ok(stops(made[1])).await;
     p.w.until("it is gone", |_| !mine.open()).await;
     // One that nobody knows.
-    assert_eq!(p.w.no(Act::Job { thing: one, job: JobId::new(), on: false }).await, NoCode::Late);
+    assert_eq!(p.w.no(Act::Job { thing: one, job: JobId::new(), on: false, since: None }).await, NoCode::Late);
+}
+
+/// The press waited for the line, and meanwhile somebody stopped that server and started it again at another window.
+#[tokio::test]
+async fn a_stop_for_a_server_leaves_the_one_that_began_since() {
+    let mut p = Place::new().await;
+    let till = p.site("till");
+    let one = p.session("Till").await;
+    p.leaves(one, &till).await;
+    p.w.until("it runs", |w| on(w, one) == [till.port()] && w.jobs.len() == 1).await;
+    let job = p.w.jobs[0].clone();
+    let stop = |job: &Job| Act::Job { thing: one, job: job.id, on: false, since: Some(job.since) };
+    // The clock of a computer can be put right by a moment, and it is the same server for that.
+    p.w.wait(2_500).await;
+    p.w.ok(stop(&Job { since: job.since - 900, ..job.clone() })).await;
+    p.w.until("stopped", |w| w.jobs.iter().any(|it| it.state == JobState::Stopped) && !till.open()).await;
+    p.w.ok(Act::Job { thing: one, job: job.id, on: true, since: None }).await;
+    p.w.until("runs again", |w| on(w, one) == [till.port()]).await;
+    let Outcome::No(no) = p.w.act(stop(&job)).await else { panic!("it stopped the new one") };
+    assert_eq!((no.code, &*no.words), (NoCode::Late, "This was started again since then, so it goes on."));
+    p.w.wait(500).await;
+    assert!(till.open());
+    let now = p.w.jobs[0].clone();
+    p.w.ok(stop(&now)).await;
+    p.w.until("that one stops", |w| w.jobs.iter().any(|it| it.state == JobState::Stopped) && !till.open()).await;
 }
 
 /// What a person started themselves, in no terminal of Nova. It goes with this.
@@ -344,6 +369,133 @@ impl Theirs {
         std::fs::copy(NOVA, &program).unwrap();
         Self::starts(site, &program)
     }
+}
+
+const HOUR: u64 = 3_600_000;
+
+impl Place {
+    /// So many megabytes the program of this server has now, and so many milliseconds it worked until now.
+    fn weighs(&self, all: &[(&Site, u64, u64)]) {
+        let id = |it: &Site| std::fs::read_to_string(it.0.join("runs")).unwrap();
+        let line = |(site, mega, worked): &(&Site, u64, u64)| format!("{} {mega} {worked}\n", id(site).trim());
+        let next = self.folder.path().join("weighs.new");
+        std::fs::write(&next, all.iter().map(line).collect::<String>()).unwrap();
+        std::fs::rename(next, self.folder.path().join("weighs")).unwrap();
+    }
+
+    /// The clock of the engine goes ahead by so much from the start on.
+    async fn ahead(&mut self, ms: u64) {
+        std::fs::write(self.folder.path().join("clock"), ms.to_string()).unwrap();
+        self.w.wait(100).await;
+    }
+
+    async fn held(&mut self) -> Vec<Weight> {
+        self.w.got.clear();
+        self.w.send(Up::Get { id: 11, get: Get::Holds });
+        self.w.until("what they hold", |w| !w.got.is_empty()).await;
+        let Got::Holds(all) = &self.w.got[0] else { panic!("{:?}", self.w.got) };
+        all.clone()
+    }
+
+    fn job(&self, thing: ThingId) -> Job {
+        self.w.jobs.iter().find(|it| it.thing == thing).unwrap().clone()
+    }
+
+    fn idle(&self, thing: ThingId) -> Option<u32> {
+        self.w.jobs.iter().find(|it| it.thing == thing)?.idle
+    }
+}
+
+/// Whoever looks reads how much each holds, and it is the number of that moment.
+#[tokio::test]
+async fn how_much_a_server_holds_is_said_to_who_asks() {
+    let mut p = Place::new().await;
+    let (till, blog) = (p.site("till"), p.site("blog"));
+    let (one, other) = (p.session("Till").await, p.session("Blog").await);
+    p.leaves(one, &till).await;
+    p.leaves(other, &blog).await;
+    p.weighs(&[(&till, 1_800, 0), (&blog, 40, 0)]);
+    // An answer may be from a second ago.
+    p.w.wait(1_100).await;
+    let (a, b) = (p.job(one), p.job(other));
+    let of = |all: &[Weight], id: JobId| all.iter().find(|it| it.job == id).map(|it| it.mega);
+    let all = p.held().await;
+    assert_eq!((all.len(), of(&all, a.id), of(&all, b.id)), (2, Some(1_800), Some(40)));
+    let asked = all.iter().find(|it| it.job == a.id).unwrap().asked;
+    assert!((a.since..=a.since + 60_000).contains(&asked), "nobody knows more than that it is new: {asked}");
+    let mine = Theirs::starts(p.site("shop/garden"), std::path::Path::new(NOVA));
+    p.weighs(&[(&till, 1_900, 0), (&mine.0, 700, 0)]);
+    p.w.wait(2_100).await;
+    let all = p.held().await;
+    assert_eq!((of(&all, a.id), of(&all, b.id)), (Some(1_900), Some(0)));
+    let port = mine.0.port();
+    let of_mine = |all: &[Running]| all.iter().find(|it| it.port.as_ref().is_some_and(|it| it.port == port)).cloned();
+    let there = running_until(&mut p.w, |all| of_mine(all).is_some()).await;
+    assert_eq!(of_mine(&there).unwrap().mega, 700, "also of what nobody began in Nova");
+}
+
+/// The owner's day: a server of 1.8 GB ran for four hours, and nobody saw it. Its session says so once, and what the person
+/// said of it holds, also when the engine is another by then.
+#[tokio::test]
+async fn a_large_server_that_nobody_asks_for_hours_is_named_once() {
+    let mut p = Place::new().await;
+    let (till, blog) = (p.site("till"), p.site("blog"));
+    let (one, other) = (p.session("Till").await, p.session("Blog").await);
+    p.leaves(one, &till).await;
+    p.leaves(other, &blog).await;
+    p.weighs(&[(&till, 1_800, 0), (&blog, 900, 0)]);
+    p.w.until("its title", |w| w.jobs.iter().all(|it| it.ports[0].page.is_some())).await;
+    p.ahead(HOUR + HOUR / 2).await;
+    p.w.wait(3_000).await;
+    assert_eq!(p.idle(one), None, "it runs for an hour and a half");
+    p.ahead(4 * HOUR).await;
+    p.w.until("that it is named", |w| w.jobs.iter().any(|it| it.thing == one && it.idle == Some(1_800))).await;
+    assert_eq!(p.idle(other), None, "that one is small");
+    let job = p.job(one);
+    p.w.ok(Act::KeepJob { thing: one, job: job.id }).await;
+    p.w.until("that it is not named", |w| w.jobs.iter().all(|it| it.idle.is_none())).await;
+    p.ahead(9 * HOUR).await;
+    p.w.wait(3_000).await;
+    assert_eq!(p.idle(one), None, "it was said once");
+    assert!(till.open() && blog.open(), "and nothing stopped by itself");
+    assert_eq!(p.w.no(Act::KeepJob { thing: one, job: JobId::new() }).await, NoCode::Late);
+    #[cfg(unix)]
+    {
+        // What it left outlives it.
+        p.host.kill_and_start();
+        p.w = Window::open(p.folder.path());
+        p.w.until("both again", |w| on(w, one).len() + on(w, other).len() == 2).await;
+        p.ahead(12 * HOUR).await;
+        p.w.wait(3_000).await;
+        assert_eq!(p.idle(one), None, "the person said it to the engine before");
+    }
+}
+
+/// Somebody who has a page of it open needs it, and so does one whose program works.
+#[tokio::test]
+async fn a_server_that_somebody_uses_is_not_named() {
+    let mut p = Place::new().await;
+    let (till, blog, shop) = (p.site("till"), p.site("blog"), p.site("kiosk"));
+    let (one, other, third) = (p.session("Till").await, p.session("Blog").await, p.session("Kiosk").await);
+    for (thing, site) in [(one, &till), (other, &blog), (third, &shop)] {
+        p.leaves(thing, site).await;
+    }
+    let line = TcpStream::connect(("127.0.0.1", till.port())).unwrap();
+    p.weighs(&[(&till, 2_000, 0), (&blog, 2_000, 0), (&shop, 2_000, 0)]);
+    p.w.wait(3_000).await;
+    // Ten minutes of work in three hours.
+    p.weighs(&[(&till, 2_000, 0), (&blog, 2_000, 600_000), (&shop, 2_000, 0)]);
+    p.ahead(3 * HOUR).await;
+    p.w.until("that nobody uses", |w| w.jobs.iter().any(|it| it.thing == third && it.idle.is_some())).await;
+    assert_eq!((p.idle(one), p.idle(other)), (None, None));
+    // One that was named and is asked for something is named no more, and not a second time.
+    let again = TcpStream::connect(("127.0.0.1", shop.port())).unwrap();
+    p.ahead(3 * HOUR + HOUR / 4).await;
+    p.w.until("it is used", |w| w.jobs.iter().all(|it| it.idle.is_none())).await;
+    drop((line, again));
+    p.ahead(9 * HOUR).await;
+    p.w.until("the others now", |w| w.jobs.iter().filter(|it| it.idle.is_some()).count() == 2).await;
+    assert_eq!(p.idle(third), None);
 }
 
 async fn running(w: &mut Window) -> Vec<Running> {
@@ -571,7 +723,7 @@ async fn a_server_that_ends_late_was_stopped_all_the_same() {
     // The press on Stop alone, too.
     let job = p.w.jobs.iter().find(|it| it.thing == one).unwrap().id;
     std::fs::write(&holds, "").unwrap();
-    p.w.ok(Act::Job { thing: one, job, on: false }).await;
+    p.w.ok(Act::Job { thing: one, job, on: false, since: None }).await;
     p.w.until("that it stops", |w| w.jobs.iter().any(|it| it.state == JobState::Stopping)).await;
     std::fs::remove_file(&holds).unwrap();
     p.w.until("that it is stopped", |w| {
@@ -702,7 +854,7 @@ async fn a_late_exit_of_a_stopped_or_deleted_terminal_sends_nothing() {
             p.w.ok(Act::Delete { id: terminal }).await;
             p.w.until("gone", |w| !w.things.contains_key(&terminal)).await;
         } else {
-            p.w.ok(Act::Job { thing: one, job: job.id, on: false }).await;
+            p.w.ok(Act::Job { thing: one, job: job.id, on: false, since: None }).await;
             p.w.until("stopped", |w| w.thing(terminal).line == "Nova stopped it.").await;
         }
         let starts = p.w.starts.len();
@@ -807,7 +959,7 @@ async fn what_ends_with_an_agent_is_named() {
     p.w.wait(RESTS).await;
     assert!(till.open() && p.w.notes(one).is_empty(), "nobody ended it: {:?}", p.w.notes(one));
     let job = p.w.jobs.iter().find(|it| it.thing == one).unwrap().clone();
-    p.w.ok(Act::Job { thing: one, job: job.id, on: false }).await;
+    p.w.ok(Act::Job { thing: one, job: job.id, on: false, since: None }).await;
     p.w.until("it stands there as stopped", |w| {
         w.jobs.iter().any(|it| it.id == job.id && it.state == JobState::Stopped)
     })

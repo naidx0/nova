@@ -2,6 +2,7 @@
 //! Everything an agent starts carries the session's mark in its environment, and gives it on to what it starts itself. So it
 //! is found also when whoever started it has ended, or when the engine has, and nothing else is ever taken for it.
 
+pub use crate::serves::{Line, lines};
 use crate::{process::Tree, serves::Doors};
 use nova_model::files;
 use std::{
@@ -85,6 +86,14 @@ impl Ran {
         !command.is_empty() && bare(&self.line.join(" ")).contains(&command)
     }
 
+    /// Whether somebody has a line open to where it listens. `lines`: those of all its programs and of `me`, who only looks
+    /// after it. What its own programs say to each other is nobody's question.
+    pub fn is_used(&self, lines: &[Line], me: u32) -> bool {
+        let its = |id: u32| self.all.iter().any(|it| it.id == id);
+        let within = |port: u16| lines.iter().any(|it| (it.id == me || its(it.id)) && it.own == port);
+        lines.iter().any(|it| its(it.id) && self.ports.contains(&it.own) && !within(it.far))
+    }
+
     /// How long it runs, when the system says it.
     pub fn age(&self) -> Option<Duration> {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?;
@@ -131,6 +140,11 @@ fn trees() -> Vec<(Option<Uuid>, Arc<Tree>)> {
     all.iter().filter_map(|it| Some((it.session, it.tree.upgrade()?))).collect()
 }
 
+/// How many programs are here that Nova started for agents, also those that it only asks something.
+pub(crate) fn many() -> usize {
+    trees().len()
+}
+
 /// The program of each agent by its number, and on Windows all that it started.
 pub fn programs() -> Vec<(Uuid, Vec<u32>)> {
     let one = |(session, tree): (Option<Uuid>, Arc<Tree>)| {
@@ -143,6 +157,18 @@ pub fn programs() -> Vec<(Uuid, Vec<u32>)> {
 /// Whether any agent's program is there. Without one, and without a job, nobody has to look.
 pub fn some() -> bool {
     trees().iter().any(|it| it.0.is_some())
+}
+
+/// The sessions whose program an engine that is gone has left, and that is just about to end. Asked before this engine has
+/// started one of its own.
+#[cfg(unix)]
+pub fn left() -> Vec<Uuid> {
+    let of = |it: &Proc| {
+        let line = system::line(it.id);
+        let mut words = line.iter().skip_while(|it| *it != crate::process::WATCHES).skip(2);
+        words.next()?.parse().ok()
+    };
+    system::procs().iter().filter_map(of).collect()
 }
 
 /// Until the system has taken away all that Nova has ended so far. A program is still there for a moment after its end, and
@@ -241,6 +267,9 @@ pub struct Look {
     #[cfg(target_os = "macos")]
     asked: Instant,
     procs: Vec<Proc>,
+    /// What tells each from a later one with its number.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    nodes: HashMap<u32, u64>,
     /// Asked for once somebody runs whose ports count. Windows has one list of all.
     doors: OnceLock<Doors>,
 }
@@ -250,6 +279,7 @@ pub struct Look {
 pub static LOOKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 impl Look {
+    #[cfg(any(windows, target_os = "macos"))]
     pub fn now() -> Self {
         LOOKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Self {
@@ -258,6 +288,13 @@ impl Look {
             procs: system::procs(),
             doors: OnceLock::new(),
         }
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub fn now() -> Self {
+        LOOKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let nodes = system::nodes();
+        Self { procs: system::strangers::with(&nodes), nodes, doors: OnceLock::new() }
     }
 
     /// Whether this one was there. When not even who asks was, the system did not say what runs.
@@ -287,6 +324,11 @@ impl Look {
         all.sort_unstable();
         all.dedup();
         all
+    }
+
+    /// This one and all that it started.
+    pub fn whole(&self, id: u32) -> Vec<u32> {
+        std::iter::once(id).chain(below(&self.procs, |it| it == id).iter().map(|it| it.id)).collect()
     }
 
     /// Whether the system answered. It names this program, too.
@@ -394,6 +436,12 @@ pub fn all_in(look: &Look) -> Vec<Ran> {
         if let Some(mark) = up(it).or_else(|| if cfg!(unix) { near() } else { None }) {
             marks.insert(it.id, mark);
         }
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let below: HashSet<u32> = below(procs, |id| id == me).iter().map(|it| it.id).collect();
+        let strange = |it: &&Proc| !marks.contains_key(&it.id) && !ours(it) && !below.contains(&it.id);
+        system::strangers::are(procs.iter().filter(strange), &look.nodes);
     }
     let mine: HashMap<u32, &Proc> =
         procs.iter().filter(|it| marks.contains_key(&it.id) && !ours(it)).map(|it| (it.id, it)).collect();
@@ -935,7 +983,13 @@ mod system {
     // The one above has this name too.
     pub use super::unix::is_over;
     use super::*;
-    use std::fs;
+    use std::{fs, os::unix::fs::DirEntryExt};
+
+    #[cfg(test)]
+    thread_local! {
+        /// How many programs this thread asked who they are.
+        pub static ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
 
     pub fn birth(id: u32) -> Option<i64> {
         Some(proc()(id)?.born)
@@ -947,6 +1001,8 @@ mod system {
         let boot = fs::read_to_string("/proc/stat").unwrap_or_default();
         let boot: i64 = boot.lines().find_map(|it| it.strip_prefix("btime ")?.trim().parse().ok()).unwrap_or(0);
         move |id: u32| {
+            #[cfg(test)]
+            ASKED.with(|it| it.set(it.get() + 1));
             let stat = fs::read_to_string(format!("/proc/{id}/stat")).ok()?;
             // The name in brackets may hold anything.
             let rest: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
@@ -962,8 +1018,53 @@ mod system {
     }
 
     pub fn procs() -> Vec<Proc> {
+        nodes().into_keys().filter_map(proc()).collect()
+    }
+
+    /// The number of each program, and that of its folder. The system never gives that one to another program.
+    pub fn nodes() -> HashMap<u32, u64> {
         let all = fs::read_dir("/proc").into_iter().flatten().flatten();
-        all.filter_map(|it| it.file_name().to_str()?.parse().ok()).filter(|id| *id > 1).filter_map(proc()).collect()
+        let one = |it: fs::DirEntry| Some((it.file_name().to_str()?.parse().ok()?, it.ino()));
+        all.filter_map(one).filter(|it| it.0 > 1).collect()
+    }
+
+    /// Those with which no session has anything to do: hundreds, of which each would be asked again every other second who
+    /// it is. That is known until it ends or somebody else becomes its parent.
+    pub mod strangers {
+        use super::*;
+
+        /// Beyond that all are asked again: one may move into another group.
+        const KNOWN: Duration = Duration::from_secs(60);
+
+        type Strangers = Option<(Instant, HashMap<u32, (u64, Proc)>)>;
+        static STRANGERS: Mutex<Strangers> = Mutex::new(None);
+
+        /// All programs. Only those that are no known strangers are asked.
+        pub fn with(nodes: &HashMap<u32, u64>) -> Vec<Proc> {
+            let mut known = STRANGERS.lock().unwrap_or_else(PoisonError::into_inner);
+            known.take_if(|it| it.0.elapsed() > KNOWN);
+            let Some((_, known)) = &mut *known else { return nodes.keys().copied().filter_map(proc()).collect() };
+            known.retain(|id, it| nodes.get(id) == Some(&it.0));
+            // Whose parent has ended has another one now, and its number may already be that of a program of ours.
+            loop {
+                let there: HashSet<u32> = known.keys().copied().collect();
+                known.retain(|_, it| it.1.parent <= 1 || there.contains(&it.1.parent));
+                if known.len() == there.len() {
+                    break;
+                }
+            }
+            let asked = nodes.keys().copied().filter(|id| !known.contains_key(id)).filter_map(proc());
+            asked.chain(known.values().map(|it| it.1)).collect()
+        }
+
+        /// One that has just begun may still become another.
+        pub fn are<'a>(all: impl Iterator<Item = &'a Proc>, nodes: &HashMap<u32, u64>) {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+            let old = now.map_or(0, |it| it.as_millis() as i64) - 2_000;
+            let all = all.filter(|it| it.born < old).filter_map(|it| Some((it.id, (*nodes.get(&it.id)?, *it))));
+            let mut known = STRANGERS.lock().unwrap_or_else(PoisonError::into_inner);
+            known.get_or_insert_with(|| (Instant::now(), HashMap::new())).1 = all.collect();
+        }
     }
 
     pub fn mark(it: &Proc) -> Option<Uuid> {
@@ -1425,5 +1526,99 @@ mod look_tests {
         assert!(look.is_whole());
         look.procs.clear();
         assert!(!look.is_whole());
+    }
+
+    /// Hundreds of programs have nothing to do with Nova. Each is asked once who it is, and who came, went or lost its
+    /// parent since is seen as before.
+    #[test]
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn a_look_asks_a_program_of_nobody_only_once() {
+        use std::os::unix::process::CommandExt;
+        // A shell of its own over fifty that sleep, so that none is below this test.
+        let mut starts = std::process::Command::new("sh");
+        starts.args(["-c", "sh -c 'for i in $(seq 50); do sleep 60 & done; echo $$; wait' & sleep 0.2"]);
+        let said = {
+            let mut it = starts.process_group(0).stdout(std::process::Stdio::piped()).spawn().unwrap();
+            let mut said = String::new();
+            use std::io::BufRead;
+            std::io::BufReader::new(it.stdout.take().unwrap()).read_line(&mut said).unwrap();
+            it.wait().unwrap();
+            said
+        };
+        let shell: u32 = said.trim().parse().unwrap();
+        struct Ends(u32);
+        impl Drop for Ends {
+            fn drop(&mut self) {
+                let group = system::procs().into_iter().find(|it| it.id == self.0 || it.parent == self.0);
+                // SAFETY: only signals the group that this test made.
+                group.into_iter().for_each(|it| _ = unsafe { libc::kill(-(it.group as i32), libc::SIGKILL) });
+            }
+        }
+        let _ends = Ends(shell);
+        let sleeps = |look: &Look| look.procs.iter().filter(|it| it.parent == shell).copied().collect::<Vec<_>>();
+        let end = Instant::now() + Duration::from_secs(15);
+        while sleeps(&Look::now()).len() < 50 {
+            assert!(Instant::now() < end, "they never came");
+            sleep(Duration::from_millis(30));
+        }
+        // Until then one may still become something else.
+        sleep(Duration::from_millis(2_500));
+        all();
+
+        let before = system::ASKED.with(std::cell::Cell::get);
+        let look = Look::now();
+        let asked = system::ASKED.with(std::cell::Cell::get) - before;
+        let theirs = sleeps(&look);
+        assert_eq!(theirs.len(), 50);
+        assert!(look.procs.len() >= asked + 50, "{asked} of {} were asked again", look.procs.len());
+        for it in &theirs {
+            assert_eq!(system::birth(it.id), Some(it.born));
+        }
+
+        // SAFETY: a program of this test.
+        unsafe { libc::kill(theirs[0].id as i32, libc::SIGKILL) };
+        let end = Instant::now() + Duration::from_secs(15);
+        while sleeps(&Look::now()).len() != 49 {
+            assert!(Instant::now() < end, "one that ended is still there");
+            sleep(Duration::from_millis(30));
+        }
+        // SAFETY: as above.
+        unsafe { libc::kill(shell as i32, libc::SIGKILL) };
+        let last = theirs[1].id;
+        let parent = |look: &Look| look.procs.iter().find(|it| it.id == last).map(|it| it.parent);
+        while parent(&Look::now()) == Some(shell) {
+            assert!(Instant::now() < end, "its parent is gone, and it still stands there");
+            sleep(Duration::from_millis(30));
+        }
+        assert!(parent(&Look::now()).is_some());
+    }
+
+    /// The system gives the number of one that ended to another. Only who may say which number comes next can wait for it.
+    #[test]
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[ignore = "needs the right to say which number comes next"]
+    fn who_gets_the_number_of_a_program_of_nobody_is_seen_as_another() {
+        let starts = || {
+            let said = std::process::Command::new("sh").args(["-c", "sleep 60 >/dev/null & echo $!"]).output().unwrap();
+            String::from_utf8(said.stdout).unwrap().trim().parse::<u32>().unwrap()
+        };
+        let first = starts();
+        sleep(Duration::from_millis(2_500));
+        all();
+        let of = |id: u32| Look::now().procs.into_iter().find(|it| it.id == id);
+        let before = of(first).unwrap();
+        // SAFETY: a program of this test.
+        let ends = |id: u32| unsafe { libc::kill(id as i32, libc::SIGKILL) };
+        ends(first);
+        while std::path::Path::new(&format!("/proc/{first}")).exists() {
+            sleep(Duration::from_millis(10));
+        }
+        // The shell gets the number before it.
+        std::fs::write("/proc/sys/kernel/ns_last_pid", (first - 2).to_string()).unwrap();
+        let second = starts();
+        let after = of(second);
+        ends(second);
+        assert_eq!(second, first, "another program was faster, once more");
+        assert!(after.unwrap().born > before.born);
     }
 }

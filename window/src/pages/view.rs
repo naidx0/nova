@@ -69,7 +69,7 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, view: View) -> NodeId {
     let (before, site, after) =
         extensions::whose(nova, &address).map_or_else(|| parts(&address), |name| ("", name, ""));
     // What it calls itself, and until it does, where in the site it is.
-    let name = page.map_or("", |p| p.title.trim());
+    let name = page.filter(|p| p.named != super::Named::Elsewhere).map_or("", |p| p.title.trim());
     let name = if name.is_empty() || name == site { after } else { name };
     // What stands there is the last that one saw of it.
     let name = if nova.desk.is_here(thing) && crate::files::stopped(nova, &address) { "Stopped" } else { name };
@@ -268,6 +268,9 @@ impl Area for Page {
         if let Some((pages, id)) = web.pages.as_ref().zip(web.id(thing)).filter(|_| !self.sits) {
             self.sits = true;
             seat::sit(doc, self.page, pages, id);
+            // Only what really lies over the page holds a press back.
+            let shows = pages.last(id).is_some_and(|last| super::glass::was(doc, self.page, &last));
+            pages.shows_last(id, shows);
             for (kind, over) in [(EventKind::PointerEnter, true), (EventKind::PointerLeave, false)] {
                 let pages = pages.clone();
                 // At once: the system hands the very same move to the page next.
@@ -286,7 +289,10 @@ impl Area for Page {
         ui!(retain doc, self.bar => <div>if barred { {|doc: &mut Document, at| kept::bar(doc, at, nova, thing)} }</div>);
         let page = page(nova, thing);
         let trouble = page.and_then(|p| p.trouble.as_deref()).or(web.trouble.as_deref()).map(str::to_owned);
-        doc.toggle_class(self.page, "page-gone", trouble.is_some());
+        // What one saw of it can still be read. Not where somebody else may stand on the way.
+        let before = super::glass::shows_before(doc, self.page);
+        let keeps = trouble.is_some() && web.trouble.is_none() && !page.is_some_and(|p| p.unproven) && before;
+        doc.toggle_class(self.page, "page-gone", trouble.is_some() && !keeps);
         ui!(retain doc, self.over =>
             <div class="page-overs">
                 if let Some((_, goes)) = web.whose.filter(|_| web.full == Some(thing)) {
@@ -297,8 +303,9 @@ impl Area for Page {
                         </div>
                     </div>
                 }
+                if before && trouble.is_none() { <p class="page-was">"This is how you left it. The page is still loading."</p> }
                 if let Some(why) = &trouble {
-                    <div class="page-trouble">
+                    <div class="page-trouble" class:page-keeps={keeps}>
                         <p>{why}</p>
                         if page.is_some_and(|p| p.unproven) { <p>"Somebody on the way could show you another site and read what you type there."</p> }
                         <div class="page-ways">

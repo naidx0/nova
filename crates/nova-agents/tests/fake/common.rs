@@ -200,8 +200,25 @@ pub fn send_text(line: &str) {
     _ = out.flush();
 }
 
+/// A test that asks which programs are left lays a file `programs` beside this one. Each says its number and its birth there,
+/// what it is, and the session that it has. `-`: Nova asks it something for itself.
+fn counted() {
+    let Ok(own) = env::current_exe() else { return };
+    let Ok(mut all) = fs::OpenOptions::new().append(true).open(own.with_file_name("programs")) else { return };
+    let what = match env::args().nth(1).as_deref() {
+        Some(it @ ("stays" | "parent" | "child")) => it.into(),
+        Some("--version") => return,
+        _ => own.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
+    };
+    let session = env::var("NOVA_SESSION").unwrap_or_else(|_| "-".into());
+    let id = std::process::id();
+    let born = nova_agents::runs::born(id).unwrap_or_default();
+    _ = all.write_all(format!("{id} {what} {session} {born}\n").as_bytes());
+}
+
 /// Is this start to go wrong?
 pub fn start() -> String {
+    counted();
     match env::args().nth(1).as_deref() {
         Some("parent") => {
             if let Ok(mut child) = env::current_exe().and_then(|own| Command::new(own).arg("child").spawn()) {
@@ -376,6 +393,43 @@ fn turn(fake: &mut impl Fake, lines: &Receiver<Value>, prompt: &str) {
                     sleep(left);
                 }
                 say(fake, &format!("{n} "));
+            }
+        }
+        // So many rounds of words, thoughts and steps, a step right behind the words and the words right behind it. Then a
+        // question and the end, each right behind words too.
+        rounds if rounds.starts_with("rounds ") => {
+            for round in 0..rounds[7..].parse::<u32>().unwrap_or(0) {
+                let words = |fake: &mut _, from: u32| {
+                    for n in from..from + 40 {
+                        sleep(Duration::from_millis(u64::from(n % 4)));
+                        say(fake, &format!("{round}.{n} "));
+                    }
+                };
+                fake.thought("so");
+                (0..6).for_each(|n| fake.thought(&format!(" {n}")));
+                words(fake, 0);
+                let id = format!("r{round}");
+                fake.starts(&id, &Did::Read);
+                fake.ends(&id, &Did::Read);
+                words(fake, 100);
+                fake.thought("then");
+                fake.thought(" on");
+                words(fake, 200);
+            }
+            fake.permission(false);
+            if let Some(In::Answer(answer)) = wait(fake, lines) {
+                (0..9).for_each(|n| say(fake, &format!("{answer} {n} ")));
+            }
+        }
+        // A long talk, as fast as it goes: so many steps, and now and then a line of up to 50 KB.
+        steps if steps.starts_with("steps ") => {
+            for n in 0..steps[6..].parse::<usize>().unwrap_or(0) {
+                let id = format!("s{n}");
+                fake.starts(&id, &Did::Test);
+                fake.ends(&id, &Did::Test);
+                if n % 10 == 0 {
+                    say(fake, &"one line more\n".repeat(400 + n * 37 % 3_000));
+                }
             }
         }
         "preview" => {
@@ -743,6 +797,20 @@ fn turn(fake: &mut impl Fake, lines: &Receiver<Value>, prompt: &str) {
                 }
             }
         }
+        // In the middle of its work: a command in front, one behind it, and what was said to it is heard only later. A real one
+        // that is at work does not look whether anybody still hears it.
+        "is deep in it" => {
+            leaves("run");
+            fake.starts("one", &Did::Test);
+            let _runs = real();
+            say(fake, "one");
+            sleep(Duration::from_secs(40));
+            exit(0)
+        }
+        "lets one go" => {
+            leaves("free");
+            say(fake, "one");
+        }
         "survivor" => {
             fake.starts("one", &Did::Test);
             let mut command = Command::new(env::current_exe().unwrap_or_default());
@@ -876,7 +944,9 @@ pub fn leaves(all: &str) {
         #[cfg(unix)]
         let mut shell = {
             let mut shell = std::process::Command::new("sh");
-            shell.args(["-c", &format!("'{}' stays {what}; true", me.display())]);
+            // `free`: it let go of its agent. The shell is gone at once, and nobody stands over it any more.
+            let after = if what == "free" { "&" } else { "; true" };
+            shell.args(["-c", &format!("'{}' stays {what}{after}", me.display())]);
             // As the real ones do it. What stands in the group of the agent is taken for its own helper.
             std::os::unix::process::CommandExt::process_group(&mut shell, 0);
             shell

@@ -1,7 +1,7 @@
 use crate::{PLACES, Result, column};
 use nova_model::health::{QUARTER, Spending, Tokens};
 use nova_model::prices::Price;
-use nova_model::{Body, Found, Item, Ms, Row, ThingId, plain, tools};
+use nova_model::{Body, Found, Item, Ms, Rev, Row, ThingId, plain, tools};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -47,6 +47,12 @@ impl Finder {
         Ok(Self(Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?))
     }
 
+    /// See `Store::rests`.
+    pub fn rests(&self) {
+        // What it cannot let go of now stays until the next time.
+        _ = self.0.release_memory();
+    }
+
     /// Every thread that holds all these words (the last one may be half typed), each once: those that have them in their
     /// name, then those in which they were said, what was used last first. How well each fits is not worked out: for the
     /// first letters that took longer than all the rest, and nobody looks for the best of his own talks but for the last.
@@ -68,6 +74,31 @@ impl Finder {
         eligible: impl Fn(ThingId) -> bool,
     ) -> Result<Vec<Found>> {
         self.show(text, &self.search(text, count, after, None, eligible)?)
+    }
+
+    /// The rows of a session that came or changed after this change and began at this time or later, the newest first. Gives the
+    /// last change that was seen among them. `after` nothing: all of them.
+    pub fn changed(&self, thing: ThingId, after: Rev, since: Ms, mut each: impl FnMut(Item)) -> Result<Rev> {
+        let key = self.0.prepare_cached("SELECT key FROM rows WHERE id = ?")?.query_row([thing.0], |r| r.get(0));
+        let Some(key) = key.optional()? else { return Ok(after) };
+        let key: i64 = key;
+        // Of a long session only its end is read the first time.
+        let (sql, places) = if after == 0 {
+            ("SELECT json FROM items WHERE key > ? AND key < ? ORDER BY key DESC", [key * PLACES, (key + 1) * PLACES])
+        } else {
+            ("SELECT json FROM items WHERE key >> 32 = ? AND rev > ? ORDER BY key DESC", [key, after as i64])
+        };
+        let mut last = after;
+        for item in self.0.prepare_cached(sql)?.query_map(places, column::<Item>)? {
+            let item = item?;
+            if item.at >= since {
+                last = last.max(item.rev);
+                each(item);
+            } else if after == 0 {
+                break;
+            }
+        }
+        Ok(last)
     }
 
     /// What the links lead to that were said in this session, by whomever.

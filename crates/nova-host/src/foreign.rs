@@ -84,6 +84,12 @@ pub fn wrote(w: &mut Write, thing: ThingId, item: ItemId) -> Result<()> {
     w.keep(WROTE, thing.0, Some(&all))
 }
 
+/// The same of all that comes over in a session of another program: it stands there as if they had said it, and anybody can have
+/// written that log.
+pub fn came_over(w: &mut Write, thing: ThingId, said: &Vec<ItemId>) -> Result<()> {
+    w.keep(WROTE, thing.0, Some(said))
+}
+
 pub fn is_wrote(w: &Write, thing: ThingId, item: ItemId) -> Result<bool> {
     Ok(w.kept::<Vec<ItemId>>(WROTE, thing.0)?.is_some_and(|all| all.contains(&item)))
 }
@@ -124,6 +130,81 @@ pub fn of_nova(name: &str) -> Option<&str> {
 /// Any other could be a timer, or a browser that it holds open.
 pub fn leaves_nothing(name: &str) -> bool {
     of_nova(name).is_some() || name.ends_with(" for nova") || name.to_lowercase().contains("todo")
+}
+
+const BROWSERS: [&str; 4] = ["browser", "chrome", "playwright", "puppeteer"];
+
+/// The words of the name of a tool: `ScheduleWakeup` and `schedule_wakeup` are the same.
+fn words(name: &str) -> Vec<String> {
+    let mut all = String::new();
+    let mut small = false;
+    for c in name.chars() {
+        if c.is_uppercase() && small {
+            all.push(' ');
+        }
+        small = c.is_lowercase();
+        all.extend(if c.is_alphanumeric() { c } else { ' ' }.to_lowercase());
+    }
+    all.split_whitespace().map(Into::into).collect()
+}
+
+/// What this call began that goes on after it, by the name of its tool: a timer, or a browser that stays open. A call that did
+/// not come to its end began nothing.
+pub fn goes_on(call: &Call) -> Option<&'static str> {
+    if call.state != CallState::Done {
+        return None;
+    }
+    if call.holds == Some(true) {
+        return Some("browser");
+    }
+    let Tool::Other(name) = &call.tool else { return None };
+    if leaves_nothing(name) {
+        return None;
+    }
+    // To look at them or to take one away sets none, and a meeting is for people.
+    const NONE: [&str; 9] = ["list", "get", "show", "delet", "cancel", "remov", "stop", "clear", "paus"];
+    const PEOPLE: [&str; 12] = [
+        "meeting",
+        "event",
+        "calendar",
+        "appointment",
+        "interview",
+        "invit",
+        "mail",
+        "email",
+        "message",
+        "post",
+        "call",
+        "visit",
+    ];
+    let words = words(name);
+    let has = |all: &[&str]| words.iter().any(|word| all.iter().any(|it| word.starts_with(it)));
+    let wakes = has(&["timer", "cron", "wakeup"]) || words.windows(2).any(|two| two[0] == "wake" && two[1] == "up");
+    if (wakes || has(&["schedul", "remind"]) && !has(&PEOPLE)) && !has(&NONE) {
+        Some("timer")
+    } else if name == "Edge" || words.iter().any(|word| BROWSERS.contains(&&**word)) {
+        Some("browser")
+    } else {
+        None
+    }
+}
+
+/// Whether a timer of this tool rings once. Of one that may ring again nobody knows when it is over.
+pub fn rings_once(name: &str) -> bool {
+    let words = words(name).concat();
+    ["timer", "wakeup", "remind"].iter().any(|it| words.contains(it)) && !words.contains("cron")
+}
+
+/// Whether it closed the browser of its agent.
+pub fn closes(call: &Call) -> bool {
+    let Tool::Other(name) = &call.tool else { return call.holds == Some(false) };
+    // As its program names it, the step stands behind the name of the browser.
+    let name = if name == "Edge" { "browser" } else { name };
+    let all = words(&format!("{name} {}", call.target));
+    let mut rest = all.iter().filter(|word| !BROWSERS.contains(&&***word) && *word != "s");
+    all.iter().any(|word| BROWSERS.contains(&&**word))
+        && rest.next().is_some_and(|it| it == "close")
+        && rest.next().is_none()
 }
 
 /// Whether a tool of this name is one of a server that its own program knows. Nova's servers note it themselves.
@@ -263,6 +344,35 @@ fn bare(sentence: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As the seven write them. What it holds open lasts for hours, so a wrong one costs much.
+    #[test]
+    fn a_timer_and_a_browser_are_known_by_the_name_of_their_tool() {
+        let of =
+            |name: &str| goes_on(&Call { tool: Tool::Other(name.into()), state: CallState::Done, ..Call::default() });
+        for name in
+            ["ScheduleWakeup", "CronCreate", "schedule", "set_timer", "Set a timer for 5 minutes", "Remind me later"]
+        {
+            assert_eq!(of(name), Some("timer"), "{name}");
+        }
+        for name in ["Chrome", "Edge", "Playwright's browser", "a browser of Codex", "browser_navigate"] {
+            assert_eq!(of(name), Some("browser"), "{name}");
+        }
+        for name in [
+            "CronList",
+            "CronDelete",
+            "Cancelled the timer",
+            "schedule meeting",
+            "nova browser",
+            "shop deploy_edge_function",
+            "3 todos",
+            "knowledge",
+            "",
+        ] {
+            assert_eq!(of(name), None, "{name}");
+        }
+        assert_eq!(["ScheduleWakeup", "CronCreate", "schedule"].map(rings_once), [true, false, false]);
+    }
 
     #[test]
     fn what_reaches_other_computers() {

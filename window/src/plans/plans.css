@@ -4,6 +4,8 @@
 .pl-page { position: relative; flex: 1; min-height: 0; outline: 0; scroll-padding: 24px 0; mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); }
 .pl-page:focus-visible { outline: 0; }
 .pl-in { max-width: calc(748px + 56px); margin: 0 auto; padding: 10px 28px 24px; }
+.pl-in.pl-list { padding: 8px 10px 24px; }
+.pl-list #make-plan { margin-top: 6px; padding-left: 35px; font: var(--second); color: var(--link); }
 .pl-field-place { display: block; width: 100%; }
 .pl-field { display: block; width: 100%; min-height: 24px; field-sizing: content; font: inherit; color: inherit; caret-color: var(--words); overflow-wrap: anywhere; user-select: text; }
 .pl-field::placeholder { color: var(--words3); }
@@ -83,9 +85,13 @@ button.pl-goes:hover { background: var(--under); }
 @container pane (max-width: 480px) { .pl-start { min-width: 0; } }
 
 .plan-is { flex: none; display: grid; place-items: center; width: 16px; height: 1lh; color: var(--on-glass); }
+/* Of a plan that was put away only the way to it is left, in the line over the box. */
+button.plan-off { min-width: 0; flex: none; gap: 8px; }
 .plan-names { list-style: none; margin-top: 5px; padding: 0; font: var(--interface); color: var(--menu); }
 .plan-names li { display: flex; align-items: center; gap: 10px; height: 26px; }
 .plan-names .pl-nth { color: var(--on-glass); }
+.plan-names .act { display: flex; flex: 0 1 auto; min-width: 0; height: 26px; padding: 0 8px; margin: 0 -8px; font: inherit; color: inherit; }
+.plan-why { margin: 2px 0 0 26px; font: var(--second); color: var(--on-glass); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .plan-more { color: var(--on-glass); }
 /* The room for it ends where the words may end. */
 .plan-names .fades { margin-right: 0; }
@@ -106,7 +112,7 @@ button.pl-goes:hover { background: var(--under); }
 .plan-gap { height: 6px; }
 .plan-counts { margin: 0 10px 4px; }
 .plan-counts > button { flex: 1; }
-.plan-glass .plan-list { list-style: none; padding: 0; }
+.plan-glass .plan-list, .pl-list .plan-list { list-style: none; margin: 0; padding: 0; }
 .plan-part { display: flex; gap: 12px; padding: 12px 10px 4px; font: var(--name); color: var(--words); }
 .plan-list li:first-child .plan-part { padding-top: 4px; }
 .plan-part .fades { flex: 1; }

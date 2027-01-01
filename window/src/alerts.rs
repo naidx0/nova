@@ -597,13 +597,13 @@ mod tests {
         }
     }
 
-    /// While Nova is in front nothing lies down over what one does there. The session has its sign in the list, and what
-    /// needs the person is counted at the Inbox.
+    /// While Nova is in front nothing lies down over what one does there. The session has its sign in the list, and where
+    /// the list is shut its button has it. What needs the person is counted at the Inbox.
     #[test]
     fn in_nova_nothing_comes_over_the_work_and_the_sign_is_there() {
         use nova_desk::Sign;
-        let kinds = [("choose A, B\nwait", 1), ("say The prices are rounded.", 0)];
-        for (words, many) in kinds {
+        let kinds = [("choose A, B\nwait", "needs", 1), ("say The prices are rounded.", "done", 0)];
+        for (words, sign, many) in kinds {
             for (wide, slim) in [(1440.0, false), (1440.0, true), (480.0, false)] {
                 let mut s = Screen::new();
                 s.window.nova.act(Desk::call_for_all_or_not);
@@ -611,6 +611,7 @@ mod tests {
                 s.window.nova.act(|d| d.make_slim(slim));
                 s.window.ui.set_viewport(wide, 900.0, 1.0);
                 s.run(600.0);
+                assert_eq!(s.all("#fold .mark").len(), 0, "nothing came yet");
                 lets(&s);
                 s.until("it came", |s| s.window.nova.desk.tells().len() == 1);
                 s.run(1_000.0);
@@ -624,6 +625,23 @@ mod tests {
                     let line = s.window.ui.closest(line.unwrap(), ".session").unwrap();
                     let light = crate::marks::looks(if many > 0 { Sign::NeedsYou } else { Sign::New }).0;
                     assert!(s.window.ui.has_class(line, light), "{at}: its sign in the list");
+                } else {
+                    assert_eq!(s.all(&format!("#fold .{sign}")).len(), 1, "{at}: its sign at the button");
+                }
+                if wide < 1440.0 {
+                    let heard =
+                        s.window.ui.attr(s.one("#fold"), "aria-label").and_then(|it| Some(it.text()?.to_string()));
+                    let says = if many > 0 { "Sessions, Needs you" } else { "Sessions, Done, new" };
+                    assert_eq!(heard.as_deref(), Some(says));
+                    for (ground, name) in [("night", "night"), ("black", "black")] {
+                        s.window.nova.act(|d| _ = d.set("frame", ground));
+                        s.still_at(&format!("48-{sign}-{name}-480"), 480.0, 900.0);
+                    }
+                    s.window.ui.set_viewport(wide, 900.0, 1.0);
+                    // One looks there, and it is gone.
+                    s.window.nova.act(|d| d.go(View::Thing(there)));
+                    s.run(400.0);
+                    assert_eq!(s.all("#fold .done").len(), 0);
                 }
             }
         }
@@ -796,7 +814,7 @@ mod tests {
         };
         // Its line is lower than the window is high.
         let settings = |s: &mut Screen| {
-            s.press("#settings");
+            s.sheet("notifications");
             s.until("the settings", |s| s.all(".settings-line #calls").len() == 1);
             let line = s.one(".settings-line #calls");
             s.window.ui.scroll_into_view(line, stencil_ui::ScrollBlock::Center);

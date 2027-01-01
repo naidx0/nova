@@ -56,7 +56,7 @@ impl Post {
     }
 }
 
-async fn mailbox(w: &mut Window, post: &PostOffice) -> Option<ServerId> {
+pub async fn mailbox(w: &mut Window, post: &PostOffice) -> Option<ServerId> {
     mailbox_of(w, post, "me@example.com").await
 }
 
@@ -262,6 +262,114 @@ async fn a_letter_that_is_cleared_is_read_in_the_mailbox_and_unread_again_when_t
     assert_eq!((post.changes().len(), post.sent().len(), post.kept().len()), (3, 0, 0), "{:?}", post.changes());
 }
 
+/// #743, 80. The rounds are as seldom here as in the real one: every two minutes.
+#[tokio::test]
+async fn a_letter_is_here_when_it_comes_and_one_that_was_answered_elsewhere_is_over_here() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    std::fs::write(at.join("seldom"), "").unwrap();
+    let post = PostOffice::open("abcd", &[LETTER]).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let Some(_) = mailbox(&mut s.w, &post).await else { return };
+    let open = |w: &Window, title: &str| {
+        w.decisions.iter().any(|it| it.source == MAIL && it.title == title && it.state == Decided::Open)
+    };
+    s.w.until("the first letter", |w| open(w, "Paper")).await;
+    s.w.until("it listens", |_| post.heard().contains(&"IDLE".to_owned())).await;
+    // A window that comes makes it look, too, at the most ten seconds later.
+    s.w.wait(12_000).await;
+
+    let began = std::time::Instant::now();
+    post.comes("From: Ada <ada@example.com>\nSubject: Plums\nMessage-ID: <plums@example.com>\n\nWhich day?\n");
+    s.w.until("the letter that came", |w| open(w, "Plums")).await;
+    let mut there = s.stream(Which::Open).await.talks;
+    while !there.iter().any(|it| it.title == "Plums") {
+        assert!(began.elapsed().as_secs() < 15, "{there:?}");
+        s.w.wait(100).await;
+        there = s.stream(Which::Open).await.talks;
+    }
+
+    // On the phone.
+    let head = "In-Reply-To: <plums@example.com>\nDate: Thu, 31 Dec 2026 10:00:00 +0000";
+    post.writes(&format!(
+        "From: me@example.com\nSubject: Re: Plums\nMessage-ID: <a1@example.com>\n{head}\n\nSaturday.\n"
+    ));
+    post.reads_one(2);
+    s.w.until("it is over", |w| !open(w, "Plums")).await;
+    assert!(began.elapsed().as_secs() < 30, "{:?}", began.elapsed());
+    assert!(open(&s.w, "Paper"), "the other one still waits");
+    assert_eq!(post.changes(), [""; 0]);
+}
+
+const PLANS: &str = "From: Ada <ada@example.com>\nTo: me@example.com, Bo <bo@example.com>\nSubject: The plans\n\
+Message-ID: <plans@example.com>\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=\"x\"\n\n--x\n\
+Content-Type: text/plain\n\nWhich of them?\n--x\nContent-Type: application/pdf; name=\"../a plan.pdf\"\n\
+Content-Disposition: attachment; filename=\"../a plan.pdf\"\nContent-Transfer-Encoding: base64\n\nJVBERi0xLjQK\n--x--\n";
+
+impl Post {
+    /// The letters of this talk.
+    async fn letters(&mut self, title: &str) -> Vec<brain::Entry> {
+        let all = self.stream(Which::Open).await.talks;
+        let id = all.iter().find(|it| it.title == title).unwrap_or_else(|| panic!("{all:?}")).id;
+        let GotBrain::Talk { entries, .. } = self.asked(AskBrain::Talk(id)).await else { panic!("no talk") };
+        entries
+    }
+
+    async fn no(&mut self, ask: AskBrain) -> String {
+        self.asks += 1;
+        let (id, had) = (self.asks, self.w.no.len());
+        self.w.send(Up::Get { id, get: Get::Inbox(ask) });
+        self.w.until("a no", |w| w.no.len() > had).await;
+        self.w.no.last().unwrap().words.clone()
+    }
+}
+
+/// #743, 80: what came with a letter was only to be had in the mailbox itself.
+#[tokio::test]
+async fn a_file_of_a_letter_is_named_and_brought_when_the_person_asks_and_leads_nowhere_else() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    std::fs::write(at.join("seldom"), "").unwrap();
+    let post = PostOffice::open("abcd", &[PLANS, LETTER]).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let Some(_) = mailbox(&mut s.w, &post).await else { return };
+    // Its card can be read before the first round brought the letter itself.
+    let plans = |w: &Window| w.decisions.iter().find(|it| it.source == MAIL && it.title == "The plans").map(|it| it.id);
+    s.w.until("its card", |w| plans(w).is_some()).await;
+    let card = plans(&s.w).unwrap();
+    let first = s.asked(AskBrain::CardFiles(card)).await;
+    let letter = s.letters("The plans").await[0].id;
+    let GotBrain::Files { files, .. } = s.asked(AskBrain::Files(letter)).await else { panic!("no files") };
+    assert_eq!(files.iter().map(|it| &*it.name).collect::<Vec<_>>(), ["../a plan.pdf"]);
+    assert_eq!(first, GotBrain::Files { letter, files: files.clone() });
+    let other = s.no(AskBrain::CardFiles(nova_model::DecisionId::new())).await;
+    assert_eq!(other, "This letter is not here any more.");
+    assert!(!at.join("attached").exists(), "nothing is brought before somebody asks");
+    let file = files[0].clone();
+    let ask = AskBrain::Attached { letter, file };
+    let GotBrain::Attached(path) = s.asked(ask.clone()).await else { panic!("no file") };
+    assert_eq!(std::fs::read(&path).unwrap(), b"%PDF-1.4\n");
+    assert!(Path::new(&path).starts_with(at.join("attached")) && path.ends_with("a plan.pdf"), "{path}");
+    assert_eq!(std::fs::read_dir(Path::new(&path).parent().unwrap()).unwrap().count(), 1, "nothing half lies there");
+    #[cfg(windows)]
+    assert!(std::fs::read_to_string(format!("{path}:Zone.Identifier")).unwrap().contains("ZoneId=3"));
+    #[cfg(target_os = "macos")]
+    {
+        let mark = std::process::Command::new("/usr/bin/xattr").arg(&path).output().unwrap();
+        assert!(String::from_utf8_lossy(&mark.stdout).contains("com.apple.quarantine"));
+    }
+    // It lies there already, so it is the same one, and one that was put away is brought again.
+    assert_eq!(s.asked(ask.clone()).await, GotBrain::Attached(path.clone()));
+    std::fs::remove_dir_all(at.join("attached")).unwrap();
+    assert_eq!(s.asked(ask).await, GotBrain::Attached(path));
+    let gone = brain::Attached { part: "../../9".into(), ..files[0].clone() };
+    assert_eq!(s.no(AskBrain::Attached { letter, file: gone }).await, "This file is not there any more.");
+    assert_eq!(s.no(AskBrain::Files(i64::MAX)).await, "This letter is not here any more.");
+    assert!(post.changes().is_empty() && post.sent().is_empty());
+}
+
 fn sources(it: &Stream) -> Vec<(&str, &str)> {
     it.feeds.iter().filter(|it| it.kind == brain::Kind::Mail).map(|it| (&*it.key, &*it.name)).collect()
 }
@@ -300,7 +408,7 @@ async fn a_mailbox_that_is_taken_away_is_gone_at_once_everywhere_and_connected_a
     let heard = post.heard();
     let reads = |it: &&String| {
         let it = it.split(' ').next().unwrap_or_default();
-        !["LOGIN", "EXAMINE", "UID", "LIST", "LOGOUT", "CAPABILITY"].contains(&it)
+        !["LOGIN", "EXAMINE", "UID", "LIST", "LOGOUT", "CAPABILITY", "IDLE"].contains(&it)
     };
     assert_eq!(heard.iter().find(reads), None, "{heard:?}");
     let changes = |it: &&String| ["STORE", "MOVE", "COPY", "EXPUNGE", " BODY["].iter().any(|word| it.contains(word));
@@ -457,6 +565,70 @@ async fn every_window_hears_who_waits_and_what_is_done_with_the_talk_is_done_wit
     assert!(post.sent().is_empty());
 }
 
+/// A look had worked out who waits, and before it said so the letter was cleared and that was said. Then the older list came after
+/// the newer one, and the letter was named as waiting once more until the next look.
+#[tokio::test]
+async fn a_cleared_letter_is_not_named_as_waiting_by_a_look_that_began_before() {
+    use std::{
+        cell::Cell,
+        sync::atomic::{AtomicU8, Ordering::SeqCst},
+    };
+    /// 1: the next one that is about to say it stands still. 2: it does. 3: it goes on.
+    static AT: AtomicU8 = AtomicU8::new(0);
+    fn holds() {
+        if AT.compare_exchange(1, 2, SeqCst, SeqCst).is_ok() {
+            // Where the other one has to wait for this one, it goes on by itself.
+            for _ in 0..100 {
+                if AT.load(SeqCst) == 3 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let post = PostOffice::open("abcd", &[FRIEND]).unwrap();
+    // Somebody whom the person has written to waits for them.
+    post.writes("From: me@example.com\nTo: bo@example.com\nSubject: The stand\n\nIt is ready.\n");
+    // It runs in here, where one can stand between two of its steps.
+    tokio::spawn(nova_host::run(crate::rests::options(at)));
+    while !at.join("host.lock").exists() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let (mut s, mut other) = (Post::open(at), Post::open(at));
+    let Some(_) = mailbox(&mut s.w, &post).await else { return };
+    s.asked(AskBrain::Now).await;
+    other.w.until("who waits", |w| w.waits.iter().any(|it| it.title == "Friday")).await;
+    s.w.until("who waits", |w| w.waits.iter().any(|it| it.title == "Friday")).await;
+    let talk = other.w.waits[0].id;
+
+    nova_host::BEFORE_SAID.set(holds).unwrap();
+    AT.store(1, SeqCst);
+    let look = AskBrain::Look(Look { which: Which::Open, count: 50, ..Look::default() });
+    let had = s.w.got.len();
+    s.w.send(Up::Get { id: 5, get: Get::Inbox(look) });
+    for _ in 0..1200 {
+        if AT.load(SeqCst) == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(AT.load(SeqCst), 2, "it is about to say who waits");
+    other.asked(AskBrain::Do { talks: vec![talk], does: DoTalk::Done, how: How::default() }).await;
+    AT.store(3, SeqCst);
+    // The look can be answered a moment before it is said that the letter was cleared. After that nobody names it again.
+    let (cleared, back) = (Cell::new(false), Cell::new(false));
+    s.w.until("the look, and that it was cleared", |w| {
+        let none = w.waits.is_empty();
+        back.set(back.get() || cleared.get() && !none);
+        cleared.set(cleared.get() || none);
+        w.got.len() > had && cleared.get()
+    })
+    .await;
+    assert!(!back.get(), "it was cleared: {:?}", s.w.waits);
+}
+
 /// Every window that shows the list asks for it again when that is said, on every computer of the person.
 #[tokio::test]
 async fn a_look_that_finds_nothing_new_says_nothing_and_a_letter_that_needs_nobody_is_said_once() {
@@ -543,6 +715,35 @@ async fn a_look_reads_no_card_again_that_did_not_change() {
     let review = s.w.decisions.iter().find(|it| it.source == "github").unwrap().id;
     let GotBrain::Pull(it) = s.asked(AskBrain::Pull(review)).await else { panic!("no pull request") };
     assert_eq!(it.state, "open");
+}
+
+/// Each letter has a card of its own. That of the first one was taken for a letter without a talk when the second one came:
+/// it stood in the list once more, with its old words, and stayed there when the talk was cleared.
+#[tokio::test]
+async fn a_talk_of_two_letters_has_the_cards_of_both() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let post = PostOffice::open("abcd", &[FRIEND]).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let Some(_) = mailbox(&mut s.w, &post).await else { return };
+    s.w.until("its card", |w| cards(w) == 1).await;
+    post.comes(
+        "From: Bo <bo@example.com>\nSubject: Re: Friday\nMessage-ID: <later@example.com>\n\
+         In-Reply-To: <friday@example.com>\nReferences: <friday@example.com>\n\nOr on Saturday.\n",
+    );
+    s.w.until("the card of the second", |w| cards(w) == 2).await;
+    s.asked(AskBrain::Now).await;
+    let seen = s.stream(Which::Open).await;
+    let mut open: Vec<_> = s.w.decisions.iter().filter(|it| it.state == Decided::Open).collect();
+    open.sort_by_key(|it| it.made);
+    let of = open.last().map(|it| it.id);
+    assert_eq!((seen.talks.len(), seen.talks[0].card), (1, of), "the newest one is what the talk is answered with");
+    let mut both: Vec<_> = open.iter().map(|it| it.id).collect();
+    both.sort_unstable();
+    assert_eq!(seen.letters, both, "both are letters of a talk");
+    s.asked(AskBrain::Do { talks: vec![seen.talks[0].id], does: DoTalk::Done, how: How::default() }).await;
+    s.w.until("both are done with it", |w| cards(w) == 0).await;
 }
 
 fn cards(w: &Window) -> usize {
@@ -820,6 +1021,125 @@ async fn who_looks_for_what_is_new_hears_of_a_mailbox_that_is_there_again() {
     let seen = s.stream(Which::Open).await;
     assert!(seen.talks.iter().any(|it| it.title == "Pears"), "{seen:?}");
     assert_eq!(s.w.servers[&id].works, Works::Yes);
+}
+
+/// A site sends its code when one signs in. By itself Nova looks every two minutes, so an agent that asked at once found nothing
+/// and went to the mailbox in the browser.
+#[tokio::test]
+async fn an_agent_that_asks_finds_the_code_that_came_a_moment_ago() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    std::fs::write(at.join("seldom"), "").unwrap();
+    let post = PostOffice::open("abcd", &[LETTER]).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let Some(id) = mailbox(&mut s.w, &post).await else { return };
+    s.asked(AskBrain::Now).await;
+    let looks = || post.heard().iter().filter(|it| it.contains("EXAMINE")).count();
+
+    // Whom the person lets read nothing there makes nobody look.
+    let agent = s.session().await;
+    let mut had = usize::MAX;
+    while std::mem::replace(&mut had, looks()) != had {
+        s.w.wait(400).await;
+    }
+    let said = s.tool(agent, "inbox", json!({"words": "code"})).await;
+    assert!(said.contains("Not open to agents") && looks() == had, "{said}");
+
+    s.w.ok(Act::Server(DoServer::Agents { id, on: true })).await;
+    let agent = s.session().await;
+    // Somebody has only just looked, and the letter comes right after that.
+    s.asked(AskBrain::Now).await;
+    // Without a day the pretend mailbox says that it came at the beginning of the year.
+    let day = chrono::DateTime::from_timestamp(nova_store::now() / 1_000, 0).unwrap().to_rfc2822();
+    let head = format!("From: The orchard <no-reply@orchard.example>\nDate: {day}\nSubject: Your code");
+    post.comes(&format!("{head}\n\n482913 is your code to sign in.\n"));
+    let said = s.tool(agent, "inbox", json!({"words": "code", "days": 1})).await;
+    assert!(said.contains("482913"), "{said}");
+
+    // Who asks again and again does not make the mailbox work each time.
+    let (had, began) = (looks(), std::time::Instant::now());
+    for _ in 0..4 {
+        s.tool(agent, "inbox", json!({"words": "code"})).await;
+    }
+    // What came in and what was sent are a place each.
+    let most = 3 * (1 + began.elapsed().as_secs() as usize / 3);
+    assert!(looks() - had <= most, "{} looks, {most} at most", looks() - had);
+}
+
+/// Two mailboxes, and agents may read one of them. Nobody looks into the other one for an agent, nor waits for it.
+#[tokio::test]
+async fn what_an_agent_asks_leads_only_to_where_agents_may_read() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    std::fs::write(at.join("seldom"), "").unwrap();
+    let (open, closed) = (PostOffice::open("abcd", &[LETTER]).unwrap(), PostOffice::open("abcd", &[LETTER]).unwrap());
+    // One that says by itself that a letter came leads to a round of Nova through all of them. No agent asked for that.
+    open.is_silent();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let Some(id) = mailbox(&mut s.w, &open).await else { return };
+    let Some(_) = mailbox_of(&mut s.w, &closed, "work@example.com").await else { return };
+    s.w.ok(Act::Server(DoServer::Agents { id, on: true })).await;
+    s.asked(AskBrain::Now).await;
+    let agent = s.session().await;
+    let mut had = usize::MAX;
+    while std::mem::replace(&mut had, closed.heard().len()) != had {
+        // Nova's own second round begins later than the first ends.
+        s.w.wait(1_500).await;
+    }
+    open.comes("From: The orchard <no-reply@orchard.example>\nSubject: Plums\n\nThey are ripe.\n");
+    let said = s.tool(agent, "inbox", json!({"words": "ripe"})).await;
+    assert!(said.contains("Plums") && said.contains("work@example.com"), "{said}");
+    assert_eq!(closed.heard().len(), had, "{:?}", closed.heard().last());
+}
+
+/// Nova has not looked there yet, and the letter that somebody wants is in it.
+#[tokio::test]
+async fn the_first_question_finds_what_lies_in_a_mailbox_that_was_only_just_connected() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    std::fs::write(at.join("seldom"), "").unwrap();
+    let post = PostOffice::open("abcd", &[LETTER]).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let agent = s.session().await;
+    let Some(id) = mailbox(&mut s.w, &post).await else { return };
+    s.w.ok(Act::Server(DoServer::Agents { id, on: true })).await;
+    let said = s.tool(agent, "inbox", json!({"words": "paper"})).await;
+    assert!(said.contains("Paper"), "{said}");
+}
+
+/// A mailbox that was only just connected has the letters of three months to give, and an agent wants the one that came now.
+#[tokio::test]
+async fn what_came_last_is_brought_first_when_an_agent_asks_and_much_is_still_to_be_read() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    std::fs::write(at.join("seldom"), "").unwrap();
+    let post = PostOffice::open("abcd", &[LETTER]).unwrap();
+    // More than come in one go.
+    (2..=120).for_each(|n| post.comes(&format!("From: Bo <bo@example.com>\nSubject: Letter {n}\n\nHello.\n")));
+    post.comes("From: The orchard <no-reply@orchard.example>\nSubject: Your code\n\n482913 is your code to sign in.\n");
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let agent = s.session().await;
+    let Some(id) = mailbox(&mut s.w, &post).await else { return };
+    s.w.ok(Act::Server(DoServer::Agents { id, on: true })).await;
+    let said = s.tool(agent, "inbox", json!({"words": "code"})).await;
+    assert!(said.contains("482913"), "{said}");
+    let first = post.heard().into_iter().find(|it| it.contains("UID FETCH")).unwrap();
+    assert!(first.contains("121"), "the oldest came first: {first}");
+    // And nothing of what lies before it is left out.
+    s.w.until("all are read", |_| (1..=121).all(|n| post.heard().iter().any(|it| fetched(it, n)))).await;
+}
+
+/// Whether this line asks for the letter with this number.
+fn fetched(line: &str, number: u32) -> bool {
+    let which = line.split_once("UID FETCH ").and_then(|it| it.1.split_once(' ')).map_or("", |it| it.0);
+    which.split(',').any(|it| match it.split_once(':') {
+        Some((from, to)) => (from.parse().unwrap_or(u32::MAX)..=to.parse().unwrap_or(0)).contains(&number),
+        None => it.parse() == Ok(number),
+    })
 }
 
 /// Who says a wrong password again and again is shut out of the mailbox in the end.
@@ -1744,4 +2064,69 @@ async fn copy_of_two_hundred_thousand_letters() {
             size(serde_json::json!(words).to_string())
         );
     }
+}
+
+#[tokio::test]
+async fn moving_a_session_changes_who_can_find_it_before_the_next_gather() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let (original, other, moved) = (s.session().await, s.session().await, s.session().await);
+    let (old, new) = (s.w.things[&original].workspace, s.w.things[&other].workspace);
+    s.w.ok(Act::Move { id: moved, workspace: old }).await;
+    s.w.say(moved, "say A bowl of yellow plums.").await;
+    s.w.ended(moved, 1).await;
+    s.asked(AskBrain::Now).await;
+    let sql = format!(
+        "SELECT e.text FROM found f JOIN entries e ON e.id=f.entry JOIN talks t ON e.talk=t.id WHERE t.session='{moved}'"
+    );
+    let request = json!({"words": "plums", "sql": sql});
+    assert!(s.tool(original, "find", request.clone()).await.contains("yellow plums"));
+    s.w.ok(Act::Move { id: moved, workspace: new }).await;
+    let answer = s.tool(original, "find", request.clone()).await;
+    assert!(!answer.contains("yellow plums"), "{answer}");
+    assert!(s.tool(other, "find", request).await.contains("yellow plums"));
+}
+
+#[tokio::test]
+async fn reopening_corrects_a_move_that_did_not_reach_the_inbox_before_exit() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let (old, new, thread, space) = {
+        let _host = Engine::start(at);
+        let mut s = Post::open(at);
+        let (old, new, thread) = (s.session().await, s.session().await, s.session().await);
+        let space = s.w.things[&old].workspace;
+        let workspace = s.w.things[&new].workspace;
+        s.w.ok(Act::Move { id: thread, workspace }).await;
+        s.w.say(thread, "say The grapes are green.").await;
+        s.w.ended(thread, 1).await;
+        // A later conversation has already advanced the import cursor.
+        s.w.say(new, "say It is spring.").await;
+        s.w.ended(new, 1).await;
+        s.asked(AskBrain::Now).await;
+        (old, new, thread, space)
+    };
+    {
+        let b = rusqlite::Connection::open(at.join("brain.db")).unwrap();
+        let rows = b
+            .execute(
+                "UPDATE talks SET space = ? WHERE feed = 'agents' AND ext = ?",
+                [space.to_string(), thread.to_string()],
+            )
+            .unwrap();
+        assert_eq!(rows, 1);
+    }
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    s.w.until("the three sessions", |w| {
+        w.things.contains_key(&thread) && w.things.contains_key(&old) && w.things.contains_key(&new)
+    })
+    .await;
+    s.w.look_at(old).await;
+    s.w.look_at(new).await;
+    let ask = json!({"words": "grapes", "sql": format!("SELECT e.text FROM found f JOIN entries e ON e.id=f.entry JOIN talks t ON t.id=e.talk WHERE t.session='{thread}'")});
+    assert!(!s.tool(old, "find", ask.clone()).await.contains("grapes are green"));
+    assert!(s.tool(new, "find", ask).await.contains("grapes are green"));
 }

@@ -87,8 +87,8 @@ impl Shop {
                     );
                 }
                 PlanTake | PlanTitle | PlanWhy | PlanRules | PlanStart | PlanBegin | PlanStop | PlanRemove
-                | PlanKeep | PlanAgain | PlanTell | PlanWish | StepNew | StepWords | StepDoneWhen | StepNeeds
-                | StepBy | StepFolder | StepAfter | StepDone | StepGone | PhonePlan => {
+                | PlanKeep | PlanPutOff | PlanAgain | PlanTell | PlanWish | StepNew | StepWords | StepDoneWhen
+                | StepNeeds | StepBy | StepFolder | StepAfter | StepDone | StepGone | PhonePlan => {
                     let pick =
                         Some(nova_model::Pick { agent: "pretend".into(), model: Some("fine".into()), effort: None });
                     let thing = make(desk, idea, Kind::Thread { pick }, &name);
@@ -119,15 +119,15 @@ impl Shop {
                         Some(nova_model::Pick { agent: "pretend".into(), model: Some(model.into()), effort: None });
                     let t = make(desk, idea, Kind::Thread { pick }, &name);
                     slot.thread = Some(t);
+                    let words;
                     let text = match step.verb {
                         PhoneChoose | PhonePicks | Answer | Later | InboxTurn | InboxPress | InboxTicked
                         | InboxUndo | ControlAskAgain | InboxReply => {
                             questions.push(t);
-                            if step.verb == InboxReply {
-                                "free Which one? Yes, No\nsay Ready"
-                            } else {
-                                "choose Yes, No\nsay Ready"
-                            }
+                            let free = if step.verb == InboxReply { "free" } else { "choose" };
+                            // No two ask the same, so what an agent hears belongs to one of them.
+                            words = format!("{free} Which one of {}? Yes, No\nsay Ready", step.index);
+                            &words
                         }
                         StopCall | PhoneStopCall | PhonePrints => "behind till => open\nsay Ready",
                         PhoneGoesOn => {
@@ -164,7 +164,7 @@ impl Shop {
                             | PhoneTakeBack
                             | PhoneNow
                     ) {
-                        desk.typed(t, "say Later");
+                        desk.typed(t, &format!("say Later {}", step.index));
                         desk.send(t, Some(How::Next));
                     }
                 }
@@ -193,7 +193,7 @@ impl Shop {
                     let act = Act::Room(nova_model::rooms::DoRoom::Share { thing: shared, id, what });
                     owner.send(0, Up::Do(Do { id: ActId::new(), act }), "")?;
                 }
-                RoutinePause | PhonePause | RoutineLimit | RoutineModel | RoutineNow | RoutineDrop => {
+                RoutinePause | PhonePause | RoutineLimit | RoutineModel | RoutineAsYou | RoutineNow | RoutineDrop => {
                     let id = RoutineId::new();
                     slot.routine = Some(id);
                     let text = format!("Every 12 hours say {name}");

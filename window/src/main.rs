@@ -13,6 +13,8 @@ mod areas;
 mod at_once;
 #[cfg(windows)]
 mod beat;
+#[cfg(test)]
+mod begins_tests;
 mod broke;
 #[cfg(any(windows, test))]
 #[cfg_attr(not(windows), allow(dead_code, reason = "only looked at"))]
@@ -59,6 +61,9 @@ mod grip;
 mod heap;
 mod helpers;
 #[cfg(test)]
+mod hour;
+mod invites;
+#[cfg(test)]
 mod keyboard;
 mod keys;
 mod lately;
@@ -94,6 +99,9 @@ mod press;
 mod reach;
 #[cfg(feature = "harness")]
 mod replay;
+#[cfg(test)]
+mod rest_tests;
+mod ribbon;
 mod rooms;
 mod rove;
 #[cfg(feature = "harness")]
@@ -118,6 +126,7 @@ mod tests;
 mod top;
 mod unroll;
 mod usage;
+mod weighs;
 mod windows;
 
 use std::process::ExitCode;
@@ -151,10 +160,12 @@ fn main() -> ExitCode {
             // A walk over two computers: keys that stay though the agent pretends, and only by a relay when it says so.
             #[cfg(feature = "harness")]
             if let Ok(way) = std::env::var("NOVA_ROAD") {
-                return nova_host::program_with_door(rest, move |folder, _| nova_road::host_by(folder, way == "relay"));
+                let door = move |folder: &std::path::Path, _| nova_road::host_by(folder, way == "relay");
+                return nova_host::program_with(rest, door, setup::brings());
             }
-            nova_host::program_with_door(rest, nova_road::host)
+            nova_host::program_with(rest, nova_road::host, setup::brings())
         }
+        Some(setup::BEHIND) => setup::behind(&args[1..]),
         Some("mcp") => nova_mcp::program(rest),
         Some(nova_windows::MAY_SEE) => ExitCode::from(u8::from(!nova_windows::allowed(nova_windows::Right::See))),
         // Chrome starts it when a tab is lent.

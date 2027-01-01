@@ -1,51 +1,52 @@
 use nova_desk::Is;
 use nova_model::Body;
 use stencil_ui::{InputEvent, Key, Modifiers, NodeId, PointerButton, TextPos};
+use stencil_window::perf::thread_cpu_ms;
 
 use super::tests::{answer, says};
 use crate::talk::tests::{hears, thing};
 use crate::tests::{Screen, worked};
 
-const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
-const WITH: Modifiers = Modifiers { primary: true, ..PLAIN };
+pub const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
+pub const WITH: Modifiers = Modifiers { primary: true, ..PLAIN };
 const BACK: Modifiers = Modifiers { shift: true, ..PLAIN };
 
 pub const EASTER: &str = "```ask\ntitle Before I begin\nWhich boxes? | any of *Small (€18), *Family (€32), Office (€58) | Nine of ten orders were for these two\nOrder until | a day, *2027-03-20 | The post needs four days before Easter\nHow many at most? | 20 to 130, *120 | You packed 104 last year\nHow do they get them? | Pick up, By post, *Both | Last year four of ten were picked up\nA picture for the top | a file | Without one I take last year's\n```\n";
 /// What Send gives when nothing was touched.
-const AGREES: &str = "Before I begin\nWhich boxes? | Small, Family | as you guessed\nOrder until | 2027-03-20 | as you guessed\nHow many at most? | 120 | as you guessed\nHow do they get them? | Both | as you guessed\nA picture for the top | | left open";
+pub const AGREES: &str = "Before I begin\nWhich boxes? | Small, Family | as you guessed\nOrder until | 2027-03-20 | as you guessed\nHow many at most? | 120 | as you guessed\nHow do they get them? | Both | as you guessed\nA picture for the top | | left open";
 
 /// And what "Not now" gives.
-const AWAY: &str = "Before I begin\nNot now. Go on with what you guessed, where you can.";
+pub const AWAY: &str = "Before I begin\nNot now. Go on with what you guessed, where you can.";
 
-const SEND: &str = "[data-does=send-card]";
-const NOT_NOW: &str = "[data-does=not-now]";
-const SKIP: &str = "[data-does=skip]";
-const NEXT: &str = "[data-does=next]";
+pub const SEND: &str = "[data-does=send-card]";
+pub const NOT_NOW: &str = "[data-does=not-now]";
+pub const SKIP: &str = "[data-does=skip]";
+pub const NEXT: &str = "[data-does=next]";
 
 /// The question that is open.
-fn open(s: &Screen) -> String {
+pub fn open(s: &Screen) -> String {
     s.each(".ask-body.is-open .ask-asks").join(" and ")
 }
 
 /// The others, each with what is filled in now.
-fn lines(s: &Screen) -> Vec<String> {
+pub fn lines(s: &Screen) -> Vec<String> {
     let all = s.all(".ask-line").into_iter();
     all.map(|it| ["b", ".ask-is"].map(|what| s.window.ui.text_content(s.part(it, what))).join(": ")).collect()
 }
 
-fn on(s: &Screen) -> Vec<String> {
+pub fn on(s: &Screen) -> Vec<String> {
     s.each(".ask-body.is-open .ask-one.on b")
 }
 
 /// All that the person said, as its agent reads it.
-fn told(s: &Screen) -> Vec<String> {
+pub fn told(s: &Screen) -> Vec<String> {
     let (desk, thing) = (&s.window.nova.desk, thing(s));
     let all = (0..desk.rows(thing)).filter_map(|i| desk.row(thing, i));
     all.filter_map(|it| if let Is::Said(it) = it.is { Some(it.text.to_owned()) } else { None }).collect()
 }
 
 /// This press says something: what.
-fn said(s: &mut Screen, press: &str) -> String {
+pub fn said(s: &mut Screen, press: &str) -> String {
     let had = told(s);
     s.press(press);
     s.until("it was said", |s| told(s).last() != had.last());
@@ -55,11 +56,11 @@ fn said(s: &mut Screen, press: &str) -> String {
 }
 
 /// What one reads in the bubble of that.
-fn bubble(s: &Screen) -> String {
+pub fn bubble(s: &Screen) -> String {
     s.each(".row-mine .bubble").pop().unwrap()
 }
 
-fn says_it(text: &str) -> Body {
+pub fn says_it(text: &str) -> Body {
     Body::Said(nova_model::Said {
         by: nova_model::Who::Me,
         text: text.into(),
@@ -72,7 +73,7 @@ fn says_it(text: &str) -> Body {
     })
 }
 
-fn wrote(text: &str) -> Body {
+pub fn wrote(text: &str) -> Body {
     Body::Words { text: text.into(), done: true }
 }
 
@@ -101,7 +102,7 @@ impl Comes {
     }
 }
 
-fn hit(s: &mut Screen, what: &str, n: usize) {
+pub fn hit(s: &mut Screen, what: &str, n: usize) {
     let node = s.all(what)[n];
     s.press_with(node, PointerButton::Primary);
     s.run(200.0);
@@ -183,8 +184,6 @@ fn what_was_changed_stands_in_the_bubble_and_the_rest_in_the_card() {
     assert_eq!(bubble(&s), "Order untilThu 18 MarchThe rest as you guessed");
 }
 
-/// One press answers a question of which one takes one, and "Next" the others. The card stays as high as it is, nothing beside
-/// it moves, and what moves in it is laid out once.
 /// What was given stands in one column beside what was asked, also when both are long and there is little room.
 #[test]
 fn in_the_bubble_question_and_answer_stand_in_two_columns() {
@@ -208,6 +207,8 @@ fn in_the_bubble_question_and_answer_stand_in_two_columns() {
     }
 }
 
+/// One press answers a question of which one takes one, and "Next" the others. The card stays as high as it is, nothing beside
+/// it moves, and what moves in it is laid out once.
 #[test]
 fn answered_it_closes_and_the_next_one_opens_and_nothing_else_moves() {
     let mut s = answer(&format!("{EASTER}\nThen I begin with the page.\n"));
@@ -361,12 +362,14 @@ fn not_now_puts_it_away_and_it_can_be_opened_again() {
     assert!(s.all(SEND).is_empty());
 }
 
-/// With an agent that says so and takes its time then, in a window of this size.
+/// With an agent that says so and takes its time then, in a window of this size. Put away, its agent works until it is told to go
+/// on, and then it says something.
 fn asks_in([wide, high]: [f32; 2]) -> Screen {
     let text = format!("I looked at last year's orders. I filled in what I would take.\n\n{EASTER}");
     let plays = serde_json::json!({
         "Easter": format!("say {}", text.replace('\n', "\\n")),
-        AWAY: "sleep 5000\nsay I go on with Small and Family until 20 March.\\n\\nThe page is there in ten minutes.",
+        // By the clock its words came before a slow computer had drawn how the card goes.
+        AWAY: "hold\nsay I go on with Small and Family until 20 March.\\n\\nThe page is there in ten minutes.",
         AGREES: "sleep 20000",
     });
     let mut s = Screen::with(|it| std::fs::write(it.join("plays.json"), plays.to_string()).unwrap());
@@ -400,7 +403,7 @@ fn ways<const N: usize>(s: &mut Screen, press: &str, all: [NodeId; N]) -> Vec<[f
 }
 
 /// Each goes to its new place in one movement, and is not there with one jump. Nobody sees one of four pixels.
-fn no_jump<const N: usize>(way: &[[f32; N]], about: &str) {
+pub fn no_jump<const N: usize>(way: &[[f32; N]], about: &str) {
     for n in 0..N {
         let all: Vec<_> = way.iter().map(|it| it[n]).collect();
         let far = all.iter().copied().fold(f32::MIN, f32::max) - all.iter().copied().fold(f32::MAX, f32::min);
@@ -424,6 +427,7 @@ fn put_away_and_opened_again_nothing_jumps_and_its_head_stays_in_sight() {
         assert!(way[48][1] >= from, "{size:?}: its line is out of sight: {way:?}");
         if way[0][1] >= from {
             if size == SIZES[0] {
+                s.goes_on("go");
                 s.until("its agent goes on", |s| s.window.nova.desk.running().is_empty());
                 s.run(600.0);
             }
@@ -434,7 +438,28 @@ fn put_away_and_opened_again_nothing_jumps_and_its_head_stays_in_sight() {
         no_jump(&way, &format!("{size:?}, opened again"));
         let ([_, top, _, tall], to) = (s.rect(all[1]), s.rect(s.one(".dock"))[1]);
         assert!(top >= from, "{size:?}: its head is at {top}, over {from}");
-        assert!(top + tall <= to || top < from + 13.0, "{size:?}: {top} and {tall} go under {to}");
+        // Where it has no room its head is right under the part over which the talk goes out of sight. That was 12 once.
+        let highest = from + crate::talk::GONE;
+        assert!(top + tall <= to || top < highest + 1.0, "{size:?}: {top} and {tall} go under {to}, from {highest} on");
+    }
+}
+
+/// Opened again it stands over the box as a whole wherever it has the room, with some air between the two, also when it would
+/// end only a few points under it: once its agent goes on, a line over the box takes some of the room that it had.
+#[test]
+fn opened_again_all_of_it_stands_over_the_box() {
+    for high in [790.0, 770.0, 760.0] {
+        let mut s = asks_in([400.0, high]);
+        let all = [".row-answer p", ".ask-card"].map(|it| s.all(it)[0]);
+        ways(&mut s, NOT_NOW, all);
+        s.until("its agent goes on", |s| !s.window.nova.desk.running().is_empty());
+        s.run(600.0);
+        let way = ways(&mut s, ".ask-away", all);
+        no_jump(&way, &format!("{high}"));
+        let ([_, top, _, tall], from) = (s.rect(all[1]), s.rect(s.one(".talk-scroll"))[1]);
+        let to = s.rect(s.one(".dock"))[1];
+        assert!(from + 12.0 + tall + 8.0 <= to, "{high}: it has room: {from}, {tall}, {to}");
+        assert!(top >= from + 11.0 && top + tall <= to - 7.0, "{high}: {top} and {tall} in {from} to {to}");
     }
 }
 
@@ -674,6 +699,40 @@ fn a_card_whose_answer_is_taken_back_comes_into_sight_as_a_whole() {
     }
 }
 
+/// Its engine can be quicker than the next picture, and then its row is drawn for the first time with a card that asks already.
+/// It comes into sight all the same, and is written in at once.
+#[test]
+fn a_card_that_asks_again_before_it_is_drawn_comes_into_sight_as_well() {
+    let mut s = Screen::with(|folder| std::fs::write(folder.join("cannot-steer"), "").unwrap());
+    let (card, more) = (EASTER.replace('\n', "\\n"), "More.\\n\\n".repeat(90));
+    s.say(&format!("say {more}{card}\nhold\nsay {more}The end.\nhold later"));
+    s.until("it asks and works", |s| !s.all(SEND).is_empty());
+    s.run(300.0);
+    hit(&mut s, ".ask-body.is-open .ask-one", 1);
+    s.press(SEND);
+    s.until("it waits over the box", |s| !s.all(".waits-line").is_empty());
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("it wrote on", |s| s.each(".answer").iter().any(|it| it.ends_with("The end.")));
+    s.run(600.0);
+    assert!(s.all(".ask-card").is_empty(), "it is far away");
+    let of = thing(&s);
+    let (item, text) = s.window.nova.desk.said_waiting(of).first().map(|it| (it.item, it.text.to_owned())).unwrap();
+    s.window.nova.act(|d| d.remove(of, item));
+    s.until("its engine knows it", |s| {
+        s.all(".waits-line").is_empty() && s.window.nova.desk.said_waiting(of).is_empty()
+    });
+    assert!(super::card::comes_back(&mut s.window.nova, of, item, (&text, &[]), true));
+    s.until("it asks again", |s| !s.all(SEND).is_empty());
+    s.run(800.0);
+    let ([_, y, _, high], [_, top, ..]) = (s.rect(s.one(".ask-card")), s.rect(s.one(".talk-scroll")));
+    let end = s.rect(s.one(".dock"))[1];
+    assert!(y >= top && y + high <= end, "{y} and {high} high, between {top} and {end}");
+    assert!(
+        s.window.ui.focused().is_some_and(|it| s.window.ui.closest(it, ".ask-card").is_some()),
+        "one goes on in it"
+    );
+}
+
 /// Its agent asks the very same again while the answer still waits. That is one question: neither card asks it again, and taken
 /// back the answer is in both. The first one stood there open, as if nothing had been said, and the answer was in the other.
 #[test]
@@ -848,6 +907,9 @@ fn a_stop_brings_an_answer_back_into_its_card_wherever_that_stands() {
         b.run(300.0);
         assert!(lines(&b).contains(&"How do they get them?: A courier".into()), "{about}: {:?}", lines(&b));
         assert_eq!((open(&b), on(&b)), ("Which boxes?".into(), vec!["Small".into()]), "{about}");
+        // With the head of the talk on top the foot of the card can lie behind the box.
+        b.wheel(".talk-scroll", 120.0);
+        b.run(300.0);
         assert_eq!(said(&mut b, SEND), given, "{about}");
     }
 }
@@ -1053,6 +1115,18 @@ fn something_else_is_an_answer_too() {
     assert!(says.contains("How do they get them? | A courier, in the evening | changed"), "{says}");
 }
 
+/// A little more than one is no thousand, also where there could be more than a thousand.
+#[test]
+fn a_number_with_three_digits_behind_its_point_is_taken_as_it_is() {
+    let mut s = asked("```ask\nFlour, in kg | 0 to 5000 by 0.125, *2.5\nWhich one? | *Rye, Wheat\n```\n");
+    let field = s.one(".ask-number");
+    s.window.ui.focus(field);
+    s.frame();
+    s.instead("1.125");
+    let says = said(&mut s, SEND);
+    assert!(says.contains("Flour, in kg | 1.125 | changed"), "{says}");
+}
+
 /// By hand and by key it goes in steps and not past its ends, and a number that is typed is taken as it is.
 #[test]
 fn a_number_is_pulled_stepped_or_typed() {
@@ -1074,6 +1148,10 @@ fn a_number_is_pulled_stepped_or_typed() {
     s.pulls((knob, y + h / 2.0), (x + w + 80.0, y + h / 2.0));
     s.run(200.0);
     assert_eq!(is(&s), "130", "it ends where it ends");
+    let (x, y, pointer) = (x + w / 2.0, y + h / 2.0, stencil_ui::Pointer::default());
+    s.does(InputEvent::PointerMove { x, y, pointer, mods: PLAIN });
+    s.run(48.0);
+    assert_eq!(is(&s), "130", "let go it stays, wherever the pointer goes then");
     s.instead("7000");
     s.key(Key::Enter, PLAIN);
     s.run(200.0);
@@ -1172,33 +1250,36 @@ fn fifty_cards_stand_quickly_and_cost_nothing_while_they_stand() {
     let first = worked() - begun;
     assert!(!s.all(".ask-card").is_empty() && first < 0.1, "the first took {first} s of work");
     s.run(600.0);
-    // The first one draws what stands there.
-    s.moment();
-    for n in 0..10 {
-        let it = s.moment();
-        assert_eq!((it.drawn, it.laid), (false, 0), "picture {n}");
+    // The first one draws what stands there, and what its engine says late is drawn as well. A card that draws by itself never
+    // lets ten in a row be.
+    let mut late = vec![];
+    while let Some(it) = (0..10).map(|n| (n, s.moment())).find(|it| it.1.drawn || it.1.laid > 0) {
+        late.push((it.0, it.1.laid));
+        assert!(late.len() < 5, "it never stands still: {late:?}");
     }
-    // A busy computer holds up any picture, but not the same one in three new windows.
+    // Only what this thread worked: the clock on the wall counts the tests beside this one, too. And a busy computer holds up any
+    // picture, but not the same one in three new windows.
     let many: String =
         (0..50).map(|n| EASTER.replace("Before I begin", &format!("Card {n}")) + "\nAnd then.\n\n").collect();
-    let mut all = [std::time::Duration::MAX; 100];
+    let mut all = [f64::INFINITY; 100];
     for _ in 0..3 {
         let mut s = answer(&many);
         assert_eq!(s.all(".ask-card").len(), 50);
         let scroll = s.one(".talk-scroll");
         for (n, frame) in all.iter_mut().enumerate() {
-            let begun = std::time::Instant::now();
+            let begun = thread_cpu_ms();
             s.window.ui.set_scroll(scroll, 0.0, n as f32 * 40.0);
             s.frame();
-            *frame = begun.elapsed().min(*frame);
+            *frame = (thread_cpu_ms() - begun).min(*frame);
         }
     }
-    all.sort();
-    println!(
-        "the first card {first} s; a picture of 100 while scrolling, middle and worst: {:?} {:?}",
+    all.sort_by(f64::total_cmp);
+    let words = format!(
+        "the first card {first} s; a picture of 100 while scrolling, middle and worst: {:.1} and {:.1} ms",
         all[50], all[99]
     );
-    assert!(all[99].as_millis() < 50, "{:?}", all[99]);
+    crate::tests::notes("fifty-cards", &words);
+    assert!(all[99] < 50.0, "{words}");
 }
 
 /// The round arrow of an empty box is not white beside the button of a card, and a card that one went past is not either.
@@ -1411,7 +1492,7 @@ fn escape_keeps_what_was_typed() {
     assert_eq!((open(&s), &*lines(&s)[0]), ("Order until".into(), "Which boxes?: Skipped"));
 }
 
-const TWO: &str = "```ask\ntitle Two things\nA greeting? | words\nHow many? | 1 to 20, *8\n```\n";
+pub const TWO: &str = "```ask\ntitle Two things\nA greeting? | words\nHow many? | 1 to 20, *8\n```\n";
 
 /// Skipped means that it is not sent. What was typed there was thrown away with it, and who opened that line again had to type
 /// it once more.
@@ -1613,18 +1694,18 @@ fn pictures_of_the_card() {
 
 /// The window at work, picture by picture. Beside them stands where the hand was and which key went down, for whoever makes a
 /// film of them.
-struct Film {
-    s: Screen,
-    folder: std::path::PathBuf,
-    hand: (f32, f32),
-    down: bool,
-    key: &'static str,
-    out: String,
+pub struct Film {
+    pub s: Screen,
+    pub folder: std::path::PathBuf,
+    pub hand: (f32, f32),
+    pub down: bool,
+    pub key: &'static str,
+    pub out: String,
 }
 
 impl Film {
     /// 60 in a second, so many of them.
-    fn runs(&mut self, pictures: usize) {
+    pub fn runs(&mut self, pictures: usize) {
         for _ in 0..pictures {
             let (n, (x, y)) = (self.out.lines().count(), self.hand);
             self.s.pictures.invalidate();
@@ -1634,7 +1715,7 @@ impl Film {
         }
     }
 
-    fn moves(&mut self, to: (f32, f32), pictures: usize) {
+    pub fn moves(&mut self, to: (f32, f32), pictures: usize) {
         let from = self.hand;
         for n in 1..=pictures {
             let far = n as f32 / pictures as f32;
@@ -1646,7 +1727,7 @@ impl Film {
         }
     }
 
-    fn hold(&mut self, down: bool) {
+    pub fn hold(&mut self, down: bool) {
         let ((x, y), button, pointer, mods) =
             (self.hand, PointerButton::Primary, stencil_ui::Pointer::default(), PLAIN);
         self.down = down;
@@ -1658,7 +1739,7 @@ impl Film {
     }
 
     /// The hand goes there and presses, and then one looks at it for a while.
-    fn presses(&mut self, what: &str, nth: usize, rests: usize) {
+    pub fn presses(&mut self, what: &str, nth: usize, rests: usize) {
         let node = self.s.all(what)[nth];
         let to = self.s.middle(node);
         self.moves(to, 26);
@@ -1668,7 +1749,7 @@ impl Film {
         self.runs(rests);
     }
 
-    fn keys(&mut self, key: Key, name: &'static str, rests: usize) {
+    pub fn keys(&mut self, key: Key, name: &'static str, rests: usize) {
         self.key = name;
         self.s.key(key, PLAIN);
         self.runs(16);
@@ -1677,16 +1758,8 @@ impl Film {
     }
 }
 
-/// `NOVA_PICTURES=<folder>`: one asks for something, the answer comes with a card in it, that is answered by hand and by key,
-/// and sent. Then the same put away. All of it with the real engine.
-#[test]
-#[ignore = "pictures to look at"]
-fn film_of_the_card() {
-    let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) else { return };
-    let wants = "Make a page where people can order our Easter boxes.";
-    let says = format!(
-        "I looked at last year's orders and at the price sheet. Five things only you can say, so I filled in what I would take.\n\n{EASTER}"
-    );
+/// The pretend agent writes this as a real one does, a few letters at a time.
+pub fn written(says: &str) -> String {
     // A step loses the spaces at its ends, so it is not parted there.
     let mut bits = vec![String::new()];
     for letter in says.chars() {
@@ -1700,10 +1773,22 @@ fn film_of_the_card() {
     let step = |(n, it): (usize, &String)| {
         format!("{} {}\nsleep 90", if n == 0 { "say" } else { "more" }, it.replace('\n', "\\n"))
     };
-    let steps: Vec<_> = bits.iter().enumerate().map(step).collect();
+    bits.iter().enumerate().map(step).collect::<Vec<_>>().join("\n")
+}
+
+/// `NOVA_PICTURES=<folder>`: one asks for something, the answer comes with a card in it, that is answered by hand and by key,
+/// and sent. Then the same put away. All of it with the real engine.
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_the_card() {
+    let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) else { return };
+    let wants = "Make a page where people can order our Easter boxes.";
+    let says = format!(
+        "I looked at last year's orders and at the price sheet. Five things only you can say, so I filled in what I would take.\n\n{EASTER}"
+    );
     let back = "Before I begin\nWhich boxes? | Small, Family, Office | changed\nOrder until | 2027-03-18 | changed\nHow many at most? | 95 | changed\nHow do they get them? | By post | changed\nA picture for the top | | left open";
     let plays = serde_json::json!({
-        wants: steps.join("\n"),
+        wants: written(&says),
         back: "sleep 900\nsay Good, I begin with the page. The first one is there in ten minutes.",
         AWAY: "sleep 900\nsay I go on with Small and Family until 20 March, 120 at most.",
     });
@@ -1773,6 +1858,101 @@ fn pictures_of_a_card_that_is_long() {
             s.window.nova.focus_box();
             s.types("And what about the big one?");
             s.shots(&format!("long-{look}-words"), &[(wide, high)], 400.0);
+        }
+    }
+}
+
+/// Twelve questions, so that numbers of one and of two digits stand under each other.
+const TWELVE: &str = "```ask\ntitle Before the summer trip\nWhere to? | The sea, *The mountains, A city\nHow many of us? | 2 to 12, *7\nBy train or by car? | *Train, Car\nHow many nights? | 2 to 14, *6\nOne house or rooms? | *One house, Rooms\nA dog comes along? | Yes, *No\nWho cooks? | *We take turns, We eat out | Last year this took the longest\nWhat may it cost for each? | 100 to 900 €, *450\nA day off between? | *Yes, No\nWho drives at night? | Nobody, *Two of us\nWhat has to be there? | any of *A garden, *A washing machine, A pool, A piano\nWhat do we call it? | words, *Seven in the mountains\n```\n";
+
+/// What was said to them: two were changed and one was left open.
+const TWELVE_SAID: &str = "Before the summer trip\nWhere to? | The sea | changed\nHow many of us? | 7 | as you guessed\nBy train or by car? | Train | as you guessed\nHow many nights? | 6 | as you guessed\nOne house or rooms? | One house | as you guessed\nA dog comes along? | No | as you guessed\nWho cooks? | We take turns | as you guessed\nWhat may it cost for each? | 450 € | as you guessed\nA day off between? | Yes | as you guessed\nWho drives at night? | | left open\nWhat has to be there? | A garden, A pool | changed\nWhat do we call it? | Seven in the mountains | as you guessed";
+
+/// A number of two digits had the line of its cell at both its sides. None has one around it now, so all of them stand alike:
+/// as high, in the middle of one column, and with the same air before the words.
+#[test]
+fn a_number_of_two_digits_stands_as_one_of_one_does() {
+    for (wide, high) in [(860.0, 940.0), (400.0, 940.0)] {
+        let mut s = answer("Good");
+        s.window.ui.set_viewport(wide, high, 1.0);
+        hears(&mut s, [says_it("Plan our trip."), wrote(TWELVE)]);
+        s.run(400.0);
+        let mut seen = vec![];
+        for line in s.all(".ask-line") {
+            let (sign, number, words) = (s.part(line, ".ask-sign"), s.part(line, ".ask-sign span"), s.part(line, "b"));
+            let nothing_else = s.window.ui.query_all_in(sign, "path").unwrap().is_empty();
+            let says = s.window.ui.text_content(number);
+            assert!(nothing_else, "{says} at {wide}: a line is around it");
+            let [sign, number, words] = [sign, number, words].map(|it| s.rect(it));
+            assert!(
+                number[0] >= sign[0] && number[0] + number[2] <= sign[0] + sign[2],
+                "{says} at {wide}: {number:?} in {sign:?}"
+            );
+            assert!(
+                (number[0] + number[2] / 2.0 - sign[0] - sign[2] / 2.0).abs() < 0.6,
+                "{says} at {wide} is in the middle"
+            );
+            assert!(words[0] - number[0] - number[2] >= 8.0, "{says} at {wide}: {number:?} beside {words:?}");
+            seen.push((says, number[3], sign[0], words[0]));
+        }
+        assert_eq!(
+            seen.iter().map(|it| it.0.as_str()).collect::<Vec<_>>(),
+            ["2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"]
+        );
+        assert!(seen.iter().all(|it| (it.1, it.2, it.3) == (seen[0].1, seen[0].2, seen[0].3)), "{wide}: {seen:?}");
+    }
+}
+
+/// Answered, the head alone says that it is. Its lines have a quiet tick, and what was left open has none and no number either.
+#[test]
+fn an_answered_card_has_one_blue_sign() {
+    let mut s = answer("Good");
+    hears(&mut s, [says_it("Plan our trip."), wrote(TWELVE), says_it(TWELVE_SAID), wrote("I look for houses.")]);
+    s.run(400.0);
+    assert_eq!(s.all(".is-over .ask-head .ask-mark .ico").len(), 1);
+    assert_eq!(s.all(".is-over .ask-line").len(), 12);
+    assert!(s.all(".is-over .ask-sign path[d^='M7.232']").is_empty(), "a full cell at each line");
+    let ticks: Vec<_> = s
+        .all(".is-over .ask-line")
+        .into_iter()
+        .map(|it| s.window.ui.query_all_in(it, ".ask-sign .ico").unwrap().len())
+        .collect();
+    assert_eq!(ticks, [1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1]);
+    assert!(
+        s.each(".is-over .ask-sign").iter().all(String::is_empty),
+        "no number is left: {:?}",
+        s.each(".is-over .ask-sign")
+    );
+    assert_eq!(lines(&s)[9], "Who drives at night?: Left open");
+}
+
+/// `NOVA_PICTURES=<folder>`: twelve questions, as they come, with the tenth open, the last one open, and answered.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_a_card_with_twelve_questions() {
+    for look in ["black", "night", "dusk"] {
+        for (wide, high) in [(860.0, 940.0), (400.0, 940.0)] {
+            let mut s = answer("Good");
+            s.window.nova.act(|d| d.set("frame", look));
+            s.window.ui.set_viewport(wide, high, 2.0);
+            let takes = |s: &mut Screen, name: &str| {
+                s.over_nothing();
+                s.shots(&format!("twelve-{look}-{name}"), &[(wide, high)], 500.0);
+            };
+            hears(&mut s, [says_it("Plan our trip."), wrote(TWELVE)]);
+            takes(&mut s, "1");
+            for _ in 0..9 {
+                hit(&mut s, NEXT, 0);
+            }
+            takes(&mut s, "2-tenth");
+            hit(&mut s, SKIP, 0);
+            hit(&mut s, NEXT, 0);
+            takes(&mut s, "3-last");
+            hears(
+                &mut s,
+                [says_it("Plan our trip."), wrote(TWELVE), says_it(TWELVE_SAID), wrote("I look for houses.")],
+            );
+            takes(&mut s, "4-sent");
         }
     }
 }

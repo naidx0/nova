@@ -3,12 +3,16 @@
 
 use crate::{
     chat,
-    command::{self, For, is_whole},
+    command::{self, For, Tests, is_whole},
     deeds::{self, Now},
     story::{counted, failed},
     weighs, words,
 };
-use nova_model::{Body, Call, CallState, Item, ItemId, Ms, Tool};
+use nova_model::{
+    Body, Call, CallState, Item, ItemId, Ms, Proven, Tool,
+    proof::{each_file, is_reading},
+    tools::What,
+};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, DefaultHasher, Hash, Hasher};
@@ -43,6 +47,18 @@ enum Goes {
 pub(crate) struct Known {
     /// What a command is for.
     pub what: For,
+    /// Whether tests run in a command.
+    pub tests: Tests,
+    /// How a command ended is hidden by what stands after it.
+    pub hides: bool,
+    /// It is over and went well, and that is sure.
+    pub proves: bool,
+    /// It says itself that it was in another folder.
+    pub elsewhere: bool,
+    /// Nothing that tests see can be another one because of it: it looked, it ran tests, or it wrote what only people read.
+    pub leaves: bool,
+    /// The same when the engine saw no change after it: a check that writes nothing into the sources.
+    pub checks: bool,
     /// The place in which it only looked.
     pub looks: Option<String>,
     /// Two with the same say the same, as `chat::says` has it.
@@ -55,17 +71,13 @@ pub(crate) struct Known {
     began: Ms,
     /// Only what began after that can put it right. Nothing: its program did not say how long it took.
     ended: Option<Ms>,
-    /// Its line while it is new.
-    pub now: Option<Now>,
+    /// Its line while it is new. Nothing after a rest: `deeds::step` works it out again.
+    pub now: Option<Box<Now>>,
     /// "2 failed" or "14 passed", of one that is over.
     pub figure: Option<String>,
 }
 
-/// "2 files": of a patch of several Codex says only how many they were.
-pub(crate) fn is_a_number_of_files(call: &Call) -> bool {
-    let many = |it: &str| !it.is_empty() && it.bytes().all(|b| b.is_ascii_digit());
-    matches!(call.tool, Tool::Write | Tool::Read) && call.target.strip_suffix(" files").is_some_and(many)
-}
+pub(crate) use nova_model::proof::is_several as is_a_number_of_files;
 
 fn hash(it: impl Hash) -> u64 {
     let mut hash = DefaultHasher::new();
@@ -105,6 +117,13 @@ impl Known {
             Body::Did(_) if !chat::is_looking(item) => Went::Well,
             _ => Went::Nobody,
         };
+        let proves = match &item.body {
+            Body::Call(call) if call.state != CallState::Done || failed(item) => false,
+            // What stands after it hides how it ended. Then only a count of all of them says it.
+            Body::Call(call) if read.hides => call.proven == Proven::Count && !read.blind,
+            Body::Call(call) => call.proven != Proven::Nothing,
+            _ => false,
+        };
         // "46 passed" of "46 passed, 2 failed" would say that all is well.
         let figure = |result: &str| {
             counted(result, words::FAILED).filter(|it| !it.starts_with("0 ")).or_else(|| counted(result, "passed"))
@@ -136,11 +155,17 @@ impl Known {
                 _ => None,
             },
             what: read.what,
+            tests: read.tests,
+            hides: read.hides,
+            proves,
+            elsewhere: read.elsewhere,
+            leaves: leaves(item, &read),
+            checks: read.checks && matches!(&item.body, Body::Call(call) if call.tool == Tool::Run),
             looks: deeds::looked(item),
             says: chat::says(item).map(hash),
             aim,
             went,
-            now: deeds::now(item, read.what),
+            now: deeds::now(item, read.what).map(Box::new),
         }
     }
 }
@@ -172,39 +197,55 @@ impl Hasher for Quick {
 pub(crate) type Quickly = BuildHasherDefault<Quick>;
 
 #[derive(Default)]
-pub(crate) struct Kept(HashMap<ItemId, Known, Quickly>);
+pub(crate) struct Kept {
+    all: HashMap<ItemId, Known, Quickly>,
+    /// The first step of the talk after which its shell can stand in another folder. It stays there in the turns after it as well.
+    moved: Option<u64>,
+}
 
 impl Kept {
     /// The item is new, or another one than it was. Whether what is `wrong` in its turn stays as it is.
     pub(crate) fn read(&mut self, item: &Item, wrong: &HashSet<ItemId>) -> bool {
         if !matches!(item.body, Body::Call(_) | Body::Did(_)) {
-            return self.0.remove(&item.id).is_none();
+            return self.all.remove(&item.id).is_none();
         }
         let new = Known::of(item);
-        let leaves = self.leaves(&new, self.0.get(&item.id), wrong);
-        self.0.insert(item.id, new);
+        let runs = matches!(&item.body, Body::Call(call) if call.state == CallState::Running);
+        if new.goes != Goes::Nowhere && !runs {
+            self.moved = Some(self.moved.map_or(item.n, |it| it.min(item.n)));
+        }
+        let leaves = self.leaves(&new, self.all.get(&item.id), wrong);
+        self.all.insert(item.id, new);
         leaves
     }
 
     pub(crate) fn lets_go(&mut self, gone: &HashSet<ItemId>) {
-        self.0.retain(|id, _| !gone.contains(id));
-        self.0.shrink_to_fit();
+        self.all.retain(|id, _| !gone.contains(id));
+        self.all.shrink_to_fit();
+    }
+
+    /// Nobody looks at the talk, and the turns of these steps were put away: no row shows the lines that they had.
+    pub(crate) fn rests<'a>(&mut self, away: impl Iterator<Item = &'a Item>) {
+        for item in away {
+            self.all.entry(item.id).and_modify(|it| it.now = None);
+        }
+        self.all.shrink_to_fit();
     }
 
     pub(crate) fn weighs(&self) -> usize {
-        weighs::room::<(ItemId, Known)>(self.0.capacity()) + self.0.values().map(weighs::shown).sum::<usize>()
+        weighs::room::<(ItemId, Known)>(self.all.capacity()) + self.all.values().map(weighs::shown).sum::<usize>()
     }
 
     pub(crate) fn get(&self, item: &Item) -> Cow<'_, Known> {
         #[cfg(test)]
         tests::ASKED.set(tests::ASKED.get() + 1);
-        self.0.get(&item.id).map_or_else(|| Cow::Owned(Known::of(item)), Cow::Borrowed)
+        self.all.get(&item.id).map_or_else(|| Cow::Owned(Known::of(item)), Cow::Borrowed)
     }
 
     /// Whether these, which are new or others than they `were`, leave what is `wrong` in their turn as it is. Then nobody has to
     /// go through all of it.
     fn leaves(&self, new: &Known, was: Option<&Known>, wrong: &HashSet<ItemId>) -> bool {
-        let same = |id: &ItemId| self.0.get(id).is_none_or(|it| it.aim == new.aim);
+        let same = |id: &ItemId| self.all.get(id).is_none_or(|it| it.aim == new.aim);
         let says_nothing = was.is_none_or(|it| it.went == Went::Nobody && it.goes == new.goes);
         match new.went {
             _ if !says_nothing => false,
@@ -212,6 +253,40 @@ impl Kept {
             Went::Well => !wrong.iter().any(same),
             Went::Wrong => false,
         }
+    }
+
+    /// Whether it began where the shell stood, and that went somewhere before.
+    pub(crate) fn can_stand_elsewhere(&self, item: &Item) -> bool {
+        self.moved.is_some_and(|it| it < item.n) && self.get(item).stands == Stands::From(None)
+    }
+
+    /// Whether it was still at it at this time, or nobody knows that.
+    pub(crate) fn still_works(&self, item: &Item, at: Ms) -> bool {
+        match &item.body {
+            Body::Call(call) if call.state == CallState::Running => true,
+            Body::Call(call) => self.get(item).ended.map_or(call.behind, |it| it > at + CLOCKS),
+            // Whoever was sent off works on.
+            Body::Did(_) => true,
+            _ => false,
+        }
+    }
+
+    /// Whether both do the same thing with the same.
+    pub(crate) fn is_same(&self, a: &Item, b: &Item) -> bool {
+        let (a, b) = (self.get(a), self.get(b));
+        a.aim.is_some() && a.aim == b.aim && a.stands == b.stands
+    }
+
+    /// Whether the shell stood in the same place for `a` and for `b`. `between`: `a` and all steps after it until `b`.
+    pub(crate) fn is_same_place<'a>(&self, a: &Item, b: &Item, mut between: impl Iterator<Item = &'a Item>) -> bool {
+        let stands = self.get(a).stands;
+        stands == self.get(b).stands
+            && (stands == Stands::There
+                || between.all(|i| match self.get(i).goes {
+                    Goes::Nowhere => true,
+                    Goes::To(to) => stands == Stands::From(Some(to)),
+                    Goes::Anywhere => false,
+                }))
     }
 
     /// What failed and was not put right by anything after it.
@@ -242,6 +317,43 @@ impl Kept {
             }
         }
         wrong
+    }
+}
+
+/// See `Known::leaves`. All that is not known to leave everything as it is can have changed something.
+fn leaves(item: &Item, read: &command::Read) -> bool {
+    match &item.body {
+        Body::Call(call) if call.state == CallState::Refused => true,
+        Body::Call(call) => match &call.tool {
+            Tool::Read | Tool::Search | Tool::Web => true,
+            Tool::Run => read.what == For::Tests || read.looks,
+            Tool::Write => match each_file(call) {
+                Some(all) => all.iter().all(|it| is_reading(it.0)),
+                None => is_reading(&call.target),
+            },
+            Tool::Agent | Tool::Other(_) => false,
+        },
+        Body::Did(did) => matches!(
+            did.what,
+            What::Looked
+                | What::Found
+                | What::Lacked
+                | What::Read
+                | What::Asked
+                | What::Showed
+                | What::AskedYou
+                | What::Remembered
+                | What::Forgot
+                | What::Routine
+                | What::Errand
+                | What::Answers
+                | What::Plan
+                | What::Removed
+                | What::Closed
+                | What::Settled
+                | What::Set
+        ),
+        _ => true,
     }
 }
 

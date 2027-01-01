@@ -10,7 +10,7 @@ threads-required = 2
 
 # Its words are numbers that somebody asked for.
 [[profile.default.overrides]]
-filter = 'test(twenty_signs_with_less_motion) or test(what_many_moves_of_a_tab) or test(what_twenty_sessions_hold)'
+filter = 'test(twenty_signs_with_less_motion) or test(what_many_moves_of_a_tab) or test(what_twenty_sessions_hold) or test(what_the_names_of_letters_come_to)'
 success-output = "final"
 
 [[profile.default.overrides]]

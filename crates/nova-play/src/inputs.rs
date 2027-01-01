@@ -12,9 +12,9 @@ use crate::{
 };
 use nova_desk::{KEYS, Need, View};
 use nova_model::{
-    Act, ActId, AskId, AskMoments, Browser, CallerId, DecisionId, Do, DoAccount, DoControl, DoDoor, DoDraft, DoWaiting,
-    DraftId, Get, How, ItemId, Kind, Lent, LentId, Memory, MemoryId, MomentId, NoCode, PageAnswer, PersonId, RoutineId,
-    RuleId, RunId, ServerId, Soon, SortedBy, ThingId, Up, Use, Want, Yours,
+    Act, ActId, AskId, AskMoments, BatchId, Browser, CallerId, DecisionId, Do, DoAccount, DoBatch, DoControl, DoDoor,
+    DoDraft, DoWaiting, DraftId, Get, How, ItemId, Kind, Lent, LentId, Memory, MemoryId, MomentId, NoCode, PageAnswer,
+    PersonId, RoutineId, RuleId, RunId, ServerId, Soon, SortedBy, ThingId, Up, Use, Want, Yours,
     brain::{self, AskBrain, DoFeed, DoTalk, Look},
     changes::{AskChanges, DoChanges, Next, Span, What},
     health::Part,
@@ -24,6 +24,7 @@ use nova_model::{
     terminal::{Size, Spot, TerminalUp},
     tools::{Deed, PartKind, Shape, When},
     waiting::Words,
+    wrote::{Begins, DoLetter, Says},
 };
 use rand::{RngExt, SeedableRng, rngs::SmallRng};
 use serde_json::json;
@@ -137,6 +138,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                     name,
                     program: "Till".into(),
                     tab: false,
+                    whole: false,
                     needs: None,
                 }]),
                 None,
@@ -146,6 +148,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         LinkOffers => return send(Up::Offers(true), None),
         // As it is already: this window wants all of it.
         LinkPrints => return send(Up::Prints(true), None),
+        // Nobody asked this window for it, so nothing comes of it.
+        LinkNewest => return send(Up::Newest(nova_model::HowNew::Newest), None),
         // Nobody sends the message for which this one gets ready.
         LinkSoon => {
             let pick = fine();
@@ -184,6 +188,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         }
         Face => desk.look_like(if index % 2 == 0 { "coral" } else { "blue" }, "round"),
         Tidy => desk.settle_after(if index % 2 == 0 { 24 } else { 0 }),
+        Board => desk.show_as_board(index % 2 == 0),
         Names => desk.name_or_not(),
         Renews => desk.renew_or_not(),
         Browses => desk.browse_with(if index % 2 == 0 { Browser::Ask } else { Browser::Nova }),
@@ -197,6 +202,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         AccountNew => desk.do_account(home, DoAccount::New { agent: "pretend".into(), account: "2".into() }),
         AccountName => desk.do_account(home, DoAccount::Name { agent: "pretend".into(), account: String::new(), name }),
         AccountUse => desk.do_account(home, DoAccount::Use { agent: "pretend".into(), account: "2".into() }),
+        AccountThen => desk.do_account(home, DoAccount::Then { agent: "pretend".into(), to: None }),
         AccountRemove => {
             let one = DoAccount::Remove { agent: "pretend".into(), account: "9".into() };
             return send(act(Act::Account(one)), missing);
@@ -257,11 +263,37 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         Stop => desk.stop(thread()),
         // No session sent it, so nobody goes on with its work.
         GoOn => return send(act(Act::GoOn { thing: work.thread, new: ThingId::new(), on: None }), invalid),
+        BatchStop | BatchPutAway | BatchBringBack => {
+            let does = match verb {
+                BatchStop => DoBatch::Stop,
+                BatchPutAway => DoBatch::PutAway,
+                _ => DoBatch::BringBack,
+            };
+            return send(
+                act(Act::Batch {
+                    batch: BatchId::new(),
+                    things: vec![thing],
+                    does,
+                    at: None,
+                    tasks: vec![],
+                    with: vec![],
+                }),
+                missing,
+            );
+        }
+        // It waits for no room.
+        StartNow => return send(act(Act::StartNow { thing: work.thread, at: None }), late),
         StopCall => desk.stop_call(thread(), item()),
         // Nothing runs there that did not stop.
         End => return send(act(Act::End { thing: work.thread }), late),
         // Nothing goes on there without a turn.
-        Job => return send(act(Act::Job { thing: work.thread, job: nova_model::JobId::new(), on: false }), late),
+        Job => {
+            return send(
+                act(Act::Job { thing: work.thread, job: nova_model::JobId::new(), on: false, since: None }),
+                late,
+            );
+        }
+        KeepJob => return send(act(Act::KeepJob { thing: work.thread, job: nova_model::JobId::new() }), late),
         // It works in the project itself, so there is nothing to take over.
         Copy => return send(act(Act::Copy { thing: work.thread, take: true }), late),
         // Nobody gave this thread a goal, so there is no question about its check.
@@ -309,6 +341,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         GetRenew => return send(get(Get::Renew("pretend".into())), None),
         GetPaces => return send(get(Get::Paces), None),
         GetRunning => return send(get(Get::Running), None),
+        GetHolds => return send(get(Get::Holds), None),
         GetBring => {
             let (id, name, piece) = (Uuid::now_v7(), "stock.txt".into(), "VGVhIDI=".into());
             return send(get(Get::Bring { id, name, at: 0, piece, last: true }), None);
@@ -316,6 +349,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         GetSpent => return send(get(Get::Spent { since: 0 }), None),
         GetLogged => return send(get(Get::Logged { since: 0 }), None),
         GetTakes => return send(get(Get::Takes { disk: false }), None),
+        GetHeld => return send(get(Get::Held), None),
         GetLibrary => return send(get(Get::Library), None),
         GetMade => return send(get(Get::Made("bread".into())), None),
         GetMadeSince => return send(get(Get::MadeSince(0)), None),
@@ -326,7 +360,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         MailLook | MailTalk | MailWhole | MailPlace | MailCopy | MailTells | MailMoved | MailBack | MailUndo
         | MailFacts | MailForget | MailTold | MailUnlearn | MailGiven | MailWorth | MailReads | MailNow | MailToNew
         | MailToSeen | MailToDone | MailToLater | MailToTopic | MailFromMessages | MailFromOn | MailFromAgents
-        | MailFromAsks => {
+        | MailFromAsks | MailNames => {
             // Of what is not there nothing is done, and nobody is told that it went wrong.
             let to = |does| AskBrain::Do { talks: vec![1], does, how: brain::How::default() };
             let from = |key: &str, does| AskBrain::Feed { key: key.into(), does };
@@ -358,9 +392,34 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                 MailFromOn => from("messages", DoFeed::On(false)),
                 MailFromAgents => from("messages", DoFeed::Agents(true)),
                 MailFromAsks => from("messages", DoFeed::Asks(true)),
+                MailNames => AskBrain::Names("ada".into()),
                 _ => unreachable!(),
             };
             return send(get(Get::Inbox(ask)), None);
+        }
+        // There is no such letter, and that is said.
+        MailFiles => return send(get(Get::Inbox(AskBrain::Files(i64::MAX))), missing),
+        MailCardFiles => return send(get(Get::Inbox(AskBrain::CardFiles(DecisionId::new()))), missing),
+        MailAttached => {
+            let ask = AskBrain::Attached { letter: i64::MAX, file: brain::Attached::default() };
+            return send(get(Get::Inbox(ask)), missing);
+        }
+        // No mailbox is connected here, so none of them is there, and nothing leaves a day that is only played.
+        LetterBegin | LetterKeep | LetterFile | LetterNoFile | LetterFrom | LetterSend | LetterBack | LetterDrop => {
+            let (id, says) = (Uuid::now_v7(), Says::default());
+            let feed = String::from("mail:none");
+            let (does, no) = match verb {
+                LetterBegin => (DoLetter::Begin { id, feed, begins: Begins::New, talk: None }, missing),
+                LetterKeep => (DoLetter::Keep { id, says }, missing),
+                LetterFile => (DoLetter::File { id, path: "never/made.txt".into(), gift: false }, Some(NoCode::Failed)),
+                LetterNoFile => (DoLetter::NoFile { id, name: "made.txt".into() }, missing),
+                LetterFrom => (DoLetter::From { id, feed }, missing),
+                LetterSend => (DoLetter::Send { id, says }, missing),
+                LetterBack => (DoLetter::Back(id), missing),
+                LetterDrop => (DoLetter::Drop(id), None),
+                _ => unreachable!(),
+            };
+            return send(get(Get::Inbox(AskBrain::Letter(does))), no);
         }
         MailPull => return send(get(Get::Inbox(AskBrain::Pull(DecisionId::new()))), Some(NoCode::Failed)),
         MailFromMeetings => {
@@ -381,11 +440,18 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let (link, digits) = ("not a link".into(), "000000".into());
             return send(get(Get::Join { link, digits }), Some(NoCode::Failed));
         }
+        GetOnline => return send(get(Get::Online), None),
         GetNames => return send(get(Get::Names { workspace: work.project, thing: work.thread }), None),
         GetSlashes => {
             return send(get(Get::Slashes { workspace: work.project, agent: "pretend".into(), typed: true }), None);
         }
         GetSkills => return send(get(Get::Skills(work.project)), None),
+        // This window sits at another computer, so none of it reaches the logs of this one.
+        GetSessions => return send(get(Get::Sessions), ended),
+        Bring => {
+            let (id, agent, session) = (ThingId::new(), fine().agent, name);
+            return send(act(Act::Bring { id, agent, session, folder: String::new(), size: 0, ask: None }), ended);
+        }
         GetSkillLinks => {
             return send(get(Get::SkillLinks { workspace: work.project, link: "file:///notes".into() }), invalid);
         }
@@ -408,6 +474,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             return send(act(Act::BringSkill { id, workspace: work.project }), missing);
         }
         GetSkillWays => return send(get(Get::SkillWays(work.project)), None),
+        GetOwnSkills => return send(get(Get::OwnSkills(vec!["notes".into()])), None),
         // Every part is asked for real, whatever else goes on. This one writes to the disk.
         GetCheck => return send(get(Get::Check(Part::Here)), None),
         // The pretend agent has no program of its own, so none is chosen.
@@ -430,11 +497,23 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         GetShared => return send(get(Get::Shared { thing, id: item() }), None),
         GetPrints => return send(get(Get::Prints { thing, item: nova_model::ItemId::new(), had: 0 }), None),
         GetSeen => return send(get(Get::Seen { thing, item: nova_model::ItemId::new() }), missing),
+        GetPicture => {
+            return send(
+                get(Get::Picture { thing: work.thread, name: "never/made.png".into(), dots: [720, 300] }),
+                missing,
+            );
+        }
         GetHops => return send(get(Get::Hops { thing, before: None }), None),
         // This line comes from another computer, and only a window of the computer itself may.
         GetRuns => {
             let it = Get::Runs { thing: store.terminal, id: Uuid::now_v7(), command: "till".into() };
             return send(get(it), ended);
+        }
+        // So does this one. What a computer has is asked by its own window alone.
+        GetCarry => return send(get(Get::Carry(nova_model::carry::AskCarry::Has(Vec::new()))), ended),
+        GetPasswords => {
+            let it = nova_model::passwords::AskPasswords::Count { road: "nobody".into() };
+            return send(get(Get::Passwords(it)), ended);
         }
         GetUnknown => return send(get(Get::Unknown(json!({"future_read":{}}))), invalid),
         // A normal window is not a running agent. Each of these late requests must be refused.
@@ -547,6 +626,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                 ended,
             );
         }
+        ToolBring => return send(tool(Want::Bring { find: name }), ended),
         ToolGoal => {
             let goal = Want::Goal { command: "true".into(), files: vec![], at_most: None, at_least: None };
             return send(tool(goal), ended);
@@ -692,9 +772,9 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let old = nova_model::plans::DoPlan::Start { thing: thread(), times: 0 };
             return send(act(Act::Plan(old)), late);
         }
-        PlanTake | PlanTitle | PlanWhy | PlanRules | PlanBegin | PlanStop | PlanRemove | PlanKeep | PlanAgain
-        | PlanTell | PlanWish | StepNew | StepWords | StepDoneWhen | StepNeeds | StepBy | StepFolder | StepAfter
-        | StepDone | StepGone => desk.do_plan(slot.plan.clone().expect("a plan for this press")),
+        PlanTake | PlanTitle | PlanWhy | PlanRules | PlanBegin | PlanStop | PlanRemove | PlanKeep | PlanPutOff
+        | PlanAgain | PlanTell | PlanWish | StepNew | StepWords | StepDoneWhen | StepNeeds | StepBy | StepFolder
+        | StepAfter | StepDone | StepGone => desk.do_plan(slot.plan.clone().expect("a plan for this press")),
         Draft => {
             return send(
                 act(Act::Draft(DoDraft {
@@ -740,6 +820,8 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         }
         // Which plugins are here another computer of the person hears, and nothing of what they run (#727).
         AskServerPlugins => return send(get(Get::Server(AskServer::Plugins)), None),
+        // It says which and how often, and nothing of the services themselves.
+        AskServerUses => return send(get(Get::Server(AskServer::Uses)), None),
         AskServerRemovePlugin => {
             return send(get(Get::Server(AskServer::RemovePlugin { id: Uuid::now_v7() })), Some(NoCode::Forbidden));
         }
@@ -1095,6 +1177,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         RoutinePause => desk.do_routine(DoRoutine::Pause { id: routine(), paused: true }),
         RoutineLimit => desk.do_routine(DoRoutine::Limit { id: routine(), a_day: 3, minutes: 5 }),
         RoutineModel => desk.do_routine(DoRoutine::Model { id: routine(), pick: Some(fine()) }),
+        RoutineAsYou => desk.do_routine(DoRoutine::AsYou { id: routine(), on: index % 2 == 0 }),
         RoutineNow => desk.do_routine(DoRoutine::Now { id: routine() }),
         RoutineDrop => desk.do_routine(DoRoutine::Drop { id: routine() }),
         TerminalOpen => return send(terminal(TerminalUp::Open { size, front: true, pen: None }), None),

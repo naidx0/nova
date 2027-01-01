@@ -170,6 +170,7 @@ async fn a_guest_gets_whole_rows_and_no_piece_of_the_owners() {
             window: "raw".into(),
             short_times: true,
             changes: true,
+            leaves_out: true,
         };
         line.send(nova_link::Out::words(&hello).expect("words"));
         line.send(nova_link::Out::words(&Up::Watch { since: None }).expect("words"));
@@ -283,7 +284,11 @@ async fn the_computer_of_the_room_sleeps_for_an_hour_while_three_write() {
 
     net.cut();
     for (n, guest) in guests.iter_mut().enumerate() {
-        guest.until(|w| !w.here()).await.unwrap_or_else(|e| panic!("guest {n} does not see that it is away: {e:?}"));
+        // It said no goodbye, so it is only not reached for a while, and then away.
+        guest
+            .until(|w| w.desk.paper(shared).away)
+            .await
+            .unwrap_or_else(|e| panic!("guest {n} does not see that it is away: {e:?}"));
     }
     let slept = tokio::time::Instant::now();
     for round in 0..20 {

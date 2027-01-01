@@ -496,8 +496,12 @@ fn site(says: &Arc<Mutex<String>>) -> (String, Arc<AtomicUsize>) {
     let counts = read.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
-            let _ = stream.read(&mut [0; 4096]);
+            let (mut stream, mut asked) = (stream.unwrap(), [0; 4096]);
+            let _ = stream.read(&mut asked);
+            // A Nova that runs on this computer asks every new server for the name of its page.
+            if !asked.starts_with(b"GET /milk ") {
+                continue;
+            }
             let body = says.lock().unwrap().clone();
             let _ =
                 write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
@@ -697,20 +701,27 @@ async fn work_that_was_cut_off_stands_before_the_person_and_goes_on_with_one_pre
     let mut host = Engine::start(folder.path());
     let mut w = Window::open(folder.path());
     let thing = w.thread().await;
+    // It goes on by itself once, and nobody has to press. The second time it is for the person.
+    std::fs::write(folder.path().join("goes-on"), "say Begun again\nwait").unwrap();
     w.say(thing, "say Begun\nwait").await;
     w.until("it works", |w| w.words(thing) == ["Begun"]).await;
+    host.kill_and_start();
+    w.until("it goes on", |w| w.words(thing) == ["Begun", "Begun again"]).await;
+    assert!(!w.decisions.iter().any(|it| it.about.is_some_and(|(about, _)| about == thing)), "{:?}", w.decisions);
     host.kill_and_start();
     let it = card(&mut w, "This was cut off in the middle").await;
     assert_eq!((it.holds, it.about.map(|(about, _)| about)), (true, Some(thing)));
     w.ok(press(&it, "Go on")).await;
     w.until("the agent goes on", |_| told(folder.path()).iter().any(|l| l.contains("Go on where you stopped."))).await;
-    w.ended(thing, 2).await;
-    crate::drafts::check_generated_go_on(&mut w, thing).await;
     w.ended(thing, 3).await;
+    crate::drafts::check_generated_go_on(&mut w, thing).await;
+    w.ended(thing, 4).await;
     // The person goes on by themselves: then the card is over without a press.
     // It has begun for sure: else nobody would know whether the message arrived, and that is another card.
     w.say(thing, "say Once more\nwait").await;
     w.until("it works again", |w| w.words(thing).last() == Some(&"Once more")).await;
+    host.kill_and_start();
+    w.until("it goes on again", |w| w.words(thing).last() == Some(&"Begun again")).await;
     host.kill_and_start();
     let again = card(&mut w, "This was cut off in the middle").await;
     w.say(thing, "say I went on myself").await;
@@ -1232,7 +1243,7 @@ mod late_look {
                     events,
                 };
                 assert!(self.starts.send(program).is_ok());
-                Session { tell, events: heard }
+                Session { tell, events: heard, straight: Default::default() }
             })
         }
     }

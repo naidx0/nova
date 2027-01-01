@@ -987,9 +987,9 @@ fn what_is_chosen_in_the_list_at_the_end_comes_into_the_row() {
     let shown = rects(&mut s).len();
     s.press("#more-tabs");
     s.run(200.0);
-    let hidden = s.each(".pop:not(.closing) .mi").len();
-    assert_eq!((shown + hidden, order(&s).len()), (30, 30), "each stands in one of the two");
-    s.choose("Say Session number 25");
+    assert_eq!((s.all(".all-go").len(), order(&s).len()), (30, 30), "all of them stand there");
+    s.types("number 25");
+    s.key(Key::Enter, Modifiers::default());
     s.run(200.0);
     assert_eq!((rects(&mut s).len(), s.window.nova.desk.tab().map(|it| it.id)), (shown, Some(order(&s)[25])));
 }
@@ -1398,6 +1398,42 @@ fn a_tab_says_its_whole_name_where_that_fits_and_else_the_short_one() {
     assert!(ends.into_iter().all(|it| s.window.ui.max_scroll(it).x < 1.0), "none of them is cut");
 }
 
+/// A press on a tab takes no word from its name: the cross lies over the end of that (#747). In a crowded row the one in front is
+/// wider than the others, and may say more.
+#[test]
+fn a_press_on_a_tab_makes_its_name_no_shorter() {
+    let mut s = Screen::new();
+    many(&mut s, 5);
+    let all: Vec<_> = s.window.nova.desk.tabs().iter().filter_map(|it| it.main.thing()).collect();
+    let names = [
+        "The checkout is slow",
+        "Refund the double charge",
+        "Put in the spring prices",
+        "Clean up the order form",
+        "Make the photos small",
+    ];
+    all.iter().zip(names).for_each(|(it, name)| s.window.nova.act(|d| d.rename(*it, name)));
+    s.over_nothing();
+    let mut same = 0;
+    for wide in [1440.0, 1340.0, 1240.0, 1100.0, 1000.0, 900.0] {
+        sized(&mut s, wide, 700.0);
+        s.window.nova.act(|d| d.go(View::Thing(all[4])));
+        s.run(300.0);
+        for (at, it) in all.iter().enumerate() {
+            let was = s.each(".tab .fades").swap_remove(at);
+            s.window.nova.act(|d| d.go(View::Thing(*it)));
+            s.run(300.0);
+            let is = s.says(".tab.on .fades");
+            assert!(is.chars().count() >= was.chars().count(), "at {wide} a press made {was:?} into {is:?}");
+            same += usize::from(is == was);
+            let tab = s.one(".tab.on");
+            let (cross, tab) = (s.rect(s.part(tab, ".cross")), s.rect(tab));
+            assert!(cross[0] + cross[2] <= tab[0] + tab[2], "the cross is in it at {wide}");
+        }
+    }
+    assert!(same > 5, "with room each keeps the name it had: {same}");
+}
+
 /// The cross has room only while one sees it.
 #[test]
 fn a_name_goes_to_the_end_of_its_tab_until_its_cross_comes() {
@@ -1466,6 +1502,41 @@ fn the_name_of_a_page_gets_shorter_word_by_word() {
     assert!(all.iter().all(|it| name.contains(it)) && all.last().unwrap().split(' ').count() == 1, "{all:?}");
     let session: Vec<_> = super::Said::new("Weekly prices of all the shops", "Weekly prices").ways().collect();
     assert_eq!(session[..3], ["Weekly prices of all the shops", "Weekly prices of all", "Weekly prices"]);
+}
+
+/// Read an hour with 25 tabs: "This week -", "Accounts -", and "Harbour" for three new letters.
+#[test]
+fn a_page_says_what_it_is_about_before_its_site_and_never_ends_with_a_dash() {
+    use crate::pages::tests::{page, says};
+    use nova_pages::News;
+    let mut s = Screen::new();
+    page(&mut s);
+    let mut wrong = vec![];
+    for (name, at, about, last) in [
+        ("Inbox (3) - Harbour Mail", "https://mail.example/", "Inbox (3)", "Inbox"),
+        ("This week - Fieldwork", "https://tickets.example/", "This week", "week"),
+        ("Accounts | Riverside Bank", "https://bank.example/", "Accounts", "Accounts"),
+        ("Lamp 3 \u{2013} Lamp and Linen", "https://shop.example/", "Lamp 3", "Lamp"),
+        ("Tides \u{2014} The Open Book", "https://wiki.example/", "Tides", "Tides"),
+        ("The export stops at 10,000 rows - Fieldwork", "https://tickets.example/311", "The export", "export"),
+        // The site stands in front.
+        ("Fieldwork - The export stops", "https://fieldwork.example/311", "The export stops", "export"),
+        ("The Morning Sheet", "https://news.example/", "The Morning", "Morning"),
+    ] {
+        says(&mut s, News::Address(at.into()));
+        says(&mut s, News::Title(name.into()));
+        says(&mut s, News::Loaded { ok: true });
+        s.until("its name", |s| s.window.nova.desk.tabs().iter().any(|it| it.look.name == name));
+        let tabs = s.window.nova.desk.tabs();
+        let tab = tabs.iter().find(|it| it.look.name == name).unwrap();
+        let ways: Vec<_> = super::Said::new(tab.look.name, &tab.short).ways().collect();
+        let less = &ways[1..];
+        let ends = less.iter().any(|it| it.ends_with([' ', '-', '|', '\u{2013}', '\u{2014}']));
+        if ways[0] != name || ends || !less.contains(&about) || !less.last().is_some_and(|it| it.contains(last)) {
+            wrong.push((name, ways.join(" / ")));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// The one in front is what one looks at: a word of it stands whole, while those beside it get narrower.
@@ -1823,22 +1894,37 @@ fn a_menu_that_is_longer_than_its_place_ends_softly() {
     standing(&mut s, 39);
     s.press("#more-tabs");
     s.run(400.0);
-    let menu = s.one(".pop:not(.closing)");
+    let menu = s.one(".all-open");
     let [x, y, w, h] = s.rect(menu);
     assert!(s.window.ui.scroll_size(menu).h > h, "there is more to scroll to");
-    // How far the lightest dot of a row is from the darkest one, where its sign and its name begin.
+    // How far the lightest dot of a name is from the darkest one. Names have one color, and signs have many.
     let strong = |s: &mut Screen, y: f32, high: f32| {
         let all: Vec<_> =
-            crate::tests::dots(&s.image(), [x + 16.0, y, w / 2.0, high]).iter().map(|it| it.0[0]).collect();
+            crate::tests::dots(&s.image(), [x + 40.0, y, w / 2.0 - 24.0, high]).iter().map(|it| it.0[0]).collect();
         all.iter().max().unwrap() - all.iter().min().unwrap()
     };
     let (row, end) = (strong(&mut s, y + 100.0, 32.0), strong(&mut s, y + h - 10.0, 9.0));
     assert!(row > 150 && end < row / 2, "{row} in the middle, {end} at the end");
     s.window.ui.scroll_to(menu, 0.0, 9000.0, stencil_ui::ScrollBehavior::Auto);
     s.run(400.0);
-    let last = *s.all(".pop:not(.closing) .mi").last().unwrap();
+    let last = *s.all(".all-open .all-go").last().unwrap();
     let [_, top, _, high] = s.rect(last);
     assert!(top + high <= y + h && strong(&mut s, top, high) > row - 30, "the last one is there, whole");
+}
+
+/// The ring of one at work is smaller than the other signs. In the list of all tabs its name began further left than theirs (#747).
+#[test]
+fn in_the_list_of_all_tabs_every_name_begins_at_one_place() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(900.0, 660.0, 1.0);
+    standing(&mut s, 12);
+    s.press("#more-tabs");
+    s.run(400.0);
+    let mut at: Vec<_> =
+        s.all(".all-open .all-go > .fades").into_iter().map(|it| s.rect(it)[0].round() as i32).collect();
+    assert!(at.len() > 8 && !s.all(".all-open .all-go > .glyph").is_empty(), "one of them works: {at:?}");
+    at.dedup();
+    assert_eq!(at.len(), 1, "{at:?}");
 }
 
 /// `NOVA_PICTURES=<folder>`, run with `--ignored`.
@@ -1974,14 +2060,14 @@ fn the_list_of_those_without_room_says_how_each_of_them_stands() {
     s.run(200.0);
     s.press("#more-tabs");
     s.run(200.0);
-    let all = |what: &str| s.all(&format!(".pop:not(.closing) .mi {what}"));
+    let all = |what: &str| s.all(&format!(".all-go {what}"));
     for (what, color) in
         [(".needs .ico", "--ask"), (".done .ico", "--good"), (".cut .ico", "--stopped"), (".held .ico", "--step")]
     {
         let style = &s.window.ui.node(*all(what).first().unwrap_or_else(|| panic!("no {what}"))).style().computed;
         assert_eq!(Some(style.color(Property::Color)), style.var_color(color), "{what}");
     }
-    assert!(all(".mi-lead > .glyph").len() >= 2, "and what works its ring");
+    assert!(all("> .glyph").len() >= 2, "and what works its ring");
 }
 
 /// For each tab all others were asked for the word that tells them, those in the list too. So the work grew with the square
@@ -2018,7 +2104,7 @@ fn two_of_one_name_in_the_list_say_their_project_or_when_they_were_used() {
     s.run(200.0);
     s.press("#more-tabs");
     s.run(200.0);
-    let (all, names) = (s.each(".pop:not(.closing) .mi"), STANDS.map(|it| it.1));
+    let (all, names) = (s.each(".all-go"), STANDS.map(|it| it.1));
     assert!(!all.iter().any(|it| it.contains("No project")), "{all:?}");
     let alike = |name: &str| all.iter().filter(|it| it.starts_with(name)).collect::<Vec<_>>();
     let several: Vec<_> = names.into_iter().map(alike).filter(|it| it.len() > 1).collect();

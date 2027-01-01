@@ -7,6 +7,7 @@ use house::*;
 use nova_link::Accepted;
 use nova_model::{
     rooms::{Called, Chosen, DoRoom, May, See, Share},
+    routines::DoRoutine,
     *,
 };
 use tokio::time::timeout;
@@ -740,6 +741,35 @@ async fn an_agent_in_a_room_is_nowhere_the_owner() {
     assert_eq!(asks(&owner).len(), 1, "it got at the one from before");
     assert!(!owner.heard.iter().any(|it| matches!(it, Down::PageMay { .. })));
     assert!(!owner.items().iter().any(|it| matches!(it.body, Body::Ask(_))));
+}
+
+/// The run of a routine is no way around that: once somebody else is at its table, it is nowhere the owner.
+#[tokio::test]
+async fn a_run_in_a_room_is_nowhere_the_owner() {
+    let (mut house, mut owner) = House::new().await;
+    let id = RoutineId::new();
+    let read = r#"tool read {"what": "$opened"}"#;
+    let open = |n: u32| format!(r#"tool open {{"what": "https://x{n}.example/home"}}"#);
+    let text = format!("Every hour: {}\n{read}\n{read}\n{}\nsay It is over", open(1), open(2));
+    owner.does(Act::Routine(DoRoutine::Put { id, text, project: None, name: None })).await;
+    owner.does(Act::Routine(DoRoutine::AsYou { id, on: true })).await;
+    owner.does(Act::Routine(DoRoutine::Now { id })).await;
+    owner.until("its page", |s| last_page(s).is_some()).await;
+    let page = last_page(&owner).unwrap();
+    owner.up(&Up::Pages(vec![page.id]));
+    let asks = |s: &Seat| -> Vec<PageAsk> {
+        s.heard.iter().filter_map(|it| if let Down::Page(ask) = it { Some(ask.clone()) } else { None }).collect()
+    };
+    owner.until("a look", |s| asks(s).len() == 1).await;
+    assert!(asks(&owner)[0].alone.as_ref().is_some_and(|it| it.person));
+    house.thread = page.from.unwrap();
+    owner.open(house.thread);
+    let (_, _ada) = house.guest(&mut owner, May::Read, See::All, "Ada").await;
+    let answer = PageAnswer { ok: true, text: "Bread".into(), ..Default::default() };
+    owner.up(&Up::Paged { id: asks(&owner)[0].id, answer });
+    owner.until_said("It is over").await;
+    assert_eq!(last_page(&owner).unwrap().id, page.id, "it opened another");
+    assert!(asks(&owner)[1..].iter().all(|it| !it.person && !it.alone.as_ref().unwrap().person), "{:?}", asks(&owner));
 }
 
 // A silent call keeps its answer out of the next search. Read exactly what the fake agent got back.
@@ -1515,7 +1545,35 @@ async fn gate_a_guest_who_presses_stop_ends_a_turn_and_no_command_that_a_session
     // A turn that runs is stopped by a guest, as ever.
     assert_eq!(owner.says(thing, "@agent\nsay At it\nhold\nsay Never this").await, Outcome::Ok);
     after.until_said("At it").await;
-    after.does(Act::Stop { thing }).await;
+    // It names what it saw, as every window of today. For something else it is no, and "End now" is the owner's.
+    let task = rows(&after, thing).last().unwrap().task;
+    let halt = |task, now| Act::Halt { thing, task, now, with: vec![] };
+    let no = after.act(halt(task + 5, false)).await;
+    assert!(matches!(&no, Outcome::No(no) if no.words == nova_model::HAD_ENDED_GOES_ON), "{no:?}");
+    assert!(matches!(after.act(halt(task, true)).await, Outcome::No(_)));
+    after.does(halt(task, false)).await;
     owner.until("the turn is over", |s| rows(s, thing).last().is_some_and(|it| !it.busy())).await;
     assert!(!owner.talk().iter().any(|it| it.1 == "Never this"), "{:?}", owner.talk());
+}
+
+/// What a guest types starts no agent, neither in the session that they see nor in one that they only name.
+#[tokio::test]
+async fn the_letters_of_a_guest_start_no_agent() {
+    let (house, mut owner) = House::new().await;
+    let (_, mut ada) = house.guest(&mut owner, May::Ask, See::All, "Ada").await;
+    let pick = Pick { agent: "pretend".into(), model: None, effort: None };
+    let soon = |thing| Up::Soon(Some(Soon { thing, workspace: house.space, pick: pick.clone() }));
+    let starts = || house.log().lines().filter(|it| it.starts_with("start ")).count();
+    ada.up(&soon(house.thread));
+    ada.up(&soon(ThingId::new()));
+    // Its line is heard in order.
+    ada.says(house.thread, "I only write.").await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(starts(), 0);
+    owner.up(&soon(ThingId::new()));
+    let since = std::time::Instant::now();
+    while starts() == 0 {
+        assert!(since.elapsed() < LONG_ENOUGH, "{}", house.log());
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
 }

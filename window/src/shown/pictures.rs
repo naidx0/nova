@@ -1,16 +1,21 @@
 //! Pictures of the project in an answer: two of the same thing with a line to pull between how it was and how it is, or
 //! several in one row, of which a press opens one large. They are read once and kept small.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
+use nova_desk::words::{file_link, shot};
+use nova_desk::{RowId, View, Weight};
+
 use nova_model::ThingId;
+use stencil_ui::gfx::Rect;
 use stencil_ui::{Document, Event, Key, NodeId, PointerButton, ui};
 
 use super::picks::{named, within};
-use crate::files::{self, Got, Seen, Stage, sized};
-use crate::lately::Lately;
+use crate::files::{self, Got, Seen, Stage, Tiny, far, sized};
+use crate::lately::{Kept, Lately};
 use crate::nova::Nova;
-use crate::press::{hand, made, made_in, open, taken};
+use crate::press::{hand, made, made_in, open, soon, taken};
 use crate::start::Icon;
 
 /// How it was and how it is, and a row of several.
@@ -34,22 +39,50 @@ pub struct Shot {
 
 impl Shot {
     pub fn read(line: &str) -> Option<Self> {
-        let (path, says) = line.split_once('|').unwrap_or((line, ""));
-        let (path, says) = (path.trim().to_owned(), says.trim().to_owned());
-        (!path.is_empty() && !says.contains('|') && !path.contains("://")).then_some(Self { path, says })
+        shot(line).map(|(path, says)| Self { path: path.into(), says: says.into() })
     }
 }
 
 #[derive(Clone)]
 enum Is {
-    Asked,
+    /// With the tiny one that stands there until then.
+    Asked(Option<Box<Seen>>),
     There(Box<Seen>),
     /// The file is not there, or no picture.
     Gone,
+    /// It lies on another computer, and this is why it does not stand here.
+    Not(&'static str),
+}
+
+impl Kept for Is {
+    fn tiny(&self) -> Option<Self> {
+        match self {
+            Self::Asked(tiny) => tiny.clone().map(Self::There),
+            Self::There(it) => it.tiny().map(|it| Self::There(Box::new(it))),
+            Self::Gone | Self::Not(_) => None,
+        }
+    }
 }
 
 /// A file, and for how many dots there is room.
-type Wants = (PathBuf, [u32; 2]);
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct Wants {
+    path: PathBuf,
+    pub dots: [u32; 2],
+    /// It lies on another computer, and this answer names it: a later one can mean what was written there since.
+    far: Option<(ThingId, RowId)>,
+}
+
+impl Wants {
+    /// The session whose computer has it.
+    pub fn talk(&self) -> ThingId {
+        self.far.map_or(ThingId(Default::default()), |it| it.0)
+    }
+
+    pub fn name(&self) -> String {
+        self.path.to_string_lossy().into_owned()
+    }
+}
 
 #[derive(Default)]
 pub struct Shots(Lately<Wants, Is, KEPT, WEIGH>);
@@ -77,7 +110,12 @@ pub fn two(doc: &mut Document, at: NodeId, title: &str, all: &[Shot]) -> NodeId 
                 <div class="part-side is-after"><span class="part-shot" data-is={&all[1].path}></span></div>
                 <span class="part-edge" aria-hidden="true"><b><i:{Icon::Sides}/></b></span>
             </div>
-            <div class="part-ends"><span>{says(0)}</span><span>{says(1)}</span></div>
+            <div class="part-ends">
+                for n in 0..2, key = n {
+                    <button class="part-end" title={format!("Open {}", all[n].path)} aria-label={format!("Open {}", says(n))} data-is={&all[n].path} disabled={true}
+                        on:click={|doc: &mut Document, ev: &mut Event| opens(doc, ev.current)}><span>{says(n)}</span></button>
+                }
+            </div>
         </div>
     );
     let at = doc.state::<Pulls>(both).map_or(0.5, |it| it.at);
@@ -118,8 +156,8 @@ fn opens(doc: &mut Document, button: NodeId) {
     });
 }
 
-/// The row of an answer was drawn. Its pictures come from anywhere on this computer: agents keep theirs in temporary folders.
-pub fn stands(doc: &mut Document, row: NodeId, nova: &Nova, thing: ThingId) {
+/// The row of an answer was drawn. Its pictures come from anywhere on its computer: agents keep theirs in temporary folders.
+pub fn stands(doc: &mut Document, row: NodeId, nova: &Nova, (thing, id): (ThingId, RowId)) {
     let parts = made_in::<Shots>(doc, row);
     for shot in parts.into_iter().flat_map(|it| within(doc, it, ".part-shot")).collect::<Vec<_>>() {
         let name = named(doc, shot);
@@ -128,15 +166,21 @@ pub fn stands(doc: &mut Document, row: NodeId, nova: &Nova, thing: ThingId) {
         }
         let room = if doc.closest(shot, ".part-row").is_some() { IN_A_ROW } else { OF_TWO };
         let dots = room.map(|it| (it * files::fine(nova)) as u32);
-        let wants = files::find(nova, thing, &name).map(|path| (path, dots));
+        let wants = if nova.desk.is_here(thing) {
+            files::find(nova, thing, &name).map(|path| Wants { path, dots, far: None })
+        } else {
+            Some(Wants { path: file_link(&name).0.into(), dots, far: Some((thing, id)) })
+        };
         match wants.as_ref().map(|it| nova.see::<Shots>().0.get(it, nova.clock)) {
             None => fills(doc, shot, &Is::Gone),
-            Some(Some(is)) => fills(doc, shot, is),
-            // One that stands there needs no other copy of itself.
-            Some(None) if doc.painted::<Stage>(shot).is_some() => {}
-            Some(None) => {
-                let wants = wants.clone().unwrap_or_default();
-                hand(doc, move |n| asks(n, wants));
+            Some(is) => {
+                is.into_iter().for_each(|is| fills(doc, shot, is));
+                // One that stands there whole needs no other copy of itself.
+                // One of another computer is asked for once it is in sight.
+                let new = |it: &&Wants| it.far.is_none() && !nova.see::<Shots>().0.contains_key(*it);
+                if let Some(wants) = wants.as_ref().filter(|_| !stands_whole(doc, shot)).filter(new).cloned() {
+                    hand(doc, move |n| asks(n, wants));
+                }
             }
         }
         doc.set_state(shot, File(wants));
@@ -146,20 +190,122 @@ pub fn stands(doc: &mut Document, row: NodeId, nova: &Nova, thing: ThingId) {
 /// Which file it shows.
 struct File(Option<Wants>);
 
-fn asks(nova: &mut Nova, wants: Wants) {
-    if nova.see::<Shots>().0.contains_key(&wants) {
-        return;
+/// With the tiny one that stands there meanwhile. False: it is here, or on its way.
+fn is_new(nova: &mut Nova, wants: &Wants) -> bool {
+    if nova.see::<Shots>().0.contains_key(wants) {
+        return false;
     }
     let now = nova.clock;
-    nova.quiet::<Shots>().0.put(wants.clone(), Is::Asked, 0, now);
+    let tiny = match nova.see::<Shots>().0.get(wants, now) {
+        Some(Is::There(it)) => Some(it.clone()),
+        _ => None,
+    };
+    nova.quiet::<Shots>().0.put(wants.clone(), Is::Asked(tiny), 0, now);
+    true
+}
+
+fn asks(nova: &mut Nova, wants: Wants) {
+    if !is_new(nova, &wants) {
+        return;
+    }
     let (post, data) = (nova.post(), nova.data.clone());
     std::thread::spawn(move || {
-        let is = match sized(&wants.0, &data, LARGE) {
-            Some(Got::Picture(seen)) => Is::There(Box::new(seen.fitting(wants.1.map(|it| it as f32)))),
+        let is = match sized(&wants.path, &data, LARGE) {
+            Some(Got::Picture(seen)) => Is::There(Box::new(seen.fitting(wants.dots.map(|it| it as f32)))),
             _ => Is::Gone,
         };
         post.send(move |n| came(n, wants, is));
     });
+}
+
+/// The rows have their places. A picture of another computer that somebody sees is asked for now, and one that cannot come
+/// says why.
+pub fn come(doc: &mut Document, nova: &Nova, thing: ThingId, scroll: NodeId) {
+    if nova.desk.is_here(thing) {
+        return;
+    }
+    let shots = doc.query_all_in(scroll, ".part-shot").unwrap_or_default();
+    if shots.is_empty() {
+        return;
+    }
+    let (mut free, keeps) = (far::free_for_shots(nova, thing), far::keeps_shots(nova, thing));
+    let (room, cache) = (doc.rect(scroll).raw(), &nova.see::<Shots>().0);
+    let mut asked = vec![];
+    for shot in shots {
+        let Some(wants) = doc.state::<File>(shot).and_then(|it| it.0.clone()) else { continue };
+        let row = doc.closest(shot, ".part-row").map_or(room, |it| doc.rect(it).raw());
+        let at = doc.rect(shot).raw();
+        let within = |it: Rect| at.x < it.x + it.w && at.x + at.w > it.x && at.y < it.y + it.h && at.y + at.h > it.y;
+        let seen = at.w > 0.0 && within(room) && within(row);
+        // One out of sight never pushes one in sight out of what is kept: that would be asked for again, without end.
+        let is = if seen { cache.get(&wants, nova.clock) } else { cache.look(&wants) };
+        let none = doc.painted::<Stage>(shot).is_none() && !matches!(is, Some(Is::There(_)));
+        let why = match is {
+            Some(Is::Not(why)) => Some(*why),
+            Some(Is::Gone) => None,
+            _ => keeps.as_deref().filter(|_| none),
+        };
+        says(doc, shot, why.unwrap_or(""));
+        if free == 0 || stands_whole(doc, shot) || cache.contains_key(&wants) || asked.contains(&wants) {
+            continue;
+        }
+        if seen {
+            asked.push(wants.clone());
+            soon(doc, move |n| {
+                if is_new(n, &wants) {
+                    far::asks_shot(n, wants);
+                }
+            });
+            free -= 1;
+        }
+    }
+}
+
+/// Quietly in its place, for as long as no picture is there.
+fn says(doc: &mut Document, shot: NodeId, why: &str) {
+    let has = doc.query_all_in(shot, ".part-why").ok().and_then(|it| it.first().copied());
+    if has.map_or(why.is_empty(), |it| doc.text_content(it) == why) {
+        return;
+    }
+    has.into_iter().for_each(|it| doc.remove(it));
+    if !why.is_empty() {
+        ui!(retain doc, shot => <span class="part-why">{why}</span>);
+    }
+}
+
+/// It came from another computer. It is made for its place beside the window.
+pub fn is_there(nova: &mut Nova, wants: Wants, bytes: Vec<u8>) {
+    let post = nova.post();
+    std::thread::spawn(move || {
+        let seen = kind(&bytes).and_then(|end| Seen::of(&bytes, end, u32::MAX).ok());
+        let is = match seen {
+            Some(it) => Is::There(Box::new(it.fitting(wants.dots.map(|it| it as f32)))),
+            None => Is::Not("This picture cannot be read"),
+        };
+        post.send(move |n| came(n, wants, is));
+    });
+}
+
+/// Its own computer says so.
+pub fn is_gone(nova: &mut Nova, wants: Wants) {
+    came(nova, wants, Is::Gone);
+}
+
+pub fn is_not(nova: &mut Nova, wants: Wants, why: &'static str) {
+    came(nova, wants, Is::Not(why));
+}
+
+/// It did not come, and is asked for again when somebody sees its place.
+pub fn not_yet(nova: &mut Nova, wants: &Wants) {
+    nova.my::<Shots>().0.forget(wants);
+}
+
+/// What it is by its first bytes, as the end of a name would say it. Nothing: it is no picture.
+pub fn kind(bytes: &[u8]) -> Option<&'static str> {
+    if !nova_host::is_picture(&bytes[..bytes.len().min(4 << 10)]) {
+        return None;
+    }
+    Some(if stencil_image::Format::sniff(bytes).is_none() { "svg" } else { "" })
 }
 
 /// How many dots each has that is kept here.
@@ -178,15 +324,45 @@ pub fn copies(nova: &Nova) -> Vec<[u32; 2]> {
     nova.see::<Shots>().0.values().filter_map(dots).collect()
 }
 
+pub fn weighs(nova: &Nova) -> Weight {
+    let (many, bytes) = nova.see::<Shots>().0.weighs();
+    Weight { what: "pictures in answers", many, bytes }
+}
+
+/// Drawings that nobody asked for from one of these times to the next go, in seconds. A little less than from one time that a
+/// window at rest is woken to the next: `start::rules_go`.
+pub const DRAWINGS: f64 = 290.0;
+
+/// When they were looked through last.
+#[derive(Default)]
+struct Drawings(f64);
+
 /// Before each picture.
 pub fn rest(nova: &mut Nova) {
     let now = nova.clock;
+    let far: HashSet<_> = nova.see::<Shots>().0.keys().filter_map(|it| Some(it.far?.0)).collect();
+    if !far.is_empty() {
+        // Their computer can be away when somebody scrolls back to them, so these stay while their talk is open.
+        let tabs = nova.desk.in_tabs();
+        let open: Vec<_> = far.into_iter().filter(|it| tabs.contains(&View::Thing(*it))).collect();
+        let held = |it: &Wants, is: &Is| match it.far {
+            Some((talk, _)) => matches!(is, Is::Asked(_)) || !matches!(is, Is::Gone) && open.contains(&talk),
+            None => false,
+        };
+        nova.see::<Shots>().0.holds(now, held);
+    }
     nova.quiet::<Shots>().0.rests(now, |_| false);
+    let last = nova.quiet::<Drawings>();
+    if now - last.0 >= DRAWINGS {
+        last.0 = now;
+        stencil_diagram_view::rests();
+    }
 }
 
 fn came(nova: &mut Nova, wants: Wants, is: Is) {
     let (now, weighs) = (nova.clock, if let Is::There(it) = &is { it.weighs() } else { 0 });
-    nova.quiet::<Shots>().0.put(wants.clone(), is.clone(), weighs, now);
+    let shots = if wants.far.is_some() { nova.my::<Shots>() } else { nova.quiet::<Shots>() };
+    shots.0.put(wants.clone(), is.clone(), weighs, now);
     nova.later(move |doc, _| {
         for shot in doc.query_all(".part-shot").unwrap_or_default() {
             if doc.state::<File>(shot).is_some_and(|it| it.0.as_ref() == Some(&wants)) {
@@ -196,10 +372,34 @@ fn came(nova: &mut Nova, wants: Wants, is: Is) {
     });
 }
 
+fn stands_whole(doc: &Document, shot: NodeId) -> bool {
+    doc.painted::<Stage>(shot).is_some_and(|it| !it.is_tiny)
+}
+
+/// What opens it large: itself in a row, and of two its name, for the line between them is pulled.
+fn can_open(doc: &mut Document, shot: NodeId) {
+    let button = doc.closest(shot, ".part-open").or_else(|| {
+        let (pair, n) = (doc.closest(shot, ".part-pair")?, usize::from(doc.closest(shot, ".is-after").is_some()));
+        within(doc, pair, ".part-end").get(n).copied()
+    });
+    button.into_iter().for_each(|it| doc.remove_attr(it, "disabled"));
+}
+
 fn fills(doc: &mut Document, shot: NodeId, is: &Is) {
     doc.toggle_class(shot, "is-gone", matches!(is, Is::Gone));
-    let Is::There(seen) = is else { return };
-    if doc.painted::<Stage>(shot).is_some() {
+    if matches!(is, Is::Not(_)) {
+        // Large it can still be seen.
+        can_open(doc, shot);
+    }
+    let (Is::There(seen) | Is::Asked(Some(seen))) = is else {
+        // The file went while nobody looked, and says so in its place.
+        if matches!(is, Is::Gone) && !stands_whole(doc, shot) {
+            doc.clear_painted(shot);
+        }
+        return;
+    };
+    let is_tiny = matches!(seen.tiny, Tiny::Is);
+    if stands_whole(doc, shot) || is_tiny && doc.painted::<Stage>(shot).is_some() {
         return;
     }
     let stage = Stage::new(doc, shot, seen, 1.0);
@@ -216,10 +416,8 @@ fn fills(doc: &mut Document, shot: NodeId, is: &Is) {
         }
     } else {
         doc.style(shot).var("--shape", shape.clamp(0.4, 2.4));
-        if let Some(button) = doc.closest(shot, ".part-open") {
-            doc.remove_attr(button, "disabled");
-        }
     }
+    can_open(doc, shot);
 }
 
 fn stands_at(doc: &mut Document, both: NodeId, at: f32) {

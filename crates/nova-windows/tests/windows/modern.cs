@@ -27,6 +27,7 @@ static class Modern {
         if (args[0] == "wpf") Wpf(title);
         if (args[0] == "forms") Forms(title);
         if (args[0] == "xaml") Xaml(title);
+        if (args[0] == "moves") Moves(title);
     }
 
     static void Wpf(string title) {
@@ -114,6 +115,42 @@ static class Modern {
         window.MainMenuStrip = menu;
         window.Activated += (s, e) => Log("active");
         window.Shown += (s, e) => Log("ready");
+        F.Application.Run(window);
+    }
+
+    /// Keys with Ctrl, something that is dragged inside of it, and something that the system carries to whatever lies under the
+    /// real pointer. The window takes all of the screen, so that it is always this one.
+    static void Moves(string title) {
+        var window = new Quiet { Text = title, StartPosition = F.FormStartPosition.Manual, Bounds = F.Screen.PrimaryScreen.Bounds, KeyPreview = true, AllowDrop = true };
+        window.KeyDown += (s, e) => {
+            if (e.KeyCode != F.Keys.ControlKey && e.KeyCode != F.Keys.ShiftKey) Log("key " + e.KeyCode + (e.Control ? " with Ctrl" : "") + (e.Shift ? " and Shift" : ""));
+        };
+        var menu = new F.MenuStrip();
+        var file = new F.ToolStripMenuItem("&File");
+        var save = new F.ToolStripMenuItem("&Save", null, (s, e) => Log("menu save"));
+        save.ShortcutKeys = F.Keys.Control | F.Keys.S;
+        file.DropDownItems.Add(save);
+        menu.Items.Add(file);
+        var card = new F.Button { Text = "Card", Left = 40, Top = 60, Width = 80, Height = 40 };
+        var end = new F.Button { Text = "Done", Left = 300, Top = 200, Width = 80, Height = 40 };
+        D.Point? held = null;
+        card.MouseDown += (s, e) => { held = e.Location; Log("takes"); };
+        card.MouseMove += (s, e) => {
+            if (held == null || e.Button != F.MouseButtons.Left) return;
+            card.Left += e.X - held.Value.X;
+            card.Top += e.Y - held.Value.Y;
+        };
+        card.MouseUp += (s, e) => { held = null; Log("puts " + end.Bounds.Contains(card.Left + card.Width / 2, card.Top + card.Height / 2)); };
+        var file2 = new F.Label { Text = "Parcel", Left = 40, Top = 300, Width = 80, Height = 40, AccessibleRole = F.AccessibleRole.PushButton, BackColor = D.Color.SeaGreen };
+        file2.MouseMove += (s, e) => {
+            if (e.Button == F.MouseButtons.Left) Log("carried " + file2.DoDragDrop("words", F.DragDropEffects.Copy));
+        };
+        window.DragEnter += (s, e) => e.Effect = F.DragDropEffects.Copy;
+        window.DragDrop += (s, e) => Log("dropped");
+        window.Controls.AddRange(new F.Control[] { menu, card, end, file2 });
+        window.MainMenuStrip = menu;
+        window.Activated += (s, e) => Log("active");
+        window.Shown += (s, e) => { window.ActiveControl = end; Log("ready"); };
         F.Application.Run(window);
     }
 

@@ -39,7 +39,7 @@ fn the_settings_and_the_bottom_line_change_in_the_same_picture_and_nothing_is_cu
     let mut s = Screen::new();
     crate::setup::place::tests::here_for_a_test(&s);
     s.window.ui.set_viewport(1100.0, 800.0, 2.0);
-    s.press("#settings");
+    s.sheet("computers");
     s.until("the settings", |s| !s.all("#newer").is_empty());
     let v = Version(0, 0, 9);
     let runs = Runs { threads: 12, programs: vec!["node".into(), "top".into()] };
@@ -95,7 +95,7 @@ fn that_a_new_one_did_not_open_goes_from_the_bottom_line_at_a_press_and_stays_in
     s.press("#news-does");
     s.run(48.0);
     assert!(s.all(".foot-news").is_empty(), "{}", s.says(".foot-news"));
-    s.press("#settings");
+    s.sheet("computers");
     s.until("the settings", |s| !s.all("#newer-tells").is_empty());
     assert!(s.text().contains(&words));
 }
@@ -142,7 +142,7 @@ fn the_menu_of_the_mac_says_what_a_press_on_it_finds_and_leads_to_the_row() {
 fn no_button_about_updates_is_ever_dead() {
     let mut s = Screen::new();
     crate::setup::place::tests::here_for_a_test(&s);
-    s.press("#settings");
+    s.sheet("computers");
     s.until("the settings", |s| !s.all("#newer").is_empty());
     // They come up from below, and what moves with them did not jump.
     s.run(600.0);
@@ -213,7 +213,7 @@ fn pictures_of_the_settings_and_the_bottom_line() {
     let mut s = Screen::new();
     crate::setup::place::tests::here_for_a_test(&s);
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
-    s.press("#settings");
+    s.sheet("computers");
     s.until("the settings", |s| !s.all("#newer").is_empty());
     for (at, (name, makes)) in states().into_iter().enumerate() {
         makes(&mut s);
@@ -246,10 +246,11 @@ fn what_an_update_waits_for_is_said_once_by_name_and_then_only_in_the_settings()
     super::waits(&mut s.window.nova, Some(runs(0, &["top"])));
     s.run(48.0);
     assert!(s.all(".foot-news").is_empty(), "it was said");
-    s.press("#settings");
+    s.sheet("computers");
     s.until("the way to it", |s| s.says("#update-now") == "Finish now");
     assert!(s.text().contains("It finishes when 1 program is done"));
-    let about = s.one(".settings-about[role=status]");
+    // On a Mac each thing that Nova may do there says how it stands, too.
+    let about = s.one(".update-stands[role=status]");
     let names = s.window.ui.attr(about, "title").and_then(|it| it.text());
     assert_eq!(
         names.as_deref(),

@@ -6,6 +6,7 @@ use crate::{
     process::{Process, Program, Tree, which},
     runs::{self, Ran},
     serves::Looks,
+    straight::{Reads, Source, Straight},
     words::{self, Folder, Halves, list, may, plain},
 };
 use nova_model::health::Span;
@@ -17,7 +18,10 @@ use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering::Relaxed},
+    },
     time::Duration,
 };
 use tokio::{
@@ -51,6 +55,11 @@ pub(crate) trait Speak: Send + 'static {
     /// The program's name, for the person.
     fn label(&self) -> &str;
     fn open(&mut self, desk: &mut Desk);
+    /// How a piece of words is found in a line of the program, where `hear` does nothing more for each one that goes on in the
+    /// same stretch than `Desk::words` or `Desk::thought`. Nothing: its words never come in pieces.
+    fn pieces(&self) -> Option<Reads> {
+        None
+    }
     fn hear(&mut self, line: Value, desk: &mut Desk);
     /// `Desk::prompt` is its key. What the program says about it ends in `Desk::ended` or `Desk::refused`.
     fn say(&mut self, text: String, files: Vec<PathBuf>, pick: Pick, desk: &mut Desk);
@@ -87,6 +96,10 @@ pub(crate) trait Speak: Send + 'static {
         true
     }
     fn refresh(&mut self, _desk: &mut Desk) {}
+    /// What runs now is over when nothing comes for a while, so each piece of words has to come here.
+    fn hears_each(&self, _desk: &Desk) -> bool {
+        false
+    }
     /// In words for the person, where these complaints of its program have a known cause.
     fn why_it_ended(&self, _complaints: &str) -> Option<String> {
         None
@@ -158,8 +171,8 @@ pub(crate) struct Desk {
     asks: HashMap<String, (AskKind, Value)>,
     forms: Vec<Form>,
     steers: Vec<String>,
-    /// Those of them that went to a helper.
-    to_helpers: HashSet<String>,
+    /// Sending these again after a lost reply can deliver them twice.
+    needs_receipt: HashSet<String>,
     /// What stands in them.
     texts: HashMap<String, String>,
     /// These the agent was told to leave out, and what became of them until it has read that.
@@ -270,6 +283,12 @@ impl Desk {
             }
         }
         self.printed = None;
+    }
+
+    /// The last that was told are words, and with those that go on nothing has to be done here.
+    fn goes_on_so(&self) -> bool {
+        let words = matches!(self.events.last(), Some(Event::Words { .. } | Event::Thought { .. }));
+        words && !self.stopping && !self.gone && !self.halves.waits() && !self.marks.waits()
     }
 
     pub fn words(&mut self, part: &str, more: &str) {
@@ -507,8 +526,12 @@ impl Desk {
         known.into_iter().for_each(|(used, all)| self.fill(Fill { used, all, ..Fill::default() }));
     }
 
-    pub fn who(&mut self, signed_in: bool, models: Vec<ModelInfo>) {
-        self.events.push(Event::Who { signed_in, models });
+    pub fn efforts(&mut self, model: String, efforts: Vec<String>) {
+        self.events.push(Event::Efforts { model, efforts });
+    }
+
+    pub fn who(&mut self, signed_in: Option<bool>, models: Vec<ModelInfo>, selected: Option<&str>) {
+        self.events.push(Event::Who { signed_in, models, selected: selected.map(Into::into) });
     }
 
     pub fn named(&mut self, name: &str) {
@@ -673,10 +696,27 @@ impl Desk {
         (asks.filter(|request| !request.is_null()), std::mem::take(&mut self.forms))
     }
 
+    pub fn needs_receipt(&mut self, key: &str) {
+        self.needs_receipt.insert(key.into());
+    }
+
     pub fn steered(&mut self, key: &str, taken: bool) {
+        self.steer_outcome(key, Some(taken));
+    }
+
+    pub fn steer_outcome(&mut self, key: &str, taken: Option<bool>) {
         let Some(at) = self.steers.iter().position(|open| open == key) else { return };
         self.steers.remove(at);
-        self.to_helpers.remove(key);
+        self.needs_receipt.remove(key);
+        let taken = match taken {
+            Some(taken) => taken,
+            // An uncertain withdrawal cannot undo a confirmed delivery.
+            None if key.starts_with(LEAVE_OUT) => false,
+            None => {
+                self.texts.remove(key);
+                return;
+            }
+        };
         if key.starts_with(NEWS) {
             self.later.extend(self.texts.remove(key).filter(|_| !taken));
             return;
@@ -828,6 +868,8 @@ impl Desk {
                 self.events.push(Event::Call { part, call });
             }
         }
+        // It had room for every step of the longest turn.
+        self.calls.shrink_to_fit();
         self.asks.clear();
         self.forms.clear();
         // An end without a count is that of another turn.
@@ -850,8 +892,8 @@ impl Desk {
         self.gone = true;
         self.own_ended(None, Why::CutOff);
         self.ended(None, Why::CutOff);
-        // The helper may have read what it was sent, so of that nothing is said.
-        let unknown = std::mem::take(&mut self.to_helpers);
+        // Without a receipt the turn ends with these marked unsure.
+        let unknown = std::mem::take(&mut self.needs_receipt);
         for key in std::mem::take(&mut self.steers).into_iter().filter(|it| !is_ours(it) && !unknown.contains(it)) {
             self.events.push(Event::Steered { key, taken: false });
         }
@@ -933,32 +975,53 @@ pub(crate) fn refuse(words: String) -> Session {
     let (tell, _) = mpsc::channel(1);
     let (into, events) = mpsc::channel(1);
     _ = into.try_send(Event::Gone(Why::Failed(words)));
-    Session { tell, events }
+    Session { tell, events, straight: Straight::default() }
+}
+
+/// What stays in memory for one program that only waits: itself, its lines, and the room for what is on its way in and out.
+static HOLDS: AtomicUsize = AtomicUsize::new(0);
+/// The queues make room for so many at once.
+const QUEUED: usize = 32;
+
+/// How many programs of agents are here, and how many bytes stay in memory for them, whatever they do.
+pub fn holds() -> (usize, usize) {
+    let many = runs::many();
+    (many, many * (HOLDS.load(Relaxed) + QUEUED * (size_of::<Event>() + size_of::<Tell>())))
 }
 
 /// Starts the program and keeps it for one thread.
 pub(crate) fn start(speak: impl Speak, program: Option<Program>, args: Vec<String>, start: Start) -> Session {
     let (tell, tells) = mpsc::channel(64);
     let (into, events) = mpsc::channel(256);
-    tokio::spawn(async move {
+    let straight = Straight::default();
+    let short = speak.pieces().map(|reads| straight.source(reads));
+    let speaks = async move {
         let label = speak.label().to_owned();
         let begin = |args: &[String]| match &program {
             None => Err(format!("{label} is not installed on this computer.")),
             Some(_) if !start.folder.is_dir() => Err(format!("The folder {} is not there.", start.folder.display())),
-            Some(program) => Process::start(program, args, &start.folder, start.tools.as_ref().map_or(&[], |t| &t.env))
-                .map_err(|error| format!("{label} could not be started: {error}")),
+            Some(program) => Process::speaks(
+                program,
+                args,
+                &start.folder,
+                start.tools.as_ref().map_or(&[], |t| &t.env),
+                short.clone(),
+            )
+            .map_err(|error| format!("{label} could not be started: {error}")),
         };
         match begin(&args) {
             Ok(process) => {
                 let desk = Desk::new(Folder::new(&start.folder));
-                let tree = speak_with(process, (args, begin), speak, desk, tells, into.clone()).await;
+                let tree = speak_with(process, (args, begin), speak, desk, tells, (into.clone(), short.clone())).await;
                 // As long as this holds `into`, whoever waits for its end does.
                 tree.gone().await;
             }
             Err(words) => _ = into.send(Event::Gone(Why::Failed(words))).await,
         }
-    });
-    Session { tell, events }
+    };
+    HOLDS.store(size_of_val(&speaks) + crate::process::HOLDS, Relaxed);
+    tokio::spawn(speaks);
+    Session { tell, events, straight }
 }
 
 async fn speak_with(
@@ -967,7 +1030,7 @@ async fn speak_with(
     mut speak: impl Speak,
     mut desk: Desk,
     mut tells: mpsc::Receiver<Tell>,
-    into: mpsc::Sender<Event>,
+    (into, short): (mpsc::Sender<Event>, Option<Source>),
 ) -> Arc<Tree> {
     // Said before the program was ready, or before the last turn was over. Without words: it is to shorten its memory.
     let mut waiting = VecDeque::new();
@@ -981,7 +1044,12 @@ async fn speak_with(
     let mut look: Option<Instant> = None;
     speak.open(&mut desk);
     let mut names = None;
+    // So many lines came from it, and whether the last thing that happened was one.
+    let (mut lines, mut came) = (0, false);
     loop {
+        if !std::mem::take(&mut came) {
+            short.iter().for_each(Source::closes);
+        }
         if stopping_command && !desk.stopping && !desk.gone {
             stopping_command = false;
             if !process.stop_commands(keep.as_deref().unwrap_or_default()).await {
@@ -1089,7 +1157,7 @@ async fn speak_with(
                 }
                 Some(Tell::ToHelper { key, part, text }) => {
                     desk.steers.push(key.clone());
-                    desk.to_helpers.insert(key.clone());
+                    desk.needs_receipt(&key);
                     speak.tell_helper(key, &part, nova_model::explained(text), &mut desk);
                 }
                 Some(Tell::TakeBack { key }) => desk.take_back(&key, &mut speak),
@@ -1186,7 +1254,13 @@ async fn speak_with(
             }
             serves = looks.next(&process.tree, own) => desk.events.push(Event::Serves(serves)),
             line = process.lines.recv(), if pending.is_none() => match line {
-                Some(line) => speak.hear(line, &mut desk),
+                Some(line) => {
+                    speak.hear(line, &mut desk);
+                    (lines, came) = (lines + 1, true);
+                    if short.as_ref().is_some_and(Source::is_wanted) && desk.goes_on_so() && !speak.hears_each(&desk) {
+                        desk.events.push(Event::Straight(lines));
+                    }
+                }
                 None => {
                     let words = process.last_words().await;
                     if desk.known.is_none()

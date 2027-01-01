@@ -11,7 +11,7 @@ use crate::looks_tests::wears;
 use crate::tests::Screen;
 
 const ROAD: &str = "ssh:studio";
-const SAYS: &str = "Studio is away, last seen 5 min ago. What you send waits here until it is back";
+const SAYS: &str = "Studio is away, last seen 5 min ago. What you write goes out when it is back";
 
 fn mac(id: HostId) -> Host {
     let (name, system) = ("Mac Studio".into(), "macos".into());
@@ -20,6 +20,11 @@ fn mac(id: HostId) -> Host {
 
 /// Two sessions on a Mac Studio, one at work with two that help it and one that rests. Then it goes, `ago` before now.
 fn studio(ago: Ms) -> (Screen, ThingId, ThingId) {
+    goes(ago, false)
+}
+
+/// `silent`: it says nothing, its line only breaks, and a minute later there is none yet.
+fn goes(ago: Ms, silent: bool) -> (Screen, ThingId, ThingId) {
     let mut s = Screen::new();
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.until("agents", |s| s.all(".agents-come").is_empty());
@@ -50,11 +55,76 @@ fn studio(ago: Ms) -> (Screen, ThingId, ThingId) {
         d.go(View::Thing(one));
         d.hear(ROAD, Down::Items { thing: one, rev: 9, items: vec![], older: Some(false), anew: true });
         d.time(now - ago);
-        d.hear(ROAD, Down::Bye { words: nova_model::AWAY.into() });
+        d.hear(ROAD, Down::Bye { words: if silent { nova_model::COMING } else { nova_model::AWAY }.into() });
+        if silent {
+            d.time(now - ago + 60_000);
+        }
         d.time(now);
     });
     s.run(400.0);
     (s, one, two)
+}
+
+/// No line to it comes about, and nobody knows why. It may be awake, so no place says that it is away or asleep, and no sign of
+/// it has the small moon.
+#[test]
+fn of_a_computer_that_only_does_not_answer_nobody_says_that_it_is_away_or_asleep() {
+    let (mut s, works, rests) = goes(5 * 60_000 + 20_000, true);
+    let mut lacks = Lacks::default();
+    let looks = |lacks: &mut Lacks, s: &Screen, place: &str| {
+        let ui = &s.window.ui;
+        let mut all = vec![s.text()];
+        for name in ["title", "aria-label"] {
+            let said = |it| Some(ui.attr(it, name)?.text()?.to_string());
+            all.extend(s.all(&format!("[{name}]")).into_iter().filter_map(said));
+        }
+        lacks.so(place, all.iter().any(|it| it.to_lowercase().contains("not answering")), "nobody says it");
+        let no = ["is away", "Away", "asleep"];
+        let wrong: Vec<_> = no.iter().filter(|no| all.iter().any(|it| it.contains(**no))).collect();
+        lacks.so(place, wrong.is_empty(), (wrong, &all));
+        lacks.so(place, s.all(".gone-mark").is_empty(), "a moon");
+    };
+    s.watch();
+    s.until("those who help", |s| s.all(".helps").len() == 2);
+    s.run(400.0);
+    lacks.so("the line over the box", s.all(".talk-relay .gone-is").len() == 1, s.each(".talk-relay"));
+    looks(&mut lacks, &s, "a session");
+    for lines in [Lines::One, Lines::Two, Lines::Three] {
+        s.window.nova.act(|d| d.show_lines(lines));
+        s.over_nothing();
+        s.run(500.0);
+        s.over(s.one(&format!("#side-{rests}")));
+        s.run(900.0);
+        lacks.so("the card", s.all("#about .about-gone .gone-is").len() == 1, s.each("#about"));
+        looks(&mut lacks, &s, "the list and its card");
+    }
+    s.over_nothing();
+    s.window.nova.act_then_type(|d| d.view_beside(works, View::Helpers(works)));
+    s.run(500.0);
+    looks(&mut lacks, &s, "the page of helpers");
+
+    s.window.nova.act(|d| d.close_all());
+    s.run(300.0);
+    s.press("#new-tab");
+    s.run(500.0);
+    looks(&mut lacks, &s, "a new tab and the foot");
+    let thing = s.window.nova.desk.front().thing().unwrap();
+    let at = s.window.nova.desk.own_computers().iter().find(|it| it.1.road == Some(ROAD)).unwrap().0;
+    s.window.nova.act(|d| d.choose_computer(thing, at));
+    s.run(300.0);
+    s.press(".word-computer");
+    s.run(300.0);
+    let rows = s.each(".pop:not(.closing) .mi");
+    lacks.so("its menu", rows.iter().any(|it| it.contains("Studio") && it.contains("Not answering")), rows);
+    looks(&mut lacks, &s, "the menu of computers");
+    s.key(stencil_ui::Key::Escape, Default::default());
+
+    s.press("#connections");
+    s.run(500.0);
+    let row = s.each(".shop-yours .shop-line:has(.gone-is)");
+    lacks.so("its row in Connections", row.len() == 1 && row[0].contains("Not answering"), row);
+    looks(&mut lacks, &s, "Connections");
+    lacks.end();
 }
 
 /// What stands under the pointer on it: its own title, or that of the nearest thing around it.
@@ -123,7 +193,8 @@ impl Lacks {
 }
 
 /// In a session one line over the box says who is away and what that means, and nothing else in the window says it once more: not
-/// those who help there, not the line under the box, not the foot. In the list its small sign stays (decided 67).
+/// those who help there, not the line under the box, not the foot. In the list its small sign stays (decided 67). It says so in
+/// the words that a message that waits has under it: "Your words wait here" told nobody what happens to them (decided 119).
 #[test]
 fn a_computer_that_is_away_is_said_once_in_its_session() {
     let (mut s, _, rests) = studio(5 * 60_000 + 20_000);
@@ -132,7 +203,11 @@ fn a_computer_that_is_away_is_said_once_in_its_session() {
     s.until("those who help", |s| s.all(".helps").len() == 2);
     s.run(400.0);
     let once = |lacks: &mut Lacks, s: &Screen| {
-        lacks.so("one line", s.each(".talk-relay") == ["Studio is awayYour words wait here"], s.each(".talk-relay"));
+        lacks.so(
+            "one line",
+            s.each(".talk-relay") == ["Studio is awayWhat you write goes out when it is back"],
+            s.each(".talk-relay"),
+        );
         lacks.so("with its sign", s.all(".talk-relay .gone-mark").len() == 1, s.all(".talk-relay .gone-mark"));
         lacks.so(
             "under the pointer since when",
@@ -171,7 +246,7 @@ fn a_computer_that_is_away_is_said_once_in_its_session() {
     s.press("#new-tab");
     s.run(400.0);
     let foot = s.each(".foot-away");
-    lacks.so("the foot", foot == ["Mac Studio is away. Your words wait here"], foot);
+    lacks.so("the foot", foot == ["Mac Studio is away. What you write goes out when it is back"], foot);
     s.window.nova.act(|d| d.go(View::Thing(rests)));
     s.run(400.0);
 
@@ -210,7 +285,10 @@ fn a_helper_that_is_looked_at_says_it_once_as_well() {
     });
     s.run(400.0);
     let says = |s: &Screen| (s.each(".talk-relay"), s.each(".foot-away"));
-    let (line, foot) = ("Studio is awayYour words wait here", "Mac Studio is away. Your words wait here");
+    let (line, foot) = (
+        "Studio is awayWhat you write goes out when it is back",
+        "Mac Studio is away. What you write goes out when it is back",
+    );
     // No talk of that computer is in sight in the list.
     assert_eq!(says(&s), (vec![], vec![foot.to_owned()]), "in the list: {}", s.text());
     s.window.nova.act(|d| d.looks_at_helper(of, Some(id)));
@@ -266,36 +344,58 @@ fn a_question_that_is_open_leaves_it_to_the_foot() {
     s.window.nova.act(|d| d.hear(ROAD, Down::Bye { words: nova_model::AWAY.into() }));
     s.run(400.0);
     assert!(s.text().contains("Which jars?") && s.all(".talk-relay").is_empty(), "{}", s.text());
-    assert_eq!(s.each(".foot-away"), ["Mac Studio is away. Your words wait here"]);
+    assert_eq!(s.each(".foot-away"), ["Mac Studio is away. What you write goes out when it is back"]);
 }
 
-/// In the list the computer below a session is that sign, so its end says when something came last. With one line there is no
-/// computer below, and the sign of one that was at work stands at the end, where "Away" was.
+/// In the list it is the sign alone (decided 88), with one and two lines at the end of the row and with three where the computer
+/// stands else. What was at work says since when its computer is away. The card of the session has its name.
 #[test]
 fn in_the_list_the_computer_of_a_session_is_that_sign() {
     let (mut s, works, rests) = studio(5 * 60_000 + 20_000);
     let mut lacks = Lacks::default();
     let part = |id: ThingId, part: &str| format!(".session:has(#side-{id}) {part}");
-    for lines in [Lines::Two, Lines::Three] {
+    for (lines, place) in [(Lines::One, ".moon"), (Lines::Two, ".moon"), (Lines::Three, ".far")] {
         s.window.nova.act(|d| d.show_lines(lines));
         s.run(400.0);
         for id in [works, rests] {
-            lacks.signs(&s, &part(id, ".far"), 1, false);
+            let row = part(id, "");
+            let icons = s.all(&part(id, &format!("{place} .gone-is .ico"))).len();
+            let all = s.all(&part(id, ".gone-is")).len();
+            lacks.so(&format!("{lines:?}: one sign with its mark"), icons == 2 && all == 1, (icons, all));
+            lacks.so(&format!("{lines:?}: and no name"), !s.each(&row).concat().contains("Studio"), s.each(&row));
         }
-        let ends = s.each(".session .end");
-        lacks.so("its end says a time", ends.iter().all(|it| it != "Away"), ends);
+        let ends = [works, rests].map(|id| s.says(&part(id, ".end")));
+        lacks.so(&format!("{lines:?}: its end says since when"), ends == ["5 min", "40 min"], ends);
         let line = heard(&s, s.one(&format!("#side-{works}")));
-        lacks.so("it is heard once", !line.contains("Away"), line);
+        lacks.so("it is heard once", line.contains(SAYS) && !line.contains("Away"), line);
     }
     s.window.nova.act(|d| d.show_lines(Lines::One));
     s.run(400.0);
-    lacks.signs(&s, &part(works, ".end"), 1, false);
-    lacks.signs(&s, &part(rests, ".end"), 0, false);
     s.over(s.one(&format!("#side-{works}")));
     s.run(700.0);
     let card = s.says("#about");
-    lacks.so("the card of the session", card.contains(SAYS) && !card.contains("Away"), card);
+    lacks.so("the card of the session", card.contains(SAYS) && card.contains("Away"), card);
     lacks.end();
+}
+
+/// Of two that are away and look the same the sign says of neither which it is, so their names stand there.
+#[test]
+fn two_that_are_away_and_look_the_same_have_their_names_in_the_list() {
+    let (mut s, works, _) = studio(5 * 60_000);
+    let row = format!(".session:has(#side-{works})");
+    assert!(!s.says(&row).contains("Studio"), "{}", s.says(&row));
+    let now = crate::nova::now();
+    s.window.nova.act(|d| {
+        d.link("ssh:other");
+        let host = Host { name: "Attic".into(), made: Some(nova_model::computer::Kind::Studio), ..mac(HostId::new()) };
+        d.hear("ssh:other", Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+        d.hear("ssh:other", Down::Rows { rev: 1, rows: vec![], anew: true });
+        d.hear("ssh:other", Down::Bye { words: nova_model::AWAY.into() });
+        d.time(now);
+        d.show_lines(Lines::Three);
+    });
+    s.run(400.0);
+    assert!(s.says(&row).contains("Studio"), "{}", s.says(&row));
 }
 
 /// The list of all who help, a new tab, a new session that is to go there, and what is connected.
@@ -327,7 +427,7 @@ fn the_pages_have_that_sign_too() {
 
     s.press("#connections");
     s.run(500.0);
-    let marks: Vec<_> = s.all(".plug-computer .gone-mark").into_iter().map(|it| s.seen(it)[2]).collect();
+    let marks: Vec<_> = s.all(".shop-line .gone-mark").into_iter().map(|it| s.seen(it)[2]).collect();
     lacks.so("the picture of that computer in Connections has the mark", marks.len() == 1 && marks[0] <= 9.0, marks);
     lacks.end();
 }
@@ -350,7 +450,7 @@ fn a_session_that_works_elsewhere_has_the_sign_of_that_computer() {
     });
     s.run(500.0);
     let says = "Mini is away, last seen 5 min ago";
-    assert_eq!(s.each(&format!(".session:has(#side-{works}) .far .gone")), ["Mini"], "{}", s.text());
+    assert_eq!(s.all(&format!(".session:has(#side-{works}) .moon .gone-is")).len(), 1, "{}", s.text());
     assert_eq!((s.each(".talk-relay"), title(&s, s.one(".talk-relay b"))), (vec!["Mini is away".into()], says.into()));
     let line = heard(&s, s.one(&format!("#side-{works}")));
     assert!(line.contains(says) && !line.contains("waits here"), "{line}");

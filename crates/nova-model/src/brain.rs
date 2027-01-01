@@ -1,7 +1,10 @@
 //! Everything that came in, from everywhere, as one kind of thing: a talk with people in it. The words lie in a file of
 //! their own (`nova-brain`), and a window gets only what it shows.
 
-use crate::{DecisionId, HostId, Ms, Pick, ThingId};
+use crate::{
+    DecisionId, HostId, Ms, Pick, ThingId,
+    wrote::{DoLetter, Wrote},
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -118,6 +121,25 @@ pub struct Talk {
     pub worth: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub why: String,
+    /// Of a meeting: who spoke, and how long it took. Nothing: it is none, or an older engine says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub met: Option<Box<Met>>,
+}
+
+/// The place of what was said in meetings.
+pub const MEETINGS: &str = "meetings";
+
+/// What one knows of a meeting beside its words.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Met {
+    /// Who spoke first stands first.
+    pub who: Vec<String>,
+    /// From the first word to the last. Nothing: when each was said is not written there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub long: Option<Ms>,
+    /// It was not written down to its end.
+    pub broke: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -336,6 +358,12 @@ pub struct Stream {
     /// What one can choose among these. Nothing: this engine is older and knows no filters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sifts: Option<Sifts>,
+    /// The letters that the person writes, the newest first, and those that went a moment ago.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wrote: Vec<Wrote>,
+    /// This engine keeps and sends them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub writes: bool,
     /// The end of the last part of the river.
     pub now: Ms,
 }
@@ -422,6 +450,9 @@ pub struct Look {
     /// This one stays though no filter fits it: one reads it, and with that it is unread no more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep: Option<i64>,
+    /// Who asks shows nothing of what the person writes, so none of it goes there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bare: bool,
     pub count: u32,
 }
 
@@ -438,6 +469,7 @@ impl Default for Look {
             sift: Sift::default(),
             days: vec![],
             keep: None,
+            bare: false,
             count: 0,
         }
     }
@@ -564,6 +596,14 @@ impl How {
     }
 }
 
+/// A file that came with a letter. `part`: how its mailbox finds it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attached {
+    pub name: String,
+    pub bytes: u64,
+    pub part: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DoFeed {
@@ -586,6 +626,15 @@ pub enum AskBrain {
     Whole(i64),
     /// Where it is on the web, for one that does not say it itself.
     Place(i64),
+    /// What is attached to this letter of a talk.
+    Files(i64),
+    /// The same of the letter that this card is about.
+    CardFiles(DecisionId),
+    /// This file of it is to lie on that computer, and where.
+    Attached {
+        letter: i64,
+        file: Attached,
+    },
     Do {
         talks: Vec<i64>,
         does: DoTalk,
@@ -630,6 +679,10 @@ pub enum AskBrain {
     Given(i64),
     /// The pull request that this card is about.
     Pull(DecisionId),
+    /// A letter that the person writes. `Begin` gives it back, all others `Well`.
+    Letter(DoLetter),
+    /// Whom these letters are the beginning of, those first to whom the person wrote before.
+    Names(String),
     Feed {
         key: String,
         does: DoFeed,
@@ -653,7 +706,16 @@ pub enum GotBrain {
     Facts(Vec<Fact>),
     /// Nothing: it has no place there.
     Place(Option<String>),
+    Files {
+        letter: i64,
+        files: Vec<Attached>,
+    },
+    /// Where the file lies.
+    Attached(String),
     Pull(Box<Pull>),
+    Letter(Box<Wrote>),
+    /// `Ada Byron <ada@example.com>`, or the address alone.
+    Names(Vec<String>),
     /// With this number it is taken back.
     Did(i64),
     /// The newest talks that are open or put off, and of these the words of as many as there is room for. The same turn: it

@@ -6,6 +6,7 @@ use crate::{
     logs::{self, Are, Logs},
     process::{Home, LOOK, Process, Program, find, home_of, place_of, signing},
     reads::{self, Read},
+    straight::{self, Reads},
     talk::{self, Desk, Form, Speak, begun, key, text},
     words::{self, list},
 };
@@ -28,7 +29,7 @@ use std::{
 };
 use tokio::time::timeout;
 
-const LABEL: &str = "Codex";
+pub(super) const LABEL: &str = "Codex";
 
 pub struct Codex {
     pub program: PathBuf,
@@ -326,11 +327,17 @@ impl Agent for Codex {
                 open["model"] = model.as_str().into();
             }
             if let Some(resume) = &start.resume {
-                open["threadId"] = resume.as_str().into();
+                open["threadId"] = words::original(resume).unwrap_or(resume).into();
                 open["excludeTurns"] = true.into();
             }
-            let speak =
-                Speaks { open, resumed: start.resume.is_some(), rights: start.rights, keeps, ..Speaks::default() };
+            let speak = Speaks {
+                open,
+                resumed: start.resume.is_some(),
+                original: start.resume.as_deref().and_then(words::original).map(Into::into),
+                rights: start.rights,
+                keeps,
+                ..Speaks::default()
+            };
             talk::start(speak, program, vec!["app-server".into()], start)
         })
     }
@@ -587,6 +594,8 @@ struct Speaks {
     /// What its last script had in hand: a browser or a program, and which one.
     outside: Option<(String, String)>,
     resumed: bool,
+    /// The session that it is to copy.
+    original: Option<String>,
     /// The person chose `Auto` and it is not there: that is to be said, and the thread that is open still has to be told.
     no_auto: bool,
     asks_anew: bool,
@@ -669,6 +678,10 @@ fn tell(of: Option<&str>, part: &str, call: Call, desk: &mut Desk) {
 impl Speak for Speaks {
     fn label(&self) -> &str {
         LABEL
+    }
+
+    fn pieces(&self) -> Option<Reads> {
+        Some(straight::codex)
     }
 
     fn open(&mut self, desk: &mut Desk) {
@@ -932,7 +945,11 @@ impl Speaks {
     }
 
     fn opens(&mut self, open: Value, desk: &mut Desk) {
-        let method = if self.resumed { "thread/resume" } else { "thread/start" };
+        let method = match (&self.original, self.resumed) {
+            (Some(_), _) => "thread/fork",
+            (None, true) => "thread/resume",
+            (None, false) => "thread/start",
+        };
         self.request(method, open, Sent::Thread, desk);
     }
 
@@ -999,6 +1016,11 @@ impl Speaks {
                 self.open["approvalsReviewer"] = "user".into();
                 self.opens(self.open.clone(), desk);
             }
+            (Sent::Thread, None)
+                if self.original.as_ref().is_some_and(|it| !words::is_copy(it, text(&result["thread"]["id"]))) =>
+            {
+                desk.gone(Why::Failed(words::no_copy(LABEL)));
+            }
             (Sent::Thread, None) => {
                 // One that does not know its own check, or may not use it here, passes over the word.
                 if self.rights == Rights::Auto && result["approvalsReviewer"] != OWN_CHECK {
@@ -1009,7 +1031,9 @@ impl Speaks {
                 let free = self.rights == Rights::All && self.keeps.is_none();
                 let holds = result["sandbox"]["type"].as_str().filter(|_| free);
                 self.forbidden = holds.map(|it| it != "dangerFullAccess" || result["approvalPolicy"] == ASKS_FIRST);
-                desk.ready(self.resumed.then(|| self.thread.clone()), self.model.clone());
+                // A copy in which nothing was said yet may not be kept, so it has its name with its first turn.
+                let copies = self.original.as_deref().map(words::copy_of);
+                desk.ready(copies.or_else(|| self.resumed.then(|| self.thread.clone())), self.model.clone());
             }
             (Sent::Thread, Some(error)) if self.resumed && error.contains("no rollout") => {
                 desk.gone(Why::Failed(format!("{LABEL} does not have this talk any more. Go on in a new session.")));
@@ -1495,7 +1519,7 @@ impl Speaks {
                         _ => words::said(said),
                     };
                     if call.tool == Tool::Run {
-                        call.inked = words::inked(said);
+                        (call.inked, call.proven) = (words::inked(said), words::proven(said, true));
                     }
                     if let Some(pid) = item["processId"].as_str().filter(|_| of.is_none())
                         && state == CallState::Done

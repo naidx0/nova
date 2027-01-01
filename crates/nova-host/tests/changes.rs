@@ -388,6 +388,58 @@ async fn what_a_command_wrote_is_told_with_the_end_of_the_turn() {
     assert_eq!(wrote(&w, 1), []);
 }
 
+/// "Nobody knows" is another thing than "nothing": where two worked in one folder, and where git said nothing.
+#[tokio::test]
+async fn a_turn_says_whether_nova_saw_all_that_its_commands_changed() {
+    let room = tempfile::tempdir().unwrap();
+    let (_engine, mut w, thing) = begin(room.path()).await;
+    let seen = |w: &Window, thing: ThingId| {
+        let ends = w.all(thing).filter_map(|i| if let Body::Ended(it) = &i.body { Some(it.seen) } else { None });
+        ends.last().unwrap()
+    };
+    w.say(thing, "edit name.txt shop\\n\nran make => ok\nsay Done.").await;
+    w.ended(thing, 1).await;
+    assert_eq!(seen(&w, thing), Some(true));
+    w.say(thing, "edit name.txt till\\n\nsay Done.").await;
+    w.ended(thing, 2).await;
+    assert_eq!(seen(&w, thing), None, "no command ran, so nothing was asked");
+    // Another one in the same folder, that is at work all the time.
+    let workspace = w.thing(thing).workspace;
+    let other = ThingId::new();
+    let kind = Kind::Thread { pick: Some(pick("fine")) };
+    w.ok(Act::Make { id: other, workspace, kind, name: Some("Beside it".into()) }).await;
+    w.look_at(other).await;
+    w.say(other, "edit other.txt one\\n\nsleep 60000").await;
+    w.until("the other one is at work", |_| room.path().join("shop/other.txt").exists()).await;
+    w.look_at(thing).await;
+    w.say(thing, "edit name.txt week\\n\nran make => ok\nsay Done.").await;
+    w.ended(thing, 3).await;
+    assert_eq!(seen(&w, thing), Some(false));
+}
+
+/// The same command before the first change and after the last one. Kept with the end, so an old session and another computer have
+/// it too.
+#[tokio::test]
+async fn a_turn_ends_with_what_its_commands_measured_before_and_after() {
+    let room = tempfile::tempdir().unwrap();
+    let (_engine, mut w, thing) = begin(room.path()).await;
+    let ended = |w: &Window, n: usize| {
+        let ends = w.all(thing).filter_map(|i| if let Body::Ended(it) = &i.body { Some(it.clone()) } else { None });
+        ends.collect::<Vec<_>>()[n].clone()
+    };
+    let words = "ran node print.js => Print a week 1840 ms\nedit pay.ts charge(cart.total) => charge(cart.total, cart.id)\nran node print.js => Print a week 410 ms\nsay Done.";
+    w.say(thing, words).await;
+    w.ended(thing, 1).await;
+    let it = ended(&w, 0);
+    let numbers = it.numbers.iter().map(|it| (&*it.name, &*it.before, &*it.after, &*it.unit)).collect::<Vec<_>>();
+    assert_eq!(numbers, [("Print a week", "1840", "410", "ms")]);
+    assert!(it.changed_at.is_some_and(|at| at > 0), "the folder knows when the code was changed");
+    // It ran once: there is nothing to set beside it.
+    w.say(thing, "edit pay.ts cart.id => cart.key\nran node print.js => Print a week 400 ms\nsay Done.").await;
+    w.ended(thing, 2).await;
+    assert_eq!(ended(&w, 1).numbers, []);
+}
+
 /// The one thing to look at, and not all that was changed for it.
 #[tokio::test]
 async fn what_came_out_of_a_turn_is_what_its_last_words_name() {
@@ -810,13 +862,15 @@ async fn a_git_that_never_comes_back_holds_no_turn() {
     let room = tempfile::tempdir().unwrap();
     let held = holds_git(&room.path().join("nova"));
     let (_engine, mut w, thing) = begin(room.path()).await;
-    w.say(thing, "hold\nedit pay.ts free\\n\nsay Done.").await;
+    w.say(thing, "hold\nedit pay.ts free\\n\nran make => ok\nsay Done.").await;
     w.until("what it waits for", |w| w.thing(thing).line == "Looking at the project").await;
     w.until("the turn begins", |w| w.thing(thing).line == "Waiting for the model").await;
     fs::write(room.path().join("nova/go"), "").unwrap();
     w.ended(thing, 1).await;
     assert_eq!(w.words(thing), ["Done."]);
     assert!(held.exists(), "git has not come back yet");
+    let ends = w.all(thing).filter_map(|i| if let Body::Ended(it) = &i.body { Some(it.seen) } else { None });
+    assert_eq!(ends.last(), Some(Some(false)), "nobody knows what its command changed");
     fs::remove_file(held).unwrap();
     // With the end of a turn that was late and changed nothing, so that the look shows all that is in no commit.
     w.until("git is back", |_| keeps(&room.path().join("nova"), "\"ends\":[")).await;

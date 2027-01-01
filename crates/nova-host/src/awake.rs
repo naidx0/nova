@@ -2,6 +2,7 @@
 //! that somebody closes. One that waits for the person does not work.
 
 use crate::Host;
+use nova_first::Turn;
 use nova_model::{Gone, Kind, Mark, Row, ThingId};
 use std::{collections::HashSet, sync::Arc, time::Duration};
 use tokio::{sync::Notify, time::timeout};
@@ -16,6 +17,8 @@ pub trait Power: Send + Sync {
     fn on(&self) -> bool;
     /// It stays awake until this is dropped.
     fn hold(&self) -> Box<dyn Send>;
+    /// Hears when it goes to sleep or ends, while it still has its net, and when it is awake again.
+    fn turns(&self, _hears: Box<dyn Fn(Turn) + Send + Sync>) {}
 }
 
 /// This computer.
@@ -29,6 +32,10 @@ impl Power for Here {
     fn hold(&self) -> Box<dyn Send> {
         Box::new(nova_first::awake())
     }
+
+    fn turns(&self, hears: Box<dyn Fn(Turn) + Send + Sync>) {
+        nova_first::turns(hears);
+    }
 }
 
 /// Who works on this computer now.
@@ -38,6 +45,10 @@ pub(crate) struct Works {
     changed: Arc<Notify>,
     /// Now somebody does, and before nobody did.
     pub began: Arc<Notify>,
+    /// The other way round, or something else is over that took room: see `holds`.
+    pub over: Arc<Notify>,
+    /// The same for `there::keep`.
+    pub begins: Arc<Notify>,
 }
 
 impl Works {
@@ -64,9 +75,26 @@ impl Works {
             self.changed.notify_one();
             if none {
                 self.began.notify_one();
+                self.begins.notify_one();
+            } else {
+                self.over.notify_one();
             }
         }
     }
+}
+
+/// The other computers of the person hear when this one goes and when it is back.
+pub(crate) fn tells(host: &Host) {
+    let (Some(power), Some(outside)) = (host.limits.awake, &host.outside) else { return };
+    let (outside, run) = (Arc::downgrade(outside), tokio::runtime::Handle::current());
+    power.turns(Box::new(move |turn| {
+        let Some(outside) = outside.upgrade() else { return };
+        let _in = run.enter();
+        match turn {
+            Turn::Goes => outside.leaves(),
+            Turn::Back => drop(run.spawn(async move { outside.back().await })),
+        }
+    }));
 }
 
 pub(crate) async fn keep(host: Arc<Host>) {

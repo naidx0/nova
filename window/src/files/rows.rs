@@ -89,11 +89,11 @@ fn line(doc: &mut Document, node: NodeId, i: usize, text: &str, colours: &[(Toke
 }
 
 pub fn cells(doc: &mut Document, node: NodeId, table: &Table, row: usize) -> NodeId {
-    let row = table.rows.get(row).map_or(&[][..], |it| it);
+    let row = table.row(row);
     ui!(retain doc, node =>
         <div class="file-cells" role="row">
             for (k, (letters, number)) in table.columns.iter().enumerate(), key = k {
-                <span class="file-cell fades" class:number={*number} role="cell" style={wide(*letters)} title={row.get(k).cloned().unwrap_or_default()}>{row.get(k).cloned().unwrap_or_default()}</span>
+                <span class="file-cell fades" class:number={*number} role="cell" style={wide(*letters)} title={row.get(k).copied().unwrap_or_default()}>{row.get(k).copied().unwrap_or_default()}</span>
             }
         </div>
     )
@@ -119,7 +119,7 @@ impl Area for Rows {
                 }
                 Some(Got::Table(table)) => {
                     self.is = Is::Table(table.clone());
-                    table.rows.len().saturating_sub(1)
+                    table.len().saturating_sub(1)
                 }
                 _ => 0,
             };
@@ -158,7 +158,7 @@ impl Area for Rows {
         for i in doc.missing_item_texts(self.list) {
             let text = match &self.is {
                 Is::Text(text, _) => text.at(i).to_owned(),
-                Is::Table(table) => table.rows.get(i + 1).map_or_else(String::new, |row| row.join("\t")),
+                Is::Table(table) => table.row(i + 1).join("\t"),
                 Is::Nothing => return,
             };
             doc.set_item_text(self.list, i, text.into(), false);

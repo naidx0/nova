@@ -117,7 +117,7 @@ pub use bins::BinDisc;
 pub use bridge::{BoxBridge, BridgeAxis};
 pub use custom::{
 	FilterDesc, FilterKind, MAX_FILTER_PARAMS, MAX_SPATIAL_PARAMS, PaintDesc, PaintEncode,
-	PaintFill, PaintKind, PaintRecord, Spatial, register_filter, register_paint,
+	PaintFill, PaintKind, PaintRecord, Spatial, register_filter, register_paint, register_paint_beside, paint_ready,
 };
 pub(crate) use deferred::{DeferredGrid, deferred_grid};
 pub use deferred::{DeferredImage, DeferredRaster, deferred_id};
@@ -145,6 +145,8 @@ pub use path::{Edges, PreparedStroke, prepare_stroke, stretch};
 pub use plan::filter_margin;
 pub use raster::{axis_aligned, raster_scale, raster_stretch, transform_scale};
 pub use renderer::{PreparedImage, Renderer};
+#[cfg(any(windows, test))]
+pub use scene::LcdInk;
 pub use scene::{
 	BackdropScope, BlendMode, Dash, Filter, Fragment, FragmentId, GlyphEffect, GlyphFormat,
 	GlyphImage, GlyphInstance, GlyphKey, GlyphScene, GlyphSource, ImageId, ImageLease, Layer,

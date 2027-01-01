@@ -65,6 +65,107 @@ pub const ALL: &[(&str, fn())] = &[
     ),
 ];
 
+/// Windows alone: the engine of a Mac asks Nova before it asks a site. A site is asked once for an address, and with the sign-in
+/// that counts there.
+#[cfg(windows)]
+#[test]
+fn a_page_of_an_agent_asks_before_it_goes() {
+    let (_data, w) = world();
+    let there = Site::new();
+    let mine = w.open_as(Profile::Mine, "/single");
+    w.until("the word", || w.heard(mine, |n| matches!(n, News::Signed { .. })));
+    w.pages.sites(vec![(site(&w), true), (format!("127.0.0.1:{}", there.port), false)]);
+    w.pages.may_use(w.agent, &format!("127.0.0.1:{}", there.port), false);
+    let asked = |site: &Site, way: &str| {
+        w.wait(Duration::from_millis(400));
+        let all: Vec<_> = site.asked().into_iter().filter(|it| it.contains(&format!("/asked-by?{way} "))).collect();
+        all.iter().filter_map(|it| it.rsplit(' ').next()).map(str::to_owned).collect::<Vec<_>>()
+    };
+    let ways = format!("/ways?{}", there.port);
+    let mut wrong = vec![];
+    for (way, does) in [
+        ("goto", format!("goto(\"{}\")", there.at("/asked-by?goto"))),
+        ("link", "press(\"Link\")".into()),
+        ("leads", "press(\"Sent on\")".into()),
+        ("form", "press(\"Send\")".into()),
+        ("itself", "press(\"By itself\")".into()),
+    ] {
+        let its = w.open_as(ACCOUNT, &ways);
+        let program = format!("{does}; waitFor({{ address: \"asked-by\" }}); return read(\"css=#who\")");
+        let said = w.does(its, &program);
+        let by = asked(&there, way);
+        // A form that was sent has its words before the name.
+        let once = by.len() == 1 && by[0].ends_with("nobody");
+        if said != "nobody" || !once {
+            wrong.push(format!("{way}: {said}, asked by {by:?}"));
+        }
+        w.pages.close(its);
+    }
+    for (way, path) in [("frame", "/frame-at-once"), ("later", "/frame-later")] {
+        let its = w.open_as(ACCOUNT, &format!("{path}?{}", there.port));
+        w.until("the page", || w.heard(its, |n| matches!(n, News::Loaded { .. })));
+        w.wait(Duration::from_millis(900));
+        let by = asked(&there, way);
+        if !by.is_empty() || !w.look(its, true).contains("Around") {
+            wrong.push(format!("{way}: asked by {by:?}"));
+        }
+        w.pages.close(its);
+    }
+    // A window that the page opens has the sign-in of the page until it is known where it goes.
+    let its = w.open_as(ACCOUNT, &ways);
+    w.clear();
+    w.run(its, "press(\"In a window\")");
+    w.wait(Duration::from_secs(3));
+    let by = asked(&there, "window");
+    if by != ["nobody"] {
+        wrong.push(format!("window: asked by {by:?}, {:?}", w.news.borrow()));
+    }
+    w.pages.close(its);
+    // The other way: from where it is nobody to where it may be the person.
+    let its = w.opens(ACCOUNT, &format!("http://localhost:{}/one", w.site.port));
+    let to = w.site.at("/asked-by?back#part");
+    let said = w.does(its, &format!("goto(\"{to}\"); return read(\"css=#who\")"));
+    let by = asked(&w.site, "back");
+    let whole = w.heard(its, |n| matches!(n, News::Address(it) if it.ends_with("?back#part")));
+    if said != "ada" || by != ["ada"] || !whole {
+        wrong.push(format!("back: {said}, asked by {by:?}, with its part: {whole}"));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The same address by turns, in a page of the person, which asks nobody, and in one of an agent.
+#[cfg(windows)]
+#[test]
+#[ignore = "it only measures"]
+fn how_long_a_document_waits_for_the_word() {
+    let (_data, w) = world();
+    let pages = [Profile::Mine, ACCOUNT].map(|it| w.open_as(it, "/one"));
+    let mut took = [vec![], vec![]];
+    for n in 0..24 {
+        for (page, took) in pages.iter().zip(&mut took) {
+            let program = format!("goto(\"{}\")", w.site.at(&format!("/two?{n}")));
+            let began = std::time::Instant::now();
+            let slot = w.start(*page, Want::Run { program, folder: None }, Duration::from_secs(20));
+            w.until("an answer", || slot.borrow().is_some());
+            let at = slot.take().expect("an answer").0;
+            // The first ones warm it up.
+            if n >= 4 {
+                took.push((at - began).as_secs_f64() * 1000.0);
+            }
+        }
+    }
+    for (who, took) in ["the person's", "an agent's"].iter().zip(&mut took) {
+        took.sort_by(f64::total_cmp);
+        println!(
+            "a page of {who}: middle {:.1} ms, from {:.1} to {:.1}, of {}",
+            took[10],
+            took[0],
+            took[19],
+            took.len()
+        );
+    }
+}
+
 fn site(w: &World) -> String {
     format!("127.0.0.1:{}", w.site.port)
 }
@@ -132,13 +233,28 @@ fn what_a_site_ends_with_the_browser_lasts_for_me_whatever_it_is_called() {
     // The port is another one, and cookies do not go by it.
     let (here, way) = (w.site.at("/me"), format!("http://localhost:{}/me", w.site.port));
     assert_eq!(sees(&w, Profile::Mine, &here), "room=8c1");
-    if cfg!(target_os = "macos") {
-        assert_eq!(sees(&w, Profile::Mine, &way), "way=5", "what it kept on the way");
-    }
+    // Whoever signs in with another site goes over that one, and no page ever stands there.
+    assert_eq!(sees(&w, Profile::Mine, &way), "way=5", "what it kept on the way");
     // The engine of a Mac lives on in this program, with what its stores had: there the days of a cookie are what tells it.
     if cfg!(windows) {
         assert_eq!(sees(&w, ACCOUNT, &here), "nobody", "an agent begins anew");
     }
+}
+
+/// A computer can have so much to do that the engine gets no turn for a while. When my last page goes just then, what other
+/// sites keep only as long as the browser is open is there afterwards: I closed a page, and Nova is open.
+#[cfg(windows)]
+#[test]
+fn a_last_page_that_goes_on_a_full_computer_signs_me_out_nowhere() {
+    let (_data, w) = world();
+    // An agent works on, so the engine stays.
+    w.open_as(ACCOUNT, "/plans");
+    let mine = w.open_as(Profile::Mine, "/quiet");
+    w.engine_waits(Duration::from_secs(2));
+    w.pages.close(mine);
+    w.wait(Duration::from_secs(5));
+    let page = w.open_as(Profile::Mine, "/me");
+    assert_eq!(w.does(page, r#"return read("css=#who")"#), "room=8c1");
 }
 
 /// The person signs in where they are asked to, and does not think of whose page it is.
@@ -251,6 +367,7 @@ fn a_site_says_by_its_own_cookie_that_i_am_signed_in() {
         by: w.agent,
         want: Want::Run { program: "pause(8)".into(), folder: None },
         limit: Duration::from_secs(20),
+        alone: None,
     };
     let ended: Rc<RefCell<Option<End>>> = Rc::default();
     let into = ended.clone();
@@ -407,8 +524,12 @@ fn an_agent_has_my_sign_in_only_where_i_let_it_and_only_there() {
     // It comes there in the middle of its work: it stops at the door, and says how far it came.
     let theirs = |id| w.pages.leave(id, w.agent);
     theirs(its);
-    let asks =
-        |by, program: String| Ask { by, want: Want::Run { program, folder: None }, limit: Duration::from_secs(20) };
+    let asks = |by, program: String| Ask {
+        by,
+        want: Want::Run { program, folder: None },
+        limit: Duration::from_secs(20),
+        alone: None,
+    };
     let page = w.opens(ACCOUNT, &other);
     let second = Uuid::from_u128(77);
     let said: Rc<RefCell<Option<Answer>>> = Rc::default();

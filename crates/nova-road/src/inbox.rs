@@ -9,7 +9,7 @@ use nova_desk::{
     words,
 };
 use nova_model::{
-    Does, Kind, Ms, ThingId,
+    Answer, Does, Kind, Ms, ThingId,
     brain::{DoTalk, Look, MailWay},
 };
 use serde::Deserialize;
@@ -109,6 +109,10 @@ fn writes(does: &Press) -> bool {
 
 /// It opens something that is only on a computer.
 fn elsewhere(d: &Desk, does: &Press) -> bool {
+    if let Press::Answer(thing, ask, Answer::Picked(all)) = does {
+        // The list of old sessions.
+        return **all == [0] && d.questions(*thing).iter().any(|q| q.id == *ask && q.sessions);
+    }
     let Press::Decide(id, n) = does else { return false };
     matches!(d.way(*id, *n), Some(Does::Open(_) | Does::Model | Does::Folder)) && leads(d, does).is_none()
 }
@@ -270,12 +274,16 @@ impl Inbox {
         });
         Some(json!({
             "sent":sent,
-            "count":[waits, works.len(), learned.len(), done.len()],
+            "count":[waits, d.busy_now().len(), learned.len(), done.len()],
             "rows":rows.chain(talks).chain(later).chain(away).collect::<Vec<_>>(),
             "through":(waits == 0).then(|| d.goes_on_without().into_iter().map(|it| (it.before, it.time, it.behind)).collect::<Vec<_>>()),
             "works":works.into_iter().filter_map(|(id, deep)| {
                 let it = d.entry(id)?;
-                Some(json!({"thread":id, "name":it.name, "does":d.does_now(id), "since":d.still(id).map(|quiet| d.now() - quiet).or(d.since(id)), "deep":deep}))
+                // One that waits for its plan does nothing: it has the sign and the hour of the list, and no clock.
+                let limit = it.sign == Sign::Limit;
+                let since = d.still(id).map(|quiet| d.now() - quiet).or(d.since(id)).filter(|_| !limit);
+                Some(json!({"thread":id, "name":it.name, "does":d.does_now(id), "since":since, "deep":deep,
+                    "state":if limit { "limit" } else { "working" }, "stands":it.stands(it.sign)}))
             }).collect::<Vec<_>>(),
             "learned":learned.iter().map(|it| {
                 let from = it.from.and_then(|id| d.thing(id));

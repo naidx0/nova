@@ -223,6 +223,14 @@ pub(super) fn key_code(key: &str, focused: bool, front: bool) -> Step<u16> {
     })
 }
 
+/// Whether a line of a menu goes by this key: it says the sign on it, or its number where there is none.
+pub(super) fn has_key(sign: &str, number: &str, key: &str) -> bool {
+    match code(key, &CODES) {
+        Some(code) => number == code.to_string(),
+        None => !sign.is_empty() && sign.eq_ignore_ascii_case(key),
+    }
+}
+
 /// The lent window for one program.
 pub struct Mac {
     line: Line,
@@ -466,6 +474,40 @@ impl Reach for Mac {
             CGEvent::post_to_pid(self.process, CGEvent::new_keyboard_event(None, code, down).as_deref());
         }
         self.line.pause(REACTS)
+    }
+
+    /// The line of the menu that has this key does the same without any keyboard, so the program stays where it is.
+    fn held_key(&self, part: Option<&Part>, key: &str, shift: bool) -> Step<()> {
+        let it = part.map(|part| self.ready(part)).transpose()?;
+        // A menu is for the window that has the keyboard in that program.
+        if get(&self.program, "AXFocusedWindow").as_ref() != Some(&self.window) {
+            return Err(
+                "Nothing was done: another window of this program has its keyboard. Use press() or type().".into()
+            );
+        }
+        it.iter().for_each(|it| _ = set(it, "AXFocused", &NSNumber::new_bool(true)));
+        let bar = get(&self.program, "AXMenuBar").ok_or("This program has no menu.")?;
+        // The first is that of the system.
+        let mut next: Vec<_> = list(get(&bar, "AXChildren")).into_iter().skip(1).map(|it| (it, 0)).collect();
+        while let Some((it, deep)) = next.pop() {
+            self.line.go()?;
+            if has_key(&text(&it, "AXMenuItemCmdChar"), &text(&it, "AXMenuItemCmdVirtualKey"), key)
+                && text(&it, "AXMenuItemCmdModifiers") == if shift { "1" } else { "0" }
+            {
+                if text(&it, "AXEnabled") == "0" {
+                    return Err(No::Why(format!("\"{}\" is switched off.", short(&text(&it, "AXTitle")))));
+                }
+                return self.does(&it, &Part { name: text(&it, "AXTitle"), ..Part::default() }, "AXPress");
+            }
+            if deep < 6 {
+                next.extend(list(get(&it, "AXChildren")).into_iter().map(|it| (it, deep + 1)));
+            }
+        }
+        Err("Nothing was done: no menu of this program has that key. Use press(), type() or menu().".into())
+    }
+
+    fn drag(&self, _: (i32, i32), _: (i32, i32), _: &dyn Fn(bool) -> Step<()>) -> Step<()> {
+        Err("On a Mac nothing can be dragged in the background. Find another way, or use yourTurn(\"why\").".into())
     }
 
     fn scroll(&self, part: Option<&Part>, down: bool) -> Step<bool> {

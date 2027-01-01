@@ -35,6 +35,8 @@ fn columns(tree: &Tree) -> f32 {
 const TALK: f32 = 0.54;
 /// No pane gets smaller than this part of the room it shares.
 const LEAST: f32 = 0.1;
+/// A plan has no more beside its talk than it needs: the window gives a side at least what one can read in.
+const PLAN: f32 = 1.0 - LEAST;
 
 /// What the line under the box and that at the bottom can say.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -89,12 +91,16 @@ pub enum View {
     /// it, its address is only with the window, and it is neither kept nor opened again.
     #[serde(skip)]
     Allow(ServerId),
+    /// What the person has connected, and what they could. It belongs to no session. An older window does not know it, so it is
+    /// never kept.
+    #[serde(skip)]
+    Connections,
 }
 
 impl View {
     pub fn thing(self) -> Option<ThingId> {
         match self {
-            Self::Control | Self::Usage | Self::Allow(_) => None,
+            Self::Control | Self::Usage | Self::Connections | Self::Allow(_) => None,
             Self::New(t)
             | Self::Thing(t)
             | Self::Plan(t)
@@ -291,10 +297,40 @@ impl Tree {
         }
     }
 
-    /// Every column is as wide as the others.
+    /// The least that all in it need beside each other.
+    fn least(&self, needs: impl Fn(&Pane) -> f32 + Copy) -> f32 {
+        match self {
+            Self::Pane { hidden: true, .. } => 0.0,
+            Self::Pane { id, view, .. } => needs(&Pane { id: *id, view: *view, area: ALL }),
+            Self::Split { down, parts, .. } => {
+                let [first, second] = [parts[0].least(needs), parts[1].least(needs)];
+                if *down { first.max(second) } else { first + second }
+            }
+        }
+    }
+
+    /// Pulls every edge no further than what stands at its sides needs, from the whole `room` on.
+    fn make_room(&mut self, room: f32, needs: impl Fn(&Pane) -> f32 + Copy) {
+        let Self::Split { down, share, parts, .. } = self else { return };
+        // Those before it need all there is.
+        if room <= 0.0 {
+            return;
+        }
+        let mut rooms = [room, room];
+        if !*down && !parts.iter().any(Self::is_hidden) {
+            let (least, most) = (parts[0].least(needs) / room, 1.0 - parts[1].least(needs) / room);
+            // Where it is just enough the two are the same but for the last digit.
+            *share = share.clamp(least, most.max(least));
+            rooms = [room * *share, room * (1.0 - *share)];
+        }
+        parts.iter_mut().zip(rooms).for_each(|(part, room)| part.make_room(room, needs));
+    }
+
+    /// Every column is as wide as the others, but for a plan beside its talk.
     fn even(&mut self, added: Option<PaneId>) {
+        let plan = self.is_plan();
         if let Self::Split { id, down, share, before_even, parts } = self {
-            if !*down {
+            if !*down && !plan {
                 let [first, second] = [columns(&parts[0]), columns(&parts[1])];
                 if added.is_some_and(|new| new != *id) {
                     before_even.get_or_insert(*share);
@@ -303,6 +339,11 @@ impl Tree {
             }
             parts.iter_mut().for_each(|part| part.even(added));
         }
+    }
+
+    /// The side has what a plan needs, and nobody pulled it.
+    fn is_plan(&self) -> bool {
+        matches!(self, Self::Split { share, down: false, .. } if *share == PLAN)
     }
 
     /// The split right over the pane with this id.
@@ -364,9 +405,17 @@ pub struct Tab {
     /// The same, for as long as it is closed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) by_itself: bool,
+    /// The tab with the page that opened this one. Only as long as this window lives.
+    #[serde(skip)]
+    from: Option<TabId>,
 }
 
 impl Tab {
+    /// What a talk has of the room beside a side.
+    fn talk_share(&self) -> f32 {
+        self.talk.filter(|it| (LEAST..=1.0 - LEAST).contains(it)).unwrap_or(TALK)
+    }
+
     fn all(&self) -> (Vec<Pane>, Vec<Divider>) {
         let (mut panes, mut dividers) = (vec![], vec![]);
         self.tree.walk(ALL, &mut panes, &mut dividers);
@@ -401,7 +450,7 @@ impl Tab {
 
     /// The pane with the session whose tools stand in this one. In an older tab the last before it that has none, else the
     /// first.
-    fn owner(&self, pane: PaneId) -> Option<PaneId> {
+    pub fn owner(&self, pane: PaneId) -> Option<PaneId> {
         if let Some(of) = self.said(pane) {
             return self.pane_of(of);
         }
@@ -457,6 +506,7 @@ impl Tab {
         if fits(self) {
             return true;
         }
+        let was = self.tree.clone();
         for line in self.dividers().into_iter().filter(|line| !line.down) {
             let (least, most) = self.ends(&line, needs);
             if least <= most
@@ -465,7 +515,16 @@ impl Tab {
                 *share = share.clamp(least, most);
             }
         }
-        fits(self)
+        if fits(self) {
+            return true;
+        }
+        // One edge after the other is not enough where one side stands within the other.
+        self.tree.make_room(1.0, needs);
+        let there = fits(self);
+        if !there {
+            self.tree = was;
+        }
+        there
     }
 
     /// The tab as it can be shown when only so much `fits`: with panes less, the farthest from the keyboard first, and
@@ -710,6 +769,9 @@ pub(crate) struct Places {
     pub visited: Option<(TabId, usize)>,
     /// The last closed at the end, with the place it had.
     closed: Vec<(usize, Tab)>,
+    /// Those that the last sweep closed. All of them are kept until the next one, so that one press has them back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) swept: Vec<TabId>,
     /// The groups that are open at the left, by their names, and whether the first one is not.
     pub open: BTreeSet<String>,
     pub shut: bool,
@@ -724,6 +786,9 @@ pub(crate) struct Places {
     /// It is one column of letters.
     #[serde(default)]
     pub slim: bool,
+    /// The person has the plan of a session beside its talk, and the next one comes there by itself.
+    #[serde(default)]
+    pub plans: bool,
     /// What agents work on without anybody looking, and what the person said last about that in each session: whether it
     /// goes on out of sight.
     pub behind: BTreeSet<ThingId>,
@@ -746,6 +811,8 @@ pub(crate) struct Places {
     pub library: bool,
     #[serde(default)]
     pub made_by: crate::table::MadeBy,
+    #[serde(default)]
+    pub memory_as: crate::table::MemoryAs,
     /// The last number that a tab, a pane or a split got.
     last: u64,
     /// How far back Ctrl+Tab has gone while Ctrl is held.
@@ -872,6 +939,7 @@ impl Places {
             closed: None,
             tidied: false,
             by_itself: false,
+            from: None,
         };
         self.tabs.insert(here.unwrap_or(self.tabs.len()), tab);
         self.go(id);
@@ -900,6 +968,13 @@ impl Places {
             tabs.push(new);
             *view = if show { new } else { *view };
         }
+        // What comes to a plan wants the room that a side has.
+        if let Some(tab) = self.tab_mut(tab) {
+            let talk = tab.talk_share();
+            if let Some(Tree::Split { share, .. }) = tab.tree.over(pane).filter(|it| it.is_plan()) {
+                *share = talk;
+            }
+        }
     }
 
     /// The first tool beside this pane, at its right. The keyboard stays where it is.
@@ -908,9 +983,19 @@ impl Places {
         let of = self.tab(tab).and_then(|it| it.view_in(pane));
         self.graft(tab, pane, Side::Right, Tree::Pane { id, view, tabs: vec![view], hidden: false, of });
         let Some(tab) = self.tab_mut(tab) else { return };
-        let talk = tab.talk.filter(|it| (LEAST..=1.0 - LEAST).contains(it)).unwrap_or(TALK);
+        let talk = tab.talk_share();
         if let Some(Tree::Split { share, .. }) = tab.tree.over(id) {
             *share = talk;
+        }
+    }
+
+    /// The side that this is alone in is as narrow as a plan has it.
+    pub fn narrow(&mut self, view: View) {
+        let Some(id) = self.tab_of(view).map(|it| it.id) else { return };
+        let Some(tab) = self.tab_mut(id) else { return };
+        let Some(pane) = tab.pane_of(view).filter(|it| tab.tools(*it) == [view]) else { return };
+        if let Some(Tree::Split { share, down: false, .. }) = tab.tree.over(pane) {
+            *share = PLAN;
         }
     }
 
@@ -923,13 +1008,14 @@ impl Places {
     }
 
     fn graft(&mut self, tab: TabId, part: PaneId, side: Side, new: Tree) {
+        let plan = matches!(new, Tree::Pane { view: View::Plan(_), .. });
         let id = self.id();
         let Some(old) = self.tab_mut(tab).and_then(|t| t.tree.part(part)) else { return };
         let parts = if matches!(side, Side::Left | Side::Up) { [new, old.clone()] } else { [old.clone(), new] };
         let down = matches!(side, Side::Up | Side::Down);
         *old = Tree::Split { id, down, share: 0.5, before_even: None, parts: Box::new(parts) };
-        // One more column takes from all of them, not half of the one it came to.
-        if let Some(tab) = self.tab_mut(tab).filter(|t| !down && columns(&t.tree) > 2.0) {
+        // One more column takes from all of them, not half of the one it came to. A plan takes only from its talk.
+        if let Some(tab) = self.tab_mut(tab).filter(|t| !down && !plan && columns(&t.tree) > 2.0) {
             tab.tree.even(Some(id));
         }
     }
@@ -1043,6 +1129,7 @@ impl Places {
                     closed: None,
                     tidied: false,
                     by_itself: false,
+                    from: None,
                 });
                 self.used.push(id);
                 self.reorder(id, if let Onto::Strip(before) = onto { before } else { None });
@@ -1145,7 +1232,8 @@ impl Places {
         let went = tab.by_itself;
         self.closed.push((at, tab));
         // None of the one kind pushes out one of the other.
-        let same = |it: &(usize, Tab)| it.1.by_itself == went;
+        let swept = &self.swept;
+        let same = |it: &(usize, Tab)| it.1.by_itself == went && !swept.contains(&it.1.id);
         if self.closed.iter().filter(|it| same(it)).count() > if went { WENT } else { CLOSED }
             && let Some(first) = self.closed.iter().position(same)
         {
@@ -1182,6 +1270,7 @@ impl Places {
                 closed,
                 tidied: false,
                 by_itself: false,
+                from: None,
             },
         );
     }
@@ -1193,6 +1282,28 @@ impl Places {
             self.now = self.used.first().copied().filter(|id| *id != CENTRE);
         }
         tab
+    }
+
+    /// The open tabs, the one used last first.
+    pub(crate) fn last_used(&self) -> impl Iterator<Item = &Tab> {
+        self.used.iter().filter_map(|id| self.tab(*id))
+    }
+
+    /// All of this tab stands where that pane of the other one was, as large as it.
+    pub(crate) fn instead(&mut self, to: TabId, pane: PaneId, from: TabId) {
+        self.walk = None;
+        let Some(at) = self.tabs.iter().position(|it| it.id == from && it.id != to) else { return };
+        if self.tab(to).is_none_or(|it| it.tree.find(pane).is_none()) {
+            return;
+        }
+        let Tab { tree, at: front, .. } = self.remove(at);
+        self.go(to);
+        if let Some(tab) = self.here_mut() {
+            if let Some(part) = tab.tree.part(pane) {
+                *part = tree;
+            }
+            (tab.at, tab.full) = (front, None);
+        }
     }
 
     /// Out of this window, and not among what was closed: it is open in another one.
@@ -1276,7 +1387,27 @@ impl Places {
         let Some(last) = self.closed.iter().rposition(|(_, it)| it.tidied && it.pane_of(view).is_some()) else {
             return;
         };
-        let (at, mut tab) = self.takes(last);
+        self.stands_again(last);
+    }
+
+    pub(crate) fn many_swept(&self) -> usize {
+        self.swept.iter().filter(|id| self.closed.iter().any(|it| it.1.id == **id)).count()
+    }
+
+    /// Those of the last sweep stand where they stood, and nobody goes there. What is in them.
+    pub(crate) fn unsweep(&mut self) -> Vec<View> {
+        let mut back = vec![];
+        for id in std::mem::take(&mut self.swept).into_iter().rev() {
+            if let Some(at) = self.closed.iter().position(|it| it.1.id == id) {
+                self.stands_again(at);
+                back.extend(self.tab(id).map(Tab::views).unwrap_or_default());
+            }
+        }
+        back
+    }
+
+    fn stands_again(&mut self, which: usize) {
+        let (at, mut tab) = self.takes(which);
         if self.is_left(&mut tab) {
             (tab.closed, tab.tidied, tab.by_itself) = (None, false, false);
             self.used.push(tab.id);
@@ -1339,22 +1470,37 @@ impl Places {
         self.tabs.insert(to, tab);
     }
 
-    /// The empty page is that thing now, and a tab that was only this page stands where such things do.
+    /// The tab with this page stands right of the one whose page opened it, behind all that came from there before.
+    pub fn stands_beside(&mut self, new: View, opener: View) {
+        let id_of = |it: &Self, view| it.tab_of(view).filter(|t| t.strip == Strip::Browser).map(|t| t.id);
+        let Some((new, opener)) = id_of(self, new).zip(id_of(self, opener)).filter(|(new, opener)| new != opener)
+        else {
+            return;
+        };
+        let mut family = vec![opener];
+        let after = self.tabs.iter().skip_while(|t| t.id != opener).skip(1);
+        let before = after.filter(|t| t.id != new).find(|t| {
+            let is_one = t.from.is_some_and(|it| family.contains(&it));
+            family.extend(is_one.then_some(t.id));
+            !is_one
+        });
+        let before = before.map(|t| t.id);
+        self.reorder(new, before);
+        self.tab_mut(new).into_iter().for_each(|t| t.from = Some(opener));
+    }
+
+    pub fn opened_by(&self, tab: TabId) -> Option<TabId> {
+        self.tabs.iter().find(|t| t.id == tab)?.from
+    }
+
+    /// The empty page is that thing now, and a tab that was only this page is on the side of such things. It stands between
+    /// the two sides, so it stays where it is.
     pub fn begun(&mut self, thing: ThingId, strip: Option<Strip>) {
         let new = View::New(thing);
-        let mut last = None;
-        for tab in self.every().filter(|t| t.tree.any(&|v| v == new)) {
-            if let Some(strip) = strip.filter(|_| tab.is_only(new)) {
-                if strip == Strip::Browser && tab.strip != strip {
-                    last = Some(tab.id);
-                }
-                tab.strip = strip;
-            }
+        if let Some(strip) = strip {
+            self.every().filter(|tab| tab.is_only(new)).for_each(|tab| tab.strip = strip);
         }
         self.becomes(new, View::Thing(thing));
-        if let Some(id) = last {
-            self.reorder(id, None);
-        }
     }
 
     /// Where this one stands is that one now.
@@ -1389,7 +1535,10 @@ impl Places {
 
     /// As it is written down.
     pub fn kept(&self) -> Cow<'_, Self> {
-        let goes = |view| matches!(view, View::Trace(_) | View::Helpers(_) | View::Inbox(_)) || is_allow(view);
+        // One that has no word for the disk would take all others with it.
+        let goes = |view| {
+            matches!(view, View::Trace(_) | View::Helpers(_) | View::Inbox(_) | View::Connections) || is_allow(view)
+        };
         let any = self.tabs.iter().chain(self.closed.iter().map(|it| &it.1)).any(|tab| tab.tree.any(&goes));
         if !any {
             return Cow::Borrowed(self);

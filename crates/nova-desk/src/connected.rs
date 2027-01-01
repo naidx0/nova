@@ -9,7 +9,7 @@ use crate::known;
 use crate::works::{self, Place, Sum, Want, Where};
 use crate::{Desk, HERE, Reach, View, brings, words};
 use nova_model::{
-    AgentInfo, Kind, Ms, Server, ServerId,
+    AgentInfo, Beside, Kind, Ms, Server, ServerId,
     health::{Health, Is, Part},
     servers::{Login, NO_KEY, NO_PROGRAM, NO_REGISTER, NO_SIGN_IN, Reach as NetReach, WANTS_KEY, Works},
 };
@@ -120,6 +120,8 @@ pub struct Stands {
     /// The computer that it needs is away, and `about` says that. Its sign says it as well.
     pub away: Option<usize>,
     pub does: Pill,
+    /// The quieter one beside it.
+    pub also: Pill,
 }
 
 /// What its button says and does.
@@ -323,6 +325,14 @@ impl Connected {
         [Where::Here, Where::There, Where::SignIn].map(of).into_iter().filter(|it| !it.1.is_empty()).collect()
     }
 
+    /// The row in which this one stands now: itself, or the same service of another computer that took its place.
+    pub fn stands_in(&self, row: Row) -> Row {
+        if self.rows.contains(&row) {
+            return row;
+        }
+        self.same.like(row).find(|it| self.rows.contains(it)).unwrap_or(row)
+    }
+
     /// The person signed in to this one, so it takes its new place with the next picture, whoever is at the list.
     pub fn goes_up(&mut self, d: &Desk, want: &Want) {
         let same = works::Same::new(d);
@@ -333,9 +343,15 @@ impl Connected {
 
     /// The groups in numbers, and what one press can give this computer. Nothing with one computer.
     pub fn sum(&self, d: &Desk) -> Option<Sum> {
-        if !works::several(d) {
-            return None;
-        }
+        works::several(d).then(|| self.sums(d))
+    }
+
+    /// What one press can give this computer, also when it is the only one.
+    pub fn lacks(&self, d: &Desk) -> Vec<works::Lack> {
+        self.sums(d).lacks
+    }
+
+    fn sums(&self, d: &Desk) -> Sum {
         let fresh = self.now.is_empty().then(|| works::Same::new(d));
         let same = fresh.as_ref().unwrap_or(&self.same);
         let own = |row: &Row| row.group() < 2 && !same.folds(*row);
@@ -343,7 +359,7 @@ impl Connected {
             let place = works::place(d, same, row, self.places.get(&row).copied());
             (row, place, works::says(self, d, same, row, place, self.alone(d, row)))
         });
-        Some(works::sum(self, d, rows))
+        works::sum(self, d, rows)
     }
 
     /// How a row stands, with what the other computers of the person give it.
@@ -458,7 +474,8 @@ impl Connected {
         let mut local = None;
         if let Some(there) = at.and_then(|at| d.computer_of(at)).filter(|_| it.on && mailbox.is_none()) {
             let signs = it.login.is_some_and(|login| login != Login::Saved);
-            let away = !d.is_there(it);
+            // While its line is being made it stands as it was.
+            let away = at.is_some_and(|at| d.away(at));
             let signed = it.login == Some(Login::Saved) && it.works == Works::Yes;
             if (signs || away || signed)
                 && matches!(it.reach, NetReach::Address(_))
@@ -784,6 +801,7 @@ fn runs_with(why: &str) -> Option<(&'static str, &'static str)> {
 }
 
 const LOOK: (&str, Does) = ("Look again", Does::Look);
+const AGAIN: Pill = Some(("Try again", Does::Look));
 
 pub const STARTS: &str = if cfg!(windows) { "starts with Windows" } else { "starts with your Mac" };
 
@@ -802,7 +820,7 @@ pub fn is_phone(d: &Desk, row: Row) -> bool {
 fn device(name: &str) -> &str {
     match name {
         "" => "A device",
-        "tab" => "A phone",
+        nova_model::TAB => "A phone",
         "window" => "Another computer",
         name => name,
     }
@@ -851,9 +869,10 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
         true => Some(("Choose", Does::Uses(at))),
         false => Some(("Sign in", Does::Run(known::signs_in(it)))),
     };
+    let lacks = is == Is::Wrong && it.lacks_model();
     let (is, about, does) = match is {
         Is::Unused => {
-            let own = known::first_six().any(|six| six.agent == it.name);
+            let own = known::first_seven().any(|one| one.agent == it.name);
             let about = if own { "taken out of Nova" } else { "on this computer, not added to Nova" };
             (IDLE, about.into(), Some(("Add", Does::Back(at))))
         }
@@ -871,6 +890,8 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
         Is::Good if let Some(all) = here(d).and_then(|h| d.accounts_in_short(h, &it.name)) => {
             (GOOD, format!("signed in, {all}"), None)
         }
+        // Its free models need nobody. A sign-in brings those of the person's plans.
+        Is::Good if it.works_without_sign_in => (GOOD, "works without a sign-in".into(), signs_in()),
         // Only a talk says it, and nobody asked for one yet. The first message does as well.
         Is::Good if it.signed_in.is_none() && !it.says_who && asked(d, row).is_none() => {
             (IDLE, "not checked yet".into(), Some(("Check", Does::Look)))
@@ -880,15 +901,18 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
         Is::SignedOut if known::takes_others(&it.name) => (BAD, "has nothing to use yet".into(), signs_in()),
         Is::SignedOut => (BAD, "not signed in".into(), signs_in()),
         Is::Wrong if asked(d, row).is_none() && it.version.as_deref() == Some("") => (IDLE, "asking it".into(), None),
+        Is::Wrong if it.catalog_failed => {
+            (BAD, crate::words::without_models(it).into(), if lacks { signs_in() } else { AGAIN })
+        }
         Is::Wrong => (BAD, "does not say if you are signed in".into(), signs_in()),
         Is::Missing => {
             let known = known::known(&it.name);
-            let does = match (known, known::page(&it.name)) {
-                (Some(it), _) => ("Install", Does::Run(it.installs())),
-                (None, Some(page)) => ("Get it", Does::Page(page)),
-                (None, None) => ("Choose the program", Does::Program(at)),
+            let does = match known {
+                Some(it) => ("Install", Does::Run(it.installs())),
+                None => ("Choose the program", Does::Program(at)),
             };
             let with = match known {
+                Some(it) if known::has_free(it.agent) => ", with free models".into(),
                 Some(it) if it.plan.is_empty() => ", takes all your plans".into(),
                 Some(it) => format!(", goes with a {} plan", it.plan),
                 None => String::new(),
@@ -898,7 +922,7 @@ pub(crate) fn of_agent(d: &Desk, at: usize, row: Row) -> Stands {
         }
         Is::Silent => (BAD, "did not answer".into(), Some(LOOK)),
     };
-    stands(&*it.label, is, about, does)
+    Stands { also: AGAIN.filter(|_| lacks), ..stands(&*it.label, is, about, does) }
 }
 
 /// "uses ChatGPT and Claude".
@@ -917,6 +941,17 @@ fn breaks(d: &Desk, row: Row) -> Option<String> {
     (!all.is_empty()).then(|| format!("keeps stopping: {}", words::and(all)))
 }
 
+/// What is to be told of the Nova that runs there. One that is as new as here is nothing to tell.
+fn beside(d: &Desk, theirs: Option<&str>) -> String {
+    let here = d.own_computers().into_iter().find(|it| it.1.road == Some(HERE)).and_then(|it| it.1.version);
+    let Some((theirs, here)) = theirs.zip(here).filter(|(theirs, here)| theirs != here) else { return String::new() };
+    match nova_model::beside(theirs, here) {
+        Beside::Same => String::new(),
+        Beside::Newer => format!(", Nova {theirs} is newer than here"),
+        Beside::Older => format!(", Nova {theirs} is older than here"),
+    }
+}
+
 fn of_computer(d: &Desk, at: usize, row: Row) -> Stands {
     let all = d.own_computers();
     let Some((_, it)) = all.into_iter().find(|(h, _)| *h == at) else { return Stands::default() };
@@ -924,12 +959,16 @@ fn of_computer(d: &Desk, at: usize, row: Row) -> Stands {
     match it.reach {
         Reach::Here if wrong => stands(it.name, BAD, "Nova cannot keep its work there", Some(LOOK)),
         Reach::Here if let Some(breaks) = breaks(d, row) => stands(it.name, BAD, breaks, Some(LOOK)),
-        Reach::Here => stands(it.name, GOOD, "awake", None),
+        Reach::Here => stands(it.name, GOOD, format!("awake{}", beside(d, it.version)), None),
         Reach::Coming => stands(it.name, IDLE, "connecting", None),
+        Reach::Away if it.strange => {
+            stands(it.name, BAD, "its Nova and this one do not understand each other. Update both", Some(LOOK))
+        }
         Reach::Away => {
             let says = &d.hosts[at].trouble;
-            // One that answers and lets nobody in says why. One that is silent is mostly asleep.
-            let why = !says.is_empty() && says != nova_model::AWAY;
+            // One that answers and lets nobody in says why, and of one to which no line came about that is all there is to say. One
+            // that is away is mostly asleep.
+            let why = !says.is_empty() && **says != *nova_model::AWAY;
             let silent = Some(it.seen).filter(|seen| !why && *seen > 0);
             let about = match (why, silent) {
                 (true, _) => says.as_str(),

@@ -383,22 +383,33 @@ async fn who_writes_before_nova_could_say_that_it_broke_sees_no_older_state_afte
     let folder = tempfile::tempdir().unwrap();
     let _host = Engine::start(folder.path());
     let mut w = Window::open(folder.path());
-    let thing = w.thread().await;
-    w.say(thing, "say half\nsleep 500\nsay unseen\nwait").await;
-    w.until("the first half", |w| w.words(thing).last() == Some(&"half")).await;
     let other = rusqlite::Connection::open(folder.path().join("nova.db")).unwrap();
     other.busy_timeout(Duration::from_secs(5)).unwrap();
-    other.execute_batch("BEGIN IMMEDIATE").unwrap();
-    std::fs::write(folder.path().join("breaks-turns"), "1").unwrap();
-    // It tried once for five seconds, and tries again two seconds later.
-    w.wait(6_500).await;
-    other.execute_batch("ROLLBACK").unwrap();
-    // The window itself breaks when a row goes back in time.
-    let item = w.say(thing, "say on").await;
-    let broke = Why::Failed("Nova broke here. Send again.".into());
-    // They were for the turn that broke, so they are not sent, and say so.
-    w.until("it says so", |w| w.ends(thing).first() == Some(&broke) && !w.busy(thing)).await;
-    assert_eq!(w.sent(item), Some(Sent::NotSent));
+    let mut tries = 0..5;
+    let thing = loop {
+        assert!(tries.next().is_some(), "Nova could say it first each time");
+        let thing = w.thread().await;
+        w.say(thing, "say half\nsleep 500\nsay unseen\nwait").await;
+        w.until("the first half", |w| w.words(thing).last() == Some(&"half")).await;
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        std::fs::write(folder.path().join("breaks-turns"), "1").unwrap();
+        // It tried once for five seconds, and tries again two seconds later.
+        w.wait(6_500).await;
+        other.execute_batch("ROLLBACK").unwrap();
+        // The window itself breaks when a row goes back in time.
+        let item = w.say(thing, "say on").await;
+        let broke = Why::Failed("Nova broke here. Send again.".into());
+        w.until("it says so", |w| w.ends(thing).first() == Some(&broke) && !w.busy(thing)).await;
+        // On a busy machine it stands at the store in that very moment and says it first. Then this was said to the next turn.
+        let is_first = |it: &&nova_model::Item| it.id == item || matches!(it.body, Body::Ended(_));
+        if w.all(thing).find(is_first).map(|it| it.id) != Some(item) {
+            w.until("the next turn is over", |w| w.words(thing).last() == Some(&"on") && !w.busy(thing)).await;
+            continue;
+        }
+        // They were for the turn that broke, so they are not sent, and say so.
+        assert_eq!(w.sent(item), Some(Sent::NotSent));
+        break thing;
+    };
     w.say(thing, "say good again").await;
     w.until("it goes on", |w| w.words(thing).last() == Some(&"good again") && !w.busy(thing)).await;
 }

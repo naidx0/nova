@@ -1,6 +1,6 @@
 //! Names that Nova gives by itself. Here, so that a window shows the same one before the host has answered.
 
-use crate::parts;
+use crate::{parts, sums, used::capital};
 
 /// The first `most` letters, cut between words when that is near.
 pub fn clip(text: &str, most: usize) -> String {
@@ -39,7 +39,7 @@ fn plain_lines(text: &str) -> impl Iterator<Item = String> {
             Some("mermaid") => {
                 return line.trim_start_matches("pie ").strip_prefix("title ").unwrap_or("").trim_matches('"').into();
             }
-            Some("ask" | "choice" | "numbers") => return called_in_a_part(line),
+            Some("ask" | "choice" | "numbers" | "chart") => return called_in_a_part(line),
             Some("steps") => {
                 let step =
                     line.split_once(' ').filter(|it| ["done", "now", "next"].contains(&it.0.trim_end_matches(':')));
@@ -61,6 +61,10 @@ fn plain_lines(text: &str) -> impl Iterator<Item = String> {
 
 /// What one line of a part is called. Its first one can be the title of all of it.
 fn called_in_a_part(line: &str) -> String {
+    if sums::is_sentence(line) {
+        let name = |it: (bool, &str)| if it.0 { parts::cells(it.1).remove(0) } else { it.1.into() };
+        return sums::pieces(line).into_iter().map(name).collect();
+    }
     let name = line.strip_prefix("title ").map_or_else(|| parts::cells(line).remove(0), Into::into);
     parts::star(&name).1
 }
@@ -389,9 +393,13 @@ pub fn step_name(text: &str) -> Option<StepName> {
     Some(StepName { name, rest: rest.join(gap), next: *next })
 }
 
-/// Where the last sentence of a text begins, when that is one in plain words and nothing stands behind it: no line of a list,
-/// of a table or of code, and no title.
-pub fn last_sentence(text: &str) -> Option<usize> {
+/// So many letters have room in the one line of a heading.
+const HEADS: usize = 80;
+
+/// Where the last paragraph of a text begins, when it can be the heading of what comes after it: one sentence, or a few that stand in
+/// one line together, in plain words and with nothing behind them. No line of a list, of a table or of code, and no title. A
+/// paragraph is one thing: a longer one is no heading, and never only the end of it.
+pub fn heads_what_comes(text: &str) -> Option<usize> {
     let text = text.trim_end();
     let at = sentences(text).pop().filter(|at| at.end == text.len())?;
     let line = &text[text[..at.start].rfind('\n').map_or(0, |at| at + 1)..];
@@ -402,7 +410,11 @@ pub fn last_sentence(text: &str) -> Option<usize> {
     if listed || line.starts_with("    ") || !bold && line.trim_start().starts_with(marks) {
         return None;
     }
-    Some(at.start + text[at.start..].len() - text[at.start..].trim_start().len())
+    let begins = |from: usize| from + text[from..].len() - text[from..].trim_start().len();
+    let paragraph = begins(text.rfind("\n\n").unwrap_or(0));
+    let alone = begins(at.start) == paragraph;
+    let short = !text[paragraph..].contains('\n') && text[paragraph..].chars().count() <= HEADS;
+    (alone || short).then_some(paragraph)
 }
 
 /// The first sentence of a text, without its marks, and what stands behind it.
@@ -828,6 +840,28 @@ fn whole_job(mut words: &[&str]) -> Option<String> {
     Some(clip(&begins_large(&short.join(" ")), WHOLE)).filter(|it| !it.is_empty())
 }
 
+/// A model that no list has a name for, by its id: "claude-opus-5-6[1m]" is "Opus 5.6", "gpt-6.2-sol" is "GPT-6.2 Sol".
+pub fn model_name(id: &str) -> String {
+    let id = id.split('[').next().unwrap_or(id);
+    let id = id.rsplit('/').next().unwrap_or(id);
+    let id = id.strip_prefix("claude-").unwrap_or(id);
+    let number = |it: &str| it.starts_with(|c: char| c.is_ascii_digit());
+    let mut name = String::new();
+    let mut before = "";
+    for part in id.split('-').filter(|it| !(it.len() == 8 && it.bytes().all(|b| b.is_ascii_digit()))) {
+        let between = match before {
+            "" => "",
+            "gpt" => "-",
+            it if number(it) && number(part) => ".",
+            _ => " ",
+        };
+        name.push_str(between);
+        name.push_str(&if part == "gpt" { "GPT".into() } else { capital(part) });
+        before = part;
+    }
+    name
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -988,6 +1022,18 @@ mod tests {
             ("tee >(cat) >", "tee >(cat) >", None),
         ] {
             assert_eq!((&*command(said), prints_into(said).as_deref()), (short, file), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_model_is_named_by_its_id() {
+        for (id, says) in [
+            ("claude-opus-5-6[1m]", "Opus 5.6"),
+            ("claude-haiku-5-5-20260801", "Haiku 5.5"),
+            ("gpt-6.2-sol", "GPT-6.2 Sol"),
+            ("ollama/qwen4", "Qwen4"),
+        ] {
+            assert_eq!(model_name(id), says);
         }
     }
 

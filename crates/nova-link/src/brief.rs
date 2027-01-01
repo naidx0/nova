@@ -17,6 +17,9 @@ pub enum Greeting {
         /// It can put a row together from what changed in it: see `Told`.
         #[serde(default)]
         changes: bool,
+        /// On a page it leaves out for a run of a routine what goes further than reading. One from before that would press.
+        #[serde(default)]
+        leaves_out: bool,
     },
 }
 
@@ -61,6 +64,13 @@ pub struct Told {
     /// As words, which take a tenth of the room, and when each was told.
     rows: HashMap<ThingId, (u64, Vec<u8>)>,
     count: u64,
+}
+
+impl Told {
+    /// How many rows it keeps, and how many bytes those have.
+    pub fn holds(&self) -> (usize, usize) {
+        (self.rows.len(), self.rows.values().map(|(_, row)| row.capacity()).sum())
+    }
 }
 
 /// So many of them stay, those that were told last.
@@ -288,13 +298,19 @@ mod tests {
     #[test]
     fn an_old_window_gets_the_original_shape_and_an_old_host_reads_the_greeting() {
         let old = Up::Hello { protocol: PROTOCOL, window: "test".into() };
-        let hello = Greeting::Hello { protocol: PROTOCOL, window: "test".into(), short_times: true, changes: true };
+        let hello = Greeting::Hello {
+            protocol: PROTOCOL,
+            window: "test".into(),
+            short_times: true,
+            changes: true,
+            leaves_out: true,
+        };
         let bytes = serde_json::to_vec(&hello).unwrap();
         assert_eq!(serde_json::from_slice::<Up>(&bytes).unwrap(), old);
         let bytes = serde_json::to_vec(&old).unwrap();
         assert!(matches!(
             serde_json::from_slice::<Greeting>(&bytes),
-            Ok(Greeting::Hello { short_times: false, changes: false, .. })
+            Ok(Greeting::Hello { short_times: false, changes: false, leaves_out: false, .. })
         ));
     }
 

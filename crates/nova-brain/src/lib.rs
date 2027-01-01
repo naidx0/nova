@@ -10,17 +10,22 @@ mod preview;
 pub mod read;
 mod reads;
 mod rules;
+mod wrote;
+pub use wrote::Last;
 
 use nova_model::{
     Ms,
     brain::{
-        BACK, DoTalk, Dream, Entry, Fact, Feed, How, Kind, Look, MailWay, Moved, PART, PARTS, Pile, Same, Sift, Sifts,
-        Sorting, Stand, Stream, Talk, Which,
+        BACK, DoTalk, Dream, Entry, Fact, Feed, How, Kind, Look, MailWay, Met, Moved, PART, PARTS, Pile, Same, Sift,
+        Sifts, Sorting, Stand, Stream, Talk, Which,
     },
 };
 pub use reads::Shown;
 use rusqlite::{
-    Connection, OptionalExtension, Transaction, functions::FunctionFlags, params, params_from_iter, types::Value,
+    Connection, OptionalExtension, Transaction,
+    functions::{Aggregate, Context, FunctionFlags},
+    params, params_from_iter,
+    types::Value,
 };
 pub use rusqlite::{Error, ErrorCode as Code};
 use std::{
@@ -29,7 +34,7 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering::Relaxed},
     },
 };
@@ -48,15 +53,31 @@ pub const LONG: usize = 32 << 10;
 const SHOWN: usize = 200;
 /// So many talks go to a window at most, which asks for them as somebody comes to them.
 pub const MOST: u32 = 10_000;
+/// Words that more messages have than so many are common.
+const MANY: usize = 2_000;
 
 pub struct Brain {
     db: Connection,
     file: PathBuf,
     turned: Arc<AtomicU64>,
+    /// Nothing: here nobody hears what changes in the file.
+    placed: Option<Arc<Mutex<Placed>>>,
     /// What the projects are called in which agents work, by what `Came::space` says.
     spaces: HashMap<String, String>,
     /// What the agents are called, each between two blanks as `learns::plain` has it.
     agents: HashSet<String>,
+}
+
+/// By the number of each message the talk that it is of, 4 bytes each. Asked for first by a word that many have, and kept from
+/// then on. What went from the file may still stand in it.
+type Placed = Option<Vec<u32>>;
+
+fn places(all: &mut Vec<u32>, entry: i64, talk: i64) {
+    let at = entry as usize;
+    if at >= all.len() {
+        all.resize(at + 1, 0);
+    }
+    all[at] = talk as u32;
 }
 
 /// What a person sees of the Inbox is another one. What is written again as it was, and when a source was looked at, is not.
@@ -65,13 +86,18 @@ const TURNS: &str = "
     CREATE TEMP TRIGGER t2 AFTER DELETE ON main.talks BEGIN SELECT turned(); END;
     CREATE TEMP TRIGGER t3 AFTER UPDATE ON main.talks WHEN
         (old.stand, old.until, old.at, old.many, old.person, old.line, old.title, old.waits, old.bulk, old.url, old.thing, old.topic,
-         old.worth, old.why, old.brief, old.mine, old.answer_at) IS NOT
+         old.worth, old.why, old.brief, old.mine, old.answer_at, old.long, old.broke) IS NOT
         (new.stand, new.until, new.at, new.many, new.person, new.line, new.title, new.waits, new.bulk, new.url, new.thing, new.topic,
-         new.worth, new.why, new.brief, new.mine, new.answer_at) BEGIN SELECT turned(); END;
-    CREATE TEMP TRIGGER e1 AFTER INSERT ON main.entries BEGIN SELECT turned(); END;
+         new.worth, new.why, new.brief, new.mine, new.answer_at, new.long, new.broke) BEGIN SELECT turned(); END;
+    CREATE TEMP TRIGGER e1 AFTER INSERT ON main.entries BEGIN SELECT turned(), placed(new.id, new.talk); END;
+    CREATE TEMP TRIGGER e4 AFTER UPDATE OF talk ON main.entries BEGIN SELECT placed(NULL, NULL); END;
     CREATE TEMP TRIGGER e2 AFTER DELETE ON main.entries BEGIN SELECT turned(); END;
-    CREATE TEMP TRIGGER e3 AFTER UPDATE OF text, mine ON main.entries WHEN old.text <> new.text OR old.mine <> new.mine BEGIN SELECT turned(); END;
+    CREATE TEMP TRIGGER e3 AFTER UPDATE OF text, mine, person ON main.entries
+        WHEN (old.text, old.mine, old.person) IS NOT (new.text, new.mine, new.person) BEGIN SELECT turned(); END;
     CREATE TEMP TRIGGER p1 AFTER UPDATE OF name ON main.people WHEN old.name <> new.name BEGIN SELECT turned(); END;
+    CREATE TEMP TRIGGER l1 AFTER INSERT ON main.wrote BEGIN SELECT turned(); END;
+    CREATE TEMP TRIGGER l2 AFTER DELETE ON main.wrote BEGIN SELECT turned(); END;
+    CREATE TEMP TRIGGER l3 AFTER UPDATE ON main.wrote BEGIN SELECT turned(); END;
     CREATE TEMP TRIGGER f1 AFTER INSERT ON main.feeds BEGIN SELECT turned(); END;
     CREATE TEMP TRIGGER f2 AFTER DELETE ON main.feeds BEGIN SELECT turned(); END;
     CREATE TEMP TRIGGER f3 AFTER UPDATE ON main.feeds WHEN
@@ -117,6 +143,9 @@ pub struct Came {
     /// The project it is in, when it is a talk with an agent.
     pub space: Option<String>,
 }
+
+/// "Yes, let us." is said in every meeting.
+const SAYS: usize = 16;
 
 /// A press that is older than this was made while this computer was away.
 const LATE: Ms = 60_000;
@@ -294,19 +323,88 @@ fn sifted(it: &Sift) -> (String, Vec<Value>) {
     (ways.join(" AND "), given)
 }
 
+/// Each talk with the newest of its messages that have the words.
+const HITS: &str = "hits h CROSS JOIN talks t ON t.id = h.talk";
+
+/// What one looks for, only in this direction.
+struct Hits {
+    words: String,
+    mine: Option<bool>,
+    common: Option<Common>,
+}
+
+/// Of words that many messages have: which messages, and which talks they are of. To read each of them would take far longer.
+struct Common {
+    entries: Bits,
+    talks: Bits,
+}
+
+/// Gives all numbers of a question in one piece, 8 bytes each. Row by row they take twice as long.
+struct Numbers;
+
+impl Aggregate<Vec<u8>, Vec<u8>> for Numbers {
+    fn init(&self, _: &mut Context<'_>) -> Result<Vec<u8>> {
+        Ok(vec![])
+    }
+
+    fn step(&self, it: &mut Context<'_>, all: &mut Vec<u8>) -> Result<()> {
+        all.extend(it.get::<i64>(0)?.to_le_bytes());
+        Ok(())
+    }
+
+    fn finalize(&self, _: &mut Context<'_>, all: Option<Vec<u8>>) -> Result<Vec<u8>> {
+        Ok(all.unwrap_or_default())
+    }
+}
+
+/// Which numbers are among these.
+#[derive(Default)]
+struct Bits(Vec<u64>);
+
+impl Bits {
+    fn adds(&mut self, it: i64) {
+        let at = it as usize / 64;
+        if at >= self.0.len() {
+            self.0.resize(at + 1, 0);
+        }
+        self.0[at] |= 1 << (it % 64);
+    }
+
+    fn has(&self, it: i64) -> bool {
+        self.0.get(it as usize / 64).is_some_and(|all| all >> (it % 64) & 1 == 1)
+    }
+}
+
+impl Hits {
+    fn all(&self) -> String {
+        let direction = self.mine.map_or(String::new(), |it| format!("AND e.mine = {}", u8::from(it)));
+        format!(
+            "WITH hits AS MATERIALIZED (SELECT e.talk, e.mine, e.person, max(e.at) FROM words CROSS JOIN entries e ON e.id = words.rowid
+             WHERE words MATCH ? {direction} GROUP BY e.talk)"
+        )
+    }
+}
+
 const TALK: &str = "SELECT t.id, t.feed, f.kind, t.title, coalesce(p.name, ''), t.line, t.at, t.many, t.stand, t.waits, t.bulk, \
     t.until, t.url, t.thing, t.topic, t.worth, t.why, t.ext, t.mine, t.answer_at, \
-    CASE WHEN t.waits THEN (SELECT e.text FROM entries e WHERE e.talk = t.id AND e.mine = 0 ORDER BY e.at DESC, e.id DESC LIMIT 1) END \
+    CASE WHEN t.waits THEN (SELECT e.text FROM entries e WHERE e.talk = t.id AND e.mine = 0 ORDER BY e.at DESC, e.id DESC LIMIT 1) END, t.twin, t.long, t.broke, \
+    CASE WHEN f.kind = 'meeting' THEN (SELECT json_group_array(name) FROM (SELECT q.name FROM entries e JOIN people q ON q.id = e.person \
+    WHERE e.talk = t.id GROUP BY q.id ORDER BY min(e.at), min(e.id))) END \
     FROM talks t CROSS JOIN feeds f ON f.key = t.feed LEFT JOIN people p ON p.id = t.person";
 
 fn talk(row: &rusqlite::Row<'_>) -> Result<Talk> {
     let (kinds, things): (String, Option<String>) = (row.get(2)?, row.get(13)?);
     let (feed, kind): (String, _) = (row.get(1)?, talk_kind(&kinds));
-    // A talk with an agent and a file are of one computer alone, and so is the number of a card.
+    // A talk with an agent is of one computer alone, and so is the number of a card. A meeting is known by its words.
     let named = matches!(kind, Kind::Mail | Kind::Message | Kind::Service) && feed != nova_model::MAIL;
+    let twin = if kind == Kind::Meeting { row.get::<_, Option<String>>(21)? } else { None };
+    let met = |who: String| -> Result<Box<Met>> {
+        let who = serde_json::from_str(&who).unwrap_or_default();
+        Ok(Box::new(Met { who, long: row.get(22)?, broke: row.get(23)? }))
+    };
     Ok(Talk {
         id: row.get(0)?,
-        same: if named { row.get(17)? } else { String::new() },
+        same: if named { row.get(17)? } else { twin.unwrap_or_default() },
         feed,
         kind,
         // Whoever keeps the cards knows.
@@ -329,6 +427,7 @@ fn talk(row: &rusqlite::Row<'_>) -> Result<Talk> {
         topic: row.get(14)?,
         worth: row.get(15)?,
         why: row.get(16)?,
+        met: row.get::<_, Option<String>>(24)?.map(met).transpose()?,
         asks: row.get::<_, Option<String>>(20)?.and_then(|it| rules::question(&it)).unwrap_or_default(),
     })
 }
@@ -418,6 +517,24 @@ fn latest(w: &Transaction<'_>, talk: i64) -> Result<()> {
     waits_for(w, talk)
 }
 
+/// What was done with this talk at that time is taken back, and somebody waited in it then. A line of theirs that came in
+/// since let that go. They wait again, unless the person has answered or the last word says that it is over.
+fn asks_again(w: &Connection, talk: i64, since: Ms) -> Result<()> {
+    let last: Option<String> = w
+        .prepare_cached(
+            "SELECT e.text FROM talks t JOIN entries e ON e.talk = t.id
+             WHERE t.id = ?1 AND t.waits = 0 AND t.mine = 0 AND (t.said < 3 OR t.worth)
+             AND NOT EXISTS (SELECT 1 FROM entries WHERE talk = ?1 AND mine = 1 AND at >= ?2)
+             ORDER BY e.at DESC, e.id DESC LIMIT 1",
+        )?
+        .query_row([talk, since], |r| r.get(0))
+        .optional()?;
+    if last.is_some_and(|it| !rules::is_over(&it)) {
+        w.prepare_cached("UPDATE talks SET waits = 1 WHERE id = ?")?.execute([talk])?;
+    }
+    Ok(())
+}
+
 /// Says anew since when somebody owes the person an answer there.
 fn waits_for(w: &Connection, talk: i64) -> Result<()> {
     let due = rules::answer_due(w, talk)?;
@@ -493,6 +610,12 @@ impl Brain {
             ("entries", "machine INTEGER"),
             ("entries", "whom INTEGER"),
             ("entries", "re INTEGER"),
+            // Of a meeting: how long it took, whether it broke off, and what every computer calls it that has it.
+            ("talks", "long INTEGER"),
+            ("talks", "broke INTEGER NOT NULL DEFAULT 0"),
+            ("talks", "twin TEXT"),
+            // Whether somebody waited in it, for what was done with it. Older ones do not say it.
+            ("was", "waits INTEGER NOT NULL DEFAULT 0"),
         ] {
             let name = column.split(' ').next();
             let there = db.query_row(
@@ -521,17 +644,32 @@ impl Brain {
             turns.fetch_add(1, Relaxed);
             Ok(0)
         })?;
+        let placed = Arc::new(Mutex::new(None));
+        let all = placed.clone();
+        db.create_scalar_function("placed", 2, FunctionFlags::SQLITE_UTF8, move |it| {
+            let mut all: MutexGuard<'_, Placed> = all.lock().unwrap_or_else(PoisonError::into_inner);
+            match (it.get::<Option<i64>>(0)?, it.get::<Option<i64>>(1)?) {
+                (Some(entry), Some(talk)) => all.iter_mut().for_each(|all| places(all, entry, talk)),
+                // One went to another talk, and that can still be taken back. All of it is read again.
+                _ => *all = None,
+            }
+            Ok(0)
+        })?;
+        db.create_aggregate_function("numbers", 1, FunctionFlags::SQLITE_UTF8, Numbers)?;
         db.execute_batch(TURNS)?;
-        Ok(Self { db, file: file.into(), turned, spaces: HashMap::new(), agents: HashSet::new() })
+        Ok(Self { db, file: file.into(), turned, placed: Some(placed), spaces: HashMap::new(), agents: HashSet::new() })
     }
 
     /// The same file once more, for a question that may take a while.
     pub fn beside(&self) -> Result<Self> {
         let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let db = Connection::open_with_flags(&self.file, flags)?;
+        db.create_aggregate_function("numbers", 1, FunctionFlags::SQLITE_UTF8, Numbers)?;
         Ok(Self {
-            db: Connection::open_with_flags(&self.file, flags)?,
+            db,
             file: self.file.clone(),
             turned: Arc::default(),
+            placed: None,
             spaces: HashMap::new(),
             agents: HashSet::new(),
         })
@@ -786,6 +924,8 @@ impl Brain {
                 // Once: whoever opens it again has it open.
                 () if it.over => (new || other).then_some(Stand::Done),
                 () if agent || old || !latest => None,
+                // It was written better, and nobody said anything more.
+                () if kind == Kind::Meeting && it.seen => None,
                 // The person goes on with it, so it is neither over nor for later any more.
                 () if new && it.mine => match was {
                     Stand::Seen => None,
@@ -807,9 +947,11 @@ impl Brain {
             };
             let mut ruled = None;
             if new || latest || now_stands.is_some() {
-                let waits = latest && !it.mine && !agent && !it.over && !it.bulk && !robot;
+                let theirs = latest && !it.mine && !agent && !it.over;
                 let last = rules::Last { talk: id, person: who, handle: &it.handle, text };
-                let waits = waits && it.asks.map_or_else(|| rules::waits(&w, kind, &last), Ok)?;
+                let asks = theirs && !it.bulk && !robot;
+                let asks = asks && it.asks.map_or_else(|| rules::waits(&w, kind, &last), Ok)?;
+                let waits = asks || theirs && it.asks.is_none() && rules::still_waits(&w, id, text)?;
                 let mut worth = rules::worth(&w, kind, &last, it, robot, waits, &at_work)?;
                 ruled = worth.ruled.take().filter(|_| latest);
                 let waits = waits && worth.worth;
@@ -906,6 +1048,12 @@ impl Brain {
         Ok(Some((feed, ext, url, all)))
     }
 
+    /// Of a letter: its source, and what it is called there.
+    pub fn letter(&self, entry: i64) -> Result<Option<(String, String)>> {
+        let mut one = self.db.prepare_cached("SELECT feed, ext FROM entries WHERE id = ?")?;
+        one.query_row([entry], |r| Ok((r.get(0)?, r.get(1)?))).optional()
+    }
+
     /// Where it is on the web is known now.
     pub fn is_at(&mut self, id: i64, url: &str) -> Result<()> {
         self.db.execute("UPDATE talks SET url = ?2 WHERE id = ?1 AND url IS NOT ?2", params![id, url]).map(drop)
@@ -920,8 +1068,13 @@ impl Brain {
         let how = |talk: i64| -> Result<(Ms, bool)> {
             w.query_row("SELECT at, waits FROM talks WHERE id = ?", [talk], |r| Ok((r.get(0)?, r.get(1)?)))
         };
-        // Whoever had the newest message says whether somebody waits.
+        // Whoever had the newest message says whether somebody waits. And a question is still open that nobody answered since,
+        // that was not cleared, and of which the last word does not say that it is over.
+        let open = |talk: i64| -> Result<Option<Ms>> {
+            w.query_row("SELECT at FROM talks WHERE id = ? AND waits AND stand < 3", [talk], |r| r.get(0)).optional()
+        };
         let (mut newest, mut from) = (how(id)?, std::collections::BTreeSet::new());
+        let mut asked = open(id)?;
         for it in &all {
             let had: Option<(i64, i64)> = w
                 .prepare_cached("SELECT id, talk FROM entries WHERE feed = ? AND ext = ? AND talk <> ?")?
@@ -929,7 +1082,7 @@ impl Brain {
                 .optional()?;
             let Some((entry, talk)) = had else { continue };
             if from.insert(talk) {
-                newest = newest.max(how(talk)?);
+                (newest, asked) = (newest.max(how(talk)?), asked.max(open(talk)?));
                 // What was open there is open here.
                 w.execute(
                     "UPDATE talks SET stand = min(stand, (SELECT stand FROM talks WHERE id = ?2)) WHERE id = ?1",
@@ -940,7 +1093,17 @@ impl Brain {
         }
         if !from.is_empty() {
             from.iter().chain([&id]).try_for_each(|it| latest(&w, *it))?;
-            w.execute("UPDATE talks SET waits = ?2 AND NOT mine WHERE id = ?1", params![id, newest.1])?;
+            let last: Option<String> = w
+                .query_row("SELECT text FROM entries WHERE talk = ? ORDER BY at DESC, id DESC LIMIT 1", [id], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            let asked = asked.filter(|_| !last.is_some_and(|it| rules::is_over(&it)));
+            w.execute(
+                "UPDATE talks SET waits = NOT mine AND (?2 OR ?3 IS NOT NULL
+                 AND NOT EXISTS (SELECT 1 FROM entries WHERE talk = ?1 AND mine = 1 AND at >= ?3)) WHERE id = ?1",
+                params![id, newest.1, asked],
+            )?;
         }
         w.commit()
     }
@@ -961,6 +1124,61 @@ impl Brain {
         Ok(new)
     }
 
+    /// All of one meeting as it is written now: also who said what, when their program has found better names for them. It
+    /// stays where the person put it, unless more was said since.
+    pub fn meeting(&mut self, feed: &str, talk: &str, all: &[Came], met: &Met, twin: &str, now: Ms) -> Result<()> {
+        self.replace(feed, talk, all, now)?;
+        let w = self.db.transaction()?;
+        let id: Option<i64> =
+            w.query_row("SELECT id FROM talks WHERE feed = ? AND ext = ?", [feed, talk], |r| r.get(0)).optional()?;
+        let Some(id) = id else { return Ok(()) };
+        let mut gone = HashSet::new();
+        for it in all {
+            let who = person(&w, &it.handle, &it.name)?;
+            let had: Option<i64> = w
+                .prepare_cached("SELECT person FROM entries WHERE feed = ? AND ext = ?")?
+                .query_row([feed, &it.ext], |r| r.get(0))?;
+            w.prepare_cached(
+                "UPDATE entries SET at = ?3, person = ?4 WHERE feed = ?1 AND ext = ?2 AND (at, person) IS NOT (?3, ?4)",
+            )?
+            .execute(params![feed, it.ext, it.at, who])?;
+            if had != who {
+                gone.extend(had);
+                w.prepare_cached(&format!("{INDEX} WHERE e.feed = ? AND e.ext = ?"))?.execute([feed, &it.ext])?;
+            }
+        }
+        gone.into_iter().try_for_each(|it| person_goes(&w, it))?;
+        latest(&w, id)?;
+        w.execute(
+            "UPDATE talks SET long = ?2, broke = ?3, twin = ?4 WHERE id = ?1",
+            params![id, met.long, met.broke, twin],
+        )?;
+        w.commit()
+    }
+
+    /// The meeting with these words: what its talk is called, when it was over, and whether it says how long it took.
+    pub fn met_as(&self, feed: &str, twin: &str) -> Result<Option<(String, Ms, bool)>> {
+        self.db
+            .prepare_cached("SELECT ext, at, long IS NOT NULL FROM talks WHERE feed = ? AND twin = ? LIMIT 1")?
+            .query_row([feed, twin], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .optional()
+    }
+
+    /// Whether some line of these was said in this talk already.
+    pub fn shares(&self, feed: &str, talk: &str, all: &[Came]) -> Result<bool> {
+        let lines: HashSet<_> = all.iter().flat_map(|it| it.text.lines()).filter(|it| it.len() > SAYS).collect();
+        let mut had = self.db.prepare_cached(
+            "SELECT e.text FROM talks t JOIN entries e ON e.talk = t.id WHERE t.feed = ? AND t.ext = ?",
+        )?;
+        let mut had = had.query([feed, talk])?;
+        while let Some(row) = had.next()? {
+            if row.get_ref(0)?.as_str()?.lines().any(|it| lines.contains(it)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// These were deleted where they come from. All that is kept of them goes, also what was learned from them.
     pub fn gone(&mut self, feed: &str, talks: &[String], entries: &[String]) -> Result<()> {
         let w = self.db.transaction()?;
@@ -976,6 +1194,16 @@ impl Brain {
             if let Some(id) = id("SELECT id FROM entries WHERE feed = ? AND ext = ?", ext)? {
                 entry_goes(&w, id)?;
             }
+        }
+        w.commit()
+    }
+
+    /// These talks are in these projects now. Who asks from the one before finds them no more.
+    pub fn now_in<'a>(&mut self, feed: &str, all: impl Iterator<Item = (&'a str, &'a str)>) -> Result<()> {
+        let w = self.db.transaction()?;
+        for (ext, space) in all {
+            w.prepare_cached("UPDATE talks SET space = ?3 WHERE feed = ?1 AND ext = ?2 AND space IS NOT ?3")?
+                .execute([feed, ext, space])?;
         }
         w.commit()
     }
@@ -1037,6 +1265,12 @@ impl Brain {
             )?
             .query_row([letter], |r| r.get(0))
             .optional()
+    }
+
+    /// The number of this letter in its talk.
+    pub fn in_talk(&self, talk: i64, letter: &str) -> Result<Option<i64>> {
+        let mut one = self.db.prepare_cached("SELECT id FROM entries WHERE talk = ? AND ext = ?")?;
+        one.query_row(params![talk, letter], |r| r.get(0)).optional()
     }
 
     /// The person was through with this letter elsewhere in Nova. What came in its talk after it is still open.
@@ -1164,12 +1398,7 @@ impl Brain {
         Ok(if there { (Some(first), rest) } else { (None, words) })
     }
 
-    /// Whether one looks for words, and not only for a place.
-    fn finds(&self, look: &Look) -> Result<bool> {
-        Ok(matching(self.within(&look.words)?.1).is_some())
-    }
-
-    /// Which talks this look is about, before anything is let through or held back.
+    /// Which talks this look is about, before anything is let through or held back. Whether they have the words is asked apart.
     fn ways(&self, look: &Look, now: Ms) -> Result<(String, Vec<Value>)> {
         let mut ways = vec![match look.which {
             // What the person sent is there also when the conversation was cleared.
@@ -1182,9 +1411,8 @@ impl Brain {
         let mut given: Vec<Value> = vec![];
         let (place, words) = self.within(&look.words)?;
         let matching = matching(words);
-        if let Some(words) = &matching {
-            ways = vec!["t.id IN (SELECT talk FROM hits)"];
-            given.push(words.clone().into());
+        if matching.is_some() {
+            ways.clear();
         }
         if let Some(way) = look.way {
             ways.push("f.kind IN ('mail','message')");
@@ -1224,8 +1452,14 @@ impl Brain {
     }
 
     /// Each kind is counted as if nothing of it were chosen, so that one sees what else there is. All of it in one walk:
-    /// there can be a hundred thousand of them.
-    fn sifts(&self, look: &Look, ways: &str, given: &[Value]) -> Result<Sifts> {
+    /// there can be a hundred thousand of them. `shown`: with a common word that walk also says which ones the list has.
+    fn sifts(
+        &self,
+        look: &Look,
+        hits: Option<&Hits>,
+        (ways, given): (&str, &[Value]),
+        shown: &mut Option<Vec<(Ms, i64)>>,
+    ) -> Result<Sifts> {
         let mut sum = Sifts { days: vec![0; look.days.len()], ..Sifts::default() };
         if look.days.is_empty() {
             return Ok(sum);
@@ -1238,16 +1472,26 @@ impl Brain {
         };
         let (mut who, mut feeds) = (HashMap::new(), HashMap::new());
         let (mut not_who, mut not_feeds) = (HashMap::new(), HashMap::new());
-        let hits = self.hits(look)?;
+        let common = hits.filter(|it| it.mine.is_none()).and_then(|it| it.common.as_ref());
+        let hits = hits.filter(|_| common.is_none());
+        *shown = common.map(|_| vec![]);
+        let (with, from) = hits.map_or_else(|| (String::new(), "talks t"), |it| (it.all(), HITS));
         let sql = format!(
-            "{hits}SELECT {WHO}, t.feed, t.at, t.stand = 0, t.waits FROM talks t CROSS JOIN feeds f ON f.key = t.feed \
+            "{with} SELECT {WHO}, t.feed, t.at, t.stand = 0, t.waits, t.id FROM {from} CROSS JOIN feeds f ON f.key = t.feed \
              LEFT JOIN people p ON p.id = t.person WHERE {ways}"
         );
         let mut asks = self.db.prepare_cached(&sql)?;
-        let mut rows = asks.query(params_from_iter(given.iter().cloned()))?;
+        let words = hits.map(|it| Value::from(it.words.clone()));
+        let mut rows = asks.query(params_from_iter(words.into_iter().chain(given.iter().cloned())))?;
         while let Some(row) = rows.next()? {
+            let id: i64 = row.get(5)?;
+            if common.is_some_and(|it| !it.talks.has(id)) {
+                continue;
+            }
             let (name, feed) = (row.get_ref(0)?.as_str()?, row.get_ref(1)?.as_str()?);
             let (at, unread, waits): (Ms, bool, bool) = (row.get(2)?, row.get(3)?, row.get(4)?);
+            let mut shows = |it: bool| shown.iter_mut().filter(|_| it).for_each(|all| all.push((at, id)));
+            let keeps = look.keep == Some(id);
             if !waits {
                 let hides = [has(&sift.not_who, name), has(&sift.not_feeds, feed)];
                 if hides[0] {
@@ -1257,6 +1501,7 @@ impl Brain {
                     adds(&mut not_feeds, feed);
                 }
                 if hides.contains(&true) {
+                    shows(keeps);
                     continue;
                 }
             }
@@ -1275,6 +1520,7 @@ impl Brain {
             }
             sum.unread += u32::from(of && from && since && unread);
             sum.all += u32::from(of && from && since && new);
+            shows(keeps || of && from && since && new);
         }
         let most = |all: HashMap<String, u32>| {
             let mut all: Vec<_> = all.into_iter().collect();
@@ -1290,59 +1536,148 @@ impl Brain {
         Ok(sum)
     }
 
-    /// Keep the existing search bound. Filter individual matches before grouping them into conversations.
-    fn hits(&self, look: &Look) -> Result<String> {
-        if !self.finds(look)? {
-            return Ok(String::new());
-        }
-        let direction = match look.way {
-            Some(MailWay::Received) => "AND e.mine = 0",
-            Some(MailWay::Sent) => "AND e.mine = 1",
-            _ => "",
+    /// The messages with the words that one looks for, when one does.
+    fn hits(&self, look: &Look) -> Result<Option<Hits>> {
+        let Some(words) = matching(self.within(&look.words)?.1) else { return Ok(None) };
+        let mine = match look.way {
+            Some(MailWay::Received) => Some(false),
+            Some(MailWay::Sent) => Some(true),
+            _ => None,
         };
-        Ok(format!(
-            "WITH hits AS MATERIALIZED (SELECT e.talk, e.mine, e.at, e.id, e.person FROM
-             words CROSS JOIN entries e ON e.id = words.rowid
-             WHERE words MATCH ? {direction} ORDER BY words.rowid DESC LIMIT 2000) "
-        ))
+        let ids: Vec<u8> = self
+            .db
+            .prepare_cached("SELECT numbers(rowid) FROM words WHERE words MATCH ?")?
+            .query_row([&words], |r| r.get(0))?;
+        // Fewer are read at once.
+        let common = if ids.len() > 8 * MANY { Some(self.common(&ids)?) } else { None };
+        Ok(Some(Hits { words, mine, common }))
+    }
+
+    fn common(&self, ids: &[u8]) -> Result<Common> {
+        let mut kept = self.placed.as_ref().map(|it| it.lock().unwrap_or_else(PoisonError::into_inner));
+        let mut own = None;
+        let placed = kept.as_deref_mut().unwrap_or(&mut own);
+        if placed.is_none() {
+            let mut all = vec![];
+            // Only the index is read, and not one message.
+            let mut asks = self.db.prepare("SELECT id, talk FROM entries INDEXED BY entries_talk")?;
+            let mut rows = asks.query([])?;
+            while let Some(row) = rows.next()? {
+                places(&mut all, row.get(0)?, row.get(1)?);
+            }
+            *placed = Some(all);
+        }
+        let placed = placed.as_deref().unwrap_or_default();
+        let (mut entries, mut talks) = (Bits::default(), Bits::default());
+        for id in ids.as_chunks().0.iter().map(|it| i64::from_le_bytes(*it)) {
+            entries.adds(id);
+            talks.adds(placed.get(id as usize).copied().unwrap_or_default().into());
+        }
+        Ok(Common { entries, talks })
+    }
+
+    /// The newest message of this talk that has the words.
+    fn newest(&self, talk: i64, common: &Common, mine: Option<bool>) -> Result<Option<i64>> {
+        let mut asks = self.db.prepare_cached("SELECT id FROM entries WHERE talk = ? ORDER BY at DESC, id DESC")?;
+        let mut whose = self.db.prepare_cached("SELECT mine FROM entries WHERE id = ?")?;
+        let mut rows = asks.query([talk])?;
+        while let Some(row) = rows.next()? {
+            let id: i64 = row.get(0)?;
+            let fits = |mine| whose.query_row([id], |r| Ok(r.get::<_, bool>(0)? == mine));
+            if common.entries.has(id) && mine.map_or(Ok(true), fits)? {
+                return Ok(Some(id));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Whether these words are common.
+    fn many(&self, words: &str) -> Result<bool> {
+        self.db
+            .prepare_cached("SELECT 1 FROM words WHERE words MATCH ? LIMIT 1 OFFSET ?")?
+            .exists(params![words, MANY as i64])
     }
 
     pub fn stream(&self, look: &Look, now: Ms) -> Result<Stream> {
         let count = look.count.clamp(1, MOST) as usize;
         let (ways, given) = self.ways(look, now)?;
         let order = match look.which {
-            Which::Open => "t.waits DESC, t.bulk, t.at DESC",
+            Which::Open if look.worth => "t.waits DESC, t.bulk, t.at DESC",
+            // Everything goes by time, also what went to many.
+            Which::Open => "t.waits DESC, t.at DESC",
             Which::Later => "t.until",
             Which::Done => "t.at DESC",
         };
         let hits = self.hits(look)?;
-        let order = if !hits.is_empty() || look.way.is_some() { "t.at DESC, t.id DESC" } else { order };
+        let order = if hits.is_some() || look.way.is_some() { "t.at DESC, t.id DESC" } else { order };
         let order = if look.way == Some(MailWay::NoAnswer) { "t.at, t.id" } else { order };
+        let mut shown = None;
+        let sums = self.sifts(look, hits.as_ref(), (&ways, &given), &mut shown)?;
         let (fits, sifts) = sifted(&look.sift);
-        let select = if hits.is_empty() {
-            Cow::Borrowed(TALK)
-        } else {
-            Cow::Owned(TALK.replace(
-                " FROM talks",
-                ", (SELECT mine FROM hits WHERE talk = t.id ORDER BY at DESC, id DESC LIMIT 1),
-                   (SELECT name FROM people WHERE id = (SELECT person FROM hits WHERE talk = t.id ORDER BY at DESC, id DESC LIMIT 1)) FROM talks",
-            ))
-        };
-        let sql = format!("{hits}{select} WHERE {ways} AND ({fits} OR t.id = ?) ORDER BY {order} LIMIT ?");
-        let last = [look.keep.unwrap_or(0).into(), ((count + 1) as i64).into()];
-        let all = given.iter().cloned().chain(sifts).chain(last);
-        let mut talks: Vec<Talk> = self
-            .db
-            .prepare_cached(&sql)?
-            .query_map(params_from_iter(all), |row| {
+        let filter = format!("{ways} AND ({fits} OR t.id = ?)");
+        let fit: Vec<Value> = given.iter().cloned().chain(sifts).chain([Value::from(look.keep.unwrap_or(0))]).collect();
+        let most = Value::from((count + 1) as i64);
+        let ask = |sql: &str, all: Vec<Value>| -> Result<Vec<Talk>> {
+            let mut asks = self.db.prepare_cached(sql)?;
+            let one = |row: &rusqlite::Row<'_>| {
                 let mut it = talk(row)?;
-                if !hits.is_empty() {
-                    it.hit_mine = Some(row.get(21)?);
-                    it.hit_who = row.get(22)?;
+                if hits.is_some() {
+                    it.hit_mine = Some(row.get(25)?);
+                    it.hit_who = row.get(26)?;
                 }
                 Ok(it)
-            })?
-            .collect::<Result<_>>()?;
+            };
+            asks.query_map(params_from_iter(all), one)?.collect()
+        };
+        let list = |with: &str, from: &str| {
+            let select = TALK.replace(" FROM talks t", from);
+            format!("{with} {select} WHERE {filter} ORDER BY {order} LIMIT ?")
+        };
+        let who = ", h.mine, (SELECT name FROM people WHERE id = h.person)";
+        let mut talks = match &hits {
+            None => ask(&list("", " FROM talks t"), [fit, vec![most]].concat())?,
+            Some(Hits { common: Some(common), mine, .. }) => {
+                let from = format!("{who} FROM entries h CROSS JOIN talks t ON t.id = h.talk");
+                let one = format!("{} WHERE h.id = ?", TALK.replace(" FROM talks t", &from));
+                let mut talks = vec![];
+                let mut full = |talk: i64| -> Result<bool> {
+                    if common.talks.has(talk)
+                        && let Some(id) = self.newest(talk, common, *mine)?
+                    {
+                        talks.extend(ask(&one, vec![id.into()])?);
+                    }
+                    Ok(talks.len() > count)
+                };
+                if let Some(mut all) = shown {
+                    all.sort_unstable();
+                    if look.way != Some(MailWay::NoAnswer) {
+                        all.reverse();
+                    }
+                    for (_, talk) in all {
+                        if full(talk)? {
+                            break;
+                        }
+                    }
+                } else {
+                    let sql = format!(
+                        "SELECT t.id FROM talks t CROSS JOIN feeds f ON f.key = t.feed LEFT JOIN people p ON p.id = t.person
+                         WHERE {filter} ORDER BY {order}"
+                    );
+                    let mut asks = self.db.prepare_cached(&sql)?;
+                    let mut rows = asks.query(params_from_iter(fit))?;
+                    while let Some(row) = rows.next()? {
+                        if full(row.get(0)?)? {
+                            break;
+                        }
+                    }
+                }
+                talks
+            }
+            Some(it) => {
+                let from = format!("{who} FROM {HITS}");
+                ask(&list(&it.all(), &from), [vec![Value::from(it.words.clone())], fit, vec![most]].concat())?
+            }
+        };
         let more = talks.len() > count;
         talks.truncate(count);
         let mut many = Stream {
@@ -1357,7 +1692,7 @@ impl Brain {
             dream: self.dreamt()?,
             sorted: self.sorted(now - DAY)?,
             habits: self.habits(now)?,
-            sifts: Some(self.sifts(look, &ways, &given)?),
+            sifts: Some(sums),
             now,
             ..Stream::default()
         };
@@ -1382,7 +1717,8 @@ impl Brain {
             .db
             .prepare_cached(
                 "SELECT e.id, coalesce(p.name, ''), e.mine, e.at, e.text FROM entries e LEFT JOIN people p ON p.id = e.person
-                 WHERE e.talk = ? ORDER BY e.at DESC, e.id DESC LIMIT 200",
+                 WHERE e.talk = ?1 ORDER BY e.at DESC, e.id DESC
+                 LIMIT iif((SELECT f.kind FROM talks t JOIN feeds f ON f.key = t.feed WHERE t.id = ?1) = 'meeting', 2000, 200)",
             )?
             .query_map([id], |r| {
                 Ok(Entry { id: r.get(0)?, who: r.get(1)?, mine: r.get(2)?, at: r.get(3)?, text: r.get(4)? })
@@ -1471,8 +1807,8 @@ impl Brain {
         };
         let (mut keeps, mut sets) = (
             w.prepare_cached(&format!(
-                "INSERT OR IGNORE INTO was (batch, talk, stand, until, topic, by, at, set_stand, set_topic, says)
-                 SELECT ?1, id, stand, until, topic, ?3, ?4, iif(?5 = 0, mine, ?5), ?6, ?7 FROM talks WHERE id = ?2{only}"
+                "INSERT OR IGNORE INTO was (batch, talk, stand, until, topic, by, at, set_stand, set_topic, says, waits)
+                 SELECT ?1, id, stand, until, topic, ?3, ?4, iif(?5 = 0, mine, ?5), ?6, ?7, waits AND stand < 3 FROM talks WHERE id = ?2{only}"
             ))?,
             w.prepare_cached(&format!(
                 "UPDATE talks SET stand = coalesce(iif(?2 = 0, mine, ?2), stand), until = iif(?2 IS NULL, until, ?3), topic = coalesce(?4, topic)
@@ -1572,8 +1908,15 @@ impl Brain {
                 "SELECT t.id FROM feeds f CROSS JOIN talks t ON t.feed = f.key AND t.ext = ?2
                  WHERE f.away = 0 AND (f.key = ?1 OR f.kind = 'mail' AND lower(f.name) = ?1) LIMIT 1",
             )?;
+            let mut met = self.db.prepare_cached(
+                "SELECT t.id FROM feeds f CROSS JOIN talks t ON t.feed = f.key AND t.twin = ?2
+                 WHERE f.away = 0 AND f.key = ?1 AND f.kind = 'meeting' LIMIT 1",
+            )?;
             for it in &how.same {
-                let id: Option<i64> = is.query_row(params![it.source, it.talk], |r| r.get(0)).optional()?;
+                let mut id: Option<i64> = is.query_row(params![it.source, it.talk], |r| r.get(0)).optional()?;
+                if id.is_none() {
+                    id = met.query_row(params![it.source, it.talk], |r| r.get(0)).optional()?;
+                }
                 if let Some(id) = id.filter(|id| !talks.contains(id)) {
                     talks.push(id);
                     knew.push(it.at);
@@ -1625,11 +1968,12 @@ impl Brain {
     /// What agents did after `since` with talks that another computer can have, and what was taken back of it after `back`.
     pub fn moved(&self, since: i64, back: i64) -> Result<(Vec<Moved>, Vec<(i64, i64)>)> {
         let mut all = self.db.prepare_cached(
-            "SELECT w.batch, w.at, w.set_stand, w.set_topic, coalesce(t.until, w.at), min(t.at, w.at), t.ext,
+            "SELECT w.batch, w.at, w.set_stand, w.set_topic, coalesce(t.until, w.at),
+             iif(f.kind = 'meeting', 9223372036854775807, min(t.at, w.at)), iif(f.kind = 'meeting', t.twin, t.ext),
              iif(f.kind = 'mail' AND instr(f.name, '@') > 0, lower(f.name), f.key)
              FROM was w CROSS JOIN talks t ON t.id = w.talk CROSS JOIN feeds f ON f.key = t.feed
              WHERE w.batch > ?1 AND w.by >= ?2 AND w.by < ?2 || 'g' AND f.away = 0 AND f.key <> ?3
-             AND f.kind IN ('mail', 'message', 'service') AND (w.set_stand IS NULL OR w.set_stand = t.stand) ORDER BY w.batch",
+             AND (f.kind IN ('mail', 'message', 'service') OR t.twin IS NOT NULL) AND (w.set_stand IS NULL OR w.set_stand = t.stand) ORDER BY w.batch",
         )?;
         let mut rows = all.query(params![since, SESSION, nova_model::MAIL])?;
         let mut sorted: Vec<Moved> = vec![];
@@ -1665,23 +2009,27 @@ impl Brain {
         let w = self.db.transaction()?;
         let all = w
             .prepare_cached(
-                "SELECT talk, stand, until, topic, set_stand, set_topic FROM was WHERE batch = ?1 AND (?2 IS NULL OR by = ?2)",
+                "SELECT talk, stand, until, topic, set_stand, set_topic, waits, at FROM was WHERE batch = ?1 AND (?2 IS NULL OR by = ?2)",
             )?
             .query_map(params![batch, by], |r| {
                 let was: (i64, i64, Option<Ms>, String) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
                 let set: (Option<i64>, Option<String>) = (r.get(4)?, r.get(5)?);
-                Ok((was, set))
+                Ok((was, set, (r.get(6)?, r.get(7)?)))
             })?
             .collect::<Result<Vec<_>>>()?;
-        for ((talk, stand, until, topic), set) in &all {
+        for ((talk, stand, until, topic), set, (waited, at)) in &all {
             let old = *set == (None, None);
             if old || set.0.is_some() {
                 let later = w
                     .prepare_cached(
-                        "UPDATE was SET stand = ?3, until = ?4 WHERE talk = ?2 AND batch =
+                        "UPDATE was SET stand = ?3, until = ?4, waits = max(waits, ?5 AND NOT EXISTS
+                         (SELECT 1 FROM entries WHERE talk = ?2 AND mine = 1 AND at >= ?6)) WHERE talk = ?2 AND batch =
                          (SELECT min(batch) FROM was WHERE talk = ?2 AND batch > ?1 AND (set_stand IS NOT NULL OR set_topic IS NULL))",
                     )?
-                    .execute(params![batch, talk, stand, until])?;
+                    .execute(params![batch, talk, stand, until, waited, at])?;
+                if later == 0 && *waited {
+                    asks_again(&w, *talk, *at)?;
+                }
                 if later == 0 {
                     w.prepare_cached(
                         "UPDATE talks SET stand = max(?2, mine), until = ?3 WHERE id = ?1 AND stand = coalesce(?4, stand)",
@@ -1744,4 +2092,24 @@ impl Brain {
         last.facts = self.facts("a.told = 0 AND a.at >= ?", last.at, 12)?;
         Ok(Some(last))
     }
+}
+
+/// A new version can fall back to the one before, and then that one has to open the work. Whoever raises `VERSION` leaves
+/// `<file>-before-<version>` from before the change, and says here if the file is called otherwise.
+#[test]
+#[allow(clippy::unwrap_used)]
+fn whoever_raises_the_version_leaves_a_copy_for_the_one_before() {
+    let leaves = |before: i64| {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("it.db");
+        drop(Brain::open(&file).unwrap());
+        Connection::open(&file).unwrap().pragma_update(None, "user_version", before).unwrap();
+        drop(Brain::open(&file).unwrap());
+        let copy = folder.path().join(format!("it.db-before-{before}"));
+        let version = |db: Connection| db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0));
+        copy.is_file() && Connection::open(copy).and_then(version) == Ok(before)
+    };
+    assert!((1..VERSION).all(leaves), "the version before could not open the work any more");
+    // There is none before the first, so this finds nothing.
+    assert!(!leaves(0));
 }

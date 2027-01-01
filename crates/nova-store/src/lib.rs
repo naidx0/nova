@@ -1,6 +1,7 @@
 //! The one file that holds a person's work. One writer. Every write is one transaction and gives what it touched the
 //! next `rev`; everything a window needs to catch up is a plain read by `rev`.
 
+mod batches;
 mod decisions;
 mod drafts;
 mod find;
@@ -20,7 +21,7 @@ pub use find::{Finder, Hit};
 pub use hops::step_of;
 pub use library::place;
 pub use tools::{Chain, Wait};
-pub use write::{Turn, Write};
+pub use write::{Coming, Turn, Write};
 
 use nova_model::{
     Act, Body, Do, Half, HostId, Item, ItemId, Ms, No, NoCode, Outcome, Rev, Row, Since, StartId, Tail, ThingId,
@@ -50,6 +51,8 @@ const VERSION: i64 = 1;
 /// ahead, so a rev that a window saw is never given to something else.
 const SKIP: Rev = 1 << 20;
 const PLACES: i64 = 1 << 32;
+/// In `clearing`, of a place that is being written: how far it is cleared away. An older version begins with it at once.
+const COMES: i64 = -1;
 /// How big the log may stay, in bytes.
 const LOG: i64 = 4 << 20;
 /// SQLite's own number: with so many pages in the log, whoever writes moves them into the file.
@@ -133,12 +136,20 @@ pub struct News {
     pub items: Vec<Item>,
     /// The kinds of which something was kept, or is kept no more. No window hears of these.
     pub kept: Vec<String>,
+    /// Sessions that went to another project, in the order in which that was written.
+    pub moved: Vec<(ThingId, nova_model::WorkspaceId)>,
 }
 
 /// Words that stream: whole in memory, `saved` bytes of them in their row, the rest in `pieces`.
 struct Growing {
     item: Item,
     saved: usize,
+}
+
+/// What SQLite holds for every file that this program has open. In bytes.
+pub fn sqlite_holds() -> usize {
+    // SAFETY: it only gives a number.
+    usize::try_from(unsafe { rusqlite::ffi::sqlite3_memory_used() }).unwrap_or(0)
 }
 
 pub struct Store {
@@ -213,6 +224,8 @@ impl Store {
         let no_moments =
             version != 0 && !tx.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'moments'")?.exists([])?;
         tx.execute_batch(include_str!("schema.sql"))?;
+        // Whoever wrote there is no more.
+        tx.execute("UPDATE clearing SET until = 0 WHERE until = ?", [COMES])?;
         if no_moments {
             moments::begins(&tx)?;
         }
@@ -338,6 +351,29 @@ impl Store {
         &self.file
     }
 
+    /// What it holds in memory: which kind, how many and how many bytes.
+    pub fn holds(&self) -> [(&'static str, usize, usize); 3] {
+        let of = |what| {
+            let (mut now, mut most) = (0, 0);
+            // SAFETY: the connection is open as long as this is, and it only fills in two numbers.
+            unsafe { rusqlite::ffi::sqlite3_db_status(self.db.handle(), what, &raw mut now, &raw mut most, 0) };
+            usize::try_from(now).unwrap_or(0)
+        };
+        let ready = of(rusqlite::ffi::SQLITE_DBSTATUS_STMT_USED) + of(rusqlite::ffi::SQLITE_DBSTATUS_SCHEMA_USED);
+        let words = self.growing.values().map(|it| size_of::<Growing>() + streams(&it.item.body).map_or(0, str::len));
+        [
+            ("pages of the file of all work", 1, of(rusqlite::ffi::SQLITE_DBSTATUS_CACHE_USED)),
+            ("questions to that file that stay ready", 1, ready),
+            ("words that stream now", self.growing.len(), words.sum()),
+        ]
+    }
+
+    /// What it has read of its file goes out of memory. The system has it still, so the next question reads it from there.
+    pub fn rests(&self) {
+        // What it cannot let go of now stays until the next time.
+        _ = self.db.release_memory();
+    }
+
     /// For searching beside the writer, without holding it up.
     pub fn finder(&self) -> Result<Finder> {
         Finder::open(&self.file)
@@ -455,7 +491,7 @@ impl Store {
     /// also after a restart. Nobody can see what is left of it: this is only about the disk.
     pub fn clear(&mut self) -> Result<bool> {
         // The index first: it is there after each part.
-        let next = "SELECT key, until FROM clearing ORDER BY key LIMIT 1";
+        let next = "SELECT key, until FROM clearing WHERE until >= 0 ORDER BY key LIMIT 1";
         let next = self.db.prepare_cached(next)?.query_row([], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
         let Some((key, until)) = next else { return Ok(false) };
         let step =
@@ -669,3 +705,23 @@ fn column<T: DeserializeOwned>(row: &rusqlite::Row) -> rusqlite::Result<T> {
 
 #[cfg(test)]
 mod steps;
+
+/// A new version can fall back to the one before, and then that one has to open the work. Whoever raises `VERSION` leaves
+/// `<file>-before-<version>` from before the change, and says here if the file is called otherwise.
+#[test]
+#[allow(clippy::unwrap_used)]
+fn whoever_raises_the_version_leaves_a_copy_for_the_one_before() {
+    let leaves = |before: i64| {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("it.db");
+        drop(Store::open(&file).unwrap());
+        Connection::open(&file).unwrap().pragma_update(None, "user_version", before).unwrap();
+        drop(Store::open(&file).unwrap());
+        let copy = folder.path().join(format!("it.db-before-{before}"));
+        let version = |db: Connection| db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0));
+        copy.is_file() && Connection::open(copy).and_then(version) == Ok(before)
+    };
+    assert!((1..VERSION).all(leaves), "the version before could not open the work any more");
+    // There is none before the first, so this finds nothing.
+    assert!(!leaves(0));
+}

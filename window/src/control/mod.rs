@@ -7,16 +7,24 @@
 
 pub mod accounts;
 mod agents;
+mod attached;
 pub mod bar;
 pub mod beside;
 #[cfg(test)]
 mod beside_tests;
 pub mod came;
+pub mod cards;
+#[cfg(test)]
+mod cards_tests;
+#[cfg(test)]
+mod carries_tests;
 pub mod connect;
 pub mod connected;
 pub mod goes;
+mod hint;
 pub mod inbox;
 pub mod itself;
+pub mod letter;
 pub mod library;
 pub mod looks;
 pub mod may;
@@ -24,10 +32,18 @@ pub mod may_one;
 #[cfg(test)]
 mod may_tests;
 mod memory;
+mod moments;
 pub mod now;
 #[cfg(test)]
+mod opened_tests;
+#[cfg(test)]
 pub mod orchard;
+#[cfg(test)]
+mod overview_read;
+#[cfg(test)]
+mod overview_tests;
 mod own;
+mod panels;
 pub mod places;
 #[cfg(test)]
 pub mod places_tests;
@@ -36,17 +52,27 @@ mod programs;
 #[cfg(test)]
 mod programs_tests;
 pub(crate) mod row;
+#[cfg(test)]
+mod shop_read;
+pub mod skill_table;
+#[cfg(test)]
+mod skill_table_tests;
 pub mod whole;
 pub use row::{Entry, can, switch, switch_line};
 #[cfg(test)]
 mod cookbook;
+mod service;
 pub mod settings;
+#[cfg(test)]
+mod settings_tests;
+pub mod shop;
 mod sifts;
 mod skills;
 pub mod table;
 #[cfg(test)]
 pub mod tests;
 mod ways;
+mod writing;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
@@ -55,15 +81,19 @@ use std::rc::Rc;
 use nova_desk::came::{Id, One};
 use nova_desk::connected::{Connected, Gets, Row, Signs};
 use nova_desk::notice::About;
-use nova_desk::table::Sifted;
+use nova_desk::table::{MemoryAs, Sifted};
 use nova_desk::through::{Go, Then, Through, Writes};
+use nova_desk::whence::Known;
 use nova_desk::works::{Sum, Want};
 use nova_desk::{Added, Desk, Over, Show, View};
 use nova_model::brain::{DoTalk, Look, Which};
 use nova_model::tools::{Deed, DoHere, Lead, Place};
-use nova_model::{DecisionId, HostId, Memory, MemoryId, Ms, RoutineId, RuleId, ServerId, ThingId, routines::DoRoutine};
+use nova_model::wrote::Begins;
+use nova_model::{
+    Decided, DecisionId, HostId, Memory, MemoryId, Ms, RoutineId, RuleId, ServerId, ThingId, routines::DoRoutine,
+};
 use stencil_ui::input::selection_text;
-use stencil_ui::{Document, Event, Key, NodeId, ScrollBlock, Sheet, sheet, ui};
+use stencil_ui::{Document, Event, Key, NodeId, ScrollBehavior, ScrollBlock, Sheet, sheet, ui};
 use uuid::Uuid;
 
 use table::Is as InTable;
@@ -73,12 +103,15 @@ use crate::news::News;
 use crate::nova::Nova;
 use crate::press::{drawn, drawn_in, hand, press, soon};
 use crate::reach;
+use crate::ribbon::Words;
 use crate::start::Icon;
 
 pub const SHEET: Sheet = sheet!("control.css");
 
 /// How long a row says that it is settled or forgotten, and can be taken back.
 const UNDO: Ms = 5_000;
+/// A sentence that is gone is missed only once one read on.
+const UNDO_SENTENCE: Ms = 10_000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum List {
@@ -86,21 +119,35 @@ pub enum List {
     Inbox,
     /// What stands beside its talk.
     Nova,
-    General,
+    /// What is not set up yet.
+    SetUp,
+    Appearance,
+    Agents,
+    Browser,
+    Notifications,
+    /// The page Connections. It is a tab and stands in no settings.
     Connected,
     Keys,
-    /// What a Mac has to allow.
-    Mac,
+    /// This one with its Nova and what it allows, and the way to the others.
+    Computers,
 }
 
 /// Each with its name for the code, and for the person.
 const SETTINGS: &[(List, &str, &str)] = &[
-    (List::General, "general", "General"),
-    (List::Connected, "connected", "Connections"),
+    (List::SetUp, "set-up", "Set up"),
+    (List::Appearance, "appearance", "Appearance"),
+    (List::Agents, "agents", "Agents"),
+    (List::Browser, "browser", "Browser"),
+    (List::Notifications, "notifications", "Notifications"),
     (List::Keys, "keys", "Keys"),
-    #[cfg(target_os = "macos")]
-    (List::Mac, "mac", "This Mac"),
+    (List::Computers, "computers", "Computers"),
 ];
+
+/// It stands between them, and leads to its own page.
+const CONNECTIONS: (List, &str, &str) = (List::Connected, "connections", "Connections");
+
+/// They stand under "General", which folds out.
+const GENERAL: [List; 5] = [List::Appearance, List::Agents, List::Browser, List::Notifications, List::Computers];
 
 /// One of the five that go before what came in, and what it shows alone.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -125,11 +172,15 @@ pub enum At {
     Agent(ThingId),
     /// It came in.
     Talk(Id),
+    /// The person writes it, and it stands by itself.
+    Letter(Uuid),
     /// Several letters of one sender that need nothing.
     Same(u64),
     /// It was decided, by the person or by a rule.
     Done(DecisionId),
     Sentence(MemoryId),
+    /// What it is about has a panel of Memory.
+    Panel(u64),
     Routine(RoutineId),
     Rule(RuleId),
     Connected(Row),
@@ -178,8 +229,25 @@ pub struct Gone {
     group: String,
     after: usize,
     above: usize,
+    /// When it went, and until when it can be taken back.
+    at: Ms,
     until: Ms,
     what: What,
+    /// What one looked for then. Whoever looks for something else finds nothing of it.
+    find: String,
+    /// The panel of Memory in which it stood.
+    of: Option<Known>,
+    /// Which one that was among all panels, and how often it was given.
+    stood: (usize, u64),
+}
+
+impl Gone {
+    fn shows(&self, page: &Page) -> bool {
+        // Back from its panel one still sees it, and on another panel not.
+        let on = self.of == page.panel || page.panel.is_none();
+        let same = !matches!(self.what, What::Forgot(..)) || on && self.find.trim() == page.find.trim();
+        same && self.list == page.list
+    }
 }
 
 /// What the page remembers. Another view in front and most of it is gone.
@@ -211,15 +279,50 @@ pub struct Page {
     at: Option<At>,
     /// The pointer is at the list of what works where, and the row that was chosen when it left.
     under: bool,
+    /// Of the page Connections: it shows, and those that need the person there. While somebody points at them they stay.
+    seen: bool,
+    /// How often the services were used is to be asked.
+    counts: bool,
+    /// What lies only where one agent keeps its skills is to be looked for: each time one comes to the page, and never else.
+    looks: bool,
+    /// The same for what would help them next, and what was found.
+    helps: bool,
+    next: Vec<&'static nova_desk::services::Service>,
+    /// So many services of the directory have room under all that stands before them. None: nobody measured it yet.
+    room: usize,
+    needs: Vec<At>,
+    /// The pointer is at what stands at the right, and what the first page had when it came there.
+    at_side: bool,
+    stands: Option<shop::Stood>,
+    /// What stands beside what one has.
+    side: shop::Side,
     /// Somebody just signed in to one of its rows, and the next picture shows how it goes up.
     rises: Cell<bool>,
     left_at: Option<At>,
     open: Option<At>,
+    /// The address that this one had read stands there whole.
+    whole: Option<MemoryId>,
     field: Option<Field>,
     /// Something stands in the field for words to an agent.
     typed: bool,
     /// Words that one began to a question of an agent, or to Nova about a letter, by what they are about.
     begun: HashMap<String, String>,
+    letter: letter::Writing,
+    /// The sentence whose field is there, and what stands in it.
+    writing: Option<writing::Writing>,
+    /// What one said to remember and an engine did not take. The last one stands in the field for a new sentence.
+    returned: Vec<String>,
+    /// Of what Nova knows this has the page.
+    panel: Option<Known>,
+    moments: moments::Moments,
+    /// The place on the screen that it opens from.
+    grows: Cell<Option<[f32; 4]>>,
+    /// Also those after the first ones stand there.
+    all_panels: bool,
+    /// The one that was open is no longer there, and the window has still to go back to all of them.
+    emptied: bool,
+    /// So far down one was among all of them when that one opened.
+    stood: f32,
     /// Agents that something is done with together.
     picked: Vec<ThingId>,
     /// Of the conversation that is open the letters that are, and those of which one sees what they repeat.
@@ -243,10 +346,15 @@ pub struct Page {
     late: RefCell<Vec<(f64, table::Held)>>,
     /// The letter under the pointer. It stays one there when its answer gets ready, so that no button becomes another one.
     points: Option<Id>,
+    /// The letter on which the pointer lies for so long that it means nothing any more, and when such a one became a question.
+    lies: Option<Id>,
+    turned: f64,
     /// More places are there than the few that one sees at first, and the person wants all of them.
     every_source: bool,
     /// What `through.hides` was made of, and until when it holds.
     hidden: Option<((u64, Option<DecisionId>, Option<Id>), Ms)>,
+    /// The question of a letter that is read, and its talk.
+    read_of: Option<(DecisionId, Id)>,
     gone: Vec<Gone>,
     count: u64,
     /// What is typed where one looks for a sentence.
@@ -254,6 +362,8 @@ pub struct Page {
     own: own::Own,
     library: library::Library,
     connected: Connected,
+    /// The settings open at what is not set up.
+    begins_new: bool,
     /// The server whose tools are named.
     tools: Option<ServerId>,
     plugs: connect::Plugs,
@@ -270,10 +380,26 @@ pub struct Page {
     stays: bool,
     /// Beside a session the field in which one looks for something is there.
     finds: bool,
+    /// What is looked for in the settings.
+    seeks: String,
+    /// What is rare on this page of the settings is there too.
+    more: bool,
+    /// What of it stands at once, for the person had chosen it otherwise when they came to this page. Nothing: not looked yet.
+    changed: Option<Vec<&'static str>>,
 }
 
+/// The Inbox, the settings and what stands beside Nova's talk, one at a time.
 #[derive(Default)]
 pub struct Mine(RefCell<Page>);
+
+/// The page Connections. It can stand beside a session that has the Inbox at its side, so each keeps what is open on it.
+pub struct Links(RefCell<Page>);
+
+impl Default for Links {
+    fn default() -> Self {
+        Self(RefCell::new(Page { list: List::Connected, ..Page::default() }))
+    }
+}
 
 impl Page {
     fn rests(d: &Desk) -> List {
@@ -282,47 +408,108 @@ impl Page {
 
     /// Before each view. Gives at which second of `clock` something here is over though nothing happens.
     fn turn(&mut self, d: &Desk, clock: f64) -> Option<f64> {
+        if self.list == List::Connected {
+            return self.turn_links(d, clock);
+        }
         if d.over() != Over::Settings {
             self.show(Self::rests(d));
         } else if matches!(self.list, List::Inbox | List::Nova) {
-            self.show(List::General);
+            self.show(if self.begins_new { List::SetUp } else { List::Appearance });
         }
-        self.hides(d);
+        if d.over() == Over::Settings && self.changed.is_none() {
+            self.changed = Some(d.settings().iter().filter(|it| it.is_changed()).map(|it| it.key).collect());
+        }
+        self.hides(d, clock);
         let Self { through, begun, .. } = self;
         through.owns(d, |it| begun.get(&inbox::own_of(it)).is_some_and(|it| !it.trim().is_empty()));
+        let read = self.card_read();
+        if let Some(id) = read {
+            let its = d.came().talks().find(|it| it.card == Some(id)).map(|it| it.id);
+            self.read_of = its.or(self.read_of.filter(|it| it.0 == id).map(|it| it.1)).map(|it| (id, it));
+        }
         let answered = self.through.turn(d);
+        // Somebody read it on their phone, so it is no question any more. It does not shut for that: it is its talk now.
+        if let Some((id, talk)) = self.read_of.filter(|it| read == Some(it.0) && self.card_read() != read)
+            && d.decision(id).is_some_and(|it| matches!(it.state, Decided::Passed { .. }))
+        {
+            self.stands(table::Is::Talk(talk), true);
+        }
         self.mail = self.list == List::Inbox && !matches!(self.only, Some(Only::Memory | Only::Library));
         let look = &d.came().look;
         self.plain = came::is_plain(look);
         self.later = look.which == Which::Later && came::is_plain(&Look { which: Which::Open, ..look.clone() });
-        self.hides(d);
+        self.hides(d, clock);
         self.through.needs_only = self.mail && self.only == Some(Only::Waits);
         let now = d.now();
-        // Its row, with the way back, is in the settings. Who leaves them finds nothing of it in the Inbox.
-        if d.over() != Over::Settings {
-            self.gone.iter_mut().filter(|it| matches!(it.what, What::Server(_))).for_each(|it| it.until = now);
+        self.lets_past(d);
+        if let Some(of) = &self.panel
+            && self.only == Some(Only::Memory)
+            && !self.moments.took
+            && !self.gone.iter().any(|it| it.of.as_ref() == Some(of))
+            && d.on_panel(of).is_empty()
+        {
+            // Its project has another name now, its computer went away, or nothing of it waits any longer.
+            self.shuts();
+            (self.panel, self.moments, self.emptied) = (None, Default::default(), true);
         }
-        self.drops.extend(self.gone.iter().filter(|it| it.until <= now && it.what.is_drop()).map(|it| it.what.clone()));
-        self.gone.retain(|it| {
-            it.until > now
-                && match &it.what {
-                    What::Settled(all) => all.iter().any(|id| d.thing(*id).is_some_and(|it| it.settled)),
-                    What::Forgot(_, it) => d.memory_of(it.id).is_none(),
-                    What::Routine(id) => d.routine(*id).is_some(),
-                    What::Server(id) => d.server(*id).is_some(),
-                }
-        });
         if !self.picked.is_empty() {
             let there: Vec<_> = d.all_at_work().iter().map(|it| it.0).collect();
             self.picked.retain(|id| there.contains(id));
         }
+        if self.mail {
+            self.takes_wanted(d);
+            self.keeps_written(d);
+            let lines = table::lines(d, self);
+            // A computer went, and another one that has the same letter stands for it now.
+            let shown = |at: At| if let At::Talk(id) = at { At::Talk(d.came().shown(id)) } else { at };
+            (self.at, self.open) = (self.at.map(shown), self.open.map(shown));
+            self.first = self
+                .first
+                .map(|is| if let table::Is::Talk(id) = is { table::Is::Talk(d.came().shown(id)) } else { is });
+            let agents = self.places(d);
+            let written = self.writes_to.as_ref().map(|it| At::Talk(it.id));
+            let writes = |at: &At| matches!(at, At::Letter(id) if d.letter(*id).is_some_and(|it| it.is_draft()));
+            let there = |at: &At| lines.has(*at) || agents.contains(at) || written == Some(*at) || writes(at);
+            let (at, open) = (self.at.filter(there), self.open.filter(there));
+            let chosen = std::mem::take(&mut self.chosen).into_iter().map(|id| d.came().shown(id));
+            let chosen = chosen.filter(|id| there(&At::Talk(*id))).collect();
+            (self.at, self.open, self.chosen) = (at, open, chosen);
+            self.begins(d);
+        } else {
+            // While the keys are nowhere and nothing is open, nobody has to know all that is there.
+            let all = if self.at.or(self.open).is_some() { self.places(d) } else { vec![] };
+            (self.at, self.open) = (self.at.filter(|at| all.contains(at)), self.open.filter(|at| all.contains(at)));
+            self.chosen.clear();
+        }
+        let ends = self.gone.iter().map(|it| it.until).chain(answered).min();
+        let pull = if self.mail { came::pull_of(d, self) } else { None };
+        self.asks_pull = pull.filter(|id| d.came().pull.as_ref().is_none_or(|it| it.0 != *id));
+        ends.map(|at| clock + (at - now).max(0) as f64 / 1000.0)
+    }
+
+    /// The same for the page Connections. What one adds goes on while it is not in front.
+    fn turn_links(&mut self, d: &Desk, clock: f64) -> Option<f64> {
+        let seen = connected::shows(d);
+        if self.seen && !seen {
+            // What one looked at is still there when one comes back. What was removed is gone.
+            let (side, open) = (self.side.clone(), self.open);
+            self.leave();
+            (self.side, self.open) = (side, open);
+            self.gone.iter_mut().for_each(|it| it.until = d.now());
+        }
+        // How often a service was used is asked for each time one comes to look.
+        self.counts |= seen && !self.seen;
+        self.looks |= seen && !self.seen;
+        self.helps |= seen && !self.seen;
+        self.seen = seen;
+        self.lets_past(d);
         if self.connected.adds.turn(d)
             && let Some(Added::There(ids)) = &d.added
         {
             self.plugs.came(ids);
         }
         let mut due = None;
-        if self.list == List::Connected {
+        if seen {
             let open = match self.open {
                 Some(At::Connected(row)) => Some(row),
                 _ => None,
@@ -335,31 +522,42 @@ impl Page {
             due = turn.next;
             let opens = self.skills.turn(d);
             self.open = self.open.or(opens);
+            // Who signs in here to a service of another computer gets a line of this one in its place, and stays at it.
+            let follows = |at: At| match at {
+                At::Connected(row) => At::Connected(self.connected.stands_in(row)),
+                at => at,
+            };
+            (self.at, self.open) = (self.at.map(follows), self.open.map(follows));
+            if self.rises.get() || shop::has_more(d, self) {
+                // Until the pointer comes back, for it may ask for something only in a moment.
+                (self.stands, self.at_side) = (None, false);
+            }
+            self.needs = shop::needs(d, self);
+            let there = shop::places(d, self);
+            self.at = self.at.filter(|at| there.contains(at));
+            self.open = self.open.filter(|at| shop::is_there(d, self, *at));
+            // Nobody looks at a list with nothing in it, while the line that says what went wrong is behind it.
+            if self.side == shop::Side::Agents && connected::knows_agents(d) && !shop::adds_agents(d, self) {
+                (self.side, self.plugs.lists) = (Default::default(), false);
+            }
         }
-        if self.mail {
-            self.takes_wanted(d);
-            self.keeps_written(d);
-            let lines = table::lines(d, self);
-            // A computer went, and another one that has the same letter stands for it now.
-            let shown = |at: At| if let At::Talk(id) = at { At::Talk(d.came().shown(id)) } else { at };
-            (self.at, self.open) = (self.at.map(shown), self.open.map(shown));
-            let agents = self.places(d);
-            let written = self.writes_to.as_ref().map(|it| At::Talk(it.id));
-            let there = |at: &At| lines.has(*at) || agents.contains(at) || written == Some(*at);
-            let (at, open) = (self.at.filter(there), self.open.filter(there));
-            let chosen = std::mem::take(&mut self.chosen).into_iter().map(|id| d.came().shown(id));
-            let chosen = chosen.filter(|id| there(&At::Talk(*id))).collect();
-            (self.at, self.open, self.chosen) = (at, open, chosen);
-            self.begins(d);
-        } else {
-            let all = self.places(d);
-            (self.at, self.open) = (self.at.filter(|at| all.contains(at)), self.open.filter(|at| all.contains(at)));
-            self.chosen.clear();
-        }
-        let ends = self.gone.iter().map(|it| it.until).chain(answered).min();
-        let pull = if self.mail { came::pull_of(d, self) } else { None };
-        self.asks_pull = pull.filter(|id| d.came().pull.as_ref().is_none_or(|it| it.0 != *id));
-        due.into_iter().chain(ends.map(|at| clock + (at - now).max(0) as f64 / 1000.0)).reduce(f64::min)
+        let ends = self.gone.iter().map(|it| it.until).min();
+        due.into_iter().chain(ends.map(|at| clock + (at - d.now()).max(0) as f64 / 1000.0)).reduce(f64::min)
+    }
+
+    /// What cannot be taken back any longer.
+    fn lets_past(&mut self, d: &Desk) {
+        let now = d.now();
+        self.drops.extend(self.gone.iter().filter(|it| it.until <= now && it.what.is_drop()).map(|it| it.what.clone()));
+        self.gone.retain(|it| {
+            it.until > now
+                && match &it.what {
+                    What::Settled(all) => all.iter().any(|id| d.thing(*id).is_some_and(|it| it.settled)),
+                    What::Forgot(_, it) => d.memory_of(it.id).is_none(),
+                    What::Routine(id) => d.routine(*id).is_some(),
+                    What::Server(id) => d.server(*id).is_some(),
+                }
+        });
     }
 
     /// The words of an answer stay with their letter, also when that is answered elsewhere meanwhile and goes.
@@ -399,17 +597,22 @@ impl Page {
     }
 
     /// Letters that stand as talks are not here as questions, too.
-    fn hides(&mut self, d: &Desk) {
+    fn hides(&mut self, d: &Desk, clock: f64) {
         if !self.mail {
             (self.through.hides, self.hidden) = Default::default();
             return;
         }
-        let of = (d.came_stands(), came::open_card(d, self), self.points);
+        let of = (d.came_stands(), came::open_card(d, self).or(self.card_read()), self.points);
         if self.hidden.as_ref().is_none_or(|(was, until)| *was != of || d.now() >= *until) {
             let until = d.came().stream().into_iter().flat_map(|it| &it.letters);
             let until = until.filter_map(|id| d.decision(*id)?.later).filter(|at| *at > d.now()).min();
             self.through.hides = Rc::new(came::as_talks(d, self));
             self.hidden = Some((of, until.unwrap_or(Ms::MAX)));
+        }
+        // It has other buttons in other places now, under a pointer that nobody moves.
+        let card = self.lies.and_then(|id| d.came().of(id)?.card);
+        if card.is_some_and(|it| !self.through.hides.contains(&it) && came::open_card(d, self) != Some(it)) {
+            (self.lies, self.turned) = (None, clock);
         }
     }
 
@@ -420,14 +623,32 @@ impl Page {
         }
     }
 
-    /// Nothing is open or written any longer. What can be taken back stays, and words that one began.
+    /// Nothing is open or written any longer. What can be taken back stays, words that one began, and the card of the
+    /// Library where one was: what one opened there leads away from it.
     fn leave(&mut self) {
         self.through.leave();
         self.connected.leave();
         let (plugs, skills, own) = (self.plugs.leave(), self.skills.leave(), self.own.leave());
-        let Self { list, through, gone, count, connected, drops, begun, .. } = std::mem::take(self);
-        let kept = Self { list, through, gone, count, connected, drops, begun, ..Self::default() };
-        *self = Self { plugs, skills, own, left: true, ..kept };
+        let library = self.library.leave();
+        // A sentence that is being written is put down with the next change.
+        let Self { list, through, gone, count, connected, drops, begun, begins_new, writing, returned, .. } =
+            std::mem::take(self);
+        let find = returned.last().cloned().unwrap_or_default();
+        let kept = Self {
+            list,
+            through,
+            gone,
+            count,
+            connected,
+            drops,
+            begun,
+            begins_new,
+            writing,
+            returned,
+            find,
+            ..Self::default()
+        };
+        *self = Self { plugs, skills, own, library, left: true, ..kept };
     }
 
     fn groups(&self, d: &Desk) -> Vec<(String, Vec<At>)> {
@@ -435,7 +656,7 @@ impl Page {
             List::Inbox => match self.only {
                 None | Some(Only::Waits | Only::Library | Only::Sent | Only::All) => vec![],
                 Some(Only::Works) => agents::groups(d),
-                Some(Only::Memory) => memory::groups(d, &self.find),
+                Some(Only::Memory) => memory::groups(d, &self.find, self.panel.as_ref()),
                 Some(Only::Done) => agents::lately(d),
             },
             _ => vec![],
@@ -444,16 +665,17 @@ impl Page {
 
     /// Everything the keys can go to in this list, from top to bottom.
     fn places(&self, d: &Desk) -> Vec<At> {
-        if self.list == List::Connected {
-            return connected::places(d, self);
-        }
         let rows = self.groups(d).into_iter().flat_map(|(_, rows)| rows);
         if self.list == List::Nova {
             return d.routines().into_iter().map(|it| At::Routine(it.id)).collect();
         }
+        if self.only != Some(Only::Memory) {
+            return rows.collect();
+        }
         // The rules stand under what is remembered.
-        let rules = if self.only == Some(Only::Memory) { d.rules() } else { vec![] };
-        rows.chain(rules.into_iter().map(|it| At::Rule(it.id))).collect()
+        let whole = self.panel.is_none() && self.find.trim().is_empty() && d.memory_as() == MemoryAs::Picture;
+        let panels = whole.then(|| panels::places(d, self.all_panels)).into_iter().flatten();
+        panels.chain(rows).chain(d.rules().into_iter().map(|it| At::Rule(it.id))).collect()
     }
 
     /// Nothing is open, and the keys are nowhere.
@@ -473,9 +695,18 @@ impl Page {
         (self.open, self.reads) = (None, false);
     }
 
+    /// The decision that is read as a question.
+    fn card_read(&self) -> Option<DecisionId> {
+        let read = self
+            .through
+            .open()
+            .filter(|_| self.mail && self.reads && !matches!(self.open, Some(At::Talk(_) | At::Letter(_))));
+        if let Some(nova_desk::through::At::Need(nova_desk::Need::Decision(id))) = read { Some(id) } else { None }
+    }
+
     /// One thing of the Inbox has the page.
     fn reading(&self) -> bool {
-        matches!(self.open, Some(At::Talk(_)))
+        matches!(self.open, Some(At::Talk(_) | At::Letter(_)))
             || self.mail && self.reads && self.through.open().is_some_and(|at| self.asks(at))
     }
 
@@ -526,8 +757,29 @@ impl Page {
         };
         let (group, after, above) = groups.iter().enumerate().find_map(place).unwrap_or_default();
         self.count += 1;
-        let until = d.now() + UNDO;
-        self.gone.push(Gone { id: self.count, list: self.list, title, chose, group, after, above, until, what });
+        let at_once = d.now();
+        let until = at_once + if let What::Forgot(..) = what { UNDO_SENTENCE } else { UNDO };
+        let waits = self.panel.is_none() && self.find.trim().is_empty() && d.memory_as() == MemoryAs::Picture;
+        let of = self.panel.clone().or(waits.then_some(Known::Waits));
+        let find = self.find.clone();
+        let panels = if of.is_some() && matches!(what, What::Forgot(..)) { panels::all(d) } else { vec![] };
+        let stood = panels.iter().enumerate().find(|it| Some(&it.1.of) == of.as_ref());
+        let stood = stood.map(|(n, it)| (n, it.used)).unwrap_or_default();
+        self.gone.push(Gone {
+            id: self.count,
+            list: self.list,
+            title,
+            chose,
+            group,
+            after,
+            above,
+            at: at_once,
+            until,
+            what,
+            find,
+            of,
+            stood,
+        });
     }
 
     fn settle(&mut self, d: &mut Desk, all: Vec<ThingId>) {
@@ -623,14 +875,46 @@ pub fn wall() -> Ms {
     i64::from(chrono::Local::now().offset().local_minus_utc()) * 1_000
 }
 
-/// The one way in which something changes here.
+/// The one way in which something changes on the page Connections.
+fn links<T>(nova: &mut Nova, does: impl FnOnce(&mut Page, &mut Desk) -> T) -> T {
+    let mut page = nova.my::<Links>().0.take();
+    let clock = nova.clock;
+    let out = nova.act(|d| {
+        page.turn(d, clock);
+        let out = does(&mut page, d);
+        page.turn(d, clock);
+        if std::mem::take(&mut page.left) {
+            page.connected.adds.leave(d);
+        }
+        for drop in std::mem::take(&mut page.drops) {
+            if let What::Server(id) = drop {
+                d.do_server(nova_model::servers::DoServer::Drop { id });
+            }
+        }
+        std::mem::take(&mut page.asks).into_iter().for_each(|row| nova_desk::connected::ask(d, row));
+        if std::mem::take(&mut page.counts) {
+            d.ask_server_uses();
+        }
+        if std::mem::take(&mut page.looks) {
+            d.ask_own_skills();
+        }
+        std::mem::take(&mut page.skills.wants).into_iter().for_each(|project| d.ask_skills(project));
+        out
+    });
+    nova.my::<Links>().0.replace(page);
+    out
+}
+
+/// The one way in which something changes in all the others.
 fn change<T>(nova: &mut Nova, does: impl FnOnce(&mut Page, &mut Desk) -> T) -> T {
     let mut page = nova.my::<Mine>().0.take();
     let clock = nova.clock;
+    let mut back = None;
     let out = nova.act(|d| {
         d.wall(wall());
         page.turn(d, clock);
         let out = does(&mut page, d);
+        back = page.gets_back(d);
         page.comes_there(d);
         match page.open {
             Some(At::Talk(id)) => d.open_talk(id),
@@ -640,23 +924,24 @@ fn change<T>(nova: &mut Nova, does: impl FnOnce(&mut Page, &mut Desk) -> T) -> T
             d.open_pull(id);
         }
         if std::mem::take(&mut page.left) {
-            page.connected.adds.leave(d);
             d.look_for(|it| (it.which, it.worth) = (Default::default(), it.worth || it.count > 0));
         }
         page.turn(d, clock);
+        page.keeps_words(d);
         for drop in std::mem::take(&mut page.drops) {
-            match drop {
-                What::Routine(id) => d.do_routine(DoRoutine::Drop { id }),
-                What::Server(id) => d.do_server(nova_model::servers::DoServer::Drop { id }),
-                _ => {}
+            if let What::Routine(id) = drop {
+                d.do_routine(DoRoutine::Drop { id });
             }
         }
-        std::mem::take(&mut page.asks).into_iter().for_each(|row| nova_desk::connected::ask(d, row));
-        std::mem::take(&mut page.skills.wants).into_iter().for_each(|project| d.ask_skills(project));
         out
     });
     let lost = std::mem::take(&mut page.lost);
+    let (emptied, stood) = (std::mem::take(&mut page.emptied), page.stood);
     nova.my::<Mine>().0.replace(page);
+    back.into_iter().for_each(|it| writing::puts_back(nova, it));
+    if emptied {
+        panels::comes_back(nova, stood);
+    }
     if lost {
         came::empties(nova);
         nova.tell("This letter was not found");
@@ -682,26 +967,29 @@ fn answers(nova: &mut Nova, does: impl FnOnce(&mut Through, &mut Desk) -> Then) 
         Then::Model(thing) => nova.later(move |doc, _| hand(doc, move |n| crate::talk::choose_model(n, thing))),
         Then::Folder(thing) => nova
             .later(move |doc, _| hand(doc, move |n| crate::talk::projects::choose(n, thing, format!("paper-{thing}")))),
+        Then::Sessions(thing, ask) => {
+            _ = crate::left::bring::answers(nova, thing, ask, &nova_model::Answer::Picked(vec![0]))
+        }
         Then::Say(words) => nova.tell(words),
     }
 }
 
 /// Something is written in place of this from now on. The field has the keyboard, and what stood there is chosen.
 fn write(nova: &mut Nova, field: Field) {
-    change(nova, |page, _| {
+    of(nova, field, |page| {
         (page.field, page.typed) = (Some(field), false);
         if let Field::Say(id) = field {
             (page.at, page.open) = (Some(At::Agent(id)), Some(At::Agent(id)));
         }
     });
-    nova.focus_on(row::WORDS, None);
+    nova.focus_on(if let Field::Routine(_) = field { itself::WHEN } else { row::WORDS }, None);
 }
 
 /// Enter in the field.
 fn written(nova: &mut Nova, field: Field, text: &str) {
     let text = text.trim();
     match field {
-        Field::Sentence(id) if text.is_empty() => change(nova, |page, d| page.forget(d, id)),
+        Field::Sentence(id) => return writing::enters(nova, id, text),
         // Without words this drops it.
         Field::Rule(id) => nova.act(|d| d.reword_rule(id, text)),
         Field::Nick(_) if text.chars().count() > nova_model::NICK => {
@@ -714,7 +1002,6 @@ fn written(nova: &mut Nova, field: Field, text: &str) {
             let all = change(nova, |page, _| std::mem::take(&mut page.picked));
             nova.act(|d| d.say_to_all(&all, text));
         }
-        Field::Sentence(id) => nova.act(|d| d.reword(id, text)),
         Field::Search => {
             if !nova.act(|d| d.search_with(text)) {
                 return nova.tell("Write it with %s where the words go, like example.org/find?q=%s.");
@@ -732,7 +1019,12 @@ fn written(nova: &mut Nova, field: Field, text: &str) {
             nova.act(|d| d.do_routine(DoRoutine::Limit { id, a_day, minutes }));
         }
     }
-    change(nova, |page, _| page.unwrite());
+    of(nova, field, Page::unwrite);
+}
+
+/// Changes the page that has this field.
+fn of(nova: &mut Nova, field: Field, does: impl FnOnce(&mut Page)) {
+    if let Field::Nick(_) = field { links(nova, |page, _| does(page)) } else { change(nova, |page, _| does(page)) }
 }
 
 fn visit(nova: &mut Nova, thing: ThingId, item: Option<nova_model::ItemId>) {
@@ -764,6 +1056,9 @@ fn fills(ev: &Event) -> bool {
 
 /// A key that nothing in the page took. True when it was for this page.
 pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
+    if shop::key(doc, ev, held) {
+        return true;
+    }
     let set = doc.top_layer().and_then(|it| settings_in(doc, it));
     let here = |what: &str| doc.query_all(what).is_ok_and(|all| !all.is_empty());
     // Beside a session the keys are for it only while it has them. All else is for the talk.
@@ -822,10 +1117,10 @@ pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
         let field = doc.get_element_by_id(&came::FIELD[1..]);
         if field.is_some() && doc.focused() == field {
             ev.prevent();
-            // Over the box, and where both would be too narrow, it would lie over the list.
-            let shows = field.and_then(|it| doc.closest(it, ".inbox")).is_some_and(|it| {
-                doc.has_class(it, "aside") || !doc.has_class(it, "small") && doc.box_size(it).w > BOTH
-            });
+            // Beside a session, and where both would be too narrow, it would lie over the list.
+            let shows = field
+                .and_then(|it| doc.closest(it, ".inbox"))
+                .is_some_and(|it| !doc.has_class(it, "small") && doc.box_size(it).w > BOTH);
             hand(doc, move |n| goes_on(n, by, shows));
             return true;
         }
@@ -833,6 +1128,26 @@ pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
     let focused = doc.focused().filter(|it| !doc.matches(*it, ".inbox"));
     if !here(".centre") || focused.is_some_and(|it| doc.matches(it, "textarea, input")) {
         return false;
+    }
+    let arrow = matches!(ev.key, Some(Key::Left | Key::Right | Key::Up | Key::Down));
+    if arrow && set.is_none() && here(".panel-place.here") {
+        let (key, along) = (ev.key.unwrap(), ev.mods.alt);
+        let to = if along { None } else { panels::walks(doc, key) };
+        // Under the last of them the list goes on.
+        if along || to.is_some() || matches!(key, Key::Left | Key::Right) {
+            ev.prevent();
+            if let Some(here) = drawn(doc, ".panel-place.here").filter(|_| along) {
+                crate::moving::by_key(doc, here);
+            }
+            hand(doc, move |n| {
+                if along {
+                    return panels::takes_along(n, matches!(key, Key::Left | Key::Up));
+                }
+                to.into_iter().for_each(|to| change(n, |page, _| page.at = Some(to)));
+                n.later(|doc, _| panels::in_sight(doc));
+            });
+            return true;
+        }
     }
     if ev.mods.alt {
         let nth = if let Some(Key::Char(c @ '1'..='6')) = ev.key { c as usize - '1' as usize } else { return false };
@@ -859,7 +1174,11 @@ pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
         Some(it @ (Key::Enter | Key::Escape | Key::Up | Key::Down | Key::Left | Key::Right)) => it,
         Some(Key::Char(c @ ('1'..='9' | 'X'))) => Key::Char(c),
         Some(Key::Delete | Key::Backspace) if here("#take-all") && !elsewhere => Key::Char('e'),
+        Some(Key::Delete | Key::Backspace) if here(".knows.here") && !elsewhere => Key::Delete,
         Some(Key::Char('/')) if set.is_none() && (small || here(came::FIELD) || here("#find-made")) => Key::Char('/'),
+        Some(Key::Char(c)) if set.is_none() && here(".mail") && "crfa".contains(c.to_ascii_lowercase()) => {
+            Key::Char(c.to_ascii_lowercase())
+        }
         Some(Key::Char(c)) if small && "ag".contains(c.to_ascii_lowercase()) => Key::Char(c.to_ascii_lowercase()),
         Some(Key::Char(c)) if "jkezuxls".contains(c.to_ascii_lowercase()) => Key::Char(c.to_ascii_lowercase()),
         // Other letters are not for the box that is behind the settings.
@@ -869,7 +1188,11 @@ pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
     // A key that is held goes on through the list, but it does something only once: what comes next was not read yet.
     if !held || matches!(is, Key::Up | Key::Down | Key::Left | Key::Right | Key::Char('j' | 'k')) {
         let more = ev.mods.shift;
-        hand(doc, move |n| pressed(n, is, more));
+        let piece = focused.and_then(|it| library::piece_of(doc, it));
+        hand(doc, move |n| {
+            library::stands_at(n, piece);
+            pressed(n, is, more)
+        });
     }
     true
 }
@@ -879,11 +1202,15 @@ fn undoes_last(nova: &mut Nova) -> bool {
     let last = {
         let page = nova.see::<Mine>().0.borrow();
         let asks = page.through.undoes().filter(|_| page.asks_here());
-        let gone = page.gone.iter().rfind(|it| it.list == page.list).map(|it| it.until - UNDO);
+        let gone = page.gone.iter().rfind(|it| it.list == page.list).map(|it| it.at);
         // Elsewhere, as among the skills, the key is for what one sees there.
         let came = nova.desk.undoes_came().filter(|_| page.list == List::Inbox);
         came.max(asks).filter(|it| gone.is_none_or(|gone| gone <= *it))
     };
+    if let Some((_, id)) = letter::held(&nova.desk).filter(|it| last.is_none_or(|last| last <= it.0)) {
+        letter::takes_back(nova, id);
+        return true;
+    }
     last.into_iter().for_each(|at| undoes(nova, at));
     last.is_some()
 }
@@ -909,13 +1236,27 @@ fn undoes(nova: &mut Nova, at: Ms) {
     }
 }
 
+/// One panel of Memory is open, and nothing is looked for.
+fn on_panel(nova: &Nova) -> bool {
+    let page = nova.see::<Mine>().0.borrow();
+    page.list == List::Inbox && page.only == Some(Only::Memory) && page.panel.is_some() && page.find.trim().is_empty()
+}
+
 fn pressed(nova: &mut Nova, key: Key, more: bool) {
     if nova.see::<Mine>().0.borrow().mail && in_table(nova, key, more) {
+        return;
+    }
+    let walks = |nova: &Nova| nova.desk.over() != Over::Settings && nova.see::<Mine>().0.borrow().shows_library();
+    if walks(nova) && library::walks(nova, key) {
         return;
     }
     let takes_back = matches!(key, Key::Char('z' | 'u'));
     if takes_back && undoes_last(nova) {
         return;
+    }
+    let mail = nova.see::<Mine>().0.borrow().mail;
+    if mail && key == Key::Char('c') {
+        return letter::new(nova);
     }
     let (list, asks) = {
         let page = nova.see::<Mine>().0.borrow();
@@ -924,12 +1265,17 @@ fn pressed(nova: &mut Nova, key: Key, more: bool) {
         (page.list, page.asks_here() && !below)
     };
     match key {
+        // The older moments lie to the right.
+        Key::Left | Key::Right if on_panel(nova) => return moments::goes(nova, if key == Key::Left { -1 } else { 1 }),
         Key::Left | Key::Right => {
-            let Some(at) = SETTINGS.iter().position(|it| it.0 == list) else { return };
-            let to = at.saturating_add_signed(if key == Key::Left { -1 } else { 1 }).min(SETTINGS.len() - 1);
-            return open(nova, SETTINGS[to].0);
+            // The connections have a page of their own, and no key leads there by the way.
+            let all: Vec<_> = in_order(nova).into_iter().filter(|it| *it != List::Connected).collect();
+            let Some(at) = all.iter().position(|it| *it == list) else { return };
+            let to = at.saturating_add_signed(if key == Key::Left { -1 } else { 1 }).min(all.len() - 1);
+            return open(nova, all[to]);
         }
         // First what is marked, then the list that shows alone.
+        Key::Escape if on_panel(nova) => panels::closes(nova, true),
         Key::Escape => {
             let stops = {
                 let page = nova.see::<Mine>().0.borrow();
@@ -996,13 +1342,16 @@ fn pressed(nova: &mut Nova, key: Key, more: bool) {
             }
         }
         Key::Enter => enter(nova),
+        Key::Delete => change(nova, |page, d| {
+            if let Some(At::Sentence(id)) = page.at {
+                page.forget(d, id);
+            }
+        }),
         Key::Char('z' | 'u') => change(nova, |page, d| {
             if let Some(At::Done(id)) = page.at {
                 page.through.undo_decision(d, id);
             } else if let Some(id) = page.gone.iter().rfind(|it| it.list == list).map(|it| it.id) {
                 page.undo(d, id);
-            } else if list == List::Connected {
-                page.skills.brings_last(d, page.open);
             }
         }),
         Key::Char('e') => change(nova, |page, d| {
@@ -1031,6 +1380,10 @@ fn pressed(nova: &mut Nova, key: Key, more: bool) {
 }
 
 impl Page {
+    fn shows_library(&self) -> bool {
+        !self.mail && self.only == Some(Only::Library)
+    }
+
     /// Nothing is written any longer. A row that opened for that closes again.
     fn unwrite(&mut self) {
         if let Some(Field::Say(id)) = self.field.take() {
@@ -1057,6 +1410,14 @@ impl Page {
 
 /// A key for the table, where one line says enough. False: it is for what lies under it, or beside it.
 fn in_table(nova: &mut Nova, key: Key, more: bool) -> bool {
+    let did = does_in_table(nova, key, more);
+    if did && matches!(key, Key::Down | Key::Up | Key::Char('j' | 'k')) {
+        hint::by_key(nova);
+    }
+    did
+}
+
+fn does_in_table(nova: &mut Nova, key: Key, more: bool) -> bool {
     let (is, taken, reads) = {
         let page = nova.see::<Mine>().0.borrow();
         (page.here(), page.has_taken(), page.reading())
@@ -1096,8 +1457,18 @@ fn in_table(nova: &mut Nova, key: Key, more: bool) -> bool {
             beside::gives(nova, is);
             return true;
         }
-        (Key::Char('a'), Some(is)) => {
-            beside::answers(nova, is);
+        (Key::Char(c @ ('r' | 'a' | 'f')), Some(is)) => {
+            let small = beside::session(nova).is_some();
+            let how = match c {
+                'f' => Begins::Forward,
+                'a' if !small => Begins::All,
+                _ => Begins::Answer,
+            };
+            match letter::of_line(&nova.desk, is) {
+                of @ Some(_) => _ = letter::begins(nova, how, of),
+                None if small && c == 'a' => beside::answers(nova, is),
+                None => return false,
+            }
             return true;
         }
         // Its places stand only in the whole Inbox.
@@ -1149,27 +1520,82 @@ fn enter(nova: &mut Nova) {
     match at {
         None => {}
         Some(At::Same(key)) => table::unfolds(nova, key),
+        Some(At::Panel(key)) => panels::opens_at(nova, key),
+        Some(at @ At::Sentence(id)) if open != Some(at) => {
+            let waits = nova.desk.memory_of(id).is_some_and(|it| !it.counts());
+            memory::opens(nova, id, waits);
+        }
         Some(at) if open != Some(at) => change(nova, |page, _| page.toggle(at)),
         Some(at @ (At::Connected(_) | At::Plugin(_) | At::Skill(_) | At::Done(_) | At::Talk(_))) => {
             change(nova, |page, _| page.toggle(at))
         }
         Some(At::Agent(id)) => visit(nova, id, None),
+        // It has the keys itself.
+        Some(At::Letter(_)) => {}
         Some(At::Sentence(id)) => write(nova, Field::Sentence(id)),
         Some(At::Routine(id)) => write(nova, Field::Routine(id)),
         Some(At::Rule(id)) => write(nova, Field::Rule(id)),
     }
 }
 
-/// The settings with this list, over whatever is open.
+/// The page of the settings on which one presses for a newer Nova is in front.
+pub fn is_computers(nova: &Nova) -> bool {
+    nova.desk.over() == Over::Settings && nova.see::<Mine>().0.borrow().list == List::Computers
+}
+
+/// The settings with this list, over whatever is open. Where it lies in "General", that opens too. The connections are a
+/// page of their own, in a tab.
 pub fn open(nova: &mut Nova, list: List) {
+    if list == List::Connected {
+        // It is no sheet that lies over Nova's own talk, so that goes.
+        if nova.is_open(crate::reach::NAME) {
+            nova.shut();
+        }
+        if !connected::in_front(nova) {
+            nova.act(|d| d.go(View::Connections));
+        }
+        links(nova, |_, d| d.ask_server(nova_model::servers::AskServer::Plugins));
+        // Who came by key goes on by key there, and who writes meanwhile is not disturbed.
+        nova.later(|doc, _| {
+            let page = doc.query_all(".shop").ok().and_then(|all| all.first().copied());
+            if let Some(page) = page.filter(|_| doc.focused().is_none()) {
+                doc.focus(page);
+            }
+        });
+        // The person can have signed out there since, or the site did it.
+        return crate::pages::signed::look(nova);
+    }
+    if GENERAL.contains(&list) {
+        nova.act(|d| d.opens_general(true));
+    }
+    opens(nova, list);
+}
+
+/// What was just let in stays in sight, though nothing waits for the person there any more.
+fn shows_more(nova: &mut Nova) {
+    change(nova, |page, _| page.more = true);
+}
+
+/// Its first part shows. Folded again the page stays.
+fn general(nova: &mut Nova) {
+    if nova.desk.general_is_open() { nova.act(|d| d.opens_general(false)) } else { open(nova, List::Appearance) }
+}
+
+fn opens(nova: &mut Nova, list: List) {
     if nova.desk.over() != Over::Settings {
         nova.act(|d| d.run(nova_desk::Command::Settings));
     }
-    change(nova, |page, _| page.show(list));
-    if list == List::Connected {
-        nova.act(|d| d.ask_server(nova_model::servers::AskServer::Plugins));
-        // The person can have signed out there since, or the site did it.
-        crate::pages::signed::look(nova);
+    change(nova, |page, _| {
+        page.show(list);
+        page.seeks.clear();
+    });
+    // In a narrow window the row of the pages goes on sideways.
+    if let Some((_, name, _)) = SETTINGS.iter().find(|it| it.0 == list) {
+        nova.later(move |doc, _| {
+            if let Some(it) = doc.get_element_by_id(&format!("list-{name}")) {
+                doc.scroll_into_view(it, ScrollBlock::Nearest);
+            }
+        });
     }
 }
 
@@ -1184,21 +1610,31 @@ pub fn to(nova: &mut Nova, to: nova_desk::Where) {
         Where::Routines => itself::show(nova, None),
         Where::Changes => nova.desk.session_here().into_iter().for_each(|it| crate::changes::come(nova, it)),
         Where::Plan => nova.desk.session_here().into_iter().for_each(|it| crate::plans::open(nova, it)),
-        #[cfg(target_os = "macos")]
-        Where::Mac => open(nova, List::Mac),
-        #[cfg(not(target_os = "macos"))]
-        Where::Mac => open(nova, List::General),
+        Where::Mac => open(nova, List::Computers),
     }
 }
 
 /// The settings with this one in sight, and the keyboard on it.
 pub fn to_setting(nova: &mut Nova, key: &'static str) {
-    to_row(nova, format!(".settings-page #{key}, .settings-page [id^='{key}-'][aria-checked=true]"));
+    let (list, rare) = nova.desk.setting(key).map_or((List::Agents, true), |it| (page_of(it.sheet()), it.is_rare()));
+    to_row(nova, list, rare, format!(".settings-page #{key}, .settings-page [id^='{key}-'][aria-checked=true]"));
 }
 
-/// The same for whatever these words of a sheet name, and the first of it.
-pub fn to_row(nova: &mut Nova, one: String) {
-    open(nova, List::General);
+/// The page of the settings of the desk.
+fn page_of(sheet: nova_desk::settings::Sheet) -> List {
+    use nova_desk::settings::Sheet;
+    match sheet {
+        Sheet::Look => List::Appearance,
+        Sheet::Agents => List::Agents,
+        Sheet::Browser => List::Browser,
+        Sheet::Notifications => List::Notifications,
+    }
+}
+
+/// The same for whatever these words of a sheet name on this page, and the first of it. `rare`: it lies under "More".
+pub fn to_row(nova: &mut Nova, list: List, rare: bool, one: String) {
+    open(nova, list);
+    change(nova, |page, _| page.more |= rare);
     // The sheet comes with the next picture.
     nova.later(move |doc, _| {
         soon(doc, move |n| {
@@ -1223,7 +1659,7 @@ pub fn leads(nova: &mut Nova, on: Option<HostId>, words: &str) {
 pub fn shows(nova: &mut Nova, on: Option<HostId>, it: &DoHere) {
     let list = match it.place {
         _ if it.deed != Deed::Show => return,
-        Some(Place::Settings) => List::General,
+        Some(Place::Settings) => List::Appearance,
         Some(Place::Connections) => List::Connected,
         Some(Place::Keys) => List::Keys,
         Some(Place::Routines) => return itself::show(nova, None),
@@ -1234,10 +1670,11 @@ pub fn shows(nova: &mut Nova, on: Option<HostId>, it: &DoHere) {
     open(nova, list);
 }
 
-/// The gear and the plug in the foot: the settings come, or their connections, and with the same press again they go.
-pub fn come(nova: &mut Nova, plug: bool) {
-    let there = nova.desk.over() == Over::Settings && connected::in_front(nova) == plug;
-    if there { nova.shut() } else { open(nova, if plug { List::Connected } else { List::General }) }
+/// The gear in the foot: the settings come, and with the same press again they go.
+pub fn come(nova: &mut Nova) {
+    let there = nova.desk.over() == Over::Settings;
+    let first = if cards::first(nova) { List::SetUp } else { List::Appearance };
+    if there { nova.shut() } else { opens(nova, first) }
 }
 
 /// Memory or Library, when one of them is in front.
@@ -1266,6 +1703,7 @@ pub fn front(nova: &mut Nova) {
 /// Before each picture. When the settings closed, nothing is open or half written there any longer.
 pub fn turn(nova: &mut Nova) -> Option<f64> {
     beside::turn(nova);
+    attached::turn(nova);
     let now = crate::nova::now();
     let (list, only, flush) = {
         let page = nova.see::<Mine>().0.borrow();
@@ -1274,7 +1712,25 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     if flush || nova.desk.over() != Over::Settings && list != Page::rests(&nova.desk) {
         change(nova, |_, _| ());
     }
-    let rights = crate::over::rights::turn(nova, nova.desk.over() == Over::Settings && list == List::Mac);
+    let (seen, flush) = {
+        let page = nova.see::<Links>().0.borrow();
+        (page.seen, page.gone.iter().any(|it| it.until <= now))
+    };
+    let front = connected::shows(&nova.desk);
+    if flush || seen != front {
+        links(nova, |_, _| ());
+    }
+    if nova.see::<Links>().0.borrow().helps {
+        let next = shop::helps(nova);
+        links(nova, |page, _| (page.helps, page.next) = (false, next));
+    }
+    shop::holds(nova);
+    let rights = crate::over::rights::turn(
+        nova,
+        cfg!(target_os = "macos") && nova.desk.over() == Over::Settings && list == List::Computers,
+    );
+    let cards = cards::turn(nova);
+    nova.see::<Mine>().0.borrow_mut().begins_new = cards::first(nova);
     if (reach::sees_does(nova) && nova.desk.at_library()
         || only == Some(Only::Library) && nova.desk.front() == View::Control)
     {
@@ -1288,6 +1744,20 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         if nova.desk.find_due() {
             nova.act(Desk::find_again);
         }
+    }
+    // What one writes is kept wherever one goes meanwhile.
+    if nova.desk.writing_due().is_some_and(|at| at <= now) {
+        nova.act(Desk::writing_turn);
+    }
+    let writes = nova.desk.writing_due();
+    if only == Some(Only::Memory) && nova.desk.front() == View::Control && nova.desk.given_due() {
+        nova.act(Desk::ask_given);
+    }
+    if on_panel(nova) && nova.desk.front() == View::Control {
+        moments::asks(nova);
+    }
+    if only != Some(Only::Library) || nova.desk.front() != View::Control {
+        library::closes(nova);
     }
     // What came in is asked for while it shows.
     let mut came = None;
@@ -1304,26 +1774,41 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
             nova.act(Desk::look_at_came);
         }
         came = nova.desk.came_due().into_iter().chain(nova.desk.came().just.as_ref().map(|it| it.until)).min();
-    }
-    // The rows of the services say how much of them is in the Inbox, and the settings who sorts it.
-    if matches!(list, List::Connected | List::General) && nova.desk.over() == Over::Settings {
+    } else if nova.desk.has_letter_going() {
+        // Whoever pressed Send hears also elsewhere when it did not go.
         if nova.desk.came_due().is_some_and(|at| at <= now) {
             nova.act(Desk::look_at_came);
         }
         came = nova.desk.came_due();
     }
-    let came = came.map(|at| nova.clock + (at - now).max(0) as f64 / 1000.0);
+    // The rows of the services say how much of them is in the Inbox, and the settings who sorts it.
+    if front || list == List::Notifications && nova.desk.over() == Over::Settings {
+        if nova.desk.came_due().is_some_and(|at| at <= now) {
+            nova.act(Desk::look_at_came);
+        }
+        // Beside the Inbox in the same tab, what goes there at its time is the earlier one.
+        came = came.into_iter().chain(nova.desk.came_due()).min();
+    }
+    let came = came.into_iter().chain(writes).min().map(|at| nova.clock + (at - now).max(0) as f64 / 1000.0);
     let still = nova.see::<Mine>().0.borrow().own.turn();
     if still.is_some_and(|at| at <= nova.clock) {
         own::keeps(nova);
     }
     let next = connect::turn(nova).into_iter().chain(still.filter(|at| *at > nova.clock)).reduce(f64::min);
-    let gone = nova.see::<Mine>().0.borrow().gone.iter().filter(|it| it.what.is_drop()).map(|it| it.until).min();
+    let ends = |page: &Page| page.gone.iter().filter(|it| it.what.is_drop()).map(|it| it.until).min();
+    let gone = [ends(&nova.see::<Mine>().0.borrow()), ends(&nova.see::<Links>().0.borrow())];
+    let gone = gone.into_iter().flatten().min();
     next.into_iter()
         .chain(rights)
+        .chain(cards)
         .chain(came)
         .chain(gone.map(|at| nova.clock + (at - now).max(0) as f64 / 1000.0))
         .reduce(f64::min)
+}
+
+/// The settings lie over the window, and nothing over them.
+pub fn settings_on_top(doc: &Document) -> bool {
+    doc.top_layer().is_some_and(|it| settings_in(doc, it).is_some())
 }
 
 /// The settings under this node. They have the keyboard as long as no field of theirs has it.
@@ -1333,36 +1818,46 @@ fn settings_in(doc: &Document, at: NodeId) -> Option<NodeId> {
 
 /// Something of these pages changed, like how far a service is that one connects.
 pub fn changed(news: &News) -> bool {
-    news.own::<Mine>() || news.own::<itself::Opened>() || news.own::<beside::Small>() || news.own::<whole::Whole>()
+    news.own::<Mine>()
+        || news.own::<Links>()
+        || news.own::<itself::Opened>()
+        || news.own::<beside::Small>()
+        || news.own::<hint::Rests>()
+        || news.own::<whole::Whole>()
 }
 
 /// Something in the list Connected waits for a sign-in or a program.
 pub fn waits(nova: &Nova) -> bool {
-    nova.see::<Mine>().0.borrow().connected.waiting(&nova.desk).next().is_some()
+    nova.see::<Links>().0.borrow().connected.waiting(&nova.desk).next().is_some()
 }
 
 /// How far the program of GitHub is, for its row.
 pub fn gets(nova: &Nova) -> Gets {
-    nova.see::<Mine>().0.borrow().connected.gets.clone()
+    nova.see::<Links>().0.borrow().connected.gets.clone()
 }
 
 pub fn set_gets(nova: &mut Nova, it: Gets) {
-    change(nova, |page, _| page.connected.gets = it);
+    links(nova, |page, _| page.connected.gets = it);
 }
 
 /// The three groups in numbers, and what one press can give this computer. Nothing with one computer.
 pub fn sum(nova: &Nova) -> Option<Sum> {
-    nova.see::<Mine>().0.borrow().connected.sum(&nova.desk)
+    nova.see::<Links>().0.borrow().connected.sum(&nova.desk)
+}
+
+/// What one press can sign in to here, also with one computer.
+pub fn lacks(nova: &Nova) -> Vec<nova_desk::works::Lack> {
+    nova.see::<Links>().0.borrow().connected.lacks(&nova.desk)
 }
 
 fn lacks_github(nova: &Nova) -> bool {
-    nova.see::<Mine>().0.borrow().connected.lacks_github(&nova.desk)
+    nova.see::<Links>().0.borrow().connected.lacks_github(&nova.desk)
 }
 
 /// How far the sign-in to this agent is, for its row.
 pub fn signs(nova: &mut Nova, agent: &str, it: Option<Signs>) {
     if signs_of(nova, agent) != it {
-        change(nova, |page, _| match it {
+        links(nova, |page, _| match it {
             Some(it) => _ = page.connected.signs.insert(agent.into(), it),
             None => _ = page.connected.signs.remove(agent),
         });
@@ -1370,13 +1865,13 @@ pub fn signs(nova: &mut Nova, agent: &str, it: Option<Signs>) {
 }
 
 pub fn signs_of(nova: &Nova, agent: &str) -> Option<Signs> {
-    nova.see::<Mine>().0.borrow().connected.signs.get(agent).copied()
+    nova.see::<Links>().0.borrow().connected.signs.get(agent).copied()
 }
 
 /// Somebody signed in to it here: its row goes up while they watch, and says so for a moment.
 pub fn is_in(nova: &mut Nova, want: &Want) {
     let clock = nova.clock;
-    change(nova, |page, d| {
+    links(nova, |page, d| {
         page.connected.goes_up(d, want);
         page.rises.set(true);
         if let Want::Agent(name) = want {
@@ -1387,10 +1882,10 @@ pub fn is_in(nova: &mut Nova, want: &Want) {
 
 /// Why this agent did not come, for its row, until it is pressed again.
 pub fn set_failed(nova: &mut Nova, agent: &str, why: Option<String>) {
-    if why.is_none() && !nova.see::<Mine>().0.borrow().connected.failed.contains_key(agent) {
+    if why.is_none() && !nova.see::<Links>().0.borrow().connected.failed.contains_key(agent) {
         return;
     }
-    change(nova, |page, _| match why {
+    links(nova, |page, _| match why {
         Some(why) => _ = page.connected.failed.insert(agent.into(), why),
         None => _ = page.connected.failed.remove(agent),
     });
@@ -1400,9 +1895,9 @@ pub fn set_failed(nova: &mut Nova, agent: &str, why: Option<String>) {
 pub fn back(nova: &mut Nova) {
     // An agent is asked by a press, or while the sign-in that was begun here runs (`first::back`).
     let is = |it: &Row| !matches!(it, Row::Agent(_));
-    let rows: Vec<_> = nova.see::<Mine>().0.borrow().connected.waiting(&nova.desk).filter(is).collect();
+    let rows: Vec<_> = nova.see::<Links>().0.borrow().connected.waiting(&nova.desk).filter(is).collect();
     if !rows.is_empty() {
-        change(nova, |page, _| page.asks.extend(rows));
+        links(nova, |page, _| page.asks.extend(rows));
     }
 }
 
@@ -1413,10 +1908,19 @@ enum Is {
     /// The same beside a session, in either of its places.
     Small,
     Settings,
+    /// The page Connections, in a tab.
+    Connections,
     /// Beside Nova's talk where there is room, or `over` it.
     Nova {
         over: bool,
     },
+}
+
+impl Is {
+    /// Its page is looked at again.
+    fn looks(self, nova: &mut Nova) {
+        if self == Self::Connections { links(nova, |_, _| ()) } else { change(nova, |_, _| ()) }
+    }
 }
 
 pub struct Control {
@@ -1436,6 +1940,10 @@ pub struct Control {
 impl Control {
     pub fn settings(at: NodeId) -> Self {
         Self { at, is: Is::Settings, due: None, due_wall: None, lines: None, said: None, chosen: None }
+    }
+
+    pub fn connections(at: NodeId) -> Self {
+        Self { at, is: Is::Connections, due: None, due_wall: None, lines: None, said: None, chosen: None }
     }
 
     pub fn beside_nova(at: NodeId, over: bool) -> Self {
@@ -1486,9 +1994,11 @@ impl Area for Control {
             && !news.own::<crate::setup::Said>()
             && !news.own::<crate::devices::Devices>()
             && !news.own::<crate::pages::Web>()
+            && !news.own::<crate::pages::crossing::Crossing>()
             && !news.own::<crate::over::Asks>()
             && !news.own::<crate::first::round::Round>()
             && !news.own::<crate::over::rights::Page>()
+            && !(self.is == Is::Settings && (news.own::<cards::Cards>() || crate::first::changed(news)))
         {
             return;
         }
@@ -1504,21 +2014,26 @@ impl Area for Control {
             }
         }
         // They lie over it, and what is open is theirs.
-        if self.is == Is::Small && nova.desk.over() == Over::Settings {
+        if matches!(self.is, Is::Small | Is::Connections) && nova.desk.over() == Over::Settings {
             return;
         }
-        let page = &mut *nova.see::<Mine>().0.borrow_mut();
+        let its = if self.is == Is::Connections { &nova.see::<Links>().0 } else { &nova.see::<Mine>().0 };
+        let page = &mut *its.borrow_mut();
         self.due = page.turn(&nova.desk, nova.clock);
         self.due_wall = self.due.map(|at| nova.desk.now() + ((at - nova.clock).max(0.0) * 1000.0) as Ms);
-        if !page.asks.is_empty() || !page.drops.is_empty() || !page.skills.wants.is_empty() || page.left {
-            soon(doc, |n| change(n, |_, _| ()));
+        let waits =
+            page.left || page.emptied || page.writing.is_some() && page.field.is_none() || nova.desk.has_not_known();
+        if !page.asks.is_empty() || !page.drops.is_empty() || !page.skills.wants.is_empty() || waits {
+            let is = self.is;
+            soon(doc, move |n| is.looks(n));
         }
         let page = &*page;
         match self.is {
-            Is::Settings => {
-                let was = page.rises.take().then(|| places::stand(doc)).unwrap_or_default();
-                settings(doc, self.at, nova, page);
-                return places::rises(doc, &was);
+            Is::Settings => return settings(doc, self.at, nova, page),
+            Is::Connections => {
+                let was = page.rises.take().then(|| shop::stand(doc)).unwrap_or_default();
+                shop::draw(doc, self.at, nova, page);
+                return shop::rises(doc, &was);
             }
             Is::Nova { over: true } => {
                 itself::draw(doc, self.at, nova, page, true);
@@ -1533,11 +2048,12 @@ impl Area for Control {
         let d = &nova.desk;
         ui!(retain doc, self.at =>
             <div class="centre inbox" class:small={small} class:aside={small && !named} class:goes-back={page.goes_back(d)} tabindex="-1" role={named.then(|| "region".to_owned())} aria-label={named.then(|| "Inbox".to_owned())}
-                on:click={move |doc: &mut Document, _: &mut Event| if small { soon(doc, |n| n.later(beside::takes_keys)) }}>
+                on:click={move |doc: &mut Document, _: &mut Event| if small { soon(doc, |n| n.later(beside::takes_keys)) }}
+                on:pointerdown={move |doc: &mut Document, ev: &mut Event| if small { beside::by_mouse(doc, ev) }} on:swipe={move |doc: &mut Document, ev: &mut Event| if small { beside::by_fingers(doc, ev) }}>
                 if small { <div>{|doc: &mut Document, at| beside::head(doc, at, nova, page)}</div> } else { <div class="rail-side">{|doc: &mut Document, at| ways::draw(doc, at, nova, page)}</div> }
                 <div class="inbox-page">
                 if page.mail { <div class="inbox-all">{|doc: &mut Document, at| table::draw(doc, at, nova, page)}</div> } else {
-                    <div class="inbox-all centre-scroll scrolls soft-end" role="tabpanel" aria-label="Inbox">
+                    <div class="inbox-all centre-scroll scrolls soft-end" class:has-library={page.shows_library()} role="tabpanel" aria-label="Inbox">
                         <div class="centre-in">
                             if page.only == Some(Only::Memory) { <div>{|doc: &mut Document, at| itself::about(doc, at, nova, page)}</div> } else { <div>{|doc: &mut Document, at| library::draw(doc, at, nova, page)}</div> }
                         </div>
@@ -1545,13 +2061,19 @@ impl Area for Control {
                 }
                 </div>
                 <div class="inbox-bar">
+                    if d.writing().any(letter::is_going) { <div>{|doc: &mut Document, at| letter::goes(doc, at, nova)}</div> }
                     if d.came().just.is_some() { <div>{|doc: &mut Document, at| came::undo(doc, at, nova)}</div> }
                     if page.has_taken() { <div>{|doc: &mut Document, at| table::taken(doc, at, nova, page)}</div> }
                     if !page.picked.is_empty() { <div>{|doc: &mut Document, at| agents::chosen(doc, at, nova, page)}</div> }
                 </div>
+                if small { <div>{|doc: &mut Document, at| hint::draw(doc, at, nova, page)}</div> }
             </div>
         );
-        let list = if page.mail { ".mail-lines" } else { ".centre-list" };
+        let list = match page.only {
+            _ if page.mail => ".mail-lines",
+            Some(Only::Library) => ".piece-list",
+            _ => ".centre-list",
+        };
         self.lines = drawn_in(doc, self.at, list);
         let wide = self.chosen.map_or(0.0, |it| it.1);
         let on = drawn_in(doc, self.at, ".rail-one.on");
@@ -1568,6 +2090,7 @@ impl Area for Control {
     fn fit(&mut self, doc: &mut Document, nova: &Nova) {
         if self.is == Is::Small {
             beside::fit(doc, nova, self.at);
+            hint::fit(doc, nova, self.at);
         }
         if let Some((on, was)) = self.chosen.filter(|it| doc.is_attached(it.0)) {
             let wide = doc.closest(on, ".rail").map_or(0.0, |it| doc.box_size(it).w);
@@ -1576,7 +2099,19 @@ impl Area for Control {
                 doc.scroll_into_view(on, ScrollBlock::Nearest);
             }
         }
-        if matches!(self.is, Is::Inbox | Is::Small)
+        if self.is == Is::Connections {
+            skill_table::fit(doc, self.at, nova);
+            shop::fit(doc, nova);
+        }
+        if matches!(self.is, Is::Inbox) {
+            panels::fits(doc, self.at, &nova.see::<Mine>().0.borrow());
+        }
+        if matches!(self.is, Is::Inbox)
+            && let Some(list) = self.lines.filter(|list| doc.is_attached(*list))
+            && nova.see::<Mine>().0.borrow().shows_library()
+        {
+            library::fit(doc, list, nova, &nova.see::<Mine>().0.borrow());
+        } else if matches!(self.is, Is::Inbox | Is::Small)
             && let Some(list) = self.lines.filter(|list| doc.is_attached(*list) && doc.items_pending(*list))
         {
             let page = nova.see::<Mine>().0.borrow();
@@ -1588,45 +2123,107 @@ impl Area for Control {
         }
     }
 
+    /// By a key one goes away from a field that nobody left.
+    fn leaves(&mut self, doc: &mut Document, nova: &Nova) {
+        if nova.see::<Mine>().0.borrow().writing.is_some() {
+            soon(doc, |n| change(n, |page, _| page.unwrite()));
+        }
+    }
+
     fn beat(&mut self, doc: &mut Document, nova: &Nova) -> Option<f64> {
         if self.due.is_some_and(|at| nova.clock >= at) || self.due_wall.is_some_and(|at| nova.desk.now() >= at) {
             (self.due, self.due_wall) = (None, None);
-            soon(doc, |n| change(n, |_, _| ()));
+            let is = self.is;
+            soon(doc, move |n| is.looks(n));
         }
-        self.due
+        let card = if self.is == Is::Small { hint::beat(doc, nova) } else { None };
+        self.due.into_iter().chain(card).reduce(f64::min)
     }
+}
+
+/// The head stands still over the page, and in a low window it is a third of the sheet. The wheel moves the page also there.
+fn over_head(doc: &mut Document, ev: &mut Event) {
+    let page = doc
+        .closest(ev.target, ".set-page")
+        .and_then(|it| doc.query_all_in(it, ".centre-scroll").ok()?.first().copied());
+    let Some(page) = page.filter(|_| !ev.mods.primary && ev.delta.y != 0.0) else { return };
+    let at = doc.scroll_target(page).unwrap_or_else(|| doc.node(page).scroll);
+    let how = if ev.precise || crate::pace::at_once(doc) { ScrollBehavior::Instant } else { ScrollBehavior::Smooth };
+    doc.scroll_to(page, at.x, at.y + ev.delta.y, how);
+    ev.prevent();
+}
+
+/// What stands before its name.
+fn sign_of(list: List) -> Icon {
+    match list {
+        List::SetUp => Icon::Goal,
+        List::Appearance => Icon::Half,
+        List::Agents => Icon::Cell,
+        List::Browser => Icon::Globe,
+        List::Notifications => Icon::Bell,
+        List::Computers => crate::marks::computer(Default::default()),
+        List::Connected => Icon::Plug,
+        List::Keys => Icon::Keyboard,
+        List::Inbox | List::Nova => Icon::Settings,
+    }
+}
+
+/// The pages as they stand, also those that are folded. What is left to set up is on top, and when nothing is it can still be
+/// changed at the end.
+fn in_order(nova: &Nova) -> Vec<List> {
+    let left = cards::steps(nova).open() > 0;
+    let set_up = |is: bool| is.then_some(List::SetUp);
+    set_up(left).into_iter().chain(GENERAL).chain([List::Connected, List::Keys]).chain(set_up(!left)).collect()
 }
 
 /// Its lists at the left, and at the right the one that shows.
 fn settings(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) {
     let (now, _, name) = SETTINGS.iter().copied().find(|it| it.0 == page.list).unwrap_or(SETTINGS[0]);
     let comes = settings_in(doc, at).is_none();
-    let checking = now == List::Connected && nova_desk::connected::checking(&nova.desk);
+    let left = cards::steps(nova).open();
+    let seeks = !page.seeks.trim().is_empty();
+    let shows = |list: List| now == list && !seeks;
+    let ribbon = !seeks && matches!(now, List::Appearance | List::SetUp);
+    let far = cards::steps(nova).far();
+    let parts = nova.desk.general_is_open();
+    let mut lists = vec![];
+    for list in in_order(nova) {
+        if list == GENERAL[0] {
+            lists.push(None);
+        }
+        if parts || !GENERAL.contains(&list) {
+            lists.extend(SETTINGS.iter().chain([&CONNECTIONS]).copied().filter(|it| it.0 == list).map(Some));
+        }
+    }
     let node = ui!(retain doc, at =>
         <div class="centre set" tabindex="-1">
+            <div class="set-side">
+            {|doc: &mut Document, at| settings::finds(doc, at, page)}
             <div class="set-lists" role="tablist" aria-label="Settings" aria-orientation="vertical">
-                for (list, key, name) in SETTINGS.iter().copied(), key = key {
-                    <button id={format!("list-{key}")} class="row set-list" class:on={now == list} role="tab"
-                        aria-selected={(now == list).to_string()} on:click={press(move |n| open(n, list))}>{name}</button>
-                }
+                for it in lists, key = it.map_or("general", |it| it.1) { <div class="set-place">if let Some((list, key, name)) = it {
+                    if list == List::Connected {
+                        <button id="to-connections" class="row set-list" on:click={press(move |n| open(n, list))}><i:{sign_of(list)} class="set-mark"/><span class="set-list-name">{name}</span><i:arrow-right/></button>
+                    } else {
+                    <button id={format!("list-{key}")} class="row set-list" class:set-inside={GENERAL.contains(&list)} class:set-last={GENERAL.last() == Some(&list)} class:on={shows(list)} role="tab"
+                        aria-selected={shows(list).to_string()} on:click={press(move |n| open(n, list))}><i:{sign_of(list)} class="set-mark"/><span class="set-list-name">{name}</span>
+                        if list == List::SetUp && left > 0 { <span class="set-count digits">{left.to_string()}</span> }</button>
+                    }
+                } else {
+                    <button id="list-general" class="row set-list set-general" class:on={!parts && !seeks && GENERAL.contains(&now)} aria-expanded={parts.to_string()} on:click={press(general)}><i:{Icon::Settings} class="set-mark"/><span class="set-list-name">"General"</span><i:{Icon::ChevronDown12} class="caret"/></button>
+                }</div> }
+            </div>
             </div>
             <div class="set-page">
-                <div class="set-head"><h2>{name}</h2>
-                    if now == List::Connected {
-                        if page.connected.found() && !checking {
-                            <button id="copy-found" class="act bare need-quiet" on:click={press(connected::copies)}>"Copy results"</button>
-                        }
-                        if connected::could_check(&nova.desk, page) { <button id="check" class="act bare need-quiet" aria-busy={checking.to_string()} on:click={press(connected::checks)}>"Check everything"</button> }
-                    }
+                <div class="set-head" class:on-ribbon={ribbon} on:wheel={|doc: &mut Document, ev: &mut Event| over_head(doc, ev)}>if ribbon { <div class="ribbon" aria-hidden="true">{|doc: &mut Document, at| if now == List::SetUp { cards::grows(doc, at, Words::Head, far) } else { crate::ribbon::lies(doc, at, Words::Head) }}</div> }<h2>{if seeks { "Found" } else if now == List::SetUp && left == 0 && far.1 > 0 { "All set" } else { name }}</h2>
                     <button id="settings-close" class="icon" title="Close" aria-label="Close" on:click={press(Nova::shut)}><i:x/></button>
                 </div>
-                for list in [now], key = name {
+                for (list, name) in [if seeks { (None, "Found") } else { (Some(now), name) }], key = name {
                     <div class="centre-scroll scrolls" role="tabpanel" aria-label={name}>
                         <div class="centre-in">{|doc: &mut Document, at| match list {
-                            List::Connected => connected::draw(doc, at, nova, page),
-                            List::Keys => settings::keys(doc, at, nova),
-                            List::Mac => crate::over::rights::draw(doc, at, nova),
-                            _ => settings::general(doc, at, nova, page),
+                            None => settings::found(doc, at, nova, page),
+                            Some(List::Keys) => settings::keys(doc, at, nova),
+                            Some(List::SetUp) => cards::draw(doc, at, nova),
+                            Some(list) => settings::sheet(doc, at, nova, page, list),
                         }}</div>
                     </div>
                 }

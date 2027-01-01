@@ -216,9 +216,39 @@ pub const COMMAND_UNSEEN: &str = "Nova cannot see whether your command still run
 pub const NOT_LET: &str = "macOS has not allowed it yet. In System Settings, Privacy & Security, turn on ChatGPT Computer Use \
 under Accessibility and under Screen Recording.";
 
+/// The `result` of a command that looked for tests and found none.
+pub const NO_TESTS: &str = "no tests";
+
+/// What says that a command went well when it is over.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Proven {
+    /// How it ended, as its agent says it.
+    #[default]
+    Exit,
+    /// What it printed counts all its tests, and none of them failed.
+    Count,
+    /// Its agent says that it ended well, and what it printed speaks of an error.
+    Unsure,
+    /// Its agent says that it ended well, and what it printed counts in a way that Nova does not know.
+    Strange,
+    /// Nothing: its agent only says that it is over. Also for what a later Nova wrote.
+    #[serde(other)]
+    Nothing,
+}
+
+impl Proven {
+    pub fn is_exit(&self) -> bool {
+        *self == Self::Exit
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Call {
     pub tool: Tool,
+    /// What says that a command that is over went well.
+    #[serde(default, skip_serializing_if = "Proven::is_exit")]
+    pub proven: Proven,
     /// A path below the workspace folder, a command, an address or what was searched for.
     pub target: String,
     /// What a command is for, in the words of its agent. Empty: it did not say.
@@ -260,6 +290,9 @@ pub struct Call {
     /// Its program gave a command no more than a title, so nobody can find what it started by its words.
     #[serde(skip)]
     pub titled: bool,
+    /// It opened a browser within its agent's program, which stays open after it, or it closed that one.
+    #[serde(skip)]
+    pub holds: Option<bool>,
     /// The session of the helper that this call started, once it has said or done something.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub helper: Option<ThingId>,
@@ -273,6 +306,9 @@ pub struct Call {
     /// What it saw outside of Nova: a picture file on the host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<String>,
+    /// The skill that its agent called with this, by the name that its program uses. Only the engine gets it.
+    #[serde(skip)]
+    pub skill: String,
     /// The same as its program gave it, in base64. Only the engine gets it: it keeps the file.
     #[serde(skip)]
     pub saw: String,
@@ -309,8 +345,12 @@ impl Item {
     /// Of a step that is over only the last line of what it said, and a few of one that failed.
     pub fn cut(&mut self) {
         let Body::Call(it) = &mut self.body else { return };
-        // What a helper said begins its line.
-        if it.state == CallState::Running || it.tool == Tool::Agent || it.out.len() <= SHORT {
+        // What a helper said begins its line. Of a patch of several files only this says which they were.
+        if it.state == CallState::Running
+            || it.tool == Tool::Agent
+            || it.out.len() <= SHORT
+            || it.tool == Tool::Write && crate::proof::is_several(it)
+        {
             return;
         }
         let lines = if it.state == CallState::Done && !it.result.contains("failed") { 1 } else { SAYS };
@@ -486,6 +526,9 @@ pub enum Wants {
     Title,
     /// An agent has a plan and goes on when the person has read it. An older window takes it for `Leave`.
     Plan,
+    /// An agent wants sessions that other programs began. The first choice opens the list in the window with the `why` of the
+    /// question in the search, and is given when something came: `Act::Bring`. An older window takes it for `Leave`.
+    Sessions,
     /// Nobody asks this any more. An older engine did, before a browser or programs outside of Nova.
     Outside,
     /// Nova itself, or a program, waits for a yes. Also what an older engine wrote down without a word about it.
@@ -598,6 +641,17 @@ pub struct Ended {
     /// Which pages were read for it, and which could not be, as Nova wrote it down. An older window passes over it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read: Option<Box<crate::sources::Read>>,
+    /// When a file of code that it changed was last another one, by the clock of its folder: also a command writes some.
+    /// Nothing: none was, the folder is watched by nobody, or an engine from before 0.0.12 ended it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_at: Option<Ms>,
+    /// Whether Nova knows all that its commands changed. `false`: another agent worked in the same folder, or git did not say
+    /// it. Nothing: none ran, or an engine from before asked nobody.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<bool>,
+    /// What the same command measured before the first change and after the last one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub numbers: Vec<crate::proof::Measured>,
 }
 
 /// A server of this computer that shows pages, by its port: `localhost` and `127.0.0.1` are the same one.
@@ -615,6 +669,9 @@ pub struct Wrote {
     pub path: String,
     pub added: u32,
     pub removed: u32,
+    /// It was not there before that turn. One from an older version does not say.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub new: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

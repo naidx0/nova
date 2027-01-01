@@ -78,7 +78,7 @@ i svg {display:block;width:100%;height:100%}
 .gone {display:inline-flex;align-items:center;gap:7px;min-width:0;max-width:100%;vertical-align:bottom}
 .gone-is {position:relative;flex:none;display:block;width:14px;height:14px}
 .gone-is>.computer-is {display:block;opacity:.5}
-.gone-is::after {content:"";position:absolute;right:-4px;bottom:-1px;width:7px;height:7px;background:currentColor;mask:url(icons/away.svg) center/contain no-repeat}
+.gone-is:not(.silent)::after {content:"";position:absolute;right:-4px;bottom:-1px;width:7px;height:7px;background:currentColor;mask:url(icons/away.svg) center/contain no-repeat}
 #notice .gone {margin-right:8px;color:var(--ink)}
 small,#place,#note,#notice,#saving {font:var(--goes);color:var(--hint)}
 small {display:block}
@@ -127,6 +127,7 @@ header::after {content:"";position:absolute;z-index:1;inset:100% 0 auto;height:1
 .fold {display:flex;align-items:center;gap:6px;width:100%;height:44px;padding:4px 20px 0;border-radius:0}
 .fold>:last-child {margin-left:auto}
 .fold .calls {color:var(--call)}
+.fold .fails {color:var(--alert)}
 .arrow {width:10px;height:10px;transition:rotate 150ms var(--lands)}
 [aria-expanded=true]>.arrow {rotate:90deg}
 .more {min-height:44px;padding:0 20px;text-align:left;border-radius:0;font:var(--goes);color:var(--quiet)}
@@ -251,7 +252,7 @@ pre {font:13px/20px "Geist Mono",ui-monospace,Menlo,monospace;overflow:auto;over
 .rest>* {min-height:44px;padding:0 10px;font:var(--goes);line-height:44px;color:var(--quiet);text-decoration:none}
 .dots {width:44px;background:radial-gradient(circle,currentColor 1.5px,transparent 2px) center/6px 6px repeat-x content-box;padding:19px 13px;min-height:44px}
 /* An answer that waits for its computer would come too late. */
-#control[data-reach=Away] :is(.answers,.replies,.rest,.can) {pointer-events:none;opacity:.4}
+#control:not([data-reach=Here]) :is(.answers,.replies,.rest,.can),#sheet .goes[inert] {pointer-events:none;opacity:.4}
 .just {display:flex;align-items:center;gap:8px;height:48px;padding:0 20px;font:var(--goes);color:var(--hint)}
 .just>:first-child {flex:0 1 auto}
 .just .check {width:14px;height:14px;color:var(--quiet)}
@@ -282,6 +283,8 @@ pre {font:13px/20px "Geist Mono",ui-monospace,Menlo,monospace;overflow:auto;over
 article p {white-space:pre-wrap}
 .from {display:block;margin-bottom:2px;font:var(--goes);color:var(--quiet)}
 .you {width:fit-content;max-width:86%;margin-left:auto;padding:9px 16px;background:var(--chosen);border-radius:20px}
+/* It waits until the agent is done. */
+.you.waits {background:none;color:var(--quiet);outline:2px dotted var(--press);outline-offset:-2px}
 .long {max-height:150px;overflow:hidden;mask-image:linear-gradient(#000 60%,transparent)}
 .said>.more {display:block;padding:0;min-height:44px;margin:-6px 0 -12px;font:var(--goes);color:var(--quiet)}
 .under {display:flex;align-items:baseline;gap:0 16px;margin-top:-6px}
@@ -299,6 +302,10 @@ article p {white-space:pre-wrap}
 .answer li::marker {color:var(--hint)}
 .answer blockquote {padding-left:16px;color:var(--quiet)}
 .answer .goes {position:relative;padding-left:20px;color:var(--link);text-decoration:none;text-underline-offset:3px;cursor:pointer}
+/* The number of a page, as the agent wrote it: small, with room for a finger, and its line stays as high as any other. */
+.answer .cites {position:relative;top:-5px;font:500 11px/1 Geist,system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--quiet);text-decoration:none}
+.answer .cites+.cites {margin-left:4px}
+.answer .cites::after {content:"";position:absolute;inset:-14px -4px}
 .answer .goes::before {content:"";position:absolute;left:0;top:calc((1.3em - 16px)/2);width:16px;height:16px;background:currentColor;mask:url(icons/code.svg) center/contain no-repeat}
 .answer a.goes::before {mask-image:url(icons/page.svg)}
 .answer :is([data-kind=Document],[data-kind=PDF])::before {mask-image:url(icons/document.svg)}
@@ -323,6 +330,15 @@ table {width:max-content;min-width:100%;border-spacing:0;overflow-wrap:break-wor
 th {font:var(--goes);color:var(--quiet)}
 /* What was done: a line each, open to what came out. */
 .step>button,.changed {display:flex;align-items:center;gap:6px;width:100%;min-height:44px;text-align:left;border-radius:0;font:var(--name);font-weight:400;color:var(--quiet);white-space:nowrap}
+/* How many pages an answer was looked up on, and which: a line each. */
+.reads {margin-top:-4px;font:var(--name);font-weight:400}
+.reads :is(button,a,p,summary) {display:flex;align-items:center;gap:8px;width:100%;min-height:44px;color:var(--quiet);font:inherit;text-align:left;text-decoration:none;white-space:nowrap}
+.reads a {color:var(--ink)}
+.reads i {flex:none;width:16px;height:16px;color:var(--hint)}
+.reads small {flex:none;max-width:38%;color:var(--hint)}
+.reads summary {display:list-item;list-style:none;line-height:44px;color:var(--hint)}
+.reads summary::-webkit-details-marker {display:none}
+.reads details>small {display:block;max-width:none;white-space:normal;overflow-wrap:anywhere;line-height:24px}
 .step>button:active,.changed:active,.worked:active {background:none;color:var(--ink)}
 .step>button>:nth-child(2) {flex:0 1000 auto;color:var(--hint)}
 .step .came {flex:none;max-width:55%;margin-left:auto;color:var(--hint)}
@@ -357,9 +373,25 @@ pre :is(.where,.comes) {color:var(--hint)}
 .job.wrong .came {color:var(--alert)}
 .job>p {padding:0 0 9px;font:var(--goes);color:var(--hint)}
 #history>[data-inside]+[data-inside] {margin-top:0}
+/* The pictures of an answer: a row that one swipes, or two beside each other. */
+.shots {display:flex;gap:10px;margin-inline:-20px;padding-inline:20px;overflow:auto hidden;overscroll-behavior-x:contain;scrollbar-width:none}
+p+.shots {margin-top:8px}
+.shot {flex:none;display:flex;flex-direction:column;gap:6px;-webkit-tap-highlight-color:transparent}
+.shot>i {display:grid;place-items:center;width:auto;min-width:88px;height:180px;padding:0;border-radius:14px;overflow:hidden;background:var(--raised);font:var(--goes);color:var(--quiet);text-align:center}
+.shot:not(.seen)>i {width:240px;padding:0 16px}
+.shot img {display:block;height:180px;max-width:calc(100vw - 72px);object-fit:contain}
+.shot small {width:0;min-width:100%;color:var(--quiet)}
+.both>.shot {flex:1;min-width:0}
+.both>.shot>i {width:auto;min-width:0;height:auto;min-height:88px}
+.both .shot img {width:100%;height:auto;max-height:300px}
 /* What one allows is read to its end. */
 .whole,:is(.card,.question) pre {white-space:pre-wrap;overflow-wrap:anywhere}
-.worked {display:flex;align-items:center;gap:6px;min-height:44px;font:var(--goes);color:var(--quiet)}
+.worked {display:flex;align-items:center;gap:6px;width:100%;min-height:44px;font:var(--goes);text-align:left;color:var(--quiet)}
+.worked>.came {flex:none;margin-left:auto;color:var(--hint)}
+.worked .cross {rotate:45deg;color:var(--alert)}
+/* What it said before it began stands over it, and all of it is read. */
+.step.head>button {padding:10px 0;white-space:normal;color:var(--ink)}
+.step.head>button>.clip {overflow:visible;overflow-wrap:anywhere;white-space:normal;text-overflow:clip}
 #history>:is(.worked,.changed) {margin-block:4px -10px}
 .made {display:flex;align-items:center;gap:8px}
 .made>*,.ends>* {display:flex;align-items:center;font:var(--name);text-align:left;text-decoration:none;color:inherit}
@@ -407,6 +439,7 @@ footer::before {content:"";position:absolute;inset:-24px 0 100%;background:linea
 .now,.told {display:flex;align-items:center;gap:8px;font:var(--goes);color:var(--quiet)}
 .now {min-height:36px;padding:0 12px}
 .now .clip {color:var(--ink)}
+.now>.cell {flex:none;margin:0 1px}
 /* A command that runs, its Stop, and under it the last that it printed. */
 .runs {display:flex;align-items:center;gap:8px}
 .prints {max-height:264px;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -468,7 +501,7 @@ time {flex:none;white-space:nowrap;font-variant-numeric:tabular-nums}
 #names [data-sign=terminal] {mask-image:url(icons/terminal.svg)}
 #names [data-sign=library] {mask-image:url(icons/library.svg)}
 #names [data-sign=inbox] {mask-image:url(icons/email.svg)}
-#names [data-sign=memory] {mask-image:url(icons/memories.svg)}
+#names [data-sign=memory] {mask-image:url(icons/brain.svg)}
 #names [data-sign=plan] {mask-image:url(icons/checklist-sharp.svg)}
 #names [data-sign=helper] {mask-image:url(icons/group-outline-sharp.svg)}
 #names [data-sign=window] {mask-image:url(icons/monitor.svg)}
@@ -488,7 +521,7 @@ textarea::placeholder,input::placeholder {color:var(--hint);opacity:1}
 #model small {flex:none}
 .full {color:var(--alert)}
 #saving {padding:0 6px}
-#steer {min-height:44px;padding:0 12px;font:var(--name)}
+#later {min-height:44px;padding:0 12px;font:var(--name)}
 #send {flex:none;margin-left:auto;display:grid;place-items:center;width:44px;height:44px;padding:4px;border-radius:50%;background-clip:content-box}
 #send svg {fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 #send:active:enabled {background:var(--ink) content-box;opacity:.8}
@@ -545,7 +578,7 @@ p.changed small {flex-basis:100%}
 .sign {font:var(--goes)}
 .sign i {width:15px;height:15px}
 .sign i.cell {width:14px;height:14px}
-[data-state="at work"] .tells {display:flex;align-items:center;flex-wrap:wrap;column-gap:12px;font:var(--goes);color:var(--hint)}
+:is([data-state="at work"],[data-state="waits for its plan"]) .tells {display:flex;align-items:center;flex-wrap:wrap;column-gap:12px;font:var(--goes);color:var(--hint)}
 .tells>:first-child:not(.acts) {padding-block:3px;min-width:0;text-align:left}
 .tells>button:first-child:not(.acts) {padding:13px 6px;margin:-10px -6px;color:inherit}
 #plan [data-state^=waits] .tells:first-of-type>:first-child {color:var(--call)}

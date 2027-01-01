@@ -270,85 +270,144 @@ pub fn rests(doc: &mut Document) {
 
 type Holds = Rc<dyn Fn(&mut Nova, bool)>;
 
-/// What stands still because the pointer is over it. The kit does not say to what goes away under the pointer that it left,
-/// and over Remote Desktop the pointer goes elsewhere without a word: it lets go as well when nothing moved for a while.
+/// What stands still because the pointer is over it, or because the keys are in it. The kit does not say to what goes away under
+/// the pointer that it left, and over Remote Desktop the pointer goes elsewhere without a word: it lets go as well when nothing
+/// moved for a while. The keys let go in the same way.
 #[derive(Default)]
 struct Stands {
+    pointer: By,
+    keys: By,
+}
+
+#[derive(Default)]
+struct By {
     all: Vec<(NodeId, Holds)>,
-    /// When the pointer moved last over one of them, or was pressed there.
+    /// When the pointer moved last over one of them or was pressed there, and when the last key came.
     moved: f64,
     held: bool,
 }
 
+impl By {
+    fn holds(&self, at: NodeId) -> bool {
+        self.held && self.all.iter().any(|it| it.0 == at)
+    }
+}
+
+type Which = fn(&mut Stands) -> &mut By;
+const POINTER: Which = |it| &mut it.pointer;
+const KEYS: Which = |it| &mut it.keys;
+
 /// At the root: there are some.
 struct Standing;
 
-/// Nobody means to press what the pointer has lain on for so long without a movement.
+/// Nobody means to press what the pointer has lain on for so long without a movement, or goes on by key after so long.
 const LIES: f64 = 2.0;
 
 /// In `on:pointerenter`: this stands still from now on, until the pointer leaves it or lies still for a while.
 pub fn stands(doc: &mut Document, ev: &Event, holds: impl Fn(&mut Nova, bool) + 'static) {
-    let (root, at) = (doc.root(), ev.current);
+    begins(doc, ev.current, POINTER, holds);
+}
+
+/// In `on:keydown` and `on:focusin`: the same while the keys are in it.
+pub fn stands_by_key(doc: &mut Document, ev: &Event, holds: impl Fn(&mut Nova, bool) + 'static) {
+    begins(doc, ev.current, KEYS, holds);
+}
+
+fn begins(doc: &mut Document, at: NodeId, which: Which, holds: impl Fn(&mut Nova, bool) + 'static) {
+    let root = doc.root();
     doc.set_state(root, Standing);
     soon(doc, move |n| {
+        let clock = n.clock;
         let holds: Holds = Rc::new(holds);
-        n.quiet::<Stands>().all.retain(|it| it.0 != at);
-        n.quiet::<Stands>().all.push((at, Rc::clone(&holds)));
-        holds(n, true);
-        moves(n);
+        let by = which(n.quiet::<Stands>());
+        let had = by.holds(at);
+        by.all.retain(|it| it.0 != at);
+        by.all.push((at, Rc::clone(&holds)));
+        (by.moved, by.held) = (clock, true);
+        if !had {
+            holds(n, true);
+        }
     });
 }
 
 /// In `on:pointerleave` of the same.
 pub fn leaves(doc: &mut Document, ev: &Event) {
     let at = ev.current;
-    soon(doc, move |n| lets_go(n, |it| it != at));
+    soon(doc, move |n| lets_go(n, POINTER, |it| it != at));
 }
 
-fn lets_go(nova: &mut Nova, stay: impl Fn(NodeId) -> bool) {
-    let (stay, gone): (Vec<_>, Vec<_>) =
-        std::mem::take(&mut nova.quiet::<Stands>().all).into_iter().partition(|it| stay(it.0));
-    nova.quiet::<Stands>().all = stay;
-    gone.into_iter().for_each(|it| (it.1)(nova, false));
+/// In `on:focusout` of the same. From one line to the next they do not leave it.
+pub fn leaves_by_key(doc: &mut Document, ev: &Event) {
+    let at = ev.current;
+    doc.debounce(at, 0.0, move |doc| {
+        if doc.focused_within(at).is_none() {
+            soon(doc, move |n| lets_go(n, KEYS, |it| it != at));
+        }
+    });
+}
+
+fn lets_go(nova: &mut Nova, which: Which, stay: impl Fn(NodeId) -> bool) {
+    let by = which(nova.quiet::<Stands>());
+    let (stay, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut by.all).into_iter().partition(|it| stay(it.0));
+    by.all = stay;
+    frees(nova, gone);
+}
+
+/// What the other one still holds stays as it is.
+fn frees(nova: &mut Nova, gone: Vec<(NodeId, Holds)>) {
+    for (at, holds) in gone {
+        let it = nova.see::<Stands>();
+        if !it.pointer.holds(at) && !it.keys.holds(at) {
+            holds(nova, false);
+        }
+    }
 }
 
 /// The pointer does something over one of them.
 fn moves(nova: &mut Nova) {
     let clock = nova.clock;
-    let stands = nova.quiet::<Stands>();
-    stands.moved = clock;
-    if !stands.all.is_empty() && !std::mem::replace(&mut stands.held, true) {
-        let all = stands.all.clone();
+    let by = &mut nova.quiet::<Stands>().pointer;
+    by.moved = clock;
+    if !by.all.is_empty() && !std::mem::replace(&mut by.held, true) {
+        let all = by.all.clone();
         all.into_iter().for_each(|it| (it.1)(nova, true));
     }
 }
 
 /// After what changed is drawn.
 pub fn goes(doc: &mut Document, nova: &Nova) {
-    let gone: Vec<_> = nova.see::<Stands>().all.iter().map(|it| it.0).filter(|it| !doc.contains(*it)).collect();
+    let it = nova.see::<Stands>();
+    let all = || it.pointer.all.iter().chain(&it.keys.all).map(|it| it.0);
+    let gone: Vec<_> = all().filter(|it| !doc.contains(*it)).collect();
+    let none = all().next().is_none();
     if !gone.is_empty() {
-        soon(doc, move |n| lets_go(n, |it| !gone.contains(&it)));
+        soon(doc, move |n| [POINTER, KEYS].into_iter().for_each(|by| lets_go(n, by, |it| !gone.contains(&it))));
     }
-    if nova.see::<Stands>().all.is_empty() {
+    if none {
         doc.take_state::<Standing>(doc.root());
     }
 }
 
 /// Before each picture. When the next one is due.
 pub fn turn(nova: &mut Nova) -> Option<f64> {
+    let next = [POINTER, KEYS].map(|which| turns(nova, which));
+    next.into_iter().flatten().reduce(f64::min)
+}
+
+fn turns(nova: &mut Nova, which: Which) -> Option<f64> {
     let clock = nova.clock;
-    let stands = nova.quiet::<Stands>();
-    let until = stands.moved + LIES;
-    if stands.all.is_empty() || !stands.held {
-        stands.held = false;
+    let by = which(nova.quiet::<Stands>());
+    let until = by.moved + LIES;
+    if by.all.is_empty() || !by.held {
+        by.held = false;
         return None;
     }
     if clock < until {
         return Some(until);
     }
-    stands.held = false;
-    let all = stands.all.clone();
-    all.into_iter().for_each(|it| (it.1)(nova, false));
+    by.held = false;
+    let all = by.all.clone();
+    frees(nova, all);
     None
 }
 
@@ -392,6 +451,7 @@ pub fn listen(doc: &mut Document) {
         let presses = ev.clicks;
         soon(doc, move |n| {
             (n.pressed, n.down, n.presses, n.again) = (n.clock, n.clock, presses, again);
+            n.hand = crate::nova::now();
             n.act(nova_desk::Desk::somebody_is_here);
             moves(n);
         });
@@ -428,7 +488,7 @@ pub fn listen(doc: &mut Document) {
     });
     doc.on_capture_event(root, EventKind::KeyDown, |doc, ev| {
         soon(doc, |n| {
-            (n.presses, n.typed) = (1, n.clock);
+            (n.presses, n.typed, n.hand) = (1, n.clock, crate::nova::now());
             n.act(nova_desk::Desk::somebody_is_here);
         });
         let root = doc.root();
@@ -446,10 +506,12 @@ pub fn listen(doc: &mut Document) {
         }
     });
     // What is spoken or put together from several keys comes without one.
-    doc.on_capture_event(root, EventKind::Input, |doc, _| soon(doc, |n| n.typed = n.clock));
+    doc.on_capture_event(root, EventKind::Input, |doc, _| {
+        soon(doc, |n| (n.typed, n.hand) = (n.clock, crate::nova::now()))
+    });
     doc.on_capture_event(root, EventKind::PointerUp, |doc, ev| {
         let root = doc.root();
-        soon(doc, |n| n.pressed = n.clock);
+        soon(doc, |n| (n.pressed, n.hand) = (n.clock, crate::nova::now()));
         if ev.button == PointerButton::Auxiliary
             && let Some(Middle(Some(it))) = doc.take_state::<Middle>(root)
             && doc.hit_test(ev.x, ev.y).and_then(|at| doc.closest(at, TARGET)) == Some(it)
@@ -855,15 +917,16 @@ mod tests {
         assert!(menu(&mut s, 0.0));
     }
 
-    /// The sign in the round button changes when the agent begins. What the pointer went down on is gone then.
+    /// The pointer goes down on it before the agent gave a sign, and up when it is at work.
     #[test]
-    fn stop_is_pressed_though_its_sign_changes_under_the_pointer() {
+    fn stop_is_pressed_also_when_the_agent_begins_under_the_pointer() {
         let mut s = Screen::new();
         s.say("sleep 900\nsay Hello\nsleep 60000");
-        s.until("it was sent", |s| !s.all(".send .send-ring").is_empty());
-        let ring = s.one(".send .send-ring");
-        let at = down(&mut s, ring);
-        s.until("the agent begins", |s| !s.all(".send.stops").is_empty());
+        let button = |s: &Screen| s.window.nova.here().map(|it| s.window.nova.desk.button(it));
+        s.until("it was sent", |s| button(s) == Some(nova_desk::Round::Waits));
+        let square = s.one(".send .ico");
+        let at = down(&mut s, square);
+        s.until("the agent begins", |s| button(s) == Some(nova_desk::Round::Stop));
         assert!(!s.window.nova.desk.running().is_empty());
         up(&mut s, at);
         s.until("it stops", |s| s.window.nova.desk.running().is_empty());

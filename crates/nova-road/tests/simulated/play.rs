@@ -19,6 +19,11 @@ const TYPE: &str = "type 64";
 const AWAY: &str = "the new name";
 const LAST: &str = "the other window was here";
 const PART: &str = "type 48\nsleep 9999";
+/// What Nova tells the agent when its engine ended in the middle of an answer and is there again.
+const ON: &str = "Nova ended in the middle of this, and it goes on.\n\
+    Look what is done already before you do any of it again. Do nothing a second time, and go on.";
+/// What the pretend agent answers to that.
+const WENT_ON: &str = "I went on";
 
 // Each day runs on one thread. Keep just the operation name, never the day or its contents.
 thread_local! {
@@ -29,9 +34,9 @@ pub fn step() -> &'static str {
     STEP.get()
 }
 
-type Engine = JoinHandle<std::result::Result<(), String>>;
+pub type Engine = JoinHandle<std::result::Result<(), String>>;
 
-fn start(dir: &Path, devices: &Devices) -> Engine {
+pub fn start(dir: &Path, devices: &Devices) -> Engine {
     let options = Options {
         folder: dir.into(),
         name: "score".into(),
@@ -44,7 +49,7 @@ fn start(dir: &Path, devices: &Devices) -> Engine {
     tokio::spawn(nova_host::run_with_door(options, Some(Box::new(devices.host.door()))))
 }
 
-async fn kill(task: Engine) {
+pub async fn kill(task: Engine) {
     task.abort();
     let _ = task.await;
     yield_now().await;
@@ -56,7 +61,7 @@ async fn local(dir: &Path) -> Result<Window> {
     Ok(window)
 }
 
-fn check_log(dir: &Path, scripts: &[&str]) -> Result<()> {
+pub fn check_log(dir: &Path, scripts: &[&str]) -> Result<()> {
     let log = std::fs::read_to_string(dir.join("pretend.log")).map_err(|_| Gate::Lost)?;
     let lines: Vec<_> = log.lines().filter_map(|l| l.strip_prefix("say ")).collect();
     if lines.len() > scripts.len() {
@@ -222,19 +227,33 @@ pub async fn play(seed: u64, day: Day) -> Result<()> {
     STEP.set("deliver the pending act");
     tokio::try_join!(here.until(|w| w.has(thing, LAST)), far.until(|w| w.has(thing, LAST)))?;
 
+    let cut = seed % 4 == 1;
     let mut acts = vec![initial.as_str(), TYPE];
-    if seed % 4 == 1 {
-        acts.push(PART);
+    if cut {
+        // It goes on by itself, once, and before all that is said afterwards.
+        acts.extend([PART, ON]);
     }
     acts.extend([made.as_str(), last.as_str()]);
     STEP.set("check acts and transcripts");
     check_log(dir, &acts)?;
-    let a = here.view(thing);
+    let mut a = here.view(thing);
     let b = far.view(thing);
-    if a.len() != acts.len() * 2 || a.len() != b.len() {
+    if a != b {
+        return Err(if a.len() == b.len() { Gate::Order } else { Gate::Lost });
+    }
+    // Nobody said that it goes on, so it stands there as an answer behind the one that was cut off.
+    if cut {
+        acts.retain(|act| *act != ON);
+        let at = acts.iter().position(|act| *act == PART).map_or(0, |at| at * 2 + 2);
+        if a.get(at) != Some(&(false, WENT_ON.into())) {
+            return Err(Gate::Lost);
+        }
+        a.remove(at);
+    }
+    if a.len() != acts.len() * 2 {
         return Err(Gate::Lost);
     }
-    if a != b || !a.iter().step_by(2).zip(acts).all(|((user, text), act)| *user && text == act) {
+    if !a.chunks(2).zip(acts).all(|it| matches!(it, ([(true, text), (false, _)], act) if text == act)) {
         return Err(Gate::Order);
     }
     if net.count().readable {

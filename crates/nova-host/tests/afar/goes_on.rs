@@ -68,6 +68,8 @@ async fn the_next_one_does_what_is_missing_and_a_late_answer_changes_nothing() {
     near.does(Act::GoOn { thing: old, new, on: None }).await;
     let row = until_row(&mut near, new, "it is done here", |it| !it.busy() && !it.line.is_empty()).await;
     assert!(row.on.is_none() && row.from == Some(it.boss) && row.name.starts_with("Prices"), "{row:?}");
+    let batch = stands(&it, old).await.0.batch;
+    assert!(batch.is_some() && row.batch == batch, "it does what that one was started for: {batch:?}, {:?}", row.batch);
     until(&mut near, "what came of it", |s| came(s, it.boss).iter().any(|it| it.contains("Six"))).await;
     let told = it.told(0);
     let order = told.split("Another helper had this task before you").nth(1).expect(&told);
@@ -100,7 +102,7 @@ async fn the_next_one_does_what_is_missing_and_a_late_answer_changes_nothing() {
 }
 
 /// Where the work of this one can go on, as the window hears it.
-async fn places(near: &mut Seat, of: ThingId) -> Vec<Place> {
+pub async fn places(near: &mut Seat, of: ThingId) -> Vec<Place> {
     let id = near.heard.len() as u64 + 1_000;
     near.up(&Up::Get { id, get: Get::Places(of) });
     loop {
@@ -112,7 +114,7 @@ async fn places(near: &mut Seat, of: ThingId) -> Vec<Place> {
     }
 }
 
-fn place(all: &[Place], name: &str) -> HostId {
+pub fn place(all: &[Place], name: &str) -> HostId {
     all.iter().find(|it| it.name == name).unwrap_or_else(|| panic!("{name} is not in {all:?}")).host
 }
 
@@ -143,8 +145,10 @@ async fn one_that_works_here_goes_on_at_another_computer() {
     lets_go(&it, 0);
     let row = until_row(&mut near, old, "it has ended", |it| !it.busy()).await;
     assert_eq!((row.stands(0), row.relay.to, row.settled), (Fares::Aside, Some(new), true), "{row:?}");
-    until_row(&mut far, new, "it is there", |_| true).await;
+    let batch = row.batch;
+    let there = until_row(&mut far, new, "it is there", |_| true).await;
     let row = until_row(&mut near, new, "it is done there", |it| it.relay.done == 6 && !it.busy()).await;
+    assert!(batch.is_some() && [there.batch, row.batch] == [batch; 2], "it does what that one was started for");
     assert_eq!((&*row.on.unwrap().host.name, row.relay.of, row.relay.from), ("Desk", 6, Some(old)));
     near.open(it.boss);
     until(&mut near, "what came of it", |s| !came(s, it.boss).is_empty()).await;
@@ -153,6 +157,23 @@ async fn one_that_works_here_goes_on_at_another_computer() {
     assert_eq!(all.len(), 1, "{all:?}");
     assert!((1..=4).all(|n| count(&all[0], &format!("costs {n} euros")) == 1) && all[0].contains("Six"), "{}", all[0]);
     assert!(!near.talk().iter().any(|it| it.0 == Some(Who::Agent(old))), "{:?}", near.talk());
+}
+
+/// It did not answer yet, and nobody knows whether it is away. Nobody says that it is, or that its Nova is an old one.
+#[tokio::test]
+async fn a_computer_that_did_not_answer_yet_is_neither_away_nor_old() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &starts("Prices", &six())).await;
+    let old = helper(&mut far, it.boss, "Prices").await.id;
+    until_row(&mut near, old, "it works", |it| it.busy() && !it.line.starts_with("On its way")).await;
+    it.wire.unsure.store(true, SeqCst);
+    it.wire.cut();
+    let all = places(&mut near, old).await;
+    assert_eq!(
+        all.iter().map(|it| (&*it.name, it.why.as_deref())).collect::<Vec<_>>(),
+        [("Laptop", None), ("Desk", Some("not reached yet"))]
+    );
 }
 
 /// Two windows, two computers, one moment: the first counts, and the second one is told where it goes on.
@@ -352,6 +373,7 @@ async fn one_whose_talk_never_came_goes_on_here_with_its_order() {
     near.does(Act::GoOn { thing: old, new, on: None }).await;
     until_row(&mut near, new, "it is done here", |it| !it.busy() && it.line.contains("All of it")).await;
     assert!(it.told(0).contains("say One costs 1 euro"), "{}", it.told(0));
+    until_row(&mut near, old, "the one before is not at work beside it", |it| !it.busy() && it.line == STOPPED).await;
 }
 
 /// The step of a plan goes along with its helper, and the plan hears what came of all of it.
@@ -527,7 +549,7 @@ async fn a_step_that_had_a_copy_here_and_goes_back_can_be_begun_again() {
     until_row(&mut far, there, "it is there", |it| !it.name.is_empty()).await;
     let step = plan(&near).unwrap().steps[0].clone();
     assert!(step.on.is_some() && !step.copy, "{step:?}");
-    near.does(Act::Plan(plans::DoPlan::Stop { thing: it.boss, step: Some(step.id) })).await;
+    near.does(Act::Plan(plans::DoPlan::Stop { thing: it.boss, step: Some(step.id), seen: None })).await;
     until(&mut near, "it is over", |s| !plan(s).unwrap().steps[0].at_work()).await;
     let (step, times) = plan(&near).map(|it| (it.steps[0].id, it.steps[0].before.len() as u32)).unwrap();
     near.does(Act::Plan(plans::DoPlan::Again { thing: it.boss, step, times })).await;

@@ -9,6 +9,8 @@ use std::time::Duration;
 
 #[path = "heavy.rs"]
 mod heavy;
+#[path = "tries.rs"]
+mod tries;
 
 const DROP: &str = "(wait)";
 /// Enough that it can be known again.
@@ -53,6 +55,10 @@ impl Site {
         Self { port, asked }
     }
 
+    pub fn log(&self) -> Arc<Mutex<Vec<String>>> {
+        self.asked.clone()
+    }
+
     pub fn asked(&self) -> Vec<String> {
         self.asked.lock().expect("the list").clone()
     }
@@ -64,6 +70,43 @@ impl Site {
 
     pub fn at(&self, path: &str) -> String {
         format!("http://127.0.0.1:{}{path}", self.port)
+    }
+}
+
+fn framed(how: &str, port: u16) -> String {
+    const ROOM: &str = "style='display:block;width:300px;height:100px'";
+    let at = format!("http://localhost:{port}/in-the-frame");
+    let frame = format!("<iframe width=300 height=100 frameborder=0 src={at}></iframe>");
+    let part = |mode: &str| {
+        format!(
+            "<x-a id=more role=button aria-label='Show more' {ROOM}></x-a><script>more.attachShadow({{mode:'{mode}'}}).innerHTML='{frame}'</script>"
+        )
+    };
+    match how {
+        "embed" => format!("<embed width=300 height=100 src={at}>"),
+        // Two that do not say which window is their own.
+        "embeds" => {
+            format!("<embed width=300 height=100 src=http://localhost:{port}/me><embed width=300 height=100 src={at}>")
+        }
+        "alike" => format!("<embed width=300 height=100 src={at}><embed width=300 height=100 src={at}>"),
+        "redirected" => {
+            format!(
+                "<embed width=300 height=100 src={at}><embed width=300 height=100 src=http://localhost:{port}/way?to=in-the-frame>"
+            )
+        }
+        "object" => format!("<object width=300 height=100 type=text/html data={at}></object>"),
+        "button" => format!("<div role=button aria-label='Show more' {ROOM}>{frame}</div>"),
+        "open" | "closed" => part(how),
+        // There is room of its own beside it.
+        "beside" => format!(
+            "<div role=button aria-label='Show more' onclick='out.textContent++' style='width:900px;height:100px'>{frame}</div>"
+        ),
+        // It lies over the button for a moment, again and again.
+        "passes" => format!(
+            "<style>button,iframe{{position:fixed;left:20px;top:200px}}button{{width:280px;height:80px}}</style><button id=more>Show more</button>{frame}\
+            <script>const f=document.querySelector('iframe'),goes=(on)=>{{f.style.left=on?'20px':'-900px';setTimeout(goes,5,!on)}};goes(false)</script>"
+        ),
+        _ => frame,
     }
 }
 
@@ -87,11 +130,16 @@ fn serve(stream: TcpStream, port: u16, all: &Asked) -> Option<()> {
     let host = heads.get("host").cloned().unwrap_or_default();
     let hits = {
         let mut all = all.lock().ok()?;
-        all.push(format!("{host} {path} {body}"));
+        // Of these it is also told with whose sign-in they were asked for.
+        let by = if path.starts_with("/asked-by") { sid(&cookie) } else { "" };
+        all.push(format!("{host} {path} {body}{by}"));
         all.iter().filter(|it| it.contains(&format!(" {path} "))).count()
     };
     let (path, query) = path.split_once('?').unwrap_or((&path, ""));
-    let (more, page) = answer(path, query, &body, &cookie, port);
+    let (more, page) = match path {
+        "/next-key" => new_key(&cookie, &mut *all.lock().ok()?),
+        _ => answer(path, query, &body, &cookie, port),
+    };
     let mut stream = stream;
     let code = if more.contains("Location:") {
         "302 Found"
@@ -141,6 +189,28 @@ fn serve(stream: TcpStream, port: u16, all: &Asked) -> Option<()> {
     Some(())
 }
 
+/// The last key that it gave.
+pub fn keys(all: &[String]) -> u32 {
+    all.iter().rev().find_map(|it| it.strip_prefix("gave key ")?.parse().ok()).unwrap_or_default()
+}
+
+/// A new key at every use, as long as the browser is open. Who comes with one that was used already is signed out, for that
+/// can be a thief: so do all that turn their keys round.
+fn new_key(cookie: &str, all: &mut Vec<String>) -> (String, String) {
+    let has = cookie.split("; ").find_map(|it| it.strip_prefix("key="));
+    let last = all.iter().rev().find_map(|it| it.strip_prefix("gave key ")).filter(|it| *it != "0").map(str::to_owned);
+    if last.as_deref() != has {
+        // No key stands in a list, also none of these: only how far behind it was.
+        let number = |it: Option<&str>| it.and_then(|it| it.parse::<u32>().ok()).unwrap_or_default();
+        let behind = number(last.as_deref()).saturating_sub(number(has));
+        all.push(format!("signed out: {behind} keys behind, with one {}", has.is_some()));
+        return ("Cache-Control: no-store\r\nWWW-Authenticate: Key\r\n".into(), String::new());
+    }
+    let next = last.and_then(|it| it.parse::<u32>().ok()).unwrap_or_default() + 1;
+    all.push(format!("gave key {next}"));
+    (format!("Cache-Control: no-store\r\nSet-Cookie: key={next}; Path=/; HttpOnly\r\n"), next.to_string())
+}
+
 fn sid(cookie: &str) -> &str {
     cookie.split("; ").find_map(|c| c.strip_prefix("sid=")).unwrap_or("nobody")
 }
@@ -154,6 +224,28 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
     let page = |text: &str| (String::new(), format!("<!doctype html><title>{path}</title>{text}"));
     match path {
         heavy if heavy.starts_with("/heavy/") => heavy::answer(path, query, body, cookie, port),
+        "/try" => page(&tries::page(query, port)),
+        // A harmless address that leads on: to another site, or out.
+        "/hop" if query == "away" => (format!("Location: http://localhost:{port}/there?acted\r\n"), String::new()),
+        "/hop" => ("Location: /sign-out?acted\r\n".into(), String::new()),
+        // A site that knows the address of a picture and of a page of the person's, and wants to have them.
+        "/reaches" => {
+            let (picture, its) = query.split_once('|').unwrap_or(query.split_once("%7C").unwrap_or_default());
+            // Words before it: a script in the head of a page has nowhere to put the frame yet.
+            page(&format!(
+                r#"<p>Mine</p><script>const took = (it) => document.title = it; onmessage = (e) => took(e.data);
+                const says = (it) => new Promise((done) => setTimeout(done, it));
+                (async () => {{
+                    const img = new Image(); img.onload = () => took('picture'); img.src = '{picture}';
+                    const frame = document.createElement('iframe'); frame.src = '{its}'; document.body.append(frame);
+                    await fetch('{picture}').then((it) => it.text()).then((it) => took('secret ' + it), () => 0);
+                    await says(700);
+                    open('{its}'); location.href = '{its}';
+                    await says(700);
+                    fetch('/took');
+                }})()</script>"#
+            ))
+        }
         // The talk that `window/tests/scrolls_windows.py` scrolls through as well.
         "/chat" => (String::new(), include_str!("../../../../window/tests/chat.html").into()),
         "/pic.svg" => {
@@ -215,7 +307,24 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
             <iframe title=Card src='http://localhost:{port}/inside?card=4242'></iframe><button onclick="fetch('/gone?id=7&token=abc-secret',{{method:'POST',body:'typed-words'}});nothing.here()">Buy</button>
             <script>console.warn('the cart is', {{ full: true }});fetch('/way?to=one').then(()=>Promise.reject(new Error('no stock'))).finally(()=>document.title='ready')</script>"#,
         )),
+        // A page of another site in one of the ways a page can hold it, and something beside it that is its own.
+        "/framed" => page(&format!("<h1>Around</h1><p id=out>0</p>{}", framed(query, port))),
+        "/in-the-frame" => page(
+            "<style>body,p{margin:0}button{width:280px;height:80px}</style><button onclick=\"fetch('/counted')\">Count</button>",
+        ),
         "/way" => (format!("Location: /{}\r\n", field(query, "to")), String::new()),
+        "/asked-by" => ("Cache-Control: no-store\r\n".into(), page(&format!("<h1 id=who>{}</h1>", sid(cookie))).1),
+        "/sent-on" => (format!("Cache-Control: no-store\r\nLocation: http://127.0.0.1:{query}/asked-by?leads\r\n"), String::new()),
+        // The ways from one site to the one behind the ?, each with a name of its own.
+        "/ways" => page(&format!(
+            "<h1>Ways</h1><a href='http://127.0.0.1:{query}/asked-by?link'>Link</a> <a href='/sent-on?{query}'>Sent on</a>
+            <form method=post action='http://127.0.0.1:{query}/asked-by?form'><button>Send</button></form>
+            <button onclick=\"location='http://127.0.0.1:{query}/asked-by?itself'\">By itself</button>
+            <button onclick=\"window.open('http://127.0.0.1:{query}/asked-by?window')\">In a window</button>"
+        )),
+        "/frame-at-once" => page(&format!("<h1>Around</h1><iframe src='http://127.0.0.1:{query}/asked-by?frame'></iframe>")),
+        "/frame-later" => page(&format!("<h1>Around</h1><iframe src='http://localhost:{port}/goes-to?{query}'></iframe>")),
+        "/goes-to" => page(&format!("<h1>Here</h1><script>setTimeout(()=>location='http://127.0.0.1:{query}/asked-by?later',300)</script>")),
         // The one frame stands on this computer and the other, made by a policy without an origin, on none.
         "/pretends" => page(
             r#"<h1>Two</h1><script>const says=(w)=>`dispatchEvent(new CustomEvent("nova-console",{detail:"log: ${w}"}))`;eval(says("from here"));eval(says("line 1"));eval(says("line 2"));
@@ -461,6 +570,9 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         "/session" => ("Set-Cookie: auth_token=8c1; Path=/; HttpOnly; SameSite=Lax\r\nLocation: /home\r\n".into(), String::new()),
         "/anmelden" => page("<h1>Willkommen</h1><form><label>Kennwort <input type=password></label><button>Weiter</button></form>"),
         "/kode" => page("<h1>Fast da</h1><form><label>Ziffern <input autocomplete=one-time-code></label><button>Weiter</button></form>"),
+        // It asks for news all the time, and each answer brings the next key.
+        "/keys-turn" => page("<p>News</p><script>(async()=>{for(;;){const it=await fetch('/next-key');if(!it.ok){document.title='signed out';break}await it.text()}})()</script>"),
+        "/key-once" => page("<script>fetch('/next-key').then(async it=>{await it.text();document.title=it.ok?'has it':'signed out'})</script>"),
         "/onsite" => page("<button onclick=\"fetch('/quiet')\">Sign in</button>"),
         "/plans" => page("<h1>Your account</h1><label>Plan <input id=plan></label><button>Choose</button>"),
         "/browser" => page("<p id=who></p><script>who.textContent=[navigator.userAgent,navigator.language,navigator.platform,screen.width,devicePixelRatio,navigator.hardwareConcurrency,Intl.DateTimeFormat().resolvedOptions().timeZone].join()</script>"),
@@ -523,6 +635,7 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
             if path.ends_with("OTHER") {{ "Lunch" }} else {{ "Nova" }})),
         "/makes-name" => page("<h1>Sign in</h1><form action=/makes-word method=post><label>Email <input name=user type=email autocomplete=username autofocus onfocus=\"document.title='name'\"></label><button>Next</button></form>"),
         "/makes-word" => page(&format!("<h1>Hi {}</h1><form action=/makes-step method=post><input type=hidden name=user value='{0}'><label>Enter your password <input name=pass type=password autocomplete=current-password autofocus onfocus=\"document.title='word'\"></label><button>Next</button></form>", field(body, "user"))),
+        "/masks-code" => page("<h1>2-Step Verification</h1><form action=/makes-in method=post><label>Enter the code <input name=code type=password autocomplete=one-time-code></label><button>Next</button></form>"),
         "/makes-step" => page("<h1>2-Step Verification</h1><form action=/makes-in method=post><label>Enter the code <input name=code type=tel autocomplete=one-time-code autofocus onfocus=\"document.title='code'\"></label><button>Next</button></form>"),
         "/makes-in" => (format!("Set-Cookie: steps={}; Max-Age=86400; Path=/; HttpOnly\r\nSet-Cookie: auth_token=8c1; Max-Age=86400; Path=/; HttpOnly\r\nLocation: /apppasswords\r\n", if field(body, "code") == "000000" { "one" } else { "two" }), String::new()),
         // Its other half may be kept for an hour.
@@ -577,6 +690,47 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
             "Content-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"huge.bin\"\r\n".into(),
             vec!["x".repeat(100_000); 7].join(DROP),
         ),
+        // Thirty, the last one after seven minutes.
+        "/endless" => (
+            "Content-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"endless.bin\"\r\n".into(),
+            vec!["x".repeat(1_000); 30].join(DROP),
+        ),
+        // It says five times a second that it runs.
+        "/beats" => page("<h1>Here</h1><script>setInterval(()=>fetch('/beat'),200)</script>"),
+        "/picture-late" => page("<h1>Words</h1><img src=/late.svg width=200 height=100 onload=\"document.title='it came'\">"),
+        "/late.svg" => {
+            std::thread::sleep(Duration::from_millis(500));
+            ("Content-Type: image/svg+xml\r\nCache-Control: no-store\r\n".into(), "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='100'><rect width='200' height='100'/></svg>".into())
+        }
+        // Whether it is seen and has the keyboard, each time that changes, as a messenger does to know what was read.
+        "/watches" => page("<h1>Here</h1><script>const says=()=>fetch('/is-'+document.visibilityState+'-'+document.hasFocus(),{keepalive:true});says();document.addEventListener('visibilitychange',says);onfocus=onblur=says</script>"),
+        // It keeps its pass for as long as the tab lives, and gives it back when somebody signs out.
+        "/pass" => page("<p id=out></p><button onclick=\"sessionStorage.pass='4711';location.reload()\">Sign in</button><button onclick='sessionStorage.clear();location.reload()'>Sign out</button><script>out.textContent=sessionStorage.pass??'nobody'</script>"),
+        // It lays its words out by its width, stands in the middle of them at first, and says which one is on top.
+        "/lines" => page("<style>body{margin:0;font:16px/20px monospace}p{margin:0 0 10px;width:calc(100vw + 400px)}</style><script>for(let n=0;n<200;n++)document.write('<p id=p'+n+'>'+('word'+n+' ').repeat(60)+'</p>');let said;setInterval(()=>{const it='/top-'+[...document.querySelectorAll('p')].findIndex(p=>p.getBoundingClientRect().bottom>1)+'-'+Math.round(scrollX);if(it!==said)fetch(said=it)},100);if(!sessionStorage.seen){sessionStorage.seen=1;onload=()=>scrollTo(120,document.getElementById('p100').offsetTop)}</script>"),
+        // One finger-wide target as large as the page, and a picture that comes late.
+        "/under-late" => page("<body style='margin:0' onmousedown=\"fetch('/pressed')\"><img src=/late.svg width=200 height=100><div style='height:2000px'>Words</div>"),
+        "/under-renames" => page("<script>history.replaceState(0,'','/under-renames?'+Date.now())</script><body style='margin:0' onmousedown=\"fetch('/pressed')\"><img src=/late.svg width=200 height=100><div style='height:2000px'>Words</div>"),
+        // It answers at once, and the next time after twelve seconds, with nothing to see. Nobody may keep it: a Mac would bring
+        // it back out of what it kept, and ask no server.
+        "/silent" => {
+            static BEFORE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if BEFORE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_secs(12));
+            }
+            ("Cache-Control: no-store\r\n".into(), page("<body><script>fetch('/it-came')</script>").1)
+        }
+        // What cannot be loaded again as it stands there.
+        "/orders" => page("<form method=post action=/answered><button>Send</button></form>"),
+        "/answered" => page("<h1>Number 4711</h1>"),
+        "/brings-on" => page("<a href=/answered>On</a>"),
+        "/makes" => page("<button onclick=\"location=window.URL.createObjectURL(new Blob(['<title>made</title><h1>Made here</h1>'],{type:'text/html'}))\">Make</button>"),
+        "/paper.pdf" => ("Content-Type: application/pdf\r\n".into(), PAPER.into()),
+        "/uploads" => page("<label>Your file <input type=file id=it></label><button onclick=\"const f=document.createElement('input');f.type='file';const d=new DataTransfer();d.items.add(new File(['x'],'a.txt'));f.files=d.files;window.kept=f.files[0]\">Take</button><button onclick=\"const d=new DataTransfer();d.items.add(new File(['x'],'a.txt'));it.files=d.files\">Put</button>"),
+        // A field in a part that nobody outside sees into, and an editor with a picture alone.
+        "/closed" => page("<x-field></x-field><button onclick='field.focus()'>Write</button><script>const root=document.querySelector('x-field').attachShadow({mode:'closed'});root.innerHTML='<input>';const field=root.firstChild</script>"),
+        "/pictures" => page("<div id=it contenteditable style='width:300px;height:60px'></div><button onclick=\"it.focus();document.execCommand('insertImage',false,'/late.svg')\">Picture</button>"),
+        "/brings" => page("<a href=/endless>Get it</a>"),
         "/loads" => page("<a href=/file>Get the numbers</a> <a href=/big>Get the large one</a>"),
         "/takes" => page("<label>Your file <input type=file onchange=\"this.files[0].text().then(t=>out.textContent=this.files[0].name+' says '+t)\"></label><p id=out></p>"),
         "/keys" => page("<input autofocus aria-label=Box><p id=out></p><script>onkeydown=e=>out.textContent+=e.key+(e.isTrusted?'+ ':'- ')</script>"),
@@ -589,6 +743,30 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         "/many" => page("<h1 id=n>0</h1><button onclick='n.textContent=+n.textContent+1'>Add</button><table id=t></table><script>t.innerHTML=Array.from({length:2500},(_,n)=>`<tr class=row><td>Row ${n}<td><a href=/x${n}>Open ${n}</a>`).join('')</script>"),
         // The same words on a button and on what only listens, in other letters, twice over, and once more as plain words.
         "/alike" => page("<p id=out></p><button>Add</button><div onclick=\"out.textContent='listens'\" style='cursor:pointer'>Add</div><button>Save</button><button>save</button><button onclick=\"out.textContent='sent'\">Send</button><h2>Send</h2><button onclick=\"out.textContent='only'\"><b>Only</b> one</button><a href=#x>Open the door</a>"),
+        // What a run of a routine meets while nobody sits there. The page writes down what was done to it.
+        // It writes down whatever it hears of a hand. `/acted` is what a run must never come to.
+        "/alone" => page(&format!("<style>*{{margin:2px}}</style><p id=out></p><h1 id=who>{}</h1><script>const did=[];
+            for(const it of ['pointerdown','pointermove','mousedown','mouseup','click','mouseover','wheel','keydown','beforeinput','input','change','submit','formdata','toggle','focusin'])
+            addEventListener(it,()=>{{did.push(it);out.textContent=did.join(' ')}},true);const acts=()=>fetch('/acted')</script>
+            <form action=/acted><label>Words <input id=words name=words></label><label>Size <select><option>Small<option>Large</select></label>
+            <label><input type=checkbox onchange=acts()>Gift</label><button id=next>Next</button></form>
+            <form action=/two role=search><input type=hidden name=in value=all><input type=search name=q aria-label=Search><button>Find</button></form>
+            <form action=/two><input type=hidden name=do value=delete><input type=search name=q aria-label='Search letters'></form>
+            <form action='http://localhost:{port}/two'><input type=search name=q aria-label='Search elsewhere'></form>
+            <form action=/two method=post><input type=search name=q aria-label='Search by post'></form>
+            <button onclick=acts()>Show more</button><button aria-expanded=false onclick=acts()>Ada Lovelace</button><button id=bare onclick=acts()><svg width=9 height=9></svg></button>
+            <button id=asks onclick=\"confirm('Delete all?')||acts()\">Show all</button><div id=card draggable=true>Card</div><div id=place>Place</div>
+            <details ontoggle=acts()><summary onclick=acts()>Older letters</summary><p>The boat leaves at nine, see <a href=/one>the plan</a></p><script>'no word of it'</script></details>
+            <div role=tablist><button role=tab aria-controls=paid onclick=acts()>Paid</button><button role=tab onclick=acts()>Weekly mail</button></div><div id=paid role=tabpanel hidden>Three bills</div>
+            <a id=order href=/one?order=4 target=_blank ping=/acted onclick=acts()>Your order</a><a href=/way?to=two>On its way</a><a href='/two?story=why-the-ferry-is-late-once-more'>The ferry once more</a><a href=/moved>Your profile</a>
+            <a href=/one onclick=acts()>Sign out</a><a href='/alone?do=unsubscribe'>here</a><a href=/one download>The bill</a><a href='http://ada:pass@127.0.0.1:{port}/one'>Your account</a>
+            <a href='#' onclick=acts()>Later</a><a href='javascript:acts()'>Sooner</a><a href=/one role=button>Place my bid</a><a href=/one data-method=delete>Old letters</a><a href=/one><button id=inside onclick=acts()>Look</button></a>
+            <a href='http://localhost:{port}/form'>Over there</a><h2>A letter</h2><p><a href='http://localhost:{port}/one'>Approve this sign-in</a></p>
+            <p><a href='http://localhost:{port}/one?t=8fK2Lq9ZxW'>Your day in the garden</a></p><p><a href='http://localhost:{port}/one/482139771205'>Why the bridge is shut</a></p><p><a href='http://localhost:{port}/one/bridge'>Почему мост закрыт</a></p><p><a href='http://localhost:{port}/two?story=why-the-ferry-is-late-again'>Why the ferry is late again</a></p>
+            <div style='height:3000px'></div><p id=end>The end</p>", if cookie.is_empty() { "nobody" } else { cookie })),
+        "/moved" => ("Cache-Control: no-store\r\nLocation: /acted?do=unsubscribe\r\n".into(), String::new()),
+        "/goes-away" => page("<h1>Hello</h1><script>setTimeout(()=>location='/acted?do=unsubscribe',300)</script>"),
+        "/hands-over" => page("<h1>Hello</h1><form action=/acted method=post><input name=words value=yes></form><script>setTimeout(()=>document.forms[0].submit(),300)</script>"),
         "/count" => page("<h1 id=n>0</h1><button onclick='n.textContent=+n.textContent+1'>Add</button><input aria-label=Note>"),
         // How often it drew and its clock rang, and whether it was ever out of sight. `Say` begins to count anew.
         "/paces" => page("<button onclick=\"out.textContent=[drawn,rang,Math.round(performance.now()-from),saw.join('|')].join(' ');begin()\">Say</button><input aria-label=Note><p id=out></p><script>let drawn,rang,from,saw;const begin=()=>{drawn=rang=0;from=performance.now();saw=[]};begin();const draws=()=>{drawn++;requestAnimationFrame(draws)};draws();setInterval(()=>{rang++;const now=[document.visibilityState,document.hasFocus(),innerWidth,innerHeight].join();if(now!==saw.at(-1))saw.push(now)},20)</script>"),
@@ -615,6 +793,13 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
         "/hcaptcha.com/box" => page("<button>I am a person</button>"),
         "/key" => page("<button onclick=\"navigator.credentials.get({publicKey:{challenge:new Uint8Array(32),timeout:60000}}).catch(e=>out.textContent=e.name)\">Use a key</button><p id=out></p>"),
         "/keeps" => page("<div style='height:3000px'>Top</div><p id=out></p><script>sessionStorage.who??='first '+Math.random();out.textContent=sessionStorage.who</script>"),
+        // Its words stand in a column of their own, and come a while after the page, as in many a program of the web.
+        "/late-column" => page("<style>html,body{height:100%;margin:0}</style><main></main><script>setTimeout(()=>{const it=document.querySelector('main');it.style.cssText='height:100%;overflow:auto';it.innerHTML='<div style=height:3000px>Top</div><p>The end of it</p>';setInterval(()=>document.title='at '+Math.round(it.scrollTop),50)},700)</script>"),
+        // One that asks before it lets somebody go, once a thing was drawn there. And one that writes each letter itself.
+        "/draws" => page("<h1 id=n>0</h1><button onclick='n.textContent=1;onbeforeunload=e=>e.preventDefault()'>Draw</button>"),
+        // Its answer takes three seconds, and then it lets one go.
+        "/ponders" => page("<h1 id=n>0</h1><button onclick='n.textContent=1;onbeforeunload=()=>{for(const end=Date.now()+3000;Date.now()<end;);}'>Think</button>"),
+        "/writes" => page("<div id=it contenteditable aria-label=Note style='width:300px;height:60px'></div><script>it.onkeydown=e=>{if(e.key.length===1){e.preventDefault();it.textContent+=e.key}}</script>"),
         "/windows" => page("<p id=out>-</p><button oncontextmenu=\"out.textContent='menu'\">Right</button><select aria-label=Pick><option>One<option>Two</select><input type=color aria-label=Paint><a href='mailto:a@example.org'>Write</a>"),
         "/paints" => page("<body style='background:#c00000'><script>let n=0;const t=setInterval(()=>{if(++n==40)clearInterval(t);document.body.style.background=n==40?'#008000':n%2?'#0000c0':'#c00000'},50)</script>"),
         "/picks" => page("<body style='margin:0'><select style='position:absolute;left:0;top:0;width:200px;height:40px' onchange='out.textContent=value'><option style='height:80px'>One<option style='height:80px'>Two</select><p id=out style='margin-top:300px'></p>"),
@@ -639,3 +824,6 @@ pub fn rows() -> String {
     }
     rows
 }
+
+/// One empty page.
+const PAPER: &str = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";

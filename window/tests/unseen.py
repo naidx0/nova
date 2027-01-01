@@ -120,7 +120,9 @@ class Nova:
         pipe = self.at / "pipe"
         os.mkfifo(pipe)
         free = socket.socket(); free.bind(("127.0.0.1", 0)); port = free.getsockname()[1]; free.close()
-        env = {**os.environ, "DYLD_INSERT_LIBRARIES": str(helper()), "NOVA_UNSEEN_PIPE": str(pipe), **more}
+        # A walk may bring a library of its own, and never in place of this one: without it the window stood on the person's screen.
+        with_ = ":".join(filter(None, [str(helper()), more.pop("DYLD_INSERT_LIBRARIES", "")]))
+        env = {**os.environ, "NOVA_UNSEEN_PIPE": str(pipe), **more, "DYLD_INSERT_LIBRARIES": with_}
         env["PATH"] = f"{stand_ins(self.at / 'agents')}:{env['PATH']}"
         # With NOVA_UNSEEN_CHILDREN a Nova that this one starts writes there, too. Without, nothing is known of that one.
         env["NOVA_UNSEEN_LOG"] = str(self.at / "log")

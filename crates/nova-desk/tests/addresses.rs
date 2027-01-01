@@ -4,7 +4,7 @@ use nova_desk::settings::ASKS_WHOM;
 use std::path::{Path, PathBuf};
 
 /// Whom Nova asks by itself, in which file, and the word for it in the settings.
-const ITSELF: [(&str, &str, &str); 13] = [
+const ITSELF: [(&str, &str, &str); 14] = [
     ("crates/nova-setup/src/update.rs", "github.com", "GitHub for Nova"),
     ("crates/nova-agents/src/makers.rs", "downloads.claude.ai", "the makers"),
     ("crates/nova-agents/src/makers.rs", "releases.openai.com", "the makers"),
@@ -12,6 +12,7 @@ const ITSELF: [(&str, &str, &str); 13] = [
     ("crates/nova-agents/src/makers.rs", "x.ai", "the makers"),
     ("crates/nova-agents/src/makers.rs", "static.devin.ai", "the makers"),
     ("crates/nova-agents/src/makers.rs", "build.stencil.so", "the makers"),
+    ("crates/nova-agents/src/makers.rs", "registry.npmjs.org", "npm"),
     ("crates/nova-host/src/logs/prices.rs", "raw.githubusercontent.com", "list of prices"),
     ("crates/nova-host/src/updates.rs", "registry.npmjs.org", "npm"),
     ("crates/nova-host/src/updates.rs", "pypi.org", "PyPI"),
@@ -21,7 +22,7 @@ const ITSELF: [(&str, &str, &str); 13] = [
 ];
 
 /// Files whose addresses are asked, opened or typed only after a press of the person, or are never asked.
-const PRESSED: [(&str, &str); 35] = [
+const PRESSED: [(&str, &str); 36] = [
     ("crates/nova-agents/src/claude.rs", "\"Get it\" opens this page"),
     ("crates/nova-agents/src/codex.rs", "\"Get it\" opens this page"),
     ("crates/nova-agents/src/runs.rs", "a door of this computer"),
@@ -49,6 +50,7 @@ const PRESSED: [(&str, &str); 35] = [
     ("window/src/changes/view.rs", "where one gets Git"),
     ("window/src/control/cookbook.rs", "a link as an example"),
     ("window/src/control/orchard.rs", "only in tests"),
+    ("window/src/control/overview_read.rs", "only in tests"),
     ("window/src/control/skills.rs", "a link as an example"),
     ("window/src/files/mod.rs", "where one gets Blender"),
     ("window/src/pages/extensions.rs", "an extension that one adds"),

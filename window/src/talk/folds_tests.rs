@@ -54,7 +54,7 @@ fn when_all_are_done_the_lines_go_into_the_head_after_a_moment() {
 #[test]
 fn what_stands_under_the_block_comes_up_with_it_and_nothing_else_moves() {
     // Its head is out of sight, in sight of a talk that is longer than the window, and of one that is not.
-    for high in [420.0, 620.0, 900.0] {
+    for high in [400.0, 620.0, 900.0] {
         let mut s = Screen::new();
         s.window.ui.set_viewport(900.0, high, 1.0);
         s.window.rate.screen = 120.0;
@@ -91,7 +91,7 @@ fn what_stands_under_the_block_comes_up_with_it_and_nothing_else_moves() {
         }
         assert!(below.windows(2).all(|it| it[1] <= it[0] + 0.6), "{high}: never down: {below:?}");
         let whole = below[0] - below[below.len() - 1];
-        assert!((whole - 160.0).abs() < 1.0, "{high}: by its five lines: {whole}");
+        assert!((whole - 150.0).abs() < 1.0, "{high}: by its five lines: {whole}");
         let largest = below.windows(2).map(|it| it[0] - it[1]).fold(0.0, f32::max);
         assert!(largest < 80.0, "{high}: in one movement and no jump: {largest} of {below:?}");
     }
@@ -209,7 +209,7 @@ fn with_less_motion_the_lines_are_gone_in_one_picture() {
             seen.push(high);
         }
     }
-    assert_eq!(seen, [188, 28]);
+    assert_eq!(seen, [178, 28]);
 }
 
 /// So many in one block, all at work, called "Part 1" and so on as they were sent.
@@ -264,8 +264,8 @@ fn of_many_those_at_work_have_the_lines() {
         if changes.last().is_some_and(|it: &(f64, Vec<usize>)| s.now - it.0 < 80.0) {
             for goes in s.all(".job-lines > .bye") {
                 let y = s.rect(goes)[1];
-                let ends = y + crate::glide::shown(&s.window.ui, goes, 32.0).clamp(0.0, 32.0);
-                let mixes = now.iter().find(|it| it.1 + 32.0 > y + 1.0 && it.1 < ends - 16.0);
+                let ends = y + crate::glide::shown(&s.window.ui, goes, 30.0).clamp(0.0, 30.0);
+                let mixes = now.iter().find(|it| it.1 + 30.0 > y + 1.0 && it.1 < ends - 16.0);
                 assert!(mixes.is_none() || ends <= y, "{mixes:?} over one from {y} to {ends}");
             }
         }
@@ -278,7 +278,7 @@ fn of_many_those_at_work_have_the_lines() {
             // Those that stay are seen where they were, and set out from there.
             let jumps = now.iter().filter_map(|it| Some(last.iter().find(|was| was.0 == it.0)?.1 - it.1));
             let jumps = jumps.fold(0.0, f32::max);
-            assert!(jumps < 0.5 * 32.0 * gone.len() as f32 + 1.0, "{gone:?} jump {jumps}");
+            assert!(jumps < 0.5 * 30.0 * gone.len() as f32 + 1.0, "{gone:?} jump {jumps}");
             for it in &gone {
                 assert!(s.now - ended[it - 1] >= 1_990.0, "{it} was seen done: {}", s.now - ended[it - 1]);
             }
@@ -572,10 +572,10 @@ fn storm(seed: u64) {
     }
 }
 
-/// A thought that is longer than its page goes to its six lines, and all of them are seen. They went out over the upper edge, and
-/// the page was empty until so much had come under them.
+/// A step takes the place of a thought that was longer than its page (99, #743), and the page is never empty for it: the line of
+/// that step is in sight in each picture, and what was said before comes back over it.
 #[test]
-fn a_thought_longer_than_the_page_shows_how_it_begins() {
+fn a_step_after_a_thought_longer_than_the_page_leaves_no_empty_page() {
     let mut t = Told::new();
     for n in 0..12 {
         hears(&mut t, Body::Call(read(&format!("src/part-{n}.ts"))));
@@ -594,13 +594,14 @@ fn a_thought_longer_than_the_page_shows_how_it_begins() {
     assert!(begins < -300.0 && lower > 500.0, "longer than its page: from {begins} to {lower}");
     t.hears(id, n, Body::Thought { text, took: Some(9_000) }, 0);
     hears(&mut t, Body::Call(runs("npm test")));
-    let mut was = [begins, lower];
     for n in 0..90 {
         t.s.run(1000.0 / 60.0);
-        let now = place(&mut t);
-        assert!(now[1] > 132.0, "picture {n}: it ends at {} of its page", now[1]);
-        assert!(now[0] >= was[0] - 1.0 && now[1] <= was[1] + 1.0, "picture {n}, one movement: {was:?} to {now:?}");
-        was = now;
+        let (top, dock) = (t.s.rect(t.s.one(".talk-scroll"))[1], t.s.rect(t.s.one(".dock"))[1]);
+        let step = t.s.all(".told-now:not(.bye)").into_iter().last().unwrap_or_else(|| panic!("{n}: {}", t.s.text()));
+        let [_, y, _, high] = t.s.rect(step);
+        assert!(y >= top && y + high <= dock + 1.0, "picture {n}: the step is at {y} of {top} to {dock}");
     }
-    assert!(was[0] > 0.0 && was[0] < 40.0 && (was[1] - was[0] - 132.0).abs() < 1.0, "its six lines: {was:?}");
+    let said = t.s.all(".talk-rows .answer").into_iter().map(|it| t.s.rect(it)).collect::<Vec<_>>();
+    let top = t.s.rect(t.s.one(".talk-scroll"))[1];
+    assert!(said.iter().any(|it| it[1] >= top), "nothing of what was said is in sight: {said:?}");
 }

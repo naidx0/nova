@@ -109,6 +109,11 @@ fn lies(s: &Screen) -> String {
     nova_desk::words::short_path(&path.parent().unwrap().to_string_lossy())
 }
 
+/// The small picture of a room that begins so is kept.
+pub fn has_small(s: &Screen, room: &str) -> bool {
+    s.window.nova.see::<super::Files>().small.keys().any(|it| it.starts_with(room))
+}
+
 /// The file whose line stands there. The line itself says where that lies when a tab has its name.
 pub fn named(s: &Screen) -> String {
     let title = |it: &stencil_ui::NodeId| Some(s.window.ui.attr(*it, "title")?.text()?.into_owned());
@@ -338,6 +343,84 @@ fn a_page_shows_through_the_engine_and_again_when_what_lies_beside_it_is_written
     s.until("it again", |s| again(s) == 1);
 }
 
+/// The engine still has the one from before when a page is there again under its name.
+#[test]
+fn a_page_that_was_gone_is_loaded_again_when_it_is_there_again() {
+    let (mut s, work) = talk("I made [shop.html](shop.html).", &[("shop.html", b"Tea")]);
+    s.press(".row-answer a");
+    s.until("the page", |s| !s.all(".file-room .web").is_empty());
+    let again = |s: &Screen| crate::pages::did(&s.window.nova).iter().filter(|it| it.1 == "again").count();
+    std::fs::remove_file(work.join("shop.html")).unwrap();
+    s.until("that it is gone", |s| !s.all(".file-not").is_empty());
+    assert_eq!(again(&s), 0);
+    writes(&work.join("shop.html"), "Coffee");
+    s.until("the page once more", |s| !s.all(".file-room .web").is_empty());
+    assert_eq!(again(&s), 1);
+}
+
+/// The engine has the page from before for as long as one reads its code.
+#[test]
+fn a_page_that_was_written_while_one_read_its_code_is_the_new_one_when_one_turns_back() {
+    let (mut s, work) = talk(
+        "I made [shop.html](shop.html).",
+        &[("shop.html", b"<script type=module src=shop.mjs></script>Tea"), ("shop.mjs", b"1")],
+    );
+    s.press(".row-answer a");
+    let is_page = |s: &mut Screen| s.until("the page", |s| !s.all(".file-room .web").is_empty());
+    let code = |s: &mut Screen, says: &str| s.until("its code", |s| s.says(".file-room").contains(says));
+    let again = |s: &Screen| crate::pages::did(&s.window.nova).iter().filter(|it| it.1 == "again").count();
+    is_page(&mut s);
+    s.press(".file-turns");
+    code(&mut s, "Tea");
+    s.press(".file-turns");
+    is_page(&mut s);
+    s.run(1_500.0);
+    assert_eq!(again(&s), 0, "nobody wrote it");
+    s.press(".file-turns");
+    code(&mut s, "Tea");
+    writes(&work.join("shop.html"), "<script type=module src=shop.mjs></script>Coffee");
+    code(&mut s, "Coffee");
+    assert_eq!(again(&s), 0, "nobody sees it yet");
+    s.press(".file-turns");
+    is_page(&mut s);
+    s.until("the new one", |s| again(s) == 1);
+    // A script with the other ending counts as one too.
+    writes(&work.join("shop.mjs"), "2");
+    s.until("it once more", |s| again(s) == 2);
+    s.run(1_500.0);
+    assert_eq!(again(&s), 2);
+}
+
+/// The next page is no other state of this one, and this one may be another when one comes back to it.
+#[test]
+fn a_page_that_leads_to_the_next_one_loads_nothing_twice_and_is_the_new_one_when_one_goes_back() {
+    let (mut s, work) =
+        talk("I made [shop.html](shop.html).", &[("shop.html", b"<a href=two.html>"), ("two.html", b"Two")]);
+    s.press(".row-answer a");
+    s.until("the page", |s| !s.all(".file-room .web").is_empty());
+    let page =
+        s.window.nova.desk.tab().unwrap().panes().iter().find_map(|it| super::of(&s.window.nova, it.view)).unwrap();
+    let again = |s: &Screen| crate::pages::did(&s.window.nova).iter().filter(|it| it.1 == "again").count();
+    let goes_to = |s: &mut Screen, name: &str| {
+        let url = files::file_url(&work.join(name).to_string_lossy());
+        crate::pages::tests::hears(s, page, nova_pages::News::Address(url));
+        crate::pages::tests::hears(s, page, nova_pages::News::Title(name.into()));
+        crate::pages::tests::hears(s, page, nova_pages::News::Loaded { ok: true });
+        s.jump(30.0);
+        s.until("it is that file", |s| super::path(&s.window.nova, page).is_some_and(|it| it.ends_with(name)));
+        // It is read, and looked at once more.
+        s.run(1_500.0);
+    };
+    s.run(1_500.0);
+    goes_to(&mut s, "two.html");
+    goes_to(&mut s, "shop.html");
+    assert_eq!(again(&s), 0, "nobody wrote any of them");
+    goes_to(&mut s, "two.html");
+    writes(&work.join("shop.html"), "Coffee");
+    goes_to(&mut s, "shop.html");
+    s.until("the new one", |s| again(s) == 1);
+}
+
 /// The card under the answer: what was made, and not all that was touched for it.
 #[test]
 fn what_an_agent_made_is_one_line_under_its_answer_and_all_of_it_opens_it() {
@@ -356,7 +439,7 @@ fn what_an_agent_made_is_one_line_under_its_answer_and_all_of_it_opens_it() {
     assert_eq!(s.all(".made-one").len(), 1, "{}", s.text());
     assert_eq!(s.says(".made-name"), "chart.svg");
     s.until("what it is and how large", |s| s.each(FACTS)[..].starts_with(&["Picture".into(), "480 by 160".into()]));
-    let (card, answer) = (s.one(".made"), s.one(".row-answer .answer"));
+    let (card, answer) = (s.one(".made"), s.one(".row-answer .answer p"));
     let (card, answer) = (s.rect(card), s.rect(answer));
     assert!(card[1] >= answer[1] + answer[3], "under the words");
     let told = s.one(".told");
@@ -657,7 +740,7 @@ fn under_a_thing_stands_what_this_turn_changed_in_it() {
     let (mut s, work) = talk("I made [plan.md](plan.md).", &[("plan.md", REPORT.as_bytes())]);
     let made = vec![files::file_url(&work.join("plan.md").to_string_lossy())];
     let ended = |added, removed| {
-        let wrote = vec![nova_model::Wrote { path: "plan.md".into(), added, removed }];
+        let wrote = vec![nova_model::Wrote { path: "plan.md".into(), added, removed, new: false }];
         nova_model::Body::Ended(nova_model::Ended { made: made.clone(), wrote, ..Default::default() })
     };
     for ((more, less), says) in [((12, 3), "+12 \u{2212}3"), ((4, 0), "+4"), ((0, 5), "\u{2212}5")] {
@@ -1772,13 +1855,24 @@ fn a_picture_in_a_tab_that_nobody_sees_goes_after_a_while() {
     s.until("all of it", |s| all(s));
     s.jump(STAYS + 1.0);
     assert!(all(&s), "one sees it");
+    let tab = s.window.nova.desk.tab().unwrap().id;
     s.press("#new-tab");
     s.run(400.0);
     s.jump(STAYS - 1.0);
     assert!(all(&s), "somebody may come back");
     s.jump(2.0);
-    assert_eq!(read_files(&s), 0);
-    s.press_with(s.all(".tab")[0], PointerButton::Primary);
+    assert!(!all(&s));
+    let weighs = |it: &super::Open| if let Some(Got::Picture(it)) = &it.got { it.weighs_here() } else { 0 };
+    let left: Vec<_> = s.window.nova.see::<Files>().open.values().map(weighs).collect();
+    assert_eq!(left, [96 * 60 * 4], "a tiny one stays in its place");
+    s.window.nova.act(|d| d.go_tab(tab));
+    s.frame();
+    let stage = s.one(".file-stage");
+    assert!(
+        s.window.ui.painted::<super::Stage>(stage).is_some_and(|it| it.is_tiny),
+        "it is there in the first picture"
+    );
+    assert_eq!(s.says(".file-size"), "1600 by 1000");
     s.until("all of it again", |s| all(s) && s.says(".file-size") == "1600 by 1000");
 }
 

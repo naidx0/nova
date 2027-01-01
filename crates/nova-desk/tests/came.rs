@@ -8,10 +8,11 @@ use nova_desk::notice::About;
 use nova_desk::table::State;
 use nova_desk::went::Lies;
 use nova_desk::{HERE, Out, Show};
-use nova_model::brain::{AskBrain, DoFeed, DoTalk, Entry, GotBrain, How, Kind, Moved, Same, Stand, Stream, Talk};
+use nova_model::brain::{AskBrain, DoFeed, DoTalk, Entry, GotBrain, How, Kind, Met, Moved, Same, Stand, Stream, Talk};
 use nova_model::servers::{Reach, Server, Works};
 use nova_model::{
-    AgentInfo, Along, Body, Down, FROM_INBOX, Get, Got, HostId, Kind as Of, Letter, Row, ServerId, Thing, ThingId, Up,
+    AgentInfo, Along, AtLimit, Body, Decision, DecisionId, Down, FROM_INBOX, Get, Got, HostId, Kind as Of, Letter,
+    MAIL, Mark, Row, ServerId, Thing, ThingId, Up, Work,
 };
 use world::*;
 
@@ -235,6 +236,34 @@ fn that_the_same_ones_wait_still_draws_nothing_and_an_open_list_asks_anew() {
         assert_eq!(news.contains(&Out::Show(Show::Control)), draws, "{says}");
         assert!(w.due(), "{says}");
     }
+}
+
+/// Somebody else cleared the letter while this window had asked for the list. The answer from before that came after the word
+/// of it, and the letter stood there until the clock asked again, seconds later.
+#[test]
+fn a_list_from_before_somebody_else_cleared_a_letter_is_asked_for_again_at_once() {
+    let mut w = World::new(1);
+    w.looks();
+    let here = w.app.road(0);
+    w.app.desk.look_at_came();
+    w.app.act(&mut w.all);
+    let look = |it: &Up| match it {
+        Up::Get { id, get: Get::Inbox(AskBrain::Look(_)) } => Some(*id),
+        _ => None,
+    };
+    let looks = w.app.ups.iter().rev().find_map(look).unwrap();
+    w.app.desk.hear(&here, Down::Waits(vec![]));
+    assert_eq!(w.app.desk.came_due(), None, "that question is still on its way");
+    let before = Stream { ways: true, open: 1, talks: vec![talk(1, "Of the Studio", 10)], ..Stream::default() };
+    w.app.desk.hear(&here, Down::Got { id: looks, got: Ok(Got::Inbox(GotBrain::Stream(before.clone()))) });
+    assert!(w.due(), "what it gave is from before that");
+    // The next answer is from after it, and then the clock is enough.
+    w.app.desk.look_at_came();
+    w.app.act(&mut w.all);
+    let looks = w.app.ups.iter().rev().find_map(look).unwrap();
+    let now = Stream { open: 0, talks: vec![], ..before };
+    w.app.desk.hear(&here, Down::Got { id: looks, got: Ok(Got::Inbox(GotBrain::Stream(now))) });
+    assert!(w.shows().is_empty() && !w.due());
 }
 
 /// Two windows, one at each computer. No clock goes on in between.
@@ -1401,4 +1430,275 @@ fn what_needs_no_answer_is_said_on_the_computer_that_was_away_too() {
     w.rest();
     w.looks();
     assert_eq!((w.shows().len(), yet(&w), w.all[1].came[0].stand), (1, 0, Stand::Done));
+}
+
+#[test]
+fn a_letter_names_what_came_with_it_and_a_press_brings_it() {
+    let mut w = World::new(1);
+    w.all[0].make_nova();
+    let file = nova_model::brain::Attached { name: "plan.pdf".into(), bytes: 9, part: "2".into() };
+    w.all[0].came_files = vec![file.clone()];
+    w.all[0].came_said = vec![Entry { id: 7, who: "Ada".into(), text: "Ripe?".into(), ..Entry::default() }];
+    // Only what Nova itself fetches from a mailbox has files here.
+    w.looks();
+    w.app.desk.open_talk(w.id(0, 1));
+    w.rest();
+    assert!(!w.all[0].came_did.iter().any(|it| matches!(it, AskBrain::Files(_))));
+    w.app.desk.shut_talk();
+    w.all[0].came = vec![Talk { feed: "mail:1".into(), kind: Kind::Mail, ..talk(1, "Plums", 20) }];
+    w.looks();
+    let id = w.id(0, 1);
+    w.app.desk.open_talk(id);
+    w.rest();
+    assert_eq!(w.app.desk.attached(id.on, 7), [file.clone()]);
+    assert!(!w.all[0].came_did.iter().any(|it| matches!(it, AskBrain::Attached { .. })), "not before a press");
+    let letter = Id { on: id.on, n: 7 };
+    w.app.desk.wants_attached(letter, file.clone());
+    w.app.desk.wants_attached(letter, file.clone());
+    assert!(w.app.desk.is_wanted(id.on, 7, "2"));
+    w.rest();
+    assert!(!w.app.desk.is_wanted(id.on, 7, "2"));
+    assert_eq!(w.app.desk.takes_attached().map(|it| it.1), Some("/letters/plan.pdf".into()));
+    let asked = w.all[0].came_did.iter().filter(|it| matches!(it, AskBrain::Attached { .. })).count();
+    assert_eq!(asked, 1, "two presses are one");
+    // As a question it is read without its talk, and has them too. It is asked once.
+    let card = nova_model::DecisionId::new();
+    let asks = nova_model::Decision::new(card, nova_model::MAIL, "Ripe?", "", 5);
+    w.all[0].write(vec![nova_model::Row::Decision(asks)], vec![]);
+    w.rest();
+    assert!(w.app.desk.letter_asked(card).is_none());
+    for it in [Some(card), None, Some(card)] {
+        w.app.desk.reads_card(it);
+        w.rest();
+        assert_eq!((w.app.desk.card_read(), w.app.desk.letter_asked(card)), (it, Some(letter)));
+    }
+    let asked = w.all[0].came_did.iter().filter(|it| matches!(it, AskBrain::CardFiles(_))).count();
+    assert_eq!(asked, 1);
+    // The line went before the answer came: one can press again.
+    w.app.desk.wants_attached(letter, file);
+    w.cut(0);
+    assert!(!w.app.desk.is_wanted(id.on, 7, "2"));
+}
+
+fn meeting(id: i64, title: &str, at: i64) -> Talk {
+    let who = ["Ada Byron", "Bo Ek", "Cleo Marsh"].map(String::from).to_vec();
+    let met = Met { who, long: Some(41 * 60_000), broke: false };
+    let (feed, line) = ("meetings".into(), "We meet at the gate at eight.".into());
+    Talk { feed, line, kind: Kind::Meeting, met: Some(Box::new(met)), stand: Stand::New, ..talk(id, title, at) }
+}
+
+impl World {
+    /// Both look into the same folder, that a cloud brings to each. One more meeting was only at the first.
+    fn both_have_a_meeting() -> Self {
+        let mut w = Self::with_agents();
+        for (n, it) in w.all.iter_mut().enumerate() {
+            it.feeds = vec!["meetings".into()];
+            it.came = vec![Talk { same: "said 4-77".into(), ..meeting(5 + n as i64, "The harvest", 20 + n as i64) }];
+            if n == 0 {
+                it.came.push(Talk { same: "said 9-12".into(), ..meeting(9, "The press", 15) });
+            }
+        }
+        w
+    }
+
+    /// How many meetings each number says there are.
+    fn counted(&self) -> (u32, u32) {
+        let came = self.app.desk.came();
+        (came.feed("meetings").map_or(0, |it| it.open), came.stream().map_or(0, |it| it.open))
+    }
+}
+
+/// Who, how long, and its first words after its name. When is the time of the line, as with every letter.
+#[test]
+fn the_line_of_a_meeting_says_who_met_and_how_long() {
+    let mut w = World::new(1);
+    let says = |w: &World| {
+        let one = w.app.desk.came().talks().next().unwrap();
+        let line = w.app.desk.line_of_talk((), one, "Meetings");
+        [line.who, line.title, line.about].map(|it| it.to_string())
+    };
+    let mut tells = |met: Option<Met>| {
+        w.all[0].feeds = vec!["meetings".into()];
+        w.all[0].came = vec![Talk { met: met.map(Box::new), ..meeting(3, "The harvest", 20) }];
+        w.looks();
+        says(&w)
+    };
+    let who = |all: &[&str]| all.iter().map(|it| (*it).to_owned()).collect::<Vec<_>>();
+    let three = who(&["Ada Byron", "Bo Ek", "Cleo Marsh"]);
+    let minute = 60_000;
+    let last = "We meet at the gate at eight.";
+    for (met, by, about) in [
+        (Met { who: three.clone(), long: Some(41 * minute), broke: false }, "Ada Byron and 2 more", "41 min. "),
+        (Met { who: who(&["Ada", "Bo"]), long: Some(65 * minute), broke: false }, "Ada and Bo", "1 h 5 min. "),
+        (Met { who: who(&["Ada"]), long: Some(2 * 60 * minute), broke: false }, "Ada", "2 h. "),
+        (Met { who: who(&["Ada"]), long: Some(40_000), broke: false }, "Ada", "40 s. "),
+        (Met { who: three, long: Some(30 * minute), broke: true }, "Ada Byron and 2 more", "Broke off after 30 min. "),
+        (Met { who: who(&["Ada"]), long: None, broke: true }, "Ada", "Broke off. "),
+        (Met { who: vec![], long: None, broke: false }, "Meetings", ""),
+    ] {
+        assert_eq!(tells(Some(met.clone())), [by, "The harvest", &format!("{about}{last}")], "{met:?}");
+    }
+    // An older engine says nothing of it.
+    assert_eq!(tells(None), ["Ada", "The harvest", last]);
+}
+
+#[test]
+fn the_same_meeting_on_both_computers_is_there_once_is_counted_once_and_goes_on_both() {
+    let mut w = World::both_have_a_meeting();
+    w.looks();
+    assert_eq!(w.shows(), ["The harvest", "The press"]);
+    assert_eq!(w.counted(), (2, 2));
+    let shown = w.app.desk.came().shown(w.id(1, 6));
+    w.app.desk.do_talks(vec![shown], DoTalk::Done, "Done");
+    w.rest();
+    assert_eq!((w.stands(0, 5), w.stands(1, 6), w.stands(0, 9)), (Stand::Done, Stand::Done, Stand::New));
+    assert_eq!((w.shows(), w.counted()), (vec!["The press"], (1, 1)));
+}
+
+/// An hour has more than eight turns, and the session it goes to knows what it is about.
+#[test]
+fn all_that_was_said_in_a_meeting_goes_with_it() {
+    let mut w = World::both_have_a_meeting();
+    w.looks();
+    let one = |n: i64| Entry { id: n, who: "Bo Ek".into(), text: format!("This is thing {n}."), ..Entry::default() };
+    w.all[0].came_said = (1..=300).map(one).collect();
+    let thing = w.box_of_a_new_tab();
+    w.adds(thing, &[About::Talk(w.id(0, 9))]);
+    w.rest();
+    assert_eq!(w.app.desk.lies(&in_box(&w, thing)[0]), Lies::Here, "nothing of it is missing");
+    w.app.desk.typed(thing, "What do I owe?");
+    w.app.desk.send(thing, None);
+    w.rest();
+    let tells = w.along(&w.sessions()[0]).remove(0).tells;
+    assert!(tells.contains("thing 1.") && tells.contains("thing 150.") && tells.contains("thing 300."), "{tells}");
+    assert!(tells.contains("> From Ada Byron, Bo Ek and Cleo Marsh, in "), "{tells}");
+    assert!(tells.contains("> 41 min, until "), "how long, and when: {tells}");
+    assert!(tells.split_once(FROM_INBOX).unwrap().1.trim().lines().all(|it| it.starts_with('>')));
+
+    // Of one without end its beginning and its end go, and it says that something is missing.
+    let long = |n: i64| Entry { text: format!("Thing {n}. {}", "word ".repeat(200)), ..one(n) };
+    w.all[0].came_said = (1..=300).map(long).collect();
+    let thing = w.box_of_a_new_tab();
+    w.adds(thing, &[About::Talk(w.id(0, 9))]);
+    w.rest();
+    assert_eq!(w.app.desk.lies(&in_box(&w, thing)[0]), Lies::Cut);
+}
+
+impl World {
+    /// Somebody asks the person something, and an agent on this computer has been given it and is done.
+    fn an_agent_was_done(&mut self) -> (ThingId, About) {
+        self.all[0].came[0].waits = true;
+        self.looks();
+        self.says_who_waits();
+        assert_eq!(self.app.desk.needs_me(), 1);
+        let about = About::Talk(self.id(0, 1));
+        self.app.desk.send_to_agent(&[about], None);
+        self.rest();
+        let thing = self.sessions()[0].id;
+        self.stands_so(thing, |it| it.mark = Mark::Working { work: Work::Think });
+        assert_eq!(self.app.desk.needs_me(), 0, "an agent is at it");
+        self.stands_so(thing, |it| it.mark = Mark::Seen);
+        assert_eq!(self.app.desk.needs_me(), 1, "the person has the next word");
+        (thing, about)
+    }
+
+    fn stands_so(&mut self, thing: ThingId, how: impl FnOnce(&mut Thing)) {
+        self.all[0].change(thing, how);
+        self.rest();
+    }
+}
+
+/// Read for #747. An agent that can do nothing for days holds no question back.
+#[test]
+fn what_an_agent_at_its_limit_has_still_needs_the_person() {
+    let mut w = World::with_agents();
+    let (thing, _) = w.an_agent_was_done();
+    w.stands_so(thing, |it| (it.mark, it.limit) = (Mark::Stopped, Some(AtLimit { until: None })));
+    assert_eq!(w.app.desk.needs_me(), 1, "nobody works on it");
+}
+
+/// Read for #747. The session goes on with something else, and the letter has no answer yet.
+#[test]
+fn a_question_does_not_go_again_when_its_agent_works_on_something_else() {
+    let mut w = World::with_agents();
+    let (thing, _) = w.an_agent_was_done();
+    w.app.desk.typed(thing, "Now paint the shop");
+    w.app.desk.send(thing, None);
+    w.rest();
+    w.stands_so(thing, |it| it.mark = Mark::Working { work: Work::Think });
+    assert_eq!(w.app.desk.needs_me(), 1, "it was given back once");
+}
+
+/// Read for #747. The session was put away, or its turn was taken back before anything came of it.
+#[test]
+fn a_question_is_there_again_when_its_session_does_nothing_and_was_put_away() {
+    let mut w = World::with_agents();
+    let (thing, _) = w.an_agent_was_done();
+    w.stands_so(thing, |it| (it.mark, it.settled) = (Mark::Idle, true));
+    assert_eq!(w.app.desk.needs_me(), 1);
+}
+
+/// Read for #747. It works on a computer that has gone, and nobody knows whether it still does.
+#[test]
+fn a_question_is_there_when_the_computer_of_its_agent_is_away() {
+    let mut w = World::with_agents();
+    w.all[1].came[0].waits = true;
+    w.looks();
+    w.says_who_waits();
+    let about = About::Talk(w.id(0, 1));
+    w.all[0].came[0].waits = true;
+    w.looks();
+    w.says_who_waits();
+    let had = w.app.desk.needs_me();
+    w.app.desk.send_to_agent(&[about], None);
+    w.rest();
+    let thing = w.sessions()[0].id;
+    w.stands_so(thing, |it| it.mark = Mark::Working { work: Work::Think });
+    assert_eq!(w.app.desk.needs_me(), had - 1);
+    w.cut(0);
+    let on = w.app.desk.stands_with(about);
+    assert_eq!(w.app.desk.needs_me(), had, "{on:?}");
+}
+
+/// Read for #747. The clock of the other computer is five minutes ahead.
+#[test]
+fn a_card_from_a_clock_that_is_ahead_stands_there_at_once_when_no_talk_has_it() {
+    let mut w = World::new(1);
+    let now = w.app.desk.now();
+    let card = |made: i64| {
+        let mut it = Decision::new(DecisionId::new(), MAIL, "Bo", "Friday", made);
+        it.same = "friday@example.com".into();
+        it
+    };
+    let (ahead, old) = (card(now + 300_000), card(now - 60_000));
+    let ids = [ahead.id, old.id];
+    w.all[0].write(vec![Row::Decision(ahead), Row::Decision(old)], vec![]);
+    w.rest();
+    assert_eq!(
+        ids.map(|it| w.app.desk.is_a_letter(it)),
+        [false, false],
+        "no talk has them, so they stand by themselves"
+    );
+}
+
+/// That its agent was done with it is known after a new start too, and a new press gives it to that agent once more.
+#[test]
+fn a_question_stays_there_after_a_new_start_until_it_is_given_once_more() {
+    let mut w = World::with_agents();
+    let (thing, about) = w.an_agent_was_done();
+    w.app.close_and_open(&mut w.all);
+    w.rest();
+    w.looks();
+    w.says_who_waits();
+    w.stands_so(thing, |it| it.mark = Mark::Working { work: Work::Think });
+    assert_eq!(w.app.desk.needs_me(), 1, "it was given back once");
+    w.stands_so(thing, |it| it.mark = Mark::Seen);
+    w.say_plums();
+    w.adds(thing, &[about]);
+    w.rest();
+    w.app.desk.typed(thing, "And now?");
+    w.app.desk.send(thing, None);
+    w.rest();
+    w.stands_so(thing, |it| it.mark = Mark::Working { work: Work::Think });
+    assert_eq!(w.app.desk.needs_me(), 0, "it has it again");
 }

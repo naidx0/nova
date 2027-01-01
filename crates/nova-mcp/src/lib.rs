@@ -46,9 +46,11 @@ pub const TOOLS: &str = include_str!("tools.json");
 /// Those that only the main agent gets.
 pub const MORE: &str = include_str!("more.json");
 /// What the host says behind the folder about who gets the list.
-pub use nova_model::does::{ALONE, NOVA, PROGRAM, READS, ROOM, refused};
+pub use nova_model::does::{ALONE, AS_YOU, NOVA, PROGRAM, READS, ROOM, refused};
 /// The newest version of the protocol that this was tried with. An agent that speaks an older one gets that one.
 const PROTOCOL: &str = "2025-11-25";
+/// In this one there is no hello any more. Each call stands alone, so a server may keep nothing for the next one.
+const NEWEST: &str = "2026-07-28";
 const KNOWN: [&str; 4] = ["2024-11-05", "2025-03-26", "2025-06-18", PROTOCOL];
 /// How long the host may be away while a call waits.
 const AWAY: Duration = Duration::from_secs(10);
@@ -212,7 +214,7 @@ pub fn list(who: &[String]) -> Vec<Value> {
     let words: Vec<_> = who.iter().map(String::as_str).collect();
     all.retain(|tool| !refused(&words, tool["name"].as_str().unwrap_or_default()));
     // A run of a routine works for Nova, and in every project.
-    let nova = is(NOVA) || is(ALONE);
+    let nova = is(NOVA) || is(ALONE) || is(AS_YOU);
     for given in all.iter_mut().filter_map(|tool| tool["inputSchema"]["properties"].as_object_mut()) {
         given.retain(|_, about| nova || !about["description"].as_str().is_some_and(|it| it.contains("Only for Nova")));
         // Whoever has it need not hear that others do not.
@@ -284,7 +286,7 @@ fn heard(line: &[u8], direct: &[DirectTool]) -> Heard {
 /// is a way to show.
 fn seldom(name: &str, mut given: Value) -> (&str, Value) {
     let blank = |it: &Value| it.as_str().unwrap_or_default().trim().is_empty();
-    for its in ["goal", "change"] {
+    for its in ["goal", "change", "bring"] {
         if name == "use_tool" && given["tool"] == its {
             return (its, given["arguments"].take());
         }
@@ -426,6 +428,8 @@ mod tests {
         assert_eq!(command, "exit 0");
         let sorts = call("use_tool", json!({"tool": "change", "arguments": {"do": "done", "talks": [3]}}));
         assert!(matches!(sorts, Want::Change { does, talks, .. } if does == "done" && talks == [3]));
+        let brings = call("use_tool", json!({"tool": "bring", "arguments": {"find": "checkout"}}));
+        assert_eq!(brings, Want::Bring { find: "checkout".into() });
         let asks = Want::Query { sql: "help".into(), words: "plums".into() };
         assert_eq!(call("find", json!({"sql": "help", "words": "plums"})), asks);
         assert_eq!(call("find", json!({"sql": " ", "words": "plums"})), Want::Find { words: "plums".into() });

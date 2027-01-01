@@ -109,7 +109,11 @@ pub fn copies(nova: &mut Nova, open: ThingId) {
         ClipboardData { files: vec![still(stands_for(nova, open), kept)], ..ClipboardData::default() }
     } else {
         // No file of it is here, so its dots go.
-        let Some(Got::Picture(Seen { is: Drawn::Dots(it), says: None, .. })) = super::got(nova, open) else { return };
+        let Some(Got::Picture(Seen { is: Drawn::Dots(it), says: None, .. })) =
+            super::got(nova, open).filter(|it| !it.is_tiny())
+        else {
+            return;
+        };
         let (width, height, pixels) = (it.width, it.height, super::small::full(it).into());
         let image = Some(Image { width, height, scale: 1.0, pixels, template: false });
         ClipboardData { image, ..ClipboardData::default() }

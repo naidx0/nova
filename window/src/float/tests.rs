@@ -97,7 +97,7 @@ fn what_is_said_for_a_moment_stands_over_the_foot_where_nothing_is_read() {
         s.run(400.0);
         let note = s.one(".note:not(.bye)");
         let (top, over) = (s.rect(note)[1], s.all(".sheet:not(.bye)").len());
-        assert_eq!(over, usize::from(!opens.is_empty()));
+        assert_eq!(over, usize::from(opens == "#settings"), "the page Connections is no sheet");
         for it in s.all(".pane.on .talk-row, .box, .sheet:not(.bye)") {
             let [_, y, _, h] = s.rect(it);
             assert!(y + h <= top, "{opens}: at {top}, over {}", s.window.ui.text_content(it));
@@ -303,7 +303,7 @@ fn the_parts_of_a_menu_are_apart_by_air_and_by_no_line() {
     let mut s = Screen::new();
     let menus: [&dyn Fn(&mut Screen); 2] = [
         &|s| {
-            s.press("#settings");
+            s.sheet("browser");
             // It stands further down than the window reaches.
             let row = s.one("#search-with");
             s.window.ui.scroll_into_view(row, stencil_ui::ScrollBlock::Center);
@@ -414,6 +414,23 @@ fn the_models_lie_neither_over_the_tabs_nor_over_the_box() {
         );
         let whole = s.window.ui.scroll_size(sheet).h;
         assert!(whole <= high + 1.0, "{whole} in {high}, at {w} by {h}");
+        s.key(Key::Escape, Modifiers::default());
+        s.run(400.0);
+    }
+}
+
+/// In a narrow window the list is as wide as all of it, and it went up over the tabs for a few points of room more.
+#[test]
+fn in_a_narrow_new_tab_the_models_open_below_the_box_and_the_tabs_stay_in_sight() {
+    let mut s = crate::six::with("claude");
+    for (w, h) in [(480.0, 800.0), (480.0, 900.0)] {
+        s.window.ui.set_viewport(w, h, 1.0);
+        s.until("a model", |s| !s.all(".pane.on .model").is_empty());
+        s.run(400.0);
+        s.press(".pane.on .model");
+        s.run(400.0);
+        let ([_, y, _, high], [_, by, _, bh]) = (s.rect(s.one(".models")), s.rect(s.one(".pane.on .box")));
+        assert!(y >= by + bh && y + high <= h, "from {y} to {}, the box ends at {}, at {w} by {h}", y + high, by + bh);
         s.key(Key::Escape, Modifiers::default());
         s.run(400.0);
     }
@@ -626,8 +643,9 @@ fn enter_is_yes_and_it_goes_by_itself_and_the_keyboard_is_where_it_was() {
 }
 
 /// An Enter that was meant for something else is no answer to one that came without a press, also where something is to be written.
+/// It stood on Cancel, and so that Enter was a no.
 #[test]
-fn one_that_comes_by_itself_stands_on_cancel_also_beside_a_field() {
+fn one_that_comes_by_itself_gives_the_keyboard_to_no_answer_also_beside_a_field() {
     for writes in [None, Some(Writes { name: "Key", secret: true })] {
         let mut s = Screen::new();
         let has = writes.is_some();
@@ -635,7 +653,17 @@ fn one_that_comes_by_itself_stands_on_cancel_also_beside_a_field() {
         s.window.nova.yes_or_no(ask);
         s.run(300.0);
         assert_eq!(s.all("#yes-field").len(), usize::from(has));
-        assert!(has_keys(&s, "#yes-no"), "with a field: {has}");
+        assert!(!has_keys(&s, "button, input"), "with a field: {has}");
+        s.key(Key::Enter, PLAIN);
+        s.key(Key::Space, PLAIN);
+        s.run(600.0);
+        assert_eq!((s.says(".yes-title"), s.all(".yes-done").len()), ("Shop".into(), 0), "with a field: {has}");
+        // The next key leads to what can be answered.
+        s.key(Key::Tab, PLAIN);
+        assert!(has_keys(&s, if has { "#yes-field" } else { "#yes" }), "with a field: {has}");
+        s.key(Key::Escape, PLAIN);
+        s.run(600.0);
+        assert!(s.all(YES).is_empty(), "with a field: {has}");
     }
 }
 
@@ -661,7 +689,7 @@ fn enter_is_yes_from_the_tick_too_and_what_goes_along_is_ticked_until_i_say_no()
 #[test]
 fn escape_and_cancel_are_no_also_over_the_settings_and_the_next_one_comes_after_it() {
     let mut s = Screen::new();
-    s.press("#connections");
+    s.general();
     s.run(300.0);
     s.window.ui.focus(s.one("#list-general"));
     ask(&mut s, "Shop", false);
@@ -728,9 +756,9 @@ fn a_menu_and_a_sheet_move_as_the_cards_over_the_foot() {
 #[test]
 fn a_sheet_on_its_way_out_takes_no_press() {
     let mut s = Screen::new();
-    s.press("#settings");
+    s.general();
     s.run(400.0);
-    let line = s.one("#list-connected");
+    let line = s.one("#to-connections");
     s.window.nova.shut();
     s.frame();
     assert!(s.window.ui.contains(line) && !s.all(".sheet.bye").is_empty(), "it is still drawn");
@@ -746,14 +774,14 @@ fn a_sheet_on_its_way_out_takes_no_press() {
 #[test]
 fn a_sheet_opened_again_at_once_has_its_names_for_itself() {
     let mut s = Screen::new();
-    s.press("#settings");
+    s.general();
     s.run(400.0);
-    let before = s.one("#list-connected");
+    let before = s.one("#to-connections");
     s.window.nova.shut();
     s.frame();
-    s.press("#settings");
+    s.general();
     assert!(s.window.ui.contains(before) && s.all(".sheet").len() == 2, "the one before is still drawn");
-    let new = s.one("#list-connected");
+    let new = s.one("#to-connections");
     assert_ne!(new, before);
-    assert_eq!(s.window.ui.get_element_by_id("list-connected"), Some(new));
+    assert_eq!(s.window.ui.get_element_by_id("to-connections"), Some(new));
 }

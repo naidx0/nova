@@ -1,9 +1,10 @@
 //! Only the host that issued an invitation can grant access. One writer commits the whole list.
 use crate::{
     Identity, KeyStore, Peer,
-    exchange::{Binding, Handle, Reply, Verifier, refused},
+    exchange::{Binding, Handle, Reply, Unpaired, Verifier, refused},
     keys::Record,
     removal,
+    stands::Stand,
 };
 use iroh::{
     EndpointId,
@@ -12,6 +13,7 @@ use iroh::{
 use nova_model::ThingId;
 use qrcodegen::{QrCode, QrCodeEcc};
 use std::{
+    collections::HashMap,
     io,
     sync::{
         Arc, Mutex, MutexGuard, Weak,
@@ -19,7 +21,7 @@ use std::{
     },
     time::{Duration, SystemTime},
 };
-use tokio::time::Instant;
+use tokio::{sync::broadcast, time::Instant};
 use url::{Host, Url};
 use zeroize::Zeroizing;
 
@@ -28,6 +30,8 @@ pub const DEVICE_CODE: Duration = Duration::from_secs(600);
 pub const ROOM_CODE: Duration = Duration::from_secs(180);
 const TRIES: u8 = 3;
 pub(crate) const ACTIVE: usize = 64;
+/// A system that said it would sleep did so by then, or it stays awake.
+const STAYS: Duration = Duration::from_secs(20);
 
 /// Show the link and the digits separately. Neither is a bearer grant.
 pub struct Invitation {
@@ -153,6 +157,28 @@ impl Book {
         self.requested
     }
 
+    fn meets(&mut self, peer: &Connection, stand: &Arc<Stand>) {
+        let mut known = false;
+        self.lines.retain(|line| {
+            let line = line.upgrade().filter(|line| line.close_reason().is_none());
+            known |= line.as_ref().is_some_and(|line| line.stable_id() == peer.stable_id());
+            line.is_some()
+        });
+        if !known {
+            self.lines.push(peer.weak_handle());
+            stand.listens(peer);
+        }
+    }
+
+    /// Any of the lines to it, when none of them goes the way that the kit has chosen. It chooses only once for all of them, and
+    /// after the line with that way was closed it stays with it, as long as there is another one.
+    fn astray(&self, id: EndpointId) -> Option<Connection> {
+        let all = self.lines.iter().filter_map(WeakConnectionHandle::upgrade);
+        let mut all = all.filter(|line| line.remote_id() == id && line.close_reason().is_none()).peekable();
+        let first = all.peek().cloned();
+        first.filter(|_| !all.any(|line| line.paths().iter().any(|path| path.is_selected())))
+    }
+
     /// The connections to this device that are good, the newest first.
     fn good(&self, id: EndpointId) -> impl Iterator<Item = Arc<Live>> {
         self.live.iter().rev().filter_map(Weak::upgrade).filter(move |live| {
@@ -168,12 +194,20 @@ pub(crate) enum Change {
     Remove(EndpointId),
 }
 
+/// So long the kit may still go to the address of a line that was just closed.
+pub(crate) const FORGETS: Duration = Duration::from_millis(50);
+
 pub(crate) struct Access {
     store: Arc<dyn KeyStore>,
     removed: Mutex<Option<std::path::PathBuf>>,
     writer: Mutex<()>,
     book: Mutex<Book>,
     pub broke: crate::dial::Broke,
+    /// Who is there anew, or lost its old lines a moment ago. A call to it that is on its way begins once more.
+    pub anew: broadcast::Sender<EndpointId>,
+    stands: Mutex<HashMap<EndpointId, Arc<Stand>>>,
+    /// This computer goes, since then by both clocks: one of them stands still while a Mac sleeps.
+    left: Mutex<Option<(Instant, SystemTime)>>,
 }
 
 fn locked<T>(lock: &Mutex<T>) -> io::Result<MutexGuard<'_, T>> {
@@ -215,6 +249,9 @@ impl Access {
             writer: Mutex::new(()),
             book: Mutex::new(book),
             broke: Default::default(),
+            anew: broadcast::channel(64).0,
+            stands: Default::default(),
+            left: Default::default(),
         })
     }
 
@@ -234,6 +271,19 @@ impl Access {
         // Also one that may not stay any more: it would keep the old address too.
         let all = book.lines.iter().filter_map(WeakConnectionHandle::upgrade);
         all.filter(|line| line.remote_id() == peer.remote_id()).for_each(|line| line.close(0u32.into(), b""));
+        // Whoever called while the last one was being closed went to its address, too.
+        let (anew, id) = (self.anew.clone(), peer.remote_id());
+        tokio::spawn(async move {
+            tokio::time::sleep(FORGETS).await;
+            let _ = anew.send(id);
+        });
+    }
+
+    /// Whether a call to it would go to an address where it is no more. Then what keeps that address is closed, and the other
+    /// one opens its own line again.
+    pub fn astray(&self, id: EndpointId) -> bool {
+        let line = locked(&self.book).ok().and_then(|book| book.astray(id));
+        line.inspect(|line| self.retire_path(line)).is_some()
     }
 
     /// The relay was gone: what went through it is over, and would pin everything new to the way that is gone.
@@ -244,11 +294,70 @@ impl Access {
         all.filter(|line| !direct(line)).for_each(|line| line.close(0u32.into(), b""));
     }
 
-    pub fn wake_readers(&self, id: EndpointId) -> io::Result<()> {
-        for live in locked(&self.book)?.good(id) {
-            if let Some(watch) = &live.watch {
-                watch.wake();
+    /// What is known of whether that computer is away.
+    pub fn stand(&self, id: EndpointId) -> Arc<Stand> {
+        self.stands.lock().unwrap_or_else(|e| e.into_inner()).entry(id).or_default().clone()
+    }
+
+    /// How much came from there over all lines, also over one on which no word gets through any more.
+    pub fn heard(&self, id: EndpointId) -> u64 {
+        let Ok(book) = locked(&self.book) else { return 0 };
+        let all = book.lines.iter().filter_map(WeakConnectionHandle::upgrade).filter(|line| line.remote_id() == id);
+        all.map(|line| line.stats().udp_rx.bytes).sum()
+    }
+
+    /// Says goodbye on every line of the person's own. Until this computer is `back`, or for a while when it stays after all,
+    /// none of them gets a new one: whoever dials at once would take it for awake again. A guest hears nothing of it, their
+    /// line is lost as any other.
+    pub fn leave(&self) {
+        *self.left.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), SystemTime::now()));
+        let Ok(book) = locked(&self.book) else { return };
+        for line in book.lines.iter().filter_map(WeakConnectionHandle::upgrade) {
+            if book.record.guest(line.remote_id()).is_none() {
+                line.close(crate::wire::BYE.into(), b"");
             }
+        }
+    }
+
+    pub fn back(&self) {
+        *self.left.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    pub fn leaves(&self) -> bool {
+        let left = *self.left.lock().unwrap_or_else(|e| e.into_inner());
+        left.is_some_and(|(at, wall)| at.elapsed() < STAYS && wall.elapsed().is_ok_and(|gone| gone < STAYS))
+    }
+
+    /// It may be there anew, or this computer is. Each line to it from before has to answer now, or it goes. Also one that it
+    /// had opened itself: nobody reads on that and waits. A call to it that is on its way begins once more at once, and again
+    /// when one was dead: until then it went to the old address.
+    pub async fn wake_readers(&self, id: EndpointId) -> io::Result<()> {
+        let _ = self.anew.send(id);
+        let mut unread = vec![];
+        {
+            let book = locked(&self.book)?;
+            let mut read = vec![];
+            for live in book.good(id) {
+                if let Some(watch) = &live.watch {
+                    watch.wake();
+                    read.push(live.peer.stable_id());
+                }
+            }
+            let all = book.lines.iter().filter_map(WeakConnectionHandle::upgrade);
+            unread.extend(all.filter(|line| line.remote_id() == id && !read.contains(&line.stable_id())));
+        }
+        let mut asked = tokio::task::JoinSet::new();
+        for line in unread {
+            asked.spawn(async move {
+                let dead = !crate::dial::answers_on(&line).await;
+                if dead {
+                    line.close(0u32.into(), b"");
+                }
+                dead
+            });
+        }
+        if asked.join_all().await.contains(&true) {
+            let _ = self.anew.send(id);
         }
         Ok(())
     }
@@ -339,16 +448,26 @@ impl Access {
             return Ok(false);
         }
         if !book.offer.as_ref().is_some_and(|o| o.valid(id) && o.left > 0) {
-            return Err(refused(()));
+            return Err(Unpaired::Spent.into());
         }
         Ok(true)
     }
 
     pub fn challenge(&self, id: Handle, request: &[u8], context: &Binding) -> io::Result<(Reply, Vec<u8>)> {
         let mut book = locked(&self.book)?;
-        let offer = book.offer.as_mut().filter(|o| o.valid(id) && o.left > 0).ok_or_else(|| refused(()))?;
+        let offer = book.offer.as_mut().filter(|o| o.valid(id) && o.left > 0).ok_or(Unpaired::Spent)?;
         offer.left -= 1;
         offer.verifier.respond(request, context)
+    }
+
+    /// A line with a computer of the person counts from its first moment, before anything is said on it. The other one can end
+    /// in between, and then that line keeps its old address as any other.
+    pub fn meets(&self, peer: &Connection) {
+        let id = peer.remote_id();
+        let Ok(mut book) = locked(&self.book) else { return };
+        if book.record.peers.iter().any(|p| p.id == id) {
+            book.meets(peer, &self.stand(id));
+        }
     }
 
     pub fn attach(self: &Arc<Self>, peer: Connection, incoming: bool) -> io::Result<Arc<Live>> {
@@ -361,6 +480,12 @@ impl Access {
         } else {
             return Err(io::ErrorKind::PermissionDenied.into());
         };
+        if thread.is_none() && self.leaves() {
+            peer.close(crate::wire::BYE.into(), b"");
+            return Err(io::ErrorKind::NotConnected.into());
+        }
+        let stand = self.stand(id);
+        stand.here();
         book.live.retain(|weak| weak.strong_count() > 0);
         if book.live.len() >= ACTIVE {
             return Err(io::ErrorKind::WouldBlock.into());
@@ -378,14 +503,9 @@ impl Access {
                 }
             })
         });
-        let mut known = false;
-        book.lines.retain(|line| {
-            let line = line.upgrade().filter(|line| line.close_reason().is_none());
-            known |= line.as_ref().is_some_and(|line| line.stable_id() == peer.stable_id());
-            line.is_some()
-        });
-        if !known {
-            book.lines.push(peer.weak_handle());
+        book.meets(&peer, &stand);
+        if incoming && book.astray(id).is_some() {
+            let _ = self.anew.send(id);
         }
         let live = Arc::new(Live {
             peer,
@@ -436,8 +556,11 @@ impl Access {
             }
             Change::Remove(_) => {} // Already forgotten, even if the write fails.
             Change::Allow(id, token) => {
-                if id == next.key.public() || !book.offer.as_ref().is_some_and(|o| o.valid(token)) {
+                if id == next.key.public() {
                     return Err(refused(()));
+                }
+                if !book.offer.as_ref().is_some_and(|o| o.valid(token)) {
+                    return Err(Unpaired::Spent.into());
                 }
                 let thread = book.offer.take().ok_or_else(|| refused(()))?.thread;
                 if next.incoming(id) {

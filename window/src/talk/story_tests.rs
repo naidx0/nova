@@ -47,9 +47,10 @@ fn high(s: &mut Screen, what: &str, says: &str) -> f32 {
 
 const PICTURES: usize = 48;
 
-/// "What failed is red in its line for good" (#730), and when the same goes well nothing that one reads moves.
+/// "What failed and nobody put right is folded too, with its red sign" (99, #743). When the same goes well it is put right, and
+/// nothing that one reads moves.
 #[test]
-fn what_failed_is_red_in_its_line_for_good() {
+fn what_failed_is_red_until_it_is_put_right() {
     let (mut s, mut n) = works(9);
     let ran = |target: &str, state, result: &str| {
         let (target, result) = (target.into(), result.into());
@@ -61,30 +62,39 @@ fn what_failed_is_red_in_its_line_for_good() {
         s.run(400.0);
     };
     goes(&mut s, ran("npm run deploy", CallState::Failed, "exit 2"));
-    (20..26).for_each(|n| goes(&mut s, step(n)));
     s.run(1200.0);
     assert_eq!(s.each(".told-now .told-wrong"), ["exit 2"], "{}", s.text());
     let colour =
         |s: &Screen, it: &str| s.window.ui.node(s.one(it)).style().computed.color(stencil_ui::css::Property::Color);
-    let step = s.window.ui.closest(s.one(".told-now .told-wrong"), ".told-does").unwrap();
-    let says = s.window.ui.query_all_in(step, ".told-what").unwrap()[0];
+    let line = s.window.ui.closest(s.one(".told-now .told-wrong"), ".told-does").unwrap();
+    let says = s.window.ui.query_all_in(line, ".told-what").unwrap()[0];
     assert_ne!(
         colour(&s, ".told-now .told-wrong"),
         s.window.ui.node(says).style().computed.color(stencil_ui::css::Property::Color)
     );
-    let high = high(&mut s, ".told-now", "part-25.ts");
+    // "What failed and nobody put right is folded too, with its red sign" (99, #743).
+    (22..26).for_each(|n| goes(&mut s, step(n)));
+    s.run(1200.0);
+    assert_eq!(
+        (s.all(".told-now .told-wrong").len(), s.each(".told-quiet.wrong .told-result")),
+        (0, vec!["1 failed".into()]),
+        "{}",
+        s.text()
+    );
+    let high = high(&mut s, ".told-quiet", "files");
     goes(&mut s, ran("npm run deploy --silent", CallState::Done, ""));
     s.run(1200.0);
-    assert_eq!(s.each(".told-now .told-wrong"), ["exit 2"], "{}", s.text());
-    let now = self::high(&mut s, ".told-now", "part-25.ts");
-    assert!((now - (high - 30.0)).abs() < 1.0, "it went up by the new line and by nothing else: {high} {now}");
+    // It is put right, and the line is calm again.
+    assert_eq!((s.all(".told-quiet.wrong").len(), s.all(".told-now .told-wrong").len()), (0, 0), "{}", s.text());
+    let now = self::high(&mut s, ".told-quiet", "files");
+    assert!((now - high).abs() < 1.0, "nothing over the step that runs moves: {high} {now}");
 }
 
 /// Who opened a step and reads it goes on when the turn ends, also with the hand off it and back in the box.
 #[test]
 fn what_one_opened_and_reads_stays_open_when_the_turn_ends() {
     let (mut s, n) = works(9);
-    let step = s.all(".told-now").into_iter().find(|it| s.window.ui.text_content(*it).contains("part-2.ts")).unwrap();
+    let step = s.all(".told-now").into_iter().find(|it| s.window.ui.text_content(*it).contains("part-8.ts")).unwrap();
     let line = s.window.ui.query_all_in(step, "button").unwrap()[0];
     s.press_with(line, stencil_ui::PointerButton::Primary);
     s.press(".pane.on textarea");
@@ -97,23 +107,21 @@ fn what_one_opened_and_reads_stays_open_when_the_turn_ends() {
     assert_eq!((s.all(".told-now.told-open").len(), s.all(".took").len()), (1, 0), "{}", s.text());
 }
 
-/// One more step at the end of a page that is full: all that is over it goes up by its line, in one movement.
+/// "Nothing above the running step moves when the step changes" (99, #743). Until then all that is over it went up by its line.
 #[test]
-fn one_more_step_moves_the_others_up_in_one_movement() {
+fn one_more_step_moves_nothing_over_it() {
     let (mut s, mut n) = works(9);
-    assert_eq!((s.all(".told-now").len(), s.all(".told-quiet").len()), (9, 0));
-    for at in 9..12 {
-        let from = high(&mut s, ".told-now", "part-8.ts");
+    assert_eq!((s.all(".told-now").len(), s.each(".told-quiet")), (1, vec!["Changed 8 files".to_owned()]));
+    for at in 9..11 {
+        let from = high(&mut s, ".told-quiet", "files");
         comes(&mut s, n, step(at));
         n += 1;
-        let mut way = vec![from];
-        for _ in 0..PICTURES * 2 {
+        for picture in 0..PICTURES * 2 {
             s.moment();
-            way.push(high(&mut s, ".told-now", "part-8.ts"));
+            let now = high(&mut s, ".told-quiet", "files");
+            assert!((now - from).abs() < 0.6, "step {at}, picture {picture}: from {from} to {now}");
         }
-        assert!(way.windows(2).all(|it| it[1] <= it[0] + 0.6 && it[0] - it[1] < 12.0), "in one movement: {way:?}");
-        assert!((from - way[way.len() - 1] - 30.0).abs() < 1.0, "{way:?}");
-        assert_eq!(s.all(".told-now").len(), at + 1, "every step stays");
+        assert_eq!((s.all(".told-now").len(), s.says(".told-quiet")), (1, format!("Changed {at} files")));
     }
 }
 
@@ -129,7 +137,7 @@ fn its_words_come_under_its_steps_and_no_step_goes() {
         assert!(now <= was + 0.6 && was - now < 12.0, "in one movement: {was} {now}");
         was = now;
     }
-    assert_eq!(s.all(".told-now").len(), 9);
+    assert_eq!((s.all(".told-now").len(), s.each(".told-quiet")), (1, vec!["Changed 8 files".to_owned()]));
     assert!(high(&mut s, ".answer", "Now I know.") > was + 28.0);
 }
 
@@ -169,11 +177,12 @@ fn each_step_comes_under_the_one_before_it_and_nothing_jumps() {
             println!("long {long}, step {at}: {way:.1?}");
             let most = way.windows(2).map(|it| (it[1] - it[0]).abs()).fold(0.0, f32::max);
             assert!(way.windows(2).all(|it| it[1] <= it[0] + 0.6) && most < 12.0, "{most}: {way:?}");
-            let up = if long { 30.0 } else { 0.0 };
+            // The line that counts comes with the second one, and after that nothing moves for a step (99, #743).
+            let up = if long && at == 1 { 30.0 } else { 0.0 };
             assert!((said - way[way.len() - 1] - up).abs() < 1.0, "long {long}, step {at}: {way:?}");
         }
-        let [first, last] = ["part-0.ts", "part-5.ts"].map(|it| high(&mut s, ".told-now", it));
-        assert!((last - first - 5.0 * 30.0).abs() < 0.6, "{first} {last}");
+        let (first, last) = (high(&mut s, ".told-quiet", "files"), high(&mut s, ".told-now", "part-5.ts"));
+        assert!((last - first - 30.0).abs() < 0.6, "{first} {last}");
         let free = s.rect(s.one(".dock"))[1] - last - 30.0;
         assert!(!bubble || free >= 60.0, "{free} under the last step");
     }
@@ -226,6 +235,9 @@ fn a_helper_ends_where_the_other_steps_end() {
     comes(&mut s, n, Body::Call(Call { tool, target, state: CallState::Done, ..Call::default() }));
     comes(&mut s, n + 1, step(9));
     s.run(600.0);
+    // Who helped is in the line that counts, as the steps are (99, #743).
+    s.press(".told-quiet[aria-expanded=false]");
+    s.run(600.0);
     // In a narrow window the steps leave the buttons in the corner their room, and so does it.
     for wide in [1440.0, 480.0] {
         s.window.ui.set_viewport(wide, 900.0, 1.0);
@@ -253,7 +265,7 @@ fn after_a_thousand(steps: usize) -> Vec<f64> {
         let hears = began.elapsed().as_secs_f64() * 1000.0;
         n += 1;
         let new = rows(&s).iter().filter(|(id, version)| was.get(id) != Some(version)).count();
-        assert_eq!(new, 1, "only the step");
+        assert_eq!(new, 2, "the step, and the line that counts those before (99, #743)");
         let first = s.moment();
         parts.push([hears, first.works, first.lays]);
         took.push(hears + first.works);

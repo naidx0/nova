@@ -1,10 +1,11 @@
 """A day as a person has it, as fast as it goes, and what the window holds in each part of it. The agent pretends.
 
-    python3 window/tests/whole_day.py <nova-window with the harness> [sessions=30] [long=10] [rest=300] [look=<folder>]
+    python3 window/tests/whole_day.py <nova-window with the harness> [sessions=30] [long=10] [rest=300] [empty] [look=<folder>]
 
 Thirty sessions, ten of them long: 300 to 500 items each, with commands that printed 5 to 50 KB, code in three languages,
 changes, twenty pictures and ten helpers. Tabs open and close, talks go to the back and come to the front, words stream. Then
-nobody touches it. On Linux it goes without a window (`serve`), so nothing of a graphics card is in it but that of the program
+nobody touches it. It begins on what some weeks of work leave behind (`large_store.py`), or on nothing with `empty`. The window
+says itself what it keeps, by owner (`src/weighs.rs`). On Linux it goes without a window (`serve`), so nothing of a graphics card is in it but that of the program
 that stands in for one. On Windows `starts.py --day` runs the same day in the real window. Made up, and the same each time.
 """
 import json, os, pathlib, random, shutil, signal, socket, struct, subprocess, sys, tempfile, time, zlib
@@ -32,7 +33,8 @@ class Day:
     """What is said on it: each order of the person with the script behind it."""
     def __init__(self, sessions, long, pictures):
         self.luck, self.plays, self.turns, self.bytes = random.Random(7), {}, [], 0
-        self.pictures, self.items = list(pictures), 0
+        # With `/` everywhere: `\\n` is a new line in a script, also in the middle of a path.
+        self.pictures, self.items = [it.as_posix() for it in pictures], 0
         for n in range(sessions):
             of = []
             for turn in range(8 if n < long else 1):
@@ -100,6 +102,42 @@ class Line:
     def tabs(self): return self("tree .tab").get("nodes") or []
 
 
+def owners(line, data):
+    """What the window says of itself: MB by owner, as the person gets it from Find."""
+    at = data / "memory.txt"
+    at.unlink(missing_ok=True)
+    line.do('click "#find"', rest=0.5)
+    line.do('commit "what nova keeps in memory"', rest=0.8)
+    line.do("key Enter", rest=0.5)
+    end = time.time() + 20
+    while not at.exists() or "still with Nova" not in at.read_text():
+        if time.time() > end: raise SystemExit(f"it wrote no count: {line.text('.hit')[:600]}")
+        time.sleep(0.1)
+    line.do("key Cmd+w")
+    return {name.strip(): float(mb) for mb, name in (it.split(" MB ", 1) for it in at.read_text().splitlines() if " MB " in it)}
+
+
+def card(stats):
+    """What the kit counts of the memory of the graphics, in MB by kind. Without a card of its own it lies in the program."""
+    gpu = stats.get("gpu") or {}
+    mb = lambda it: (it.get("total", 0) if isinstance(it, dict) else it or 0) / 1e6
+    kinds = "root scratch shown hidden recycler glyphs images freeImages".split()
+    return f"      the card has {mb(gpu.get('allocated')):.1f} MB, counted {mb(gpu.get('counted')):.1f}: " + ", ".join(f"{it} {mb(gpu.get(it)):.1f}" for it in kinds)
+
+
+def begun(line, data, ends):
+    """A Nova that pretends begins the folder, so its tables are those of this Nova, and then some weeks of work are put in."""
+    import large_store
+    line.do('click "#new-tab"', 'click ".pane.on .talk .field"', 'commit "say Hello."', "key Enter", rest=1)
+    time.sleep(3); ends()
+    large_store.fill(data)
+    # The projects of that work, the first one as large as one mostly is.
+    for n in range(14):
+        at = pathlib.Path(f"/tmp/nova-large/{n}/src")
+        at.mkdir(parents=True, exist_ok=True)
+        for k in range(3_000 if n == 0 else 60): (at / f"part_{k // 40}").mkdir(exist_ok=True); (at / f"part_{k // 40}/file_{k}.rs").write_text(f"pub const N: u32 = {k};\n")
+
+
 def lives(line, data, says, rest, sessions=30, long=10, look=None):
     """`says(when)` is called at each part of it. Gives what `says` gave after the start and after the rest."""
     pictures = []
@@ -113,7 +151,7 @@ def lives(line, data, says, rest, sessions=30, long=10, look=None):
 
     def sends(order, over):
         line.do('click ".pane.on .talk .field"', "commit " + json.dumps(order), "key Enter")
-        end = time.time() + 180
+        end = time.time() + 900
         while over not in line.text(".pane.on .answer"):
             if time.time() > end: raise SystemExit(f"it never said {over}: {line.text('.pane.on .answer')[-1500:]}")
             time.sleep(0.1)
@@ -124,8 +162,8 @@ def lives(line, data, says, rest, sessions=30, long=10, look=None):
         # One reads back in it, and looks at another one now and then.
         line.do("move 700 400", *["wheel 0 -1500"] * (6 if len(of) > 1 else 1), rest=0.05)
         if n % 3 == 2: line.do(*["key Ctrl+Tab"] * 3)
-        # So many stay open, as somebody has them.
-        if len(line.tabs()) > 12: line.do("key Ctrl+Tab", "key Ctrl+w" if sys.platform == "linux" else "key Cmd+w")
+        # Some stay open, as somebody has them, and some are done with at once.
+        if n >= long and n % 2: line.do("key Cmd+w")
         if n + 1 == long: says(f"{long} long talks")
     says(f"{sessions} sessions")
     if look: line.do(f"shot day", rest=1)
@@ -140,43 +178,51 @@ def lives(line, data, says, rest, sessions=30, long=10, look=None):
 
 def main():
     exe, *more = sys.argv[1:]
-    how = dict(it.split("=", 1) for it in more)
+    how = dict(it.split("=", 1) for it in more if "=" in it)
     room = pathlib.Path(tempfile.mkdtemp(prefix="nova-day-"))
     data = room / "data"; data.mkdir()
     free = socket.socket(); free.bind(("127.0.0.1", 0)); port = free.getsockname()[1]; free.close()
-    wrap = how["with"].split() if "with" in how else []
-    with open(room / "log", "w") as log:
-        run = subprocess.Popen([*wrap, exe, "serve", "--control", str(port), "--out", str(room / "out"), "--data", str(data), "--pretend"], stdout=log, stderr=log)
+    wrap, run = how["with"].split() if "with" in how else [], None
 
-    def of(pid):
-        """What is its own, and what of that is the heap."""
-        kinds, kind = {}, ""
-        for it in pathlib.Path(f"/proc/{pid}/smaps").read_text().splitlines():
-            head = it.split()
-            if "-" in head[0] and not head[0].endswith(":"): kind = head[5] if len(head) > 5 else "none"
-            elif head[0] in ("Private_Dirty:",): kinds[kind] = kinds.get(kind, 0) + int(head[1]) / 1024
-        return sum(kinds.values()), kinds.get("[heap]", 0) + kinds.get("none", 0)
+    def starts(wrap):
+        nonlocal run
+        with open(room / "log", "a") as log:
+            run = subprocess.Popen([*wrap, exe, "serve", "--control", str(port), "--out", str(room / "out"), "--data", str(data), "--pretend"], stdout=log, stderr=log)
+        return Line(port, 600)
 
-    try:
-        line = Line(port)
-        line.do("size 1280 800", rest=2)
-        # Under a tool that counts, the program is its child.
-        pid = run.pid
-        def says(when):
-            own, heap = of(pid); it = line("stats")
-            print(f"HOLDS {when}: {own:.0f} MB its own, {heap:.0f} of it heap; {it['nodes']} nodes, {it['images']} pictures, {len(line.tabs())} tabs", flush=True)
-            return own
-        if wrap: pid = int(subprocess.run(["pgrep", "-f", f"^{exe} serve --control {port}"], capture_output=True, text=True).stdout.split()[0])
-        first, last = lives(line, data, says, int(how.get("rest", 300)), int(how.get("sessions", 30)), int(how.get("long", 10)), how.get("look"))
-        print(f"THE DAY LEFT {last - first:.0f} MB")
-        if wrap: line("quit"); run.wait(120)
-    finally:
-        run.kill()
-        # Its engine and its agents, by the folder that only they have.
+    def ends():
+        """The window, its engine and its agents, by the folder that only they have."""
+        if run: run.kill(); run.wait()
         for it in pathlib.Path("/proc").glob("[0-9]*/cmdline"):
             try:
                 if str(data).encode() in it.read_bytes(): os.kill(int(it.parent.name), signal.SIGKILL)
             except OSError: pass
+        time.sleep(1)
+
+    def of(pid):
+        """What is its own."""
+        its = pathlib.Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines()
+        return sum(int(it.split()[1]) for it in its if it.startswith("Private_Dirty:")) / 1000
+
+    try:
+        if "empty" not in more: begun(starts([]), data, ends)
+        line = starts(wrap)
+        line.do("size 1280 800", rest=2)
+        # Under a tool that counts, the program is its child.
+        pid = int(subprocess.run(["pgrep", "-f", f"^{exe} serve --control {port}"], capture_output=True, text=True).stdout.split()[0])
+
+        def says(when):
+            own, it, tabs = of(pid), line("stats"), len(line.tabs())
+            by = owners(line, data)
+            print(f"HOLDS {when}: {own:.0f} MB its own; {it['nodes']} nodes, {it['images']} pictures, {tabs} tabs")
+            print(card(it))
+            print("".join(f"      {mb:8.2f} MB  {name}\n" for name, mb in by.items() if mb >= 0.05), end="", flush=True)
+            return own
+        first, last = lives(line, data, says, int(how.get("rest", 300)), int(how.get("sessions", 30)), int(how.get("long", 10)), how.get("look"))
+        print(f"THE DAY LEFT {last - first:.1f} MB")
+        if wrap: line("quit"); run.wait(600)
+    finally:
+        ends()
         if "look" in how: shutil.copytree(room / "out", how["look"], dirs_exist_ok=True)
         shutil.rmtree(room, ignore_errors=True)
 

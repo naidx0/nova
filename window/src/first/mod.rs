@@ -1,28 +1,29 @@
 //! The first minute: what stands in the way of the first answer, and the one press that takes it out of the way. What that
 //! is, `nova_desk` knows (`first.rs`).
 
-use nova_desk::Shape;
 use nova_desk::connected::{Gets, Row, asked};
 use nova_desk::first::{
     Could, Wrong, did_not_install, did_not_sign_in, did_not_sign_out, is_kept, is_offline, went_wrong,
 };
 use nova_desk::known::{self, Use};
+use nova_desk::steps::Step;
 use nova_desk::works;
+use nova_desk::{Over, Shape, Strip, View};
 use nova_model::health::{Is, Part};
 use nova_model::{AgentInfo, Ms, Pick, ThingId};
-use stencil_ui::{Document, NodeId, Sheet, sheet, ui};
+use stencil_ui::{Document, Event, Key, NodeId, Sheet, sheet, ui};
 
 use crate::float::Under;
 use crate::news::News;
 use crate::nova::Nova;
-use crate::press::{in_groups, item, press};
+use crate::press::{drawn, in_groups, item, press};
 use crate::start::Icon;
-use crate::{clock, control, marks, pages, signs, talk, terminal};
+use crate::{clock, control, fresh, marks, pages, signs, talk, terminal};
 
 pub mod change;
 pub mod round;
 #[cfg(test)]
-mod round_tests;
+pub mod round_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -49,12 +50,25 @@ struct Minute {
     other: bool,
     /// They pressed the one that takes the plans of others, and it is here.
     chooses: bool,
-    /// What stands in the box of this page goes as soon as somebody can answer.
-    sends: Option<ThingId>,
+    /// What stands in the box of these pages goes as soon as somebody can answer, and whether it is one of the ideas.
+    sends: Vec<(ThingId, bool)>,
+    /// The person left the first questions, and has them again on this page.
+    opened: Option<ThingId>,
+    /// The question while one comes, until it is answered.
+    asks: Option<Next>,
+    /// It was answered here, so what comes of it is said here.
+    brought: bool,
     signs: Vec<Runs>,
     github: Option<GitHub>,
     /// What the note says that stands in the list of Connections as well.
     told: Option<String>,
+}
+
+/// Where the next question stands, and who comes meanwhile.
+struct Next {
+    page: ThingId,
+    agent: String,
+    name: String,
 }
 
 /// The program of GitHub comes and signs in, behind the list of Connections until it needs the person.
@@ -97,10 +111,12 @@ struct Brings {
     details: bool,
     /// What it is to use, as far as one said it while it comes.
     uses: Option<&'static Use>,
+    /// Its sign-in is not to wait for the answer to the question that stands there.
+    wants: bool,
 }
 
 pub fn changed(news: &News) -> bool {
-    news.own::<Minute>() || news.own::<round::Round>()
+    news.own::<Minute>() || news.own::<round::Round>() || news.own::<crate::pages::crossing::Crossing>()
 }
 
 /// From now on it is looked again and again whether what was begun has come about.
@@ -170,16 +186,14 @@ pub fn github(nova: &mut Nova, command: &str) {
         nova.my::<Minute>().signs.retain(|it| it.terminal != id);
         nova.act(|d| d.under_all(|d| d.settle(id, true)));
     }
-    let shown = command == known::GITHUB_SIGNS_IN || nova.desk.over() != nova_desk::Over::Settings;
+    let shown = command == known::GITHUB_SIGNS_IN || !control::connected::in_front(nova);
     // Whoever went somewhere else meanwhile stays there, and the line leads to it.
     let alone = round::is_alone(nova);
     let shown = shown && !alone;
     let terminal = if shown {
         terminal::beside(nova, command.into(), Some(NAME))
-    } else if alone {
-        round::behind(nova, command.into(), NAME)
     } else {
-        terminal::under(nova, command.into(), NAME)
+        round::behind(nova, command.into(), NAME)
     };
     let mine = nova.my::<Minute>();
     mine.signs.push(Runs { terminal, command: command.into(), brings: None, over: None, then: None, asked: false });
@@ -234,7 +248,7 @@ fn github_goes_on(nova: &mut Nova) {
             control::is_in(nova, &works::Want::GitHub);
         }
         let why = did_not_install("GitHub", &said);
-        if failed && nova.desk.over() != nova_desk::Over::Settings {
+        if failed && !control::connected::in_front(nova) {
             tells(nova, id, None, format!("GitHub did not install. {why}"));
         }
         return gets(nova, if failed { Gets::Failed(why) } else { Gets::No });
@@ -282,7 +296,7 @@ fn tells(nova: &mut Nova, terminal: ThingId, page: Option<ThingId>, words: Strin
     });
 }
 
-/// Whoever opened Connections reads it there, and the note would lie over the list.
+/// Whoever opened Connections reads it there, and the note would say it twice.
 fn read_there(nova: &mut Nova) {
     if nova.see::<Minute>().told.is_none() || !control::connected::in_front(nova) {
         return;
@@ -508,14 +522,29 @@ fn signed(nova: &mut Nova) {
     }
 }
 
+/// It is asked for its models once more.
+fn asks_again(nova: &mut Nova, page: ThingId, agent: String) {
+    let at = nova.desk.host_for(page);
+    nova.act(|d| d.check(at, Part::Agent(agent)));
+}
+
 /// The one press: the agent comes to this computer, then its sign-in begins by itself, and when it can answer the terminal
 /// goes and the box has the keyboard.
 fn bring(nova: &mut Nova, page: ThingId, it: Could) {
+    if it.only_retry() {
+        return asks_again(nova, page, it.agent);
+    }
     if it.here && it.asks_what() {
         nova.my::<Minute>().chooses = true;
         return;
     }
     looks(nova);
+    nova.act(nova_desk::Desk::wants_agent);
+    if !it.here && nova.desk.is_new() {
+        // Which browsers are here is known a moment later when nobody has looked yet.
+        pages::set_up::finds(nova);
+        nova.my::<Minute>().asks = Some(Next { page, agent: it.agent.clone(), name: it.name.clone() });
+    }
     // It may have been taken out of Nova before.
     if let Some(here) = nova_desk::connected::here(&nova.desk).filter(|_| !it.here) {
         nova.act(|d| {
@@ -532,22 +561,23 @@ fn bring(nova: &mut Nova, page: ThingId, it: Could) {
         }
         None => terminal::beside(nova, it.command, Some(&it.name)),
     };
-    let (since, talks) = (crate::nova::now(), it.talks);
+    let (since, shows) = (crate::nova::now(), it.talks && question(nova).is_none());
     let brings = Brings {
         agent: it.agent,
         page,
         terminal,
         since,
         signs: it.here,
-        details: it.talks,
+        details: shows,
         over: None,
         failed: None,
         asks: None,
         uses: it.uses,
+        wants: false,
     };
     let was = nova.my::<Minute>();
-    (was.brings, was.other, was.chooses) = (Some(brings), false, false);
-    if pair(nova, page, terminal) && !talks {
+    (was.brings, was.other, was.chooses, was.opened) = (Some(brings), false, false, None);
+    if pair(nova, page, terminal) && !shows {
         nova.act(|d| d.go(nova_desk::View::New(page)));
     }
 }
@@ -574,6 +604,114 @@ fn details(nova: &mut Nova) {
     let view = if it.details { nova_desk::View::Thing(it.terminal) } else { nova_desk::View::New(it.page) };
     nova.act(|d| d.go(view));
     nova.focus_box();
+}
+
+/// Whether this browser question stands somewhere. Whoever writes there meanwhile, or has something that is to go, is not
+/// asked over that.
+fn question(nova: &Nova) -> Option<&Next> {
+    let mine = nova.see::<Minute>();
+    let rests = |it: &&Next| {
+        nova.desk.paper(it.page).text.trim().is_empty() && !mine.sends.iter().any(|(page, _)| *page == it.page)
+    };
+    mine.asks.as_ref().filter(rests).filter(|_| control::cards::steps(nova).is_open(Step::Bookmarks))
+}
+
+/// What waited for the answer goes on by itself.
+fn answered(nova: &mut Nova) {
+    if nova.my::<Minute>().asks.take().is_none() {
+        return;
+    }
+    let brings = nova.see::<Minute>().brings.as_ref().filter(|it| !it.details && it.failed.is_none());
+    if brings.and_then(|it| nova.desk.brings(it.page, &it.agent)).is_some_and(|it| it.talks) {
+        details(nova);
+    }
+}
+
+/// `only`: from this browser alone.
+fn bookmarks(nova: &mut Nova, only: Option<&'static str>) {
+    nova.my::<Minute>().brought = true;
+    match only {
+        Some(name) => pages::set_up::takes(nova, name),
+        None => pages::set_up::takes_all(nova),
+    }
+    answered(nova);
+}
+
+/// Under the question: its sign-in now, or once more what went wrong.
+fn at_once(nova: &mut Nova) {
+    let Some(it) = &nova.see::<Minute>().brings else { return };
+    let (page, agent, uses, failed) = (it.page, it.agent.clone(), it.uses, it.failed.is_some());
+    let next = nova.desk.brings(page, &agent);
+    if !failed && !next.as_ref().is_some_and(Could::only_retry) {
+        nova.my::<Minute>().brings.as_mut().into_iter().for_each(|it| it.wants = true);
+        return;
+    }
+    if let Some(next) = next {
+        bring(nova, page, if let Some(uses) = uses { next.with(uses) } else { next });
+    }
+}
+
+/// The person has left the first questions, and not come back to them here.
+fn left(nova: &Nova, thing: ThingId) -> bool {
+    nova.desk.left_start() && nova.see::<Minute>().opened != Some(thing)
+}
+
+/// Escape: the box is there, and what is open stands in the settings.
+fn goes_away(nova: &mut Nova) {
+    nova.act(nova_desk::Desk::leaves_start);
+    let mine = nova.my::<Minute>();
+    (mine.asks, mine.opened, mine.other, mine.chooses) = (None, None, false, false);
+    nova.focus_box();
+}
+
+/// Who is on its way to this computer, and whether that came to nothing.
+pub fn comes(nova: &Nova) -> Option<(&str, bool)> {
+    nova.see::<Minute>().brings.as_ref().map(|it| (&*it.agent, it.failed.is_some()))
+}
+
+/// Somebody broke off the sign-in to this one, or it came to nothing.
+pub fn did_not(nova: &Nova) -> Option<&str> {
+    nova.see::<Minute>().brings.as_ref().filter(|it| it.signs && it.failed.is_some()).map(|it| &*it.agent)
+}
+
+/// To the page where one sees how it goes on.
+pub fn goes_there(nova: &mut Nova) {
+    let Some(page) = nova.see::<Minute>().brings.as_ref().map(|it| it.page) else { return };
+    nova.shut();
+    nova.act_then_type(|d| d.go(nova_desk::View::New(page)));
+}
+
+/// An empty page in front, out of the settings. One with something in its box stays as it is.
+pub fn page(nova: &mut Nova) -> ThingId {
+    if nova.desk.over() == Over::Settings {
+        nova.shut();
+    }
+    let empty = |it: ThingId| {
+        let paper = nova.desk.paper(it);
+        let bare = paper.text.trim().is_empty() && paper.files.is_empty() && nova.desk.gives(it).next().is_none();
+        bare && !pages::begins(nova, it)
+    };
+    match nova.desk.front() {
+        View::New(it) if empty(it) => {
+            // One press does something else there now, so the question is over.
+            if nova.see::<Minute>().asks.as_ref().is_some_and(|asks| asks.page == it) {
+                answered(nova);
+            }
+            it
+        }
+        _ => nova.act(|d| d.new_tab(Strip::Agent)),
+    }
+}
+
+/// The same press from the page "Set up", always for this computer. What happens then is seen where the first question stands.
+pub fn begins(nova: &mut Nova, it: Could) {
+    let page = page(nova);
+    nova.act(|d| d.stays_here(page));
+    // Nobody knows whether somebody is in there. So nothing says that it is over but the terminal itself, and that stays.
+    if it.here && !it.asks_what() && nova.desk.brings(page, &it.agent).is_none() {
+        return go(nova, &it.command);
+    }
+    bring(nova, page, it);
 }
 
 /// They have another plan. What runs is not stopped in the middle, it only leaves the tab.
@@ -657,11 +795,14 @@ fn goes_on(nova: &mut Nova) {
     if nova.desk.agents(page).is_none() {
         return;
     }
-    let agent = it.agent.clone();
+    let (agent, open) = (it.agent.clone(), question(nova).is_some());
     let Some(next) = nova.desk.brings(page, &agent) else {
         // It can answer. The terminal has done its work, unless somebody has gone on typing there.
-        let sends = nova.my::<Minute>().sends.take_if(|it| *it == page);
         nova.my::<Minute>().brings = None;
+        // Its installer can be done before one has read that.
+        if !known::learns(&agent).is_empty() {
+            nova.tell(known::learns(&agent));
+        }
         if known::signs_in_itself(&agent) && !terminal::rests(nova, terminal) {
             // It has more to ask, and nobody waits for that. It goes when it is done.
             let command = known::known(&agent).map(known::Known::installs).unwrap_or_default();
@@ -679,9 +820,6 @@ fn goes_on(nova: &mut Nova) {
                 d.delete(terminal);
             });
         }
-        if sends.is_some() {
-            return talk::send(nova, page, None);
-        }
         if terminal::is_theirs(nova, terminal) {
             return;
         }
@@ -691,13 +829,31 @@ fn goes_on(nova: &mut Nova) {
         return;
     };
     let next = if let Some(uses) = it.uses { next.with(uses) } else { next };
-    if asks_what(nova) {
+    let gone = left(nova, page);
+    if asks_what(nova) && !gone {
         return;
     }
     let over =
         if it.failed.is_some() { it.over } else { terminal::rests(nova, terminal).then(|| it.over.unwrap_or(clock)) };
+    if next.here && !it.signs && over.is_some() && gone {
+        // After Escape nothing opens by itself. What is next stands over the box.
+        nova.my::<Minute>().brings = None;
+        return nova.act(|d| d.under_all(|d| d.settle(terminal, true)));
+    }
+    if next.retry && !(next.both() && (it.signs || it.wants)) {
+        // Keep any waiting words and the installer until the retry succeeds.
+        if it.over != over
+            && let Some(it) = &mut nova.my::<Minute>().brings
+        {
+            it.over = over;
+        }
+        return;
+    }
     // What is typed before that would answer the questions of its installer.
     if next.here && !it.signs && over.is_some() {
+        if open && !it.wants {
+            return;
+        }
         let brings = nova.my::<Minute>().brings.as_mut();
         brings
             .into_iter()
@@ -716,7 +872,7 @@ fn goes_on(nova: &mut Nova) {
     let news = news.map(|why| format!("{} did not {}. {why}", next.name, if it.signs { "sign in" } else { "install" }));
     let asks = terminal::asks(nova, terminal).then(|| it.asks.unwrap_or(clock));
     // What brings it goes on only when somebody has answered. In a sign-in the browser is the usual way.
-    let shows = !it.signs && !it.details && asks.is_some_and(|at| clock >= at + ASKS);
+    let shows = !it.signs && !it.details && !open && asks.is_some_and(|at| clock >= at + ASKS);
     if (it.over, &it.failed, it.asks) != (over, &failed, asks) || shows {
         if let Some(it) = &mut nova.my::<Minute>().brings {
             (it.over, it.failed, it.asks) = (over, failed, asks);
@@ -735,17 +891,60 @@ fn goes_on(nova: &mut Nova) {
 
 /// What one writes while the agent is on its way is sent once it is there. True: it waits for that.
 pub fn holds(nova: &mut Nova, page: ThingId) -> bool {
-    let waits = minute(nova, page).is_some_and(|it| it.writes());
-    if waits {
-        nova.my::<Minute>().sends = Some(page);
+    let new = nova.desk.thing(page).is_none() && !pages::begins(nova, page);
+    let nobody = new && nova.desk.could(page).is_some();
+    if nobody {
+        waits(nova, page, false);
     }
-    waits
+    nobody
+}
+
+/// The same for an idea. It also waits for one that the person chose and that cannot answer now, whoever else could.
+pub fn holds_idea(nova: &mut Nova, page: ThingId) -> bool {
+    let d = &nova.desk;
+    let is_held = d.could(page).is_some() || d.wrong(page).is_some() || d.looks_for_agents(page);
+    if is_held {
+        waits(nova, page, true);
+    }
+    is_held
+}
+
+fn waits(nova: &mut Nova, page: ThingId, idea: bool) {
+    let mine = nova.my::<Minute>();
+    mine.sends.retain(|it| it.0 != page);
+    mine.sends.push((page, idea));
+    // Whoever left the first question is asked again when something is to go and nobody is on the way.
+    if mine.brings.is_none() {
+        mine.opened = Some(page);
+    }
+}
+
+/// Each goes from the page in which it was pressed. One whose words were taken away or whose tab was closed waits no more.
+fn sends(nova: &mut Nova) {
+    for (page, idea) in nova.see::<Minute>().sends.clone() {
+        let d = &nova.desk;
+        let gone =
+            d.thing(page).is_some() || d.paper(page).text.trim().is_empty() || !d.in_tabs().contains(&View::New(page));
+        let can = d.agents(page).is_some() && !d.nobody(page) && !d.looks_for_agents(page) && d.wrong(page).is_none();
+        if !gone && !can {
+            continue;
+        }
+        nova.my::<Minute>().sends.retain(|it| it.0 != page);
+        if !gone {
+            if idea {
+                fresh::ideas::asks_an_agent(nova, page);
+            }
+            talk::send(nova, page, None);
+        }
+    }
 }
 
 /// For whom the words in this box wait.
-pub fn waits_for(nova: &Nova, page: ThingId, it: &Stands) -> Option<String> {
-    let it = nova.see::<Minute>().sends.filter(|it| *it == page).and(it.next())?;
-    Some(format!("Goes when {} is ready", it.name))
+pub fn waits_for(nova: &Nova, page: ThingId) -> Option<String> {
+    nova.see::<Minute>().sends.iter().find(|it| it.0 == page)?;
+    let comes = minute(nova, page).and_then(|it| Some(it.next()?.name.clone()));
+    let name = comes.or_else(|| Some(nova.desk.wrong(page)?.next?.name))?;
+    Some(format!("Goes when {name} is ready"))
 }
 
 /// Somebody in the tab in front has no agent that can answer.
@@ -803,6 +1002,7 @@ fn begun(nova: &Nova) -> Option<Vec<String>> {
 /// Before each picture. Gives when it looks again.
 pub fn turn(nova: &mut Nova) -> Option<f64> {
     goes_on(nova);
+    sends(nova);
     installed(nova);
     not_installed(nova);
     read_there(nova);
@@ -839,10 +1039,13 @@ fn looks_again(nova: &mut Nova) -> Option<f64> {
 
 /// Over the box, when the agent that would answer cannot: why, and what to press.
 pub fn wrong(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
-    let told = nova.desk.thing(thing).is_some() || !nova.desk.nobody(thing) && !pages::begins(nova, thing);
+    let new = nova.desk.thing(thing).is_none() && !pages::begins(nova, thing);
+    // Whoever left the first question finds the way back to it here.
+    let back = new && left(nova, thing) && nova.desk.could(thing).is_some() && minute(nova, thing).is_none();
+    let told = nova.desk.thing(thing).is_some() || new && !nova.desk.nobody(thing) || back;
     // Nobody chose the one that Nova's own talk would take, so while none is here the question is which.
     let which = |it: &Wrong| {
-        nova.desk.nova() == Some(thing)
+        (back || nova.desk.nova() == Some(thing))
             && nova.desk.could(thing).is_some()
             && !it.next.as_ref().is_some_and(|it| it.here)
     };
@@ -864,18 +1067,36 @@ pub fn wrong(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Nod
                                 offers(n, &next.agent, Under::Node(format!("cannot-press-{thing}")))
                             }
                             Some(next) => bring(n, thing, next),
+                            None if back => n.my::<Minute>().opened = Some(thing),
                             None if asks => control::connected::all_agents(n),
                             None => talk::choose_model(n, thing),
                         }
                     })}>{it.press}</button>
+                    if let Some(agent) = it.next.as_ref().filter(|it| it.both()).map(|it| it.agent.clone()) {
+                        <button class="act bare cannot-again" on:click={press(move |n| asks_again(n, thing, agent.clone()))}>"Try again"</button>
+                    }
                 </div>
             }
         </div>
     )
 }
 
+/// How it stands with the one that comes, small under a question about something else.
+pub enum Line {
+    /// Since then it is installed.
+    Comes(Ms),
+    /// It is here, and its sign-in waits for the answer.
+    Waits,
+    Signs(String),
+    /// Why, and what one presses then.
+    Failed(String, &'static str),
+    Ready,
+}
+
 /// What stands on an empty page while nobody can answer.
 pub enum Stands {
+    /// Whose bookmarks and sites are to come over? It stays until it is answered, also when somebody can answer by then.
+    Bookmarks { from: Vec<&'static str>, agent: String, name: String, line: Line },
     /// Which plan do they have? One press on it.
     Asks(Vec<Could>),
     /// This one takes several, so which is it to use? `since`: it comes meanwhile.
@@ -889,7 +1110,7 @@ pub enum Stands {
 impl Stands {
     fn next(&self) -> Option<&Could> {
         match self {
-            Self::Asks(_) => None,
+            Self::Asks(_) | Self::Bookmarks { .. } => None,
             Self::Uses { next, .. } | Self::Comes { next, .. } | Self::Press { next, .. } => Some(next),
         }
     }
@@ -906,7 +1127,13 @@ pub fn minute(nova: &Nova, thing: ThingId) -> Option<Stands> {
         return None;
     }
     let mine = nova.see::<Minute>();
-    let all = nova.desk.could(thing)?;
+    let (all, gone) = (nova.desk.could(thing), left(nova, thing));
+    let what = |it: &Brings| !gone && it.uses.is_none() && known::takes_others(&it.agent);
+    if let Some(it) = question(nova).filter(|it| it.page == thing && !mine.brings.as_ref().is_some_and(what)) {
+        let from = pages::set_up::here(nova).collect();
+        return Some(Stands::Bookmarks { from, agent: it.agent.clone(), name: it.name.clone(), line: line(nova, it) });
+    }
+    let all = all?;
     let brings = mine.brings.as_ref().and_then(|it| {
         let next = all.iter().find(|one| one.agent == it.agent)?.clone();
         Some((it, if let Some(uses) = it.uses { next.with(uses) } else { next }))
@@ -914,14 +1141,17 @@ pub fn minute(nova: &Nova, thing: ThingId) -> Option<Stands> {
     let steps = |next: &Could, details, why| Stands::Press {
         details,
         why,
-        says: format!("Sign in to {}", next.to()),
-        press: "Sign in",
+        says: if next.retry { format!("{} {}", next.name, next.lacks) } else { format!("Sign in to {}", next.to()) },
+        press: if next.only_retry() { "Try again" } else { "Sign in" },
         next: next.clone(),
     };
     Some(match brings {
         // Whoever has to answer its installer sees that first.
-        Some((it, next)) if next.asks_what() && (next.here || !it.details && it.failed.is_none()) => {
+        Some((it, next)) if !gone && next.asks_what() && (next.here || !it.details && it.failed.is_none()) => {
             Stands::Uses { since: (!next.here).then_some(it.since), next }
+        }
+        Some((it, next)) if next.retry && it.over.is_some() && !(it.signs && next.both()) => {
+            steps(&next, Some(it.details), None)
         }
         Some((it, next)) if it.failed.is_some() && next.here => steps(&next, Some(it.details), it.failed.clone()),
         Some((it, next)) if it.failed.is_some() => Stands::Press {
@@ -947,6 +1177,7 @@ pub fn minute(nova: &Nova, thing: ThingId) -> Option<Stands> {
                 asks: it.asks.is_some(),
             }
         }
+        None if gone => return None,
         None => {
             let mut here = all.iter().filter(|it| it.here && if mine.chooses { it.asks_what() } else { !mine.other });
             match (here.next(), here.next()) {
@@ -958,6 +1189,26 @@ pub fn minute(nova: &Nova, thing: ThingId) -> Option<Stands> {
     })
 }
 
+fn line(nova: &Nova, asks: &Next) -> Line {
+    let brings = nova.see::<Minute>().brings.as_ref().filter(|it| it.agent == asks.agent);
+    let Some((it, next)) = brings.and_then(|it| Some((it, nova.desk.brings(it.page, &it.agent)?))) else {
+        return Line::Ready;
+    };
+    let to = if let Some(uses) = it.uses { next.clone().with(uses).to() } else { next.to() };
+    match &it.failed {
+        Some(why) => Line::Failed(why.clone(), if it.signs { "Sign in" } else { "Try again" }),
+        None if it.signs => {
+            Line::Signs(format!("Sign in to {to} {}", if next.talks { "beside this" } else { "in your browser" }))
+        }
+        None if next.retry && terminal::rests(nova, it.terminal) => Line::Failed(
+            format!("{} {}", next.name, next.lacks),
+            if next.only_retry() { "Try again" } else { "Sign in" },
+        ),
+        None if next.here && terminal::rests(nova, it.terminal) => Line::Waits,
+        None => Line::Comes(it.since),
+    }
+}
+
 fn mark(doc: &mut Document, at: NodeId, icon: Icon) -> NodeId {
     ui!(retain doc, at => <i class="minute-mark"><i:{icon}/></i>)
 }
@@ -967,10 +1218,124 @@ fn sign_of(next: &Could) -> Icon {
     next.uses.filter(|_| next.here).map_or_else(|| marks::agent(&next.agent), |it| marks::service(it.id))
 }
 
-/// How much is on its way, else what its maker says about this sign-in.
+/// The key that takes an answer, where one sees it. There are no more than nine.
+fn takes(doc: &mut Document, at: NodeId, key: &str) -> NodeId {
+    ui!(retain doc, at => <span class="minute-key" aria-hidden="true">{key}</span>)
+}
+
+fn number(n: usize) -> Option<String> {
+    (n <= 9).then(|| n.to_string())
+}
+
+/// A question is there and no box: a number is the answer that has it, Enter the one button and Escape the way back.
+pub fn key(doc: &mut Document, ev: &mut Event, held: bool) -> bool {
+    const ASKS: &str = ".pane.on .no-agent:not(.writes-on) .minute";
+    let mods = ev.mods;
+    if mods.primary || mods.secondary || mods.alt || doc.top_layer().is_some() {
+        return false;
+    }
+    if !matches!(ev.key, Some(Key::Char('1'..='9') | Key::Enter | Key::Escape)) {
+        return false;
+    }
+    let Some(asks) = drawn(doc, ASKS) else { return false };
+    let has = doc.focused();
+    // The box of this pane is not drawn and may have the keyboard all the same.
+    let writes = has.is_some_and(|it| doc.matches(it, "textarea, input") && doc.closest(it, ".no-agent").is_none());
+    if writes {
+        return false;
+    }
+    let one = |doc: &Document, what: &str| doc.query_all_in(asks, what).ok()?.first().copied();
+    let takes = match ev.key {
+        Some(Key::Char(it @ '1'..='9')) => {
+            let all = doc.query_all_in(asks, ".minute-key").unwrap_or_default();
+            all.into_iter().find(|key| doc.text_content(*key) == it.to_string())
+        }
+        // Whoever went to a button with the keys means that one.
+        Some(Key::Enter) if !has.is_some_and(|it| doc.matches(it, "button")) => one(doc, ".minute-press, .minute-lit"),
+        Some(Key::Escape) => one(doc, ".minute-later"),
+        _ => None,
+    };
+    let Some(button) = takes.and_then(|it| doc.closest(it, "button")) else { return false };
+    ev.prevent();
+    if !held {
+        doc.click(button);
+    }
+    true
+}
+
+/// Out of the first questions at any moment.
+fn later(doc: &mut Document, at: NodeId) -> NodeId {
+    ui!(retain doc, at =>
+        <button class="act bare minute-later" aria-keyshortcuts="Escape" on:click={press(goes_away)}>"Later"
+            {|doc: &mut Document, at| takes(doc, at, "Esc")}</button>
+    )
+}
+
+/// What comes over from other browsers, with one press for all of them, for each, and for none.
+fn bookmarks_from(doc: &mut Document, at: NodeId, nova: &Nova, from: &[&'static str]) -> NodeId {
+    let all = match from {
+        [one] => format!("From {one}"),
+        [_, _] => "From both".into(),
+        _ => "From all".into(),
+    };
+    let mut rows = vec![("next-all".to_owned(), all, from.to_vec(), Some(None))];
+    if from.len() > 1 {
+        rows.extend(
+            from.iter()
+                .map(|it| (format!("next-{}", it.to_lowercase()), format!("Only {it}"), vec![*it], Some(Some(*it)))),
+        );
+    }
+    rows.push(("next-later".into(), "Not now".into(), vec![], None));
+    // Without the sign of any of them all words begin at one edge.
+    let signed = pages::set_up::has_signs(nova);
+    ui!(retain doc, at =>
+        <div class="minute-rows">
+            for (n, (id, says, signs, only)) in rows.into_iter().enumerate(), key = id.clone() {
+                <button id={id} class="minute-plan minute-all minute-row" class:minute-lit={n == 0} aria-keyshortcuts={number(n + 1)} on:click={press(move |nova| match only {
+                    Some(from) => bookmarks(nova, from),
+                    None => {
+                        nova.act(|d| d.puts_off(Step::Bookmarks));
+                        answered(nova);
+                    }
+                })}>
+                    if signed && signs.is_empty() { <i class="minute-from"><i:arrow-right/></i> }
+                    for it in signs.into_iter().filter(|_| signed), key = it { <i class="minute-from">{|doc: &mut Document, at| pages::set_up::sign_at(doc, at, nova, it)}</i> }
+                    <span class="minute-name">{says}</span>
+                    if let Some(key) = number(n + 1) { {|doc: &mut Document, at| takes(doc, at, &key)} }
+                </button>
+            }
+        </div>
+    )
+}
+
+/// Under the question: the one that comes, and its sign-in for who wants it at once.
+fn below(doc: &mut Document, at: NodeId, agent: &str, name: &str, line: &Line) -> NodeId {
+    let (says, does) = match line {
+        Line::Comes(_) => (format!("Installing {name}"), None),
+        Line::Waits => (name.to_owned(), Some("Sign in")),
+        Line::Signs(says) => (says.clone(), None),
+        Line::Failed(why, does) => (why.clone(), Some(*does)),
+        Line::Ready => (name.to_owned(), None),
+    };
+    let since = if let Line::Comes(since) = line { Some(*since) } else { None };
+    ui!(retain doc, at =>
+        <div class="minute-line" role="status">
+            {|doc: &mut Document, at| mark(doc, at, marks::agent(agent))}
+            <span class="minute-line-says">{says}</span>
+            if let Some(since) = since { <span>{|doc: &mut Document, at| clock::draw(doc, at, since)}</span> }
+            if matches!(line, Line::Ready) { <span class="minute-tick" role="img" aria-label="Ready"><i:check/></span> }
+            if let Some(does) = does { <button id="minute-signs" class="act" on:click={press(at_once)}>{does}</button> }
+        </div>
+    )
+}
+
+/// How much is on its way, else what its maker says about its free models or about this sign-in.
 fn about(next: &Could, comes: bool) -> Option<&'static str> {
-    let it = if comes { known::loads(&next.agent) } else { next.uses.filter(|_| next.here)?.says };
-    (!it.is_empty()).then_some(it)
+    let it = match comes {
+        true => [known::loads(&next.agent), known::learns(&next.agent)],
+        false => [next.uses.filter(|_| next.here)?.says, ""],
+    };
+    it.into_iter().find(|it| !it.is_empty())
 }
 
 /// So many of them stand on a first page. All are in Connections.
@@ -981,8 +1346,8 @@ fn lends(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId 
     let all = works::lends(&nova.desk);
     ui!(retain doc, at =>
         <div class="minute-lends">
-            for it in all.iter().take(LENDS), key = it.agent.clone() {
-                <button id={format!("lends-{}", it.agent)} class="minute-plan minute-all" on:click={press({
+            for (key, it) in (1..).map(number).zip(all.iter().take(LENDS)), key = it.agent.clone() {
+                <button id={format!("lends-{}", it.agent)} class="minute-plan minute-all" aria-keyshortcuts={key.clone()} on:click={press({
                     let it = it.clone();
                     move |n| n.act_then_type(|d| {
                         d.choose_computer(thing, it.computer);
@@ -992,6 +1357,7 @@ fn lends(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId 
                     {|doc: &mut Document, at| mark(doc, at, marks::agent(&it.agent))}
                     <span class="minute-name">{&it.label}<span class="minute-pays">{format!("Works while {} is on", nova.desk.nick(it.computer))}</span></span>
                     <span class="minute-best">"Use it"</span>
+                    if let Some(key) = &key { {|doc: &mut Document, at| takes(doc, at, key)} }
                 </button>
             }
             if !all.is_empty() {
@@ -1002,36 +1368,54 @@ fn lends(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId 
 }
 
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &Stands) -> NodeId {
+    // As one reads them: who can answer on another computer, the one that takes every plan, the makers' own, something else.
+    let (lent, all) =
+        (works::lends(&nova.desk).len().min(LENDS), if let Stands::Asks(all) = it { &all[..] } else { &[] });
+    let over = lent + all.iter().filter(|it| it.asks_what()).take(1).count();
+    let own = all.iter().filter(|it| !it.asks_what()).count();
+    let brought = pages::set_up::sum(nova).filter(|_| nova.see::<Minute>().brought);
     match it {
+        Stands::Bookmarks { from, agent, name, line } => ui!(retain doc, at =>
+            <div class="minute-in">
+                <h1 class="fresh-asks">"Bring your bookmarks and sites?"</h1>
+                {|doc: &mut Document, at| bookmarks_from(doc, at, nova, from)}
+                {|doc: &mut Document, at| below(doc, at, agent, name, line)}
+                <div class="minute-ways">{|doc: &mut Document, at| later(doc, at)}</div>
+            </div>
+        ),
         Stands::Asks(all) => ui!(retain doc, at =>
             <div class="minute-in">
                 {|doc: &mut Document, at| lends(doc, at, nova, thing)}
                 <h1 class="fresh-asks">"Which plan do you have?"</h1>
                 if let Some(it) = all.iter().find(|it| it.asks_what()) {
-                    <button id={format!("could-{}", it.agent)} class="minute-plan minute-all" on:click={press({
+                    <button id={format!("could-{}", it.agent)} class="minute-plan minute-all" aria-keyshortcuts={number(over)} on:click={press({
                         let it = it.clone();
                         move |n| bring(n, thing, it.clone())
                     })}>
                         {|doc: &mut Document, at| mark(doc, at, marks::agent(&it.agent))}
                         <span class="minute-name">{&it.name}<span class="minute-pays">"All your plans, or a free model"</span></span>
                         <span class="minute-best">"Recommended"</span>
+                        if let Some(key) = number(over) { {|doc: &mut Document, at| takes(doc, at, &key)} }
                     </button>
                     <p class="minute-own">"Or the maker's own program"</p>
                 }
                 <div class="minute-plans">
-                    for it in all.iter().filter(|it| !it.asks_what()), key = it.agent.clone() {
-                        <button id={format!("could-{}", it.agent)} class="minute-plan" on:click={press({
+                    for (key, it) in (over + 1..).map(number).zip(all.iter().filter(|it| !it.asks_what())), key = it.agent.clone() {
+                        <button id={format!("could-{}", it.agent)} class="minute-plan" aria-keyshortcuts={key.clone()} on:click={press({
                             let it = it.clone();
                             move |n| bring(n, thing, it.clone())
                         })}>
                             {|doc: &mut Document, at| mark(doc, at, marks::agent(&it.agent))}
                             <span class="minute-name">{&it.name}if !it.plan.is_empty() { <span class="minute-pays">{it.plan}</span> }</span>
+                            if let Some(key) = &key { {|doc: &mut Document, at| takes(doc, at, key)} }
                         </button>
                     }
                 </div>
                 <div class="minute-ways">
-                    <button class="act bare minute-else" on:click={press(control::connected::all_agents)}>"I use something else"</button>
+                    <button class="act bare minute-else" aria-keyshortcuts={number(over + own + 1)} on:click={press(control::connected::all_agents)}>"I use something else"
+                        if let Some(key) = number(over + own + 1) { {|doc: &mut Document, at| takes(doc, at, &key)} }</button>
                     <button id={format!("setup-start-{thing}")} class="act bare" aria-haspopup="menu" on:click={press(move |n| pages::first_setup(n, thing))}>"Set up this computer"</button>
+                    {|doc: &mut Document, at| later(doc, at)}
                 </div>
             </div>
         ),
@@ -1039,13 +1423,14 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &St
             <div class="minute-in">
                 <h1 class="fresh-asks">{format!("What should {} use?", next.name)}</h1>
                 <div class="minute-plans minute-uses">
-                    for it in known::USES.iter(), key = it.id {
-                        <button id={format!("uses-{}", it.id)} class="minute-plan" on:click={press({
+                    for (key, it) in (1..).map(number).zip(known::USES.iter()), key = it.id {
+                        <button id={format!("uses-{}", it.id)} class="minute-plan" aria-keyshortcuts={key.clone()} on:click={press({
                             let next = next.clone();
                             move |n| chooses(n, thing, next.clone(), it)
                         })}>
                             {|doc: &mut Document, at| mark(doc, at, marks::service(it.id))}
                             <span class="minute-name">{it.name()}if !it.pays.is_empty() { <span class="minute-pays">{it.pays}</span> }</span>
+                            if let Some(key) = &key { {|doc: &mut Document, at| takes(doc, at, key)} }
                         </button>
                     }
                 </div>
@@ -1060,8 +1445,10 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &St
                     <button id="uses-else" class="act bare minute-details" on:click={press({
                         let next = next.clone();
                         move |n| chooses(n, thing, next.clone(), &known::ELSE)
-                    })}>"Something else"</button>
+                    })}>"Something else"
+                        if let Some(key) = number(known::USES.len() + 1) { {|doc: &mut Document, at| takes(doc, at, &key)} }</button>
                     <button class="act bare minute-other" on:click={press(another)}>"Back"</button>
+                    {|doc: &mut Document, at| later(doc, at)}
                 </div>
             </div>
         ),
@@ -1082,6 +1469,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &St
                     <button class="act bare minute-details" on:click={press(details)}>{if *open { "Hide details" } else if *asks { "I have a code" } else { "Show what it says" }}</button>
                     <button class="act bare minute-other" on:click={press(another)}>"Another plan"</button>
                 </div>
+                if let Some(it) = brought { <p class="minute-own" role="status">{it}</p> }
             </div>
         ),
         Stands::Press { next, says, press: does, details: open, why } => ui!(retain doc, at =>
@@ -1090,10 +1478,16 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &St
                 {|doc: &mut Document, at| mark(doc, at, sign_of(next))}
                 <h1 class="fresh-asks">{says}</h1>
                 if let Some(why) = why { <p class="minute-why" role="alert">{why}</p> }
-                <button id={format!("could-{}", next.agent)} class="act main large minute-press" on:click={press({
-                    let next = next.clone();
-                    move |n| bring(n, thing, next.clone())
-                })}>{*does}</button>
+                <div class="minute-both">
+                    <button id={format!("could-{}", next.agent)} class="act main large minute-press" on:click={press({
+                        let next = next.clone();
+                        move |n| bring(n, thing, next.clone())
+                    })}>{*does}</button>
+                    if next.both() { <button class="act bare minute-press minute-again" on:click={press({
+                        let agent = next.agent.clone();
+                        move |n| asks_again(n, thing, agent.clone())
+                    })}>"Try again"</button> }
+                </div>
                 <div class="minute-ways">
                     if let Some(open) = open {
                         <button class="act bare minute-details" on:click={press(details)}>{if *open { "Hide details" } else { "Show what it says" }}</button>
@@ -1101,6 +1495,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &St
                         <button id={format!("setup-start-{thing}")} class="act bare" aria-haspopup="menu" on:click={press(move |n| pages::first_setup(n, thing))}>"Set up this computer"</button>
                     }
                     <button class="act bare minute-other" on:click={press(another)}>"Another plan"</button>
+                    if open.is_none() { {|doc: &mut Document, at| later(doc, at)} }
                 </div>
             </div>
         ),

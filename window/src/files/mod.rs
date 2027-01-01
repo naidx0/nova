@@ -2,6 +2,9 @@
 //! `file:` address, so that an agent's hand on a page works on it too. What the engine of the browser shows best it shows
 //! (pages, PDF, video, sound). The rest the window draws itself. A file that was written again shows again.
 
+mod beside;
+#[cfg(test)]
+pub mod beside_tests;
 mod card;
 mod draws;
 pub mod far;
@@ -11,7 +14,7 @@ mod picture;
 pub mod read;
 mod rows;
 mod shots;
-mod small;
+pub(crate) mod small;
 mod solid;
 #[cfg(test)]
 pub mod tests;
@@ -25,14 +28,14 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use nova_desk::{Over, Show, View, words as says};
+use nova_desk::{Over, Show, View, Weight, words as says};
 use nova_model::files::{self, FileKind};
 use nova_model::{Kind, Profile, ThingId};
 use stencil_ui::{Document, NodeId, Sheet, sheet, ui};
 
 use crate::all;
 use crate::areas::Area;
-use crate::lately::{Lately, STAYS};
+use crate::lately::{Kept, Lately, STAYS};
 use crate::news::News;
 use crate::nova::Nova;
 use crate::plugs;
@@ -41,9 +44,9 @@ use crate::start::Icon;
 use crate::{pages, panes};
 use read::{Reader, Reading, Stamps};
 
-pub use card::{card, changed, looks, row_height, sized, small_in};
+pub use card::{arrived, card, changed, has_small, is_due, lets_go, looks, row_height, sized, small_in, words_in};
 pub use picture::{Near, Stage};
-pub use read::{Drawn, Got, Seen};
+pub use read::{Drawn, Got, Seen, Tiny};
 #[cfg(test)]
 pub use shots::steps;
 pub use shots::{called as shot_called, lies as lay_at, looks_at, still};
@@ -87,6 +90,8 @@ pub struct Files {
     /// The small pictures on cards, and which were asked for, each with its address.
     small: Lately<String, Got, { card::KEPT }, { card::WEIGH }>,
     asked: RefCell<HashMap<String, String>>,
+    /// So many came for the Library.
+    arrived: u64,
     draws: draws::Draws,
     blender: Blender,
     far: far::Far,
@@ -103,6 +108,8 @@ struct Open {
     /// When it was read or one could see it last, in seconds of the window.
     seen: f64,
     known: Stamps,
+    /// How each file that the engine of the browser shows here stood when it got it last, with what lies beside it.
+    stood: HashMap<PathBuf, Stamps>,
     also: Arc<Mutex<Vec<PathBuf>>>,
     /// Without news: only the pane itself wants to know.
     place: Rc<RefCell<Place>>,
@@ -114,9 +121,9 @@ struct Open {
 }
 
 impl Open {
-    /// Without what was read: whoever comes back reads it again.
+    /// Without what was read: whoever comes back reads it again, and finds a tiny picture in its place until then.
     fn empty(mut self) -> Self {
-        (self.got, self.goes) = (None, None);
+        (self.got, self.goes) = (self.got.as_ref().and_then(Kept::tiny), None);
         self.known.clear();
         self
     }
@@ -149,17 +156,22 @@ fn says_all(nova: &Nova, thing: ThingId) -> String {
     match nova.see::<Files>().open.get(&thing).and_then(|it| it.got.as_ref()) {
         Some(Got::Words(text)) => all::plain(text),
         Some(Got::Lines(text)) => text.all.trim_end().into(),
-        Some(Got::Table(table)) => table.rows.iter().map(|it| it.join("\t")).collect::<Vec<_>>().join("\n"),
+        Some(Got::Table(table)) => (0..table.len()).map(|it| table.row(it).join("\t")).collect::<Vec<_>>().join("\n"),
         _ => String::new(),
     }
+}
+
+/// The engine of the browser shows it, and the window draws nothing of it.
+fn by_engine(kind: FileKind) -> bool {
+    matches!(kind, FileKind::Page | FileKind::Pdf | FileKind::Video | FileKind::Sound)
 }
 
 /// How it is shown now.
 fn kind(nova: &Nova, thing: ThingId, path: &Path) -> FileKind {
     let as_text = nova.see::<Files>().open.get(&thing).is_some_and(|it| it.as_text);
     match FileKind::of(&path.to_string_lossy()) {
-        // Without what lies beside it a page is only half of one.
-        FileKind::Page if !nova.desk.is_here(thing) => FileKind::Text,
+        // Nothing hidden is a page's to have, so one that is hidden itself could not stand there.
+        FileKind::Page if !nova.desk.is_here(thing) && !beside::can(&path.to_string_lossy()) => FileKind::Text,
         _ if as_text => FileKind::Text,
         kind => kind,
     }
@@ -184,7 +196,6 @@ fn got(nova: &Nova, thing: ThingId) -> Option<&Got> {
 
 /// The window draws it, and no engine is asked for it.
 pub fn draws(nova: &Nova, thing: ThingId) -> bool {
-    let by_engine = |it| matches!(it, FileKind::Page | FileKind::Pdf | FileKind::Video | FileKind::Sound);
     path(nova, thing).is_some_and(|path| {
         !by_engine(kind(nova, thing, &path)) || !nova.desk.is_here(thing) && far::lies(nova, thing).is_none()
     })
@@ -244,6 +255,18 @@ pub fn comes(nova: &mut Nova) {
     }
 }
 
+/// What is kept of files: those that are open, small pictures, and what came from other computers.
+pub fn weighs(nova: &Nova) -> [Weight; 3] {
+    let files = nova.see::<Files>();
+    let open = || files.open.values().chain(files.left.values()).filter_map(|it| it.got.as_ref());
+    let ((small, bytes), (far, theirs)) = (files.small.weighs(), files.far.weighs());
+    [
+        Weight { what: "open files and pictures", many: open().count(), bytes: open().map(Got::bytes).sum() },
+        Weight { what: "small pictures on cards", many: small, bytes },
+        Weight { what: "files of other computers", many: far, bytes: theirs },
+    ]
+}
+
 /// Of a closed file only stays how one left it. Of the pictures in tabs that nobody sees those stay whole that were seen last,
 /// as many as weigh `HIDDEN` together, and models and pictures until nobody saw them for a while. Then they go, and are read
 /// again when somebody looks.
@@ -257,7 +280,11 @@ fn rests(nova: &mut Nova) {
     let closed: Vec<_> = files.open.keys().filter(|it| gone(it) || !nova.desk.needs_page(**it)).copied().collect();
     let over: Vec<_> = files.left.keys().filter(|it| gone(it)).copied().collect();
     let weighs = |it: &Open| it.got.as_ref().map_or(0, Got::weighs);
-    let old = |it: &Open| now - it.seen > STAYS && matches!(it.got, Some(Got::Picture(_) | Got::Solid(_)));
+    let old = |it: &Open| match &it.got {
+        Some(Got::Picture(seen)) => now - it.seen > STAYS && !matches!(seen.tiny, Tiny::Is),
+        Some(Got::Solid(_)) => now - it.seen > STAYS,
+        _ => false,
+    };
     let mut hidden: Vec<_> = files.open.iter().filter(|(id, _)| hidden(id)).collect();
     hidden.sort_by(|a, b| b.1.seen.total_cmp(&a.1.seen));
     let mut all = 0;
@@ -274,7 +301,8 @@ fn rests(nova: &mut Nova) {
     let files = nova.my::<Files>();
     for thing in closed {
         if let Some(it) = files.open.remove(&thing).filter(|_| !settled.contains(&thing)) {
-            files.left.insert(thing, it.empty());
+            // Its page went from the engine too, and the next one begins with the file as it is then.
+            files.left.insert(thing, Open { stood: HashMap::new(), ..it.empty() });
         }
     }
     over.iter().for_each(|it| _ = files.left.remove(it));
@@ -318,7 +346,11 @@ fn came(nova: &mut Nova, thing: ThingId, at: &Path, of: FileKind, it: Reading) {
         return;
     }
     open.lost = false;
-    let again = matches!((&open.got, &it.got), (Some(Got::Page), Got::Page));
+    // The engine has what it got last, whatever one sees meanwhile: the code of it, the next page, or that this one is gone.
+    // One of this computer that is not there it tried as well.
+    let has = matches!(it.got, Got::Page) || here && by_engine(of) && matches!(it.got, Got::Not(_));
+    let was = has.then(|| open.stood.insert(at.to_owned(), it.known.clone())).flatten();
+    let again = matches!(it.got, Got::Page) && was.is_some_and(|was| was != it.known);
     let made = of == FileKind::Blender && matches!(it.got, Got::Solid(_));
     (open.got, open.known, open.began, open.round) = (Some(it.got), it.known, Some(it.began), open.round + 1);
     open.seen = now;
@@ -425,7 +457,10 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
         shots::says_from(nova, talk, shot).unwrap_or_else(|| shots::called(nova, shot).into())
     });
     let (is_read, file) = (read.is_some(), read.unwrap_or(kept));
-    let (is, far) = (FileKind::of(&file.to_string_lossy()), far::on(nova, thing));
+    let (is, far) = (
+        FileKind::of(&file.to_string_lossy()),
+        beside::says(nova, thing, FileKind::of(&file.to_string_lossy()) == FileKind::Page),
+    );
     let name = nova.desk.file_called(&file.to_string_lossy()).to_owned();
     let as_text = nova.see::<Files>().open.get(&thing).is_some_and(|it| it.as_text);
     // Its tab has its name already, so here stands where it lies. A folder that Nova made for it is no place anybody knows.
@@ -462,9 +497,9 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
             <span class="file-icon" title={is.word()}><i:{icon}/></span>
             <b class="fades" title={if is_read { file.to_string_lossy().into_owned() } else { says::short_path(&file.to_string_lossy()) }}>{says}</b>
             if let Some(it) = &folder { <span class="file-lies fades">{it}</span> }
-            if let Some(it) = &far { <span class="file-kind">{format!("on {it}")}</span> }
+            if let Some(it) = &far { <span class="file-kind">{it}</span> }
             <span class="file-gap"></span>
-            if matches!(is, FileKind::Markdown | FileKind::Table) || is == FileKind::Page && far.is_none() {
+            if matches!(is, FileKind::Markdown | FileKind::Table | FileKind::Page) {
                 <button class="icon file-turns" title={looks} aria-label={looks} on:click={press(move |n| turn(n, thing))}><i:{if as_text { Icon::View } else { Icon::Code }}/></button>
             }
             if let Some((pane, full)) = pane {

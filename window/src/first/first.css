@@ -4,9 +4,18 @@
 .cannot-says { flex: 1; }
 /* The first minute: one question and one press for each plan, then what happens now, in the same place. Under it stands what
    needs no agent, and nothing else until somebody can answer. */
-.no-agent:not(.writes-on) > :not(.minute, .minute-kinds, .minute-whole), .writes-on > .minute-kinds { display: none; }
+.no-agent:not(.writes-on) > :not(.minute, .minute-ribbon, .minute-kinds, .minute-whole), .writes-on > .minute-kinds { display: none; }
 .writes-on > .minute { margin-bottom: 24px; }
 .minute-kinds { margin-top: 28px; }
+/* The question lies on the ribbon of the set up. That goes up from its line and takes no room, so nothing moves with it or without it.
+   What stands above the question goes up into it, and not into its margin. A low window has room for the question alone. */
+.minute-ribbon { display: none; }
+@container pane (min-height: 640px) {
+  .minute-ribbon { position: relative; display: block; width: min(424px, 100%); height: 124px; margin: -74px auto -50px; }
+  .minute-ribbon + .minute { position: relative; display: flex; flex-direction: column; }
+  .minute-ribbon + .minute .fresh-asks { margin-bottom: 32px; color: #f5f5f5; }
+  .minute-ribbon + .minute .minute-why { margin-top: 0; }
+}
 .minute-whole { margin-bottom: 28px; }
 .minute-plans { max-width: 424px; margin: 0 auto; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .minute-plan { width: 136px; height: 92px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; border-radius: var(--r-sheet); background: var(--kind); color: var(--words); font: var(--name); }
@@ -14,6 +23,12 @@
 .minute-name { display: grid; justify-items: center; align-content: start; gap: 2px; min-height: 36px; }
 .minute-pays { font: var(--second); color: var(--words3); text-align: center; }
 .minute-plan:hover { background: var(--raised); }
+/* The key that takes it, in the corner of a tile and at the end of a line. */
+.minute-plan { position: relative; }
+.minute-key { display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 5px; border-radius: var(--ctl-r-sm); background: var(--under); font: var(--second); color: var(--words2); }
+.minute-plan > .minute-key { position: absolute; right: 8px; top: 8px; }
+.minute-all > .minute-key { position: static; flex: none; margin-right: -8px; }
+.act > .minute-key { margin-left: 8px; }
 /* Here what pays may take two lines. */
 .minute-uses > .minute-plan { height: 108px; padding: 0 6px; }
 .minute-uses .minute-name { min-height: 52px; }
@@ -25,6 +40,14 @@
 .minute-lends { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-bottom: 28px; }
 .minute-lends:empty { display: none; }
 .minute-lends > .minute-plan { height: 60px; }
+/* The next question while one comes: an answer in each line, and under them the one that comes. */
+.minute-rows { display: flex; flex-direction: column; gap: 8px; width: min(424px, 100%); }
+.minute-rows > .minute-row { width: 100%; height: 48px; gap: 12px; }
+.minute-from > * { display: block; width: 20px; height: 20px; }
+.minute-lit > .minute-key { background: var(--words); color: var(--on-white); }
+.minute-line { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 28px; margin-top: 20px; font: var(--interface); color: var(--words2); }
+.minute-line .minute-mark svg { width: 16px; height: 16px; }
+.minute-tick { color: var(--ok-ink); }
 .minute-own { margin: 14px 0; font: var(--second); color: var(--words3); }
 /* All in one white: the maker's colour would make one of them the answer. */
 .minute-mark { color: var(--words); }
@@ -35,6 +58,7 @@
 .one > .minute-mark { height: 28px; margin-bottom: 16px; }
 .one > .minute-mark svg { width: 28px; height: 28px; }
 .minute-does { display: flex; align-items: center; gap: 10px; height: 36px; color: var(--words3); font: var(--interface); }
+.minute-both { display: flex; align-items: center; justify-content: center; gap: 8px; }
 .minute-ways { margin-top: 12px; }
 .minute-ways { display: flex; justify-content: center; gap: 4px; }
 .minute-details { color: var(--words2); }
@@ -45,7 +69,13 @@
   .minute-plan { height: 48px; flex-direction: row; gap: 10px; }
   .minute-plan .minute-mark svg { width: 20px; height: 20px; }
   .minute-plan .minute-name { justify-items: start; min-height: 0; }
+  .minute-all > .minute-key { margin-top: 0; }
+  /* In one line the number stands at its end, bare, for a name needs the room. */
+  .minute-plan:not(.minute-all) { justify-content: flex-start; gap: 6px; padding: 0 8px; }
+  .minute-plan:not(.minute-all) > .minute-key { top: 50%; margin-top: -11px; min-width: 0; padding: 0; background: none; }
   .minute-uses > .minute-plan { height: 64px; }
+  .minute-uses > .minute-plan:not(.minute-all) { gap: 4px; padding: 0 6px; }
+  .minute-uses > .minute-plan:not(.minute-all) > .minute-key { right: 3px; top: 4px; margin-top: 0; }
   .minute-uses .minute-pays { text-align: left; }
   .minute-in.one { margin-top: 0; }
   .minute-lends { gap: 4px; margin-bottom: 8px; }
@@ -53,6 +83,9 @@
   .minute-lends > .minute-plan:not(:first-child) { display: none; }
   .minute-kinds { margin-top: 8px; }
   .minute-all { padding: 0 16px; gap: 10px; }
+  .minute-rows { flex-flow: row wrap; gap: 4px; }
+  .minute-rows > .minute-row { width: calc(50% - 2px); height: 40px; }
+  .minute-line { margin-top: 8px; }
   .minute-own { margin: 4px 0; }
   .minute-ways { margin-top: 4px; }
 }

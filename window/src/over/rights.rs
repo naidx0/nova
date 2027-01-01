@@ -18,6 +18,9 @@ const LOOK: f64 = 1.0;
 /// Who is back from there so long without a yes that holds may have met an answer that was given to an older Nova.
 const STALE: f64 = 5.0;
 
+/// Of all of them together.
+pub const SIGN: Icon = ALL[0].2;
+
 /// The last one stands there only when a page met it.
 const ALL: [(Right, &str, Icon, &str, &str); 4] = [
     (Right::See, "see", Icon::Monitor, "See the screen", "To answer about what's there"),
@@ -108,9 +111,15 @@ pub fn shut_for_pages(nova: &Nova, what: May) -> bool {
     }
 }
 
+/// What comes next of the three that Nova wants of a Mac. None: this computer asks for none of them.
+#[allow(clippy::option_option)]
+pub fn lacks(nova: &Nova) -> Option<Option<Right>> {
+    cfg!(target_os = "macos").then(|| [Right::See, Right::Press, Right::Listen].into_iter().find(|it| !has(nova, *it)))
+}
+
 /// From a page that was refused: to the line of what it wanted.
 pub fn leads(nova: &mut Nova, what: May) {
-    control::open(nova, List::Mac);
+    control::open(nova, List::Computers);
     nova.focus_on(format!("right-do-{}", if what == May::See { "camera" } else { "listen" }), None);
 }
 
@@ -243,6 +252,11 @@ pub fn changed(news: &News) -> bool {
     news.own::<Page>()
 }
 
+/// To the first line there that asks for something.
+pub fn to_what_lacks(nova: &mut Nova) {
+    control::to_row(nova, List::Computers, false, ".right-line button".into());
+}
+
 /// Over the box of that talk.
 pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
     let what = nova.see::<Page>().wants.iter().find(|it| it.0 == thing && !has(nova, it.1)).map(|it| it.1);
@@ -252,7 +266,7 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
                 <div class="lacks" role="status"><i:{if what == Right::See { Icon::Monitor } else { Icon::Pointer }}/>
                     <span class="fades lacks-says right-says">{if what == Right::See { "This Mac does not show Nova the screen yet" } else { "This Mac does not let Nova press in programs yet" }}</span>
                     <div class="lacks-acts">
-                        <button class="act main right-shows" on:click={press(|n| control::open(n, List::Mac))}>"Allow it"</button>
+                        <button class="act main right-shows" on:click={press(to_what_lacks)}>"Allow it"</button>
                         <button class="act bare" on:click={press(move |n| n.my::<Page>().wants.retain(|it| it.0 != thing))}>"Not now"</button>
                     </div>
                 </div>
@@ -264,13 +278,13 @@ pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
 /// Nova starts. A Mac opens it anew for a yes, and whoever was at that finds the page again.
 pub fn again(nova: &mut Nova) {
     if cfg!(target_os = "macos") && both(|b| b.set.allows) {
-        control::open(nova, List::Mac);
+        to_what_lacks(nova);
     }
 }
 
 /// From the small window, when something is missing.
 pub fn shows(nova: &mut Nova) {
-    then(nova, |_, host| large(host, |n| control::open(n, List::Mac)));
+    then(nova, |_, host| large(host, to_what_lacks));
 }
 
 /// The page is in front of the person, so the keys are tried there.
@@ -310,12 +324,14 @@ fn says(state: &State) -> Option<&'static str> {
     }
 }
 
+pub const ALLOWS: &str = "What Nova may do";
+
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let Page { states, tried, .. } = nova.see::<Page>();
     let on = both(|b| b.set.on);
     ui!(retain doc, at =>
-        <div class="settings-page">
-            <h3 class="head centre-head">"What Nova may do"</h3>
+        <div>
+            <h3 class="head centre-head">{ALLOWS}</h3>
             for (i, (what, key, icon, name, about)) in ALL.into_iter().enumerate().filter(|(i, it)| it.0 != Right::Camera || states[*i] != State::Allow), key = key {
                 <div id={format!("right-{key}")} class="settings-line settings-told right-line" class:has={states[i] == State::Has}>
                     <i:{icon} class="right-sign"/>

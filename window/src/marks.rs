@@ -59,7 +59,7 @@ pub fn draw(doc: &mut Document, at: NodeId, sign: Sign, is: Icon) -> NodeId {
     ui!(retain doc, at =>
         <span class="mark">
             match sign {
-                Sign::Works(does) => <span class="at-work">{|doc: &mut Document, at| signs::work(doc, at, does)}</span>,
+                Sign::Works(_) => <span class="at-work">{|doc: &mut Document, at| signs::ring(doc, at, false)}</span>,
                 Sign::NeedsYou => <i class="needs"><i:asks/></i>,
                 Sign::New => <span class="done"><i:done/></span>,
                 Sign::Stopped => <span class="cut"><i:wrong/></span>,
@@ -90,8 +90,9 @@ pub fn view(nova: &Nova, view: View) -> Icon {
     match view {
         View::New(_) => Icon::ChatNew,
         View::Usage => Icon::Usage,
+        View::Connections => Icon::Plug,
         View::Changes(_) => Icon::Diff,
-        View::Plan(_) => Icon::Goal,
+        View::Plan(_) => Icon::Plan,
         View::Helpers(_) => Icon::Users,
         View::Inbox(_) => Icon::Inbox,
         View::Windows(_) => Icon::Monitor,

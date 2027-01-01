@@ -2,7 +2,7 @@
 //! filled in; Nova takes the number of that app from its page and goes on with the usual sign-in. The number is no secret,
 //! and nothing else is read there.
 
-use nova_desk::{Over, View};
+use nova_desk::View;
 use nova_model::servers::{Login, Reach, Works, is_slack_app, slack_form};
 use nova_model::{Server, ThingId};
 use nova_pages::Holder;
@@ -22,7 +22,7 @@ pub struct Own {
     /// Where Slack takes calls.
     url: &'static str,
     /// Where the person pressed.
-    from: (View, Over),
+    from: View,
     /// It stays though no talk waits for it.
     kept: bool,
     /// What was filled in got lost on the way through their sign-in, and was brought back once.
@@ -51,7 +51,7 @@ impl Own {
 }
 
 pub fn begin(nova: &mut Nova, url: &'static str) {
-    let from = (nova.desk.front(), nova.desk.over());
+    let from = nova.desk.front();
     // One app is enough for all who wait for it, so its page is there once.
     let open = seen(nova).slack.as_ref().map(|it| it.thing);
     if let Some(thing) = open.filter(|it| nova.desk.thing(*it).is_some_and(|it| !it.settled)) {
@@ -169,10 +169,8 @@ fn was_here(nova: &Nova) -> bool {
     seen(nova).slack.as_ref().is_some_and(|it| it.here)
 }
 
-fn goes_back(nova: &mut Nova, (view, over): (View, Over)) {
-    if over == Over::Settings {
-        control::open(nova, control::List::Connected);
-    } else if view == View::Control || nova.desk.has_tab(view) {
+fn goes_back(nova: &mut Nova, view: View) {
+    if matches!(view, View::Control | View::Connections) || nova.desk.has_tab(view) {
         nova.act_then_type(|d| d.go(view));
     }
 }

@@ -57,6 +57,11 @@
 .graph-bars > span { display: flex; align-items: center; gap: 8px; }
 .graph-bars i { width: calc((100% - var(--room)) * var(--long) / 100); min-width: 2px; height: 14px; border-radius: 0 4px 4px 0; background: var(--grey); }
 .graph-bars .naught { min-width: 0; }
+/* In a card of the library, as large as that is. */
+.graph-small .md .graph { position: absolute; top: 16px; right: 18px; bottom: 12px; left: 18px; margin: 0; }
+.graph-small .graph-field { position: absolute; top: 0; right: 0; bottom: 24px; left: var(--side); height: auto; margin: 0; }
+.graph-small .graph-names { position: absolute; right: 0; bottom: 0; left: var(--side); margin: 0; }
+.graph-small .graph-head { display: none; }
 .lit .graph-bars .graph-alone { background: var(--words); }
 /* Parts of a whole. */
 .graph-pie { display: flex; align-items: center; gap: 28px; }
@@ -82,12 +87,6 @@
 .md:not(.plain-md) .part { margin: 0 0 var(--part-under); color: var(--words3); font: var(--second); cursor: default; }
 .md:not(.plain-md) .part .part-title { margin: 0 0 10px; color: var(--words); font: var(--name); }
 .part b { font: var(--name); color: var(--words); }
-.part-numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(148px, 1fr)); gap: var(--part-gap); }
-.part-number { display: flex; flex-direction: column; min-width: 0; padding: var(--part-pad); border-radius: var(--part-corner); background: var(--kind); }
-.part-number b { margin: 4px 0 2px; font: var(--hello); }
-.part-number .part-note { min-height: 16px; margin-bottom: 10px; color: var(--words2); overflow-wrap: anywhere; }
-.part-number svg { width: 100%; height: var(--curve-high); margin-top: auto; overflow: visible; }
-.part-number path { fill: none; stroke: var(--gauge); stroke-width: var(--curve); stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .md:not(.plain-md) .part-steps { margin: 0; padding: 8px 16px; border-radius: var(--r-pane); background: var(--kind); list-style: none; }
 .md:not(.plain-md) .part-step { display: flex; align-items: flex-start; gap: 12px; margin: 0; padding: 8px 0; color: var(--words2); font: var(--interface); }
 .part-sign { flex: none; display: grid; place-items: center; width: 16px; height: 18px; color: var(--words3); }
@@ -176,13 +175,49 @@
 .part-side .part-shot { position: absolute; inset: 0; }
 .part-shot.is-on-light { background: var(--words); }
 .part-shot.is-gone::after { content: 'This picture is not there'; position: absolute; inset: 0; display: grid; place-items: center; }
+.part-why { position: absolute; inset: 0; display: grid; place-items: center; padding: 0 12px; color: var(--words3); font: var(--second); text-align: center; }
 .part-edge { position: absolute; left: calc(var(--at) * 100%); top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--words); pointer-events: none; }
 .part-edge b { position: absolute; left: -14px; top: 50%; width: 30px; height: 30px; margin-top: -15px; display: grid; place-items: center; border-radius: 50%; background: inherit; color: var(--on-white); }
 .part-edge .ico { width: 16px; height: 16px; }
 .part-ends { display: flex; justify-content: space-between; gap: 16px; margin-top: 8px; color: var(--words2); font: var(--second); }
 .part-ends span { min-width: 0; overflow-wrap: anywhere; }
+.part-end { min-width: 0; }
+.part-end:last-child { text-align: right; }
+.part-end:not([disabled]):hover { color: var(--words); }
 .part-row { display: flex; gap: 10px; overflow-x: auto; }
 .part-open { flex: none; display: flex; flex-direction: column; gap: 8px; text-align: left; border-radius: var(--r-row); }
 .part-open .part-shot { position: relative; display: block; width: calc(150px * var(--shape, 1.6)); height: 150px; border-radius: var(--r-row); overflow: hidden; background: var(--kind); }
 .part-open:hover .part-note { color: var(--words); }
 .part-open .part-note { width: 0; min-width: 100%; }
+
+
+/* What one can take, beside each other, each with what it costs and its own button. */
+.pick-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: var(--part-gap); }
+.pick-card { display: flex; flex-direction: column; min-width: 0; padding: var(--part-pad); border-radius: var(--part-corner); background: var(--kind); }
+.pick-card.pick-star { background: var(--soft); }
+.pick-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.pick-top b { min-width: 0; color: var(--words); overflow-wrap: anywhere; }
+.pick-colour { flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--gauge); }
+.pick-past > .pick-top .pick-colour { background: var(--words3); }
+.pick-star > .pick-top .pick-colour { background: var(--ask); }
+.pick-advice { padding: 1px 8px; border-radius: var(--r-pill); background: var(--soft-on); color: var(--words); font: var(--second); }
+.pick-amount { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 7px; margin: 6px 0 10px; color: var(--words2); }
+.pick-amount strong { color: var(--words); font: var(--hello); }
+.pick-row { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; color: var(--words2); font: var(--interface); }
+.pick-is { color: var(--words); text-align: right; overflow-wrap: anywhere; }
+.pick-row > .pick-is:only-child { color: var(--words2); text-align: left; }
+.pick-card .act { align-self: flex-start; margin-top: auto; }
+.pick-card .pick-row:last-of-type { margin-bottom: 12px; }
+.pick-taken { display: none; align-items: center; gap: 6px; }
+.pick-taken .ico { width: 14px; height: 14px; }
+.act.pick-line { flex-wrap: wrap; justify-content: flex-start; gap: 0 10px; height: auto; min-height: 36px; margin: 6px 0 0 6px; text-align: left; white-space: normal; }
+.pick-line b { color: var(--words2); font: var(--interface); }
+.pick-line.on b, .pick-line:hover:not([disabled]) b { color: var(--words); }
+/* One that is taken back is open again. Where something else is asked too it is taken before that is sent. */
+:is(.picks-rest .is-cards, .is-cards:not(.asks-alone)) .part-takes.on .pick-take { display: none; }
+:is(.picks-rest .is-cards, .is-cards:not(.asks-alone)) .part-takes.on .pick-taken { display: flex; }
+.picks-rest .pick-card .act[disabled] { background: none; padding: 0; color: var(--words2); }
+.picks-rest .pick-card:not(.on) .act { visibility: hidden; }
+.picks-rest :is(.pick-card:not(.on), .pick-line:not(.on)) { opacity: 0.55; }
+/* One press sends. Where the answer asks something else too, it waits for the button below all of them. */
+.picks-open .is-cards.asks-alone .part-sends { display: none; }

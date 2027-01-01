@@ -116,14 +116,14 @@ if (q.has("check")) {
     const row = entry({id:"b", name:"Labels", state:"idle", line:"Away", stands:"Away", seen, then:seen, far:"Studio", made:"studio"}, () => {}, view.which)
     is("so has a session in the list, whose end says a time again", row.querySelector(".far .gone")?.textContent === "Studio" && !row.textContent.includes("Away"))
     is("and one hears since when", gone?.ariaLabel === "Studio is away, last seen 5 min ago")
-    is("beside it stands what that means", el("notice").textContent === "StudioWhat you send waits here until it is back.")
+    is("beside it stands what that means", el("notice").textContent === "StudioWhat you write goes out when it is back.")
     view.owner = false
     show()
     is("a guest has no such sign of somebody else's computer", !document.querySelector("#notice .gone"))
     view.owner = true
     view.trouble = "This phone is offline."
     show()
-    is("where the phone itself is the reason, that is said", el("notice").textContent === "This phone is offline. What you send waits here.")
+    is("where the phone itself is the reason, that is said", el("notice").textContent === "This phone is offline. What you write goes out when it is back.")
     delete view.trouble
     view.reach = "Here"
     show()

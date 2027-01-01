@@ -120,7 +120,7 @@ pub(super) async fn find(w: &mut Window, thread: ThingId, words: &str) -> Vec<Va
     choices(&answer(w, thread, &format!("tool find_tool {}", json!({"words":words}))).await)
 }
 
-fn call(entry: &Value, what: &str) -> String {
+pub(super) fn call(entry: &Value, what: &str) -> String {
     format!("tool use_tool {}", json!({"tool":entry["tool"],"arguments":{"what":what}}))
 }
 

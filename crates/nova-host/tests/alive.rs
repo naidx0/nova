@@ -33,6 +33,8 @@ type Lives = Arc<Mutex<Vec<Life>>>;
 struct Counted {
     name: String,
     says_left: bool,
+    hears_anew: bool,
+    waits_unseen: bool,
     lives: Lives,
 }
 
@@ -43,6 +45,14 @@ impl Agent for Counted {
 
     fn says_what_it_left(&self) -> bool {
         self.says_left
+    }
+
+    fn hears_anew(&self) -> bool {
+        self.hears_anew
+    }
+
+    fn waits_unseen(&self) -> bool {
+        self.waits_unseen
     }
 
     fn holds(&self, _: Rights) -> bool {
@@ -86,7 +96,7 @@ impl Agent for Counted {
                 }
                 lives.lock().unwrap()[at].gone = Some(Instant::now());
             });
-            Session { tell, events: heard }
+            Session { tell, events: heard, straight: Default::default() }
         })
     }
 }
@@ -96,7 +106,8 @@ fn seven(lives: &Lives) -> Vec<Arc<dyn Agent>> {
     let all = nova_agents::agents(vec![]).into_iter().filter(|it| it.name() != "copilot");
     let one = |it: Arc<dyn Agent>| {
         let (name, says_left) = (it.name().to_owned(), it.says_what_it_left());
-        Arc::new(Counted { name, says_left, lives: lives.clone() }) as Arc<dyn Agent>
+        let (hears_anew, waits_unseen) = (it.hears_anew(), it.waits_unseen());
+        Arc::new(Counted { name, says_left, hears_anew, waits_unseen, lives: lives.clone() }) as Arc<dyn Agent>
     };
     all.map(one).collect()
 }
@@ -154,7 +165,7 @@ async fn five_stay_ready_also_of_agents_that_do_not_say_what_they_left() {
     let (a, mut programs) = Puppet::with("a", Duration::ZERO, false);
     // What ended it may still tell of for so long.
     let wakes = Duration::from_millis(300);
-    let _host = Here::with(folder.path(), &[&a], Limits { wakes, again: wakes, ..Limits::default() });
+    let _host = Here::with(folder.path(), &[&a], Limits { ready: 5, wakes, again: wakes, ..Limits::default() });
     let mut w = Window::open(folder.path());
     let mut all = vec![worked(&mut w, &mut programs).await];
     // What the first one started still runs, and somebody looks at the second.
@@ -275,7 +286,7 @@ async fn where_memory_runs_short_two_rest_and_not_for_long() {
     let (a, mut programs) = Puppet::with("a", Duration::ZERO, false);
     let (tight, wakes) = (Duration::from_secs(4), Duration::from_millis(300));
     let short = |_| SHORT.load(SeqCst);
-    let _host = Here::with(folder.path(), &[&a], Limits { short, tight, wakes, ..Limits::default() });
+    let _host = Here::with(folder.path(), &[&a], Limits { ready: 5, short, tight, wakes, ..Limits::default() });
     let mut w = Window::open(folder.path());
     let mut other = Window::open(folder.path());
     let mut all = vec![worked(&mut w, &mut programs).await];
@@ -367,6 +378,449 @@ async fn what_the_system_cannot_see_keeps_an_agent_as_before() {
     w.wait(1_000).await;
     let there: Vec<_> = all.iter().take(stays).map(|p| !p.events.is_closed()).collect();
     assert_eq!(there, vec![true; stays]);
+}
+
+/// What an agent says still goes on in it, a timer that it set, a browser that it holds open: that ended after ten minutes,
+/// because the system knows none of them. What is over, or was stopped, keeps nobody longer than before.
+#[tokio::test]
+async fn a_timer_a_helper_and_a_browser_keep_their_agent_also_through_a_long_rest() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, false);
+    let ms = Duration::from_millis;
+    let limits = Limits { unseen: ms(200), wakes: ms(200), again: ms(200), idle: ms(600), ..Limits::default() };
+    let _host = Here::with(folder.path(), &[&a], limits);
+    let mut w = Window::open(folder.path());
+    let other = |name: &str| Tool::Other(name.into());
+    let (running, done) = (CallState::Running, CallState::Done);
+    let all = [
+        (other("schedule"), done, Why::Done, true),
+        (other("Set a timer"), done, Why::Done, true),
+        (other("Chrome"), done, Why::Done, true),
+        (Tool::Agent, running, Why::Done, true),
+        (other("watch"), running, Why::Done, true),
+        (Tool::Agent, done, Why::Done, false),
+        (other("weather"), done, Why::Done, false),
+        (other("watch"), running, Why::Stopped, false),
+    ];
+    let mut there = vec![];
+    for (tool, state, why, stays) in all {
+        let thing = w.thread_with(pick_of("a")).await;
+        w.say(thing, "go on").await;
+        let mut p = programs.next().await;
+        let key = p.begin().await;
+        let is = format!("{tool:?} {state:?} {why:?}");
+        p.tell(Event::Call { part: "c".into(), call: Call { tool, state, ..Call::default() } }).await;
+        p.end(key, why).await;
+        w.ended(thing, 1).await;
+        w.send(Up::Close { thing });
+        there.push((is, p, stays));
+    }
+    w.wait(2_500).await;
+    let is: Vec<_> = there.iter().map(|(is, p, _)| (&**is, !p.events.is_closed())).collect();
+    assert_eq!(is, there.iter().map(|(is, _, stays)| (&**is, *stays)).collect::<Vec<_>>());
+}
+
+/// "Look again in an hour", and nobody looks: whatever ends such an agent, its talk says what ended with it.
+#[tokio::test]
+async fn what_ends_with_an_agent_after_four_hours_is_said_in_its_talk() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, false);
+    let ms = Duration::from_millis;
+    let limits =
+        Limits { unseen: ms(100), wakes: ms(100), again: ms(100), idle: ms(300), inside: ms(900), ..Limits::default() };
+    let _host = Here::with(folder.path(), &[&a], limits);
+    let mut w = Window::open(folder.path());
+    let other = |name: &str| Tool::Other(name.into());
+    let (running, done) = (CallState::Running, CallState::Done);
+    let ended = |what: &str| vec![format!("{LONG_REST} {what}. Say something to go on.")];
+    let all = [
+        (vec![(other("ScheduleWakeup"), done)], ended("a timer")),
+        (
+            vec![(other("schedule"), done), (other("Set a timer"), done), (other("Chrome"), done)],
+            ended("a browser and 2 timers"),
+        ),
+        (vec![(Tool::Agent, running)], ended("a helper")),
+        (vec![(other("watch"), running)], ended("something that still ran")),
+        (vec![(other("weather"), done)], vec![]),
+        // However often it was used it is one, and that alone is nothing that one waits for.
+        (vec![(other("Chrome"), done); 3], ended("a browser")),
+        (vec![(other("Chrome"), done), (other("schedule"), done)], ended("a browser and a timer")),
+    ];
+    for (calls, says) in all {
+        let thing = w.thread_with(pick_of("a")).await;
+        w.say(thing, "go on").await;
+        let mut p = programs.next().await;
+        let key = p.begin().await;
+        for (n, (tool, state)) in calls.into_iter().enumerate() {
+            p.tell(Event::Call { part: n.to_string(), call: Call { tool, state, ..Call::default() } }).await;
+        }
+        p.end(key, Why::Done).await;
+        w.ended(thing, 1).await;
+        timeout(LONG_ENOUGH, p.events.closed()).await.expect("it stays for ever");
+        w.wait(300).await;
+        assert_eq!(w.notes(thing), says);
+        let stands = !says.is_empty() && says != ended("a browser");
+        assert_eq!(w.things[&thing].mark == Mark::Stopped, stands, "{:?}", w.things[&thing]);
+        // It goes on where it was.
+        w.say(thing, "go on").await;
+        let mut p = programs.next().await;
+        assert_eq!(p.resume.as_deref(), Some("a-talk"));
+        p.answer("yes").await;
+        w.ended(thing, 2).await;
+        w.send(Up::Close { thing });
+    }
+}
+
+/// A session in which these calls were made, one after the other, and what its agent says it left: nothing.
+async fn called(w: &mut Window, programs: &mut Programs, calls: &[Call], says_left: bool) -> (ThingId, Program) {
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "go on").await;
+    let mut p = programs.next().await;
+    calls_in_a_turn(&mut p, calls, says_left, Why::Done).await;
+    w.ended(thing, 1).await;
+    (thing, p)
+}
+
+async fn calls_in_a_turn(p: &mut Program, calls: &[Call], says_left: bool, why: Why) {
+    let key = p.begin().await;
+    for (n, call) in calls.iter().enumerate() {
+        p.tell(Event::Call { part: format!("{key} {n}"), call: call.clone() }).await;
+    }
+    if says_left {
+        p.tell(Event::Left(0, vec![])).await;
+    }
+    p.end(key, why).await;
+}
+
+fn used(name: &str) -> Call {
+    Call { tool: Tool::Other(name.into()), state: CallState::Done, ..Call::default() }
+}
+
+const LONG_REST: &str = "After 4 hours without work the agent's program has ended, and with it";
+const ENDED: &str = "The agent's program has ended, and with it";
+
+/// Claude Code and OMP say that nothing runs on, and mean commands and helpers. A timer and a browser they do not count, so
+/// "look again in 5 minutes" was lost when one looked at another session for two.
+#[tokio::test]
+async fn a_timer_and_a_browser_keep_also_an_agent_that_says_what_it_left() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
+    let ms = Duration::from_millis;
+    let limits = Limits { unseen: ms(200), wakes: ms(200), again: ms(200), idle: ms(600), ..Limits::default() };
+    let _host = Here::with(folder.path(), &[&a], limits);
+    let mut w = Window::open(folder.path());
+    let browser = |holds| Call { tool: Tool::Web, state: CallState::Done, holds: Some(holds), ..Call::default() };
+    let to = |target: &str| Call { target: target.into(), ..used("Playwright's browser") };
+    let all = [
+        ("a wakeup", vec![used("ScheduleWakeup")], true),
+        ("a routine of its own", vec![used("CronCreate")], true),
+        ("a browser of a server", vec![to("https://example.com")], true),
+        ("Edge", vec![used("Edge")], true),
+        ("its own browser", vec![browser(true)], true),
+        ("its own browser, closed", vec![browser(true), browser(false)], false),
+        ("a browser of a server, closed", vec![to("https://example.com"), to("close")], false),
+        ("one that was refused", vec![Call { state: CallState::Failed, ..used("ScheduleWakeup") }], false),
+        ("a look at them", vec![used("CronList")], false),
+        ("one less", vec![used("CronDelete")], false),
+        ("a calendar", vec![used("calendar schedule meeting")], false),
+        ("a tool of a server", vec![used("shop find")], false),
+    ];
+    let mut there = vec![];
+    for (is, calls, stays) in all {
+        let (thing, p) = called(&mut w, &mut programs, &calls, true).await;
+        w.send(Up::Close { thing });
+        there.push((is, p, stays));
+    }
+    w.wait(2_500).await;
+    let is: Vec<_> = there.iter().map(|(is, p, _)| (*is, !p.events.is_closed())).collect();
+    assert_eq!(is, there.iter().map(|(is, _, stays)| (*is, *stays)).collect::<Vec<_>>());
+}
+
+/// It rang, the agent looked again, and there is none any more. One that rings again and again goes on.
+#[tokio::test]
+async fn a_timer_that_has_rung_keeps_nobody() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
+    let ms = Duration::from_millis;
+    let limits = Limits { unseen: ms(200), wakes: ms(200), again: ms(200), idle: ms(600), ..Limits::default() };
+    let _host = Here::with(folder.path(), &[&a], limits);
+    let mut w = Window::open(folder.path());
+    let mut there = vec![];
+    for (name, stays) in [("ScheduleWakeup", false), ("CronCreate", true)] {
+        let (thing, p) = called(&mut w, &mut programs, &[used(name)], true).await;
+        w.wait(300).await;
+        p.tell(Event::Began(None)).await;
+        p.words("w", "The build is green.").await;
+        p.tell(Event::Ended(None, Why::Done)).await;
+        w.ended(thing, 2).await;
+        w.send(Up::Close { thing });
+        there.push((thing, p, stays));
+    }
+    w.wait(2_000).await;
+    for (thing, p, stays) in there {
+        assert_eq!((!p.events.is_closed(), w.notes(thing)), (stays, vec![]));
+    }
+}
+
+/// Whatever ends it: another right, a program that dies, a computer that slept through all of its hours.
+#[tokio::test]
+async fn what_ends_a_timer_before_its_time_says_so_in_the_talk() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
+    let _host = Here::with(folder.path(), &[&a], Limits::default());
+    let mut w = Window::open(folder.path());
+    let ended = format!("{ENDED} a timer. Say something to go on.");
+    let says = vec![&*ended];
+    let timer = [used("ScheduleWakeup")];
+
+    let (thing, p) = called(&mut w, &mut programs, &timer, true).await;
+    p.leaves().await;
+    w.until("a program that died", |w| w.things[&thing].mark == Mark::Stopped && !w.notes(thing).is_empty()).await;
+    assert_eq!(w.notes(thing), says);
+
+    // It slept for an hour, and the timer goes on where it was.
+    let (thing, mut p) = called(&mut w, &mut programs, &timer, true).await;
+    nova_store::AHEAD.fetch_add(3_600_000, std::sync::atomic::Ordering::Relaxed);
+    w.say(thing, "and now?").await;
+    p.answer("I still wait.").await;
+    w.ended(thing, 2).await;
+    assert!(programs.none() && w.notes(thing).is_empty());
+    nova_store::AHEAD.fetch_add(5 * 3_600_000, std::sync::atomic::Ordering::Relaxed);
+    w.say(thing, "and now?").await;
+    programs.next().await.answer("Here.").await;
+    w.ended(thing, 3).await;
+    assert_eq!(w.notes(thing), says, "it slept for longer than any stays");
+
+    let (thing, _p) = called(&mut w, &mut programs, &timer, true).await;
+    w.ok(Act::RightsHere { thing, rights: Some(Rights::Reads) }).await;
+    w.say(thing, "and now?").await;
+    programs.next().await.answer("Here.").await;
+    w.ended(thing, 2).await;
+    assert_eq!(w.notes(thing), says, "it may less now");
+}
+
+/// Nova ended, and with it all of its agents. "Look again in an hour" is in the program alone: whoever waited for that hears
+/// it once and goes on. One that nobody looked at had left by itself, one had rung, and nobody waits for a browser.
+#[tokio::test]
+async fn a_timer_that_ended_with_the_engine_is_told_once_and_one_that_had_left_is_nothing_new() {
+    let folder = tempfile::tempdir().unwrap();
+    let ms = Duration::from_millis;
+    let limits = Limits { unseen: ms(200), wakes: ms(200), again: ms(200), idle: ms(600), ..Limits::default() };
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
+    let mut host = Here::with(folder.path(), &[&a], limits);
+    let mut w = Window::open(folder.path());
+    let (timed, p) = called(&mut w, &mut programs, &[used("CronCreate"), used("ScheduleWakeup")], true).await;
+    let (left, q) = called(&mut w, &mut programs, &[], true).await;
+    let (looks, r) = called(&mut w, &mut programs, &[used("Chrome")], true).await;
+    let (rang, s) = called(&mut w, &mut programs, &[used("ScheduleWakeup")], true).await;
+    s.tell(Event::Began(None)).await;
+    s.words("w", "The build is green.").await;
+    s.tell(Event::Ended(None, Why::Done)).await;
+    w.ended(rang, 2).await;
+    [timed, left, looks, rang].into_iter().for_each(|thing| w.send(Up::Close { thing }));
+    timeout(LONG_ENOUGH, q.events.closed()).await.unwrap();
+    assert!(!p.events.is_closed(), "its timer keeps it");
+    for again in [false, true] {
+        drop(host);
+        host = Here::with(folder.path(), &[&a], limits);
+        w = Window::open(folder.path());
+        w.look_at(timed).await;
+        if !again {
+            let mut p = programs.next().await;
+            let Tell::Say { key, text, .. } = p.hear().await else { panic!("not a message") };
+            let said = format!("{text:?}");
+            p.tell(Event::Began(Some(key.clone()))).await;
+            p.words(&key, "I set it again.").await;
+            p.end(key, Why::Done).await;
+            assert!(said.contains("what you waited for ended with it") && said.contains("2 timers"), "{said}");
+            w.ended(timed, 2).await;
+        }
+        w.wait(600).await;
+        assert!(programs.none(), "again: {again}");
+        for thing in [left, looks, rang] {
+            w.look_at(thing).await;
+            assert_eq!((w.notes(thing), w.ends(thing).last()), (vec![], Some(&Why::Done)));
+        }
+    }
+    drop((host, r, s));
+}
+
+/// The hour within which it goes on begins with the end of the engine, not with the last time that somebody worked.
+#[tokio::test]
+async fn as_long_as_somebody_waits_for_something_the_engine_says_that_it_is_there() {
+    let folder = tempfile::tempdir().unwrap();
+    let limits = Limits { tick: Duration::from_millis(100), ..Limits::default() };
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
+    let host = Here::with(folder.path(), &[&a], limits);
+    let mut w = Window::open(folder.path());
+    let long_ago = std::time::SystemTime::now() - Duration::from_secs(2 * 3600);
+    let file = || std::fs::File::options().write(true).open(folder.path().join("alive")).unwrap();
+    let (_quiet, _p) = called(&mut w, &mut programs, &[used("Chrome")], true).await;
+    w.wait(600).await;
+    file().set_modified(long_ago).unwrap();
+    w.wait(600).await;
+    assert_eq!(file().metadata().unwrap().modified().unwrap(), long_ago, "nobody waits, so nothing is written");
+    let (timed, _q) = called(&mut w, &mut programs, &[used("CronCreate")], true).await;
+    w.wait(600).await;
+    file().set_modified(long_ago).unwrap();
+    w.wait(600).await;
+    drop(host);
+    let _host = Here::with(folder.path(), &[&a], limits);
+    w = Window::open(folder.path());
+    w.look_at(timed).await;
+    programs.next().await.answer("I set it again.").await;
+    w.ended(timed, 2).await;
+}
+
+/// Stop is for what goes on now. "Look again in an hour" from the turn before is none of that.
+#[tokio::test]
+async fn a_stop_leaves_the_timer_of_an_earlier_turn() {
+    let folder = tempfile::tempdir().unwrap();
+    let ms = Duration::from_millis;
+    for says_left in [true, false] {
+        let (a, mut programs) = Puppet::with("a", Duration::ZERO, says_left);
+        let limits = Limits { unseen: ms(200), wakes: ms(200), again: ms(200), idle: ms(600), ..Limits::default() };
+        let at = folder.path().join(says_left.to_string());
+        let _host = Here::with(&at, &[&a], limits);
+        let mut w = Window::open(&at);
+        let timer = [used("schedule")];
+        let (kept, mut p) = called(&mut w, &mut programs, &timer, says_left).await;
+        w.say(kept, "and this").await;
+        calls_in_a_turn(&mut p, &[used("weather")], says_left, Why::Stopped).await;
+        w.ended(kept, 2).await;
+        let (over, mut q) = called(&mut w, &mut programs, &[], says_left).await;
+        w.say(over, "and this").await;
+        calls_in_a_turn(&mut q, &timer, says_left, Why::Stopped).await;
+        w.ended(over, 2).await;
+        [kept, over].into_iter().for_each(|thing| w.send(Up::Close { thing }));
+        w.wait(2_000).await;
+        assert_eq!([&p, &q].map(|p| !p.events.is_closed()), [true, false], "says what it left: {says_left}");
+    }
+}
+
+/// Codex, Grok Build and Devin: their helper works on behind the turn and is done. It counted as running for four hours, and
+/// then a session that was done long ago said "Stopped".
+#[tokio::test]
+async fn a_helper_that_is_done_behind_its_turn_is_over() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, false);
+    let ms = Duration::from_millis;
+    let limits = Limits { unseen: ms(100), wakes: ms(100), again: ms(100), idle: ms(500), ..Limits::default() };
+    let _host = Here::with(folder.path(), &[&a], limits);
+    let mut w = Window::open(folder.path());
+    let helper = Call { tool: Tool::Agent, behind: true, state: CallState::Running, ..Call::default() };
+    let watch = Call { state: CallState::Running, ..used("watch") };
+    for call in [helper, watch] {
+        let thing = w.thread_with(pick_of("a")).await;
+        w.say(thing, "go on").await;
+        let mut p = programs.next().await;
+        let key = p.begin().await;
+        p.tell(Event::Call { part: "h".into(), call: call.clone() }).await;
+        p.end(key, Why::Done).await;
+        w.ended(thing, 1).await;
+        w.send(Up::Close { thing });
+        w.wait(1_200).await;
+        assert!(!p.is_gone(), "{:?} still runs", call.tool);
+        p.tell(Event::Call { part: "h".into(), call: Call { state: CallState::Done, ..call.clone() } }).await;
+        timeout(LONG_ENOUGH, p.events.closed()).await.expect("it stays for one that is done");
+        w.wait(200).await;
+        assert_eq!((w.notes(thing), w.things[&thing].mark == Mark::Stopped), (vec![], false), "{:?}", call.tool);
+    }
+}
+
+/// To and fro between four sessions: after two minutes out of sight each of them would begin anew at every round. Whoever
+/// comes back to one within ten minutes finds it there from then on.
+#[tokio::test]
+async fn to_and_fro_between_four_sessions_starts_none_anew_each_time() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
+    let ms = Duration::from_millis;
+    // Each is out of sight for longer than the one, and a round is far shorter than the other, also on a slow machine.
+    let limits = Limits { unseen: ms(400), idle: ms(3_000), ..Limits::default() };
+    let _host = Here::with(folder.path(), &[&a], limits);
+    let mut w = Window::open(folder.path());
+    let mut all = vec![];
+    for _ in 0..4 {
+        all.push(w.thread_with(pick_of("a")).await);
+        w.send(Up::Close { thing: *all.last().unwrap() });
+    }
+    let mut there: Vec<Option<Program>> = all.iter().map(|_| None).collect();
+    let mut begun = vec![];
+    for round in 0..6 {
+        for (n, thing) in all.iter().enumerate() {
+            w.look_at(*thing).await;
+            w.say(*thing, "go on").await;
+            if there[n].as_ref().is_none_or(|p| p.events.is_closed()) {
+                there[n] = Some(programs.next().await);
+                begun.push((round, n));
+            }
+            there[n].as_mut().unwrap().answer("yes").await;
+            w.ended(*thing, round + 1).await;
+            w.wait(200).await;
+            w.send(Up::Close { thing: *thing });
+        }
+    }
+    assert!(begun.iter().all(|it| it.0 < 2), "{begun:?}");
+    assert!(programs.none());
+    // They are left alone, and none stays for that longer than ten minutes.
+    for p in there.iter_mut().flatten() {
+        timeout(LONG_ENOUGH, p.events.closed()).await.expect("it stays");
+    }
+}
+
+/// Two minutes out of sight, where it was ten. Windows lets nobody rename a folder in which a program works, so one there.
+#[test]
+fn out_of_sight_an_agent_rests_for_two_minutes() {
+    assert_eq!(Limits::default().unseen, Duration::from_secs(if cfg!(windows) { 60 } else { 120 }));
+}
+
+/// Four stay beside those that somebody looks at. They are there for nine of ten messages that found one of five, and three
+/// are too few for whoever goes to and fro between four sessions: see `a_day_of_programs`.
+#[tokio::test]
+async fn four_stay_ready() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
+    let _host = Here::with(folder.path(), &[&a], Limits::default());
+    let mut w = Window::open(folder.path());
+    let mut other = Window::open(folder.path());
+    let mut all = vec![worked(&mut w, &mut programs).await];
+    other.look_at(all[0].0).await;
+    for _ in 0..5 {
+        all.push(worked(&mut w, &mut programs).await);
+    }
+    timeout(Duration::from_secs(5), all[1].1.events.closed()).await.expect("five stay");
+    w.wait(300).await;
+    let there: Vec<_> = all.iter().map(|(_, p)| !p.events.is_closed()).collect();
+    assert_eq!(there, [true, false, true, true, true, true]);
+}
+
+/// Each of the seven, as their drivers are: gone after its rest, and back with its own talk before the person sends.
+#[tokio::test]
+async fn each_of_the_seven_is_back_before_one_sends() {
+    let folder = tempfile::tempdir().unwrap();
+    let lives = Lives::default();
+    let agents = seven(&lives);
+    let names: Vec<String> = agents.iter().map(|it| it.name().to_owned()).collect();
+    let limits = Limits { unseen: Duration::from_millis(200), spare: || true, ..Limits::default() };
+    let _host = here(folder.path(), agents, limits);
+    let mut w = Window::open(folder.path());
+    let begun = |agent: &str| lives.lock().unwrap().iter().filter(|it| it.agent == agent).count();
+    let there = |agent: &str| lives.lock().unwrap().iter().any(|it| it.agent == agent && it.gone.is_none());
+    for agent in &names {
+        let thing = w.thread_with(pick_of(agent)).await;
+        w.say(thing, "what is this").await;
+        w.ended(thing, 1).await;
+        w.send(Up::Close { thing });
+        w.until("it goes", |_| !there(agent)).await;
+        w.look_at(thing).await;
+        let workspace = w.things[&thing].workspace;
+        w.send(Up::Soon(Some(Soon { thing, workspace, pick: pick_of(agent) })));
+        w.until(&format!("{agent} is back"), |_| there(agent)).await;
+        w.say(thing, "and this").await;
+        w.ended(thing, 2).await;
+        assert_eq!((begun(agent), w.words(thing).len()), (2, 2), "{agent}");
+        assert!(lives.lock().unwrap().iter().rfind(|it| it.agent == *agent).unwrap().resumed, "{agent} forgot it");
+    }
 }
 
 /// It speaks as OpenCode does, starts the servers that it is given, and each of those starts another a while later, as `npx`
@@ -472,7 +926,7 @@ async fn a_command_far_below_an_agent_keeps_it() {
 #[tokio::test]
 async fn the_servers_of_an_agent_do_not_keep_it() {
     let folder = tempfile::tempdir().unwrap();
-    let limits = Limits { wakes: Duration::from_millis(300), ..Limits::default() };
+    let limits = Limits { ready: 5, wakes: Duration::from_millis(300), ..Limits::default() };
     let (_host, mut w) = made(folder.path(), limits);
     let mut all = vec![];
     for _ in 0..7 {
@@ -575,27 +1029,63 @@ async fn an_update_does_not_wait_for_an_agent_that_does_not_say_what_it_left() {
     asks.until(Stays::Leaves).await;
 }
 
+/// Ten sessions answer one after the other, the person looks at none of them any more, and nothing runs on. A minute is 200 ms.
+/// "Before" is ten minutes out of sight and five that stay ready.
+/// `cargo nextest run -p nova-host --run-ignored all -E 'test(ten_agents_at_rest)' --no-capture` prints how many programs
+/// are there so long after the last answer: 5 for ten minutes before, and 4 for two minutes now.
+#[tokio::test]
+#[ignore = "a measurement, of ten seconds"]
+async fn ten_agents_at_rest() {
+    const MINUTE: Duration = Duration::from_millis(200);
+    let real = Limits::default();
+    println!("| minutes after the last answer | 0 | 1 | 3 | 5 | 9 | 11 |");
+    for (name, unseen, ready) in [("before", 10, 5), ("now", 2, real.ready)] {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
+        let idle = real.idle.mul_f64(MINUTE.as_secs_f64() / 60.0);
+        let limits = Limits { unseen: MINUTE * unseen, idle, ready, spare: || true, ..Limits::default() };
+        let _host = Here::with(folder.path(), &[&a], limits);
+        let mut w = Window::open(folder.path());
+        let mut all = vec![];
+        for _ in 0..10 {
+            all.push(worked(&mut w, &mut programs).await);
+        }
+        w.send(Up::Close { thing: all[9].0 });
+        let since = Instant::now();
+        let mut counts = vec![];
+        for minutes in [0.3, 1.0, 3.0, 5.0, 9.0, 11.0] {
+            tokio::time::sleep_until((since + MINUTE.mul_f64(minutes)).into()).await;
+            counts.push(all.iter().filter(|(_, p)| !p.events.is_closed()).count().to_string());
+        }
+        println!("| {name} | {} |", counts.join(" | "));
+    }
+}
+
 /// A made-up day in which a minute is 40 ms: 30 sessions of seven agents, each worked in for half an hour and some come back
 /// to later, two windows and a phone that show one session each. On a calm day a session begins every 14 minutes, on a full
-/// one every 3. Helpers are not in it: their programs go as soon as they are done.
+/// one every 3. The third is a person who goes to and fro between four sessions, two or three minutes with each, for two
+/// hours. Helpers are not in it: their programs go as soon as they are done.
 /// `cargo nextest run -p nova-host --run-ignored all -E 'test(a_day_of_programs)' --no-capture` prints how many programs live
 /// and why. Each has a program with Nova's tools beside it, and the servers that its person gave it.
+/// "Before" is ten minutes out of sight and nothing before Enter, as it was on a Mac and Linux.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "a measurement, of a minute"]
+#[ignore = "a measurement, of two minutes"]
 async fn a_day_of_programs() {
     const MINUTE: Duration = Duration::from_millis(40);
     println!(
-        "| day | rests unseen for | agent | programs begun | of them for an old talk | rest for, on average | at most |"
+        "| day | out of sight | stay ready | agent | programs begun | of them for an old talk | rest for, on average | at most |"
     );
-    println!("|---|---|---|---|---|---|---|");
+    println!("|---|---|---|---|---|---|---|---|");
     let real = Limits::default();
-    for (day_is, apart, minutes_long, unseen) in [
-        ("calm", 14, 480, 1),
-        ("calm", 14, 480, 10),
-        ("full", 3, 210, 1),
-        ("full", 3, 210, 10),
-        ("full, memory is short", 3, 210, 10),
-    ] {
+    let mut sums = vec![];
+    let mut all = vec![];
+    for (day_is, minutes_long) in [("calm", 480), ("full", 210), ("to and fro", 150)] {
+        all.extend(
+            [(10, 5), (2, 5), (2, 4), (2, 3), (2, 2)].map(|(unseen, ready)| (day_is, minutes_long, unseen, ready)),
+        );
+    }
+    all.extend([10, 2].map(|unseen| ("full, memory is short", 210, unseen, if unseen == 2 { real.ready } else { 5 })));
+    for (day_is, minutes_long, unseen, ready) in all {
         let folder = tempfile::tempdir().unwrap();
         let lives = Lives::default();
         let agents = seven(&lives);
@@ -603,8 +1093,11 @@ async fn a_day_of_programs() {
         assert_eq!(names.len(), 7, "{names:?}");
         let scaled = |it: Duration| it.mul_f64(MINUTE.as_secs_f64() / 60.0);
         let limits = Limits {
+            ready,
             idle: scaled(real.idle),
             unseen: MINUTE * unseen,
+            inside: scaled(real.inside),
+            soon: scaled(real.soon),
             wakes: scaled(real.wakes),
             short: if day_is.contains("short") { |_| true } else { |_| false },
             tight: scaled(real.tight),
@@ -624,20 +1117,8 @@ async fn a_day_of_programs() {
         }
         let began = Instant::now();
         let mut alive: Vec<(usize, usize)> = vec![];
-        // Who is worked with in which minute: each session four times within half an hour, two others in between, and every
-        // third once more an hour later.
-        let mut day: Vec<(u32, usize, &str)> = vec![];
-        for n in 0..30 {
-            let from = apart * n as u32;
-            let words = |turn: u32| match (n % 10, turn) {
-                (4, 3) => "serve it",
-                (_, 0) => "what is this",
-                _ => "test it",
-            };
-            day.extend((0..4).map(|turn| (from + turn * 9, n, words(turn))));
-            day.extend((n % 3 == 0).then_some((from + 27 + 60, n, "test it")));
-        }
-        day.sort_unstable();
+        let day = day(day_is);
+        let later = later(&day);
         let mut next = day.into_iter().peekable();
         for minute in 0..minutes_long {
             while let Some((_, n, words)) = next.next_if(|it| it.0 <= minute) {
@@ -662,7 +1143,7 @@ async fn a_day_of_programs() {
             let rested: Vec<_> =
                 all.iter().filter_map(|it| Some(minutes(it.gone?.saturating_duration_since(it.rests)))).collect();
             println!(
-                "| {day_is} | {unseen} min | {agent} | {} | {} | {:.1} min | {:.1} min |",
+                "| {day_is} | {unseen} min | {ready} | {agent} | {} | {} | {:.1} min | {:.1} min |",
                 all.len(),
                 all.iter().filter(|it| it.resumed).count(),
                 rested.iter().sum::<f64>() / rested.len().max(1) as f64,
@@ -670,13 +1151,101 @@ async fn a_day_of_programs() {
             );
         }
         let sum = |of: fn(&(usize, usize)) -> usize| alive.iter().map(of).sum::<usize>() as f64 / alive.len() as f64;
-        println!(
-            "| {day_is} | {unseen} min | **all** | {} | {} | alive {:.1} on average, {} at most; at rest {:.1} on average | |",
+        let anew = all.iter().filter(|it| it.resumed).count();
+        sums.push(format!(
+            "| {day_is} | {unseen} min | {ready} | {} | {:.1} | {} | {:.1} | {} of {later} |",
             all.len(),
-            all.iter().filter(|it| it.resumed).count(),
             sum(|it| it.0),
             alive.iter().map(|it| it.0).max().unwrap_or_default(),
             sum(|it| it.1),
-        );
+            later.saturating_sub(anew),
+        ));
+    }
+    println!(
+        "\n| day | out of sight | stay ready | programs begun | there on average | at most | at rest on average | later messages that found theirs there |"
+    );
+    println!("|---|---|---|---|---|---|---|---|");
+    sums.iter().for_each(|it| println!("{it}"));
+    println!(
+        "\nHow often the one that is wanted next would be among those that rest, when so many stay for so long:\n"
+    );
+    println!("| day | out of sight | 1 | 2 | 3 | 4 | 5 | 6 | 8 |");
+    println!("|---|---|---|---|---|---|---|---|---|");
+    for day_is in ["calm", "full", "to and fro"] {
+        for most in [2, 10, u32::MAX] {
+            let day = day(day_is);
+            let found = |stay: usize| {
+                let there = |at: usize| {
+                    let (minute, n, _) = day[at];
+                    let Some(last) = day[..at].iter().rposition(|it| it.1 == n) else { return false };
+                    let others: std::collections::HashSet<_> = day[last + 1..at].iter().map(|it| it.1).collect();
+                    others.len() < stay && minute - day[last].0 <= most
+                };
+                (0..day.len()).filter(|at| there(*at)).count()
+            };
+            let all = [1, 2, 3, 4, 5, 6, 8].map(|it| found(it).to_string()).join(" | ");
+            let most = if most == u32::MAX { "no end".into() } else { format!("{most} min") };
+            println!("| {day_is}, {} later messages | {most} | {all} |", later(&day));
+        }
+    }
+}
+
+/// Who is worked with in which minute: each session four times within half an hour, two others in between, and every third
+/// once more an hour later.
+fn day(is: &str) -> Vec<(u32, usize, &'static str)> {
+    if is == "to and fro" {
+        return (0..48).map(|n| (n * 5 / 2, n as usize % 4, "test it")).collect();
+    }
+    let apart = if is == "calm" { 14 } else { 3 };
+    let mut day = vec![];
+    for n in 0..30 {
+        let from = apart * n as u32;
+        let words = |turn: u32| match (n % 10, turn) {
+            (4, 3) => "serve it",
+            (_, 0) => "what is this",
+            _ => "test it",
+        };
+        day.extend((0..4).map(|turn| (from + turn * 9, n, words(turn))));
+        day.extend((n % 3 == 0).then_some((from + 27 + 60, n, "test it")));
+    }
+    day.sort_unstable();
+    day
+}
+
+/// How many messages of a day go to a session that has an agent already.
+fn later(day: &[(u32, usize, &str)]) -> usize {
+    day.len() - day.iter().map(|it| it.1).collect::<std::collections::HashSet<_>>().len()
+}
+
+/// Somebody comes back to a session whose agent has gone, types for two seconds and sends. "Before" is without a word to the
+/// engine while they type. `cargo nextest run -p nova-host --run-ignored all -E 'test(how_long_one_waits)' --no-capture`
+#[tokio::test]
+#[ignore = "a measurement, of half a minute"]
+async fn how_long_one_waits_for_an_agent_that_had_gone() {
+    println!("| its start takes | from Enter until it hears, before | now |");
+    println!("|---|---|---|");
+    for start in [100, 1_000, 3_000] {
+        let mut took = vec![];
+        for writes in [false, true] {
+            let folder = tempfile::tempdir().unwrap();
+            let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
+            let limits = Limits { unseen: Duration::from_millis(200), spare: || true, ..Limits::default() };
+            let _host = Here::with(folder.path(), &[&a], limits);
+            let mut w = Window::open(folder.path());
+            let (thing, p) = worked(&mut w, &mut programs).await;
+            timeout(LONG_ENOUGH, p.events.closed()).await.expect("it stays");
+            w.look_at(thing).await;
+            a.slow.store(start, SeqCst);
+            if writes {
+                let workspace = w.things[&thing].workspace;
+                w.send(Up::Soon(Some(Soon { thing, workspace, pick: pick_of("a") })));
+            }
+            w.wait(2_000).await;
+            let since = Instant::now();
+            w.say(thing, "and now?").await;
+            programs.next().await.hear().await;
+            took.push(since.elapsed().as_millis());
+        }
+        println!("| {start} ms | {} ms | {} ms |", took[0], took[1]);
     }
 }

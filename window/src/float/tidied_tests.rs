@@ -133,7 +133,7 @@ fn the_line_covers_no_words() {
             s.window.nova.act(|d| d.close_tabs_after(12));
         }
     }
-    s.press("#settings");
+    s.general();
     s.run(400.0);
     assert!(s.all(LINE).is_empty());
     s.key(Key::Escape, Modifiers::default());
@@ -187,8 +187,8 @@ fn the_line_lies_over_nothing_that_can_be_pressed() {
 }
 
 /// Somebody sits there for so many minutes, by the clocks of the window and of its engine, and says something in the
-/// session in front once a minute. `at`: how far both are ahead, in minutes.
-fn sits(s: &mut Screen, begun: i64, at: &mut i64, minutes: i64) {
+/// session in front once a minute. `at`: how far both are ahead, in minutes. `long`: what such a minute really takes at least.
+fn sits(s: &mut Screen, begun: i64, at: &mut i64, minutes: i64, long: u64) {
     for _ in 0..minutes {
         *at += 1;
         WALL.set(Some(begun + *at * 60_000));
@@ -197,7 +197,7 @@ fn sits(s: &mut Screen, begun: i64, at: &mut i64, minutes: i64) {
         s.run(100.0);
         s.until("it rests", |s| s.window.nova.desk.running().is_empty());
         // This engine looks each 200 ms. More than one of these minutes between two looks is a leap of its clock.
-        std::thread::sleep(std::time::Duration::from_millis(250));
+        std::thread::sleep(std::time::Duration::from_millis(long));
     }
 }
 
@@ -215,9 +215,9 @@ fn a_night(s: &mut Screen, many: usize, more: &str) -> (Vec<ThingId>, i64, i64) 
         all.push(s.window.nova.desk.front().thing().unwrap());
     }
     let (begun, mut at) = (now(), 0);
-    sits(s, begun, &mut at, 12);
+    sits(s, begun, &mut at, 12, 250);
     at += 13 * 60;
-    sits(s, begun, &mut at, 1);
+    sits(s, begun, &mut at, 1, 250);
     (all, begun, at)
 }
 
@@ -227,13 +227,14 @@ fn an_engine_puts_away_what_lay_there_for_a_night_and_brings_it_back() {
     let mut s = Screen::new();
     let (all, begun, mut at) = a_night(&mut s, 3, "");
     assert!(all.iter().all(|it| has_tab(&s, *it)), "in the morning all of it stands there");
-    // A busy computer may see several of these minutes as one leap of its clock, and then it waits anew.
+    // A busy computer sees several of these minutes as one leap of its clock, and then it waits anew. So they become longer
+    // until it keeps up.
     let away = |s: &Screen| all[..2].iter().all(|it| s.window.nova.desk.thing(*it).unwrap().settled);
-    for _ in 0..60 {
+    for long in [250, 500, 1_000, 2_000].into_iter().flat_map(|it| [it; 15]) {
         if away(&s) {
             break;
         }
-        sits(&mut s, begun, &mut at, 1);
+        sits(&mut s, begun, &mut at, 1, long);
     }
     assert!(away(&s), "they never went");
     // Whoever comes back sees what stood there first, and then hands have to rest.
@@ -454,7 +455,7 @@ fn what_twenty_sessions_hold() {
     let before = holds();
     println!("empty {begins:.1} MB, a night later with 21 sessions {before:.1} MB");
     // Three in each look, and the window takes three at once.
-    sits(&mut s, begun, &mut at, 30);
+    sits(&mut s, begun, &mut at, 30, 250);
     for _ in 0..20 {
         later(&mut s, 5_000);
     }
@@ -484,7 +485,7 @@ fn pictures_of_the_line_and_the_setting() {
     }
     // As it comes.
     s.window.nova.act(|d| d.settle_after(0));
-    s.press("#settings");
+    s.sheet("appearance");
     s.run(600.0);
     for look in Ground::ALL {
         crate::looks_tests::wears(&mut s, look);
@@ -579,7 +580,7 @@ fn a_link_in_a_plan_leads_to_a_settled_session_and_the_plan_stays_as_it_is() {
 #[test]
 fn the_menu_at_the_tabs_has_what_was_closed_and_opens_it_where_it_stood() {
     let mut s = Screen::new();
-    assert!(s.all("#closed-tabs").is_empty(), "nothing was closed");
+    assert!(s.all("#closed-tabs").is_empty(), "one tab, and nothing was closed");
     let all = three(&mut s);
     let tab = s.window.nova.desk.tabs().iter().find(|it| it.main == View::Thing(all[1])).unwrap().id;
     s.window.nova.act(|d| d.close_tab(tab));
@@ -594,9 +595,9 @@ fn the_menu_at_the_tabs_has_what_was_closed_and_opens_it_where_it_stood() {
     s.press("#closed-tabs");
     s.run(300.0);
     let name = |id: ThingId| s.window.nova.desk.thing(id).unwrap().name.clone();
-    let lines = s.each("[role=menuitem]");
+    let lines = s.each(".all-tabs > .all-go");
     assert_eq!(lines, [format!("{}by itself, 1 min", name(all[0])), format!("{}3 h", name(all[1]))]);
-    s.press_with(s.all("[role=menuitem]")[1], PointerButton::Primary);
+    s.press_with(s.all(".all-tabs > .all-go")[1], PointerButton::Primary);
     s.until("it is there", |s| s.window.nova.here() == Some(all[1]));
     let tabs: Vec<_> = s.window.nova.desk.tabs().iter().map(|it| it.main).collect();
     assert_eq!(tabs, [View::Thing(all[1]), View::Thing(all[2])]);
@@ -613,18 +614,18 @@ fn what_settled_by_itself_says_so_in_the_list_and_all_of_today_comes_back() {
     s.press("#settled");
     s.run(400.0);
     let rows = s.each(".rest .end");
-    assert_eq!(rows, ["today", "today"]);
-    assert!(s.each(".rest .works-in").iter().all(|it| it.ends_with("by itself")), "{:?}", s.each(".rest .works-in"));
+    // What is settled is one line, also with two (decided 88).
+    assert_eq!(rows, ["by itself, today", "by itself, today"]);
     s.window.ui.set_viewport(480.0, 800.0, 1.0);
     s.run(400.0);
-    if s.all(".rest .itself").is_empty() {
+    if s.all(".rest .end").is_empty() {
         s.press("#fold");
         s.run(400.0);
     }
-    for it in s.all(".rest .itself") {
+    for it in s.all(".rest .end") {
         assert!(s.rect(it)[3] < 20.0, "in one line, however narrow: {:?}", s.rect(it));
     }
-    assert_eq!(s.all(".rest .itself").len(), 2);
+    assert_eq!(s.all(".rest .end").len(), 2);
     let heard =
         s.window.ui.attr(s.one(&format!("#side-{}", all[0])), "aria-label").unwrap().text().unwrap().into_owned();
     assert!(heard.contains("settled by itself"), "{heard}");
@@ -648,8 +649,8 @@ fn where_a_list_of_tabs_stands_what_was_closed_is_in_it() {
     assert!(s.all("#closed-tabs").is_empty(), "one menu at the tabs, and not two");
     s.press("#more-tabs");
     s.run(300.0);
-    let last = *s.all("[role=menuitem]").last().unwrap();
-    assert!(s.window.ui.text_content(last).starts_with("Say Till is right"), "{:?}", s.each("[role=menuitem]"));
+    let last = *s.all(".all-tabs > .all-go").last().unwrap();
+    assert!(s.window.ui.text_content(last).starts_with("Say Till is right"), "{:?}", s.each(".all-go"));
     s.press_with(last, PointerButton::Primary);
     s.until("it is there", |s| s.window.nova.here() == Some(all[0]));
     WALL.set(None);

@@ -20,7 +20,7 @@ pub async fn dispatch(
                 }
                 up.send((host, message)).map_err(|_| io::ErrorKind::BrokenPipe)?;
             }
-            Out::Show(Show::Note(text)) => note = Some(text),
+            Out::Show(Show::Note(text) | Show::Missed { words: text, .. }) => note = Some(text),
             Out::Show(_) => {}
         }
     }

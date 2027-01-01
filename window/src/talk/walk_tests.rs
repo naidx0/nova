@@ -185,7 +185,7 @@ fn keeps_the_rules(agent: &str, thinks: bool) {
     std::fs::write(s.folder().join("plays.json"), serde_json::json!({"Why?": brisk.join("\n")}).to_string()).unwrap();
     s.say("Why?");
     let (it, began, start) = (thing(&s), Instant::now(), s.now);
-    let (mut stood, mut opened) = (vec![], 0);
+    let (mut stood, mut opened, mut folds): (Vec<(String, f32)>, _, _) = (vec![], 0, 0.0);
     // The thought that is the newest, since when, and how long one was that at the most: the Mac may be busy.
     let (mut newest, mut longest) = (None, Duration::ZERO);
     let colour = |s: &Screen, it| s.window.ui.node(it).style().computed.color(stencil_ui::css::Property::Color);
@@ -202,7 +202,9 @@ fn keeps_the_rules(agent: &str, thinks: bool) {
         if let [open] = open[..] {
             opened += 1;
             let y = s.rect(open)[1];
-            let below: Vec<_> = s.all(".talk-rows .talk-row").into_iter().filter(|it| s.rect(*it)[1] > y).collect();
+            let own = s.window.ui.closest(open, ".talk-row");
+            let rows = s.all(".talk-rows .talk-row").into_iter().filter(|it| Some(*it) != own);
+            let below: Vec<_> = rows.filter(|it| s.rect(*it)[1] > y).collect();
             assert!(below.is_empty(), "{agent}: a thought that comes stands over something newer: {}", s.text());
             assert!(
                 !works.starts_with("Running") && !works.starts_with("Waits for Who"),
@@ -219,7 +221,12 @@ fn keeps_the_rules(agent: &str, thinks: bool) {
             .into_iter()
             .map(|it| (s.window.ui.text_content(it), s.rect(it)[1]))
             .collect();
-        assert!(fell(&stood, &lines).is_empty(), "{agent}: {:?}: {stood:?} {lines:?}", fell(&stood, &lines));
+        // What stands over lines that fold comes down to what stands under them (99, #743), and that does not.
+        if stood.iter().any(|was| lines.iter().all(|it| it.0 != was.0)) {
+            folds = s.now + 300.0;
+        }
+        let fell = fell(&stood, if s.now < folds { &lines[lines.len().saturating_sub(1)..] } else { &lines });
+        assert!(fell.is_empty(), "{agent}: {fell:?}: {stood:?} {lines:?} {}", s.says(".talk-rows"));
         stood = lines;
         assert!(!s.says(".over-signs").contains("done"), "{agent}: {}", s.says(".over-signs"));
         std::thread::sleep(Duration::from_millis(4));
@@ -227,11 +234,12 @@ fn keeps_the_rules(agent: &str, thinks: bool) {
     s.run(400.0);
     // "Thoughts stream in their place" (#730), also one that is over in a moment. Until then only a long one opened.
     assert!(opened > 0 || !thinks, "{agent}: {opened} times open, {longest:?} at the most");
-    // "Every step stays. Thoughts stand in their place between the steps" (#730), and nothing of it folds at the end.
-    let own = s.all(".told-thought:not(.no-words)").len();
-    assert!((own > 0) == (opened > 0) && s.all(".took").is_empty(), "{agent}: {own} thoughts, {opened} times open");
-    super::tests::later(&mut s);
+    // "After a step is done it should be folded, right?" (99, #743): all of it is one line, and a press shows what it thought.
+    s.run(900.0);
+    assert_eq!((s.all(".took").len(), s.all(".in-story").len()), (1, 0), "{agent}: {}", s.text());
     super::tests::opens_work(&mut s);
+    let own = s.all(".told-thought:not(.no-words)").len();
+    assert!((own > 0) == (opened > 0), "{agent}: {own} thoughts, {opened} times open");
     for line in s.all(".talk-rows :is(.work-line, .told-quiet)") {
         let opens = s.window.ui.attr(line, "aria-expanded").is_some();
         let arrows = s.window.ui.query_all_in(line, ".arrow").unwrap().len();
@@ -372,7 +380,7 @@ fn pictures_of_what_an_answer_changed() {
         let steps: String =
             files.iter().map(|it| format!("say I mend {it}.\nedit {it} export const cents = 1\n")).collect();
         s.say(&format!("{steps}say Both places round the same way now."));
-        s.until("its files", |s| !s.all(".changed").is_empty() && s.window.nova.desk.running().is_empty());
+        s.until("its files", |s| !s.all(".proof-lines").is_empty() && s.window.nova.desk.running().is_empty());
         s.run(900.0);
         s.shot(&format!("changed-{name}-gray-1440"));
     }

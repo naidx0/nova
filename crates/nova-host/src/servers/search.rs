@@ -1,6 +1,6 @@
 //! Bring back only the choices that match. A new connection needs no restart of the agent.
 use super::*;
-use nova_mcp::client::{Renew, allowed};
+use nova_mcp::client::allowed;
 use nova_model::{ItemId, What, servers::DirectTool};
 use serde_json::json;
 
@@ -253,7 +253,10 @@ impl Host {
         }
         let kept = self.write(Keep::Soon, |w| keeps_back(w, thing, &query, most))?;
         if best.is_empty() && kept.is_none() && away {
-            return tools::refuse(NoCode::Failed, "No match here. Another computer is away.");
+            return tools::refuse(
+                NoCode::Failed,
+                "No match here. Another computer did not answer, so its services were not searched.",
+            );
         }
         let room = (tools::RESULT - 128) / best.len().max(1);
         let hits: Vec<_> = best.into_iter().map(|(_, set, tool)| offer(set, tool, room)).collect();
@@ -280,7 +283,7 @@ impl Host {
             return self.call_there(thing, proof, id, tool, given).await;
         }
         let Some((service, key)) = tool.split_once('/') else { return tools::refuse(NoCode::Invalid, CHANGED) };
-        let (it, reads, slot, old) = self.write(Keep::Soon, |w| {
+        let (it, reads, slot, old, agent) = self.write(Keep::Soon, |w| {
             let Some(it) = w.servers()?.into_iter().find(|it| it.name == service) else {
                 return tools::refuse(NoCode::Missing, CHANGED);
             };
@@ -306,11 +309,12 @@ impl Host {
             let Some(slot) = self.passes.service(proof, it.id, space) else {
                 return tools::refuse(NoCode::Forbidden, "This run has ended.");
             };
-            Ok((it, reads, slot, old))
+            let agent = turn::speaks_now(w, thing)?.map(|it| it.agent).unwrap_or_default();
+            Ok((it, reads, slot, old, agent))
         })?;
         let server = it.id;
         let name = old["name"].as_str().unwrap_or_default();
-        let open = || async {
+        let open = async || {
             let ready = self.ready_for(proof, server, None).await.map_err(Error::No)?;
             let host = Arc::downgrade(self);
             let pass = proof.to_owned();
@@ -325,19 +329,26 @@ impl Host {
                         .ok_or_else(|| Fault::SignIn.words())
                 })
             });
-            let client = Client::opening(&ready, Some(renew)).await.map_err(|why| {
+            self.one_for(&it, &ready, Some(renew)).await.map_err(|why| {
                 self.look_at_server(server);
                 Error::No(failed(why.words()))
-            })?;
-            if client.tools != ready.tools {
-                self.checked(&it, Ok(&client))?;
-            }
-            Ok::<_, Error>(client)
+            })
         };
         let call = async {
-            let client = slot.local.get_or_try_init(open).await?;
+            let client = {
+                let mut held = slot.local.lock().await;
+                match held.as_ref().and_then(once::Line::used) {
+                    Some(it) => it,
+                    None => {
+                        let new = open().await?;
+                        *held = Some(new.line());
+                        new
+                    }
+                }
+            };
             let mut now = client.tools.iter().filter(|t| t["name"] == name);
             if now.next() != Some(&old) || now.next().is_some() {
+                client.line().give_up();
                 self.passes.lost(proof, server, &slot);
                 self.look_at_server(server);
                 return tools::refuse(NoCode::Invalid, CHANGED);
@@ -354,11 +365,16 @@ impl Host {
                 foreign::comes(w, thing, service)?;
                 tools::did_as(w, &me, ItemId(id), What::Asked, None, &format!("{service} for {}", tools::plain(name)))
             })?;
+            self.uses_server(Some(thing), server, &agent);
             match client.call(name, &given).await {
                 Ok(answer) => Ok(answer),
                 Err(Fault::Lost(why)) => {
-                    self.passes.lost(proof, server, &slot);
-                    self.look_at_server(server);
+                    client.line().give_up();
+                    // To look at it ends it for all. Others may still wait for one that they have in common.
+                    if client.alone() {
+                        self.passes.lost(proof, server, &slot);
+                        self.look_at_server(server);
+                    }
                     tools::refuse(
                         NoCode::Failed,
                         format!(

@@ -1,6 +1,7 @@
 //! What the person has in another browser comes into Nova: the pages they marked and the sites they use most, and out of a
 //! file that they saved and choose here, their passwords too. All of it behind one button, among the websites.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use nova_model::ThingId;
@@ -28,9 +29,7 @@ macro_rules! bin {
 }
 pub(super) use bin;
 const BUTTON: &str = "bring-over";
-/// The same on a new tab, over which the settings can lie with theirs.
-const FIRST: &str = "bring-first";
-/// Something came over, or the person closed the line that offers it.
+/// Something came over. An older Nova wrote it as well when somebody closed the line that offered it.
 pub(super) const DONE: &str = "brought-over";
 
 #[derive(Default)]
@@ -40,10 +39,14 @@ pub(super) struct Brings {
     /// It lies there that agents may look up where the person was.
     shown: bool,
     done: bool,
+    /// The browsers of which nothing came because something went wrong. The next start still knows it.
+    missing: BTreeSet<String>,
     pub set_up: set_up::SetUp,
     /// The file with passwords that came over and still lies there, and the one of the time before.
     pub left: Option<set_up::Left>,
     pub left_before: Option<set_up::Left>,
+    #[cfg(all(test, target_os = "macos"))]
+    pub signs: super::sign_ins::SignsIn,
     /// Whose browsers these are, where they put what one downloads, and what Nova asked them for, in a test.
     #[cfg(test)]
     pub home: Option<PathBuf>,
@@ -64,7 +67,10 @@ impl Brings {
     pub fn read(kept: &[(String, Vec<u8>)]) -> Self {
         let has = |what: &str| kept.iter().any(|(name, _)| name == what);
         let left = kept.iter().find(|it| it.0 == set_up::LEFT).and_then(|it| serde_json::from_slice(&it.1).ok());
-        Self { shown: has(MAY), done: has(DONE), left_before: left, ..Self::default() }
+        let done = kept.iter().find(|it| it.0 == DONE).map(|it| String::from_utf8_lossy(&it.1));
+        // Behind the 1 that an older Nova wrote alone.
+        let missing = done.iter().flat_map(|it| it.split_whitespace().skip(1)).map(String::from).collect();
+        Self { shown: has(MAY), done: done.is_some(), missing, left_before: left, ..Self::default() }
     }
 }
 
@@ -143,6 +149,18 @@ pub(super) fn count(many: usize, what: &str) -> String {
     format!("{digits} {}", if many == 1 { what.strip_suffix('s').unwrap_or(what) } else { what })
 }
 
+/// `184 passwords`, and how many the key store here did not take.
+pub(super) fn fitted(new: usize, lost: usize) -> String {
+    let new = count(new, "passwords");
+    if lost == 0 { new } else { format!("{new}, {lost} did not fit") }
+}
+
+/// The key store has only so much room for one site. What did not fit is still where it came from.
+pub(super) fn not_all(nova: &mut Nova, lost: usize) {
+    let lost = count(lost, "passwords");
+    nova.tell(format!("{lost} did not fit into the key store of this computer. The file is still where it was"));
+}
+
 /// Nothing of it is kept before the person says so.
 pub(super) fn asks(nova: &mut Nova, title: String, from: String, file: Option<PathBuf>, it: Brought) {
     let marked = it.pages.iter().filter(|it| it.folder.is_some()).count();
@@ -181,11 +199,13 @@ fn comes_in(nova: &mut Nova, file: Option<PathBuf>, it: Brought, yes: Yes) {
     let many = all.len();
     signed::seals(nova, move |n, opened| match opened.and_then(|()| signed::logins(n).keep_all(all)) {
         Err(why) => yes.ends(n, Err(why)),
-        Ok((doors, _)) => {
-            signed::doors(n, doors);
-            set_up::came(n, many, None);
+        Ok((new, lost)) => {
+            signed::doors(n, &new);
+            set_up::came(n, many - lost, None);
             pages(n, it.pages);
-            if let Some(file) = file.filter(|_| yes.along) {
+            if lost > 0 {
+                not_all(n, lost);
+            } else if let Some(file) = file.filter(|_| yes.along) {
                 throws(n, &file);
             }
             yes.ends(n, Ok(()));
@@ -207,8 +227,34 @@ pub(super) fn keeps(nova: &Nova, files: Option<super::known::Files>) {
 
 pub(super) fn done(nova: &mut Nova) {
     if !std::mem::replace(&mut mine(nova).done, true) {
-        nova.keep(DONE, Some(b"1".to_vec()));
+        keeps_done(nova);
     }
+}
+
+fn keeps_done(nova: &Nova) {
+    let its = &seen(nova).brings;
+    let all = its.missing.iter().fold("1".to_owned(), |all, it| format!("{all} {it}"));
+    nova.keep(DONE, Some(all.into_bytes()));
+}
+
+/// Nothing of this browser came because something went wrong, or now it did come.
+pub(super) fn misses(nova: &mut Nova, name: &str, yes: bool) {
+    let all = &mut mine(nova).missing;
+    let changed = if yes { all.insert(name.into()) } else { all.remove(name) };
+    // Until something came nobody says that it is done.
+    if changed && seen(nova).brings.done {
+        keeps_done(nova);
+    }
+}
+
+pub fn misses_one(nova: &Nova, name: &str) -> bool {
+    seen(nova).brings.missing.contains(name)
+}
+
+/// Of these nothing came, as far as they are here.
+fn missing(nova: &Nova) -> bool {
+    let all = &seen(nova).brings.missing;
+    !all.is_empty() && (set_up::here(nova).next().is_none() || set_up::here(nova).any(|it| all.contains(it)))
 }
 
 pub(super) fn throws(nova: &mut Nova, file: &Path) {
@@ -234,21 +280,24 @@ pub(super) fn button(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     )
 }
 
-/// Whether a new tab offers it: to somebody who begins with Nova, until something came over or they close the line. What is
-/// open at it stays, with its ticks.
-pub(super) fn first(nova: &Nova) -> bool {
-    let web = seen(nova);
-    set_up::is_open(nova) || !web.brings.done && web.known.is_new()
+/// How it stands with what is in other browsers: it came, or nothing did and there is no asking for it, for the person said
+/// so or has settled in here without.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Came {
+    Not,
+    Asked,
+    Yes,
 }
 
-/// One quiet line under the kinds, where the bookmarks will stand.
-pub(super) fn line(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
-    ui!(retain doc, at =>
-        <div class="bring-first">
-            <button id={FIRST} class="act bare" aria-haspopup="dialog" on:click={press(|n| set_up::open(n, FIRST, false))}><i:plus/>"Set up this computer"</button>
-            <button id="bring-never" class="icon" title="Close" aria-label="Close, Set up this computer" on:click={press(done)}><i:x/></button>
-        </div>
-    )
+pub fn came(nova: &Nova) -> Came {
+    let web = seen(nova);
+    match web.brings.done {
+        _ if missing(nova) => Came::Not,
+        true if web.known.has_marks() || web.known.imported() > 0 || set_up::has_all(nova) => Came::Yes,
+        true => Came::Asked,
+        false if !web.known.is_new() => Came::Asked,
+        false => Came::Not,
+    }
 }
 
 /// The same, among what one can add.
@@ -257,18 +306,28 @@ pub fn ends(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     ui!(retain doc, at => <span>if alone { {|doc: &mut Document, at| button(doc, at, nova)} }</span>)
 }
 
+pub const IMPORTED: &str = "Imported history";
+
+/// There is some that can go.
+pub fn has_imported(nova: &Nova) -> bool {
+    seen(nova).known.imported() > 0
+}
+
 /// In the settings, as long as there is something of it, or it can come back.
 pub fn imported(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let known = &seen(nova).known;
     let (many, gone) = (known.imported(), known.has_forgotten());
-    ui!(retain doc, at =>
+    let line = ui!(retain doc, at =>
         <div>if many > 0 || gone {
-            <div class="settings-line"><span>"Imported history"</span>
+            <div class="settings-line"><span>{IMPORTED}</span>
                 if many > 0 { <button id="forget-imported" class="act" aria-label="Remove imported history" on:click={press(forgets)}>"Remove"</button> }
                 else { <button id="remember-imported" class="act" aria-label="Undo, Remove imported history" on:click={press(remembers)}>{nova_desk::words::UNDO}</button> }
             </div>
         }</div>
-    )
+    );
+    #[cfg(target_os = "macos")]
+    super::sign_ins::undo(doc, at);
+    line
 }
 
 fn remembers(nova: &mut Nova) {

@@ -42,13 +42,18 @@ function page(url, words, cls) {
     return link
 }
 
+/** An answer goes only to a computer that is there, also out of a sheet that was open before. */
+function waits() {
+    for (const goes of el("sheet").querySelectorAll(".goes")) goes.inert = el("control").dataset.reach !== "Here"
+}
+
 /** What a button of a card does. It says which card was read. */
 function answers(row, press) {
     const tell = (button, more) => press("press", {at:row.at, seen:row.seen, button, ...more})
     return it => () => {
         if (it.writes) {
             // A thread can ask again, and that is another question.
-            const to = row.at + " " + row.what, form = node("form"), words = node("textarea"), send = node("button", "main", it.writes[1])
+            const to = row.at + " " + row.what, form = node("form"), words = node("textarea"), send = node("button", "main goes", it.writes[1])
             words.value = replies.all[to] ?? it.writes[0]
             words.rows = 5
             words.ariaLabel = it.words
@@ -63,11 +68,13 @@ function answers(row, press) {
             }
             form.append(words, send)
             sheet(row.notice?.what ?? row.what, form)
+            waits()
             return words.focus({preventScroll:true})
         }
         if (!it.final) return tell(it.n)
-        sheet(it.words + "? Nobody can take that back.", button(it.words, () => { if (tell(it.n, {sure:true})) lower() }, "alert"),
+        sheet(it.words + "? Nobody can take that back.", button(it.words, () => { if (tell(it.n, {sure:true})) lower() }, "alert goes"),
             button("Not now", lower))
+        waits()
     }
 }
 
@@ -241,9 +248,9 @@ export function inbox(view, open, press) {
         })
     }
     if (only === null && it.works.length || only === 1) {
-        put("works", "", () => node("h2", "", "Works now"))
+        put("works", "", () => node("h2", "", "In progress"))
         for (const row of it.works) put(row.thread, row, () => {
-            const item = entry({...row, id:row.thread, state:"working", line:row.does}, open)
+            const item = entry({...row, id:row.thread, line:row.does}, open)
             item.style.paddingLeft = 20 + Math.min(row.deep, 3) * 16 + "px"
             return slides(item, button("Stop", () => { if (press("halt", {thread:row.thread})) shut() }, "main"))
         })
@@ -259,13 +266,14 @@ export function inbox(view, open, press) {
         if (all.more) put("older", "", () => button("Show more", () => press("older"), "older"))
         if (all.note) put("note", all.note, () => node("p", "quiet", all.note))
         else if (!all.rows.length) put("none", all.looks, () => node("p", "quiet", all.looks ? "Looking for it." : "You sent nothing yet."))
-    } else if (only && !it.count[only]) put("none", only, () => node("p", "quiet", NONE[only]))
+    } else if (only && !(only === 1 ? it.works.length : it.count[only])) put("none", only, () => node("p", "quiet", NONE[only]))
     if (only === 1 && view.routines) {
         put("itself", "", () => node("h2", "", "By itself"))
         for (const row of view.routines) put(row.id, row, () => routine(row, press))
     }
     el("create").hidden = only !== 1 || !view.routines
     el("control").dataset.reach = view.reach
+    waits()
     const now = JSON.stringify([only, rows.map(([key, row]) => [key, !!row.card])])
     if (shape && shape !== now) moved = performance.now()
     shape = now
@@ -274,7 +282,7 @@ export function inbox(view, open, press) {
     keep(el("cards"), rows)
     const item = place(key), at = item?.getBoundingClientRect()
     if (top != null && at) el("control").scrollTop += at.top - top
-    const large = el("cards").querySelector(".card:not(.fits)")
+    const large = el("cards").querySelector(".card:not(.notice,.fits)")
     if (large) one_row(large)
     large?.classList.add("fits")
     if (item?.matches(".card")) item.scrollIntoView({block:"nearest"})

@@ -1,10 +1,15 @@
 //! Read the headings in the two skill folders, without executing anything from them.
+mod carries;
+pub(crate) mod facts;
 pub(crate) mod gone;
 mod link;
+mod own;
 use crate::{Host, tools};
 use granit_parser::{Event, Parser};
 use nova_agents::SkillFile;
-use nova_model::{ActId, Body, No, NoCode, Skill, SkillId, SkillNotice, SkillSource, ThingId, Who, WorkspaceId, files};
+use nova_model::{
+    ActId, Body, Ms, No, NoCode, Skill, SkillId, SkillNotice, SkillSource, ThingId, Who, WorkspaceId, files,
+};
 use nova_store::{Keep, Write, no};
 use std::{
     fs,
@@ -103,7 +108,8 @@ pub fn prepare(w: &mut Write, thing: ThingId, agent: &str, skills: &[SkillFile])
     let stamp = (!offered.is_empty()).then(|| Uuid::new_v5(&key, &serde_json::to_vec(&offered).unwrap_or_default()));
     if w.kept::<Uuid>("skills told", key)? != stamp {
         let (resume, n) = w.talk(thing, agent)?;
-        if resume.is_some() {
+        // A copy of a session begins only now, and hears the new list.
+        if resume.is_some_and(|it| nova_agents::original(&it).is_none()) {
             w.set_talk(thing, agent, None, n)?;
         }
         w.keep("skills told", key, stamp.as_ref())?;
@@ -111,9 +117,8 @@ pub fn prepare(w: &mut Write, thing: ThingId, agent: &str, skills: &[SkillFile])
     Ok(())
 }
 
-/// Before a message that names skills behind `/`: which those are and where. So no program has to know the word, and none
-/// refuses a message for it.
-pub fn asked_for(skills: &[SkillFile], text: &str) -> String {
+/// Those that a message names behind `/`.
+pub fn named_in<'a>(skills: &'a [SkillFile], text: &str) -> Vec<&'a SkillFile> {
     let found = text.split_whitespace().filter_map(|word| {
         skills.iter().rfind(|it| {
             let plugin = matches!(&it.skill.id, SkillId::Home(id) if id.starts_with("plugins/"));
@@ -122,7 +127,13 @@ pub fn asked_for(skills: &[SkillFile], text: &str) -> String {
                     || plugin && word.strip_prefix('@') == Some(&it.skill.name))
         })
     });
-    let found: Vec<_> = found.map(|it| format!("{} ({})", it.skill.name, it.file.display())).collect();
+    found.collect()
+}
+
+/// Before a message that names skills: which those are and where. So no program has to know the word, and none refuses a
+/// message for it.
+pub fn asked_for(found: &[&SkillFile]) -> String {
+    let found: Vec<_> = found.iter().map(|it| format!("{} ({})", it.skill.name, it.file.display())).collect();
     if found.is_empty() {
         String::new()
     } else {
@@ -276,8 +287,11 @@ pub(crate) fn component(part: &str) -> bool {
 }
 
 struct Package {
+    /// Its folder, also in other ones.
     name: String,
     files: Vec<(String, Vec<u8>, bool)>,
+    /// When it was changed last where it came from.
+    at: Option<Ms>,
 }
 
 // The rename and the receipt are on different disks. Between them keep the identity of the
@@ -312,6 +326,15 @@ impl Adding {
                 && fs::read(file).is_ok_and(|bytes| Uuid::new_v5(&self.request, &bytes) == *stamp)
         })
     }
+}
+
+/// Every window looks at the list again, and the next turn begins with another one.
+fn told_all(w: &mut Write) -> nova_store::Result<()> {
+    for space in w.workspaces()? {
+        changed(w, space.id)?;
+        w.put_workspace(space)?;
+    }
+    Ok(())
 }
 
 pub fn received(w: &mut Write, id: ActId) -> nova_store::Result<()> {
@@ -382,7 +405,7 @@ impl Host {
                     })?;
                 let description = serde_json::json!(description);
                 let text = format!("---\nname: {name}\ndescription: {description}\n---\n\n{words}\n");
-                Package { name: name.clone(), files: vec![("SKILL.md".to_owned(), text.into_bytes(), false)] }
+                Package { name: name.clone(), files: vec![("SKILL.md".to_owned(), text.into_bytes(), false)], at: None }
             }
             SkillSource::Link(offer) => self.fetch_skill(offer).await?,
         };
@@ -399,8 +422,7 @@ fn could_not_save() -> No {
 
 impl Package {
     fn install(self, host: &Arc<Host>, project: &Path, id: ActId, request: Uuid) -> Result<(), No> {
-        if !named(&self.name)
-            || !component(&self.name)
+        if !self.name.split('/').all(|part| named(part) && component(part))
             || self.files.iter().any(|(name, ..)| name.len() > 512 || !name.split('/').all(component))
         {
             return Err(no(NoCode::Invalid, "This skill has a file name Nova cannot use."));
@@ -409,7 +431,8 @@ impl Package {
             fs::create_dir_all(project).map_err(|_| could_not_save())?;
         }
         let mut root = project.to_owned();
-        for dir in [".agents", "skills"] {
+        let (above, last) = self.name.rsplit_once('/').map_or((None, &*self.name), |(above, it)| (Some(above), it));
+        for dir in [".agents", "skills"].into_iter().chain(above.into_iter().flat_map(|it| it.split('/'))) {
             root.push(dir);
             match fs::create_dir(&root) {
                 Ok(()) => {}
@@ -417,7 +440,11 @@ impl Package {
                 _ => return Err(could_not_save()),
             }
         }
-        let destination = root.join(&self.name);
+        // What lies in a skill is a part of it, and none of its own.
+        if above.is_some() && root.join("SKILL.md").symlink_metadata().is_ok() {
+            return Err(could_not_save());
+        }
+        let destination = root.join(last);
         let exists = || no(NoCode::Clash, "This project already has a folder with that name.");
         if destination.symlink_metadata().is_ok() {
             return Err(exists());
@@ -438,6 +465,10 @@ impl Package {
             }
             let mut file = options.create_new(true).write(true).open(file).map_err(|_| could_not_save())?;
             file.write_all(&body).and_then(|()| file.sync_all()).map_err(|_| could_not_save())?;
+            if let Some(at) = self.at.and_then(|at| u64::try_from(at).ok()) {
+                // Only what the list says of it. Without that it is as good.
+                _ = file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_millis(at));
+            }
         }
         host.write(Keep::Disk, |w| w.keep(ADDING, id.0, Some(&adding))).map_err(crate::failed)?;
         put_new(stage.path(), &destination).map_err(|e| {
@@ -471,5 +502,6 @@ fn put_new(from: &Path, to: &Path) -> io::Result<()> {
 
 #[cfg(not(any(target_vendor = "apple", target_os = "linux", target_os = "android")))]
 fn put_new(from: &Path, to: &Path) -> io::Result<()> {
-    fs::rename(from, to)
+    // Windows says the same of a file that is held for a moment and of what stands there already.
+    if to.symlink_metadata().is_ok() { fs::rename(from, to) } else { nova_first::patient(|| fs::rename(from, to)) }
 }

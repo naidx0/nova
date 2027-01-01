@@ -544,10 +544,10 @@ fn one_page_leads_to_what_a_mac_has_to_allow_and_nobody_meets_it_unasked() {
     rights::again(&mut s.window.nova);
     s.run(400.0);
     assert!(s.all(".set-page").is_empty());
-    control::open(&mut s.window.nova, control::List::Mac);
+    control::open(&mut s.window.nova, control::List::Computers);
     s.run(400.0);
     let text = s.says(".set-page");
-    for says in ["This Mac", "See the screen", "Press for me", "Listen", "Press them once to try"] {
+    for says in ["Computers", "See the screen", "Press for me", "Listen", "Press them once to try"] {
         assert!(text.contains(says), "{says} in {text}");
     }
     let asked = |s: &Screen| s.window.nova.see::<rights::Page>().asked.clone();
@@ -585,9 +585,9 @@ fn one_page_leads_to_what_a_mac_has_to_allow_and_nobody_meets_it_unasked() {
     assert!(s.says(".set-page").contains("See the screen"), "who was at it is");
     s.press("#settings-close");
     s.run(400.0);
-    s.press("#settings");
+    s.general();
     s.run(400.0);
-    s.press("#list-mac");
+    s.press("#list-computers");
     s.run(100.0);
     assert_eq!(s.all("#right-see.has").len(), 1, "and it stays in the settings");
 }
@@ -608,7 +608,7 @@ fn each_press_on_what_a_mac_allows_leads_on_and_none_is_silent() {
         b.start = Some(Start { data: s.folder().to_path_buf(), program: None, pretend: true, small: false, no: 1 })
     });
     s.window.nova.my::<rights::Page>().pretend_cannot = true;
-    control::open(&mut s.window.nova, control::List::Mac);
+    control::open(&mut s.window.nova, control::List::Computers);
     s.run(1_200.0);
     // Nobody can ask for this one, and it says why.
     assert!(s.says("#right-listen").contains("Made without the words to ask."), "{}", s.says("#right-listen"));
@@ -710,7 +710,7 @@ fn pictures_of_the_first_time() {
     for (wide, high) in [(1440.0, 900.0), (900.0, 700.0)] {
         s.window.ui.set_viewport(wide, high, 2.0);
         s.window.nova.my::<rights::Page>().pretend = [false; 4];
-        control::open(&mut s.window.nova, control::List::Mac);
+        control::open(&mut s.window.nova, control::List::Computers);
         s.run(1_200.0);
         s.still(&format!("first-{wide}"));
         s.window.nova.my::<rights::Page>().pretend = [true, false, true, false];
@@ -733,7 +733,7 @@ fn pictures_of_the_first_time() {
 }
 
 /// Two large windows of this program on one folder, the second one in front.
-fn two_large() -> [Screen; 2] {
+pub fn two_large() -> [Screen; 2] {
     let one = Screen::new();
     let other = one.second();
     let mut all = [one, other];

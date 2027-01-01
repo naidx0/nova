@@ -3,10 +3,10 @@
 //! **Away** begins when the window leaves the front, or closes. Who comes back within ten minutes was not away: what
 //! was done since they really left goes on showing.
 
-use crate::{Desk, Sentence, Show, card::says_chosen, list::Need, usage, words};
+use crate::{Desk, Sentence, Show, list::Need, usage, words};
 use nova_model::{
     Act, AskId, Decided, Decision, DecisionId, DoControl, Does, Mark, Ms, Row, Rule, RuleId, Thing, ThingId, Way,
-    routines::Came, times::HOUR,
+    brain::DoTalk, routines::Came, times::HOUR,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -141,6 +141,14 @@ impl Desk {
         rows
     }
 
+    /// Those of them who really work. One that waits for its plan does nothing for days, and stands among them to be found and
+    /// stopped.
+    pub fn busy_now(&self) -> Vec<ThingId> {
+        let mut all: Vec<_> = self.all_at_work().into_iter().map(|it| it.0).collect();
+        all.retain(|id| self.thing(*id).is_none_or(|it| !it.waits_for_plan()));
+        all
+    }
+
     /// What one of them does this moment, or that it has said nothing for long. For how long stands at the end.
     pub fn does_now(&self, id: ThingId) -> String {
         let Some(it) = self.entry(id) else { return String::new() };
@@ -163,7 +171,7 @@ impl Desk {
     pub fn decided(&self, id: DecisionId) -> String {
         let Some(it) = self.decision(id) else { return String::new() };
         match &it.state {
-            Decided::Chosen { choice, .. } => it.choices.get(*choice as usize).map(|way| says_chosen(it, &way.label)),
+            Decided::Chosen { choice, .. } => it.choices.get(*choice as usize).map(|way| self.chosen(it, &way.label)),
             Decided::Handled { how, .. } => Some(how.clone()),
             _ => None,
         }
@@ -276,6 +284,11 @@ impl Desk {
             ..0 => format!("{}, {time}", usage::date(day)),
             days => format!("{days} days ago, {time}"),
         }
+    }
+
+    /// What it says when that was done with something: of what was put off until when, "Until tomorrow, 9:00".
+    pub fn says_done_with(&self, does: &DoTalk, says: &str) -> String {
+        if let DoTalk::Later(until) = does { format!("Until {}", self.at_the_wall(*until)) } else { says.into() }
     }
 
     pub fn later_until(&self, until: Ms) -> String {

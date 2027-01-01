@@ -777,6 +777,7 @@ impl Talk {
                 | Event::Fill(_)
                 | Event::Forbidden(_)
                 | Event::Who { .. }
+                | Event::Efforts { .. }
                 | Event::Used(..)
                 | Event::Shortens(_)
                 | Event::Shortened
@@ -785,6 +786,7 @@ impl Talk {
                 | Event::Named(_)
                 | Event::Offers(_)
                 | Event::Thinks
+                | Event::Straight(_)
                 | Event::Again { .. } => {}
                 Event::Spent(spent) => turn.spent = Some(spent),
                 Event::Steered { taken, .. } => turn.steered = Some(taken),
@@ -810,7 +812,11 @@ impl Talk {
 }
 
 fn none() -> Session {
-    Session { tell: tokio::sync::mpsc::channel(1).0, events: tokio::sync::mpsc::channel(1).1 }
+    Session {
+        tell: tokio::sync::mpsc::channel(1).0,
+        events: tokio::sync::mpsc::channel(1).1,
+        straight: Default::default(),
+    }
 }
 
 fn version(agent: &str) -> String {

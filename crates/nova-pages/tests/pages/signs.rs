@@ -1,7 +1,7 @@
 //! Where the person is signed in: it lasts, it is kept in the key store alone, and no agent gets the password. The same
 //! on every system, but for what the system's own tools say.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::rc::Rc;
@@ -42,6 +42,11 @@ pub const ALL: &[(&str, fn())] = &[
     ("what_a_site_writes_down_at_once_is_hidden_too", what_a_site_writes_down_at_once_is_hidden_too),
     ("what_a_script_fills_in_and_sends_is_hidden_too", what_a_script_fills_in_and_sends_is_hidden_too),
     ("no_file_holds_the_name_or_the_password", no_file_holds_the_name_or_the_password),
+    ("nova_never_puts_an_old_key_in_the_place_of_a_new_one", nova_never_puts_an_old_key_in_the_place_of_a_new_one),
+    (
+        "a_window_that_closes_leaves_the_keys_of_the_other_alone",
+        a_window_that_closes_leaves_the_keys_of_the_other_alone,
+    ),
 ];
 
 /// What the test site takes from ada. Nobody may find it anywhere else.
@@ -394,6 +399,129 @@ fn a_sealed_one_is_filled_in_only_after_hello() {
     assert!(!lies(&h));
     let page = h.door();
     assert_eq!(h.fills(page, "ada"), Ok(()));
+}
+
+/// The site hands out a new key while Nova looks after the one before. What Nova writes then is old, and who comes back with
+/// an old key is signed out. The window has its hands full, as while many sites load: so what the engine says of its cookies
+/// lies there for a moment. An agent's own sign-ins, which Nova leaves alone, show that the site does its part.
+#[cfg_attr(windows, test)]
+fn nova_never_puts_an_old_key_in_the_place_of_a_new_one() {
+    let mut all = vec![];
+    for (profile, busy) in [(ACCOUNT, 150), (Profile::Mine, 0), (Profile::Mine, 150)] {
+        let data = Data::new();
+        let w = World::new(data.path());
+        let page = w.open_as(profile, "/keys-turn");
+        w.looks(page);
+        let given = w.site.log();
+        // Each one that is written back: which key, and which one the site had given by then.
+        let writes: Rc<RefCell<Vec<(u32, u32)>>> = Rc::default();
+        let into = writes.clone();
+        WRITES_BACK.set(Some(Box::new(move |name, value| {
+            if name == "key" {
+                let last = crate::site::keys(&given.lock().expect("the list"));
+                into.borrow_mut().push((value.parse().expect("a number"), last));
+            }
+        })));
+        w.until("the first keys", || crate::site::keys(&w.site.log().lock().expect("the list")) > 20);
+        let end = std::time::Instant::now() + Duration::from_secs(15);
+        while std::time::Instant::now() < end {
+            w.wait(Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(busy));
+        }
+        WRITES_BACK.set(None);
+        let out: Vec<_> = w.site.asked().into_iter().filter(|it| it.starts_with("signed out")).collect();
+        let (writes, keys) = (writes.take(), crate::site::keys(&w.site.log().lock().expect("the list")));
+        let old = writes.iter().filter(|(value, last)| value < last).count();
+        all.push(format!(
+            "{profile:?}, busy {busy} ms: {keys} keys, {} written back, {old} of them old, signed out: {out:?}",
+            writes.len()
+        ));
+    }
+    println!("{}", all.join("\n"));
+    // While its page is open nobody but the site writes one, also where it would be the same by chance.
+    let fine = |it: &String| it.contains(" keys, 0 written back") && it.contains("signed out: []");
+    assert!(all.iter().all(fine), "{}", all.join("\n"));
+}
+
+/// Two windows have one engine. Who closes the one leaves what the sites in the other are renewing as it is.
+#[cfg_attr(windows, test)]
+fn a_window_that_closes_leaves_the_keys_of_the_other_alone() {
+    let data = Data::new();
+    let other = World::new(data.path());
+    let page = other.open_as(Profile::Mine, "/keys-turn");
+    other.looks(page);
+    other.until("the first keys", || crate::site::keys(&other.site.log().lock().expect("the list")) > 20);
+    let writes: Rc<Cell<u32>> = Rc::default();
+    let into = writes.clone();
+    WRITES_BACK.set(Some(Box::new(move |_, _| into.set(into.get() + 1))));
+    for closes_its_tab_first in [true, false] {
+        let w = World::new(data.path());
+        let its = w.open_as(Profile::Mine, "/quiet");
+        w.until("its page", || w.heard(its, |n| matches!(n, News::Loaded { .. })));
+        if closes_its_tab_first {
+            w.pages.close(its);
+            w.wait(Duration::from_secs(2));
+        }
+        drop(w);
+        other.wait(Duration::from_secs(1));
+    }
+    WRITES_BACK.set(None);
+    let out: Vec<_> = other.site.asked().into_iter().filter(|it| it.starts_with("signed out")).collect();
+    assert_eq!((writes.get(), &*out), (0, &[][..]));
+}
+
+/// The site gives a new key at every visit, and Nova closes the moment it is there. The next engine has that one. That of a
+/// Mac lives on in this program: there `the_newest_key_comes_back_after_a_restart` starts another.
+#[cfg(windows)]
+#[test]
+fn the_newest_key_comes_back_into_the_next_engine() {
+    let data = Data::new();
+    for last in 0..4 {
+        let w = World::new(data.path());
+        w.site.log().lock().expect("the list").push(format!("gave key {last}"));
+        let page = w.open_as(Profile::Mine, "/key-once");
+        w.until("an answer", || {
+            w.heard(page, |n| matches!(n, News::Title(it) if it == "has it" || it == "signed out"))
+        });
+        let out: Vec<_> = w.site.asked().into_iter().filter(|it| it.starts_with("signed out")).collect();
+        assert!(out.is_empty(), "start {last}: {out:?}");
+        // Also where the person closed that tab first, and with it goes the last view that the engine had.
+        if last % 2 == 1 {
+            w.pages.close(page);
+        }
+    }
+}
+
+/// The computer shuts down or starts again, and the system ends Nova right after this word: no window closes before that.
+#[cfg(windows)]
+#[test]
+fn the_newest_key_gets_its_days_when_the_computer_ends() {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_ENDSESSION};
+    let data = Data::new();
+    let w = World::new(data.path());
+    let page = w.open_as(Profile::Mine, "/key-once");
+    let given = w.site.log();
+    // Of each one that is written back: whether it was the last that the site gave.
+    let writes: Rc<RefCell<Vec<bool>>> = Rc::default();
+    let into = writes.clone();
+    WRITES_BACK.set(Some(Box::new(move |name, value| {
+        if name == "key" {
+            let last = crate::site::keys(&given.lock().expect("the list"));
+            into.borrow_mut().push(value.parse() == Ok(last));
+        }
+    })));
+    w.until("its key", || w.heard(page, |n| *n == News::Title("has it".into())));
+    // Somebody kept the computer from ending: all goes on.
+    // SAFETY: a live window of this thread.
+    unsafe { SendMessageW(w.window, WM_ENDSESSION, Some(WPARAM(0)), Some(LPARAM(0))) };
+    w.wait(Duration::from_secs(1));
+    assert!(writes.borrow().is_empty(), "the computer goes on, and so does the page");
+    // SAFETY: as above.
+    unsafe { SendMessageW(w.window, WM_ENDSESSION, Some(WPARAM(1)), Some(LPARAM(0))) };
+    let all = writes.take();
+    WRITES_BACK.set(None);
+    assert_eq!(all, [true], "each one that was written, and whether it was the newest");
 }
 
 /// A session that ends with the engine by the site's own word, as most are.

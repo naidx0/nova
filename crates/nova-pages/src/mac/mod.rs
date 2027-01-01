@@ -5,6 +5,7 @@ mod asks;
 mod beside;
 #[path = "../both.rs"]
 mod both;
+mod brings;
 mod cookies;
 mod extensions;
 pub(crate) mod files;
@@ -37,7 +38,7 @@ use std::time::Duration;
 
 use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
+use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{ClassType, MainThreadMarker, MainThreadOnly, Message, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSBackingStoreType, NSEvent, NSEventMask, NSView, NSVisualEffectView, NSWindow, NSWindowStyleMask,
@@ -50,6 +51,7 @@ use objc2_foundation::{
 use objc2_web_kit::{WKContentWorld, WKHTTPCookieStore, WKPreferences, WKWebViewConfiguration, WKWebsiteDataStore};
 
 use crate::line::Jobs;
+use crate::parts::Parts;
 use crate::signs::Sites;
 use crate::{Hear, Logins, May, Mouse, News, OUT_OF_SIGHT, Ours, PageId, Place, Profile, Watch};
 use both::{Page, Timer};
@@ -88,9 +90,12 @@ struct Inner {
     keyboard: Cell<Option<PageId>>,
     /// Where the person's downloads go instead of the folder of the system.
     downloads: RefCell<Option<PathBuf>>,
+    parts: Arc<Parts>,
     /// The person's next page, made and without an address.
     spare: Cell<Option<PageId>>,
     memory: Cell<fn() -> crate::Memory>,
+    /// So long out of sight a tab of the person stays loaded.
+    alone: Cell<std::time::Duration>,
     /// Nobody sees the window.
     covered: Cell<bool>,
     /// It has the keyboard of the person.
@@ -161,8 +166,10 @@ impl Pages {
             jobs: Arc::new(Jobs::of_a_window(work::bell(inner.clone(), main))),
             keyboard: Cell::new(None),
             downloads: RefCell::default(),
+            parts: Parts::of(data),
             spare: Cell::new(None),
             memory: Cell::new(rest::memory),
+            alone: Cell::new(crate::rests::alone()),
             covered: Cell::new(false),
             front: Cell::new(false),
             timers: RefCell::default(),
@@ -253,8 +260,8 @@ pub fn safely<R>(does: impl FnOnce() -> R) -> Option<R> {
 
 impl Drop for Pages {
     fn drop(&mut self) {
+        self.0.close_all();
         safely(|| self.0.makes_last_now());
-        self.close_all();
         self.0.own.close();
         if let Some(watch) = &self.0.no_echo {
             // SAFETY: what the system gave us for this.
@@ -281,6 +288,7 @@ impl Inner {
 
     fn start(self: &Rc<Self>, page: &Rc<Page>) {
         let shut = page.address.borrow().as_deref().is_some_and(crate::shut::is_shut);
+        page.apart.set(shut);
         match self.how_of(page).and_then(|how| if shut { shuts(&how).map(|()| how) } else { Ok(how) }) {
             Ok(how) => {
                 page.start(&how, self);
@@ -349,6 +357,12 @@ impl Inner {
             likes.setElementFullscreenEnabled(true);
             // Only a press opens a window.
             likes.setJavaScriptCanOpenWindowsAutomatically(false);
+            // The engine takes it only before the page is made, and the next one of the person is made before it has an address.
+            let brings = brings::Brings::new(self.main);
+            how.setURLSchemeHandler_forURLScheme(
+                Some(ProtocolObject::from_ref(&*brings)),
+                &NSString::from_str(nova_model::far_page::SCHEME),
+            );
             Ok(how)
         }
     }

@@ -284,8 +284,36 @@ mod system {
 
 #[cfg(not(any(windows, target_os = "macos")))]
 mod system {
-    pub fn programs() -> Vec<super::Program> {
-        vec![]
+    use std::fs::{read_dir, read_to_string};
+    use std::time::Duration;
+
+    use super::Program;
+
+    pub fn programs() -> Vec<Program> {
+        // SAFETY: both only ask for a number of the system.
+        let (ticks, page) = unsafe { (libc::sysconf(libc::_SC_CLK_TCK), libc::sysconf(libc::_SC_PAGESIZE)) };
+        let (ticks, page) = (ticks.max(1) as u64, page.max(1) as u64);
+        let ids = read_dir("/proc").into_iter().flatten().flatten();
+        ids.filter_map(|it| one(it.file_name().to_str()?.parse().ok()?, ticks, page)).collect()
+    }
+
+    fn one(id: u32, ticks: u64, page: u64) -> Option<Program> {
+        let stat = read_to_string(format!("/proc/{id}/stat")).ok()?;
+        // The name in brackets may hold anything.
+        let (name, rest) = stat.split_once('(')?.1.rsplit_once(')')?;
+        let rest: Vec<&str> = rest.split_whitespace().collect();
+        let number = |at: usize| rest.get(at)?.parse::<u64>().ok();
+        // What is there, and how much of that others have as well.
+        let size = read_to_string(format!("/proc/{id}/statm")).ok()?;
+        let mut size = size.split_whitespace().skip(1).map(|it| it.parse::<u64>().unwrap_or(0));
+        Some(Program {
+            id,
+            parent: number(1)? as u32,
+            born: number(19)?,
+            name: name.into(),
+            time: Duration::from_millis((number(11)? + number(12)?) * 1_000 / ticks),
+            bytes: size.next()?.saturating_sub(size.next()?) * page,
+        })
     }
 }
 
@@ -420,20 +448,23 @@ mod tests {
     fn a_program_that_draws_web_pages_belongs_to_the_window_that_shows_them() {
         use std::process::{Command, Stdio};
         let room = tempfile::tempdir().unwrap();
-        let parent = |name: &str| {
+        let started = |name: &str| {
             let program = room.path().join(name);
             std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
             let mut run = Command::new(program);
             run.args(["--ignored", "--exact", "takes::tests::waits_for_a_line"]);
             let mut runs = run.stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
             let it = system::programs().into_iter().find(|it| it.id == runs.id());
+            let says = system::works_for(runs.id() as i32);
             drop(runs.stdin.take());
             runs.wait().unwrap();
-            it.expect("it waits for a line").parent
+            (it.expect("it waits for a line").parent, says)
         };
-        // The system says the same of this test and of all that it starts.
-        let me = std::process::id();
-        assert_eq!([parent("com.apple.WebKit.Test"), parent("another")], [system::works_for(me as i32), me]);
+        // Whose it is the system says. That need not be what it says of this test: where the one who stood behind all of them
+        // has gone, each works for itself.
+        let (parent, says) = started("com.apple.WebKit.Test");
+        assert_eq!(parent, says);
+        assert_eq!(started("another").0, std::process::id(), "every other one is of whoever started it");
     }
 
     /// `cargo nextest run -p nova-host --run-ignored only -E 'test(what_one_look_costs)' --no-capture`

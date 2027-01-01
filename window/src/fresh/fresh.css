@@ -9,6 +9,33 @@
 .kind { height: 32px; color: var(--words3); }
 .kind:hover { color: var(--words); }
 .lasts { padding-top: 12px; }
+/* The set up, until nothing is left of it. It has the free half over the box and takes no room of the page, so the box moves for
+   nothing. Its ribbon is dark in every look, and so are its words light. In a lower window it is lower, then only its line. */
+.start-place { position: absolute; left: 0; right: 0; bottom: 100%; display: flex; justify-content: center; }
+.start-card { position: relative; display: flex; flex-direction: column; justify-content: space-between; gap: 12px; box-sizing: border-box; width: 100%; min-height: 132px; margin-bottom: 24px; padding: 16px 16px 14px 20px; color: #f5f5f5; animation: appears var(--slides) var(--lands); }
+.start-card > :not(.ribbon) { position: relative; }
+.start-words { display: grid; gap: 2px; min-width: 0; }
+.start-far { font: var(--second); opacity: 0.8; }
+.start-asks { font: var(--finds); }
+.start-ways { display: flex; align-items: center; gap: 4px; margin-left: -4px; }
+.start-later { color: #f5f5f5; }
+.start-line { margin-bottom: 12px; gap: 6px; color: var(--words3); }
+.start-line:hover { color: var(--words); }
+.start-card + .start-line { display: none; }
+@container pane (max-height: 800px) {
+  .start-card { flex-direction: row; align-items: center; min-height: 72px; margin-bottom: 16px; padding: 10px 14px 10px 20px; }
+  .start-ways { flex: none; }
+  /* Its words and its buttons take the one line, and the ribbon would run through both. */
+  .start-card > .ribbon { display: none; }
+}
+@container pane (max-height: 680px) { .start-card { display: none; } .start-card + .start-line { display: flex; } }
+/* In a narrow one who can answer may take a second line, which grows up. */
+@container pane (max-width: 640px) { .start-card { margin-bottom: 38px; } .start-line { margin-bottom: 34px; } }
+@container pane (max-height: 540px) { .start-line, .start-card + .start-line { display: none; } }
+/* As the lines of sessions, and a little higher: there are only four, and each is a whole sentence. */
+.ideas { display: grid; gap: 2px; padding-top: 14px; --goes-rests: var(--words2); }
+.idea { height: auto; min-height: 44px; padding: 8px 12px; font: var(--name); }
+.idea-goes { flex: none; margin-left: auto; color: var(--words3); }
 /* The row belongs to the box over it, 16 away from what one reads there, and the list is a group of its own, 24 further. */
 .others > :is(.kinds, .sites) + .ways { margin-top: 16px; }
 .begins-behind { display: flex; justify-content: center; gap: 8px; margin: 12px 0 0; font: var(--second); color: var(--words3); }
@@ -20,9 +47,16 @@
 .run-line.run-over .run-goes > button { color: var(--words3); }
 .run-goes.run-still > button { cursor: default; }
 /* What one can do lies over the time, so that nothing gives way for it. */
-.run-does { position: absolute; right: 8px; top: 6px; pointer-events: none; opacity: 0; background: var(--raised); }
-.run-line:hover .run-does, .run-does:focus-visible { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
-.run-line:hover:has(.run-does) .run-goes > button > span:last-child { opacity: 0; }
+.run-ways { position: absolute; right: 8px; top: 6px; display: flex; gap: 2px; pointer-events: none; opacity: 0; background: var(--raised); }
+.run-line:hover .run-ways, .run-ways:has(:focus-visible) { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
+:is(.run-line:hover:has(.run-does), .run-line:has(.run-ways :focus-visible)) { --when-seen: 0; }
+/* The words lie on the line itself, and it is as high as they are. They stand there also without the pointer. */
+.run-ways.run-again { top: 4px; right: 4px; pointer-events: auto; opacity: 1; background: none; animation: none; }
+/* How much, for how long and where, each under the one before. */
+.now-on { --when-wide: 44px; }
+.goes-holds, .goes-for { flex: none; color: var(--words3); font: var(--second); }
+.goes-holds { color: var(--words2); }
+.goes-for { opacity: var(--when-seen, 1); transition: opacity var(--row) var(--lands); }
 .made-last { max-width: 180px; }
 .made-line:not(.made-whole) { flex-wrap: nowrap; }
 /* The signs of the lists are drawn at the edge of their place, 2 further in than those of the row. */
@@ -58,5 +92,11 @@
 .now-on-sign { display: grid; place-items: center; width: 16px; }
 .now-on-more { display: flex; width: max-content; margin: 4px auto 0; color: var(--words3); }
 .now-on-more:hover { color: var(--words); }
+/* The way to all the others is the same press, and ends the page. */
+.all-sessions { display: flex; width: max-content; margin: 4px auto 0; color: var(--words3); }
+.all-sessions:hover { color: var(--words); }
 /* What one goes on with is quieter than what waits. */
 .lasts[aria-label="Go on with"] { --goes-rests: var(--words2); }
+/* The open tabs over the box of a half. Of many the rest rolls. */
+.open-here { padding: 0 0 16px; }
+.open-here-rows { max-height: 360px; overflow-y: auto; scrollbar-width: none; }

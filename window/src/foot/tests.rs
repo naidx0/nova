@@ -329,6 +329,7 @@ fn busy_with(s: &mut Screen, thing: nova_model::ThingId, job: nova_model::JobId)
         since: 1,
         state: JobState::Runs,
         settled: false,
+        idle: None,
     };
     s.window.nova.act(|d| {
         d.hear(nova_desk::HERE, Down::Jobs(vec![one]));
@@ -482,6 +483,7 @@ fn the_sheets_hold_with_nothing_and_with_very_many() {
             since: 1,
             state: JobState::Runs,
             settled: false,
+            idle: None,
         })
         .collect();
     s.window.nova.act(|d| {
@@ -1379,10 +1381,10 @@ fn the_plug_opens_the_connections() {
     assert_eq!(s.all("#connect-linear").len(), 1, "{}", s.text());
     let lit = |s: &mut Screen| ["#settings.on", "#connections.on", "#usage.on"].map(|it| s.all(it).len());
     assert_eq!(lit(&mut s), [0, 1, 0], "one of them says where one is");
-    s.press("#settings");
+    s.general();
     s.run(100.0);
     assert_eq!(lit(&mut s), [1, 0, 0], "the gear leads to the other settings");
-    assert!(s.all("#connect-linear").is_empty());
+    assert_eq!(s.all(".set").len(), 1, "they lie over it");
     s.press("#connections");
     s.press("#usage");
     s.run(100.0);
@@ -1963,4 +1965,22 @@ fn the_card_and_the_sheet_are_blurred_from_their_first_picture_to_their_last() {
     s.tap("#says-processor");
     let goes = films(&mut s, ".foot-sheet");
     assert!(goes.iter().any(|it| it.0 < 1.0) && goes.len() < 30, "it fades and is gone: {goes:?}");
+}
+
+/// One that waits for its plan had no Stop there any more, and the box beside it, the Inbox and the phone had theirs.
+#[test]
+fn a_session_that_waits_for_its_plan_is_stopped_from_the_activity_too() {
+    let mut s = Screen::new();
+    s.say("limit 95");
+    let thing = s.window.nova.here().unwrap();
+    s.until("it waits", |s| s.window.nova.desk.waits_for_plan(thing).is_some());
+    s.window.nova.act(|d| d.go(View::Usage));
+    s.until("the line of the foot", |s| !s.all("#says-memory").is_empty());
+    s.press("#says-memory");
+    s.until("the engine said it", |s| !s.all("#activity .foot-run").is_empty());
+    busy_with(&mut s, thing, nova_model::JobId::new());
+    s.press("#activity .foot-with [aria-label^=Stop]");
+    s.until("it does not wait any more", |s| s.window.nova.desk.waits_for_plan(thing).is_none());
+    busy_with(&mut s, thing, nova_model::JobId::new());
+    assert!(s.all("#activity .foot-with [aria-label^=Stop]").is_empty(), "there is nothing to stop");
 }

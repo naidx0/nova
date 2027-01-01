@@ -20,12 +20,13 @@ use std::sync::Arc;
 
 use nova_desk::{Over, Side, Strip, View};
 use nova_model::terminal::{Does, Line, Modes, Mouse, Size, Spot, TerminalDown, TerminalUp};
-use nova_model::{Get, Got, Kind, No, NoCode, ThingId, Up};
+use nova_model::{Get, Got, Kind, Ms, No, NoCode, ThingId, Up};
 use nova_terminal::Copy;
 use stencil_ui::Key;
 use stencil_window::Clipboard;
 
-use crate::nova::Nova;
+use crate::lately::STAYS;
+use crate::nova::{Nova, now};
 use draw::Cell;
 use keys::{Button, Move, Press};
 use kit::{KeyEvent, Mods};
@@ -34,6 +35,9 @@ pub use view::{SHEET, Terminal};
 
 /// So long, in seconds, a new shell on another computer may take to show a prompt before it gets its first command anyway.
 const SILENT: f64 = 5.0;
+/// So long, in milliseconds, that command waits for a line that broke, and how old it may be when one is back.
+const WAITS: Ms = 5_000;
+const SLEPT: Ms = 30_000;
 /// The questions of terminals begin here, so that nobody else takes the answers for theirs.
 pub const MINE: u64 = 1 << 45;
 /// How many places are looked for at once.
@@ -48,9 +52,19 @@ struct Terminals {
     /// The last command that the engine was asked to run in each.
     asked: HashMap<ThingId, Asked>,
     /// Commands for terminals of other computers that are not open yet.
-    first: HashMap<ThingId, String>,
+    first: HashMap<ThingId, First>,
+    /// The computers whose line is broken, by their road, and since when.
+    gone: HashMap<String, Ms>,
     /// The whole first line, where the name is only the beginning of it.
     whole: HashMap<ThingId, String>,
+}
+
+struct First {
+    command: String,
+    /// When it was asked for.
+    at: Ms,
+    /// The line was away for too long. It is never typed, and its terminal says so.
+    late: bool,
 }
 
 /// Seconds: sooner than any screen shows its next picture.
@@ -89,6 +103,10 @@ struct Pane {
     told: bool,
     /// When it was there first, until it has its first command.
     since: Option<f64>,
+    /// Since when nobody looks at it, until it let go of the rows that nobody comes back to.
+    left: Option<f64>,
+    /// Rows in sight are not here, and why.
+    lacks: Option<String>,
 }
 
 /// A command of Nova, which the engine types and follows.
@@ -122,6 +140,13 @@ impl Pane {
     /// The first row on the screen, how many it has, how many columns, and the oldest row.
     fn edges(&self) -> (u64, u16, u16, u64) {
         self.copy.now.as_ref().map_or((0, 0, 0, 0), |now| (now.top, now.size.rows, now.size.cols, now.first))
+    }
+
+    /// Some of those in sight are not here.
+    fn lacks_rows(&self) -> bool {
+        let (top, rows, _, first) = self.edges();
+        let from = (self.top() as u64).max(first);
+        (from..(from + u64::from(rows)).min(top)).any(|n| self.copy.row(n).is_none())
     }
 
     fn top(&self) -> f64 {
@@ -194,6 +219,14 @@ fn pane(nova: &mut Nova, thing: ThingId) -> Option<&mut Pane> {
     nova.my::<Terminals>().all.get_mut(&thing)
 }
 
+/// The same, and it knows what time it is: before anything is typed there or heard from there.
+fn timed(nova: &mut Nova, thing: ThingId) -> Option<&mut Pane> {
+    let far = nova.road_for(thing).is_some_and(|road| road != nova_desk::HERE);
+    let pane = pane(nova, thing)?;
+    pane.copy.time(now(), far);
+    Some(pane)
+}
+
 fn seen(nova: &Nova, thing: ThingId) -> Option<&Pane> {
     nova.see::<Terminals>().all.get(&thing)
 }
@@ -218,30 +251,85 @@ fn tell(nova: &mut Nova, thing: ThingId, ups: impl IntoIterator<Item = TerminalU
 fn fit(nova: &mut Nova, thing: ThingId, size: [f32; 2], cell: Cell) {
     let front = front(nova) == Some(thing);
     let told = nova.desk.is_told(thing);
-    let pane = nova.my::<Terminals>().all.entry(thing).or_insert_with(|| Pane::new(size, cell));
+    let road = nova.road_for(thing).map(String::from);
+    let state = nova.my::<Terminals>();
+    let gone = road.and_then(|road| state.gone.get(&road).copied());
+    let pane = state.all.entry(thing).or_insert_with(|| {
+        let mut pane = Pane::new(size, cell);
+        gone.into_iter().for_each(|at| pane.copy.breaks(at));
+        pane
+    });
     (pane.size, pane.cell) = (size, cell);
     let mut ups: Vec<_> = pane.copy.resize(cells(size, cell), front).into_iter().collect();
     if !std::mem::replace(&mut pane.open, true) {
-        pane.unsaid = !told;
+        (pane.unsaid, pane.left) = (!told, None);
         ups = if told { vec![pane.copy.open()] } else { vec![] };
     }
     tell(nova, thing, ups);
 }
 
-/// The engine at the end of this road is there again. What is said to it here goes with `asks_engine`.
-pub fn welcome(nova: &mut Nova, road: &str) {
-    let all: Vec<_> = nova.see::<Terminals>().all.iter().filter(|(_, p)| p.open).map(|(thing, _)| *thing).collect();
-    for thing in all {
-        if nova.road_for(thing) == Some(road)
-            && let Some(pane) = pane(nova, thing)
-        {
-            pane.unsaid = true;
+/// The terminals at the end of this road.
+fn at(nova: &Nova, road: &str) -> Vec<ThingId> {
+    nova.see::<Terminals>().all.keys().copied().filter(|it| nova.road_for(*it) == Some(road)).collect()
+}
+
+/// The line to the engine at the end of this road broke.
+pub fn left(nova: &mut Nova, road: &str) {
+    let since = *nova.quiet::<Terminals>().gone.entry(road.into()).or_insert_with(now);
+    for thing in at(nova, road) {
+        if let Some(pane) = timed(nova, thing) {
+            pane.copy.breaks(since);
         }
     }
+}
+
+/// The engine at the end of this road is there again. What is said to it here goes with `asks_engine`.
+pub fn welcome(nova: &mut Nova, road: &str) {
+    for thing in at(nova, road) {
+        if let Some(pane) = timed(nova, thing) {
+            pane.copy.returns();
+            pane.unsaid |= pane.open;
+        }
+    }
+    first_late(nova, Some(road));
+    nova.quiet::<Terminals>().gone.remove(road);
     if road == nova_desk::HERE {
         let asked = nova.my::<Terminals>().asked.values_mut();
         asked.filter(|it| it.is != Does::Over).for_each(|it| it.unsaid = true);
     }
+}
+
+/// A first command waits for a line no longer than what is typed. `back`: this one is there again, and what was asked for long
+/// before that, as when this computer slept, is as late.
+fn first_late(nova: &mut Nova, back: Option<&str>) {
+    let state = nova.see::<Terminals>();
+    let late = |(thing, it): (&ThingId, &First)| {
+        let road = nova.road_for(*thing)?;
+        let waited = now() - it.at;
+        let broken = state.gone.get(road).is_some_and(|gone| now() - it.at.max(*gone) > WAITS);
+        (!it.late && (broken || back == Some(road) && waited > SLEPT)).then_some(*thing)
+    };
+    let late: Vec<_> = state.first.iter().filter_map(late).collect();
+    for thing in late {
+        if let Some(it) = nova.quiet::<Terminals>().first.get_mut(&thing) {
+            it.late = true;
+        }
+    }
+    let state = nova.see::<Terminals>();
+    let says: Vec<_> = state.first.iter().filter(|(it, first)| first.late && state.all.contains_key(it)).collect();
+    for thing in says.into_iter().map(|it| *it.0).collect::<Vec<_>>() {
+        let state = nova.my::<Terminals>();
+        state.first.remove(&thing);
+        state.all.get_mut(&thing).into_iter().for_each(|pane| pane.copy.loses());
+    }
+}
+
+/// When the next of them is too late.
+fn first_due(nova: &Nova) -> Option<Ms> {
+    let state = nova.see::<Terminals>();
+    let waits = state.first.iter().filter(|(_, it)| !it.late);
+    let due = waits.filter_map(|(thing, it)| Some(it.at.max(*state.gone.get(nova.road_for(*thing)?)?) + WAITS + 1));
+    due.min()
 }
 
 /// What the engine has yet to hear of terminals, once it knows them: that they are open, and their commands.
@@ -279,7 +367,8 @@ pub fn taken(nova: &mut Nova, n: u64, got: Result<Got, No>) {
     }
     let state = nova.my::<Terminals>();
     let Some(thing) = state.asked.iter().find(|(_, it)| it.n == n).map(|it| *it.0) else { return };
-    state.first.extend(state.asked.remove(&thing).map(|it| (thing, it.command)));
+    let first = |it: Asked| (thing, First { command: it.command, at: now(), late: false });
+    state.first.extend(state.asked.remove(&thing).map(first));
 }
 
 /// How a command of Nova goes.
@@ -306,6 +395,7 @@ pub fn does(nova: &mut Nova, thing: ThingId, id: uuid::Uuid, is: Does, said: Vec
 
 pub fn hear(nova: &mut Nova, thing: ThingId, down: TerminalDown) {
     let unseen = nova.unseen;
+    timed(nova, thing);
     let state = nova.my::<Terminals>();
     let Some(pane) = state.all.get_mut(&thing) else { return };
     if let TerminalDown::Copy { text } = down {
@@ -325,7 +415,14 @@ pub fn hear(nova: &mut Nova, thing: ThingId, down: TerminalDown) {
     let marked = picked_rows(pane);
     let found = matches!(down, TerminalDown::Found { .. });
     let stood = pane.copy.now.as_ref().map(|it| (it.folder.clone(), it.runs.clone()));
+    let took = pane.copy.takes();
     let mut ups = pane.copy.hear(down);
+    if !took && pane.copy.takes() {
+        // That it has the keyboard was not taken either.
+        pane.told = false;
+    }
+    // A server that says something all day would fill the window with it.
+    pane.copy.trim(pane.top() as u64);
     let moved = pane
         .copy
         .now
@@ -385,9 +482,9 @@ pub fn hear(nova: &mut Nova, thing: ThingId, down: TerminalDown) {
 }
 
 /// Types the first command on another computer.
-fn begin(pane: &mut Pane, command: Option<String>) -> Vec<TerminalUp> {
-    let Some(command) = command else { return vec![] };
-    pane.copy.write(&[keys::paste(&command, &Modes::default()), b"\r".to_vec()].concat())
+fn begin(pane: &mut Pane, first: Option<First>) -> Vec<TerminalUp> {
+    let Some(First { command, late: false, .. }) = first else { return vec![] };
+    pane.copy.types(&[keys::paste(&command, &Modes::default()), b"\r".to_vec()].concat())
 }
 
 /// The command of Nova is over, or the whole shell.
@@ -428,7 +525,7 @@ pub fn asks(nova: &Nova, thing: ThingId) -> bool {
 /// there; several lines are more than one command.
 pub fn then(nova: &mut Nova, thing: ThingId, command: String) {
     if nova.road_for(thing) != Some(nova_desk::HERE) || command.contains(char::is_control) {
-        nova.my::<Terminals>().first.insert(thing, command);
+        nova.my::<Terminals>().first.insert(thing, First { command, at: now(), late: false });
         return;
     }
     let (id, is) = (uuid::Uuid::new_v4(), Does::Goes);
@@ -466,12 +563,46 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     let (mut say, mut next) = (vec![], None::<f64>);
     let mut due = |at: f64| next = Some(next.map_or(at, |it: f64| it.min(at)));
     let all: Vec<_> = nova.see::<Terminals>().all.keys().copied().collect();
+    first_late(nova, None);
+    let soon = |at: Ms| clock + (at - now()).max(0) as f64 / 1000.0;
+    first_due(nova).into_iter().for_each(|at| due(soon(at)));
     for thing in all {
+        let (was, far) = (seen(nova, thing).map(|it| it.copy.lost()), nova.road_for(thing) != Some(nova_desk::HERE));
+        let copy = nova.quiet::<Terminals>().all.get_mut(&thing).map(|it| {
+            it.copy.time(now(), far);
+            (it.copy.lost(), it.copy.due())
+        });
+        if let Some((lost, at)) = copy {
+            if was != Some(lost) {
+                // It says so in this picture.
+                nova.my::<Terminals>();
+            }
+            at.into_iter().for_each(|at| due(soon(at)));
+        }
+        let away = nova.desk.comes_when(thing);
+        let lacks = seen(nova, thing).filter(|pane| away.is_some() && shown.contains(&thing) && pane.lacks_rows());
+        let lacks = lacks.and(away.as_ref()).map(|why| format!("More lines {why}"));
+        if seen(nova, thing).is_some_and(|pane| pane.lacks != lacks)
+            && let Some(pane) = pane(nova, thing)
+        {
+            pane.lacks = lacks;
+        }
         let waits = nova.see::<Terminals>().first.contains_key(&thing);
         let Some(was) = seen(nova, thing) else { continue };
         let here = front == Some(thing);
         let looks = was.find.as_ref().is_some_and(|find| find.words != find.asked);
         let shuts = !shown.contains(&thing);
+        if let Some(left) = was.left.filter(|_| shuts) {
+            // Nobody could bring its rows again while its computer is away.
+            if clock > left + STAYS
+                && nova.desk.reaches(thing)
+                && let Some(pane) = nova.quiet::<Terminals>().all.get_mut(&thing)
+            {
+                pane.left = None;
+                pane.copy.rests(pane.top() as u64);
+            }
+            continue;
+        }
         // Looking changes nothing, and what changes is drawn again.
         if !(shuts && was.open || !shuts && (waits || here != was.told || was.pull != 0.0 || looks)) {
             continue;
@@ -479,7 +610,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         let state = nova.my::<Terminals>();
         let Some(pane) = state.all.get_mut(&thing) else { continue };
         if shuts {
-            pane.open = false;
+            (pane.open, pane.left) = (false, Some(clock));
             say.push((thing, TerminalUp::Close));
             continue;
         }
@@ -591,9 +722,9 @@ pub fn under(nova: &mut Nova, command: String, name: &str) -> ThingId {
     to
 }
 
-/// What the person typed or pasted, or the mouse made.
+/// What the mouse made.
 fn write(nova: &mut Nova, thing: ThingId, bytes: &[u8]) {
-    let ups = pane(nova, thing).map(|p| p.copy.write(bytes));
+    let ups = timed(nova, thing).map(|p| p.copy.write(bytes));
     tell(nova, thing, ups.into_iter().flatten());
 }
 
@@ -608,7 +739,8 @@ fn typed(nova: &mut Nova, thing: ThingId, bytes: &[u8]) {
     if let Some(pane) = pane(nova, thing) {
         (pane.at, pane.landing, pane.picked) = (None, None, None);
     }
-    write(nova, thing, bytes);
+    let ups = timed(nova, thing).map(|p| p.copy.types(bytes));
+    tell(nova, thing, ups.into_iter().flatten());
 }
 
 fn paste(nova: &mut Nova, thing: ThingId, text: &str) {

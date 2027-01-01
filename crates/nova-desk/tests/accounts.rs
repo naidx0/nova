@@ -111,8 +111,8 @@ fn each_account_says_what_is_left_of_it_and_the_foot_only_the_one_in_use() {
     assert_eq!(
         w.rows(),
         [
-            row("Home", true, &format!("{plan}, 5 h 91%")),
-            row("Work", false, &format!("{plan}, 5 h 4%")),
+            row("Home", true, &format!("{plan}, 9% left")),
+            row("Work", false, &format!("{plan}, 96% left")),
             row("Old", false, "not signed in")
         ]
     );
@@ -277,6 +277,49 @@ fn an_answer_from_before_the_sign_out_does_not_say_that_the_old_account_is_in() 
     assert_eq!(asks(d).len(), 1, "it is asked anew, or nothing would ever say it");
 }
 
+/// The engine answers as soon as the first agent spoke, and is asked again for the others, but not for good. On a slow computer
+/// each new account began that anew, all of them counted as one, and after four nobody asked for the others any more.
+#[test]
+fn after_many_changes_of_accounts_the_agents_that_speak_later_are_still_asked_for() {
+    for looks in [false, true] {
+        let mut w = World::new(info(vec![account("", "Home", true)], ""));
+        let d = &mut w.app.desk;
+        let asks = |d: &mut nova_desk::Desk| {
+            let all = d.take().into_iter();
+            let get = |it| if let Out::Say { up: Up::Get { id, get: Get::Agents }, .. } = it { Some(id) } else { None };
+            all.filter_map(get).last()
+        };
+        // One that has not spoken yet does not say whether somebody is signed in.
+        let codex = |version: &str| AgentInfo {
+            name: "codex".into(),
+            label: "Codex".into(),
+            version: Some(version.into()),
+            signed_in: (!version.is_empty()).then_some(true),
+            ..info(vec![], "")
+        };
+        let says = |d: &mut nova_desk::Desk, id, codex| {
+            let all = vec![info(vec![account("", "Home", true)], ""), codex];
+            d.hear(&road(0), Down::Got { id, got: Ok(Got::Agents(all)) });
+        };
+        for n in 0..8 {
+            if looks {
+                d.look_again();
+            } else {
+                d.do_account(
+                    0,
+                    DoAccount::Name { agent: "claude".into(), account: "".into(), name: format!("Home {n}") },
+                );
+            }
+            let id = asks(d).unwrap();
+            says(d, id, codex(""));
+        }
+        let id = asks(d).expect("Codex has not spoken yet");
+        says(d, id, codex("1.0.0"));
+        assert_eq!(d.agents_at(0).unwrap()[1].version.as_deref(), Some("1.0.0"));
+        assert_eq!(asks(d), None, "all have spoken");
+    }
+}
+
 /// The engine of a computer can be older than this window. What it does not know it did not do.
 #[test]
 fn an_engine_that_does_not_know_a_sign_out_says_no_and_the_account_is_as_it_was() {
@@ -322,6 +365,28 @@ fn what_a_check_heard_in_a_talk_comes_into_the_list_before_the_next_check() {
     assert_eq!(d.agents_at(0).unwrap()[0].signed_in, Some(true));
     d.check(0, part());
     assert_eq!(gets(d).len(), 1);
+}
+
+/// A check is only about the account in use. Whoever looked at an agent while its others were asked never heard of them.
+#[test]
+fn what_the_other_accounts_say_counts_also_when_a_check_began_meanwhile() {
+    let two = |second| info(vec![account("", "Home", true), account("2", "Work", second)], "");
+    let mut w = World::new(two(true));
+    let d = &mut w.app.desk;
+    let gets = |d: &mut nova_desk::Desk| {
+        let all = d.take().into_iter();
+        let get = |it| if let Out::Say { up: Up::Get { id, get }, .. } = it { Some((id, get)) } else { None };
+        all.filter_map(get).filter(|it| matches!(it.1, Get::Agents | Get::Check(_))).collect::<Vec<_>>()
+    };
+    gets(d);
+    d.look_again();
+    let list = gets(d);
+    assert!(matches!(list[..], [(_, Get::Agents)]), "{list:?}");
+    d.check(0, nova_model::health::Part::Agent("claude".into()));
+    assert_eq!(gets(d).len(), 1, "the check is on its way");
+    d.hear(&road(0), Down::Got { id: list[0].0, got: Ok(Got::Agents(vec![two(false)])) });
+    let is = d.accounts(0, "claude").unwrap().get("2").unwrap().signed_in;
+    assert_eq!(is, Some(false), "somebody signed out of it");
 }
 
 /// Each time that something of it was another one has a line, in order, with all that its engine wrote down. The name of an
@@ -410,4 +475,155 @@ fn the_page_of_a_helper_says_how_it_ran_each_time() {
         says(vec![bare], Mark::Working { work: Work::Think })[0],
         format!("Claude Code, Opus 5.6, High | PC, Windows | Began {}", time(0))
     );
+}
+
+fn model(id: &str) -> ModelInfo {
+    ModelInfo { id: id.into(), label: id.into(), efforts: vec!["medium".into()], usual: None, is: None }
+}
+
+fn pick(agent: &str, model: &str) -> Pick {
+    Pick { agent: agent.into(), model: Some(model.into()), effort: Some("medium".into()) }
+}
+
+/// Claude Code stands at its limit in one session. Codex, OMP and Devin are there too, and Grok Build is signed out.
+fn at_limit() -> (World, ThingId) {
+    let mut w = World::new(info(vec![], ""));
+    let one = |name: &str, label: &str, signed_in, models: &[&str]| AgentInfo {
+        name: name.into(),
+        label: label.into(),
+        version: Some("1".into()),
+        signed_in,
+        models: models.iter().map(|it| model(it)).collect(),
+        ..AgentInfo::default()
+    };
+    w.all[0].agents.extend([
+        one("codex", "Codex", Some(true), &["sol", "terra"]),
+        one("grok", "Grok Build", Some(false), &["grok"]),
+        one("omp", "OMP", Some(true), &["anthropic/opus", "moonshot/kimi"]),
+        one("devin", "Devin", Some(true), &["swe"]),
+        AgentInfo { version: None, ..one("opencode", "OpenCode", Some(true), &["pickle"]) },
+        one("antigravity", "Antigravity", None, &[]),
+    ]);
+    w.app.die();
+    let space = w.all[0].space("shop");
+    let thing = w.all[0].thread(space, "Pay");
+    let limit = Some(AtLimit { until: Some(w.all[0].now + 7_200_000) });
+    w.all[0].change(thing, |t| {
+        t.kind = Kind::Thread { pick: Some(pick("claude", "opus")) };
+        (t.mark, t.limit) = (Mark::Stopped, limit);
+    });
+    w.rest();
+    (w, thing)
+}
+
+fn others(w: &World, thing: ThingId) -> Vec<(String, Option<String>, Option<u8>)> {
+    w.app.desk.others_at(thing).into_iter().map(|it| (it.name, it.pick.model, it.left)).collect()
+}
+
+fn other(name: &str, model: &str, left: Option<u8>) -> (String, Option<String>, Option<u8>) {
+    (name.into(), Some(model.into()), left)
+}
+
+#[test]
+fn at_a_limit_those_can_go_on_that_are_signed_in_and_have_something_left() {
+    let (mut w, thing) = at_limit();
+    let first = [other("Codex", "sol", None), other("OMP", "anthropic/opus", None), other("Devin", "swe", None)];
+    assert_eq!(
+        others(&w, thing),
+        first,
+        "nobody said what is left, and one that says nothing of its sign-in is not there"
+    );
+    let now = w.app.desk.now();
+    let span = |model: &str, percent, until| Span { minutes: Some(300), model: model.into(), percent, until };
+    let theirs = |of: &str, percent| health::Theirs {
+        of: of.into(),
+        spans: vec![span("", percent, Some(now + 3_600_000))],
+        ..health::Theirs::default()
+    };
+    // The nearest to its end counts, and one that is over since counts no more. OMP has what its makers say of that model.
+    let codex = Used {
+        spans: vec![
+            span("", 38, Some(now + 3_600_000)),
+            span("", 71, Some(now + 90_000_000)),
+            span("", 100, Some(now - 1)),
+            span("terra", 90, None),
+        ],
+        ..used("codex", 0, now)
+    };
+    let omp = Used { spans: vec![], others: vec![theirs("Claude", 100), theirs("Kimi", 20)], ..used("omp", 0, now) };
+    w.app.desk.hear(&road(0), Down::Plans(vec![codex, omp, used("devin", 100, now)]));
+    let all = others(&w, thing);
+    assert_eq!(all[0], other("Codex", "sol", Some(29)), "{all:?}");
+    assert!(all.iter().all(|it| it.0 != "Devin"), "it has nothing left: {all:?}");
+    // The person used another model there last, and that one has less.
+    let space = w.all[0].space("shop");
+    let used_it = w.all[0].thread(space, "Before");
+    w.all[0].change(used_it, |t| t.kind = Kind::Thread { pick: Some(pick("codex", "terra")) });
+    w.rest();
+    assert_eq!(others(&w, thing)[0], other("Codex", "terra", Some(10)));
+    // Nothing is left for that very model, so it is the next one that has something.
+    let codex = Used {
+        spans: vec![span("", 38, Some(now + 3_600_000)), span("terra", 100, Some(now + 3_600_000))],
+        ..used("codex", 0, now)
+    };
+    w.app.desk.hear(&road(0), Down::Plans(vec![codex]));
+    assert_eq!(others(&w, thing)[0], other("Codex", "sol", Some(62)));
+}
+
+#[test]
+fn nobody_goes_on_with_what_stands_at_no_limit_or_works_within_another_program() {
+    let (mut w, thing) = at_limit();
+    w.all[0].change(thing, |t| t.inside = true);
+    w.rest();
+    assert!(others(&w, thing).is_empty(), "a helper within its program");
+    w.all[0].change(thing, |t| (t.inside, t.limit) = (false, None));
+    w.rest();
+    assert!(others(&w, thing).is_empty() && w.app.desk.at_limit_of(thing).is_none(), "no limit");
+    // Codex stands there now, so Claude Code is another one, and Codex is none.
+    w.all[0].change(thing, |t| (t.at_it, t.limit) = (Some(pick("codex", "sol")), Some(AtLimit { until: None })));
+    w.rest();
+    let names: Vec<_> = others(&w, thing).into_iter().map(|it| it.0).collect();
+    assert_eq!(names, ["Claude Code", "OMP", "Devin"]);
+}
+
+/// The person chose it once. It shows at once, and goes with the model that they use with that agent from then on.
+#[test]
+fn who_goes_on_each_time_does_it_with_the_model_that_was_used_last() {
+    let (mut w, thing) = at_limit();
+    let to = |model: &str| Some(pick("codex", model));
+    w.app.desk.do_account(0, DoAccount::Then { agent: "claude".into(), to: to("sol") });
+    assert_eq!(w.app.desk.then(0, "claude"), to("sol").as_ref());
+    let kept = |w: &World| {
+        let all = w.app.desk.agents_at(0).unwrap();
+        all.iter().find(|it| it.name == "claude").unwrap().then.clone()
+    };
+    w.app.desk.gives_to(thing, pick("codex", "terra"));
+    assert_eq!(kept(&w), to("terra"));
+    // Another agent changes nothing about it.
+    w.app.desk.gives_to(thing, pick("devin", "swe"));
+    assert_eq!(kept(&w), to("terra"));
+    // Whoever is used up now can be chosen for the next times all the same.
+    let now = w.app.desk.now();
+    w.app.desk.hear(&road(0), Down::Plans(vec![used("codex", 100, now)]));
+    let all: Vec<_> = w.app.desk.others_for(0, "claude").into_iter().map(|it| (it.name, it.left)).collect();
+    assert_eq!(all, [("Codex".into(), Some(0)), ("OMP".into(), None), ("Devin".into(), None)]);
+    w.app.cut(&mut w.all, 0);
+    assert!(w.app.desk.others_for(0, "claude").is_empty(), "nobody can change that at a computer that is away");
+}
+
+/// Whoever cannot be told what agents may do here would rest in this session, so nobody is led to that one.
+#[test]
+fn one_that_cannot_be_told_what_agents_may_is_not_offered() {
+    let (mut w, thing) = at_limit();
+    w.all[0]
+        .agents
+        .iter_mut()
+        .filter(|it| ["claude", "codex"].contains(&&*it.name))
+        .for_each(|it| it.can.holds_asks = true);
+    w.app.desk.look_again();
+    w.app.desk.hear(&road(0), Down::Rights(Rights::Asks));
+    w.rest();
+    assert_eq!(others(&w, thing), [other("Codex", "sol", None)]);
+    w.app.desk.hear(&road(0), Down::Rights(Rights::All));
+    assert_eq!(others(&w, thing).len(), 3);
 }

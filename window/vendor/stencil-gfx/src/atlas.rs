@@ -7,11 +7,11 @@
 
 use std::collections::hash_map::Entry;
 
-#[cfg(windows)]
-use stencil_color::Rgb8;
 use stencil_hash::HashMap;
 use stencil_math::Rect;
 
+#[cfg(any(windows, test))]
+use crate::scene::LcdInk;
 use crate::{
 	Filter, Gpu, Layer, Renderer,
 	gpu::{self, Format, TextureCopy, TextureDesc, TextureWrite, Uses},
@@ -428,11 +428,11 @@ pub struct Atlas {
 	unplaced:   u64,
 	/// Draws [`GlyphScene`]s for their slots, made on the first one.
 	painter:    Option<Box<Painter>>,
-	/// The subpixel variants the source named ([`GlyphSource::subpixel`]):
-	/// each grayscale glyph and ink to its variant's key. Dropped with the
-	/// glyphs a compaction or clear forgets, as every run is placed again.
-	#[cfg(windows)]
-	subpixel:   HashMap<(GlyphKey, Rgb8), GlyphKey>,
+	/// The variants the source named for each grayscale glyph and LCD ink
+	/// bucket. Also holds failed placements until planning has seen them.
+	/// Nova: as the kit has it from 94792a0ae on, where nothing bounded it.
+	#[cfg(any(windows, test))]
+	subpixel:   HashMap<(GlyphKey, LcdInk), GlyphKey>,
 	#[cfg(test)]
 	lookups:    usize,
 }
@@ -483,7 +483,7 @@ impl Atlas {
 			textures:                 0,
 			unplaced:                 0,
 			painter:                  None,
-			#[cfg(windows)]
+			#[cfg(any(windows, test))]
 			subpixel:                 HashMap::default(),
 			#[cfg(test)]
 			lookups:                  0,
@@ -493,6 +493,15 @@ impl Atlas {
 	/// Texel bytes of both arrays, including the 1×1 bindings when empty.
 	pub fn bytes(&self) -> u64 {
 		self.mono.texture.bytes() + self.color.texture.bytes()
+	}
+
+	/// Nova: how many letters it knows, and how many names of `ClearType`
+	/// ones lead to them.
+	pub fn counts(&self) -> [usize; 2] {
+		[self.glyphs.len(), cfg_select! {
+			any(windows, test) => self.subpixel.len(),
+			_ => 0,
+		}]
 	}
 
 	/// Forgets every glyph and releases both arrays' pages under memory
@@ -510,7 +519,7 @@ impl Atlas {
 	pub fn clear(&mut self) {
 		tracing::debug!(glyphs = self.glyphs.len(), "clearing the glyph atlas");
 		self.glyphs.clear();
-		#[cfg(windows)]
+		#[cfg(any(windows, test))]
 		self.subpixel.clear();
 		self.epoch += 1;
 		for sheet in [&mut self.mono, &mut self.color] {
@@ -550,14 +559,25 @@ impl Atlas {
 			} else {
 				&mut self.mono
 			};
-			if sheet.begin_frame(frame) {
+			let compacted = sheet.begin_frame(frame);
+			if compacted {
 				tracing::debug!(rgba, "compacting the glyph atlas: the last frame ran out of room");
 				self
 					.glyphs
 					.retain(|_, slot| slot.is_none_or(|slot| slot.format.rgba() != rgba));
-				#[cfg(windows)]
-				self.subpixel.clear();
 				self.epoch += 1;
+			}
+			#[cfg(any(windows, test))]
+			if rgba {
+				if compacted {
+					self.subpixel.clear();
+				} else if frame > 1 && sheet.overflow == frame - 1 {
+					// When compaction backs off, discard last frame's failed
+					// placements.
+					self
+						.subpixel
+						.retain(|_, variant| self.glyphs.contains_key(&variant.0));
+				}
 			}
 		}
 	}
@@ -668,13 +688,13 @@ impl Atlas {
 	/// Places the subpixel variant of grayscale glyph `key` for text in
 	/// `ink` as [`Self::get`] places a key, when the source names one
 	/// ([`GlyphSource::subpixel`]).
-	#[cfg(windows)]
+	#[cfg(any(windows, test))]
 	pub(crate) fn get_subpixel(
 		&mut self,
 		gpu: &Gpu,
 		glyphs: &mut GlyphPass<'_>,
 		key: GlyphKey,
-		ink: Rgb8,
+		ink: LcdInk,
 		frame: u64,
 	) -> Option<GlyphSlot> {
 		let variant = match self.subpixel.entry((key, ink)) {
@@ -686,8 +706,8 @@ impl Atlas {
 
 	/// What [`Self::get_subpixel`] did with `key` and `ink`, read-only:
 	/// `None` when the source named no variant.
-	#[cfg(windows)]
-	pub(crate) fn lookup_subpixel(&self, key: GlyphKey, ink: Rgb8) -> Option<Lookup> {
+	#[cfg(any(windows, test))]
+	pub(crate) fn lookup_subpixel(&self, key: GlyphKey, ink: LcdInk) -> Option<Lookup> {
 		self
 			.subpixel
 			.get(&(key, ink))
@@ -793,6 +813,14 @@ impl Atlas {
 		}
 		if let Some(p) = evicted {
 			tracing::debug!(page = p, rgba, "evicting a glyph atlas page");
+			#[cfg(any(windows, test))]
+			if rgba {
+				// Only evict aliases of this page, not failures planning has yet to
+				// see.
+				self.subpixel.retain(
+					|_, variant| !matches!(self.glyphs.get(&variant.0), Some(Some(slot)) if slot.page == p),
+				);
+			}
 			self
 				.glyphs
 				.retain(|_, s| s.is_none_or(|s| s.format.rgba() != rgba || s.page != p));
@@ -882,5 +910,135 @@ impl Painter {
 			dst_layer: page,
 		};
 		self.renderer.paint_glyph(gpu, &scene, &copy);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_color::Rgb8;
+
+	use super::*;
+
+	/// Every letter is 12 by 12, and has a picture of its own for each of
+	/// Windows' tones. It counts how often it was asked for one.
+	#[derive(Default)]
+	struct LcdGlyphs(usize);
+
+	impl GlyphSource for LcdGlyphs {
+		fn rasterize(&mut self, _: GlyphKey) -> Option<GlyphImage> {
+			Some(GlyphImage {
+				width: 12,
+				height: 12,
+				data: vec![255; 12 * 12 * 4],
+				// The same life of an RGBA page where there are no such letters.
+				format: cfg_select! {
+					windows => GlyphFormat::Lcd,
+					_ => GlyphFormat::Color,
+				},
+				..GlyphImage::default()
+			})
+		}
+
+		fn subpixel(&mut self, key: GlyphKey, ink: LcdInk) -> Option<GlyphKey> {
+			self.0 += 1;
+			let [r, g, b] = ink.tables().map(u64::from);
+			Some(GlyphKey((key.0 << 9) | r | (g << 3) | (b << 6)))
+		}
+	}
+
+	/// Nova: ten thousand words, each in twelve colours that hardly another one
+	/// has in the same moment. What is kept of them is all there after the
+	/// first five hundred.
+	#[test]
+	fn words_in_many_colours_leave_no_more_after_a_day_than_after_a_page() {
+		let gpu = Gpu::new().unwrap();
+		let mut atlas = Atlas::new(&gpu.device, AtlasGeometry::default());
+		let mut source = LcdGlyphs::default();
+		let mut pass = GlyphPass::serial(&mut source);
+		let mut after = Vec::new();
+		for word in 0..10_000_u64 {
+			for step in 0..12 {
+				let frame = word * 12 + step + 1;
+				atlas.begin_frame(frame);
+				let tone = (17 + (word * 7 + step * 19) % 220) as u8;
+				// A tint that is too small for Windows' letters to know it.
+				let blue = (tone & 0xe0) | ((u64::from(tone) + word / 100) & 0x1f) as u8;
+				for letter in 0..5 {
+					let key = GlyphKey((word * 5 + letter) % 104);
+					let ink = Rgb8([tone, tone, blue]).into();
+					atlas.get_subpixel(&gpu, &mut pass, key, ink, frame).unwrap();
+				}
+			}
+			if word + 1 == 500 || word + 1 == 10_000 {
+				after.push((atlas.counts(), atlas.bytes()));
+			}
+		}
+		assert_eq!(after[0], after[1], "letters, names and bytes after 500 words and after 10,000");
+	}
+
+	// These two are the kit's own, of 94792a0ae.
+
+	#[test]
+	fn cleartype_reuses_ink_within_a_bucket() {
+		let gpu = Gpu::new().unwrap();
+		let mut atlas =
+			Atlas::new(&gpu.device, AtlasGeometry { page: 64, mono_pages: 1, color_pages: 1 });
+		let mut source = LcdGlyphs::default();
+		let key = GlyphKey(1);
+		let black = Rgb8([0; 3]).into();
+		let same = Rgb8([31; 3]).into();
+		let mut pass = GlyphPass::serial(&mut source);
+		let first = atlas.get_subpixel(&gpu, &mut pass, key, black, 1).unwrap();
+		assert!(
+			matches!(atlas.lookup_subpixel(key, same), Some(Lookup::Placed(slot)) if slot.x == first.x && slot.y == first.y)
+		);
+		atlas.get_subpixel(&gpu, &mut pass, key, same, 1).unwrap();
+		for ink in [Rgb8([32, 0, 0]), Rgb8([0, 32, 0]), Rgb8([0, 0, 32]), Rgb8([255; 3])] {
+			let slot = atlas
+				.get_subpixel(&gpu, &mut pass, key, ink.into(), 1)
+				.unwrap();
+			assert_ne!((slot.x, slot.y), (first.x, first.y));
+		}
+		assert_eq!(source.0, 5, "each distinct ink bucket consults the source once");
+	}
+
+	#[test]
+	fn cleartype_drops_only_evicted_or_failed_placements() {
+		let gpu = Gpu::new().unwrap();
+		let mut atlas =
+			Atlas::new(&gpu.device, AtlasGeometry { page: 16, mono_pages: 1, color_pages: 2 });
+		let mut source = LcdGlyphs::default();
+		let mut pass = GlyphPass::serial(&mut source);
+		let ink = Rgb8([0; 3]).into();
+		let [a, b, c] = [GlyphKey(1), GlyphKey(2), GlyphKey(3)];
+		let first = atlas.get_subpixel(&gpu, &mut pass, a, ink, 1).unwrap();
+		let second = atlas.get_subpixel(&gpu, &mut pass, b, ink, 1).unwrap();
+		assert_ne!(first.page, second.page);
+
+		atlas.begin_frame(2);
+		atlas.get_subpixel(&gpu, &mut pass, b, ink, 2).unwrap();
+		let third = atlas.get_subpixel(&gpu, &mut pass, c, ink, 2).unwrap();
+		assert_eq!(first.page, third.page);
+		assert!(atlas.lookup_subpixel(a, ink).is_none());
+		assert!(
+			matches!(atlas.lookup_subpixel(b, ink), Some(Lookup::Placed(slot)) if slot.page == second.page)
+		);
+		assert!(
+			matches!(atlas.lookup_subpixel(c, ink), Some(Lookup::Placed(slot)) if slot.page == first.page)
+		);
+		assert!(atlas.get_subpixel(&gpu, &mut pass, a, ink, 2).is_none());
+		assert!(matches!(atlas.lookup_subpixel(a, ink), Some(Lookup::Absent)));
+
+		// Compaction on frame 3 still leaves only two slots. Frame 4 backs off
+		// from compaction but the failed placement must not outlive frame 3.
+		atlas.begin_frame(3);
+		atlas.get_subpixel(&gpu, &mut pass, b, ink, 3).unwrap();
+		atlas.get_subpixel(&gpu, &mut pass, c, ink, 3).unwrap();
+		assert!(atlas.get_subpixel(&gpu, &mut pass, a, ink, 3).is_none());
+		atlas.begin_frame(4);
+		assert!(atlas.lookup_subpixel(a, ink).is_none());
+		assert!(matches!(atlas.lookup_subpixel(b, ink), Some(Lookup::Placed(_))));
+		assert!(matches!(atlas.lookup_subpixel(c, ink), Some(Lookup::Placed(_))));
+		atlas.get_subpixel(&gpu, &mut pass, a, ink, 4).unwrap();
 	}
 }

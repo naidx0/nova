@@ -420,6 +420,9 @@ fn decided_an_opened_provider_shows_four_and_the_others_come_where_one_presses()
         assert_eq!(few, ["Llama 5 Scout", "Llama 5 Maverick", "Qwen 4 Coder", "Kimi K3"], "{wide}");
         let line = in_sight(&mut s, ".models-more", "Show 36 more").expect("it is in sight");
         let name = s.part(s.all(".models-its .model-row")[0], ".models-name");
+        // The line came under the pointer that pressed, and what is under one has white words.
+        s.does(InputEvent::PointerLeave);
+        s.run(200.0);
         let color = |it| s.window.ui.node(it).style().computed.color(stencil_ui::css::Property::Color);
         assert_eq!(color(line), color(name), "{wide}: as bright as a name");
         let words = s.part(line, ".models-more-says");
@@ -1094,7 +1097,7 @@ fn the_settings_open_the_list_of_the_box_for_new_sessions() {
         s.key(Key::Escape, Modifiers::default());
         s.run(400.0);
 
-        s.press("#settings");
+        s.sheet("agents");
         s.until("the line", |s| !s.all("#begins-with").is_empty());
         assert_eq!(s.says("#begins-with"), "Opus 5.6High", "{wide}");
         assert!(s.all("#default-model").is_empty(), "{wide}: one choice, and not first an agent and then a model");
@@ -1135,6 +1138,59 @@ fn the_settings_open_the_list_of_the_box_for_new_sessions() {
     assert_eq!(new_chat(&mut s), "Haiku 5.5", "also tomorrow");
 }
 
+/// Its line stays between the others and has the press that asks again. Then its free models are there without a sign-in.
+#[test]
+fn opencode_says_that_it_has_no_model_yet_and_tries_again_from_the_list() {
+    let mut all = ways();
+    let had = all[4]["models"].take();
+    (all[4]["signed_in"], all[4]["catalog_failed"]) = (Value::Null, json!(true));
+    all[4]["models"] = json!([]);
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        std::fs::write(data.join("agents.json"), all.to_string()).unwrap();
+    });
+    s.until("who is here", |s| s.window.nova.desk.agents_at(0).is_some_and(|all| all.len() > 4));
+    s.window.nova.act(|d| d.begin_with(0, "codex"));
+    new_chat(&mut s);
+    for (n, (wide, high)) in SIZES.into_iter().enumerate() {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        s.run(400.0);
+        s.press(".model");
+        s.run(500.0);
+        let it = s.all(".models-provider").into_iter().find(|it| s.window.ui.text_content(*it).starts_with("OpenCode"));
+        let it = it.unwrap_or_else(|| panic!("its line: {:?}", s.each(".models .row")));
+        assert_eq!(s.window.ui.text_content(it), "OpenCodehas no model yetTry againSign in", "{wide}");
+        s.window.ui.scroll_into_view(it, stencil_ui::ScrollBlock::Center);
+        s.run(200.0);
+        s.shot(&format!("models-opencode-no-model-{n}"));
+        s.key(Key::Escape, Modifiers::default());
+        s.run(400.0);
+    }
+    (all[4]["models"], all[4]["catalog_failed"]) = (had, json!(false));
+    (all[4]["works_without_sign_in"], all[4]["says_who"]) = (json!(true), json!(false));
+    std::fs::write(s.folder().join("agents.json"), all.to_string()).unwrap();
+    s.press(".model");
+    s.run(500.0);
+    let presses = s.all(".models-provider .models-does");
+    assert_eq!(presses.iter().map(|it| s.window.ui.text_content(*it)).collect::<Vec<_>>(), ["Try again", "Sign in"]);
+    let again = presses[0];
+    s.window.ui.scroll_into_view(again, stencil_ui::ScrollBlock::Center);
+    s.run(200.0);
+    s.press_with(again, PointerButton::Primary);
+    s.until("its models", |s| {
+        s.window
+            .nova
+            .desk
+            .agents_at(0)
+            .is_some_and(|all| all.iter().any(|it| it.name == "opencode" && !it.models.is_empty()))
+    });
+    s.run(500.0);
+    s.press(".model");
+    s.run(500.0);
+    assert!(s.all(".models-provider .models-does").is_empty(), "{}", s.says(".models"));
+    s.shot("models-opencode-loaded");
+}
+
 fn opens_for_new(s: &mut Screen) {
     let line = s.one("#begins-with");
     s.window.ui.scroll_into_view(line, stencil_ui::ScrollBlock::Center);
@@ -1148,7 +1204,7 @@ fn opens_for_new(s: &mut Screen) {
 fn in_the_settings_the_list_adds_an_agent_too() {
     let mut s = screen(lacking);
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
-    s.press("#settings");
+    s.sheet("agents");
     s.until("the line", |s| !s.all("#begins-with").is_empty());
     opens_for_new(&mut s);
     s.press(".models-add");
@@ -1259,11 +1315,19 @@ fn the_list_goes_by_wheel_touchpad_and_keys_without_a_jump() {
     }
 }
 
-/// With four agents of which one is open there is room for all of them at 1440 by 900: the list is as high as they are.
+/// With four agents of which one is open there is room for all of them at 1440 by 1200: the list is as high as they are. At
+/// 1440 by 900 there is not as much beside the box, which stands in the middle of a new tab: it takes what there is.
 #[test]
 fn the_list_is_as_high_as_what_stands_in_it() {
     let mut s = screen(lacking);
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.run(400.0);
+    s.press(".model");
+    s.run(500.0);
+    let ([_, y, _, h], [_, by, _, bh]) = (s.rect(s.one(".models")), s.rect(s.one(".pane.on .box")));
+    assert!((y - by - bh - 8.0).abs() < 1.0 && (y + h - 892.0).abs() < 1.0, "from {y} to {}, under {}", y + h, by + bh);
+    s.key(Key::Escape, Modifiers::default());
+    s.window.ui.set_viewport(1440.0, 1200.0, 1.0);
     s.run(400.0);
     s.press(".model");
     s.run(500.0);
@@ -1361,7 +1425,7 @@ fn pictures_of_the_one_list_in_the_box_and_in_the_settings() {
             s.shot(&format!("57-{look}-{wide}-box"));
             s.key(Key::Escape, Modifiers::default());
             s.run(400.0);
-            s.press("#settings");
+            s.sheet("agents");
             s.until("the line", |s| !s.all("#begins-with").is_empty());
             opens_for_new(&mut s);
             s.shot(&format!("59-{look}-{wide}-list"));
@@ -1414,5 +1478,28 @@ fn pictures_of_the_list_with_a_computer_that_sleeps() {
             s.key(Key::Escape, Modifiers::default());
             s.run(400.0);
         }
+    }
+}
+
+/// Everything larger, while it is open: what counts as a low window is another one then, at once and not with the next picture of
+/// the list.
+#[test]
+fn a_window_is_as_low_for_an_open_sheet_as_for_one_that_opens() {
+    let mut s = screen(states);
+    s.window.ui.set_viewport(1440.0, 800.0, 1.0);
+    s.run(400.0);
+    s.press(".model");
+    s.run(500.0);
+    let low = |s: &Screen| !s.all(".models.low").is_empty();
+    assert!(!low(&s));
+    let held = Modifiers { primary: true, ..Modifiers::default() };
+    for (key, is) in [('=', true), ('-', false)] {
+        s.key(Key::Char(key), held);
+        s.run(600.0);
+        if s.all(".models:not(.bye *)").is_empty() {
+            s.press(".model");
+            s.run(500.0);
+        }
+        assert_eq!(low(&s), is, "{key}: at {}", s.window.nova.larger());
     }
 }

@@ -290,6 +290,68 @@ fn what_a_command_wrote_is_told_when_the_job_ends() {
     assert_eq!(book.ends(run).unwrap().len(), 1);
 }
 
+/// Real times: what a clock says that somebody set is not when a file came there.
+fn moment() -> i64 {
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    now
+}
+
+/// "Tests count when they ran after the last change": the folder knows when that was, also of a file that a command wrote.
+#[test]
+fn a_job_knows_when_its_code_was_last_another_one() {
+    let w = World::new();
+    let run = nova_model::RunId::new();
+    let between = |at: Option<i64>, from: i64, to: i64| at.is_some_and(|at| from <= at && at <= to);
+    w.book.begins(w.thing, run).unwrap();
+    let begun = moment();
+    w.write("named.rs", "one\n");
+    w.book.step(run, None, Some(&w.root.join("named.rs")), "").unwrap();
+    let named = moment();
+    w.write("made.rs", "one\n");
+    let made = moment();
+    w.write("notes.md", "one\n");
+    let wrote = w.book.ends(run).unwrap();
+    assert!(between(w.book.changed_at(run, &wrote), named, made), "notes are no code");
+    assert!(between(w.book.changed_at(run, &[]), begun, named));
+    let run = nova_model::RunId::new();
+    w.book.begins(w.thing, run).unwrap();
+    assert_eq!(w.book.changed_at(run, &w.book.ends(run).unwrap()), None, "nothing was changed");
+    // Where no code was changed at all, what was changed counts.
+    let run = nova_model::RunId::new();
+    w.book.begins(w.thing, run).unwrap();
+    let before = moment();
+    w.write("notes.md", "two\n");
+    let wrote = w.book.ends(run).unwrap();
+    assert!(between(w.book.changed_at(run, &wrote), before, moment()));
+}
+
+/// What is gone has no time any more, and what was given another name keeps its old one.
+#[test]
+fn a_file_that_is_gone_or_has_another_name_is_a_change_too() {
+    let does: [(&str, fn(&std::path::Path)); 4] = [
+        ("rm", |root| std::fs::remove_file(root.join("src/old/till.ts")).unwrap()),
+        ("rm -r", |root| std::fs::remove_dir_all(root.join("src/old")).unwrap()),
+        ("mv", |root| std::fs::rename(root.join("src/old/till.ts"), root.join("src/till.ts")).unwrap()),
+        ("rm of what it wrote", |root| std::fs::remove_file(root.join("src/new.ts")).unwrap()),
+    ];
+    for (name, does) in does {
+        let w = World::new();
+        w.write("src/old/till.ts", "one\n");
+        w.write("src/old/week.md", "one\n");
+        let run = nova_model::RunId::new();
+        w.book.begins(w.thing, run).unwrap();
+        w.write("src/new.ts", "one\n");
+        w.book.step(run, None, Some(&w.root.join("src/new.ts")), "").unwrap();
+        let tests = moment();
+        does(&w.root);
+        let wrote = w.book.ends(run).unwrap();
+        let at = w.book.changed_at(run, &wrote);
+        assert!(at.is_some_and(|at| at >= tests), "{name}: {at:?} is not after {tests}");
+    }
+}
+
 /// Running a test leaves files behind that nobody wrote. In a folder without a `.gitignore` git would name all of them.
 #[test]
 fn what_tools_keep_for_themselves_is_nobodys_change() {

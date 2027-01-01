@@ -25,6 +25,7 @@ pub fn start(shared: Arc<Shared>, run: u64, ask: Ask, fresh: bool) -> bool {
             line: Line::new(shared.clone(), run, until, folder),
             fresh: fresh.into(),
             told: Default::default(),
+            sought: Default::default(),
         });
         let (end, words) = work(&hand, &ask.want);
         if !words.is_empty() {
@@ -79,6 +80,8 @@ fn work(hand: &Rc<Hand>, want: &Want) -> (End, String) {
 pub fn answer(shared: &Shared, end: End) -> Answer {
     shared.note(|board| {
         board.run = 0;
+        // Kept from somewhere in its last moment: whoever wrote it hears that too.
+        let end = if end == End::Done && board.left.is_some() { End::Left } else { end };
         board.cut = Some(end);
         let mut text = std::mem::take(&mut board.lines).join("\n");
         if let Some(why) = why(end) {
@@ -86,6 +89,10 @@ pub fn answer(shared: &Shared, end: End) -> Answer {
                 text.push('\n');
             }
             text.push_str(why);
+        }
+        let left = board.left.take();
+        if let Some(it) = &left {
+            text.push_str(&format!(" It was: {}.", nova_model::left(it)));
         }
         let so_far = board.so_far().filter(|_| end != End::Done);
         if let Some(dialog) = &board.dialog {
@@ -103,6 +110,7 @@ pub fn answer(shared: &Shared, end: End) -> Answer {
             now: board.now.take(),
             pictures: std::mem::take(&mut board.pictures),
             seen: board.shot.take(),
+            left,
             sign_in: board.sign_in.take(),
             read: std::mem::take(&mut board.read).into_iter().map(|it| it.1).collect(),
         }
@@ -121,6 +129,10 @@ fn why(end: End) -> Option<&'static str> {
             "Stopped here: the person was asked to go on. End your turn: you hear when they give the page back. Then look again."
         }
         End::Signed => "Stopped here: the person is signed in at this site, and is asked whether you may use that.",
+        End::Left => {
+            "Stopped before a step that goes further than reading: nobody sits here. It was not done, and Nova \
+             tells the person so by itself. Look for no other way to it, and go on with the rest."
+        }
         End::Maker => crate::signs::MAKER_IS_THEIRS,
         End::Cut => "Stopped here.",
         End::Gone => "Stopped here: the page is gone. If it comes back, look again.",
@@ -232,7 +244,7 @@ fn taking_back_during_a_pause_prevents_the_next_save_from_reaching_the_page() {
         page.note(|b| (b.open, b.run) = (true, 1));
         let program = "say('ready'); pause(1); press('Save')".into();
         let want = Want::Run { program, folder: None };
-        assert!(start(page.clone(), 1, Ask { by: uuid::Uuid::nil(), want, limit }, false));
+        assert!(start(page.clone(), 1, Ask { by: uuid::Uuid::nil(), want, limit, alone: None }, false));
         let deadline = Instant::now() + limit;
         while page.board().lines.is_empty() {
             assert!(Instant::now() < deadline);

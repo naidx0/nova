@@ -267,7 +267,11 @@ fn everything(nova: &Nova, words: &str) -> Vec<Hit> {
     let long = words.chars().count() >= LETTERS;
     if long {
         all.extend(pages::visited(nova, words, VISITED).into_iter().map(|(address, name)| Hit::Visited(address, name)));
-        let made = desk.library().into_iter().filter(|it| fits(&library::name(it.1).0));
+        // Programs after all the rest: many of them are called alike.
+        let mut made: Vec<_> = desk.library_with_code();
+        made.retain(|it| fits(&library::name(it.1).0));
+        made.sort_by_key(|it| nova_desk::is_code(it.1));
+        let made = made.into_iter();
         all.extend(made.take(MADE).map(|it| Hit::Made(it.1.id)));
         let mut called: Vec<_> = desk.projects().into_iter().filter(|it| !it.away && fits(it.name)).collect();
         // The one that is called just that, and the newest.
@@ -370,7 +374,8 @@ fn go(nova: &mut Nova, hit: Hit) {
             Doable::Set(key) => return control::to_setting(nova, key),
             Doable::Go(to) => return control::to(nova, to),
             Doable::Broke => return crate::broke::tell(nova),
-            Doable::Updates => return control::to_setting(nova, crate::setup::NEWS),
+            Doable::Weighs => return crate::weighs::show(nova),
+            Doable::Updates => return crate::setup::to_line(nova),
         },
         Hit::Connect(it) => return connect::go(nova, it),
         Hit::Nova => {
@@ -437,7 +442,7 @@ fn says<'a>(
             (Icon::Globe, Sign::None, name.as_str().into(), pages::bare(address).into(), End::says(""))
         }
         &Hit::Made(id) => {
-            let (_, it) = nova.desk.library().into_iter().find(|it| it.1.id == id)?;
+            let (_, it) = nova.desk.library_with_code().into_iter().find(|it| it.1.id == id)?;
             let (name, kind) = library::name(it);
             (Icon::FileText, Sign::None, name.into(), it.from.as_str().into(), End::says(kind))
         }
@@ -469,10 +474,16 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, hit: &Hit, words: &str, lit:
     // Whoever connects one is led there by its name.
     let id = if let Hit::Connect(it) = hit { Some(format!("find-{}", it.key)) } else { None };
     let heard = heard(nova, hit, words, alike);
+    let site = match hit {
+        Hit::Thing(id, _) if matches!(sign, Sign::None | Sign::Seen) => pages::icon(nova, Some(*id)),
+        Hit::Visited(address, _) => pages::known_icon(nova, address),
+        _ => None,
+    };
     let (to, mut button) = (hit.clone(), NodeId::default());
     let node = ui!(retain doc, at =>
         <button ref={&mut button} id={id} class="hit" class:on={lit} role="option" aria-selected={lit.to_string()} tabindex="-1" on:click={opens(move |n| go(n, to.clone()))}>
             if *hit == Hit::Nova { <span class="mark">{|doc: &mut Document, at| signs::nova(doc, at, nova, 16)}</span> }
+            else if let Some(site) = site { {|doc: &mut Document, at| pages::site(doc, at, site)} }
             else { {|doc: &mut Document, at| marks::draw(doc, at, sign, icon)} }
             <span class="says">
                 if *hit == Hit::Nova { <span class="fades more">{ASKS}<span class="name">{&*name}</span></span> }

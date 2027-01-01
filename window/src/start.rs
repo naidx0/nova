@@ -101,7 +101,11 @@ pub struct Window {
     /// Something went on since the last picture that nobody was to see.
     unseen: bool,
     /// When the last picture was.
-    shown: Option<Instant>,
+    pub shown: Option<Instant>,
+    /// So long after it nobody comes back to what they left.
+    pub goes: Duration,
+    /// Somebody waits until then and says so.
+    pub looks: bool,
     /// The kit has the graphics card, so nothing of ours holds it any more.
     #[cfg(windows)]
     has_card: bool,
@@ -275,16 +279,15 @@ fn work(args: &[String]) -> Option<PathBuf> {
 
 #[cfg_attr(
     feature = "harness",
-    stencil_window::app(name = "nova-window", id = "app.trysequence.nova.window", display_name = "Nova", window = options, gpu_options = gpu, value_flags = ["--data"], plugins = [stencil_effects::Effects], extensions = [stencil_kit::chrome::Chrome, crate::pages::Seats, crate::signs::lent::Signs], harness)
+    stencil_window::app(name = "nova-window", id = "app.trysequence.nova.window", display_name = "Nova", window = options, gpu_options = gpu, value_flags = ["--data"], plugins = [stencil_effects::Effects, crate::ribbon::Ribbon], extensions = [stencil_kit::chrome::Chrome, crate::pages::Seats, crate::signs::lent::Signs], harness)
 )]
 #[cfg_attr(
     not(feature = "harness"),
-    stencil_window::app(name = "nova-window", id = "app.trysequence.nova.window", display_name = "Nova", window = options, gpu_options = gpu, value_flags = ["--data"], plugins = [stencil_effects::Effects], extensions = [stencil_kit::chrome::Chrome, crate::pages::Seats, crate::signs::lent::Signs])
+    stencil_window::app(name = "nova-window", id = "app.trysequence.nova.window", display_name = "Nova", window = options, gpu_options = gpu, value_flags = ["--data"], plugins = [stencil_effects::Effects, crate::ribbon::Ribbon], extensions = [stencil_kit::chrome::Chrome, crate::pages::Seats, crate::signs::lent::Signs])
 )]
 pub fn boot(args: &[String], _mode: Mode) -> Result<Window, String> {
     #[cfg(not(feature = "harness"))]
     keeps_no_notes();
-    rules_go(Duration::from_secs(300));
     let here = setup::here();
     let data = work(args).ok_or("There is no folder for Nova to keep its work in.")?;
     // `<name>=<address>`, one or more: made-up services, for a walk that never leaves this computer.
@@ -324,6 +327,8 @@ pub fn boot(args: &[String], _mode: Mode) -> Result<Window, String> {
         no: 1,
     };
     let mut window = Window::new(start.clone())?;
+    let post = window.nova.post();
+    rules_go(Duration::from_secs(300), move || post.send(|_| ()));
     window.stands = stands;
     over::begins(start, &window.nova);
     setup::links(&mut window.nova, args);
@@ -333,12 +338,14 @@ pub fn boot(args: &[String], _mode: Mode) -> Result<Window, String> {
 }
 
 /// Of each language that code is written in the kit compiles hundreds of rules. What no line has needed from one of these times
-/// to the next goes, and the next line that needs it compiles it anew. No window has to draw for that.
-pub fn rules_go(often: Duration) {
+/// to the next goes, and the next line that needs it compiles it anew. No window has to draw for that. What a window lets go
+/// of before its pictures it would keep for as long as it draws none, so `wakes` makes it look too.
+pub fn rules_go(often: Duration, wakes: impl Fn() + Send + 'static) {
     let all = move || {
         loop {
             std::thread::sleep(often);
             syntect::parsing::rests();
+            wakes();
         }
     };
     let _ = std::thread::Builder::new().name("rules".into()).stack_size(64 << 10).spawn(all);
@@ -388,6 +395,7 @@ pub fn of_the_kit() -> Vec<Sheet> {
 pub fn paper() -> Document {
     // A document knows of no glass that is made known after it.
     <stencil_effects::Effects as stencil_ui::Plugin>::register();
+    <crate::ribbon::Ribbon as stencil_ui::Plugin>::register();
     static GLASS: std::sync::Once = std::sync::Once::new();
     GLASS.call_once(|| {
         stencil_ui::register_filter_fn(stencil_ui::FilterFnDesc {
@@ -483,6 +491,8 @@ impl Window {
             away: false,
             unseen: false,
             shown: None,
+            goes: Duration::from_secs_f64(crate::lately::STAYS + 1.0),
+            looks: false,
             #[cfg(windows)]
             has_card: false,
             lost: Lost::default(),
@@ -612,6 +622,37 @@ fn dark_frame(window: isize) {
     };
 }
 
+impl Window {
+    /// By real time: the clock of a window that gets no pictures stands.
+    fn wakes_in(&self, time: Duration) {
+        let post = self.nova.post();
+        let waits = move || {
+            std::thread::sleep(time);
+            post.send(|n| n.was_long = true);
+        };
+        // Without a thread it lets go in the next picture, as before.
+        _ = std::thread::Builder::new().name("lets go".into()).spawn(waits);
+    }
+
+    /// The last picture is so long ago that nobody comes back to what was left before it. Where nobody sees the window its clock
+    /// goes on until now for that, once: nothing wakes it again before the next picture.
+    fn goes(&mut self) -> bool {
+        if !std::mem::take(&mut self.nova.was_long) {
+            return false;
+        }
+        let since = self.shown.map_or(Duration::ZERO, |at| at.elapsed());
+        if let Some(left) = self.goes.checked_sub(since).filter(|it| !it.is_zero()) {
+            self.wakes_in(left);
+            return false;
+        }
+        self.looks = false;
+        if self.nova.undrawn {
+            self.nova.clock = self.nova.clock.max(self.ui.now / 1000.0 + since.as_secs_f64());
+        }
+        self.nova.undrawn
+    }
+}
+
 impl Doc for Window {
     fn ui(&mut self) -> &mut Document {
         &mut self.ui
@@ -637,7 +678,12 @@ impl Doc for Window {
         self.nova.undrawn = self.away || self.ui.occluded() || still && self.rate.covers();
         self.nova.unseen = self.rate.behind || self.nova.undrawn;
         self.rate.came |= self.nova.listen();
+        let goes = self.goes();
         self.nova.turn();
+        if goes {
+            #[cfg(not(windows))]
+            crate::weighs::gives_back();
+        }
         // An agent does not wait until somebody looks.
         if self.nova.undrawn {
             self.unseen = true;
@@ -648,6 +694,7 @@ impl Doc for Window {
 
     /// What came and what was pressed, then what that means, then the picture.
     fn tick(&mut self, _: f64) -> bool {
+        crate::clock::begins(&mut self.ui);
         #[cfg(feature = "measure")]
         self.meter.iter_mut().for_each(crate::meter::Meter::begins);
         // `serve` has no screen that says how fast it is, and draws for one of 120.
@@ -672,7 +719,7 @@ impl Doc for Window {
             self.nova.desk.hands_are_here();
         }
         let desk = &self.nova.desk;
-        let hidden = self.rate.hidden(&mut self.ui, || !desk.all_at_work().is_empty());
+        let hidden = self.rate.hidden(&mut self.ui, || !desk.busy_now().is_empty());
         // The kit stops what runs by itself only on a Mac.
         self.ui.toggle_class(self.root, "unseen", hidden);
         self.ui.toggle_class(self.root, "no-light", self.rate.slow(self.ui.now));
@@ -688,6 +735,9 @@ impl Doc for Window {
             crate::shaders::hurries(false);
         }
         self.shown = Some(Instant::now());
+        if !std::mem::replace(&mut self.looks, true) {
+            self.wakes_in(self.goes);
+        }
         self.nova.roomy = self.ui.viewport.w >= foot::ROOMY;
         self.nova.tall = self.ui.viewport.h >= talk::TALL;
         self.nova.high = self.ui.viewport.h;
@@ -696,7 +746,6 @@ impl Doc for Window {
         let away = hidden || self.ui.occluded();
         if std::mem::replace(&mut self.away, away) && !away {
             crate::signs::go_on(&mut self.ui);
-            crate::clock::goes_on(&mut self.ui);
         }
         if away {
             crate::clock::sleeps(&mut self.ui);
@@ -753,6 +802,8 @@ impl Doc for Window {
         let left = (self.nova.left_wide(), reach::panel(&self.nova));
         self.stands_on(self.nova.clock);
         self.ui.toggle_class(self.root, "slimmed", self.nova.slim());
+        // Not asked for in the sheet: in a list that is drawn anew over a narrow window the kit looks at `@container` too early.
+        self.ui.toggle_class(self.root, "slender", self.nova.list_wide() < left::SLENDER);
         self.ui.toggle_class(self.root, "screen", self.nova.screen && self.nova.large());
         if (self.points, self.left) != (points, left) {
             (self.points, self.left) = (points, left);
@@ -769,6 +820,8 @@ impl Doc for Window {
             // The menus and hints of the kit stand beside the window.
             let all = self.ui.root();
             self.ui.style(all).var("--larger", larger);
+            // One pixel of the screen, for a line that only hints at where something ends.
+            self.ui.style(all).var("--thin", &format!("{}px", 1.0 / points));
         }
         self.show();
         let next = self.areas.iter_mut().filter_map(|area| area.beat(&mut self.ui, &self.nova)).reduce(f64::min);

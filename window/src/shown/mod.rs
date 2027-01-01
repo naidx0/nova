@@ -2,28 +2,45 @@
 //! steps, colours.
 //! Agents write them as Markdown, so whoever does not draw them has their words.
 
+mod amount;
 pub mod card;
 #[cfg(test)]
 pub mod card_tests;
 pub mod chart;
 mod day;
 mod drawing;
+#[cfg(test)]
+mod far_tests;
+mod lines;
+#[cfg(test)]
+mod money_tests;
+#[cfg(test)]
+mod over_look;
+#[cfg(test)]
+mod over_tests;
 pub mod parts;
 pub mod picks;
 pub mod pictures;
 mod slide;
 mod sort;
+pub mod sums;
+#[cfg(test)]
+pub mod sums_tests;
 #[cfg(test)]
 pub mod tests;
 
 use std::borrow::Cow;
 
+use nova_model::{ItemId, ThingId};
 use stencil_markdown_view::{Embed, MarkdownCopy, register_embed};
 use stencil_ui::css::{Keyword, Property};
 use stencil_ui::input::SelectionSerializer;
 use stencil_ui::{Document, NodeId, Sheet, Tag, sheet};
 
+use crate::nova::Nova;
+
 pub const SHEET: Sheet = sheet!("shown.css");
+pub const SUMS: Sheet = sheet!("sums.css");
 
 /// The kit draws a fence of this language as we say.
 const FENCE: &str = "xychart";
@@ -32,6 +49,7 @@ pub fn begins() {
     register_embed(Embed { langs: &["excalidraw", "canvas"], render: drawing::draw, height: drawing::height });
     register_embed(Embed { langs: &[FENCE, "xychart-beta", "pie"], render: chart::draw, height: chart::height });
     register_embed(Embed { langs: parts::LANGS, render: parts::draw, height: parts::height });
+    register_embed(Embed { langs: sums::LANGS, render: sums::draw, height: sums::height });
     crate::pages::tiny_begins();
     stencil_markdown_view::alike(crate::talk::rows::alike);
 }
@@ -85,6 +103,18 @@ pub fn parts_cells(doc: &mut Document) {
 }
 
 pub use sort::is_sorted;
+
+/// The person wants back what they gave to an answer there. `writes`: to change it. `gone`: those words are removed. False: it is
+/// changed as words.
+pub fn comes_back(
+    nova: &mut Nova,
+    thing: ThingId,
+    item: ItemId,
+    given: (&str, &[String]),
+    [writes, gone]: [bool; 2],
+) -> bool {
+    card::comes_back(nova, thing, item, given, writes) || sums::come_back(nova, thing, item, given.0, gone)
+}
 
 /// Looks over the tables that were drawn anew.
 pub fn tables(doc: &mut Document, root: NodeId) {

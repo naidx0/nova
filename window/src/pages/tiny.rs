@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use nova_desk::View;
+use nova_desk::{View, Weight};
 use nova_model::ThingId;
 use nova_pages::{News as Says, PageId, Pages, SMALL_OUT_OF_SIGHT, Shut, Small, Told, shut_in};
 use stencil_image::PremulBitmap;
@@ -19,7 +19,7 @@ use stencil_ui::{Document, Event, ImageKey, NodeId, PaintCx, Painted, Tag, ui};
 
 use super::small::unpacked;
 use super::{AGENTS, Pixels, seat, seen, start, web, whole};
-use crate::lately::Lately;
+use crate::lately::{Kept, Lately};
 use crate::nova::Nova;
 use crate::press::{hand, made, made_in, open, soon};
 use crate::start::Icon;
@@ -87,6 +87,8 @@ impl Packed {
         Arc::new(Self { bytes, wide: wide / whole, high: high.clamp(24.0, MOST_HIGH) / whole })
     }
 }
+
+impl Kept for (Arc<Packed>, Option<Pixels>) {}
 
 #[derive(Clone)]
 struct Wants {
@@ -251,6 +253,11 @@ impl Tiny {
     pub fn lives(&self) -> bool {
         !self.lives.is_empty()
     }
+}
+
+pub fn weighs(nova: &Nova) -> Weight {
+    let (many, bytes) = nova.see::<Tiny>().dots.weighs();
+    Weight { what: "pictures of small pages", many, bytes }
 }
 
 pub fn begins() {

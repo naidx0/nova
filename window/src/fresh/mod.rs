@@ -2,13 +2,13 @@
 //! will do with it: a page, a command, a folder, or an agent. The likeliest is first, and Down means another.
 
 use std::cmp::Reverse;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
 use nova_desk::{HERE, View, words};
-use nova_model::ThingId;
+use nova_model::{Kind, Profile, ThingId};
 use stencil_ui::{
     Document, Event, ExitTransition, ItemSelection, Key, NodeId, ScrollBehavior, ScrollBlock, Sheet, Tag, sheet, ui,
 };
@@ -27,9 +27,15 @@ mod down_tests;
 pub mod going;
 #[cfg(test)]
 mod going_tests;
+pub mod half;
+#[cfg(test)]
+mod half_tests;
+pub mod ideas;
+#[cfg(test)]
+mod middle_tests;
 pub mod runs;
 #[cfg(test)]
-mod tests;
+pub mod tests;
 
 pub const SHEET: Sheet = sheet!("fresh.css");
 
@@ -38,8 +44,12 @@ pub const SHEET: Sheet = sheet!("fresh.css");
 const EDGE: f32 = 12.0;
 const LEAST: f32 = 48.0;
 const FADES: f32 = 28.0;
-/// So many stand there to go on with.
+/// So many stand there to go on with, and so many in one column of what goes on now. With less room it is fewer.
 const LATELY: usize = 5;
+pub const COLUMN: usize = 5;
+/// In a low window the box goes up by as much as three to go on with need: the row of kinds, a heading, those three and the
+/// press for all of them.
+const NEEDS: f32 = 40.0 + 12.0 + 32.0 + 3.0 * ROW + WAY + FADES;
 /// More ways than this nobody reads while they type, and more pages before one types.
 const WAYS: usize = 5;
 const PAGES: usize = 8;
@@ -77,7 +87,7 @@ pub fn ways(nova: &Nova, thing: ThingId) -> Vec<Way> {
     // Half a name that begins a site one knows means that site, as in every browser.
     let begins = |hit: &Hit| pages::bare(&hit.address).to_lowercase().starts_with(&typed.to_lowercase());
     let (sure, other): (Vec<_>, Vec<_>) =
-        pages::fits(nova, thing).into_iter().partition(|it| it.is == Is::Typed || begins(it));
+        pages::fits(nova, thing).into_iter().partition(|it| matches!(it.is, Is::Typed | Is::There(_)) || begins(it));
     // A file of the project is meant before a site that would be called so: `README.md`.
     let file = file(nova, thing, typed);
     let sure = sure.into_iter().filter(|it| file.is_none() || it.is != Is::Typed);
@@ -92,6 +102,10 @@ pub fn ways(nova: &Nova, thing: ThingId) -> Vec<Way> {
     }
     // One or two letters would mean nearly all of them.
     let talks = if typed.chars().count() > 2 { nova.desk.talks_named(typed) } else { vec![] };
+    // In the half of a split what is open comes there at once, so it is first.
+    let mut talks = talks;
+    let offered = nova.desk.offered(thing);
+    talks.sort_by_key(|id| !offered.iter().any(|it| it.main == View::Thing(*id)));
     let talks = talks.into_iter().take(TALKS).map(Way::Talk);
     let mut all: Vec<_> =
         first.into_iter().chain(two).chain(talks).chain(sure).chain(other.into_iter().map(Way::Page)).collect();
@@ -142,6 +156,8 @@ fn at(nova: &Nova, thing: ThingId, ways: &[Way]) -> usize {
 pub fn changed(news: &crate::news::News) -> bool {
     news.own::<Meant>()
         || news.own::<Down>()
+        || news.own::<Fits>()
+        || news.own::<half::All>()
         || news.own::<runs::Still>()
         || news.own::<runs::Whole>()
         || news.own::<going::Going>()
@@ -171,7 +187,9 @@ fn means(nova: &mut Nova, thing: ThingId, ways: Vec<Way>, to: usize) {
 
 /// The likeliest is a page: its site is near when Enter comes.
 pub fn nears(nova: &mut Nova, thing: ThingId) {
-    if let Some(Way::Page(hit)) = ways(nova, thing).into_iter().next() {
+    if let Some(Way::Page(hit)) = ways(nova, thing).into_iter().next()
+        && !matches!(hit.is, Is::There(_))
+    {
         pages::near(nova, &hit.address);
     }
 }
@@ -201,6 +219,20 @@ pub fn forget(nova: &mut Nova) {
     }
 }
 
+/// Ctrl and Enter on a page that is open already: a second time, here. False when something else is meant.
+pub fn goes_again(nova: &mut Nova, thing: ThingId) -> bool {
+    let ways = ways(nova, thing);
+    let Some(Way::Page(hit)) = ways.get(at(nova, thing, &ways)) else { return false };
+    if !matches!(hit.is, Is::There(_)) {
+        return false;
+    }
+    let (page, name) = (Kind::Page { url: hit.address.clone(), profile: Profile::Mine }, hit.name.clone());
+    forget(nova);
+    nova.act(|d| d.typed(thing, ""));
+    nova.act_then_type(|d| d.start(thing, page, &name));
+    true
+}
+
 /// Enter. False when it is for an agent.
 pub fn goes(nova: &mut Nova, thing: ThingId) -> bool {
     if let Some(link) = link(nova, thing) {
@@ -225,7 +257,7 @@ pub fn goes(nova: &mut Nova, thing: ThingId) -> bool {
         Some(Way::Page(hit)) => pages::takes(nova, thing, hit),
         Some(Way::Talk(id)) => {
             nova.act(|d| d.typed(thing, ""));
-            nova.act_then_type(|d| d.visit(View::Thing(id)));
+            nova.act_then_type(|d| d.finds_into(thing, id));
         }
         Some(Way::Folder(path)) => {
             nova.act(|d| d.typed(thing, ""));
@@ -240,23 +272,89 @@ fn beside(nova: &Nova, thing: ThingId) -> Option<ThingId> {
 }
 
 /// Those at work or waiting for the person, and what they can go on with.
-fn sessions(nova: &Nova) -> (Vec<ThingId>, Vec<ThingId>) {
+fn sessions(nova: &Nova, thing: ThingId) -> (Vec<ThingId>, Vec<ThingId>) {
     if !pages::has_sessions(nova) {
         return (vec![], vec![]);
     }
     let busy = going::sessions(nova);
-    let lately = nova.desk.threads().iter().copied().filter(|it| !busy.contains(it)).take(LATELY).collect();
+    let lately =
+        nova.desk.threads().iter().copied().filter(|it| !busy.contains(it)).take(room(nova, thing).lately).collect();
     (busy, lately)
 }
 
-/// Who went down on these new tabs, and sees the rest of them.
+/// Whoever pressed "All sessions" on these new tabs, and sees the rest of them.
 #[derive(Default)]
 struct Down(HashSet<ThingId>);
 
+/// How many stand under the box: rows of what goes on now in one column, sessions to go on with, and whether the groups that
+/// were saved have room there too.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Room {
+    pub rows: usize,
+    lately: usize,
+    saved: bool,
+}
+
+/// For each new tab, and what was so in the last one: the next is mostly as large.
+#[derive(Default)]
+struct Fits(HashMap<ThingId, Room>, Option<Room>);
+
+pub fn room(nova: &Nova, new: ThingId) -> Room {
+    let it = nova.see::<Fits>();
+    it.0.get(&new).copied().or(it.1).unwrap_or(Room { rows: COLUMN, lately: LATELY, saved: true })
+}
+
+/// What there is for the room under the box.
+struct Wanted {
+    /// So many go on now, and in so many columns.
+    now: usize,
+    columns: usize,
+    /// All the other sessions, those among them that one can go on with, and the saved groups.
+    others: usize,
+    lately: usize,
+    saved: usize,
+}
+
+/// Up to so many stand in one column, and their names have its whole width.
+pub const ALONE: usize = 3;
+
+/// So many stand in the first column.
+pub fn tall(now: usize, rows: usize) -> usize {
+    if now <= rows.min(ALONE) { now } else { now.div_ceil(2).min(rows) }
+}
+
+impl Wanted {
+    fn high(&self, it: Room) -> f32 {
+        let list = |rows: usize| if rows == 0 { 0.0 } else { 12.0 + 32.0 + ROW * rows as f32 };
+        let now = match self.now {
+            0 => 0.0,
+            now => {
+                let tall = if self.columns == 1 { now.min(it.rows) } else { tall(now, it.rows) };
+                16.0 + ROW * tall as f32 + if now > it.rows * self.columns { WAY } else { 0.0 }
+            }
+        };
+        let (lately, saved) = (self.lately.min(it.lately), if it.saved { self.saved } else { 0 });
+        let more = self.others > lately || self.saved > saved;
+        now + list(lately) + list(saved) + if more { WAY } else { 0.0 }
+    }
+
+    /// First the groups give way, then those to go on with down to three. Then what goes on now goes down to three rows, so
+    /// that three stay in one column, and both to two. In the lowest window one row of what goes on now is left.
+    fn in_room(&self, room: f32) -> Room {
+        let all = |rows, lately| [true, false].map(|saved| Room { rows, lately, saved });
+        let less =
+            [(5, 5), (5, 4), (5, 3), (4, 3), (3, 3), (3, 2), (2, 3), (2, 2), (3, 1), (2, 1), (3, 0), (2, 0), (1, 0)];
+        let mut each = less.into_iter().flat_map(|(rows, lately)| all(rows, lately));
+        // "1 more" would take the room of that one.
+        let one_more = |it: &Room| self.now == it.rows * self.columns + 1;
+        each.find(|it| self.high(*it) <= room && !one_more(it)).unwrap_or(Room { rows: 1, lately: 0, saved: false })
+    }
+}
+
 /// All that is under the first: also what is settled, what somebody was in last first. When it was put away counts only among
 /// the settled.
-fn rest(nova: &Nova) -> impl Iterator<Item = ThingId> {
-    let (busy, lately) = sessions(nova);
+fn rest(nova: &Nova, thing: ThingId) -> impl Iterator<Item = ThingId> {
+    let (busy, lately) = sessions(nova, thing);
     let touched = move |id: &ThingId| nova.desk.thing(*id).map(|it| Reverse(it.touched));
     let mut open =
         nova.desk.threads().iter().copied().filter(move |it| !busy.contains(it) && !lately.contains(it)).peekable();
@@ -275,7 +373,7 @@ fn goes_on(nova: &Nova, thing: ThingId) -> bool {
     pages::has_sessions(nova)
         && !pages::begins(nova, thing)
         && nova.desk.side_for(thing).is_none()
-        && rest(nova).next().is_some()
+        && (rest(nova, thing).next().is_some() || !room(nova, thing).saved && !nova.desk.kept_bundles().is_empty())
 }
 
 /// Under the box.
@@ -286,9 +384,9 @@ pub fn draw(doc: &mut Document, at_: NodeId, nova: &Nova, thing: ThingId) -> Nod
     let turns = other(&ways, meant).filter(|_| !web);
     let side = beside(nova, thing);
     let blank = nova.desk.paper(thing).text.is_empty();
-    let lately = sessions(nova).1;
+    let lately = sessions(nova, thing).1;
     let (more, down) = (goes_on(nova, thing), nova.see::<Down>().0.contains(&thing));
-    ui!(retain doc, at_ =>
+    let others = ui!(retain doc, at_ =>
         <div class="others" class:by-talk={nova.desk.side_for(thing).is_some()} on:keydown={move |doc: &mut Document, ev: &mut Event| walks(doc, ev, thing)}>
             if let Some(talk) = side {
                 {|doc: &mut Document, at| runs::draw(doc, at, nova, thing, talk)}
@@ -302,18 +400,22 @@ pub fn draw(doc: &mut Document, at_: NodeId, nova: &Nova, thing: ThingId) -> Nod
                 {|doc: &mut Document, at| pages::sites(doc, at, nova, thing, false)}
             }
             if ways.is_empty() && side.is_none() && !web {
+                if ideas::there(nova, thing) { {|doc: &mut Document, at| ideas::draw(doc, at)} }
                 if pages::has_sessions(nova) { {|doc: &mut Document, at| going::draw(doc, at, nova, thing)} }
                 if !lately.is_empty() {
                     <div class="lasts" role="group" aria-label="Go on with"
                         on:pointerenter={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| going::holds(n, thing, true, true))}
                         on:pointerleave={move |doc: &mut Document, _: &mut Event| soon(doc, move |n| going::holds(n, thing, true, false))}>
                         <h3 class="head">"Go on with"</h3>
-                        for id in lately.iter().copied(), key = id.0 { <div>{|doc: &mut Document, at| last(doc, at, nova, id, false, "")}</div> }
+                        for id in lately.iter().copied(), key = id.0 { <div>{|doc: &mut Document, at| last(doc, at, nova, thing, id, false, "")}</div> }
                     </div>
                 }
-                if !more || down {
-                    <div class:further={more} exit={ExitTransition::class("bye")}>
-                        if more { <div>{|doc: &mut Document, at| all(doc, at, nova)}</div> }
+                if more && !down {
+                    <button class="act bare all-sessions" on:click={press(move |n| _ = n.my::<Down>().0.insert(thing))}><span>"All sessions"</span></button>
+                }
+                if down || room(nova, thing).saved {
+                    <div class:further={down} exit={ExitTransition::class("bye")}>
+                        if down { <div>{|doc: &mut Document, at| all(doc, at, nova, thing)}</div> }
                         {|doc: &mut Document, at| bundles::kept(doc, at, nova)}
                     </div>
                 }
@@ -330,7 +432,9 @@ pub fn draw(doc: &mut Document, at_: NodeId, nova: &Nova, thing: ThingId) -> Nod
             }
             if web && blank { {|doc: &mut Document, at| bundles::kept(doc, at, nova)} }
         </div>
-    )
+    );
+    doc.take_state::<First>(others);
+    others
 }
 
 #[cfg(test)]
@@ -346,18 +450,20 @@ struct All {
 
 /// As high as `.goes`.
 const ROW: f32 = 36.0;
+/// As high as `.now-on-more` and `.all-sessions`, with what is over them.
+const WAY: f32 = 32.0;
 
 /// All the others. Only those in sight are made.
-fn all(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
+fn all(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
     let list = ui!(retain doc, at => <div class="further-rows" role="group" aria-label="All sessions"></div>);
-    let (mut busy, lately) = sessions(nova);
+    let (mut busy, lately) = sessions(nova, thing);
     // Only who is among them counts here, and not in which order.
     busy.sort_unstable();
     let of = [nova.desk.threads(), nova.desk.settled(), &*busy, &*lately];
     if doc.state::<All>(list).is_none_or(|was| was.of != of) {
         #[cfg(test)]
         MERGED.set(MERGED.get() + 1);
-        let is: Rc<[_]> = rest(nova).collect();
+        let is: Rc<[_]> = rest(nova, thing).collect();
         let keys = is.iter().map(|id| {
             let mut hash = DefaultHasher::new();
             id.hash(&mut hash);
@@ -367,15 +473,15 @@ fn all(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
         doc.set_item_overscan(list, 2);
         doc.set_state(list, All { of: of.map(<[_]>::to_vec), is });
     }
-    bind(doc, list, nova);
+    bind(doc, list, nova, thing);
     list
 }
 
-fn bind(doc: &mut Document, list: NodeId, nova: &Nova) {
+fn bind(doc: &mut Document, list: NodeId, nova: &Nova, thing: ThingId) {
     let Some(all) = doc.state::<All>(list).map(|it| Rc::clone(&it.is)) else { return };
     doc.bind_item_rows(list, |doc, i, _, old| {
         let at = old.unwrap_or_else(|| doc.create(Tag::Div));
-        last(doc, at, nova, all[i], false, "");
+        last(doc, at, nova, thing, all[i], false, "");
         at
     });
 }
@@ -386,10 +492,17 @@ pub struct Stands {
     /// How far down one is, while nothing is typed.
     down: f32,
     types: bool,
-    said: [f32; 3],
+    said: [f32; 5],
+    /// Somebody pressed "All sessions", and the page is on its way there.
+    goes: bool,
+    was_down: bool,
+    /// How high the box is with nothing in it, and how much stands over it.
+    rests: f32,
+    over: f32,
 }
 
-/// The box goes up with the page as far as its upper edge, where it stays, and what one types brings it no other place.
+/// The box stands in the middle. With all sessions under it, it goes up with the page as far as its upper edge, where it
+/// stays, and what one types brings it no other place.
 pub fn fit(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, stands: &mut Stands) {
     let by_id = |doc: &Document, what: &str| doc.get_element_by_id(&format!("{what}-{thing}"));
     let (Some(paper), Some(under)) = (by_id(doc, "paper"), by_id(doc, "under")) else { return };
@@ -406,8 +519,19 @@ pub fn fit(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, stands
     if !turns && !types {
         stands.down = y;
     }
+    // The box stands in the middle by itself: what comes over it goes up, and what one writes goes down.
+    if y < 0.5 {
+        let inside = doc.rect(doc.closest(paper, ".dock-in").unwrap_or(dock)).raw().y;
+        stands.over = (doc.rect(paper).raw().y - inside) / part;
+        if !types && nova.desk.paper(thing).files.is_empty() {
+            stands.rests = high;
+            fits(doc, dock, under, nova, thing);
+        }
+    }
+    let presses = went && !std::mem::replace(&mut stands.was_down, went);
+    stands.was_down = went;
     // Every page that goes on can take the box to the edge, however little there is on it.
-    let room = if goes_on(nova, thing) {
+    let room = if went {
         // Until the others are made their room is there, so that a quick hand is not held up.
         let many = if list.is_some() || types { 0 } else { nova.desk.threads().len() + nova.desk.settled().len() };
         far.max(LEAST) + ROW * many as f32
@@ -418,38 +542,87 @@ pub fn fit(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, stands
     };
     let to = if types { stands.down.min(far) } else { stands.down };
     let gone = (((if turns { to } else { y }) - far) / FADES).clamp(0.0, 1.0);
-    let said = [room, EDGE + high, gone];
+    let said = [room, EDGE + high, gone, stands.over + stands.rests / 2.0, stands.over + stands.rests + NEEDS];
     if std::mem::replace(&mut stands.said, said) != said {
         doc.style(dock)
             .var("--further", &format!("{room}px"))
             .var("--covers", &format!("{}px", EDGE + high))
-            .var("--gone", &gone.to_string());
+            .var("--gone", &gone.to_string())
+            .var("--to-middle", &format!("{}px", said[3]))
+            .var("--needs", &format!("{}px", said[4]));
     }
     if turns {
         doc.rect(dock);
         doc.set_scroll(dock, 0.0, to * part);
+    }
+    if presses {
+        shows_all(doc, dock, under, thing, far.max(1.0) * part);
+        stands.goes = true;
     }
     if let Some(list) = list {
         // A row that has the keyboard keeps it, also out of sight.
         let has = doc.focused().and_then(|it| doc.item_index(list, it));
         doc.pin_item(list, has);
         if doc.items_pending(list) {
-            bind(doc, list, nova);
+            bind(doc, list, nova, thing);
         }
         if let Some(Wants(i)) = doc.state::<Wants>(list).copied() {
             to_row(doc, list, i);
         }
     }
-    let has = doc.focused().and_then(|it| doc.closest(doc.closest(it, ".goes")?, ".dock"));
-    let down = y > 0.5 || has == Some(dock);
-    if !types && !turns && went != down {
+    // Back at the top there are only the few again. Who has the keys on one of the others is not there yet.
+    stands.goes &= y <= 0.5 && went;
+    let has = doc.focused().is_some_and(|it| doc.closest(it, ".further").is_some());
+    if went && !types && !turns && !stands.goes && y <= 0.5 && !has {
+        soon(doc, move |n| _ = n.my::<Down>().0.remove(&thing));
+    }
+}
+
+/// All of them were asked for: the box goes up to its edge and they stand under it. Who pressed a key goes on in them, and
+/// who pressed with the pointer can write at once.
+fn shows_all(doc: &mut Document, dock: NodeId, under: NodeId, thing: ThingId, to: f32) {
+    let by_key = doc.has_class(doc.root(), "by-key");
+    doc.rect(dock);
+    let how = if by_key || crate::pace::at_once(doc) { ScrollBehavior::Instant } else { ScrollBehavior::Smooth };
+    doc.scroll_to(dock, 0.0, to, how);
+    match drawn_in(doc, under, ".further:not(.bye) .further-rows").filter(|list| by_key && doc.items_len(*list) > 0) {
+        Some(list) => doc.set_state(list, Wants(0)),
+        None => _ = focus(doc, &box_id(thing)),
+    }
+}
+
+/// The first under the box of what has more rows or fewer, as it was found after the last drawing.
+struct First(Option<NodeId>);
+
+/// Who pulls an edge asks for it in every picture, so it is looked for only when something was drawn or when it went.
+fn first(doc: &mut Document, under: NodeId) -> Option<NodeId> {
+    let others = doc.children(under).first().copied()?;
+    if let Some(&First(it)) = doc.state::<First>(others)
+        && it.is_none_or(|it| doc.is_attached(it))
+    {
+        return it;
+    }
+    let it = drawn_in(doc, others, ":is(.now-on, .lasts, .all-sessions)");
+    doc.set_state(others, First(it));
+    it
+}
+
+/// Only as many stand under the box as there is room for. While the pointer is on them nothing changes under it.
+fn fits(doc: &mut Document, dock: NodeId, under: NodeId, nova: &Nova, thing: ThingId) {
+    let Some(first) = first(doc, under).filter(|_| !going::is_held(nova, thing)) else { return };
+    let (page, first) = (doc.rect(dock).raw(), doc.rect(first).raw().y);
+    let free = (page.y + page.h - first) / nova.larger() - FADES;
+    let (busy, d) = (going::sessions(nova), &nova.desk);
+    let others = d.threads().iter().filter(|it| !busy.contains(it)).count();
+    let (now, columns) = going::many(nova, thing);
+    let saved = d.kept_bundles().len();
+    let wanted = Wanted { now, columns, others: others + d.settled().len(), lately: others.min(LATELY), saved };
+    let it = wanted.in_room(free);
+    if nova.see::<Fits>().0.get(&thing) != Some(&it) {
         soon(doc, move |n| {
-            let all = &mut n.my::<Down>().0;
-            if down {
-                all.insert(thing)
-            } else {
-                all.remove(&thing)
-            };
+            let all = n.my::<Fits>();
+            all.0.insert(thing, it);
+            all.1 = Some(it);
         });
     }
 }
@@ -458,7 +631,7 @@ pub fn fit(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, stands
 pub fn enters(doc: &mut Document, field: NodeId) -> bool {
     let (Some(paper), Some(page)) = (doc.closest(field, ".box"), doc.closest(field, ".dock")) else { return false };
     let low = doc.rect(paper).raw();
-    let all = doc.query_all_in(page, ".goes").unwrap_or_default();
+    let all = doc.query_all_in(page, ".goes, .all-sessions").unwrap_or_default();
     let first = all.into_iter().find(|it| doc.rect(*it).raw().y >= low.y + low.h);
     first.map(|it| rove::goes(doc, it)).is_some()
 }
@@ -544,7 +717,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, way: &Way, k
     let project = projects::chosen(&paper).unwrap_or("");
     let (icon, first, second) = match way {
         Way::Page(hit) => return pages::offer(doc, at, nova, thing, hit, meant, key),
-        Way::Talk(id) => return last(doc, at, nova, *id, meant, key),
+        Way::Talk(id) => return last(doc, at, nova, thing, *id, meant, key),
         Way::Ask if paper.model.is_empty() => (Icon::MessageSquare, "Ask an agent".into(), project.into()),
         Way::Ask => (Icon::MessageSquare, format!("Ask {}", paper.model), project.into()),
         Way::Run(command) => (Icon::Terminal, format!("Run {command}"), String::from("in a terminal")),
@@ -569,7 +742,8 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, way: &Way, k
 }
 
 /// A session: what it is called, what it waits for or where it is, and when it was last heard of, or the key that brings it.
-fn last(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, meant: bool, key: &str) -> NodeId {
+/// It comes into the new tab where it stands when that is the half of a split.
+fn last(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId, id: ThingId, meant: bool, key: &str) -> NodeId {
     let Some(it) = nova.desk.entry(id) else { return at };
     let waits = nova.desk.waits_for(id);
     let project = if it.project == words::NO_PROJECT { "" } else { it.project };
@@ -583,7 +757,7 @@ fn last(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, meant: bool, k
         picture,
         [it.name, second],
         end,
-        opens(move |n| n.act_then_type(|d| d.visit(View::Thing(id)))),
+        opens(move |n| n.act_then_type(|d| d.finds_into(new, id))),
     )
 }
 
@@ -608,8 +782,8 @@ fn walks(doc: &mut Document, ev: &mut Event, thing: ThingId) {
     {
         return to_row(doc, list, to);
     }
-    let all = doc.query_all_in(ev.current, ".goes").unwrap_or_default();
-    let now = doc.closest(ev.target, ".goes").and_then(|it| all.iter().position(|node| *node == it));
+    let all = doc.query_all_in(ev.current, ".goes, .all-sessions").unwrap_or_default();
+    let now = doc.closest(ev.target, ".goes, .all-sessions").and_then(|it| all.iter().position(|node| *node == it));
     let to = if down { Some(now.map_or(0, |now| now + 1)) } else { now.and_then(|now| now.checked_sub(1)) };
     match to.map(|to| all.get(to).copied()) {
         // It goes into the long list at its near end, also when that is far out of sight.

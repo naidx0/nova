@@ -22,6 +22,9 @@ use crate::start::Icon;
 
 pub const SHEET: Sheet = sheet!("terminal.css");
 
+/// Its line was away for too long.
+const LOST: &str = "What you typed did not go there";
+
 pub fn find_id(thing: ThingId) -> String {
     format!("find-{thing}")
 }
@@ -135,11 +138,14 @@ impl Area for Terminal {
         });
         let ended = pane.and_then(|pane| pane.ended()).map(|words| format!("{words} Enter starts a new one."));
         let before = pane.map(|pane| &pane.before).filter(|words| !words.is_empty()).zip(at);
+        let lacks = pane.and_then(|pane| pane.lacks.as_deref());
+        let lacks = if pane.is_some_and(|pane| pane.copy.lost()) { Some(LOST) } else { lacks };
         let thing = self.thing;
         ui!(retain doc, self.over =>
             <div class="term-lies">
                 if let Some((words, [x, y])) = before { <span class="term-before" style={format!("left: {x}px; top: {y}px")}>{words}</span> }
                 if let Some(thumb) = thumb { <div class="term-thumb" style={thumb}></div> }
+                if let Some(lacks) = lacks { <p class="glass term-lacks" role="status">{lacks}</p> }
                 if let Some((words, count)) = &find {
                     <div class="glass term-find" role="search" on:pointerdown={|_: &mut Document, ev: &mut Event| ev.stop()}>
                         <input id={find_id(thing)} placeholder="Find" aria-label="Find in this terminal" value={words.clone()}

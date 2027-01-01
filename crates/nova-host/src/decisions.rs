@@ -22,7 +22,7 @@ mod trouble;
 use crate::{
     Host, acts, copies, foreign, goals, lock, loops, memory, plans, routines, tools::refuse, turn::Order, words::GO_ON,
 };
-pub use clash::{both, keeps, keeps_at, knows, over, stay};
+pub use clash::{back, both, keeps, keeps_at, knows, over, stay};
 pub use github::GitHub;
 pub use mail::{Mailbox, offers_mail};
 use nova_model::{
@@ -69,7 +69,8 @@ pub struct Control {
     pub sources: Mutex<Vec<Arc<dyn Source>>>,
     /// Changes when it is worth looking outside now.
     looks: looks::Sender<u64>,
-    /// How often a service was connected or tried again, by its name: whoever did that waits for what it brings.
+    /// How often a service was connected or tried again, or said that something is new, by its name: whoever did that waits
+    /// for what it brings.
     tried: looks::Sender<HashMap<&'static str, u64>>,
     /// When rules were read for something, lately.
     sorted: Mutex<Vec<Ms>>,
@@ -80,6 +81,11 @@ pub struct Control {
 impl Control {
     pub fn look_again(&self) {
         self.looks.send_modify(|n| *n += 1);
+    }
+
+    /// Changes when somebody wants to see what is there now, or a window comes.
+    pub fn looks(&self) -> looks::Receiver<u64> {
+        self.looks.subscribe()
     }
 
     pub fn was_tried(&self, name: &'static str) {

@@ -7,7 +7,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use nova_model::files;
+use nova_model::{far_page, files};
 use serde_json::Value;
 
 #[cfg(target_os = "macos")]
@@ -22,8 +22,8 @@ use crate::rests::{self, Free, Memory, Slept};
 use crate::signs::Signing;
 use crate::starts::{self, How};
 use crate::{
-    Answer, Ask, Download, End, Holder, News, OUT_OF_SIGHT, PageId, Place, Profile, SMALL_OUT_OF_SIGHT, Stands, Start,
-    Told, Turn, Uuid, program,
+    Answer, Ask, Download, End, Holder, Lacks, News, OUT_OF_SIGHT, PageId, Part, Place, Profile, SMALL_OUT_OF_SIGHT,
+    Stands, Start, Told, Turn, Uuid, Want, parts, program,
 };
 
 pub type Done = Box<dyn FnOnce(Answer)>;
@@ -41,8 +41,23 @@ const REST_IN_FRONT: Duration = Duration::from_secs(30);
 const LONG_REST: Duration = Duration::from_secs(300);
 /// The same while the computer has memory to spare. What they weigh together has its own limit.
 const LONG_REST_WITH_ROOM: Duration = Duration::from_secs(1_800);
-/// A page that was given a file may send it for this long.
-const SENDS: Duration = Duration::from_secs(3_600);
+/// A page that was given a file may send it for so many times as long as one of the bar stays loaded: an hour.
+const SENDS: u32 = 2;
+/// Without a connection nobody asks again before this whether there is one.
+const ASKS_WHETHER_ONLINE: Duration = Duration::from_secs(300);
+/// Whether a document is a paper: what was written into its fields, and where one was in it, nobody can ask it.
+pub const IS_PAPER: &str = "(document.contentType === 'application/pdf' || [...document.querySelectorAll('embed, object')].some((it) => it.type === 'application/pdf'))";
+/// Behind the picture of what it was a page hears no press. So long that lasts at most, from when somebody came back to it.
+const BEHIND: Duration = Duration::from_secs(10);
+/// So long the last picture of a page may take.
+pub const DRAWS: Duration = Duration::from_secs(5);
+/// So long a page has to say whether it lets go of its document. One that says nothing until then stays.
+const ANSWERS: Duration = Duration::from_secs(1);
+/// After this the engine may have answered for it: WebKit after 50 ms (`tryCloseTimeoutDelay`), Chromium after 500
+/// (`kUnloadTimeout`).
+const SILENT: Duration = Duration::from_millis(if cfg!(target_os = "macos") { 45 } else { 450 });
+/// One that hangs never wakes, and stays.
+const WAKES: Duration = Duration::from_secs(10);
 /// So many may sleep lightly, with everything still in memory. The rest are put away, the longest asleep first.
 const LIGHT: usize = 5;
 /// The same while the computer has memory to spare.
@@ -96,7 +111,6 @@ pub enum Timer {
     #[cfg(target_os = "macos")]
     Cancelled,
     /// Whether a site keeps something of the person that would go with the engine. Of no page.
-    #[cfg(target_os = "macos")]
     Kept,
     /// The program of the page that is kept ready.
     #[cfg(target_os = "macos")]
@@ -109,9 +123,16 @@ pub enum Timer {
     Seen,
     #[cfg(windows)]
     Ends,
+    /// The person left it, and it is still drawn for the last picture.
+    #[cfg(windows)]
+    Left,
+    /// It may leave its document, so its program ends now, or it may not and sleeps on.
+    Gone,
     /// Whether it is loaded, and the engine did not say so.
     #[cfg(windows)]
     There,
+    /// A document came back, and its words take too long to go on showing what it looked like.
+    Drawn,
     /// Whether it is still to be put away.
     Away,
 }
@@ -122,6 +143,8 @@ thread_local! {
     static ALL: RefCell<Vec<Weak<Page>>> = const { RefCell::new(vec![]) };
     /// When the last tab of the person was put away.
     static WENT: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// When a page said last that the computer has no connection.
+    static OFFLINE: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 /// The window that a page is in.
@@ -138,8 +161,29 @@ impl In {
     }
 }
 
+/// Stands for none among the pages.
+pub const NOBODY: PageId = PageId(0);
+
+/// Whether a page in any window can renew what its site keeps for the person. The engine gives no way to write one only if it
+/// is still the same, and a site that gets an old one back signs the person out. So nothing is written while this is true.
+pub fn any_renews() -> bool {
+    all_pages().iter().any(|page| page.renews())
+}
+
+thread_local!(static VIEWS: Cell<u64> = const { Cell::new(0) });
+
+/// So many views that could renew one have gone by now. A page can open and close again while the engine is asked, and then
+/// what the engine said is older than what its site gave since.
+pub fn views_gone() -> u64 {
+    VIEWS.get()
+}
+
+pub fn a_view_goes() {
+    VIEWS.set(VIEWS.get() + 1);
+}
+
 /// All pages of all windows.
-fn all_pages() -> Vec<Rc<Page>> {
+pub fn all_pages() -> Vec<Rc<Page>> {
     ALL.with_borrow_mut(|all| {
         all.retain(|page| page.strong_count() > 0);
         all.iter()
@@ -253,6 +297,13 @@ impl Pages {
             if page.placed() || place.is_some() {
                 page.is_used();
             }
+            if place.is_some() {
+                page.left_at.take();
+            }
+            // One that comes back lies behind it until it has drawn itself.
+            if place.is_some_and(|it| !it.small) && !page.away.get() && !page.draws_again.get() {
+                page.last.take();
+            }
             page.place(place);
             if first && !sat && page.placed() {
                 page.focus();
@@ -263,6 +314,17 @@ impl Pages {
     /// Who says how much memory the computer has, instead of the system.
     pub fn has_memory(&self, says: fn() -> Memory) {
         self.0.memory.set(says);
+    }
+
+    /// How long a tab of the person stays loaded out of sight, for the tests and for what measures.
+    pub fn away_after(&self, time: Duration) {
+        self.0.alone.set(time);
+    }
+
+    /// Whether its program was let go, for the tests.
+    #[cfg(debug_assertions)]
+    pub fn is_away(&self, id: PageId) -> bool {
+        self.0.page(id).is_some_and(|page| page.away.get())
     }
 
     /// How this page stands in the window and in which tab, which decides for how long it stays loaded.
@@ -355,6 +417,10 @@ impl Pages {
                 page.lets_go();
             }
             page.is_sent();
+            if page.address.borrow().as_deref() != Some(address) {
+                page.goes_elsewhere();
+            }
+            page.waits_anew();
             page.go(address);
         });
         self.0.stuck(id, went);
@@ -374,16 +440,23 @@ impl Pages {
     }
 
     pub fn back(&self, id: PageId) {
-        self.with(id, |page| page.step(-1));
+        self.with(id, |page| {
+            page.goes_elsewhere();
+            page.step(-1);
+        });
     }
 
     pub fn forward(&self, id: PageId) {
-        self.with(id, |page| page.step(1));
+        self.with(id, |page| {
+            page.goes_elsewhere();
+            page.step(1);
+        });
     }
 
     pub fn reload(&self, id: PageId) {
         self.with(id, |page| {
             page.is_sent();
+            page.waits_anew();
             if page.hung.get() { page.lets_go() } else { page.reload() }
         });
     }
@@ -392,6 +465,7 @@ impl Pages {
     pub fn afresh(&self, id: PageId) {
         self.with(id, |page| {
             page.is_sent();
+            page.waits_anew();
             page.afresh();
         });
     }
@@ -483,6 +557,30 @@ impl Pages {
         }
     }
 
+    /// What one saw of it last, as JPEG, while it is put away and until it has drawn itself again. In memory only: mail can
+    /// stand there.
+    pub fn last(&self, id: PageId) -> Option<Vec<u8>> {
+        let page = self.0.page(id)?;
+        if page.away.get() {
+            return page.last_of_here(Clone::clone);
+        }
+        // Its address may change on the way.
+        page.last.borrow().as_ref().filter(|_| page.draws_again.get()).map(|it| it.1.clone())
+    }
+
+    /// Whether the window shows that picture over the page. It could not read it, or has no room for it: then nothing lies over
+    /// the page, and it takes each press.
+    pub fn shows_last(&self, id: PageId, on: bool) {
+        self.with(id, |page| page.behind.set(on));
+    }
+
+    /// How many of those pictures there are, and their bytes.
+    pub fn lasts(&self) -> (usize, usize) {
+        let pages = self.0.pages.borrow();
+        let bytes: Vec<_> = pages.iter().filter_map(|page| page.last.borrow().as_ref().map(|it| it.1.len())).collect();
+        (bytes.len(), bytes.iter().sum())
+    }
+
     /// What shows of the page now, as JPEG: quick, for the moment that something lies over it.
     pub fn still(&self, id: PageId, done: impl FnOnce(Option<Vec<u8>>) + 'static) {
         let (says, fails) = either(done);
@@ -565,6 +663,14 @@ impl Pages {
         self.with(id, |page| self.0.hold(page, Holder::Person));
     }
 
+    /// A run of a routine opened it, and nobody sits there. So already its first address goes nowhere on where something is done.
+    pub fn only_reads(&self, id: PageId) {
+        self.with(id, |page| {
+            page.shared.note(|board| board.nobody = Some(crate::Alone::default()));
+            page.watches();
+        });
+    }
+
     /// The person is done: agents may go on.
     pub fn give_back(&self, id: PageId) {
         self.with(id, |page| self.0.hold(page, Holder::Nobody));
@@ -598,6 +704,7 @@ impl Pages {
                 now: None,
                 pictures: Vec::new(),
                 seen: None,
+                left: None,
                 sign_in: None,
                 read: Vec::new(),
             });
@@ -618,11 +725,9 @@ impl Pages {
         self.with(id, |page| self.0.finish(page, End::Cut));
     }
 
-    /// Before the window goes.
-    pub(super) fn close_all(&self) {
-        let pages = self.0.pages.borrow().clone();
-        pages.iter().for_each(|page| page.closed.set(true));
-        pages.iter().for_each(|page| self.close(page.id));
+    /// What a page that lies on another computer wanted: `News::Wants`. One that is not waiting for it any more says nothing.
+    pub fn brings(&self, id: PageId, no: u64, got: Result<Part, Lacks>) {
+        self.with(id, |page| page.far_gives(no, got));
     }
 
     /// None when there is no such page, or the engine would not.
@@ -633,6 +738,13 @@ impl Pages {
 }
 
 impl Inner {
+    /// Before the window goes.
+    pub(super) fn close_all(self: &Rc<Self>) {
+        let pages = self.pages.borrow().clone();
+        pages.iter().for_each(|page| page.closed.set(true));
+        pages.iter().for_each(|page| _ = safely(|| self.close(page.id)));
+    }
+
     /// The person hears that a page did not go where they sent it.
     fn stuck(&self, id: PageId, went: Option<()>) {
         if let Some(page) = self.page(id).filter(|_| went.is_none()) {
@@ -663,7 +775,8 @@ impl Inner {
         let new = self.add(page.profile, None);
         new.as_person.set(page.as_person.get());
         new.theirs.set(page.theirs.get());
-        new.shared.note(|board| board.paced = new.as_person.get());
+        let nobody = page.shared.board().nobody.clone();
+        new.shared.note(|board| (board.paced, board.nobody) = (new.as_person.get(), nobody));
         new.by.set(page.by.get());
         new.person.set(page.person.get());
         new.opener_is.set(Some(page.id));
@@ -679,7 +792,10 @@ impl Inner {
     }
 
     pub fn hold(self: &Rc<Self>, page: &Rc<Page>, holder: Holder) {
-        let before = page.shared.note(|board| std::mem::replace(&mut board.holder, holder));
+        let before = page.shared.note(|board| {
+            board.nobody = None;
+            std::mem::replace(&mut board.holder, holder)
+        });
         if holder == Holder::Person {
             self.finish(page, End::Taken);
             if before != holder {
@@ -689,6 +805,9 @@ impl Inner {
         } else if holder == Holder::Nobody {
             self.finish(page, End::Cut);
             self.gives_back(page);
+        } else {
+            // From here on it stands where the agent leads it.
+            page.left_at.take();
         }
         if before != holder {
             self.held(page, holder);
@@ -697,13 +816,14 @@ impl Inner {
         }
     }
 
-    pub fn ask(self: &Rc<Self>, id: PageId, ask: Ask, done: Done, accepted: &mut Option<u64>) {
+    pub fn ask(self: &Rc<Self>, id: PageId, mut ask: Ask, done: Done, accepted: &mut Option<u64>) {
         let refuse = |end, words: &str| Answer {
             end,
             text: words.into(),
             now: None,
             pictures: Vec::new(),
             seen: None,
+            left: None,
             sign_in: None,
             read: Vec::new(),
         };
@@ -720,6 +840,7 @@ impl Inner {
             return done(refuse(End::Failed, "A program is still running on this page."));
         }
         page.by.set(Some(ask.by));
+        let looks = matches!(ask.want, Want::Look { .. });
         if self.makes(&page.at()) {
             return done(refuse(End::Maker, crate::signs::MAKER_IS_THEIRS));
         }
@@ -728,7 +849,22 @@ impl Inner {
         }
         let run = self.runs.get();
         self.runs.set(run + 1);
-        let fresh = page.shared.note(|board| board.begin(run, Holder::Agent(ask.by)));
+        page.only_read.set(Some(looks && page.only_read.get() != Some(false)));
+        if let Some(alone) = ask.alone.as_mut() {
+            alone.only.as_mut().unwrap_or(&mut alone.then).extend(self.sites.borrow().open_to(page.who()));
+        }
+        let fresh = page.shared.note(|board| {
+            // It was held back from an address while no program ran, so this one ends with that.
+            let left = board.left.take().filter(|_| ask.alone.is_some());
+            let fresh = board.begin(run, Holder::Agent(ask.by));
+            board.nobody.clone_from(&ask.alone);
+            board.cut = left.is_some().then_some(End::Left);
+            board.left = left;
+            fresh
+        });
+        if ask.alone.is_some() {
+            page.watches();
+        }
         *page.asked.borrow_mut() = Some((run, done));
         *accepted = Some(run);
         // Of no site: nobody can say what of the person stands there, so its agent begins as itself.
@@ -861,7 +997,7 @@ impl Inner {
             self.window_has_keyboard();
         }
         if !self.leaves(&page) {
-            [Timer::Rest, Timer::LongRest, Timer::Away, Timer::Taken, Timer::Fetched, Timer::Whole]
+            [Timer::Rest, Timer::LongRest, Timer::Gone, Timer::Away, Timer::Taken, Timer::Fetched, Timer::Whole]
                 .into_iter()
                 .for_each(|what| self.stop_timer(id, what));
             self.pages.borrow_mut().retain(|p| p.id != id);
@@ -877,13 +1013,19 @@ impl Inner {
 
     /// The tab of the person that goes next, of those in all windows, for they share one memory. And how long it still waits.
     fn next(&self) -> Option<(Rc<Page>, Duration)> {
+        // Who sits in an aeroplane reads what they opened before.
+        if OFFLINE.get().is_some_and(|at| at.elapsed() < ASKS_WHETHER_ONLINE) {
+            return None;
+        }
         let all = all_pages();
         let programs: Vec<_> = all.iter().filter_map(|page| page.program()).collect();
         let mut tabs = all;
-        tabs.retain(|page| page.is_persons() && page.may_be_put_away());
+        // Also those that are awake: they are among the ones used last.
+        tabs.retain(|page| page.is_persons() && page.loads_again() && !page.closed.get() && !page.away.get());
         let (memory, now) = ((self.memory.get())(), Instant::now());
         let stand: Vec<_> = tabs.iter().map(|page| page.stands(&programs, now)).collect();
-        rests::goes(&stand, memory, now).map(|at| (tabs.swap_remove(at), rests::waits(memory, WENT.get())))
+        rests::goes(&stand, memory, self.alone.get(), now)
+            .map(|at| (tabs.swap_remove(at), rests::waits(memory, WENT.get())))
     }
 
     /// Nothing goes at once: this can come from the engine's own answer to that page.
@@ -906,9 +1048,11 @@ impl Inner {
     pub fn slept(&self) {
         self.one_goes();
         let its = |page: &&Rc<Page>| !page.is_persons() && page.may_be_put_away();
-        let mut light: Vec<_> = self.pages.borrow().iter().filter(its).cloned().collect();
+        let of_agents: Vec<_> = self.pages.borrow().iter().filter(its).cloned().collect();
+        // Its agent has the words, and comes back to few of them: waiting for one is a second, and keeping one is 50 to 200 MB.
+        let (read, mut light): (Vec<_>, Vec<_>) = of_agents.into_iter().partition(|page| page.was_only_read());
+        read.iter().for_each(puts_away);
         let memory = (self.memory.get())();
-        // Those of agents.
         light.sort_by_key(|p| p.asleep.get());
         let room = memory.free == Free::Enough;
         let (most, heavy) = if room { (LIGHT_WITH_ROOM, WEIGH_WITH_ROOM) } else { (LIGHT, WEIGH) };
@@ -940,10 +1084,8 @@ impl Inner {
 
     fn rings(self: &Rc<Self>, id: PageId, what: Timer) {
         self.stop_timer(id, what);
-        #[cfg(target_os = "macos")]
         if what == Timer::Kept {
-            self.makes_last();
-            return;
+            return self.makes_last();
         }
         let Some(page) = self.page(id) else { return };
         match what {
@@ -969,7 +1111,6 @@ impl Inner {
             Timer::Whose => page.said_whose(),
             #[cfg(target_os = "macos")]
             Timer::Cancelled => page.did_not_come(),
-            #[cfg(target_os = "macos")]
             Timer::Kept => {}
             // The engine starts it with the first question. An empty address would stay behind as a way back.
             #[cfg(target_os = "macos")]
@@ -980,6 +1121,12 @@ impl Inner {
             Timer::Seen => page.rang(),
             #[cfg(windows)]
             Timer::Ends => page.ends(),
+            #[cfg(windows)]
+            Timer::Left => page.goes_out_of_sight(),
+            Timer::Gone => page.has_answered(),
+            // Until its server answers there is nothing else to see.
+            Timer::Drawn if page.there.get() && page.shared.board().trouble.is_none() => page.has_drawn(),
+            Timer::Drawn => {}
             #[cfg(windows)]
             Timer::There => page.asks_whether_there(),
             Timer::Away if page.is_persons() && !page.left.take() => self.goes_if_next(&page),
@@ -1006,6 +1153,8 @@ pub struct Page {
     pub person: Cell<bool>,
     /// When an agent began or ended something there last.
     worked: Cell<Option<Instant>>,
+    /// Its agent looked at it and did nothing there. None: it did not even look.
+    only_read: Cell<Option<bool>>,
     /// It was told to go on with the other sign-ins, so what loads now does not count.
     pub moving: Cell<bool>,
     /// It goes back, and where it was is not to be gone back to.
@@ -1033,8 +1182,22 @@ pub struct Page {
     /// Something was typed into this document, or into the one that sent it. Loading it again would lose that, or
     /// send it twice.
     pub typed: Cell<(bool, bool)>,
+    /// Its engine is asked whether it lets go of its document, and has not answered yet. A site can ask back, for something that nobody typed: a
+    /// drawing that is not saved.
+    pub asks_to_go: Cell<bool>,
+    asked_at: Cell<Option<Instant>>,
+    /// It asked back or said nothing, so it stays until somebody was there again.
+    pub holds_on: Cell<bool>,
+    /// Something was typed into a frame of it.
+    pub typed_inside: Cell<bool>,
     /// When this document was given a file last, by hand or by an agent.
     given: Cell<Option<Instant>>,
+    /// Somebody pressed or typed in it, and that led to no other page.
+    did: Cell<bool>,
+    /// It came as the answer to something that was sent. Its address alone brings another one, or sends that twice.
+    answer: Cell<bool>,
+    /// See `IS_PAPER`, also of a part of it.
+    pub paper: Cell<bool>,
     glanced: Cell<Option<Instant>>,
     /// Its view is gone while it sleeps.
     pub away: Cell<bool>,
@@ -1047,9 +1210,37 @@ pub struct Page {
     pub from: RefCell<HashMap<PathBuf, String>>,
     /// The addresses it came by that its view does not know, or not any more, the last one first to go back to.
     pub older: RefCell<Vec<String>>,
+    /// What one saw of it last, and at which address.
+    last: RefCell<Option<(String, Vec<u8>, Instant)>>,
+    /// How often that was asked for.
+    #[cfg(windows)]
+    looks: Cell<u32>,
+    /// Whether that was asked for since it woke.
+    #[cfg(target_os = "macos")]
+    looked: Cell<bool>,
+    /// How large it was when the person had it in the window last, wide and high.
+    #[cfg(target_os = "macos")]
+    pub sat: Cell<Option<(f64, f64)>>,
+    /// It loads again after it was put away, and has not drawn itself yet.
+    draws_again: Cell<bool>,
+    /// The window says that it shows what it looked like for so long.
+    behind: Cell<bool>,
+    /// When somebody came back to it, and whether its document is there since then.
+    came: Cell<Option<Instant>>,
+    there: Cell<bool>,
+    /// Where the person stood on it when they left, while it was as wide as they had it. Out of sight its lines run otherwise.
+    left_at: RefCell<Option<Value>>,
+    /// Where one stood on it, in the words of Nova's corner.
+    pub stood: Cell<Option<Value>>,
     /// What the site keeps for as long as this page lives, while the page may be put away.
     pub storage: RefCell<Option<Value>>,
+    /// The same, on its way back to the first document after it was put away.
+    giving: RefCell<Option<Value>>,
+    /// How often all of that was let go of. An answer that was asked for before that is none any more.
+    pub let_go: Cell<u32>,
     profile_epoch: Cell<u64>,
+    /// Its view has a store of its own, and nothing of the person: see `shut`.
+    pub apart: Cell<bool>,
     own: Own,
 }
 
@@ -1074,6 +1265,7 @@ impl Page {
             by: Default::default(),
             person: Default::default(),
             worked: Default::default(),
+            only_read: Default::default(),
             moving: Default::default(),
             steps_back: Default::default(),
             signing: Default::default(),
@@ -1090,7 +1282,14 @@ impl Page {
             tab: Default::default(),
             aside: Default::default(),
             typed: Default::default(),
+            asks_to_go: Default::default(),
+            asked_at: Default::default(),
+            holds_on: Default::default(),
+            typed_inside: Default::default(),
             given: Default::default(),
+            did: Default::default(),
+            answer: Default::default(),
+            paper: Default::default(),
             glanced: Default::default(),
             away: Default::default(),
             deaths: Default::default(),
@@ -1098,8 +1297,24 @@ impl Page {
             loads: Default::default(),
             from: Default::default(),
             older: Default::default(),
+            last: Default::default(),
+            #[cfg(windows)]
+            looks: Default::default(),
+            #[cfg(target_os = "macos")]
+            looked: Default::default(),
+            #[cfg(target_os = "macos")]
+            sat: Default::default(),
+            draws_again: Default::default(),
+            behind: Default::default(),
+            came: Default::default(),
+            there: Default::default(),
+            left_at: Default::default(),
+            stood: Default::default(),
             storage: Default::default(),
+            giving: Default::default(),
+            let_go: Default::default(),
             profile_epoch: Cell::new(0),
+            apart: Default::default(),
             own: Own::default(),
         }
     }
@@ -1116,8 +1331,18 @@ impl Page {
             }
             _ => {}
         }
+        // The window takes the picture away for these, for there is something to press.
+        if let News::Died { .. } | News::Asks(Some(_)) | News::Wishes(Some(_)) | News::Hangs(true) = &news {
+            self.draws_again.set(false);
+            self.behind.set(false);
+        }
+        // It became a download, or something else loads instead. With a trouble its picture stays under the line that says so.
+        let nothing = news == News::Loaded { ok: false } && self.shared.board().trouble.is_none();
         if let Some(inner) = self.up.upgrade() {
             inner.tell(self.id, news);
+        }
+        if nothing {
+            self.has_drawn();
         }
     }
 
@@ -1143,10 +1368,16 @@ impl Page {
     pub fn at_hand(&self) -> bool {
         self.busy()
             || self.lent()
+                && !self.was_only_read()
                 && self
                     .up
                     .upgrade()
                     .is_some_and(|inner| inner.of_one(self).iter().take(AT_HAND).any(|it| it.id == self.id))
+    }
+
+    /// All that its agent wanted of it are its words, and those it has. It is let go as soon as it sleeps.
+    fn was_only_read(&self) -> bool {
+        self.only_read.get() == Some(true) && !self.used_by_hand.get().1
     }
 
     /// Its view goes. The page itself stays and can start again.
@@ -1186,8 +1417,15 @@ impl Page {
             board.clean(&address)
         });
         // Windows has no word for an address as long as that of a small page. It goes nowhere else, so it stays one.
+        let before = self.address.borrow().clone();
         let known = address.is_empty() && self.is_small()
             || self.address.replace(Some(address.clone())).as_ref() == Some(&address);
+        // Many a site goes from page to page in one document. What was done on the one before went with it.
+        let page_of = |it: &str| it.split('#').next().map(str::to_owned);
+        if before.as_deref().and_then(page_of) != page_of(&address) {
+            self.did.set(false);
+            self.left_at.take();
+        }
         self.shuts_the_maker();
         // The engine of a Mac says it also when it is the same one.
         if cfg!(windows) || !known || self.shared.board().loading {
@@ -1231,7 +1469,8 @@ impl Page {
 
     /// The window opens a web link of the person's. A page of an agent keeps its own profile and opener.
     pub fn link(&self, address: &str, front: bool) -> bool {
-        if self.profile != Profile::Mine || !(address.starts_with("http://") || address.starts_with("https://")) {
+        let web = ["http://", "https://"].iter().any(|it| address.starts_with(it)) || far_page::is(address);
+        if self.profile != Profile::Mine || !web {
             return false;
         }
         self.tell(News::Link { address: address.into(), front });
@@ -1331,7 +1570,16 @@ impl Page {
             std::thread::sleep(Duration::from_millis(20));
         }
         // Where nobody can say whether it is there, it is not taken for gone: that would delete it.
-        (!matches!(part.try_exists(), Ok(false))).then(|| part.into())
+        if parts::is_gone(part) {
+            return None;
+        }
+        self.up.upgrade().into_iter().for_each(|inner| inner.parts.keeps(part));
+        Some(part.into())
+    }
+
+    /// Where it comes down until it is whole.
+    pub fn part(&self, file: &Path, kind: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+        Some(self.up.upgrade()?.parts.part(file, kind))
     }
 
     /// It is not in the list any more when the engine says that it ended, so nobody hears of it.
@@ -1345,6 +1593,7 @@ impl Page {
     // What a page would lose when it is put away.
 
     /// The address before the first one that its view knows.
+    #[cfg(target_os = "macos")]
     pub fn goes_older(&self) -> Option<String> {
         let address = self.older.borrow_mut().pop()?;
         self.steps_back.set(true);
@@ -1359,44 +1608,229 @@ impl Page {
 
     pub fn changed_profile(&self) {
         self.profile_epoch.set(self.profile_epoch.get() + 1);
-        self.storage.take();
-        #[cfg(target_os = "macos")]
-        self.state.take();
+        self.lets_go_of_what_it_kept();
         #[cfg(windows)]
         self.forget_position();
     }
 
+    /// Nothing that Nova kept of it for its way back is its own any more.
+    pub fn lets_go_of_what_it_kept(&self) {
+        self.let_go.set(self.let_go.get() + 1);
+        self.storage.take();
+        self.stood.take();
+        self.left_at.take();
+        self.last.take();
+        #[cfg(target_os = "macos")]
+        self.state.take();
+        self.gave_back();
+        self.has_drawn();
+    }
+
     /// `found`: `origin` and `all`, as the page has them.
     pub fn keeps(&self, found: Value) {
+        if self.giving.borrow().is_some() {
+            // It never came back, so what it had before is still what counts.
+            return;
+        }
         let any = found["all"].as_object().is_some_and(|all| !all.is_empty());
         *self.storage.borrow_mut() = any.then_some(found);
     }
 
-    /// The script that gives it back to the site, once.
+    /// The script that gives it back to the site. It goes when the first document has it: from then on what stands there is the
+    /// site's alone, also when that is nothing.
     pub fn storage_back(&self) -> Option<String> {
         let kept = self.storage.take()?;
+        *self.giving.borrow_mut() = Some(kept.clone());
         Some(format!(
             "(({{ origin, all }}) => {{ if (origin === location.origin && !sessionStorage.length) \
              for (const [k, v] of Object.entries(all)) sessionStorage.setItem(k, v) }})({kept})"
         ))
     }
 
+    /// What the person saw of it is worth keeping: it can be put away and come back.
+    #[cfg(windows)]
+    pub fn has_last_look(&self) -> bool {
+        self.is_persons() && !self.lent() && !self.closed.get() && self.loads_again() && !self.draws_again.get()
+    }
+
+    /// The person leaves it, and what they saw is kept. Now, while it is drawn: later the engine draws it only when it is shown
+    /// again, and the site hears that and takes it for somebody who looks.
+    #[cfg(windows)]
+    pub fn looks_once_more(self: &Rc<Self>) {
+        let (page, at, kept) = (self.same_profile(), self.address.borrow().clone(), self.let_go.get());
+        let turn = self.looks.get() + 1;
+        self.looks.set(turn);
+        // One that came back and left again meanwhile has another on its way.
+        let page = move || page().filter(|page| page.looks.get() == turn && !page.placed());
+        self.corner("nova.place()", move |place| {
+            let Some(it) = page() else { return };
+            it.leaves_at(kept, place);
+            it.last_look(Box::new(move |picture| {
+                if let Some(page) = page() {
+                    page.looked_like(at.zip(picture).filter(|_| page.let_go.get() == kept));
+                    page.goes_out_of_sight();
+                }
+            }));
+        });
+    }
+
+    /// The last thing before it ends, once: what one saw of it, for when it comes back. Its picture goes through the thread that
+    /// draws the window, so not each time that somebody goes to another tab. Nothing is shown for that, so the site hears nothing.
+    /// True: it ends when that is there, or when it takes too long.
+    #[cfg(target_os = "macos")]
+    fn looks_once_more(self: &Rc<Self>) -> bool {
+        if !self.is_persons() || !self.may_be_put_away() || self.draws_again.get() || self.looked.replace(true) {
+            return false;
+        }
+        self.answers_within(DRAWS);
+        let (page, at, kept) = (self.same_profile(), self.address.borrow().clone(), self.let_go.get());
+        self.last_look(Box::new(move |picture| {
+            if let Some(page) = page().filter(|page| page.may_be_put_away()) {
+                page.looked_like(at.zip(picture).filter(|_| page.let_go.get() == kept));
+                page.answers_within(Duration::ZERO);
+            }
+        }));
+        true
+    }
+
+    /// The first document has it.
+    pub fn gave_back(&self) {
+        if self.giving.take().is_some() {
+            self.gives_no_more();
+        }
+    }
+
+    /// Its view goes, and none came there that it could be given to.
+    pub fn takes_back(&self) {
+        if let Some(it) = self.giving.take() {
+            *self.storage.borrow_mut() = Some(it);
+        }
+    }
+
+    /// The first words of its document are there. It says itself when it stands where it stood.
+    pub fn has_first_words(self: &Rc<Self>) {
+        let Some(back) = self.stands_again() else { return self.has_drawn() };
+        let page = self.same_profile();
+        let hears = move |said: Value| {
+            // Nothing in it could be asked, so nothing in it will say so.
+            page().filter(|_| said.is_null()).iter().for_each(|page| page.has_drawn());
+        };
+        #[cfg(windows)]
+        self.corner(&back, hears);
+        #[cfg(target_os = "macos")]
+        self.evaluate(&back, hears);
+    }
+
+    /// The window need not show any more what it looked like.
+    pub fn has_drawn(&self) {
+        if !self.draws_again.take() {
+            return;
+        }
+        self.behind.set(false);
+        if self.placed() {
+            self.last.take();
+        }
+        self.tell(News::Drawn);
+        let Some(inner) = self.up.upgrade().filter(|inner| inner.keyboard.get() == Some(self.id)) else { return };
+        inner.page(self.id).filter(|page| page.placed()).iter().for_each(|page| page.focus());
+    }
+
+    fn last_of_here<T>(&self, does: impl FnOnce(&Vec<u8>) -> T) -> Option<T> {
+        let last = self.last.borrow();
+        last.as_ref().filter(|(at, ..)| self.address.borrow().as_ref() == Some(at)).map(|it| does(&it.1))
+    }
+
+    /// The person sees what it was, not what is there now. A press or a key would go to something that they do not see.
+    pub fn is_behind_its_picture(&self) -> bool {
+        // With a trouble a line of the window says so, and what lies below it is the engine's own page of a failure.
+        let waits = || self.came.get().is_some_and(|at| at.elapsed() < BEHIND) || self.shared.board().trouble.is_some();
+        self.draws_again.get() && self.behind.get() && waits()
+    }
+
+    /// What it looks like as the person leaves it. All tabs together keep only so much of that.
+    fn looked_like(&self, look: Option<(String, Vec<u8>)>) {
+        *self.last.borrow_mut() = look.map(|(at, picture)| (at, picture, Instant::now()));
+        let mut all = all_pages();
+        all.retain(|page| page.last.borrow().is_some());
+        let sizes: Vec<_> =
+            all.iter().filter_map(|page| page.last.borrow().as_ref().map(|it| (it.2, it.1.len()))).collect();
+        for at in rests::too_many(&sizes) {
+            all[at].last.take();
+        }
+    }
+
+    /// Somebody comes back to one that was put away, or tries it once more.
+    fn waits_anew(&self) {
+        if !self.draws_again.get() {
+            return;
+        }
+        self.came.set(Some(Instant::now()));
+        self.there.set(false);
+        self.up.upgrade().iter().for_each(|inner| inner.timer(self.id, Timer::Drawn, BEHIND));
+    }
+
+    /// Its server answered. After so long nobody waits for its first words as well.
+    pub fn has_document(&self) {
+        self.there.set(true);
+        if self.came.get().is_some_and(|at| at.elapsed() >= BEHIND) {
+            self.has_drawn();
+        }
+    }
+
+    /// The person wants another page here, so nothing of the one before comes back.
+    fn goes_elsewhere(&self) {
+        self.stood.take();
+        self.left_at.take();
+        self.has_drawn();
+    }
+
+    /// `kept`: what `let_go` was when that was asked.
+    pub fn leaves_at(&self, kept: u32, place: Value) {
+        if self.let_go.get() == kept && !self.placed() && !self.lent() && !self.draws_again.get() {
+            *self.left_at.borrow_mut() = Some(place).filter(|it| it["path"].is_array());
+        }
+    }
+
+    /// It falls asleep, and stands there now. One that never came back still has its place from before.
+    pub fn sleeps_at(&self, now: Value) {
+        if !self.draws_again.get() {
+            self.stood.set(Some(self.left_at.borrow().clone().unwrap_or(now)));
+        }
+    }
+
+    /// What brings somebody back to where they stood, once.
+    pub fn stands_again(&self) -> Option<String> {
+        self.stood.take().filter(|it| it["path"].is_array()).map(|it| format!("nova.returns({it}) && 0"))
+    }
+
     pub fn wake(self: &Rc<Self>) {
         let Some(inner) = self.up.upgrade() else { return };
         inner.stop_timer(self.id, Timer::Rest);
         inner.stop_timer(self.id, Timer::LongRest);
+        inner.stop_timer(self.id, Timer::Gone);
         inner.stop_timer(self.id, Timer::Away);
+        self.holds_on.set(false);
         self.left.set(false);
         let (slept, away) = (self.asleep.take().is_some(), self.away.replace(false));
         if slept || away {
             self.tell(News::Asleep(false));
         }
+        #[cfg(target_os = "macos")]
+        self.looked.set(false);
         if away {
+            if self.last_of_here(|_| ()).is_none() {
+                self.last.take();
+            }
+            self.draws_again.set(true);
+            self.waits_anew();
             return inner.start(self);
         }
         if slept {
             // Nothing was lost.
             self.storage.take();
+            if !self.draws_again.get() {
+                self.stood.take();
+            }
         }
         self.wakes(slept);
     }
@@ -1424,14 +1858,38 @@ impl Page {
         self.rest();
     }
 
-    /// Another document is here, and with the one before went what it sent.
-    pub fn forgets_files(&self) {
+    /// From Nova's corner of this document or of a frame in it.
+    pub fn hears_of_words(&self, what: &str) {
+        let before = self.typed.get().1;
+        match what {
+            "given" => self.given(),
+            "drawn" => self.has_drawn(),
+            "back" => self.gave_back(),
+            "did" => self.did.set(true),
+            "paper" => self.paper.set(true),
+            // The hand that wrote took all of it out again.
+            "none" => self.typed.set((self.typed_inside.get(), before)),
+            _ => {
+                self.typed_inside.set(self.typed_inside.get() || what == "inside");
+                self.typed.set((true, before));
+            }
+        }
+    }
+
+    /// Another document is here, and with the one before went what a hand did there and what it sent. `answer`: to something
+    /// that was sent.
+    pub fn begins_anew(&self, answer: bool) {
+        self.typed_inside.set(false);
         self.given.set(None);
+        self.did.set(false);
+        self.paper.set(false);
+        self.answer.set(answer);
+        self.left_at.take();
     }
 
     /// For how long a file that it was given keeps it awake.
     fn sends(&self) -> Option<Duration> {
-        SENDS.checked_sub(self.given.get()?.elapsed())
+        (self.up.upgrade()?.alone.get() * SENDS).checked_sub(self.given.get()?.elapsed())
     }
 
     /// A file is on its way down.
@@ -1451,16 +1909,81 @@ impl Page {
     /// One without an address waits for the person, and has nothing that it could load again. A small page of an answer
     /// would begin anew, and it stands where the person left it.
     pub fn loads_again(&self) -> bool {
-        self.address.borrow().as_deref().is_some_and(|it| !crate::shut::is_shut(it))
+        self.address.borrow().as_deref().is_some_and(rests::loads_again)
+    }
+
+    /// A page of the person is about to be put away. Both engines take silence for a yes, so it wakes first, with something that
+    /// means nothing to it. Nobody waits for that.
+    pub fn asks_to_go(self: &Rc<Self>) {
+        self.asks_to_go.set(true);
+        self.answers_within(WAKES);
+        let (page, since) = (self.same_profile(), self.asleep.get());
+        self.stirs(move |online| {
+            let Some(page) = page().filter(|page| page.asks_to_go.get()) else { return };
+            if page.holds_on.get() || page.awake() || page.asleep.get() != since {
+                // Too late, or somebody is there, or was.
+                page.asks_to_go.set(false);
+                return;
+            }
+            if !online {
+                OFFLINE.set(Some(Instant::now()));
+                page.asks_to_go.set(false);
+                page.up.upgrade().iter().for_each(|inner| inner.stop_timer(page.id, Timer::Gone));
+                return page.sleeps_on();
+            }
+            page.asked_at.set(Some(Instant::now()));
+            page.answers_within(ANSWERS);
+            if !page.asks_its_site() {
+                page.answers_to_go(true);
+            }
+        });
+    }
+
+    fn answers_within(&self, time: Duration) {
+        self.up.upgrade().iter().for_each(|inner| inner.timer(self.id, Timer::Gone, time));
+    }
+
+    /// Its time to answer is over, or what it answered is done with.
+    fn has_answered(self: &Rc<Self>) {
+        if self.asks_to_go.get() {
+            self.holds_on.set(true);
+        }
+        #[cfg(target_os = "macos")]
+        if self.looks_once_more() {
+            return;
+        }
+        self.gone();
+    }
+
+    /// Its engine was asked, and this is the answer. One that comes too late changes nothing any more, and a yes that took so long
+    /// that the engine itself may have said it is none. What follows waits until the engine is done with it. `yes`: the site lets
+    /// go of its document. False: nobody asked.
+    pub fn answers_to_go(&self, yes: bool) -> bool {
+        let asked = self.asks_to_go.take();
+        let quick = self.asked_at.take().is_some_and(|at| at.elapsed() < SILENT);
+        if asked && !self.holds_on.get() {
+            self.holds_on.set(!(yes && quick));
+            self.answers_within(Duration::ZERO);
+        }
+        asked
     }
 
     fn loses_nothing(&self) -> bool {
-        self.loads_again() && self.asleep.get().is_some() && self.typed.get() == (false, false) && !self.awake()
+        self.loads_again()
+            && self.asleep.get().is_some()
+            && self.typed.get() == (false, false)
+            // As long as that document stands, also when it was sent long ago: nobody can tell whether all of it was.
+            && self.given.get().is_none()
+            && !self.answer.get()
+            && !self.paper.get()
+            && !self.holds_on.get()
+            && !self.awake()
     }
 
     pub fn may_be_put_away(&self) -> bool {
         self.loses_nothing()
             && !self.away.get()
+            && !self.asks_to_go.get()
             // Whoever comes back to the window finds the one in front as it was, as long as there is memory for that.
             && (self.is_persons() || !(self.placed() && self.up.upgrade().is_some_and(|inner| inner.has_room())))
     }
@@ -1470,14 +1993,15 @@ impl Page {
     }
 
     /// The person opened it, or looked at what an agent left. All others are pages of agents.
-    fn is_persons(&self) -> bool {
+    pub fn is_persons(&self) -> bool {
         self.profile == Profile::Mine || self.used_by_hand.get().1 && !self.lent()
     }
 
     /// `programs`: one for each page there is. Those that share one weigh as much as it does together. The engine of Windows has
     /// done that sum already.
     fn stands(&self, programs: &[i32], now: Instant) -> Slept {
-        let asleep = self.asleep.get().map(|at| now.saturating_duration_since(at)).unwrap_or_default();
+        let since = self.asleep.get();
+        let asleep = since.map(|at| now.saturating_duration_since(at)).unwrap_or_default();
         let share = programs.iter().filter(|it| Some(**it) == self.program()).count() as u64;
         Slept {
             used: if self.placed() && (self.in_sight() || self.up.upgrade().is_some_and(|inner| inner.front.get())) {
@@ -1485,10 +2009,12 @@ impl Page {
             } else {
                 self.used_by_hand.get().0
             },
+            asleep: since.filter(|_| self.may_be_put_away()),
             // Each window counts its tabs for itself.
             tab: self.tab.get().map(|tab| (self.up.0.borrow().as_ptr() as usize, tab)),
             weighs: rests::weight(self.weighs(), asleep).map(|it| it / share.max(1)),
             stays: self.pinned.get() || self.placed(),
+            did: self.did.get(),
             aside: self.aside.get(),
         }
     }

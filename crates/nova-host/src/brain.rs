@@ -9,12 +9,17 @@ use crate::{
     tools::{ago, data, did, put_did, refuse, step},
     words,
 };
-use nova_brain::{Brain, Came, ask, page, read};
-use nova_mcp::mailbox::{BRINGS, MARKS as MARKS_MAIL, PLACE, WHOLE_TALK, looked_for};
+use nova_brain::{
+    Brain, Came, ask, page,
+    read::{self, Words},
+};
+use nova_mcp::mailbox::{
+    BRINGS, HEARS as HEARS_MAIL, MARKS as MARKS_MAIL, NAMES_FILES, PLACE, TAKES_FILE, WHOLE_TALK, looked_for,
+};
 use nova_model::{
     Body, Decided, DecisionId, Does, Down, Gone, HostId, ItemId, MAIL, Ms, No, NoCode, Pick, Row, Sent, Server,
-    ThingId, What, Who,
-    brain::{AskBrain, DoFeed, DoTalk, GotBrain, Kind, LETTERS, Look, MailWay, Talk, Which},
+    ThingId, What, Who, WorkspaceId,
+    brain::{AskBrain, Attached, DoFeed, DoTalk, GotBrain, Kind, LETTERS, Look, MEETINGS, MailWay, Talk, Which},
     health::{QUARTER, Spending, Tokens, Used},
     servers::{Login, Works},
     tools::{Did, Sorted},
@@ -39,11 +44,13 @@ use tokio::{sync::Notify, task::spawn_blocking, time::timeout};
 use uuid::Uuid;
 
 const AGENTS: &str = "agents";
-const MEETINGS: &str = "meetings";
 const MESSAGES: &str = "messages";
 /// The keys of mailboxes begin with this, and the server follows.
-const MAILS: &str = "mail:";
+pub const MAILS: &str = "mail:";
 const SLACK: &str = "slack";
+/// Files that came with letters lie here, each for so long. Those of letters that one writes lie elsewhere.
+pub(crate) const LETTERS_AT: &str = "attached";
+const KEPT: Duration = Duration::from_secs(30 * 86_400);
 /// So many packs of letters in one go. The next look goes on from there.
 const PACKS: usize = 40;
 /// So much of a session, so many bytes of an answer, and so many messages at once.
@@ -72,6 +79,8 @@ struct Sits {
 }
 /// So long somebody waits for the rest of a conversation: less than a message waits for the words of a letter in its box.
 const COMPLETES: std::time::Duration = std::time::Duration::from_millis(1_800);
+/// So long an agent waits for what its question makes Nova fetch.
+const ARRIVES: std::time::Duration = std::time::Duration::from_secs(8);
 /// So often at most, while somebody looks.
 const NEAR: Ms = 3_000;
 const HOUR: Ms = 3_600_000;
@@ -82,22 +91,38 @@ const READER: &str = "reader";
 /// In the night, or with the first look after it.
 const NIGHT: u32 = 4;
 const FAR: u32 = 5;
+/// What a mailbox says within so long is one look.
+const TOGETHER: Duration = Duration::from_millis(300);
 const CLOSED: &str = "Nova may not read your messages yet. Allow it in System Settings, Privacy & Security, Full Disk Access, and start Nova again.";
 
-/// What was deleted of the talks with agents. It is said in the middle of other work, which must not wait for the file.
-/// So whoever comes to the file next, to read or to write, takes it out first.
+/// What was deleted of the talks with agents, and which went to another project. It is said in the middle of other work,
+/// which must not wait for the file. So whoever comes to the file next, to read or to write, does it there first.
 #[derive(Default)]
 struct Went {
+    moved: Vec<(String, String)>,
+    /// How many went to another project since the start, and where each is now: what was read before it went must not
+    /// bring it back.
+    moves: u64,
+    places: HashMap<String, String>,
+    /// Whether all talks were compared with the sessions since the start.
+    checked: bool,
     talks: Vec<String>,
     entries: Vec<String>,
     /// All of it since the start: what was read before it was deleted must not come in after that.
     ever: HashSet<String>,
 }
 
+/// A test can stand between working out who waits and saying it.
+#[cfg(feature = "pretend")]
+pub static BEFORE_SAID: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
 pub struct Inbox {
     brain: Mutex<Result<Brain, String>>,
-    calls: Calls,
+    pub calls: Calls,
     pub asked: Notify,
+    /// The person named a folder with meetings, or came to look.
+    pub named: Notify,
+    meetings: Mutex<Watch>,
     /// What the sources of the cards read, until it is taken in.
     kept: Mutex<BTreeMap<String, Vec<Came>>>,
     /// The cards that stand open, the last changed last, and how far the work file was read for them.
@@ -110,8 +135,10 @@ pub struct Inbox {
     letters: Mutex<Option<Vec<(String, DecisionId)>>>,
     /// What waits for the person, as every window of theirs was told last.
     waits: Mutex<Vec<Talk>>,
+    /// Held from working that out until it is said, so that no older list comes after a newer one. Taken before `brain`.
+    saying: Mutex<()>,
     /// How far the Inbox had turned when they were told, and the open cards of letters then.
-    told: Mutex<Option<(u64, HashMap<i64, DecisionId>)>>,
+    told: Mutex<Option<(u64, Cards)>>,
     /// The cards that went with their talks when these were done, by the number with which it is taken back.
     closed: Mutex<HashMap<i64, Vec<DecisionId>>>,
     gone: Mutex<Went>,
@@ -119,8 +146,10 @@ pub struct Inbox {
     open: Mutex<Vec<String>>,
     /// When what lies on this computer itself was looked at last.
     near: AtomicI64,
-    /// One look at a time.
-    looks: tokio::sync::Mutex<()>,
+    /// The programs of mailboxes that say by themselves what is new, so that each is heard once.
+    heard: Mutex<HashMap<nova_model::ServerId, std::sync::Weak<nova_mcp::client::Client>>>,
+    /// One look at a time, and when the last one began.
+    looks: tokio::sync::Mutex<Option<Instant>>,
     /// One at a time tells the mailboxes what is read.
     marks: tokio::sync::Mutex<()>,
     /// One question about letters at a time, and when one had no answer.
@@ -193,6 +222,9 @@ fn line_of(batch: i64) -> ItemId {
     ItemId(Uuid::new_v5(&Uuid::NAMESPACE_OID, format!("nova inbox {batch}").as_bytes()))
 }
 
+/// The open cards of the letters of each talk, the oldest first. The newest one is what the talk is answered with.
+pub type Cards = HashMap<i64, Vec<DecisionId>>;
+
 /// It gives letters and is no mailbox: all of these are one source.
 fn is_other_post(it: &Server) -> bool {
     it.is_post() && it.reach.mailbox().is_none()
@@ -200,6 +232,11 @@ fn is_other_post(it: &Server) -> bool {
 
 /// GitHub can refuse this question alone. A sign-in that ended and a missing program are said where the cards are.
 const NOT_SAID: &str = "GitHub did not say what is new. Nova asks again soon.";
+
+/// Agents may read what it brings.
+fn is_open(it: &Server) -> bool {
+    it.agents && it.inbox
+}
 
 /// Why a mailbox that is connected brings nothing now. Empty: it does, or the person does not want it here.
 fn cut_off(it: &Server) -> &str {
@@ -224,6 +261,8 @@ impl Inbox {
             brain: Mutex::new(brain),
             calls: Calls::default(),
             asked: Notify::new(),
+            named: Notify::new(),
+            meetings: Mutex::default(),
             near: AtomicI64::new(0),
             kept: Mutex::default(),
             standing: Mutex::default(),
@@ -231,9 +270,11 @@ impl Inbox {
             cards: Mutex::default(),
             letters: Mutex::default(),
             waits: Mutex::default(),
+            saying: Mutex::default(),
             told: Mutex::default(),
             closed: Mutex::default(),
             gone: Mutex::default(),
+            heard: Mutex::default(),
             looks: tokio::sync::Mutex::default(),
             marks: tokio::sync::Mutex::default(),
             judges: tokio::sync::Mutex::default(),
@@ -253,8 +294,8 @@ impl Inbox {
         }
     }
 
-    /// Of all that happened, what is deleted: whole sessions, and messages that were taken back.
-    /// True when there is something to take out.
+    /// Of all that happened, what is deleted: whole sessions, and messages that were taken back. And what went to another
+    /// project. True when there is something of it to do in the file.
     pub fn hears(&self, news: &News) -> bool {
         let talks = news.rows.iter().filter_map(|row| match row {
             Row::Gone(Gone::Thing(id)) => Some(id.to_string()),
@@ -262,12 +303,18 @@ impl Inbox {
         });
         let entries = news.items.iter().filter(|it| taken_back(&it.body)).map(|it| it.id.to_string());
         let (talks, entries): (Vec<_>, Vec<_>) = (talks.collect(), entries.collect());
-        let some = !talks.is_empty() || !entries.is_empty();
+        let some = !talks.is_empty() || !entries.is_empty() || !news.moved.is_empty();
         if some {
             let mut gone = crate::lock(&self.gone);
             gone.ever.extend(talks.iter().chain(&entries).cloned());
             gone.talks.extend(talks);
             gone.entries.extend(entries);
+            for (id, space) in &news.moved {
+                let (id, space) = (id.to_string(), space.to_string());
+                gone.places.insert(id.clone(), space.clone());
+                gone.moved.push((id, space));
+                gone.moves += 1;
+            }
         }
         some
     }
@@ -300,18 +347,18 @@ impl Inbox {
     }
 
     /// The cards of these talks. What stands as a card is answered there.
-    fn carded(&self, letters: &HashMap<i64, DecisionId>, talks: &mut [Talk]) {
+    fn carded(&self, letters: &Cards, talks: &mut [Talk]) {
         let cards = crate::lock(&self.cards);
         for talk in talks {
             let service = talk.url.as_deref().filter(|_| matches!(talk.kind, Kind::Service | Kind::Message));
             talk.card = service
                 .and_then(|url| Some(cards.as_ref()?.get(page(url))?.0))
-                .or_else(|| letters.get(&talk.id).copied());
+                .or_else(|| letters.get(&talk.id)?.last().copied());
         }
     }
 
     /// All that waits for the person, but for what is a question of its own: that is counted there.
-    fn waiting(&self, b: &Brain, letters: &HashMap<i64, DecisionId>) -> nova_brain::Result<Vec<Talk>> {
+    fn waiting(&self, b: &Brain, letters: &Cards) -> nova_brain::Result<Vec<Talk>> {
         let mut all = b.waiting()?;
         self.carded(letters, &mut all);
         let cards = crate::lock(&self.cards);
@@ -320,11 +367,40 @@ impl Inbox {
         Ok(all)
     }
 
+    /// How many sessions went to another project since the start.
+    fn moves(&self) -> u64 {
+        crate::lock(&self.gone).moves
+    }
+
+    /// Who asks was in this project so many moves ago. When one went meanwhile, the answer can have what is none of theirs.
+    fn same(&self, moves: u64) -> Result<(), No> {
+        if self.moves() == moves {
+            Ok(())
+        } else {
+            Err(no(NoCode::Failed, "A session changed its project. Try again."))
+        }
+    }
+
+    /// Where the sessions are, as the store had it. Nova can have ended after one went, and before it was written here.
+    fn places(&self, all: impl Iterator<Item = (ThingId, WorkspaceId)>) -> Result<(), No> {
+        if crate::lock(&self.gone).checked {
+            return Ok(());
+        }
+        let all: Vec<_> = all.map(|(id, space)| (id.to_string(), space.to_string())).collect();
+        self.with(|b| {
+            let mut gone = crate::lock(&self.gone);
+            // What went since the store was read is where it went to.
+            b.now_in(AGENTS, all.iter().map(|(id, space)| (&**id, &**gone.places.get(id).unwrap_or(space))))?;
+            gone.checked = true;
+            Ok(())
+        })
+    }
+
     pub fn open_to_agents(&self) -> Vec<String> {
         crate::lock(&self.open).clone()
     }
 
-    fn with<T>(&self, does: impl FnOnce(&mut Brain) -> nova_brain::Result<T>) -> Result<T, No> {
+    pub fn with<T>(&self, does: impl FnOnce(&mut Brain) -> nova_brain::Result<T>) -> Result<T, No> {
         match &mut *crate::lock(&self.brain) {
             Ok(brain) => {
                 let mut gone = crate::lock(&self.gone);
@@ -332,6 +408,11 @@ impl Inbox {
                     brain.gone(AGENTS, &gone.talks, &gone.entries).map_err(|e| failed(&e))?;
                     gone.talks.clear();
                     gone.entries.clear();
+                }
+                if !gone.moved.is_empty() {
+                    let all = gone.moved.iter().map(|it| (&*it.0, &*it.1));
+                    brain.now_in(AGENTS, all).map_err(|e| failed(&e))?;
+                    gone.moved.clear();
                 }
                 drop(gone);
                 let came = does(brain).map_err(|e| failed(&e));
@@ -381,8 +462,85 @@ pub async fn keep(host: Arc<Host>) {
         loops::point(&host, "letters");
         host.judges().await;
         let near = host.limits.mail;
-        let every = if host.core().windows.is_empty() { near * FAR } else { near };
-        _ = timeout(every, host.inbox.asked.notified()).await;
+        let mut comes = host.control.looks();
+        let empty = host.core().windows.is_empty();
+        let every = if empty { near * FAR } else { near };
+        // Who opens a window does not wait for the round that was so far away while there was none.
+        let comes = async { if empty { _ = comes.changed().await } else { std::future::pending().await } };
+        _ = timeout(every, async {
+            tokio::select! {
+                () = host.inbox.asked.notified() => {}
+                () = comes => {}
+            }
+        })
+        .await;
+    }
+}
+
+/// A file that is written when all is said rests for this part of the time that one waits for a speaker.
+const WHOLE: u32 = 24;
+/// After so many files it is kept how far that is.
+const PACK: usize = 100;
+
+/// What was read of a file of a meeting.
+#[derive(Clone, Serialize, Deserialize)]
+struct Had {
+    /// When the file was written that was read.
+    written: Ms,
+    /// When the meeting was over. Whoever mends a name in it a week later changes nothing of that.
+    ended: Ms,
+    /// What its talk is called: how the file was called at first.
+    talk: String,
+    words: Words,
+    /// It says when each word was said.
+    timed: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Kept {
+    Now(Had),
+    /// As a Nova from before 0.0.12 kept it.
+    Before(Ms),
+}
+
+/// How the folder with the meetings was at the last look.
+#[derive(Default)]
+struct Watch {
+    /// All of it was read then.
+    all: Option<(PathBuf, Vec<read::File>)>,
+    /// Those that were written on just now: when, how large, and since when that is so.
+    files: HashMap<String, (Ms, u64, Instant)>,
+}
+
+impl Watch {
+    /// Nobody wrote into it for so long. The clock of another computer can have written its time, so looking counts, too.
+    fn rests(&mut self, name: &str, file: &read::File, wait: Duration) -> bool {
+        let is = (file.written, file.size);
+        let had = self.files.get(name).copied().filter(|it| (it.0, it.1) == is);
+        let since = had.map_or_else(Instant::now, |it| it.2);
+        self.files.insert(name.to_owned(), (is.0, is.1, since));
+        let wait_ms = wait.as_millis() as Ms;
+        since.elapsed() >= wait || now() - file.written >= wait_ms
+    }
+}
+
+/// A meeting that was written down is there within seconds, while somebody has Nova open. All else has its own time.
+pub async fn hears(host: Arc<Host>) {
+    let short = host.limits.mail / WHOLE;
+    loop {
+        let has = host.inbox.with(|b| b.place(MEETINGS)).is_ok_and(|it| it.is_some());
+        if !has || host.core().windows.is_empty() {
+            _ = timeout(host.limits.mail, host.inbox.named.notified()).await;
+            continue;
+        }
+        let (one, began) = (host.clone(), Instant::now());
+        // What went wrong stands at its place with the next look at everything.
+        if let Ok(Ok(true)) = spawn_blocking(move || one.reads_meetings(false)).await {
+            host.says_waits(false);
+        }
+        // A folder that answers slowly is asked less often.
+        tokio::time::sleep(short.max(began.elapsed() * 50)).await;
     }
 }
 
@@ -398,7 +556,8 @@ fn used_up(plans: &[Used], key: &str, model: &str, now: Ms) -> bool {
 impl Host {
     /// Everything once. What goes wrong in one place holds up no other, and stands at that place.
     async fn gather(self: &Arc<Self>) {
-        let _one = self.inbox.looks.lock().await;
+        let mut began = self.inbox.looks.lock().await;
+        *began = Some(Instant::now());
         let host = self.clone();
         let done = spawn_blocking(move || {
             for (feed, does) in [
@@ -416,7 +575,7 @@ impl Host {
             }
         });
         loops::joined(done.await);
-        self.from_mail().await;
+        self.from_mail(false).await;
         _ = self.inbox.with(|b| b.wake(now()));
         self.says_waits(false);
         self.dreams().await;
@@ -458,7 +617,7 @@ impl Host {
     }
 
     /// Whether the plan that this one takes from is used up, for all models or for this one.
-    fn at_its_limit(self: &Arc<Self>, pick: &Pick) -> bool {
+    pub(crate) fn at_its_limit(self: &Arc<Self>, pick: &Pick) -> bool {
         let key = self.key_in_use(&pick.agent);
         used_up(&self.core().plans, &key, pick.model.as_deref().unwrap_or_default(), now())
     }
@@ -484,14 +643,14 @@ impl Host {
         self.inbox.with(|b| b.all_took(since)).unwrap_or_default().into_iter().map(one).collect()
     }
 
-    /// Which talk has which open card of a letter.
-    fn letters_of(self: &Arc<Self>) -> Result<HashMap<i64, DecisionId>, No> {
+    /// Which talk has which open cards of its letters.
+    pub fn letters_of(self: &Arc<Self>) -> Result<Cards, No> {
         let letters = self.letter_cards();
         self.inbox.with(|b| {
-            let mut of = HashMap::new();
+            let mut of = Cards::new();
             for (ext, id) in letters {
                 if let Some(talk) = b.talk_of(&ext)? {
-                    of.insert(talk, id);
+                    of.entry(talk).or_default().push(id);
                 }
             }
             Ok(of)
@@ -500,13 +659,14 @@ impl Host {
 
     /// Something is another one now. Every window of the person hears what waits for them, whether it shows the Inbox or not,
     /// and also when that is the same: one on another computer that shows the list asks for it then, and not seconds later.
-    fn waits_now(self: &Arc<Self>) {
+    pub fn waits_now(self: &Arc<Self>) {
         self.says_waits(true);
     }
 
     /// Without `always` nothing is said while everything in the Inbox is as it was when that was said last: a computer where
     /// nothing comes in is quiet.
-    fn says_waits(self: &Arc<Self>, always: bool) {
+    pub(crate) fn says_waits(self: &Arc<Self>, always: bool) {
+        let _saying = crate::lock(&self.inbox.saying);
         let Ok(letters) = self.letters_of() else { return };
         if let Ok((all, turned)) = self.inbox.with(|b| Ok((self.inbox.waiting(b, &letters)?, b.turned()))) {
             let now = Some((turned, letters));
@@ -516,6 +676,10 @@ impl Host {
     }
 
     fn say_waits(&self, all: Vec<Talk>, always: bool) {
+        #[cfg(feature = "pretend")]
+        if let Some(holds) = BEFORE_SAID.get() {
+            holds();
+        }
         let mut said = self.inbox.waits();
         if always || *said != all {
             *said = all;
@@ -525,8 +689,16 @@ impl Host {
 
     /// Talks were done, and their cards are with them.
     fn close_cards(self: &Arc<Self>, talks: &[i64], batch: i64) {
-        let Ok(letters) = self.letters_of() else { return };
-        let ids: Vec<_> = talks.iter().filter_map(|it| letters.get(it).copied()).collect();
+        let closed = self.closes(talks);
+        if !closed.is_empty() {
+            crate::lock(&self.inbox.closed).entry(batch).or_default().extend(closed);
+        }
+    }
+
+    /// The cards of these talks are done. Gives which.
+    pub fn closes(self: &Arc<Self>, talks: &[i64]) -> Vec<DecisionId> {
+        let Ok(letters) = self.letters_of() else { return vec![] };
+        let ids: Vec<_> = talks.iter().filter_map(|it| letters.get(it)).flatten().copied().collect();
         let closed = self.write(Keep::Soon, |w| {
             let mut closed = vec![];
             for id in ids {
@@ -540,11 +712,7 @@ impl Host {
             }
             Ok(closed)
         });
-        if let Ok(closed) = closed
-            && !closed.is_empty()
-        {
-            crate::lock(&self.inbox.closed).entry(batch).or_default().extend(closed);
-        }
+        closed.unwrap_or_default()
     }
 
     /// What was done under this number is taken back, the talks and their cards in one moment: whoever looked in between would
@@ -583,6 +751,7 @@ impl Host {
                 Ok(())
             })
             .map_err(why)?;
+        self.inbox.places(things.iter().map(|it| (it.id, it.workspace))).map_err(why)?;
         things.retain(|it| it.is_thread() && !it.inside && it.touched >= since);
         // The oldest first, so that whatever cuts this off, the rest is found the next time.
         things.reverse();
@@ -630,6 +799,7 @@ impl Host {
                     } else if !gone.ever.is_empty() {
                         all.retain(|row| !gone.ever.contains(&row.2.to_string()));
                     }
+                    let space = gone.places.get(&talk).cloned().unwrap_or(space);
                     drop(gone);
                     b.gone(AGENTS, &[], &back)?;
                     let messages = all.into_iter().map(|(at, _, id, from, text)| Came {
@@ -796,35 +966,141 @@ impl Host {
     }
 
     fn from_meetings(&self) -> Result<(), String> {
+        self.reads_meetings(true).map(drop)
+    }
+
+    /// What was written down since the last look. One that somebody still speaks in is not there yet. `always`: also when
+    /// the folder is as it was. True: something is another one now.
+    fn reads_meetings(&self, always: bool) -> Result<bool, String> {
         let why = |no: No| no.words;
-        let Some(folder) = self.inbox.with(|b| b.place(MEETINGS)).map_err(why)? else { return Ok(()) };
+        // One look at a time: two would take in the same one with two names.
+        let mut watch = crate::lock(&self.inbox.meetings);
+        let Some(folder) = self.inbox.with(|b| b.place(MEETINGS)).map_err(why)? else { return Ok(false) };
         let folder = PathBuf::from(folder);
-        let files = read::meetings(&folder).map_err(|_| format!("The folder {} cannot be read.", folder.display()))?;
+        let mut files =
+            read::meetings(&folder).map_err(|_| format!("The folder {} cannot be read.", folder.display()))?;
+        if !always && watch.all.as_ref().is_some_and(|it| it.0 == folder && it.1 == files) {
+            return Ok(false);
+        }
+        watch.all = None;
+        let listed = files.clone();
+        // Of two that say the same the one with the times counts.
+        files.sort_by_key(|it| !read::is_timed(&it.path));
         let had = self.inbox.with(|b| b.cursor(MEETINGS)).map_err(why)?;
-        let mut had: HashMap<String, Ms> = serde_json::from_str(&had).unwrap_or_default();
-        let mut unread = None;
-        for (file, written) in files {
-            let name = file.strip_prefix(&folder).unwrap_or(&file).to_string_lossy().replace('\\', "/");
-            if had.get(&name) == Some(&written) {
-                continue;
-            }
+        let first = had.is_empty();
+        let mut had: HashMap<String, Kept> = serde_json::from_str(&had).unwrap_or_default();
+        let called =
+            |it: &read::File| it.path.strip_prefix(&folder).unwrap_or(&it.path).to_string_lossy().replace('\\', "/");
+        let there: HashSet<String> = files.iter().map(called).collect();
+        watch.files.retain(|name, _| there.contains(name));
+        let keeps = |had: &HashMap<String, Kept>| {
+            let cursor = serde_json::to_string(had).unwrap_or_default();
+            self.inbox.with(|b| b.put(MEETINGS, &[], Some(&cursor), now())).map_err(why)
+        };
+        let (mut unread, mut waits, mut news, mut done) = (None, false, false, 0);
+        for file in files {
+            let name = called(&file);
+            let mut before = match had.get(&name) {
+                Some(Kept::Now(it)) if it.written == file.written => {
+                    watch.files.remove(&name);
+                    continue;
+                }
+                Some(Kept::Now(it)) => Some(it.clone()),
+                _ => None,
+            };
+            // An older Nova had it, and knew nothing of it but its words.
+            let old = matches!(had.get(&name), Some(Kept::Before(at)) if *at == file.written);
             // What was read of it before stays, and the next look tries again.
-            let Ok(text) = fs::read(&file) else {
+            let Ok(bytes) = fs::read(&file.path) else {
                 unread.get_or_insert(name);
                 continue;
             };
             // One that is not words is passed over, until it is written anew.
-            let all = read::meeting(&folder, &file, written, &String::from_utf8_lossy(&text));
-            had.insert(name.clone(), written);
-            let cursor = serde_json::to_string(&had).unwrap_or_default();
-            self.inbox
-                .with(|b| {
-                    b.replace(MEETINGS, &name, &all, now())?;
-                    b.put(MEETINGS, &[], Some(&cursor), now())
-                })
-                .map_err(why)?;
+            let (text, broke) = read::whole(&file.path, &bytes);
+            let mut all = read::meeting(&folder, &file.path, file.written, &text);
+            let met = read::met(&file.path, &text, &all, broke);
+            let words = Words::of(&all);
+            let slack = self.limits.mail;
+            let goes_on = read::may_go_on(&file, met.long, words, slack.as_millis() as Ms);
+            // Whoever adds a folder or asks for a look has what is in it.
+            let at_once = first || old || always && had.contains_key(&name);
+            if !watch.rests(&name, &file, if goes_on { slack } else { slack / WHOLE }) && !at_once {
+                waits = true;
+                continue;
+            }
+            watch.files.remove(&name);
+            let timed = met.long.is_some();
+            let mut now_had = Had { written: file.written, ended: file.written, talk: name.clone(), words, timed };
+            // Some programs write each meeting over the one before. That one stays as it is.
+            if let Some(it) = &before
+                && words.are_enough()
+                && it.words.are_enough()
+                && !self.inbox.with(|b| b.shares(MEETINGS, &it.talk, &all)).map_err(why)?
+            {
+                now_had.talk = format!("{name}@{}", file.written);
+                before = None;
+            }
+            // The same one under another name, or in another kind of file.
+            let twin = if before.is_none() && words.many > 0 {
+                self.inbox.with(|b| b.met_as(MEETINGS, &words.name())).map_err(why)?
+            } else {
+                None
+            };
+            let stem = |name: &str| Path::new(name).with_extension("");
+            let twin = twin.filter(|it| words.are_enough() || stem(&it.0) == stem(&name));
+            let mut writes = true;
+            if let Some((talk, ended, had_times)) = &twin {
+                let is = |it: &Kept| matches!(it, Kept::Now(it) if it.talk == *talk);
+                had.retain(|other, it| there.contains(other) || !is(it));
+                if had.iter().any(|(other, it)| *other != name && is(it)) {
+                    writes = timed && !had_times;
+                }
+                (now_had.talk, now_had.ended) = (talk.clone(), *ended);
+            } else if let Some(it) = &before {
+                now_had.talk.clone_from(&it.talk);
+                // Another file says the same with the times beside it.
+                let better = |(other, one): (&String, &Kept)| {
+                    *other != name
+                        && matches!(one, Kept::Now(one) if one.talk == it.talk && one.timed && one.words == words)
+                };
+                writes = now_had.timed || !had.iter().any(better);
+            }
+            let more = before.as_ref().is_some_and(|it| it.words.go_on(&all));
+            if let Some(it) = before.as_ref().filter(|_| !more) {
+                now_had.ended = it.ended;
+            }
+            let long_ago = first && file.written < now() - 24 * HOUR;
+            let seen = if before.is_some() { !more } else { long_ago || old || twin.is_some() };
+            for it in &mut all {
+                it.seen = seen;
+                it.at += now_had.ended - file.written;
+                // The first name of its file is what it is called here.
+                if now_had.talk != name {
+                    it.ext = it.ext.replacen(&name, &now_had.talk, 1);
+                    it.talk.clone_from(&now_had.talk);
+                }
+            }
+            let talk = now_had.talk.clone();
+            had.insert(name, Kept::Now(now_had));
+            if writes {
+                self.inbox.with(|b| b.meeting(MEETINGS, &talk, &all, &met, &words.name(), now())).map_err(why)?;
+                news = true;
+            }
+            done += 1;
+            // Should Nova end in between, the rest is read once more and is there once.
+            if done % PACK == 0 {
+                keeps(&had)?;
+            }
         }
-        unread.map_or(Ok(()), |name| Err(format!("{name} cannot be read.")))
+        // Also of an empty folder: what comes from now on is news.
+        if first || done > 0 {
+            keeps(&had)?;
+        }
+        if let Some(name) = unread {
+            return Err(format!("{name} cannot be read."));
+        }
+        watch.all = (!waits).then_some((folder, listed));
+        Ok(news)
     }
 
     fn from_messages(&self) -> Result<(), String> {
@@ -873,7 +1149,8 @@ impl Host {
         done.unwrap_or_else(|_| Err(no(NoCode::Failed, "Nova could not read its inbox.")))
     }
 
-    async fn from_mail(self: &Arc<Self>) {
+    /// `for_agent`: only where agents may read.
+    async fn from_mail(self: &Arc<Self>, for_agent: bool) {
         let Ok(boxes) = self.inbox.calls.servers(self, |it| it.reach.mailbox().is_some()) else { return };
         // Switched off for the Inbox it stays, and only brings nothing. Taken away it goes, with its letters.
         // Who cannot say which are there says nothing about which are gone.
@@ -894,6 +1171,15 @@ impl Host {
                 });
             }
         }
+        // With a mailbox go the files of its letters.
+        let (all, ids) = (self.folder.join(LETTERS_AT), there.iter().map(|it| it.id.0.simple().to_string()));
+        let ids: HashSet<_> = ids.collect();
+        _ = spawn_blocking(move || {
+            let all = fs::read_dir(all).into_iter().flatten().flatten();
+            all.filter(|it| !ids.contains(&*it.file_name().to_string_lossy()))
+                .for_each(|it| _ = fs::remove_dir_all(it.path()));
+        })
+        .await;
         self.mailboxes();
         let reads: Vec<_> = boxes.iter().filter(|it| it.works == Works::Yes).collect();
         // One that is only cut off for now keeps its place and its letters. Why it is, is said to whoever looks, and never
@@ -901,11 +1187,60 @@ impl Host {
         for it in there.iter().filter(|it| it.reach.mailbox().is_some() && reads.iter().all(|one| one.id != it.id)) {
             _ = self.inbox.with(|b| b.looked(&format!("{MAILS}{}", it.id), now(), ""));
         }
-        self.marks_mail().await;
-        for it in reads {
-            let wrong = self.letters(it).await.err().unwrap_or_default();
+        if !for_agent {
+            self.marks_mail().await;
+        }
+        for it in reads.into_iter().filter(|it| !for_agent || is_open(it)) {
+            let looks = async {
+                // First, so that nothing comes between the look and this. The letters come whatever becomes of it, but a
+                // password that was refused is not said once more. An agent that waits for a code does not wait for it.
+                if !for_agent
+                    && let Err(why) = self.hears_mail(it).await
+                    && (why.is_empty() || nova_mcp::mailbox::is_not_taken(&why))
+                {
+                    return Err(why);
+                }
+                self.letters(it, for_agent).await
+            };
+            let wrong = looks.await.err().unwrap_or_default();
             _ = self.inbox.with(|b| b.looked(&format!("{MAILS}{}", it.id), now(), &wrong));
         }
+        self.found_letters();
+    }
+
+    /// While somebody could see it a mailbox says by itself that something came, or was read or put away elsewhere. Then
+    /// Nova looks at that moment, here and for the cards.
+    async fn hears_mail(self: &Arc<Self>, it: &Server) -> Result<(), String> {
+        let one = self.at_mailbox_that_works(it).await?;
+        let client = self.inbox.calls.client(self, it).await?;
+        let on = !self.core().windows.is_empty();
+        let said = self.inbox.calls.call(it, &client, HEARS_MAIL, &json!({"on": on})).await;
+        said.map_err(nova_mcp::client::Fault::words)?;
+        drop(one);
+        let mut news = client.news();
+        let first = {
+            let mut heard = crate::lock(&self.inbox.heard);
+            heard.retain(|_, it| it.strong_count() > 0);
+            let new = Arc::downgrade(&client);
+            let was = heard.insert(it.id, new.clone());
+            !was.is_some_and(|was| was.ptr_eq(&new))
+        };
+        if !first {
+            return Ok(());
+        }
+        // Only the news: held any longer the program would never end.
+        drop(client);
+        let host = self.clone();
+        self.spawn(async move {
+            while news.changed().await.is_ok() {
+                // Often several come at once.
+                tokio::time::sleep(TOGETHER).await;
+                news.mark_unchanged();
+                host.control.was_tried(MAIL);
+                host.inbox.asked.notify_one();
+            }
+        });
+        Ok(())
     }
 
     /// What the person cleared here is read in their mailbox, and unread again when they took that back. Nothing else is
@@ -948,7 +1283,7 @@ impl Host {
             for feed in b.feeds(now())?.iter().filter(|it| it.key.starts_with(MAILS)) {
                 let of = |it: &&Server| feed.key.strip_prefix(MAILS) == Some(&*it.id.to_string());
                 let it = all.as_ref().ok().and_then(|all| all.iter().find(of));
-                let may = it.is_some_and(|it| it.agents && it.inbox);
+                let may = it.is_some_and(is_open);
                 let asks = may && it.is_some_and(|it| it.thinks);
                 if may != feed.agents {
                     b.lets_agents(&feed.key, may)?;
@@ -1011,35 +1346,48 @@ impl Host {
         says.unwrap_or_default()
     }
 
-    async fn letters(self: &Arc<Self>, it: &Server) -> Result<(), String> {
+    async fn letters(self: &Arc<Self>, it: &Server, for_agent: bool) -> Result<(), String> {
         let why = |no: No| no.words;
         let feed = format!("{MAILS}{}", it.id);
         let client = self.inbox.calls.client(self, it).await?;
         let had = self.inbox.with(|b| b.cursor(&feed)).map_err(why)?;
-        // First what the person wrote, so that nothing they have answered seems to wait.
+        // First what the person wrote, so that nothing they have answered seems to wait. An agent wants what came now, and
+        // of a mailbox that was only just connected that would come last, after three months.
         let mut reads: [Read; 2] = serde_json::from_str(&had).unwrap_or_default();
-        for (n, sent) in [(0, true), (1, false)] {
+        let parts = [(1, false, true), (0, true, false), (1, false, false)];
+        let mut left = true;
+        for (n, sent, newest) in parts.into_iter().skip(usize::from(!for_agent)) {
+            // The newest were all that is new there, so the mailbox is not asked for them twice.
+            if n == 1 && !left {
+                break;
+            }
             if reads[n].marks < MARKS {
                 reads[n].last = 0;
             }
             for _ in 0..PACKS {
-                let given = json!({"sent": sent, "era": reads[n].era, "after": reads[n].last});
+                let given = json!({"sent": sent, "era": reads[n].era, "after": reads[n].last, "newest": newest});
                 let came =
                     self.inbox.calls.call(it, &client, BRINGS, &given).await.map_err(nova_mcp::client::Fault::words)?;
                 let came = crate::decisions::calls::body(&came);
                 if came["gmail"] == true {
                     self.inbox.with(|b| b.is_on(&feed, "Gmail")).map_err(why)?;
                 }
-                let all = letters_in(&came);
-                reads[n] = Read {
-                    era: came["era"].as_str().unwrap_or_default().to_owned(),
-                    last: came["last"].as_u64().and_then(|it| it.try_into().ok()).unwrap_or(0),
-                    marks: MARKS,
-                };
+                let (all, more) = (letters_in(&came), came["more"] == true);
+                // What lies before the newest is still to be read.
+                if !(newest && more) {
+                    reads[n] = Read {
+                        era: came["era"].as_str().unwrap_or_default().to_owned(),
+                        last: came["last"].as_u64().and_then(|it| it.try_into().ok()).unwrap_or(0),
+                        marks: MARKS,
+                    };
+                }
                 let cursor = serde_json::to_string(&reads).map_err(|e| e.to_string())?;
                 let to = feed.clone();
                 self.files(move |b| b.put(&to, &all, Some(&cursor), now())).await.map_err(why)?;
-                if came["more"] != true {
+                if newest {
+                    left = more;
+                }
+                if newest || !more {
                     break;
                 }
             }
@@ -1090,6 +1438,86 @@ impl Host {
         }
         let of = self.files(move |b| Ok(b.feeds(now())?.into_iter().find(|it| it.key == feed))).await?;
         Ok(of.filter(|it| !it.site.is_empty()).and_then(|it| looked_for(&it.name, &ids)))
+    }
+
+    /// What the mailbox that brought this letter says of it.
+    async fn asks_of_letter(self: &Arc<Self>, letter: i64, what: &str, mut given: Value) -> Result<Value, No> {
+        let failed = |why: String| no(NoCode::Failed, why);
+        let gone = || no(NoCode::Missing, "This letter is not here any more.");
+        let (feed, ext) = self.files(move |b| b.letter(letter)).await?.ok_or_else(gone)?;
+        let all =
+            self.inbox.calls.servers(self, |it| it.reach.mailbox().is_some()).map_err(|e| failed(e.to_string()))?;
+        let it = all.into_iter().find(|it| feed.strip_prefix(MAILS) == Some(&*it.id.to_string()));
+        let it = it.filter(|it| it.works == Works::Yes);
+        let it = it.ok_or_else(|| failed("This mailbox cannot be reached now.".into()))?;
+        given["ids"] = json!([ext]);
+        let client = self.inbox.calls.client(self, &it).await.map_err(failed)?;
+        let came = self.inbox.calls.call(&it, &client, what, &given).await;
+        came.map(|it| crate::decisions::calls::body(&it)).map_err(|it| failed(it.words()))
+    }
+
+    async fn files_with(self: &Arc<Self>, letter: i64) -> Result<GotBrain, No> {
+        let came = self.asks_of_letter(letter, NAMES_FILES, json!({})).await?;
+        Ok(GotBrain::Files { letter, files: serde_json::from_value(came).unwrap_or_default() })
+    }
+
+    /// A card can stand before the first round brought its letter here. Then that is fetched now.
+    async fn files_of_card(self: &Arc<Self>, card: DecisionId) -> Result<GotBrain, No> {
+        let missing = || no(NoCode::Missing, "This letter is not here any more.");
+        let mut fetched = false;
+        // Its own letter and not the last one of its talk: each can ask something.
+        let letter = loop {
+            let host = self.clone();
+            let found = spawn_blocking(move || {
+                let Some((ext, _)) = host.letter_cards().into_iter().find(|it| it.1 == card) else {
+                    return Ok((None, false));
+                };
+                let of = |b: &mut Brain| b.talk_of(&ext)?.map_or(Ok(None), |talk| b.in_talk(talk, &ext));
+                host.inbox.with(of).map(|it| (it, true))
+            });
+            let found: Result<_, No> = found.await.unwrap_or_else(|_| Err(missing()));
+            match found? {
+                (Some(letter), _) => break letter,
+                (None, true) if !fetched => {
+                    let _one = self.inbox.looks.lock().await;
+                    self.from_mail(false).await;
+                    fetched = true;
+                }
+                _ => return Err(missing()),
+            }
+        };
+        self.files_with(letter).await
+    }
+
+    /// It lies beside the other files of Nova for some weeks, and is brought again when somebody wants it after that.
+    async fn gives_attached(self: &Arc<Self>, letter: i64, file: Attached) -> Result<GotBrain, No> {
+        let gone = || no(NoCode::Missing, "This letter is not here any more.");
+        let (feed, ext) = self.files(move |b| b.letter(letter)).await?.ok_or_else(gone)?;
+        let mailbox = feed.strip_prefix(MAILS).and_then(|it| Uuid::parse_str(it).ok()).ok_or_else(gone)?;
+        // The number of a letter is given again when it went, so its file lies under its mailbox and what it is called there.
+        let all = self.folder.join(LETTERS_AT).join(mailbox.simple().to_string());
+        let part: String = file.part.chars().filter(|c| c.is_ascii_digit() || *c == '.').collect();
+        let place = all.join(format!("{}-{part}", Uuid::new_v5(&mailbox, ext.as_bytes()).simple()));
+        let to = place.join(crate::given::plain(&file.name));
+        if !to.is_file() {
+            let failed = |e: std::io::Error| no(NoCode::Failed, format!("The file could not be kept: {e}"));
+            for old in fs::read_dir(&all).into_iter().flatten().flatten() {
+                let age = old.metadata().and_then(|it| it.modified()).ok().and_then(|it| it.elapsed().ok());
+                if age.is_some_and(|it| it > KEPT) {
+                    _ = fs::remove_dir_all(old.path());
+                }
+            }
+            fs::create_dir_all(&place).map_err(failed)?;
+            // What was cut off in the middle never looks like the whole of it, and two who ask do not write into one.
+            let half = place.join(format!("{}.half", Uuid::now_v7()));
+            let came = self.asks_of_letter(letter, TAKES_FILE, json!({"part": part, "to": half})).await;
+            let came = came.and_then(|_| from_outside(&half).and_then(|()| fs::rename(&half, &to)).map_err(failed));
+            if let Err(why) = came {
+                _ = fs::remove_file(&half);
+                return Err(why);
+            }
+        }
+        Ok(GotBrain::Attached(to.to_string_lossy().into_owned()))
     }
 
     /// Once a day, in the night or with the first look after it.
@@ -1156,8 +1584,17 @@ impl Host {
             tokio::spawn(async move { host.judges().await });
             return Ok(GotBrain::Well);
         }
+        if let AskBrain::Letter(it) = it {
+            return self.does_letter(it).await;
+        }
         if let AskBrain::Place(id) = it {
             return self.place_of(id).await.map(GotBrain::Place);
+        }
+        match it {
+            AskBrain::Files(letter) => return self.files_with(letter).await,
+            AskBrain::CardFiles(card) => return self.files_of_card(card).await,
+            AskBrain::Attached { letter, file } => return self.gives_attached(letter, file).await,
+            _ => {}
         }
         if let AskBrain::Whole(id) = it {
             // What takes longer comes with the next look, and what is here already is there now.
@@ -1167,6 +1604,7 @@ impl Host {
         let marks = matches!(it, AskBrain::Do { .. } | AskBrain::Back(_) | AskBrain::Undo(_));
         let done = spawn_blocking(move || match it {
             AskBrain::Look(look) => {
+                let bare = look.bare;
                 // What has a card is found, however short ago somebody looked.
                 host.from_cards();
                 // Whoever looks sees what an agent said just now.
@@ -1175,6 +1613,7 @@ impl Host {
                     _ = host.from_agents().and_then(|()| host.from_services());
                 }
                 host.mailboxes();
+                let saying = crate::lock(&host.inbox.saying);
                 let letters = host.letters_of()?;
                 let (it, waits) = host.inbox.with(|b| {
                     b.wake(now())?;
@@ -1182,11 +1621,16 @@ impl Host {
                     host.inbox.carded(&letters, &mut it.talks);
                     let waits = host.inbox.waiting(b, &letters)?;
                     it.waits = waits.len() as u32;
-                    it.letters = letters.values().copied().collect();
+                    it.letters = letters.values().flatten().copied().collect();
                     it.letters.sort_unstable();
                     Ok((it, waits))
                 })?;
+                host.say_waits(waits, false);
+                drop(saying);
                 let mut it = it;
+                if !bare {
+                    (it.wrote, it.writes) = (host.wrote()?, true);
+                }
                 it.reader = host.reader();
                 it.readers = host.agents.iter().filter_map(|it| Some((it.name().into(), it.reads()?.into()))).collect();
                 for one in host.write(Keep::Soon, |w| w.servers()).unwrap_or_default() {
@@ -1195,7 +1639,6 @@ impl Host {
                         cut_off(&one).clone_into(&mut feed.wrong);
                     }
                 }
-                host.say_waits(waits, false);
                 Ok(GotBrain::Stream(it))
             }
             AskBrain::Talk(id) | AskBrain::Whole(id) => {
@@ -1252,7 +1695,11 @@ impl Host {
                 pull.map(|it| GotBrain::Pull(Box::new(it)))
                     .ok_or_else(|| no(NoCode::Failed, "GitHub did not show it just now."))
             }
-            AskBrain::Now | AskBrain::Reads(_) | AskBrain::Tells { .. } | AskBrain::Place(_) => Ok(GotBrain::Well),
+            AskBrain::Names(words) => host.inbox.with(|b| b.names(&words).map(GotBrain::Names)),
+            AskBrain::Letter(_) | AskBrain::Now | AskBrain::Reads(_) | AskBrain::Tells { .. } | AskBrain::Place(_) => {
+                Ok(GotBrain::Well)
+            }
+            AskBrain::Files(_) | AskBrain::CardFiles(_) | AskBrain::Attached { .. } => Ok(GotBrain::Well),
         });
         let done = done.await.unwrap_or_else(|_| Err(no(NoCode::Failed, "Nova could not look into its inbox.")));
         if marks && done.is_ok() {
@@ -1279,7 +1726,7 @@ impl Host {
             Ok((it, said))
         })?;
         self.inbox.carded(&letters, &mut stream.talks);
-        stream.letters = letters.into_values().collect();
+        stream.letters = letters.into_values().flatten().collect();
         stream.letters.sort_unstable();
         // The clock alone makes nothing new.
         stream.now = 0;
@@ -1303,6 +1750,7 @@ impl Host {
                     return Err(no(NoCode::Invalid, "This folder is not there."));
                 }
                 self.inbox.with(|b| b.feed(MEETINGS, Kind::Meeting, "Meetings", &folder.to_string_lossy()))?;
+                self.inbox.named.notify_one();
             }
             DoFeed::Messages => {
                 // A pretend one lies beside everything else of the test.
@@ -1338,9 +1786,18 @@ impl Host {
         Ok(format!("\nNot open to agents, the person has a switch for each in the Inbox: {}", not.join(", ")))
     }
 
+    /// A question can come before the first look after a start.
+    fn in_place(&self) -> nova_store::Result<()> {
+        if crate::lock(&self.inbox.gone).checked {
+            return Ok(());
+        }
+        let (things, _) = self.finds()?.things()?;
+        self.inbox.places(things.iter().map(|it| (it.id, it.workspace))).map_err(nova_store::Error::No)
+    }
+
     /// The project of who asks. Others in a room see nothing of what the person got.
-    fn asks_inbox(self: &Arc<Self>, thing: ThingId) -> nova_store::Result<(crate::tools::Me, Option<String>)> {
-        let me = self.write(Keep::Soon, |w| self.me(w, thing))?;
+    fn asks_inbox(self: &Arc<Self>, thing: ThingId) -> nova_store::Result<(crate::tools::Me, Option<String>, u64)> {
+        let (me, moves) = self.write(Keep::Soon, |w| Ok((self.me(w, thing)?, self.inbox.moves())))?;
         if me.room {
             return refuse(NoCode::Forbidden, "Others are in this room, so its agent does not see the person's inbox.");
         }
@@ -1350,11 +1807,62 @@ impl Host {
                 "Another program started this session, so it does not see the person's inbox.",
             );
         }
+        self.in_place()?;
         self.mailboxes();
         // It finds what the person sees as a card.
         self.from_cards();
         let space = self.space_of(&me);
-        Ok((me, space))
+        Ok((me, space, moves))
+    }
+
+    /// A site sends its code the moment one signs in, and by itself Nova looks every two minutes. So a question of an agent
+    /// fetches first what came to where agents may read, and to nowhere else. What takes longer is there for the next question.
+    pub async fn fetches(self: &Arc<Self>, thing: ThingId) {
+        let (host, asked) = (self.clone(), Instant::now());
+        // Who may not ask makes nobody look.
+        if loops::joined(spawn_blocking(move || host.may_look(thing)).await).flatten().is_none() {
+            return;
+        }
+        let host = self.clone();
+        let looks = async move {
+            let mut began = host.inbox.looks.lock().await;
+            if let Some(last) = *began {
+                // One that began since has brought it.
+                if last >= asked {
+                    return;
+                }
+                // Who asks again and again does not make the mailbox work each time.
+                tokio::time::sleep_until((last + Duration::from_millis(NEAR as u64)).into()).await;
+            }
+            *began = Some(Instant::now());
+            // What the person opened or closed while it waited counts for this look.
+            let near = host.clone();
+            let open = spawn_blocking(move || {
+                let open = near.may_look(thing);
+                if open == Some(true) {
+                    near.looks_at_messages();
+                }
+                open.is_some()
+            });
+            if loops::joined(open.await) == Some(true) {
+                host.from_mail(true).await;
+                host.says_waits(false);
+            }
+        };
+        _ = timeout(ARRIVES, tokio::spawn(looks)).await;
+    }
+
+    /// Whether this one may ask, and something that brings letters is open to agents. True: also the messages of this computer.
+    fn may_look(self: &Arc<Self>, thing: ThingId) -> Option<bool> {
+        self.asks_inbox(thing).ok()?;
+        let messages = self.inbox.with(|b| b.feeds(now())).ok()?.iter().any(|it| it.key == MESSAGES && it.agents);
+        let mail = self.inbox.calls.servers(self, |it| it.reach.mailbox().is_some()).ok()?.iter().any(is_open);
+        (messages || mail).then_some(messages)
+    }
+
+    fn looks_at_messages(&self) {
+        let wrong = self.from_messages().err().unwrap_or_default();
+        _ = self.inbox.with(|b| b.looked(MESSAGES, now(), &wrong));
     }
 
     /// What came in, a line for each.
@@ -1365,7 +1873,7 @@ impl Host {
         by: [&str; 2],
         days: Option<u32>,
     ) -> nova_store::Result<String> {
-        let (me, space) = self.asks_inbox(thing)?;
+        let (me, space, moves) = self.asks_inbox(thing)?;
         let since = days.map_or(0, |days| now() - Ms::from(days) * 24 * HOUR);
         // Others go on meanwhile: it has a connection of its own.
         let brain = self.inbox.with(|b| b.beside()).map_err(nova_store::Error::No)?;
@@ -1373,6 +1881,7 @@ impl Host {
             Ok(table) => table,
             Err(e) => return refuse(NoCode::Invalid, ask::words(&e)),
         };
+        self.inbox.same(moves).map_err(nova_store::Error::No)?;
         let name = [words, by[0], by[1]].into_iter().find(|it| !it.trim().is_empty()).unwrap_or("your inbox");
         self.write(Keep::Soon, |w| {
             if table.rows > 0 {
@@ -1402,8 +1911,9 @@ impl Host {
 
     /// What this one is about, when who asks may read it.
     pub fn letter(self: &Arc<Self>, thing: ThingId, id: i64) -> nova_store::Result<String> {
-        let (_, space) = self.asks_inbox(thing)?;
+        let (_, space, moves) = self.asks_inbox(thing)?;
         let title = self.inbox.with(|b| b.title(id, space.as_deref())).map_err(nova_store::Error::No)?;
+        self.inbox.same(moves).map_err(nova_store::Error::No)?;
         let Some(title) = title else {
             let not = self.not_open()?;
             return refuse(
@@ -1419,10 +1929,11 @@ impl Host {
     /// All that was said in one of them, the last of it when that is too long.
     pub fn came_whole(self: &Arc<Self>, thing: ThingId, id: i64) -> nova_store::Result<String> {
         const MOST: usize = 16 << 10;
-        let (me, space) = self.asks_inbox(thing)?;
+        let (me, space, moves) = self.asks_inbox(thing)?;
         let said = self.inbox.with(|b| {
             if b.may(&[id], space.as_deref())?.is_empty() { Ok(None) } else { b.talk(id).map(|it| Some(it.0)) }
         });
+        self.inbox.same(moves).map_err(nova_store::Error::No)?;
         let Some(said) = said.map_err(nova_store::Error::No)? else {
             return refuse(
                 NoCode::Missing,
@@ -1451,7 +1962,7 @@ impl Host {
 
     /// A question of an agent in SQL, or in words, or in neither: what there is to ask.
     pub fn query(self: &Arc<Self>, thing: ThingId, sql: &str, words: &str) -> nova_store::Result<String> {
-        let (me, space) = self.asks_inbox(thing)?;
+        let (me, space, moves) = self.asks_inbox(thing)?;
         if sql.trim().eq_ignore_ascii_case("help") || sql.trim().is_empty() && words.trim().is_empty() {
             let there = self.inbox.with(|b| b.feeds(now())).map_err(nova_store::Error::No)?;
             let may: Vec<_> = there.iter().filter(|it| it.agents).map(|it| words::line(&it.name)).collect();
@@ -1461,6 +1972,7 @@ impl Host {
         let brain = self.inbox.with(|b| b.beside()).map_err(nova_store::Error::No)?;
         match brain.ask(sql, words, space.as_deref()) {
             Ok(table) => {
+                self.inbox.same(moves).map_err(nova_store::Error::No)?;
                 self.write(Keep::Soon, |w| {
                     // Anybody can have written what is in there.
                     foreign::comes(w, thing, "your inbox")?;
@@ -1475,12 +1987,10 @@ impl Host {
     /// What came in with these words, for the search over everything: the newest few, and nothing where agents may not
     /// read. What was said to agents is found there already.
     pub fn came_with(self: &Arc<Self>, words: &str) -> Vec<String> {
-        const FEW: &str = "SELECT t.id, t.source, t.title, e.who, datetime(e.at/1000,'unixepoch','localtime'), substr(e.text, 1, 160)
-            FROM found f JOIN entries e ON e.id = f.entry JOIN talks t ON t.id = e.talk WHERE t.kind <> 'agent' ORDER BY e.at DESC LIMIT 6";
         self.mailboxes();
         self.from_cards();
         let Ok(brain) = self.inbox.with(|b| b.beside()) else { return vec![] };
-        let found = brain.ask(FEW, words, None);
+        let found = brain.incoming(words);
         // The first line has the names of the columns.
         found.map(|it| it.text.lines().skip(1).map(str::to_owned).collect()).unwrap_or_default()
     }
@@ -1506,7 +2016,7 @@ impl Host {
 
     /// What an agent does with talks of the inbox. The person can take all of it back.
     pub fn sorts(self: &Arc<Self>, thing: ThingId, it: Change) -> nova_store::Result<String> {
-        let me = self.write(Keep::Soon, |w| self.me(w, thing))?;
+        let (me, moves) = self.write(Keep::Soon, |w| Ok((self.me(w, thing)?, self.inbox.moves())))?;
         let sorry = nova_store::Error::No;
         let by = format!("session {thing}");
         if let Some(batch) = it.undo {
@@ -1519,6 +2029,7 @@ impl Host {
             self.takes_back(batch, true)?;
             return Ok(format!("Taken back for {many}. What was done with them since then stays."));
         }
+        self.in_place()?;
         self.mailboxes();
         let space = self.space_of(&me);
         let mut talks = it.talks;
@@ -1533,6 +2044,7 @@ impl Host {
             }
         }
         let talks = self.inbox.with(|b| b.may(&talks, space.as_deref())).map_err(sorry)?;
+        self.inbox.same(moves).map_err(sorry)?;
         if talks.is_empty() {
             return refuse(
                 NoCode::Missing,
@@ -1593,6 +2105,38 @@ pub struct Change {
 mod tests {
     use super::*;
 
+    /// The store was read, then the session went, and only then it is written here. Who asked from the project where it was
+    /// neither gets it now, nor an answer that began before.
+    #[test]
+    fn what_was_read_before_a_session_moved_does_not_bring_it_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = Inbox::open(dir.path());
+        let (thing, old, new) = (ThingId::new(), WorkspaceId::new(), WorkspaceId::new());
+        let said = Came {
+            ext: "1".into(),
+            talk: thing.to_string(),
+            text: "orchard".into(),
+            at: now(),
+            mine: true,
+            space: Some(old.to_string()),
+            ..Came::default()
+        };
+        let put = |b: &mut Brain| {
+            b.feed(AGENTS, Kind::Agent, "Agents", "")?;
+            b.put(AGENTS, &[said], None, now())
+        };
+        inbox.with(put).unwrap();
+        let moves = inbox.moves();
+        assert!(inbox.same(moves).is_ok());
+        assert!(inbox.hears(&News { moved: vec![(thing, new)], ..News::default() }));
+        assert!(inbox.same(moves).is_err());
+        inbox.places([(thing, old)].into_iter()).unwrap();
+        let found = |space: WorkspaceId| {
+            inbox.with(|b| b.ask("SELECT count(*) FROM found", "orchard", Some(&space.to_string()))).unwrap().ids
+        };
+        assert_eq!((found(old), found(new)), (vec![0], vec![1]));
+    }
+
     /// Once the first letters of a mailbox had come, 16 MB of the file stayed in memory as long as the engine ran.
     #[test]
     fn letters_that_came_do_not_stay_in_memory() {
@@ -1632,4 +2176,25 @@ mod tests {
         assert!(!full(vec![span("", 100, 100)], "claude@2"), "it began anew");
         assert!(!full(vec![span("", 99, 200), span("Opus", 100, 200)], "claude@2"));
     }
+}
+
+/// The system knows from now on that this came from somebody else, and asks before it starts it, as after a download.
+#[cfg(windows)]
+fn from_outside(file: &std::path::Path) -> std::io::Result<()> {
+    let mut mark = file.as_os_str().to_owned();
+    mark.push(":Zone.Identifier");
+    fs::write(mark, "[ZoneTransfer]\r\nZoneId=3\r\n")
+}
+
+#[cfg(target_os = "macos")]
+fn from_outside(file: &std::path::Path) -> std::io::Result<()> {
+    let mut mark = std::process::Command::new("/usr/bin/xattr");
+    let done = mark.args(["-w", "com.apple.quarantine", "0081;00000000;Nova;"]).arg(file).status()?;
+    if done.success() { Ok(()) } else { Err(std::io::Error::other("it could not be marked as from outside")) }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+#[allow(clippy::unnecessary_wraps, reason = "the others can fail")]
+fn from_outside(_: &std::path::Path) -> std::io::Result<()> {
+    Ok(())
 }

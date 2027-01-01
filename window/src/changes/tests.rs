@@ -285,12 +285,16 @@ fn the_middle_button_opens_a_changed_file_once_and_leaves_the_talk_in_front() {
         s.run(300.0);
         assert!(files(s).is_empty());
     };
-    s.press_with(s.one(".one-file"), PointerButton::Auxiliary);
+    s.press(".proof-lines");
+    s.run(400.0);
+    let file =
+        |s: &Screen| s.all(".proof-file").into_iter().find(|it| s.window.ui.text_content(*it).starts_with("pay.ts"));
+    s.press_with(file(&s).unwrap(), PointerButton::Auxiliary);
     s.run(300.0);
     let one = files(&s);
     assert!(one.len() == 1 && one[0].ends_with("pay.ts"), "{one:?}");
     assert_eq!(s.window.nova.desk.front(), View::Thing(thing));
-    s.press_with(s.one(".one-file"), PointerButton::Auxiliary);
+    s.press_with(file(&s).unwrap(), PointerButton::Auxiliary);
     assert_eq!(files(&s), one);
     close(&mut s);
     s.window.nova.act(|d| d.stand(thing, u64::MAX));
@@ -301,7 +305,7 @@ fn the_middle_button_opens_a_changed_file_once_and_leaves_the_talk_in_front() {
     assert_eq!(files(&s), one);
     assert!(s.all(".gave").is_empty());
     close(&mut s);
-    s.press(".changed");
+    s.to_changes("pay.ts");
     s.until("the changed file", |s| !s.all(".ch-title").is_empty());
     s.run(300.0);
     s.press_with(s.all(".ch-title")[0], PointerButton::Auxiliary);
@@ -315,7 +319,7 @@ fn the_middle_button_opens_a_changed_file_once_and_leaves_the_talk_in_front() {
 #[test]
 fn i_read_the_change_undo_a_part_and_commit_the_rest() {
     let (mut s, thing, work) = begin(|work| fs::write(work.join("notes.txt"), "my own thoughts\n").unwrap());
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     assert_eq!(s.window.nova.desk.front(), View::Changes(thing));
     s.until("the lines", |s| {
@@ -363,7 +367,7 @@ fn i_read_the_change_undo_a_part_and_commit_the_rest() {
 #[test]
 fn all_lines_of_a_change_are_copied() {
     let (mut s, thing, _) = begin(|_| {});
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     let all = s.copies_all();
     let has = |line: &str| all.lines().any(|it| it == line);
@@ -375,7 +379,7 @@ fn all_lines_of_a_change_are_copied() {
 #[test]
 fn one_press_commits_all_that_is_shown() {
     let (mut s, thing, work) = begin(|work| fs::write(work.join("notes.txt"), "my own thoughts\n").unwrap());
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     // Somebody who reads has nothing to decide first.
     assert_eq!(commits(&s, thing), "Commit");
@@ -390,11 +394,96 @@ fn one_press_commits_all_that_is_shown() {
     assert_eq!((commits(&s, thing), s.says(".ch-undo")), (String::new(), String::new()));
 }
 
+/// The agent goes to a branch that is far behind: what is not there was not deleted by it.
+#[test]
+fn what_came_with_another_branch_is_one_line_and_no_work_of_the_agent() {
+    let mut s = Screen::new();
+    let work = shop(s.folder());
+    git(&work, &["branch", "behind"]);
+    fs::create_dir(work.join("later")).unwrap();
+    (0..60).for_each(|n| fs::write(work.join(format!("later/{n}.ts")), format!("export const n = {n}\n")).unwrap());
+    git(&work, &["add", "."]);
+    git(&work, &["commit", "-qm", "Later"]);
+    let thing = s.window.nova.here().unwrap();
+    s.window.nova.act(|d| {
+        let project = d.make_project(0, "Shop", Some(work.to_string_lossy().into_owned()));
+        d.choose_project(thing, project);
+    });
+    s.run(48.0);
+    s.say("say I look at the older branch.\nhold\nedit src/pay.ts cart.count() => cart.count() ?? 0\nsay Done there.");
+    s.until("it waits", |s| {
+        s.all(".row-answer").iter().any(|it| s.window.ui.text_content(*it).contains("I look at the older branch."))
+    });
+    git(&work, &["checkout", "-q", "behind"]);
+    fs::write(s.folder().join("go"), "").unwrap();
+    s.until("the end of the job", |s| {
+        !s.all(".proof-lines, .changed").is_empty() && !s.window.nova.desk.running().contains(&thing)
+    });
+    s.run(400.0);
+    s.to_changes("pay.ts");
+    s.until("the change", |s| quiet(s, thing) && !s.all(".ch-head").is_empty());
+    assert_eq!(s.all(".ch-head").len(), 1, "{}", s.says(".changes"));
+    assert_eq!(s.says(".ch-came"), "60 files came with another branch");
+    s.in_all_looks("came-with-another-branch");
+}
+
+/// The agent worked in a branch of its own and came back: that work is shown with the name of its branch, nothing can be
+/// pressed on it here, and one press commits the rest alone.
+#[test]
+fn what_is_in_another_branch_says_so_and_only_the_rest_is_committed() {
+    let mut s = Screen::new();
+    let work = shop(s.folder());
+    let thing = s.window.nova.here().unwrap();
+    s.window.nova.act(|d| {
+        let project = d.make_project(0, "Shop", Some(work.to_string_lossy().into_owned()));
+        d.choose_project(thing, project);
+    });
+    s.run(48.0);
+    s.say("say I make a branch for it.\nhold\nedit src/pay.ts cart.count() => cart.count() ?? 0\nsay Done there.");
+    s.until("it waits", |s| {
+        s.all(".row-answer").iter().any(|it| s.window.ui.text_content(*it).contains("I make a branch for it."))
+    });
+    let home = git(&work, &["branch", "--show-current"]);
+    git(&work, &["checkout", "-q", "-b", "feature"]);
+    fs::write(work.join("src/fresh.ts"), "export const fresh = 1\n").unwrap();
+    git(&work, &["add", "."]);
+    git(&work, &["commit", "-qm", "Fresh"]);
+    git(&work, &["checkout", "-q", home.trim()]);
+    fs::write(s.folder().join("go"), "").unwrap();
+    s.until("the end of the job", |s| {
+        !s.all(".proof-lines, .changed").is_empty() && !s.window.nova.desk.running().contains(&thing)
+    });
+    s.run(400.0);
+    s.to_changes("pay.ts");
+    s.until("the change", |s| quiet(s, thing) && s.all(".ch-head").len() == 2 && s.all(".ch-row").len() > 1);
+    assert_eq!((s.all(".ch-elsewhere").len(), &*s.says(".ch-elsewhere")), (1, "In feature"));
+    assert!(
+        s.says(".changes").contains("This is in the branch feature and not in this folder."),
+        "{}",
+        s.says(".changes")
+    );
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.run(48.0);
+    let (here, there) = (line(&s, "cart.count() ?? 0"), line(&s, "export const fresh"));
+    s.over(here);
+    s.run(48.0);
+    assert_eq!(s.all(".ch-undo-at .ch-undo").len(), 1);
+    s.over(there);
+    s.run(48.0);
+    assert!(s.all(".ch-undo-at .ch-undo").is_empty(), "nothing can be taken back here");
+    s.in_all_looks("in-another-branch");
+    presses(&mut s, "commit", thing);
+    s.until("the commit", |s| quiet(s, thing) && git(&work, &["log", "--format=%s"]).lines().count() == 2);
+    assert_eq!(git(&work, &["show", "--name-only", "--format=", "HEAD"]), "src/pay.ts\n");
+    s.run(400.0);
+    s.in_all_looks("in-another-branch-committed");
+}
+
 /// An agent that still writes: what nobody has seen is not committed, and one press later it is.
 #[test]
 fn what_was_written_since_i_looked_is_not_committed_unseen() {
     let (mut s, thing, work) = begin(|_| ());
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     fs::write(work.join("src/payment.ts"), "nobody saw this\n").unwrap();
     presses(&mut s, "commit", thing);
@@ -411,7 +500,7 @@ fn what_was_written_since_i_looked_is_not_committed_unseen() {
 fn undo_comes_under_the_pointer_and_goes_with_it() {
     let (mut s, thing, work) = begin(|_| ());
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     let (new, last) = (line(&s, "id: cart.payment"), line(&s, "return done.receipt"));
     let count = s.one(&format!("#changes-files-{thing}"));
@@ -455,8 +544,7 @@ fn undo_lies_over_no_word_of_a_long_line() {
     let (mut s, thing, _) = begin(|_| ());
     let long = "const words = [".to_owned() + &"one, two, ".repeat(40) + "]";
     asks(&mut s, thing, &format!("edit long.ts {long}\nsay Second is done."), "Second is done.");
-    let file = *s.all(".changed").last().unwrap();
-    s.press_with(file, PointerButton::Primary);
+    s.to_changes("");
     did(&mut s, thing, "0 of 1 parts decided");
     for wide in [1440.0, 1000.0, 860.0] {
         s.window.ui.set_viewport(wide, 800.0, 1.0);
@@ -484,7 +572,7 @@ fn undo_lies_over_no_word_of_a_long_line() {
 #[test]
 fn undo_comes_with_the_first_move_of_the_pointer_over_a_window_at_rest() {
     let (mut s, thing, _) = begin(|_| ());
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     let (it, away) = (line(&s, "return done.receipt"), s.one(&format!("#changes-files-{thing}")));
     let (it, away) = (s.middle(it), s.middle(away));
@@ -503,8 +591,7 @@ fn undo_stands_on_the_first_line_in_sight_of_a_long_part() {
     let (mut s, thing, work) = begin(|_| ());
     let long: String = (0..300).map(|n| format!("const n{n} = {n}\\n")).collect();
     asks(&mut s, thing, &format!("edit long.ts {long}\nsay Second is done."), "Second is done.");
-    let file = *s.all(".changed").last().unwrap();
-    s.press_with(file, PointerButton::Primary);
+    s.to_changes("");
     did(&mut s, thing, "0 of 1 parts decided");
     s.wheel(".ch-page", 2100.0);
     s.until("lines in the middle", |s| quiet(s, thing) && heard(s).iter().any(|it| it.contains("const n110 ")));
@@ -539,7 +626,7 @@ fn low(s: &mut Screen) {
 fn the_list_of_what_was_done_stands_only_over_more_than_one_sees_at_once() {
     let one = "edit src/prices.ts export async function prices(cart) {\\n  return ask(cart)\\n}\\n\nsay Done.";
     let (mut s, thing, _) = begin_with(Screen::new(), |_| (), one, "Done.");
-    s.press(".changed");
+    s.to_changes("pay.ts");
     s.until("its lines", |s| quiet(s, thing) && !heard(s).is_empty());
     assert!(s.all(".ch-map").is_empty(), "{}", s.says(".ch-map"));
     s.shots("changes-one-file", &[(1440.0, 900.0)], 300.0);
@@ -552,8 +639,7 @@ fn the_list_of_what_was_done_stands_only_over_more_than_one_sees_at_once() {
     s.press(&format!("#{}", box_id(thing)));
     let more = "edit a.txt One\\n\nedit b.txt Two\\n\nedit c.txt Three\\n\nedit d.txt Four\\n\nsay All four.";
     asks(&mut s, thing, more, "All four.");
-    let last = *s.all(".changed").last().unwrap();
-    s.press_with(last, PointerButton::Primary);
+    s.to_changes("");
     s.until("the four", |s| quiet(s, thing) && pane(s, thing).files().len() == 4);
     s.run(100.0);
     assert_eq!(s.each(".ch-reason"), ["a.txt", "b.txt", "c.txt", "d.txt"]);
@@ -566,7 +652,7 @@ fn the_list_of_what_was_done_stands_only_over_more_than_one_sees_at_once() {
 fn i_read_what_was_done_before_i_read_a_line() {
     let small = "edit src/pay.ts return cart.count() => return cart.count() ?? 0\nsay It counts.";
     let (mut s, thing, _) = begin_with(Screen::new(), |_| (), small, "It counts.");
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, "0 of 1 parts decided");
     assert!(
         s.all(".ch-map").is_empty() && heard(&s).contains(&"Added:   return cart.count() ?? 0".into()),
@@ -580,8 +666,7 @@ fn i_read_what_was_done_before_i_read_a_line() {
         edit src/pay.ts export function take(cart) { => export function remove(cart) {\n\
         edit src/id.ts export function paymentId(cart) {\\n  return cart.id\\n}\\n\nsay Second.";
     asks(&mut s, thing, job, "Second.");
-    let last = *s.all(".changed").last().unwrap();
-    s.press_with(last, PointerButton::Primary);
+    s.to_changes("");
     // Two files in sight have no list over them, and the reason does not go with it: it stands under the name of each.
     s.until("the reason", |s| quiet(s, thing) && s.all(".ch-why").len() == 2);
     assert_eq!((s.each(".ch-why"), s.all(".ch-map").len()), (vec!["Give each payment an id".to_owned(); 2], 0));
@@ -612,9 +697,17 @@ fn told() -> (Screen, ThingId) {
 
 fn story() -> (Screen, ThingId) {
     let (mut s, thing) = told();
-    s.press(".changed");
+    s.to_changes("pay.ts");
     s.until("its reasons", |s| quiet(s, thing) && s.all(".ch-step").len() == 3);
+    from_the_top(&mut s);
     (s, thing)
+}
+
+/// A press on a file goes to its lines, and what stands over them is out of sight.
+fn from_the_top(s: &mut Screen) {
+    s.run(200.0);
+    s.wheel(".ch-page", -100_000.0);
+    s.run(200.0);
 }
 
 /// Which files stand under it, by their names.
@@ -651,7 +744,7 @@ fn a_picture_that_changed_is_seen_before_and_now() {
     );
     save(&work, "logo.png", [30, 160, 60], 1.0);
     save(&work, "same.png", [30, 30, 200], 2.0);
-    s.press(".changed");
+    s.to_changes("pay.ts");
     s.until("the two pictures", |s| quiet(s, thing) && s.all(".ch-stage .ch-shot").len() == 2);
     assert_eq!(pane(&s, thing).files().len(), 3, "the other one did change");
     assert!(s.all(".ch-which").is_empty() && s.all(".ch-step").is_empty(), "{}", s.says(".ch-map"));
@@ -698,7 +791,7 @@ fn what_only_moved_is_grey_and_says_from_where() {
     );
     fs::write(work.join("src/cart.ts"), "export const cart = [];\n").unwrap();
     fs::write(work.join("src/sums.ts"), format!("// Sums.\n{sums}")).unwrap();
-    s.press(".changed");
+    s.to_changes("pay.ts");
     s.until("its lines", |s| quiet(s, thing) && s.each(".ch-from").len() == 2);
     assert_eq!(s.each(".ch-from"), ["To sums.ts:2", "From cart.ts:3"]);
     assert_eq!(s.all(".ch-code.moved").len(), 10);
@@ -778,7 +871,7 @@ fn words(s: &Screen, thing: ThingId) -> Vec<(String, String)> {
 #[test]
 fn a_word_on_a_line_goes_with_my_next_words_and_the_answer_is_read_with_the_rest() {
     let (mut s, thing, work) = begin(|_| ());
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     let it = number(&s, "id: cart.payment");
     s.press_with(it, PointerButton::Primary);
@@ -865,7 +958,7 @@ fn a_word_on_a_line_goes_with_my_next_words_and_the_answer_is_read_with_the_rest
 #[test]
 fn what_i_write_stays_under_my_hand_when_its_line_goes() {
     let (mut s, thing, work) = begin(|_| ());
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     let it = number(&s, "id: cart.payment");
     s.press_with(it, PointerButton::Primary);
@@ -886,7 +979,7 @@ fn what_i_write_stays_under_my_hand_when_its_line_goes() {
 #[test]
 fn a_word_whose_line_is_gone_stands_under_the_name_of_its_file() {
     let (mut s, thing, work) = begin(|_| ());
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     let it = number(&s, "id: cart.payment");
     s.press_with(it, PointerButton::Primary);
@@ -912,7 +1005,7 @@ fn a_word_whose_line_is_gone_stands_under_the_name_of_its_file() {
 fn one_writes_on_several_lines_by_pulling_or_with_shift_or_by_key() {
     let (mut s, thing, _) = begin(|_| ());
     s.window.ui.set_viewport(1280.0, 1400.0, 1.0);
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     // Says one word and gives the lines it is about. Then it is gone again.
     let lines = |s: &mut Screen| {
@@ -927,6 +1020,7 @@ fn one_writes_on_several_lines_by_pulling_or_with_shift_or_by_key() {
         all.into_iter().map(|it| it.0).collect::<Vec<_>>().join("\n\n")
     };
     let (from, to) = (number(&s, "export function paymentId"), number(&s, "return cart.payment"));
+    s.opens_first(from);
     let (from, to) = (s.middle(from), s.middle(to));
     let three = "src/payment.ts, lines 2 to 4\n+ export function paymentId(cart) {\n+   cart.payment ??= crypto.randomUUID()\n+   return cart.payment";
     s.carries(from, to);
@@ -967,8 +1061,7 @@ fn one_writes_on_several_lines_by_pulling_or_with_shift_or_by_key() {
 fn the_lines_of_a_file_stand_right_under_its_name() {
     let (mut s, thing, _) = begin(|_| ());
     asks(&mut s, thing, "edit src/pay.ts cart.take() => cart.takes()\nsay It takes.", "It takes.");
-    let file = *s.all(".changed").last().unwrap();
-    s.press_with(file, PointerButton::Primary);
+    s.to_changes("");
     did(&mut s, thing, "0 of 1 parts decided");
     let mut edge = |what: &str| s.window.ui.rect(s.all(what)[0]).raw();
     let (name, first) = (edge(".ch-page .ch-head"), edge(".ch-code"));
@@ -979,7 +1072,7 @@ fn the_lines_of_a_file_stand_right_under_its_name() {
 #[test]
 fn everything_stands_where_the_drawing_has_it() {
     let (mut s, thing, _) = begin(far);
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     // The files go on below, so the steps lead.
     s.window.ui.set_viewport(1280.0, 800.0, 2.0);
@@ -1031,7 +1124,7 @@ const FADES: f32 = 22.0;
 #[test]
 fn the_head_of_the_pane_says_how_much_changed_and_goes_to_a_file() {
     let (mut s, thing, _) = begin(|_| ());
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     let pane = s.window.nova.desk.tab().and_then(|t| t.pane_of(View::Changes(thing))).unwrap();
     let head = format!("#pane-{pane} .pane-head");
@@ -1058,7 +1151,7 @@ fn the_head_of_the_pane_says_how_much_changed_and_goes_to_a_file() {
 #[test]
 fn the_message_is_one_line_until_one_writes_in_it() {
     let (mut s, thing, work) = begin(|_| ());
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     let (pill, go) = (s.one(".ch-bar"), s.one(".ch-go"));
     let before = s.rect(go);
@@ -1104,7 +1197,7 @@ fn there(work: &Path, what: &str) -> String {
 #[test]
 fn in_a_branch_of_my_own_one_press_commits_and_pushes() {
     let (mut s, thing, work) = begin(far);
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     // This is the one that everybody starts from: nothing goes there along with a commit.
     assert_eq!((s.says(&format!("#changes-where-{thing}")), commits(&s, thing)), ("main".into(), "Commit".into()));
@@ -1140,7 +1233,7 @@ fn in_a_branch_of_my_own_one_press_commits_and_pushes() {
 #[test]
 fn what_was_only_committed_is_pushed_with_another_press() {
     let (mut s, thing, work) = begin(far);
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     presses(&mut s, "commit", thing);
     s.until("the commit", |s| quiet(s, thing) && !s.all(&format!("#changes-push-{thing}")).is_empty());
@@ -1157,7 +1250,7 @@ fn beside_commit_and_push_a_quiet_button_commits_and_sends_nothing() {
         far(work);
         git(work, &["switch", "-q", "-c", "fix/pay-once"]);
     });
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     assert_eq!(menu(&mut s, thing, "where"), ["New branch"]);
     s.key(Key::Escape, NONE);
@@ -1186,7 +1279,7 @@ fn enter_while_a_pick_is_on_its_way_sends_nothing_later() {
         far(work);
         git(work, &["switch", "-q", "-c", "fix/pay-once"]);
     });
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     s.press(&format!("#changes-message-{thing}"));
     let file = pane(&s, thing).files()[0].id.clone();
@@ -1226,7 +1319,7 @@ fn after_a_commit_only_that_one_goes_out() {
 #[test]
 fn single_lines_are_kept_and_letters_go_to_the_box() {
     let (mut s, thing, work) = begin(|_| ());
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     // Down to the part of the new file, and one line of it.
     (0..3).for_each(|_| s.key(Key::Down, NONE));
@@ -1291,7 +1384,7 @@ fn an_older_job_shows_that_one_and_its_file_comes_into_sight() {
 #[test]
 fn the_next_name_moves_out_the_one_that_stays() {
     let (mut s, thing, _) = begin(|_| ());
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     s.window.ui.set_viewport(1000.0, 420.0, 2.0);
     s.run(64.0);
@@ -1387,8 +1480,9 @@ fn went(s: &Screen) -> String {
 #[test]
 fn a_pull_request_is_read_where_its_lines_are_and_answered_with_what_the_agent_says() {
     let (mut s, thing, _) = begin_on(Screen::with(github), on_a_branch);
-    s.press(".changed");
+    s.to_changes("pay.ts");
     s.until("the pull request", |s| quiet(s, thing) && !s.all(".ch-pull").is_empty() && heard(s).len() > 5);
+    from_the_top(&mut s);
     assert_eq!(s.says(".ch-page .ch-pull"), "Pay once#71 check failedGive it to the agent");
     assert_eq!(
         stands(&s, thing)[..7],
@@ -1478,7 +1572,7 @@ fn github_says(s: &Screen, does: impl FnOnce(&mut serde_json::Value)) {
 #[test]
 fn why_a_check_failed_stands_there_goes_to_the_agent_and_it_runs_again() {
     let (mut s, thing, _) = begin_on(Screen::with(github), on_a_branch);
-    s.press(".changed");
+    s.to_changes("pay.ts");
     s.until("the end of its log", |s| quiet(s, thing) && s.says(".ch-check").contains("expected 1 payment, got 2"));
     let card = s.says(".ch-check");
     assert!(
@@ -1529,7 +1623,7 @@ fn why_a_check_failed_stands_there_goes_to_the_agent_and_it_runs_again() {
 #[test]
 fn after_the_push_comes_the_merge_of_what_is_shown_and_only_when_github_would() {
     let (mut s, thing, work) = begin_on(Screen::with(github), on_a_branch);
-    s.press(".changed");
+    s.to_changes("pay.ts");
     s.until("the pull request", |s| quiet(s, thing) && !s.all(".ch-pull").is_empty());
     github_says(&s, |it| {
         it["pulls"][0]["mergeStateStatus"] = "CLEAN".into();
@@ -1560,7 +1654,7 @@ fn after_the_push_comes_the_merge_of_what_is_shown_and_only_when_github_would() 
 #[test]
 fn what_else_is_open_is_one_press_away_and_leads_to_who_works_on_it() {
     let (mut s, thing, _) = begin_on(Screen::with(github), on_a_branch);
-    s.press(".changed");
+    s.to_changes("pay.ts");
     s.until("the pull request", |s| quiet(s, thing) && !s.all(".ch-pull").is_empty());
     let all = menu(&mut s, thing, "span");
     let open = [
@@ -1604,7 +1698,7 @@ fn what_else_is_open_is_one_press_away_and_leads_to_who_works_on_it() {
 #[test]
 fn checks_that_end_show_by_themselves_and_a_silence_takes_nothing_away() {
     let (mut s, thing, _) = begin_on(Screen::with(github), on_a_branch);
-    s.press(".changed");
+    s.to_changes("pay.ts");
     s.until("the pull request", |s| quiet(s, thing) && !s.all(".ch-pull").is_empty());
     let change = |s: &Screen, what: &str, to: &str| {
         let file = s.folder().join("gh.json");
@@ -1628,7 +1722,7 @@ fn checks_that_end_show_by_themselves_and_a_silence_takes_nothing_away() {
 fn a_long_push_makes_few_more_rows_than_one_sees() {
     let long: String = (0..2_000).map(|n| format!("export const price{n} = total({n})\n")).collect();
     let (mut s, thing, _) = begin(|work| fs::write(work.join("prices.ts"), long).unwrap());
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     menu(&mut s, thing, "span");
     s.choose("Not committed");
@@ -1646,7 +1740,7 @@ fn a_long_change_is_scrolled_in_time() {
     let long: String =
         (0..50_000).map(|n| format!("export const price{n} = total({n}) // what it costs today\n")).collect();
     let (mut s, thing, _) = begin(|work| fs::write(work.join("prices.ts"), long).unwrap());
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     menu(&mut s, thing, "span");
     s.choose("Not committed");
@@ -1685,11 +1779,101 @@ fn a_long_change_is_scrolled_in_time() {
     assert!(all[396] < 8.0);
 }
 
+/// Of a long one only what one comes back to stays with the window. The engine has the rest.
+#[test]
+fn a_comparison_that_nobody_looks_at_keeps_the_lines_that_one_comes_back_to() {
+    use crate::lately::STAYS;
+    let long: String = (0..4_000).map(|n| format!("export const price{n} = total({n})\n")).collect();
+    let (mut s, thing, _) = begin(|work| fs::write(work.join("prices.ts"), long).unwrap());
+    s.to_changes("pay.ts");
+    did(&mut s, thing, ALL);
+    menu(&mut s, thing, "span");
+    s.choose("Not committed");
+    s.until("all that is not committed", |s| {
+        quiet(s, thing) && pane(s, thing).files().iter().any(|f| f.path == "prices.ts")
+    });
+    let has = |s: &Screen| pane(s, thing).lines.values().flatten().flatten().count();
+    for _ in 0..12 {
+        s.wheel(".ch-page", 1_500.0);
+        s.until("its lines", |s| quiet(s, thing));
+    }
+    let all = has(&s);
+    assert!(all > 900, "{all}");
+    let tab = s.window.nova.desk.tab().unwrap().id;
+    let comes_back = |s: &mut Screen| {
+        s.window.nova.act(|d| d.go_tab(tab));
+        s.frame();
+        let there: Vec<_> = s.all(".ch-code").into_iter().map(|it| s.window.ui.text_content(it)).collect();
+        (s.window.ui.node(s.one(".ch-page")).scroll.y, there)
+    };
+    s.press("#new-tab");
+    s.run(300.0);
+    let was = comes_back(&mut s);
+    assert!(was.1.len() > 10 && was.1.iter().all(|it| !it.is_empty()), "{was:?}");
+    s.press("#new-tab");
+    s.run(300.0);
+    s.jump(STAYS - 5.0);
+    assert_eq!(has(&s), all, "one was there a moment ago");
+    s.jump(10.0);
+    assert!(has(&s) <= 100, "{} of {all}", has(&s));
+    let places: usize = pane(&s, thing).lines.values().map(Vec::capacity).sum();
+    assert!(places + pane(&s, thing).rows.all.len() < 200, "{places}");
+    assert_eq!(comes_back(&mut s), was, "the first picture");
+    s.until("what stands below it", |s| quiet(s, thing) && has(s) > 200);
+    assert_eq!(comes_back(&mut s), was, "and a moment later");
+}
+
+/// Nobody could bring its lines again. Those that went before say why they are not there.
+#[test]
+fn a_comparison_whose_computer_is_away_keeps_its_lines_and_says_which_come_later() {
+    use crate::lately::STAYS;
+    use crate::rest_tests::{apart, goes_away};
+    const LATER: &str = "More lines come when Nova's engine is back";
+    let long: String = (0..4_000).map(|n| format!("export const price{n} = total({n})\n")).collect();
+    for rests in [false, true] {
+        let (s, engine) = apart();
+        let (mut s, thing, _) = begin_on(s, |work| fs::write(work.join("prices.ts"), &long).unwrap());
+        s.to_changes("");
+        did(&mut s, thing, ALL);
+        menu(&mut s, thing, "span");
+        s.choose("Not committed");
+        s.until("all that is not committed", |s| {
+            quiet(s, thing) && pane(s, thing).files().iter().any(|f| f.path == "prices.ts")
+        });
+        let down = |s: &mut Screen| {
+            for _ in 0..4 {
+                s.wheel(".ch-page", 1_500.0);
+                s.run(300.0);
+            }
+        };
+        down(&mut s);
+        s.until("its lines", |s| quiet(s, thing));
+        let tab = s.window.nova.desk.tab().unwrap().id;
+        s.press("#new-tab");
+        s.run(300.0);
+        if rests {
+            s.jump(STAYS + 5.0);
+            goes_away(&mut s, engine);
+        } else {
+            goes_away(&mut s, engine);
+            s.jump(STAYS + 5.0);
+        }
+        s.window.nova.act(|d| d.go_tab(tab));
+        s.run(300.0);
+        let empty = |s: &Screen| s.all(".ch-code").iter().any(|it| s.window.ui.text_content(*it).is_empty());
+        assert!(!empty(&s) && s.all(".ch-lacks").is_empty(), "what one comes back to is there");
+        down(&mut s);
+        assert_eq!(empty(&s), rests);
+        s.shot(&format!("comparison-away-{rests}"));
+        assert_eq!(s.each(".ch-lacks"), if rests { vec![LATER] } else { vec![] });
+    }
+}
+
 /// A comparison is kept as long as a tab has it, in sight or not. After that only what the person did there is.
 #[test]
 fn a_comparison_in_no_tab_is_let_go_and_comes_again_as_it_was_left() {
     let (mut s, thing, _) = begin(|_| ());
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     let before = heard(&s);
     s.press(&format!("#changes-message-{thing}"));
@@ -1714,7 +1898,7 @@ fn a_comparison_in_no_tab_is_let_go_and_comes_again_as_it_was_left() {
         let gone = pane(&s, thing);
         let stands = s.window.nova.desk.has_tab(View::Changes(thing));
         assert_eq!((stands, gone.look.is_none(), gone.lines.len()), (false, true, 0), "{asks}");
-        s.press(".changed");
+        s.to_changes("pay.ts");
         did(&mut s, thing, ALL);
         s.until("its lines", |s| heard(s) == before);
         assert_eq!(pane(&s, thing).message, message);
@@ -1760,7 +1944,7 @@ fn many_files_open_in_time() {
         git(work, &["add", "."]);
         git(work, &["commit", "-qm", "Many"]);
     });
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     menu(&mut s, thing, "span");
     s.choose("Not committed");
@@ -1831,7 +2015,7 @@ fn many_files_open_in_time() {
 fn the_large_button_stays_in_its_place_when_a_part_was_undone() {
     let (mut s, thing, _) = begin(|_| ());
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     let place = |s: &mut Screen| {
         let it = s.one(&format!("#changes-commit-{thing}"));
@@ -1851,7 +2035,7 @@ fn the_large_button_stays_in_its_place_when_a_part_was_undone() {
 fn larger_letters_do_not_stand_in_two_columns_without_room() {
     let (mut s, thing, _) = begin(|_| ());
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     let two = |s: &Screen| !s.all(".ch-two").is_empty();
     let alone = |s: &mut Screen, wide: f32| {
@@ -1921,7 +2105,7 @@ fn pictures_of_the_changes() {
         s.shot(&format!("changes-{name}"));
     };
     s.window.ui.set_viewport(1280.0, 800.0, 2.0);
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     menu(&mut s, thing, "where");
     take(&mut s, "where");
@@ -1984,7 +2168,7 @@ fn pictures_of_the_changes() {
 #[ignore = "for somebody who looks"]
 fn pictures_of_the_pull_request() {
     let (mut s, thing, work) = begin_on(Screen::with(github), on_a_branch);
-    s.press(".changed");
+    s.to_changes("pay.ts");
     s.until("the pull request", |s| quiet(s, thing) && s.says(".ch-check").contains("got 2") && heard(s).len() > 5);
     s.window.ui.set_viewport(1280.0, 800.0, 2.0);
     let take = |s: &mut Screen, name: &str| {
@@ -2096,7 +2280,7 @@ fn pictures_of_the_worst() {
     fs::write(work.join("\u{4ed8}\u{6b3e}.md"), "\u{4ed8}\u{6b3e}\u{4e00}\u{6b21} \u{1f469}\u{200d}\u{1f4bb}\n\ttab\n")
         .unwrap();
     fs::write(work.join("empty.txt"), "").unwrap();
-    s.press(".changed");
+    s.to_changes("pay.ts");
     s.until("the last turn", |s| quiet(s, thing));
     s.window.ui.set_viewport(1000.0, 800.0, 2.0);
     presses(&mut s, "span", thing);
@@ -2123,7 +2307,7 @@ fn pictures_of_the_worst() {
 fn opening_a_pull_request_sends_the_branch_i_just_pushed_once() {
     let s = Screen::with(|data| fs::write(data.join("gh.json"), r#"{"data":{},"pulls":[]}"#).unwrap());
     let (mut s, thing, work) = begin_on(s, on_a_branch);
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     assert_eq!(commits(&s, thing), "Commit and push");
     presses(&mut s, "commit", thing);
@@ -2171,7 +2355,7 @@ fn a_folder_without_a_history_gets_one_where_one_would_commit() {
 #[test]
 fn a_computer_without_git_can_bring_it() {
     let (mut s, thing, _) = begin(|_| ());
-    s.press(".changed");
+    s.to_changes("pay.ts");
     s.until("the steps", |s| quiet(s, thing));
     let pane = s.window.nova.my::<super::Changes>().panes.get_mut(&thing).unwrap();
     *pane = super::Pane { trouble: Some(nova_model::NO_GIT.into()), ..Default::default() };
@@ -2187,7 +2371,7 @@ fn a_computer_without_git_can_bring_it() {
 #[test]
 fn a_file_that_is_new_is_named_once_in_its_step() {
     let (mut s, thing, _) = begin(|_| ());
-    s.press(".changed");
+    s.to_changes("pay.ts");
     s.until("the steps", |s| quiet(s, thing));
     low(&mut s);
     let facts = s.each(".ch-fact");
@@ -2289,7 +2473,7 @@ fn pictures_of_a_day() {
         shot(&mut s, "04-works", &go(View::Thing(works)));
         shot(&mut s, "05-done", &go(View::Thing(thing)));
         if larger.is_empty() {
-            s.press(".changed");
+            s.to_changes("pay.ts");
             s.until("the changes", |s| quiet(s, thing));
         }
         shot(&mut s, "06-changes", &|_| ());
@@ -2356,7 +2540,7 @@ fn a_long_branch_leaves_every_other_word_whole() {
     let (mut s, thing, _) = begin(|work| {
         git(work, &["switch", "-q", "-c", "feature/customers-who-press-twice-and-pay-only-once-even-offline"]);
     });
-    s.press(".changed");
+    s.to_changes("pay.ts");
     s.until("the last turn", |s| quiet(s, thing));
     presses(&mut s, "span", thing);
     s.choose("Not committed");
@@ -2390,7 +2574,7 @@ fn the_name_of_a_branch_is_whole_as_long_as_it_fits() {
         far(work);
         git(work, &["switch", "-q", "-c", "fix/pay-once"]);
     });
-    s.press(".changed");
+    s.to_changes("pay.ts");
     did(&mut s, thing, ALL);
     assert_eq!(commits(&s, thing), "Commit and push", "beside the longest button");
     let where_to = format!("#changes-where-{thing}");
@@ -2516,7 +2700,7 @@ fn a_changed_file_is_given_to_another_session() {
     let other = crate::table::tests::begins(&mut s, "Till");
     s.window.nova.act(|d| d.go(nova_desk::View::Thing(thing)));
     s.run(400.0);
-    s.press(".changed");
+    s.to_changes("pay.ts");
     s.until("the changed file", |s| !s.all(".ch-title").is_empty());
     s.run(300.0);
     let (head, row) = (s.all(".ch-title")[0], crate::table::tests::row_of(&s, other));
@@ -2535,7 +2719,7 @@ fn a_changed_file_is_given_by_its_menu() {
     let other = crate::table::tests::begins(&mut s, "Till");
     s.window.nova.act(|d| d.go(nova_desk::View::Thing(thing)));
     s.run(400.0);
-    s.press(".changed");
+    s.to_changes("pay.ts");
     s.until("the changed file", |s| !s.all(".ch-title").is_empty());
     s.run(300.0);
     let head = s.all(".ch-title")[0];

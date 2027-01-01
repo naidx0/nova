@@ -64,6 +64,17 @@ pub enum Fares {
     Done,
 }
 
+/// What a computer has too little of for one more helper.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Lacks {
+    Memory,
+    Processor,
+    /// Nobody measured what, or a newer version has a word for it.
+    #[serde(other)]
+    Room,
+}
+
 /// Anything a person can open. The row the list shows; what is inside is its items.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Thing {
@@ -82,6 +93,10 @@ pub struct Thing {
     /// While its mark is `Stopped`: the limit of its plan did that, and it is no fault.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<AtLimit>,
+    /// Which piece of work it is at, or was at last: it goes up when new work begins, and stays while the same work goes on
+    /// by itself. The store counts, see `Write::put_thing`. 0: nobody counts, as in an engine from before 0.0.12.
+    #[serde(default, skip_serializing_if = "nothing")]
+    pub task: u32,
     pub settled: bool,
     /// When the person put it away. Only of one that is settled, and an engine from before 0.0.10 does not say it: see `put_away`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -159,10 +174,17 @@ pub struct Thing {
     /// It is ordered, and its computer has no room for it yet: nothing of it runs. An older version sees it at work.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waits: bool,
+    /// Then what is missing. Nothing: its plan is used up, or an older version said it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lacks: Option<Lacks>,
     /// The part of the work that this helper was started for, as whoever started it calls it. Those of one part stand
     /// together.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
+    /// The helpers that were started for the same message. One that a helper started does not say it: it belongs to the batch
+    /// of that one. An engine from before 0.0.12 does not say it either.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch: Option<crate::BatchId>,
     /// While it works: when its program last did or said something. Told a few times a minute at most.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub did: Option<Ms>,
@@ -198,6 +220,10 @@ pub struct Thing {
     /// When the person last said something to its agent themselves. No helper, routine or goal is that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spoke: Option<Ms>,
+    /// Its last moment with the person: they wrote there, or it or somebody who helps it asked them something. Nothing else
+    /// moves it in the list (decided 131). The store keeps it, whoever writes the row, and an older engine does not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moment: Option<Ms>,
     /// Last report from the running program, including between turns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<Background>,
@@ -241,6 +267,9 @@ pub struct Thing {
     /// On Nova itself: in which order the person wants the panels of what is known. Nothing: as they come.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub panels: Option<Sorted>,
+    /// On Nova itself: whether the helpers of a session are shown as a board. Nothing: as a list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board: Option<Board>,
     /// On Nova itself: sessions on its computer are called after their first words, and no agent names them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unnamed: bool,
@@ -267,6 +296,10 @@ pub struct Thing {
     /// It goes on with the work of another one, or another one with its. An older version passes over it.
     #[serde(default, skip_serializing_if = "Relay::is_empty")]
     pub relay: Relay,
+    /// The version of its plan that the person put away: `Plan::version`. An engine from before 0.0.12 does not say it, and
+    /// then each window keeps it for itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_off: Option<uuid::Uuid>,
 }
 
 /// How far a helper is with the parts of its work, and who goes on with whose.
@@ -367,6 +400,17 @@ impl Browser {
 
 fn nothing(count: &u32) -> bool {
     *count == 0
+}
+
+/// How the helpers of every session are shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Board {
+    /// In columns. Otherwise as a list.
+    #[serde(default)]
+    pub on: bool,
+    /// When the person chose it: of two the later one counts, on each of their computers.
+    #[serde(default)]
+    pub at: Ms,
 }
 
 /// The colour and the shape of Nova's face, by name. A window that does not know one of them draws that as it came.
@@ -487,6 +531,11 @@ impl Thing {
         }
     }
 
+    /// Where it stands in a list, the newest on top: the same in every window and on the phone.
+    pub fn stands_at(&self) -> (Ms, Ms, ThingId) {
+        (self.moment.or(self.spoke).unwrap_or(self.made), self.made, self.id)
+    }
+
     /// A new one, in which nothing has happened yet.
     pub fn new(id: ThingId, workspace: WorkspaceId, kind: Kind, name: String, made: Ms) -> Self {
         Self {
@@ -499,6 +548,7 @@ impl Thing {
             line: String::new(),
             mark: Mark::Idle,
             limit: None,
+            task: 0,
             settled: false,
             settled_at: None,
             made,
@@ -524,7 +574,9 @@ impl Thing {
             asks_may: false,
             pinned: false,
             waits: false,
+            lacks: None,
             part: None,
+            batch: None,
             did: None,
             again: None,
             caller: None,
@@ -536,6 +588,7 @@ impl Thing {
             at_it: None,
             ran: vec![],
             spoke: None,
+            moment: None,
             background: None,
             commands: vec![],
             allowed: false,
@@ -550,6 +603,7 @@ impl Thing {
             tidied: false,
             by_itself: false,
             panels: None,
+            board: None,
             unnamed: false,
             renews: false,
             browser: Browser::Nova,
@@ -558,6 +612,7 @@ impl Thing {
             only: None,
             waiting: Waiting::default(),
             relay: Relay::default(),
+            plan_off: None,
         }
     }
 
@@ -604,6 +659,15 @@ impl Thing {
             self.settled_at = None;
         } else if !was {
             self.settled_at = Some(at);
+        }
+    }
+
+    /// Somebody has read what came last, or wants to read it once more. Who works or asks keeps its mark.
+    pub fn read(&mut self, read: bool) {
+        match (read, &self.mark) {
+            (true, Mark::Fresh) => self.mark = Mark::Seen,
+            (false, Mark::Idle | Mark::Seen) => self.mark = Mark::Fresh,
+            _ => {}
         }
     }
 
@@ -664,6 +728,25 @@ impl Thing {
         }
     }
 
+    /// It works no more, and nothing that it left is still waited for.
+    pub fn over(&self) -> bool {
+        !self.busy() && self.fares(Ms::MIN) != Fares::Waits
+    }
+
+    /// When its last work ended. Its engine has written that down for each of them, also when nobody was there to see it.
+    /// Nothing: it is not over, it never worked, or nobody wrote it down.
+    pub fn ended(&self) -> Option<Ms> {
+        self.times.last.last().filter(|_| self.over())?.until
+    }
+
+    /// How long it was at work, all its stretches together and also the one that goes on. What it waited for the person is not
+    /// in it. Nothing: it never began, or nobody wrote it down.
+    pub fn worked(&self, now: Ms) -> Option<Ms> {
+        let over: Ms = self.times.hours.iter().map(|it| it.1).sum();
+        let goes = self.times.last.last().filter(|it| it.until.is_none() && !it.waits).map(|it| (now - it.from).max(0));
+        (goes.is_some() || over > 0 || !self.times.last.is_empty()).then(|| over + goes.unwrap_or_default())
+    }
+
     /// From then on it is quiet, unless something comes of it. Nothing: a step of it runs, or it does not work.
     pub fn quiet_from(&self) -> Option<Ms> {
         if self.mark != (Mark::Working { work: Work::Think }) || self.waits || self.waits() {
@@ -693,6 +776,22 @@ impl Thing {
     /// Its next message waits until its plan is open again. It goes by itself then, which can take days, and nothing runs.
     pub fn waits_for_plan(&self) -> bool {
         self.waits && self.limit.is_some() && matches!(self.mark, Mark::Working { .. })
+    }
+
+    /// New work begins here. The first number is any of four digits: a guest does not learn from it how much was done before
+    /// they came, and it goes along with each change of the row.
+    pub fn next_task(&mut self) {
+        let next = || 1_000 + (ThingId::new().0.as_u128() % 9_000) as u32;
+        self.task = self.task.checked_add(1).filter(|it| *it > 1).unwrap_or_else(next);
+    }
+
+    /// The press on Stop, or on "End now", for the work that this row shows.
+    pub fn halt(&self, now: bool) -> crate::Act {
+        match (self.id, self.task) {
+            (thing, 0) if now => crate::Act::End { thing },
+            (thing, 0) => crate::Act::Stop { thing },
+            (thing, task) => crate::Act::Halt { thing, task, now, with: vec![] },
+        }
     }
 
     /// It works, or cannot go on without the person.

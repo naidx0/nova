@@ -36,6 +36,12 @@ pub const ALL: &[(&str, fn())] = &[
         "a_frame_from_another_site_is_seen_pressed_and_typed_into",
         a_frame_from_another_site_is_seen_pressed_and_typed_into,
     ),
+    ("a_press_lands_only_on_what_was_named", a_press_lands_only_on_what_was_named),
+    ("where_two_embeds_cannot_be_told_apart_none_is_pressed", where_two_embeds_cannot_be_told_apart_none_is_pressed),
+    (
+        "a_press_that_nobody_felt_is_not_tried_again_beside_a_frame",
+        a_press_that_nobody_felt_is_not_tried_again_beside_a_frame,
+    ),
     ("a_dialog_is_told_and_answered", a_dialog_is_told_and_answered),
     ("a_menu_that_opens_under_the_pointer_is_used", a_menu_that_opens_under_the_pointer_is_used),
     ("a_list_that_loads_while_scrolling_is_read_to_its_end", a_list_that_loads_while_scrolling_is_read_to_its_end),
@@ -67,6 +73,7 @@ pub const ALL: &[(&str, fn())] = &[
     ("only_one_agent_has_a_page_and_it_can_be_cut_off", only_one_agent_has_a_page_and_it_can_be_cut_off),
     ("the_person_is_asked_when_only_they_can_go_on", the_person_is_asked_when_only_they_can_go_on),
     ("a_captcha_is_for_the_person", a_captcha_is_for_the_person),
+    ("a_code_that_was_sent_is_looked_for_in_the_inbox", a_code_that_was_sent_is_looked_for_in_the_inbox),
     (
         "a_row_is_found_by_its_words_however_often_the_page_draws_it",
         a_row_is_found_by_its_words_however_often_the_page_draws_it,
@@ -95,6 +102,10 @@ pub const ALL: &[(&str, fn())] = &[
     (
         "a_page_of_an_agent_that_was_put_away_is_there_when_it_wants_it",
         a_page_of_an_agent_that_was_put_away_is_there_when_it_wants_it,
+    ),
+    (
+        "a_page_that_an_agent_only_read_is_let_go_and_comes_back_when_it_is_wanted",
+        a_page_that_an_agent_only_read_is_let_go_and_comes_back_when_it_is_wanted,
     ),
 ];
 
@@ -284,6 +295,89 @@ fn a_frame_from_another_site_is_seen_pressed_and_typed_into() {
     // Also with a press first, while the frame is still out of sight: the engine leaves some questions about such a one open.
     let page = w.open("/around");
     assert!(w.does(page, r#"press("Pay"); return readAll("css=#out")"#).contains("Paid with"));
+}
+
+/// A page that holds a frame, once that is there, and how often the button in the frame was pressed so far.
+fn framed(w: &World, how: &str) -> PageId {
+    let came = |w: &World| w.site.asked().iter().filter(|it| it.contains(" /in-the-frame ")).count();
+    let before = came(w);
+    let page = w.open(&format!("/framed?{how}"));
+    w.until("its frame", || came(w) > before);
+    w.wait(Duration::from_millis(500));
+    page
+}
+
+fn counted(w: &World) -> usize {
+    w.wait(Duration::from_millis(300));
+    w.site.asked().iter().filter(|it| it.contains(" /counted ")).count()
+}
+
+/// What lies in a frame is a page of its own, and is named by itself.
+#[cfg_attr(windows, test)]
+fn a_press_lands_only_on_what_was_named() {
+    let (_data, w) = world();
+    let mut wrong = Vec::new();
+    for (how, program) in [
+        ("iframe", r#"press("css=iframe")"#),
+        ("embed", r#"press("css=embed")"#),
+        ("object", r#"press("css=object")"#),
+        ("button", r#"press("Show more")"#),
+        ("open", r#"press("Show more")"#),
+        ("closed", r#"press("Show more")"#),
+        ("iframe", r#"drag("css=iframe", "Around")"#),
+    ] {
+        let page = framed(&w, how);
+        let before = counted(&w);
+        let (end, why, _) = w.asks(page, program);
+        let landed = counted(&w) - before;
+        // The engine of a Mac shows nobody what a site closed, also not Nova. So nobody can know before the press that a page of
+        // its own lies there: it lands there once and never again, and the agent hears that this may be so.
+        if cfg!(target_os = "macos") && how == "closed" {
+            if landed > 1 || end != End::Failed || !why.contains("but a frame may have") {
+                wrong.push(format!("{how}, {program}: {landed} times, {end:?}, {why}"));
+            }
+            assert!(w.fails(page, r#"press("Count")"#).contains("There is nothing called"));
+            continue;
+        }
+        if landed != 0 || end != End::Failed || !why.contains("Name the thing in the frame.") {
+            wrong.push(format!("{how}, {program}: {landed} times, {end:?}, {why}"));
+        }
+        // By its own name it is pressed, once.
+        let before = counted(&w);
+        w.does(page, r#"press("Count")"#);
+        assert_eq!(counted(&w) - before, 1, "{how}");
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // Where the thing has room of its own, that is where it is pressed.
+    let page = framed(&w, "beside");
+    let before = counted(&w);
+    assert_eq!(w.does(page, r#"press("Show more"); return read("css=#out")"#), "1");
+    assert_eq!(counted(&w), before);
+}
+
+/// Only here: the engine of a Mac does not say which window an embed holds.
+#[cfg(target_os = "macos")]
+fn where_two_embeds_cannot_be_told_apart_none_is_pressed() {
+    let (_data, w) = world();
+    for how in ["embeds", "alike", "redirected"] {
+        let page = framed(&w, how);
+        let before = counted(&w);
+        w.fails(page, r#"press("Count")"#);
+        assert_eq!(counted(&w), before, "{how}");
+    }
+}
+
+#[cfg_attr(windows, test)]
+fn a_press_that_nobody_felt_is_not_tried_again_beside_a_frame() {
+    let (_data, w) = world();
+    for _ in 0..8 {
+        let page = framed(&w, "passes");
+        let before = counted(&w);
+        let (_, said, _) = w.asks(page, r#"press("css=#more")"#);
+        let landed = counted(&w) - before;
+        assert!(landed <= 1, "{landed} times: {said}");
+        w.pages.close(page);
+    }
 }
 
 #[cfg_attr(windows, test)]
@@ -1271,9 +1365,11 @@ fn what_an_agent_reads_goes_by_where_i_see_it() {
     w.looks(page);
     let began = Instant::now();
     assert!(w.does(page, "return read()").contains("End"));
-    let took = began.elapsed();
-    assert!(took < Duration::from_millis(700) && !far(), "it is not held up: {took:?}, {:?}", stands());
+    let (took, late) = (began.elapsed(), far());
     w.until("the end of the page", far);
+    // Measured by the way itself, which takes longer on a slow computer too.
+    let way = began.elapsed();
+    assert!(!late && took < way / 2, "it is not held up: {took:?} of {way:?}, {:?}", stands());
     w.wait(Duration::from_millis(1500));
     let went = stands();
     assert!(went.len() > 5 && went.is_sorted(), "it glides: {went:?}");
@@ -1397,6 +1493,19 @@ fn a_captcha_is_for_the_person() {
     assert!(w.heard(page, |n| matches!(n, News::YourTurn { reason: Turn::Captcha, .. })));
 }
 
+/// Nova has the letter with it, and an agent went to the mailbox in the browser.
+#[cfg_attr(windows, test)]
+fn a_code_that_was_sent_is_looked_for_in_the_inbox() {
+    let (_data, w) = world();
+    for (path, asks) in
+        [("/kode", true), ("/makes-step", true), ("/masks-code", true), ("/login", false), ("/plans", false)]
+    {
+        let page = w.open(path);
+        let look = w.look(page, false);
+        assert_eq!(look.contains("It asks for a code.") && look.contains("inbox"), asks, "{path}: {look}");
+    }
+}
+
 /// On the Mac only what stands in `ALL` runs.
 #[cfg(windows)]
 #[test]
@@ -1460,4 +1569,23 @@ fn a_page_of_an_agent_that_was_put_away_is_there_when_it_wants_it() {
     assert_eq!(w.does(pages[0], r#"return read("css=#n")"#), "0", "it loaded again, and the agent waited for that");
     assert!(w.heard(pages[0], |n| *n == News::Loading));
     assert_eq!(w.does(pages[6], r#"return read("css=#n")"#), "1", "one that only slept");
+}
+
+/// Ten public pages that agents read held 940 MB asleep, for half an hour, though each had said all that it had to say.
+#[cfg_attr(windows, test)]
+fn a_page_that_an_agent_only_read_is_let_go_and_comes_back_when_it_is_wanted() {
+    let (_data, w) = world();
+    w.pages.has_memory(crate::world::roomy);
+    let [read, worked] = ["/words", "/count"].map(|at| w.open(at));
+    let words = w.look(read, true);
+    w.does(worked, r#"press("Add")"#);
+    w.look(worked, true);
+    sleeps(&w, read);
+    w.wait(Duration::from_secs(1));
+    w.news.borrow_mut().clear();
+    assert_eq!(w.look(read, true), words, "the agent waited until it was there again");
+    assert!(w.heard(read, |n| *n == News::Loading), "its program had ended, also where there is much memory");
+    assert_eq!(w.does(worked, r#"return read("css=#n")"#), "1");
+    let stayed = |n: &News| matches!(n, News::Loading | News::Asleep(_));
+    assert!(!w.heard(worked, stayed), "one that it worked on is at hand as before");
 }

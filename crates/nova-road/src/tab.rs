@@ -1,6 +1,6 @@
 //! The tab shows one agent thread at a time. All decisions and drafts still live in the desk.
 use nova_desk::{
-    Arrived, Desk, Doing, Far, Helper, InList, Is, Left, Offer, Offered, Out, Question, Reach, Shape, Show, Sign,
+    Arrived, Desk, Doing, Far, Hand, Helper, InList, Is, Left, Offer, Offered, Out, Question, Reach, Shape, Show, Sign,
     Strip, View, With, far, goes, plan_says, words,
 };
 use nova_model::{
@@ -97,7 +97,8 @@ enum Action {
     Letter { thread: ThingId, id: ItemId, answer: bool },
     OlderLetters { thread: ThingId },
     Read { thread: ThingId, item: ItemId, request: u32 },
-    Look { thread: ThingId, file: String, request: u32 },
+    // `shot`: a picture that an answer names, and not a file to read.
+    Look { thread: ThingId, file: String, request: u32, shot: Option<bool> },
     Name { thread: ThingId, was: String, name: String },
     Leave { thread: ThingId, discard: bool },
     Routine { text: String },
@@ -174,7 +175,9 @@ fn may(desk: &Desk, thread: ThingId) -> May {
     match desk.computers().first() {
         Some(c) if c.reach == Reach::Here => room.may(),
         // Only a local break can queue a message. A refusal or an unknown reason cannot.
-        Some(c) if c.reach == Reach::Away && c.words == nova_link::AWAY => room.may().min(May::Write),
+        Some(c) if c.reach == Reach::Coming || [nova_link::AWAY, words::SILENT].contains(&&*c.words) => {
+            room.may().min(May::Write)
+        }
         _ => May::Read,
     }
 }
@@ -226,6 +229,9 @@ fn unsent(desk: &Desk, thread: ThingId) -> bool {
     let paper = desk.paper(thread);
     !paper.text.is_empty()
         || !paper.files.is_empty()
+        || desk.waits_to_go(thread)
+        // It was handed to a line that is gone by now, so nobody knows whether it arrived.
+        || desk.is_saying(thread) && desk.computer_at("web").is_none_or(|it| it.reach != Reach::Here)
         || desk.talk(thread).any(|row| matches!(row.is, Is::Said(m) if *m.by == Who::Me && m.note.is_some()))
 }
 
@@ -242,10 +248,9 @@ pub fn leave(desk: &mut Desk, message: &str) -> Option<Reach> {
         return None;
     }
     let reach = at.reach;
-    match reach {
-        Reach::Here => desk.leave_room(thread),
-        Reach::Away => {}
-        Reach::Coming => return None,
+    // The page offers it too while the computer is away or the phone itself is offline. Then the room goes from here alone.
+    if reach == Reach::Here {
+        desk.leave_room(thread);
     }
     Some(reach)
 }
@@ -556,6 +561,8 @@ fn answer(desk: &mut Desk, thread: ThingId, ask: AskId, picks: &[u32]) -> bool {
     let questions = desk.questions(thread);
     let Some(q) = questions.iter().find(|q| q.id == ask) else { return false };
     let choice = match (&q.wants, picks) {
+        (_, [0]) if q.sessions => Answer::Picked(vec![1]),
+        _ if q.sessions => return false,
         (Some(_), [0]) => Answer::Allow,
         (Some(_), [1]) => Answer::Deny,
         (Some(_), [2]) if q.always.is_some() => Answer::AllowAlways,
@@ -570,27 +577,37 @@ fn answer(desk: &mut Desk, thread: ThingId, ask: AskId, picks: &[u32]) -> bool {
     true
 }
 
+/// The list of old sessions is in the window alone, so here only the no is a choice.
+const IN_THE_WINDOW: &str = "Choose them in the window of Nova on the computer where they are.";
+
 fn question(q: &Question<'_>) -> Value {
     let (choices, notes): (Vec<_>, Vec<_>) = match (&q.wants, q.open) {
         (_, false) => (vec![], vec![]),
+        _ if q.sessions => q.choices.iter().skip(1).map(|c| (c.label.as_str(), c.note.as_str())).unzip(),
         (Some(_), true) => (vec![words::ALLOW, words::DENY], vec![]),
         (None, true) => q.choices.iter().map(|c| (c.label.as_str(), c.note.as_str())).unzip(),
     };
+    let why = match () {
+        () if q.sessions && q.open => IN_THE_WINDOW,
+        () if q.needs => q.why,
+        () => "",
+    };
     // The question alone. Its reason only where that says in which window and on which computer.
-    json!({"ask":q.id, "text":q.text, "why":if q.needs { q.why } else { "" }, "choices":choices, "notes":notes, "many":q.many,
+    json!({"ask":q.id, "text":q.text, "why":why, "choices":choices, "notes":notes, "many":q.many,
         "always":q.always, "own":if q.free { words::OWN_WORDS } else { words::INSTEAD },
         "wants":q.wants.as_ref().map(|line| line.whole), "note":q.answer})
 }
 
 fn left(desk: &Desk, line: &Left) -> Option<Value> {
     Some(match *line {
-        Left::Default { asks, open, .. } => {
-            json!({"default":true, "asks":asks, "open":open, "end":words::in_group(asks, desk.in_default(), open)})
+        Left::Default { asks, failed, open, .. } => {
+            let end = words::in_group(asks, failed, desk.in_default());
+            json!({"default":true, "asks":asks, "failed":failed, "open":open, "end":end})
         }
         Left::Group(i) => {
             let g = desk.group(i)?;
-            let end = words::in_group(g.asks, g.count as u32, g.open);
-            json!({"group":g.name, "own":g.own, "asks":g.asks, "open":g.open, "end":end})
+            let end = words::in_group(g.asks, g.failed, g.count as u32);
+            json!({"group":g.name, "own":g.own, "asks":g.asks, "failed":g.failed, "open":g.open, "end":end})
         }
         Left::One(thread) | Left::In(thread) => json!({"thread":thread}),
         Left::More(n) => json!({"more":n}),
@@ -725,7 +742,11 @@ fn plan(desk: &Desk, thing: ThingId) -> Option<Plan> {
         let lines = lines.collect();
         Step {
             id: Some(id),
-            state: if step.proposed() { "proposed" } else { far.words() },
+            state: match far {
+                _ if step.proposed() => "proposed",
+                Far::Works if step.thing.is_some_and(|it| desk.waits_for_plan(it).is_some()) => "waits for its plan",
+                far => far.words(),
+            },
             words: called(&step.words),
             whole: if called(&step.words) == step.words.trim() { String::new() } else { plain(&step.words) },
             done_when: if step.state == State::Done { String::new() } else { plain(&step.done_when) },
@@ -733,7 +754,7 @@ fn plan(desk: &Desk, thing: ThingId) -> Option<Plan> {
         }
     };
     let start = it.can_start().then(|| ("Start", it.start()));
-    let stop = goes(it).then_some((words::STOP, DoPlan::Stop { thing, step: None }));
+    let stop = goes(it).then_some((words::STOP, DoPlan::Stop { thing, step: None, seen: None }));
     let steps = it.steps.iter().enumerate().map(one).collect();
     Some(whole(
         &doing,
@@ -845,7 +866,7 @@ fn helper(desk: &Desk, id: ThingId) -> Option<Value> {
     Some(json!({"from":from, "told":told.collect::<Vec<_>>()}))
 }
 
-/// What the agent does this second: since when, in words, and of which kind that is.
+/// What the agent does this second: since when, in words, and of which kind that is, or that it waits for its plan.
 fn at_work(desk: &Desk, id: ThingId) -> Option<(nova_model::Ms, String, &'static str)> {
     let kind = |shape| match shape {
         Shape::Think => "think",
@@ -858,6 +879,8 @@ fn at_work(desk: &Desk, id: ThingId) -> Option<(nova_model::Ms, String, &'static
     }
     let (since, says) = desk.at_work(id)?;
     let shape = match says.as_str() {
+        // Nobody works, and that can be so for days.
+        _ if desk.waits_for_plan(id).is_some() => "limit",
         words::WRITES => "write",
         words::WAITS | words::AT_WORK | words::THINKING => "think",
         says if words::tries(says) => "think",
@@ -965,6 +988,8 @@ pub fn picture(desk: &Desk, last: &mut Pictures) -> Picture {
         Some(Reach::Coming) => "Connecting",
         _ => "Away",
     };
+    // Of one that only does not answer nobody knows that it is away. The word for it is for people, and `reach` for the page.
+    let silent = computers.first().is_some_and(|it| it.reach == Reach::Away && it.words == words::SILENT);
     let current = desk.front().thing();
     let owner = desk.nova().is_some();
     let allowed = current.map_or(May::Read, |id| may(desk, id));
@@ -988,7 +1013,7 @@ pub fn picture(desk: &Desk, last: &mut Pictures) -> Picture {
         "model":current.filter(|id|owner && !inside(desk, *id)).map(|id| desk.pick_words(id)),
         "lacks":current.filter(|id|owner && !inside(desk, *id)).and_then(|id| lacks(desk, id)),
         "routines":desk.nova().map(|_|desk.routines().into_iter().map(routine).collect::<Vec<_>>()),
-        "reach":reach, "left":desk.left().iter().filter_map(|line|left(desk,line)).collect::<Vec<_>>(),
+        "reach":reach, "silent":silent, "left":desk.left().iter().filter_map(|line|left(desk,line)).collect::<Vec<_>>(),
         "current":current, "helper":current.and_then(|id| helper(desk, id)),
         "running":current.and_then(|id|desk.thing(id)).is_some_and(|t|if t.inside { desk.stops_helper(t.id).is_some() } else { matches!(t.mark, Mark::Working{..} | Mark::Asks) }),
         // It rests, and what it waits for can be ended.
@@ -1005,10 +1030,28 @@ pub fn picture(desk: &Desk, last: &mut Pictures) -> Picture {
         "runs":current.filter(|_| owner).and_then(|id| runs(desk, id)),
         "letters":current.and_then(|id| letters(desk, id)),
         "older":around.as_ref().is_some_and(|a|a.older),
+        // A turn that is over and still open, and whether another has begun behind it.
+        "over":current.and_then(|id| desk.ends_from(id).map(|from| (from, desk.went_on(id, from)))),
         "memory":around.and_then(|a|a.memory).map(|it|(it.used,it.all)).filter(|&(_,total)|owner && total>0),
     });
     let Value::Object(rest) = rest else { unreachable!("an object is made above") };
     Picture { rest, threads, settled, rows }
+}
+
+/// Where somebody is in this talk. Nothing that is done folds under a hand, and a turn that is over does when the page says
+/// that its time is there.
+pub fn reads(desk: &mut Desk, thread: ThingId, above: bool, held: bool, rests: Option<f64>) {
+    desk.reads_above(thread, above);
+    // What is over when the talk opens is in its line from the first picture. From then on a turn stays open until its time.
+    if desk.steps_from(thread) == Some(u64::MAX)
+        && let Some(from) = desk.stands_from(thread, 0)
+    {
+        desk.stand(thread, from);
+    }
+    desk.hand_at(thread, if above || held { Hand::Above } else { Hand::Away });
+    if let Some(from) = desk.ends_from(thread).filter(|from| rests == Some(*from as f64)) {
+        desk.stand(thread, from);
+    }
 }
 
 /// Those that the page shows as put away, the last one first.
@@ -1156,6 +1199,7 @@ mod tests {
             many: false,
             free: false,
             needs: false,
+            sessions: false,
             window: None,
             would: None,
             open: true,
@@ -1203,7 +1247,17 @@ mod tests {
     #[test]
     fn only_the_owner_is_told_which_computer_is_away_and_since_when() {
         use nova_model::{Down, Host, HostId, Row, StartId, Thing, WorkspaceId};
-        for owner in [true, false] {
+        // Only what stands there counts: a part of the view may itself be called so.
+        fn says_away(it: &Value) -> bool {
+            match it {
+                Value::String(it) => it.to_lowercase().contains("away"),
+                Value::Array(all) => all.iter().any(says_away),
+                Value::Object(all) => all.values().any(says_away),
+                _ => false,
+            }
+        }
+        // Of one that only does not answer nobody knows that it is away, and nothing says so.
+        for (owner, silent) in [(true, false), (false, false), (true, true), (false, true)] {
             let mut desk = Desk::open(Vec::new(), 1_750_000_000_000, [1; 16]);
             desk.link("web");
             let (nova, now) = (ThingId::new(), desk.now());
@@ -1226,13 +1280,20 @@ mod tests {
             desk.go(View::Thing(thread));
             let _ = desk.take();
             desk.hear("web", Down::Items { thing: thread, rev: 1, items: vec![], older: Some(false), anew: true });
-            desk.hear("web", Down::Bye { words: words::AWAY.into() });
-            let shown = view(&desk);
+            let gone = if silent { nova_model::COMING } else { words::AWAY };
+            desk.hear("web", Down::Bye { words: gone.into() });
+            desk.time(if silent { now + 60_000 } else { now });
+            let mut shown = view(&desk);
             let which = json!({"nick":"Studio", "made":"studio", "seen":now});
             assert_eq!((&shown["reach"], &shown["owner"]), (&json!("Away"), &json!(owner)));
             assert_eq!(shown["which"], if owner { which } else { Value::Null });
             let helps = &shown["helping"]["all"][0];
-            assert_eq!((&helps["gone"], &helps["says"]), (&json!(true), &json!("Studio is away")), "{shown}");
+            let says = if silent { "Studio is not answering" } else { "Studio is away" };
+            assert_eq!((&helps["gone"], &helps["says"]), (&json!(true), &json!(says)), "{shown}");
+            let word = if silent { words::SILENT } else { words::AWAY };
+            assert_eq!((&shown["silent"], &shown["threads"][0]["stands"]), (&json!(silent), &json!(word)), "{shown}");
+            shown["reach"].take();
+            assert_eq!(says_away(&shown), !silent, "{shown}");
         }
     }
 }

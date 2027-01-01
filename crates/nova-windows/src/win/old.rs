@@ -27,7 +27,7 @@ fn send(to: HWND, message: u32, w: usize, l: isize) -> Step<isize> {
     if sent.0 == 0 { Err("The program does not answer.".into()) } else { Ok(answer as isize) }
 }
 
-fn post(to: HWND, message: u32, w: usize, l: isize) -> Step<()> {
+pub(super) fn post(to: HWND, message: u32, w: usize, l: isize) -> Step<()> {
     // SAFETY: numbers only.
     unsafe { PostMessageW(Some(to), message, WPARAM(w), LPARAM(l)) }
         .map_err(|why| No::Why(format!("Nothing was done: {}.", why.message())))

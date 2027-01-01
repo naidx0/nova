@@ -1,5 +1,5 @@
 use nova_desk::View;
-use nova_model::{Down, Job, JobId, JobKind, JobState, Port, Running, ThingId};
+use nova_model::{Down, Job, JobId, JobKind, JobState, Port, Running, ThingId, Weight};
 use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton};
 
 use super::going;
@@ -43,6 +43,7 @@ fn job(n: u128, thing: ThingId, words: &str, port: Option<(u16, &str)>) -> Job {
         since: crate::nova::now() - 180_000 * n as i64,
         state: JobState::Runs,
         settled: false,
+        idle: None,
     }
 }
 
@@ -52,6 +53,7 @@ fn runs(name: &str, port: Option<(u16, &str)>, terminal: Option<u128>) -> Runnin
         port: port.map(|(port, page)| Port { port, page: Some(page.into()) }),
         since: crate::nova::now() - 720_000,
         terminal: terminal.map(|it| ThingId(uuid::Uuid::from_u128(it))),
+        mega: 0,
     }
 }
 
@@ -92,6 +94,12 @@ fn each_time(mut sees: impl FnMut(&mut Screen, usize)) {
     sees(&mut s, 13);
 }
 
+/// So high that there is room for all that these tests ask for. How many there are with less is in `middle_tests`.
+fn has_room(s: &mut Screen, wide: f32) {
+    s.window.ui.set_viewport(wide, 1400.0, 1.0);
+    s.run(400.0);
+}
+
 fn names(s: &Screen) -> Vec<String> {
     s.each(".now-on .goes-first")
 }
@@ -100,6 +108,7 @@ fn names(s: &Screen) -> Vec<String> {
 #[test]
 fn a_new_tab_shows_what_goes_on_in_its_order_and_a_press_goes_there() {
     each_time(|s, many| {
+        has_room(s, 1440.0);
         let all = names(s);
         if many == 3 {
             assert_eq!(all, ["Tea page", "Shop", "Garden"]);
@@ -107,7 +116,7 @@ fn a_new_tab_shows_what_goes_on_in_its_order_and_a_press_goes_there() {
             assert_eq!(s.each(".now-on .goes-when")[1..], ["5173", "4321"]);
             assert_eq!((s.all(".now-on-column").len(), s.all(".now-on h3").len()), (1, 0));
             // Nova started the one and not the other.
-            assert_eq!(s.all(".now-on .run-does").len(), 1);
+            assert_eq!(s.all(".now-on .run-ways").len(), 1);
         }
         if many == 7 {
             assert_eq!(all.len(), 7);
@@ -127,11 +136,9 @@ fn a_new_tab_shows_what_goes_on_in_its_order_and_a_press_goes_there() {
             s.run(500.0);
             assert_eq!(names(s).len(), 10);
             // One column has no room for more than five.
-            s.window.ui.set_viewport(480.0, 900.0, 1.0);
-            s.run(400.0);
+            has_room(s, 480.0);
             assert_eq!((names(s).len(), s.says(".now-on-more")), (5, "8 more".to_owned()));
-            s.window.ui.set_viewport(1440.0, 900.0, 1.0);
-            s.run(400.0);
+            has_room(s, 1440.0);
             let shop = s.all(".now-on .goes")[names(s).iter().position(|it| it == "Shop").unwrap()];
             s.press_with(shop, PointerButton::Primary);
             s.run(300.0);
@@ -227,18 +234,19 @@ fn what_comes_moves_nothing_beside_or_under_it_either() {
     fresh(&mut s);
     s.say("called Old talk\nsay Hello");
     s.until("it rests", |s| s.says(".answer").contains("Hello") && s.window.nova.desk.running().is_empty());
+    has_room(&mut s, 1440.0);
     // What has a tab is not offered.
     let tab = s.window.nova.desk.tab().unwrap().id;
     let some = |n: u16| (1..=n).map(|it| runs(&format!("site {it}"), Some((4000 + it, "")), None)).collect::<Vec<_>>();
     fresh(&mut s);
     s.window.nova.act(|d| d.close_tab(tab));
-    hears(&mut s, vec![], some(5));
+    hears(&mut s, vec![], some(3));
     let third = s.all(".now-on .goes")[2];
     let was = s.rect(third);
     s.over(third);
     s.run(100.0);
-    hears(&mut s, vec![], some(6));
-    assert_eq!((names(&s).len(), s.all(".now-on-column").len(), s.rect(third)), (6, 1, was));
+    hears(&mut s, vec![], some(4));
+    assert_eq!((names(&s).len(), s.all(".now-on-column").len(), s.rect(third)), (4, 1, was));
     s.over_nothing();
     s.run(100.0);
     assert_eq!(s.all(".now-on-column").len(), 2);
@@ -257,6 +265,7 @@ fn what_comes_moves_nothing_beside_or_under_it_either() {
 #[test]
 fn each_server_is_called_something_and_nova_ends_only_its_own() {
     let mut s = Screen::new();
+    has_room(&mut s, 1440.0);
     fresh(&mut s);
     let all = vec![
         runs("shop", Some((5173, "Shop")), None),
@@ -464,6 +473,90 @@ fn a_window_that_nobody_touches_asks_seldom_what_goes_on() {
     assert_eq!(looks(&mut s, 5, false), 0);
     crate::pages::in_front(&mut s.window.nova, true);
     assert_eq!(looks(&mut s, 1, false), 1, "the window came to the front by a key");
+}
+
+/// What the computer says that each holds, and how many minutes ago somebody asked it for something.
+fn weighs(s: &mut Screen, all: &[(&Job, u32, i64)]) {
+    let now = crate::nova::now();
+    let one = |(job, mega, ago): &(&Job, u32, i64)| Weight { job: job.id, mega: *mega, asked: now - ago * 60_000 };
+    s.window.nova.act(|d| d.pretends_weights(all.iter().map(one).collect()));
+    s.run(200.0);
+}
+
+/// What one can do in the row with this name, as who listens hears it.
+fn does(s: &Screen, name: &str) -> Vec<(NodeId, String)> {
+    let part = |row, what| s.window.ui.query_all_in(row, what).unwrap();
+    let is = |row: &NodeId| s.window.ui.text_content(part(*row, ".goes-first")[0]) == name;
+    let row = s.all(".now-on .run").into_iter().find(is).unwrap_or_else(|| panic!("{name}: {:?}", names(s)));
+    let says = |it: NodeId| (it, s.window.ui.attr(it, "aria-label").and_then(|it| it.text()).unwrap().into_owned());
+    part(row, "button.run-does").into_iter().map(says).collect()
+}
+
+/// The owner had a model server of 1.8 GB and two more for four hours, and nobody saw it.
+#[test]
+fn each_server_says_for_how_long_and_how_much_and_the_largest_that_nobody_uses_is_first() {
+    let mut s = Screen::new();
+    let tea = begins(&mut s, "Tea page", "wait");
+    fresh(&mut s);
+    let hours = |job: Job, hours: i64| Job { since: crate::nova::now() - hours * 3_600_000, ..job };
+    let small = hours(job(1, tea, "npm run dev", Some((5173, "Shop"))), 4);
+    let model = hours(job(2, tea, "vllm serve small", Some((8000, "Model server"))), 4);
+    let used = hours(job(3, tea, "npm run docs", Some((4000, "Docs"))), 2);
+    let command = hours(job(4, tea, "cargo watch -x test", None), 3);
+    let jobs = vec![small.clone(), model.clone(), used.clone(), command.clone()];
+    let garden = Running { mega: 700, ..runs("garden", Some((4321, "Garden")), None) };
+    hears(&mut s, jobs, vec![garden]);
+    weighs(&mut s, &[(&small, 90, 200), (&model, 1_843, 200), (&used, 2_500, 2), (&command, 400, 100)]);
+    let all = ["Tea page", "Model server", "cargo watch -x test", "Shop", "Docs", "Garden"];
+    assert_eq!(names(&s), all, "what is used and what is small keep their order");
+    assert_eq!(s.each(".now-on .goes-holds"), ["1.8 GB", "400 MB", "2.4 GB", "700 MB"], "a small one has no number");
+    // How long, also of a server, whose port stands at the end as before.
+    let when: Vec<_> = s.all(".now-on .run-line").into_iter().map(|it| s.window.ui.text_content(it)).collect();
+    for (at, says) in [(0, ["4 h", "8000"]), (2, ["4 h", "5173"]), (4, ["12 min", "4321"])] {
+        assert!(says.iter().all(|it| when[at].contains(it)), "{:?}", when[at]);
+    }
+    assert!(when[1].contains("3 h"), "{:?}", when[1]);
+}
+
+/// The press on the row opens its page, so the way to its session is a sign of its own beside Stop. By the keys too.
+#[test]
+fn a_server_is_stopped_and_its_session_is_reached_from_its_row() {
+    let mut s = Screen::new();
+    let tea = begins(&mut s, "Tea page", "wait");
+    fresh(&mut s);
+    let model = job(1, tea, "vllm serve small", Some((8000, "Model server")));
+    hears(&mut s, vec![model.clone()], vec![runs("garden", Some((4321, "Garden")), None)]);
+    let says = |s: &Screen, name| does(s, name).into_iter().map(|it| it.1).collect::<Vec<_>>();
+    assert_eq!(says(&s, "Model server"), ["Go there, Tea page", "Stop Model server"]);
+    assert_eq!(says(&s, "Garden"), [""; 0], "it was started outside of Nova");
+    let row = s.all(".now-on .goes")[1];
+    s.window.ui.focus(row);
+    for (node, says) in does(&s, "Model server") {
+        s.key(Key::Tab, Modifiers::default());
+        assert_eq!(s.window.ui.focused(), Some(node), "{says} is the next with the keys");
+    }
+    // It ends, and where it stood it can be had back for ten seconds, also with the pointer still there.
+    let row = s.all(".now-on .goes")[1];
+    s.over(row);
+    let began = crate::nova::now();
+    crate::nova::WALL.set(Some(began));
+    let stop = does(&s, "Model server")[1].0;
+    s.press_with(stop, PointerButton::Primary);
+    let state = |state| vec![Job { state, ..model.clone() }];
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Jobs(state(JobState::Stopping))));
+    s.run(100.0);
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Jobs(state(JobState::Stopped))));
+    s.run(300.0);
+    assert_eq!(says(&s, "Model server"), ["Start again Model server"]);
+    let again = does(&s, "Model server")[0].0;
+    assert_eq!(s.window.ui.text_content(again), "Start again");
+    s.over_nothing();
+    crate::nova::WALL.set(Some(began + 9_000));
+    s.run(300.0);
+    assert!(names(&s).contains(&"Model server".to_owned()), "it is there for ten seconds");
+    crate::nova::WALL.set(Some(began + 10_100));
+    s.run(1_500.0);
+    assert!(!names(&s).contains(&"Model server".to_owned()), "and then it is gone");
 }
 
 /// To be looked at: `NOVA_PICTURES=<folder>`, run with `--ignored`.

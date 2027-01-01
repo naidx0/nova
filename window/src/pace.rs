@@ -34,6 +34,8 @@ const AT_WORK: f64 = 300.0;
 /// Nobody did for so long that the window rests. Nova's face goes still as late as that.
 const RESTS_AFTER: f64 = 30_000.0;
 struct Rests;
+/// While it does, what was given back goes to the system this often: a minute after nobody looks a talk lets go of its beginning.
+const GIVES: f64 = 60_000.0;
 
 /// How far the pictures of what only shows life lie apart, in milliseconds.
 struct Apart(f64);
@@ -42,10 +44,6 @@ struct Apart(f64);
 /// comes late and in a heap. So nothing fades or glides, no light runs, words are whole when they come, and signs go in
 /// a few steps. Words keep their 30 steps a second: in a real session they came as evenly as 15, and cost the same.
 struct Afar;
-
-/// The owner has not seen this moving yet (#668, entry 26). Until they said yes a session of Remote Desktop is drawn as in
-/// 0.0.10, and only the tests know the rest.
-const AFAR: bool = false;
 
 /// Milliseconds between two pictures of a sign seen from there.
 const SIGNS_AFAR: f64 = 2000.0 / 15.0;
@@ -200,6 +198,8 @@ pub struct Rate {
     measured: Option<Instant>,
     /// When a person did something last.
     hand: Option<f64>,
+    /// When the system got back last what nobody uses, since the window rests.
+    gave: Option<f64>,
     /// The system's number of this window, where the kit does not say itself that nobody can see it.
     pub window: isize,
     pub covered: Option<fn(isize) -> bool>,
@@ -238,7 +238,13 @@ impl Rate {
         }
         if ui.now - self.hand.unwrap_or(0.0) >= RESTS_AFTER {
             ui.set_state(root, Rests);
+            if self.gave.is_none_or(|at| ui.now - at >= GIVES) && !flows(ui) {
+                self.gave = Some(ui.now);
+                #[cfg(not(windows))]
+                crate::weighs::gives_back();
+            }
         } else {
+            self.gave = None;
             ui.take_state::<Rests>(root);
         }
         if self.plays {
@@ -297,7 +303,7 @@ impl Rate {
         if self.asked_far.is_none_or(|at| ui.now - at >= LOOKS) {
             self.asked_far = Some(ui.now);
             // A test does not go by how somebody looks at this computer.
-            self.far = if cfg!(test) { self.far } else { AFAR && nova_first::remote() };
+            self.far = if cfg!(test) { self.far } else { nova_first::remote() };
         }
         let (root, is) = (ui.root(), self.far);
         if is == afar(ui) {

@@ -23,6 +23,7 @@ use stencil_ui::gfx::{ImageData, ImageFormat, Size};
 
 use super::fits::{fills, fits};
 use super::{Blender, came};
+use crate::lately::Kept;
 use crate::nova::Post;
 use crate::plugs::{self, Plugged};
 
@@ -54,7 +55,24 @@ pub struct Seen {
     pub on_light: bool,
     /// What stands under it, when it is not all there is to see.
     pub says: Option<&'static str>,
+    pub tiny: Tiny,
 }
+
+/// What stands in the place of a picture for the moment until it was read again.
+#[derive(Clone, Default)]
+pub enum Tiny {
+    /// It has none: lines are small as they are.
+    #[default]
+    No,
+    Has(Arc<ImageData>),
+    /// It has no more dots itself.
+    Same,
+    /// This is one.
+    Is,
+}
+
+/// So many dots it has at most, across and down.
+const TINY: f32 = 96.0;
 
 #[derive(Clone)]
 pub enum Drawn {
@@ -72,6 +90,28 @@ impl Got {
         }
     }
 
+    /// Also of one that was kept on the disk or made by somebody else.
+    pub fn with_tiny(self) -> Self {
+        match self {
+            Got::Picture(it) if matches!(it.tiny, Tiny::No) => Got::Picture(it.with_tiny()),
+            it => it,
+        }
+    }
+
+    /// It only stands there until the picture was read again.
+    pub fn is_tiny(&self) -> bool {
+        matches!(self, Got::Picture(Seen { tiny: Tiny::Is, .. }))
+    }
+
+    /// All that it takes, the words of a text too. What a table or a model takes nobody counted.
+    pub fn bytes(&self) -> usize {
+        match self {
+            Got::Words(it) => it.len(),
+            Got::Lines(it) => it.all.capacity() + it.begins.capacity() * size_of::<usize>(),
+            _ => self.weighs(),
+        }
+    }
+
     /// To let go of it gives nothing back: somebody else has it too, or it is small.
     pub fn is_held(&self) -> bool {
         match self {
@@ -82,8 +122,34 @@ impl Got {
     }
 }
 
+impl Kept for Seen {
+    fn tiny(&self) -> Option<Self> {
+        let is = match &self.tiny {
+            Tiny::Has(it) => Drawn::Dots(it.clone()),
+            Tiny::Same => self.is.clone(),
+            Tiny::No | Tiny::Is => return None,
+        };
+        Some(Self { is, tiny: Tiny::Is, ..self.clone() })
+    }
+}
+
+impl Kept for Got {
+    fn tiny(&self) -> Option<Self> {
+        if let Got::Picture(it) = self { it.tiny().map(Got::Picture) } else { None }
+    }
+}
+
 impl Seen {
     pub fn weighs(&self) -> usize {
+        match (&self.is, &self.tiny) {
+            (Drawn::Dots(_), Tiny::Is) | (Drawn::Lines(_), _) => 0,
+            (Drawn::Dots(it), _) => it.bytes.len(),
+        }
+    }
+
+    /// What its dots take, also those of a tiny one.
+    #[cfg(test)]
+    pub fn weighs_here(&self) -> usize {
         if let Drawn::Dots(it) = &self.is { it.bytes.len() } else { 0 }
     }
 
@@ -94,7 +160,7 @@ impl Seen {
         {
             self.is = Drawn::Dots(Arc::new(small));
         }
-        self
+        self.with_tiny()
     }
 
     /// With no more dots than a place has that it fills from the top, and without what lies under the foot of it.
@@ -104,6 +170,14 @@ impl Seen {
         {
             self.size = Size::new(small.width as f32, small.height as f32);
             self.is = Drawn::Dots(Arc::new(small));
+        }
+        self.with_tiny()
+    }
+
+    /// It is made where the picture is read, and not on the thread of the window.
+    fn with_tiny(mut self) -> Self {
+        if let Drawn::Dots(it) = &self.is {
+            self.tiny = fits(it, [TINY; 2]).map_or(Tiny::Same, |it| Tiny::Has(Arc::new(it)));
         }
         self
     }
@@ -117,29 +191,33 @@ impl Seen {
             format: ImageFormat::Rgba8Premul,
             bytes: bitmap.into_bytes(),
         }));
-        Self { is, size: Size::new(width as f32, height as f32), on_light, says: None }
+        Self { is, size: Size::new(width as f32, height as f32), on_light, says: None, tiny: Tiny::No }
     }
 
     /// One dot that nobody sees.
     pub fn nothing() -> Self {
         let bytes = vec![0; 4];
         let is = Drawn::Dots(Arc::new(ImageData { width: 1, height: 1, format: ImageFormat::Rgba8Premul, bytes }));
-        Self { is, size: Size::new(1.0, 1.0), on_light: false, says: None }
+        Self { is, size: Size::new(1.0, 1.0), on_light: false, says: None, tiny: Tiny::No }
     }
 
     /// `large`: no side has more dots than this.
     pub fn read(path: &Path, large: u32) -> Result<Self, String> {
         let bytes = std::fs::read(path).map_err(|why| gone(&why))?;
-        let end = path.extension().and_then(|it| it.to_str()).unwrap_or("").to_lowercase();
+        Self::of(&bytes, &path.extension().and_then(|it| it.to_str()).unwrap_or("").to_lowercase(), large)
+    }
+
+    /// `end`: of its name, for what does not say in its first bytes what it is.
+    pub fn of(bytes: &[u8], end: &str, large: u32) -> Result<Self, String> {
         let no = "This picture cannot be read.";
         if end == "svg" {
-            let svg = Svg::parse(&bytes, None).map_err(|_| no)?;
+            let svg = Svg::parse(bytes, None).map_err(|_| no)?;
             let on_light = Backdrop::measured(&svg) == Some(Backdrop::Light);
-            return Ok(Self { size: svg.size(), is: Drawn::Lines(svg), on_light, says: None });
+            return Ok(Self { size: svg.size(), is: Drawn::Lines(svg), on_light, says: None, tiny: Tiny::No });
         }
-        let format = Format::sniff(&bytes).or_else(|| Format::from_extension(&end)).ok_or(no)?;
+        let format = Format::sniff(bytes).or_else(|| Format::from_extension(end)).ok_or(no)?;
         let most = Limits { side: 32_768, pixels: 200_000_000 };
-        let dots = stencil_image::decode(format, &bytes, most).map_err(|_| no)?;
+        let dots = stencil_image::decode(format, bytes, most).map_err(|_| no)?;
         // One that lets nothing through is already as the card wants it. Working it over took 10 of 26 ms for 12 million points.
         let mut dots = if dots.pixels.iter().all(|it| it.0[3] == u8::MAX) {
             PremulBitmap {
@@ -154,7 +232,7 @@ impl Seen {
         while dots.width.max(dots.height) > large {
             dots = stencil_image::halve(&dots);
         }
-        Ok(Self { size, ..Self::dots(dots) })
+        Ok(Self { size, ..Self::dots(dots).with_tiny() })
     }
 }
 
@@ -196,9 +274,12 @@ impl Lines for Text {
     }
 }
 
-/// The first row is its head.
+/// The first row is its head. All cells lie in one text: a piece of memory for each took ten times as much as the file.
 pub struct Table {
-    pub rows: Vec<Vec<String>>,
+    all: Box<str>,
+    /// Where each cell ends in it, and which cell each row ends with.
+    cells: Box<[u32]>,
+    rows: Box<[u32]>,
     /// In letters, and whether only numbers stand there.
     pub columns: Vec<(usize, bool)>,
 }
@@ -220,7 +301,31 @@ impl Table {
             let wide = all().map(|cell| cell.chars().count()).max().unwrap_or(0);
             (wide.clamp(3, 44), all().skip(1).any(|it| !it.is_empty()) && all().skip(1).all(|it| number(it)))
         });
-        Self { columns: columns.collect(), rows }
+        let columns = columns.collect();
+        // Each is as large as it has to be from the start: what grows and is cut off then keeps its place on a Mac.
+        let flat = || rows.iter().flatten();
+        let mut all = String::with_capacity(flat().map(String::len).sum());
+        let (mut of_cells, mut of_rows) = (Vec::with_capacity(flat().count()), Vec::with_capacity(rows.len()));
+        for row in &rows {
+            for cell in row {
+                all += cell;
+                of_cells.push(all.len() as u32);
+            }
+            of_rows.push(of_cells.len() as u32);
+        }
+        Self { all: all.into(), cells: of_cells.into(), rows: of_rows.into(), columns }
+    }
+
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// The cells of a row, and none of one that is not there.
+    pub fn row(&self, row: usize) -> Vec<&str> {
+        let begins = |ends: &[u32], at: usize| at.checked_sub(1).map_or(0, |it| ends[it]) as usize;
+        let Some(end) = self.rows.get(row) else { return vec![] };
+        let cells = begins(&self.rows, row)..*end as usize;
+        cells.map(|it| &self.all[begins(&self.cells, it)..self.cells[it] as usize]).collect()
     }
 }
 
@@ -334,7 +439,7 @@ impl Reader {
 
     fn read(&self) -> Got {
         if self.kind == FileKind::Page {
-            self.beside(&["css", "js", "png", "jpg", "jpeg", "svg", "json"]);
+            self.beside(&super::beside::ENDS);
         }
         let got = match self.kind {
             FileKind::Blender => of_blender(&self.path, self.blender.find().as_deref(), &self.data),
@@ -568,11 +673,36 @@ mod tests {
 
     use super::*;
 
+    /// Whatever its shape and however small its place, something of it stands there until it was read again.
+    #[test]
+    fn every_picture_has_a_tiny_one() {
+        for (width, height) in [(400, 800), (500, 500), (800, 400), (40, 90), (90, 90), (90, 40)] {
+            let it = || {
+                let (format, bytes) = (ImageFormat::Rgba8Premul, vec![200; (width * height * 4) as usize]);
+                let is = Drawn::Dots(Arc::new(ImageData { width, height, format, bytes }));
+                Seen { is, ..Seen::nothing() }
+            };
+            for place in [[102.0, 64.0], [56.0, 40.0], [1_000.0; 2]] {
+                for (how, seen) in [("fits", it().fitting(place)), ("fills", it().filling(place))] {
+                    let tiny = seen.tiny();
+                    let sides = tiny
+                        .as_ref()
+                        .and_then(|it| if let Drawn::Dots(it) = &it.is { Some([it.width, it.height]) } else { None });
+                    let what = format!("{width} by {height} {how} {place:?}: {sides:?}");
+                    assert!(sides.is_some_and(|it| it.iter().all(|side| (1..=TINY as u32).contains(side))), "{what}");
+                    assert_eq!((seen.weighs() > 0, tiny.map(|it| it.weighs())), (true, Some(0)), "{what}");
+                }
+                assert!(!Got::Picture(it().fitting(place)).is_held(), "nobody else has it");
+            }
+        }
+    }
+
     #[test]
     fn a_table_is_read_as_programs_write_it() {
         let it = Table::new("name;price;note\r\n\"Tea; green\";4,50;\"she said \"\"yes\"\"\"\r\n\r\nMilk;1,20;\n");
-        assert_eq!(it.rows[1], ["Tea; green", "4,50", "she said \"yes\""]);
-        assert_eq!(it.rows.len(), 3, "an empty line is no row");
+        assert_eq!(it.row(1), ["Tea; green", "4,50", "she said \"yes\""]);
+        assert_eq!(it.len(), 3, "an empty line is no row");
+        assert_eq!((it.row(2), it.row(3)), (vec!["Milk", "1,20", ""], vec![]));
         assert_eq!(it.columns.iter().map(|it| it.1).collect::<Vec<_>>(), [false, true, false]);
     }
 

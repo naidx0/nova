@@ -1,0 +1,415 @@
+//! What a person loses sight of when the work of an agent folds itself: read by one who did not build it (99 and 130, #743).
+
+use crate::sees::World;
+use nova_desk::*;
+use nova_model::{Body, Call, CallState, Changes, Ended, Item, RunId, Said, Sent, ThingId, Tool, Who, Why};
+
+struct Works(World, ThingId, Option<RunId>);
+
+fn call(tool: Tool, target: &str, result: &str) -> Call {
+    Call {
+        tool,
+        target: target.into(),
+        result: result.into(),
+        state: CallState::Done,
+        took: Some(1_200),
+        ..Call::default()
+    }
+}
+
+fn ran(target: &str) -> Call {
+    call(Tool::Run, target, "")
+}
+
+fn read(file: &str) -> Call {
+    call(Tool::Read, file, "")
+}
+
+fn lines(changes: Option<Changes>) -> String {
+    changes.map_or_else(String::new, |it| format!(" +{} -{}", it.added, it.removed))
+}
+
+fn helper(target: &str) -> Call {
+    Call { tool: Tool::Agent, target: target.into(), behind: true, ..Call::default() }
+}
+
+impl Works {
+    fn new() -> Self {
+        let mut w = World::new(1);
+        let (t, run) = (w.thread(0, "Uploads"), Some(RunId(w.all[0].id())));
+        Self(w, t, run)
+    }
+
+    fn add(&mut self, body: Body) -> Item {
+        let Self(w, t, run) = self;
+        w.all[0].now += 1_000;
+        let item = w.all[0].item(*t, *run, body);
+        w.all[0].write(vec![], vec![item]);
+        w.rest();
+        w.all[0].file.items[t].last().unwrap().clone()
+    }
+
+    fn does(&mut self, call: Call) -> Item {
+        self.add(Body::Call(call))
+    }
+
+    fn runs(&mut self, call: Call) -> Item {
+        self.does(Call { state: CallState::Running, took: None, result: String::new(), out: String::new(), ..call })
+    }
+
+    fn says(&mut self, text: &str) {
+        self.add(Body::Words { text: text.into(), done: true });
+    }
+
+    /// The turn is over, and a second later its work goes into its line, unless the desk says that somebody reads there.
+    fn over(&mut self, why: Why) {
+        self.add(Body::Ended(Ended { why, took: 9_000, ..Ended::default() }));
+        self.folds();
+        self.2 = Some(RunId(self.0.all[0].id()));
+    }
+
+    fn folds(&mut self) {
+        if let Some(from) = self.0.app.desk.ends_from(self.1) {
+            self.0.app.desk.stand(self.1, from);
+            self.0.act();
+        }
+    }
+
+    /// The window is at this talk, and has been from its first word on.
+    fn reads(&mut self) {
+        self.0.app.desk.stand(self.1, 1);
+        self.0.act();
+    }
+
+    /// Each row by what it says. A head begins with its sign, what stands under it with a dot for each step in.
+    fn sees(&self) -> Vec<String> {
+        let desk = &self.0.app.desk;
+        let row = |at| {
+            let row = desk.row(self.1, at).unwrap();
+            let under = if row.headed { ". " } else { "" };
+            let says = match row.is {
+                Is::Words { text, .. } => format!("\"{text}\""),
+                Is::Head { says, works, wrong, figure, changes, open } => {
+                    let sign = if works {
+                        "works"
+                    } else if wrong {
+                        "wrong"
+                    } else {
+                        "over"
+                    };
+                    let shut = if open { "" } else { ", shut" };
+                    let came = [figure.to_owned(), lines(changes)].concat();
+                    format!("[{sign}{shut}] {says} | {}", came.trim())
+                }
+                Is::Live { it, .. } => {
+                    let step = if row.id.part == Part::Step { ". " } else { "" };
+                    let end = format!("{}{}{}", it.wrong, it.came, lines(it.changes));
+                    format!("{step}{}{} | {}", it.words(), if it.runs { "..." } else { "" }, end.trim())
+                }
+                Is::Thinks { text, .. } => format!("({text})"),
+                Is::Quiet { says, figure, wrong, open, .. } => {
+                    format!(
+                        "{}{says}{} | {figure}",
+                        if wrong { "[wrong] " } else { "" },
+                        if open { ", open" } else { "" }
+                    )
+                }
+                Is::Fold { about, failed, open, .. } => {
+                    format!("= {about}{} | {failed}", if open { ", open" } else { "" })
+                }
+                Is::Chapter { name, figure, open, .. } => {
+                    format!("[{}] {name} | {figure}", if open { "open" } else { "shut" })
+                }
+                other => format!("{other:?}"),
+            };
+            format!("{under}{says}").trim_end_matches(" | ").trim_end_matches(" |").to_owned()
+        };
+        (0..desk.rows(self.1)).map(row).collect()
+    }
+
+    fn press(&mut self, says: &str) {
+        let at =
+            self.sees().iter().position(|it| it.contains(says)).unwrap_or_else(|| panic!("{says}: {:#?}", self.sees()));
+        let id = self.0.app.desk.row(self.1, at).unwrap().id;
+        self.0.app.desk.unfold(self.1, id);
+        self.0.act();
+    }
+}
+
+/// "What one opened by hand stays open" (99). A step of the turn before is open and read, that turn is over and stands for it. The
+/// person goes on, and the end of the next turn shuts it.
+#[test]
+fn what_somebody_opened_in_the_turn_before_stays_open_when_the_next_one_ends() {
+    let mut w = Works::new();
+    w.reads();
+    w.says("I look at it.");
+    w.does(read("src/pay.rs"));
+    w.press("Read pay.rs");
+    w.says("Both round.");
+    w.over(Why::Done);
+    let open = ["[over] I look at it. | 1 file read", ". Read pay.rs", "\"Both round.\""];
+    assert_eq!(w.sees(), open, "it is open by hand, and stands");
+    w.says("I test it.");
+    w.does(ran("npm test"));
+    w.says("It works.");
+    w.over(Why::Done);
+    let sees = w.sees();
+    assert_eq!(sees[sees.len() - 2..], ["= Ran the tests", "\"It works.\""], "{sees:#?}");
+    assert_eq!(sees[..3], open, "nobody shut it: {sees:#?}");
+}
+
+/// "What one opened by hand stays open, also when a message is sent from this window" (LEAD of 31 December, #743). Who leaves the
+/// talk and comes back finds it folded.
+#[test]
+fn what_is_open_stays_when_one_sends_and_not_when_one_leaves() {
+    let mut w = Works::new();
+    w.reads();
+    w.says("I look at it.");
+    w.does(read("src/pay.rs"));
+    w.press("Read pay.rs");
+    w.says("Both round.");
+    w.over(Why::Done);
+    let open = w.sees();
+    // As the window does for a message that it sends.
+    w.0.app.desk.stand(w.1, u64::MAX);
+    w.0.act();
+    assert_eq!(w.sees(), open);
+    w.0.app.desk.go(View::Control);
+    w.0.act();
+    w.0.app.desk.go(View::Thing(w.1));
+    w.0.act();
+    let folded = ["= Read pay.rs", "\"Both round.\""];
+    assert_eq!(w.sees(), folded);
+    // It is the same for a turn that ended a moment ago.
+    w.says("I test it.");
+    w.does(ran("npm test"));
+    w.press("Ran the tests");
+    w.says("It works.");
+    w.add(Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
+    w.0.app.desk.go(View::Control);
+    w.0.act();
+    w.0.app.desk.go(View::Thing(w.1));
+    w.0.act();
+    assert_eq!(w.sees()[..2], folded);
+    assert!(w.sees().contains(&"= Ran the tests".to_owned()), "{:#?}", w.sees());
+}
+
+/// "What is no step stays as it is: a question, a card, pictures and files of the answer, helpers that still work" (99, point 4). One
+/// was sent, works on behind the turn, and the turn is over.
+#[test]
+fn a_helper_that_still_works_is_not_in_the_line_of_a_turn_that_is_over() {
+    for many in [1, 2] {
+        let mut w = Works::new();
+        w.reads();
+        w.does(read("src/pay.rs"));
+        for n in 0..many {
+            w.runs(helper(&format!("Who rounds {n}")));
+        }
+        let with =
+            |w: &Works| w.0.rows(w.1).iter().filter(|it| matches!(it, Is::Rest { .. } | Is::Live { .. })).count();
+        assert!(with(&w) > 0, "it stands while the turn works: {:#?}", w.sees());
+        w.says("They go on, and I tell you.");
+        w.over(Why::Done);
+        assert!(with(&w) > 0, "{many} still work, and nobody sees that but in the words of the line: {:#?}", w.sees());
+    }
+}
+
+/// "What one opened by hand stays open" (99). The line that counts is open, and the agent begins with the next part: the line is still
+/// there, and all that stands under it.
+#[test]
+fn the_line_that_counts_stays_open_when_the_next_part_begins() {
+    for says in [false, true] {
+        let mut w = Works::new();
+        w.reads();
+        if says {
+            w.says("I look at it.");
+        }
+        for file in ["src/pay.rs", "src/order.rs"] {
+            w.does(read(file));
+        }
+        w.does(ran("npm test"));
+        w.does(read("src/till.rs"));
+        w.press("Read 2 files, ran 1 command");
+        let is =
+            |w: &Works| w.sees().iter().any(|it| it.contains("Read ") && it.contains(" files, ran 1 command, open"));
+        assert!(is(&w), "{:#?}", w.sees());
+        w.says("Now I mend it.");
+        w.does(read("src/sum.rs"));
+        assert!(is(&w), "a head over it: {says}, the line that was opened is gone: {:#?}", w.sees());
+    }
+}
+
+/// Opens a talk whose one turn has so many items, a paragraph and then three steps, and goes up in it to its beginning.
+/// Gives how long the slowest answer took the desk.
+fn goes_up(many: usize, over: bool, steps: bool) -> [f64; 2] {
+    let mut w = World::new(1);
+    let space = w.all[0].spaces()[0];
+    let (t, run) = (w.all[0].thread(space, "Long"), Some(RunId(w.all[0].id())));
+    let one = |n: usize| match if steps { n % 4 } else { 0 } {
+        0 => Body::Words { text: format!("Now I look at part {n}:"), done: true },
+        1 => Body::Call(ran(&format!("cargo test part_{n}"))),
+        2 => Body::Call(read(&format!("src/part_{n}.rs"))),
+        _ => Body::Call(call(Tool::Search, &format!("src/part_{n}.rs"), "")),
+    };
+    let ended = Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() });
+    let all: Vec<_> = (0..many).map(one).chain(over.then_some(ended)).collect();
+    let items = all.into_iter().map(|body| w.all[0].item(t, run, body)).collect();
+    w.all[0].write(vec![], items);
+    w.rest();
+    w.app.desk.go(View::Thing(t));
+    let (mut most, mut sum) = (0.0_f64, 0.0);
+    let mut turn = |w: &mut World| {
+        let began = std::time::Instant::now();
+        w.rest();
+        let took = began.elapsed().as_secs_f64() * 1000.0;
+        (most, sum) = (most.max(took), sum + took);
+    };
+    turn(&mut w);
+    while w.app.desk.around(t).older {
+        w.app.desk.scrolled_up(t);
+        turn(&mut w);
+    }
+    [most, sum]
+}
+
+#[test]
+#[ignore = "a measurement"]
+fn how_long_it_takes_to_go_up_in_a_long_turn() {
+    for (over, steps) in [(false, true), (true, true), (false, false), (true, false)] {
+        for many in [500, 1_000, 2_000, 4_000] {
+            let [most, sum] = goes_up(many, over, steps);
+            println!("over {over}, steps {steps}, {many} items: {most:.0} ms for the slowest, {sum:.0} ms in all");
+        }
+    }
+}
+
+/// What is put away of a turn is worked out once for all its rows. Else twice as many paragraphs take four times as long, and
+/// a page that came is not shown for half a second.
+#[test]
+fn a_turn_of_many_paragraphs_does_not_hold_up_who_goes_up_in_it() {
+    let least = |many| (0..3).map(|_| goes_up(many, true, false)[0]).fold(f64::MAX, f64::min);
+    let (few, many) = (least(250), least(1_000));
+    assert!(many < 9.0 * few, "{many:.0} ms for the slowest page of 1,000 paragraphs, and {few:.0} ms for 250");
+}
+
+/// "An opened line that counts stays" (LEAD, 31 December, #743), also when one opens a step in it, whichever that is, and the next
+/// message is there already. It went with the first one, and all under it came up by its height, away from under the pointer.
+#[test]
+fn the_line_that_counts_stays_whichever_step_in_it_is_opened() {
+    let steps = ["npm run one", "npm run two", "Read pay.rs", "npm run three"];
+    for step in steps {
+        let mut w = Works::new();
+        w.reads();
+        w.does(ran("npm run one"));
+        w.does(ran("npm run two"));
+        w.does(read("src/pay.rs"));
+        // One step is read already, and then the line before it is opened.
+        w.press("Read pay.rs");
+        w.does(ran("npm run three"));
+        w.press("Ran ");
+        w.does(read("src/till.rs"));
+        w.does(read("src/tax.rs"));
+        w.says("It works.");
+        w.over(Why::Done);
+        w.add(said("And now the next thing."));
+        w.does(ran("npm run four"));
+        let open = w.sees();
+        assert!(open[0].starts_with("Ran 3 commands") && open[0].ends_with(", open"), "{open:#?}");
+        // Who presses it has the pointer there.
+        let at = open.iter().position(|it| it.contains(step)).unwrap();
+        let hand = w.0.app.desk.row(w.1, at).unwrap().id;
+        w.0.app.desk.hand_at(w.1, Hand::At(hand));
+        for _ in 0..2 {
+            w.press(step);
+            assert_eq!(w.sees(), open, "{step}");
+        }
+    }
+}
+
+/// The same where only one step stands open and the line over it is shut: it says no less when one presses there.
+#[test]
+fn a_line_of_a_turn_before_counts_the_same_while_a_hand_is_under_it() {
+    let mut w = Works::new();
+    w.reads();
+    for file in ["one", "two", "three", "four"] {
+        w.does(read(&format!("src/{file}.rs")));
+        w.does(ran(&format!("npm run {file}")));
+        if file == "two" {
+            w.press("npm run two");
+        }
+    }
+    w.says("It works.");
+    w.over(Why::Done);
+    w.add(said("And now the next thing."));
+    w.does(ran("npm run five"));
+    let open = w.sees();
+    let at = open.iter().position(|it| it.contains("npm run two")).unwrap();
+    assert!(at == 1 && open[0].starts_with("Read 4 files, ran 3 commands"), "{open:#?}");
+    let hand = w.0.app.desk.row(w.1, at).unwrap().id;
+    w.0.app.desk.hand_at(w.1, Hand::At(hand));
+    // Something in that turn is drawn anew: the line itself is opened and shut.
+    w.press("Read 4 files");
+    w.press("Read 4 files");
+    assert_eq!(w.sees(), open);
+}
+
+/// "Never under a hand" and "who presses a line keeps that line under the pointer" (LEAD, 31 December, #743). One shuts a step and is
+/// still there: it went into the line over it with that press, and something else stood under the pointer. It goes when the hand does.
+#[test]
+fn a_step_that_one_shuts_goes_into_its_line_when_the_hand_is_gone() {
+    for over in [false, true] {
+        let mut w = Works::new();
+        w.reads();
+        w.does(read("src/one.rs"));
+        w.does(ran("npm run one"));
+        w.does(ran("npm run two"));
+        w.press("npm run two");
+        w.does(read("src/three.rs"));
+        w.does(ran("npm run three"));
+        w.press("npm run three");
+        w.does(read("src/four.rs"));
+        if over {
+            w.says("It works.");
+            w.over(Why::Done);
+            w.add(said("And now the next thing."));
+            w.does(ran("npm run five"));
+        }
+        let open = w.sees();
+        let at = open.iter().position(|it| it.contains("npm run two")).unwrap();
+        let hand = w.0.app.desk.row(w.1, at).unwrap().id;
+        // The window says where the hand is a moment before the press or after it.
+        for before in [true, false] {
+            let hands = |w: &mut Works, hand| {
+                w.0.app.desk.hand_at(w.1, hand);
+                w.0.act();
+            };
+            if before {
+                hands(&mut w, Hand::At(hand));
+            }
+            w.press("npm run two");
+            hands(&mut w, Hand::At(hand));
+            assert_eq!(w.sees(), open, "{over} {before}");
+            hands(&mut w, Hand::Away);
+            let gone = w.sees();
+            assert!(gone.len() < open.len() && !gone.iter().any(|it| it.contains("npm run two")), "{over}: {gone:#?}");
+            // Opened again it stands where it stood.
+            w.press(&gone[0].clone());
+            w.press("npm run two");
+            w.press(&w.sees()[0].clone());
+            assert_eq!(w.sees(), open, "{over} {before}");
+        }
+    }
+}
+
+fn said(text: &str) -> Body {
+    Body::Said(Said {
+        by: Who::Me,
+        text: text.into(),
+        files: vec![],
+        pick: None,
+        sent: Sent::Taken,
+        answers: vec![],
+        left_out: false,
+        chosen: vec![],
+    })
+}

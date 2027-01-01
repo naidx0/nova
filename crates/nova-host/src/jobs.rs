@@ -49,6 +49,8 @@ const COMES: Duration = Duration::from_secs(10);
 const SOON: Duration = Duration::from_millis(250);
 /// A command that is only starting is nothing to tell, and one that ends at once never was.
 const YOUNG: Ms = 1_500;
+/// By so much the start of a program can seem to move when the clock of its computer is put right.
+const MOMENT: Ms = 2_000;
 /// So long one that was started again has until its program is there.
 const STARTS: Duration = Duration::from_secs(5);
 /// So long one that was told to end may still be there. After that nothing could end it, and it runs.
@@ -307,6 +309,21 @@ impl Host {
             .collect()
     }
 
+    /// Those that run, each with its programs.
+    pub fn jobs_that_run(&self) -> Vec<(Job, Ran)> {
+        let known = self.jobs();
+        let runs = known.jobs.iter().filter(|it| it.state == JobState::Runs);
+        runs.filter_map(|it| Some((it.clone(), known.ran.get(&it.id)?.clone()))).collect()
+    }
+
+    /// The windows hear it when this says that something is different.
+    pub fn change_jobs(&self, change: impl FnOnce(&mut Vec<Job>, &HashMap<JobId, Ran>) -> bool) {
+        let known = &mut *self.jobs();
+        if change(&mut known.jobs, &known.ran) {
+            self.say_jobs(known);
+        }
+    }
+
     pub fn has_job(&self, thing: ThingId, job: JobId) -> bool {
         self.jobs().jobs.iter().any(|it| (it.thing, it.id) == (thing, job))
             || job == JobId(thing.0) && self.terminals.shells().iter().any(|it| it.thing == thing)
@@ -489,6 +506,8 @@ impl Host {
                 since: if it.root.born > 0 { it.root.born } else { old.as_ref().map_or(now, |it| it.since) },
                 state: if stopping { JobState::Stopping } else { JobState::Runs },
                 settled: false,
+                // Started again it is another one.
+                idle: old.as_ref().filter(|it| it.state != JobState::Stopped).and_then(|it| it.idle),
             });
             ran.insert(id, it);
         }
@@ -580,6 +599,11 @@ impl Host {
 
     fn say_jobs(&self, known: &Known) {
         self.core().send(&Down::Jobs(known.jobs.clone()), |w| w.watches && w.guest.is_none());
+    }
+
+    /// Whether this one began after what the person saw. The clock of a computer can be put right by a moment meanwhile.
+    pub fn began_since(&self, job: JobId, seen: Ms) -> bool {
+        self.jobs().jobs.iter().any(|it| it.id == job && it.state == JobState::Runs && it.since > seen + MOMENT)
     }
 
     /// The press on Stop, or on Start again.
@@ -698,7 +722,7 @@ impl Host {
                 Ok(Some((id, new)))
             });
             let Ok(Some((terminal, new))) = made else { continue };
-            (job.terminal, job.state, job.settled) = (Some(terminal), JobState::Runs, false);
+            (job.terminal, job.state, job.settled, job.idle) = (Some(terminal), JobState::Runs, false, None);
             job.since = nova_store::now();
             // It listens nowhere yet.
             job.ports.clear();
@@ -893,6 +917,7 @@ pub async fn keep(host: Arc<Host>) {
         host.feels();
         let moved = loops::joined(host.looks_now().await).unwrap_or(true);
         loops::point(&host, "background-commands");
+        host.watches().await;
         let looked = Instant::now();
         if moved {
             since = looked;

@@ -41,6 +41,89 @@ fn text(item: &Item) -> &str {
     }
 }
 
+/// Decided 131: a session stands in the list where its last moment with the person puts it. They wrote there, or it asked them
+/// something, itself or by one that helps it. That it begins, goes on, ends, fails or is answered is no such moment.
+#[test]
+fn the_last_moment_with_the_person_is_when_they_wrote_there_or_it_asked_them() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let all = ["a session", "its helper", "the helper of that", "another"].map(|name| thread(&mut store, name));
+    let [one, helper, below, other] = all;
+    let does = |store: &mut Store, id: ThingId, does: &dyn Fn(&mut Thing)| {
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        store.write(Keep::Soon, |w| w.change_thing(id, does)).unwrap();
+    };
+    does(&mut store, helper, &|it| it.from = Some(one));
+    does(&mut store, below, &|it| it.from = Some(helper));
+    let row = |store: &mut Store, id| store.write(Keep::Soon, |w| w.thing(id)).unwrap().0.unwrap();
+    let moments = |store: &mut Store| all.map(|id| row(store, id).moment);
+    let states = [
+        Mark::Working { work: Work::Think },
+        Mark::Asks,
+        Mark::Working { work: Work::Run },
+        Mark::Stopped,
+        Mark::Fresh,
+        Mark::Seen,
+    ];
+    let lives = |store: &mut Store| {
+        for id in all {
+            for mark in &states {
+                does(store, id, &|it| (it.mark, it.touched) = (mark.clone(), it.touched + 1));
+            }
+        }
+    };
+    lives(&mut store);
+    assert_eq!(moments(&mut store), [None; 4], "how it stands is no moment with anybody");
+    let made = row(&mut store, one).made;
+    assert_eq!(row(&mut store, one).stands_at(), (made, made, one), "it stands where it was begun");
+    // The person writes.
+    let now = row(&mut store, one).touched + 60_000;
+    does(&mut store, one, &|it| it.spoke = Some(now));
+    assert_eq!(moments(&mut store), [Some(now), None, None, None]);
+    // Of two questions each is one. The answer is none, and neither is one that Nova gave itself.
+    let asks = |store: &mut Store, id: ThingId, state: AskState| {
+        let ask = Ask {
+            id: AskId::new(),
+            kind: AskKind::Choice { options: vec![], many: false, free: true },
+            text: "Which one?".into(),
+            why: String::new(),
+            window: None,
+            needs: None,
+            would: None,
+            helper: None,
+            wants: Wants::Leave,
+            state,
+        };
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        store.write(Keep::Soon, |w| Ok((w.add(id, ItemId(ask.id.0), None, Body::Ask(ask))?, w.now))).unwrap().0
+    };
+    asks(&mut store, other, AskState::Answered(Answer::Deny));
+    assert_eq!(moments(&mut store)[3], None);
+    let mut last = 0;
+    for _ in 0..2 {
+        let (mut item, at) = asks(&mut store, other, AskState::Open);
+        assert!(at > last);
+        assert_eq!(moments(&mut store)[3], Some(at));
+        let Body::Ask(ask) = &mut item.body else { unreachable!() };
+        ask.state = AskState::Answered(Answer::Deny);
+        store.write(Keep::Soon, |w| w.put_item(item)).unwrap();
+        lives(&mut store);
+        assert_eq!(moments(&mut store)[3], Some(at), "an answer pushes nothing down");
+        last = at;
+    }
+    // One that helps asks: its session says so in the list, so it is a moment there too.
+    let late = store.write(Keep::Soon, |w| w.change_thing(one, |it| it.moment = Some(5))).unwrap();
+    drop(late);
+    assert_eq!(moments(&mut store)[0], Some(now), "nobody who writes the row takes it back");
+    does(&mut store, one, &|it| it.spoke = None);
+    does(&mut store, below, &|it| it.from = Some(helper));
+    let (_, at) = asks(&mut store, below, AskState::Open);
+    assert_eq!(moments(&mut store), [Some(now.max(at)), Some(at), Some(at), Some(last)]);
+    let was = moments(&mut store);
+    drop(store);
+    assert_eq!(moments(&mut Store::open(&file).unwrap()), was, "it is so after a new start");
+}
+
 /// It is kept with the row, so it is there after a restart and on every other computer.
 #[test]
 fn a_row_keeps_when_it_was_settled_whatever_happens_in_it_then() {
@@ -2107,6 +2190,9 @@ fn how_often_a_sentence_was_given_is_known_by_day_for_four_weeks_and_then_as_a_s
     assert_eq!(all.of, [(shop, 2), (ids[0], 6)]);
     let days: Vec<_> = all.days.iter().map(|it| (it.folder.as_deref(), it.day, it.times)).collect();
     assert_eq!(days, [(None, today - 27, 1), (None, today - 1, 1), (None, today, 4), (Some("/shop"), today, 2)]);
+    assert_eq!(all.agents, [("a".to_owned(), 7), ("b".to_owned(), 1)], "and which agents had it");
+    // "From when it counts": what is older has only its sum, and that is of before these weeks.
+    assert_eq!(all.since, Some(0));
     // A folder's sentence leaves no row behind, and so no numbers either.
     let id = MemoryId::new();
     store
@@ -2119,4 +2205,47 @@ fn how_often_a_sentence_was_given_is_known_by_day_for_four_weeks_and_then_as_a_s
     drop(store);
     let left = Store::open(&file).unwrap().write(Keep::Soon, |w| w.given(id)).unwrap().0;
     assert_eq!(left, []);
+}
+
+#[test]
+fn only_a_committed_move_changes_which_project_can_find_a_session() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let it = thread(&mut store, "Original");
+    let (a, b) = (WorkspaceId::new(), WorkspaceId::new());
+    let (_, rename) = store.write(Keep::Soon, |w| w.change_thing(it, |t| t.name = "Others".into())).unwrap();
+    assert!(rename.moved.is_empty());
+    let lost: nova_store::Result<((), _)> = store.write(Keep::Disk, |w| {
+        w.change_thing(it, |t| t.workspace = a)?;
+        Err(Error::Newer)
+    });
+    assert!(lost.is_err());
+    let (_, moves) = store
+        .write(Keep::Disk, |w| {
+            w.change_thing(it, |t| t.workspace = a)?;
+            w.change_thing(it, |t| t.workspace = a)?;
+            w.change_thing(it, |t| t.workspace = b)
+        })
+        .unwrap();
+    assert_eq!(moves.moved, [(it, a), (it, b)]);
+    let (_, unchanged) = store.write(Keep::Soon, |w| w.change_thing(it, |t| t.workspace = b)).unwrap();
+    assert!(unchanged.moved.is_empty());
+}
+
+/// An empty wave is not "never used" where nobody counted yet, so the engine says the first day that it knows of.
+#[test]
+fn how_often_sessions_were_given_it_says_from_when_it_counts() {
+    let Place(_folder, file) = place();
+    let mut store = Store::open(&file).unwrap();
+    let today = 20_000;
+    assert_eq!(store.finder().unwrap().given(today).unwrap().since, None, "nothing was counted");
+    let id = MemoryId::new();
+    store
+        .write(Keep::Soon, |w| {
+            w.put_memory(Memory::new(id, "Mint is out".into(), None, None, w.now))?;
+            w.gave(id, today - 5, "a")?;
+            w.gave(id, today, "a")
+        })
+        .unwrap();
+    assert_eq!(store.finder().unwrap().given(today).unwrap().since, Some(today - 5));
 }

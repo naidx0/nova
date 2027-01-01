@@ -1,6 +1,6 @@
 # Nova
 
-One quiet window for all your work with agents: Claude Code, Codex, Antigravity, Grok Build, Devin and OMP, side by side, on the plans you already have. A native app for macOS and Windows, written in Rust. Free and open source.
+One quiet window for all your work with agents: Claude Code, Codex, Antigravity, Grok Build, Devin, OMP and OpenCode, side by side, on the plans you already have. A native app for macOS and Windows, written in Rust. Free and open source.
 
 ![Nova with six sessions: an agent changed two files, three helpers look at what else could go wrong, and the changes stand beside the talk](docs/nova.png)
 
@@ -26,7 +26,7 @@ irm https://github.com/naidx0/nova/releases/latest/download/install.ps1 | iex
 curl -fsSL https://github.com/naidx0/nova/releases/latest/download/install-server.sh | sh
 ```
 
-No administrator and no account. The line fetches one file, checks its sum and opens Nova. New versions come by themselves; Settings, General turns that off.
+No administrator and no account. The line fetches one file, checks its sum and opens Nova. New versions come by themselves; Settings, General, Computers turns that off.
 
 You can also fetch `Nova.dmg` or `Nova.exe` from the [latest release](https://github.com/naidx0/nova/releases/latest). Nova is not signed by Apple or Microsoft yet, so your computer warns you about a file from the browser. The line above avoids that.
 
@@ -42,21 +42,24 @@ Open **Connections** and choose **Set up**. When you first start Nova, you can a
 
 - On your first computer, open **Connections** and choose **Add a device**. On the new one choose **Another computer** and enter the link and six digits. Only pair computers you trust.
 - Choose **New session on** the paired computer to use its agents and installed plugins there. Keep it online. For a separate connection, choose **Sign in here too** on a supported service and approve it on this computer.
-- **Connections** then shows what works here, what needs the other computer and what needs a sign-in here. Choose **Sign in to all** there, or on the first page after pairing, to go through what is missing one after the other. You can skip one or stop at any time. Between your computers go your sessions, what you write, what your agents answer, and the names and results of what works there. The passwords, cookies, keys and sign-ins that a computer has saved stay on it.
+- **Connections** then shows what works here, what needs the other computer and what needs a sign-in here. Choose **Sign in to all** there, or on the first page after pairing, to go through what is missing one after the other. You can skip one or stop at any time. Between your computers go your sessions, what you write, what your agents answer, and the names and results of what works there. The cookies, keys and sign-ins that a computer has saved stay on it, and so do its passwords, unless you give them to another of your computers yourself.
+- **From** your other computer: Nova shows how many website passwords are saved there. Press **Bring over**, and on that computer choose which ones go and press **Give**. Windows Hello or Touch ID asks for you there, if it is set up. They are sealed on the way, so that only the window that asked can open them. A computer that you remove later keeps the passwords it got: change them at their sites if you lost it.
 - **A plugin** shows what a local plugin contains. Choose what to install. Pairing does not copy programs or their sign-ins.
 - **Chrome**, **Edge** or another browser that is here: the first press shows how many bookmarks and sites it has, the second brings them. **Bring over everything** does that for all of them. Cookies and active sign-ins stay in your browser, so sites ask you to sign in again. To use a website where you're already signed in, choose **Open in your browser** from the page menu.
 - **Passwords** copies the address of your browser's own export page. Paste it there and download the file. While that line is open Nova looks for the new file in Downloads and offers to bring it in. If Nova may not look there, press **Choose the file**. Anyone who can read the file can read its passwords, so Nova asks to throw it away until you do or press **Keep it**.
+- **On a Mac, sign-ins too.** Turn on **Bring sign-ins from other browsers** in the settings (on trial). The line is then **Passwords and sign-ins**, and both come straight out of the browser you choose. macOS asks you once, and nothing is read before you allow it. You are signed in at the same sites in Nova, and your agents can use that as you set it. Until you close Nova, **Undo** takes it out again, but not what you changed or signed in to yourself since then. Some sites, Google first, may still ask you to sign in.
 
 ## What is in it
 
-- **Every agent in one place.** Sessions with six agents, tabs and split panes, helpers that work for a session and report back.
+- **Every agent in one place.** Sessions with seven agents, tabs and split panes, helpers that work for a session and report back.
 - **You say what they may do.** Ask before commands, Auto, or Bypass: once for all of them, or for a single session. In Auto it is up to each agent what it asks about, so begin with the first. What you allowed in an agent's own settings still runs without a question.
 - **A browser that you share with them.** You sign in to a site once and stay signed in. An agent asks before it uses that.
 - **A canvas** on which you and an agent draw together.
 - **An inbox** for mail, messages, tickets and what your agents ask you.
-- **Routines** that run by themselves at the time you say.
-- **Other programs on your computer** can start sessions, if you let them: an editor, a script or a shortcut. Settings, General opens that and shows what each one did last. `new --help` after the name of the program says how.
+- **Routines** that run by themselves at the time you say. Where you let one read pages as you, it only reads. A link in letters that Nova cannot read is known by its address alone.
+- **Other programs on your computer** can start sessions, if you let them: an editor, a script or a shortcut. Settings, General, Agents, More opens that and shows what each one did last. `new --help` after the name of the program says how.
 - **Your limits and your usage** for each plan, and your other computers and your phone.
+- **A plan that is used up stops nothing.** Another account or another agent goes on with the talk at one press, or each time by itself once you choose that.
 
 ### Comparing models
 
@@ -78,7 +81,7 @@ Without a valid snapshot, Nova keeps using your custom `window/comparison.csv` i
 
 Nova has no server of its own that sees your work, and it sends no usage data. Your sessions lie in a folder on your computer, passwords in the store of your system. What you write to an agent goes to the maker of that agent, as it does without Nova. Nova asks GitHub whether there is a new version.
 
-To take Nova off, open Settings, General, and choose "Take Nova off this computer".
+To take Nova off, open Settings, General, Computers, More, and choose "Take Nova off this computer".
 
 ## Build it yourself
 

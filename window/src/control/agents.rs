@@ -3,7 +3,7 @@
 //! And what is done: by agents, by the person and by their rules.
 
 use nova_desk::{
-    Desk, Done, Need, Press as Does,
+    Desk, Done, Need, Press as Does, Sign,
     words::{self, minutes},
 };
 use nova_model::{Ms, ThingId};
@@ -14,7 +14,7 @@ use super::{At, Field, Page, change, inbox, visit, write};
 use crate::nova::Nova;
 use crate::press::{opens, press};
 use crate::start::Icon;
-use crate::{clock, signs};
+use crate::{clock, marks, pages, signs};
 
 /// What one asks an agent that has said nothing for long.
 const HOW_FAR: &str = "How far are you, and what are you waiting for? Say it in one sentence, then go on.";
@@ -157,7 +157,7 @@ pub fn chosen(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeI
             </div>
         )
     };
-    row::chosen(doc, at, page.picked.len(), acts, press(|n| change(n, |page, _| page.picked.clear())))
+    row::chosen(doc, at, page.picked.len(), 0, acts, press(|n| change(n, |page, _| page.picked.clear())))
 }
 
 const AGAIN: &str = "Try again";
@@ -226,14 +226,24 @@ fn agent(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, id: ThingId, 
         act("say", "Say something", format!("Say something to {name}"), press(move |n| write(n, Field::Say(id)))),
         act("stop", words::STOP, format!("{} {name}", words::STOP), press(move |n| n.act(|d| d.stop(id)))),
     ];
-    let sign = |doc: &mut Document, at: NodeId| signs::work(doc, at, signs::does(nova, id));
+    // Until its plan opens nobody works on it: nothing turns, and the hour stands there in place of a clock.
+    let limit = it.sign == Sign::Limit;
+    let sign = move |doc: &mut Document, at: NodeId| {
+        if limit { marks::draw(doc, at, Sign::Limit, Icon::Limit) } else { signs::ring(doc, at, false) }
+    };
+    let until = it.until.clone().filter(|_| limit);
+    let time = move |doc: &mut Document, at: NodeId| match until.clone() {
+        Some((until, says)) => pages::End::Until(until, says).draw(doc, at),
+        None if limit => ui!(retain doc, at => <span></span>),
+        None => clock::short(doc, at, since),
+    };
     let item = Item {
         sign: Some(Box::new(sign)),
         title: name.into(),
         about: d.does_now(id),
         calls: still.is_some(),
         deep,
-        acts: Some(Box::new(move |doc, at| row::end(doc, at, |doc, at| clock::short(doc, at, since), &acts))),
+        acts: Some(Box::new(move |doc, at| row::end(doc, at, &time, &acts))),
         more: Some(Box::new(more)),
         ..Item::default()
     };

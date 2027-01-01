@@ -7,7 +7,7 @@ mod cases;
 mod catalog {
     use nova_desk::Command;
     use nova_model::{
-        Act, DoAccount, DoControl, DoDoor, Get, Up, Want,
+        Act, DoAccount, DoBatch, DoControl, DoDoor, Get, Up, Want,
         brain::{AskBrain, DoFeed, DoTalk},
         changes::{AskChanges, DoChanges},
         plans::{DoPlan, Set},
@@ -16,6 +16,7 @@ mod catalog {
         servers::{AskServer, DoServer},
         terminal::TerminalUp,
         waiting::DoWaiting,
+        wrote::DoLetter,
     };
     include!(concat!(env!("OUT_DIR"), "/verbs.rs"));
 }
@@ -304,7 +305,22 @@ fn weather(seed: u64) -> Result<()> {
 fn probe() -> bool {
     std::env::args_os().nth(1).is_some_and(|s| s == "probe")
 }
+/// What each thread of the real engine has. Here all of a day runs on one, and the first one of a program has half of that
+/// on Windows and four times as much on Linux.
+const STACK: usize = 2 << 20;
+
 fn main() -> ExitCode {
+    match std::thread::Builder::new().stack_size(STACK).spawn(program).map(std::thread::JoinHandle::join) {
+        Ok(Ok(code)) => code,
+        Ok(Err(panic)) => std::panic::resume_unwind(panic),
+        Err(why) => {
+            eprintln!("setup {why}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn program() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1 + usize::from(probe())).collect();
     if args.len() == 2
         && args[0] == "cases"

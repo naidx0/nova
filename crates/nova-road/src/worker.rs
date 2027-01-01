@@ -40,6 +40,10 @@ impl Road for Browser {
         crate::dial::PATIENCE
     }
 
+    fn gone(&self) -> Later<'_, ()> {
+        Box::pin(Browser::gone(self))
+    }
+
     fn dial(&self) -> Later<'_, io::Result<Box<dyn Stream>>> {
         Box::pin(async move {
             let (from, to) = self.streams().await?;
@@ -69,7 +73,7 @@ pub struct Tab {
     drawn: Rc<Notify>,
     attention: watch::Sender<(u32, bool)>,
     small: mpsc::UnboundedSender<String>,
-    place: mpsc::UnboundedSender<(String, bool)>,
+    place: mpsc::UnboundedSender<Place>,
 }
 
 #[wasm_bindgen]
@@ -87,9 +91,10 @@ impl Tab {
         _ = self.small.send(files);
     }
 
-    /// Whether somebody reads further up in this talk, and not at its end.
-    pub fn place(&self, thread: String, above: bool) {
-        _ = self.place.send((thread, above));
+    /// Whether somebody reads further up in this talk and not at its end, or has a finger or a choice of words in it.
+    /// `rests`: from where on the steps stand once nobody does, as the page had it from `over`.
+    pub fn place(&self, thread: String, above: bool, held: bool, rests: Option<f64>) {
+        _ = self.place.send((thread, above, held, rests));
     }
 
     pub fn drawn(&self) {
@@ -171,12 +176,15 @@ async fn later(due: Option<i64>) {
     }
 }
 
+/// The talk, and what `Tab::place` says of it.
+type Place = (String, bool, bool, Option<f64>);
+
 struct TabEvents {
     actions: mpsc::Receiver<(u32, String)>,
     drawn: Rc<Notify>,
     front: watch::Receiver<(u32, bool)>,
     sights: mpsc::UnboundedReceiver<String>,
-    places: mpsc::UnboundedReceiver<(String, bool)>,
+    places: mpsc::UnboundedReceiver<Place>,
 }
 
 async fn run(
@@ -253,7 +261,7 @@ async fn run(
                     } else if let Some(get) = copy.ask(&desk, &message) {
                         up.send((desk.host_on("web"), get)).map_err(gone)?;
                     } else if let Some(reach) = tab::leave(&mut desk, &message) {
-                        if reach == Reach::Away {
+                        if reach != Reach::Here {
                             break 'visit;
                         }
                     } else {
@@ -287,9 +295,9 @@ async fn run(
             }
             () = later(desk.due().into_iter().chain(over).min()) => desk.time(now()),
             Some(files) = sights.recv() => { small.act(&desk, &files); }
-            Some((thread, above)) = places.recv() => {
+            Some((thread, above, held, rests)) = places.recv() => {
                 if let Ok(thread) = thread.parse() {
-                    desk.reads_above(nova_model::ThingId(thread), above);
+                    tab::reads(&mut desk, nova_model::ThingId(thread), above, held, rests);
                 }
             }
             state = front.changed() => {
@@ -316,7 +324,7 @@ async fn run(
         }
         let host = desk.host_on("web");
         note = dispatch(outputs, host, &up, piece).await?.or(note);
-        for ask in prints.asks(&desk, reading).into_iter().chain(small.ask()) {
+        for ask in prints.asks(&desk, reading).into_iter().chain(small.ask()).chain(copy.then()) {
             up.send((host, ask)).map_err(gone)?;
         }
         if let Some(check) = wake.ask(wanted) {

@@ -1,6 +1,8 @@
 //! "Set up this computer": a small glass with all that one can bring here, which stays open while it comes. A browser is one
-//! line: the first press counts what it has, the second one brings it, and the line says what came. Passwords come over a
-//! file that the person saves in that browser themselves. Nova opens none of its stores, see `nova_pages::others`.
+//! "Set up this computer": a small glass with all that one can bring here, which stays open while it comes. A browser is one
+//! line: one press reads what it has and brings it, and the line says what came. Nothing is read before that press. Passwords
+//! come over a file that the person saves in that browser themselves. On a Mac they can come straight out of it, with the
+//! sign-ins, when the person turned that on: see `sign_ins.rs`. Without it Nova opens none of the stores of a browser.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -18,7 +20,9 @@ use stencil_ui::gfx::{ImageData, ImageFormat};
 use stencil_ui::{Document, Event, Key, NodeId, ui};
 
 use super::brings::{self, bin, chooses, count};
-use super::{Pixels, icon, seen, signed, web};
+#[cfg(target_os = "macos")]
+use super::sign_ins;
+use super::{Pixels, crossing, icon, seen, signed, web};
 use crate::areas::Area;
 use crate::control::connect;
 use crate::devices;
@@ -86,7 +90,7 @@ impl Many {
     fn says(&self) -> String {
         let all = [(self.marked.len(), "bookmarks"), (self.sites.len(), "sites")];
         let all: Vec<_> = all.into_iter().filter(|it| it.0 > 0).map(|(many, what)| count(many, what)).collect();
-        all.join(", ")
+        if all.is_empty() { "Nothing there".into() } else { all.join(", ") }
     }
 }
 
@@ -95,22 +99,20 @@ enum Is {
     #[default]
     Rests,
     Reads,
-    /// It lies here and nothing of it was kept so far.
-    Shows(Vec<Page>, Many),
     Came(Many),
     Wrong(String),
 }
 
-struct Browser {
+pub(super) struct Browser {
     is: Is,
-    other: Other,
+    pub other: Other,
     program: PathBuf,
     /// None until somebody looked, and then none for one without a sign.
     sign: Option<Option<Pixels>>,
 }
 
 #[derive(Default)]
-enum Keys {
+pub(super) enum Keys {
     #[default]
     Rests,
     /// Until it is known what lies in the folder already.
@@ -124,31 +126,58 @@ enum Keys {
     /// So many, and out of which browser. The file is there as long as `Brings::left` says so.
     Came(usize, Option<&'static str>),
     Wrong(String),
+    /// Without a file.
+    #[cfg(target_os = "macos")]
+    Straight(sign_ins::Is),
+}
+
+impl Keys {
+    fn comes(&self) -> bool {
+        match self {
+            Keys::Takes => true,
+            #[cfg(target_os = "macos")]
+            Keys::Straight(it) => matches!(it, sign_ins::Is::Comes),
+            _ => false,
+        }
+    }
+
+    /// It came or comes now. All else goes with the glass.
+    fn stays(&self) -> bool {
+        match self {
+            Keys::Takes | Keys::Came(..) => true,
+            #[cfg(target_os = "macos")]
+            Keys::Straight(it) => matches!(it, sign_ins::Is::Comes | sign_ins::Is::Came(_)),
+            _ => false,
+        }
+    }
 }
 
 #[derive(Default)]
 pub(super) struct SetUp {
     browsers: Vec<Browser>,
-    keys: Keys,
+    pub keys: Keys,
     /// Which of them the passwords come from.
     from: usize,
-    /// It lives as long as somebody waits for a file: the line is open, and the glass that it stands in.
-    waits: Option<Arc<()>>,
+    /// It lives as long as somebody waits for a file or for the system: the line is open, and the glass that it stands in.
+    pub waits: Option<Arc<()>>,
     /// The glass that is open.
     open: Weak<()>,
     stood: bool,
     /// It opened where no site stood yet. The first ones come when it is closed, so that nothing moves under the pointer.
     bare: bool,
-    /// All of them were pressed at once, so the next press on that line brings them.
-    all: bool,
 }
 
-fn mine(nova: &mut Nova) -> &mut SetUp {
+pub(super) fn mine(nova: &mut Nova) -> &mut SetUp {
     &mut web(nova).brings.set_up
 }
 
-fn its(nova: &Nova) -> &SetUp {
+pub(super) fn its(nova: &Nova) -> &SetUp {
     &seen(nova).brings.set_up
+}
+
+/// Passwords and sign-ins come straight out of a browser: on a Mac, and when the person turned it on.
+pub(super) fn straight(nova: &Nova) -> bool {
+    cfg!(target_os = "macos") && nova.desk.brings_sign_ins()
 }
 
 pub(super) fn is_open(nova: &Nova) -> bool {
@@ -160,19 +189,50 @@ pub(super) fn holds_sites(nova: &Nova) -> bool {
     is_open(nova) && its(nova).bare
 }
 
+/// Nobody asks for a password or a sign-in.
+#[cfg(all(test, target_os = "macos"))]
+pub(super) fn rests(nova: &Nova) -> bool {
+    matches!(its(nova).keys, Keys::Rests)
+}
+
 /// Nova looks into the folder of downloads now.
 #[cfg(test)]
 pub(super) fn waits(nova: &Nova) -> bool {
     is_open(nova) && its(nova).waits.is_some()
 }
 
-/// Under what was pressed. `short`: only what comes out of a browser.
-pub(super) fn open(nova: &mut Nova, under: &str, short: bool) {
-    let here = brings::home(nova).map(|home| others(&home)).unwrap_or_default();
-    let here: Vec<_> = here.into_iter().filter_map(|it| Some((program(nova, it.name)?, it))).collect();
-    let bare = !super::places::has_any(nova);
+/// Which browsers are here. Of each only whether it is there: nothing of it is read. Beside the window, for the disk can be
+/// slow, and the line of each comes when that is known.
+pub fn finds(nova: &mut Nova) {
+    let Some(home) = brings::home(nova) else { return };
+    let post = nova.post();
+    std::thread::spawn(move || {
+        let here = are_here(&home);
+        post.send(move |n: &mut Nova| stand(n, here));
+    });
+}
+
+/// The one that the person uses comes first: Edge is on every Windows, whoever uses it or not.
+fn are_here(home: &std::path::Path) -> Vec<(PathBuf, Other)> {
+    let mut all: Vec<_> = others(home).into_iter().filter_map(|it| Some((program(home, it.name)?, it))).collect();
+    let usual = usual(home).unwrap_or_default();
+    all.sort_by_key(|it| !usual.contains(it.1.name));
+    all
+}
+
+fn usual(_home: &std::path::Path) -> Option<String> {
+    #[cfg(test)]
+    return std::fs::read_to_string(_home.join("programs/usual")).ok();
+    #[cfg(not(test))]
+    nova_pages::programs::usual()
+}
+
+fn stand(nova: &mut Nova, here: Vec<(PathBuf, Other)>) {
+    let same = its(nova).browsers.iter().map(|it| (&it.program, &it.other)).eq(here.iter().map(|it| (&it.0, &it.1)));
+    if same {
+        return;
+    }
     let all = mine(nova);
-    (all.bare, all.all) = (bare, false);
     let mut was = std::mem::take(&mut all.browsers);
     // What came, and what is read now, still stands there.
     all.browsers = here
@@ -182,10 +242,87 @@ pub(super) fn open(nova: &mut Nova, under: &str, short: bool) {
             None => Browser { is: Is::Rests, other, program, sign: None },
         })
         .collect();
+    looks_for_signs(nova);
+}
+
+/// Their names, in one order.
+pub fn here(nova: &Nova) -> impl Iterator<Item = &'static str> {
+    its(nova).browsers.iter().map(|it| it.other.name)
+}
+
+/// Passwords come out of one of them that Nova knows the page of.
+pub fn has_passwords(nova: &Nova) -> bool {
+    here(nova).any(|it| saves(it).is_some())
+}
+
+pub fn reads(nova: &Nova) -> bool {
+    its(nova).reads()
+}
+
+/// One of them has a sign that could be read out of its program.
+pub fn has_signs(nova: &Nova) -> bool {
+    its(nova).browsers.iter().any(|it| matches!(it.sign, Some(Some(_))))
+}
+
+/// How it went with this one, since Nova began.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Went<'a> {
+    Nothing,
+    Came,
+    Wrong(&'a str),
+}
+
+pub fn went<'a>(nova: &'a Nova, name: &str) -> Went<'a> {
+    match its(nova).browsers.iter().find(|it| it.other.name == name).map(|it| &it.is) {
+        Some(Is::Came(_)) => Went::Came,
+        Some(Is::Wrong(why)) => Went::Wrong(why),
+        _ => Went::Nothing,
+    }
+}
+
+/// Every browser that is here gave what it has, and be it nothing.
+pub fn has_all(nova: &Nova) -> bool {
+    its(nova).came().is_some() && here(nova).next().is_some()
+}
+
+/// What comes over, in a few words: that it does, or what came.
+pub fn sum(nova: &Nova) -> Option<String> {
+    let all = &its(nova).browsers;
+    if its(nova).reads() {
+        return Some("Bookmarks come over".into());
+    }
+    if let Some(it) = all.iter().find(|it| matches!(it.is, Is::Wrong(_))) {
+        return Some(format!("{} did not come over", it.other.name));
+    }
+    let came = all.iter().filter_map(|it| if let Is::Came(many) = &it.is { Some(many) } else { None });
+    Some(came.cloned().reduce(|all, it| all.and(&it))?.says())
+}
+
+pub fn sign_at(doc: &mut Document, at: NodeId, nova: &Nova, name: &str) -> NodeId {
+    match its(nova).browsers.iter().find(|it| it.other.name == name) {
+        Some(it) => sign(doc, at, it),
+        None => theirs(doc, at, |doc, at| ui!(retain doc, at => <i></i>)),
+    }
+}
+
+/// The glass under this button, and in it the way to the passwords of a browser, which goes over a file.
+pub fn passwords_from(nova: &mut Nova, under: &str) {
+    open(nova, under, true);
+    if its(nova).waits.is_none() {
+        asks(nova);
+    }
+}
+
+/// Under what was pressed. `short`: only what comes out of a browser.
+pub(super) fn open(nova: &mut Nova, under: &str, short: bool) {
+    let here = brings::home(nova).map(|home| are_here(&home)).unwrap_or_default();
+    stand(nova, here);
+    let bare = !super::places::has_any(nova);
+    let all = mine(nova);
+    all.bare = bare;
     all.shuts();
     let alive = Arc::new(());
     all.open = Arc::downgrade(&alive);
-    looks_for_signs(nova);
     let name = if short { SHORT } else { NAME };
     // In the settings it ends where its button ends, so it stays over them.
     let (pressed, id) = (under.to_owned(), under.to_owned());
@@ -196,9 +333,9 @@ pub(super) fn open(nova: &mut Nova, under: &str, short: bool) {
     });
 }
 
-fn program(_nova: &Nova, name: &str) -> Option<PathBuf> {
+fn program(_home: &std::path::Path, name: &str) -> Option<PathBuf> {
     #[cfg(test)]
-    return brings::home(_nova).map(|it| it.join("programs").join(name)).filter(|it| it.exists());
+    return Some(_home.join("programs").join(name)).filter(|it| it.exists());
     #[cfg(not(test))]
     nova_pages::programs::place(name)
 }
@@ -234,23 +371,41 @@ fn looks_for_signs(nova: &mut Nova) {
 }
 
 impl SetUp {
-    /// Nobody waits for a file any more.
+    /// Nobody waits any more.
     fn shuts(&mut self) {
         self.waits = None;
-        if !matches!(self.keys, Keys::Came(..) | Keys::Takes) {
+        if !self.keys.stays() {
             self.keys = Keys::Rests;
         }
+    }
+
+    pub fn several(&self) -> bool {
+        self.browsers.len() > 1
+    }
+
+    /// The one whose passwords the line is about.
+    pub fn from(&self) -> Option<&Browser> {
+        self.browsers.get(self.from).or(self.browsers.first())
+    }
+
+    /// The line is open, and it goes on with this browser. Whether it was another one.
+    pub fn turns_to(&mut self, at: usize) -> bool {
+        let turns = self.from != at;
+        if turns {
+            self.shuts();
+            self.from = at;
+        }
+        turns
     }
 
     fn of(&mut self, name: &str) -> Option<&mut Browser> {
         self.browsers.iter_mut().find(|it| it.other.name == name)
     }
 
-    /// All that lie here and were not kept so far.
-    fn shown(&self) -> Option<Many> {
-        let shown =
-            self.browsers.iter().filter_map(|it| if let Is::Shows(_, many) = &it.is { Some(many) } else { None });
-        shown.fold(None, |all: Option<Many>, it| Some(all.unwrap_or_default().and(it)))
+    /// What came, once it came out of all of them.
+    fn came(&self) -> Option<Many> {
+        let came = self.browsers.iter().map(|it| if let Is::Came(many) = &it.is { Some(many) } else { None });
+        came.collect::<Option<Vec<_>>>().map(|all| all.into_iter().fold(Many::default(), Many::and))
     }
 
     fn reads(&self) -> bool {
@@ -258,53 +413,64 @@ impl SetUp {
     }
 }
 
-/// A press on the line of a browser: it counts, or brings what it counted.
-fn takes(nova: &mut Nova, name: &'static str) {
+/// A press on the line of a browser: it reads what is there and keeps it, also when the glass is closed meanwhile.
+pub fn takes(nova: &mut Nova, name: &'static str) {
     let Some(it) = mine(nova).of(name) else { return };
-    match std::mem::replace(&mut it.is, Is::Reads) {
-        Is::Reads => {}
-        Is::Shows(pages, many) => {
-            it.is = Is::Came(many);
-            brings::pages(nova, pages);
-        }
-        _ => {
-            let (from, post) = (it.other.clone(), nova.post());
-            std::thread::spawn(move || {
-                let got = from.brings();
-                post.send(move |n: &mut Nova| {
-                    if let Some(it) = mine(n).of(name) {
-                        it.is = match got {
-                            Ok((pages, missed)) => {
-                                let many = Many::of(&pages, missed);
-                                Is::Shows(pages, many)
-                            }
-                            Err(why) => Is::Wrong(why),
-                        };
-                    }
-                });
-            });
-        }
+    if matches!(std::mem::replace(&mut it.is, Is::Reads), Is::Reads) {
+        return;
     }
+    let (from, post) = (it.other.clone(), nova.post());
+    std::thread::spawn(move || {
+        let got = from.brings();
+        post.send(move |n: &mut Nova| {
+            let (is, pages) = match got {
+                Ok((pages, missed)) => (Is::Came(Many::of(&pages, missed)), Some(pages)),
+                Err(why) => (Is::Wrong(why), None),
+            };
+            if let Some(it) = mine(n).of(name) {
+                it.is = is;
+            }
+            brings::misses(n, name, pages.is_none());
+            if let Some(pages) = pages {
+                brings::pages(n, pages);
+            }
+            // The one question that is left, where the person looks at its line. Nothing else opens it.
+            if is_open(n) && its(n).came().is_some() && straight(n) && matches!(its(n).keys, Keys::Rests) {
+                asks(n);
+            }
+        });
+    });
 }
 
-/// The same for all of them, and only those that wait for this press.
-fn takes_all(nova: &mut Nova) {
+/// The same for all of them that did not come so far, and once all did for all again.
+pub fn takes_all(nova: &mut Nova) {
     if its(nova).reads() {
         return;
     }
-    let all = mine(nova);
-    let brings = std::mem::replace(&mut all.all, true) && all.shown().is_some();
-    let next = |it: &&Browser| matches!(it.is, Is::Shows(..)) == brings;
-    let all: Vec<_> = all.browsers.iter().filter(next).map(|it| it.other.name).collect();
+    let again = its(nova).came().is_some();
+    let next = |it: &&Browser| again || !matches!(it.is, Is::Came(_));
+    let all: Vec<_> = its(nova).browsers.iter().filter(next).map(|it| it.other.name).collect();
     all.into_iter().for_each(|name| takes(nova, name));
 }
 
-/// The line of the passwords opens, and with it the page of the browser on which one saves them.
-fn asks(nova: &mut Nova) {
+/// The line of the passwords opens, or shuts. While they come in it does neither.
+pub(super) fn asks(nova: &mut Nova) {
+    if its(nova).keys.comes() {
+        return;
+    }
     if its(nova).waits.is_some() {
         return mine(nova).shuts();
     }
-    let Some(it) = its(nova).browsers.get(its(nova).from).or(its(nova).browsers.first()) else { return chooses(nova) };
+    #[cfg(target_os = "macos")]
+    if straight(nova) && its(nova).from().is_some() {
+        return sign_ins::asks(nova);
+    }
+    by_file(nova);
+}
+
+/// With it opens the page of the browser on which one saves them.
+pub(super) fn by_file(nova: &mut Nova) {
+    let Some(it) = its(nova).from() else { return chooses(nova) };
     let (name, program) = (it.other.name, it.program.clone());
     let Some((address, _)) = saves(name) else { return chooses(nova) };
     let alive = Arc::new(());
@@ -375,17 +541,14 @@ fn goes_to(nova: &mut Nova, name: &'static str, program: PathBuf, address: &'sta
 
 /// One of several browsers, while the line is open.
 fn asks_of(nova: &mut Nova, at: usize) {
-    let all = mine(nova);
-    if all.from != at {
-        all.shuts();
-        all.from = at;
-        asks(nova);
+    if mine(nova).turns_to(at) {
+        by_file(nova);
     }
 }
 
 /// The file that Nova saw. Only this press takes it.
 fn takes_file(nova: &mut Nova) {
-    let from = its(nova).browsers.get(its(nova).from).map(|it| it.other.name);
+    let from = its(nova).from().map(|it| it.other.name);
     let all = mine(nova);
     let Keys::Waits { came: Some(it), .. } = &all.keys else { return };
     let file = it.file.clone();
@@ -401,11 +564,14 @@ fn takes_file(nova: &mut Nova) {
                 let many = all.len();
                 signed::seals(n, move |n, opened| match opened.and_then(|()| signed::logins(n).keep_all(all)) {
                     Err(why) => mine(n).keys = Keys::Wrong(why),
-                    Ok((doors, _)) => {
-                        signed::doors(n, doors);
+                    Ok((new, lost)) => {
+                        signed::doors(n, &new);
                         brings::done(n);
-                        came(n, many, from);
+                        came(n, many - lost, from);
                         stays(n, left);
+                        if lost > 0 {
+                            brings::not_all(n, lost);
+                        }
                     }
                 });
             }
@@ -465,8 +631,6 @@ pub(super) fn turn(nova: &mut Nova) {
         all.stood = open;
         if !open {
             all.shuts();
-            // What was only counted is not kept for later.
-            all.browsers.iter_mut().filter(|it| matches!(it.is, Is::Shows(..))).for_each(|it| it.is = Is::Rests);
         }
     }
     asks_about_the_file(nova);
@@ -503,12 +667,12 @@ fn asks_about_the_file(nova: &mut Nova) {
 }
 
 /// What stands at the end of a line.
-enum End {
+pub(super) enum End {
     Says(String),
     /// Under the name, and at the end what the next press does.
     More(Vec<String>, &'static str),
     Works(&'static str),
-    Tick(String, Option<&'static str>),
+    Tick(String, Option<String>),
 }
 
 struct Glass {
@@ -528,18 +692,21 @@ const AGAIN: &str = "Sites ask you to sign in again";
 impl Area for Glass {
     fn draw(&mut self, doc: &mut Document, nova: &Nova, news: &News) {
         let first = std::mem::take(&mut self.first);
-        if !first && !news.own::<super::Web>() {
+        if !first && !news.own::<super::Web>() && !news.own::<crossing::Crossing>() {
             return;
         }
         let (all, short, node) = (its(nova), self.short, self.at);
-        let several = all.browsers.len() > 1;
+        let several = all.several();
         let sessions = if short { vec![] } else { devices::sessions(nova) };
+        let over = if short { vec![] } else { crossing::lines(nova) };
         ui!(retain doc, node =>
             <div class="set-up scrolls" on:keydown={move |doc: &mut Document, ev: &mut Event| {
                 rove::along(doc, ev, node, "button:not([disabled])", [&[Key::Up], &[Key::Down]]);
             }}>
-                if several { <div class="set-more">{|doc: &mut Document, at| everything(doc, at, all)}</div> }
-                for it in all.browsers.iter(), key = it.other.name { <div class="set-more">{|doc: &mut Document, at| one(doc, at, it, several && all.all)}</div> }
+                for (n, it) in over.iter().enumerate(), key = it.road.clone() { <div class="set-more">{|doc: &mut Document, at| from_there(doc, at, n, it)}</div> }
+                if !over.is_empty() { <div class="set-apart"></div> }
+                if several { <div class="set-more">{|doc: &mut Document, at| everything(doc, at, nova)}</div> }
+                for it in all.browsers.iter(), key = it.other.name { <div class="set-more">{|doc: &mut Document, at| one(doc, at, nova, it, several && all.came().is_some())}</div> }
                 {|doc: &mut Document, at| passwords(doc, at, nova)}
                 <div class="set-more">{|doc: &mut Document, at| row(doc, at, "set-file", |doc, at| boxed(doc, at, Of::Files, Icon::FileText), "A file", End::Says("Bookmarks or passwords".into()), chooses)}</div>
                 if !short {
@@ -583,7 +750,7 @@ fn leaves(nova: &mut Nova, does: impl FnOnce(&mut Nova)) {
     does(nova);
 }
 
-fn row(
+pub(super) fn row(
     doc: &mut Document,
     at: NodeId,
     id: &str,
@@ -597,7 +764,7 @@ fn row(
         End::Says(says) => (vec![], says, None, false),
         End::More(under, next) => (under, String::new(), Some(next), false),
         End::Works(says) => (vec![], says.into(), None, false),
-        End::Tick(says, more) => (more.into_iter().map(String::from).collect(), says, None, true),
+        End::Tick(says, more) => (more.into_iter().collect(), says, None, true),
     };
     ui!(retain doc, at =>
         <button id={id} class="row set-line" class:tall={!under.is_empty()} aria-busy={works.to_string()} on:click={press(does)}>
@@ -610,25 +777,40 @@ fn row(
     )
 }
 
-fn end_of(many: &Many) -> Vec<String> {
-    let missed = many.missed.then_some(MISSED);
-    [many.says(), missed.unwrap_or(AGAIN).into()].into()
+/// What one has to know about what came.
+fn more_of(nova: &Nova, many: &Many) -> Option<String> {
+    if many.missed { Some(MISSED.into()) } else { (!straight(nova)).then(|| AGAIN.into()) }
 }
 
-fn everything(doc: &mut Document, at: NodeId, all: &SetUp) -> NodeId {
+fn everything(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
+    let all = its(nova);
     let names: Vec<_> = all.browsers.iter().map(|it| it.other.name).collect();
     let names = match &names[..] {
         [all @ .., last] if !all.is_empty() => format!("{} and {last}", all.join(", ")),
         _ => String::new(),
     };
-    let came = all.browsers.iter().all(|it| matches!(it.is, Is::Came(_)));
-    let end = match all.shown() {
-        _ if all.all && all.reads() => End::Works("Counts"),
-        Some(many) if all.all => End::More(end_of(&many), "Bring over"),
-        _ if came => End::Tick(String::new(), None),
-        _ => End::Says(names),
+    let end = match all.came() {
+        Some(many) => End::Tick(many.says(), more_of(nova, &many)),
+        None if all.reads() => End::Works("Comes in"),
+        None => End::Says(names),
     };
     row(doc, at, "set-all", |doc, at| boxed(doc, at, Of::Web, Icon::ArrowDown), "Bring over everything", end, takes_all)
+}
+
+/// What another computer of the person has for this one.
+fn from_there(doc: &mut Document, at: NodeId, n: usize, it: &crossing::Line) -> NodeId {
+    let end = match it.next {
+        Some(next) => End::More(vec![it.says.clone()], next),
+        None if it.came => End::Tick(it.says.clone(), None),
+        None => End::Says(it.says.clone()),
+    };
+    let (road, presses) = (it.road.clone(), it.next.is_some());
+    let sign = |doc: &mut Document, at| boxed(doc, at, Of::Computers, marks::computer(it.made));
+    row(doc, at, &format!("set-over-{n}"), sign, &format!("From {}", it.name), end, move |n| {
+        if presses {
+            crossing::bring(n, &road);
+        }
+    })
 }
 
 /// The one that its program has. Nothing stands in for one that is not there or cannot be read.
@@ -642,36 +824,42 @@ fn sign(doc: &mut Document, at: NodeId, it: &Browser) -> NodeId {
     })
 }
 
-/// `together`: the line over them says what the next press does.
-fn one(doc: &mut Document, at: NodeId, it: &Browser, together: bool) -> NodeId {
+/// `together`: the line over them says for all what one has to know.
+fn one(doc: &mut Document, at: NodeId, nova: &Nova, it: &Browser, together: bool) -> NodeId {
     let name = it.other.name;
     let end = match &it.is {
         Is::Rests => End::Says("Bookmarks and sites".into()),
-        Is::Reads => End::Works("Counts"),
-        Is::Shows(_, many) if together => End::Says(many.says()),
-        Is::Shows(_, many) => End::More(end_of(many), "Bring over"),
-        Is::Came(many) => End::Tick(many.says(), many.missed.then_some(MISSED)),
+        Is::Reads => End::Works("Comes in"),
+        Is::Came(many) => End::Tick(many.says(), more_of(nova, many).filter(|_| many.missed || !together)),
         Is::Wrong(why) => End::More(vec![why.clone()], "Try again"),
     };
     let id = format!("set-{}", name.to_lowercase());
     row(doc, at, &id, |doc, at| sign(doc, at, it), name, end, move |n| takes(n, name))
 }
 
+/// Of which browser, where there are several.
+pub(super) fn which(doc: &mut Document, at: NodeId, all: &SetUp, does: fn(&mut Nova, usize)) -> NodeId {
+    let names = all.browsers.iter().map(|it| it.other.name).enumerate();
+    let each = names.map(|(n, it)| (format!("set-from-{it}"), it.to_owned(), n));
+    rove::several(doc, at, "Which browser", "several set-from", each, all.from.min(all.browsers.len() - 1), does)
+}
+
 fn passwords(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
+    #[cfg(target_os = "macos")]
+    if let Some(line) = sign_ins::line(doc, at, nova) {
+        return line;
+    }
     let all = its(nova);
-    let from = all.browsers.get(all.from).or(all.browsers.first()).map(|it| it.other.name);
+    let from = all.from().map(|it| it.other.name);
     let end = match &all.keys {
-        Keys::Rests | Keys::Begins | Keys::Waits { .. } => {
-            End::Says(from.map_or_else(|| "From a file".into(), |it| format!("Opens {it}")))
-        }
         Keys::Takes => End::Works("Comes in"),
         Keys::Came(many, Some(from)) => End::Tick(format!("{}from {from}", count(*many, "")), None),
         Keys::Came(many, None) => End::Tick(count(*many, "passwords"), None),
         Keys::Wrong(why) => End::More(vec![why.clone()], "Try again"),
+        _ => End::Says(from.map_or_else(|| "From a file".into(), |it| format!("Opens {it}"))),
     };
     let left = seen(nova).brings.left.as_ref().filter(|_| matches!(all.keys, Keys::Came(..)));
     let open = matches!(all.keys, Keys::Waits { .. }) || left.is_some();
-    let names: Vec<_> = all.browsers.iter().map(|it| it.other.name).collect();
     let (_, does) = from.and_then(saves).unwrap_or_default();
     let from = from.unwrap_or_default();
     ui!(retain doc, at =>
@@ -684,10 +872,7 @@ fn passwords(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                             <p class="set-found"><b>{count(came.many, "passwords")}</b><span class="set-under">{brings::name(&came.file)}</span></p>
                             <div class="set-ways"><button id="set-bring" class="act main" on:click={press(takes_file)}>"Bring in"</button></div>
                         } else {
-                            if names.len() > 1 { {|doc: &mut Document, at| {
-                                let each = names.iter().enumerate().map(|(n, it)| (format!("set-from-{it}"), (*it).to_owned(), n));
-                                rove::several(doc, at, "Which browser", "several set-from", each, all.from.min(names.len() - 1), asks_of)
-                            }} }
+                            if all.several() { {|doc: &mut Document, at| which(doc, at, all, asks_of)} }
                             <ol class="set-steps">
                                 <li>{format!("Paste the address in {from}. It is copied")}</li>
                                 <li>{format!("Press \"{does}\" there")}</li>

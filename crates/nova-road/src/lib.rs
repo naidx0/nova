@@ -10,6 +10,11 @@ mod removal;
 #[cfg(not(target_arch = "wasm32"))]
 pub use keys::{Identity, KeyStore, Peer, SystemStore};
 
+/// What each line of Nova is set to. The tests bring such lines to their end in every order.
+#[doc(hidden)]
+pub use dial::limits;
+pub use exchange::Unpaired;
+mod stands;
 mod wire;
 pub use iroh::{EndpointId, RelayMode, RelayUrl};
 pub use wire::ALPN;

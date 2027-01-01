@@ -6,7 +6,7 @@
 
 use crate::{Host, decisions::clean, tools::refuse};
 use nova_agents::{Agent, Key};
-use nova_model::health::Who;
+use nova_model::health::{Span, Who};
 use nova_model::{
     ACCOUNT_LETTERS, Account, Accounts, AgentInfo, Body, DoAccount, Item, KEEPS_ACCOUNT, Kind, NoCode, Pick, Stage,
     Thing, ThingId, account_folder, account_key, gone, of_account, unnamed,
@@ -36,11 +36,14 @@ pub struct Heard {
     /// The person let it be told to `who`, and to nobody else. Without a name: as long as nobody can tell who is there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     lets: bool,
+    /// The program that has it now works with the sign-in of this one, who can be another than the one whose talk it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    with: Option<Who>,
 }
 
 impl Heard {
     pub fn by(who: Option<Who>) -> Self {
-        Self { run: Uuid::new_v4(), who, lets: false }
+        Self { run: Uuid::new_v4(), who, lets: false, with: None }
     }
 
     pub fn lets(who: Option<Who>) -> Self {
@@ -81,6 +84,9 @@ struct Kept {
     uses: String,
     /// The highest number that was ever given: a folder never becomes that of another one.
     last: u32,
+    /// Who goes on each time its plan is used up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    then: Option<Pick>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -120,6 +126,11 @@ fn kept(w: &Write, agent: &str) -> Result<Kept> {
     Ok(w.kept(ACCOUNTS, id(agent))?.unwrap_or_default())
 }
 
+/// Who goes on by itself when the plan of this one is used up.
+pub fn then(w: &Write, agent: &str) -> Result<Option<Pick>> {
+    Ok(kept(w, agent)?.then)
+}
+
 /// A turn runs with the only account of this agent or is about to, or something that such a turn left behind.
 fn at_work(w: &Write, agent: &str) -> Result<bool> {
     if w.running_with(agent)? {
@@ -152,6 +163,15 @@ fn at_work(w: &Write, agent: &str) -> Result<bool> {
 
 /// What the person does with one.
 pub fn perform(w: &mut Write, it: &DoAccount) -> Result<crate::acts::Then> {
+    if let DoAccount::Then { agent, to } = it {
+        if to.as_ref().is_some_and(|to| of_account(&to.agent).0 == agent) {
+            return refuse(NoCode::Invalid, "Choose another agent.");
+        }
+        let mut all = kept(w, agent)?;
+        all.then.clone_from(to);
+        w.keep(ACCOUNTS, id(agent), Some(&all))?;
+        return Ok(None);
+    }
     let (DoAccount::New { agent, account }
     | DoAccount::Name { agent, account, .. }
     | DoAccount::Use { agent, account }
@@ -195,7 +215,7 @@ pub fn perform(w: &mut Write, it: &DoAccount) -> Result<crate::acts::Then> {
             return refuse(NoCode::Late, "A turn still uses this account. Wait for it to finish, then try again.");
         }
         DoAccount::Remove { .. } => all.more.retain(|it| it.id != *account),
-        DoAccount::SignsOut { .. } => {}
+        DoAccount::Then { .. } | DoAccount::SignsOut { .. } => {}
     }
     w.keep(ACCOUNTS, id(agent), Some(&all))?;
     Ok(None)
@@ -345,18 +365,61 @@ impl Host {
         });
         let theirs = was.ok().flatten().and_then(|it| it.who).filter(|_| goes_on);
         let (host, key, agent, run) = (self.clone(), key.to_owned(), agent.clone(), new.run);
+        self.core().early.insert(run, None);
         self.spawn(async move {
-            let Some(before) = before.await.ok().flatten() else { return };
-            let who = host.who_is_in(&*agent).await.filter(|it| *it == before);
-            let who = who.filter(|it| theirs.is_none_or(|was| it.same(was) == Some(true)));
-            _ = host.write(Keep::Soon, |w| {
-                // Another program may have it by now.
-                if who.is_none() || heard(w, thing, &key)?.is_none_or(|it| it.run != run) {
-                    return Ok(());
-                }
-                hears(w, thing, &key, Some(&Heard { who, ..new }))
-            });
+            let before = before.await.ok().flatten();
+            let programs = host.core().changes(&key);
+            let now = if before.is_some() { host.who_is_in(&*agent).await } else { None };
+            if host.core().changes(&key) != programs {
+                // Somebody signed in or out meanwhile, and this can be about the one before.
+                host.spawn(host.clone().finds_who(key.clone()));
+            } else if now.is_some() {
+                host.is_in(&key, now);
+            } else {
+                host.core().plan_of_no_name(&key);
+            }
+            let with = now.filter(|_| now == before);
+            let who = with.filter(|it| theirs.is_none_or(|was| it.same(was) == Some(true)));
+            if with.is_some() {
+                _ = host.write(Keep::Soon, |w| {
+                    // Another program may have it by now.
+                    if heard(w, thing, &key)?.is_none_or(|it| it.run != run) {
+                        return Ok(());
+                    }
+                    hears(w, thing, &key, Some(&Heard { who, with, ..new }))
+                });
+            }
+            let said = host.core().early.remove(&run).flatten();
+            if let Some((spans, plan)) = said {
+                host.says_used(thing, &key, spans, plan);
+            }
         });
+    }
+
+    /// This talk says what is used of the plan. It counts when its program works with the sign-in of who is in now, or when
+    /// neither of them has a name. Else it can mean anybody, so that is asked. What comes before it is known waits for that.
+    pub(crate) fn says_used(self: &Arc<Self>, thing: ThingId, key: &str, spans: Vec<Span>, plan: String) {
+        let its = self.write(Keep::Soon, |w| heard(w, thing, key)).ok().flatten();
+        let mut core = self.core();
+        if let Some(waits) = its.as_ref().and_then(|it| core.early.get_mut(&it.run)) {
+            *waits = Some((spans, plan));
+            return;
+        }
+        let of = match (its.and_then(|it| it.with), core.plan_of(key)) {
+            (Some(its), Some(now)) if its.is(now) => now.mark,
+            (None, None) => None,
+            _ => {
+                drop(core);
+                return self.plan_soon(key);
+            }
+        };
+        core.used(key, spans, plan, of);
+    }
+
+    /// The program of this talk began with the sign-in of somebody who is not in there any more. Not so when nobody can tell.
+    pub(crate) fn works_as_another(self: &Arc<Self>, thing: ThingId, key: &str) -> bool {
+        let its = self.write(Keep::Soon, |w| heard(w, thing, key)).ok().flatten().and_then(|it| it.with);
+        its.zip(self.core().plan_of(key)).is_some_and(|(its, now)| its.same(now) == Some(false))
     }
 
     pub async fn who_is_in(self: &Arc<Self>, agent: &dyn Agent) -> Option<Who> {
@@ -400,11 +463,13 @@ impl Host {
     pub async fn with_accounts(self: &Arc<Self>, is: AgentInfo) -> AgentInfo {
         let Some(first) = self.agents.iter().find(|it| it.name() == is.name) else { return is };
         let is = AgentInfo { kept: first.kept().map_or_else(String::new, |it| it.display().to_string()), ..is };
+        let Ok(mut all) = self.write(Keep::Soon, |w| kept(w, &is.name)) else { return is };
+        let is = AgentInfo { then: all.then.clone(), ..is };
         // One that can have no other says so by giving none.
         if first.at(Path::new("")).is_none() {
             return is;
         }
-        let Ok(mut all) = self.write(Keep::Soon, |w| kept(w, &is.name)) else { return is };
+        let programs = self.core().changes(&is.name);
         let mut asks = JoinSet::new();
         for id in all.all().filter(|id| is.version.is_some() && *id != all.uses).map(str::to_owned) {
             let (host, key) = (self.clone(), account_key(&is.name, &id));
@@ -416,6 +481,13 @@ impl Host {
         }
         let mut said: Vec<_> = asks.join_all().await.into_iter().flatten().collect();
         said.push((all.uses.clone(), is.signed_in));
+        {
+            let mut core = self.core();
+            // Who signed in while this was asked has numbers of their own by now.
+            let out = said.iter().filter(|it| core.changes(&is.name) == programs && it.1 == Some(false));
+            let out: Vec<_> = out.map(|it| account_key(&is.name, &it.0)).collect();
+            out.iter().for_each(|key| core.plan_of_nobody(key));
+        }
         self.came(&is.name, &mut all, &said);
         let one = |id: &str| {
             let help = self.agent_of(&account_key(&is.name, id)).map(|it| it.help()).unwrap_or_default();
@@ -452,6 +524,69 @@ impl Host {
         self.account_done(&mut core, &DoAccount::SignsOut { agent: agent.into() });
     }
 
+    /// The sign-in that goes with this command. Where the name of its program alone would not do, the last look said the command.
+    fn whose_sign_in(self: &Arc<Self>, command: &str) -> Option<String> {
+        let looked = |key: &str| {
+            let name = of_account(key).0;
+            let said = crate::lock(&self.lately).get(name).and_then(|it| Some(it.info.as_ref()?.sign_in.clone()));
+            said.filter(|_| self.key_in_use(name) == key)
+        };
+        // One that works with the plans of several makers hears with one more word which of them it is.
+        let is = |it: Option<String>| {
+            let more = it.as_deref().filter(|it| !it.is_empty()).and_then(|it| command.strip_prefix(it));
+            more.is_some_and(|it| it.is_empty() || it.starts_with(' '))
+        };
+        let has = |key: &String| is(self.agent_of(key).and_then(|it| it.help().sign_in)) || is(looked(key));
+        self.sign_ins().into_iter().find(has)
+    }
+
+    /// That command is over, and whoever is in there now wants to see what is used of their own plan. Only who is known to be the same
+    /// as before keeps the rest: the limit, and the programs that began with that account.
+    pub fn signed_in(self: &Arc<Self>, command: &str) {
+        let Some(key) = self.whose_sign_in(command) else { return };
+        let was = {
+            let mut core = self.core();
+            // A question that has begun can still be answered about the one before.
+            core.changed(&key);
+            core.plan_of(&key)
+        };
+        let host = self.clone();
+        self.spawn(async move {
+            let hears = |core: &mut crate::Core, who: Option<Who>| {
+                // Not by who is known now: a talk that began meanwhile has perhaps found the new one already.
+                let same = who.zip(was).is_some_and(|(who, was)| was.same(who) == Some(true));
+                if !same {
+                    host.another_is_in(core, &key);
+                }
+                match who {
+                    Some(who) => _ = core.plan_is_of(&key, who),
+                    None => core.plan_of_no_name(&key),
+                }
+                core.plans_asked.remove(&key);
+                true
+            };
+            host.told_who(&key, hears).await;
+        });
+    }
+
+    /// Whoever was in there is not any more. What is used of their plan is not said, their limit holds up nobody, and no program that
+    /// began with them has the next message.
+    fn another_is_in(self: &Arc<Self>, core: &mut crate::Core, key: &str) {
+        core.forget_plan(key);
+        // One whose first program only begins has no talk yet, and that program has perhaps read the old sign-in already. So all hear it.
+        let all: Vec<_> = core.workers.keys().copied().collect();
+        for id in all {
+            self.order(core, id, crate::turn::Order::SignedOut(key.into()));
+        }
+        // Whoever waits at that limit goes on now, and not with a program of the one before.
+        self.swarm.another_account(key);
+        // Nor does a program begin ahead of a message with the sign-in of the one before.
+        let name = of_account(key).0;
+        if let Some(window) = core.soon.as_ref().filter(|(_, it)| it.pick.agent == name).map(|it| it.0) {
+            core.not_soon(window);
+        }
+    }
+
     /// Its folder is there before its sign-in begins, and who there is, is looked at anew.
     pub fn account_done(self: &Arc<Self>, core: &mut crate::Core, it: &DoAccount) {
         if let DoAccount::New { agent, account } = it {
@@ -462,27 +597,16 @@ impl Host {
             crate::lock(&self.accounts).remove(&key);
             core.forget_plan(&key);
         }
+        if let DoAccount::Then { .. } = it {
+            self.swarm.looks();
+        }
         if let DoAccount::SignsOut { agent } = it {
-            core.forget_plan(agent);
-            core.plans_asked.remove(agent);
-            self.swarm.another_account(agent);
-            let all: Vec<_> = core.workers.keys().copied().collect();
-            for id in all {
-                let spoke = core.store.write(Keep::Soon, |w| Ok(w.talk(id, agent)? != (None, 0)));
-                // Who never did loses nothing by hearing it, so it hears it as well when that cannot be read.
-                if spoke.map_or(true, |(is, _)| is) {
-                    self.order(core, id, crate::turn::Order::SignedOut(agent.clone()));
-                }
-            }
-            // One that waits in a new tab has no talk yet.
-            if let Some(window) = core.soon.as_ref().filter(|(_, it)| it.pick.agent == *agent).map(|it| it.0) {
-                core.not_soon(window);
-            }
+            self.another_is_in(core, agent);
         }
         // What waits for the plan of one may be for another one now.
         self.swarm.moves.notify_one();
         // A look that has begun is about the one before.
-        core.programs += 1;
+        core.changed(it.agent());
         self.forgets();
         core.windows.values_mut().for_each(|w| w.look = None);
     }

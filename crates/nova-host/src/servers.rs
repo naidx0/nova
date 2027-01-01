@@ -7,6 +7,8 @@
 //! an engine that dies in the middle leaves none behind.
 
 pub(crate) mod across;
+pub(crate) mod carries;
+mod once;
 mod paste;
 mod plugin;
 mod search;
@@ -17,19 +19,21 @@ mod windows_keys;
 use crate::{
     Host,
     acts::Then,
+    counts,
     decisions::{self, Which, clean, offers_mail},
-    door, foreign, health, loops, rooms, tools,
+    door, foreign, health, loops, rooms, tools, turn,
 };
 pub(crate) use nova_keys::NO_ROOM as NO_STORE;
 use nova_mcp::{
-    client::{self, Client, Fault},
+    client::{self, Client, Fault, Renew},
     mailbox::is_not_taken,
 };
 use nova_model::{
-    Got, Ms, No, NoCode, Row, Server, ServerId, ThingId, WorkspaceId,
+    Got, MAIL, Ms, No, NoCode, Row, Server, ServerId, ThingId, WorkspaceId,
     servers::{AskServer, DoServer, Login, MAIL_ADDRESS, May, Patience, Reach, Ready, Tool, WANTS_KEY, Works},
 };
 use nova_store::{Error, Keep, Result, Write, no};
+pub(crate) use plugin::PLUGINS;
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
@@ -48,6 +52,8 @@ use uuid::Uuid;
 /// Under these names the store keeps a server's tools, whole, and the keys that nobody needs any more.
 const TOOLS: &str = "server-tools";
 const LEFT: &str = "server-left";
+/// Whether one kept something for a session when it spoke last. Nobody waits then for one of another session.
+const ALONE: &str = "server-alone";
 /// The number of the person's own app at Slack.
 const APP: &str = "server-app";
 /// Relays that find it changed do not make the engine look all the time.
@@ -61,7 +67,7 @@ const GONE: &str = "This is not there any more.";
 
 #[derive(Default)]
 pub(crate) struct Session {
-    local: tokio::sync::OnceCell<Client>,
+    local: tokio::sync::Mutex<Option<Arc<once::Line>>>,
     remote: tokio::sync::Mutex<Option<across::Pipe>>,
 }
 
@@ -166,6 +172,11 @@ pub struct Servers {
     adding: Mutex<HashSet<ServerId>>,
     /// Serializes adding servers so a replayed paste cannot create duplicates before the first commits.
     adds: tokio::sync::Mutex<()>,
+    lines: once::Lines,
+    /// Whether one keeps something for a session, of those that spoke since this engine runs.
+    alone: Mutex<HashMap<ServerId, bool>>,
+    /// Whether each knows only an older version, so nobody asks it for the newest first.
+    old: Mutex<HashMap<ServerId, bool>>,
 }
 
 impl Servers {
@@ -179,6 +190,9 @@ impl Servers {
             adding: Mutex::default(),
             adds: tokio::sync::Mutex::new(()),
             grants: Mutex::default(),
+            lines: once::Lines::default(),
+            alone: Mutex::default(),
+            old: Mutex::default(),
         }
     }
 
@@ -272,11 +286,13 @@ pub fn perform(w: &mut Write, act: &DoServer) -> Result<Then> {
         DoServer::Drop { .. } => {
             w.keep::<Vec<Value>>(TOOLS, id.0, None)?;
             w.keep::<String>(APP, id.0, None)?;
+            w.keep::<bool>(ALONE, id.0, None)?;
             sign_in::leave(w, id, &it.keys)?;
             if it.login == Some(Login::Saved) {
                 sign_in::forget(w, id)?
             }
             crate::decisions::mailbox_goes(w, id)?;
+            counts::server_goes(w, id)?;
             w.delete_server(id)?;
             return Ok(None);
         }
@@ -333,6 +349,10 @@ impl Host {
             AskServer::Install { folder, id, selected } => self.install(folder, id, selected).await,
             AskServer::RemovePlugin { id } => self.remove_plugin(id).await,
             AskServer::Plugins => self.plugins(),
+            AskServer::Uses => {
+                self.writes_uses();
+                self.write(Keep::Soon, |w| counts::servers(w)).map(Got::ServerUses).map_err(crate::failed)
+            }
             AskServer::Preview { folder } => self.preview(folder).await.map(|p| Got::Plugins(vec![p])),
             AskServer::List { proof } => self.direct_tools(&proof).await.map(Got::DirectTools).map_err(crate::failed),
             AskServer::SignIn { server } => self.sign_in(server).await.map(Got::Visit),
@@ -360,7 +380,14 @@ impl Host {
             drop(looked);
             // Nobody pressed, so what went wrong stands until something answers.
             _ = self.write(Keep::Soon, |w| {
-                let Some(mut it) = w.server(id)?.filter(|it| it.login != Some(Login::Waiting)) else { return Ok(()) };
+                // One that is tried now says it by itself, and a password that was refused is said again only by a press.
+                let known = |it: &Server| match &it.works {
+                    Works::Trying => true,
+                    Works::No(why) => is_not_taken(why),
+                    Works::Yes => false,
+                };
+                let there = w.server(id)?.filter(|it| it.login != Some(Login::Waiting) && !known(it));
+                let Some(mut it) = there else { return Ok(()) };
                 (it.works, it.trying, it.loading) = (Works::Trying, None, false);
                 w.put_server(it)
             });
@@ -576,7 +603,24 @@ impl Host {
         _ = fs::create_dir_all(&folder);
         let ready = self.ready(it, folder, false, None).await?;
         let renew = ready.access.as_ref().map(|_| self.renewal(it.id));
-        Client::opening(&ready, renew).await
+        self.opens_server(it.id, &ready, renew, None).await
+    }
+
+    /// One at a time says the password of a mailbox: when it is refused to one, no other says it after that.
+    pub(crate) async fn at_mailbox(&self, it: &Server) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        it.reach.mailbox()?;
+        Some(self.servers.grant(it.id).lock_owned().await)
+    }
+
+    /// The same for who looks by themselves. Nothing when its password was refused since they began, or is tried now.
+    pub(crate) async fn at_mailbox_that_works(
+        self: &Arc<Self>,
+        it: &Server,
+    ) -> std::result::Result<Option<tokio::sync::OwnedMutexGuard<()>>, String> {
+        let one = self.at_mailbox(it).await;
+        let now = self.write(Keep::Soon, |w| w.server(it.id)).map_err(|e| e.to_string())?;
+        let works = one.is_none() || now.is_some_and(|it| it.works == Works::Yes);
+        works.then_some(one).ok_or_else(String::new)
     }
 
     /// Starts it, asks what it can do, and ends it. Gives up by itself when its start patience runs out,
@@ -587,6 +631,7 @@ impl Host {
         let span = || if start.as_secs() <= 1 { "a second".into() } else { format!("{} seconds", start.as_secs()) };
         let folder = self.folder.join("work");
         _ = fs::create_dir_all(&folder);
+        let _one = self.at_mailbox(&it).await;
         let rev = Arc::new(AtomicU64::new(it.rev));
         let came = match tokio::time::timeout(start, self.ready(&it, folder, false, None)).await {
             Ok(Ok(ready)) => {
@@ -608,7 +653,7 @@ impl Host {
                         rev_loading.store(next_rev, Ordering::Relaxed);
                     }
                 });
-                Client::opening_with(&ready, renew, Some(on_loading)).await
+                self.opens_server(it.id, &ready, renew, Some(on_loading)).await
             }
             Ok(Err(why)) => Err(Fault::Says(why)),
             Err(_) => Err(Fault::Says(format!("It did not answer within {}.", span()))),
@@ -648,7 +693,8 @@ impl Host {
         let tried = self.write(Keep::Disk, |w| {
             // Changed meanwhile: it is tried once more, as it is now.
             let Some(mut now) = w.server(it.id)?.filter(|now| now.rev == it.rev) else { return Ok(None) };
-            let tried = Which::of(&now).filter(|_| now.works != Works::Yes && came.is_ok());
+            let there = now.works != Works::Yes && came.is_ok();
+            let tried = Which::of(&now).map(Which::name).or(now.reach.mailbox().map(|_| MAIL)).filter(|_| there);
             (now.trying, now.loading) = (None, false);
             match came {
                 Ok(server) => {
@@ -679,8 +725,12 @@ impl Host {
             w.put_server(now)?;
             Ok(tried)
         })?;
-        if let Some(which) = tried {
-            self.control.was_tried(which.name());
+        if let Some(name) = tried {
+            self.control.was_tried(name);
+        }
+        if tried == Some(MAIL) {
+            // Its letters come into the Inbox now, too, and from then on it says itself what is new.
+            self.inbox.asked.notify_one();
         }
         Ok(())
     }

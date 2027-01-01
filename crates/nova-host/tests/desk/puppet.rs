@@ -1,7 +1,7 @@
 //! A host in this process, with agents that the test moves by hand.
 
 use super::LONG_ENOUGH;
-use nova_agents::{Agent, Event, Later, Session, Start, Tell};
+use nova_agents::{Agent, Event, Help, Later, Session, Start, Tell};
 use nova_host::{Limits, Options, Within};
 use nova_model::*;
 use std::{
@@ -94,8 +94,14 @@ pub struct Puppet {
     name: &'static str,
     /// It cannot start.
     pub broken: AtomicBool,
+    /// It cannot open an old talk, and begins a new one gladly.
+    pub lost: AtomicBool,
+    /// The result of the next and following looks, when the test changes it between prompts.
+    pub info: Mutex<Option<AgentInfo>>,
     /// How long it takes to say what it can do.
     look: Duration,
+    pub looking: tokio::sync::Notify,
+    pub answer: tokio::sync::Mutex<()>,
     /// How long it takes to start, in ms; how many start now, and how many did at most.
     pub slow: AtomicU64,
     pub starts: AtomicU64,
@@ -107,9 +113,22 @@ pub struct Puppet {
     /// What it was asked beside every talk, and what it says to that. Nothing: it cannot be asked.
     pub thinks: Mutex<Vec<String>>,
     pub says: Mutex<Option<String>>,
-    /// What is used of its plan, which it says only when it is asked.
+    /// What is used of its plan, which it says only when it is asked. So often it was, and while the test holds `plan_waits` its
+    /// answer, which is made up by then, is on its way.
     pub plan: Mutex<Option<health::Used>>,
+    pub plan_asked: AtomicU64,
+    pub plan_waits: tokio::sync::Mutex<()>,
     pub who: Mutex<Option<health::Who>>,
+    /// What it says when it is there that the copy of a session is called. Nothing: it knows that later, as some do.
+    pub copies: Mutex<Option<String>>,
+    /// So often it was asked who that is. While the test holds the lock that is in here then, that answer is on its way. Another
+    /// lock in its place lets those come that are asked later.
+    pub who_asked: AtomicU64,
+    pub who_waits: Mutex<Arc<tokio::sync::Mutex<()>>>,
+    /// The command that signs somebody in to it, as Nova types it. Nothing: it has none.
+    pub sign_in: Mutex<Option<String>>,
+    /// Nobody is signed in to it, as its program says when it is looked at.
+    pub out: AtomicBool,
     started: mpsc::UnboundedSender<Program>,
 }
 
@@ -138,12 +157,17 @@ impl Puppet {
 
     pub fn with(name: &'static str, look: Duration, says_left: bool) -> (Arc<Self>, Programs) {
         let (started, programs) = mpsc::unbounded_channel();
-        let (broken, slow, starts, most, leaves_a_trace) = Default::default();
-        let (thinks, says, plan, who) = Default::default();
+        let (broken, lost, slow, starts, most, leaves_a_trace) = Default::default();
+        let (thinks, says, plan, plan_asked, plan_waits, who, out, copies) = Default::default();
+        let (who_asked, who_waits, sign_in) = Default::default();
         let new = Self {
             name,
             broken,
+            lost,
+            info: Mutex::default(),
             look,
+            looking: Default::default(),
+            answer: Default::default(),
             slow,
             starts,
             most,
@@ -152,7 +176,14 @@ impl Puppet {
             thinks,
             says,
             plan,
+            plan_asked,
+            plan_waits,
             who,
+            copies,
+            who_asked,
+            who_waits,
+            sign_in,
+            out,
             started,
         };
         (Arc::new(new), Programs(programs))
@@ -193,8 +224,18 @@ impl Agent for Puppet {
         !self.leaves_a_trace.load(SeqCst)
     }
 
+    fn opens_without_sign_in(&self) -> bool {
+        self.name == "opencode"
+    }
+
+    fn efforts_one_at_a_time(&self) -> bool {
+        self.name == "opencode"
+    }
+
     fn look(&self) -> Later<'_, AgentInfo> {
         Box::pin(async {
+            self.looking.notify_one();
+            let _answer = self.answer.lock().await;
             sleep(self.look).await;
             let can = Can {
                 steer: true,
@@ -208,12 +249,15 @@ impl Agent for Puppet {
                 pictures: false,
                 ..Can::default()
             };
+            if let Some(info) = self.info.lock().unwrap().clone() {
+                return AgentInfo { can, ..info };
+            }
             let (name, label) = (self.name.into(), self.name.into());
             AgentInfo {
                 name,
                 label,
                 version: None,
-                signed_in: Some(true),
+                signed_in: Some(!self.out.load(SeqCst)),
                 models: vec![],
                 can,
                 says_who: false,
@@ -224,11 +268,25 @@ impl Agent for Puppet {
     }
 
     fn plan(&self) -> Later<'_, Option<health::Used>> {
-        Box::pin(async { self.plan.lock().unwrap().clone() })
+        Box::pin(async {
+            let said = self.plan.lock().unwrap().clone();
+            self.plan_asked.fetch_add(1, SeqCst);
+            drop(self.plan_waits.lock().await);
+            said
+        })
     }
 
     fn who(&self, _: nova_agents::Key) -> Later<'_, Option<health::Who>> {
-        Box::pin(async { *self.who.lock().unwrap() })
+        Box::pin(async {
+            let (who, waits) = (*self.who.lock().unwrap(), self.who_waits.lock().unwrap().clone());
+            self.who_asked.fetch_add(1, SeqCst);
+            drop(waits.lock().await);
+            who
+        })
+    }
+
+    fn help(&self) -> Help {
+        Help { sign_in: self.sign_in.lock().unwrap().clone(), ..Help::default() }
     }
 
     fn plan_after(&self) -> bool {
@@ -254,15 +312,21 @@ impl Agent for Puppet {
             let (events, heard) = mpsc::channel(64);
             if self.broken.load(SeqCst) {
                 let _ = events.send(Event::Gone(Why::Failed("Not signed in.".into()))).await;
+            } else if self.lost.load(SeqCst) && start.resume.is_some() {
+                let why = format!("{} does not have this talk any more.", self.name);
+                let _ = events.send(Event::Gone(Why::Failed(why))).await;
             } else {
-                let _ = events.send(Event::Ready { resume: Some(format!("{}-talk", self.name)), model: None }).await;
+                let copies = start.resume.clone().filter(|it| nova_agents::original(it).is_some());
+                let copies = copies.map(|it| self.copies.lock().unwrap().clone().unwrap_or(it));
+                let talk = copies.unwrap_or_else(|| format!("{}-talk", self.name));
+                let _ = events.send(Event::Ready { resume: Some(talk), model: None }).await;
                 let who = start.tools.as_ref().map(|it| it.args.iter().skip(1).cloned().collect()).unwrap_or_default();
                 let proof =
                     start.tools.and_then(|it| it.env.into_iter().next()).map(|(_, proof)| proof).unwrap_or_default();
                 let _ =
                     self.started.send(Program { about: start.about, proof, who, resume: start.resume, told, events });
             }
-            Session { tell, events: heard }
+            Session { tell, events: heard, straight: Default::default() }
         })
     }
 }

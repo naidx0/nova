@@ -40,6 +40,14 @@ async fn whoever_waits_for_one_elsewhere_hears_its_last_answer() {
 async fn the_last_answer_from_elsewhere_comes_after_a_break_and_a_new_start() {
     let (mut it, mut near, mut far) = Two::new().await;
     waits(&it, &mut near, &mut far).await;
+    // Its boss goes on by itself where its engine ended, and then the first answer comes to it once more. This is about the last.
+    let boss = it.boss;
+    until(&mut near, "its boss has read the first answer", |s| {
+        let mut rest =
+            s.items().into_iter().skip_while(|i| !matches!(&i.body, Body::Said(it) if it.by == Who::Agent(boss)));
+        rest.any(|i| matches!(i.body, Body::Ended(_)))
+    })
+    .await;
     it.wire.cut();
     // With its engine what ran there ends.
     it.ends(1);

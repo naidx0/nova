@@ -2,7 +2,7 @@
 //! another one goes on with it. The first one leads to the next one. While it works there is no such line. The same line says of
 //! every session that its computer is away.
 
-use nova_desk::relay::{ELSEWHERE, Next};
+use nova_desk::relay::{ELSEWHERE, Gone, Next, START_ELSEWHERE};
 use nova_model::{HostId, Place, ThingId, computer::Kind};
 use stencil_ui::{Document, NodeId, ui};
 
@@ -24,11 +24,11 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
         <div class="lacks-place">
             if let Some(it) = line {
                 <div ref={&mut says} id={line_of(thing)} class="lacks talk-relay" role="status">
-                    {move |doc: &mut Document, at| sign(doc, at, it.made.unwrap_or(Kind::Desktop), it.asleep)}
+                    {move |doc: &mut Document, at| sign(doc, at, it.made.unwrap_or(Kind::Desktop), it.gone)}
                     <b>{it.head}</b>
                     <span class="fades lacks-says">{it.says}</span>
                     if let (Next::Elsewhere, Some(way)) = (it.next, &way) {
-                        <div class="lacks-acts">{|doc: &mut Document, at| button(doc, at, thing, way, "line", "")}</div>
+                        <div class="lacks-acts">{|doc: &mut Document, at| button(doc, at, thing, way, false, "line", "")}</div>
                     }
                     if it.next == Next::Waits {
                         <div class="lacks-acts"><button class="act lacks-yes" data-does="shows" title="Its session comes in front on that computer. Nothing is answered from here." on:click={press(move |n| there::waits(n, thing))}>"Show it there"</button></div>
@@ -49,8 +49,11 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
     node
 }
 
-fn sign(doc: &mut Document, at: NodeId, made: Kind, asleep: bool) -> NodeId {
-    if asleep { signs::asleep(doc, at, made) } else { ui!(retain doc, at => <i:{marks::computer(made)}/>) }
+fn sign(doc: &mut Document, at: NodeId, made: Kind, gone: Option<Gone>) -> NodeId {
+    match gone {
+        Some(gone) => signs::asleep(doc, at, made, gone == Gone::Silent),
+        None => ui!(retain doc, at => <i:{marks::computer(made)}/>),
+    }
 }
 
 /// What the press says, and the computer when there is only one.
@@ -60,33 +63,53 @@ fn line_of(thing: ThingId) -> String {
     format!("relay-{thing}")
 }
 
-/// It goes on at the only other computer at once, and of several it opens the list. `place` tells two of the same helper apart.
-pub fn button(doc: &mut Document, at: NodeId, thing: ThingId, (says, on): &Way, place: &str, name: &str) -> NodeId {
+/// It goes on at the only other computer at once, and of several it opens the list. `begins`: it waits,
+/// and begins there. `place` tells two of the same helper apart.
+pub fn button(
+    doc: &mut Document,
+    at: NodeId,
+    thing: ThingId,
+    (says, on): &Way,
+    begins: bool,
+    place: &str,
+    name: &str,
+) -> NodeId {
     let id = format!("elsewhere-{place}-{thing}");
     let label = if name.is_empty() { says.clone() } else { format!("{says}: {name}") };
     if let Some(on) = *on {
+        let title = if begins {
+            format!("{says}: another helper begins there with the same order.")
+        } else {
+            "Another helper does there what is missing.".into()
+        };
         return ui!(retain doc, at =>
-            <button id={id} class="act" data-does="elsewhere" title="Another helper does there what is missing." aria-label={label}
-                on:click={press(move |n| n.act(|d| d.go_on_at(thing, on)))}>{says}</button>
+            <button id={id} class="act" data-does="elsewhere" title={title} aria-label={label}
+                on:click={press(move |n| n.act(|d| d.go_on_at(thing, on)))}>if begins { <i:{marks::computer(Kind::Desktop)}/> }<span>{says}</span></button>
         );
     }
     // Over the line like the other lists over the box, and never on what one writes.
     let under = match place {
         "line" => Under::Above { place: line_of(thing), pressed: id.clone(), wide: 0.0 },
+        "own" => Under::Above { place: super::compose::line_of(thing), pressed: id.clone(), wide: 0.0 },
         _ => Under::Node(id.clone()),
     };
+    let title = if begins {
+        format!("{says}: another helper begins with the same order, on the computer you choose.")
+    } else {
+        "Another helper does what is missing, on the computer you choose.".into()
+    };
     ui!(retain doc, at =>
-        <button id={id.clone()} class="act" data-does="elsewhere" title="Another helper does what is missing, on the computer you choose." aria-label={label} aria-haspopup="menu"
-            on:click={press(move |n| open(n, thing, under.clone()))}>{says}</button>
+        <button id={id.clone()} class="act" data-does="elsewhere" title={title} aria-label={label} aria-haspopup="menu"
+            on:click={press(move |n| open(n, thing, under.clone(), if begins { START_ELSEWHERE } else { ELSEWHERE }))}>if begins { <i:{marks::computer(Kind::Desktop)}/> }<span>{says}</span></button>
     )
 }
 
 /// What stands in the way of a computer is said beside its name, before anybody presses.
-fn open(nova: &mut Nova, thing: ThingId, under: Under) {
+fn open(nova: &mut Nova, thing: ThingId, under: Under, called: &'static str) {
     let own: Vec<_> = nova.desk.own_computers().into_iter().map(|(_, it)| it).collect();
     let sign = |it: &Place| {
         let known = own.iter().find(|own| own.road.and_then(|road| nova.desk.host_on(road)) == Some(it.host));
-        marks::computer(known.map_or(nova_model::computer::Kind::Desktop, |it| it.made))
+        marks::computer(known.map_or(Kind::Desktop, |it| it.made))
     };
     let line = |it: Place| {
         let (icon, host) = (sign(&it), it.host);
@@ -94,5 +117,5 @@ fn open(nova: &mut Nova, thing: ThingId, under: Under) {
         if let Some(why) = it.why { line.sub(why).disabled(true) } else { line }
     };
     let all: Vec<_> = nova.desk.places_for(thing).into_iter().map(line).collect();
-    nova.menu(under, ELSEWHERE, all);
+    nova.menu(under, called, all);
 }

@@ -3,7 +3,7 @@
 //! the provider reads the whole talk anew. What changed since goes once with the next message.
 
 use crate::{Host, browser, door, health, lock, rooms, routines, servers, tools::plain};
-use nova_mcp::{PROGRAM, refused};
+use nova_mcp::{AS_YOU, PROGRAM, refused};
 use nova_model::{
     Ms, Pick, Rights, ThingId, of_account,
     servers::Works,
@@ -118,7 +118,7 @@ impl Host {
         // By name, or the order would change with each word that comes from one of them.
         devices.sort_by_key(|it| (&it.name, &it.id));
         let devices =
-            devices.iter().map(|it| format!("{} ({})", plain(&it.name), if it.here { "connected" } else { "away" }));
+            devices.iter().map(|it| format!("{} ({})", plain(&it.name), if it.here { "connected" } else { "closed" }));
         let devices = devices.collect::<Vec<_>>().join(", ");
         drop(core);
         let inbox = self.inbox.open_to_agents().iter().map(|it| plain(it)).collect::<Vec<_>>();
@@ -164,7 +164,8 @@ fn begins(computer: &str, system: &str, who: &[&str], it: &Facts) -> String {
     }
     if !refused(who, "open") {
         text += &format!("\n{}", if it.web.is_empty() { BROWSER } else { &it.web });
-        if it.rights != FREE && !who.contains(&PROGRAM) {
+        // Nobody sits at a run to say yes.
+        if it.rights != FREE && !who.contains(&PROGRAM) && !who.contains(&AS_YOU) {
             text += &format!(" {SIGNED_IN}");
         }
     }
@@ -188,7 +189,7 @@ fn named(devices: &str) -> impl Iterator<Item = &str> {
     devices
         .split(", ")
         .filter(|it| !it.is_empty())
-        .map(|it| it.trim_end_matches(" (connected)").trim_end_matches(" (away)"))
+        .map(|it| it.trim_end_matches(" (connected)").trim_end_matches(" (closed)"))
 }
 
 /// What is otherwise than the agent knows it.
@@ -270,7 +271,7 @@ mod tests {
     fn full() -> Facts {
         Facts {
             who: "Opus 5.6 of Claude Code on their plan Max".into(),
-            devices: "Desktop (connected), iPhone (away)".into(),
+            devices: "Desktop (connected), iPhone (closed)".into(),
             rights: may(Rights::All).into(),
             inbox: "mail and meetings".into(),
             services: "linear and stripe".into(),
@@ -318,6 +319,8 @@ mod tests {
             assert_eq!(is.contains(FREE), free, "{is}");
             assert_eq!(is.contains("their sign-ins once they say yes"), !free, "{is}");
         }
+        let run = begins("Shed", "linux", &[AS_YOU], &full());
+        assert!(run.contains("For the web use Nova's browser") && !run.contains("once they say yes"), "{run}");
     }
 
     #[test]
@@ -333,11 +336,11 @@ mod tests {
         let is = Facts { devices: String::new(), ..full() };
         assert!(since(&knew, &is).is_empty(), "one that is only forgotten is no news");
         // A phone sleeps and wakes all day.
-        let is = Facts { devices: "Desktop (away), iPhone (connected)".into(), ..full() };
+        let is = Facts { devices: "Desktop (closed), iPhone (connected)".into(), ..full() };
         assert!(since(&knew, &is).is_empty(), "{:?}", since(&knew, &is));
-        let is = Facts { devices: "Desktop (away)".into(), ..full() };
+        let is = Facts { devices: "Desktop (closed)".into(), ..full() };
         assert!(since(&knew, &is).is_empty(), "nor is one that was not there for long");
-        let devices = "Desktop (connected), iPad (connected), iPhone (away)";
+        let devices = "Desktop (connected), iPad (connected), iPhone (closed)";
         let is = Facts { devices: devices.into(), ..full() };
         assert_eq!(since(&knew, &is), [format!("Also theirs: {devices}.")]);
     }

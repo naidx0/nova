@@ -11,7 +11,7 @@ use crate::left::change::{self, Named};
 use crate::nova::Nova;
 use crate::pages;
 use crate::press::{drawn, hand};
-use crate::{all, control};
+use crate::{all, control, first};
 use crate::{reach, rooms, rove, windows};
 
 #[cfg(test)]
@@ -21,8 +21,19 @@ mod tests;
 /// came to the front, counts as let go after this many ms.
 const HELD: f64 = 1200.0;
 
-/// The box of this talk had the Escape that comes to the window now.
-struct Escapes(ThingId);
+/// Whoever writes in a field that goes writes on for a moment. After a pause of so many ms they begin something new.
+const PAUSE: f64 = 1000.0;
+
+/// When the last of those letters came.
+struct Late(f64);
+
+/// For who takes a field away in which somebody writes: the letters that still come are for nobody.
+pub fn field_went(doc: &mut Document) {
+    doc.set_state(doc.root(), Late(doc.now));
+}
+
+/// The box of this talk had the Escape that comes to the window now, and whether something is open over that box.
+struct Escapes(ThingId, bool);
 
 /// The key that comes now was down already.
 struct Held(bool);
@@ -32,20 +43,21 @@ pub fn is_held(doc: &Document) -> bool {
     doc.state::<Held>(doc.root()).is_some_and(|it| it.0)
 }
 
-/// From the box: once nothing is left that it closes, Escape is for the agent there.
+/// From the box: once nothing is left that it closes, Escape is for the agent there, or closes the empty half of a split.
 pub fn escapes(doc: &mut Document, thing: ThingId) {
-    doc.set_state(doc.root(), Escapes(thing));
+    let open = doc.focused().is_some_and(|it| crate::talk::is_open_over(doc, it));
+    doc.set_state(doc.root(), Escapes(thing, open));
 }
 
 pub fn listen(doc: &mut Document) {
     let root = doc.root();
     // Before anything hears the key: a menu closes itself, and is gone when the same Escape comes here.
-    let over = Rc::new(Cell::new(false));
+    let over = Rc::new(Cell::new((false, false)));
     let lies = over.clone();
     let down = Rc::new(Cell::new(None));
     let up = down.clone();
     doc.on_capture_event(root, EventKind::KeyDown, move |doc, ev| {
-        lies.set(doc.top_layer().is_some());
+        lies.set((doc.top_layer().is_some(), control::settings_on_top(doc)));
         let was = down.replace(ev.key.map(|key| (key, doc.now)));
         let held = was.is_some_and(|(key, at)| Some(key) == ev.key && doc.now - at < HELD);
         doc.set_state(doc.root(), Held(held));
@@ -54,11 +66,14 @@ pub fn listen(doc: &mut Document) {
         let held = is_held(doc);
         let from = doc.take_state::<Escapes>(doc.root()).filter(|_| !held);
         // What lies over the window closes first, and the kit does that.
-        if ev.key == Some(Key::Escape) && over.get() {
+        if let (Some(Key::Escape), (true, settings)) = (ev.key, over.get()) {
+            if settings {
+                control::settings::leaves_what_was_found(doc, ev);
+            }
             return;
         }
         let paged = pages::paged(doc);
-        if rove::choices(doc, ev) || control::key(doc, ev, held) || pages::key(doc, ev) || !paged && all::key(doc, ev) {
+        if rove::choices(doc, ev) || control::key(doc, ev, held) || pages::key(doc, ev) || first::key(doc, ev, held) || !paged && all::key(doc, ev) {
             return;
         }
         if !paged && crate::talk::by_page::key(doc, ev) {
@@ -101,13 +116,23 @@ pub fn listen(doc: &mut Document) {
                 if key.name == "escape" && (windows::escape(n) || control::beside::escape(n)) {
                     return;
                 }
+                // Nor what closes who helps, or what a command says, over the box.
+                if let Some(Escapes(thing, true)) = from
+                    && crate::talk::folds(n, thing)
+                {
+                    return;
+                }
                 let stops = from.filter(|_| !n.desk.escape_closes());
                 does(n, key);
                 if command == Command::Control {
                     control::front(n);
                 }
-                if let Some(Escapes(thing)) = stops {
-                    n.act(|d| d.escape_in_box(thing));
+                if let Some(Escapes(thing, _)) = stops {
+                    if n.act(|d| d.leaves_half(thing)) {
+                        n.focus_box();
+                    } else {
+                        n.act(|d| d.escape_in_box(thing));
+                    }
                 }
             });
         }
@@ -135,6 +160,9 @@ pub fn listen(doc: &mut Document) {
         // Many need Option for theirs, or AltGr, which comes as Ctrl and Alt.
         let held = mods.secondary || if cfg!(target_os = "macos") { mods.primary } else { mods.primary != mods.alt };
         let letter = matches!(ev.key, Some(Key::Char(_))) && !held;
+        if letter && !writes && doc.state::<Late>(doc.root()).is_some_and(|it| doc.now - it.0 < PAUSE) {
+            return field_went(doc);
+        }
         if letter
             && !writes
             // Nova's glass lies over the pane, so it comes first.

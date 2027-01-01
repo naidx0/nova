@@ -47,6 +47,10 @@
 .page-offers { position: absolute; left: 108px; right: 42px; top: 4px; max-width: 760px; padding: 6px; border-radius: var(--r-sheet); pointer-events: auto; }
 .page-trouble { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 20px; background: var(--page); color: var(--words2); font: var(--interface); text-align: center; pointer-events: auto; }
 .page-trouble p { max-width: 420px; }
+/* One line over what one saw of it before. */
+.page-keeps { bottom: auto; flex-flow: row wrap; justify-content: space-between; gap: 8px 16px; padding: 10px 14px; text-align: left; }
+/* Most pages are there before one could read it. */
+.page-was { position: absolute; left: 0; right: 0; top: 0; margin: 0; padding: 10px 14px; background: var(--page); color: var(--words2); font: var(--interface); pointer-events: none; --late: 1s; animation: appears var(--comes) var(--lands) var(--late) backwards; }
 .page-ways, .page-ends { display: flex; gap: 8px; }
 .page-ends { justify-content: flex-end; }
 
@@ -117,7 +121,7 @@
 /* Each has what it needs, and where both are long both give way. */
 .goes-second { flex: 1 1 auto; color: var(--words3); font: var(--second); }
 /* The words before it end or fade 12 away from it. A key is as quiet as on a button. */
-.goes-when { flex: none; margin-left: auto; padding-left: 8px; color: var(--words3); font: var(--second); opacity: var(--when-seen, 1); transition: opacity var(--row) var(--lands); }
+.goes-when { flex: none; min-width: var(--when-wide, auto); margin-left: auto; text-align: right; padding-left: 8px; color: var(--words3); font: var(--second); opacity: var(--when-seen, 1); transition: opacity var(--row) var(--lands); }
 .goes-when.goes-key { opacity: 0.6; }
 .goes-picture { flex: none; margin-left: var(--sign-out, 0px); display: grid; align-items: center; width: 18px; height: 18px; color: var(--words3); }
 .site-icon { display: block; width: 16px; height: 16px; border-radius: 3px; }
@@ -135,7 +139,7 @@
 
 /* The blur of what lies over the window cannot see a page: that is no part of its picture. */
 /* On Windows, as soon as the kit has something of the page to blur, each kind is what it is everywhere. */
-.over-web:not(.web-blurs) { --frost-fill: var(--over-web); --pop-fill: var(--over-web); --card-fill: var(--over-web); }
+.over-web:not(.web-blurs) { --opens-fill: var(--over-web); --question-fill: var(--over-web); --pop-fill: var(--over-web); --card-fill: var(--over-web); }
 .over-web:not(.web-blurs) .page-over-place .glass { --clear-fill: var(--over-web); }
 
 /* A small page within an answer. It has no ground and no edge of its own, and only its height changes. */
@@ -184,3 +188,5 @@ p.allow-site:hover { background: none; }
 .set-found b { font: var(--name); color: var(--words); }
 .set-ways { display: flex; justify-content: flex-end; gap: 6px; }
 .set-from { --picked: var(--soft-on); align-self: flex-start; }
+/* A name that somebody gave to themselves can be of any length. */
+.set-from.set-who > button { display: block; max-width: 100%; overflow: hidden; line-height: 28px; text-overflow: ellipsis; }

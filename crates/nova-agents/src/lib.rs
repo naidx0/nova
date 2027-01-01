@@ -15,7 +15,10 @@ pub mod process;
 mod reads;
 pub mod runs;
 mod serves;
+mod skills;
+mod straight;
 mod talk;
+pub mod transcript;
 pub mod updates;
 mod words;
 
@@ -32,14 +35,20 @@ use nova_model::{
 };
 pub use omp::Omp;
 pub use reads::Read;
+pub use skills::SKILLS;
 use std::{
     future::Future,
     path::{Path, PathBuf},
     pin::Pin,
     sync::Arc,
 };
+pub use straight::Straight;
+pub use talk::holds;
 use tokio::sync::mpsc;
-pub use words::{Away, THEIRS, is_outside, opens_outside, talk_is_gone};
+pub use words::{
+    Away, THEIRS, copy_of, is_copy, is_outside, made_no_copy, no_copy, opens_outside, original, proven, ran,
+    talk_is_gone,
+};
 
 pub type Later<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -54,10 +63,11 @@ pub fn agents(more: Vec<Acp>) -> Vec<Arc<dyn Agent>> {
 
 /// All that it can: what its program told, and what its driver knows without asking.
 pub fn can(agent: &dyn Agent, told: Can) -> Can {
+    let shown = |it: bool| it || !agent.shows_what_it_holds();
     Can {
-        holds_asks: agent.holds(Rights::Asks),
-        holds_reads: agent.holds(Rights::Reads),
-        holds_auto: agent.holds(Rights::Auto),
+        holds_asks: agent.holds(Rights::Asks) && shown(told.holds_asks),
+        holds_reads: agent.holds(Rights::Reads) && shown(told.holds_reads),
+        holds_auto: agent.holds(Rights::Auto) && shown(told.holds_auto),
         alone: agent.keeps_to_the_folder(),
         rooms: agent.keeps_to_the_folder() && !agent.tells_own(),
         // No folder of this name is there, so nothing is written.
@@ -92,8 +102,17 @@ pub trait Agent: Send + Sync {
     fn program(&self) -> Option<&Path> {
         None
     }
-    /// Nova does not start it by itself, not even to ask how it is, before the person has added it. All but the six that
-    /// Nova is made for: Claude Code, Codex, Antigravity, Grok Build, OMP and Devin.
+    /// A talk can open with free models, without confirming any sign-in.
+    fn opens_without_sign_in(&self) -> bool {
+        false
+    }
+
+    /// Its catalog gives efforts only for the selected model.
+    fn efforts_one_at_a_time(&self) -> bool {
+        false
+    }
+
+    /// Nova waits for the person to add it before asking how it is.
     fn waits_to_be_added(&self) -> bool {
         false
     }
@@ -126,6 +145,11 @@ pub trait Agent: Send + Sync {
     /// Whether its program can be told so. One that cannot does not work while it is set, but for `Auto`: see `told`.
     fn holds(&self, rights: Rights) -> bool {
         rights == Rights::All
+    }
+
+    /// Whether only its program, when it was asked, shows that this version of it can be told so. Then `look` says it.
+    fn shows_what_it_holds(&self) -> bool {
+        false
     }
 
     /// Whether it takes `about` anew when it goes on with an old talk. Else what it was told once stays in there.
@@ -260,7 +284,8 @@ pub struct SkillFile {
 pub struct Start {
     pub folder: PathBuf,
     pub pick: Pick,
-    /// What `Ready` gave last time, to go on with the same talk.
+    /// What `Ready` gave last time, to go on with the same talk. Or `copy_of` a session that Nova did not begin: `Ready` says
+    /// the same back until there is a copy, and a driver whose program makes none lets it hear nothing and is `Gone`.
     pub resume: Option<String>,
     /// Said to the agent before anything else.
     pub about: String,
@@ -289,12 +314,13 @@ pub struct Tools {
 pub struct Session {
     pub tell: mpsc::Sender<Tell>,
     pub events: mpsc::Receiver<Event>,
+    pub straight: Straight,
 }
 
 impl Session {
     /// Ends the program, and comes back once nothing of it is left.
     pub async fn ends(self) {
-        let Self { tell, mut events } = self;
+        let Self { tell, mut events, .. } = self;
         drop(tell);
         while events.recv().await.is_some() {}
     }
@@ -388,6 +414,9 @@ pub enum Event {
         part: String,
         more: String,
     },
+    /// What goes on right behind these words may go into the talk without a word here, see `Straight::opens`. It has this number.
+    /// Only after `Straight::wants`.
+    Straight(u64),
     /// What came as this thought is none: it said it to the person between two steps.
     Says(String),
     /// It thinks, and its program has no words for that yet, or never gives any. Told again as a sign that it still does.
@@ -452,10 +481,17 @@ pub enum Event {
     /// The same, and this one, by its name, did not look how full it is now.
     Summed(String),
     /// Whether somebody is signed in, and the models as they are before anybody chose one, from a program that says so only
-    /// in a talk (`Agent::opens`). No models: it named none here.
+    /// in a talk (`Agent::opens`). No models: it named none here. No status: a model list alone proves no sign-in.
     Who {
-        signed_in: bool,
+        signed_in: Option<bool>,
         models: Vec<ModelInfo>,
+        /// This model's efforts were reported even when the list is empty.
+        selected: Option<String>,
+    },
+    /// A resumed talk can tell the choices of one model, but cannot say which is the default for a new talk.
+    Efforts {
+        model: String,
+        efforts: Vec<String>,
     },
     /// What its program calls the talk, by itself or because it was asked. At any time. Empty: it was asked and has none.
     Named(String),

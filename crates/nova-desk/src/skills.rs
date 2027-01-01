@@ -48,8 +48,13 @@ pub(crate) struct Preview {
 pub(crate) type List = Option<Result<Vec<Skill>, String>>;
 
 const AWAY: &str = "That computer is away";
+const SILENT: &str = "That computer is not answering";
 
 impl Desk {
+    fn no_skills(&self, h: usize) -> Option<&'static str> {
+        self.away(h).then(|| if self.hosts[h].trouble == crate::words::SILENT { SILENT } else { AWAY })
+    }
+
     /// The computer of this project, while it can be asked about its skills.
     fn with_skills(&self, project: WorkspaceId) -> Option<usize> {
         let (_, h) = self.space(project)?;
@@ -84,8 +89,8 @@ impl Desk {
 
     pub fn skill_links(&self, project: WorkspaceId, link: &str) -> Option<Result<&[SkillLink], &str>> {
         let (_, h) = self.space(project)?;
-        if self.hosts[h].reach != Reach::Here {
-            return Some(Err(AWAY));
+        if let Some(says) = self.no_skills(h) {
+            return Some(Err(says));
         }
         let preview = self.skill_links.get(&project).filter(|a| a.link == link.trim())?;
         Some(preview.choices.as_deref().map_err(String::as_str))
@@ -172,9 +177,14 @@ impl Desk {
         self.show(Show::Control);
     }
 
+    /// While the line to its computer does not stand it is only noted, and asked for once it does, like all that are known.
     pub fn ask_skills(&mut self, project: WorkspaceId) {
         let asks = self.asked.values().any(|(_, a)| matches!(a,Asked::Skills(id) if *id==project));
-        if let Some(h) = self.with_skills(project).filter(|_| !asks) {
+        let Some(h) = self.with_skills(project) else {
+            self.skills.entry(project).or_insert(None);
+            return;
+        };
+        if !asks {
             self.skills.insert(project, None);
             self.ask(h, Asked::Skills(project), Get::Skills(project));
             self.asked.retain(|_, (_, a)| !matches!(a, Asked::SkillWays(id) if *id == project));
@@ -197,6 +207,61 @@ impl Desk {
         self.skill_ways.get(&project)?.goes.iter().find(|it| it.0 == *id).map(|it| &it.1)
     }
 
+    /// What its computer knows of it beside that. Nothing: nobody said so yet, or that Nova is older.
+    pub fn skill_facts(&self, project: WorkspaceId, id: &SkillId) -> Option<&nova_model::SkillFacts> {
+        self.skills_facts(project).iter().find(|it| it.0 == *id).map(|it| &it.1)
+    }
+
+    /// The same of all that are there.
+    pub fn skills_facts(&self, project: WorkspaceId) -> &[(SkillId, nova_model::SkillFacts)] {
+        let ways = self.with_skills(project).and_then(|_| self.skill_ways.get(&project));
+        ways.map_or(&[], |it| &it.facts)
+    }
+
+    /// Which skills lie only where one agent keeps its own, on the computer the person sits at. It looks anew each time.
+    pub fn ask_own_skills(&mut self) {
+        self.asks_own_skills(vec![]);
+    }
+
+    /// Those come to all agents. What cannot come says why in `own_skills`.
+    pub fn bring_own_skills(&mut self) {
+        let all = self.own_skills().into_iter().flat_map(|own| own.skills.iter().map(|it| it.key.clone())).collect();
+        self.asks_own_skills(all);
+    }
+
+    fn asks_own_skills(&mut self, bring: Vec<String>) {
+        let Some(h) = crate::connected::here(self).filter(|h| self.hosts[*h].reach == Reach::Here) else { return };
+        if !self.brings_own_skills() {
+            self.asked.retain(|_, (at, it)| *at != h || !matches!(it, Asked::OwnSkills(_)));
+            self.ask(h, Asked::OwnSkills(!bring.is_empty()), Get::OwnSkills(bring));
+            self.show(Show::Control);
+        }
+    }
+
+    /// The first look has nothing to say of an older Nova. What was known stays when they could not come.
+    pub(crate) fn own_skills_came(&mut self, h: usize, comes: bool, got: Result<Got, No>) {
+        match got {
+            Ok(Got::OwnSkills(own)) => self.hosts[h].own_skills = Some(own),
+            _ if !comes => self.hosts[h].own_skills = None,
+            _ => {}
+        }
+        self.show(Show::Control);
+    }
+
+    pub fn own_skills(&self) -> Option<&nova_model::OwnSkills> {
+        self.hosts[crate::connected::here(self)?].own_skills.as_ref()
+    }
+
+    pub fn brings_own_skills(&self) -> bool {
+        self.asked.values().any(|(_, it)| matches!(it, Asked::OwnSkills(true)))
+    }
+
+    /// Since when uses are counted there.
+    pub fn skill_counts(&self, project: WorkspaceId) -> Option<nova_model::Ms> {
+        self.with_skills(project)?;
+        self.skill_ways.get(&project)?.counts
+    }
+
     /// What was taken away there and can still come back, the last one first.
     pub fn skills_gone(&self, project: WorkspaceId) -> &[SkillGone] {
         let ways = self.with_skills(project).and_then(|_| self.skill_ways.get(&project));
@@ -213,9 +278,13 @@ impl Desk {
         if !goes || self.skills_went.iter().any(same) {
             return;
         }
-        let (id, name) = (SkillGoneId::new(), skill.name.clone());
-        self.skills_went.push(Went { id, project, skill: skill.id.clone(), name, is: Is::Going, back: false });
-        self.act(project.0, Act::RemoveSkill { id, workspace: project, skill: skill.id.clone() });
+        self.takes_skill(project, skill.id.clone(), skill.name.clone());
+    }
+
+    pub(crate) fn takes_skill(&mut self, project: WorkspaceId, skill: SkillId, name: String) {
+        let id = SkillGoneId::new();
+        self.skills_went.push(Went { id, project, skill: skill.clone(), name, is: Is::Going, back: false });
+        self.act(project.0, Act::RemoveSkill { id, workspace: project, skill });
         self.show(Show::Control);
     }
 
@@ -265,8 +334,8 @@ impl Desk {
 
     pub fn skills(&self, project: WorkspaceId) -> Option<Result<&[Skill], &str>> {
         let (_, h) = self.space(project)?;
-        if self.hosts[h].reach != Reach::Here {
-            return Some(Err(AWAY));
+        if let Some(says) = self.no_skills(h) {
+            return Some(Err(says));
         }
         self.skills.get(&project)?.as_ref().map(|r| r.as_deref().map_err(String::as_str))
     }

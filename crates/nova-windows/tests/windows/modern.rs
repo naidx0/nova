@@ -249,3 +249,39 @@ fn a_dialog_for_a_name_hears_the_name_that_is_typed() {
         assert_eq!(quietly("names", folder.path(), program), ["named new.txt"]);
     }
 }
+
+#[test]
+fn a_key_with_ctrl_arrives_in_the_background_and_nothing_stays_held() {
+    if hidden("modern::a_key_with_ctrl_arrives_in_the_background_and_nothing_stays_held") {
+        let (w, it) = (World::new(), Specimen::modern("moves"));
+        let id = w.windows.lend(it.id()).expect("a window to lend");
+        w.does(id, "key('Ctrl+S'); key('Ctrl+Shift+Z'); key('Ctrl+Home'); key('F2')");
+        let did = until("all of them", || Some(it.did()).filter(|did| did.iter().any(|it| it == "key F2")));
+        assert_eq!(did, ["menu save", "key Z with Ctrl and Shift", "key Home with Ctrl", "key F2"]);
+    }
+}
+
+#[test]
+fn a_thing_is_dragged_in_the_background() {
+    if hidden("modern::a_thing_is_dragged_in_the_background") {
+        let (w, it) = (World::new(), Specimen::modern("moves"));
+        let id = w.windows.lend(it.id()).expect("a window to lend");
+        w.does(id, "drag('Card', 'Done')");
+        let did = until("it is put down", || Some(it.did()).filter(|did| did.len() > 1));
+        assert_eq!(did, ["takes", "puts True"]);
+    }
+}
+
+/// The system carries it to the place of the real pointer, which is the person's, and drops it there.
+#[test]
+fn what_the_system_would_drop_under_the_real_pointer_is_given_up() {
+    if hidden("modern::what_the_system_would_drop_under_the_real_pointer_is_given_up") {
+        let (w, it) = (World::new(), Specimen::modern("moves"));
+        let id = w.windows.lend(it.id()).expect("a window to lend");
+        let why = w.fails(id, "drag('Parcel', 'Done')");
+        assert!(why.contains("Nothing was dropped"), "{why}");
+        until("it is over", || it.did().iter().any(|it| it.starts_with("carried")).then_some(()));
+        assert_eq!(it.did(), ["carried None"]);
+        w.does(id, "press('Done')");
+    }
+}

@@ -15,7 +15,7 @@ mod lean;
 mod seen;
 pub use alone::{alone, output, status};
 pub use disk::{clears, patient, puts, whole};
-pub use lean::{heard, lean};
+pub use lean::{gives_back, heap, heard, lean};
 
 #[cfg(windows)]
 pub use seen::{Seen, seen};
@@ -78,6 +78,37 @@ pub struct Awake(#[allow(dead_code, reason = "held for its end")] Option<system:
 
 pub fn awake() -> Awake {
     Awake(system::awake())
+}
+
+/// What the system says of the whole computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Turn {
+    /// It goes to sleep, or this program is told to end, as when somebody shuts the computer down.
+    Goes,
+    /// It is awake again.
+    Back,
+}
+
+/// So long the system waits for what was said when it goes. Nobody sees that, and a few packets need less.
+const LEAVES: std::time::Duration = std::time::Duration::from_millis(200);
+
+type Hears = Box<dyn Fn(Turn) + Send + Sync>;
+static HEARS: std::sync::OnceLock<Hears> = std::sync::OnceLock::new();
+
+/// Hears each turn from now on, on a thread of its own. Only the first one that asks does. While it hears `Goes` the
+/// computer still has its net.
+pub fn turns(hears: impl Fn(Turn) + Send + Sync + 'static) {
+    if HEARS.set(Box::new(hears)).is_ok() {
+        system::turns();
+    }
+}
+
+fn turned(turn: Turn) {
+    let Some(hears) = HEARS.get() else { return };
+    hears(turn);
+    if turn == Turn::Goes {
+        std::thread::sleep(LEAVES);
+    }
 }
 
 /// How long this computer was awake, from some moment on. It stands still while the computer sleeps, as the clock on the wall

@@ -7,9 +7,9 @@ use crate::{
     words,
 };
 use nova_model::{
-    ASKS_REVIEW, Answer, AskId, CHECKS_FAILED, CallState, Checked, Choice, DONE_THERE, Decision, DecisionId, Does,
-    ErrandId, Kind, LOOK_AT, LOOKS, MAIL, Ms, QUIET, SETTLED, SOLVED, START, ServerId, Stands, ThingId, Tool, Way,
-    WorkspaceId, Would, first_line, servers::Login,
+    ASKS_REVIEW, Answer, AskId, CHECKS_FAILED, CallState, Checked, Choice, DONE_THERE, Decided, Decision, DecisionId,
+    Does, ErrandId, Kind, LOOK_AT, LOOKS, MAIL, Ms, QUIET, Row, SETTLED, SOLVED, START, ServerId, Stands, ThingId,
+    Tool, Way, WorkspaceId, Would, first_line, servers::Login,
 };
 use std::ops::Range;
 
@@ -433,6 +433,35 @@ impl Desk {
         Button { note: self.later().1.into(), ..Button::new(words::LATER, Press::Later(need)) }
     }
 
+    /// One of its answers as a person reads it: that a session goes on later has the hour.
+    fn calls_way(&self, it: &Decision, label: &str) -> String {
+        match it.until.filter(|_| label == words::GO_ON_THEN) {
+            Some(until) => words::goes_on_when(until, self.now, self.ahead),
+            None => label.into(),
+        }
+    }
+
+    /// What was answered, once it is.
+    pub(crate) fn chosen(&self, it: &Decision, label: &str) -> String {
+        let is = |label: &str| [words::GO_ON_THEN, &self.calls_way(it, words::GO_ON_THEN)].contains(&label);
+        match it.until.filter(|_| is(label)) {
+            Some(until) => words::goes_on_itself(until, self.now, self.ahead),
+            None => says_chosen(it, label),
+        }
+    }
+
+    /// This session goes on by itself when its plan opens: the person said so, and can still take that back.
+    pub fn goes_on_later(&self, thing: ThingId) -> Option<(DecisionId, String)> {
+        self.thing(thing)?.limit?;
+        self.rows.values().find_map(|held| {
+            let Row::Decision(it) = &held.row else { return None };
+            let Decided::Chosen { choice, .. } = it.state else { return None };
+            let label = &it.choices.get(choice as usize)?.label;
+            let later = label == words::GO_ON_THEN && it.is_about(thing) && it.until? > self.now;
+            later.then(|| (it.id, self.chosen(it, label)))
+        })
+    }
+
     fn decides(&self, card: &mut Card, it: &Decision) {
         let first = it.why.split_inclusive(". ").next().unwrap_or("").trim().trim_end_matches('.');
         if let Some((who, name)) = pull(it) {
@@ -474,7 +503,9 @@ impl Desk {
                 Does::Back if way.label == words::LEAVE_IT && would != Some(n) => {
                     off = Some(Button::new(words::OFF_THE_LIST, does))
                 }
-                _ => card.answers.push(Button { main: would == Some(n), ..Button::new(&way.label, does) }),
+                _ => card
+                    .answers
+                    .push(Button { main: would == Some(n), ..Button::new(self.calls_way(it, &way.label), does) }),
             }
         }
         let helps = |way: &Way| way.label == LOOKS || way.does == Does::Back && way.label != words::LEAVE_IT;
@@ -573,9 +604,7 @@ impl Desk {
 
     /// What happens while the person does nothing: who works, who has gone silent, what comes next, and who is away.
     pub fn goes_on_without(&self) -> Vec<Goes> {
-        let mut running: Vec<_> = self.all_at_work().into_iter().map(|it| it.0).collect();
-        // One that waits for its plan does nothing for days.
-        running.retain(|id| self.thing(*id).is_none_or(|it| !it.waits_for_plan()));
+        let running = self.busy_now();
         let mut all = match running.len() {
             0 => vec![],
             1 => vec![Goes::plain("1 agent goes on without you.")],
@@ -593,8 +622,11 @@ impl Desk {
             let what = it.called();
             all.push(Goes { before: "Next by itself, in ".into(), time: Some(at), behind: format!(": {what}.") });
         }
-        let away = self.own_computers().into_iter().filter(|(_, it)| it.reach != crate::Reach::Here);
-        all.extend(words::are_away(away.map(|(_, it)| it.name.to_owned()).collect()).map(Goes::plain));
+        // One whose line is being made may be here in a moment.
+        let gone = self.own_computers().into_iter().map(|it| it.1).filter(|it| it.reach == crate::Reach::Away);
+        let (silent, away): (Vec<_>, Vec<_>) = gone.partition(|it| it.words == words::SILENT);
+        let called = |all: Vec<crate::Computer<'_>>| all.into_iter().map(|it| it.name.to_owned()).collect();
+        all.extend(words::are_away(called(away), called(silent)).map(Goes::plain));
         all
     }
 }
@@ -646,7 +678,7 @@ fn there(label: &str) -> Option<(&'static str, &'static str)> {
 }
 
 /// What was chosen, afterwards: "PAY-12 is in progress".
-pub(crate) fn says_chosen(it: &Decision, label: &str) -> String {
+fn says_chosen(it: &Decision, label: &str) -> String {
     match (there(label), &it.there) {
         (Some((_, is)), Some((_, name))) if !is.is_empty() => format!("{name} {is}"),
         _ if [words::LEAVE_IT, words::OFF_THE_LIST].contains(&label) => words::TAKEN_OFF.into(),

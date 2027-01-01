@@ -106,6 +106,13 @@ fn holds(what: &str, is: &[usize], most: &[usize]) {
     }
 }
 
+/// Letters of what an agent hears first, as if it ran on this computer: a longer name is no more that Nova says.
+fn anywhere(told: &str) -> usize {
+    const HERE: &str = "You run in Nova on ";
+    let cut = told.split_once(HERE).and_then(|(before, it)| Some((before, it.split_once("), as ")?.1)));
+    cut.map_or(told.len(), |(before, after)| format!("{before}{HERE}Mac mini (macOS), as {after}").len())
+}
+
 fn letters(tools: &[Value]) -> usize {
     tools.iter().map(|it| it.to_string().len() + 1).sum()
 }
@@ -148,7 +155,7 @@ impl Place {
         let list = letters(&tools.list().await);
         let Tell::Say { key, text, .. } = p.hear().await else { panic!("not a message") };
         p.tell(Event::Began(Some(key.clone()))).await;
-        let holds = list + p.about.len() + text.len();
+        let holds = list + anywhere(&p.about) + anywhere(&text);
         Talk {
             thing,
             p,
@@ -246,6 +253,7 @@ impl Place {
                         name: "Invoices 2026".into(),
                         program: "Ledger".into(),
                         tab: false,
+                        whole: false,
                         needs: None,
                     };
                     self.w.send(Up::Lent(vec![it]));
@@ -513,9 +521,10 @@ async fn what_an_agent_pays() {
     // Where they were on 25 December 2026. Whoever needs more writes down why. 650 more since 27 December: how an agent
     // writes numbers, steps, colours, pictures and a small page in its answer, and asks for a choice, a number or a day.
     // 210 more for `tell_person`: before it an agent could say nothing in full until its turn was over.
-    holds("a list of tools", &lists, &[6_200, 6_200, 8_600]);
+    // 30 more, here and at a start, for numbers that the person may change: without a word of it no agent writes one.
+    holds("a list of tools", &lists, &[6_230, 6_230, 8_630]);
     // Since a session is told where it is (the person asked for that) a start has 360 letters more, 110 that of Nova, and each step reads them.
-    holds("a start", &starts, &[7_420, 7_420, 10_370]);
+    holds("a start", &starts, &[7_450, 7_450, 10_400]);
     holds("what a tool gives", &gives, &[2_100, 120, 15_100, 8_300, 110, 760, 180, 1_300, 1_130, 80, 220]);
     holds("behind a message", &behind, &[910, 110, 110, 110, 110, 110, 110, 110, 110, 110]);
 }
@@ -716,10 +725,12 @@ async fn what_twelve_errands_cost() {
         new.iter().sum::<usize>()
     );
     holds("the steps of an errand", &steps_of, &[3, 2, 2, 2, 2, 2, 3, 4, 2, 3, 2, 3]);
+    // The tenth reads the list of tools at each of its three steps, and with it the 30 letters for numbers one may change.
+    // That is 29,751 with the name of the computer counted by `anywhere`; 29,739 was with a name of four letters less.
     holds(
         "an errand",
         &sums,
-        &[33_780, 22_020, 23_720, 15_820, 15_320, 16_720, 25_880, 33_340, 15_520, 29_680, 15_420, 34_680],
+        &[33_780, 22_020, 23_720, 15_820, 15_320, 16_720, 25_880, 33_340, 15_520, 29_760, 15_420, 34_680],
     );
 }
 
@@ -931,6 +942,18 @@ async fn each_agent_hears_only_of_the_tools_it_may_use() {
         !["run", "draw", "borrow", "app", "open", "remember"].iter().any(|it| alone.contains(&it.to_string())),
         "{alone:?}"
     );
+
+    // One that reads pages as the person has those two more.
+    let two = RoutineId::new();
+    let text = "Every day at 9: Tell me what my inbox says".into();
+    p.w.ok(Act::Routine(routines::DoRoutine::Put { id: two, text, project: None, name: None })).await;
+    p.w.ok(Act::Routine(routines::DoRoutine::AsYou { id: two, on: true })).await;
+    p.w.ok(Act::Routine(routines::DoRoutine::Now { id: two })).await;
+    let run = p.programs.next().await;
+    let mut there = names(&Tools::of(p.folder.path(), &run.proof, &run.who).await.list().await);
+    there.retain(|it| !alone.contains(it));
+    there.sort();
+    assert_eq!(there, ["open", "run"]);
 
     p.w.ok(Act::Rights(Rights::Reads)).await;
     let two = p.make(p.shop, "Reader").await;

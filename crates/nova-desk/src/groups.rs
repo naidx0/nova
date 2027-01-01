@@ -1,6 +1,11 @@
 //! The list at the left, in which each session stands once. On top and in no group what the person pinned. Then groups
-//! that fold. The first is Default: who waits for them, then who works, what just ended and what is open, then what was
-//! used last. Behind it their own groups. What is too old for Default stands behind those, by the folder it works in.
+//! that fold. The first is Default. Who has a place there goes by how it stands: who waits for them, then who works, what just
+//! ended and what is open, then whose last moment with the person was the last. Who is there stays, whatever happens to it, until one is begun
+//! or the person shows less. Behind it their own groups. What is too old for Default stands behind those, by the folder it
+//! works in.
+//!
+//! In which order they stand says only when they had their last moment with the person, the newest on top: that one wrote there,
+//! or was asked something (decided 131). So nothing that an agent does by itself moves one.
 //!
 //! Only sessions stand here. What stands beside another session is found in that one, so is a helper as long as the one
 //! it helps is here, and both make that one wait when they need the person. A page or a terminal by itself is a tab.
@@ -54,16 +59,21 @@ pub struct Group {
     pub project: Option<WorkspaceId>,
     /// The person made it here.
     pub own: bool,
-    /// How many in it wait for the person, and how many work.
+    /// How many in it wait for the person, how many failed, and how many work.
     pub asks: u32,
+    pub failed: u32,
     pub works: u32,
+    /// Those that wait for the person and then those that failed, as they stand there. Nobody goes up for that, so its head
+    /// leads to them.
+    pub stuck: Vec<ThingId>,
 }
 
 /// One line at the left.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Left {
-    /// The head of the first group: how many in it wait for the person, how many work, and whether it is open.
-    Default { asks: u32, works: u32, open: bool },
+    /// The head of the first group: how many in it wait for the person, how many failed, how many work, and whether it
+    /// is open.
+    Default { asks: u32, failed: u32, works: u32, open: bool },
     /// A session in it.
     One(ThingId),
     /// So many more go on there. 0: all of them show, and a press hides them again.
@@ -83,16 +93,46 @@ pub(crate) struct Groups {
     waits: HashSet<ThingId>,
     /// Those that stand in a folder, not in Default and in no group of the person.
     old: HashSet<ThingId>,
+    /// Those that have a place in Default, also while it is folded.
+    shown: HashSet<ThingId>,
+    /// Those that the person put somewhere with a press. No pointer keeps them waiting.
+    pub(crate) put: HashSet<ThingId>,
+    /// They pressed a line that shows more of Default, or all of it again.
+    pressed: bool,
     /// What is done and unread, and the one in front as long as the person looks at it.
     results: HashSet<ThingId>,
     /// Sessions in Default, including those behind More or a fold.
     default: u32,
+    /// Those of them that `Group::stuck` has of another one.
+    stuck: Vec<ThingId>,
     /// Where the end begins that tells a name from another one, see `differ`.
     ends: HashMap<ThingId, usize>,
     /// What stands for each in the slim list, as long as it is slim.
     pub(crate) letters: HashMap<ThingId, String>,
     /// When the first plan opens again, or is so near to it that its row says the hour.
     pub(crate) opens: Option<Ms>,
+}
+
+/// What the list knows beside the rows themselves.
+#[derive(Default)]
+pub(crate) struct Newer {
+    /// Nobody has looked yet who has a place beside it.
+    begun: HashSet<ThingId>,
+    /// Where each stood when the pointer or the keyboard came into the list. Until both are away nothing goes from there.
+    stood: HashMap<ThingId, (Ms, Ms, ThingId)>,
+}
+
+impl Newer {
+    /// Just now, and not in a list that is read as a whole.
+    pub(crate) fn hears(&mut self, it: &Thing) {
+        if it.is_thread() {
+            self.begun.insert(it.id);
+        }
+    }
+
+    pub(crate) fn forget(&mut self, id: ThingId) {
+        self.begun.remove(&id);
+    }
 }
 
 /// So many that work show at once. Whoever has more of them at work sees the rest with "12 more".
@@ -106,7 +146,7 @@ const ALIKE: usize = 16;
 const END: usize = 12;
 
 /// The network is of no use to most.
-const ASKED_FOR: [Fact; 1] = [Fact::Network];
+pub(crate) const ASKED_FOR: [Fact; 1] = [Fact::Network];
 
 impl Desk {
     pub fn left(&self) -> &[Left] {
@@ -136,8 +176,14 @@ impl Desk {
         self.groups.lines.contains(&Left::One(id))
     }
 
+    /// Those in Default that wait for the person, and then those that failed, as they stand there.
+    pub fn stuck_in_default(&self) -> &[ThingId] {
+        &self.groups.stuck
+    }
+
     pub fn fold_default(&mut self) {
         self.places.shut ^= true;
+        self.groups.pressed = true;
         self.stale = true;
     }
 
@@ -161,14 +207,21 @@ impl Desk {
                 self.places.open.insert(name);
             }
             None if self.is_default(id) => return,
-            None => (self.places.more, self.places.shut) = (true, false),
+            // It has a place there, so nobody has to see all the others for it.
+            None if self.groups.shown.contains(&id) => (self.places.shut, self.groups.pressed) = (false, true),
+            None => (self.places.more, self.places.shut, self.groups.pressed) = (true, false, true),
         }
+        self.groups.put.insert(id);
         self.stale = true;
     }
 
     /// All that go on there, or only the first of them.
     pub fn more_default(&mut self) {
         self.places.more ^= true;
+        self.groups.pressed = true;
+        if !self.places.more {
+            self.groups.shown.clear();
+        }
         self.stale = true;
     }
 
@@ -231,6 +284,7 @@ impl Desk {
     pub fn put_in_group(&mut self, id: ThingId, group: Option<&str>) {
         let Some(it) = self.thing(id) else { return };
         let was = it.group.clone();
+        self.groups.put.insert(id);
         // What somebody else shares lives with them, and only they sort it.
         let theirs = self.host_of(id.0).is_some_and(|h| self.hosts[h].room());
         if !theirs && was.as_deref() != group {
@@ -403,12 +457,42 @@ impl Desk {
         open
     }
 
+    /// Something begins or ends to keep the list as it is.
+    pub(crate) fn keeps_places(&mut self, before: bool) {
+        self.newer.stood = match self.stands_still() {
+            true if before => return,
+            true => self.rows.awake().filter(|it| it.is_thread()).map(|it| (it.id, self.last_with_me(it))).collect(),
+            false => HashMap::new(),
+        };
+    }
+
+    /// How far the clock of a computer is ahead of this one. Two seconds are only the way that its word had to go.
+    pub(crate) fn heard_clock(&mut self, h: usize, says: Ms) {
+        let fast = Some(says - self.now).filter(|it| it.abs() > 2_000 && self.now > 0).unwrap_or(0);
+        if (fast - self.hosts[h].fast).abs() > 2_000 {
+            (self.hosts[h].fast, self.stale) = (fast, true);
+        }
+    }
+
+    /// Its last moment with the person (decided 131). The engine says it, so all lists have one order, and by one clock.
+    fn last_with_me(&self, it: &Thing) -> (Ms, Ms, ThingId) {
+        let (moment, made, id) = it.stands_at();
+        let fast = self.host_of(id.0).map_or(0, |h| self.hosts[h].fast);
+        (moment - fast, made - fast, id)
+    }
+
     pub(crate) fn regroup(&mut self) {
         let open = self.remember_sections();
         let here = |id: ThingId| self.thing(id).is_some_and(|t| !t.settled || t.mark == Mark::Asks);
         // A Nova worker the person pinned or put in a group keeps that place.
         let helps = |t: &Thing| {
             t.is_thread() && t.from.is_some_and(|f| here(f) && !(self.is_nova(f) && (t.pinned || t.group.is_some())))
+        };
+        // Whose helper it is a computer has not said yet. It has a line of its own once that session is known to be gone.
+        let said = self.each_said();
+        let nobodys = |t: &Thing| {
+            let own = t.pinned || t.group.is_some();
+            !said && !own && t.is_thread() && t.from.is_some_and(|f| self.thing(f).is_none() && !self.is_nova(f))
         };
         let mut waits: HashSet<ThingId> = HashSet::new();
         let mut all: Vec<Stands<'_>> = vec![];
@@ -425,7 +509,7 @@ impl Desk {
                 continue;
             }
             // A run of a routine never stands here. When it needs the person Nova says so.
-            if self.by_itself(thing) {
+            if self.by_itself(thing) || !needs && nobodys(thing) {
                 continue;
             }
             if needs {
@@ -475,21 +559,17 @@ impl Desk {
             Sign::Limit => 7,
             _ if results.contains(&thing.id) => 3,
             Sign::New => 5,
-            _ if tabs && open.contains(&thing.id) => 5,
+            _ if tabs && (open.contains(&thing.id) || self.newer.begun.contains(&thing.id)) => 5,
             _ => 8,
         };
         // While the pointer is over it, everything stays where it is.
         let hold = self.stands_still();
-        let stood: HashMap<Left, usize> = self.groups.lines.iter().enumerate().map(|(i, l)| (*l, i)).collect();
-        let place = |(t, sign): &Stands<'_>, line: Left, tabs: bool| {
-            let stood = if hold { stood.get(&line).copied().unwrap_or(usize::MAX) } else { 0 };
-            (stood, rank(t, *sign, tabs), Reverse(t.touched), t.id)
-        };
-        // At equal times the newer session gets the place, even before it has a tab.
-        all.sort_unstable_by_key(|it| {
-            let (stood, rank, time, id) = place(it, Left::One(it.0.id), false);
-            (stood, rank, time, Reverse(id))
-        });
+        let stood: HashSet<Left> = self.groups.lines.iter().copied().collect();
+        let place = |t: &Thing| Reverse(self.newer.stood.get(&t.id).copied().unwrap_or_else(|| self.last_with_me(t)));
+        // Who comes first to a place there. Of those the newer session at equal times, even before it has a tab.
+        let needs_it = |(t, sign): &Stands<'_>, tabs: bool| (rank(t, *sign, tabs), place(t));
+        // Each is asked once where it stands: with two thousand of them a sort asks forty thousand times.
+        all.sort_by_cached_key(|it| needs_it(it, false));
         let works = |(t, sign): &&Stands<'_>| {
             matches!(sign, Sign::Works(_)) && self.host_of(t.id.0).is_some_and(|h| !self.nobody_hears(t, h))
         };
@@ -508,46 +588,83 @@ impl Desk {
             name == words::SHARED || folders.contains_key(name) && name != words::NO_PROJECT
         };
         // Those that the person put nowhere. Under the pointer none leaves its folder.
-        let stays = |t: &Thing| hold && stood.contains_key(&Left::In(t.id)) && in_folder(t);
+        let stays =
+            |t: &Thing| hold && !self.groups.put.contains(&t.id) && stood.contains(&Left::In(t.id)) && in_folder(t);
         let (mut old, loose): (Vec<Stands<'_>>, Vec<Stands<'_>>) =
             all.iter().filter(|(t, _)| t.group.is_none()).partition(|(t, _)| stays(t));
         let of = |most: u8| loose.iter().filter(|(t, s)| rank(t, *s, false) <= most).count();
         let few = FEW.max(of(1) + (of(4) - of(1)).min(AT_WORK));
         let (many, mut n) = (few.max(of(7)), 0);
+        // Who has a place there keeps it, whatever happens to it, or a row would go because somebody read it. Only when another
+        // was begun since, or the person shows less, is it looked at anew who has one: "rows keep their place, a new one on
+        // top" (decided 88), and a list that grows all day is not that.
+        let had = &self.groups.shown;
+        // The newest has a place also before it has a tab, unless so many need theirs more.
+        let mut begun: Vec<_> = if hold || self.newer.begun.is_empty() { vec![] } else { loose.iter().collect() };
+        begun.sort_unstable_by_key(|it| needs_it(it, true));
+        begun.truncate(few);
+        begun.retain(|(t, _)| {
+            self.newer.begun.contains(&t.id) && self.places.in_folder.get(&t.id).is_none_or(|folder| !folder)
+        });
+        let put = &self.groups.put;
+        let stays_there = |t: &Thing| begun.is_empty() && had.contains(&t.id) || begun.iter().any(|it| it.0.id == t.id);
         // Count everyone before keeping an open session on its previous side of the cut.
         let (mut loose, rest): (Vec<Stands<'_>>, Vec<Stands<'_>>) = loose.iter().partition(|(t, _)| {
             n += 1;
-            !in_folder(t) || self.places.in_folder.get(&t.id).map_or(n <= many, |folder| !folder)
+            let there = n <= many || stays_there(t);
+            !in_folder(t) || self.places.in_folder.get(&t.id).map_or(there, |folder| !folder)
         });
         old.extend(rest);
-        let asks = loose.iter().filter(|(t, _)| waits.contains(&t.id)).count();
-        // An open tab moves up within its group, never out of its folder.
-        loose.sort_unstable_by_key(|it| place(it, Left::One(it.0.id), true));
-        // "1 more" would take the room of the one that it keeps back.
+        // Those in a group that wait for the person, those that failed, and all of them in the order in which they stand.
+        let stuck_in = |all: &[&Stands<'_>]| {
+            let asks = |t: &Thing| waits.contains(&t.id);
+            let mut its: Vec<_> =
+                all.iter().filter(|(t, sign)| asks(t) || *sign == Sign::Stopped).map(|it| it.0).collect();
+            its.sort_unstable_by_key(|t| (!asks(t), place(t)));
+            let count = its.iter().filter(|t| asks(t)).count();
+            (count as u32, (its.len() - count) as u32, its.into_iter().map(|t| t.id).collect::<Vec<_>>())
+        };
+        let (asks, failed, stuck) = stuck_in(&loose.iter().collect::<Vec<_>>());
+        new.stuck = stuck;
+        loose.sort_unstable_by_key(|it| needs_it(it, true));
+        // The panes in front have a place there, those who come first to one, and beside them who had one.
         let front: HashSet<_> = self.places.in_front().into_iter().filter_map(View::thing).collect();
-        let shown = loose.iter().filter(|(t, _)| front.contains(&t.id)).count();
-        let few = few.max(shown);
-        let many = loose.len() > few + 1;
-        let top = if self.places.more || !many { loose.len() } else { few };
+        let mut room = few.saturating_sub(loose.iter().filter(|(t, _)| front.contains(&t.id)).count());
+        let mut there: Vec<&Thing> = loose.iter().map(|(t, _)| *t).collect();
+        there.retain(|t| {
+            let comes = !front.contains(&t.id) && room > 0;
+            room -= usize::from(comes);
+            comes || front.contains(&t.id) || stays_there(t)
+        });
+        // "1 more" would take the room of the one that it keeps back.
+        let mut many = loose.len() > there.len() + 1;
+        if self.places.more || !many {
+            there = loose.iter().map(|(t, _)| *t).collect();
+        }
+        // What comes from elsewhere waits until the pointer leaves, or it would push the others from under it. A press on the
+        // last line brings all at once.
+        if hold && !stood.is_empty() && !self.groups.pressed {
+            there.retain(|t| front.contains(&t.id) || put.contains(&t.id) || stays_there(t));
+            let stands = stood.iter().any(|line| matches!(line, Left::More(_)));
+            many = stands && (self.places.more || loose.len() > there.len());
+        }
+        there.sort_unstable_by_key(|t| place(t));
+        new.shown = there.iter().map(|t| t.id).collect();
+        // One that was put away, pinned or put into a group had a place too, and has it again when that is taken back.
+        if begun.is_empty() {
+            let here: HashSet<_> = loose.iter().map(|(t, _)| t.id).collect();
+            new.shown.extend(had.iter().filter(|id| !here.contains(id) && self.thing(**id).is_some()));
+        }
         new.default = loose.len() as u32;
         if !all.is_empty() || !pins.is_empty() {
             let works = loose.iter().filter(works).count();
-            new.lines.push(Left::Default { asks: asks as u32, works: works as u32, open: !self.places.shut });
+            new.lines.push(Left::Default { asks, failed, works: works as u32, open: !self.places.shut });
         }
         if !self.places.shut {
-            // Reserve room for the panes in front, without moving them ahead of anyone.
-            let mut room = top - shown;
-            for (t, _) in &loose {
-                if !front.contains(&t.id) {
-                    if room == 0 {
-                        continue;
-                    }
-                    room -= 1;
-                }
-                new.lines.push(Left::One(t.id));
-            }
+            new.lines.extend(there.iter().map(|t| Left::One(t.id)));
             if many {
-                new.lines.push(Left::More((loose.len() - top) as u32));
+                let more = if self.places.more { 0 } else { loose.len() - there.len() };
+                new.lines.push(Left::More(more as u32));
             }
         }
         let mut groups: BTreeMap<&str, Vec<&Stands<'_>>> = BTreeMap::new();
@@ -560,9 +677,17 @@ impl Desk {
         for folder in added.iter().filter(|p| hold && was.contains_key(p.name)) {
             groups.entry(folder.name).or_default();
         }
+        // What comes from elsewhere waits also in a group that is open. A new group stands behind the others and pushes none.
+        let waits_outside = |t: &Thing, name: &str| {
+            let stood = [Left::In(t.id), Left::One(t.id)].iter().any(|line| stood.contains(line));
+            let seen = was.get(name).is_some_and(|at| self.groups.all[*at].open);
+            hold && seen && !stood && !front.contains(&t.id) && !put.contains(&t.id)
+        };
         for it in all.iter().filter(|(t, _)| t.group.is_some()).chain(&old) {
             let name = it.0.group.as_deref().unwrap_or_else(|| self.folder_of(it.0));
-            groups.entry(name).or_default().push(it);
+            if !waits_outside(it.0, name) {
+                groups.entry(name).or_default().push(it);
+            }
         }
         new.old = old.iter().map(|(t, _)| t.id).collect();
         // The person's own come first. Of the folders those of today do, and among them the order is that of their
@@ -570,7 +695,7 @@ impl Desk {
         let is_own = |name: &str| kept.contains(name);
         let mut groups: Vec<_> = groups.into_iter().collect();
         groups.sort_by_cached_key(|(name, things)| {
-            let day = things.iter().map(|(t, _)| t.touched).max().unwrap_or(0) / DAY;
+            let day = things.iter().map(|(t, _)| self.last_with_me(t).0).max().unwrap_or(0) / DAY;
             let was = was.get(name).copied().unwrap_or(usize::MAX);
             let day = if is_own(name) { 0 } else { day };
             (if hold { was } else { 0 }, !is_own(name), Reverse(day), name.to_lowercase())
@@ -579,13 +704,16 @@ impl Desk {
         let mut left_out = 0;
         for (at, (name, mut things)) in groups.into_iter().enumerate() {
             let (open, own_one) = (self.places.open.contains(name), is_own(name));
+            let (asks, failed, stuck) = stuck_in(&things);
             new.all.push(Group {
                 name: name.into(),
                 count: things.len(),
                 open,
                 project: folders.get(name).copied(),
                 own: own_one && !folders.contains_key(name),
-                asks: things.iter().filter(|(t, _)| waits.contains(&t.id)).count() as u32,
+                asks,
+                failed,
+                stuck,
                 works: things.iter().filter(|it| works(it)).count() as u32,
             });
             if many && !self.places.every && !own_one && at >= kept.len() + FOLDERS && !open {
@@ -594,7 +722,7 @@ impl Desk {
             }
             new.lines.push(Left::Group(at));
             if open {
-                things.sort_unstable_by_key(|it| place(it, Left::In(it.0.id), true));
+                things.sort_by_cached_key(|(t, _)| place(t));
                 new.lines.extend(things.iter().map(|(t, _)| Left::In(t.id)));
             }
         }
@@ -609,16 +737,27 @@ impl Desk {
             all.sort_unstable_by_key(|it| (it.made, it.id));
             new.letters = crate::letters::of(all.into_iter().map(|it| (it.id, &*it.name)), &self.groups.letters);
         }
+        self.groups.shown.clone_from(&new.shown);
+        self.groups.pressed = false;
+        if !hold {
+            self.newer.begun.clear();
+        }
+        new.put = std::mem::take(&mut self.groups.put);
+        if !hold {
+            new.put.clear();
+        }
+        self.groups.put.clone_from(&new.put);
         self.groups.old.clone_from(&new.old);
         self.groups.opens = opens;
         self.groups.results.clone_from(&results);
         new.results = results;
         new.opens = opens;
-        if (&new.all, &new.lines, &new.waits, &new.default, &new.ends, &new.letters)
+        if (&new.all, &new.lines, &new.waits, &new.stuck, &new.default, &new.ends, &new.letters)
             != (
                 &self.groups.all,
                 &self.groups.lines,
                 &self.groups.waits,
+                &self.groups.stuck,
                 &self.groups.default,
                 &self.groups.ends,
                 &self.groups.letters,

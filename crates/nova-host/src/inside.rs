@@ -49,6 +49,11 @@ impl Inside {
         !self.0.is_empty()
     }
 
+    /// What each of them is, for the talk that hears that it ended.
+    pub fn kinds(&self) -> impl Iterator<Item = (&String, &'static str)> {
+        self.0.iter().map(|(part, goes)| (part, if goes.helper.is_some() { "helper" } else { "command" }))
+    }
+
     /// What its program calls the call of this helper, as long as it goes on.
     pub fn part_of(&self, helper: ThingId) -> Option<String> {
         self.0
@@ -242,12 +247,14 @@ fn begin(w: &mut Write, call: ItemId) -> Result<Option<Helper>> {
         model: None,
         ..it.clone()
     });
+    let batch = crate::batches::joins(w, &of)?;
     w.put_thing(Thing {
         ran: ran.into_iter().collect(),
         line: words::AT_WORK.into(),
         role: it.kind.clone(),
         mark: Mark::Working { work: Work::Think },
         from: Some(from),
+        batch,
         inside: true,
         call: Some(call),
         ..Thing::new(thing, of.workspace, kind, name, w.now)

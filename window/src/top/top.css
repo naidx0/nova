@@ -15,6 +15,9 @@
 .narrow .place { flex: none; width: var(--tab-high); }
 /* One digit has a round place, without the room for more. */
 .many { --count-room: 0; position: absolute; left: calc(50% + 3px); top: 3px; min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--ask); color: var(--on-white); font: var(--count); text-align: center; }
+/* What the shut list would show: over the corner of its button, on its ground. */
+.fold-sign { position: absolute; left: calc(50% + 2px); top: 5px; display: grid; border-radius: 50%; background: var(--ground); }
+.fold-sign .mark, .fold-sign .ico { width: 12px; height: 12px; }
 /* For whoever hears the window. */
 .heard { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; white-space: nowrap; }
 /* A place as wide as high has room for both when its sign gives way a little. */
@@ -80,7 +83,8 @@
 .tab.on { background: var(--chosen); --ground: var(--chosen); }
 .tab.on, .tab.bright { color: var(--words); }
 .tab .mark .rests { color: inherit; }
-.tab .sign { flex: none; width: 16px; height: 16px; display: grid; place-items: center; }
+.tab .sign { position: relative; flex: none; width: 16px; height: 16px; display: grid; place-items: center; }
+/* Of one that only waits or helps. The light has the color of words, as in the list. */
 .tab .sign > .glyph { color: var(--step); }
 .tab .cross { flex: none; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 6px; color: var(--words3); pointer-events: none; opacity: 0; }
 .tab .cross .ico { width: 14px; height: 14px; }
@@ -95,7 +99,12 @@
 .tab-sound:hover { background: var(--pressed); }
 /* Its tab may stand in the list, or have no list beside it: then one stands here for all of them. */
 .anyone { display: none; margin: 15px 0 0 4px; app-region: no-drag; }
-.more-tabs + .anyone, .narrow .anyone { display: block; }
+.more-tabs + .anyone, .more-tabs + .out-plays + .anyone, .narrow .anyone { display: block; }
+/* The same for music out of a tab that has no room. It ends where the plus begins. */
+.out-plays { margin: 15px 0 0 2px; app-region: no-drag; }
+.out-plays .tab-sound { margin: 0; }
+.all-tabs .tab-sound { position: absolute; top: 6px; right: 31px; margin: 0; }
+.all-tabs .all-go:has(+ .tab-sound) { padding-right: 60px; }
 /* All of it is for the sign and the beginning of the name. */
 .tab.tight:not(.on, .tiny) { gap: 6px; padding: 0 4px 0 8px; }
 /* In front the cross stays, and the picture makes room for the name. */
@@ -117,7 +126,7 @@
 .new { flex: none; width: 32px; height: var(--tab-high); margin: 8px 0 0; display: grid; place-items: center; border-radius: var(--r-tab); color: var(--words2); app-region: no-drag; }
 .new:hover { background: var(--raised); }
 /* On their way they pass over the place of the new tab, which would take the press. */
-.tabs ~ :is(.new, .closed-place, .more-tabs, .anyone) { position: relative; z-index: 2; }
+.tabs ~ :is(.new, .closed-place, .more-tabs, .anyone, .out-plays) { position: relative; z-index: 2; }
 .closed-place { flex: none; width: 24px; }
 .closed-tabs { width: 24px; color: var(--words3); }
 .hold { flex: 1 0 12px; align-self: stretch; }
@@ -127,3 +136,12 @@
 .system button:hover { background: var(--pressed); }
 .system #close:hover { background: #c42b1c; color: #fff; }
 .system svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1; }
+/* All tabs, under the small arrow. The open ones roll by themselves, so that what was closed is always in sight. */
+.all-tabs { width: 332px; padding: 8px; }
+.all-open { max-height: 260px; margin-top: 6px; overflow-y: auto; }
+/* The ring of one at work is smaller than the other signs, and has the color of words as in the list. */
+.all-go > .glyph { margin: 0 1px; color: var(--words); }
+.all-tabs .row > .fades { flex: 1; min-width: 0; text-align: left; }
+.all-head { padding: 10px 10px 4px; font: var(--second); color: var(--words3); }
+.all-when { flex: none; font: var(--second); color: var(--words3); }
+.all-sweep { margin-top: 6px; }

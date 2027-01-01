@@ -1,8 +1,8 @@
 //! What each act changes. All of it happens in one transaction with the act's own id, so it happens once.
 
 use crate::{
-    accounts, copies, decisions, drafts, errands, foreign, goals, health, jobs, memory, own, plans, rooms, routines,
-    servers,
+    accounts, again, bring, copies, decisions, drafts, errands, foreign, goals, health, jobs, memory, own, plans,
+    rooms, routines, servers,
     tools::{self, refuse},
     turn::{self, Order},
     unused, waiting, windows, words,
@@ -56,6 +56,14 @@ pub fn perform(
     there: bool,
     agent_is_here: impl Fn(&str) -> bool,
 ) -> Result<Then> {
+    if let Act::Halt { thing, task, now, with } = act {
+        meant(w, *thing, *task, *now, with)?;
+        if let Some(then) = tools::afar::perform(w, act, &by)? {
+            return Ok(then);
+        }
+        let act = if *now { Act::End { thing: *thing } } else { Act::Stop { thing: *thing } };
+        return perform(w, &act, by, nova, there, agent_is_here);
+    }
     if let Some(then) = tools::afar::perform(w, act, &by)? {
         return Ok(then);
     }
@@ -231,6 +239,16 @@ pub fn perform(
                 w.put_thing(Thing { panels: Some(panels.clone()), ..thing })?;
             }
         }
+        Act::Board { id, board } => {
+            if *id != nova {
+                return refuse(NoCode::Invalid, "Only Nova has this choice.");
+            }
+            let thing = thing_of(w, *id)?;
+            // As with the face: one that was chosen earlier can come later.
+            if thing.board.is_none_or(|old| old.at <= board.at) {
+                w.put_thing(Thing { board: Some(*board), ..thing })?;
+            }
+        }
         Act::Pin { id, pinned } => w.put_thing(Thing { pinned: *pinned, ..thing_of(w, *id)? })?,
         Act::Pick { id, pick } => {
             here(&agent_is_here, pick)?;
@@ -298,6 +316,7 @@ pub fn perform(
                 let all = jobs::with_helpers(w, *id)?;
                 all.iter().try_for_each(|it| tools::owed_no_more(w, *it))?;
                 for it in all.iter().copied() {
+                    again::rests(w, it)?;
                     crate::commands::cancel_for(w, it, "is done")?;
                     decisions::helped(w, it)?;
                     decisions::learn::settles(w, it)?;
@@ -315,6 +334,7 @@ pub fn perform(
             rooms::deleted(w, *id)?;
             plans::deleted(w, *id)?;
             drafts::deleted(w, *id)?;
+            crate::batches::deleted(w, *id)?;
             decisions::copy_waits(w, &Thing { copy: None, ..thing_of(w, *id)? })?;
             // What its helpers said goes with it, and what helpers of theirs did.
             let mut all = vec![*id];
@@ -331,11 +351,7 @@ pub fn perform(
         }
         Act::Seen { id } | Act::Unseen { id } => {
             let mut thing = thing_of(w, *id)?;
-            match (act, &thing.mark) {
-                (Act::Seen { .. }, Mark::Fresh) => thing.mark = Mark::Seen,
-                (Act::Unseen { .. }, Mark::Idle | Mark::Seen) => thing.mark = Mark::Fresh,
-                _ => {}
-            }
+            thing.read(matches!(act, Act::Seen { .. }));
             w.put_thing(thing)?;
         }
         Act::With { id, to } => {
@@ -364,6 +380,7 @@ pub fn perform(
                 errands::answered(w)?;
             }
             if by == Who::Me {
+                again::written(w, *thing)?;
                 health::may_is_known(w, nova)?;
                 tools::typed(w, *item, text)?;
                 if how.uses_draft() {
@@ -424,6 +441,12 @@ pub fn perform(
             if !matches!(said.sent, Sent::Unsure | Sent::NotSent) {
                 return refuse(NoCode::Late, "This message does not need to be sent again.");
             }
+            if again::goes_along(w, item.thing, item.id)? {
+                return refuse(NoCode::Late, "Nova is sending this along already.");
+            }
+            if by == Who::Me {
+                again::written(w, item.thing)?;
+            }
             if let Act::SendAgainWith { pick, .. } = act {
                 here(&agent_is_here, pick)?;
                 let mut thread = thing_of(w, item.thing)?;
@@ -475,6 +498,7 @@ pub fn perform(
                 all.iter().try_for_each(|id| crate::commands::stop(w, *id, true))?;
                 return Ok(Some((*thing, Order::Ends(all))));
             }
+            again::stopped(w, *thing)?;
             turn::nobody_goes_on(w, *thing)?;
             if row.waits || w.turn(*thing)?.is_none() {
                 crate::commands::cancel_for(w, *thing, crate::commands::STOPPED)?;
@@ -537,7 +561,7 @@ pub fn perform(
             crate::commands::stop(w, call.0, true)?;
             return Ok(Some((*thing, Order::StopCall(*call))));
         }
-        Act::Job { thing, .. } => {
+        Act::Job { thing, .. } | Act::KeepJob { thing, .. } => {
             thing_of(w, *thing)?;
         }
         Act::End { thing } => {
@@ -547,6 +571,8 @@ pub fn perform(
             crate::commands::cancel_for(w, *thing, crate::commands::STOPPED)?;
             return Ok(Some((*thing, Order::End)));
         }
+        // It is one of these two by now.
+        Act::Halt { .. } => return refuse(NoCode::Invalid, "Nova does not know what this is to stop."),
         Act::Shorten { thing } => {
             let it = thing_of(w, *thing)?;
             if it.busy() {
@@ -590,6 +616,9 @@ pub fn perform(
                 && by == Who::Me;
             if long || !just_this && !answer.fits(&asked.kind) {
                 return refuse(NoCode::Invalid, "This does not answer the question.");
+            }
+            if asked.wants == nova_model::Wants::Sessions && matches!(answer, Answer::Picked(it) if it[..] == [0]) {
+                bring::some_came(w, ItemId(ask.0))?;
             }
             // Where none for always was offered, it is one for once.
             let answer = match (&asked.kind, answer) {
@@ -710,19 +739,24 @@ pub fn perform(
             if w.memory(it.id)?.is_none() {
                 decisions::both(w, it)?;
                 // One for everything was never gone when only a project had it otherwise.
-                if !w.memories()?.iter().any(|one| one.text == it.text && one.folder == it.folder) {
+                let there = w.memories()?.into_iter().find(|one| one.text == it.text && one.folder == it.folder);
+                decisions::back(w, it, there.as_ref().map_or(it.id, |one| one.id))?;
+                if there.is_none() {
                     decisions::keeps(w, Memory { text: memory::sentence(&it.text)?, ..(**it).clone() })?;
                 }
             }
         }
-        // See `Host::act`, `Host::do_door` and `Host::do_changes`.
+        // See `batches::press`, `Host::act`, `Host::do_door` and `Host::do_changes`.
         Act::Unknown(_)
+        | Act::Batch { .. }
         | Act::Door(_)
         | Act::Changes(_)
         | Act::AddSkill { .. }
         | Act::RemoveSkill { .. }
         | Act::BringSkill { .. }
-        | Act::GoOn { .. } => return refuse(NoCode::Invalid, OLD),
+        | Act::Bring { .. }
+        | Act::GoOn { .. }
+        | Act::StartNow { .. } => return refuse(NoCode::Invalid, OLD),
     }
     Ok(None)
 }
@@ -737,7 +771,7 @@ pub fn fits(w: &Write, thing: ThingId, item: ItemId, text: &str, files: &[String
     if w.item(item)?.is_some() {
         return refuse(NoCode::Clash, "This message is already there.");
     }
-    if let Some(why) = tools::relay::is_over(w, thing)? {
+    if let Some(why) = tools::relay::is_over(w, thing)?.or(bring::only_reads(w, thing)?) {
         return refuse(NoCode::Late, why);
     }
     if text.trim().is_empty() && files.is_empty() {
@@ -954,6 +988,40 @@ pub fn goes_on(w: &mut Write, thing: ThingId) -> Result<()> {
     thing.settled = false;
     thing.touched = w.now;
     w.put_thing(thing)
+}
+
+/// Says no when the work that whoever pressed Stop saw is over.
+fn meant(w: &mut Write, thing: ThingId, task: u32, now: bool, with: &[ItemId]) -> Result<()> {
+    let row = thing_of(w, thing)?;
+    if row.busy() {
+        // One that works elsewhere began with a message, and that computer has not said so yet. What became of those that were
+        // taken back is known only there.
+        let there = row.on.is_some() && (row.task.checked_add(1) == Some(task) || !with.is_empty());
+        let its = row.task == task || there || is_at(w, thing, with)?;
+        return if its { Ok(()) } else { refuse(NoCode::Late, nova_model::HAD_ENDED_GOES_ON) };
+    }
+    // Its turn is over, and a Stop is also for what it waits for.
+    let waits = row.task == task && !now && !(row.commands.is_empty() && crate::commands::left(w, thing)?.is_empty());
+    if waits { Ok(()) } else { refuse(NoCode::Late, nova_model::HAD_ENDED) }
+}
+
+/// Whether the turn that runs here has one of these messages.
+pub fn is_at(w: &Write, thing: ThingId, with: &[ItemId]) -> Result<bool> {
+    let Some(turn) = w.turn(thing)?.filter(|_| !with.is_empty()) else { return Ok(false) };
+    for item in with {
+        if w.item(waiting::now(w, thing, *item)?)?.is_some_and(|it| it.thing == thing && it.run == Some(turn.run)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// What `goes` does here goes on with the same work by itself, so a Stop that was pressed before is for that too.
+pub fn by_itself<T>(w: &mut Write, thing: ThingId, goes: impl FnOnce(&mut Write) -> Result<T>) -> Result<T> {
+    let task = w.thing(thing)?.map(|it| it.task);
+    let out = goes(w)?;
+    w.change_thing(thing, |it| it.task = task.unwrap_or(it.task))?;
+    Ok(out)
 }
 
 fn starting(thing: &mut Thing) {

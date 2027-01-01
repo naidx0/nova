@@ -51,8 +51,10 @@ impl Reach for Pretend {
         let field = Part { field: true, ..part(4, Role::Thing("field"), "Name") };
         let mut all =
             vec![part(0, Role::Group("window"), "Shop"), save, part(2, Role::Thing("button"), "Break"), field];
+        all[2].room = Room { left: left + 60, top: top + 10, right: left + 100, bottom: top + 30 };
         if self.0.shared.board().hidden.contains(&vec![9]) {
-            all.push(part(3, Role::Thing("button"), "Send"));
+            let room = Room { left: left + 60, top: top + 40, right: left + 100, bottom: top + 60 };
+            all.push(Part { room, ..part(3, Role::Thing("button"), "Send") });
         }
         if self.is(After::Gone) {
             all.remove(1);
@@ -92,6 +94,20 @@ impl Reach for Pretend {
 
     fn key(&self, _: Option<&Part>, _: &str) -> Step<()> {
         self.0.say("it is out".into());
+        Ok(())
+    }
+
+    fn held_key(&self, _: Option<&Part>, key: &str, shift: bool) -> Step<()> {
+        let sends = self.0.shared.board().hidden.contains(&vec![9]);
+        let held = format!("held {key}{}", if shift { " and Shift" } else { "" });
+        self.0.say(if sends { "it is out".into() } else { held });
+        Ok(())
+    }
+
+    fn drag(&self, from: (i32, i32), to: (i32, i32), still: &dyn Fn(bool) -> Step<()>) -> Step<()> {
+        still(false)?;
+        let sends = self.0.shared.board().hidden.contains(&vec![9]);
+        self.0.say(if sends { "it is out".into() } else { format!("dragged from {from:?} to {to:?}") });
         Ok(())
     }
 
@@ -182,7 +198,15 @@ fn soon(news: &Receiver<News>) -> String {
 
 #[test]
 fn nothing_goes_out_while_the_three_seconds_run() {
-    let ways = ["press('Send')", "key('Enter')", "menu('File > Send')", "warn('Send it'); key('Tab')"];
+    let ways = [
+        "press('Send')",
+        "key('Enter')",
+        "menu('File > Send')",
+        "warn('Send it'); key('Tab')",
+        "warn('Send it'); drag('Save', 'Break')",
+        "key('Ctrl+Enter')",
+        "drag('Save', 'Send')",
+    ];
     let all = ways.map(|way| {
         std::thread::spawn(move || {
             let (shared, answer, _) = sends(way).0;
@@ -216,6 +240,72 @@ fn stop_and_take_back_end_it_in_the_three_seconds_and_what_is_harmless_does_not_
     shared.note(|b| b.warns = true);
     assert_eq!(soon(&news), "press Delete for what is chosen", "only the last of them");
     assert!(answer.try_recv().is_err());
+}
+
+#[test]
+fn a_key_with_ctrl_or_cmd_is_pressed_and_one_that_ends_or_belongs_to_the_person_is_not() {
+    let said = |key: &str| {
+        let (_, answer, _) = start(&format!("key('{key}')"), LONG);
+        answer.recv_timeout(LONG).expect("an answer")
+    };
+    for (key, does) in [
+        ("Ctrl+S", "held s"),
+        ("Cmd+Shift+z", "held z and Shift"),
+        ("ctrl + 1", "held 1"),
+        ("Ctrl+Home", "held Home"),
+        ("Control+enter", "held Enter"),
+    ] {
+        assert_eq!(said(key).text, does, "{key}");
+    }
+    for (key, why) in [
+        ("Ctrl+Q", "closes or quits"),
+        ("Cmd+Shift+Q", "closes or quits"),
+        ("Cmd+W", "closes or quits"),
+        ("Ctrl+Shift+Escape", "belongs to the system"),
+        ("Cmd+Tab", "belongs to the system"),
+        ("Cmd+Space", "belongs to the system"),
+        ("Alt+F4", "Ctrl or Cmd, and Shift"),
+        ("Win+L", "Ctrl or Cmd, and Shift"),
+        ("Ctrl+Alt+Delete", "Ctrl or Cmd, and Shift"),
+        ("Ctrl+V", "clipboard"),
+        ("Cmd+C", "clipboard"),
+        ("Ctrl+Shift+X", "clipboard"),
+        ("Ctrl+", "cannot be pressed in the background"),
+        ("Ctrl+ab", "cannot be pressed in the background"),
+    ] {
+        let answer = said(key);
+        assert!(answer.end == End::Failed && answer.text.contains(why), "{key}: {}", answer.text);
+        assert!(!answer.text.contains("held"), "{key}");
+    }
+}
+
+/// Without a word on the screen that says so.
+#[test]
+fn a_key_that_sends_or_deletes_in_many_programs_is_said_first() {
+    for (key, says) in
+        [("Ctrl+Enter", "+Enter, which sends or deletes"), ("Cmd+Shift+D", "+Shift+D, which sends or deletes")]
+    {
+        let (shared, answer, news) = start(&format!("pause(0.2); key('{key}')"), LONG);
+        shared.note(|b| b.warns = true);
+        assert!(soon(&news).contains(says), "{key}");
+        assert!(answer.try_recv().is_err());
+    }
+}
+
+#[test]
+fn a_thing_is_dragged_to_another_or_to_a_place_in_the_picture() {
+    let (_, answer, _) = start("drag('Save', 'Break'); picture(); drag('Save', { x: 20, y: 30 })", LONG);
+    let text = answer.recv_timeout(LONG).expect("an answer").text;
+    assert_eq!(text, "dragged from (30, 20) to (80, 20)\ndragged from (30, 20) to (50, 60)");
+    for (program, why) in [
+        ("drag('Save')", "Say what to drag and where to"),
+        ("drag('Save', { x: 1, y: 1 })", "picture() first"),
+        ("drag('Name', 'Save')", "is out of sight"),
+    ] {
+        let (_, answer, _) = start(program, LONG);
+        let text = answer.recv_timeout(LONG).expect("an answer").text;
+        assert!(text.contains(why) && !text.contains("dragged"), "{program}: {text}");
+    }
 }
 
 #[test]

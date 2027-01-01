@@ -15,11 +15,76 @@ pub struct Pick {
     pub effort: Option<String>,
 }
 
+impl Act {
+    /// The session that a press on Stop is for, and whether it is "End now": also as versions before 0.0.12 say it.
+    pub fn halts(&self) -> Option<(ThingId, bool)> {
+        match self {
+            Act::Stop { thing } => Some((*thing, false)),
+            Act::End { thing } => Some((*thing, true)),
+            Act::Halt { thing, now, .. } => Some((*thing, *now)),
+            _ => None,
+        }
+    }
+}
+
+/// For a Stop that comes when the step, the plan or the server that it meant was begun anew.
+pub const BEGAN_SINCE: &str = "This was started again since then, so it goes on.";
+/// For one that comes when the work that it meant is over. The second when something else is at work there by now.
+pub const HAD_ENDED: &str = "It had ended.";
+pub const HAD_ENDED_GOES_ON: &str = "It had ended. What runs there now goes on.";
+
 /// Something to do, once. The host keeps the id with the answer, so a repeat changes nothing.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Do {
     pub id: ActId,
     pub act: Act,
+}
+
+/// So long after the press what ends or begins something still counts. A Stop names no turn: later it would end one that the
+/// person never meant.
+pub const STOP_WAITS: Ms = 30_000;
+
+impl Do {
+    /// Whether it must not go out any more. Its id says when it was pressed, by the clock of this computer.
+    pub fn is_too_late(&self) -> bool {
+        // Not `ActId::new()`: ids never go back, so after the clock was set back each Stop would seem to be old.
+        self.is_too_late_at(uuid::Timestamp::now(uuid::NoContext))
+    }
+
+    fn is_too_late_at(&self, now: uuid::Timestamp) -> bool {
+        (self.act.stops() || self.act.starts())
+            && self.id.0.get_timestamp().is_some_and(|then| {
+                let ((now, b), (then, a)) = (now.to_unix(), then.to_unix());
+                (now as Ms - then as Ms) * 1_000 + (Ms::from(b) - Ms::from(a)) / 1_000_000 >= STOP_WAITS
+            })
+    }
+}
+
+impl Act {
+    /// Ends what runs there when it arrives.
+    pub fn stops(&self) -> bool {
+        let others = matches!(
+            self,
+            Self::StopCall { .. }
+                | Self::Job { on: false, .. }
+                | Self::SendNow { .. }
+                | Self::Plan(DoPlan::Stop { .. })
+                | Self::Batch { does: crate::DoBatch::Stop, .. }
+        );
+        others || self.halts().is_some()
+    }
+
+    /// Somebody or something goes on there when it arrives.
+    pub fn starts(&self) -> bool {
+        matches!(self, Self::StartNow { .. } | Self::GoOn { .. } | Self::Switch { .. } | Self::Job { on: true, .. })
+    }
+}
+
+/// Where another one begins in the place of one that waits. The window makes the id, as for `Make`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartAt {
+    pub new: ThingId,
+    pub on: crate::HostId,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -154,6 +219,29 @@ pub enum Act {
         /// The computer it goes on at. Nothing: the one that keeps its session.
         on: Option<crate::HostId>,
     },
+    /// One press for helpers of one batch, for exactly these. All of it is done in one write, or nothing.
+    Batch {
+        batch: crate::BatchId,
+        things: Vec<ThingId>,
+        does: crate::DoBatch,
+        /// For `Stop`: the work of each of these that whoever pressed it saw, in their order, and what the press takes back. As in
+        /// `Halt`. 0 or none: whatever runs there.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tasks: Vec<u32>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        with: Vec<ItemId>,
+        /// As in `Settle`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<Ms>,
+    },
+    /// A helper that waits until there is room begins at once, before all others. There is no tool for it: only a person
+    /// decides that.
+    StartNow {
+        thing: ThingId,
+        /// Another one begins with the same order on this computer, and this one steps aside. Nothing: it begins itself.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<StartAt>,
+    },
     /// Ends one command that runs, in a turn or behind it, and nothing else. The agent goes on.
     StopCall {
         thing: ThingId,
@@ -164,10 +252,29 @@ pub enum Act {
         thing: ThingId,
         job: JobId,
         on: bool,
+        /// Since when it ran for whoever pressed Stop: `Job::since`. One that began later is another one and goes on. Older
+        /// windows do not say it, and older engines pass over it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<Ms>,
+    },
+    /// What `Job::idle` says of this one was read, and it goes on. It is not said of it again.
+    KeepJob {
+        thing: ThingId,
+        job: JobId,
     },
     /// It was told to stop and does not: its program is ended. The talk stays and can go on.
     End {
         thing: ThingId,
+    },
+    /// `Stop`, or `End` when it is `now`, of the work that whoever pressed it saw: `Thing::task`. When that is over it ends
+    /// nothing, however late it comes. An act of its own, because an older engine would not look at the number.
+    Halt {
+        thing: ThingId,
+        task: u32,
+        now: bool,
+        /// The messages that the same press takes back. One of them can begin in that moment, and then the Stop is for it too.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        with: Vec<ItemId>,
     },
     Answer {
         ask: AskId,
@@ -234,6 +341,18 @@ pub enum Act {
         id: SkillGoneId,
         workspace: WorkspaceId,
     },
+    /// A session that another program began comes over as `id`, which `Get::Sessions` gave. The rest says which one the person
+    /// saw there: when it is another one by now, nothing comes. The original is only read.
+    Bring {
+        id: ThingId,
+        agent: String,
+        session: String,
+        folder: String,
+        size: u64,
+        /// The question of an agent that this answers.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ask: Option<AskId>,
+    },
     Plan(DoPlan),
     Draft(DoDraft),
     /// The agent of this thread makes its memory of the talk shorter now. Only while it rests.
@@ -281,6 +400,11 @@ pub enum Act {
     Panels {
         id: ThingId,
         panels: crate::Sorted,
+    },
+    /// Whether this Nova shows the helpers of each session as a board.
+    Board {
+        id: ThingId,
+        board: crate::Board,
     },
     /// This session is to be named by its agent once more, whoever named it. When that gives none, after its first words.
     NameAnew {
@@ -383,4 +507,27 @@ pub enum NoCode {
     Forbidden,
     Invalid,
     Failed,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// This computer's clock was ahead, one pressed something, and the clock was put right. Ids go on from the highest one
+    /// that there was: by them each Stop from then on was old at once, and the agent worked on.
+    #[test]
+    fn a_stop_counts_its_age_by_the_clock_also_after_that_was_set_back() {
+        let at = |s: u64| uuid::Timestamp::from_unix(uuid::NoContext, s, 0);
+        let id = |s| ActId(uuid::Uuid::new_v7(at(s)));
+        let stop = |s| Do { id: id(s), act: Act::Stop { thing: ThingId::new() } };
+        let pressed = 1_790_000_000;
+        assert!(!stop(pressed).is_too_late_at(at(pressed + 29)));
+        assert!(stop(pressed).is_too_late_at(at(pressed + 30)));
+        assert!(!stop(pressed).is_too_late_at(at(pressed - 3_600)), "it was pressed before the clock was set back");
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        // Other ids of this program are an hour ahead.
+        let _ahead = id(now + 3_600);
+        assert!(!stop(now).is_too_late());
+        assert!(stop(now - 40).is_too_late());
+    }
 }

@@ -1,13 +1,13 @@
-import {Again, cut, happened} from "./again.mjs"
+import {Again, cut, happened, isCut, stands} from "./again.mjs"
 import {unlock} from "./vault.mjs"
 import {database, read} from "./storage.mjs"
 import {devices, paired} from "./computers.mjs"
 import {inherited, remember} from "./home.mjs"
-import {Input, Sentence, invitation, replies} from "./input.mjs"
+import {Input, Sentence, invitation, replies, ways} from "./input.mjs"
 import {draw} from "./draw.mjs"
 import {button, lower, node, sheet} from "./kit.mjs"
 import {computers} from "./list.mjs"
-import {came, closeCopy, fit, loader, placed} from "./talk.mjs"
+import {came, closeCopy, fit, loader, placed, sends} from "./talk.mjs"
 import {people, closeRoom} from "./room.mjs"
 
 const el = id => document.getElementById(id)
@@ -47,11 +47,7 @@ let wake = 0, heard = 0, sent = 0, reading = false
 const leavingRoom = () => current?.leaving || input.waiting?.action === "leave" || input.next?.action === "leave"
 
 // An old frame can already be in the browser's queue when the phone wakes.
-function reach() {
-    if (!online) return "Away"
-    if (heard !== wake && current?.reach === "Here") return "Connecting"
-    return current?.reach
-}
+const reach = () => stands(online, heard === wake, current?.reach)
 
 function resume() {
     if (!worker || failed) return
@@ -104,6 +100,7 @@ function answers() {
     asked = ask
     return own ? ask : undefined
 }
+let way = ways()
 function controls() {
     const answer = answers()
     const busy = failed || changing || adding || !!leaving || input.locked || !!current?.leaving
@@ -123,8 +120,9 @@ function controls() {
     send.ariaLabel = stop ? "Stop" : "Send"
     send.hidden = read
     send.disabled = busy || read || !input.thread || !(stop || words) || (stop && reach() !== "Here")
-    el("steer").hidden = !(ask && (current?.running || input.answering) && words && !answer)
-    el("steer").disabled = busy
+    way = ways(ask && (current?.running || input.answering) && words, answer)
+    el("later").hidden = !way.later
+    el("later").disabled = busy
     el("new").disabled = busy
     sentence.readOnly = busy
     sentence.dataset.saved = routine.saved ? "yes" : "no"
@@ -136,10 +134,26 @@ function controls() {
 function press(action, extra) {
     if (!failed && !changing && !adding && !leaving && !leavingRoom() && input.press(action, extra)) {
         if (action === "leave") main.inert = true
+        if (action === "send") sends()
         el("note").textContent = action === "leave" ? "Leaving room" : ""
         controls()
         return true
     }
+}
+
+/** How long a line may take before the page says what is in its way. */
+const SLOW = 4000
+/** Since when it connects: a clock, and nothing left of it once it took too long. */
+let connects
+function slow(state) {
+    if (state !== "Connecting") {
+        clearTimeout(connects)
+        connects = undefined
+    } else if (connects === undefined) connects = setTimeout(() => {
+        connects = null
+        display(page)
+    }, SLOW)
+    return connects === null
 }
 
 function display(target, copy) {
@@ -151,9 +165,9 @@ function display(target, copy) {
         reading = visible
         sent = wake
     }
-    const state = reach()
-    draw({...current, reach:state, trouble:state === "Away" ? reason() : ""}, page, open, press, choose, copy)
-    people(page === "rows" ? current : null, reach(), press)
+    const state = reach(), trouble = slow(state) || isCut(state) ? reason() : ""
+    draw({...current, reach:state, trouble}, page, open, press, choose, copy)
+    people(page === "rows" ? {...current, trouble} : null, state, press)
     controls()
 }
 
@@ -341,8 +355,8 @@ el("box").onmousedown = event => { if (event.target !== draft) event.preventDefa
 el("back").onclick = () => history.back()
 el("centre").onclick = () => go("control")
 el("new").onclick = () => press("new")
-el("steer").onclick = () => press("steer")
-send.onclick = () => press(...send.ariaLabel === "Stop" ? ["stop"] : ["send", {ask:answers()}])
+el("later").onclick = () => press(way.later)
+send.onclick = () => press(...send.ariaLabel === "Stop" ? ["stop"] : way.send === "send" ? ["send", {ask:answers()}] : [way.send])
 
 // On a phone the keyboard can take away only from what is seen, and the system can push that up as well.
 function keyboard() {
@@ -480,7 +494,7 @@ async function start(selected, kept) {
                     waiting = setTimeout(() => {
                         waiting = null
                         tells()
-                    }, 4000)
+                    }, SLOW)
                 } else if (waiting === null) tells()
                 return
             }

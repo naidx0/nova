@@ -32,7 +32,7 @@ fn when_the_engine_is_gone_every_place_says_that_and_not_that_this_computer_is_a
     s.run(300.0);
     assert!(s.says(".pane.on").contains("Goes out when Nova's engine is back"), "{}", s.says(".pane.on"));
     s.press("#settings");
-    s.press("#list-connected");
+    s.press("#to-connections");
     s.run(300.0);
     assert!(s.text().contains("Its engine is not answering"), "{}", s.text());
     assert!(!s.text().contains("computer is away") && s.text().contains(words::ENGINE_AWAY), "{}", s.text());
@@ -118,14 +118,40 @@ fn a_plan_that_is_used_up_says_the_hour_and_the_way_on_is_as_wide_as_its_words()
     s.until("the way on", |s| !s.all(".goes-on button").is_empty());
     s.run(100.0);
     let way = s.one(".goes-on button");
-    assert!(s.rect(way)[2] < 160.0, "{:?}", s.rect(way));
+    // "Go on tomorrow at 0:25" is the longest of them.
+    assert!(s.rect(way)[2] < 200.0, "{:?}", s.rect(way));
+    // "Go on then" is what one says to somebody who should begin now (#747).
+    assert!(s.says(".goes-on").starts_with("Go on ") && s.says(".goes-on").contains(" at "), "{}", s.says(".goes-on"));
     s.press("#control");
     s.run(300.0);
     let card = s.says(".centre");
     assert!(
-        card.contains("Go on then") && !card.contains("by itself when"),
+        card.contains("Go on ") && !card.contains("Go on then") && !card.contains("by itself"),
         "nothing goes on before it is pressed: {card}"
     );
+}
+
+/// Once that is pressed it says what will happen, in the talk and in the Inbox, and one can still take it back (#747).
+#[test]
+fn a_session_that_goes_on_by_itself_later_says_when_and_can_be_told_not_to() {
+    let mut s = Screen::new();
+    let it = new(&mut s, "say One\nlimit 95", "limit is reached. It opens again");
+    s.until("the way on", |s| s.says(".goes-on").contains(" at "));
+    s.run(400.0);
+    let at = s.each(".goes-on button")[0].strip_prefix("Go on ").map(str::to_owned).unwrap();
+    s.press(".goes-on button");
+    s.until("when it goes on", |s| s.says(".goes-on").contains("It goes on by itself"));
+    s.run(400.0);
+    assert_eq!((s.says(".goes-on-says"), s.says("#goes-not")), (format!("It goes on by itself {at}"), "Do not".into()));
+    s.press("#control");
+    s.run(300.0);
+    let inbox = s.says(".centre");
+    assert!(inbox.contains(&format!("It goes on by itself {at}")), "{inbox}");
+    s.window.nova.act(|d| d.go(View::Thing(it)));
+    s.run(300.0);
+    s.press("#goes-not");
+    s.until("one can choose anew", |s| s.says(".goes-on").contains(&format!("Go on {at}")));
+    assert!(s.all("#goes-not").is_empty());
 }
 
 /// The Inbox has one card for a plan that is used up, and each session that stands still for it has the way on.
@@ -144,7 +170,9 @@ fn a_second_session_at_the_same_limit_can_go_on_too() {
     for it in both {
         s.window.nova.act(|d| d.go(View::Thing(it)));
         s.until("the limit", |s| s.says(".pane.on .row-ended").contains("limit is reached. It opens again"));
-        s.until("the way on", |s| s.each(".pane.on .goes-on button").first().is_some_and(|it| it == "Go on then"));
+        s.until("the way on", |s| {
+            s.each(".pane.on .goes-on button").first().is_some_and(|it| it.starts_with("Go on ") && it.contains(" at "))
+        });
     }
 }
 
@@ -271,7 +299,7 @@ fn words_typed_on_a_disk_without_room_are_there_at_the_next_start() {
 fn the_line_of_files_names_as_many_as_it_has_room_for() {
     let mut s = Screen::new();
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
-    let edits = (0..9).map(|n| format!("edit f{n}.ts one")).collect::<Vec<_>>().join("\n");
+    let edits = (0..9).map(|n| format!("edit f{n}.md one")).collect::<Vec<_>>().join("\n");
     new(&mut s, &format!("{edits}\nsay Done"), "Done");
     s.until("its line", |s| !s.all(".changed").is_empty());
     let seen = |s: &mut Screen, wide: f32| {
@@ -372,7 +400,7 @@ fn pictures_of_what_failed() {
     s.press("#new-tab");
     shot(&mut s, "away-new");
     s.press("#settings");
-    s.press("#list-connected");
+    s.press("#to-connections");
     shot(&mut s, "away-connected");
     s.key(Key::Escape, NONE);
     s.window.nova.act(|d| d.run(Command::Nova));

@@ -113,3 +113,139 @@ fn words_are_found_wherever_they_stand() {
     assert_eq!(find("resume"), (vec![(3, 2, 8)], false), "a letter made of two");
     assert_eq!(find("äpfel"), (vec![(4, 0, 5)], false));
 }
+
+/// A server that says something all day filled the window with a hundred thousand rows, which only the engine needs.
+#[test]
+fn who_follows_the_end_keeps_as_many_rows_as_who_reads_further_up() {
+    let mut screen = Screen::new(SIZE, RunId::new(), 0);
+    let (mut copy, mut seen) = (Copy::new(SIZE, true, uuid::Uuid::nil()), Seen::default());
+    let has = |copy: &Copy| {
+        let now = copy.now.as_ref().unwrap();
+        (now.first..now.top).filter(|n| copy.row(*n).is_some()).count()
+    };
+    for n in 0..5_000 {
+        screen.take(format!("GET /orders/{n} 200\r\nand it took {n} ms\r\n").as_bytes());
+        copy.hear(TerminalDown::Frame(Box::new(screen.frame(&mut seen).unwrap())));
+        copy.trim(copy.now.as_ref().unwrap().top);
+    }
+    assert!((5_000..=6_000).contains(&has(&copy)), "{}", has(&copy));
+    assert_eq!(shown(&copy), rows(&mut screen));
+    // Whoever goes up asks for what went.
+    assert!(copy.row(100).is_none());
+    let Some(TerminalUp::Past { from, count }) = copy.want(100..106) else { panic!("nothing is asked") };
+    let era = copy.now.as_ref().unwrap().era;
+    copy.hear(TerminalDown::Past { asked: from, era, rows: screen.past(from, count as usize) });
+    assert_eq!(copy.row(100).unwrap().row.text, "GET /orders/50 200".into());
+
+    // Nobody looks at it: what they come back to stays, and that is all.
+    let top = copy.now.as_ref().unwrap().top;
+    copy.rests(100);
+    assert_eq!(
+        (has(&copy), copy.row(100).is_some(), copy.row(105).is_some()),
+        (7, true, true),
+        "six rows and the one that is half in sight"
+    );
+    assert_eq!(shown(&copy), rows(&mut screen));
+    copy.rests(top);
+    assert_eq!(has(&copy), 0);
+    assert_eq!(shown(&copy), rows(&mut screen));
+}
+
+const S: i64 = 1_000;
+
+fn types(ups: Vec<TerminalUp>) -> String {
+    let all = ups.into_iter().filter_map(|up| if let TerminalUp::Type { bytes, .. } = up { Some(bytes) } else { None });
+    String::from_utf8(all.flatten().collect()).unwrap()
+}
+
+/// A window with a shell in it, at this second.
+fn open(at: i64, far: bool) -> (Copy, Screen) {
+    let mut copy = Copy::new(SIZE, true, uuid::Uuid::now_v7());
+    copy.time(at, far);
+    let mut screen = Screen::new(SIZE, RunId::new(), 0);
+    copy.hear(whole_screen(&mut screen));
+    (copy, screen)
+}
+
+fn whole_screen(screen: &mut Screen) -> TerminalDown {
+    TerminalDown::Frame(Box::new(screen.frame(&mut Seen::default()).unwrap()))
+}
+
+/// The line is there again at this second, and says the whole screen.
+fn back(copy: &mut Copy, screen: &mut Screen, at: i64) -> String {
+    copy.time(at, true);
+    copy.returns();
+    copy.open();
+    types(copy.hear(whole_screen(screen)))
+}
+
+#[test]
+fn what_one_types_into_a_terminal_goes_there_while_its_line_stands() {
+    let (mut copy, mut screen) = open(0, true);
+    assert_eq!(types(copy.types(b"a")), "a");
+    copy.breaks(0);
+    assert_eq!(types(copy.types(b"b\r")), "", "it waits for the line");
+    assert_eq!((back(&mut copy, &mut screen, 4 * S).as_str(), copy.lost()), ("ab\r", false));
+
+    // Typed right after the break, and when it lasted already.
+    for at in [1, 3_600 * S - 1] {
+        let (mut copy, mut screen) = open(0, true);
+        copy.breaks(0);
+        copy.time(at, true);
+        assert_eq!(types(copy.types(&b"late\r".repeat(2_000))), "");
+        copy.time(6 * S.max(at), true);
+        assert!(copy.lost(), "it says so while the line is away");
+        assert_eq!((back(&mut copy, &mut screen, 7 * S.max(at)).as_str(), copy.lost()), ("", true));
+        let TerminalUp::Type { at: 0, .. } = &copy.types(b"new")[0] else { panic!("both count from nothing") };
+        assert!(!copy.lost());
+    }
+}
+
+/// The tab was hidden when the line came back, and is shown an hour later.
+#[test]
+fn nothing_waits_in_a_terminal_that_nobody_shows() {
+    let (mut copy, mut screen) = open(0, true);
+    copy.breaks(0);
+    copy.types(b"late\r");
+    copy.time(S, true);
+    copy.returns();
+    copy.time(3_600 * S, true);
+    copy.open();
+    assert_eq!((types(copy.hear(whole_screen(&mut screen))).as_str(), copy.lost()), ("", true));
+}
+
+/// Nobody knows yet that the line is dead: what comes after the first few seconds is not taken.
+#[test]
+fn a_line_that_answers_nothing_takes_nothing_more() {
+    let (mut copy, _) = open(0, true);
+    let run = copy.now.as_ref().unwrap().run;
+    assert_eq!(types(copy.types(b"a")), "a");
+    copy.time(4 * S, true);
+    assert_eq!(types(copy.types(b"b")), "b");
+    copy.hear(TerminalDown::Typed { run, at: 1 });
+    copy.time(8 * S, true);
+    assert_eq!((types(copy.types(b"c")).as_str(), copy.lost()), ("c", false), "it goes on");
+    copy.time(10 * S, true);
+    assert_eq!((types(copy.types(b"d")).as_str(), copy.lost()), ("", true));
+    copy.hear(TerminalDown::Typed { run, at: 3 });
+    assert_eq!((types(copy.types(b"e")).as_str(), copy.lost()), ("e", false));
+    // The engine of this computer can be busy, and its line stands.
+    let (mut copy, _) = open(0, false);
+    copy.types(b"a");
+    copy.time(60 * S, false);
+    assert_eq!((types(copy.types(b"b")).as_str(), copy.lost()), ("b", false));
+}
+
+/// Only the answer was lost: then it did go there.
+#[test]
+fn what_arrived_before_the_break_is_not_called_lost() {
+    let (mut copy, mut screen) = open(0, true);
+    let run = copy.now.as_ref().unwrap().run;
+    copy.types(b"ls\r");
+    copy.breaks(0);
+    copy.time(9 * S, true);
+    copy.returns();
+    assert!(copy.lost() && matches!(copy.open(), TerminalUp::Open { pen: Some(_), .. }));
+    copy.hear(TerminalDown::Typed { run, at: 3 });
+    assert_eq!((types(copy.hear(whole_screen(&mut screen))).as_str(), copy.lost()), ("", false));
+}

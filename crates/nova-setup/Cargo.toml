@@ -60,3 +60,9 @@ test = false
 name = "little-nova"
 path = "tests/little/little.rs"
 test = false
+
+# The same with an engine that answers, waits for work and makes room.
+[[bin]]
+name = "little-engine"
+path = "tests/little/engine.rs"
+test = false

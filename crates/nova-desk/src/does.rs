@@ -19,6 +19,8 @@ pub enum Doable {
     Go(Where),
     /// A new issue where Nova is made.
     Broke,
+    /// What of Nova takes how much memory, in a file.
+    Weighs,
     /// Which version this is, and whether there is a newer one.
     Updates,
 }
@@ -50,9 +52,14 @@ pub struct CanDo {
 /// The name of `Doable::Broke`, in the search and in the settings.
 pub const BROKE: &str = "Tell us what broke on GitHub";
 
+/// The name of `Doable::Weighs`.
+const WEIGHS: &str = "What Nova keeps in memory";
+
 /// They say nothing about what is meant.
-const QUIET: [&str; 14] =
-    ["a", "an", "the", "my", "to", "in", "on", "of", "for", "with", "how", "change", "set", "please"];
+const QUIET: [&str; 18] = [
+    "a", "an", "the", "my", "to", "in", "on", "of", "for", "with", "how", "change", "set", "please", "where", "are",
+    "is", "i",
+];
 
 /// Settings of which a choice is found by its own name. What agents may do is not among them: one Enter must not change that.
 const TAKEN: [&str; 2] = ["frame", crate::settings::SEARCH];
@@ -68,8 +75,15 @@ const PLACES: &[(Where, &str, &str)] = &[
     (Where::Routines, "Routines", "schedule scheduled automations automation cron repeat every daily weekly reminder"),
     (Where::Keys, "Keys", "shortcuts keyboard hotkeys keybindings"),
     #[cfg(target_os = "macos")]
-    (Where::Mac, "This Mac", "permissions privacy screen recording accessibility microphone"),
+    (Where::Mac, "Computers", "this mac permissions privacy screen recording accessibility microphone"),
 ];
+
+/// Without those that say nothing, unless there are no others.
+pub fn telling(low: &str) -> Vec<&str> {
+    let said = || low.split_whitespace();
+    let some: Vec<_> = said().filter(|it| !QUIET.contains(it)).collect();
+    if some.is_empty() { said().collect() } else { some }
+}
 
 const OF_A_SESSION: &[(Where, &str, &str)] = &[
     (Where::Changes, "Changes", "diff review files edited git commit push"),
@@ -100,26 +114,30 @@ fn others(command: Command) -> &'static str {
 
 fn also(setting: &str) -> &'static str {
     match setting {
-        "size" => "font text zoom bigger larger smaller scale letters",
-        "frame" => "look frame dark darker black ultra light lighter theme appearance colour color mode background",
+        "size" => "fonts text zoom bigger larger smaller scale letters",
+        "frame" => {
+            "look frame dark darker black ultra light lighter night theme appearance colour color mode background"
+        }
         "lines" => "compact density rows sidebar",
         "slim" => "sidebar narrow collapse",
-        "number" => "badge dock notifications count",
-        "names" => "title rename",
+        "number" => "badge dock notifications count unread",
+        "names" => "names title rename",
         "agents-pages" => "browser headless",
         "agents-open" => "browser drawings files side pane automatically",
         "agents-use" => "browser chrome playwright web",
         "bookmarks-bar" => "bookmarks favorites favourites bar",
-        "sign-ins" => "login logins signed websites sites browser cookies",
+        "sign-ins" => "login logins password passwords account signed sign ins websites sites browser cookies",
+        "brings" => "login logins password passwords sign ins cookies chrome edge",
         "visits" => "visited visits pages websites sites browser",
-        "search-with" => "google duckduckgo bing engine",
+        "search-with" => "google duckduckgo bing engine default",
         "begins-with" => "default agent model models startup claude codex antigravity grok omp devin",
         "agents-may" => "permissions permission approve allow rights ask asking bypass auto mode",
         "renews" => "update updates upgrade",
-        "calls" | "calls-for-all" => "notifications notify alerts sound",
-        "help-words" => "autocomplete completion suggestions",
-        "help-slips" => "spelling autocorrect typos correct",
-        "help-next" => "suggestions suggest predict prompt",
+        "calls" | "calls-for-all" => "notifications notify alerts sounds mute silent quiet disturb banner",
+        "help-words" => "while you write autocomplete completion suggestions",
+        "help-slips" => "while you write spelling autocorrect typos correct",
+        "help-next" => "while you write suggestions suggest predict prompt",
+        "help-learns" => "while learned so far forget habits",
         _ => "",
     }
 }
@@ -144,8 +162,7 @@ impl Desk {
     pub fn can_do(&self, words: &str) -> Vec<CanDo> {
         let low = words.to_lowercase();
         let said: Vec<_> = low.split_whitespace().collect();
-        let telling: Vec<_> = said.iter().copied().filter(|it| !QUIET.contains(it)).collect();
-        let parts = if telling.is_empty() { said.clone() } else { telling };
+        let parts = telling(&low);
         if parts.is_empty() {
             return vec![];
         }
@@ -207,6 +224,7 @@ impl Desk {
                     |fit| (fit, CanDo { does: Doable::Broke, name: BROKE.into(), end: String::new(), is_key: false });
                 fit.map(can)
             })
+            .chain(plain(Doable::Weighs, WEIGHS, "ram size large heavy slow what takes uses much"))
             .chain(plain(Doable::Updates, "Updates of Nova", "version newest check release changelog what is new"))
             .chain(plain(Doable::Terminal, "New terminal", "shell console command open"))
             .chain(
@@ -220,6 +238,20 @@ impl Desk {
             .collect();
         all.sort_by_key(|it| it.0);
         all.into_iter().map(|it| it.1).collect()
+    }
+
+    /// The settings that these words fit, each once, with those first that Find would show first.
+    pub fn settings_for(&self, words: &str) -> Vec<Setting> {
+        let mut all = self.settings();
+        let mut found = vec![];
+        for it in self.can_do(words) {
+            if let Doable::Set(key) | Doable::Take(key, _) = it.does
+                && let Some(at) = all.iter().position(|it| it.key == key)
+            {
+                found.push(all.remove(at));
+            }
+        }
+        found
     }
 
     /// What Find takes with one press.

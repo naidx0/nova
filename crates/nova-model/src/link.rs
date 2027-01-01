@@ -1,11 +1,12 @@
 use crate::rooms::Room;
 use crate::terminal::{Does, TerminalDown, TerminalUp};
 use crate::{
-    ActId, Decision, Do, Draft, DraftId, Errand, ErrandId, Host, HostId, Item, ItemId, Job, Lent, Memory, MemoryId, Ms,
-    No, Outcome, PageAnswer, PageAsk, Pick, PieceId, PlanId, Rev, Routine, RoutineId, Rule, RuleId, Running, Sent,
-    Server, ServerId, SiteMay, StartId, Thing, ThingId, Use, WindowAsk, Workspace, WorkspaceId, Yours,
+    ActId, Another, Batch, Decision, Do, Draft, DraftId, Errand, ErrandId, Host, HostId, HowNew, Item, ItemId, Job,
+    Lent, Memory, MemoryId, Ms, No, Outcome, PageAnswer, PageAsk, Pick, PieceId, PlanId, Rev, Routine, RoutineId, Rule,
+    RuleId, Running, Sent, Server, ServerId, SiteMay, StartId, Thing, ThingId, Use, Weight, WindowAsk, Workspace,
+    WorkspaceId, Yours,
     changes::{AskChanges, GotChanges},
-    health::{Device, Health, Load, Logged, Pace, Part, Spending, Takes, Used},
+    health::{Device, Health, Held, Load, Logged, Pace, Part, Spending, Takes, Used},
     plans::Plan,
     servers::{AskServer, DirectTool, Visit},
     tools::{DoHere, SetHere, Shape},
@@ -16,8 +17,15 @@ use uuid::Uuid;
 
 /// The local notice when there is no reply. The host can send its own reason for closing instead.
 pub const AWAY: &str = "Nova's engine is not answering. What you send waits here until it is back.";
+/// Said only by the link in this program: the line broke, and nobody knows yet whether the computer there is away.
+pub const COMING: &str = "Connecting";
+/// The line broke after something that is said only once. See `Get::is_once`.
+pub const BROKE: &str = "The line broke. Nobody knows whether it went.";
 /// It answers, and this computer may not use it, or no longer.
 pub const NO_ENTRY: &str = "The other computer did not let you in. Ask for a new code.";
+/// It answers, and speaks another `PROTOCOL`. Every version says it with these words, so that a window knows what it is.
+pub const STRANGE: &str = "This window and Nova's engine are not the same version. The engine changes when nothing runs in it. If \
+                           it does not, close Nova everywhere and open it again.";
 /// For whoever comes to a room with a key that opens nothing any more, or never did.
 pub const CLOSED: &str = "This room is not open to you. Ask its owner for a new invitation.";
 
@@ -88,6 +96,8 @@ pub enum Up {
     Uses(Uses),
     /// The pages of `Pages` that sleep here, and nothing would be lost if they closed. Each time all of them.
     Rests(Vec<ThingId>),
+    /// How far this computer is on its way to the newest Nova, from the window that heard `ComesNewest`.
+    Newest(HowNew),
 }
 
 /// So that nothing goes away by itself that somebody used a moment ago.
@@ -208,6 +218,8 @@ impl Since {
 
 /// How the small window over other programs calls itself in `Up::Hello`. It has no pages, and what is set there is set nowhere else.
 pub const SMALL: &str = "over";
+/// So does the page of Nova on a phone.
+pub const TAB: &str = "tab";
 /// So do the commands that are typed in a terminal, and are no window.
 pub const COMMANDS: [&str; 2] = ["nova status", "nova door"];
 
@@ -222,6 +234,12 @@ pub enum Down {
         /// The one main agent of this host: a thread like others, but in no list, and it always stays.
         nova: ThingId,
     },
+    /// What its clock says now, to who watches the list, so that all windows put what happened on several computers into one
+    /// order. An older window passes over this, and an older engine does not say it.
+    Clock(Ms),
+    /// The person wants the newest Nova on this computer, and said so at another one of theirs. The window that is open here
+    /// gets it and changes over, and says how far it is with `Up::Newest`. An older window passes over this.
+    ComesNewest,
     /// `rev` covers everything up to it: ask from there after a break. An answer in several parts has it only in the last;
     /// the others repeat the one that was asked from. `anew`: this is the beginning of all that there
     /// is, and rows that the window had before are void.
@@ -282,6 +300,7 @@ pub enum Down {
     Page(PageAsk),
     /// The same for a window that is lent here.
     Window(WindowAsk),
+    Another(Another),
     /// Nova does something in this window for the person.
     Here(DoHere),
     SetHere(SetHere),
@@ -289,6 +308,8 @@ pub enum Down {
     Again {
         page: ThingId,
     },
+    /// Another computer of the person wants the passwords that are saved here. Only to the windows of this computer.
+    Passwords(crate::passwords::PasswordsAsk),
     /// The person wants to see this window, which is lent here. Only that: nobody works in it. Answered with `Up::Paged`.
     ShowLent {
         id: Uuid,
@@ -348,6 +369,7 @@ pub enum Row {
     Server(Server),
     Plan(Plan),
     Draft(Draft),
+    Batch(Batch),
     Gone(Gone),
     /// Made by a later version. It is shown as one line that says so, and kept as it is.
     #[serde(untagged)]
@@ -388,7 +410,7 @@ macro_rules! in_row {
 
 in_row! {
     Workspace "workspace" Thing "thing" Decision "decision" Memory "memory" Rule "rule" Room "room" Routine "routine"
-    Errand "errand" Server "server" Plan "plan" Draft "draft"
+    Errand "errand" Server "server" Plan "plan" Draft "draft" Batch "batch"
 }
 
 impl Row {
@@ -428,6 +450,13 @@ pub enum Gone {
     Server(ServerId),
     Plan(PlanId),
     Draft(DraftId),
+}
+
+impl Get {
+    /// The person did it now, and not hours later. After a break the link does not ask it again: it answers with `BROKE`.
+    pub fn is_once(&self) -> bool {
+        matches!(self, Self::Inbox(crate::brain::AskBrain::Letter(crate::wrote::DoLetter::Send { .. })))
+    }
 }
 
 /// Something to know. It changes nothing, except `Use`, which has an id of its own so that it counts once.
@@ -480,14 +509,21 @@ pub enum Get {
     },
     /// The skills this computer found for the project.
     Skills(WorkspaceId),
+    /// What other programs on this computer wrote down. Only a press asks for it, and only in a window of this computer.
+    Sessions,
     /// Which of them the person can take away, and which were. Git is asked for it, so it comes by itself.
     SkillWays(WorkspaceId),
+    /// Those that lie only where one agent keeps its own, looked for now. What is named here comes to all agents first.
+    /// Only for the owner.
+    OwnSkills(Vec<String>),
     /// What is used of the plans, asked now and not after a turn. Only for the owner.
     Plans,
     /// How fast each model was here lately. Only for the owner.
     Paces,
     /// What runs on this computer and is no job of a session, looked for now. Only for the owner.
     Running,
+    /// How much each job of a session holds now. Only for the owner.
+    Holds,
     /// What the turns since then used. Only for the owner.
     Spent {
         since: Ms,
@@ -502,6 +538,8 @@ pub enum Get {
         #[serde(default)]
         disk: bool,
     },
+    /// What this engine holds in memory, by owner. It goes through all of it. Only for the owner.
+    Held,
     /// What agents made for the person. Only for the owner.
     Library,
     /// Of that what holds these words, the newest first. Only for the owner.
@@ -561,12 +599,23 @@ pub enum Get {
         thing: ThingId,
         item: ItemId,
     },
+    /// The picture that an answer in `thing` names, for its place in a window or on a phone of the person: with no more than
+    /// so many `dots`, wide and high, all of it at once and never more than 512 KB. `name` and where it may lie are as in
+    /// `File`, and the answer is one. One without a piece is a picture that cannot be made small there: whoever asks takes it
+    /// as a `File`. What is no picture by its first bytes is a no that is `Failed`. Only for the owner.
+    Picture {
+        thing: ThingId,
+        name: String,
+        dots: [u32; 2],
+    },
     /// The person lets this computer use the one they sit at: with this link and these digits it pairs, as if they had been
     /// typed here. Only for the owner.
     Join {
         link: String,
         digits: String,
     },
+    /// Whether this computer has any internet, looked at now, in ten seconds at most. Only for the owner.
+    Online,
     /// The last lines that this running command has printed, as soon as they are others than `had`, but not at once: the
     /// window asks again with what it was given. 0: it has none yet. Only for the owner.
     Prints {
@@ -591,6 +640,9 @@ pub enum Get {
         id: Uuid,
         command: String,
     },
+    /// Saved passwords of another computer of the person, and the answer to who asks for those of this one. Only for a
+    /// window of this computer.
+    Passwords(crate::passwords::AskPasswords),
     /// Where the work of this helper can go on, this computer first. The others are asked for it, and that takes a moment.
     /// Only for the owner.
     Places(ThingId),
@@ -600,6 +652,8 @@ pub enum Get {
         thing: ThingId,
         what: InFront,
     },
+    /// What another computer of the person has and this one lacks. Only for a window of this computer.
+    Carry(crate::carry::AskCarry),
     /// Of a later version. It is refused, and says that this host needs an update.
     #[serde(untagged)]
     Unknown(Value),
@@ -683,6 +737,7 @@ pub enum Got {
     Shown(Option<String>),
     File(FilePiece),
     Joined,
+    Online(bool),
     Older {
         items: Vec<Item>,
         older: bool,
@@ -701,20 +756,27 @@ pub enum Got {
     /// In the order they stood in.
     Added(Vec<ServerId>),
     Plugins(Vec<crate::servers::Plugin>),
+    Carry(crate::carry::GotCarry),
+    Passwords(crate::passwords::GotPasswords),
+    ServerUses(crate::ServerUses),
     Visit(Visit),
     Shared(String),
     /// Never more than 20,000.
     Names(crate::files::Files),
     Slashes(Vec<Slash>),
     Skills(Vec<crate::Skill>),
+    Sessions(crate::Sessions),
     SkillWays(crate::SkillWays),
+    OwnSkills(crate::OwnSkills),
     SkillLinks(Vec<crate::SkillLink>),
     Plans(Vec<Used>),
     Paces(Vec<Pace>),
     Running(Vec<Running>),
+    Holds(Vec<Weight>),
     Spent(Vec<Spending>),
     Logged(Logged),
     Takes(Vec<Takes>),
+    Held(Held),
     /// The newest first.
     Library(Vec<Piece>),
     Given(crate::Given),
@@ -932,12 +994,21 @@ pub struct AgentInfo {
     /// Its program has a way to say whether somebody is signed in.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub says_who: bool,
+    /// The program has offered usable models without confirming a sign-in.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub works_without_sign_in: bool,
+    /// The program answered, but it could not offer any of its models. A sign-in alone cannot fix that.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub catalog_failed: bool,
     /// The program's own command to sign in. Empty: nobody knows one.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sign_in: String,
     /// All else here is of the one that is in use. Nothing: it can have only one sign-in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accounts: Option<crate::Accounts>,
+    /// Who goes on by itself each time its plan is used up, as the person chose it. Nothing: nobody.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub then: Option<Pick>,
     /// Since when it has the version that it has, where Nova saw it change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub renewed: Option<Ms>,
@@ -985,6 +1056,9 @@ impl Listed {
 #[serde(default)]
 pub struct Renewal {
     pub agent: String,
+    /// A talk opened after a refusal. Ask again, since that need not mean anybody signed in.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub check_sign_in: bool,
     pub version: String,
     /// Empty: as before.
     pub models: Vec<ModelInfo>,
@@ -1065,6 +1139,23 @@ impl ModelInfo {
         })?;
         let effort = effort.map(|effort| it.nearest(effort));
         Some(crate::Pick { model: Some(it.id.clone()), effort, ..pick })
+    }
+
+    /// A choice can carry over to another model only if that model offers a matching effort. While nobody knows the list, it does.
+    pub fn inherited_effort(all: &[Self], parent: &crate::Pick, next: &crate::Pick) -> Option<String> {
+        let effort = parent.effort.clone()?;
+        if parent.model == next.model || all.is_empty() {
+            return Some(effort);
+        }
+        let named = |id: &String| all.iter().find(|it| &it.id == id);
+        let id = next.model.as_ref()?;
+        let it = named(id).or_else(|| all.iter().find(|it| it.is.as_ref() == Some(id)))?;
+        let from = parent.model.as_ref().and_then(named).and_then(|m| m.is.as_ref()).or(parent.model.as_ref());
+        if from == Some(it.is.as_ref().unwrap_or(&it.id)) {
+            return Some(effort);
+        }
+        let near = it.nearest(effort);
+        it.efforts.contains(&near).then_some(near)
     }
 
     fn nearest(&self, effort: String) -> String {

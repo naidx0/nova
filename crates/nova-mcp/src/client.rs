@@ -1,9 +1,9 @@
 //! Nova as the one who uses a server: a program that it starts, or an address that it calls. The words of the protocol
-//! are at modelcontextprotocol.io, version 2025-11-25.
+//! are at modelcontextprotocol.io, versions 2025-11-25 and, for programs, 2026-07-28.
 
 mod slack;
 
-use crate::{KNOWN, PROTOCOL};
+use crate::{KNOWN, NEWEST, PROTOCOL};
 use nova_agents::process::{Process, find};
 use nova_model::servers::{Access, NO_PROGRAM, Patience, Reach, Ready, WANTS_KEY};
 use reqwest::{StatusCode, header::CONTENT_TYPE};
@@ -60,9 +60,28 @@ type Answer = Result<Value, Fault>;
 /// The engine trades a refused grant for a fresh one.
 pub type Renew = Arc<dyn Fn(uuid::Uuid) -> Pin<Box<dyn Future<Output = Result<Access, String>> + Send>> + Send + Sync>;
 
+/// The two ways to begin: the newest one, and that of all before.
+const DISCOVER: &str = "server/discover";
+const HELLO: &str = "initialize";
+
+fn me() -> Value {
+    json!({"name": "nova", "title": "Nova", "version": env!("CARGO_PKG_VERSION")})
+}
+
 pub(crate) fn hello() -> Value {
-    let me = json!({"name": "nova", "title": "Nova", "version": env!("CARGO_PKG_VERSION")});
-    json!({"protocolVersion": PROTOCOL, "capabilities": {"roots": {}}, "clientInfo": me})
+    json!({"protocolVersion": PROTOCOL, "capabilities": {"roots": {}}, "clientInfo": me()})
+}
+
+/// Whether this tool works in something that stays open between two calls: a page, or a sign-in. The newest version of MCP has no
+/// word for that, so its name says it, and what it is for.
+fn remembers(tool: &Value) -> bool {
+    const OPEN: [&str; 7] = ["browser", "navigate", "tab", "tabs", "click", "session", "sessions"];
+    let has = |words: &str, all: &[&str]| {
+        let words = words.to_lowercase();
+        words.split(|c: char| !c.is_alphanumeric()).any(|word| all.contains(&word))
+    };
+    let [name, about] = ["name", "description"].map(|it| tool[it].as_str().unwrap_or_default());
+    has(name, &OPEN) || has(about, &["browser", "session"])
 }
 
 /// A tool that says nothing about changing things must wait for the person.
@@ -78,6 +97,10 @@ pub struct Client {
     // Hide every setting in complaints. In successful answers hide only private ones.
     values: Vec<(String, bool)>,
     ended: watch::Sender<bool>,
+    /// It speaks the newest version, in which nothing said holds from one call to the next.
+    newest: bool,
+    /// How often a mailbox said by itself that something is new there. It closes when its program ends.
+    news: watch::Receiver<u64>,
     /// Whole, as it told them.
     pub tools: Vec<Value>,
 }
@@ -123,23 +146,39 @@ fn only_installer_commands_get_longer_without_progress() {
 impl Client {
     /// Starts it, says hello and asks for its tools.
     pub async fn open(ready: &Ready) -> Result<Self, String> {
-        Self::opening(ready, None).await.map_err(Fault::words)
-    }
-
-    pub async fn opening(ready: &Ready, renew: Option<Renew>) -> Result<Self, Fault> {
-        Self::opening_with(ready, renew, None).await
+        Self::opening(ready, None, None, None).await.map_err(Fault::words)
     }
 
     /// Allow up to five start intervals for installers or a program that keeps printing progress.
-    pub async fn opening_with(
+    ///
+    /// `alone`: what `alone` said of this server before, if it ever spoke.
+    pub async fn opening(
+        ready: &Ready,
+        old: Option<bool>,
+        renew: Option<Renew>,
+        on_loading: Option<Arc<dyn Fn(Duration) + Send + Sync>>,
+    ) -> Result<Self, Fault> {
+        let both = matches!(ready.reach, Reach::Program { .. }) && old != Some(true);
+        match Self::begin(ready, renew.clone(), on_loading.clone(), both).await {
+            // Some old ones end when their first word is another than hello. That one gets the hello alone, also where a newer
+            // one was before.
+            Err(Fault::Lost(_)) if both => Self::begin(ready, renew, on_loading, false).await,
+            came => came,
+        }
+    }
+
+    /// `both`: it is asked in both ways at once which version it speaks.
+    async fn begin(
         ready: &Ready,
         renew: Option<Renew>,
         on_loading: Option<Arc<dyn Fn(Duration) + Send + Sync>>,
+        both: bool,
     ) -> Result<Self, Fault> {
         let start = Duration::from_millis(ready.patience.start);
         let cap = start * 5;
         let mut said = None;
         let mut loaded = false;
+        let (new, news) = watch::channel(0);
         let to = match &ready.reach {
             Reach::Program { command, args } => {
                 let program = find(Path::new(command)).ok_or(NO_PROGRAM.join(command))?;
@@ -150,7 +189,7 @@ impl Client {
                     said = Some(process.said.clone());
                 }
                 let (tell, told) = mpsc::unbounded_channel();
-                tokio::spawn(work(process, told, ready.folder.clone()));
+                tokio::spawn(work(process, told, ready.folder.clone(), new));
                 To::Program(tell)
             }
             Reach::Address(url) => To::Address(Box::new(Address::new(url, ready, renew)?)),
@@ -162,7 +201,7 @@ impl Client {
         let mut values: Vec<_> = private.chain(settings).filter(|(s, _)| s.len() > 3).collect();
         values.sort_by_key(|(s, _)| std::cmp::Reverse(s.len()));
         let ended = watch::Sender::new(false);
-        let mut me = Self { to, next: AtomicU64::new(1), patience, values, ended, tools: vec![] };
+        let mut me = Self { to, next: AtomicU64::new(1), patience, values, ended, news, newest: false, tools: vec![] };
         let began = Instant::now();
         let mut deadline = began + if loaded { cap } else { start };
         let mut last_told = began;
@@ -170,7 +209,7 @@ impl Client {
             tell(cap);
         }
         let tools = {
-            let hello = me.hello(cap);
+            let hello = me.hello(cap, both);
             tokio::pin!(hello);
             loop {
                 tokio::select! {
@@ -209,8 +248,39 @@ impl Client {
         Ok(me)
     }
 
-    async fn hello(&mut self, silent: Duration) -> Result<Vec<Value>, Fault> {
-        let said = self.ask_with("initialize", hello(), silent).await?;
+    async fn hello(&mut self, silent: Duration, both: bool) -> Result<Vec<Value>, Fault> {
+        let old = self.ask_with(HELLO, hello(), silent);
+        let said = if both {
+            // `server/discover` goes out first, and that is not to be turned round: those that speak both go by the first word
+            // they hear, and after a hello all of them are old. The first yes counts, so nobody waits for one that says
+            // nothing to what it does not know.
+            let new = self.ask_with(DISCOVER, json!({}), silent);
+            let knows = |came: Answer| {
+                let all = came.ok()?;
+                all["supportedVersions"].as_array()?.iter().any(|it| it == NEWEST).then_some(())
+            };
+            tokio::pin!(old, new);
+            tokio::select! {
+                biased;
+                came = &mut new => match knows(came) {
+                    Some(()) => None,
+                    None => Some(old.await?),
+                },
+                came = &mut old => match came {
+                    Ok(said) => Some(said),
+                    Err(why) => match knows(new.await) {
+                        Some(()) => None,
+                        None => return Err(why),
+                    },
+                },
+            }
+        } else {
+            Some(old.await?)
+        };
+        let Some(said) = said else {
+            self.newest = true;
+            return self.list(silent).await;
+        };
         let version = said["protocolVersion"].as_str().unwrap_or_default();
         if !KNOWN.contains(&version) {
             return Err(Fault::Says("It speaks a version of MCP that Nova does not know.".into()));
@@ -251,6 +321,14 @@ impl Client {
         let mut line = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
         // With it a server can say that it is still at it.
         line["params"]["_meta"] = json!({"progressToken": id});
+        if self.newest || method == DISCOVER {
+            // Nothing holds from one line to the next, so each says it all.
+            for (name, value) in
+                [("protocolVersion", NEWEST.into()), ("clientInfo", me()), ("clientCapabilities", json!({}))]
+            {
+                line["params"]["_meta"][format!("io.modelcontextprotocol/{name}")] = value;
+            }
+        }
         let mut ended = self.ended.subscribe();
         let answer = tokio::select! {
             answer = self.answer(id, line, silent) => answer,
@@ -261,6 +339,9 @@ impl Client {
             Fault::Says(words) => Fault::Says(self.hide(words)),
             Fault::Lost(words) => Fault::Lost(self.hide(words)),
         })?;
+        if self.newest && !matches!(answer["resultType"].as_str(), None | Some("complete")) {
+            return Err(Fault::Says("It asks for something that Nova does not give.".into()));
+        }
         // The protocol version and next page cursor stay between us and the service.
         let error = answer["isError"] == true;
         let shown = match method {
@@ -276,6 +357,21 @@ impl Client {
             }
         }
         Ok(answer)
+    }
+
+    /// It knows only the versions before the newest one.
+    pub fn old(&self) -> bool {
+        !self.newest
+    }
+
+    /// Whether it may keep something from one call to the next, so that no other session may use it.
+    pub fn alone(&self) -> bool {
+        self.old() || self.tools.iter().any(remembers)
+    }
+
+    /// Goes up when a mailbox says that something is new there, and closes when its program ends.
+    pub fn news(&self) -> watch::Receiver<u64> {
+        self.news.clone()
     }
 
     /// For good, also for those who wait for an answer.
@@ -356,10 +452,12 @@ struct Waits {
     back: oneshot::Sender<Answer>,
     silent: Duration,
     until: Instant,
+    /// Which version it speaks was asked in both ways, and one answer is enough. That is never called off.
+    begins: bool,
 }
 
 /// Carries lines to one program and back until it ends or nobody wants it any more.
-async fn work(mut process: Process, mut told: mpsc::UnboundedReceiver<Told>, folder: String) {
+async fn work(mut process: Process, mut told: mpsc::UnboundedReceiver<Told>, folder: String, news: watch::Sender<u64>) {
     let mut open: HashMap<u64, Waits> = HashMap::new();
     let mut look = tokio::time::interval(Duration::from_millis(100));
     loop {
@@ -367,7 +465,8 @@ async fn work(mut process: Process, mut told: mpsc::UnboundedReceiver<Told>, fol
             it = told.recv() => match it {
                 Some(Told::Ask { id, line, silent, back }) => {
                     process.write(&line);
-                    open.insert(id, Waits { back, silent, until: Instant::now() + silent });
+                    let begins = line["method"] == HELLO || line["method"] == DISCOVER;
+                    open.insert(id, Waits { back, silent, until: Instant::now() + silent, begins });
                 }
                 Some(Told::Note(line)) => process.write(&line),
                 Some(Told::End) | None => return,
@@ -380,19 +479,24 @@ async fn work(mut process: Process, mut told: mpsc::UnboundedReceiver<Told>, fol
                     _ = waits.back.send(read(line));
                 } else if let Some(waits) = line["params"]["progressToken"].as_u64().and_then(|id| open.get_mut(&id)) {
                     waits.until = Instant::now() + waits.silent;
+                } else if line["method"] == crate::mailbox::CHANGED {
+                    news.send_modify(|n| *n += 1);
                 }
             },
             _ = look.tick(), if !open.is_empty() => {
                 let over = |waits: &Waits| waits.back.is_closed() || waits.until <= Instant::now();
                 let ids: Vec<u64> = open.iter().filter(|(_, waits)| over(waits)).map(|(id, _)| *id).collect();
                 for (id, waits) in ids.into_iter().filter_map(|id| Some((id, open.remove(&id)?))) {
-                    let why = json!({"requestId": id});
-                    process.write(&json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": why}));
+                    if !waits.begins {
+                        let why = json!({"requestId": id});
+                        process.write(&json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": why}));
+                    }
                     _ = waits.back.send(Err(silent(waits.silent)));
                 }
             }
         }
     }
+    drop(news);
     let words = format!("It ended by itself{}.", process.last_words().await.trim_end_matches('.'));
     for (_, waits) in open {
         _ = waits.back.send(Err(Fault::Lost(words.clone())));

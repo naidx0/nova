@@ -57,6 +57,22 @@ fn another_computer_is_asked_when_it_is_there() {
     assert_eq!((opened(&app), agents(&app)), (vec![shop], 1));
 }
 
+/// Somebody signed in, and the engine has not greeted yet. That look counts as at any other time: what is asked waits for the
+/// greeting. For another computer nothing waits: it is asked when it is there.
+#[test]
+fn who_looks_again_before_the_engine_greets_is_heard() {
+    for (app, first, then) in [(App::here(1, 7), 1, 2), (App::new(1, 7), 0, 0)] {
+        let (mut app, mut pc, _) = closed(app);
+        app.act(&mut pc);
+        assert_eq!(agents(&app), first);
+        app.desk.look_again();
+        app.act(&mut pc);
+        assert_eq!(agents(&app), then, "it was asked for");
+        app.settle(&mut pc, &mut Rng(7));
+        assert_eq!(agents(&app), then.max(1), "and once is enough");
+    }
+}
+
 /// The folder was put back, or is a new one.
 #[test]
 fn another_engine_in_the_folder_is_met_as_one_that_nobody_knows() {

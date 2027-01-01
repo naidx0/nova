@@ -41,7 +41,8 @@ pub const BY_SITE: bool = cfg!(target_os = "macos");
 /// One that was seen to work, where its maker puts it. This very file and no other.
 pub struct Offer {
     pub name: &'static str,
-    what: &'static str,
+    /// Without the memory, which is another one on each system.
+    pub what: &'static str,
     /// Of memory in MB: on a Mac, on Windows.
     takes: [u16; 2],
     pub may: &'static str,
@@ -72,7 +73,7 @@ pub const OFFERS: [Offer; 4] = [
     },
     Offer {
         name: "Vimium",
-        what: "Goes through pages with the keyboard alone.",
+        what: "Keys for pages.",
         takes: [20, 30],
         may: "It reads and changes every page you open.",
         asks: &["bookmarks", "history", "sessions", "notifications"],

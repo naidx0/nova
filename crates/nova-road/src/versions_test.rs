@@ -1,7 +1,7 @@
 //! Offer one transport version at a time on a private endpoint.
 use super::*;
 use crate::control::Temporary;
-use iroh::{EndpointAddr, address_lookup::memory::MemoryLookup};
+use iroh::address_lookup::memory::MemoryLookup;
 use nova_link::{Door as _, Road as _};
 
 async fn device(book: &MemoryLookup) -> Device {
@@ -64,6 +64,38 @@ async fn only_a_paired_host_can_wake_a_waiting_window() {
     tokio::join!(host.close(), window.close());
 }
 
+/// Some routers give another port to each look at the address outside, two or three times a minute.
+#[test]
+fn another_port_alone_is_no_other_network() {
+    let id = SecretKey::generate().public();
+    let at = |all: &[&str]| {
+        all.iter().fold(EndpointAddr::new(id), |it, ip| it.with_ip_addr(ip.parse().expect("an address")))
+    };
+    let home = places(&at(&["192.168.1.7:4000", "203.0.113.9:5001"]));
+    assert_eq!(home, places(&at(&["203.0.113.9:61022", "192.168.1.7:4000"])));
+    assert_ne!(home, places(&at(&["192.168.1.7:4000"])));
+    assert_ne!(home, places(&at(&["192.168.1.7:4000", "198.51.100.4:5001"])));
+    let relay = "https://relay.example".parse().expect("a relay");
+    assert_ne!(home, places(&at(&["192.168.1.7:4000", "203.0.113.9:5001"]).with_relay_url(relay)));
+}
+
+/// The lid is shut, and with it the network goes or changes. Whoever said goodbye is not there before it is awake.
+#[tokio::test]
+async fn who_said_goodbye_is_not_there_again_because_its_network_changed() {
+    let book = MemoryLookup::new();
+    let (host, window) = tokio::join!(device(&book), device(&book));
+    let (_host, _window) = (host.door(), window.door());
+    let offer = host.invite().await.expect("offer");
+    let _road = window.pair(offer.link(), offer.digits()).await.expect("pair");
+    let mut awake = window.awake.subscribe();
+    host.leaves();
+    host.comes_back().await;
+    assert!(awake.is_empty(), "it is asleep");
+    host.back().await;
+    assert_eq!(timeout(Duration::from_secs(5), awake.recv()).await.expect("in time").expect("heard"), host.id());
+    tokio::join!(host.close(), window.close());
+}
+
 /// Whoever serves the line lets go of it before the connection is closed with its reason.
 #[tokio::test]
 async fn a_line_that_is_let_go_after_a_removal_carries_the_reason_itself() {
@@ -97,4 +129,13 @@ async fn a_line_that_is_let_go_after_a_removal_carries_the_reason_itself() {
         assert_eq!(nova_link::Refusal::notice(&heard).is_some(), removed, "{heard:?}");
     }
     tokio::join!(host.close(), window.close());
+}
+
+/// Its own address stays while the way out is gone. Nobody can be asked without a relay, so nobody is away for being silent.
+#[tokio::test]
+async fn an_address_of_its_own_is_no_proof_that_the_net_works() {
+    let device = device(&MemoryLookup::new()).await;
+    assert!(!device.endpoint.bound_sockets().is_empty());
+    assert!(!device.works().await);
+    device.close().await;
 }

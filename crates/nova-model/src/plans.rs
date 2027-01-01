@@ -230,6 +230,10 @@ pub enum DoPlan {
     Stop {
         thing: ThingId,
         step: Option<StepId>,
+        /// What the person saw at work: `Plan::run`. When that is over, nothing is stopped. Older windows do not say it, and
+        /// older engines pass over it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seen: Option<Uuid>,
     },
     /// All of it goes, and what works on it stops.
     Remove {
@@ -244,6 +248,13 @@ pub enum DoPlan {
         thing: ThingId,
         step: StepId,
         times: u32,
+    },
+    /// The person puts this version of it away, or takes that back: see `Plan::version`. It is kept with the session, and
+    /// not in the plan, whose number stays: by that a window of 0.0.10 knows what was put away in it.
+    PutOff {
+        thing: ThingId,
+        version: Uuid,
+        away: bool,
     },
     /// Its thread hears the words that stand there now.
     Tell {
@@ -326,6 +337,7 @@ impl DoPlan {
             | Self::Remove { thing }
             | Self::Keep { thing }
             | Self::Again { thing, .. }
+            | Self::PutOff { thing, .. }
             | Self::Tell { thing, .. }
             | Self::Wish { thing, .. } => *thing,
         }
@@ -498,6 +510,11 @@ impl Plan {
         self.steps.iter().position(|step| step.id == id).ok_or(GONE)
     }
 
+    /// What it goes by since it was started last.
+    pub fn round(&self) -> Uuid {
+        Uuid::new_v5(&self.id.0, &self.starts.to_be_bytes())
+    }
+
     /// What has to be done before this one.
     pub fn needs(&self, at: usize) -> Vec<StepId> {
         match self.steps.get(at).map(|step| &step.needs) {
@@ -546,10 +563,46 @@ impl Plan {
 
     /// Edits made offline have no host revision yet. Bind the press to the work, including its order and rules.
     pub fn start(&self) -> DoPlan {
-        let Self { id, thing, title, why, steps, at_once, together, starts, project, rev: _, made: _, gone: _ } = self;
+        DoPlan::Begin { thing: self.thing, times: self.starts, seen: self.work() }
+    }
+
+    /// What is at work: all since it was started last, or this one step since it began last. So a Stop knows what it stops.
+    pub fn run(&self, step: Option<StepId>) -> Uuid {
+        let Some(id) = step else {
+            return Uuid::new_v5(
+                &self.id.0,
+                &[self.made.to_le_bytes().as_slice(), &self.starts.to_le_bytes()].concat(),
+            );
+        };
+        let times = self.step(id).map_or(0, |it| it.before.len() as u32);
+        Uuid::new_v5(&id.0, &times.to_le_bytes())
+    }
+
+    fn work(&self) -> Uuid {
+        let Self { id, title, why, steps, at_once, together, project, thing: _, starts: _, rev: _, made: _, gone: _ } =
+            self;
         let work = serde_json::to_vec(&(title, why, steps, at_once, together, project));
-        let seen = work.map(|bytes| Uuid::new_v5(&id.0, &bytes)).unwrap_or_default();
-        DoPlan::Begin { thing: *thing, times: *starts, seen }
+        work.map(|bytes| Uuid::new_v5(&id.0, &bytes)).unwrap_or_default()
+    }
+
+    /// What is offered: this work, before this start. Whatever is written in it or begun makes it another one.
+    pub fn version(&self) -> Uuid {
+        Uuid::new_v5(&self.work(), &self.starts.to_le_bytes())
+    }
+
+    /// The person put it away as it is now.
+    pub fn is_put_off(&self, home: &crate::Thing) -> bool {
+        home.plan_off.is_some_and(|it| it == self.version())
+    }
+
+    /// What is kept with its session after such a press. One that comes late is about another version and changes nothing, so
+    /// Start wins, whoever was first.
+    pub fn puts_off(&self, home: &mut crate::Thing, version: Uuid, away: bool) {
+        if away && version == self.version() {
+            home.plan_off = Some(version);
+        } else if !away && home.plan_off == Some(version) {
+            home.plan_off = None;
+        }
     }
 
     fn mark_due(&mut self) {
@@ -591,7 +644,7 @@ impl Plan {
     /// The change as a whole, or nothing of it.
     pub fn does(&mut self, act: &DoPlan) -> Done {
         let mut to = self.clone();
-        if !matches!(act, DoPlan::Remove { .. } | DoPlan::Keep { .. } | DoPlan::Stop { .. }) {
+        if !matches!(act, DoPlan::Remove { .. } | DoPlan::Keep { .. } | DoPlan::Stop { .. } | DoPlan::PutOff { .. }) {
             to = to.open()?;
         }
         to.change(act)?;
@@ -604,7 +657,7 @@ impl Plan {
 
     fn change(&mut self, act: &DoPlan) -> Done {
         match act {
-            DoPlan::Take { .. } | DoPlan::Tell { .. } => {}
+            DoPlan::Take { .. } | DoPlan::Tell { .. } | DoPlan::PutOff { .. } => {}
             DoPlan::Title { title, .. } => {
                 if title.len() > TITLE {
                     return Err("This is too long for a title.");
@@ -645,9 +698,12 @@ impl Plan {
                     self.mark_due();
                 }
             }
-            DoPlan::Stop { step, .. } => {
+            DoPlan::Stop { step, seen, .. } => {
                 if let Some(step) = step {
                     self.place(*step)?;
+                }
+                if seen.is_some_and(|seen| seen != self.run(*step)) {
+                    return Err(crate::BEGAN_SINCE);
                 }
                 for step in self.steps.iter_mut().filter(|it| step.is_none_or(|only| only == it.id)) {
                     step.due = false;
@@ -657,7 +713,7 @@ impl Plan {
                 }
             }
             DoPlan::Remove { thing } => {
-                self.change(&DoPlan::Stop { thing: *thing, step: None })?;
+                self.change(&DoPlan::Stop { thing: *thing, step: None, seen: None })?;
                 self.gone = true;
             }
             DoPlan::Keep { .. } if self.gone => self.gone = false,
@@ -1045,7 +1101,7 @@ mod tests {
         let once = plan.clone();
         plan.does(&start).unwrap();
         assert_eq!(plan, once, "pressed twice is pressed once");
-        plan.does(&DoPlan::Stop { thing, step: None }).unwrap();
+        plan.does(&DoPlan::Stop { thing, step: None, seen: None }).unwrap();
         plan.does(&start).unwrap();
         assert!(!plan.steps[0].due, "it comes late, and was stopped meanwhile");
         plan.does(&plan.start()).unwrap();
@@ -1057,7 +1113,7 @@ mod tests {
         let after = Some(plan.steps[1].id);
         plan.does(&DoPlan::Step { thing, step: new, set: Set::New { words: "c".into(), after } }).unwrap();
         assert!(plan.can_start() && !plan.steps[2].due);
-        plan.does(&DoPlan::Stop { thing, step: None }).unwrap();
+        plan.does(&DoPlan::Stop { thing, step: None, seen: None }).unwrap();
         assert_eq!((plan.steps[0].then, plan.steps[1].due), (Some(Then::Stop), false));
         assert!(set(&mut plan, 0, Set::Gone).is_err(), "it is still at work");
     }
@@ -1100,5 +1156,37 @@ mod tests {
         assert_eq!(words(&one), ["Find out", "Mend it"]);
         assert_eq!((&one.steps[0].state, &one.steps[1].state), (&State::Done, &State::Todo));
         assert!(!one.begun() && one.can_start());
+    }
+
+    /// A Nova of 0.0.10 passes over what is new in a session, and its engine refuses the press by a word of its own.
+    #[test]
+    fn what_was_put_away_is_known_by_its_version_and_strange_to_no_older_nova() {
+        let it = plan(&["Measure", "Compare"]);
+        let mut home = crate::Thing::new(
+            it.thing,
+            crate::WorkspaceId::new(),
+            crate::Kind::Thread { pick: None },
+            "Live bench".into(),
+            1,
+        );
+        let before = serde_json::to_value(&home).unwrap();
+        assert!(before.get("plan_off").is_none(), "nothing is said where nothing was put away");
+        it.puts_off(&mut home, it.version(), true);
+        assert!(it.is_put_off(&home));
+        let mut same = it.clone();
+        same.rev += 9;
+        assert!(same.is_put_off(&home), "it is the same work");
+        let mut other = it.clone();
+        other.steps[0].words = "Measure twice".into();
+        assert!(!other.is_put_off(&home));
+        let mut begun = it.clone();
+        begun.does(&it.start()).unwrap();
+        begun.does(&DoPlan::Stop { thing: it.thing, step: None, seen: None }).unwrap();
+        assert!(begun.waits() && !begun.is_put_off(&home), "started and stopped, it is offered again");
+        home = serde_json::from_value(before).unwrap();
+        assert_eq!(home.plan_off, None);
+        let act = crate::Act::Plan(DoPlan::PutOff { thing: it.thing, version: it.version(), away: true });
+        let said = serde_json::to_string(&act).unwrap();
+        assert_eq!(serde_json::from_str::<crate::Act>(&said).unwrap(), act);
     }
 }

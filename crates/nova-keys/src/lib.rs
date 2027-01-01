@@ -13,6 +13,8 @@ mod older;
 mod seal;
 #[cfg(windows)]
 mod store;
+#[cfg(target_os = "macos")]
+mod theirs;
 
 #[cfg(target_os = "macos")]
 pub use chip::Chip;
@@ -23,6 +25,8 @@ pub use linux::{Lies, SystemKeys, Went};
 pub use seal::{Key, Lock};
 #[cfg(windows)]
 pub use store::SystemKeys;
+#[cfg(target_os = "macos")]
+pub use theirs::{No, opens_theirs};
 use zeroize::Zeroizing;
 
 pub const NO_ANSWER: &str = "The key store of this computer does not answer.";
@@ -36,9 +40,17 @@ pub const OLDER: &str = "An older Nova kept this in the keychain of this Mac, wh
 pub trait Keys {
     fn read(&self, of: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String>;
     fn write(&self, of: &str, bytes: &[u8]) -> Result<(), String>;
-    /// All of them at once, where that is one file and not many.
-    fn write_all(&self, all: &[(String, Zeroizing<Vec<u8>>)]) -> Result<(), String> {
-        all.iter().try_for_each(|(of, bytes)| self.write(of, bytes))
+    /// All of them at once, where that is one file and not many. Gives those that had no room, by their place in `all`: the
+    /// others are there. An error: none is.
+    fn write_all(&self, all: &[(String, Zeroizing<Vec<u8>>)]) -> Result<Vec<usize>, String> {
+        let (mut lost, mut first) = (vec![], None);
+        for (n, (of, bytes)) in all.iter().enumerate() {
+            if let Err(why) = self.write(of, bytes) {
+                lost.push(n);
+                first.get_or_insert(why);
+            }
+        }
+        first.filter(|_| lost.len() == all.len()).map_or(Ok(lost), Err)
     }
     /// Also right when it is not there.
     fn remove(&self, of: &str) -> Result<(), String>;

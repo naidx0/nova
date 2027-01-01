@@ -112,7 +112,7 @@ int main(int count, char **words) {
         bar.itemArray[0].submenu = [[NSMenu alloc] initWithTitle:@"Shop"];
         [bar addItem:[NSMenuItem new]];
         bar.itemArray[1].submenu = file;
-        [file addItemWithTitle:@"Save as..." action:@selector(menuSave:) keyEquivalent:@""].target = shop;
+        [file addItemWithTitle:@"Save as..." action:@selector(menuSave:) keyEquivalent:@"s"].target = shop;
         app.mainMenu = bar;
         if (seen) {
             [window makeKeyAndOrderFront:nil];

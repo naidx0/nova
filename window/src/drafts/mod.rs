@@ -14,10 +14,23 @@ pub const SHEET: Sheet = sheet!("drafts.css");
 #[cfg(test)]
 mod tests;
 
-/// The window turns again when there is something to write, or a session comes back that was put away for a while.
-pub fn turn(nova: &Nova) -> Option<f64> {
-    let due = nova.desk.due()?;
-    Some(nova.clock + (due - now()).clamp(1, 60_000) as f64 / 1000.0)
+/// For when the window was asked to turn again, in its seconds.
+#[derive(Default)]
+struct Asked(Option<f64>);
+
+/// It looks no later than this, in seconds: the clock of the window can stand while the computer sleeps, and the one at the wall
+/// goes on.
+const LOOKS: f64 = 600.0;
+
+/// The window turns again when there is something to write, or a session comes back that was put away for a while. Nothing
+/// takes such a wish back, so there is one at a time: a moment that was asked for stays until it is there or something is due
+/// before. With one for each picture all of them came again later, when nobody was there.
+pub fn turn(nova: &mut Nova) -> Option<f64> {
+    let clock = nova.clock;
+    let due = nova.desk.due().map(|due| clock + ((due - now()).max(1) as f64 / 1000.0).min(LOOKS));
+    let asked = &mut nova.quiet::<Asked>().0;
+    *asked = due.map(|due| asked.filter(|at| (clock..due).contains(at)).unwrap_or(due));
+    *asked
 }
 
 pub fn line(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {

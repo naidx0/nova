@@ -8,10 +8,11 @@ use crate::{
     notice::About,
     places::Strip,
     table::State,
+    words,
 };
 use nova_model::{
-    Act, Along, DecisionId, ErrandId, FROM_INBOX, HostId, How, ItemId, Kind, Letter, Ms, Pick, ThingId,
-    brain::{AskBrain, Entry},
+    Act, Along, DecisionId, ErrandId, FROM_INBOX, HostId, How, ItemId, Kind, Letter, Ms, Pick, ThingId, begins_large,
+    brain::{AskBrain, Entry, MEETINGS, Talk},
     inert,
 };
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,8 @@ pub const CLEARED: Ms = 253_370_764_800_000;
 /// So much goes along: the last messages, and so many letters of all of it.
 const LAST: usize = 8;
 const MOST: usize = 12_000;
+/// A meeting is one thing from its first word to its last. An hour of it has some fifty thousand letters.
+const MET: usize = 80_000;
 const NAME: usize = 60;
 const ORDER: &str = "This came into my Inbox. See what it needs, do what you can, and tell me in a few words what is left for me. Send and publish nothing before I said yes.";
 
@@ -72,6 +75,8 @@ pub(crate) struct Given {
     texts: HashMap<String, Text>,
     /// How many were in its talk when they were asked for, and when the last one came.
     then: HashMap<String, (u32, Ms)>,
+    /// Given in this window, and its session has not begun with it yet: since when.
+    fresh: HashMap<String, Ms>,
     /// It was sent, and not all of its letters have their words yet.
     goes: Option<Goes>,
 }
@@ -96,6 +101,8 @@ struct Goes {
 
 /// So long a message waits for the words of a letter in it.
 const WAITS: Ms = 2_000;
+/// So long a session that begins with a letter can take until its computer says that it works.
+const BEGINS: Ms = 10_000;
 
 /// How much there is of a letter that lies in a box.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,10 +111,14 @@ pub enum Lies {
     /// Only its newest part goes along.
     Cut,
     Comes,
-    /// The computer with this name has it, and is away.
+    /// Its computer has it, and nothing comes from there. This says so.
     Away(String),
     Gone,
 }
+
+/// Before the name of what its session was done with. What that one does now is something else, until it is given the same
+/// once more. An older Nova passes over it.
+const WAS: &str = "was-";
 
 fn key(of: About) -> String {
     match of {
@@ -144,20 +155,31 @@ fn plain(text: &str, most: usize) -> String {
 
 /// As a quote: each line of it says that it is one, so nothing in it can end it.
 fn quoted(head: &str, body: &str) -> String {
-    let all = plain(&format!("{head}\n\n{body}"), MOST);
+    let most = if body.len() > MOST { MET } else { MOST };
+    let all = plain(&format!("{head}\n\n{body}"), most);
     let lines: String = all.lines().map(|it| format!("> {}\n", it.trim_end())).collect();
     format!("{FROM_INBOX}\n{}", inert(&lines))
 }
 
-fn said(entries: &[Entry]) -> String {
-    let last = &entries[entries.len().saturating_sub(LAST)..];
+/// So many messages of it go along, and so many letters.
+fn most_of(met: bool) -> (usize, usize) {
+    if met { (usize::MAX, MET) } else { (LAST, MOST) }
+}
+
+fn said(entries: &[Entry], met: bool) -> String {
+    let (last, most) = most_of(met);
+    let last = &entries[entries.len().saturating_sub(last)..];
     let one = |it: &Entry| format!("{}: {}", if it.mine { "Me" } else { &*it.who }, it.text.trim());
-    let mut all: Vec<_> = last.iter().map(one).collect();
+    let all: Vec<_> = last.iter().map(one).collect();
     // Of a long one the newest is what it is about.
-    while all.len() > 1 && all.iter().map(String::len).sum::<usize>() > MOST {
-        all.remove(0);
-    }
-    all.join("\n\n")
+    let mut left = most;
+    let fits = |it: &&String| {
+        let has = it.len() <= left;
+        left = left.saturating_sub(it.len());
+        has
+    };
+    let many = all.iter().rev().take_while(fits).count().max(1);
+    all[all.len().saturating_sub(many)..].join("\n\n")
 }
 
 impl Desk {
@@ -167,23 +189,83 @@ impl Desk {
 
     fn notes_went(&mut self, of: &[About], it: Option<&Went>) {
         let keys: Vec<_> = of.iter().map(|it| key(*it)).collect();
-        self.to_agents.all.retain(|had| !keys.contains(&had.0));
+        self.to_agents.all.retain(|had| !keys.iter().any(|it| *it == had.0.trim_start_matches(WAS)));
+        keys.iter().for_each(|key| _ = self.to_agents.fresh.remove(key));
         if let Some(it) = it {
+            if matches!(it, Went::To(_)) {
+                self.to_agents.fresh.extend(keys.iter().map(|key| (key.clone(), self.now)));
+            }
             self.to_agents.all.extend(keys.into_iter().map(|key| (key, it.clone())));
         }
         let over = self.to_agents.all.len().saturating_sub(MANY);
         self.to_agents.all.drain(..over);
+        self.keeps_went();
+        self.stale = true;
+    }
+
+    fn keeps_went(&mut self) {
         let all = (!self.to_agents.all.is_empty()).then(|| self.to_agents.all.clone());
         self.keep(WENT.into(), all.as_ref(), false);
-        self.stale = true;
         self.show(Show::Control);
+    }
+
+    /// Notes which of them was done with what it was given. After that it can work on something else.
+    pub(crate) fn notes_done_with(&mut self) {
+        let mut all = std::mem::take(&mut self.to_agents.all);
+        let mut changed = false;
+        for (key, went) in &mut all {
+            let Went::To(id) = *went else { continue };
+            if key.starts_with(WAS) {
+                continue;
+            }
+            let Some(thing) = self.thing(id) else { continue };
+            let Some(sign) = self.entry(id).map(|it| it.sign) else { continue };
+            if matches!(sign, Sign::Works(_) | Sign::Waits | Sign::NeedsYou) {
+                self.to_agents.fresh.remove(key);
+            } else if (thing.settled || matches!(sign, Sign::New | Sign::Seen | Sign::Stopped))
+                && !self.to_agents.fresh.contains_key(key)
+            {
+                (*key, changed) = (format!("{WAS}{key}"), true);
+            }
+        }
+        self.to_agents.all = all;
+        if changed {
+            self.keeps_went();
+        }
     }
 
     /// The session that has this, as long as it is there.
     pub fn is_with(&self, of: About) -> Option<ThingId> {
+        self.thing(self.went_to(of)?.0).map(|it| it.id)
+    }
+
+    /// Which session was given this, and whether it was done with it once.
+    fn went_to(&self, of: About) -> Option<(ThingId, bool)> {
         let key = key(of);
-        let it = self.to_agents.all.iter().find(|it| it.0 == key)?;
-        if let Went::To(id) = it.1 { self.thing(id).map(|it| it.id) } else { None }
+        let it = self.to_agents.all.iter().find(|it| it.0.trim_start_matches(WAS) == key)?;
+        if let Went::To(id) = it.1 { Some((id, it.0 != key)) } else { None }
+    }
+
+    /// An agent works on it, waits there for something that it began, or asks the person. One that was given it just now
+    /// begins.
+    pub(crate) fn is_at_it(&self, of: About) -> bool {
+        if self.goes_to_new(of) {
+            return true;
+        }
+        let Some((id, false)) = self.went_to(of) else { return false };
+        let Some((thing, sign)) = self.thing(id).zip(self.entry(id).map(|it| it.sign)) else { return false };
+        let begins = || {
+            let since = self.to_agents.fresh.get(&key(of));
+            let here = self.host_of(id.0).is_some_and(|h| !self.away(h));
+            here && !thing.settled && since.is_some_and(|at| (0..BEGINS).contains(&(self.now - at)))
+        };
+        matches!(sign, Sign::Works(_) | Sign::Waits | Sign::NeedsYou) || sign == Sign::None && begins()
+    }
+
+    /// Another number when something else is with agents.
+    pub(crate) fn given_turn(&self) -> (usize, usize) {
+        let to = self.to_agents.all.iter().filter(|it| matches!(it.1, Went::To(_)) && !it.0.starts_with(WAS)).count();
+        (to, self.to_agents.sends.len())
     }
 
     /// How that session stands, for the line of what it has.
@@ -191,7 +273,12 @@ impl Desk {
         if self.goes_to_new(of) {
             return Some(State::WithAgent);
         }
-        Some(match self.entry(self.is_with(of)?)?.sign {
+        let sign = self.entry(self.is_with(of)?)?.sign;
+        if self.went_to(of).is_some_and(|it| it.1) && sign != Sign::Stopped {
+            return Some(State::AgentDone);
+        }
+        Some(match sign {
+            Sign::Limit => State::Limit,
             Sign::NeedsYou => State::AgentAsks,
             Sign::New | Sign::Seen => State::AgentDone,
             Sign::Stopped => State::Failed,
@@ -245,6 +332,17 @@ impl Desk {
         all.filter(|it| models::offered(std::slice::from_ref(it.2), &it.1)).map(|it| (it.0, own(it.1))).collect()
     }
 
+    /// Of a meeting: how long it took and when it was over, or how far it came.
+    pub fn how_long(&self, it: &Talk) -> Option<String> {
+        let met = it.met.as_deref()?;
+        let at = self.at_the_wall(it.at);
+        Some(match words::took_a_meeting(met) {
+            Some(it) if met.broke => format!("{it}, {at}"),
+            Some(it) => format!("{it}, until {at}"),
+            None => begins_large(&at),
+        })
+    }
+
     fn about_it(&self, of: About) -> Option<(String, String, String)> {
         let clean = |it: &str| plain(it, 300).replace('\n', " ");
         match of {
@@ -255,10 +353,13 @@ impl Desk {
                 let feed = self.came().feed(&it.feed).map_or("", |it| &*it.name);
                 let title = if it.title.trim().is_empty() { &it.line } else { &it.title };
                 let url = it.url.as_deref().map_or(String::new(), |url| format!("\n{}", clean(url)));
-                let who = if it.who.is_empty() { feed } else { &it.who };
+                let met = it.met.as_deref();
+                let who = met.map(|it| words::met(&it.who)).filter(|it| !it.is_empty());
+                let who = who.unwrap_or_else(|| if it.who.is_empty() { feed.into() } else { it.who.clone() });
+                let long = self.how_long(it).map_or(String::new(), |it| format!("\n{it}"));
                 Some((
                     clean(title),
-                    format!("From {}, in {}\nAbout: {}{url}", clean(who), clean(feed), clean(title)),
+                    format!("From {}, in {}\nAbout: {}{url}{long}", clean(&who), clean(feed), clean(title)),
                     it.line.clone(),
                 ))
             }
@@ -336,7 +437,7 @@ impl Desk {
                     return self.show(Show::Control);
                 }
                 None => {
-                    let body = said(&self.copied_of(id));
+                    let body = said(&self.copied_of(id), self.feed_of(of[0]) == MEETINGS);
                     return self.goes_out(to, new, &quoted(&head, if body.is_empty() { &line } else { &body }));
                 }
             }
@@ -357,7 +458,8 @@ impl Desk {
         }
         let it = self.to_agents.sends.remove(n);
         let kept = if entries.is_empty() { self.copied_of(it.id) } else { vec![] };
-        let body = said(if entries.is_empty() { &kept } else { entries });
+        let met = self.feed_of(About::Talk(it.id)) == MEETINGS;
+        let body = said(if entries.is_empty() { &kept } else { entries }, met);
         self.goes_out(it.to, it.new, &quoted(&it.head, if body.is_empty() { &it.line } else { &body }));
     }
 
@@ -459,7 +561,7 @@ impl Desk {
                 self.to_agents.texts.insert(about.into(), Text::Asked(ask, id.on, false));
             }
         } else if let Some(kept) = self.kept_whole(id) {
-            self.has_words(about, it.head.clone(), &kept);
+            self.has_words(it, &kept);
         }
     }
 
@@ -469,9 +571,12 @@ impl Desk {
         Some(self.copied_of(id)).filter(|it| !it.is_empty() && it.len() >= many)
     }
 
-    fn has_words(&mut self, about: &str, head: String, entries: &[Entry]) {
-        let cut = entries.len() > LAST || entries.iter().map(|it| it.text.len()).sum::<usize>() > MOST;
-        self.to_agents.texts.insert(about.into(), Text::Here { head, body: said(entries), cut });
+    fn has_words(&mut self, it: &Letter, entries: &[Entry]) {
+        let met = it.feed == MEETINGS;
+        let (last, most) = most_of(met);
+        let cut = entries.len() > last || entries.iter().map(|it| it.text.len()).sum::<usize>() > most;
+        let here = Text::Here { head: it.head.clone(), body: said(entries, met), cut };
+        self.to_agents.texts.insert(it.about.clone(), here);
     }
 
     pub fn lies(&self, it: &Letter) -> Lies {
@@ -482,7 +587,8 @@ impl Desk {
             None => match about_of(&it.about) {
                 // The list may show something else now. Whether it is still there says its computer.
                 Some(About::Talk(id)) => {
-                    self.is_of(id).filter(|_| self.kept_whole(id).is_none()).map_or(Lies::Here, Lies::Away)
+                    let gone = self.absent_of(id).filter(|_| self.kept_whole(id).is_none());
+                    gone.map_or(Lies::Here, |it| Lies::Away(it.says()))
                 }
                 Some(of) if self.about_it(of).is_none() => Lies::Gone,
                 Some(_) => Lies::Here,
@@ -504,7 +610,7 @@ impl Desk {
         let lacks = |it: &&Letter| !matches!(self.to_agents.texts.get(&it.about), Some(Text::Here { .. }));
         let Some(it) = all.iter().find(lacks) else { return true };
         match self.lies(it) {
-            Lies::Away(name) => self.say_note(&format!("Not sent: {name} has \"{}\" and is away.", it.says)),
+            Lies::Away(says) => self.say_note(&format!("Not sent: {says}, and \"{}\" is there.", it.says)),
             Lies::Gone => self.say_note(&format!("Not sent: \"{}\" is not in the Inbox any more.", it.says)),
             _ => self.to_agents.goes = Some(Goes { thing, how, until: self.now + WAITS }),
         }
@@ -542,7 +648,7 @@ impl Desk {
         if !entries.is_empty() {
             let had = self.slips.values().flat_map(|it| &it.files).filter_map(|it| Letter::of(it));
             if let Some(it) = had.into_iter().find(|it| it.about == about) {
-                self.has_words(&about, it.head, entries);
+                self.has_words(&it, entries);
             }
         }
         self.show_letters(&about);

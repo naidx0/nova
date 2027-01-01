@@ -313,7 +313,7 @@ fn a_setting_is_found_by_the_word_one_would_type_and_enter_goes_there() {
     finds(&mut s, "sign in github");
     s.key(Key::Enter, Modifiers::default());
     s.run(300.0);
-    assert!(!s.all(".plug-head").is_empty(), "the services stand there");
+    assert!(!s.all(".shop").is_empty(), "the services stand there");
 }
 
 /// Before one types: the last five sessions, and three things to do with their keys.
