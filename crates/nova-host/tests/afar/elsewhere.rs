@@ -429,7 +429,7 @@ async fn files_that_were_given_along_lie_there_too() {
     std::fs::write(&elsewhere, "private\n").unwrap();
     let files = [pasted, it.shop(0).join("till.txt"), elsewhere.clone()].map(|it| it.display().to_string());
     let Act::Say { thing, item, text, pick, how, chosen, .. } = say(it.boss, "say Read", How::Next) else { panic!() };
-    near.does(Act::Say { thing, item, text, files: files.to_vec(), pick, how, chosen }).await;
+    near.does(Act::Say { thing, item, text, files: files.to_vec(), pick, how, chosen, by_hand: vec![] }).await;
     until_row(&mut near, it.boss, "it rests", |it| !it.busy() && it.line == "Read").await;
     let (new, host) = (ThingId::new(), desk(&mut near, it.boss).await.host);
     near.does(Act::GoElsewhere { thing: it.boss, new, on: Some(host) }).await;
@@ -620,7 +620,17 @@ async fn read_a_key_that_was_given_along_stays_and_is_named() {
     std::fs::create_dir_all(pasted.parent().unwrap()).unwrap();
     std::fs::write(&pasted, "-----BEGIN OPENSSH PRIVATE KEY-----\npretend\n").unwrap();
     let Act::Say { thing, item, text, pick, how, chosen, .. } = say(it.boss, "say Read", How::Next) else { panic!() };
-    near.does(Act::Say { thing, item, text, files: vec![pasted.display().to_string()], pick, how, chosen }).await;
+    near.does(Act::Say {
+        thing,
+        item,
+        text,
+        files: vec![pasted.display().to_string()],
+        pick,
+        how,
+        chosen,
+        by_hand: vec![],
+    })
+    .await;
     until_row(&mut near, it.boss, "it rests", |it| !it.busy() && it.line == "Read").await;
     let place = desk(&mut near, it.boss).await;
     let new = ThingId::new();
@@ -694,7 +704,17 @@ async fn read_a_full_disk_when_it_is_handed_over_leaves_both_as_they_were() {
     std::fs::create_dir_all(pasted.parent().unwrap()).unwrap();
     std::fs::write(&pasted, "a list\n").unwrap();
     let Act::Say { thing, item, text, pick, how, chosen, .. } = say(it.boss, "say Read", How::Next) else { panic!() };
-    near.does(Act::Say { thing, item, text, files: vec![pasted.display().to_string()], pick, how, chosen }).await;
+    near.does(Act::Say {
+        thing,
+        item,
+        text,
+        files: vec![pasted.display().to_string()],
+        pick,
+        how,
+        chosen,
+        by_hand: vec![],
+    })
+    .await;
     until_row(&mut near, it.boss, "it rests", |it| !it.busy() && it.line == "Read").await;
     wrote(&it, 0, "till.txt", "two\n");
     let host = desk(&mut near, it.boss).await.host;
@@ -753,7 +773,7 @@ async fn a_file_of_this_computer_that_a_waiting_message_names_stays_and_is_named
     let Act::Say { thing, item, text, pick, how, chosen, .. } = say(it.boss, "say Two", How::Next) else { panic!() };
     let inside = it.shop(0).join("till.txt").display().to_string();
     let files = vec![outside.display().to_string(), inside];
-    near.does(Act::Say { thing, item, text, files, pick, how, chosen }).await;
+    near.does(Act::Say { thing, item, text, files, pick, how, chosen, by_hand: vec![] }).await;
     let place = desk(&mut near, it.boss).await;
     assert_eq!(place.stays, ["elsewhere on this one.txt"]);
     let new = ThingId::new();
@@ -878,7 +898,7 @@ async fn read_a_message_that_waits_does_not_take_what_stayed_from_the_project_th
     until_told(&it, 0, "hold").await;
     let Act::Say { thing, item, text, pick, how, chosen, .. } = say(it.boss, "say Two", How::Next) else { panic!() };
     let files = [".env", "till.txt"].map(|name| it.shop(0).join(name).display().to_string()).to_vec();
-    near.does(Act::Say { thing, item, text, files, pick, how, chosen }).await;
+    near.does(Act::Say { thing, item, text, files, pick, how, chosen, by_hand: vec![] }).await;
     let new = ThingId::new();
     near.does(Act::GoElsewhere { thing: it.boss, new, on: Some(host) }).await;
     std::fs::write(it.folders[0].path().join("go"), "").unwrap();
@@ -903,7 +923,17 @@ async fn read_what_is_left_of_a_first_time_takes_nothing_from_the_second() {
     std::fs::create_dir_all(here.parent().unwrap()).unwrap();
     std::fs::write(&here, "a list\n").unwrap();
     let Act::Say { thing, item, text, pick, how, chosen, .. } = say(it.boss, "say Read", How::Next) else { panic!() };
-    near.does(Act::Say { thing, item, text, files: vec![here.display().to_string()], pick, how, chosen }).await;
+    near.does(Act::Say {
+        thing,
+        item,
+        text,
+        files: vec![here.display().to_string()],
+        pick,
+        how,
+        chosen,
+        by_hand: vec![],
+    })
+    .await;
     until_row(&mut near, it.boss, "it rests", |it| !it.busy() && it.line == "Read").await;
 
     it.wire.yours.store(1, SeqCst);
