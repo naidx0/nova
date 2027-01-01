@@ -2297,6 +2297,19 @@ fn many_sites(s: &mut Screen) {
     }
 }
 
+/// Each site that has a picture in the folder of the pictures, as `bank.png`, has it as its sign.
+fn have_signs(s: &mut Screen) {
+    let Some(folder) = std::env::var_os("NOVA_PICTURES") else { return };
+    let known = &mut web(&mut s.window.nova).known;
+    for site in ["bank", "bread", "mail", "news", "salt", "shop"] {
+        let Ok(png) = std::fs::read(std::path::Path::new(&folder).join(format!("{site}.png"))) else { continue };
+        for address in [format!("https://{site}.example/home"), format!("https://www.{site}.example/orders")] {
+            known.came(&address, site, crate::nova::now());
+            known.has_icon(&address, &png);
+        }
+    }
+}
+
 /// "If it's on it's on, out of sight. It should be like login, bring my browser, keep it a check mark."
 #[test]
 fn the_list_of_sites_shows_what_needs_somebody_and_the_rest_is_one_line() {
@@ -2420,6 +2433,7 @@ fn sign_in_in_the_list_fills_in_what_is_kept() {
 fn pictures_of_the_list_of_sites() {
     let mut s = Screen::new();
     many_sites(&mut s);
+    have_signs(&mut s);
     websites(&mut s);
     for look in ["ultra", "night"] {
         s.window.nova.act(|d| _ = d.set("frame", look));
@@ -2439,6 +2453,7 @@ fn pictures_of_the_list_of_sites() {
 fn pictures_of_adding_a_site() {
     let mut s = Screen::new();
     many_sites(&mut s);
+    have_signs(&mut s);
     let wide = [(1440.0, 900.0), (600.0, 800.0)];
     websites(&mut s);
     for look in ["ultra", "night"] {
@@ -2465,6 +2480,9 @@ fn pictures_of_a_site_that_wants_a_new_sign_in() {
     says(&mut s, News::Address("https://www.shop.example/orders".into()));
     signed(&mut s);
     came_with_its_name(&mut s, "Your orders");
+    have_signs(&mut s);
+    let sign = std::env::var_os("NOVA_PICTURES").map(|it| std::path::Path::new(&it).join("shop.png"));
+    says(&mut s, News::Icon(sign.and_then(|it| std::fs::read(it).ok())));
     for quiet in [true, false] {
         thrown_out(&mut s);
         web(&mut s.window.nova).signed.all[0].quiet_for_a_test(quiet);
