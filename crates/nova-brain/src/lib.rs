@@ -10,6 +10,8 @@ mod preview;
 pub mod read;
 mod reads;
 mod rules;
+#[cfg(test)]
+mod steps;
 mod wrote;
 pub use wrote::Last;
 
