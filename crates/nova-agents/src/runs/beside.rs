@@ -72,10 +72,23 @@ impl Beside {
 
     /// What is there now, and it is known from then on.
     pub(crate) fn sees(&self, procs: &[Proc]) -> Vec<Proc> {
+        let (mut all, mut again) = self.looks(procs, false);
+        for more in [2, 1, 0] {
+            if !again {
+                break;
+            }
+            sleep(Duration::from_millis(3));
+            (all, again) = self.looks(&system::procs(), more == 0);
+        }
+        all
+    }
+
+    /// And whether only a later list can say whose one of them is. `last`: there is none.
+    fn looks(&self, procs: &[Proc], last: bool) -> (Vec<Proc>, bool) {
         let known = &mut *self.known();
         known.hears(&self.joins.news());
         if procs.is_empty() {
-            return known.found.clone();
+            return (known.found.clone(), false);
         }
         let there: HashMap<u32, i64> = procs.iter().map(|it| (it.id, it.born)).collect();
         let (stay, gone) = known.found.iter().partition(|it| there.get(&it.id) == Some(&it.born));
@@ -85,6 +98,7 @@ impl Beside {
         let windows = std::cell::LazyCell::new(windows);
         let mut ours: HashSet<u32> = known.found.iter().map(|it| it.id).collect();
         ours.extend(known.inside.iter().filter(|it| there.get(it.0) == Some(it.1)).map(|it| *it.0));
+        let mut again = false;
         loop {
             let mut more = false;
             for it in procs.iter().filter(|it| it.born >= self.born && it.id != std::process::id()) {
@@ -95,21 +109,30 @@ impl Beside {
                 {
                     continue;
                 }
-                let starter = match there.get(&it.parent) {
-                    Some(_) => ours.contains(&it.parent),
-                    None => known.past.get(&it.parent).is_some_and(|born| born.is_none_or(|born| born <= it.born)),
-                };
-                if !starter {
+                let above = there.contains_key(&it.parent);
+                if above && !known.may_start(it.parent, &ours) {
                     continue;
                 }
+                let Some(start) = nova_first::start(it.id, SESSION) else { continue };
+                match known.started(start.by, it.born, &ours, &there) {
+                    Some(true) => {}
+                    // It came and went since the last look, and this list is from before that.
+                    None if !last => {
+                        again = true;
+                        continue;
+                    }
+                    _ => {
+                        known.looked_at(it);
+                        continue;
+                    }
+                }
                 let shows = windows.contains(&it.id) || windows.contains(&it.parent);
-                if !shows && self.is_its_own(it, procs, &ours, known) {
+                if !shows && self.is_its_own(it, &start, procs, &ours, known) {
                     ours.insert(it.id);
                     known.found.push(*it);
                     more = true;
-                } else if now() - it.born > 2_000 {
-                    // It was about to become what it is before that.
-                    known.others.insert((it.id, it.born));
+                } else {
+                    known.looked_at(it);
                 }
             }
             if !more {
@@ -121,24 +144,22 @@ impl Beside {
             known.others.extend(procs.iter().filter(|it| theirs.contains(&it.id)).map(|it| (it.id, it.born)));
             known.found.retain(|it| !theirs.contains(&it.id));
         }
-        known.found.clone()
+        (known.found.clone(), again)
     }
 
-    fn is_its_own(&self, it: &Proc, procs: &[Proc], ours: &HashSet<u32>, known: &Known) -> bool {
-        let Some(Start { told, opens_a_console, heard, console }) = nova_first::start(it.id, SESSION) else {
-            return false;
-        };
-        if opens_a_console || told.and_then(|it| it.parse().ok()) != Some(self.session) || kind(it.id) != Some(CONSOLE)
-        {
+    fn is_its_own(&self, it: &Proc, start: &Start, procs: &[Proc], ours: &HashSet<u32>, known: &Known) -> bool {
+        let told = start.told.as_ref().and_then(|it| it.parse().ok());
+        if start.opens_a_console || told != Some(self.session) || kind(it.id) != Some(CONSOLE) {
             return false;
         }
+        let console = start.console;
         // Whoever has it in a console of ours stands in none that the person sees.
         let by = |id: u32| procs.iter().find(|it| it.id == id).map(|it| it.parent);
         let shares =
             console.is_some_and(|id| known.inside.contains_key(&id) || by(id).is_some_and(|it| ours.contains(&it)));
         let terminal =
             || console.and_then(system::file).is_some_and(|it| it.to_lowercase().ends_with("openconsole.exe"));
-        shares || heard && !terminal()
+        shares || start.heard && !terminal()
     }
 
     /// Those that were found and are there still. Nobody else is looked at.
@@ -159,12 +180,43 @@ impl Beside {
 }
 
 impl Known {
+    fn may_start(&self, id: u32, ours: &HashSet<u32>) -> bool {
+        ours.contains(&id) || self.past.contains_key(&id) || self.inside.contains_key(&id)
+    }
+
+    /// Whether one that is known has started this. The number of whoever did it may be another's by now: nobody was started
+    /// by one that is younger.
+    fn started(&self, by: u32, born: i64, ours: &HashSet<u32>, there: &HashMap<u32, i64>) -> Option<bool> {
+        let gone = self.past.get(&by);
+        match there.get(&by).filter(|it| **it <= born) {
+            Some(_) if ours.contains(&by) => Some(true),
+            // One that has just ended is in the list for a moment yet.
+            Some(it) => gone.map_or(Some(false), |gone| gone.map(|gone| gone == *it)),
+            // And out of it a moment before anybody is told.
+            None => {
+                let before = |it: &i64| *it <= born;
+                let gone = gone.is_some_and(|it| it.as_ref().is_none_or(before));
+                Some(gone || self.inside.get(&by).is_some_and(before))
+            }
+        }
+    }
+
+    /// Not the agent's. It could be about to become something else when it has just begun.
+    fn looked_at(&mut self, it: &Proc) {
+        if now() - it.born > 2_000 {
+            self.others.insert((it.id, it.born));
+        }
+    }
+
     fn hears(&mut self, news: &[(u32, bool)]) {
+        let went: HashMap<u32, usize> =
+            news.iter().enumerate().filter(|it| !it.1.1).map(|(at, it)| (it.0, at)).collect();
         for (at, (id, came)) in news.iter().enumerate() {
             // Somebody else can have the number of one that has gone again.
-            let there = *came && !news[at + 1..].contains(&(*id, false));
+            let there = *came && went.get(id).is_none_or(|went| *went < at);
             if let Some(born) = there.then(|| system::birth(*id)).flatten() {
                 self.inside.insert(*id, born);
+                self.past.remove(id);
             } else {
                 let born = self.inside.remove(id);
                 self.past.insert(*id, born);

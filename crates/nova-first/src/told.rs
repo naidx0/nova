@@ -20,6 +20,8 @@ const HOST: i32 = 49;
 
 /// How a program was started.
 pub struct Start {
+    /// The number that whoever started it had. It may be somebody else's by now.
+    pub by: u32,
     /// What stands for the word in its environment.
     pub told: Option<String>,
     /// It was to get a console of its own, and has not got it yet.
@@ -56,6 +58,7 @@ pub fn start(id: u32, word: &str) -> Option<Start> {
     // The two lowest bits say something else.
     let console = asks::<1>(&it, HOST).map(|it| (it[0] & !3) as u32).filter(|it| *it != 0);
     Some(Start {
+        by: about[5] as u32,
         told,
         // `CONSOLE_NEW_CONSOLE`.
         opens_a_console: word_at(record + CONSOLE)? == -2_isize as usize,
