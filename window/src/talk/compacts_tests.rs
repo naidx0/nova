@@ -133,7 +133,8 @@ fn a_memory_that_was_compacted_is_one_quiet_line_with_what_changed_at_its_right(
         let figure = s.window.ui.query_all_in(row, ".thing").unwrap()[0];
         let [all, line, figure] = [row, line, figure].map(|it| s.rect(it));
         assert!(line[3] <= 28.5, "{wide}: it is one line, and {line:?}");
-        assert!((line[2] - all[2]).abs() < 1.0, "{wide}: across the talk, and {line:?} in {all:?}");
+        let [left, right] = [line[0] - all[0], all[0] + all[2] - line[0] - line[2]];
+        assert!((left - right).abs() < 1.0 && left <= 28.5, "{wide}: across the talk, and {line:?} in {all:?}");
         assert!((figure[0] + figure[2] - line[0] - line[2]).abs() < 1.0, "{wide}: {figure:?} ends in {line:?}");
     }
 }
@@ -164,12 +165,20 @@ fn a_press_opens_the_summary_and_another_shuts_it() {
     }
 }
 
-/// The work around it goes on as one, and once that is over it goes into the line of that work.
+/// It is seen while it is the newest. Then it goes into the line of the work around it, as each other step does, and is found
+/// there. Once that turn is over it is put away with it.
 #[test]
 fn it_folds_with_the_work_that_it_came_into() {
     let mut s = screen();
-    puts(&mut s, within(compacted()), 60);
+    puts(&mut s, within(compacted())[..5].to_vec(), 59);
     row(&s);
+    puts(&mut s, within(compacted()), 60);
+    assert!(!s.text().contains("Memory compacted"), "{}", s.text());
+    s.press(".told-quiet[aria-expanded=false]");
+    s.run(600.0);
+    row(&s);
+    s.press(".told-quiet[aria-expanded=true]");
+    s.run(600.0);
     assert_eq!(s.all(".told-chapter").len(), 1, "what it said first is still over all of it: {}", s.text());
     let mut all = within(compacted());
     all.extend([words("Both show the same total now."), ended()]);
@@ -232,11 +241,12 @@ fn pictures_of_a_memory_that_is_compacted() {
     let here = thing(&s);
     let over = |line| within(line).into_iter().chain([words("Both show the same total now."), ended()]).collect();
     let fill = Fill { used: 24_000, all: 200_000, shortens_at: Some(160_000), ..Fill::default() };
-    let scenes: [(&str, Vec<Value>); 6] = [
+    let scenes: [(&str, Vec<Value>); 7] = [
         ("at-it", between(compacted())[..5].to_vec()),
         ("between", between(compacted())),
         ("opened", between(compacted())),
         ("of-grok", between(note(OF_GROK))),
+        ("newest", within(compacted())[..5].to_vec()),
         ("within", within(compacted())),
         ("over", over(compacted())),
     ];
@@ -244,7 +254,7 @@ fn pictures_of_a_memory_that_is_compacted() {
         becomes(&mut s, |it| {
             (it.mark, it.line, it.fill) = match name {
                 "at-it" => (Mark::Working { work: Work::Think }, LINE.into(), Some(Fill { used: 182_000, ..fill })),
-                "within" => (Mark::Working { work: Work::Think }, "At work".into(), Some(fill)),
+                "newest" | "within" => (Mark::Working { work: Work::Think }, "At work".into(), Some(fill)),
                 _ => (Mark::Seen, "Good".into(), Some(fill)),
             }
         });
@@ -254,6 +264,7 @@ fn pictures_of_a_memory_that_is_compacted() {
             s.run(400.0);
             s.press(".took");
             s.run(400.0);
+            super::tests::opens_parts(&mut s);
         }
         if name == "opened" {
             let all = s.all(".talk-row .work-line");
