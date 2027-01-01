@@ -107,7 +107,8 @@ impl Desk {
             By::Session(thing) | By::Job { thing, .. } => self.look(View::Thing(*thing)).name.into(),
             By::Other(name) if name.is_empty() => "Other programs".into(),
             By::Other(name) => words::capital(name),
-            By::Unknown(_) => return None,
+            // They have no line of their own yet.
+            By::Waits(_) | By::Unknown(_) => return None,
         })
     }
 
@@ -205,7 +206,7 @@ impl Desk {
     pub fn ours(&self, road: &str) -> Option<[f32; 2]> {
         let heard = &self.hosts.iter().find(|it| it.road.as_deref() == Some(road))?.takes.programs;
         let (_, all) = heard.as_ref().filter(|it| self.now - it.0 <= OLD && !it.1.is_empty())?;
-        let ours = all.iter().filter(|it| !matches!(it.by, By::Other(_) | By::Unknown(_)));
+        let ours = all.iter().filter(|it| !matches!(it.by, By::Other(_) | By::Waits(_) | By::Unknown(_)));
         Some(ours.fold([0.0; 2], |[busy, size], it| [busy + it.busy, size + it.size]))
     }
 
