@@ -11,6 +11,13 @@ fn ctrl() -> Modifiers {
     Modifiers { primary: true, ..Modifiers::default() }
 }
 
+/// As a person sends it: they see the letter first. A press in the first half second after it came into the box is for the one
+/// before, and how much of that second passes while a test waits for the mailbox is another one on every computer.
+fn sends(s: &mut Screen) {
+    s.run(600.0);
+    s.key(Key::Enter, ctrl());
+}
+
 const PROOF: &str = "Message-ID: <proof@example.com>\nFrom: Ada Byron <ada@example.com>\nTo: me@example.com, Bo Ek <bo@example.com>\nCc: Cleo Marsh <cleo@example.com>\nSubject: The proof\n\nHello,\n\nhere is the proof of the spring list. The plums stand on page four now.\n\nAda\n";
 const LUNCH: &str = "Message-ID: <lunch@example.com>\nFrom: Dan Oduya <dan@example.com>\nTo: me@example.com\nSubject: Lunch on Friday\n\nAt noon by the river? I bring the bread.\n";
 /// Its answers go to all who read along, and not to who wrote it.
@@ -82,7 +89,7 @@ fn a_letter_is_answered_from_the_keyboard_and_goes_after_a_moment() {
     plain(&mut s, Key::Enter);
     s.run(300.0);
     assert!(s.all(".letter-goes").is_empty());
-    s.key(Key::Enter, ctrl());
+    sends(&mut s);
     s.until("it waits", |s| s.says(".letter-goes").contains("Undo"));
     assert!(s.all(".letter").is_empty(), "its box is over");
     assert!(post.sent().is_empty());
@@ -140,7 +147,7 @@ fn a_letter_goes_on_with_its_file_and_one_that_is_dropped_goes_along() {
     assert!(s.says(".letter-file").contains("8 bytes"), "{}", s.says(".letter-file"));
     s.press("#letter-to");
     s.types("dan@example.com");
-    s.key(Key::Enter, ctrl());
+    sends(&mut s);
     let letter = went(&mut s, &post);
     for part in ["lease.txt", "prices.csv"] {
         assert!(letter.contains(part), "{part}: {letter}");
@@ -230,13 +237,13 @@ fn without_a_name_nothing_goes_and_a_refused_one_comes_back_with_the_reason() {
     s.until("a box", |s| !s.all(".letter").is_empty());
     s.press("#letter-text");
     s.types("Is somebody there?");
-    s.key(Key::Enter, ctrl());
+    sends(&mut s);
     s.run(300.0);
     assert!(s.window.nova.note().is_some_and(|it| it.contains("to whom")), "{:?}", s.window.nova.note());
     assert!(s.all(".letter-goes").is_empty() && !s.all(".letter").is_empty());
     s.press("#letter-to");
     s.types("nobody@example.com");
-    s.key(Key::Enter, ctrl());
+    sends(&mut s);
     s.until("it waits", |s| s.says(".letter-goes").contains("Undo"));
     s.until("it did not go", |s| s.says(".letter-goes, .letter-row").contains("Not sent"));
     let said = s.window.nova.note().map(str::to_owned).unwrap_or_default();
@@ -256,7 +263,7 @@ fn one_that_is_refused_is_said_also_in_a_session() {
     s.until("a box", |s| !s.all(".letter").is_empty());
     s.press("#letter-to");
     s.types("nobody@example.com");
-    s.key(Key::Enter, ctrl());
+    sends(&mut s);
     s.until("it waits", |s| s.says(".letter-goes").contains("Undo"));
     s.window.nova.act(|d| d.go(View::Thing(talk)));
     s.run(300.0);
@@ -282,7 +289,7 @@ fn the_box_shows_the_letter_that_it_sends() {
     s.until("its file", |s| s.says(".letter-file").contains("lease.txt"));
     s.press("#letter-to");
     s.types("dan@example.com");
-    s.key(Key::Enter, ctrl());
+    sends(&mut s);
     s.until("it waits", |s| s.says(".letter-goes").contains("Undo"));
     s.run(300.0);
     if !s.all("#letter-to").is_empty() {
@@ -348,7 +355,7 @@ fn after_send_the_next_letter_opens_and_undo_brings_this_one_back() {
     plain(&mut s, Key::Char('r'));
     s.until("to whom", |s| !s.all("#letter-to").is_empty() && !value(s, "#letter-to").is_empty());
     s.types("Gladly");
-    s.key(Key::Enter, ctrl());
+    sends(&mut s);
     s.until("it waits", |s| s.says(".letter-goes").contains("Undo"));
     s.run(300.0);
     s.shot("letter-sent-next");
@@ -371,7 +378,7 @@ fn send_before_the_address_is_there_goes_with_it_and_to_no_other_one() {
         s.until("its box", |s| !s.all("#letter-text").is_empty());
         s.types("Gladly");
         assert_eq!(value(&s, "#letter-to"), "");
-        s.key(Key::Enter, ctrl());
+        sends(&mut s);
         s.run(300.0);
         s.shot(&format!("letter-soon-{goes}"));
         let there = (s.says(".letter-goes"), s.all("#letter-text").len());
@@ -463,7 +470,7 @@ fn a_send_again_that_is_refused_says_why() {
     s.until("to whom", |s| !s.all("#letter-to").is_empty() && value(s, "#letter-to").contains("dan@example.com"));
     s.types("Gladly");
     post.cut(Some(nova_mcp::pretend_post::Cut::After));
-    s.key(Key::Enter, ctrl());
+    sends(&mut s);
     s.until("nobody knows", |s| s.says(".letter-row").contains("Perhaps sent"));
     post.cut(None);
     s.press(".letter-row");
@@ -543,7 +550,7 @@ fn pictures_of_a_letter_that_one_writes() {
     s.types("Page four is right.");
     both_looks(&mut s, "letter-all", &sizes);
     wide(&mut s);
-    s.key(Key::Enter, ctrl());
+    sends(&mut s);
     s.until("it waits", |s| s.says(".letter-goes").contains("Undo"));
     both_looks(&mut s, "letter-goes", &sizes[..1]);
     wide(&mut s);
@@ -561,7 +568,7 @@ fn pictures_of_a_letter_that_one_writes() {
     wide(&mut s);
     s.press("#letter-to");
     s.types("nobody@example.com");
-    s.key(Key::Enter, ctrl());
+    sends(&mut s);
     s.until("it did not go", |s| s.says(".letter-row").contains("Not sent"));
     both_looks(&mut s, "letter-not-sent", &sizes[..1]);
     wide(&mut s);
@@ -625,7 +632,7 @@ fn film_of_a_letter_from_the_first_key_to_sent() {
     film.runs(&mut s, 20);
     writes(&mut s, &mut film, "Friday at noon is good. I bring the first plums.");
     film.runs(&mut s, 40);
-    s.key(Key::Enter, ctrl());
+    sends(&mut s);
     // Pictures are made slower than time goes by, so the ten seconds are shorter in it.
     for _ in 0..3_000 {
         film.runs(&mut s, 1);

@@ -94,8 +94,9 @@ fn a_question_without_a_file_has_no_room_for_one() {
          Message-ID: <plans@example.com>\n\nWhich of the two do you want?\n",
     );
     reads(&mut s, "Which of the two");
-    s.run(3_000.0);
-    let more = s.all(".mail-open .need-more").pop().expect("it is read as a question");
+    s.until("it is read as a question", |s| !s.all(".mail-open .need-more").is_empty());
+    s.run(600.0);
+    let more = s.all(".mail-open .need-more").pop().unwrap();
     for it in s.window.ui.children(more).to_vec() {
         assert!(s.rect(it)[3] > 0.0, "an empty box takes up a gap");
     }
