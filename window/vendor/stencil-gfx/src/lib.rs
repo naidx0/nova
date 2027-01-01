@@ -191,6 +191,20 @@ pub fn set_shader_cache(dir: std::path::PathBuf) {
 	gpu::cache::set_dir(dir);
 }
 
+/// Nova: whether letters on a full ground take the colours of the screen's
+/// stripes (ClearType), as theirs always do.
+///
+/// Letters on anything else are grey, so a word changed its edges when it began
+/// to move, and two words beside each other were not alike. It holds for every
+/// window of this process, from its next frame on.
+#[cfg(windows)]
+pub fn set_subpixel_letters(on: bool) {
+	SUBPIXEL.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(windows)]
+pub(crate) static SUBPIXEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 /// Whether this process's windows can be translucent.
 ///
 /// That is, whether the device it will draw with presents through

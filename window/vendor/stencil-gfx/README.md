@@ -31,6 +31,8 @@ it can go to a newer kit, or to them.
   Theirs builds each paint in the next frame of each window, and only on Direct3D 11 once for all.
 - A part without letters is not drawn again on Windows when it is stretched, or shows as it is once more (`has_letters` in `scene.rs`).
   Theirs draws each anew, for ClearType.
+- Letters can be grey on a full ground too (`set_subpixel_letters` in `lib.rs`, on Windows). Theirs have the colours of the
+  screen's stripes there, and everywhere else they are grey.
 - A canvas has room for the frames that it draws (`FIRST_CAPS` in `canvas.rs`). Theirs begins with room for a thousand boxes, 220 KB
   for each, and a sign of 14 by 14 points is a canvas.
 - Windows without a graphics card draws with the small programs that theirs keeps for llvmpipe and Adreno (`is_warp` in `gpu/types.rs`),

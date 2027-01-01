@@ -1,12 +1,14 @@
 //! Windows draws words that lie on a full ground in the colours of the screen's stripes (ClearType) and all others in grey:
 //! what scrolls, fades, rolls or lies on glass. So one word changed its edges when it began to move, and two words beside each
-//! other were not alike. The kit has no switch for it. A ground that lets a trace through (1 of 255) has only grey ones.
+//! other were not alike. Theirs has no switch for it, ours has (`set_subpixel_letters`). A ground that lets a trace through (1 of
+//! 255) has only grey ones, too: the grounds of the page do that since before there was a switch. What stands in the place of
+//! glass must not, or one sees the page through it.
 //!
 //! And below 20 dots the kit fits letters without instructions of their own to the screen itself, which joined the dot of an i
 //! with its stem. So both files of Geist say (`maxSizeOfInstructions` in `maxp`: 1) that they have some, and Windows draws them.
 
 use nova_desk::Ground;
-use stencil_ui::gfx::{BlendMode, Rect};
+use stencil_ui::gfx::{self, BlendMode, Rect};
 use stencil_ui::{Document, PaintCx, Painted};
 
 // On an opaque window even the first clear tells the kit it may use ClearType everywhere.
@@ -20,13 +22,9 @@ impl Painted for Grey {
     }
 }
 
-/// The ground in the place of glass. Glass itself is made of the same colour and keeps it.
-const FULL: &str = "rgb(from var(--solid) r g b / 99.7%)";
-
 pub fn alike(doc: &mut Document) {
+    gfx::set_subpixel_letters(false);
     doc.set_painted(doc.body(), Grey);
-    let root = doc.root();
-    doc.style(root).var("--full", FULL);
     colours(doc, Ground::default());
 }
 
@@ -104,15 +102,14 @@ mod tests {
     fn pictures_of_the_search_without_glass() {
         let mut s = Screen::new();
         s.window.ui.set_reduced_transparency(true);
-        let root = s.window.ui.root();
         for ground in Ground::ALL {
             crate::looks_tests::wears(&mut s, ground);
             s.key(Key::Char('k'), Modifiers { primary: true, ..Modifiers::default() });
             // The bar of its list fades, and the caret blinks.
             s.window.ui.set_style(s.one(".find"), "caret-color: transparent");
             s.run(4000.0);
-            let [before, after] = [("before", "var(--solid)"), ("after", FULL)].map(|(name, full)| {
-                s.window.ui.style(root).var("--full", full);
+            let [before, after] = [("before", true), ("after", false)].map(|(name, subpixel)| {
+                gfx::set_subpixel_letters(subpixel);
                 s.run(200.0);
                 s.still(&format!("search-{}-{name}", ground.key()));
                 s.image()
