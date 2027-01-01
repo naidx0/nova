@@ -8,3 +8,11 @@ Made with `talk::film_tests::film_of_chapters` in both (620 by 860, look "black"
 - `python3 moves.py <film.jsonl> [from ms] [to ms]`: what moves from picture to picture.
 
 A film of your own: from the folder `window`, `NOVA_PICTURES=<folder> CARGO_MANIFEST_DIR=$PWD <program> --exact talk::film_tests::film_of_chapters --include-ignored --nocapture`.
+
+Two more turns lie beside it, so that nobody has to build 0.0.10 again: `work-claude` (`film_of_work_claude`) and `forty-black` (`film_of_forty_steps`, black).
+
+| turn | new words 0.0.10 | new words 0.0.14 | lines gone within a second 0.0.10 | the same 0.0.14 |
+|---|---|---|---|---|
+| chapters | 189 | 422 | 45 | 86 |
+| work-claude | 425 | 368 | 81 | 123 |
+| forty-black | 320 | 439 | 23 | 30 |
