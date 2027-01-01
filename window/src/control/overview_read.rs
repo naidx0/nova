@@ -134,6 +134,7 @@ fn where_the_person_was_stays_in_the_window() {
         found && !nova_desk::connected::checking(&s.window.nova.desk)
     });
     super::connected::copies(&mut s.window.nova);
+    s.run(200.0);
     let copied = s.clipboard().unwrap_or_default();
     assert!(!copied.is_empty());
     for it in [copied, s.log(), s.text()] {

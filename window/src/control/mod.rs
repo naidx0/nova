@@ -291,6 +291,9 @@ pub struct Page {
     /// So many services of the directory have room under all that stands before them. None: nobody measured it yet.
     room: usize,
     needs: Vec<At>,
+    /// The pointer is at what stands at the right, and what the first page had when it came there.
+    at_side: bool,
+    stands: Option<shop::Stood>,
     /// What stands beside what one has.
     side: shop::Side,
     /// Somebody just signed in to one of its rows, and the next picture shows how it goes up.
@@ -519,6 +522,10 @@ impl Page {
             due = turn.next;
             let opens = self.skills.turn(d);
             self.open = self.open.or(opens);
+            if shop::has_more(d, self) {
+                // Until the pointer comes back, for it may ask for something only in a moment.
+                (self.stands, self.at_side) = (None, false);
+            }
             self.needs = shop::needs(d, self);
             let there = shop::places(d, self);
             self.at = self.at.filter(|at| there.contains(at));
@@ -1711,6 +1718,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         let next = shop::helps(nova);
         links(nova, |page, _| (page.helps, page.next) = (false, next));
     }
+    shop::holds(nova);
     let rights = crate::over::rights::turn(
         nova,
         cfg!(target_os = "macos") && nova.desk.over() == Over::Settings && list == List::Computers,
