@@ -1804,7 +1804,7 @@ fn whatever_another_session_writes_the_work_goes_on_as_one() {
             let id = w.all[0].add(a, said(by, n));
             w.all[0].add(a, step(20 + n));
             if n % 60 == 7 {
-                w.all[0].add(a, Body::Note(SHORTENED.into()));
+                w.all[0].add(a, Body::Compacted(Default::default()));
             }
             w.rest();
             (by, id)
