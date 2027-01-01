@@ -84,7 +84,6 @@ mod seal;
 mod stopwatch;
 mod stream;
 mod surface;
-pub mod weigh;
 
 use std::sync::{
 	OnceLock,

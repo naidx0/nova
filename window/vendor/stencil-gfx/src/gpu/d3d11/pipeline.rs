@@ -283,46 +283,6 @@ pub(super) struct PipelineInner {
 	pub vertex_index:   bool,
 	/// The vertex stage reads `instance_index`.
 	pub instance_index: bool,
-	/// Nova: what it is called, for who weighs it.
-	pub name:           String,
-}
-
-/// Nova: the shaders of a device, each once. A driver translates and keeps each that it is given, also one that it has already,
-/// and seven ways to blend one layer onto another are one and the same code.
-#[derive(Debug, Default)]
-pub(super) struct Made {
-	vertex: Each<ID3D11VertexShader>,
-	pixel:  Each<ID3D11PixelShader>,
-}
-
-/// By its code.
-#[derive(Debug)]
-struct Each<T>(Mutex<HashMap<Box<[u8]>, T>>);
-
-impl<T> Default for Each<T> {
-	fn default() -> Self {
-		Self(Mutex::new(HashMap::default()))
-	}
-}
-
-impl<T: Clone> Each<T> {
-	/// The one of this code, made when it is the first.
-	fn one(&self, code: &[u8], to: &mut Option<T>, make: impl FnOnce(&mut Option<T>) -> windows::core::Result<()>) -> windows::core::Result<()> {
-		if std::env::var("NOVA_ONE").is_ok_and(|it| it == "0") {
-			return make(to);
-		}
-		let mut all = self.0.lock();
-		if let Some(it) = all.get(code) {
-			*to = Some(it.clone());
-			return Ok(());
-		}
-		// Others wait no longer than they would for a driver that makes one after the other.
-		make(to)?;
-		if let Some(it) = to {
-			all.insert(code.into(), it.clone());
-		}
-		Ok(())
-	}
 }
 
 /// Both stages of a pipeline, compiled.
@@ -579,26 +539,18 @@ pub(super) fn pipeline(
 	let what = format!("pipeline {}", desc.label);
 	let Stages { vs, vs_code, ps_code } = stages(desc)?;
 	let (mut vertex, mut pixel, mut input) = (None, None, None);
-	let name = if super::weigh::asked() {
-		let constants: Vec<_> = desc.constants.iter().map(|(name, is)| format!("{name}={is}")).collect();
-		format!("{} {} {} [{}] {:?} {} samples, {} bytes", desc.label, desc.vertex, desc.fragment, constants.join(" "), desc.blend, desc.samples, ps_code.len())
-	} else {
-		String::new()
-	};
 	// SAFETY: FXC's bytecode for the vertex and pixel stages; no class
 	// linkage.
-	let made = super::weigh::makes(|| name.clone(), || unsafe {
+	let made = unsafe {
 		shared
-			.made
-			.vertex
-			.one(&vs_code, &mut vertex, |to| shared.device.CreateVertexShader(&vs_code, None::<&ID3D11ClassLinkage>, Some(to)))
+			.device
+			.CreateVertexShader(&vs_code, None::<&ID3D11ClassLinkage>, Some(&mut vertex))
 			.and_then(|()| {
 				shared
-					.made
-					.pixel
-					.one(&ps_code, &mut pixel, |to| shared.device.CreatePixelShader(&ps_code, None::<&ID3D11ClassLinkage>, Some(to)))
+					.device
+					.CreatePixelShader(&ps_code, None::<&ID3D11ClassLinkage>, Some(&mut pixel))
 			})
-	});
+	};
 	made.map_err(|e| shared.error(&what, &e))?;
 	let (Some(vertex), Some(pixel)) = (vertex, pixel) else {
 		return Err(Error::Gpu(stencil_i18n::tr!("error.the_driver_made_no_shader", what = what)));
@@ -635,7 +587,6 @@ pub(super) fn pipeline(
 		strides,
 		vertex_index: vs.hlsl.vertex_index.is_some(),
 		instance_index: vs.hlsl.instance_index.is_some(),
-		name,
 	})))
 }
 

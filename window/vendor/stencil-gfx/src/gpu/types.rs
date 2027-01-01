@@ -893,11 +893,6 @@ impl AdapterInfo {
 	/// GPUs where smaller specialized pipelines pay off over uber-shaders:
 	/// llvmpipe (per-draw JIT cost) and Qualcomm Adreno (tight GPR budget).
 	pub(crate) fn uses_compact_pipelines(&self) -> bool {
-		// Nova: to look at what they would hold there.
-		#[cfg(windows)]
-		if self.api == Api::Direct3D11 && self.kind == AdapterKind::Cpu && std::env::var("NOVA_COMPACT").map_or(true, |it| it != "0") {
-			return true;
-		}
 		self.is_llvmpipe()
 			|| (matches!(self.api, Api::Vulkan | Api::OpenGl | Api::OpenGlEs)
 				&& (self.vendor == 0x5143 || self.name.contains("Adreno")))

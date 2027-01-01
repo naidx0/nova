@@ -782,8 +782,6 @@ struct CustomPaint {
 	label:    &'static str,
 	wgsl:     Cow<'static, str>,
 	pipeline: OnceLock<gpu::Pipeline>,
-	/// For rounded fills without paths or shape clips ([`CompactRaster::paints`]), there before `pipeline` is.
-	small:    OnceLock<gpu::Pipeline>,
 	/// Nova: no frame waits for it ([`crate::register_paint_beside`]), and whether somebody builds it already.
 	beside:   Option<std::sync::atomic::AtomicBool>,
 }
@@ -791,7 +789,7 @@ struct CustomPaint {
 #[cfg(windows)]
 impl CustomPaint {
 	fn new((label, wgsl, beside): (&'static str, Cow<'static, str>, bool)) -> Arc<Self> {
-		Arc::new(Self { label, wgsl, pipeline: OnceLock::new(), small: OnceLock::new(), beside: beside.then(Default::default) })
+		Arc::new(Self { label, wgsl, pipeline: OnceLock::new(), beside: beside.then(Default::default) })
 	}
 
 	fn ready(&self) -> Option<&gpu::Pipeline> {
@@ -800,12 +798,10 @@ impl CustomPaint {
 
 	fn pipeline(&self, device: &gpu::Device, main_layout: &gpu::Layout) -> &gpu::Pipeline {
 		self.pipeline.get_or_init(|| {
-			let small = device.info().uses_compact_pipelines();
-			let built = PaintPipes::new(device, main_layout, self.label, &self.wgsl, TARGET_FORMAT, 1, small);
-			if let Some(small) = built.small {
-				let _ = self.small.set(small);
-			}
-			built.full
+			let module =
+				sampled_shader(device, self.label, &format!("{PRIM_SOURCE}{}", self.wgsl), 1, true);
+			let spec = Spec::paint(self.label, main_layout, &module, TARGET_FORMAT, 1);
+			device.effect_pipeline(&spec.desc())
 		})
 	}
 }
@@ -2528,16 +2524,7 @@ impl Raster {
 			samples,
 			prim: target(&self.prim),
 			prim_pathless: target(&self.prim_pathless),
-			compact: self.compact.as_ref().map(|compact| {
-				Box::new(CompactRaster {
-					fill:         target(&compact.fill),
-					shape:        target(&compact.shape),
-					path:         target(&compact.path),
-					painted_path: target(&compact.painted_path),
-					paints:       compact.paints.iter().map(|p| p.as_ref().map(target)).collect(),
-					composites:   compact.composites.each_ref().map(|(mode, p)| (*mode, target(p))),
-				})
-			}),
+			compact: None,
 			comp_pathless: target(&self.comp_pathless),
 			narrow: self.narrow.as_ref().map(|narrow| {
 				Box::new(NarrowRaster {
@@ -2979,16 +2966,6 @@ impl Raster {
 				&& let Some(ready) = paint.ready()
 			{
 				*slot = Some(ready.d3d11_target(self.format, 1));
-			}
-		}
-		if let Some(compact) = &mut self.compact {
-			compact.paints.resize(shared.len().max(compact.paints.len()), None);
-			for (slot, paint) in compact.paints.iter_mut().zip(shared) {
-				if slot.is_none()
-					&& let Some(small) = paint.ready().and_then(|_| paint.small.get())
-				{
-					*slot = Some(small.d3d11_target(self.format, 1));
-				}
 			}
 		}
 	}
@@ -6391,143 +6368,6 @@ mod tests {
 		renderer.set_options(&gpu, &on);
 		assert!(renderer.samples() > 1, "whoever asks gets none");
 		nova_frame(&gpu, &mut renderer);
-	}
-
-	/// Nova: what each drawing program takes of the memory where Windows draws without a card, and what gives it back. It asks for
-	/// nothing: what it finds goes into the folder that GitHub keeps.
-	#[cfg(windows)]
-	#[test]
-	fn nova_what_each_program_takes() {
-		use crate::{gpu::{BufferDesc, BufferUses, d3d11::weigh}, gpu_types::{Comp, NONE, Prim}};
-		let Some(at) = std::env::var_os("RUNNER_TEMP") else { return };
-		let at = std::path::Path::new(&at).join("starts");
-		std::fs::create_dir_all(&at).unwrap();
-		let to = at.join("programs-kit.txt");
-		// SAFETY: no other test runs in this process, and no device was opened in it.
-		unsafe { std::env::set_var("NOVA_PROGRAMS", &to) };
-		let says = {
-			let to = to.clone();
-			move |line: String| {
-				use std::io::Write as _;
-				writeln!(std::fs::File::options().create(true).append(true).open(&to).unwrap(), "{line}").unwrap();
-			}
-		};
-		says(format!("before a device: {:?}", weigh::settled()));
-		let gpu = Gpu::with_options(crate::GpuOptions { never_msaa: true, ..Default::default() }).unwrap();
-		if gpu.api() != gpu::Api::Direct3D11 {
-			return;
-		}
-		says(format!("{}: {:?}", gpu.info, weigh::settled()));
-		gpu.warm();
-		says(format!("phase 1 is over: {:?}", weigh::settled()));
-		gpu.warm_background();
-		says(format!("phase 2 is over: {:?}", weigh::settled()));
-		let scope = gpu.error_scope();
-		let (device, pipes) = (&gpu.device, gpu.pipelines());
-		let size = [64, 64];
-		let wide = Rect::new(0.0, 0.0, 64.0, 64.0);
-		let globals = Globals { origin: Vec2::ZERO, size: stencil_math::Size::new(64.0, 64.0), scale: 1.0, edge: 1.0, viewport: Vec2::ZERO };
-		let mut slot = vec![0_u8; SLOT as usize];
-		slot[..size_of::<Globals>()].copy_from_slice(bytemuck::bytes_of(&globals));
-		let prim = Prim { quad: wide, rect: wide, paint: NONE, clip: NONE, ..Prim::default() };
-		let comp = Comp { m: stencil_math::Mat4::IDENTITY, quad: wide, src: wide, params: [1.0, 0.0, f32::from_bits(NONE), 0.0], extra: [1.0, 1.0, 0.0, 0.0], ..Default::default() };
-		let holds = |label, uses, bytes: &[u8]| device.buffer(&BufferDesc { label, size: bytes.len() as u64, uses }, Some(bytes));
-		let globals = holds("globals", BufferUses::UNIFORM, &slot);
-		let fparams = holds("filter", BufferUses::UNIFORM, &vec![0; SLOT as usize]);
-		let prims = holds("prims", BufferUses::STORAGE, bytemuck::bytes_of(&prim));
-		let comps = holds("comps", BufferUses::STORAGE, bytemuck::bytes_of(&comp));
-		let data = holds("data", BufferUses::STORAGE, &vec![0; 4096]);
-		let sampled = |format, layers| device.texture(&gpu::TextureDesc { layers, ..gpu::TextureDesc::new("sampled", format, size, Uses::SAMPLED | Uses::COPY_DST) });
-		let (mono, color, plain) = (sampled(Format::R8, Some(1)), sampled(Format::Rgba8, Some(1)), sampled(Format::Rgba8, None));
-		let whole = |it, size| Bind::buffer(it, 0, size);
-		let main_binds = [
-			whole(&globals, size_of::<Globals>() as u64),
-			whole(&prims, 128),
-			whole(&comps, 192),
-			whole(&data, 4096),
-			Bind::Texture(&mono),
-			Bind::Texture(&color),
-			Bind::Sampler(&pipes.sampler),
-			whole(&data, 4096),
-		];
-		let main = device.bindings(&pipes.main_layout, 0, &main_binds[..main_entries(device)]);
-		let source = device.bindings(&pipes.main_layout, 1, &[Bind::Texture(&plain)]);
-		let other = device.bindings(&pipes.blend_layout, 2, &[Bind::Texture(&plain)]);
-		let filter = device.bindings(&pipes.filter_layout, 0, &[whole(&fparams, SLOT), Bind::Sampler(&pipes.sampler), whole(&data, 4096)]);
-		let target = |format| device.texture(&gpu::TextureDesc::new("target", format, size, Uses::TARGET | Uses::SAMPLED | Uses::COPY_SRC));
-		let (rgba, bgra) = (target(Format::Rgba8), target(Format::Bgra8));
-		let draws = |pipe: &gpu::Pipeline, onto: &gpu::Texture, groups: &[&gpu::Bindings]| {
-			let begun = std::time::Instant::now();
-			let mut commands = device.commands();
-			{
-				let mut pass = commands.pass(&PassDesc::new("weighed", onto, Load::Load));
-				pass.pipeline(pipe);
-				for (n, it) in groups.iter().enumerate() {
-					pass.bind(n as u32, it, if n == 0 { &[0] } else { &[] });
-				}
-				pass.draw(0..if std::ptr::eq(groups[0], &filter) { 3 } else { 4 }, 0..1);
-			}
-			device.submit([commands], None);
-			device.wait();
-			begun.elapsed()
-		};
-		let base = &pipes.base;
-		let narrow = base.narrow.as_ref().unwrap();
-		let mut all = vec![
-			&base.solid, &base.fill, &base.rect, &base.text, &base.text_lcd[0], &base.text_lcd[1], &base.image, &base.shadow_simple,
-			&base.shadow_sharp, &base.shadow, &narrow.blit, &narrow.edge_blit, &narrow.linear_mask, &narrow.rrect, &narrow.backdrop,
-			&narrow.backdrop_punch, &base.comp_pathless, &base.comp_normal, &base.comp_screen, &base.comp_exclusion, &base.comp_xor,
-			&base.comp_knockout, &base.comp_mask, &base.comp_plus,
-		];
-		if let Some(small) = &base.compact {
-			all.extend([&small.fill, &small.shape, &small.path, &small.painted_path]);
-			all.extend(small.composites.iter().map(|(_, it)| it));
-		}
-		all.extend([&base.prim_pathless, &base.prim]);
-		for it in &all {
-			draws(it, &rgba, &[&main, &source]);
-		}
-		for it in [&base.comp_blend, &base.comp_source_out] {
-			draws(it, &rgba, &[&main, &source, &other]);
-		}
-		let (blit, over) = (pipes.copy(device, Format::Rgba8, false, 1), pipes.copy(device, Format::Rgba8, true, 1));
-		for it in [&blit, &over, &pipes.extract_1x, &base.filter, pipes.glass(device), pipes.graph_filter(device)] {
-			draws(it, &rgba, &[&filter, &source, &source]);
-		}
-		says(format!("each was drawn once: {:?}", weigh::settled()));
-		for it in [&base.solid, &base.fill, &base.text, &base.prim_pathless] {
-			draws(&it.d3d11_target(Format::Bgra8, 1), &bgra, &[&main, &source]);
-		}
-		says(format!("four of them once more, onto the other format: {:?}", weigh::settled()));
-		// A program that nobody had before, so that it is this one's own. It goes, and it comes again.
-		let paints = |n: u32, small| {
-			let wgsl = format!("fn paint_main(pr: Prim, p: vec2f, fp: vec2f) -> vec4f {{ return vec4f({n}.0 / 255.0); }}");
-			let made = std::time::Instant::now();
-			let it = PaintPipes::new(device, &pipes.main_layout, "a paint of its own", &wgsl, TARGET_FORMAT, 1, small);
-			(it, made.elapsed())
-		};
-		for small in [false, true] {
-			for n in [1, 2, 1] {
-				let before = weigh::settled();
-				let (it, made) = paints(n, small);
-				let there = weigh::settled();
-				let drawn = draws(it.small.as_ref().unwrap_or(&it.full), &rgba, &[&main, &source]);
-				let again = draws(it.small.as_ref().unwrap_or(&it.full), &rgba, &[&main, &source]);
-				let after = weigh::settled();
-				drop(it);
-				device.nova_lets_go(0);
-				let dropped = weigh::settled();
-				device.nova_lets_go(1);
-				let cleared = weigh::settled();
-				device.nova_lets_go(2);
-				says(format!("paint {n}, small {small}: before {before:?}, made in {made:?} {there:?}, first drawn in {drawn:?}, again in {again:?} {after:?}, dropped {dropped:?}, cleared {cleared:?}, trimmed {:?}", weigh::settled()));
-			}
-		}
-		for it in [&base.solid, &base.prim_pathless] {
-			let first = draws(it, &rgba, &[&main, &source]);
-			says(format!("after it was trimmed, {first:?}: {:?}", weigh::settled()));
-		}
-		scope.end().expect("each of them draws");
 	}
 
 	/// Metal's warm-up leaves liquid glass, the filter graph and noise to

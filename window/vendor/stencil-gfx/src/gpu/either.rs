@@ -154,14 +154,6 @@ pub struct EitherDevice<A, B> {
 	faults: Arc<Faults>,
 }
 
-#[cfg(all(test, windows))]
-impl<A, B> EitherDevice<A, B> {
-	/// Nova: see `nova_what_each_program_takes`.
-	pub(crate) const fn nova_either(&self) -> &Either<A, B> {
-		&self.raw
-	}
-}
-
 /// A command recorder of either backend, skipping passes or draws handed a
 /// resource from the other backend.
 #[derive(Debug)]

@@ -210,8 +210,6 @@ struct State<'a> {
 	/// Per stage (vertex, fragment): one past the last resource register
 	/// set in the pass.
 	views:    [u32; 2],
-	/// Nova: what the pixels of each group are made of, for who weighs.
-	formats:  [String; 4],
 }
 
 impl Immediate {
@@ -297,14 +295,14 @@ impl Immediate {
 						continue;
 					}
 					// SAFETY: the front draws only with complete state.
-					self.weighs(&state, || unsafe {
+					unsafe {
 						self.context.DrawInstanced(
 							count(vertices),
 							count(instances),
 							vertices.start,
 							instances.start,
 						);
-					});
+					}
 				},
 				Command::DrawIndexed { indices, base, instances } => {
 					let largest = state
@@ -329,19 +327,6 @@ impl Immediate {
 				Command::Copy(index) => self.copy(&recorded.copies[*index]),
 			}
 		}
-	}
-
-	/// Nova: see [`super::weigh`].
-	fn weighs(&self, state: &State<'_>, draw: impl FnOnce()) {
-		let what = || {
-			let (Some(pass), Some(pipeline)) = (state.pass, state.pipeline) else { return String::new() };
-			let color = &pass.color.0;
-			format!("{} onto {:?} reads {} pass {:?} {:?}", pipeline.0.name, color.format.0, state.formats.join("/"), pass.label, pass.size)
-		};
-		// Of a program for one format, the size of what it draws onto makes no other.
-		let what = || what().split(" pass ").next().unwrap_or_default().to_owned();
-		// SAFETY: the caller holds the immediate-context lock.
-		super::weigh::draws(what, || unsafe { self.context.Flush() }, draw);
 	}
 
 	/// Readies a draw that fetches vertices below `vertices` and instances
@@ -667,17 +652,6 @@ impl Immediate {
 		let mut first_constants = [0; REGISTERS[0] as usize];
 		let mut counts = [0; REGISTERS[0] as usize];
 		let mut dynamic = offsets.iter();
-		if super::weigh::asked() && let Some(it) = state.formats.get_mut(group as usize) {
-			*it = bindings.0.iter().filter_map(|it| match &it.resource {
-				Resource::View(Some(view)) if it.fragment => {
-					let mut desc = windows::Win32::Graphics::Direct3D11::D3D11_SHADER_RESOURCE_VIEW_DESC::default();
-					// SAFETY: a live view and a record for it.
-					unsafe { view.GetDesc(&raw mut desc) };
-					Some(format!("{}:{}", desc.Format.0, desc.ViewDimension.0))
-				},
-				_ => None,
-			}).collect::<Vec<_>>().join(",");
-		}
 		for bound in bindings.0.iter() {
 			// A stream written since it was last bound uploads here, ordered
 			// after the draws replayed before (its writer never touches the
