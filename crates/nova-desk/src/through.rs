@@ -60,6 +60,8 @@ pub enum Then {
     /// The talk of this is in front, and there the person chooses another model or another folder for it.
     Model(ThingId),
     Folder(ThingId),
+    /// The person chooses which old sessions this question gets.
+    Sessions(ThingId, AskId),
     Say(&'static str),
 }
 
@@ -906,6 +908,9 @@ impl Through {
         if q.window.is_some() && answer != Answer::Deny && !own {
             // Which window it gets is chosen in its talk.
             return go(d, thing);
+        }
+        if q.sessions && answer == Answer::Picked(vec![0]) {
+            return Then::Sessions(thing, ask);
         }
         let chose = crate::row::chose(&answer, q.choices, q.always);
         // What an agent was allowed to do it does at once, and what is said to it is said.

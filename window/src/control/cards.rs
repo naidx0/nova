@@ -14,7 +14,7 @@ use crate::pages::{self, set_up};
 use crate::press::press;
 use crate::ribbon::Words;
 use crate::start::Icon;
-use crate::{devices, first, fresh, marks, over};
+use crate::{devices, first, marks, over};
 
 /// Seconds after the start until the disk and the system are asked, so that the first picture waits for neither.
 const AFTER: f64 = 2.0;
@@ -31,6 +31,8 @@ pub struct Cards {
     phone: Option<String>,
     /// What this computer does not allow yet, and whether it has anything to allow.
     allows: Option<bool>,
+    /// Its computer said who and what is there. Until then nothing is said about it.
+    known: bool,
     begun: Option<f64>,
     looked: Option<f64>,
     seen: bool,
@@ -76,10 +78,13 @@ pub fn mark(nova: &Nova) -> Option<Mark> {
 /// Before each picture.
 pub(super) fn turn(nova: &mut Nova) -> Option<f64> {
     let seen = nova.desk.over() == Over::Settings && nova.see::<Mine>().0.borrow().list == List::SetUp;
+    if !nova.see::<Cards>().known && connected::here(&nova.desk).is_some_and(|at| nova.desk.knows(at)) {
+        nova.my::<Cards>().known = true;
+    }
     let (clock, it) = (nova.clock, nova.see::<Cards>());
     let due = match (it.begun, it.looked) {
         (None, _) => false,
-        (_, None) => seen || it.begun.is_some_and(|at| clock - at >= AFTER),
+        (_, None) => it.known && (seen || it.begun.is_some_and(|at| clock - at >= AFTER)),
         (_, Some(at)) => seen && (!it.seen || clock - at >= AGAIN),
     };
     if it.begun.is_none() {
@@ -108,12 +113,15 @@ pub(super) fn turn(nova: &mut Nova) -> Option<f64> {
     if pages::came(nova) == pages::Came::Asked {
         kept.later(Step::Bookmarks);
     }
-    let steps = Steps::new(&kept, |step| how(nova, step));
+    let known = nova.see::<Cards>().known;
+    let steps = Steps::new(&kept, |step| if known { how(nova, step) } else { How::Not });
     if nova.see::<Cards>().steps != steps {
         nova.my::<Cards>().steps = steps;
     }
     let it = nova.see::<Cards>();
-    if seen { Some(clock + AGAIN) } else { it.looked.is_none().then(|| it.begun.unwrap_or(clock) + AFTER) }
+    // The answer of the computer brings a picture by itself.
+    let first = || (it.known && it.looked.is_none()).then(|| it.begun.unwrap_or(clock) + AFTER);
+    if seen { Some(clock + AGAIN) } else { first() }
 }
 
 fn agents(nova: &Nova) -> Option<&[nova_model::AgentInfo]> {
@@ -172,14 +180,6 @@ fn how(nova: &Nova, step: Step) -> How {
                 false => How::Not,
             }
         }
-        // Who has begun one needs no card that says so.
-        Step::Work => {
-            if d.is_new() {
-                How::Open
-            } else {
-                How::Not
-            }
-        }
     }
 }
 
@@ -225,14 +225,13 @@ fn does(nova: &mut Nova, step: Step, under: &str) {
                 over::rights::asks(nova, what);
             }
             #[cfg(target_os = "macos")]
-            open(nova, List::Computers);
+            over::rights::to_what_lacks(nova);
         }
         Step::Computer => devices::offer(nova, None),
         Step::Phone => {
             let page = nova.see::<Cards>().phone.clone();
             devices::offer(nova, page);
         }
-        Step::Work => chooses(nova, Step::Work),
     }
 }
 
@@ -266,7 +265,6 @@ fn name(nova: &Nova, step: Step) -> String {
         Step::Allows => "What this Mac allows".into(),
         Step::Computer => "Computers".into(),
         Step::Phone => "Phone".into(),
-        Step::Work => "First piece of work".into(),
     }
 }
 
@@ -283,7 +281,6 @@ fn asks(nova: &Nova, step: Step) -> String {
         Step::Allows => "What this Mac allows".into(),
         Step::Computer => "Your other computer".into(),
         Step::Phone => "Your phone".into(),
-        Step::Work => "What shall it do first?".into(),
     }
 }
 
@@ -301,7 +298,6 @@ fn button(nova: &Nova, step: Step, how: How) -> &'static str {
         Step::Services => "Connect",
         Step::Allows => "Allow",
         Step::Computer | Step::Phone => "Add",
-        Step::Work => "Choose",
     }
 }
 
@@ -326,7 +322,6 @@ fn signs(doc: &mut Document, at: NodeId, nova: &Nova, step: Step) -> NodeId {
         Step::Allows => vec![over::rights::SIGN],
         Step::Computer => d.own_computers().iter().take(4).map(|it| marks::computer(it.1.made)).collect(),
         Step::Phone => vec![Icon::Phone],
-        Step::Work => vec![Icon::MessageSquare],
     };
     let browsers: Vec<_> = if all.is_empty() { set_up::here(nova).collect() } else { vec![] };
     ui!(retain doc, at =>
@@ -343,9 +338,7 @@ fn signs(doc: &mut Document, at: NodeId, nova: &Nova, step: Step) -> NodeId {
 pub fn on_tab(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
     let steps = steps(nova);
     let (some, all) = steps.far();
-    // The box itself is where a first piece of work begins.
-    let known = nova.see::<Cards>().looked.is_some();
-    let next = steps.next(None).filter(|it| known && *it != Step::Work);
+    let next = steps.next(None).filter(|_| nova.see::<Cards>().looked.is_some());
     let folded = nova.desk.set_up_is_folded();
     let id = format!("start-do-{thing}");
     ui!(retain doc, at =>
@@ -510,9 +503,6 @@ fn wide(doc: &mut Document, at: NodeId, nova: &Nova, step: Step) -> NodeId {
             </div>)
         }
         Step::Phone => row(doc, at, icon(Icon::Phone), "Your phone", "Its camera reads a picture here", begins, false),
-        Step::Work => {
-            ui!(retain doc, at => <div class="card-ideas">{|doc: &mut Document, at| fresh::ideas::draw(doc, at)}</div>)
-        }
     }
 }
 

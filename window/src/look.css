@@ -225,6 +225,9 @@ button.head:hover, button.head.here { background: var(--raised); }
 /* The system may play it, over all that we draw. */
 .plays { pointer-events: none; }
 .glyph { position: relative; display: block; flex: none; color: var(--words); }
+/* The ring where another sign comes in its place. It goes out in the middle of that, and takes no room any more. */
+.ring-in { display: block; width: 14px; height: 14px; }
+.ring-in.gives { position: absolute; left: calc(50% - 7px); top: calc(50% - 7px); opacity: 0; transition: opacity var(--turns) var(--runs); }
 
 /* The mark of a thing, see marks.rs. */
 .mark { position: relative; flex: none; display: grid; place-items: center; width: 16px; height: 16px; }

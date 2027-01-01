@@ -249,7 +249,7 @@ fn a_ribbon_is_drawn_once_and_then_kept() {
 }
 
 /// The settings open for the first time, and nothing that makes a program has its turn yet: each picture comes without it, and
-/// the head has its plain ground. Then the ribbon comes over that ground, slowly, and at once for who wants less motion.
+/// the head is as it is without one. Then the ribbon comes, slowly, and at once for who wants less motion.
 #[test]
 fn no_picture_waits_for_the_first_ribbon() {
     first(false);

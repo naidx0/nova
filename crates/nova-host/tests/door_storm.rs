@@ -174,10 +174,15 @@ async fn a_storm(seed: u64) {
         let (thing, words, state) = done.expect("nobody took this one back");
         assert!(seen.insert(thing));
         assert!(one < OF_EACH - AFTER || state == State::Done, "nothing cut {n} {one} off, and it is {state:?}");
-        // One that worked when the engine ended is cut off, and says so. The others are whole.
+        // One that worked when the engine ended goes on once by itself, and rests when it ends once more. The others are
+        // whole.
         let whole = [format!("First {n} {one}."), format!("Last {n} {one}.")];
-        assert!(words.iter().all(|it| whole.contains(it)), "it heard what is another's: {words:?}");
+        let went_on = |it: &String| it == "I went on";
+        assert!(words.iter().all(|it| whole.contains(it) || went_on(it)), "it heard what is another's: {words:?}");
         match state {
+            State::Done if words.iter().any(went_on) => {
+                assert!(one < OF_EACH - AFTER && went_on(words.last().unwrap()), "{words:?}");
+            }
             State::Done => {
                 assert_eq!(words, whole);
                 done_whole += 1;
@@ -203,8 +208,14 @@ async fn a_storm(seed: u64) {
     let log = house.log();
     for n in 0..PROGRAMS {
         for one in 0..OF_EACH {
-            let told = log.matches(&format!("say First {n} {one}.")).count();
-            assert!(told <= 1, "First {n} {one} was told {told} times");
+            let says = format!("say First {n} {one}.");
+            // Or once more with the word that it may not have reached it, as the engine ended in that very moment.
+            let (along, told): (Vec<_>, Vec<_>) = log
+                .lines()
+                .filter(|it| it.contains(&says))
+                .partition(|it| it.starts_with("say Nova ended in the middle"));
+            assert!(told.len() <= 1 && along.len() <= 1, "First {n} {one} was told {} times", told.len());
+            assert!(along.iter().all(|it| it.contains("it gives you no new rights")), "{along:?}");
         }
     }
 }
