@@ -1224,7 +1224,13 @@ impl Area for Talk {
             });
         } else if news.any(|show| matches!(show, Show::Rows { thing: it, .. } | Show::Chat(it) if *it == thing)) {
             self.changed = nova.clock;
-            if nova.clock >= self.shuts && did.is_none() {
+            // While a line that was shut gets lower, rows come and go for that alone. What somebody says or does under it is new at
+            // once: nothing else may come after it, and who reads the end would not see it.
+            let new = || {
+                let last = nova.desk.row_ids(thing).last();
+                last.is_some_and(|(it, _)| self.all.iter().all(|was| was.item != it.item))
+            };
+            if did.is_none() && (nova.clock >= self.shuts || new()) {
                 self.was_shut = None;
             }
             // A waiting message becoming a chat row already moves the list. Match it before
