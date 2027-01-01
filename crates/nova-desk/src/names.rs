@@ -511,10 +511,15 @@ impl Desk {
         if a.is_some() || b.is_some() { a == b } else { h == there }
     }
 
-    /// Whether a new session in this project, or else in that of the one in front, begins where `it` is.
+    /// The project of a new session that is to have `it`: this one, or else that of `it` when it is on another computer, as it
+    /// can only be read there.
+    pub fn place_to_give(&self, it: ThingId, project: Option<WorkspaceId>) -> Option<WorkspaceId> {
+        project.or_else(|| self.project_of(it).filter(|_| self.host_of(it.0) != Some(self.home())))
+    }
+
+    /// Whether that session begins where `it` is.
     pub fn begins_beside(&self, it: ThingId, project: Option<WorkspaceId>) -> bool {
-        let project = project.or_else(|| self.project_of(self.front().thing()?));
-        let there = project.and_then(|it| self.host_of(it.0)).unwrap_or_else(|| self.home());
+        let there = self.place_to_give(it, project).and_then(|it| self.host_of(it.0)).unwrap_or_else(|| self.home());
         self.host_of(it.0) == Some(there)
     }
 
