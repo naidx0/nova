@@ -262,6 +262,8 @@ impl Page {
             settings.SetAreHostObjectsAllowed(false)?;
             settings.SetIsWebMessageEnabled(false)?;
             settings.SetIsStatusBarEnabled(false)?;
+            // Nova says itself why a page did not come, and that of the engine is the one of Edge.
+            settings.SetIsBuiltInErrorPageEnabled(false)?;
             // Else the engine would write down names and what else is typed. Nova keeps them itself, in the key store.
             if let Ok(settings) = settings.cast::<ICoreWebView2Settings4>() {
                 settings.SetIsPasswordAutosaveEnabled(false)?;
