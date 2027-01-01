@@ -89,8 +89,9 @@ pub type With = Box<dyn FnOnce(&ID3D11Texture2D) + Send>;
 /// What is done once it is on the screen.
 pub type Does = Box<dyn FnOnce() + Send>;
 
-/// Until the system has what was told to it. Without that the picture that lacks a sign can be seen a refresh before the sign
-/// is. With its screen off the system takes nothing, and who shows the pictures has to go on.
+/// Until the system has what was told to it. The picture that goes out behind that can be on the screen a refresh before it, and
+/// then one sees no sign where one comes and two where one goes. With its screen off the system takes nothing, and who shows the
+/// pictures has to go on.
 fn until_seen(given: Arc<Given>) {
     let (says, hears) = mpsc::channel();
     let waits = move || {
@@ -143,7 +144,7 @@ impl Over {
     /// What has to be done with the next picture of the window, before it goes out and once it is on the screen. That picture has
     /// none any more of those that come, and has those again that go. The system takes it up a refresh or some later than what
     /// is told to it here, and nobody knows how many. So until then each of these places shows a still of what the picture has
-    /// there: under a sign that comes, and in place of one that goes. Then it is the same which of both the system shows first.
+    /// there: under a sign that comes, and in place of one that goes. And the picture waits until they are seen (`until_seen`).
     pub fn changes(&self, come: &[&Plays], go: Vec<Plays>) -> (Option<With>, Option<Does>) {
         if come.is_empty() && go.is_empty() {
             return (None, None);
@@ -162,7 +163,7 @@ impl Over {
         let then = given.clone();
         // When one of them fails the graphics card was lost, and then all of it is made anew.
         let before = move |picture: &ID3D11Texture2D| {
-            if given.change(picture).is_ok() && !given.come.is_empty() {
+            if given.change(picture).is_ok() {
                 until_seen(given);
             }
         };
