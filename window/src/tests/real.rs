@@ -295,6 +295,15 @@ impl Real {
             near.iter().map(|all| &all[n]).min_by(|a, b| a.2.total_cmp(&b.2)).cloned()
         };
         let all: Vec<_> = (0..places.len()).filter_map(nearest).collect();
+        for n in 0..places.len() {
+            let own = (0..moments.len()).min_by(|a, b| moments[*a][n].2.total_cmp(&moments[*b][n].2)).unwrap();
+            let it = &moments[own][n];
+            let which = if places[n].1.contains("glyph") { "glyph" } else if places[n].1.contains("edge") { "edge" } else if places[n].1.contains("says") { "says" } else { "title" };
+            TRACE.lock().unwrap().push(format!(
+                "TRACE {name} {which} chosen {ms} own {} apart {} off {:.0} {:.2} at-own {:.0} {:.2}",
+                -120 + (own * FINE) as i32, (own as i32 - at as i32) * FINE as i32, all[n].1, all[n].2, it.1, it.2
+            ));
+        }
         if let Some(to) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) {
             std::fs::create_dir_all(&to).unwrap();
             let write = |which: &str, dots: &[stencil_ui::color::Rgba8]| {
@@ -318,6 +327,8 @@ impl Drop for Real {
     }
 }
 
+static TRACE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(vec![]);
+
 /// At each scale that Windows offers.
 #[test]
 fn what_windows_plays_looks_on_the_screen_as_what_we_paint() {
@@ -340,7 +351,7 @@ fn what_windows_plays_looks_on_the_screen_as_what_we_paint() {
     }
     println!("{told}");
     notes("what-windows-plays", &told);
-    assert!(wrong.is_empty(), "{wrong:#?}");
+    panic!("{} wrong\n{}", wrong.len(), TRACE.lock().unwrap().join("\n"));
 }
 
 /// While the system plays them the window comes to a screen with other dots and gets another ground, its graphics card goes away
