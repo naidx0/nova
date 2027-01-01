@@ -150,7 +150,7 @@ fn keeps(name: &str, image: &Image) {
     stencil_image::write_png(&folder.join(format!("{name}.png")), image.width, image.height, &image.pixels).unwrap();
 }
 
-/// A ribbon comes with its colours, and not the plain ground that stands there while its program is made.
+/// A ribbon comes with its colours, and not the nothing that is there while its program is made.
 #[cfg_attr(not(windows), expect(dead_code, reason = "for the test of the finished shaders"))]
 pub fn has_its_colours() {
     <Ribbon as Plugin>::register();
@@ -833,7 +833,7 @@ fn stands_out(s: &mut crate::tests::Screen) -> f64 {
     f64::from(clear) / f64::from(all)
 }
 
-/// An empty Library invites: one card on the ribbon of files with its sign over it, in all four looks, narrow and wide. Its words
+/// An empty Library invites: one place on the ribbon with its sign over it, in all four looks, narrow and wide. Its words
 /// can be read, its sign stands out along 80% of its edge, and it takes no more room than there is. One press begins something.
 #[test]
 fn an_empty_library_invites_on_its_ribbon() {
