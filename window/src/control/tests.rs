@@ -2624,7 +2624,7 @@ fn a_server_that_was_pasted_is_there_for_every_agent_and_can_be_off_in_one_proje
     for (wide, high) in [(480.0, 480.0), (1440.0, 900.0)] {
         s.window.ui.set_viewport(wide, high, 1.0);
         s.run(300.0);
-        let ([_, y, _, h], code) = (s.rect(s.one(".yes-mid")), s.one(".yes-code"));
+        let ([_, y, _, h], code) = (s.rect(s.one(".sheet:not(.bye)")), s.one(".yes-code"));
         assert!(y + h <= high, "both answers are in sight at {wide}: {y} and {h}");
         let hidden = s.window.ui.scroll_size(code).h - s.window.ui.box_size(code).h;
         assert!(high < 900.0 || hidden <= 0.5, "nothing of it is out of sight: {hidden}");

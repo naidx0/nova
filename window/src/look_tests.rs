@@ -3282,7 +3282,8 @@ fn what_a_press_opens() {
             it.escape();
         }
         it.opens(List::Connected);
-        let row = it.s.all(".shop-line").into_iter().find(|row| it.s.window.ui.text_content(*row).contains("Antigravity"));
+        let row =
+            it.s.all(".shop-line").into_iter().find(|row| it.s.window.ui.text_content(*row).contains("Antigravity"));
         let row = it.s.window.ui.attr(row.expect("its row"), "id").and_then(|it| it.text()).unwrap().into_owned();
         it.s.opens(&format!("#{row}"));
         it.s.run(500.0);
@@ -3291,6 +3292,7 @@ fn what_a_press_opens() {
         it.s.choose("Sign out");
         it.shot("3-sign-out-1-asks");
         it.escape();
+        assert!(it.press(&["#half-overview", "#overview"]));
         it.to(&["#connect-linear"]);
         assert!(it.press(&["#connect-linear"]));
         it.shot("4-connect");

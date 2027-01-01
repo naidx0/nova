@@ -489,7 +489,8 @@ fn who_signs_out_sees_it_and_the_terminal_goes() {
     let mut s = agy(true);
     connected(&mut s);
     chooses(&mut s, "Sign out");
-    assert_eq!(s.says(".yes-title"), "Sign out of Antigravity?");
+    let here = s.window.nova.desk.computers()[0].name.to_owned();
+    assert_eq!(s.says(".yes-title"), format!("Sign out of Antigravity on {here}?"));
     assert_eq!(s.says(".yes-line"), "Also in the Antigravity app");
     assert_eq!(did(&s).len(), 0, "it reaches further than Nova, so it is asked once");
     s.press("#yes");

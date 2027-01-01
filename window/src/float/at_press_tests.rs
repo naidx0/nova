@@ -70,9 +70,8 @@ pub fn wrongs(s: &mut Screen, was: &Was) -> Vec<String> {
     if x < 0.0 || y < 0.0 || x + w > wide + 0.5 || y + h > high + 0.5 {
         all.push("not whole in the window".to_owned());
     }
-    let over = |[bx, by, bw, bh]: [f32; 4]| {
-        x < bx + bw - 0.5 && bx < x + w - 0.5 && y < by + bh - 0.5 && by < y + h - 0.5
-    };
+    let over =
+        |[bx, by, bw, bh]: [f32; 4]| x < bx + bw - 0.5 && bx < x + w - 0.5 && y < by + bh - 0.5 && by < y + h - 0.5;
     if over(was.at) {
         all.push("over what was pressed".to_owned());
     } else if over(was.line) {
@@ -382,25 +381,29 @@ fn whatever_a_press_opens_opens_at_what_was_pressed() {
         let was = of_its_menu(&mut s, "Sign out");
         wrong.extend(wrongs(&mut s, &was).into_iter().map(|it| format!("Sign out: {it}")));
         closes(&mut s);
+        // Narrow it has two halves and no list beside it.
+        let narrow = s.rect(s.one("#overview"))[2] == 0.0;
+        s.press(if narrow { "#half-overview" } else { "#overview" });
+        s.run(300.0);
         let all = s.all("[id^=\"connect-\"]");
-        let all: Vec<_> = all.into_iter().filter_map(|it| Some(s.window.ui.attr(it, "id")?.text()?.into_owned())).collect();
+        let all: Vec<_> =
+            all.into_iter().filter_map(|it| Some(s.window.ui.attr(it, "id")?.text()?.into_owned())).collect();
         assert!(all.len() > 5, "{all:?}");
-        for what in all.iter().map(|it| format!("#{it}")) {
+        let mut asked = 0;
+        // Gmail asks nothing, its page of passwords comes.
+        for what in all.iter().filter(|it| !it.contains("mail")).map(|it| format!("#{it}")) {
             let what = what.as_str();
-            if s.all(what).is_empty() {
-                s.press("#overview");
-                s.run(300.0);
-            }
             s.window.ui.scroll_into_view(s.one(what), stencil_ui::ScrollBlock::Center);
             s.run(400.0);
             let was = presses(&mut s, what);
             s.run(400.0);
-            // Some lead to a page of their own.
             if !s.all(OPEN).is_empty() {
+                asked += 1;
                 wrong.extend(wrongs(&mut s, &was));
                 closes(&mut s);
             }
         }
+        assert!(asked > 5, "only {asked} of {all:?}");
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }

@@ -4448,7 +4448,8 @@ fn a_cleared_letter_stays_away_when_its_answer_comes_a_moment_later() {
     s.press_with(s.part(row, "[data-does=settle]"), PointerButton::Primary);
     s.until("the engine has heard of it", |_| held.exists());
     are_read(&mut s);
-    let is_open = |s: &Screen| s.window.nova.desk.decision(card).is_some_and(|it| it.state == nova_model::Decided::Open);
+    let is_open =
+        |s: &Screen| s.window.nova.desk.decision(card).is_some_and(|it| it.state == nova_model::Decided::Open);
     s.until("its answer", |s| s.window.nova.desk.decision(card).is_some_and(|it| !it.draft.is_empty()));
     s.run(200.0);
     assert!(is_open(&s), "the engine is not through with it");
