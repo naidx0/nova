@@ -1186,7 +1186,8 @@ fn leaving_a_list_leaves_no_passwords_that_it_does_not_name() {
     b.press(LINE);
     both(&mut a, &mut b, "the question there", |a, _| !a.all("#yes-picks").is_empty());
     both(&mut a, &mut b, "the skill", |_, b| b.says(LINE).contains("stock came over"));
-    // Nobody answered at the Desk so far, and something else is new there.
+    // They read that it came. Nobody answered at the Desk so far, and something else is new there.
+    b.run(2_000.0);
     goes_away(&mut b);
     cookbook::put(&a.window.nova.data, "soup", "Cook for many.");
     b.press("#connections");
