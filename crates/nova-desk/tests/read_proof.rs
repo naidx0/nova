@@ -410,6 +410,9 @@ fn without_a_count_the_tests_only_ran() {
             "npx jest | tail -20",
             "Error: the worker is gone\nTest Suites: 1 passed, 1 total\nTests:       9 passed, 9 total",
         ),
+        ("make test || true", "Tests: 9 passed, 9 total\nmake: *** [Makefile:3: test] Error 2"),
+        ("time pytest", "9 passed in 0.12s\nCommand exited with non-zero status 1"),
+        ("pytest", "9 passed in 0.12s\nmake[1]: *** [Makefile:3: test] Error 2"),
         ("npm test; echo $?", "Tests: 9 passed, 9 total\n1"),
         ("npm test; echo \"rc=$?\"", "Tests: 9 passed, 9 total\nrc=1"),
     ] {
@@ -603,4 +606,40 @@ fn checks_after_the_tests_leave_them_green_and_what_mends_does_not() {
     runs(&mut t, "npm test", GOOD, 0, true);
     runs(&mut t, "npx tsc", "no output", 0, true);
     assert_eq!(stands(&mut t), "Unsaid: The tests ran");
+}
+
+/// The pipe ends well whatever the first one did, and with that the second one begins. Its own count says nothing of the first.
+#[test]
+fn of_two_runs_in_one_command_the_first_is_not_hidden_behind_a_pipe() {
+    for both in [
+        "npx jest a 2>&1 | tail -3 && npx jest b 2>&1 | tail -20",
+        "npx jest a | tail -3 && npx jest b",
+        "npx vitest run a | cat && npx jest b && npx jest c",
+    ] {
+        let out = format!("Snapshots:   0 total\nTime:        1.2 s\nRan all test suites.\n{GOOD}");
+        assert!(!after_a_change(both, &out, 0, true).starts_with("Passed"), "{both}");
+    }
+    assert_eq!(after_a_change("npx jest a && npx jest b | tail -20", GOOD, 0, true), "Passed: 9 tests passed");
+}
+
+/// What stands under grey when it is opened is true, and is no reproach where all went well.
+#[test]
+fn opened_the_grey_line_says_what_is_missing() {
+    for (command, out, says) in [
+        ("go test ./...", "ok  \tshop/till\t0.012s", "It does not say how many passed"),
+        (
+            "npx jest",
+            "Error: no tax\nTests: 9 passed, 9 total",
+            "9 passed. It printed something that speaks of an error",
+        ),
+        ("make test", "Done: 40 passed", "40 passed. Nova does not know who counted them"),
+        ("cd shop && npm test", GOOD, "9 passed. Nova does not know whether they ran in the right folder"),
+    ] {
+        let mut t = Turn::new();
+        t.ended.seen = Some(true);
+        t.wrote("src/till.ts", 3, 1, "");
+        runs(&mut t, command, out, 0, true);
+        t.ends();
+        assert_eq!(t.opens_tests().rest, says, "{command}");
+    }
 }

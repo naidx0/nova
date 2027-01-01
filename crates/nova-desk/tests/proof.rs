@@ -121,7 +121,7 @@ impl Turn {
         self.proof().unwrap().open
     }
 
-    fn opens_tests(&mut self) -> TestRun {
+    pub fn opens_tests(&mut self) -> TestRun {
         match self.opens(Part::Tests) {
             Some(Proves::Tests(it)) => it,
             it => panic!("{it:?}"),
