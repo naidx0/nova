@@ -1,7 +1,7 @@
 //! What the tools for agents keep and look up: who waits for whom, and who started whom.
 
-use crate::{Finder, Growing, Result, Write, column, streams};
-use nova_model::{Body, Decision, Did, ItemId, Mark, Row, Thing, ThingId, Workspace, tools};
+use crate::{Finder, Growing, Result, Store, Write, column, streams};
+use nova_model::{Body, Decided, Decision, Did, ItemId, Mark, Row, Thing, ThingId, Workspace, tools};
 use rusqlite::{OptionalExtension, params, params_from_iter};
 use uuid::Uuid;
 
@@ -200,6 +200,14 @@ impl Write<'_> {
     pub fn workspaces(&self) -> Result<Vec<Workspace>> {
         // A project lookup takes the first matching name, even after an edit.
         self.found(r#"SELECT json FROM rows WHERE json >= '{"workspace"' AND json < '{"workspace#' ORDER BY key"#, [])
+    }
+}
+
+impl Store {
+    /// The cards that stand open, the last changed last.
+    pub fn open_cards(&self) -> Result<Vec<Decision>> {
+        let all = self.rows(0)?.into_iter().filter_map(|row| if let Row::Decision(it) = row { Some(it) } else { None });
+        Ok(all.filter(|it| it.state == Decided::Open).collect())
     }
 }
 

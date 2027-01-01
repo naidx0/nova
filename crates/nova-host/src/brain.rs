@@ -824,9 +824,13 @@ impl Host {
     }
 
     /// The cards that stand open, the last changed last. None is ever deleted, so after years there are thousands of others:
-    /// only what changed since the last look is read.
+    /// after the first look only what changed since the last one is read.
     fn standing(&self, core: &crate::Core) -> nova_store::Result<Vec<nova_model::Decision>> {
         let mut had = crate::lock(&self.inbox.standing);
+        if had.0 == 0 {
+            *had = (core.store.rev(), core.store.open_cards()?);
+            return Ok(had.1.clone());
+        }
         for row in core.store.rows(had.0)? {
             let Row::Decision(it) = row else { continue };
             had.1.retain(|was| was.id != it.id);
