@@ -1681,9 +1681,7 @@ fn a_line_that_goes_elsewhere_leaves_the_keys_nowhere() {
     let mut s =
         Screen::with(|data| letters(data, &[("Cleo", "Plums", true), ("Bo", "Apples", true), ("Dan", "Pears", true)]));
     opens(&mut s);
-    // As long as the list is on its way another line can come first, and the first one is under no keys yet.
-    s.until("the letters, and no more come", |s| s.all(".mail-one").len() == 3 && s.window.nova.desk.is_all_looked());
-    s.frame();
+    s.until("the letters", |s| s.all(".mail-one").len() == 3);
     let first = |s: &Screen| s.window.nova.see::<Mine>().0.borrow().here();
     let mut elsewhere = |s: &mut Screen, left: usize| {
         let Some(table::Is::Talk(id)) = first(s) else { panic!("{:?}", first(s)) };
@@ -2548,6 +2546,52 @@ fn the_letters_of_two_computers_are_one_list_and_one_that_is_away_is_marked_and_
     assert!(s.says(&one).contains("Keys for the shed"), "it is still to be read");
     let marked = s.all(".mail-row").len() - s.all(".mail-on").len();
     assert!(marked > 0, "those of this computer have no mark");
+}
+
+/// Another computer takes long to say what it has. The line under the keys is done elsewhere, and the keys are not at the
+/// next one: "e" would clear a letter that nobody chose.
+#[test]
+fn a_line_that_goes_while_another_computer_is_still_asked_leaves_the_keys_nowhere_too() {
+    let mut s =
+        Screen::with(|data| letters(data, &[("Cleo", "Plums", true), ("Bo", "Apples", true), ("Dan", "Pears", true)]));
+    Beside::new(&mut s, "Studio", FAR);
+    opens(&mut s);
+    s.until("the letters here", |s| s.all(".mail-one").len() == 3);
+    s.run(300.0);
+    assert!(!s.window.nova.desk.is_all_looked(), "the other one has not answered");
+    let here = |s: &Screen| s.window.nova.see::<Mine>().0.borrow().here();
+    let Some(table::Is::Talk(id)) = here(&s) else { panic!("{:?}", here(&s)) };
+    s.window.nova.act(|d| d.do_talks(vec![id], DoTalk::Done, "Cleared"));
+    s.until("it is gone", |s| s.all(".mail-one").len() == 2);
+    assert_eq!(here(&s), None, "{}", s.says(".mail-list"));
+    plain(&mut s, Key::Char('e'));
+    s.run(300.0);
+    assert_eq!(s.all(".mail-one").len(), 2, "nobody chose the next one");
+    // What one looks for is another list, and its first line is under the keys.
+    finds(&mut s.window.nova, "Pears");
+    s.until("what was looked for", |s| s.all(".mail-one").len() == 1);
+    s.run(300.0);
+    assert!(matches!(here(&s), Some(table::Is::Talk(_))), "{:?}", here(&s));
+}
+
+/// The same in another part of the Inbox, when the other computer has answered only for the one before it.
+#[test]
+fn a_line_that_goes_from_another_part_leaves_the_keys_nowhere_too() {
+    let mut s =
+        Screen::with(|data| letters(data, &[("Cleo", "Plums", true), ("Bo", "Apples", true), ("Dan", "Pears", true)]));
+    let far = Beside::new(&mut s, "Studio", FAR);
+    opens(&mut s);
+    far.answers(&mut s);
+    s.until("the letters of both", |s| s.says(".mail-lines").contains("Keys for the shed"));
+    plain(&mut s, Key::Char('3'));
+    s.until("all that is here", |s| s.all(".mail-one").len() == 3);
+    s.run(300.0);
+    assert!(!s.window.nova.desk.is_all_looked(), "the other one has not answered this");
+    let here = |s: &Screen| s.window.nova.see::<Mine>().0.borrow().here();
+    let Some(table::Is::Talk(id)) = here(&s) else { panic!("{:?}", here(&s)) };
+    s.window.nova.act(|d| d.do_talks(vec![id], DoTalk::Done, "Cleared"));
+    s.until("it is gone", |s| s.all(".mail-one").len() == 2);
+    assert_eq!(here(&s), None, "{}", s.says(".mail-list"));
 }
 
 /// Two computers, one of them away: `NOVA_PICTURES=<folder>`.
