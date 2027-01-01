@@ -3,7 +3,7 @@ use crate::{
     AskId, Did, ItemId, Ms, Needs, Pick, Rev, RunId, ThingId, Would,
     rooms::{Person, Shared},
 };
-use serde::{Deserialize, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// One thing in a thread. It keeps its place for life and is replaced whole when it changes.
