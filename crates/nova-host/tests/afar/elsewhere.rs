@@ -357,9 +357,20 @@ async fn whatever_breaks_one_of_them_goes_on_and_never_both() {
         quiet(&mut near).await;
         quiet(&mut far).await;
         assert_eq!(rows(&far).contains_key(&new), id == 1, "round {round}");
-        // What a turn was in when its engine ended is not done again by itself, so none is fine and two never are.
-        let [a, b] = [0, 1].map(|which| it.told(which).lines().filter(|it| it.contains("say The second")).count());
-        assert!(a + b <= 1 && [b, a][id] == 0, "round {round}: {a} here and {b} there, and {id} goes on");
+        // What a turn was in when its engine ended is not done again by itself, so none is fine and two never are. Or once more with
+        // the word that it may not have reached its agent, as the engine ended in that very moment.
+        let [here, there] = [0, 1].map(|which| {
+            let log = it.told(which);
+            let (along, told): (Vec<_>, Vec<_>) = log
+                .lines()
+                .filter(|it| it.contains("say The second"))
+                .map(String::from)
+                .partition(|it| it.starts_with("say Nova ended in the middle"));
+            [told, along]
+        });
+        let said = format!("round {round}: {here:?} here and {there:?} there, and {id} goes on");
+        assert!(here[0].len() + there[0].len() <= 1 && here[1].len() + there[1].len() <= 1, "{said}");
+        assert!([&there, &here][id].iter().all(Vec::is_empty), "{said}");
     }
     assert!(went > 3, "{went} went and {stayed} stayed");
 }

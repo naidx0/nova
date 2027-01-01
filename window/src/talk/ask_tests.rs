@@ -241,8 +241,7 @@ fn a_letter_goes_through_nothing_for_the_answers() {
         crate::press::LOOKED.set(0);
         s.types("o");
         s.run(300.0);
-        // The one is older: whether a card with several questions stands over the box.
-        assert_eq!(crate::press::LOOKED.get(), 1, "with {} answers", s.each(".question .pill").len());
+        assert_eq!(crate::press::LOOKED.get(), 0, "with {} answers", s.each(".question .pill").len());
     }
 }
 
