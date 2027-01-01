@@ -1236,6 +1236,66 @@ pub mod tests {
         assert!(s.all(".file-line").is_empty());
     }
 
+    /// Its line broke, and hours later the answer comes. The file would come in front of what one does by then.
+    #[test]
+    fn a_press_on_a_file_counts_for_half_a_minute_and_not_once_its_computer_is_away() {
+        use crate::nova::WALL;
+        struct Back;
+        impl Drop for Back {
+            fn drop(&mut self) {
+                WALL.set(None);
+            }
+        }
+        let _back = Back;
+        let (mut s, talk) = far();
+        let front = s.window.nova.desk.front();
+        let pressed = crate::nova::now();
+        WALL.set(Some(pressed));
+        let coming = || vec![Down::Bye { words: nova_link::COMING.into() }];
+        s.window.nova.hear("other", coming());
+        super::super::open(&mut s.window.nova, talk, "notes.md", false);
+        let id = opening(&s);
+        WALL.set(Some(pressed + nova_model::STOP_WAITS - 1_000));
+        s.run(48.0);
+        assert!(!s.window.nova.note().is_some_and(|it| it.contains("Studio")), "it still waits for the line");
+        WALL.set(Some(pressed + nova_model::STOP_WAITS));
+        s.run(48.0);
+        assert_eq!(s.window.nova.note().unwrap_or_default(), "Studio is not answering");
+        hear(&mut s.window.nova, id, piece(u64::MAX, SIZE, 7, ""));
+        assert_eq!(s.window.nova.desk.front(), front, "nobody waits for it any more");
+
+        super::super::open(&mut s.window.nova, talk, "notes.md", false);
+        let id = opening(&s);
+        s.window.nova.hear("other", vec![Down::Bye { words: nova_model::AWAY.into() }]);
+        s.run(48.0);
+        assert_eq!(s.window.nova.note().unwrap_or_default(), "Studio is away");
+        hear(&mut s.window.nova, id, piece(u64::MAX, SIZE, 7, ""));
+        assert_eq!(s.window.nova.desk.front(), front);
+    }
+
+    /// The window begins with this file in front, and the line to its computer is not there yet. The page was empty for good.
+    #[test]
+    fn a_page_of_a_file_says_what_it_waits_for_and_when_nobody_brings_it() {
+        let (mut s, talk) = far();
+        super::super::open(&mut s.window.nova, talk, "notes.md", false);
+        let id = opening(&s);
+        hear(&mut s.window.nova, id, piece(u64::MAX, SIZE, 7, ""));
+        let page = s.window.nova.here().expect("its page");
+        let says = |s: &mut Screen| {
+            looks(&mut s.window.nova, page);
+            s.run(300.0);
+            s.says(".pane.on")
+        };
+        let bye = |words: &str| vec![Down::Bye { words: words.into() }];
+        s.window.nova.hear("other", bye(nova_link::COMING));
+        s.window.nova.my::<Files>().far.all.clear();
+        assert!(says(&mut s).contains("Connecting to Studio"), "{}", s.says(".pane.on"));
+        let asked = waits(&s).expect("the question waits for the line");
+        s.window.nova.hear("other", bye(nova_model::AWAY));
+        assert!(says(&mut s).contains("Studio is away"), "{}", s.says(".pane.on"));
+        assert_eq!(waits(&s), None, "it asks anew once that one is back, and not for {asked}");
+    }
+
     const UPDATE: &str = "Update Nova on Studio first";
 
     /// What the engines from before this question say to it, word for word (`Get::Unknown` in nova-host).
