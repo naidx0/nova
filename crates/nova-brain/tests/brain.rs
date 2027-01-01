@@ -2539,3 +2539,104 @@ fn a_press_from_a_window_whose_clock_is_behind_counts() {
     assert_eq!(talks, [id]);
     assert_eq!(mail_page(&it, "NoAnswer", NOW + 2_000, "").talks.len(), 1);
 }
+
+/// Bo, to whom the person has written, asks something at eight, and this comes in after it.
+fn asked_by_bo() -> (tempfile::TempDir, Brain) {
+    let (folder, mut it) = brain();
+    let bo = Came { to: vec!["bo@example.com".into()], ..mine("0", "stand", 9 * HOUR, "It is ready.") };
+    it.put("mail", &[bo, came("1", "lunch", "bo@example.com", 8 * HOUR, "Lunch on Friday, at noon?")], None, NOW)
+        .unwrap();
+    (folder, it)
+}
+
+fn lunch_waits(it: &Brain) -> bool {
+    all(it).talks.into_iter().any(|it| it.title == "About lunch" && it.waits)
+}
+
+/// Read for #747. Cleared by mistake, a line comes, and then the clearing is taken back.
+#[test]
+fn a_question_whose_clearing_is_taken_back_waits_again_also_when_a_line_came_between() {
+    let (_folder, mut it) = asked_by_bo();
+    let talk = all(&it).talks.iter().find(|it| it.waits).unwrap().id;
+    let batch = it.does(&[talk], &DoTalk::Done, "you", NOW).unwrap();
+    it.put("mail", &[came("2", "lunch", "bo@example.com", HOUR, "Or half past twelve.")], None, NOW).unwrap();
+    it.undo(batch, None).unwrap();
+    assert!(lunch_waits(&it), "nobody answered it");
+}
+
+/// Read for #747. "I am away until Monday" of their machine is no answer of the person.
+#[test]
+fn a_question_waits_on_when_their_machine_says_that_they_are_away() {
+    let (_folder, mut it) = asked_by_bo();
+    let away = Came { auto: true, ..came("2", "lunch", "bo@example.com", HOUR, "I am away until Monday.") };
+    it.put("mail", &[away], None, NOW).unwrap();
+    assert!(lunch_waits(&it));
+}
+
+/// Read for #747. Who thanks beforehand has no answer yet.
+#[test]
+fn thanks_beforehand_or_for_something_else_do_not_end_a_question() {
+    for text in ["Thanks in advance!", "Thank you, and please bring the keys.", "Thanks! I need to know it by six."] {
+        let (_folder, mut it) = asked_by_bo();
+        it.put("mail", &[came("2", "lunch", "bo@example.com", HOUR, text)], None, NOW).unwrap();
+        assert!(lunch_waits(&it), "{text}");
+    }
+}
+
+/// Read for #747. How long Everything and a new letter take with many.
+#[test]
+#[ignore]
+fn how_long_everything_takes_with_5000_and_100000() {
+    for many in [5_000, 100_000] {
+        let (_folder, mut it) = brain();
+        let one = |n: i64| Came {
+            bulk: n % 3 == 0,
+            ..came(&n.to_string(), &n.to_string(), &format!("{}@example.com", n % 400), n * 60_000, "It is news.")
+        };
+        it.put("mail", &(1..=many).map(one).collect::<Vec<_>>(), None, NOW).unwrap();
+        let least = |does: &mut dyn FnMut()| {
+            let times = (0..7).map(|_| {
+                let start = std::time::Instant::now();
+                does();
+                start.elapsed()
+            });
+            times.min().unwrap()
+        };
+        let look = |worth| Look { count: 60, worth, ..Look::default() };
+        let every = least(&mut || drop(it.stream(&look(false), NOW).unwrap()));
+        let worth = least(&mut || drop(it.stream(&look(true), NOW).unwrap()));
+        let mut n = 0;
+        let new = least(&mut || {
+            n += 1;
+            let ext = format!("new {n}");
+            it.put("mail", &[came(&ext, "7", "7@example.com", -n, "Another line.")], None, NOW).unwrap();
+        });
+        println!("{many}: Everything {every:?}, Important {worth:?}, a new letter {new:?}");
+    }
+}
+
+/// What ends a question is a letter that is thanks and nothing else, or one that takes it back.
+#[test]
+fn thanks_and_nothing_else_or_a_word_that_takes_it_back_end_a_question() {
+    for text in
+        ["Thanks!", "Thank you very much, Bo", "Thanks for your help.", "Never mind, I found it.", "Yes, thanks!"]
+    {
+        let (_folder, mut it) = asked_by_bo();
+        it.put("mail", &[came("2", "lunch", "bo@example.com", HOUR, text)], None, NOW).unwrap();
+        assert!(!lunch_waits(&it), "{text}");
+    }
+}
+
+/// The clearing is taken back after the person has answered, or after the sender said that it is over.
+#[test]
+fn a_question_that_has_its_answer_does_not_come_back_with_its_clearing() {
+    let answer = Came { to: vec!["bo@example.com".into()], ..mine("2", "lunch", -HOUR, "Yes, at noon.") };
+    for (more, says) in [(answer, "answered"), (came("2", "lunch", "bo@example.com", -HOUR, "Never mind!"), "over")] {
+        let (_folder, mut it) = asked_by_bo();
+        let talk = all(&it).talks.iter().find(|it| it.waits).unwrap().id;
+        let batch = it.does(&[talk], &DoTalk::Done, "you", NOW).unwrap();
+        it.put("mail", &[more], None, NOW + 2 * HOUR).unwrap();
+        it.undo(batch, None).unwrap();
+        assert!(!lunch_waits(&it), "{says}");
+    }
+}
