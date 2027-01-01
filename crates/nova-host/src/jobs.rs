@@ -12,6 +12,7 @@ use crate::{
 };
 use nova_agents::{
     ends,
+    pauses::{Asked, Pausing},
     runs::{self, Proc, Ran, bare},
 };
 use nova_model::{
@@ -75,7 +76,7 @@ pub static LOOKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsi
 #[derive(Default)]
 pub struct Jobs {
     known: Mutex<Known>,
-    look: Notify,
+    look: Arc<Notify>,
     /// One look at a time, or two would find the same one new.
     looking: tokio::sync::Mutex<()>,
     /// The last one, for whoever asks what else runs.
@@ -83,6 +84,8 @@ pub struct Jobs {
     /// The terminals that belong to a session, as of the last look, and that one of them showed something since.
     beside: Mutex<HashSet<ThingId>>,
     shows: Notify,
+    /// The compilers of agents that stand still while memory is short.
+    pauses: Pausing,
 }
 
 #[derive(Default)]
@@ -438,9 +441,27 @@ impl Host {
             }
             Ok((kept, w.rev()))
         });
-        let Ok((kept, seen)) = read else { return true };
+        let Ok((kept, seen)) = read else {
+            // Nobody knows now whose command is whose.
+            self.jobs.pauses.lets_go();
+            return true;
+        };
         // Whose session was deleted while they ran.
         all.iter().filter(|it| gone.contains(&ThingId(it.0.session))).for_each(|it| _ = runs::stop(&it.0));
+        // Not what the person started in a terminal, and nothing of another Nova.
+        let ours = all.iter().filter(|it| it.1.is_none() && of.contains_key(&ThingId(it.0.session)));
+        let short = self.is_short();
+        self.jobs.pauses.look(short, || {
+            let next = self.jobs.look.clone();
+            Asked {
+                short,
+                look: look.clone(),
+                all: ours.map(|it| it.0.clone()).collect(),
+                at: nova_store::now(),
+                folder: nova_terminal::pty::folder,
+                tells: Box::new(move || next.notify_one()),
+            }
+        });
 
         let now = nova_store::now();
         let known = &mut *self.jobs();
@@ -879,6 +900,11 @@ impl Host {
         self.write(Keep::Soon, waits).unwrap_or(false)
     }
 
+    /// How many compilers of agents wait until there is memory for them again.
+    pub fn builds_that_wait(&self) -> u32 {
+        self.jobs.pauses.waits()
+    }
+
     /// How long until the next look when nothing happens before, at least how long after a terminal showed something, and all
     /// whose end it has to know of. `since`: how long nothing happened.
     fn pause(self: &Arc<Self>, since: Duration) -> (Duration, Duration, Vec<Proc>) {
@@ -902,6 +928,8 @@ impl Host {
         } else {
             (since / PART).clamp(often, RESTS)
         };
+        // Memory runs full in seconds, also while nobody has a window open.
+        let pause = if self.builds_that_wait() > 0 || works && self.is_short() { pause.min(LOOKS) } else { pause };
         (pause, pause.min(often), all)
     }
 }
