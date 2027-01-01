@@ -124,3 +124,23 @@ fn what_was_typed_for_one_question_does_not_answer_the_next() {
     s.run(900.0);
     assert_eq!(s.window.nova.desk.questions(talk).len(), 2, "{:?}", heard(&s));
 }
+
+/// Also when only one is left, which stands on the edge of the box then. Once the box was cleared, its words are for that one.
+#[test]
+fn what_was_typed_for_one_question_does_not_answer_the_only_one_that_is_left() {
+    let mut s = asks("also Which library? temporal, date-fns\nalso Today? Yes, No");
+    says(&mut s, "2");
+    assert_eq!(open(&s), "Today?");
+    s.types("1");
+    let (talk, last) = (thing(&s), asked_ids(&s)[1]);
+    s.window.nova.act(|d| d.answer(talk, last, Answer::Picked(vec![1])));
+    s.until("the other one is known here", |s| s.window.nova.desk.questions(talk).len() == 1);
+    s.run(100.0);
+    s.key(Key::Enter, PLAIN);
+    s.run(900.0);
+    assert_eq!(s.window.nova.desk.questions(talk).len(), 1, "{:?}", heard(&s));
+    s.backspace();
+    s.run(100.0);
+    says(&mut s, "2");
+    assert_eq!(all_heard(&mut s), ["Picked([1])", "Picked([1])"]);
+}
