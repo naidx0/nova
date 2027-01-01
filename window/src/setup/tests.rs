@@ -48,7 +48,7 @@ fn the_settings_and_the_bottom_line_change_in_the_same_picture_and_nothing_is_cu
         ("waits for 12 sessions and 2 programs", "It finishes when 12 sessions and 2 programs are done", &|it| {
             it.engine = Some(runs.clone())
         }),
-        ("Now on 0.0.9", "You have the newest version", &|it| it.new = Some(v)),
+        ("Now on 0.0.9", "is the newest", &|it| it.new = Some(v)),
         ("No room for the update", "No room for the update", &|it| it.line = Line::Full("full".into())),
         ("Update did not come", "Update could not be checked. Nova tries again by itself", &|it| {
             it.line = Line::Refused { why: "why".into(), long: true }
@@ -62,9 +62,9 @@ fn the_settings_and_the_bottom_line_change_in_the_same_picture_and_nothing_is_cu
         makes(s.window.nova.my::<Said>());
         s.run(16.0);
         assert!(
-            s.says(".settings-about[role=status]").contains(set),
+            s.says(".update-stands[role=status]").contains(set),
             "{set}: {}",
-            s.says(".settings-about[role=status]")
+            s.says(".update-stands[role=status]")
         );
         assert_eq!(s.all(".foot-news").is_empty(), foot.is_empty(), "{set}");
         if foot.is_empty() {

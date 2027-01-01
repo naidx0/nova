@@ -422,9 +422,18 @@
 .settings-caps .settings-cap { display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 7px; border: 0; border-radius: 6px; box-shadow: none; background: var(--surface); font: var(--second); color: var(--words2); opacity: 1; }
 
 .right-line { gap: 4px 12px; }
-.update-words { color: var(--words2); }
-.update-ago { margin-left: 8px; }
-.update-under { display: block; }
+/* What is newest, and under it a line for each computer: its sign, its name, its version, and one button. */
+.update-over { padding-top: 8px; padding-bottom: 8px; }
+/* Where it has no room beside the words it stands under them, over the buttons of the lines. */
+.update-over > #update-all { margin-left: auto; }
+.update-others { margin-bottom: 4px; }
+.update-one { flex-wrap: nowrap; }
+.update-sign { flex: none; color: var(--words2); }
+.settings-line > .update-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.update-this { margin-left: 10px; font: var(--interface); color: var(--words3); }
+.update-has { flex: none; color: var(--words3); }
+.update-act:not(:has(button)) { display: none; }
+.update-acts .update-act { flex: none; display: flex; justify-content: flex-end; width: 92px; }
 .update-rests { visibility: hidden; }
 .update-turns { display: inline-flex; margin: -3px 6px -3px 0; vertical-align: -4px; }
 .right-line.settings-told { margin-left: -28px; }

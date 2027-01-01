@@ -3168,6 +3168,67 @@ fn who_splits_the_view_is_offered_the_open_tabs() {
     WALL.set(None);
 }
 
+/// What Nova did for somebody, as one sees it after a press on "Done in …" under its last words (181).
+#[test]
+#[ignore = "pictures for the owner"]
+fn what_nova_did() {
+    let makes = || {
+        let mut s = starts(|_| ());
+        talks(&mut s);
+        let of = s.window.nova.desk.nova().unwrap();
+        crate::reach::come(&mut s.window.nova);
+        s.run(400.0);
+        let (rev, now) = (s.window.nova.desk.thing(of).map_or(0, |it| it.rev) + 1000, crate::nova::now());
+        let said = |asked: &str, answer: &str| {
+            let Down::Items { items, .. } = talk(of, rev, now, asked, answer) else { unreachable!() };
+            items.into_iter().map(|it| it.body).collect::<Vec<_>>()
+        };
+        let words = |text: &str| Body::Words { text: text.into(), done: true };
+        let read = |file: &str| {
+            let (tool, state) = (nova_model::Tool::Read, nova_model::CallState::Done);
+            Body::Call(nova_model::Call {
+                tool,
+                state,
+                target: file.into(),
+                result: "48 lines".into(),
+                took: Some(900),
+                ..nova_model::Call::default()
+            })
+        };
+        let mut all = said(
+            "What needs me today?",
+            "Two things. The plumber wants to know if 4 o'clock works, and the tax office needs a form by Friday. Everything else can wait until Monday.",
+        );
+        all.extend(said(
+            "Tell the plumber that 4 is fine.",
+            "I wrote the reply. Click Send when it looks right. It says 4 o'clock is fine and your neighbor has the key.",
+        ));
+        all.extend(said("Were the three invoices from December paid?", "").into_iter().take(1));
+        all.extend([
+            words("I'll check the bank statement first, then each invoice."),
+            read("bank/december.csv"),
+            read("invoices/2026-118.pdf"),
+            read("invoices/2026-121.pdf"),
+            read("invoices/2026-124.pdf"),
+            words("Yes, all three are paid. The last one, 2026-124 from Harbour Print, arrived on December 30."),
+            Body::Ended(Ended { took: 41_000, ..Ended::default() }),
+        ]);
+        let item =
+            |(body, n)| Item { id: ItemId::new(), thing: of, n, rev, at: now - MINUTE, run: None, stands: None, body };
+        let items = all.into_iter().zip(1..).map(item).collect();
+        s.window.nova.act(|d| d.hear(HERE, Down::Items { thing: of, rev, items, older: Some(false), anew: true }));
+        s.run(2_000.0);
+        s
+    };
+    each_of(&["night"], "181", makes, |it| {
+        it.shot("1-before");
+        let line = *it.s.all(".from-nova .told .took").last().unwrap();
+        it.s.press_with(line, PointerButton::Primary);
+        it.s.run(900.0);
+        it.shot("2-pressed");
+    });
+}
+
 /// 754, part 3: Nova gives two things away, one leaves and comes back, and reads what came of them.
 #[test]
 #[ignore = "pictures to look at"]
