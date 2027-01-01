@@ -7,6 +7,12 @@ use nova_model::{
     servers::{AskServer, DoServer, Login, May, Plugin, Visit, Works},
 };
 
+#[cfg(test)]
+thread_local! {
+    /// How often all connections were put in order.
+    pub(crate) static SORTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// What became of the text that the person pasted. The text itself is nowhere here: it may hold a key.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Added {
@@ -20,6 +26,8 @@ pub enum Added {
 impl Desk {
     /// As they were added, those of this computer first.
     pub fn servers(&self) -> Vec<&Server> {
+        #[cfg(test)]
+        SORTS.set(SORTS.get() + 1);
         let mut all: Vec<(&Server, usize)> = self.all().collect();
         all.sort_unstable_by_key(|(it, h)| (*h, it.made, it.id));
         all.into_iter().map(|(it, _)| it).collect()
