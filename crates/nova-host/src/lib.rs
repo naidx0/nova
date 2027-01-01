@@ -195,7 +195,8 @@ pub struct Limits {
     pub idle: Duration,
     /// The same while no window shows it. Windows lets nobody rename or delete a folder that a program works in.
     pub unseen: Duration,
-    /// The same for one whose answer nobody has seen yet. Whoever opens that has it back while they read.
+    /// The same for one whose answer nobody has seen yet, where they come later than that to their answers. Whoever opens it has
+    /// it back while they read.
     pub fresh: Duration,
     /// For so long after it came an answer is one that somebody opens to write on.
     pub news: Duration,
@@ -535,6 +536,9 @@ struct Core {
     rested: Vec<ThingId>,
     /// Its agent is back because somebody opened its new answer, and no message came yet.
     opened: Option<ThingId>,
+    /// The last new answer that somebody opened had waited for longer than an agent rests out of sight. Then the next one does not
+    /// wait for them either. Who is quick finds it there, and it need not begin for each of them.
+    comes_late: bool,
     /// This engine ends now, so nothing begins here any more. What was kept goes on in the next one.
     leaves: bool,
     /// A window went that did not tell what was used there.
@@ -735,6 +739,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             sight: HashMap::new(),
             rested: vec![],
             opened: None,
+            comes_late: false,
             leaves: false,
             untold: false,
         }),
@@ -1842,7 +1847,13 @@ impl Host {
                     {
                         self.has_heard();
                     }
-                    opened.into_iter().for_each(|it| self.brings_back(it));
+                    if let Some((soon, waited)) = opened {
+                        // What came while they looked at it says nothing of that.
+                        if waited > self.limits.passes {
+                            core.comes_late = waited > self.limits.unseen;
+                        }
+                        self.brings_back(soon);
+                    }
                     if let (Act::StartNow { thing, .. }, true) = (&it.act, begins) {
                         self.swarm.begins(*thing);
                         orders.push((*thing, Order::Look));

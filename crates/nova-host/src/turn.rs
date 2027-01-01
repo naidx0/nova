@@ -4709,8 +4709,9 @@ impl Host {
             return stays;
         }
         let gone = self.core().sight.get(&thing).map_or(rests, |it| it.at.max(rests));
-        // Only where it would begin again for who opens its answer, see `Host::brings_back`.
-        let fresh = self.write(Keep::Soon, |w| news(w, thing, self.limits.news)).is_ok_and(|it| it.is_some());
+        // Only where it would begin again for who opens its answer, see `Host::brings_back`, and not for who is quick to do that.
+        let late = self.core().comes_late;
+        let fresh = late && self.write(Keep::Soon, |w| news(w, thing, self.limits.news)).is_ok_and(|it| it.is_some());
         let back = fresh && !self.is_short() && spawn_blocking(self.limits.spare).await.unwrap_or(false);
         gone + if back { self.limits.fresh.min(self.limits.unseen) } else { self.limits.unseen }
     }
@@ -4753,17 +4754,18 @@ impl Host {
     }
 }
 
-/// An answer to the person that came not long ago and that nobody has seen: who would answer there next. Where agents talk to each
-/// other, or a routine or another program began it, the next words come from them, and they open nothing before.
-pub(crate) fn news(w: &mut Write, thing: ThingId, lately: Duration) -> Result<Option<Soon>> {
+/// An answer to the person that came not long ago and that nobody has seen: who would answer there next, and for how long it has
+/// waited. Where agents talk to each other, or a routine or another program began it, the next words come from them, and they open
+/// nothing before.
+pub(crate) fn news(w: &mut Write, thing: ThingId, lately: Duration) -> Result<Option<(Soon, Duration)>> {
     let new = |it: &Thing| it.mark == Mark::Fresh && !it.inside && it.spoke.is_some();
     let Some(it) = w.thing(thing)?.filter(new) else { return Ok(None) };
     let Kind::Thread { pick: Some(pick) } = it.kind else { return Ok(None) };
     if w.chain(thing)?.hops > 0 {
         return Ok(None);
     }
-    let soon = Soon { thing, workspace: it.workspace, pick };
-    Ok(Some(soon).filter(|_| w.now.saturating_sub(it.touched) <= lately.as_millis() as Ms))
+    let waited = Duration::from_millis(w.now.saturating_sub(it.touched).max(0) as u64);
+    Ok(Some((Soon { thing, workspace: it.workspace, pick }, waited)).filter(|_| waited <= lately))
 }
 
 /// Whether the agent of this session may begin because somebody writes there: it goes on with a talk that it knows, and
