@@ -214,7 +214,25 @@ pub(super) fn bytecode(hlsl: &Hlsl, profile: &str) -> Result<Arc<[u8]>, String> 
 
 #[cfg(test)]
 mod tests {
-	use super::format_errors;
+	use std::sync::Arc;
+
+	use super::{Hlsl, bytecode, format_errors};
+
+	#[test]
+	fn nova_what_the_disk_keeps_is_not_kept_here_as_well() {
+		let dir = std::env::temp_dir().join(format!("nova-dxbc-{}", std::process::id()));
+		crate::set_shader_cache(dir.clone());
+		let hlsl = Hlsl {
+			source:         "float4 main() : SV_Target { return float4(1, 1, 1, 1); }".into(),
+			entry:          "main".into(),
+			vertex_index:   None,
+			instance_index: None,
+		};
+		let code = bytecode(&hlsl, "ps_5_0").unwrap();
+		assert_eq!(Arc::strong_count(&code), 1);
+		assert_eq!(bytecode(&hlsl, "ps_5_0").unwrap(), code);
+		let _ = std::fs::remove_dir_all(dir);
+	}
 
 	#[test]
 	fn fxc_errors_precede_warnings_on_one_line() {

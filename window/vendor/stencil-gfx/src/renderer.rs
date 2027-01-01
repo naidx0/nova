@@ -6133,6 +6133,32 @@ mod tests {
 		assert_eq!(draw(&mut Renderer::new(&gpu), &scene), [255; 4]);
 	}
 
+	/// Nova: Windows without a card keeps for each program that it is given
+	/// eight times as much as the program, drawn with or not.
+	#[cfg(windows)]
+	#[test]
+	fn nova_without_a_card_a_program_is_made_with_its_first_draw() {
+		let gpu = crate::test_gpu::device().expect("GPU device");
+		if !gpu.device.info().is_warp() {
+			return;
+		}
+		gpu.warm();
+		gpu.warm_background();
+		let mut renderer = Renderer::new(&gpu);
+		let made = |renderer: &Renderer| {
+			let raster = renderer.sh.pipes.drawable(TARGET_FORMAT, 1);
+			[Pipe::Solid, Pipe::Fill, Pipe::Prim].map(|pipe| raster.pipeline(pipe).d3d11_made())
+		};
+		assert_eq!(made(&renderer), [false; 3], "nothing was drawn yet");
+		let mut scene = Scene::new(Rgba8::TRANSPARENT);
+		scene.fill(Rect::new(0.0, 0.0, 8.0, 8.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+		let pixels = renderer
+			.render_to_premul_rgba(&gpu, &scene, &mut NoGlyphs, [8, 8], 1.0, Rgba::TRANSPARENT)
+			.unwrap();
+		assert_eq!(pixels[4 * 8 + 4].0, [255; 4]);
+		assert_eq!(made(&renderer), [true, false, false]);
+	}
+
 	#[cfg(windows)]
 	#[test]
 	fn d3d11_frames_reuse_the_workers_pipelines_at_every_sample_count() {

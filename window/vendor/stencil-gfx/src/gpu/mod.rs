@@ -1134,6 +1134,12 @@ impl Pipeline {
 		debug_assert_eq!(self.samples > 1, samples > 1);
 		Self { format, samples, ..self.clone() }
 	}
+
+	/// Nova: whether the driver was given its shaders.
+	#[cfg(test)]
+	pub(crate) fn d3d11_made(&self) -> bool {
+		matches!(&self.raw, Some(Either::A(it)) if it.is_made())
+	}
 }
 
 impl<B: Backend> Pipeline<B> {

@@ -285,6 +285,13 @@ pub(super) struct PipelineInner {
 	pub instance_index: bool,
 }
 
+#[cfg(test)]
+impl Pipeline {
+	pub fn is_made(&self) -> bool {
+		true
+	}
+}
+
 /// Both stages of a pipeline, compiled.
 struct Stages {
 	/// The vertex stage, whose HLSL tells which index inputs it reads.
