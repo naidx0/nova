@@ -1213,6 +1213,15 @@ mod tests {
     #[test]
     fn only_the_owner_is_told_which_computer_is_away_and_since_when() {
         use nova_model::{Down, Host, HostId, Row, StartId, Thing, WorkspaceId};
+        // Only what stands there counts: a part of the view may itself be called so.
+        fn says_away(it: &Value) -> bool {
+            match it {
+                Value::String(it) => it.to_lowercase().contains("away"),
+                Value::Array(all) => all.iter().any(says_away),
+                Value::Object(all) => all.values().any(says_away),
+                _ => false,
+            }
+        }
         // Of one that only does not answer nobody knows that it is away, and nothing says so.
         for (owner, silent) in [(true, false), (false, false), (true, true), (false, true)] {
             let mut desk = Desk::open(Vec::new(), 1_750_000_000_000, [1; 16]);
@@ -1250,7 +1259,7 @@ mod tests {
             let word = if silent { words::SILENT } else { words::AWAY };
             assert_eq!((&shown["silent"], &shown["threads"][0]["stands"]), (&json!(silent), &json!(word)), "{shown}");
             shown["reach"].take();
-            assert_eq!(shown.to_string().to_lowercase().contains("away"), !silent, "{shown}");
+            assert_eq!(says_away(&shown), !silent, "{shown}");
         }
     }
 }
