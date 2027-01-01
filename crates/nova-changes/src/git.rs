@@ -117,12 +117,8 @@ fn own(path: &Path) -> Option<PathBuf> {
 #[cfg(windows)]
 fn says(own: &Path) -> Option<(Vec<PathBuf>, OsString)> {
     let (bin, kind) = (own.parent()?, own.parent()?.parent()?);
-    let set = |name: &str| env::var_os(name).filter(|it| !it.is_empty());
-    let drive = || Some([set("HOMEDRIVE")?, set("HOMEPATH")?].into_iter().collect::<OsString>());
-    let home = set("HOME").or_else(|| drive().filter(|it| Path::new(it).is_dir())).or_else(|| set("USERPROFILE"));
-    let persons = home.map(|it| Path::new(&it).join("bin"));
-    let all = persons.into_iter().chain([bin.into(), kind.parent()?.join("usr").join("bin")]);
-    Some((all.collect(), kind.file_name()?.to_ascii_uppercase()))
+    let all = vec![bin.into(), kind.parent()?.join("usr").join("bin"), settings::home().join("bin")];
+    Some((all, kind.file_name()?.to_ascii_uppercase()))
 }
 
 impl Program {
