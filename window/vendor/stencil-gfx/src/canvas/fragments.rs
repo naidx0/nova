@@ -1956,8 +1956,9 @@ pub(super) fn window_of(
 	}
 	// Nova: one that shows whole has nothing to scroll in. It kept the
 	// largest size of a movement long after that, up to six times its own.
+	// From two megabytes on, so that it does not change for a little.
 	let bytes = |[w, h]: [u32; 2]| u64::from(w) * u64::from(h) * 4;
-	if px == full.map(|f| f.max(1)) && bytes(cap) >= bytes(px) + 2 * LARGE {
+	if px == full.map(|f| f.max(1)) && bytes(cap) >= bytes(px) + (2 << 20) {
 		cap = px;
 	}
 	(
