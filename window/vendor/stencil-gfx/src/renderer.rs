@@ -1183,6 +1183,8 @@ pub struct Renderer {
 	/// What the drawable last presented shows, while nothing may have left the
 	/// screen behind it ([`Self::forget_screen`]).
 	screen:                   Option<Screen>,
+	/// Nova: why [`Self::draw`] had no drawable to draw into.
+	skipped:                  Option<Presented>,
 	/// Nova: the surfaces its last frame was presented through.
 	#[cfg(target_os = "macos")]
 	spares:                   Option<crate::gpu::metal::Spares>,
@@ -3779,6 +3781,7 @@ impl Renderer {
 			frame_version: 0,
 			composed: None,
 			screen: None,
+			skipped: None,
 			#[cfg(target_os = "macos")]
 			spares: None,
 			present_damage_base: None,
@@ -4384,10 +4387,15 @@ impl Renderer {
 	/// False when the surface has nothing to draw, or while the courier
 	/// still submits passes handed to it with no present
 	/// ([`Self::submitting`]): drawing would wait for them on this thread.
+	///
+	/// Nova: where the surface keeps its frames (Direct3D 11), the frame is
+	/// drawn into its next drawable itself, as [`Self::render_surface`] does on
+	/// macOS, and [`Self::present`] only shows it. Without a drawable
+	/// [`Self::present`] says why.
 	pub fn draw(
 		&mut self,
 		gpu: &Gpu,
-		surface: &Surface,
+		surface: &mut Surface,
 		scene: &Scene,
 		glyphs: &mut dyn GlyphSource,
 		scale: f32,
@@ -4401,8 +4409,19 @@ impl Renderer {
 			return false;
 		};
 		let encoding = self.frame_encoding(gpu, surface);
-		self.draw_frame(gpu, placement, scene, glyphs, scale, clear, Compose::Present, encoding);
+		let (compose, onto) = if surface.keeps_frames() && self.fills(placement) {
+			(Compose::Surface, Some(surface))
+		} else {
+			(Compose::Present, None)
+		};
+		self.skipped =
+			self.draw_frame_onto(gpu, placement, scene, glyphs, scale, clear, compose, encoding, onto);
 		self.drawn.is_some()
+	}
+
+	/// Nova: whether the root canvas can draw a frame into the surface itself.
+	fn fills(&self, placement: Placement) -> bool {
+		placement.origin.is_none() && placement.format == TARGET_FORMAT && self.samples() == 1
 	}
 
 	/// Draws and presents together when the host expects a drawable to be
@@ -4430,8 +4449,7 @@ impl Renderer {
 		let compose = if cfg!(target_os = "macos") {
 			// Nova: a window shows the very target its root canvas draws into.
 			// A frame of its own beside that is as large as the window.
-			let fills = placement.origin.is_none() && placement.format == TARGET_FORMAT;
-			if fills && self.samples() == 1 {
+			if self.fills(placement) {
 				Compose::Surface
 			} else {
 				Compose::Present
@@ -4507,8 +4525,9 @@ impl Renderer {
 		}
 		// The final pass follows the work submitted ahead and the previous frame.
 		self.finish_shown();
+		let skipped = self.skipped.take();
 		let Some(mut drawn) = self.drawn.take() else {
-			return skip;
+			return skipped.unwrap_or(skip);
 		};
 		// A side render since the draw may have changed the retained pieces.
 		if placement != Some(drawn.placement) || !self.pieces_hold(&drawn) {
@@ -4553,6 +4572,7 @@ impl Renderer {
 		self.screen = None;
 		self.present_damage_base = None;
 		let drawable = if let Some(drawable) = drawn.drawable.take() {
+			self.root.gives_back();
 			drawable
 		} else {
 			let mut drawable = match self.acquire(gpu, surface) {
@@ -4648,6 +4668,7 @@ impl Renderer {
 	/// draws nothing ([`Self::submitting`]). The frame ends with no GPU timer
 	/// lap: it stamped no end, as on this thread.
 	fn submit_unshown(&mut self, gpu: &Gpu, surface: &Surface, drawn: &mut Drawn) {
+		self.root.gives_back();
 		#[cfg(any(windows, target_os = "linux"))]
 		if self.shows_ahead(gpu, surface) {
 			crate::sense::discard(&mut drawn.senses);
@@ -4822,6 +4843,7 @@ impl Renderer {
 			// so the next presented frame's root redraw is no longer a diff
 			// against the last presented frame.
 			self.present_damage_base = None;
+			self.root.gives_back();
 			self.submit_and_end(gpu, &mut drawn);
 		}
 		#[cfg(target_os = "macos")]
@@ -5022,6 +5044,10 @@ impl Renderer {
 		}
 		#[cfg(native)]
 		let ready_epoch = self.sh.pipes.ready_epoch();
+		// Nova: whether this one goes on from the frame that the surface keeps.
+		if let Some(onto) = onto.as_ref().filter(|onto| onto.keeps_frames()) {
+			self.root.goes_on(|frame| onto.keeps(frame));
+		}
 		let (mut rendered, views) = self.plan_window(gpu, Frame {
 			scene,
 			glyphs,
@@ -5140,7 +5166,8 @@ impl Renderer {
 			let texture = drawable.texture().clone();
 			let bind = self.sh.pipes.texture_bind(&gpu.device, &texture);
 			let target = Target { texture, bind, w, h, busy: false, released: 0, used: 0 };
-			drawable.hold(self.root.draw_onto(target, drawable.held()));
+			let kept = drawable.before().cloned();
+			drawable.hold(self.root.draw_onto(target, drawable.held(), kept));
 		}
 		self.frame_version = version;
 		self.composed = composed;

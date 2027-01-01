@@ -8,6 +8,12 @@
 //! with a premultiplied chain has each frame's alpha set to 1 as it is
 //! submitted (`seal`).
 //!
+//! Nova: a sequential flip chain shows its buffers in turn and leaves what is
+//! in them. So the window's canvas draws into them and keeps no frame of its
+//! own beside them, which would be as large as the window (`canvas/onto.rs`):
+//! each buffer is known by the frame that it holds ([`Chain::holds`]), and
+//! what a buffer lacks is taken from the one that was shown last.
+//!
 //! Where composition fails (no `DirectComposition` device, target or
 //! composition swapchain: old drivers, some virtual machines), the surface
 //! logs it once and presents with a flip-model swapchain of the window
@@ -24,15 +30,19 @@
 //! flip-model swapchain rather than a redirection surface, opaque over the
 //! material (unverified on Windows).
 
-use std::sync::{
-	Arc,
-	atomic::{AtomicBool, AtomicU32, Ordering},
+use std::{
+	collections::VecDeque,
+	sync::{
+		Arc,
+		atomic::{AtomicBool, AtomicU32, Ordering},
+	},
 };
 
+use parking_lot::Mutex;
 use windows::{
 	Win32::{
 		Foundation::{
-			CloseHandle, DXGI_STATUS_OCCLUDED, E_FAIL, HANDLE, HWND, WAIT_EVENT, WAIT_OBJECT_0,
+			CloseHandle, DXGI_STATUS_OCCLUDED, E_FAIL, HANDLE, HWND, S_OK, WAIT_EVENT, WAIT_OBJECT_0,
 			WAIT_TIMEOUT,
 		},
 		Graphics::{
@@ -48,8 +58,8 @@ use windows::{
 				DXGI_FRAME_STATISTICS, DXGI_MWA_NO_ALT_ENTER, DXGI_PRESENT, DXGI_PRESENT_ALLOW_TEARING, DXGI_PRESENT_TEST,
 				DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG,
 				DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT,
-				DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice,
-				IDXGIOutput, IDXGISwapChain1, IDXGISwapChain2,
+				DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+				DXGI_USAGE_SHADER_INPUT, IDXGIDevice, IDXGIOutput, IDXGISwapChain1, IDXGISwapChain2,
 			},
 		},
 		System::Threading::WaitForSingleObjectEx,
@@ -85,6 +95,11 @@ pub(super) struct Chain {
 	waited:   AtomicBool,
 	/// Nova: the window it shows in.
 	window:   isize,
+	/// Nova: the frame that each of its buffers holds
+	/// ([`backend::Drawable::hold`]), in the order of `GetBuffer`: the one that
+	/// is drawn into next, then the others, the one shown last at the end. 0:
+	/// unknown.
+	holds:    Mutex<VecDeque<u64>>,
 }
 
 impl Chain {
@@ -150,9 +165,17 @@ struct Swap {
 	config:   SurfaceConfig,
 	/// Its back buffer: `GetBuffer(0)` is always the one to render into.
 	texture:  Texture,
+	/// Nova: the one shown last, which is always the last `GetBuffer`.
+	front:    Texture,
 }
 
 impl Swap {
+	/// Nova: no frame that was drawn into it and never shown holds one of its
+	/// buffers, so they can be resized.
+	fn is_free(&self) -> bool {
+		Arc::strong_count(&self.texture.0) == 1 && Arc::strong_count(&self.front.0) == 1
+	}
+
 	fn keeps_buffers(&self, config: &SurfaceConfig, alpha: DXGI_ALPHA_MODE) -> bool {
 		self.alpha == alpha
 			&& self.config.size == config.size
@@ -373,13 +396,14 @@ impl Surface {
 		// SAFETY: its waitable handle is owned by `Waitable`.
 		let waitable = Waitable(unsafe { raw.GetFrameLatencyWaitableObject() });
 		let chain = Chain {
-			raw,
 			tearing: self.tearing,
 			interval: AtomicU32::new(1),
 			flags: AtomicU32::new(0),
 			occluded: AtomicBool::new(false),
 			waited: AtomicBool::new(false),
 			window: self.hwnd.0 as isize,
+			holds: Mutex::default(),
+			raw,
 		};
 		Ok((Arc::new(chain), waitable, desc.AlphaMode))
 	}
@@ -409,8 +433,9 @@ impl Surface {
 		let buffers = buffer_count(config.latency);
 		let format = dxgi_format(config.format);
 		let (chain, waitable, alpha, previous) = match old {
-			Some(Swap { chain, waitable, alpha: old, config: previous, texture }) if old == alpha => {
-				drop(texture);
+			Some(swap) if swap.alpha == alpha && swap.is_free() => {
+				let Swap { chain, waitable, config: previous, texture, front, .. } = swap;
+				drop((texture, front));
 				flush_back_buffer(immediate);
 				// The flags it was made with, which a resize keeps.
 				let flags: DXGI_SWAP_CHAIN_FLAG = if chain.tearing {
@@ -439,7 +464,7 @@ impl Surface {
 					Format:      format,
 					Stereo:      false.into(),
 					SampleDesc:  DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-					BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+					BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT | DXGI_USAGE_SHADER_INPUT,
 					BufferCount: buffers,
 					Scaling:     DXGI_SCALING_STRETCH,
 					SwapEffect:  DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
@@ -450,19 +475,31 @@ impl Surface {
 			},
 		};
 		chain.configure_present(&config, previous)?;
-		// SAFETY: plain swapchain calls; the view is of its back buffer.
-		let texture = unsafe {
+		// SAFETY: plain swapchain calls; the views are of its back buffer. The
+		// others can be read and not written.
+		let (texture, front) = unsafe {
+			let buffers = chain.raw.GetDesc1()?.BufferCount;
+			*chain.holds.lock() = vec![0; buffers as usize].into();
 			let raw = chain.raw.GetBuffer::<ID3D11Texture2D>(0)?;
-			let mut rtv = None;
+			let (mut rtv, mut srv) = (None, None);
 			self
 				.shared
 				.device
 				.CreateRenderTargetView(&raw, None, Some(&mut rtv))?;
-			let rtv = rtv.ok_or_else(|| windows::core::Error::from_hresult(E_FAIL))?;
-			Texture::back_buffer(raw, rtv, config.format, config.size)
+			self
+				.shared
+				.device
+				.CreateShaderResourceView(&raw, None, Some(&mut srv))?;
+			let front = chain.raw.GetBuffer::<ID3D11Texture2D>(buffers - 1)?;
+			let missing = || windows::core::Error::from_hresult(E_FAIL);
+			let (rtv, srv) = (rtv.ok_or_else(missing)?, srv.ok_or_else(missing)?);
+			(
+				Texture::buffer(raw, Some(rtv), Some(srv), config.format, config.size),
+				Texture::buffer(front, None, None, config.format, config.size),
+			)
 		};
 		self.starved = false;
-		Ok(Swap { chain, waitable, alpha, config, texture })
+		Ok(Swap { chain, waitable, alpha, config, texture, front })
 	}
 }
 
@@ -570,7 +607,23 @@ impl backend::Surface<Direct3D11> for Surface {
 		let seal = (swap.config.opaque && swap.alpha == DXGI_ALPHA_MODE_PREMULTIPLIED)
 			.then(|| self.seal.clone())
 			.flatten();
-		Acquired::Ready(Drawable { chain: Arc::clone(chain), texture: swap.texture.clone(), seal })
+		Acquired::Ready(Drawable {
+			chain: Arc::clone(chain),
+			texture: swap.texture.clone(),
+			front: swap.front.clone(),
+			seal,
+		})
+	}
+
+	fn keeps_frames(&self) -> bool {
+		self.swap.is_some()
+	}
+
+	fn keeps(&self, frame: u64) -> bool {
+		self.swap.as_ref().is_some_and(|swap| {
+			let holds = swap.chain.holds.lock();
+			[holds.front(), holds.back()].contains(&Some(&frame))
+		})
 	}
 }
 
@@ -590,6 +643,8 @@ impl Drop for Surface {
 pub struct Drawable {
 	chain:   Arc<Chain>,
 	texture: Texture,
+	/// Nova: [`Swap::front`].
+	front:   Texture,
 	/// For an opaque frame in a chain that composites with alpha.
 	seal:    Option<Arc<Seal>>,
 }
@@ -627,6 +682,21 @@ impl backend::Drawable<Direct3D11> for Drawable {
 	fn texture(&self) -> Texture {
 		self.texture.clone()
 	}
+
+	fn held(&self) -> Option<u64> {
+		let holds = self.chain.holds.lock();
+		holds.front().copied().filter(|&frame| frame != 0)
+	}
+
+	fn hold(&mut self, frame: u64) {
+		if let Some(next) = self.chain.holds.lock().front_mut() {
+			*next = frame;
+		}
+	}
+
+	fn before(&self) -> Option<Texture> {
+		Some(self.front.clone())
+	}
 }
 
 /// Presents `drawable`, as its surface paces it. Runs outside the backend's
@@ -640,6 +710,15 @@ pub(super) fn present(shared: &Shared, drawable: &Drawable) -> Result<(), Error>
 	// replayed.
 	let code = unsafe { chain.raw.Present(interval, flags) };
 	chain.waited.store(false, Ordering::Release);
+	// Nova: each buffer moved up by one then. With any other answer nobody
+	// says whether they did.
+	let mut holds = chain.holds.lock();
+	if code == S_OK && !holds.is_empty() {
+		holds.rotate_left(1);
+	} else {
+		holds.make_contiguous().fill(0);
+	}
+	drop(holds);
 	if code == DXGI_STATUS_OCCLUDED {
 		chain.occluded.store(true, Ordering::Relaxed);
 		return Ok(());

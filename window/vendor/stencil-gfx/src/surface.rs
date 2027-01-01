@@ -439,6 +439,17 @@ impl Surface {
 		self.inner.buffer_free()
 	}
 
+	/// Nova: whether a canvas can draw its frames into its textures and needs
+	/// none of its own ([`gpu::backend::Surface::keeps_frames`]).
+	pub(crate) fn keeps_frames(&self) -> bool {
+		self.configured && self.inner.keeps_frames()
+	}
+
+	/// Nova: whether the next frame can go on from `frame`.
+	pub(crate) fn keeps(&self, frame: u64) -> bool {
+		self.configured && self.inner.keeps(frame)
+	}
+
 	/// Nova: for the tests of a window.
 	#[cfg(all(test, windows))]
 	pub(crate) const fn inner(&self) -> &gpu::Surface {
