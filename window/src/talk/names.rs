@@ -298,8 +298,8 @@ fn sign(nova: &Nova, what: &str) -> Option<Icon> {
         "terminal" => Icon::Terminal,
         "library" => Icon::Library,
         "inbox" => Icon::Inbox,
-        "memory" => Icon::Memories,
-        "plan" => Icon::Goal,
+        "memory" => Icon::Brain,
+        "plan" => Icon::Plan,
         "helper" => Icon::Users,
         does::WINDOW => Icon::Monitor,
         _ => {
@@ -316,8 +316,8 @@ fn kind(sign: Icon) -> Option<Of> {
         Icon::Globe | Icon::Plug => Of::Web,
         Icon::Terminal | Icon::Monitor => Of::Computers,
         Icon::Inbox => Of::Letters,
-        Icon::Memories => Of::Memory,
-        Icon::Goal | Icon::Users => Of::Agents,
+        Icon::Brain => Of::Memory,
+        Icon::Goal | Icon::Plan | Icon::Users => Of::Agents,
         _ => return None,
     })
 }

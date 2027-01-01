@@ -24,6 +24,9 @@ use crate::press::{drawn_in, hand, item, press, soon, taken};
 use crate::start::Icon;
 use crate::{float, left, marks, moving, pages, reach, rove, signs};
 
+mod all;
+#[cfg(test)]
+mod all_tests;
 pub mod bundles;
 #[cfg(test)]
 mod tests;
@@ -41,6 +44,8 @@ pub const GAP: f32 = 4.0;
 const MORE: f32 = 48.0;
 /// The menu of what was closed, behind the plus. Where a list of tabs stands it is in there.
 const PLACE: f32 = 24.0;
+/// The sweep beside it. It gives way before a tab does, and is a line in that list then.
+const BROOM: f32 = 24.0;
 pub const LINE: f32 = 13.0;
 const HOLD: f32 = 12.0;
 /// One that is narrower gives all of its room to its name, so it has no cross, and at last none for a name either.
@@ -111,6 +116,10 @@ pub struct Top {
     signs: bool,
     /// What was closed has a menu of its own. It keeps its room before there is any: the first one that closes moves nothing.
     place: bool,
+    /// The sweep has its place beside that, also before there is anything for it.
+    broom: bool,
+    /// In the small window every bit of room is for the names, and the sweep is a line in the list.
+    small: bool,
     /// The one that comes under the pointer.
     comes: Option<TabId>,
     /// The hand let one go here, at the left of the window and the top. It goes on from there into its place.
@@ -263,6 +272,8 @@ impl Top {
             behind: NAMED,
             signs: false,
             place: false,
+            broom: false,
+            small: false,
             comes: None,
             lands: None,
             heads: 0.0,
@@ -323,15 +334,21 @@ impl Top {
             self.place =
                 shown == count && (!self.signs || stand(room - PLACE, count, LEAST + GAP, LEAST + GAP, MORE) == count);
             let least = if self.place { least } else { NAMED };
+            // What stands behind the tabs without it, and whether as many have room with it.
+            let behind = if shown < count { MORE } else { PLACE };
+            let (one, wide) = if self.signs { (LEAST + GAP, LEAST + GAP) } else { (FRONT + GAP, NAMED + GAP) };
+            self.broom = !self.small
+                && (shown < count || self.place)
+                && one + shown.saturating_sub(1) as f32 * wide + behind + BROOM <= room;
             let size = if self.signs { (LEAST, LEAST) } else { (least, FULL) };
-            let room = room
-                - if shown < count {
+            let room =
+                room - if shown < count {
                     MORE
                 } else if self.place {
                     PLACE
                 } else {
                     0.0
-                };
+                } - if self.broom { BROOM } else { 0.0 };
             self.behind = share(room, shown, Some((0, FULL)), size).last().copied().unwrap_or(NAMED);
             let row = share(room, shown, front, size);
             self.wide = all.into_iter().zip(row).collect();
@@ -374,7 +391,8 @@ impl Top {
                 PLACE
             } else {
                 0.0
-            };
+            }
+            - if self.broom { BROOM } else { 0.0 };
         for (at, tab) in tabs.iter().enumerate() {
             let there = self.wide.iter().any(|it| it.0 == tab.id);
             if !there && front == Some(at) && left < least + GAP {
@@ -418,7 +436,8 @@ impl Area for Top {
         let wide =
             |doc: &mut Document, id| doc.get_element_by_id(id).map_or(0.0, |it| doc.rect(it).raw().w / nova.larger());
         let more = if doc.get_element_by_id("more-tabs").is_some() { MORE } else { 0.0 };
-        let room = wide(doc, "tabs") + wide(doc, "hold") + wide(doc, "closed-place") - HOLD + more;
+        let room =
+            wide(doc, "tabs") + wide(doc, "hold") + wide(doc, "closed-place") + wide(doc, "sweep-place") - HOLD + more;
         // The list at the left got slim or whole, or went, also by key: the row goes with the panes. Else a hand pulls the
         // window or the list, and the tabs are where it is.
         let list = (nova.slim(), nova.large());
@@ -495,7 +514,8 @@ impl Top {
         // Everything has its place before it is looked at.
         doc.rect(strip);
         let root = doc.root();
-        let behind = ["more-tabs", "new-tab", "closed-place"].iter().filter_map(|id| doc.get_element_by_id(id));
+        let behind =
+            ["more-tabs", "new-tab", "closed-place", "sweep-place"].iter().filter_map(|id| doc.get_element_by_id(id));
         let behind = behind.chain(drawn_in(doc, self.at, ".anyone")).map(|it| (it, (doc.offset_in(it, root).x, 0.0)));
         let mut stood: HashMap<_, _> = behind.collect();
         for place in doc.query_all_in(strip, ".tab-place, .bundle-place").unwrap_or_default() {
@@ -645,8 +665,12 @@ impl Top {
         let stand: HashMap<_, _> = self.slots.iter().enumerate().map(|(at, it)| (it.of, at)).collect();
         let first_page = tabs.iter().find(|it| it.strip == Strip::Browser).map(|it| it.id);
         let (away, tabs): (Vec<_>, Vec<_>) = tabs.into_iter().partition(|it| nova.desk.is_away(it.id));
+        let stands_all = tabs.len() + away.len() > 1 || nova.desk.has_closed_tabs();
+        // One alone has its cross.
+        let goes = sweeps(nova);
         let closing = nova.see::<Closing>().0;
         let hand = *nova.see::<moving::Row>();
+        self.small = nova.narrow;
         let row = self.row(&tabs, closing, hand);
         // One in the hand keeps its node, which has the pointer.
         let shown = || {
@@ -739,8 +763,8 @@ impl Top {
                     }
                 </div>
                 if !hidden.is_empty() {
-                    <button id="more-tabs" class="more-tabs" aria-haspopup="menu" title={format!("{} more tabs", hidden.len())}
-                        aria-label={format!("{} more tabs", hidden.len())} on:click={press({ let ids: Vec<_> = hidden.iter().map(|it| it.id).collect(); move |n| more(n, &ids) })}>
+                    <button id="more-tabs" class="more-tabs" aria-haspopup="dialog" title={format!("{} more tabs", hidden.len())}
+                        aria-label={format!("{} more tabs", hidden.len())} on:click={press(|n| all::open(n, "more-tabs"))}>
                         <span class="digits">{|doc: &mut Document, at| crate::count::draw(doc, at, &hidden.len().to_string())}</span><i:{Icon::ChevronDown12} class="small"/>
                         if hidden.iter().any(|it| it.needs_you) { <i class="needs calls"><i:asks/></i> }
                     </button>
@@ -749,8 +773,11 @@ impl Top {
                 <button id="new-tab" class="new" title="New tab" aria-label="New tab"
                     on:pointerenter={|doc: &mut Document, _: &mut Event| soon(doc, pages::expects)}
                     on:click={press(|n| n.act_then_type(|d| d.new_tab(Strip::Agent)))}><i:plus/></button>
-                if self.place && hidden.is_empty() { <span id="closed-place" class="closed-place">if nova.desk.has_closed_tabs() {
-                    <button id="closed-tabs" class="new closed-tabs" aria-haspopup="menu" title={CLOSED} aria-label={CLOSED} on:click={press(closed)}><i:{Icon::ChevronDown12} class="small"/></button>
+                if self.place && hidden.is_empty() { <span id="closed-place" class="closed-place">if stands_all {
+                    <button id="closed-tabs" class="new closed-tabs" aria-haspopup="dialog" title={TABS} aria-label={TABS} on:click={press(|n| all::open(n, "closed-tabs"))}><i:{Icon::ChevronDown12} class="small"/></button>
+                }</span> }
+                if self.broom { <span id="sweep-place" class="closed-place">if goes > 1 {
+                    <button id="sweep" class="new closed-tabs" title={SWEEP} aria-label={SWEEP} on:click={press(sweep)}><i:sweep/></button>
                 }</span> }
                 <div id="hold" class="hold"></div>
                 <span class="ruler" aria-hidden="true"></span>
@@ -825,52 +852,22 @@ fn many(n: usize, what: &str) -> String {
     if n == 1 { format!("1 {what}") } else { format!("{n} {what}s") }
 }
 
-/// Those that have no room, in their order. The one that is chosen comes into the row.
-fn more(nova: &mut Nova, hidden: &[TabId]) {
-    let tabs = nova.desk.tabs();
-    let line = |tab: &Open| {
-        let (id, state, is) = (tab.id, stands(nova, tab), marks::view(nova, tab.main));
-        let alike = tabs.iter().filter(|it| it.look.name == tab.look.name).count() > 1;
-        let whose = tab.main.thing().filter(|_| alike).and_then(|it| pages::whose(nova, it));
-        let name = whose.as_ref().map_or_else(|| tab.look.name.to_string(), |it| format!("{}, {it}", tab.look.name));
-        let mut it = item(is, name, move |n| n.act_then_type(|d| d.go_tab(id)));
-        if alike && whose.is_none() {
-            if let Some(then) = tab.main.thing().and_then(|it| nova.desk.entry(it)).map(|it| it.touched) {
-                it = it.sub(MenuChild::new(move |doc, at| _ = clock::brief(doc, at, then)));
-            }
-        }
-        if marks::looks(state).1.is_some() {
-            it.lead = Some(MenuChild::new(move |doc, at| _ = marks::small(doc, at, state, is)));
-        }
-        it
-    };
-    let mut all: Vec<_> = tabs.iter().filter(|it| hidden.contains(&it.id)).map(line).collect();
-    all.extend(closed_lines(nova));
-    nova.menu(Under::Below("more-tabs".into()), "More tabs", all);
+/// How many tabs a sweep would close.
+fn sweeps(nova: &Nova) -> usize {
+    nova.desk.can_sweep(&pages::needed(nova)).len()
 }
 
-const CLOSED: &str = "Closed tabs";
-
-/// What was closed here, the last one first. One press opens it where it stood.
-fn closed(nova: &mut Nova) {
-    let all = closed_lines(nova);
-    nova.menu(Under::Below("closed-tabs".into()), CLOSED, all);
+/// Every tab that nobody needs closes, and one press has them back.
+fn sweep(nova: &mut Nova) {
+    let needed = pages::needed(nova);
+    let many = nova.act(|d| d.sweep(&needed));
+    if many > 0 {
+        nova.tell_undo(format!("{} closed", words::many(many, "tab", "tabs")), |n| n.act(|d| d.undo_sweep()));
+    }
 }
 
-fn closed_lines(nova: &Nova) -> Vec<MenuItem> {
-    let line = |tab: nova_desk::Closed| {
-        let (id, by_itself) = (tab.id, tab.by_itself);
-        let it = item(marks::view(nova, tab.main), tab.name, move |n| n.act_then_type(|d| d.open_closed(id)));
-        let Some(then) = tab.at else { return it };
-        it.sub(MenuChild::new(move |doc, at| {
-            clock::tells(doc, at, then, move |ms| {
-                if by_itself { format!("by itself, {}", words::ago(ms)) } else { words::ago(ms) }
-            });
-        }))
-    };
-    let all: Vec<_> = nova.desk.closed_tabs().into_iter().map(line).collect();
-    if all.is_empty() { all } else { std::iter::once(MenuItem::section("Closed")).chain(all).collect() }
-}
+const TABS: &str = "Tabs";
+const SWEEP: &str = "Close what nobody needs";
 
 /// Its picture: of a page the one of its site.
 pub fn sign(doc: &mut Document, at: NodeId, nova: &Nova, view: View, calls: bool) -> NodeId {
@@ -934,6 +931,9 @@ fn draw(
 ) -> NodeId {
     let id = tab.id;
     let state = stands(nova, tab);
+    // One that helps keeps its own sign, whatever it does.
+    let own = helps(nova, tab.main).is_some();
+    let ring = !own && matches!(state, Sign::Works(_));
     // As in the list: what works and what one has not read is bright.
     let bright = matches!(state, Sign::NeedsYou | Sign::New | Sign::Stopped | Sign::Works(_));
     let session = tab.main.thing().filter(|it| nova.desk.thing(*it).is_some());
@@ -941,7 +941,7 @@ fn draw(
     let sound = tab.main.thing().and_then(|it| Some((it, pages::silent(nova, it)?)));
     let live = tab.main.thing().filter(|it| pages::listens(nova, Some(*it)));
     let (called, main) = (tab.look.name.to_string(), tab.main);
-    ui!(retain doc, at =>
+    let node = ui!(retain doc, at =>
         <div id={format!("tab-{id}")} class="tab" class:on={tab.here} class:bright={bright} class:sounds={sound.is_some()} class:lives={live.is_some()} class:tight={wide < TIGHT} class:tiny={wide < TINY} role="tab" tabindex="-1" aria-selected={tab.here.to_string()} aria-posinset={at_place.to_string()} aria-setsize={of.to_string()}
             title={told(nova, tab)} aria-label={marks::heard(nova, tab.main.thing(), tab.look.name, state)}
             on:pointerdown={move |doc: &mut Document, ev: &mut Event| match ev.button {
@@ -985,7 +985,10 @@ fn draw(
                     _ => {}
                 }
             }}>
-            <span class="sign">{|doc: &mut Document, at| picture(doc, at, nova, tab)}</span>
+            <span class="sign">
+                if ring { <span class="ring-in" exit={signs::GIVES}>{|doc: &mut Document, at| signs::ring(doc, at, false)}</span> }
+                else { {|doc: &mut Document, at| picture(doc, at, nova, tab)} }
+            </span>
             if let Some(it) = naming { {|doc: &mut Document, at| change::field(doc, at, Named::Session(it), tab.look.name)} }
             else { <span class="grows fades" class:from-right={marks::from_right(&says)}>{says}</span> }
             if let Some(it) = live { {|doc: &mut Document, at| pages::live(doc, at, nova, Some(it))} }
@@ -999,7 +1002,9 @@ fn draw(
             <button class="cross" tabindex="-1" aria-label={format!("Close the tab {}", tab.look.name)}
                 on:click={press(move |n| closes(n, id))}><i:x/></button>
         </div>
-    )
+    );
+    signs::turns(doc, node, if own { "read" } else { marks::looks(state).0 });
+    node
 }
 
 /// Closed on the strip, with the pointer over it.

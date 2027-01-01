@@ -59,6 +59,14 @@ impl<K: Clone + Eq + Hash, V: Kept, const MANY: usize, const BYTES: usize> Latel
         Some(&one.it)
     }
 
+    /// The same for who only looks through them: that is no reason to keep one longer than another.
+    pub fn look<Q: Eq + Hash + ?Sized>(&self, key: &Q) -> Option<&V>
+    where
+        K: Borrow<Q>,
+    {
+        self.all.get(key).map(|one| &one.it)
+    }
+
     pub fn contains_key<Q: Eq + Hash + ?Sized>(&self, key: &Q) -> bool
     where
         K: Borrow<Q>,
@@ -83,6 +91,10 @@ impl<K: Clone + Eq + Hash, V: Kept, const MANY: usize, const BYTES: usize> Latel
             gone.push(first);
         }
         gone
+    }
+
+    pub fn retain(&mut self, stays: impl Fn(&K) -> bool) {
+        self.all.retain(|key, _| stays(key));
     }
 
     /// Before each picture: those that nobody asked for lately go or leave a tiny one, and are given back. One that is `held`
@@ -111,6 +123,20 @@ impl<K: Clone + Eq + Hash, V: Kept, const MANY: usize, const BYTES: usize> Latel
         gone
     }
 
+    /// Those of which this is so stay as if somebody had just asked for them, and in their order.
+    pub fn holds(&self, now: f64, held: impl Fn(&K, &V) -> bool) {
+        for (_, one) in self.all.iter().filter(|(key, one)| held(key, &one.it)) {
+            one.asked.set((one.asked.get().0, now));
+        }
+    }
+
+    pub fn forget<Q: Eq + Hash + ?Sized>(&mut self, key: &Q)
+    where
+        K: Borrow<Q>,
+    {
+        self.all.remove(key);
+    }
+
     /// How many there are, the tiny ones too, and how large they are together.
     pub fn weighs(&self) -> (usize, usize) {
         (self.all.len(), self.all.values().map(|one| one.weighs).sum())
@@ -120,6 +146,10 @@ impl<K: Clone + Eq + Hash, V: Kept, const MANY: usize, const BYTES: usize> Latel
     #[cfg(test)]
     pub fn len(&self) -> usize {
         self.values().count()
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &K> {
+        self.all.keys()
     }
 
     #[cfg(test)]

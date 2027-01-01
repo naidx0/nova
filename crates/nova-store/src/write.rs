@@ -7,6 +7,10 @@ use rusqlite::{Connection, OptionalExtension, Params, Transaction, params};
 use std::collections::HashMap;
 use uuid::Uuid;
 
+/// Where something lies that nobody sees yet: `Write::begin_old`.
+#[derive(Clone, Copy, Debug)]
+pub struct Coming(i64);
+
 /// One write in progress. What it reads is what is there now, with its own changes and the words still in memory.
 pub struct Write<'a> {
     pub(crate) db: Transaction<'a>,
@@ -78,6 +82,7 @@ impl Write<'_> {
         let stands = if thing.waits_for_plan() { nova_model::Mark::Seen } else { thing.mark };
         thing.times.note(&stands, self.now);
         thing.was_settled(before.as_ref(), self.now);
+        thing.moment = thing.moment.max(thing.spoke).max(before.as_ref().and_then(|it| it.moment));
         // Both are said only of one that works, whoever ends that.
         thing.waits &= matches!(thing.mark, nova_model::Mark::Working { .. });
         thing.lacks = thing.lacks.filter(|_| thing.waits);
@@ -112,6 +117,17 @@ impl Write<'_> {
         let Some(mut thing) = self.thing(id)? else { return Ok(()) };
         change(&mut thing);
         self.put_thing(thing)
+    }
+
+    /// It asks the person something. In a list whoever it helps says so, so that is a moment there too.
+    fn asks(&mut self, thing: ThingId) -> Result<()> {
+        let (mut next, mut seen) = (Some(thing), vec![]);
+        while let Some(it) = next.take().filter(|id| !seen.contains(id)).map_or(Ok(None), |id| self.thing(id))? {
+            seen.push(it.id);
+            next = it.from;
+            self.put_thing(Thing { moment: it.moment.max(Some(self.now)), ..it })?;
+        }
+        Ok(())
     }
 
     pub fn put_workspace(&mut self, mut space: Workspace) -> Result<()> {
@@ -260,7 +276,7 @@ impl Write<'_> {
             self.db.execute("UPDATE clearing SET until = 1 WHERE key = 0", [])?;
             return Ok(false);
         }
-        let more = "SELECT count(*) FROM clearing WHERE key > 0";
+        let more = "SELECT count(*) FROM clearing WHERE key > 0 AND until >= 0";
         let more: bool = self.db.query_row(more, [], |r| r.get(0))?;
         if more {
             self.db.execute("DELETE FROM clearing WHERE key = 0", [])?;
@@ -283,6 +299,9 @@ impl Write<'_> {
 
     /// Puts something new at the end of a thread, which must be there.
     pub fn add(&mut self, thing: ThingId, id: ItemId, run: Option<RunId>, body: Body) -> Result<Item> {
+        if matches!(&body, Body::Ask(ask) if ask.state == nova_model::AskState::Open) {
+            self.asks(thing)?;
+        }
         let n = self.last(thing)? + 1;
         let item = Item { id, thing, n, rev: self.news.rev, at: self.now, run, stands: None, body };
         self.put_item(item.clone())?;
@@ -292,14 +311,62 @@ impl Write<'_> {
     /// Keeps an item, new or changed. Its place never changes.
     pub fn put_item(&mut self, mut item: Item) -> Result<()> {
         item.rev = self.news.rev;
-        let key = save(&self.db, &item)?;
+        self.keep_item(&item)?;
+        self.news.items.retain(|i| i.id != item.id);
+        self.news.items.push(item);
+        Ok(())
+    }
+
+    /// A place for what was said before a thread comes here. All of it can be much, so it lies there part by part before
+    /// anybody sees it. Until `take_old` it counts as something to clear away: whatever ends this engine leaves nothing.
+    pub fn begin_old(&mut self) -> Result<Coming> {
+        let id = Uuid::now_v7();
+        let sql = "INSERT INTO rows (id, rev, json) VALUES (?, ?, ?)";
+        self.db.execute(sql, params![id, self.news.rev, json(&Row::Gone(Gone::Thing(ThingId(id))))])?;
+        let place = self.db.last_insert_rowid();
+        self.db.execute("INSERT INTO clearing VALUES (?, ?)", [place, crate::COMES])?;
+        Ok(Coming(place))
+    }
+
+    /// No window is told of it: whoever opens the thread asks for it page by page.
+    pub fn put_old(&mut self, to: Coming, thing: ThingId, n: u64, at: Ms, body: Body) -> Result<ItemId> {
+        let id = ItemId::new();
+        let item = Item { id, thing, n, rev: self.news.rev, at, body, run: None, stands: None };
+        self.save(to.0 * PLACES + n as i64, &item)?;
+        Ok(id)
+    }
+
+    /// This thread is there, new and empty, and gets all of it at once.
+    pub fn take_old(&mut self, from: Coming, thing: ThingId) -> Result<()> {
+        let (Some(new), Some(it)) = (key(&self.db, thing.0)?, self.thing(thing)?) else { return missing() };
+        let ours = "DELETE FROM clearing WHERE key = ? AND until = ?";
+        if self.db.execute(ours, [from.0, crate::COMES])? == 0 {
+            return missing();
+        }
+        self.db.execute("DELETE FROM words WHERE rowid = ?", [new * PLACES])?;
+        self.db.execute("DELETE FROM rows WHERE key = ?", [from.0])?;
+        self.db.execute("UPDATE rows SET key = ? WHERE key = ?", [from.0, new])?;
+        index(&self.db, from.0 * PLACES, &it.name)
+    }
+
+    /// Nobody takes it any more. True when there is something to clear away.
+    pub fn leave_old(&mut self, from: Coming) -> Result<bool> {
+        let sql = "UPDATE clearing SET until = 0 WHERE key = ? AND until = ?";
+        Ok(self.db.execute(sql, [from.0, crate::COMES])? > 0)
+    }
+
+    fn keep_item(&self, item: &Item) -> Result<()> {
+        let Some(thing) = key(&self.db, item.thing.0)? else { return missing() };
+        self.save(thing * PLACES + item.n as i64, item)
+    }
+
+    fn save(&self, key: i64, item: &Item) -> Result<()> {
+        save_at(&self.db, key, item)?;
         match &item.body {
             Body::Said(said) => index(&self.db, key, nova_model::own_words(&said.text))?,
             Body::Words { text, done: true } => index(&self.db, key, text)?,
             _ => {}
         }
-        self.news.items.retain(|i| i.id != item.id);
-        self.news.items.push(item);
         Ok(())
     }
 
@@ -337,6 +404,16 @@ impl Write<'_> {
         let sql = "SELECT json FROM items WHERE key > ? AND key < ? ORDER BY key DESC LIMIT ?";
         let before = before.min(PLACES as u64) as i64;
         self.items(sql, [key * PLACES + after as i64, key * PLACES + before, i64::from(count)])
+    }
+
+    /// The newest of those between two places that begin as this one is written in the file, say `ask`, newest first.
+    pub fn newest_of(&self, thing: ThingId, (after, before): (u64, u64), body: &str, count: u32) -> Result<Vec<Item>> {
+        let Some(key) = key(&self.db, thing.0)? else { return Ok(vec![]) };
+        // What somebody says there has other quotes.
+        let sql = "SELECT json FROM items WHERE key > ? AND key < ? AND instr(json, ?) ORDER BY key DESC LIMIT ?";
+        let before = before.min(PLACES as u64) as i64;
+        let from = key * PLACES;
+        self.items(sql, params![from + after as i64, from + before, format!("\"body\":{{\"{body}\":"), count])
     }
 
     /// Those that changed after this change, wherever they stand, newest first.
@@ -470,7 +547,10 @@ pub(crate) fn key(db: &Connection, id: Uuid) -> Result<Option<i64>> {
 
 pub(crate) fn save(db: &Connection, item: &Item) -> Result<i64> {
     let Some(thing) = key(db, item.thing.0)? else { return missing() };
-    let key = thing * PLACES + item.n as i64;
+    save_at(db, thing * PLACES + item.n as i64, item)
+}
+
+fn save_at(db: &Connection, key: i64, item: &Item) -> Result<i64> {
     if matches!(&item.body, Body::Said(said) if said.by == nova_model::Who::Me) {
         db.prepare_cached("INSERT OR IGNORE INTO message_revs SELECT key, sent_rev FROM message_sends WHERE key = ?")?
             .execute([key])?;

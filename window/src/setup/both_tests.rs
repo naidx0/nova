@@ -16,6 +16,7 @@ use super::both::{Behind, FILE, PRESSED, both, offer, tells};
 use super::engine::Runs;
 use super::place::tests::here_for_a_test;
 use super::{Line, Look, Said};
+use crate::float::Ask;
 use crate::nova::HERE;
 use crate::tests::Screen;
 
@@ -138,7 +139,7 @@ impl Other {
 fn settings(s: &mut Screen) {
     super::both::shown(&s.window.nova);
     s.window.ui.set_viewport(1100.0, 900.0, 2.0);
-    s.press("#settings");
+    s.sheet("computers");
     s.until("the settings", |s| !s.all("#nova-news").is_empty());
 }
 
@@ -352,17 +353,42 @@ fn this_computer_does_not_go_while_something_is_open_over_the_talk() {
     mini.hears();
     mini.says(HowNew::Newest);
     s.until("that the other one is done", |_| both().others_rest());
+    s.press("#list-connected");
     rests(&mut s, 60_000);
-    assert!(!went(&s), "the settings are open");
-    assert_eq!(s.each(".update-last"), ["This computerGoes last"]);
-    // The same with what one looks for, and with a question.
+    assert!(!went(&s), "another page of the settings is open, and somebody may be filling something in");
+    s.press("#list-general");
+    s.window.nova.yes_or_no(Ask { title: "Shop".into(), yes: "Connect", ..Ask::default() });
+    rests(&mut s, 60_000);
+    assert!(!went(&s), "a question is open over the page");
+    s.key(Key::Escape, Modifiers::default());
     s.press("#settings-close");
     s.press("#find");
     rests(&mut s, 60_000);
     assert!(!went(&s), "the search is open");
+    assert_eq!(kept(&s).unwrap()["this"], true, "it still goes last");
     s.key(Key::Escape, Modifiers::default());
     rests(&mut s, 60_000);
     s.until("that this one goes", went);
+}
+
+/// Whoever pressed and stays there to watch wants it to go.
+#[test]
+fn this_computer_goes_while_the_page_with_the_press_is_open() {
+    let mut s = Screen::new();
+    here_for_a_test(&s);
+    settings(&mut s);
+    let mut mini = Other::there(&mut s, 1, "Mac mini", "0.0.1");
+    s.window.nova.my::<Said>().line = Line::Ready(NEXT);
+    s.run(48.0);
+    presses(&mut s, "#update-all");
+    mini.hears();
+    mini.says(HowNew::Newest);
+    s.until("that the other one is done", |_| both().others_rest());
+    assert!(!went(&s), "the press was a moment ago");
+    assert_eq!(s.each(".update-last"), ["This computerGoes last"]);
+    rests(&mut s, 60_000);
+    s.until("that this one goes", went);
+    assert_eq!(kept(&s), None);
 }
 
 #[test]

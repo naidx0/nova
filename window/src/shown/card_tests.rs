@@ -674,6 +674,40 @@ fn a_card_whose_answer_is_taken_back_comes_into_sight_as_a_whole() {
     }
 }
 
+/// Its engine can be quicker than the next picture, and then its row is drawn for the first time with a card that asks already.
+/// It comes into sight all the same, and is written in at once.
+#[test]
+fn a_card_that_asks_again_before_it_is_drawn_comes_into_sight_as_well() {
+    let mut s = Screen::with(|folder| std::fs::write(folder.join("cannot-steer"), "").unwrap());
+    let (card, more) = (EASTER.replace('\n', "\\n"), "More.\\n\\n".repeat(90));
+    s.say(&format!("say {more}{card}\nhold\nsay {more}The end.\nhold later"));
+    s.until("it asks and works", |s| !s.all(SEND).is_empty());
+    s.run(300.0);
+    hit(&mut s, ".ask-body.is-open .ask-one", 1);
+    s.press(SEND);
+    s.until("it waits over the box", |s| !s.all(".waits-line").is_empty());
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("it wrote on", |s| s.each(".answer").iter().any(|it| it.ends_with("The end.")));
+    s.run(600.0);
+    assert!(s.all(".ask-card").is_empty(), "it is far away");
+    let of = thing(&s);
+    let (item, text) = s.window.nova.desk.said_waiting(of).first().map(|it| (it.item, it.text.to_owned())).unwrap();
+    s.window.nova.act(|d| d.remove(of, item));
+    s.until("its engine knows it", |s| {
+        s.all(".waits-line").is_empty() && s.window.nova.desk.said_waiting(of).is_empty()
+    });
+    assert!(super::card::comes_back(&mut s.window.nova, of, item, (&text, &[]), true));
+    s.until("it asks again", |s| !s.all(SEND).is_empty());
+    s.run(800.0);
+    let ([_, y, _, high], [_, top, ..]) = (s.rect(s.one(".ask-card")), s.rect(s.one(".talk-scroll")));
+    let end = s.rect(s.one(".dock"))[1];
+    assert!(y >= top && y + high <= end, "{y} and {high} high, between {top} and {end}");
+    assert!(
+        s.window.ui.focused().is_some_and(|it| s.window.ui.closest(it, ".ask-card").is_some()),
+        "one goes on in it"
+    );
+}
+
 /// Its agent asks the very same again while the answer still waits. That is one question: neither card asks it again, and taken
 /// back the answer is in both. The first one stood there open, as if nothing had been said, and the answer was in the other.
 #[test]
@@ -1056,6 +1090,18 @@ fn something_else_is_an_answer_too() {
     assert!(says.contains("How do they get them? | A courier, in the evening | changed"), "{says}");
 }
 
+/// A little more than one is no thousand, also where there could be more than a thousand.
+#[test]
+fn a_number_with_three_digits_behind_its_point_is_taken_as_it_is() {
+    let mut s = asked("```ask\nFlour, in kg | 0 to 5000 by 0.125, *2.5\nWhich one? | *Rye, Wheat\n```\n");
+    let field = s.one(".ask-number");
+    s.window.ui.focus(field);
+    s.frame();
+    s.instead("1.125");
+    let says = said(&mut s, SEND);
+    assert!(says.contains("Flour, in kg | 1.125 | changed"), "{says}");
+}
+
 /// By hand and by key it goes in steps and not past its ends, and a number that is typed is taken as it is.
 #[test]
 fn a_number_is_pulled_stepped_or_typed() {
@@ -1077,6 +1123,10 @@ fn a_number_is_pulled_stepped_or_typed() {
     s.pulls((knob, y + h / 2.0), (x + w + 80.0, y + h / 2.0));
     s.run(200.0);
     assert_eq!(is(&s), "130", "it ends where it ends");
+    let (x, y, pointer) = (x + w / 2.0, y + h / 2.0, stencil_ui::Pointer::default());
+    s.does(InputEvent::PointerMove { x, y, pointer, mods: PLAIN });
+    s.run(48.0);
+    assert_eq!(is(&s), "130", "let go it stays, wherever the pointer goes then");
     s.instead("7000");
     s.key(Key::Enter, PLAIN);
     s.run(200.0);
@@ -1616,18 +1666,18 @@ fn pictures_of_the_card() {
 
 /// The window at work, picture by picture. Beside them stands where the hand was and which key went down, for whoever makes a
 /// film of them.
-struct Film {
-    s: Screen,
-    folder: std::path::PathBuf,
-    hand: (f32, f32),
-    down: bool,
-    key: &'static str,
-    out: String,
+pub struct Film {
+    pub s: Screen,
+    pub folder: std::path::PathBuf,
+    pub hand: (f32, f32),
+    pub down: bool,
+    pub key: &'static str,
+    pub out: String,
 }
 
 impl Film {
     /// 60 in a second, so many of them.
-    fn runs(&mut self, pictures: usize) {
+    pub fn runs(&mut self, pictures: usize) {
         for _ in 0..pictures {
             let (n, (x, y)) = (self.out.lines().count(), self.hand);
             self.s.pictures.invalidate();
@@ -1637,7 +1687,7 @@ impl Film {
         }
     }
 
-    fn moves(&mut self, to: (f32, f32), pictures: usize) {
+    pub fn moves(&mut self, to: (f32, f32), pictures: usize) {
         let from = self.hand;
         for n in 1..=pictures {
             let far = n as f32 / pictures as f32;
@@ -1649,7 +1699,7 @@ impl Film {
         }
     }
 
-    fn hold(&mut self, down: bool) {
+    pub fn hold(&mut self, down: bool) {
         let ((x, y), button, pointer, mods) =
             (self.hand, PointerButton::Primary, stencil_ui::Pointer::default(), PLAIN);
         self.down = down;
@@ -1661,7 +1711,7 @@ impl Film {
     }
 
     /// The hand goes there and presses, and then one looks at it for a while.
-    fn presses(&mut self, what: &str, nth: usize, rests: usize) {
+    pub fn presses(&mut self, what: &str, nth: usize, rests: usize) {
         let node = self.s.all(what)[nth];
         let to = self.s.middle(node);
         self.moves(to, 26);
@@ -1671,7 +1721,7 @@ impl Film {
         self.runs(rests);
     }
 
-    fn keys(&mut self, key: Key, name: &'static str, rests: usize) {
+    pub fn keys(&mut self, key: Key, name: &'static str, rests: usize) {
         self.key = name;
         self.s.key(key, PLAIN);
         self.runs(16);
@@ -1680,16 +1730,8 @@ impl Film {
     }
 }
 
-/// `NOVA_PICTURES=<folder>`: one asks for something, the answer comes with a card in it, that is answered by hand and by key,
-/// and sent. Then the same put away. All of it with the real engine.
-#[test]
-#[ignore = "pictures to look at"]
-fn film_of_the_card() {
-    let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) else { return };
-    let wants = "Make a page where people can order our Easter boxes.";
-    let says = format!(
-        "I looked at last year's orders and at the price sheet. Five things only you can say, so I filled in what I would take.\n\n{EASTER}"
-    );
+/// The pretend agent writes this as a real one does, a few letters at a time.
+pub fn written(says: &str) -> String {
     // A step loses the spaces at its ends, so it is not parted there.
     let mut bits = vec![String::new()];
     for letter in says.chars() {
@@ -1703,10 +1745,22 @@ fn film_of_the_card() {
     let step = |(n, it): (usize, &String)| {
         format!("{} {}\nsleep 90", if n == 0 { "say" } else { "more" }, it.replace('\n', "\\n"))
     };
-    let steps: Vec<_> = bits.iter().enumerate().map(step).collect();
+    bits.iter().enumerate().map(step).collect::<Vec<_>>().join("\n")
+}
+
+/// `NOVA_PICTURES=<folder>`: one asks for something, the answer comes with a card in it, that is answered by hand and by key,
+/// and sent. Then the same put away. All of it with the real engine.
+#[test]
+#[ignore = "pictures to look at"]
+fn film_of_the_card() {
+    let Some(folder) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) else { return };
+    let wants = "Make a page where people can order our Easter boxes.";
+    let says = format!(
+        "I looked at last year's orders and at the price sheet. Five things only you can say, so I filled in what I would take.\n\n{EASTER}"
+    );
     let back = "Before I begin\nWhich boxes? | Small, Family, Office | changed\nOrder until | 2027-03-18 | changed\nHow many at most? | 95 | changed\nHow do they get them? | By post | changed\nA picture for the top | | left open";
     let plays = serde_json::json!({
-        wants: steps.join("\n"),
+        wants: written(&says),
         back: "sleep 900\nsay Good, I begin with the page. The first one is there in ten minutes.",
         AWAY: "sleep 900\nsay I go on with Small and Family until 20 March, 120 at most.",
     });

@@ -18,14 +18,14 @@ pub mod under;
 
 use nova_model::ThingId;
 use std::{collections::HashMap, sync::Arc};
-use stencil_ui::{Document, NodeId, color::Rgba, ui};
+use stencil_ui::{Document, ExitTransition, NodeId, color::Rgba, ui};
 
 use crate::clock;
 use crate::marks;
 use crate::nova::Nova;
 use crate::start::Icon;
 pub use cells::Cells;
-use cells::Ring;
+use cells::{Line, Ring};
 pub use face::{Face, Form, Mood};
 #[cfg(test)]
 pub use gleam::Gleam;
@@ -40,12 +40,12 @@ const LATE: f64 = 0.1;
 /// Longer than anybody waits.
 const LONG: f64 = 3600.0;
 
-/// An agent is at work, where it is one of many: in a list, and in its tab.
-pub fn work(doc: &mut Document, at: NodeId, does: Shape) -> NodeId {
-    cells(doc, at, does, 15)
+/// Nova reads something for the person.
+pub fn reads(doc: &mut Document, at: NodeId) -> NodeId {
+    cells(doc, at, Shape::Read, 15)
 }
 
-/// The same where many of them stand beside each other, and the words of each have the light.
+/// Cells that stand still, where the words beside them have the light.
 pub fn still(doc: &mut Document, at: NodeId) -> NodeId {
     let node = cells(doc, at, Shape::Run, 12);
     if let Some(mut it) = doc.painted_mut::<Cells>(node) {
@@ -137,6 +137,7 @@ pub fn at_work(doc: &Document) -> bool {
     let works = |it: NodeId| {
         doc.painted::<Dots>(it).is_some()
             || doc.painted::<Ring>(it).is_some_and(|it| !it.still)
+            || doc.painted::<Line>(it).is_some()
             || doc.painted::<Cells>(it).is_some_and(|it| !it.still)
             || doc.painted::<Face>(it).is_some_and(|it| it.at_work())
             || doc.painted::<gleam::Gleam>(it).is_some_and(|it| it.at_work())
@@ -144,11 +145,46 @@ pub fn at_work(doc: &Document) -> bool {
     doc.query_all(".glyph, .gleam").into_iter().flatten().any(works)
 }
 
-/// A session at work, before its time in the list. `still`: it only waits for something that it began.
+/// A session at work, wherever it is one of many: in a list, in its tab, in a plan. `still`: it only waits for something that it
+/// began.
 pub fn ring(doc: &mut Document, at: NodeId, still: bool) -> NodeId {
     let node = ui!(retain doc, at => <i class="glyph" style="width: 14px; height: 14px" aria-hidden="true"></i>);
-    if doc.painted::<Ring>(node).is_none_or(|it| it.still != still) {
-        doc.set_painted(node, Ring { still, ink: Rgba::BLACK });
+    let was = doc.painted::<Ring>(node).map(|it| it.still);
+    if was != Some(still) {
+        // Where its place was there before it, it comes out of the dot that stood there.
+        let came = doc.parent(at).filter(|it| was.is_none() && stood(doc, *it)).map(|_| doc.now);
+        doc.set_painted(node, Ring { still, ink: Rgba::BLACK, came });
+    }
+    lent::offers(doc, node);
+    node
+}
+
+/// Whether a picture had this already.
+fn stood(doc: &Document, it: NodeId) -> bool {
+    doc.rect_now(it).raw().w > 0.0
+}
+
+/// How the ring leaves a place in which another sign comes: it goes out there, over what comes.
+pub const GIVES: ExitTransition = ExitTransition::class("gives");
+
+/// How it stood when it was drawn last, and whether it turned from work to that.
+struct Was(&'static str, bool);
+
+/// It ended while one looks: its ring gives way to the sign. Nobody sees that of one that comes with it.
+pub fn turns(doc: &mut Document, node: NodeId, light: &'static str) {
+    let turned = doc.take_state::<Was>(node).is_some_and(|Was(was, turned)| {
+        if was == light { turned } else { was == "busy" && !light.starts_with("read") }
+    });
+    doc.toggle_class(node, "turned", turned);
+    doc.set_state(node, Was(light, turned));
+}
+
+/// Over the box of a talk while its agent is at work, whatever it does. The words beside it say that.
+pub fn line(doc: &mut Document, at: NodeId) -> NodeId {
+    let node = ui!(retain doc, at => <i class="glyph" style="width: 16px; height: 16px" aria-hidden="true"></i>);
+    if doc.painted::<Line>(node).is_none() {
+        let came = doc.closest(at, ".box-above").filter(|it| stood(doc, *it)).map(|_| doc.now);
+        doc.set_painted(node, Line { ink: Rgba::BLACK, came });
     }
     lent::offers(doc, node);
     node
@@ -165,7 +201,7 @@ pub fn writes(doc: &mut Document, at: NodeId) -> NodeId {
     node
 }
 
-/// What happens now, before the words that say it in a talk.
+/// What happens now, before the words that say it, in a talk.
 pub fn now(doc: &mut Document, at: NodeId, does: Shape) -> NodeId {
     cells(doc, at, does, 16)
 }

@@ -384,7 +384,7 @@ const OVER: &str = "Line over the box";
 fn measured(s: &mut Screen) -> Vec<(String, [Option<f32>; 4])> {
     let ([column, right], all) = lines(s);
     // What it says at the end of a line ends where the words do. Prose ends where its last word does.
-    let prose = ["Words", "Thought", "Line", "Answered", "Under it", "Message of"];
+    let prose = ["Words", "Thought", "Line", "Answered", "Under it", "Message of", "All work"];
     let ends = |it: &Line| {
         let far = it.ink[2] - right;
         let is_prose = prose.iter().any(|of| it.what.starts_with(of));
@@ -558,6 +558,9 @@ fn the_line_over_the_box_stands_a_step_from_the_talk_and_from_the_box() {
             let over = s.rect(s.one(".box"))[1];
             let far = [line[1] - row[3], over - line[3]];
             assert!(far.iter().all(|it| (it - 12.0).abs() <= 1.0), "{wide}, words {words}: {far:?}");
+            let paper = s.rect(s.one(".box"));
+            let ends = paper[0] + paper[2] - 12.0 - line[2];
+            assert!(ends.abs() <= 1.0, "{wide}: the line ends {ends} before the words may end");
         }
     }
 }

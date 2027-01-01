@@ -572,10 +572,10 @@ fn storm(seed: u64) {
     }
 }
 
-/// A thought that is longer than its page goes to its six lines, and all of them are seen. They went out over the upper edge, and
-/// the page was empty until so much had come under them.
+/// A step takes the place of a thought that was longer than its page (99, #743), and the page is never empty for it: the line of
+/// that step is in sight in each picture, and what was said before comes back over it.
 #[test]
-fn a_thought_longer_than_the_page_shows_how_it_begins() {
+fn a_step_after_a_thought_longer_than_the_page_leaves_no_empty_page() {
     let mut t = Told::new();
     for n in 0..12 {
         hears(&mut t, Body::Call(read(&format!("src/part-{n}.ts"))));
@@ -594,13 +594,14 @@ fn a_thought_longer_than_the_page_shows_how_it_begins() {
     assert!(begins < -300.0 && lower > 500.0, "longer than its page: from {begins} to {lower}");
     t.hears(id, n, Body::Thought { text, took: Some(9_000) }, 0);
     hears(&mut t, Body::Call(runs("npm test")));
-    let mut was = [begins, lower];
     for n in 0..90 {
         t.s.run(1000.0 / 60.0);
-        let now = place(&mut t);
-        assert!(now[1] > 132.0, "picture {n}: it ends at {} of its page", now[1]);
-        assert!(now[0] >= was[0] - 1.0 && now[1] <= was[1] + 1.0, "picture {n}, one movement: {was:?} to {now:?}");
-        was = now;
+        let (top, dock) = (t.s.rect(t.s.one(".talk-scroll"))[1], t.s.rect(t.s.one(".dock"))[1]);
+        let step = t.s.all(".told-now:not(.bye)").into_iter().last().unwrap_or_else(|| panic!("{n}: {}", t.s.text()));
+        let [_, y, _, high] = t.s.rect(step);
+        assert!(y >= top && y + high <= dock + 1.0, "picture {n}: the step is at {y} of {top} to {dock}");
     }
-    assert!(was[0] > 0.0 && was[0] < 40.0 && (was[1] - was[0] - 132.0).abs() < 1.0, "its six lines: {was:?}");
+    let said = t.s.all(".talk-rows .answer").into_iter().map(|it| t.s.rect(it)).collect::<Vec<_>>();
+    let top = t.s.rect(t.s.one(".talk-scroll"))[1];
+    assert!(said.iter().any(|it| it[1] >= top), "nothing of what was said is in sight: {said:?}");
 }

@@ -2,7 +2,12 @@
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
+pub use unix::ends as turns;
+#[cfg(unix)]
 pub use unix::{behind, goes_behind};
+
+#[cfg(not(unix))]
+pub fn turns() {}
 
 #[cfg(not(unix))]
 pub fn behind(_: u32) {}

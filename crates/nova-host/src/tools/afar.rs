@@ -60,9 +60,13 @@ const STOPPED: &str = "It was stopped before.";
 
 /// How long one is asked whether it is there.
 const ASK: Duration = Duration::from_secs(3);
+/// And so long the one that is wanted, as long as nobody knows whether it is away.
+const WANTED: Duration = Duration::from_secs(45);
 /// So long one that hangs up each time is asked again.
 const HANGS_UP: Duration = Duration::from_millis(1500);
 const DIAL: Duration = Duration::from_secs(10);
+/// After so many lines in a row on which not a word came the rows say so.
+const MUTE: usize = 3;
 /// Rest between two tries to reach one, the last again and again.
 const RESTS: [u64; 6] = [200, 500, 1_000, 2_000, 5_000, 15_000];
 /// Changes that come together go together.
@@ -106,6 +110,9 @@ struct Far {
     /// It was stopped while it worked there, and another one goes on. That computer is heard until it says that it ended.
     #[serde(default)]
     ends: bool,
+    /// That computer takes each call and says nothing, as an older Nova does. So it is awake, and nobody calls it away.
+    #[serde(default)]
+    mute: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -499,6 +506,8 @@ fn shows(w: &mut Write, thing: ThingId, far: &Far) -> Result<()> {
             ToDo::Act(act) => match *act {
                 Act::Say { .. } => goes |= !left.contains(&id),
                 Act::Settle { settled, at, .. } => row.pressed(settled, Thing::pressed_at(at, w.now)),
+                Act::Seen { .. } => row.read(true),
+                Act::Unseen { .. } => row.read(false),
                 _ => {}
             },
             _ => {}
@@ -514,6 +523,9 @@ fn shows(w: &mut Write, thing: ThingId, far: &Far) -> Result<()> {
             row.line = format!("On its way to {}", called(&far.on));
         }
         row.settled = false;
+    }
+    if far.mute && far.on.away.is_none() && row.busy() {
+        row.line = format!("{} says nothing of it. Its Nova may be older", called(&far.on));
     }
     // It goes on as it was allowed to before, and the person should know that.
     if old && far.on.away.is_some() {
@@ -1250,6 +1262,18 @@ pub(crate) async fn keep(host: Arc<Host>) {
     }
 }
 
+type Proof = Option<(Ms, nova_link::Later<'static, ()>)>;
+
+/// Once: since when it is away.
+async fn certain(gone: &mut Proof) -> Ms {
+    let Some((since, is)) = gone else { return std::future::pending().await };
+    is.await;
+    let since = *since;
+    // Until somebody gets there nothing more is to be said.
+    *gone = Some((since, Box::pin(std::future::pending())));
+    since
+}
+
 impl Host {
     /// Whether one of the computers that were taken away is paired again. Only ways that are new are asked, and each a few
     /// times, as one can be just about to wake.
@@ -1270,7 +1294,7 @@ impl Host {
         for route in &new {
             *asked.entry(route.clone()).or_default() += 1;
         }
-        for it in self.asks_them(peers, Look::default(), |it| new.contains(it)).await.unwrap_or_default() {
+        for it in self.asks_them(peers, Look::default(), ASK, |it| new.contains(it)).await.unwrap_or_default() {
             if it.there.is_ok() {
                 asked.insert(it.route, TRIES);
             }
@@ -1284,9 +1308,11 @@ impl Host {
 
     /// Keeps a line to that computer for as long as something is wanted from there.
     async fn line(self: Arc<Self>, to: HostId) -> HostId {
-        let mut tries = 0;
+        let (mut tries, mut mute) = (0, 0);
+        // Since when nobody got there, and what ends once it is certain that it is away.
+        let mut gone: Proof = None;
         loop {
-            match self.one_line(to).await {
+            match self.one_line(to, &mut gone).await {
                 Over::Done => return to,
                 Over::Lost => {
                     let _ = self.change(|w| {
@@ -1296,12 +1322,16 @@ impl Host {
                     });
                     return to;
                 }
-                Over::Broke(true) => tries = 0,
+                Over::Broke(true) => (tries, mute) = (0, 0),
+                Over::Broke(false) if gone.is_some() => mute = 0,
                 Over::Broke(false) => {
-                    let _ = self.write(Keep::Soon, |w| {
-                        let now = w.now;
-                        each(w, to, |it| it.on.away.is_none().then(|| it.on.away = Some(now)))
-                    });
+                    mute += 1;
+                    if mute == MUTE {
+                        let _ = self.write(Keep::Soon, |w| {
+                            let known = |it: &Far| it.mute && it.on.away.is_none();
+                            each(w, to, |it| (!known(it)).then(|| (it.mute, it.on.away) = (true, None)))
+                        });
+                    }
                 }
             }
             let until = Instant::now() + Duration::from_millis(RESTS[tries.min(RESTS.len() - 1)]);
@@ -1310,6 +1340,8 @@ impl Host {
                 // Rights that got narrower wait as the first that goes out, and the row says that they do.
                 let _ = self.write(Keep::Disk, |w| says_rights(w, to));
                 tokio::select! {
+                    biased;
+                    since = certain(&mut gone) => self.is_away(to, since),
                     () = tokio::time::sleep_until(until) => break,
                     () = news => sleep(SOON).await,
                 }
@@ -1318,11 +1350,43 @@ impl Host {
         }
     }
 
-    async fn one_line(self: &Arc<Self>, to: HostId) -> Over {
-        let Ok(known) = self.write(Keep::Soon, |w| w.kept::<Known>(HOSTS, to.0)) else { return Over::Broke(false) };
-        let (Some(known), Ok(peers)) = (known, self.paired().await) else { return Over::Broke(false) };
+    /// Every session that works there says so from now on.
+    fn is_away(self: &Arc<Self>, to: HostId, since: Ms) {
+        let _ = self.write(Keep::Soon, |w| each(w, to, |it| it.on.away.is_none().then(|| it.on.away = Some(since))));
+    }
+
+    /// Ends once it is certain that this one is away.
+    fn gone_from(self: Arc<Self>, to: HostId) -> nova_link::Later<'static, ()> {
+        Box::pin(async move {
+            loop {
+                let known = self.write(Keep::Soon, |w| w.kept::<Known>(HOSTS, to.0)).ok().flatten();
+                let route = known.map(|it| it.route);
+                let peers = self.paired().await.unwrap_or_default();
+                if let Some(peer) = peers.into_iter().find(|it| Some(tag(it)) == route) {
+                    return peer.road.gone().await;
+                }
+                sleep(SOON).await;
+            }
+        })
+    }
+
+    async fn one_line(self: &Arc<Self>, to: HostId, gone: &mut Proof) -> Over {
+        let not_there = |gone: &mut Proof| {
+            gone.get_or_insert_with(|| (now(), self.clone().gone_from(to)));
+            Over::Broke(false)
+        };
+        let Ok(known) = self.write(Keep::Soon, |w| w.kept::<Known>(HOSTS, to.0)) else { return not_there(gone) };
+        let (Some(known), Ok(peers)) = (known, self.paired().await) else { return not_there(gone) };
         let Some(peer) = peers.into_iter().find(|it| tag(it) == known.route) else { return Over::Lost };
-        let Ok(Ok(stream)) = timeout(DIAL, peer.road.dial()).await else { return Over::Broke(false) };
+        let mut dial = pin!(timeout(DIAL, peer.road.dial()));
+        let came = loop {
+            tokio::select! {
+                came = &mut dial => break came,
+                since = certain(gone) => self.is_away(to, since),
+            }
+        };
+        let Ok(Ok(stream)) = came else { return not_there(gone) };
+        *gone = None;
         let (mut ear, line, send) = nova_link::open(stream);
         let spoke = AtomicBool::new(false);
         let talk = self.talks((to, &known.route), &mut ear, &line, &spoke);
@@ -1374,7 +1438,7 @@ impl Host {
             let name = names(w, &self.me)?.remove(&to).unwrap_or_default();
             let on =
                 On { host: nova_model::Host { name, ..host.clone() }, nick: nick.clone(), away: None, lost: false };
-            each(w, to, |it| (it.on != on).then(|| it.on = on.clone()))?;
+            each(w, to, |it| (it.mute || it.on != on).then(|| (it.on, it.mute) = (on.clone(), false)))?;
             says_names(w, &self.me)
         })
         .ok()?;
@@ -1774,7 +1838,7 @@ impl Host {
         };
         let works = async {
             let (mut said, mut marked) = (HashSet::new(), HashSet::new());
-            let mut first = Some(anew);
+            let (mut first, mut done) = (Some(anew), None);
             loop {
                 let news = self.answers.notified();
                 if !active() {
@@ -1792,6 +1856,10 @@ impl Host {
                     line.room().await;
                     line.send(Out::words(&FromWorker::News(Box::new(part))).ok()?);
                 }
+                // Not before what it changed is on its way: until then the row of before would stand there again.
+                if let Some(it) = done.take() {
+                    line.send(Out::words(&it).ok()?);
+                }
                 if clears {
                     tokio::spawn(self.clone().clears_brought());
                 }
@@ -1802,7 +1870,7 @@ impl Host {
                             let id = it.id;
                             // What could not be kept is not answered either, so it comes again.
                             let outcome = self.does_for(&host, it).await.ok()?;
-                            line.send(Out::words(&FromWorker::Done { id, outcome }).ok()?);
+                            done = Some(FromWorker::Done { id, outcome });
                         }
                     },
                     () = news => sleep(SOON).await,
@@ -2393,6 +2461,7 @@ fn one_of(twins: &[HostId], id: HostId, name: &str) -> Result<()> {
 }
 
 const AWAY: &str = "away";
+const UNKNOWN: &str = "not reached yet";
 const OLDER: &str = "there, with an older Nova that takes no helpers yet";
 
 /// What another computer is asked about itself: whether it has this repository, how it stands, and whether a helper with
@@ -2427,14 +2496,32 @@ impl Host {
         let Ok(peers) = self.paired().await else {
             return refuse(NoCode::Failed, "Nova cannot look for your other computers now. Try again in a moment.");
         };
-        self.asks_them(peers, look, |_| true).await
+        self.asks_them(peers, look, ASK, |_| true).await
     }
 
-    /// `peers` are all that are paired. Of these only some are asked.
+    /// The one that is wanted did not answer yet, and nobody knows whether it is away: it gets the time that it needs. What
+    /// answers then must still be this one.
+    async fn waits_for(self: &Arc<Self>, it: Asked, is: HostId, look: Look) -> Result<Asked> {
+        if it.there.as_ref().err() != Some(&UNKNOWN) {
+            return Ok(it);
+        }
+        let Ok(peers) = self.paired().await else { return Ok(it) };
+        let again = self.asks_them(peers, look, WANTED, |route| route == it.route).await?;
+        match again.into_iter().next() {
+            Some(new) if new.twin || new.there.as_ref().is_ok_and(|there| there.host.id != is) => refuse(
+                NoCode::Invalid,
+                "Another computer answered in its place. Nothing was started. Look which there are.",
+            ),
+            new => Ok(new.unwrap_or(it)),
+        }
+    }
+
+    /// `peers` are all that are paired. Of these only some are asked, and at most for so long.
     async fn asks_them(
         self: &Arc<Self>,
         peers: Vec<Computer>,
         look: Look,
+        most: Duration,
         whom: impl Fn(&str) -> bool,
     ) -> Result<Vec<Asked>> {
         let routes: HashSet<String> = peers.iter().map(tag).collect();
@@ -2442,25 +2529,24 @@ impl Host {
         for peer in peers.into_iter().filter(|it| whom(&tag(it))) {
             let look = look.clone();
             all.spawn(async move {
-                let asks = async {
-                    let begun = Instant::now();
-                    for tries in 1.. {
+                let begun = Instant::now();
+                let asks = || async {
+                    loop {
                         let there = looks(&peer, look.clone()).await;
-                        // A line that breaks looks like one that hangs up, so only one that does it each time is an older
-                        // Nova.
-                        let enough = match there {
-                            Ok(_) => true,
-                            Err(OLDER) => begun.elapsed() > HANGS_UP,
-                            Err(_) => tries == 3,
-                        };
-                        if enough {
-                            return there;
+                        // A line that breaks looks like one that hangs up, so only one that does it each time is an older Nova.
+                        match there {
+                            Ok(_) => return Some(there),
+                            Err(OLDER) if begun.elapsed() > HANGS_UP => return Some(there),
+                            Err(OLDER) => sleep(Duration::from_millis(100)).await,
+                            Err(_) => return None,
                         }
-                        sleep(Duration::from_millis(100)).await;
                     }
-                    Err(AWAY)
                 };
-                let there = timeout(ASK, asks).await.unwrap_or(Err(AWAY));
+                let there = match nova_link::until_known(&*peer.road, ASK, most, asks).await {
+                    Ok(there) => there,
+                    Err(nova_link::Missed::Away) => Err(AWAY),
+                    Err(nova_link::Missed::Unknown) => Err(UNKNOWN),
+                };
                 Asked { route: tag(&peer), there, peer, twin: false }
             });
         }
@@ -2528,7 +2614,8 @@ impl Host {
     /// The computer that is meant, and how it is now. Nothing: it is this one.
     async fn elsewhere_by(self: &Arc<Self>, name: &str, repo: Option<Repo>) -> Result<Option<(Asked, There)>> {
         let before = self.write(Keep::Soon, |w| names(w, &self.me))?;
-        let asked = self.others(Look { repo, ..Look::default() }).await?;
+        let look = Look { repo, ..Look::default() };
+        let asked = self.others(look.clone()).await?;
         let (nick, known, names) =
             self.write(Keep::Soon, |w| Ok((self.nick(w)?, w.all_kept::<Known>(HOSTS)?, names(w, &self.me)?)))?;
         let name_of = |id: HostId| names.get(&id).cloned().unwrap_or_default();
@@ -2545,7 +2632,7 @@ impl Host {
             }
         }
         let mut listed: Vec<_> = all.iter().map(|it| name_of(it.0)).collect();
-        listed.extend(unheard.then(|| "one that is away and was never heard".into()));
+        listed.extend(unheard.then(|| "one that was never reached".into()));
         let is = |it: &str| plain(it).eq_ignore_ascii_case(name.trim());
         // A short name goes before a whole one, as the person sees only that.
         let by_nick = all.iter().any(|it| it.1.as_deref().is_some_and(is));
@@ -2575,23 +2662,24 @@ impl Host {
         if let Some((id, _, Some(_))) = &found {
             one_of(&twins, *id, &name_of(*id))?;
         }
-        let mut found = match found {
+        let found = match found {
             Some((_, _, None)) => return Ok(None),
-            Some((_, _, it)) => it,
+            Some((id, _, Some(it))) => Some((id, it)),
             None => None,
         };
-        let Some(it) = found.take() else {
+        let Some((id, it)) = found else {
             let (name, names) = (plain(name), listed.join(", "));
             let why = if unheard {
                 format!(
-                    "No computer {name} is known here. There are: {names}. It may be the one that is away: try again in a \
-                     moment. Nothing was started."
+                    "No computer {name} is known here. There are: {names}. It may be the one that was never \
+                     reached: try again in a moment. Nothing was started."
                 )
             } else {
                 format!("There is no computer {name} here. There are: {names}.")
             };
             return refuse(NoCode::Missing, why);
         };
+        let it = self.waits_for(it, id, look).await?;
         match it.there.clone() {
             Ok(there) => Ok(Some((it, there))),
             Err(OLDER) => refuse(
@@ -2600,6 +2688,15 @@ impl Host {
                     "Nova on {} is older and takes no helpers yet, or the line broke. Nothing was started. Try again, or the \
                      person updates it there.",
                     plain(name)
+                ),
+            ),
+            Err(UNKNOWN) => refuse(
+                NoCode::Failed,
+                format!(
+                    "{} could not be reached for {} seconds, and nobody knows whether it is away. Nothing was started. Try \
+                     again, or start it here.",
+                    plain(name),
+                    WANTED.as_secs()
                 ),
             ),
             Err(_) => refuse(
@@ -2730,6 +2827,9 @@ impl Host {
             }
             if me.room {
                 return refuse(NoCode::Forbidden, "A session in a shared room starts helpers only on this computer.");
+            }
+            if me.alone {
+                return refuse(NoCode::Forbidden, ONLY_HERE);
             }
             if *alone {
                 return refuse(NoCode::Invalid, "On another computer you start only helpers. Leave alone out.");
@@ -2960,7 +3060,8 @@ impl Host {
             it => it?,
         };
         let known = self.write(Keep::Soon, |w| w.kept::<Known>(HOSTS, on.host.0))?;
-        let asked = self.others(Look { repo: repo.clone(), ..Look::default() }).await?;
+        let look = Look { repo: repo.clone(), ..Look::default() };
+        let asked = self.others(look.clone()).await?;
         let route = known.map(|it| it.route);
         let is_twin = |it: &Asked| it.twin && it.there.as_ref().is_ok_and(|it| it.host.id == on.host);
         let twins: Vec<_> = asked.iter().filter(|it| is_twin(it)).map(|_| on.host).collect();
@@ -2968,6 +3069,7 @@ impl Host {
         let Some(it) = asked.into_iter().find(|it| Some(&it.route) == route.as_ref()) else {
             return refuse(NoCode::Missing, format!("{name} is not paired with this computer any more."));
         };
+        let it = self.waits_for(it, on.host, look).await?;
         let there = match it.there {
             Ok(it) => it,
             Err(why) => return refuse(NoCode::Failed, format!("{name} is {why}.")),
@@ -3082,7 +3184,7 @@ impl Host {
                 (Err(_), None) => continue,
             };
             let why = match (&it.there, &repo) {
-                (Err(AWAY), _) => Some("away".into()),
+                (Err(why @ (AWAY | UNKNOWN)), _) => Some((*why).into()),
                 (Err(_), _) => Some("needs a newer Nova".into()),
                 (Ok(_), _) if !needs => None,
                 (Ok(_), None) => has_folder.then(|| "its project is no git repository".into()),
@@ -3193,8 +3295,14 @@ pub struct Begin {
     pub copy: bool,
 }
 
+/// Nobody sits at a run of a routine, and only the engine that runs it knows that.
+pub const ONLY_HERE: &str = "Helpers of a routine work only on the computer where it runs.";
+
 /// It stands here from now on, and that computer hears of it.
 pub fn begins_there(w: &mut Write, home: &Home, it: Begin) -> Result<()> {
+    if routines::alone(w, home.me.id)? {
+        return refuse(NoCode::Forbidden, ONLY_HERE);
+    }
     stands_there(w, home, &it)?;
     wants_start(w, home, it)
 }
@@ -3220,6 +3328,7 @@ fn stands_there(w: &mut Write, home: &Home, it: &Begin) -> Result<()> {
         unknown: false,
         same: None,
         ends: false,
+        mute: false,
     };
     w.keep(FAR, it.new.0, Some(&far))?;
     w.put_thing(there)?;

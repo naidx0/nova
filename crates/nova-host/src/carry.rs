@@ -8,7 +8,7 @@
 use crate::{
     Host,
     memory::secret,
-    servers::across::{AWAY, Pipe},
+    servers::across::{AWAY, OPENS, Pipe, UNKNOWN},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use nova_link::{Computer, Ear, Line, Out};
@@ -37,6 +37,8 @@ const LOOKS: Duration = Duration::from_secs(20);
 const FETCHES: Duration = Duration::from_secs(120);
 /// Far more than anybody has.
 const MOST: usize = 4096;
+/// What was ticked can come later all the same: it was there, as the list says.
+const LATER: [&str; 3] = [AWAY, UNKNOWN, SILENT];
 /// What the window said that is here: extensions and settings.
 const HAS: &str = "carries";
 
@@ -136,7 +138,7 @@ impl Host {
         match ask {
             AskCarry::Has(all) => self.windows_say(all).map(|()| GotCarry::Has),
             AskCarry::From { road } => {
-                let mut pipe = Pipe::open(self.peer(&road).await?).await?;
+                let mut pipe = Pipe::opens(&self.peer(&road).await?).await?;
                 let (_, all) = lists(&mut pipe).await?;
                 let host = self.clone();
                 let looks = move || all.into_iter().map(|it| host.beside(it)).collect::<Came<Vec<_>>>();
@@ -149,8 +151,8 @@ impl Host {
         }
     }
 
-    async fn peer(&self, road: &str) -> Came<Computer> {
-        let all = timeout(LOOKS, self.computers()).await.map_err(|_| failed(AWAY))??;
+    pub(crate) async fn peer(&self, road: &str) -> Came<Computer> {
+        let all = timeout(LOOKS, self.computers()).await.map_err(|_| failed(OPENS))??;
         all.into_iter().find(|it| it.id == road).ok_or_else(|| no(NoCode::Missing, NOT_PAIRED))
     }
 
@@ -183,14 +185,14 @@ impl Host {
     async fn brings_over(self: &Arc<Self>, road: &str, ticked: Vec<Ticked>) -> Came<Vec<Arrived>> {
         let peer = self.peer(road).await?;
         let looks = async {
-            let mut pipe = Pipe::open(peer).await?;
+            let mut pipe = Pipe::opens(&peer).await?;
             let (computer, all) = lists(&mut pipe).await?;
             Came::Ok((pipe, computer, all))
         };
         let waits = |it: Ticked| Arrived { kind: it.kind, key: it.key, id: None, why: Some(AWAY.into()), waits: true };
         let mut ticked = ticked.into_iter().take(MOST);
         let (mut pipe, computer, all) = match looks.await {
-            Err(no) if no.words == AWAY => return Ok(ticked.map(waits).collect()),
+            Err(no) if LATER.contains(&&*no.words) => return Ok(ticked.map(waits).collect()),
             it => it?,
         };
         let mut came = vec![];
@@ -200,7 +202,7 @@ impl Host {
                 Some(it) => self.lands(&mut pipe, it.clone(), &one).await,
                 None => Err(failed(format!("It changed on {computer} since you looked"))),
             };
-            if went.as_ref().is_err_and(|no| no.words == AWAY) {
+            if went.as_ref().is_err_and(|no| LATER.contains(&&*no.words)) {
                 came.extend(std::iter::once(one).chain(ticked).map(waits));
                 break;
             }
@@ -224,8 +226,8 @@ impl Host {
             return self.lands_service(&it).await.map(Some);
         }
         let what = Carry::CarryFiles(one.clone());
-        let asks = pipe.asks::<FromCarry>(&what, AWAY);
-        let FromCarry::Files(files) = timeout(FETCHES, asks).await.map_err(|_| failed(AWAY))?? else {
+        let asks = pipe.asks::<FromCarry>(&what, SILENT);
+        let FromCarry::Files(files) = timeout(FETCHES, asks).await.map_err(|_| failed(SILENT))?? else {
             return Err(failed(ANOTHER));
         };
         let host = self.clone();
@@ -277,7 +279,7 @@ impl Host {
 /// Of the other computer, and its name. What it says is looked at as anything else from outside.
 async fn lists(pipe: &mut Pipe) -> Came<(String, Vec<Carried>)> {
     let asks = pipe.asks::<FromCarry>(&Carry::CarryList, SILENT);
-    match timeout(LOOKS, asks).await.map_err(|_| failed(AWAY))?? {
+    match timeout(LOOKS, asks).await.map_err(|_| failed(SILENT))?? {
         FromCarry::List { computer, all } => Ok((computer, all.into_iter().take(MOST).map(clean).collect())),
         FromCarry::Files(_) => Err(failed(ANOTHER)),
     }

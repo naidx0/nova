@@ -495,6 +495,16 @@ async fn it_stays_for_a_window_of_its_own_version_and_for_a_program_that_is_not_
     assert_eq!((w.starts.len(), w.byes), (1, byes));
 }
 
+/// Ends with the test, also when that is red: one that is left behind holds the whole machine of the tests.
+struct Ends(std::process::Child);
+
+impl Drop for Ends {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// So it is with an app that is laid over the old one while its engine runs.
 #[tokio::test]
 async fn it_goes_for_a_newer_program_in_its_own_place() {
@@ -502,7 +512,7 @@ async fn it_goes_for_a_newer_program_in_its_own_place() {
     let own = Path::new(env!("CARGO_BIN_EXE_nova-host"));
     let place = apart.path().join(own.file_name().unwrap());
     std::fs::copy(own, &place).unwrap();
-    let mut host = std::process::Command::new(&place).arg(folder.path()).arg("--pretend").spawn().unwrap();
+    let mut host = Ends(std::process::Command::new(&place).arg(folder.path()).arg("--pretend").spawn().unwrap());
     let mut window = Window::open(folder.path());
     window.thread().await;
     let mut asks = Asks::of(folder.path(), &place).await;
@@ -519,9 +529,9 @@ async fn it_goes_for_a_newer_program_in_its_own_place() {
         said = asks.hears().await;
     }
     if said == Stays::Same {
-        host.kill().unwrap();
+        host.0.kill().unwrap();
     }
-    assert_eq!((said, host.wait().unwrap().success()), (Stays::Leaves, true));
+    assert_eq!((said, host.0.wait().unwrap().success()), (Stays::Leaves, true));
 }
 
 /// Whatever moment it is killed at while it leaves, each message is told once and nobody misses a word.
@@ -531,26 +541,30 @@ async fn killed_while_it_leaves_nothing_is_lost() {
     let mut whole = 0;
     for round in 0..25u32 {
         let words = format!("say round {round}");
+        let ends = w.ends(thing).len();
         w.say(thing, &words).await;
         // Sometimes the turn still runs, sometimes it has just ended.
         if round % 2 == 0 {
-            w.ended(thing, round as usize + 1).await;
+            w.ended(thing, ends + 1).await;
         }
         let _asks = Asks::other(folder.path()).await;
         sleep(Duration::from_millis(u64::from(round * 7 % 60))).await;
         let starts = w.starts.len();
         host.kill_and_start();
         w.until("the engine again", |w| w.starts.len() > starts).await;
-        w.until("the end of the round", |w| w.ends(thing).len() == round as usize + 1 && !w.busy(thing)).await;
+        // What was cut off goes on by itself, once, and then it is through.
+        w.until("the end of the round", |w| w.ends(thing).len() > ends && !w.busy(thing)).await;
         let line = format!("say {words}");
         assert!(told(folder.path()).iter().filter(|l| **l == line).count() <= 1, "{round}: told twice");
         let sent = w.all(thing).filter_map(|i| w.sent_of(i)).last();
-        // Whole, or it says that it is not.
-        if w.ends(thing).last() == Some(&Why::Done) {
-            assert_eq!((sent, w.words(thing).last()), (Some(Sent::Taken), Some(&&*format!("round {round}"))));
+        // Whole at once, or gone on with.
+        assert_eq!((sent, w.ends(thing).last()), (Some(Sent::Taken), Some(&Why::Done)));
+        if w.ends(thing).len() == ends + 1 {
+            assert_eq!(w.words(thing).last(), Some(&&*format!("round {round}")));
             whole += 1;
         } else {
-            assert_eq!(w.ends(thing).last(), Some(&Why::CutOff));
+            assert_eq!(w.ends(thing)[ends..], [Why::CutOff, Why::Done]);
+            assert_eq!(w.words(thing).last(), Some(&"I went on"));
         }
         w.assert_closed(thing);
     }

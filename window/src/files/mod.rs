@@ -4,7 +4,7 @@
 
 mod beside;
 #[cfg(test)]
-mod beside_tests;
+pub mod beside_tests;
 mod card;
 mod draws;
 pub mod far;
@@ -14,7 +14,7 @@ mod picture;
 pub mod read;
 mod rows;
 mod shots;
-mod small;
+pub(crate) mod small;
 mod solid;
 #[cfg(test)]
 pub mod tests;
@@ -44,7 +44,7 @@ use crate::start::Icon;
 use crate::{pages, panes};
 use read::{Reader, Reading, Stamps};
 
-pub use card::{card, changed, looks, row_height, sized, small_in};
+pub use card::{arrived, card, changed, has_small, is_due, lets_go, looks, row_height, sized, small_in, words_in};
 pub use picture::{Near, Stage};
 pub use read::{Drawn, Got, Seen, Tiny};
 #[cfg(test)]
@@ -90,6 +90,8 @@ pub struct Files {
     /// The small pictures on cards, and which were asked for, each with its address.
     small: Lately<String, Got, { card::KEPT }, { card::WEIGH }>,
     asked: RefCell<HashMap<String, String>>,
+    /// So many came for the Library.
+    arrived: u64,
     draws: draws::Draws,
     blender: Blender,
     far: far::Far,

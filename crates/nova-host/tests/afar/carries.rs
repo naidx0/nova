@@ -326,6 +326,28 @@ async fn what_did_not_come_before_the_other_one_went_away_waits_for_it() {
     assert!(home.join("tart/more.md").exists());
 }
 
+/// Nobody knows whether that computer is away, as when it wakes just now. It is asked until it answers, and then what one
+/// looked for and what was ticked come at once.
+#[tokio::test]
+async fn what_one_wants_comes_although_the_line_there_only_broke() {
+    let (it, mut near, _far) = Two::new().await;
+    skill(it.folders[1].path(), "bread", "Bake it");
+    it.wire.unsure.store(true, SeqCst);
+    let breaks = || {
+        it.wire.cut();
+        let wire = it.wire.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            wire.mend();
+        });
+    };
+    breaks();
+    let all = looks(&mut near).await;
+    breaks();
+    let came = brings(&mut near, ticks(&all)).await;
+    assert_eq!(came.iter().map(|it| (&*it.key, &it.why, it.waits)).collect::<Vec<_>>(), [("bread", &None, false)]);
+}
+
 /// A key in what a program is started with: one sees that there is something, and it stays there.
 #[tokio::test]
 async fn a_command_with_a_key_in_it_is_said_without_the_key() {
@@ -453,6 +475,19 @@ async fn a_guest_and_a_computer_that_is_no_longer_paired_get_nothing() {
     let mut phone = Seat::at(Box::new(stream));
     for ask in asks() {
         assert_eq!(asks_for(&mut phone, ask).await.unwrap_err().code, NoCode::Forbidden);
+    }
+
+    // What an agent starts here is on a line as well: it says hello and watches nothing.
+    let mut program = {
+        use nova_link::{Local, Road};
+        let (ear, line, send) = nova_link::open(Local::of(it.folders[0].path()).unwrap().dial().await.unwrap());
+        tokio::spawn(send);
+        let seat = Seat { ear, line, heard: vec![] };
+        seat.up(&Up::Hello { protocol: PROTOCOL, window: "tools".into() });
+        seat
+    };
+    for ask in asks() {
+        assert_eq!(asks_for(&mut program, ask).await.unwrap_err().code, NoCode::Forbidden);
     }
 
     let line = async |what: Carry| {

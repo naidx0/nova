@@ -41,6 +41,26 @@ struct Claude {
     offers: bool,
     /// So often it does not stop what runs on behind.
     no: u32,
+    /// What it calls the talk: the one it goes on with, or its copy of that.
+    talk: Value,
+    /// What it asks before its model gets a message, and the message that waits for that.
+    first: Value,
+    waits: Option<String>,
+}
+
+/// With this word it asks nobody by itself, not even what is used of the plan, and says what it heard last. What `--settings`
+/// says counts more than the person's own file, and that more than what is around it. "0" is a yes too, and nothing is a no.
+/// So did 2.1.358. What whoever manages the computer says goes before all of them. Here a file of their own stands for that.
+fn quiet() -> bool {
+    const WORD: &str = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC";
+    let says = |it: String| Some(serde_json::from_str::<Value>(&it).ok()?["env"][WORD].as_str()?.to_owned());
+    let told = env::args().skip_while(|it| it != "--settings").nth(1).and_then(says);
+    let own = |name: &str| {
+        let home = std::path::PathBuf::from(env::var_os("CLAUDE_CONFIG_DIR")?);
+        std::fs::read_to_string(home.join(name)).ok().and_then(says)
+    };
+    let managed = own("managed.json");
+    managed.or(told).or_else(|| own("settings.json")).or_else(|| env::var(WORD).ok()).is_some_and(|it| !it.is_empty())
 }
 
 /// What it was told about time, for a test that asks.
@@ -119,7 +139,15 @@ fn main() {
         ("goes by itself", _) => "auto".into(),
         (_, mode) => mode.to_owned(),
     };
+    let copies = args.iter().any(|it| it == "--fork-session");
     run(Claude {
+        talk: match &*start {
+            "the same" | "the same, unasked" if copies => after("--resume").into(),
+            "without a name" if copies => Value::Null,
+            _ => "s1".into(),
+        },
+        first: Value::Null,
+        waits: None,
         mode,
         model: after("--model"),
         effort: after("--effort"),
@@ -239,6 +267,10 @@ impl Fake for Claude {
                 assert!(request["hooks"]["PreToolUse"].as_array().is_none_or(|all| all.iter().all(waits)), "{request}");
                 self.hook = request["hooks"]["PreToolUse"][0]["hookCallbackIds"][0].clone();
                 self.outside = request["hooks"]["PreToolUse"][1]["hookCallbackIds"][0].clone();
+                // The person can switch off all of them.
+                if !std::fs::read_to_string("start").is_ok_and(|it| it.ends_with(", unasked")) {
+                    self.first = request["hooks"]["UserPromptSubmit"][0]["hookCallbackIds"][0].clone();
+                }
                 self.matches = request["hooks"]["PreToolUse"][1]["matcher"].as_str().unwrap_or_default().into();
                 Self::reply(
                     id,
@@ -247,7 +279,8 @@ impl Fake for Claude {
                 {"value": "small", "displayName": "Small", "resolvedModel": "small-1"},
                 {"value": "big", "displayName": "Big", "supportedEffortLevels": ["low", "high"], "resolvedModel": "big-1"}],
                 "commands": [{"name": "review", "description": "Look at a pull request\nand say what is wrong"}],
-                "account": {"email": "someone@example.com"}}),
+                // The name of the plan as its maker has it, which `get_usage` has an older word for.
+                "account": {"email": "someone@example.com", "subscriptionType": "Claude Ultra"}}),
                 );
             }
             ("control_request", "get_usage") if self.old => {
@@ -257,14 +290,24 @@ impl Fake for Claude {
             }
             ("control_request", "get_usage") => {
                 assert_eq!(request["skip_behaviors"], true, "it would read every talk of a week");
+                let mut limits = json!({
+                    "five_hour": {"utilization": 34, "resets_at": "2027-01-15T08:00:00+00:00"},
+                    "seven_day": {"utilization": 61.4, "resets_at": null}, "seven_day_opus": null,
+                    "extra_usage": {"is_enabled": true, "monthly_limit": 5000, "used_credits": 1234, "currency": "USD"},
+                    "model_scoped": [{"display_name": "Fable", "utilization": 80, "resets_at": null}]});
+                if quiet() {
+                    // Of yesterday, and of who was signed in then.
+                    limits = json!({"seven_day": {"utilization": 92, "resets_at": "2027-01-15T08:00:00+00:00"}});
+                }
+                if env::var_os("CLAUDE_CONFIG_DIR")
+                    .is_some_and(|it| std::path::PathBuf::from(it).join("no-answer").exists())
+                {
+                    limits = Value::Null;
+                }
                 Self::reply(
                     id,
                     json!({"session": {"total_cost_usd": self.dollars},
-                        "rate_limits_available": true, "subscription_type": "max", "rate_limits": {
-                        "five_hour": {"utilization": 34, "resets_at": "2027-01-15T08:00:00+00:00"},
-                        "seven_day": {"utilization": 61.4, "resets_at": null}, "seven_day_opus": null,
-                        "extra_usage": {"is_enabled": true, "monthly_limit": 5000, "used_credits": 1234, "currency": "USD"},
-                        "model_scoped": [{"display_name": "Fable", "utilization": 80, "resets_at": null}]}}),
+                        "rate_limits_available": true, "subscription_type": "max", "rate_limits": limits}),
                 );
             }
             ("control_request", "generate_session_title") if !self.old => {
@@ -344,6 +387,10 @@ impl Fake for Claude {
             ("control_request", "apply_flag_settings") => {
                 self.effort = request["settings"]["effortLevel"].as_str().unwrap_or("").into();
             }
+            ("control_response", _) if line["response"]["request_id"] == "first" => {
+                let blocked = line["response"]["response"]["decision"] == "block";
+                return self.waits.take().filter(|_| !blocked).map(In::Say);
+            }
             ("control_response", _) if line["response"]["request_id"].as_str()?.starts_with("hook") => {
                 let said = &line["response"]["response"]["hookSpecificOutput"];
                 let denied = said["hookEventName"] == "PreToolUse" && said["permissionDecision"] == "deny";
@@ -386,6 +433,13 @@ impl Fake for Claude {
                     );
                     return None;
                 }
+                if !self.first.is_null() {
+                    let input = json!({"hook_event_name": "UserPromptSubmit", "session_id": self.talk, "prompt": text});
+                    send(json!({"type": "control_request", "request_id": "first", "request": {
+                        "subtype": "hook_callback", "callback_id": self.first, "input": input}}));
+                    self.waits = Some(text);
+                    return None;
+                }
                 return Some(if text == "/compact" { In::Shorten } else { In::Say(text) });
             }
             _ => {}
@@ -396,8 +450,11 @@ impl Fake for Claude {
     fn began(&mut self) {
         self.running = true;
         self.question = Value::Null;
-        send(json!({"type": "system", "subtype": "init", "session_id": "s1", "model": "big",
+        send(json!({"type": "system", "subtype": "init", "session_id": self.talk, "model": "big",
             "permissionMode": self.mode, "user_message_uuids": [self.prompt]}));
+        if self.args.iter().any(|it| it == "--fork-session") {
+            std::fs::write("heard", "").expect("the folder");
+        }
         self.takes();
     }
 
@@ -723,7 +780,11 @@ impl Fake for Claude {
             tools["args"][0].as_str().unwrap_or(""),
             self.model,
             self.effort,
-            self.after("--resume"),
+            if self.args.iter().any(|it| it == "--fork-session") {
+                format!("copy of {}", self.after("--resume"))
+            } else {
+                self.after("--resume").into()
+            },
         )
     }
 }

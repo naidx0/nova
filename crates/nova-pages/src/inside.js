@@ -32,8 +32,9 @@
     return [...all].reverse().reduce((sum, it, n) => sum + (n % 2 ? twice(+it) : +it), 0) % 10 === 0;
   };
   const NUMBER = /card(number|num|nr|no$)|kartennummer|(^|[^a])cc(number|num)/;
+  const isTyped = (el) => el.localName === "input" && !/^(button|submit|reset|checkbox|radio|file|image|range|color|hidden)$/.test(el.type);
   const isCard = (el) => {
-    if (el.localName !== "input" || /^(button|submit|reset|checkbox|radio|file|image|range|color|hidden)$/.test(el.type)) return false;
+    if (!isTyped(el)) return false;
     if (cards.has(el)) return true;
     if (/\bcc-(number|csc|exp)(\s|$)/.test(el.autocomplete || "") || calls(el, NUMBER) ||
       calls(el, /card(code|verification)|cccsc|cvc|cvv|^csc|^securitycode/) || (el.type !== "password" && isNumber(el.value))) cards.add(el);
@@ -84,14 +85,56 @@
   addEventListener("drop", (e) => { if (e.isTrusted) given(e.dataTransfer?.files); }, true);
   // The fields that a hand wrote into, the person's or an agent's. What a site writes into its own it can write again.
   const touched = new Set();
+  // What stands in a closed part of a page nobody sees, so it counts as some. And a picture is something, too.
+  const left = (el) => "value" in el ? el.value || el.defaultValue
+    : !el.isContentEditable || (el.textContent || "").trim() || el.querySelector?.("img, picture, svg, video, audio, canvas, object, embed");
+  // What is chosen, and how the page had it before a hand came. Of those that go round together one lets go of another.
+  const chosen = (el) => el?.localName === "select" ? [...el.options].map((it) => it.selected).join()
+    : el?.localName !== "input" ? undefined : /^(checkbox|radio)$/.test(el.type) ? el.checked : /^(color|range)$/.test(el.type) ? el.value : undefined;
+  const together = (el) => el.type !== "radio" || !el.name ? [el]
+    : [...(el.form?.elements ?? el.getRootNode().querySelectorAll("input"))].filter((it) => it.type === "radio" && it.name === el.name);
+  const had = new WeakMap();
+  const comes = (e) => {
+    const at = inner(e), el = at.closest?.("label")?.control ?? at.closest?.("select") ?? at;
+    if (e.isTrusted && chosen(el) !== undefined) for (const it of together(el)) if (!had.has(it)) had.set(it, chosen(it));
+  };
+  for (const kind of ["pointerdown", "keydown"]) addEventListener(kind, comes, true);
+  const other = (el) => together(el).some((it) => !had.has(it) || had.get(it) !== chosen(it));
+  // What was typed would be lost if the page were put away. A frame cannot say that nothing is left: another one may have some.
+  const marks = (el, some) => {
+    touched[some ? "add" : "delete"](el);
+    const now = touched.size > 0;
+    if (typed === now || !globalThis.novaTyped || !now && window !== top) return;
+    typed = now;
+    novaTyped(!now ? "none" : window === top ? "" : "inside");
+  };
   addEventListener("input", (e) => {
     if (isSecret(inner(e)) && e.isTrusted && !keys && !isCard(inner(e))) persons.add(inner(e));
-    if (e.isTrusted) touched.add(inner(e));
-    // What was typed would be lost if the page were put away.
-    if (typed || !globalThis.novaTyped || !touched.has(inner(e))) return;
-    typed = true;
-    novaTyped("");
+    const el = inner(e), choice = chosen(el) !== undefined, it = choice ? together(el)[0] : el;
+    if (e.isTrusted || touched.has(it)) marks(it, !e.isTrusted || (choice ? other(el) : left(el)));
   }, true);
+  // An editor of a site may take the key and write the letter itself, and then there is no input.
+  const isWritten = (el) => el.isContentEditable || el.localName === "textarea"
+    || el.localName === "input" && !/^(button|checkbox|color|file|image|radio|range|reset|submit)$/.test(el.type);
+  addEventListener("keydown", (e) => {
+    // With Ctrl and Alt together a keyboard writes its third letters.
+    if (e.isTrusted && e.key?.length === 1 && !e.metaKey && !!e.ctrlKey === !!(e.ctrlKey && e.altKey) && isWritten(inner(e))) marks(inner(e), true);
+  }, true);
+  addEventListener("paste", (e) => { if (e.isTrusted && isWritten(inner(e))) marks(inner(e), true); }, true);
+  // A page that was only read goes sooner than one in which a hand did something. The wheel only reads, and Ctrl leads out of
+  // the tab. One with a sound went or stopped because somebody wanted that, also by a key that no page hears of.
+  let did = null;
+  const does = (e) => {
+    const here = location.href.split("#")[0];
+    if (!e.isTrusted || did === here || !globalThis.novaTyped) return;
+    did = here;
+    novaTyped("did");
+  };
+  addEventListener("pointerdown", does, true);
+  addEventListener("keydown", (e) => { if (!e.ctrlKey && !e.metaKey && !/^(Alt|AltGraph|CapsLock|Control|Meta|Shift)$/.test(e.key)) does(e); }, true);
+  for (const kind of ["play", "pause"]) addEventListener(kind, (e) => { if (inner(e).muted === false) does(e); }, true);
+  // Of one in a frame nobody else can say it.
+  addEventListener("load", () => { if (document.contentType === "application/pdf") globalThis.novaTyped?.("paper"); });
   // The engine of a Mac stops a silent film that nobody sees, and does not go on with it when the page slept meanwhile.
   const stopped = new Set();
   addEventListener("pause", (e) => { if (document.hidden && inner(e).muted && !inner(e).ended) stopped.add(inner(e)); }, true);
@@ -547,7 +590,7 @@
 
   // What an agent reads goes by where somebody sees it, and nobody waits for that. The person's hand ends it, and so does
   // the agent's next step.
-  let reads = null;
+  let reads = null, moved = false;
   // What scrolls there: a column of its own, or the page.
   const page = () => document.scrollingElement || document.documentElement;
   const scrolls = (el) => {
@@ -556,7 +599,7 @@
     }
     return el ?? page();
   };
-  const rolls = (el, top) => el.scrollTo({ top, behavior: "instant" });
+  const rolls = (el, top, left) => el.scrollTo({ top, left, behavior: "instant" });
   // A screen that sleeps draws nothing.
   const drawn = (most) => new Promise((next) => { requestAnimationFrame(next); setTimeout(next, most); });
   const goesBy = async (it) => {
@@ -569,14 +612,43 @@
     }
   };
   for (const kind of ["wheel", "touchstart", "pointerdown", "keydown"]) {
-    addEventListener(kind, (e) => { if (e.isTrusted) reads = null; }, { capture: true, passive: true });
+    addEventListener(kind, (e) => { if (e.isTrusted) (reads = null, moved = true); }, { capture: true, passive: true });
   }
 
   globalThis.nova = {
+    // Where one stands on the page, and in the column of it that lies in the middle of the window, if that scrolls by itself.
+    place() {
+      const el = scrolls(document.elementFromPoint(innerWidth / 2, innerHeight / 2)), path = [];
+      for (let it = el === page() ? null : el; it?.parentElement; it = it.parentElement) path.unshift([...it.parentElement.children].indexOf(it));
+      return { down: page().scrollTop, across: page().scrollLeft, path, top: el.scrollTop, left: el.scrollLeft };
+    },
+    // Back to there. The words of many a page come after it, so it goes on until they are there or a hand moves the page.
+    // The window shows what the page looked like until it stands there again, or for a second after its first words. One that
+    // has none after four seconds is empty.
+    async returns({ down, across, path, top, left: side }) {
+      let drew = 0;
+      const drawn = () => { if (drew !== Infinity) globalThis.novaTyped?.("drawn"); drew = Infinity; };
+      const drawing = () => performance.getEntriesByName("first-contentful-paint").length;
+      const sees = (el, { top, bottom, width } = el.getBoundingClientRect()) => width && bottom > 0 && top < innerHeight;
+      const lacks = () => [...document.images].some((it) => !it.complete && sees(it));
+      if (moved) return drawn();
+      const it = reads = {}, to = [[page, down, across]];
+      if (path.length) to.push([() => path.reduce((el, n) => el?.children[n], document.documentElement), top, side]);
+      const began = performance.now();
+      for (const end = began + 10000; reads === it && performance.now() < end; await new Promise((next) => setTimeout(next, 100))) {
+        const off = (now, then) => then > 0 && Math.abs((now ?? 0) - then) > 1;
+        const left = to.filter(([el, top, side]) => off(el()?.scrollTop, top) || off(el()?.scrollLeft, side));
+        if (!drew && drawing()) drew = performance.now();
+        if (drew ? !left.length && !lacks() || performance.now() - drew > 1000 : performance.now() - began > 4000) drawn();
+        if (!left.length && drew === Infinity) break;
+        for (const [el, top, side] of left) if (el()) rolls(el(), top, side);
+      }
+      drawn();
+      if (reads === it) reads = null;
+    },
     // Whether something that a hand wrote stands there still, also in a part that the site has put aside.
     unsaved() {
-      const words = (el) => "value" in el ? el.value || el.defaultValue : (el.textContent || "").trim();
-      for (const el of touched) if (words(el)) return true;
+      for (const el of touched) if (left(el)) return true;
       touched.clear();
       return typed = false;
     },
@@ -617,6 +689,10 @@
       if (/^i?frame$/.test(at.localName)) return /^[a-z]+-extension:/.test(at.src);
       return at.tabIndex < 0 && !at.hasAttribute("tabindex") && !at.isContentEditable;
     },
+    // Whether it wants a code that was sent, for which it can have a name that no browser knows.
+    asksCode: () => everywhere("input").some((el) => !el.disabled && isTyped(el) && isSeen(el) && (/one-time-code/.test(el.autocomplete || "") ||
+      !isCard(el) && (isCode(el) || calls(el, /^code$|(confirmation|login|signin|access|digit|enter(the|your)?)code$/) &&
+      !calls(el, /promo|coupon|gift|discount|voucher|zip|post|country|area|referral|(product|item|article|model|serial|order|booking|tracking|invit(e|ation)|class|course|partner|bank|sort|tax)code/)))),
     asksIn: () => everywhere("input").some((el) =>
       el.type === "password" || (secret.has(el) && !isCard(el)) || /username|password|one-time-code|webauthn/.test(el.autocomplete || "")) || location.href,
     isSecret,

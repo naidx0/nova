@@ -12,6 +12,11 @@ use std::{
 /// The last one of a part, and when it was made.
 pub(crate) type Last = (Ms, PieceId);
 
+/// A program: it is looked at only when somebody asks for it.
+pub fn is_code(it: &Piece) -> bool {
+    matches!(&it.is, Made::File(url) if crate::words::is_code(url))
+}
+
 impl Desk {
     /// Nova's role, or what the person always wants of it. Empty when there is none.
     pub fn own_words(&self, id: MemoryId) -> &str {
@@ -129,6 +134,13 @@ impl Desk {
     /// The newest first, of all computers of the person, with which one it lies on. Of one that is away what another one
     /// knows of it. Code is left out.
     pub fn library(&self) -> Vec<(usize, &Piece)> {
+        let mut all = self.library_with_code();
+        all.retain(|it| !is_code(it.1));
+        all
+    }
+
+    /// The same with the programs, for who asks for these.
+    pub fn library_with_code(&self) -> Vec<(usize, &Piece)> {
         self.gathers(|host| host.library.as_deref().unwrap_or_default())
     }
 
@@ -165,10 +177,10 @@ impl Desk {
             return vec![];
         }
         let away = |(h, it): (usize, &'_ Piece)| match &it.on {
-            Some((on, _)) => !self.hosts.iter().any(|host| host.id == Some(*on) && host.reach == Reach::Here),
-            None => self.hosts[h].reach != Reach::Here,
+            Some((on, _)) => !self.hosts.iter().any(|host| host.id == Some(*on) && host.reach != Reach::Away),
+            None => self.away(h),
         };
-        let all = self.library().into_iter().filter(|it| away(*it));
+        let all = self.library_with_code().into_iter().filter(|it| away(*it));
         let names: BTreeSet<_> = all.map(|(h, it)| it.on.as_ref().map_or(&*self.hosts[h].name, |on| &on.1)).collect();
         names.into_iter().collect()
     }
@@ -181,7 +193,7 @@ impl Desk {
             .collect();
         let mut all = vec![];
         for (h, host) in own() {
-            for it in of(host).iter().filter(|it| !matches!(&it.is, Made::File(url) if crate::words::is_code(url))) {
+            for it in of(host) {
                 match &it.on {
                     None => all.push((h, it)),
                     Some((on, _)) if there.contains(on) => {}
@@ -235,23 +247,24 @@ impl Desk {
         }
     }
 
-    /// All of it that holds each of these words.
+    /// All of it that holds each of these words, programs too. Without a word all but the programs.
     pub fn found_made(&self, words: &str) -> Vec<(usize, &Piece)> {
-        let mut all = self.library();
+        if words.trim().is_empty() {
+            return self.library();
+        }
+        let mut all = self.library_with_code();
         let low = words.to_lowercase();
         all.retain(|(_, it)| {
             let text = format!("{}\n{}\n{}\n{}", it.name, it.line, it.topics.join(" "), it.from).to_lowercase();
             low.split_whitespace().all(|word| text.contains(word))
         });
-        if !low.trim().is_empty() {
-            let has: HashSet<_> = all.iter().map(|it| it.1.id).collect();
-            all.extend(
-                self.gathers(|host| if host.found.0 == words { &host.found.1 } else { &[] })
-                    .into_iter()
-                    .filter(|it| !has.contains(&it.1.id)),
-            );
-            all.sort_by_key(|it| Reverse(it.1.at));
-        }
+        let has: HashSet<_> = all.iter().map(|it| it.1.id).collect();
+        all.extend(
+            self.gathers(|host| if host.found.0 == words { &host.found.1 } else { &[] })
+                .into_iter()
+                .filter(|it| !has.contains(&it.1.id)),
+        );
+        all.sort_by_key(|it| Reverse(it.1.at));
         all
     }
 

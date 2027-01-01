@@ -7,6 +7,9 @@ pub mod allow;
 mod allow_tests;
 mod behind;
 mod brings;
+pub mod crossing;
+#[cfg(test)]
+mod crossing_tests;
 mod does;
 pub mod extensions;
 mod fills;
@@ -79,7 +82,7 @@ mod whole;
 mod wishes;
 mod zooms;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -99,7 +102,7 @@ use crate::setup;
 use crate::talk::sees;
 
 pub use behind::{key_of, large, lines, rests, shows};
-pub use brings::{Came, brings, came, ends, imported, marked, marks, misses_one};
+pub use brings::{Came, IMPORTED, brings, came, ends, has_imported, imported, marked, marks, misses_one};
 pub use does::{opens as says_why, was_slow};
 pub use fills::here as fills_here;
 pub use fresh::{End, HINT, all, fits, leads, look, mark, offer, takes};
@@ -142,6 +145,12 @@ const AGENTS: nova_pages::Profile = nova_pages::Profile::Account(Uuid::from_u128
 /// A small picture, as the kit takes it.
 #[derive(Clone)]
 pub struct Pixels(Arc<ImageData>);
+
+/// What one saw last of the tabs that nobody looks at.
+pub fn weighs(nova: &Nova) -> nova_desk::Weight {
+    let (many, bytes) = seen(nova).pages.as_ref().map_or((0, 0), |pages| pages.lasts());
+    nova_desk::Weight { what: "last pictures of web pages", many, bytes }
+}
 
 fn pixels(png: &[u8]) -> Option<Pixels> {
     let dots = stencil_image::Limits::EMBEDDED.decode_premul(png)?;
@@ -632,6 +641,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     arrives(nova);
     tiny::rests(nova);
     brings::tells(nova);
+    crossing::turn(nova);
     seen(nova).pages.iter().for_each(|pages| pages.covered(nova.unseen));
     let panes = nova.desk.tab().map_or(vec![], |tab| tab.panes());
     if !seen(nova).warmed {
@@ -716,6 +726,8 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
             || seen(nova).came.contains(t)
     };
     let gone: Vec<_> = seen(nova).open.keys().filter(|t| !known(t)).copied().collect();
+    // One press has all of a sweep back, each with its way back.
+    let most = WAS.max(nova.desk.many_swept());
     for thing in gone {
         loads::goes_on(nova, thing);
         let web = web(nova);
@@ -723,7 +735,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         if let Some((pages, (id, mine))) = web.pages.as_ref().zip(page.and_then(|it| Some((it.id?, it.mine)))) {
             if let Some(was) = pages.was(id).filter(|_| mine) {
                 web.was.push((thing, was));
-                web.was.drain(..web.was.len().saturating_sub(WAS));
+                web.was.drain(..web.was.len().saturating_sub(most));
             }
             pages.close(id);
         }
@@ -1147,6 +1159,15 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
         small::hear(nova, id, &says);
         return loads::of_nobody(nova, says);
     };
+    // Of a page that was put away one sees what it looked like until it has drawn itself, or something needs to be seen.
+    if let Says::Drawn | Says::Died { .. } | Says::Asks(Some(_)) | Says::Wishes(Some(_)) | Says::Hangs(true) = &says {
+        nova.later(move |doc, nova| {
+            // With it goes the line that says what it is.
+            if glass::drawn(doc, thing) {
+                nova.post().send(|n| _ = web(n));
+            }
+        });
+    }
     if whole::hear(nova, thing, &says) {
         return;
     }
@@ -1419,6 +1440,15 @@ fn sleeps_empty(web: &Web, page: &Page) -> bool {
     let there = web.pages.as_ref().zip(page.id);
     let asks = page.asks.is_some() || page.wish.is_some() || page.starts.is_some();
     page.sleeps && !asks && !in_the_middle(web, page) && there.is_none_or(|(pages, id)| pages.loses_nothing(id))
+}
+
+/// The pages that do something now, or in which something would be lost: a sweep of the tabs leaves them.
+pub fn needed(nova: &Nova) -> BTreeSet<ThingId> {
+    let web = seen(nova);
+    let asks = |page: &Page| page.asks.is_some() || page.wish.is_some() || page.starts.is_some();
+    let comes = |page: &Page| page.load.as_ref().is_some_and(loads::comes);
+    let needs = |page: &Page| asks(page) || comes(page) || in_the_middle(web, page);
+    web.open.iter().filter(|(_, page)| needs(page)).map(|(it, _)| *it).collect()
 }
 
 /// Which pages could close, and nothing would be lost. `keeps`: what may not go away.

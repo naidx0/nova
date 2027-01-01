@@ -142,6 +142,92 @@ async fn another_model_of_the_same_program_goes_on_in_that_program() {
     assert!(t.of_a.none());
 }
 
+/// Some 300,000 tokens were said. What goes along has to fit a command line on Windows, so it is the beginning and the end,
+/// and whoever comes in reads there that the middle is missing and how to get it.
+#[tokio::test]
+async fn of_a_long_talk_the_new_one_hears_how_it_began_how_it_ended_and_where_the_rest_is() {
+    let folder = tempfile::tempdir().unwrap();
+    let ((a, mut of_a), (b, mut of_b)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
+    let _host = Here::tools(folder.path(), &[&a, &b]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(of("a", "opus")).await;
+    w.say(thing, "Build the till, and never touch the old prices.").await;
+    let mut p = of_a.next().await;
+    let (key, ..) = prompt(&mut p).await;
+    for n in 0..200 {
+        p.words(&format!("w{n}"), &format!("Part {n}. {}", "It adds up. ".repeat(500))).await;
+    }
+    p.words("last", "Only the receipt is missing.").await;
+    p.end(key, Why::Limit { until: None }).await;
+    w.until("the limit", |w| w.thing(thing).limit.is_some()).await;
+    w.ok(Act::Switch { thing, pick: of("b", "sonnet") }).await;
+    let q = of_b.next().await;
+    let about = &q.about;
+    let talk = &about[about.find("This is what was said").unwrap()..];
+    assert!(talk.contains("Person: Build the till, and never touch the old prices."), "how it began");
+    assert!(talk.ends_with("Only the receipt is missing."), "how it ended");
+    let own = &thing.to_string()[thing.to_string().len() - 6..];
+    assert!(talk.contains(&format!("read {own}")), "where the rest is");
+    assert!(talk.len() < 25 << 10, "{}", talk.len());
+    // And so it gets the part right before that end.
+    let from = talk.split(&format!("read {own} from ")).nth(1).unwrap().split('.').next().unwrap().parse().unwrap();
+    let want = nova_model::tools::Want::Read { what: own.into(), from: Some(from) };
+    let read = nova_model::tools::Use { proof: q.proof.clone(), id: uuid::Uuid::now_v7(), want };
+    w.send(Up::Get { id: 0, get: Get::Use(read) });
+    w.until("what it reads", |w| w.got.iter().any(|it| matches!(it, Got::Used { .. }))).await;
+    let Some(Got::Used { text, .. }) = w.got.iter().find(|it| matches!(it, Got::Used { .. })) else { unreachable!() };
+    let whole = |n: usize| talk.contains(&format!("Agent: Part {n}. "));
+    let first = (0..200).find(|n| whole(*n)).unwrap();
+    assert!(text.contains(&format!("Agent: Part {}. ", first - 1)), "{}", &text[..400]);
+}
+
+/// What the person asked for after that, and what they chose, is in no end and in no beginning. It goes along too, a word from
+/// each and once, so the new one does not do what they said no to long ago.
+#[tokio::test]
+async fn of_a_long_talk_the_new_one_hears_what_the_person_said_and_chose_in_the_middle() {
+    let folder = tempfile::tempdir().unwrap();
+    let ((a, mut of_a), (b, mut of_b)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
+    let _host = Here::tools(folder.path(), &[&a, &b]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(of("a", "opus")).await;
+    let long = |n: usize| format!("Part {n}. {}", "It adds up. ".repeat(500));
+    w.say(thing, "Build the till.").await;
+    let mut p = of_a.next().await;
+    let (key, ..) = prompt(&mut p).await;
+    for n in 0..20 {
+        p.words(&format!("w{n}"), &long(n)).await;
+    }
+    p.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    w.say(thing, &format!("The buttons are blue, not green. {} And no sound.", "Really. ".repeat(500))).await;
+    let (key, ..) = prompt(&mut p).await;
+    let choice = |label: &str| Choice { label: label.into(), note: String::new() };
+    let kind = AskKind::Choice { options: vec![choice("Card"), choice("Cash")], many: false, free: true };
+    let (text, why) = ("How do they pay".into(), String::new());
+    let wants = Wants::Leave;
+    p.tell(Event::Ask { key: "q".into(), kind, text, why, wants, helper: None, site: None }).await;
+    let open = |it: &Item| matches!(&it.body, Body::Ask(ask) if ask.state == AskState::Open);
+    w.until("the question", |w| w.items[&thing].values().any(open)).await;
+    let Some(Body::Ask(ask)) = w.items[&thing].values().find(|it| open(it)).map(|it| it.body.clone()) else {
+        unreachable!()
+    };
+    w.ok(Act::Answer { ask: ask.id, answer: Answer::Picked(vec![1]) }).await;
+    for n in 20..60 {
+        p.words(&format!("w{n}"), &long(n)).await;
+    }
+    p.end(key, Why::Limit { until: None }).await;
+    w.until("the limit", |w| w.thing(thing).limit.is_some()).await;
+    w.ok(Act::Switch { thing, pick: of("b", "sonnet") }).await;
+    let q = of_b.next().await;
+    let talk = &q.about[q.about.find("This is what was said").unwrap()..];
+    let places =
+        ["Build the till.", "The buttons are blue, not green.", "And no sound.", "(answer: Cash)", "Part 59. "];
+    let at: Vec<_> = places.iter().map(|it| talk.find(it).unwrap_or_else(|| panic!("{it} is missing"))).collect();
+    assert!(at.is_sorted(), "in order: {at:?}");
+    assert!(places.iter().all(|it| talk.matches(it).count() == 1), "each once");
+    assert!(talk.len() < 25 << 10, "{}", talk.len());
+}
+
 /// Before it began nothing can be ended, so it is chosen back without a trace.
 #[tokio::test]
 async fn chosen_back_in_time_nothing_happened() {
@@ -290,6 +376,95 @@ async fn at_its_limit_another_one_goes_on_with_the_task() {
     assert_eq!((handed_on(w, thing), speaks(w, thing)), (1, vec![&b]));
     assert_eq!((w.thing(thing).at_it.clone(), w.thing(thing).limit), (None, None));
     assert!(t.of_b.none() && t.of_a.none());
+}
+
+/// It stands at its limit again, with its hour and its card. The one before is not asked for that: it would only say it again.
+#[tokio::test]
+async fn at_its_limit_a_task_that_the_new_one_cannot_begin_stands_there_again() {
+    for starts in [false, true] {
+        let mut t = at_work().await;
+        let (w, thing) = (&mut t.w, t.thing);
+        let until = nova_store::now() + 3 * 3_600_000;
+        t.a.end(t.first, Why::Limit { until: Some(until) }).await;
+        let stands = |w: &Window| {
+            let it = w.thing(thing);
+            it.mark == Mark::Stopped && it.limit == Some(AtLimit { until: Some(until) }) && !it.waits
+        };
+        let open = |w: &Window| w.decisions.iter().filter(|it| it.state == Decided::Open).count();
+        w.until("the limit and its card", |w| stands(w) && open(w) == 1).await;
+        t.b.broken.store(!starts, std::sync::atomic::Ordering::SeqCst);
+        w.ok(Act::Switch { thing, pick: of("b", "sonnet") }).await;
+        if starts {
+            let mut p = t.of_b.next().await;
+            let (key, ..) = prompt(&mut p).await;
+            p.end(key, Why::Limit { until: None }).await;
+        }
+        w.until("why", |w| w.notes(thing).len() == 1).await;
+        w.until("it stands there again", |w| stands(w) && open(w) == 1).await;
+        assert_eq!((chosen(w, thing), w.thing(thing).at_it.clone()), (of("a", "opus"), Some(of("a", "opus"))));
+        w.wait(300).await;
+        assert!(stands(w) && w.notes(thing).len() == 1 && speaks(w, thing).is_empty());
+        assert!(t.of_a.none() && t.of_b.none(), "nobody was asked again");
+        // The task is still there for whoever can.
+        t.b.broken.store(false, std::sync::atomic::Ordering::SeqCst);
+        w.ok(Act::Switch { thing, pick: of("b", "sonnet") }).await;
+        let mut p = t.of_b.next().await;
+        let (key, text, _) = prompt(&mut p).await;
+        assert_eq!(text, TAKES_OVER);
+        p.words("w", "Now the window.").await;
+        p.end(key, Why::Done).await;
+        w.until("rest", |w| !w.busy(thing)).await;
+        assert_eq!((w.thing(thing).limit, open(w)), (None, 0));
+        assert!(t.of_a.none());
+    }
+}
+
+/// The limit cuts a task off, and the person chose who goes on then. Nothing asks them, and when that one has nothing left
+/// either the task stands at its limit with its card, as without that.
+#[tokio::test]
+async fn a_task_that_the_limit_cuts_off_goes_on_by_itself_with_the_one_that_was_chosen() {
+    for goes in [true, false] {
+        let mut t = at_work().await;
+        let (w, thing, b) = (&mut t.w, t.thing, of("b", "sonnet"));
+        for (agent, to) in [("a", b.clone()), ("b", of("a", "opus"))] {
+            w.ok(Act::Account(DoAccount::Then { agent: agent.into(), to: Some(to) })).await;
+        }
+        let until = nova_store::now() + 3 * 3_600_000;
+        t.a.end(t.first, Why::Limit { until: Some(until) }).await;
+        let mut p = t.of_b.next().await;
+        let (key, text, pick) = prompt(&mut p).await;
+        assert_eq!((&*text, &pick), (TAKES_OVER, &b));
+        let open = |w: &Window| w.decisions.iter().filter(|it| it.state == Decided::Open).count();
+        if goes {
+            p.words("w", "Now the window.").await;
+            p.end(key, Why::Done).await;
+            w.until("rest", |w| !w.busy(thing)).await;
+            assert_eq!((w.thing(thing).limit, w.notes(thing)), (None, vec!["The plan of a is used up. b goes on."]));
+            assert_eq!((chosen(w, thing), open(w)), (b, 0));
+        } else {
+            p.end(key, Why::Limit { until: Some(until) }).await;
+            w.until("it stands at its limit", |w| {
+                w.thing(thing).limit == Some(AtLimit { until: Some(until) }) && open(w) == 1
+            })
+            .await;
+            w.wait(400).await;
+            assert_eq!((chosen(w, thing), w.notes(thing)), (of("a", "opus"), vec!["The limit of b is reached, too."]));
+        }
+        assert!(t.of_a.none() && t.of_b.none() && speaks(w, thing).is_empty());
+    }
+}
+
+/// The person stopped it, and its program says its limit while it goes. Nobody goes on with that.
+#[tokio::test]
+async fn what_the_person_stopped_goes_on_with_nobody() {
+    let mut t = at_work().await;
+    let (w, thing) = (&mut t.w, t.thing);
+    w.ok(Act::Account(DoAccount::Then { agent: "a".into(), to: Some(of("b", "sonnet")) })).await;
+    w.ok(Act::Stop { thing }).await;
+    t.a.end(t.first, Why::Limit { until: None }).await;
+    w.until("rest", |w| !w.busy(thing)).await;
+    w.wait(400).await;
+    assert!(t.of_a.none() && t.of_b.none() && !w.busy(thing) && w.notes(thing).is_empty());
 }
 
 #[tokio::test]
@@ -648,8 +823,13 @@ async fn a_storm_of_choices_and_dead_engines_loses_nothing_and_answers_nothing_t
         let into = |line: &String| line.starts_with(&format!("steer {text}"));
         let steered = told(folder.path()).iter().filter(|line| into(line)).count();
         let (sent, times) = (w.sent(*item).unwrap(), times_told(folder.path(), text) + steered);
-        *ways.entry(format!("{sent:?}, told {times}")).or_insert(0) += 1;
-        assert!(if sent == Sent::Taken { times == 1 } else { times <= 1 }, "{text} {sent:?} was told {times} times");
+        // On its way as an engine ended: it went along with what Nova said about that.
+        let along =
+            |i: &Item| matches!(&i.body, Body::Said(it) if it.by == Who::Agent(thing) && it.text.contains(text));
+        let along = w.all(thing).filter(|i| along(i)).count();
+        *ways.entry(format!("{sent:?}, told {times}, along {along}")).or_insert(0) += 1;
+        assert!(times <= 1 && along <= 1, "{text} {sent:?} was told {times} times, and went along {along} times");
+        assert!(sent != Sent::Taken || times + along > 0, "{text} was told {times} times");
         assert!(sent != Sent::NotSent || times == 0, "{text}");
     }
     let took = w

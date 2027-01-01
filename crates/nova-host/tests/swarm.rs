@@ -319,6 +319,70 @@ async fn one_whose_plan_is_used_up_waits_for_that_and_the_others_go_past_it() {
     w.until("it is at work", |w| !w.thing(one).waits && w.thing(one).limit.is_none()).await;
 }
 
+/// The person looks at a helper that waits for its plan, and gives it to another agent there. That one has the order once. When
+/// it cannot begin the helper waits again, and whoever started it hears nothing of that.
+#[tokio::test]
+async fn a_helper_that_waits_for_its_plan_goes_on_with_another_agent_or_waits_again() {
+    for broken in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let ((a, mut programs), (b, mut others)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
+        let _host = here(folder.path(), &[&a, &b], |_, _| Some(9));
+        let mut w = Window::open(folder.path());
+        let boss = Boss::new(&mut w, &mut programs).await;
+        let until = w.things[&boss.thing].touched + 3_600_000;
+        let span = Span { minutes: Some(300), model: String::new(), percent: 100, until: Some(until) };
+        boss.p.tell(Event::Used(vec![span], String::new())).await;
+        boss.p.words("w", "I start them").await;
+        w.until("its words", |w| w.words(boss.thing) == ["I start them"]).await;
+        let one = boss.starts(&mut w, "one", "a").await;
+        let waits = |w: &Window| w.thing(one).waits && w.thing(one).limit == Some(AtLimit { until: Some(until) });
+        w.until("it waits", waits).await;
+        w.look_at(one).await;
+        b.broken.store(broken, std::sync::atomic::Ordering::SeqCst);
+        w.ok(Act::Switch { thing: one, pick: pick_of("b") }).await;
+        if broken {
+            w.until("why, and it waits again", |w| w.notes(one).len() == 1 && waits(w)).await;
+            w.wait(500).await;
+            assert!(waits(&w) && w.busy(one) && programs.none(), "{:?}", w.thing(one));
+            assert_eq!(w.thing(one).kind, Kind::Thread { pick: Some(pick_of("a")) });
+        } else {
+            let mut q = others.next().await;
+            let (name, key) = does(&mut q).await;
+            assert_eq!(name, "one");
+            q.words("w", "It is done.").await;
+            q.end(key, Why::Done).await;
+            w.until("it is over", |w| !w.busy(one)).await;
+            assert_eq!((programs.none(), others.none(), w.thing(one).limit), (true, true, None));
+        }
+    }
+}
+
+/// Its plan is said to be used up before it begins, and the person chose who goes on then.
+#[tokio::test]
+async fn a_helper_goes_on_by_itself_with_the_one_that_was_chosen_for_that() {
+    let folder = tempfile::tempdir().unwrap();
+    let ((a, mut programs), (b, mut others)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
+    let _host = here(folder.path(), &[&a, &b], |_, _| Some(9));
+    let mut w = Window::open(folder.path());
+    let boss = Boss::new(&mut w, &mut programs).await;
+    w.ok(Act::Account(DoAccount::Then { agent: "a".into(), to: Some(pick_of("b")) })).await;
+    let until = w.things[&boss.thing].touched + 3_600_000;
+    let span = Span { minutes: Some(300), model: String::new(), percent: 100, until: Some(until) };
+    boss.p.tell(Event::Used(vec![span], String::new())).await;
+    boss.p.words("w", "I start them").await;
+    w.until("its words", |w| w.words(boss.thing) == ["I start them"]).await;
+    let one = boss.starts(&mut w, "one", "a").await;
+    w.look_at(one).await;
+    let mut q = others.next().await;
+    let (name, key) = does(&mut q).await;
+    assert_eq!(name, "one");
+    q.words("w", "It is done.").await;
+    q.end(key, Why::Done).await;
+    w.until("it is over", |w| !w.busy(one)).await;
+    assert_eq!((w.notes(one), w.thing(one).limit), (vec!["The plan of a is used up. b goes on."], None));
+    assert!(programs.none() && others.none());
+}
+
 #[tokio::test]
 async fn those_that_wait_are_still_in_line_after_the_engine_was_killed() {
     let folder = tempfile::tempdir().unwrap();
@@ -583,7 +647,9 @@ async fn one_that_was_started_past_the_line_begins_after_a_kill_too() {
         let mut p = programs.next().await;
         there.push((does(&mut p).await.0, p));
     }
-    w.until("it is at work", |w| !w.thing(now).waits && w.thing(now).did.is_some()).await;
+    // Also its order is confirmed: one of which nobody knows whether it arrived is never told a second time.
+    let has_it = |w: &Window| w.all(now).any(|it| matches!(&it.body, Body::Said(it) if it.sent == Sent::Taken));
+    w.until("it is at work", |w| !w.thing(now).waits && w.thing(now).did.is_some() && has_it(w)).await;
     // Those that were at work go on before them.
     w.until("the others stand where they stood", |w| lines(w, &all) == FOR_MEMORY[..2]).await;
     drop((host, there));
@@ -3185,14 +3251,21 @@ async fn gate_after_a_restart_in_the_wait() {
     let mut w = Window::open(folder.path());
     w.look_at(one).await;
     w.look_at(top).await;
+    // The helper goes on with what became of its command, and only what it says then goes to the one who asked.
+    let mut n = programs.next().await;
+    let Tell::Say { key, text, .. } = n.hear().await else { panic!("not a message") };
+    assert!(text.contains("Nova ended, and what you waited for") && text.contains("npm test"), "{text}");
+    assert!(w.thing(one).commands.is_empty(), "{:?}", w.thing(one).commands);
+    assert!(programs.none(), "the one who asked is not woken before that");
+    n.tell(Event::Began(Some(key.clone()))).await;
+    n.words("again", "I ran the tests again, all pass").await;
+    n.end(key, Why::Done).await;
     let mut n = programs.next().await;
     let Tell::Say { text, .. } = n.hear().await else { panic!("not a message") };
-    assert!(text.contains("\"Builder\" is done. Exit status unknown."), "{text}");
+    assert!(text.contains("I ran the tests again, all pass"), "{text}");
     w.until("it waits for nothing", |w| w.thing(one).fares(0) == Fares::Done).await;
-    assert!(w.thing(one).commands.is_empty(), "{:?}", w.thing(one).commands);
-    assert!(w.notes(one).iter().any(|it| it.contains("Exit status unknown")), "{:?}", w.notes(one));
-    w.wait(3000).await;
-    assert!(programs.none(), "only the one who asked is woken");
+    w.wait(1000).await;
+    assert!(programs.none(), "nobody else is woken");
 }
 
 /// Two commands ran, one of them for ever. What came of the other is told all the same, up to the first who asked.

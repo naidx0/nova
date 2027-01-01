@@ -64,8 +64,13 @@ impl Desk {
     /// What a computer is called wherever it is named: as the person says, else by one word (`nova_model::computer`). Two that
     /// would be the same are told apart by a number, the same one on every computer.
     pub fn nick(&self, at: usize) -> String {
+        self.nicks(Some(at)).into_iter().find(|(h, _)| *h == at).map(|it| it.1).unwrap_or_default()
+    }
+
+    /// Those of all computers that are known, and of this one: all are told apart at once, so who needs more than one asks here.
+    pub(crate) fn nicks(&self, at: Option<usize>) -> Vec<(usize, String)> {
         let known = |h: &usize| {
-            *h == at || self.hosts[*h].id.is_some() && self.hosts[*h].road.is_some() && !self.hosts[*h].over
+            Some(*h) == at || self.hosts[*h].id.is_some() && self.hosts[*h].road.is_some() && !self.hosts[*h].over
         };
         let mut all: Vec<usize> = (0..self.hosts.len()).filter(known).collect();
         // Their ids tell which was there first. One that has none yet comes last.
@@ -75,7 +80,7 @@ impl Desk {
         let names = nova_model::computer::apart(
             &all.iter().zip(&words).map(|(h, word)| (said(*h), word.as_str())).collect::<Vec<_>>(),
         );
-        all.iter().zip(names).find(|(h, _)| **h == at).map(|it| it.1).unwrap_or_default()
+        all.into_iter().zip(names).collect()
     }
 
     /// Whole names in the same way, in the same order: "Mac mini" and "Mac mini 2". Once for each change, as every row asks.
@@ -247,6 +252,10 @@ impl Desk {
             self.put(id, h, None);
         }
         self.asked.retain(|_, (at, _)| *at != h);
+        // Whoever takes their other computer away wants none now.
+        if !self.hosts[h].room() && !self.hosts[h].over {
+            self.taste.put_off.later(crate::steps::Step::Computer);
+        }
         let host = &mut self.hosts[h];
         (host.reach, host.road, host.over) = (Reach::Away, None, true);
         let id = host.id.take();

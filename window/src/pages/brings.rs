@@ -149,6 +149,18 @@ pub(super) fn count(many: usize, what: &str) -> String {
     format!("{digits} {}", if many == 1 { what.strip_suffix('s').unwrap_or(what) } else { what })
 }
 
+/// `184 passwords`, and how many the key store here did not take.
+pub(super) fn fitted(new: usize, lost: usize) -> String {
+    let new = count(new, "passwords");
+    if lost == 0 { new } else { format!("{new}, {lost} did not fit") }
+}
+
+/// The key store has only so much room for one site. What did not fit is still where it came from.
+pub(super) fn not_all(nova: &mut Nova, lost: usize) {
+    let lost = count(lost, "passwords");
+    nova.tell(format!("{lost} did not fit into the key store of this computer. The file is still where it was"));
+}
+
 /// Nothing of it is kept before the person says so.
 pub(super) fn asks(nova: &mut Nova, title: String, from: String, file: Option<PathBuf>, it: Brought) {
     let marked = it.pages.iter().filter(|it| it.folder.is_some()).count();
@@ -187,11 +199,13 @@ fn comes_in(nova: &mut Nova, file: Option<PathBuf>, it: Brought, yes: Yes) {
     let many = all.len();
     signed::seals(nova, move |n, opened| match opened.and_then(|()| signed::logins(n).keep_all(all)) {
         Err(why) => yes.ends(n, Err(why)),
-        Ok(new) => {
+        Ok((new, lost)) => {
             signed::doors(n, &new);
-            set_up::came(n, many, None);
+            set_up::came(n, many - lost, None);
             pages(n, it.pages);
-            if let Some(file) = file.filter(|_| yes.along) {
+            if lost > 0 {
+                not_all(n, lost);
+            } else if let Some(file) = file.filter(|_| yes.along) {
                 throws(n, &file);
             }
             yes.ends(n, Ok(()));
@@ -292,13 +306,20 @@ pub fn ends(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     ui!(retain doc, at => <span>if alone { {|doc: &mut Document, at| button(doc, at, nova)} }</span>)
 }
 
+pub const IMPORTED: &str = "Imported history";
+
+/// There is some that can go.
+pub fn has_imported(nova: &Nova) -> bool {
+    seen(nova).known.imported() > 0
+}
+
 /// In the settings, as long as there is something of it, or it can come back.
 pub fn imported(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let known = &seen(nova).known;
     let (many, gone) = (known.imported(), known.has_forgotten());
     let line = ui!(retain doc, at =>
         <div>if many > 0 || gone {
-            <div class="settings-line"><span>"Imported history"</span>
+            <div class="settings-line"><span>{IMPORTED}</span>
                 if many > 0 { <button id="forget-imported" class="act" aria-label="Remove imported history" on:click={press(forgets)}>"Remove"</button> }
                 else { <button id="remember-imported" class="act" aria-label="Undo, Remove imported history" on:click={press(remembers)}>{nova_desk::words::UNDO}</button> }
             </div>

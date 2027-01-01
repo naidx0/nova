@@ -24,6 +24,7 @@ use nova_model::{
     terminal::{Size, Spot, TerminalUp},
     tools::{Deed, PartKind, Shape, When},
     waiting::Words,
+    wrote::{Begins, DoLetter, Says},
 };
 use rand::{RngExt, SeedableRng, rngs::SmallRng};
 use serde_json::json;
@@ -201,6 +202,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         AccountNew => desk.do_account(home, DoAccount::New { agent: "pretend".into(), account: "2".into() }),
         AccountName => desk.do_account(home, DoAccount::Name { agent: "pretend".into(), account: String::new(), name }),
         AccountUse => desk.do_account(home, DoAccount::Use { agent: "pretend".into(), account: "2".into() }),
+        AccountThen => desk.do_account(home, DoAccount::Then { agent: "pretend".into(), to: None }),
         AccountRemove => {
             let one = DoAccount::Remove { agent: "pretend".into(), account: "9".into() };
             return send(act(Act::Account(one)), missing);
@@ -343,7 +345,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         MailLook | MailTalk | MailWhole | MailPlace | MailCopy | MailTells | MailMoved | MailBack | MailUndo
         | MailFacts | MailForget | MailTold | MailUnlearn | MailGiven | MailWorth | MailReads | MailNow | MailToNew
         | MailToSeen | MailToDone | MailToLater | MailToTopic | MailFromMessages | MailFromOn | MailFromAgents
-        | MailFromAsks => {
+        | MailFromAsks | MailNames => {
             // Of what is not there nothing is done, and nobody is told that it went wrong.
             let to = |does| AskBrain::Do { talks: vec![1], does, how: brain::How::default() };
             let from = |key: &str, does| AskBrain::Feed { key: key.into(), does };
@@ -375,9 +377,27 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                 MailFromOn => from("messages", DoFeed::On(false)),
                 MailFromAgents => from("messages", DoFeed::Agents(true)),
                 MailFromAsks => from("messages", DoFeed::Asks(true)),
+                MailNames => AskBrain::Names("ada".into()),
                 _ => unreachable!(),
             };
             return send(get(Get::Inbox(ask)), None);
+        }
+        // No mailbox is connected here, so none of them is there, and nothing leaves a day that is only played.
+        LetterBegin | LetterKeep | LetterFile | LetterNoFile | LetterFrom | LetterSend | LetterBack | LetterDrop => {
+            let (id, says) = (Uuid::now_v7(), Says::default());
+            let feed = String::from("mail:none");
+            let (does, no) = match verb {
+                LetterBegin => (DoLetter::Begin { id, feed, begins: Begins::New, talk: None }, missing),
+                LetterKeep => (DoLetter::Keep { id, says }, missing),
+                LetterFile => (DoLetter::File { id, path: "never/made.txt".into(), gift: false }, Some(NoCode::Failed)),
+                LetterNoFile => (DoLetter::NoFile { id, name: "made.txt".into() }, missing),
+                LetterFrom => (DoLetter::From { id, feed }, missing),
+                LetterSend => (DoLetter::Send { id, says }, missing),
+                LetterBack => (DoLetter::Back(id), missing),
+                LetterDrop => (DoLetter::Drop(id), None),
+                _ => unreachable!(),
+            };
+            return send(get(Get::Inbox(AskBrain::Letter(does))), no);
         }
         MailPull => return send(get(Get::Inbox(AskBrain::Pull(DecisionId::new()))), Some(NoCode::Failed)),
         MailFromMeetings => {
@@ -403,6 +423,12 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             return send(get(Get::Slashes { workspace: work.project, agent: "pretend".into(), typed: true }), None);
         }
         GetSkills => return send(get(Get::Skills(work.project)), None),
+        // This window sits at another computer, so none of it reaches the logs of this one.
+        GetSessions => return send(get(Get::Sessions), ended),
+        Bring => {
+            let (id, agent, session) = (ThingId::new(), fine().agent, name);
+            return send(act(Act::Bring { id, agent, session, folder: String::new(), size: 0, ask: None }), ended);
+        }
         GetSkillLinks => {
             return send(get(Get::SkillLinks { workspace: work.project, link: "file:///notes".into() }), invalid);
         }
@@ -447,6 +473,12 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         GetShared => return send(get(Get::Shared { thing, id: item() }), None),
         GetPrints => return send(get(Get::Prints { thing, item: nova_model::ItemId::new(), had: 0 }), None),
         GetSeen => return send(get(Get::Seen { thing, item: nova_model::ItemId::new() }), missing),
+        GetPicture => {
+            return send(
+                get(Get::Picture { thing: work.thread, name: "never/made.png".into(), dots: [720, 300] }),
+                missing,
+            );
+        }
         GetHops => return send(get(Get::Hops { thing, before: None }), None),
         // This line comes from another computer, and only a window of the computer itself may.
         GetRuns => {
@@ -455,6 +487,10 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         }
         // So does this one. What a computer has is asked by its own window alone.
         GetCarry => return send(get(Get::Carry(nova_model::carry::AskCarry::Has(Vec::new()))), ended),
+        GetPasswords => {
+            let it = nova_model::passwords::AskPasswords::Count { road: "nobody".into() };
+            return send(get(Get::Passwords(it)), ended);
+        }
         GetUnknown => return send(get(Get::Unknown(json!({"future_read":{}}))), invalid),
         // A normal window is not a running agent. Each of these late requests must be refused.
         ToolFind => return send(tool(Want::Find { words: name }), ended),
@@ -566,6 +602,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                 ended,
             );
         }
+        ToolBring => return send(tool(Want::Bring { find: name }), ended),
         ToolGoal => {
             let goal = Want::Goal { command: "true".into(), files: vec![], at_most: None, at_least: None };
             return send(tool(goal), ended);

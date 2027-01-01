@@ -112,6 +112,8 @@ pub fn server(name: &str, at: &std::path::Path, mail: bool) -> String {
 thread_local! {
     /// How many cards of who helps and lines of a list were built.
     pub static BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How often all that Nova knows was put together as panels.
+    pub static PUT_TOGETHER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Session 0 is that of services, where a program started from another computer lands. It never has a screen.
@@ -486,7 +488,7 @@ impl Screen {
     }
 
     /// Nobody presses what is not in sight yet: where its place opens just now, one waits until it is there.
-    fn opens_first(&mut self, node: NodeId) {
+    pub fn opens_first(&mut self, node: NodeId) {
         // A pane beside another one comes from its edge. A busy machine draws few pictures until what is in it is known.
         for _ in 0..40 {
             let Some(pane) = self.window.ui.closest(node, ".pane") else { break };
@@ -644,10 +646,28 @@ impl Screen {
         self.press_with(node, PointerButton::Primary);
     }
 
-    /// The gear, and there "General": for who has begun nothing yet the settings open at what is not set up.
+    /// The gear, and there its first page: for who has begun nothing yet the settings open at what is not set up.
     pub fn general(&mut self) {
         self.press("#settings");
-        self.press("#list-general");
+        if self.all("#list-appearance").is_empty() && !self.all("#list-general").is_empty() {
+            return self.press("#list-general");
+        }
+        self.press("#list-appearance");
+    }
+
+    /// The gear, and one page there with all that it has.
+    pub fn sheet(&mut self, name: &str) {
+        self.general();
+        // In a narrow window the row of them goes on sideways.
+        let list = self.one(&format!("#list-{name}"));
+        self.window.ui.scroll_into_view(list, stencil_ui::ScrollBlock::Nearest);
+        self.run(100.0);
+        self.press_with(list, PointerButton::Primary);
+        self.run(300.0);
+        if !self.all("#settings-more").is_empty() {
+            self.press("#settings-more");
+            self.run(500.0);
+        }
     }
 
     /// What is there under this node, by its place in the interface.
@@ -987,6 +1007,13 @@ impl Screen {
         self.shot(name);
     }
 
+    /// So narrow that nothing has room beside a talk. A plan opens out of the box then.
+    pub fn no_side(&mut self) {
+        let high = self.window.ui.viewport.h;
+        self.window.ui.set_viewport(crate::panes::OVER - 20.0, high, 1.0);
+        self.run(400.0);
+    }
+
     pub fn still_at(&mut self, name: &str, wide: f32, high: f32) {
         if std::env::var_os("NOVA_PICTURES").is_some() {
             self.window.ui.set_viewport(wide, high, 2.0);
@@ -1136,6 +1163,8 @@ fn an_agent_that_is_gone_goes_from_the_first_picture_without_a_jump() {
         s.shot(&format!("names-{wide}"));
         let stands = |s: &mut Screen| [".now-ready", ".box"].map(|it| s.rect(s.one(it)));
         let first = stands(&mut s);
+        // The look with which it began can still be at work, and who asks meanwhile hears what that one heard before.
+        s.until("the first look is over", |s| !s.window.nova.desk.asks_agents(0));
         tells(s.folder(), &[]);
         s.window.nova.act(|d| d.look_again());
         s.until("the others are gone", |s| s.says(".now-ready") == "Pretend is ready");
@@ -1608,8 +1637,8 @@ fn the_bar_to_scroll_is_lighter_than_what_it_lies_on() {
 fn what_one_presses_is_one_of_the_family() {
     // A whole line or a card with more than words in it, a part of one, a word in a text, and the tabs with what stands at them.
     const OWN: &str = " told-chapter told-does told-file told-head told-line told-quiet told-service account-one ask-away ask-day ask-line ask-one call-in canvas-asks canvas-color card-plan card-whole centre-run centre-switch ch-does-it ch-place ch-pull-name ch-said ch-sheet ch-step ch-title changed chart-dot comb-one cross entry file file-heading folder-one foot-number from \
-        given-picture goes helper helpers-line hit kept-go key-leads kind lend-tile look-face made-go mate-on may may-goes may-one minute-plan model-one model-star models-ends models-opens more-tabs need-mark need-opens need-part need-words new nova-link nova-tile on-air opened-go over-fold page-address \
-        part-colour part-day part-hour part-only part-open part-pick piece-one pl-goes place plug-one proof-file proof-one read-tiny over-sign room-card seen-more seen-old seen-shot seen-tile send share shuts site step-now tab-sound talk-runs inlay-use took tool-name trace-row waits-says what work-line yes-along ";
+        given-picture goes helper helpers-line hit kept-go key-leads kind knows-lead knows-panel knows-says lend-tile look-face made-go mate-on may may-goes may-one minute-plan model-one model-star models-ends models-opens moment-head more-tabs need-mark need-opens need-part need-words new nova-link nova-tile on-air opened-go over-fold page-address panel-opens \
+        part-colour part-day part-end part-hour part-only part-open part-pick piece-one pl-goes place plug-one proof-file proof-one read-tiny over-sign room-card seen-more seen-old seen-shot seen-tile send share shuts site step-now stuck tab-sound talk-runs inlay-use took tool-name trace-row waits-says what work-line yes-along ";
     let strange = |class: &str| {
         !class.split(' ').any(|it| ["act", "icon", "row", "head", "types"].contains(&it))
             && !OWN.contains(&format!(" {} ", class.split(' ').next().unwrap()))
@@ -1798,9 +1827,10 @@ fn twenty_signs(s: &mut Screen) {
     doc.append(body, all);
     (0..10).for_each(|place| _ = signs::works(doc, all, place));
     (0..4).for_each(|_| _ = signs::ring(doc, all, false));
-    for does in [nova_desk::Shape::Run, nova_desk::Shape::Think, nova_desk::Shape::Write] {
+    for does in [nova_desk::Shape::Run, nova_desk::Shape::Write] {
         signs::now(doc, all, does);
     }
+    signs::line(doc, all);
     signs::writes(doc, all);
     (0..2).for_each(|_| _ = signs::face(doc, all, Mood::Works, ("", Form::Soft), 24));
 }
@@ -2269,6 +2299,8 @@ fn a_window_that_goes_to_another_screen_and_back_has_the_same_dots() {
 fn the_same_words_have_the_same_dots_whatever_was_drawn_between() {
     let words = |s: &mut Screen| {
         s.window.ui.set_viewport(1200.0, 800.0, 2.0);
+        // The words under the pointer have another light, and it lies where it pressed last.
+        s.over_nothing();
         s.run(600.0);
         let (image, at) = (s.image(), s.one(".answer"));
         dots(&image, s.rect(at))
@@ -3227,7 +3259,8 @@ fn what_is_pinned_stands_on_top_and_stays_there() {
     let pin = s.all(".session .pin")[0];
     s.press_with(pin, PointerButton::Primary);
     s.until("the pin is out", |s| s.all(".pins").is_empty());
-    assert!(names(&s)[0].contains("first"), "nothing moves under the pointer");
+    // Where it was begun, at once: what the person does themselves waits for no pointer (decided 88).
+    assert!(names(&s)[0].contains("second"), "{:?}", names(&s));
     // The keyboard is on the pin now. What can be done goes with the pointer all the same.
     let shows = |s: &Screen, what: &str| {
         let node = s.one(&format!(".session:has(:focus) {what}"));
@@ -3237,8 +3270,6 @@ fn what_is_pinned_stands_on_top_and_stays_there() {
     s.does(InputEvent::PointerMove { x, y, pointer: Pointer::default(), mods: Modifiers::default() });
     s.run(300.0);
     assert_eq!((shows(&s, ".can"), shows(&s, ".end")), (0.0, 1.0), "one lies over the other");
-    s.press(".pane.on textarea");
-    s.until("it is one of all again", |s| names(s)[0].contains("second"));
 }
 
 #[test]
@@ -3302,9 +3333,8 @@ fn a_session_says_as_much_as_one_wants() {
         (high, count(".works-in"))
     };
     let both = |s: &mut Screen| (looks(s, "Say In a project"), looks(s, "Say Done with it"));
-    // One without a project once said what it does in that place, and nobody saw where any of them works. The heights leave
-    // air between the lines.
-    assert_eq!(both(&mut s), ((56.0, 1), (56.0, 1)), "where each works, also without a project");
+    // Two lines are chosen, and one that rests has nothing to say in the second (decided 88).
+    assert_eq!(both(&mut s), ((36.0, 0), (36.0, 0)));
     assert!(!s.says(".left").contains("No project"), "{}", s.says(".left"));
     // How much a line says is chosen in Settings, and no more in the menu of the list as well.
     for (choose, placed, nowhere) in [("1", (36.0, 0), (36.0, 0)), ("3", (76.0, 2), (76.0, 2))] {
@@ -3511,10 +3541,11 @@ fn who_asks_has_the_question_in_the_place_of_its_picture_and_the_inbox_says_how_
     s.say("ask rm -r old");
     s.until("a question", |s| !s.all(".question").is_empty());
     s.until("the list says it", |s| !s.all(".session.asks .stands .ico").is_empty());
-    assert_eq!(s.says("#default"), "Default1", "its line says it, and the head only how many there are");
+    // The head says it, folded or open: in a long list its line can be out of sight (decided 88).
+    assert_eq!(s.says(".first-head"), "Default1 needs you");
     s.press("#default");
     s.run(400.0);
-    assert_eq!(s.says("#default"), "Default1 needs you", "folded nothing else would");
+    assert_eq!(s.says(".first-head"), "Default1 needs you", "folded nothing else would");
     s.press("#default");
     s.run(400.0);
     let rect = |s: &mut Screen, what: &str| {
@@ -3574,7 +3605,7 @@ fn there_is_one_line_in_the_window_and_no_other() {
                     _ => false,
                 };
                 let ribbon = head.trim().split(' ').any(|it| it == ".ribbon")
-                    && one.1 == "inset 0 0 0 1px rgb(255 255 255 / 8%)";
+                    && one.1 == "inset 0 0 0 var(--thin) rgb(255 255 255 / 8%)";
                 if line && !ribbon && !may.iter().any(|it| one.1.contains(it)) {
                     bad.push(format!("{area}: {} {{ {}: {} }}", head.trim(), one.0, one.1));
                 }
@@ -3836,11 +3867,27 @@ fn every_value_that_a_sheet_asks_for_is_set() {
     assert!(bare.is_empty(), "nothing sets {bare:?}");
 }
 
-/// What a sheet draws, each by its whole name.
+/// What a sheet draws, each by its whole name. A comma in brackets is within one name.
 fn drawn_names(sheet: &str) -> Vec<String> {
     let rules = sheet.split("*/").map(|part| part.split("/*").next().unwrap_or("")).collect::<String>();
     let heads = rules.split('}').filter_map(|rule| rule.rsplit_once('{')).map(|(head, _)| head);
-    heads.flat_map(|head| head.rsplit('{').next().unwrap_or("").split(',')).map(|one| one.trim().to_owned()).collect()
+    let mut names = vec![];
+    for head in heads {
+        let mut deep = 0;
+        let ends = |it: char| {
+            deep += i32::from(it == '(') - i32::from(it == ')');
+            it == ',' && deep == 0
+        };
+        names.extend(head.rsplit('{').next().unwrap_or("").split(ends).map(|one| one.trim().to_owned()));
+    }
+    names
+}
+
+#[test]
+fn a_comma_in_brackets_begins_no_name() {
+    let sheet =
+        "/* .no, */ .hit:is(:hover, .on), .row > b { color: red } @media (x) { .hit:not(.a, :is(.b, .c)) { top: 0 } }";
+    assert_eq!(drawn_names(sheet), [".hit:is(:hover, .on)", ".row > b", ".hit:not(.a, :is(.b, .c))"]);
 }
 
 /// A name that two areas use looks in one as the other wants it: a question stood in the middle of its row once.
@@ -3981,6 +4028,8 @@ fn everything_larger_is_the_same_window_only_larger() {
         places(s, 100, None);
     }
     let mut s = Screen::new();
+    // The ribbon of the set up comes when all was looked at.
+    s.run(2_500.0);
     let mut wrong = vec![];
     same(&mut s, "a new tab", None, &mut wrong);
     s.types("what is the differ");
@@ -4183,7 +4232,7 @@ fn pictures_of_the_rest() {
     shot(&mut s, "projects", &|_| ());
     shot(&mut s, "usage", &|s| s.press("#usage"));
     s.window.nova.act(|d| d.go(nova_desk::View::Thing(thing)));
-    for list in ["general", "connected", "keys"] {
+    for list in ["appearance", "agents", "browser", "notifications", "connected", "keys", "computers"] {
         shot(&mut s, &format!("settings-{list}"), &|s| {
             s.general();
             s.press(&format!("#list-{list}"));
@@ -4226,7 +4275,7 @@ fn pictures_of_the_rest() {
     });
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     s.window.nova.act(|d| d.run(nova_desk::Command::Nova));
-    s.until("its field", |s| !s.all("#new-routine").is_empty());
+    s.until("its place", |s| !s.all(".nova-does").is_empty());
     shot(&mut s, "nova-empty", &|_| ());
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     s.run(300.0);

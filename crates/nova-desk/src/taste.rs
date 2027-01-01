@@ -15,8 +15,12 @@ use crate::places::Fact;
 use crate::{Desk, Out};
 
 pub const PIECE: &str = "taste";
+/// The computers that got passwords from here. Only the window reads it.
+pub const GAVE: &str = "gave-passwords";
+/// The sites where passwords are kept, whichever window kept them. Only the window reads it.
+pub const DOORS: &str = "kept-doors";
 /// The pieces that are the same in every window of the person, by their names.
-pub const SHARED: [&str; 4] = [PIECE, STARS, crate::chart::INDEX, crate::habits::PIECE];
+pub const SHARED: [&str; 6] = [PIECE, STARS, crate::chart::INDEX, crate::habits::PIECE, GAVE, DOORS];
 
 /// What agents do where the person is signed in and said nothing of that site.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -148,6 +152,8 @@ pub(crate) struct Taste {
     pub pages_beside: bool,
     /// What agents open without being asked is only a row in the talk.
     pub no_opens: bool,
+    /// The parts of "General" stand under it in the settings.
+    pub general: bool,
     /// Agents may look up where the person was on the web.
     pub shows_visits: bool,
     /// Nova offers to bring the sign-ins of another browser of this Mac too.

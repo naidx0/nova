@@ -3,8 +3,9 @@ import {absent, ago, asleep, button, clock, el, icon, keep, logo, lower, lowered
 const history = el("history")
 const follow = () => history.scrollHeight - history.clientHeight - history.scrollTop < 48
 const down = el("down")
-let bottom = true, put = 0, older
+let bottom = true, put = 0, older, pressed
 function end() {
+    pressed = null
     history.scrollTop = history.scrollHeight
     put = history.scrollTop
     bottom = true
@@ -18,13 +19,41 @@ history.addEventListener("scroll", () => {
     if (history.scrollTop < 600) older?.()
 }, {passive:true})
 down.onclick = end
-/** The desk hears whether somebody reads further up: then it keeps that place when much was missed. */
-let stands, tell
+/** Whoever opens something in the talk reads there and not at the end. It is held before the desk hears of the press. */
+history.addEventListener("click", ({target}) => {
+    const head = target.closest("[aria-expanded],summary,.said>.more"), row = head && [...history.children].find(item => item.contains(head))
+    if (!row?.key || head.ariaExpanded && shownNow?.reach !== "Here") return
+    const opens = head.ariaExpanded ? head.ariaExpanded === "false" : head.matches("summary") ? !head.parentElement.open : !!row.querySelector("p.long")
+    pressed = {key:row.key, opens}
+    if (opens) bottom = false
+    places()
+}, true)
+/** A message goes to the end, and so does who sent it from beside a line that they had opened. */
+export const sends = () => { if (pressed) end() }
+for (const name of ["touchstart", "touchend", "touchcancel"]) history.addEventListener(name, event => {
+    fingers = event.touches.length
+    places()
+}, {passive:true})
+document.addEventListener("selectionchange", () => places())
+/** The desk hears whether somebody reads further up: then it keeps that place when much was missed. It hears too whether a
+ * finger or a choice of words is in the talk, for nothing folds under it, and when a turn is over since a second. */
+let stands, tell, fingers = 0, over
 export const placed = to => tell = to
+const chosen = () => {
+    const it = document.getSelection()
+    return !!it && !it.isCollapsed && history.contains(it.anchorNode)
+}
 function places() {
     const thread = shownNow?.current, above = !bottom
-    if (!thread || stands?.thread === thread && stands.above === above) return
-    stands = {thread, above}
+    if (!thread) return
+    const shown = shownNow.rows.length > 0, held = fingers > 0 || chosen(), [from, next] = shownNow.over ?? []
+    if (over?.thread !== thread || over.from !== from) {
+        clearTimeout(over?.timer)
+        over = {thread, from, since:Date.now(), timer:from == null || next ? 0 : setTimeout(places, 1000)}
+    }
+    const rests = from == null || above || held || !next && Date.now() - over.since < 990 ? undefined : from
+    if (stands?.thread === thread && stands.above === above && stands.held === held && stands.rests === rests && stands.shown === shown) return
+    stands = {thread, above, held, rests, shown}
     tell?.(stands)
 }
 export function fit() {
@@ -98,7 +127,9 @@ function site(name, page) {
 function seen(name, picture, drawing) {
     const image = node("img"), bytes = drawing ?? Uint8Array.from(atob(picture), c => c.charCodeAt(0))
     image.alt = name
-    image.src = URL.createObjectURL(new Blob([bytes], {type:drawing ? "image/svg+xml" : ""}))
+    // A drawing begins with words, also after an empty line, and is one only when that is said.
+    const words = drawing || bytes.find(it => ![0xef, 0xbb, 0xbf, 9, 10, 13, 32].includes(it)) === 60
+    image.src = URL.createObjectURL(new Blob([bytes], {type:words ? "image/svg+xml" : ""}))
     return image
 }
 // A file stays open as it was read, whatever becomes of the computer meanwhile.
@@ -145,6 +176,7 @@ function answer(row, old) {
 
 function said(row, press, thread) {
     const item = node("article", row.by === "you" ? "said you" : "said"), words = node("p", "", row.text)
+    item.classList.toggle("waits", !!row.waits)
     if (row.from) item.append(node("bdi", "from", row.from))
     if (row.to) item.append(node("bdi", "from", row.to))
     const long = row.by === "you" && (row.text.length > 500 || row.text.split("\n").length > 9), more = button("", () => {
@@ -238,7 +270,7 @@ function reads(row, press, thread) {
 
 // What stands for others: work that stands together, a chapter, steps of a kind, or how many more there are.
 function line(row, press, thread) {
-    const item = node("div", row.wrong ? "step wrong" : "step"), head = button("", () => press("unfold", {thread, row:row.id}))
+    const item = node("div", (row.head ? "head " : "") + (row.wrong ? "step wrong" : "step")), head = button("", () => press("unfold", {thread, row:row.id}))
     if (row.bare) head.disabled = true
     else head.ariaExpanded = String(row.open)
     if (row.sign) head.append(signs(row.sign))
@@ -318,9 +350,10 @@ const sight = new IntersectionObserver(all => {
 let loads
 export const loader = it => { loads = it }
 function peek() {
-    const files = []
+    const files = [], away = shownNow && absent(shownNow), why = away ? `On ${away.nick}, which is away` : ""
     for (const tile of near) {
         const at = tile.place
+        if (tile.parentElement?.matches(".shot") && !firsts.has(at) && tile.textContent !== why) tile.textContent = why
         if (!tile.isConnected) near.delete(tile)
         else if (firsts.has(at)) {
             near.delete(tile)
@@ -335,6 +368,10 @@ function peek() {
 function first(tile) {
     const it = firsts.get(tile.place)
     if (!it) return
+    if (it.says) {
+        tile.textContent = it.says
+        return
+    }
     // A file can stand in two places. Share its source, never its node.
     firsts.delete(tile.place)
     firsts.set(tile.place, it)
@@ -343,12 +380,21 @@ function first(tile) {
     tile.replaceChildren(item)
     tile.parentElement.classList.add("seen")
 }
+/** The pictures that an answer names have their places in it. A small one comes for each, and a press shows it large. */
+function shots(item, thread, row) {
+    for (const tile of item.querySelectorAll(".shot>i")) if (!tile.place) {
+        const room = tile.closest(".both") ? [540, 1040] : [1080, 540]
+        tile.place = place(thread, row, tile.parentElement.dataset.file, room)
+        if (firsts.has(tile.place)) first(tile)
+        else sight.observe(tile)
+    }
+}
 export async function came(all = []) {
     const asked = pending
-    for (const {thread, row, file, picture, drawing, page} of all) {
-        const at = place(thread, row, file)
+    for (const {thread, row, file, room, picture, drawing, page, says} of all) {
+        const at = place(thread, row, file, ...room ? [room] : [])
         if (!asked.has(at)) continue
-        let look = page != null ? {page} : null
+        let look = page != null ? {page} : room && says ? {says} : null
         if (!look && (picture || drawing)) {
             const image = seen("", picture, drawing)
             const good = await image.decode().then(() => true, () => false)
@@ -356,6 +402,7 @@ export async function came(all = []) {
             if (!good || asked !== pending || !asked.has(at)) URL.revokeObjectURL(image.src)
             if (asked !== pending) return
             if (good) look = {src:image.src, drawing:!!drawing}
+            else if (room) look = {says:"This cannot be shown as a picture"}
         }
         if (!asked.delete(at)) continue
         firsts.set(at, look)
@@ -421,10 +468,11 @@ function draw(row, old, view, press, open) {
     const thread = view.current
     if (row.html) {
         const item = answer(row, old)
+        if (view.owner) shots(item, thread, row.id)
         // A file that it names opens here, for whom the computer belongs to.
         if (view.owner) item.onclick = ({target}) => {
-            const file = target.closest("[data-file]")?.dataset.file
-            if (file) look("look", file.split(/[\\/]/).pop(), {thread, file}, press)
+            const it = target.closest("[data-file]"), file = it?.dataset.file
+            if (file) look("look", file.split(/[\\/]/).pop(), {thread, file, ...it.matches(".shot") && {shot:true}}, press)
         }
         return item
     }
@@ -437,10 +485,9 @@ function draw(row, old, view, press, open) {
     if (row.files && !("by" in row)) return files(row, press, view)
     if (row.shared) return shared(row, view, press)
     if (row.fold) {
-        const fold = button(row.fold, () => press("unfold", {thread, row:row.id}), "worked")
+        const fold = button("", () => press("unfold", {thread, row:row.id}), row.wrong ? "worked wrong" : "worked")
         fold.ariaExpanded = String(row.open)
-        fold.setAttribute("aria-description", row.about)
-        fold.append(icon("open", "arrow"))
+        fold.append(row.wrong ? signs("cross") : "", node("span", "clip", row.fold), icon("open", "arrow"), node("span", "came", row.result))
         return fold
     }
     if (row.asked) {
@@ -658,11 +705,19 @@ export function talk(view, thread, press, open, changed) {
         sight.disconnect()
         near.clear()
     }
+    // What was missing can be there again for who comes back, and when the computer does.
+    const back = view.reach === "Here" && shownNow?.reach !== "Here"
+    if (changed || back) for (const [at, it] of firsts) if (it?.says) firsts.delete(at)
+    if (back) for (const tile of history.querySelectorAll(".shot>i")) if (tile.place && !firsts.has(tile.place)) sight.observe(tile)
     shownNow = view
+    // Who shut again what they had opened is where they were: at the end the words go on.
+    if (pressed && !pressed.opens && history.scrollHeight - history.clientHeight - history.scrollTop < 1) end()
     const stay = changed || ended()
     older = view.older ? () => press("older") : null
     // Whoever reads further up goes on reading there, whatever comes above or gets smaller.
-    const line = stay ? null : [...history.children].find(item => item.offsetTop + item.offsetHeight > history.scrollTop), top = line?.getBoundingClientRect().top
+    // What was pressed is held before all else as long as it is in sight. It can be made anew, so it is found by its name.
+    const seen = stay ? [] : [...history.children].filter(item => item.key && item.offsetTop + item.offsetHeight > history.scrollTop && item.offsetTop < history.scrollTop + history.clientHeight)
+    const line = seen.find(item => item.key === pressed?.key) ?? seen[0], held = line?.key, top = line?.getBoundingClientRect().top
     const asks = view.rows.filter(row => row.choices?.length), ask = asks[0]
     const rows = [], all = view.rows.filter(row => !row.choices?.length)
     const last = all.findLast(row => row.follows)
@@ -717,7 +772,10 @@ export function talk(view, thread, press, open, changed) {
         bottom = false
         found.scrollIntoView({block:"center"})
     } else if (stay) end()
-    else if (line?.isConnected) history.scrollTop += line.getBoundingClientRect().top - top
+    else {
+        const now = held && [...history.children].find(item => item.key === held)
+        if (now) history.scrollTop += now.getBoundingClientRect().top - top
+    }
     if (changed) stands = undefined
     places()
 }

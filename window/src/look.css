@@ -182,10 +182,22 @@ button.head:hover, button.head.here { background: var(--raised); }
 /* The place of a ribbon has its ground, and `ribbon::lies` puts the picture on it. It comes in the time of what it lies in: a sheet that
    is closed goes only when all that moves in it is over. The first picture of all comes later, over the ground. */
 .ribbon { position: absolute; inset: 0; border-radius: var(--r-pane); background: #0b0b0c; }
-.ribbon > .pull { border-radius: inherit; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 8%); }
-.ribbon, .ribbon > .came { animation: appears var(--unrolls) var(--lands); }
-@media (prefers-reduced-motion: reduce) { .ribbon, .ribbon > .came { animation: none; } }
-@media (prefers-reduced-transparency: reduce) { .ribbon, .ribbon > .came { animation: none; } }
+.ribbon > .pull { border-radius: inherit; box-shadow: inset 0 0 0 var(--thin) rgb(255 255 255 / 8%); }
+.ribbon, .ribbon > .came, .over-ribbon { animation: appears var(--unrolls) var(--lands); }
+@media (prefers-reduced-motion: reduce) { .ribbon, .ribbon > .came, .over-ribbon { animation: none; } }
+@media (prefers-reduced-transparency: reduce) { .ribbon, .ribbon > .came, .over-ribbon { animation: none; } }
+/* A sign over a ribbon, `ribbon::floats`. `--s` is its size. Without the first shadow a white sign on the brightest silk stands
+   out along only 60% of its edge. */
+.over-ribbon { position: absolute; width: var(--s); height: var(--s); color: #f5f5f5; pointer-events: none;
+  filter: drop-shadow(0 0 calc(var(--s) * .12) rgb(0 0 0 / 60%)) drop-shadow(0 calc(var(--s) * .026) calc(var(--s) * .026) rgb(0 0 0 / 55%)) drop-shadow(0 calc(var(--s) * .13) calc(var(--s) * .15) rgb(0 0 0 / 60%)); }
+.over-ribbon > .ico { width: 100%; height: 100%; }
+/* The one card on an empty page, `invites.rs`: what would stand there, and one press that begins it. */
+.invites { position: relative; display: flex; align-items: flex-end; max-width: 712px; height: 260px; margin: 24px auto 0; padding: 22px 24px; color: #f5f5f5; }
+.invites-words { position: relative; flex: 1; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; min-width: 0; }
+.invites-words > div { flex: 1; min-width: 160px; }
+@container pane (max-width: 640px) { .invites { margin-top: 0; } }
+.invites h2 { font: var(--title); }
+.invites p { margin-top: 4px; font: var(--second); color: #cdcdcd; }
 
 /* What comes only with the pointer has no pointer-events until it shows. Nobody sees it before that, and a finger never does,
    so a press, a hold and a pull are for what lies beneath it. With this the same holds in the first moment after it came. A
@@ -214,6 +226,9 @@ button.head:hover, button.head.here { background: var(--raised); }
 /* The system may play it, over all that we draw. */
 .plays { pointer-events: none; }
 .glyph { position: relative; display: block; flex: none; color: var(--words); }
+/* The ring where another sign comes in its place. It goes out in the middle of that, and takes no room any more. */
+.ring-in { display: block; width: 14px; height: 14px; }
+.ring-in.gives { position: absolute; left: calc(50% - 7px); top: calc(50% - 7px); opacity: 0; transition: opacity var(--turns) var(--runs); }
 
 /* The mark of a thing, see marks.rs. */
 .mark { position: relative; flex: none; display: grid; place-items: center; width: 16px; height: 16px; }

@@ -1097,7 +1097,7 @@ fn the_settings_open_the_list_of_the_box_for_new_sessions() {
         s.key(Key::Escape, Modifiers::default());
         s.run(400.0);
 
-        s.general();
+        s.sheet("agents");
         s.until("the line", |s| !s.all("#begins-with").is_empty());
         assert_eq!(s.says("#begins-with"), "Opus 5.6High", "{wide}");
         assert!(s.all("#default-model").is_empty(), "{wide}: one choice, and not first an agent and then a model");
@@ -1138,6 +1138,59 @@ fn the_settings_open_the_list_of_the_box_for_new_sessions() {
     assert_eq!(new_chat(&mut s), "Haiku 5.5", "also tomorrow");
 }
 
+/// Its line stays between the others and has the press that asks again. Then its free models are there without a sign-in.
+#[test]
+fn opencode_says_that_it_has_no_model_yet_and_tries_again_from_the_list() {
+    let mut all = ways();
+    let had = all[4]["models"].take();
+    (all[4]["signed_in"], all[4]["catalog_failed"]) = (Value::Null, json!(true));
+    all[4]["models"] = json!([]);
+    let mut s = Screen::with(|data| {
+        std::fs::write(data.join("absent"), "").unwrap();
+        std::fs::write(data.join("agents.json"), all.to_string()).unwrap();
+    });
+    s.until("who is here", |s| s.window.nova.desk.agents_at(0).is_some_and(|all| all.len() > 4));
+    s.window.nova.act(|d| d.begin_with(0, "codex"));
+    new_chat(&mut s);
+    for (n, (wide, high)) in SIZES.into_iter().enumerate() {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        s.run(400.0);
+        s.press(".model");
+        s.run(500.0);
+        let it = s.all(".models-provider").into_iter().find(|it| s.window.ui.text_content(*it).starts_with("OpenCode"));
+        let it = it.unwrap_or_else(|| panic!("its line: {:?}", s.each(".models .row")));
+        assert_eq!(s.window.ui.text_content(it), "OpenCodehas no model yetTry againSign in", "{wide}");
+        s.window.ui.scroll_into_view(it, stencil_ui::ScrollBlock::Center);
+        s.run(200.0);
+        s.shot(&format!("models-opencode-no-model-{n}"));
+        s.key(Key::Escape, Modifiers::default());
+        s.run(400.0);
+    }
+    (all[4]["models"], all[4]["catalog_failed"]) = (had, json!(false));
+    (all[4]["works_without_sign_in"], all[4]["says_who"]) = (json!(true), json!(false));
+    std::fs::write(s.folder().join("agents.json"), all.to_string()).unwrap();
+    s.press(".model");
+    s.run(500.0);
+    let presses = s.all(".models-provider .models-does");
+    assert_eq!(presses.iter().map(|it| s.window.ui.text_content(*it)).collect::<Vec<_>>(), ["Try again", "Sign in"]);
+    let again = presses[0];
+    s.window.ui.scroll_into_view(again, stencil_ui::ScrollBlock::Center);
+    s.run(200.0);
+    s.press_with(again, PointerButton::Primary);
+    s.until("its models", |s| {
+        s.window
+            .nova
+            .desk
+            .agents_at(0)
+            .is_some_and(|all| all.iter().any(|it| it.name == "opencode" && !it.models.is_empty()))
+    });
+    s.run(500.0);
+    s.press(".model");
+    s.run(500.0);
+    assert!(s.all(".models-provider .models-does").is_empty(), "{}", s.says(".models"));
+    s.shot("models-opencode-loaded");
+}
+
 fn opens_for_new(s: &mut Screen) {
     let line = s.one("#begins-with");
     s.window.ui.scroll_into_view(line, stencil_ui::ScrollBlock::Center);
@@ -1151,7 +1204,7 @@ fn opens_for_new(s: &mut Screen) {
 fn in_the_settings_the_list_adds_an_agent_too() {
     let mut s = screen(lacking);
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
-    s.general();
+    s.sheet("agents");
     s.until("the line", |s| !s.all("#begins-with").is_empty());
     opens_for_new(&mut s);
     s.press(".models-add");
@@ -1364,7 +1417,7 @@ fn pictures_of_the_one_list_in_the_box_and_in_the_settings() {
             s.shot(&format!("57-{look}-{wide}-box"));
             s.key(Key::Escape, Modifiers::default());
             s.run(400.0);
-            s.general();
+            s.sheet("agents");
             s.until("the line", |s| !s.all("#begins-with").is_empty());
             opens_for_new(&mut s);
             s.shot(&format!("59-{look}-{wide}-list"));

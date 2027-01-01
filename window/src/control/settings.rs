@@ -3,19 +3,23 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use nova_desk::door::PROGRAMS;
-use nova_desk::settings::{AGENTS_MAY, ASKS_WHOM, BEGINS, CALLS, LEARNS, SEARCH, Setting, TELLS_NOBODY, Way};
-use nova_desk::{BOX_KEYS, Command, Ground, KEYS};
+use nova_desk::settings::{AGENTS_MAY, ASKS_WHOM, BEGINS, CALLS, LEARNS, MAY, SEARCH, Setting, TELLS_NOBODY, Way};
+use nova_desk::{BOX_KEYS, BROKE, Command, Ground, KEYS};
 use nova_model::tools::Set;
 use stencil_kit::MenuItem;
-use stencil_ui::{Document, NodeId, ui};
+use stencil_ui::input::FieldIdentity;
+use stencil_ui::{Document, Event, Key, NodeId, ui};
 
 use super::row::{field, switch_line, way, ways};
-use super::{Field, Page, may, programs, write};
+use super::{Field, List, Page, change, may, programs, write};
 use crate::alerts::leave;
 use crate::float::Under;
 use crate::nova::Nova;
-use crate::press::{choice, press};
+use crate::over::rights::{self, ALLOWS};
+use crate::pages::IMPORTED;
+use crate::press::{choice, hand, press, taken, typing};
 use crate::rove::{several, several_drawn};
+use crate::setup::OFF;
 use crate::signs::boxed::{AT_HEADS, Of, boxed};
 use crate::start::Icon;
 
@@ -24,46 +28,221 @@ const SHOW: &str = "Show in Finder";
 #[cfg(not(target_os = "macos"))]
 const SHOW: &str = "Show in Explorer";
 
-/// How the window is.
-pub fn general(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
-    let mut heads: Vec<(&str, Vec<Setting>)> = vec![];
-    for it in nova.desk.settings() {
-        match heads.last_mut().filter(|last| last.0 == it.head) {
-            Some(last) => last.1.push(it),
-            None => heads.push((it.head, vec![it])),
-        }
+/// What is no setting of the desk, with other words for it, and where it stands. Rare: under "More".
+const OTHERS: [(&str, &str, List, bool, &str); 14] = [
+    ("Set up", "start begin onboarding", List::SetUp, false, ""),
+    (
+        "Connections",
+        "services agents accounts computers devices pair phone skills plugins mcp servers mail email gmail slack github passwords websites sign login log out",
+        List::Connected,
+        false,
+        "",
+    ),
+    ("Keys", "shortcuts keyboard hotkeys keybindings", List::Keys, false, ""),
+    // As it was called before its pages had names of their own.
+    ("General", "", List::Appearance, false, ""),
+    ("Computers", "computer this mac pc nova", List::Computers, false, ""),
+    (IMPORTED, "forget remove brought visits pages", List::Browser, false, "#forget-imported"),
+    (
+        ALLOWS,
+        "permissions screen recording accessibility microphone camera press listen allow",
+        List::Computers,
+        false,
+        ".right-line button",
+    ),
+    (
+        "Updates of Nova",
+        "version upgrade newest check release changelog news about",
+        List::Computers,
+        false,
+        "#nova-news",
+    ),
+    (KEPT_IN, "folder files data disk storage path location backup", List::Computers, false, "#show-work"),
+    (TELLS_NOBODY, "privacy private tracking analytics data internet", List::Computers, true, "#tells-nobody"),
+    (
+        BROKE,
+        "bugs issue report feedback problem help wrong crash error support contact",
+        List::Computers,
+        true,
+        "#tell-broke",
+    ),
+    (OFF, "remove uninstall delete reset", List::Computers, true, "#take-off"),
+    (PROGRAMS, "scripts ask door start sessions cli", List::Agents, true, "#programs-open"),
+    (super::came::SORTS, "inbox letters mail rules model", List::Notifications, true, "#came-reader"),
+];
+const OTHER_COMPUTERS: &str = "Your other computers";
+const KEPT_IN: &str = "Your work is kept in";
+
+/// The field over the pages.
+pub fn finds(doc: &mut Document, at: NodeId, page: &Page) -> NodeId {
+    let mut field = NodeId::default();
+    let node = ui!(retain doc, at =>
+        <div class="set-finds"><i:search/>
+            <input ref={&mut field} id="settings-find" autocomplete="off" placeholder="Search" aria-label="Search the settings"
+                on:input={|doc: &mut Document, ev: &mut Event| typing(doc, ev, |n, text| change(n, |page, _| page.seeks = text))}
+                on:keydown={|doc: &mut Document, ev: &mut Event| {
+                    match ev.key {
+                        Some(Key::Escape) if !doc.input_value(ev.current).is_empty() => hand(doc, |n| change(n, |page, _| page.seeks.clear())),
+                        // To the first thing that can be pressed.
+                        Some(Key::Enter | Key::Down) => {
+                            let first = crate::press::drawn(doc, ".settings-page button:not([disabled])");
+                            first.into_iter().for_each(|it| crate::rove::goes(doc, it));
+                        }
+                        _ => return,
+                    }
+                    taken(ev);
+                }}/>
+        </div>
+    );
+    doc.sync_input_value(field, FieldIdentity::Stable, &page.seeks);
+    node
+}
+
+/// Whoever pressed something that they found is still in what they looked for, and leaves that first.
+pub fn leaves_what_was_found(doc: &mut Document, ev: &mut Event) {
+    let field = crate::press::drawn(doc, "#settings-find").filter(|it| !doc.input_value(*it).is_empty());
+    if let Some(field) = field.filter(|_| ev.key == Some(Key::Escape)) {
+        doc.focus(field);
+        hand(doc, |n| change(n, |page, _| page.seeks.clear()));
+        ev.prevent();
     }
+}
+
+/// All that fits what is looked for, from every page: a setting as it can be pressed there, and of the rest the way to it.
+pub fn found(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
+    let all = nova.desk.settings_for(&page.seeks);
+    let low = page.seeks.to_lowercase();
+    let words = nova_desk::telling(&low);
+    let fits = |name: &str, also: &str| {
+        let its = format!("{name} {also}").to_lowercase();
+        words.iter().all(|part| its.split([' ', ',']).any(|word| word.starts_with(part)))
+    };
+    let there = |list: List, name: &str| {
+        super::SETTINGS.iter().any(|it| it.0 == list)
+            && (name != super::came::SORTS || super::came::has_reader(&nova.desk))
+            && (name != PROGRAMS || !nova.desk.doors().is_empty())
+            && (name != ALLOWS || cfg!(target_os = "macos"))
+            && (name != OFF || crate::setup::can_go())
+            && (name != IMPORTED || crate::pages::has_imported(nova))
+    };
+    let ways: Vec<_> = OTHERS.into_iter().filter(|it| there(it.2, it.0) && fits(it.0, it.1)).collect();
     ui!(retain doc, at =>
         <div class="settings-page">
-            for (head, all) in heads.iter(), key = *head {
-                <div>if *head == AGENTS_MAY { {|doc: &mut Document, at| may::draw(doc, at, nova)} } else {
-                    {|doc: &mut Document, at| self::head(doc, at, head)}
-                    for it in all.iter(), key = it.key {
-                        <div>
-                            if it.key == SEARCH && page.field == Some(Field::Search) {
-                                <div class="settings-line"><span>{it.name}</span>
-                                    <div class="settings-own">{|doc: &mut Document, at| field(Field::Search, "Address, with %s for the words", if own(it) { &it.now } else { "" })(doc, at)}</div></div>
-                            } else {
-                                {|doc: &mut Document, at| line(doc, at, nova, it, "")}
-                            }
-                            if it.key == LEARNS && nova.desk.has_habits() {
-                                <div class="settings-line"><span>"What it learned so far"</span>
-                                    <button id="forget-habits" class="act" on:click={press(|n| n.act(|d| d.forget_habits()))}>"Forget it"</button></div>
-                            }
-                        </div>
-                    }
-                    if all.iter().any(|it| it.key == SEARCH) { {|doc: &mut Document, at| crate::pages::imported(doc, at, nova)} }
-                } </div>
+            for it in all.iter(), key = it.key { <div>{|doc: &mut Document, at| if it.key == MAY { may::draw(doc, at, nova) } else { own_line(doc, at, nova, page, it) }}</div> }
+            for (name, _, list, rare, what) in ways.iter().copied(), key = name {
+                <button class="row settings-goes-there" on:click={press(move |n| super::to_row(n, list, rare, if what.is_empty() { ".set-list.on".into() } else { format!(".settings-page {what}") }))}>
+                    <span class="fades">{name}</span><i:{Icon::ChevronRight12} class="caret"/></button>
             }
-            {|doc: &mut Document, at| super::came::reader(doc, at, nova)}
-            {|doc: &mut Document, at| programs::draw(doc, at, nova)}
-            {|doc: &mut Document, at| self::head(doc, at, "This Nova")}
+            if all.is_empty() && ways.is_empty() { <p class="settings-none" role="status">"Nothing by that name"</p> }
+        </div>
+    )
+}
+
+/// One page: what one changes now and then, and behind one line what one sets once.
+pub fn sheet(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, list: List) -> NodeId {
+    let mine = |it: &Setting| list != List::Computers && super::of(it.sheet()) == list;
+    let mut all: Vec<_> = nova.desk.settings().into_iter().filter(mine).collect();
+    all.sort_by_key(Setting::place);
+    let stays = |it: &Setting| page.changed.as_ref().is_some_and(|all| all.contains(&it.key));
+    let (rare, few): (Vec<_>, Vec<_>) = all.into_iter().partition(|it| it.is_rare() && !stays(it));
+    let doors = if list == List::Agents { nova.desk.doors() } else { vec![] };
+    // Somebody waits for a yes there.
+    let asked = doors.iter().any(|it| !it.door.asks.is_empty());
+    let programs = !asked && !doors.is_empty();
+    let sorts = list == List::Notifications && super::came::has_reader(&nova.desk);
+    let mut parts: Vec<_> = rare.iter().map(Setting::part).collect();
+    parts.dedup();
+    let others = [
+        (programs, "other programs"),
+        (sorts, "who sorts letters"),
+        (list == List::Computers, "no telemetry"),
+        (list == List::Computers, "tell us what broke"),
+        (list == List::Computers && crate::setup::can_go(), "take Nova off"),
+    ];
+    parts.extend(others.iter().filter(|it| it.0).map(|it| it.1));
+    let more = page.more;
+    ui!(retain doc, at =>
+        <div class="settings-page">
+            for it in few.iter(), key = it.key { <div>{|doc: &mut Document, at| if it.key == MAY { may::draw(doc, at, nova) } else { own_line(doc, at, nova, page, it) }}</div> }
+            if list == List::Computers { {|doc: &mut Document, at| this(doc, at, nova)} }
+            if asked { {|doc: &mut Document, at| programs::draw(doc, at, nova)} }
+            if !parts.is_empty() {
+                <button id="settings-more" class="row settings-more" aria-expanded={more.to_string()} on:click={press(|n| super::change(n, |page, _| page.more = !page.more))}>
+                    <span>{if more { "Less" } else { "More" }}if !more { <span class="settings-has">{format!(": {}", parts.join(", "))}</span> }</span><i:{Icon::ChevronDown12} class="caret"/></button>
+                {|doc: &mut Document, at| crate::unroll::rolls(doc, at, more, |doc, at| ui!(retain doc, at =>
+                    <div>
+                        {|doc: &mut Document, at| under_heads(doc, at, nova, page, &rare)}
+                        if programs { {|doc: &mut Document, at| programs::draw(doc, at, nova)} }
+                        if sorts { {|doc: &mut Document, at| super::came::reader(doc, at, nova)} }
+                        if list == List::Computers { {|doc: &mut Document, at| this_too(doc, at, nova)} }
+                    </div>
+                ))}
+            }
+            // It takes something away.
+            if list == List::Browser { {|doc: &mut Document, at| crate::pages::imported(doc, at, nova)} }
+        </div>
+    )
+}
+
+/// What stands under the name of the page has no head of its own.
+fn under_heads(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, all: &[Setting]) -> NodeId {
+    let heads = all.chunk_by(|a, b| a.head == b.head);
+    ui!(retain doc, at =>
+        <div>
+            for some in heads, key = some[0].head {
+                <div>if !matches!(some[0].head, "Look" | "Pages") { {|doc: &mut Document, at| head(doc, at, some[0].head)} }
+                    for it in some.iter(), key = it.key { <div>{|doc: &mut Document, at| own_line(doc, at, nova, page, it)}</div> }</div>
+            }
+        </div>
+    )
+}
+
+/// With what belongs to it alone.
+fn own_line(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Setting) -> NodeId {
+    ui!(retain doc, at =>
+        <div>
+            if it.key == SEARCH && page.field == Some(Field::Search) {
+                <div class="settings-line"><span>{it.name}</span>
+                    <div class="settings-own">{|doc: &mut Document, at| field(Field::Search, "Address, with %s for the words", if own(it) { &it.now } else { "" })(doc, at)}</div></div>
+            } else {
+                {|doc: &mut Document, at| line(doc, at, nova, it, "")}
+            }
+            if it.key == LEARNS && nova.desk.has_habits() {
+                <div class="settings-line"><span>"What it learned so far"</span>
+                    <button id="forget-habits" class="act" on:click={press(|n| n.act(|d| d.forget_habits()))}>"Forget it"</button></div>
+            }
+        </div>
+    )
+}
+
+fn this(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
+    let d = &nova.desk;
+    let here = nova_desk::connected::here(d);
+    let name = here.map_or_else(|| "This computer".into(), |at| d.nick(at));
+    let others: Vec<_> = d.own_computers().iter().filter(|it| Some(it.0) != here).map(|it| d.nick(it.0)).collect();
+    let (says, does) =
+        if others.is_empty() { ("None yet".into(), "Add") } else { (nova_desk::words::and(others), "Show") };
+    ui!(retain doc, at =>
+        <div>
+            <h3 class="head centre-head">{name}</h3>
             {|doc: &mut Document, at| crate::setup::update(doc, at, nova)}
-            <div class="settings-line"><span id="tells-nobody" title={ASKS_WHOM}>{TELLS_NOBODY}</span></div>
-            <div class="settings-line settings-told"><span>"Your work is kept in"<span class="settings-about">{nova.data.display().to_string()}</span></span>
+            <div class="settings-line settings-told"><span>{KEPT_IN}<span class="settings-about">{nova.data.display().to_string()}</span></span>
                 <button id="show-work" class="act" on:click={press(|n| { let data = n.data.clone(); n.system(move |host| _ = host.reveal_path(&data)); })}>{SHOW}</button>
             </div>
-            <div class="settings-line" title="With the version of Nova and of your system, and nothing else."><span>{nova_desk::BROKE}</span>
+            if cfg!(target_os = "macos") { {|doc: &mut Document, at| rights::draw(doc, at, nova)} }
+            <h3 class="head centre-head">{OTHER_COMPUTERS}</h3>
+            <div class="settings-line"><span>{says}</span>
+                <button id="other-computers" class="act" on:click={press(|n| super::open(n, List::Connected))}>{does}</button>
+            </div>
+        </div>
+    )
+}
+
+fn this_too(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
+    ui!(retain doc, at =>
+        <div>
+            <div class="settings-line"><span id="tells-nobody" title={ASKS_WHOM}>{TELLS_NOBODY}</span></div>
+            <div class="settings-line" title="With the version of Nova and of your system, and nothing else."><span>{BROKE}</span>
                 <button id="tell-broke" class="act" on:click={press(crate::broke::tell)}>"Open"</button>
             </div>
             {|doc: &mut Document, at| crate::setup::away(doc, at, nova)}
@@ -74,15 +253,10 @@ pub fn general(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> Node
 /// The name of a group, and what kind of thing it is about.
 pub fn head(doc: &mut Document, at: NodeId, name: &str) -> NodeId {
     let (of, sign) = match name {
-        "Look" => (Of::Looks, Icon::Looks),
-        "Pages" => (Of::Web, Icon::Globe),
-        "Agents" => (Of::Agents, Icon::Cell),
         AGENTS_MAY => (Of::Agents, Icon::MayAsks),
-        "Notifications" => (Of::Letters, Icon::Asks),
         "Inbox" => (Of::Letters, Icon::Inbox),
-        "While you write" => (Of::Memory, Icon::Memories),
+        "While you write" => (Of::Memory, Icon::Brain),
         PROGRAMS => (Of::Computers, Icon::Terminal),
-        "This Nova" => (Of::Computers, Icon::Settings),
         // The lines that the window shows.
         _ => (Of::Looks, Icon::List),
     };
