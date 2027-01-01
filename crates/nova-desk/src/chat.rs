@@ -155,6 +155,8 @@ pub struct Helper {
     pub by: String,
     pub full: Option<f32>,
     pub failed: bool,
+    /// The limit of its plan is reached, which is no fault.
+    pub limit: bool,
     /// How its own row stands, and from when on it is quiet.
     pub stands: Option<(Fares, Option<Ms>)>,
     /// It failed or asks, and the reason may be the `.env` that its copy does not have.

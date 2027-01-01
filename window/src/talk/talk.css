@@ -999,21 +999,24 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 .going { position: relative; display: flex; flex-direction: column; max-height: var(--half, 50vh); padding: 6px 4px; }
 .going-lines { min-height: 0; overflow-y: auto; }
 .going-line { position: relative; }
-.going-go { width: 100%; height: 28px; gap: 8px; padding: 0 8px; font: var(--interface); }
-.going-line:has(.going-end) .going-go { padding-right: 36px; }
-.going-go .ico { flex: none; width: 15px; height: 15px; color: var(--words3); }
-.row > .going-name { flex: 0 1 auto; }
-.row > .going-says { flex: 1 1 0; min-width: 40%; color: var(--words3); }
-.going-go .helper-time, .going-holds { margin-left: auto; }
+/* The same two lines as those who help have (`.crew-list`): sign, name, how it stands under that, and the press at the right. */
+.going-go { width: 100%; height: 42px; gap: 10px; padding: 0 10px; font: var(--interface); }
+.going-go.going-fold { height: 32px; }
+.going-line:has(.going-end) .going-go { padding-right: 37px; }
+.going-go .ico { flex: none; width: 16px; height: 16px; color: var(--words3); }
+.going-words { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.going-name { height: 18px; font: var(--row-still); color: var(--words); }
+.going-says { height: 18px; margin-right: 0; font: var(--second); line-height: 18px; color: var(--words3); }
 .going-holds { flex: none; color: var(--words2); font: var(--second); }
 .going-holds + .helper-time { margin-left: 0; }
 .going-line.calls-you :is(.ico, .going-says) { color: var(--ask-words); }
-.going-line:has(.act) .going-go { padding-right: 112px; }
-.going-end { position: absolute; top: 2px; right: 4px; }
+/* "Let it go on" is the widest of these. */
+.going-line:has(.act) .going-go { padding-right: 116px; }
+.going-end { position: absolute; top: 9px; right: 8px; }
 /* Beside the square of the box it comes with the pointer or the keyboard on its line. Who listens always hears it. */
 .talk-does .line-stop { pointer-events: none; opacity: 0; }
 .talk-does:is(:hover, :has(:focus-visible)) .line-stop { opacity: 1; pointer-events: auto; animation: not-yet 0s var(--seen) backwards; }
-.act.going-end { top: 0; }
+.act.going-end { height: 24px; }
 .page-look { position: absolute; right: 0; bottom: calc(100% + 8px); width: min(480px, calc(100vw - 16px)); height: 300px; border-radius: var(--r-row); overflow: hidden; pointer-events: none; animation: appears var(--comes) var(--lands); }
 
 /* Those that one turn put on some work, in its block in the talk: a line of 32 for each. Their signs stand under the head. */
@@ -1047,6 +1050,7 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 .sent-says { flex: none; color: var(--words); }
 .sign-shape { width: 16px; height: 16px; }
 .sign-done { color: var(--good); }
+.sign-stopped { color: var(--words3); }
 .sign-wrong { color: var(--bad); }
 .sent-took { margin-left: 10px; color: var(--words3); }
 .who-helps .helper { align-items: center; height: 30px; padding: 0 10px; }
@@ -1172,13 +1176,31 @@ button.proof-one.quiet:is(:hover, .open) { color: var(--words2); }
 .crew-list .helper { gap: 10px; height: 42px; padding: 3px 37px 3px 10px; }
 .crew-list .helper-sign { align-self: center; }
 .crew-list .helper-name { font: var(--row-still); }
+/* Since when stands in the middle of both lines, as what one can press does. */
+.crew-list .helper-says { display: grid; grid-template: 18px 18px / minmax(0, 1fr) auto auto; }
+.crew-list .helper-first { display: contents; }
+.crew-list .helper-name { grid-row: 1; grid-column: 1; }
+.crew-list .helper-now { grid-row: 2; grid-column: 1; }
+.crew-list :is(.helper-on, .helper-time) { grid-row: 1 / 3; align-self: center; margin-left: 10px; }
 .crew-list .helper-role { color: var(--words3); }
 /* Here it is always seen, so it counts at once. */
-.crew-list .helps .helper-end { top: 1px; right: 8px; opacity: 1; pointer-events: auto; animation: none; }
+.crew-list .helps .helper-end { top: 9px; right: 8px; opacity: 1; pointer-events: auto; animation: none; }
 .crew-list .helps:has(.helper-end):hover .helper-time { visibility: visible; }
 .crew-list .helps .helper-now { margin-right: 0; font: var(--second); line-height: 18px; }
 .crew-list .broke .helper-now { color: var(--words2); }
-.crew-list .helper-acts { height: 28px; padding: 0 0 6px 35px; }
+/* What one can press stands at the right in every state, where the others have their Stop, and the row stays as high as they are. */
+.crew-list .helps:has(> .helper-acts) { display: flex; align-items: center; padding-right: 8px; border-radius: 10px; }
+.crew-list .helps:has(> .helper-acts) .helper { flex: 1; width: auto; min-width: 0; padding-right: 10px; background: none; }
+.crew-list .helps:has(> .helper-acts):hover { background: var(--helper-over, var(--soft)); }
+.crew-list .helps:has(.goes-on) .helper-time { display: none; }
+.crew-list .helper-acts .act { height: 24px; }
+/* In a narrow pane who it is comes first: beside the first press the others are their sign, and say it under the pointer. */
+.or-sign > .ico { display: none; width: 14px; height: 14px; }
+@container pane (max-width: 560px) {
+  .act.bare.or-sign { width: 24px; padding: 0; }
+  .or-sign > span { display: none; }
+  .or-sign > .ico { display: block; }
+}
 .crew-list .crew-of { margin-left: 25px; }
 /* The same parts in one line: done, in the talk, and at the foot of its own page. Every part begins where it begins in the
    line above, so several read as columns. */
