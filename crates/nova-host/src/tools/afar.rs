@@ -113,6 +113,9 @@ struct Far {
     /// That computer takes each call and says nothing, as an older Nova does. So it is awake, and nobody calls it away.
     #[serde(default)]
     mute: bool,
+    /// It has these words, and nothing that came from there knows of them yet.
+    #[serde(default)]
+    told: Option<ItemId>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -872,11 +875,18 @@ struct Took {
     soon: Vec<ThingId>,
 }
 
-/// It has these words. Until its row comes, it is not to look as if it rests.
+/// It has these words.
 fn is_told(w: &Write, item: ItemId, it: &mut Far) -> Result<()> {
-    if w.item(item)?.is_none()
-        && let Some(row) = it.row.as_mut().filter(|it| !it.busy())
-    {
+    it.told = Some(item);
+    begins(w, it)
+}
+
+/// Until what comes from there knows of its words, it is not to look as if it rests. A row without them was on its way already.
+fn begins(w: &Write, it: &mut Far) -> Result<()> {
+    let Some(item) = it.told else { return Ok(()) };
+    if w.item(item)?.is_some() {
+        it.told = None;
+    } else if let Some(row) = it.row.as_mut().filter(|it| !it.busy()) {
         (row.mark, row.line) = (Mark::Working { work: Work::Think }, words::STARTING.into());
     }
     Ok(())
@@ -1059,8 +1069,10 @@ fn takes(w: &mut Write, from: HostId, start: StartId, news: FarNews) -> Result<T
     }
     for row in news.things {
         if let Some(it) = mine(w, row.id)? {
-            let far = Far { row: Some(row.clone()), begun: true, never: false, unknown: false, ..it };
-            keeps(w, row.id, &far)?;
+            let id = row.id;
+            let mut far = Far { row: Some(row), begun: true, never: false, unknown: false, ..it };
+            begins(w, &mut far)?;
+            keeps(w, id, &far)?;
         }
     }
     talks.into_iter().try_for_each(|thing| relay::counts(w, thing))?;
@@ -3329,6 +3341,7 @@ fn stands_there(w: &mut Write, home: &Home, it: &Begin) -> Result<()> {
         same: None,
         ends: false,
         mute: false,
+        told: None,
     };
     w.keep(FAR, it.new.0, Some(&far))?;
     w.put_thing(there)?;
