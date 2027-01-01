@@ -1,7 +1,7 @@
 //! Chapters, and one line for what repeats (LEAD, 30 December, 23:01, #730): "what the agent says before it begins with something is
 //! the head of a chapter", "what repeats is bunched", and "what failed, what asks and what waits is never bunched away".
 
-use nova_model::{Body, Call, CallState, Changes, Tool};
+use nova_model::{Body, Call, CallState, Changes, Sent, Tool};
 use stencil_platform::PointerButton;
 use stencil_ui::NodeId;
 use stencil_ui::css::Property;
@@ -23,8 +23,8 @@ impl Told {
     }
 }
 
-/// "Head has the Comb while at work and a tick when over, at its right edge what came of it. Steps stand under the head, in by the
-/// width of its sign. One press on a head folds that chapter, one more opens it."
+/// "Head has the Comb while at work and a tick when over, at its right edge what came of it." Steps stand under the head at the
+/// same edge (decided 64: all that is the agent's begins there). One press on a head folds that chapter, one more opens it."
 #[test]
 fn what_it_says_first_is_the_head_of_its_steps() {
     let mut t = Told::new();
@@ -36,9 +36,9 @@ fn what_it_says_first_is_the_head_of_its_steps() {
     assert_eq!((t.s.all(".told-sign .glyph").len(), t.s.all(".told-over").len()), (1, 0), "it is at work");
     let step = t.step("Running the tests");
     let icon = |t: &Told, it| t.s.window.ui.query_all_in(it, ".ico").unwrap()[0];
-    let (name, icon) = (t.s.one(".told-name"), icon(&t, step));
-    let (name, icon) = (t.s.rect(name)[0], t.s.rect(icon)[0]);
-    assert!((name - icon).abs() < 0.6, "in by the width of its sign: {name} {icon}");
+    let (sign, icon) = (t.s.one(".told-chapter .told-sign"), icon(&t, step));
+    let (sign, icon) = (t.s.rect(sign)[0], t.s.rect(icon)[0]);
+    assert!((sign - icon).abs() < 0.6, "both begin at the edge of the words: {sign} {icon}");
     t.says(id, n, Body::Call(ran("npm test", "46 passed")), 0);
     assert_eq!(t.s.all(".told-sign .glyph").len(), 1, "it goes on with it until it says something new");
     assert_eq!(t.part(head, ".told-figure"), "46 passed");
@@ -195,6 +195,9 @@ fn what_came_of_the_turn_does_not_stand_over_the_box() {
 #[test]
 fn a_head_ends_where_its_steps_end() {
     let mut t = Told::new();
+    // The first row of a talk alone makes room for what stands in the corner of its pane, and that is the person's.
+    t.puts(super::beat_tests::mine("Do the tests pass?", Sent::Taken), 0);
+    t.puts(words("I run them."), 0);
     t.does(ran("npm test", "46 passed"));
     for wide in [1440.0, 620.0, 480.0] {
         t.s.window.ui.set_viewport(wide, 860.0, 1.0);

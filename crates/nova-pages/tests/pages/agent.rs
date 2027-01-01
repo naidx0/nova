@@ -1343,9 +1343,11 @@ fn what_an_agent_reads_goes_by_where_i_see_it() {
     w.looks(page);
     let began = Instant::now();
     assert!(w.does(page, "return read()").contains("End"));
-    let took = began.elapsed();
-    assert!(took < Duration::from_millis(700) && !far(), "it is not held up: {took:?}, {:?}", stands());
+    let (took, late) = (began.elapsed(), far());
     w.until("the end of the page", far);
+    // Measured by the way itself, which takes longer on a slow computer too.
+    let way = began.elapsed();
+    assert!(!late && took < way / 2, "it is not held up: {took:?} of {way:?}, {:?}", stands());
     w.wait(Duration::from_millis(1500));
     let went = stands();
     assert!(went.len() > 5 && went.is_sorted(), "it glides: {went:?}");

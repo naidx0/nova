@@ -622,6 +622,50 @@ fn a_plan_that_was_put_away_is_so_everywhere_also_for_who_was_away() {
     assert!(offers(&w.app, home) && offers(&other, home), "what was changed is offered again");
 }
 
+/// The list of a computer was written down only when that one went or the window closed. After a crash the window offered
+/// what was put away an hour before, until that computer answered, and with one that was off for as long as it was off.
+#[test]
+fn a_window_that_was_killed_offers_no_plan_that_was_put_away_before() {
+    let mut w = World::new(&["Measure", "Compare"]);
+    let home = w.home;
+    let mut other = App::new(1, 2);
+    other.settle(&mut w.all, &mut w.rng);
+    w.rest();
+    (w.app.flush(), other.flush());
+    let version = w.app.desk.put_plan_off(home).unwrap();
+    w.rest();
+    other.settle(&mut w.all, &mut w.rng);
+    // Nobody waits for the second within which the rest is written: the press itself is gone from the disk with the answer.
+    for app in [&mut w.app, &mut other] {
+        app.die();
+        assert!(app.desk.plan(home).is_some_and(Plan::waits), "the plan is known without its computer");
+        assert!(!offers(app, home), "and it was put away");
+    }
+
+    w.rest();
+    other.settle(&mut w.all, &mut w.rng);
+    w.app.desk.plan_back(home, version);
+    w.rest();
+    other.settle(&mut w.all, &mut w.rng);
+    for app in [&mut w.app, &mut other] {
+        app.die();
+        assert!(offers(app, home), "so is Undo");
+    }
+
+    // Whoever was away when that was pressed heard of it while it came back, which is another way in.
+    w.rest();
+    other.settle(&mut w.all, &mut w.rng);
+    other.cut(&mut w.all, 0);
+    other.act(&mut w.all);
+    other.flush();
+    w.app.desk.put_plan_off(home).unwrap();
+    w.rest();
+    other.settle(&mut w.all, &mut w.rng);
+    assert!(!offers(&other, home));
+    other.die();
+    assert!(!offers(&other, home), "it is on the disk, too");
+}
+
 /// Whoever comes back with a press about an old version hides nothing that they have not seen.
 #[test]
 fn a_late_dismiss_leaves_a_newer_plan_and_one_that_was_started_alone() {

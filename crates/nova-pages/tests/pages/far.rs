@@ -15,6 +15,7 @@ use crate::world::World;
 #[cfg(target_os = "macos")]
 pub const ALL: &[(&str, fn())] = &[
     ("a_page_far_away_shows_with_all_that_lies_beside_it", a_page_far_away_shows_with_all_that_lies_beside_it),
+    ("an_agent_sees_a_page_far_away_that_it_opens_itself", an_agent_sees_a_page_far_away_that_it_opens_itself),
     ("a_page_far_away_reads_nothing_of_what_lies_beside_it", a_page_far_away_reads_nothing_of_what_lies_beside_it),
     ("no_site_gets_a_file_of_a_page_far_away", no_site_gets_a_file_of_a_page_far_away),
     ("a_page_far_away_gets_only_names_that_it_may_have", a_page_far_away_gets_only_names_that_it_may_have),
@@ -131,6 +132,19 @@ fn a_page_far_away_shows_with_all_that_lies_beside_it() {
     there.forgets(&w);
     w.pages.back(page);
     there.until(&w, "the page from there", || title(page, "next with its picture"));
+}
+
+/// `open index.html` by an agent over there makes a page that is the agent's.
+#[cfg_attr(windows, test)]
+fn an_agent_sees_a_page_far_away_that_it_opens_itself() {
+    let (_data, w) = world();
+    let there = There::new(&[
+        ("index.html", "<title>shop</title><img src=in/one.svg onload=\"document.title='with its picture'\">"),
+        ("in/one.svg", PICTURE),
+    ]);
+    let page = w.opens(world::ACCOUNT, &address(PLACE, "index.html"));
+    there.until(&w, "the page", || w.heard(page, |n| *n == News::Title("with its picture".into())));
+    w.pages.close(page);
 }
 
 /// As with a page that lies here, for which the engine holds each file for a site of its own. So a page that came down from

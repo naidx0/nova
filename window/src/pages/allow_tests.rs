@@ -83,7 +83,8 @@ fn a_service_asks_for_my_allow_in_a_tab_of_nova_and_then_i_am_back_where_i_press
     assert!(!s.window.nova.desk.has_tab(View::Allow(id)));
     assert_eq!(seen(&s.window.nova).closed, [FIRST]);
     s.until("its tick", |s| s.says(&row(id)).contains("Connected"));
-    assert!(s.says(&row(id)).contains("1 tool for every agent"), "{}", s.says(&row(id)));
+    s.opens(&row(id));
+    assert_eq!(s.says(".tool-many"), "1 reads, 1 changes things");
 }
 
 /// While I look at something else it waits in its tab, and its end takes me nowhere.
@@ -117,9 +118,8 @@ fn closing_its_tab_ends_the_sign_in_at_once_and_the_row_says_so() {
     s.press("#connections");
     s.run(300.0);
     assert!(s.says(&row(id)).contains("You closed its page"), "{}", s.says(&row(id)));
-    let does = format!("{} [data-does=\"does\"]", row(id));
-    assert_eq!(s.says(&does), "Sign in");
-    s.press(&does);
+    assert_eq!(s.act_says(&row(id)), "Sign in");
+    s.acts(&row(id));
     s.until("its page again", |s| front(s) == Some(id));
     let visit = visit(&s, id);
     waits(&mut s, id);
@@ -155,7 +155,7 @@ fn cancel_in_its_row_closes_its_page() {
     s.press("#settings");
     s.press("#connections");
     s.until("what is next", |s| s.says(&row(id)).contains("Press Allow in its tab"));
-    s.press(&format!("{} [data-does=\"does\"]", row(id)));
+    s.acts(&row(id));
     s.until("its tab goes", |s| !s.window.nova.desk.has_tab(View::Allow(id)));
     s.run(100.0);
     assert!(s.says(&row(id)).contains("Not signed in"), "nobody closed a page: {}", s.says(&row(id)));
@@ -174,7 +174,9 @@ fn the_same_sign_in_goes_on_in_my_other_browser() {
     assert_eq!(login(&s, id), Some(Login::Waiting), "it was not ended");
     assert!(s.says(&row(id)).contains("Press Allow in your browser"), "{}", s.says(&row(id)));
     allow(&visit);
-    s.until("it is there", |s| s.says(&row(id)).contains("1 tool for every agent"));
+    s.until("it is there", |s| s.says(&row(id)).contains("Connected"));
+    s.opens(&row(id));
+    assert_eq!(s.says(".tool-many"), "1 reads, 1 changes things");
     assert_eq!(s.window.nova.went.len(), 1);
 }
 

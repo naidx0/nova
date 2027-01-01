@@ -145,13 +145,13 @@ fn find_connects_a_service_by_a_few_letters() {
     // It fades, and the browser can be quicker than that.
     s.run(300.0);
     assert!(s.all(".find").is_empty());
-    assert!(s.says(".plug-row").contains("Press Allow in your browser"), "its row says what is next: {}", s.text());
+    assert!(s.says(".shop-need").contains("Press Allow in your browser"), "its row says what is next: {}", s.text());
     allow(&s.window.nova.went[0]);
-    s.until("it is there", |s| s.says(".plug-row").contains("Your agents can use it"));
     let row = format!("#server-{}", s.window.nova.desk.servers()[0].id);
-    s.press(&format!("{row} .entry"));
-    assert_eq!(s.all(&format!("{row} [data-does=\"more\"]")).len(), 1, "it is open");
-    assert!(s.all(&format!("{row} [data-does=\"tools\"]")).is_empty(), "everybody knows what {} is for", service.name);
+    s.until("it is there", |s| s.works(&row));
+    let open = s.opens(&row);
+    assert_eq!(s.all(&format!("{open} [data-does=\"more\"]")).len(), 1, "it is open");
+    assert!(s.all(&format!("{open} [data-does=\"tools\"]")).is_empty(), "everybody knows what {} is for", service.name);
     s.press("#find");
     s.types(service.key);
     s.run(100.0);

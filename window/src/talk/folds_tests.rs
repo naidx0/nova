@@ -54,7 +54,7 @@ fn when_all_are_done_the_lines_go_into_the_head_after_a_moment() {
 #[test]
 fn what_stands_under_the_block_comes_up_with_it_and_nothing_else_moves() {
     // Its head is out of sight, in sight of a talk that is longer than the window, and of one that is not.
-    for high in [420.0, 620.0, 900.0] {
+    for high in [400.0, 620.0, 900.0] {
         let mut s = Screen::new();
         s.window.ui.set_viewport(900.0, high, 1.0);
         s.window.rate.screen = 120.0;
@@ -91,7 +91,7 @@ fn what_stands_under_the_block_comes_up_with_it_and_nothing_else_moves() {
         }
         assert!(below.windows(2).all(|it| it[1] <= it[0] + 0.6), "{high}: never down: {below:?}");
         let whole = below[0] - below[below.len() - 1];
-        assert!((whole - 160.0).abs() < 1.0, "{high}: by its five lines: {whole}");
+        assert!((whole - 150.0).abs() < 1.0, "{high}: by its five lines: {whole}");
         let largest = below.windows(2).map(|it| it[0] - it[1]).fold(0.0, f32::max);
         assert!(largest < 80.0, "{high}: in one movement and no jump: {largest} of {below:?}");
     }
@@ -209,7 +209,7 @@ fn with_less_motion_the_lines_are_gone_in_one_picture() {
             seen.push(high);
         }
     }
-    assert_eq!(seen, [188, 28]);
+    assert_eq!(seen, [178, 28]);
 }
 
 /// So many in one block, all at work, called "Part 1" and so on as they were sent.
@@ -264,8 +264,8 @@ fn of_many_those_at_work_have_the_lines() {
         if changes.last().is_some_and(|it: &(f64, Vec<usize>)| s.now - it.0 < 80.0) {
             for goes in s.all(".job-lines > .bye") {
                 let y = s.rect(goes)[1];
-                let ends = y + crate::glide::shown(&s.window.ui, goes, 32.0).clamp(0.0, 32.0);
-                let mixes = now.iter().find(|it| it.1 + 32.0 > y + 1.0 && it.1 < ends - 16.0);
+                let ends = y + crate::glide::shown(&s.window.ui, goes, 30.0).clamp(0.0, 30.0);
+                let mixes = now.iter().find(|it| it.1 + 30.0 > y + 1.0 && it.1 < ends - 16.0);
                 assert!(mixes.is_none() || ends <= y, "{mixes:?} over one from {y} to {ends}");
             }
         }
@@ -278,7 +278,7 @@ fn of_many_those_at_work_have_the_lines() {
             // Those that stay are seen where they were, and set out from there.
             let jumps = now.iter().filter_map(|it| Some(last.iter().find(|was| was.0 == it.0)?.1 - it.1));
             let jumps = jumps.fold(0.0, f32::max);
-            assert!(jumps < 0.5 * 32.0 * gone.len() as f32 + 1.0, "{gone:?} jump {jumps}");
+            assert!(jumps < 0.5 * 30.0 * gone.len() as f32 + 1.0, "{gone:?} jump {jumps}");
             for it in &gone {
                 assert!(s.now - ended[it - 1] >= 1_990.0, "{it} was seen done: {}", s.now - ended[it - 1]);
             }

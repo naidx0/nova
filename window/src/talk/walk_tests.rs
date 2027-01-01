@@ -202,7 +202,9 @@ fn keeps_the_rules(agent: &str, thinks: bool) {
         if let [open] = open[..] {
             opened += 1;
             let y = s.rect(open)[1];
-            let below: Vec<_> = s.all(".talk-rows .talk-row").into_iter().filter(|it| s.rect(*it)[1] > y).collect();
+            let own = s.window.ui.closest(open, ".talk-row");
+            let rows = s.all(".talk-rows .talk-row").into_iter().filter(|it| Some(*it) != own);
+            let below: Vec<_> = rows.filter(|it| s.rect(*it)[1] > y).collect();
             assert!(below.is_empty(), "{agent}: a thought that comes stands over something newer: {}", s.text());
             assert!(
                 !works.starts_with("Running") && !works.starts_with("Waits for Who"),

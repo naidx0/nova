@@ -1,9 +1,9 @@
-//! The ribbon: one pull of a wide sheet of silk, the same one everywhere (decided 145). Each place looks at the piece of it that
-//! its shape and its words leave.
+//! The ribbon: many strands that lie loose at the left, come together before the middle and go on as one warm band, the same one
+//! everywhere (decided 145). It begins behind the words that stand beside it.
 //!
 //! [`lies`] puts it into its place, as a node of its own that holds nothing else, so that what is kept of it goes with that
 //! node. It is one line in its style: `background: paint(ribbon, "beside")`. Where words stand it goes: `"beside"` for a head, or so
-//! many px above the lower edge, and `""` where no words are. The second word says how much of the ribbon is there. It cannot stand
+//! many px above the lower edge, and `""` where no words are. `"head"` is a head that ends where its page does: there it leaves. The second word says how much of the ribbon is there. It cannot stand
 //! in a sheet: the kit reads those while Nova is built, and knows no paint of ours there.
 //!
 //! It has no ground of its own. Its dark end is what it lies on, in every look and also on glass.
@@ -166,6 +166,7 @@ fn size(doc: &mut Document, at: NodeId) -> [f32; 2] {
 fn painted(words: Words, whole: f64) -> String {
     let words = match words {
         Words::Nowhere => "\"\"".into(),
+        Words::Head => "\"head\"".into(),
         Words::Beside | Words::Over => "\"beside\"".into(),
         Words::Below(high) => high.to_string(),
     };
@@ -220,10 +221,12 @@ fn paint(cx: &mut PaintCx<'_>, args: &[Value]) {
     // A sheet that opens grows by a hair, and so would the dots of what lies in it. It is drawn for the size that it ends at.
     cx.scale = cx.doc.scale;
     let (wide, high) = (f64::from(at.w), f64::from(at.h));
+    let named = |what: &str| matches!(args.first(), Some(Value::Str(it)) if &**it == what);
+    let leaves = named("head");
     let words = match args.first() {
-        Some(Value::Str(it)) if &**it == "beside" && high < LOW => Words::Over,
-        Some(Value::Str(it)) if &**it == "beside" && wide < NARROW.0 => Words::Below(NARROW.1),
-        Some(Value::Str(it)) if &**it == "beside" => Words::Beside,
+        _ if (leaves || named("beside")) && high < LOW => Words::Over,
+        _ if (leaves || named("beside")) && wide < NARROW.0 => Words::Below(NARROW.1),
+        _ if leaves || named("beside") => Words::Beside,
         Some(Value::Number(it)) => Words::Below(f64::from(*it)),
         _ => Words::Nowhere,
     };
@@ -232,6 +235,7 @@ fn paint(cx: &mut PaintCx<'_>, args: &[Value]) {
         high,
         scale: f64::from(cx.scale),
         words,
+        leaves,
         samples: samples(cx, [at.w.to_bits(), at.h.to_bits()]),
         whole: args.get(1).map_or(1.0, |it| if let Value::Number(it) = it { f64::from(*it) } else { 1.0 }),
         grain: true,

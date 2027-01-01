@@ -496,8 +496,12 @@ fn site(says: &Arc<Mutex<String>>) -> (String, Arc<AtomicUsize>) {
     let counts = read.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
-            let _ = stream.read(&mut [0; 4096]);
+            let (mut stream, mut asked) = (stream.unwrap(), [0; 4096]);
+            let _ = stream.read(&mut asked);
+            // A Nova that runs on this computer asks every new server for the name of its page.
+            if !asked.starts_with(b"GET /milk ") {
+                continue;
+            }
             let body = says.lock().unwrap().clone();
             let _ =
                 write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());

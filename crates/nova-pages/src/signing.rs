@@ -351,8 +351,7 @@ impl Page {
 
     /// The pages of the engine and of extensions are the person's alone, whatever leads an agent to them.
     pub fn is_for(&self, address: &str) -> bool {
-        let web = ["http:", "https:", "about:", "blob:", "data:", "file:"];
-        self.profile == Profile::Mine || web.iter().any(|it| address.starts_with(it))
+        self.profile == Profile::Mine || crate::far::is_for_agents(address)
     }
 
     /// Whether what comes down is kept. A run of a routine only reads, so it leaves no files behind.

@@ -438,6 +438,118 @@ fn what_nobody_answers_says_so() {
     assert_eq!(auto, [true, true, false, false], "what came from others stays as it was: {got}");
 }
 
+/// #743, 80: Nova asked every two minutes, and so late was a letter here.
+#[test]
+fn a_mailbox_says_by_itself_that_something_came_or_was_read_elsewhere() {
+    let post = PostOffice::open("abcd", &[BANK]).unwrap();
+    let mut it = Program::start(&post, "abcd");
+    let named = it.ask("tools/list", json!({})).to_string();
+    assert!(!named.contains("hear_mail"), "{named}");
+    let (ok, words) = it.call("hear_mail", json!({"on": true}));
+    assert!(ok, "{words}");
+    let waits = |many: usize| {
+        for _ in 0..400 {
+            if post.heard().iter().filter(|it| *it == "IDLE").count() >= many {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        panic!("it never listens: {:?}", post.heard());
+    };
+    waits(1);
+    // To say it twice is to say it once.
+    assert!(it.call("hear_mail", json!({"on": true})).0);
+    let hears = |it: &mut Program| {
+        let mut line = String::new();
+        it.from.read_line(&mut line).unwrap();
+        serde_json::from_str::<Value>(&line).unwrap()["method"].clone()
+    };
+    post.comes(PRINTER);
+    assert_eq!(hears(&mut it), "notifications/mail");
+    waits(2);
+    post.reads_one(1);
+    assert_eq!(hears(&mut it), "notifications/mail");
+    assert_eq!(post.heard().iter().filter(|it| *it == "LOGIN").count(), 1, "{:?}", post.heard());
+    assert_eq!(post.changes(), [""; 0], "to listen changes nothing");
+}
+
+#[test]
+fn a_mail_server_that_says_nothing_by_itself_is_left_alone() {
+    let post = PostOffice::open("abcd", &[BANK]).unwrap();
+    post.is_silent();
+    let mut it = Program::start(&post, "abcd");
+    assert!(it.call("hear_mail", json!({"on": true})).0);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    post.comes(PRINTER);
+    assert_eq!(it.unread().len(), 2, "it answers as before, and nothing stands before the answer");
+    assert!(!post.heard().contains(&"IDLE".to_owned()), "{:?}", post.heard());
+}
+
+const PLANS: &str = "From: Ada <ada@example.com>\nReply-To: Office <office@example.com>\nTo: me@example.com, Bo <bo@example.com>\n\
+Cc: Cy <cy@example.com>\nSubject: The plans\nMessage-ID: <plans@example.com>\nReferences: <first@example.com>\n\
+Date: Wed, 30 Dec 2026 10:00:00 +0000\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=\"x\"\n\n\
+--x\nContent-Type: multipart/related; boundary=\"y\"\n\n--y\nContent-Type: text/plain; charset=utf-8\n\nHere they are.\n\
+--y\nContent-Type: image/png; name=\"logo.png\"\nContent-ID: <logo@example.com>\nContent-Disposition: inline; filename=\"logo.png\"\n\
+Content-Transfer-Encoding: base64\n\niVBORw==\n--y--\n\
+--x\nContent-Type: application/pdf\nContent-Disposition: attachment;\n filename*=UTF-8''Gr%C3%B6%C3%9Fe.pdf\n\
+Content-Transfer-Encoding: base64\n\nJVBERi0xLjQK\n--x--\n";
+
+/// #743, 80. What came with a letter could only be seen in the mailbox itself.
+#[test]
+fn a_letter_says_what_is_attached_and_gives_a_file_when_it_is_asked() {
+    for gmail in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let post = PostOffice::open("abcd", &[BANK]).unwrap();
+        post.archives(&PLANS.replace("%C3%9Fe.pdf", "%C3%9Fe%E2%80%AE.pdf"));
+        if gmail {
+            post.marks(1, false, "");
+        }
+        let mut it = Program::start(&post, "abcd");
+        let named = it.ask("tools/list", json!({})).to_string();
+        assert!(!named.contains("name_files") && !named.contains("take_file"), "no agent finds it: {named}");
+        let files = brought(&mut it, "name_files", json!({"ids": ["none@example.com", "plans@example.com"]}));
+        // The picture stands in the text and is no file. What turns a name around for the eye is not in it.
+        assert_eq!(files, json!([{"name": "Größe.pdf", "bytes": 9, "part": "2"}]));
+        let (to, other) = (folder.path().join("it.pdf"), folder.path().join("other"));
+        let given = json!({"ids": ["plans@example.com"], "part": "2", "to": to});
+        assert_eq!(brought(&mut it, "take_file", given.clone()), json!(9));
+        assert_eq!(std::fs::read(&to).unwrap(), b"%PDF-1.4\n");
+        // Nothing is written over, and no part but a file is given.
+        assert!(!it.call("take_file", given).0);
+        assert!(!it.call("take_file", json!({"ids": ["plans@example.com"], "part": "1.1", "to": other})).0);
+        assert!(!other.exists() && !it.call("name_files", json!({"ids": ["none@example.com"]})).0);
+        assert_eq!(brought(&mut it, "name_files", json!({"ids": ["7-1"]})), json!([]));
+        assert_eq!(post.changes(), [""; 0]);
+    }
+}
+
+/// The computer slept, or it is on another network: nobody presses anything, and what came meanwhile is said.
+#[test]
+fn a_line_that_was_lost_is_there_again_by_itself_and_says_what_came_meanwhile() {
+    let post = PostOffice::open("abcd", &[BANK]).unwrap();
+    let mut it = Program::start(&post, "abcd");
+    assert!(it.call("hear_mail", json!({"on": true})).0);
+    let count = |what: &str| post.heard().iter().filter(|it| *it == what).count();
+    let until = |what: &str, many: usize| {
+        for _ in 0..1_800 {
+            if count(what) >= many {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        panic!("no {what}: {:?}", post.heard());
+    };
+    until("IDLE", 1);
+    post.goes_away(true);
+    post.comes(PRINTER);
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    post.goes_away(false);
+    until("IDLE", 2);
+    let mut line = String::new();
+    it.from.read_line(&mut line).unwrap();
+    assert!(line.contains("notifications/mail"), "{line}");
+}
+
 /// A letter with two files, one of them with a name that leads elsewhere.
 const PROOF: &str = "From: Ada Byron <ada@example.com>\nReply-To: The print shop <shop@example.com>\n\
 To: me@example.com, \"Ek, Bo\" <bo@example.com>\nCc: Cleo Marsh <cleo@example.com>, ME@example.com\nSubject: The proof\n\

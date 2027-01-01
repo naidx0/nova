@@ -842,3 +842,29 @@ fn the_work_of_a_turn_can_go_into_its_line_with_its_end() {
         assert_eq!(w.0.app.desk.ends_from(w.1), None);
     }
 }
+
+/// "One paragraph of the agent is one thing: it is the heading as a whole, or it is an answer as a whole" (LEAD, 31 December, #747).
+/// "Good." stood alone over the rest of its own line.
+#[test]
+fn a_paragraph_is_the_head_as_a_whole_or_an_answer_as_a_whole() {
+    let short = "Good. Three photos at first, and the map comes after the payment.";
+    let long = "The photos are most of it: 48 of them load at once, though a phone shows three. I load three now, and the rest as one swipes.";
+    let sees = |says: &str| {
+        let mut w = Works::new();
+        w.says(says);
+        w.does(read("src/pay.rs"));
+        w.does(ran("npm test"));
+        w.sees()
+    };
+    let heads = |all: &[String], says: &str| all.iter().any(|it| it.starts_with('[') && it.contains(says));
+    let all = sees(short);
+    assert!(heads(&all, short) && !all.iter().any(|it| it.contains("Good.") && !it.contains("payment")), "{all:#?}");
+    let all = sees(long);
+    assert!(
+        !heads(&all, "I load three now") && all.iter().any(|it| it.contains("48 of them") && it.contains("swipes")),
+        "{all:#?}"
+    );
+    // What stands in a paragraph before it is an answer, as it was.
+    let all = sees(&format!("{long}\n\n{short}"));
+    assert!(heads(&all, short) && !heads(&all, "swipes"), "{all:#?}");
+}

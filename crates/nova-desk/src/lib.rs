@@ -9,6 +9,7 @@ mod absent;
 pub mod accounts;
 mod acts;
 pub mod adds;
+pub mod attached;
 mod away;
 mod batches;
 mod behind;
@@ -457,6 +458,8 @@ pub(crate) struct Host {
     library_short: bool,
     /// How often agents used the services there, once somebody asked.
     server_uses: Option<nova_model::ServerUses>,
+    /// What only some of its agents have as skills.
+    own_skills: Option<nova_model::OwnSkills>,
     /// What the engine found there for these words.
     found: (String, Vec<nova_model::Piece>),
     /// It is too old to put away what nobody uses.
@@ -476,6 +479,8 @@ pub(crate) struct Host {
     /// How many had not said how they are the last time, and how often that was so with nothing new.
     silent: (usize, u8),
     changed: bool,
+    /// Another plan is put away than its list on the disk says.
+    off: bool,
     looked: Looked,
     /// Since when its line is being made.
     coming: Ms,
@@ -547,6 +552,8 @@ enum Asked {
     /// The engine here was told which extensions and settings there are.
     CarryTold,
     ServerUses,
+    /// Whether some are to come.
+    OwnSkills(bool),
     SignIn(ServerId),
     Check(Of),
     /// The files of this project or folder, for the box of the thread that somebody began to write in. Until they come the
@@ -615,6 +622,7 @@ pub struct Desk {
     luck: Luck,
     outs: Vec<Out>,
     came: came::Came,
+    files: attached::Files,
     writes: wrote::Writes,
     to_agents: went::Given,
     /// Files on their way to another computer, and where those that arrived lie here.
@@ -1248,8 +1256,15 @@ impl Desk {
                 (host.since, host.changed) = (host.start.map(|it| Since::heard(it, host.since, rev, anew)), true);
                 host.half |= !host.there;
                 self.told = true;
+                let off = |it: &Thing| self.thing(it.id).is_some_and(|had| had.plan_off != it.plan_off);
+                let off = rows.iter().any(|row| matches!(row, Said::Thing(it) if off(it)));
+                self.hosts[h].off |= off;
                 rows.into_iter().for_each(|row| self.row_in(h, row, changed));
                 self.list_heard(h);
+                // Whoever kills the window has read that it is put away: the next one does not ask about it again.
+                if off && self.hosts[h].there {
+                    self.keep_host(h);
+                }
             }
             // Asked before it was known that another computer has it.
             Down::Items { thing, .. } | Down::NotOpen { thing, .. } | Down::Grow { thing, .. }
@@ -1507,8 +1522,8 @@ impl Desk {
             gone.sort_unstable();
             gone.into_iter().for_each(|id| self.put_host(id, h, None));
             self.hosts[h].changed = true;
-            self.keep_host(h);
         }
+        self.keep_host(h);
         // Even a partial list can have removed a thread. Only now can its draft enter the inbox.
         self.stale = true;
         self.drafts_listed(h);
@@ -1854,7 +1869,9 @@ impl Desk {
             if (is_silent || stale)
                 && let Some(before) = host.agents.iter().find(|old| old.name == it.name && !old.silent())
             {
-                *it = before.clone();
+                // The check asked nothing about its other accounts.
+                let accounts = it.accounts.take().filter(|_| !is_silent).or_else(|| before.accounts.clone());
+                *it = AgentInfo { accounts, ..before.clone() };
             }
         }
         host.silent = (silent, if silent == host.silent.0 { host.silent.1.saturating_add(1) } else { 0 });
@@ -1953,6 +1970,7 @@ impl Desk {
             (Asked::CarryTold, _) => {}
             (Asked::Server, got) => self.server_came(id, got),
             (Asked::ServerUses, got) => self.server_uses_came(h, got),
+            (Asked::OwnSkills(comes), got) => self.own_skills_came(h, comes, got),
             (Asked::Plans, got) => {
                 if let Ok(Got::Plans(all)) = got {
                     self.hosts[h].plans = all;
@@ -2092,7 +2110,7 @@ impl Desk {
             (Asked::Bring(id, end), got) => self.gift_came(id, end, got),
             // Its row says it already.
             (Asked::SignIn(id), Err(no))
-                if self.over() == Over::Settings
+                if self.sees_connections()
                     && self
                         .server(id)
                         .is_some_and(|it| it.works == nova_model::servers::Works::No(no.words.clone())) => {}
@@ -2124,6 +2142,11 @@ impl Desk {
     }
 
     // Where the person is.
+
+    /// The page Connections is in sight, and nothing lies over it.
+    pub fn sees_connections(&self) -> bool {
+        self.over() == Over::Nothing && self.tab().is_some_and(|tab| tab.views().contains(&View::Connections))
+    }
 
     /// What the pane with the keyboard shows.
     pub fn front(&self) -> View {
@@ -2319,9 +2342,11 @@ impl Desk {
         self.places.away.extend(away);
     }
 
-    /// An empty new tab goes when the person has left it. From the Inbox, from Nova and from Usage they come back to it.
+    /// An empty new tab goes when the person has left it. From the Inbox, from Nova, from Usage and from Connections they come back to it.
     fn leaves_blank(&mut self) {
-        let left = |it: &&Tab| it.front() != View::Usage && !self.is_novas(it) && !self.places.walks();
+        let left = |it: &&Tab| {
+            !matches!(it.front(), View::Usage | View::Connections) && !self.is_novas(it) && !self.places.walks()
+        };
         let Some(here) = self.places.here().filter(left) else { return };
         let here = here.id;
         let left = self.places.tabs.iter().filter(|it| it.id != here && self.is_blank(it)).map(|it| it.id);
@@ -2378,8 +2403,8 @@ impl Desk {
             // It comes only with its address: `opens_allow`.
             View::New(_) | View::Allow(_) => {}
             // Only looked at: an empty tab is still there when it is closed.
-            View::Usage if self.places.restore(view) => {}
-            View::Usage => self.places.open(view, Strip::Agent, None, false),
+            View::Usage | View::Connections if self.places.restore(view) => {}
+            View::Usage | View::Connections => self.places.open(view, Strip::Agent, None, false),
         }
     }
 
@@ -3530,6 +3555,11 @@ impl Desk {
         }
     }
 
+    /// What its computer has to tell of this talk is still on its way.
+    pub fn catches_up(&self, thing: ThingId) -> bool {
+        self.chat(thing).is_some_and(Chat::lacks)
+    }
+
     /// Whether anything stands in this talk at that place or behind it.
     pub fn went_on(&self, thing: ThingId, from: u64) -> bool {
         self.chat(thing).is_some_and(|chat| chat.at(from).is_some())
@@ -3597,6 +3627,12 @@ impl Desk {
     pub fn plan_now(&self, thing: ThingId) -> Option<(ItemId, &Plan)> {
         self.around(thing).now?;
         self.chat(thing)?.plan_now()
+    }
+
+    /// The list of a turn that is not over, also while that waits for an answer. It comes into the talk with the end.
+    pub fn list_now(&self, thing: ThingId) -> Option<ItemId> {
+        let goes_on = self.around(thing).now.is_some() || !self.questions(thing).is_empty();
+        self.chat(thing).filter(|_| goes_on)?.plan_now().map(|it| it.0)
     }
 
     /// Who helps with what goes on there: threads it started for this and helpers of its own program, the oldest first.
@@ -4401,11 +4437,14 @@ impl Desk {
             && std::mem::take(&mut host.changed)
             && let Some((name, bytes)) = self.list(h)
         {
-            self.outs.push(Out::Keep { name, bytes: Some(bytes), now: false });
+            // The press goes from the disk with the answer, and at once. What came of it has to be there before that.
+            let now = std::mem::take(&mut self.hosts[h].off);
+            self.outs.push(Out::Keep { name, bytes: Some(bytes), now });
         }
     }
 
-    /// What is known of each computer now, as it is kept. On the disk is what it was when that was reached last.
+    /// What is known of each computer now, as it is kept. On the disk is what it was when that was reached last, or
+    /// when a plan was put away.
     pub fn lists(&self) -> impl Iterator<Item = (String, Vec<u8>)> {
         (0..self.hosts.len()).filter_map(|h| self.list(h))
     }
@@ -4577,7 +4616,8 @@ impl Desk {
         let mut order: HashMap<_, _> = near.iter().enumerate().map(|(i, &id)| (id, (i, None))).collect();
         for at in 0..self.chats.len() {
             let thing = self.chats[at].thing;
-            if !near[..front].contains(&thing) {
+            // Who reads further up finds it as they left it. What is over folds where they read the end.
+            if !near[..front].contains(&thing) && self.chats[at].reads_where().is_none() {
                 self.chats[at].left();
                 self.chats[at].hand(Hand::Away);
             }

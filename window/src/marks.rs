@@ -90,6 +90,7 @@ pub fn view(nova: &Nova, view: View) -> Icon {
     match view {
         View::New(_) => Icon::ChatNew,
         View::Usage => Icon::Usage,
+        View::Connections => Icon::Plug,
         View::Changes(_) => Icon::Diff,
         View::Plan(_) => Icon::Plan,
         View::Helpers(_) => Icon::Users,
