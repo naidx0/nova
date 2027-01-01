@@ -1,7 +1,8 @@
 //! Nova's settings, once: the page draws this list, and an agent whom the person asks for a change gets the same one.
 
 use crate::{
-    Desk, Fact, Ground, Help, Lines, SIZES, Show, SignIns, connected::here, models::models, search::WAYS, words,
+    Desk, Fact, Ground, Help, Lines, SIZES, Show, SignIns, connected::here, groups::ASKED_FOR, models::models,
+    search::WAYS, words,
 };
 use nova_model::{Browser, PageAnswer, Rights, ThingId, Tidy, tools::Set};
 
@@ -90,6 +91,10 @@ pub(crate) fn tidy_name(hours: u32) -> String {
 }
 const MARKS: &str = "bookmarks-bar";
 pub const LEARNS: &str = "help-learns";
+const NAMES: &str = "names";
+const WRITES: &str = "While you write";
+const UNDER_BOX: &str = "The line under the box shows";
+const AT_FOOT: &str = "The line at the bottom shows";
 const ON: &str = "on";
 const OFF: &str = "off";
 
@@ -115,7 +120,100 @@ pub struct Setting {
     pub now: String,
 }
 
+/// What one changes often is on top, then what belongs together, and what gives something away is last. What is not named
+/// here comes behind these as it is.
+const ORDER: [&str; 25] = [
+    "frame",
+    "size",
+    "lines",
+    "slim",
+    MAY,
+    BEGINS,
+    "renews",
+    NAMES,
+    TABS,
+    SESSIONS,
+    "help-words",
+    "help-slips",
+    "help-next",
+    LEARNS,
+    SEARCH,
+    MARKS,
+    BROWSER,
+    SIGN_INS,
+    PAGES,
+    OPENS,
+    VISITS,
+    "brings",
+    CALLS,
+    CALLS_ALL,
+    "number",
+];
+
+/// The page of the settings on which it stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sheet {
+    Look,
+    Agents,
+    Browser,
+    Notifications,
+}
+
 impl Setting {
+    pub fn sheet(&self) -> Sheet {
+        match self.head {
+            _ if self.key == "number" => Sheet::Notifications,
+            "Agents" | AGENTS_MAY | WRITES => Sheet::Agents,
+            _ if matches!(self.key, NAMES | TABS | SESSIONS) => Sheet::Agents,
+            "Pages" => Sheet::Browser,
+            "Notifications" => Sheet::Notifications,
+            _ => Sheet::Look,
+        }
+    }
+
+    /// The how manyth on its page.
+    pub fn place(&self) -> usize {
+        ORDER.iter().position(|it| *it == self.key).unwrap_or(ORDER.len())
+    }
+
+    /// One sets it once, or never. It lies behind a line of its page.
+    pub fn is_rare(&self) -> bool {
+        matches!(self.key, NAMES | TABS | SESSIONS | VISITS | PAGES | OPENS | "brings")
+            || self.head == WRITES
+            || self.head.ends_with(" shows")
+    }
+
+    /// What was chosen before anybody chose. Only of what is rare.
+    fn begins(&self) -> &'static str {
+        match self.key {
+            TABS => "12",
+            SESSIONS => "0",
+            VISITS | PAGES | "brings" => OFF,
+            key if ASKED_FOR.iter().any(|fact| Fact::FOOT.iter().any(|it| it.0 == *fact && it.1 == key)) => OFF,
+            _ => ON,
+        }
+    }
+
+    /// The person chose it otherwise and wants to find it again.
+    pub fn is_changed(&self) -> bool {
+        self.is_rare() && self.now != self.begins()
+    }
+
+    /// In a few words, for the line behind which it lies.
+    pub fn part(&self) -> &'static str {
+        match self.key {
+            NAMES => "names",
+            TABS | SESSIONS => "old tabs and sessions",
+            VISITS => "your history",
+            PAGES => "where agents work",
+            OPENS => "what they open",
+            "brings" => "sign-ins of other browsers",
+            _ if self.head == UNDER_BOX => "the line under the box",
+            _ if self.head == AT_FOOT => "the line at the bottom",
+            _ => "help while you write",
+        }
+    }
+
     pub fn is_on(&self) -> bool {
         self.now == ON
     }
@@ -165,6 +263,19 @@ impl Desk {
         match open {
             Some(open) => _ = self.taste.signed.insert(site.into(), open),
             None => _ = self.taste.signed.remove(site),
+        }
+    }
+
+    /// The parts of "General" stand under it in the settings.
+    pub fn general_is_open(&self) -> bool {
+        self.taste.general
+    }
+
+    pub fn opens_general(&mut self, open: bool) {
+        if self.taste.general != open {
+            self.taste.general = open;
+            self.stale = true;
+            self.show(Show::Control);
         }
     }
 
@@ -302,13 +413,10 @@ impl Desk {
         all.push(switch(CALLS_ALL, "Notifications", "Also when something is done", about, self.calls_for_all()));
         let whose: Vec<_> = self.say_next().into_iter().map(Into::into).collect();
         let costs = if whose.is_empty() { String::new() } else { words::costs(whose) };
-        let mut writes = |key, name, about: &str, is| all.push(switch(key, "While you write", name, about, is));
+        let mut writes = |key, name, about: &str, is| all.push(switch(key, WRITES, name, about, is));
         HELPS.iter().for_each(|it| writes(it.1, it.2, if it.0 == Help::Next { &costs } else { "" }, self.helps(it.0)));
         writes(LEARNS, "Learn from what you write", "Only on this computer", self.learns());
-        for (head, facts) in [
-            ("The line under the box shows", Fact::UNDER.as_slice()),
-            ("The line at the bottom shows", Fact::FOOT.as_slice()),
-        ] {
+        for (head, facts) in [(UNDER_BOX, Fact::UNDER.as_slice()), (AT_FOOT, Fact::FOOT.as_slice())] {
             all.extend(facts.iter().map(|(fact, key, name)| switch(key, head, name, "", self.says(*fact))));
         }
         // First of all, for it says what agents do with everything else.

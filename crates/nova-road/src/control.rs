@@ -49,6 +49,10 @@ enum Ask {
     Connect(EndpointId),
     InviteThread(ThingId),
     Guests,
+    /// The answer comes once it is certain that this one is away.
+    Gone(EndpointId),
+    /// And here when it says that it is awake.
+    Calls(EndpointId),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -173,6 +177,13 @@ impl Control {
         Ok(())
     }
 
+    /// Waits for an answer that can take hours: whether it came to that, or this engine cannot look now, as one whose keys are
+    /// not open. An error: it ended, or it is an older one that hangs up on this.
+    async fn waits(mut pipe: Box<dyn Stream>, what: Ask) -> io::Result<bool> {
+        send(&mut *pipe, what).await?;
+        Ok(matches!(read(&mut *pipe).await?, Answer::Done))
+    }
+
     pub fn road(&self, id: EndpointId) -> impl nova_link::Road + Clone + use<> {
         Via(self.clone(), id)
     }
@@ -187,6 +198,31 @@ impl nova_link::Road for Via {
 
     fn patience(&self) -> Duration {
         crate::dial::PATIENCE
+    }
+
+    fn gone(&self) -> Later<'_, ()> {
+        Box::pin(async {
+            // While the engine here starts anew, or cannot look, nobody knows anything, and an older one never will.
+            let mut rests = 1;
+            loop {
+                if let Ok(pipe) = self.0.0.dial().await
+                    && let Ok(true) = Control::waits(pipe, Ask::Gone(self.1)).await
+                {
+                    return;
+                }
+                sleep(Duration::from_secs(rests)).await;
+                rests = (rests * 2).min(16);
+            }
+        })
+    }
+
+    fn calls(&self) -> Later<'_, ()> {
+        Box::pin(async {
+            let Ok(pipe) = self.0.0.dial().await else { return std::future::pending().await };
+            if !matches!(Control::waits(pipe, Ask::Calls(self.1)).await, Ok(true)) {
+                std::future::pending().await
+            }
+        })
     }
 
     fn dial(&self) -> Later<'_, io::Result<Box<dyn Stream>>> {
@@ -390,6 +426,15 @@ impl Service {
                 let road = if let Some((_, road)) = first { road } else { self.get().await?.road(id)? };
                 return Ok((Answer::Done, Some(road.dial().await?)));
             }
+            Ask::Gone(_) | Ask::Calls(_) if !self.known()? => return Err(refused(())),
+            Ask::Gone(id) => {
+                self.get().await?.road(id)?.gone().await;
+                Answer::Done
+            }
+            Ask::Calls(id) => {
+                self.get().await?.road(id)?.calls().await;
+                Answer::Done
+            }
         };
         Ok((answer, None))
     }
@@ -416,7 +461,13 @@ impl Service {
     async fn serve(&self, mut local: Box<dyn Stream>) -> io::Result<()> {
         let ask = timeout(WAIT, read(&mut *local)).await.map_err(gone)??;
         let invites = matches!(ask, Ask::Invite);
-        let (reply, remote) = match self.answer(ask).await {
+        let waits = matches!(ask, Ask::Gone(_) | Ask::Calls(_));
+        let answer = tokio::select! {
+            it = self.answer(ask) => it,
+            // Whoever asked has heard it in another way, or left.
+            _ = local.read_u8(), if waits => return Ok(()),
+        };
+        let (reply, remote) = match answer {
             Ok(ok) => ok,
             Err(e) if e.kind() == io::ErrorKind::PermissionDenied => (Answer::Refused, None),
             Err(e) if e.to_string() == nova_keys::OLDER => (Answer::Closed, None),
@@ -511,6 +562,20 @@ impl nova_link::Outside for Service {
     fn join(&self, link: String, digits: String) -> Later<'_, io::Result<()>> {
         let digits = Zeroizing::new(digits);
         Box::pin(async move { self.pair(&link, &digits).await.map(drop) })
+    }
+
+    fn leaves(&self) {
+        if let Some(device) = self.active.get() {
+            device.leaves();
+        }
+    }
+
+    fn back(&self) -> Later<'_, ()> {
+        Box::pin(async {
+            if let Some(device) = self.active.get() {
+                device.back().await;
+            }
+        })
     }
 
     fn paired(&self) -> Later<'_, io::Result<Vec<nova_link::Computer>>> {
@@ -781,6 +846,37 @@ mod tests {
         assert!(matches!(answers(Ask::Invite).await, Answer::Invitation(..)));
         assert!(matches!(answers(Ask::List).await, Answer::List(peers) if peers.is_empty()));
         service.active.get().expect("open now").close().await;
+    }
+
+    /// Its key store can wait for a password, or fail, and one from before this question hangs up on it. Then the engine here
+    /// knows nothing of another computer. (An older one counted as proof here until a reader saw that it says nothing.)
+    #[tokio::test(start_paused = true)]
+    async fn an_engine_here_that_cannot_look_calls_nobody_away() {
+        use nova_link::{Door as _, Road as _};
+        let answers: [(&str, fn() -> Option<Answer>, bool); 4] = [
+            ("its key is closed", || Some(Answer::Closed), false),
+            ("its key store fails", || Some(Answer::Unavailable), false),
+            ("an older one", || None, false),
+            ("it is away", || Some(Answer::Done), true),
+        ];
+        let id = iroh::SecretKey::generate().public();
+        for (name, answer, ends) in answers {
+            let dir = tempfile::tempdir().expect("a folder");
+            let within = dir.path().join("road");
+            fs::create_dir(&within).expect("a folder");
+            let mut door = Local::of(&within).and_then(|it| it.listen()).expect("a pipe");
+            let engine = tokio::spawn(async move {
+                while let Ok(mut window) = door.next().await {
+                    assert!(matches!(read(&mut *window).await, Ok(Ask::Gone(_))));
+                    if let Some(says) = answer() {
+                        send(&mut *window, says).await.expect("said");
+                    }
+                }
+            });
+            let road = Control::of(dir.path()).expect("a road").road(id);
+            assert_eq!(timeout(Duration::from_secs(600), road.gone()).await.is_ok(), ends, "{name}");
+            engine.abort();
+        }
     }
 
     // A named pipe cannot close only its writing half. Until it sees a disconnect the window can stay idle forever.
