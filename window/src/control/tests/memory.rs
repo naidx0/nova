@@ -178,11 +178,11 @@ fn what_waits_for_my_yes_stands_over_all_else_and_says_why() {
     });
     studio.comes(&mut s);
     memory(&mut s);
-    assert_eq!(s.each(PANELS)[..2], ["Waiting for your yes", "You"]);
-    panel(&mut s, "Waiting for your yes");
+    assert_eq!(s.each(PANELS)[..2], ["Waiting for your approval", "You"]);
+    panel(&mut s, "Waiting for your approval");
     assert_eq!(
         s.each(".knows-why"),
-        ["An agent noted this after it had read what others wrote. No agent hears it until you keep it."]
+        ["An agent saved this after reading text from others. Agents can't use it until you keep it."]
     );
     let says = from(&s, id);
     // The lead: "An address in a source is only its place", and the whole of it under the pointer and behind a press.
@@ -231,11 +231,11 @@ fn each_sentence_says_where_it_comes_from_and_both_names_lead_there() {
     reads(&mut s);
     let (day, before) = (on(now - 3 * DAY), on(now - 4 * DAY));
     let by = "Used 3 hours ago by Receipt one cent off.";
-    assert_eq!(from(&s, learned), format!("From what you said {before} in The till. {by}"));
-    assert_eq!(from(&s, written), format!("You wrote it {}.", on(now - 5 * DAY)));
+    assert_eq!(from(&s, learned), format!("You said this {before} in The till. {by}"));
+    assert_eq!(from(&s, written), format!("Added by you {}.", on(now - 5 * DAY)));
     assert_eq!(from(&s, noted), format!("Noted {day} in The till, for Shop."));
     assert_eq!(from(&s, found), format!("Noted {day} in The till from src/pay.ts, for Shop."));
-    assert_eq!(from(&s, lost), format!("From what you said {day}. Used 3 hours ago."), "no name, and no word about it");
+    assert_eq!(from(&s, lost), format!("You said this {day}. Used 3 hours ago."), "no name, and no word about it");
     let page = s.says(".centre");
     assert!(!page.to_lowercase().contains("unknown") && !page.contains("is gone"), "{page}");
     for (which, to) in [(0, till), (1, receipt)] {

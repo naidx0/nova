@@ -476,7 +476,7 @@ fn it_says_on_which_computer_it_waits() {
     let (mut s, _) = talk();
     opens(&mut s);
     // The card that invites says so, and what will stand here.
-    let empty = "Nothing made yet";
+    let empty = "Nothing here yet";
     s.until("nothing was made", |s| s.says(".library").starts_with(empty));
     studio(&mut s);
     s.until("it waits", |s| s.says(".library") == "Looking on Studio");
@@ -681,7 +681,9 @@ fn when_all_of_it_is_code_it_says_so() {
     let mut all = things(&mut s, 3);
     all.iter_mut().for_each(|it| it.is = Made::File("file:///shop/low.py".into()));
     knows(&mut s, &all, 3);
-    s.until("it says so", |s| s.says(".library").contains("Only code so far"));
+    s.until("it says so", |s| {
+        s.says(".library").contains("Only code files so far. Choose Code under Kind to see them.")
+    });
     takes(&mut s, "#made-kind", "Code");
     assert_eq!(s.all(".piece").len(), 3);
 }
@@ -842,7 +844,7 @@ fn a_card_of_a_computer_that_is_away_says_so_and_opens_no_file_of_this_one() {
             s.press_with(s.all(".piece-one")[1], PointerButton::Primary);
         }
         s.run(300.0);
-        assert!(told(&s).contains("Studio is away"), "{by_name}: {}", told(&s));
+        assert!(told(&s).contains("Studio is offline"), "{by_name}: {}", told(&s));
         assert_eq!(s.window.nova.desk.front(), View::Control, "one stays where one is");
     }
 }
@@ -973,7 +975,7 @@ fn it_says_that_an_older_nova_has_more_than_it_can_show() {
         })
     });
     s.run(300.0);
-    assert_eq!(s.says(".library-lacks"), "There is more on Studio. Update Nova there to see it.");
+    assert_eq!(s.says(".library-lacks"), "There are more files on Studio. Update Nova there to see them.");
     assert!(!s.all(".piece").is_empty(), "the newest stand there as before");
 }
 

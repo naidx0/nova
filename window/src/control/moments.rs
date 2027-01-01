@@ -175,7 +175,7 @@ fn says(it: &MomentChange) -> (&str, &str, &str) {
     match it {
         MomentChange::Added { text, .. } => ("New", "", text),
         MomentChange::Changed { was, text, .. } => ("Changed", was, text),
-        MomentChange::Gone { text, .. } => ("Forgotten", "", text),
+        MomentChange::Gone { text, .. } => ("Deleted", "", text),
         MomentChange::Unknown(_) => ("", "", words::NEWER_ITEM),
     }
 }
@@ -199,7 +199,7 @@ fn first(doc: &mut Document, at: NodeId, d: &Desk, h: usize, it: &Moment, front:
         <div class="moment-in">
             <div class="moment-head">
                 if let Some(of) = of {
-                    <button class="act bare moment-from" title="Show me where" on:click={press::opens(move |n| visit(n, of, None))}>{|doc: &mut Document, at| head(doc, at, d, it)}</button>
+                    <button class="act bare moment-from" title="Open session" on:click={press::opens(move |n| visit(n, of, None))}>{|doc: &mut Document, at| head(doc, at, d, it)}</button>
                 } else { {|doc: &mut Document, at| head(doc, at, d, it)} }
                 if front > 0 { <button id="moment-newer" class="icon small" title="Newer" aria-label="Newer" on:click={press(|n| goes(n, -1))}><i:arrow-down/></button> }
             </div>
@@ -222,7 +222,7 @@ fn first(doc: &mut Document, at: NodeId, d: &Desk, h: usize, it: &Moment, front:
                 }
             </ul>
             if left > 0 {
-                <button id="moment-all" class="act" title={if left > 1 { "All of it" } else { "" }} on:click={press(move |n| takes(n, h, id, None, false))}>"Remove"</button>
+                <button id="moment-all" class="act" title={if left > 1 { "Remove all" } else { "" }} on:click={press(move |n| takes(n, h, id, None, false))}>"Remove"</button>
             } else if back > 0 {
                 <button id="moment-all" class="act" on:click={press(move |n| takes(n, h, id, None, true))}>{words::UNDO}</button>
             }
