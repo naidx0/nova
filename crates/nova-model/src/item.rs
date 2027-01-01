@@ -7,8 +7,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 
 /// One thing in a thread. It keeps its place for life and is replaced whole when it changes.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(from = "Written<Body, Showed>")]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     pub id: ItemId,
     pub thing: ThingId,
@@ -21,41 +20,39 @@ pub struct Item {
     /// Only of a message that went into a turn that ran: it stands behind this place, where its agent read it, and behind
     /// everything until then. One that waits and has this is read when the turn is over, and not in the middle of it.
     /// Nothing also when an older version wrote it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stands: Option<u64>,
+    #[serde(with = "showed")]
     pub body: Body,
 }
 
-/// As it is written. An older Nova knows no `Showed`: it reads words that never came, which have no row there, and passes over
-/// what stands beside them.
-#[derive(Serialize, Deserialize)]
-struct Written<B, S> {
-    id: ItemId,
-    thing: ThingId,
-    n: u64,
-    rev: Rev,
-    at: Ms,
-    run: Option<RunId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    stands: Option<u64>,
-    body: B,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    made: Option<S>,
-}
+/// An older Nova knows no `Showed`. It reads words that never came, which have no row there, and passes over what lies in them.
+mod showed {
+    use super::{Body, Showed};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-impl Serialize for Item {
-    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
-        let Self { id, thing, n, rev, at, run, stands, body } = self;
-        let (id, thing, n, rev, at, run, stands) = (*id, *thing, *n, *rev, *at, *run, *stands);
-        let none = Body::Words { text: String::new(), done: true };
-        let (body, made) = if let Body::Showed(it) = body { (&none, Some(it)) } else { (body, None) };
-        Written { id, thing, n, rev, at, run, stands, body, made }.serialize(to)
+    #[derive(Deserialize)]
+    struct Words {
+        made: Showed,
     }
-}
 
-impl From<Written<Body, Showed>> for Item {
-    fn from(it: Written<Body, Showed>) -> Self {
-        let Written { id, thing, n, rev, at, run, stands, body, made } = it;
-        Self { id, thing, n, rev, at, run, stands, body: made.map_or(body, Body::Showed) }
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Written {
+        Showed { words: Words },
+        Other(Body),
+    }
+
+    pub fn serialize<S: Serializer>(body: &Body, to: S) -> Result<S::Ok, S::Error> {
+        let Body::Showed(made) = body else { return body.serialize(to) };
+        serde_json::json!({"words": {"text": "", "done": true, "made": made}}).serialize(to)
+    }
+
+    pub fn deserialize<'a, D: Deserializer<'a>>(from: D) -> Result<Body, D::Error> {
+        Ok(match Written::deserialize(from)? {
+            Written::Showed { words } => Body::Showed(words.made),
+            Written::Other(body) => body,
+        })
     }
 }
 
@@ -914,7 +911,9 @@ fn an_older_nova_reads_words_that_never_came_where_something_is_shown() {
     let item = Item { id: ItemId(id), thing: ThingId(id), n: 1, rev: 1, at: 1, run: None, stands: None, body };
     let written = serde_json::to_value(&item).unwrap();
     assert_eq!(serde_json::from_value::<Item>(written.clone()).unwrap(), item);
-    assert_eq!(written["body"], serde_json::json!({"words": {"text": "", "done": true}}));
+    // That one reads no more than it knows, so this is what it has of it.
+    let older: Body = serde_json::from_value(written["body"].clone()).unwrap();
+    assert_eq!(older, Body::Words { text: String::new(), done: true });
 }
 
 #[test]
