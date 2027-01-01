@@ -389,6 +389,40 @@ fn where_a_step_stopped_the_turn_ends_with_why_and_the_plan_offers_again() {
     shop.until("it was tried again", |it| it.steps[1].before.len() == 1 && !it.at_work());
 }
 
+/// Nobody wrote these words to the agent but the plan. So none of them is a bubble of the person: each stands as a quiet line at
+/// the left, where the work is, and one that is tried again says that.
+#[test]
+fn a_step_is_a_quiet_line_in_the_talk_and_no_bubble_of_the_person() {
+    let stops = "call plan {\"state\": \"stopped\", \"came\": \"The bank is closed\"}\nsay I leave it.";
+    let mut shop = Shop::with(
+        json!({"title": "Taxes", "steps": [{"words": "say Read"}, {"words": stops}, {"words": "say Written"}]}),
+    );
+    shop.press("#start-plan");
+    shop.until("it stopped", |it| matches!(it.steps[1].state, State::Stopped(_)));
+    let (thing, again) = (shop.plan().thing, shop.ids()[1]);
+    shop.press(&format!("#again-{again}"));
+    shop.until("it stopped once more", |it| {
+        it.steps[1].before.len() == 1 && matches!(it.steps[1].state, State::Stopped(_))
+    });
+    shop.s.window.nova.act(|d| d.go(View::Thing(thing)));
+    shop.s.until("both tries", |s| s.all(".of-nova").len() == 3);
+    shop.s.run(300.0);
+    shop.s.shot("steps-in-the-talk");
+    let lines = shop.s.each(".of-nova .work-line");
+    assert_eq!(lines[0].trim(), "say Read");
+    assert!(lines[1].starts_with("call plan") && !lines[1].contains("once before"), "{lines:?}");
+    assert!(lines[2].starts_with("call plan") && lines[2].contains("once before"), "{lines:?}");
+    assert_eq!(shop.s.all(".row-mine").len(), 1, "the wish for a plan: {}", shop.s.text());
+    let [answer, line] = [".row-answer .md", ".of-nova"].map(|it| shop.s.rect(shop.s.all(it)[0])[0]);
+    assert!((answer - line).abs() < 2.0, "it begins where the answer does: {line}, {answer}");
+
+    // What one writes is a bubble as ever.
+    shop.s.press(&format!("[id=\"{}\"]", crate::nova::box_id(thing)));
+    shop.s.types("say Thanks");
+    shop.s.key(Key::Enter, Modifiers::default());
+    shop.s.until("its bubble", |s| s.each(".row-mine .bubble").iter().any(|it| it.contains("say Thanks")));
+}
+
 /// A limit is no fault: the step has the clock and not the cross, the list is not red, and it says that it goes on by itself. After
 /// "Do not" it says when that could be.
 #[test]
