@@ -573,12 +573,19 @@ impl Host {
             if let Kind::Thread { pick: Some(it) } = &mut more.thing.kind {
                 *it = crate::accounts::plain(it);
             }
+            (more.thing.ran, more.thing.answers) = (vec![], None);
+            for item in &mut more.items {
+                if let Body::Said(Said { pick: Some(it), .. }) | Body::Speaks(it) = &mut item.body {
+                    *it = crate::accounts::plain(it);
+                }
+            }
             let given = home.join("pasted");
             more.stays = keeps_back(&given, folder.as_ref().map(|it| &*it.1), &mut more.items);
             more.stays = with(more.stays, own.map(|it| inside(&it)).unwrap_or_default());
             if let Some((name, folder)) = folder {
                 let into = room.path().join("folder");
                 let packed = shelf.packs(&folder, has.as_deref(), repo::MOST, &into)?;
+                leaves_out(&folder, &packed, &mut more.items);
                 parts.push((Load::Folder, into));
                 more.project = Some(Project { name, repo, packed, folder: folder.display().to_string() });
             }
@@ -807,8 +814,8 @@ impl Host {
         let moved = spawn_blocking(move || moved(&read, thing)).await.unwrap_or_else(|_| odd())?;
         // Pictures and files first. Whatever cannot be written is known before it is closed there.
         let lands = self.place_files(&moved.parts);
-        let files: Vec<_> = lands.iter().map(|it| it.1.clone()).filter(|it| !it.exists()).collect();
-        self.notes_of(thing, room, |it| it.files = files)?;
+        let new: HashSet<_> = lands.iter().map(|it| it.1.clone()).filter(|it| !it.exists()).collect();
+        self.notes_files(thing, room, &lands, new)?;
         puts_files(room, &lands)?;
         let Some(project) = moved.moved.project else { return Ok(()) };
         let known = match project.repo.clone().filter(|_| project.packed.on.is_some()) {
@@ -837,6 +844,31 @@ impl Host {
                 .inspect_err(|_| _ = std::fs::remove_dir_all(&folder))
         };
         spawn_blocking(unpacks).await.unwrap_or_else(|_| odd())
+    }
+
+    /// The files that came with this one and were not here go with it. One that came with another that did not begin yet is
+    /// this one's from now on: that other one puts it here again when it begins.
+    fn notes_files(
+        self: &Arc<Self>,
+        thing: ThingId,
+        room: &Path,
+        lands: &[(usize, PathBuf)],
+        mut new: HashSet<PathBuf>,
+    ) -> Result<()> {
+        self.write(Keep::Disk, |w| {
+            let Some(it) = came_into(w, thing, room)? else {
+                return refuse(NoCode::Failed, "It is not wanted there any more.");
+            };
+            for (id, mut other) in w.all_kept::<Came>(COMES)?.into_iter().filter(|it| it.0 != thing.0) {
+                let (both, own) = other.files.into_iter().partition(|at| lands.iter().any(|it| it.1 == *at));
+                other.files = own;
+                if !Vec::is_empty(&both) {
+                    new.extend(both);
+                    w.keep(COMES, id, Some(&other))?;
+                }
+            }
+            w.keep(COMES, thing.0, Some(&Came { files: new.into_iter().collect(), ..it }))
+        })
     }
 
     /// Something more of this try lies here now, and goes with it.
@@ -1194,6 +1226,20 @@ fn keeps_back(given: &Path, project: Option<&Path>, items: &mut [Item]) -> Vec<S
         });
     }
     names
+}
+
+/// What of its project did not go is left out of a message that still waits: there the same path can hold another file.
+fn leaves_out(folder: &Path, packed: &nova_model::afar::Packed, items: &mut [Item]) {
+    let stayed = |file: &String| {
+        let Ok(at) = Path::new(file).strip_prefix(folder) else { return false };
+        let at = Path::new(&packed.below).join(at).to_string_lossy().replace('\\', "/");
+        packed.stays.iter().any(|it| at.strip_prefix(&**it).is_some_and(|it| it.is_empty() || it.starts_with('/')))
+    };
+    for item in items.iter_mut().filter(|it| crate::waiting::is_waiting(it)) {
+        if let Body::Said(said) = &mut item.body {
+            said.files.retain(|it| !stayed(it));
+        }
+    }
 }
 
 /// Both lists, each name once.

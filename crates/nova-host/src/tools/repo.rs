@@ -215,9 +215,18 @@ pub fn unpacks(home: &Path, repo: &Repo, from: &Bundle) -> Result<(PathBuf, Stri
     if !repo.address.is_empty() && from_there.as_ref().is_none_or(|it| it.0 != repo.is || it.1 != repo.address) {
         return no();
     }
-    let Some(folder) = free(&home.join("brought"), &repo.name) else { return no() };
+    let all = home.join("brought");
+    std::fs::create_dir_all(&all)?;
+    let folder = loop {
+        let Some(it) = free(&all, &repo.name) else { return no() };
+        // Only one can make it. Whoever comes at the same moment takes the next name.
+        match std::fs::create_dir(&it) {
+            Ok(()) => break it,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.into()),
+        }
+    };
     let done = (|| {
-        std::fs::create_dir_all(&folder)?;
         let there = Program::new(nova_changes::find("git").unwrap_or_default(), &folder);
         there.run(&["init", "-q"], b"")?;
         // Without a clone: Nova lets git open no address that is a file.
