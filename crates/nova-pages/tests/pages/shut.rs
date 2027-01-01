@@ -500,8 +500,8 @@ fn a_page_with_a_width_of_its_own_says_its_height_once_its_frame_has_one() {
     let base64 = base64::engine::general_purpose::STANDARD;
     let (head, page) = address.split_once("base64,").expect("it is one address");
     let page = String::from_utf8(base64.decode(page).expect("whole")).expect("words");
-    let gets = "iframe{animation:gets 2s steps(1) both}@keyframes gets{from{width:0}to{width:640px}}</style>";
-    let page = page.replacen("</style>", gets, 1);
+    let gets = "<script>setTimeout(() => document.querySelector('iframe').style.width = '640px', 2000)</script>";
+    let page = page + gets;
     let id = w.pages.open(ACCOUNT, &format!("{head}base64,{}", base64.encode(page)));
     w.until("its frame stands there without a width", || w.heard(id, |news| matches!(news, News::Loaded { .. })));
     w.wait(Duration::from_millis(500));
