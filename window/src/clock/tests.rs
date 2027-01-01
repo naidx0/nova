@@ -276,8 +276,10 @@ fn ten_that_work() -> Screen {
     s.press("#new-tab");
     s.window.ui.blur();
     s.until("ten rows that count", |s| s.all(".session .end .clock").len() == 10);
-    // The card about the set up comes once all was looked at, later on a slow computer, and with pictures of its own.
+    // The card about the set up comes once all was looked at, and its ribbon fades in once the program that draws it is made,
+    // however long that takes here. Both are over before the ten seconds begin.
     s.until("the card about the set up", |s| !s.all(".start-card").is_empty());
+    s.until("what draws its ribbon", |_| crate::ribbon::ready());
     // The wall goes with the pictures from here on, and no light goes over the titles for the next 21 s.
     let past = PASSES - s.now % PASSES + CROSSES + 200.0;
     let end = s.now + past;
