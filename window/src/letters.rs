@@ -40,7 +40,7 @@ pub fn colours(doc: &mut Document, ground: Ground) {
 #[cfg(test)]
 mod tests {
     use stencil_ui::gfx::{Image, Renderer};
-    use stencil_ui::ui;
+    use stencil_ui::{Key, Modifiers, ui};
 
     use super::*;
     use crate::start::THEME;
@@ -60,6 +60,37 @@ mod tests {
     #[test]
     fn words_keep_their_grey_on_an_opaque_window() {
         grey(true);
+    }
+
+    /// How many of these dots have a colour.
+    fn coloured(dots: &[[u8; 4]]) -> usize {
+        assert!(dots.iter().any(|it| it[0] > 200), "there are words");
+        dots.iter().filter(|[r, g, b, _]| r.max(g).max(b) - r.min(g).min(b) > 12).count()
+    }
+
+    /// What opens without glass has a ground of its own, and that one is full.
+    #[test]
+    fn words_keep_their_grey_where_one_looks_for_something_without_glass() {
+        let mut s = Screen::new();
+        s.window.ui.set_reduced_transparency(true);
+        let mut wrong = vec![];
+        for ground in Ground::ALL {
+            crate::looks_tests::wears(&mut s, ground);
+            s.key(Key::Char('k'), Modifiers { primary: true, ..Modifiers::default() });
+            s.run(1000.0);
+            // A letter that was never drawn in colours before is grey once more.
+            s.image();
+            let (image, [x, y, w, h]) = (s.image(), s.rect(s.one(".find")).map(|it| it as usize));
+            let rows = image.pixels.chunks(image.width as usize).skip(y).take(h);
+            let card: Vec<[u8; 4]> = rows.flat_map(|row| row[x..x + w].iter().map(|it| it.0)).collect();
+            match coloured(&card) {
+                0 => {}
+                many => wrong.push(format!("{many} in {}", ground.name())),
+            }
+            s.key(Key::Escape, Modifiers::default());
+            s.run(400.0);
+        }
+        assert!(wrong.is_empty(), "coloured dots: {}", wrong.join(", "));
     }
 
     fn grey(opaque: bool) {
@@ -99,9 +130,7 @@ mod tests {
                 .filter(|(x, y, _)| !of_a_sign(*x, *y))
                 .map(|it| it.2)
                 .collect();
-            assert!(pane.iter().any(|it| it[0] > 200), "there are words");
-            let coloured = pane.iter().filter(|[r, g, b, _]| r.max(g).max(b) - r.min(g).min(b) > 12).count();
-            assert_eq!(coloured, 0, "at {scale}");
+            assert_eq!(coloured(&pane), 0, "at {scale}");
         }
     }
 
