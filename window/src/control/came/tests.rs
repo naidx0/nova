@@ -4319,8 +4319,8 @@ fn clear_counts_also_when_the_line_changes_while_the_button_is_down() {
 #[test]
 fn clear_counts_also_when_its_line_is_built_anew_while_the_button_is_down() {
     let post = tempfile::tempdir().unwrap();
-    let mut s = Screen::new();
-    letters_come(&mut s, post.path());
+    // One that is read as a question meanwhile goes to the top, and then the other one stands in this place.
+    let mut s = with_letters(post.path());
     opens(&mut s);
     s.until("the letters", |s| s.all(".mail-one").len() == 2);
     let title = s.each(".mail-one .mail-title")[0].clone();
@@ -4341,7 +4341,7 @@ fn clear_counts_also_when_its_line_is_built_anew_while_the_button_is_down() {
     s.run(400.0);
     assert_ne!(button(&s), was, "it is another one");
     let [x, y, w, h] = s.rect(button(&s));
-    assert!((x..x + w).contains(&at.0) && (y..y + h).contains(&at.1), "in the same place");
+    assert!((x..x + w).contains(&at.0) && (y..y + h).contains(&at.1), "in the same place: {}", s.says(".mail-list"));
     s.does(stencil_ui::InputEvent::PointerUp { x: at.0, y: at.1, button: button_is, pointer, mods });
     s.run(600.0);
     assert!(says_of(&s, &title).is_none(), "{}", s.says(".mail-list"));
