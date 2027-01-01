@@ -652,9 +652,11 @@ fn the_line_that_counts_opens_where_it_stands_under_a_step_that_is_open() {
     let mut w = Works::new();
     w.does(read("src/pay.rs"));
     w.press("Read pay.rs");
+    // Two, for "with one step alone it should open that step with one press" (LEAD, 1 January, #743).
     w.does(ran("npm test"));
+    w.does(ran("npm run lint"));
     w.does(read("src/till.rs"));
-    let place = |w: &Works| w.sees().iter().position(|it| it.contains("Ran the tests")).unwrap();
+    let place = |w: &Works| w.sees().iter().position(|it| it.contains("Ran 2 commands")).unwrap();
     let was = w.sees();
     assert!(was[0].contains("pay.rs") && place(&w) > 0, "{was:#?}");
     let line = was[place(&w)].clone();
