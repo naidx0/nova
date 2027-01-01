@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use nova_desk::{HERE, Reach};
 use nova_model::{Get, Got, No, Up};
-use nova_road::{Control, DEVICE_CODE, EndpointId, Invitation, Peer, Unpaired};
+use nova_road::{Control, DEVICE_CODE, EndpointId, Invitation, Peer, Shown, Unpaired};
 use stencil_ui::{Document, Event, NodeId, ScrollBlock, ui};
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::oneshot::{Receiver, channel};
@@ -45,7 +45,8 @@ pub enum Step {
     #[default]
     No,
     /// The link and the digits for another device. Nothing until the engine made them.
-    Offer { made: Option<Invitation>, until: f64, before: Vec<EndpointId>, phone: Option<Squares> },
+    /// `words`: what leads to the link. Without a relay, and for a phone, there are none.
+    Offer { made: Option<Invitation>, words: Option<Shown>, until: f64, before: Vec<EndpointId>, phone: Option<Squares> },
     /// Those that another computer shows are typed here.
     Join { busy: bool },
     /// The other one came, with the link and the digits from here. What it is as long as it did not say more.
@@ -264,6 +265,7 @@ pub fn offer(nova: &mut Nova, phone: Option<String>) {
         nova,
         Step::Offer {
             made: None,
+            words: None,
             until: f64::INFINITY,
             before,
             phone: phone.map(|page| Squares { page, ..Squares::default() }),

@@ -269,11 +269,10 @@ fn pairs(t: &mut Two, looks: bool) {
     assert!(t.both("the digits", |a, _| !a.all("#device-digits").is_empty()));
     t.goes(200.0);
     shot(t, false, "add-a-computer");
-    t.a.press("#device-link");
-    let link = t.a.s.clipboard().expect("it is copied");
+    let words = t.a.s.says("#device-words");
     let digits: String = t.a.s.says("#device-digits").chars().filter(char::is_ascii_digit).collect();
-    t.a.says(&format!("the link has {} letters", link.len()));
-    t.b.s.does(InputEvent::Paste(link));
+    t.a.says(&format!("the words have {} letters", words.len()));
+    t.b.s.types(&words);
     t.b.s.run(100.0);
     if looks {
         let wrong = format!("{}{}", &digits[..5], (digits.as_bytes()[5] - b'0' + 1) % 10);

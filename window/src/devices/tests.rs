@@ -40,7 +40,7 @@ async fn device(book: &MemoryLookup, own: Arc<Memory>) -> Device {
         .unwrap()
         .address_lookup(book.clone());
     let identity = Identity::open(own).unwrap();
-    let device = identity.bind(builder, RelayMode::Disabled).await.unwrap();
+    let device = identity.bind(builder, RelayMode::Disabled).await.unwrap().in_book(book);
     book.set_endpoint_info(EndpointAddr::new(device.id()).with_ip_addr(device.sockets()[0]));
     device
 }
@@ -527,6 +527,92 @@ fn add_a_computer_shows_the_link_and_the_digits_at_once_and_says_who_came() {
     a.until("new digits", |s| !s.all("#device-digits").is_empty());
 }
 
+/// 110 letters had to get from one computer to the other, by a mail to oneself. Four words are read from one screen and typed
+/// at the other. They stand in no clipboard, no title and no notice.
+#[test]
+fn four_words_and_six_digits_are_all_that_one_carries_over() {
+    let book = MemoryLookup::new();
+    let (mut a, mut b) = (screen("Desk", &book), screen("Laptop", &book));
+    a.press("#connections");
+    a.press("#add-computer");
+    a.until("the words", |s| !s.all("#device-words").is_empty());
+    a.run(64.0);
+    let (words, digits) = (a.says("#device-words"), a.says("#device-digits"));
+    let all: Vec<_> = words.split(' ').collect();
+    assert_eq!(all.len(), 4, "{words}");
+    assert!(a.rect(a.one("#device-words"))[1] < a.rect(a.one("#device-digits"))[1]);
+    assert_eq!((a.says("#device-link"), a.clipboard(), a.window.nova.note()), ("Copy the link".into(), None, None));
+    assert!(!a.says(".shop").contains("nova://"), "{}", a.says(".shop"));
+
+    b.press("#connections");
+    b.press("#add-computer");
+    b.press("#join");
+    let (field, six) = (b.one("#join-link"), b.one("#join-digits"));
+    // One that is not among them is named as soon as it is whole.
+    b.types("mapel");
+    b.run(64.0);
+    assert!(b.all(".device-trouble").is_empty(), "it is still being typed");
+    b.types(" ");
+    b.run(64.0);
+    assert_eq!(b.says(".device-trouble"), "\"mapel\" is none of these words");
+    (0..6).for_each(|_| b.key(Key::Backspace, Modifiers::default()));
+    b.run(64.0);
+    assert!(b.all(".device-trouble").is_empty());
+    b.types(&all[..3].join(" "));
+    b.types(" ");
+    b.run(64.0);
+    assert!(b.all(".device-trouble").is_empty() && b.window.ui.focused() == Some(field));
+    let last = all[3];
+    b.types(&last[..last.len() - 1]);
+    b.run(64.0);
+    assert_eq!(b.window.ui.focused(), Some(field), "the last one is not whole");
+    b.types(&last[last.len() - 1..]);
+    b.run(64.0);
+    assert_eq!(b.window.ui.focused(), Some(six), "four words lead to the digits");
+    b.types(&digits);
+    b.until("the other computer", |s| s.window.nova.roads().len() == 2);
+    a.until("that it worked", |s| !s.all(".device-came").is_empty());
+    assert!(a.all("#device-words").is_empty() && a.all("#device-link").is_empty());
+}
+
+/// They are typed wrong, or nobody shows them any more. Then the words are what one looks at again, and not the digits.
+#[test]
+fn words_that_lead_nowhere_are_typed_again() {
+    let book = MemoryLookup::new();
+    let (mut a, mut b) = (screen("Desk", &book), screen("Laptop", &book));
+    connected(&mut a);
+    a.press("#add-computer");
+    a.until("the words", |s| !s.all("#device-words").is_empty());
+    let (words, digits) = (a.says("#device-words"), a.says("#device-digits"));
+    a.press("#shop-shut");
+    a.run(300.0);
+    connected(&mut b);
+    b.press("#join");
+    b.types("abandon ability able abandon");
+    enter(&mut b);
+    b.types("123456");
+    enter(&mut b);
+    b.run(64.0);
+    assert_eq!(b.says(".device-trouble"), "One of these words is another one");
+    b.press("#device-cancel");
+    joins_with(&mut b, &words, &digits);
+    b.until("a no", |s| s.says(".device-trouble") == "No computer shows these words now");
+    assert_eq!(b.window.ui.focused(), Some(b.one("#join-link")));
+}
+
+/// Without a relay, or with an engine from before, there are no words. Then the link stands there as it did.
+#[test]
+fn where_there_are_no_words_the_link_stands_in_their_place() {
+    let mut a = screen("Desk", &MemoryLookup::new());
+    let (link, digits) = shown(&mut a);
+    if let Step::Offer { words, .. } = &mut a.window.nova.my::<Devices>().step {
+        *words = None;
+    }
+    a.run(64.0);
+    assert!(a.says("#device-link").contains(&link) && a.all("#device-words").is_empty());
+    assert_eq!(a.says("#device-digits"), digits);
+}
+
 /// What to do there is the head of it, and nothing explains the buttons.
 #[test]
 fn a_device_is_added_without_a_line_that_explains() {
@@ -534,7 +620,7 @@ fn a_device_is_added_without_a_line_that_explains() {
     connected(&mut s);
     step(&mut s.window.nova, Step::Sample);
     s.run(200.0);
-    let head = "On the other computer: Connections, Add a computer, I have a link";
+    let head = "On the other computer: Connections, Add a computer, I have words or a link";
     assert_eq!((s.says(".connect-whose").as_str(), s.all(".connect-words").len()), (head, 0));
 }
 
