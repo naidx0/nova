@@ -6,6 +6,8 @@ mod alone;
 mod alone_tries;
 mod asks;
 mod away;
+#[cfg(windows)]
+mod broken;
 mod extends;
 mod far;
 mod files;
