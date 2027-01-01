@@ -10,6 +10,7 @@
 //! Changing over is writing `now` new, in one step. Nothing that runs is ever written over, so a program that is killed
 //! at any moment leaves the old one or the new one, never half of one. Every step can be done again.
 
+mod behind;
 mod home;
 mod net;
 mod now;
@@ -21,6 +22,7 @@ mod trial;
 mod update;
 mod version;
 
+pub use behind::{Behind, Engine};
 pub use home::{Brought, Counts, HANDED, Home, OLDER, Only, SHADERS, Start, went_back};
 pub use net::get;
 pub use now::summed;

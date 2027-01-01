@@ -1,6 +1,7 @@
 //! Every line the interface says by itself, in one place. Plain words, no em dashes, no middle dots.
 
 use crate::{Shape, Sign, chat::Helper, row::End};
+use nova_model::brain::Met;
 use nova_model::signals::{self, Means};
 use nova_model::times::HOUR;
 use nova_model::tools::{Did, Drawn, IN_FRONT, What, end_of};
@@ -155,15 +156,29 @@ pub const AT_ITS_LIMIT: &str = "At its limit";
 /// An answer that came from an old message, or from a place that did not know yet.
 pub const ANSWERED: &str = "That was answered already";
 pub const UNDO: &str = "Undo";
+
+/// Where a line of the last four weeks begins. That is so on every day, so no clock says it.
+pub const WEEKS: &str = "4 weeks ago";
 pub const TAKEN_BACK: &str = "taken back";
 /// Of a drawing.
 pub const UNSEEN: &str = "new since you closed it";
+/// Agents write behind an answer that they would take it. What it is called without that.
+pub fn advised(label: &str) -> Option<&str> {
+    const SAYS: &str = "(recommended)";
+    let at = label.len().checked_sub(SAYS.len()).filter(|at| label.is_char_boundary(*at))?;
+    label[at..].eq_ignore_ascii_case(SAYS).then(|| label[..at].trim_end())
+}
+
 pub const OWN_WORDS: &str = "Or say it in your own words";
 /// The same where only a yes or a no counts.
 pub const INSTEAD: &str = "Or say what to do instead";
 /// The same, once there are words in the box.
 pub const YOUR_ANSWER: &str = "Your answer";
 pub const DO_THIS: &str = "Do this instead";
+/// Several stand there, and the words are for this one. `free`: it takes own words. Else they are a no, and what to do instead.
+pub fn answers_to(asks: &str, free: bool) -> String {
+    format!("{} \"{asks}\"", if free { "Your answer to" } else { "Instead of" })
+}
 pub const LATER_TODAY: &str = "Later today";
 pub const TOMORROW: &str = "Tomorrow";
 pub const OFF_THE_LIST: &str = "Take it off this list";
@@ -237,6 +252,16 @@ pub const FIND: &str = "Find anything";
 /// Where something counts, a project by its name.
 pub fn in_project(name: &str) -> String {
     if name == NO_PROJECT { "Without a project".into() } else { format!("In {name}") }
+}
+
+/// Behind the name of one whose program answers and names no model.
+pub fn without_models(it: &nova_model::AgentInfo) -> &'static str {
+    if it.lacks_model() { "has no model yet" } else { "could not load models" }
+}
+
+/// The same under its name.
+pub fn without_models_under(it: &nova_model::AgentInfo) -> &'static str {
+    if it.lacks_model() { "Has no model yet" } else { "Could not load models" }
 }
 
 /// In the list of a helper that works where this window does not reach.
@@ -996,6 +1021,8 @@ pub const SENT: &str = "Sent";
 pub const STEERED: &str = "Steered";
 /// What that is.
 pub const WHAT_STEERED: &str = "It read this and went on";
+/// In the "+" of the box, while one works that would take it at once.
+pub const SEND_LATER: &str = "Send when it is done";
 /// What "Send now" does.
 pub const WHAT_NOW: &str = "It leaves this step and reads it";
 /// Under one that this command keeps it from.
@@ -1047,13 +1074,18 @@ pub fn no_stop(away: &str) -> String {
     format!("{away}, so nothing there can be stopped now.")
 }
 
+/// The same of what would have begun there.
+pub fn no_start(away: &str) -> String {
+    format!("{away}, so nothing there can be started now.")
+}
+
 /// The same of what counts only at once.
 pub fn no_change(away: &str) -> String {
     format!("{away}, so nothing there was changed.")
 }
 
 pub fn lost(computer: &str) -> String {
-    format!("{} is away. It goes on when that is back", or_computer(computer))
+    format!("{} is away. This goes on when it is back", or_computer(computer))
 }
 
 /// Under a message that waits: this command runs before it.
@@ -1077,8 +1109,7 @@ pub fn not_sent(why: &str) -> String {
 
 pub const AWAY: &str = "Away";
 /// What that means, and the same as short as it stands at the box.
-pub const WAITS_FOR_IT: &str = "What you send waits here until it is back";
-pub const WAITS_HERE: &str = "Your words wait here";
+pub const GOES_LATER: &str = "What you write goes out when it is back";
 
 /// Behind that, when it was seen so long ago.
 pub fn last_seen(ms: Ms) -> String {
@@ -1103,6 +1134,11 @@ pub fn or(mut all: Vec<String>) -> String {
         Some(last) if !all.is_empty() => format!("{} or {last}", all.join(", ")),
         last => last.unwrap_or_default(),
     }
+}
+
+/// So many steps of a plan that rests.
+pub fn left(steps: usize) -> String {
+    if steps == 1 { "1 step left".into() } else { format!("{steps} steps left") }
 }
 
 pub fn plan(done: usize, all: usize) -> String {
@@ -1224,6 +1260,36 @@ pub fn counts(ms: Ms) -> String {
     }
 }
 
+/// Who met, for the narrow place in a line, and of all of them for a sentence.
+pub fn met_short(who: &[String]) -> Option<String> {
+    Some(match who {
+        [] => return None,
+        [one] => one.clone(),
+        [one, two] => format!("{one} and {two}"),
+        [one, rest @ ..] => format!("{one} and {} more", rest.len()),
+    })
+}
+
+/// So many names a sentence has.
+const NAMES: usize = 8;
+
+pub fn met(who: &[String]) -> String {
+    let mut all: Vec<_> = who.iter().take(NAMES).cloned().collect();
+    if who.len() > NAMES {
+        all.push(format!("{} more", who.len() - NAMES));
+    }
+    and(all)
+}
+
+/// How long a meeting took, or how far it came. Nothing: nobody wrote that down.
+pub fn took_a_meeting(it: &Met) -> Option<String> {
+    match (it.broke, it.long.and_then(took)) {
+        (false, long) => long,
+        (true, None) => Some("Broke off".into()),
+        (true, Some(long)) => Some(format!("Broke off after {long}")),
+    }
+}
+
 /// So long one waits for the next sign of a helper before one is told that there was none.
 pub const QUIET: Ms = nova_model::SILENT;
 
@@ -1329,9 +1395,9 @@ impl Ends {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Stand {
     pub needs: usize,
-    works: usize,
+    pub works: usize,
     /// They wait for a place, so nobody is at work on theirs.
-    waits: usize,
+    pub waits: usize,
     done: usize,
     pub ends: Ends,
 }

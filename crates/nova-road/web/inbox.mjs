@@ -241,9 +241,9 @@ export function inbox(view, open, press) {
         })
     }
     if (only === null && it.works.length || only === 1) {
-        put("works", "", () => node("h2", "", "Works now"))
+        put("works", "", () => node("h2", "", "In progress"))
         for (const row of it.works) put(row.thread, row, () => {
-            const item = entry({...row, id:row.thread, state:"working", line:row.does}, open)
+            const item = entry({...row, id:row.thread, line:row.does}, open)
             item.style.paddingLeft = 20 + Math.min(row.deep, 3) * 16 + "px"
             return slides(item, button("Stop", () => { if (press("halt", {thread:row.thread})) shut() }, "main"))
         })
@@ -259,7 +259,7 @@ export function inbox(view, open, press) {
         if (all.more) put("older", "", () => button("Show more", () => press("older"), "older"))
         if (all.note) put("note", all.note, () => node("p", "quiet", all.note))
         else if (!all.rows.length) put("none", all.looks, () => node("p", "quiet", all.looks ? "Looking for it." : "You sent nothing yet."))
-    } else if (only && !it.count[only]) put("none", only, () => node("p", "quiet", NONE[only]))
+    } else if (only && !(only === 1 ? it.works.length : it.count[only])) put("none", only, () => node("p", "quiet", NONE[only]))
     if (only === 1 && view.routines) {
         put("itself", "", () => node("h2", "", "By itself"))
         for (const row of view.routines) put(row.id, row, () => routine(row, press))

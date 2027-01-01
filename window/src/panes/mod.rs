@@ -112,12 +112,24 @@ pub fn most_beside(nova: &Nova) -> usize {
 
 /// The side of a session has room beside it, with the list as the person has it.
 pub fn has_side(nova: &Nova) -> bool {
+    has_sides(nova, 1)
+}
+
+/// The same for the side of this session, beside those that the others have already.
+pub fn has_side_of(nova: &Nova, thing: ThingId) -> bool {
+    let its = nova.desk.tab().and_then(|tab| tab.pane_of(View::Thing(thing)));
+    let others =
+        |tab: &Tab| tab.panes().iter().filter(|it| !tab.tools(it.id).is_empty() && tab.owner(it.id) != its).count();
+    has_sides(nova, 1 + nova.desk.tab().map_or(0, others))
+}
+
+fn has_sides(nova: &Nova, sides: usize) -> bool {
     let list = if nova.desk.slim() { SLIM } else { nova.list_wide() };
     let wants = match nova.desk.tab().map_or(1, Tab::sessions_beside) {
         0 | 1 => WITH_SIDE.0 + WITH_SIDE.1,
-        2 => 2.0 * (TALK + GAP) + WITH_SIDE.1,
+        2 => 2.0 * (TALK + GAP) + sides as f32 * (WITH_SIDE.1 + GAP) - GAP,
         // It comes in as one more column, as wide as they are. See `needs`.
-        many => (many + 1) as f32 * (EACH + GAP),
+        many => (many + sides) as f32 * (EACH + GAP),
     };
     !nova.large() && nova.wide >= OVER.max(list + wants + 24.0 + reach::panel(nova))
 }
@@ -211,9 +223,13 @@ impl Panes {
         if let Some(was) = self.sizes.replace(now).filter(|it| Some(it) != self.sizes.as_ref()) {
             let now = self.sizes.as_ref().unwrap();
             // The list goes also by key: without that nobody sees where the page went. A window that is pulled, another tab and
-            // what is in the hand are there at once.
+            // what is in the hand are there at once, and a plan that comes by itself.
             let list = was.0 != now.0;
-            let moves = !pulls && !crate::pace::at_once(doc) && was.1[1..] == now.1[1..] && was.2 == now.2;
+            let moves = !pulls
+                && !crate::plans::came(nova)
+                && !crate::pace::at_once(doc)
+                && was.1[1..] == now.1[1..]
+                && was.2 == now.2;
             let moves = moves && !nova.narrow && (list || !doc.has_class(doc.root(), "by-key"));
             let all = panes.iter().filter_map(|it| Some((it, doc.get_element_by_id(&format!("pane-{}", it.id))?)));
             let all: Vec<_> = all.map(|(it, node)| stood(doc, node, words(nova, it.view))).collect();
@@ -286,6 +302,7 @@ impl Area for Panes {
             matches!(show, Show::Tabs | Show::Edge | Show::List) || *show == Show::Control && nova.desk.at_nova()
         }) || news.about(&nova.desk, &self.shown)
             || crate::first::changed(news)
+            || crate::control::cards::changed(nova, news)
             || news.own::<left::Mine>()
             || news.own::<pages::Web>()
             || news.own::<Files>()
@@ -612,9 +629,7 @@ fn head(
                 {|doc: &mut Document, at| reach::does_button(doc, at, nova)}
             }
             if let Some((names, _)) = &share {
-                <button class="icon" title={format!("Share with {names}")} aria-label={format!("Share with {names}")} on:click={press(move |n| {
-                    if let Some((room, what)) = rooms::beside(n, view) { n.act(|d| d.put_in(room, what)); }
-                })}><i:{Icon::Users}/></button>
+                <button class="icon" title={format!("Share with {names}")} aria-label={format!("Share with {names}")} on:click={press(move |n| rooms::share_beside(n, view))}><i:{Icon::Users}/></button>
             }
             // An empty one is only to be filled, or closed.
             if thing.is_some() && (!(web && several) || file.is_some()) && change.is_none() {

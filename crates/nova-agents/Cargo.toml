@@ -60,6 +60,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "fake-opencode"
+path = "tests/fake/opencode.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "fake-devin"
 path = "tests/fake/devin.rs"
 test = false

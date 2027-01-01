@@ -457,6 +457,70 @@ async fn every_window_hears_who_waits_and_what_is_done_with_the_talk_is_done_wit
     assert!(post.sent().is_empty());
 }
 
+/// A look had worked out who waits, and before it said so the letter was cleared and that was said. Then the older list came after
+/// the newer one, and the letter was named as waiting once more until the next look.
+#[tokio::test]
+async fn a_cleared_letter_is_not_named_as_waiting_by_a_look_that_began_before() {
+    use std::{
+        cell::Cell,
+        sync::atomic::{AtomicU8, Ordering::SeqCst},
+    };
+    /// 1: the next one that is about to say it stands still. 2: it does. 3: it goes on.
+    static AT: AtomicU8 = AtomicU8::new(0);
+    fn holds() {
+        if AT.compare_exchange(1, 2, SeqCst, SeqCst).is_ok() {
+            // Where the other one has to wait for this one, it goes on by itself.
+            for _ in 0..100 {
+                if AT.load(SeqCst) == 3 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let post = PostOffice::open("abcd", &[FRIEND]).unwrap();
+    // Somebody whom the person has written to waits for them.
+    post.writes("From: me@example.com\nTo: bo@example.com\nSubject: The stand\n\nIt is ready.\n");
+    // It runs in here, where one can stand between two of its steps.
+    tokio::spawn(nova_host::run(crate::rests::options(at)));
+    while !at.join("host.lock").exists() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let (mut s, mut other) = (Post::open(at), Post::open(at));
+    let Some(_) = mailbox(&mut s.w, &post).await else { return };
+    s.asked(AskBrain::Now).await;
+    other.w.until("who waits", |w| w.waits.iter().any(|it| it.title == "Friday")).await;
+    s.w.until("who waits", |w| w.waits.iter().any(|it| it.title == "Friday")).await;
+    let talk = other.w.waits[0].id;
+
+    nova_host::BEFORE_SAID.set(holds).unwrap();
+    AT.store(1, SeqCst);
+    let look = AskBrain::Look(Look { which: Which::Open, count: 50, ..Look::default() });
+    let had = s.w.got.len();
+    s.w.send(Up::Get { id: 5, get: Get::Inbox(look) });
+    for _ in 0..1200 {
+        if AT.load(SeqCst) == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(AT.load(SeqCst), 2, "it is about to say who waits");
+    other.asked(AskBrain::Do { talks: vec![talk], does: DoTalk::Done, how: How::default() }).await;
+    AT.store(3, SeqCst);
+    // The look can be answered a moment before it is said that the letter was cleared. After that nobody names it again.
+    let (cleared, back) = (Cell::new(false), Cell::new(false));
+    s.w.until("the look, and that it was cleared", |w| {
+        let none = w.waits.is_empty();
+        back.set(back.get() || cleared.get() && !none);
+        cleared.set(cleared.get() || none);
+        w.got.len() > had && cleared.get()
+    })
+    .await;
+    assert!(!back.get(), "it was cleared: {:?}", s.w.waits);
+}
+
 /// Every window that shows the list asks for it again when that is said, on every computer of the person.
 #[tokio::test]
 async fn a_look_that_finds_nothing_new_says_nothing_and_a_letter_that_needs_nobody_is_said_once() {

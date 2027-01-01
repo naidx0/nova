@@ -704,7 +704,7 @@ fn what_moves_under_the_settings_holds_still_until_they_are_shut() {
     };
     let (before, _) = changes(&mut s);
     assert!(before[0] >= 6 && before[1] >= 20, "the light goes on: {before:?}");
-    s.press("#settings");
+    s.general();
     s.run(900.0);
     s.shot("light-under-the-settings");
     let (under, place) = changes(&mut s);
@@ -717,7 +717,7 @@ fn what_moves_under_the_settings_holds_still_until_they_are_shut() {
     assert!(x + w > left + wide, "the line ends at {} and the settings at {}", x + w, left + wide);
     assert!(!super::under::is(&s.window.ui, tab), "what stands beside the glass goes on");
 
-    s.press("#settings");
+    s.general();
     s.run(700.0);
     let (began, mut off, mut moves) = (crate::clock::began(&s.window.ui).unwrap(), 0.0_f64, 0);
     for _ in 0..60 {
@@ -808,7 +808,7 @@ fn the_system_keeps_the_signs_beside_the_settings() {
         [tab, line].map(|it| s.window.ui.state::<Lent>(it).is_some())
     };
     assert_eq!(has(&mut s, &mut lends), [true; 2]);
-    s.press("#settings");
+    s.general();
     assert_eq!(has(&mut s, &mut lends), [true, false], "the sign of the tab, and the line that holds still");
     // Only what the window asks for by itself, as the time that goes on. One sign alone would be 72.
     let mut asked = 0;
@@ -817,7 +817,7 @@ fn the_system_keeps_the_signs_beside_the_settings() {
         lends.looks(&mut s.window.ui);
     }
     assert!(asked < 24, "{asked} pictures in 2.4 seconds");
-    s.press("#settings");
+    s.general();
     assert_eq!(has(&mut s, &mut lends), [true; 2], "they are shut again");
 }
 

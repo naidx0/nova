@@ -154,7 +154,7 @@ impl Finder {
         Ok(one.query_row(params![TOOK, message.0], column).optional()?)
     }
 
-    fn item(&self, id: ItemId) -> Result<Option<Item>> {
+    pub fn item(&self, id: ItemId) -> Result<Option<Item>> {
         let sql = "SELECT items.json FROM items JOIN rows ON rows.key = items.key >> 32 WHERE items.id = ?";
         Ok(self.0.prepare_cached(sql)?.query_row([id.0], column).optional()?)
     }

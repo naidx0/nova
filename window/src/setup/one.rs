@@ -136,6 +136,11 @@ impl One {
 }
 
 impl One {
+    /// Whether a window of this folder is open, also when only the small one is left. That one hears nothing of it.
+    pub fn is_there(&self) -> bool {
+        self.file("window.lock").is_ok_and(|it| matches!(it.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
+    }
+
     /// `not`: gets the number of the program that is the window now, before that one is told anything.
     pub fn place<T>(&self, mut not: impl FnMut(u32) -> Option<T>) -> Place<T> {
         let until = Instant::now() + LEAVES;

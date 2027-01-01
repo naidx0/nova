@@ -1586,6 +1586,27 @@ async fn the_plan_of_a_second_sign_in_is_asked_for_though_the_first_is_out() {
     assert!(all.contains(&account_key("other", "2")), "{all:?}");
 }
 
+/// Found by a reader, 31 December: the second one is not in use, and its person signs it out in the program itself. Its numbers
+/// stood on the page of the plans until their week was over.
+#[tokio::test]
+async fn a_second_sign_in_that_is_over_leaves_no_numbers_behind() {
+    let folder = several();
+    let at = folder.path();
+    one_with(at, serde_json::json!({"plan": "large", "accounts": true}));
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    checked(&mut w).await;
+    w.ok(Act::Account(DoAccount::New { agent: "other".into(), account: "2".into() })).await;
+    fs::write(at.join("accounts/other-2/in"), "").unwrap();
+    w.send(Up::Get { id: 4, get: Get::Plans });
+    let has = |w: &Window, id: &str| w.used.iter().any(|it| it.agent == account_key("other", id));
+    w.until("both plans", |w| has(w, "") && has(w, "2")).await;
+    fs::remove_file(at.join("accounts/other-2/in")).unwrap();
+    w.send(Up::Get { id: 5, get: Get::Agents });
+    w.until("that of the second is gone", |w| !has(w, "2")).await;
+    assert!(has(&w, ""), "the first one is still in");
+}
+
 /// Through Google Cloud it works without a sign-in, and its command says all the same that nobody is signed in.
 #[tokio::test]
 async fn one_that_works_without_a_sign_in_is_not_said_to_be_out() {

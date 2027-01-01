@@ -140,6 +140,9 @@ pub struct Used {
     /// Why it did not say it when it was asked last, in its own words. All else is then from `at`, when it did.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub no: String,
+    /// Of whom it is, as `Who::mark`. Nothing: nobody could tell, or an older Nova asked it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<u16>,
 }
 
 /// The plan of another maker.
@@ -181,7 +184,7 @@ impl Whose {
 
 /// Who is signed in, as numbers that mean something only beside the key they were made with. They are in no log and go to
 /// no window and no other computer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, Serialize, Deserialize)]
 pub struct Who {
     pub mail: u64,
     /// One address can be in several of them, each with a plan of its own.
@@ -189,6 +192,17 @@ pub struct Who {
     pub org: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<u64>,
+    /// This one goes to the person's own windows, for it is the same on every computer: with it two accounts of theirs are
+    /// told apart. It is so short that a name cannot be read out of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<u16>,
+}
+
+/// The mark says nothing that the others do not, and what was kept before there was one has none.
+impl PartialEq for Who {
+    fn eq(&self, it: &Self) -> bool {
+        (self.mail, self.org, self.plan) == (it.mail, it.org, it.plan)
+    }
 }
 
 impl Who {
@@ -200,6 +214,11 @@ impl Who {
             (None, Some((a, b))) if a == b => Some(true),
             _ => None,
         }
+    }
+
+    /// Whether all that both say is the same. Where neither says more than an address, that is all there is to go by.
+    pub fn is(self, it: Self) -> bool {
+        self == it || self.same(it) == Some(true)
     }
 }
 
@@ -490,15 +509,21 @@ impl AgentInfo {
             (None, _) if self.waits => Is::Unused,
             (None, _) => Is::Missing,
             (_, Some(false)) => Is::SignedOut,
+            _ if self.catalog_failed => Is::Wrong,
             // One that has a command to sign in and does not say whether somebody did.
             (_, None) if self.says_who => Is::Wrong,
             _ => Is::Good,
         }
     }
 
+    /// It names no model, and nobody is signed in: that would bring some.
+    pub fn lacks_model(&self) -> bool {
+        self.is() == Is::Wrong && self.catalog_failed && self.signed_in.is_none()
+    }
+
     /// It is there and has not said how it is, perhaps only because it is slow.
     pub fn silent(&self) -> bool {
-        self.is() == Is::Wrong
+        self.is() == Is::Wrong && !self.catalog_failed
     }
 }
 
@@ -516,6 +541,7 @@ pub fn first(all: &[AgentInfo]) -> First<'_> {
     for it in all {
         match it.is() {
             Is::Good | Is::Old => return First::Is(it),
+            Is::Wrong if it.catalog_failed => {}
             Is::Wrong | Is::Silent => return First::Waits(it),
             Is::Unused | Is::Missing | Is::SignedOut => {}
         }

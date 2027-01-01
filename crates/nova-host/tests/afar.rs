@@ -28,16 +28,19 @@ use tokio::{
 };
 
 /// What of these computers meets the other pieces of Nova.
+mod carries;
 mod folders;
 mod goes_on;
 mod line_ends;
 mod models;
+mod passwords;
 mod people;
 mod programs;
 mod ran;
 mod services;
 mod sources;
 mod waits;
+mod waits_for_room;
 
 /// The way from the first computer to the second. It can be cut, and mended.
 struct Wire {
@@ -46,10 +49,14 @@ struct Wire {
     paired: AtomicBool,
     cuts: watch::Sender<u32>,
     dialed: AtomicUsize,
+    /// So many milliseconds until the second one hears that it is called.
+    slow: AtomicUsize,
     /// The second one has a Nova that knows nothing of this: it hangs up.
     old: AtomicBool,
     /// That the second one did an order is lost on the way.
     no_done: AtomicBool,
+    /// After so many more things with their files the second one is away. Zero: it stays.
+    files_left: AtomicUsize,
     /// A third computer, set up from a copy of the second one, so it says that it is that one.
     twin: Mutex<Option<serde_json::Value>>,
     /// What went to it after its first words.
@@ -57,6 +64,8 @@ struct Wire {
     /// It is paired and answers nobody.
     twin_sleeps: AtomicBool,
     twin_dialed: AtomicUsize,
+    /// Nobody knows whether the second one is away, or its line only broke.
+    unsure: AtomicBool,
     /// All that went over it between the first two, in both directions.
     heard: Mutex<Vec<u8>>,
 }
@@ -80,6 +89,16 @@ impl Wire {
 struct Way2(Arc<Wire>);
 
 impl Road for Way2 {
+    fn gone(&self) -> Later<'_, ()> {
+        Box::pin(async {
+            // A Nova that ends says goodbye, and then that is certain too.
+            let there = || self.0.up.load(SeqCst) && self.0.door.lock().unwrap().is_some();
+            while self.0.unsure.load(SeqCst) || there() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+    }
+
     fn dial(&self) -> Later<'_, io::Result<Box<dyn Stream>>> {
         Box::pin(async {
             let away = || io::Error::from(io::ErrorKind::NotConnected);
@@ -87,6 +106,7 @@ impl Road for Way2 {
                 return Err(away());
             }
             self.0.dialed.fetch_add(1, SeqCst);
+            tokio::time::sleep(Duration::from_millis(self.0.slow.load(SeqCst) as u64)).await;
             let door = self.0.door.lock().unwrap().clone().ok_or_else(away)?;
             let (near, near_end) = tokio::io::duplex(1 << 16);
             if self.0.old.load(SeqCst) {
@@ -124,6 +144,10 @@ impl Road for Way2 {
                         }
                         if to_a.write_all(&head).await.is_err() || to_a.write_all(&body).await.is_err() {
                             break;
+                        }
+                        let files = body.starts_with(b"{\"Ok\":{\"files\"") && wire.files_left.load(SeqCst) > 0;
+                        if files && wire.files_left.fetch_sub(1, SeqCst) == 1 {
+                            wire.cut();
                         }
                     }
                 };
@@ -270,6 +294,7 @@ fn engine(
     name: &str,
     outside: Arc<dyn Outside>,
     more: &[Arc<dyn nova_agents::Agent>],
+    helpers: fn(&mut nova_host::load::Room, usize) -> Option<usize>,
 ) -> (mpsc::Sender<Accepted>, Within) {
     let mut agents = agents(folder);
     agents.extend(more.iter().cloned());
@@ -280,11 +305,13 @@ fn engine(
         limits: Limits {
             hold: Duration::from_secs(2),
             paired: Duration::from_millis(300),
+            gives: Duration::from_secs(4),
+            counts: Duration::from_secs(3),
             // A copy is made also where the disk is nearly full.
             room: 0,
             // Both computers are this one, and what else it works on says nothing about them: with all of its processors
             // busy the sixth helper of a storm did not begin.
-            helpers: |_, _| Some(9),
+            helpers,
             ..Limits::default()
         },
         tools: Some((env!("CARGO_BIN_EXE_nova-host").into(), vec!["mcp".into(), folder.display().to_string()])),
@@ -332,12 +359,15 @@ impl Two {
             paired: AtomicBool::new(true),
             cuts: watch::Sender::new(0),
             dialed: AtomicUsize::new(0),
+            slow: AtomicUsize::new(0),
             old: AtomicBool::new(false),
             no_done: AtomicBool::new(false),
+            files_left: AtomicUsize::new(0),
             twin: Mutex::default(),
             to_twin: Mutex::default(),
             twin_sleeps: AtomicBool::new(false),
             twin_dialed: AtomicUsize::new(0),
+            unsure: AtomicBool::new(false),
             heard: Mutex::default(),
         });
         let mut it = Self {
@@ -372,7 +402,8 @@ impl Two {
     fn starts(&mut self, which: usize) {
         let wire = self.wire.clone();
         let outside: Arc<dyn Outside> = if which == 0 { Arc::new(Paired(wire)) } else { Arc::new(LetsIn(wire)) };
-        let (door, host) = engine(self.folders[which].path(), &self.names[which], outside, &self.more[which]);
+        let helpers = [waits_for_room::here, waits_for_room::there][which];
+        let (door, host) = engine(self.folders[which].path(), &self.names[which], outside, &self.more[which], helpers);
         if which == 1 {
             *self.wire.door.lock().unwrap() = Some(door);
         } else {
@@ -756,8 +787,37 @@ async fn a_computer_that_is_away_starts_nothing() {
     assert_eq!(helpers(&near, it.boss).len(), 1);
 }
 
+/// Its line only broke, and nobody knows whether it is away. Then nobody says so, and what an agent wants there waits for it.
+#[tokio::test]
+async fn a_computer_that_is_only_not_reached_is_not_called_away_and_what_is_wanted_waits() {
+    let (it, mut near, mut far) = Two::new().await;
+    near.open(it.boss);
+    asks(&mut near, it.boss, &starts("Once", "say Once")).await;
+    let there = helper(&mut far, it.boss, "Once").await.id;
+    until(&mut near, "it was there once", |s| came(s, it.boss).len() == 1).await;
+    it.wire.unsure.store(true, SeqCst);
+    it.wire.cut();
+    asks(&mut near, it.boss, &starts("Later", "say Later")).await;
+    // Longer than one is asked whether it is there.
+    let _ = timeout(Duration::from_secs(4), async { while near.hear().await.is_ok() {} }).await;
+    let on = |s: &Seat| rows(s)[&there].on.as_ref().unwrap().away;
+    assert_eq!(on(&near), None, "nobody knows that");
+    assert!(!answers(&near).contains("nothing was started"), "{}", answers(&near));
+    it.wire.mend();
+    helper(&mut far, it.boss, "Later").await;
+    until(&mut near, "it was done", |s| came(s, it.boss).len() == 2).await;
+    assert_eq!(helpers(&near, it.boss).len(), 2, "once");
+    // The same break, and now it is certain.
+    it.wire.cut();
+    let _ = timeout(Duration::from_millis(500), async { while near.hear().await.is_ok() {} }).await;
+    assert_eq!(on(&near), None);
+    it.wire.unsure.store(false, SeqCst);
+    until(&mut near, "it is away", |s| on(s).is_some()).await;
+}
+
 /// Nova there becomes an older one, which hangs up on these words, while a helper works. Its row here is not called done and
-/// nothing more is started. When the newer one is back, what came of it is here, once.
+/// nothing more is started. When the newer one is back, what came of it is here, once. That computer takes each call, so it is
+/// awake and nobody calls it away. (This test wanted `away` here until a reader saw that each call was taken.)
 #[tokio::test]
 async fn an_older_nova_on_the_other_side_takes_no_helper_and_loses_none() {
     let (it, mut near, mut far) = Two::new().await;
@@ -769,13 +829,18 @@ async fn an_older_nova_on_the_other_side_takes_no_helper_and_loses_none() {
     it.wire.hiccup();
     until_row(&mut far, id, "it is done there", |it| !it.busy() && it.line.contains("Found")).await;
     let away = |it: &Thing| it.on.as_ref().is_some_and(|on| on.away.is_some());
-    assert!(until_row(&mut near, id, "it is away", away).await.busy(), "nobody here knows that it is done");
+    let mute = |it: &Thing| it.line == "Desk says nothing of it. Its Nova may be older";
+    let row = until_row(&mut near, id, "nothing is heard of it", |it| mute(it) || away(it)).await;
+    assert!(row.busy(), "nobody here knows that it is done");
+    // Longer than any three tries.
+    let _ = timeout(Duration::from_secs(6), async { while near.hear().await.is_ok() {} }).await;
+    assert!(mute(&rows(&near)[&id]) && !away(&rows(&near)[&id]), "it is awake: {:?}", rows(&near)[&id]);
     asks(&mut near, it.boss, &starts("Second", "say Second")).await;
     until(&mut near, "why not", |s| answers(s).contains("is older and takes no helpers yet")).await;
     assert!(came(&near, it.boss).is_empty());
     it.wire.old.store(false, SeqCst);
     until(&mut near, "what came of it", |s| came(s, it.boss).iter().any(|it| it.contains("Found"))).await;
-    until_row(&mut near, id, "it is done here", |it| !it.busy() && !away(it)).await;
+    until_row(&mut near, id, "it is done here", |it| !it.busy() && !away(it) && !mute(it)).await;
     assert_eq!((came(&near, it.boss).len(), helpers(&near, it.boss).len(), helpers(&far, it.boss).len()), (1, 1, 1));
 }
 
@@ -849,6 +914,9 @@ async fn find_says_which_computers_there_are() {
     it.wire.cut();
     asks(&mut near, it.boss, &tool("find", json!({"words": "Computers"}))).await;
     until(&mut near, "away", |s| answers(s).contains("Desk | away, last heard ")).await;
+    it.wire.unsure.store(true, SeqCst);
+    asks(&mut near, it.boss, &tool("find", json!({"words": "COMPUTERS"}))).await;
+    until(&mut near, "nobody knows", |s| answers(s).contains("Desk | not reached yet, last heard ")).await;
 }
 
 /// A step of a plan is done there, and the plan here goes on with what it says of it.
@@ -970,7 +1038,7 @@ async fn one_that_was_never_heard_may_be_the_one_that_is_meant() {
     near.open(it.boss);
     it.wire.cut();
     asks(&mut near, it.boss, &starts("Count", "say One")).await;
-    until(&mut near, "why not", |s| answers(s).contains("It may be the one that is away")).await;
+    until(&mut near, "why not", |s| answers(s).contains("It may be the one that was never reached")).await;
     assert!(answers(&near).contains("Nothing was started"), "{}", answers(&near));
     assert!(helpers(&near, it.boss).is_empty());
 }
@@ -1009,7 +1077,7 @@ async fn at_rest_nothing_goes_round() {
     const SOME: Duration = Duration::from_secs(5);
     let rounds = || nova_host::ROUNDS.each_ref().map(|it| it.load(SeqCst));
     let folder = tempfile::tempdir().unwrap();
-    let (_door, alone) = engine(folder.path(), "Alone", Arc::new(Nobody), &[]);
+    let (_door, alone) = engine(folder.path(), "Alone", Arc::new(Nobody), &[], waits_for_room::here);
     let seat = house::here(folder.path()).await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     let before = rounds();

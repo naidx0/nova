@@ -58,6 +58,11 @@ impl Shop {
         Self { at: tempfile::tempdir().unwrap() }
     }
 
+    /// Without a key, for an engine that keeps none.
+    pub(crate) fn plain(&self) -> String {
+        json!({"mcpServers": {"shop": {"command": NOVA, "args": ["pretend-server", self.at.path()]}}}).to_string()
+    }
+
     fn config(&self, name: &str) -> String {
         let args = ["pretend-server".into(), self.at.path().display().to_string()];
         json!({"mcpServers": {name: {"command": NOVA, "args": args, "env": {"TOKEN": SECRET}}}}).to_string()
@@ -163,7 +168,7 @@ fn files(at: &Path) -> Vec<PathBuf> {
     all.flat_map(|path| if path.is_dir() { files(&path) } else { vec![path] }).collect()
 }
 
-fn holds(at: &Path, words: &str) -> Vec<PathBuf> {
+pub fn holds(at: &Path, words: &str) -> Vec<PathBuf> {
     let has = |path: &PathBuf| fs::read(path).is_ok_and(|all| all.windows(words.len()).any(|w| w == words.as_bytes()));
     files(at).into_iter().filter(has).collect()
 }

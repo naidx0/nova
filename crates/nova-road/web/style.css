@@ -251,7 +251,7 @@ pre {font:13px/20px "Geist Mono",ui-monospace,Menlo,monospace;overflow:auto;over
 .rest>* {min-height:44px;padding:0 10px;font:var(--goes);line-height:44px;color:var(--quiet);text-decoration:none}
 .dots {width:44px;background:radial-gradient(circle,currentColor 1.5px,transparent 2px) center/6px 6px repeat-x content-box;padding:19px 13px;min-height:44px}
 /* An answer that waits for its computer would come too late. */
-#control[data-reach=Away] :is(.answers,.replies,.rest,.can) {pointer-events:none;opacity:.4}
+#control:is([data-reach=Away],[data-reach=Offline]) :is(.answers,.replies,.rest,.can) {pointer-events:none;opacity:.4}
 .just {display:flex;align-items:center;gap:8px;height:48px;padding:0 20px;font:var(--goes);color:var(--hint)}
 .just>:first-child {flex:0 1 auto}
 .just .check {width:14px;height:14px;color:var(--quiet)}
@@ -282,6 +282,8 @@ pre {font:13px/20px "Geist Mono",ui-monospace,Menlo,monospace;overflow:auto;over
 article p {white-space:pre-wrap}
 .from {display:block;margin-bottom:2px;font:var(--goes);color:var(--quiet)}
 .you {width:fit-content;max-width:86%;margin-left:auto;padding:9px 16px;background:var(--chosen);border-radius:20px}
+/* It waits until the agent is done. */
+.you.waits {background:none;color:var(--quiet);outline:2px dotted var(--press);outline-offset:-2px}
 .long {max-height:150px;overflow:hidden;mask-image:linear-gradient(#000 60%,transparent)}
 .said>.more {display:block;padding:0;min-height:44px;margin:-6px 0 -12px;font:var(--goes);color:var(--quiet)}
 .under {display:flex;align-items:baseline;gap:0 16px;margin-top:-6px}
@@ -299,6 +301,10 @@ article p {white-space:pre-wrap}
 .answer li::marker {color:var(--hint)}
 .answer blockquote {padding-left:16px;color:var(--quiet)}
 .answer .goes {position:relative;padding-left:20px;color:var(--link);text-decoration:none;text-underline-offset:3px;cursor:pointer}
+/* The number of a page, as the agent wrote it: small, with room for a finger, and its line stays as high as any other. */
+.answer .cites {position:relative;top:-5px;font:500 11px/1 Geist,system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--quiet);text-decoration:none}
+.answer .cites+.cites {margin-left:4px}
+.answer .cites::after {content:"";position:absolute;inset:-14px -4px}
 .answer .goes::before {content:"";position:absolute;left:0;top:calc((1.3em - 16px)/2);width:16px;height:16px;background:currentColor;mask:url(icons/code.svg) center/contain no-repeat}
 .answer a.goes::before {mask-image:url(icons/page.svg)}
 .answer :is([data-kind=Document],[data-kind=PDF])::before {mask-image:url(icons/document.svg)}
@@ -323,6 +329,15 @@ table {width:max-content;min-width:100%;border-spacing:0;overflow-wrap:break-wor
 th {font:var(--goes);color:var(--quiet)}
 /* What was done: a line each, open to what came out. */
 .step>button,.changed {display:flex;align-items:center;gap:6px;width:100%;min-height:44px;text-align:left;border-radius:0;font:var(--name);font-weight:400;color:var(--quiet);white-space:nowrap}
+/* How many pages an answer was looked up on, and which: a line each. */
+.reads {margin-top:-4px;font:var(--name);font-weight:400}
+.reads :is(button,a,p,summary) {display:flex;align-items:center;gap:8px;width:100%;min-height:44px;color:var(--quiet);font:inherit;text-align:left;text-decoration:none;white-space:nowrap}
+.reads a {color:var(--ink)}
+.reads i {flex:none;width:16px;height:16px;color:var(--hint)}
+.reads small {flex:none;max-width:38%;color:var(--hint)}
+.reads summary {display:list-item;list-style:none;line-height:44px;color:var(--hint)}
+.reads summary::-webkit-details-marker {display:none}
+.reads details>small {display:block;max-width:none;white-space:normal;overflow-wrap:anywhere;line-height:24px}
 .step>button:active,.changed:active,.worked:active {background:none;color:var(--ink)}
 .step>button>:nth-child(2) {flex:0 1000 auto;color:var(--hint)}
 .step .came {flex:none;max-width:55%;margin-left:auto;color:var(--hint)}
@@ -407,6 +422,7 @@ footer::before {content:"";position:absolute;inset:-24px 0 100%;background:linea
 .now,.told {display:flex;align-items:center;gap:8px;font:var(--goes);color:var(--quiet)}
 .now {min-height:36px;padding:0 12px}
 .now .clip {color:var(--ink)}
+.now>.cell {flex:none;margin:0 1px}
 /* A command that runs, its Stop, and under it the last that it printed. */
 .runs {display:flex;align-items:center;gap:8px}
 .prints {max-height:264px;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -468,7 +484,7 @@ time {flex:none;white-space:nowrap;font-variant-numeric:tabular-nums}
 #names [data-sign=terminal] {mask-image:url(icons/terminal.svg)}
 #names [data-sign=library] {mask-image:url(icons/library.svg)}
 #names [data-sign=inbox] {mask-image:url(icons/email.svg)}
-#names [data-sign=memory] {mask-image:url(icons/memories.svg)}
+#names [data-sign=memory] {mask-image:url(icons/brain.svg)}
 #names [data-sign=plan] {mask-image:url(icons/checklist-sharp.svg)}
 #names [data-sign=helper] {mask-image:url(icons/group-outline-sharp.svg)}
 #names [data-sign=window] {mask-image:url(icons/monitor.svg)}
@@ -488,7 +504,7 @@ textarea::placeholder,input::placeholder {color:var(--hint);opacity:1}
 #model small {flex:none}
 .full {color:var(--alert)}
 #saving {padding:0 6px}
-#steer {min-height:44px;padding:0 12px;font:var(--name)}
+#later {min-height:44px;padding:0 12px;font:var(--name)}
 #send {flex:none;margin-left:auto;display:grid;place-items:center;width:44px;height:44px;padding:4px;border-radius:50%;background-clip:content-box}
 #send svg {fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 #send:active:enabled {background:var(--ink) content-box;opacity:.8}
@@ -545,7 +561,7 @@ p.changed small {flex-basis:100%}
 .sign {font:var(--goes)}
 .sign i {width:15px;height:15px}
 .sign i.cell {width:14px;height:14px}
-[data-state="at work"] .tells {display:flex;align-items:center;flex-wrap:wrap;column-gap:12px;font:var(--goes);color:var(--hint)}
+:is([data-state="at work"],[data-state="waits for its plan"]) .tells {display:flex;align-items:center;flex-wrap:wrap;column-gap:12px;font:var(--goes);color:var(--hint)}
 .tells>:first-child:not(.acts) {padding-block:3px;min-width:0;text-align:left}
 .tells>button:first-child:not(.acts) {padding:13px 6px;margin:-10px -6px;color:inherit}
 #plan [data-state^=waits] .tells:first-of-type>:first-child {color:var(--call)}

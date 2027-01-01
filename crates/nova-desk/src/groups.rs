@@ -106,7 +106,7 @@ const ALIKE: usize = 16;
 const END: usize = 12;
 
 /// The network is of no use to most.
-const ASKED_FOR: [Fact; 1] = [Fact::Network];
+pub(crate) const ASKED_FOR: [Fact; 1] = [Fact::Network];
 
 impl Desk {
     pub fn left(&self) -> &[Left] {
@@ -410,6 +410,12 @@ impl Desk {
         let helps = |t: &Thing| {
             t.is_thread() && t.from.is_some_and(|f| here(f) && !(self.is_nova(f) && (t.pinned || t.group.is_some())))
         };
+        // Whose helper it is a computer has not said yet. It has a line of its own once that session is known to be gone.
+        let said = self.each_said();
+        let nobodys = |t: &Thing| {
+            let own = t.pinned || t.group.is_some();
+            !said && !own && t.is_thread() && t.from.is_some_and(|f| self.thing(f).is_none() && !self.is_nova(f))
+        };
         let mut waits: HashSet<ThingId> = HashSet::new();
         let mut all: Vec<Stands<'_>> = vec![];
         for thing in self.rows.awake() {
@@ -425,7 +431,7 @@ impl Desk {
                 continue;
             }
             // A run of a routine never stands here. When it needs the person Nova says so.
-            if self.by_itself(thing) {
+            if self.by_itself(thing) || !needs && nobodys(thing) {
                 continue;
             }
             if needs {

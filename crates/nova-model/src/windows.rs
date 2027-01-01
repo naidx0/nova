@@ -17,6 +17,9 @@ pub struct Lent {
     /// It is a tab of their browser, and is worked on as a page is.
     #[serde(default)]
     pub tab: bool,
+    /// The person lends every window of its program for this session.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole: bool,
     /// It waits for the person, who may be somewhere else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs: Option<LentNeeds>,
@@ -60,4 +63,14 @@ pub enum WindowWant {
     Run {
         program: String,
     },
+}
+
+/// Another window of a program that is lent whole to this thread. The answer is `Up::Paged` with the same `id`, whose `ok` says
+/// whether it is lent now. Nobody is asked for it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Another {
+    pub id: Uuid,
+    pub to: ThingId,
+    /// What stands in its bar.
+    pub name: String,
 }

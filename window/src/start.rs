@@ -279,11 +279,11 @@ fn work(args: &[String]) -> Option<PathBuf> {
 
 #[cfg_attr(
     feature = "harness",
-    stencil_window::app(name = "nova-window", id = "app.trysequence.nova.window", display_name = "Nova", window = options, gpu_options = gpu, value_flags = ["--data"], plugins = [stencil_effects::Effects], extensions = [stencil_kit::chrome::Chrome, crate::pages::Seats, crate::signs::lent::Signs], harness)
+    stencil_window::app(name = "nova-window", id = "app.trysequence.nova.window", display_name = "Nova", window = options, gpu_options = gpu, value_flags = ["--data"], plugins = [stencil_effects::Effects, crate::ribbon::Ribbon], extensions = [stencil_kit::chrome::Chrome, crate::pages::Seats, crate::signs::lent::Signs], harness)
 )]
 #[cfg_attr(
     not(feature = "harness"),
-    stencil_window::app(name = "nova-window", id = "app.trysequence.nova.window", display_name = "Nova", window = options, gpu_options = gpu, value_flags = ["--data"], plugins = [stencil_effects::Effects], extensions = [stencil_kit::chrome::Chrome, crate::pages::Seats, crate::signs::lent::Signs])
+    stencil_window::app(name = "nova-window", id = "app.trysequence.nova.window", display_name = "Nova", window = options, gpu_options = gpu, value_flags = ["--data"], plugins = [stencil_effects::Effects, crate::ribbon::Ribbon], extensions = [stencil_kit::chrome::Chrome, crate::pages::Seats, crate::signs::lent::Signs])
 )]
 pub fn boot(args: &[String], _mode: Mode) -> Result<Window, String> {
     #[cfg(not(feature = "harness"))]
@@ -395,6 +395,7 @@ pub fn of_the_kit() -> Vec<Sheet> {
 pub fn paper() -> Document {
     // A document knows of no glass that is made known after it.
     <stencil_effects::Effects as stencil_ui::Plugin>::register();
+    <crate::ribbon::Ribbon as stencil_ui::Plugin>::register();
     static GLASS: std::sync::Once = std::sync::Once::new();
     GLASS.call_once(|| {
         stencil_ui::register_filter_fn(stencil_ui::FilterFnDesc {
@@ -717,7 +718,7 @@ impl Doc for Window {
             self.nova.desk.hands_are_here();
         }
         let desk = &self.nova.desk;
-        let hidden = self.rate.hidden(&mut self.ui, || !desk.all_at_work().is_empty());
+        let hidden = self.rate.hidden(&mut self.ui, || !desk.busy_now().is_empty());
         // The kit stops what runs by itself only on a Mac.
         self.ui.toggle_class(self.root, "unseen", hidden);
         self.ui.toggle_class(self.root, "no-light", self.rate.slow(self.ui.now));

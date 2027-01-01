@@ -174,7 +174,7 @@ fn may(desk: &Desk, thread: ThingId) -> May {
     match desk.computers().first() {
         Some(c) if c.reach == Reach::Here => room.may(),
         // Only a local break can queue a message. A refusal or an unknown reason cannot.
-        Some(c) if c.reach == Reach::Away && c.words == nova_link::AWAY => room.may().min(May::Write),
+        Some(c) if c.reach == Reach::Coming || c.words == nova_link::AWAY => room.may().min(May::Write),
         _ => May::Read,
     }
 }
@@ -242,10 +242,9 @@ pub fn leave(desk: &mut Desk, message: &str) -> Option<Reach> {
         return None;
     }
     let reach = at.reach;
-    match reach {
-        Reach::Here => desk.leave_room(thread),
-        Reach::Away => {}
-        Reach::Coming => return None,
+    // The page offers it too while the computer is away or the phone itself is offline. Then the room goes from here alone.
+    if reach == Reach::Here {
+        desk.leave_room(thread);
     }
     Some(reach)
 }
@@ -725,7 +724,11 @@ fn plan(desk: &Desk, thing: ThingId) -> Option<Plan> {
         let lines = lines.collect();
         Step {
             id: Some(id),
-            state: if step.proposed() { "proposed" } else { far.words() },
+            state: match far {
+                _ if step.proposed() => "proposed",
+                Far::Works if step.thing.is_some_and(|it| desk.waits_for_plan(it).is_some()) => "waits for its plan",
+                far => far.words(),
+            },
             words: called(&step.words),
             whole: if called(&step.words) == step.words.trim() { String::new() } else { plain(&step.words) },
             done_when: if step.state == State::Done { String::new() } else { plain(&step.done_when) },
@@ -845,7 +848,7 @@ fn helper(desk: &Desk, id: ThingId) -> Option<Value> {
     Some(json!({"from":from, "told":told.collect::<Vec<_>>()}))
 }
 
-/// What the agent does this second: since when, in words, and of which kind that is.
+/// What the agent does this second: since when, in words, and of which kind that is, or that it waits for its plan.
 fn at_work(desk: &Desk, id: ThingId) -> Option<(nova_model::Ms, String, &'static str)> {
     let kind = |shape| match shape {
         Shape::Think => "think",
@@ -858,6 +861,8 @@ fn at_work(desk: &Desk, id: ThingId) -> Option<(nova_model::Ms, String, &'static
     }
     let (since, says) = desk.at_work(id)?;
     let shape = match says.as_str() {
+        // Nobody works, and that can be so for days.
+        _ if desk.waits_for_plan(id).is_some() => "limit",
         words::WRITES => "write",
         words::WAITS | words::AT_WORK | words::THINKING => "think",
         says if words::tries(says) => "think",

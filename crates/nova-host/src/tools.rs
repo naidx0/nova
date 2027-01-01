@@ -5,7 +5,7 @@
 //! the call that still holds gets it, or it is the thread's next message.
 
 use crate::{
-    Core, Host, acts, can, copies, decisions, door, errands, foreign, goals, health,
+    Core, Host, acts, batches, can, copies, decisions, door, errands, foreign, goals, health,
     history::History,
     library, memory, opened, own, picks, plans, rooms, routines,
     show::show,
@@ -1242,9 +1242,10 @@ impl Host {
             let first: Vec<_> = found.iter().take(3 * FEW).map(|(_, hit)| *hit).collect();
             let first = finder.show(&words, &first)?;
             // In a room its agent sees only what is in there.
-            let mut made = if me.room { vec![] } else { finder.finds_made(&words, host.nova, 3 * FEW)? };
+            let mut made = if me.room { vec![] } else { finder.finds_made(&words, host.nova, 6 * FEW)? };
             drop(finder);
-            made.retain(|it| !hidden.contains(&it.thing) && library::lies(it));
+            // An agent finds a program in its folder, and these are few places.
+            made.retain(|it| !hidden.contains(&it.thing) && !library::is_code(it) && library::lies(it));
             // Those of its own project first.
             made.sort_by_key(|it| it.project != Some(me.thing.workspace));
             made.truncate(MADE);
@@ -2286,7 +2287,7 @@ impl Host {
         &self,
         who: WindowCall<'_>,
         window: u64,
-        ask: nova_model::WindowAsk,
+        (id, ask): (Uuid, Down),
     ) -> Result<(nova_link::Line, oneshot::Receiver<PageAnswer>)> {
         let mut core = self.core();
         let (wanted, _) = core.store.write(Keep::Soon, |w| self.wanted(w, who))?;
@@ -2297,8 +2298,8 @@ impl Host {
         let Some(w) = core.windows.get(&window) else {
             return refuse(NoCode::Missing, "The person does not lend this window any more. Ask with borrow.");
         };
-        let answer = self.hands.wait(ask.id, window, None);
-        crate::say(&w.line, &Down::Window(ask));
+        let answer = self.hands.wait(id, window, None);
+        crate::say(&w.line, &ask);
         Ok((w.line.clone(), answer))
     }
 
@@ -2689,17 +2690,17 @@ impl Host {
                 Some(project) => self.project(w, &me, project)?,
             };
             let Kind::Thread { pick: usual } = &me.thing.kind else { return refuse(NoCode::Invalid, "Only a session can start one.") };
-            let usual = usual.clone();
+            let usual = usual.as_ref();
             let (agent, model, effort) = self.names((given(agent), given(model), given(effort)))?;
             let effort = effort.map(|it| it.to_lowercase());
             let named = agent.is_some();
             let pick = match (agent, usual) {
                 // Another agent has other models.
-                (Some(agent), usual) if usual.as_ref().is_none_or(|u| u.agent != agent) => Pick { agent, model, effort },
-                (_, Some(usual)) => Pick { model: model.or(usual.model), effort: effort.or(usual.effort), agent: usual.agent },
+                (Some(agent), usual) if usual.is_none_or(|u| u.agent != agent) => Pick { agent, model, effort },
+                (_, Some(usual)) => Pick { model: model.or_else(|| usual.model.clone()), effort, agent: usual.agent.clone() },
                 (_, None) => return refuse(NoCode::Invalid, "Say which agent."),
             };
-            let pick = self.meant(pick, named)?;
+            let pick = self.meant_for(pick, named, usual)?;
             let name = words::helper(w, me.thing.id, name.as_deref(), &text)?;
             if let Some(path) = &folder {
                 if copy {
@@ -2713,6 +2714,7 @@ impl Host {
             }
             let mut there = Thing {
                 from: (!alone).then_some(me.thing.id),
+                batch: if alone { None } else { batches::joins(w, &me.thing)? },
                 part: given(part).map(|it| words::clip(&it, 60)),
                 follows: watches(follows),
                 copy: copy.then(|| self.copied(w, new, workspace)).transpose()?,
@@ -3252,13 +3254,34 @@ impl Host {
     /// The model that whoever chose this meant, before anything starts with it. `named`: the agent was, too. Else it can
     /// be a model of another one.
     pub fn meant(&self, pick: Pick, named: bool) -> Result<Pick> {
+        self.meant_for(pick, named, None)
+    }
+
+    fn meant_for(&self, pick: Pick, named: bool, parent: Option<&Pick>) -> Result<Pick> {
         let models = crate::lock(&self.models);
-        let Some(all) = models.get(&pick.agent).filter(|all| !all.is_empty()) else { return Ok(pick) };
+        let all = models.get(&pick.agent).map(Vec::as_slice).unwrap_or_default();
         let own_first = self.agents.iter().any(|it| it.name() == pick.agent && it.own_first());
+        // As the list calls it, too: a parent on "default" has the model that stands behind that.
+        let parent = parent.map(|it| ModelInfo::as_listed(all, own_first, it.clone()));
+        // Resolve the model and any explicit effort first, against the same list.
+        let chosen = |mut it: Pick| {
+            if it.effort.is_none()
+                && let Some(parent) = parent.as_ref().filter(|p| p.agent == it.agent)
+            {
+                it.effort = ModelInfo::inherited_effort(all, parent, &it);
+            }
+            Ok(it)
+        };
+        if all.is_empty() {
+            return chosen(pick);
+        }
         let pick = ModelInfo::as_listed(all, own_first, pick);
-        let Some(model) = &pick.model else { return Ok(pick) };
+        let Some(model) = &pick.model else { return chosen(pick) };
         if let Some(it) = ModelInfo::meant(all, pick.clone()) {
-            return Ok(it);
+            return chosen(it);
+        }
+        if all.iter().any(|it| it.is.as_ref() == Some(model)) {
+            return chosen(pick);
         }
         let others = || self.agents.iter().map(|it| it.name()).filter(|name| *name != pick.agent);
         let other = |name: &str| ModelInfo::meant(models.get(name)?, Pick { agent: name.into(), ..pick.clone() });
@@ -3271,7 +3294,7 @@ impl Host {
         // Claude Code calls one "haiku" and takes its whole name as well.
         let lower = model.to_lowercase();
         if all.iter().any(|it| lower.split('-').any(|part| part == it.id)) {
-            return Ok(pick);
+            return chosen(pick);
         }
         let all: Vec<_> = all.iter().map(picks::with_efforts).collect();
         refuse(NoCode::Invalid, format!("{} has no model {}. It has: {}.", pick.agent, plain(model), all.join("; ")))
@@ -3341,6 +3364,7 @@ impl Host {
         if news.rows.is_empty() && news.items.is_empty() {
             return;
         }
+        self.swarm.hears(&news.rows);
         #[cfg(feature = "pretend")]
         if let Some(record) = crate::WRITTEN.get() {
             for row in &news.rows {
@@ -4543,6 +4567,11 @@ fn settle(w: &mut Write, upon: ThingId) -> Result<Vec<ThingId>> {
 
 pub fn latest_end(w: &Write, thing: ThingId) -> Result<Option<Item>> {
     Ok(w.newest(thing, 0, 20)?.into_iter().find(|it| matches!(it.body, Body::Ended(_))))
+}
+
+/// Whether this message is there because the turn before it broke, and its helper goes on by itself.
+pub fn is_tried_again(w: &Write, item: ItemId) -> Result<bool> {
+    Ok(w.kept::<bool>(AGAIN, item.0)?.is_some())
 }
 
 /// Dropping the last child wait can make this end eligible for recovery in the same write.

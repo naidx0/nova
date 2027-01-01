@@ -1980,8 +1980,15 @@ async fn wake_before_message() -> (tempfile::TempDir, puppet::Here, Window, Thin
 async fn a_lent_look_ends_with_its_turn_even_when_a_message_is_already_waiting() {
     let (_folder, _host, mut w, thing, p, key) = wake_before_message().await;
     let name = "Till".to_owned();
-    let it =
-        Lent { id: LentId::new(), to: thing, name: name.clone(), program: "Ledger".into(), tab: true, needs: None };
+    let it = Lent {
+        id: LentId::new(),
+        to: thing,
+        name: name.clone(),
+        program: "Ledger".into(),
+        tab: true,
+        whole: false,
+        needs: None,
+    };
     w.send(Up::Lent(vec![it]));
     let id = uuid::Uuid::now_v7();
     let want = Want::Read { what: name, from: None };
@@ -2054,8 +2061,15 @@ async fn cancel_dispatched_read(lent: bool) {
     let one = p.thread(space, "Clerk").await;
     let what = if lent {
         let name = "Till".to_owned();
-        let it =
-            Lent { id: LentId::new(), to: one, name: name.clone(), program: "Ledger".into(), tab: true, needs: None };
+        let it = Lent {
+            id: LentId::new(),
+            to: one,
+            name: name.clone(),
+            program: "Ledger".into(),
+            tab: true,
+            whole: false,
+            needs: None,
+        };
         p.w.send(Up::Lent(vec![it]));
         name
     } else {
@@ -3241,7 +3255,7 @@ async fn an_agent_that_looks_for_a_part_of_nova_hears_which_tool_it_is() {
         ("inbox", "`inbox` with words"),
         ("routine", "`settings` with what"),
         ("plan", "`plan` with a title"),
-        ("settings", "Settings, General"),
+        ("settings", "Settings, General, Agents"),
         ("permissions", "What agents may do"),
         ("window", "`borrow` asks"),
     ] {
@@ -4296,4 +4310,108 @@ async fn an_agent_is_kept_to_the_frame_that_the_person_points_at() {
     p.w.ok(with(one, &draws, &points.lifts("Shop"))).await;
     assert!(kept(&mut p, 5).await.is_null());
     assert!(p.w.thing(one).only.is_none());
+}
+
+#[tokio::test]
+async fn a_helper_that_names_another_model_does_not_inherit_the_parents_effort() {
+    // The default pretend agent advertises high on every model. Only "lost" has no known efforts here.
+    let models = json!([{"name":"fine","efforts":["low","high"]},{"name":"other","efforts":["low","high"]},"lost"]);
+    let (mut p, boss) = helper_parent(models, "fine", "high").await;
+    for (name, more, model, effort) in [
+        ("Same", json!({}), "fine", Some("high")),
+        ("Named", json!({"model":"fine"}), "fine", Some("high")),
+        ("Explicit", json!({"model":"lost","effort":"low"}), "lost", Some("low")),
+        ("Different", json!({"model":"lost"}), "lost", None),
+        ("Compatible", json!({"model":"other"}), "other", Some("high")),
+    ] {
+        let mut given = json!({"name":name,"words":"say hello"});
+        given.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        p.does(boss, &tool("start", given)).await;
+        let id = p.come(name).await;
+        let Kind::Thread { pick: Some(got) } = &p.w.thing(id).kind else { panic!() };
+        assert_eq!((got.model.as_deref(), got.effort.as_deref()), (Some(model), effort), "{name}");
+    }
+}
+
+async fn helper_parent(models: serde_json::Value, model: &str, effort: &str) -> (Place, ThingId) {
+    let folder = tempfile::tempdir().unwrap();
+    let none = models.as_array().unwrap().is_empty();
+    let all = json!([{"name":"claude","version":"1","signed_in":true,"models":models}]);
+    std::fs::write(folder.path().join("agents.json"), all.to_string()).unwrap();
+    let (host, w) = (Engine::start(folder.path()), Window::open(folder.path()));
+    let mut p = Place { folder, host, w };
+    let shop = p.project("shop").await;
+    let boss = p.thread(shop, "Boss").await;
+    let until = Instant::now() + Duration::from_secs(10);
+    while !p
+        .w
+        .got
+        .iter()
+        .any(|it| matches!(it, Got::Agents(all) if all.iter().any(|a| a.name == "claude" && a.version.is_some() && a.models.is_empty() == none)))
+    {
+        assert!(Instant::now() < until, "no models");
+        p.w.send(Up::Get { id: 1, get: Get::Agents });
+        p.w.wait(50).await;
+    }
+    let pick = Pick { agent: "claude".into(), model: Some(model.into()), effort: Some(effort.into()) };
+    p.w.ok(Act::Pick { id: boss, pick }).await;
+    (p, boss)
+}
+
+async fn helpers_on(models: serde_json::Value, cases: &[(&str, Option<&str>)]) {
+    let (mut p, boss) = helper_parent(models, "opus", "medium").await;
+    for (n, &(model, effort)) in cases.iter().enumerate() {
+        let name = format!("Helper {n}");
+        p.does(boss, &tool("start", json!({"name":name,"words":"say hello","model":model}))).await;
+        let id = p.come(&name).await;
+        let Kind::Thread { pick: Some(got) } = &p.w.thing(id).kind else { panic!() };
+        assert_eq!(got.agent, "claude");
+        assert_eq!(got.model.as_deref(), Some(model));
+        assert_eq!(got.effort.as_deref(), effort, "{model}");
+    }
+}
+
+/// "default" and the model behind it are one, and what nobody knows takes nothing away.
+#[tokio::test]
+async fn a_helper_keeps_the_effort_of_a_parent_that_stands_on_the_default() {
+    let listed = json!([{"name":"opus","efforts":["medium","high"]}, "plain"]);
+    for (models, parent, says, effort) in [
+        (listed.clone(), "default", json!({}), Some("high")),
+        (listed.clone(), "default", json!({"model":"default"}), Some("high")),
+        (listed.clone(), "default", json!({"model":"opus"}), Some("high")),
+        (listed.clone(), "default", json!({"effort":"medium"}), Some("medium")),
+        (listed, "default", json!({"model":"plain"}), None),
+        (json!([]), "default", json!({}), Some("high")),
+        (json!([]), "opus", json!({"model":"plain"}), Some("high")),
+        (json!([]), "opus", json!({"model":"plain","effort":"low"}), Some("low")),
+    ] {
+        let (mut p, boss) = helper_parent(models.clone(), parent, "high").await;
+        let mut given = json!({"name":"Helper","words":"say hello"});
+        given.as_object_mut().unwrap().extend(says.as_object().unwrap().clone());
+        p.does(boss, &tool("start", given)).await;
+        let id = p.come("Helper").await;
+        let Kind::Thread { pick: Some(got) } = &p.w.thing(id).kind else { panic!() };
+        assert_eq!(got.effort.as_deref(), effort, "{parent} {says} {models}");
+    }
+}
+
+#[tokio::test]
+async fn a_helper_keeps_the_nearest_effort_only_where_the_model_has_it() {
+    helpers_on(
+        json!([
+            {"name":"opus","efforts":["medium"]},
+            {"name":"sonnet","efforts":["low","medium","high"],"usual":"high"},
+            {"name":"small","efforts":["low"]},
+            {"name":"other","efforts":["fast","thorough"]},
+            "plain"
+        ]),
+        &[("sonnet", Some("medium")), ("small", Some("low")), ("other", None), ("plain", None)],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_helper_recognises_the_full_name_of_its_parents_model() {
+    // The effort is known from the parent even when the list does not repeat it.
+    helpers_on(json!([{"name":"opus","is":"claude-opus-5-6"}]), &[("claude-opus-5-6", Some("medium"))]).await;
 }

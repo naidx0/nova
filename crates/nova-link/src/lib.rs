@@ -1,18 +1,24 @@
 //! Frames and connections. `Local` reaches a host on this computer; an encrypted link between computers will be another
 //! `Road` and `Door`. `connect` is what a window uses: it stays connected by itself and loses nothing on the way.
 
+mod asks;
 mod brief;
 mod client;
 mod frame;
 #[cfg(not(target_arch = "wasm32"))]
 mod local;
+#[cfg(not(target_arch = "wasm32"))]
+mod newest;
 
+pub use asks::{Missed, is_gone, until_known};
 pub use brief::{Greeting, Told};
 pub use client::{Refusal, WindowSender, connect, connect_to, connect_waking, connect_window};
 pub use frame::{Ear, Line, MAX, Out, open};
 #[cfg(not(target_arch = "wasm32"))]
 pub use local::{Local, LocalDoor};
-pub use nova_model::AWAY;
+#[cfg(not(target_arch = "wasm32"))]
+pub use newest::{Follows, Stands, follow};
+pub use nova_model::{AWAY, COMING};
 
 use std::{future::Future, io, pin::Pin};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -43,9 +49,21 @@ pub trait Road: Send + Sync + 'static {
         client::WELCOME
     }
 
-    /// After a break the window hears only so much later that the host is away, and nothing when it is back before.
+    /// After a break the window hears only so much later that something is wrong, and nothing when it is back before.
     fn patience(&self) -> std::time::Duration {
         std::time::Duration::ZERO
+    }
+
+    /// Ends as soon as it is certain that the computer there is away, and never before. This is the one place that says so:
+    /// whoever wants to call a computer away, or to refuse something because it is, waits for it. An engine on this computer
+    /// that does not answer is gone at once.
+    fn gone(&self) -> Later<'_, ()> {
+        Box::pin(std::future::ready(()))
+    }
+
+    /// Ends when that computer says that it is awake. Whoever rests between two dials then dials at once.
+    fn calls(&self) -> Later<'_, ()> {
+        Box::pin(std::future::pending())
     }
 
     fn dial(&self) -> Later<'_, io::Result<Box<dyn Stream>>>;
@@ -70,6 +88,14 @@ pub trait Outside: Send + Sync {
     /// Pairs with the computer that made this link and these digits.
     fn join(&self, _link: String, _digits: String) -> Later<'_, io::Result<()>> {
         Box::pin(async { Err(io::ErrorKind::Unsupported.into()) })
+    }
+
+    /// This computer goes to sleep, or its engine ends: who is connected hears that at once. Nothing is waited for.
+    fn leaves(&self) {}
+
+    /// It is awake again: the computers of the person hear that, and all that is looked for is dialled at once.
+    fn back(&self) -> Later<'_, ()> {
+        Box::pin(std::future::ready(()))
     }
 
     /// Roads this engine is allowed to take. The far door still checks the grant on every line.

@@ -303,7 +303,7 @@ fn the_parts_of_a_menu_are_apart_by_air_and_by_no_line() {
     let mut s = Screen::new();
     let menus: [&dyn Fn(&mut Screen); 2] = [
         &|s| {
-            s.press("#settings");
+            s.sheet("browser");
             // It stands further down than the window reaches.
             let row = s.one("#search-with");
             s.window.ui.scroll_into_view(row, stencil_ui::ScrollBlock::Center);
@@ -626,8 +626,9 @@ fn enter_is_yes_and_it_goes_by_itself_and_the_keyboard_is_where_it_was() {
 }
 
 /// An Enter that was meant for something else is no answer to one that came without a press, also where something is to be written.
+/// It stood on Cancel, and so that Enter was a no.
 #[test]
-fn one_that_comes_by_itself_stands_on_cancel_also_beside_a_field() {
+fn one_that_comes_by_itself_gives_the_keyboard_to_no_answer_also_beside_a_field() {
     for writes in [None, Some(Writes { name: "Key", secret: true })] {
         let mut s = Screen::new();
         let has = writes.is_some();
@@ -635,7 +636,17 @@ fn one_that_comes_by_itself_stands_on_cancel_also_beside_a_field() {
         s.window.nova.yes_or_no(ask);
         s.run(300.0);
         assert_eq!(s.all("#yes-field").len(), usize::from(has));
-        assert!(has_keys(&s, "#yes-no"), "with a field: {has}");
+        assert!(!has_keys(&s, "button, input"), "with a field: {has}");
+        s.key(Key::Enter, PLAIN);
+        s.key(Key::Space, PLAIN);
+        s.run(600.0);
+        assert_eq!((s.says(".yes-title"), s.all(".yes-done").len()), ("Shop".into(), 0), "with a field: {has}");
+        // The next key leads to what can be answered.
+        s.key(Key::Tab, PLAIN);
+        assert!(has_keys(&s, if has { "#yes-field" } else { "#yes" }), "with a field: {has}");
+        s.key(Key::Escape, PLAIN);
+        s.run(600.0);
+        assert!(s.all(YES).is_empty(), "with a field: {has}");
     }
 }
 
@@ -728,7 +739,7 @@ fn a_menu_and_a_sheet_move_as_the_cards_over_the_foot() {
 #[test]
 fn a_sheet_on_its_way_out_takes_no_press() {
     let mut s = Screen::new();
-    s.press("#settings");
+    s.general();
     s.run(400.0);
     let line = s.one("#list-connected");
     s.window.nova.shut();
@@ -746,12 +757,12 @@ fn a_sheet_on_its_way_out_takes_no_press() {
 #[test]
 fn a_sheet_opened_again_at_once_has_its_names_for_itself() {
     let mut s = Screen::new();
-    s.press("#settings");
+    s.general();
     s.run(400.0);
     let before = s.one("#list-connected");
     s.window.nova.shut();
     s.frame();
-    s.press("#settings");
+    s.general();
     assert!(s.window.ui.contains(before) && s.all(".sheet").len() == 2, "the one before is still drawn");
     let new = s.one("#list-connected");
     assert_ne!(new, before);

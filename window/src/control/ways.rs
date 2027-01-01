@@ -40,7 +40,7 @@ const FIRST: [Way; 5] = [
     Way { id: "way-later", to: To::Later, name: "Later", icon: Icon::Clock },
 ];
 const KEPT: [Way; 2] = [
-    Way { id: "came-memory", to: To::Kept(Only::Memory), name: "Memory", icon: Icon::Memories },
+    Way { id: "came-memory", to: To::Kept(Only::Memory), name: "Memory", icon: Icon::Brain },
     Way { id: "came-library", to: To::Kept(Only::Library), name: "Library", icon: Icon::Folder },
 ];
 
@@ -150,6 +150,8 @@ struct Apart {
     name: &'static str,
     icon: Icon,
     many: u32,
+    /// Something stands in it, also when nothing of it counts.
+    there: bool,
     on: bool,
     only: Only,
     which: Which,
@@ -158,16 +160,23 @@ struct Apart {
 fn aparts(nova: &Nova, page: &Page) -> [Apart; 2] {
     let d = &nova.desk;
     let done = d.done_lately().iter().filter(|it| it.0 >= d.today()).count() as u32;
-    let one = |name, icon, many, only, which| Apart { name, icon, many, on: page.only == Some(only), only, which };
-    [
-        one("In progress", Icon::Works, d.all_at_work().len() as u32, Only::Works, Which::Open),
-        one("Done", Icon::Check, done, Only::Done, Which::Done),
-    ]
+    let one = |name, icon, many, only, which| Apart {
+        name,
+        icon,
+        many,
+        there: many > 0,
+        on: page.only == Some(only),
+        only,
+        which,
+    };
+    // One that waits for its plan is not at work, and it is found and stopped there.
+    let works = one("In progress", Icon::Works, d.busy_now().len() as u32, Only::Works, Which::Open);
+    [Apart { there: !d.all_at_work().is_empty(), ..works }, one("Done", Icon::Check, done, Only::Done, Which::Done)]
 }
 
 /// The first lines of the menu. One without anything behind it is not there, and nobody knows that of the archive.
 pub fn items(nova: &Nova, page: &Page) -> Vec<MenuItem> {
-    let has = |it: &Apart| it.many > 0 || it.on || matches!(it.only, Only::Done);
+    let has = |it: &Apart| it.there || it.on || matches!(it.only, Only::Done);
     let line = |it: Apart| {
         let does = press(move |n: &mut Nova| came::part(n, it.only, it.which));
         let line = MenuItem::new(it.name).lead(it.icon).checked(it.on).on_click(move |doc| does.now(doc));

@@ -392,6 +392,7 @@ pub fn listen(doc: &mut Document) {
         let presses = ev.clicks;
         soon(doc, move |n| {
             (n.pressed, n.down, n.presses, n.again) = (n.clock, n.clock, presses, again);
+            n.hand = crate::nova::now();
             n.act(nova_desk::Desk::somebody_is_here);
             moves(n);
         });
@@ -428,7 +429,7 @@ pub fn listen(doc: &mut Document) {
     });
     doc.on_capture_event(root, EventKind::KeyDown, |doc, ev| {
         soon(doc, |n| {
-            (n.presses, n.typed) = (1, n.clock);
+            (n.presses, n.typed, n.hand) = (1, n.clock, crate::nova::now());
             n.act(nova_desk::Desk::somebody_is_here);
         });
         let root = doc.root();
@@ -446,10 +447,12 @@ pub fn listen(doc: &mut Document) {
         }
     });
     // What is spoken or put together from several keys comes without one.
-    doc.on_capture_event(root, EventKind::Input, |doc, _| soon(doc, |n| n.typed = n.clock));
+    doc.on_capture_event(root, EventKind::Input, |doc, _| {
+        soon(doc, |n| (n.typed, n.hand) = (n.clock, crate::nova::now()))
+    });
     doc.on_capture_event(root, EventKind::PointerUp, |doc, ev| {
         let root = doc.root();
-        soon(doc, |n| n.pressed = n.clock);
+        soon(doc, |n| (n.pressed, n.hand) = (n.clock, crate::nova::now()));
         if ev.button == PointerButton::Auxiliary
             && let Some(Middle(Some(it))) = doc.take_state::<Middle>(root)
             && doc.hit_test(ev.x, ev.y).and_then(|at| doc.closest(at, TARGET)) == Some(it)
@@ -855,15 +858,16 @@ mod tests {
         assert!(menu(&mut s, 0.0));
     }
 
-    /// The sign in the round button changes when the agent begins. What the pointer went down on is gone then.
+    /// The pointer goes down on it before the agent gave a sign, and up when it is at work.
     #[test]
-    fn stop_is_pressed_though_its_sign_changes_under_the_pointer() {
+    fn stop_is_pressed_also_when_the_agent_begins_under_the_pointer() {
         let mut s = Screen::new();
         s.say("sleep 900\nsay Hello\nsleep 60000");
-        s.until("it was sent", |s| !s.all(".send .send-ring").is_empty());
-        let ring = s.one(".send .send-ring");
-        let at = down(&mut s, ring);
-        s.until("the agent begins", |s| !s.all(".send.stops").is_empty());
+        let button = |s: &Screen| s.window.nova.here().map(|it| s.window.nova.desk.button(it));
+        s.until("it was sent", |s| button(s) == Some(nova_desk::Round::Waits));
+        let square = s.one(".send .ico");
+        let at = down(&mut s, square);
+        s.until("the agent begins", |s| button(s) == Some(nova_desk::Round::Stop));
         assert!(!s.window.nova.desk.running().is_empty());
         up(&mut s, at);
         s.until("it stops", |s| s.window.nova.desk.running().is_empty());

@@ -118,6 +118,25 @@ pub struct Talk {
     pub worth: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub why: String,
+    /// Of a meeting: who spoke, and how long it took. Nothing: it is none, or an older engine says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub met: Option<Box<Met>>,
+}
+
+/// The place of what was said in meetings.
+pub const MEETINGS: &str = "meetings";
+
+/// What one knows of a meeting beside its words.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Met {
+    /// Who spoke first stands first.
+    pub who: Vec<String>,
+    /// From the first word to the last. Nothing: when each was said is not written there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub long: Option<Ms>,
+    /// It was not written down to its end.
+    pub broke: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -9,7 +9,13 @@ use nova_model::{
 use serde_json::json;
 use tokio::time::{Instant as Now, timeout, timeout_at};
 
-const AWAY: &str = "The other computer is away. Try again when it is back.";
+pub(crate) const AWAY: &str = "The other computer is away. Try again when it is back.";
+pub(crate) const UNKNOWN: &str =
+    "The other computer could not be reached in 45 seconds. Nothing was asked there. Try again.";
+pub(crate) const OPENS: &str = "Nova is still opening the way to the other computers. Try again in a moment.";
+/// How long one has to answer: for a list, and to open a line for a call as long as nobody knows whether it is away.
+const ASK: Duration = Duration::from_secs(2);
+const WANTED: Duration = Duration::from_secs(45);
 const LOST: &str = "The other computer stopped answering. Check what happened before trying again.";
 
 pub(super) struct Set {
@@ -78,29 +84,49 @@ pub(crate) struct Pipe {
 }
 
 impl Pipe {
-    async fn open(peer: Computer) -> Came<Self> {
+    /// Nothing was asked there yet, so it may take as many tries as it needs, until it is certain that the computer is away.
+    pub(crate) async fn opens(peer: &Computer) -> Came<Self> {
+        let once = || async { Self::open(peer).await.ok() };
+        nova_link::until_known(&*peer.road, ASK, WANTED, once).await.map_err(|why| {
+            failed(match why {
+                nova_link::Missed::Away => AWAY,
+                nova_link::Missed::Unknown => UNKNOWN,
+            })
+        })
+    }
+
+    async fn open(peer: &Computer) -> Came<Self> {
         let stream = peer.road.dial().await.map_err(|_| failed(AWAY))?;
         let (ear, line, send) = nova_link::open(stream);
         Ok(Self { ear, line, send: Box::pin(send) })
     }
 
     async fn request(&mut self, what: &Across) -> Came<FromService> {
+        self.asks(what, LOST).await
+    }
+
+    /// `lost`: the words when the other end hangs up instead.
+    pub(crate) async fn asks<T: serde::de::DeserializeOwned>(
+        &mut self,
+        what: &impl serde::Serialize,
+        lost: &str,
+    ) -> Came<T> {
         self.line.send(Out::words(what).map_err(|_| failed("This request is too large."))?);
         tokio::select! {
-            _ = &mut self.send => Err(failed(LOST)),
-            reply = self.ear.next::<Came<FromService>>() => reply.map_err(|_| failed(LOST))?,
+            _ = &mut self.send => Err(failed(lost)),
+            reply = self.ear.next::<Came<T>>() => reply.map_err(|_| failed(lost))?,
         }
     }
 }
 
 impl Host {
-    async fn computers(&self) -> Came<Vec<Computer>> {
+    pub(crate) async fn computers(&self) -> Came<Vec<Computer>> {
         let Some(outside) = &self.outside else { return Ok(vec![]) };
-        outside.paired().await.map_err(|_| failed(AWAY))
+        outside.paired().await.map_err(|_| failed(OPENS))
     }
 
     pub(super) async fn other_tools(&self, workspace: WorkspaceId, reads: bool) -> (Vec<Set>, bool) {
-        let end = Now::now() + Duration::from_secs(2);
+        let end = Now::now() + ASK;
         let Ok(Ok(computers)) = timeout_at(end, self.computers()).await else { return (vec![], true) };
         let mut jobs = JoinSet::new();
         let mut away = false;
@@ -118,22 +144,25 @@ impl Host {
                 missed.remove(&route);
                 jobs.spawn(async move {
                     let list = async {
-                        let mut pipe = Pipe::open(peer).await?;
+                        let mut pipe = Pipe::open(&peer).await?;
                         pipe.request(&Across::ServiceList { workspace, reads }).await
                     };
-                    (route, timeout_at(end, list).await)
+                    let list = timeout_at(end, list).await;
+                    // One that was only slow is asked again the next time.
+                    let gone = !matches!(list, Ok(Ok(_))) && nova_link::is_gone(&*peer.road).await;
+                    (route, list, gone)
                 });
             }
         }
         let mut all = Vec::new();
         while let Some(result) = jobs.join_next().await {
             match result {
-                Ok((route, Ok(Ok(FromService::List { computer, services })))) => {
+                Ok((route, Ok(Ok(FromService::List { computer, services })), _)) => {
                     for service in services {
                         all.push(Set { service, from: Some((route.clone(), computer.clone())) });
                     }
                 }
-                Ok((route, Err(_))) => {
+                Ok((route, Err(_), true)) => {
                     crate::lock(&self.servers.away).insert(route, Now::now());
                     away = true;
                 }
@@ -173,9 +202,8 @@ impl Host {
         let call = async {
             let mut saved = session.remote.lock().await;
             // Time opening a line, excluding the preceding call in this session.
-            let end = Now::now() + Duration::from_secs(2);
             let computers =
-                timeout_at(end, self.computers()).await.map_err(|_| Error::No(failed(AWAY)))?.map_err(Error::No)?;
+                timeout(ASK, self.computers()).await.map_err(|_| Error::No(failed(OPENS)))?.map_err(Error::No)?;
             let Some(peer) = computers.into_iter().find(|p| tag(p) == route) else {
                 return tools::refuse(NoCode::Missing, AWAY);
             };
@@ -189,9 +217,7 @@ impl Host {
             }
             let mut pipe = match saved.take() {
                 Some(pipe) => pipe,
-                None => {
-                    timeout_at(end, Pipe::open(peer)).await.map_err(|_| Error::No(failed(AWAY)))?.map_err(Error::No)?
-                }
+                None => Pipe::opens(&peer).await.map_err(Error::No)?,
             };
             self.write(Keep::Disk, |w| {
                 if w.item(ItemId(id))?.is_some() {

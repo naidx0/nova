@@ -315,8 +315,12 @@ impl Item {
     /// Of a step that is over only the last line of what it said, and a few of one that failed.
     pub fn cut(&mut self) {
         let Body::Call(it) = &mut self.body else { return };
-        // What a helper said begins its line.
-        if it.state == CallState::Running || it.tool == Tool::Agent || it.out.len() <= SHORT {
+        // What a helper said begins its line. Of a patch of several files only this says which they were.
+        if it.state == CallState::Running
+            || it.tool == Tool::Agent
+            || it.out.len() <= SHORT
+            || it.tool == Tool::Write && crate::proof::is_several(it)
+        {
             return;
         }
         let lines = if it.state == CallState::Done && !it.result.contains("failed") { 1 } else { SAYS };
@@ -604,6 +608,13 @@ pub struct Ended {
     /// Which pages were read for it, and which could not be, as Nova wrote it down. An older window passes over it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read: Option<Box<crate::sources::Read>>,
+    /// When a file of code that it changed was last another one, by the clock of its folder: also a command writes some.
+    /// Nothing: none was, the folder is watched by nobody, or an engine from before 0.0.12 ended it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_at: Option<Ms>,
+    /// What the same command measured before the first change and after the last one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub numbers: Vec<crate::proof::Measured>,
 }
 
 /// A server of this computer that shows pages, by its port: `localhost` and `127.0.0.1` are the same one.
@@ -621,6 +632,9 @@ pub struct Wrote {
     pub path: String,
     pub added: u32,
     pub removed: u32,
+    /// It was not there before that turn. One from an older version does not say.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub new: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -40,6 +40,10 @@ impl Road for Browser {
         crate::dial::PATIENCE
     }
 
+    fn gone(&self) -> Later<'_, ()> {
+        Box::pin(Browser::gone(self))
+    }
+
     fn dial(&self) -> Later<'_, io::Result<Box<dyn Stream>>> {
         Box::pin(async move {
             let (from, to) = self.streams().await?;
@@ -253,7 +257,7 @@ async fn run(
                     } else if let Some(get) = copy.ask(&desk, &message) {
                         up.send((desk.host_on("web"), get)).map_err(gone)?;
                     } else if let Some(reach) = tab::leave(&mut desk, &message) {
-                        if reach == Reach::Away {
+                        if reach != Reach::Here {
                             break 'visit;
                         }
                     } else {

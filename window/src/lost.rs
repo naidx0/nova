@@ -39,6 +39,7 @@ impl Default for Lost {
 impl GpuPolicy for Lost {
     fn opened(&mut self, card: &GpuInfo) {
         self.software = card.software;
+        crate::ribbon::drawn_by(card);
     }
 
     fn lost(&mut self, _: &GpuInfo, _: Option<&str>) {

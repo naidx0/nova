@@ -126,6 +126,12 @@ pub enum Is<'a> {
         reads: Vec<Shot<'a>>,
         open: bool,
     },
+    /// The pages behind an answer, under its last line. Shut it has no room. `rest`: whether it also shows what is no page.
+    Read {
+        read: &'a nova_model::sources::Read,
+        open: bool,
+        rest: bool,
+    },
     /// What came out of a turn to be looked at, each by its address.
     Made(&'a Ended),
     /// The pictures that its agent looked at last, oldest first, while its steps are put away.
@@ -704,7 +710,7 @@ impl Chat {
             }
             Some(Made::Live(it)) => Is::Live { it, reads: shot(item).into_iter().collect() },
             Some(Made::Saw(all)) => Is::Saw(all.iter().filter_map(|n| seen(self.at(*n)?)).collect()),
-            Some(Made::Files(files)) => Is::Files(files),
+            Some(Made::Files(files, _)) => Is::Files(files),
             Some(Made::Chapter { name, wrong, services, figure, changes, open }) => {
                 Is::Chapter { name, wrong: *wrong, services, figure, changes: *changes, open: *open }
             }
@@ -748,6 +754,10 @@ impl Chat {
             }
             None => match &item.body {
                 Body::Ended(ended) if slot.id.part == Part::Made => Is::Made(ended),
+                Body::Ended(ended) if slot.id.part == Part::Read => {
+                    let rest = self.is_open(RowId { part: Part::Unread, ..slot.id });
+                    Is::Read { read: crate::chat::read_for(ended)?, open: self.is_open(slot.id), rest }
+                }
                 _ => {
                     let talks = self.talks_at(item, self.is_open(slot.id));
                     talks.unwrap_or_else(|| is(item, self.thing, sending(item), wall))

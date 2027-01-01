@@ -1,12 +1,12 @@
 //! How the page looks: what it is for, why, and the steps, each with its state before it and who does it at its end.
 
-use nova_desk::{Far, Show, Under, View, words};
+use nova_desk::{Far, Show, Sign, Under, View, words};
 use nova_model::{
     StepId, ThingId, called, own_name, plain,
     plans::{By, DoPlan, Plan, State, Step},
 };
 use stencil_ui::input::FieldIdentity;
-use stencil_ui::{Document, Event, Key, NodeId, Sheet, sheet, ui};
+use stencil_ui::{Document, Event, Key, NodeId, ScrollBlock, Sheet, sheet, ui};
 
 use super::{
     Caret, Field, Plans, enter, field_id, fields, focus_is, folds, glass, hand_on_all, home, is_long, join, moves,
@@ -18,7 +18,7 @@ use crate::nova::Nova;
 use crate::press::{hand, opens, press, soon, taken, typing};
 use crate::start::Icon;
 use crate::talk::{links, rows};
-use crate::{clock, signs};
+use crate::{clock, marks, signs};
 
 pub const SHEET: Sheet = sheet!("plans.css");
 
@@ -38,13 +38,32 @@ pub struct Page {
     why: [NodeId; 2],
     /// The line that had the keyboard in the last picture.
     writes: Option<u32>,
+    /// It is the list of the agent and not a plan with its fields.
+    list: bool,
+    goes: Goes,
+}
+
+/// The list goes with the step it is at, as a talk goes with its end. Who scrolled is left alone until that step is in sight.
+struct Goes {
+    step: Option<usize>,
+    /// How far it was scrolled in the last picture.
+    down: f32,
+    along: bool,
 }
 
 impl Page {
     pub fn new(doc: &mut Document, host: NodeId, thing: ThingId, _: &Nova) -> Self {
         let at = ui!(retain doc, host => <div class="plan"></div>);
         links::listen(doc, at, thing);
-        Self { thing, at, page: NodeId::default(), why: Default::default(), writes: None }
+        Self {
+            thing,
+            at,
+            page: NodeId::default(),
+            why: Default::default(),
+            writes: None,
+            list: false,
+            goes: Goes { step: None, down: 0.0, along: true },
+        }
     }
 }
 
@@ -57,6 +76,22 @@ impl Area for Page {
             _ => false,
         };
         if !news.any(mine) && !news.own::<Plans>() {
+            return;
+        }
+        // Without a plan of Nova's it is the list that the agent keeps for itself, to be read.
+        let list = super::is_list(nova, thing);
+        if std::mem::replace(&mut self.list, list) != list {
+            // One side shows one thing.
+            doc.children(self.at).to_vec().into_iter().for_each(|it| doc.remove(it));
+        }
+        if list {
+            ui!(retain doc, self.at =>
+                <div class="pl-all">
+                    <div ref={&mut self.page} id={page_id(thing)} class="pl-page scrolls" role="group" aria-label={words::OWN_LIST} tabindex="0">
+                        <div class="pl-in pl-list">{|doc: &mut Document, at| glass::of_list(doc, at, nova, thing)}</div>
+                    </div>
+                </div>
+            );
             return;
         }
         let none = Plan::new(thing, 0);
@@ -105,6 +140,10 @@ impl Area for Page {
     }
 
     fn fit(&mut self, doc: &mut Document, nova: &Nova) {
+        if self.list {
+            let step = nova.desk.doing(self.thing).filter(|it| !it.page).map(|it| it.at);
+            return self.goes.fit(doc, self.page, step);
+        }
         pull::carry(doc, self.page, Some(nova.larger()));
         if doc.contains(self.why[0]) {
             let [shown, all] = self.why.map(|it| doc.rect(it).raw().h);
@@ -120,6 +159,25 @@ impl Area for Page {
         if std::mem::replace(&mut self.writes, writes) != writes {
             soon(doc, move |n| focus_is(n, thing, writes));
         }
+    }
+}
+
+impl Goes {
+    fn fit(&mut self, doc: &mut Document, page: NodeId, step: Option<usize>) {
+        let rows = doc.query_all_in(page, ".plan-of-list").unwrap_or_default();
+        let row = |step: Option<usize>| step.and_then(|it| rows.get(it).copied());
+        // This comes only with something new, so a step can have changed since the person scrolled.
+        if (doc.node(page).scroll.y - self.down).abs() > 1.0
+            && let Some(was) = row(self.step)
+        {
+            let (it, room) = (doc.rect(was).raw(), doc.rect(page).raw());
+            self.along = it.y < room.y + room.h && it.y + it.h > room.y;
+        }
+        let Some(now) = row(step) else { return };
+        if std::mem::replace(&mut self.step, step) != step && self.along {
+            doc.scroll_into_view(now, ScrollBlock::Nearest);
+        }
+        self.down = doc.node(page).scroll.y;
     }
 }
 
@@ -175,6 +233,10 @@ pub fn reads(doc: &mut Document, at: NodeId, words: &str) -> NodeId {
 /// How far a step is and who does it, in one sign: its number, or its helper.
 pub fn sign(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, step: &Step, nth: usize) -> NodeId {
     let far = nova_desk::far(step);
+    let who = if step.by == By::Here { Some(thing) } else { step.thing };
+    if far == Far::Works && who.is_some_and(|it| nova.desk.waits_for_plan(it).is_some()) {
+        return marks::draw(doc, at, Sign::Limit, Icon::Limit);
+    }
     if step.by != By::Here {
         return signs::helper(doc, at, step.thing, far);
     }
@@ -313,6 +375,12 @@ fn about(doc: &mut Document, at: NodeId, nova: &Nova, it: &Plan, step: &Step, at
         .enumerate()
         .map(|(nth, one)| (named(step.id, nth, &one), one))
         .collect();
+    // The words with the hour in them change at midnight and in the last minute.
+    let plan = step.thing.filter(|_| step.then.is_none()).and_then(|it| nova.desk.waits_for_plan(it));
+    let says = |doc: &mut Document, at: NodeId, one: &Under| match plan.filter(|_| one.of == "now") {
+        Some(plan) => clock::plan_opens(doc, at, plan),
+        None => ui!(retain doc, at => <span>{&one.says}</span>),
+    };
     ui!(retain doc, at =>
         <div class="pl-about">
             for ((id, presses), one) in all.iter(), key = id.clone() {
@@ -320,12 +388,12 @@ fn about(doc: &mut Document, at: NodeId, nova: &Nova, it: &Plan, step: &Step, at
                     if let Some(to) = one.to {
                         <button id={id.clone()} class="pl-goes" aria-label={if one.says.is_empty() { "Go to its session".to_owned() } else { one.says.clone() }}
                             on:click={opens(move |n| { hand_on_all(n); n.act_then_type(|d| d.go(View::Thing(to))); })}>
-                            <span class="pl-says-now">{&one.says}</span>
+                            <span class="pl-says-now">{|doc: &mut Document, at| says(doc, at, one)}</span>
                             if let Some(since) = one.since { <span class="pl-since">{|doc: &mut Document, at| clock::short(doc, at, since)}</span> }
                         </button>
                     } else {
                         <span id={id.clone()} class="pl-goes">
-                            <span class="pl-says-now">{&one.says}</span>
+                            <span class="pl-says-now">{|doc: &mut Document, at| says(doc, at, one)}</span>
                             if let Some(since) = one.since { <span class="pl-since">{|doc: &mut Document, at| clock::short(doc, at, since)}</span> }
                         </span>
                     }

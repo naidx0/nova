@@ -1,3 +1,6 @@
+/** What the round button does with words while an agent works, and the one beside it: in at once, or when it is done. */
+export const ways = (works, answer) => works && !answer ? {send:"steer", later:"send"} : {send:"send"}
+
 // At most one message in flight. An old redraw cannot erase what is being typed.
 export class Input {
     serial = 0

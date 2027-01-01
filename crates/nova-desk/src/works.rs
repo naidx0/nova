@@ -3,7 +3,8 @@
 //! most, and where it can be had in two ways the better one counts.
 //!
 //! It is worked out here from what every computer says of itself anyway. No password, key, cookie or sign-in is asked for or
-//! sent, and a room of somebody else is no computer of the person.
+//! sent here, and a room of somebody else is no computer of the person. Saved passwords have a way of their own, see
+//! `nova_model::passwords`.
 
 use crate::connected::{Connected, Does, Pill, Row, Stands, agent, here};
 use crate::{Desk, Reach, connected, known, services};
@@ -98,6 +99,11 @@ pub fn others(d: &Desk) -> impl Iterator<Item = usize> + '_ {
     let home = here(d);
     let own = d.own_computers().into_iter().map(|it| it.0);
     own.filter(move |at| home.is_some_and(|home| home != *at) && !taken_back(d, *at))
+}
+
+/// Somebody can answer on another computer of the person, also while that one is off.
+pub fn answers_elsewhere(d: &Desk) -> bool {
+    others(d).any(|at| d.agents_at(at).unwrap_or_default().iter().any(|it| it.is() == Is::Good))
 }
 
 /// The person took back the pairing at that computer, so nothing of it is lent here any more.
@@ -335,7 +341,7 @@ pub fn their(d: &Desk, computer: usize, at: usize) -> Option<&AgentInfo> {
 
 /// Something brings this agent to a computer.
 fn comes(name: &str) -> bool {
-    known::known(name).is_some() || known::page(name).is_some()
+    known::known(name).is_some()
 }
 
 pub(crate) fn place(d: &Desk, same: &Same, row: Row, was: Option<Place>) -> Place {
@@ -430,8 +436,7 @@ fn press(d: &Desk, same: &Same, row: Row, own: &Stands) -> Pill {
         Row::GitHub => here_too(own.does.clone()),
         Row::Theirs { computer, at } => {
             let name = &their(d, computer, at)?.name;
-            let brings = known::known(name).map(|it| ("Install here", Does::Run(it.installs())));
-            brings.or_else(|| known::page(name).map(|it| ("Get it here", Does::Page(it))))
+            known::known(name).map(|it| ("Install here", Does::Run(it.installs())))
         }
         Row::Server(id) => {
             let it = d.server(id)?;

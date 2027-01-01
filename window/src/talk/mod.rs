@@ -39,6 +39,9 @@ mod lacks;
 #[cfg(test)]
 mod lacks_tests;
 pub(crate) mod large;
+mod left;
+#[cfg(test)]
+mod left_tests;
 mod line;
 pub mod links;
 pub mod models;
@@ -50,11 +53,16 @@ mod names_tests;
 pub use models::{Models, NAME as MODELS, TALL, open as choose_model, open_for_new, turn as who_answers};
 #[cfg(test)]
 mod afar_tests;
+#[cfg(test)]
+mod long_tests;
 pub mod may;
 mod opened;
 mod passed;
 mod prints;
 pub mod projects;
+mod proof;
+#[cfg(test)]
+pub mod proof_tests;
 #[cfg(test)]
 mod read_tests;
 pub mod relay;
@@ -79,7 +87,7 @@ mod waits;
 mod waits_tests;
 #[cfg(test)]
 mod walk_tests;
-pub use compose::{send, send_as, turn as sends};
+pub use compose::{send, send_as, sent, turn as sends};
 pub use given::{listen, one_file, paste, put};
 pub use links::follow;
 pub use rows::say;
@@ -95,6 +103,9 @@ mod passed_tests;
 #[cfg(test)]
 mod plain_tests;
 mod slider;
+mod sources;
+#[cfg(test)]
+mod sources_tests;
 #[cfg(test)]
 mod story_tests;
 #[cfg(test)]
@@ -201,6 +212,7 @@ fn guess(nova: &Nova, thing: ThingId, i: usize) -> f32 {
         // A thought alone rolls up to its line by itself: `Talk::rolls`.
         Some(Is::Work(it)) if !it.open && it.reads.is_empty() && (inside || !it.thought) => line,
         Some(Is::Made(ended)) => crate::files::row_height(ended),
+        Some(Is::Read { open: false, .. }) => 0.0,
         Some(Is::Saw(_)) => 80.0,
         // It stands in the box.
         Some(Is::Ask(it)) if it.open => 0.0,
@@ -299,6 +311,8 @@ pub struct Talk {
     leads: Option<nova_desk::Leads>,
     /// Where it stands.
     question: NodeId,
+    /// So high a card of questions stands over the box.
+    card: f32,
     /// The field and what stands behind its caret.
     field: NodeId,
     quiet: NodeId,
@@ -484,6 +498,17 @@ impl Talk {
 thread_local! { static DRAWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
 impl Talk {
+    /// It came from the talk, or it went and what stands over it comes down onto the box.
+    fn over_card(&mut self, doc: &mut Document, high: f32) {
+        let was = std::mem::replace(&mut self.card, high);
+        crate::shown::card::lands(doc);
+        if high == 0.0 && was > 0.0 && self.at_once != f64::INFINITY && !crate::pace::at_once(doc) {
+            for node in doc.query_all_in(self.dock, ".over-lines, .box-above").unwrap_or_default() {
+                crate::glide::goes(doc, node, Vec2::new(0.0, -was), crate::glide::SLIDES);
+            }
+        }
+    }
+
     /// The rows from the last line of work on, as they are laid out.
     fn under(&self, doc: &Document) -> Vec<(NodeId, RowId, f32, f32)> {
         let children = doc.children(self.list);
@@ -824,6 +849,7 @@ impl Area for Talk {
             || lent
             || named
             || crate::first::changed(news)
+            || crate::control::cards::changed(nova, news)
             || crate::control::changed(news)
             || crate::reach::changed(news)
             || crate::float::changed(news)
@@ -1026,7 +1052,8 @@ impl Area for Talk {
         (self.view, self.kept) = (first(doc, ".over-in"), first(doc, ".kept-place").is_some());
         self.waits = doc.query_all_in(self.end, ".waits-all").ok().and_then(|it| it.first().copied());
         if sent {
-            self.sent_item = nova.desk.said_waiting(thing).last().map(|it| it.item);
+            // The newest: one that went into the work stands before those that wait.
+            self.sent_item = nova.desk.said_waiting(thing).iter().map(|it| it.item).max_by_key(|it| it.0);
         }
         if self.glass {
             let lines =
@@ -1131,8 +1158,16 @@ impl Area for Talk {
             self.eye.y.set((y + came).clamp(0.0, doc.max_scroll(self.scroll).y));
             doc.set_scroll(self.scroll, 0.0, self.eye.y.get());
         }
+        for it in doc.query_all_in(self.question, ".over-card:not(.card-goes) .ask-card").unwrap_or_default() {
+            doc.parent(it).into_iter().for_each(|it| crate::shown::card::fits(doc, it));
+        }
         // Also while it goes: what is said stands still under it.
         let question = doc.rect(self.question).raw().h;
+        // A card that waits there is as the box itself: the talk ends over it, and when it goes nothing of the talk comes down.
+        let card = doc.query_all_in(self.question, ".over-card:not(.card-goes)").unwrap_or_default();
+        let card = card.first().map_or(0.0, |it| doc.rect(*it).raw().h);
+        let question = question - card;
+        self.over_card(doc, if self.asked.is_loose() { card } else { 0.0 });
         // What is open over the line and what is kept lie over the last words too, and they can be scrolled clear of them.
         let [now, view] = self
             .view
@@ -1146,7 +1181,7 @@ impl Area for Talk {
             && let Some(list) = self.waits
             && doc.focused_within(list).is_none()
         {
-            if doc.has_class(line, "waits-moves") {
+            if doc.has_class(line, "waits-queued") {
                 self.sent_item = Some(item);
             } else {
                 // Measure before the reorder animation. The engine can promote this message past a whole screen.
@@ -1248,7 +1283,9 @@ impl Area for Talk {
         if let Some((line, stood)) = self.pressed {
             let now = doc.rect(line).raw();
             // One that is itself higher than all of that shows how it begins.
-            let least = (rect.y + rect.h - (dock + SHOWS) * part - room - now.h).max(rect.y + TOP * part);
+            // What proves work stands at the very end, where nobody would see it open: that comes up as a whole.
+            let shows = proof::opened(doc, line).map_or(SHOWS * part, |it| it.max(SHOWS * part));
+            let least = (rect.y + rect.h - dock * part - shows - room - now.h).max(rect.y + TOP * part);
             let y = doc.node(self.scroll).scroll.y + now.y - if open(doc, line) { stood.min(least) } else { stood };
             self.eye.y.set(y.clamp(0.0, doc.max_scroll(self.scroll).y));
             doc.set_scroll(self.scroll, 0.0, self.eye.y.get());

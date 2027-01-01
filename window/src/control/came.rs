@@ -46,7 +46,7 @@ const FIND: &str = "find-came";
 pub const FIELD: &str = "#find-came";
 const ASK: &str = "ask-came";
 const READER: &str = "came-reader";
-const SORTS: &str = "Who sorts letters";
+pub const SORTS: &str = "Who sorts letters";
 /// Mailboxes of others than Google. All else is one of Gmail, also with an address of one's own.
 const OTHERS: &[&str] =
     &["icloud.", "me.com", "mac.com", "outlook.", "hotmail.", "live.", "yahoo.", "gmx.", "proton", "fastmail."];
@@ -228,7 +228,14 @@ fn reader_name(d: &Desk) -> Option<String> {
     Some(name.or_else(|| pick.model.clone()).unwrap_or_else(|| pick.agent.clone()))
 }
 
-/// Who sorts the letters, among the settings. None: nobody could.
+/// Somebody could sort the letters.
+pub fn has_reader(d: &Desk) -> bool {
+    let may =
+        |it: &nova_model::brain::Stream| !it.readers.is_empty() && it.feeds.iter().any(|it| it.kind == Kind::Mail);
+    reader_name(d).is_some() || d.came().stream().is_some_and(may)
+}
+
+/// Who sorts the letters, among the settings.
 pub fn reader(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let d = &nova.desk;
     let (name, came) = (reader_name(d), d.came().stream());
@@ -689,10 +696,13 @@ fn whole(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &One) -> 
     let card = card.map(|(at, card)| if it.kind == Kind::Mail { (at, answers_of(card)) } else { (at, card) });
     let why = Some(&it.why).filter(|why| may_judge(it) && !why.is_empty());
     let why = why.map(|why| because(it.worth, why));
+    let met = it.met.as_deref().map(|met| [words::met(&met.who), nova.desk.how_long(it).unwrap_or_default()]);
+    let met = met.map(|all| all.into_iter().filter(|it| !it.is_empty()).collect::<Vec<_>>().join(". "));
     ui!(retain doc, at => <div>
         <div class="mail-titled"><h2 class="mail-head" on:pointerdown={move |doc: &mut Document, ev: &mut Event| if ev.button == PointerButton::Primary { moving::gives(doc, ev, move |_| vec![About::Talk(id)]) }} on:click={move |doc: &mut Document, _: &mut Event| if wants_tab(doc) { hand(doc, move |n| _ = table::goes(n, Is::Talk(id))) }}>{titled(it).0}</h2>
             if before.len() > 1 { <button class="act" data-does="all" on:click={press(move |n| unfolds(n, id, None))}>{if page.letters.1.len() < before.len() || page.letters.0 != Some(id) { format!("Show all {}", entries.len()) } else { "Show the newest".into() }}</button> }
         </div>
+        if let Some(met) = met { <p class="mail-why mail-met">{met}</p> }
         if let Some(why) = why { <p class="mail-why">{why}</p> }
         for fact in facts.iter(), key = fact.id { <p class="mail-known" title="What Nova learned of it"><i:{Icon::Spark}/><span>{&fact.text}</span></p> }
         if it.kind == Kind::Message {

@@ -346,7 +346,7 @@ fn one_line_says_that_the_computer_of_a_session_is_away() {
     [0, 1].map(|at| goes(&mut app, at, nova_model::AWAY));
     let mini = Some(computer::Kind::Mini);
     // By the short name that it has in the list.
-    let away = Some(("Mini is away".into(), "Your words wait here".into(), mini, true));
+    let away = Some(("Mini is away".into(), "What you write goes out when it is back".into(), mini, true));
     assert_eq!((line(&app, here), line(&app, there)), (None, away));
     // One that answers and lets nobody in said why, and that counts more.
     goes(&mut app, 1, "It is not open to you.");
@@ -382,7 +382,17 @@ fn what_its_sender_knows_of_it_counts_beside_the_session_itself() {
     hosts[0].put(copy.clone());
     app.settle(&mut hosts, &mut rng);
     assert_eq!(line(&app), Some(("Mac mini is away".into(), far, Next::Elsewhere)));
-    assert!(app.desk.helpers_of(boss).iter().any(|it| it.thing == Some(id) && it.elsewhere.is_some()));
+    let can = |app: &App| app.desk.helpers_of(boss).iter().any(|it| it.thing == Some(id) && it.elsewhere.is_some());
+    assert!(can(&app));
+    // The line to the computer of its session is made anew: the press stays where it is, and nobody calls that one away.
+    let home = app.road(0);
+    app.desk.hear(&home, nova_model::Down::Bye { words: nova_model::COMING.into() });
+    assert!(can(&app));
+    assert_eq!(line(&app).unwrap().2, Next::Elsewhere);
+    assert!(app.desk.places_for(id).iter().all(|it| it.why.is_none()), "{:?}", app.desk.places_for(id));
+    // The new line is there. Nothing comes over the old one any more.
+    app.link_anew(&mut hosts, 0);
+    app.settle(&mut hosts, &mut rng);
 
     copy.relay.to = Some(next);
     copy.settled = true;
@@ -464,4 +474,161 @@ fn a_yes_that_is_given_at_another_computer_has_no_button_here() {
     hosts[0].put(copy);
     app.settle(&mut hosts, &mut rng);
     assert_eq!(line(&app), Some(waits));
+}
+
+/// The line to its computer was being made anew. Two hours later an agent began that nobody waited for any more, and until
+/// then the press was gone.
+#[test]
+fn a_start_that_no_line_came_for_in_half_a_minute_goes_nowhere_and_says_so() {
+    use nova_desk::{Reach, words};
+    use nova_model::{Act, Down, HostId, Lacks, Place, Up};
+    // "Start now", "Start on Desk" and "Go on at Desk", and whether it had left as the line broke.
+    for (how, left) in (0..3).flat_map(|how| [(how, false), (how, true)]) {
+        let mut host = Engine::new("PC", 7);
+        host.calm = true;
+        let space = host.space("Shop");
+        let (boss, id) = (host.thread(space, "Boss"), host.thread(space, "Part"));
+        let kind = Kind::Thread { pick: Some(Pick { agent: "claude".into(), model: None, effort: None }) };
+        host.change(id, |t| {
+            (t.from, t.kind) = (Some(boss), kind.clone());
+            if how < 2 {
+                (t.waits, t.lacks, t.line) = (true, Some(Lacks::Memory), "Waits for memory".into());
+                t.mark = Mark::Working { work: Work::Think };
+            } else {
+                (t.mark, t.line) = (Mark::Seen, nova_model::STOPPED.into());
+            }
+        });
+        let desk = HostId::new();
+        host.places = vec![Place { host: desk, name: "Desk".into(), why: None }];
+        let (mut app, mut hosts, mut rng) = (App::new(2, 1), [host, Engine::new("Desk", 8)], Rng(1));
+        app.settle(&mut hosts, &mut rng);
+        app.desk.go(View::Thing(boss));
+        app.settle(&mut hosts, &mut rng);
+        let can = |app: &App| match how {
+            0 => app.desk.helper(id).unwrap().starts.is_some(),
+            1 => app.desk.helper(id).unwrap().elsewhere.is_some(),
+            _ => app.desk.can_go_on(id),
+        };
+        assert!(can(&app), "{how}: the press is there");
+        let presses = |app: &mut App| if how == 0 { app.desk.start_now(id) } else { app.desk.go_on_at(id, desk) };
+        let road = app.road(0);
+        let starts = |up: &Up| matches!(up, Up::Do(it) if matches!(it.act, Act::StartNow { .. } | Act::GoOn { .. }));
+        let sent = |app: &App| app.ups.iter().filter(|up| starts(up)).count();
+        if !left {
+            app.link_anew(&mut hosts, 0);
+            app.act(&mut hosts);
+            assert_eq!(app.desk.computers()[0].reach, Reach::Coming);
+        }
+        app.notes.clear();
+        let pressed = app.now;
+        presses(&mut app);
+        app.act(&mut hosts);
+        assert_eq!((sent(&app), app.notes.len()), (usize::from(left), 0), "{how}, it left: {left}");
+        if left {
+            app.desk.hear(&road, Down::Bye { words: nova_model::COMING.into() });
+            app.act(&mut hosts);
+        }
+        assert!(app.desk.due().is_some_and(|at| at <= pressed + 30_000), "{how}: the window sleeps through it");
+        app.now = pressed + 29_999;
+        app.act(&mut hosts);
+        assert_eq!(app.notes, Vec::<String>::new(), "{how}: too early");
+        app.now = pressed + 30_000;
+        app.act(&mut hosts);
+        assert_eq!(app.notes, [words::no_start(words::COMPUTER_SILENT)], "{how}, it left: {left}");
+        // Only its computer knows where else there is room, so that press is there again as soon as this one is back.
+        assert_eq!(can(&app), how != 1, "{how}: the press is there again");
+        if !left {
+            app.now += 2 * 60 * 60_000;
+            app.settle(&mut hosts, &mut rng);
+            assert_eq!(sent(&app), 0, "{how}: an agent begins that nobody waits for any more");
+            assert!(can(&app), "{how}: it can still be pressed");
+            presses(&mut app);
+            app.settle(&mut hosts, &mut rng);
+            assert_eq!(sent(&app), 1, "{how}: pressed again it goes out");
+        }
+    }
+}
+
+/// A person starts one that waits for room at once, and is told before what that means when memory is short. Where another
+/// computer has room it can begin there. Nothing is offered that would be refused.
+#[test]
+fn one_that_waits_for_room_starts_now_or_where_there_is_room() {
+    use nova_model::{AtLimit, HostId, Lacks, Place};
+    let mut host = Engine::new("PC", 7);
+    host.calm = true;
+    let space = host.space("Shop");
+    let boss = host.thread(space, "Boss");
+    let all: Vec<_> = (0..30).map(|n| host.thread(space, &format!("Part {n}"))).collect();
+    let kind = Kind::Thread { pick: Some(Pick { agent: "claude".into(), model: None, effort: None }) };
+    for id in &all {
+        host.change(*id, |t| {
+            (t.from, t.mark, t.kind) = (Some(boss), Mark::Working { work: Work::Think }, kind.clone());
+            (t.waits, t.lacks, t.line) = (true, Some(Lacks::Memory), "Waits for memory".into());
+        });
+    }
+    let (id, desk, studio) = (all[0], HostId::new(), HostId::new());
+    let place = |host, name: &str, why: Option<&str>| Place { host, name: name.into(), why: why.map(Into::into) };
+    let (mut app, mut hosts, mut rng) = (App::new(2, 1), [host, Engine::new("Desk", 8)], Rng(1));
+    app.settle(&mut hosts, &mut rng);
+    app.desk.go(View::Thing(boss));
+    app.settle(&mut hosts, &mut rng);
+    let one = |app: &App| app.desk.helper(id).map(|it| (it.starts, it.elsewhere)).unwrap();
+    assert_eq!(one(&app), (Some("Other programs may get slow"), None), "nobody said yet where there is room");
+    assert_eq!(app.desk.stands_at(id), None, "its own line says all");
+    assert_eq!(hosts[0].asked_places, 1, "it is the same answer for all thirty");
+
+    // The other one has room a while later, and nothing here tells of that.
+    let later = |app: &mut App, hosts: &mut [Engine; 2], places: Vec<Place>| {
+        hosts[0].places = places;
+        app.now += 16_000;
+        app.settle(hosts, &mut Rng(2));
+    };
+    later(&mut app, &mut hosts, vec![place(desk, "Desk", None)]);
+    assert_eq!(hosts[0].asked_places, 2);
+    assert_eq!(one(&app).1, Some(("Start on Desk".into(), Some(desk))));
+    let all_have =
+        |all: Vec<nova_desk::Helper>| all.iter().filter(|it| it.starts.is_some() && it.elsewhere.is_some()).count();
+    assert_eq!(all_have(app.desk.helpers_of(boss)), 30, "every one of them");
+    later(&mut app, &mut hosts, vec![place(desk, "Desk", None), place(studio, "Studio", Some("busy too"))]);
+    assert_eq!(one(&app).1, Some(("Start on Desk".into(), Some(desk))), "there is only one with room");
+    later(&mut app, &mut hosts, vec![place(desk, "Desk", None), place(studio, "Studio", None)]);
+    assert_eq!(one(&app).1, Some(("Start elsewhere".into(), None)));
+    later(&mut app, &mut hosts, vec![place(desk, "Desk", Some("busy too"))]);
+    assert_eq!(one(&app).1, None);
+    later(&mut app, &mut hosts, vec![place(desk, "Desk", None)]);
+
+    app.desk.start_now(id);
+    app.desk.start_now(id);
+    app.desk.go_on_at(all[1], desk);
+    app.desk.go_on_at(all[1], desk);
+    assert_eq!(one(&app), (None, None), "it was pressed");
+    app.settle(&mut hosts, &mut rng);
+    assert_eq!(hosts[0].starts, [(id, None), (all[1], Some(desk))]);
+
+    for (how, starts) in [
+        ("the processor", Some("")),
+        ("nobody knows what", Some("")),
+        ("an older Nova", None),
+        ("its plan", None),
+        ("it began", None),
+    ] {
+        hosts[0].change(id, |it| match how {
+            "the processor" => it.lacks = Some(Lacks::Processor),
+            "nobody knows what" => it.lacks = Some(Lacks::Room),
+            "an older Nova" => it.lacks = None,
+            "its plan" => (it.lacks, it.limit) = (None, Some(AtLimit { until: Some(9_000_000) })),
+            _ => (it.waits, it.limit) = (false, None),
+        });
+        app.settle(&mut hosts, &mut rng);
+        assert_eq!(one(&app).0, starts, "{how}");
+        assert_eq!(one(&app).1.is_some(), starts.is_some(), "{how}");
+    }
+    // Nobody waits in sight, so nobody asks.
+    for id in &all {
+        hosts[0].change(*id, |it| (it.waits, it.lacks) = (false, None));
+    }
+    app.settle(&mut hosts, &mut rng);
+    let asked = hosts[0].asked_places;
+    later(&mut app, &mut hosts, vec![]);
+    assert_eq!(hosts[0].asked_places, asked);
 }

@@ -260,8 +260,12 @@ impl Guest {
                     t.relay = nova_model::Relay::default();
                     // On which computer it ran, in which folder and as whom before.
                     (t.ran, t.cloud, t.follows) = (vec![], false, None);
+                    // How full it is.
+                    t.lacks = None;
                     // When the owner put it away, and which of their programs began it.
                     (t.settled_at, t.caller) = (None, None);
+                    // For which of their words it was started.
+                    t.batch = None;
                     // Which computers the owner has, too.
                     t.on = None;
                     // It can hold what came before they did, or what only the owner may answer.
@@ -363,6 +367,8 @@ impl Guest {
                     it.agent = nova_model::of_account(&it.agent).0.into();
                     // Where an agent read can be a place of the owner alone.
                     it.read = None;
+                    // They come from what a command printed, with the command.
+                    it.numbers.clear();
                 }
                 Body::Words { text, done: true } => crate::sources::bare(text),
                 Body::Did(_) | Body::Unknown(_) => {
@@ -493,6 +499,7 @@ mod tests {
             cloud: true,
             plan_off: Some(uuid::Uuid::new_v4()),
             follows: Some("The early secret".into()),
+            batch: Some(nova_model::BatchId::new()),
             commands: vec!["the early secret".into()],
             ..Thing::new(id, WorkspaceId::new(), Kind::Thread { pick: Some(pick) }, "The early secret".into(), 1)
         };
@@ -509,22 +516,22 @@ mod tests {
         let Thing {
             id: _, rev: _, workspace: _, kind, name, asked, line, mark, limit, settled: _, made, touched, from, inside,
             on, call, without, role, steps, behind, extra, wanted, shut, person, with, group, rights, forbidden, asks_may,
-            pinned, waits, part, did, again, routine, times, fill, answers, account, at_it, spoke, background, allowed,
-            works, branch, copy, goal, lasting, nick, face, tidy, tidied, by_itself, panels, unnamed, renews, browser, differs,
-            before, only, waiting, relay, settled_at, caller, commands, ran, cloud, follows, plan_off,
+            pinned, waits, lacks, part, did, again, routine, times, fill, answers, account, at_it, spoke, background, allowed,
+            works, branch, copy, goal, lasting, nick, face, tidy, tidied, by_itself, panels, board, unnamed, renews, browser,
+            differs, before, only, waiting, relay, settled_at, caller, commands, ran, cloud, follows, batch, plan_off,
         } = got;
         assert_eq!((kind, &*name, asked, &*line), (Kind::Thread { pick: None }, "Room", None, ""));
         assert_eq!(space, Some(CAME));
         assert_eq!((mark, limit, made, touched, did, again), (Mark::Idle, None, CAME, CAME, None, None));
         assert_eq!((times, answers, account, at_it, spoke, fill), (Default::default(), None, None, None, None, None));
-        assert_eq!((settled_at, caller, ran, plan_off), (None, None, vec![], None));
+        assert_eq!((settled_at, caller, ran, batch, plan_off), (None, None, vec![], None, None));
         assert_eq!((&*role, steps, part, routine), ("", 0, None, None));
         assert_eq!((from, call, with, group, rights, forbidden), (None, None, None, None, None, None));
         assert_eq!((background, works, branch, copy, goal, only), (None, None, None, None, None, None));
         assert_eq!(commands, ["a command"], "that it waits is no secret, and for what is one");
-        assert_eq!((cloud, follows), (false, None));
+        assert_eq!((cloud, follows, lacks), (false, None, None));
         assert_eq!(on, None, "which computers the owner has is theirs");
-        assert_eq!((lasting, nick, face, tidy, panels), (vec![], None, None, None, None));
+        assert_eq!((lasting, nick, face, tidy, panels, board), (vec![], None, None, None, None, None));
         assert_eq!((differs, before), (vec![], Vec::<String>::new()));
         assert!(browser == Default::default() && waiting.is_empty() && relay.is_empty());
         assert!(![inside, without, behind, extra, wanted, shut, person, asks_may].contains(&true));
@@ -580,6 +587,8 @@ mod tests {
             model: Some("opus".into()),
             agent: "claude@2".into(),
             wrote: vec![],
+            changed_at: None,
+            numbers: vec![],
             made: vec![],
             sites: vec![],
             goes_on: None,
@@ -611,6 +620,27 @@ mod tests {
         let (_, items) = guest(thing, 1).items(vec![item(Body::Ended(ended)), item(words)]);
         assert!(!serde_json::to_string(&items).unwrap().contains("ours.example"));
         assert!(matches!(&items[1].body, Body::Words { text, .. } if text == "It costs 4 euros."), "{items:?}");
+    }
+
+    /// A guest sees no command, so they see none of its numbers either.
+    #[test]
+    fn no_item_tells_a_guest_what_a_command_measured() {
+        use nova_model::{Ended, proof::Measured};
+        let thing = ThingId::new();
+        let number = Measured {
+            command: "cargo bench --secret".into(),
+            name: "Private week".into(),
+            before: "40".into(),
+            after: "24".into(),
+            unit: "ms".into(),
+            runs: [1, 3],
+        };
+        let ended = Ended { numbers: vec![number], ..Ended::default() };
+        let item =
+            Item { id: ItemId::new(), thing, n: 4, rev: 1, at: 0, run: None, stands: None, body: Body::Ended(ended) };
+        let (_, items) = guest(thing, 1).items(vec![item]);
+        let words = serde_json::to_string(&items).unwrap();
+        assert!(!words.contains("secret") && !words.contains("Private"), "{words}");
     }
 
     #[test]

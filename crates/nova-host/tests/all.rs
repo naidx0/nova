@@ -15,6 +15,7 @@ mod answers;
 mod asks;
 mod awake;
 mod back;
+mod batches;
 mod big;
 mod brain;
 mod browser;
@@ -47,8 +48,10 @@ mod limits;
 #[cfg(unix)]
 mod logs;
 mod loops;
+mod meetings;
 mod memory;
 mod models;
+mod newest;
 mod now;
 mod opened;
 mod outside;

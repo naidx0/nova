@@ -17,6 +17,7 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::thread;
 
+use nova_desk::steps::Mark;
 use nova_desk::{Command, Fact, Number, Over, Reach, Show, View, load_words, percent, size, speed, words};
 use nova_host::load::Clock;
 use nova_model::{ThingId, Up, changes::AskChanges, health::Load};
@@ -331,7 +332,8 @@ fn away(nova: &Nova) -> Vec<String> {
     all.map(|c| match c.road {
         Some(HERE) => c.words,
         // Only on this computer there is an engine to speak of.
-        _ if c.words == nova_model::AWAY => format!("{} is away. Your words wait here", c.name),
+        _ if c.words == nova_model::AWAY => format!("{} is away. {}", c.name, words::GOES_LATER),
+        _ if c.strange => format!("The Nova on {} does not fit this one", c.name),
         _ => format!("{}: {}", c.name, c.words),
     })
     .collect()
@@ -352,12 +354,14 @@ impl Area for Foot {
             && !news.own::<Busy>()
             && !news.own::<sheet::Shown>()
             && !news.own::<setup::Said>()
+            && !news.own::<control::cards::Cards>()
         {
             return;
         }
         (self.roomy, self.plug, self.open) = (roomy, plug, open);
         let over = nova.desk.over() == Over::Settings;
         let (settings, usage) = (over && !plug, nova.desk.front() == View::Usage && !over);
+        let mark = control::cards::mark(nova);
         let road = front(nova);
         let mut numbers = nova.desk.numbers(nova.see::<Busy>().of(road));
         numbers.retain(|it| roomy || !ASKED.contains(&it.fact));
@@ -370,9 +374,10 @@ impl Area for Foot {
                     hand(doc, move |n| list::show(n, Under::Point(at.x, at.y)));
                 }}>
                 <div id="foot-ways" class="foot-yours" class:longer={setup::says(nova)}>
-                <button id="settings" class="icon mid" class:on={settings} title="Settings" aria-label="Settings"
+                <button id="settings" class="icon mid" class:on={settings} title="Settings" aria-label={match mark { Some(Mark::Calls) => "Settings, something needs you", Some(Mark::Open) => "Settings, not all is set up", None => "Settings" }}
                     aria-pressed={settings.to_string()} on:click={press(|n| control::come(n, false))}>
                     <i:settings/>
+                    if let Some(mark) = mark { <i class="step-mark" class:calls={mark == Mark::Calls} class:open={mark == Mark::Open}></i> }
                 </button>
                 <button id="connections" class="icon mid" class:on={plug} title="Connections" aria-label="Connections"
                     aria-pressed={plug.to_string()} on:click={press(|n| control::come(n, true))}>

@@ -22,7 +22,7 @@ mod share;
 mod tests;
 mod view;
 
-pub use share::{MINE, beside, card, could_share, goes_in, hear, onto_box, share_files, share_front};
+pub use share::{MINE, beside, card, could_share, goes_in, hear, onto_box, share_beside, share_files, share_front};
 pub use view::{heads, shared_sign};
 
 pub const SHEET: Sheet = sheet!("rooms.css");

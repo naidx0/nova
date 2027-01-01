@@ -84,7 +84,7 @@ impl Desk {
 
     pub fn skill_links(&self, project: WorkspaceId, link: &str) -> Option<Result<&[SkillLink], &str>> {
         let (_, h) = self.space(project)?;
-        if self.hosts[h].reach != Reach::Here {
+        if self.away(h) {
             return Some(Err(AWAY));
         }
         let preview = self.skill_links.get(&project).filter(|a| a.link == link.trim())?;
@@ -230,9 +230,13 @@ impl Desk {
         if !goes || self.skills_went.iter().any(same) {
             return;
         }
-        let (id, name) = (SkillGoneId::new(), skill.name.clone());
-        self.skills_went.push(Went { id, project, skill: skill.id.clone(), name, is: Is::Going, back: false });
-        self.act(project.0, Act::RemoveSkill { id, workspace: project, skill: skill.id.clone() });
+        self.takes_skill(project, skill.id.clone(), skill.name.clone());
+    }
+
+    pub(crate) fn takes_skill(&mut self, project: WorkspaceId, skill: SkillId, name: String) {
+        let id = SkillGoneId::new();
+        self.skills_went.push(Went { id, project, skill: skill.clone(), name, is: Is::Going, back: false });
+        self.act(project.0, Act::RemoveSkill { id, workspace: project, skill });
         self.show(Show::Control);
     }
 
@@ -282,7 +286,7 @@ impl Desk {
 
     pub fn skills(&self, project: WorkspaceId) -> Option<Result<&[Skill], &str>> {
         let (_, h) = self.space(project)?;
-        if self.hosts[h].reach != Reach::Here {
+        if self.away(h) {
             return Some(Err(AWAY));
         }
         self.skills.get(&project)?.as_ref().map(|r| r.as_deref().map_err(String::as_str))

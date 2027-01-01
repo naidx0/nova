@@ -157,3 +157,8 @@
 .foot-line { height: 3px; border-radius: 1.5px; background: var(--soft-on); }
 .foot-line div { height: 3px; min-width: 1.2%; border-radius: 1.5px; background: var(--words2); }
 .foot-none { padding: 8px 10px; font: var(--second); }
+/* At the gear: blue when something needs the person, a grey ring when something is not set up. */
+#settings { position: relative; }
+.step-mark { position: absolute; right: 3px; top: 3px; width: 7px; height: 7px; border-radius: 50%; }
+.step-mark.calls { background: var(--ask); }
+.step-mark.open { box-shadow: inset 0 0 0 1.5px var(--words3); }

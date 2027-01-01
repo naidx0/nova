@@ -17,8 +17,9 @@ use crate::{
 };
 use nova_model::{
     AHEAD, ALONG, Act, ActId, AgentInfo, AgentMay, Answer, AskId, Body, Came, Copying, Decided, Decision, DecisionId,
-    Do, DoControl, DoWaiting, Fares, How, Item, ItemId, JustHere, Kind, Lasting, Mark, Memory, MemoryId, Ms, NoCode,
-    Outcome, Pick, Profile, Rights, Row, Said, Sent, Soon, Thing, ThingId, Up, Who, Work, Workspace, WorkspaceId,
+    Do, DoBatch, DoControl, DoWaiting, Fares, How, Item, ItemId, JustHere, Kind, Lasting, Mark, Memory, MemoryId, Ms,
+    NoCode, Outcome, Pick, Profile, Rights, Row, STOP_WAITS, Said, Sent, Soon, Thing, ThingId, Up, Who, Work,
+    Workspace, WorkspaceId,
     changes::DoChanges,
     files,
     parts::Back,
@@ -35,8 +36,6 @@ use nova_model::waiting::Held;
 const NOWHERE: WorkspaceId = WorkspaceId(Uuid::nil());
 /// So often a computer hears that somebody still writes.
 const SOON: Ms = 30_000;
-/// So long a Stop waits until it can leave. It names no turn, so later it could end something that the person never saw.
-const STOP_WAITS: Ms = 30_000;
 
 /// What the person wrote on lines of a change. The agent reads it below their next words.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,6 +165,7 @@ impl Sending {
                     | Act::Face { .. }
                     | Act::Tidy { .. }
                     | Act::Panels { .. }
+                    | Act::Board { .. }
                     | Act::Names { .. }
                     | Act::Renews { .. }
                     | Act::Browses { .. }
@@ -244,8 +244,10 @@ pub(crate) fn passes(act: &Act) -> bool {
         act,
         Act::Seen { .. }
             | Act::Stop { .. }
+            | Act::Batch { does: DoBatch::Stop, .. }
             | Act::StopCall { .. }
             | Act::Job { .. }
+            | Act::KeepJob { .. }
             | Act::SendNow { .. }
             | Act::Switch { .. }
             | Act::End { .. }
@@ -254,19 +256,7 @@ pub(crate) fn passes(act: &Act) -> bool {
             | Act::Plan(DoPlan::Stop { .. })
             | Act::Know(_)
             | Act::GoOn { .. }
-    )
-}
-
-/// Ends what runs there when it arrives.
-pub(crate) fn stops(act: &Act) -> bool {
-    matches!(
-        act,
-        Act::Stop { .. }
-            | Act::StopCall { .. }
-            | Act::Job { on: false, .. }
-            | Act::SendNow { .. }
-            | Act::End { .. }
-            | Act::Plan(DoPlan::Stop { .. })
+            | Act::StartNow { .. }
     )
 }
 
@@ -329,6 +319,7 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Face { face, .. }, Row::Thing(thing)) => thing.face.clone_from(face),
         (Act::Tidy { tidy, .. }, Row::Thing(thing)) => thing.tidy = Some(*tidy),
         (Act::Panels { panels, .. }, Row::Thing(thing)) => thing.panels = Some(panels.clone()),
+        (Act::Board { board, .. }, Row::Thing(thing)) => thing.board = Some(*board),
         (Act::Names { on, .. }, Row::Thing(thing)) => thing.unnamed = !on,
         (Act::Renews { on, .. }, Row::Thing(thing)) => thing.renews = *on,
         (Act::Browses { by, .. }, Row::Thing(thing)) => thing.browser = *by,
@@ -359,7 +350,7 @@ fn apply(act: &Act, row: Option<Row>, at: Ms) -> Option<Row> {
         (Act::Settle { settled, at: pressed, .. }, Row::Thing(thing)) => {
             thing.pressed(*settled, Thing::pressed_at(*pressed, at))
         }
-        (Act::Seen { .. }, Row::Thing(thing)) if thing.mark == Mark::Fresh => thing.mark = Mark::Seen,
+        (Act::Seen { .. }, Row::Thing(thing)) => thing.read(true),
         (Act::With { to, .. }, Row::Thing(thing)) => thing.with = *to,
         // Something of it may still run: then the computer says no.
         (Act::Copy { take: true, .. }, Row::Thing(Thing { background: Some(_), .. })) => {}
@@ -655,6 +646,9 @@ impl Desk {
         self.letters_go(thing, &mut files);
         // Also when nothing runs as far as this window knows: the engine may be at the message before this one.
         let how = how.unwrap_or(How::Now);
+        if how == How::Now {
+            self.goes_in(thing, item);
+        }
         // What waits elsewhere for somebody who answers goes to this one, too.
         if pick.as_ref().is_some_and(|it| self.first_pick(h, it)) {
             self.agents_in(h);
@@ -1106,7 +1100,8 @@ impl Desk {
         self.send_off(h, thing.0);
     }
 
-    pub(crate) fn reaches(&self, thing: ThingId) -> bool {
+    /// Its computer can be asked now. Until then nobody could bring anything of it again.
+    pub fn reaches(&self, thing: ThingId) -> bool {
         self.host_of(thing.0).is_some_and(|h| self.hosts[h].reach == Reach::Here)
     }
 
@@ -1133,6 +1128,16 @@ impl Desk {
         here
     }
 
+    /// It says so at once, however long the program takes.
+    pub(crate) fn says_stopping(&mut self, thing: ThingId) {
+        self.all_back(thing);
+        // A command that it waits for ends without an end in the talk.
+        if self.thing(thing).is_some_and(Thing::busy) {
+            let end = self.chat(thing).and_then(Chat::last_end);
+            self.stopped.insert(thing, (end, self.now, false));
+        }
+    }
+
     /// The same was pressed and has not left yet. One is enough.
     pub(crate) fn waits_already(&self, about: Uuid, act: &Act) -> bool {
         self.slips.get(&about).is_some_and(|slip| slip.acts.iter().any(|it| !it.said && it.act == *act))
@@ -1140,13 +1145,18 @@ impl Desk {
 
     /// Whoever works there has not heard of this Stop yet.
     pub(crate) fn stop_waits(&self, thing: ThingId) -> bool {
+        let with_others = |it: &Sending| {
+            !it.said && matches!(&it.act, Act::Batch { does: DoBatch::Stop, things, .. } if things.contains(&thing))
+        };
         self.waits_already(thing.0, &Act::Stop { thing })
+            || self.slips.values().any(|it| it.acts.iter().any(with_others))
     }
 
-    /// Every Stop that has not left yet, and until when it may: the line is not there, or what goes before it has no answer.
+    /// Every Stop and every start without an answer, and until when it counts: the line is not there, what goes before it has
+    /// no answer, or it left just as the line broke. The link lets it go at the same time.
     fn stops_waiting(&self) -> impl Iterator<Item = (Uuid, ActId, Ms)> {
         self.slips.iter().flat_map(|(about, slip)| {
-            let mine = slip.acts.iter().filter(|it| !it.said && stops(&it.act));
+            let mine = slip.acts.iter().filter(|it| !it.done && (it.act.stops() || it.act.starts()));
             mine.map(move |it| (*about, it.id, it.at + STOP_WAITS))
         })
     }
@@ -1155,7 +1165,7 @@ impl Desk {
         self.stops_waiting().map(|it| it.2).min()
     }
 
-    /// They did not leave in time: they go nowhere, and the person hears that.
+    /// Nobody heard them in time: they go nowhere, and the person hears that.
     pub(crate) fn give_up_stops(&mut self) {
         let late: Vec<_> = self.stops_waiting().filter(|it| it.2 <= self.now).collect();
         let mut says = vec![];
@@ -1164,9 +1174,15 @@ impl Desk {
             let Some(slip) = self.slips.get_mut(&about) else { continue };
             let Some(at) = slip.acts.iter().position(|it| it.id == id) else { continue };
             let (late, h) = (slip.acts.remove(at), slip.h);
-            if let Act::Stop { thing } = &late.act {
+            let things = match &late.act {
+                Act::Stop { thing } => std::slice::from_ref(thing),
+                Act::Batch { things, .. } => things,
+                _ => &[],
+            };
+            for thing in things {
                 self.stopped.remove(thing);
                 self.stays_in_turn(*thing, late.at);
+                self.show(Show::Box(*thing));
             }
             self.typing.insert(about);
             self.overlay(about);
@@ -1174,11 +1190,16 @@ impl Desk {
             self.show(Show::Box(ThingId(about)));
             let knows = self.away(h) || self.hosts[h].road.as_deref() == Some(HERE);
             let who = if knows { self.who_is_away(h) } else { words::COMPUTER_SILENT };
-            if !says.contains(&who) {
-                says.push(who);
+            let says_so = if late.act.starts() { words::no_start(who) } else { words::no_stop(who) };
+            // The one that waits stands there as before, with what one can do for it.
+            if late.act.starts() {
+                self.shows_who_waits();
+            }
+            if !says.contains(&says_so) {
+                says.push(says_so);
             }
         }
-        says.into_iter().for_each(|who| self.say_note(&words::no_stop(who)));
+        says.iter().for_each(|it| self.say_note(it));
     }
 
     /// Nothing was stopped, so what the same press took back is not taken back either.
@@ -1205,6 +1226,7 @@ impl Desk {
         let act = Act::SendNow { item };
         if self.stops_here(thing) && !self.waits_already(thing.0, &act) {
             self.sent_as_it_was(thing, item);
+            self.goes_in(thing, item);
             self.act(thing.0, act);
         }
     }
@@ -1235,12 +1257,7 @@ impl Desk {
         }
         // One press is enough. It says so at once, however long the program takes.
         if !self.stopping(thing) && !self.stop_waits(thing) {
-            self.all_back(thing);
-            // A command that it waits for ends without an end in the talk.
-            if self.thing(thing).is_some_and(Thing::busy) {
-                let end = self.chat(thing).and_then(Chat::last_end);
-                self.stopped.insert(thing, (end, self.now, false));
-            }
+            self.says_stopping(thing);
             self.act(thing.0, Act::Stop { thing });
             self.show(Show::Box(thing));
         }
@@ -1534,6 +1551,15 @@ impl Desk {
         }
     }
 
+    /// What they wrote to be remembered and an engine did not take, each once.
+    pub fn takes_not_known(&mut self) -> Vec<(MemoryId, String)> {
+        std::mem::take(&mut self.not_known)
+    }
+
+    pub fn has_not_known(&self) -> bool {
+        !self.not_known.is_empty()
+    }
+
     pub fn memory_of(&self, id: MemoryId) -> Option<&Memory> {
         self.sentence(id).map(|it| it.1)
     }
@@ -1547,7 +1573,7 @@ impl Desk {
     /// Takes that back: it is there as it was, under another name, because what is gone stays gone.
     pub fn recall(&mut self, computer: usize, it: Memory) -> MemoryId {
         let id = MemoryId(self.luck.id(self.now));
-        self.act_on_sentence(computer, id, Act::Recall(Box::new(Memory { id, ..it })));
+        self.act_on_sentence(computer, id, Act::Recall(Box::new(Memory { id, was: Some(it.id), ..it })));
         id
     }
 
@@ -1638,21 +1664,26 @@ impl Desk {
         things.sort_unstable();
         things.push(id);
         if settled {
-            let was = self.places.now;
-            things.iter().for_each(|it| {
-                self.places.behind.remove(it);
-                self.places.watches.remove(it);
-            });
-            self.stands_alone(&own);
-            self.places.take_out(&all, false);
-            // Another session that stood beside it there keeps the person.
-            let stays = was.filter(|it| self.places.now != Some(*it) && self.places.tab(*it).is_some());
-            stays.into_iter().for_each(|it| self.places.go(it));
-            self.begin_anew(was);
-            self.stale = true;
+            self.out_of_sight(&things, &own, &all);
         }
         own.into_iter().for_each(|it| self.belongs(it));
         things.into_iter().for_each(|id| self.press_settle(id, settled));
+    }
+
+    /// `own`: what stands in the side of one of them and stays. `all`: also what goes out of its tab with them.
+    pub(crate) fn out_of_sight(&mut self, things: &[ThingId], own: &[ThingId], all: &[ThingId]) {
+        let was = self.places.now;
+        things.iter().for_each(|it| {
+            self.places.behind.remove(it);
+            self.places.watches.remove(it);
+        });
+        self.stands_alone(own);
+        self.places.take_out(all, false);
+        // Another session that stood beside it there keeps the person.
+        let stays = was.filter(|it| self.places.now != Some(*it) && self.places.tab(*it).is_some());
+        stays.into_iter().for_each(|it| self.places.go(it));
+        self.begin_anew(was);
+        self.stale = true;
     }
 
     /// Out of the side of a session, each into a tab of its own. Whoever looks at something else goes on with that.
@@ -1669,10 +1700,14 @@ impl Desk {
 
     /// The last press is the last one, whatever the clocks of the computers and of other windows say: its time is behind that
     /// of all that are settled. One that is far ahead says nothing: its clock was wrong.
-    pub(crate) fn press_settle(&mut self, id: ThingId, settled: bool) {
+    pub(crate) fn settles_at(&self) -> Ms {
         let last = self.rows.settled().next().into_iter().chain(self.rows.awake().filter(|it| it.settled));
         let last = last.map(|it| it.put_away().saturating_add(1)).filter(|at| *at <= self.now + AHEAD).max();
-        let at = Some(last.map_or(self.now, |last| last.max(self.now))).filter(|_| settled);
+        last.map_or(self.now, |last| last.max(self.now))
+    }
+
+    pub(crate) fn press_settle(&mut self, id: ThingId, settled: bool) {
+        let at = settled.then(|| self.settles_at());
         self.act(id.0, Act::Settle { id, settled, at });
     }
 
@@ -1963,6 +1998,11 @@ impl Desk {
 
     pub(crate) fn done(&mut self, h: usize, id: ActId, outcome: Outcome) {
         let Some(about) = self.acts.get(&id).copied() else { return };
+        // When it was refused the one that waits stands there as before, with what one can do for it.
+        let starts = |it: &crate::Slip| it.acts.iter().any(|s| s.id == id && matches!(s.act, Act::StartNow { .. }));
+        if self.slips.get(&about).is_some_and(starts) {
+            self.shows_who_waits();
+        }
         let Some(slip) = self.slips.get_mut(&about) else { return };
         let Some(at) = slip.acts.iter().position(|s| s.id == id) else { return };
         if h != slip.h {
@@ -2039,7 +2079,7 @@ impl Desk {
                 slip.acts[at].no = Some(why);
             }
             // Nothing that the person did: it has a later word, or is too old to know this.
-            (Some(_), Act::Know(_)) => {
+            (Some(_), Act::Know(_) | Act::Board { .. }) => {
                 slip.acts.remove(at);
                 self.acts.remove(&id);
             }
@@ -2063,6 +2103,9 @@ impl Desk {
                 if let Act::Stop { thing } = act {
                     self.stopped.remove(thing);
                 }
+                if let Act::Batch { does: DoBatch::Stop, things, .. } = act {
+                    things.iter().for_each(|it| _ = self.stopped.remove(it));
+                }
                 let answered = if let Act::Answer { ask, .. } = act { Some(*ask) } else { None };
                 if let Act::SendAgainWith { pick, .. } = act
                     && slip.can_restore_pick(at)
@@ -2072,6 +2115,12 @@ impl Desk {
                 }
                 let act = slip.acts.remove(at).act;
                 let lost = plans::words_in(&act);
+                if let Act::Remember { id, text, .. } = &act
+                    && ![nova_model::tools::ROLE, nova_model::tools::WANTS].contains(id)
+                {
+                    self.not_known.push((*id, text.clone()));
+                    self.show(Show::Control);
+                }
                 self.acts.remove(&id);
                 if let Act::Waiting { does, .. } = act {
                     // What this window says beside that somebody writes is no news to them.
@@ -2216,6 +2265,17 @@ impl Desk {
             for sending in self.slips.get(&about).into_iter().flat_map(Slip::waits) {
                 row = apply(&sending.act, row, sending.at);
             }
+            // It asked more than this one thing, and goes on asking when this is answered.
+            let answers = |slip: &Slip| slip.waits().any(|it| matches!(it.act, Act::Answer { .. }));
+            if self.slips.get(&about).is_some_and(answers)
+                && let Some(Some(Row::Thing(was))) = self.under.get(&about)
+                && was.mark == Mark::Asks
+                && self.open_asks(ThingId(about)).next().is_some()
+                && let Some(Row::Thing(thing)) = &mut row
+                && matches!(thing.mark, Mark::Working { .. })
+            {
+                thing.mark = Mark::Asks;
+            }
             self.put(about, h, row);
         } else if let Some(row) = self.under.remove(&about) {
             self.put(about, h, row);
@@ -2289,7 +2349,7 @@ impl Desk {
         };
         q.yours = slip.waits().find_map(mine);
         let host = &self.hosts[slip.h];
-        q.note = q.yours.as_ref().filter(|_| host.reach != Reach::Here).map(|_| crate::words::waits_for(host.called()));
+        q.note = q.yours.as_ref().filter(|_| host.reach == Reach::Away).map(|_| crate::words::waits_for(host.called()));
     }
 
     /// Whether the person asked for something about this item that has no answer yet.

@@ -1,6 +1,6 @@
 //! A talk on the phone: what was said and done, in the words of the window, and what an agent wrote as finished parts of a
 //! page. Nothing that comes from a computer is a part of the page itself: its signs are written out as signs.
-use nova_desk::{Desk, Is, Line, Row, RowId, View, words};
+use nova_desk::{Desk, Is, Line, Row, RowId, View, sources, words};
 use nova_model::{
     Kind, ThingId, Who,
     files::{self, FileKind},
@@ -49,7 +49,7 @@ fn stays(row: &Row) -> bool {
         Is::Work(line) => !line.live && line.to.is_none() || row.inside > 0 && !line.pictures.is_empty(),
         // All that these say was put together when they got their number.
         Is::Fold { .. } | Is::Rest { .. } | Is::Live { .. } | Is::Chapter { .. } | Is::Thinks { .. } => true,
-        Is::Service { .. } | Is::Change { .. } | Is::Quiet { .. } | Is::Files(_) | Is::Saw(_) => true,
+        Is::Service { .. } | Is::Change { .. } | Is::Quiet { .. } | Is::Files(_) | Is::Saw(_) | Is::Read { .. } => true,
         Is::Passed { .. } | Is::Job { .. } | Is::Made(_) | Is::Plan { .. } | Is::Ask(_) => false,
         Is::Words { live: true, .. } | Is::Shared(_) | Is::Speaks(_) | Is::End(_) | Is::Over(..) => false,
     }
@@ -133,6 +133,7 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
         Is::Saw(all) => {
             json!({"made":all.iter().rev().take(3).rev().map(|it| json!({"name":it.name, "kind":"Picture", "file":it.kept})).collect::<Vec<_>>()})
         }
+        Is::Read { read, open, .. } => pages(read, open),
         Is::Files(all) => json!({"files":all.iter().map(|it| (&it.path, it.added, it.removed)).collect::<Vec<_>>()}),
         Is::Plan { count, .. } => json!({"note":format!("{}, {count}", words::OWN_LIST)}),
         Is::Job { .. } => {
@@ -222,9 +223,23 @@ pub fn waits(desk: &Desk, thread: ThingId) -> Vec<Value> {
     let one = |it: nova_desk::Waits| {
         let id = RowId { item: it.item, part: nova_desk::Part::Item };
         json!({"id":name(id), "text":it.text, "by":"you", "note":it.note.as_deref().unwrap_or(words::QUEUED), "again":false,
-            "back":it.changes, "backs":words::TAKE_BACK, "now":it.now, "files":it.files.iter().map(|it| desk.is_called(it)).collect::<Vec<_>>()})
+            "waits":!it.sent, "back":it.changes, "backs":words::TAKE_BACK, "now":it.now, "files":it.files.iter().map(|it| desk.is_called(it)).collect::<Vec<_>>()})
     };
     desk.said_waiting(thread).into_iter().map(one).collect()
+}
+
+/// How many pages an answer was looked up on, and once that was tapped which. An address says its site by itself.
+fn pages(read: &nova_model::sources::Read, open: bool) -> Value {
+    let one = |it: &sources::Source| {
+        let site = Some(it.site).filter(|_| it.name != sources::bare(it.address));
+        json!({"name":it.name, "site":site, "url":Some(it.address).filter(|it| on_the_net(it))})
+    };
+    let no = |(page, why): (&nova_model::sources::Page, nova_model::sources::Unread)| {
+        format!("{}: {}", sources::bare(&page.address), why.words())
+    };
+    let all = open.then(|| sources::list(read).iter().map(one).collect::<Vec<_>>());
+    let not = open.then(|| read.unread().map(no).chain(sources::searches(read).map(Into::into)).collect::<Vec<_>>());
+    json!({"pages":sources::says(read), "open":open, "all":all, "rest":sources::rest(read).filter(|_| open), "not":not})
 }
 
 fn work(desk: &Desk, it: &Line) -> Value {
@@ -275,12 +290,21 @@ fn way(to: &str) -> (String, &'static str) {
     }
 }
 
+/// Whether this begins the number of a page, as an agent wrote it: a link to the net that says no more than that.
+fn cites(all: &[Event]) -> bool {
+    let Some((Event::Start(Tag::Link { dest_url, .. }), behind)) = all.split_first() else { return false };
+    let words = behind.iter().map_while(|it| if let Event::Text(it) = it { Some(&**it) } else { None });
+    on_the_net(dest_url) && sources::number(&words.collect::<String>()).is_some()
+}
+
 fn parts(text: &str) -> Vec<String> {
     let raw = |words: String| Event::InlineHtml(CowStr::from(words));
     let (mut ends, mut diff) = (vec![], false);
-    let events =
-        Parser::new_ext(text, Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS);
-    let events = events.flat_map(|event| match event {
+    let events: Vec<_> =
+        Parser::new_ext(text, Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS)
+            .collect();
+    let small: Vec<_> = (0..events.len()).map(|at| cites(&events[at..])).collect();
+    let events = events.into_iter().zip(small).flat_map(|(event, small)| match event {
         // Nobody writes into the page itself.
         Event::Html(words) | Event::InlineHtml(words) => vec![Event::Text(words)],
         // What an agent writes on a line of its own stands on one, as in a terminal.
@@ -295,6 +319,10 @@ fn parts(text: &str) -> Vec<String> {
             }
             _ => vec![raw(format!("<code>{}</code>", sign(&words)))],
         },
+        Event::Start(Tag::Link { dest_url, .. }) if small => {
+            ends.push("</a>");
+            vec![raw(format!("<a class=\"cites\" href=\"{}\">", sign(&dest_url)))]
+        }
         // A picture from somewhere would tell that somebody reads it.
         Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
             let (begins, end) = way(&dest_url);
@@ -366,6 +394,17 @@ mod tests {
             );
             assert!(!html.contains("codex-file") && !html.contains("artifact_kind"));
         }
+    }
+
+    /// As in the window: small, and it leads to the page. A word is a word.
+    #[test]
+    fn a_number_that_an_agent_wrote_for_a_page_is_small_on_the_phone() {
+        let text = "Good [1](https://harbour.example/a?b=1)[[2]](https://town.example/). See [the town](https://town.example/) and [3](a.rs).";
+        let html = read(text, false).concat();
+        assert!(html.contains("<a class=\"cites\" href=\"https://harbour.example/a?b=1\">1</a>"), "{html}");
+        assert!(html.contains("<a class=\"cites\" href=\"https://town.example/\">[2]</a>"), "{html}");
+        assert!(html.contains("<a class=\"goes\" href=\"https://town.example/\">the town</a>"), "{html}");
+        assert!(html.contains("data-file=\"a.rs\">3</span>"), "a file is one also with such a name: {html}");
     }
 
     #[test]

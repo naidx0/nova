@@ -26,7 +26,7 @@ use uuid::Uuid;
 #[derive(Default)]
 pub(crate) struct List {
     /// In no tab, and not settled or still at work.
-    threads: Vec<ThingId>,
+    pub(crate) threads: Vec<ThingId>,
     settled: Arc<Vec<ThingId>>,
     /// What those were made of.
     calm: Calm,
@@ -224,6 +224,10 @@ pub struct Computer<'a> {
     pub laptop: bool,
     /// What it is, for its sign.
     pub made: computer::Kind,
+    /// The Nova that ran there when it was last here. Nothing: it never was. See `nova_model::beside`.
+    pub version: Option<&'a str>,
+    /// It answered, and its Nova and this one no longer speak the same words.
+    pub strange: bool,
     pub road: Option<&'a str>,
     pub reach: Reach,
     /// Why it is not here, or when it was.
@@ -302,13 +306,12 @@ impl Desk {
                 .any(|it| it.percent >= 100 && it.model.is_empty() != model)
         };
         let agent = self.pick_of(thing.id).map(|it| it.agent).unwrap_or_default();
-        let uses = |agent: &str| self.host_of(thing.id.0).map_or(agent.to_owned(), |h| self.in_use(h, agent));
-        let now = uses(&agent);
+        let now = self.host_of(thing.id.0).map_or(agent.clone(), |h| self.in_use(h, &agent));
         limit.until.is_some_and(|until| until <= self.now)
             || full(&now, true) && !full(&now, false)
             // The person has another account in use since.
             || thing.account.as_ref().is_some_and(|it| *it != now) && !full(&now, false)
-            || self.agents_for(thing.id).iter().any(|it| it.name != agent && it.signed_in == Some(true) && !full(&uses(&it.name), false))
+            || !self.others_at(thing.id).is_empty()
     }
 
     /// Why nothing comes from there.
@@ -509,9 +512,8 @@ impl Desk {
         self.places.tabs.iter().filter(|t| !self.is_novas(t)).enumerate().map(one).collect()
     }
 
-    /// What the person put away: what is settled, and the terminals without a session whose tab they closed, because those
-    /// run on. A page that is closed is only closed. A settled one stays here while it is open to be read. What was put
-    /// away last is first.
+    /// What the person put away: the sessions that are settled. A tab that is closed is only closed, and the small arrow at
+    /// the tabs has it. A settled one stays here while it is open to be read. What was put away last is first.
     pub fn put_by(&self) -> Vec<ThingId> {
         let mut all: Vec<ThingId> = self.all_put_by().collect();
         all.sort_by_key(|id| self.thing(*id).map(put_away));
@@ -539,16 +541,14 @@ impl Desk {
     }
 
     /// Each computer on which that session could be has said once what it has.
-    fn each_said(&self) -> bool {
+    pub(crate) fn each_said(&self) -> bool {
         self.hosts.iter().all(|it| it.said_all() || !it.may_say())
     }
 
     fn all_put_by(&self) -> impl Iterator<Item = ThingId> {
-        let runs = |id: &&ThingId| self.thing(**id).is_some_and(|t| matches!(t.kind, Kind::Terminal { .. }));
-        let closed = self.list.threads.iter().filter(runs).copied();
         let open = self.places.tabs.iter().flat_map(Tab::views).filter_map(|v| self.talk_in(v));
-        let read = open.filter(|id| self.thing(*id).is_some_and(|t| self.settled_on_its_own(t)));
-        self.list.settled.iter().copied().chain(closed).chain(read)
+        let read = open.filter(|id| self.thing(*id).is_some_and(|t| t.is_thread() && self.settled_on_its_own(t)));
+        self.list.settled.iter().copied().chain(read)
     }
 
     /// Everything in no tab that is not settled, newest first. What still works stays here also when it is.
@@ -758,7 +758,18 @@ impl Desk {
         let unknown = h.id.is_none() && h.road.as_deref() == Some(HERE);
         let name = if unknown { words::THIS_COMPUTER } else { &h.called };
         let made = h.made.unwrap_or_else(|| computer::kind(&h.name, h.laptop));
-        Computer { name, laptop: h.laptop, made, road: h.road.as_deref(), reach, words, seen: h.seen, room: h.room() }
+        Computer {
+            name,
+            laptop: h.laptop,
+            made,
+            version: (!h.version.is_empty()).then_some(&*h.version),
+            strange: h.reach == Reach::Away && h.trouble == nova_model::STRANGE,
+            road: h.road.as_deref(),
+            reach,
+            words,
+            seen: h.seen,
+            room: h.room(),
+        }
     }
 
     /// What waits for the person: what holds up most work first, then what has waited longest.
@@ -787,12 +798,14 @@ impl Desk {
             .chain(self.edits_due())
             .chain(self.stops_due())
             .chain(self.escape_due())
+            .chain(self.goes_in_due())
             .chain(self.lets_go_next())
             .chain(self.list.away.first().map(|(until, _)| *until))
             .chain(asks)
             .chain(self.groups.opens)
             .chain(self.chats.iter().filter_map(Chat::next_hour))
             .chain(self.list.changing)
+            .chain(self.rooms_due())
             .min()
     }
 
@@ -1032,7 +1045,8 @@ impl Desk {
             self.list.settled.clone()
         } else {
             let there = |it: &&Thing| {
-                !list.calm.open.contains(&it.id)
+                it.is_thread()
+                    && !list.calm.open.contains(&it.id)
                     && !list.calm.goes.contains(&it.id)
                     && !self.unlisted(it.id)
                     && !self.by_itself(it)
@@ -1067,7 +1081,8 @@ impl Desk {
     /// Whether the lists that are only made anew after some changes are those that one gets who makes them every time.
     fn lists_fit(&self) -> bool {
         let open: HashSet<_> = self.places.tabs.iter().filter(|t| !self.is_novas(t)).flat_map(Tab::views).collect();
-        let mut settled: Vec<_> = self.things().filter(|it| it.settled && it.mark != Mark::Asks).collect();
+        let mut settled: Vec<_> =
+            self.things().filter(|it| it.is_thread() && it.settled && it.mark != Mark::Asks).collect();
         settled.retain(|it| !open.contains(&View::Thing(it.id)) && !self.unlisted(it.id));
         settled.retain(|it| !self.still_stands(it));
         settled.retain(|it| !self.by_itself(it) && self.carrier(it.id).is_none() && self.settled_on_its_own(it));

@@ -11,7 +11,7 @@ use nova_host::{Limits, Options, Pretend, Within};
 use nova_link::Local;
 use nova_model::{
     Down, Errand, ErrandId, Row, Stands, ThingId, Up,
-    plans::{DoPlan, Set},
+    plans::{By, DoPlan, Set},
 };
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
@@ -1579,6 +1579,76 @@ async fn a_session_at_its_limit_says_when_it_goes_on() {
     assert!(row["stands"].as_str().unwrap().contains(':'), "{row}");
 }
 
+/// A session whose next message waits for its plan, and all that the phone shows then.
+async fn at_its_limit(win: &mut Window) -> (Value, Value) {
+    win.until("the first list", |v| v["reach"] == "Here").await;
+    win.press(json!({"action":"new"}));
+    let thread = win.screen()["current"].clone();
+    win.press(json!({"action":"edit","thread":thread,"text":"limit 95"}));
+    win.press(json!({"action":"send","thread":thread}));
+    // The desk of these tests lives on a day long ago, and the limit is an hour and a half from now: late in the day, tomorrow.
+    win.desk.time(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64);
+    let opens = |says: &str| says.starts_with("Plan opens ") && says.contains(" at ");
+    let waits = |v: &Value| v["now"][1].as_str().is_some_and(opens);
+    (thread, win.until("that it waits", waits).await)
+}
+
+/// Its next message waits for its plan, which can take days, and nothing works. A sign moved over the box and a clock counted
+/// beside it.
+#[tokio::test]
+async fn a_message_that_waits_for_its_plan_is_nobody_at_work_on_the_phone() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut win = Window::new(dir.path(), Saved::new(), 1);
+    let (thread, view) = at_its_limit(&mut win).await;
+    assert_eq!(view["now"][2], "limit", "no sign that moves, and no clock");
+    assert_eq!(view["running"], true, "it can be stopped");
+    win.press(json!({"action":"halt","thread":thread}));
+    win.until("it is taken back", |v| v["now"].is_null()).await;
+}
+
+/// The Inbox of the phone counted it among those at work, with a clock beside it.
+#[tokio::test]
+async fn one_that_waits_for_its_plan_is_not_counted_at_work_in_the_inbox_of_the_phone() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut win = Window::new(dir.path(), Saved::new(), 1);
+    let (thread, view) = at_its_limit(&mut win).await;
+    let (inbox, row) = (&view["inbox"], &view["inbox"]["works"][0]);
+    assert_eq!(inbox["count"][1], 0, "nobody is at work");
+    assert_eq!(inbox["through"], json!([]), "and nobody goes on");
+    assert_eq!((&row["thread"], &row["state"], &row["since"]), (&thread, &json!("limit"), &Value::Null));
+    assert!(row["stands"].as_str().is_some_and(|it| it.starts_with("Until ")), "{row}");
+    win.press(json!({"action":"halt","thread":thread}));
+    win.until("it is taken back", |v| v["inbox"]["works"] == json!([])).await;
+}
+
+/// A step whose helper waits for its plan had a sign that moves.
+#[tokio::test]
+async fn a_step_whose_helper_waits_for_its_plan_is_not_at_work_on_the_phone() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut win = Window::new(dir.path(), Saved::new(), 64);
+    win.until("the first list", |v| v["reach"] == "Here").await;
+    win.press(json!({"action":"new"}));
+    let thread = tab::view(&win.desk)["current"].clone();
+    win.press(json!({"action":"edit","thread":thread,"text":"say Hello"}));
+    win.press(json!({"action":"send","thread":thread}));
+    win.until("the answer", |v| shows(v, "Hello")).await;
+    let thing = serde_json::from_value(thread).unwrap();
+    let step = win.desk.new_step(thing, None, "limit 95");
+    win.desk.do_plan(DoPlan::Step { thing, step, set: Set::By(By::Helper(None)) });
+    win.flush();
+    let screen = win.until("the plan", |v| !v["plan"].is_null()).await;
+    win.press(offered(&screen["plan"], "Start"));
+    let screen = win.until("it waits", |v| lines_of(v).contains("Plan opens ")).await;
+    assert_eq!(states(&screen), ["waits for its plan"]);
+}
+
+fn lines_of(screen: &Value) -> String {
+    screen["plan"]["steps"][0]["lines"].to_string()
+}
+
 /// In a turn that is over the phone says why a command failed, and names what was looked at: a press shows one.
 #[tokio::test]
 async fn an_opened_turn_on_the_phone_shows_what_counts_of_a_tool() {
@@ -1770,6 +1840,66 @@ async fn reader_what_one_opens_on_the_phone_shows_what_is_in_it() {
     phone.press(json!({"action":"unfold","thread":thread,"row":thought["id"]}));
     let thought = rows(&mut phone).into_iter().find(|it| it["id"] == thought["id"]).unwrap();
     assert_eq!((&thought["open"], &thought["whole"]), (&json!(true), &json!(long)));
+}
+
+/// Under an answer that was looked up on the web the phone says how many pages that was, and one tap lists them.
+#[tokio::test]
+async fn an_answer_from_the_web_says_on_the_phone_which_pages_it_comes_from() {
+    use nova_model::{Body, Ended, Item, ItemId, RunId, sources};
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 72);
+    phone.until("the first list", |v| v["reach"] == "Here").await;
+    phone.press(json!({"action":"new"}));
+    let thread = phone.screen()["current"].clone();
+    phone.press(json!({"action":"edit","thread":thread,"text":"say Hello"}));
+    phone.press(json!({"action":"send","thread":thread}));
+    phone.until("the answer", |v| shows(v, "Hello") && v["running"] == false).await;
+    let page = |n, address: &str, title: &str, no| sources::Page {
+        n,
+        address: address.into(),
+        title: title.into(),
+        no,
+        ..serde_json::from_value(json!({"address":"", "at":1})).unwrap()
+    };
+    let read = |stands| sources::Read {
+        pages: vec![
+            page(1, "https://harbour.example/ferry", "The ferry to the island", None),
+            page(2, "https://town.example/old", "", Some(sources::Unread::NotThere)),
+        ],
+        own: sources::Own { many: 2, what: vec!["ferry prices".into(), "https://sea.example/boats".into()] },
+        stands,
+        ..Default::default()
+    };
+    let (thing, run) = (serde_json::from_value(thread.clone()).unwrap(), Some(RunId::new()));
+    let hears = |phone: &mut Window, rev, read| {
+        let all = [
+            Body::Words { text: "It costs 4 euros.".into(), done: true },
+            Body::Ended(Ended { took: 90_000, read: Some(Box::new(read)), ..Ended::default() }),
+        ];
+        let one = |(n, body)| Item { id: ItemId::new(), thing, n, rev, at: n as i64 * 10_000, run, stands: None, body };
+        let items = (1..).zip(all).map(one).collect();
+        phone.desk.hear("web", Down::Items { thing, rev, items, older: Some(false), anew: true });
+        phone.screen()["rows"].as_array().unwrap().clone()
+    };
+    let none = hears(&mut phone, 900, read(false));
+    assert!(none.iter().all(|it| it["pages"].is_null()), "work on code has no such line: {none:?}");
+    let rows = hears(&mut phone, 901, read(true));
+    let line = rows.last().unwrap().clone();
+    assert_eq!(
+        (&line["pages"], &line["open"], &line["all"]),
+        (&json!("2 pages"), &json!(false), &Value::Null),
+        "{rows:?}"
+    );
+    phone.press(json!({"action":"unfold","thread":thread,"row":line["id"]}));
+    let line = phone.screen()["rows"].as_array().unwrap().last().unwrap().clone();
+    let all = json!([
+        {"name":"The ferry to the island", "site":"harbour.example", "url":"https://harbour.example/ferry"},
+        {"name":"sea.example/boats", "site":null, "url":"https://sea.example/boats"}
+    ]);
+    assert_eq!((&line["open"], &line["all"]), (&json!(true), &all), "{line}");
+    assert_eq!(line["rest"], "1 could not be read, 1 search");
+    assert_eq!(line["not"], json!(["town.example/old: Not there", "ferry prices"]));
 }
 
 /// What agents say to each other is the same line on the phone: the arrow, who to whom, and the words.

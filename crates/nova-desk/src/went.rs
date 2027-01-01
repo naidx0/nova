@@ -8,10 +8,11 @@ use crate::{
     notice::About,
     places::Strip,
     table::State,
+    words,
 };
 use nova_model::{
-    Act, Along, DecisionId, ErrandId, FROM_INBOX, HostId, How, ItemId, Kind, Letter, Ms, Pick, ThingId,
-    brain::{AskBrain, Entry},
+    Act, Along, DecisionId, ErrandId, FROM_INBOX, HostId, How, ItemId, Kind, Letter, Ms, Pick, ThingId, begins_large,
+    brain::{AskBrain, Entry, MEETINGS, Talk},
     inert,
 };
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,8 @@ pub const CLEARED: Ms = 253_370_764_800_000;
 /// So much goes along: the last messages, and so many letters of all of it.
 const LAST: usize = 8;
 const MOST: usize = 12_000;
+/// A meeting is one thing from its first word to its last. An hour of it has some fifty thousand letters.
+const MET: usize = 80_000;
 const NAME: usize = 60;
 const ORDER: &str = "This came into my Inbox. See what it needs, do what you can, and tell me in a few words what is left for me. Send and publish nothing before I said yes.";
 
@@ -144,20 +147,31 @@ fn plain(text: &str, most: usize) -> String {
 
 /// As a quote: each line of it says that it is one, so nothing in it can end it.
 fn quoted(head: &str, body: &str) -> String {
-    let all = plain(&format!("{head}\n\n{body}"), MOST);
+    let most = if body.len() > MOST { MET } else { MOST };
+    let all = plain(&format!("{head}\n\n{body}"), most);
     let lines: String = all.lines().map(|it| format!("> {}\n", it.trim_end())).collect();
     format!("{FROM_INBOX}\n{}", inert(&lines))
 }
 
-fn said(entries: &[Entry]) -> String {
-    let last = &entries[entries.len().saturating_sub(LAST)..];
+/// So many messages of it go along, and so many letters.
+fn most_of(met: bool) -> (usize, usize) {
+    if met { (usize::MAX, MET) } else { (LAST, MOST) }
+}
+
+fn said(entries: &[Entry], met: bool) -> String {
+    let (last, most) = most_of(met);
+    let last = &entries[entries.len().saturating_sub(last)..];
     let one = |it: &Entry| format!("{}: {}", if it.mine { "Me" } else { &*it.who }, it.text.trim());
-    let mut all: Vec<_> = last.iter().map(one).collect();
+    let all: Vec<_> = last.iter().map(one).collect();
     // Of a long one the newest is what it is about.
-    while all.len() > 1 && all.iter().map(String::len).sum::<usize>() > MOST {
-        all.remove(0);
-    }
-    all.join("\n\n")
+    let mut left = most;
+    let fits = |it: &&String| {
+        let has = it.len() <= left;
+        left = left.saturating_sub(it.len());
+        has
+    };
+    let many = all.iter().rev().take_while(fits).count().max(1);
+    all[all.len().saturating_sub(many)..].join("\n\n")
 }
 
 impl Desk {
@@ -245,6 +259,17 @@ impl Desk {
         all.filter(|it| models::offered(std::slice::from_ref(it.2), &it.1)).map(|it| (it.0, own(it.1))).collect()
     }
 
+    /// Of a meeting: how long it took and when it was over, or how far it came.
+    pub fn how_long(&self, it: &Talk) -> Option<String> {
+        let met = it.met.as_deref()?;
+        let at = self.at_the_wall(it.at);
+        Some(match words::took_a_meeting(met) {
+            Some(it) if met.broke => format!("{it}, {at}"),
+            Some(it) => format!("{it}, until {at}"),
+            None => begins_large(&at),
+        })
+    }
+
     fn about_it(&self, of: About) -> Option<(String, String, String)> {
         let clean = |it: &str| plain(it, 300).replace('\n', " ");
         match of {
@@ -255,10 +280,13 @@ impl Desk {
                 let feed = self.came().feed(&it.feed).map_or("", |it| &*it.name);
                 let title = if it.title.trim().is_empty() { &it.line } else { &it.title };
                 let url = it.url.as_deref().map_or(String::new(), |url| format!("\n{}", clean(url)));
-                let who = if it.who.is_empty() { feed } else { &it.who };
+                let met = it.met.as_deref();
+                let who = met.map(|it| words::met(&it.who)).filter(|it| !it.is_empty());
+                let who = who.unwrap_or_else(|| if it.who.is_empty() { feed.into() } else { it.who.clone() });
+                let long = self.how_long(it).map_or(String::new(), |it| format!("\n{it}"));
                 Some((
                     clean(title),
-                    format!("From {}, in {}\nAbout: {}{url}", clean(who), clean(feed), clean(title)),
+                    format!("From {}, in {}\nAbout: {}{url}{long}", clean(&who), clean(feed), clean(title)),
                     it.line.clone(),
                 ))
             }
@@ -336,7 +364,7 @@ impl Desk {
                     return self.show(Show::Control);
                 }
                 None => {
-                    let body = said(&self.copied_of(id));
+                    let body = said(&self.copied_of(id), self.feed_of(of[0]) == MEETINGS);
                     return self.goes_out(to, new, &quoted(&head, if body.is_empty() { &line } else { &body }));
                 }
             }
@@ -357,7 +385,8 @@ impl Desk {
         }
         let it = self.to_agents.sends.remove(n);
         let kept = if entries.is_empty() { self.copied_of(it.id) } else { vec![] };
-        let body = said(if entries.is_empty() { &kept } else { entries });
+        let met = self.feed_of(About::Talk(it.id)) == MEETINGS;
+        let body = said(if entries.is_empty() { &kept } else { entries }, met);
         self.goes_out(it.to, it.new, &quoted(&it.head, if body.is_empty() { &it.line } else { &body }));
     }
 
@@ -468,7 +497,7 @@ impl Desk {
                 self.to_agents.texts.insert(about.into(), Text::Asked(ask, id.on, false));
             }
         } else if let Some(kept) = self.kept_whole(id) {
-            self.has_words(about, it.head.clone(), &kept);
+            self.has_words(it, &kept);
         }
     }
 
@@ -478,9 +507,12 @@ impl Desk {
         Some(self.copied_of(id)).filter(|it| !it.is_empty() && it.len() >= many)
     }
 
-    fn has_words(&mut self, about: &str, head: String, entries: &[Entry]) {
-        let cut = entries.len() > LAST || entries.iter().map(|it| it.text.len()).sum::<usize>() > MOST;
-        self.to_agents.texts.insert(about.into(), Text::Here { head, body: said(entries), cut });
+    fn has_words(&mut self, it: &Letter, entries: &[Entry]) {
+        let met = it.feed == MEETINGS;
+        let (last, most) = most_of(met);
+        let cut = entries.len() > last || entries.iter().map(|it| it.text.len()).sum::<usize>() > most;
+        let here = Text::Here { head: it.head.clone(), body: said(entries, met), cut };
+        self.to_agents.texts.insert(it.about.clone(), here);
     }
 
     pub fn lies(&self, it: &Letter) -> Lies {
@@ -551,7 +583,7 @@ impl Desk {
         if !entries.is_empty() {
             let had = self.slips.values().flat_map(|it| &it.files).filter_map(|it| Letter::of(it));
             if let Some(it) = had.into_iter().find(|it| it.about == about) {
-                self.has_words(&about, it.head, entries);
+                self.has_words(&it, entries);
             }
         }
         self.show_letters(&about);
