@@ -238,7 +238,6 @@
 .told-end .ico { flex: none; width: 15px; height: 15px; color: var(--words3); }
 .end-done .ico { color: var(--ok-ink); }
 :is(.end-wrong, .end-failed) .ico { color: var(--bad); }
-.end-limit .ico { color: var(--stopped); }
 .told-tests { color: var(--words3); }
 .ended-how { display: flex; align-items: center; gap: 10px; min-height: 26px; font: var(--second); }
 .ended-by .ended { padding: 0 0 0 22px; }
@@ -1418,7 +1417,7 @@ a.named:hover { background: var(--pressed); }
 .answers .pill > kbd { background: var(--soft); color: var(--on-glass); opacity: 1; }
 .answers .pill.likely::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--under); opacity: 0.6; pointer-events: none; transition: opacity var(--changes) var(--lands); }
 .answers .pill:hover, .answers .pill:focus-visible { background: var(--over); }
-.answers .pill.lit-one, .answers .pill.on, .answers .pill:active { background: var(--lit); }
+.answers .lit-one, .answers .pill.on, .answers .pill:active { background: var(--lit); }
 /* Words in the box are the answer: no other one is lit, and all of them step back. They can still be read and pressed. */
 .answers.writes-own .pill.likely::after { opacity: 0; }
 .answers.writes-own .pill:not(.lit-one, :hover, :focus-visible) { opacity: 0.72; }

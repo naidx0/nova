@@ -782,6 +782,29 @@ async fn what_the_card_of_its_thread_sets_going_the_step_goes_on_with() {
     assert_eq!((&*shop.step(0).came, shop.began(0)), ("Paid", 1));
 }
 
+/// The limit of its agent is no fault. The session stands at it like any other, and is not called failed.
+#[tokio::test]
+async fn a_step_at_the_limit_of_its_agent_has_not_failed() {
+    for helper in [false, true] {
+        let mut shop = Shop::open().await;
+        shop.written(json!({"steps": [
+            {"words": "say Read"}, {"words": "say I begin\nlimit 60", "helper": helper}, {"words": "say Last"},
+        ]}))
+        .await;
+        shop.start().await;
+        shop.until("it stands", |it| matches!(it.steps[1].state, State::Stopped(_))).await;
+        let (home, at) = (shop.home, shop.thread_of(1).await);
+        shop.w.until("nobody works", |w| !w.thing(home).busy() && !w.thing(at).busy()).await;
+        shop.w.wait(100).await;
+        for thing in [home, at] {
+            let it = shop.w.thing(thing);
+            assert!(it.limit.is_some() || it.mark != Mark::Stopped, "{helper}: {:?} {}", it.mark, it.line);
+        }
+        assert!(shop.w.thing(at).limit.is_some(), "its own session says until when");
+        assert_eq!(shop.step(2).state, State::Todo);
+    }
+}
+
 #[tokio::test]
 async fn stop_ends_what_runs_and_what_would_come() {
     let mut shop = Shop::open().await;

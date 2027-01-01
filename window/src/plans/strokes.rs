@@ -28,7 +28,7 @@ pub fn draw(doc: &mut Document, at: NodeId, steps: &[Far]) -> NodeId {
 fn light(far: Far) -> f32 {
     match far {
         Far::Done => 1.0,
-        Far::Works | Far::Waits | Far::Stopped => 0.62,
+        Far::Works | Far::Waits | Far::Stopped | Far::Limit => 0.62,
         Far::ToCome => 0.26,
     }
 }
