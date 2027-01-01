@@ -240,10 +240,12 @@ impl Board {
         here || self.may_take(to)
     }
 
-    /// Whether a run may go to an address there that it made up itself: where it wanted to go, and not where a page led it.
+    /// Whether a run may go to an address that it made up itself: where its routine lets it, and where it is, unless a page led
+    /// it there.
     pub fn may_take(&self, to: &str) -> bool {
-        let went = || site_of(to).is_some_and(|site| self.went.contains(&site));
-        self.nobody.as_ref().is_none_or(|it| it.reaches(to)) || went()
+        let here =
+            || site_of(to).is_some_and(|to| site_of(&self.address) == Some(to.clone()) && self.went.contains(&to));
+        self.nobody.as_ref().is_none_or(|it| it.reaches(to)) || here()
     }
 
     /// It opens this by its address.
@@ -601,6 +603,8 @@ mod reads_two {
         board.nobody = Some(Alone { person: true, ..Alone::default() });
         board.goes("https://other.example/hello");
         board.nobody.as_mut().unwrap().has_read();
+        assert!(!board.may_take("https://other.example/x"), "it is not there");
+        board.address = "https://other.example/hello".into();
         assert!(board.may_take("https://other.example/x") && !board.stops("https://other.example/x", false));
         assert!(!board.may_take("https://evil.example/x"));
     }
