@@ -42,6 +42,7 @@ pub const ALL: &[(&str, fn())] = &[
     ("what_a_site_writes_down_at_once_is_hidden_too", what_a_site_writes_down_at_once_is_hidden_too),
     ("what_a_script_fills_in_and_sends_is_hidden_too", what_a_script_fills_in_and_sends_is_hidden_too),
     ("no_file_holds_the_name_or_the_password", no_file_holds_the_name_or_the_password),
+    ("nova_never_puts_an_old_key_in_the_place_of_a_new_one", nova_never_puts_an_old_key_in_the_place_of_a_new_one),
 ];
 
 /// What the test site takes from ada. Nobody may find it anywhere else.
@@ -394,6 +395,46 @@ fn a_sealed_one_is_filled_in_only_after_hello() {
     assert!(!lies(&h));
     let page = h.door();
     assert_eq!(h.fills(page, "ada"), Ok(()));
+}
+
+/// The site hands out a new key while Nova looks after the one before. What Nova writes then is old, and who comes back with
+/// an old key is signed out. The window has its hands full, as while many sites load: so what the engine says of its cookies
+/// lies there for a moment. An agent's own sign-ins, which Nova leaves alone, show that the site does its part.
+#[cfg_attr(windows, test)]
+fn nova_never_puts_an_old_key_in_the_place_of_a_new_one() {
+    let mut all = vec![];
+    for (profile, busy) in [(ACCOUNT, 150), (Profile::Mine, 0), (Profile::Mine, 150)] {
+        let data = Data::new();
+        let w = World::new(data.path());
+        let page = w.open_as(profile, "/keys-turn");
+        w.looks(page);
+        let given = w.site.log();
+        // Each one that is written back: which key, and which one the site had given by then.
+        let writes: Rc<RefCell<Vec<(u32, u32)>>> = Rc::default();
+        let into = writes.clone();
+        WRITES_BACK.set(Some(Box::new(move |name, value| {
+            if name == "key" {
+                let last = crate::site::keys(&given.lock().expect("the list"));
+                into.borrow_mut().push((value.parse().expect("a number"), last));
+            }
+        })));
+        w.until("the first keys", || crate::site::keys(&w.site.log().lock().expect("the list")) > 20);
+        let end = std::time::Instant::now() + Duration::from_secs(15);
+        while std::time::Instant::now() < end {
+            w.wait(Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(busy));
+        }
+        WRITES_BACK.set(None);
+        let out: Vec<_> = w.site.asked().into_iter().filter(|it| it.starts_with("signed out")).collect();
+        let (writes, keys) = (writes.take(), crate::site::keys(&w.site.log().lock().expect("the list")));
+        let old = writes.iter().filter(|(value, last)| value < last).count();
+        all.push(format!(
+            "{profile:?}, busy {busy} ms: {keys} keys, {} written back, {old} of them old, signed out: {out:?}, {writes:?}",
+            writes.len()
+        ));
+    }
+    println!("{}", all.join("\n"));
+    assert!(all.iter().all(|it| it.contains("signed out: []")), "{}", all.join("\n"));
 }
 
 /// A session that ends with the engine by the site's own word, as most are.

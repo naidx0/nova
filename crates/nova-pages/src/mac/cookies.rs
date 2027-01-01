@@ -63,6 +63,8 @@ impl Inner {
                     its.removeObjectForKey(NSHTTPCookieDiscard);
                     its.insert(NSHTTPCookieExpires, &NSDate::dateWithTimeIntervalSinceNow(LASTS));
                     if let Some(cookie) = NSHTTPCookie::cookieWithProperties(&its) {
+                        #[cfg(debug_assertions)]
+                        crate::writes_back(&cookie.name().to_string(), &cookie.value().to_string());
                         to.setCookie_completionHandler(&cookie, Some(&one(&waits)));
                     }
                 }

@@ -583,6 +583,13 @@ impl Page {
             let done = move || open.set(open.get() - 1);
             match page.upgrade().filter(|_| !last.is_empty()) {
                 Some(page) => {
+                    #[cfg(debug_assertions)]
+                    last.iter().for_each(|it| {
+                        crate::writes_back(
+                            it["name"].as_str().unwrap_or_default(),
+                            it["value"].as_str().unwrap_or_default(),
+                        );
+                    });
                     page.call("", "Network.setCookies", &json!({ "cookies": last }), Box::new(move |_| done()));
                 }
                 None => done(),

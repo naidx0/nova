@@ -132,9 +132,8 @@ fn what_a_site_ends_with_the_browser_lasts_for_me_whatever_it_is_called() {
     // The port is another one, and cookies do not go by it.
     let (here, way) = (w.site.at("/me"), format!("http://localhost:{}/me", w.site.port));
     assert_eq!(sees(&w, Profile::Mine, &here), "room=8c1");
-    if cfg!(target_os = "macos") {
-        assert_eq!(sees(&w, Profile::Mine, &way), "way=5", "what it kept on the way");
-    }
+    // Whoever signs in with another site goes over that one, and no page ever stands there.
+    assert_eq!(sees(&w, Profile::Mine, &way), "way=5", "what it kept on the way");
     // The engine of a Mac lives on in this program, with what its stores had: there the days of a cookie are what tells it.
     if cfg!(windows) {
         assert_eq!(sees(&w, ACCOUNT, &here), "nobody", "an agent begins anew");
