@@ -5364,7 +5364,10 @@ fn a_page_in_the_background_is_a_number_and_large_while_one_rests_on_its_line() 
     let one = works_on(&mut s, talk, &[("https://www.shop.example/list?a=1", "All tables", "Compares prices")])[0];
     let asked = |s: &Screen| did(s, "rests ").into_iter().map(|it| it.1).collect::<Vec<_>>().join(" ");
     s.run(2_000.0);
-    assert_eq!((s.all(".pane").len(), s.all(".tool").len(), s.says(".over-sign"), asked(&s)), (1, 0, "1".into(), String::new()));
+    assert_eq!(
+        (s.all(".pane").len(), s.all(".tool").len(), s.says(".over-sign"), asked(&s)),
+        (1, 0, "1".into(), String::new())
+    );
     s.press(".over-sign");
     assert_eq!((s.says(".going-name"), s.all(".going-end").len()), ("shop.example".into(), 1));
     assert!(
@@ -5402,6 +5405,37 @@ fn a_page_in_the_background_is_a_number_and_large_while_one_rests_on_its_line() 
     s.run(300.0);
     assert_eq!((s.all(".pane").len(), s.says(".over-sign"), it(&s, one).id), (1, "1".into(), id));
     assert!(did(&s, "take").is_empty() && did(&s, "close").is_empty(), "its agent notices nothing");
+}
+
+/// The large one has the line of the live picture in the talk, and no second one (decided 142). `NOVA_PICTURES=<folder>` gets it.
+#[test]
+fn one_thin_line_goes_round_the_large_page_over_the_box() {
+    let page = include_bytes!("../talk/tests/live/black.jpg");
+    for (wide, high) in [(1440.0, 900.0), (480.0, 800.0)] {
+        for look in nova_desk::Ground::ALL {
+            let mut s = Screen::new();
+            s.window.nova.act(|d| _ = d.set("frame", look.key()));
+            s.window.ui.set_viewport(wide, high, 2.0);
+            let talk = talk_at_work(&mut s);
+            let one = works_on(&mut s, talk, &[("https://shop.example/orders", "Your orders", "Reads the orders")])[0];
+            s.press(".over-sign");
+            s.over(s.one(".going-line"));
+            s.run(700.0);
+            let dots = stencil_image::Limits::EMBEDDED.decode_premul(page).expect("a picture");
+            super::behind::came(&mut s.window.nova, one, crate::files::Seen::dots(dots));
+            s.run(600.0);
+            s.still(&format!("large-{}-{wide}", look.key()));
+            let [x, y, w, h] = s.rect(s.one(".page-look")).map(|it| (it * 2.0).round() as usize);
+            let image = s.image();
+            let row = (y + h * 7 / 8) * image.width as usize;
+            let grey = |x: usize| image.pixels[row + x].rgb().0.iter().map(|it| u32::from(*it)).sum::<u32>() / 3;
+            for (side, edge, inwards) in [("left", x, 1), ("right", x + w - 1, -1)] {
+                let all: Vec<_> = (0..6).map(|n| grey(edge.saturating_add_signed(n * inwards))).collect();
+                let bright = all.iter().filter(|it| **it > all[5] + 8).count();
+                assert_eq!(bright, 1, "{wide}, {}, {side}, from its edge inwards: {all:?}", look.key());
+            }
+        }
+    }
 }
 
 #[test]
