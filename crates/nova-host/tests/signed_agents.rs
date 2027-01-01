@@ -241,3 +241,59 @@ async fn what_still_waits_is_done_after_the_engine_began_anew_and_what_was_taken
     looked_again(&mut w).await;
     assert_eq!(left(at), ["only"]);
 }
+
+/// OMP works with the plans of others, and its program signs out of them one at a time. The others stay.
+#[tokio::test]
+async fn one_plan_of_an_agent_is_signed_out_of_and_the_others_stay() {
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    let omp = |all: &[&str]| {
+        let it = with(with(one("omp"), "can", json!({"signs_out": false})), "no_model", true);
+        with(it, "models", json!(all))
+    };
+    let of = |plan: &str| OutOf::Plan("omp".into(), plan.into());
+    let (gpt, opus, kimi) = ("openai-codex/gpt", "anthropic/opus", "moonshot/kimi");
+    agents(at, &[omp(&[gpt, opus])]);
+    let _engine = Engine::start(at);
+    let mut w = open(at).await;
+    looks(&mut w).await;
+    // Nobody is signed in to the last one, nor to anything of an agent that is not here.
+    let none = OutOf::Plan("nobody".into(), "anthropic".into());
+    for it in [of("openai-codex"), of("moonshot"), none.clone()] {
+        says(&mut w, it, nova_store::now()).await;
+    }
+    done(&mut w, &[of("openai-codex"), of("moonshot"), none]).await;
+    assert_eq!(left(at), ["omp of openai-codex"]);
+
+    // Who signed in after it was said stays.
+    let said = nova_store::now();
+    w.wait(5).await;
+    agents(at, &[omp(&[opus, kimi])]);
+    looks(&mut w).await;
+    says(&mut w, of("moonshot"), said).await;
+    done(&mut w, &[of("moonshot")]).await;
+    assert_eq!(left(at).len(), 1);
+
+    // Whoever works with it keeps it until that is over.
+    let thing = w.thread_with(Pick { agent: "omp".into(), model: Some(opus.into()), effort: None }).await;
+    w.say(thing, "say Slow\nhold").await;
+    w.until("at work", |w| w.busy(thing) && w.words(thing).contains(&"Slow")).await;
+    says(&mut w, of("anthropic"), nova_store::now()).await;
+    looked_again(&mut w).await;
+    assert!(order(&w, &of("anthropic")).unwrap().waits());
+    fs::write(at.join("go"), "").unwrap();
+    done(&mut w, &[of("anthropic")]).await;
+    assert_eq!(left(at), ["omp of anthropic", "omp of openai-codex"]);
+
+    // Its program says that it did, and is still in.
+    agents(at, &[with(omp(&[gpt]), "leaves", "never")]);
+    says(&mut w, of("openai-codex"), nova_store::now()).await;
+    w.until("it stays", |w| order(w, &of("openai-codex")).unwrap().stays).await;
+
+    // And out of everything is out of each of them.
+    agents(at, &[omp(&[gpt, kimi])]);
+    looks(&mut w).await;
+    says(&mut w, OutOf::All, nova_store::now()).await;
+    done(&mut w, &[of("openai-codex"), of("moonshot")]).await;
+    assert_eq!(left(at).iter().filter(|it| *it == "omp of moonshot").count(), 1);
+}

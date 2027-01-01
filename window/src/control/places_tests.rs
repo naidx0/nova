@@ -217,7 +217,14 @@ fn a_first_page_goes_on_with_what_works_on_the_other_computer() {
         assert!(signs.iter().filter(|it| it.starts_with("Sign in")).count() < 2, "one at a time: {signs:?}");
     }
     // By hand it is this computer. Then the first question is asked, with those of the Desk over it.
-    let home = b.window.nova.desk.own_computers().into_iter().map(|it| it.0).find(|at| b.window.nova.desk.nick(*at) == "Laptop");
+    let home = b
+        .window
+        .nova
+        .desk
+        .own_computers()
+        .into_iter()
+        .map(|it| it.0)
+        .find(|at| b.window.nova.desk.nick(*at) == "Laptop");
     b.window.nova.act(|d| d.choose_computer(here, home.unwrap()));
     b.until("who works there", |s| !s.all("#lends-codex").is_empty());
     let says = b.says(".minute-lends");
@@ -516,5 +523,44 @@ fn pictures_of_what_works_where() {
     for look in ["night", "black"] {
         c.window.nova.act(|d| _ = d.set("frame", look));
         c.shots(&format!("works-link-{look}"), &[(860.0, 900.0), (1440.0, 900.0)], 400.0);
+    }
+}
+
+/// "Sign out" at a service, here with a sign-in of its own on each computer, ends both. Or the one here alone.
+#[test]
+fn a_service_is_signed_out_on_all_computers() {
+    use nova_model::servers::Login;
+    let site = Orchard::open();
+    for (answer, left) in [("#yes", 0), ("#yes-aside", 1)] {
+        let (_a, mut b) = two(&site, false);
+        no(&mut b);
+        b.until("the service", |s| s.window.nova.desk.servers().len() == 1);
+        let row = format!("#server-{}", b.window.nova.desk.servers()[0].id);
+        b.until("it can be had here", |s| !s.all(&row).is_empty() && s.says(&row).contains("Sign in here too"));
+        let went = b.window.nova.went.len();
+        b.acts(&row);
+        b.until("the browser", |s| s.window.nova.went.len() > went);
+        allow(&b.window.nova.went[went]);
+        let who = |s: &Screen| {
+            let all = s.window.nova.desk.servers();
+            let is =
+                |here: bool| move |it: &&&nova_model::Server| (s.window.nova.desk.host_of(it.id.0) == Some(0)) == here;
+            let saved = |here| all.iter().filter(is(here)).filter(|it| it.login == Some(Login::Saved)).count();
+            (saved(true), saved(false))
+        };
+        b.until("one is in on both", |s| who(s) == (1, 1));
+        b.run(600.0);
+        let here = b.window.nova.desk.servers().into_iter().find(|it| b.window.nova.desk.host_of(it.id.0) == Some(0));
+        let open = b.opens(&format!("#server-{}", here.unwrap().id));
+        b.press(&format!("{open} [data-does=\"more\"]"));
+        b.choose("Sign out");
+        b.run(300.0);
+        assert_eq!(b.says(".yes-title"), "Sign out of 127-0-0-1 on all computers?");
+        assert_eq!(b.says("#yes-aside"), "Only on Laptop");
+        assert_eq!(who(&b), (1, 1), "first comes the answer");
+        b.press(answer);
+        b.until("one is out", |s| who(s) == (0, left));
+        b.run(600.0);
+        assert_eq!(who(&b), (0, left), "{answer}");
     }
 }

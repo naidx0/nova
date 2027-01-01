@@ -9,7 +9,7 @@ use nova_model::{Ms, SignedSite};
 use nova_pages::Agents;
 
 use super::{seen, signed};
-use crate::devices::tests::{joined, screen_and_engine};
+use crate::devices::tests::{TurnsOff, joined, screen_and_engine};
 use crate::nova::now;
 use crate::over::tests::two_large;
 use crate::tests::Screen;
@@ -212,4 +212,131 @@ fn one_press_signs_out_on_a_computer_that_is_off_as_soon_as_it_is_on() {
     engine.on();
     until(&mut [&mut desk, &mut laptop], "and there", |all| how(all[1], SHOP).is_empty() && !waits(all[1]));
     assert_eq!((left(&desk), how(&laptop, BANK)), (vec![SHOP.to_owned()], vec![How::Out, How::In]));
+}
+
+/// The laptop and the desk that it works with. One is signed in to the shop on both.
+fn two_in_the_shop() -> (Screen, Screen, TurnsOff) {
+    let book = MemoryLookup::new();
+    let (mut desk, engine) = screen_and_engine("Desk", &book, |_| ());
+    let (mut laptop, _) = joined(&mut desk, &book);
+    for s in [&mut desk, &mut laptop] {
+        signs_in(s, &[SHOP]);
+    }
+    until(&mut [&mut desk, &mut laptop], "each says it at the laptop", |all| how(all[1], SHOP) == [How::In, How::In]);
+    (laptop, desk, engine)
+}
+
+const ROW: &str = "[id='site-shop.example']";
+
+/// The press in Connections, in the row of the shop.
+fn presses_sign_out(s: &mut Screen) {
+    s.press("#settings");
+    s.press("#to-connections");
+    s.run(300.0);
+    s.press("#websites");
+    s.run(300.0);
+    s.press(&format!("{ROW} .plug-entry"));
+    s.run(300.0);
+    s.press(&format!("{ROW} [data-does=sign-out]"));
+    s.run(300.0);
+}
+
+/// "I wanted to have some type of concurrent system where you are logged in across devices." Signing out stayed on one.
+#[test]
+fn sign_out_in_the_row_of_a_site_is_for_all_computers_or_only_this_one() {
+    for (answer, there) in [("#yes", 1), ("#yes-aside", 0)] {
+        let (mut laptop, mut desk, _engine) = two_in_the_shop();
+        presses_sign_out(&mut laptop);
+        assert_eq!(laptop.says(".yes-title"), "Sign out of shop.example on all computers?");
+        assert_eq!(["#yes", "#yes-aside"].map(|it| laptop.says(it)), ["Sign out", "Only on Laptop"]);
+        assert_eq!((left(&laptop).len(), left(&desk).len()), (0, 0), "first comes the answer");
+        laptop.press(answer);
+        until(&mut [&mut desk, &mut laptop], "one is out", |all| {
+            (left(all[1]).len(), left(all[0]).len()) == (1, there)
+        });
+        rests(&mut laptop);
+        rests(&mut desk);
+        assert_eq!((left(&laptop).len(), left(&desk).len()), (1, there), "{answer}");
+        assert!(laptop.all(".yes-all").is_empty());
+    }
+}
+
+#[test]
+fn with_one_computer_sign_out_asks_nothing() {
+    let mut s = Screen::new();
+    signs_in(&mut s, &[SHOP]);
+    presses_sign_out(&mut s);
+    assert_eq!((left(&s), s.all(".yes-all").len()), (vec![SHOP.to_owned()], 0));
+}
+
+/// The row stays as long as there is something to say, and goes with it.
+#[test]
+fn the_row_of_a_site_says_that_a_computer_signs_out_when_it_wakes_up() {
+    let (mut laptop, mut desk, engine) = two_in_the_shop();
+    engine.off();
+    let away = |s: &Screen| s.window.nova.desk.own_computers().iter().any(|it| it.1.reach != nova_desk::Reach::Here);
+    until(&mut [&mut desk, &mut laptop], "the desk is off", |all| away(all[1]));
+    presses_sign_out(&mut laptop);
+    laptop.press("#yes");
+    const SAYS: &str = "Signs out of Desk when it wakes up";
+    laptop.until("the row says so", |s| s.says(ROW).contains(SAYS));
+    assert_eq!((left(&laptop).len(), left(&desk).len()), (1, 0));
+    engine.on();
+    until(&mut [&mut desk, &mut laptop], "it did, and the row is gone", |all| {
+        left(all[0]) == [SHOP] && all[1].all(ROW).is_empty()
+    });
+}
+
+/// Who signs out at the site itself is out on this computer alone, and Nova cannot tell that from a sign-in that ran out. So
+/// what stands at the page then has the way for all of them.
+#[test]
+fn who_signed_out_at_the_site_itself_can_do_so_on_all_computers_from_its_page() {
+    use super::tests::{page, says};
+    use nova_pages::News;
+    const ALL: &str = ".page-sign [data-does=everywhere]";
+    let (mut laptop, mut desk, _engine) = two_in_the_shop();
+    page(&mut laptop);
+    says(&mut laptop, News::Address("https://www.shop.example/orders".into()));
+    signed::stands(&mut laptop.window.nova, SHOP, false);
+    says(&mut laptop, News::Loaded { ok: true });
+    laptop.run(300.0);
+    assert!(laptop.says(".page-sign").contains("You are signed out of shop.example"));
+    laptop.press(ALL);
+    laptop.run(300.0);
+    assert_eq!(laptop.says(".yes-title"), "Sign out of shop.example on all computers?");
+    assert_eq!(left(&desk).len(), 0);
+    laptop.press("#yes");
+    until(&mut [&mut desk, &mut laptop], "one is out there", |all| left(all[0]) == [SHOP]);
+    laptop.run(300.0);
+    assert!(laptop.all(".page-sign").is_empty(), "they wanted that, and hear no more of it");
+    // Nobody is in there any more, so there is nothing more to do.
+    signs_in(&mut laptop, &[SHOP]);
+    signed::stands(&mut laptop.window.nova, SHOP, false);
+    says(&mut laptop, News::Loaded { ok: true });
+    laptop.run(300.0);
+    assert_eq!((laptop.all(".page-sign").len(), laptop.all(ALL).len()), (1, 0));
+}
+
+#[test]
+#[ignore = "pictures for a person to look at"]
+fn pictures_of_signing_out_of_a_site_on_all_computers() {
+    use super::tests::{page, says};
+    use nova_pages::News;
+    const WIDE: [(f32, f32); 2] = [(1440.0, 900.0), (900.0, 700.0)];
+    let (mut laptop, _desk, engine) = two_in_the_shop();
+    page(&mut laptop);
+    says(&mut laptop, News::Address("https://www.shop.example/orders".into()));
+    signed::stands(&mut laptop.window.nova, SHOP, false);
+    says(&mut laptop, News::Loaded { ok: true });
+    laptop.shots("page", &WIDE, 400.0);
+    signs_in(&mut laptop, &[SHOP]);
+    engine.off();
+    rests(&mut laptop);
+    presses_sign_out(&mut laptop);
+    laptop.shots("site-asks", &WIDE, 400.0);
+    if !laptop.all("#yes").is_empty() {
+        laptop.press("#yes");
+    }
+    rests(&mut laptop);
+    laptop.shots("site-sleeps", &WIDE, 400.0);
 }

@@ -237,6 +237,11 @@ pub trait Agent: Send + Sync {
         Box::pin(async { false })
     }
 
+    /// The same for one of the plans of others that it works with, see `nova_model::plan_of`.
+    fn signs_out_of(&self, _plan: String) -> Later<'_, bool> {
+        Box::pin(async { false })
+    }
+
     /// One answer in words to one question, with nothing to act with: no tools, no files, nothing kept. An agent that
     /// cannot promise that says nothing.
     fn think(&self, _question: String) -> Later<'_, Option<String>> {

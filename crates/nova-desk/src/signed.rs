@@ -24,6 +24,10 @@ pub enum What {
     /// Whatever it is.
     All,
     Agent(String),
+    /// One of several accounts of an agent, by what the person calls it: Nova does not know whose it is. Never in the list.
+    Account(String, String),
+    /// One of the plans that an agent works with, as `OutOf::Plan` has it. Never in the list.
+    Plan(String, String),
     GitHub,
     /// As it is called on this computer, else on the first that has it.
     Server(ServerId),
@@ -89,7 +93,8 @@ impl<'a> Leaves<'a> {
                 OutOf::Service(id) => _ = it.servers.insert(*id),
                 OutOf::Account(key) => _ = it.agents.insert(of_account(key).0),
                 OutOf::Github => it.github = true,
-                OutOf::Unknown(_) => {}
+                // No line has one plan alone.
+                OutOf::Plan(..) | OutOf::Unknown(_) => {}
             }
         }
         it
@@ -253,6 +258,7 @@ impl Desk {
                 let accounts: Vec<&str> = accounts.unwrap_or_else(|| vec![""]);
                 accounts.into_iter().map(|id| (OutOf::Account(account_key(name, id)), 0)).collect()
             }
+            What::Account(..) | What::Plan(..) => vec![],
             What::Server(id) => Same::new(self).on(*id, h).map(|id| (OutOf::Service(id), 0)).collect(),
             What::Site(name) => {
                 let sites = self.hosts[h].signed.iter().flat_map(|it| &it.sites);
@@ -266,6 +272,16 @@ impl Desk {
     pub fn can_sign_out(&self, what: &What, h: usize) -> bool {
         let What::Agent(name) = what else { return true };
         self.agents_at(h).into_iter().flatten().any(|it| it.name == *name && it.can.signs_out)
+    }
+
+    /// The other computers on which somebody is in there as well, or which did not say that nobody is.
+    pub fn in_too(&self, _what: &What, _at: usize) -> Vec<usize> {
+        vec![]
+    }
+
+    /// What a row says as long as another computer has still to sign out of it.
+    pub fn says_later(&self, _what: &What) -> Option<String> {
+        None
     }
 
     /// What they are asked before that. `name`: as people call it, or "everything".

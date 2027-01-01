@@ -51,6 +51,9 @@ pub enum OutOf {
     Service(ServerId),
     /// An agent, and which of its accounts: see `account_key`.
     Account(String),
+    /// One of the plans that an agent works with, which its program is signed out of one at a time: the agent, and the plan by
+    /// how its models begin, see `plan_of`.
+    Plan(String, String),
     Github,
     /// A newer Nova said it. It is kept and given on for the one that knows it.
     #[serde(untagged)]

@@ -55,7 +55,7 @@ fn goes(s: &Screen, how: &str) {
 }
 
 /// Behind the dots of its row.
-fn chooses(s: &mut Screen, what: &str) {
+pub fn chooses(s: &mut Screen, what: &str) {
     if s.all("#open-program-1 [data-does=\"more\"]").is_empty() {
         s.opens("#program-1");
     }

@@ -581,3 +581,122 @@ fn it_is_known_after_a_start() {
     it.comes_on(STUDIO);
     assert_eq!((it.outs(MAC).len(), it.outs(STUDIO)), (1, it.outs(MAC)));
 }
+
+fn models(all: &[(&str, &str)]) -> Vec<ModelInfo> {
+    let one = |(id, label): &(&str, &str)| ModelInfo {
+        id: (*id).into(),
+        label: (*label).into(),
+        efforts: vec![],
+        usual: None,
+        is: None,
+    };
+    all.iter().map(one).collect()
+}
+
+/// "I just signed out and it did not propagate." Who signs out at one computer hears on which others it counts as well: where
+/// somebody is in, or where nobody knows that.
+#[test]
+fn a_sign_out_at_one_computer_counts_where_somebody_is_in_as_well() {
+    let mut it = All::new(3);
+    for at in [MAC, STUDIO] {
+        it.signs_in(at, &["shop.example"], 5);
+    }
+    let claude = |all: &[(&str, &str, Option<bool>)]| AgentInfo {
+        accounts: accounts(all),
+        ..agent("claude", "Claude Code", Some(true))
+    };
+    let omp = |all: &[(&str, &str)]| AgentInfo {
+        can: Can::default(),
+        models: models(all),
+        ..agent("omp", "OMP", Some(true))
+    };
+    let (gpt, opus) = (("openai-codex/gpt", "ChatGPT / GPT"), ("anthropic/opus", "Claude / Opus"));
+    it.all[MAC].agents = vec![
+        agent("codex", "Codex", Some(true)),
+        claude(&[("", "Work", Some(true)), ("2", "Home", Some(true))]),
+        omp(&[gpt, opus]),
+    ];
+    it.all[STUDIO].agents =
+        vec![agent("codex", "Codex", None), claude(&[("", "Home", Some(true)), ("2", "Shop", None)]), omp(&[gpt])];
+    let by_key = ("openai-codex/gpt", "ChatGPT by key / GPT");
+    it.all[ATTIC].agents =
+        vec![agent("codex", "Codex", Some(false)), claude(&[("", "Work", Some(false))]), omp(&[by_key])];
+    let ids: Vec<_> = (0..3).map(|at| it.all[at].me.id).collect();
+    let linear: Vec<_> = (0..2).map(|_| service("Linear", Some(Login::Saved), &[], Works::Yes)).collect();
+    for (at, one) in [MAC, STUDIO].into_iter().zip(&linear) {
+        it.all[at].write(rows(std::slice::from_ref(one)), vec![]);
+    }
+    it.rest();
+    let account = |name: &str| What::Account("claude".into(), name.into());
+    let plan = |id: &str| What::Plan("omp".into(), id.into());
+    for (what, others, of) in [
+        (site("shop.example"), &[STUDIO][..], Some(OutOf::Site("shop.example".into()))),
+        (What::Agent("codex".into()), &[STUDIO], Some(OutOf::Account("codex".into()))),
+        // By what the person calls it, wherever it stands in the list there.
+        (account("Home"), &[STUDIO], Some(OutOf::Account("claude".into()))),
+        (account("Work"), &[], None),
+        (plan("openai-codex"), &[STUDIO], Some(OutOf::Plan("omp".into(), "openai-codex".into()))),
+        (plan("anthropic"), &[], None),
+        // Its program has no command for all of it.
+        (What::Agent("omp".into()), &[], None),
+        (What::Server(linear[0].id), &[STUDIO], Some(OutOf::Service(linear[1].id))),
+    ] {
+        assert_eq!(it.app.desk.in_too(&what, MAC), others, "{what:?}");
+        let Some(of) = of else { continue };
+        it.app.desk.sign_out(&what, others);
+        it.rest();
+        let said = it.outs(STUDIO).into_iter().filter(|it| it.waits() && it.of == of && it.on == ids[STUDIO]).count();
+        assert_eq!(said, 1, "{what:?}");
+    }
+    assert_eq!(it.app.desk.in_too(&site("shop.example"), STUDIO), [MAC], "it was pressed for that one");
+}
+
+/// Of one that never said it, as an older Nova, nobody knows that it is out. A session of somebody else is no computer of theirs.
+#[test]
+fn who_did_not_say_it_is_asked_too_and_nobody_else_is() {
+    let mut it = All::new(2);
+    it.all[STUDIO].signed = None;
+    let mut guest = Engine::new("Ada", 21);
+    (guest.calm, guest.room, guest.signed) = (true, true, Some(Signed::default()));
+    it.all.push(guest);
+    it.app = App::here(3, 1);
+    it.signs_in(MAC, &["shop.example"], 5);
+    it.signs_in(ATTIC, &["shop.example"], 5);
+    it.rest();
+    let shop = site("shop.example");
+    assert_eq!(it.app.desk.in_too(&shop, MAC), [STUDIO]);
+    assert!(it.app.desk.in_too(&shop, ATTIC).is_empty(), "what stands there is not theirs");
+    it.app.desk.sign_out(&shop, &[STUDIO]);
+    it.rest();
+    assert_eq!(it.app.desk.says_later(&shop).as_deref(), Some("Signs out of Studio after its update"));
+}
+
+/// The press was here, and there it comes later. Until then the row says so.
+#[test]
+fn a_row_says_which_computer_has_still_to_sign_out() {
+    let mut it = All::new(3);
+    let (shop, codex) = (site("shop.example"), What::Agent("codex".into()));
+    for at in [MAC, STUDIO, ATTIC] {
+        it.signs_in(at, &["shop.example"], 5);
+        it.all[at].agents = vec![agent("codex", "Codex", Some(true))];
+    }
+    it.rest();
+    assert_eq!(it.app.desk.says_later(&shop), None);
+    it.goes_off(STUDIO);
+    it.app.desk.sign_out(&shop, &[MAC, STUDIO]);
+    it.does(MAC);
+    assert_eq!(it.app.desk.says_later(&shop).as_deref(), Some("Signs out of Studio when it wakes up"));
+    assert_eq!(it.app.desk.says_later(&codex), None, "of that nobody said anything");
+    it.goes_off(ATTIC);
+    it.app.desk.sign_out(&shop, &[ATTIC]);
+    it.rest();
+    assert_eq!(it.app.desk.says_later(&shop).as_deref(), Some("Signs out of Studio and Attic when they wake up"));
+    it.comes_on(STUDIO);
+    let says = it.app.desk.says_later(&shop);
+    assert_eq!(says.as_deref(), Some("Signs out of Attic when it wakes up, of Studio"));
+    it.does(STUDIO);
+    assert_eq!(it.app.desk.says_later(&shop).as_deref(), Some("Signs out of Attic when it wakes up"));
+    it.app.desk.keep_in(&shop, &[ATTIC]);
+    it.rest();
+    assert_eq!(it.app.desk.says_later(&shop), None, "they took it back");
+}

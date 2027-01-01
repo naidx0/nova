@@ -4121,6 +4121,20 @@ async fn nova_signs_out_with_the_command_of_the_maker() {
     }
 }
 
+/// OMP works with the plans of others. Its own `logout` would begin a talk.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nova_signs_out_of_one_plan_with_the_command_of_the_maker() {
+    let (_, fake) = FAKES.iter().find(|it| it.0 == "omp").unwrap();
+    let folder = Folder::new();
+    let own = folder.0.join(format!("omp{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(fake, &own).unwrap();
+    assert!(agent("omp", &own.display().to_string()).signs_out_of("anthropic".into()).await);
+    assert_eq!(fs::read_to_string(folder.0.join("signed out")).unwrap(), "auth-broker logout anthropic");
+    assert!(!agent("omp", "no-such-program").signs_out_of("anthropic".into()).await, "it is not here");
+    let (_, claude) = FAKES.iter().find(|it| it.0 == "claude").unwrap();
+    assert!(!agent("claude", claude).signs_out_of("anthropic".into()).await, "it has no plans of others");
+}
+
 #[test]
 fn a_persons_own_agent_takes_the_place_of_a_known_one() {
     let own = Acp { name: "opencode".into(), label: "Mine".into(), program: "mine".into(), args: vec![], held: None };
