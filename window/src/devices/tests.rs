@@ -127,9 +127,7 @@ fn runs(path: std::path::PathBuf, name: String, book: MemoryLookup, own: Arc<Mem
 /// Where another computer is added, from the page Connections.
 pub fn another(s: &mut Screen) {
     if s.all("#join").is_empty() {
-        s.press("#overview");
-        s.run(300.0);
-        s.adds("#add-computer");
+        s.press("#add-computer");
         s.run(300.0);
     }
 }
@@ -155,7 +153,10 @@ pub fn joined(a: &mut Screen, book: &MemoryLookup) -> (Screen, String) {
 /// What the first window shows: the link and the digits.
 pub fn shown(s: &mut Screen) -> (String, String) {
     connected(s);
-    s.press("#add-device");
+    // Those before were used, or their time was over.
+    if !s.all("#add-device").is_empty() {
+        s.press("#add-device");
+    }
     s.until("the digits", |s| !s.all("#device-digits").is_empty());
     let Step::Offer { made: Some(it), .. } = &s.window.nova.see::<Devices>().step else { panic!("no digits") };
     (it.link().into(), it.digits().into())
@@ -402,8 +403,8 @@ fn the_digits_go_with_the_list_with_cancel_and_with_their_time() {
         |s: &Screen| matches!(s.window.nova.see::<Devices>().step, Step::No) && s.all("#device-digits").is_empty();
     let (_, digits) = shown(&mut s);
     assert_eq!(s.says("#device-digits"), digits);
-    s.press("#device-cancel");
-    assert!(gone(&s), "Cancel leaves the digits");
+    s.press("#shop-shut");
+    assert!(gone(&s), "whoever closes it leaves the digits");
     let (_, next) = shown(&mut s);
     assert_ne!(digits, next);
     // Somebody who changes their mind quickly still gets digits that are good.
@@ -477,20 +478,27 @@ fn an_offer_that_no_engine_makes_says_so() {
     assert!(!s.says(".device-trouble").is_empty());
 }
 
-/// Two presses on each side: the plug and one more. The link and the digits do the rest.
+/// "Add a computer" stands at the left with the computers and shows the link and the digits at once. The link and the digits
+/// do the rest, and the one that showed them says who came, where they stood: it was back at the beginning as if nothing had
+/// been done.
 #[test]
-fn a_second_computer_joins_with_two_presses_on_each_side() {
+fn add_a_computer_shows_the_link_and_the_digits_at_once_and_says_who_came() {
     let book = MemoryLookup::new();
     let (mut a, mut b) = (screen("Desk", &book), screen("Laptop", &book));
     a.press("#connections");
-    another(&mut a);
-    a.press("#add-device");
+    let (head, at) = (a.rect(a.one("#this-computer")), a.rect(a.one("#add-computer")));
+    assert!(at[1] >= head[1] + head[3] && at[1] < head[1] + 2.0 * head[3], "right under the computers: {head:?} {at:?}");
+    a.press("#add-computer");
     a.until("the digits", |s| !s.all("#device-digits").is_empty());
     a.run(64.0);
-    let link = a.clipboard().expect("the link is copied already");
+    // Who wants to paste a link here, sent from the other one, still has it.
+    assert_eq!(a.clipboard(), None, "nothing is copied before somebody asks for it");
+    let place = a.rect(a.one("#device-digits"));
+    a.press("#device-link");
+    let link = a.clipboard().expect("the link is copied");
     let digits = a.says("#device-digits");
     b.press("#connections");
-    another(&mut b);
+    b.press("#add-computer");
     b.press("#join");
     b.does(InputEvent::Paste(link));
     b.run(64.0);
@@ -500,6 +508,22 @@ fn a_second_computer_joins_with_two_presses_on_each_side() {
     assert!(matches!(b.window.nova.see::<Devices>().step, Step::Join { busy: false }), "five are not enough");
     b.types(&digits[5..]);
     b.until("the other computer", |s| s.window.nova.roads().len() == 2);
+    a.until("that it worked", |s| !s.all(".device-came").is_empty());
+    assert!(a.all("#device-digits").is_empty() && a.all("#join").is_empty(), "nothing is offered again");
+    assert_eq!(a.says(".device-came"), "Another computer is connected", "it did not say its name yet");
+    b.until("the question", |s| !s.all("#yes").is_empty());
+    b.press("#yes");
+    let end = Instant::now() + Duration::from_secs(20);
+    while a.says(".device-came") != "Laptop is connected" {
+        assert!(Instant::now() < end, "{}", a.says(".shop"));
+        [&mut a, &mut b].map(|it| it.run(16.0));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let says = a.rect(a.one(".device-came"));
+    assert!(says[1] < place[1] + place[3], "where the digits stood: {says:?} {place:?}");
+    // Whoever has a third one goes on from there.
+    a.press("#add-device");
+    a.until("new digits", |s| !s.all("#device-digits").is_empty());
 }
 
 /// What to do there is the head of it, and nothing explains the buttons.
@@ -509,7 +533,7 @@ fn a_device_is_added_without_a_line_that_explains() {
     connected(&mut s);
     step(&mut s.window.nova, Step::Sample);
     s.run(200.0);
-    let head = "On the other computer: Connections, I have a link";
+    let head = "On the other computer: Connections, Add a computer, I have a link";
     assert_eq!((s.says(".connect-whose").as_str(), s.all(".connect-words").len()), (head, 0));
 }
 
@@ -521,9 +545,9 @@ fn a_key_that_waits_for_me_is_told_where_my_devices_stand() {
     looked(&mut s.window.nova, Err(io::ErrorKind::ConnectionRefused.into()));
     s.run(64.0);
     assert!(s.all(".device-trouble").is_empty(), "no way outside is no news");
-    looked(&mut s.window.nova, Err(io::Error::new(io::ErrorKind::ResourceBusy, "Press Add a device.")));
+    looked(&mut s.window.nova, Err(io::Error::new(io::ErrorKind::ResourceBusy, "Press Add a computer.")));
     s.run(64.0);
-    assert_eq!(s.says(".device-trouble"), "Press Add a device.");
+    assert_eq!(s.says(".device-trouble"), "Press Add a computer.");
     shown(&mut s);
     assert!(s.all(".device-trouble").is_empty(), "it was pressed");
 }
@@ -553,7 +577,7 @@ fn whoever_joins_reads_whether_it_was_the_digits_or_the_link() {
     assert_eq!(b.says(".device-trouble"), "These are not the right digits");
     b.shots("devices-wrong-digits", &[(420.0, 800.0), (1440.0, 800.0)], 400.0);
     // The one who showed them takes them back.
-    a.press("#device-cancel");
+    a.press("#shop-shut");
     a.until("no digits", |s| s.all("#device-digits").is_empty());
     a.run(400.0);
     b.types(&digits);
