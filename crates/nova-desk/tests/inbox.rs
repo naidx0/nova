@@ -334,6 +334,7 @@ fn a_yes_in_words_allows_and_a_no_does_not() {
         "go ahead",
         "please run it",
         "do it",
+        "please do",
     ];
     let no = ["no", "No.", "nope", "don't", "don\u{2019}t", "Do not allow"];
     let instead = [
@@ -349,6 +350,10 @@ fn a_yes_in_words_allows_and_a_no_does_not() {
         "not ok",
         "ahead",
         "allow nothing",
+        // "do not allow" begins so.
+        "do",
+        "Do.",
+        "do not",
     ];
     let all = yes.map(|it| (it, Answer::Allow, false)).into_iter();
     let all = all.chain(no.map(|it| (it, Answer::Deny, false))).chain(instead.map(|it| (it, Answer::Deny, true)));
