@@ -1,6 +1,6 @@
 //! The tab shows one agent thread at a time. All decisions and drafts still live in the desk.
 use nova_desk::{
-    Arrived, Desk, Doing, Far, Helper, InList, Is, Left, Offer, Offered, Out, Question, Reach, Shape, Show, Sign,
+    Arrived, Desk, Doing, Far, Hand, Helper, InList, Is, Left, Offer, Offered, Out, Question, Reach, Shape, Show, Sign,
     Strip, View, With, far, goes, plan_says, words,
 };
 use nova_model::{
@@ -97,7 +97,8 @@ enum Action {
     Letter { thread: ThingId, id: ItemId, answer: bool },
     OlderLetters { thread: ThingId },
     Read { thread: ThingId, item: ItemId, request: u32 },
-    Look { thread: ThingId, file: String, request: u32 },
+    // `shot`: a picture that an answer names, and not a file to read.
+    Look { thread: ThingId, file: String, request: u32, shot: Option<bool> },
     Name { thread: ThingId, was: String, name: String },
     Leave { thread: ThingId, discard: bool },
     Routine { text: String },
@@ -555,6 +556,8 @@ fn answer(desk: &mut Desk, thread: ThingId, ask: AskId, picks: &[u32]) -> bool {
     let questions = desk.questions(thread);
     let Some(q) = questions.iter().find(|q| q.id == ask) else { return false };
     let choice = match (&q.wants, picks) {
+        (_, [0]) if q.sessions => Answer::Picked(vec![1]),
+        _ if q.sessions => return false,
         (Some(_), [0]) => Answer::Allow,
         (Some(_), [1]) => Answer::Deny,
         (Some(_), [2]) if q.always.is_some() => Answer::AllowAlways,
@@ -569,27 +572,37 @@ fn answer(desk: &mut Desk, thread: ThingId, ask: AskId, picks: &[u32]) -> bool {
     true
 }
 
+/// The list of old sessions is in the window alone, so here only the no is a choice.
+const IN_THE_WINDOW: &str = "Choose them in the window of Nova on the computer where they are.";
+
 fn question(q: &Question<'_>) -> Value {
     let (choices, notes): (Vec<_>, Vec<_>) = match (&q.wants, q.open) {
         (_, false) => (vec![], vec![]),
+        _ if q.sessions => q.choices.iter().skip(1).map(|c| (c.label.as_str(), c.note.as_str())).unzip(),
         (Some(_), true) => (vec![words::ALLOW, words::DENY], vec![]),
         (None, true) => q.choices.iter().map(|c| (c.label.as_str(), c.note.as_str())).unzip(),
     };
+    let why = match () {
+        () if q.sessions && q.open => IN_THE_WINDOW,
+        () if q.needs => q.why,
+        () => "",
+    };
     // The question alone. Its reason only where that says in which window and on which computer.
-    json!({"ask":q.id, "text":q.text, "why":if q.needs { q.why } else { "" }, "choices":choices, "notes":notes, "many":q.many,
+    json!({"ask":q.id, "text":q.text, "why":why, "choices":choices, "notes":notes, "many":q.many,
         "always":q.always, "own":if q.free { words::OWN_WORDS } else { words::INSTEAD },
         "wants":q.wants.as_ref().map(|line| line.whole), "note":q.answer})
 }
 
 fn left(desk: &Desk, line: &Left) -> Option<Value> {
     Some(match *line {
-        Left::Default { asks, open, .. } => {
-            json!({"default":true, "asks":asks, "open":open, "end":words::in_group(asks, desk.in_default(), open)})
+        Left::Default { asks, failed, open, .. } => {
+            let end = words::in_group(asks, failed, desk.in_default());
+            json!({"default":true, "asks":asks, "failed":failed, "open":open, "end":end})
         }
         Left::Group(i) => {
             let g = desk.group(i)?;
-            let end = words::in_group(g.asks, g.count as u32, g.open);
-            json!({"group":g.name, "own":g.own, "asks":g.asks, "open":g.open, "end":end})
+            let end = words::in_group(g.asks, g.failed, g.count as u32);
+            json!({"group":g.name, "own":g.own, "asks":g.asks, "failed":g.failed, "open":g.open, "end":end})
         }
         Left::One(thread) | Left::In(thread) => json!({"thread":thread}),
         Left::More(n) => json!({"more":n}),
@@ -1010,10 +1023,28 @@ pub fn picture(desk: &Desk, last: &mut Pictures) -> Picture {
         "runs":current.filter(|_| owner).and_then(|id| runs(desk, id)),
         "letters":current.and_then(|id| letters(desk, id)),
         "older":around.as_ref().is_some_and(|a|a.older),
+        // A turn that is over and still open, and whether another has begun behind it.
+        "over":current.and_then(|id| desk.ends_from(id).map(|from| (from, desk.went_on(id, from)))),
         "memory":around.and_then(|a|a.memory).map(|it|(it.used,it.all)).filter(|&(_,total)|owner && total>0),
     });
     let Value::Object(rest) = rest else { unreachable!("an object is made above") };
     Picture { rest, threads, settled, rows }
+}
+
+/// Where somebody is in this talk. Nothing that is done folds under a hand, and a turn that is over does when the page says
+/// that its time is there.
+pub fn reads(desk: &mut Desk, thread: ThingId, above: bool, held: bool, rests: Option<f64>) {
+    desk.reads_above(thread, above);
+    // What is over when the talk opens is in its line from the first picture. From then on a turn stays open until its time.
+    if desk.steps_from(thread) == Some(u64::MAX)
+        && let Some(from) = desk.stands_from(thread, 0)
+    {
+        desk.stand(thread, from);
+    }
+    desk.hand_at(thread, if above || held { Hand::Above } else { Hand::Away });
+    if let Some(from) = desk.ends_from(thread).filter(|from| rests == Some(*from as f64)) {
+        desk.stand(thread, from);
+    }
 }
 
 /// Those that the page shows as put away, the last one first.
@@ -1161,6 +1192,7 @@ mod tests {
             many: false,
             free: false,
             needs: false,
+            sessions: false,
             window: None,
             would: None,
             open: true,

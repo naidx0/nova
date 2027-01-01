@@ -122,9 +122,10 @@ fn act_kind(act: &Act) -> usize {
         Act::StartNow { .. } => 75,
         Act::KeepJob { .. } => 76,
         Act::GoElsewhere { .. } => 77,
+        Act::Bring { .. } => 78,
     }
 }
-const ACTS: usize = 78;
+const ACTS: usize = 79;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -303,6 +304,10 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         60 => {
             Act::SendAgainWith { item: ItemId(id), pick: Pick { agent: "pretend".into(), model: None, effort: None } }
         }
+        78 => {
+            let (agent, session, folder) = ("claude".into(), SECRET.into(), text());
+            Act::Bring { id: thing, agent, session, folder, size: 1, ask: None }
+        }
         _ => Act::Unknown(json!({"grant": {"id": id, "may": "everything"}})),
     }
 }
@@ -353,9 +358,11 @@ fn get_kind(get: &Get) -> usize {
         Get::Holds => 41,
         Get::Elsewhere(_) => 42,
         Get::Passwords(_) => 43,
+        Get::Picture { .. } => 44,
+        Get::Sessions => 45,
     }
 }
-const GETS: usize = 44;
+const GETS: usize = 46;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -398,6 +405,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         31 => Get::LibraryAfter(0, PieceId(id)),
         30 => Get::Showed { thing: own, id: ItemId(id) },
         28 => Get::Runs { thing: own, id, command: format!("echo {SECRET}") },
+        44 => Get::Picture { thing: own, name: "secret.txt".into(), dots: [720, 300] },
         29 => Get::Seen { thing: own, item: ItemId(id) },
         32 => Get::Renew("pretend".into()),
         33 => Get::Given,
@@ -417,6 +425,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
             2 => AskPasswords::Leave(id),
             _ => AskPasswords::Says { id, gives: Some(Gives::Count(1)) },
         }),
+        45 => Get::Sessions,
         _ => Get::Unknown(json!({"people": {"thing": id}})),
     }
 }

@@ -91,6 +91,8 @@ async fn a_session_goes_on_at_another_computer_with_its_talk_and_what_is_unsaved
     near.does(Act::GoElsewhere { thing: it.boss, new, on: Some(place.host) }).await;
     let there = gone(&mut near, &mut far, (it.boss, new)).await;
     assert_eq!((&*there.name, there.pinned, there.busy()), ("Prices of honey", true, false));
+    let moment = |seat: &Seat, id| rows(seat)[&id].moment;
+    assert!(there.moment.is_some() && moment(&far, new) == moment(&near, it.boss), "its place in the list");
     let here = rows(&near)[&it.boss].elsewhere.clone().unwrap();
     assert_eq!((&*here.host.name, here.thing), ("Desk", new));
 

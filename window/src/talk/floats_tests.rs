@@ -1300,3 +1300,32 @@ fn pictures_of_novas_lone_sign() {
         s.still(&format!("{look}-lone-sign"));
     }
 }
+
+/// A frame is what the eye goes to, and what one reads and types there is not seen first. So the line round the box is one pixel
+/// of the screen in every look, also where a point has two of them (decided 142).
+#[test]
+fn the_line_round_the_box_is_one_pixel_of_the_screen() {
+    let mut s = Screen::new();
+    let mut fat = vec![];
+    for look in nova_desk::Ground::ALL {
+        s.window.nova.act(|d| _ = d.set("frame", look.key()));
+        for scale in [1.0, 2.0] {
+            s.window.ui.set_viewport(1000.0, 700.0, scale);
+            s.run(600.0);
+            let [x, y, _, h] = s.rect(s.one(".box")).map(|it| (it * scale) as usize);
+            let image = s.image();
+            let grey = |x: usize| {
+                let [r, g, b] = image.pixels[(y + h / 2) * image.width as usize + x].rgb().0;
+                (i32::from(r) + i32::from(g) + i32::from(b)) / 3
+            };
+            // Inside, clear of its edge, the box has one tone.
+            let inside = grey(x + 8);
+            let wide = (x.saturating_sub(2)..x + 6).filter(|x| grey(*x) > inside + 3).count();
+            if wide != 1 {
+                let greys = (x - 2..x + 6).map(grey).collect::<Vec<_>>();
+                fat.push(format!("{} at {scale}: {wide} pixels of {greys:?}, inside {inside}", look.key()));
+            }
+        }
+    }
+    assert!(fat.is_empty(), "{}", fat.join("\n"));
+}

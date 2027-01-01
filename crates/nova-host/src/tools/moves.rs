@@ -901,6 +901,7 @@ impl Host {
             group: old_row.group,
             pinned: old_row.pinned,
             spoke: old_row.spoke,
+            moment: old_row.moment,
             plan_off: old_row.plan_off,
             waiting: old_row.waiting,
             fill: None,

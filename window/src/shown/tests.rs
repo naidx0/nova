@@ -701,7 +701,7 @@ pub const PARTY: &str = "The room holds sixty, and the kitchen counts in pairs:\
 pub const VISIT: &str = "I looked at both calendars. These are free:\n\n```day\ntitle When shall they come?\n2027-01-05 | 9:00, 10:30, 14:00, 16:30\n2027-01-07 | 11:00, 15:00\n2027-01-08 | 9:30\n2027-01-12 | 10:00, 13:30\n2027-01-15 | 9:00, 9:30, 10:00\n```\n";
 
 /// These are words of the person.
-fn said(text: &str) -> Body {
+pub fn said(text: &str) -> Body {
     Body::Said(nova_model::Said {
         by: nova_model::Who::Me,
         text: text.into(),
@@ -792,7 +792,7 @@ fn an_answer_that_asks_twice_is_answered_once_and_an_old_one_shows_what_was_chos
 const SEND: &str = "[data-does=send-picks]";
 const ALL_THREE: [&str; 3] = [ROOM, PARTY, VISIT];
 
-fn wrote(text: &str) -> Body {
+pub fn wrote(text: &str) -> Body {
     Body::Words { text: text.into(), done: true }
 }
 
