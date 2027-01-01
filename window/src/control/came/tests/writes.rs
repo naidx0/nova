@@ -373,9 +373,10 @@ fn after_send_the_next_letter_opens_and_undo_brings_this_one_back() {
 fn send_before_the_address_is_there_goes_with_it_and_to_no_other_one() {
     for (letter, goes) in [(LUNCH, true), (LADDERS, false)] {
         let (post, mut s) = with(&[letter]);
+        // Before the letter is opened, so that nothing on the way can bring the address first.
+        post.holds(true);
         presses(&mut s, ".mail-one");
         s.until("its words", |s| !s.all(".mail-word").is_empty());
-        post.holds(true);
         plain(&mut s, Key::Char('r'));
         s.until("its box", |s| !s.all("#letter-text").is_empty());
         s.types("Gladly");

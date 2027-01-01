@@ -98,7 +98,9 @@ fn a_question_without_a_file_has_no_room_for_one() {
         let all = s.window.nova.desk.came();
         all.talks().find(|it| it.title.contains("Which of the two") && it.card.is_some()).map(|it| it.id)
     };
-    s.until("its talk has its card", |s| asks(s).is_some());
+    // Somebody comes by the card that says that it waits, and that can be there a moment after the card.
+    let waits = |s: &Screen, id| s.window.nova.desk.waiting_one(id).is_some_and(|it| it.card.is_some());
+    s.until("its talk waits with its card", |s| asks(s).is_some_and(|id| waits(s, id)));
     let talk = asks(&s).unwrap();
     super::super::comes_to(&mut s.window.nova, talk);
     s.until("it is read as a question", |s| !s.all(".mail-open .need-more").is_empty());
