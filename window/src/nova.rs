@@ -787,6 +787,10 @@ impl Nova {
             if nova.desk.over() != Over::Nothing {
                 return;
             }
+            // Nor is a letter or an Enter for the box while it is asked who will see something: the search that led there closes.
+            if nova.is_open(crate::gives::ASKS) {
+                return;
+            }
             let reached = nova.desk.nova().filter(|_| nova.is_open(reach::NAME)).map(View::Thing);
             let front = reached.unwrap_or(nova.desk.front());
             let words = match front {

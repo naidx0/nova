@@ -45,7 +45,7 @@ const LEAST: f32 = 32.0;
 /// So near to the left edge of a window without the list one asks for that.
 const EDGE_OF_ALL: f32 = 12.0;
 const LATELY: usize = 8;
-const ASKS: &str = "Who will see it";
+pub const ASKS: &str = "Who will see it";
 const HOLD_STILL: &str = "Hold still for the sessions";
 const ELSEWHERE: &str = "On another computer";
 pub const GONE: &str = "That session is not there any more.";

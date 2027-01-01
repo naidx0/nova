@@ -1319,6 +1319,8 @@ fn from_the_menu_it_asks_before_it_is_shared() {
             two.a.run(300.0);
             assert!(two.a.says(".deletes").contains("Shop\" to Ben?"), "{}", two.a.text());
             assert_eq!(card(&two.a, thing).map(|it| it.id), was, "not before the answer");
+            let has = two.a.window.ui.focused().is_some_and(|it| two.a.window.ui.matches(it, "#gives-no"));
+            assert!(has, "a quick Enter shows nothing, from the search: {search}");
             two.a.press(answer);
             if there {
                 two.here("its card", |s| card(s, thing).is_some_and(|it| it.open && Some(it.id) != was));
