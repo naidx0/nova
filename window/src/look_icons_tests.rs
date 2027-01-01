@@ -7,6 +7,7 @@ use nova_model::tools::{Did, What};
 use nova_model::{Lacks, STOPPED, Why};
 
 use super::*;
+use crate::start::Icon;
 use crate::talk::tests::job;
 
 type Is = fn(&mut Thing);
@@ -136,6 +137,10 @@ fn fills(s: &mut Screen, thing: ThingId, bodies: Vec<Body>) {
 fn with(all: &[One]) -> (Screen, ThingId, Vec<ThingId>) {
     let mut s = starts(|_| ());
     talks(&mut s);
+    // Another look over ours, to choose between two.
+    if let Ok(look) = std::env::var("NOVA_LOOK") {
+        s.window.ui.add_sheet("look", &look);
+    }
     let (of, who) = job(&mut s, all.len(), 0);
     stand(&mut s, of, &who, all);
     let puts = who.iter().zip(all).map(|(id, one)| put_on(*id, one.0));
@@ -393,4 +398,56 @@ fn what_is_done_is_green_until_one_has_seen_it() {
         let page: Vec<_> = s.all(".helpers-line").into_iter().map(|it| sign(&s, it)).collect();
         assert_eq!(page, [says, says], "{mark:?}");
     }
+}
+
+/// One that helps nobody and runs in this agent.
+fn becomes(s: &mut Screen, id: ThingId, agent: &str, is: Is) {
+    let mut it = s.window.nova.desk.thing(id).unwrap().clone();
+    let pick = Pick { agent: agent.into(), model: None, effort: None };
+    (it.rev, it.kind, it.answers, it.at_it) = (it.rev + 1_000, Kind::Thread { pick: Some(pick) }, None, None);
+    it.ran.clear();
+    is(&mut it);
+    s.window.nova.act(|d| d.hear(HERE, Down::Rows { rev: it.rev, rows: vec![Row::Thing(it)], anew: false }));
+    s.run(600.0);
+}
+
+/// Where the sign of any talk stood, or a hexagon: the tab of a session at rest, what it asks in the Inbox and the way there.
+#[test]
+fn a_session_has_the_icon_of_its_provider_where_its_name_stands() {
+    let shows = |s: &Screen, what: &str| {
+        let is = |root| stencil_icons::IconHandle { root }.current(&s.window.ui);
+        s.all(what).into_iter().filter_map(is).collect::<Vec<_>>()
+    };
+    let (mut s, of, _) = with(&[STATES[4]]);
+    becomes(&mut s, of, "codex", |it| (it.mark, it.waits) = (Mark::Seen, false));
+    assert_eq!(shows(&s, ".tab.on .mark svg"), [Icon::Codex.any()], "in its tab");
+    becomes(&mut s, of, "grok", |it| (it.mark, it.line) = (Mark::Asks, "Which of the two?".into()));
+    // Beside a session one would give it to that one.
+    s.press("#new-tab");
+    s.key(Key::Char('i'), CTRL);
+    s.until("what it asks", |s| !s.all(".mail-row").is_empty());
+    s.run(600.0);
+    assert_eq!(sign(&s, s.all(".mail-row")[0]), "grok", "in the Inbox");
+    assert_eq!(shows(&s, ".mail-row [data-does=\"agent\"] svg"), [Icon::Grok.any()], "the way to it");
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn a_session_has_the_icon_of_its_provider_in_its_tab_and_in_the_inbox() {
+    let makes = || {
+        let (mut s, of, _) = with(&TWO);
+        let others: Vec<_> = s.window.nova.desk.all_agents().into_iter().filter(|it| *it != of).collect();
+        for (id, agent) in others.into_iter().zip(["codex", "grok", "antigravity", "omp"]) {
+            becomes(&mut s, id, agent, |it| {
+                (it.mark, it.from, it.line) = (Mark::Asks, None, "Which of the two?".into())
+            });
+        }
+        s
+    };
+    each("55-icons", makes, |it| {
+        it.shot("sessions-1-tabs");
+        it.s.key(Key::Char('i'), CTRL);
+        it.s.run(900.0);
+        it.shot("sessions-2-inbox");
+    });
 }
