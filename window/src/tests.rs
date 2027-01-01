@@ -4298,6 +4298,23 @@ fn the_letters_of_a_window_take_as_much_of_the_graphics_card_as_they_need() {
     assert!(holds > 4 + 1 && holds < 6 << 20, "{holds} bytes for a few lines");
 }
 
+/// The outlines of its signs lie there too. Each window had room for 4 MB of them from its first picture on, on every system. All
+/// pages together need 0.2, and half of that are the signs of other makers on the page Connections.
+#[test]
+fn the_outlines_of_a_window_take_as_much_of_the_graphics_card_as_they_need() {
+    let mut s = Screen::new();
+    let draws = |s: &mut Screen| (0..8).for_each(|_| _ = s.draw());
+    draws(&mut s);
+    s.general();
+    draws(&mut s);
+    s.press("#to-connections");
+    s.run(600.0);
+    s.every();
+    draws(&mut s);
+    let holds = s.draws.as_ref().unwrap().1.memory(0).outlines;
+    assert!(holds > 0 && holds <= 1 << 19, "{holds} bytes for the signs of three pages");
+}
+
 /// What the glass of the box and of what lies over it costs in a picture, against the same without: the talk moves under it.
 /// `cargo test -- --ignored --exact --nocapture tests::what_the_glass_costs`
 #[test]

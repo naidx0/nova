@@ -550,6 +550,59 @@ fn nova_a_part_is_emptied_and_measured_without_the_program_of_all_filters() {
 	assert!(told.len() == 2 && told[0].is_some() && told[0] == told[1], "{told:?}");
 }
 
+/// A star with so many points: many lines on little room.
+fn star(at: Vec2, size: f32, points: usize) -> Path {
+	let mut it = PathBuilder::new();
+	for n in 0..2 * points {
+		let (sin, cos) = (n as f32 * std::f32::consts::PI / points as f32).sin_cos();
+		let to = at + Vec2::new(cos, sin) * size * if n % 2 == 0 { 0.5 } else { 0.3 };
+		if n == 0 {
+			it.move_to(to);
+		} else {
+			it.line_to(to);
+		}
+	}
+	it.close();
+	it.finish().expect("a path")
+}
+
+/// The outlines that more than one picture draws lie on the card. That store
+/// begins small and grows with them, and meanwhile every picture is the same as
+/// one of a card that never saw them.
+#[test]
+fn nova_outlines_that_outgrow_their_store_look_the_same() {
+	let _alone = ALONE.lock();
+	let gpu = Gpu::new().unwrap();
+	let draws = |renderer: &mut Renderer, picture: usize| {
+		let mut scene = Scene::new(Rgba8([236, 236, 240, 255]));
+		for n in 0..300_u32 {
+			let at = Vec2::new(30.0 + (n % 20) as f32 * 30.3, 30.0 + (n / 20) as f32 * 26.7);
+			let paint = Paint::Solid(color(0x3050ff >> (n % 16), 0.9));
+			scene.fill_path(&star(at, 50.0 + n as f32 * 0.03, 80), FillRule::EvenOdd, Affine2::IDENTITY, &paint);
+		}
+		// No picture is the one before.
+		let at = Rect::new(12.0 * picture as f32, 1.0, 9.0, 9.0);
+		scene.fill(at, Radii::ZERO, &Paint::Solid(color(0xff8000, 1.0)));
+		renderer
+			.render_to_premul_rgba(&gpu, &scene, &mut NoGlyphs, [640, 440], 1.0, Rgba::WHITE)
+			.unwrap()
+	};
+	let mut renderer = Renderer::new(&gpu);
+	let mut sizes = vec![renderer.memory(0).outlines];
+	if sizes[0] < 1 << 10 {
+		// This card reads none of its own in a picture.
+		return;
+	}
+	for picture in 0..8 {
+		let (it, fresh) = (draws(&mut renderer, picture), draws(&mut Renderer::new(&gpu), picture));
+		let most = it.iter().zip(&fresh).flat_map(|(a, b)| (0..4).map(|i| a.0[i].abs_diff(b.0[i]))).max();
+		assert!(most <= Some(1), "picture {picture} is off by {most:?} of 255");
+		sizes.push(renderer.memory(0).outlines);
+	}
+	sizes.dedup();
+	assert!(sizes.len() > 2 && sizes.is_sorted(), "{sizes:?} bytes");
+}
+
 /// How many pieces of 64 KB stand alone in the memory of this program: Windows
 /// without a card keeps one for about each 1,100 bytes of a program that it
 /// translated.
