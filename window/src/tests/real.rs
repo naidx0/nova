@@ -379,16 +379,30 @@ fn no_sign_is_missing_on_the_screen_while_they_go_to_the_system_and_come_back() 
     // The one in the tab is nearly as bright all the time. The one in the talk goes from dark to bright by itself.
     let signs = it.places().into_iter().filter(|it| it.1.contains("glyph")).map(|it| it.2);
     let [x, y, w, h] = signs.min_by_key(|it| it[1]).expect("a sign");
+    for (node, what, at) in it.places() {
+        let doc = &it.s.window.ui;
+        let mut up = vec![];
+        let mut next = doc.node(node).parent;
+        while let Some(it) = next.filter(|_| up.len() < 6) {
+            up.push(format!("{:?}", doc.node(it).classes));
+            next = doc.node(it).parent;
+        }
+        println!("TRACE place {at:?} {what} in {up:?}");
+    }
+    println!("TRACE watched {:?}", [x, y, w, h]);
     let ends = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let end = ends.clone();
     let watches = std::thread::spawn(move || {
         let mut all = vec![];
+        let mut maps: Vec<(f64, f64, Vec<[u8; 3]>)> = vec![];
         while !end.load(std::sync::atomic::Ordering::Relaxed) {
             let dots = screen([x, y, w, h]);
             let ground = dots[0].map(f64::from);
-            all.push((clock(), dots.iter().map(|it| (f64::from(it[0]) - ground[0]).abs()).sum::<f64>()));
+            let light = dots.iter().map(|it| (f64::from(it[0]) - ground[0]).abs()).sum::<f64>();
+            all.push((clock(), light));
+            maps.push((clock(), light, dots));
         }
-        all
+        (all, maps)
     });
     it.lives(1600);
     let (mut turns, mut when) = (0, vec![]);
@@ -403,10 +417,24 @@ fn no_sign_is_missing_on_the_screen_while_they_go_to_the_system_and_come_back() 
         turns += usize::from(ours && !it.places().is_empty());
     }
     ends.store(true, std::sync::atomic::Ordering::Relaxed);
-    let all = watches.join().unwrap();
+    let (all, maps) = watches.join().unwrap();
     let mut sorted: Vec<_> = all.iter().map(|it| it.1).collect();
     sorted.sort_by(f64::total_cmp);
     let middle = sorted[sorted.len() / 2];
+    let line: Vec<_> = maps.iter().map(|(at, light, _)| format!("{:.0}:{:.2}", (at - maps[0].0) * 1000.0, light / middle)).collect();
+    println!("TRACE over time {}", line.join(" "));
+    let draws = |name: &str, one: Option<&(f64, f64, Vec<[u8; 3]>)>| {
+        let Some((at, light, dots)) = one else { return println!("TRACE {name}: none") };
+        println!("TRACE {name} at {:.0} ms, light {light} ({:.2})", (at - maps[0].0) * 1000.0, light / middle);
+        for row in dots.chunks(w as usize) {
+            let all: Vec<_> = row.iter().map(|it| format!("{:02x}", it[0])).collect();
+            println!("TRACE   {}", all.join(" "));
+        }
+    };
+    draws("usual", maps.iter().min_by(|a, b| (a.1 - middle).abs().total_cmp(&(b.1 - middle).abs())));
+    draws("bright", maps.iter().find(|it| it.1 / middle > 1.3));
+    draws("brightest", maps.iter().max_by(|a, b| a.1.total_cmp(&b.1)));
+    draws("darkest", maps.iter().min_by(|a, b| a.1.total_cmp(&b.1)));
     let (least, most) = (sorted[0] / middle, sorted[sorted.len() - 1] / middle);
     let mut told = format!(
         "{} looks at the screen, {turns} times there and back: from {least:.2} to {most:.2} of the usual light\n",
