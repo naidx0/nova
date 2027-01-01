@@ -362,6 +362,13 @@ async fn what_an_agent_ran_from_the_store_of_windows_ends_with_the_engine_or_whe
             asks.until(Stays::Leaves).await;
             work.engine.wait().unwrap();
         } else {
+            // The next engine ends what this one has written down, and nothing that only looks like it.
+            let left = work.folder().join("left.json");
+            let end = Instant::now() + Duration::from_secs(20);
+            while !std::fs::read_to_string(&left).is_ok_and(|it| it.contains(&id.to_string())) {
+                assert!(Instant::now() < end, "{:?} and not {id}", std::fs::read_to_string(&left));
+                w.wait(20).await;
+            }
             work.kill();
         }
         let between = lives(id);

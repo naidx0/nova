@@ -5,6 +5,8 @@ use std::os::windows::process::CommandExt;
 use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
 
 const ROLE: &str = "NOVA_STORE_ROLE";
+/// The file into which one in a terminal says its number.
+const SAYS: &str = "NOVA_STORE_SAYS";
 
 fn winget() -> Option<PathBuf> {
     let it = PathBuf::from(env::var_os("LOCALAPPDATA")?).join("Microsoft/WindowsApps/winget.exe");
@@ -15,6 +17,11 @@ fn asleep() -> std::process::Child {
     let mut it = std::process::Command::new(winget().unwrap());
     it.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     it.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW).spawn().unwrap()
+}
+
+fn asks_for_a_console() -> std::process::Child {
+    use windows_sys::Win32::System::Threading::CREATE_NEW_CONSOLE;
+    std::process::Command::new(winget().unwrap()).creation_flags(CREATE_SUSPENDED | CREATE_NEW_CONSOLE).spawn().unwrap()
 }
 
 /// Not a test: the agent of the tests below, and its commands. Each line that the agent hears is how it is to start one.
@@ -33,6 +40,8 @@ fn plays_an_agent_or_its_command() {
             for line in std::io::stdin().lines() {
                 match serde_json::from_str::<String>(&line.unwrap()).unwrap().as_str() {
                     "itself" => println!("{}", asleep().id()),
+                    // One of the Store for the person, as `start pwsh` does it: with a console of its own.
+                    "console" => println!("{}", asks_for_a_console().id()),
                     other => _ = command(other),
                 }
             }
@@ -56,6 +65,25 @@ fn plays_an_agent_or_its_command() {
             println!("{}", shows("charmap".into(), &[]));
             std::thread::sleep(Duration::from_secs(120));
         }
+        // A program with windows whose first one takes its time, by a command that is gone at once.
+        "late" => {
+            let file = env::temp_dir().join(format!("{}.vbs", uuid::Uuid::now_v7()));
+            fs::write(&file, "WScript.Sleep 14000\r\nMsgBox \"of the person\"\r\n").unwrap();
+            println!("{}", shows("wscript".into(), &["//NoLogo", file.to_str().unwrap()]));
+        }
+        // As `start cmd` does it: a shell with a window of its own. This one has just begun, and its window is not there.
+        "shell" => {
+            use windows_sys::Win32::System::Threading::CREATE_NEW_CONSOLE;
+            let mut it = std::process::Command::new("cmd");
+            println!("{}", it.creation_flags(CREATE_NEW_CONSOLE | CREATE_SUSPENDED).spawn().unwrap().id());
+        }
+        "opened" => {
+            let opens = "(Start-Process cmd -ArgumentList '/k title of the person' -PassThru).Id";
+            let mut it = std::process::Command::new("powershell");
+            _ = it.args(["-NoProfile", "-Command", opens]).status().unwrap();
+        }
+        // What the person starts at the prompt of a terminal that an agent had opened for them, before they close it.
+        "theirs" => fs::write(env::var_os(SAYS).unwrap(), other().id().to_string()).unwrap(),
         // So many others that nobody stands over.
         many if many.parse::<usize>().is_ok() => (0..many.parse().unwrap()).for_each(|_| println!("{}", other().id())),
         _ => println!("{}", asleep().id()),
@@ -238,6 +266,7 @@ async fn a_window_of_the_store_that_an_agent_opened_is_the_persons() {
     under[1..].iter().for_each(|id| _ = ends.with(*id));
     // That one is in no job of ours and nobody stands over it, as with any of the Store that `start` has opened.
     until("its window is not there", || shown(session).contains(&under[2])).await;
+    assert_eq!((runs::kind(under[2]), runs::kind(under[1])), (Some(2), Some(3)), "a file says what it is made for");
     let helper = starts(&mut it, "goes", &mut ends).await;
     let named: Vec<_> = it.commands(&keep).unwrap();
     assert!(has(&named, helper) && !under.iter().any(|id| has(&named, *id)), "{named:?}");
@@ -247,11 +276,180 @@ async fn a_window_of_the_store_that_an_agent_opened_is_the_persons() {
     drop(it);
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(under.map(lives), [true; 3], "the end of the agent ended it");
+    // One of which nobody knows who started it is named, and the person can end it.
     let left = ends.with(said("goes", Some(session), 1)[0]);
     let all: Vec<_> = runs::all().into_iter().filter(|it| it.session == session).collect();
     assert!(has(&all, left) && !under.iter().any(|id| has(&all, *id)), "{all:?}");
     assert!(all.iter().all(runs::stop));
-    assert_eq!((under.map(lives), lives(left)), ([true; 3], false), "the next engine ended it");
+    assert_eq!((under.map(lives), lives(left)), ([true; 3], false), "it ended with that one");
+    // An engine that was killed wrote this down before anybody saw a window.
+    let ids = under.map(|id| (id, runs::born(id).unwrap()));
+    runs::end_those(&ids[2..]);
+    assert_eq!(under.map(lives), [true; 3], "the next engine ended it");
+}
+
+/// The agent of these has just begun, and nobody has looked at anything yet.
+async fn rests() -> (uuid::Uuid, Process, Vec<u32>) {
+    let session = uuid::Uuid::now_v7();
+    let it = agent(session).await;
+    let keep = it.members().unwrap();
+    assert!(it.own.set(keep.clone()).is_ok());
+    (session, it, keep)
+}
+
+/// The list of all programs is from a moment ago, the job is asked now. Meanwhile a shell of the person has gone and a command
+/// of the agent has got its number: what that shell had started is still the person's.
+#[tokio::test]
+async fn what_a_shell_of_the_person_left_is_theirs_when_a_command_gets_its_number() {
+    let (mut ends, (_, mut it, _keep)) = (Ends(vec![]), rests().await);
+    let mine = ends.with(other().id());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let command = starts(&mut it, "usual", &mut ends).await;
+    let mut before = runs::procs();
+    let born = before.iter().find(|it| it.id == mine).unwrap().born;
+    for one in &mut before {
+        if one.id == command {
+            (one.parent, one.born) = (0, born - 20);
+        } else if one.id == mine {
+            one.parent = command;
+        }
+    }
+    let named = it.tree.sees(&before).unwrap().contains(&mine);
+    it.tree.end();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!((named, lives(mine)), (false, true), "it was taken for the agent's, and ended with it");
+}
+
+/// A large program, or a busy computer: what an agent opened for the person has no window yet after ten seconds.
+#[tokio::test]
+async fn a_program_whose_window_takes_longer_than_ten_seconds_is_the_persons() {
+    let (mut ends, (session, it, keep)) = (Ends(vec![]), rests().await);
+    let id = ends.with(said("late", Some(session), 1)[0]);
+    tokio::time::sleep(Duration::from_millis(11_000)).await;
+    assert!(lives(id) && !runs::windows().contains(&id), "this says nothing: it ended, or its window is there");
+    let named = has(&it.commands(&keep).unwrap(), id);
+    assert!(it.stop_commands(&keep).await);
+    assert_eq!((named, lives(id)), (false, true), "a Stop ended it just before its window came");
+}
+
+/// So does a program that goes to the corner of the screen when one closes its window. The engine that knew the window is gone.
+#[tokio::test]
+async fn a_program_that_has_put_its_window_away_is_the_persons() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetWindowThreadProcessId, SW_HIDE, ShowWindow};
+    let (mut ends, (session, it, keep)) = (Ends(vec![]), rests().await);
+    let id = ends.with(said("window", Some(session), 1)[0]);
+    let began = Instant::now();
+    until("its window is not there", || runs::windows().contains(&id)).await;
+    let mut window = std::ptr::null_mut();
+    loop {
+        let mut of = 0;
+        // SAFETY: the system says each window by its number, and asks for the next one behind that.
+        unsafe {
+            window = FindWindowExW(std::ptr::null_mut(), window, std::ptr::null(), std::ptr::null());
+            if window.is_null() {
+                break;
+            }
+            GetWindowThreadProcessId(window, &raw mut of);
+            if of == id {
+                ShowWindow(window, SW_HIDE);
+            }
+        }
+    }
+    until("its window is still there", || !runs::windows().contains(&id)).await;
+    tokio::time::sleep(Duration::from_millis(11_000).saturating_sub(began.elapsed())).await;
+    let named = has(&it.commands(&keep).unwrap(), id);
+    assert!(it.stop_commands(&keep).await);
+    assert_eq!((named, lives(id)), (false, true), "a Stop ended it");
+}
+
+/// `start cmd`, or PowerShell 7: the file says that it is one for a console, and its window is not there yet.
+#[tokio::test]
+async fn a_shell_in_a_window_of_its_own_is_the_persons_from_its_first_moment() {
+    let (mut ends, (session, it, keep)) = (Ends(vec![]), rests().await);
+    let id = ends.with(said("shell", Some(session), 1)[0]);
+    assert!(it.stop_commands(&keep).await);
+    assert!(lives(id), "a Stop ended it before its window came");
+}
+
+/// The same once it stands there. Windows draws it itself, or gives it to the Terminal: then the window is that one's.
+#[tokio::test]
+async fn a_shell_in_a_window_of_its_own_stays_the_persons() {
+    let (mut ends, (session, it, keep)) = (Ends(vec![]), rests().await);
+    let startup = "HKCU\\Console\\%%Startup";
+    // Only on a machine that is thrown away: this is a setting of the person.
+    let ways = if env::var_os("CI").is_some() && terminal().is_some() { 2 } else { 1 };
+    let mut wrong = vec![];
+    for way in 0..ways {
+        if way == 1 {
+            let to = [
+                ("DelegationConsole", "{2EACA947-7F5F-4CFA-BA87-8F7FBEEFBE69}"),
+                ("DelegationTerminal", "{E12CFF52-A866-4C77-9A90-F570A7AA2C6B}"),
+            ];
+            for (name, id) in to {
+                let args = ["add", startup, "/v", name, "/t", "REG_SZ", "/d", id, "/f"];
+                assert!(std::process::Command::new("reg").args(args).output().unwrap().status.success());
+            }
+        }
+        let id = ends.with(said("opened", Some(session), 1)[0]);
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        let (window, all) = (runs::windows().contains(&id), terminals());
+        assert!(it.stop_commands(&keep).await);
+        if !lives(id) {
+            wrong.push(format!("{}, a window of its own {window}: {all}", ["Windows", "the Terminal"][way]));
+        } else {
+            println!("{} holds, a window of its own {window}: {all}", ["Windows", "the Terminal"][way]);
+        }
+    }
+    assert!(wrong.is_empty(), "a Stop ended it: {}", wrong.join("\n"));
+}
+
+/// An agent opened a terminal for the person. They started something there that goes on by itself, and closed the terminal.
+#[tokio::test]
+async fn what_the_person_started_in_a_terminal_that_an_agent_had_opened_is_theirs() {
+    let Some(terminal) = terminal() else {
+        assert!(env::var_os("CI").is_none(), "no terminal of the Store is on this computer");
+        return;
+    };
+    let (mut ends, (session, it, keep)) = (Ends(vec![]), rests().await);
+    let says = env::temp_dir().join(uuid::Uuid::now_v7().to_string());
+    let me = env::current_exe().unwrap().display().to_string();
+    let mut opens = std::process::Command::new(terminal);
+    opens.args(["cmd", "/c", &me, "--exact", "process::store_tests::plays_an_agent_or_its_command", "--nocapture"]);
+    opens.env(ROLE, "theirs").env(SAYS, &says).env(runs::SESSION, session.to_string());
+    opens.spawn().unwrap().wait().unwrap();
+    let number = || fs::read_to_string(&says).ok()?.parse::<u32>().ok();
+    let end = Instant::now() + Duration::from_secs(30);
+    let id = loop {
+        if let Some(id) = number() {
+            break ends.with(id);
+        }
+        assert!(Instant::now() < end, "the terminal never opened: {}", terminals());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    // Its shell has gone by then, and the terminal with it.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let word = nova_first::told(id, runs::SESSION);
+    let named = has(&it.commands(&keep).unwrap(), id);
+    assert!(it.stop_commands(&keep).await);
+    assert_eq!((named, lives(id)), (false, true), "a Stop ended what the person had started. Its word: {word:?}");
+}
+
+/// This one the agent started itself, so whose it is nobody has to guess. What it is for decides.
+#[tokio::test]
+async fn one_of_the_store_with_a_console_of_its_own_is_the_persons() {
+    if winget().is_none() {
+        return;
+    }
+    let (mut ends, (_, mut it, keep)) = (Ends(vec![]), rests().await);
+    let (mine, its) = (starts(&mut it, "console", &mut ends).await, starts(&mut it, "itself", &mut ends).await);
+    let all = it.commands(&keep).unwrap();
+    assert!(has(&all, its) && !has(&all, mine), "{all:?}");
+    assert!(it.stop_commands(&keep).await);
+    until("its own lives on", || !lives(its)).await;
+    assert!(lives(mine), "a Stop ended it");
+    drop(it);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(lives(mine), "the end of the agent ended it");
 }
 
 /// Nobody looked meanwhile.

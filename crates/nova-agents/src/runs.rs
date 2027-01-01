@@ -16,11 +16,9 @@ use uuid::Uuid;
 #[cfg(windows)]
 mod beside;
 #[cfg(windows)]
-pub use beside::Beside;
+pub use beside::{Beside, beside, end_those};
 #[cfg(all(test, windows))]
-pub(crate) use beside::windows;
-#[cfg(windows)]
-pub(crate) use beside::with_births;
+pub(crate) use beside::{kind, windows};
 
 /// The mark, and behind it the id of the session.
 pub const SESSION: &str = "NOVA_SESSION";
@@ -388,6 +386,8 @@ pub fn all_in(look: &Look) -> Vec<Ran> {
             None => own.extend(below(procs, |id| programs.contains(&id)).iter().map(|it| it.id)),
         }
     }
+    #[cfg(windows)]
+    beside::look(procs);
     #[cfg(windows)]
     let sure: HashSet<u32> = marks.keys().copied().collect();
     #[cfg(target_os = "macos")]
@@ -1210,10 +1210,6 @@ mod system {
     /// Read only of one `left` alone: for any other whoever started it says whose it is.
     pub fn mark(it: &Proc, left: bool) -> Option<Uuid> {
         if left { once(it, || nova_first::told(it.id, SESSION)?.parse().ok()) } else { None }
-    }
-
-    pub fn may_end(it: &Proc) -> bool {
-        open(it.id, PROCESS_TERMINATE).is_some()
     }
 
     pub fn file(id: u32) -> Option<String> {

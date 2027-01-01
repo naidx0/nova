@@ -28,7 +28,8 @@ pub struct Shell {
     /// As this computer's own terminal starts it: it reads the person's profile.
     pub login: bool,
     pub folder: Option<PathBuf>,
-    /// A word for its environment, and what stands behind it: whoever started something there is known by it.
+    /// A word for the environment of a command on Windows, and what stands behind it: what it starts is known by that. No shell
+    /// has it, for there the person starts things.
     pub word: Option<(&'static str, String)>,
 }
 

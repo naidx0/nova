@@ -356,7 +356,8 @@ fn compare(seed: u64, w: &Window, truth: &Truth, log: &[String], stopped: &BTree
         assert!(right, "seed {seed}: {words} (taken: {ok}) came {later} and {into} times");
         // While another question of a turn that was cut off is open it waits, and goes along with what is said next.
         let mine = format!("My answer: {words}");
-        let along = |l: &String| (l.starts_with("say ") || l.starts_with("steer ")) && l.split(" / ").any(|it| it == mine);
+        let along =
+            |l: &String| (l.starts_with("say ") || l.starts_with("steer ")) && l.split(" / ").any(|it| it == mine);
         if ok && later + into == 0 && !log.iter().any(along) {
             // Only when the turn that took it was cut off or stopped in that very moment.
             let mut after = w.all(*thing).skip_while(|i| i.id.0 != ask.0);

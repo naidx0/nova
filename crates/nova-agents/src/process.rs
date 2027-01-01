@@ -868,7 +868,8 @@ pub struct Tree(
     std::os::windows::io::OwnedHandle,
     Option<u32>,
     std::sync::atomic::AtomicBool,
-    std::sync::OnceLock<runs::Beside>,
+    Option<Arc<nova_first::Joins>>,
+    std::sync::OnceLock<Arc<runs::Beside>>,
 );
 
 #[cfg(windows)]
@@ -884,7 +885,7 @@ impl Tree {
     }
 
     fn with(child: &tokio::process::Child, limit: u32) -> io::Result<Self> {
-        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle};
         use windows_sys::Win32::System::JobObjects::*;
         let program = child.raw_handle().ok_or_else(|| io::Error::other("it ended at once"))?;
         // SAFETY: the job is checked and then owned here, `limits` has the size and type the call asks for, and
@@ -899,27 +900,34 @@ impl Tree {
             limits.BasicLimitInformation.LimitFlags = limit;
             let size = size_of_val(&limits) as u32;
             let what = JobObjectExtendedLimitInformation;
+            // Before the program is in it, and only where somebody asks later who came.
+            let joins = match limit {
+                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE => Some(Arc::new(nova_first::Joins::of(job.as_handle())?)),
+                _ => None,
+            };
             if SetInformationJobObject(job.as_raw_handle(), what, (&raw const limits).cast(), size) == 0
                 || AssignProcessToJobObject(job.as_raw_handle(), program) == 0
             {
                 return Err(io::Error::last_os_error());
             }
-            Ok(Self(job, child.id(), false.into(), Default::default()))
+            Ok(Self(job, child.id(), false.into(), joins, Default::default()))
         }
     }
 
     /// The same for a command without an agent's program over it.
     pub fn apart(child: &tokio::process::Child) -> io::Result<Self> {
-        Self::of(child).map(|it| Self(it.0, None, it.2, it.3))
+        Self::of(child).map(|it| Self(it.0, None, it.2, it.3, it.4))
     }
 
     /// The program of an agent, and no question.
     pub(crate) fn looks_beside(&self, session: uuid::Uuid) {
-        self.1.iter().for_each(|id| _ = self.3.set(runs::Beside::of(session, *id)));
+        if let Some((id, joins)) = self.1.zip(self.3.clone()) {
+            _ = self.4.set(runs::Beside::of(session, id, joins));
+        }
     }
 
     pub(crate) fn beside(&self) -> Option<&runs::Beside> {
-        self.3.get()
+        self.4.get().map(|it| &**it)
     }
 
     /// As far as anybody has seen them: no list of all programs is made for it.
@@ -934,7 +942,7 @@ impl Tree {
     pub(crate) fn sees(&self, procs: &[runs::Proc]) -> io::Result<Vec<u32>> {
         let mut all = self.in_job()?;
         if let Some(it) = self.beside().filter(|_| !procs.is_empty()) {
-            let more = it.sees(procs, &all);
+            let more = it.sees(procs);
             all.extend(more.iter().map(|it| it.id).filter(|id| !all.contains(id)).collect::<Vec<_>>());
         }
         Ok(all)
@@ -982,11 +990,9 @@ impl Tree {
 
     pub(crate) fn end_all(&self) {
         use std::os::windows::io::AsRawHandle;
-        let beside = self.beside();
-        let job = beside.and_then(|_| self.in_job().ok()).map(|all| runs::with_births(&all)).unwrap_or_default();
         // SAFETY: the job is open as long as `self`.
         unsafe { windows_sys::Win32::System::JobObjects::TerminateJobObject(self.0.as_raw_handle(), 1) };
-        beside.iter().for_each(|it| it.end(&job));
+        self.beside().iter().for_each(|it| it.end());
     }
 
     pub(crate) fn is_ended(&self) -> bool {

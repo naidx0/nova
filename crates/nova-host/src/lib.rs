@@ -338,6 +338,9 @@ type Task = Pin<Box<dyn Future<Output = ()> + Send>>;
 const PART: usize = 1 << 17;
 const STARTS: usize = 4;
 const HELLO: Duration = Duration::from_secs(10);
+/// What an engine on Windows has outside of the jobs of its programs, in its folder.
+#[cfg(windows)]
+pub(crate) const LEFT: &str = "left.json";
 const LOOK: Duration = Duration::from_secs(20);
 
 /// Who wants to know how an agent is.
@@ -2413,21 +2416,15 @@ impl Host {
         }
     }
 
-    /// The programs of an engine that was killed ended with it, but for what Windows had in jobs of its own. Another engine on
-    /// this computer has sessions of its own, and what is younger than this one is nothing old.
+    /// The programs of an engine that was killed ended with it, but for what Windows had in jobs of its own. That engine has
+    /// written down which those are.
     #[cfg(windows)]
     async fn those_before_are_gone(self: &Arc<Self>) {
-        let mut left = tokio::task::spawn_blocking(nova_agents::runs::all).await.unwrap_or_default();
-        let Some(me) = nova_agents::runs::born(std::process::id()) else { return };
-        left.retain(|it| it.root.born < me);
-        let ours = |w: &mut Write| {
-            let known: Vec<_> = left.iter().map(|it| w.row(it.session)).collect::<nova_store::Result<_>>()?;
-            Ok(known.iter().map(Option::is_some).collect::<Vec<_>>())
-        };
-        let mut ours = self.write(Keep::Soon, ours).unwrap_or_default().into_iter();
-        left.retain(|_| ours.next().unwrap_or(false));
-        if !left.is_empty() {
-            _ = tokio::task::spawn_blocking(move || left.iter().for_each(|it| _ = nova_agents::runs::stop(it))).await;
+        let file = self.folder.join(LEFT);
+        let left = fs::read(&file).ok().and_then(|it| serde_json::from_slice::<Vec<(u32, i64)>>(&it).ok());
+        if let Some(left) = left.filter(|it| !it.is_empty()) {
+            _ = tokio::task::spawn_blocking(move || nova_agents::runs::end_those(&left)).await;
+            _ = fs::remove_file(file);
         }
     }
 

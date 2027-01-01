@@ -488,6 +488,34 @@ async fn what_a_command_runs_from_the_store_of_windows_ends_with_it() {
     assert_eq!((left, still), (vec![], true));
 }
 
+/// Git Bash by its path, or a shell with a word behind it, is one to type in. What the person started there is in no job of Nova's
+/// after three seconds, as in any other: it goes on when they close the terminal.
+#[tokio::test]
+#[cfg(windows)]
+async fn what_the_person_started_in_any_shell_goes_on_when_they_close_it() {
+    let (folder, _host, mut w, _pane) = desk().await;
+    let types = "powershell -NoProfile -Command \"'id' + '=' + (Start-Process ping -ArgumentList '-n 90 127.0.0.1' \
+                 -WindowStyle Hidden -PassThru).Id\"\r";
+    let mut ended = vec![];
+    for shell in ["powershell.exe", "powershell.exe -NoProfile", GIT] {
+        let thing = w.make(Kind::Terminal { shell: Some(shell.into()) }).await;
+        let mut pane = Pane::open(folder.path(), thing);
+        pane.until("a prompt", |it| it.screen().trim_end().ends_with(['>', '$'])).await;
+        w.wait(5_000).await;
+        pane.write(types);
+        let number = |it: &Pane| it.screen().lines().find_map(|it| it.trim().strip_prefix("id=")?.parse::<u32>().ok());
+        pane.until("its number", |it| number(it).is_some()).await;
+        let id = number(&pane).unwrap();
+        w.ok(Act::Delete { id: thing }).await;
+        w.wait(3_000).await;
+        if nova_agents::runs::born(id).is_none() {
+            ended.push(shell);
+        }
+        _ = std::process::Command::new("taskkill").args(["/F", "/PID", &id.to_string()]).output();
+    }
+    assert!(ended.is_empty(), "it ended with these, and with the others it goes on: {ended:?}");
+}
+
 /// Somebody pressed Install and went to another tab. No window has this terminal open, and its end is heard all the same.
 #[tokio::test]
 async fn the_end_of_a_command_of_nova_is_told_though_nobody_looks() {

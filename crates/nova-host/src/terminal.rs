@@ -378,7 +378,7 @@ struct Live {
     _alive: Option<watch::Receiver<()>>,
     /// What a command of Nova has outside of the terminal. Of a shell in which the person types that is theirs.
     #[cfg(windows)]
-    beside: Option<nova_agents::runs::Beside>,
+    beside: Option<Arc<nova_agents::runs::Beside>>,
 }
 
 impl Live {
@@ -386,7 +386,8 @@ impl Live {
     fn lets_go(self) {
         #[cfg(windows)]
         if let Self { hold, beside: Some(beside), .. } = self {
-            beside.end_of(hold.program(), || drop(hold));
+            drop(hold);
+            beside.end();
         }
     }
 
@@ -1065,7 +1066,7 @@ impl Terminal {
 
     fn start(&mut self, run: RunId) {
         let mut shell = pty::Shell::of(self.program.as_deref(), self.home.clone());
-        if cfg!(windows) && !self.plain() {
+        if cfg!(windows) {
             shell.word = Some((nova_agents::runs::SESSION, self.thing.to_string()));
         }
         match self.spawn(&shell, run) {
@@ -1127,7 +1128,9 @@ impl Terminal {
         })?;
         let alive = self.host.upgrade().map(|host| host.terminals.alive.subscribe());
         #[cfg(windows)]
-        let beside = (!self.plain()).then(|| nova_agents::runs::Beside::of(self.thing.0, hold.program()));
+        let joins = hold.joins.clone();
+        #[cfg(windows)]
+        let beside = joins.map(|joins| nova_agents::runs::Beside::of(self.thing.0, hold.program(), joins));
         Ok(Live {
             hold,
             input: keys,

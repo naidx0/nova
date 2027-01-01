@@ -83,6 +83,9 @@ pub struct Jobs {
     /// The terminals that belong to a session, as of the last look, and that one of them showed something since.
     beside: Mutex<HashSet<ThingId>>,
     shows: Notify,
+    /// What Windows has outside of the jobs of its programs, as the next engine finds it.
+    #[cfg(windows)]
+    left: Mutex<Vec<(u32, i64)>>,
 }
 
 #[derive(Default)]
@@ -386,6 +389,15 @@ impl Host {
         seen().map(|it| it.1)
     }
 
+    /// For the next engine, should this one be killed.
+    #[cfg(windows)]
+    fn writes_down_left(&self) {
+        let (now, mut was) = (runs::beside(), crate::lock(&self.jobs.left));
+        if *was != now && std::fs::write(self.folder.join(crate::LEFT), serde_json::json!(now).to_string()).is_ok() {
+            *was = now;
+        }
+    }
+
     /// Everything that runs for sessions now, and what the person stopped. The windows hear it when it is not as before.
     fn sees_jobs(self: &Arc<Self>) -> bool {
         #[cfg(feature = "pretend")]
@@ -394,6 +406,8 @@ impl Host {
         let look = Arc::new(runs::Look::now());
         *crate::lock(&self.jobs.seen) = Some((Instant::now(), look.clone()));
         let mut all: Vec<(Ran, Option<ThingId>)> = runs::all_in(&look).into_iter().map(|it| (it, None)).collect();
+        #[cfg(windows)]
+        self.writes_down_left();
         let owners = self.write(Keep::Soon, |w| {
             let mut found = vec![];
             for it in &shells {
@@ -442,7 +456,9 @@ impl Host {
         });
         let Ok((kept, seen)) = read else { return true };
         // Whose session was deleted while they ran.
-        all.iter().filter(|it| gone.contains(&ThingId(it.0.session))).for_each(|it| _ = runs::stop(&it.0));
+        // On Windows that ended with its program, and what goes on there may be the person's.
+        let of_gone = |it: &&(Ran, _)| cfg!(unix) && gone.contains(&ThingId(it.0.session));
+        all.iter().filter(of_gone).for_each(|it| _ = runs::stop(&it.0));
 
         let now = nova_store::now();
         let known = &mut *self.jobs();
