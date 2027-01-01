@@ -405,7 +405,7 @@ pub struct Tab {
     /// The same, for as long as it is closed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) by_itself: bool,
-    /// The tab with the page that opened this one. Only as long as this window lives.
+    /// The tab with the page that opened this one, or the Inbox. Only as long as this window lives.
     #[serde(skip)]
     from: Option<TabId>,
 }
@@ -1286,6 +1286,18 @@ impl Places {
             self.now = self.used.first().copied().filter(|id| *id != CENTRE);
         }
         tab
+    }
+
+    /// The Inbox opened this one, or led to it: whoever closes it is back there.
+    pub(crate) fn of_control(&mut self, id: TabId) {
+        self.tab_mut(id).into_iter().for_each(|it| it.from = Some(CENTRE));
+    }
+
+    /// Without this one the person is in the Inbox again, where they came from.
+    pub(crate) fn leads_to_control(&self, id: TabId) -> bool {
+        self.now == Some(id)
+            && self.opened_by(id) == Some(CENTRE)
+            && self.used.iter().find(|it| **it != id).is_none_or(|it| *it == CENTRE)
     }
 
     /// The open tabs, the one used last first.

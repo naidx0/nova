@@ -6306,7 +6306,7 @@ fn setup_here_finds_saved_passwords_and_pairs_a_computer() {
         s.press("#set-computer");
         s.until("it asks for the link", |s| !s.all("#join-link").is_empty());
         s.run(500.);
-        assert!(s.says(".device").contains("Add a device"));
+        assert!(s.says(".device").contains("Add a computer"));
         assert_eq!(s.window.ui.focused(), Some(s.one("#join-link")));
         s.shot(&format!("setup-join-{look}"));
         s.press("#device-cancel");

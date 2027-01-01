@@ -1345,7 +1345,12 @@ impl Chat {
         if step && !open.is_empty() {
             self.shut_at.insert(n);
         } else {
-            self.shut_at.remove(&n);
+            // Who presses what holds several steps means all of them.
+            let its = |at: &u64| match id.part {
+                Part::Past => self.chapter_of(*at) == self.chapter_of(n),
+                _ => (first..=last).contains(at),
+            };
+            self.shut_at = self.shut_at.iter().copied().filter(|at| !its(at)).collect();
         }
         // So does a kind, and what is open in it does not stay behind.
         if let (Part::Kind, false, Some(one)) = (id.part, open.is_empty(), self.item(id.item).cloned()) {
@@ -1714,7 +1719,14 @@ impl Chat {
         if hand != Hand::Above && !self.shut_at.is_empty() {
             let gone: Vec<_> = self.shut_at.iter().copied().filter(|n| at != Some(*n)).collect();
             self.shut_at.retain(|n| at == Some(*n));
-            gone.into_iter().for_each(|n| self.refresh(n, n, &[], &[]));
+            let went = gone.into_iter().map(|n| {
+                self.refresh(n, n, &[], &[]);
+                self.lines_went.get()
+            });
+            // Each says what went in around it. The last one alone can say what stood there before.
+            if let Some(all) = went.reduce(u64::wrapping_add) {
+                self.lines_went.set(all);
+            }
         }
     }
 

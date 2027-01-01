@@ -459,6 +459,47 @@ fn under_a_step_stands_all_that_can_be_said_and_done_about_it() {
     assert_eq!(all[2].acts, [("Tell it", DoPlan::Tell { thing: home, step: id }), ("Again", again)]);
 }
 
+/// At the limit of its agent a step says when that opens, and offers nothing that would only meet it again. Once it is open
+/// one can have it again. What is done keeps what came of it, whatever its session waits for now.
+#[test]
+fn a_step_at_a_limit_says_when_it_opens_and_what_is_done_keeps_its_words() {
+    let mut world = World::new(&["Change the hours", "Ring the bell"]);
+    let mut plan = world.kept();
+    let (home, now) = (world.home, world.all[0].now);
+    plan.steps.iter_mut().for_each(|step| step.thing = Some(home));
+    (plan.steps[0].state, plan.steps[0].came) = (State::Done, "Sunday 10 to 16".into());
+    plan.steps[1].state = State::Stopped("The limit of its agent is reached.".into());
+    world.says(plan.clone());
+    let limit = |until| Some(AtLimit { until: Some(until) });
+    world.all[0].change(home, |it| (it.mark, it.limit) = (Mark::Stopped, limit(now + 3_600_000)));
+    world.rest();
+    let lines = |world: &World, at| {
+        let it = world.app.desk.under(world.plan(), at).remove(0);
+        (it.says, it.acts.into_iter().map(|it| it.0).collect::<Vec<_>>())
+    };
+    assert_eq!(lines(&world, 0), ("Sunday 10 to 16".into(), vec![]));
+    let (says, acts) = lines(&world, 1);
+    assert!(says.starts_with("Plan opens at "), "{says}");
+    assert!(acts.is_empty(), "it would only meet the limit again: {acts:?}");
+    let doing = world.app.desk.doing(home).unwrap();
+    assert!(doing.heard().ends_with("waits for its plan"), "{}", doing.heard());
+
+    world.all[0].change(home, |it| it.limit = limit(now - 1));
+    world.rest();
+    assert_eq!(lines(&world, 1), ("The limit of its agent is reached.".into(), vec!["Again"]));
+
+    // Another session met the limit, and the next step waits for it as well.
+    plan.steps[1].state = State::Works;
+    world.says(plan);
+    let waits = |it: &mut Thing| {
+        (it.mark, it.waits, it.limit) = (Mark::Working { work: Work::Think }, true, limit(now + 3_600_000));
+    };
+    world.all[0].change(home, waits);
+    world.rest();
+    assert_eq!(lines(&world, 0), ("Sunday 10 to 16".into(), vec![]));
+    assert!(lines(&world, 1).0.starts_with("Plan opens at "));
+}
+
 /// It stood beside the talk by itself and over the box as well. Now it is at the box, once, as the last word of its agent,
 /// and its page comes when one wants to change it.
 #[test]

@@ -2492,6 +2492,25 @@ async fn a_helper_with_its_own_session_that_was_set_aside_starts_again_on_the_ph
     assert_eq!((&page["current"], &page["away"]), (&all[1], &Value::Null), "it is at it again");
 }
 
+/// As in the window: who writes yes means yes, and no message follows it.
+#[tokio::test]
+async fn a_yes_in_words_allows_on_the_phone_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let _host = workshop(dir.path());
+    let mut phone = Window::new(dir.path(), Saved::new(), 46);
+    phone.until("a list", |v| v["reach"] == "Here").await;
+    phone.desk.let_agents(0, nova_model::Rights::Asks);
+    phone.press(json!({"action":"new"}));
+    let id = phone.screen()["current"].clone();
+    phone.press(json!({"action":"edit","thread":id,"text":"ask rm -r builds"}));
+    phone.press(json!({"action":"send","thread":id}));
+    let open = |v: &Value| v["rows"].as_array().unwrap().iter().find(|it| it["always"].is_string()).cloned();
+    let ask = open(&phone.until("it asks", |v| open(v).is_some()).await).unwrap()["ask"].clone();
+    phone.press(json!({"action":"edit","thread":id,"text":"Yes"}));
+    phone.press(json!({"action":"send","thread":id,"text":"Yes","ask":ask}));
+    phone.until("it heard that", |v| shows(v, "Heard Allow") && v["running"] == false).await;
+}
+
 /// Leave can be given for more than once on the phone, and of several answers one can take more than one.
 #[tokio::test]
 async fn a_question_on_the_phone_takes_a_yes_for_always_and_several_answers() {

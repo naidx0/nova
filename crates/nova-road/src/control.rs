@@ -37,7 +37,7 @@ const LOOKS: Duration = Duration::from_millis(300);
 const LAST: Duration = Duration::from_secs(5);
 
 /// What the window says of a key that an older Nova left in the keychain.
-pub const CLOSED: &str = "An older Nova kept the key of this Mac in the keychain, so your other computers cannot reach it now. Press Add a device and let the system open it once. If you say no, all of them have to be paired again.";
+pub const CLOSED: &str = "An older Nova kept the key of this Mac in the keychain, so your other computers cannot reach it now. Press Show a new link and let the system open it once. If you say no, all of them have to be paired again.";
 
 #[derive(Serialize, Deserialize)]
 enum Ask {

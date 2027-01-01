@@ -386,6 +386,11 @@
 .device .centre-ways > .act.bare:first-child { margin-left: -10px; }
 /* The dots begin where the words do, and not the room around them. */
 .plug-more .icon.mid:first-child { margin-left: -6px; }
+/* It worked, in the place where the digits stood. */
+.device-came { display: flex; align-items: center; gap: 10px; min-height: 34px; font: var(--name); color: var(--words); animation: appears var(--changes) var(--lands); }
+.device-came .ico { flex: none; color: var(--ok-ink); }
+.shop-others { margin-top: 16px; }
+.shop-others > .act.bare:first-child { margin-left: -10px; }
 .act.device-sure { color: var(--stopped); }
 .device-trouble { padding: 4px 10px; }
 .device .device-trouble { padding: 0; }
@@ -943,6 +948,7 @@
 .mail-why { padding-bottom: 8px; font: var(--second); color: var(--words3); }
 .mail-open { height: 100%; overflow-y: auto; }
 .mail-in { max-width: 820px; margin: 0 auto; padding: 14px 20px 72px; }
+.mail-back > .back-goes { display: none; }
 .mail-bar { display: flex; align-items: center; gap: 6px; min-height: 32px; color: var(--words3); }
 .mail-from { flex: 1; margin-left: 4px; font: var(--interface); }
 .mail-from .mail-on { margin-left: 6px; }
@@ -1099,6 +1105,12 @@
   .mail-side { flex: 1; min-width: 0; width: auto; box-shadow: none; }
   .mail-side.bye { width: 100%; }
   .mail-side .table-edge { display: none; }
+  .mail-goes-back { order: -1; }
+  /* The way back stays in sight while one reads on. */
+  .inbox:not(.small) :is(.mail-stays, .mail-whole > .mail-bar) { position: sticky; top: 0; z-index: 2; margin: -8px 0; padding: 8px 0; background: var(--page); }
+  .mail-back { display: flex; align-items: center; width: auto; margin-left: -8px; padding: 0 10px 0 6px; gap: 6px; font: var(--interface); color: var(--words); }
+  .mail-back > .back-shuts { display: none; }
+  .mail-back > .back-goes { display: block; }
 }
 /* Who and when stand over the words. */
 @container pane (max-width: 700px) {
@@ -1138,7 +1150,6 @@
 .small-find { flex: 1; min-width: 0; margin-left: -8px; }
 .small-find > .types { height: 32px; }
 .small .mail-in { padding: 0 14px 14px; }
-.small:not(.aside) .mail-goes-back { order: -1; }
 /* At the side the list has all of it, and what is read comes over it and goes again: so the list stands where it stood. */
 .aside .mail-reads { --cols: 20px minmax(0, 1fr) auto; }
 .aside .mail-reads > .mail-table { display: flex; flex: 1; width: 100%; }

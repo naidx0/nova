@@ -126,7 +126,7 @@ fn in_sight(nova: &Nova) -> Vec<ThingId> {
 fn shown(nova: &Nova) -> Vec<ThingId> {
     let new = |view: View| if let View::New(new) = view { Some(new) } else { None };
     let all = nova.desk.tab().into_iter().flat_map(|tab| tab.panes()).filter_map(|it| new(it.view));
-    let shown = |new: &ThingId| !pages::begins(nova, *new) && super::ways(nova, *new).is_empty();
+    let shown = |new: &ThingId| !pages::begins(nova, *new) && !super::has_ways(nova, *new);
     all.filter(shown).collect()
 }
 

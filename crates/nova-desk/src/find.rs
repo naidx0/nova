@@ -400,11 +400,21 @@ impl Desk {
             .iter()
             .map(crate::Tab::parent)
             .filter(|v| v.thing().is_some_and(|it| self.carrier(it).is_none()));
+        let inbox = self.front() == View::Control;
         if let Some(open) = self.page_among(from, &page, alone.collect::<Vec<_>>()) {
-            return self.go(open);
+            self.go(open);
+            return self.leads_back(inbox);
         }
         let new = self.new_tab(if page.file().is_some() { crate::Strip::Agent } else { crate::Strip::Browser });
         self.start_from(from, new, page, name);
         self.places.stands_beside(View::Thing(new), View::Thing(from));
+        self.leads_back(inbox);
+    }
+
+    /// What one opened from the Inbox leads back there when it closes.
+    fn leads_back(&mut self, inbox: bool) {
+        if let Some(tab) = self.places.here().map(|it| it.id).filter(|_| inbox) {
+            self.places.of_control(tab);
+        }
     }
 }

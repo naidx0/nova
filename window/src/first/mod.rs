@@ -18,7 +18,7 @@ use crate::news::News;
 use crate::nova::Nova;
 use crate::press::{drawn, in_groups, item, press};
 use crate::start::Icon;
-use crate::{clock, control, fresh, marks, pages, signs, talk, terminal};
+use crate::{clock, control, devices, fresh, marks, pages, signs, talk, terminal};
 
 pub mod change;
 pub mod round;
@@ -1119,6 +1119,11 @@ impl Stands {
     pub fn writes(&self) -> bool {
         matches!(self, Self::Comes { .. } | Self::Press { details: Some(_), .. })
     }
+
+    /// Here one signs in already, or is asked to.
+    pub fn signs(&self) -> bool {
+        matches!(self, Self::Comes { .. } | Self::Press { press: "Sign in", .. })
+    }
 }
 
 pub fn minute(nova: &Nova, thing: ThingId) -> Option<Stands> {
@@ -1373,6 +1378,10 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &St
         (works::lends(&nova.desk).len().min(LENDS), if let Stands::Asks(all) = it { &all[..] } else { &[] });
     let over = lent + all.iter().filter(|it| it.asks_what()).take(1).count();
     let own = all.iter().filter(|it| !it.asks_what()).count();
+    // Whoever has connected one is not asked for it.
+    let alone = nova.desk.own_computers().len() < 2;
+    let has = over + own + 1;
+    let other = has + usize::from(alone);
     let brought = pages::set_up::sum(nova).filter(|_| nova.see::<Minute>().brought);
     match it {
         Stands::Bookmarks { from, agent, name, line } => ui!(retain doc, at =>
@@ -1411,9 +1420,16 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, it: &St
                         </button>
                     }
                 </div>
+                if alone {
+                    <button id="has-nova" class="minute-plan minute-all minute-has" aria-keyshortcuts={number(has)} on:click={press(devices::join)}>
+                        {|doc: &mut Document, at| mark(doc, at, marks::computer(Default::default()))}
+                        <span class="minute-name">"I have Nova on another computer"</span>
+                        if let Some(key) = number(has) { {|doc: &mut Document, at| takes(doc, at, &key)} }
+                    </button>
+                }
                 <div class="minute-ways">
-                    <button class="act bare minute-else" aria-keyshortcuts={number(over + own + 1)} on:click={press(control::connected::all_agents)}>"I use something else"
-                        if let Some(key) = number(over + own + 1) { {|doc: &mut Document, at| takes(doc, at, &key)} }</button>
+                    <button class="act bare minute-else" aria-keyshortcuts={number(other)} on:click={press(control::connected::all_agents)}>"I use something else"
+                        if let Some(key) = number(other) { {|doc: &mut Document, at| takes(doc, at, &key)} }</button>
                     <button id={format!("setup-start-{thing}")} class="act bare" aria-haspopup="menu" on:click={press(move |n| pages::first_setup(n, thing))}>"Set up this computer"</button>
                     {|doc: &mut Document, at| later(doc, at)}
                 </div>

@@ -198,6 +198,7 @@ pub fn needs(d: &Desk, page: &Page) -> Vec<At> {
 }
 
 const GROUPS: [&str; 3] = ["Services", "Agents", "Computers"];
+const COMPUTERS: usize = 2;
 
 /// Everything the keys can go to, from top to bottom.
 pub fn places(d: &Desk, page: &Page) -> Vec<At> {
@@ -306,6 +307,7 @@ fn yours(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let groups: Vec<_> = GROUPS.into_iter().enumerate().map(|(n, name)| (n, name, lines(of(d, page, n)))).collect();
     let removed = page.gone_of(|it| matches!(it, What::Server(_)));
     let first = page.open.is_none() && page.side == Side::Shop;
+    let adds = page.open.is_none() && page.side == Side::Computers;
     let news = |at: &At| matches!(at, At::Connected(row) if matches!(page.connected.stands(d, *row).does, Some((_, Does::Renew(_)))));
     let asks = d.asks_about_updates() && of(d, page, 1).iter().any(news);
     let (extended, sites) = (extensions::all(nova), signed::sites(nova).len());
@@ -319,6 +321,9 @@ fn yours(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
                     <h3 class="shop-head">{*name}</h3>
                     for it in all.iter(), key = row::id_of(it.at) { <div>{|doc: &mut Document, at| line(doc, at, page, it)}</div> }
                     if *n == 0 { for it in removed.iter(), key = format!("gone-{}", it.id) { <div>{|doc: &mut Document, at| row::undo_just(doc, at, it)}</div> } }
+                    if *n == COMPUTERS {
+                        <button id="add-computer" class="shop-line" class:on={adds} aria-pressed={adds.to_string()} on:click={press(devices::adds)}><i class="shop-sign"><i:plus/></i><b class="fades">"Add a computer"</b></button>
+                    }
                     if *n == 1 && asks {
                         <div class="shop-asks" role="group" aria-label={KEEPS}>
                             <p title="While they do nothing">{KEEPS}</p>
@@ -371,7 +376,6 @@ fn others(nova: &Nova, page: &Page) -> Vec<Else> {
         ("add-skills", Icon::Skill, "Skills from a folder", connect::plugin_folder),
         ("add-mailbox", Icon::Inbox, "A mailbox", |n| connected::show(n, Step::Mailbox)),
         ("add-agent", Icon::Cell, "An agent", |n| to(n, Side::Agents)),
-        ("add-computer", marks::computer(Default::default()), "A computer", |n| to(n, Side::Computers)),
         ("add-meetings", Icon::Mic, "A folder of meetings", came::adds_meetings),
         ("setup-here", Icon::Globe, "From another browser", crate::pages::setup),
     ];
@@ -434,11 +438,12 @@ fn is_well(page: &Page, it: &Line) -> bool {
     quiet && !own && matches!(it.mark, Mark::Is(..))
 }
 
-/// How all of it stands, in the largest words of the page.
-fn state(needs: &[Line], goes: bool, well: bool) -> Option<String> {
+/// How all of it stands, in the largest words of the page. `through`: how much of it works through another computer, as the
+/// card on the first page says it.
+fn state(needs: &[Line], goes: bool, well: bool, through: Option<String>) -> Option<String> {
     match needs {
         [] if goes => Some("Signing in".into()),
-        [] => well.then(|| "All of this works".into()),
+        [] => well.then(|| through.unwrap_or_else(|| "All of this works".into())),
         [it] => Some(format!("{} needs you", it.name)),
         all => Some(format!("{} need you", all.len())),
     }
@@ -457,7 +462,8 @@ fn shop(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let (before, over, apart, next) = (&held.before, held.over, held.apart, &held.next);
     let there: Vec<_> = (0..GROUPS.len()).flat_map(|group| of(d, page, group)).collect();
     let well = lines(held.well.iter().copied().filter(|at| there.contains(at)).collect());
-    let says = state(&lacking(nova, page), goes, !well.is_empty() || !needs.is_empty());
+    let through = page.connected.sum(d).filter(|it| !it.through.is_empty()).map(|it| it.says(d));
+    let says = state(&lacking(nova, page), goes, !well.is_empty() || !needs.is_empty(), through);
     // While one types, what fits stands under the field.
     let quiet = page.plugs.words.trim().is_empty();
     // What would help stands above already.
@@ -664,19 +670,21 @@ fn agents(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     )
 }
 
-/// Another computer, or a phone: a link from here, or one that the other shows.
+/// Another computer, or a phone: a link from here at once, and quietly the field for one that the other shows.
 fn computers(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
     let phone = page.connected.rows().contains(&Row::Offer).then(|| connected::line(nova, page, Row::Offer));
+    let phone = phone.and_then(|it| it.act);
+    let (rests, came) = (devices::rests(nova), devices::came(nova));
     ui!(retain doc, at =>
         <div class="shop-computers">
-            if devices::rests(nova) {
-                <div class="shop-need shop-way"><span class="shop-what"><b>"From here"</b><span>"Shows a link and six digits for the other one"</span></span><button id="add-device" class="act" on:click={press(|n| devices::offer(n, None))}>"Add a device"</button></div>
-                <div class="shop-need shop-way"><span class="shop-what"><b>"From the other one"</b><span>"It shows a link already"</span></span><button id="join" class="act" on:click={press(devices::join)}>"I have a link"</button></div>
-                if let Some((it, (words, does))) = phone.as_ref().and_then(|it| Some((it, it.act.as_ref()?))) {
-                    <div id="no-phone" class="shop-need shop-way"><span class="shop-what"><b>{&it.name}</b><span>{&it.about}</span></span><button id="does-no-phone" data-does="does" class="act" on:click={Press::clone(does)}>{words}</button></div>
-                }
-            }
             {|doc: &mut Document, at| devices::draw(doc, at, nova)}
+            if rests || came || devices::is_shown(nova) {
+                <div class="centre-ways shop-others">
+                    if rests || came { <button id="add-device" class="act" class:bare={came} class:need-quiet={came} on:click={press(|n| devices::offer(n, None))}>{if came { "Add another one" } else { "Show a new link" }}</button> }
+                    if !came { <button id="join" class="act bare need-quiet" on:click={press(devices::join)}>"I have a link"</button> }
+                    if let Some((words, does)) = phone.as_ref().filter(|_| !came) { <span id="no-phone"><button id="does-no-phone" data-does="does" class="act bare need-quiet" on:click={Press::clone(does)}>{words}</button></span> }
+                </div>
+            }
         </div>
     )
 }

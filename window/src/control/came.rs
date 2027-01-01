@@ -530,16 +530,15 @@ pub fn leads(nova: &mut Nova, on: Option<HostId>, lead: Option<Lead>) {
     super::itself::on_page(nova, goes);
 }
 
-fn back(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
-    // At the side it stands in the head.
-    if beside::is_aside(nova) {
+fn back(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
+    // Beside a session it stands in the head.
+    if beside::has_back(nova, page) {
         return ui!(retain doc, at => <span></span>);
     }
-    // Over the box it leads to the lines in the same place, and a cross closes all of it.
-    if beside::session(nova).is_some() {
-        return ui!(retain doc, at => <button class="icon mail-back" title="Back, Escape" aria-label="Back" on:click={press(|n| change(n, |page, _| page.closes()))}><i:{Icon::ArrowLeft}/></button>);
-    }
-    ui!(retain doc, at => <button class="icon mail-back" title="Close, Escape" aria-label="Close" on:click={press(|n| change(n, |page, _| page.closes()))}><i:{Icon::X}/></button>)
+    // Where the letter covers the list it is the way back and says so, as at the side. Beside the list a cross closes it.
+    ui!(retain doc, at => <button class="icon mail-back" title="Back, Escape" aria-label="Back" on:click={press(|n| change(n, |page, _| page.closes()))}>
+        <i:{Icon::X} class="back-shuts"/><i:{Icon::ArrowLeft} class="back-goes"/><span class="back-goes">"Back"</span>
+    </button>)
 }
 
 pub fn opened(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
@@ -553,15 +552,15 @@ pub fn opened(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeI
     ui!(retain doc, at => <div class="mail-in">
         for _ in [()], key = key.clone() { <div class="mail-whole">
             if let Some(it) = writes {
-                <div class="mail-bar"><span class="mail-from"></span><span class="mail-goes-back">{|doc: &mut Document, at| back(doc, at, nova)}</span></div>
+                <div class="mail-bar"><span class="mail-from"></span><span class="mail-goes-back">{|doc: &mut Document, at| back(doc, at, nova, page)}</span></div>
                 <div>{|doc: &mut Document, at| letter_box::alone(doc, at, nova, page, it)}</div>
             } else if let Some(it) = talk {
-                <div>{|doc: &mut Document, at| bar(doc, at, nova, it)}</div>
+                <div class="mail-stays">{|doc: &mut Document, at| bar(doc, at, nova, page, it)}</div>
                 if let Some(id) = pull { <div>{|doc: &mut Document, at| pulled(doc, at, nova, page, id)}</div> } else { <div>{|doc: &mut Document, at| whole(doc, at, nova, page, it)}</div> }
             } else if let Some(id) = pull {
                 <div>{|doc: &mut Document, at| pulled(doc, at, nova, page, id)}</div>
             } else if let Some(asks) = asks {
-                <div class="mail-bar"><span class="mail-from"></span>if !late { <div>{|doc: &mut Document, at| table::ways(doc, at, nova, Is::Asks(asks), "open")}</div> }<span class="mail-goes-back">{|doc: &mut Document, at| back(doc, at, nova)}</span></div>
+                <div class="mail-bar"><span class="mail-from"></span>if !late { <div>{|doc: &mut Document, at| table::ways(doc, at, nova, Is::Asks(asks), "open")}</div> }<span class="mail-goes-back">{|doc: &mut Document, at| back(doc, at, nova, page)}</span></div>
                 <div class="need-place">{|doc: &mut Document, at| inbox::one(doc, at, nova, page, asks)}</div>
             }
         </div> }
@@ -569,7 +568,7 @@ pub fn opened(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeI
 }
 
 /// Where it is from, and what is done with all of it.
-fn bar(doc: &mut Document, at: NodeId, nova: &Nova, it: &One) -> NodeId {
+fn bar(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &One) -> NodeId {
     let id = it.id;
     let name = nova.desk.came().feed(&it.feed).map_or(&*it.feed, |it| &it.name);
     let (short, address) = table::mailbox(nova, name);
@@ -583,7 +582,7 @@ fn bar(doc: &mut Document, at: NodeId, nova: &Nova, it: &One) -> NodeId {
         } else {
             <div>{|doc: &mut Document, at| table::ways(doc, at, nova, Is::Talk(id), "open")}</div>
         }
-        <span class="mail-goes-back">{|doc: &mut Document, at| back(doc, at, nova)}</span>
+        <span class="mail-goes-back">{|doc: &mut Document, at| back(doc, at, nova, page)}</span>
     </div>)
 }
 
@@ -807,7 +806,7 @@ fn pulled(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, id: Decision
     ui!(retain doc, at => <div>
         if !matches!(page.open, Some(At::Talk(_))) {
             <div class="mail-bar">
-                <span class="mail-goes-back">{|doc: &mut Document, at| back(doc, at, nova)}</span>
+                <span class="mail-goes-back">{|doc: &mut Document, at| back(doc, at, nova, page)}</span>
                 <span>{|doc: &mut Document, at| logo(doc, at, "github", Kind::Service, "")}</span><span class="mail-from fades">{&card.from}</span>
                 <span>{|doc: &mut Document, at| { can(doc, at, "there", "Open in GitHub", move |n| _ = table::goes_to(n, About::Need(Need::Decision(id)))) }}</span>
             </div>

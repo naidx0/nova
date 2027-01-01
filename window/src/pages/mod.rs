@@ -25,6 +25,8 @@ pub use hand::page_of;
 pub use known::SORTS as WALKS;
 #[cfg(test)]
 mod hour_tests;
+#[cfg(test)]
+mod second_hour_tests;
 mod keys;
 /// The before and after of each change, which is built in the version before too.
 #[cfg(test)]

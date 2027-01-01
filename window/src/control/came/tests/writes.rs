@@ -5,7 +5,7 @@ use crate::gives::files_tests::{comes, drops};
 use nova_mcp::pretend_post::PostOffice;
 use nova_model::servers::Reach;
 use std::fs;
-use stencil_ui::{InputEvent, Pointer};
+use stencil_ui::{InputEvent, Physical, Pointer};
 
 fn ctrl() -> Modifiers {
     Modifiers { primary: true, ..Modifiers::default() }
@@ -366,6 +366,111 @@ fn after_send_the_next_letter_opens_and_undo_brings_this_one_back() {
     plain(&mut s, Key::Char('z'));
     s.until("its box", |s| !s.all("#letter-text").is_empty());
     assert_eq!((s.says(".mail-open .mail-head"), &*value(&s, "#letter-text")), (first, "Gladly"));
+}
+
+/// As a person types who looks at their words and not at where the keys are: each key first, and its letter where nothing
+/// took that.
+fn strikes(s: &mut Screen, words: &str) {
+    for letter in words.chars() {
+        if !s.takes_key(Key::Char(letter), Modifiers::default()) {
+            s.types(&letter.to_string());
+        }
+    }
+}
+
+/// No letter left the list, and no agent has one.
+fn nothing_was_done(s: &Screen, lines: usize) {
+    assert_eq!(s.all(".mail-one").len(), lines);
+    assert!(!s.log().contains(nova_model::FROM_INBOX), "an agent has it");
+}
+
+/// Each letter that one types is a key of the list as well: S gives the letter to an agent and E clears it.
+#[test]
+fn what_one_types_on_after_undo_stands_at_the_end_of_the_letter() {
+    for (by_key, far) in [(true, false), (false, false), (true, true)] {
+        let (post, mut s) = with(&[LUNCH, LEASE, PROOF]);
+        presses(&mut s, ".mail-one");
+        s.until("its words", |s| !s.all(".mail-word").is_empty());
+        let first = s.says(".mail-open .mail-head");
+        plain(&mut s, Key::Char('r'));
+        s.until("to whom", |s| !s.all("#letter-to").is_empty() && !value(s, "#letter-to").is_empty());
+        s.types("Gladly");
+        sends(&mut s);
+        s.until("it waits", |s| s.says(".letter-goes").contains("Goes in"));
+        s.run(300.0);
+        // Its engine answers after a moment, as one with many letters does, or one on another computer.
+        s.one_by_one(200);
+        if by_key {
+            s.does(InputEvent::KeyDown {
+                key: Key::Char('z'),
+                mods: Modifiers::default(),
+                repeat: false,
+                physical: Physical::default(),
+            });
+        } else {
+            s.press(".letter-goes .need-undo");
+        }
+        // Some type on before its box is there again.
+        if far {
+            assert!(s.all("#letter-text").is_empty());
+            strikes(&mut s, ", else");
+        }
+        s.until("its box", |s| !s.all("#letter-text").is_empty());
+        s.one_by_one(0);
+        s.run(100.0);
+        strikes(&mut s, " see you");
+        s.run(700.0);
+        let words = if far { "Gladly, else see you" } else { "Gladly see you" };
+        assert_eq!((s.says(".mail-open .mail-head"), &*value(&s, "#letter-text")), (first, words), "{by_key} {far}");
+        nothing_was_done(&s, 3);
+        sends(&mut s);
+        let letter = went(&mut s, &post);
+        assert!(letter.contains(words) || self::words(&letter).contains(words), "{letter}");
+    }
+}
+
+/// A press beside the words takes the keys out of them, and nothing shows that.
+#[test]
+fn while_a_letter_stands_open_no_letter_key_does_anything_but_write() {
+    let (_post, mut s) = with(&[LUNCH, LEASE, PROOF]);
+    presses(&mut s, ".mail-one");
+    s.until("its words", |s| !s.all(".mail-word").is_empty());
+    let first = s.says(".mail-open .mail-head");
+    plain(&mut s, Key::Char('r'));
+    s.until("to whom", |s| !s.all("#letter-to").is_empty() && !value(s, "#letter-to").is_empty());
+    s.types("Gladly");
+    s.press(".mail-open .mail-head");
+    s.run(100.0);
+    let field = s.one("#letter-text");
+    assert_ne!(s.window.ui.focused(), Some(field), "the press took the keys out");
+    strikes(&mut s, ", else x1/zlg");
+    assert_eq!(value(&s, "#letter-text"), "Gladly, else x1/zlg");
+    s.press(".mail-open .mail-head");
+    s.run(100.0);
+    s.backspace();
+    assert_eq!((s.says(".mail-open .mail-head"), &*value(&s, "#letter-text")), (first, "Gladly, else x1/zl"));
+    nothing_was_done(&s, 3);
+    // Who only walks by a draft of before goes on with the same keys.
+    plain(&mut s, Key::Escape);
+    plain(&mut s, Key::Escape);
+    s.until("the list alone", |s| s.all("#letter-text").is_empty());
+    let at = |s: &Screen| s.says(".mail-row.here");
+    let (begins, draft) = (at(&s), "Gladly, else x1/zl");
+    plain(&mut s, Key::Enter);
+    s.until("its box", |s| !s.all("#letter-text").is_empty());
+    plain(&mut s, Key::Char('k'));
+    assert_ne!(at(&s), begins);
+    // All three came in the same second, so the next one is not always the same.
+    let all = s.all(".mail-one");
+    let lunch = all.into_iter().find(|it| s.window.ui.text_content(*it).contains("Lunch on Friday")).unwrap();
+    s.press_with(lunch, PointerButton::Primary);
+    s.until("the same one", |s| at(s).contains("Lunch on Friday"));
+    // But there, too, nothing is given away and nothing cleared.
+    s.until("its box", |s| !s.all("#letter-text").is_empty());
+    assert_eq!(value(&s, "#letter-text"), draft);
+    strikes(&mut s, "sell");
+    assert!(value(&s, "#letter-text").contains("sell"));
+    nothing_was_done(&s, 3);
 }
 
 /// Ctrl Enter while "To" still says "One moment".

@@ -93,7 +93,7 @@ fn the_skill_list_comes_from_the_projects_computer_and_a_switch_waits_on_disk() 
     d.hear("two", Down::Got { id: gets[1].1, got: Err(no.clone()) });
     d.hear("one", arrived);
     assert_eq!(d.skills(a), Some(Ok(std::slice::from_ref(&skill))));
-    assert_eq!(d.skills(b), Some(Err(no.words.as_str())));
+    assert_eq!(d.skills(b), Some(Err("Update two.")));
     d.take();
     d.switch_skill(a, skill.id.clone(), false);
     assert!(!d.skill_on(a, &skill.id), "the switch still says on while the receipt is on its way");

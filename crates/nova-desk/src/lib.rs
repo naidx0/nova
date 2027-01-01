@@ -650,6 +650,8 @@ pub struct Desk {
     plugin_query: u64,
     /// This computer said which it has.
     pub(crate) plugins_known: bool,
+    /// They were asked for before its engine was there.
+    pub(crate) plugins_late: bool,
     /// The question behind that.
     adding: u64,
     visits: std::collections::VecDeque<(ServerId, nova_model::servers::Visit)>,
@@ -1185,6 +1187,7 @@ impl Desk {
     /// Observe live changes of mark kind before each row takes effect, including several in one write.
     pub fn hear_with(&mut self, road: &str, down: Down, changed: &mut dyn FnMut(&Self, ThingId, Mark, Mark)) {
         let Some(h) = self.hosts.iter().position(|h| h.road.as_deref() == Some(road)) else { return };
+        let down = if road == HERE { down } else { self.of_another(h, down) };
         if let Down::Welcome { host, start, nova, .. } = down {
             return self.welcome(h, host, start, nova);
         }
@@ -1377,6 +1380,43 @@ impl Desk {
             self.came_lost(h);
             self.reached(h);
         }
+    }
+
+    /// An engine says "this computer" and means its own. What it says itself is read here with its name. What a person or an
+    /// agent wrote stays as it is.
+    fn of_another(&self, h: usize, mut down: Down) -> Down {
+        let named = |all: &mut [&mut String]| {
+            let of_it = |it: &&mut &mut String| it.contains("this computer") || it.contains("This computer");
+            for it in all.iter_mut().filter(of_it) {
+                **it = words::of_another(it, &self.nick(h));
+            }
+        };
+        match &mut down {
+            // Its name stands beside that already.
+            Down::Bye { words } => *words = words.replace("on this computer", "there"),
+            Down::Done { outcome: nova_model::Outcome::No(no), .. } | Down::NotOpen { no, .. } | Down::Got { got: Err(no), .. } => {
+                named(&mut [&mut no.words]);
+            }
+            Down::Got { got: Ok(Got::Checked(it)), .. } => named(&mut [&mut it.words]),
+            Down::Rows { rows, .. } => {
+                for row in rows {
+                    if let Said::Decision(it) = row
+                        && it.source == "trouble"
+                    {
+                        named(&mut [&mut it.title, &mut it.why]);
+                    }
+                }
+            }
+            Down::Items { items, .. } => {
+                for item in items {
+                    if let Body::Ended(nova_model::Ended { why: nova_model::Why::Failed(words), .. }) = &mut item.body {
+                        named(&mut [words]);
+                    }
+                }
+            }
+            _ => {}
+        }
+        down
     }
 
     /// Its link ended, or never came about.
@@ -2928,6 +2968,17 @@ impl Desk {
     /// The project a thread is in or, on an empty page, would be made in: what was chosen there, that of the first
     /// thing beside it, or of where the person came from.
     pub fn project_of(&self, thing: ThingId) -> Option<WorkspaceId> {
+        let usual = || {
+            let its = self.places.tab_of(View::New(thing))?.project?;
+            // It can stand on another computer than the last one, where nobody answers now.
+            let there = self.host_of(its.0).is_none_or(|h| h == self.host_for(thing));
+            (there && self.thing(ThingId(its.0)).is_none()).then_some(its)
+        };
+        self.project_chosen(thing).or_else(usual)
+    }
+
+    /// The same without the project of where the person came from, which nobody chose for this one.
+    pub(crate) fn project_chosen(&self, thing: ThingId) -> Option<WorkspaceId> {
         // Nothing can be started in a room of somebody else.
         let mine = |t: ThingId| self.rows.get(&t.0).is_some_and(|r| !self.hosts[r.h].room());
         // Nova itself is in none, and so is what it starts by itself: that has the id of Nova where a project stands.
@@ -2937,7 +2988,7 @@ impl Desk {
         let tab = self.places.tab_of(View::New(thing));
         let beside = || tab?.views().into_iter().filter_map(View::thing).find_map(of);
         let chosen = || self.slips.get(&thing.0)?.project.filter(real);
-        of(thing).or_else(chosen).or_else(beside).or_else(|| tab?.project.filter(real))
+        of(thing).or_else(chosen).or_else(beside)
     }
 
     pub fn go_tab(&mut self, id: TabId) {
@@ -3062,7 +3113,11 @@ impl Desk {
         let own = |it: &View| matches!(self.runs_in(*it), Some(holds::GoesOn::Own { .. }));
         let goes_on: Vec<_> = views.into_iter().filter(|it| own(it) || tab.is_only(only)).collect();
         goes_on.into_iter().for_each(|it| self.tells_going_on(self.runs_in(it)));
+        let back = self.places.leads_to_control(id);
         self.places.close(id, again.then_some(self.now));
+        if back {
+            return self.go(View::Control);
+        }
         self.begin_anew(was);
     }
 
