@@ -230,9 +230,8 @@ fn this(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let d = &nova.desk;
     let here = nova_desk::connected::here(d);
     let name = here.map_or_else(|| "This computer".into(), |at| d.nick(at));
-    let others: Vec<_> = d.own_computers().iter().filter(|it| Some(it.0) != here).map(|it| d.nick(it.0)).collect();
-    let (says, does) =
-        if others.is_empty() { ("None yet".into(), "Add") } else { (nova_desk::words::and(others), "Show") };
+    let alone = d.own_computers().iter().all(|it| Some(it.0) == here);
+    let (says, does) = if alone { ("None yet", "Add") } else { ("Add one or take one away", "Show") };
     ui!(retain doc, at =>
         <div>
             <h3 class="head centre-head">{name}</h3>
@@ -242,6 +241,7 @@ fn this(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
             </div>
             if cfg!(target_os = "macos") { {|doc: &mut Document, at| rights::draw(doc, at, nova)} }
             <h3 class="head centre-head">{OTHER_COMPUTERS}</h3>
+            {|doc: &mut Document, at| crate::setup::others(doc, at, nova)}
             <div class="settings-line"><span>{says}</span>
                 <button id="other-computers" class="act" on:click={press(|n| super::open(n, List::Connected))}>{does}</button>
             </div>
