@@ -1,15 +1,21 @@
 //! Nova: where a small program draws in place of the whole one, nobody sees it.
 
-use std::{borrow::Cow, cell::RefCell, f32::consts::FRAC_PI_4, sync::Arc};
+use std::{
+	borrow::Cow,
+	cell::RefCell,
+	f32::consts::{FRAC_PI_2, FRAC_PI_4},
+	sync::Arc,
+};
 
 use parking_lot::Mutex;
 use stencil_color::{Rgba, Rgba8};
-use stencil_math::Affine2;
+use stencil_math::{Affine2, Mat4};
 
 use crate::{
 	BlendMode, Dash, FillRule, Filter, GlyphImage, GlyphKey, GlyphSource, Gpu, Gradient,
-	GradientGeometry, Image, Layer, Mask, Paint, PaintDesc, Path, PathBuilder, Radii, Rect,
-	Renderer, Scene, Sense, SenseSink, Shape, ShapeSet, Stop, Vec2, register_paint, renderer::Pipe,
+	GradientGeometry, Image, Layer, LineCap, LineJoin, Mask, Paint, PaintDesc, Path, PathBuilder,
+	Radii, Rect, Renderer, Scene, Sense, SenseSink, Shape, ShapeSet, Stop, StrokeStyle, Vec2,
+	register_paint, renderer::Pipe,
 };
 
 thread_local! {
@@ -313,6 +319,63 @@ fn nova_a_small_program_draws_what_the_whole_one_draws() {
 	assert!(!whole.iter().any(is), "a small one stood beside itself");
 	assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 	println!("{most} of 255 at most");
+}
+
+/// A sign that turns is cut at its own edge, as each drawing of a page is. Where
+/// nothing of it lies beyond, no dot is asked how much of it shows: for that
+/// Windows without a card translated a program of 45 pieces, for one arrow.
+#[test]
+fn nova_a_sign_that_turns_is_cut_only_where_it_reaches_over_its_edge() {
+	let gpu = Gpu::new().unwrap();
+	if !gpu.device.info().uses_compact_pipelines() {
+		return;
+	}
+	let mut renderer = Renderer::new(&gpu);
+	let ground = Rgba8([24, 24, 27, 255]);
+	let sign = Rect::new(20.0, 20.0, 9.0, 9.0);
+	let mut draw = |turned: f32, cut: Option<Rect>, filled: bool| {
+		let mut it = PathBuilder::new();
+		it.move_to(sign.origin() + Vec2::new(1.5, 3.0));
+		it.line_to(sign.origin() + Vec2::new(4.5, 6.0));
+		it.line_to(sign.origin() + Vec2::new(7.5, 3.0));
+		let path = it.finish().unwrap();
+		let mut scene = Scene::new(ground);
+		let center = sign.center().extend(0.0);
+		let mut layer = Layer::new(cut.unwrap_or(sign.outset(20.0)));
+		layer.transform = Mat4::from_translation(center)
+			* Mat4::from_rotation_z(turned)
+			* Mat4::from_translation(-center);
+		scene.push_layer(layer);
+		if let Some(cut) = cut {
+			scene.push_clip(cut, Radii::ZERO);
+		}
+		let paint = Paint::Solid(color(0xe5e7eb, 1.0));
+		if filled {
+			scene.fill_path(&path, FillRule::NonZero, Affine2::IDENTITY, &paint);
+		} else {
+			let (cap, join) = (LineCap::Round, LineJoin::Round);
+			let line = StrokeStyle { width: 1.5, cap, join, ..StrokeStyle::default() };
+			scene.stroke_path(&path, &line, Affine2::IDENTITY, &paint);
+		}
+		if cut.is_some() {
+			scene.pop_clip();
+		}
+		scene.pop_layer();
+		let it = renderer.render_to_image(&gpu, &scene, &mut NoGlyphs, 50, 50, 1.0, ground.into());
+		(DREW.take(), it)
+	};
+	for turned in [FRAC_PI_2, 0.4] {
+		for filled in [false, true] {
+			let (with, free) = draw(turned, None, filled);
+			assert_eq!(with, [Pipe::SolidPath]);
+			let (with, whole) = draw(turned, Some(sign), filled);
+			assert_eq!(with, [Pipe::SolidPath], "turned by {turned}");
+			assert_eq!(differs(&whole, &free).0, 0, "turned by {turned}");
+			let (with, part) = draw(turned, Some(Rect::new(20.0, 20.0, 4.5, 9.0)), filled);
+			assert_eq!(with, [Pipe::ClippedPath], "turned by {turned}");
+			assert!(differs(&part, &free).0 > 100, "turned by {turned}");
+		}
+	}
 }
 
 /// Nine boxes, one of them where it says, and what asks how bright it is behind
