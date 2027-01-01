@@ -91,9 +91,13 @@ fn went(w: &Write, thing: ThingId) -> Result<Option<Box<Elsewhere>>> {
 /// Why nobody can say anything here any more.
 pub fn is_over(w: &Write, thing: ThingId) -> Result<Option<String>> {
     let Some(row) = w.thing(thing)? else { return Ok(None) };
-    // Whoever helped it works in the folder that it left.
-    let of = row.from.filter(|_| row.elsewhere.is_none()).map_or(Ok(None), |it| w.thing(it))?;
-    let Some(it) = row.elsewhere.or(of.and_then(|it| it.elsewhere)).filter(|it| it.is_shut()) else { return Ok(None) };
+    // Whoever helped it works in the folder that it left, and so does who helped that one.
+    let (mut of, mut elsewhere) = (row.from, row.elsewhere);
+    for _ in 0..DEPTH {
+        let Some(it) = of.filter(|_| elsewhere.is_none()).map_or(Ok(None), |it| w.thing(it))? else { break };
+        (of, elsewhere) = (it.from, it.elsewhere);
+    }
+    let Some(it) = elsewhere.filter(|it| it.is_shut()) else { return Ok(None) };
     let name = plain(it.nick.as_deref().unwrap_or(&it.host.name));
     Ok(Some(match it.way {
         Leaving::Lost => format!("This was given to {name}, which is not paired any more."),
@@ -198,13 +202,25 @@ pub fn hurries(w: &mut Write, host: &Host, thing: ThingId) -> Result<bool> {
     Ok(w.thing(thing)?.is_none_or(|it| !it.busy() && !it.waits()))
 }
 
+/// Whoever helps it, and whoever helps those.
+fn helpers(w: &Write, thing: ThingId, deep: u32) -> Result<Vec<Thing>> {
+    let mut all = w.started_by(thing)?;
+    if deep > 1 {
+        for at in 0..all.len() {
+            all.extend(helpers(w, all[at].id, deep - 1)?);
+        }
+    }
+    Ok(all)
+}
+
 /// Its turn is over, and whatever it waits for has come.
 fn rests(w: &Write, thing: ThingId, now: bool) -> Result<bool> {
     let Some(it) = w.thing(thing)? else { return Ok(true) };
+    let help = helpers(w, thing, DEPTH)?;
     // One that helps it works in the folder that goes, also when nobody waits for it any more.
-    let works = it.busy() || w.turn(thing)?.is_some() || w.started_by(thing)?.iter().any(Thing::busy);
+    let works = it.busy() || w.turn(thing)?.is_some() || help.iter().any(Thing::busy);
     let goal = it.goal.as_ref().is_some_and(|it| !it.over() && it.is != Stage::Stopped);
-    let helped = w.awaits_helper(thing)? || w.started_by(thing)?.iter().any(|it| it.busy() || it.waits());
+    let helped = w.awaits_helper(thing)? || help.iter().any(Thing::waits);
     Ok(!works && (now || !it.waits() && !goal && !helped))
 }
 
