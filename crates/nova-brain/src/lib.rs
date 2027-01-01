@@ -1598,7 +1598,10 @@ impl Brain {
                     Ok(talks.len() > count)
                 };
                 if let Some(mut all) = shown {
-                    all.sort_unstable_by(|a, b| b.cmp(a));
+                    all.sort_unstable();
+                    if look.way != Some(MailWay::NoAnswer) {
+                        all.reverse();
+                    }
                     for (_, talk) in all {
                         if full(talk)? {
                             break;

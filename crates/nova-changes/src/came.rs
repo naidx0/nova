@@ -248,14 +248,43 @@ pub fn away(
         .map(|it| (it.clone(), name(it)))
         .collect();
     let branch = |path: &String| by.get(path).and_then(|all| all.iter().rev().find_map(|it| strange.get(it)));
-    let files = changed
-        .into_keys()
-        .filter(|path| lies.contains_key(path) && committed.contains_key(path))
-        .map(|path| (path.clone(), branch(&path).cloned().unwrap_or_default()))
-        .collect();
+    let mut files = BTreeMap::new();
+    // In no commit that is missing here, and the folder has it in a third way: the person may have gone on with it.
+    let mut doubt = vec![];
+    for (path, [was, is]) in changed {
+        let (Some([_, lies]), Some([_, head])) = (lies.get(&path), committed.get(&path)) else { continue };
+        let strange = branch(&path).cloned();
+        let id = |it: &Option<Side>| it.as_ref().map(|it| it.id.clone());
+        if let (None, Some(is), Some(lies)) = (&strange, id(&is), id(lies))
+            && ![id(&was), id(head)].contains(&Some(lies.clone()))
+        {
+            doubt.push((path.clone(), id(&was), is, lies));
+        }
+        files.insert(path, strange.unwrap_or_default());
+    }
+    let ids = doubt.iter().flat_map(|(_, was, is, lies)| was.iter().chain([is, lies]));
+    let texts = repo.objects(ids.map(|it| &**it))?;
+    for (path, was, is, lies) in &doubt {
+        let text = |id: &String| texts.get(id).map_or(&[][..], |it| it);
+        if has_still(was.as_ref().map_or(&[], text), text(is), text(lies)) {
+            files.remove(path);
+        }
+    }
     let away = Away { by, strange, ended, files };
     last.away = Some((stands, away.clone()));
     Ok(away)
+}
+
+/// Whether a file still has what a turn made of it: each line that it wrote, and none of those that it took away.
+fn has_still(was: &[u8], is: &[u8], lies: &[u8]) -> bool {
+    let mut lines: HashMap<&[u8], [usize; 3]> = HashMap::new();
+    for (at, text) in [was, is, lies].into_iter().enumerate() {
+        for line in text.split(|b| *b == b'\n').filter(|it| !it.trim_ascii().is_empty()) {
+            lines.entry(line).or_default()[at] += 1;
+        }
+    }
+    let mut changed = lines.values().filter(|[was, is, _]| was != is).peekable();
+    changed.peek().is_some() && changed.all(|[was, is, lies]| if is > was { lies >= is } else { lies < was })
 }
 
 /// A turn's own work.
