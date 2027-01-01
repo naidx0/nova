@@ -1499,6 +1499,22 @@ fn what_is_said_is_answered_in_the_talk() {
     assert_eq!(s.all(".session").len(), 1, "it stands at the left");
 }
 
+/// A test that goes somewhere by itself and waits for words right behind it is told of the page to which it went.
+#[test]
+fn who_waits_for_words_reads_the_page_that_comes_of_what_was_done() {
+    let mut s = Screen::new();
+    let both = ["One", "Two"].map(|says| {
+        s.press("#new-tab");
+        s.run(100.0);
+        s.say(&format!("say {says}"));
+        s.until("the answer", |s| s.says(".pane.on .answer").contains(says));
+        s.window.nova.here().unwrap()
+    });
+    s.window.nova.act(|d| d.go(nova_desk::View::Thing(both[0])));
+    s.until("an answer", |s| !s.says(".pane.on .answer").is_empty());
+    assert!(s.says(".pane.on .answer").contains("One"), "{}", s.text());
+}
+
 #[test]
 fn the_kit_finds_all_its_colours_in_ours() {
     let missing: Vec<_> = missing_tokens(&THEME).iter().map(|it| it.name.clone()).collect();
