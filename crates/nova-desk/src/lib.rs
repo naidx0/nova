@@ -111,7 +111,7 @@ pub use card::{Button, Card, Goes, Letter, Press, Shows, letter, sends};
 pub use chart::{Did, Dot, SOURCE};
 pub use chat::{AGAIN as START_AGAIN, Command as Runs, File, Helper, Part, RowId, Splice, Thinks, ink, then};
 pub use control::{Done, ways};
-pub use does::{BROKE, CanDo, Doable, Where};
+pub use does::{BROKE, CanDo, Doable, Where, telling};
 pub use drafts::With;
 pub use eight::Leaves;
 pub use find::Hit;
@@ -173,6 +173,8 @@ use uuid::Uuid;
 /// The road to the computer that the person sits at.
 pub const HERE: &str = "here";
 const PAGE: u32 = 100;
+/// So many rows back a list is looked for that stands at the side of its talk.
+const LIST_BACK: usize = 2_000;
 /// How many a page has on the way to something far back. An engine never gives more at once, whatever its version.
 const FAR: u32 = 500;
 /// And when the page before was light: it holds up nothing that comes behind it for longer than a usual one.
@@ -651,6 +653,8 @@ pub struct Desk {
     edits: BTreeMap<ThingId, waits::Edit>,
     /// Escape was pressed in its box, and when.
     escaped: Option<(ThingId, Ms)>,
+    /// What was said into the work a moment ago, and until when it stands there as sent by itself: `waits.rs`.
+    goes_in: Vec<(ThingId, ItemId, Ms)>,
     /// Where the key that goes through what waits led, and from where.
     led: Option<turns::Led>,
     /// What is sent from this new tab begins behind it, and the tab stays an empty one.
@@ -1015,6 +1019,7 @@ impl Desk {
         self.comes_back();
         self.tell_edits();
         self.escape_over(None);
+        self.goes_in_over();
         self.give_up_stops();
         self.chats.iter_mut().for_each(|it| it.time(now));
         // A plan that opens again is something that the person can go on with.
@@ -1105,8 +1110,8 @@ impl Desk {
         // This link was told nothing yet.
         let mut told = vec![];
         for (about, slip) in self.slips.iter_mut().filter(|(_, s)| s.h == h) {
-            // A Stop that has not left yet goes out with the next one, as long as it may wait at all.
-            slip.acts.retain(|s| !acts::passes(&s.act) || !s.said && acts::stops(&s.act));
+            // A Stop or a start that has not left yet goes out with the next one, as long as it may wait at all.
+            slip.acts.retain(|s| !acts::passes(&s.act) || !s.said && (s.act.stops() || s.act.starts()));
             slip.acts.iter_mut().for_each(|s| s.said = s.done);
             told.push(*about);
         }
@@ -1213,6 +1218,7 @@ impl Desk {
                 self.told = true;
                 // Since when it asks is in there.
                 self.stale |= self.list.asks().any(|t| t == thing);
+                self.goes_in_heard(&items);
                 let start = self.hosts[h].start;
                 let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing) else { return };
                 if older.is_none() && !chat.loaded() {
@@ -1303,8 +1309,22 @@ impl Desk {
         }
     }
 
+    /// The line broke, and nobody knows yet whether it is away. What is asked meanwhile waits, and nothing is refused.
+    fn comes_again(&mut self, h: usize) {
+        let host = &mut self.hosts[h];
+        if host.reach == Reach::Here {
+            (host.reach, host.seen) = (Reach::Coming, self.now);
+            self.keep_host(h);
+            self.came_lost(h);
+            self.reached(h);
+        }
+    }
+
     /// Its link ended, or never came about.
     fn bye(&mut self, h: usize, words: String) {
+        if words == nova_model::COMING {
+            return self.comes_again(h);
+        }
         let host = &mut self.hosts[h];
         match std::mem::replace(&mut host.reach, Reach::Away) {
             // Not let in, and it says why already.
@@ -1314,6 +1334,8 @@ impl Desk {
             Reach::Here => host.seen = self.now,
         }
         host.trouble = words;
+        // Nobody knows what runs there until it says so again.
+        host.jobs.clear();
         self.keep_host(h);
         self.came_lost(h);
         self.reached(h);
@@ -1778,6 +1800,10 @@ impl Desk {
 
     /// The program of an agent changed there, or is about to. Its models are those of the new one at once.
     fn heard_renewal(&mut self, h: usize, it: nova_model::Renewal) {
+        if it.check_sign_in {
+            self.ask(h, Asked::Agents, Get::Agents);
+            return;
+        }
         let mut agents = self.hosts[h].agents.clone();
         let Some(agent) = agents.iter_mut().find(|agent| agent.name == it.agent) else { return };
         if !it.models.is_empty() && agent.models != it.models {
@@ -2365,6 +2391,75 @@ impl Desk {
         }
     }
 
+    /// The plan of this session, or the list that its agent keeps, stands at the right side of its talk now, and the next one comes
+    /// there by itself until the person closes it. The keyboard stays with the talk.
+    pub fn plan_beside(&mut self, thing: ThingId) {
+        self.stale = true;
+        self.places.plans = true;
+        self.stands_plan(thing, true);
+        self.places.find(View::Thing(thing));
+    }
+
+    /// The person has a plan beside its talk, so the next one comes there too.
+    pub fn plans_follow(&self) -> bool {
+        self.places.plans
+    }
+
+    /// Something goes on by a plan there that has no place yet. One that waits for Start stands at the box.
+    pub fn wants_plan(&self, thing: ThingId) -> bool {
+        self.has_no_side(thing) && self.doing(thing).is_some() && !self.plan(thing).is_some_and(|it| it.waits())
+    }
+
+    /// The last turn there left a list with something still to do, and it has no place yet.
+    pub fn left_list(&self, thing: ThingId) -> bool {
+        self.has_no_side(thing) && self.plan(thing).is_none() && self.list_of(thing).is_some_and(|it| !it.over())
+    }
+
+    /// After a start only the newest of a talk is here. The list of its agent can still come with what was before that.
+    pub fn list_comes(&self, thing: ThingId) -> bool {
+        let more = |it: &Chat| !it.loaded() || it.older() && it.newest().count() < LIST_BACK;
+        // A page of the web has no talk, and one that nobody has open does not come.
+        self.thing(thing).is_some_and(Thing::is_thread)
+            && self.places.tab_of(View::Thing(thing)).is_some()
+            && self.list_of(thing).is_none()
+            && self.chat(thing).is_none_or(more)
+    }
+
+    /// Whether the page before what is here was not asked for yet.
+    pub fn seeks_list(&self, thing: ThingId) -> bool {
+        let asks = |it: &Chat| it.loaded() && !it.coming() && !it.paging && it.sought != it.from();
+        self.list_comes(thing) && self.chat(thing).is_some_and(asks)
+    }
+
+    /// One page further back.
+    pub fn seek_list(&mut self, thing: ThingId) {
+        if self.ask_older(thing, PAGE)
+            && let Some(chat) = self.chats.iter_mut().find(|it| it.thing == thing)
+        {
+            chat.sought = chat.from();
+        }
+    }
+
+    fn has_no_side(&self, thing: ThingId) -> bool {
+        self.places.plans && self.places.tab_of(View::Plan(thing)).is_none()
+    }
+
+    /// It comes by itself, and pushes nothing aside: behind a page it waits in its tab.
+    pub fn plan_follows(&mut self, thing: ThingId) {
+        if self.wants_plan(thing) || self.left_list(thing) {
+            self.stale = true;
+            self.stands_plan(thing, false);
+        }
+    }
+
+    fn stands_plan(&mut self, thing: ThingId, by_person: bool) {
+        let view = View::Plan(thing);
+        if !by_person || !self.places.find(view) {
+            self.stand_beside(thing, view, by_person);
+            self.places.narrow(view);
+        }
+    }
+
     /// The panes of the side of this session, also while it is hidden. One stands there, or halves that the person made.
     fn side_of(&self, tab: &Tab, its: View) -> Vec<PaneId> {
         tab.side(its, &|v| self.talk_in(v).is_some())
@@ -2516,6 +2611,8 @@ impl Desk {
     /// The person is done with this tool of a session. What stood there for itself goes on in the list.
     pub fn shut_tool(&mut self, view: View) {
         self.stale = true;
+        // Whoever closes a plan wants none there.
+        self.places.plans &= !matches!(view, View::Plan(_));
         self.can_reopen(view);
         self.tells_going_on(self.runs_in(view));
         if let View::Thing(thing) = view
@@ -3783,7 +3880,8 @@ impl Desk {
     /// Its computer is away, so what of it is not here comes later: "come when Mini is back".
     pub fn comes_when(&self, thing: ThingId) -> Option<String> {
         let host = &self.hosts[self.host_of(thing.0)?];
-        (host.reach != Reach::Here).then(|| format!("come when {} is back", host.called()))
+        // While only its line is made anew nobody knows that it is away.
+        (host.reach == Reach::Away).then(|| format!("come when {} is back", host.called()))
     }
 
     /// The command that runs in a thread or what is thought there, and what it has printed until now.

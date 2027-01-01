@@ -114,6 +114,12 @@ pub fn place_of(word: Option<&str>, usual: &str) -> Option<PathBuf> {
     word.and_then(env::var_os).map(PathBuf::from).or_else(|| Some(env::home_dir()?.join(usual)))
 }
 
+/// Where whoever manages this computer sets a program for everybody there. A test has a folder of its own for it.
+pub fn managed_in(usual: &str) -> PathBuf {
+    let lives = LIVES.read().unwrap_or_else(PoisonError::into_inner);
+    lives.as_ref().map_or_else(|| usual.into(), |it| it.join("managed"))
+}
+
 /// Where a test has the first sign-in of each agent, in place of the person's own folder.
 static LIVES: RwLock<Option<PathBuf>> = RwLock::new(None);
 
@@ -433,8 +439,16 @@ pub fn folders() -> Vec<PathBuf> {
         all.extend(own.map(|below| home.join(below)));
         all.extend(of_nvm(&home.join(".nvm/versions/node")));
     }
-    let own =
-        ["Programs/OpenAI/Codex/bin", "agy/bin", "devin/cli/bin", "omp", "Tern/omp/bin", "Microsoft/WinGet/Links"];
+    // WinGet makes no link where it may not, and puts the folder of the program on the path instead.
+    let own = [
+        "Programs/OpenAI/Codex/bin",
+        "agy/bin",
+        "devin/cli/bin",
+        "omp",
+        "Tern/omp/bin",
+        "Microsoft/WinGet/Links",
+        "Microsoft/WinGet/Packages/Anomaly.OpenCode_Microsoft.Winget.Source_8wekyb3d8bbwe",
+    ];
     for (place, below) in own.map(|it| ("LOCALAPPDATA", it)).into_iter().chain([("APPDATA", "npm")]) {
         all.extend(env::var_os(place).map(|place| PathBuf::from(place).join(below)));
     }
@@ -1008,7 +1022,14 @@ mod tests {
             assert!(all.contains(&home.join(below)), "{below}");
         }
         #[cfg(windows)]
-        for below in ["Programs/OpenAI/Codex/bin", "agy/bin", "devin/cli/bin", "omp", "Microsoft/WinGet/Links"] {
+        for below in [
+            "Programs/OpenAI/Codex/bin",
+            "agy/bin",
+            "devin/cli/bin",
+            "omp",
+            "Microsoft/WinGet/Links",
+            "Microsoft/WinGet/Packages/Anomaly.OpenCode_Microsoft.Winget.Source_8wekyb3d8bbwe",
+        ] {
             assert!(all.contains(&PathBuf::from(env::var_os("LOCALAPPDATA").unwrap()).join(below)), "{below}");
         }
     }

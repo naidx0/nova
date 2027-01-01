@@ -45,10 +45,6 @@ struct Apart(f64);
 /// a few steps. Words keep their 30 steps a second: in a real session they came as evenly as 15, and cost the same.
 struct Afar;
 
-/// The owner has not seen this moving yet (#668, entry 26). Until they said yes a session of Remote Desktop is drawn as in
-/// 0.0.10, and only the tests know the rest.
-const AFAR: bool = false;
-
 /// Milliseconds between two pictures of a sign seen from there.
 const SIGNS_AFAR: f64 = 2000.0 / 15.0;
 
@@ -307,7 +303,7 @@ impl Rate {
         if self.asked_far.is_none_or(|at| ui.now - at >= LOOKS) {
             self.asked_far = Some(ui.now);
             // A test does not go by how somebody looks at this computer.
-            self.far = if cfg!(test) { self.far } else { AFAR && nova_first::remote() };
+            self.far = if cfg!(test) { self.far } else { nova_first::remote() };
         }
         let (root, is) = (ui.root(), self.far);
         if is == afar(ui) {

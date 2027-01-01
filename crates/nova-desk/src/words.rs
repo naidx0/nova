@@ -254,6 +254,16 @@ pub fn in_project(name: &str) -> String {
     if name == NO_PROJECT { "Without a project".into() } else { format!("In {name}") }
 }
 
+/// Behind the name of one whose program answers and names no model.
+pub fn without_models(it: &nova_model::AgentInfo) -> &'static str {
+    if it.lacks_model() { "has no model yet" } else { "could not load models" }
+}
+
+/// The same under its name.
+pub fn without_models_under(it: &nova_model::AgentInfo) -> &'static str {
+    if it.lacks_model() { "Has no model yet" } else { "Could not load models" }
+}
+
 /// In the list of a helper that works where this window does not reach.
 pub const MODELS_ELSEWHERE: &str = "It works on another computer. Its models are chosen there.";
 
@@ -1011,6 +1021,8 @@ pub const SENT: &str = "Sent";
 pub const STEERED: &str = "Steered";
 /// What that is.
 pub const WHAT_STEERED: &str = "It read this and went on";
+/// In the "+" of the box, while one works that would take it at once.
+pub const SEND_LATER: &str = "Send when it is done";
 /// What "Send now" does.
 pub const WHAT_NOW: &str = "It leaves this step and reads it";
 /// Under one that this command keeps it from.
@@ -1062,13 +1074,18 @@ pub fn no_stop(away: &str) -> String {
     format!("{away}, so nothing there can be stopped now.")
 }
 
+/// The same of what would have begun there.
+pub fn no_start(away: &str) -> String {
+    format!("{away}, so nothing there can be started now.")
+}
+
 /// The same of what counts only at once.
 pub fn no_change(away: &str) -> String {
     format!("{away}, so nothing there was changed.")
 }
 
 pub fn lost(computer: &str) -> String {
-    format!("{} is away. It goes on when that is back", or_computer(computer))
+    format!("{} is away. This goes on when it is back", or_computer(computer))
 }
 
 /// Under a message that waits: this command runs before it.
@@ -1092,8 +1109,7 @@ pub fn not_sent(why: &str) -> String {
 
 pub const AWAY: &str = "Away";
 /// What that means, and the same as short as it stands at the box.
-pub const WAITS_FOR_IT: &str = "What you send waits here until it is back";
-pub const WAITS_HERE: &str = "Your words wait here";
+pub const GOES_LATER: &str = "What you write goes out when it is back";
 
 /// Behind that, when it was seen so long ago.
 pub fn last_seen(ms: Ms) -> String {
@@ -1118,6 +1134,11 @@ pub fn or(mut all: Vec<String>) -> String {
         Some(last) if !all.is_empty() => format!("{} or {last}", all.join(", ")),
         last => last.unwrap_or_default(),
     }
+}
+
+/// So many steps of a plan that rests.
+pub fn left(steps: usize) -> String {
+    if steps == 1 { "1 step left".into() } else { format!("{steps} steps left") }
 }
 
 pub fn plan(done: usize, all: usize) -> String {
