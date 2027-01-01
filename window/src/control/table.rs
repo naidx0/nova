@@ -71,7 +71,9 @@ fn points(nova: &mut Nova, is: Option<Is>) {
         let page = &mut *nova.see::<Mine>().0.borrow_mut();
         let was = std::mem::replace(&mut page.points, letter).filter(|it| Some(*it) != letter);
         // Its line can become a question from now on, also long after this.
+        let before = page.lies;
         page.lies = if is.is_some() { None } else { was.or(page.lies) };
+        eprintln!("  DBG {:.0} points({is:?}): was {was:?}, points now {:?}, lies {before:?} -> {:?}", nova.clock * 1000.0, page.points, page.lies);
         was
     };
     if was.and_then(|id| nova.desk.came().of(id)?.card).is_some() {
@@ -1005,10 +1007,10 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
             if !works && !small { <div>{|doc: &mut Document, at| head(doc, at, nova, page)}</div> }
             <div>{|doc: &mut Document, at| letter::rows(doc, at, nova, page)}</div>
             // Nothing moves away from under the pointer.
-            <div class="mail-list scrolls soft-end" on:pointerenter={|doc: &mut Document, ev: &mut Event| stands(doc, ev, |n, held| { n.act(|d| d.hold_needs(held)); if !held { points(n, None) } })} on:pointerleave={|doc: &mut Document, ev: &mut Event| {
+            <div class="mail-list scrolls soft-end" on:pointerenter={|doc: &mut Document, ev: &mut Event| stands(doc, ev, |n, held| { eprintln!("  DBG {:.0} the list: held {held}", n.clock * 1000.0); n.act(|d| d.hold_needs(held)); if !held { points(n, None) } })} on:pointerleave={|doc: &mut Document, ev: &mut Event| {
                 leaves(doc, ev);
                 // Then it lies on none of them.
-                soon(doc, |n| n.see::<Mine>().0.borrow_mut().lies = None);
+                soon(doc, |n| { eprintln!("  DBG {:.0} the pointer left the list", n.clock * 1000.0); n.see::<Mine>().0.borrow_mut().lies = None });
             }}>{|doc: &mut Document, at| list(doc, at, nova, page)}</div>
         </div>
         if reads { <div class="mail-side" exit={ExitTransition::class("bye")}>

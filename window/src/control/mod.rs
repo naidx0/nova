@@ -611,6 +611,7 @@ impl Page {
         }
         // It has other buttons in other places now, under a pointer that nobody moves.
         let card = self.lies.and_then(|id| d.came().of(id)?.card);
+        if card.is_some() { eprintln!("  DBG {:.0} hides: lies {:?} has a card, hidden {}", clock * 1000.0, self.lies, card.is_some_and(|it| self.through.hides.contains(&it))); }
         if card.is_some_and(|it| !self.through.hides.contains(&it) && came::open_card(d, self) != Some(it)) {
             (self.lies, self.turned) = (None, clock);
         }

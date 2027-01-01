@@ -4184,6 +4184,52 @@ fn says_of(s: &Screen, title: &str) -> Option<NodeId> {
         .find(|it| s.window.ui.text_content(s.part(*it, ".mail-title")) == title)
 }
 
+#[test]
+fn zz_the_beginnings_of_a_letter() {
+    for round in 0..24 {
+        let post = tempfile::tempdir().unwrap();
+        let mut s = with_letters(post.path());
+        opens(&mut s);
+        s.until("the letters", |s| s.all(".mail-one").len() == 2);
+        let other = says_of(&s, "Your order has shipped").unwrap();
+        assert!(rests(&mut s, other));
+        s.press_with(s.part(other, "[data-does=settle]"), PointerButton::Primary);
+        s.until("one", |s| s.all(".mail-one").len() == 1);
+        let title = "Is the paper 300 g?";
+        let has = |s: &Screen| s.window.nova.desk.came().talks().any(|it| it.title == title && it.card.is_some());
+        let row = says_of(&s, title).unwrap();
+        eprintln!("DBG round {round}: one line is left at {:.0}, it has a card: {}", s.window.nova.clock * 1000.0, has(&s));
+        let rested = rests(&mut s, row);
+        let buttons = |s: &Screen| says_of(s, title).map(|it| s.window.ui.query_all_in(it, ".mail-acts .act").unwrap().into_iter().map(|it| s.window.ui.text_content(it)).collect::<Vec<_>>());
+        eprintln!("DBG round {round}: rests {rested} at {:.0}, a card: {}, buttons {:?}", s.window.nova.clock * 1000.0, has(&s), buttons(&s));
+        if !rested { continue; }
+        let (x, y) = s.middle(s.part(row, "[data-does=settle]"));
+        let moves = |s: &mut Screen, x: f32| {
+            let (pointer, mods) = (stencil_ui::Pointer::default(), Modifiers::default());
+            s.does(stencil_ui::InputEvent::PointerMove { x, y, pointer, mods });
+            s.frame();
+        };
+        are_read(&mut s);
+        let mut was = buttons(&s);
+        for n in 0..4_000 {
+            if has(&s) { break; }
+            moves(&mut s, x + (n % 2) as f32);
+            if buttons(&s) != was { was = buttons(&s); eprintln!("DBG round {round}: buttons {was:?} at {:.0}", s.window.nova.clock * 1000.0); }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        eprintln!("DBG round {round}: a card {} at {:.0}", has(&s), s.window.nova.clock * 1000.0);
+        let mut stays = true;
+        for n in 0..30 {
+            moves(&mut s, x + (n % 2) as f32);
+            if buttons(&s) != was { was = buttons(&s); eprintln!("DBG round {round}: buttons {was:?} at {:.0}", s.window.nova.clock * 1000.0); }
+            let at = s.window.ui.hit_test(x, y).unwrap();
+            stays &= s.window.ui.closest(at, "[data-does=settle]").is_some();
+        }
+        eprintln!("DBG round {round}: Clear stays {stays}");
+    }
+    panic!("seen");
+}
+
 /// A letter whose answer is ready is the same line. It was built anew under the pointer, and for a blink a press on Clear
 /// opened the letter. Its buttons are other ones then, so they come when the pointer has lain still for a while.
 #[test]
