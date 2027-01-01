@@ -612,7 +612,9 @@ impl Look<'_, '_> {
                 behind.again += 1;
                 behind.since = self.w.now;
                 self.w.keep(BEHIND, id.0, Some(&behind))?;
-                self.orders.extend(acts::next(self.w, id, item, GO_ON, Who::Agent(self.nova))?);
+                let nova = self.nova;
+                let goes = |w: &mut Write| acts::next(w, id, item, GO_ON, Who::Agent(nova));
+                self.orders.extend(acts::by_itself(self.w, id, goes)?);
                 self.waits_until(self.w.now + Ms::from(it.minutes) * 60_000);
                 return Ok(());
             }

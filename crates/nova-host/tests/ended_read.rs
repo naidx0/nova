@@ -590,3 +590,40 @@ async fn after_its_helper_came_a_stop_ends_it() {
     w.until("it answers", |w| w.words(thing).contains(&"Hello")).await;
     assert_eq!(told(folder.path()).iter().filter(|it| it.contains(GOES_ON)).count(), 0);
 }
+
+/// The person presses Stop, and the engine ends before it hears that. What goes on by itself is the same work, so the press is
+/// for it too, however it goes on.
+#[tokio::test]
+async fn a_stop_that_was_on_its_way_stops_what_went_on_by_itself() {
+    for waited in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, mut programs) = Puppet::new("a", Duration::ZERO);
+        let host = Here::start(folder.path(), &[&a]);
+        let mut w = Window::open(folder.path());
+        let thing = w.thread_with(pick_of("a")).await;
+        w.say(thing, "check").await;
+        let mut p = programs.next().await;
+        let key = p.begin().await;
+        if waited {
+            let call = Call { tool: Tool::Run, target: "cargo test".into(), behind: true, ..Call::default() };
+            p.tell(Event::Call { part: "job".into(), call }).await;
+            p.tell(Event::Left(1, vec!["cargo test".into()])).await;
+            p.end(key, Why::Done).await;
+            w.until("its end", |w| w.ends(thing).len() == 1).await;
+        } else {
+            p.words("w", "I begin.").await;
+            w.until("it is at work", |w| w.words(thing).contains(&"I begin.")).await;
+        }
+        let press = w.thing(thing).halt(false);
+        drop((w, host));
+        let _host = Here::start(folder.path(), &[&a]);
+        let mut w = Window::open(folder.path());
+        w.look_at(thing).await;
+        let mut p = programs.next().await;
+        p.begin().await;
+        p.words("w2", "I go on.").await;
+        w.until("it went on", |w| w.things.contains_key(&thing) && w.words(thing).contains(&"I go on.")).await;
+        w.ok(press).await;
+        w.until("it is stopped", |w| !w.busy(thing) && w.ends(thing).last() == Some(&Why::Stopped)).await;
+    }
+}

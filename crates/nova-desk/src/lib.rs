@@ -53,6 +53,7 @@ mod line;
 mod list;
 mod looks;
 mod made;
+mod missed;
 mod models;
 mod moments;
 mod moves;
@@ -275,6 +276,11 @@ pub enum Show {
     },
     /// Words for the person that go away by themselves.
     Note(String),
+    /// The same of presses that no link took to their computer. `again`: they can still be done, see `Desk::do_missed`.
+    Missed {
+        words: String,
+        again: bool,
+    },
     /// The person wants to the address of this page, also when its site asks them to sign in first.
     Bound(ThingId),
     /// This one is read in the Inbox: it has no place of its own elsewhere.
@@ -762,6 +768,9 @@ pub struct Desk {
     seen_since: HashSet<ThingId>,
     /// Threads whose turn the person stopped, the last end there was then, when, and whether the host heard Stop.
     stopped: HashMap<ThingId, (Option<ItemId>, Ms, bool)>,
+    /// What went away with a link and was not said yet, and what the last such line told of.
+    missed: Vec<missed::Missed>,
+    not_done: Vec<missed::Missed>,
     /// The computer did not take the person's answer to this question, and which one is open in its place: mostly the same.
     /// Until they answer that.
     refused: HashMap<nova_model::AskId, Option<nova_model::AskId>>,
@@ -800,6 +809,8 @@ struct Last {
     github: Option<bool>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     plugins: Vec<nova_model::servers::Plugin>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    jobs: Vec<nova_model::Job>,
 }
 
 /// What was kept is of the computer that the window is at.
@@ -989,7 +1000,8 @@ impl Desk {
                 Err(_) => since = None,
             }
         }
-        let Last { id, road, name, laptop, made, version, system, nova, seen, agents, github, plugins, .. } = last;
+        let Last { id, road, name, laptop, made, version, system, nova, seen, agents, github, plugins, jobs, .. } =
+            last;
         let agents_known = !agents.is_empty();
         self.hosts.push(Host {
             id,
@@ -1006,6 +1018,7 @@ impl Desk {
             agents_known,
             github,
             plugins,
+            jobs,
             ..Host::default()
         });
         self.tells_apart();
@@ -1030,6 +1043,7 @@ impl Desk {
         self.escape_over(None);
         self.goes_in_over();
         self.give_up_stops();
+        self.give_up_missed();
         self.chats.iter_mut().for_each(|it| it.time(now));
         // A plan that opens again is something that the person can go on with.
         if self.groups.opens.take_if(|at| *at <= now).is_some() {
@@ -1092,8 +1106,6 @@ impl Desk {
         if let Some(road) = self.hosts[h].road.as_ref() {
             self.outs.retain(|out| !matches!(out, Out::Say { road: to, .. } if to == road));
         }
-        let gone = self.stopped.keys().copied().filter(|t| self.host_of(t.0) == Some(h) && !self.stop_waits(*t));
-        gone.collect::<Vec<_>>().into_iter().for_each(|t| _ = self.stopped.remove(&t));
         self.hosts[h].watching = false;
         self.server_lost(h);
         self.carry_lost(h);
@@ -1117,10 +1129,17 @@ impl Desk {
         self.hosts[h].looked = Looked::default();
         self.drafts_unlinked(h);
         // This link was told nothing yet.
-        let mut told = vec![];
+        let (mut told, mut gone) = (vec![], vec![]);
         for (about, slip) in self.slips.iter_mut().filter(|(_, s)| s.h == h) {
-            // A Stop or a start that has not left yet goes out with the next one, as long as it may wait at all.
-            slip.acts.retain(|s| !acts::passes(&s.act) || !s.said && (s.act.stops() || s.act.starts()));
+            // A Stop or a start that nobody answered goes out with the next one, as long as it may wait at all. Its computer does
+            // it once.
+            slip.acts.retain(|s| {
+                let stays = !acts::passes(&s.act) || (s.act.stops() || s.act.starts()) && !s.done;
+                if !stays && !s.done && !acts::is_quiet(&s.act) {
+                    gone.push((*about, (s.act.clone(), s.left)));
+                }
+                stays
+            });
             slip.acts.iter_mut().for_each(|s| s.said = s.done);
             told.push(*about);
         }
@@ -1128,6 +1147,9 @@ impl Desk {
             self.typing.insert(about);
             self.overlay(about);
         }
+        let over = self.stopped.keys().copied().filter(|t| self.host_of(t.0) == Some(h) && !self.stop_waits(*t));
+        over.collect::<Vec<_>>().into_iter().for_each(|t| _ = self.stopped.remove(&t));
+        gone.into_iter().for_each(|(about, it)| self.missed(h, about, it));
         self.acts.retain(|id, about| self.slips.get(about).is_some_and(|s| s.acts.iter().any(|a| a.id == *id)));
         let its = |c: &&mut Chat| self.rows.get(&c.thing.0).is_none_or(|r| r.h == h);
         self.chats.iter_mut().filter(its).for_each(Chat::let_go);
@@ -1467,6 +1489,7 @@ impl Desk {
         if self.focus {
             self.plans_again();
         }
+        self.tell_missed(h);
     }
 
     fn row_in(&mut self, h: usize, row: Said, changed: &mut dyn FnMut(&Self, ThingId, Mark, Mark)) {
@@ -4375,6 +4398,7 @@ impl Desk {
             agents: host.agents.clone(),
             github: host.github,
             plugins: host.plugins.clone(),
+            jobs: host.jobs.clone(),
         };
         let mut bytes = serde_json::to_vec(&last).unwrap_or_default();
         // What the host said, not what was asked of it: also a row that does not show because it is to be deleted.

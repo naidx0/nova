@@ -529,7 +529,9 @@ impl Desk {
     }
 
     /// A stop puts all that waits back into the box, and of the one that is being changed the new words.
-    pub(crate) fn all_back(&mut self, thing: ThingId) {
+    /// Those that its computer has: they are to come back from there.
+    pub(crate) fn all_back(&mut self, thing: ThingId) -> Vec<ItemId> {
+        let mut left = vec![];
         let listed = self.chat(thing).map(|it| it.listed().to_vec()).unwrap_or_default();
         let mut all = self.chat(thing).map(Chat::unread).unwrap_or_default();
         // Those that never left are in no turn that its computer knows of.
@@ -555,11 +557,14 @@ impl Desk {
                     // Its old words are in no box, and no Undo is about it.
                     self.removed.push((thing, item, Undo::Never));
                     self.take_back(thing, item);
+                    left.push(item);
                 }
             } else {
                 self.take_back(thing, item);
+                left.push(item);
             }
         }
+        left
     }
 
     /// Until then the window that changes a message there may still say something.

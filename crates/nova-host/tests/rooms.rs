@@ -1515,7 +1515,13 @@ async fn gate_a_guest_who_presses_stop_ends_a_turn_and_no_command_that_a_session
     // A turn that runs is stopped by a guest, as ever.
     assert_eq!(owner.says(thing, "@agent\nsay At it\nhold\nsay Never this").await, Outcome::Ok);
     after.until_said("At it").await;
-    after.does(Act::Stop { thing }).await;
+    // It names what it saw, as every window of today. For something else it is no, and "End now" is the owner's.
+    let task = rows(&after, thing).last().unwrap().task;
+    let halt = |task, now| Act::Halt { thing, task, now, with: vec![] };
+    let no = after.act(halt(task + 5, false)).await;
+    assert!(matches!(&no, Outcome::No(no) if no.words == nova_model::HAD_ENDED_GOES_ON), "{no:?}");
+    assert!(matches!(after.act(halt(task, true)).await, Outcome::No(_)));
+    after.does(halt(task, false)).await;
     owner.until("the turn is over", |s| rows(s, thing).last().is_some_and(|it| !it.busy())).await;
     assert!(!owner.talk().iter().any(|it| it.1 == "Never this"), "{:?}", owner.talk());
 }

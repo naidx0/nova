@@ -806,6 +806,7 @@ impl Desk {
             .chain(self.tidies_next())
             .chain(self.edits_due())
             .chain(self.stops_due())
+            .chain(self.missed_due())
             .chain(self.escape_due())
             .chain(self.goes_in_due())
             .chain(self.lets_go_next())

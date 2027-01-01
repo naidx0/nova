@@ -749,7 +749,7 @@ fn plan(desk: &Desk, thing: ThingId) -> Option<Plan> {
         }
     };
     let start = it.can_start().then(|| ("Start", it.start()));
-    let stop = goes(it).then_some((words::STOP, DoPlan::Stop { thing, step: None }));
+    let stop = goes(it).then_some((words::STOP, DoPlan::Stop { thing, step: None, seen: None }));
     let steps = it.steps.iter().enumerate().map(one).collect();
     Some(whole(
         &doing,

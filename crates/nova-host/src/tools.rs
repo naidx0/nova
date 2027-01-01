@@ -4732,13 +4732,13 @@ fn goes_again(w: &mut Write, thing: ThingId, waits: &[Wait]) -> Result<bool> {
         (said.sent, order.run) = (Sent::Waiting, None);
         note(w, words::TRIED_AGAIN)?;
         w.put_item(order)?;
-        acts::goes_on(w, thing)?;
+        acts::by_itself(w, thing, |w| acts::goes_on(w, thing))?;
         id
     } else {
         let text = format!("{} See what is done already, do nothing a second time, and go on.", routines::CUT_OFF);
         let item = ItemId::new();
         note(w, words::BEGAN_AGAIN)?;
-        acts::next(w, thing, item, &text, Who::Agent(parent))?;
+        acts::by_itself(w, thing, |w| acts::next(w, thing, item, &text, Who::Agent(parent)))?;
         item
     };
     w.keep(AGAIN, retry.0, Some(&true))?;

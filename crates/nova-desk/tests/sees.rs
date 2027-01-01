@@ -17942,7 +17942,7 @@ const STOPS: [(&str, Press, fn(&Act) -> bool); 5] = [
     ("a server", |d, t, _| d.turn_job(t, JobId(t.0), false), |it| matches!(it, Act::Job { .. })),
     (
         "a plan",
-        |d, t, _| d.do_plan(DoPlan::Stop { thing: t, step: None }),
+        |d, t, _| d.do_plan(DoPlan::Stop { thing: t, step: None, seen: None }),
         |it| matches!(it, Act::Plan(DoPlan::Stop { .. })),
     ),
 ];
@@ -18114,11 +18114,9 @@ fn a_stop_that_left_as_the_line_broke_is_given_up_too() {
             assert_eq!(w.app.notes, Vec::<String>::new(), "{what}: too early");
             w.app.now = pressed + 30_000;
             w.act();
-            assert_eq!(
-                w.app.notes,
-                [words::no_stop(words::COMPUTER_SILENT)],
-                "{what}, and it heard of a break: {breaks}"
-            );
+            // It can have arrived, so nobody says that nothing there can be stopped.
+            let says = matches!(&w.app.notes[..], [one] if one.starts_with("No answer: "));
+            assert!(says, "{what}, and it heard of a break: {breaks}: {:?}", w.app.notes);
             assert!(!w.app.desk.stopping(t), "{what}: it goes on, and says so");
         }
     }

@@ -315,6 +315,9 @@ impl Desk {
         }
         // The computer of its session decides, not the one on which it was.
         let Some(of) = self.thing(id).and_then(|it| it.from) else { return };
+        if !self.starts_here(of) {
+            return;
+        }
         let new = ThingId(self.luck.id(self.now));
         self.leads.push(id);
         let act = if waits {

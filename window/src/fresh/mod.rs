@@ -33,7 +33,7 @@ mod half_tests;
 pub mod ideas;
 pub mod runs;
 #[cfg(test)]
-mod tests;
+pub mod tests;
 
 pub const SHEET: Sheet = sheet!("fresh.css");
 

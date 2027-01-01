@@ -269,7 +269,17 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                 BatchPutAway => DoBatch::PutAway,
                 _ => DoBatch::BringBack,
             };
-            return send(act(Act::Batch { batch: BatchId::new(), things: vec![thing], does, at: None }), missing);
+            return send(
+                act(Act::Batch {
+                    batch: BatchId::new(),
+                    things: vec![thing],
+                    does,
+                    at: None,
+                    tasks: vec![],
+                    with: vec![],
+                }),
+                missing,
+            );
         }
         // It waits for no room.
         StartNow => return send(act(Act::StartNow { thing: work.thread, at: None }), late),
@@ -277,7 +287,12 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         // Nothing runs there that did not stop.
         End => return send(act(Act::End { thing: work.thread }), late),
         // Nothing goes on there without a turn.
-        Job => return send(act(Act::Job { thing: work.thread, job: nova_model::JobId::new(), on: false }), late),
+        Job => {
+            return send(
+                act(Act::Job { thing: work.thread, job: nova_model::JobId::new(), on: false, since: None }),
+                late,
+            );
+        }
         KeepJob => return send(act(Act::KeepJob { thing: work.thread, job: nova_model::JobId::new() }), late),
         // It works in the project itself, so there is nothing to take over.
         Copy => return send(act(Act::Copy { thing: work.thread, take: true }), late),

@@ -1681,6 +1681,7 @@ impl Host {
         // Before the lock: whoever looks at what runs holds these two the other way round.
         let over =
             matches!(it.act, Act::Job { thing, job, .. } | Act::KeepJob { thing, job } if !self.has_job(thing, job));
+        let other = matches!(it.act, Act::Job { job, on: false, since: Some(seen), .. } if self.began_since(job, seen));
         if matches!(it.act, Act::Clear) && guest.is_none() {
             self.clear();
         }
@@ -1704,9 +1705,10 @@ impl Host {
         match core.store.act(it, |w| match guest {
             Some(who) => rooms::does(w, who, &it.act, self.nova, agent_is_here).map(Vec::from_iter),
             None if over => tools::refuse(NoCode::Late, "This does not run here any more."),
+            None if other => tools::refuse(NoCode::Late, nova_model::BEGAN_SINCE),
             None => {
-                if let Act::Batch { batch, things, does, at } = &it.act {
-                    return batches::press(w, (*batch, things, *does), *at, self.nova, agent_is_here);
+                if let Act::Batch { batch, things, does, tasks, with, at } = &it.act {
+                    return batches::press(w, (*batch, things, *does), (tasks, with), *at, self.nova, agent_is_here);
                 }
                 if let Act::Say { thing, text, .. } = &it.act {
                     goals::wished(self, w, *thing, text)?;

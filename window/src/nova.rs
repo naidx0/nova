@@ -1021,6 +1021,10 @@ impl Nova {
         while let Some(out) = outs.pop_front() {
             match out {
                 Out::Show(Show::Note(words)) => self.tell(words),
+                Out::Show(Show::Missed { words, again: false }) => self.tell(words),
+                Out::Show(Show::Missed { words, again: true }) => {
+                    self.tell_with(words, "Do it now", |n| n.act(|d| d.do_missed()));
+                }
                 Out::Show(Show::Left(road)) => rooms::left(self, &road),
                 Out::Show(Show::Bound(thing)) => pages::bound(self, thing),
                 Out::Show(Show::Reads(of)) => {
