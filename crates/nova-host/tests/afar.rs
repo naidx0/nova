@@ -29,6 +29,7 @@ use tokio::{
 
 /// What of these computers meets the other pieces of Nova.
 mod carries;
+mod elsewhere;
 mod folders;
 mod goes_on;
 mod line_ends;
@@ -53,6 +54,8 @@ struct Wire {
     slow: AtomicUsize,
     /// The second one has a Nova that knows nothing of this: it hangs up.
     old: AtomicBool,
+    /// Or it knows all but this word.
+    knows_no: Mutex<Option<&'static str>>,
     /// That the second one did an order is lost on the way.
     no_done: AtomicBool,
     /// After so many more things with their files the second one is away. Zero: it stays.
@@ -66,6 +69,11 @@ struct Wire {
     twin_dialed: AtomicUsize,
     /// Nobody knows whether the second one is away, or its line only broke.
     unsure: AtomicBool,
+    /// The second one has the first one among its computers too, and this is the door of that one.
+    both: AtomicBool,
+    first: Mutex<Option<mpsc::Sender<Accepted>>>,
+    /// That a whole session is its own now never gets to the second one (1), or what it answers is lost (2).
+    yours: AtomicUsize,
     /// All that went over it between the first two, in both directions.
     heard: Mutex<Vec<u8>>,
 }
@@ -118,6 +126,7 @@ impl Road for Way2 {
             }
             let (far, far_end) = tokio::io::duplex(1 << 16);
             let (mut cuts, wire) = (self.0.cuts.subscribe(), self.0.clone());
+            let yours = Arc::new(AtomicBool::new(false));
             tokio::spawn(async move {
                 let (mut a, mut to_a) = tokio::io::split(near_end);
                 let (mut b, mut to_b) = tokio::io::split(far_end);
@@ -125,6 +134,16 @@ impl Road for Way2 {
                     let mut some = [0; 4096];
                     while let Ok(n @ 1..) = a.read(&mut some).await {
                         wire.heard.lock().unwrap().extend_from_slice(&some[..n]);
+                        let new = *wire.knows_no.lock().unwrap();
+                        if new.is_some_and(|new| some[..n].windows(new.len()).any(|it| it == new.as_bytes())) {
+                            break;
+                        }
+                        if some[..n].windows(7).any(|it| it == b"\"yours\"") {
+                            yours.store(wire.yours.load(SeqCst) == 2, SeqCst);
+                            if wire.yours.load(SeqCst) == 1 {
+                                break;
+                            }
+                        }
                         if to_b.write_all(&some[..n]).await.is_err() {
                             break;
                         }
@@ -139,6 +158,9 @@ impl Road for Way2 {
                             break;
                         }
                         wire.heard.lock().unwrap().extend_from_slice(&body);
+                        if yours.load(SeqCst) {
+                            break;
+                        }
                         if wire.no_done.load(SeqCst) && body.starts_with(b"{\"done\"") {
                             continue;
                         }
@@ -228,7 +250,32 @@ impl Outside for Nobody {
 /// The second one: whether the first one may still come in.
 struct LetsIn(Arc<Wire>);
 
+/// The way from the second one to the first one, where both are paired with each other.
+struct Back(Arc<Wire>);
+
+impl Road for Back {
+    fn dial(&self) -> Later<'_, io::Result<Box<dyn Stream>>> {
+        Box::pin(async {
+            let away = || io::Error::from(io::ErrorKind::NotConnected);
+            let door = self.0.first.lock().unwrap().clone().filter(|_| self.0.up.load(SeqCst)).ok_or_else(away)?;
+            let (near, far) = tokio::io::duplex(1 << 16);
+            let active = Box::new(|| true);
+            let far = Accepted { stream: Box::new(far), thread: None, who: Some("the second".into()), active };
+            door.send(far).await.map_err(|_| away())?;
+            Ok(Box::new(near) as Box<dyn Stream>)
+        })
+    }
+}
+
 impl Outside for LetsIn {
+    fn paired(&self) -> Later<'_, io::Result<Vec<Computer>>> {
+        Box::pin(async {
+            let both = self.0.both.load(SeqCst);
+            let first = || Computer { id: "the first".into(), road: Box::new(Back(self.0.clone())) };
+            Ok(both.then(first).into_iter().collect())
+        })
+    }
+
     fn look(&self) -> Later<'_, io::Result<Option<Way>>> {
         Box::pin(async { Ok(None) })
     }
@@ -266,7 +313,12 @@ impl nova_agents::Agent for Other {
         Box::pin(async {
             let model =
                 |id: &String| ModelInfo { id: id.clone(), label: id.clone(), efforts: vec![], usual: None, is: None };
-            AgentInfo { name: self.0.clone(), models: self.1.iter().map(model).collect(), ..self.2.look().await }
+            AgentInfo {
+                name: self.0.clone(),
+                models: self.1.iter().map(model).collect(),
+                signed_in: Some(!self.0.starts_with("Out")),
+                ..self.2.look().await
+            }
         })
     }
 
@@ -361,6 +413,7 @@ impl Two {
             dialed: AtomicUsize::new(0),
             slow: AtomicUsize::new(0),
             old: AtomicBool::new(false),
+            knows_no: Mutex::default(),
             no_done: AtomicBool::new(false),
             files_left: AtomicUsize::new(0),
             twin: Mutex::default(),
@@ -368,6 +421,9 @@ impl Two {
             twin_sleeps: AtomicBool::new(false),
             twin_dialed: AtomicUsize::new(0),
             unsure: AtomicBool::new(false),
+            both: AtomicBool::new(false),
+            first: Mutex::default(),
+            yours: AtomicUsize::new(0),
             heard: Mutex::default(),
         });
         let mut it = Self {
@@ -407,6 +463,7 @@ impl Two {
         if which == 1 {
             *self.wire.door.lock().unwrap() = Some(door);
         } else {
+            *self.wire.first.lock().unwrap() = Some(door.clone());
             self.comes = Some(door);
         }
         self.hosts[which] = Some(host);
@@ -628,6 +685,37 @@ async fn a_helper_works_on_another_computer_and_comes_back_with_what_it_found() 
     look.until_said("Forty two").await;
     let talk = look.talk();
     assert!(matches!(&talk[0], (Some(Who::Agent(by)), text) if *by == it.boss && text == "say Forty two"), "{talk:?}");
+}
+
+/// What it says there is here while it still says it, and does not wait until the big file there has it.
+#[tokio::test]
+async fn an_answer_that_is_under_way_there_is_here() {
+    let (it, mut near, mut far) = Two::new().await;
+    asks(&mut near, it.boss, &starts("Speaks", "type 4000")).await;
+    let there = helper(&mut far, it.boss, "Speaks").await.id;
+    let mut look = it.seat(0).await;
+    look.open(there);
+    let came = |seat: &Seat| {
+        let said = seat.talk().into_iter().find(|it| it.1.starts_with("Typing:"));
+        said.map_or(0, |it| it.1.len())
+    };
+    let finder = nova_store::Finder::open(&it.folders[1].path().join("nova.db")).unwrap();
+    let (mut before, mut had) = (0, 0);
+    loop {
+        until(&mut look, "words that the big file there did not have", |s| came(s) > had).await;
+        (before, had) = (had, came(&look));
+        let mut row = 0;
+        let all = |item: Item| {
+            if let Body::Words { text, .. } = item.body {
+                row = text.len()
+            }
+        };
+        finder.changed(there, 0, 0, all).unwrap();
+        // Nothing of it was written there since the words before these came.
+        if row < before {
+            return;
+        }
+    }
 }
 
 /// Whoever started it asks it something and waits, and it says something by itself. Neither sees a difference to one here.
@@ -1231,7 +1319,7 @@ async fn a_stop_there_is_also_for_the_message_that_it_takes_back() {
     let row = until_row(&mut near, id, "it rests", |it| !it.busy() && it.line == "One").await;
     let item = ItemId::new();
     let (text, files, pick) = ("wait".into(), vec![], None);
-    near.does(Act::Say { thing: id, item, text, files, pick, how: How::Next, chosen: vec![] }).await;
+    near.does(Act::Say { thing: id, item, text, files, pick, how: How::Next, chosen: vec![], by_hand: vec![] }).await;
     until_row(&mut near, id, "at it", |it| it.busy() && it.task > row.task).await;
     near.does(Act::Halt { thing: id, task: row.task, now: false, with: vec![item] }).await;
     until_row(&mut near, id, "it stopped", |it| !it.busy()).await;

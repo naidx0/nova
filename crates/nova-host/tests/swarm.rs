@@ -207,6 +207,29 @@ async fn a_place_goes_to_who_was_started_first_and_not_to_who_asks_first() {
     assert!(programs.none() && w.thing(all[2]).waits);
 }
 
+/// Both ask at the same time, and the one behind it has the place given to it. So it has one, whoever gave it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_place_that_another_one_asked_for_in_the_same_moment_stays() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = here(folder.path(), &[&a], |_, _| Some(0));
+    let mut w = Window::open(folder.path());
+    let boss = Boss::new(&mut w, &mut programs).await;
+    std::fs::write(folder.path().join("holds-gives"), "Two").unwrap();
+    let mut all = vec![];
+    for name in ["one", "two", "three"] {
+        all.push(boss.starts(&mut w, name, "a").await);
+    }
+    let mut p = programs.next().await;
+    assert_eq!(does(&mut p).await.0, "one");
+    w.until("the third waits", |w| w.thing(all[2]).waits).await;
+    std::fs::remove_file(folder.path().join("holds-gives")).unwrap();
+    let mut p = programs.next().await;
+    assert_eq!(does(&mut p).await.0, "two");
+    w.wait(300).await;
+    assert!(programs.none() && w.thing(all[2]).waits);
+}
+
 /// It has its program, something runs on in that, and it woke by itself. So it needs no place, whoever is started after it.
 #[tokio::test]
 async fn one_that_woke_by_itself_never_stands_in_line_and_can_be_stopped() {

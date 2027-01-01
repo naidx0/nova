@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use nova_desk::{HERE, Reach, View};
 use nova_model::ThingId;
-use stencil_ui::{InputEvent, Key, Modifiers};
+use stencil_ui::{InputEvent, Key, Modifiers, NodeId};
 
 use crate::files::Stage;
 use crate::nova::{WALL, box_id, now};
@@ -346,7 +346,16 @@ fn sees(s: &Screen) -> (Vec<String>, usize) {
 fn a_talk_that_one_comes_back_to_is_all_there_in_the_first_picture() {
     let (mut s, _engine) = apart();
     let all = tabs(&mut s, 0, 2, 3);
-    s.until("its pictures", |s| sees(s).0.iter().any(|it| it.ends_with("true")));
+    // All that are in sight: with the first one alone, a second one that comes a moment later was taken for something that changed.
+    let is_whole = |s: &Screen| {
+        let in_sight = |it: &NodeId| {
+            let it = s.window.ui.rect_now(*it).raw();
+            it.h > 0.0 && it.y < 900.0 && it.y + it.h > 0.0
+        };
+        let all: Vec<_> = s.all(".talk .part-shot").into_iter().filter(in_sight).collect();
+        !all.is_empty() && all.iter().all(|it| s.window.ui.painted::<Stage>(*it).is_some_and(|it| !it.is_tiny))
+    };
+    s.until("its pictures", is_whole);
     let comes_back = |s: &mut Screen, after: f64| {
         s.window.nova.act(|d| d.go(View::Thing(all[0])));
         s.run(300.0);
@@ -500,13 +509,12 @@ fn a_changed_file_whose_lines_cannot_come_says_so() {
     s.wheel(".talk-scroll", 50_000.0);
     s.run(600.0);
     // So does a step of the turn that goes on, once it is opened. It is done, so it stands in the line that counts: "In a section
-    // the finished steps are one line that counts, and under it is the one that runs" (LEAD, 31 December, #743).
-    for line in [".told-quiet", ".told-now button"] {
-        let is = |it: &_| s.window.ui.text_content(*it).contains("lint");
-        let step = s.all(line).into_iter().find(is).unwrap_or_else(|| panic!("no step in {}", s.text()));
-        s.press_with(step, stencil_ui::PointerButton::Primary);
-        s.run(500.0);
-    }
+    // the finished steps are one line that counts, and under it is the one that runs" (LEAD, 31 December, #743). It is the only
+    // one in that line, and since then one press opens both (99, `de861fe41`). This pressed twice, which shut it again.
+    let is = |it: &_| s.window.ui.text_content(*it).contains("lint");
+    let step = s.all(".told-quiet").into_iter().find(is).unwrap_or_else(|| panic!("no step in {}", s.text()));
+    s.press_with(step, stencil_ui::PointerButton::Primary);
+    s.run(500.0);
     let came = s.says(".told-now.told-open .told-came");
     s.shot("lines-that-come-later");
     assert!(came.contains("29 more lines come when Nova's engine is back"), "{came}");

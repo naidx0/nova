@@ -4,7 +4,9 @@
 //! made of the source, and of the path, the size and the date of the compiler on this computer. So nobody can bring a finished
 //! folder. But whoever knows the sources can give each result its name here, and that is what `shaders.bin` holds: every
 //! source with what came of it. It is written by `examples/shaders.rs`. What a card asks for and is not in it is compiled as
-//! before.
+//! before. The small ones that Windows draws with when there is no card lie by themselves, in `shaders-small.bin`: the driver of a
+//! card keeps what it made of the others, and `card.rs` goes by their sum. `shaders-known.bin` says which of them belong to which
+//! shader of the kit, so that no start has to translate those to find out.
 
 use std::io::{Read, Write};
 
@@ -40,23 +42,60 @@ pub fn packed(mut all: Vec<One>) -> Vec<u8> {
 
 /// The other way. `None`: this is no such file.
 pub fn unpacked(bytes: &[u8]) -> Option<Vec<One>> {
-    // The shipped bundle expands about fivefold. This is only a hint: larger results still grow.
-    let mut all = Vec::with_capacity(bytes.len().min(1 << 20) * 5);
-    DeflateDecoder::new(bytes).read_to_end(&mut all).ok()?;
-    let mut left = &all[..];
-    let mut piece = || {
-        let long = u32::from_le_bytes(*left.split_off(..4)?.first_chunk()?);
-        left.split_off(..long as usize)
-    };
-    let mut ones = vec![];
-    while let Some(source) = piece() {
-        let mut text = || String::from_utf8(piece()?.to_vec()).ok();
-        let (entry, profile) = (text()?, text()?);
-        let flags = u32::from_le_bytes(*piece()?.first_chunk()?);
-        let source = String::from_utf8(source.to_vec()).ok()?;
-        ones.push(One { source, entry, profile, flags, code: piece()?.to_vec() });
+    ones(bytes).collect()
+}
+
+/// The same, one after the other: all at once they take ten times the room of the file. What is no such file ends with `None`.
+pub fn ones(bytes: &[u8]) -> Ones<'_> {
+    Ones(Some(DeflateDecoder::new(bytes)))
+}
+
+pub struct Ones<'a>(Option<DeflateDecoder<&'a [u8]>>);
+
+impl Ones<'_> {
+    /// How much of the file is still to be read.
+    #[cfg(test)]
+    fn left(&self) -> usize {
+        self.0.as_ref().map_or(0, |it| it.get_ref().len())
     }
-    Some(ones)
+}
+
+impl Iterator for Ones<'_> {
+    type Item = Option<One>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let from = self.0.as_mut()?;
+        let mut long = [0; 4];
+        let one = match from.read(&mut long[..1]) {
+            Ok(0) => None,
+            Ok(_) => Some(from.read_exact(&mut long[1..]).ok().and_then(|()| one(from, long))),
+            Err(_) => Some(None),
+        };
+        if !matches!(one, Some(Some(_))) {
+            self.0 = None;
+        }
+        one
+    }
+}
+
+/// Its source is so `long`.
+fn one(from: &mut impl Read, long: [u8; 4]) -> Option<One> {
+    let source = String::from_utf8(piece(from, long)?).ok()?;
+    let mut next = || {
+        let mut long = [0; 4];
+        from.read_exact(&mut long).ok()?;
+        piece(from, long)
+    };
+    let (entry, profile) = (String::from_utf8(next()?).ok()?, String::from_utf8(next()?).ok()?);
+    let flags = u32::from_le_bytes(*next()?.first_chunk()?);
+    Some(One { source, entry, profile, flags, code: next()? })
+}
+
+fn piece(from: &mut impl Read, long: [u8; 4]) -> Option<Vec<u8>> {
+    let long = u32::from_le_bytes(long) as usize;
+    // Nobody takes the word of a broken file for how much room it needs.
+    let mut all = Vec::with_capacity(long.min(1 << 20));
+    (from.take(long as u64).read_to_end(&mut all).ok()? == long).then_some(all)
 }
 
 /// Which kit these come from, what of it takes part, and the sum of the ribbon's own: another one can ask for others.
@@ -110,6 +149,16 @@ impl One {
         self.profile.starts_with("ps") && !self.source.contains("sample ")
     }
 
+    /// Whether it takes the place of a whole one where Windows draws without a graphics card, and never on a card.
+    pub fn is_small(&self) -> bool {
+        match &*self.entry {
+            "fs_painted_box" | "fs_painted_fill" | "fs_painted_path" | "fs_solid_path" | "fs_solid_stroke" => true,
+            "fs_comp_flat" => self.source.contains("LOCAL_SHAPES = true"),
+            "fs_fill" => self.source.contains("SHAPE_CLIPS = true"),
+            _ => false,
+        }
+    }
+
     /// The empty window draws paths for its icons. The other primitive shader, for shapes without paths, can wait.
     /// The filter is easy to miss in the trace. Without it the first frame takes 100 ms longer on a cold driver.
     pub fn is_first(&self) -> bool {
@@ -136,10 +185,16 @@ impl One {
 /// These run on every system, because the kit changes on every system.
 #[cfg(test)]
 mod tests {
-    use super::{One, unpacked};
+    use super::{One, ones, unpacked};
+
+    const FILES: [&[u8]; 2] = [include_bytes!("shaders.bin"), include_bytes!("shaders-small.bin")];
 
     fn all() -> Vec<One> {
-        unpacked(include_bytes!("shaders.bin")).unwrap()
+        unpacked(FILES[0]).unwrap()
+    }
+
+    fn small() -> Vec<One> {
+        unpacked(FILES[1]).unwrap()
     }
 
     #[test]
@@ -164,13 +219,50 @@ mod tests {
             Some(ones)
         }
 
-        let expected = previous(include_bytes!("shaders.bin")).unwrap();
-        let actual = all();
-        assert!(!expected.is_empty());
-        assert_eq!(actual.len(), expected.len());
-        for (index, (new, old)) in actual.iter().zip(&expected).enumerate() {
-            assert!(new == old, "different shader at {index}: {}", old.entry);
+        for bytes in FILES {
+            let expected = previous(bytes).unwrap();
+            let actual = unpacked(bytes).unwrap();
+            assert!(!expected.is_empty());
+            assert_eq!(actual.len(), expected.len());
+            for (index, (new, old)) in actual.iter().zip(&expected).enumerate() {
+                assert!(new == old, "different shader at {index}: {}", old.entry);
+            }
         }
+    }
+
+    /// All at once they took ten times the room of the file, and the heap of Windows keeps what a start needed for a moment:
+    /// 5 MB, for as long as that window was open.
+    #[test]
+    fn what_is_brought_is_unpacked_one_after_the_other() {
+        for bytes in FILES {
+            let mut ones = ones(bytes);
+            assert!(ones.next().flatten().is_some());
+            let left = ones.left() as f64 / bytes.len() as f64;
+            assert!(left > 0.8, "{:.0} % of the file was read for the first of them", 100.0 * (1.0 - left));
+        }
+    }
+
+    /// Each shader that the kit knows leads to two of these, and nothing was brought to which none leads.
+    #[test]
+    fn what_is_known_leads_to_all_that_was_brought() {
+        use std::collections::BTreeSet;
+        let name = |it: One| stencil_ui::gfx::gpu::cache::digest(&(it.source, it.entry)).map(u64::to_le_bytes).concat();
+        let brought: BTreeSet<_> = all().into_iter().chain(small()).map(name).collect();
+        let (known, rest) = include_bytes!("shaders-known.bin").as_chunks::<66>();
+        assert!(!known.is_empty() && rest.is_empty());
+        let leads: BTreeSet<_> = known.iter().flat_map(|it| [it[32..48].to_vec(), it[48..64].to_vec()]).collect();
+        assert_eq!(leads.difference(&brought).count(), 0, "nobody brings what these lead to");
+        assert_eq!(brought.difference(&leads).count(), 0, "so many would be found by translating alone");
+    }
+
+    /// Who has a card waits half a second when `shaders.bin` changes, for its driver sees them all once more.
+    #[test]
+    fn what_draws_without_a_card_lies_by_itself() {
+        let named = |all: Vec<One>, small| -> Vec<_> {
+            all.into_iter().filter(|it| it.is_small() != small).map(|it| it.entry).collect()
+        };
+        assert_eq!(named(all(), false), Vec::<String>::new(), "small ones among the whole");
+        assert_eq!(named(small(), true), Vec::<String>::new(), "others among the small");
     }
 
     #[test]
@@ -220,16 +312,62 @@ mod tests {
     /// the compiler of Windows more than ten seconds.
     #[test]
     fn the_ribbon_was_brought_for_one_sample_and_for_several() {
-        let its: Vec<_> = all().into_iter().filter(|it| it.source.contains("rb_sheet")).collect();
-        let several = its.iter().filter(|it| it.source.contains("sample float2 p")).count();
-        assert_eq!((its.len() - several, several), (1, 1), "with one sample, and with several");
+        for (what, all) in [("whole", all()), ("small", small())] {
+            let its: Vec<_> = all.into_iter().filter(|it| it.source.contains("rb_sheet")).collect();
+            let several = its.iter().filter(|it| it.source.contains("sample float2 p")).count();
+            assert_eq!((its.len() - several, several), (1, 1), "{what}: with one sample, and with several");
+        }
+    }
+
+    /// The bytes that its arrays take where it works out which row it wants, and how many registers it has beside them. The first number
+    /// of each step says what it is and how long.
+    fn arrays(it: &One) -> (u32, u32) {
+        let number = |at: usize| u32::from_le_bytes(*it.code[at..].first_chunk().unwrap());
+        let mut parts = (0..number(28) as usize).map(|n| number(32 + 4 * n) as usize);
+        let steps = parts.find(|at| matches!(&it.code[*at..at + 4], b"SHEX" | b"SHDR")).unwrap() + 8;
+        let end = steps + 4 * number(steps + 4) as usize;
+        let (mut at, mut bytes, mut registers) = (steps + 8, 0, 0);
+        while at < end {
+            let first = number(at);
+            let long = match first & 0x7ff {
+                // Plain numbers stand behind it, and the next one says how many.
+                53 => number(at + 4),
+                _ => first >> 24 & 0x7f,
+            };
+            match first & 0x7ff {
+                104 => registers = number(at + 4),
+                105 => bytes += 16 * number(at + 8),
+                _ => {}
+            }
+            at += 4 * long.max(1) as usize;
+        }
+        assert_eq!(at, end, "{}: nobody can read this one", it.entry);
+        (bytes, registers)
+    }
+
+    /// A card has room in its memory for such an array in every thread that it can run at once, and its driver keeps that for good: the
+    /// 960 bytes that the ribbon had took 35 MB on a GeForce RTX 2060 Super, as soon as the first one was seen.
+    #[test]
+    fn none_of_them_has_an_array_that_takes_memory_for_every_thread_of_a_card() {
+        let all: Vec<_> = all().into_iter().chain(small()).collect();
+        let read = all.iter().filter(|it| arrays(it).1 > 0).count();
+        assert!(read * 10 > all.len() * 9, "only {read} say how many registers they have, so this test sees nothing");
+        let takes = |it: &One| {
+            let what = if it.source.contains("rb_sheet") { "the ribbon" } else { "the kit" };
+            Some(format!("{what}, {}: {} bytes", it.entry, arrays(it).0)).filter(|_| arrays(it).0 > 0)
+        };
+        assert_eq!(all.iter().filter_map(takes).collect::<Vec<_>>(), Vec::<String>::new());
     }
 
     #[test]
     fn everything_that_colours_can_be_drawn_with() {
         let all = all();
-        let alone: Vec<_> =
-            all.iter().filter(|it| it.colours() && it.partner(&all).is_none()).map(|it| &it.entry).collect();
+        let alone: Vec<_> = all
+            .iter()
+            .chain(&small())
+            .filter(|it| it.colours() && it.partner(&all).is_none())
+            .map(|it| it.entry.clone())
+            .collect();
         assert!(alone.is_empty(), "nothing to draw them with: {alone:?}");
     }
 

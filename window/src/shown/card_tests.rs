@@ -888,6 +888,8 @@ fn a_stop_brings_an_answer_back_into_its_card_wherever_that_stands() {
         let given = s.window.nova.desk.said_waiting(talk)[0].text.to_owned();
 
         let mut b = s.beside();
+        // In a test both have one folder, and this one still wrote into it a second later: it took away what the other had kept.
+        drop(s);
         b.window.nova.act(|d| d.go(nova_desk::View::Thing(talk)));
         b.until("it waits here too", |b| !b.all(".waits-line").is_empty());
         b.run(600.0);
@@ -1954,5 +1956,49 @@ fn pictures_of_a_card_with_twelve_questions() {
             );
             takes(&mut s, "4-sent");
         }
+    }
+}
+
+/// One question with twelve answers, of which the first is guessed.
+const TOWNS: &str = "```ask\ntitle Before I book\nWhich town first? | *Aachen, Berlin, Bremen, Cologne, Dresden, Essen, Freiburg, Goslar, Hamburg, Jena, Kassel, Leipzig\nHow do we go? | *Train, Car\n```";
+
+/// "The double digits, it just gets difficult to actually write and use." The others are reached by letter and by arrow.
+#[test]
+fn of_more_than_nine_answers_the_others_are_chosen_by_letter_or_arrow() {
+    let mut s = asked(TOWNS);
+    assert_eq!(s.each(".ask-body.is-open .ask-one .digits"), ["2", "3", "4", "5", "6", "7", "8", "9"]);
+    s.window.nova.focus_box();
+    s.run(100.0);
+    s.key(Key::Tab, PLAIN);
+    let mut comes = |key: Key, to: &str| {
+        s.key(key, PLAIN);
+        s.run(48.0);
+        assert_eq!(on(&s), [to], "after {key:?}");
+    };
+    comes(Key::Char('9'), "Hamburg");
+    comes(Key::Down, "Jena");
+    comes(Key::Char('l'), "Leipzig");
+    comes(Key::Char('b'), "Berlin");
+    comes(Key::Char('r'), "Bremen");
+    comes(Key::Char('b'), "Berlin");
+    comes(Key::Char('b'), "Bremen");
+    comes(Key::Char('1'), "Aachen");
+    comes(Key::Char('2'), "Berlin");
+    comes(Key::Char('k'), "Kassel");
+    s.key(Key::Enter, PLAIN);
+    s.run(300.0);
+    assert_eq!(open(&s), "How do we go?");
+    assert!(lines(&s).contains(&"Which town first?: Kassel".to_owned()), "{:?}", lines(&s));
+}
+
+/// `NOVA_PICTURES=<folder>`: a question with twelve answers.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_a_question_with_twelve_answers() {
+    for (look, wide) in [("night", 1440.0), ("dusk", 480.0)] {
+        let mut s = asked(TOWNS);
+        s.window.nova.act(|d| d.set("frame", look));
+        s.over_nothing();
+        s.shots(&format!("towns-{look}"), &[(wide, 900.0)], 600.0);
     }
 }

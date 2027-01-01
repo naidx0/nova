@@ -37,6 +37,7 @@ beforehand to be drawn unseen (`pages/unseen.rs`): on a real card that can make 
 `--grows`: what of the window itself grows with pages, step by step, see `parts_grow.py`.
 `--streams`: instead of all that, what words that stream cost, see `streams.py`.
 `--scrolls`: instead of all that, how a long page scrolls in Nova and in a plain window of the same engine, see `scrolls_windows.py`.
+`--opens`: instead of all that, how long the first opening of a menu, the settings and a diagram takes, see `opens.py`.
 `--tools`: only what the program with Nova's tools holds that each agent gets, see `tools_weigh.py`.
 """
 import argparse, collections, ctypes, json, math, os, pathlib, random, re, shutil, socket, statistics, subprocess, sys, tempfile, time, traceback
@@ -418,6 +419,15 @@ def says(name, win, line):
     print("      pieces of 16, 4, 1 MB and more, and smaller: " + ", ".join(f"{sizes[it] / 1e6:.1f}" for it in (16, 4, 1, 0)) + ". The largest: " + " ".join(f"{n / 1e6:.1f}" for n, *_ in all_[:24]), flush=True)
 
 
+def owned(name, win):
+    """By owner, as the window says it itself (`src/weighs.rs`). That opens a tab, so it comes last."""
+    import whole_day
+    # A Nova of before the command says nothing of itself. What it holds stands above.
+    try: by = whole_day.owners(whole_day.Line(win.port), win.at / "data")
+    except SystemExit as why: return print(f"OWNERS {name}: {str(why)[:120]}", flush=True)
+    print(f"OWNERS {name}: {psutil.Process(win.pid).memory_info().private / 1e6:.1f} MB with that tab. " + ", ".join(f"{what} {mb:.1f}" for what, mb in by.items() if mb >= 0.05), flush=True)
+
+
 FENCE = "```"
 # So many MB more than after its start may a window hold after a whole day and five minutes of rest.
 MORE = 30
@@ -471,6 +481,11 @@ def holds(program, kind, rounds=3, many=10):
         says("and shut", win, line)
         time.sleep(60)
         says("a minute later", win, line)
+        line = None
+        owned("a minute later", win)
+    finally: ends(win.at)
+    win = program.start(kind)
+    try: time.sleep(15); owned("15 seconds after a start", win)
     finally: ends(win.at)
 
 
@@ -613,6 +628,7 @@ def main():
     ask.add_argument("--scrolls", action="store_true")
     ask.add_argument("--streams", action="store_true")
     ask.add_argument("--draws", action="store_true")
+    ask.add_argument("--opens", action="store_true")
     ask.add_argument("--kinds", default="cold,warm,warm-2000")
     ask.add_argument("--rest", nargs="?", const="front,behind,away,shut,terminal,server")
     ask.add_argument("--seconds", type=int, default=60)
@@ -657,6 +673,9 @@ def main():
         if ask.streams:
             import streams
             return streams.by_turns(programs, ask.rounds)
+        if ask.opens:
+            import opens
+            return opens.by_turns(programs, min(ask.rounds, 8))
         if ask.scrolls:
             import scrolls_windows
             return scrolls_windows.scrolls(programs, ask.rounds, room, out)

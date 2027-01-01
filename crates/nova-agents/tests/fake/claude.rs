@@ -586,6 +586,23 @@ impl Fake for Claude {
         }
     }
 
+    fn writes(&mut self, pieces: u32) {
+        let block = json!({"type": "tool_use", "id": "w1", "name": "Write", "input": {}});
+        send(Self::event(json!({"type": "content_block_start", "index": 1, "content_block": block})));
+        let mut whole = String::new();
+        for more in long("file_path", pieces) {
+            whole += &more;
+            let delta = json!({"type": "input_json_delta", "partial_json": more});
+            send(Self::event(json!({"type": "content_block_delta", "index": 1, "delta": delta})));
+        }
+        send(Self::event(json!({"type": "content_block_stop", "index": 1})));
+        let input: Value = serde_json::from_str(&whole).expect("a whole input");
+        let block = json!({"type": "tool_use", "id": "w1", "name": "Write", "input": input});
+        send(json!({"type": "assistant", "parent_tool_use_id": null, "uuid": "w1", "session_id": "s1",
+            "message": {"id": "m1", "role": "assistant", "content": [block]}}));
+        self.result("w1", "File created successfully", false, json!({"type": "create", "structuredPatch": []}));
+    }
+
     fn plan(&mut self, first: &str, second: &str) {
         let name = |state| match state {
             "done" => "completed",
@@ -699,11 +716,20 @@ impl Fake for Claude {
     fn end(&mut self, how: End) {
         self.over(match how {
             End::Done => json!({}),
-            End::Stopped => json!({"subtype": "error_during_execution", "is_error": true, "terminal_reason": "aborted_tools"}),
-            End::Failed(words) => json!({"is_error": true, "result": words, "api_error_status": 500, "terminal_reason": "api_error"}),
+            End::Stopped => {
+                json!({"subtype": "error_during_execution", "is_error": true, "terminal_reason": "aborted_tools"})
+            }
+            End::Failed(words) => {
+                json!({"is_error": true, "result": words, "api_error_status": 500, "terminal_reason": "api_error"})
+            }
             End::Limit => {
-                send(json!({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 1_800_000_000}}));
-                json!({"is_error": true, "result": "You've hit your limit", "api_error_status": 429, "terminal_reason": "api_error"})
+                let (kind, says) = reached();
+                let mut info = json!({"status": "rejected", "resetsAt": 1_800_000_000});
+                if !kind.is_empty() {
+                    info["errorCode"] = kind.into();
+                }
+                send(json!({"type": "rate_limit_event", "rate_limit_info": info}));
+                json!({"is_error": true, "result": says, "api_error_status": 429, "terminal_reason": "api_error"})
             }
         });
     }

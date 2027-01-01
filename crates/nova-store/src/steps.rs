@@ -54,7 +54,8 @@ fn steps(threads: usize, items: usize) -> Vec<(&'static str, u64)> {
     let change = |w: &mut crate::Write| {
         let mut item = w.item(middle)?.unwrap();
         item.body = words(true);
-        w.put_item(item)
+        w.put_item(item)?;
+        w.change_thing(thing, |it| it.touched += 1).map(drop)
     };
     store.write(Keep::Soon, change).unwrap();
     let streams = store.write(Keep::Soon, |w| Ok(w.add(thing, ItemId::new(), None, words(false))?.id)).unwrap().0;
@@ -76,7 +77,9 @@ fn steps(threads: usize, items: usize) -> Vec<(&'static str, u64)> {
         f(store);
         all.push((what, count.load(Ordering::Relaxed)));
     };
-    cost("rows that changed", &mut store, &mut |s| drop(s.rows(since).unwrap()));
+    cost("rows that changed", &mut store, &mut |s| assert_eq!(s.rows(since).unwrap().len(), 1));
+    // Right at the start, and a window that comes then waits for it.
+    cost("cards that stand open", &mut store, &mut |s| assert_eq!(s.open_cards().unwrap().len(), 1));
     cost("open a thread", &mut store, &mut |s| assert_eq!(s.open_thread(thing, 0, None, 50).unwrap().len(), 50));
     cost("catch up in a thread", &mut store, &mut |s| {
         assert_eq!(s.open_thread(thing, since, None, 50).unwrap().len(), 51)
@@ -275,6 +278,163 @@ fn a_small_search_skips_other_threads_without_changing_the_best_hits() {
                 );
             }
         }
+    }
+}
+
+/// So many pages of the big file were written since the last time that this was asked.
+fn pages(store: &Store) -> i32 {
+    let (mut now, mut most) = (0, 0);
+    let what = rusqlite::ffi::SQLITE_DBSTATUS_CACHE_WRITE;
+    // SAFETY: the connection is open, and it only fills in two numbers.
+    unsafe { rusqlite::ffi::sqlite3_db_status(store.db.handle(), what, &raw mut now, &raw mut most, 1) };
+    now
+}
+
+/// Agents write a few hundred times a minute each, and the disk gets whole pages of 4 KB. So a change costs the pages of what
+/// changed and of its item's place among the changes of its talk, and no other.
+#[test]
+fn a_step_writes_only_the_pages_of_what_changed() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&folder.path().join("nova.db")).unwrap();
+    let thing = Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Room, "One".into(), 1);
+    let (id, call) = (thing.id, ItemId::new());
+    let body = |target: &str| Body::Call(Call { target: target.into(), ..Call::default() });
+    let begins = |w: &mut crate::Write| {
+        w.put_thing(thing)?;
+        w.add(id, call, None, body("")).map(drop)
+    };
+    store.write(Keep::Soon, begins).unwrap();
+    pages(&store);
+    let mut each = vec![];
+    for n in 0..200 {
+        let step = |w: &mut crate::Write| {
+            w.change_thing(id, |it| it.line = format!("Step {n}"))?;
+            let mut item = w.item(call)?.unwrap();
+            item.body = body(&format!("part {n}"));
+            w.put_item(item)
+        };
+        store.write(Keep::Soon, step).unwrap();
+        each.push(pages(&store));
+    }
+    each.sort_unstable();
+    assert_eq!(each[100], 3, "its row, its item, and where that stands among the changes of its talk: {each:?}");
+}
+
+/// The engine starts again while a window stands open. That has all up to the end of the last run, and waits for the answer.
+#[test]
+fn who_has_all_up_to_the_end_of_the_last_run_costs_no_look_at_every_row() {
+    let folder = tempfile::tempdir().unwrap();
+    let steps = [20, 600].map(|many| {
+        let file = folder.path().join(format!("{many}.db"));
+        let mut store = Store::open(&file).unwrap();
+        let new = |n: usize| Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Room, format!("{n}"), 1);
+        store.write(Keep::Soon, |w| (0..many).try_for_each(|n| w.put_thing(new(n)))).unwrap();
+        let had = Since { start: store.start(), rev: store.rev(), half: None, tail: None };
+        drop(store);
+        let mut store = Store::open(&file).unwrap();
+        let changed = new(many);
+        store.write(Keep::Soon, |w| w.put_thing(changed.clone())).unwrap();
+        let since = store.from(Some(had)).unwrap();
+        let count = Arc::new(AtomicU64::new(0));
+        let each = count.clone();
+        let tick = move || {
+            each.fetch_add(1, Ordering::Relaxed);
+            false
+        };
+        store.db.progress_handler(1, Some(tick)).unwrap();
+        let news = store.rows(since).unwrap();
+        store.db.progress_handler(0, None::<fn() -> bool>).unwrap();
+        assert!(matches!(&news[..], [Row::Thing(it)] if it.id == changed.id), "{news:?}");
+        count.load(Ordering::Relaxed)
+    });
+    assert!(steps[0] > 0 && steps[1] < 2 * steps[0], "steps with 20 rows and with 600: {steps:?}");
+}
+
+/// A window that was away hears of each row that changed since, in the order of the changes, and of no other: after a moment,
+/// and from before this start. The same as a look at every row says.
+#[test]
+fn what_changed_since_is_the_same_as_a_look_at_every_row_says() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("nova.db");
+    let mut store = Store::open(&file).unwrap();
+    let mut ids: Vec<_> = (0..30).map(|_| ThingId::new()).collect();
+    let (mut drafts, mut heard, mut luck) = (vec![], 0, 7u64);
+    let mut to = |most: usize| {
+        luck = luck.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (luck >> 33) as usize % most
+    };
+    for round in 0..600 {
+        let (places, does) = ([to(30), to(30)], to(12));
+        let new = |id, n: usize| Thing::new(id, WorkspaceId::new(), Kind::Room, format!("{n}"), 1);
+        let some = store.write(Keep::Soon, |w| {
+            for place in places {
+                match does {
+                    0 if w.thing(ids[place])?.is_some() => w.delete_thing(ids[place])?,
+                    1 => {
+                        let mut it = Decision::new(DecisionId::new(), "test", "Open", "Read", w.now);
+                        it.state = if round % 2 == 0 { Decided::Open } else { Decided::Passed { at: w.now } };
+                        w.put_decision(it)?;
+                    }
+                    2 | 3 => {
+                        let (id, thing) = (DraftId::new(), ids[place]);
+                        drafts.push(id);
+                        w.put_draft(Draft { id, rev: 0, thing, on: "Here".into(), text: "Half a".into(), at: 1 })?;
+                    }
+                    4 if !drafts.is_empty() => w.delete_draft(drafts[place % drafts.len()])?,
+                    _ => w.put_thing(new(ids[place], round))?,
+                }
+            }
+            Ok(())
+        });
+        // What is gone never comes back under its old number.
+        if some.is_err() || does == 0 {
+            for place in places {
+                ids[place] = ThingId::new();
+            }
+        }
+        if round % 200 == 199 {
+            drop(store);
+            store = Store::open(&file).unwrap();
+        }
+        let now = store.rev();
+        for since in [0, 1, now.saturating_sub(40), now.saturating_sub(5), now.saturating_sub(1), now] {
+            let all = "SELECT json FROM rows NOT INDEXED WHERE rev > ? ORDER BY rev, key";
+            let mut all = store.db.prepare_cached(all).unwrap();
+            let mut all: Vec<Row> = all.query_map([since], crate::column).unwrap().map(Result::unwrap).collect();
+            all.retain(|it| since > 0 || !matches!(it, Row::Gone(_)));
+            assert_eq!(store.rows(since).unwrap(), all, "since {since} of {now}");
+            heard += all.len();
+        }
+    }
+    assert!(heard > 10_000, "{heard}");
+}
+
+/// Whatever stands in the file, a start goes on behind it, and a window that has all of it gets nothing twice.
+#[test]
+fn a_start_goes_on_behind_the_last_change_whatever_it_was() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("nova.db");
+    let mut store = Store::open(&file).unwrap();
+    let mut thing = Thing::new(ThingId::new(), WorkspaceId::new(), Kind::Room, "One".into(), 1);
+    store.write(Keep::Soon, |w| w.put_thing(thing.clone())).unwrap();
+    for round in 0..4 {
+        for n in 0..50 {
+            thing.line = format!("{round} {n}");
+            store.write(Keep::Soon, |w| w.put_thing(thing.clone())).unwrap();
+        }
+        // The last change is one of a talk alone in every other round.
+        if round % 2 == 0 {
+            let said = Body::Words { text: "One more".into(), done: true };
+            store.write(Keep::Soon, |w| w.add(thing.id, ItemId::new(), None, said).map(drop)).unwrap();
+        }
+        let since = Since { start: store.start(), rev: store.rev(), half: None, tail: None };
+        drop(store);
+        store = Store::open(&file).unwrap();
+        assert!(store.rev() > since.rev, "{} after {}", store.rev(), since.rev);
+        assert_eq!(store.from(Some(since)).unwrap(), since.rev, "it is from this file's past");
+        assert!(store.rows(since.rev).unwrap().is_empty());
+        let ahead = Since { rev: since.rev + 1, ..since };
+        assert_eq!(store.from(Some(ahead)).unwrap(), 0, "nobody was given that in the last start");
     }
 }
 

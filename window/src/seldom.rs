@@ -115,7 +115,10 @@ fn a_plan_that_is_used_up_says_the_hour_and_the_way_on_is_as_wide_as_its_words()
     new(&mut s, "say One\nlimit 95", "limit is reached. It opens again");
     let says = s.says(".row-ended");
     assert!(says.contains(" at ") && says.contains(':'), "{says}");
-    s.until("the way on", |s| !s.all(".goes-on button").is_empty());
+    // Nobody is asked for so short a limit. This one wants to be.
+    s.until("it goes on by itself", |s| !s.all("#goes-not").is_empty());
+    s.press("#goes-not");
+    s.until("the way on", |s| s.says(".goes-on").starts_with("Go on "));
     s.run(100.0);
     let way = s.one(".goes-on button");
     // "Go on tomorrow at 0:25" is the longest of them.
@@ -131,32 +134,30 @@ fn a_plan_that_is_used_up_says_the_hour_and_the_way_on_is_as_wide_as_its_words()
     );
 }
 
-/// Once that is pressed it says what will happen, in the talk and in the Inbox, and one can still take it back (#747).
+/// It goes on by itself when its plan opens, and says so from the first moment, and nobody is asked. One press and it waits for the person, and with the next it goes on then after all (#747, #748).
 #[test]
 fn a_session_that_goes_on_by_itself_later_says_when_and_can_be_told_not_to() {
     let mut s = Screen::new();
-    let it = new(&mut s, "say One\nlimit 95", "limit is reached. It opens again");
-    s.until("the way on", |s| s.says(".goes-on").contains(" at "));
+    new(&mut s, "say One\nlimit 95", "limit is reached. It opens again");
+    s.until("when it goes on", |s| s.says(".goes-on").contains("It goes on by itself at "));
     s.run(400.0);
-    let at = s.each(".goes-on button")[0].strip_prefix("Go on ").map(str::to_owned).unwrap();
+    let at = s.says(".goes-on-says").strip_prefix("It goes on by itself ").unwrap().to_owned();
+    assert_eq!(s.says("#goes-not"), "Do not");
+    assert!(s.window.nova.desk.needs().is_empty(), "nobody is asked");
+    s.press("#goes-not");
+    s.until("one can choose", |s| s.says(".goes-on").contains(&format!("Go on {at}")));
+    assert!(s.all("#goes-not").is_empty());
     s.press(".goes-on button");
-    s.until("when it goes on", |s| s.says(".goes-on").contains("It goes on by itself"));
-    s.run(400.0);
-    assert_eq!((s.says(".goes-on-says"), s.says("#goes-not")), (format!("It goes on by itself {at}"), "Do not".into()));
+    s.until("it does after all", |s| s.says(".goes-on-says") == format!("It goes on by itself {at}"));
     s.press("#control");
     s.run(300.0);
     let inbox = s.says(".centre");
-    assert!(inbox.contains(&format!("It goes on by itself {at}")), "{inbox}");
-    s.window.nova.act(|d| d.go(View::Thing(it)));
-    s.run(300.0);
-    s.press("#goes-not");
-    s.until("one can choose anew", |s| s.says(".goes-on").contains(&format!("Go on {at}")));
-    assert!(s.all("#goes-not").is_empty());
+    assert!(inbox.contains(&format!("It goes on by itself {at}")), "who pressed it reads what comes of it: {inbox}");
 }
 
-/// The Inbox has one card for a plan that is used up, and each session that stands still for it has the way on.
+/// Each session that stands still for a plan goes on by itself, and "Do not" in one of them is said for that one alone.
 #[test]
-fn a_second_session_at_the_same_limit_can_go_on_too() {
+fn a_second_session_at_the_same_limit_goes_on_too_and_is_told_not_to_alone() {
     let mut s = Screen::new();
     // Both are at work when it comes. One that begins later waits for it, and has nothing to go on with.
     let both = ["One", "Two"].map(|says| {
@@ -170,10 +171,41 @@ fn a_second_session_at_the_same_limit_can_go_on_too() {
     for it in both {
         s.window.nova.act(|d| d.go(View::Thing(it)));
         s.until("the limit", |s| s.says(".pane.on .row-ended").contains("limit is reached. It opens again"));
-        s.until("the way on", |s| {
-            s.each(".pane.on .goes-on button").first().is_some_and(|it| it.starts_with("Go on ") && it.contains(" at "))
-        });
+        s.until("it goes on", |s| s.says(".pane.on .goes-on").contains("It goes on by itself at "));
     }
+    s.press(".pane.on #goes-not");
+    s.until("the way on", |s| s.says(".pane.on .goes-on").starts_with("Go on "));
+    s.window.nova.act(|d| d.go(View::Thing(both[0])));
+    s.run(300.0);
+    assert!(s.says(".pane.on .goes-on").contains("It goes on by itself at "), "{}", s.says(".pane.on .goes-on"));
+}
+
+/// The list knows of the limit before the talk that one comes to has its end. "Do not" stood there at once then, and went down
+/// by as much as it is high when the end came: a press went past it.
+#[test]
+fn what_one_can_press_at_a_limit_comes_with_the_end_of_the_turn_and_not_before() {
+    let mut s = Screen::new();
+    let both = ["One", "Two"].map(|says| {
+        s.press("#new-tab");
+        s.run(100.0);
+        s.say(&format!("say {says}\nhold\nlimit 95"));
+        s.until("it is at work", |s| s.says(".pane.on .answer").contains(says));
+        s.window.nova.here().unwrap()
+    });
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("both stand still", |s| both.iter().all(|it| s.window.nova.desk.goes_on_later(*it).is_some()));
+    // The first one was out of sight when it ended.
+    s.window.nova.act(|d| d.go(View::Thing(both[0])));
+    let mut stood = vec![];
+    for _ in 0..60 {
+        s.frame();
+        if s.says(".pane.on .answer").contains("One") {
+            stood.extend(s.all(".pane.on #goes-not").first().map(|it| s.rect(*it)[1]));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    stood.dedup();
+    assert_eq!(stood.len(), 1, "it stands still from the first moment on: {stood:?}");
 }
 
 /// Said as long as it is so, and not a moment longer.

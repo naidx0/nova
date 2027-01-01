@@ -466,6 +466,9 @@ impl Surface {
 	}
 }
 
+/// What a window can be made of, the first one before the other.
+const FORMATS: [Format; 2] = [Format::Bgra8, Format::Rgba8];
+
 impl backend::Surface<Direct3D11> for Surface {
 	fn caps(&self) -> SurfaceCaps {
 		let mut pacings = vec![Pacing::Fifo, Pacing::Mailbox];
@@ -473,7 +476,7 @@ impl backend::Surface<Direct3D11> for Surface {
 			pacings.push(Pacing::Immediate);
 		}
 		SurfaceCaps {
-			formats: vec![Format::Bgra8, Format::Rgba8],
+			formats: FORMATS.to_vec(),
 			pacings,
 			translucent: self.composition.is_some(),
 		}
@@ -705,6 +708,13 @@ mod tests {
 			immediate.context.Unmap(&staging, 0);
 			texel
 		}
+	}
+
+	/// Nova: Windows without a card translates each program once for each
+	/// order of the colours that it draws onto.
+	#[test]
+	fn nova_a_window_and_its_parts_have_one_order_of_the_colours() {
+		assert_eq!(super::FORMATS[0], crate::renderer::TARGET_FORMAT);
 	}
 
 	#[test]

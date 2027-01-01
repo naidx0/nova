@@ -63,6 +63,12 @@ fn open(w: &Window) -> Vec<&Decision> {
     w.decisions.iter().filter(|d| d.state == Decided::Open).collect()
 }
 
+/// The card is for who wants to be asked. Without that what a limit cut off goes on by itself.
+async fn asks_at_limits(w: &mut Window) {
+    w.until("its computer", |w| w.nova.is_some()).await;
+    w.ok(Act::Resumes { id: w.nova.unwrap(), on: false }).await;
+}
+
 fn titled<'a>(w: &'a Window, title: &str) -> Option<&'a Decision> {
     w.decisions.iter().find(|d| d.title.contains(title))
 }
@@ -737,6 +743,7 @@ async fn what_stands_at_a_limit_goes_on_after_a_turn_that_began_later_and_not_af
     let folder = tempfile::tempdir().unwrap();
     let _host = Engine::start(folder.path());
     let mut w = Window::open(folder.path());
+    asks_at_limits(&mut w).await;
     let (under_way, full, later) = (w.thread().await, w.thread().await, w.thread().await);
     w.say(under_way, "say Begun\nsleep 2500\nsay Through").await;
     w.until("it works", |w| w.words(under_way) == ["Begun"]).await;
@@ -972,6 +979,7 @@ async fn what_stands_at_the_limit_of_one_plan_waits_for_that_plan_and_not_for_an
     has_plans(at, "echo In", &["openai-codex/fine", "anthropic/fine"]);
     let _host = Engine::start(at);
     let mut w = Window::open(at);
+    asks_at_limits(&mut w).await;
     let mut on = vec![];
     for model in ["openai-codex/fine", "anthropic/fine", "openai-codex/fine"] {
         on.push(w.thread_with(of_made(model)).await);
@@ -996,6 +1004,7 @@ async fn a_session_without_a_model_of_its_own_waits_for_the_plan_that_answered_i
     has_plans(at, "echo In", &["openai-codex/fine", "anthropic/fine"]);
     let _host = Engine::start(at);
     let mut w = Window::open(at);
+    asks_at_limits(&mut w).await;
     let usual = Pick { model: None, ..of_made("") };
     let mut on = vec![];
     for pick in [usual.clone(), of_made("anthropic/fine"), usual] {
@@ -1618,6 +1627,7 @@ mod late_look {
     }
 
     async fn limit(it: &mut Trial, thing: ThingId, mut program: Program, until: Ms) -> Decision {
+        asks_at_limits(&mut it.w).await;
         let why = Why::Limit { until: Some(until) };
         // In the middle of its work: before that a message waits by itself.
         program.words("w", "I began").await;
@@ -1724,8 +1734,17 @@ mod late_look {
             Typed::OtherModel => {
                 let q = ItemId::new();
                 let (text, pick) = ("Q".into(), Some(other.clone()));
-                it.w.ok(Act::Say { thing: a, item: q, text, files: vec![], pick, how: How::Next, chosen: vec![] })
-                    .await;
+                it.w.ok(Act::Say {
+                    thing: a,
+                    item: q,
+                    text,
+                    files: vec![],
+                    pick,
+                    how: How::Next,
+                    chosen: vec![],
+                    by_hand: vec![],
+                })
+                .await;
                 Some(q)
             }
             Typed::Picked => None,
@@ -1802,6 +1821,108 @@ mod late_look {
             assert_eq!(it.w.sent(p), Some(Sent::Taken));
             assert_eq!(it.w.thing(a).mark, Mark::Stopped);
             assert_eq!(it.w.all(a).filter(|i| matches!(i.body, Body::Said(_))).count(), 2);
+        });
+    }
+
+    fn goes_on(w: &Window, thing: ThingId) -> Option<&Decision> {
+        w.decisions.iter().find(|d| d.is_about(thing) && matches!(d.state, Decided::Chosen { .. }))
+    }
+
+    /// The limit comes in the middle of a turn, and nobody is there. It goes on when that is over, as often as that helps. One
+    /// press and it waits for the person, this time.
+    #[test]
+    fn what_the_limit_cut_off_goes_on_by_itself_and_not_after_do_not() {
+        with_clock(async |folder| {
+            let mut it = Trial::sent(folder, None, false, None).await;
+            let a = it.thing;
+            let (mut program, _) = it.begin("P").await;
+            for round in 1..=2 {
+                let why = Why::Limit { until: Some(nova_store::now() + 60_000) };
+                program.words("w", "I began").await;
+                program.tell(Event::Gone(why)).await;
+                program.gone().await;
+                it.w.ended(a, round).await;
+                it.w.until("it goes on by itself", |w| goes_on(w, a).is_some()).await;
+                assert!(open(&it.w).is_empty(), "nobody is asked");
+                assert!(it.w.thing(a).mark == Mark::Stopped && it.w.thing(a).limit.is_some());
+                if round == 1 {
+                    advance(&mut it).await;
+                    (program, _) = it.begin("Go on where you stopped.").await;
+                }
+            }
+            let card = goes_on(&it.w, a).unwrap().clone();
+            assert_eq!(card.why, "This session stands still. It goes on by itself then.");
+            it.w.ok(Act::Undo { decision: card.id }).await;
+            it.w.until("it asks", |w| open(w).iter().any(|d| d.is_about(a))).await;
+            let why = &open(&it.w)[0].why;
+            assert_eq!(why, "This session stands still. It goes on by itself then, once you press it here.");
+            nova_store::AHEAD.store(600_000, Relaxed);
+            it.w.thread_with(pick_of("made")).await;
+            it.w.wait(300).await;
+            assert!(it.starts.is_empty() && it.w.thing(a).mark == Mark::Stopped);
+        });
+    }
+
+    /// The window shows at once what a press does, so the next press comes before the computer has answered the first one.
+    #[test]
+    fn a_press_right_behind_do_not_counts() {
+        with_clock(async |folder| {
+            let mut it = Trial::sent(folder, None, false, None).await;
+            let (mut program, _) = it.begin("P").await;
+            let a = it.thing;
+            program.words("w", "I began").await;
+            program.tell(Event::Gone(Why::Limit { until: Some(nova_store::now() + 60_000) })).await;
+            program.gone().await;
+            for _ in 0..2 {
+                it.w.until("it goes on by itself", |w| goes_on(w, a).is_some()).await;
+                let read = goes_on(&it.w, a).unwrap().clone();
+                it.w.ok(Act::Undo { decision: read.id }).await;
+                it.w.ok(press(&read, "Go on then")).await;
+            }
+            it.w.until("it goes on by itself", |w| goes_on(w, a).is_some()).await;
+        });
+    }
+
+    /// The switch in the settings. What was to go on waits for the person from then on, too.
+    #[test]
+    fn without_the_switch_a_limit_asks() {
+        with_clock(async |folder| {
+            let mut it = Trial::sent(folder, None, false, None).await;
+            let (mut program, _) = it.begin("P").await;
+            let a = it.thing;
+            program.words("w", "I began").await;
+            program.tell(Event::Gone(Why::Limit { until: Some(nova_store::now() + 60_000) })).await;
+            program.gone().await;
+            it.w.until("it goes on by itself", |w| goes_on(w, a).is_some()).await;
+            assert_eq!(it.w.no(Act::Resumes { id: a, on: false }).await, NoCode::Invalid);
+            it.w.ok(Act::Resumes { id: it.w.nova.unwrap(), on: false }).await;
+            it.w.until("it asks", |w| open(w).iter().any(|d| d.is_about(a))).await;
+            let (b, _) = second_limit(&mut it, nova_store::now() + 60_000).await;
+            assert!(goes_on(&it.w, a).is_none() && goes_on(&it.w, b).is_none());
+        });
+    }
+
+    /// Nobody pays for what they did not press. With an hour beside it "Go on then" stands there, and waits for the press.
+    #[test]
+    fn a_limit_about_money_asks_also_when_it_says_an_hour() {
+        with_clock(async |folder| {
+            let mut it = Trial::sent(folder, None, false, None).await;
+            let (mut program, _) = it.begin("P").await;
+            let a = it.thing;
+            program.words("w", "I began").await;
+            program.tell(Event::Pays).await;
+            program.tell(Event::Gone(Why::Limit { until: Some(nova_store::now() + 60_000) })).await;
+            program.gone().await;
+            it.w.until("it asks", |w| open(w).iter().any(|d| d.is_about(a))).await;
+            let card = open(&it.w)[0].clone();
+            assert!(
+                goes_on(&it.w, a).is_none() && card.choices.iter().any(|way| way.label == "Go on then"),
+                "{card:?}"
+            );
+            nova_store::AHEAD.store(600_000, Relaxed);
+            it.w.thread_with(pick_of("made")).await;
+            it.w.wait(300).await;
+            assert!(it.starts.is_empty() && it.w.thing(a).mark == Mark::Stopped);
         });
     }
 
@@ -2012,6 +2133,7 @@ mod late_look {
     fn undo_an_old_try_again_cannot_stop_a_later_scheduled_turn() {
         with_clock(async |folder| {
             let (mut it, undo) = trying_again(folder).await;
+            asks_at_limits(&mut it.w).await;
             let (mut retry, _) = it.begin("P").await;
             it.w.until("P began", |w| w.sent(it.p) == Some(Sent::Taken)).await;
             retry.words("w", "I began").await;

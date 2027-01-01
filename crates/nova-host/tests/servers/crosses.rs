@@ -197,7 +197,7 @@ fn files_of(at: &Path) -> usize {
 async fn gives_a_password(house: &House, owner: &mut Seat, heard: &Heard) -> String {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     let (key, id) = (nova_keys::Key::of(uuid::Uuid::new_v4().as_bytes()), uuid::Uuid::now_v7());
-    let wish = Wish { id, lock: STANDARD.encode(key.lock().bytes()) };
+    let wish = Wish { id, lock: STANDARD.encode(key.lock().bytes()), only: vec![] };
     let (mut ear, line, send) = nova_link::open(Box::new(tapped(reads::from_there(house).await, heard)));
     tokio::spawn(send);
     line.send(Out::words(&Passwords::PasswordsWish { wish, name: "Laptop".into() }).unwrap());

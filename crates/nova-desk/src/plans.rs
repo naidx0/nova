@@ -17,6 +17,8 @@ pub enum Far {
     Waits,
     Done,
     Stopped,
+    /// At the limit of its agent, which is no fault.
+    Limit,
 }
 
 /// What is worked by in a thread: its plan, or else the list that its agent keeps for itself.
@@ -38,7 +40,7 @@ impl<'a> Doing<'a> {
     pub fn of(it: &'a Plan) -> Option<Self> {
         let steps: Vec<_> = it.real().map(|step| (far(step), called(&step.words))).collect();
         let first = |far: &Far| steps.iter().position(|(is, _)| is == far);
-        let at = [Far::Waits, Far::Works, Far::Stopped, Far::ToCome].iter().find_map(first).unwrap_or(0);
+        let at = [Far::Waits, Far::Works, Far::Stopped, Far::Limit, Far::ToCome].iter().find_map(first).unwrap_or(0);
         let named = !it.title.is_empty() && (it.over() || !it.begun());
         // Nobody is at the next step until somebody presses Start.
         let rests = it.begun() && !goes(it) && steps.get(at)?.0 == Far::ToCome;
@@ -109,6 +111,7 @@ pub fn far(step: &Step) -> Far {
         State::Works => Far::Works,
         State::Waits => Far::Waits,
         State::Done => Far::Done,
+        State::Stopped(_) if step.state.at_limit() => Far::Limit,
         State::Stopped(_) => Far::Stopped,
     }
 }
@@ -122,6 +125,7 @@ impl Far {
             Self::Waits => "needs you",
             Self::Done => "done",
             Self::Stopped => "stopped",
+            Self::Limit => "waits for its plan",
         }
     }
 }
@@ -200,13 +204,9 @@ impl Desk {
     /// What stands quietly under a step, when there is more to say than its words.
     pub fn step_says(&self, it: &Plan, at: usize) -> Option<String> {
         let step = it.steps.get(at)?;
-        let line = || {
-            let thing = step.thing?;
-            match self.waits_for_plan(thing) {
-                Some((until, ahead)) => Some(words::plan_opens(until, self.now(), ahead)),
-                None => self.thing(thing).map(|thing| thing.line.clone()),
-            }
-        };
+        let opens = || self.step_opens(step).map(|(until, ahead)| words::plan_opens(until, self.now(), ahead));
+        let line = || opens().or_else(|| self.thing(step.thing?).map(|thing| thing.line.clone()));
+        let later = || self.goes_on_later(step.thing?).map(|it| it.1);
         let said = match &step.state {
             State::Works | State::Waits => match step.then {
                 Some(Then::Stop) => "Stops now".into(),
@@ -214,6 +214,7 @@ impl Desk {
                 None => line().unwrap_or_default(),
             },
             State::Done => step.came.clone(),
+            State::Stopped(why) if step.state.at_limit() => later().or_else(opens).unwrap_or_else(|| why.clone()),
             State::Stopped(why) => why.clone(),
             State::Todo => {
                 let named = |all: &[StepId]| {
@@ -238,6 +239,20 @@ impl Desk {
         (!said.is_empty()).then_some(said)
     }
 
+    /// When the plan opens that a step waits for, and how far the clock at the wall is ahead. Nothing once it was told to go on
+    /// then: that is what it says.
+    pub fn step_opens(&self, step: &Step) -> Option<(Ms, Ms)> {
+        let thing = step.thing.filter(|_| step.then.is_none())?;
+        match far(step) {
+            Far::Works | Far::Waits => self.waits_for_plan(thing),
+            Far::Limit if self.goes_on_later(thing).is_none() => {
+                let until = self.thing(thing)?.limit?.until.filter(|until| *until > self.now())?;
+                Some((until, self.ahead))
+            }
+            _ => None,
+        }
+    }
+
     /// Everything there is to say about a step, quietly, from top to bottom. That it has nothing to say `now` is said too.
     pub fn under(&self, it: &Plan, at: usize) -> Vec<Under> {
         let Some(step) = it.steps.get(at) else { return vec![] };
@@ -255,7 +270,9 @@ impl Desk {
         let mut all: Vec<_> = wishes.collect();
         let (says, since) = (self.step_says(it, at), self.step_since(it, step));
         let to = step.thing.filter(|_| far != Far::ToCome && (says.is_some() || since.is_some()));
-        let stopped = far == Far::Stopped && step.old.is_none();
+        // Before its plan is open it would only meet the limit again.
+        let open = || self.step_opens(step).is_none() && step.thing.is_none_or(|it| self.goes_on_later(it).is_none());
+        let stopped = (far == Far::Stopped || far == Far::Limit && open()) && step.old.is_none();
         let now = line("now", says.unwrap_or_default(), stopped.then(|| again("Again")).into_iter().collect());
         all.push(Under { since, to, ..now });
         if let Some((says, name)) = old_says(step) {
@@ -266,6 +283,18 @@ impl Desk {
             all.push(Under { to: last.thing, ..line("past", says, vec![]) });
         }
         all
+    }
+
+    /// What has each step again that stopped, when nothing of the plan is at work and nothing will be before that. Nothing: it
+    /// goes on, it is over, it waits for a limit, or one can start it.
+    pub fn again_all(&self, it: &Plan) -> Vec<DoPlan> {
+        let all = it.steps.iter().enumerate().filter(|(_, step)| matches!(step.state, State::Stopped(_)));
+        let again =
+            |at| self.under(it, at).into_iter().flat_map(|it| it.acts).find(|it| matches!(it.1, DoPlan::Again { .. }));
+        let acts: Option<Vec<_>> = all.clone().map(|(at, _)| again(at).map(|it| it.1)).collect();
+        let behind: HashSet<_> = all.flat_map(|(_, step)| it.behind(step.id)).collect();
+        let goes = |step: &Step| step.due && step.state == State::Todo && !behind.contains(&step.id);
+        if it.at_work() || it.can_start() || it.steps.iter().any(goes) { vec![] } else { acts.unwrap_or_default() }
     }
 
     /// Who does a step and where: as short as it can be, and whole.
@@ -299,9 +328,9 @@ impl Desk {
     }
 
     /// The plan that the agent wrote as the last thing in this talk and that nobody has started yet. Once the person has said
-    /// something else it is only the line over the box.
+    /// something else it is only the line over the box. Nobody begins it here when the session went on elsewhere.
     pub fn plan_comes(&self, thing: ThingId) -> Option<&Plan> {
-        let it = self.plan(thing).filter(|it| it.waits() && !self.is_guest(thing))?;
+        let it = self.plan(thing).filter(|it| it.waits() && !self.is_guest(thing) && !self.is_left(thing))?;
         let last = self.chat(thing)?.newest().find_map(|it| match &it.body {
             Body::Said(said) if !matches!(said.by, Who::Agent(_)) => Some(false),
             Body::Did(did) if did.what == nova_model::What::Plan && did.no.is_none() => Some(true),

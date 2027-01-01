@@ -7,7 +7,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use nova_desk::carry::Fits;
-use nova_model::carry::{Carried, Carries};
+use nova_model::carry::{Carried, Carries, Ticked};
 use nova_model::{Ms, ThingId};
 use nova_pages::extension::{BY_SITE, Extension, OFFERS, Offer, covers, door, sign_in, unpack};
 use stencil_kit::MenuItem;
@@ -37,9 +37,9 @@ pub(super) struct Extensions {
     comes: Option<&'static str>,
     /// How many came until now. Each lies where the one before it lay.
     reads: u32,
-    /// The person said yes to these on the page of another computer of theirs, and whether each is on there. The first one
+    /// The person said yes to these for another computer of theirs, by its road, and whether each is on there. The first one
     /// is on its way while `carries`.
-    next: VecDeque<(&'static Offer, bool)>,
+    next: VecDeque<(String, &'static Offer, bool)>,
     carries: bool,
     /// What comes from the web in a test.
     #[cfg(test)]
@@ -209,7 +209,6 @@ fn puts(nova: &mut Nova, it: Extension) -> Result<(), String> {
 // From one computer of the person to another. The files come from the maker each time, and what it kept stays there.
 
 /// Which of them can come to this computer.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn fits(nova: &Nova) -> Fits {
     Fits { extends: seen(nova).extensions.there, offers: OFFERS.iter().map(|it| it.name.to_owned()).collect() }
 }
@@ -243,43 +242,40 @@ pub fn tells_others(nova: &mut Nova) {
     nova.desk.carry_extensions(all);
 }
 
-/// The one press of the person: all that is ticked on the page of that computer. The extensions among it come one after the
-/// other. The page that calls this is drawn anew (#668, 86), until then only the tests do.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn brings_over(nova: &mut Nova) {
+/// The one press of the person: all that is new on that computer, or what they `picked` of it. The extensions among it come
+/// one after the other.
+pub fn brings_over(nova: &mut Nova, road: &str, picked: Option<&[Ticked]>) {
     let offer = |name: &str| OFFERS.iter().find(|it| it.name == name);
-    let all = nova.desk.carry_bring();
-    mine(nova).next.extend(all.into_iter().filter_map(|(name, on)| Some((offer(&name)?, on))));
+    let all = nova.desk.carry_bring(road, picked);
+    mine(nova).next.extend(all.into_iter().filter_map(|(name, on)| Some((road.to_owned(), offer(&name)?, on))));
     next(nova);
 }
 
 /// Away again with one press, what came with the last one from that computer, and what the extensions kept here.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn takes_back(nova: &mut Nova, road: &str) {
-    let names = nova.desk.carry_back(road);
-    let all = seen(nova).extensions.all.iter().filter(|it| names.contains(&it.name)).map(|it| it.key.clone());
-    for key in all.collect::<Vec<_>>() {
-        removes(nova, &key);
+    let here: Vec<_> = seen(nova).extensions.all.iter().filter_map(|it| it.key.parse().ok()).collect();
+    for key in nova.desk.carry_back(road, &here) {
+        removes(nova, &key.to_string());
     }
 }
 
 fn next(nova: &mut Nova) {
     let it = mine(nova);
-    if let (Some((offer, _)), None) = (it.next.front().copied(), it.comes) {
+    if let (Some(offer), None) = (it.next.front().map(|it| it.1), it.comes) {
         it.carries = true;
         fetches(nova, offer);
     }
 }
 
 fn came_over(nova: &mut Nova, it: Result<Extension, String>) {
-    let Some((offer, on)) = mine(nova).next.pop_front() else { return };
+    let Some((road, offer, on)) = mine(nova).next.pop_front() else { return };
     let there = seen(nova).extensions.all.iter().any(|it| it.name == offer.name);
-    let went = match it {
-        Ok(_) if there => Err("It is here already".into()),
-        Ok(it) => puts(nova, Extension { on, ..it }),
-        Err(why) => Err(why),
+    let (id, why) = match it {
+        Ok(_) if there => (None, Some("It is here already".into())),
+        Ok(it) => (it.key.parse().ok(), puts(nova, Extension { on, ..it }).err()),
+        Err(why) => (None, Some(why)),
     };
-    nova.desk.carry_came(Carries::Extension, offer.name, None, went.err());
+    nova.desk.carry_came(&road, Carries::Extension, offer.name, id, why);
 }
 
 // On the line of a page.

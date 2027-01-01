@@ -21,10 +21,16 @@ use std::{
 /// somebody begins to need while this goes on is never old.
 const YOUNG: Duration = Duration::from_secs(14 * 24 * 3_600);
 
+/// Of a pack its list says when it was written, and the list has to be as old as a single object. The pack itself is made young with
+/// the first of its objects that git finds again, and that is at each start of Nova. So it is asked only whether that was just now.
+const FOUND: Duration = Duration::from_secs(3_600);
+
 /// One object, or a pack with many.
 struct Old {
     file: PathBuf,
     names: Vec<String>,
+    /// It stays when somebody found it again since then.
+    until: SystemTime,
 }
 
 impl Shelf {
@@ -37,6 +43,12 @@ impl Shelf {
         let own = |it: &&PathBuf| it.join("objects").is_dir() && !it.join(OF).exists();
         let one = |it: &PathBuf| self.sweeps_one(&tools.git, it, until, rests).unwrap_or(0);
         let homes = self.homes().or_else(|e| no(NoCode::Failed, e.to_string()))?;
+        // Nova ended while it packed one.
+        let left = |it: &&PathBuf| {
+            let named = it.file_name().is_some_and(|it| it.to_string_lossy().starts_with(crate::parcel::BESIDE));
+            named && it.metadata().and_then(|it| it.modified()).is_ok_and(|it| it < until)
+        };
+        homes.iter().filter(left).for_each(|it| _ = fs::remove_dir_all(it));
         Ok(homes.iter().filter(own).take_while(|_| rests()).map(one).sum())
     }
 
@@ -68,8 +80,20 @@ impl Shelf {
         }
         let Some(named) = self.named(own)?.filter(|_| rests()) else { return Ok(0) };
         let needed = below(&git, named)?;
-        let goes = old.iter().filter(|it| !it.names.iter().any(|name| needed.contains(name)));
-        Ok(goes.take_while(|_| rests()).map(|it| takes(&it.file, until)).sum())
+        let mut went = 0;
+        for it in &old {
+            let stays: Vec<&String> = it.names.iter().filter(|name| needed.contains(*name)).collect();
+            if !stays.is_empty() && stays.len() == it.names.len() {
+                continue;
+            }
+            if !rests() {
+                break;
+            }
+            // The first files of a folder lie in one pack. What is needed of it has to be in another one before it goes.
+            let again = if stays.is_empty() { 0 } else { packs(&git, &store, &stays)? };
+            went += takes(it).saturating_sub(again);
+        }
+        Ok(went)
     }
 
     /// Everything that the books of this project and of its copies name, and more: whatever may be a name. None: one of them is in
@@ -166,6 +190,16 @@ fn below(git: &Program, names: HashSet<String>) -> Result<HashSet<String>> {
     Ok(all)
 }
 
+/// Puts these into a pack of their own. Gives how many bytes that are.
+fn packs(git: &Program, store: &Path, names: &[&String]) -> Result<u64> {
+    let list: String = names.iter().flat_map(|it| [it.as_str(), "\n"]).collect();
+    // From the folder in which this git runs. Nothing is pressed anew.
+    let said = git.run(&["pack-objects", "--quiet", "--window=0", "objects/pack/pack"], list.as_bytes())?;
+    let said = String::from_utf8_lossy(&said);
+    let files = said.lines().flat_map(|it| ["pack", "idx", "rev"].map(|kind| format!("pack/pack-{it}.{kind}")));
+    Ok(files.filter_map(|it| fs::metadata(store.join(it)).ok()).map(|it| it.len()).sum())
+}
+
 /// All in this store that nobody has written since then.
 fn old(git: &Program, store: &Path, until: SystemTime) -> Result<Vec<Old>> {
     let list = |it: &Path| fs::read_dir(it).into_iter().flatten().flatten().map(|it| it.path()).collect::<Vec<_>>();
@@ -175,23 +209,24 @@ fn old(git: &Program, store: &Path, until: SystemTime) -> Result<Vec<Old>> {
         for file in list(&folder) {
             let name = file.file_name().and_then(|it| it.to_str()).filter(|it| matches!(it.len(), 38 | 62));
             if let Some(name) = name.filter(|_| is_old(&file, until)) {
-                all.push(Old { names: vec![format!("{first}{name}")], file });
+                all.push(Old { names: vec![format!("{first}{name}")], file, until });
             }
         }
     }
     for file in list(&store.join("pack")) {
         let is = |what: &str| file.extension().is_some_and(|it| it == what);
-        if !is_old(&file, until) {
+        if !is_old(&if is("pack") { file.with_extension("idx") } else { file.clone() }, until) {
             continue;
         }
-        // What was left when Nova ended right after it took the pack away.
-        if (is("idx") || is("rev")) && is_gone(&file.with_extension("pack")) {
-            all.push(Old { names: vec![], file });
+        // What was left when Nova ended right after it took the pack away, and when a git was ended that wrote one.
+        let half = file.file_name().is_some_and(|it| it.to_string_lossy().starts_with("tmp_"));
+        if half || (is("idx") || is("rev")) && is_gone(&file.with_extension("pack")) {
+            all.push(Old { names: vec![], file, until });
             continue;
         }
-        if !is("pack") {
+        let Some(until) = SystemTime::now().checked_sub(FOUND).filter(|it| is("pack") && is_old(&file, *it)) else {
             continue;
-        }
+        };
         // Outside of a repository git takes the names of any list for short ones and says no word. A pack is called by a name as
         // long as those in it.
         let long = file.file_stem().and_then(|it| it.to_str()?.strip_prefix("pack-")).map(str::len);
@@ -204,7 +239,7 @@ fn old(git: &Program, store: &Path, until: SystemTime) -> Result<Vec<Old>> {
         let said = git.run(&["show-index", kind], &index)?;
         let names =
             String::from_utf8_lossy(&said).lines().filter_map(|it| Some(it.split(' ').nth(1)?.into())).collect();
-        all.push(Old { file, names });
+        all.push(Old { file, names, until });
     }
     Ok(all)
 }
@@ -220,11 +255,11 @@ fn is_old(file: &Path, until: SystemTime) -> bool {
 
 /// Its age is looked at once more right before, and that has to stay: between `named`, which lets go of all books at its end, and
 /// this a turn can begin or a copy be made that needs it. Git finds it there, writes nothing, and makes it as young as now.
-fn takes(file: &Path, until: SystemTime) -> u64 {
-    if !is_old(file, until) {
+fn takes(Old { file, until, .. }: &Old) -> u64 {
+    if !is_old(file, *until) {
         return 0;
     }
-    let mut files = vec![file.to_path_buf()];
+    let mut files = vec![file.clone()];
     if file.extension().is_some_and(|it| it == "pack") {
         // After it: a list without its pack is nothing to git, and a pack without its list would lie there for ever.
         files.extend(["idx", "rev"].map(|it| file.with_extension(it)));

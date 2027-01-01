@@ -1,9 +1,12 @@
 //! What the tools for agents keep and look up: who waits for whom, and who started whom.
 
-use crate::{Finder, Result, Write, column};
-use nova_model::{Body, Decision, Did, ItemId, Mark, Row, Thing, ThingId, Workspace, tools};
+use crate::{Finder, Growing, Result, Store, Write, column, streams};
+use nova_model::{Body, Decision, Did, InRow, ItemId, Mark, Row, Thing, ThingId, Workspace, tools};
 use rusqlite::{OptionalExtension, params, params_from_iter};
 use uuid::Uuid;
+
+/// The index of `schema.sql` has them in this order, and nothing of a session.
+const OPEN: &str = "SELECT json FROM rows WHERE json >= '{\"decision\"' AND json < '{\"decision#' AND json_extract(json, '$.decision.state') = 'open' ORDER BY rev";
 
 /// Something that a thread waits for. See `schema.sql`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -138,6 +141,11 @@ impl Write<'_> {
 
     /// Whether a talk has one of these words anywhere where a turn runs, or is about to because a message waits there.
     pub fn at_work_on(&self, words: &[&str]) -> Result<bool> {
+        let says = |it: &Growing| streams(&it.item.body).is_some_and(|it| words.iter().any(|word| it.contains(word)));
+        // Of what streams not all is in its row yet.
+        if self.growing.values().any(says) {
+            return Ok(true);
+        }
         let sql = "SELECT 1 FROM rows JOIN items ON items.key >> 32 = rows.key
                    WHERE (rows.id IN (SELECT thing FROM turns) OR rows.key IN (SELECT key >> 32 FROM items WHERE open = 1))
                    AND EXISTS (SELECT 1 FROM json_each(?) WHERE instr(items.json, value) > 0)";
@@ -150,6 +158,16 @@ impl Write<'_> {
         let sql = "SELECT json FROM rows WHERE json LIKE '{\"thing\"%'
                    AND NOT EXISTS (SELECT 1 FROM json_each(?) WHERE instr(lower(json_extract(rows.json, '$.thing.name')), value) = 0)";
         self.found(sql, [serde_json::to_string(&words).unwrap_or_default()])
+    }
+
+    /// What every thread is called. The names lie apart, so nobody reads thousands of sessions for one.
+    pub fn thread_names(&self) -> Result<Vec<(ThingId, String)>> {
+        let sql =
+            "SELECT id, json_extract(json, '$.thing.name') FROM rows WHERE json >= '{\"thing\"' AND json < '{\"thing#'
+                   AND json_extract(json, '$.thing.kind.thread') IS NOT NULL";
+        let mut all = self.db.prepare_cached(sql)?;
+        let all = all.query_map([], |row| Ok((ThingId(row.get(0)?), row.get(1)?)))?;
+        Ok(all.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Everything that the agent of this thread started or opened.
@@ -178,13 +196,21 @@ impl Write<'_> {
     }
 
     pub fn open_decisions(&self) -> Result<Vec<Decision>> {
-        let sql = "SELECT json FROM rows WHERE json >= '{\"decision\"' AND json < '{\"decision#' AND json_extract(json, '$.decision.state') = 'open'";
-        self.found(sql, [])
+        self.found(OPEN, [])
     }
 
     pub fn workspaces(&self) -> Result<Vec<Workspace>> {
         // A project lookup takes the first matching name, even after an edit.
         self.found(r#"SELECT json FROM rows WHERE json >= '{"workspace"' AND json < '{"workspace#' ORDER BY key"#, [])
+    }
+}
+
+impl Store {
+    /// The cards that stand open, the last changed last.
+    pub fn open_cards(&self) -> Result<Vec<Decision>> {
+        let mut all = self.db.prepare_cached(OPEN)?;
+        let all = all.query_map([], column::<Row>)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(all.into_iter().filter_map(Decision::out).collect())
     }
 }
 

@@ -62,6 +62,18 @@ pub fn outlives_update(name: &OsStr) -> bool {
 	Path::new(name).extension() == Some(OsStr::new(MARK))
 }
 
+/// Nova: 128 bits that stand for what they were made of.
+pub type Digest = [u64; 2];
+
+/// Nova: the same in every build and on every system.
+pub fn digest(of: &impl Hash) -> Digest {
+	[0, 1].map(|seed| {
+		let mut hasher = StableHasher::with_seed(seed);
+		of.hash(&mut hasher);
+		hasher.finish()
+	})
+}
+
 /// One entry's place in the cache, and a name for it in memory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Key {
@@ -113,6 +125,25 @@ impl Key {
 		}
 		bytes.drain(..8);
 		Some(bytes)
+	}
+
+	/// Nova: its entry in `dir`, for who reads it later ([`Self::content`]).
+	#[cfg(windows)]
+	pub(crate) fn open(self, dir: &Path) -> Option<std::fs::File> {
+		let mut entry = std::fs::File::open(self.path(dir)).ok()?;
+		let mut check = [0; 8];
+		std::io::Read::read_exact(&mut entry, &mut check).ok()?;
+		(u64::from_le_bytes(check) == self.check).then_some(entry)
+	}
+
+	/// Nova: the content of an entry that was opened.
+	#[cfg(windows)]
+	pub(crate) fn content(mut entry: &std::fs::File) -> std::io::Result<Vec<u8>> {
+		use std::io::{Read, Seek, SeekFrom};
+		let mut content = Vec::new();
+		entry.seek(SeekFrom::Start(8))?;
+		entry.read_to_end(&mut content)?;
+		Ok(content)
 	}
 
 	/// Writes `content` to its entry in `dir` through a temporary file

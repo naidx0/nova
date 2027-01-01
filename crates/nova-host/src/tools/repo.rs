@@ -122,6 +122,13 @@ pub fn is_as_brought(folder: &Path, commit: &str) -> bool {
     is_alone && none(&["status", "--porcelain", "--untracked-files=all", "--ignored"]) && none(&own)
 }
 
+/// Where one can fetch from it, when that is an address and no command.
+pub fn came_from(folder: &Path, repo: &Repo) -> Result<()> {
+    let Some((is, whole)) = address(&repo.address) else { return Ok(()) };
+    let Some(git) = git(folder).filter(|_| (is, &whole) == (repo.is.clone(), &repo.address)) else { return Ok(()) };
+    git.run(&["remote", "add", "origin", &whole], b"").map(drop).map_err(Into::into)
+}
+
 /// A folder that was brought goes, all at once for whoever looks. False: a program works in it.
 pub fn takes_away(home: &Path, folder: &Path) -> bool {
     let all = home.join("brought");
@@ -136,13 +143,62 @@ pub fn takes_away(home: &Path, folder: &Path) -> bool {
 
 /// What was left of those when Nova ended in the middle.
 pub fn sweeps(home: &Path) {
+    clears(home, AWAY);
+}
+
+/// What `Shelf::unpacks` left when Nova was ended in the middle. Only while nobody unpacks.
+pub fn sweeps_halves(home: &Path) {
+    clears(home, ".half");
+}
+
+fn clears(home: &Path, end: &str) {
     let Ok(all) = std::fs::read_dir(home.join("brought")) else { return };
-    for it in all.flatten().filter(|it| it.file_name().to_string_lossy().ends_with(AWAY)) {
+    for it in all.flatten().filter(|it| it.file_name().to_string_lossy().ends_with(end)) {
         let _ = std::fs::remove_dir_all(it.path());
     }
 }
 
 const AWAY: &str = ".gone";
+
+/// The first folder in this one that is free for a project of this name: `shop`, else `shop-2`.
+pub fn free(all: &Path, name: &str) -> Option<PathBuf> {
+    let letters = |c: char| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '-' };
+    let name: String = name.chars().map(letters).take(60).collect();
+    let name = name.trim_matches(['.', '-']);
+    let name = if name.is_empty() { "project" } else { name };
+    let mut names = std::iter::once(name.to_owned()).chain((2..1_000).map(|n| format!("{name}-{n}")));
+    names.find_map(|it| Some(all.join(it)).filter(|at| std::fs::symlink_metadata(at).is_err()))
+}
+
+/// This folder gets a name of its own in there, and nothing that another one put there is touched. Gives where it lies.
+pub fn settles(half: &Path, all: &Path, name: &str) -> Result<PathBuf> {
+    for _ in 0..100 {
+        let Some(to) = free(all, name) else { break };
+        // Only one can make it, so the name is taken from here on.
+        match std::fs::create_dir(&to) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        }
+        // Windows puts nothing in the place of a folder.
+        if cfg!(windows) && std::fs::remove_dir(&to).is_err() {
+            continue;
+        }
+        match nova_first::patient(|| std::fs::rename(half, &to)) {
+            Ok(()) => return Ok(to),
+            // Somebody put something in there in between.
+            Err(_) if std::fs::read_dir(&to).is_ok_and(|mut it| it.next().is_some()) => {}
+            Err(e) => {
+                // On Windows it is not this one's any more.
+                if !cfg!(windows) {
+                    let _ = std::fs::remove_dir(&to);
+                }
+                return Err(e.into());
+            }
+        }
+    }
+    refuse(NoCode::Failed, "There is no free name for it.")
+}
 
 /// What came lies in a folder of its own from now on. Gives where, and its commit.
 pub fn unpacks(home: &Path, repo: &Repo, from: &Bundle) -> Result<(PathBuf, String)> {
@@ -159,19 +215,18 @@ pub fn unpacks(home: &Path, repo: &Repo, from: &Bundle) -> Result<(PathBuf, Stri
     if !repo.address.is_empty() && from_there.as_ref().is_none_or(|it| it.0 != repo.is || it.1 != repo.address) {
         return no();
     }
-    let letters = |c: char| if c.is_ascii_alphanumeric() || "-_.".contains(c) { c } else { '-' };
-    let name: String = repo.name.chars().map(letters).take(60).collect();
-    let name = name.trim_matches(['.', '-']);
-    let name = if name.is_empty() { "project" } else { name };
     let all = home.join("brought");
-    let free = |at: &PathBuf| !at.exists();
-    let Some(folder) =
-        std::iter::once(all.join(name)).chain((2..1000).map(|n| all.join(format!("{name}-{n}")))).find(free)
-    else {
-        return no();
+    std::fs::create_dir_all(&all)?;
+    let folder = loop {
+        let Some(it) = free(&all, &repo.name) else { return no() };
+        // Only one can make it. Whoever comes at the same moment takes the next name.
+        match std::fs::create_dir(&it) {
+            Ok(()) => break it,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.into()),
+        }
     };
     let done = (|| {
-        std::fs::create_dir_all(&folder)?;
         let there = Program::new(nova_changes::find("git").unwrap_or_default(), &folder);
         there.run(&["init", "-q"], b"")?;
         // Without a clone: Nova lets git open no address that is a file.
@@ -200,6 +255,34 @@ pub fn unpacks(home: &Path, repo: &Repo, from: &Bundle) -> Result<(PathBuf, Stri
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+
+    /// Two that come at the same moment never share a folder, for who fails takes its own away again.
+    #[test]
+    fn each_that_is_brought_has_a_folder_of_its_own() {
+        let home = tempfile::tempdir().unwrap();
+        let from = home.path().join("from");
+        std::fs::create_dir_all(&from).unwrap();
+        let git = |args: &[&str]| git(&from).unwrap().run(args, b"").unwrap();
+        git(&["init", "-q"]);
+        git(&["symbolic-ref", "HEAD", "refs/heads/main"]);
+        git(&["-c", "user.name=x", "-c", "user.email=x", "commit", "-q", "--allow-empty", "-m", "x"]);
+        let bundle = Bundle(home.path().join("bundle"));
+        git(&["bundle", "create", "-q", &bundle.0.to_string_lossy(), "main"]);
+        let repo = of(&from).unwrap();
+        for _ in 0..12 {
+            let at_once = std::sync::Barrier::new(12);
+            let all: Vec<_> = std::thread::scope(|s| {
+                let one = || {
+                    at_once.wait();
+                    unpacks(home.path(), &repo, &bundle).map(|it| it.0)
+                };
+                let all: Vec<_> = (0..12).map(|_| s.spawn(one)).collect();
+                all.into_iter().map(|it| it.join().unwrap().unwrap()).collect()
+            });
+            let apart: std::collections::HashSet<_> = all.iter().collect();
+            assert_eq!(apart.len(), all.len(), "{all:?}");
+        }
+    }
 
     /// Only what lies nowhere else keeps a folder that was brought.
     #[test]

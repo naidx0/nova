@@ -1227,7 +1227,10 @@ impl Talk {
         for _ in 0..times {
             self.tell(Event::Began(Some(key.into()))).await?;
         }
-        let mut lines: VecDeque<String> = script.lines().map(str::to_owned).collect();
+        // Nothing that others wrote is an order.
+        let own = script.split(nova_model::FROM_INBOX).next().unwrap_or_default();
+        let own = if own.len() < script.len() { own.trim_end() } else { own };
+        let mut lines: VecDeque<String> = own.lines().map(str::to_owned).collect();
         while let Some(line) = lines.pop_front() {
             for (key, text) in std::mem::take(&mut self.unread) {
                 self.reads(key, &text).await?;
@@ -1491,7 +1494,11 @@ impl Talk {
                     self.fill().await?;
                 }
                 "fail" => return Err(End::Ended(Why::Failed(rest.replace("\\n", "\n")))),
-                "limit" => {
+                "limit" | "costs" => {
+                    // One that is about money has an hour too.
+                    if step.eq_ignore_ascii_case("costs") {
+                        self.tell(Event::Pays).await?;
+                    }
                     let until = Some(nova_store::now() + count as i64 * 60_000);
                     return Err(End::Ended(Why::Limit { until }));
                 }

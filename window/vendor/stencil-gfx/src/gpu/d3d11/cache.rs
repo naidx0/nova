@@ -3,14 +3,15 @@
 //! before its first frame. The entries are the shared cache's
 //! ([`crate::gpu::cache`]).
 
-use std::path::Path;
+use std::{fs::File, io::Read, path::Path};
 
-use crate::gpu::cache::Key;
+use crate::gpu::cache::{Digest, Key};
 
-/// The key of `source`'s `entry` compiled for `profile` with `flags` by
-/// `compiler` (what tells one FXC from another: its path, size and date).
-pub fn key(source: &str, entry: &str, profile: &str, flags: u32, compiler: &str) -> Key {
-	Key::new("dxbc", &(source, entry, profile, flags, compiler))
+/// The key of the HLSL of this `name` ([`Hlsl::name`](super::hlsl::Hlsl::name))
+/// compiled for `profile` with `flags` by `compiler` (what tells one FXC from
+/// another: its path, size and date).
+pub fn key(name: Digest, profile: &str, flags: u32, compiler: &str) -> Key {
+	Key::new("dxbc", &(name, profile, flags, compiler))
 }
 
 /// The bytecode cached in `dir` for `key`: a whole DXBC container (its tag
@@ -28,9 +29,20 @@ pub fn load(key: Key, dir: &Path) -> Option<Vec<u8>> {
 	Some(dxbc)
 }
 
+/// Nova: the same for who reads it later: its entry, and how long it is.
+pub fn open(key: Key, dir: &Path) -> Option<(File, usize)> {
+	let mut entry = key.open(dir)?;
+	let long = entry.metadata().ok()?.len().checked_sub(8)?;
+	let mut head = [0; 28];
+	entry.read_exact(&mut head).ok()?;
+	let whole = head.starts_with(b"DXBC") && head.ends_with(&u32::try_from(long).ok()?.to_le_bytes());
+	whole.then_some((entry, long as usize))
+}
+
 #[cfg(test)]
 mod tests {
-	use super::{key, load};
+	use super::{key, load, open};
+	use crate::gpu::cache::digest;
 
 	/// A DXBC container of `len` bytes: its tag, and its size at 24.
 	fn dxbc(len: u32) -> Vec<u8> {
@@ -43,6 +55,9 @@ mod tests {
 	#[test]
 	fn every_input_of_fxc_changes_the_key() {
 		let source = "float4 main() : SV_Target { return 0; }";
+		let key = |source, entry, profile, flags, compiler| {
+			key(digest(&(source, entry)), profile, flags, compiler)
+		};
 		let one = key(source, "main", "ps_5_0", 0, "fxc");
 		assert_eq!(one, key(source, "main", "ps_5_0", 0, "fxc"));
 		for other in [
@@ -59,13 +74,17 @@ mod tests {
 	#[test]
 	fn whole_containers_round_trip_and_damage_is_a_miss() {
 		let dir = std::env::temp_dir().join(format!("stencil-fxc-cache-{}", std::process::id()));
-		let one = key("source", "main", "vs_5_0", 0, "fxc");
+		let one = key(digest(&("source", "main")), "vs_5_0", 0, "fxc");
 		let code = dxbc(64);
 		one.store(&dir, &code);
 		assert_eq!(load(one, &dir), Some(code));
+		assert_eq!(open(one, &dir).map(|(_, long)| long), Some(64));
 		// A truncated container misses.
-		one.store(&dir, &dxbc(64)[..40]);
-		assert_eq!(load(one, &dir), None);
+		for cut in [40, 20] {
+			one.store(&dir, &dxbc(64)[..cut]);
+			assert_eq!(load(one, &dir), None);
+			assert!(open(one, &dir).is_none());
+		}
 		let _ = std::fs::remove_dir_all(&dir);
 	}
 }

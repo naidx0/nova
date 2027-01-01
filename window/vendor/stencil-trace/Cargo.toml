@@ -1,0 +1,53 @@
+# lib/trace of StencilKit at b95936d41, as it is there but for the writer in src/file.rs: see README.md.
+[package]
+name = "stencil-trace"
+description = "Diagnostics for every Stencil process: the tracing subscriber behind the `tracing` facade every crate logs through. A rotating log file written off the logging thread, standard error, panics with backtraces and bounded crash reports, `log` records, and Chrome/Perfetto profiles recorded on demand: spans, in-process stack samples and counters."
+version = "0.1.0"
+edition = "2024"
+publish = false
+authors = ["Stencil Labs, Inc."]
+license = "MIT"
+
+[dependencies]
+stencil-i18n = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+tracing = { version = "0.1.44", default-features = false, features = ["std", "attributes"] }
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["ansi", "fmt", "parking_lot", "registry", "smallvec", "std", "tracing-log"] }
+
+[build-dependencies]
+stencil-cfg = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+jiff = { version = "0.2.38", features = ["js"] }
+libc = { version = "0.2.189", features = ["extra_traits"] }
+log = { version = "0.4.34", features = ["std"] }
+parking_lot = "0.12.5"
+# Profiles' stack samples: their frames' names (`sample`).
+rustc-demangle = "0.1.28"
+# Crash reports: the build service's JSON body (`crash`).
+serde = { version = "1.0.229", features = ["alloc", "derive", "rc"] }
+serde_json = { version = "1.0.154", features = ["float_roundtrip", "preserve_order", "raw_value"] }
+stencil-hash = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+stencil-os = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+stencil-thread = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+tracing-log = { version = "0.2.0", default-features = false, features = ["log-tracer", "std"] }
+
+# `image_base` of a panic's log entry, and the stacks of a profile.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+	"Win32_Foundation",
+	"Win32_System_Diagnostics_Debug",
+	"Win32_System_Diagnostics_ToolHelp",
+	"Win32_System_Kernel",
+	"Win32_System_LibraryLoader",
+	"Win32_System_Memory",
+	"Win32_System_Threading",
+	"Win32_System_WindowsProgramming",
+] }
+
+# The browser console, and `localStorage.STENCIL_LOG` for directives.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2.129"
+web-sys = { version = "0.3", features = ["Storage", "Window", "console"] }
+
+[dev-dependencies]
+tempfile = "3"

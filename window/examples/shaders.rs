@@ -126,10 +126,16 @@ mod hears {
             println!("{}: {} so far", gpu.info.name, SEEN.lock().unwrap().len());
         }
         let all = std::mem::take(&mut *SEEN.lock().unwrap());
-        let bytes = packed(all);
-        std::fs::write(&to, &bytes).unwrap();
-        std::fs::write(std::path::Path::new(&to).with_extension("from"), kit()).unwrap();
-        println!("{to}: {} bytes", bytes.len());
+        let (small, whole) = all.into_iter().partition(One::is_small);
+        let to = std::path::Path::new(&to);
+        for (to, all) in [(to.to_path_buf(), whole), (to.with_file_name("shaders-small.bin"), small)] {
+            let bytes = packed(all);
+            std::fs::write(&to, &bytes).unwrap();
+            println!("{}: {} bytes", to.display(), bytes.len());
+        }
+        // Which of them belong to which shader of the kit: nobody told it here, so it translated them all.
+        std::fs::write(to.with_file_name("shaders-known.bin"), gfx::gpu::d3d11::known::translated()).unwrap();
+        std::fs::write(to.with_extension("from"), kit()).unwrap();
         let _ = std::fs::remove_dir_all(room);
     }
 }

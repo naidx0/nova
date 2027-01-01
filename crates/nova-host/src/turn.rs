@@ -224,6 +224,8 @@ struct Live {
     taken_back: u64,
     /// The account that it began with has gone, see `Order::SignedOut`.
     signed_out: bool,
+    /// As it was when it began, see `Core::others`.
+    others: u64,
     /// Lets it use Nova's own tools, as long as it is there.
     pass: Option<tools::Pass>,
     /// The name that Nova made of the first words, as long as its program may have a better one.
@@ -522,6 +524,8 @@ struct Running {
     asks: HashMap<AskId, String>,
     plan: Option<ItemId>,
     spent: Option<Spent>,
+    /// The limit that it is about to end with is no everyday one.
+    pays: bool,
     /// How long only the model was at work, up to that moment.
     writes: (Duration, Instant),
     /// How it sends, where somebody wants to know.
@@ -584,6 +588,8 @@ fn end_turn(
     ended.model = ended.model.or(answers.and_then(|it| it.model));
     ended.agent = of_account(&turn.agent).0.into();
     let end = turn.at + ended.took;
+    // It worked only until it asked, and from the answer on. All else of it lies between the same two moments.
+    ended.took = (ended.took - w.thing(thing)?.map_or(0, |it| it.times.waited(end))).max(ended.took.min(1));
     w.keep::<Stood>(STOOD, thing.0, None)?;
     // Somebody else was to go on with it, so it does not matter how this one came to its end, unless it was through.
     if ended.why == Why::Done {
@@ -701,6 +707,8 @@ fn end_turn(
         tools::answers_on(w, &thing, turn.run, &ended)?;
     }
     thing.touched = w.now;
+    // Said with all else of it. By itself it would go to every window as one that still works.
+    thing.times.next_turn(w.now);
     let (id, rests) = (thing.id, thing.mark == Mark::Stopped && !hands_on);
     if stopped {
         tools::stopped_summary(w, &thing)?;
@@ -1547,6 +1555,10 @@ impl Worker {
                 }
                 // Whoever gives it a place wakes it again.
                 Ok(Some(_)) => self.rest().await,
+                Ok(None) if self.goes_elsewhere() => {
+                    self.wants = Wants::default();
+                    self.rest().await
+                }
                 Ok(None) if std::mem::take(&mut self.wants.shortens) => self.shorten().await,
                 Ok(None) if std::mem::take(&mut self.wants.name) => self.names().await,
                 Ok(None) if let Some(soon) = self.wants.soon.take() => self.early(soon).await,
@@ -1843,8 +1855,10 @@ impl Worker {
         self.ahead = true;
         let came = self.ready(&pick, folder, None).await;
         self.ahead = false;
-        if !matches!(came, Started::Yes) {
-            self.let_go();
+        let reads = self.host.core().opened == Some(self.thing);
+        match &mut self.live {
+            Some(live) if matches!(came, Started::Yes) => live.ahead = !reads,
+            _ => self.let_go(),
         }
     }
 
@@ -1959,6 +1973,13 @@ impl Worker {
     fn next(&self) -> Result<Option<(Item, Said, PathBuf)>> {
         self.host.write(Keep::Soon, |w| {
             let Some(thing) = w.thing(self.thing)? else { return Ok(None) };
+            // It goes on at another computer, and what waits goes along.
+            if tools::moves::holds(w, self.thing)? {
+                if thing.busy() {
+                    rests(w, self.thing)?;
+                }
+                return Ok(None);
+            }
             let folder = tools::works_in(&self.host, w, &thing)?;
             let waits = |item: Item| match &item.body {
                 Body::Said(said) => Some((said.clone(), item)),
@@ -1996,6 +2017,10 @@ impl Worker {
             }
             Ok(next.map(|(said, item)| (item, said, folder)))
         })
+    }
+
+    fn goes_elsewhere(&self) -> bool {
+        self.host.write(Keep::Soon, |w| tools::moves::holds(w, self.thing)).unwrap_or(false)
     }
 
     /// Whether another session started this one to help it.
@@ -2077,7 +2102,7 @@ impl Worker {
         let early = self.live.as_ref().is_some_and(|l| l.early.is_some() || l.ahead);
         let mut until = Instant::now() + if early { host.limits.soon } else { host.limits.idle };
         let inside = Instant::now() + host.limits.inside;
-        let (rests, mut unseen) = (Instant::now(), Instant::now() + host.limits.unseen);
+        let (rests, mut unseen) = (Instant::now(), Instant::now() + host.limits.unseen.min(host.limits.fresh));
         let rest_services = Instant::now() + host.limits.unused();
         let answers = Instant::now() + RECEIPT;
         let tidy = Instant::now() + host.limits.tidy;
@@ -2273,6 +2298,7 @@ impl Worker {
                         // It may wake now and say what came of it.
                         until = Instant::now() + host.limits.idle;
                         tight = Instant::now() + host.limits.tight;
+                        unseen = unseen.max(Instant::now() + host.limits.wakes);
                         if !owes {
                             wakes = Instant::now() + host.limits.wakes;
                         }
@@ -2326,7 +2352,7 @@ impl Worker {
                 }, if idle => looks = self.goes_if_free(&mut ran).await,
                 // Nobody looks at it, so nobody waits for it, and its folder is free again.
                 () = sleep_until(unseen), if idle && thing != host.nova => {
-                    let stays = host.stays_unseen(thing, rests);
+                    let stays = host.stays_unseen(thing, rests).await;
                     unseen = if stays > Instant::now() {
                         stays
                     } else {
@@ -2538,6 +2564,7 @@ impl Worker {
             self.let_go();
             return no(nova_model::rooms::tells_own(&name));
         }
+        let others = host.core().others.get(&pick.agent).copied().unwrap_or_default();
         let same = |l: &Live| {
             l.agent == pick.agent
                 && l.folder == folder
@@ -2546,6 +2573,7 @@ impl Worker {
                 && l.rights == rights
                 && l.taken_back == taken_back
                 && !l.signed_out
+                && l.others == others
         };
         if !began && !since && self.live.as_ref().is_some_and(same) && !self.is_stale().await {
             let early = self.live.as_mut().and_then(|l| {
@@ -2814,6 +2842,7 @@ impl Worker {
                         rights,
                         taken_back,
                         signed_out,
+                        others,
                         pass,
                         named: None,
                         at: None,
@@ -2986,6 +3015,10 @@ impl Worker {
         let message = if let What::Message(item, said, pick) = what { Some((item, *said, pick)) } else { None };
         let folder = self.live.as_ref().map(|it| it.folder.display().to_string()).unwrap_or_default();
         let rights = self.live.as_ref().map(|it| it.rights);
+        // Git looks while the turn goes to the disk: the message waits for both.
+        let place = self.live.as_ref().map(|it| it.folder.clone()).unwrap_or_default();
+        let mut diary = shortens.is_none().then(|| host.begins(self.thing, turn.run, place));
+        crate::loops::held(&host, "claims", || self.thing.to_string());
         let claimed = host.write(Keep::Disk, |w| {
             if shortens.is_some() {
                 return Ok(true);
@@ -3049,6 +3082,9 @@ impl Worker {
             }
             Ok(true)
         });
+        if !matches!(claimed, Ok(true)) {
+            diary.take().into_iter().for_each(changes::Diary::never_was);
+        }
         match claimed {
             Ok(true) => {}
             // Taken back while the program started.
@@ -3087,7 +3123,6 @@ impl Worker {
             let asks = host.write(Keep::Soon, |w| Ok(names(&host, w))).unwrap_or_default();
             (asks && words::is_from(&is, said)).then(|| (is.name, said.text.clone()))
         });
-        let mut diary = shortens.is_none().then(|| host.begins(self.thing, turn.run, folder.clone()));
         if let Some(diary) = &mut diary
             && !diary.is_noted(changes::QUIET).await
         {
@@ -3164,6 +3199,7 @@ impl Worker {
             asks: HashMap::new(),
             plan: None,
             spent: None,
+            pays: false,
             writes: (Duration::ZERO, Instant::now()),
             pieces,
         };
@@ -3740,6 +3776,7 @@ impl Worker {
             }
             Event::NotBack(key) => self.not_back(&key, Some(t))?,
             Event::Spent(spent) => t.spent = Some(spent),
+            Event::Pays => t.pays = true,
             Event::Used(spans, plan) => {
                 if let Some(live) = &self.live {
                     live.says_used(&host, thing, spans, plan);
@@ -4678,12 +4715,19 @@ impl Host {
     }
 
     /// Until when one that rests since then stays though no window shows it.
-    fn stays_unseen(&self, thing: ThingId, rests: Instant) -> Instant {
+    async fn stays_unseen(self: &Arc<Self>, thing: ThingId, rests: Instant) -> Instant {
         if self.shows(thing) {
             return Instant::now() + self.limits.unseen;
         }
+        if let Some(stays) = self.stays_for_who_comes_back(thing, rests) {
+            return stays;
+        }
         let gone = self.core().sight.get(&thing).map_or(rests, |it| it.at.max(rests));
-        self.stays_for_who_comes_back(thing, rests).unwrap_or(gone + self.limits.unseen)
+        // Only where it would begin again for who opens its answer, see `Host::brings_back`, and not for who is quick to do that.
+        let late = self.core().comes_late;
+        let fresh = late && self.write(Keep::Soon, |w| news(w, thing, self.limits.news)).is_ok_and(|it| it.is_some());
+        let back = fresh && !self.is_short() && spawn_blocking(self.limits.spare).await.unwrap_or(false);
+        gone + if back { self.limits.fresh.min(self.limits.unseen) } else { self.limits.unseen }
     }
 
     /// The same for one that somebody goes to and fro with. It would begin anew each time, so it has as long since it was
@@ -4711,12 +4755,31 @@ impl Host {
     pub(crate) fn rests(&self, thing: ThingId, on: bool) {
         if on {
             self.feels();
+            let rested = &mut self.core().rested;
+            rested.retain(|it| *it != thing);
+            rested.push(thing);
+            let over = rested.len().saturating_sub(self.limits.ready);
+            rested.drain(..over);
         }
         self.ready.send_modify(|all| {
             all.retain(|it| *it != thing);
             all.extend(on.then_some(thing));
         });
     }
+}
+
+/// An answer to the person that came not long ago and that nobody has seen: who would answer there next, and for how long it has
+/// waited. Where agents talk to each other, or a routine or another program began it, the next words come from them, and they open
+/// nothing before.
+pub(crate) fn news(w: &mut Write, thing: ThingId, lately: Duration) -> Result<Option<(Soon, Duration)>> {
+    let new = |it: &Thing| it.mark == Mark::Fresh && !it.inside && it.spoke.is_some();
+    let Some(it) = w.thing(thing)?.filter(new) else { return Ok(None) };
+    let Kind::Thread { pick: Some(pick) } = it.kind else { return Ok(None) };
+    if w.chain(thing)?.hops > 0 {
+        return Ok(None);
+    }
+    let waited = Duration::from_millis(w.now.saturating_sub(it.touched).max(0) as u64);
+    Ok(Some((Soon { thing, workspace: it.workspace, pick }, waited)).filter(|_| waited <= lately))
 }
 
 /// Whether the agent of this session may begin because somebody writes there: it goes on with a talk that it knows, and
@@ -4813,6 +4876,7 @@ fn background_call(host: &Arc<Host>, live: &mut Live, thing: ThingId, part: &str
 
 /// As much of a call as is kept.
 pub fn clipped(mut call: Call) -> Call {
+    call.knows_its_tests();
     call.at = if call.tool == Tool::Run { words::clip(&call.at, nova_model::TARGET) } else { String::new() };
     call.target = words::clip(&call.target, nova_model::TARGET);
     call.result = words::clip(&call.result, RESULT);
@@ -4875,7 +4939,7 @@ impl Running {
     /// Another turn runs now, or is waited for. Nothing of the one before belongs to it.
     fn turns(&mut self, runs: Runs, run: RunId) {
         (self.runs, self.run, self.at, self.beat, self.heard) = (runs, run, now(), now(), Instant::now());
-        (self.plan, self.spent) = (None, None);
+        (self.plan, self.spent, self.pays) = (None, None, false);
         self.silent = (runs == Runs::Own).then(|| (Instant::now(), true));
         self.writes = (Duration::ZERO, Instant::now());
         self.parts.clear();
@@ -4901,7 +4965,8 @@ impl Running {
         let why = if self.stopped.is_some() { Why::Stopped } else { why };
         let (took, goes_on) = ((now() - self.at).max(0), self.goes_on);
         let steered = self.cut_for.filter(|_| goes_on.is_none());
-        Ended { why, took, spent: self.spent, model: self.model.clone(), goes_on, steered, ..Ended::default() }
+        let pays = self.pays && matches!(why, Why::Limit { .. });
+        Ended { why, took, spent: self.spent, model: self.model.clone(), goes_on, steered, pays, ..Ended::default() }
     }
 
     /// When the program has had long enough.
@@ -4938,7 +5003,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
     use nova_model::WorkspaceId;
-    use nova_store::Store;
+    use nova_store::{Chain, Store};
 
     /// Whether two commands are the same is read from it. Which file was changed first says nothing more.
     #[test]
@@ -5116,6 +5181,36 @@ mod tests {
             tools::waits_no_more(w, it, "is done")?;
             self.rested(w)
         }
+    }
+
+    /// Whose agent is back when somebody opens their session, and may go soon before: only where the person writes next.
+    #[test]
+    fn an_answer_is_new_where_the_person_would_write_next() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let mut store = Store::open(&folder.path().join("nova.db"))?;
+        let cases: [(&str, u32, fn(&mut Thing)); 7] = [
+            ("new", 0, |_| ()),
+            ("read", 0, |it| it.mark = Mark::Seen),
+            ("of long ago", 0, |it| it.touched -= 61_000),
+            ("of a helper inside a turn", 0, |it| it.inside = true),
+            ("where the person never spoke", 0, |it| it.spoke = None),
+            ("to another agent", 1, |_| ()),
+            ("where nobody answers", 0, |it| it.kind = Kind::Thread { pick: None }),
+        ];
+        store.write(Keep::Soon, |w| {
+            let all = Sessions::new(w, cases.len())?;
+            for (id, (what, hops, change)) in all.all.iter().zip(cases) {
+                let mut it = w.thing(*id)?.unwrap();
+                (it.mark, it.spoke) = (Mark::Fresh, Some(it.touched));
+                change(&mut it);
+                w.put_thing(it)?;
+                w.set_chain(*id, Chain { hops, ..w.chain(*id)? })?;
+                let is = news(w, *id, Duration::from_secs(60))?.is_some();
+                assert_eq!(is, what == "new", "an answer {what}");
+            }
+            Ok(())
+        })?;
+        Ok(())
     }
 
     /// Each of two left a command that goes on, and each asked the other. While both run nobody wakes anybody.

@@ -26,7 +26,7 @@ use windows::{
 };
 
 use super::{cache, hlsl::Hlsl};
-use crate::gpu::cache::Key;
+use crate::gpu::cache::{Digest, Key};
 
 /// `D3DCompile`, with the include handler and macros it is never given as
 /// plain pointers.
@@ -195,11 +195,14 @@ static COMPILED: LazyLock<Dxbc> = LazyLock::new(Mutex::default);
 /// The DXBC of `hlsl` for `profile`, shared across devices. Concurrent
 /// requests for the same stage wait for one disk read or compile; a failed
 /// compile is not kept, so a later request compiles again.
+///
+/// Nova: what the disk keeps is not kept here as well, 3 MB for all stages of
+/// a window: who asks after that reads the file.
 pub(super) fn bytecode(hlsl: &Hlsl, profile: &str) -> Result<Arc<[u8]>, String> {
 	let fxc = FXC.as_ref().map_err(Clone::clone)?;
-	let key = cache::key(&hlsl.source, &hlsl.entry, profile, FLAGS, &fxc.identity);
-	single_flight(&COMPILED, key, || {
-		let dir = crate::gpu::cache::dir();
+	let key = cache::key(hlsl.name(), profile, FLAGS, &fxc.identity);
+	let dir = crate::gpu::cache::dir();
+	let code = single_flight(&COMPILED, key, || {
 		if let Some(code) = dir.and_then(|dir| cache::load(key, dir)) {
 			return Ok(code.into());
 		}
@@ -209,12 +212,84 @@ pub(super) fn bytecode(hlsl: &Hlsl, profile: &str) -> Result<Arc<[u8]>, String> 
 			key.store(dir, &code);
 		}
 		Ok(code)
-	})
+	});
+	if dir.is_some_and(|dir| key.path(dir).is_file()) {
+		COMPILED.lock().remove(&key);
+	}
+	code
+}
+
+/// Nova: the DXBC of a stage that nobody draws with yet. What lies on the
+/// disk waits there, in a file that stays open: so it is still there when
+/// somebody has emptied the folder.
+#[derive(Debug)]
+pub(super) enum Waits {
+	There(std::fs::File),
+	Here(Arc<[u8]>),
+}
+
+impl Waits {
+	/// Less than this is no matter, and costs no open file.
+	const SMALL: usize = 16 << 10;
+
+	/// What the disk keeps of the HLSL of this `name`.
+	pub fn kept(name: Digest, profile: &str) -> Option<Self> {
+		let (fxc, dir) = (FXC.as_ref().ok()?, crate::gpu::cache::dir()?);
+		let (file, long) = cache::open(cache::key(name, profile, FLAGS, &fxc.identity), dir)?;
+		if long < Self::SMALL {
+			return Key::content(&file).ok().map(|code| Self::Here(code.into()));
+		}
+		Some(Self::There(file))
+	}
+
+	/// On the disk, where that keeps it, which is the HLSL of this `name`.
+	pub fn rest(self, name: Digest, profile: &str) -> Self {
+		match self {
+			Self::Here(code) if code.len() >= Self::SMALL => {
+				Self::kept(name, profile).unwrap_or(Self::Here(code))
+			},
+			other => other,
+		}
+	}
+
+	pub fn read(&self) -> std::io::Result<Arc<[u8]>> {
+		match self {
+			Self::There(file) => Key::content(file).map(Arc::from),
+			Self::Here(code) => Ok(Arc::clone(code)),
+		}
+	}
+
+	/// What it keeps in memory.
+	#[cfg(test)]
+	pub fn holds(&self) -> usize {
+		match self {
+			Self::There(_) => 0,
+			Self::Here(code) => code.len(),
+		}
+	}
 }
 
 #[cfg(test)]
 mod tests {
-	use super::format_errors;
+	use std::sync::Arc;
+
+	use super::{Hlsl, bytecode, format_errors};
+
+	#[test]
+	fn nova_what_the_disk_keeps_is_not_kept_here_as_well() {
+		let dir = std::env::temp_dir().join(format!("nova-dxbc-{}", std::process::id()));
+		crate::set_shader_cache(dir.clone());
+		let hlsl = Hlsl {
+			source:         "float4 main() : SV_Target { return float4(1, 1, 1, 1); }".into(),
+			entry:          "main".into(),
+			vertex_index:   None,
+			instance_index: None,
+		};
+		let code = bytecode(&hlsl, "ps_5_0").unwrap();
+		assert_eq!(Arc::strong_count(&code), 1);
+		assert_eq!(bytecode(&hlsl, "ps_5_0").unwrap(), code);
+		let _ = std::fs::remove_dir_all(dir);
+	}
 
 	#[test]
 	fn fxc_errors_precede_warnings_on_one_line() {

@@ -5,6 +5,7 @@ use nova_desk::{Desk, words};
 use nova_model::{Kind, Ms, Thing, ThingId};
 
 use super::known::{Known, Visit, bare, rest, site};
+use super::names;
 use super::ports::Asked;
 use crate::setup;
 
@@ -27,6 +28,8 @@ pub enum Is {
     /// What was typed is looked for.
     Look,
     Known,
+    /// What was typed is the name of a well-known site.
+    Named,
     Runs,
     Closed(ThingId),
     /// It stands in a tab.
@@ -114,6 +117,9 @@ pub fn hits(typed: &str, known: &Known, here: &Asked, desk: &Desk, now: Ms, from
     // Half a name that begins a site one knows means that site, as in every browser.
     let half = |hit: &&Hit| address.is_none() && rest(typed, &hit.address).is_some();
     let first = known.meant(typed, now).map(visit).or_else(|| fits.first().filter(half).cloned());
+    // So does the whole name of a well-known one, unless it is a word that one also looks for.
+    let (word, name) = names::site(typed).into_iter().partition::<Vec<_>, _>(|_| names::is_word(typed));
+    let first = first.or_else(|| name.into_iter().next());
     // Where it stands in a tab already one can also go there.
     let beside = first.as_ref().or(address.as_ref()).and_then(tab_of);
     let stands =
@@ -123,6 +129,8 @@ pub fn hits(typed: &str, known: &Known, here: &Asked, desk: &Desk, now: Ms, from
         Kind::Page { url, .. } => Some(bare(url)),
         _ => None,
     });
+    fits.retain(|hit| word.iter().all(|it| bare(&it.address) != bare(&hit.address)));
+    fits.splice(0..0, word);
     fits.retain(|hit| !stands(hit) && Some(bare(&hit.address)) != own);
     fits.truncate(FITS);
     let fits = fits.into_iter().map(|hit| tab_of(&hit).unwrap_or(hit));

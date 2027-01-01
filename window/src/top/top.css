@@ -95,6 +95,9 @@
 /* Where a sound comes from. */
 .tab-sound { flex: none; width: 20px; height: 20px; margin-right: -4px; display: grid; place-items: center; border-radius: 6px; color: var(--words2); }
 .tab-sound .ico { width: 14px; height: 14px; }
+.tab-out { flex: none; display: grid; place-items: center; color: var(--ask); }
+.tab-out .ico { width: 14px; height: 14px; }
+.tab.tiny .tab-out { display: none; }
 .tab-sound.silent { color: var(--words3); }
 .tab-sound:hover { background: var(--pressed); }
 /* Its tab may stand in the list, or have no list beside it: then one stands here for all of them. */

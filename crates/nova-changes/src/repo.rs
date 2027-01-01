@@ -5,8 +5,9 @@
 
 use crate::{
     came,
+    copy::is_new,
     git::{Program, Result, Talk, complaint, no},
-    here::{Here, Said},
+    here::{Branches, Here, Said},
     index,
     out::{Edits, info},
     patch::{KINDS, OF_FILES},
@@ -19,7 +20,8 @@ use std::{
     fs::{self, File, Metadata},
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock, Mutex},
+    sync::{Arc, LazyLock, Mutex, OnceLock},
+    thread,
     time::{Duration, SystemTime},
 };
 use uuid::Uuid;
@@ -32,6 +34,8 @@ const ALL: u64 = 512 << 20;
 const FILES: usize = 20_000;
 /// Git is asked for the old names of so many new files one by one, and above that for its whole list.
 const NAMED: usize = 64;
+/// From so many on, the first files of a folder without git go into one pack.
+const PACKS: usize = 10;
 /// A tree in which nothing is, with names of 40 letters and of 64. Git knows both without having them.
 const EMPTY: [&str; 2] =
     ["4b825dc642cb6eb9a060e54bf8d69288fbee4904", "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"];
@@ -72,6 +76,8 @@ const BUILT: &str = " target node_modules .venv venv dist build .next .turbo .gr
 static INDEX: LazyLock<PathBuf> = LazyLock::new(|| format!("index-{}", std::process::id()).into());
 
 pub struct Repo {
+    /// Whether this git is one of the newer ones, for all folders.
+    newer: Arc<OnceLock<bool>>,
     pub root: PathBuf,
     /// Nothing when the folder is no repository.
     pub git_dir: Option<PathBuf>,
@@ -94,6 +100,7 @@ pub struct Repo {
     /// The last commit and the branch in git's words, as the last look at the folder found them.
     pub stands: Option<(Option<String>, Option<String>)>,
     pub here: Option<Arc<Here>>,
+    pub branches: Option<Branches>,
     pub said: Said,
     talk: Option<Talking>,
     sound: Mutex<Option<index::Sound>>,
@@ -146,21 +153,24 @@ impl Repo {
         home.join(Uuid::new_v5(&Uuid::NAMESPACE_URL, root.to_string_lossy().as_bytes()).to_string())
     }
 
-    pub fn open(folder: &Path, git: &Path, home: &Path) -> Result<Self> {
-        let plain = Program::new(git.into(), folder);
-        let ask =
-            "rev-parse --path-format=absolute --show-toplevel --absolute-git-dir --git-path objects --git-path index";
-        let ask: Vec<&str> = ask.split(' ').collect();
-        let said = plain.say(&ask, b"", LOOK)?;
-        let answer = String::from_utf8_lossy(&said.out).into_owned();
-        let mut lines = answer.lines().map(PathBuf::from);
-        let (root, git_dir, objects, index) = match (lines.next(), lines.next(), lines.next(), lines.next()) {
-            (Some(root), Some(git_dir), objects, index @ Some(_)) if said.status.success() => {
-                (root, Some(git_dir), objects, index)
+    pub fn open(folder: &Path, git: &Path, home: &Path, newer: Arc<OnceLock<bool>>) -> Result<Self> {
+        let finds = || {
+            let plain = Program::new(git.into(), folder).reads_none();
+            let ask = "rev-parse --path-format=absolute --show-toplevel --absolute-git-dir --git-path objects --git-path index";
+            let ask: Vec<&str> = ask.split(' ').collect();
+            let said = plain.say(&ask, b"", LOOK)?;
+            let answer = String::from_utf8_lossy(&said.out).into_owned();
+            let mut lines = answer.lines().map(PathBuf::from);
+            match (lines.next(), lines.next(), lines.next(), lines.next()) {
+                (Some(root), Some(git_dir), objects, index @ Some(_)) if said.status.success() => {
+                    Ok((root, Some(git_dir), objects, index))
+                }
+                _ if said.err.contains("not a git repository") => Ok((folder.to_path_buf(), None, None, None)),
+                _ => no(NoCode::Failed, complaint(&said.err)),
             }
-            _ if said.err.contains("not a git repository") => (folder.to_path_buf(), None, None, None),
-            _ => return no(NoCode::Failed, complaint(&said.err)),
         };
+        let (root, git_dir, objects, index) =
+            if is_in_none(folder) { (folder.to_path_buf(), None, None, None) } else { finds()? };
         let root = files::real(&root).unwrap_or(root);
         // Beside the objects, also for a second checkout.
         let settings = objects.as_ref().and_then(|it| it.parent()).map(|it| it.join("config"));
@@ -192,13 +202,6 @@ impl Repo {
             .with("GIT_OBJECT_DIRECTORY", &store)
             .with("GIT_INDEX_FILE", own.join(INDEX.as_path()))
             .with("GIT_OPTIONAL_LOCKS", "1");
-        // Git for Windows starts another process in cmd. Only our plumbing can skip that wrapper.
-        #[cfg(windows)]
-        if let Some(cmd) = git.path.parent().filter(|path| path.ends_with("cmd"))
-            && let Some(bin) = cmd.parent().map(|p| p.join("mingw64/bin/git.exe")).filter(|p| p.is_file())
-        {
-            mine.path = bin;
-        }
         for setting in
             ["core.longpaths=true", "core.ignorecase=false", "core.looseCompression=1", "core.quotePath=true"]
         {
@@ -208,10 +211,16 @@ impl Repo {
         if git_dir.is_none() {
             let dir = own.join("git");
             if !dir.join("HEAD").is_file() {
-                Program::new(mine.path.clone(), &own).run(&["init", "--quiet", "--bare", "git"], b"")?;
+                let makes = Program::new(mine.path.clone(), &own).reads_none();
+                // Nothing of a template: git's own are sixteen files, and a person's can have a list of what git leaves out.
+                makes.run(&["init", "--quiet", "--bare", "--template=", "git"], b"")?;
             }
             set = mine.clone().closes(&dir, dir.join("config"));
             mine = mine.with("GIT_DIR", &dir).with("GIT_WORK_TREE", &root);
+            #[cfg(windows)]
+            {
+                mine = mine.filters_as(&set);
+            }
         }
         // What it knew died with the last host.
         for old in fs::read_dir(&own)
@@ -224,6 +233,7 @@ impl Repo {
         }
         let apart = project.map(|_| vec![]);
         Ok(Self {
+            newer,
             root,
             git_dir,
             own,
@@ -237,6 +247,7 @@ impl Repo {
             since: BTreeMap::new(),
             stands: None,
             here: None,
+            branches: None,
             said: Said::default(),
             talk: None,
             sound: Mutex::default(),
@@ -252,6 +263,12 @@ impl Repo {
     /// The tree in which nothing is, by a name as long as this one.
     pub fn empty(like: &str) -> String {
         EMPTY[usize::from(like.len() == 64)].to_owned()
+    }
+
+    /// The same in the names of a git folder that Nova made.
+    fn empty_of_own(&self) -> String {
+        let long = fs::read_to_string(self.own.join("git/config")).is_ok_and(|it| it.contains("sha256"));
+        EMPTY[usize::from(long)].to_owned()
     }
 
     /// What all checkouts of this repository have together.
@@ -354,6 +371,8 @@ impl Repo {
         }
         let tree = match self.known.tree.take() {
             Some(tree) => tree,
+            // Nothing lies there, and git knows that without a question.
+            None if self.git_dir.is_none() && !mine.is_file() => self.empty_of_own(),
             None => self.mine.word(&["write-tree", "--missing-ok"])?,
         };
         self.known.tree = Some(tree.clone());
@@ -399,11 +418,26 @@ impl Repo {
             .or_else(|e| no(NoCode::Failed, format!("Nova's index stays: {e}")))
     }
 
+    /// The same from the one tree to the other. False: a part of it can be written, and `turns` to the first one brings the
+    /// files back that both have.
+    pub fn lays(&self, old: &str, new: &str) -> Result<bool> {
+        // Git looks at all of it before it writes the first file.
+        let said = self.mine.say(&["read-tree", "-m", "-u", old, new], b"", Duration::from_secs(1_800))?;
+        // Else it still says how all of it was, for the way back.
+        if said.status.success() {
+            let _ = fs::remove_file(self.own.join(INDEX.as_path()));
+        }
+        Ok(said.status.success())
+    }
+
     /// The last commit, the files that are not as Nova's index has them or that it does not have, and what is `apart`.
     fn status(&mut self) -> Result<(Option<String>, Vec<String>, Vec<String>)> {
         let ask = "status --porcelain=v2 --branch --no-ahead-behind -z --untracked-files=all --no-renames --ignore-submodules=dirty";
         let ask = ask.split(' ').chain(self.apart.is_some().then_some("--ignored=matching"));
-        let said = self.mine.say(&ask.collect::<Vec<_>>(), b"", LOOK)?;
+        // It compares no file while Nova's index has none.
+        let empty = !self.own.join(INDEX.as_path()).is_file();
+        let mine = if empty { &self.mine.clone().reads_none() } else { &self.mine };
+        let said = mine.say(&ask.collect::<Vec<_>>(), b"", LOOK)?;
         if !said.status.success() {
             return no(NoCode::Failed, complaint(&said.err));
         }
@@ -538,25 +572,38 @@ impl Repo {
     }
 
     /// Brings Nova's index up to date for these.
-    fn take(&self, paths: &mut Vec<String>, locked: &mut BTreeSet<String>) -> Result<()> {
-        let take = |paths: &[String]| {
-            // Stream large files into a pack in one pass. Keep Git's normal threshold for diffs.
-            let ask = [
-                "-c",
-                "core.bigFileThreshold=8m",
-                "-c",
-                "pack.compression=1",
-                "update-index",
-                "-z",
-                "--add",
-                "--remove",
-                "--replace",
-                "--stdin",
-            ];
-            self.mine
-                .run(&ask, &paths.iter().flat_map(|p| [p.as_bytes(), b"\0"]).flatten().copied().collect::<Vec<_>>())
+    fn take(&mut self, paths: &mut Vec<String>, locked: &mut BTreeSet<String>) -> Result<()> {
+        // Windows needs a millisecond to make a file, and git makes one of each that it writes. So the first ones of a folder without
+        // git go into one pack. Only the first: on that way git does not make young again what it finds there, and then the clearing
+        // could take away what a turn needs (`clear.rs`).
+        let first = self.git_dir.is_none() && paths.len() >= PACKS && self.has_nothing();
+        // Before git reads the first file, so that it is known what it starts for one. Both are asked at once: each takes a while.
+        let (git, newer) = (self.mine.path.clone(), self.newer.clone());
+        let (converts, packs) = thread::scope(|all| {
+            let new = first.then(|| all.spawn(move || is_new(&git, &newer)));
+            (self.converts(), new.is_some_and(|it| it.join().unwrap_or(false)))
+        });
+        let converts = converts?;
+        let take = |paths: &[String], how: &[&str]| {
+            let more = ["-c", "pack.compression=1", "update-index", "-z", "--add", "--remove", "--replace", "--stdin"];
+            let paths: Vec<u8> = paths.iter().flat_map(|p| [p.as_bytes(), b"\0"]).flatten().copied().collect();
+            self.mine.run(&[how, &more].concat(), &paths)
         };
-        if take(paths).is_ok() {
+        // Stream large files into a pack in one pass. Keep Git's normal threshold for diffs.
+        let usual = ["-c", "core.bigFileThreshold=8m"];
+        // What git turns into another form goes into none, and with `core.autocrlf` it says so of every text.
+        let all = ["-c", "core.bigFileThreshold=1", "-c", "core.autocrlf=false"];
+        let mut rest = None;
+        if packs {
+            // An attribute can say that a file is a text whatever is in it: one with letters of two bytes, say.
+            let says = converts && self.says_how(&paths.iter().map(String::as_str).collect::<Vec<_>>())?;
+            let (stay, others): (Vec<_>, Vec<_>) = paths.iter().cloned().partition(|it| self.stays(it, converts, says));
+            if stay.len() >= PACKS && take(&stay, &all).is_ok() {
+                rest = Some(others);
+            }
+        }
+        let left = rest.as_ref().unwrap_or(paths);
+        if left.is_empty() || take(left, &usual).is_ok() {
             return Ok(());
         }
         // One that another program holds would keep all others out.
@@ -568,7 +615,27 @@ impl Repo {
             }
             !held
         });
-        take(paths).map(drop)
+        take(paths, &usual).map(drop)
+    }
+
+    /// Nova has written nothing of this folder yet.
+    fn has_nothing(&self) -> bool {
+        fs::read_dir(self.own.join("objects")).is_ok_and(|all| all.flatten().all(|it| it.file_name() == "info"))
+    }
+
+    /// Git can read this file and keeps it as it lies there. With `core.autocrlf` (`converts`) that is one in which the sign is not
+    /// that git looks for, and one that is no text as long as no attribute `says` more.
+    fn stays(&self, path: &str, converts: bool, says: bool) -> bool {
+        let place = self.place(path);
+        let Ok(about) = fs::symlink_metadata(&place) else { return false };
+        if !about.is_file() || !converts {
+            return about.is_file() && File::open(place).is_ok();
+        }
+        about.len() <= 8 << 20 && fs::read(place).is_ok_and(|it| !it.contains(&b'\r') || !says && it.contains(&0))
+    }
+
+    pub fn set_to(&self, name: &str) -> Result<Option<String>> {
+        Ok(self.set.settings()?.and_then(|it| it.get(name).map(|it| it.trim().to_owned())))
     }
 
     pub fn converts(&mut self) -> Result<bool> {
@@ -820,6 +887,13 @@ impl Repo {
         let bytes = fs::read(&place).ok().filter(|b| b.len() as u64 >= about.len().min(1))?;
         self.mine.name(&["hash-object", "-w", &format!("--path={path}"), "--stdin"], &bytes).ok()
     }
+}
+
+/// Git finds no repository from here: it goes up from folder to folder, by the one name or by the other, and none has a `.git` or is
+/// one itself. So nobody has to ask it.
+fn is_in_none(folder: &Path) -> bool {
+    let none = |it: &Path| it.ancestors().all(|it| !files::has_git(it) && !it.join("HEAD").exists());
+    none(folder) && files::real(folder).is_ok_and(|it| none(&it))
 }
 
 /// What stands in a file of attributes, or that there is none. None: it is no plain small file. A folder can come from anywhere, and

@@ -1,6 +1,6 @@
 //! The page of a new tab goes on below its first five, for whoever pressed "All sessions".
 
-use nova_model::{Down, Kind, Mark, Row, Thing, ThingId, Workspace, WorkspaceId};
+use nova_model::{Down, Kind, Mark, Row, Thing, ThingId, Work, Workspace, WorkspaceId};
 use stencil_ui::{Key, Modifiers, NodeId, PointerButton, ScrollBehavior};
 
 use crate::nova::box_id;
@@ -429,6 +429,8 @@ fn what_is_sent_from_further_down_begins_a_talk_as_always() {
         }
         s.say("say Hello");
         s.until("an answer", |s| s.says(".answer").contains("Hello"));
+        // Its foot has more room once it is over, and with quick pictures the engine is not that far yet.
+        s.until("what it took stands under it", |s| !s.all(".pane.on .row-told").is_empty());
         s.run(600.0);
         [".pane.on .box", ".pane.on .answer"].map(|it| at(&mut s, it))
     };
@@ -494,4 +496,83 @@ fn film_of_a_new_tab_that_scrolls() {
     push(&mut s, 14.0);
     push(&mut s, 34.0);
     push(&mut s, -60.0);
+}
+
+/// Two thousand sessions, forty of them at work, in the list at the left and under the box of a new tab.
+fn two_thousand() -> (Screen, Vec<Thing>) {
+    let mut s = begins();
+    let now = s.window.nova.desk.now();
+    let space = Workspace { rev: 1, ..Workspace::new(WorkspaceId::new(), "Shop".into(), None, now) };
+    let all: Vec<_> = (0..2_000)
+        .map(|n| {
+            let made = now - n as i64 * 60_000;
+            let mark = if n % 50 == 0 { Mark::Working { work: Work::Run } } else { Mark::Seen };
+            let group = Some("All of them".into());
+            let kind = Kind::Thread { pick: None };
+            Thing { rev: 1, mark, group, ..Thing::new(ThingId::new(), space.id, kind, name(n), made) }
+        })
+        .collect();
+    let rows = std::iter::once(Row::Workspace(space)).chain(all.iter().cloned().map(Row::Thing)).collect();
+    s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Rows { rev: 1, rows, anew: false }));
+    s.key(Key::Char('t'), CTRL);
+    super::going::pretends(&mut s.window.nova, vec![]);
+    s.over_nothing();
+    s.run(400.0);
+    if s.all(".list .session").len() < 5 {
+        s.press(".head.group");
+        s.over_nothing();
+    }
+    // Some seconds after its start a window looks once how far the set up is, and draws for that.
+    s.run(4_000.0);
+    (s, all)
+}
+
+/// It counted them for each picture, also while one scrolled the list beside it: a third of all that the window did then.
+#[test]
+fn a_new_tab_counts_its_sessions_once_and_not_for_each_picture_of_the_list() {
+    let (mut s, _) = two_thousand();
+    assert!(s.all(".list .session").len() > 5 && !s.all(".pane.on .fresh .now-on .goes").is_empty());
+    let (list, from) = (s.one(".list"), super::COUNTED.get());
+    for _ in 0..30 {
+        s.wheel(".list", 90.0);
+    }
+    assert!(s.window.ui.node(list).scroll.y > 1_000.0, "the list went down");
+    assert_eq!(super::COUNTED.get() - from, 0, "thirty turns of the wheel over the list");
+}
+
+/// Who begins, ends, is put away or is new there counts in the next picture.
+#[test]
+fn a_new_tab_knows_in_the_next_picture_who_began_who_ended_and_who_is_new() {
+    let (mut s, mut all) = two_thousand();
+    let new = s.window.nova.here().unwrap();
+    let sees = |s: &Screen| {
+        let it = s.one(".pane.on .fresh .others");
+        *s.window.ui.state::<super::Wanted>(it).unwrap()
+    };
+    let more = |s: &Screen| s.says(".pane.on .fresh .now-on-more");
+    let was = sees(&s);
+    assert_eq!((was.now, was.others, was.lately), (40, 1_960, 5));
+    let says = more(&s);
+    let mut rev = 1;
+    let mut hears = |s: &mut Screen, it: &mut Thing| {
+        (rev, it.rev) = (rev + 1, rev + 1);
+        let rows = vec![Row::Thing(it.clone())];
+        s.window.nova.act(|d| d.hear(nova_desk::HERE, Down::Rows { rev, rows, anew: false }));
+        s.frame();
+        let now = sees(s);
+        assert_eq!(now, super::Wanted::of(&s.window.nova, new), "as it is now");
+        (now.now, now.others)
+    };
+    all[7].mark = Mark::Working { work: Work::Run };
+    assert_eq!(hears(&mut s, &mut all[7]), (41, 1_959), "one begins");
+    assert_ne!(more(&s), says, "and the page says so");
+    all[7].mark = Mark::Seen;
+    assert_eq!(hears(&mut s, &mut all[7]), (40, 1_960), "it ends");
+    assert_eq!(more(&s), says);
+    all[8].settled = true;
+    assert_eq!(hears(&mut s, &mut all[8]), (40, 1_960), "one that is settled is still among all the others");
+    let mut one = Thing { id: ThingId::new(), name: "The newest".into(), made: all[0].made + 1, ..all[7].clone() };
+    one.touched = one.made;
+    assert_eq!(hears(&mut s, &mut one), (40, 1_961), "one is new");
+    assert!(s.says(".pane.on .fresh .lasts").contains("The newest"));
 }

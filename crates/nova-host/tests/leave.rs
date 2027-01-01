@@ -107,7 +107,7 @@ async fn one_that_is_stopped_goes_at_once_whatever_runs_and_says_so() {
             break words;
         }
     };
-    assert_eq!(words, "Nova was stopped on this computer. It goes on when somebody starts it there.");
+    assert_eq!(words, "Nova was stopped on this computer. Start it again to go on.");
     next(&mut host, &mut w).await;
     assert_eq!(w.words(thing), ["one"]);
     assert_eq!(times_told(folder.path(), "say one"), 1);
@@ -468,7 +468,8 @@ async fn said_now_a_turn_is_cut_off_and_one_that_waits_still_waits() {
     w.until("its words", |w| w.words(thing) == ["so far"]).await;
     let (item, act) = say(other, "say hello");
     let Act::Say { thing: to, item: id, text, files, how, .. } = act else { unreachable!() };
-    w.ok(Act::Say { thing: to, item: id, text, files, how, pick: Some(pick("slow")), chosen: vec![] }).await;
+    w.ok(Act::Say { thing: to, item: id, text, files, how, pick: Some(pick("slow")), chosen: vec![], by_hand: vec![] })
+        .await;
     let mut asks = Asks::other(folder.path()).await;
     asks.until(Stays::Until { threads: 2, terminals: 0 }).await;
     asks.say(&std::env::current_exe().unwrap(), true);

@@ -32,6 +32,16 @@ rustix = { version = "1", features = ["event"] }
 peak_alloc = "0.3"
 tempfile = "3"
 
+# Counts the programs that were started. Already in the engine.
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
 # A `gh` that only writes down what it is asked, for tests.
 [[bin]]
 name = "pretend-gh"

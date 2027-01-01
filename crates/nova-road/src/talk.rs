@@ -72,8 +72,9 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
                 "note":m.note, "again":m.again, "back":m.back, "backs":m.back_says(), "now":m.now})
         }
         Is::Said(m) => {
-            let said = if desk.nova() == Some(thread) { words::said_with(m.text) } else { (m.text, None) };
-            json!({"text":said.0, "to":m.asked, "by":(*m.by == Who::Me).then_some("you"), "from":from(desk, m.by), "note":m.note,
+            let says = m.says();
+            let said = if desk.nova() == Some(thread) { words::said_with(&says) } else { (&*says, None) };
+            json!({"text":said.0, "to":m.asked, "by":(*m.by == Who::Me && m.by_nova.is_none()).then_some("you"), "step":m.by_nova.map(|it| words::before(it).unwrap_or_default()), "from":from(desk, m.by), "note":m.note,
                 "with":said.1.map(|it| it.0), "again":m.again, "back":m.back, "backs":m.back_says(), "now":m.now,
                 "files":m.files.iter().map(|it| desk.is_called(it)).collect::<Vec<_>>()})
         }

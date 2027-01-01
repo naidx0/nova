@@ -104,6 +104,7 @@ async fn a_message_that_still_waits_started_nobody() {
         pick: None,
         how: How::Next,
         chosen: vec![],
+        by_hand: vec![],
     };
     p.w.ok(next).await;
     std::fs::write(p.at().join("go"), "").unwrap();

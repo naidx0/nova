@@ -3,7 +3,7 @@
 
 use nova_desk::{Help, Hint, Is, Near};
 use nova_model::{ItemId, ThingId};
-use stencil_ui::{Document, NodeId, ui};
+use stencil_ui::{Document, InputEvent, NodeId, ui};
 
 use super::names;
 use crate::nova::Nova;
@@ -71,18 +71,46 @@ fn puts(doc: &mut Document, field: NodeId, over: std::ops::Range<usize>, word: &
     doc.replace_misspelling(field, over, word)
 }
 
-/// Whether Nova itself put into the box what is new there.
-pub fn ours(doc: &mut Document, field: NodeId, text: &str) -> bool {
-    doc.state_mut::<Offers>(field).and_then(|it| it.puts.take()).is_some_and(|it| it == text)
+/// At a field while something is pasted into it.
+struct Pastes(bool);
+
+/// Words of the clipboard go where the keyboard is. One letter of them looks as if it was typed, so the field is told.
+pub fn pastes(doc: &mut Document, words: String) {
+    let field = doc.focused();
+    field.into_iter().for_each(|it| _ = doc.set_state(it, Pastes(true)));
+    doc.handle_input(InputEvent::Paste(words));
+    field.and_then(|it| doc.state_mut::<Pastes>(it)).into_iter().for_each(|it| it.0 = false);
+}
+
+/// How the words that are new in the box came there.
+pub enum Came {
+    /// Nova itself put them there for the person.
+    Ours,
+    Pasted,
+    /// As they look: see `by_hand`.
+    Typed,
+}
+
+pub fn came(doc: &mut Document, field: NodeId, text: &str) -> Came {
+    if doc.state::<Pastes>(field).is_some_and(|it| it.0) {
+        return Came::Pasted;
+    }
+    let ours = doc.state_mut::<Offers>(field).and_then(|it| it.puts.take()).is_some_and(|it| it == text);
+    if ours { Came::Ours } else { Came::Typed }
 }
 
 /// The desk hears what stands in the box. By hand a letter comes after the other. What comes at once was pasted, let go
 /// there, brought back or filled in, and nobody learns from that.
-pub fn says(nova: &mut Nova, thing: ThingId, text: &str, ours: bool, caret: usize) {
+pub fn says(nova: &mut Nova, thing: ThingId, text: &str, came: Came, caret: usize) {
     let was = nova.desk.paper(thing).text.to_owned();
     let caret = Some(caret);
+    let by_hand = match came {
+        Came::Ours => true,
+        Came::Pasted => false,
+        Came::Typed => by_hand(&was, text),
+    };
     nova.act(|d| {
-        if ours || by_hand(&was, text) {
+        if by_hand {
             d.typed_by_hand_at(thing, text, caret);
         } else {
             d.typed_at(thing, text, caret);

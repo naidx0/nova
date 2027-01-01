@@ -405,6 +405,25 @@ fn own_words_are_an_answer_and_escape_leaves_the_question() {
     s.until("it heard them", |s| s.log().contains("Blue, please"));
 }
 
+/// Of eleven the first nine have a number. From one of them the arrows go on to the others, and so do their first letters.
+#[test]
+fn of_more_than_nine_answers_the_others_are_reached_by_arrow_and_letter() {
+    let mut s = Screen::new();
+    let one = asks(
+        &mut s,
+        "free Aachen, Berlin, Bremen, Cologne, Dresden, Essen, Freiburg, Goslar, Hamburg, Jena, Kassel\nwait",
+    );
+    inbox(&mut s);
+    assert_eq!(s.each(".need-large .need-answer kbd"), ["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+    s.window.ui.focus(s.one(&format!("#need-{one} [data-does=\"choice-8\"]")));
+    key(&mut s, Key::Down);
+    assert_eq!(s.window.ui.focused(), Some(s.one(&format!("#need-{one} [data-does=\"choice-9\"]"))));
+    key(&mut s, Key::Char('k'));
+    assert_eq!(s.window.ui.focused(), Some(s.one(&format!("#need-{one} [data-does=\"choice-10\"]"))));
+    key(&mut s, Key::Enter);
+    s.until("the eleventh", |s| s.log().contains("Picked([10])"));
+}
+
 #[test]
 fn enter_is_for_the_button_that_has_the_ring_and_else_for_what_is_large() {
     let mut s = Screen::new();
@@ -660,7 +679,10 @@ fn what_failed_has_the_sign_of_the_list_and_not_that_of_a_question() {
     let mut s = Screen::new();
     let asked = asks(&mut s, "choose Red, Green\nsay One");
     let failed = thread(&mut s, "fail The till did not answer", |s| s.window.nova.desk.needs().len() == 2);
-    let limit = thread(&mut s, "say I begin.\nlimit 95", |s| s.window.nova.desk.needs().len() == 3);
+    let limit = thread(&mut s, "say I begin.\nlimit 95", |s| !s.all("#goes-not").is_empty());
+    // By itself it would go on then, and ask nobody.
+    s.press("#goes-not");
+    s.until("it asks", |s| s.window.nova.desk.needs().len() == 3);
     inbox(&mut s);
     let mut signs = vec![];
     for need in s.window.nova.desk.needs().to_vec() {
@@ -1590,7 +1612,11 @@ fn what_nova_works_with_says_how_it_stands_and_no_row_moves_while_it_shows() {
     s.wheel(".shop-yours", 600.0);
     s.press("#shop-dots");
     s.choose("Check everything");
-    s.until("all of it was asked", |s| s.window.nova.see::<super::Links>().0.borrow().connected.found());
+    // As the menu asks it: what was found is there, and no agent is being looked at any more.
+    s.until("all of it was asked", |s| {
+        let found = s.window.nova.see::<super::Links>().0.borrow().connected.found();
+        found && !nova_desk::connected::checking(&s.window.nova.desk)
+    });
     s.press("#shop-dots");
     assert!(s.each(".pop:not(.closing) [role=\"menuitem\"]").contains(&"Copy results".to_owned()));
     s.key(Key::Escape, Modifiers::default());
@@ -1839,7 +1865,7 @@ fn with_open(what: &str) -> Screen {
         "unknown" => connects(&mut s, "Acme Tracker"),
         "looked" => connects(&mut s, "npx -y no-such-server-anywhere"),
         _ => {
-            s.adds("#add-computer");
+            s.press("#add-computer");
             s.press("#join");
         }
     }
@@ -2704,10 +2730,8 @@ fn routine_limits_failures_and_failed_server_rows_are_plain_and_not_repeated() {
     let row = format!("#itself-{rid}");
     assert_eq!(s.told(&row).matches("Went wrong: The shop did not answer").count(), 1, "{}", s.told(&row));
     assert!(body.contains("3 times"), "{body}");
-    assert!(
-        !s.all(&format!("{row} .mark .cut")).is_empty() && s.all(&format!("{row} .needs")).is_empty(),
-        "red, and no question"
-    );
+    assert_eq!(s.says(&format!("{row} .entry-about")), "Went wrong");
+    assert!(s.all(&format!("{row} .needs")).is_empty(), "no question");
     inbox(&mut s);
     let card = s.says(".need-in");
     assert!(!s.all(".need-in .need-mark .cut").is_empty() && s.all(".need-in .needs").is_empty(), "red there, too");
@@ -2745,7 +2769,7 @@ fn editing_keeps_focus_across_resize_routine_does_not_repeat_its_time_and_waits_
     s.run(200.0);
     let rid = s.window.nova.desk.routines()[0].id;
     let about = s.says(&format!("#itself-{rid} .entry-about"));
-    assert!(!about.contains("very day") && about.ends_with(" at 8:00"), "it says once when it comes: {about}");
+    assert_eq!(about, "Every day at 8:00", "it says once how often it comes");
     s.press(&format!("#itself-{rid} .entry"));
     s.run(300.0);
     s.press("#routine-when");
@@ -5637,7 +5661,7 @@ fn connections_checks_stay_in_reach_and_offers_are_named() {
     s.key(Key::Escape, Modifiers::default());
     s.run(300.0);
     s.every();
-    for (id, name) in [("add-computer", "A computer"), ("add-mailbox", "A mailbox")] {
+    for (id, name) in [("add-computer", "Add a computer"), ("add-mailbox", "A mailbox")] {
         assert_eq!(s.says(&format!("#{id}")), name);
     }
     assert!(s.all("#add-agent").is_empty(), "the only one that there is, is here");
@@ -5649,17 +5673,13 @@ fn connections_checks_stay_in_reach_and_offers_are_named() {
         s.window.ui.attr(s.one("#connect"), "placeholder").unwrap().text().unwrap(),
         "A name, a link or a command"
     );
-    s.every();
-    let add = s.one("#add-computer");
-    s.window.ui.scroll_into_view(add, stencil_ui::ScrollBlock::Center);
+    s.press("#add-computer");
     s.run(300.0);
-    s.adds("#add-computer");
-    s.run(300.0);
-    assert_eq!(s.says("#add-device"), "Add a device");
-    // Who was given a link finds it beside that: its form opens right under them.
-    let [link, add] = ["#join", "#add-device"].map(|it| s.rect(s.one(it)));
-    assert_eq!((s.says("#join").as_str(), link[0] + link[2]), ("I have a link", add[0] + add[2]));
-    assert!(link[1] >= add[1] + add[3] && link[1] < add[1] + 80.0, "{link:?} right under {add:?}");
+    // Who was given a link finds that under what is shown.
+    // Here no engine makes one, and that it says so stands in its place.
+    let [link, shows] = ["#join", ".device-trouble"].map(|it| s.rect(s.one(it)));
+    assert_eq!(s.says("#join"), "I have a code");
+    assert!(link[1] >= shows[1] + shows[3] && link[1] < shows[1] + shows[3] + 40.0, "{link:?} right under {shows:?}");
 }
 
 #[test]

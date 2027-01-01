@@ -259,7 +259,8 @@ async fn what_is_to_be_sent_now_while_a_program_starts_stops_the_turn_that_canno
     quickly(folder.path(), &mut w, thing, ["say one\nwait"]).await;
     let (other, act) = say(thing, "say other");
     let Act::Say { thing, item, text, files, how, .. } = act else { panic!() };
-    w.ok(Act::Say { thing, item, text, files, how, pick: Some(desk::pick("fine")), chosen: vec![] }).await;
+    w.ok(Act::Say { thing, item, text, files, how, pick: Some(desk::pick("fine")), chosen: vec![], by_hand: vec![] })
+        .await;
     w.ok(Act::SendNow { item: other }).await;
     starts(folder.path());
     w.until("the other answers", |w| w.words(thing).last() == Some(&"other")).await;
@@ -555,7 +556,7 @@ async fn an_agent_that_cannot_start_says_why_and_the_message_can_go_again() {
     let with = |thing, model: &str| {
         let item = ItemId::new();
         let (text, files, how) = ("say hello".into(), vec![], How::Next);
-        (item, Act::Say { thing, item, text, files, pick: Some(pick(model)), how, chosen: vec![] })
+        (item, Act::Say { thing, item, text, files, pick: Some(pick(model)), how, chosen: vec![], by_hand: vec![] })
     };
     let (item, act) = with(thing, "broken");
     w.ok(act).await;
@@ -574,7 +575,8 @@ async fn an_agent_that_cannot_start_says_why_and_the_message_can_go_again() {
     let mut nobody = pick("fine");
     nobody.agent = "nobody".into();
     let (text, files, how) = ("hi".into(), vec![], How::Next);
-    let act = Act::Say { thing, item: ItemId::new(), text, files, pick: Some(nobody), how, chosen: vec![] };
+    let act =
+        Act::Say { thing, item: ItemId::new(), text, files, pick: Some(nobody), how, chosen: vec![], by_hand: vec![] };
     assert_eq!(w.no(act).await, NoCode::Invalid);
 }
 
@@ -585,7 +587,17 @@ async fn an_agent_that_lost_the_talk_is_told_what_was_said() {
     w.ended(thing, 1).await;
     host.kill_and_start();
     let (text, files, how) = ("say the second".into(), vec![], How::Next);
-    w.ok(Act::Say { thing, item: ItemId::new(), text, files, pick: Some(pick("lost")), how, chosen: vec![] }).await;
+    w.ok(Act::Say {
+        thing,
+        item: ItemId::new(),
+        text,
+        files,
+        pick: Some(pick("lost")),
+        how,
+        chosen: vec![],
+        by_hand: vec![],
+    })
+    .await;
     w.ended(thing, 2).await;
     assert_eq!(w.words(thing), ["the first answer", "the second"]);
     let starts: Vec<String> = told(folder.path()).into_iter().filter(|l| l.starts_with("start")).collect();
@@ -794,7 +806,17 @@ async fn the_main_agent_is_always_there_and_stays() {
     // It talks like any other, once someone is chosen.
     w.look_at(nova).await;
     let (item, text, how) = (ItemId::new(), "say I am here".into(), How::Next);
-    w.ok(Act::Say { thing: nova, item, text, files: vec![], pick: Some(pick("fine")), how, chosen: vec![] }).await;
+    w.ok(Act::Say {
+        thing: nova,
+        item,
+        text,
+        files: vec![],
+        pick: Some(pick("fine")),
+        how,
+        chosen: vec![],
+        by_hand: vec![],
+    })
+    .await;
     w.ended(nova, 1).await;
     assert_eq!((w.sent(item), w.words(nova)), (Some(Sent::Taken), vec!["I am here"]));
     let made = w.thing(nova).made;
@@ -1693,4 +1715,24 @@ async fn answering_an_agent_question_after_turn_ends_or_stops_is_refused_as_late
     w.ended(thing, 2).await;
     let item2 = w.all(thing).find(|it| it.id == ItemId(ask2.0)).unwrap();
     assert!(matches!(&item2.body, Body::Ask(a) if a.state == AskState::Over), "{item2:?}");
+}
+
+/// "Done in 9 h" stood under two seconds of work, for the person had slept over its question.
+#[tokio::test]
+async fn what_a_turn_took_leaves_out_what_it_waited_for_the_person() {
+    let folder = tempfile::tempdir().unwrap();
+    let _host = Engine::start(folder.path());
+    let mut w = Window::open(folder.path());
+    w.ok(Act::Rights(Rights::Asks)).await;
+    let thing = w.thread().await;
+    w.say(thing, "ask npm test\nsay Good").await;
+    w.until("a question", |w| w.asks(thing).len() == 1).await;
+    w.wait(2_500).await;
+    let ask = w.asks(thing)[0].id;
+    w.ok(Act::Answer { ask, answer: Answer::Allow }).await;
+    w.ended(thing, 1).await;
+    let all: Vec<_> = w.all(thing).collect();
+    let (first, last) = (all.first().unwrap().at, all.last().unwrap());
+    let Body::Ended(ended) = &last.body else { panic!("{last:?}") };
+    assert!(ended.took > 0 && last.at - first - ended.took >= 2_400, "{} of {}", ended.took, last.at - first);
 }

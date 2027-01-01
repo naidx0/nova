@@ -71,8 +71,14 @@ pub enum Way {
 #[derive(Default)]
 pub struct Meant(Option<(ThingId, Way)>, bool);
 
+/// How often it was looked for what the words in the box can mean.
+#[cfg(test)]
+thread_local! { pub static FOUND: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
 /// The likeliest first. In doubt it is for an agent.
 pub fn ways(nova: &Nova, thing: ThingId) -> Vec<Way> {
+    #[cfg(test)]
+    FOUND.set(FOUND.get() + 1);
     if let Some(link) = link(nova, thing) {
         return setup::named(nova, &link).map(Way::Talk).into_iter().collect();
     }
@@ -87,7 +93,7 @@ pub fn ways(nova: &Nova, thing: ThingId) -> Vec<Way> {
     // Half a name that begins a site one knows means that site, as in every browser.
     let begins = |hit: &Hit| pages::bare(&hit.address).to_lowercase().starts_with(&typed.to_lowercase());
     let (sure, other): (Vec<_>, Vec<_>) =
-        pages::fits(nova, thing).into_iter().partition(|it| matches!(it.is, Is::Typed | Is::There(_)) || begins(it));
+        pages::fits(nova, thing).into_iter().partition(|it| matches!(it.is, Is::Typed | Is::Named | Is::There(_)) || begins(it));
     // A file of the project is meant before a site that would be called so: `README.md`.
     let file = file(nova, thing, typed);
     let sure = sure.into_iter().filter(|it| file.is_none() || it.is != Is::Typed);
@@ -111,6 +117,16 @@ pub fn ways(nova: &Nova, thing: ThingId) -> Vec<Way> {
         first.into_iter().chain(two).chain(talks).chain(sure).chain(other.into_iter().map(Way::Page)).collect();
     all.truncate(WAYS);
     all
+}
+
+/// Whether there is any, which is asked in every picture. To find them goes through all sessions and all pages that one knows,
+/// and for words in the box there is always an agent to ask.
+pub fn has_ways(nova: &Nova, thing: ThingId) -> bool {
+    if link(nova, thing).is_some() || pages::begins(nova, thing) {
+        return !ways(nova, thing).is_empty();
+    }
+    let paper = nova.desk.paper(thing);
+    !paper.text.trim().is_empty() && paper.files.is_empty() && nova.desk.thing(thing).is_none()
 }
 
 /// The link of Nova that stands in the box of a new tab. In a talk it is a message.
@@ -185,22 +201,18 @@ fn means(nova: &mut Nova, thing: ThingId, ways: Vec<Way>, to: usize) {
     }
 }
 
-/// The likeliest is a page: its site is near when Enter comes.
-pub fn nears(nova: &mut Nova, thing: ThingId) {
-    if let Some(Way::Page(hit)) = ways(nova, thing).into_iter().next()
-        && !matches!(hit.is, Is::There(_))
-    {
-        pages::near(nova, &hit.address);
-    }
-}
-
-/// The likeliest is a page whose address begins so: the rest of it stands there already. `was`: what stood there before.
-pub fn completes(nova: &mut Nova, thing: ThingId, was: &str) {
+/// A letter came or went in the box of a new tab. The likeliest can be a page: its site is near when Enter comes, and the rest
+/// of its address stands there already. `was`: what stood there before.
+pub fn typed(nova: &mut Nova, thing: ThingId, was: &str) {
     if nova.desk.thing(thing).is_some() {
         return;
     }
+    // Once for both: with many sessions that is most of what a letter costs.
     let ways = ways(nova, thing);
     let hit = ways.first().and_then(|way| if let Way::Page(hit) = way { Some(hit) } else { None });
+    if let Some(hit) = hit.filter(|hit| !matches!(hit.is, Is::There(_))) {
+        pages::near(nova, &hit.address);
+    }
     let typed = nova.desk.paper(thing).text.to_owned();
     if pages::turns_down(was, &typed, hit) {
         if let Some(look) = ways.iter().find(|it| is_look(it)) {
@@ -304,7 +316,8 @@ pub fn room(nova: &Nova, new: ThingId) -> Room {
     it.0.get(&new).copied().or(it.1).unwrap_or(Room { rows: COLUMN, lately: LATELY, saved: true })
 }
 
-/// What there is for the room under the box.
+/// What there is for the room under the box. Counted when the page is drawn: it is drawn anew for all that is counted here.
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Wanted {
     /// So many go on now, and in so many columns.
     now: usize,
@@ -324,6 +337,16 @@ pub fn tall(now: usize, rows: usize) -> usize {
 }
 
 impl Wanted {
+    fn of(nova: &Nova, thing: ThingId) -> Self {
+        #[cfg(test)]
+        COUNTED.set(COUNTED.get() + 1);
+        let (busy, d) = (going::sessions(nova), &nova.desk);
+        let others = d.threads().iter().filter(|it| !busy.contains(it)).count();
+        let (now, columns) = going::many(nova, thing);
+        let saved = d.kept_bundles().len();
+        Self { now, columns, others: others + d.settled().len(), lately: others.min(LATELY), saved }
+    }
+
     fn high(&self, it: Room) -> f32 {
         let list = |rows: usize| if rows == 0 { 0.0 } else { 12.0 + 32.0 + ROW * rows as f32 };
         let now = match self.now {
@@ -434,11 +457,16 @@ pub fn draw(doc: &mut Document, at_: NodeId, nova: &Nova, thing: ThingId) -> Nod
         </div>
     );
     doc.take_state::<First>(others);
+    doc.set_state(others, Wanted::of(nova, thing));
     others
 }
 
 #[cfg(test)]
 thread_local! { static MERGED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+/// How often all sessions were counted for the room under the box.
+#[cfg(test)]
+thread_local! { static COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
 /// What the list was made of, and what stands in it.
 #[derive(Default)]
@@ -610,13 +638,10 @@ fn first(doc: &mut Document, under: NodeId) -> Option<NodeId> {
 /// Only as many stand under the box as there is room for. While the pointer is on them nothing changes under it.
 fn fits(doc: &mut Document, dock: NodeId, under: NodeId, nova: &Nova, thing: ThingId) {
     let Some(first) = first(doc, under).filter(|_| !going::is_held(nova, thing)) else { return };
+    // Not searched for: who pulls an edge asks for it in every picture.
+    let Some(&wanted) = doc.children(under).first().and_then(|it| doc.state::<Wanted>(*it)) else { return };
     let (page, first) = (doc.rect(dock).raw(), doc.rect(first).raw().y);
     let free = (page.y + page.h - first) / nova.larger() - FADES;
-    let (busy, d) = (going::sessions(nova), &nova.desk);
-    let others = d.threads().iter().filter(|it| !busy.contains(it)).count();
-    let (now, columns) = going::many(nova, thing);
-    let saved = d.kept_bundles().len();
-    let wanted = Wanted { now, columns, others: others + d.settled().len(), lately: others.min(LATELY), saved };
     let it = wanted.in_room(free);
     if nova.see::<Fits>().0.get(&thing) != Some(&it) {
         soon(doc, move |n| {

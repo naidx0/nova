@@ -41,6 +41,8 @@ struct Post {
     refuses: Vec<String>,
     /// So long it thinks about a letter before it takes it.
     thinks: Duration,
+    /// So long it takes over each line that one says to the mailbox.
+    slow: Duration,
     /// It says nothing of the head of a letter until it may.
     holds: bool,
 }
@@ -153,6 +155,11 @@ impl PostOffice {
 
     pub fn thinks(&self, long: Duration) {
         self.post().thinks = long;
+    }
+
+    /// So long it takes over each line that one says to the mailbox.
+    pub fn is_slow(&self, long: Duration) {
+        self.post().slow = long;
     }
 
     pub fn holds(&self, holds: bool) {
@@ -384,6 +391,8 @@ fn imap(mut wire: TcpStream, post: &Mutex<Post>) -> io::Result<()> {
         let (tag, what) = line.split_once(' ').unwrap_or((line, ""));
         let word = if what.starts_with("LOGIN") { "LOGIN" } else { what };
         lock(post).heard.push(word.into());
+        let slow = lock(post).slow;
+        thread::sleep(slow);
         if let Some(rest) = what.strip_prefix("LOGIN ") {
             let good = rest.ends_with(&format!(" \"{}\"", lock(post).password));
             let (says, words) = if good { ("OK", "in") } else { ("NO", "[AUTHENTICATIONFAILED] Invalid credentials") };

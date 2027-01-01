@@ -68,7 +68,12 @@ pub fn goes(nova: &mut Nova, of: ThingId, to: ThingId) {
     looks(nova, of, Some(to));
 }
 
+/// Their glass over the box would show the same ones once more, over what one just wrote. So it goes. In a narrow window the
+/// side lies over the talk, and who comes back to that finds it as it was.
 fn looks(nova: &mut Nova, of: ThingId, to: Option<ThingId>) {
+    if nova.wide >= crate::panes::OVER {
+        crew::hides(nova, of);
+    }
     nova.act_then_type(|d| {
         d.view_beside(of, View::Helpers(of));
         d.looks_at_helper(of, to);

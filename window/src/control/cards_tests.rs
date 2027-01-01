@@ -83,14 +83,15 @@ fn a_ring_at_the_gear_leads_to_what_is_not_set_up_until_i_say_not_now() {
     gear(&mut s);
     assert_eq!(s.says(".set-head h2"), "Set up");
     assert_eq!(s.says("#list-set-up .set-count"), "2");
-    let all = ["Pretend", "Services", "Computers"];
+    // "Computers" is a page of the settings, and this leads to another place.
+    let all = ["Pretend", "Services", "A second computer"];
     assert_eq!(cards(&s), ("What you work with".into(), vec![all[0].into(), all[2].into()]));
     assert_eq!(s.all("#card-agent .card-tick").len(), 1, "who can answer is here");
     assert_eq!(s.all(".card-wide .act.main").len(), 1, "one white button");
     s.press("#card-later");
     s.run(400.0);
     let now = (s.says(".card-wide .card-head"), s.says("#list-set-up .set-count"));
-    assert_eq!(now, ("Your other computer".into(), "1".into()));
+    assert_eq!(now, ("Go on at a second computer".into(), "1".into()));
     s.press("#card-later");
     s.run(400.0);
     assert_eq!((s.says(".set-head h2"), cards(&s)), ("All set".into(), (String::new(), all.map(Into::into).to_vec())));
@@ -183,7 +184,9 @@ fn the_set_up_stays_on_each_new_tab_until_nothing_is_left() {
 fn the_ribbon_of_the_card_never_runs_through_its_words() {
     let mut s = knows(Screen::new());
     s.until("it was looked", |s| !s.all(".start-card").is_empty());
-    for (wide, high, has) in [(1440.0, 900.0, true), (480.0, 1000.0, true), (1440.0, 780.0, false), (480.0, 800.0, false)] {
+    for (wide, high, has) in
+        [(1440.0, 900.0, true), (480.0, 1000.0, true), (1440.0, 780.0, false), (480.0, 800.0, false)]
+    {
         s.window.ui.set_viewport(wide, high, 1.0);
         s.run(400.0);
         let ribbon = s.rect(s.one(".start-card > .ribbon"));
@@ -240,7 +243,7 @@ fn the_card_that_i_press_is_the_wide_one() {
     gear(&mut s);
     s.press("#card-computer .card-whole");
     s.run(400.0);
-    assert_eq!(cards(&s), ("Your other computer".into(), vec!["Pretend".into(), "Services".into()]));
+    assert_eq!(cards(&s), ("Go on at a second computer".into(), vec!["Pretend".into(), "Services".into()]));
     s.press("#card-agent .card-whole");
     s.run(400.0);
     assert!(there(&s), "{}", s.text());
@@ -703,7 +706,7 @@ fn the_keys_stay_on_the_page_and_one_hears_the_next_title() {
     assert_eq!(s.says("#cards-next"), "What you work with");
     assert_eq!(s.window.ui.attr(s.one("#cards-next"), "role").unwrap().text().unwrap(), "status");
     presses(&mut s, "#card-later");
-    assert_eq!((s.says("#cards-next"), has(&s)), ("Your other computer".into(), "card-do".into()));
+    assert_eq!((s.says("#cards-next"), has(&s)), ("Go on at a second computer".into(), "card-do".into()));
     let mut s = with(&codex(false));
     gear(&mut s);
     presses(&mut s, "#card-other");

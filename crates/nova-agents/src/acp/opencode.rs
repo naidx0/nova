@@ -145,6 +145,18 @@ pub(super) fn receipt(result: &Value) -> Option<bool> {
     }
 }
 
+/// Whether a limit that it met is none of those that pass by themselves. Its quota can be that of a plan or of an account that
+/// pays by use, and it does not say which.
+pub(super) fn pays(error: &Value, words: &str) -> bool {
+    let limit = matches!(failure(error, String::new(), 0), Why::Limit { .. });
+    let passes = match text(&error["data"]["errorName"]) {
+        "provider.rate-limit" | "provider.free-limit" => true,
+        "provider.quota" => false,
+        _ => error["code"] != -32003 && crate::limits::is_everyday(words),
+    };
+    limit && !passes
+}
+
 pub(super) fn failure(error: &Value, words: String, now: i64) -> Why {
     let data = &error["data"];
     let status = data["status"].as_u64();

@@ -428,11 +428,17 @@ impl Write<'_> {
         self.items(sql, params![from + after as i64, from + before, format!("\"body\":{{\"{body}\":"), count])
     }
 
-    /// Those that changed after this change, wherever they stand, newest first.
+    /// Those that changed after this change, wherever they stand, newest first. Words that are not in their row yet are no
+    /// change to it: see `ahead`.
     pub fn changed(&self, thing: ThingId, since: Rev) -> Result<Vec<Item>> {
         let Some(key) = key(&self.db, thing.0)? else { return Ok(vec![]) };
         let sql = "SELECT json FROM items WHERE key >> 32 = ? AND rev > ? ORDER BY key DESC";
         self.items(sql, params![key, since])
+    }
+
+    /// Those that stream and have words that are not in their row yet.
+    pub fn ahead(&self, thing: ThingId) -> impl Iterator<Item = &Item> {
+        self.growing.values().filter(move |it| it.item.thing == thing && it.is_ahead()).map(|it| &it.item)
     }
 
     /// The last change that is in the file. What comes later has a higher one.
@@ -573,10 +579,16 @@ fn save_at(db: &Connection, key: i64, item: &Item) -> Result<i64> {
         Body::Ask(ask) => ask.state == AskState::Open,
         body => streams(body).is_some(),
     };
-    db.prepare_cached(
-        "INSERT INTO items VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (key) DO UPDATE SET rev = ?3, open = ?4, json = ?5",
-    )?
-    .execute(params![key, item.id.0, item.rev, open, json(item)])?;
+    let json = json(item);
+    // Who sets `open` has SQLite write its index, too, also when it is the same.
+    let mut same = db.prepare_cached("UPDATE items SET rev = ?2, json = ?3 WHERE key = ?1 AND open = ?4")?;
+    if same.execute(params![key, item.rev, json, open])? == 0 {
+        db.prepare_cached(
+            "INSERT INTO items VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (key) DO UPDATE SET rev = ?3, open = ?4, json = ?5",
+        )?
+        .execute(params![key, item.id.0, item.rev, open, json])?;
+    }
     Ok(key)
 }
 

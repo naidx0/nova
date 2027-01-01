@@ -317,6 +317,73 @@ fn what_an_agent_wants_to_run_is_shown_whole_and_a_yes_for_good_is_behind_the_do
     assert_eq!((card.answers.len(), card.quiets.len()), (2, 1), "{:?}", card.quiets);
 }
 
+/// Who writes yes means yes. It was sent as a no, with "yes" behind it as a message. Whatever says more than that is what to do
+/// instead, and nothing but its own words lets it run for good.
+#[test]
+fn a_yes_in_words_allows_and_a_no_does_not() {
+    let yes = [
+        "yes",
+        "y",
+        " Yes! ",
+        "yeah",
+        "ok",
+        "OK, do it.",
+        "okay",
+        "sure",
+        "allow",
+        "go ahead",
+        "please run it",
+        "do it",
+        "please do",
+    ];
+    let no = ["no", "No.", "nope", "don't", "don\u{2019}t", "Do not allow"];
+    let instead = [
+        "1",
+        "it",
+        "please",
+        "yes?",
+        "ok but only the old ones",
+        "yes, in the other folder",
+        "no, use npm",
+        "always",
+        "always allow",
+        "not ok",
+        "ahead",
+        "allow nothing",
+        // "do not allow" begins so.
+        "do",
+        "Do.",
+        "do not",
+    ];
+    let all = yes.map(|it| (it, Answer::Allow, false)).into_iter();
+    let all = all.chain(no.map(|it| (it, Answer::Deny, false))).chain(instead.map(|it| (it, Answer::Deny, true)));
+    for (words, answer, says) in all.chain([("always allow this", Answer::AllowAlways, false)]) {
+        let mut w = World::new();
+        let space = w.all[0].space("Shop");
+        let thread = w.all[0].thread(space, "Refunds");
+        let ask =
+            w.asks(thread, AskKind::Permission { tool: Tool::Run, target: "git push".into(), always: true }, |_| {});
+        w.app.desk.answer_in_words(thread, ask, words);
+        w.rest();
+        let acts = || w.app.ups.iter().filter_map(|up| if let Up::Do(it) = up { Some(&it.act) } else { None });
+        assert!(acts().any(|it| *it == Act::Answer { ask, answer: answer.clone() }), "{words:?} is {answer:?}");
+        assert_eq!(acts().any(|it| matches!(it, Act::Say { .. })), says, "{words:?}");
+    }
+    // What has answers of its own takes the words as they are, and a sign-in is no step.
+    let options = || nova_model::SITE_MAY.map(|label| Choice { label: label.into(), note: String::new() }).into();
+    for (free, wants) in [(true, nova_model::Wants::Word), (false, nova_model::Wants::Leave)] {
+        let mut w = World::new();
+        let space = w.all[0].space("Shop");
+        let thread = w.all[0].thread(space, "Refunds");
+        let ask = w.asks(thread, AskKind::Choice { options: options(), many: false, free }, |it| it.wants = wants);
+        w.app.desk.answer_in_words(thread, ask, "yes");
+        w.rest();
+        let answer = if free { Answer::Words("yes".into()) } else { Answer::Deny };
+        let heard = |up: &Up| matches!(up, Up::Do(it) if it.act == Act::Answer { ask, answer: answer.clone() });
+        assert!(w.app.ups.iter().any(heard), "{answer:?}");
+    }
+}
+
 /// A digit is typed by habit. It answers what an agent wants to know, and nothing that gives a right: no command, no
 /// sign-in, which has choices like any question, and nothing that Nova would do at a service from then on.
 #[test]

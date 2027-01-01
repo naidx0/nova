@@ -13,10 +13,10 @@ use nova_pages::{
 use serde::{Deserialize, Serialize};
 use stencil_ui::{Document, NodeId, ui};
 
-use super::{brings, fills, known, page, page_mut, seen, web, wishes};
+use super::{brings, fills, known, names, page, page_mut, seen, web, wishes};
 use crate::control::{Entry, can, switch};
 use crate::float::Under;
-use crate::nova::Nova;
+use crate::nova::{Nova, now};
 use crate::press::press;
 use crate::start::Icon;
 
@@ -24,6 +24,7 @@ pub const PIECE: &str = "signed-in";
 /// So many with only a password stand among the others.
 const FEW: usize = 8;
 const ANEW: &str = "site-password";
+const ADDS: &str = "site-adds";
 const NOT_FILLED: &str = concat!(hello!(), " did not open, so nothing was filled in.");
 const NOT_KEPT: &str = concat!(hello!(), " did not open, so nothing was kept.");
 const ANOTHER: &str = concat!(
@@ -74,6 +75,12 @@ pub struct Site {
     /// The programs that it starts without a question: who, how its addresses begin, and what it is called.
     #[serde(default)]
     starts: Vec<(String, String, String)>,
+    /// Where the form of the last sign-in stood.
+    #[serde(default)]
+    form: String,
+    /// The person wants to be out there, and does not hear of it until they sign in again.
+    #[serde(default)]
+    quiet: bool,
 }
 
 impl Site {
@@ -83,11 +90,26 @@ impl Site {
             (true, Agents::May) => "Signed in, agents may use it",
             (true, Agents::Ask) => "Signed in, agents ask first",
             (true, Agents::Never) => "Signed in, closed to agents",
+            _ if !self.marks.is_empty() => "Signed out",
             _ if self.doors.is_empty() && !self.starts.is_empty() => "It may open a program",
             _ if self.doors.is_empty() => "Not signed in, but it asked you for something",
-            _ if self.only_kept() => "A password is kept",
-            _ => "Signed out",
+            _ => "A password is kept",
         }
+    }
+
+    #[cfg(test)]
+    pub fn quiet_for_a_test(&mut self, on: bool) {
+        self.quiet = on;
+    }
+
+    /// The person was signed in there and is not any more, and did not want that.
+    fn is_out(&self) -> bool {
+        !self.signed && !self.quiet && !self.marks.is_empty()
+    }
+
+    /// Where its form stood.
+    fn way_in(&self) -> &str {
+        if self.form.is_empty() { &self.address } else { &self.form }
     }
 
     /// Something is kept for it, and the person was never signed in there with Nova.
@@ -118,6 +140,10 @@ pub struct Signed {
     freely: HashMap<String, Vec<(ThingId, String)>>,
     /// All that one has only a password for are listed.
     all_kept: bool,
+    /// Where the person pressed "Sign in again", and to which site that leads: what is kept for it goes into its form.
+    again: HashMap<ThingId, String>,
+    /// All at which one is signed in are listed.
+    all_on: bool,
     /// The row that is open in Connections, and whose password is typed anew.
     open: Option<String>,
     anew: Option<(String, String)>,
@@ -478,9 +504,83 @@ pub fn came(nova: &mut Nova, address: &str, door: Option<String>, marks: Vec<Str
         all.len() - 1
     });
     let it = &mut all[at];
-    (it.address, it.marks, it.signed) = (address.split(['?', '#']).next().unwrap_or(address).into(), marks, true);
+    (it.address, it.marks, it.signed) = (plain(address), marks, true);
+    it.quiet = false;
     it.doors.extend(door.filter(|door| !it.doors.contains(door)));
     changed(nova);
+}
+
+/// Without what may say who somebody is.
+fn plain(address: &str) -> String {
+    address.split(['?', '#']).next().unwrap_or(address).into()
+}
+
+/// The form of that sign-in stood there.
+pub fn stood(nova: &mut Nova, address: &str, form: Option<String>) {
+    let Some(form) = form else { return };
+    if web(nova).signed.at(address).is_some_and(|it| std::mem::replace(&mut it.form, form.clone()) != form) {
+        changed(nova);
+    }
+}
+
+/// A form for signing in stands in this page, or none does any more.
+pub fn form(nova: &mut Nova, thing: ThingId, form: Option<Form>) {
+    // Any form ends it, and only that of this site is meant.
+    let to = form.as_ref().and_then(|_| web(nova).signed.again.remove(&thing));
+    let Some(page) = page_mut(nova, thing) else { return };
+    let mut name = None;
+    if let Some(it) = &form {
+        page.form_at = Some((plain(&page.address), true));
+        // With more than one the person says who they are, and with none they type it.
+        name = it.names.first().filter(|_| it.names.len() == 1 && to.is_some() && site_of(&it.origin) == to).cloned();
+    }
+    page.form = form;
+    if let Some(name) = name {
+        fills(nova, thing, &name);
+    }
+}
+
+/// A page is there. Who is somewhere else than "Sign in again" leads to went on by themselves.
+pub fn went_on(nova: &mut Nova, thing: ThingId, address: &str) {
+    let again = &mut web(nova).signed.again;
+    if again.get(&thing).is_some_and(|to| site_of(address).as_ref() != Some(to)) {
+        again.remove(&thing);
+    }
+}
+
+/// The site at which the person was signed in and is not any more, when this is a page of it. Not where they sign in just now.
+fn is_out<'a>(nova: &'a Nova, thing: ThingId) -> Option<&'a Site> {
+    let its = |p: &&super::Page| p.mine && !p.loading && p.trouble.is_none() && p.form_at.is_none();
+    let page = page(nova, thing).filter(its).filter(|p| !matches!(p.held, Holder::Agent(_)))?;
+    let site = site_of(&page.address)?;
+    seen(nova).signed.all.iter().find(|it| it.site == site && it.is_out())
+}
+
+/// The same for its tab.
+pub fn wants_sign_in(nova: &Nova, thing: ThingId) -> bool {
+    is_out(nova, thing).is_some()
+}
+
+/// To where its form stood. What is kept for it goes in there with the same press.
+fn signs_in_again(nova: &mut Nova, thing: ThingId) {
+    let Some(it) = is_out(nova, thing) else { return };
+    let to = it.way_in().to_owned();
+    web(nova).signed.again.extend(site_of(&to).map(|site| (thing, site)));
+    #[cfg(test)]
+    web(nova).did(thing, format_args!("go {to}"));
+    seen(nova).with(thing, |pages, id| pages.go(id, &to));
+    nova.focus_box();
+}
+
+/// The same from the list, in a tab of its own.
+fn signs_in(nova: &mut Nova, to: &str) {
+    let page = goes(nova, to);
+    web(nova).signed.again.extend(site_of(to).map(|site| (page, site)));
+}
+
+/// At so many sites the person was signed in and is not any more.
+pub fn out(nova: &Nova) -> usize {
+    seen(nova).signed.all.iter().filter(|it| it.is_out()).count()
 }
 
 /// Where the forms stand for which something is kept, by any window of this computer.
@@ -608,11 +708,15 @@ pub fn keeps_any(nova: &Nova) -> bool {
     seen(nova).signed.all.iter().any(|it| !it.doors.is_empty())
 }
 
-/// All that Connections shows of them, by name. What is signed out, keeps nothing and may nothing is no row.
+/// All that Connections shows of them, by name. What the person left, keeps nothing and may nothing is no row.
 pub fn sites(nova: &Nova) -> Vec<Site> {
     let signed = &seen(nova).signed;
-    let mut all: Vec<_> =
-        signed.all.iter().filter(|it| it.signed || !it.doors.is_empty() || !it.starts.is_empty()).cloned().collect();
+    let mut all: Vec<_> = signed
+        .all
+        .iter()
+        .filter(|it| it.signed || it.is_out() || !it.doors.is_empty() || !it.starts.is_empty())
+        .cloned()
+        .collect();
     for (origin, ..) in &signed.may {
         if let Some(site) = site_of(origin).filter(|site| !all.iter().any(|it| it.site == *site)) {
             all.push(Site { site, address: origin.clone(), ..Site::default() });
@@ -880,6 +984,7 @@ fn called(name: &str) -> &str {
 /// One quiet pill at the lower end of the page: whether a sign-in is to be kept, or with which one to fill in.
 pub fn foot(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> NodeId {
     let it = shows(nova, thing);
+    let out = is_out(nova, thing).filter(|_| it.is_none() && !wishes::stands(nova, thing)).map(|it| it.site.clone());
     let over = page(nova, thing).is_some_and(|p| p.hand.is_some());
     ui!(retain doc, at =>
         <div class="page-signs">
@@ -907,6 +1012,16 @@ pub fn foot(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
                             </span>
                         </div>
                     }
+                </div>
+            } else if let Some(site) = out {
+                <div class="page-sign" class:over-hand={over}>
+                    <div class="glass floats page-yours" role="group" aria-label="Signed out">
+                        <p>{format!("You are signed out of {site}")}</p>
+                        <span class="page-sign-acts">
+                            <button id={first_id(thing)} class="act page-way main page-does" aria-label={format!("Sign in again to {site}")} on:click={press(move |n| signs_in_again(n, thing))}>"Sign in again"</button>
+                            <button class="icon" title="Not now" aria-label="Not now" on:click={press(move |n| { sets(n, &site, |it| it.quiet = true); n.focus_box(); })}><i:x/></button>
+                        </span>
+                    </div>
                 </div>
             }
         </div>
@@ -974,6 +1089,12 @@ pub(super) fn forget(nova: &mut Nova, door: &str, name: &str) {
     changed(nova);
 }
 
+/// The same for a test, which has no row to press.
+#[cfg(test)]
+pub(super) fn signs_out(nova: &mut Nova, site: &str) {
+    sign_out(nova, site);
+}
+
 fn sign_out(nova: &mut Nova, site: &str) {
     #[cfg(target_os = "macos")]
     super::sign_ins::is_theirs(site);
@@ -985,12 +1106,37 @@ fn sign_out(nova: &mut Nova, site: &str) {
     let doors = web(nova).signed.all.iter().find(|it| it.site == site).map_or(vec![], |it| it.doors.clone());
     web(nova).signed.settles(&all, doors);
     sets(nova, site, |it| {
-        (it.signed, it.agents) = (false, false);
+        (it.signed, it.agents, it.quiet) = (false, false, true);
         address.clone_from(&it.address);
     });
     // Nobody may have opened a page since Nova started.
     super::start(nova);
     seen(nova).pages.iter().for_each(|pages| pages.sign_out(&address));
+}
+
+/// Which site these words are, by its address or its name, when they are one.
+pub fn named(words: &str) -> Option<String> {
+    nova_desk::words::address(words).map(|it| it.1).or_else(|| names::site(words).map(|it| it.name))
+}
+
+/// What was typed or pasted where one adds a site: its page is there, and one signs in as anywhere. What is no site is
+/// looked for.
+pub fn adds(nova: &mut Nova, words: &str) {
+    let (words, known) = (words.trim(), &seen(nova).known);
+    if words.is_empty() {
+        return;
+    }
+    let to = nova_desk::words::address(words).map(|it| it.0);
+    let to = to.or_else(|| names::site(words).map(|it| it.address));
+    let to = to.or_else(|| known.meant(words, now()).map(|it| it.address.clone()));
+    if let Some(to) = to.or_else(|| nova.desk.search(words).map(|it| it.0)) {
+        goes(nova, &to);
+    }
+    nova.later(|doc, _| {
+        if let Some(field) = doc.get_element_by_id(ADDS) {
+            doc.set_input_value(field, "");
+        }
+    });
 }
 
 /// There is something to say about websites.
@@ -1008,18 +1154,46 @@ pub fn rows(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let kept = all.iter().filter(|it| it.only_kept()).count();
     let folds = kept > FEW && !signed.all_kept;
     all.retain(|it| !folds || !it.only_kept());
+    let (out, all): (Vec<_>, Vec<_>) = all.into_iter().partition(Site::is_out);
+    let (on, rest): (Vec<_>, Vec<_>) = all.into_iter().partition(|it| it.signed);
+    let more = if out.is_empty() { "" } else { " more" };
+    let (many_on, all_on) = (format!("{}{more} are on", on.len()), signed.all_on);
+    let list = |doc: &mut Document, at: NodeId, all: &[Site]| {
+        ui!(retain doc, at =>
+            <div>
+                for it in all.iter(), key = it.site.clone() {
+                    <div>{|doc: &mut Document, at| row(doc, at, nova, it, open == Some(&it.site))}</div>
+                }
+            </div>
+        )
+    };
     ui!(retain doc, at =>
         <div class="plug-sites" role="group" aria-label="Websites">
+            <div class="site-adds">{|doc: &mut Document, at| Entry { id: ADDS, name: "Address or name of a site", begins: "", secret: false, types: None, enter: Rc::new(adds), leave: None }.draw(doc, at)}</div>
             if any {
                 <div class="plug-kind">{|doc: &mut Document, at| brings::button(doc, at, nova)}</div>
             }
-            if any || fills::any(nova) { <div>{|doc: &mut Document, at| fills::draw(doc, at, nova)}</div> }
-            for it in all.iter(), key = it.site.clone() {
-                <div>{|doc: &mut Document, at| row(doc, at, nova, it, open == Some(&it.site))}</div>
+            <div>{|doc: &mut Document, at| list(doc, at, &out)}</div>
+            // A line for one alone would be as long as its row.
+            if on.len() > 1 {
+                <div class="row-of plug-row">
+                    <div class="plug-line">
+                        <button id="all-on" class="entry plug-entry" aria-expanded={all_on.to_string()} on:click={press(|n| { let it = &mut web(n).signed; it.all_on = !it.all_on; })}>
+                            <i class="plug-mark all-on"><i:{if all_on { Icon::ChevronDown12 } else { Icon::ChevronRight12 }}/></i>
+                            <span class="plug-what"><b>{many_on}</b></span>
+                            <span class="plug-end good"><i:check/></span>
+                        </button>
+                    </div>
+                </div>
+                <div>{|doc: &mut Document, at| crate::unroll::rolls(doc, at, all_on, |doc, at| list(doc, at, &on))}</div>
+            } else {
+                <div>{|doc: &mut Document, at| list(doc, at, &on)}</div>
             }
+            <div>{|doc: &mut Document, at| list(doc, at, &rest)}</div>
             if folds {
                 <div class="centre-ends"><button id="all-kept" class="act bare need-quiet" on:click={press(|n| web(n).signed.all_kept = true)}>{format!("Show {kept} websites with a password")}</button></div>
             }
+            if any || fills::any(nova) { <div>{|doc: &mut Document, at| fills::draw(doc, at, nova)}</div> }
         </div>
     )
 }
@@ -1029,15 +1203,17 @@ fn row(doc: &mut Document, at: NodeId, nova: &Nova, it: &Site, open: bool) -> No
     let heard = format!("{}, {says}", it.site);
     let icon = seen(nova).known.icon(&it.address);
     let site = || it.site.clone();
+    let can = !it.signed && !(it.doors.is_empty() && it.marks.is_empty());
     ui!(retain doc, at =>
         <div id={format!("site-{}", it.site)} class="row-of plug-row" class:open={open} role="group" aria-label={heard.clone()}>
             <div class="plug-line">
                 <button class="entry plug-entry" aria-expanded={open.to_string()} aria-label={heard} on:click={press({ let site = site(); move |n| toggle(n, &site) })}>
                     <i class="plug-mark">{|doc: &mut Document, at| super::icon::boxes(doc, at, icon)}</i>
-                    <span class="plug-what"><b class:fades={!open}>{&it.site}</b><span class:fades={!open}>{says}</span></span>
+                    <span class="plug-what"><b class:fades={!open}>{&it.site}</b>if !it.signed { <span class:fades={!open}>{says}</span> }</span>
+                    if it.signed { <span class="plug-end good"><i:check/></span> }
                 </button>
-                if !it.signed && !it.doors.is_empty() {
-                    <button class="act bare plug-no" on:click={press({ let address = it.address.clone(); move |n| _ = goes(n, &address) })}>"Sign in"</button>
+                if can {
+                    <button class="act bare plug-no" aria-label={format!("Sign in to {}", it.site)} on:click={press({ let to = it.way_in().to_owned(); move |n| signs_in(n, &to) })}>"Sign in"</button>
                 }
             </div>
             {|doc: &mut Document, at| crate::unroll::rolls(doc, at, open, |doc, at| ui!(retain doc, at => <div class="entry-more plug-more">{|doc: &mut Document, at| more(doc, at, nova, it)}</div>))}
@@ -1078,7 +1254,7 @@ fn more(doc: &mut Document, at: NodeId, nova: &Nova, it: &Site) -> NodeId {
                 <div class="connected-line"><span>"Agents may use it as you"</span>
                     {|doc: &mut Document, at| { let site = site(); switch(doc, at, &format!("agents-{}", it.site), &format!("Agents may use {} as you", it.site), agents, move |n| let_agents(n, &site, !agents)) }}
                 </div>
-                if agents { <p class="connected-when">{TERMS}</p> }
+                if agents { <p class="connected-when">{TERMS}</p> } else if it.signed { <p class="connected-when">{it.says(agents_at(nova, &it.site))}</p> }
             }
             for (by, name) in once.iter(), key = by.0 {
                 <div class="connected-line"><span>{format!("{name} may use it this time")}</span>
@@ -1116,6 +1292,7 @@ fn more(doc: &mut Document, at: NodeId, nova: &Nova, it: &Site) -> NodeId {
             <div class="centre-ways">
                 <span>{|doc: &mut Document, at| { let address = it.address.clone(); can(doc, at, "open", "Open it", move |n| _ = goes(n, &address)) }}</span>
                 if it.signed { <span>{|doc: &mut Document, at| { let site = site(); can(doc, at, "sign-out", "Sign out", move |n| sign_out(n, &site)) }}</span> }
+                if it.is_out() { <span>{|doc: &mut Document, at| { let site = site(); can(doc, at, "stays-out", "Stay signed out", move |n| sets(n, &site, |it| it.quiet = true)) }}</span> }
                 if never { <span>{|doc: &mut Document, at| { let site = site(); can(doc, at, "ask-again", "Offer to keep the password again", move |n| sets(n, &site, |it| it.never = false)) }}</span> }
             </div>
         </div>

@@ -30,7 +30,7 @@ use pieces::{Piece, Pieces};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fmt, io,
     path::{Path, PathBuf},
     sync::atomic::{AtomicI64, Ordering::Relaxed},
@@ -51,6 +51,11 @@ const VERSION: i64 = 1;
 /// ahead, so a rev that a window saw is never given to something else.
 const SKIP: Rev = 1 << 20;
 const PLACES: i64 = 1 << 32;
+/// A change to a row has its `rev` there, so `host` need not have it too: each page more is one more for the disk. An older
+/// version knows only `host`. So that stays less than `SKIP` behind.
+const LAGS: Rev = 1 << 10;
+/// So long a write waits for another one. Nobody but this engine writes, so there is none.
+const WAITS: Duration = Duration::from_secs(5);
 /// In `clearing`, of a place that is being written: how far it is cleared away. An older version begins with it at once.
 const COMES: i64 = -1;
 /// How big the log may stay, in bytes.
@@ -146,6 +151,33 @@ struct Growing {
     saved: usize,
 }
 
+impl Growing {
+    /// It has words that its row has not.
+    fn is_ahead(&self) -> bool {
+        streams(&self.item.body).is_some_and(|text| text.len() > self.saved)
+    }
+}
+
+/// Which rows changed since this start, by when they last did. Every window that comes back and the Inbox ask for these.
+#[derive(Default)]
+struct Lately {
+    rows: BTreeSet<(Rev, Uuid)>,
+    when: HashMap<Uuid, Rev>,
+}
+
+impl Lately {
+    fn put(&mut self, id: Uuid, rev: Rev) {
+        if let Some(was) = self.when.insert(id, rev) {
+            self.rows.remove(&(was, id));
+        }
+        self.rows.insert((rev, id));
+    }
+
+    fn since(&self, rev: Rev) -> impl Iterator<Item = Uuid> {
+        self.rows.range((rev + 1, Uuid::nil())..).map(|it| it.1)
+    }
+}
+
 /// What SQLite holds for every file that this program has open. In bytes.
 pub fn sqlite_holds() -> usize {
     // SAFETY: it only gives a number.
@@ -158,6 +190,13 @@ pub struct Store {
     host: HostId,
     start: StartId,
     rev: Rev,
+    /// What stands in `host`, see `LAGS`.
+    noted: Rev,
+    /// What it was when the start before this one ended, and the rows that changed after it.
+    began: Rev,
+    lately: Lately,
+    /// Somebody read in the log when it was to be emptied, see `clear`.
+    read: bool,
     keep: Keep,
     growing: HashMap<ItemId, Growing>,
     pieces: Pieces,
@@ -200,7 +239,7 @@ impl Store {
 
     fn try_open(file: &Path) -> Result<Self> {
         let mut db = Connection::open(file)?;
-        db.busy_timeout(Duration::from_secs(5))?;
+        db.busy_timeout(WAITS)?;
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if version > VERSION {
             return Err(Error::Newer);
@@ -280,6 +319,7 @@ impl Store {
         // By itself the index would put a tenth of its words together anew in the middle of a delete. `clear` does it in steps.
         tx.execute("INSERT INTO words (words, rank) VALUES ('deletemerge', 0)", [])?;
         let start = StartId::new();
+        tx.execute("UPDATE host SET rev = max(rev, (SELECT coalesce(max(rev), 0) FROM rows))", [])?;
         tx.execute("UPDATE starts SET last = (SELECT rev FROM host) WHERE last IS NULL", [])?;
         tx.execute("INSERT INTO starts VALUES (?, NULL)", [start.0])?;
         tx.execute("UPDATE host SET rev = rev + ?", [SKIP])?;
@@ -292,8 +332,21 @@ impl Store {
         tx.commit()?;
         let (pieces, left) = Pieces::open(&PathBuf::from(format!("{}-words", file.display())))?;
         let growing = HashMap::new();
-        let mut store =
-            Self { db, file: file.into(), host, start, rev, keep: Keep::Disk, growing, pieces, aside: None };
+        let mut store = Self {
+            db,
+            file: file.into(),
+            host,
+            start,
+            rev,
+            noted: rev,
+            began: rev - SKIP,
+            lately: Lately::default(),
+            read: false,
+            keep: Keep::Disk,
+            growing,
+            pieces,
+            aside: None,
+        };
         // Damage to one item must not cost the others. It says so itself when it is opened.
         let _ = store.take_in(left);
         store.growing.clear();
@@ -302,13 +355,15 @@ impl Store {
 
     /// Words that were on their way into their rows when the last host ended.
     fn take_in(&mut self, pieces: Vec<Piece>) -> Result<()> {
-        for (id, at, more) in pieces {
-            if !self.growing.contains_key(&id)
-                && let Ok((Some(item), _)) = self.write(Keep::Soon, |w| w.item(id))
-                && let Some(saved) = streams(&item.body).map(str::len)
-            {
-                self.growing.insert(id, Growing { item, saved });
+        // There can be thousands of a few items. Damage to one of those must not cost the others.
+        let ids: HashSet<ItemId> = pieces.iter().map(|it| it.0).collect();
+        let all = |w: &mut Write| Ok(ids.iter().filter_map(|id| w.item(*id).ok()?).collect::<Vec<_>>());
+        for item in self.write(Keep::Soon, all)?.0 {
+            if let Some(saved) = streams(&item.body).map(str::len) {
+                self.growing.insert(item.id, Growing { item, saved });
             }
+        }
+        for (id, at, more) in pieces {
             // Those from before the last save are in it already.
             if self.length(id) == Some(at) {
                 self.push(id, &more);
@@ -374,7 +429,7 @@ impl Store {
         _ = self.db.release_memory();
     }
 
-    /// For searching beside the writer, without holding it up.
+    /// For searching beside the writer, without holding it up. Words that still stream are not there yet: see `save_words`.
     pub fn finder(&self) -> Result<Finder> {
         Finder::open(&self.file)
     }
@@ -395,13 +450,19 @@ impl Store {
             let mut write = Write { db: self.db.transaction()?, growing: &self.growing, now: now(), news };
             let value = change(&mut write)?;
             let Write { db, mut news, .. } = write;
-            if news.rows.is_empty() && news.items.is_empty() {
+            let some = !news.rows.is_empty() || !news.items.is_empty();
+            let notes = some && (news.rows.is_empty() || news.rev - self.noted >= LAGS);
+            if !some {
                 // Nobody may hear of a `rev` that is not in the file.
                 news.rev = self.rev;
-            } else {
+            }
+            if notes {
                 db.prepare_cached("UPDATE host SET rev = ?")?.execute([news.rev])?;
             }
             db.commit()?;
+            if notes {
+                self.noted = news.rev;
+            }
             (value, news)
         };
         self.rev = news.rev;
@@ -416,6 +477,9 @@ impl Store {
             }
         }
         for row in &news.rows {
+            if let Some(id) = row.id() {
+                self.lately.put(id, news.rev);
+            }
             if let Row::Gone(nova_model::Gone::Thing(thing)) = row {
                 self.growing.retain(|_, g| g.item.thing != *thing);
             }
@@ -490,6 +554,7 @@ impl Store {
     /// One small step of clearing away what was deleted. True when there is more to do; then it wants to be called again,
     /// also after a restart. Nobody can see what is left of it: this is only about the disk.
     pub fn clear(&mut self) -> Result<bool> {
+        self.read = false;
         // The index first: it is there after each part.
         let next = "SELECT key, until FROM clearing WHERE until >= 0 ORDER BY key LIMIT 1";
         let next = self.db.prepare_cached(next)?.query_row([], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
@@ -502,13 +567,24 @@ impl Store {
         self.db.pragma_update(None, "wal_autocheckpoint", USUAL)?;
         let (last, _) = done?;
         if last {
-            // The log is the last place that has it. It cannot be emptied while someone searches.
-            let busy: bool = self.db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
-            if !busy {
+            // Words of it that streamed until just now, too.
+            self.save_words()?;
+            // The log is the last place that has it. It cannot be emptied while someone reads, and nobody waits for that here:
+            // all others wait for who runs this.
+            self.db.busy_timeout(Duration::ZERO)?;
+            let read = self.db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0));
+            self.db.busy_timeout(WAITS)?;
+            self.read = read?;
+            if !self.read {
                 self.db.execute("DELETE FROM clearing WHERE key = 0", [])?;
             }
         }
         Ok(true)
+    }
+
+    /// Somebody reads in the log, so the last step of `clear` has to come again, and at once it would find the same.
+    pub fn is_read(&self) -> bool {
+        self.read
     }
 
     /// Moves what is in the log into the file, beside whoever writes.
@@ -519,9 +595,21 @@ impl Store {
 
     /// Every row that changed after `since`, oldest change first. From 0 what is gone is left out.
     pub fn rows(&self, since: Rev) -> Result<Vec<Row>> {
-        let mut rows = self.db.prepare_cached("SELECT json FROM rows WHERE rev > ? ORDER BY rev")?;
-        let all = rows.query_map([since], column)?.collect::<rusqlite::Result<Vec<Row>>>()?;
-        Ok(all.into_iter().filter(|r| since > 0 || !matches!(r, Row::Gone(_))).collect())
+        let when = |r: &rusqlite::Row| Ok(((r.get::<_, i64>(1)?, r.get::<_, i64>(2)?), column::<Row>(r)?));
+        let mut all = vec![];
+        if since < self.began {
+            let mut rows = self.db.prepare_cached("SELECT json, rev, key FROM rows WHERE rev > ?")?;
+            for row in rows.query_map([since], when)? {
+                all.push(row?);
+            }
+        } else {
+            let mut row = self.db.prepare_cached("SELECT json, rev, key FROM rows WHERE id = ?")?;
+            for id in self.lately.since(since) {
+                all.extend(row.query_row([id], when).optional()?);
+            }
+        }
+        all.sort_unstable_by_key(|it| it.0);
+        Ok(all.into_iter().map(|it| it.1).filter(|r| since > 0 || !matches!(r, Row::Gone(_))).collect())
     }
 
     /// The newest `last` items, those that changed after `since` (unless 0), and, wherever they stand, those that stream and
@@ -605,7 +693,15 @@ impl Store {
         let Some(at) = self.length(item) else { return Ok(None) };
         self.pieces.add(item, at, more)?;
         self.push(item, more);
+        if self.pieces.is_full() && self.save_words().is_err() {
+            self.pieces.waits();
+        }
         Ok(Some(at))
+    }
+
+    /// Whether something is still being said. Nothing: all words are in their rows.
+    pub fn grows(&self) -> bool {
+        !self.growing.is_empty()
     }
 
     fn length(&self, item: ItemId) -> Option<u64> {
@@ -621,13 +717,13 @@ impl Store {
         }
     }
 
-    /// Puts the words that came since the last time into their rows. The windows have them already.
+    /// Puts the words that came since the last time into their rows. The windows have them already, and whoever asks this store.
+    /// Others see them in the file only after this.
     pub fn save_words(&mut self) -> Result<()> {
-        // Once a second while an agent speaks, so it never waits for the disk, whatever was written before it.
+        // Again and again while an agent speaks, so it never waits for the disk, whatever was written before it.
         self.keeps(Keep::Soon)?;
         let rev = self.rev + 1;
-        let fresh = |g: &&mut Growing| streams(&g.item.body).is_some_and(|text| text.len() > g.saved);
-        let mut grown: Vec<_> = self.growing.values_mut().filter(fresh).collect();
+        let mut grown: Vec<_> = self.growing.values_mut().filter(|it| it.is_ahead()).collect();
         if grown.is_empty() {
             return Ok(self.pieces.wipe()?);
         }
@@ -641,7 +737,7 @@ impl Store {
         for g in grown {
             g.saved = streams(&g.item.body).map_or(0, str::len);
         }
-        self.rev = rev;
+        (self.rev, self.noted) = (rev, rev);
         Ok(self.pieces.wipe()?)
     }
 }

@@ -2594,11 +2594,15 @@ fn the_name_of_a_branch_is_whole_as_long_as_it_fits() {
 
 /// The page of one thread without an engine: what it asks and does is answered here.
 mod alone {
-    use nova_model::changes::{AskChanges, DoChanges, FileChange, GoesOut, GotChanges, Kept, Look, Part};
-    use nova_model::{Act, ActId, Down, Got, Host, HostId, Kind, No, NoCode, Outcome, PROTOCOL, Row, StartId};
+    use nova_model::changes::{
+        AskChanges, CanCommit, DoChanges, FileChange, GoesOut, GotChanges, Kept, Look, Part, Span,
+    };
+    use nova_model::{
+        Act, ActId, Down, Got, Host, HostId, ItemId, Kind, No, NoCode, Outcome, PROTOCOL, Row, RunId, StartId,
+    };
     use nova_model::{Thing, ThingId, WorkspaceId};
 
-    use super::super::{Asking, Changes, Pane, done, got, keep, welcome};
+    use super::super::{Asking, Changes, Pane, commit, done, got, keep, open_plan, welcome};
     use crate::nova::{HERE, Nova};
 
     struct Alone {
@@ -2679,6 +2683,53 @@ mod alone {
         assert_eq!((it.kept(), it.pane().trouble.as_deref()), (vec![Kept::No; 2], Some("The disk is full.")));
     }
 
+    /// A whole plan, as it is before anything of it is picked.
+    fn plan(end: ItemId, id: &str) -> Look {
+        let commit = CanCommit {
+            message: "Pay once".into(),
+            no: Some("Nothing is picked yet.".into()),
+            all: true,
+            ..CanCommit::default()
+        };
+        Look { id: id.into(), span: Span::Job(RunId(end.0)), plan: true, commit, ..look() }
+    }
+
+    /// The engine has picked what is surely of the plan, and the look that shows it is still on its way. A press on "Commit" in that
+    /// moment took everything that is shown, also what the person wrote by hand.
+    #[test]
+    fn a_press_before_the_picks_of_a_plan_are_seen_does_not_commit_everything() {
+        let mut it = Alone::new(Pane::default());
+        let (thing, end) = (it.thing, ItemId::new());
+        open_plan(&mut it.nova, thing, end);
+        it.shows(&plan(end, "first"));
+        let (id, does) = it.does().unwrap();
+        assert!(matches!(does, DoChanges::KeepOwn { .. }), "{does:?}");
+        commit(&mut it.nova, thing);
+        assert!(it.pane().queue.is_empty(), "while it picks a press does nothing");
+        done(&mut it.nova, id, Outcome::Ok);
+        commit(&mut it.nova, thing);
+        let does = it.does().map(|it| it.1);
+        assert!(!matches!(does, Some(DoChanges::CommitAll { .. })), "{does:?}");
+    }
+
+    /// The page still shows the plan before, and an answer about that one comes. It is not the one to pick from.
+    #[test]
+    fn of_two_plans_the_one_that_was_opened_is_picked() {
+        let (one, two) = (ItemId::new(), ItemId::new());
+        let was = plan(one, "one");
+        let mut it = Alone::new(Pane { span: was.span, look: Some(was.into()), ..Pane::default() });
+        let thing = it.thing;
+        open_plan(&mut it.nova, thing, two);
+        let id = 1 << 50;
+        let asked = AskChanges::Lines { look: "one".into(), file: 0, from: 0, count: 2 };
+        it.nova.my::<Asking>().asked.insert(id, (thing, asked));
+        got(&mut it.nova, id, Ok(Got::Changes(GotChanges::Lines(vec![]))));
+        it.shows(&plan(two, "two"));
+        let does = it.does().map(|it| it.1);
+        let is = Span::Job(RunId(two.0));
+        assert!(matches!(&does, Some(DoChanges::KeepOwn { span, .. }) if *span == is), "{does:?}");
+    }
+
     /// The commit was made, and the look that says what goes out was on its way when the link went. Nobody saw the page then,
     /// so nobody looked again, and the push never went.
     #[test]
@@ -2734,4 +2785,59 @@ fn a_changed_file_is_given_by_its_menu() {
     s.run(300.0);
     let given: Vec<_> = s.window.nova.desk.paper(other).files.iter().map(PathBuf::from).collect();
     assert_eq!(given, [folder.join(path)]);
+}
+
+/// Today each step of a plan says for itself what it changed, and nothing says it for all of them. At its end stands one line, and
+/// what is read there is committed with one press, without what somebody else wrote into the same folder meanwhile.
+#[test]
+fn a_plan_ends_with_one_line_for_all_its_steps_and_is_read_and_committed_as_one() {
+    let (mut s, thing, work) = begin_with(Screen::new(), |_| (), "say Hello", "Hello");
+    let steps = [
+        "edit src/pay.ts return cart.count() => return cart.count() ?? 0\nsay One",
+        "quiet by-hand.txt what the person wrote meanwhile\\n\nedit src/id.ts export const id = 1\\n\nsay Two",
+        "ran npm test => 49 passed\nsay All is well.",
+    ];
+    let steps: Vec<_> = steps.iter().map(|it| json!({ "words": it })).collect();
+    s.say(&format!("tool plan {}", json!({"title": "Pay once", "steps": steps})));
+    s.until("the plan", |s| s.window.nova.desk.plan(thing).is_some());
+    s.until("the agent is done", |s| s.window.nova.desk.running().is_empty());
+    s.window.nova.act(|d| d.go(View::Plan(thing)));
+    s.run(300.0);
+    s.press("#start-plan");
+    s.until("the plan is through", |s| s.window.nova.desk.plan(thing).is_some_and(nova_model::plans::Plan::over));
+    s.window.nova.act(|d| d.go(View::Thing(thing)));
+    s.until("one line for the plan", |s| s.says(".talk-rows").contains("3 steps in"));
+    s.run(600.0);
+    assert_eq!(s.all(".proof-line").len(), 1, "no step says it for itself any more: {}", s.text());
+    let line = s.says(".proof-line");
+    for says in ["49 tests passed", "in 2 files", "and 1 file that others may have changed"] {
+        assert!(line.contains(says), "{says}: {line}");
+    }
+    s.shot("plan-through");
+
+    s.press(".proof-lines");
+    s.run(600.0);
+    s.shot("plan-through-open");
+    s.press(".proof-read");
+    s.until("what is of the plan is picked", |s| {
+        quiet(s, thing) && pane(s, thing).look.as_ref().is_some_and(|it| it.kept > 0)
+    });
+    s.run(300.0);
+    s.shot("plan-to-commit");
+    let look = pane(&s, thing).look.clone().unwrap();
+    let kept = |f: &nova_model::changes::FileChange| f.parts.iter().any(|it| it.kept == nova_model::changes::Kept::All);
+    let all: Vec<_> = look.files.iter().map(|it| (&*it.path, kept(it))).collect();
+    assert_eq!(all, [("src/pay.ts", true), ("src/id.ts", true), ("by-hand.txt", false)]);
+    assert_eq!(git(&work, &["log", "--format=%s"]).lines().count(), 1, "it was only opened");
+
+    assert!(
+        pane(&s, thing).message.starts_with("Pay once"),
+        "it is called as the plan is: {}",
+        pane(&s, thing).message
+    );
+    presses(&mut s, "commit", thing);
+    s.until("the commit", |s| quiet(s, thing) && git(&work, &["log", "--format=%s"]).lines().count() == 2);
+    let files = git(&work, &["show", "--name-only", "--format="]);
+    assert_eq!(files.split_whitespace().collect::<Vec<_>>(), ["src/id.ts", "src/pay.ts"]);
+    assert_eq!(git(&work, &["status", "--porcelain"]), "?? by-hand.txt\n");
 }

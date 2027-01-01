@@ -111,6 +111,8 @@ pub fn program_with(
             });
             // Somebody waits for the folder, and nothing that still runs here writes into it.
             runtime.shutdown_background();
+            #[cfg(windows)]
+            nova_agents::runs::leaves();
             done
         });
     if let Err(words) = done {

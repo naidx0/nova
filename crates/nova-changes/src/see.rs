@@ -12,7 +12,7 @@ use crate::{
     steps,
 };
 use nova_model::{
-    Ms, NoCode, ThingId, Wrote,
+    Ms, NoCode, RunId, ThingId, Wrote,
     changes::{Became, Because, By, CanCommit, FileChange, Holds, Is, Kept, Line, Look, Needs, Part, Span},
 };
 use std::{
@@ -29,6 +29,14 @@ use uuid::Uuid;
 const PORTION: usize = 512 << 10;
 /// Files with more lines than this are not searched for who wrote what.
 const SEARCHED: usize = 8 << 20;
+
+/// What a thread changed, as far as that is sure.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Surely {
+    pub files: Vec<Wrote>,
+    /// Files that somebody else had a hand in, or may have had.
+    pub unsure: u32,
+}
 
 /// What a person sees, as it was at one moment.
 pub struct Shown {
@@ -375,6 +383,27 @@ impl Book {
         Ok(self.known(look)?.lines(file, from, count.min(2_000)))
     }
 
+    /// The first and the last of these turns that changed something, as far as that is remembered.
+    pub fn turns(&self, runs: &[RunId]) -> Option<[RunId; 2]> {
+        let it = self.inner();
+        let mut all = runs.iter().filter(|run| it.state.jobs.iter().any(|job| job.run == **run)).copied();
+        let first = all.next()?;
+        Some([first, all.last().unwrap_or(first)])
+    }
+
+    /// What is surely of this thread, and of how many files more nobody can tell.
+    pub fn own(&self, thing: ThingId, span: Span) -> Result<Surely> {
+        let shown = self.shown(thing, span)?;
+        let (own, others): (Vec<_>, Vec<_>) = shown.files.iter().partition(|it| it.surely);
+        let wrote = |it: &FileChange| Wrote {
+            path: it.path.clone(),
+            added: it.added,
+            removed: it.removed,
+            new: it.became == Became::New,
+        };
+        Ok(Surely { files: own.into_iter().map(wrote).collect(), unsure: others.len() as u32 })
+    }
+
     /// All of it in the way that a patch is read, up to about `most` bytes, and a name for it.
     pub fn words(&self, thing: ThingId, span: Span, most: usize) -> Result<(String, String)> {
         let shown = self.shown(thing, span)?;
@@ -419,7 +448,7 @@ fn at_last(repo: &mut Repo) -> Moment {
 
 /// What a look calls itself: the last job by its own name, for it is not the last for ever.
 fn named(span: Span, job: Option<&Job>) -> Span {
-    if matches!(span, Span::Since(_)) { span } else { job.map_or(span, |j| Span::Job(j.run)) }
+    if matches!(span, Span::Since(_) | Span::Plan(..)) { span } else { job.map_or(span, |j| Span::Job(j.run)) }
 }
 
 impl Inner {
@@ -438,12 +467,18 @@ impl Inner {
     }
 
     /// A job and those of the same thread after it, as if they were one.
-    fn with_later(&self, first: &Job) -> Job {
+    fn with_later(&self, first: &Job, until: Option<RunId>) -> Job {
         let mut all = first.clone();
+        if until == Some(first.run) {
+            return all;
+        }
         for job in self.state.jobs.iter().skip_while(|j| j.run != first.run).skip(1).filter(|j| j.thing == first.thing)
         {
             all.after.clone_from(&job.after);
             all.steps.extend_from_slice(&job.steps);
+            if until == Some(job.run) {
+                break;
+            }
         }
         all
     }
@@ -458,11 +493,15 @@ impl Inner {
             Span::At(_) => return no(NoCode::Invalid, "This is no job."),
             // In a copy for one helper all of it is one thing.
             Span::Last if self.state.origin.is_none() && !self.missed(thing) => self.last(thing, &now).cloned(),
-            Span::Job(run) | Span::Since(run) => match self.state.jobs.iter().find(|j| j.run == run) {
-                Some(job) if span == Span::Job(run) => Some(job.clone()),
-                Some(job) => Some(self.with_later(job)),
-                None => return no(NoCode::Missing, "Nova does not remember what this changed."),
-            },
+            Span::Job(run) | Span::Since(run) | Span::Plan(run, _) => {
+                match self.state.jobs.iter().find(|j| j.run == run) {
+                    Some(job) if span == Span::Job(run) => Some(job.clone()),
+                    Some(job) => {
+                        Some(self.with_later(job, if let Span::Plan(_, last) = span { Some(last) } else { None }))
+                    }
+                    None => return no(NoCode::Missing, "Nova does not remember what this changed."),
+                }
+            }
             Span::Last | Span::Folder | Span::Branch => None,
         };
         let Some(job) = job else {
@@ -479,7 +518,8 @@ impl Inner {
             };
             return Ok((Moment { tree, head: now.head.clone(), ..Moment::default() }, now, lies, None, false));
         };
-        let last = matches!(span, Span::Since(_)) || self.last(thing, &now).is_some_and(|j| j.run == job.run);
+        let ends = if let Span::Plan(_, last) = span { last } else { job.run };
+        let last = matches!(span, Span::Since(_)) || self.last(thing, &now).is_some_and(|j| j.run == ends);
         // What came after it in this folder is another job's.
         // Or it went to another branch: a turn that is over keeps what it showed.
         let over = job.after.as_ref().filter(|a| {
@@ -650,7 +690,7 @@ impl Inner {
     }
 
     fn notes(&self, look: &mut Look, now: &Moment, job: Option<&Job>) {
-        let since = matches!(look.span, Span::Since(_));
+        let since = matches!(look.span, Span::Since(_) | Span::Plan(..));
         let mut say = |words: String| look.notes.push(words);
         if let Some(what) = self.repo.unfinished() {
             say(format!("A {what} is not finished in this folder."));
@@ -811,6 +851,7 @@ impl Inner {
                 file.parts.iter().all(|p| matches!(kept(&p.id), Kept::All | Kept::Committed))
             },
             away: None,
+            surely: false,
         }
     }
 
@@ -865,7 +906,10 @@ impl Inner {
             all.sort_by_key(|(_, s)| s.at);
             for (who, step) in all {
                 // In a job that is how it began, and others may have written since.
-                if step.was.is_some() && who != Who::Other && (told == By::Any || versions.is_empty()) {
+                if step.was.is_some()
+                    && who != Who::Other
+                    && (told == By::Any || versions.is_empty() || others.is_empty())
+                {
                     versions.push((Who::Unclear, text(&step.was)?));
                 }
                 versions.push((who, text(&step.is)?));
@@ -876,6 +920,15 @@ impl Inner {
             versions.push((if since.is_some() { Who::Later } else { Who::Unclear }, new));
             lines::origins(old, &versions)
         });
+        // An empty file and a picture have no lines: there it is enough that all of it is as the last step left it.
+        let whole = || {
+            let id = |it: &Option<Side>| it.as_ref().map(|s| s.id.clone());
+            let goes =
+                |was: Option<String>, step: &&Step| (step.was.is_none() || step.was == was).then(|| step.is.clone());
+            file.parts.is_empty() && steps.iter().try_fold(id(&file.old), goes) == Some(id(&file.new))
+        };
+        let alone = !steps.is_empty() && others.is_empty() && since.is_none();
+        it.surely = alone && (found.is_some() || whole());
         for (part, hunk) in it.parts.iter_mut().zip(&file.parts) {
             let Some(found) = &found else {
                 part.by = told;
@@ -883,6 +936,7 @@ impl Inner {
                 continue;
             };
             let who = who_of(patch, hunk.rows.clone(), found);
+            it.surely &= !who.is_empty() && who.iter().all(|w| matches!(w, Who::Step(_)));
             let step = who.iter().find_map(|w| match w {
                 Who::Step(at) => Some(steps[*at]),
                 _ => None,

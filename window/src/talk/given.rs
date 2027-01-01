@@ -10,7 +10,7 @@ use nova_model::files::{FileKind, file_url};
 use nova_model::{Along, How, ThingId, tools::NAMED};
 use nova_pages::others::{Holds, archive_holds, holds};
 use stencil_image::Bitmap;
-use stencil_ui::{Clipboard, Document, DropOp, Event, EventKind, InputEvent, NodeId, PointerButton, ui};
+use stencil_ui::{Clipboard, Document, DropOp, Event, EventKind, NodeId, PointerButton, ui};
 use stencil_window::read_clipboard;
 use stencil_window::system::OpenDialog;
 
@@ -231,7 +231,7 @@ pub fn paste(doc: &mut Document, nova: &Nova, clipboard: &dyn Clipboard) -> bool
     let folder = nova.data.join("pasted");
     let lands = move |doc: &mut Document, got| match got {
         Got::Files(all) => hand(doc, move |n| put(n, thing, all)),
-        Got::Words(text) if focus(doc, &box_id(thing)) => _ = doc.handle_input(InputEvent::Paste(text)),
+        Got::Words(text) if focus(doc, &box_id(thing)) => super::helps::pastes(doc, text),
         Got::Words(_) | Got::Nothing => {}
         Got::Lost => hand(doc, |n| n.tell("Not kept. Is the disk full?")),
     };
@@ -339,10 +339,18 @@ pub fn of(nova: &Nova, path: &str) -> Icon {
     named.map_or_else(|| icon(path), |id| crate::marks::of(nova, Some(id)))
 }
 
+/// What went along from the Inbox, and where it is there.
+pub fn letter(path: &str) -> Option<(nova_model::Letter, nova_desk::notice::About)> {
+    let it = *Along::of(path)?.letter?;
+    let of = nova_desk::went::about_of(&it.about)?;
+    Some((it, of))
+}
+
 /// What a chip says when one points at it: all of what goes along, the name of what was named, and of a file its path.
 pub fn title(nova: &Nova, path: &str) -> String {
     if let Some(it) = Along::of(path) {
-        return it.tells;
+        // That others wrote a letter is said only to the agent.
+        return if it.letter.is_some() { it.says } else { it.tells };
     }
     if path.starts_with(NAMED) { nova.desk.is_called(path) } else { path.into() }
 }

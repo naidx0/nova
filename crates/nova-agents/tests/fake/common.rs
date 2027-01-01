@@ -71,6 +71,13 @@ pub enum End {
     Limit,
 }
 
+/// What kind of limit was reached, in the word of its maker, and its sentence. The everyday one when the test says nothing.
+pub fn reached() -> (String, String) {
+    let said = std::fs::read_to_string("reached").unwrap_or_else(|_| "\nYou've hit your limit".into());
+    let (kind, says) = said.split_once('\n').expect("the kind, then the sentence");
+    (kind.into(), says.into())
+}
+
 pub enum Did {
     /// Reads `src/lib.rs`: two lines.
     Read,
@@ -135,6 +142,8 @@ pub trait Fake {
         leaves(all);
     }
     fn ends(&mut self, id: &str, did: &Did);
+    /// Writes `src/long.rs`, and says it in so many pieces. Not every program says that before the file is whole.
+    fn writes(&mut self, _pieces: u32) {}
     fn plan(&mut self, first: &str, second: &str);
     /// Tea or coffee?
     fn choice(&mut self);
@@ -230,6 +239,18 @@ pub fn start() -> String {
         }
         Some("stays") => {
             stays(&env::args().nth(2).unwrap_or_default());
+            exit(0)
+        }
+        #[cfg(windows)]
+        Some("store") => {
+            match env::args().nth(2).as_deref() {
+                // One with a window, which its command has left.
+                Some("window") => println!("{}", Command::new("charmap").spawn().map_or(0, |it| it.id())),
+                _ => of_the_store(),
+            }
+            if env::args().nth(2).as_deref() == Some("stays") {
+                sleep(Duration::from_secs(40));
+            }
             exit(0)
         }
         Some("child") => loop {
@@ -395,6 +416,7 @@ fn turn(fake: &mut impl Fake, lines: &Receiver<Value>, prompt: &str) {
                 say(fake, &format!("{n} "));
             }
         }
+        file if file.starts_with("writes ") => fake.writes(file[7..].parse().unwrap_or(0)),
         // So many rounds of words, thoughts and steps, a step right behind the words and the words right behind it. Then a
         // question and the end, each right behind words too.
         rounds if rounds.starts_with("rounds ") => {
@@ -811,6 +833,21 @@ fn turn(fake: &mut impl Fake, lines: &Receiver<Value>, prompt: &str) {
             leaves("free");
             say(fake, "one");
         }
+        // One of the Store of Windows, by a command that is gone at once.
+        #[cfg(windows)]
+        "runs one of the store" => {
+            let me = env::current_exe().expect("its own path");
+            let mut it = Command::new(me)
+                .args(["store", "goes"])
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .expect("its own program");
+            // Not to the end: the one of the Store has that end of the pipe too.
+            let mut id = String::new();
+            _ = it.stdout.take().map(|out| std::io::BufReader::new(out).read_line(&mut id));
+            _ = it.wait();
+            say(fake, id.trim());
+        }
         "survivor" => {
             fake.starts("one", &Did::Test);
             let mut command = Command::new(env::current_exe().unwrap_or_default());
@@ -922,6 +959,18 @@ fn stays(what: &str) {
     wait(40);
 }
 
+/// `winget`, which Windows puts into a job of its own. It begins asleep, so that it stays, and its number is said.
+#[cfg(windows)]
+fn of_the_store() {
+    use std::os::windows::process::CommandExt;
+    const ASLEEP_WITHOUT_A_WINDOW: u32 = 0x0800_0004;
+    let folder = env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from).unwrap_or_default();
+    let mut it = Command::new(folder.join("Microsoft/WindowsApps/winget.exe"));
+    let none = std::process::Stdio::null;
+    it.stdin(none()).stdout(none()).stderr(none()).creation_flags(ASLEEP_WITHOUT_A_WINDOW);
+    println!("{}", it.spawn().map_or(0, |it| it.id()));
+}
+
 /// A program of the system, whose shell is gone soon after it.
 #[cfg(target_os = "macos")]
 pub fn bare(seconds: u32) {
@@ -929,6 +978,17 @@ pub fn bare(seconds: u32) {
     shell.args(["-c", &format!("/bin/sleep {seconds} & /bin/sleep 0.1")]).stdin(std::process::Stdio::null());
     std::os::unix::process::CommandExt::process_group(&mut shell, 0);
     _ = shell.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+}
+
+/// What a tool is given for a long file, a moment between its pieces. Where it goes stands under `name`.
+#[allow(dead_code, reason = "only some say it in pieces")]
+pub fn long(name: &str, pieces: u32) -> impl Iterator<Item = String> {
+    let lines = (0..pieces).map(|n| {
+        sleep(Duration::from_millis(2));
+        format!("line {n}, and more\\n")
+    });
+    let begins = format!("{{\"{name}\": \"src/long.rs\", \"content\": \"");
+    std::iter::once(begins).chain(lines).chain(std::iter::once("\"}".into()))
 }
 
 /// Leaves these running, as real processes.

@@ -333,13 +333,17 @@ impl Region {
 	}
 }
 
-/// Region capacities of a canvas's first frame streams, by [`Region`].
+/// The least region capacities of a canvas's frame streams, by [`Region`]: its
+/// first frame says how much more it needs.
+///
+/// Nova: a canvas mostly is a small sign, of which each session at work has
+/// one. The kit gave room for a thousand boxes to every one of them, 220 KB.
 const FIRST_CAPS: [u64; 5] = [
-	16 * SLOT,
-	32 * SLOT,
-	(64 * size_of::<Comp>() as u64).next_power_of_two(),
-	4096 * 16,
-	(1024 * size_of::<Prim>() as u64).next_power_of_two(),
+	4 * SLOT,
+	4 * SLOT,
+	(8 * size_of::<Comp>() as u64).next_power_of_two(),
+	256 * 16,
+	(32 * size_of::<Prim>() as u64).next_power_of_two(),
 ];
 
 /// The streams holding a frame's per-frame arrays in fixed regions
@@ -994,7 +998,9 @@ const POOL_FRAMES: u64 = 30;
 /// or [`LARGE_AGE`] after the last frame, and once in the [`Recycler`] after
 /// [`LARGE_AGE`] too. Glass over a window takes a hundred megabytes, and a
 /// window that draws now and then kept them for minutes after it was gone.
-const LARGE: u64 = 1 << 20;
+/// The glasses of one pane take fifteen targets and more, each a bit smaller
+/// than a megabyte, and with each tab that opens there are others.
+const LARGE: u64 = 1 << 18;
 /// Nova: [`POOL_FRAMES`] of a [`LARGE`] target.
 const LARGE_FRAMES: u64 = 4;
 /// Nova: [`SPARE_AGE`] of a [`LARGE`] target.

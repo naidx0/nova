@@ -560,6 +560,7 @@ pub fn shares(nova: &mut Nova, name: &str, bytes: &[u8]) {
         other.send(move |n| {
             let bytes = match &*name {
                 nova_desk::GAVE => crossing::gave_too(n, &bytes),
+                nova_desk::MARKS => crossing::settled_too(n, &bytes),
                 nova_desk::DOORS => signed::kept_too(n, &bytes),
                 _ => n.act(|d| d.hear_shared(&name, &bytes)),
             };

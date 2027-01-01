@@ -1,7 +1,7 @@
 //! What two engines of the same person say to each other about helpers: a session here started one there. The one who works
 //! says what came of it. The other one keeps a row and a copy of its talk, and never guesses.
 
-use crate::{Act, Host, How, Item, ItemId, Ms, No, Outcome, Pick, Rev, Rights, Since, StartId, Thing, ThingId};
+use crate::{Act, Draft, Host, How, Item, ItemId, Ms, No, Outcome, Pick, Rev, Rights, Since, StartId, Thing, ThingId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -57,6 +57,12 @@ pub enum Helps {
         /// Also whether a helper with this agent could begin there now, which takes a moment as well.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         room_for: Option<String>,
+        /// Also whether a whole session with this agent can come.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        takes: Option<String>,
+        /// A step of a whole session that comes there. An older one passes over it, and then `There::came` is not set.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        arrives: Option<Arrives>,
     },
     /// The branch of a repository comes in pieces, each as `Piece`, so many bytes in all.
     Bring { repo: Repo, size: u64 },
@@ -92,6 +98,79 @@ pub enum Looked {
     No(No),
 }
 
+/// How a whole session comes: all of it lies there where nobody sees it, then it is closed here, and then it is that computer's.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Arrives {
+    Comes(Box<Comes>),
+    /// The one here is closed for good. That one begins now, once, however often it hears this.
+    Yours(ThingId),
+    /// It stays here after all, so what lies there of it can go.
+    Stays(ThingId),
+}
+
+/// The first words of a session that comes. Behind them come its parts in this order, each as `Piece`.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Comes {
+    /// What it is called there.
+    pub thing: ThingId,
+    pub from: Host,
+    pub agent: String,
+    pub parts: Vec<(Load, u64)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Load {
+    /// `Moved`, as JSON.
+    Talk,
+    /// See `Packed`.
+    Folder,
+    /// A picture that an agent saw, by the name of its file.
+    Seen(String),
+    /// A file that the person gave it, by its path below the folder for that.
+    Given(String),
+}
+
+/// A whole session but for its files. All ids in it are those that it has there.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Moved {
+    pub thing: Thing,
+    pub items: Vec<Item>,
+    pub drafts: Vec<Draft>,
+    /// The person gave it its name.
+    pub renamed: bool,
+    /// What it might do here at most.
+    pub rights: Rights,
+    /// What from outside was in the talk.
+    #[serde(default)]
+    pub outside: Option<String>,
+    /// The pages that its agent read, by the numbers in the talk.
+    #[serde(default)]
+    pub sources: Option<crate::sources::Kept>,
+    /// What its project is called, also when that has no folder.
+    pub space: String,
+    /// The project it works in, and how its folder was packed. Nothing: it has none.
+    #[serde(default)]
+    pub project: Option<Project>,
+    /// What did not go along and lies in no project.
+    #[serde(default)]
+    pub stays: Vec<String>,
+    /// It has a plan that is not done, and that did not go along.
+    #[serde(default)]
+    pub plan: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Project {
+    pub name: String,
+    #[serde(default)]
+    pub repo: Option<Repo>,
+    pub packed: Packed,
+    /// Where the folder lies here, so that what was said of it is found there.
+    pub folder: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct There {
     pub host: Host,
@@ -108,6 +187,29 @@ pub struct There {
     /// Nothing: nobody asked, or it is older than the question.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room: Option<HasRoom>,
+    /// The same of a whole session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub takes: Option<Takes>,
+    /// The step of `Arrives` is done: all of it lies there, or it is that computer's own now, or it is thrown away.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub came: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Takes {
+    pub agent: HasAgent,
+    /// So many bytes can still be put on its disk.
+    pub free: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HasAgent {
+    /// Also when nobody knows whether it is signed in there: then its first turn says so.
+    Yes,
+    SignedOut,
+    #[serde(other)]
+    NotThere,
 }
 
 /// Whether a helper could begin on a computer now.
@@ -126,6 +228,29 @@ pub enum HasRoom {
 pub struct Piece {
     /// In base 64.
     pub part: String,
+}
+
+/// What lies in the one file that a folder goes in. With it the other computer makes the same folder again.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Packed {
+    /// The branch it is on. Nothing: it is no repository, so none is made of it there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// The commit that has to lie there already.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<String>,
+    /// Its names have 64 letters.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub long: bool,
+    /// The project is only this folder of the repository.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub below: String,
+    /// Folders in which nothing lies. Git does not know such.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub empty: Vec<String>,
+    /// What did not go along, by name, what a person misses first in front.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stays: Vec<String>,
 }
 
 /// One thing to do there. Its id is noted where it is done, in the same write.
@@ -219,6 +344,9 @@ pub struct Says {
     /// These words are in the name of the person.
     #[serde(default)]
     pub mine: bool,
+    /// Nova wrote them all the same, as `tools::by_nova` has it. Nothing also from before 0.0.13.
+    #[serde(default)]
+    pub by_nova: Option<u32>,
     /// Somebody waits for what comes of it.
     #[serde(default)]
     pub waits: bool,
@@ -321,4 +449,21 @@ pub struct FarStep {
     pub thing: ThingId,
     pub done: bool,
     pub came: String,
+}
+
+/// Before the names of what did not go along with a session.
+pub const STAYED: &str = "Stayed";
+
+/// The first of these names, and how many more there are. `more`: so many are not even in the list.
+pub fn some_of(names: &[String], more: u32, most: usize) -> String {
+    let names: Vec<_> = names.iter().map(|it| crate::plain_line(it)).collect();
+    let left = names.len().saturating_sub(most) + more as usize;
+    let shown = names[..names.len().min(most)].join(", ");
+    match left {
+        0 => names
+            .split_last()
+            .filter(|it| !it.1.is_empty())
+            .map_or(shown, |(last, all)| format!("{} and {last}", all.join(", "))),
+        _ => format!("{shown} and {left} more"),
+    }
 }

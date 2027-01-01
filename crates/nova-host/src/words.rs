@@ -10,7 +10,7 @@ pub use nova_model::{NEW, clip};
 use nova_store::{Result, Write};
 
 /// What is said to an agent that ended in the middle of something.
-pub const GO_ON: &str = "Go on where you stopped.";
+pub const GO_ON: &str = nova_model::GO_ON;
 const LINE: usize = 160;
 /// How much of the talk so far an agent gets that has not seen it.
 const BEFORE: usize = 24 << 10;
@@ -330,7 +330,7 @@ fn talk(thing: ThingId, items: impl IntoIterator<Item = Item>, mut room: usize) 
                 planned = true;
                 plan(&it)
             }
-            Body::Ask(ask) => format!("Agent asked the person: {} ({})", ask.text, crate::tools::asked(&ask)),
+            Body::Ask(ask) => format!("Agent asked the person: {} ({})", ask.for_agents(), crate::tools::asked(&ask)),
             Body::Note(text) => format!("Nova: {text}"),
             _ if itself.is_some() => itself.unwrap_or_default(),
             _ => continue,

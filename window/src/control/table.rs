@@ -15,6 +15,7 @@ use nova_desk::through::{At as Asked, Go};
 use nova_desk::{Button, Desk, Need, Press, View, words};
 use nova_model::brain::{DoTalk, Feed, Kind, MailWay, Stand, Which};
 use nova_model::times::HOUR;
+use nova_model::wrote::Begins;
 use nova_model::{Decided, DecisionId, MAIL, Ms, Pick, ThingId};
 use stencil_kit::MenuItem;
 use stencil_ui::{Document, Event, ExitTransition, ItemSelection, NodeId, PointerButton, Tag, ui};
@@ -566,7 +567,13 @@ fn slots(d: &Desk, page: &Page, all: Vec<(usize, &One)>) -> Vec<Slot> {
     out.extend(sorted.map(|it| Slot::Sorted(it.by, it.batch)));
     // It stands at the first head of what needs nothing, when there is something that it takes.
     let waits = page.only == Some(Only::Waits);
-    let takes = |line: &Line<Slot>| !line.needs && !matches!(line.is, Slot::Asks(_));
+    let goes = |n: &usize| came.nth(*n).is_some_and(|it| !it.stays());
+    let takes = |line: &Line<Slot>| match &line.is {
+        Slot::Asks(_) => false,
+        Slot::Talk { n, .. } => !line.needs && goes(n),
+        Slot::Same { all, .. } => !line.needs && all.iter().any(goes),
+        _ => !line.needs,
+    };
     let shown = shown_asks(parts.iter().flat_map(|part| part.lines.iter().map(|line| &line.is)));
     let some = !page.through.clears_in(d, &shown).is_empty() || parts.iter().any(|it| it.lines.iter().any(takes));
     let mut may = some
@@ -1087,7 +1094,7 @@ fn draws(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, slot: &Slot
         },
         Slot::Part { name, clear } => ui!(retain doc, host => <div class="table-part">
             <h3>{name}</h3>
-            if *clear { <button id="clear-all" class="act bare mail-clear" title="All that needs no answer" on:click={press(came::clears)}>"Clear all"</button> }
+            if *clear { <button id="clear-all" class="act bare mail-clear" title="All that needs no answer. What somebody wrote to you alone stays until you read it" on:click={press(came::clears)}>"Clear all"</button> }
         </div>),
         Slot::Just(id) => inbox::answered(doc, host, &page.through, *id),
         Slot::Empty(says) => ui!(retain doc, host => <div class="table-none">
@@ -1382,8 +1389,20 @@ fn abouts(d: &Desk, page: &Page, is: Is) -> Vec<About> {
     }
 }
 
+/// An agent asks it itself: one line says so, and nothing goes.
+fn is_asked(nova: &mut Nova, is: Is) -> bool {
+    let asks = asked_by(&nova.desk, is).is_some();
+    if asks {
+        nova.tell("An agent asks you this. Answer it here");
+    }
+    asks
+}
+
 /// A session of its own begins with it, and one stays here. The line says with whom it is until it is cleared.
 pub fn sends(nova: &mut Nova, is: Is, pick: Option<Pick>) {
+    if is_asked(nova, is) {
+        return;
+    }
     if !change(nova, |page, d| {
         let all = abouts(d, page, is);
         d.send_to_agent(&all, pick)
@@ -1449,10 +1468,18 @@ pub fn goes_to(nova: &mut Nova, of: About) -> bool {
     goes
 }
 
+/// The session that asks this itself. Another one has nothing to do with it.
+fn asked_by(d: &Desk, is: Is) -> Option<ThingId> {
+    if let Is::Asks(Asked::Need(need)) = is { d.session_of(need).map(|it| it.id) } else { None }
+}
+
 /// Everything else that one can do with it. `agent`: nothing beside it sends it to one.
 fn others(nova: &mut Nova, is: Is, agent: bool, under: Under) {
     let d = &nova.desk;
-    let own = item(Icon::Pencil, "Send with your own words", move |n: &mut Nova| hands(n, is));
+    // What an agent asks itself goes to no other one.
+    let sent = asked_by(d, is).is_none();
+    let own =
+        sent.then(|| item(Icon::Pencil, "Send with your own words", move |n: &mut Nova| hands(n, is)).keys("Shift+S"));
     let there = about(d, &nova.see::<Mine>().0.borrow(), is).and_then(|of| d.place_outside(of));
     let there = there.map(|it| {
         let there = item(Icon::ExternalLink, format!("Open in {}", it.site), move |n: &mut Nova| _ = goes(n, is));
@@ -1464,9 +1491,9 @@ fn others(nova: &mut Nova, is: Is, agent: bool, under: Under) {
             gives::chooses(n, Rc::new(given), box_under.clone());
         }
     });
-    let agent = agent.then(|| item(Icon::Cell, SEND, move |n: &mut Nova| sends(n, is, None)).keys("S"));
-    let mut all: Vec<_> = there.into_iter().chain(agent).chain([own.keys("Shift+S"), adds]).collect();
-    all.extend(d.may_get().into_iter().map(|(name, pick)| {
+    let agent = (agent && sent).then(|| item(Icon::Cell, SEND, move |n: &mut Nova| sends(n, is, None)).keys("S"));
+    let mut all: Vec<_> = there.into_iter().chain(agent).chain(own).chain([adds]).collect();
+    all.extend(d.may_get().into_iter().filter(|_| sent).map(|(name, pick)| {
         item(Icon::Cell, format!("Send to {name}"), move |n: &mut Nova| sends(n, is, Some(pick.clone())))
     }));
     match is {
@@ -1477,6 +1504,11 @@ fn others(nova: &mut Nova, is: Is, agent: bool, under: Under) {
             }
         })),
         Is::Talk(id) => {
+            // Under what nobody reads an answer to stands no way to write.
+            if d.came().of(id).is_some_and(|it| it.deaf) && d.writes_to(id).is_some() {
+                let goes = move |n: &mut Nova| _ = letter::begins(n, Begins::Forward, Some(id));
+                all.push(item(Icon::ArrowRight, "Forward", goes).keys("F"));
+            }
             all.extend(came::later(d, is));
             all.extend(came::judges(d, id));
         }
@@ -1487,6 +1519,9 @@ fn others(nova: &mut Nova, is: Is, agent: bool, under: Under) {
 
 /// Into the box of a new tab, where one says something to it first.
 pub fn hands(nova: &mut Nova, is: Is) {
+    if is_asked(nova, is) {
+        return;
+    }
     change(nova, |page, d| {
         let all = abouts(d, page, is);
         d.say_with(&all);
@@ -1508,6 +1543,7 @@ pub fn ways(doc: &mut Document, at: NodeId, nova: &Nova, is: Is, place: &str) ->
         of.filter(|of| nova.desk.is_with(*of).is_some()),
         format!("{}-more-{}", if line { LINE } else { place }, id_of(is)),
     );
+    let asks = asked_by(&nova.desk, is);
     let over =
         if let Is::Talk(id) = is { nova.desk.came().of(id).is_some_and(|it| it.stand == Stand::Done) } else { false };
     // Beside a session it goes to that one first. To another agent leads the menu behind the dots.
@@ -1518,6 +1554,8 @@ pub fn ways(doc: &mut Document, at: NodeId, nova: &Nova, is: Is, place: &str) ->
     ui!(retain doc, at => <div class="mail-ways">
         if answered && !to || here_already {} else if to {
             <button class="act" data-does="give" title="Give to this session, G" aria-label="Give to this session" on:click={press(move |n| if !line || !too_early(n, is) { beside::gives(n, is) })}>{|doc: &mut Document, at| says(doc, at, Icon::MessageSquare, "Give to this session")}if here || !line { <kbd>"G"</kbd> }</button>
+        } else if let Some(thing) = asks {
+            <button class="act" data-does="agent" title="Go to its session" aria-label="Open session" on:click={press::opens(move |n| if !line || !too_early(n, is) { super::visit(n, thing, None) })}>{|doc: &mut Document, at| says(doc, at, Icon::MessageSquare, "Open session")}</button>
         } else if let Some(of) = with {
             <button class="act" data-does="agent" title="Go to its session" aria-label="Open session" on:click={press::opens(move |n| if !line || !too_early(n, is) { n.act_then_type(|d| d.go_with(of)) })}>{|doc: &mut Document, at| says(doc, at, Icon::MessageSquare, "Open session")}</button>
         } else {

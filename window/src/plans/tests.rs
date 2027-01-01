@@ -362,6 +362,131 @@ fn a_step_that_stopped_says_why_and_again_begins_anew_with_its_history() {
     assert_eq!(shop.s.window.nova.here(), first, "one can read what was tried");
 }
 
+/// The agent said that it could not. So its turn ends with that word and why, not with "Done", and the large button is the one
+/// that helps: nothing runs that could be stopped.
+#[test]
+fn where_a_step_stopped_the_turn_ends_with_why_and_the_plan_offers_again() {
+    let why = "src/button.ts is open in another session";
+    let stops = format!("read src/pay.ts\ncall plan {{\"state\": \"stopped\", \"came\": \"{why}\"}}\nsay I leave it.");
+    let mut shop = Shop::with(json!({"title": "Taxes", "steps": [
+        {"words": "say Read"}, {"words": stops}, {"words": "say Written down"},
+    ]}));
+    shop.press("#start-plan");
+    shop.until("it stopped", |it| matches!(it.steps[1].state, State::Stopped(_)));
+    let thing = shop.plan().thing;
+    shop.s.window.nova.act(|d| d.go(View::Thing(thing)));
+    shop.s.until("its end", |s| s.says(".row-ended .ended-how").contains("Stopped after"));
+    shop.s.run(300.0);
+    assert!(shop.s.all(".row-ended .end-failed").len() == 1, "{}", shop.s.text());
+    assert_eq!(shop.s.says(".ended").trim(), why);
+    assert!(!shop.s.text().contains("Planned src"), "{}", shop.s.text());
+    // That it told its plan so is no step that one has to read.
+    // Who comes back finds what it did in one line.
+    shop.s.window.nova.act(|d| d.go(View::Control));
+    shop.s.run(600.0);
+    shop.s.window.nova.act(|d| d.go(View::Thing(thing)));
+    shop.s.run(600.0);
+    let says = shop.s.says(".talk-rows");
+    let plans = says.matches("Planned").count();
+    assert!(says.contains("Read pay.ts") && plans == 1, "only where it made the plan: {says}");
+
+    shop.s.window.nova.act(|d| d.go(View::Plan(thing)));
+    shop.s.run(300.0);
+    assert!(shop.there("#again-plan") && !shop.there("#stop-plan"), "{}", shop.page());
+    shop.s.shot("stands-still");
+    shop.press("#again-plan");
+    shop.until("it was tried again", |it| it.steps[1].before.len() == 1 && !it.at_work());
+}
+
+/// Nobody wrote these words to the agent but the plan. So none of them is a bubble of the person: each stands as a quiet line at
+/// the left, where the work is, and one that is tried again says that.
+#[test]
+fn a_step_is_a_quiet_line_in_the_talk_and_no_bubble_of_the_person() {
+    let stops = "call plan {\"state\": \"stopped\", \"came\": \"The bank is closed\"}\nsay I leave it.";
+    let mut shop = Shop::with(
+        json!({"title": "Taxes", "steps": [{"words": "say Read"}, {"words": stops}, {"words": "say Written"}]}),
+    );
+    shop.press("#start-plan");
+    shop.until("it stopped", |it| matches!(it.steps[1].state, State::Stopped(_)));
+    let (thing, again) = (shop.plan().thing, shop.ids()[1]);
+    shop.press(&format!("#again-{again}"));
+    shop.until("it stopped once more", |it| {
+        it.steps[1].before.len() == 1 && matches!(it.steps[1].state, State::Stopped(_))
+    });
+    shop.s.window.nova.act(|d| d.go(View::Thing(thing)));
+    shop.s.until("both tries", |s| s.all(".of-nova").len() == 3);
+    shop.s.run(300.0);
+    shop.s.shot("steps-in-the-talk");
+    let lines = shop.s.each(".of-nova .work-line");
+    assert_eq!(lines[0].trim(), "say Read");
+    assert!(lines[1].starts_with("call plan") && !lines[1].contains("once before"), "{lines:?}");
+    assert!(lines[2].starts_with("call plan") && lines[2].contains("once before"), "{lines:?}");
+    assert_eq!(shop.s.all(".row-mine").len(), 1, "the wish for a plan: {}", shop.s.text());
+    let [answer, line] = [".row-answer .md", ".of-nova"].map(|it| shop.s.rect(shop.s.all(it)[0])[0]);
+    assert!((answer - line).abs() < 2.0, "it begins where the answer does: {line}, {answer}");
+
+    // What one writes is a bubble as ever.
+    shop.s.press(&format!("[id=\"{}\"]", crate::nova::box_id(thing)));
+    shop.s.types("say Thanks");
+    shop.s.key(Key::Enter, Modifiers::default());
+    shop.s.until("its bubble", |s| s.each(".row-mine .bubble").iter().any(|it| it.contains("say Thanks")));
+}
+
+/// A limit is no fault: the step has the clock and not the cross, the list is not red, and it says that it goes on by itself. After
+/// "Do not" it says when that could be.
+#[test]
+fn a_step_at_the_limit_of_its_agent_waits_and_says_when_it_goes_on() {
+    let mut shop = Shop::with(json!({"title": "Taxes", "steps": [
+        {"words": "say Read"}, {"words": "say I begin\nlimit 60"}, {"words": "say Written down"},
+    ]}));
+    shop.press("#start-plan");
+    shop.until("it stands", |it| matches!(it.steps[1].state, State::Stopped(_)));
+    shop.s.until("nobody works", |s| s.window.nova.desk.running().is_empty());
+    shop.s.run(600.0);
+    let under = format!("#under-{}", shop.ids()[1]);
+    assert!(!shop.there(".plan .pl-cross") && shop.there(".plan .held"), "{}", shop.page());
+    shop.s.until("it says when", |s| s.says(&under).contains("It goes on by itself at "));
+    assert!(!shop.there(&format!("#again-{}", shop.ids()[1])), "it would only meet the limit again");
+    assert!(!shop.s.text().contains("1 failed"), "{}", shop.s.text());
+    let button = |s: &Screen, says: &str| {
+        let all = s.all("button").into_iter();
+        all.filter(|it| s.window.ui.text_content(*it).starts_with(says)).next()
+    };
+    let press = |shop: &mut Shop, says: &str| {
+        shop.s.until(says, |s| button(s, says).is_some());
+        let at = button(&shop.s, says).unwrap();
+        shop.s.press_with(at, PointerButton::Primary);
+    };
+    press(&mut shop, "Do not");
+    shop.s.until("it waits for the person", |s| s.says(&under).contains("Plan opens at "));
+    assert!(!shop.there(&format!("#again-{}", shop.ids()[1])), "it would only meet the limit again");
+    press(&mut shop, "Go on at ");
+    shop.s.until("it says so", |s| s.says(&under).contains("It goes on by itself at "));
+}
+
+/// Another session met the limit, so the next step waits. Those that are done keep what came of them: each of them said "Plan
+/// opens" in its place.
+#[test]
+fn what_is_done_keeps_its_words_while_the_next_step_waits_for_the_plan() {
+    let mut shop = Shop::with(json!({"title": "Taxes", "steps": [
+        {"words": "say It is ten to four"}, {"words": "say Two of them\nhold go"}, {"words": "say Written down"},
+    ]}));
+    shop.press("#start-plan");
+    shop.until("the second", |it| it.steps[1].state == State::Works);
+    shop.s.key(Key::Char('t'), Modifiers { primary: true, ..NONE });
+    shop.s.say("say So do I\nlimit 60");
+    let other = shop.s.window.nova.here().unwrap();
+    shop.s.until("the limit", |s| s.window.nova.desk.thing(other).is_some_and(|it| it.limit.is_some()));
+    std::fs::write(shop.s.folder().join("go"), "").unwrap();
+    let home = shop.home;
+    shop.s.until("the third waits", |s| s.window.nova.desk.waits_for_plan(home).is_some());
+    shop.s.window.nova.act_then_type(|d| d.go(View::Thing(home)));
+    shop.s.run(600.0);
+    let under = |at: usize| shop.s.says(&format!("#under-{}", shop.ids()[at])).trim().to_owned();
+    assert_eq!([under(0), under(1)], ["It is ten to four", "Two of them"]);
+    assert!(under(2).starts_with("Plan opens at "), "{}", under(2));
+}
+
 #[test]
 fn a_step_at_work_works_by_the_old_words_until_it_is_told_the_new_ones() {
     let mut shop = Shop::with(json!({"title": "Taxes", "steps": [{"words": "sleep 60000", "helper": true}]}));
@@ -2354,4 +2479,44 @@ fn the_list_at_the_side_becomes_the_plan_that_one_makes_of_it() {
     assert_eq!(pages.len(), 1, "{pages:?}");
     assert_eq!(focused(&shop.s), "Title", "the caret stands in its first field");
     assert!(shop.has("say Mopped") && shop.there("#start-plan"), "{}", shop.page());
+}
+
+/// A session went on at another computer, and its plan stayed. Here it can be read, and nothing offers to start it.
+#[test]
+fn the_plan_of_one_that_went_on_elsewhere_has_no_start() {
+    use nova_model::{Down, Elsewhere, Host, HostId, Leaving, Row};
+    let steps = json!({"title": "Sundays", "steps": [{"words": "say One"}, {"words": "say Two", "helper": true}]});
+    let mut shop = Shop::unopened(steps);
+    let home = shop.home;
+    assert!(shop.there(".plan-comes"));
+    shop.press(&format!("#{}", box_id(home)));
+    shop.types("half a word");
+    let mut row = shop.s.window.nova.desk.thing(home).unwrap().clone();
+    let studio = Host {
+        id: HostId::new(),
+        name: "Studio".into(),
+        system: "macos".into(),
+        laptop: false,
+        made: None,
+        version: "1".into(),
+    };
+    row.elsewhere = Some(Box::new(Elsewhere { host: studio, nick: None, thing: ThingId::new(), way: Leaving::Went }));
+    row.rev += 1_000;
+    let rows = Down::Rows { rev: row.rev, rows: vec![Row::Thing(row)], anew: false };
+    shop.s.window.nova.act(|d| d.hear(nova_desk::HERE, rows));
+    shop.s.run(600.0);
+    shop.s.shot("plan-went-elsewhere");
+    assert!(shop.s.says(".talk-relay").contains("Went on at Studio"));
+    let sent = shop.s.window.nova.asked.len();
+    shop.key(Key::Enter);
+    shop.s.run(300.0);
+    let does = |up: &nova_model::Up| matches!(up, nova_model::Up::Do(_));
+    println!("Enter: {:?}", shop.s.window.nova.asked[sent..].iter().filter(|it| does(it)).collect::<Vec<_>>());
+    assert_eq!(shop.s.window.nova.desk.paper(home).text, "half a word", "they stand nowhere else");
+    assert!(!shop.there(".plan-comes") && !shop.there(".plan-starts"), "it offers to start what stays");
+    super::open(&mut shop.s.window.nova, home);
+    shop.s.run(400.0);
+    shop.s.shot("plan-went-elsewhere-page");
+    assert!(shop.has("Sundays"), "one can still read it");
+    assert!(!shop.there("#start-plan"), "{}", shop.page());
 }

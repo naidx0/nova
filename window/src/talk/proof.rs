@@ -41,7 +41,7 @@ fn heard_lines(it: &Proof) -> String {
 
 /// The three as one reads them, for whoever copies the talk.
 pub fn says(it: &Proof) -> String {
-    let mut all: Vec<_> = it.tests.iter().map(|it| it.says.clone()).collect();
+    let mut all: Vec<_> = it.plan.iter().cloned().chain(it.tests.iter().map(|it| it.says.clone())).collect();
     all.extend(
         it.numbers.iter().map(
             |one| {
@@ -52,6 +52,7 @@ pub fn says(it: &Proof) -> String {
     let lines = words::lines(it.added, it.removed);
     let files = words::many(it.files, "file", "files");
     all.push(if lines.is_empty() { files } else { format!("{lines} in {files}") });
+    all.extend((it.unsure > 0).then(|| words::unsure(it.unsure)));
     all.join("\n")
 }
 
@@ -76,6 +77,7 @@ pub fn draw(
         <div class="proof">
             <div class="proof-line digits" role="group" aria-label="What proves this work">
                 <div class="proof-three">
+                    if let Some(says) = &it.plan { <span class="proof-one proof-plan">{says}</span> }
                     match &it.tests {
                         Some(it) if it.opens() => <button class="proof-one proof-tests" class:open={ran.is_some()} class:quiet={!matches!(it.is, Stand::Passed | Stand::Failed)} class:wrong={it.is == Stand::Failed}
                             aria-expanded={ran.is_some().to_string()} on:click={move |doc: &mut Document, ev: &mut Event| unfold(doc, ev, thing, of(Part::Tests))}>
@@ -94,6 +96,7 @@ pub fn draw(
                         if it.added + it.removed > 0 { {|doc: &mut Document, at| lines(doc, at, it.added, it.removed)} }
                         <span>{if it.added + it.removed > 0 { "in " } else { "" }}{words::many(it.files, "file", "files")}</span>{|doc: &mut Document, at| arrow(doc, at)}
                     </button>
+                    if it.unsure > 0 { <span class="proof-one proof-unsure quiet">{words::unsure(it.unsure)}</span> }
                 </div>
                 {|doc: &mut Document, at| told(doc, at)}
             </div>
@@ -103,7 +106,7 @@ pub fn draw(
             })}</div>
             <div>{|doc: &mut Document, at| rolls(doc, at, bars, |doc, at| measured(doc, at, &it.numbers))}</div>
             <div>{|doc: &mut Document, at| rolls(doc, at, changed.is_some(), |doc, at| match changed {
-                Some((all, more)) => files_of(doc, at, nova, (thing, id.item), all, more, lacks(Part::Lines)),
+                Some((all, more)) => files_of(doc, at, nova, (thing, id.item), all, more, lacks(Part::Lines), it.plan.is_some()),
                 None => at,
             })}</div>
         </div>
@@ -203,6 +206,7 @@ fn files_of(
     all: &[Changed],
     more: usize,
     lacks: Option<String>,
+    plan: bool,
 ) -> NodeId {
     // They begin at the left edge, however deep they stand in their file, and air stands behind their sign.
     let lines_of = |first: &[String]| {
@@ -233,6 +237,7 @@ fn files_of(
                 </div>
             }
             if more > 0 { <p class="proof-rest beside">{words::many(more, "more file", "more files")}</p> }
+            if plan { <button class="act pill proof-read" on:click={press(move |n| changes::open_plan(n, thing, item))}>"Read and commit"</button> }
             if let Some(lacks) = lacks { <p class="proof-rest proof-lacks">{lacks}</p> }
         </div>
     )

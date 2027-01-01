@@ -56,6 +56,12 @@ pub fn this_one(system: &str) -> &'static str {
         _ => "this computer",
     }
 }
+
+/// What the engine of another computer says of itself, read here. `nick`: what that computer is called.
+pub(crate) fn of_another(words: &str, nick: &str) -> String {
+    words.replace("this computer", nick).replace("This computer", nick)
+}
+
 pub const SETTLED: &str = "Settled";
 pub const SETTLE: &str = "Settle";
 
@@ -129,6 +135,8 @@ pub const STOPPING: &str = "Stopping";
 pub const SLOW_STOP: &str = "It has not stopped yet. Your talk stays when you end it.";
 pub const END_NOW: &str = "End it now";
 pub const SHORTEN: &str = "Shorten now";
+/// In place of `nova_model::GO_ON`.
+pub const WENT_ON: &str = "It goes on where it stopped.";
 pub const SEND_AGAIN: &str = "Send again";
 /// The same on the card, where the message does not stand.
 pub const SEND_IT_AGAIN: &str = nova_model::SEND_IT_AGAIN;
@@ -149,6 +157,11 @@ pub const ALLOW_LASTING: &str = "Always allow this, in every session";
 pub const ALLOW_THEIRS: &str = "Always, by its program's own rules";
 pub const DISALLOW: &str = "Take back what is always allowed";
 pub const DENY: &str = "Do not allow";
+/// Each of them says yes by itself to what an agent wants to do, but for "do", which needs one more.
+pub(crate) const YES: [&str; 10] = ["yes", "y", "yeah", "ok", "okay", "sure", "allow", "go", "do", "run"];
+/// They may stand beside one that does.
+pub(crate) const WITH_YES: [&str; 3] = ["ahead", "it", "please"];
+pub(crate) const NO: [&str; 6] = ["no", "n", "nope", "don't", "dont", "do not allow"];
 pub const LATER: &str = "Later";
 pub const OPEN: &str = "Open";
 pub const REPLY: &str = "Answer";
@@ -1678,6 +1691,17 @@ pub fn worked(took: Ms) -> String {
     format!("Done in {}", counts(took.max(1_000)))
 }
 
+/// Behind the files of a plan, of those beside them: Nova cannot tell whose they are.
+pub fn unsure(files: usize) -> String {
+    format!("and {} that others may have changed", many(files, "file", "files"))
+}
+
+/// What a whole plan was: "6 steps in 14 min, 2 by helpers".
+pub fn through(it: &nova_model::Through) -> String {
+    let helpers = if it.helpers > 0 { format!(", {} by helpers", it.helpers) } else { String::new() };
+    format!("{} in {}{helpers}", many(it.steps as usize, "step", "steps"), counts(it.took.max(1_000)))
+}
+
 /// The same however it ended. `fails`: the last run of its tests did.
 pub fn outcome(why: &Why, took: Ms, fails: bool) -> Option<(End, String)> {
     let after = |says: &str| format!("{says} after {}", counts(took.max(1_000)));
@@ -1690,6 +1714,20 @@ pub fn outcome(why: &Why, took: Ms, fails: bool) -> Option<(End, String)> {
         // When it is open again says more than how long it went.
         Why::Limit { .. } => return None,
     })
+}
+
+/// Beside a step of a plan that runs again: "once before". Nothing: it is the first time.
+pub fn before(times: u32) -> Option<String> {
+    Some(match times {
+        0 => return None,
+        1 => "once before".into(),
+        n => format!("{n} times before"),
+    })
+}
+
+/// The same of one that did a step of a plan and said that it could not.
+pub fn gave_up(took: Ms) -> (End, String) {
+    (End::Failed, format!("Stopped after {}", counts(took.max(1_000))))
 }
 
 /// What came of one time that something happened by itself.
@@ -1871,6 +1909,35 @@ pub fn to(names: &[&str]) -> (String, Option<String>) {
 /// A message that answers a question goes to the agent with that question in front. The question, and what the person said.
 pub fn answers(text: &str) -> Option<(&str, &str)> {
     text.strip_prefix("You asked: ")?.split_once("\nMy answer: ")
+}
+
+/// Nobody is asked more at once. What has more of them is a text that somebody put there.
+const ANSWERS: usize = 20;
+
+/// After a break the answers to all that was asked go together, each with its own question in front. Nothing for a message that
+/// answers one.
+pub fn answers_each(text: &str) -> Vec<(&str, &str)> {
+    let (mut all, mut rest) = (vec![], text);
+    // A question with no answer behind it is a word of the person.
+    let last = text.rfind("\nMy answer: ").unwrap_or(0);
+    while let Some((asked, says)) = answers(rest).filter(|_| all.len() <= ANSWERS) {
+        let from = text.len() - says.len();
+        let next = text[from..last.max(from)].find("\n\nYou asked: ");
+        all.push((asked, next.map_or(says, |at| &says[..at])));
+        let Some(at) = next else { break };
+        rest = &says[at + 2..];
+    }
+    if (2..=ANSWERS).contains(&all.len()) { all } else { vec![] }
+}
+
+/// The questions that a message answers.
+pub(crate) fn answered(text: &str) -> Vec<&str> {
+    let each = answers_each(text);
+    if each.is_empty() {
+        answers(text).map(|it| it.0).into_iter().collect()
+    } else {
+        each.into_iter().map(|it| it.0).collect()
+    }
 }
 
 /// One picture that an answer shows, `shots/before.png | Before`: its file, and what stands under it.

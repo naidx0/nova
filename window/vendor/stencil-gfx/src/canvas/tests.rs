@@ -2173,6 +2173,27 @@ fn canvas_allocates_frame_data_only_on_first_upload() {
 	assert_eq!(canvas.memory().frame_data, 0);
 }
 
+/// Nova: each sign of a session at work is a canvas of its own, 14 by 14 points. Each had room for a thousand boxes, 230 KB,
+/// and with thirty of them that were 7 MB here and several times more in the driver of a card.
+#[test]
+fn nova_a_canvas_takes_as_much_room_for_its_frames_as_they_need() {
+	let gpu = Gpu::new().unwrap();
+	let renderer = Renderer::new(&gpu);
+	let mut canvas = Canvas::new(&gpu.device);
+	assert!(canvas.upload(&renderer.sh));
+	let holds = |canvas: &Canvas| canvas.memory().frame_data;
+	assert!(holds(&canvas) <= 16 << 10, "{} bytes for one box", holds(&canvas));
+	// One that draws more has the room at once, and keeps it while it draws less.
+	canvas.bufs.prims.resize(3_000, Prim::default());
+	assert!(canvas.upload(&renderer.sh));
+	let many = (3_000 * size_of::<Prim>()) as u64;
+	assert!((many..2 * many).contains(&holds(&canvas)), "{} bytes for 3,000 boxes", holds(&canvas));
+	let most = holds(&canvas);
+	canvas.bufs.prims.truncate(5);
+	assert!(canvas.upload(&renderer.sh));
+	assert_eq!(holds(&canvas), most);
+}
+
 #[cfg(native)]
 #[test]
 fn flight_is_done_tracks_queued_and_landed_without_blocking() {

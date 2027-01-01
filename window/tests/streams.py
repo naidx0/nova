@@ -6,7 +6,8 @@
 A pretended agent writes for fourteen seconds with a list, code and a table, and eight of them count. For each round and program:
 pictures drawn, what one costs the thread that draws (middle, 19 of 20 within), and the seconds of all processors that the window
 took in that time, and those of the engine behind it. GitHub's Windows draws on its processor, so there the window's seconds are
-mostly that. One program against itself came within 2 of 100 after 40 rounds.
+mostly that. One program against itself came within 2 of 100 after 40 rounds. Under that stands what the middle goes into, part by
+part, and how much was styled, laid out, recorded and drawn for it.
 """
 import argparse, os, pathlib, shutil, statistics, sys, tempfile, time, traceback
 
@@ -15,6 +16,11 @@ import psutil
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from hidden import Control
 from starts import Program, ends
+
+
+# What one picture goes into, as the kit tells it: first milliseconds, then counts.
+PARTS = ("input", "tick", "update", "style", "layout", "paint", "plan", "fragments", "encode", "present")
+COUNTS = ("restyled", "laidOut", "emitted", "flushes", "fragmentsRecorded", "fragmentsReused", "canvases", "draws", "passes", "backdrops")
 
 
 def seconds(all_):
@@ -51,7 +57,8 @@ def streams(program):
         said = said.get("perf") or said
         shown = [it for it in program.frames.with_suffix(".shown").read_text().split() if float(it) >= began]
         if len(shown) < 40: raise SystemExit(f"only {len(shown)} pictures, and the answer grew from {words} to {answer()}: {said}")
-        return {"pictures": len(shown), "middle": said["cpu"]["p50"], "within": said["cpu"]["p95"], "window": window, "engine": engine}
+        parts = {it: said[it]["p50"] for it in (*PARTS, *COUNTS) if isinstance(said.get(it), dict)}
+        return {"pictures": len(shown), "middle": said["cpu"]["p50"], "within": said["cpu"]["p95"], "window": window, "engine": engine, "parts": parts}
     finally: ends(win.at)
 
 
@@ -63,7 +70,9 @@ def by_turns(programs, rounds):
             rows[it.name].append(row := streams(it))
             print(turn, it.name, row, flush=True)
     for name, them in rows.items():
-        print(f"words that stream {name:8}" + "  ".join(f"{key} {statistics.median(it[key] for it in them):.2f}" for key in them[0]))
+        print(f"words that stream {name:8}" + "  ".join(f"{key} {statistics.median(it[key] for it in them):.2f}" for key in them[0] if key != "parts"))
+    for name, them in rows.items():
+        print(f"each picture      {name:8}" + "  ".join(f"{key} {statistics.median(it['parts'][key] for it in them):.2f}" for key in them[0]["parts"]))
 
 
 def main():

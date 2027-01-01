@@ -175,6 +175,8 @@ pub struct Entry<'a> {
     pub until: Option<(Ms, String)>,
     /// Its turn is over, and it waits for this: "Waits for Explore". Empty for one that does not.
     pub waits: String,
+    /// Nobody writes here any more: "Went on at Desk". Empty for every other one.
+    pub left: String,
 }
 
 impl Entry<'_> {
@@ -607,7 +609,10 @@ impl Desk {
         let (thing, h) = (self.thing(id)?, self.rows.get(&id.0)?.h);
         let away = self.nobody_hears(thing, h);
         let absent = self.absent_from(id);
-        let line = if away && self.waits_to_go(id) {
+        let left = self.left_for(thing);
+        let line = if !left.is_empty() {
+            left.clone()
+        } else if away && self.waits_to_go(id) {
             words::waits_for(self.hosts[h].called())
         } else if away && matches!(thing.mark, Mark::Working { .. }) {
             absent.as_ref().map_or(words::AWAY, Absent::word).into()
@@ -627,7 +632,7 @@ impl Desk {
         let far = self.works_on(thing);
         let computer = far.as_ref().map(|it| it.name).or(computer);
         let (kind, sign) = (&thing.kind, self.sign(thing, away));
-        let since = thing.times.last.last().filter(|it| it.until.is_none() && !it.waits && !away).map(|it| it.from);
+        let since = thing.times.works_since().filter(|_| !away);
         let since = since.filter(|_| matches!(sign, Sign::Works(_)));
         let halted = halted(thing);
         let until = thing.limit.and_then(|it| it.until).filter(|_| sign == Sign::Limit);
@@ -665,6 +670,7 @@ impl Desk {
             limit,
             until,
             waits: if sign == Sign::Waits { self.waits_on(thing) } else { String::new() },
+            left,
             nick,
         })
     }

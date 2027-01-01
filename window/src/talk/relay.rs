@@ -2,6 +2,7 @@
 //! another one goes on with it. The first one leads to the next one. While it works there is no such line. The same line says of
 //! every session that its computer is away.
 
+use nova_desk::View;
 use nova_desk::relay::{ELSEWHERE, Gone, Next, START_ELSEWHERE};
 use nova_model::{HostId, Place, ThingId, computer::Kind};
 use stencil_ui::{Document, NodeId, ui};
@@ -18,6 +19,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
     let line = nova.desk.stands_at(thing);
     let of = nova.desk.thing(thing).and_then(|it| it.from);
     let way = nova.desk.goes_on_with(thing);
+    let left = nova.desk.is_left(thing);
     let gone = nova.desk.absent_from(thing).filter(|gone| line.as_ref().is_some_and(|it| it.head == gone.says()));
     let mut says = NodeId::default();
     let node = ui!(retain doc, at =>
@@ -33,7 +35,15 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
                     if it.next == Next::Waits {
                         <div class="lacks-acts"><button class="act lacks-yes" data-does="shows" title="Its session comes in front on that computer. Nothing is answered from here." on:click={press(move |n| there::waits(n, thing))}>"Show it there"</button></div>
                     }
-                    if let (Next::Leads(Some(to)), Some(of)) = (it.next, of) {
+                    if it.next == Next::Stays {
+                        <div class="lacks-acts"><button class="act lacks-yes" data-does="stays" on:click={press(move |n| n.act(|d| d.stay_here(thing)))}>"Stay here"</button></div>
+                    }
+                    if it.next == Next::Here {
+                        <div class="lacks-acts"><button class="act lacks-yes" data-does="here" on:click={press(move |n| n.act(|d| d.stay_here(thing)))}>"Go on here"</button></div>
+                    }
+                    if let (Next::Leads(Some(to)), true) = (it.next, left) {
+                        <div class="lacks-acts"><button class="act lacks-yes" data-does="there" on:click={opens(move |n| n.act_then_type(|d| d.go(View::Thing(to))))}>"Open"</button></div>
+                    } else if let (Next::Leads(Some(to)), Some(of)) = (it.next, of) {
                         <div class="lacks-acts"><button class="act lacks-yes" data-does="there" on:click={opens(move |n| helpers::shows(n, of, to))}>"Open"</button></div>
                     }
                 </div>

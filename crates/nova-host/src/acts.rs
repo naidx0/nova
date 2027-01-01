@@ -10,7 +10,7 @@ use crate::{
 use nova_model::{
     Act, Answer, AskKind, AskState, Body, CallState, Came, Does, Goal, How, Item, ItemId, Kind, Mark, Memory, NoCode,
     Pick, ROLE, Row, RunId, STOPPED, Said, Sent, Stage, Thing, ThingId, Tool, WANTS, Who, Work, Workspace,
-    tools::NAMED,
+    tools::{BY_NOVA, NAMED},
 };
 use nova_store::{Result, Write};
 use std::path::Path;
@@ -171,6 +171,15 @@ pub fn perform(
                 return refuse(NoCode::Invalid, "Only a computer can be told that.");
             }
             w.put_thing(Thing { renews: *on, ..thing_of(w, *id)? })?;
+        }
+        Act::Resumes { id, on } => {
+            if *id != nova {
+                return refuse(NoCode::Invalid, "Only a computer can be told that.");
+            }
+            w.put_thing(Thing { stays: !on, ..thing_of(w, *id)? })?;
+            if !on {
+                decisions::all_stay(w)?;
+            }
         }
         Act::Browses { id, by } => {
             if *id != nova {
@@ -372,7 +381,7 @@ pub fn perform(
             thing.times.later = *until;
             w.put_thing(thing)?;
         }
-        Act::Say { thing, item, text, files, pick, how, chosen } => {
+        Act::Say { thing, item, text, files, pick, how, chosen, by_hand } => {
             if !there {
                 return refuse(NoCode::Invalid, "One of the files is not there any more.");
             }
@@ -383,6 +392,7 @@ pub fn perform(
                 again::written(w, *thing)?;
                 health::may_is_known(w, nova)?;
                 tools::typed(w, *item, text)?;
+                tools::meant::said(w, *thing, *item, text, by_hand)?;
                 if how.uses_draft() {
                     drafts::sent(w, *thing, text)?;
                 } else {
@@ -756,6 +766,7 @@ pub fn perform(
         | Act::BringSkill { .. }
         | Act::Bring { .. }
         | Act::GoOn { .. }
+        | Act::GoElsewhere { .. }
         | Act::StartNow { .. } => return refuse(NoCode::Invalid, OLD),
     }
     Ok(None)
@@ -792,8 +803,35 @@ pub fn generated(
     how: How,
     agent_is_here: impl Fn(&str) -> bool,
 ) -> Result<Then> {
+    passed_on(w, thing, item, text, Some(0), how, agent_is_here)
+}
+
+/// The same of a step of a plan that was tried so often before.
+pub fn tried(
+    w: &mut Write,
+    thing: ThingId,
+    item: ItemId,
+    text: &str,
+    times: usize,
+    how: How,
+    agent_is_here: impl Fn(&str) -> bool,
+) -> Result<Then> {
+    passed_on(w, thing, item, text, Some(times as u32), how, agent_is_here)
+}
+
+/// Nova brings these words in the person's name. Nothing in `by_nova`: they are the person's own, from somewhere else.
+pub fn passed_on(
+    w: &mut Write,
+    thing: ThingId,
+    item: ItemId,
+    text: &str,
+    by_nova: Option<u32>,
+    how: How,
+    agent_is_here: impl Fn(&str) -> bool,
+) -> Result<Then> {
     w.keep_draft_for(item)?;
-    say(w, thing, item, text, &[], None, Who::Me, how, agent_is_here)
+    let files: Vec<_> = by_nova.map(|times| format!("{BY_NOVA}{times}")).into_iter().collect();
+    say(w, thing, item, text, &files, None, Who::Me, how, agent_is_here)
 }
 
 /// Queue a follow-up from work already running in this thread.
@@ -1024,7 +1062,7 @@ pub fn by_itself<T>(w: &mut Write, thing: ThingId, goes: impl FnOnce(&mut Write)
     Ok(out)
 }
 
-fn starting(thing: &mut Thing) {
+pub fn starting(thing: &mut Thing) {
     if !thing.busy() {
         thing.mark = Mark::Working { work: Work::Think };
         thing.line = words::STARTING.into();
@@ -1074,6 +1112,7 @@ fn a_message_without_paths_does_not_queue_behind_disk_work() {
             pick: None,
             how: How::Next,
             chosen: vec![],
+            by_hand: vec![],
         };
         let immediate = async |act: Act| {
             tokio::select! {

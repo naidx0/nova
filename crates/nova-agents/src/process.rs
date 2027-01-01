@@ -712,8 +712,13 @@ impl Process {
         })
     }
 
+    /// All that is there now, also what nobody has seen yet.
     pub fn members(&self) -> Option<Vec<u32>> {
-        self.tree.members().ok().filter(|ids| !ids.is_empty())
+        #[cfg(windows)]
+        let all = self.tree.sees(&runs::procs());
+        #[cfg(unix)]
+        let all = self.tree.members();
+        all.ok().filter(|ids| !ids.is_empty())
     }
 
     /// The commands that the program runs: what was started by it, or by what it had `known` before.
@@ -856,10 +861,16 @@ impl Tree {
     }
 }
 
-/// The program and everything it started, and whether it was ended. A job ends with its last handle, so also when Nova
-/// itself is killed.
+/// The program and everything it started, whether it was ended, and what it has outside of its job. A job ends with its last
+/// handle, so also when Nova itself is killed.
 #[cfg(windows)]
-pub struct Tree(std::os::windows::io::OwnedHandle, Option<u32>, std::sync::atomic::AtomicBool);
+pub struct Tree(
+    std::os::windows::io::OwnedHandle,
+    Option<u32>,
+    std::sync::atomic::AtomicBool,
+    Option<Arc<nova_first::Joins>>,
+    std::sync::OnceLock<Arc<runs::Beside>>,
+);
 
 #[cfg(windows)]
 impl Tree {
@@ -874,7 +885,7 @@ impl Tree {
     }
 
     fn with(child: &tokio::process::Child, limit: u32) -> io::Result<Self> {
-        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle};
         use windows_sys::Win32::System::JobObjects::*;
         let program = child.raw_handle().ok_or_else(|| io::Error::other("it ended at once"))?;
         // SAFETY: the job is checked and then owned here, `limits` has the size and type the call asks for, and
@@ -889,21 +900,55 @@ impl Tree {
             limits.BasicLimitInformation.LimitFlags = limit;
             let size = size_of_val(&limits) as u32;
             let what = JobObjectExtendedLimitInformation;
+            // Before the program is in it, and only where somebody asks later who came.
+            let joins = match limit {
+                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE => Some(Arc::new(nova_first::Joins::of(job.as_handle())?)),
+                _ => None,
+            };
             if SetInformationJobObject(job.as_raw_handle(), what, (&raw const limits).cast(), size) == 0
                 || AssignProcessToJobObject(job.as_raw_handle(), program) == 0
             {
                 return Err(io::Error::last_os_error());
             }
-            Ok(Self(job, child.id(), false.into()))
+            Ok(Self(job, child.id(), false.into(), joins, Default::default()))
         }
     }
 
     /// The same for a command without an agent's program over it.
     pub fn apart(child: &tokio::process::Child) -> io::Result<Self> {
-        Self::of(child).map(|it| Self(it.0, None, it.2))
+        Self::of(child).map(|it| Self(it.0, None, it.2, it.3, it.4))
     }
 
+    /// The program of an agent, and no question.
+    pub(crate) fn looks_beside(&self, session: uuid::Uuid) {
+        if let Some((id, joins)) = self.1.zip(self.3.clone()) {
+            _ = self.4.set(runs::Beside::of(session, id, joins));
+        }
+    }
+
+    pub(crate) fn beside(&self) -> Option<&runs::Beside> {
+        self.4.get().map(|it| &**it)
+    }
+
+    /// As far as anybody has seen them: no list of all programs is made for it.
     pub fn members(&self) -> io::Result<Vec<u32>> {
+        let mut all = self.in_job()?;
+        let more = self.beside().map(runs::Beside::there).unwrap_or_default();
+        all.extend(more.into_iter().filter(|id| !all.contains(id)).collect::<Vec<_>>());
+        Ok(all)
+    }
+
+    /// The same by a list of all programs that somebody has just made.
+    pub(crate) fn sees(&self, procs: &[runs::Proc]) -> io::Result<Vec<u32>> {
+        let mut all = self.in_job()?;
+        if let Some(it) = self.beside().filter(|_| !procs.is_empty()) {
+            let more = it.sees(procs);
+            all.extend(more.iter().map(|it| it.id).filter(|id| !all.contains(id)).collect::<Vec<_>>());
+        }
+        Ok(all)
+    }
+
+    fn in_job(&self) -> io::Result<Vec<u32>> {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::{Foundation::ERROR_MORE_DATA, System::JobObjects::*};
         // Two DWORDs followed by an array of ULONG_PTRs. Ask again if the job grew.
@@ -937,10 +982,17 @@ impl Tree {
     }
 
     fn end(&self) {
+        // Once: from then on nothing new begins.
+        if !self.2.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            self.end_all();
+        }
+    }
+
+    pub(crate) fn end_all(&self) {
         use std::os::windows::io::AsRawHandle;
-        self.2.store(true, std::sync::atomic::Ordering::Release);
         // SAFETY: the job is open as long as `self`.
         unsafe { windows_sys::Win32::System::JobObjects::TerminateJobObject(self.0.as_raw_handle(), 1) };
+        self.beside().iter().for_each(|it| it.end());
     }
 
     pub(crate) fn is_ended(&self) -> bool {
@@ -954,6 +1006,21 @@ impl Tree {
 
     fn is_over(&self) -> bool {
         self.members().is_ok_and(|all| all.is_empty())
+    }
+
+    /// Whether this program is in the job itself, so that it ends with the last handle of that.
+    pub(crate) fn has(&self, program: &std::os::windows::io::OwnedHandle) -> bool {
+        use std::os::windows::io::AsRawHandle;
+        let mut is = 0;
+        // SAFETY: both are open, and the answer goes into a local.
+        let said = unsafe {
+            windows_sys::Win32::System::JobObjects::IsProcessInJob(
+                program.as_raw_handle(),
+                self.0.as_raw_handle(),
+                &raw mut is,
+            )
+        };
+        said != 0 && is != 0
     }
 }
 
@@ -1019,6 +1086,9 @@ impl Tree {
         self.1.get().is_none_or(|all| all.iter().all(runs::is_over))
     }
 }
+
+#[cfg(all(test, windows))]
+mod store_tests;
 
 #[cfg(test)]
 mod tests {

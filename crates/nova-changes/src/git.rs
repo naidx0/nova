@@ -65,6 +65,15 @@ pub struct Program {
     /// What comes before the arguments of each call.
     pub first: Vec<String>,
     runs: Runs,
+    /// Git itself, see [`own`].
+    #[cfg(windows)]
+    own: Option<PathBuf>,
+    /// It reads no file of the folder, so git starts no filter for it.
+    #[cfg(windows)]
+    reads_none: bool,
+    /// Whose settings name the filters, where `runs` does not say it.
+    #[cfg(windows)]
+    set: Option<Arc<Folder>>,
     /// A line for `cmd`, which reads it as it stands: the usual quotes around an argument are none for it.
     #[cfg(windows)]
     line: Option<String>,
@@ -76,17 +85,85 @@ pub struct Said {
     pub err: String,
 }
 
+/// A console that nobody sees, which is one more program. Whoever starts others needs it: without one Windows opens a window for
+/// each of those.
+#[cfg(windows)]
+const HIDDEN_CONSOLE: u32 = 0x0800_0000;
+/// None at all. Git then gives none to what it starts, and the shell that it starts makes one for itself when it has to. So this
+/// is for a git that starts nothing without the shell.
+#[cfg(windows)]
+const NO_CONSOLE: u32 = 0x0000_0008;
+
+/// Where Git for Windows has git itself: in the first of these since it is built another way, in the second on a computer with an
+/// ARM processor, and for years in the third.
+#[cfg(windows)]
+const ITSELF: [&str; 3] = ["ucrt64", "clangarm64", "mingw64"];
+
+/// What one finds of Git for Windows, in `cmd` or `bin`, is a small program that only starts git itself. Nothing: it is another
+/// program, or a git that somebody else put together, and nobody knows what that one starts.
+#[cfg(windows)]
+fn own(path: &Path) -> Option<PathBuf> {
+    let is = |folder: &Path, name: &str| folder.file_name().is_some_and(|it| it.eq_ignore_ascii_case(name));
+    let path = &behind(path).unwrap_or_else(|| path.to_owned());
+    let (folder, name) = (path.parent()?, path.file_name()?);
+    let top = folder.parent().filter(|_| name == "git.exe" && (is(folder, "cmd") || is(folder, "bin")))?;
+    if is(folder, "bin") && ITSELF.iter().any(|it| is(top, it)) {
+        return Some(path.to_owned());
+    }
+    ITSELF.iter().map(|it| top.join(it).join("bin").join(name)).find(|it| it.is_file())
+}
+
+/// Scoop puts one more small program before all that it brings. A file beside it says where the one lies that it starts, and sometimes
+/// with what words: then it is not the same without it.
+#[cfg(windows)]
+fn behind(path: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(path.with_extension("shim")).ok()?;
+    let mut lines = text.lines().filter_map(|it| it.split_once('=')).map(|(name, it)| (name.trim(), it.trim()));
+    let to = PathBuf::from(lines.next().filter(|it| it.0 == "path")?.1.trim_matches('"'));
+    (to.is_absolute() && lines.all(|it| it.1.is_empty())).then_some(to)
+}
+
+/// What that small program says to git, for all that git starts: in which folders it finds its programs before all others, `git-lfs`
+/// and the shell among them, and for which kind of system those are. Git itself says it only since some years.
+#[cfg(windows)]
+fn says(own: &Path) -> Option<(Vec<PathBuf>, OsString)> {
+    let (bin, kind) = (own.parent()?, own.parent()?.parent()?);
+    let all = vec![bin.into(), kind.parent()?.join("usr").join("bin"), settings::home().join("bin")];
+    Some((all, kind.file_name()?.to_ascii_uppercase()))
+}
+
 impl Program {
     pub fn new(path: PathBuf, folder: &Path) -> Self {
         Self {
+            #[cfg(windows)]
+            own: own(&path),
             path,
             folder: folder.into(),
             env: vec![],
             first: vec![],
             runs: Runs::Theirs(None),
             #[cfg(windows)]
+            reads_none: false,
+            #[cfg(windows)]
+            set: None,
+            #[cfg(windows)]
             line: None,
         }
+    }
+
+    /// It asks git only for what reads no file of the folder.
+    pub fn reads_none(self) -> Self {
+        #[cfg(windows)]
+        return Self { reads_none: true, ..self };
+        #[cfg(not(windows))]
+        self
+    }
+
+    /// The same filters may run as for `of`, which knows them.
+    #[cfg(windows)]
+    pub fn filters_as(self, of: &Self) -> Self {
+        let Runs::Theirs(set) = &of.runs else { return self };
+        Self { set: set.clone(), ..self }
     }
 
     pub fn with(mut self, name: &'static str, value: impl Into<OsString>) -> Self {
@@ -96,7 +173,7 @@ impl Program {
 
     /// Nothing that the settings of this folder name runs from now on.
     pub fn closes(self, dir: &Path, common: PathBuf) -> Self {
-        let bare = Self { runs: Runs::All, env: vec![], ..self.clone() };
+        let bare = Self { runs: Runs::All, env: vec![], ..self.clone() }.reads_none();
         Self { runs: Runs::Theirs(Some(Arc::new(Folder::new(bare, dir, common)))), ..self }
     }
 
@@ -139,35 +216,60 @@ impl Program {
                 "Git keeps what it knows of this folder on another computer, and Nova does not go there.",
             );
         }
-        let mut command = Command::new(&self.path);
-        #[cfg(windows)]
-        std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+        let known = match &self.runs {
+            Runs::Theirs(it) | Runs::Pressed(it) => it.as_ref().map(|it| it.now()).transpose()?,
+            Runs::All => None,
+        };
+        #[cfg(unix)]
+        let (mut command, path) = (Command::new(&self.path), folders());
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        #[cfg(windows)]
+        let (mut command, path) = self.starts(known.as_deref());
         command.args(&self.first).args(args).current_dir(&self.folder);
         #[cfg(windows)]
         self.line.iter().for_each(|line| _ = std::os::windows::process::CommandExt::raw_arg(&mut command, line));
         NOT_OURS.iter().for_each(|name| _ = command.env_remove(name));
-        if let Ok(path) = env::join_paths(folders()) {
+        if let Ok(path) = env::join_paths(path) {
             command.env("PATH", path);
         }
         // Nobody sits in front of it.
         command.env("GIT_TERMINAL_PROMPT", "0").env("GH_PROMPT_DISABLED", "1").env("GIT_OPTIONAL_LOCKS", "0");
         match &self.runs {
             // A piece that is missing stays so: git would fetch it by itself, with a program that the folder names.
-            Runs::Theirs(folder) => {
-                let known = folder.as_ref().map(|it| it.now()).transpose()?;
+            Runs::Theirs(_) => {
                 command.env("GIT_ALLOW_PROTOCOL", "none").env(SETTINGS, settings::given(known.as_deref(), false));
             }
-            Runs::Pressed(folder) => {
-                let known = folder.as_ref().map(|it| it.now()).transpose()?;
-                command.env(SETTINGS, settings::given(known.as_deref(), true));
-            }
+            Runs::Pressed(_) => _ = command.env(SETTINGS, settings::given(known.as_deref(), true)),
             Runs::All => {}
         }
         command.envs(self.env.iter().map(|(name, value)| (name, value)));
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         Ok(command)
+    }
+
+    /// The program, and the folders in which what it starts is found.
+    #[cfg(windows)]
+    fn starts(&self, known: Option<&settings::Known>) -> (Command, Vec<PathBuf>) {
+        use std::os::windows::process::CommandExt;
+        let mut path = folders();
+        // What the person pressed for goes the way that a terminal goes, for its hooks and its questions.
+        let Some(own) = self.own.as_ref().filter(|_| !matches!(self.runs, Runs::Pressed(_))) else {
+            let mut it = Command::new(&self.path);
+            it.creation_flags(HIDDEN_CONSOLE);
+            return (it, path);
+        };
+        let by_shell = known.map(|it| it.by_shell).or_else(|| Some(self.set.as_ref()?.known()?.by_shell));
+        let mut it = Command::new(own);
+        it.creation_flags(if self.reads_none || by_shell == Some(true) { NO_CONSOLE } else { HIDDEN_CONSOLE });
+        if let Some((first, kind)) = says(own).filter(|_| *own != self.path) {
+            path.splice(..0, first);
+            it.env("MSYSTEM", kind);
+            if env::var_os("PLINK_PROTOCOL").is_none() {
+                it.env("PLINK_PROTOCOL", "ssh");
+            }
+        }
+        (it, path)
     }
 
     /// Runs to the end, or is ended with all it started when it takes longer than `limit`.
@@ -462,6 +564,28 @@ fn an_answer_is_whole_when_git_is_over_though_another_program_holds_its_pipe() {
     let there = Command::new("/bin/kill").args(["-9", &holds]).status().unwrap();
     assert!(there.success(), "it still ran when the answer was there");
     assert_eq!((said.status.success(), said.out.len()), (true, 3_000_000));
+}
+
+/// Scoop puts one more small program before it. The one here is none at all, so nothing but git itself can answer.
+#[cfg(windows)]
+#[test]
+fn a_git_that_scoop_brought_is_started_without_its_small_programs() {
+    let folder = tempfile::tempdir().unwrap();
+    let (real, small) = (find("git").unwrap(), folder.path().join("git.exe"));
+    std::fs::write(&small, "").unwrap();
+    let answers = |words: String| {
+        std::fs::write(small.with_extension("shim"), words).unwrap();
+        let said = Program::new(small.clone(), folder.path()).say(&["--version"], b"", Duration::from_secs(20));
+        said.is_ok_and(|it| it.out.starts_with(b"git version"))
+    };
+    assert!(answers(format!("path = \"{}\"\r\n", real.display())));
+    assert!(answers(format!("path = {}", real.display())), "the first ones wrote no quotes");
+    // Who has more to say to git there wants it said each time.
+    assert!(!answers(format!("path = \"{}\"\r\nargs = -c core.pager=cat\r\n", real.display())));
+    assert!(!answers("path = \"C:\\not there\\cmd\\git.exe\"".into()));
+    // It would be looked for where this program happens to stand.
+    std::fs::write(small.with_extension("shim"), "path = cmd\\git.exe").unwrap();
+    assert_eq!(behind(&small), None);
 }
 
 /// One that is left alone, one that is dropped, and one that cannot open what it is asked for.

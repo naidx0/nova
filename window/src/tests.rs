@@ -143,6 +143,7 @@ fn renders() -> (stencil_ui::gfx::Gpu, stencil_ui::gfx::Renderer) {
     let gpu = gpu();
     let mut renderer = stencil_ui::gfx::Renderer::new(&gpu);
     renderer.set_gpu_timing(&gpu, true);
+    renderer.set_options(&gpu, &stencil_window::GpuPolicy::render_options(&mut crate::lost::Lost::default()));
     (gpu, renderer)
 }
 
@@ -239,6 +240,11 @@ impl Screen {
         let card = if drawn { self.draw() } else { 0.0 };
         let draws = from.elapsed().as_secs_f64() * 1000.0;
         Moment { drawn, laid: took.laid_out, works, draws, lays: took.style_ms + took.layout_ms, card }
+    }
+
+    /// What `moment_of` draws with, and what that holds.
+    pub fn card(&mut self) -> &mut stencil_ui::gfx::Renderer {
+        &mut self.draws.get_or_insert_with(renders).1
     }
 
     /// As a window draws it, until the graphics card is ready with it: nothing is read back, which took longer than drawing in
@@ -1142,6 +1148,15 @@ impl Screen {
         drawn(&mut self.window.ui, gpu, renderer)
     }
 
+    /// The same picture again, drawn with the large programs that only a graphics card gets.
+    pub fn image_of_a_card(&mut self) -> stencil_ui::gfx::Image {
+        let (gpu, renderer) = self.draws.get_or_insert_with(renders);
+        renderer.draws_whole(gpu, true);
+        let image = drawn(&mut self.window.ui, gpu, renderer);
+        renderer.draws_whole(gpu, false);
+        image
+    }
+
     /// The first sign of this line, where it lies on the screen. It stands on the ground of the line, and in no box of its own.
     pub fn bare_sign(&mut self, line: NodeId) -> [f32; 4] {
         let says = self.window.ui.text_content(line);
@@ -1595,6 +1610,45 @@ fn no_sheet_writes_a_size_of_its_own() {
     let own: Vec<_> =
         all.iter().flat_map(|(name, sheet)| own_letters(sheet).into_iter().map(move |it| (name, it))).collect();
     assert!(own.is_empty(), "{own:?}");
+}
+
+/// The weights of a sheet that are none of those in `tokens.css`.
+fn own_weights(sheet: &str) -> Vec<&str> {
+    let said = sheet.split(['{', '}', ';']).map(str::trim).filter_map(|it| it.split_once(':'));
+    let own = said.filter(|(what, _)| *what == "font-weight").map(|(_, is)| is.trim());
+    own.filter(|is| !["inherit", "var(--calm-weight)", "var(--inked)", "var(--found)"].contains(is)).collect()
+}
+
+/// Thick letters everywhere are found nowhere ("look very thick"): all is calm, and one weight says what comes first.
+#[test]
+fn there_are_two_weights_and_no_sheet_writes_one_of_its_own() {
+    assert_eq!(
+        own_weights(".a { font-weight: 500; } .b { font-weight: var(--found) } .c { font-weight: 600 }").len(),
+        2
+    );
+    let all: Vec<_> = files("css").into_iter().filter(|it| it.0 != "tokens.css").collect();
+    let own: Vec<_> =
+        all.iter().flat_map(|(name, sheet)| own_weights(sheet).into_iter().map(move |it| (name, it))).collect();
+    assert!(own.is_empty(), "{own:?}");
+    let tokens = include_str!("tokens.css");
+    for is in ["--calm-weight: 400;", "--inked: 430;", "--found: 500;"] {
+        assert!(tokens.contains(is), "{is}");
+    }
+    let types: Vec<_> = tokens.split(';').filter(|it| it.contains("px/")).collect();
+    let strong = |it: &&&str| !it.contains(": 400 ");
+    let name = |it: &&str| it.rsplit_once("--").unwrap().1.to_owned();
+    // A line that was not read and how it stands, a question, and a count on its badge.
+    let found: Vec<_> = types.iter().filter(strong).map(name).collect();
+    assert_eq!(
+        found,
+        [
+            "row-name: 500 14.5px/18px 'Geist'",
+            "row-state: 500 13.5px/17px 'Geist'",
+            "asked: 500 14.5px/22px 'Geist'",
+            "count: 500 11.5px/14px 'Geist'",
+            "asked-wide: 500 15px/24px 'Geist'"
+        ]
+    );
 }
 
 /// Rules that change the room behind the words of a line that fades, and not where it fades. Its last letters would be half
@@ -3446,6 +3500,7 @@ fn a_session_says_as_much_as_one_wants() {
     s.works_in(&folder.path().file_name().unwrap().to_string_lossy());
     s.say("say In a project");
     s.until("its answer", |s| s.says(".answer").contains("In a project"));
+    s.until("it rests", |s| s.window.nova.desk.running().is_empty());
     let looks = |s: &mut Screen, says: &str| {
         let line = s.all(".session").into_iter().find(|it| s.window.ui.text_content(*it).contains(says)).unwrap();
         let high = s.window.ui.rect(line).raw().h;
@@ -3849,6 +3904,9 @@ fn a_session_is_called_a_session_wherever_a_person_reads_it() {
             } else if path.ends_with("nova-desk/src/command.rs") {
                 // What the programs of others are given is read there, and nothing of it is said.
                 &["--test-threads", "--threads", "cargo +nightly test -p till adds -- --nocapture --test-threads=1"][..]
+            } else if path.ends_with("nova-host/src/tools/meant.rs") {
+                // What the person typed is read there, also with the old word, and nothing of it is said.
+                &["thread", "threads", "ASK THE ARCHITECTURE THREAD OF Q3!"][..]
             } else if path.ends_with("nova-road/src/picture.rs") {
                 // The name of a part of the page on the phone, between its two programs.
                 &["threads"][..]

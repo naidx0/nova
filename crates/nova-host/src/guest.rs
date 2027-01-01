@@ -257,7 +257,7 @@ impl Guest {
                     (t.background, t.works, t.branch, t.copy, t.account) = (None, None, None, None, None);
                     (t.only, t.plan_off) = (None, None);
                     // Which other session of the owner it took over from, and how far its work is.
-                    t.relay = nova_model::Relay::default();
+                    (t.relay, t.elsewhere) = (nova_model::Relay::default(), None);
                     // On which computer it ran, in which folder and as whom before.
                     (t.ran, t.cloud, t.follows) = (vec![], false, None);
                     // How full it is.
@@ -349,6 +349,7 @@ impl Guest {
                 // What a command printed can hold anything. That it ran is enough, and its key stays with the owner.
                 Body::Call(call) => {
                     if call.tool == nova_model::Tool::Run {
+                        call.knows_its_tests();
                         call.target = nova_model::shown_command(&call.target);
                         // Why it failed can say it once more.
                         call.result = nova_model::shown_line(&call.result);
@@ -369,6 +370,8 @@ impl Guest {
                     it.read = None;
                     // They come from what a command printed, with the command.
                     it.numbers.clear();
+                    // It names the files of steps from before they came. Each step says for itself what it did.
+                    it.plan = None;
                 }
                 Body::Words { text, done: true } => crate::sources::bare(text),
                 Body::Did(_) | Body::Unknown(_) => {
@@ -498,6 +501,12 @@ mod tests {
             }],
             on: Some(Box::new(another())),
             cloud: true,
+            elsewhere: Some(Box::new(nova_model::Elsewhere {
+                host: another().host,
+                nick: None,
+                thing: ThingId::new(),
+                way: nova_model::Leaving::Went,
+            })),
             plan_off: Some(uuid::Uuid::new_v4()),
             task: 7,
             follows: Some("The early secret".into()),
@@ -519,8 +528,9 @@ mod tests {
             id: _, rev: _, workspace: _, kind, name, asked, line, mark, limit, settled: _, made, touched, from, inside,
             on, call, without, role, steps, behind, extra, wanted, shut, person, with, group, rights, forbidden, asks_may,
             pinned, waits, lacks, part, did, again, routine, times, fill, answers, account, at_it, spoke, background, allowed,
-            works, branch, copy, goal, lasting, nick, face, tidy, tidied, by_itself, panels, board, unnamed, renews, browser,
-            differs, before, only, waiting, relay, settled_at, caller, commands, ran, cloud, follows, batch, plan_off, moment,
+            works, branch, copy, goal, lasting, nick, face, tidy, tidied, by_itself, panels, board, unnamed, stays, renews,
+            browser, differs, before, only, waiting, relay, settled_at, caller, commands, ran, cloud, follows, batch, plan_off, moment,
+            elsewhere,
             task,
         } = got;
         assert_eq!((kind, &*name, asked, &*line), (Kind::Thread { pick: None }, "Room", None, ""));
@@ -534,12 +544,12 @@ mod tests {
         assert_eq!((background, works, branch, copy, goal, only), (None, None, None, None, None, None));
         assert_eq!(commands, ["a command"], "that it waits is no secret, and for what is one");
         assert_eq!((cloud, follows, lacks), (false, None, None));
-        assert_eq!(on, None, "which computers the owner has is theirs");
+        assert_eq!((on, elsewhere), (None, None), "which computers the owner has is theirs");
         assert_eq!((lasting, nick, face, tidy, panels, board), (vec![], None, None, None, None, None));
         assert_eq!((differs, before), (vec![], Vec::<String>::new()));
         assert!(browser == Default::default() && waiting.is_empty() && relay.is_empty());
         assert!(![inside, without, behind, extra, wanted, shut, person, asks_may].contains(&true));
-        assert!(![pinned, waits, allowed, tidied, by_itself, unnamed, renews].contains(&true));
+        assert!(![pinned, waits, allowed, tidied, by_itself, unnamed, stays, renews].contains(&true));
 
         // It goes on since before they came: that it does is so now, since when is not theirs.
         let mut runs = Thing { mark: Mark::Working { work: Work::Think }, ..was.clone() };
@@ -598,6 +608,9 @@ mod tests {
             sites: vec![],
             goes_on: None,
             steered: None,
+            pays: false,
+            gave_up: None,
+            plan: None,
             offers: None,
             read: Some(nova_model::sources::Read::default().into()),
         };
@@ -646,6 +659,30 @@ mod tests {
         let (_, items) = guest(thing, 1).items(vec![item]);
         let words = serde_json::to_string(&items).unwrap();
         assert!(!words.contains("secret") && !words.contains("Private"), "{words}");
+    }
+
+    /// A whole plan is told under its last step, with the files of all of them. Who came in between sees only what was done since:
+    /// each step says that for itself.
+    #[test]
+    fn no_item_tells_a_guest_what_a_plan_did_before_they_came() {
+        use nova_model::{Ended, RunId, Through, Wrote};
+        let thing = ThingId::new();
+        let wrote = |path: &str| Wrote { path: path.into(), added: 1, removed: 0, new: true };
+        let plan = Through {
+            from: 1,
+            turns: [RunId::new(); 2],
+            steps: 2,
+            helpers: 0,
+            took: 1,
+            files: vec![wrote("before.ts"), wrote("since.ts")],
+            unsure: 0,
+        };
+        let ended = Ended { wrote: vec![wrote("since.ts")], plan: Some(plan.into()), ..Ended::default() };
+        let item =
+            Item { id: ItemId::new(), thing, n: 9, rev: 1, at: 0, run: None, stands: None, body: Body::Ended(ended) };
+        let (_, items) = guest(thing, 5).items(vec![item]);
+        let words = serde_json::to_string(&items).unwrap();
+        assert!(words.contains("since.ts") && !words.contains("before.ts"), "{words}");
     }
 
     #[test]
@@ -755,6 +792,23 @@ mod tests {
             assert!(
                 matches!(&items[0].body, Body::Call(call) if call.target == "build" && call.inked.is_empty() && (&*call.result, &*call.out, &*call.at, call.helper) == ("", "", "", None))
             );
+        }
+    }
+
+    /// They get the first line of a command. Its tests can stand in another one, and what failed is red for them too.
+    #[test]
+    fn a_guest_sees_that_tests_failed_which_stand_in_another_line_of_their_command() {
+        use nova_model::{Call, CallState, Tool};
+        let thing = ThingId::new();
+        for (typed, says) in [("cd shop\nnpm test 2>&1 | tail -5", "2 failed"), ("cd shop\ntail -5 old.log", "")] {
+            let (target, result) = (typed.into(), "2 failed".into());
+            let call = Call { tool: Tool::Run, target, result, state: CallState::Done, ..Call::default() };
+            let (id, body) = (ItemId::new(), Body::Call(call));
+            let item = Item { id, thing, n: 2, rev: 1, at: 0, run: None, stands: None, body };
+            let (_, items) = guest(thing, 1).items(vec![item]);
+            let Body::Call(call) = &items[0].body else { panic!("{items:?}") };
+            assert!(!call.target.contains("old.log") && !call.target.contains("npm"), "{}", call.target);
+            assert_eq!(call.own_result(), says, "{typed}");
         }
     }
 

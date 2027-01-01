@@ -1,0 +1,5 @@
+# Nova: it holds the threads that would help it, so its caller compiles alone. Beside others that compile as well a Windows
+# without a graphics card needed more than five minutes for that, by itself less than one and a half.
+[[profile.default.overrides]]
+filter = 'test(d3d11_warm_finishes_while_every_interactive_thread_is_blocked)'
+threads-required = "num-cpus"

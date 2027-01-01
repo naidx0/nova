@@ -126,7 +126,7 @@ fn in_sight(nova: &Nova) -> Vec<ThingId> {
 fn shown(nova: &Nova) -> Vec<ThingId> {
     let new = |view: View| if let View::New(new) = view { Some(new) } else { None };
     let all = nova.desk.tab().into_iter().flat_map(|tab| tab.panes()).filter_map(|it| new(it.view));
-    let shown = |new: &ThingId| !pages::begins(nova, *new) && super::ways(nova, *new).is_empty();
+    let shown = |new: &ThingId| !pages::begins(nova, *new) && !super::has_ways(nova, *new);
     all.filter(shown).collect()
 }
 
@@ -283,9 +283,9 @@ fn rows(nova: &Nova, new: ThingId) -> Vec<Row> {
         Some(it) => held(nova, it),
         None => stands(live(nova)),
     };
-    // In the half of a split it stands among the open tabs already.
-    let offered = nova.desk.offered(new);
-    let there = |id: &ThingId| offered.iter().any(|it| it.main == View::Thing(*id));
+    // In the half of a split it stands among the open tabs already, or right beside.
+    let (offered, beside) = (nova.desk.offered(new), nova.desk.beside_half(new));
+    let there = |id: &ThingId| beside.contains(id) || offered.iter().any(|it| it.main == View::Thing(*id));
     all.retain(|it| !matches!(&it.is, One::Session(id) if there(id)));
     all
 }

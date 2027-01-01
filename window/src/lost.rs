@@ -47,9 +47,14 @@ impl GpuPolicy for Lost {
     }
 
     fn render_options(&mut self) -> RenderOptions {
-        RenderOptions { max_fps: self.most, ..RenderOptions::default() }
+        RenderOptions { max_fps: self.most, fragment_retain_age: KEPT, ..RenderOptions::default() }
     }
 }
+
+/// So long the card keeps what is not drawn any more, as it does with its free room. The kit says half a minute, for the panes of a
+/// tab that one comes back to. Here they go with their tab, and what stayed were the tab and the row of each session that had
+/// worked: a light makes a layer of what it goes over.
+const KEPT: Duration = Duration::from_secs(5);
 
 thread_local! {
     static CARD: RefCell<Card> = RefCell::new(Card::new(cfg!(windows), BEFORE.load(Relaxed), BY_HAND.load(Relaxed)));
