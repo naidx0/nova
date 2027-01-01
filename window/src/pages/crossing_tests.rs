@@ -378,6 +378,92 @@ fn what_a_computer_has_stays_in_sight_while_its_line_is_made_anew() {
     assert_eq!(says(&b), [""; 0], "it is away");
 }
 
+/// The person goes away from Connections and comes back, and that computer has so many now.
+fn comes_back(s: &mut Screen, many: u32) {
+    s.leaves();
+    let before = said(s).len();
+    s.press("#connections");
+    s.run(400.0);
+    let asked = said(s).into_iter().skip(before).find(|it| matches!(it.1, AskPasswords::Count { .. }));
+    let (no, _) = asked.expect("it asks how many there are");
+    s.window.nova.hear(HERE, vec![Down::Got { id: no, got: Ok(Got::Passwords(GotPasswords::Count(many))) }]);
+    s.run(300.0);
+}
+
+/// What came is no news at the next visit. Only what that computer has more since then is offered. Whoever looks for it in
+/// "Set up this computer" finds it there with its tick, and can bring them once more.
+#[test]
+fn what_came_is_offered_again_only_once_there_is_more() {
+    let (mut a, mut b) = two();
+    asks(&mut a, &mut b);
+    a.press("#yes");
+    both(&mut a, &mut b, "they came", |_, b| !b.all("#set-over-0 .set-tick").is_empty());
+    let mut b = alone(b);
+    b.key(stencil_ui::Key::Escape, Default::default());
+    b.run(300.0);
+
+    comes_back(&mut b, 4);
+    assert!(b.all("#over-0").is_empty() && !b.says(".shop").contains("From Desk"), "{}", b.says(".shop"));
+    comes_back(&mut b, 6);
+    assert!(b.says(".shop-over").contains("From Desk: 2 new passwords"), "{}", b.says(".shop"));
+    assert_eq!(b.says("#over-0"), "Bring over");
+    // Some are gone there. One that is kept after that is new all the same.
+    comes_back(&mut b, 3);
+    assert!(b.all("#over-0").is_empty(), "{}", b.says(".shop"));
+    comes_back(&mut b, 4);
+    assert!(b.says(".shop-over").contains("From Desk: 1 new password"), "{}", b.says(".shop"));
+
+    comes_back(&mut b, 3);
+    b.adds("#setup-here");
+    b.run(300.0);
+    assert_eq!(b.all("#set-over-0 .set-tick").len(), 1, "{}", b.says(LINE));
+    let before = brings(&b);
+    b.press(LINE);
+    b.run(300.0);
+    assert_eq!(brings(&b), before + 1, "a press there asks for them once more");
+}
+
+/// One more was kept at the Desk after they came. It comes with the same presses, and then there is nothing to offer, in this
+/// window, in the other one and after a new start.
+#[test]
+fn that_they_came_is_known_in_every_window_and_what_is_new_comes_with_the_same_presses() {
+    const NEW: (&str, &str, &str) = ("https://cake.example", "ada", "made-up-5");
+    let (mut a, mut b) = two();
+    let mut other = b.second();
+    crate::over::larges::there_are(&[&b.window.nova, &other.window.nova]);
+    asks(&mut a, &mut b);
+    a.press("#yes");
+    both(&mut a, &mut b, "they came", |a, b| {
+        !b.all("#set-over-0 .set-tick").is_empty() && a.all("#yes-picks").is_empty()
+    });
+    b.key(stencil_ui::Key::Escape, Default::default());
+    b.leaves();
+    saves(&mut a, &[NEW]);
+    b.press("#connections");
+    both(&mut a, &mut b, "the new one", |_, b| b.says(".shop-over").contains("From Desk: 1 new password"));
+    b.run(300.0);
+    b.press("#over-0");
+    both(&mut a, &mut b, "the question", |a, _| !a.all("#yes-picks").is_empty());
+    a.run(400.0);
+    a.press("#yes");
+    both(&mut a, &mut b, "it came", |_, b| b.all("#over-0").is_empty());
+    assert!(b.says(".shop-over").contains("From Desk: 1 password"), "{}", b.says(".shop"));
+    assert_eq!(has(&mut b, NEW.0, NEW.1).as_deref(), Some(NEW.2));
+
+    fn offers_nothing(a: &mut Screen, s: &mut Screen, which: &str) {
+        s.press("#connections");
+        let knows = |s: &Screen| crossing::lines(&s.window.nova).iter().any(|it| it.knows);
+        both(a, s, which, |_, s| knows(s));
+        s.run(300.0);
+        assert!(s.all("#over-0").is_empty(), "{which}: {}", s.says(".shop"));
+    }
+    offers_nothing(&mut a, &mut other, "the other window");
+    drop(other);
+    let mut b = b.again();
+    b.until("the Desk again", |s| s.window.nova.roads().len() == 2);
+    offers_nothing(&mut a, &mut b, "after a new start");
+}
+
 /// The engine did not say yet that it took them, and the next computer asks. Each has its own end.
 #[test]
 fn what_went_comes_to_its_end_while_the_next_one_asks() {
