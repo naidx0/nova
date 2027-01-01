@@ -436,3 +436,101 @@ fn a_filter_of_the_person_opens_no_window() {
         }
     }
 }
+
+/// What it takes until git has new files in its store, by how they get to the disk. By hand:
+/// `Look: windows:engine:test(what_new_files_cost)` keeps it as `files.md`.
+#[test]
+#[ignore = "numbers, by hand"]
+fn what_new_files_cost() {
+    use std::{fmt::Write as _, io::Write as _, process::Command, process::Stdio, time::Instant};
+    const WAYS: [(&str, &[&str]); 5] = [
+        ("as git has it", &[]),
+        ("no flush", &["-c", "core.fsync=none"]),
+        ("each is flushed", &["-c", "core.fsync=all"]),
+        ("one flush for all", &["-c", "core.fsync=all", "-c", "core.fsyncMethod=batch"]),
+        ("one pack", &["-c", "core.bigFileThreshold=1", "-c", "pack.compression=1"]),
+    ];
+    world::alone();
+    let (room, git) = (tempfile::tempdir().unwrap(), find("git").unwrap());
+    let work = room.path().join("work");
+    for n in 0..300 {
+        starts::write(
+            &work,
+            &format!("{}/{n}.txt", n % 20),
+            &format!("line {n} of what somebody wrote\r\n").repeat(40),
+        );
+    }
+    let own = room.path().join("own");
+    run(room.path(), &["init", "-q", "--bare", "own"]);
+    let adds = |way: &[&str], ends: &str, many: usize, calls: Option<&Path>| {
+        for it in fs::read_dir(own.join("objects")).unwrap().map(|it| it.unwrap().path()) {
+            // Git writes them so that nobody changes them, and Windows then lets nobody take them away.
+            fn free(at: &Path) {
+                let mut may = fs::metadata(at).unwrap().permissions();
+                #[expect(clippy::permissions_set_readonly_false, reason = "a file of this test")]
+                may.set_readonly(false);
+                fs::set_permissions(at, may).unwrap();
+                if at.is_dir() {
+                    fs::read_dir(at).unwrap().for_each(|it| free(&it.unwrap().path()));
+                }
+            }
+            free(&it);
+            fs::remove_dir_all(it).unwrap();
+        }
+        _ = fs::remove_file(own.join("index"));
+        let all: String = (0..many).map(|n| format!("{}/{n}.txt\0", n % 20)).collect();
+        let mut command = Command::new(&git);
+        command.current_dir(&work).env("GIT_DIR", &own).env("GIT_WORK_TREE", &work).args(way);
+        command.args(["-c", "core.looseCompression=1", "-c", &format!("core.autocrlf={ends}")]);
+        command.args(["update-index", "-z", "--add", "--remove", "--replace", "--stdin"]).stdin(Stdio::piped());
+        calls.map(|it| command.env("GIT_TRACE2_EVENT", it));
+        let began = Instant::now();
+        let mut it = command.spawn().unwrap();
+        it.stdin.take().unwrap().write_all(all.as_bytes()).unwrap();
+        assert!(it.wait().unwrap().success());
+        began.elapsed().as_secs_f64() * 1e3
+    };
+    let mut out = format!("{} {}\n{}", std::env::consts::OS, std::env::consts::ARCH, run(room.path(), &["--version"]));
+    writeln!(out, "\n| files | `core.autocrlf` | {} |", WAYS.map(|it| it.0).join(" | ")).unwrap();
+    writeln!(out, "|---:|---|{}", "---:|".repeat(WAYS.len())).unwrap();
+    for ends in ["false", "true"] {
+        for many in [1, 5, 20, 40, 300] {
+            let mut took = WAYS.map(|_| vec![]);
+            for round in 0..if many > 100 { 7 } else { 15 } {
+                for n in 0..WAYS.len() {
+                    let n = (n + round) % WAYS.len();
+                    took[n].push(adds(WAYS[n].1, ends, many, None));
+                }
+            }
+            let cells: Vec<String> = (0..WAYS.len())
+                .map(|n| {
+                    // How often it waited for the disk itself, and how many files it made.
+                    let calls = room.path().join("calls");
+                    _ = fs::remove_file(&calls);
+                    adds(WAYS[n].1, ends, many, Some(&calls));
+                    let said = fs::read_to_string(&calls).unwrap_or_default();
+                    let flushes = said.lines().filter(|it| it.contains("hardware-flush")).filter_map(|it| {
+                        let it: serde_json::Value = serde_json::from_str(it).ok()?;
+                        // Another name for it since 2.40.
+                        let n = it.get("count").or_else(|| it.get("value"))?;
+                        n.as_u64().or_else(|| n.as_str()?.parse().ok())
+                    });
+                    fn files(at: &Path) -> usize {
+                        let all = fs::read_dir(at).unwrap().map(|it| it.unwrap().path());
+                        all.map(|it| if it.is_dir() { files(&it) } else { 1 }).sum()
+                    }
+                    let (flushes, files) = (flushes.sum::<u64>(), files(&own.join("objects")));
+                    took[n].sort_by(f64::total_cmp);
+                    format!("{:.0} ({flushes}, {files})", took[n][took[n].len() / 2])
+                })
+                .collect();
+            writeln!(out, "| {many} | {ends} | {} |", cells.join(" | ")).unwrap();
+        }
+    }
+    out += "\nMilliseconds, and in brackets how often it waited for the disk itself and how many files it made.\n";
+    println!("{out}");
+    if let Some(folder) = std::env::var_os("NOVA_PICTURES") {
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(Path::new(&folder).join("files.md"), out).unwrap();
+    }
+}
