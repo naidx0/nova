@@ -821,6 +821,81 @@ mod tests {
         assert!(middle < 0.21 && most < 0.26, "a piece waits {middle:.3} s, and one of five longer than {most:.3} s");
     }
 
+    /// The most that came within 0.18 s. So long a word fades in, so this is what one sees come at once.
+    fn at_once(left: &[(f64, usize)]) -> usize {
+        let by = |clock: f64| left.iter().rev().find(|it| it.0 <= clock).map_or(0, |it| it.1);
+        left.iter().map(|it| it.1 - by(it.0 - 0.18)).max().unwrap()
+    }
+
+    /// A note between two steps, as Claude Code sends them: recorded on 1 January, four of five came whole in one moment, in up
+    /// to 73 pieces of some letters, and the next step right behind them. Of a few the first letters came a second `before`.
+    /// Gives the letters that left and when the next step was heard, from the moment on when all of it was there.
+    fn note(flow: &mut Flow, thing: ThingId, letters: usize, before: f64) -> (Letters, f64) {
+        let (id, began) = ((thing, ItemId::new()), 50.0);
+        let words = "The reader takes a piece as soon as it is there and never waits for one. ".repeat(20);
+        let (mut from, mut ends, mut left, mut out) = (0, false, vec![], 0);
+        for n in 0..600 {
+            let clock = began + f64::from(n) / 60.0;
+            while from < letters && (from == 0 || clock - began >= before) {
+                let to = (from + 14).min(letters);
+                assert!(say(flow, id, from as u64, &words[from..to], clock).is_empty());
+                from = to;
+            }
+            let mut now = vec![];
+            if from == letters && !std::mem::replace(&mut ends, true) {
+                now = flow.take(HERE, vec![end(thing)], clock);
+            }
+            for down in now.into_iter().chain(flow.step(clock).into_iter().map(|it| it.1)) {
+                let Down::Grow { at, text, .. } = down else {
+                    assert_eq!(out, letters, "the next step came before the words");
+                    return (left, clock - began - before);
+                };
+                assert_eq!(at as usize, out, "nothing twice and nothing missing");
+                out += text.len();
+                left.push((clock - began - before, out));
+            }
+        }
+        panic!("it never ends");
+    }
+
+    /// Of 430 letters 390 were there within a fifth of a second: five lines at once, which one does not see being written. The
+    /// owner of 0.0.13: "fat pastes sometimes instead of smooth streaming".
+    #[test]
+    fn a_note_that_comes_whole_in_one_moment_is_written_and_not_pasted() {
+        for talked in [false, true] {
+            for (letters, before) in [(100, 0.0), (141, 0.0), (220, 0.0), (430, 0.0), (440, 1.05), (1353, 0.0)] {
+                let (mut flow, thing) = (Flow::default(), ThingId::new());
+                if talked {
+                    // An answer before it came small and often.
+                    let (id, line) = ((thing, ItemId::new()), "It comes as it is written. ");
+                    for n in 0..40 {
+                        say(&mut flow, id, n * line.len() as u64, line, 1.0 + n as f64 / 10.0);
+                        flow.step(1.0 + n as f64 / 10.0);
+                    }
+                    flow.out();
+                }
+                let (left, ended) = note(&mut flow, thing, letters, before);
+                let name = format!("{letters} letters, {before} s, talked {talked}");
+                assert!(left[0].0 + before < 0.001, "{name}: the first word is there at once");
+                // About a line, and two of what is long.
+                let (most, longest) = (at_once(&left), if letters > 500 { (180, 2.0) } else { (100, 1.15) });
+                assert!(most <= longest.0, "{name}: {most} letters at once");
+                assert!(ended < longest.1, "{name}: the next step waits for {ended:.2} s");
+                let stood = left.windows(2).filter(|w| w[0].0 >= 0.0).map(|w| w[1].0 - w[0].0).fold(0.0, f64::max);
+                assert!(stood < 0.08, "{name}: nothing for {stood:.3} s");
+            }
+        }
+    }
+
+    /// Of a model that writes 1,500 letters a second each piece is more than a line. It is being written all the same, and nobody
+    /// waits for it.
+    #[test]
+    fn who_writes_fast_all_the_time_is_not_held_back() {
+        let all = hears(|_| (150, 0.1), 16.0, false);
+        let (last, worst) = (all.1.last().unwrap().0, waits(&all, 0).into_iter().fold(0.0, f64::max));
+        assert!(worst < 0.5 && all.2 - last < 0.3, "a piece waits {worst:.2} s, the end {:.2} s", all.2 - last);
+    }
+
     /// However rarely it sends, its words do not wait longer for that.
     #[test]
     fn no_word_waits_longer_than_it_says() {
