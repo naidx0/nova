@@ -738,10 +738,11 @@ async fn what_twelve_errands_cost() {
 #[tokio::test]
 async fn a_program_that_starts_again_hears_the_same_beginning_and_what_is_new_behind_the_message() {
     let mut p = Place::new().await;
-    let (one, other) = (p.make(p.shop, "Clerk").await, p.make(p.shop, "Till").await);
-    let mut t = p.talk(other, "Hello").await;
+    // Nova: no other session is told what is remembered.
+    let one = p.w.nova.unwrap();
+    let writes = |text: &str| Act::Remember { id: MemoryId::new(), text: text.into(), folder: None, at: None };
     for words in ["We never charge twice", "The mill delivers on Tuesdays"] {
-        p.one(&mut t, "remember", json!({"words": words})).await;
+        p.w.ok(writes(words)).await;
     }
     let first = p.talk(one, "Hello").await;
     let (about, list) = (first.p.about.clone(), first.list);
@@ -751,7 +752,7 @@ async fn a_program_that_starts_again_hears_the_same_beginning_and_what_is_new_be
     assert_eq!((again.p.about.as_str(), again.list), (about.as_str(), list));
     p.ends(&mut { again }, "Fine.").await;
 
-    p.one(&mut t, "remember", json!({"words": "Always round up to whole euros"})).await;
+    p.w.ok(writes("Always round up to whole euros")).await;
     p.w.say_to(one, "Go on", "a").await;
     let mut program = p.programs.next().await;
     assert_eq!(program.about, about);
