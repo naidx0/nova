@@ -1771,9 +1771,18 @@ impl Chat {
         self.stands
     }
 
+    /// Nobody sees this talk any more. Who comes back finds all that is over in its line.
+    pub fn left(&mut self) {
+        self.stands_or_stays(u64::MAX, false);
+    }
+
     /// Steps that stand only from here on. Those before it are put away, and stay so: `from` was asked for a moment ago, and
     /// a turn that nobody looked at may have ended since.
     pub fn stand(&mut self, from: u64) {
+        self.stands_or_stays(from, true);
+    }
+
+    fn stands_or_stays(&mut self, from: u64, seen: bool) {
         let away = if self.stands == u64::MAX {
             self.items.iter().rev().find(|i| is_end(i)).map_or(0, |end| end.n + 1)
         } else {
@@ -1783,8 +1792,9 @@ impl Chat {
         let was = std::mem::replace(&mut self.stands, from);
         // "What one opened by hand stays open" (99, #743), also over the turns that come.
         let ends = self.items.iter().map(|i| (i.n, is_end(i))).filter(|it| it.1 && (was..from).contains(&it.0));
-        let ends: Vec<_> = ends.map(|it| it.0).filter(|end| self.reads_turn(*end)).collect();
-        let shut: Vec<_> = self.read_turns.iter().copied().filter(|end| !self.reads_turn(*end)).collect();
+        let reads = |end: &u64| seen && self.reads_turn(*end);
+        let ends: Vec<_> = ends.map(|it| it.0).filter(reads).collect();
+        let shut: Vec<_> = self.read_turns.iter().copied().filter(|end| !reads(end)).collect();
         self.read_turns.extend(ends);
         for end in shut {
             self.read_turns.remove(&end);
