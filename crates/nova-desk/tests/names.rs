@@ -573,10 +573,16 @@ fn a_tool_that_its_agent_may_not_use_is_not_offered() {
     assert!(all.iter().any(|it| it == "Tool: Library"), "{all:?}");
     w.app.desk.hear(&road, Down::Rights(Rights::All));
     let talk = w.talk;
-    w.all[0].change(talk, |it| it.routine = Some(RoutineId::new()));
+    let id = RoutineId::new();
+    w.all[0].change(talk, |it| it.routine = Some(id));
     w.rest();
     let all = w.rows("@");
     assert_eq!(tools(&all), ["Library", "Inbox", "Plan", "Helper"], "nobody sits in the run of a routine");
+    let when = routines::When::Every { minutes: 60 };
+    let reads = routines::Routine { as_you: true, ..routines::Routine::new(id, "Read my inbox".into(), when, None, 0) };
+    w.app.desk.hear(&road, Down::Rows { rows: vec![nova_model::Row::Routine(reads)], rev: 0, anew: false });
+    let all = w.rows("@");
+    assert_eq!(tools(&all), ["Browser", "Library", "Inbox", "Plan", "Helper"], "it reads pages as the person");
 }
 
 #[test]
