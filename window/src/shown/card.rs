@@ -295,8 +295,14 @@ impl Over {
 type Asked<'a> = (nova_desk::Question<'a>, Option<usize>);
 
 fn question((asked, takes): &Asked<'_>) -> Question {
+    let name = |it: &nova_model::Choice| words::advised(&it.label).unwrap_or(&it.label).to_owned();
+    // A card knows an answer by its name. When two are called the same, the later one has its number.
+    let own = |n: usize, it: &nova_model::Choice| {
+        let twice = asked.choices[..n].iter().any(|other| name(other) == name(it));
+        if twice { format!("{} ({})", name(it), n + 1) } else { name(it) }
+    };
     let one = |(n, it): (usize, &nova_model::Choice)| One {
-        name: words::advised(&it.label).unwrap_or(&it.label).into(),
+        name: own(n, it).into(),
         note: it.note.clone(),
         guess: *takes == Some(n),
     };
