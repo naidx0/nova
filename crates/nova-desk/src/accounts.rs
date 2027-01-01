@@ -243,7 +243,7 @@ impl Desk {
     }
 
     /// What was asked before it is about the one before, and so is a check.
-    fn another_is_in(&mut self, h: usize, agent: &str) {
+    pub(crate) fn another_is_in(&mut self, h: usize, agent: &str) {
         self.asked.retain(|_, (at, asked)| *at != h || !matches!(asked, Asked::Agents));
         self.hosts[h].health.remove(&nova_model::health::Part::Agent(agent.into()));
         // All are looked at anew, and so each has its time again before nobody asks for it any more.

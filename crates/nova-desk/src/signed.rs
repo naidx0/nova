@@ -7,7 +7,7 @@
 use crate::{
     Asked, Desk, Show, Slip,
     connected::here,
-    services, words,
+    known, services, words,
     works::{self, Same},
 };
 use nova_model::{
@@ -17,6 +17,14 @@ use nova_model::{
     servers::{Login, NO_KEY, NO_PASSWORD, WANTS_KEY, Works},
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
+
+/// When a computer does what it has still to do, said of one and of several.
+const WHEN: [[&str; 2]; 4] = [
+    [" when it wakes up", " when they wake up"],
+    [" after its update", " after their update"],
+    [" after its work", " after their work"],
+    ["", ""],
+];
 
 /// What one can be signed in to.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -159,7 +167,7 @@ fn named(it: &Server) -> &str {
 }
 
 /// This computer first, and no room of somebody else.
-fn own(d: &Desk) -> Vec<usize> {
+pub fn own(d: &Desk) -> Vec<usize> {
     here(d).into_iter().chain(works::others(d)).collect()
 }
 
@@ -240,11 +248,16 @@ fn told(slip: &Slip) -> impl Iterator<Item = &SignOut> {
 }
 
 impl Desk {
-    /// The words that count, of all computers of the person, also those that are still on their way to one.
-    fn outs(&self) -> Vec<SignOut> {
+    /// Each word that a computer of the person keeps, also those that are still on their way to one.
+    fn said(&self) -> impl Iterator<Item = &SignOut> {
         let kept =
             self.hosts.iter().filter(|it| !it.room()).filter_map(|it| it.signed.as_ref()).flat_map(|it| &it.outs);
-        SignOut::last(kept.chain(self.slips.values().flat_map(told)).cloned())
+        kept.chain(self.slips.values().flat_map(told))
+    }
+
+    /// Those that count.
+    fn outs(&self) -> Vec<SignOut> {
+        SignOut::last(self.said().cloned())
     }
 
     /// What this is called on that computer, and since when somebody is in there as far as it says so.
@@ -252,13 +265,21 @@ impl Desk {
         match what {
             What::All => vec![(OutOf::All, 0)],
             What::GitHub => vec![(OutOf::Github, 0)],
-            What::Agent(_) if !self.can_sign_out(what, h) => vec![],
+            What::Agent(_) | What::Account(..) if !self.can_sign_out(what, h) => vec![],
             What::Agent(name) => {
                 let accounts = self.accounts(h, name).map(|it| it.all.iter().map(|it| &*it.id).collect());
                 let accounts: Vec<&str> = accounts.unwrap_or_else(|| vec![""]);
                 accounts.into_iter().map(|id| (OutOf::Account(account_key(name, id)), 0)).collect()
             }
-            What::Account(..) | What::Plan(..) => vec![],
+            What::Account(agent, name) => {
+                let all = self.accounts(h, agent).into_iter().flat_map(|it| &it.all).filter(|it| it.name == *name);
+                all.map(|it| (OutOf::Account(account_key(agent, &it.id)), 0)).collect()
+            }
+            What::Plan(agent, plan) => {
+                let all = self.agents_at(h).into_iter().flatten();
+                let all = all.filter(|it| it.name == *agent && known::has_signed_in(it, plan));
+                all.map(|_| (OutOf::Plan(agent.clone(), plan.clone()), 0)).collect()
+            }
             What::Server(id) => Same::new(self).on(*id, h).map(|id| (OutOf::Service(id), 0)).collect(),
             What::Site(name) => {
                 let sites = self.hosts[h].signed.iter().flat_map(|it| &it.sites);
@@ -270,24 +291,68 @@ impl Desk {
 
     /// Nobody but its maker signs out of an agent's program, and not each has a command for it.
     pub fn can_sign_out(&self, what: &What, h: usize) -> bool {
-        let What::Agent(name) = what else { return true };
+        let (What::Agent(name) | What::Account(name, _)) = what else { return true };
         self.agents_at(h).into_iter().flatten().any(|it| it.name == *name && it.can.signs_out)
     }
 
     /// The other computers on which somebody is in there as well, or which did not say that nobody is.
-    pub fn in_too(&self, _what: &What, _at: usize) -> Vec<usize> {
-        vec![]
+    pub fn in_too(&self, what: &What, at: usize) -> Vec<usize> {
+        let all = signs(self);
+        let first = if let What::Server(id) = what { Same::new(self).first(*id).map(What::Server) } else { None };
+        let line = all.lines.iter().find(|it| it.what == *first.as_ref().unwrap_or(what));
+        let is_in = |(n, h): &(usize, usize)| match what {
+            What::All | What::Plan(..) => true,
+            What::Account(agent, name) => {
+                let mut its = self.accounts(*h, agent).into_iter().flat_map(|it| &it.all);
+                its.any(|it| it.name == *name && it.signed_in != Some(false))
+            }
+            _ => line.is_some_and(|it| matches!(it.how[*n], How::In | How::Unknown)),
+        };
+        // In a room of somebody else it is about that one alone.
+        let theirs = !all.on.contains(&at);
+        let others = all.on.into_iter().enumerate().filter(|(_, h)| !theirs && *h != at).filter(is_in);
+        others.map(|it| it.1).filter(|h| !self.called_there(what, *h).is_empty()).collect()
+    }
+
+    /// Whether this word of that computer is about it. To an agent belong all of its accounts and plans.
+    fn is_about(&self, what: &What, h: usize, of: &OutOf) -> bool {
+        match (what, of) {
+            (What::Agent(name), OutOf::Account(key)) => of_account(key).0 == name,
+            (What::Agent(name), OutOf::Plan(agent, _)) => agent == name,
+            (What::GitHub, OutOf::Github) => true,
+            (What::Server(id), OutOf::Service(there)) => Same::new(self).on(*id, h).any(|it| it == *there),
+            (What::Site(name), OutOf::Site(site)) => name == site,
+            _ => false,
+        }
     }
 
     /// What a row says as long as another computer has still to sign out of it.
-    pub fn says_later(&self, _what: &What) -> Option<String> {
-        None
+    pub fn says_later(&self, what: &What) -> Option<String> {
+        let is_last = |it: &SignOut| !self.said().any(|one| one.on == it.on && one.of == it.of && one.after(it));
+        let waits = |h: &usize| {
+            let its = self.said().filter(|it| Some(it.on) == self.hosts[*h].id && it.waits());
+            its.filter(|it| self.is_about(what, *h, &it.of)).any(is_last)
+        };
+        let when = |h: usize| match what {
+            _ if !self.hosts[h].listed() => 0,
+            _ if self.hosts[h].signed.is_none() => 1,
+            What::Agent(name) if self.is_at_work(h, name) => 2,
+            _ => 3,
+        };
+        let waits: Vec<_> = works::others(self).filter(waits).map(|h| (when(h), self.nick(h))).collect();
+        let says = WHEN.iter().enumerate().filter_map(|(n, [one, more])| {
+            let all: Vec<_> = waits.iter().filter(|it| it.0 == n).map(|it| it.1.clone()).collect();
+            let when = if all.len() == 1 { one } else { more };
+            (!all.is_empty()).then(|| format!("of {}{when}", words::and(all)))
+        });
+        let says = says.collect::<Vec<_>>().join(", ");
+        (!says.is_empty()).then(|| format!("Signs out {says}"))
     }
 
     /// What they are asked before that. `name`: as people call it, or "everything".
     pub fn asks_sign_out(&self, name: &str, on: &[usize]) -> String {
         let places = if on.len() > 1 && own(self).iter().all(|h| on.contains(h)) {
-            "all your computers".into()
+            "all computers".into()
         } else {
             words::and(on.iter().map(|h| self.nick(*h)).collect())
         };
@@ -371,6 +436,8 @@ impl Desk {
         for agent in agents.collect::<BTreeSet<_>>() {
             self.has_gone(h, agent);
         }
+        let plans = done.iter().filter_map(|of| if let OutOf::Plan(agent, _) = of { Some(&**agent) } else { None });
+        plans.collect::<BTreeSet<_>>().into_iter().for_each(|agent| self.another_is_in(h, agent));
         if done.contains(&OutOf::Github) {
             self.hosts[h].github = None;
             self.hosts[h].health.remove(&Part::Github);
