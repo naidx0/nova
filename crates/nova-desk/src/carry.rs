@@ -321,6 +321,7 @@ struct One {
 
 /// What goes again. It is said once, when the last of it has gone.
 struct Goes {
+    road: String,
     from: String,
     gone: Vec<String>,
     /// The engine has not put these aside so far.
@@ -843,7 +844,7 @@ impl Desk {
         }
         let from = self.hosts.iter().position(|it| it.road.as_deref() == Some(road));
         let from = from.map(|at| self.nick(at)).unwrap_or_default();
-        self.carry.goes.push(Goes { from, gone, skills });
+        self.carry.goes.push(Goes { road: road.into(), from, gone, skills });
         self.says_what_went();
         self.keep_carried();
         // The next press is on its way, and has nothing to do with this one.
@@ -860,7 +861,14 @@ impl Desk {
                 it.gone.extend(done.then_some(name));
             }
         }
+        let went: Vec<_> = self.carry.goes.iter().filter(|it| it.skills.is_empty()).map(|it| it.road.clone()).collect();
         self.says_what_went();
+        // A look from before found it here still.
+        for road in went {
+            if let Some(pressed) = self.carrying(&road).map(|it| it.pressed) {
+                self.carry_from(&road, self.carry.fits.clone(), pressed);
+            }
+        }
     }
 
     fn says_what_went(&mut self) {
