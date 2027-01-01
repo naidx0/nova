@@ -1421,36 +1421,6 @@ impl Page {
         );
     }
 
-    pub fn glance(self: &Rc<Self>, wide: u32, done: Box<dyn FnOnce(Option<Vec<u8>>)>) {
-        let page = Rc::downgrade(self);
-        self.call(
-            "",
-            "Page.getLayoutMetrics",
-            &json!({}),
-            Box::new(move |is| {
-                let is = is.unwrap_or_default();
-                let n = |name: &str| is["cssVisualViewport"][name].as_f64().unwrap_or_default();
-                let Some(page) = page.upgrade().filter(|_| n("clientWidth") > 0.0) else { return done(None) };
-                let clip = json!({
-                    "x": n("pageX"), "y": n("pageY"), "width": n("clientWidth"), "height": n("clientHeight"),
-                    "scale": f64::from(wide) / n("clientWidth"),
-                });
-                page.call(
-                    "",
-                    "Page.captureScreenshot",
-                    &json!({ "format": "jpeg", "quality": 70, "clip": clip }),
-                    Box::new(move |it| {
-                        use base64::Engine;
-                        let it = it
-                            .ok()
-                            .and_then(|it| base64::engine::general_purpose::STANDARD.decode(it["data"].as_str()?).ok());
-                        done(it);
-                    }),
-                );
-            }),
-        );
-    }
-
     /// Asks Nova's corner of the page itself.
     pub fn corner(self: &Rc<Self>, ask: &str, done: impl FnOnce(Value) + 'static) {
         let (page, ask) = (Rc::downgrade(self), crate::signs::asks(ask));

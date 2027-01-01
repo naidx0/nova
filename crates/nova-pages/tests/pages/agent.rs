@@ -63,7 +63,10 @@ pub const ALL: &[(&str, fn())] = &[
     ("a_card_and_a_code_are_never_told", a_card_and_a_code_are_never_told),
     ("a_card_is_never_told_however_a_shop_builds_its_fields", a_card_is_never_told_however_a_shop_builds_its_fields),
     ("whoever_follows_sees_what_the_agent_sees", whoever_follows_sees_what_the_agent_sees),
-    ("a_page_that_goes_on_by_itself_is_seen_and_one_that_rests_is_not", a_page_that_goes_on_by_itself_is_seen_and_one_that_rests_is_not),
+    (
+        "a_page_that_goes_on_by_itself_is_seen_and_one_that_rests_is_not",
+        a_page_that_goes_on_by_itself_is_seen_and_one_that_rests_is_not,
+    ),
     ("a_picture_says_whether_one_signs_in_there", a_picture_says_whether_one_signs_in_there),
     ("a_cookie_stays_in_its_profile_also_after_a_restart", a_cookie_stays_in_its_profile_also_after_a_restart),
     ("a_new_window_can_talk_to_the_page_that_opened_it", a_new_window_can_talk_to_the_page_that_opened_it),
@@ -1118,7 +1121,9 @@ fn whoever_follows_sees_what_the_agent_sees() {
     w.pages.follow(page, true);
     let began = std::time::Instant::now();
     w.does(page, r#"for (let i = 0; i < 12; i++) type("Name", "Ada" + i); type("Password", "tiger")"#);
-    let most = began.elapsed().as_millis() / 500 + 1;
+    // They come beside its program, at most one in a quarter of a second, and the first at once.
+    w.until("a picture", || !pictures().is_empty());
+    let most = began.elapsed().as_millis() / 250 + 2;
     let all = pictures();
     assert!((1..=most as usize).contains(&all.len()), "{} in {:?}", all.len(), began.elapsed());
     assert_eq!(does()[0], "Types into Name");
@@ -1152,10 +1157,11 @@ fn whoever_follows_sees_what_the_agent_sees() {
             page,
             &format!(r#"type("Name", "{name}"); type("Password", "{pass}"); {show}; pause(0.8); hover("Name")"#),
         );
-        // A slow computer leaves pictures out between the steps, and the last one can be from when the pointer still lay on
-        // the button. The first step of a new program always has one.
+        // The last one can be from when the pointer still lay on the button. Whoever comes now sees it as it is.
+        w.pages.follow(page, false);
         w.clear();
-        w.does(page, r#"hover("Name")"#);
+        w.pages.follow(page, true);
+        w.until("a picture", || came(&w, page) > 0);
         let last = w.news.borrow().iter().rev().find_map(|(id, n)| {
             if let News::Before { jpeg, size } = n { (*id == page).then(|| (jpeg.clone(), *size)) } else { None }
         });

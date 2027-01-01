@@ -758,7 +758,8 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     // Whether a question stood there long enough is told by the last picture, so one is due when a yes counts.
     let counts = seen(nova).open.values().filter_map(wishes::since).map(|at| at + wishes::SEEN);
     let counts = counts.filter(|at| *at > clock).reduce(f64::min);
-    let glances = earlier(behind::turn(nova), does::turn(nova, |it| shown.contains(&it)));
+    behind::turn(nova);
+    let does = does::turn(nova, |it| shown.contains(&it));
     let came = |it: &&ThingId| nova.desk.thing(**it).is_some() && !seen(nova).open[*it].wants.is_empty();
     for thing in seen(nova).open.keys().filter(came).copied().collect::<Vec<_>>() {
         let Some(page) = page_mut(nova, thing) else { continue };
@@ -767,7 +768,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     }
     let open = seen(nova).open.iter().map(|(it, page)| (*it, page.id)).collect();
     next = earlier(next, files::far::turn(nova, &open));
-    earlier(earlier(earlier(next, counts), glances), remember(nova))
+    earlier(earlier(earlier(next, counts), does), remember(nova))
 }
 
 /// It gets a page of the engine. `waits`: it only stands there as one that loads, until it is its turn. Gives when the next
@@ -1266,6 +1267,7 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
         && let Some(by) = hand::page_by(nova, thing)
     {
         match &says {
+            Says::Before { jpeg, .. } if behind::hears(nova, thing, by, jpeg) => {}
             Says::Before { jpeg, size } => sees::came(nova, by, Some(*size), {
                 let jpeg = jpeg.clone();
                 move || nova_pages::bytes(&jpeg)
