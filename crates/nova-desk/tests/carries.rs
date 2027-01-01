@@ -1000,7 +1000,7 @@ fn what_differs_is_counted_has_a_proposal_and_goes_with_the_one_press() {
     went.sort_by(|a, b| a.0.cmp(&b.0));
     let want = [("frame", Stays::Here), ("lint", Stays::Both), ("tea", Stays::There)];
     assert_eq!(went, want.map(|it| (it.0.to_owned(), it.1)));
-    assert_eq!(two.line(), ("stock and tea came from Studio, Theme went there".into(), Some(Next::Back)));
+    assert_eq!(two.line(), ("tea and stock came from Studio, Theme went there".into(), Some(Next::Back)));
     assert_eq!(two.app.desk.setting("frame").unwrap().now, "night", "what stays here is not touched");
 
     // Also after a start of the window.
@@ -1016,7 +1016,7 @@ fn what_differs_is_counted_has_a_proposal_and_goes_with_the_one_press() {
         _ => None,
     });
     assert_eq!(undo, Some((1, 1)));
-    assert!(two.app.notes.contains(&"Theme and tea are as before.".to_owned()), "{:?}", two.app.notes);
+    assert!(two.app.notes.contains(&"tea and Theme are as before.".to_owned()), "{:?}", two.app.notes);
     assert_eq!(two.app.desk.carried(&road), None);
 }
 

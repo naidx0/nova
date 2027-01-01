@@ -398,7 +398,10 @@ fn what_differs_is_settled_with_one_press_and_comes_back_on_both_computers() {
 
     // The page stands still once it is there, so its window hears of it first.
     a.until("the word of it", |s| !s.window.nova.desk.carry_changed().is_empty());
-    visits(&mut a, "Laptop changed soup");
+    // It stands on the page of the pairing still.
+    a.press("#connections");
+    a.press("#overview");
+    a.until("what was changed", |s| line(s).0 == "Laptop changed soup");
     assert_eq!(line(&a).1, ["Undo"]);
     a.press("#over-0");
     a.until("its own soup", |s| words(s, "soup").contains("for two") && line(s).0.is_empty());
@@ -733,7 +736,9 @@ fn pictures_of_what_both_have_differently() {
     b.run(600.0);
     shots(&mut b, "night-5-came");
     a.until("the word of it", |s| !s.window.nova.desk.carry_changed().is_empty());
-    visits(&mut a, "Laptop changed Lines per session");
+    a.press("#connections");
+    a.press("#overview");
+    a.until("what was changed", |s| line(s).0 == "Laptop changed Lines per session");
     shots(&mut a, "night-6-over-there");
     b.press("#over-0");
     b.until("its own tea", |s| words(s, "tea").contains("in the shop") && !has(s, "stock"));
