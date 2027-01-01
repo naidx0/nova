@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use nova_desk::words;
 use nova_model::Ms;
 use stencil_effects::glyph::DocumentGlyphEffects;
-use stencil_ui::{Document, NodeId, Tag, ui};
+use stencil_ui::{Document, NodeId, Tag, css::Property, ui};
 
 use super::{AT_REST, Beat, CROSSES, HOUR, MINUTE, PASSES, Passes, TOGETHER, Was, brief, lasts, turn};
 use crate::nova::WALL;
@@ -289,9 +289,26 @@ fn ten_that_work() -> Screen {
     s
 }
 
+/// Each part of the window as it stands in this picture.
+fn looks(s: &Screen) -> Vec<(NodeId, String)> {
+    let ui = &s.window.ui;
+    let one = |it: &NodeId| {
+        let (name, at) = (ui.attr(*it, "class").and_then(|it| it.text()).unwrap_or_default(), ui.rect_now(*it).raw());
+        let style = &ui.node(*it).style().computed;
+        let (seen, color) = (style.number(Property::Opacity), style.color(Property::Color).0);
+        format!("{name} at {} {}, {} by {}, {seen:?} {color:?}", at.x, at.y, at.w, at.h)
+    };
+    s.all("*").iter().map(|it| (*it, one(it))).collect()
+}
+
+/// What is not as it was, the first few of them.
+fn other(was: &[(NodeId, String)], is: &[(NodeId, String)]) -> Vec<String> {
+    is.iter().filter(|it| !was.contains(it)).take(4).map(|it| it.1.clone()).collect()
+}
+
 /// Ten seconds of them: how often a time was another one, the pictures between that, those in which a digit was on its way,
 /// and what a second takes.
-fn ten_seconds(s: &mut Screen) -> (usize, Vec<i32>, usize, f64) {
+fn ten_seconds(s: &mut Screen) -> (usize, Vec<(i32, Vec<String>)>, usize, f64) {
     const ENDS: &str = ".session .end .clock";
     let gpu = crate::tests::gpu();
     let mut renderer = stencil_ui::gfx::Renderer::new(&gpu);
@@ -299,6 +316,7 @@ fn ten_seconds(s: &mut Screen) -> (usize, Vec<i32>, usize, f64) {
     s.window.ui.scene(&gpu, &mut renderer);
     let (wall, from) = (crate::nova::now(), s.now);
     let (mut was, mut changed, mut between, mut rolled, mut took) = (s.each(ENDS), 0, vec![], 0, 0.0);
+    let mut looked = looks(s);
     for n in 1..=600 {
         let at = f64::from(n) * 1000.0 / 60.0;
         WALL.set(Some(wall + at as Ms));
@@ -314,7 +332,10 @@ fn ten_seconds(s: &mut Screen) -> (usize, Vec<i32>, usize, f64) {
         if says != was {
             (was, changed) = (says, changed + 1);
         } else if drawn {
-            between.push(n);
+            between.push((n, other(&looked, &looks(s))));
+        }
+        if drawn {
+            looked = looks(s);
         }
     }
     (changed, between, rolled, took / 10.0)
