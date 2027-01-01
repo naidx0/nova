@@ -22,7 +22,7 @@
 //! `behind`, `run`, `ran`, `read`, `say`, and at the end `done` or `fail` with what it reports),
 //! `used <minutes> <percent> <minutes left>` (so much of that stretch of its plan is used),
 //! `offers <words>` (what the person could say next, a moment after the end, when somebody wants to know),
-//! `answers <model>` (from now on that one does), `full <percent>` (so full is its memory now), `shorten` (makes it a tenth of that, as it does when it is told to),
+//! `answers <model>` (from now on that one does), `full <percent>` (so full is its memory now), `shorten` (makes it a tenth of that, as it does when it is told to, and is at it for as long as there is a file `shortens-long` beside the log),
 //! `thinks` (it does, without a word of it), `again <ms> <n> <m> <why>` (its request got no answer and is sent once more after
 //! that long, the nth time of m; all of it can be left out).
 //!
@@ -241,10 +241,13 @@ fn made_up(file: &Path) -> Vec<Value> {
     fs::read(file).ok().and_then(|all| serde_json::from_slice(&all).ok()).unwrap_or_default()
 }
 
-/// The pretend agent, and those that a test lists beside it.
+/// The pretend agent, and those that a test lists beside it. With a file `only-those` it is not among them.
 pub fn agents(folder: &Path) -> Vec<Arc<dyn Agent>> {
     let (file, log) = (folder.join("agents.json"), folder.join("pretend.log"));
-    let mut all: Vec<Arc<dyn Agent>> = vec![Arc::new(Pretend { log: log.clone() })];
+    let mut all: Vec<Arc<dyn Agent>> = vec![];
+    if !folder.join("only-those").exists() {
+        all.push(Arc::new(Pretend { log: log.clone() }));
+    }
     for name in made_up(&file).iter().filter_map(|it| it["name"].as_str()) {
         let (file, works) = (file.clone(), Pretend { log: log.clone() });
         all.push(Arc::new(MadeUp { name: name.into(), program: name.into(), file, works }));
@@ -1483,6 +1486,9 @@ impl Talk {
                     self.tell(Event::Shortens(true)).await?;
                     // Less than `--quick` lets it be silent.
                     self.rest(Some(250)).await?;
+                    while self.log.0.with_file_name("shortens-long").exists() {
+                        self.rest(Some(20)).await?;
+                    }
                     self.tell(Event::Shortens(false)).await?;
                     self.used = (self.used / 10).max(LEAST);
                     if rest == "unseen" {

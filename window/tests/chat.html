@@ -139,6 +139,8 @@ function ends() {
     came: wheels.length, between: of(apart(wheels.map(it => it[0]))), waited: of(wheels.map(it => it[0] - it[1])), asked: -wheels.reduce((sum, it) => sum + it[2], 0),
     went, pictures: gaps.length, gaps: of(gaps), late: gaps.filter(it => it > 25).length, step: of(steps), uneven: of(apart(moving).map(Math.abs)),
     back: steps.filter(it => it < -1).length, lost, behind: [Math.min(0, ...behind), Math.max(0, ...behind), behind[behind.length - 1] ?? 0],
+    // By the clock of the day: from which picture to which one it took so long.
+    late_at: frames.slice(1).map((it, n) => [frames[n][0], it[0]]).filter(([from, to]) => to - from > 25).map(both => both.map(it => performance.timeOrigin + it)),
     script: of(tasks.map(it => it[1]))[2], size: [box.clientWidth, box.clientHeight, devicePixelRatio], age: Math.round(performance.now()), came_by: performance.getEntriesByType('navigation')[0]?.type ?? '', agent: navigator.userAgent, seen: document.visibilityState })
 }
 // Whoever measures says when.

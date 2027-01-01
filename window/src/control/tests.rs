@@ -2131,11 +2131,13 @@ fn without_an_agent_the_rows_say_how_one_gets_one() {
         tells(data, "agents.json", &two(None, None));
     });
     connected(&mut s);
-    assert_eq!(s.each(".shop-head"), ["Agents", "Computers"]);
+    // None of them is there, so they stand first on the page and not at the left, among what one has.
+    assert_eq!(s.each(".shop-head"), ["Computers"]);
+    assert_eq!(s.each(".shop-agents h2"), ["No agent is on this computer yet"]);
     assert!(s.all("#check").is_empty(), "there is nothing to check");
     s.until("it was looked for", |s| hears(s, "Claude Code, not on this computer, goes with a Claude plan"));
     assert!(s.all("#add-agent").is_empty(), "all of them stand there already");
-    s.acts("#program-2");
+    s.press("#does-program-2");
     assert!(crate::terminal::tests::first(&s)[0].contains("https://chatgpt.com/codex/"));
 }
 
@@ -3930,9 +3932,22 @@ fn an_agent_changes_a_setting_and_one_press_takes_it_back() {
     s.until("it is off", |s| s.all(".set-piece").len() == 2);
     rests(&mut s);
     assert!(!s.window.nova.desk.says(nova_desk::Fact::Talk));
-    s.press_with(*s.all(".set-piece .centre-switch").last().unwrap(), PointerButton::Primary);
+    // Twice on Windows this press did nothing. Should it again, it says where it went.
+    let switch = *s.all(".set-piece .centre-switch").last().unwrap();
+    let (x, y) = s.middle(switch);
+    let went = |s: &mut Screen| {
+        let ui = &s.window.ui;
+        let class = |it: NodeId| ui.node(it).classes.iter().map(|it| format!("{it:?}")).collect::<Vec<_>>().join(".");
+        let under = ui.hit_test(x, y).map(|it| ui.inclusive_ancestors(it).take(6).map(class).collect::<Vec<_>>());
+        let all = s.all(".set-piece .centre-switch").into_iter().map(|it| (it, s.rect(it))).collect::<Vec<_>>();
+        format!("{under:?} {all:?} {}", s.says(".row-ended"))
+    };
+    let before = went(&mut s);
+    s.press_with(switch, PointerButton::Primary);
+    let pressed = went(&mut s);
     s.run(100.0);
-    assert!(s.window.nova.desk.says(nova_desk::Fact::Talk), "the control there is the setting");
+    let (is, now) = (s.window.nova.desk.says(nova_desk::Fact::Talk), went(&mut s));
+    assert!(is, "the control there is the setting: {switch:?} at {x} {y}, {before}, then {pressed}, now {now}");
     s.press(".pane.on textarea");
     s.say(&set("size", "huge"));
     s.until("why not", |s| s.says(".talk").contains("It can be: 80, 90"));

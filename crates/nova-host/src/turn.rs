@@ -1550,14 +1550,15 @@ impl Worker {
             self.first = self.wants.now.or(self.first);
             let on = match self.next() {
                 Ok(Some((item, ..))) if self.goes_to_helper(Attempt::of(&item), RunId::new()) => true,
+                Ok(Some((item, said, _))) if self.owes_receipt(&item, &said) => self.rest(Some((&item, &said))).await,
                 Ok(Some((item, said, folder))) if self.may_begin(&item, &said) => {
                     self.message(item, said, folder).await
                 }
                 // Whoever gives it a place wakes it again.
-                Ok(Some(_)) => self.rest().await,
+                Ok(Some(_)) => self.rest(None).await,
                 Ok(None) if self.goes_elsewhere() => {
                     self.wants = Wants::default();
-                    self.rest().await
+                    self.rest(None).await
                 }
                 Ok(None) if std::mem::take(&mut self.wants.shortens) => self.shorten().await,
                 Ok(None) if std::mem::take(&mut self.wants.name) => self.names().await,
@@ -1572,7 +1573,7 @@ impl Worker {
                 }
                 Ok(None) => {
                     self.host.rests(self.thing, self.live.is_some());
-                    let on = self.rest().await;
+                    let on = self.rest(None).await;
                     self.host.rests(self.thing, false);
                     on
                 }
@@ -2096,8 +2097,23 @@ impl Worker {
         !self.orders.is_empty()
     }
 
-    /// Nothing waits. Keeps the program for a while, so the next message starts at once. False: this worker is done.
-    async fn rest(&mut self) -> bool {
+    /// The next message is for another agent, and the program here has not said yet what became of words that it got right before
+    /// its end. It may not have read them, or begin a turn of its own with them now. Once it is gone nobody knows. One that is
+    /// sent now, or takes over, waits for nothing: the turn here was stopped for it.
+    fn owes_receipt(&self, item: &Item, next: &Said) -> bool {
+        if self.first.is_some_and(|it| it.id == item.id) || next.takes_over(self.thing) {
+            return false;
+        }
+        let Some((live, pick)) = self.live.as_ref().zip(next.pick.as_ref()) else { return false };
+        let open = |until: Option<Instant>| until.is_none_or(|at| at > Instant::now());
+        let owes = live.steering.values().any(|it| !it.helper && open(it.until))
+            || live.accepted.is_some_and(|at| open(Some(at)));
+        owes && self.resolved(pick).agent != live.agent
+    }
+
+    /// Nothing waits, or only for what the program owes to it. Keeps the program for a while, so the next message starts at once.
+    /// False: this worker is done.
+    async fn rest(&mut self, next: Option<(&Item, &Said)>) -> bool {
         let host = self.host.clone();
         let early = self.live.as_ref().is_some_and(|l| l.early.is_some() || l.ahead);
         let mut until = Instant::now() + if early { host.limits.soon } else { host.limits.idle };
@@ -2121,6 +2137,9 @@ impl Worker {
         let mut tight =
             Instant::now() + if early { host.limits.tight.max(host.limits.soon) } else { host.limits.tight };
         loop {
+            if next.is_some_and(|(item, said)| !self.owes_receipt(item, said)) {
+                return true;
+            }
             // The one that worked here last is gone, and something runs on in one from before.
             if self.live.is_none() {
                 self.live = self.aside.pop();

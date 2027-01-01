@@ -15,8 +15,8 @@ use nova_desk::Shape;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Plays {
     Cells(Shape),
-    Ring,
-    Line,
+    Arc,
+    Hexagon,
     Dots,
 }
 
@@ -26,7 +26,7 @@ pub type Covers = HashMap<[i64; 4], Vec<f64>>;
 
 /// In a second, as when we paint them.
 const RATE: f64 = 30.0;
-/// Of the light in the list, which only gets brighter and darker. So there is a whole number of them in a round, and on a screen
+/// Of the light in the hexagon, which only gets brighter and darker. So there is a whole number of them in a round, and on a screen
 /// of 60 they come evenly.
 const LIGHTS: f64 = 20.0;
 
@@ -34,9 +34,9 @@ impl Plays {
     /// When each of its pictures comes, in seconds, and last when it is where it began.
     pub fn times(self) -> Vec<f64> {
         let (seconds, rate) = match self {
-            Plays::Ring => (LAP, LIGHTS),
+            Plays::Hexagon => (LAP, LIGHTS),
             // Two rounds, for a whole number of pictures.
-            Plays::Line => (2.0 * LAP, RATE),
+            Plays::Arc => (2.0 * LAP, RATE),
             Plays::Cells(Shape::Run | Shape::Helpers) => (1.5, RATE),
             Plays::Cells(Shape::Think) => (0.9, RATE),
             Plays::Cells(Shape::Read) | Plays::Dots => (4.0 / 3.0, RATE),
@@ -57,8 +57,8 @@ impl Plays {
     ) -> Vec<u8> {
         let bits: Vec<Bit> = match self {
             Plays::Cells(does) => cells::cells(does, t).into(),
-            Plays::Ring => cells::arc(t).into(),
-            Plays::Line => vec![cells::line(t).0],
+            Plays::Hexagon => cells::hexagon(t).into(),
+            Plays::Arc => vec![cells::arc(t).0],
             Plays::Dots => dots(t, 1.0).collect(),
         };
         let mut all = vec![0.0; room[0] * room[1]];
@@ -75,12 +75,11 @@ impl Plays {
             });
             lies(covers, light);
         }
-        let runs = if self == Plays::Line { cells::line(t).1.to_vec() } else { vec![] };
+        let runs = if self == Plays::Arc { cells::arc(t).1.to_vec() } else { vec![] };
         for run in runs {
             let covers = known.entry([is(run[0]), is(run[1]), 0, 1]).or_insert_with(|| {
                 let there = |[x, y]: [f64; 2]| [inside[0] + x * size, inside[1] + y * size];
-                let (points, edge) = (cells::points(run).map(there), cells::edge(run).map(there));
-                along(&points, cells::WIDE * size / 2.0, &edge, room)
+                along(&cells::points(run).map(there), cells::WIDE * size / 2.0, room)
             });
             lies(covers, run[2]);
         }
@@ -108,23 +107,26 @@ fn bit([x, y]: [f64; 2], half: f64, edge: Option<[[f64; 2]; 12]>, [wide, high]: 
     all
 }
 
-/// How much of each dot of the room lies in a line, of which one knows the middle, half of its width and its edge.
-fn along(points: &[[f64; 2]], half: f64, edge: &[[f64; 2]], [wide, high]: [usize; 2]) -> Vec<f64> {
-    let far = |[x, y]: [f64; 2], two: &[[f64; 2]]| {
-        let ([ax, ay], [bx, by]) = (two[0], two[1]);
-        let (dx, dy) = (bx - ax, by - ay);
-        let part = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
-        (x - ax - part * dx).hypot(y - ay - part * dy)
+/// How much of each dot of the room lies in a line with round ends, of which one knows the middle and half of its width.
+fn along(points: &[[f64; 2]], half: f64, [wide, high]: [usize; 2]) -> Vec<f64> {
+    // How far outside of it this is. The root comes last: a round of the arc asks this three million times.
+    let off = |[x, y]: [f64; 2]| {
+        let to = |two: &[[f64; 2]]| {
+            let ([ax, ay], [bx, by]) = (two[0], two[1]);
+            let (dx, dy) = (bx - ax, by - ay);
+            let part = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+            (x - ax - part * dx).powi(2) + (y - ay - part * dy).powi(2)
+        };
+        points.windows(2).map(to).fold(f64::MAX, f64::min).sqrt() - half
     };
     // From the middle of a dot to its corner.
     const CORNER: f64 = 0.71;
     let of = |n: usize| {
         let at = [(n % wide) as f64, (n / wide) as f64];
-        let middle = at.map(|it| it + 0.5);
-        match points.windows(2).map(|two| far(middle, two)).fold(f64::MAX, f64::min) - half {
-            off if off > CORNER => 0.0,
-            off if off < -CORNER => 1.0,
-            _ => covers(at, |dot| round(edge, dot) != 0),
+        match off(at.map(|it| it + 0.5)) {
+            far if far > CORNER => 0.0,
+            far if far < -CORNER => 1.0,
+            _ => covers(at, |dot| off(dot) <= 0.0),
         }
     };
     (0..wide * high).map(of).collect()
@@ -214,16 +216,6 @@ fn covers([x, y]: [f64; 2], within: impl Fn([f64; 2]) -> bool) -> f64 {
     let at = |n: usize| (n as f64 + 0.5) / EACH as f64;
     let all = (0..EACH * EACH).filter(|n| within([x + at(n % EACH), y + at(n / EACH)]));
     all.count() as f64 / (EACH * EACH) as f64
-}
-
-/// How often an edge goes round it, whatever way its corners go.
-fn round(edge: &[[f64; 2]], [x, y]: [f64; 2]) -> i32 {
-    let passes = |i: usize| {
-        let ([ax, ay], [bx, by]) = (edge[i], edge[(i + 1) % edge.len()]);
-        let crosses = (ay <= y) != (by <= y) && ax + (y - ay) / (by - ay) * (bx - ax) > x;
-        i32::from(crosses) * if by > ay { 1 } else { -1 }
-    };
-    (0..edge.len()).map(passes).sum()
 }
 
 /// All its corners go round the same way.

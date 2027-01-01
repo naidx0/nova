@@ -346,6 +346,8 @@ fn a_routine_is_offered_only_where_one_can_run() {
         let mut s = screen(but);
         crate::control::itself::show(&mut s.window.nova, None);
         s.run(600.0);
+        // What one could begin with stands there once its own talk is known, and the first test of all waits longer for that.
+        s.until("Nova's own talk", |s| !s.all(".reach-first").is_empty());
         let news = s.all("#new-routine").len();
         assert_eq!((news, s.text().contains(nova_desk::words::NOBODY_ALONE)), (usize::from(can), !can), "{}", s.text());
         assert_eq!(s.all(".to-start .pill").is_empty(), !can);

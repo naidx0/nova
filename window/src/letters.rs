@@ -1,12 +1,14 @@
 //! Windows draws words that lie on a full ground in the colours of the screen's stripes (ClearType) and all others in grey:
 //! what scrolls, fades, rolls or lies on glass. So one word changed its edges when it began to move, and two words beside each
-//! other were not alike. The kit has no switch for it. A ground that lets a trace through (1 of 255) has only grey ones.
+//! other were not alike. Theirs has no switch for it, ours has (`set_subpixel_letters`). A ground that lets a trace through (1 of
+//! 255) has only grey ones, too: the grounds of the page do that since before there was a switch. What stands in the place of
+//! glass must not, or one sees the page through it.
 //!
 //! And below 20 dots the kit fits letters without instructions of their own to the screen itself, which joined the dot of an i
 //! with its stem. So both files of Geist say (`maxSizeOfInstructions` in `maxp`: 1) that they have some, and Windows draws them.
 
 use nova_desk::Ground;
-use stencil_ui::gfx::{BlendMode, Rect};
+use stencil_ui::gfx::{self, BlendMode, Rect};
 use stencil_ui::{Document, PaintCx, Painted};
 
 // On an opaque window even the first clear tells the kit it may use ClearType everywhere.
@@ -21,6 +23,7 @@ impl Painted for Grey {
 }
 
 pub fn alike(doc: &mut Document) {
+    gfx::set_subpixel_letters(false);
     doc.set_painted(doc.body(), Grey);
     colours(doc, Ground::default());
 }
@@ -40,7 +43,7 @@ pub fn colours(doc: &mut Document, ground: Ground) {
 #[cfg(test)]
 mod tests {
     use stencil_ui::gfx::{Image, Renderer};
-    use stencil_ui::ui;
+    use stencil_ui::{Key, Modifiers, ui};
 
     use super::*;
     use crate::start::THEME;
@@ -60,6 +63,65 @@ mod tests {
     #[test]
     fn words_keep_their_grey_on_an_opaque_window() {
         grey(true);
+    }
+
+    /// How many of these dots have a colour.
+    fn coloured(dots: &[[u8; 4]]) -> usize {
+        assert!(dots.iter().any(|it| it[0] > 200), "there are words");
+        dots.iter().filter(|[r, g, b, _]| r.max(g).max(b) - r.min(g).min(b) > 12).count()
+    }
+
+    /// What opens without glass has a ground of its own, and that one is full.
+    #[test]
+    fn words_keep_their_grey_where_one_looks_for_something_without_glass() {
+        let mut s = Screen::new();
+        s.window.ui.set_reduced_transparency(true);
+        let mut wrong = vec![];
+        for ground in Ground::ALL {
+            crate::looks_tests::wears(&mut s, ground);
+            s.key(Key::Char('k'), Modifiers { primary: true, ..Modifiers::default() });
+            s.run(1000.0);
+            // A letter that was never drawn in colours before is grey once more.
+            s.image();
+            let (image, [x, y, w, h]) = (s.image(), s.rect(s.one(".find")).map(|it| it as usize));
+            let rows = image.pixels.chunks(image.width as usize).skip(y).take(h);
+            let card: Vec<[u8; 4]> = rows.flat_map(|row| row[x..x + w].iter().map(|it| it.0)).collect();
+            match coloured(&card) {
+                0 => {}
+                many => wrong.push(format!("{many} in {}", ground.name())),
+            }
+            s.key(Key::Escape, Modifiers::default());
+            s.run(400.0);
+        }
+        assert!(wrong.is_empty(), "coloured dots: {}", wrong.join(", "));
+    }
+
+    /// `NOVA_PICTURES=<folder>`: the same card with the letters of 0.0.13 and with these, and how far they are apart.
+    #[test]
+    #[ignore = "only to look at"]
+    fn pictures_of_the_search_without_glass() {
+        let mut s = Screen::new();
+        s.window.ui.set_reduced_transparency(true);
+        for ground in Ground::ALL {
+            crate::looks_tests::wears(&mut s, ground);
+            s.key(Key::Char('k'), Modifiers { primary: true, ..Modifiers::default() });
+            // The bar of its list fades, and the caret blinks.
+            s.window.ui.set_style(s.one(".find"), "caret-color: transparent");
+            s.run(4000.0);
+            let [before, after] = [("before", true), ("after", false)].map(|(name, subpixel)| {
+                gfx::set_subpixel_letters(subpixel);
+                s.run(200.0);
+                s.still(&format!("search-{}-{name}", ground.key()));
+                s.image()
+            });
+            let apart = before.pixels.iter().zip(&after.pixels);
+            let apart: Vec<u8> = apart.map(|(a, b)| (0..4).map(|n| a.0[n].abs_diff(b.0[n])).max().unwrap()).collect();
+            let [some, more] = [0, 1].map(|least| apart.iter().filter(|it| **it > least).count());
+            let most = apart.iter().max().unwrap();
+            println!("{}: {some} dots differ, {more} of them by more than one, {most} at most", ground.name());
+            s.key(Key::Escape, Modifiers::default());
+            s.run(400.0);
+        }
     }
 
     fn grey(opaque: bool) {
@@ -99,9 +161,7 @@ mod tests {
                 .filter(|(x, y, _)| !of_a_sign(*x, *y))
                 .map(|it| it.2)
                 .collect();
-            assert!(pane.iter().any(|it| it[0] > 200), "there are words");
-            let coloured = pane.iter().filter(|[r, g, b, _]| r.max(g).max(b) - r.min(g).min(b) > 12).count();
-            assert_eq!(coloured, 0, "at {scale}");
+            assert_eq!(coloured(&pane), 0, "at {scale}");
         }
     }
 

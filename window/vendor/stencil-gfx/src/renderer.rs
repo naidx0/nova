@@ -205,6 +205,10 @@ pub enum Pipe {
 	ClippedPath,
 	/// Nova: solid line with only rounded clips.
 	SolidStroke,
+	/// Nova: atlas text under a built-in paint with only rounded clips.
+	PaintedText,
+	/// Nova: solid atlas text with letters that move, under rounded clips.
+	MovingText,
 	/// Normal-blend composite whose shape and clips are rounded rects (no
 	/// `ShapeSet` or retained path), reading its instance once per vertex.
 	CompPathless,
@@ -1183,6 +1187,8 @@ pub struct Renderer {
 	/// What the drawable last presented shows, while nothing may have left the
 	/// screen behind it ([`Self::forget_screen`]).
 	screen:                   Option<Screen>,
+	/// Nova: why [`Self::draw`] had no drawable to draw into.
+	skipped:                  Option<Presented>,
 	/// Nova: the surfaces its last frame was presented through.
 	#[cfg(target_os = "macos")]
 	spares:                   Option<crate::gpu::metal::Spares>,
@@ -2467,6 +2473,8 @@ struct CompactRaster {
 	painted_path: gpu::Pipeline,
 	clipped_path: gpu::Pipeline,
 	stroke:       gpu::Pipeline,
+	painted_text: gpu::Pipeline,
+	moving_text:  gpu::Pipeline,
 	/// Nova: two of the filters alone ([`Raster::one_color`],
 	/// [`Raster::how_bright`]).
 	one_color:    gpu::Pipeline,
@@ -2500,23 +2508,41 @@ impl CompactRaster {
 		let mut stroke = painted.desc();
 		stroke.label = "stencil solid stroke";
 		stroke.fragment = "fs_solid_stroke";
+		let mut painted_text = painted.desc();
+		painted_text.label = "stencil painted text";
+		painted_text.fragment = "fs_painted_text";
+		let mut moving_text = painted.desc();
+		moving_text.label = "stencil moving text";
+		moving_text.fragment = "fs_moving_text";
 		let mut one_color = filter.desc();
 		one_color.label = "stencil one color";
 		one_color.fragment = "fs_one_color";
 		let mut how_bright = filter.desc();
 		how_bright.label = "stencil how bright";
 		how_bright.fragment = "fs_sense";
-		let [fill, shape, path, painted_path, clipped_path, stroke, one_color, how_bright] = device
-			.pipelines([
-				painted.desc(),
-				shape,
-				path,
-				painted_path,
-				clipped_path,
-				stroke,
-				one_color,
-				how_bright,
-			]);
+		let [
+			fill,
+			shape,
+			path,
+			painted_path,
+			clipped_path,
+			stroke,
+			painted_text,
+			moving_text,
+			one_color,
+			how_bright,
+		] = device.pipelines([
+			painted.desc(),
+			shape,
+			path,
+			painted_path,
+			clipped_path,
+			stroke,
+			painted_text,
+			moving_text,
+			one_color,
+			how_bright,
+		]);
 		let descs = blends.map(|(mode, spec)| {
 			let mut desc = flat.desc();
 			desc.label = spec.label;
@@ -2537,6 +2563,8 @@ impl CompactRaster {
 			painted_path,
 			clipped_path,
 			stroke,
+			painted_text,
+			moving_text,
 			one_color,
 			how_bright,
 			composites,
@@ -2585,6 +2613,8 @@ impl Raster {
 					painted_path: target(&compact.painted_path),
 					clipped_path: target(&compact.clipped_path),
 					stroke:       target(&compact.stroke),
+					painted_text: target(&compact.painted_text),
+					moving_text:  target(&compact.moving_text),
 					one_color:    target(&compact.one_color),
 					how_bright:   target(&compact.how_bright),
 					paints:       compact.paints.iter().map(|p| p.as_ref().map(target)).collect(),
@@ -3180,6 +3210,8 @@ impl Raster {
 			Pipe::PaintedPath => &self.compact.as_ref().unwrap().painted_path,
 			Pipe::ClippedPath => &self.compact.as_ref().unwrap().clipped_path,
 			Pipe::SolidStroke => &self.compact.as_ref().unwrap().stroke,
+			Pipe::PaintedText => &self.compact.as_ref().unwrap().painted_text,
+			Pipe::MovingText => &self.compact.as_ref().unwrap().moving_text,
 			Pipe::PaintedFill(None) => &self.compact.as_ref().unwrap().fill,
 			Pipe::PaintedFill(Some(kind)) => self.compact.as_ref().unwrap().paints[kind.slot()]
 				.as_ref()
@@ -3779,6 +3811,7 @@ impl Renderer {
 			frame_version: 0,
 			composed: None,
 			screen: None,
+			skipped: None,
 			#[cfg(target_os = "macos")]
 			spares: None,
 			present_damage_base: None,
@@ -4364,6 +4397,7 @@ impl Renderer {
 			glyphs: self.sh.atlas.bytes(),
 			letters: self.sh.atlas.counts()[0],
 			names: self.sh.atlas.counts()[1],
+			outlines: self.sh.path_store.bytes(),
 			images: self.sh.images.values().map(ImageEntry::bytes).sum(),
 			free_images: self.sh.free_images.bytes,
 			largest: each,
@@ -4384,10 +4418,15 @@ impl Renderer {
 	/// False when the surface has nothing to draw, or while the courier
 	/// still submits passes handed to it with no present
 	/// ([`Self::submitting`]): drawing would wait for them on this thread.
+	///
+	/// Nova: where the surface keeps its frames (Direct3D 11), the frame is
+	/// drawn into its next drawable itself, as [`Self::render_surface`] does on
+	/// macOS, and [`Self::present`] only shows it. Without a drawable
+	/// [`Self::present`] says why.
 	pub fn draw(
 		&mut self,
 		gpu: &Gpu,
-		surface: &Surface,
+		surface: &mut Surface,
 		scene: &Scene,
 		glyphs: &mut dyn GlyphSource,
 		scale: f32,
@@ -4401,8 +4440,19 @@ impl Renderer {
 			return false;
 		};
 		let encoding = self.frame_encoding(gpu, surface);
-		self.draw_frame(gpu, placement, scene, glyphs, scale, clear, Compose::Present, encoding);
+		let (compose, onto) = if surface.keeps_frames() && self.fills(placement) {
+			(Compose::Surface, Some(surface))
+		} else {
+			(Compose::Present, None)
+		};
+		self.skipped =
+			self.draw_frame_onto(gpu, placement, scene, glyphs, scale, clear, compose, encoding, onto);
 		self.drawn.is_some()
+	}
+
+	/// Nova: whether the root canvas can draw a frame into the surface itself.
+	fn fills(&self, placement: Placement) -> bool {
+		placement.origin.is_none() && placement.format == TARGET_FORMAT && self.samples() == 1
 	}
 
 	/// Draws and presents together when the host expects a drawable to be
@@ -4430,8 +4480,7 @@ impl Renderer {
 		let compose = if cfg!(target_os = "macos") {
 			// Nova: a window shows the very target its root canvas draws into.
 			// A frame of its own beside that is as large as the window.
-			let fills = placement.origin.is_none() && placement.format == TARGET_FORMAT;
-			if fills && self.samples() == 1 {
+			if self.fills(placement) {
 				Compose::Surface
 			} else {
 				Compose::Present
@@ -4507,8 +4556,9 @@ impl Renderer {
 		}
 		// The final pass follows the work submitted ahead and the previous frame.
 		self.finish_shown();
+		let skipped = self.skipped.take();
 		let Some(mut drawn) = self.drawn.take() else {
-			return skip;
+			return skipped.unwrap_or(skip);
 		};
 		// A side render since the draw may have changed the retained pieces.
 		if placement != Some(drawn.placement) || !self.pieces_hold(&drawn) {
@@ -4553,6 +4603,7 @@ impl Renderer {
 		self.screen = None;
 		self.present_damage_base = None;
 		let drawable = if let Some(drawable) = drawn.drawable.take() {
+			self.root.gives_back();
 			drawable
 		} else {
 			let mut drawable = match self.acquire(gpu, surface) {
@@ -4648,6 +4699,7 @@ impl Renderer {
 	/// draws nothing ([`Self::submitting`]). The frame ends with no GPU timer
 	/// lap: it stamped no end, as on this thread.
 	fn submit_unshown(&mut self, gpu: &Gpu, surface: &Surface, drawn: &mut Drawn) {
+		self.root.gives_back();
 		#[cfg(any(windows, target_os = "linux"))]
 		if self.shows_ahead(gpu, surface) {
 			crate::sense::discard(&mut drawn.senses);
@@ -4822,6 +4874,7 @@ impl Renderer {
 			// so the next presented frame's root redraw is no longer a diff
 			// against the last presented frame.
 			self.present_damage_base = None;
+			self.root.gives_back();
 			self.submit_and_end(gpu, &mut drawn);
 		}
 		#[cfg(target_os = "macos")]
@@ -5022,6 +5075,10 @@ impl Renderer {
 		}
 		#[cfg(native)]
 		let ready_epoch = self.sh.pipes.ready_epoch();
+		// Nova: whether this one goes on from the frame that the surface keeps.
+		if let Some(onto) = onto.as_ref().filter(|onto| onto.keeps_frames()) {
+			self.root.goes_on(|frame| onto.keeps(frame));
+		}
 		let (mut rendered, views) = self.plan_window(gpu, Frame {
 			scene,
 			glyphs,
@@ -5140,7 +5197,8 @@ impl Renderer {
 			let texture = drawable.texture().clone();
 			let bind = self.sh.pipes.texture_bind(&gpu.device, &texture);
 			let target = Target { texture, bind, w, h, busy: false, released: 0, used: 0 };
-			drawable.hold(self.root.draw_onto(target, drawable.held()));
+			let kept = drawable.before().cloned();
+			drawable.hold(self.root.draw_onto(target, drawable.held(), kept));
 		}
 		self.frame_version = version;
 		self.composed = composed;

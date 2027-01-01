@@ -243,10 +243,15 @@ impl Desk {
 
     /// The folder it works in, by its name.
     pub(crate) fn folder_of<'a>(&'a self, thing: &'a Thing) -> &'a str {
+        self.folder_names(thing).0
+    }
+
+    /// The same, and as a person reads it.
+    pub(crate) fn folder_names<'a>(&'a self, thing: &'a Thing) -> (&'a str, &'a str) {
         if self.host_of(thing.id.0).is_some_and(|h| self.hosts[h].room()) {
-            return words::SHARED;
+            return (words::SHARED, words::SHARED);
         }
-        self.space(thing.workspace).map_or(words::NO_PROJECT, |(s, _)| called(s))
+        self.space(thing.workspace).map_or((words::NO_PROJECT, words::FIRST_SPACE), |(s, _)| (called(s), &s.name))
     }
 
     /// The groups that the person made. One is there as long as something is in it, also something settled, and an empty

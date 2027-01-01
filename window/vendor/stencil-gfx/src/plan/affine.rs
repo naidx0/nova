@@ -118,25 +118,14 @@ impl Canvas {
 		// What a raster would leave out: content past the layer's bounds and
 		// clip. Content within its bounds (all a producer's ink usually is)
 		// needs no clip there.
-		let inside = (*cursor..end - 1).all(|i| {
-			let (scene, cmd) = read(i);
-			let rect = match cmd {
-				Cmd::Fill { rect, .. } | Cmd::Ring { rect, .. } | Cmd::Border { rect, .. } => *rect,
-				Cmd::FillPath { path, .. } => {
-					let (path, transform) = scene.data.path(*path);
-					path.bounds().transform(transform)
-				},
-				Cmd::StrokePath { .. } => return false,
-				_ => return true,
-			};
-			layer.bounds.contains_rect(&rect)
-		});
-		if !inside {
+		if reaches_over(&mut read, *cursor..end - 1, &layer.bounds) {
 			self.affine_clip(parent, map, layer.bounds, Radii::ZERO, how);
 		}
 		if let Some((rect, radii)) = layer.clip {
 			self.affine_clip(parent, map, rect, radii, how);
 		}
+		// Nova: which of the clips that are open here cut something.
+		let mut cuts: SmallVec<[bool; 4]> = SmallVec::new();
 		while *cursor < end {
 			let at = *cursor;
 			*cursor += 1;
@@ -145,11 +134,20 @@ impl Canvas {
 			let hash = self.damage.hashes.cmd[at];
 			match cmd {
 				Cmd::PopLayer => break,
-				Cmd::PushClip(rect, radii) => self.affine_clip(parent, map, *rect, *radii, how),
+				Cmd::PushClip(rect, radii) => {
+					let cut = !radii.is_zero() || reaches_over(&mut read, *cursor..end - 1, rect);
+					if cut {
+						self.affine_clip(parent, map, *rect, *radii, how);
+					}
+					cuts.push(cut);
+				},
 				Cmd::PopClip => {
-					parent.clips.pop();
+					if cuts.pop() != Some(false) {
+						parent.clips.pop();
+					}
 				},
 				Cmd::PushPathClip { path, rule, edges } => {
+					cuts.push(true);
 					let (path, transform) = scene.data.path(*path);
 					self.path_clip(parent, path, (*rule, *edges), map * *transform, mix(hash, how));
 				},
@@ -307,6 +305,45 @@ impl Canvas {
 			surf.clips.truncate(clips);
 		}
 	}
+}
+
+/// Nova: whether what these commands draw, up to the pop of the clip they are
+/// under, reaches over `edge` (in their layer's px). A turned clip is a path
+/// that each pixel asks.
+fn reaches_over<'a>(
+	read: &mut impl FnMut(usize) -> (&'a Scene, &'a Cmd),
+	cmds: Range<usize>,
+	edge: &Rect,
+) -> bool {
+	let mut within = 0;
+	for at in cmds {
+		let (scene, cmd) = read(at);
+		let rect = match cmd {
+			Cmd::PushClip(..) | Cmd::PushPathClip { .. } => {
+				within += 1;
+				continue;
+			},
+			Cmd::PopClip if within == 0 => return false,
+			Cmd::PopClip => {
+				within -= 1;
+				continue;
+			},
+			Cmd::Fill { rect, .. } | Cmd::Ring { rect, .. } | Cmd::Border { rect, .. } => *rect,
+			Cmd::FillPath { path, .. } => {
+				let (path, transform) = scene.data.path(*path);
+				path.bounds().transform(transform)
+			},
+			Cmd::StrokePath { path, stroke, .. } => {
+				let (path, transform) = scene.data.path(*path);
+				scene.data.stroke(*stroke).bounds(path).transform(transform)
+			},
+			_ => return true,
+		};
+		if !edge.contains_rect(&rect) {
+			return true;
+		}
+	}
+	false
 }
 
 /// Circular or elliptical corners (no superellipse), which a path draws.

@@ -33,7 +33,7 @@ use super::tools::Tools;
 use super::view::{Away, Ear, HEARD, Sheet, watched};
 use super::{Inner, icon, keys};
 use crate::line::{Board, Job};
-use crate::{Given, Holder, News, OUT_OF_SIGHT, Place, Profile, origin_of};
+use crate::{Given, Holder, News, Place, Profile, origin_of};
 
 /// What a page has on a Mac beside what each has.
 #[derive(Default)]
@@ -818,18 +818,6 @@ impl Page {
                 page.shot_of(page.resumed(), NSBitmapImageFileType::JPEG, Some(&how), done);
             }
         });
-    }
-
-    pub fn glance(self: &Rc<Self>, wide: u32, done: Box<dyn FnOnce(Option<Vec<u8>>)>) {
-        let Some(inner) = self.up.upgrade() else { return done(None) };
-        // SAFETY: made on the main thread. What it drew last is good enough and costs no new picture.
-        let how = unsafe {
-            let how = WKSnapshotConfiguration::new(inner.main);
-            how.setSnapshotWidth(Some(&NSNumber::new_f64(wide.into())));
-            how.setAfterScreenUpdates(false);
-            how
-        };
-        self.shot(NSBitmapImageFileType::JPEG, Some(&how), done);
     }
 
     /// `how`: a part of it, or smaller.

@@ -179,6 +179,29 @@ fn a_tab_comes_and_goes_as_the_cards_over_the_foot_do() {
     }
 }
 
+/// The kit draws the head of the window on a picture of its own, with each layer in it as large. What slides there goes along a
+/// line. Measured as what could also turn it asked for a whole circle as wide as a tab, and the head was drawn four times as
+/// high as it is.
+#[test]
+fn what_slides_in_the_head_makes_it_no_higher() {
+    let mut s = six();
+    let head = s.one("header.top");
+    let high = s.rect(head)[3];
+    for (name, act) in &SCENES[..4] {
+        by_hand(&mut s);
+        act(&mut s);
+        s.pictures.invalidate();
+        let all: Vec<_> = (0..26)
+            .map(|_| {
+                s.moment();
+                s.drawn_at(head)[1]
+            })
+            .collect();
+        assert!(all.iter().all(|it| *it <= high + 8.0), "{name}, the head is {high} high and is drawn {all:?}");
+        s.run(400.0);
+    }
+}
+
 /// The list gets whole: its two buttons were there at once, and the first tab went over them.
 #[test]
 fn the_row_of_tabs_uncovers_the_buttons_over_the_list() {
@@ -321,7 +344,7 @@ fn the_words_of_a_half_go_one_way_and_are_never_cut_at_their_left() {
             s.pictures.invalidate();
             let mut laid = vec![];
             for _ in 0..26 {
-                laid.push(s.moment().laid);
+                laid.push(s.laid());
                 way.push((begins(&s), s.seen(pane)[0]));
             }
             let name = format!("{name} at {wide}");

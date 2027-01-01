@@ -90,8 +90,12 @@ mod limits;
 mod memory;
 #[cfg(feature = "custom-gpu")]
 mod node;
+#[cfg(all(test, any(target_os = "macos", windows)))]
+mod nova_scenes;
 #[cfg(all(test, native))]
 mod nova_small_tests;
+#[cfg(all(test, windows))]
+mod nova_surface_tests;
 #[cfg(all(test, target_os = "macos"))]
 mod nova_tests;
 mod options;
@@ -134,7 +138,7 @@ pub use filter_graph::{
 pub use glass::Glass;
 pub use gpu::Error;
 #[cfg(windows)]
-pub use gpu::d3d11::beside::with_next_picture;
+pub use gpu::d3d11::beside::{Beside, with_next_picture};
 pub use gradient::{AlphaInterpolation, Gradient, GradientColorSpace, GradientGeometry, Spread};
 pub use image::{Image, ImageData, ImageFormat, ImageRegion};
 pub use memory::{CanvasMemory, FragmentMemory, Memory};
@@ -186,6 +190,20 @@ pub use turbulence::{Turbulence, TurbulenceColorMatrix, TurbulenceDesc};
 pub fn set_shader_cache(dir: std::path::PathBuf) {
 	gpu::cache::set_dir(dir);
 }
+
+/// Nova: whether letters on a full ground take the colours of the screen's
+/// stripes (ClearType), as theirs always do.
+///
+/// Letters on anything else are grey, so a word changed its edges when it began
+/// to move, and two words beside each other were not alike. It holds for every
+/// window of this process, from its next frame on.
+#[cfg(windows)]
+pub fn set_subpixel_letters(on: bool) {
+	SUBPIXEL.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(windows)]
+pub(crate) static SUBPIXEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 /// Whether this process's windows can be translucent.
 ///

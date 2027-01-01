@@ -214,6 +214,9 @@ pub(crate) struct Held {
     /// And all that its computer finds beside them.
     #[serde(default)]
     rest: Option<Box<Rest>>,
+    /// The cards of the letters that were put away with it. An answer can still come to one before its computer hears of that.
+    #[serde(skip)]
+    cards: Vec<DecisionId>,
 }
 
 /// What another computer of the person had last, for when it is away. `turn`: which of them it is.
@@ -370,6 +373,7 @@ impl Held {
             undoes: false,
             ask: None,
             rest: None,
+            cards: vec![],
         }
     }
 
@@ -887,7 +891,7 @@ impl Desk {
     pub fn came_stands(&self) -> u64 {
         let mut turn = DefaultHasher::new();
         let rows = self.rows.turns();
-        (self.came.turn, rows.decided, rows.works, self.given_turn()).hash(&mut turn);
+        (self.came.turn, rows.decided, rows.works, self.given_turn(), self.put_away_just_now().count()).hash(&mut turn);
         (0..self.hosts.len()).for_each(|h| self.away(h).hash(&mut turn));
         turn.finish()
     }
@@ -1120,11 +1124,16 @@ impl Desk {
     }
 
     /// Cards of letters that a list of talks shows as talks, also when somebody asks something in them. Not one with an
-    /// answer that is ready or did not go out: that one is a question to the person.
+    /// answer that is ready or did not go out: that one is a question to the person, unless they put its letter away.
     pub fn letters_as_talks(&self) -> Vec<DecisionId> {
         let plain = |id: &DecisionId| self.decision(*id).is_some_and(nova_model::Decision::is_plain);
         let all = self.came.stream().into_iter().flat_map(|it| &it.letters);
-        all.copied().filter(plain).collect()
+        all.copied().filter(plain).chain(self.put_away_just_now()).collect()
+    }
+
+    /// The cards of the letters that the person put away here, until their computer has done it.
+    fn put_away_just_now(&self) -> impl Iterator<Item = DecisionId> {
+        self.came.held.iter().filter(|it| !it.back).flat_map(|it| it.cards.iter().copied())
     }
 
     /// Whether this card is no line of its own in a list of talks: its letter stands there, or comes there in a moment.
@@ -1774,15 +1783,15 @@ impl Desk {
             let Some(h) = self.came_at(on) else { continue };
             let here = self.hosts[h].reach == Reach::Here;
             // One that is away can get something new before it hears of this, and that nobody has seen.
-            let at = |n: &i64| {
+            let one = |n: &i64| {
                 let id = Id { on, n: *n };
-                let one = self.came.of(id).or_else(|| self.waiting_one(id));
-                one.map_or(self.now, |it| it.at)
+                self.came.of(id).or_else(|| self.waiting_one(id))
             };
-            let at = talks.iter().map(at).collect();
+            let at = talks.iter().map(|n| one(n).map_or(self.now, |it| it.at)).collect();
+            let cards = talks.iter().filter(|_| does == DoTalk::Done).filter_map(|n| one(n)?.card).collect();
             let key = self.luck.id(self.now);
             let rest = rests.get(&on).cloned().map(Box::new);
-            let it = Held { talks, does: does.clone(), at, same, live: here, rest, ..Held::empty(key, on) };
+            let it = Held { talks, does: does.clone(), at, same, live: here, rest, cards, ..Held::empty(key, on) };
             // It is there at once. What the computer says later is what counts.
             self.over_came(&it);
             self.came.held.push(it);

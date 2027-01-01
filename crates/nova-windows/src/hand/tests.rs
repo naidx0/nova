@@ -20,9 +20,15 @@ enum After {
     Gone,
     WholeWindow,
     Picture,
+    /// It goes on by itself, or stands still: each counts its pictures in `MOVES`.
+    Moves,
+    Stands,
 }
 
 struct Pretend(Line, Arc<std::sync::Mutex<After>>, Option<std::sync::mpsc::Sender<WindowId>>);
+
+/// How often a window was pictured that moves by itself, and one that stands still.
+static MOVES: [std::sync::atomic::AtomicU8; 2] = [const { std::sync::atomic::AtomicU8::new(0) }; 2];
 
 impl Pretend {
     fn is(&self, after: After) -> bool {
@@ -123,7 +129,11 @@ impl Reach for Pretend {
         // White, with something dark to press.
         let top = if self.is(After::Picture) { 60 } else { 20 };
         let dark = |n: usize| (10..30).contains(&(n % 100)) && (top..top + 20).contains(&(n / 100));
-        let dots: Vec<u8> = (0..10_000).flat_map(|n| [if dark(n) { 40 } else { 255 }; 3]).collect();
+        let light = if self.is(After::Moves) { 255 - MOVES[0].fetch_add(1, Ordering::Relaxed) } else { 255 };
+        if self.is(After::Stands) {
+            MOVES[1].fetch_add(1, Ordering::Relaxed);
+        }
+        let dots: Vec<u8> = (0..10_000).flat_map(|n| [if dark(n) { 40 } else { light }; 3]).collect();
         let mut png = vec![];
         let mut all = png::Encoder::new(&mut png, 100, 100);
         all.set_color(png::ColorType::Rgb);
@@ -420,6 +430,25 @@ fn whoever_follows_gets_pictures_and_where_it_pressed_and_nobody_else_does() {
         all.len() <= 2 && all.last() == Some(&Some([10.0, 10.0])),
         "what came too soon stands in the next one: {all:?}"
     );
+}
+
+/// An agent waits in a window that goes on meanwhile: one sees that. Of one that stands still nothing comes, and after some
+/// looks nobody pictures it again until the next step.
+#[test]
+fn whoever_follows_sees_a_window_go_on_while_its_agent_waits() {
+    for (after, least, most) in [(After::Moves, 3, 7), (After::Stands, 0, 1)] {
+        let state = Arc::new(std::sync::Mutex::new(after));
+        let (shared, answer, news) = start_with("pause(0.1); pause(3)", LONG, state).0;
+        shared.followed.store(true, Ordering::Relaxed);
+        let began = Instant::now();
+        answer.recv_timeout(Duration::from_secs(8)).expect("it ends");
+        assert!(began.elapsed() < Duration::from_millis(3_900), "its program waits no longer: {:?}", began.elapsed());
+        let came = news.try_iter().filter(|it| matches!(it, News::Before { .. })).count();
+        assert!((least..=most).contains(&came), "{came} pictures came");
+    }
+    let looked = MOVES[1].load(Ordering::Relaxed);
+    // The first, three that are the same, one after the step and the one that stays when it is done. Without an end it is nine.
+    assert!(looked <= 6, "one that stands still was pictured {looked} times in three seconds");
 }
 
 #[test]

@@ -104,7 +104,12 @@ async fn stream(here: &mut Window, far: &mut Window, thing: ThingId) -> Result<(
     }
     let known =
         if broke { far.offsets.iter().all(|it| here.offsets.contains(it)) } else { far.offsets == here.offsets };
-    if !known || here.view(thing) != far.view(thing) { Err(Gate::Order) } else { Ok(()) }
+    if !known || here.view(thing) != far.view(thing) {
+        return Err(Gate::Order);
+    }
+    // Who came back has all words a moment before its list is whole. Cut off in between, it would hear that list after the name
+    // that is given meanwhile, and the old name in it is no fault.
+    far.until(|w| w.listed && w.here()).await
 }
 
 /// A host kill during a live reply has to keep the last byte shown before it died.

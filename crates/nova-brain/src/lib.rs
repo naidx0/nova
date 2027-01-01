@@ -1697,9 +1697,10 @@ impl Brain {
         let count = look.count.clamp(1, MOST) as usize;
         let (ways, given) = self.ways(look, now)?;
         let order = match look.which {
-            Which::Open if look.worth => "t.waits DESC, t.bulk, t.at DESC",
+            // Of letters of one moment none changes its place because it was read.
+            Which::Open if look.worth => "t.waits DESC, t.bulk, t.at DESC, t.id",
             // Everything goes by time, also what went to many.
-            Which::Open => "t.waits DESC, t.at DESC",
+            Which::Open => "t.waits DESC, t.at DESC, t.id",
             Which::Later => "t.until",
             Which::Done => "t.at DESC",
         };
@@ -1737,14 +1738,14 @@ impl Brain {
             None if *look == all => {
                 let of = |which: &str, index: &str| {
                     let select = TALK.replace(" FROM talks t", &format!(" FROM talks t INDEXED BY {index}"));
-                    let sql = format!("{select} WHERE {which} AND {filter} ORDER BY t.at DESC, t.stand, t.id LIMIT ?");
+                    let sql = format!("{select} WHERE {which} AND {filter} ORDER BY t.at DESC, t.id LIMIT ?");
                     ask(&sql, [fit.clone(), vec![most.clone()]].concat())
                 };
                 let mut talks = of("t.waits = 1", "talks_waits")?;
                 if talks.len() <= count {
                     let mut more = of("t.waits = 0 AND t.stand = 0", "talks_stand")?;
                     more.extend(of("t.waits = 0 AND t.stand = 1", "talks_stand")?);
-                    more.sort_by_key(|it| Reverse(it.at));
+                    more.sort_by_key(|it| (Reverse(it.at), it.id));
                     talks.extend(more);
                 }
                 talks

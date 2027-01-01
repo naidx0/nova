@@ -310,10 +310,9 @@ fn line(doc: &mut Document, at: NodeId, of: ThingId, one: &Line) -> NodeId {
         _ => "",
     };
     let ran = one.ran.as_ref().unwrap_or(&one.model);
-    // One that is away is its sign, and no word beside it. While one line over the list names the computer of all of them, that
-    // stands where the word is.
+    // One that is away is its sign, where the others have their word: in a narrow pane nobody has the name of its computer.
     let gone = it.away.as_ref().filter(|it| !it.engine && one.word == it.word());
-    let (named, waits) = (one.on.is_some(), one.waits.as_deref());
+    let waits = one.waits.as_deref();
     let word = if gone.is_some() { "" } else { one.word };
     let on = one.on.as_ref().filter(|_| gone.is_none()).map_or("", |it| &it.says);
     let mut title = if it.whole.is_empty() { it.does.clone() } else { it.whole.clone() };
@@ -334,10 +333,11 @@ fn line(doc: &mut Document, at: NodeId, of: ThingId, one: &Line) -> NodeId {
                 <span class="helpers-model helpers-waits"><i:{marks::agent(&one.agent)}/><span class="fades">{waits}</span></span>
             } else {
                 <span class="helpers-model"><i:{marks::agent(&one.agent)}/><span class="model-words">{&one.model}</span></span>
-                if let Some(on) = &one.on { {|doc: &mut Document, at| how::on(doc, at, on, gone)} }
+                if gone.is_some() && one.on.is_some() { <span class="helpers-on"></span> }
+                else if let Some(on) = &one.on { {|doc: &mut Document, at| how::on(doc, at, on)} }
             }
             <span class="helpers-end">
-                if let Some(it) = gone.filter(|_| !named) { <span class="helpers-word">{|doc: &mut Document, at| signs::gone(doc, at, it, true)}</span> }
+                if let Some(it) = gone { <span class="helpers-word">{|doc: &mut Document, at| signs::gone(doc, at, it, true)}</span> }
                 else if !word.is_empty() { <span class="helpers-word">{word}</span> }
                 <span class="helper-time">{|doc: &mut Document, at| match it.took {
                     Some(took) => clock::ago(doc, at, it.since + took),

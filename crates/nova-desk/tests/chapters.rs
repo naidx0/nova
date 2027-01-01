@@ -855,6 +855,40 @@ fn what_failed_is_folded_and_its_line_says_so() {
     assert!(w.sees().iter().any(|it| it.starts_with("[open] Mend it")), "{:#?}", w.sees());
 }
 
+/// It stood there three times in red, at the head, at the line that counts and at the step itself ("when its unfolded is a little
+/// flawed sometimes with test being ran", the owner of 0.0.13, 1 January). What is shut says it, and what is open shows it.
+#[test]
+fn what_failed_is_said_once() {
+    let mut w = Works::new();
+    let all = |w: &Works| {
+        let sees = w.sees();
+        sees.into_iter().filter(|it| it.ends_with("1 failed") || it.ends_with("exit 2")).collect::<Vec<_>>()
+    };
+    w.says("I go through all of it.");
+    w.does(broken("npm run deploy"));
+    for n in 0..5 {
+        w.does(one(n));
+    }
+    let line = all(&w);
+    assert!(line.len() == 1 && line[0].starts_with(". [wrong] Ran "), "the line says it: {:#?}", w.sees());
+    w.press(". [wrong] Ran ");
+    let step = all(&w);
+    assert!(step.len() == 1 && step[0].contains("npm run deploy | exit 2"), "the step says it: {:#?}", w.sees());
+    w.press(". [wrong] Ran ");
+    w.press("I go through");
+    assert_eq!(w.sees(), ["[works, shut] I go through all of it. | 1 failed"]);
+    w.press("I go through");
+    w.says("Now I mend it.");
+    w.does(changed("src/pay.rs", 1, 1));
+    w.says("All the others work.");
+    w.add(Body::Ended(Ended { why: Why::Done, took: 9_000, ..Ended::default() }));
+    w.press("= ");
+    // It was opened by hand, so it is open in the turn as well.
+    assert!(w.sees().contains(&"[open] Go through all of it".to_owned()), "{:#?}", w.sees());
+    w.press("Go through all of it");
+    assert!(w.sees().contains(&"[shut] Go through all of it | 1 failed".to_owned()), "{:#?}", w.sees());
+}
+
 /// One card is open, that of what it does now or did last. What failed before that is a line as well, and red.
 #[test]
 fn what_failed_is_a_line_once_the_next_has_something_to_show() {

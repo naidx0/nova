@@ -219,7 +219,7 @@ impl Inner {
         if let Some(change) = change {
             self.announce(change, [News::Held(Holder::Agent(by))]);
         }
-        if !program::start(self.shared.clone(), run, ask, change.is_some()) {
+        if !program::start(self.shared.clone(), run, ask) {
             self.finish(Some(run), End::Failed);
         }
         Some(run)

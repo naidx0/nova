@@ -109,18 +109,20 @@ impl Texture {
 		mip + layer * self.0.mips
 	}
 
-	/// A swapchain's back buffer, rendered into through `rtv`.
-	pub(super) fn back_buffer(
+	/// A swapchain's buffer. The back buffer is rendered into through `rtv`
+	/// and, Nova, read through `srv`.
+	pub(super) fn buffer(
 		raw: ID3D11Texture2D,
-		rtv: ID3D11RenderTargetView,
+		rtv: Option<ID3D11RenderTargetView>,
+		srv: Option<ID3D11ShaderResourceView>,
 		format: Format,
 		size: [u32; 2],
 	) -> Self {
 		Self(Arc::new(TextureInner {
 			raw,
-			rtv: Some(rtv),
+			rtv,
 			dsv: None,
-			srv: None,
+			srv,
 			format: dxgi_format(format),
 			texel: format.texel_bytes(),
 			size,
