@@ -152,6 +152,16 @@ impl Write<'_> {
         self.found(sql, [serde_json::to_string(&words).unwrap_or_default()])
     }
 
+    /// What every thread is called. The names lie apart, so nobody reads thousands of sessions for one.
+    pub fn thread_names(&self) -> Result<Vec<(ThingId, String)>> {
+        let sql =
+            "SELECT id, json_extract(json, '$.thing.name') FROM rows WHERE json >= '{\"thing\"' AND json < '{\"thing#'
+                   AND json_extract(json, '$.thing.kind.thread') IS NOT NULL";
+        let mut all = self.db.prepare_cached(sql)?;
+        let all = all.query_map([], |row| Ok((ThingId(row.get(0)?), row.get(1)?)))?;
+        Ok(all.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Everything that the agent of this thread started or opened.
     pub fn started_by(&self, thing: ThingId) -> Result<Vec<Thing>> {
         let sql = "SELECT json FROM rows WHERE json >= '{\"thing\"' AND json < '{\"thing#' AND json_extract(json, '$.thing.from') = ?";

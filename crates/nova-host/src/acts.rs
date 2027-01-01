@@ -356,7 +356,7 @@ pub fn perform(
             thing.times.later = *until;
             w.put_thing(thing)?;
         }
-        Act::Say { thing, item, text, files, pick, how, chosen, by_hand: _ } => {
+        Act::Say { thing, item, text, files, pick, how, chosen, by_hand } => {
             if !there {
                 return refuse(NoCode::Invalid, "One of the files is not there any more.");
             }
@@ -366,6 +366,7 @@ pub fn perform(
             if by == Who::Me {
                 health::may_is_known(w, nova)?;
                 tools::typed(w, *item, text)?;
+                tools::meant::said(w, *thing, *item, text, by_hand)?;
                 if how.uses_draft() {
                     drafts::sent(w, *thing, text)?;
                 } else {

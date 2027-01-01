@@ -417,8 +417,10 @@ impl Desk {
         else {
             return false;
         };
-        let Act::Say { text, files, pick, chosen, .. } = &mut it.act else { return false };
+        let Act::Say { text, files, pick, chosen, by_hand, .. } = &mut it.act else { return false };
         moves(chosen, text, &words.text, None);
+        // Nobody knows how the new ones came there.
+        by_hand.clear();
         (text.clone_from(&words.text), files.clone_from(&words.files));
         if words.pick.is_some() {
             pick.clone_from(&words.pick);

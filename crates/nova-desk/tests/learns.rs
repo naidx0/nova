@@ -187,6 +187,7 @@ fn a_message_says_which_of_its_words_came_by_hand() {
     };
     assert_eq!(own(&|d| letters(d, "ask the café 🍞 chat")), ["ask the café 🍞 chat"]);
     assert!(own(&|d| d.typed(talk, "ask that chat")).is_empty(), "it came at once");
+    assert!(own(&|d| d.typed_by_hand(talk, "ask that chat")).is_empty(), "a guess that they took whole");
     // Before it, behind it and in the middle of it.
     assert_eq!(
         own(&|d| {

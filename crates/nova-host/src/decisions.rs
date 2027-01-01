@@ -520,6 +520,7 @@ fn ask_again(w: &mut Write, ask: AskId) -> Result<acts::Then> {
     let then = acts::generated(w, item.thing, new, &words, How::Now, |_| true)?;
     w.add(item.thing, id, None, Body::Ask(again))?;
     w.put_wait(&Wait { id, thing: item.thing, upon: None, held: false, answer: None })?;
+    crate::tools::meant::asked_again(w, item.thing, ItemId(ask.0), id)?;
     crate::tools::shows(w, item.thing)?;
     Ok(then)
 }

@@ -13,6 +13,7 @@ mod away;
 mod behind;
 pub mod brings;
 mod bundles;
+mod by_hand;
 pub mod came;
 mod card;
 mod chart;

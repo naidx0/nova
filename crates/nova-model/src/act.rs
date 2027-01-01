@@ -114,8 +114,8 @@ pub enum Act {
         /// What of the words was taken from the list behind `@`. An older engine passes over it and has the words.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         chosen: Vec<Chosen>,
-        /// Which of the words the person wrote or spoke themselves, from byte to byte. What was pasted or put there is not
-        /// in it, and an older window says nothing. Only in these words can they mean a session without `@`.
+        /// Which of the words the person typed by hand, from byte to byte. What was pasted, heard or put there is not in
+        /// it, and an older window says nothing. Only in these words can they mean a session without `@`.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         by_hand: Vec<(usize, usize)>,
     },

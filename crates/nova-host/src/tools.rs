@@ -48,6 +48,7 @@ use tokio::{
 use uuid::Uuid;
 
 pub mod afar;
+pub mod meant;
 pub mod relay;
 mod repo;
 
@@ -1364,6 +1365,7 @@ impl Host {
             let (found, news) = core.store.write(Keep::Soon, |w| {
                 let me = self.me(w, thing)?;
                 let named = self.one(w, &me, &what).transpose().or_else(|| self.named(w, &me, &what).transpose());
+                let named = named.or_else(|| self.named_in_words(w, &me, &what).transpose());
                 if let Some(mut other) = named.transpose()? {
                     self.uses(w, &needed, thing, &mut other)?;
                     let name = other.name.clone();
@@ -2394,6 +2396,16 @@ impl Host {
                 when = Hurry::Now;
             }
         }
+        // Nobody is asked for a stop, for no yes allows it elsewhere.
+        let to = if when == Hurry::Instead || text.trim().is_empty() {
+            to.to_owned()
+        } else {
+            match self.goes_to(who, to).await? {
+                Ok(to) => to,
+                Err(waits) => return Ok(waits),
+            }
+        };
+        let to = &*to;
         // What to answer, and to whom the call holds the line.
         let (said, holds) = self.change(|w| {
             let me = self.sender(w, who)?;
@@ -4113,6 +4125,7 @@ pub fn answered(
         }
         _ => "I do not want to answer this. Decide yourself, or leave it.".into(),
     };
+    let tells = meant::answered(w, thing, id, answer, &by)?;
     match w.wait(id)? {
         Some(wait) if wait.held => {
             let answer = match by {
@@ -4128,7 +4141,9 @@ pub fn answered(
             if then.is_some() {
                 return Ok(then);
             }
-            deliver_by(w, thing, format!("You asked: {}\nMy answer: {words}", ask.text), by)
+            // With a no it does not hear what the other session is called.
+            let asked = if tells == Some(false) { "May this session write to that one?" } else { &ask.text };
+            deliver_by(w, thing, format!("You asked: {asked}\nMy answer: {words}"), by)
         }
     }
 }

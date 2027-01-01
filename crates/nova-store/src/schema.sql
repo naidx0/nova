@@ -114,6 +114,8 @@ CREATE INDEX IF NOT EXISTS rows_from ON rows (json_extract(json, '$.thing.from')
     WHERE json >= '{"thing"' AND json < '{"thing#' AND json_extract(json, '$.thing.from') IS NOT NULL;
 CREATE INDEX IF NOT EXISTS rows_copy ON rows (key)
     WHERE json >= '{"thing"' AND json < '{"thing#' AND json_extract(json, '$.thing.copy') IS NOT NULL;
+CREATE INDEX IF NOT EXISTS rows_called ON rows (json_extract(json, '$.thing.name'), id)
+    WHERE json >= '{"thing"' AND json < '{"thing#' AND json_extract(json, '$.thing.kind.thread') IS NOT NULL;
 
 -- What agents made for the person, each thing once. `place`: the address of a file, or the talk and name of what was only
 -- shown. `mark` tells what is in it. `gone`: nothing lies there now.
