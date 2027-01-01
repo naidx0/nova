@@ -347,8 +347,9 @@ fn a_question_that_is_open_leaves_it_to_the_foot() {
     assert_eq!(s.each(".foot-away"), ["Mac Studio is away. What you write goes out when it is back"]);
 }
 
-/// In the list it is the sign alone (decided 88), with one and two lines at the end of the row and with three where the computer
-/// stands else. What was at work says since when its computer is away. The card of the session has its name.
+/// In the list it is that sign, with one and two lines at the end of the row and with three where the computer stands else. With
+/// two the name of the computer stands under it, as in every row. What was at work says since when its computer is away. The
+/// card of the session has its name.
 #[test]
 fn in_the_list_the_computer_of_a_session_is_that_sign() {
     let (mut s, works, rests) = studio(5 * 60_000 + 20_000);
@@ -362,7 +363,8 @@ fn in_the_list_the_computer_of_a_session_is_that_sign() {
             let icons = s.all(&part(id, &format!("{place} .gone-is .ico"))).len();
             let all = s.all(&part(id, ".gone-is")).len();
             lacks.so(&format!("{lines:?}: one sign with its mark"), icons == 2 && all == 1, (icons, all));
-            lacks.so(&format!("{lines:?}: and no name"), !s.each(&row).concat().contains("Studio"), s.each(&row));
+            let names = s.each(&row).concat().contains("Studio");
+            lacks.so(&format!("{lines:?}: its name only with two"), names == (lines == Lines::Two), s.each(&row));
         }
         let ends = [works, rests].map(|id| s.says(&part(id, ".end")));
         lacks.so(&format!("{lines:?}: its end says since when"), ends == ["5 min", "40 min"], ends);
@@ -383,6 +385,8 @@ fn in_the_list_the_computer_of_a_session_is_that_sign() {
 fn two_that_are_away_and_look_the_same_have_their_names_in_the_list() {
     let (mut s, works, _) = studio(5 * 60_000);
     let row = format!(".session:has(#side-{works})");
+    s.window.nova.act(|d| d.show_lines(Lines::Three));
+    s.run(400.0);
     assert!(!s.says(&row).contains("Studio"), "{}", s.says(&row));
     let now = crate::nova::now();
     s.window.nova.act(|d| {
@@ -392,7 +396,6 @@ fn two_that_are_away_and_look_the_same_have_their_names_in_the_list() {
         d.hear("ssh:other", Down::Rows { rev: 1, rows: vec![], anew: true });
         d.hear("ssh:other", Down::Bye { words: nova_model::AWAY.into() });
         d.time(now);
-        d.show_lines(Lines::Three);
     });
     s.run(400.0);
     assert!(s.says(&row).contains("Studio"), "{}", s.says(&row));

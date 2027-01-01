@@ -3542,8 +3542,8 @@ fn a_session_says_as_much_as_one_wants() {
         (high, count(".works-in"))
     };
     let both = |s: &mut Screen| (looks(s, "Say In a project"), looks(s, "Say Done with it"));
-    // Two lines are chosen, and one that rests has nothing to say in the second (decided 88).
-    assert_eq!(both(&mut s), ((36.0, 0), (36.0, 0)));
+    // Two lines are chosen, and one that rests has both.
+    assert_eq!(both(&mut s), ((58.0, 1), (58.0, 1)));
     assert!(!s.says(".left").contains("No project"), "{}", s.says(".left"));
     // How much a line says is chosen in Settings, and no more in the menu of the list as well.
     for (choose, placed, nowhere) in [("1", (36.0, 0), (36.0, 0)), ("3", (76.0, 2), (76.0, 2))] {
