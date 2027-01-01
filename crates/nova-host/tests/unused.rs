@@ -120,6 +120,32 @@ async fn a_page_holds_its_session_until_every_window_says_that_nothing_is_in_it(
     goes(&mut w, used, old).await;
 }
 
+/// An agent names another session in an answer that is still under way: the person goes there from it.
+#[tokio::test]
+async fn a_link_in_an_answer_that_is_under_way_holds_where_it_leads() {
+    let folder = tempfile::tempdir().unwrap();
+    let (agent, mut programs) = Puppet::new("one", Duration::ZERO);
+    let _host = Here::with(folder.path(), &[&agent], Limits { tick: Duration::from_millis(5), ..Limits::default() });
+    let mut w = Window::open(folder.path());
+    uses(&w, vec![]);
+    let used = w.thread_with(pick_of("one")).await;
+    let (held, old) = (session(&mut w).await, session(&mut w).await);
+    after(&mut w, 12).await;
+    w.look_at(used).await;
+    w.say(used, "Where is it?").await;
+    let mut p = programs.next().await;
+    p.begin().await;
+    p.words("w", "It is in ").await;
+    w.until("the answer begins", |w| !w.words(used).is_empty()).await;
+    p.words("w", &format!("nova:{}, and ", held.0.simple())).await;
+    w.until("the link", |w| w.words(used).concat().contains("nova:")).await;
+    there(&mut w, used, 12).await;
+    later(13 * HOUR);
+    goes(&mut w, used, old).await;
+    there(&mut w, used, 5).await;
+    assert!(w.busy(used) && !w.thing(held).settled, "{:?}", w.words(used));
+}
+
 /// Nobody knows what is used in it.
 #[tokio::test]
 async fn nothing_goes_while_a_window_is_there_that_does_not_tell_what_is_used() {

@@ -680,6 +680,37 @@ async fn a_helper_works_on_another_computer_and_comes_back_with_what_it_found() 
     assert!(matches!(&talk[0], (Some(Who::Agent(by)), text) if *by == it.boss && text == "say Forty two"), "{talk:?}");
 }
 
+/// What it says there is here while it still says it, and does not wait until the big file there has it.
+#[tokio::test]
+async fn an_answer_that_is_under_way_there_is_here() {
+    let (it, mut near, mut far) = Two::new().await;
+    asks(&mut near, it.boss, &starts("Speaks", "type 4000")).await;
+    let there = helper(&mut far, it.boss, "Speaks").await.id;
+    let mut look = it.seat(0).await;
+    look.open(there);
+    let came = |seat: &Seat| {
+        let said = seat.talk().into_iter().find(|it| it.1.starts_with("Typing:"));
+        said.map_or(0, |it| it.1.len())
+    };
+    let finder = nova_store::Finder::open(&it.folders[1].path().join("nova.db")).unwrap();
+    let (mut before, mut had) = (0, 0);
+    loop {
+        until(&mut look, "words that the big file there did not have", |s| came(s) > had).await;
+        (before, had) = (had, came(&look));
+        let mut row = 0;
+        let all = |item: Item| {
+            if let Body::Words { text, .. } = item.body {
+                row = text.len()
+            }
+        };
+        finder.changed(there, 0, 0, all).unwrap();
+        // Nothing of it was written there since the words before these came.
+        if row < before {
+            return;
+        }
+    }
+}
+
 /// Whoever started it asks it something and waits, and it says something by itself. Neither sees a difference to one here.
 #[tokio::test]
 async fn words_go_both_ways_between_two_computers() {
