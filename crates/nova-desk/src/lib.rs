@@ -558,6 +558,8 @@ enum Asked {
     Carry,
     /// The engine here was told which extensions and settings there are.
     CarryTold,
+    /// The same of the sites at which one is signed in.
+    SitesTold,
     ServerUses,
     /// Whether some are to come.
     OwnSkills(bool),
@@ -758,6 +760,8 @@ pub struct Desk {
     as_begun: Vec<(ThingId, Ms)>,
     /// Something that is remembered came or went, so another computer may lack it.
     carries: bool,
+    /// So often the engine here said where one is signed in, since this window is open.
+    signed_said: u64,
     /// What another computer has that one can bring over, and what came.
     carry: carry::Carry,
     ahead: Ms,
@@ -2040,7 +2044,7 @@ impl Desk {
             (Asked::TheirPlugins, got) => self.their_plugins(h, got),
             (Asked::Carry, got) => self.carry_got(id, got),
             // An older engine does not know it, and then the others hear nothing of them.
-            (Asked::CarryTold, _) => {}
+            (Asked::CarryTold | Asked::SitesTold, _) => {}
             (Asked::Server, got) => self.server_came(id, got),
             (Asked::ServerUses, got) => self.server_uses_came(h, got),
             (Asked::OwnSkills(comes), got) => self.own_skills_came(h, comes, got),

@@ -5,13 +5,13 @@
 //! one gets what it lacks as soon as it is met. So it also comes to one that is off now.
 
 use crate::{
-    Desk, Show, Slip,
+    Asked, Desk, Show, Slip,
     connected::here,
     services,
     works::{self, Same},
 };
 use nova_model::{
-    Act, AgentInfo, Ms, OutOf, Server, ServerId, SignOut, SignedSite, account_key,
+    Act, AgentInfo, Get, HostId, Ms, OutOf, Server, ServerId, SignOut, Signed, SignedSite, account_key,
     health::{Is, Part},
     of_account,
     servers::{Login, NO_KEY, NO_PASSWORD, WANTS_KEY, Works},
@@ -307,7 +307,28 @@ impl Desk {
         }
     }
 
-    pub(crate) fn heard_signed(&mut self, h: usize, it: nova_model::Signed) {
+    /// What the engine here keeps of it, how often it said so, and which computer this is. Nothing until it did since this
+    /// window is open: one from before that never does, and would refuse what a window tells it.
+    pub fn signed_here(&self) -> Option<(u64, HostId, &Signed)> {
+        let host = here(self).filter(|_| self.signed_said > 0).map(|h| &self.hosts[h])?;
+        Some((self.signed_said, host.id?, host.signed.as_ref()?))
+    }
+
+    /// Where one is signed in with the browser of this window.
+    pub fn say_sites(&mut self, all: Vec<SignedSite>) {
+        if let Some(h) = here(self) {
+            self.ask(h, Asked::SitesTold, Get::Signed(all));
+        }
+    }
+
+    /// Nobody is signed in there any more.
+    pub fn say_done(&mut self, mut all: Vec<SignOut>) {
+        all.iter_mut().for_each(|it| it.done = true);
+        self.say_outs(all);
+    }
+
+    pub(crate) fn heard_signed(&mut self, h: usize, it: Signed) {
+        self.signed_said += u64::from(here(self) == Some(h));
         let host = &mut self.hosts[h];
         if !host.room() && host.signed.as_ref() != Some(&it) {
             (host.signed, host.changed, self.carries) = (Some(it), true, true);

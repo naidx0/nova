@@ -466,6 +466,25 @@ fn a_press_with_an_older_engine_here_goes_to_one_that_knows_it() {
     assert!(it.how(&shop).is_empty(), "{:?}", it.how(&shop));
 }
 
+/// The window speaks to the engine here only once that one showed that it knows this, in the time that it is open. What it
+/// said an earlier time it may not know any more.
+#[test]
+fn an_older_engine_here_is_told_nothing_by_the_window() {
+    let mut it = All::new(1);
+    it.signs_in(MAC, &["shop.example"], 5);
+    it.rest();
+    let (said, here, signed) = it.app.desk.signed_here().unwrap();
+    assert_eq!((here, &signed.sites), (it.all[MAC].me.id, &it.all[MAC].signed.as_ref().unwrap().sites));
+    it.signs_in(MAC, &["bank.example"], 6);
+    it.rest();
+    assert!(it.app.desk.signed_here().unwrap().0 > said, "the window looks at it once more");
+    it.app.close_and_open(&mut it.all);
+    it.all[MAC].signed = None;
+    it.rest();
+    assert_eq!(it.how(&site("shop.example")), [How::In], "it is still known");
+    assert!(it.app.desk.signed_here().is_none());
+}
+
 /// Nova signs out with the command of the maker. Where there is none nobody would ever do it.
 #[test]
 fn an_agent_without_a_command_for_it_hears_no_word() {
