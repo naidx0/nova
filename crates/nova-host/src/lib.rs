@@ -199,6 +199,8 @@ pub struct Limits {
     pub fresh: Duration,
     /// For so long after it came an answer is one that somebody opens to write on.
     pub news: Duration,
+    /// Who goes through talks with the keys stays for less than this in each.
+    pub passes: Duration,
     /// The same with a timer, a browser or a helper in it, which end with it. Whether they are over it may never say.
     pub inside: Duration,
     /// How long Nova may be silent when something is said while it is at something else.
@@ -296,6 +298,7 @@ impl Default for Limits {
             unseen: Duration::from_secs(if cfg!(windows) { 60 } else { 2 * 60 }),
             fresh: Duration::from_secs(20),
             news: Duration::from_secs(30 * 60),
+            passes: Duration::from_secs(1),
             inside: Duration::from_secs(4 * 60 * 60),
             word: Duration::from_millis(1_500),
             // What the vendors keep ready for five minutes is still there, so this costs a tenth.
@@ -345,8 +348,6 @@ const PART: usize = 1 << 17;
 const STARTS: usize = 4;
 const HELLO: Duration = Duration::from_secs(10);
 const LOOK: Duration = Duration::from_secs(20);
-/// Who goes through talks with the keys stays for less than this in each.
-const PASSES: Duration = Duration::from_secs(1);
 
 /// Who wants to know how an agent is.
 #[derive(Clone, Copy, PartialEq)]
@@ -1706,9 +1707,11 @@ impl Host {
     fn brings_back(self: &Arc<Self>, soon: Soon) {
         let host = self.clone();
         self.spawn(async move {
-            sleep(PASSES).await;
-            let out = host.is_out(&soon.pick.agent) || host.at_its_limit(&soon.pick) || host.is_short();
-            if out || !host.shows(soon.thing) || !spawn_blocking(host.limits.spare).await.unwrap_or(false) {
+            sleep(host.limits.passes).await;
+            let agent = &soon.pick.agent;
+            let out = host.is_out(agent) || host.wants_a_sign_in(&host.key_in_use(agent));
+            let cannot = out || host.at_its_limit(&soon.pick) || host.is_short();
+            if cannot || !host.shows(soon.thing) || !spawn_blocking(host.limits.spare).await.unwrap_or(false) {
                 return;
             }
             let core = &mut *host.core();

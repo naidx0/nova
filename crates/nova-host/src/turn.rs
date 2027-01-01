@@ -4753,10 +4753,15 @@ impl Host {
     }
 }
 
-/// An answer that came not long ago and that nobody has seen, in a session of the person's own: who would answer there next.
+/// An answer to the person that came not long ago and that nobody has seen: who would answer there next. Where agents talk to each
+/// other, or a routine or another program began it, the next words come from them, and they open nothing before.
 pub(crate) fn news(w: &mut Write, thing: ThingId, lately: Duration) -> Result<Option<Soon>> {
-    let Some(it) = w.thing(thing)?.filter(|it| it.mark == Mark::Fresh && !it.inside) else { return Ok(None) };
+    let new = |it: &Thing| it.mark == Mark::Fresh && !it.inside && it.spoke.is_some();
+    let Some(it) = w.thing(thing)?.filter(new) else { return Ok(None) };
     let Kind::Thread { pick: Some(pick) } = it.kind else { return Ok(None) };
+    if w.chain(thing)?.hops > 0 {
+        return Ok(None);
+    }
     let soon = Soon { thing, workspace: it.workspace, pick };
     Ok(Some(soon).filter(|_| w.now.saturating_sub(it.touched) <= lately.as_millis() as Ms))
 }
