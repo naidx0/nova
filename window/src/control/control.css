@@ -736,7 +736,7 @@
 .set-piece .entry-words { flex-direction: column; align-items: stretch; gap: 1px; }
 .set-piece .entry-title { font: var(--row-name); }
 .set-piece .entry-about { font: var(--row-second); }
-/* What a routine is called, when it comes, and its switch: 44 high in one line. The name is whole, so without room for both
+/* What a routine is called, how often it comes, and its switch: 44 high in one line. The name is whole, so without room for both
    beside each other the time stands under it, and a longer one goes on in a second line, with the same room around them. */
 .does-one .entry-head { align-items: center; gap: 12px; }
 .does-one .entry { align-items: center; min-height: 44px; padding: 13px 0; text-align: left; }
@@ -748,6 +748,8 @@
 .messenger .does-one .entry-words { flex-wrap: nowrap; gap: 24px; }
 .messenger .does-one .entry-words > .entry-title { flex: 0 1 auto; min-width: 32px; margin-right: -14px; padding-right: 14px; white-space: nowrap; mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent); }
 .messenger .does-one .entry-words > .entry-about { margin-left: auto; white-space: nowrap; }
+.does-one .entry-about.asks { color: var(--ask-words); }
+.does-one.wrong .entry-about { color: var(--stopped); }
 .does-one .entry-acts { height: 44px; }
 .does-one .entry-more { padding-top: 0; }
 .does-one .centre-says { padding-bottom: 12px; }
@@ -773,6 +775,8 @@
 .side-plate .does-line > .types:not(.line), .does-line > .does-who { flex: 1; min-width: 0; width: auto; height: 32px; margin: 0 -8px 0 0; padding: 0 8px; }
 .does-line > .does-who { justify-content: space-between; color: var(--words); }
 .does-line > .does-who:hover { background: var(--raised); }
+/* No field: one reads it. Its words stand where those in the fields do. */
+:is(.does-next, .does-lacks) > p { flex: 1; min-width: 0; padding-left: 8px; }
 .does-as-you { display: flex; align-items: center; gap: 12px; padding: 4px 0; }
 .does-as-you > span { flex: 1; min-width: 0; }
 .does-form > .centre-ways { padding-top: 6px; }

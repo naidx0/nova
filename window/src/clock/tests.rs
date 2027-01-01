@@ -574,9 +574,9 @@ fn when_a_routine_comes_is_called_anew_at_midnight() {
     let doc = &mut s.window.ui;
     let (body, all) = (doc.body(), doc.create(Tag::Div));
     doc.append(body, all);
-    let comes = Some((wall + 49 * HOUR + HOUR / 2, 0));
+    let comes = (wall + 49 * HOUR + HOUR / 2, 0);
     crate::control::row::comes(doc, all, comes);
-    crate::control::row::names(doc, &[all], "Post".into(), comes);
+    crate::control::row::names(doc, all, "Post".into(), comes);
     for (gone, says) in [
         (0, "Sunday at 9:30"),
         (16 * HOUR - 1_000, "Sunday at 9:30"),
