@@ -430,6 +430,12 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             return send(get(Get::Slashes { workspace: work.project, agent: "pretend".into(), typed: true }), None);
         }
         GetSkills => return send(get(Get::Skills(work.project)), None),
+        // This window sits at another computer, so none of it reaches the logs of this one.
+        GetSessions => return send(get(Get::Sessions), ended),
+        Bring => {
+            let (id, agent, session) = (ThingId::new(), fine().agent, name);
+            return send(act(Act::Bring { id, agent, session, folder: String::new(), size: 0, ask: None }), ended);
+        }
         GetSkillLinks => {
             return send(get(Get::SkillLinks { workspace: work.project, link: "file:///notes".into() }), invalid);
         }
@@ -474,6 +480,12 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         GetShared => return send(get(Get::Shared { thing, id: item() }), None),
         GetPrints => return send(get(Get::Prints { thing, item: nova_model::ItemId::new(), had: 0 }), None),
         GetSeen => return send(get(Get::Seen { thing, item: nova_model::ItemId::new() }), missing),
+        GetPicture => {
+            return send(
+                get(Get::Picture { thing: work.thread, name: "never/made.png".into(), dots: [720, 300] }),
+                missing,
+            );
+        }
         GetHops => return send(get(Get::Hops { thing, before: None }), None),
         // This line comes from another computer, and only a window of the computer itself may.
         GetRuns => {
@@ -597,6 +609,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
                 ended,
             );
         }
+        ToolBring => return send(tool(Want::Bring { find: name }), ended),
         ToolGoal => {
             let goal = Want::Goal { command: "true".into(), files: vec![], at_most: None, at_least: None };
             return send(tool(goal), ended);

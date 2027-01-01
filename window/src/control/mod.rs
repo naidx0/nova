@@ -855,6 +855,9 @@ fn answers(nova: &mut Nova, does: impl FnOnce(&mut Through, &mut Desk) -> Then) 
         Then::Model(thing) => nova.later(move |doc, _| hand(doc, move |n| crate::talk::choose_model(n, thing))),
         Then::Folder(thing) => nova
             .later(move |doc, _| hand(doc, move |n| crate::talk::projects::choose(n, thing, format!("paper-{thing}")))),
+        Then::Sessions(thing, ask) => {
+            _ = crate::left::bring::answers(nova, thing, ask, &nova_model::Answer::Picked(vec![0]))
+        }
         Then::Say(words) => nova.tell(words),
     }
 }
@@ -1145,9 +1148,10 @@ fn pressed(nova: &mut Nova, key: Key, more: bool) {
         // The older moments lie to the right.
         Key::Left | Key::Right if on_panel(nova) => return moments::goes(nova, if key == Key::Left { -1 } else { 1 }),
         Key::Left | Key::Right => {
-            let Some(at) = SETTINGS.iter().position(|it| it.0 == list) else { return };
-            let to = at.saturating_add_signed(if key == Key::Left { -1 } else { 1 }).min(SETTINGS.len() - 1);
-            return open(nova, SETTINGS[to].0);
+            let all = in_order(nova);
+            let Some(at) = all.iter().position(|it| *it == list) else { return };
+            let to = at.saturating_add_signed(if key == Key::Left { -1 } else { 1 }).min(all.len() - 1);
+            return open(nova, all[to]);
         }
         // First what is marked, then the list that shows alone.
         Key::Escape if on_panel(nova) => panels::closes(nova, true),
@@ -1644,6 +1648,11 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         .reduce(f64::min)
 }
 
+/// The settings lie over the window, and nothing over them.
+pub fn settings_on_top(doc: &Document) -> bool {
+    doc.top_layer().is_some_and(|it| settings_in(doc, it).is_some())
+}
+
 /// The settings under this node. They have the keyboard as long as no field of theirs has it.
 fn settings_in(doc: &Document, at: NodeId) -> Option<NodeId> {
     drawn_in(doc, at, ".sheet:not(.bye) .set")
@@ -1951,6 +1960,14 @@ fn over_head(doc: &mut Document, ev: &mut Event) {
     ev.prevent();
 }
 
+/// The pages as they stand, also those that are folded. What is left to set up is on top, and when nothing is it can still be
+/// changed at the end.
+fn in_order(nova: &Nova) -> Vec<List> {
+    let left = cards::steps(nova).open() > 0;
+    let set_up = |is: bool| is.then_some(List::SetUp);
+    set_up(left).into_iter().chain(GENERAL).chain([List::Connected, List::Keys]).chain(set_up(!left)).collect()
+}
+
 /// Its lists at the left, and at the right the one that shows.
 fn settings(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) {
     let (now, _, name) = SETTINGS.iter().copied().find(|it| it.0 == page.list).unwrap_or(SETTINGS[0]);
@@ -1961,16 +1978,15 @@ fn settings(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) {
     let ribbon = !seeks && matches!(now, List::Appearance | List::SetUp);
     let far = cards::steps(nova).far();
     let parts = nova.desk.general_is_open();
-    // What is left to set up stands on top, and when nothing is it can still be changed there.
-    let of = |list: List| SETTINGS.iter().copied().filter(move |it| it.0 == list).map(Some);
-    let set_up = |is: bool| of(List::SetUp).filter(move |_| is);
-    let inside = GENERAL.into_iter().flat_map(of).filter(|_| parts);
-    let lists: Vec<_> = set_up(left > 0)
-        .chain([None])
-        .chain(inside)
-        .chain([List::Connected, List::Keys].into_iter().flat_map(of))
-        .chain(set_up(left == 0))
-        .collect();
+    let mut lists = vec![];
+    for list in in_order(nova) {
+        if list == GENERAL[0] {
+            lists.push(None);
+        }
+        if parts || !GENERAL.contains(&list) {
+            lists.extend(SETTINGS.iter().copied().filter(|it| it.0 == list).map(Some));
+        }
+    }
     let checking = now == List::Connected && nova_desk::connected::checking(&nova.desk);
     let node = ui!(retain doc, at =>
         <div class="centre set" tabindex="-1">
@@ -1987,7 +2003,7 @@ fn settings(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) {
             </div>
             </div>
             <div class="set-page">
-                <div class="set-head" class:on-ribbon={ribbon} on:wheel={|doc: &mut Document, ev: &mut Event| over_head(doc, ev)}>if ribbon { <div class="ribbon" aria-hidden="true">{|doc: &mut Document, at| if now == List::SetUp { cards::grows(doc, at, Words::Beside, far) } else { crate::ribbon::lies(doc, at, "looks", Words::Beside) }}</div> }<h2>{if seeks { "Found" } else if now == List::SetUp && left == 0 { "All set" } else { name }}</h2>
+                <div class="set-head" class:on-ribbon={ribbon} on:wheel={|doc: &mut Document, ev: &mut Event| over_head(doc, ev)}>if ribbon { <div class="ribbon" aria-hidden="true">{|doc: &mut Document, at| if now == List::SetUp { cards::grows(doc, at, Words::Beside, far) } else { crate::ribbon::lies(doc, at, "looks", Words::Beside) }}</div> }<h2>{if seeks { "Found" } else if now == List::SetUp && left == 0 && far.1 > 0 { "All set" } else { name }}</h2>
                     if now == List::Connected && !seeks {
                         if page.connected.found() && !checking {
                             <button id="copy-found" class="act bare need-quiet" on:click={press(connected::copies)}>"Copy results"</button>

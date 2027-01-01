@@ -304,6 +304,18 @@ pub enum Act {
         id: SkillGoneId,
         workspace: WorkspaceId,
     },
+    /// A session that another program began comes over as `id`, which `Get::Sessions` gave. The rest says which one the person
+    /// saw there: when it is another one by now, nothing comes. The original is only read.
+    Bring {
+        id: ThingId,
+        agent: String,
+        session: String,
+        folder: String,
+        size: u64,
+        /// The question of an agent that this answers.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ask: Option<AskId>,
+    },
     Plan(DoPlan),
     Draft(DoDraft),
     /// The agent of this thread makes its memory of the talk shorter now. Only while it rests.

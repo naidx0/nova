@@ -1007,8 +1007,8 @@ impl Mailbox {
     }
 
     /// The next letters after the one with this number, read or not, with all that tells which talk they belong to. When
-    /// the numbers of the folder mean others than in `era`, it begins anew.
-    fn brings(&mut self, sent: bool, was: &str, after: u32) -> Came<Value> {
+    /// the numbers of the folder mean others than in `era`, it begins anew. `newest`: of all these the last ones.
+    fn brings(&mut self, sent: bool, was: &str, after: u32, newest: bool) -> Came<Value> {
         let own = self.address.to_lowercase();
         self.with(|imap| {
             let gmail = imap.is_gmail()?;
@@ -1026,6 +1026,7 @@ impl Mailbox {
             };
             all.retain(|number| *number > after);
             let more = all.len() > PACK;
+            all.drain(..if newest { all.len().saturating_sub(PACK) } else { 0 });
             all.truncate(PACK);
             let Some(last) = all.last().copied() else {
                 return Ok(json!({"era": era, "last": after, "more": false, "mail": [], "gmail": gmail}));
@@ -1303,7 +1304,8 @@ pub fn program(args: &[String]) -> ExitCode {
                     BRINGS => {
                         let after =
                             params["arguments"]["after"].as_u64().and_then(|it| it.try_into().ok()).unwrap_or(0);
-                        mailbox.brings(params["arguments"]["sent"] == true, told("era"), after)
+                        let is = |name: &str| params["arguments"][name] == true;
+                        mailbox.brings(is("sent"), told("era"), after, is("newest"))
                     }
                     HEARS => mailbox.hears(params["arguments"]["on"] == true),
                     NAMES_FILES | TAKES_FILE => {
