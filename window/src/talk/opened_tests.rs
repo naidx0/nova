@@ -246,10 +246,10 @@ fn a_command_stands_there_as_it_was_typed_only_in_the_letters_of_code() {
             rows.filter_map(|it| if let nova_desk::Is::Live { it, .. } = it.is { Some(it.many) } else { None }).sum();
         assert_eq!(said, calls, "after {n} steps: {:?} {}", s.each(".told-what"), s.text());
     }
-    // Its steps stand in by the width of the sign before what it said.
+    // Its steps begin where the sign before what it said does, at the edge of the words (decided 64).
     let left = |s: &mut Screen, what: &str| s.all(what).into_iter().map(|it| s.rect(it)[0]).collect::<Vec<_>>();
     let edge = left(&mut s, ".told-does")[0];
-    let says = left(&mut s, ".told-chapter .answer");
+    let says = left(&mut s, ".told-chapter .told-sign");
     assert!(!says.is_empty() && says.iter().all(|it| (it - edge).abs() < 0.5), "{says:?} beside {edge}");
     // The scan finds one where it is.
     let mut s = Screen::new();

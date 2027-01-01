@@ -824,6 +824,88 @@ fn many_pictures_come_a_few_at_once_and_the_first_one_soon() {
     assert!(first == 2 && rounds <= 9, "{first} and {rounds}");
 }
 
+/// A gallery of sixty pictures, and a press on a link in it: the next page does not stand behind them, and they go with the page.
+#[test]
+fn the_next_page_far_away_waits_for_no_picture_of_the_one_before() {
+    let (mut s, talk) = far();
+    let names: Vec<_> = (0..60).map(|n| format!("in/{n}.png")).collect();
+    let mut files: Vec<(&str, &[u8])> = names.iter().map(|it| (it.as_str(), &b"one"[..])).collect();
+    files.extend([("index.html", &b"<h1>Boats</h1>"[..]), ("next.html", b"<h1>Next</h1>"), ("look.css", b"p {}")]);
+    let studio = Studio::new(&files);
+    let page = studio.opens(&mut s, talk, "index.html");
+    let on = s.window.nova.desk.host_on("other").unwrap();
+    studio.gets(&mut s, page, "look.css").unwrap();
+    let old: Vec<_> = names.iter().map(|it| studio.wants(&mut s, page, it, None)).collect();
+    assert_eq!(beside::asked(&s.window.nova, "other").len(), 8);
+    // It is here, so it stands behind nobody.
+    let look = studio.wants(&mut s, page, "look.css", None);
+    assert_eq!(beside::gave(&mut s.window.nova), [(look, whole(b"p {}"))]);
+    hears(&mut s, page, News::Loading);
+    let next = studio.wants(&mut s, page, "next.html", None);
+    // On a slow line not every place that is free is taken again. Whatever is asked for next, it is this page.
+    let (before, mut came) = (beside::asked(&s.window.nova, "other"), 0);
+    let is_new = |s: &Screen| beside::asked(&s.window.nova, "other").into_iter().find(|it| !before.contains(it));
+    while is_new(&s).is_none() {
+        let (id, name, at) = &before[came];
+        s.window.nova.hear("other", vec![Down::Got { id: *id, got: studio.gives(name, *at) }]);
+        came += 1;
+    }
+    assert!(is_new(&s).is_some_and(|it| it.1.ends_with("/next.html")), "{:?}", is_new(&s));
+    assert_eq!(beside::gave(&mut s.window.nova).len(), came);
+    // It stands there now, and wants a picture itself.
+    hears(&mut s, page, News::Address(far_page::address(far_page::place(on, HOME), "next.html")));
+    let gone = beside::gave(&mut s.window.nova);
+    assert_eq!(gone, old[came..].iter().map(|no| (*no, Err(Lacks::Gone))).collect::<Vec<_>>());
+    let its = studio.wants(&mut s, page, "in/59.png", None);
+    hears(&mut s, page, News::Address(far_page::address(far_page::place(on, HOME), "next.html") + "#top"));
+    studio.serves(&mut s);
+    let mut got = beside::gave(&mut s.window.nova);
+    got.sort_by_key(|it| it.0);
+    assert_eq!(got, [(next, whole(b"<h1>Next</h1>")), (its, whole(b"one"))]);
+}
+
+/// A page that asks for a fresh picture each second, and its computer is asleep for an hour.
+#[test]
+fn of_what_a_page_wants_again_and_again_while_its_computer_is_away_only_the_newest_waits() {
+    let (mut s, talk) = far();
+    let studio = Studio::new(&[("index.html", b"<h1>Boats</h1>"), ("chart.png", b"chart"), ("red.mp4", b"film")]);
+    let page = studio.opens(&mut s, talk, "index.html");
+    let on = s.window.nova.desk.host_on("other").unwrap();
+    goes_away(&mut s);
+    let part = studio.wants(&mut s, page, "red.mp4", Some((0, Some(1))));
+    let film = studio.wants(&mut s, page, "red.mp4", None);
+    let mut all: Vec<_> = (0..50).map(|_| studio.wants(&mut s, page, "chart.png", None)).collect();
+    let newest = all.pop().unwrap();
+    let gone: Vec<_> = all.into_iter().map(|no| (no, Err(Lacks::Gone))).collect();
+    assert_eq!(beside::gave(&mut s.window.nova), gone);
+    comes_back(&mut s, on);
+    s.until("it is asked for", |s| !beside::asked(&s.window.nova, "other").is_empty());
+    studio.serves(&mut s);
+    let mut got = beside::gave(&mut s.window.nova);
+    got.sort_by_key(|it| it.0);
+    let some = Ok(Part { size: 4, at: 0, bytes: b"fi".to_vec() });
+    assert_eq!(got, [(part, some), (film, whole(b"film")), (newest, whole(b"chart"))]);
+}
+
+/// `history.pushState(0, '', '/about')`: no file is called so, and the page is the one that it was.
+#[test]
+fn a_page_far_away_that_writes_its_own_address_stays_the_file_that_it_is() {
+    let (mut s, talk) = far();
+    let studio = Studio::new(&[("index.html", b"<h1>Boats</h1>")]);
+    let page = studio.opens(&mut s, talk, "index.html");
+    let on = s.window.nova.desk.host_on("other").unwrap();
+    let own = far_page::address(far_page::place(on, HOME), "index.html");
+    let host = own.trim_end_matches("index.html").to_owned();
+    for at in ["about", "", "?tab=2"] {
+        hears(&mut s, page, News::Address(host.clone() + at));
+        hears(&mut s, page, News::Title("Boats".into()));
+        hears(&mut s, page, News::Loaded { ok: true });
+        s.jump(30.0);
+        assert_eq!(path(&s.window.nova, page).unwrap().to_string_lossy(), format!("{HOME}/index.html"), "{at}");
+        assert_eq!(line(&s), "on Studio", "{at}");
+    }
+}
+
 /// `NOVA_PICTURES=<folder>`, run with `--ignored`: the line over the page in each moment. The page itself is the engine's
 /// to draw, and there is none here.
 #[test]

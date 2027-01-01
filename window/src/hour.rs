@@ -459,3 +459,59 @@ fn pictures_of_after_lunch() {
         crate::nova::WALL.set(None);
     });
 }
+
+/// One turn of each: a list, two helpers, a question, an answer. Every row that is moved by more than a step between two
+/// pictures, or is gone in one and there in the next, is written down.
+#[test]
+#[ignore = "pictures"]
+fn what_jumps_in_a_turn() {
+    for agent in ["claude", "codex", "omp"] {
+        let mut s = crate::six::with(agent);
+        s.window.ui.set_viewport(1100.0, 760.0, 1.0);
+        s.run(400.0);
+        s.for_an_agent();
+        s.say(
+            "plan Measure the page, Mend the photos, Run the tests\nsay I look at what is slow, and ask two helpers.\n\
+             read a.ts, b.ts\nhelp h1 asks Explore | Measure it | x\nhelp h2 asks Explore | Read it | x\n\
+             help h1 run npm run measure\nrun npm run measure ## See how long it takes\nsleep 1500\n\
+             ran npm run measure => 9 s\nhelp h1 done Nine seconds\nhelp h2 done All at once\n\
+             say The photos are most of it.\nplan +Measure the page, Mend the photos, Run the tests\n\
+             edit src/a.ts one\nedit src/b.ts two\nsleep 1200\nchoose How many at first? Three, Six\n\
+             say Good, three it is.\nrun npm test ## Run the tests\nsleep 1500\nran npm test => 212 passed\n\
+             plan +Measure the page, +Mend the photos, +Run the tests\nsleep 300\nstream 3\nused 300 71 95",
+        );
+        let mut was: Vec<(String, f32)> = vec![];
+        let mut looks = |s: &mut Screen, at: f64| {
+            let mut is: Vec<(String, f32)> = vec![];
+            for it in s.all(".talk-rows .bubble, .told-says, .told-line, .told-end, .answer, .card-name, .talk-says, .step-now, .question, .crew-switch") {
+                let [_, y, w, h] = s.rect(it);
+                if w > 0.0 && h > 0.0 {
+                    is.push((s.window.ui.text_content(it).chars().take(30).collect(), y));
+                }
+            }
+            for (name, y) in &is {
+                if let Some((_, old)) = was.iter().find(|it| it.0 == *name && !name.is_empty())
+                    && (y - old).abs() > 12.0
+                {
+                    eprintln!("JUMP {agent} {at:.0} {name:?}: {old:.0} to {y:.0}");
+                }
+            }
+            for (name, y) in &was {
+                if !is.iter().any(|it| it.0 == *name) {
+                    eprintln!("GONE {agent} {at:.0} {name:?} at {y:.0}");
+                }
+            }
+            was = is;
+        };
+        s.live(5000.0, |s, at| looks(s, at));
+        s.until("it asks", |s| !s.window.nova.desk.questions(s.window.nova.here().unwrap()).is_empty());
+        s.live(1200.0, |s, at| looks(s, 10_000.0 + at));
+        s.still(&format!("turn-{agent}-1-asks"));
+        s.types("1");
+        s.key(Key::Enter, PLAIN);
+        s.live(1500.0, |s, at| looks(s, 20_000.0 + at));
+        s.still(&format!("turn-{agent}-2-goes-on"));
+        s.live(6000.0, |s, at| looks(s, 30_000.0 + at));
+        s.still(&format!("turn-{agent}-3-over"));
+    }
+}

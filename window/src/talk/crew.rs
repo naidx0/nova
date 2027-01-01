@@ -444,7 +444,7 @@ impl Crew {
 struct Had(Vec<(String, NodeId)>);
 
 /// So high is a line in a block.
-const LINE: f32 = 32.0;
+const LINE: f32 = 30.0;
 
 /// One gave its line to another: those under it come up over it in one movement, and the new one comes in with them at the end.
 /// The edge of what comes up covers the one that goes, so that their words never mix.

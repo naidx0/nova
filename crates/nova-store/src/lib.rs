@@ -136,6 +136,8 @@ pub struct News {
     pub items: Vec<Item>,
     /// The kinds of which something was kept, or is kept no more. No window hears of these.
     pub kept: Vec<String>,
+    /// Sessions that went to another project, in the order in which that was written.
+    pub moved: Vec<(ThingId, nova_model::WorkspaceId)>,
 }
 
 /// Words that stream: whole in memory, `saved` bytes of them in their row, the rest in `pieces`.

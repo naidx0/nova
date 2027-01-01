@@ -272,7 +272,7 @@ fn the_window_wakes_itself_to_write_what_was_typed() {
     let due = s.window.nova.turn().expect("it wakes itself");
     let clock = s.window.nova.clock;
     assert!(due > clock && due <= clock + 1.1, "{due} at {clock}");
-    assert!(super::turn(&s.window.nova).is_some());
+    assert!(super::turn(&mut s.window.nova).is_some());
 }
 
 #[test]

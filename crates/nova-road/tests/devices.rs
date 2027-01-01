@@ -43,7 +43,8 @@ async fn pair_once_work_after_reopening_and_lose_access_even_in_an_open_stream()
     let road = window.pair(invite.link(), invite.digits()).await.unwrap();
     let refused = other.pair(invite.link(), invite.digits()).await.err().expect("link already taken");
     assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
-    assert_eq!(refused.to_string(), "Nova could not pair these devices.");
+    // It says so by now, and no longer only that it did not work.
+    assert_eq!(nova_road::Unpaired::of(&refused), Some(nova_road::Unpaired::Spent));
     assert!(host.devices().unwrap().iter().any(|p| p.id == window.id() && p.incoming && !p.outgoing));
     assert!(window.devices().unwrap().iter().any(|p| p.id == host.id() && !p.incoming && p.outgoing));
     assert!(host.road(window.id()).is_err());
@@ -146,6 +147,39 @@ async fn a_valid_quic_identity_without_a_grant_gets_no_stream() {
     }
     assert!(host.devices().unwrap().is_empty());
     tokio::join!(host.close(), visitor.close());
+}
+
+/// Only a link that is no good any more is called so. A request that broke off says nothing about it.
+#[tokio::test]
+async fn a_request_that_breaks_off_does_not_make_a_good_link_a_bad_one() {
+    use iroh::endpoint::ConnectionError;
+    let book = MemoryLookup::new();
+    let host = local(&book, Memory::new()).await;
+    let _door = host.door();
+    let visitor = Endpoint::builder(presets::Minimal)
+        .clear_ip_transports()
+        .relay_mode(RelayMode::Disabled)
+        .bind_addr("127.0.0.1:0")
+        .unwrap()
+        .bind()
+        .await
+        .unwrap();
+    let invite = host.invite().await.unwrap();
+    let good = u128::from_str_radix(invite.link().rsplit_once('.').unwrap().1, 16).unwrap();
+    for (id, reason) in [(good, &b""[..]), (good ^ 1, b"spent")] {
+        let at = EndpointAddr::new(host.id()).with_ip_addr(host.sockets()[0]);
+        let peer = visitor.connect(at, nova_road::ALPN).await.unwrap();
+        let (mut send, _recv) = peer.open_bi().await.unwrap();
+        send.write_all(&[&[2], &id.to_be_bytes()[..]].concat()).await.unwrap();
+        send.finish().unwrap();
+        let ConnectionError::ApplicationClosed(close) = timeout(HANGS, peer.closed()).await.unwrap() else {
+            panic!("no answer")
+        };
+        assert_eq!((close.error_code.into_inner(), &close.reason[..]), (1, reason));
+    }
+    let window = local(&book, Memory::new()).await;
+    window.pair(invite.link(), invite.digits()).await.expect("it is still good");
+    tokio::join!(host.close(), window.close(), visitor.close());
 }
 
 /// When each of two computers uses the other one there are two connections, and what goes on the older one counts as well.

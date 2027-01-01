@@ -244,6 +244,8 @@ impl Desk {
     fn another_is_in(&mut self, h: usize, agent: &str) {
         self.asked.retain(|_, (at, asked)| *at != h || !matches!(asked, Asked::Agents));
         self.hosts[h].health.remove(&nova_model::health::Part::Agent(agent.into()));
+        // All are looked at anew, and so each has its time again before nobody asks for it any more.
+        self.hosts[h].silent = (0, 0);
         self.ask(h, Asked::Agents, Get::Agents);
         self.stale = true;
         [crate::Show::Control, crate::Show::Computers, crate::Show::Models, crate::Show::List]
