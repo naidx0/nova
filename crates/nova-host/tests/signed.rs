@@ -15,7 +15,7 @@ fn at(moment: Ms) -> Ms {
 }
 
 fn site(site: &str, on: bool, moment: Ms) -> SignedSite {
-    SignedSite { site: site.into(), address: format!("https://login.{site}/in"), on, at: at(moment) }
+    SignedSite { site: site.into(), address: format!("https://login.{site}"), on, at: at(moment) }
 }
 
 /// What a window knows of it now. Nothing: nobody told it.
@@ -107,7 +107,7 @@ async fn it_is_still_known_when_no_window_is_open_and_the_engine_began_anew() {
     hears(&mut elsewhere(&house).await, &all).await;
 }
 
-/// A word that lets somebody in can stand in an address, and who they are as well.
+/// A word that lets somebody in can stand anywhere in an address, and who they are as well. So only its house goes.
 #[tokio::test]
 async fn nothing_that_lets_somebody_in_goes_to_another_computer() {
     let (house, mut owner) = House::new().await;
@@ -127,12 +127,12 @@ async fn nothing_that_lets_somebody_in_goes_to_another_computer() {
     assert_eq!(says(&mut owner, said).await, Ok(Got::Signed));
     let is = [
         to("desk.example", "https://desk.example"),
-        to("evil.example", "https://evil.example/in"),
-        to("shop.example", "https://login.shop.example/in"),
+        to("evil.example", "https://evil.example"),
+        to("shop.example", "https://login.shop.example"),
         to("wiki.example", "https://wiki.example"),
     ];
     hears(&mut laptop, &is).await;
-    for word in ["ada", "s3cret", "token", "sk-of-nobody", "aB3dE5", "localhost", "notes.html"] {
+    for word in ["ada", "s3cret", "token", "sk-of-nobody", "aB3dE5", "localhost", "notes.html", "example/in"] {
         assert!(!laptop.all().contains(word), "{word} is in {}", laptop.all());
     }
 }

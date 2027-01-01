@@ -129,11 +129,11 @@ mod tests {
     #[test]
     fn a_site_says_where_one_signs_in_and_nothing_of_who() {
         for (address, site, left) in [
-            ("https://login.shop.example/in", "shop.example", "https://login.shop.example/in"),
-            ("https://login.shop.example/in?user=ada&token=x#y", "shop.example", "https://login.shop.example/in"),
-            ("https://ada:word@Shop.example/in", "shop.example", "https://shop.example/in"),
+            ("https://login.shop.example/in", "shop.example", "https://login.shop.example"),
+            ("https://login.shop.example/in?user=ada&token=x#y", "shop.example", "https://login.shop.example"),
+            ("https://ada:word@Shop.example/in", "shop.example", "https://shop.example"),
             ("https://shop.example?user=ada/x", "shop.example", "https://shop.example"),
-            ("http://192.168.1.4:3000/", "192.168.1.4:3000", "http://192.168.1.4:3000/"),
+            ("http://192.168.1.4:3000/", "192.168.1.4:3000", "http://192.168.1.4:3000"),
         ] {
             assert_eq!(plain(address), Some((site.into(), left.into())), "{address}");
         }
