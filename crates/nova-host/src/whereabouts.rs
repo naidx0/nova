@@ -118,7 +118,7 @@ impl Host {
         // By name, or the order would change with each word that comes from one of them.
         devices.sort_by_key(|it| (&it.name, &it.id));
         let devices =
-            devices.iter().map(|it| format!("{} ({})", plain(&it.name), if it.here { "connected" } else { "away" }));
+            devices.iter().map(|it| format!("{} ({})", plain(&it.name), if it.here { "connected" } else { "closed" }));
         let devices = devices.collect::<Vec<_>>().join(", ");
         drop(core);
         let inbox = self.inbox.open_to_agents().iter().map(|it| plain(it)).collect::<Vec<_>>();
@@ -188,7 +188,7 @@ fn named(devices: &str) -> impl Iterator<Item = &str> {
     devices
         .split(", ")
         .filter(|it| !it.is_empty())
-        .map(|it| it.trim_end_matches(" (connected)").trim_end_matches(" (away)"))
+        .map(|it| it.trim_end_matches(" (connected)").trim_end_matches(" (closed)"))
 }
 
 /// What is otherwise than the agent knows it.
@@ -270,7 +270,7 @@ mod tests {
     fn full() -> Facts {
         Facts {
             who: "Opus 5.6 of Claude Code on their plan Max".into(),
-            devices: "Desktop (connected), iPhone (away)".into(),
+            devices: "Desktop (connected), iPhone (closed)".into(),
             rights: may(Rights::All).into(),
             inbox: "mail and meetings".into(),
             services: "linear and stripe".into(),
@@ -333,11 +333,11 @@ mod tests {
         let is = Facts { devices: String::new(), ..full() };
         assert!(since(&knew, &is).is_empty(), "one that is only forgotten is no news");
         // A phone sleeps and wakes all day.
-        let is = Facts { devices: "Desktop (away), iPhone (connected)".into(), ..full() };
+        let is = Facts { devices: "Desktop (closed), iPhone (connected)".into(), ..full() };
         assert!(since(&knew, &is).is_empty(), "{:?}", since(&knew, &is));
-        let is = Facts { devices: "Desktop (away)".into(), ..full() };
+        let is = Facts { devices: "Desktop (closed)".into(), ..full() };
         assert!(since(&knew, &is).is_empty(), "nor is one that was not there for long");
-        let devices = "Desktop (connected), iPad (connected), iPhone (away)";
+        let devices = "Desktop (connected), iPad (connected), iPhone (closed)";
         let is = Facts { devices: devices.into(), ..full() };
         assert_eq!(since(&knew, &is), [format!("Also theirs: {devices}.")]);
     }

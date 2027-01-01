@@ -2,6 +2,7 @@
 use crate::{
     dial,
     exchange::refused,
+    stands::Stand,
     wire::{self, OPEN, gone},
 };
 use iroh::{
@@ -78,6 +79,7 @@ pub struct Browser {
     broke: Arc<dial::Broke>,
     /// The line that is in use, or was.
     line: Arc<Mutex<Option<WeakConnectionHandle>>>,
+    stand: Arc<Stand>,
 }
 
 async fn bind(builder: Builder, key: &SecretKey, relays: &RelayMode) -> io::Result<Endpoint> {
@@ -126,7 +128,7 @@ impl Browser {
         let host = profile.host;
         let map = relays.relay_map();
         let endpoint = bind(builder, &profile.key, &relays).await?;
-        let broke = Arc::new(dial::Broke::default());
+        let (broke, stand) = (Arc::new(dial::Broke::default()), Arc::new(Stand::default()));
         let mut line = None;
         let first = if profile.pending {
             let offer = request.map(|((_, id), digits)| (id, digits));
@@ -136,6 +138,7 @@ impl Browser {
             profile.pending = false;
             profile.save(store).await?;
             line = Some(peer.weak_handle());
+            stand.listens(&peer);
             Some((Reader(from, watch(&peer, &broke), peer), to))
         } else {
             None
@@ -150,7 +153,27 @@ impl Browser {
             first: Arc::new(Mutex::new(first)),
             broke,
             line: Arc::new(Mutex::new(line)),
+            stand,
         })
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    async fn works(&self) -> bool {
+        for relay in self.relays.urls::<Vec<_>>() {
+            if dial::answers(&relay).await {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Ends once it is certain that the computer is away. While the phone itself has no net nobody knows that.
+    #[cfg(target_arch = "wasm32")]
+    pub async fn gone(&self) {
+        let line = || self.line.lock().ok().and_then(|it| it.as_ref()?.upgrade());
+        let heard = || line().map_or(0, |it| it.stats().udp_rx.bytes);
+        let up = || self.end.try_lock().is_ok_and(|it| it.endpoint.as_ref().is_some_and(dial::seems));
+        self.stand.gone(heard, up, || self.works()).await
     }
 
     async fn endpoint(&self) -> io::Result<Endpoint> {
@@ -219,6 +242,8 @@ impl Browser {
         self.end.lock().await.anew = None;
         let (mut to, from) = peer.open_bi().await.map_err(gone)?;
         to.write_u8(OPEN).await?;
+        self.stand.here();
+        self.stand.listens(&peer);
         Ok((Reader(from, watch(&peer, &self.broke), peer), to))
     }
 }
@@ -319,6 +344,46 @@ mod tests {
         denied.endpoint().await.expect("endpoint").close().await;
         assert!(Browser::open(route(), RelayMode::Disabled, Some(&pending), None, save).await.is_err());
         assert!(saved.borrow().is_none() && host.devices().expect("list").is_empty());
+        host.close().await;
+    }
+
+    /// The phone reads its old line only after the new one stands.
+    #[tokio::test]
+    async fn a_goodbye_on_the_line_before_says_nothing_of_the_one_that_works() {
+        let book = MemoryLookup::new();
+        let route = || {
+            Endpoint::builder(presets::Minimal)
+                .clear_ip_transports()
+                .bind_addr("127.0.0.1:0")
+                .expect("private socket")
+                .address_lookup(book.clone())
+        };
+        let host = Identity::open(Arc::new(Temporary::default()))
+            .expect("test key")
+            .bind(route(), RelayMode::Disabled)
+            .await
+            .expect("test host");
+        let _door = host.door();
+        book.set_endpoint_info(EndpointAddr::new(host.id()).with_ip_addr(host.sockets()[0]));
+        let offer = host.invite().await.expect("temporary offer");
+        let input = Some((offer.link(), offer.digits()));
+        let phone =
+            Browser::open(route(), RelayMode::Disabled, None, input, async |_: &[u8]| Ok(())).await.expect("in");
+        let is_away = async || {
+            let away = phone.stand.gone(|| 0, || false, || std::future::ready(false));
+            timeout(Duration::from_millis(100), away).await.is_ok()
+        };
+        let (mut old, _to) = phone.streams().await.expect("a line");
+        assert!(!is_away().await);
+        host.leaves();
+        timeout(Duration::from_secs(20), old.2.closed()).await.expect("it goes");
+        assert!(is_away().await, "it said so");
+        host.back().await;
+        let _new = timeout(Duration::from_secs(20), phone.streams()).await.expect("in time").expect("a new line");
+        assert!(!is_away().await, "it answers");
+        assert!(old.read_u8().await.is_err());
+        assert!(!is_away().await, "that was said on the line before");
+        phone.endpoint().await.expect("endpoint").close().await;
         host.close().await;
     }
 

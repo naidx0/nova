@@ -1,4 +1,4 @@
-import {Again, cut, happened} from "./again.mjs"
+import {Again, cut, happened, isCut, stands} from "./again.mjs"
 import {unlock} from "./vault.mjs"
 import {database, read} from "./storage.mjs"
 import {devices, paired} from "./computers.mjs"
@@ -47,11 +47,7 @@ let wake = 0, heard = 0, sent = 0, reading = false
 const leavingRoom = () => current?.leaving || input.waiting?.action === "leave" || input.next?.action === "leave"
 
 // An old frame can already be in the browser's queue when the phone wakes.
-function reach() {
-    if (!online) return "Away"
-    if (heard !== wake && current?.reach === "Here") return "Connecting"
-    return current?.reach
-}
+const reach = () => stands(online, heard === wake, current?.reach)
 
 function resume() {
     if (!worker || failed) return
@@ -154,7 +150,7 @@ function display(target, copy) {
         sent = wake
     }
     const state = reach()
-    draw({...current, reach:state, trouble:state === "Away" ? reason() : ""}, page, open, press, choose, copy)
+    draw({...current, reach:state, trouble:isCut(state) ? reason() : ""}, page, open, press, choose, copy)
     people(page === "rows" ? current : null, reach(), press)
     controls()
 }

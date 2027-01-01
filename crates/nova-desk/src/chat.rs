@@ -811,6 +811,9 @@ impl Chat {
         }
         self.is_cut |= !cut.is_empty();
         self.changed(&cut, false);
+        // A table that had many rows for a moment keeps their room, on a Mac twice as much as anywhere else.
+        self.slots.shrink_to_fit();
+        self.made.shrink_to_fit();
         let over = self.items.iter().rev().find(|i| is_end(i)).map_or(0, |end| end.n).min(self.stands);
         self.kept.rests(self.items.iter().take_while(|i| i.n < over));
     }
