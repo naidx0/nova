@@ -253,7 +253,15 @@ impl Over {
         if was.is_none() {
             // One of them was answered elsewhere, or one more came: the others stand there as before.
             let same = |it: &&Card| it.asks.as_ref().zip(self.asks.as_ref()).is_some_and(|(a, b)| a.shares(b));
-            let since = doc.state::<Card>(at).filter(same).and_then(|it| it.over_box);
+            let old = doc.state::<Card>(at).filter(same);
+            let since = old.and_then(|it| it.over_box);
+            let went = |it: &Card| {
+                let id = it.key(it.held.open).1.filter(|_| it.held.keys.is_some());
+                id.is_some_and(|id| self.asks.as_ref().is_none_or(|it| !it.ids.contains(&id)))
+            };
+            if old.is_some_and(went) {
+                crate::keys::field_went(doc);
+            }
             let over_box = Some(since.unwrap_or(doc.now + TWICE));
             doc.set_state(at, Card { over_box, asks: self.asks.clone(), ..Card::new(self.form.clone(), true) });
         }
@@ -309,7 +317,9 @@ impl Asks {
         let skipped: BTreeSet<_> = self.ids.iter().enumerate().filter(|it| is(it.1)).map(|it| it.0).collect();
         let open = was.get(held.open).and_then(|id| self.ids.iter().position(|it| it == id));
         let first = || (0..given.len()).find(|n| given[*n].is_none() && !skipped.contains(n));
-        Held { open: open.or_else(first).unwrap_or(0), given, skipped, ..held }
+        // Who types into one that goes gives no answer to the next one with the letters that follow.
+        let keys = held.keys.filter(|_| open.is_some());
+        Held { open: open.or_else(first).unwrap_or(0), given, skipped, keys, ..held }
     }
 }
 
@@ -370,6 +380,12 @@ impl Card {
 
     fn count(&self) -> usize {
         self.form.questions().count()
+    }
+
+    /// What this one is known by. When one before it goes it stays as it is, with the keyboard in it.
+    fn key(&self, n: usize) -> (usize, Option<AskId>) {
+        let id = self.asks.as_ref().and_then(|it| it.ids.get(n)).copied();
+        (if id.is_none() { n } else { 0 }, id)
     }
 
     fn question(&self, n: usize) -> Option<&Question> {
@@ -657,7 +673,7 @@ fn slot(doc: &mut Document, at: NodeId, card: &Card) -> NodeId {
     ui!(retain doc, at =>
         <div class="ask-slot" class:turns={card.came.is_some()}>
             <div class="ask-bodies">
-                for (n, question) in card.form.questions().enumerate().filter(|it| card.whole || it.0 == open), key = n {
+                for (n, question) in card.form.questions().enumerate().filter(|it| card.whole || it.0 == open), key = card.key(n) {
                     <div class="ask-body" class:is-open={n == open} class:is-done={done(n)} class:is-skipped={card.held.skipped.contains(&n)} inert={n != open}>
                         <div class="ask-top" class:has-turns={matches!(question.field, Field::Day { .. })}>
                             {|doc: &mut Document, at| sign(doc, at, n, done(n))}
@@ -1487,11 +1503,11 @@ fn settles(doc: &mut Document, at: NodeId, place: Place, heard: Heard, held: Opt
     if left && stood {
         leaves_from(doc, at, place);
     }
-    let keys = card.held.keys.filter(|_| !left && doc.focused().is_none());
+    let keys = card.held.keys.filter(|_| !left);
     doc.set_state(at, card);
     let node = shows(doc, at);
-    // It was drawn anew while one was at it.
-    if let Some(Keys(nth, caret)) = keys {
+    // It was drawn anew while one was at it. Until then the old one has the keyboard, so this is asked now and not before.
+    if let Some(Keys(nth, caret)) = keys.filter(|_| doc.focused().is_none()) {
         match nth.and_then(|it| controls(doc, at).get(it).copied()) {
             Some(it) => {
                 doc.focus(it);

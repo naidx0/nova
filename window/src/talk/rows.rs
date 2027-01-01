@@ -35,6 +35,8 @@ pub struct Around {
     messenger: bool,
     /// The line above the box has this list while it is worked by.
     above: Option<ItemId>,
+    /// A plan at its side has this list.
+    beside: Option<ItemId>,
 }
 
 impl Around {
@@ -43,6 +45,7 @@ impl Around {
             thing,
             messenger: nova.desk.nova() == Some(thing),
             above: nova.desk.plan_now(thing).map(|(item, _)| item),
+            beside: nova.desk.own_list(thing).filter(|_| nova.desk.plan(thing).is_none()).map(|(item, _)| item),
         }
     }
 }
@@ -71,6 +74,7 @@ struct Shown {
     /// The sessions that stand under its words by themselves, as one number.
     unnamed: u64,
     above: bool,
+    beside: bool,
     /// The plan that was taken away here can come back.
     comes_back: bool,
     /// What was cleared from a drawing here can come back, or the later one.
@@ -687,7 +691,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
         |i: Option<usize>| i.and_then(|i| nova.desk.row(thing, i)).is_some_and(|it| kind(&it.is) == "row-answer");
     let joins = |i| around.messenger && kind(&row.is) == "row-answer" && speaks(i);
     let folded = |i: usize| match nova.desk.row(thing, i).map(|it| (it.id, it.is)) {
-        Some((id, Is::Fold { took, about, open })) => Some(Worked { id, says: words::worked(took), about, open }),
+        Some((id, Is::Fold { took, about, open, .. })) => Some(Worked { id, says: words::worked(took), about, open }),
         _ => None,
     };
     // In Nova's own talk that line is in this one. Elsewhere it stands over the answer.
@@ -739,6 +743,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
             0
         },
         above: around.above == Some(row.id.item),
+        beside: around.beside == Some(row.id.item),
         comes_back: matches!(&row.is, Is::Work(it) if comes_back(nova, thing, it)),
         brings: if let Is::Work(it) = &row.is { brings(nova, it).map(|it| it.2) } else { None },
         last_step: nova.desk.step(thing, i).is_some_and(|it| it[1]),
@@ -827,7 +832,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     }
     if blocks && matches!(shown.kind, "row-answer") {
         crate::pages::tiny_stands(doc, node, thing);
-        shown::pictures::stands(doc, node, nova, thing);
+        shown::pictures::stands(doc, node, nova, (thing, shown.id));
     }
     let large = (whole || shown.told.is_some())
         && doc.query_all_in(node, ".md-cards, figure, .tbl").is_ok_and(|it| !it.is_empty());
@@ -917,11 +922,11 @@ pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
             let job = nova.desk.job(thing, row.id, *open);
             some(&[&job.name, &job.says()])
         }
-        Is::Fold { took, about, .. } => {
+        Is::Fold { took, about, failed, .. } => {
             if about.is_empty() {
                 words::worked(*took)
             } else {
-                (*about).into()
+                some(&[about, failed])
             }
         }
         Is::Rest { about, .. } => (*about).into(),
@@ -1118,10 +1123,18 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
         Is::Chapter { name, wrong, services, figure, changes, open } => {
             _ = opened::chapter(doc, node, (thing, id), ([name, figure], services), changes, wrong, open)
         }
-        Is::Fold { took, about, open } => {
+        Is::Fold { took, about, failed, open } => {
             // How long it took stands under its last words. In Nova's own talk this line is there.
             let took = words::worked(took);
-            _ = fold(doc, node, thing, id, if shown.messenger || about.is_empty() { &took } else { about }, about, open)
+            _ = fold(
+                doc,
+                node,
+                thing,
+                id,
+                if shown.messenger || about.is_empty() { &took } else { about },
+                [about, failed],
+                open,
+            )
         }
         Is::Rest { kinds, about, open, .. } => _ = rest(doc, node, nova, (thing, id), &kinds, about, open),
         Is::Live { it, .. } => opened::live(doc, node, (thing, id), it, lacks(nova, thing, id)),
@@ -1152,7 +1165,7 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
                 files(doc, at, nova, thing, id.item, all, &nova.desk.made_files(thing, id.item))
             })
         }
-        Is::Plan { plan, count, .. } => _ = steps(doc, node, plan, &count, shown.above),
+        Is::Plan { plan, count, .. } => _ = steps(doc, node, plan, &count, [shown.above, shown.beside]),
         Is::Ask(it) => _ = answered(doc, node, &it),
         Is::Shared(it) => _ = rooms::card(doc, node, thing, it),
         Is::End(words) => _ = ended(doc, node, &words),
@@ -1230,7 +1243,7 @@ fn under(
                 <i:{Icon::Copy14}/><i:{Icon::Check12}/>
             </button>
             <span class="told-ago" title={clock_time(it.at)}>{|doc: &mut Document, at| clock::ago(doc, at, it.at)}</span>
-            if let Some(it) = below { <div>{|doc: &mut Document, at| fold(doc, at, thing, it.id, &it.says, it.about, it.open)}</div> }
+            if let Some(it) = below { <div>{|doc: &mut Document, at| fold(doc, at, thing, it.id, &it.says, [it.about, ""], it.open)}</div> }
             if worked.is_none() { <span class="told-took">{|doc: &mut Document, at| crate::count::draw(doc, at, &words::counts(it.took.max(1_000)))}</span> }
             if let Some(it) = pages { <span class="read-in">{|doc: &mut Document, at| super::sources::pages(doc, at, nova, thing, it)}</span> }
             if let Some(words) = words::used(it.wrote, it.read) { <span class="told-by">{words}</span> }
@@ -1722,11 +1735,24 @@ pub fn unfold(doc: &mut Document, ev: &mut Event, thing: ThingId, id: RowId) {
 }
 
 /// All that a turn did before its last words. Under the pointer it says what that was.
-fn fold(doc: &mut Document, node: NodeId, thing: ThingId, id: RowId, says: &str, about: &str, open: bool) -> NodeId {
+/// All that a turn did, in one line. What failed in it and nobody put right stands there, too, in red.
+fn fold(
+    doc: &mut Document,
+    node: NodeId,
+    thing: ThingId,
+    id: RowId,
+    says: &str,
+    [about, failed]: [&str; 2],
+    open: bool,
+) -> NodeId {
+    let named = [says, if says == about { "" } else { about }, failed];
+    let named = named.into_iter().filter(|it| !it.is_empty()).collect::<Vec<_>>().join(". ");
     ui!(retain doc, node =>
-        <button class="took digits" class:open={open} title={about} aria-expanded={open.to_string()} aria-label={if says == about { about.to_owned() } else { format!("{says}. {about}") }}
+        <button class="took digits" class:open={open} title={about} aria-expanded={open.to_string()} aria-label={named}
             on:click={move |doc: &mut Document, ev: &mut Event| unfold(doc, ev, thing, id)}>
+            if !failed.is_empty() { <span class="told-cross">{|doc: &mut Document, at| super::crew::over(doc, at, true, false)}</span> }
             {says}<span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span>
+            if !failed.is_empty() { <span class="told-result told-wrong">{failed}</span> }
         </button>
     )
 }
@@ -2097,15 +2123,15 @@ fn files(
     )
 }
 
-/// The agent's own list. While it is worked by, the line above the box says it instead.
-fn steps(doc: &mut Document, node: NodeId, plan: &Plan, count: &str, above: bool) -> NodeId {
+/// The agent's own list. While it is worked by, the line above the box says it instead, and at the side of the talk the plan does.
+fn steps(doc: &mut Document, node: NodeId, plan: &Plan, count: &str, [above, beside]: [bool; 2]) -> NodeId {
     let all = plan.phases.iter().flat_map(|p| &p.steps);
     ui!(retain doc, node =>
-        <div class="card" class:away={above} role="group" aria-label={words::OWN_LIST}>
+        <div class="card" class:away={above} class:at-side={beside} role="group" aria-label={words::OWN_LIST}>
             <p class="card-name">{words::OWN_LIST}<span class="digits">{count}</span></p>
             for (i, step) in all.enumerate(), key = i {
                 <p class="todo" class:done={step.state == StepState::Done} class:now={step.state == StepState::Now}>
-                    // While it works this list stands over the box, with the Comb at its step. Here nobody is at one.
+                    // While it works this list stands over the box, with the light at its step. Here nobody is at one.
                     <span class="sign">if step.state == StepState::Done { <i:check/> } else { {|doc: &mut Document, at| crate::signs::helper(doc, at, None, nova_desk::Far::ToCome)} }</span>
                     <span>{&step.text}</span>
                 </p>

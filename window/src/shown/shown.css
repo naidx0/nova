@@ -175,11 +175,15 @@
 .part-side .part-shot { position: absolute; inset: 0; }
 .part-shot.is-on-light { background: var(--words); }
 .part-shot.is-gone::after { content: 'This picture is not there'; position: absolute; inset: 0; display: grid; place-items: center; }
+.part-why { position: absolute; inset: 0; display: grid; place-items: center; padding: 0 12px; color: var(--words3); font: var(--second); text-align: center; }
 .part-edge { position: absolute; left: calc(var(--at) * 100%); top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--words); pointer-events: none; }
 .part-edge b { position: absolute; left: -14px; top: 50%; width: 30px; height: 30px; margin-top: -15px; display: grid; place-items: center; border-radius: 50%; background: inherit; color: var(--on-white); }
 .part-edge .ico { width: 16px; height: 16px; }
 .part-ends { display: flex; justify-content: space-between; gap: 16px; margin-top: 8px; color: var(--words2); font: var(--second); }
 .part-ends span { min-width: 0; overflow-wrap: anywhere; }
+.part-end { min-width: 0; }
+.part-end:last-child { text-align: right; }
+.part-end:not([disabled]):hover { color: var(--words); }
 .part-row { display: flex; gap: 10px; overflow-x: auto; }
 .part-open { flex: none; display: flex; flex-direction: column; gap: 8px; text-align: left; border-radius: var(--r-row); }
 .part-open .part-shot { position: relative; display: block; width: calc(150px * var(--shape, 1.6)); height: 150px; border-radius: var(--r-row); overflow: hidden; background: var(--kind); }

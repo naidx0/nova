@@ -116,6 +116,9 @@ fn the_skill_list_comes_from_the_projects_computer_and_a_switch_waits_on_disk() 
     assert!(wrote < sent);
     d.hear("one", Down::Done { id, outcome: Outcome::No(no) });
     assert!(d.skill_on(a, &skill.id), "a refusal puts it back");
+    // While only its line is made anew they stay, and nobody calls it away.
+    d.hear("one", Down::Bye { words: nova_model::COMING.into() });
+    assert_eq!(d.skills(a), Some(Ok(std::slice::from_ref(&skill))));
     d.hear("one", Down::Bye { words: "Away".into() });
     assert!(matches!(d.skills(a), Some(Err(_))));
 }

@@ -206,9 +206,11 @@ async fn it_goes_on_where_it_was_when_the_engine_comes_again() {
     while !all.iter().any(|it| it["kind"] == "over") {
         all.extend(json(&line(&mut out).await));
     }
-    assert_eq!(all.iter().filter(|it| it["kind"] == "words").count(), 1, "{all:?}");
+    // Its session goes on by itself, and who waits for it gets the answer.
+    let words: Vec<_> = all.iter().filter(|it| it["kind"] == "words").map(|it| it["text"].as_str().unwrap()).collect();
+    assert_eq!(words, ["One.", "I went on"], "{all:?}");
     assert_eq!(all.iter().filter(|it| it["kind"] == "started").count(), 1, "{all:?}");
-    assert_eq!(timeout(LONG_ENOUGH, it.wait()).await.unwrap().unwrap().code(), Some(5), "it was cut off");
+    assert_eq!(timeout(LONG_ENOUGH, it.wait()).await.unwrap().unwrap().code(), Some(0), "it is done");
 }
 
 /// An engine without a window: the person has a terminal, and that is enough.

@@ -152,6 +152,8 @@ pub(crate) struct Taste {
     pub pages_beside: bool,
     /// What agents open without being asked is only a row in the talk.
     pub no_opens: bool,
+    /// The parts of "General" stand under it in the settings.
+    pub general: bool,
     /// Agents may look up where the person was on the web.
     pub shows_visits: bool,
     /// Nova offers to bring the sign-ins of another browser of this Mac too.

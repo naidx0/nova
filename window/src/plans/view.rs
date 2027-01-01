@@ -243,7 +243,7 @@ pub fn sign(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, step: &
     ui!(retain doc, at =>
         <span class="pl-is">match far {
             Far::ToCome => <i class="pl-nth digits" class:due={step.due}>{nth.to_string()}</i>,
-            Far::Works => <span class="pl-works">{|doc: &mut Document, at| signs::work(doc, at, signs::does(nova, thing))}</span>,
+            Far::Works => <span class="pl-works">{|doc: &mut Document, at| signs::ring(doc, at, false)}</span>,
             Far::Waits => <i class="needs"><i:asks/></i>,
             Far::Done => <i class="pl-tick"><i:check/></i>,
             Far::Stopped => <i class="pl-cross"><i:x/></i>,

@@ -293,8 +293,8 @@ fn who_stands_at_a_limit_says_when_it_goes_on_and_nothing_is_red() {
     let id = begin(&mut s, AGENTS[12].0, Some(AGENTS[12].1), AGENTS[12].2);
     s.until("the limit", |s| s.window.nova.desk.needs().len() == 1);
     s.run(300.0);
-    // Since 25 December what is done and unread stands before it: that is the person's turn, and this is not. Here those
-    // fill the list, so it is one press away.
+    // Since 25 December what is done and unread comes to a place before it: that is the person's turn, and this is not. Here
+    // those fill the list, so it is one press away.
     s.press("#more-default");
     s.run(300.0);
     let line = s.one(&format!("#side-{id}"));
@@ -314,10 +314,11 @@ fn who_stands_at_a_limit_says_when_it_goes_on_and_nothing_is_red() {
     assert_eq!((names.len(), states.len()), (done.len(), done.len()), "one of each for each row");
     let at = names.iter().position(|it| it == AGENTS[12].1);
     let at = at.unwrap_or_else(|| panic!("{} in {names:?} {states:?}", AGENTS[12].1));
-    assert!(at > done.iter().rposition(|it| *it).unwrap(), "behind what is done: {names:?} {done:?}");
+    assert!(!done[at], "it is no result: {names:?} {done:?}");
+    let others = |it: &usize| *it != at;
     assert!(
-        states[at + 1..].iter().all(|it| !it.contains(':')) && !holds[at + 1..].contains(&true),
-        "and before the rest: {states:?}"
+        (0..names.len()).filter(others).all(|it| !states[it].contains(':') && !holds[it]),
+        "and of the others none says that: {states:?} {holds:?}"
     );
     // The new tab says the same, without the red sign, and so does Find.
     assert_eq!(s.all(".goes .cut").len(), 0, "{}", s.says(".goes"));
