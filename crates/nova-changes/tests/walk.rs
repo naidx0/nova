@@ -546,3 +546,37 @@ fn a_line_that_a_person_wrote_between_two_steps_is_not_picked_for_the_plan() {
     let own = w.book.own(w.thing, plan).unwrap();
     assert_eq!((own.files.len(), own.unsure), (0, 1), "{own:?}");
 }
+
+/// The person writes into a file while the agent is at work, and then the agent changes another line of it. No step says that, and
+/// its own first look at the file was before that. So nobody can tell the line from the agent's, and the file is not surely its own.
+#[test]
+fn a_line_that_a_person_wrote_before_a_step_in_the_same_file_is_not_surely_the_agents() {
+    let w = World::new();
+    w.write("first.txt", "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n");
+    w.write("again.txt", "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n");
+    w.git(&["add", "-A"]);
+    w.git(&["commit", "-qm", "Second"]);
+    let run = nova_model::RunId::new();
+    let step = |file: &str| {
+        w.book.step(run, None, Some(&w.root.join(file)), "").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    };
+    let edit = |file: &str, from: &str, to: &str| {
+        let text = String::from_utf8(w.read(file)).unwrap();
+        assert!(text.contains(from));
+        w.write(file, text.replacen(from, to, 1));
+    };
+    w.book.begins(w.thing, run).unwrap();
+    edit("first.txt", "ten\n", "ten\nby hand\n");
+    edit("first.txt", "one\n", "one by the agent\n");
+    step("first.txt");
+    edit("again.txt", "one\n", "one by the agent\n");
+    step("again.txt");
+    edit("again.txt", "ten\n", "ten\nby hand\n");
+    edit("again.txt", "two\n", "two by the agent\n");
+    step("again.txt");
+    w.book.ends(run).unwrap();
+    let own = w.book.own(w.thing, Span::Plan(run, run)).unwrap();
+    let files: Vec<_> = own.files.iter().map(|it| (&*it.path, it.added, it.removed)).collect();
+    assert_eq!((files, own.unsure), (vec![], 2));
+}
