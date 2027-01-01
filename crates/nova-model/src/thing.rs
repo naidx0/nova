@@ -657,6 +657,15 @@ impl Thing {
         }
     }
 
+    /// Somebody has read what came last, or wants to read it once more. Who works or asks keeps its mark.
+    pub fn read(&mut self, read: bool) {
+        match (read, &self.mark) {
+            (true, Mark::Fresh) => self.mark = Mark::Seen,
+            (false, Mark::Idle | Mark::Seen) => self.mark = Mark::Fresh,
+            _ => {}
+        }
+    }
+
     /// The time that such a press has, for who hears of it `now`.
     pub fn pressed_at(at: Option<Ms>, now: Ms) -> Ms {
         at.filter(|at| *at <= now.saturating_add(AHEAD)).unwrap_or(now)

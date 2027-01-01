@@ -174,7 +174,7 @@ fn may(desk: &Desk, thread: ThingId) -> May {
     match desk.computers().first() {
         Some(c) if c.reach == Reach::Here => room.may(),
         // Only a local break can queue a message. A refusal or an unknown reason cannot.
-        Some(c) if c.reach == Reach::Away && c.words == nova_link::AWAY => room.may().min(May::Write),
+        Some(c) if c.reach == Reach::Coming || c.words == nova_link::AWAY => room.may().min(May::Write),
         _ => May::Read,
     }
 }
@@ -242,10 +242,9 @@ pub fn leave(desk: &mut Desk, message: &str) -> Option<Reach> {
         return None;
     }
     let reach = at.reach;
-    match reach {
-        Reach::Here => desk.leave_room(thread),
-        Reach::Away => {}
-        Reach::Coming => return None,
+    // The page offers it too while the computer is away or the phone itself is offline. Then the room goes from here alone.
+    if reach == Reach::Here {
+        desk.leave_room(thread);
     }
     Some(reach)
 }

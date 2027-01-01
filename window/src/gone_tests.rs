@@ -11,7 +11,7 @@ use crate::looks_tests::wears;
 use crate::tests::Screen;
 
 const ROAD: &str = "ssh:studio";
-const SAYS: &str = "Studio is away, last seen 5 min ago. What you send waits here until it is back";
+const SAYS: &str = "Studio is away, last seen 5 min ago. What you write goes out when it is back";
 
 fn mac(id: HostId) -> Host {
     let (name, system) = ("Mac Studio".into(), "macos".into());
@@ -123,7 +123,8 @@ impl Lacks {
 }
 
 /// In a session one line over the box says who is away and what that means, and nothing else in the window says it once more: not
-/// those who help there, not the line under the box, not the foot. In the list its small sign stays (decided 67).
+/// those who help there, not the line under the box, not the foot. In the list its small sign stays (decided 67). It says so in
+/// the words that a message that waits has under it: "Your words wait here" told nobody what happens to them (decided 119).
 #[test]
 fn a_computer_that_is_away_is_said_once_in_its_session() {
     let (mut s, _, rests) = studio(5 * 60_000 + 20_000);
@@ -132,7 +133,11 @@ fn a_computer_that_is_away_is_said_once_in_its_session() {
     s.until("those who help", |s| s.all(".helps").len() == 2);
     s.run(400.0);
     let once = |lacks: &mut Lacks, s: &Screen| {
-        lacks.so("one line", s.each(".talk-relay") == ["Studio is awayYour words wait here"], s.each(".talk-relay"));
+        lacks.so(
+            "one line",
+            s.each(".talk-relay") == ["Studio is awayWhat you write goes out when it is back"],
+            s.each(".talk-relay"),
+        );
         lacks.so("with its sign", s.all(".talk-relay .gone-mark").len() == 1, s.all(".talk-relay .gone-mark"));
         lacks.so(
             "under the pointer since when",
@@ -171,7 +176,7 @@ fn a_computer_that_is_away_is_said_once_in_its_session() {
     s.press("#new-tab");
     s.run(400.0);
     let foot = s.each(".foot-away");
-    lacks.so("the foot", foot == ["Mac Studio is away. Your words wait here"], foot);
+    lacks.so("the foot", foot == ["Mac Studio is away. What you write goes out when it is back"], foot);
     s.window.nova.act(|d| d.go(View::Thing(rests)));
     s.run(400.0);
 
@@ -210,7 +215,10 @@ fn a_helper_that_is_looked_at_says_it_once_as_well() {
     });
     s.run(400.0);
     let says = |s: &Screen| (s.each(".talk-relay"), s.each(".foot-away"));
-    let (line, foot) = ("Studio is awayYour words wait here", "Mac Studio is away. Your words wait here");
+    let (line, foot) = (
+        "Studio is awayWhat you write goes out when it is back",
+        "Mac Studio is away. What you write goes out when it is back",
+    );
     // No talk of that computer is in sight in the list.
     assert_eq!(says(&s), (vec![], vec![foot.to_owned()]), "in the list: {}", s.text());
     s.window.nova.act(|d| d.looks_at_helper(of, Some(id)));
@@ -266,7 +274,7 @@ fn a_question_that_is_open_leaves_it_to_the_foot() {
     s.window.nova.act(|d| d.hear(ROAD, Down::Bye { words: nova_model::AWAY.into() }));
     s.run(400.0);
     assert!(s.text().contains("Which jars?") && s.all(".talk-relay").is_empty(), "{}", s.text());
-    assert_eq!(s.each(".foot-away"), ["Mac Studio is away. Your words wait here"]);
+    assert_eq!(s.each(".foot-away"), ["Mac Studio is away. What you write goes out when it is back"]);
 }
 
 /// In the list it is the sign alone (decided 88), with one and two lines at the end of the row and with three where the computer

@@ -484,7 +484,7 @@ fn pictures_of_the_line_and_the_setting() {
     }
     // As it comes.
     s.window.nova.act(|d| d.settle_after(0));
-    s.general();
+    s.sheet("appearance");
     s.run(600.0);
     for look in Ground::ALL {
         crate::looks_tests::wears(&mut s, look);

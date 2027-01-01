@@ -1,14 +1,12 @@
 //! A press on a step leads to the very place: the page, the file or the window that it was about, on the computer that has it.
 //! What only that one can show comes in front there. Nobody works in it for that, and nothing of it comes here.
 
-use std::collections::HashMap;
-
-use nova_desk::{Line, View};
-use nova_model::{Get, Got, HostId, InFront, Kind, LentId, No, NoCode, ThingId, Tool, Up, files};
+use nova_desk::{Line, Reach, View};
+use nova_model::{Get, Got, HostId, InFront, Kind, LentId, Ms, No, NoCode, STOP_WAITS, ThingId, Tool, Up, files};
 
 use stencil_ui::{Document, NodeId, ui};
 
-use crate::nova::Nova;
+use crate::nova::{Nova, now};
 use crate::press::opens;
 use crate::{control, plugs, windows};
 
@@ -20,8 +18,25 @@ pub const MINE: u64 = 1 << 46;
 #[derive(Default)]
 pub struct There {
     asked: u64,
-    /// The last press, by its number: the road that it went, and what was to be shown.
-    waits: HashMap<u64, (String, ThingId, InFront, &'static str)>,
+    /// Only the last press is told what came of it.
+    waits: Option<Press>,
+}
+
+struct Press {
+    id: u64,
+    at: Ms,
+    road: String,
+    thing: ThingId,
+    what: InFront,
+    /// What to do there.
+    then: &'static str,
+}
+
+impl Press {
+    /// By the clock on the wall: the one of the pictures stands still while this computer sleeps.
+    fn counts(&self) -> bool {
+        now() - self.at < STOP_WAITS
+    }
 }
 
 /// Where a press on a step leads.
@@ -119,22 +134,53 @@ fn shows(nova: &mut Nova, thing: ThingId, what: InFront, then: &'static str) {
     let Some(road) = nova.desk.road_to(thing).map(str::to_owned) else {
         return nova.tell(format!("It is on {name}. Open it there"));
     };
-    if !nova.desk.computer_at(&road).is_some_and(|it| it.reach == nova_desk::Reach::Here) {
+    // While its line is made anew the question waits for that.
+    if nova.desk.computer_at(&road).is_none_or(|it| it.reach == Reach::Away) {
         return nova.tell(format!("{name} is away"));
     }
+    asks(nova, Press { id: 0, at: now(), road, thing, what, then });
+}
+
+fn asks(nova: &mut Nova, mut press: Press) {
     let it = nova.my::<There>();
     it.asked += 1;
-    let id = MINE + it.asked;
-    // Only the last press is told what came of it.
-    it.waits = HashMap::from([(id, (road.clone(), thing, what, then))]);
-    nova.ask_road(&road, Up::Get { id, get: Get::Show { thing, what } });
+    press.id = MINE + it.asked;
+    let (id, get) = (press.id, Get::Show { thing: press.thing, what: press.what });
+    let road = press.road.clone();
+    it.waits = Some(press);
+    nova.ask_road(&road, Up::Get { id, get });
+}
+
+/// The line there is a new one. The link does not say this once more, so the window does, for as long as the press counts.
+pub fn back(nova: &mut Nova, road: &str) {
+    if let Some(press) = nova.my::<There>().waits.take_if(|it| it.road == road && it.counts()) {
+        asks(nova, press);
+    }
+}
+
+/// That computer is away after all. The press is over, also once it is back.
+pub fn away(nova: &mut Nova, road: &str) {
+    if let Some(it) = nova.my::<There>().waits.take_if(|it| it.road == road) {
+        nova.tell(format!("{} is away", called(nova, it.thing)));
+    }
+}
+
+/// Nobody there said anything in time. Gives when that will be so.
+pub fn turn(nova: &mut Nova) -> Option<f64> {
+    let press = nova.see::<There>().waits.as_ref()?;
+    if press.counts() {
+        return Some(nova.clock + (press.at + STOP_WAITS - now()) as f64 / 1_000.0);
+    }
+    let thing = nova.my::<There>().waits.take()?.thing;
+    nova.tell(format!("{} is not answering", called(nova, thing)));
+    None
 }
 
 pub fn hear(nova: &mut Nova, road: &str, id: u64, got: Result<Got, No>) {
-    if nova.see::<There>().waits.get(&id).is_none_or(|it| it.0 != road) {
+    if nova.see::<There>().waits.as_ref().is_none_or(|it| (&*it.road, it.id) != (road, id)) {
         return;
     }
-    let Some((_, thing, what, then)) = nova.my::<There>().waits.remove(&id) else { return };
+    let Some(Press { thing, what, then, .. }) = nova.my::<There>().waits.take() else { return };
     let name = called(nova, thing);
     nova.tell(match (got, what) {
         (Ok(Got::Shown(_)), InFront::Page(_)) => format!("Open on {name} now{then}"),
