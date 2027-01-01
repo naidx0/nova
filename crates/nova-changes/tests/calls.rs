@@ -44,8 +44,9 @@ fn a_turn_in_which_nothing_changed_asks_git_once_before_and_once_after() {
         };
         let (first, second) = (turn(), turn());
         assert_eq!((second, count(&mut || drop(shelf.book(root).unwrap()))), ([1, 1], 0), "{root:?}");
-        // A folder that is no repository gets one of Nova's own, once.
-        assert!(opened <= 2 && first == [2, 1], "to open it {opened}, the first turn {first:?}");
+        // A folder that is no repository gets one of Nova's own, once. Nothing lies in it, and nobody asks git what that is.
+        let asks = if *root == plain.root { 1 } else { 2 };
+        assert!(opened <= 2 && first == [asks, 1], "to open it {opened}, the first turn {first:?}");
         // What is there already when a turn begins is still seen, also after a turn without any change.
         fs::write(root.join("mine.txt"), "half a thought\n").unwrap();
         let run = RunId::new();
@@ -118,6 +119,40 @@ fn a_turn_asks_git_no_more_often_when_there_are_more_files() {
         turn(&w)
     });
     assert_eq!(first, [first[0]; 4], "for 1, 64, 65 and 400 new files");
+}
+
+/// On Windows it takes a millisecond to make a file, and git made one for each that lay in the folder. Nobody asks it what there is in
+/// a folder in which nothing is.
+#[test]
+fn the_first_turn_in_a_folder_without_git_makes_few_files_and_asks_little() {
+    let _alone = ALONE.lock().unwrap_or_else(|it| it.into_inner());
+    fn files(at: &Path) -> usize {
+        let all = fs::read_dir(at).unwrap().map(|it| it.unwrap().path());
+        all.map(|it| if it.is_dir() { files(&it) } else { 1 }).sum()
+    }
+    let calls = tempfile::tempdir().unwrap();
+    for (ends, text) in [("false", "one\r\ntwo\r\n"), ("true", "one\ntwo\n")] {
+        let first = [0, 1, 400].map(|many| {
+            let w = World::plain();
+            run(w.room.path(), &["config", "--global", "core.autocrlf", ends]);
+            (0..many).for_each(|n| w.write(&format!("in/{n}.txt"), &format!("{n}\n{text}")));
+            let asked = count(calls.path(), &mut || w.book.begins(w.thing, RunId::new()).unwrap());
+            let made = || {
+                let all = fs::read_dir(w.room.path().join("nova")).unwrap();
+                all.map(|it| files(&it.unwrap().path().join("objects"))).sum::<usize>()
+            };
+            let first = made();
+            // Another start of Nova looks at all of it anew, and finds it there.
+            let next = Shelf::new(w.room.path().join("nova"), || Some(Tools { git: find("git").unwrap(), gh: None }));
+            next.book(&w.root).unwrap().begins(w.thing, RunId::new()).unwrap();
+            assert_eq!(made(), first, "{many} files once more");
+            (asked, first)
+        });
+        assert_eq!(first[0], (1, 0), "nothing lies there");
+        // One more says which git this is, once for all folders.
+        assert!(first[2].0 <= first[1].0 + 1, "how often git was asked, with 1 file and with 400: {first:?}");
+        assert!(first[2].1 <= 8, "files that were made, with `core.autocrlf={ends}`: {first:?}");
+    }
 }
 
 /// Each picture was one git, or two when it had been there before.

@@ -155,6 +155,73 @@ fn one_git_for_a_turn_says_of_every_file_what_one_for_each_said() {
     }
 }
 
+/// What lies in a folder without git goes into one pack the first time, and what git turns into another form does not. It is what git
+/// itself makes of the same files.
+#[test]
+fn all_that_is_noted_of_a_folder_at_once_is_what_git_makes_of_it() {
+    let odd: Vec<u8> = (0..600).flat_map(|n| [1 + (n % 7) as u8, b'x', b'\r', b'\n']).collect();
+    let texts: [(&str, &[u8]); 10] = [
+        ("lf", b"one\ntwo\n"),
+        ("crlf", b"one\r\ntwo\r\n"),
+        ("mixed", b"one\ntwo\r\n"),
+        ("lone", b"one\rtwo\r\n"),
+        ("zero", b"\0one\r\ntwo\r\n"),
+        ("odd", &odd),
+        ("nothing", b""),
+        ("letter", b"1"),
+        ("sign", b"\r"),
+        ("id", b"$Id$\nsmall\n"),
+    ];
+    let attributes = "*.a text\n*.b -text\n*.c eol=crlf\n*.d filter=loud\n*.e text=auto\n*.f ident\n";
+    for ends in ["false", "true", "input"] {
+        for attributes in ["", attributes] {
+            world::alone();
+            let set = std::env::var_os("GIT_CONFIG_GLOBAL").unwrap();
+            fs::write(set, format!("[core]\nautocrlf = {ends}\n[filter \"loud\"]\nclean = tr a-z A-Z\n")).unwrap();
+            let w = World::plain();
+            w.write(".gitattributes", attributes);
+            for (name, text) in texts {
+                for kind in ["a", "b", "c", "d", "e", "f", "g"] {
+                    // Each of these starts a program.
+                    if kind == "d" && name != "crlf" {
+                        continue;
+                    }
+                    // None of them is another one's twin.
+                    (0..2)
+                        .for_each(|n| w.write(&format!("{kind}/{name}-{n}.{kind}"), [text, &b"z".repeat(n)].concat()));
+                }
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::{PermissionsExt, symlink};
+                symlink("lf-0.g", w.root.join("g/link")).unwrap();
+                fs::set_permissions(w.root.join("g/lf-1.g"), fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            w.book.begins(w.thing, RunId::new()).unwrap();
+            let (own, tree, _) = noted(w.room.path());
+
+            let theirs = w.room.path().join("theirs");
+            let git = |args: &[&str], store: Option<&Path>| {
+                let mut git = std::process::Command::new(nova_changes::find("git").unwrap());
+                git.current_dir(&w.root).args(args).env("GIT_DIR", &theirs).env("GIT_WORK_TREE", &w.root);
+                store.map(|it| git.env("GIT_OBJECT_DIRECTORY", it));
+                let said = git.output().unwrap();
+                assert!(said.status.success(), "{args:?}: {}", String::from_utf8_lossy(&said.stderr));
+                String::from_utf8(said.stdout).unwrap()
+            };
+            git(&["init", "-q"], None);
+            git(&["add", "-A"], None);
+            let what = format!("`core.autocrlf={ends}`, attributes {attributes:?}");
+            let all = |tree: &str, store: Option<&Path>| git(&["ls-tree", "-r", tree], store);
+            let objects = own.join("objects");
+            let its = git(&["write-tree"], None);
+            assert_eq!(all(&tree, Some(&objects)), all(its.trim(), None), "{what}");
+            // Each of them is there.
+            git(&["rev-list", "--objects", "--quiet", &tree], Some(&objects));
+        }
+    }
+}
+
 /// The git of a turn has read the settings when it began, and a file in which nothing stood yet is in no list that git gives.
 #[test]
 fn the_first_setting_that_a_person_ever_makes_counts_at_once() {
