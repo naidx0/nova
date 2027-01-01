@@ -1595,7 +1595,7 @@ fn tokens_are_those_of_the_brand_page() {
         seen += 1;
     }
     assert!(seen > 40, "the page was read: {seen}");
-    // Of two things with one name the later one wins, and `letters.rs` says each colour once more.
+    // Of two things with one name the later one wins.
     for (name, _) in ours.split("--").filter_map(|it| it.split_once(": #")) {
         assert_eq!(ours.matches(&format!("--{name}: ")).count(), 1, "--{name}");
     }
@@ -4313,6 +4313,176 @@ fn the_outlines_of_a_window_take_as_much_of_the_graphics_card_as_they_need() {
     draws(&mut s);
     let holds = s.draws.as_ref().unwrap().1.memory(0).outlines;
     assert!(holds > 0 && holds <= 1 << 19, "{holds} bytes for the signs of three pages");
+}
+
+/// Nothing in its picture lets through what lies behind the window, until a page of the web is open. So Windows needs no last draw
+/// over all of each picture that makes it so, and glass takes nothing out of the page before it lies over it.
+#[test]
+fn a_window_lets_nothing_through_by_itself() {
+    let mut s = Screen::new();
+    let mut lets = vec![];
+    let mut looks = |s: &mut Screen, what| {
+        s.run(600.0);
+        _ = s.draw();
+        if !s.card().frame_timings().opaque {
+            lets.push(what);
+        }
+    };
+    looks(&mut s, "a start");
+    s.say("say The till takes the order once now.");
+    s.until("an answer", |s| s.says(".answer").contains("once now") && s.window.nova.desk.running().is_empty());
+    looks(&mut s, "a talk");
+    s.types("/");
+    looks(&mut s, "the names over the box");
+    s.key(Key::Escape, Modifiers::default());
+    s.key(Key::Char('k'), Modifiers { primary: true, ..Modifiers::default() });
+    looks(&mut s, "the search");
+    s.key(Key::Escape, Modifiers::default());
+    s.general();
+    looks(&mut s, "the settings");
+    assert!(lets.is_empty(), "{lets:?} let something through");
+}
+
+/// Trial: each page as before and as now: with colours on Windows that let a trace through, and with whole ones. No dot is further off
+/// than two of 255, and less than one in ten thousand by more than one. None of them was opaque on Windows before, and all are now.
+/// `NOVA_PICTURES=<folder>` keeps them, and how many draws each takes.
+#[test]
+fn zz_trial_pages_before_and_now_0() {
+    pages_before_and_now(0, 1.0);
+}
+
+#[test]
+fn zz_trial_pages_before_and_now_1() {
+    pages_before_and_now(1, 1.0);
+}
+
+#[test]
+fn zz_trial_pages_before_and_now_2() {
+    pages_before_and_now(2, 1.0);
+}
+
+#[test]
+fn zz_trial_pages_before_and_now_3() {
+    pages_before_and_now(3, 1.0);
+}
+
+#[test]
+fn zz_trial_pages_before_and_now_4() {
+    pages_before_and_now(0, 1.5);
+}
+
+#[test]
+fn zz_trial_pages_before_and_now_5() {
+    pages_before_and_now(1, 1.5);
+}
+
+#[test]
+fn zz_trial_pages_before_and_now_6() {
+    pages_before_and_now(2, 1.5);
+}
+
+#[test]
+fn zz_trial_pages_before_and_now_7() {
+    pages_before_and_now(3, 1.5);
+}
+
+fn pages_before_and_now(ground: usize, scale: f32) {
+    fn colours(doc: &mut stencil_ui::Document, ground: nova_desk::Ground, before: bool) {
+        if !cfg!(windows) {
+            return;
+        }
+        let root = doc.root();
+        let looks = include_str!("looks.css").split('}');
+        let own = looks.filter(|it| it.contains(&format!(":root.{}, ", ground.key())));
+        for line in include_str!("tokens.css").split(';').chain(own.flat_map(|it| it.split(';'))) {
+            if let Some((name, colour)) = line.rsplit_once("--").and_then(|(_, it)| it.split_once(": #")) {
+                let name = format!("--{name}");
+                if before {
+                    doc.style(root).var(&name, format!("rgb(from #{colour} r g b / 99.7%)").as_str());
+                } else {
+                    doc.style(root).clear_var(&name);
+                }
+            }
+        }
+    }
+    let mut s = Screen::new();
+    s.window.ui.add_sheet("trial", "* { caret-color: transparent !important; }");
+    let code = "```rust\\nfn pay(order: &Order) -> Result<Paid> {\\n    charge(order)\\n}\\n```\\n\\n";
+    let (mut said, mut wrong) = (vec![], vec![]);
+    let mut pair = |s: &mut Screen, ground, what: String| {
+        s.run(1500.0);
+        let mut of = |s: &mut Screen, before: bool| {
+            colours(&mut s.window.ui, ground, before);
+            s.run(1000.0);
+            let (gpu, renderer) = s.draws.get_or_insert_with(renders);
+            renderer.draws_whole(gpu, false);
+            let image = s.image();
+            if let Some(to) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) {
+                std::fs::create_dir_all(&to).unwrap();
+                let file = to.join(format!("{what}-{}.png", if before { "before" } else { "now" }));
+                stencil_image::write_png(&file, image.width, image.height, &image.pixels).unwrap();
+            }
+            let (gpu, renderer) = s.draws.get_or_insert_with(renders);
+            renderer.draws_whole(gpu, false);
+            _ = s.draw();
+            let t = s.card().frame_timings();
+            (image, t.draws, t.opaque)
+        };
+        let (before, now) = (of(s, true), of(s, false));
+        wrong.extend(
+            (before.2 && cfg!(windows) || !now.2)
+                .then(|| format!("{what}: opaque {} before and {} now", before.2, now.2)),
+        );
+        let (wide, scale) = (now.0.width as usize, s.window.ui.scale);
+        // The face of Nova at the left looks around.
+        let face = |n: usize| {
+            let [x, y] = [n % wide, n / wide].map(|it| it as f32 / scale);
+            (10.0..55.0).contains(&x) && (60.0..110.0).contains(&y)
+        };
+        let apart = before.0.pixels.iter().zip(&now.0.pixels).enumerate();
+        // What a screen gets: the colours as they lie in the picture, and nothing behind them.
+        let shows = |it: [u8; 4], n: usize| ((u32::from(it[n]) * u32::from(it[3]) + 127) / 255) as u8;
+        let apart: Vec<u8> = apart
+            .map(
+                |(at, (a, b))| {
+                    if face(at) { 0 } else { (0..3).map(|n| shows(a.0, n).abs_diff(shows(b.0, n))).max().unwrap() }
+                },
+            )
+            .collect();
+        let most = *apart.iter().max().unwrap();
+        let [some, more] = [0, 1].map(|least| apart.iter().filter(|it| **it > least).count());
+        let at = apart.iter().position(|it| *it == most).unwrap();
+        let at = [at % now.0.width as usize, at / now.0.width as usize];
+        // Letters had that trace too, so a few dots on their edges were rounded once more.
+        let few = more * 10_000 <= apart.len();
+        wrong.extend(
+            (most > 2 || !few).then(|| format!("{what}: {most} of 255 apart at {at:?}, {more} dots by more than one")),
+        );
+        said.push(format!(
+            "{what}: {} draws before ({}), {} now ({}), {some} dots differ, {more} by more than one, {most} at most, at {at:?}",
+            before.1, before.2, now.1, now.2
+        ));
+    };
+    s.window.ui.set_viewport(1280.0, 800.0, scale);
+    let ground = nova_desk::Ground::ALL[ground];
+    crate::looks_tests::wears(&mut s, ground);
+    let named = |what: &str| format!("{}-{scale}-{what}", ground.key());
+    pair(&mut s, ground, named("start"));
+    s.say(&format!("say {}", code.repeat(20)));
+    s.until("an answer", |s| !s.all(".answer").is_empty() && s.window.nova.desk.running().is_empty());
+    s.run(1000.0);
+    s.wheel(".talk-scroll", -480.0);
+    pair(&mut s, ground, named("code"));
+    s.types("/");
+    pair(&mut s, ground, named("names"));
+    s.key(Key::Escape, Modifiers::default());
+    s.key(Key::Char('k'), Modifiers { primary: true, ..Modifiers::default() });
+    pair(&mut s, ground, named("search"));
+    s.key(Key::Escape, Modifiers::default());
+    s.general();
+    pair(&mut s, ground, named("settings"));
+    notes(&format!("pairs-{}-{scale}", ground.key()), &said.join("\n"));
+    assert!(wrong.is_empty(), "{}\n{}", wrong.join("\n"), said.join("\n"));
 }
 
 /// What the glass of the box and of what lies over it costs in a picture, against the same without: the talk moves under it.
