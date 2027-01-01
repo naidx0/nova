@@ -114,7 +114,11 @@ impl Speaks {
         self.call += 1;
         let id = format!("toolu_{}_{}", std::process::id(), self.call);
         let block = json!({"type": "tool_use", "id": id, "name": name, "input": {}});
-        self.streams(&block, "input_json_delta", "partial_json", &input.to_string(), 40, 33);
+        // A real one says where a file lies before what is in it.
+        let mut rest = input.as_object().cloned().unwrap_or_default();
+        let path = rest.remove("file_path").map(|it| format!("\"file_path\":{it},")).unwrap_or_default();
+        let said = format!("{{{path}{}", &Value::Object(rest).to_string()[1..]);
+        self.streams(&block, "input_json_delta", "partial_json", &said, 40, 33);
         self.whole(&json!({"type": "tool_use", "id": id, "name": name, "input": input}));
         self.event(&json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"},
             "usage": {"input_tokens": 2, "cache_read_input_tokens": 42000, "output_tokens": 300}}));
