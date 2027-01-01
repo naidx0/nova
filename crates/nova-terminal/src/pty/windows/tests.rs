@@ -11,6 +11,29 @@ fn cmd_reads_a_quoted_command_and_its_second_part() {
     assert_eq!(pty.wait.done(), Some(42));
 }
 
+/// Windows says no to a program of its Store that gets its job along with the start. PowerShell 7 is one on many computers,
+/// and no terminal opened there any more.
+#[test]
+fn a_program_of_the_store_starts_as_any_other() {
+    let store = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("Microsoft/WindowsApps");
+    let known: [(_, &[&str], _); 2] =
+        [("pwsh.exe", &["-NoProfile", "-Command", "exit 42"], 42), ("winget.exe", &["--version"], 0)];
+    let mut tried = 0;
+    for (name, args, code) in known {
+        let (program, args) = (store.join(name), args.iter().map(OsString::from).collect());
+        if !program.is_file() {
+            continue;
+        }
+        let shell = Shell { program, args, login: false, folder: None };
+        let pty = start(&shell, Size { cols: 80, rows: 24 }).unwrap_or_else(|no| panic!("{name}: {no}"));
+        let mut output = pty.output;
+        std::thread::spawn(move || std::io::copy(&mut output, &mut std::io::sink()));
+        assert_eq!(pty.wait.done(), Some(code), "{name}");
+        tried += 1;
+    }
+    assert!(tried > 0 || std::env::var_os("CI").is_none(), "nothing of the Store is on this computer");
+}
+
 /// Not a test: the program that `a_shell_that_only_begins_ends_with_nova` ends in the middle.
 #[test]
 fn begins_shells_and_is_killed() {
