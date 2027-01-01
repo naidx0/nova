@@ -419,6 +419,13 @@ def says(name, win, line):
     print("      pieces of 16, 4, 1 MB and more, and smaller: " + ", ".join(f"{sizes[it] / 1e6:.1f}" for it in (16, 4, 1, 0)) + ". The largest: " + " ".join(f"{n / 1e6:.1f}" for n, *_ in all_[:24]), flush=True)
 
 
+def owned(name, win):
+    """By owner, as the window says it itself (`src/weighs.rs`). That opens a tab, so it comes last."""
+    import whole_day
+    by = whole_day.owners(whole_day.Line(win.port), win.at / "data")
+    print(f"OWNERS {name}: {psutil.Process(win.pid).memory_info().private / 1e6:.1f} MB with that tab. " + ", ".join(f"{what} {mb:.1f}" for what, mb in by.items() if mb >= 0.05), flush=True)
+
+
 FENCE = "```"
 # So many MB more than after its start may a window hold after a whole day and five minutes of rest.
 MORE = 30
@@ -472,6 +479,11 @@ def holds(program, kind, rounds=3, many=10):
         says("and shut", win, line)
         time.sleep(60)
         says("a minute later", win, line)
+        line = None
+        owned("a minute later", win)
+    finally: ends(win.at)
+    win = program.start(kind)
+    try: time.sleep(15); owned("15 seconds after a start", win)
     finally: ends(win.at)
 
 
