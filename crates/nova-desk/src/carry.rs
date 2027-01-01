@@ -1,12 +1,14 @@
 //! What the person added on another of their computers comes over to this one: plugins, skills, extensions and settings.
 //! One line says what is new there, one press brings it, and one takes it away again. Whoever wants to see all of it before
-//! takes ticks away. What is here already stays as it is, whatever stands on the other one.
+//! takes ticks away. What both have and have differently is in the same line and the same press, see `differs`.
 //!
 //! What came, what is on both and what the person did not want is settled: it is not offered again, whatever becomes of it
-//! and whichever of their computers has it.
+//! and whichever of their computers has it. Two that are not the same are offered again when one of them changes.
 //!
 //! The engine here asks the other computer, and brings plugins and skills. A setting is only a value, which is set here. An
 //! extension comes from its maker, and that is for the window.
+
+mod differs;
 
 use crate::{
     Asked, Desk, Fact, Out, Reach, SIGN_INS, Show,
@@ -18,7 +20,7 @@ use crate::{
 };
 use nova_model::{
     Get, Got, HostId, Ms, No, Server, ServerId, SkillGoneId, SkillId, begins_large,
-    carry::{Arrived, AskCarry, Beside, Carried, Carries, Coming, GotCarry, Ticked},
+    carry::{Arrived, AskCarry, Beside, Carried, Carries, Coming, GotCarry, Over, Stays, Swapped, Ticked},
     servers::{AskServer, DoServer, Login, NO_KEY, Reach as Way, WANTS_KEY, Works},
     sources::host,
 };
@@ -86,6 +88,8 @@ fn is_plain(way: &str) -> bool {
 /// Over which of the lists a kind stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Head {
+    /// Both computers have these. Each says which one stays.
+    Different,
     Plugins,
     Skills,
     Extensions,
@@ -108,6 +112,7 @@ impl Head {
 
     pub fn says(self) -> &'static str {
         match self {
+            Self::Different => "Different",
             Self::Plugins => "Plugins",
             Self::Skills => "Skills",
             Self::Extensions => "Extensions",
@@ -147,6 +152,12 @@ pub enum Is {
 pub struct Line {
     pub it: Carried,
     pub beside: Beside,
+    /// What is here under that name, when either of the two can take the place of the other.
+    pub here: Option<Carried>,
+    /// Which of these two stays: what Nova proposes, and then what the person said.
+    pub stays: Stays,
+    /// They decided about these two before.
+    pub decided: bool,
     /// The person wants it, with the press that is on its way or was the last one.
     pub ticked: bool,
     /// Agents may do more with it.
@@ -162,6 +173,7 @@ impl Line {
 
     pub fn head(&self) -> Head {
         match self.can() {
+            _ if self.here.is_some() => Head::Different,
             false => Head::Stays,
             true if self.more => Head::More,
             true => Head::of(self.it.kind),
@@ -174,31 +186,13 @@ impl Line {
     }
 
     pub fn tick(&self) -> Ticked {
-        Ticked { kind: self.it.kind, key: self.it.key.clone(), stamp: self.it.stamp }
+        let over = self.here.as_ref().map(|it| Over { here: it.stamp, stays: self.stays });
+        Ticked { kind: self.it.kind, key: self.it.key.clone(), stamp: self.it.stamp, over }
     }
 
     /// What it starts, calls or reads, each in a sentence. Whoever chooses knows it before it comes.
     pub fn does(&self) -> String {
-        let it = &self.it;
-        let mut all = match it.kind {
-            Carries::Plugin => {
-                let hooks = it.does.iter().filter_map(|part| part.strip_prefix("SessionStart: "));
-                hooks.map(|words| format!("Starts {words} in each new session.")).collect()
-            }
-            Carries::Skill if it.does.is_empty() => vec![],
-            Carries::Skill if it.does.len() <= NAMED => {
-                vec![format!("Agents can run its {}.", words::and(it.does.clone()))]
-            }
-            Carries::Skill => vec![format!("Agents can run its {} programs.", it.does.len())],
-            _ => it.does.clone(),
-        };
-        all.extend(it.starts.iter().map(|it| match it {
-            Way::Program { command, args } => {
-                format!("Starts {} for agents.", [&[command.clone()], &args[..]].concat().join(" "))
-            }
-            Way::Address(address) => format!("Calls {}.", host(address)),
-        }));
-        all.join(" ")
+        does(&self.it)
     }
 
     fn settled(&self) -> Settled {
@@ -208,6 +202,28 @@ impl Line {
     fn went_wrong(&self) -> Option<&str> {
         self.came.as_ref().and_then(|it| it.as_ref().err()).map(String::as_str)
     }
+}
+
+fn does(it: &Carried) -> String {
+    let mut all = match it.kind {
+        Carries::Plugin => {
+            let hooks = it.does.iter().filter_map(|part| part.strip_prefix("SessionStart: "));
+            hooks.map(|words| format!("Starts {words} in each new session.")).collect()
+        }
+        Carries::Skill if it.does.is_empty() => vec![],
+        Carries::Skill if it.does.len() <= NAMED => {
+            vec![format!("Agents can run its {}.", words::and(it.does.clone()))]
+        }
+        Carries::Skill => vec![format!("Agents can run its {} programs.", it.does.len())],
+        _ => it.does.clone(),
+    };
+    all.extend(it.starts.iter().map(|it| match it {
+        Way::Program { command, args } => {
+            format!("Starts {} for agents.", [&[command.clone()], &args[..]].concat().join(" "))
+        }
+        Way::Address(address) => format!("Calls {}.", host(address)),
+    }));
+    all.join(" ")
 }
 
 type Settled = (Carries, String);
@@ -230,6 +246,8 @@ pub struct Carrying {
     read: Option<f64>,
     /// The press that is on its way.
     press: Option<Brought>,
+    /// Something came with it that can go again.
+    undoes: bool,
     /// While something waits: the computer was seen away since.
     gone: bool,
     asked_at: Ms,
@@ -266,12 +284,16 @@ impl Carrying {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Says {
     pub words: String,
+    /// The words say already of which computer they are.
+    pub whole: bool,
     pub next: Option<Next>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Next {
     Bring,
+    /// The same, and of what both have differently what is proposed.
+    Sync,
     /// What waits for the other computer does not come.
     Cancel,
     /// What came goes again.
@@ -283,6 +305,7 @@ impl Next {
     pub fn says(self) -> &'static str {
         match self {
             Self::Bring => "Bring over",
+            Self::Sync => "Sync",
             Self::Cancel => "Cancel",
             Self::Back => "Take back",
             Self::Again => "Look again",
@@ -334,7 +357,7 @@ fn wrong(all: &[&Line], did: &str) -> String {
 
 /// The engine here brings it, and nothing came of it yet.
 fn of_engine(it: &Line) -> bool {
-    it.ticked && it.came.is_none() && Head::of(it.it.kind) <= Head::Skills
+    it.ticked && it.came.is_none() && (it.here.is_some() || Head::of(it.it.kind) <= Head::Skills)
 }
 
 /// What came in one press.
@@ -359,6 +382,16 @@ struct One {
     /// Of a skill: with which stamp it came. What the person makes of it since is theirs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stamp: Option<Uuid>,
+    /// It took the place of another one, which the engine of that computer has kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    swap: Option<Swap>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Swap {
+    id: Uuid,
+    /// On the other computer.
+    there: bool,
 }
 
 /// What goes again. It is said once, when the last of it has gone.
@@ -382,8 +415,19 @@ pub(crate) struct Carry {
     extensions: Option<Vec<Carried>>,
     /// What the engine here was told last. Nothing: this line to it heard nothing of it.
     told: Option<Vec<Carried>>,
+    /// What took the place of something on this computer, as the engine has it.
+    swaps: Vec<Swapped>,
+    /// Settings that the engine waited for, and that are set.
+    set: Vec<Uuid>,
+    /// What is being put back, by its number, and with which computer.
+    undoes: Vec<(u64, String)>,
+    compares: Option<differs::Compares>,
     /// Something of it can be another one.
     pub news: bool,
+}
+
+fn arrives(kind: Carries, key: &str, id: Option<Uuid>, why: Option<String>) -> Arrived {
+    Arrived { kind, key: key.into(), id, why, waits: false, swap: None }
 }
 
 /// With it goes what the person gave it here since, and that is nowhere else.
@@ -454,30 +498,46 @@ impl Desk {
         let failed = it.of(|it| it.went_wrong().is_some());
         let comes =
             |all: &[&Line], word: &str| format!("{} {word}{}", names(all), if all.len() == 1 { "s" } else { "" });
+        let differs = |all: &[&Line]| all.iter().any(|it| it.here.is_some());
         let (words, next) = match &it.is {
             Is::Looks | Is::No(_) if !it.pressed => return None,
             Is::Looks => ("Looking".into(), None),
             Is::No(why) => (why.clone(), Some(Next::Again)),
             // Nobody can bring it now.
             Is::There if place.reach == Reach::Away => return None,
+            Is::There if self.carry_differs(road) > 0 => return self.differs_says(it),
             Is::There => match self.carry_new(road) {
                 new if !new.is_empty() => (words::and(new), Some(Next::Bring)),
                 _ if it.pressed => ("Nothing new".into(), None),
                 _ => return None,
             },
+            Is::Comes if differs(&left) => (comes(&left, "sync"), None),
             Is::Comes => (format!("{} in", comes(&left, "come")), None),
             Is::Waits => {
-                let rest = format!("{} when {} is back", comes(&it.of(of_engine), "come"), it.from);
+                let rest = it.of(of_engine);
+                let word = if differs(&rest) { "sync" } else { "come" };
+                let rest = format!("{} when {} is back", comes(&rest, word), it.from);
                 let words = if came.is_empty() { rest } else { format!("{} came, {rest}", names(&came)) };
                 (words, Some(Next::Cancel))
+            }
+            Is::Came if failed.is_empty() && differs(&came) => {
+                let back = it.undoes.then_some(Next::Back);
+                return Some(Says { words: Self::differs_came(it), next: back, whole: true });
             }
             Is::Came if failed.is_empty() => {
                 (format!("{} came over", names(&came)), self.carried(road).map(|_| Next::Back))
             }
-            Is::Came if came.is_empty() => (wrong(&failed, "did not come"), Some(Next::Again)),
+            Is::Came if came.is_empty() => {
+                let did = if differs(&failed) { "did not sync" } else { "did not come" };
+                (wrong(&failed, did), Some(Next::Again))
+            }
+            Is::Came if differs(&came) => {
+                let words = format!("{}. {}", Self::differs_came(it), wrong(&failed, "did not"));
+                return Some(Says { words, next: Some(Next::Again), whole: true });
+            }
             Is::Came => (format!("{} came over. {}", names(&came), wrong(&failed, "did not")), Some(Next::Again)),
         };
-        Some(Says { words, next })
+        Some(Says { words, next, whole: false })
     }
 
     /// What these lines say is in front of somebody, by a clock in seconds.
@@ -513,9 +573,11 @@ impl Desk {
         self.show(Show::Control);
     }
 
-    /// The person does not want these. No other computer offers them either.
-    pub fn carry_leaves(&mut self, all: Vec<Ticked>) {
-        self.settles(all.into_iter().map(|it| (it.kind, it.key)));
+    /// The person does not want these. No other computer offers them either. Of what both have each keeps its own.
+    pub fn carry_leaves(&mut self, road: &str, all: Vec<Ticked>) {
+        let (both, new): (Vec<_>, Vec<_>) = all.into_iter().partition(|it| it.over.is_some());
+        self.keeps_both(road, both);
+        self.settles(new.into_iter().map(|it| (it.kind, it.key)));
         self.show(Show::Control);
     }
 
@@ -540,7 +602,7 @@ impl Desk {
     }
 
     fn carry_one(&self, one: Coming, seen: &[Line]) -> Option<Line> {
-        let Coming { mut it, mut beside } = one;
+        let Coming { mut it, mut beside, mut here, decided } = one;
         if beside == Beside::Same || seen.iter().any(|had| had.is(it.kind, &it.key)) {
             return None;
         }
@@ -555,18 +617,26 @@ impl Desk {
         let mut more = false;
         if it.kind == Carries::Setting {
             let to = it.value.clone().unwrap_or_default();
-            let own = self.setting(&it.key).filter(|own| is_own(own.key));
-            if let Some(own) = &own {
+            if let Some(own) = self.setting(&it.key).filter(|own| is_own(own.key)) {
                 it.name = own.whole();
             }
-            let known =
-                own.is_some_and(|own| own.all.iter().any(|it| it.0 == to) || own.key == SEARCH && is_plain(&to));
-            if !known && !matches!(beside, Beside::Stays(_)) {
+            let knows = self.knows_setting(&it.key, &to);
+            if !knows && !matches!(beside, Beside::Stays(_)) {
                 beside = Beside::Stays("This Nova has no such setting to bring over".into());
             }
             more = opens(&it.key, &to);
+            // No press for many lets agents do more, on neither of the two.
+            let may = |it: &Carried| opens(&it.key, it.value.as_deref().unwrap_or_default());
+            here = here.filter(|here| knows && !more && !may(here));
         }
-        Some(Line { it, beside, ticked: false, more, came: None })
+        let mut line = Line { it, beside, here, stays: Stays::Both, decided, ticked: false, more, came: None };
+        line.stays = self.carry_proposes(&line);
+        Some(line)
+    }
+
+    fn knows_setting(&self, key: &str, to: &str) -> bool {
+        let own = self.setting(key).filter(|own| is_own(own.key));
+        own.is_some_and(|own| own.all.iter().any(|it| it.0 == to) || own.key == SEARCH && is_plain(to))
     }
 
     pub(crate) fn carry_got(&mut self, id: u64, got: Result<Got, No>) {
@@ -576,7 +646,15 @@ impl Desk {
             Err(no) => Err(no.words),
         };
         let all = &self.carry.there;
-        if let Some(at) = all.iter().position(|it| it.looks == Some(id)) {
+        if let Ok(GotCarry::Swaps(all)) = got {
+            self.swaps_came(all);
+        } else if let Some(at) = self.carry.undoes.iter().position(|it| it.0 == id) {
+            let (_, road) = self.carry.undoes.remove(at);
+            let got = got.and_then(|it| if let GotCarry::Undone(all) = it { Ok(all) } else { Err(MISSED.into()) });
+            self.swaps_undone(&road, got);
+        } else if let Some(it) = self.carry.compares.as_mut().filter(|it| it.asked == id) {
+            it.got = Some(got.and_then(|it| if let GotCarry::Words(all) = it { Ok(all) } else { Err(MISSED.into()) }));
+        } else if let Some(at) = all.iter().position(|it| it.looks == Some(id)) {
             self.carry_looked(at, got);
         } else if let Some(at) = all.iter().position(|it| it.is == Is::Comes && it.asked == id) {
             self.carry_answered(at, got);
@@ -624,7 +702,7 @@ impl Desk {
         match got {
             Ok(GotCarry::Came(all)) => {
                 let waits = all.iter().any(|it| it.waits);
-                all.into_iter().filter(|it| !it.waits).for_each(|it| self.arrived(at, it));
+                all.into_iter().filter(|it| !it.waits).for_each(|it| self.comes(at, it, None));
                 let it = &mut self.carry.there[at];
                 if waits && it.is == Is::Comes {
                     (it.is, it.gone, it.asked_at) = (Is::Waits, false, self.now);
@@ -634,7 +712,11 @@ impl Desk {
             }
             got => self.no_more_comes(at, &got.err().unwrap_or_else(|| MISSED.into())),
         }
-        // What came is in the lists of this computer now.
+        self.lists_again();
+    }
+
+    /// What came or went is in the lists of this computer now.
+    fn lists_again(&mut self) {
         self.ask_server(AskServer::Plugins);
         let projects: Vec<_> = self.skills.keys().copied().collect();
         projects.into_iter().for_each(|it| self.refresh_skills(it));
@@ -653,6 +735,8 @@ impl Desk {
             return;
         }
         (self.carry.told, self.carry.news) = (None, true);
+        self.carry.undoes.clear();
+        self.carry.compares.iter_mut().for_each(|it| it.got = Some(Err(BROKE.into())));
         for at in 0..self.carry.there.len() {
             let it = &mut self.carry.there[at];
             if it.looks.take().is_some() && (it.pressed || it.is == Is::Looks) {
@@ -691,24 +775,35 @@ impl Desk {
         let at = self.carry.there.iter().position(|it| it.road == road && matches!(it.is, Is::There | Is::Came));
         let Some(at) = at else { return vec![] };
         self.says_what_changed(at, picked.unwrap_or_default());
-        let comes =
-            |it: &Line| it.can() && picked.map_or_else(|| self.carry_is_new(it), |all| all.contains(&it.tick()));
+        // With which of the two stays, for what both have.
+        let comes = |it: &Line| match picked {
+            None => (self.carry_is_new(it) || it.differs()).then_some(it.stays),
+            Some(all) => {
+                let one = all.iter().find(|one| (it.can() || it.here.is_some()) && it.is_what(one))?;
+                Some(one.over.as_ref().map_or(it.stays, |over| over.stays))
+            }
+        };
         let ticked: Vec<_> = self.carry.there[at].lines.iter().map(comes).collect();
-        if !ticked.contains(&true) {
+        if ticked.iter().all(Option::is_none) {
             return vec![];
         }
         let from = (0..self.hosts.len()).find(|at| self.hosts[*at].road.as_deref() == Some(road));
         let from = from.and_then(|at| self.hosts[at].id).unwrap_or_else(|| HostId(Uuid::nil()));
         let it = &mut self.carry.there[at];
-        (it.is, it.press) = (Is::Comes, Some(Brought { from, at: self.now, all: vec![] }));
-        it.lines.iter_mut().zip(ticked).for_each(|(it, ticked)| (it.ticked, it.came) = (ticked, None));
-        let ticked: Vec<_> = it.lines.iter().filter(|it| it.ticked).map(|it| it.it.clone()).collect();
+        (it.is, it.undoes) = (Is::Comes, false);
+        it.press = Some(Brought { from, at: self.now, all: vec![] });
+        for (it, stays) in it.lines.iter_mut().zip(ticked) {
+            (it.ticked, it.came, it.stays) = (stays.is_some(), None, stays.unwrap_or(it.stays));
+        }
+        // Of what both have the engine sees to all.
+        let ticked: Vec<_> =
+            it.lines.iter().filter(|it| it.ticked && it.here.is_none()).map(|it| it.it.clone()).collect();
         let of = |kind: Carries| ticked.iter().filter(move |it| it.kind == kind);
         for it in of(Carries::Setting) {
             let (was, to) = (self.setting(&it.key).map(|it| it.now), it.value.clone().unwrap_or_default());
             let why = (!self.set(&it.key, &to)).then(|| "It could not be set here".into());
             let set = was.zip(self.setting(&it.key).map(|it| it.now));
-            self.comes(at, it.kind, &it.key, None, why, set);
+            self.comes(at, arrives(it.kind, &it.key, None, why), set);
         }
         self.asks_to_bring(at, home);
         self.carry_ends(at);
@@ -721,7 +816,7 @@ impl Desk {
         let it = &self.carry.there[at];
         let other = |one: &&Ticked| {
             let now = it.lines.iter().find(|it| it.is(one.kind, &one.key));
-            now.map_or_else(|| !self.carry.settled.contains(&(one.kind, one.key.clone())), |it| it.tick() != **one)
+            now.map_or_else(|| !self.carry.settled.contains(&(one.kind, one.key.clone())), |it| !it.is_what(one))
         };
         let name = |one: &Ticked| {
             let now = it.lines.iter().find(|it| it.is(one.kind, &one.key));
@@ -780,38 +875,38 @@ impl Desk {
     /// What came of one of them, for the press at this computer. The window says it of an extension.
     pub fn carry_came(&mut self, road: &str, kind: Carries, key: &str, id: Option<Uuid>, why: Option<String>) {
         let Some(at) = self.carry.there.iter().position(|it| it.road == road) else { return };
-        self.comes(at, kind, key, id, why, None);
+        self.comes(at, arrives(kind, key, id, why), None);
         self.carry_ends(at);
         self.show(Show::Control);
     }
 
-    fn arrived(&mut self, at: usize, it: Arrived) {
-        self.comes(at, it.kind, &it.key, it.id, it.why, None);
-    }
-
-    fn comes(
-        &mut self,
-        at: usize,
-        kind: Carries,
-        key: &str,
-        id: Option<Uuid>,
-        why: Option<String>,
-        set: Option<(String, String)>,
-    ) {
+    /// `set`: of a setting that only the other computer had.
+    fn comes(&mut self, at: usize, came: Arrived, set: Option<(String, String)>) {
+        let Arrived { kind, key, id, why, swap, .. } = came;
         let it = &mut self.carry.there[at];
-        let Some(line) = it.lines.iter_mut().find(|it| it.is(kind, key) && it.ticked && it.came.is_none()) else {
+        let Some(line) = it.lines.iter_mut().find(|it| it.is(kind, &key) && it.ticked && it.came.is_none()) else {
             return;
         };
         if let Some(why) = why {
             return line.came = Some(Err(why));
         }
-        (line.came, line.beside) = (Some(Ok(())), Beside::Same);
+        line.came = Some(Ok(()));
+        if line.here.is_some() && line.stays == Stays::Both {
+            line.decided = true;
+            return;
+        }
+        line.beside = Beside::Same;
         let stamp = (kind == Carries::Skill).then_some(line.it.stamp);
-        let one = One { kind, key: key.into(), name: line.it.name.clone(), id, set, stamp };
-        it.press.iter_mut().for_each(|press| press.all.push(one.clone()));
+        let swap = swap.map(|id| Swap { id, there: line.stays == Stays::Here });
+        let one = One { kind, key: key.clone(), name: line.it.name.clone(), id, set, stamp, swap };
+        // What was the same by then took the place of nothing.
+        if line.here.is_none() || one.swap.is_some() {
+            it.undoes = true;
+            it.press.iter_mut().for_each(|press| press.all.push(one.clone()));
+        }
         // At once, for the window can end before the last of them is here.
         self.keep_carried();
-        self.settles([(kind, key.into())]);
+        self.settles([(kind, key)]);
     }
 
     fn carry_ends(&mut self, at: usize) {
@@ -858,7 +953,19 @@ impl Desk {
         // The engine takes skills away for a project, also those that all have. A new computer has none so far.
         let project = self.usual_space(home).unwrap_or(NOWHERE);
         let (mut gone, mut skills, mut stays, mut takes) = (vec![], vec![], vec![], vec![]);
-        for One { kind, key, name, id, set, stamp } in self.carry.brought.remove(at).all {
+        // What took the place of something stays written down until the engine has it back.
+        let press = &mut self.carry.brought[at];
+        let (swaps, new): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut press.all).into_iter().partition(|it| it.swap.is_some());
+        let (there, own): (Vec<_>, Vec<_>) = swaps.iter().filter_map(|it| it.swap.clone()).partition(|it| it.there);
+        if swaps.is_empty() {
+            self.carry.brought.remove(at);
+        } else {
+            press.all = swaps;
+            let ids = |all: Vec<Swap>| all.into_iter().map(|it| it.id).collect();
+            self.takes_over_back(home, road.into(), ids(own), ids(there));
+        }
+        for One { kind, key, name, id, set, stamp, .. } in new {
             let why = match (kind, id) {
                 (Carries::Extension, Some(id)) if extensions.contains(&id) => {
                     takes.push(id);
@@ -981,9 +1088,13 @@ impl Desk {
         let Some(mut all) = self.carry.extensions.clone() else { return };
         self.carry.news = false;
         all.extend(self.own_settings());
+        if self.carry.told.is_none() {
+            self.asks_swaps();
+        }
         if self.carry.told.as_ref() != Some(&all) {
             self.ask(home, Asked::CarryTold, Get::Carry(AskCarry::Has(all.clone())));
             self.carry.told = Some(all);
         }
+        self.says_it_is_set(home);
     }
 }

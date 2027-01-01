@@ -10,7 +10,7 @@ pub(crate) mod across;
 pub(crate) mod carries;
 mod once;
 mod paste;
-mod plugin;
+pub(crate) mod plugin;
 mod search;
 mod sign_in;
 #[cfg(any(windows, test))]

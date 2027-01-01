@@ -460,6 +460,41 @@ pub fn differ(old: &str, new: &str) -> (Marks, Marks) {
     if same * 3 < old.trim().len().max(new.trim().len()) { (vec![], vec![]) } else { (olds, news) }
 }
 
+/// The lines that are not the same in two texts, and two around them. Of two that have nothing in common all.
+pub fn compare(old: &str, new: &str) -> Vec<Line> {
+    const AROUND: usize = 2;
+    let (olds, news): (Vec<_>, Vec<_>) = (old.lines().collect(), new.lines().collect());
+    let runs = lines::runs(&olds, &news).unwrap_or_else(|| vec![Run::Removed(olds.len()), Run::Added(news.len())]);
+    let (mut all, mut a, mut b) = (Vec::<Line>::new(), 0, 0);
+    let mut puts = |is, text: &[&str], from: usize| {
+        let one =
+            |(n, it): (usize, &&str)| Line { is, n: (from + n + 1) as u32, text: (*it).into(), ..Line::default() };
+        all.extend(text.iter().enumerate().map(one));
+    };
+    for run in runs {
+        match run {
+            Run::Same(n) => {
+                puts(Is::Same, &news[b..b + n], b);
+                (a, b) = (a + n, b + n);
+            }
+            Run::Removed(n) => {
+                puts(Is::Removed, &olds[a..a + n], a);
+                a += n;
+            }
+            Run::Added(n) => {
+                puts(Is::Added, &news[b..b + n], b);
+                b += n;
+            }
+        }
+    }
+    mark_inside(&mut all);
+    let near = |at: usize| {
+        let around = at.saturating_sub(AROUND)..(at + AROUND + 1).min(all.len());
+        all[around].iter().any(|it| it.is != Is::Same)
+    };
+    (0..all.len()).filter(|at| near(*at)).map(|at| all[at].clone()).collect()
+}
+
 impl Side {
     pub fn is_link(&self) -> bool {
         self.mode == LINK

@@ -1226,6 +1226,20 @@
 .whole-over .whole-line { flex: 1 1 220px; min-width: 0; }
 .whole-over > .act:first-of-type { margin-left: auto; }
 .whole-line { margin: 0; font: var(--second); color: var(--words3); }
+/* One thing that two computers have and not the same, on the sheet: both sides in one line, and what stays is lit. */
+.yes-group-in:has(> .differs) { padding-left: 0; }
+.differs { padding: 6px 10px; }
+.differs p { margin: 0; }
+.differs-heads { display: flex; padding-bottom: 4px; font: var(--second); color: var(--on-glass); text-align: center; }
+.differs-heads > span { flex: 1 1 0; min-width: 0; }
+.differs-top { display: flex; align-items: center; gap: 8px; min-height: 24px; font: var(--interface); }
+.differs-two { flex-wrap: nowrap; margin-top: 2px; }
+.differs-two > button { flex: 1 1 0; min-width: 0; }
+.differs-does { padding-top: 4px; font: var(--second); color: var(--on-glass); overflow-wrap: anywhere; }
+.differs-see { margin: 2px 0 0 -10px; }
+.differs-words .ch-code { height: auto; }
+.differs-words .ch-number { width: 30px; padding-right: 8px; }
+.differs-words .ch-text { padding-right: 4px; }
 .whole-place .need-quiet { margin-left: -10px; }
 .whole-card { max-width: 540px; margin: 22px auto 0; padding: 12px 12px 14px 18px; border-radius: var(--r-sheet); background: var(--kind); animation: appears var(--changes) var(--lands); text-align: left; }
 /* All sign-ins, one after the other. The words may break, the ways to skip and to stop do not move for that. */

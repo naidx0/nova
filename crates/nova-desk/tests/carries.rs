@@ -42,7 +42,11 @@ fn setting(key: &str, value: &str) -> Carried {
 }
 
 fn missing(it: Carried) -> Coming {
-    Coming { it, beside: Beside::Missing }
+    beside(it, Beside::Missing)
+}
+
+fn beside(it: Carried, beside: Beside) -> Coming {
+    Coming { it, beside, here: None, decided: false }
 }
 
 struct Two {
@@ -167,10 +171,10 @@ fn one_line_says_what_is_new_there_and_the_list_says_all_of_it() {
         missing(carried(Carries::Plugin, "lint")),
         missing(Carried { wants: vec!["TILL_KEY".into()], ..carried(Carries::Service, "till-api") }),
         missing(Carried { signs_in: true, ..carried(Carries::Service, "linear") }),
-        Coming { it: carried(Carries::Plugin, "same"), beside: Beside::Same },
+        beside(carried(Carries::Plugin, "same"), Beside::Same),
         missing(Carried { about: "Counts.\nAnd more.".into(), ..carried(Carries::Skill, "receipts") }),
-        Coming { it: old, beside: Beside::Other(Some(now - 2 * 3_600_000)) },
-        Coming { beside: Beside::Stays(own.stays.clone().unwrap()), it: own },
+        beside(old, Beside::Other(Some(now - 2 * 3_600_000))),
+        beside(own.clone(), Beside::Stays(own.stays.unwrap())),
         missing(setting("frame", "black")),
         missing(setting("visits", "on")),
     ]);
@@ -256,7 +260,8 @@ fn what_is_settled_is_not_offered_again() {
     // One of them is left out, and the rest comes.
     two.picks(&["stock", "soup", "jam"]);
     let jam = two.now().lines().iter().find(|it| it.it.key == "tea").unwrap().tick();
-    two.app.desk.carry_leaves(vec![jam]);
+    let road = two.app.road(1);
+    two.app.desk.carry_leaves(&road, vec![jam]);
     two.rest();
     assert_eq!(two.brought(), [["jam", "soup", "stock"]]);
     assert_eq!(two.line(), ("jam, soup and stock came over".into(), Some(Next::Back)));
@@ -268,8 +273,8 @@ fn what_is_settled_is_not_offered_again() {
     two.looks(all().into_iter().chain([missing(carried(Carries::Skill, "rice"))]).collect());
     assert_eq!(two.line(), bring("rice"));
     // What both have needs no press for that.
-    let both = Coming { it: carried(Carries::Skill, "salt"), beside: Beside::Same };
-    let other = Coming { it: carried(Carries::Plugin, "lint"), beside: Beside::Other(None) };
+    let both = beside(carried(Carries::Skill, "salt"), Beside::Same);
+    let other = beside(carried(Carries::Plugin, "lint"), Beside::Other(None));
     two.looks(vec![both, other]);
     two.looks(vec![missing(carried(Carries::Skill, "salt")), missing(carried(Carries::Plugin, "lint"))]);
     assert_eq!(two.line(), (String::new(), None));
@@ -285,7 +290,9 @@ fn what_is_settled_is_not_offered_again() {
     assert_eq!(two.line(), (String::new(), None));
     let mut other = Two::new();
     other.looks(all());
-    other.app.desk.carry_leaves(vec![Ticked { kind: Carries::Extension, key: "Own".into(), stamp: Uuid::nil() }]);
+    let own = Ticked { kind: Carries::Extension, key: "Own".into(), stamp: Uuid::nil(), over: None };
+    let road = other.app.road(1);
+    other.app.desk.carry_leaves(&road, vec![own]);
     let whole = other.app.desk.hear_shared("settled-carried", &kept);
     assert_eq!(other.line(), (String::new(), None));
     assert!(String::from_utf8(whole).unwrap().contains("Own"), "what this one settled stays");
@@ -297,8 +304,8 @@ fn nothing_that_is_here_can_be_brought() {
     let mut two = Two::new();
     let stays = Beside::Stays("tea-brew is not on this computer".into());
     two.looks(vec![
-        Coming { it: carried(Carries::Skill, "tea"), beside: Beside::Other(None) },
-        Coming { it: carried(Carries::Plugin, "brew"), beside: stays },
+        beside(carried(Carries::Skill, "tea"), Beside::Other(None)),
+        beside(carried(Carries::Plugin, "brew"), stays),
         missing(carried(Carries::Skill, "receipts")),
     ]);
     two.picks(&["tea", "brew"]);
@@ -344,7 +351,7 @@ fn what_lets_agents_do_more_comes_only_when_it_is_picked() {
 #[test]
 fn a_setting_that_is_different_says_both() {
     let mut two = Two::new();
-    two.looks(vec![Coming { it: setting("slim", "on"), beside: Beside::Other(Some(two.app.now - 3_600_000)) }]);
+    two.looks(vec![beside(setting("slim", "on"), Beside::Other(Some(two.app.now - 3_600_000)))]);
     assert_eq!(two.says("slim"), "Here: Off. Studio: On.");
     assert_eq!(two.line(), (String::new(), None));
 }

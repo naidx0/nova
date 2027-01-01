@@ -1,6 +1,10 @@
 //! A plugin on its way to another computer of the person: what it is made of, and only the files that it came with.
 use super::*;
-use nova_model::carry::{Beside, Carried, CarriedFile, Carries};
+use nova_model::{
+    Server,
+    carry::{Beside, Carried, CarriedFile, Carries},
+};
+use nova_store::Write;
 use std::path::PathBuf;
 
 const CHANGED: &str = "Its files were changed after it was added";
@@ -73,6 +77,46 @@ fn manifest(files: &Files) -> Option<Value> {
 /// A name that an agent calls something by, of each part that has one.
 fn called(part: &str) -> Option<&str> {
     part.strip_prefix("Skill /").or(part.strip_prefix("Command /"))
+}
+
+/// One that made room for another one of its name, with its services as they stood. Its files stay where they are.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct Aside {
+    plugin: Installed,
+    servers: Vec<Server>,
+}
+
+impl Aside {
+    pub fn folder(&self) -> &str {
+        &self.plugin.folder
+    }
+}
+
+fn told_all(w: &mut Write) -> nova_store::Result<()> {
+    w.workspaces()?.into_iter().try_for_each(|space| skills::changed(w, space.id))
+}
+
+pub(crate) fn goes(w: &mut Write, name: &str) -> nova_store::Result<Option<Aside>> {
+    let all = w.all_kept::<Installed>(PLUGINS)?;
+    let Some((id, plugin)) = all.into_iter().find(|(_, it)| it.view.name == name) else { return Ok(None) };
+    let mut servers = vec![];
+    for id in &plugin.servers {
+        servers.extend(crate::servers::carries::goes(w, *id)?);
+    }
+    w.keep::<Installed>(PLUGINS, id, None)?;
+    told_all(w)?;
+    Ok(Some(Aside { plugin, servers }))
+}
+
+pub(crate) fn comes(w: &mut Write, it: Aside) -> nova_store::Result<()> {
+    it.servers.into_iter().try_for_each(|it| crate::servers::carries::comes(w, it))?;
+    w.keep(PLUGINS, it.plugin.view.id, Some(&it.plugin))?;
+    told_all(w)
+}
+
+/// For good, all but its files.
+pub(crate) fn ends(w: &mut Write, it: Aside) -> nova_store::Result<()> {
+    it.servers.into_iter().try_for_each(|it| crate::servers::carries::ends(w, it))
 }
 
 impl Host {

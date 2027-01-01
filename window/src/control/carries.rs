@@ -15,6 +15,7 @@ use nova_model::carry::Ticked;
 use nova_model::computer::Kind;
 use stencil_ui::{Document, NodeId, ui};
 
+use super::differs;
 use crate::float::{Ask, Group, Pick, Picks, Ticks, Yes};
 use crate::nova::Nova;
 use crate::pages::{crossing, extensions};
@@ -38,17 +39,19 @@ struct Looked {
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Does {
-    /// It brings all that is new there.
-    All,
+    /// It brings all that is new there, the passwords too.
+    All(Next),
     Things(Next),
     Passwords(&'static str),
+    /// What another computer changed here is as it was before.
+    Changed,
 }
 
 impl Does {
     pub fn says(self) -> &'static str {
         match self {
-            Self::All => Next::Bring.says(),
-            Self::Things(next) => next.says(),
+            Self::All(next) | Self::Things(next) => next.says(),
+            Self::Changed => Next::Back.says(),
             Self::Passwords(says) => says,
         }
     }
@@ -59,6 +62,8 @@ pub struct Line {
     pub name: String,
     pub made: Kind,
     pub says: String,
+    /// That says already from where it is.
+    whole: bool,
     /// It is of the passwords alone, and beside it can stand one for all else.
     pub passwords: bool,
     /// What the press does.
@@ -88,6 +93,7 @@ pub fn lines(nova: &Nova) -> Vec<Line> {
             name: d.nick(at),
             made: it.made,
             says,
+            whole: false,
             passwords: false,
             next,
             came: false,
@@ -96,19 +102,23 @@ pub fn lines(nova: &Nova) -> Vec<Line> {
             news: true,
             chooses,
         };
-        let things = d.carry_line(road);
+        let (things, is) = (d.carry_line(road), d.carrying(road).map(|it| &it.is));
         let alone = things.is_none();
-        let brings = things.as_ref().is_some_and(|it| it.next == Some(Next::Bring));
+        let brings = things.as_ref().and_then(|it| it.next).filter(|it| matches!(it, Next::Bring | Next::Sync));
+        let chooses = brings.is_some() || things.is_some() && d.carry_differs(road) > 0 && is == Some(&Is::There);
         let own = passwords.iter().position(|it| it.road == road).map(|at| passwords.remove(at));
-        if let Some(own) = own.as_ref().filter(|it| brings && it.is_new()) {
-            let says = [d.carry_new(road), vec![own.says.clone()]].concat();
-            all.push(line(words::and(says), Some(Does::All), true));
+        if let (Some(own), Some(next), Some(it)) = (own.as_ref().filter(|it| it.is_new()), brings, &things) {
+            let says = if it.whole {
+                format!("{}, {}", it.words, own.says)
+            } else {
+                words::and([d.carry_new(road), vec![own.says.clone()]].concat())
+            };
+            all.push(Line { whole: it.whole, ..line(says, Some(Does::All(next)), true) });
             continue;
         }
         if let Some(it) = things {
-            let is = d.carrying(road).map(|it| &it.is);
             let (came, works) = (is == Some(&Is::Came), is == Some(&Is::Comes));
-            all.push(Line { came, works, ..line(it.words, it.next.map(Does::Things), brings) });
+            all.push(Line { came, works, whole: it.whole, ..line(it.words, it.next.map(Does::Things), chooses) });
         }
         // Until it has said how many passwords it has, its other line is enough.
         if let Some(it) = own.filter(|it| alone || !it.says.is_empty()) {
@@ -121,7 +131,21 @@ pub fn lines(nova: &Nova) -> Vec<Line> {
 }
 
 fn news(nova: &Nova) -> Vec<Line> {
-    lines(nova).into_iter().filter(|it| it.news).collect()
+    let changed = nova.desk.carry_changed().into_iter().map(|(by, says)| Line {
+        road: by.clone(),
+        name: by,
+        made: Kind::default(),
+        says,
+        whole: true,
+        passwords: false,
+        next: Some(Does::Changed),
+        came: false,
+        works: false,
+        old: false,
+        news: true,
+        chooses: false,
+    });
+    lines(nova).into_iter().filter(|it| it.news).chain(changed).collect()
 }
 
 /// Something is new on another computer, or came just now.
@@ -140,7 +164,7 @@ fn draws(doc: &mut Document, at: NodeId, all: &[Line], id: &str, back: Option<us
         <div>
             for (n, it) in all.iter().enumerate(), key = (it.road.clone(), it.passwords) {
                 <div class="whole-over">
-                    <p class="whole-line" role="status">{format!("From {}: {}", it.name, it.says)}</p>
+                    <p class="whole-line" role="status">{if it.whole { it.says.clone() } else { format!("From {}: {}", it.name, it.says) }}</p>
                     if it.chooses { <button id={format!("{id}-choose-{n}")} class="act bare" on:click={press({ let road = it.road.clone(); move |n| chooses(n, &road) })}>"Choose"</button> }
                     if let Some(many) = back.filter(|_| it.tells_what_came()) { {|doc: &mut Document, at| goes_back(doc, at, &it.road, many)} }
                     if let Some(does) = it.next { <button id={format!("{id}-{n}")} class="act" on:click={press({ let road = it.road.clone(); move |n| goes(n, &road, does) })}>{does.says()}</button> }
@@ -157,8 +181,8 @@ pub fn of(doc: &mut Document, node: NodeId, nova: &Nova, at: usize, road: &str) 
     let all: Vec<_> = news(nova).into_iter().filter(|it| it.road == road).collect();
     let here = d.own_computers().iter().any(|(h, it)| *h == at && it.reach == Reach::Here);
     // Not while a line has a press of its own, or something is on its way.
-    let busy =
-        nova.see::<Looked>().wants.is_some() || all.iter().any(|it| it.works || !it.passwords && it.next.is_some());
+    let busy = nova.see::<Looked>().wants.is_some()
+        || all.iter().any(|it| it.works || it.chooses || !it.passwords && it.next.is_some());
     let back = d.carried(road).filter(|_| all.iter().all(|it| it.next != Some(Does::Things(Next::Back))));
     // It stands in the line that says what came, and by itself where no line says it any more.
     let under = back.filter(|_| !all.iter().any(Line::tells_what_came));
@@ -185,12 +209,13 @@ pub fn goes(nova: &mut Nova, road: &str, does: Does) {
     let clock = nova.clock;
     let last = nova.quiet::<Looked>().pressed.replace(clock);
     match does {
-        Does::All => {
+        Does::All(_) => {
             crossing::bring(nova, road);
             extensions::brings_over(nova, road, None);
         }
         Does::Passwords(_) => crossing::bring(nova, road),
-        Does::Things(Next::Bring) => extensions::brings_over(nova, road, None),
+        Does::Changed => nova.desk.carry_changed_back(road),
+        Does::Things(Next::Bring | Next::Sync) => extensions::brings_over(nova, road, None),
         Does::Things(Next::Cancel) => nova.desk.carry_shut(road),
         Does::Things(Next::Again) => asks(nova, road, true),
         Does::Things(Next::Back) if last.is_some_and(|last| clock - last < TWICE) => {}
@@ -208,6 +233,7 @@ fn asks(nova: &mut Nova, road: &str, pressed: bool) {
 
 /// Before each picture: who looks at this wants to know what there is, once for each computer until they come again.
 pub fn turn(nova: &mut Nova) {
+    differs::turn(nova);
     if !crossing::in_sight(nova) {
         if !nova.see::<Looked>().asked.is_empty() {
             let its = nova.quiet::<Looked>();
@@ -252,22 +278,23 @@ fn looks(nova: &mut Nova, road: &str) {
 
 fn groups(nova: &Nova, it: &Carrying) -> Picks {
     let (d, heads) = (&nova.desk, it.heads());
-    let pick = |line: &nova_desk::carry::Line| Pick {
+    let pick = |(n, line): (usize, &nova_desk::carry::Line)| Pick {
         name: line.it.name.clone(),
         under: d.carry_says(it, line),
         does: line.does(),
-        on: d.carry_is_new(line),
+        on: d.carry_is_new(line) || line.differs(),
+        sides: differs::of(d, it, line, n == 0),
     };
     let rows: usize = heads.iter().map(|(head, all)| 1 + if *head == Head::Stays { 0 } else { all.len() }).sum();
     let one = |(head, lines): (Head, Vec<&nova_desk::carry::Line>)| Group {
         name: head.says(),
         ticks: match head {
-            Head::More => Ticks::Each,
+            Head::More | Head::Different => Ticks::Each,
             Head::Stays => Ticks::No,
             _ => Ticks::All,
         },
-        open: head != Head::Stays && rows <= FEW,
-        all: lines.into_iter().map(pick).collect(),
+        open: head == Head::Different || head != Head::Stays && rows <= FEW,
+        all: lines.into_iter().enumerate().map(pick).collect(),
     };
     Picks(heads.into_iter().map(one).collect())
 }
@@ -276,8 +303,11 @@ fn groups(nova: &Nova, it: &Carrying) -> Picks {
 pub fn chooses(nova: &mut Nova, road: &str) {
     let d = &nova.desk;
     let Some(it) = d.carrying(road) else { return };
-    let all: Vec<_> = it.heads().into_iter().flat_map(|it| it.1).map(|it| (it.tick(), d.carry_is_new(it))).collect();
-    let (title, picks) = (format!("Bring over from {}", it.from), groups(nova, it));
+    let on = |it: &nova_desk::carry::Line| (it.tick(), d.carry_is_new(it) || it.differs());
+    let all: Vec<_> = it.heads().into_iter().flat_map(|it| it.1).map(on).collect();
+    let next = if all.iter().any(|it| it.0.over.is_some()) { Next::Sync } else { Next::Bring };
+    let title = if next == Next::Sync { "Sync with" } else { "Bring over from" };
+    let (title, picks) = (format!("{title} {}", it.from), groups(nova, it));
     let new = || crossing::lines(nova).iter().any(|it| it.road == road && it.is_new());
     let along = new().then_some("The passwords too");
     let no = all.iter().any(|it| it.1).then(|| {
@@ -290,7 +320,10 @@ pub fn chooses(nova: &mut Nova, road: &str) {
     let does = move |n: &mut Nova, yes: Yes| {
         let on: BTreeSet<_> = yes.picks.on().into_iter().collect();
         let (takes, other): (Vec<_>, Vec<_>) = all.into_iter().enumerate().partition(|it| on.contains(&it.0));
-        let takes: Vec<Ticked> = takes.into_iter().map(|it| it.1.0).collect();
+        // Of what both have the one that stays is what was lit at the yes.
+        let sides: Vec<_> = yes.picks.0.iter().flat_map(|it| &it.all).map(|it| it.sides.as_ref()).collect();
+        let lit = |(n, it): (usize, (Ticked, bool))| sides[n].map_or(it.0, |it| it.one.clone());
+        let takes: Vec<Ticked> = takes.into_iter().map(lit).collect();
         let passwords = yes.along;
         yes.leaves(n);
         extensions::brings_over(n, &road, Some(&takes));
@@ -304,7 +337,7 @@ pub fn chooses(nova: &mut Nova, road: &str) {
         title,
         along,
         picks: Some(picks),
-        yes: Next::Bring.says(),
+        yes: next.says(),
         no,
         does: Box::new(does),
         ..Ask::default()
@@ -312,7 +345,7 @@ pub fn chooses(nova: &mut Nova, road: &str) {
 }
 
 fn leaves(nova: &mut Nova, road: &str, all: impl Iterator<Item = Ticked>, passwords: bool) {
-    nova.desk.carry_leaves(all.collect());
+    nova.desk.carry_leaves(road, all.collect());
     if passwords {
         crossing::leaves(nova, road);
     }

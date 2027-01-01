@@ -4,6 +4,7 @@
 use stencil_ui::{Document, NodeId, ui};
 
 use super::yes::Asked;
+use crate::control::differs::{self, Sides};
 use crate::nova::Nova;
 use crate::press::press;
 use crate::start::Icon;
@@ -33,13 +34,15 @@ pub struct Group {
     pub all: Vec<Pick>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Pick {
     pub name: String,
     pub under: String,
     /// What one should know of it before the yes. It stands there whole, in a line of its own.
     pub does: String,
     pub on: bool,
+    /// Two computers have it and not the same. Then it is no row with a tick.
+    pub sides: Option<Sides>,
 }
 
 impl Group {
@@ -65,6 +68,21 @@ fn changes(nova: &mut Nova, group: usize, does: impl FnOnce(&mut Group)) {
     if let Some(it) = nova.my::<Asked>().picks().and_then(|it| it.0.get_mut(group)) {
         does(it);
     }
+}
+
+/// One of them is another one now.
+pub fn alters(nova: &mut Nova, group: usize, n: usize, does: impl FnOnce(&mut Pick)) {
+    changes(nova, group, |it| {
+        if let Some(it) = it.all.get_mut(n) {
+            does(it);
+        }
+    });
+}
+
+/// All with two sides in the question that stands there.
+pub fn sides(nova: &mut Nova) -> impl Iterator<Item = &mut Sides> {
+    let all = nova.my::<Asked>().picks().into_iter().flat_map(|it| &mut it.0);
+    all.flat_map(|it| &mut it.all).filter_map(|it| it.sides.as_mut())
 }
 
 fn tick(doc: &mut Document, at: NodeId, on: bool) -> NodeId {
@@ -102,6 +120,9 @@ pub(super) fn draw(doc: &mut Document, at: NodeId, picks: &Picks, still: bool) -
 }
 
 fn within(doc: &mut Document, at: NodeId, g: usize, group: &Group, still: bool) -> NodeId {
+    if group.all.iter().any(|it| it.sides.is_some()) {
+        return differs::draws(doc, at, g, &group.all);
+    }
     ui!(retain doc, at =>
         <div class="yes-group-in">
             if group.ticks == Ticks::No { for (n, pick) in group.all.iter().enumerate(), key = n {

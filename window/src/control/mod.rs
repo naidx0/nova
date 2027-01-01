@@ -14,13 +14,14 @@ pub mod beside;
 mod beside_tests;
 pub mod came;
 pub mod cards;
-pub mod carries;
 #[cfg(test)]
 mod cards_tests;
+pub mod carries;
 #[cfg(test)]
 mod carries_tests;
 pub mod connect;
 pub mod connected;
+pub mod differs;
 pub mod goes;
 mod hint;
 pub mod inbox;

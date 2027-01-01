@@ -33,7 +33,7 @@ use crate::nova::Nova;
 use pull::Pulled;
 use rows::{Folds, Row, Rows, picked, rows};
 
-pub use view::{Page, SHEET, line};
+pub use view::{Page, SHEET, line, reads};
 
 /// The window's own count for what it asks starts here, far from the desk's.
 pub const MINE: u64 = 1 << 40;

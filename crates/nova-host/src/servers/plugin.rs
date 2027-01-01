@@ -1,5 +1,5 @@
 //! A local plugin is read into a bounded snapshot. No vendor program runs to inspect it.
-mod carries;
+pub(crate) mod carries;
 use super::{Came, failed, paste};
 use crate::{Host, skills};
 use nova_model::servers::{Plugin, Reach};
@@ -212,9 +212,11 @@ impl Host {
     pub(crate) fn clean_plugins(self: &Arc<Self>) {
         let Ok(dirs) = fs::read_dir(self.folder.join(PLUGINS)) else { return };
         let Ok(saved) = self.installed() else { return };
+        let Some(aside) = self.plugins_aside() else { return };
         for dir in dirs.flatten() {
             let name = dir.file_name();
-            if name.to_string_lossy().starts_with("bundle-") && !saved.iter().any(|p| name == p.folder.as_str()) {
+            let known = saved.iter().map(|p| &p.folder).chain(&aside).any(|it| name == it.as_str());
+            if name.to_string_lossy().starts_with("bundle-") && !known {
                 let _ = fs::remove_dir_all(dir.path());
             }
         }

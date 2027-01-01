@@ -845,6 +845,23 @@ fn draw(doc: &mut Document, at: NodeId, pane: &Pane, thing: ThingId, may: bool, 
     }
 }
 
+/// A line that one only reads.
+pub fn reads(doc: &mut Document, at: NodeId, line: &Line) -> NodeId {
+    let (class, heard) = match line.is {
+        Is::Same => ("ch-code same", None),
+        Is::Added => ("ch-code came", Some("Added")),
+        Is::Removed => ("ch-code went", Some("Removed")),
+    };
+    ui!(retain doc, at =>
+        <div class={class} aria-label={heard.map(|it| format!("{it}: {}", line.text))}>
+            <span class="ch-number" aria-hidden="true">{line.n.to_string()}</span>
+            <span class="ch-text">for (i, (range, marked)) in pieces(line).into_iter().enumerate(), key = i {
+                <span class:ch-mark={marked}>{&line.text[range]}</span>
+            }</span>
+        </div>
+    )
+}
+
 /// One line of code. A press on its number writes on it.
 fn one(doc: &mut Document, at: NodeId, pane: &Pane, (f, p, n): (u32, u32, u32)) -> NodeId {
     let (Some((_, part)), line) = (pane.part(f, p), pane.line(f, p, n)) else { return at };

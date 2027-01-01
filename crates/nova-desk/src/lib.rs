@@ -1215,6 +1215,7 @@ impl Desk {
             | Down::Passwords(_)
             | Down::Freely(_)
             | Down::PageMay { .. } => {}
+            Down::Swaps => self.asks_swaps(),
             Down::Here(it) => {
                 let answer = self.here(&it);
                 self.tell(h, Up::Paged { id: it.id, answer });

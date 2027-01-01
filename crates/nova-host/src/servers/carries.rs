@@ -39,6 +39,37 @@ pub(crate) fn lacks(all: &[Reach]) -> Option<String> {
     })
 }
 
+/// It makes room for another one, and its keys stay where they are.
+pub(crate) fn goes(w: &mut Write, id: ServerId) -> Result<Option<Server>> {
+    let it = w.server(id)?;
+    if it.is_some() {
+        w.keep::<Vec<Value>>(TOOLS, id.0, None)?;
+        w.delete_server(id)?;
+    }
+    Ok(it)
+}
+
+/// Back as it was, and tried once more.
+pub(crate) fn comes(w: &mut Write, mut it: Server) -> Result<()> {
+    if w.servers()?.iter().any(|had| had.name == it.name || had.reach == it.reach) {
+        return tools::refuse(NoCode::Clash, "Something new has its name here, so nothing was changed.");
+    }
+    if it.login == Some(Login::Waiting) {
+        it.login = Some(Login::Needed);
+    }
+    if it.on {
+        it.is_tried_anew();
+    }
+    w.put_server(it)
+}
+
+/// For good, and its keys with it.
+pub(crate) fn ends(w: &mut Write, it: Server) -> Result<()> {
+    let id = it.id;
+    w.put_server(it)?;
+    perform(w, &DoServer::Drop { id }).map(|_| ())
+}
+
 impl Host {
     pub(crate) fn carried_services(self: &Arc<Self>) -> Came<Vec<Carried>> {
         let owned = self.plugin_servers()?;
