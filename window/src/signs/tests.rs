@@ -565,6 +565,37 @@ fn forty_arcs_make_their_line_once_for_a_picture() {
     assert!(made.iter().all(|it| (380..=395).contains(it)), "{made:?} edges for one and for forty");
 }
 
+/// `NOVA_PICTURES=<folder>`: what forty at work in a list cost in ten seconds where we paint them, five times each, and how long a
+/// round of theirs takes to make for a system that plays it.
+#[test]
+#[ignore = "a measurement"]
+fn what_forty_at_work_cost() {
+    use super::still::{Covers, Plays};
+    type Sign = fn(&mut Document, NodeId) -> NodeId;
+    let arc: Sign = |doc, at| one_of_many(doc, at, false);
+    let mut told = String::new();
+    for (name, sign, plays) in [("arc", arc, Plays::Arc), ("hexagon", over_box as Sign, Plays::Hexagon)] {
+        for many in [1, 10, 40] {
+            let five = [(); 5].map(|()| asked_for(&mut sessions_at_work(many, |doc, at| _ = sign(doc, at)), 10.0));
+            let mut took = five.each_ref().map(|it| it.2);
+            took.sort_by(f64::total_cmp);
+            told += &format!("{name} {many}: {} pictures, {took:.1?} ms\n", five[0].1.len());
+        }
+        let times = plays.times();
+        let mut made = [(); 5].map(|()| {
+            let (mut known, from) = (Covers::new(), std::time::Instant::now());
+            for t in &times[..times.len() - 1] {
+                std::hint::black_box(plays.still(*t, 28.0, [2.0; 2], [32; 2], Rgba::WHITE, &mut known));
+            }
+            from.elapsed()
+        });
+        made.sort();
+        told += &format!("{name} for the system: {} pictures, made in {made:.1?}\n", times.len() - 1);
+    }
+    println!("{told}");
+    crate::tests::notes("forty-at-work", &told);
+}
+
 /// The session in front has the arc in the list and the hexagon over its box. Both go by one beat, so the light costs no picture
 /// more. In twelve a second of its own it had six that the line did not have.
 #[test]
