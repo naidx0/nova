@@ -484,6 +484,7 @@ pub fn asked(nova: &mut Nova, road: &str, ask: PasswordsAsk) {
     let pick = |it: &(String, String)| Pick {
         name: it.0.strip_prefix("https://").unwrap_or(&it.0).into(),
         under: it.1.clone(),
+        does: String::new(),
         on: !settled.contains(&its(it)),
     };
     let (one, two) = all.split_at(first);

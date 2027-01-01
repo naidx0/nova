@@ -37,6 +37,8 @@ pub struct Group {
 pub struct Pick {
     pub name: String,
     pub under: String,
+    /// What one should know of it before the yes. It stands there whole, in a line of its own.
+    pub does: String,
     pub on: bool,
 }
 
@@ -108,11 +110,12 @@ fn within(doc: &mut Document, at: NodeId, g: usize, group: &Group, still: bool) 
                     <span class="yes-pick-under fades">{&pick.under}</span>
                 </p>
             } } else { for (n, pick) in group.all.iter().enumerate(), key = n {
-                <button id={format!("yes-pick-{g}-{n}")} class="yes-along" role="checkbox" disabled={still} aria-checked={pick.on.to_string()}
+                <button id={format!("yes-pick-{g}-{n}")} class="yes-along" class:tall={!pick.does.is_empty()} role="checkbox" disabled={still} aria-checked={pick.on.to_string()}
                     on:click={press(move |nova| changes(nova, g, |it| if let Some(it) = it.all.get_mut(n) { it.on = !it.on }))}>
                     {|doc: &mut Document, at| tick(doc, at, pick.on)}
                     <span class="yes-pick-name fades">{&pick.name}</span>
                     <span class="yes-pick-under fades">{&pick.under}</span>
+                    if !pick.does.is_empty() { <span class="yes-pick-does">{&pick.does}</span> }
                 </button>
             } }
         </div>

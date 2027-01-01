@@ -226,7 +226,7 @@ fn whoever_chooses_reads_what_a_thing_starts_and_reads() {
         ("linear", "Calls mcp.linear.example."),
         ("stock", "Starts stock serve for agents."),
         ("pack", "Agents can run its bin/pack.sh."),
-        ("tools", "Agents can run 5 programs of it."),
+        ("tools", "Agents can run its 5 programs."),
         ("tea", ""),
         ("Vimium", "It reads and changes every page you open."),
         ("frame", ""),

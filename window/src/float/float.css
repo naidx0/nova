@@ -32,6 +32,9 @@
 .yes-group-in { padding-left: 26px; }
 .yes-group-in .yes-pick-name { flex: 0 1 auto; max-width: 50%; }
 .yes-pick-under { flex: 1 1 0; min-width: 0; color: var(--on-glass); font: var(--second); text-align: right; }
+/* What it starts or reads is there whole, under its name. */
+.yes-picks .yes-along.tall { flex-wrap: wrap; height: auto; padding-top: 7px; padding-bottom: 7px; row-gap: 2px; }
+.yes-pick-does { flex: 0 0 100%; padding-left: 26px; color: var(--on-glass); font: var(--second); text-align: left; overflow-wrap: anywhere; }
 /* Nothing to take away or to add: its words stand where those of the others do. */
 .yes-still { margin: 0; }
 .yes-still:hover { background: none; }

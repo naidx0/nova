@@ -177,6 +177,8 @@ p.allow-site:hover { background: none; }
 .set-apart { flex: none; height: 7px; }
 .set-line { flex: none; height: 32px; padding: 0 10px 0 8px; gap: 8px; color: var(--words); text-align: left; }
 .set-line.tall { height: auto; min-height: 52px; padding-top: 7px; padding-bottom: 7px; }
+/* Two presses stand in it, so the line itself is none. */
+.set-two:hover { background: none; }
 .set-words { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 .set-under { color: var(--on-glass); font: var(--second); overflow-wrap: anywhere; }
 .set-says { flex: none; color: var(--on-glass); font: var(--second); }

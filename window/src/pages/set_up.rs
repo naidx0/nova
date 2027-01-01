@@ -163,6 +163,8 @@ pub(super) struct SetUp {
     pub waits: Option<Arc<()>>,
     /// The glass that is open.
     open: Weak<()>,
+    /// A question stands in its place, and this is where it stood: it is back when that is answered.
+    back: Option<(String, bool)>,
     stood: bool,
     /// It opened where no site stood yet. The first ones come when it is closed, so that nothing moves under the pointer.
     bare: bool,
@@ -634,6 +636,12 @@ pub(super) fn turn(nova: &mut Nova) {
             all.shuts();
         }
     }
+    if its(nova).back.is_some()
+        && !nova.asks_something()
+        && let Some((under, short)) = mine(nova).back.take()
+    {
+        self::open(nova, &under, short);
+    }
     asks_about_the_file(nova);
 }
 
@@ -705,7 +713,9 @@ impl Area for Glass {
             <div class="set-up scrolls" on:keydown={move |doc: &mut Document, ev: &mut Event| {
                 rove::along(doc, ev, node, "button:not([disabled])", [&[Key::Up], &[Key::Down]]);
             }}>
-                for (n, it) in over.iter().enumerate(), key = (it.road.clone(), it.passwords) { <div class="set-more">{|doc: &mut Document, at| from_there(doc, at, n, it)}</div> }
+                for (n, it) in over.iter().enumerate(), key = (it.road.clone(), it.passwords) {
+                    <div class="set-more">if it.chooses { {|doc: &mut Document, at| offers(doc, at, n, it, &self.under, short)} } else { {|doc: &mut Document, at| from_there(doc, at, n, it)} }</div>
+                }
                 if !over.is_empty() { <div class="set-apart"></div> }
                 if several { <div class="set-more">{|doc: &mut Document, at| everything(doc, at, nova)}</div> }
                 for it in all.browsers.iter(), key = it.other.name { <div class="set-more">{|doc: &mut Document, at| one(doc, at, nova, it, several && all.came().is_some())}</div> }
@@ -800,7 +810,26 @@ fn everything(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     row(doc, at, "set-all", |doc, at| boxed(doc, at, Of::Web, Icon::ArrowDown), "Bring over everything", end, takes_all)
 }
 
-/// What another computer of the person has for this one.
+/// Something is new on another computer. One press brings it, and one shows all of it first, so the line itself is no press.
+fn offers(doc: &mut Document, at: NodeId, n: usize, it: &carries::Line, under: &str, short: bool) -> NodeId {
+    let (road, back) = (it.road.clone(), (under.to_owned(), short));
+    let chooses = move |n: &mut Nova| {
+        carries::chooses(n, &road);
+        if n.asks_something() {
+            mine(n).back = Some(back.clone());
+        }
+    };
+    ui!(retain doc, at =>
+        <div class="row set-line set-two tall">
+            <i class="set-sign">{|doc: &mut Document, at| boxed(doc, at, Of::Computers, marks::computer(it.made))}</i>
+            <span class="set-words"><span class="set-name fades">{format!("From {}", it.name)}</span><span class="set-under" aria-live="polite">{&it.says}</span></span>
+            <button id={format!("set-choose-{n}")} class="act bare" on:click={press(chooses)}>"Choose"</button>
+            if let Some(does) = it.next { <button id={format!("set-over-{n}")} class="act set-next" on:click={press({ let road = it.road.clone(); move |n| carries::goes(n, &road, does) })}>{does.says()}</button> }
+        </div>
+    )
+}
+
+/// What came from another computer of the person, and what is on its way.
 fn from_there(doc: &mut Document, at: NodeId, n: usize, it: &carries::Line) -> NodeId {
     // The whole line is the press here. So what came only stands there, and is taken back where a button says it.
     let next = it.next.filter(|next| *next != carries::Does::Things(Next::Back));

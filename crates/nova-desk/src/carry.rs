@@ -19,7 +19,8 @@ use crate::{
 use nova_model::{
     Get, Got, HostId, Ms, No, Server, ServerId, SkillGoneId, SkillId, begins_large,
     carry::{Arrived, AskCarry, Beside, Carried, Carries, Coming, GotCarry, Ticked},
-    servers::{AskServer, DoServer, Login, NO_KEY, WANTS_KEY, Works},
+    servers::{AskServer, DoServer, Login, NO_KEY, Reach as Way, WANTS_KEY, Works},
+    sources::host,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -174,9 +175,28 @@ impl Line {
         Ticked { kind: self.it.kind, key: self.it.key.clone(), stamp: self.it.stamp }
     }
 
-    /// What it starts, calls or reads. Whoever chooses knows it before it comes.
+    /// What it starts, calls or reads, each in a sentence. Whoever chooses knows it before it comes.
     pub fn does(&self) -> String {
-        String::new()
+        let it = &self.it;
+        let mut all = match it.kind {
+            Carries::Plugin => {
+                let hooks = it.does.iter().filter_map(|part| part.strip_prefix("SessionStart: "));
+                hooks.map(|words| format!("Starts {words} in each new session.")).collect()
+            }
+            Carries::Skill if it.does.is_empty() => vec![],
+            Carries::Skill if it.does.len() <= NAMED => {
+                vec![format!("Agents can run its {}.", words::and(it.does.clone()))]
+            }
+            Carries::Skill => vec![format!("Agents can run its {} programs.", it.does.len())],
+            _ => it.does.clone(),
+        };
+        all.extend(it.starts.iter().map(|it| match it {
+            Way::Program { command, args } => {
+                format!("Starts {} for agents.", [&[command.clone()], &args[..]].concat().join(" "))
+            }
+            Way::Address(address) => format!("Calls {}.", host(address)),
+        }));
+        all.join(" ")
     }
 
     fn settled(&self) -> Settled {
@@ -204,6 +224,8 @@ pub struct Carrying {
     asked: u64,
     /// The person wants to know how the look ends. Of one that nobody asked for it is no news that it failed.
     pressed: bool,
+    /// What came of the last press was in front of somebody.
+    read: bool,
     /// The press that is on its way.
     press: Option<Brought>,
     /// While something waits: the computer was seen away since.
@@ -287,12 +309,25 @@ fn what(all: &[&Line]) -> Vec<String> {
     [Head::Plugins, Head::Skills, Head::Extensions, Head::Settings].into_iter().filter_map(of).collect()
 }
 
-/// Each with what it did in place of coming, and why once when it is the same for all of them.
+/// Each with what it did in place of coming, and why. The same reason is said once for all that have it.
 fn wrong(all: &[&Line], did: &str) -> String {
-    let why = all.first().and_then(|it| it.went_wrong()).unwrap_or_default();
-    let same = all.iter().all(|it| it.went_wrong() == Some(why));
-    let all = names(all);
-    if same { format!("{all} {did}. {}.", why.trim_end_matches('.')) } else { format!("{all} {did}.") }
+    let mut whys: Vec<(&str, Vec<&Line>)> = vec![];
+    for line in all {
+        let why = line.went_wrong().unwrap_or_default().trim_end_matches('.');
+        match whys.iter_mut().find(|it| it.0 == why) {
+            Some(it) => it.1.push(line),
+            None => whys.push((why, vec![line])),
+        }
+    }
+    if whys.len() > NAMED {
+        return format!("{} {did}.", names(all));
+    }
+    let one = |(why, all): (&str, Vec<&Line>)| match &all[..] {
+        // That reason says already whose it is.
+        [one] if why.starts_with(&*one.it.name) => format!("{why}."),
+        all => format!("{} {did}. {why}.", names(all)),
+    };
+    whys.into_iter().map(one).collect::<Vec<_>>().join(" ")
 }
 
 /// The engine here brings it, and nothing came of it yet.
@@ -369,7 +404,12 @@ impl Desk {
         let Some((home, (at, _))) = home.zip(from) else { return };
         let from = self.nick(at);
         self.carry.fits = fits;
-        if self.carrying(road).is_some_and(|it| matches!(it.is, Is::Comes | Is::Waits)) {
+        let stays = |it: &Carrying| match it.is {
+            Is::Comes | Is::Waits => true,
+            Is::Came => !pressed,
+            _ => false,
+        };
+        if self.carrying(road).is_some_and(stays) {
             return;
         }
         let ask = Get::Carry(AskCarry::From { road: road.into() });
@@ -439,11 +479,17 @@ impl Desk {
     }
 
     /// What these lines say is in front of somebody.
-    pub fn carry_reads(&mut self) {}
+    pub fn carry_reads(&mut self) {
+        self.carry.there.iter_mut().filter(|it| it.is == Is::Came).for_each(|it| it.read = true);
+    }
 
-    /// Nobody looks at it any more. What came and what went wrong was seen, and what is on its way goes on.
+    /// Nobody looks at it any more. What is on its way goes on, and what came while nobody looked is still to be read.
     pub fn carry_seen(&mut self) {
-        self.carry.there.retain(|it| !matches!(it.is, Is::Came | Is::No(_)));
+        self.carry.there.retain(|it| match it.is {
+            Is::Came => !it.read,
+            Is::No(_) => false,
+            _ => true,
+        });
         self.carry.there.iter_mut().for_each(|it| it.pressed = false);
         self.show(Show::Control);
     }
@@ -769,7 +815,7 @@ impl Desk {
         if it.lines.iter().any(|it| it.ticked && it.came.is_none()) {
             return;
         }
-        it.is = Is::Came;
+        (it.is, it.read) = (Is::Came, false);
         self.carry.brought.extend(it.press.take().filter(|it| !it.all.is_empty()));
         self.keep_carried();
     }
@@ -873,7 +919,8 @@ impl Desk {
         self.says_what_went();
         // A look from before found it here still.
         for road in went {
-            if let Some(pressed) = self.carrying(&road).map(|it| it.pressed) {
+            let knows = self.carrying(&road).filter(|it| matches!(it.is, Is::Looks | Is::There));
+            if let Some(pressed) = knows.map(|it| it.pressed) {
                 self.carry_from(&road, self.carry.fits.clone(), pressed);
             }
         }

@@ -69,7 +69,7 @@ pub struct Line {
     pub old: bool,
     /// Else it is only for somebody who sets this computer up.
     news: bool,
-    chooses: bool,
+    pub chooses: bool,
 }
 
 impl Line {
@@ -214,6 +214,7 @@ pub fn turn(nova: &mut Nova) {
         }
         return;
     }
+    nova.desk.carry_reads();
     let wants = nova.see::<Looked>().wants.clone();
     if let Some(road) = wants.filter(|road| !nova.desk.carrying(road).is_some_and(Carrying::looks)) {
         nova.quiet::<Looked>().wants = None;
@@ -249,6 +250,12 @@ fn looks(nova: &mut Nova, road: &str) {
 
 fn groups(nova: &Nova, it: &Carrying) -> Picks {
     let (d, heads) = (&nova.desk, it.heads());
+    let pick = |line: &nova_desk::carry::Line| Pick {
+        name: line.it.name.clone(),
+        under: d.carry_says(it, line),
+        does: line.does(),
+        on: d.carry_is_new(line),
+    };
     let rows: usize = heads.iter().map(|(head, all)| 1 + if *head == Head::Stays { 0 } else { all.len() }).sum();
     let one = |(head, lines): (Head, Vec<&nova_desk::carry::Line>)| Group {
         name: head.says(),
@@ -258,16 +265,13 @@ fn groups(nova: &Nova, it: &Carrying) -> Picks {
             _ => Ticks::All,
         },
         open: head != Head::Stays && rows <= FEW,
-        all: lines
-            .into_iter()
-            .map(|line| Pick { name: line.it.name.clone(), under: d.carry_says(it, line), on: d.carry_is_new(line) })
-            .collect(),
+        all: lines.into_iter().map(pick).collect(),
     };
     Picks(heads.into_iter().map(one).collect())
 }
 
 /// Each with a tick, what is new has one. Whoever takes it away is not offered that again.
-fn chooses(nova: &mut Nova, road: &str) {
+pub fn chooses(nova: &mut Nova, road: &str) {
     let d = &nova.desk;
     let Some(it) = d.carrying(road) else { return };
     let all: Vec<_> = it.heads().into_iter().flat_map(|it| it.1).map(|it| (it.tick(), d.carry_is_new(it))).collect();
