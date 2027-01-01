@@ -2673,6 +2673,17 @@ pub(crate) fn lock<T>(it: &Mutex<T>) -> MutexGuard<'_, T> {
     it.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The same for what somebody can hold for long, as while a whole talk is written. On a thread of the engine nothing else
+/// waits with who waits here: what they woke right before stands where no other thread takes it from.
+pub(crate) fn lock_long<T>(it: &Mutex<T>) -> MutexGuard<'_, T> {
+    if let Ok(free) = it.try_lock() {
+        return free;
+    }
+    let many = tokio::runtime::Handle::try_current()
+        .is_ok_and(|it| it.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread);
+    if many { tokio::task::block_in_place(|| lock(it)) } else { lock(it) }
+}
+
 impl Core {
     /// A window shows a thread now, or one shows it no more. What nobody comes back to within `soon` is forgotten.
     fn sees(&mut self, thing: ThingId, soon: Duration) {

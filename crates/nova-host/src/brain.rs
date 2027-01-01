@@ -351,7 +351,7 @@ impl Inbox {
 
     /// Who says what waits. That one looks into the Inbox first.
     fn says(&self) -> MutexGuard<'_, ()> {
-        crate::lock(&self.saying)
+        crate::lock_long(&self.saying)
     }
 
     pub fn waits(&self) -> MutexGuard<'_, Vec<Talk>> {
@@ -413,7 +413,7 @@ impl Inbox {
     }
 
     pub fn with<T>(&self, does: impl FnOnce(&mut Brain) -> nova_brain::Result<T>) -> Result<T, No> {
-        match &mut *crate::lock(&self.brain) {
+        match &mut *crate::lock_long(&self.brain) {
             Ok(brain) => {
                 let mut gone = crate::lock(&self.gone);
                 if !gone.talks.is_empty() || !gone.entries.is_empty() {
@@ -858,7 +858,7 @@ impl Host {
     /// into the Inbox between taking it and having it there: the card is there already. What cannot be written says so at
     /// its source, holds up no other and comes with the next look.
     fn from_cards(&self) {
-        crate::lock(&self.inbox.kept).retain(|source, all| {
+        crate::lock_long(&self.inbox.kept).retain(|source, all| {
             let name = nova_model::begins_large(source).replace("Github", "GitHub");
             let done = self.inbox.with(|b| {
                 // People write there, and a talk is a talk.
@@ -1636,7 +1636,7 @@ impl Host {
                     _ = host.from_agents().and_then(|()| host.from_services());
                 }
                 host.mailboxes();
-                let saying = crate::lock(&host.inbox.saying);
+                let saying = host.inbox.says();
                 let letters = host.letters_of()?;
                 let (it, waits) = host.inbox.with(|b| {
                     b.wake(now())?;
