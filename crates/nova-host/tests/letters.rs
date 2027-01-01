@@ -728,6 +728,7 @@ async fn a_file_of_the_person_is_not_written_over_by_one_of_the_same_name() {
     let files: Vec<_> =
         letter.attachments().map(|it| String::from_utf8_lossy(&it.decoded()).trim().to_owned()).collect();
     assert_eq!(files, ["My own page two.", "Page two has a mistake."]);
+}
 
 /// With a mailbox the files of letters that came go. Those of a letter that somebody writes are none of them.
 #[tokio::test]

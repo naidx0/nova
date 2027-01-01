@@ -1,6 +1,6 @@
 import {test} from "node:test"
 import assert from "node:assert/strict"
-import {Again, cut, happened} from "../web/again.mjs"
+import {Again, cut, happened, stands} from "../web/again.mjs"
 
 /** A clock that only goes when it is told to. */
 function clock() {
@@ -72,6 +72,15 @@ test("one short line says what happened and that Nova goes on by itself", () => 
         "The line was cut. Nova tries again.",
     ])
     assert.ok(all.every(it => it.length <= 52 && !/[·–—]/.test(it)))
+})
+
+test("a phone without a net says that of itself, and calls no computer away", () => {
+    assert.equal(stands(false, true, "Here"), "Offline")
+    assert.equal(stands(false, true, undefined), "Offline")
+    // What the computer said of itself before stays true.
+    assert.equal(stands(false, true, "Away"), "Away")
+    assert.equal(stands(true, false, "Here"), "Connecting", "an old picture after the phone woke")
+    assert.deepEqual(["Here", "Away", "Connecting", undefined].map(it => stands(true, true, it)), ["Here", "Away", "Connecting", undefined])
 })
 
 test("the key is held only as long as there is something to go on with", () => {

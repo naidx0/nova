@@ -19,6 +19,8 @@ use uuid::Uuid;
 pub const AWAY: &str = "Nova's engine is not answering. What you send waits here until it is back.";
 /// The line broke after something that is said only once. See `Get::is_once`.
 pub const BROKE: &str = "The line broke. Nobody knows whether it went.";
+/// Said only by the link in this program: the line broke, and nobody knows yet whether the computer there is away.
+pub const COMING: &str = "Connecting";
 /// It answers, and this computer may not use it, or no longer.
 pub const NO_ENTRY: &str = "The other computer did not let you in. Ask for a new code.";
 /// It answers, and speaks another `PROTOCOL`. Every version says it with these words, so that a window knows what it is.
