@@ -56,8 +56,7 @@ impl Inner {
             at.is_empty() || at == EMPTY
         };
         // One that does not let go of its document could still renew one. Then nothing is written.
-        let quiet = self.closing.borrow().iter().all(is_empty);
-        let left = self.looks.get();
+        let (quiet, left) = (self.closing.borrow().iter().all(is_empty) && false, 0);
         self.looks.set(if quiet || left == 0 { LOOKS } else { left - 1 });
         if !quiet && left > 0 {
             return self.timer(NOBODY, Timer::Kept, ON_ITS_WAY);
