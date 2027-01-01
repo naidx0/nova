@@ -1361,7 +1361,7 @@ async fn types(at: &Path, w: &mut Window) -> Vec<String> {
 }
 
 /// The same of a command that takes longer: who hears of it, and its name.
-async fn begins(at: &Path, w: &mut Window, command: &str) -> (Typed, uuid::Uuid) {
+pub(crate) async fn begins(at: &Path, w: &mut Window, command: &str) -> (Typed, uuid::Uuid) {
     let shell = Some(if cfg!(windows) { "cmd.exe" } else { "/bin/sh" }.into());
     let (terminal, id) = (w.make(Kind::Terminal { shell }).await, uuid::Uuid::new_v4());
     let mut own = Raw::open(at).await;
@@ -1370,10 +1370,10 @@ async fn begins(at: &Path, w: &mut Window, command: &str) -> (Typed, uuid::Uuid)
     (Typed(own), id)
 }
 
-struct Typed(Raw);
+pub(crate) struct Typed(Raw);
 
 impl Typed {
-    async fn over(&mut self, id: uuid::Uuid) -> Vec<String> {
+    pub(crate) async fn over(&mut self, id: uuid::Uuid) -> Vec<String> {
         loop {
             if let Down::Does { id: of, is: terminal::Does::Over, said, .. } = self.0.hear().await
                 && of == id
@@ -1603,6 +1603,24 @@ async fn a_second_sign_in_that_is_over_leaves_no_numbers_behind() {
     w.send(Up::Get { id: 5, get: Get::Agents });
     w.until("that of the second is gone", |w| !has(w, "2")).await;
     assert!(has(&w, ""), "the first one is still in");
+}
+
+/// Found by a reader, 31 December: it is not the one in use, so nobody looked who signed in to it within Nova.
+#[tokio::test]
+async fn whoever_signs_in_to_a_second_account_within_nova_sees_its_numbers_without_a_look() {
+    let folder = several();
+    let at = folder.path();
+    one_with(at, serde_json::json!({"plan": "large", "accounts": true}));
+    let _host = Engine::start(at);
+    let mut w = Window::open(at);
+    checked(&mut w).await;
+    w.ok(Act::Account(DoAccount::New { agent: "other".into(), account: "2".into() })).await;
+    let command = heard(&mut w).await.accounts.unwrap().get("2").unwrap().sign_in.clone();
+    let has = |w: &Window| w.used.iter().any(|it| it.agent == account_key("other", "2"));
+    assert!(!has(&w) && !command.is_empty());
+    let (mut typed, id) = begins(at, &mut w, &command).await;
+    typed.over(id).await;
+    w.until("its plan", has).await;
 }
 
 /// Through Google Cloud it works without a sign-in, and its command says all the same that nobody is signed in.
