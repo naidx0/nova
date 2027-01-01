@@ -1391,3 +1391,63 @@ fn a_page_that_came_beside_its_session_later_leaves_as_well() {
     a_moment(&mut w);
     assert!(!w.app.desk.has_tab(View::Thing(tea)));
 }
+
+/// A page of a server on the person's own computer.
+fn serves(w: &mut World, talk: ThingId, name: &str, port: u16) -> ThingId {
+    let id = works_in(w, talk, name);
+    let url = format!("http://localhost:{port}/");
+    w.all[0].change(id, |it| it.kind = Kind::Page { url, profile: Profile::Agents });
+    w.rest();
+    id
+}
+
+/// That is mostly what the work was for.
+#[test]
+fn the_last_page_of_an_own_server_stays_when_the_work_is_over() {
+    let (mut w, [till, _, stock], [_, prices]) = watched();
+    let [shop, desk] = [("shop", 3000), ("desk", 5173)].map(|(name, port)| serves(&mut w, till, name, port));
+    let tea = works_in(&mut w, till, "tea");
+    w.app.desk.go(View::Thing(stock));
+    is(&mut w, till, Mark::Fresh);
+    a_moment(&mut w);
+    assert_eq!(open(&w, &[prices, shop, desk, tea]), [false, false, true, false]);
+    // The next piece of work ends with the other one: its agent goes there once more.
+    is(&mut w, till, WORKS);
+    w.app.desk.hear(&road(0), Down::Again { page: shop });
+    w.rest();
+    assert_eq!(open(&w, &[shop, desk]), [true, true]);
+    is(&mut w, till, Mark::Fresh);
+    a_moment(&mut w);
+    assert_eq!(open(&w, &[shop, desk]), [true, false]);
+    // After twelve hours it goes with the tab of its session.
+    w.app.desk.somebody_is_here();
+    is(&mut w, till, Mark::Seen);
+    night(&mut w);
+    assert_eq!(open(&w, &[till, shop]), [false, false]);
+}
+
+/// The agent looked at it with sign-ins of its own, and a link in an answer is opened with those of the person.
+#[test]
+fn a_link_to_a_page_that_closed_when_the_work_was_over_opens_that_one_beside_its_session() {
+    let (mut w, [till, _, stock], [first, prices]) = watched();
+    is(&mut w, till, Mark::Fresh);
+    a_moment(&mut w);
+    assert!(!w.app.desk.has_tab(View::Thing(prices)));
+    let all = w.all[0].things().len();
+    let link = |url: &str| Kind::Page { url: url.into(), profile: Profile::Mine };
+    w.app.desk.page_beside(till, link("https://prices.example/"), "prices");
+    w.rest();
+    assert_eq!((w.app.desk.front(), w.all[0].things().len()), (View::Thing(prices), all));
+    assert!(w.app.desk.tab().unwrap().views().contains(&View::Thing(till)));
+    // It is the person's now.
+    w.app.desk.go(View::Thing(stock));
+    a_moment(&mut w);
+    assert!(w.app.desk.has_tab(View::Thing(prices)));
+    // One that stands there with the sign-ins of the agent is another one, as ever, and so is another address.
+    for url in ["https://first.example/", "https://prices.example/tea"] {
+        w.app.desk.page_beside(till, link(url), "new");
+        w.rest();
+        assert!(![first, prices].map(View::Thing).contains(&w.app.desk.front()), "{url}");
+    }
+    assert_eq!(w.all[0].things().len(), all + 2);
+}
