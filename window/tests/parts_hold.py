@@ -272,6 +272,21 @@ def inside(name, runs):
         print(f"| {moment} | " + " | ".join(cells) + " |")
 
 
+def largest(name, runs):
+    """At each moment the three kinds of programs that hold most, and which part of the sum each of them is."""
+    print(f"\n== {name}: who holds most, own, the middle of all runs")
+    for moment in runs[0]:
+        by = collections.defaultdict(list)
+        for run in runs:
+            one = collections.Counter({it: run[moment]["held"][it][1] for it in ("window", "engine", "other")})
+            for kind, own, _ in run[moment]["each"]: one[kind] += own
+            for kind, own in one.items(): by[kind].append(own)
+        # A kind that was not there in a run held nothing in it.
+        held = {kind: statistics.median([*them, *[0] * (len(runs) - len(them))]) for kind, them in by.items()}
+        all_ = sum(held.values()) or 1
+        print(f"HOLDS MOST {name:6} {moment:28} {all_:6.1f} MB: " + ", ".join(f"{kind} {own:.1f} ({own / all_:.0%})" for kind, own in sorted(held.items(), key=lambda it: -it[1])[:3]))
+
+
 def ways(program, rounds, which):
     """Each word to the engine by itself. A round goes through all of them, the next one the other way round. `which`: their numbers in
     `WAYS`, with commas, or all."""
@@ -315,4 +330,5 @@ def main(programs, rounds, page="page", many=MANY):
         other = {moment: [run[moment]["held"]["other"][0] for run in runs] for moment in runs[0]}
         if any(map(any, other.values())): print("Other programs that Nova started, in the sum:", other)
     for name, runs in got.items(): inside(name, runs)
+    for name, runs in got.items(): largest(name, runs)
     print("\nWhat stays after the last page: Nova keeps one empty page ready for the next (`Pages::warm`), and with it the engine of the pages.\nNOT MEASURED: a page of an agent, one of an extension and one within an answer, for none was opened. What WebView2 holds on a real graphics card.")
