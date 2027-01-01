@@ -215,7 +215,11 @@ async fn who_leaves_at_the_door_cuts_no_line_to_another_computer() {
     let id = window.pair(offer.link(), offer.digits()).await.unwrap();
     let (up, mut news) = nova_link::connect(window.road(id), "stands");
     assert!(matches!(timeout(HANGS, news.recv()).await.unwrap(), Some(Down::Welcome { .. })));
-    (0..200).for_each(|_| visits(b.path()));
+    // Each leaves before the engine, which shares this thread, comes to the door. A Mac refuses who comes while 128 stand there.
+    for _ in 0..20 {
+        visits(b.path());
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
     timeout(HANGS, window.devices()).await.unwrap().expect("the door is open for the next");
     up.send(Up::Watch { since: None }).unwrap();
     timeout(HANGS, async {
