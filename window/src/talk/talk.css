@@ -1503,10 +1503,12 @@ a.named:hover { background: var(--pressed); }
 .answers-to > .fades { padding-right: 32px; margin-right: 0; mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
 .act.bare.answers-to:hover { color: var(--words); }
 /* A session that no words name: as a link in them, on the same edge. */
-.act.bare.session-link { justify-content: flex-start; gap: 6px; width: max-content; max-width: 78%; height: 28px; padding: 0; font: var(--talk); color: var(--link); }
-.session-link .who { flex: none; }
+.act.bare.session-link { justify-content: flex-start; gap: 6px; width: max-content; max-width: 100%; height: 28px; padding: 0; font: var(--talk); color: var(--link); }
+.session-link :is(.who, .ico) { flex: none; }
+.act.bare.session-link > .fades { margin-right: 0; }
 .session-link:hover .fades { text-decoration: underline; }
-.unnamed { min-width: 0; max-width: 100%; margin-left: 14px; }
+/* A share of this row, and not of the name itself, which would always be cut. */
+.unnamed { min-width: 0; max-width: 78%; margin-left: 14px; }
 /* Where a press led to, for a moment. */
 .is-meant::before { content: ''; position: absolute; z-index: 1; inset: 0 14px; border-radius: 18px; background: var(--soft-on); pointer-events: none; opacity: 0; animation: meant var(--meant); }
 @keyframes meant { 0% { opacity: 0; } 12%, 55% { opacity: 1; } 100% { opacity: 0; } }

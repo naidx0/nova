@@ -1399,7 +1399,9 @@ impl Desk {
         match &mut down {
             // Its name stands beside that already.
             Down::Bye { words } => *words = words.replace("on this computer", "there"),
-            Down::Done { outcome: nova_model::Outcome::No(no), .. } | Down::NotOpen { no, .. } | Down::Got { got: Err(no), .. } => {
+            Down::Done { outcome: nova_model::Outcome::No(no), .. }
+            | Down::NotOpen { no, .. }
+            | Down::Got { got: Err(no), .. } => {
                 named(&mut [&mut no.words]);
             }
             Down::Got { got: Ok(Got::Checked(it)), .. } => named(&mut [&mut it.words]),
@@ -3794,6 +3796,12 @@ impl Desk {
                     ..Helper::default()
                 }
             }));
+            // The same sign as in the talk.
+            for it in &mut all {
+                if let Some(t) = it.thing.and_then(|id| self.thing(id)) {
+                    (it.who, it.alone) = (self.who(t), t.from != Some(thing));
+                }
+            }
             return all;
         }
         for it in &mut all {
@@ -3938,9 +3946,9 @@ impl Desk {
     }
 
     /// The sessions that stand by themselves under this row of Nova's own talk, for its words do not name them.
-    pub fn unnamed(&self, thing: ThingId, row: usize) -> Vec<(ThingId, &str, usize)> {
+    pub fn unnamed(&self, thing: ThingId, row: usize) -> Vec<(ThingId, &str)> {
         let all = self.chat(thing).and_then(|c| Some(c.unnamed(c.slot_item(row)?.1.n))).unwrap_or_default();
-        all.into_iter().filter_map(|it| self.thing(it)).map(|it| (it.id, &*it.name, self.who(it))).collect()
+        all.into_iter().filter_map(|it| self.thing(it)).map(|it| (it.id, &*it.name)).collect()
     }
 
     fn helper_name(&self, thing: ThingId, id: &str) -> Option<(String, usize)> {

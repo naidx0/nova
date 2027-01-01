@@ -222,9 +222,9 @@ impl Crew {
         Self { all, field: vec![], gone: vec![], parts: vec![], opened: None, lines }
     }
 
-    /// Those of a block that have a line.
+    /// Those of a block that have a line. One without a page has none of its own, and is said all the same.
     fn in_block(&self) -> Vec<Stand<'_>> {
-        let has = |it: &&Helper| it.thing.is_some_and(|it| self.lines.contains(&it));
+        let has = |it: &&Helper| it.thing.is_none_or(|it| self.lines.contains(&it));
         self.all.iter().filter(has).map(Stand::One).collect()
     }
 
@@ -786,10 +786,19 @@ pub fn sign(doc: &mut Document, at: NodeId, it: &Helper) -> NodeId {
         _ if it.took.is_some() => Far::Done,
         // It has nothing in hand itself, as a session that waits, and has the same sign.
         Fares::Waits if it.away.is_none() => return ui!(retain doc, at => <i:waits class="sign-shape"/>),
-        _ if it.away.is_some() || rests(fares) => return signs::who(doc, at, it.who, true),
+        _ if it.away.is_some() || rests(fares) => return its(doc, at, it, true),
+        _ if it.alone => return its(doc, at, it, false),
         _ => return signs::works(doc, at, it.who),
     };
     signs::helper(doc, at, it.thing, far)
+}
+
+/// Whose work it is. A session that helps nobody has the sign of one, as where it says something (`passed`).
+fn its(doc: &mut Document, at: NodeId, it: &Helper, rests: bool) -> NodeId {
+    if it.alone {
+        return ui!(retain doc, at => <i:{Icon::MessageSquare} class="sign-shape"/>);
+    }
+    signs::who(doc, at, it.who, rests)
 }
 
 pub fn time(doc: &mut Document, at: NodeId, it: &Helper) -> NodeId {
