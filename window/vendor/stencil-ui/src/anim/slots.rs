@@ -131,6 +131,15 @@ impl ValueSlots {
 		!self.slots.is_empty() && self.slots.get(&node).is_some_and(|s| s.drives.transform)
 	}
 
+	/// Nova: how far to each side of its place `node` goes, when its slot only
+	/// slides it.
+	pub(crate) fn slide(&self, node: NodeId) -> Option<[Vec2; 2]> {
+		match self.get(node)?.motion? {
+			Envelope::Translation { min, max } => Some([min, max]),
+			Envelope::Disc => None,
+		}
+	}
+
 	/// Gives `node` a slot of its own.
 	fn create(
 		&mut self,
