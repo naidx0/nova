@@ -513,26 +513,31 @@ fn asked_for(doc: &mut Document, seconds: f64) -> (Vec<f64>, Vec<f64>, f64) {
     (woke, drawn, took)
 }
 
-/// The Comb turned a step and rested, and asked for 127 pictures in ten seconds. The light goes round without a rest and asks for
-/// no more than that: there are ten a second and more, evenly, and forty of them cost as many as one.
+/// The Comb turned a step and rested, and asked for 127 pictures in ten seconds. The light of the hexagon goes round without a rest
+/// and asks for no more than that: there are ten a second and more, evenly. The arc moves, and with ten it would leap by more
+/// than it is wide, so it has the thirty that it had over the box. Forty of either ask for as many as one.
 #[test]
-fn a_session_at_work_never_rests_and_asks_for_no_more_pictures_than_the_comb() {
-    let all = [1, 10, 40].map(|many| {
-        let mut doc = sessions_at_work(many, |doc, at| _ = one_of_many(doc, at, false));
-        let (woke, drawn, took) = asked_for(&mut doc, 10.0);
-        println!("ARC {many} at work, ten seconds: woke {}, drew {}, {took:.1} ms", woke.len(), drawn.len());
-        (woke, drawn)
-    });
-    for (woke, drawn) in &all {
-        assert!((95..=127).contains(&drawn.len()), "{} pictures", drawn.len());
-        assert!(woke.len() <= drawn.len() + 1, "{} wakes for {} pictures", woke.len(), drawn.len());
-        let rests = drawn.windows(2).map(|it| it[1] - it[0]).fold(0.0, f64::max);
-        assert!(rests < 110.0, "it stood still for {rests:.0} ms");
-        assert_eq!((woke, drawn), (&all[0].0, &all[0].1), "all of them go together");
+fn what_says_at_work_never_rests_and_forty_ask_for_as_many_pictures_as_one() {
+    type Sign = fn(&mut Document, NodeId) -> NodeId;
+    let arc: Sign = |doc, at| one_of_many(doc, at, false);
+    for (name, sign, few, still) in [("ARC", arc, 295..=301, 50.0), ("HEXAGON", over_box, 95..=127, 110.0)] {
+        let all = [1, 10, 40].map(|many| {
+            let mut doc = sessions_at_work(many, |doc, at| _ = sign(doc, at));
+            let (woke, drawn, took) = asked_for(&mut doc, 10.0);
+            println!("{name} {many} at work, ten seconds: woke {}, drew {}, {took:.1} ms", woke.len(), drawn.len());
+            (woke, drawn)
+        });
+        for (woke, drawn) in &all {
+            assert!(few.contains(&drawn.len()), "{name}: {} pictures", drawn.len());
+            assert!(woke.len() <= drawn.len() + 1, "{name}: {} wakes for {} pictures", woke.len(), drawn.len());
+            let rests = drawn.windows(2).map(|it| it[1] - it[0]).fold(0.0, f64::max);
+            assert!(rests < still, "{name}: it stood still for {rests:.0} ms");
+            assert_eq!((woke, drawn), (&all[0].0, &all[0].1), "{name}: all of them go together");
+        }
     }
 }
 
-/// The session in front has the light in the list and the line over its box. Both go by one beat, so the light costs no picture
+/// The session in front has the arc in the list and the hexagon over its box. Both go by one beat, so the light costs no picture
 /// more. In twelve a second of its own it had six that the line did not have.
 #[test]
 fn the_light_comes_in_the_pictures_of_the_line() {
@@ -545,9 +550,9 @@ fn the_light_comes_in_the_pictures_of_the_line() {
                 it
             };
             let places = [place(), place()];
-            super::over_box(doc, places[0]);
+            one_of_many(doc, places[0], false);
             if both {
-                one_of_many(doc, places[1], false);
+                over_box(doc, places[1]);
             }
         });
         let (woke, drawn, _) = asked_for(&mut doc, 10.0);

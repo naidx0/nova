@@ -1324,7 +1324,7 @@ fn sign_at(s: &mut Screen, [x, y]: [f32; 2]) -> i32 {
 /// "Out of the dot of a session at rest, over into the tick": the ring was there and gone in one picture.
 #[test]
 fn the_ring_comes_out_of_the_dot_and_goes_out_in_its_place() {
-    // The middle, and the cell at the right.
+    // The middle, and the line at the right.
     const MIDDLE: [f32; 2] = [0.5, 0.5];
     const RIGHT: [f32; 2] = [0.845, 0.5];
     for calm in [false, true] {
