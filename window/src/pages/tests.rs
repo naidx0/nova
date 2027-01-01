@@ -6479,6 +6479,22 @@ fn a_page_that_waits_for_its_turn_looks_as_one_that_loads() {
 }
 
 #[test]
+fn one_that_is_stopped_before_its_turn_does_not_begin_until_it_is_asked_to() {
+    let (mut s, all) = four_in_sight();
+    let waits = *all.iter().find(|it| !begun(&s).contains(&it.0.as_u128())).unwrap();
+    let press = |s: &mut Screen, name: &str| {
+        let pane = s.window.nova.desk.tab().unwrap().panes().into_iter().find(|it| it.view == View::Thing(waits));
+        s.press(&format!("#pane-{} [aria-label={name}]", pane.unwrap().id));
+    };
+    press(&mut s, "Stop");
+    s.jump(5.0);
+    assert_eq!(begun(&s).len(), 3, "all but this one");
+    press(&mut s, "Reload");
+    s.run(300.0);
+    assert_eq!(begun(&s).len(), 4);
+}
+
+#[test]
 fn one_that_hangs_does_not_hold_up_the_next_for_long() {
     let (mut s, _) = four_in_sight();
     assert_eq!(begun(&s).len(), 2);
@@ -6508,6 +6524,28 @@ fn what_one_flips_past_does_not_load_and_what_one_stays_on_does() {
     s.window.nova.act(|d| d.go(View::Thing(all[5])));
     s.run(16.0);
     assert_eq!(begun(&s), [1, 12, 6]);
+}
+
+/// Each page that comes tells its name and its sign. Its tab has both already, so nothing in the row goes anywhere.
+#[test]
+fn the_row_stands_still_while_the_pages_come() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.until("the engine", |s| s.window.nova.desk.nova().is_some());
+    let all = not_loaded(&mut s, None, 5);
+    for it in &all {
+        s.window.nova.act(|d| d.go(View::Thing(*it)));
+        s.run(500.0);
+    }
+    let stand = |s: &mut Screen| s.all("#tabs .tab").into_iter().map(|it| s.rect(it)).collect::<Vec<_>>();
+    let before = stand(&mut s);
+    assert_eq!((before.len(), begun(&s).len()), (5, 5));
+    for it in &all {
+        for news in [News::Loading, News::Title("Site".into()), News::Loaded { ok: true }] {
+            came_or_not(&mut s, *it, news);
+            assert_eq!(stand(&mut s), before);
+        }
+    }
 }
 
 /// Its window opens while it works on ten. It waits for the one that it asks for, and nobody waits for the others.
