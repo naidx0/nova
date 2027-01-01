@@ -40,6 +40,15 @@ const ENDS: f64 = 0.15;
 /// Where more words wait than leave in that time at so many letters a second, a little longer: up to this.
 const HURRIES: f64 = 400.0;
 const LATEST: f64 = 0.4;
+/// More letters than this in one moment came whole: they were written before. About a line.
+const LINE: usize = 90;
+/// They leave as if they were being written now, so many in a second and four times as many in two, and what follows them waits
+/// for that. None take longer than the last of these.
+const SECOND: f64 = 400.0;
+const LONGEST: f64 = 2.5;
+/// How many letters a second come small and often is known after so many seconds of them, and what is so old counts a third.
+const KNOWS: f64 = 0.25;
+const FORGETS: f64 = 0.5;
 /// In this time the speed comes near what it should be.
 const TURNS: f64 = 0.12;
 /// Letters a second at the least, so that the last few do not drip.
@@ -77,6 +86,10 @@ struct Line {
     over: f64,
     /// Until then what waits is to last.
     lasts: f64,
+    /// And until then what came whole.
+    whole: f64,
+    /// Letters a second that come small and often. They leave as they come, and only what is more has time.
+    even: f64,
     /// In the last step too few were due, and they go with the next.
     passed: bool,
 }
@@ -101,15 +114,38 @@ struct Beat {
     pauses: VecDeque<(f64, f64)>,
     /// It had a short one.
     often: bool,
+    /// The letters of the moment in which its last piece came.
+    moment: usize,
+    /// Letters that came small and often, and in how many seconds.
+    even: (f64, f64),
+}
+
+/// What a piece that came says about the words that wait.
+struct Comes {
+    /// Until then they are to last.
+    lasts: f64,
+    /// Letters a second that come small and often. 0 from who does not send so.
+    even: f64,
+    /// More came in this moment than is written in one, and nobody knows that the next comes as soon.
+    whole: bool,
 }
 
 impl Beat {
-    /// One more piece of it came. Until when what waits is to last.
-    fn comes(&mut self, letters: usize, clock: f64) -> f64 {
+    /// One more piece of it came.
+    fn comes(&mut self, letters: usize, clock: f64) -> Comes {
         if as_before() {
-            return clock + HOLDS;
+            return Comes { lasts: clock + HOLDS, even: 0.0, whole: false };
         }
         let since = clock - std::mem::replace(&mut self.came, clock);
+        if since >= TOGETHER {
+            self.moment = 0;
+            let stays = (-since / FORGETS).exp();
+            self.even = if since > COUNTS { (0.0, 0.0) } else { (self.even.0 * stays, self.even.1 * stays + since) };
+        }
+        self.moment += letters;
+        if self.even.1 > 0.0 {
+            self.even.0 += letters as f64;
+        }
         if (TOGETHER..=STOPS).contains(&since) {
             self.said += since;
             if since > COUNTS {
@@ -130,7 +166,12 @@ impl Beat {
             many => all[(many - 1) / 2],
         };
         // What always waits outlasts a shorter one by itself.
-        clock + if usual > HOLDS { (usual * LASTS).min(MOST) } else { HOLDS }
+        let seldom = usual > HOLDS;
+        Comes {
+            lasts: clock + if seldom { (usual * LASTS).min(MOST) } else { HOLDS },
+            even: if seldom || self.even.1 <= KNOWS { 0.0 } else { self.even.0 / self.even.1 },
+            whole: self.moment > LINE && (!seldom || all.len() < 2),
+        }
     }
 }
 
@@ -234,8 +275,8 @@ impl Flow {
         }
         match last {
             Some(line) => {
-                let until =
-                    clock + (line.waits() as f64 / HURRIES).clamp(ENDS, if as_before() { ENDS } else { LATEST });
+                let most = if as_before() { ENDS } else { LATEST };
+                let until = (clock + (line.waits() as f64 / HURRIES).clamp(ENDS, most)).max(line.whole);
                 line.all.push_back(Next::Other(Box::new(down), until));
             }
             None => now.push(down),
@@ -259,7 +300,7 @@ impl Flow {
             _ => return None,
         };
         // What it did before this is no pause between two pieces.
-        beat.came = clock;
+        (beat.came, beat.moment, beat.even) = (clock, 0, (0.0, 0.0));
         let begins = if text.starts_with('|') {
             // Nothing of a table is seen before that.
             let Some((end, _)) = text.match_indices('\n').nth(HEAD - 1) else {
@@ -300,7 +341,7 @@ impl Flow {
         }
         // What the computer stands still before a picture is no pause of the agent.
         let heard = clock.min(self.left + CATCHES);
-        let lasts = self.beat(road, thing).comes(text.len(), heard);
+        let comes = self.beat(road, thing).comes(text.len(), heard);
         let place = self.lines.iter().position(|it| it.road == road && it.thing == thing);
         let place = place.unwrap_or_else(|| {
             self.lines.push(Line {
@@ -309,13 +350,19 @@ impl Flow {
                 all: VecDeque::new(),
                 speed: 0.0,
                 over: 0.0,
-                lasts,
+                lasts: 0.0,
+                whole: 0.0,
+                even: 0.0,
                 passed: false,
             });
             self.lines.len() - 1
         });
         let line = &mut self.lines[place];
-        line.lasts = lasts;
+        (line.lasts, line.even) = (comes.lasts, comes.even);
+        if comes.whole {
+            let more = (line.waits() + text.len()) as f64 - comes.even * HOLDS;
+            line.whole = line.whole.max(clock + (more.max(0.0) / SECOND).sqrt().min(LONGEST));
+        }
         let same = line.all.iter_mut().rev().find_map(|it| match it {
             Next::Words { item: id, at, text, came } if *id == item => Some((*at, text, came)),
             _ => None,
@@ -348,6 +395,8 @@ impl Flow {
             said: 0.0,
             pauses: VecDeque::new(),
             often: false,
+            moment: 0,
+            even: (0.0, 0.0),
         });
         self.beats.truncate(KNOWN - 1);
         self.beats.insert(0, beat);
@@ -474,8 +523,12 @@ impl Line {
     fn step(&mut self, clock: f64, since: f64, now: &mut Vec<Down>) {
         let waits = self.waits();
         // Close to that time, or after it, as if none of it were known.
-        let left = self.lasts - clock;
-        let want = if left > HOLDS { waits as f64 / left } else { (waits as f64 / HOLDS).max(LEAST) };
+        let left = self.lasts.max(self.whole) - clock;
+        let want = if left > HOLDS {
+            self.even + (waits as f64 - self.even * HOLDS).max(0.0) / left
+        } else {
+            (waits as f64 / HOLDS).max(LEAST)
+        };
         if self.speed == 0.0 {
             self.speed = want;
             self.passed = true;
