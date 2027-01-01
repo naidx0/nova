@@ -46,9 +46,10 @@ pub struct Plugs {
     /// What stood there when it was sent off. Who types on meanwhile keeps that.
     sent: String,
     toggled: Vec<usize>,
-    /// All that one could add stands there, and in a narrow window the shop itself.
+    /// All that one could add stands there.
     pub every: bool,
-    pub adds: bool,
+    /// In a narrow window what one has shows, and not the first page.
+    pub lists: bool,
     wants: Vec<(ServerId, Far)>,
     just: Vec<(ServerId, f64)>,
     /// The same of an agent, by its name.
@@ -166,11 +167,15 @@ fn is_setup(words: &str) -> bool {
 
 /// Those that fit and are not connected yet. Whether GitHub is only shows after a moment, so it is offered by its name and
 /// not among the first: nothing moves away under the pointer.
+pub(super) fn has(d: &Desk, it: &Service) -> bool {
+    match it.way {
+        Way::GitHub => connected::github(d),
+        _ => d.servers().iter().any(|server| it.is(server)),
+    }
+}
+
 pub(super) fn free(d: &Desk, words: &str) -> Vec<&'static Service> {
-    let free = |it: &&Service| match it.way {
-        Way::GitHub => !words.is_empty() && !connected::github(d),
-        _ => !d.servers().iter().any(|server| it.is(server)),
-    };
+    let free = |it: &&Service| !has(d, it) && !(words.is_empty() && it.way == Way::GitHub);
     services::find(words).into_iter().filter(free).collect()
 }
 

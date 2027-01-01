@@ -137,7 +137,7 @@ pub fn two_with(
         b.until("its page", |s| !s.window.nova.went.is_empty());
         let id = b.window.nova.desk.servers()[0].id;
         b.acts(&format!("#server-{id}"));
-        b.until("it is not signed in", |s| s.says(&format!("#server-{id}")).contains("Sign in"));
+        b.until("it is not signed in", |s| s.says(&format!("#need-server-{id}")).contains("Sign in"));
     }
     joins(&mut b, &mut a);
     no(&mut b);
@@ -194,21 +194,17 @@ fn one_press_signs_in_behind_the_list_and_the_row_goes_up_by_itself() {
             waits(&mut b, "its program", |_| makers.has(&format!("{name}.began")));
             b.run(300.0);
             assert!(!b.all(".shop").is_empty() && b.all(".term").is_empty(), "{name}: the list stays in front");
-            let says = b.says(&format!("#{id}"));
+            let says = b.says(&format!("#need-{id}")) + &b.told(&format!("#{id}"));
             assert!(says.contains("Sign in in your browser") && says.contains("Show it"), "{name}: {says}");
             assert!(b.all(ROUND).is_empty(), "one alone needs no line of its own");
 
             makers.yes(name);
             let stood = b.rect(b.one(&format!("#{id}")))[1];
             waits_by(&mut b, 16.0, "it is up", |s| under(s, HERE).contains(&label.to_owned()));
-            // One sees it go: it is on its way for a quarter of a second.
+            // It keeps its place at the left, and its word turns green there.
             let up = row(&b, label);
-            let node = b.one(&format!("#{up}"));
-            let off = crate::glide::off(&b.window.ui, node).y;
             b.run(300.0);
-            let rest = crate::glide::off(&b.window.ui, node).y;
-            let went = stood - b.rect(node)[1];
-            assert!(off > 0.0 && off <= went && rest == 0.0, "{name}: {off} of {went}, {rest}");
+            assert_eq!(b.rect(b.one(&format!("#{up}")))[1], stood, "{name}: it stays where it was");
             assert_eq!(under(&b, SIGN_IN).len() + under(&b, THERE).len(), 0, "{name}: {}", b.says(".shop"));
             assert!(b.says(&format!("#{up}")).contains("Connected"), "{name}: it says so in green");
             waits(&mut b, "its terminal goes", |s| terminals(s) == 0);
@@ -311,6 +307,8 @@ fn a_sign_in_whose_terminal_somebody_took_goes_on_in_another_one() {
     makers.yes("codex");
     b.press(SKIP);
     waits(&mut b, "the second one", |_| makers.has("grok.began"));
+    // What was said over another page goes first.
+    b.run(600.0);
     b.press(STOP);
     waits(&mut b, "no terminal is left", |s| terminals(s) == 0);
     a.run(16.0);

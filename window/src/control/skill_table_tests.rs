@@ -78,7 +78,7 @@ fn the_table_of_skills_says_what_each_is_for_where_it_works_since_when_and_how_o
         assert!((ends[0] - ends[1]).abs() < 0.6, "{what}: {ends:?}");
     }
     // Two buttons do two things and say which.
-    assert_eq!([s.says("#skills-add"), s.says("#shop-add")], ["Add a skill", "Connect something"]);
+    assert_eq!([s.says("#skills-add"), s.says("#overview")], ["Add a skill", "Overview"]);
     // At 1200 there are as many, below that what is most asked for, and in half a window its name and when it was used.
     s.window.ui.set_viewport(1200.0, 900.0, 1.0);
     s.run(400.0);
@@ -168,7 +168,8 @@ fn several_skills_are_switched_and_put_away_at_once_and_come_back() {
     });
     assert_eq!(cell(&s, "deploy", ".skill-where"), "", "only what does not work everywhere says where");
     s.press("[data-does=\"skills-away\"]");
-    s.until("they are away", |s| names(s) == ["deploy"] && s.each(".need-chose") == ["Removed", "Removed"]);
+    s.until("they are away", |s| names(s) == ["deploy"]);
+    s.run(600.0);
     assert!(s.all(".shop-bar .centre-picked").is_empty(), "none is chosen any more");
     assert_eq!(s.says("#skills .shop-end"), "1");
     for _ in 0..2 {
@@ -183,7 +184,7 @@ fn several_skills_are_switched_and_put_away_at_once_and_come_back() {
     assert!(s.all(".shop-bar .centre-picked").is_empty() && names(&s).len() == 3);
     s.key(Key::Escape, Modifiers::default());
     s.run(200.0);
-    assert!(s.says(".shop-side h2").contains("What do you work with?"), "{}", s.says(".shop-side"));
+    assert!(!s.all("#shop-every").is_empty(), "{}", s.says(".shop-side"));
 }
 
 #[test]
@@ -452,7 +453,7 @@ fn apart() -> Screen {
 fn skills_that_only_one_agent_has_come_over_with_one_press() {
     let mut s = apart();
     s.until("what only some agents have", |s| {
-        s.says(".shop-side").contains("Skills only in Claude Code and Codex: letters, pays and tables")
+        s.says("#next-skills").contains("Skills of Claude Code and CodexAll agents would have letters, pays and tables")
     });
     shows_skills(&mut s);
     assert_eq!(names(&s), ["deploy"], "nothing came by itself");

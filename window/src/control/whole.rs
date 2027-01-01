@@ -89,7 +89,7 @@ fn there(d: &Desk) -> Option<String> {
 /// The passwords that the other computers have, each with its press: only what one can press, or what came just now.
 pub fn over(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let mut all = crossing::lines(nova);
-    all.retain(|it| it.knows && (it.next.is_some() || it.came));
+    all.retain(is_over);
     ui!(retain doc, at =>
         <div>
             for (n, it) in all.iter().enumerate(), key = it.road.clone() {
@@ -100,6 +100,14 @@ pub fn over(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
             }
         </div>
     )
+}
+
+fn is_over(it: &crossing::Line) -> bool {
+    it.knows && (it.next.is_some() || it.came)
+}
+
+pub fn has_over(nova: &Nova) -> bool {
+    crossing::lines(nova).iter().any(is_over)
 }
 
 /// On the first page of a computer that was just paired.

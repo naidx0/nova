@@ -535,11 +535,15 @@ fn projects(nova: &mut Nova) {
     nova.menu(Under::Node("skills-project".into()), "Project", all);
 }
 
-/// Those that lie only where one agent keeps its own, and the press with which all have them.
-pub fn own(doc: &mut Document, at: NodeId, d: &Desk) -> NodeId {
-    let Some(own) = d.own_skills().filter(|own| !own.skills.is_empty()) else { return at };
-    let stays = |name: &str| own.stays.iter().any(|it| it.0 == name);
-    let can: Vec<_> = own.skills.iter().filter(|it| !stays(&it.name)).collect();
+/// Some lie only where one agent keeps its own.
+pub fn are_apart(d: &Desk) -> bool {
+    d.own_skills().is_some_and(|own| !own.skills.is_empty())
+}
+
+/// Of which agents those are that can come, and which they are.
+fn apart(d: &Desk) -> Option<(String, String)> {
+    let own = d.own_skills()?;
+    let can: Vec<_> = own.skills.iter().filter(|it| own.stays.iter().all(|stays| stays.0 != it.name)).collect();
     let mut agents: Vec<String> = vec![];
     for agent in can.iter().flat_map(|it| &it.agents) {
         let label = nova_desk::known::label(agent).unwrap_or(agent).to_owned();
@@ -553,17 +557,46 @@ pub fn own(doc: &mut Document, at: NodeId, d: &Desk) -> NodeId {
     if can.len() > shown {
         names.push(format!("{} more", can.len() - shown));
     }
-    let says = format!("Skills only in {}: {}", words::and(agents), words::and(names));
+    (!can.is_empty()).then(|| (words::and(agents), words::and(names)))
+}
+
+/// The press with which all agents have them.
+fn brings(doc: &mut Document, at: NodeId, d: &Desk) -> NodeId {
     let comes = d.brings_own_skills();
+    ui!(retain doc, at => <button id="skills-over" class="act" title="Then all your agents have them" disabled={comes} on:click={press(|n| links(n, |_, d| d.bring_own_skills()))}>{if comes { "Bringing" } else { "Bring over" }}</button>)
+}
+
+fn stay(doc: &mut Document, at: NodeId, d: &Desk) -> NodeId {
+    let stays = d.own_skills().map(|own| own.stays.clone()).unwrap_or_default();
+    ui!(retain doc, at => <div>for (name, why) in stays.iter(), key = name.clone() { <p class="skills-trouble">{format!("{name} did not come. {why}")}</p> }</div>)
+}
+
+/// On the first page, among what would help.
+pub fn next(doc: &mut Document, at: NodeId, d: &Desk) -> NodeId {
+    let all = apart(d);
     ui!(retain doc, at =>
         <div class="own-skills">
-            if !can.is_empty() {
-                <div class="whole-over">
-                    <p class="whole-line" role="status">{says}</p>
-                    <button id="skills-over" class="act" title="Then all your agents have them" disabled={comes} on:click={press(|n| links(n, |_, d| d.bring_own_skills()))}>{if comes { "Bringing" } else if can.len() == 1 { "Bring it over" } else { "Bring them over" }}</button>
+            if let Some((agents, names)) = &all {
+                <div id="next-skills" class="shop-need" role="group" aria-label="Skills">
+                    <i class="shop-sign"><i:{Icon::Skill}/></i>
+                    <span class="shop-what"><b class="fades">{format!("Skills of {agents}")}</b><span class="fades">{format!("All agents would have {names}")}</span></span>
+                    {|doc: &mut Document, at| brings(doc, at, d)}
                 </div>
             }
-            for (name, why) in own.stays.iter(), key = name.clone() { <p class="skills-trouble">{format!("{name} did not come. {why}")}</p> }
+            {|doc: &mut Document, at| stay(doc, at, d)}
+        </div>
+    )
+}
+
+/// The same under the table of the skills, in one line.
+fn own(doc: &mut Document, at: NodeId, d: &Desk) -> NodeId {
+    let all = apart(d);
+    ui!(retain doc, at =>
+        <div class="own-skills">
+            if let Some((agents, names)) = &all {
+                <div class="whole-over"><p class="whole-line" role="status">{format!("Skills only in {agents}: {names}")}</p>{|doc: &mut Document, at| brings(doc, at, d)}</div>
+            }
+            {|doc: &mut Document, at| stay(doc, at, d)}
         </div>
     )
 }

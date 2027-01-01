@@ -71,20 +71,21 @@ pub(super) fn begins(makes: impl FnOnce(&Path)) -> (Screen, PathBuf) {
 }
 
 pub(super) fn opened(s: &mut Screen) {
-    if s.all("#setup-here").is_empty() {
+    if s.all(".shop").is_empty() {
         s.press("#connections");
         s.run(400.0);
     }
     // Where the two halves stand in turn, this is in the one to add from.
+    s.every();
     let it = s.one("#setup-here");
     if s.rect(it)[2] == 0.0 {
-        s.press("#half-add");
+        s.press("#half-overview");
         s.run(400.0);
     }
     let it = s.one("#setup-here");
     s.window.ui.scroll_into_view(it, stencil_ui::ScrollBlock::Nearest);
     s.run(64.0);
-    s.press("#setup-here");
+    s.adds("#setup-here");
     s.run(400.0);
     assert!(!s.all(".set-up").is_empty(), "it opened: {}", s.text());
 }
@@ -353,6 +354,7 @@ fn it_stays_on_its_side_while_it_grows_and_nothing_moves_under_the_pointer() {
             let (all, first) = (s.one(".set-up"), s.one("#set-all"));
             let all = s.rect(all);
             assert!(all[1] >= 0.0 && all[1] + all[3] <= high, "{wide}: {all:?}");
+            s.every();
             let under = s.one("#setup-here");
             let below = s.rect(under)[1] < all[1];
             // Over what was pressed it grows upwards, so there its last line stays.
@@ -484,7 +486,7 @@ fn setup_here_still_offers_pairing_while_a_browser_is_busy() {
     crate::control::tests::connected(&mut s);
     web(&mut s.window.nova).brings.comes = 1;
     s.run(400.);
-    s.press("#setup-here");
+    s.adds("#setup-here");
     s.run(300.);
     s.press("#set-computer");
     s.until("pair while importing", |s| !s.all("#join-link").is_empty());
@@ -613,7 +615,7 @@ fn pictures_of_setting_up_this_computer() {
             s.run(600.0);
             s.press("#connections");
             s.run(400.0);
-            s.press("#setup-here");
+            s.adds("#setup-here");
             shot(&mut s, "8-connections");
         }
     }

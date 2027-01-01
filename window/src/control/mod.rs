@@ -38,6 +38,8 @@ pub mod now;
 mod opened_tests;
 #[cfg(test)]
 pub mod orchard;
+#[cfg(test)]
+mod overview_tests;
 mod own;
 mod panels;
 pub mod places;
@@ -281,6 +283,11 @@ pub struct Page {
     counts: bool,
     /// What lies only where one agent keeps its skills is to be looked for: each time one comes to the page, and never else.
     looks: bool,
+    /// The same for what would help them next, and what was found.
+    helps: bool,
+    next: Vec<&'static nova_desk::services::Service>,
+    /// So many services of the directory have room under all that stands before them. None: nobody measured it yet.
+    room: usize,
     needs: Vec<At>,
     /// What stands beside what one has.
     side: shop::Side,
@@ -488,6 +495,7 @@ impl Page {
         // How often a service was used is asked for each time one comes to look.
         self.counts |= seen && !self.seen;
         self.looks |= seen && !self.seen;
+        self.helps |= seen && !self.seen;
         self.seen = seen;
         self.lets_past(d);
         if self.connected.adds.turn(d)
@@ -515,7 +523,7 @@ impl Page {
             self.open = self.open.filter(|at| shop::is_there(d, self, *at));
             // Nobody looks at a list with nothing in it, while the line that says what went wrong is behind it.
             if self.side == shop::Side::Agents && connected::knows_agents(d) && !shop::adds_agents(d, self) {
-                (self.side, self.plugs.adds) = (Default::default(), false);
+                (self.side, self.plugs.lists) = (Default::default(), false);
             }
         }
         let ends = self.gone.iter().map(|it| it.until).min();
@@ -1697,6 +1705,10 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     if flush || seen != front {
         links(nova, |_, _| ());
     }
+    if nova.see::<Links>().0.borrow().helps {
+        let next = shop::helps(nova);
+        links(nova, |page, _| (page.helps, page.next) = (false, next));
+    }
     let rights = crate::over::rights::turn(
         nova,
         cfg!(target_os = "macos") && nova.desk.over() == Over::Settings && list == List::Computers,
@@ -2072,6 +2084,7 @@ impl Area for Control {
         }
         if self.is == Is::Connections {
             skill_table::fit(doc, self.at, nova);
+            shop::fit(doc, nova);
         }
         if matches!(self.is, Is::Inbox) {
             panels::fits(doc, self.at, &nova.see::<Mine>().0.borrow());

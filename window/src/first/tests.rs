@@ -888,8 +888,8 @@ fn an_agent_from_the_connections_that_did_not_install_says_so_elsewhere_and_in_i
     nova_desk::known::pretend(&format!("{wait}; echo 'tar: No space left on device' for {{agent}}"));
     let mut s = Screen::with(|data| agents(data, &json!([{"name": "codex", "label": "Codex"}])));
     s.press("#connections");
-    s.until("the agents", |s| !s.all("#add-agent").is_empty());
-    s.press("#add-agent");
+    s.until("the agents", |s| !s.all("#shop-every").is_empty());
+    s.adds("#add-agent");
     let row = |s: &Screen| codex_row(s).map(|it| s.window.ui.text_content(it)).unwrap_or_default();
     s.until("its row", |s| row(s).contains("Install"));
     let id = s.window.ui.attr(codex_row(&s).unwrap(), "id").and_then(|it| Some(it.text()?.into_owned())).unwrap();
@@ -901,7 +901,7 @@ fn an_agent_from_the_connections_that_did_not_install_says_so_elsewhere_and_in_i
     hears(&mut s, "Codex did not install. The disk is full. Make room");
     s.press("#connections");
     s.until("why, in its row", |s| row(s).contains("The disk is full"));
-    assert!(row(&s).contains("Install"), "one can try it again: {}", row(&s));
+    assert!(s.act_says(&format!("#{id}")).contains("Install"), "one can try it again: {}", s.says(".shop"));
     s.run(300.0);
     assert_eq!(s.says(".note"), "", "the row says it now, and nothing lies over the list");
 
@@ -911,11 +911,12 @@ fn an_agent_from_the_connections_that_did_not_install_says_so_elsewhere_and_in_i
     s.until("it runs again", |s| typed(s).contains("until"));
     s.press("#connections");
     s.run(300.0);
-    s.press("#half-add");
+    s.press("#half-overview");
+    s.every();
     let more = s.one("#add-agent");
     s.window.ui.scroll_into_view(more, stencil_ui::ScrollBlock::Nearest);
     s.run(64.0);
-    s.press("#add-agent");
+    s.adds("#add-agent");
     s.until("the list", |s| codex_row(s).is_some());
     assert!(!row(&s).contains("The disk is full"), "that was the time before: {}", row(&s));
     std::fs::write(&go, "").unwrap();
@@ -962,8 +963,8 @@ fn not_installed(reason: &str, says: &str, name: &str) {
         let mut s = Screen::with(|data| agents(data, &json!([{"name": "codex", "label": "Codex"}])));
         s.window.nova.act(|d| _ = d.set("frame", ground));
         s.press("#connections");
-        s.until("the agents", |s| !s.all("#add-agent").is_empty());
-        s.press("#add-agent");
+        s.until("the agents", |s| !s.all("#shop-every").is_empty());
+        s.adds("#add-agent");
         s.until("its row", |s| codex_row(s).is_some());
         let does = s.part(codex_row(&s).unwrap(), "[data-does=\"does\"]");
         s.press_with(does, stencil_ui::PointerButton::Primary);
@@ -1213,8 +1214,8 @@ fn an_agent_from_the_connections_comes_and_is_signed_in_to_with_one_press() {
         agents(data, &fig(None, None, String::new()));
     });
     s.press("#connections");
-    s.until("the agents", |s| !s.all("#add-agent").is_empty());
-    s.press("#add-agent");
+    s.until("the agents", |s| !s.all("#shop-every").is_empty());
+    s.adds("#add-agent");
     s.until("its row", |s| s.told("#program-1").contains("Codex"));
     s.acts("#program-1");
     let done = |s: &Screen| {
@@ -1240,8 +1241,8 @@ fn omp_from_the_connections_asks_in_its_row_what_it_is_to_use() {
     for goes_on in [false, true] {
         let mut s = Screen::with(|data| agents(data, &omp(None, &[])));
         s.press("#connections");
-        s.until("the agents", |s| !s.all("#add-agent").is_empty());
-        s.press("#add-agent");
+        s.until("the agents", |s| !s.all("#shop-every").is_empty());
+        s.adds("#add-agent");
         s.until("its row", |s| s.told("#program-1").contains("OMP"));
         s.acts("#program-1");
         s.until("it was brought", |s| typed(s).contains("\nwizard of omp\n"));
@@ -1273,8 +1274,8 @@ fn the_terminal_of_a_sign_in_from_the_connections_goes_too() {
     let fig = |signed_in: bool| json!([{"name": "fig", "label": "Fig", "version": "1", "signed_in": signed_in, "sign_in": "echo Welcome"}]);
     let mut s = Screen::with(|data| agents(data, &fig(false)));
     s.press("#connections");
-    s.until("its row", |s| !s.all("[id^=\"program-\"] [data-does=\"does\"]").is_empty());
-    s.acts(".shop-need[id^=\"program-\"]");
+    s.until("its row", |s| !s.all("[id^=\"need-program-\"] [data-does=\"does\"]").is_empty());
+    s.press("[id^=\"need-program-\"] [data-does=\"does\"]");
     s.until("the sign-in is over", |s| typed(s).contains("\nWelcome\n"));
     let it = s.window.nova.desk.things().find(|it| matches!(it.kind, nova_model::Kind::Terminal { .. })).unwrap().id;
     s.until("its shell asks for more", |s| crate::terminal::rests(&s.window.nova, it));

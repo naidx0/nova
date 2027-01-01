@@ -174,7 +174,7 @@ fn what_needs_a_sign_in_has_one_white_press_for_all_with_one_computer_too() {
     let quiet = s.each(".shop-need .act:not(.main)");
     assert_eq!(quiet, ["Sign in again", "Get Node", "Sign in"]);
     let head = s.one(".shop-needs-head");
-    assert!(s.window.ui.text_content(head).contains("Needs you"));
+    assert!(s.window.ui.text_content(head).contains("need you"));
 }
 
 /// Nothing moves away under the pointer: what works again goes to the others when it left.
@@ -213,7 +213,7 @@ fn the_page_of_the_connections() {
             s.run(900.0);
             s.still(&format!("84-1-page-{look}-{wide}"));
             if wide < 600.0 {
-                s.press("#half-add");
+                s.press("#half-overview");
                 rests(&mut s);
                 s.run(700.0);
                 s.still(&format!("84-2-adds-{look}-{wide}"));

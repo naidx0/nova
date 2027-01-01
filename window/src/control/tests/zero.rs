@@ -240,7 +240,7 @@ fn a_service_that_takes_a_key_asks_for_it_when_only_its_link_was_pasted() {
     let mut s = Screen::new();
     connected(&mut s);
     connects(&mut s, &link);
-    let does = "[id^=\"server-\"] [data-does=\"does\"]";
+    let does = "[id^=\"need-server-\"] [data-does=\"does\"]";
     s.until("what it needs", |s| rows(s).iter().any(|it| it.contains("so it needs a key")));
     assert_eq!(s.says(does), "Give it a key");
     s.press(does);
@@ -274,7 +274,7 @@ fn a_key_is_written_in_the_one_popup() {
     s.until("what it needs", |s| rows(s).iter().any(|it| it.contains("so it needs a key")));
     s.run(100.0);
     assert_eq!(s.window.nova.note(), None, "its row says it");
-    let does = "[id^=\"server-\"] [data-does=\"does\"]";
+    let does = "[id^=\"need-server-\"] [data-does=\"does\"]";
     s.press(does);
     s.run(400.0);
     s.still("key-field");

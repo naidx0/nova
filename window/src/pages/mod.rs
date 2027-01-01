@@ -430,6 +430,17 @@ pub fn is_signed(nova: &mut Nova, url: &str, png: &[u8]) {
     web(nova).known.has_icon(url, png);
 }
 
+/// The person was there then.
+#[cfg(test)]
+pub fn was_then(nova: &mut Nova, address: &str, at: nova_model::Ms) {
+    _ = web(nova).known.came(address, "", at);
+}
+
+/// On how many of the last fourteen days the person was at a page that is one of these.
+pub fn days_at(nova: &Nova, is: impl Fn(&str) -> bool) -> u32 {
+    seen(nova).known.days(nova.desk.now(), is)
+}
+
 pub fn has_sign(nova: &Nova, url: &str) -> bool {
     seen(nova).known.icon(url).is_some()
 }
