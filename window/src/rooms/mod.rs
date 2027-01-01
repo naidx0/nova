@@ -27,8 +27,8 @@ pub use view::{heads, shared_sign};
 
 pub const SHEET: Sheet = sheet!("rooms.css");
 pub const NAME: &str = "People in this session";
-pub const ENDED: &str = "Its owner ended it for you";
-const OVER: &str = "These digits are over. Invite again";
+pub const ENDED: &str = "The owner removed your access";
+const OVER: &str = "This code has expired. Invite again";
 const FIELD: &str = "room-name";
 
 #[derive(Default)]

@@ -124,7 +124,9 @@ fn nova_opens_a_list_of_the_settings_for_me_and_its_key_leads_back() {
     s.key(Key::Char('j'), ctrl());
     s.run(300.0);
     for (n, (what, name)) in
-        [("connections", "Connections"), ("keys", "Keys"), ("settings", "Appearance")].into_iter().enumerate()
+        [("connections", "Connections"), ("keys", "Keyboard shortcuts"), ("settings", "Appearance")]
+            .into_iter()
+            .enumerate()
     {
         s.say(&format!(r#"tool app {{"do":"show","what":"{what}"}}"#));
         s.until(name, |s| {
@@ -362,9 +364,9 @@ fn everything_on_the_glass_is_pressed_by_pointer_and_by_key() {
         // What one could begin with goes into the box, and nothing is sent.
         s.until("its talk is here", |s| !s.all(".reach-first button").is_empty());
         press(&mut s, ".reach-first button:first-of-type");
-        assert_eq!(s.window.nova.desk.paper(nova(&s)).text, "What is everybody doing?");
+        assert_eq!(s.window.nova.desk.paper(nova(&s)).text, "What is everyone working on?");
         assert_eq!(s.window.nova.desk.rows(nova(&s)), 0);
-        for _ in 0.."What is everybody doing?".len() {
+        for _ in 0.."What is everyone working on?".len() {
             s.does(InputEvent::Command(EditCommand::DeleteBackward));
         }
         // Off and on again.
@@ -682,7 +684,7 @@ fn activity_and_library_are_two_tabs_and_the_last_one_comes_back() {
 fn now_says_who_is_at_work_for_nova() {
     let mut s = screen();
     place(&mut s);
-    assert!(s.says(".now-rests").ends_with("Rests"), "{}", s.says(".now-rests"));
+    assert!(s.says(".now-rests").ends_with("Idle"), "{}", s.says(".now-rests"));
     let start = |name: &str| format!("tool start {{\"words\": \"wait\", \"name\": \"{name}\"}}");
     s.say(&["Hotel", "Taxes", "Piano", "Garden", "Radio"].map(start).join("\n"));
     s.until("all five", |s| s.says("#now-more") == "2 more");
@@ -717,7 +719,7 @@ fn a_role_is_given_where_it_stands_and_taken_back() {
     let mut s = screen();
     place(&mut s);
     let role = |s: &Screen| s.window.nova.desk.own_words(nova_model::ROLE).to_owned();
-    assert_eq!(s.says("#nova-role"), "Give it a role");
+    assert_eq!(s.says("#nova-role"), "Give Nova a role");
     s.press("#nova-role");
     s.run(100.0);
     s.types("Keeps the shop running");
@@ -775,7 +777,7 @@ fn instructions_show_three_lines_and_open_to_be_written() {
     s.backspace();
     s.key(Key::Escape, Modifiers::default());
     s.run(100.0);
-    assert_eq!(s.says("#nova-wants"), "What should I always keep to?");
+    assert_eq!(s.says("#nova-wants"), "What should Nova always keep in mind?");
 }
 
 /// With more than ten there is a line to find one, and the rest comes with a press.
@@ -806,7 +808,7 @@ fn a_long_library_can_be_searched() {
     assert_eq!(s.all(".piece").len(), 1);
     s.instead("nothing of the kind");
     s.run(100.0);
-    assert_eq!(s.says(".library .centre-lead"), "Nothing like it.");
+    assert_eq!(s.says(".library .centre-lead"), "No results.");
 }
 
 /// What a session made for Nova stands in the library, a press opens it, and what is gone from the disk is not there.
@@ -816,7 +818,7 @@ fn what_nova_made_stands_beside_its_talk() {
     place(&mut s);
     s.press("#nova-library");
     s.until("it knows what is there", |s| !s.all(".nova-does .centre-lead").is_empty());
-    assert_eq!(s.says(".nova-does .centre-lead"), "Nothing made yet.");
+    assert_eq!(s.says(".nova-does .centre-lead"), "Nothing here yet.");
     s.window.nova.focus_box();
     s.run(100.0);
     let does = "quiet report.md bread\\n\\nquiet plan.md bread\\n\\nsay It is in [the report](report.md) and [the plan](plan.md).";
@@ -859,7 +861,9 @@ fn what_it_knows_and_may_do_stands_in_the_inbox_and_is_changed_where_it_stands()
     );
     s.press("#nova-knows");
     s.until("all three parts", |s| {
-        ["You", "What Nova decides by itself", "What agents may do"].iter().all(|it| s.says(".nova-about").contains(it))
+        ["You", "What Nova decides automatically", "Agent permissions"]
+            .iter()
+            .all(|it| s.says(".nova-about").contains(it))
     });
     // The owner since: "one press opens a panel over the page with my sentences".
     s.press(".panel-opens");
@@ -984,10 +988,10 @@ fn what_one_answer_did_with_routines_is_one_piece_with_one_undo() {
     s.press(".nova-piece .entry");
     s.run(300.0);
     assert_eq!(s.says(".nova-piece .does-what"), NEW);
-    assert_eq!(s.each(".nova-piece .centre-ways .act"), ["Try it now", "Change"]);
+    assert_eq!(s.each(".nova-piece .centre-ways .act"), ["Run now", "Change"]);
     s.press_with(s.one(".nova-piece .entry"), PointerButton::Secondary);
     s.run(200.0);
-    assert_eq!(s.each(".pop:not(.closing) .mi"), ["Try it now", "Change"]);
+    assert_eq!(s.each(".pop:not(.closing) .mi"), ["Run now", "Change"]);
     s.key(Key::Escape, Modifiers::default());
     s.run(200.0);
     // One press turns it on, and then it says when it comes. Its switch stands where that press was.
@@ -1016,7 +1020,7 @@ fn what_one_answer_did_with_routines_is_one_piece_with_one_undo() {
     s.run(300.0);
     assert_eq!(
         (s.says(".nova-piece"), s.all(".nova-piece [data-does=undo]").len()),
-        ("The routines are as before".into(), 0)
+        ("Undone. Your routines are restored".into(), 0)
     );
 }
 
@@ -1031,7 +1035,7 @@ fn a_routine_opens_as_one_form_with_all_that_can_be_changed() {
     s.run(300.0);
     let all = |s: &Screen| ["#routine-what", "#routine-when", "#routine-name"].map(|it| s.typed(it).to_owned());
     assert_eq!(all(&s), ["Say Two orders", "Every day at 9:00", "Say Two orders"]);
-    assert_eq!(s.says(&format!("{row} .does-who")), "The smallest that can");
+    assert_eq!(s.says(&format!("{row} .does-who")), "Smallest capable model");
     let has = |s: &Screen, does: &str| s.all(&format!("{row} [data-does={does}]")).len();
     let nothing_new = |s: &Screen| (has(s, "save"), has(s, "leave"), has(s, "change"), has(s, "now")) == (0, 0, 0, 1);
     assert!(nothing_new(&s), "there is nothing to save yet");
@@ -1098,7 +1102,9 @@ fn a_routine_is_changed_in_three_fields() {
     s.instead("when I like");
     s.press("[data-does=save]");
     s.run(100.0);
-    assert!(s.window.nova.note().is_some_and(|it| it.contains("Say when")));
+    assert!(s.window.nova.note().is_some_and(|it| it.contains(
+        "Enter a time, like: every day at 8:00 and 17:00, Mondays at 9:30, every 15 minutes, when a check fails."
+    )));
     s.press("#routine-when");
     s.instead("Weekdays at 9 AM and 5:30 PM");
     s.press("#routine-name");
@@ -1193,15 +1199,15 @@ fn pictures_of_the_list_of_routines() {
     let orders = makes(&mut s, "Every day at 9 say Two orders came in, and one of them is urgent");
     let shop = makes(&mut s, "Every day at 8:30 fail The shop does not answer");
     makes(&mut s, "Every day at 17: check my gmail for what is new");
-    let red = makes(&mut s, "When a check goes red: say why it did");
+    let red = makes(&mut s, "When a check fails: say why it did");
     let week = makes(&mut s, "Fridays at 16: say what was done this week");
     let stock = makes(&mut s, "Every day at 9 and 17: say which teas run out before the next delivery comes");
     s.window.nova.act(|d| {
         for (id, name, when, what) in [
             (orders, "Orders", "every day at 9", "say Two orders came in, and one of them is urgent"),
             (shop, "Is the shop there", "every day at 8:30", "fail The shop does not answer"),
-            (red, "Why a check went red", "when a check goes red", "say why it did"),
-            (week, "What was done this week", "fridays at 16", "say what was done this week"),
+            (red, "Explain why a check failed", "when a check fails", "say why it did"),
+            (week, "Summarize this week's work", "fridays at 16", "say what was done this week"),
             (stock, "Teas that run out before the next delivery", "every day at 9 and 17", "say which teas run out"),
         ] {
             assert!(d.change_routine(id, [name, when, what]));
@@ -1382,8 +1388,11 @@ fn whole(s: &mut Screen, name: &str) {
 fn how_often_a_routine_comes_stands_in_the_same_place_for_all() {
     let mut s = screen();
     place(&mut s);
-    let all =
-        [("Orders", "every day at 9"), ("Teas that run out before the next one", "every day at 9 and 17"), ("Shop", "fridays at 16")];
+    let all = [
+        ("Orders", "every day at 9"),
+        ("Teas that run out before the next one", "every day at 9 and 17"),
+        ("Shop", "fridays at 16"),
+    ];
     let ids = all.map(|(name, when)| {
         // Two that do the same would be one.
         let what = format!("say {name}");
@@ -1466,7 +1475,7 @@ fn a_ready_routine_is_there_with_one_press_and_says_what_came_of_it() {
     let id = s.window.nova.desk.routines()[0].id;
     let row = format!("#itself-{id}");
     let says = s.says(&row);
-    assert!(says.starts_with("What came in overnight") && says.ends_with(" at 8:00"), "{says}");
+    assert!(says.starts_with("Summarize what came in overnight") && says.ends_with(" at 8:00"), "{says}");
     s.press(&format!("{row} .entry"));
     s.press(&format!("{row} [data-does=\"now\"]"));
     // Opened, the line of that run says it, and leads there. Closed, there is only its name and when it comes.
@@ -1497,14 +1506,14 @@ fn an_opened_routine_says_who_does_it_and_one_can_choose() {
     let row = format!("#itself-{id}");
     s.press(&format!("{row} .entry"));
     s.run(300.0);
-    assert!(s.says(&format!("{row} .does-who")).starts_with("The smallest that can"));
+    assert!(s.says(&format!("{row} .does-who")).starts_with("Smallest capable model"));
     s.press(&format!("#who-{id}"));
     s.choose("broken");
     s.until("chosen", |s| s.window.nova.desk.routine(id).is_some_and(|it| it.chosen));
     s.run(300.0);
     assert!(s.says(&format!("{row} .does-who")).starts_with("broken"));
     s.press(&format!("#who-{id}"));
-    s.choose("The smallest that can");
+    s.choose("Smallest capable model");
     s.until("Nova chooses", |s| s.window.nova.desk.routine(id).is_some_and(|it| !it.chosen && it.pick.is_none()));
 }
 
@@ -1570,7 +1579,7 @@ fn a_routine_that_went_wrong_says_so_in_two_words_until_it_goes_well() {
         s.run(300.0);
     };
     runs(&mut s, 1);
-    assert_eq!((s.says(&about), s.all(&format!("{row} button")).len()), ("Went wrong".into(), 2));
+    assert_eq!((s.says(&about), s.all(&format!("{row} button")).len()), ("Failed".into(), 2));
     s.press(&format!("{row} .entry"));
     s.run(300.0);
     assert!(s.says(&row).contains("Went wrong: The shop does not answer"), "{}", s.says(&row));
@@ -1613,8 +1622,8 @@ fn a_routine_that_works_without_its_service_says_when_it_comes_again() {
     s.run(200.0);
     s.shot("routines-lacks");
     let all = s.each(".pop:not(.closing) .mi");
-    assert_eq!((&*all[0], &*all[all.len() - 1], all.len()), ("It works without Gmail", "Remove", 3));
-    s.choose("It works without Gmail");
+    assert_eq!((&*all[0], &*all[all.len() - 1], all.len()), ("Doesn't need Gmail", "Remove", 3));
+    s.choose("Doesn't need Gmail");
     s.run(300.0);
     assert!(s.all(&format!("{row} [data-does=connect]")).is_empty() && s.says(&row).contains(" at 9:00"));
 }
@@ -1748,10 +1757,10 @@ fn at_the_limit_of_its_plan_its_tile_says_so_also_with_an_errand_open() {
         d.hear(nova_desk::HERE, nova_model::Down::Rows { rev: 0, rows, anew: false });
     });
     s.run(300.0);
-    assert_eq!(s.says(".nova-says"), "1 thing under way");
+    assert_eq!(s.says(".nova-says"), "1 task in progress");
     s.say("limit 95");
     s.until("it waits", |s| s.window.nova.desk.waits_for_plan(nova(s)).is_some());
     s.run(300.0);
-    assert_eq!(s.says(".nova-says"), "Waits for the limit of its plan");
+    assert_eq!(s.says(".nova-says"), "Waiting for the plan to reset");
     assert!(s.says(".nova-time").starts_with("Until "), "the hour, as in the list: {}", s.says(".nova-time"));
 }
