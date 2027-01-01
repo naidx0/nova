@@ -1,6 +1,8 @@
 //! The page of a plan. One writes in it as in any page: a press into a sentence changes it, Enter makes a step, an empty
 //! one goes away. What was written goes to the desk when its place is left, and after a pause.
 
+#[cfg(test)]
+mod calm_tests;
 mod comes;
 mod glass;
 mod pull;
