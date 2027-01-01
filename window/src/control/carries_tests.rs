@@ -68,6 +68,18 @@ fn pick(name: &str, under: &str, on: bool) -> Pick {
     (name.into(), under.into(), Some(on))
 }
 
+/// Opens or shuts this part of it, as somebody does who rolls to it first.
+fn folds(s: &mut Screen, part: &str) {
+    let ui = &s.window.ui;
+    let group =
+        s.all(".yes-group").into_iter().find(|it| ui.text_content(s.part(*it, ".yes-pick-name")) == part).unwrap();
+    let button = s.part(group, ".yes-group-top .act");
+    s.window.ui.scroll_into_view(button, ScrollBlock::Nearest);
+    s.run(200.0);
+    s.press_with(button, PointerButton::Primary);
+    s.run(500.0);
+}
+
 /// The line under "Next", and what stands on its buttons.
 fn line(s: &Screen) -> (String, Vec<String>) {
     let says = s.each(".shop-over .whole-line");
@@ -150,6 +162,11 @@ fn what_was_added_at_one_computer_comes_to_the_other_with_one_press_and_goes_aga
     b.press("#over-choose-0");
     b.run(500.0);
     assert_eq!(b.says("#yes-picks + .yes-ways #yes"), "Bring over 8");
+    // All of it has no room at once, so one sees what kinds there are and opens the one that matters.
+    assert!(b.all(".yes-group-in").is_empty());
+    let kinds = ["Plugins2", "Skills2", "Extensions2", "Settings2", "What agents may do1", "Stay there3"];
+    assert_eq!(b.each(".yes-group-top .yes-along"), kinds);
+    kinds.iter().for_each(|it| folds(&mut b, it.trim_end_matches(char::is_numeric)));
     let service = b.window.nova.desk.servers()[0].name.clone();
     let plugins = [pick(&service, "Sign in here afterwards", true), pick("lint", "Helps with lint.", true)];
     assert_eq!(picks(&b, "Plugins"), plugins);
@@ -164,8 +181,6 @@ fn what_was_added_at_one_computer_comes_to_the_other_with_one_press_and_goes_aga
     assert_eq!((may[0].0.as_str(), may[0].2), ("Agents may look up your browsing history", Some(false)));
     assert!(!b.each(".yes-group-top [role=checkbox]").iter().any(|it| it.contains("may do")));
     // Why some cannot come, for whoever wants to know.
-    b.press(".yes-group:last-child .yes-group-top .act");
-    b.run(500.0);
     let stays: HashMap<_, _> = picks(&b, "Stay there").into_iter().map(|it| (it.0, (it.1, it.2))).collect();
     for (name, why) in
         [("till", "A key is in it: run.sh"), ("tea", "Different here"), ("Own Hat", "It came from a file")]
@@ -177,11 +192,14 @@ fn what_was_added_at_one_computer_comes_to_the_other_with_one_press_and_goes_aga
     assert!(b.window.nova.desk.plugins.is_empty() && !has(&b, "stock") && extensions::names(&b.window.nova).is_empty());
     assert_eq!((b.window.nova.desk.servers().len(), is(&b, "frame")), (1, "night".into()), "the one of the Studio");
 
-    b.press("#yes-pick-1-0");
+    let soup = b.one("#yes-pick-1-0");
+    b.window.ui.scroll_into_view(soup, ScrollBlock::Nearest);
+    b.run(200.0);
+    b.press_with(soup, PointerButton::Primary);
     b.press("#yes");
     b.until("all of it", |s| line(s).0.contains("came over"));
     b.run(400.0);
-    let says = "From Studio: 6 came over. Vimium did not: Its maker took Vimium back.";
+    let says = "From Studio: 6 came over. Vimium did not. Its maker took Vimium back.";
     assert_eq!(line(&b), (says.into(), vec!["Look again".into()]));
     b.until("the plugin", |s| s.window.nova.desk.plugins.len() == 1);
     assert!(has(&b, "stock") && !has(&b, "soup") && !has(&b, "till"));
@@ -317,6 +335,10 @@ fn pictures_of_what_comes_from_another_computer() {
         b.press("#over-choose-0");
         b.run(600.0);
         b.shots(&format!("alike-{look}-2-chooses"), &SIZES, 400.0);
+        wide(&mut b);
+        folds(&mut b, "Plugins");
+        folds(&mut b, "Skills");
+        b.shots(&format!("alike-{look}-2-opens"), &SIZES, 400.0);
         wide(&mut b);
         b.key(stencil_ui::Key::Escape, Default::default());
         b.run(400.0);

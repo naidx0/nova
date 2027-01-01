@@ -1194,8 +1194,10 @@
 .whole-in { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .whole-top { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; }
 .whole-sums { flex: 1; min-width: 0; margin: 0; font: var(--name); color: var(--words); }
-.whole-over { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; }
-.whole-over .whole-line { flex: 1; min-width: 0; }
+/* Where the words would get a column of three of them, the buttons go under them. */
+.whole-over { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; width: 100%; min-height: 32px; }
+.whole-over .whole-line { flex: 1 1 220px; min-width: 0; }
+.whole-over > .act:first-of-type { margin-left: auto; }
 .whole-line { margin: 0; font: var(--second); color: var(--words3); }
 .whole-place .need-quiet { margin-left: -10px; }
 .whole-card { max-width: 540px; margin: 22px auto 0; padding: 12px 12px 14px 18px; border-radius: var(--r-sheet); background: var(--kind); animation: appears var(--changes) var(--lands); text-align: left; }

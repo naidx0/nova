@@ -23,8 +23,8 @@ use crate::start::Icon;
 
 /// Under the second press of a double one stands something else by then, so it takes nothing away.
 const TWICE: f64 = 0.5;
-/// So many stand there without a press.
-const FEW: usize = 8;
+/// So many rows have room without rolling. Of more one sees the groups first, and how many are in each.
+const FEW: usize = 10;
 
 #[derive(Default)]
 struct Looked {
@@ -68,6 +68,12 @@ pub struct Line {
     /// Else it is only for somebody who sets this computer up.
     news: bool,
     chooses: bool,
+}
+
+impl Line {
+    fn tells_what_came(&self) -> bool {
+        self.came && !self.passwords
+    }
 }
 
 /// By computer. While the person has pressed nothing so far, all that one has is one line.
@@ -121,16 +127,18 @@ pub fn any(nova: &Nova) -> bool {
 
 /// All of it that is news, each with its press.
 pub fn over(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
-    draws(doc, at, &news(nova), "over")
+    draws(doc, at, &news(nova), "over", None)
 }
 
-fn draws(doc: &mut Document, at: NodeId, all: &[Line], id: &str) -> NodeId {
+/// `back`: so many that came from there can go again, and the line says what of it.
+fn draws(doc: &mut Document, at: NodeId, all: &[Line], id: &str, back: Option<usize>) -> NodeId {
     ui!(retain doc, at =>
         <div>
             for (n, it) in all.iter().enumerate(), key = (it.road.clone(), it.passwords) {
                 <div class="whole-over">
                     <p class="whole-line" role="status">{format!("From {}: {}", it.name, it.says)}</p>
                     if it.chooses { <button id={format!("{id}-choose-{n}")} class="act bare" on:click={press({ let road = it.road.clone(); move |n| chooses(n, &road) })}>"Choose"</button> }
+                    if let Some(many) = back.filter(|_| it.tells_what_came()) { <div>{|doc: &mut Document, at| goes_back(doc, at, &it.road, many)}</div> }
                     if let Some(does) = it.next { <button id={format!("{id}-{n}")} class="act" on:click={press({ let road = it.road.clone(); move |n| goes(n, &road, does) })}>{does.says()}</button> }
                 </div>
             }
@@ -147,17 +155,24 @@ pub fn of(doc: &mut Document, node: NodeId, nova: &Nova, at: usize, road: &str) 
     let here = d.own_computers().iter().any(|(h, it)| *h == at && it.reach == Reach::Here);
     let chooses_too = here && things.is_none() && !all.iter().any(|it| it.works);
     let back = d.carried(road).filter(|_| all.iter().all(|it| it.next != Some(Does::Things(Next::Back))));
+    // It stands in the line that says what came, and by itself where no line says it any more.
+    let under = back.filter(|_| !all.iter().any(Line::tells_what_came));
     ui!(retain doc, node =>
         <div>
-            <div>{|doc: &mut Document, at| draws(doc, at, &all, "its")}</div>
-            if chooses_too || back.is_some() {
+            <div>{|doc: &mut Document, at| draws(doc, at, &all, "its", back)}</div>
+            if chooses_too || under.is_some() {
                 <div class="centre-ways">
                     if chooses_too { <button id="its-choose" class="act bare need-quiet" on:click={press({ let road = road.to_owned(); move |n| looks(n, &road) })}>{Next::Bring.says()}</button> }
-                    if let Some(many) = back { <button id="its-back" class="act bare need-quiet" on:click={press({ let road = road.to_owned(); move |n| takes_back(n, &road) })}>{format!("{} {many}", Next::Back.says())}</button> }
+                    if let Some(many) = under { <div>{|doc: &mut Document, at| goes_back(doc, at, road, many)}</div> }
                 </div>
             }
         </div>
     )
+}
+
+fn goes_back(doc: &mut Document, at: NodeId, road: &str, many: usize) -> NodeId {
+    let road = road.to_owned();
+    ui!(retain doc, at => <button id="its-back" class="act bare need-quiet" on:click={press(move |n| takes_back(n, &road))}>{format!("{} {many}", Next::Back.says())}</button>)
 }
 
 /// The press on such a line.
@@ -219,7 +234,8 @@ fn looks(nova: &mut Nova, road: &str) {
 }
 
 fn groups(nova: &Nova, it: &Carrying) -> Picks {
-    let d = &nova.desk;
+    let (d, heads) = (&nova.desk, it.heads());
+    let rows: usize = heads.iter().map(|(head, all)| 1 + if *head == Head::Stays { 0 } else { all.len() }).sum();
     let one = |(head, lines): (Head, Vec<&nova_desk::carry::Line>)| Group {
         name: head.says(),
         ticks: match head {
@@ -227,13 +243,13 @@ fn groups(nova: &Nova, it: &Carrying) -> Picks {
             Head::Stays => Ticks::No,
             _ => Ticks::All,
         },
-        open: head != Head::Stays && lines.len() <= FEW,
+        open: head != Head::Stays && rows <= FEW,
         all: lines
             .into_iter()
             .map(|line| Pick { name: line.it.name.clone(), under: d.carry_says(it, line), on: d.carry_is_new(line) })
             .collect(),
     };
-    Picks(it.heads().into_iter().map(one).collect())
+    Picks(heads.into_iter().map(one).collect())
 }
 
 /// Each with a tick, what is new has one. Whoever takes it away is not offered that again.

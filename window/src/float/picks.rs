@@ -72,7 +72,7 @@ fn tick(doc: &mut Document, at: NodeId, on: bool) -> NodeId {
 /// `still`: the yes is said, so nothing of it changes any more.
 pub(super) fn draw(doc: &mut Document, at: NodeId, picks: &Picks, still: bool) -> NodeId {
     ui!(retain doc, at =>
-        <div id="yes-picks" class="yes-picks scrolls" role="group" aria-label="What goes">
+        <div id="yes-picks" class="yes-picks scrolls soft-end" role="group" aria-label="What goes">
             for (g, group) in picks.0.iter().enumerate(), key = g {
                 <div class="yes-group">
                     <div class="yes-group-top">

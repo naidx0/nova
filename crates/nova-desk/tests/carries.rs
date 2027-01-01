@@ -368,7 +368,7 @@ fn one_press_brings_what_is_new_and_nothing_else() {
     assert_eq!((frame(&two), two.app.desk.setting("lines").unwrap().now), ("black".into(), "3".into()));
     assert_eq!(two.line(), ("Vimium comes in".into(), None), "one is still on its way");
     two.app.desk.carry_came(Carries::Extension, "Vimium", None, None);
-    let says = "4 came over. tea did not: It changed on Studio since you looked";
+    let says = "4 came over. tea did not. It changed on Studio since you looked.";
     assert_eq!(two.line(), (says.into(), Some(Next::Again)));
     let road = two.app.road(1);
     two.all[MAC].carries = Ok(all);
@@ -446,7 +446,7 @@ fn the_rest_waits_for_a_computer_that_went_away_and_comes_when_it_is_back() {
     assert_eq!(two.now().is, Is::Waits);
     two.app.desk.hear(&road, Down::Bye { words: NO_ENTRY.into() });
     two.app.act(&mut two.all);
-    assert_eq!(two.line(), (format!("milk came over. rice did not: {NO_ENTRY}"), Some(Next::Again)));
+    assert_eq!(two.line(), (format!("milk came over. rice did not. {NO_ENTRY}"), Some(Next::Again)));
     two.app.cut(&mut two.all, 1);
     two.rest();
 
@@ -493,7 +493,7 @@ fn what_goes_wrong_is_said_to_whoever_pressed() {
     // The engine here goes away in the middle: nobody waits for ever.
     two.brings();
     two.new_engine();
-    assert_eq!(two.line(), ("tea did not come: The connection broke".into(), Some(Next::Again)));
+    assert_eq!(two.line(), ("tea did not come. The connection broke.".into(), Some(Next::Again)));
     two.app.cut(&mut two.all, MAC);
     two.app.desk.carry_from(&road, fits(), true);
     assert_eq!(two.line(), ("Nova's engine is not answering".into(), Some(Next::Again)), "there is nobody to ask");

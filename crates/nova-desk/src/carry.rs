@@ -281,7 +281,8 @@ fn what(all: &[&Line]) -> Vec<String> {
 fn wrong(all: &[&Line], did: &str) -> String {
     let why = all.first().and_then(|it| it.went_wrong()).unwrap_or_default();
     let same = all.iter().all(|it| it.went_wrong() == Some(why));
-    if same { format!("{} {did}: {why}", names(all)) } else { format!("{} {did}", names(all)) }
+    let all = names(all);
+    if same { format!("{all} {did}. {}.", why.trim_end_matches('.')) } else { format!("{all} {did}.") }
 }
 
 /// The engine here brings it, and nothing came of it yet.
