@@ -9,6 +9,8 @@ pub mod crew;
 pub use crew::Watched;
 pub use passed::chosen_blocks;
 #[cfg(test)]
+mod at_end_tests;
+#[cfg(test)]
 mod beat_tests;
 #[cfg(test)]
 mod did_tests;
@@ -397,6 +399,8 @@ pub struct Talk {
     eye: Rc<Eye>,
     /// The line that was pressed just now, where it stood and how high it was.
     pressed: Option<(NodeId, f32, f32)>,
+    /// It is the last line of the talk, right over the box, and what it opens is the new end.
+    at_end: bool,
     /// The row of the line that was pressed last. It can be drawn anew, and is the same one all the same.
     line_row: Option<RowId>,
     /// Its line stood for one step alone, and that step takes its place: its row is another one, and nothing is known of that yet.
@@ -863,6 +867,13 @@ impl Talk {
         all.into_iter().rev().find(stands).map(|it| (it.0, it.2))
     }
 
+    /// This line is under the last words of the talk, and nothing stands under it.
+    fn is_last(&self, doc: &Document, line: NodeId) -> bool {
+        let row = doc.closest(line, ".told").and_then(|_| doc.closest(line, ".talk-row"));
+        let down = |it| doc.offset_in(it, self.scroll).y;
+        row.is_some_and(|row| down(self.end) - down(row) - doc.box_size(row).h < ONE)
+    }
+
     /// The line that was pressed last, in the row that took the place of its own.
     fn finds_line(&mut self, doc: &Document) {
         let other = std::mem::take(&mut self.gave_place);
@@ -1238,6 +1249,7 @@ impl Area for Talk {
             }
             let high = doc.rect(line.0).raw().h;
             (self.pressed, self.at_once, self.softly) = (Some((line.0, line.1, high)), nova.clock, nova.clock + SOON);
+            self.at_end = self.is_last(doc, line.0);
             self.line_row = doc.closest(line.0, ".talk-row").and_then(|it| rows::line_of(doc, it)).map(|it| it.0);
             let step = nova.desk.gave_place(thing).filter(|it| self.line_row == Some(it.0));
             self.gave_place = step.is_some();
@@ -1780,7 +1792,18 @@ impl Area for Talk {
             let ends = rect.y + rect.h - dock * part - room - now.h.min(high);
             let hides = open(doc, line) && ends - stood < shows.unwrap_or(ONE * part);
             let least = (ends - shows.unwrap_or(SHOWS * part)).max(rect.y + TOP * part);
-            let y = doc.node(self.scroll).scroll.y + now.y - if hides { stood.min(least) } else { stood };
+            let y = doc.node(self.scroll).scroll.y + now.y;
+            // Under what Nova said last that line is the end of the talk. All that it opens comes up over the box, and where that is
+            // more than half of the page the line stands in the middle: what was said is over it, what was done under it.
+            let middle = rect.y + (rect.h - dock * part - room) / 2.0;
+            let stands = if self.at_end && shows.is_none() && open(doc, line) {
+                stood.min((y - end).max(middle))
+            } else if hides {
+                stood.min(least)
+            } else {
+                stood
+            };
+            let y = y - stands;
             let lacks = y - doc.max_scroll(self.scroll).y;
             if !open(doc, line) {
                 self.shuts = nova.clock + SOON;

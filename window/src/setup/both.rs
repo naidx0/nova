@@ -17,9 +17,11 @@ use tokio::runtime::{Builder, Runtime};
 
 use super::place::{self, Line, Look};
 use super::{Said, change, checks};
+use crate::marks;
 use crate::nova::{Nova, Post, now};
 use crate::over;
 use crate::press::press;
+use crate::start::Icon;
 
 /// The person wants it, and nothing is cut off.
 pub(super) const PRESSED: Newest = Newest { begins: true, now: false };
@@ -306,7 +308,6 @@ pub(super) fn newest(nova: &Nova) -> Version {
 
 /// Another computer that is not on the newest that is known.
 pub(super) struct Behind {
-    pub name: String,
     pub road: String,
     pub here: bool,
     /// The two no longer understand each other.
@@ -321,7 +322,6 @@ fn behind(nova: &Nova) -> Vec<Behind> {
         let road = it.road.filter(|road| *road != HERE && road.parse::<EndpointId>().is_ok())?;
         let theirs = it.version?;
         (it.strange || is_older(theirs, newest)).then(|| Behind {
-            name: it.name.into(),
             road: road.into(),
             here: it.reach != Reach::Away || it.strange,
             strange: it.strange,
@@ -343,10 +343,11 @@ fn takes_part(nova: &Nova, all: &[Behind]) -> bool {
     place::looks() == Some(true) && (ready || is_behind(nova) || all.iter().any(|it| it.strange))
 }
 
-/// The one press.
-fn begins(nova: &mut Nova) {
-    let all = behind(nova);
-    let this = takes_part(nova, &all);
+/// The one press: at all that are older, or only at one of several.
+fn begins(nova: &mut Nova, only: Option<&str>) {
+    let mut all = behind(nova);
+    let this = only.is_none() && takes_part(nova, &all);
+    all.retain(|it| only.is_none_or(|only| it.road == only));
     let control = match Control::of(&nova.data) {
         Ok(control) => control,
         Err(why) => return nova.tell(format!("Nova couldn't reach them: {why}.")),
@@ -386,46 +387,32 @@ fn does(nova: &mut Nova, road: &str, what: Does) {
     news(nova);
 }
 
-/// What stands over the lines of two or more before the press: what is so, what happens, and the button.
-pub(super) struct Offer {
-    pub words: String,
-    pub under: String,
-    pub button: &'static str,
+/// What a press will do, for the pointer.
+pub(super) fn will_do(all: &[Behind], this: bool) -> String {
+    let many = |here: bool, one: &str, more: &str| match all.iter().filter(|it| it.here == here).count() {
+        0 => None,
+        1 => Some(format!("1 computer {one}")),
+        n => Some(format!("{n} computers {more}")),
+    };
+    let last = this.then(|| if all.is_empty() { "this computer" } else { "this one last" }.to_owned());
+    let all = [many(true, "now", "now"), many(false, "when it's back online", "when they're back online"), last];
+    format!("Updates {}.", words::and(all.into_iter().flatten().collect()))
 }
 
-/// Which they are is said in the line of each.
-pub(super) fn offer(all: &[Behind], this: bool, many: usize) -> Offer {
-    let older = all.len() + usize::from(this);
-    let strange: Vec<_> = all.iter().filter(|it| it.strange).map(|it| it.name.clone()).collect();
-    let (who, button) = match (older == many, many) {
-        (true, 2) => ("Both".into(), "Update both"),
-        (true, _) => ("All".into(), "Update all"),
-        _ => (older.to_string(), "Update them"),
-    };
-    let words = if strange.is_empty() {
-        format!("{who} computers have an older version of Nova")
-    } else {
-        format!("Nova on {} has an incompatible version", words::and(strange))
-    };
-    let later = all.iter().filter(|it| !it.here).count();
-    let mut under = match later {
-        0 => "They will be updated now".to_owned(),
-        later if later == older => "They will be updated when they're back online".into(),
-        _ => "They will be updated now, or when they're back online".into(),
-    };
-    if this {
-        under += ". This computer is updated last";
-    }
-    Offer { words, under, button }
+/// Those that a press can still change, and whether this one is among them. One that cannot be told is not offered once more.
+fn left(nova: &Nova) -> (Vec<Behind>, bool) {
+    let both = both();
+    let told = |road: &str| both.runs.iter().any(|run| run.road == road && run.is_told());
+    let all: Vec<_> = behind(nova).into_iter().filter(|it| !told(&it.road)).collect();
+    let this = takes_part(nova, &all) && both.wish.as_ref().is_none_or(|it| !it.this);
+    (all, this)
 }
 
-/// Of the one that is older, in its own line: what its press cannot do at once.
-fn alone(it: &Behind) -> Option<&'static str> {
-    match (it.here, it.strange) {
-        (false, _) => Some("Updates when it's back online"),
-        (_, true) => Some("Incompatible version"),
-        _ => None,
-    }
+/// Two or more have an older one, and one press over their lines is for all of them: what it will do.
+pub(super) fn over_all(nova: &Nova) -> Option<String> {
+    let (all, this) = left(nova);
+    let last = both().wish.as_ref().is_some_and(|it| it.this);
+    (!last && !all.is_empty() && all.len() + usize::from(this) > 1).then(|| will_do(&all, this))
 }
 
 /// The same press in the line of this computer, when only this one is older than another of them.
@@ -434,28 +421,17 @@ pub(super) fn is_for_this(nova: &Nova) -> bool {
     all.is_empty() && is_behind(nova) && takes_part(nova, &all)
 }
 
-pub(super) fn button(doc: &mut Document, at: NodeId, words: &str) -> NodeId {
-    ui!(retain doc, at => <button id="update-all" class="act" on:click={press(begins)}>{words}</button>)
+pub(super) fn button(doc: &mut Document, at: NodeId, words: &str, will: &str) -> NodeId {
+    ui!(retain doc, at => <button id="update-all" class="act" title={will} on:click={press(|n| begins(n, None))}>{words}</button>)
 }
 
-/// What another computer has: "Nova 0.0.13", and behind it how that is beside the newest, when they differ.
-fn has(theirs: Option<&str>, away: bool, newest: Version, looked: bool, alike: bool) -> String {
-    let Some(theirs) = theirs else { return "Version unknown".into() };
-    let short = theirs.parse::<Version>().map_or_else(|()| theirs.to_owned(), |it| it.to_string());
-    let seen = if away { " when last online" } else { "" };
-    let is = match beside(theirs, &newest.whole()) {
-        _ if alike => "",
-        Beside::Older => ", older",
-        // Without a look nobody knows whether there is a newer one still.
-        _ if looked => ", up to date",
-        _ if newest > place::mine() => ", newer than here",
-        _ => "",
-    };
-    format!("Nova {short}{seen}{is}")
+/// "0.0.13", as it stands everywhere.
+fn short(version: &str) -> String {
+    version.parse::<Version>().map_or_else(|()| version.to_owned(), |it| it.to_string())
 }
 
 /// How it stands at one of them.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Tells {
     pub words: String,
     /// The whole of it, under the pointer.
@@ -492,8 +468,6 @@ pub(super) fn tells(stands: &Stands, here: bool) -> Tells {
         Stands::Old => return say("Nova is too old there to update from here. Update it on that computer once"),
         Stands::Says(it) => &it.far,
     };
-    // As it stands everywhere else.
-    let short = |it: &str| it.parse::<Version>().map_or_else(|()| it.to_owned(), |it| it.to_string());
     match far {
         HowNew::Rests | HowNew::Looks => say("Checking"),
         HowNew::Getting { version, percent } => say(&format!("Downloading {}, {percent}%", short(version))),
@@ -533,69 +507,115 @@ pub(super) fn tells(stands: &Stands, here: bool) -> Tells {
     }
 }
 
-/// In the settings: which Nova each of the other computers has, how it stands there after a press, and the one press that makes
-/// them all the same.
+/// What stands in the line of one computer.
+struct One<'a> {
+    road: String,
+    name: &'a str,
+    made: nova_model::computer::Kind,
+    mine: bool,
+    version: String,
+    /// It is not here, so this is the version that it had when it was last seen.
+    away: bool,
+    strange: bool,
+    run: Option<Tells>,
+    press: Press,
+}
+
+/// The press that changes the version in this line.
+#[derive(Clone, Copy, PartialEq)]
+enum Press {
+    None,
+    /// The newest is ready here.
+    Opens,
+    /// It is the only one that is older.
+    All,
+    /// Others are, too, and it can go alone.
+    Only,
+}
+
+/// In the settings: a line for each computer, this one first, with the Nova that it has, how it stands there after a press, and
+/// the press where it has an older one.
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
-    let all = behind(nova);
     let here = nova_desk::connected::here(&nova.desk);
-    let others: Vec<_> = nova.desk.own_computers().into_iter().filter(|it| Some(it.0) != here).map(|it| it.1).collect();
+    let (behind, (left, this), all) = (behind(nova), left(nova), over_all(nova).is_some());
+    let computers = nova.desk.own_computers();
+    let others = || computers.iter().filter(|it| Some(it.0) != here).map(|it| &it.1);
     let (runs, last): (Vec<_>, _) = {
         let both = both();
         let moves = both.runs.iter().any(|it| it.follows.is_some());
-        let shown = both.runs.iter().filter(|run| moves || !run.is_well() || all.iter().any(|it| it.road == run.road));
-        let lines = shown.filter_map(|run| {
-            let it = others.iter().find(|it| it.road == Some(run.road.as_str()))?;
-            Some((run.road.clone(), tells(&run.stands, it.reach != Reach::Away), run.is_told()))
+        let shown =
+            both.runs.iter().filter(|run| moves || !run.is_well() || behind.iter().any(|it| it.road == run.road));
+        let tells = shown.filter_map(|run| {
+            let it = others().find(|it| it.road == Some(run.road.as_str()))?;
+            Some((run.road.clone(), tells(&run.stands, it.reach != Reach::Away)))
         });
-        (lines.collect(), both.wish.as_ref().is_some_and(|it| it.this))
+        (tells.collect(), both.wish.as_ref().is_some_and(|it| it.this))
     };
-    let (mine, newest) = (place::mine(), newest(nova));
-    let same = |it: &&str| beside(it, &mine.whole()) == Beside::Same;
-    let alike = others.iter().all(|it| it.version.as_ref().is_some_and(same));
-    let said = nova.see::<Said>();
-    let looked = matches!(said.look, Look::Looked(_)) || matches!(said.line, Line::Ready(_));
-    // One that cannot be told is not offered once more.
-    let left: Vec<_> = all.into_iter().filter(|it| !runs.iter().any(|run| run.0 == it.road && run.2)).collect();
-    let this = takes_part(nova, &left);
-    let one = if let ([one], false) = (&left[..], this || last) { Some(one) } else { None };
-    let offer =
-        (left.len() + usize::from(this) > 1 && !left.is_empty() && !last).then(|| offer(&left, this, others.len() + 1));
-    let well = alike && left.is_empty() && !others.is_empty() && newest == mine;
-    let lines: Vec<_> = others
-        .iter()
-        .enumerate()
-        .map(|(n, it)| {
-            let run = runs.iter().find(|run| Some(run.0.as_str()) == it.road);
-            let away = it.reach == Reach::Away && !it.strange;
-            (
-                it.road.map_or_else(|| n.to_string(), Into::into),
-                it.name,
-                has(it.version, away, newest, looked, alike),
-                one.filter(|one| it.road == Some(one.road.as_str())),
-                run,
-            )
-        })
-        .collect();
+    let ready = super::ready(nova).is_some() && !last;
+    let mine = computers.iter().find(|it| Some(it.0) == here).map(|it| &it.1);
+    let first = One {
+        road: HERE.into(),
+        name: mine.map_or("This computer", |it| it.name),
+        made: mine.map(|it| it.made).unwrap_or_default(),
+        mine: true,
+        version: place::mine().to_string(),
+        away: false,
+        strange: false,
+        run: None,
+        press: if ready {
+            Press::Opens
+        } else if !last && is_for_this(nova) {
+            Press::All
+        } else {
+            Press::None
+        },
+    };
+    let lines = others().enumerate().map(|(n, it)| {
+        let road = it.road.map_or_else(|| n.to_string(), Into::into);
+        let older = left.iter().find(|one| one.road == road);
+        One {
+            name: it.name,
+            made: it.made,
+            mine: false,
+            version: it.version.map_or_else(|| "Version unknown".into(), short),
+            away: it.reach == Reach::Away && !it.strange,
+            strange: it.strange,
+            run: runs.iter().find(|run| run.0 == road).map(|run| run.1.clone()),
+            press: match older {
+                Some(_) if !all && !this && !last => Press::All,
+                Some(it) if !it.strange => Press::Only,
+                _ => Press::None,
+            },
+            road,
+        }
+    });
+    let lines: Vec<_> = std::iter::once(first).chain(lines).collect();
+    let many = lines.len() > 1;
+    // The versions stand in one column, also where only one of the lines has a button.
+    let acts = last || lines.iter().any(|it| it.press != Press::None || it.run.is_some());
     ui!(retain doc, at =>
-        <div class="update-others" role="status">
-            if well { <div class="settings-line settings-told update-well"><span>{format!("All on {mine}{}", if looked { ", up to date" } else { "" })}</span></div> }
-            for it in offer, key = it.button {
-                <div class="settings-line settings-told">
-                    <span>{&it.words}<span class="settings-about">{&it.under}</span></span>
-                    {|doc: &mut Document, at| button(doc, at, it.button)}
-                </div>
-            }
-            for (road, name, has, older, run) in lines, key = road.clone() {
-                <div class="settings-line settings-told update-one" class:update-runs={run.is_some()}>
-                    <span>{name}<span class="settings-about update-has">{&has}</span>
-                        if let Some(words) = older.and_then(alone) { <span class="settings-about update-then">{words}</span> }
-                        if let Some((_, it, _)) = run { <span class="settings-about update-state" title={it.tip.clone()}>{&it.words}</span> }
+        <div class="update-others" class:update-acts={acts} role="status">
+            for it in lines, key = it.road.clone() {
+                <div class="settings-line update-one" class:update-mine={it.mine} class:update-runs={it.run.is_some()}>
+                    <i class="update-sign" aria-hidden="true"><i:{marks::computer(it.made)}/></i>
+                    <span class="update-name">{it.name}if it.mine && many { <span class="update-this">"This computer"</span> }
+                        if it.mine && last { <span class="settings-about update-last">"Updates last"</span> }
+                        if let Some(run) = &it.run { <span class="settings-about update-state" title={run.tip.clone()}>{&run.words}</span> }
+                        else if it.strange { <span class="settings-about update-then">"Incompatible version"</span> }
+                        else if it.away { <span class="settings-about update-then">"Offline"</span> }
                     </span>
-                    for what in run.and_then(|it| it.1.does), key = what.word() { <button class="act update-other" on:click={press({ let road = road.clone(); move |n| does(n, &road, what) })}>{what.word()}</button> }
-                    if older.is_some() { {|doc: &mut Document, at| button(doc, at, "Update")} }
+                    <span class="update-has digits" title={it.away.then_some("When last online")}>{&it.version}</span>
+                    <span class="update-act">{|doc: &mut Document, at| {
+                        let road = it.road.clone();
+                        ui!(retain doc, at => <span>
+                            for what in it.run.as_ref().and_then(|it| it.does), key = what.word() { <button class="act update-other" on:click={press({ let road = road.clone(); move |n| does(n, &road, what) })}>{what.word()}</button> }
+                            if it.press == Press::Opens { {|doc: &mut Document, at| super::opens(doc, at)} }
+                            if it.press == Press::All { {|doc: &mut Document, at| button(doc, at, "Update", &will_do(&left, this))} }
+                            if it.press == Press::Only { <button class="act update-only" on:click={press({ let road = road.clone(); move |n| begins(n, Some(&road)) })}>"Update"</button> }
+                        </span>)
+                    }}</span>
                 </div>
             }
-            if last { <div class="settings-line settings-told update-last"><span>"This computer"<span class="settings-about">"Updated last"</span></span></div> }
         </div>
     )
 }

@@ -68,7 +68,7 @@ impl Does {
             Self::Finish => "Update now",
             Self::Check => "Check",
             Self::News => "What's new",
-            Self::Tell => "Tell us",
+            Self::Tell => "Report a problem",
             Self::Seen => "OK",
             Self::Get => "Download",
         }
@@ -232,33 +232,33 @@ mod tests {
         let refused = |long| State::Refused { why: nova_setup::No::Signature.to_string(), long };
         let back = |said| State::Back { bad: V, now: Version(0, 0, 7), said };
         let nothing = "Couldn't check for updates. Nova tries again automatically; Check";
-        let two = "0.0.8 is in. It finishes when 2 sessions are done; Finish now";
-        let gone = "0.0.8 did not open here, so 0.0.7 is back. Nothing to do.; Tell us";
+        let two = "0.0.8 is installed. The update finishes when 2 sessions are done; Update now";
+        let gone = "0.0.8 didn't start, so 0.0.7 is back. You don't need to do anything.; Report a problem";
         vec![
             (State::Copy, "", "This copy can't update itself; Download"),
             (State::Off, "", "Updates are off"),
             (State::Newest(None), "", "Not checked yet; Check"),
             (State::Newest(Some(5)), "", "Nova is up to date (ago); Check"),
             (State::Looks, "", "Checking (turns)"),
-            (State::Comes(V, 40), "", "Getting 0.0.8, 40%"),
+            (State::Comes(V, 40), "", "Downloading 0.0.8, 40%"),
             (
                 State::Ready(V),
                 "Nova 0.0.8 is ready; Update",
                 "Nova 0.0.8 is ready (Nova reopens where you left off. Agents keep working.); Update",
             ),
-            (waits(2, 0, false), "0.0.8 waits for 2 sessions; Finish now", two),
+            (waits(2, 0, false), "0.0.8 is waiting for 2 sessions; Update now", two),
             (waits(2, 0, true), "", two),
             (
                 waits(0, 1, false),
-                "0.0.8 waits for 1 program; Finish now",
-                "0.0.8 is in. It finishes when 1 program is done; Finish now",
+                "0.0.8 is waiting for 1 program; Update now",
+                "0.0.8 is installed. The update finishes when 1 program is done; Update now",
             ),
             (
                 waits(0, 0, false),
-                "0.0.8 finishes in a moment; Finish now",
-                "0.0.8 is in. It finishes in a moment; Finish now",
+                "Finishing the update to 0.0.8; Update now",
+                "Finishing the update to 0.0.8; Update now",
             ),
-            (State::New(V), "Now on 0.0.8; What is new", "Nova is up to date; Check"),
+            (State::New(V), "Updated to 0.0.8; What's new", "Nova is up to date; Check"),
             (State::Away, "", "No connection. Nova tries again automatically; Check"),
             (refused(false), "", nothing),
             (refused(true), "Update failed; Check", nothing),
@@ -267,7 +267,7 @@ mod tests {
                 "Not enough disk space for the update; Check",
                 "Not enough disk space for the update (Free up disk space, then check again.); Check",
             ),
-            (back(false), "0.0.8 did not open here, so 0.0.7 is back; OK", gone),
+            (back(false), "0.0.8 didn't start, so 0.0.7 is back; OK", gone),
             (back(true), "", gone),
         ]
     }
@@ -357,7 +357,7 @@ mod tests {
         let (foot, set) = now(&said, Some(false)).says();
         assert_eq!(
             (words(&foot.unwrap()), words(&set)),
-            ("Now on 0.0.8; What is new".into(), "Updates are off".into())
+            ("Updated to 0.0.8; What's new".into(), "Updates are off".into())
         );
         said.new = None;
         said.line = Line::Refused { why: "x".into(), long: true };
@@ -409,24 +409,24 @@ mod tests {
                     Some(true),
                     Line::Nothing,
                     Look::Looked(5),
-                    "0.0.9 did not open here, so 0.0.8 is back. Nothing to do.; Tell us",
+                    "0.0.9 didn't start, so 0.0.8 is back. You don't need to do anything.; Report a problem",
                 ),
             ] {
                 let said = Said { line, look, back: Some((bad, read)), ..Said::default() };
                 let (foot, says) = state(&said, looks, V, vec![]).says();
                 assert_eq!(words(&says), set);
                 let foot = foot.as_ref().map(words).unwrap_or_default();
-                assert_eq!(foot == "0.0.9 did not open here, so 0.0.8 is back; OK", !read, "{set}: {foot}");
+                assert_eq!(foot == "0.0.9 didn't start, so 0.0.8 is back; OK", !read, "{set}: {foot}");
             }
             // While the engine of before works on, and also when nothing is said of that any more.
             for told in [false, true] {
                 let engine = Some(Runs { threads: 1, programs: vec![] });
                 let said = Said { engine, told, back: Some((bad, read)), ..Said::default() };
                 let (foot, says) = state(&said, Some(true), V, vec![]).says();
-                assert_eq!(words(&says), "0.0.8 is in. It finishes when 1 session is done; Finish now");
+                assert_eq!(words(&says), "0.0.8 is installed. The update finishes when 1 session is done; Update now");
                 let foot = foot.as_ref().map(words).unwrap_or_default();
-                let waits = if told { "" } else { "0.0.8 waits for 1 session; Finish now" };
-                assert_eq!(foot, if read { waits } else { "0.0.9 did not open here, so 0.0.8 is back; OK" });
+                let waits = if told { "" } else { "0.0.8 is waiting for 1 session; Update now" };
+                assert_eq!(foot, if read { waits } else { "0.0.9 didn't start, so 0.0.8 is back; OK" });
             }
             // One that is ready is the answer to it.
             let said = Said { line: Line::Ready(Version(0, 0, 10)), back: Some((bad, read)), ..Said::default() };

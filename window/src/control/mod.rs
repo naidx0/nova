@@ -21,6 +21,8 @@ pub mod carries;
 mod carries_tests;
 pub mod connect;
 pub mod connected;
+#[cfg(test)]
+pub mod glance_tests;
 pub mod goes;
 mod hint;
 pub mod inbox;
