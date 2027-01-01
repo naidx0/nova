@@ -18,6 +18,8 @@ mod film_tests;
 mod floats_tests;
 pub mod folders;
 #[cfg(test)]
+mod folds_read_tests;
+#[cfg(test)]
 mod folds_tests;
 pub mod given;
 #[cfg(test)]
@@ -283,7 +285,16 @@ struct Eye {
     first: Cell<Option<RowId>>,
     /// What the desk heard of `follows`: who reads further up keeps the place when much was missed.
     told: Cell<Option<bool>>,
+    /// When the pointer last moved over the talk or pressed there, and at which row.
+    moved: Cell<Option<(f64, RowId)>>,
+    /// When the wheel last turned there, and when a key was last pressed.
+    turned: Cell<Option<f64>>,
+    typed: Cell<Option<f64>>,
 }
+
+/// So long after its last movement a hand is at what it did, in milliseconds. What comes under a pointer that lies there is not
+/// under a hand.
+const HAND: f64 = 3_000.0;
 
 /// Where in the talk stood what Nova did, and how far it is held from its place in the page for that.
 struct Stood {
@@ -468,6 +479,16 @@ impl Talk {
         );
         #[cfg(all(windows, feature = "measure"))]
         doc.on(at, stencil_ui::EventKind::Input, |_, _| crate::meter::input());
+        for kind in [stencil_ui::EventKind::PointerMove, stencil_ui::EventKind::PointerDown] {
+            let eye = Rc::clone(&eye);
+            doc.on(scroll, kind, move |doc, ev| {
+                let row = doc.closest(ev.target, ".talk-row").and_then(|it| rows::line_of(doc, it));
+                eye.moved.set(row.map(|it| (doc.now, it.0)));
+            });
+        }
+        let (turns, types) = (Rc::clone(&eye), Rc::clone(&eye));
+        doc.on(scroll, stencil_ui::EventKind::Wheel, move |doc, _| turns.turned.set(Some(doc.now)));
+        doc.on(scroll, stencil_ui::EventKind::KeyDown, move |doc, _| types.typed.set(Some(doc.now)));
         links::listen(doc, scroll, thing);
         by_page::listen(doc, scroll, Rc::clone(&eye));
         all::reads(doc, scroll, move |n| rows::says_all(n, thing));
@@ -822,9 +843,17 @@ impl Talk {
             let y = from + doc.offset_in(it, self.list).y;
             chosen.iter().any(|one| one.y < y + doc.box_size(it).h && y < one.y + one.h)
         };
+        let late = |it: Option<f64>| it.is_some_and(|it| doc.now - it < HAND);
+        let moved = |it: NodeId| {
+            self.eye
+                .moved
+                .get()
+                .is_some_and(|(at, row)| late(Some(at)) && rows::line_of(doc, it).is_some_and(|it| it.0 == row))
+        };
+        let (turned, typed) = (late(self.eye.turned.get()), late(self.eye.typed.get()));
         let near = |it: NodeId| {
-            doc.hovered_within(it).is_some()
-                || keys && doc.focused_within(it).is_some()
+            doc.hovered_within(it).is_some() && (turned || moved(it))
+                || keys && typed && doc.focused_within(it).is_some()
                 || !chosen.is_empty() && has(it)
         };
         let at = doc.children(self.list).iter().copied().filter(|it| is_work(doc, *it) && near(*it));
@@ -1514,14 +1543,20 @@ impl Area for Talk {
             self.eye.follows.set(false);
         }
         let hand = self.at_hand(doc);
+        if matches!(hand, Hand::At(_)) {
+            let last = [self.eye.moved.get().map(|it| it.0), self.eye.turned.get(), self.eye.typed.get()];
+            doc.wake_at((last.into_iter().flatten().fold(0.0, f64::max) + HAND).max(doc.now + 1.0));
+        }
         if self.hand.replace(hand) != Some(hand) {
             let thing = self.thing;
             soon(doc, move |n| n.act(|d| d.hand_at(thing, hand)));
         }
         // A turn is over: a second later its work goes into its line where one reads the end, and what is said stands still. What
         // one opened and reads stays, wherever the hand is.
-        let rests = hand == Hand::Away && self.pressed.is_none() && opened.is_none();
+        let rests = hand == Hand::Away && self.pressed.is_none();
         if let Some(from) = nova.desk.ends_from(self.thing) {
+            let row = opened.and_then(|it| doc.closest(it, ".talk-row")).and_then(|it| rows::line_of(doc, it));
+            let rests = rests && row.is_none_or(|it| !nova.desk.is_of_turn(self.thing, from, it.0.item));
             let since = self.over.filter(|it| it.0 == from).map_or(nova.clock, |it| it.1);
             self.over = Some((from, since));
             let left = if nova.desk.went_on(self.thing, from) { 0.0 } else { since + OVER - nova.clock };
