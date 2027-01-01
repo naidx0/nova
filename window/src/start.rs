@@ -817,6 +817,8 @@ impl Doc for Window {
             // The menus and hints of the kit stand beside the window.
             let all = self.ui.root();
             self.ui.style(all).var("--larger", larger);
+            // One pixel of the screen, for a line that only hints at where something ends.
+            self.ui.style(all).var("--thin", &format!("{}px", 1.0 / points));
         }
         self.show();
         let next = self.areas.iter_mut().filter_map(|area| area.beat(&mut self.ui, &self.nova)).reduce(f64::min);
