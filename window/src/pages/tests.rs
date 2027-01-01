@@ -1914,10 +1914,12 @@ fn an_agent_beside_others_or_alone_is_nobody_also_where_all_may() {
     web(&mut s.window.nova).doors.push("shop.example".into());
     says(&mut s, News::Address("https://shop.example/home".into()));
     assert!(s.window.nova.act(|d| d.set(nova_desk::SIGN_INS, "everywhere")));
-    let mut reads = |person: bool| {
+    let mut reads = |setting: &str, person: bool, run: Option<bool>| {
+        s.window.nova.act(|d| d.set(nova_desk::SIGN_INS, setting));
         let id = uuid::Uuid::new_v4();
         let want = PageWant::Look;
-        let ask = PageAsk { id, page: agent, by: thread, limit: 1_000, want, given: vec![], person };
+        let alone = run.map(|person| nova_model::Alone { person, ..Default::default() });
+        let ask = PageAsk { id, page: agent, by: thread, limit: 1_000, want, given: vec![], person, alone };
         s.window.nova.hear(crate::nova::HERE, vec![Down::Page(ask)]);
         let answer = |s: &Screen| {
             s.window.nova.asked.iter().find_map(|up| match up {
@@ -1928,8 +1930,118 @@ fn an_agent_beside_others_or_alone_is_nobody_also_where_all_may() {
         s.until("an answer", |s| answer(s).is_some());
         answer(&s).unwrap()
     };
-    assert_eq!(reads(true), ("2 loaves for you".into(), None));
-    assert_eq!(reads(false), ("Loaves for nobody".into(), None), "and nobody is asked");
+    let (you, nobody) = (("2 loaves for you".to_owned(), None), ("Loaves for nobody".to_owned(), None));
+    assert_eq!(reads("everywhere", true, None), you);
+    assert_eq!(reads("everywhere", false, None), nobody, "and nobody is asked");
+    // Nobody sits at the run of a routine. It has what my setting gives to agents, and never stays never.
+    assert_eq!(reads("everywhere", false, Some(true)), you);
+    assert_eq!(reads("everywhere", false, Some(false)), nobody, "a guest is there");
+    assert_eq!(reads("never", false, Some(true)), nobody);
+    assert_eq!(
+        reads("ask", false, Some(true)),
+        (String::new(), Some("shop.example".into())),
+        "the engine leaves it out"
+    );
+}
+
+/// A routine reads a page of mine, begun by a press, with nobody at its session. Gives what Nova says of it.
+fn a_routine_reads_my_page(s: &mut Screen, setting: &str) -> ThingId {
+    s.asks_first();
+    s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
+    web(&mut s.window.nova).doors.push("shop.example".into());
+    s.window.nova.act(|d| d.set(nova_desk::SIGN_INS, setting));
+    let words = "Every day at 8: tool open {\"what\": \"https://shop.example/home\"}\ntool read {\"what\": \"$opened\"}\n\
+                 say Two loaves are on their way.";
+    assert!(s.window.nova.act(|d| d.add_routine(words)));
+    s.until("the engine has it", |s| s.window.nova.desk.routines().first().is_some_and(|it| it.rev > 0));
+    let id = s.window.nova.desk.routines()[0].id;
+    s.window.nova.act(|d| d.do_routine(nova_model::routines::DoRoutine::AsYou { id, on: true }));
+    s.window.nova.act(|d| d.do_routine(nova_model::routines::DoRoutine::Now { id }));
+    alive(s, 1);
+    let over = |s: &Screen| s.window.nova.desk.routines()[0].runs.first().is_some_and(|it| it.took.is_some());
+    s.until("the run is over", over);
+    let nova = s.window.nova.desk.nova().unwrap();
+    assert!(s.window.nova.desk.questions(nova).is_empty(), "nobody is asked");
+    go(s, nova);
+    s.until("its result", |s| s.says(".answer").contains("Two loaves are on their way."));
+    nova
+}
+
+#[test]
+fn a_routine_reads_my_page_as_me_or_says_that_it_did_not() {
+    let mut s = Screen::new();
+    a_routine_reads_my_page(&mut s, "everywhere");
+    assert!(!s.says(".answer").contains("Left out"), "{}", s.says(".answer"));
+    let mut s = Screen::new();
+    a_routine_reads_my_page(&mut s, "ask");
+    let left = "Left out: your sign-in at shop.example, because agents ask first there.";
+    assert!(s.says(".answer").contains(left), "{}", s.says(".answer"));
+}
+
+/// What a run left out, in the talk with Nova and at its routine: `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_what_a_routine_left_out() {
+    for (look, name) in [("night", "night"), ("ultra", "ultra-dark")] {
+        for wide in [1440.0, 480.0] {
+            let mut s = Screen::new();
+            s.window.ui.set_viewport(wide, 900.0, 2.0);
+            s.window.nova.act(|d| d.set("frame", look));
+            a_routine_reads_my_page(&mut s, "ask");
+            s.run(2_500.0);
+            s.still(&format!("routine-left-out-talk-{name}-{wide}"));
+            crate::control::to(&mut s.window.nova, nova_desk::Where::Routines);
+            s.run(1_500.0);
+            s.still(&format!("routine-left-out-list-{name}-{wide}"));
+        }
+    }
+}
+
+/// What a person sees of a routine that stopped before "Answer", its switch, and the setting that keeps it from their sign-ins:
+/// `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_a_routine_that_did_not_send() {
+    let what = "Read my new orders at shop.example and answer the customers who wait.";
+    let does = "tool open {\"what\": \"https://shop.example/orders\"}\n\
+                tool read {\"what\": \"$opened\"}\n\
+                tool run {\"page\": \"$opened\", \"program\": \"press(\\\"Answer\\\")\"}\n\
+                say Three new orders since yesterday. Two can go out today. For the third a jar of honey is missing, \
+                and the customer waits for your answer.";
+    let mut s = super::look_tests::starts(|data| {
+        std::fs::write(data.join("plays.json"), serde_json::json!({ what: does }).to_string()).unwrap();
+    });
+    s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+    s.window.nova.act(|d| d.set("frame", "night"));
+    s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
+    web(&mut s.window.nova).doors.push("shop.example".into());
+    s.window.nova.act(|d| d.set(nova_desk::SIGN_INS, "everywhere"));
+    assert!(s.window.nova.act(|d| d.add_routine(&format!("Every day at 8: {what}"))));
+    s.until("the engine has it", |s| s.window.nova.desk.routines().first().is_some_and(|it| it.rev > 0));
+    let id = s.window.nova.desk.routines()[0].id;
+    s.window.nova.act(|d| d.do_routine(nova_model::routines::DoRoutine::AsYou { id, on: true }));
+    s.window.nova.act(|d| d.do_routine(nova_model::routines::DoRoutine::Now { id }));
+    alive(&mut s, 1);
+    s.until("over", |s| s.window.nova.desk.routines()[0].runs.first().is_some_and(|it| it.took.is_some()));
+    let nova = s.window.nova.desk.nova().unwrap();
+    go(&mut s, nova);
+    s.until("its result", |s| s.says(".answer").contains("Left out: press \"Answer\" at shop.example."));
+    s.run(2_500.0);
+    s.still("routine-1-message");
+    crate::control::to(&mut s.window.nova, nova_desk::Where::Routines);
+    s.run(1_500.0);
+    s.press(&format!("#itself-{id}"));
+    s.run(1_500.0);
+    let row = s.one(&format!("#as-you-{id}"));
+    s.window.ui.scroll_into_view(row, stencil_ui::ScrollBlock::Center);
+    s.run(300.0);
+    s.still("routine-2-routine");
+    s.press("#settings");
+    s.run(2_500.0);
+    let row = s.one("#sign-ins-everywhere");
+    s.window.ui.scroll_into_view(row, stencil_ui::ScrollBlock::Center);
+    s.run(300.0);
+    s.still("routine-3-setting");
 }
 
 /// The question and the setting: `NOVA_PICTURES=<folder>`.
@@ -3210,6 +3322,7 @@ fn a_page_that_i_gave_away_is_not_read_where_i_went_on() {
             want: PageWant::Look,
             given: given.to_vec(),
             person: true,
+            alone: None,
         };
         s.window.nova.hear(crate::nova::HERE, vec![nova_model::Down::Page(ask)]);
         let answer = |s: &Screen| {
@@ -4367,6 +4480,7 @@ fn whether_one_signs_in_goes_on_as_the_page_said_it() {
             now: None,
             pictures: vec!["AAAA".into()],
             seen: None,
+            left: None,
             sign_in,
             read: vec![],
         };
@@ -4374,6 +4488,26 @@ fn whether_one_signs_in_goes_on_as_the_page_said_it() {
     };
     let all = [Some(true), Some(false), None];
     assert_eq!(all.map(said), all);
+}
+
+/// What a page did not press for a run comes to the engine, which names it in the result.
+#[test]
+fn what_a_page_left_out_goes_on_as_the_page_said_it() {
+    let mut s = Screen::new();
+    let at = page(&mut s);
+    let left = Some(nova_model::Undone { does: "Press".into(), what: "Send".into(), site: "shop.example".into() });
+    let it = nova_pages::Answer {
+        end: nova_pages::End::Left,
+        text: "Stopped".into(),
+        now: None,
+        pictures: vec![],
+        seen: None,
+        left: left.clone(),
+        sign_in: None,
+        read: vec![],
+    };
+    let said = super::hand::said(&s.window.nova, at, it);
+    assert_eq!((said.ok, said.signed, said.left), (false, None, left));
 }
 
 #[test]
@@ -4388,6 +4522,7 @@ fn an_extension_says_what_it_may_do_before_it_is_added_and_goes_with_all_it_had(
             now: None,
             pictures: vec![],
             seen: None,
+            left: None,
             sign_in: None,
             read: vec![],
         };

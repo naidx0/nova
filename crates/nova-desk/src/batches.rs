@@ -292,12 +292,15 @@ impl Desk {
     pub fn stop_batch(&mut self, batch: &Batch) {
         let things = self.in_batch(batch, |_, it| !it.over() && self.ends_alone(it) && !self.stopping(it.id));
         let Some(id) = batch.id.filter(|id| !things.is_empty() && self.stops_here(ThingId(id.0))) else { return };
+        let mut with = vec![];
         for id in &things {
             if self.thing(*id).is_some_and(|it| !it.inside) {
-                self.says_stopping(*id);
+                with.extend(self.says_stopping(*id));
             }
         }
-        self.act(id.0, Act::Batch { batch: id, things, does: DoBatch::Stop, at: None });
+        let saw = |id: &ThingId| if let Act::Halt { task, .. } = self.halt(*id, false) { task } else { 0 };
+        let tasks = things.iter().map(saw).collect();
+        self.act(id.0, Act::Batch { batch: id, things, does: DoBatch::Stop, at: None, tasks, with });
     }
 
     /// Everybody in it, in one press.
@@ -306,14 +309,17 @@ impl Desk {
         let Some(id) = batch.id.filter(|_| !things.is_empty()) else { return };
         self.out_of_sight(&things, &[], &things);
         let at = Some(self.settles_at());
-        self.act(id.0, Act::Batch { batch: id, things, does: DoBatch::PutAway, at });
+        self.act(id.0, Act::Batch { batch: id, things, does: DoBatch::PutAway, at, tasks: vec![], with: vec![] });
     }
 
     /// Those of it that such a press took, and not one that was away before.
     pub fn bring_batch_back(&mut self, batch: &Batch) {
         let things = self.in_batch(batch, |put, it| put.took.contains(&it.id) || put.waits.contains(&it.id));
         let Some(id) = batch.id.filter(|_| !things.is_empty()) else { return };
-        self.act(id.0, Act::Batch { batch: id, things, does: DoBatch::BringBack, at: None });
+        self.act(
+            id.0,
+            Act::Batch { batch: id, things, does: DoBatch::BringBack, at: None, tasks: vec![], with: vec![] },
+        );
     }
 
     /// Whether the helpers of a session are shown as a board, on whichever computer the person said so last.

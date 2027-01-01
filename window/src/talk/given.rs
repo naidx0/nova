@@ -110,18 +110,18 @@ pub fn coming(nova: &Nova, thing: ThingId) -> usize {
     nova.desk.gives(thing).count() + nova.see::<Looks>().0.get(&thing).copied().unwrap_or(0)
 }
 
-/// The other computer that this talk is on, and whether it is there now.
-fn far(nova: &Nova, thing: ThingId) -> Option<(String, bool)> {
+/// Whether the other computer that this talk is on is there now, and what to say when it is not.
+fn far(nova: &Nova, thing: ThingId) -> Option<Result<(), String>> {
     let it = nova.desk.computer_for(thing).filter(|_| nova.desk.is_far(thing))?;
-    Some((it.name.to_owned(), it.reach != Reach::Away))
+    Some(if it.reach == Reach::Away { Err(format!("{} {}", it.name, it.is_gone())) } else { Ok(()) })
 }
 
 /// An agent on another computer would look for them there, so there they go first. While that one is away they stand at the
 /// box, and the message stays there with them.
 fn lands(nova: &mut Nova, thing: ThingId, all: Vec<PathBuf>) {
     match far(nova, thing) {
-        Some((_, true)) => return all.into_iter().for_each(|path| goes(nova, thing, path)),
-        Some((name, false)) => nova.tell(format!("{name} is away")),
+        Some(Ok(())) => return all.into_iter().for_each(|path| goes(nova, thing, path)),
+        Some(Err(says)) => nova.tell(says),
         None => {}
     }
     stands(nova, thing, all);
@@ -189,10 +189,10 @@ pub fn are_there(nova: &mut Nova, thing: ThingId, how: Option<How>) -> bool {
         return true;
     }
     // They cannot go there now, so they stay at the box, with the words.
-    if let Some((name, false)) = far(nova, thing)
+    if let Some(Err(says)) = far(nova, thing)
         && !lost.is_empty()
     {
-        nova.tell(format!("{name} is away"));
+        nova.tell(says);
         return false;
     }
     let stay: Vec<_> = files.iter().filter(|it| astray(it).is_none()).cloned().collect();

@@ -1398,6 +1398,42 @@ fn a_tab_says_its_whole_name_where_that_fits_and_else_the_short_one() {
     assert!(ends.into_iter().all(|it| s.window.ui.max_scroll(it).x < 1.0), "none of them is cut");
 }
 
+/// A press on a tab takes no word from its name: the cross lies over the end of that (#747). In a crowded row the one in front is
+/// wider than the others, and may say more.
+#[test]
+fn a_press_on_a_tab_makes_its_name_no_shorter() {
+    let mut s = Screen::new();
+    many(&mut s, 5);
+    let all: Vec<_> = s.window.nova.desk.tabs().iter().filter_map(|it| it.main.thing()).collect();
+    let names = [
+        "The checkout is slow",
+        "Refund the double charge",
+        "Put in the spring prices",
+        "Clean up the order form",
+        "Make the photos small",
+    ];
+    all.iter().zip(names).for_each(|(it, name)| s.window.nova.act(|d| d.rename(*it, name)));
+    s.over_nothing();
+    let mut same = 0;
+    for wide in [1440.0, 1340.0, 1240.0, 1100.0, 1000.0, 900.0] {
+        sized(&mut s, wide, 700.0);
+        s.window.nova.act(|d| d.go(View::Thing(all[4])));
+        s.run(300.0);
+        for (at, it) in all.iter().enumerate() {
+            let was = s.each(".tab .fades").swap_remove(at);
+            s.window.nova.act(|d| d.go(View::Thing(*it)));
+            s.run(300.0);
+            let is = s.says(".tab.on .fades");
+            assert!(is.chars().count() >= was.chars().count(), "at {wide} a press made {was:?} into {is:?}");
+            same += usize::from(is == was);
+            let tab = s.one(".tab.on");
+            let (cross, tab) = (s.rect(s.part(tab, ".cross")), s.rect(tab));
+            assert!(cross[0] + cross[2] <= tab[0] + tab[2], "the cross is in it at {wide}");
+        }
+    }
+    assert!(same > 5, "with room each keeps the name it had: {same}");
+}
+
 /// The cross has room only while one sees it.
 #[test]
 fn a_name_goes_to_the_end_of_its_tab_until_its_cross_comes() {
@@ -1861,10 +1897,10 @@ fn a_menu_that_is_longer_than_its_place_ends_softly() {
     let menu = s.one(".all-open");
     let [x, y, w, h] = s.rect(menu);
     assert!(s.window.ui.scroll_size(menu).h > h, "there is more to scroll to");
-    // How far the lightest dot of a row is from the darkest one, where its sign and its name begin.
+    // How far the lightest dot of a name is from the darkest one. Names have one color, and signs have many.
     let strong = |s: &mut Screen, y: f32, high: f32| {
         let all: Vec<_> =
-            crate::tests::dots(&s.image(), [x + 16.0, y, w / 2.0, high]).iter().map(|it| it.0[0]).collect();
+            crate::tests::dots(&s.image(), [x + 40.0, y, w / 2.0 - 24.0, high]).iter().map(|it| it.0[0]).collect();
         all.iter().max().unwrap() - all.iter().min().unwrap()
     };
     let (row, end) = (strong(&mut s, y + 100.0, 32.0), strong(&mut s, y + h - 10.0, 9.0));
@@ -1874,6 +1910,21 @@ fn a_menu_that_is_longer_than_its_place_ends_softly() {
     let last = *s.all(".all-open .all-go").last().unwrap();
     let [_, top, _, high] = s.rect(last);
     assert!(top + high <= y + h && strong(&mut s, top, high) > row - 30, "the last one is there, whole");
+}
+
+/// The ring of one at work is smaller than the other signs. In the list of all tabs its name began further left than theirs (#747).
+#[test]
+fn in_the_list_of_all_tabs_every_name_begins_at_one_place() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(900.0, 660.0, 1.0);
+    standing(&mut s, 12);
+    s.press("#more-tabs");
+    s.run(400.0);
+    let mut at: Vec<_> =
+        s.all(".all-open .all-go > .fades").into_iter().map(|it| s.rect(it)[0].round() as i32).collect();
+    assert!(at.len() > 8 && !s.all(".all-open .all-go > .glyph").is_empty(), "one of them works: {at:?}");
+    at.dedup();
+    assert_eq!(at.len(), 1, "{at:?}");
 }
 
 /// `NOVA_PICTURES=<folder>`, run with `--ignored`.

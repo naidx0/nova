@@ -205,6 +205,7 @@ pub fn list(nova: &mut Nova, at: Under) {
         item(Icon::MessageSquare, "New session", |n| leads(n, |d| _ = d.new_tab(Strip::Agent))),
         item(Icon::Layout, words::NEW_GROUP, |n| begin(n, None)),
         item(Icon::Folder, "Open a folder", |n| add_folder(n, n.desk.group_here())),
+        item(Icon::ArrowDown, super::bring::NAME, super::bring::open),
     ];
     // Who presses in the empty room of the list mostly wants to put something there.
     if room {

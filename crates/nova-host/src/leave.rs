@@ -116,6 +116,8 @@ impl Host {
             return Stays::Until { threads: 1, terminals: 0 };
         }
         core.leaves = true;
+        // What is cut off with it stays so.
+        crate::there::wanted(&self.folder);
         self.newest.leaves();
         for window in core.windows.values() {
             let hears = words != CHANGES || window.guest.is_none() && window.device.is_none();

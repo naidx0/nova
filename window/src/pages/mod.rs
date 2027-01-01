@@ -104,7 +104,7 @@ use crate::setup;
 use crate::talk::sees;
 
 pub use behind::{key_of, large, lines, rests, shows};
-pub use brings::{Came, brings, came, ends, imported, marked, marks, misses_one};
+pub use brings::{Came, IMPORTED, brings, came, ends, has_imported, imported, marked, marks, misses_one};
 pub use does::{opens as says_why, was_slow};
 pub use fills::here as fills_here;
 pub use fresh::{End, HINT, all, fits, icon, leads, look, mark, needs_me, offer, site, takes};
@@ -690,6 +690,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         }
         let by = signed::agent_of(nova, thing).filter(|_| profile != Profile::Mine);
         let by = by.map(|by| (by, nova.desk.thing(thing).is_some_and(|it| it.person)));
+        let run = nova.desk.thing(thing).is_some_and(|it| nova.desk.by_itself(it));
         let there_at = files::far::at(nova, thing, &address);
         let web = web(nova);
         let known = there_at.unwrap_or_else(|| address.clone());
@@ -710,6 +711,9 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
                 (None, None) => pages.open(profile, &at),
             };
             page.id = Some(id);
+            if run {
+                pages.only_reads(id);
+            }
             if let Some(zoom) = page.mine.then(|| web.zooms.of(&page.address)).filter(|it| *it != 1.0) {
                 pages.zoom(id, zoom);
             }

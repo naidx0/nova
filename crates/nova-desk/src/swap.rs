@@ -112,6 +112,7 @@ impl Desk {
         if let Some(pick) = self
             .pick_of(thing)
             .filter(|_| self.thing(thing).is_some_and(|it| it.limit.is_some()) || self.no_plan_at(thing).is_some())
+            && self.starts_here(thing)
         {
             self.act(thing.0, Act::Switch { thing, pick });
             self.show(Show::Box(thing));

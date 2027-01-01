@@ -13,10 +13,12 @@ pub const WINDOW: &str = "window";
 pub const NOVA: &str = "nova";
 pub const ROOM: &str = "room";
 pub const ALONE: &str = "alone";
+/// The same, where the person lets it read pages as them. One is this or `ALONE`.
+pub const AS_YOU: &str = "as-you";
 pub const READS: &str = "reads";
 pub const PROGRAM: &str = "program";
 /// What the host refuses to each of them whatever they say, so they do not hear of it. See `Host::used`.
-pub const NOT_FOR: [(&str, &[&str]); 4] = [
+pub const NOT_FOR: [(&str, &[&str]); 5] = [
     (
         ROOM,
         &[
@@ -35,6 +37,7 @@ pub const NOT_FOR: [(&str, &[&str]); 4] = [
         ],
     ),
     (ALONE, &["run", "draw", "borrow", "app", "open", "remember", "settings"]),
+    (AS_YOU, &["draw", "borrow", "app", "remember", "settings"]),
     (READS, &["run", "draw", "borrow"]),
     (PROGRAM, &["inbox", "find_tool", "use_tool"]),
 ];
@@ -50,6 +53,13 @@ pub struct Does {
     pub about: &'static str,
     /// Who does not get this tool is not offered it.
     pub tool: &'static str,
+}
+
+impl Does {
+    /// One tool opens pages and commands, and with nobody there it opens only pages.
+    pub fn is_for(&self, who: &[&str]) -> bool {
+        !refused(who, self.tool) && !(self.key == "terminal" && who.contains(&AS_YOU))
+    }
 }
 
 const fn it(key: &'static str, name: &'static str, about: &'static str, tool: &'static str) -> Does {

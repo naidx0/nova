@@ -7,7 +7,7 @@ use crate::{
     Absent, Desk, HERE, Reach, SWARM, Shape, Show, Sign,
     chat::Chat,
     has_items,
-    held::put_away,
+    held::{is_awake, put_away},
     places::{Strip, Tab, TabId, View},
     short, words,
 };
@@ -186,7 +186,7 @@ impl Entry<'_> {
             Sign::Limit => self.limit.as_deref().unwrap_or_default(),
             Sign::Waits => &self.waits,
             Sign::NeedsYou | Sign::Stopped => words::sign(sign),
-            Sign::None | Sign::Seen if self.seen.is_some() => words::AWAY,
+            Sign::None | Sign::Seen if self.seen.is_some() => self.absent.as_ref().map_or(words::AWAY, Absent::word),
             Sign::None | Sign::Seen => {
                 if self.halted {
                     nova_model::STOPPED
@@ -215,6 +215,13 @@ pub struct Look<'a> {
     pub name: &'a str,
     pub sign: Sign,
     pub kind: Option<&'a Kind>,
+}
+
+impl Computer<'_> {
+    /// Behind its name, when nothing comes from there.
+    pub fn is_gone(&self) -> &'static str {
+        words::is_gone(self.words == words::SILENT)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -316,7 +323,11 @@ impl Desk {
 
     /// Why nothing comes from there.
     pub(crate) fn who_is_away(&self, h: usize) -> &'static str {
-        if self.hosts[h].road.as_deref() == Some(HERE) { words::ENGINE_AWAY } else { words::COMPUTER_AWAY }
+        match &self.hosts[h] {
+            it if it.road.as_deref() == Some(HERE) => words::ENGINE_AWAY,
+            it if it.trouble == words::SILENT => words::COMPUTER_SILENT,
+            _ => words::COMPUTER_AWAY,
+        }
     }
 
     /// The same of the one that this is on.
@@ -569,6 +580,12 @@ impl Desk {
         self.away(h) || it.on.as_ref().is_some_and(|on| on.away.is_some())
     }
 
+    /// How it stands, without all that `entry` says besides.
+    pub fn sign_of(&self, id: ThingId) -> Option<Sign> {
+        let (thing, h) = (self.thing(id)?, self.rows.get(&id.0)?.h);
+        Some(self.sign(thing, self.nobody_hears(thing, h)))
+    }
+
     /// The other computer on which it works, when what stands here is a copy.
     pub(crate) fn works_on<'a>(&'a self, it: &'a Thing) -> Option<FarOn<'a>> {
         let on = it.on.as_deref()?;
@@ -589,10 +606,11 @@ impl Desk {
     pub fn entry(&self, id: ThingId) -> Option<Entry<'_>> {
         let (thing, h) = (self.thing(id)?, self.rows.get(&id.0)?.h);
         let away = self.nobody_hears(thing, h);
-        let line = if away && self.slips.get(&id.0).is_some_and(|s| s.waits_to_go()) {
+        let absent = self.absent_from(id);
+        let line = if away && self.waits_to_go(id) {
             words::waits_for(self.hosts[h].called())
         } else if away && matches!(thing.mark, Mark::Working { .. }) {
-            words::AWAY.into()
+            absent.as_ref().map_or(words::AWAY, Absent::word).into()
         } else if self.shows_draft(thing) {
             words::DRAFT.into()
         } else if self.stopping(id) {
@@ -635,7 +653,7 @@ impl Desk {
             sign,
             touched: thing.touched,
             away,
-            absent: self.absent_from(id),
+            absent,
             seen: (away && matches!(thing.mark, Mark::Working { .. })).then_some(seen),
             project,
             computer,
@@ -800,6 +818,7 @@ impl Desk {
             .chain(self.tidies_next())
             .chain(self.edits_due())
             .chain(self.stops_due())
+            .chain(self.missed_due())
             .chain(self.escape_due())
             .chain(self.goes_in_due())
             .chain(self.lets_go_next())
@@ -809,6 +828,7 @@ impl Desk {
             .chain(self.chats.iter().filter_map(Chat::next_hour))
             .chain(self.list.changing)
             .chain(self.rooms_due())
+            .chain(self.comes_until())
             .min()
     }
 
@@ -831,6 +851,22 @@ impl Desk {
     /// Everybody whose helpers are at work.
     pub(crate) fn has_helpers(&self) -> impl Iterator<Item = ThingId> {
         self.list.helpers.keys().copied()
+    }
+
+    /// The same one by one, for their signs: who needs the person, who failed, and who works, each as they were sent.
+    pub fn crew(&self, thing: ThingId) -> Vec<(ThingId, Fares)> {
+        if self.helpers(thing) == 0 && !self.list.trouble.contains_key(&thing) {
+            return vec![];
+        }
+        let fares = |it: &Thing| match self.troubles(it, thing) {
+            Some(0) => Some(Fares::Needs),
+            Some(_) => Some(Fares::Stopped { failed: true }),
+            None => (is_awake(it) && goes_on(it, self.now)).then_some(Fares::Works),
+        };
+        let its = self.rows.kin(thing).filter(|it| it.from == Some(thing) && it.is_thread());
+        let mut all: Vec<_> = its.filter_map(|it| Some((fares(it)?, it.made, it.id))).collect();
+        all.sort_unstable();
+        all.into_iter().map(|(fares, _, id)| (id, fares)).collect()
     }
 
     /// Who helps it, in one word for its line in the list: who needs the person, else who failed, else how many work.
@@ -885,13 +921,17 @@ impl Desk {
 
     /// The pointer came over the list or left it, or a menu of one of its rows opened or closed.
     pub fn hold(&mut self, hold: bool) {
+        let before = self.stands_still();
         self.list.hold = hold;
+        self.keeps_places(before);
         self.stale = true;
     }
 
     /// Something is in the hand of the person now, or not any more. The pointer over the list counts for itself.
     pub fn in_hand(&mut self, held: bool) {
+        let before = self.stands_still();
         self.list.hand = held;
+        self.keeps_places(before);
         self.stale = true;
     }
 
@@ -907,6 +947,7 @@ impl Desk {
         let troubled = std::mem::replace(&mut self.list.trouble, trouble);
         for it in self.rows.awake() {
             if let Some(from) = it.from
+                && it.is_thread()
                 && goes_on(it, self.now)
             {
                 *self.list.helpers.entry(from).or_default() += 1;
@@ -957,19 +998,31 @@ impl Desk {
         }
     }
 
-    /// One that failed counts until the person decided about it or began something new there.
+    /// Who needs the person is 0, who failed is 1. One that failed counts until the person decided about it or began something
+    /// new there.
+    fn troubles(&self, it: &Thing, from: ThingId) -> Option<usize> {
+        // What else a session began, a page or a terminal, is nobody who helps.
+        if !it.is_thread() || self.is_nova(it.id) || self.is_nova(from) {
+            return None;
+        }
+        let new = || {
+            let began = || self.thing(from).and_then(|it| it.times.last.last()).map(|it| it.from);
+            it.made >= self.chat(from).and_then(Chat::wished).or_else(began).unwrap_or(Ms::MAX)
+        };
+        match it.fares(Ms::MIN) {
+            Fares::Needs if it.mark == Mark::Asks => Some(0),
+            Fares::Stopped { failed: true } if it.undecided() && new() => Some(1),
+            _ => None,
+        }
+    }
+
     fn trouble(&self) -> HashMap<ThingId, [u32; 2]> {
         let mut all: HashMap<ThingId, [u32; 2]> = HashMap::new();
-        for it in self.rows.troubled().filter(|it| !self.is_nova(it.id)) {
-            let Some(from) = it.from.filter(|from| !self.is_nova(*from)) else { continue };
-            let new = || {
-                let began = || self.thing(from).and_then(|it| it.times.last.last()).map(|it| it.from);
-                it.made >= self.chat(from).and_then(Chat::wished).or_else(began).unwrap_or(Ms::MAX)
-            };
-            match it.fares(Ms::MIN) {
-                Fares::Needs if it.mark == Mark::Asks => all.entry(from).or_default()[0] += 1,
-                Fares::Stopped { failed: true } if it.undecided() && new() => all.entry(from).or_default()[1] += 1,
-                _ => {}
+        for it in self.rows.troubled() {
+            if let Some(from) = it.from
+                && let Some(is) = self.troubles(it, from)
+            {
+                all.entry(from).or_default()[is] += 1;
             }
         }
         all

@@ -93,6 +93,10 @@ pub struct Thing {
     /// While its mark is `Stopped`: the limit of its plan did that, and it is no fault.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<AtLimit>,
+    /// Which piece of work it is at, or was at last: it goes up when new work begins, and stays while the same work goes on
+    /// by itself. The store counts, see `Write::put_thing`. 0: nobody counts, as in an engine from before 0.0.12.
+    #[serde(default, skip_serializing_if = "nothing")]
+    pub task: u32,
     pub settled: bool,
     /// When the person put it away. Only of one that is settled, and an engine from before 0.0.10 does not say it: see `put_away`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -216,6 +220,10 @@ pub struct Thing {
     /// When the person last said something to its agent themselves. No helper, routine or goal is that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spoke: Option<Ms>,
+    /// Its last moment with the person: they wrote there, or it or somebody who helps it asked them something. Nothing else
+    /// moves it in the list (decided 131). The store keeps it, whoever writes the row, and an older engine does not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moment: Option<Ms>,
     /// Last report from the running program, including between turns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<Background>,
@@ -523,6 +531,11 @@ impl Thing {
         }
     }
 
+    /// Where it stands in a list, the newest on top: the same in every window and on the phone.
+    pub fn stands_at(&self) -> (Ms, Ms, ThingId) {
+        (self.moment.or(self.spoke).unwrap_or(self.made), self.made, self.id)
+    }
+
     /// A new one, in which nothing has happened yet.
     pub fn new(id: ThingId, workspace: WorkspaceId, kind: Kind, name: String, made: Ms) -> Self {
         Self {
@@ -535,6 +548,7 @@ impl Thing {
             line: String::new(),
             mark: Mark::Idle,
             limit: None,
+            task: 0,
             settled: false,
             settled_at: None,
             made,
@@ -574,6 +588,7 @@ impl Thing {
             at_it: None,
             ran: vec![],
             spoke: None,
+            moment: None,
             background: None,
             commands: vec![],
             allowed: false,
@@ -761,6 +776,22 @@ impl Thing {
     /// Its next message waits until its plan is open again. It goes by itself then, which can take days, and nothing runs.
     pub fn waits_for_plan(&self) -> bool {
         self.waits && self.limit.is_some() && matches!(self.mark, Mark::Working { .. })
+    }
+
+    /// New work begins here. The first number is any of four digits: a guest does not learn from it how much was done before
+    /// they came, and it goes along with each change of the row.
+    pub fn next_task(&mut self) {
+        let next = || 1_000 + (ThingId::new().0.as_u128() % 9_000) as u32;
+        self.task = self.task.checked_add(1).filter(|it| *it > 1).unwrap_or_else(next);
+    }
+
+    /// The press on Stop, or on "End now", for the work that this row shows.
+    pub fn halt(&self, now: bool) -> crate::Act {
+        match (self.id, self.task) {
+            (thing, 0) if now => crate::Act::End { thing },
+            (thing, 0) => crate::Act::Stop { thing },
+            (thing, task) => crate::Act::Halt { thing, task, now, with: vec![] },
+        }
     }
 
     /// It works, or cannot go on without the person.

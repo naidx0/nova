@@ -75,7 +75,7 @@ const PLACES: &[(Where, &str, &str)] = &[
     (Where::Routines, "Routines", "schedule scheduled automations automation cron repeat every daily weekly reminder"),
     (Where::Keys, "Keys", "shortcuts keyboard hotkeys keybindings"),
     #[cfg(target_os = "macos")]
-    (Where::Mac, "This Mac", "permissions privacy screen recording accessibility microphone"),
+    (Where::Mac, "Computers", "this mac permissions privacy screen recording accessibility microphone"),
 ];
 
 /// Without those that say nothing, unless there are no others.
@@ -121,21 +121,23 @@ fn also(setting: &str) -> &'static str {
         "lines" => "compact density rows sidebar",
         "slim" => "sidebar narrow collapse",
         "number" => "badge dock notifications count unread",
-        "names" => "title rename",
+        "names" => "names title rename",
         "agents-pages" => "browser headless",
         "agents-open" => "browser drawings files side pane automatically",
         "agents-use" => "browser chrome playwright web",
         "bookmarks-bar" => "bookmarks favorites favourites bar",
-        "sign-ins" => "login logins password passwords account signed websites sites browser cookies",
+        "sign-ins" => "login logins password passwords account signed sign ins websites sites browser cookies",
+        "brings" => "login logins password passwords sign ins cookies chrome edge",
         "visits" => "visited visits pages websites sites browser",
         "search-with" => "google duckduckgo bing engine default",
         "begins-with" => "default agent model models startup claude codex antigravity grok omp devin",
         "agents-may" => "permissions permission approve allow rights ask asking bypass auto mode",
         "renews" => "update updates upgrade",
         "calls" | "calls-for-all" => "notifications notify alerts sounds mute silent quiet disturb banner",
-        "help-words" => "autocomplete completion suggestions",
-        "help-slips" => "spelling autocorrect typos correct",
-        "help-next" => "suggestions suggest predict prompt",
+        "help-words" => "while you write autocomplete completion suggestions",
+        "help-slips" => "while you write spelling autocorrect typos correct",
+        "help-next" => "while you write suggestions suggest predict prompt",
+        "help-learns" => "while learned so far forget habits",
         _ => "",
     }
 }

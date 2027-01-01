@@ -44,7 +44,7 @@ fn launch(page: &Arc<Shared>, run: u64, want: Want) {
         b.pictures.clear();
         b.did = Default::default();
     });
-    assert!(start(page.clone(), run, Ask { by: Uuid::nil(), want, limit: LIMIT }, false));
+    assert!(start(page.clone(), run, Ask { by: Uuid::nil(), want, limit: LIMIT, alone: None }, false));
 }
 
 fn replace(page: &Arc<Shared>) {

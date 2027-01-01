@@ -729,6 +729,8 @@ impl Top {
                     (true, false) => CLOSE,
                     (false, here) => AROUND + if here { CROSS } else { 0.0 },
                 };
+            // A press on it takes no word away. The cross lies over the end of what it said behind the others.
+            let room = if tab.here { room.max(behind) } else { room };
             let fits = |it: &&str| self.names.get(*it).is_none_or(|wide| *wide <= room);
             if self.signs && !tab.here {
                 return String::new();
@@ -961,6 +963,9 @@ fn draw(
 ) -> NodeId {
     let id = tab.id;
     let state = stands(nova, tab);
+    // One that helps keeps its own sign, whatever it does.
+    let own = helps(nova, tab.main).is_some();
+    let ring = !own && matches!(state, Sign::Works(_));
     // As in the list: what works and what one has not read is bright.
     let bright = matches!(state, Sign::NeedsYou | Sign::New | Sign::Stopped | Sign::Works(_));
     let session = tab.main.thing().filter(|it| nova.desk.thing(*it).is_some());
@@ -968,7 +973,7 @@ fn draw(
     let its_sound = plays(nova, tab);
     let live = tab.main.thing().filter(|it| pages::listens(nova, Some(*it)));
     let (called, main) = (tab.look.name.to_string(), tab.main);
-    ui!(retain doc, at =>
+    let node = ui!(retain doc, at =>
         <div id={format!("tab-{id}")} class="tab" class:on={tab.here} class:bright={bright} class:sounds={its_sound.is_some()} class:lives={live.is_some()} class:tight={wide < TIGHT} class:tiny={wide < TINY} role="tab" tabindex="-1" aria-selected={tab.here.to_string()} aria-posinset={at_place.to_string()} aria-setsize={of.to_string()}
             title={told(nova, tab)} aria-label={marks::heard(nova, tab.main.thing(), tab.look.name, state)}
             on:pointerdown={move |doc: &mut Document, ev: &mut Event| match ev.button {
@@ -1012,7 +1017,10 @@ fn draw(
                     _ => {}
                 }
             }}>
-            <span class="sign">{|doc: &mut Document, at| picture(doc, at, nova, tab)}</span>
+            <span class="sign">
+                if ring { <span class="ring-in" exit={signs::GIVES}>{|doc: &mut Document, at| signs::ring(doc, at, false)}</span> }
+                else { {|doc: &mut Document, at| picture(doc, at, nova, tab)} }
+            </span>
             if let Some(it) = naming { {|doc: &mut Document, at| change::field(doc, at, Named::Session(it), tab.look.name)} }
             else { <span class="grows fades" class:from-right={marks::from_right(&says)}>{says}</span> }
             if let Some(it) = live { {|doc: &mut Document, at| pages::live(doc, at, nova, Some(it))} }
@@ -1020,7 +1028,9 @@ fn draw(
             <button class="cross" tabindex="-1" aria-label={format!("Close the tab {}", tab.look.name)}
                 on:click={press(move |n| closes(n, id))}><i:x/></button>
         </div>
-    )
+    );
+    signs::turns(doc, node, if own { "read" } else { marks::looks(state).0 });
+    node
 }
 
 /// A page that is heard, or was silenced: which one, its name, and whether it is silent.

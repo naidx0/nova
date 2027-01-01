@@ -1015,6 +1015,50 @@ fn over_the_box_the_light_goes_over_the_words_of_who_works() {
     assert!(s.all(".crew-glass .step-lit").is_empty());
 }
 
+/// Decided 118: over the box stands nothing of what is over. One that is done goes from there, but not from under the pointer,
+/// and who failed stays. One whose changes went into the project has "Undo" there for a minute, and then only in its own talk.
+#[test]
+fn over_the_box_nobody_stands_who_is_done() {
+    use nova_model::{Copied, Copying};
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1600.0, 900.0, 1.0);
+    let (of, who) = job(&mut s, 4, 0);
+    // Who sent them is at work itself, so all of them belong to what goes on.
+    let rev = s.window.nova.desk.thing(of).unwrap().rev + 1_000;
+    turns(&mut s, &[of], rev, |it| it.mark = Mark::Working { work: Work::Think });
+    turns(&mut s, &who, rev + 1, |it| it.made += 1_000);
+    s.watch();
+    s.run(300.0);
+    let lines = |s: &Screen| s.all(".crew-glass .helper").len();
+    assert_eq!(lines(&s), 4);
+    s.over(s.all(".crew-glass .helper")[3]);
+    s.run(100.0);
+    turns(&mut s, &who[..1], rev + 50, done);
+    s.run(400.0);
+    assert_eq!(lines(&s), 4, "nothing goes from under the pointer");
+    s.over_nothing();
+    s.run(400.0);
+    assert_eq!((lines(&s), s.says(".crew-sums").contains("1 of 4")), (3, true), "{}", s.says(".crew-sums"));
+    turns(&mut s, &who[1..2], rev + 51, |it| (it.mark, it.line) = (Mark::Stopped, "No room left on the disk".into()));
+    s.run(400.0);
+    assert_eq!((lines(&s), s.all(".crew-glass .broke").len()), (3, 1), "who failed stays");
+    // Then all are done, also the session itself, and what one of them changed went into the project.
+    let went = crate::nova::now();
+    let taken = |it: &mut Thing| {
+        done(it);
+        it.copy = Some(Copied { is: Copying::Taken, changed: 2, taken: Some(went), ..Copied::default() }.into());
+    };
+    turns(&mut s, &who[..3], rev + 52, done);
+    turns(&mut s, &who[3..], rev + 53, taken);
+    turns(&mut s, &[of], rev + 54, |it| it.mark = Mark::Seen);
+    s.run(1_600.0);
+    assert_eq!((lines(&s), s.each(".crew-glass .helper-acts")), (1, vec!["Undo".to_owned()]));
+    crate::nova::WALL.set(Some(went + 61_000));
+    s.run(61_000.0);
+    assert!(s.all(".crew-glass, .crew-switch").is_empty(), "{}", s.says(".box-above"));
+    crate::nova::WALL.set(None);
+}
+
 /// Whatever one presses leads to the one place where their talks are, with the arrow back. Only with Cmd one gets a tab of its
 /// own, and then it is gone to there.
 #[test]

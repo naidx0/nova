@@ -232,7 +232,7 @@ pub fn deleted(w: &mut Write, thing: ThingId) -> Result<()> {
 /// The person stopped a thread in which nothing runs but its plan.
 pub fn stop(w: &mut Write, thing: ThingId) -> Result<()> {
     let Some(mut it) = w.plan(PlanId::of(thing))?.filter(Plan::at_work) else { return Ok(()) };
-    let _ = it.does(&DoPlan::Stop { thing, step: None });
+    let _ = it.does(&DoPlan::Stop { thing, step: None, seen: None });
     w.put_plan(it)
 }
 
@@ -629,7 +629,8 @@ fn follow(
                     behind.again += 1;
                     behind.item = ItemId::new();
                     w.keep(BEHIND, step.id.0, Some(&behind))?;
-                    orders.extend(acts::generated(w, thing, behind.item, GO_ON, How::Next, |_| true)?);
+                    let goes = |w: &mut Write| acts::generated(w, thing, behind.item, GO_ON, How::Next, |_| true);
+                    orders.extend(acts::by_itself(w, thing, goes)?);
                     State::Works
                 }
                 (Why::Stopped, _) => stopped(BY_YOU),
@@ -735,6 +736,11 @@ fn stops(w: &mut Write, thing: ThingId, item: ItemId, orders: &mut Vec<(ThingId,
         }
     }
     Ok(true)
+}
+
+/// Whether a thread is at a step now.
+pub fn is_step(w: &Write, thing: ThingId) -> Result<bool> {
+    Ok(w.plans()?.iter().any(|it| it.steps.iter().any(|step| step.thing == Some(thing) && step.at_work())))
 }
 
 /// Whether the thread itself could do a step now.
