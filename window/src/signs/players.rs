@@ -98,7 +98,7 @@ impl Players {
     ) -> bool {
         let Some(over) = self.over.get().cloned() else { return out.is_empty() };
         // Where the picture has none of them any more its place is the one that it had.
-        let far = |node| back.get(node).copied().unwrap_or_default();
+        let far = |node: &NodeId| back.get(node).copied().unwrap_or_default();
         let (mut go, mut come): (Vec<_>, Vec<_>) = (
             self.all.extract_if(|node, _| !out.contains_key(node)).map(|(node, it)| (it.1, far(&node))).collect(),
             vec![],
