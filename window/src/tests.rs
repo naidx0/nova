@@ -4332,7 +4332,7 @@ fn a_window_lets_nothing_through_by_itself() {
 fn zz_trial_pages_before_and_now() {
     use std::sync::atomic::Ordering::Relaxed;
     use stencil_ui::gfx::AS_BEFORE;
-    fn colours(doc: &mut Document, ground: nova_desk::Ground, before: bool) {
+    fn colours(doc: &mut stencil_ui::Document, ground: nova_desk::Ground, before: bool) {
         if !cfg!(windows) {
             return;
         }
@@ -4351,7 +4351,7 @@ fn zz_trial_pages_before_and_now() {
         }
     }
     let mut s = Screen::new();
-    s.window.ui.add_style("* { caret-color: transparent !important; }");
+    s.window.ui.add_sheet("trial", "* { caret-color: transparent !important; }");
     let code = "```rust\\nfn pay(order: &Order) -> Result<Paid> {\\n    charge(order)\\n}\\n```\\n\\n";
     let mut said = vec![];
     let mut pair = |s: &mut Screen, ground, what: String| {
@@ -4366,8 +4366,7 @@ fn zz_trial_pages_before_and_now() {
             if let Some(to) = std::env::var_os("NOVA_PICTURES").map(std::path::PathBuf::from) {
                 std::fs::create_dir_all(&to).unwrap();
                 let file = to.join(format!("{what}-{}.png", if before { "before" } else { "now" }));
-                let file = std::io::BufWriter::new(std::fs::File::create(file).unwrap());
-                stencil_image::write_png(file, image.width, image.height, &image.pixels).unwrap();
+                stencil_image::write_png(&file, image.width, image.height, &image.pixels).unwrap();
             }
             let (gpu, renderer) = s.draws.get_or_insert_with(renders);
             renderer.draws_whole(gpu, false);
@@ -4376,8 +4375,16 @@ fn zz_trial_pages_before_and_now() {
             (image, t.draws, t.opaque)
         };
         let (before, now) = (of(s, true), of(s, false));
-        let apart = before.0.pixels.iter().zip(&now.0.pixels);
-        let apart: Vec<u8> = apart.map(|(a, b)| (0..4).map(|n| a.0[n].abs_diff(b.0[n])).max().unwrap()).collect();
+        let (wide, scale) = (now.0.width as usize, s.window.ui.scale);
+        // The face of Nova at the left looks around.
+        let face = |n: usize| {
+            let [x, y] = [n % wide, n / wide].map(|it| it as f32 / scale);
+            (10.0..55.0).contains(&x) && (60.0..110.0).contains(&y)
+        };
+        let apart = before.0.pixels.iter().zip(&now.0.pixels).enumerate();
+        let apart: Vec<u8> = apart
+            .map(|(at, (a, b))| if face(at) { 0 } else { (0..4).map(|n| a.0[n].abs_diff(b.0[n])).max().unwrap() })
+            .collect();
         let most = *apart.iter().max().unwrap();
         let [some, more] = [0, 1].map(|least| apart.iter().filter(|it| **it > least).count());
         let at = apart.iter().position(|it| *it == most).unwrap();
