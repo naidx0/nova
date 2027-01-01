@@ -347,6 +347,8 @@ impl Repo {
         if !take.is_empty() {
             self.known.tree = None;
             self.goes(&take);
+            // Before git reads the first file, so that it is known what it starts for one.
+            self.converts()?;
             self.take(&mut take, &mut locked)?;
             self.keep_raw(&take)?;
         }
@@ -413,7 +415,10 @@ impl Repo {
     fn status(&mut self) -> Result<(Option<String>, Vec<String>, Vec<String>)> {
         let ask = "status --porcelain=v2 --branch --no-ahead-behind -z --untracked-files=all --no-renames --ignore-submodules=dirty";
         let ask = ask.split(' ').chain(self.apart.is_some().then_some("--ignored=matching"));
-        let said = self.mine.say(&ask.collect::<Vec<_>>(), b"", LOOK)?;
+        // It compares no file while Nova's index has none.
+        let empty = !self.own.join(INDEX.as_path()).is_file();
+        let mine = if empty { &self.mine.clone().reads_none() } else { &self.mine };
+        let said = mine.say(&ask.collect::<Vec<_>>(), b"", LOOK)?;
         if !said.status.success() {
             return no(NoCode::Failed, complaint(&said.err));
         }
