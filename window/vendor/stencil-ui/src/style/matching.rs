@@ -89,11 +89,12 @@ pub(super) struct CompiledCompound {
 	/// Required classes.
 	classes: SmallVec<[Atom; 2]>,
 	/// Attribute selectors with interned names.
-	attrs:   SmallVec<[(Atom, AttrSelector); 1]>,
+	// Nova: most have none, and each of some thousand held room for one.
+	attrs:   Box<[(Atom, AttrSelector)]>,
 	/// Precomputed state flags required on the element itself.
 	state:   ElementState,
 	/// Pseudo-classes.
-	pseudo:  SmallVec<[CompiledPseudo; 1]>,
+	pseudo:  Box<[CompiledPseudo]>,
 }
 
 /// A compiled pseudo-class.
@@ -1058,7 +1059,8 @@ struct DescendantEntry {
 	/// differently only when that compound does
 	/// ([`AncestorDeps::has_results`]). `None` for the other features, and
 	/// for a `:has()` in an `of S` filter, which siblings are tested with.
-	test:    Option<CompiledCompound>,
+	// Nova: only a `:has()` has one, and each entry held room for it.
+	test:    Option<Box<CompiledCompound>>,
 }
 
 impl DescendantEntry {
@@ -2063,7 +2065,7 @@ impl AncestorDeps {
 		let test = own.then_some(compound);
 		let same = |e: &DescendantEntry| {
 			e.filter == filter
-				&& e.test.as_ref() == test
+				&& e.test.as_deref() == test
 				&& match (&e.subject, subject) {
 					(Some(a), Some(b)) => Rc::ptr_eq(a, b),
 					(a, b) => a.is_none() && b.is_none(),
@@ -2073,7 +2075,7 @@ impl AncestorDeps {
 			self.descendant_has.push(DescendantEntry {
 				filter,
 				subject: subject.cloned(),
-				test: test.cloned(),
+				test: test.cloned().map(Box::new),
 			});
 		}
 	}
@@ -2095,7 +2097,7 @@ impl AncestorDeps {
 			if !entry.filter.matches(n.tag(), n.classes.as_slice(), &has) {
 				continue;
 			}
-			let Some(test) = &entry.test else {
+			let Some(test) = entry.test.as_deref() else {
 				return 0;
 			};
 			index.hash(&mut hasher);
@@ -2797,7 +2799,7 @@ impl CompiledCompound {
 			Some(name) => Tag::from_name(name).map_or((None, true), |t| (Some(t), false)),
 			None => (None, false),
 		};
-		let pseudo: SmallVec<[CompiledPseudo; 1]> = compound
+		let pseudo: Box<[CompiledPseudo]> = compound
 			.pseudo
 			.iter()
 			.filter_map(CompiledPseudo::new)
@@ -3114,7 +3116,7 @@ impl CompiledCompound {
 		}
 		let mut keys =
 			self.classes.len() + usize::from(self.tag.is_some()) + usize::from(self.id.is_some());
-		match self.attrs.as_slice() {
+		match &*self.attrs {
 			[] => {},
 			[(_, a)]
 				if a.op == css::AttrOp::Exists
@@ -3810,7 +3812,7 @@ impl<'doc> SelectorCompound<MatchCx<'doc>> for CompiledCompound {
 		}) {
 			return false;
 		}
-		match self.attrs.as_slice() {
+		match &*self.attrs {
 			[] => {},
 			[(name, sel)] => {
 				if !matches_attribute(node.attr(*name), sel) {
