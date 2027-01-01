@@ -371,6 +371,9 @@ fn nothing_jumps_when_its_agent_goes_on() {
         assert!(!s.all(OVER).is_empty(), "{size:?}: it stands in the talk");
         // A long one gets lower at its foot as it leaves the talk, and it is its head that one follows with the eye.
         no_jump(&way.iter().map(|it| [it[0], it[1]]).collect::<Vec<_>>(), &format!("{size:?}"));
+        // Its foot goes up by what it got lower in the one picture in which it leaves, and from there on with it.
+        let leaves = way.iter().position(|it| it[2] != was[2]).unwrap_or(0);
+        no_jump(&way[leaves..].iter().map(|it| [it[2]]).collect::<Vec<_>>(), &format!("{size:?}, its foot"));
         assert!(way.windows(2).all(|it| it[1][0] <= it[0][0] + 0.6), "{size:?}: the words come down: {way:?}");
         let end = way.last().unwrap();
         assert!(
