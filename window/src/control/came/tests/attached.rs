@@ -2,7 +2,10 @@
 //! program and the real engine.
 
 use super::*;
+use nova_desk::{Need, through::At as Asked};
 use nova_mcp::pretend_post::PostOffice;
+
+use super::super::table::{self, Is};
 
 const PLANS: &str = "From: Ada Byron <ada@example.com>\nTo: me@example.com\nSubject: Which of the two plans?\n\
 Message-ID: <plans@example.com>\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=\"x\"\n\n--x\n\
@@ -94,13 +97,14 @@ fn a_question_without_a_file_has_no_room_for_one() {
          Message-ID: <plans@example.com>\n\nWhich of the two do you want?\n",
     );
     // In the list it is a letter as soon as all of the mailbox was read. Who comes by its card reads the question itself.
+    // It waits for nobody by the rules of Nova, so the way by who waits would open the letter.
     let card = |s: &Screen| {
-        let all = s.window.nova.desk.came();
-        all.talks().find(|it| it.title.contains("Which of the two")).and_then(|it| it.card)
+        let d = &s.window.nova.desk;
+        d.came().talks().find(|it| it.title.contains("Which of the two"))?.card
     };
     s.until("its talk has its card", |s| card(s).is_some());
-    let asks = nova_desk::through::At::Need(nova_desk::Need::Decision(card(&s).unwrap()));
-    crate::control::table::shows_beside(&mut s.window.nova, crate::control::table::Is::Asks(asks));
+    let need = Need::Decision(card(&s).unwrap());
+    table::shows_beside(&mut s.window.nova, Is::Asks(Asked::Need(need)));
     s.until("it is read as a question", |s| !s.all(".mail-open .need-more").is_empty());
     s.run(600.0);
     let more = s.all(".mail-open .need-more").pop().unwrap();

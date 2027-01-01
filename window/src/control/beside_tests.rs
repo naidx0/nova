@@ -1677,3 +1677,38 @@ fn a_row_of_an_agent_opens_its_letter_at_the_side_of_its_session() {
     super::came::leads(&mut s.window.nova, Some(id.on), Some(Lead::Letter(id.n, "Plums".into())));
     s.until("the letter in the whole Inbox", |s| s.says(".inbox:not(.small) .mail-head") == "Plums");
 }
+
+/// Connections can stand in the other half of a tab. What was cleared beside the session goes at its time there too: the page
+/// looks at the letters for its own rows, and that look is later.
+#[test]
+fn with_connections_in_the_other_half_the_way_back_goes_at_its_time() {
+    let (mut s, of) = session();
+    sized(&mut s, 2000.0);
+    super::open(&mut s.window.nova, super::List::Connected);
+    s.run(400.0);
+    s.window.nova.act(|d| d.go(View::Thing(of)));
+    s.run(300.0);
+    s.key(Key::Char('d'), Modifiers { primary: true, ..Modifiers::default() });
+    s.run(600.0);
+    let half = s.all(".pane.on .open-here .goes");
+    let it = half.into_iter().find(|it| s.window.ui.text_content(*it).contains("Connections")).unwrap();
+    s.press_with(it, PointerButton::Primary);
+    s.run(600.0);
+    s.window.nova.act(|d| d.go(View::Thing(of)));
+    asks(&mut s);
+    let all: Vec<_> = s.window.nova.desk.tab().unwrap().panes().iter().map(|it| it.view).collect();
+    assert!(all.contains(&View::Connections) && super::beside::session(&s.window.nova) == Some(of), "{all:?}");
+    plain(&mut s, Key::Char('e'));
+    s.until("the way back", |s| s.window.nova.desk.came().just.is_some());
+    let until = s.window.nova.desk.came().just.as_ref().unwrap().until;
+    s.until("the next look at the letters is later", |s| {
+        s.window.nova.desk.came_due().is_some_and(|at| at > until + 500)
+    });
+    let wakes = super::turn(&mut s.window.nova).unwrap();
+    let left = (until - crate::nova::now()) as f64 / 1000.0;
+    assert!(
+        wakes <= s.window.nova.clock + left + 0.1,
+        "it wakes in {} s, and the line has {left} s",
+        wakes - s.window.nova.clock
+    );
+}
