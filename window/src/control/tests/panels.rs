@@ -148,7 +148,7 @@ fn a_panel_is_taken_and_put_somewhere_else() {
     assert_eq!(s.rect(place(&s, &last)), was);
     assert!(s.all("#panel-back").is_empty(), "it was no press");
     s.until("the engine has it", |s| s.window.nova.desk.sorted().is_some_and(|it| it.by == SortedBy::Hand));
-    assert_eq!(s.says("#panels-by"), "Your order");
+    assert_eq!(s.says("#panels-by"), "Custom order");
     // Away and back it stands as it was put.
     let order = s.each(NAMES);
     super::super::itself::inbox(&mut s.window.nova, Only::Library);
@@ -196,7 +196,7 @@ fn what_waits_cannot_be_put_elsewhere_and_nothing_goes_over_it() {
     s.until("all", |s| s.each(NAMES).len() == 4);
     s.run(400.0);
     let order = s.each(NAMES);
-    assert_eq!(order[0], "Waiting for your yes");
+    assert_eq!(order[0], "Waiting for your approval");
     let (waits, last) = (middle(&mut s, &order[0]), middle(&mut s, &order[3]));
     s.carries(waits, last);
     lets_go(&mut s, last);
@@ -218,7 +218,7 @@ fn a_small_button_sorts_them_and_my_own_order_is_kept_beside_it() {
     four(&mut s);
     let ([_, y, _, h], [_, by, ..]) = (s.rect(s.one(".knows-panels")), s.rect(s.one("#panels-by")));
     assert!((y + h..y + h + 30.0).contains(&by), "under the panels");
-    assert_eq!(s.says("#panels-by"), "Used most");
+    assert_eq!(s.says("#panels-by"), "Most used");
     let menu = |s: &mut Screen| {
         s.press("#panels-by");
         s.run(200.0);
@@ -230,14 +230,14 @@ fn a_small_button_sorts_them_and_my_own_order_is_kept_beside_it() {
         s.run(200.0);
     };
     let mine = ["Bakery", "You", "Harbour", "Tea"];
-    assert_eq!(menu(&mut s), ["Used most", "Newest", "Name"]);
+    assert_eq!(menu(&mut s), ["Most used", "Newest", "Name"]);
     to(&mut s, "Name", ["Bakery", "Harbour", "Tea", "You"]);
     s.window.nova.act(|d| d.put_panel(&Known::You, Some(&Known::Project("Harbour".into()))));
     s.until("by hand", |s| s.each(NAMES) == mine);
-    assert_eq!(menu(&mut s), ["Your order", "Used most", "Newest", "Name"]);
+    assert_eq!(menu(&mut s), ["Custom order", "Most used", "Newest", "Name"]);
     to(&mut s, "Name", ["Bakery", "Harbour", "Tea", "You"]);
     menu(&mut s);
-    to(&mut s, "Your order", mine);
+    to(&mut s, "Custom order", mine);
 }
 
 /// "Given 41 times in four weeks, most on Friday", to who cannot see. It said "Used" until the lead: "A screen reader hears
@@ -260,7 +260,7 @@ fn a_panel_and_its_wave_say_in_words_how_often_it_was_given() {
         ..Given::default()
     };
     counted(&mut s, &given);
-    let says = "Given 41 times in four weeks, most on Friday";
+    let says = "Used 41 times in the last four weeks, most on Friday";
     let attr = |s: &Screen, node, what: &str| s.window.ui.attr(node, what).and_then(|it| Some(it.text()?.into_owned()));
     assert_eq!(attr(&s, s.one("#panel-0"), "aria-label").unwrap(), format!("You, 1 sentence. {says}"));
     assert_eq!(s.says(".knows-panels"), "YouShort answers", "and nothing of it on the panel");
@@ -1109,7 +1109,7 @@ fn use_of_nothing_says_so() {
     four(&mut s);
     s.press("#memory-use");
     s.run(200.0);
-    assert_eq!(s.says(".memory-used"), "No session was given any of it yet.");
+    assert_eq!(s.says(".memory-used"), "Not used in any session yet.");
 }
 
 /// It opens from where the hand pressed it: its ground begins as large as the panel. By key and with less motion it is there.
@@ -1186,7 +1186,7 @@ fn use_says_from_when_it_counts() {
     s.press("#memory-use");
     s.run(200.0);
     let says = s.says(".memory-since");
-    assert!(says.starts_with("Counted since ") && says.ends_with(". Before that nothing was counted."), "{says}");
+    assert!(says.starts_with("Tracked since "), "{says}");
 }
 
 /// Of ten or more nine show. "After the last one that I see" is there, and not behind all.
