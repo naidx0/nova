@@ -137,8 +137,8 @@ pub struct Nova {
     note: Option<(String, f64)>,
     /// When what nobody looks at since the last change of tabs lets go of what can be had again. A picture is made for it.
     lets_go: Option<f64>,
-    /// All parts were asked, and there is nothing to do.
-    idle: Option<Idle>,
+    /// When all parts were asked last what there is to do, and what came of it.
+    turned: Option<Turned>,
     /// Something happened since.
     stirred: bool,
     /// Over whose pane it stands. Without one, or when that is not in sight, over the pane in front.
@@ -203,15 +203,24 @@ pub fn now() -> Ms {
 /// What the frame writes down of itself before a picture.
 type Frame = ([bool; 8], [f32; 2]);
 
-/// Since when nobody has anything to do, when somebody will next, and what the frame was then. By the clock of the pictures.
-struct Idle {
-    since: f64,
+/// All parts were asked what there is to do: when, by the clock of the pictures, when somebody will have something next, and
+/// what the frame was then.
+struct Turned {
+    at: f64,
     next: Option<f64>,
     frame: Frame,
+    /// The same moment by the time of day, which can jump: a computer slept.
+    day: Ms,
+    /// Nobody had anything to do.
+    calm: bool,
+    /// Nor had anybody the time before, and nothing happened in between.
+    sure: bool,
 }
 
 /// After so long, in seconds, all are asked again. So who changes something and says nothing of it is seen all the same.
 const IDLE: f64 = 0.1;
+/// The time of day went on by so much more or less than the pictures, in seconds: the computer slept, or its clock was set.
+const JUMPS: f64 = 0.5;
 
 /// Where the pieces of this window lie.
 pub fn lies(data: &Path, small: bool, no: u32) -> Lies {
@@ -340,7 +349,7 @@ impl Nova {
             saves: vec![],
             note: None,
             lets_go: None,
-            idle: None,
+            turned: None,
             stirred: false,
             note_at: None,
             way: None,
@@ -1027,12 +1036,20 @@ impl Nova {
         (is, [self.wide, self.high])
     }
 
-    /// Until when nobody has to be asked, if nothing happened since all parts were.
-    fn idle_until(&self) -> Option<f64> {
-        let it =
-            self.idle.as_ref().filter(|it| !self.stirred && it.frame == self.frame() && self.desk.has_told_all())?;
-        let until = it.next.into_iter().fold(it.since + IDLE, f64::min);
-        (it.since..until).contains(&self.clock).then_some(until)
+    /// Nothing happened since all parts were asked.
+    fn is_still(&self) -> bool {
+        !self.stirred && self.turned.as_ref().is_some_and(|it| it.frame == self.frame()) && self.desk.has_told_all()
+    }
+
+    /// When the next picture is due, where nobody has to be asked for this one.
+    fn nobody_is_asked(&self) -> Option<Option<f64>> {
+        let it = self.turned.as_ref().filter(|it| it.calm && self.is_still())?;
+        let (passed, by_day) = (self.clock - it.at, (now() - it.day) as f64 / 1000.0);
+        let over = passed >= IDLE || it.next.is_some_and(|at| at <= self.clock) || (by_day - passed).abs() >= JUMPS;
+        // What changed and was not said is seen a little later. Only after something happened: an alarm after each time that all
+        // were asked would bring the next one.
+        let again = (!it.sure).then_some(it.at + IDLE);
+        (passed >= 0.0 && !over).then(|| it.next.into_iter().chain(again).reduce(f64::min))
     }
 
     /// Before each picture. Gives when the next one is due though nothing happens. Then, as while only a light goes over a line,
@@ -1045,12 +1062,13 @@ impl Nova {
         let mut all = self.flow.out_of(|it| self.unseen || comes && Some(it) == front);
         all.extend(self.flow.step(self.clock));
         if all.is_empty()
-            && let Some(until) = self.idle_until()
+            && let Some(next) = self.nobody_is_asked()
         {
-            return self.flow.wakes(crate::start::LATER).into_iter().chain([until]).reduce(f64::min);
+            return self.flow.wakes(crate::start::LATER).into_iter().chain(next).reduce(f64::min);
         }
         #[cfg(test)]
         TURNS.set(TURNS.get() + 1);
+        let still = all.is_empty() && self.is_still();
         all.into_iter().for_each(|(road, down)| self.tells(&road, down));
         self.act(|_| ());
         reach::turn(self);
@@ -1155,7 +1173,8 @@ impl Nova {
         let waits = !(self.first.is_empty() && self.later.is_empty() && self.does.is_empty() && self.asks.is_empty())
             || !(self.dialogs.is_empty() && self.saves.is_empty());
         let calm = self.news.is_only(|it| matches!(it, Show::Rows { .. })) && !waits && !self.stirred;
-        self.idle = calm.then(|| Idle { since: self.clock, next, frame: self.frame() });
+        let sure = still && self.news.is_empty();
+        self.turned = Some(Turned { at: self.clock, next, frame: self.frame(), day: now(), calm, sure });
         self.flow.wakes(crate::start::LATER).into_iter().chain(next).reduce(f64::min)
     }
 
