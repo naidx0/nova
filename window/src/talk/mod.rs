@@ -310,6 +310,8 @@ struct Eye {
     opened: Cell<Option<NodeId>>,
     /// What a question in the box needs. It gives the talk more room to scroll and moves nothing.
     room: Cell<f32>,
+    /// A line gets lower because somebody shut it: the talk is shorter than its page for some pictures, and an end there is none.
+    shuts: Cell<bool>,
     /// Where it stood last. Only who goes up from there leaves the end.
     y: Cell<f32>,
     /// Where a glide goes that is under way.
@@ -388,6 +390,10 @@ pub struct Talk {
     /// Until then the line that was shut gets lower, and what it leaves free under the talk stays free: else all would come down,
     /// and the line would go from under the pointer.
     shuts: f64,
+    /// When that line was shut, until something new comes or the person goes elsewhere: nothing goes to the end for it.
+    was_shut: Option<f64>,
+    /// When rows came or went last.
+    changed: f64,
     /// How the rows stood when it was pressed, until they stand still again.
     lines: Vec<Row>,
     /// How they stood when a step went into the line over it.
@@ -492,7 +498,7 @@ impl Talk {
                             seen.y.set(y);
                         }
                         // On the way back its rows are as high as they were guessed, and an end there is none.
-                        let ends = ends && !seen.back.get();
+                        let ends = ends && !seen.back.get() && !seen.shuts.get();
                         let follows = ends || seen.follows.get() && y >= was - 0.5;
                         if ends && !ev.anchored && y > was + 0.5 {
                             seen.opened.set(None);
@@ -1133,6 +1139,7 @@ impl Area for Talk {
         }
         if sent {
             self.eye.follows.set(true);
+            self.was_shut = None;
             self.eye.opened.set(None);
         }
         // The turn before goes into its line with the message that comes, in one movement.
@@ -1170,7 +1177,7 @@ impl Area for Talk {
         }
         let opens = std::mem::replace(&mut self.rows, count) == 0;
         if opens {
-            self.over_it = 0.0;
+            (self.over_it, self.was_shut) = (0.0, None);
             doc.style(self.list).var("--over", "0px");
             self.hand = None;
         }
@@ -1208,6 +1215,7 @@ impl Area for Talk {
         let keys = BuildHasherDefault::<DefaultHasher>::default();
         // A word in the same last answer changes just its stamp. The keys of all earlier rows stand.
         if let Some(last) = last.filter(|_| grew) {
+            self.was_shut = None;
             if !self.eye.follows.get() {
                 doc.rect(self.scroll);
             }
@@ -1215,6 +1223,10 @@ impl Area for Talk {
                 guess(nova, &rows::Around::of(nova, thing), count - 1)
             });
         } else if news.any(|show| matches!(show, Show::Rows { thing: it, .. } | Show::Chat(it) if *it == thing)) {
+            self.changed = nova.clock;
+            if nova.clock >= self.shuts && did.is_none() {
+                self.was_shut = None;
+            }
             // A waiting message becoming a chat row already moves the list. Match it before
             // the pending buttons disappear, so ordinary streaming cannot cancel a removal.
             if let Some(list) = self.waits.filter(|it| doc.is_attached(*it))
@@ -1554,9 +1566,19 @@ impl Area for Talk {
         }
         // Who is led to a row at the end, or in a talk that is seen whole, is at the end, though nothing moved for it.
         let stays = doc.scroll_target(self.scroll).is_none() && !doc.items_pending(self.list);
+        self.eye.shuts.set(nova.clock < self.shuts);
         let left = doc.max_scroll(self.scroll).y - self.eye.room.get() - doc.node(self.scroll).scroll.y;
         if !self.eye.follows.get() && self.back_to.is_none() && stays && left < 2.0 {
-            self.eye.follows.set(true);
+            // While something folds or is shut the talk can get shorter than its page by itself. Who reads further up is no reader of its end for
+            // that, or all would come down to where that was.
+            let turned = self.eye.turned.get().is_some_and(|it| doc.now - it < SOON * 1_000.0);
+            let went = turned || nova.clock - self.at_once < SOON;
+            let waits = self.shuts.max(self.changed + SOON) - nova.clock;
+            if went && nova.clock >= self.shuts || waits <= 0.0 {
+                self.eye.follows.set(true);
+            } else {
+                doc.wake_at(doc.now + waits * 1_000.0);
+            }
         }
         // A press on "To the end" goes there without an event, and the desk would lead one back to where one read before.
         let (thing, follows) = (self.thing, self.eye.follows.get());
@@ -1585,6 +1607,8 @@ impl Area for Talk {
             let lacks = y - doc.max_scroll(self.scroll).y;
             if !open(doc, line) {
                 self.shuts = nova.clock + SOON;
+                self.eye.shuts.set(true);
+                self.was_shut = Some(doc.now);
                 if lacks > 0.5 {
                     self.air += lacks / part;
                     doc.style(if self.glass { self.at } else { self.end }).var("--air", &format!("{}px", self.air));
@@ -1606,7 +1630,8 @@ impl Area for Talk {
             let opened = self.eye.opened.get().is_some();
             self.held = self.keeps.filter(|_| opened).map(|it| (nova.clock, it.0, it.1));
         }
-        self.stays(doc, end, part, nova.clock < self.shuts);
+        self.was_shut = self.was_shut.filter(|at| self.eye.turned.get().is_none_or(|it| it <= *at));
+        self.stays(doc, end, part, nova.clock < self.shuts || self.was_shut.is_some());
         let end = doc.max_scroll(self.scroll).y - covers * room;
         // A turn that went into its line can be shorter than its page, and all that glides begins from where that ends.
         if self.pressed.is_none() && !self.lines.is_empty() && self.eye.follows.get() && self.stood > end {
@@ -1616,12 +1641,13 @@ impl Area for Talk {
         }
         self.unfolds(doc, [rect.y, rect.y + rect.h], nova.clock < self.leaves);
         self.comes_up(doc, part);
-        // Who shuts one part of a turn still reads the others.
+        // Who shuts one part of a turn still reads the others, until somebody spoke under it.
         let reads = |doc: &Document, line| {
             let at = |it| doc.offset_in(it, self.list).y;
             let over = |what| doc.query_all_in(self.list, what).unwrap_or_default().into_iter().map(at);
             let begins = over(".row-mine").filter(|it| *it <= at(line)).fold(f32::MIN, f32::max);
             doc.closest(line, ".in-story").is_some()
+                && !over(".row-mine").any(|it| it > at(line))
                 && over(".row-fold .took.open").any(|it| (begins..=at(line)).contains(&it))
         };
         let opened =
@@ -1692,10 +1718,12 @@ impl Area for Talk {
             self.eye.y.set(self.eye.y.get().min(y));
         }
         // A line that is shut gets lower in more than one picture, and nothing goes to the end meanwhile.
-        let shuts = nova.clock < self.shuts;
+        let mut shuts = nova.clock < self.shuts;
         if shuts && end - y >= 0.5 {
             doc.wake_at(doc.now);
         }
+        // Then it is a line at the most, and who shut it has it under the pointer.
+        shuts |= self.was_shut.is_some();
         if !self.eye.follows.get() || opened.is_some() || shuts || end - y < 0.5 {
             self.eye.clear_box.set(false);
             (self.glides, self.speed) = (false, 0.0);
