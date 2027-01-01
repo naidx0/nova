@@ -484,7 +484,8 @@ pub fn tells_lost(w: &mut Write, lost: Vec<Lost>, soon: bool, orders: &mut Vec<(
         } else {
             let (id, text) = (ItemId::new(), format!("{text} {GOES_ON}"));
             crate::again::hears_lost(w, thing, id)?;
-            orders.extend(crate::acts::next(w, thing, id, &text, nova_model::Who::Agent(thing))?);
+            let goes = |w: &mut Write| crate::acts::next(w, thing, id, &text, nova_model::Who::Agent(thing));
+            orders.extend(crate::acts::by_itself(w, thing, goes)?);
         }
     }
     Ok(())
