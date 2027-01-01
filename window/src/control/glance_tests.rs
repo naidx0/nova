@@ -384,14 +384,17 @@ fn pictures_of_every_other_state_of_connections() {
     engine.off();
     s.until("the Desk is away", |s| s.says(".shop-side").contains("Desk is away"));
     shoots(&mut s, "away");
-    let mut s = Screen::new();
+    let two = || {
+        Screen::with(|data| {
+            agents(data, &[("claude", "Claude Code", Some(true)), ("codex", "Codex", Some(true))]);
+            std::fs::write(data.join("absent"), "").unwrap();
+        })
+    };
+    let mut s = two();
     connected(&mut s);
     troubles(&mut s);
     shoots(&mut s, "fails");
-    let mut s = Screen::with(|data| {
-        agents(data, &[("claude", "Claude Code", Some(true)), ("codex", "Codex", Some(true))]);
-        std::fs::write(data.join("absent"), "").unwrap();
-    });
+    let mut s = two();
     connected(&mut s);
     shoots(&mut s, "one");
     let mut s = Screen::with(|data| {
