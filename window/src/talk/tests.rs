@@ -6210,7 +6210,7 @@ fn no_name_of_a_helper_ends_in_dots() {
     assert!(hint.starts_with(whole) && hint.contains("Explore"), "{hint}");
 }
 
-/// Its Stop is there without the pointer, beside the time on the first line, and on the edge of the signs above.
+/// Its Stop is there without the pointer, beside the time in the middle of both lines, and on the edge of the signs above.
 #[test]
 fn the_stop_of_a_line_stands_beside_its_time() {
     let mut s = talk(&format!("{}wait", many(3).1));
@@ -8212,7 +8212,7 @@ fn each_step_is_a_line_while_it_works_and_what_goes_on_stands_above_the_box() {
     assert_eq!(s.each(".told-quiet"), ["Read 1 file, ran 1 command"], "one line counts what is done (99, #743)");
     assert_eq!(
         (s.says(".step-now"), strokes(&s)),
-        ("Mend it".into(), vec![[1, 0, 2]]),
+        ("Mend it".into(), vec![[1, 1, 1]]),
         "how far it is say the strokes"
     );
     assert!(s.all(".took").is_empty(), "it is not over");
@@ -11946,7 +11946,9 @@ fn a_command_that_runs_for_an_hour_says_when_it_last_printed() {
         s.still(&format!("command-{name}"));
         s.press("[id^=runs-on-]");
         s.run(300.0);
-        assert_eq!((s.says(".going-name"), s.says(".going-says")), ("npm run import".into(), quiet.into()));
+        // Each such row has two lines: one that is not quiet runs.
+        let stands = if quiet.is_empty() { "Runs" } else { quiet };
+        assert_eq!((s.says(".going-name"), s.says(".going-says")), ("npm run import".into(), stands.into()));
         s.still(&format!("command-{name}-behind"));
     }
 }

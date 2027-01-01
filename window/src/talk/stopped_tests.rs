@@ -170,6 +170,7 @@ fn all_have_one_form(s: &mut Screen, rows: &str, [sign, name, under, press]: [&s
         let under = seen_in(s, row, under);
         assert!(under.len() == 1 && under[0][1] >= name[1] + name[3] - 1.0, "{at}: {says}: {under:?} under {name:?}");
         assert!((under[0][0] - name[0]).abs() < 0.6, "{at}: {says}: {under:?} under {name:?}");
+        assert!(name[1] >= y && under[0][1] + under[0][3] <= y + high, "{at}: {says}: {name:?} and {under:?} in {y}");
         edges[0].push(sign[0] + sign[2] / 2.0 - x);
         edges[1].push(name[0] - x);
         let all = seen_in(s, row, press);
@@ -238,15 +239,25 @@ fn each_state_of_one_that_helps_has_its_sign_wherever_it_is_listed() {
 #[test]
 fn one_whose_computer_is_away_says_that_over_the_box() {
     let mut s = Screen::new();
-    all_of(&mut s, &[STATES[0], STATES[6]]);
+    let (of, _) = all_of(&mut s, &[STATES[0], STATES[6]]);
     s.watch();
     let row =
         s.all(".crew-glass .helps").into_iter().find(|it| s.window.ui.text_content(*it).contains("Draws the page"));
     let row = row.expect("its row");
     let says = s.window.ui.text_content(row);
-    assert!(says.contains("Desk") && says.contains("away") && !says.contains("Running"), "{says}");
+    assert!(says.contains("Desk") && !says.contains("Running"), "{says}");
     let has = |it: &str| s.window.ui.query_all_in(row, it).unwrap().len();
-    assert_eq!((has(".helper-stop"), has(".step-lit")), (0, 0), "nobody can stop it there");
+    assert_eq!((has(".gone"), has(".helper-stop"), has(".step-lit")), (1, 0, 0), "nobody can stop it there");
+    assert!(says.contains("Go on here"), "what one can do in the talk can be done here too: {says}");
+    // In a narrow list of them the place of its computer is gone, and then nothing said why its line is pale.
+    s.window.nova.act(|d| d.view_beside(of, View::Helpers(of)));
+    for wide in [1440.0, 480.0] {
+        s.window.ui.set_viewport(wide, 800.0, 2.0);
+        s.run(600.0);
+        let sign = s.rect(s.one(".helpers-line .gone .gone-is"));
+        assert!(sign[2] > 10.0 && sign[0] + sign[2] < wide, "{wide}: {sign:?}");
+        assert!(s.rect(s.one(".helpers-line .helpers-word .gone"))[2] > 30.0, "{wide}");
+    }
 }
 
 /// The pages and the commands beside a talk have the same two lines, and the press at the same place.

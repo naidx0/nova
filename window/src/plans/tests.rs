@@ -1059,15 +1059,16 @@ fn what_is_done_in_a_plan_has_one_colour_wherever_it_is_drawn() {
     assert_eq!(colours(&shop.s, ".plan .pl-step .sign-done"), [blue], "{}", shop.page());
     assert!(colours(&shop.s, ".plan .pl-step .sign-wrong").iter().all(|it| *it != blue));
     // The list that an agent keeps for itself, beside its talk and out of the box.
-    let mut shop = own_list_at_work();
     for wide in [1440.0, 700.0] {
+        let mut shop = own_list_at_work();
         at(&mut shop, wide);
+        // The step that the list has its ring at is the one that runs here too.
+        let sign = shop.s.one(".step-now .plan-strokes");
+        assert_eq!(super::strokes::says(&shop.s.window.ui, sign), [2, 1, 2], "{wide}");
         shop.press(&format!("#doing-{}", shop.home));
         shop.s.run(500.0);
         assert_eq!(colours(&shop.s, ".plan-of-list.past .plan-tick"), [blue; 2], "{wide}: {}", shop.s.text());
         assert!(colours(&shop.s, ".plan-of-list:not(.past) .plan-tick").iter().all(|it| *it != blue), "{wide}");
-        shop.press(&format!("#doing-{}", shop.home));
-        shop.s.run(500.0);
     }
 }
 
