@@ -120,11 +120,11 @@
 | Your message: The receipt is one |  | 25 | 24 |  |
 | Messages between agents: a session that is | 0 | 24 | 12.5 | 0 |
 | All work of a turn: Looked in Linear, ran | 0 | 12.5 | 13 |  |
-| Chapter, inside: Find where the cent | 0 | 13 | 12 | -0 |
+| Chapter, inside: Find where the cent | 0 | 13 | 12 |  |
 | Thought, inside: The till adds the | 0 | 12 | 12.5 |  |
 | Service, inside: Linear Receipt is one | 0 | 12.5 | 12 | -0 |
 | Its list, inside: The agent's list of | 0 | 12 | 12 |  |
-| All else in one line, inside: Ran the tests failed | 0 | 12 | 6 | -0 |
+| All else in one line, inside: Ran the tests | 0 | 12 | 6 |  |
 | Step, inside: npm test receipt failed | 0 | 6 | 12 | 0 |
 | All else in one line, inside: Searched, read files | 0 | 12 | 6 |  |
 | Step, inside: Read till.ts lines | 0 | 6 | 12 | 0 |
