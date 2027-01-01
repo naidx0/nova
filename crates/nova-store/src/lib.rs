@@ -190,7 +190,7 @@ pub struct Store {
     rev: Rev,
     /// What stands in `host`, see `LAGS`.
     noted: Rev,
-    /// What it was when this start began, and the rows that changed after it.
+    /// What it was when the start before this one ended, and the rows that changed after it.
     began: Rev,
     lately: Lately,
     keep: Keep,
@@ -335,7 +335,7 @@ impl Store {
             start,
             rev,
             noted: rev,
-            began: rev,
+            began: rev - SKIP,
             lately: Lately::default(),
             keep: Keep::Disk,
             growing,
