@@ -17,7 +17,7 @@ use super::page::moved;
 use super::page::{File, Own, Was, cancel, program_for, start};
 use super::{Inner, Pages, Up, safely};
 use crate::hand::{may, seen};
-use crate::line::{Job, Jobs, Shared};
+use crate::line::{Board, Job, Jobs, Shared};
 use crate::rests::{self, Free, Memory, Slept};
 use crate::signs::Signing;
 use crate::starts::{self, How};
@@ -1030,6 +1030,7 @@ impl Inner {
 
     pub fn close(self: &Rc<Self>, id: PageId) {
         let Some(page) = self.page(id) else { return };
+        page.shared.note(Board::unwatched);
         self.finish(&page, End::Gone);
         self.tells_opener(&page);
         if self.keyboard.get() == Some(id) {
