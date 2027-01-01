@@ -311,6 +311,7 @@ fn no_password_lies_in_a_file_and_the_engine_hears_no_site() {
 fn a_computer_that_got_some_keeps_them_and_that_stands_beside_remove() {
     let (mut a, mut b) = two();
     a.press("#connections");
+    a.home();
     a.until("the Laptop", |s| !s.all("[id^=\"phone-\"]").is_empty());
     a.press("[id^=\"phone-\"]");
     a.run(300.0);
@@ -407,6 +408,7 @@ fn goes_away(s: &mut Screen) {
 fn visits(a: &mut Screen, b: &mut Screen) {
     b.press("#connections");
     b.run(64.0);
+    b.home();
     both(a, b, "what the Desk has", |_, b| !crossing::counts(&b.window.nova));
     b.run(300.0);
 }
@@ -536,6 +538,7 @@ fn what_came_is_known_also_when_the_desk_could_not_say_meanwhile_what_it_has() {
     goes_away(&mut b);
     b.press("#connections");
     b.run(64.0);
+    b.home();
     both(&mut a, &mut b, "that it cannot be read", |_, b| !crossing::counts(&b.window.nova));
     keys.1.take();
     a.press("#yes");
@@ -635,6 +638,7 @@ fn of_an_older_nova_one_hears_how_many_it_has() {
     goes_away(&mut b);
     b.press("#connections");
     b.run(64.0);
+    b.home();
     let count = |it: &(u64, AskPasswords)| matches!(it.1, AskPasswords::Count { .. });
     let (id, _) = said(&b).into_iter().rfind(count).expect("it asks");
     b.window.nova.hear(HERE, vec![Down::Got { id, got: Ok(Got::Passwords(GotPasswords::Count(7))) }]);
@@ -1165,6 +1169,7 @@ fn one_press_brings_the_passwords_and_all_else_that_is_new_there() {
     saves(&mut a, &[NEW]);
     cookbook::put(&a.window.nova.data, "soup", "Cook for many.");
     b.press("#connections");
+    b.home();
     both(&mut a, &mut b, "both", |_, b| b.text().contains("From Desk: soup and 1 new password"));
     b.press("#over-choose-0");
     b.run(500.0);
@@ -1191,6 +1196,7 @@ fn leaving_a_list_leaves_no_passwords_that_it_does_not_name() {
     goes_away(&mut b);
     cookbook::put(&a.window.nova.data, "soup", "Cook for many.");
     b.press("#connections");
+    b.home();
     both(&mut a, &mut b, "the soup", |_, b| b.text().contains("From Desk: soup"));
     b.press("#over-choose-0");
     b.run(500.0);

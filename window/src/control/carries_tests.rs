@@ -445,6 +445,7 @@ fn a_computer_that_takes_the_pairing_back_gives_nothing_more() {
     let mut a = studio(&book, own.path());
     let mut b = laptop(&mut a, &book, own.path());
     visits(&mut b, "From Studio: 1 plugin, 2 skills, 2 extensions and 2 settings");
+    a.home();
     a.until("the row of the other one", |s| !s.all("[id^=phone-]").is_empty());
     for what in ["[id^=phone-]", "[data-does=remove]", "[data-does=remove]"] {
         a.window.ui.scroll_into_view(a.all(what)[0], ScrollBlock::Center);

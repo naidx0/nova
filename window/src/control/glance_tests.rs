@@ -215,6 +215,8 @@ fn what_one_can_add_has_a_page_of_its_own() {
         assert_eq!(s.all(it).len(), 1, "{it} in {}", s.text());
     }
     assert!(s.all("#connect-figma").is_empty(), "once is enough");
+    let firsts = [".shop-next b", ".shop-grid .shop-one b"].map(|what| s.rect(s.all(what)[0])[0]);
+    assert!((firsts[0] - firsts[1]).abs() < 0.6, "the names begin at one edge: {firsts:?}");
     s.press("#shop-shut");
     s.run(400.0);
     assert_eq!(s.all(".shop-yours").len(), 1);
@@ -245,4 +247,92 @@ fn without_a_service_the_list_leads_to_the_first_one() {
         return;
     }
     panic!("{}", s.says(".shop-side"));
+}
+
+/// One that fails says why in its line, as far as there is room, and its name and its press are whole. The one with a long name
+/// ends softly.
+#[test]
+fn one_that_fails_and_one_with_a_long_name_keep_their_press_in_sight() {
+    let mut s = Screen::new();
+    connected(&mut s);
+    troubles(&mut s);
+    for (wide, high) in [(1440.0, 900.0), (860.0, 900.0), (480.0, 800.0), (380.0, 700.0)] {
+        s.window.ui.set_viewport(wide, high, 1.0);
+        s.over_nothing();
+        s.run(600.0);
+        let needs = s.all(".shop-needs .shop-need");
+        assert_eq!(needs.len(), 2, "{wide}: {}", s.says(".shop-side"));
+        for it in needs {
+            let ([_, _, name, _], [x, _, w, _]) = (s.rect(s.part(it, "b")), s.rect(s.part(it, ".act")));
+            let [left, _, room, _] = s.rect(it);
+            let says = s.window.ui.text_content(it);
+            assert!(name >= 30.0 && x + w <= left + room + 0.5, "{wide}: {says}");
+            assert!(says.contains("It did not answer in 30 s") || says.contains("the address"), "{wide}: {says}");
+        }
+    }
+}
+
+/// Without a way out: one service does not answer, and one with a long name is not found.
+fn troubles(s: &mut Screen) {
+    let fails = |key: &str, name: &str, why: &str| Server {
+        name: name.into(),
+        login: None,
+        works: Works::No(why.into()),
+        ..service(key)
+    };
+    let long = "the-tickets-of-the-whole-company-in-one-place";
+    let found = "Nothing answers at the address of this service. Is this computer online?";
+    let own =
+        Server { reach: Reach::Address("https://tickets.example.com/mcp".into()), ..fails("notion", long, found) };
+    has(s, vec![fails("sentry", "sentry", "It did not answer in 30 s"), own, service("stripe")]);
+    s.run(300.0);
+}
+
+/// The other pages of it, and how the list stands when something is missing. `NOVA_PICTURES=<folder>`, run with `--ignored`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_every_other_state_of_connections() {
+    let shoots = |s: &mut Screen, name: &str| {
+        for look in ["night", "black"] {
+            s.window.nova.act(|d| _ = d.set("frame", look));
+            for (wide, high) in [(1440.0, 900.0), (480.0, 800.0)] {
+                s.window.ui.set_viewport(wide, high, 2.0);
+                s.over_nothing();
+                s.run(600.0);
+                s.still(&format!("{name}-{look}-{wide}"));
+            }
+        }
+    };
+    let (mut s, _desk, engine) = plenty();
+    s.every();
+    shoots(&mut s, "add");
+    s.home();
+    let stripe = s.window.nova.desk.servers().into_iter().find(|it| it.name == "stripe").unwrap().id;
+    s.opens(&format!("#server-{stripe}"));
+    shoots(&mut s, "open");
+    s.home();
+    engine.off();
+    s.until("the Desk is away", |s| s.says(".shop-side").contains("Desk is away"));
+    shoots(&mut s, "away");
+    let mut s = Screen::new();
+    connected(&mut s);
+    troubles(&mut s);
+    shoots(&mut s, "fails");
+    let mut s = Screen::with(|data| {
+        agents(data, &[("claude", "Claude Code", Some(true)), ("codex", "Codex", Some(true))]);
+        std::fs::write(data.join("absent"), "").unwrap();
+    });
+    connected(&mut s);
+    shoots(&mut s, "one");
+    let mut s = Screen::with(|data| {
+        agents(data, &[("claude", "Claude Code", None), ("codex", "Codex", None)]);
+        std::fs::write(data.join("absent"), "").unwrap();
+    });
+    s.press("#connections");
+    s.run(3_000.0);
+    shoots(&mut s, "empty");
+    // Before anybody has said what there is.
+    let mut s = Screen::new();
+    s.press("#connections");
+    shoots(&mut s, "first");
 }

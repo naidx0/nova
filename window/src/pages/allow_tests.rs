@@ -34,6 +34,7 @@ fn connects(s: &mut Screen, site: &Orchard) -> (ServerId, String) {
     shows(s);
     s.press("#settings");
     s.press("#connections");
+    s.every();
     s.press("#connect");
     s.types(&site.link());
     s.key(Key::Enter, Modifiers::default());
@@ -158,7 +159,7 @@ fn cancel_in_its_row_closes_its_page() {
     s.acts(&row(id));
     s.until("its tab goes", |s| !s.window.nova.desk.has_tab(View::Allow(id)));
     s.run(100.0);
-    assert!(s.says(&row(id)).contains("Not signed in"), "nobody closed a page: {}", s.says(&row(id)));
+    assert!(s.told(&row(id)).contains("Not signed in"), "nobody closed a page: {}", s.says(&row(id)));
 }
 
 #[test]

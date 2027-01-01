@@ -23,6 +23,7 @@ fn table(skills: &[(&str, &str)]) -> Screen {
 fn shows(s: &mut Screen) {
     s.press("#settings");
     s.press("#to-connections");
+    s.home();
     s.until("the skills", |s| !s.all("#skills").is_empty());
     s.press("#skills");
     s.until("what is known of them", |s| s.says(".skill").contains("Today"));
@@ -78,7 +79,7 @@ fn the_table_of_skills_says_what_each_is_for_where_it_works_since_when_and_how_o
         assert!((ends[0] - ends[1]).abs() < 0.6, "{what}: {ends:?}");
     }
     // Two buttons do two things and say which.
-    assert_eq!([s.says("#skills-add"), s.says("#overview")], ["Add a skill", "Overview"]);
+    assert_eq!((s.says("#skills-add"), s.all("#shop-shut").len()), ("Add a skill".into(), 1));
     // At 1200 there are as many, below that what is most asked for, and in half a window its name and when it was used.
     s.window.ui.set_viewport(1200.0, 900.0, 1.0);
     s.run(400.0);
@@ -171,7 +172,7 @@ fn several_skills_are_switched_and_put_away_at_once_and_come_back() {
     s.until("they are away", |s| names(s) == ["deploy"]);
     s.run(600.0);
     assert!(s.all(".shop-bar .centre-picked").is_empty(), "none is chosen any more");
-    assert_eq!(s.says("#skills .shop-end"), "1");
+    assert_eq!(s.window.nova.see::<super::Links>().0.borrow().skills.many(), 1);
     // They go from the list at once, and can come back as soon as the disk has it: until then it says "Removing".
     s.until("both can come back", |s| s.each(".skill-went").iter().filter(|it| it.contains("Bring back")).count() == 2);
     for _ in 0..2 {
@@ -186,7 +187,7 @@ fn several_skills_are_switched_and_put_away_at_once_and_come_back() {
     assert!(s.all(".shop-bar .centre-picked").is_empty() && names(&s).len() == 3);
     s.key(Key::Escape, Modifiers::default());
     s.run(200.0);
-    assert!(!s.all("#shop-every").is_empty(), "{}", s.says(".shop-side"));
+    assert!(!s.all("#shop-add").is_empty(), "{}", s.says(".shop-side"));
 }
 
 #[test]
@@ -242,7 +243,7 @@ fn of_three_hundred_skills_only_those_in_sight_are_drawn_and_the_keys_reach_the_
     let all: Vec<_> = (0..300).map(|n| (format!("skill-{n:03}"), format!("Something to know, number {n}"))).collect();
     let all: Vec<_> = all.iter().map(|(name, what)| (&**name, &**what)).collect();
     let mut s = table(&all);
-    assert_eq!(s.says("#skills .shop-end"), "300");
+    assert_eq!(s.window.nova.see::<super::Links>().0.borrow().skills.many(), 300);
     let drawn = names(&s).len();
     assert!((10..60).contains(&drawn), "{drawn}");
     s.key(Key::Down, Modifiers::default());
@@ -454,6 +455,7 @@ fn apart() -> Screen {
 #[test]
 fn skills_that_only_one_agent_has_come_over_with_one_press() {
     let mut s = apart();
+    s.every();
     s.until("what only some agents have", |s| {
         s.says("#next-skills").contains("Skills of Claude Code and CodexAll agents would have letters, pays and tables")
     });
@@ -470,6 +472,7 @@ fn skills_that_only_one_agent_has_come_over_with_one_press() {
 #[test]
 fn skills_that_one_does_not_want_over_are_not_offered_again() {
     let mut s = apart();
+    s.every();
     s.until("what only some agents have", |s| !s.all("#next-skills").is_empty());
     s.press("#next-not-skills");
     s.run(300.0);
@@ -484,8 +487,8 @@ fn skills_that_one_does_not_want_over_are_not_offered_again() {
     s.press("#to-connections");
     shows_skills(&mut s);
     s.until("the table has them", |s| !s.all("#skills-over").is_empty());
-    s.press("#overview");
-    s.run(300.0);
+    s.home();
+    s.every();
     assert!(s.all(".shop-next").is_empty(), "{}", s.says(".shop-next"));
 }
 
@@ -493,6 +496,7 @@ fn skills_that_one_does_not_want_over_are_not_offered_again() {
 #[test]
 fn a_skill_that_cannot_come_is_told_once_and_not_for_ever() {
     let mut s = apart();
+    s.every();
     s.until("what only some agents have", |s| !s.all("#skills-over").is_empty());
     s.press("#skills-over");
     s.until("one stays, and why", |s| s.says(".shop-next").contains("pays did not come. A key is in it"));
@@ -506,6 +510,7 @@ fn a_skill_that_cannot_come_is_told_once_and_not_for_ever() {
 
 fn shows_skills(s: &mut Screen) {
     // What could come over can be known before what is here.
+    s.home();
     s.until("the skills", |s| !s.all("#skills").is_empty());
     s.press("#skills");
     s.until("the table", |s| !names(s).is_empty());
@@ -516,6 +521,7 @@ fn shows_skills(s: &mut Screen) {
 #[ignore = "pictures to look at"]
 fn pictures_of_skills_that_only_one_agent_has() {
     let mut s = apart();
+    s.every();
     s.until("what only some agents have", |s| !s.all("#skills-over").is_empty());
     s.over_nothing();
     let sizes = [(1440.0, 900.0), (860.0, 900.0), (480.0, 800.0)];

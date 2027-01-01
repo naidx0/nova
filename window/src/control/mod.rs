@@ -291,13 +291,11 @@ pub struct Page {
     /// The same for what would help them next, and what was found.
     helps: bool,
     next: Vec<&'static nova_desk::services::Service>,
-    /// So many services of the directory have room under all that stands before them. None: nobody measured it yet.
-    room: usize,
     needs: Vec<At>,
-    /// The pointer is at what stands at the right, and what the first page had when it came there.
+    /// The pointer is at the page, and what that had when it came there.
     at_side: bool,
     stands: Option<shop::Stood>,
-    /// What stands beside what one has.
+    /// What the page shows.
     side: shop::Side,
     /// Somebody just signed in to one of its rows, and the next picture shows how it goes up.
     rises: Cell<bool>,
@@ -558,13 +556,18 @@ impl Page {
                 // Until the pointer comes back, for it may ask for something only in a moment.
                 (self.stands, self.at_side) = (None, false);
             }
+            // Not while somebody writes the name of the next one.
+            let free = self.plugs.words.trim().is_empty();
+            if std::mem::take(&mut self.plugs.came) && free && self.side == shop::Side::Add {
+                self.side = Default::default();
+            }
             self.needs = shop::needs(d, self);
             let there = shop::places(d, self);
             self.at = self.at.filter(|at| there.contains(at));
             self.open = self.open.filter(|at| shop::is_there(d, self, *at));
             // Nobody looks at a list with nothing in it, while the line that says what went wrong is behind it.
             if self.side == shop::Side::Agents && connected::knows_agents(d) && !shop::adds_agents(d, self) {
-                (self.side, self.plugs.lists) = (Default::default(), false);
+                self.side = Default::default();
             }
         }
         let ends = self.gone.iter().map(|it| it.until).min();
@@ -2241,7 +2244,6 @@ impl Area for Control {
         }
         if self.is == Is::Connections {
             skill_table::fit(doc, self.at, nova);
-            shop::fit(doc, nova);
         }
         if let Some(mut down) = self.down.take() {
             let page = nova.see::<Mine>().0.borrow();

@@ -15,7 +15,7 @@ use stencil_ui::{Document, Event, NodeId, ui};
 use stencil_window::system::{OpenDialog, Pick};
 
 use super::{Pixels, icon, page, pixels, seen, start, web};
-use crate::control::{can, switch};
+use crate::control::{can, connect, switch};
 use crate::float::{self, Ask, Under};
 use crate::nova::Nova;
 use crate::press::{choice, item, press};
@@ -195,6 +195,7 @@ fn adds(nova: &mut Nova, it: Extension) {
     if let Err(why) = puts(nova, it) {
         return nova.tell(why);
     }
+    connect::came(nova);
     nova.tell(format!("{name} is on. Open pages have it when they load again."));
 }
 

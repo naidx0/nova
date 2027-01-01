@@ -834,6 +834,7 @@ fn skills() -> Screen {
     s.window.nova.act(|d| d.make_project(0, "Shop", Some(shop)));
     control::open(&mut s.window.nova, List::Connected);
     s.until("the four", |s| s.all(".skill").len() == 4);
+    s.every();
     s.press("#connect");
     s.types(&bundle);
     s.until("what it is", |s| s.says("#connect-go").contains("plugin"));

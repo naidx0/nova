@@ -261,29 +261,33 @@ fn each_computer_has_one_line_and_two_that_are_older_have_one_press_over_them() 
     let mut air = Other::there(&mut s, 2, "MacBook Air", &here.whole());
     let shop = Other::there(&mut s, 3, "Mac Studio", &here.whole());
     s.run(48.0);
-    let once = |s: &Screen| {
+    let once = |s: &mut Screen| {
         let says = s.says(".update-others");
         for name in ["Mac mini", "MacBook Air", "Mac Studio"] {
             assert_eq!(says.matches(name).count(), 1, "{name}: {says}");
         }
         assert_eq!((s.all(".update-one").len(), s.all("#update-all").len()), (4, 1), "{says}");
         for what in [".update-sign", ".update-name", ".update-has"] {
-            assert_eq!(s.all(&format!(".update-one > {what}")).len(), 4, "{what}");
+            let all: Vec<_> = s.all(&format!(".update-one > {what}")).into_iter().map(|it| s.rect(it)).collect();
+            assert_eq!(all.len(), 4, "{what}");
+            // The versions end at one line, all else begins at one.
+            let at = |it: &[f32; 4]| if what == ".update-has" { it[0] + it[2] } else { it[0] };
+            assert!(all.iter().all(|it| (at(it) - at(&all[0])).abs() < 0.6), "{what}: {all:?}");
         }
         assert_eq!(s.each(".update-mine .update-this"), ["This one"]);
     };
-    once(&s);
+    once(&mut s);
     assert_eq!(s.says(".update-one:has(#update-all)"), "Mac mini0.0.1Update");
     // It is away: the press is for later.
     mini.sleeps(&mut s);
     s.run(48.0);
-    once(&s);
+    once(&mut s);
     assert_eq!(s.says(".update-one:has(#update-all)"), "Mac miniOffline0.0.1Update");
     assert_eq!(will(&s), "Updates 1 computer when it is back online.");
     // Two.
     air.greets(&mut s, "0.0.1");
     s.run(48.0);
-    once(&s);
+    once(&mut s);
     assert!(s.all(".update-one:has(#update-all)").is_empty());
     assert_eq!(s.each(".update-one button"), ["Update"; 2], "or only one of them");
     assert!(offered(&s).ends_with("Update all"), "{}", offered(&s));

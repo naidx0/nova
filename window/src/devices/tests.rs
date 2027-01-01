@@ -127,6 +127,7 @@ fn runs(path: std::path::PathBuf, name: String, book: MemoryLookup, own: Arc<Mem
 /// Where another computer is added, from the page Connections.
 pub fn another(s: &mut Screen) {
     if s.all("#join").is_empty() {
+        s.home();
         s.press("#add-computer");
         s.run(300.0);
     }
@@ -221,6 +222,7 @@ fn a_link_and_six_digits_bring_the_work_of_one_computer_into_the_window_of_anoth
         "among several it has its name: {}",
         b.told("#this-computer")
     );
+    a.home();
     a.until("who came", |s| !s.all("[id^=\"phone-\"]").is_empty());
     assert!(a.all("#device-digits").is_empty(), "the digits are gone once they are used");
     a.until("no offer any more", |s| s.all("#no-phone").is_empty());
@@ -228,7 +230,10 @@ fn a_link_and_six_digits_bring_the_work_of_one_computer_into_the_window_of_anoth
     b.until("where each session is", |b| b.says(".session .far") == "Desk");
 
     // A short name that is given here holds there too, and none brings back its own.
+    b.press("#yes-no");
+    b.run(400.0);
     connected(&mut b);
+    b.home();
     b.acts("[id^=\"computer-\"]");
     b.instead("Attic");
     b.key(Key::Enter, Modifiers::default());
@@ -266,6 +271,7 @@ fn a_link_and_six_digits_bring_the_work_of_one_computer_into_the_window_of_anoth
     a.until("it is gone", |s| s.all("[id^=\"phone-\"]").is_empty());
     connected(&mut b);
     // Not "does not answer", as before: since the road brings the reason, it is not taken for one that is asleep.
+    b.home();
     b.until("it says why", |s| {
         s.says(".shop-yours [id^=\"computer-\"]")
             .starts_with("DeskThe other computer did not let you in. Ask for a new code.")
@@ -292,6 +298,7 @@ fn both_computers_see_each_other_after_one_press_and_neither_after_one_is_taken_
     b.until("the question is over", |s| s.says(".yes-done") == "Done");
     b.run(1_500.0);
     a.until("the second one, without a press here", |s| s.window.nova.desk.own_computers().len() == 2);
+    a.home();
     a.until("its name", |s| s.each(".shop-yours [id^=\"computer-\"]").iter().any(|it| it == "Laptop"));
     assert!(a.all("[id^=\"phone-\"]").is_empty(), "it is a computer now, and not one more device");
 
@@ -643,7 +650,6 @@ fn words_that_lead_nowhere_are_typed_again() {
     let book = MemoryLookup::new();
     let (mut a, mut b) = (screen("Desk", &book), screen("Laptop", &book));
     connected(&mut a);
-    a.press("#add-computer");
     a.until("the words", |s| !s.all("#device-words").is_empty());
     let (words, digits) = (a.says("#device-words"), a.says("#device-digits"));
     a.press("#shop-shut");
@@ -849,6 +855,7 @@ fn a_computer_that_gave_up_asks_no_longer() {
     assert_eq!(b.says(".yes-title"), "Let Desk use this computer?", "one after the other");
 
     // The one that waits behind it goes, and nothing moves for that.
+    c.home();
     c.until("who came", |s| !s.all("[id^=\"phone-\"]").is_empty());
     c.opens("[id^=\"phone-\"]");
     c.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
@@ -856,6 +863,7 @@ fn a_computer_that_gave_up_asks_no_longer() {
     b.until("only one asks", |s| s.window.nova.see::<Devices>().lets.len() == 1);
     assert_eq!(b.says(".yes-title"), "Let Desk use this computer?");
 
+    a.home();
     a.until("who came", |s| !s.all("[id^=\"phone-\"]").is_empty());
     a.opens("[id^=\"phone-\"]");
     a.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");

@@ -72,7 +72,7 @@ fn at(s: &mut Screen, what: &str) -> [f32; 4] {
 #[test]
 fn what_the_pointer_is_at_stays_while_something_comes_that_needs_the_person() {
     let mut moved = vec![];
-    for what in ["#next-figma", "#works-program-2", ".shop-grid .shop-one", "#connect", "#shop-every"] {
+    for what in ["#program-6", "#this-computer", "#add-computer", "#shop-add"] {
         for out in [0, 1] {
             let (mut s, has) = page(out);
             let node: NodeId = s.all(what)[0];
@@ -86,10 +86,9 @@ fn what_the_pointer_is_at_stays_while_something_comes_that_needs_the_person() {
             if was != is {
                 moved.push(format!("{what}, with {out} signed out: from {was:?} to {is:?}"));
             }
-            // The words say at once how it is.
-            let says = s.says(".shop-side h2");
-            let right = if out == 0 { "Stripe needs you" } else { "2 need you" };
-            if says != right {
+            // Its own line says at once how it is.
+            let says = s.told(&format!("#server-{}", has[1].id));
+            if !says.contains("Sign-in expired") {
                 moved.push(format!("{what}, with {out} signed out, it says: {says}"));
             }
             s.over_nothing();
@@ -104,6 +103,7 @@ fn what_the_pointer_is_at_stays_while_something_comes_that_needs_the_person() {
 #[test]
 fn two_quick_presses_on_not_now_are_for_one() {
     let (mut s, _) = page(0);
+    s.every();
     let all = s.each(".shop-next .shop-need b");
     assert_eq!(all.len(), 3);
     let first = s.all("[id^=\"next-not-\"]")[0];
@@ -126,6 +126,7 @@ fn where_the_person_was_stays_in_the_window() {
     s.run(300.0);
     s.press("#connections");
     s.run(1_000.0);
+    s.every();
     s.press("#next-not-figma");
     s.run(1_500.0);
     super::connected::checks(&mut s.window.nova);
@@ -162,6 +163,7 @@ fn where_the_person_was_stays_in_the_window() {
 #[test]
 fn not_now_holds_in_a_new_window_and_after_more_visits() {
     let (mut s, _) = page(0);
+    s.every();
     s.press("#next-not-figma");
     s.over_nothing();
     s.run(500.0);
@@ -170,6 +172,7 @@ fn not_now_holds_in_a_new_window_and_after_more_visits() {
         was_at(&mut s, "https://www.figma.com/file/2");
     }
     connected(&mut s);
+    s.every();
     s.run(500.0);
     assert!(s.all("#next-not-figma").is_empty());
 }
@@ -178,7 +181,6 @@ fn not_now_holds_in_a_new_window_and_after_more_visits() {
 #[test]
 fn with_six_that_need_somebody_each_has_its_press_and_none_moves_by_it() {
     let (mut s, _) = page(6);
-    assert_eq!(s.says(".shop-side h2"), "6 need you");
     let names = s.each(".shop-needs .shop-need b");
     assert_eq!(names.len(), 6, "{names:?}");
     for (wide, high) in [(1440.0, 900.0), (860.0, 900.0), (480.0, 800.0)] {
@@ -193,7 +195,6 @@ fn with_six_that_need_somebody_each_has_its_press_and_none_moves_by_it() {
     }
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     s.run(600.0);
-    assert_eq!(s.all(".shop-grid .shop-one").len() % 3, 0, "whole rows, also after the window was narrow");
     // One signs in elsewhere while the pointer is at another one.
     let node = s.all(".shop-needs .shop-need")[3];
     let act = s.part(node, ".act");
@@ -206,7 +207,8 @@ fn with_six_that_need_somebody_each_has_its_press_and_none_moves_by_it() {
     s.until("one is in", |s| s.each(".shop-needs .shop-need").iter().any(|it| it.contains("Connected")));
     s.run(600.0);
     assert_eq!(s.rect(act), was);
-    assert_eq!(s.says(".shop-side h2"), "2 need you", "so many as are left");
+    let left = s.each(".shop-needs .shop-need").into_iter().filter(|it| !it.contains("Connected"));
+    assert_eq!(left.count(), 2, "so many as are left");
     s.still("first-six-some-in");
 }
 
