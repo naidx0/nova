@@ -1160,6 +1160,12 @@ impl Brain {
             .optional()
     }
 
+    /// The number of this letter in its talk.
+    pub fn in_talk(&self, talk: i64, letter: &str) -> Result<Option<i64>> {
+        let mut one = self.db.prepare_cached("SELECT id FROM entries WHERE talk = ? AND ext = ?")?;
+        one.query_row(params![talk, letter], |r| r.get(0)).optional()
+    }
+
     /// The person was through with this letter elsewhere in Nova. What came in its talk after it is still open.
     pub fn letter_done(&mut self, letter: &str) -> Result<()> {
         let Some(talk) = self.talk_of(letter)? else { return Ok(()) };

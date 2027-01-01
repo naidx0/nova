@@ -1416,15 +1416,19 @@ impl Host {
     async fn files_of_card(self: &Arc<Self>, card: DecisionId) -> Result<GotBrain, No> {
         let missing = || no(NoCode::Missing, "This letter is not here any more.");
         let mut fetched = false;
-        let talk = loop {
+        // Its own letter and not the last one of its talk: each can ask something.
+        let letter = loop {
             let host = self.clone();
             let found = spawn_blocking(move || {
-                let talk = host.letters_of()?.into_iter().find(|it| it.1 == card).map(|it| it.0);
-                Ok((talk, host.letter_cards().iter().any(|it| it.1 == card)))
+                let Some((ext, _)) = host.letter_cards().into_iter().find(|it| it.1 == card) else {
+                    return Ok((None, false));
+                };
+                let of = |b: &mut Brain| b.talk_of(&ext)?.map_or(Ok(None), |talk| b.in_talk(talk, &ext));
+                host.inbox.with(of).map(|it| (it, true))
             });
             let found: Result<_, No> = found.await.unwrap_or_else(|_| Err(missing()));
             match found? {
-                (Some(talk), _) => break talk,
+                (Some(letter), _) => break letter,
                 (None, true) if !fetched => {
                     let _one = self.inbox.looks.lock().await;
                     self.from_mail(false).await;
@@ -1433,8 +1437,7 @@ impl Host {
                 _ => return Err(missing()),
             }
         };
-        let (all, _) = self.files(move |b| b.talk(talk)).await?;
-        self.files_with(all.last().ok_or_else(missing)?.id).await
+        self.files_with(letter).await
     }
 
     /// It lies beside the other files of Nova for some weeks, and is brought again when somebody wants it after that.
