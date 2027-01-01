@@ -579,6 +579,10 @@ impl Desk {
 
     /// Sends what is in the box. Without `how` it goes into the turn that runs, if one does.
     pub fn send(&mut self, thing: ThingId, how: Option<How>) {
+        // It went on elsewhere. What was still typed stays to be copied, for nobody takes it here.
+        if self.is_left(thing) {
+            return;
+        }
         if self.slips.get(&thing.0).is_none_or(Slip::is_empty) || !self.letters_ready(thing, how.clone()) {
             return;
         }
