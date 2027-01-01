@@ -980,7 +980,9 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let turn = !tile && !settled && matches!(sign, Sign::NeedsYou | Sign::New | Sign::Stopped);
     let wants = waits.map_or(does, |it| if it.wants.is_empty() { it.text } else { it.wants });
     let wants = nova_model::first_line(wants).trim();
-    let wants = Some(wants).filter(|it| turn && !it.is_empty() && ![state, stands, entry.name].contains(it));
+    // Of one that went on elsewhere it says where, whatever was said last.
+    let wants =
+        Some(wants).filter(|it| turn && left.is_none() && !it.is_empty() && ![state, stands, entry.name].contains(it));
     let stands = if turn || sign == Sign::Waits { "" } else { stands };
     let stands = if says_it(stands) { "" } else { stands };
     // With one line there is no more room for it.
@@ -1006,15 +1008,15 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let helped = !settled && !tile && !(two_lines && turn);
     let helps = if helped { nova.desk.crew(id) } else { vec![] };
     let counts = !helps.is_empty();
-    // The head of its folder says that name for all in it, and to be in no project is nothing to say.
+    // The head of its folder says that name for all in it.
     let said = place == Place::Group && nova.desk.thing(id).is_some_and(|it| it.group.is_none());
-    let project = Some(entry.project).filter(|it| !said && *it != words::NO_PROJECT);
+    let project = Some(words::folder(entry.project)).filter(|_| !said);
     // With nothing before it the computer begins its line. Whoever waits or has something to say has the line for that.
-    let two = gone.is_some() && nova.desk.stands_alike(id, &nova.desk.away_alike());
+    let whole_asks = wants.filter(|_| two_lines && asks(nova, id));
+    let two = gone.is_some() && whole_asks.is_none() && nova.desk.stands_alike(id, &nova.desk.away_alike());
     // It has all of the line, or a long name would leave half a word of it.
     let whole_line = sign == Sign::Waits || left.is_some();
     let works_there = two || !whole_line && wants.is_none();
-    let whole_asks = wants.filter(|_| two_lines && !two && asks(nova, id));
     let alone = says.is_empty() && wants.is_none() && project.is_none();
     let with = rooms::of(nova, id).map_or(String::new(), |room| format!("shared with {}", rooms::names(room)));
     // Nobody pressed that, and the day stands behind it for the eye.
@@ -1023,7 +1025,7 @@ fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -
     let before = marks::listed(&[entry.name, state, waits.map_or("", |it| it.short), does]);
     let lies = unsent::of(nova, id).filter(|_| !tile);
     let unsent = lies.as_ref().map_or("", |it| &it.says);
-    let behind = marks::listed(&[&helpers, entry.project, entry.on, stays, &with, its, unsent]);
+    let behind = marks::listed(&[&helpers, words::folder(entry.project), entry.on, stays, &with, its, unsent]);
     // Among the settled when it was put away, or their order would look like none.
     let away_since = nova.desk.thing(id).filter(|_| settled).map(|it| it.put_away());
     let rests = away_since.unwrap_or(entry.touched);

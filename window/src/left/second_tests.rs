@@ -3,7 +3,8 @@
 use nova_desk::{HERE, Lines};
 use nova_model::computer::Kind as Made;
 use nova_model::{
-    Down, Host, HostId, Kind, Mark, PROTOCOL, Row, StartId, Thing, ThingId, Work, Workspace, WorkspaceId,
+    Down, Elsewhere, Host, HostId, Kind, Leaving, Mark, PROTOCOL, Row, StartId, Thing, ThingId, Work, Workspace,
+    WorkspaceId,
 };
 
 use stencil_ui::css::Property;
@@ -138,7 +139,7 @@ fn every_open_session_has_its_second_line() {
             assert_eq!((first[1] - top, second[1] - top), (9.0, 32.0), "{about}");
             // Those in a folder stand under its head, which says that name for all of them.
             let headed = !s.window.ui.query_all_in(it, "[id^='in-']").unwrap().is_empty() && name != GROUPED;
-            if space != "Home" && !headed {
+            if !headed {
                 assert_eq!(words(&s, name, ".where-it-works"), [space], "{about}");
                 let folder = s.rect(s.part(it, ".where-it-works"));
                 assert!((folder[0] - title[0]).abs() < 0.6, "{about}: {folder:?} under {title:?}");
@@ -242,16 +243,106 @@ fn a_list_that_becomes_whole_under_the_pointer_has_both_lines() {
     }
 }
 
-/// Who helps stood alone at the right, with nothing before them.
+/// "No project should have a default folder name still." Who helps stands before the computer there, as beside any folder.
 #[test]
-fn where_no_folder_is_named_the_computer_begins_the_line_also_beside_those_who_help() {
+fn a_session_in_no_project_says_home_in_the_list_and_on_its_card() {
     let mut s = a_list(false);
     helped(&mut s, "Family tree");
     let it = row(&s, "Family tree");
     let whole = s.rect(it);
-    let [title, far, crew] = [".name", ".far", ".crew"].map(|of| s.rect(s.part(it, of)));
-    assert!((far[0] - title[0]).abs() < 0.6, "{far:?} under {title:?}");
-    assert!((crew[0] + crew[2] - (whole[0] + whole[2] - 12.0)).abs() < 0.6, "{crew:?} ends {whole:?}");
+    let [title, folder, crew, far] = [".name", ".where-it-works", ".crew", ".far"].map(|of| s.rect(s.part(it, of)));
+    assert!((folder[0] - title[0]).abs() < 0.6, "{folder:?} under {title:?}");
+    assert!(
+        crew[0] + crew[2] < far[0] && (far[0] + far[2] - (whole[0] + whole[2] - 12.0)).abs() < 0.6,
+        "{crew:?} {far:?}"
+    );
+    s.over(it);
+    s.run(900.0);
+    assert_eq!(s.each(".about-says")[0], "Home");
+    s.over_nothing();
+    s.window.nova.act(|d| d.show_lines(Lines::Three));
+    s.run(500.0);
+    assert!(words(&s, "Gift for the new year", ".works-in")[0].starts_with("Home"));
+    assert!(!s.text().contains("No project"), "{}", s.text());
+}
+
+/// Where the project of another one stands under its box.
+#[test]
+fn a_session_in_no_project_says_home_at_its_foot() {
+    let mut s = Screen::new();
+    s.say("say Hello");
+    s.until("an answer", |s| s.says(".answer").contains("Hello") && s.window.nova.desk.running().is_empty());
+    s.run(300.0);
+    let foot = format!("#says-folder-{}", s.window.nova.here().unwrap());
+    assert_eq!(s.each(&foot), ["Home"]);
+}
+
+/// In the box of a new one and in the list that opens there it is the same word. A folder of the person that is called Home is
+/// another one, and says where it lies.
+#[test]
+fn where_one_chooses_no_project_is_home_too() {
+    let mut s = Screen::new();
+    s.until("agents", |s| s.all(".agents-come").is_empty());
+    assert_eq!(s.says(".box .word"), "Home", "where it goes when nobody chooses");
+    s.say("say Hello");
+    s.until("an answer", |s| s.says(".answer").contains("Hello") && s.window.nova.desk.running().is_empty());
+    let own = s.folder().join("mine").join("Home");
+    std::fs::create_dir_all(&own).unwrap();
+    s.window.nova.act(|d| d.make_project(0, "Home", Some(own.to_string_lossy().into_owned())));
+    s.press("#new-tab");
+    s.run(300.0);
+    assert_eq!(s.says(".box .word"), "Home");
+    s.press(".box .word");
+    s.run(400.0);
+    let all: Vec<_> =
+        s.each(".folder-name").into_iter().zip(s.each(".folder-where")).filter(|it| it.0 == "Home").collect();
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert!(all.iter().any(|it| it.1 == "Nova's own folder") && all.iter().any(|it| it.1.contains("mine")), "{all:?}");
+    assert_eq!(s.all(".folder-now").len(), 1, "one of them is where it goes");
+    s.types("home");
+    s.run(200.0);
+    assert!(s.each(".folder-where").iter().any(|it| it == "Nova's own folder"), "{:?}", s.each(".folder-where"));
+    assert!(!s.text().contains("No project"), "{}", s.text());
+}
+
+/// A second computer that looks the same goes too. The question has the line, and the name of its computer is on the card.
+#[test]
+fn a_question_keeps_its_line_when_two_computers_that_look_the_same_are_away() {
+    let mut s = a_list(false);
+    let name = "Letter to all customers";
+    turns(&mut s, name, Mark::Asks, LONG);
+    goes(&mut s, false);
+    let stood = s.rect(row(&s, name))[3];
+    assert!(stood > 58.0, "{stood}");
+    let now = crate::nova::now();
+    s.window.nova.act(|d| {
+        let (id, system, version) = (HostId::new(), "windows".into(), "1".into());
+        let host = Host { id, name: "Attic".into(), system, laptop: false, made: Some(Made::Desktop), version };
+        d.link("ssh:attic");
+        d.hear("ssh:attic", Down::Welcome { protocol: PROTOCOL, host, start: StartId::new(), nova: ThingId::new() });
+        d.hear("ssh:attic", Down::Rows { rev: 1, rows: vec![], anew: true });
+        d.hear("ssh:attic", Down::Bye { words: nova_model::AWAY.into() });
+        d.time(now);
+    });
+    s.run(500.0);
+    assert!(words(&s, "Family tree", ".far-name")[0].contains("Desktop"), "both are away and look the same");
+    assert_eq!((words(&s, name, ".asks-whole"), s.rect(row(&s, name))[3]), (vec![LONG.to_owned()], stood));
+    assert_eq!(s.window.ui.query_all_in(row(&s, name), ".gone-is").unwrap().len(), 1, "its sign is still there");
+}
+
+/// Nobody read its answer yet, and then it went on at the other computer.
+#[test]
+fn one_that_went_on_elsewhere_says_where_also_while_nobody_read_it() {
+    let mut s = a_list(false);
+    let name = "Prices for the summer";
+    let mut it = s.window.nova.desk.things().find(|it| it.name == name).unwrap().clone();
+    let (id, system, version) = (s.window.nova.desk.host_on(ROAD).unwrap(), "windows".into(), "1".into());
+    let host = Host { id, name: "Desktop".into(), system, laptop: false, made: Some(Made::Desktop), version };
+    it.elsewhere = Some(Box::new(Elsewhere { host, nick: None, thing: ThingId::new(), way: Leaving::Went }));
+    it.rev += 1;
+    s.window.nova.act(|d| d.hear(HERE, Down::Rows { rev: it.rev, rows: vec![Row::Thing(it)], anew: false }));
+    s.run(500.0);
+    assert_eq!(words(&s, name, ".works-in"), ["Went on at Desktop"]);
 }
 
 /// One more, who helps this one.
@@ -279,5 +370,22 @@ fn pictures_of_two_lines() {
             });
             s.shots(&format!("two-lines-{ground}-{name}"), &[(1440.0, 900.0)], 700.0);
         }
+    }
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_a_talk_in_no_project() {
+    for ground in ["black", "night"] {
+        let mut s = Screen::new();
+        s.until("agents", |s| s.all(".agents-come").is_empty());
+        s.window.nova.act(|d| d.set("frame", ground));
+        s.shots(&format!("no-project-{ground}-1-new"), &[(1440.0, 900.0)], 500.0);
+        s.say("say The tree has four branches now.");
+        s.until("an answer", |s| s.says(".answer").contains("four") && s.window.nova.desk.running().is_empty());
+        s.shots(&format!("no-project-{ground}-2-foot"), &[(1440.0, 900.0)], 500.0);
+        s.press("#new-tab");
+        s.press("#new-project");
+        s.shots(&format!("no-project-{ground}-3-choose"), &[(1440.0, 900.0)], 700.0);
     }
 }

@@ -41,7 +41,9 @@ pub fn open(nova: &mut Nova, thing: ThingId) -> bool {
     let it = nova.my::<Looks>();
     *it = Looks { thing: Some(thing), road, name, computer, asked: it.asked, ..Looks::default() };
     look(nova, "");
-    let button = if super::projects::in_box(nova, thing) { format!("project-{thing}") } else { "new-project".into() };
+    // As long as nobody can answer there is no box, and "Project" stands alone.
+    let button =
+        if crate::first::minute(nova, thing).is_some() { "new-project".into() } else { format!("project-{thing}") };
     nova.sheet(Under::Node(button), NAME, |_, at, _| Box::new(Sheet { at, shown: String::new() }));
     true
 }
