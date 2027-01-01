@@ -214,7 +214,7 @@ async fn an_agent_that_says_done_while_the_command_is_red_is_sent_on() {
     );
     assert_eq!((shed.sent_on().len(), shed.goal().turn, shed.w.asks(shed.it).len()), (2, 2, 1), "{:?}", shed.sent_on());
     assert_eq!((shed.w.thing(shed.it).mark, &*shed.w.thing(shed.it).line), (Mark::Fresh, "Reached after 2 turns"));
-    assert_eq!(shed.w.notes(shed.it).last(), Some(&"The goal is reached after 2 turns."));
+    assert_eq!(shed.w.notes(shed.it).last(), Some(&"Goal reached after 2 turns."));
     assert_eq!(
         (read(shed.copy("work.md")), shed.all_mine()),
         ("finished".into(), before),
@@ -239,7 +239,9 @@ async fn a_goal_that_is_checked_as_nova_breaks_stops_and_says_so() {
     shed.begins("start under 300 ms").await;
     shed.until("it stopped", |it| it.is == Stage::Stopped).await;
     let it = shed.it;
-    shed.w.until("it says so", |w| w.notes(it).contains(&"The goal stopped: Nova broke here.") && !w.busy(it)).await;
+    shed.w
+        .until("it says so", |w| w.notes(it).contains(&"Goal stopped: Nova ran into a problem.") && !w.busy(it))
+        .await;
 }
 
 #[tokio::test]
@@ -263,7 +265,7 @@ async fn whoever_changes_the_check_stops_the_goal_and_nova_asks() {
         (1, vec![480.0]),
         "nothing was run with the changed check"
     );
-    shed.presses("Take that turn back").await;
+    shed.presses("Undo that turn").await;
     shed.until("the next turn", |it| it.numbers.len() > 1).await;
     assert_eq!(shed.goal().numbers, [480.0, 310.0]);
     assert!(shed.sent_on()[1].contains("Your last turn was taken back"), "{:?}", shed.sent_on());
@@ -271,7 +273,7 @@ async fn whoever_changes_the_check_stops_the_goal_and_nova_asks() {
     let ask = shed.asked().await;
     assert!(ask.text.starts_with("The check was changed"), "{ask:?}");
     assert_eq!(read(shed.copy("limits.txt")), "slow\n");
-    shed.presses("It still counts").await;
+    shed.presses("Keep the new check").await;
     shed.until("it is reached", |it| it.is == Stage::Done).await;
     assert_eq!(shed.goal().numbers, [480.0, 310.0, 100.0]);
 }
@@ -343,7 +345,7 @@ async fn the_limit_stops_it_and_it_says_how_far_it_came() {
     shed.w.ok(Act::Goal { ask: ask.id, command: shed.goal().command.clone(), turns: 2, share: 50 }).await;
     shed.w.until("the limit", |w| w.asks(shed.it).len() == 2).await;
     let ask = shed.asked().await;
-    assert_eq!(ask.text, "Turn 2 of 2 is over and the goal is not reached. It came from 480 to 400. Go on?");
+    assert_eq!(ask.text, "Turn 2 of 2 is over and the goal isn't reached. It came from 480 to 400. Continue?");
     assert_eq!((shed.goal().turn, shed.sent_on().len(), shed.w.thing(shed.it).mark), (2, 2, Mark::Asks));
     shed.presses("20 more turns").await;
     // Two percent more in each turn, and ten from here on are too much once it begins anew.
@@ -357,7 +359,7 @@ async fn the_limit_stops_it_and_it_says_how_far_it_came() {
     shed.w.ended(shed.it, 1).await;
     shed.begins_with(20, 5).await;
     let ask = shed.asked().await;
-    assert_eq!(ask.text, "6% of your week is used and the goal is not reached. It came from 480 to 390. Go on?");
+    assert_eq!(ask.text, "6% of your week is used and the goal isn't reached. It came from 480 to 390. Continue?");
     shed.presses("Stop here").await;
     shed.until("it stopped", |it| it.is == Stage::Stopped).await;
     shed.w.until("it rests", |w| !w.busy(shed.it)).await;
@@ -416,7 +418,7 @@ async fn only_a_person_gives_one_and_it_is_refused_where_there_can_be_no_copy() 
         Outcome::No(no) => no.words,
         Outcome::Ok => panic!("{text}"),
     };
-    assert!(refused(&mut shed, "/goal ").await.starts_with("Write behind /goal"));
+    assert!(refused(&mut shed, "/goal ").await.starts_with("Type the goal after /goal"));
     shed.w.say(it, "tool goal {\"command\": \"exit 0\", \"files\": []}").await;
     shed.w.ended(it, 1).await;
     assert!(
@@ -441,7 +443,7 @@ async fn only_a_person_gives_one_and_it_is_refused_where_there_can_be_no_copy() 
     assert!(!shed.copy("").exists(), "and its copy is gone");
     fs::remove_dir_all(shed.mine(".git")).unwrap();
     let no = refused(&mut shed, "/goal start under 300 ms").await;
-    assert_eq!(no, "There is no copy of this project: that needs git and a first commit.");
+    assert_eq!(no, "Couldn't create a copy of this project. It needs Git and a first commit.");
 }
 
 /// The check that is there for the first time is said to be the agent's own, and one that git does not see does not count.
@@ -466,7 +468,7 @@ async fn a_check_that_the_agent_wrote_is_said_to_be_its_own() {
     }
     shed.presses("Begin").await;
     shed.until("it is so already", |it| it.is == Stage::Done).await;
-    assert_eq!(shed.w.notes(shed.it).last(), Some(&"The goal is reached before any work."));
+    assert_eq!(shed.w.notes(shed.it).last(), Some(&"Goal reached before any work."));
 }
 
 #[tokio::test]
@@ -623,7 +625,7 @@ async fn a_check_that_hangs_ends_after_a_day() {
     shed.begins("the long one").await;
     shed.until("the next turn", |g| g.turn == 1).await;
     let all = shed.checks();
-    assert_eq!((all.len(), &*all[0].out), (1, "It ran for 24 hours, so Nova ended it."), "{all:?}");
+    assert_eq!((all.len(), &*all[0].out), (1, "It ran for 24 hours, so Nova stopped it."), "{all:?}");
 }
 
 #[cfg(unix)]

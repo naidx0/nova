@@ -131,7 +131,7 @@ pub fn is_copy(original: &str, now: &str) -> bool {
 
 /// Said when it is none.
 pub fn no_copy(label: &str) -> String {
-    format!("{label}{NO_COPY} Nova stopped it, so that nothing goes into the original.")
+    format!("{label}{NO_COPY} Nova stopped it to keep the original safe.")
 }
 
 const NO_COPY: &str = " made no copy of this session.";
@@ -164,7 +164,7 @@ pub(crate) fn no_such_talk(said: &str, talk: &str) -> bool {
 
 /// Why a program did not start. That another account is signed in stays as it is said, so that the host knows it.
 pub(crate) fn no_start(label: &str, said: &str) -> String {
-    if nova_model::other_account(said) { said.into() } else { format!("{label} did not start: {said}") }
+    if nova_model::other_account(said) { said.into() } else { format!("{label} didn't start: {said}") }
 }
 
 fn first(rest: &str) -> &str {
@@ -929,14 +929,14 @@ pub(crate) fn scripted(input: &Value, had: &mut Option<(String, String)>) -> (To
 /// The question a permission asks.
 pub(crate) fn may(tool: &Tool) -> String {
     match tool {
-        Tool::Read => "Read this?".into(),
-        Tool::Search => "Search here?".into(),
-        Tool::Write => "Change this?".into(),
-        Tool::Run => "Run this command?".into(),
-        Tool::Web => "Open this address?".into(),
-        Tool::Agent => "Start another agent?".into(),
-        Tool::Other(name) if name.is_empty() => "Use a tool that it does not name?".into(),
-        Tool::Other(name) => format!("Use {name}?"),
+        Tool::Read => "Allow reading this?".into(),
+        Tool::Search => "Allow searching here?".into(),
+        Tool::Write => "Allow this change?".into(),
+        Tool::Run => "Allow this command?".into(),
+        Tool::Web => "Allow opening this address?".into(),
+        Tool::Agent => "Allow another agent?".into(),
+        Tool::Other(name) if name.is_empty() => "Allow an unnamed tool?".into(),
+        Tool::Other(name) => format!("Allow {name}?"),
     }
 }
 
@@ -985,7 +985,7 @@ pub(crate) fn loosens(name: &str, text: &str, reads: bool) -> Option<String> {
 }
 
 pub(crate) fn not_passed_on(word: &str, label: &str) -> String {
-    format!("Nova does not pass {word} on. What {label} may do is chosen in Nova.")
+    format!("Nova doesn't pass on {word}. Set permissions for {label} in Nova.")
 }
 
 /// Whether the box offers this word. Who is signed in has its own place, and one that sends secrets away is for who knows it
@@ -1007,22 +1007,22 @@ pub(crate) fn leave_out(text: &str, last: bool) -> String {
 
 /// The person chose `Auto`, and its program says that it is not there for this model, plan or version.
 pub(crate) fn no_auto(label: &str) -> String {
-    format!("{label} has no Auto here, so it asks before commands.")
+    format!("{label} has no Auto mode here, so it asks before commands.")
 }
 
 pub(crate) fn too_old_to_hold(label: &str) -> String {
-    format!("{label} cannot be told what it may do. Bring it up to date.")
+    format!("{label} can't be given permissions. Update it.")
 }
 
 /// The person chose this, and its program would do more.
 pub(crate) fn not_held(label: &str, rights: Rights) -> String {
     let what = match rights {
-        Rights::All => return format!("{label} did not take what it may do."),
+        Rights::All => return format!("{label} didn't accept its permissions."),
         Rights::Asks => "ask before commands",
-        Rights::Reads => "only read",
-        Rights::Auto => "ask where its own check says so",
+        Rights::Reads => "read only",
+        Rights::Auto => "ask when it finds something risky",
     };
-    format!("{label} cannot be told to {what}. Choose another agent, or let agents do everything in Settings.")
+    format!("{label} can't be set to {what}. Choose another agent, or allow everything in Settings.")
 }
 
 /// For the session of a helper that the person stopped, where its program does not say so.

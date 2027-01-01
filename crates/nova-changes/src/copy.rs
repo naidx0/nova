@@ -44,7 +44,7 @@ impl Shelf {
                 .is_ok_and(|dir| it.join(".git").is_file() || dir.is_some_and(|it| it.join("logs/HEAD").exists()))
         });
         let below = (self.tools)().zip(top.and_then(|top| folder.strip_prefix(top).ok()));
-        let (tools, below) = below.ok_or("There is no copy of this project: that needs git and a first commit.")?;
+        let (tools, below) = below.ok_or("Couldn't create a copy of this project. It needs Git and a first commit.")?;
         is_new(&tools.git, &self.merges).then(|| below.into()).ok_or("There is no copy of this project: git on this computer is older than 2.38 and could not bring the changes back.")
     }
 
@@ -66,7 +66,7 @@ impl Shelf {
         crate::holds(&self.home, "half a copy");
         let own = Repo::own(&whole(to), &self.home);
         let of = it.repo.own.join("objects").display().to_string();
-        let failed = |e| no(NoCode::Failed, format!("The copy of the project could not be written: {e}"));
+        let failed = |e| no(NoCode::Failed, format!("Couldn't create the copy of the project: {e}"));
         fs::create_dir_all(&own).and_then(|()| fs::write(own.join(OF), of)).or_else(failed)?;
         let book = self.opens(to, true)?;
         let mut copy = book.inner();
@@ -116,7 +116,7 @@ impl Shelf {
             let copy: &mut Inner = &mut copy;
             let theirs = two.spawn(|| copy.of_all());
             let ours = it.repo.moment();
-            (theirs.join().unwrap_or_else(|_| no(NoCode::Failed, "Nova could not look at this copy.")), ours)
+            (theirs.join().unwrap_or_else(|_| no(NoCode::Failed, "Couldn't read this copy.")), ours)
         });
         let (theirs, ours) = (theirs?, ours?);
         if let Some((tree, began, files)) = &origin.clash {
@@ -161,7 +161,7 @@ impl Shelf {
         let (copy, book) = (self.opens(at, true)?, self.book(project)?);
         let (mut copy, mut it) = (copy.inner(), book.inner());
         let Some(job) = it.state.jobs.iter().rfind(|job| job.thing == thing && job.after.is_some()).cloned() else {
-            return no(NoCode::Missing, "Nova does not remember what this changed.");
+            return no(NoCode::Missing, "Nova no longer knows what this changed.");
         };
         let (now, before, after) = (it.repo.moment()?, it.state.jobs.before(&job), job.after.unwrap_or_default());
         if let Some((_, clash)) =
@@ -207,7 +207,7 @@ impl Shelf {
             && e.kind() != io::ErrorKind::NotFound
         {
             if tries.next().is_none() {
-                return no(NoCode::Failed, format!("The copy {} could not be cleared away: {e}", at.display()));
+                return no(NoCode::Failed, format!("Couldn't delete the copy {}: {e}", at.display()));
             }
             sleep(Duration::from_millis(200));
         }
@@ -247,7 +247,7 @@ fn larger<'a>(began: &'a Moment, now: &'a Moment) -> impl Iterator<Item = &'a St
 
 impl Inner {
     pub(crate) fn origin(&self) -> Result<Origin> {
-        self.state.origin.clone().map_or_else(|| no(NoCode::Missing, "This copy is not there any more."), Ok)
+        self.state.origin.clone().map_or_else(|| no(NoCode::Missing, "This copy no longer exists."), Ok)
     }
 
     /// How a copy is now. What another program holds nobody can take over or call unchanged.

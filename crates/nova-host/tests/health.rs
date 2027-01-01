@@ -168,13 +168,13 @@ async fn one_that_hangs_one_that_lies_and_one_that_is_gone_hold_up_nobody() {
     }
     let (silent, after) = of("hangs");
     assert_eq!(silent.is, Is::Silent);
-    assert!(silent.words.contains("is on this computer") && silent.words.contains("did not answer"), "{silent:?}");
+    assert!(silent.words.contains("is installed") && silent.words.contains("didn't respond"), "{silent:?}");
     assert!(*after >= PATIENCE && *after < PATIENCE + Duration::from_secs(1), "{after:?}");
     assert!(!over.load(SeqCst), "it is still at it");
 
     let lies = &of("lies").0;
     assert_eq!((lies.is, &*lies.version), (Is::Wrong, "2.0.1"), "a version is no sign-in");
-    assert!(lies.words.contains("does not say whether somebody is signed in"), "{lies:?}");
+    assert!(lies.words.contains("doesn't report if you're signed in"), "{lies:?}");
     let gone = &of("gone").0;
     assert_eq!(gone.is, Is::Missing);
     assert!(gone.words.starts_with("Nova looked for nova-no-such-agent in "), "{gone:?}");
@@ -324,7 +324,7 @@ async fn the_way_for_phones_says_which_part_of_it_is_broken() {
     let way = |relays, open| Ok(Some(Way { relays, open, may: vec![] }));
     let cases = [
         (Some(Ok(None)), Is::Unused, "yet"),
-        (Some(way(4, true)), Is::Good, "A relay answers"),
+        (Some(way(4, true)), Is::Good, "A relay responds"),
         (Some(way(4, false)), Is::Wrong, "None of 4 relays answered. This computer has no network"),
         (Some(Err(io::ErrorKind::PermissionDenied.into())), Is::Wrong, "key store"),
         (None, Is::Silent, "within 1 seconds"),

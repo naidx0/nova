@@ -185,14 +185,14 @@ pub fn perform(w: &mut Write, it: &DoAccount) -> Result<crate::acts::Then> {
     };
     let mut all = kept(w, agent)?;
     if !matches!(it, DoAccount::New { .. }) && !all.has(account) {
-        return refuse(NoCode::Missing, "This account is not there any more.");
+        return refuse(NoCode::Missing, "This account no longer exists.");
     }
     match it {
         // Pressed twice, or in two windows: it is one.
         DoAccount::New { .. } if all.has(account) => return Ok(None),
         DoAccount::New { .. } => {
             if *account != all.next() {
-                return refuse(NoCode::Late, "Another account came meanwhile. Press again.");
+                return refuse(NoCode::Late, "The account changed in the meantime. Try again.");
             }
             all.last = account.parse().unwrap_or(all.last);
             all.more.push(One { id: account.clone(), name: String::new(), new: true });
@@ -206,13 +206,16 @@ pub fn perform(w: &mut Write, it: &DoAccount) -> Result<crate::acts::Then> {
         }
         DoAccount::Use { .. } => all.uses.clone_from(account),
         DoAccount::Remove { .. } if account.is_empty() => {
-            return refuse(NoCode::Invalid, "The first account is the program's own. Sign out of it instead.");
+            return refuse(NoCode::Invalid, "The first account can't be removed. Sign out of it instead.");
         }
         DoAccount::Remove { .. } if all.uses == *account => {
             return refuse(NoCode::Invalid, "This account is in use. Switch to another one first.");
         }
         DoAccount::Remove { .. } if w.running_with(&account_key(agent, account))? => {
-            return refuse(NoCode::Late, "A turn still uses this account. Wait for it to finish, then try again.");
+            return refuse(
+                NoCode::Late,
+                "An agent is still using this account. Wait for it to finish, then try again.",
+            );
         }
         DoAccount::Remove { .. } => all.more.retain(|it| it.id != *account),
         DoAccount::Then { .. } | DoAccount::SignsOut { .. } => {}

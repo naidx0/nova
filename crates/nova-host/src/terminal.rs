@@ -72,7 +72,7 @@ const STANDS: Duration = Duration::from_millis(500);
 const UNSEEN: Duration = Duration::from_secs(2);
 /// How long programs have to end by themselves when their terminal is taken away.
 const LEAVE: Duration = Duration::from_secs(2);
-const CUT_OFF: &str = "The computer or Nova stopped, and this terminal with it.";
+const CUT_OFF: &str = "This terminal ended when Nova or the computer stopped.";
 
 /// How the last row ends when somebody has to answer it.
 const QUESTION: [char; 3] = ['?', ':', ']'];
@@ -206,10 +206,10 @@ impl Host {
     ) -> Result<Got, No> {
         let core = self.core();
         if !core.windows.get(&window).is_some_and(crate::Window::is_here) {
-            return Err(crate::no(NoCode::Forbidden, "Only Nova on the computer itself can do this."));
+            return Err(crate::no(NoCode::Forbidden, "You can only do this in Nova on that computer."));
         }
         if command.trim().is_empty() || command.contains(char::is_control) {
-            return Err(crate::no(NoCode::Invalid, "This is not one command."));
+            return Err(crate::no(NoCode::Invalid, "Enter a single command."));
         }
         self.to_terminal(&core, thing, Order::Runs(line.clone(), id, command));
         Ok(Got::Runs)
@@ -1084,8 +1084,8 @@ impl Terminal {
                 self.save();
             }
             Err(why) => {
-                self.screen.ended = Some(format!("{} could not start: {why}", shell.program.display()));
-                self.tell(Mark::Stopped, "Could not start", Some("could not start"));
+                self.screen.ended = Some(format!("Couldn't start {}: {why}", shell.program.display()));
+                self.tell(Mark::Stopped, "Couldn't start", Some("could not start"));
             }
         }
     }
@@ -1156,10 +1156,10 @@ impl Terminal {
         }
         let asked = std::mem::take(&mut self.stops);
         let words = match code {
-            _ if asked => "Nova stopped it.".into(),
-            Some(0) => "The shell has ended.".into(),
-            Some(code) => format!("The shell has ended with {code}."),
-            None => "The shell was ended from outside.".into(),
+            _ if asked => "Stopped".into(),
+            Some(0) => "Terminal ended.".into(),
+            Some(code) => format!("Terminal ended with exit code {code}."),
+            None => "Terminal was closed by another app.".into(),
         };
         let result = match code {
             _ if asked => None,

@@ -254,8 +254,8 @@ async fn one_that_is_signed_out_while_its_session_works_says_so_and_nobody_takes
     w.until("at work", |w| spoke(w, thing, "One")).await;
     fs::remove_file(home(at, "2").join("in")).unwrap();
     fs::write(at.join("go"), "").unwrap();
-    w.until("a card", |w| w.decisions.iter().any(|it| it.title == "Pretend is not signed in")).await;
-    let card = w.decisions.iter().find(|it| it.title == "Pretend is not signed in").unwrap().clone();
+    w.until("a card", |w| w.decisions.iter().any(|it| it.title == "Pretend isn't signed in")).await;
+    let card = w.decisions.iter().find(|it| it.title == "Pretend isn't signed in").unwrap().clone();
     let ways = serde_json::to_string(&card.choices).unwrap();
     assert!(ways.contains("pretend-2"), "it signs in to that one: {ways}");
     let all = look(&mut w).await;
@@ -579,7 +579,7 @@ async fn an_account_without_a_plan_asks_for_another_one_and_then_goes_on() {
     let mut w = Window::open(at);
     let thing = w.thread_with(pick()).await;
     w.say(thing, "fail Your account does not have access to Made. Subscribe at https://example.test/upgrade.").await;
-    let title = "This account has no plan for it";
+    let title = "This account has no plan that includes it";
     w.until("the card", |w| w.decisions.iter().any(|it| it.title == title && it.state == Decided::Open)).await;
     let card = w.decisions.iter().find(|it| it.title == title).unwrap().clone();
     assert_eq!((&*card.choices[0].label, &card.choices[0].does), ("Another plan", &Does::Model));
@@ -713,7 +713,9 @@ async fn a_lost_talk_of_a_program_with_one_sign_in_is_told_anew_and_says_so() {
     assert_eq!(w.ends(thing).last(), Some(&Why::Done));
     assert!(told(at)[before..].iter().any(|it| it.contains(TOLD)));
     let notes = |w: &Window| {
-        w.all(thing).filter(|it| matches!(&it.body, Body::Note(it) if it.contains("told it anew"))).count()
+        w.all(thing)
+            .filter(|it| matches!(&it.body, Body::Note(it) if it.contains("sent it the full history again")))
+            .count()
     };
     assert_eq!(notes(&w), 1);
 }
@@ -1449,7 +1451,7 @@ async fn what_begins_before_the_command_is_typed_is_not_signed_out() {
         w.say(thing, "say Slow\nhold").await;
         w.until("at work", |w| spoke(w, thing, "Slow")).await;
         let said = types(at, &mut w).await;
-        assert_eq!(said, ["A session works with this account. Stop it, or wait until it is done."], "talks: {talks}");
+        assert_eq!(said, ["A session is using this account. Stop it, or wait until it's done."], "talks: {talks}");
         fs::write(at.join("go"), "").unwrap();
         w.ended(thing, 1).await;
         assert_eq!(types(at, &mut w).await, ["Goodbye"]);

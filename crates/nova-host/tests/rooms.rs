@@ -97,7 +97,7 @@ async fn who_is_taken_out_in_the_middle_of_a_stream_gets_no_further_byte() {
     for id in [guest, PersonId::new()] {
         let mut again = house.enters_by(id, 1 << 20).await;
         let Down::Bye { words } = again.hear().await.unwrap() else { panic!("let in again") };
-        assert!(words.contains("not open to you") && again.hear().await.is_err());
+        assert!(words.contains("don't have access") && again.hear().await.is_err());
     }
 }
 
@@ -948,7 +948,7 @@ async fn a_choice_that_the_room_does_not_have_counts_as_typed() {
     // One answer for every agent that is not in the room, also for one that the owner does not have.
     for name in ["other", "nobody"] {
         let no = ben.act(chooses(thing, "@pretend\nsay no", "pretend", Called::Agent(name.into()))).await;
-        assert!(matches!(&no, Outcome::No(no) if no.words == format!("{name} is not in this room.")), "{no:?}");
+        assert!(matches!(&no, Outcome::No(no) if no.words == format!("{name} isn't in this session.")), "{no:?}");
     }
     let nobody = chooses(thing, "@pretend\nsay gone", "pretend", Called::Person(PersonId::new()));
     assert_eq!(ben.act(nobody).await, Outcome::Ok);
@@ -1430,7 +1430,7 @@ async fn a_guest_hears_one_answer_for_all_that_are_not_in_the_room() {
         let is = Called::Agent(name.into());
         let chosen = ada.act(chooses(thing, &format!("@{name}\nsay hello"), name, is)).await;
         for out in [typed, chosen] {
-            assert!(matches!(&out, Outcome::No(no) if no.words == format!("{name} is not in this room.")), "{out:?}");
+            assert!(matches!(&out, Outcome::No(no) if no.words == format!("{name} isn't in this session.")), "{out:?}");
         }
         assert_eq!(ada.says(thing, &format!("@{name} and @agent\nsay with {name}")).await, Outcome::Ok);
         ada.until_said(&format!("with {name}")).await;
@@ -1534,7 +1534,7 @@ async fn gate_a_guest_who_presses_stop_ends_a_turn_and_no_command_that_a_session
         ada.until("it waits", waits).await;
         let no = ada.act(Act::Stop { thing }).await;
         assert!(
-            matches!(&no, Outcome::No(no) if no.words == "Only its owner can end what runs there."),
+            matches!(&no, Outcome::No(no) if no.words == "Only the owner can stop what runs there."),
             "a guest ended what the owner runs: {no:?}"
         );
     }
@@ -1546,7 +1546,7 @@ async fn gate_a_guest_who_presses_stop_ends_a_turn_and_no_command_that_a_session
     assert!(matches!(&no, Outcome::No(no) if no.words == "Nothing is running here."), "{no:?}");
     // A turn that runs is stopped by a guest, as ever.
     assert_eq!(owner.says(thing, "@agent\nsay At it\nhold\nsay Never this").await, Outcome::Ok);
-    after.until_said("At it").await;
+    after.until_said("Running").await;
     // It names what it saw, as every window of today. For something else it is no, and "End now" is the owner's.
     let task = rows(&after, thing).last().unwrap().task;
     let halt = |task, now| Act::Halt { thing, task, now, with: vec![] };

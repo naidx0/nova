@@ -162,7 +162,7 @@ async fn forty_are_ordered_and_six_work_at_once_in_order_and_none_twice() {
     let last = w.thing(all[39]);
     assert_eq!(
         (last.fares(last.touched), &*last.line, last.busy()),
-        (Fares::Waits, "Waits for room, 33 before it", true)
+        (Fares::Waits, "Waiting for a free slot, 33 ahead", true)
     );
     assert_eq!(last.part.as_deref(), Some("All of it"));
     while let Some((p, key)) = live.pop_front() {
@@ -337,7 +337,7 @@ async fn one_whose_plan_is_used_up_waits_for_that_and_the_others_go_past_it() {
     w.until("it says for what", |w| w.thing(one).waits && w.thing(one).limit == Some(AtLimit { until: Some(until) }))
         .await;
     assert!(programs.none() && !w.thing(two).waits);
-    assert_eq!(w.thing(one).line, "Waits for the limit of its plan");
+    assert_eq!(w.thing(one).line, "Waiting for the plan to reset");
     assert_eq!(does(&mut programs.next().await).await.0, "one");
     w.until("it is at work", |w| !w.thing(one).waits && w.thing(one).limit.is_none()).await;
 }
@@ -402,7 +402,7 @@ async fn a_helper_goes_on_by_itself_with_the_one_that_was_chosen_for_that() {
     q.words("w", "It is done.").await;
     q.end(key, Why::Done).await;
     w.until("it is over", |w| !w.busy(one)).await;
-    assert_eq!((w.notes(one), w.thing(one).limit), (vec!["The plan of a is used up. b goes on."], None));
+    assert_eq!((w.notes(one), w.thing(one).limit), (vec!["a reached its plan limit. b continues."], None));
     assert!(programs.none() && others.none());
 }
 
@@ -494,10 +494,10 @@ fn lines(w: &Window, all: &[ThingId]) -> Vec<String> {
 }
 
 const FOR_MEMORY: [&str; 4] = [
-    "Waits for memory",
-    "Waits for memory, 1 before it",
-    "Waits for memory, 2 before it",
-    "Waits for memory, 3 before it",
+    "Waiting for free memory",
+    "Waiting for free memory, 1 ahead",
+    "Waiting for free memory, 2 ahead",
+    "Waiting for free memory, 3 ahead",
 ];
 
 /// An agent that only rests gives its memory to one that waits for it, the longest rest first. Not one that somebody looks at.
@@ -580,7 +580,7 @@ async fn the_line_says_what_is_missing_and_how_many_are_before_it() {
     BUSY.store(true, SeqCst);
     let since = Instant::now();
     w.until("it is the processor", |w| {
-        lines(w, &all) == ["Waits for the processor", "Waits for the processor, 1 before it"]
+        lines(w, &all) == ["Waiting for the processor", "Waiting for the processor, 1 ahead"]
     })
     .await;
     assert!(since.elapsed() < Duration::from_secs(6), "{:?}", since.elapsed());
@@ -589,7 +589,7 @@ async fn the_line_says_what_is_missing_and_how_many_are_before_it() {
     let (p, key) = works.remove(0);
     p.end(key, Why::Done).await;
     assert_eq!(does(&mut programs.next().await).await.0, "part 2");
-    w.until("the last one is the first", |w| w.thing(all[1]).line == "Waits for the processor").await;
+    w.until("the last one is the first", |w| w.thing(all[1]).line == "Waiting for the processor").await;
     let it = w.thing(all[0]);
     assert_eq!((it.waits, it.lacks), (false, None));
 }
@@ -616,11 +616,11 @@ async fn one_that_waits_for_its_plan_is_before_nobody_and_does_not_start_now() {
         work.push(p);
     }
     let next = boss.starts(&mut w, "three", "b").await;
-    w.until("it is the first", |w| w.thing(next).line == "Waits for memory").await;
+    w.until("it is the first", |w| w.thing(next).line == "Waiting for free memory").await;
     let it = w.thing(plan);
-    assert_eq!((&*it.line, it.waits, it.lacks), ("Waits for the limit of its plan", true, None));
+    assert_eq!((&*it.line, it.waits, it.lacks), ("Waiting for the plan to reset", true, None));
     let no = w.act(Act::StartNow { thing: plan, at: None }).await;
-    assert!(matches!(&no, Outcome::No(no) if no.words == "Its plan is used up, so it would not come far."), "{no:?}");
+    assert!(matches!(&no, Outcome::No(no) if no.words == "Its plan limit is reached, so it can't run."), "{no:?}");
     assert!(w.thing(plan).waits && programs.none());
 }
 
@@ -1088,8 +1088,7 @@ async fn a_crash_is_tried_again_once_and_that_is_said() {
         text.starts_with("Nova or your program was ended in the middle of this.") && again.resume.is_some(),
         "{text}"
     );
-    w.until("the talk says so", |w| w.notes(one) == ["Its program ended in the middle, so Nova started it once more."])
-        .await;
+    w.until("the talk says so", |w| w.notes(one) == ["The agent stopped unexpectedly. Nova restarted it."]).await;
     again.tell(Event::Began(Some(k.clone()))).await;
     again.words("w", "All of it.").await;
     again.end(k, Why::Done).await;
@@ -1856,7 +1855,7 @@ mod helper_follow {
         drop(host);
         drop(p);
 
-        let note = "Its program ended in the middle, so Nova started it once more.";
+        let note = "The agent stopped unexpectedly. Nova restarted it.";
         if !stop {
             let gated = Arc::new(BeforeReady { puppet: puppet.clone(), first: AtomicBool::new(true) });
             let options = Options {
@@ -2174,7 +2173,7 @@ mod helper_owner {
     use super::*;
 
     const QUESTION: &str = "Check the blue receipt.";
-    const NOTE: &str = "Its program ended in the middle, so Nova started it once more.";
+    const NOTE: &str = "The agent stopped unexpectedly. Nova restarted it.";
     const AGAIN: &str = "Nova or your program was ended in the middle of this. \
         See what is done already, do nothing a second time, and go on.";
 
@@ -3281,11 +3280,11 @@ async fn gate_after_a_restart_in_the_wait() {
     assert!(w.thing(one).commands.is_empty(), "{:?}", w.thing(one).commands);
     assert!(programs.none(), "the one who asked is not woken before that");
     n.tell(Event::Began(Some(key.clone()))).await;
-    n.words("again", "I ran the tests again, all pass").await;
+    n.words("again", "I ran tests again, all pass").await;
     n.end(key, Why::Done).await;
     let mut n = programs.next().await;
     let Tell::Say { text, .. } = n.hear().await else { panic!("not a message") };
-    assert!(text.contains("I ran the tests again, all pass"), "{text}");
+    assert!(text.contains("I ran tests again, all pass"), "{text}");
     w.until("it waits for nothing", |w| w.thing(one).fares(0) == Fares::Done).await;
     w.wait(1000).await;
     assert!(programs.none(), "nobody else is woken");
@@ -3460,7 +3459,7 @@ async fn what_is_held_back_comes_with_the_next_message_of_whoever_asked() {
     p.tell(Event::Call { part: "job".into(), call: over }).await;
     let ended = |w: &Window| w.all(one).any(|i| matches!(&i.body, Body::Call(c) if c.state == CallState::Failed));
     w.until("the command has ended", ended).await;
-    for (words, times) in [("Try it again", 1), ("And now?", 0)] {
+    for (words, times) in [("Try again", 1), ("And now?", 0)] {
         let say = Want::Say {
             to: tools::short(one.0),
             words: words.into(),

@@ -585,7 +585,7 @@ async fn where_the_folder_is_gone_it_can_be_read() {
     let _engine = Engine::start(home);
     let mut w = Window::open(home);
     let row = looks(&mut w).await.rows.remove(0);
-    assert_eq!(row.reason.as_deref(), Some("Its folder is gone"));
+    assert_eq!(row.reason.as_deref(), Some("Folder not found"));
     w.ok(brings(&row)).await;
     w.look_at(row.id).await;
     assert_eq!(w.words(row.id), ["Fixed."]);
@@ -649,11 +649,7 @@ async fn a_log_that_is_too_large_does_not_come_and_the_list_says_so() {
     let mut w = Window::open(home);
     let all = looks(&mut w).await;
     assert_eq!(all.rows.iter().map(|it| &*it.session).collect::<Vec<_>>(), ["one"]);
-    assert!(
-        all.issues.iter().any(|it| it == "2 of them are larger than 200 MB and do not come over."),
-        "{:?}",
-        all.issues
-    );
+    assert!(all.issues.iter().any(|it| it == "2 are larger than 200 MB and can't be imported."), "{:?}", all.issues);
     w.ok(brings(&all.rows[0])).await;
     // All of its parts count together.
     fs::write(&at, [zipped(900), zipped(900)].concat()).unwrap();
@@ -675,5 +671,5 @@ async fn a_place_that_cannot_be_opened_is_said() {
     let _engine = Engine::start(home);
     let mut w = Window::open(home);
     let all = looks(&mut w).await;
-    assert!(all.issues.iter().any(|it| it == "1 of them could not be read."), "{:?}", all.issues);
+    assert!(all.issues.iter().any(|it| it == "1 couldn't be read."), "{:?}", all.issues);
 }

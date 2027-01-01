@@ -141,7 +141,7 @@ async fn a_letter_comes_in_and_an_agent_reads_and_sorts_it_only_when_the_person_
     let batch = said.rsplit(' ').next().unwrap().trim_end_matches('.').to_owned();
     let said =
         s.tool(agent, "use_tool", json!({"tool": "change", "arguments": json!({"do": "undo", "to": batch})})).await;
-    assert!(said.contains("Taken back"), "{said}");
+    assert!(said.contains("Canceled"), "{said}");
     assert!(s.stream(Which::Open).await.talks.iter().any(|it| it.id == letter.id));
 
     // The person does the same, and takes it back.
@@ -442,7 +442,7 @@ async fn a_file_of_a_letter_is_named_and_brought_when_the_person_asks_and_leads_
     assert_eq!(files.iter().map(|it| &*it.name).collect::<Vec<_>>(), ["../a plan.pdf"]);
     assert_eq!(first, GotBrain::Files { letter, files: files.clone() });
     let other = s.no(AskBrain::CardFiles(nova_model::DecisionId::new())).await;
-    assert_eq!(other, "This letter is not here any more.");
+    assert_eq!(other, "This email no longer exists.");
     assert!(!at.join("attached").exists(), "nothing is brought before somebody asks");
     let file = files[0].clone();
     let ask = AskBrain::Attached { letter, file };
@@ -462,8 +462,8 @@ async fn a_file_of_a_letter_is_named_and_brought_when_the_person_asks_and_leads_
     std::fs::remove_dir_all(at.join("attached")).unwrap();
     assert_eq!(s.asked(ask).await, GotBrain::Attached(path));
     let gone = brain::Attached { part: "../../9".into(), ..files[0].clone() };
-    assert_eq!(s.no(AskBrain::Attached { letter, file: gone }).await, "This file is not there any more.");
-    assert_eq!(s.no(AskBrain::Files(i64::MAX)).await, "This letter is not here any more.");
+    assert_eq!(s.no(AskBrain::Attached { letter, file: gone }).await, "This no longer file is.");
+    assert_eq!(s.no(AskBrain::Files(i64::MAX)).await, "This email no longer exists.");
     assert!(post.changes().is_empty() && post.sent().is_empty());
 }
 
@@ -1455,7 +1455,7 @@ async fn that_github_did_not_say_what_is_new_is_said_and_nothing_new_is_no_refus
     let well = Some(String::new());
     assert_eq!(looks(&mut s).await, well);
     assert_eq!(looks(&mut s).await, well, "nothing is new");
-    let refused = Some("GitHub did not say what is new. Nova asks again soon.".to_owned());
+    let refused = Some("Couldn't get updates from GitHub. Nova will try again soon.".to_owned());
     for then in [&one, &json!([])] {
         says("no", &one);
         assert_eq!(looks(&mut s).await, refused);
@@ -1606,7 +1606,7 @@ async fn a_transcript_that_cannot_be_read_once_stays_and_is_read_when_it_can_be(
 
     writes("Ada: The plums and the quinces go to Bo.\n", 2);
     may(0o000);
-    assert_eq!(finds(&mut s, "plums").await, (1, "Orchard.md cannot be read.".into()));
+    assert_eq!(finds(&mut s, "plums").await, (1, "Couldn't read Orchard.md.".into()));
     may(0o644);
     assert_eq!(finds(&mut s, "quinces").await, (1, String::new()));
 }

@@ -128,7 +128,7 @@ fn a_skill_is_taken_away_and_brought_back_by_an_id_of_the_window() {
         "goes":[
             [{"home":"notes"},"alone"],
             [{"project":"hours"},"shared"],
-            [{"home":"plugins/x/cup"},{"stays":"Comes with the plugin Figma"}]
+            [{"home":"plugins/x/cup"},{"stays":"From the plugin Figma"}]
         ],
         "gone":[{"id":ID,"skill":{"project":"old"},"name":"old","until":9}]
     }});

@@ -27,9 +27,9 @@ const HOOKS: Duration = Duration::from_secs(15 * 60);
 const AWAY: Duration = Duration::from_secs(3 * 60);
 pub const NOTHING: &str = "0000000000000000000000000000000000000000";
 
-const NO_BRANCH: &str = "No branch is chosen in this folder, so there is nothing to send.";
-const NO_REMOTE: &str = "This repository has no other place to send to. Add a remote first.";
-const NEWER: &str = "There are other commits now than you saw, so nothing was sent. Look again.";
+const NO_BRANCH: &str = "No branch is checked out in this folder, so there's nothing to push.";
+const NO_REMOTE: &str = "This repository has no remote. Add one first.";
+const NEWER: &str = "The commits changed since you looked, so nothing was pushed. Review them again.";
 
 type Entries = BTreeMap<String, Side>;
 /// What a path gets in a commit. Nothing: it goes.
@@ -96,7 +96,7 @@ pub fn commit(repo: &Repo, name: &str) -> Option<String> {
 
 /// The commit where this branch left the one it came from.
 pub fn left_from(repo: &mut Repo) -> Result<Option<String>> {
-    let nowhere = || no(NoCode::Missing, "This branch did not leave another one that Nova knows of.");
+    let nowhere = || no(NoCode::Missing, "Nova can't tell which branch this one started from.");
     let here = repo.here(false);
     let (Some(head), Some(branch)) = (&here.head, &here.branch) else { return nowhere() };
     let far = remote(&here, branch).and_then(|r| Some(format!("refs/remotes/{r}/{}", main_of(repo, &here, &r)?)));
@@ -162,10 +162,7 @@ pub fn goes_out(repo: &mut Repo, gh: bool, urls: &BTreeMap<String, String>) -> O
     it.remote.clone_from(&remote);
     it.push = Some(unsent(repo, &stands, &head, &remote, &here));
     let Some(into) = main_of(repo, &stands, &remote) else {
-        return not(
-            it,
-            "Nova does not know yet which branch a pull request would go into. Fetch once, then look again.",
-        );
+        return not(it, "Nova doesn't know the target branch for a pull request yet. Fetch once, then try again.");
     };
     it.into.clone_from(&into);
     // One that leads nowhere has no commits to compare with.
@@ -184,14 +181,14 @@ pub fn goes_out(repo: &mut Repo, gh: bool, urls: &BTreeMap<String, String>) -> O
         _ => all.iter().rev().map(|c| format!("- {c}\n")).collect(),
     };
     if all.is_empty() {
-        return not(it, "Everything here is already there. Commit something first.");
+        return not(it, "Everything is already pushed. Commit something first.");
     }
     let sent = repo.commit_of(&stands, &format!("refs/remotes/{remote}/{}", it.to));
     it.commits = if let Some(sent) = sent { log(repo, &head, from.into_iter().chain([sent]).collect()).0 } else { all };
     if !gh {
         return not(
             it,
-            "The program gh is not on this computer. Install it from cli.github.com, sign in, and look again.",
+            "GitHub CLI (gh) isn't installed on this computer. Install it from cli.github.com, sign in, and try again.",
         );
     }
     Some(it)
@@ -202,7 +199,7 @@ fn merge(own: &Path, ours: &[u8], base: &[u8], theirs: &[u8], git: &Program) -> 
     let names = ["merge-ours", "merge-base", "merge-theirs"].map(|n| own.join(n));
     for (name, bytes) in names.iter().zip([ours, base, theirs]) {
         if let Err(e) = fs::write(name, bytes) {
-            return no(NoCode::Failed, format!("Nova could not write in its folder: {e}"));
+            return no(NoCode::Failed, format!("Couldn't write to Nova's folder: {e}"));
         }
     }
     let ask =
@@ -221,7 +218,7 @@ fn send(git: &Program, remote: &str, head: &str, to: &str, mine: bool) -> Result
         let words = if newer {
             format!("{remote} has commits on {to} that are not here. Take them in first. Nothing was sent.")
         } else {
-            format!("Git could not send this. It says:\n{}", complaint(&said.err))
+            format!("Git couldn't push this:\n{}", complaint(&said.err))
         };
         return no(NoCode::Failed, words);
     }
@@ -239,10 +236,7 @@ impl Book {
             return no(NoCode::Invalid, why);
         }
         if shown.look.kept != parts {
-            return no(
-                NoCode::Late,
-                "Something you kept has changed since, so nothing was committed. Look at it again.",
-            );
+            return no(NoCode::Late, "Something you included has changed, so nothing was committed. Review it again.");
         }
         self.inner().commit(&shown, message)
     }
@@ -253,7 +247,7 @@ impl Book {
         let shown = self.shown(thing, span)?;
         // Files are named by what they were and are. The look itself is another one whenever anything else was written.
         if seen != see::became(&shown.files) {
-            return no(NoCode::Late, "Something changed since you looked, so nothing was committed. Look at it again.");
+            return no(NoCode::Late, "Something changed since you looked, so nothing was committed. Review it again.");
         }
         let mut it = self.inner();
         if let Some(why) = it.no_commit() {
@@ -282,7 +276,7 @@ impl Book {
             let (name, email) = who.trim().rsplit_once(char::is_whitespace).unwrap_or_default();
             let email = email.trim_matches(['<', '>']);
             if name.trim().is_empty() || !email.contains('@') {
-                return no(NoCode::Invalid, "Write both, like this: Ada Lovelace ada@example.com");
+                return no(NoCode::Invalid, "Enter both, like this: Ada Lovelace ada@example.com");
             }
             git.run(&["config", "user.name", name.trim()], b"")?;
             git.run(&["config", "user.email", email], b"")?;
@@ -296,14 +290,14 @@ impl Book {
         let git = &it.repo.git;
         let fits = git.say(&["check-ref-format", "--branch", name], b"", AWAY)?.status.success();
         if !fits {
-            return no(NoCode::Invalid, format!("A branch cannot be called \"{name}\"."));
+            return no(NoCode::Invalid, format!("\"{name}\" isn't a valid branch name."));
         }
         if commit(&it.repo, &format!("refs/heads/{name}")).is_some() {
-            return no(NoCode::Invalid, format!("There is a branch {name} already."));
+            return no(NoCode::Invalid, format!("A branch named {name} already exists."));
         }
         let said = git.pressed().say(&["switch", "--quiet", "--no-track", "--create", name], b"", HOOKS)?;
         if branch(&it.repo).as_deref() != Some(name) {
-            return no(NoCode::Failed, format!("Git did not make this branch. It says:\n{}", complaint(&said.err)));
+            return no(NoCode::Failed, format!("Git couldn't create this branch:\n{}", complaint(&said.err)));
         }
         it.decided()
     }
@@ -318,11 +312,11 @@ impl Book {
     pub fn switch(&self, name: &str) -> Result<()> {
         let mut it = self.inner();
         if commit(&it.repo, &format!("refs/heads/{name}")).is_none() {
-            return no(NoCode::Missing, format!("There is no branch {name} here any more."));
+            return no(NoCode::Missing, format!("The branch {name} no longer exists here."));
         }
         let said = it.repo.git.pressed().say(&["switch", "--quiet", "--no-guess", name], b"", HOOKS)?;
         if branch(&it.repo).as_deref() != Some(name) {
-            return no(NoCode::Failed, format!("It stays on its branch. Git says:\n{}", complaint(&said.err)));
+            return no(NoCode::Failed, format!("Couldn't switch branches. Git says:\n{}", complaint(&said.err)));
         }
         it.decided()
     }
@@ -352,7 +346,7 @@ impl Book {
             let it = &mut *it;
             let here = it.repo.here(true);
             let Some(goes) = goes_out(&mut it.repo, it.gh.is_some(), &it.state.urls) else {
-                return no(NoCode::Invalid, "There is no commit yet to send.");
+                return no(NoCode::Invalid, "There's no commit to push yet.");
             };
             let Some(gh) = &it.gh else { return no(NoCode::Invalid, goes.no.unwrap_or_default()) };
             (goes, it.repo.git.clone(), gh.clone(), here.branch.clone())
@@ -367,7 +361,7 @@ impl Book {
             return no(NoCode::Invalid, "A pull request needs a title.");
         }
         if !gh.say(&self.root, &["auth", "status"], "")?.well() {
-            let words = "The program gh is not signed in, so nothing was sent. Run `gh auth login` in a terminal, then try again.";
+            let words = "GitHub CLI (gh) isn't signed in, so nothing was pushed. Run `gh auth login` in a terminal, then try again.";
             return no(NoCode::Invalid, words);
         }
         send(&git, &goes.remote, head, to, here.as_deref() == Some(to))?;
@@ -379,7 +373,7 @@ impl Book {
             let why = complaint(&said.err);
             return no(
                 NoCode::Failed,
-                format!("The branch {to} was sent, but there is no pull request. gh says:\n{why}"),
+                format!("The branch {to} was pushed, but the pull request couldn't be created. gh says:\n{why}"),
             );
         };
         let mut it = self.inner();
@@ -395,14 +389,14 @@ impl Inner {
         }
         let old = self.repo.head();
         if old != shown.head {
-            return no(NoCode::Late, "Somebody else has just committed here. Look again, then commit.");
+            return no(NoCode::Late, "Someone else just committed here. Review the changes, then commit.");
         }
         let was =
             old.as_ref().map(|old| self.repo.git.run(&["ls-tree", "-r", "-z", "--full-tree", old], b"")).transpose()?;
         let was = entries(&was.unwrap_or_default());
         let (changes, ids) = self.kept(shown, &was)?;
         if changes.is_empty() {
-            return no(NoCode::Late, "What you kept is in the last commit already.");
+            return no(NoCode::Late, "What you included is already in the last commit.");
         }
         let index = self.repo.own.join("commit-index");
         let _ = fs::remove_file(&index);
@@ -421,10 +415,10 @@ impl Inner {
             let all = format!("{}\n{}", String::from_utf8_lossy(&said.out), said.err);
             let last: Vec<&str> = all.lines().filter(|l| !l.trim().is_empty()).collect();
             let last = last[last.len().saturating_sub(12)..].join("\n");
-            return no(NoCode::Failed, format!("Git did not commit this. It says:\n{last}"));
+            return no(NoCode::Failed, format!("Git couldn't commit this:\n{last}"));
         }
         let Some(new) = new.filter(|n| Some(n) != old.as_ref()) else {
-            return no(NoCode::Failed, "Git said that it committed, but there is no new commit.");
+            return no(NoCode::Failed, "Git reported success, but there's no new commit.");
         };
         for id in ids {
             let now = self.state.kept.get(&id).cloned().flatten();

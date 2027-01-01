@@ -288,7 +288,7 @@ impl Agent for Acp {
                 (Rights::All, None, _) => (&self.args, None),
                 (Rights::Asks, None, Some([asks, _])) => (asks, None),
                 (Rights::Reads, None, Some([_, reads])) => (reads, None),
-                _ => return talk::refuse(format!("{} cannot be told what it may do.", self.label)),
+                _ => return talk::refuse(format!("{} has no permission settings.", self.label)),
             };
             let speak = Speaks {
                 name: self.name.clone(),
@@ -1227,7 +1227,7 @@ impl Speaks {
         if error.is_object() {
             let words = match error["code"].as_i64() {
                 Some(SIGN_IN) => {
-                    format!("{} is not signed in. Sign in with its own program, then try again.", self.label)
+                    format!("{} isn't signed in. Sign in with its own app, then try again.", self.label)
                 }
                 _ => {
                     let more = [&error["data"]["message"], &error["data"]["details"], &error["data"]];

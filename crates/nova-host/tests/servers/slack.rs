@@ -214,7 +214,7 @@ impl Slack {
                 return (200, json!({"ok": true, "user": user}));
             }
             "users.conversations" => {
-                let all = json!([{"id": "C00DESIGN", "name": "design", "purpose": {"value": "How it looks"}},
+                let all = json!([{"id": "C00DESIGN", "name": "design", "purpose": {"value": "Style"}},
                     {"id": "D0000ADA", "is_im": true, "user": "U0000ADA"}]);
                 return (200, json!({"ok": true, "channels": all}));
             }
@@ -377,7 +377,7 @@ async fn what_was_written_to_me_in_slack_comes_once_with_names_and_the_rest_of_a
     let three = [
         ("Ada Byron", "The one for people & questions", "In #design"),
         ("Grace", "Can @Me look at the plan (https://a.example/x)?", "In #design"),
-        ("Ada Byron", "Is the paper 300 g?", "To you alone"),
+        ("Ada Byron", "Is the paper 300 g?", "To you only"),
     ];
     assert_eq!(cards(&w), three, "I answered one, and a robot wants nothing");
     let brings: Vec<_> = w.servers[&id].brings.iter().map(|it| (&*it.what, it.went.clone())).collect();
@@ -451,7 +451,7 @@ async fn my_answer_goes_into_the_same_thread_once_after_my_allow_and_no_agent_ca
     slack.allow(&back).await;
     w.until("it goes by itself", |w| {
         let it = w.decisions.iter().find(|it| it.id == card.id).unwrap();
-        matches!(&it.state, Decided::Handled { how, .. } if how == "You answered it.")
+        matches!(&it.state, Decided::Handled { how, .. } if how == "You replied.")
     })
     .await;
     slack.looks(&mut w).await;

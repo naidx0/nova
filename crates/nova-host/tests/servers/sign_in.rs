@@ -408,7 +408,7 @@ async fn only_a_service_that_says_it_has_no_sign_in_wants_a_key() {
             }
         });
     }
-    let away = "The sign-in service did not answer. Try again.";
+    let away = "The sign-in service didn't respond. Try again.";
     assert_eq!(said, [nova_model::servers::NO_SIGN_IN, away, away]);
 }
 
@@ -475,7 +475,7 @@ async fn a_sign_in_that_an_older_nova_kept_says_so_and_one_can_sign_in_again() {
     let id = site.signed_in(&mut w, at).await;
     std::fs::write(at.join("older-keys"), "").unwrap();
     w.ok(Act::Server(DoServer::Try { id })).await;
-    fails(&mut w, id, "An older Nova kept this").await;
+    fails(&mut w, id, "An older version of Nova saved this").await;
     assert_eq!(w.servers[&id].login, Some(Login::Expired), "its row has the button");
     _ = site.visit(at, id).await;
 }
@@ -508,7 +508,7 @@ async fn who_lets_agents_change_things_signs_in_once_more_where_the_service_keep
     _ = site.visit(at, id).await;
     // While that is open more is wanted: the browser is asked anew.
     w.ok(Act::Server(DoServer::May { id, may: May::Agents })).await;
-    fails(&mut w, id, "Sign in once more").await;
+    fails(&mut w, id, "Sign in again").await;
     _ = site.visit_for(at, id, "fruit.read fruit.write").await;
     site.private(at);
 }
@@ -562,7 +562,7 @@ async fn a_wrong_return_and_a_refusal_never_reach_the_token_endpoint() {
         back.query_pairs_mut().clear().append_pair("state", &state);
         let why = if way == "deny" {
             back.query_pairs_mut().append_pair("iss", &issuer).append_pair("error", "access_denied");
-            "did not allow"
+            "didn't allow"
         } else {
             if way == "wrong issuer" {
                 back.query_pairs_mut().append_pair("iss", &site.at);

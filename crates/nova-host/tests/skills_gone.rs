@@ -333,7 +333,7 @@ async fn it_comes_back_whole_after_a_restart_and_overwrites_nothing() {
     assert_eq!(w.act_as(receipt, act).await, Outcome::Ok, "a repeat");
     let new = tree(&first);
     let back = |id, workspace| Act::BringSkill { id, workspace };
-    assert!(why(&mut w, back(one, space)).await.contains("stands in its place"));
+    assert!(why(&mut w, back(one, space)).await.contains("a new folder with the same name"));
     assert_eq!((tree(&first), ids(ways(&mut w, space).await)), (new, vec![two, one]), "and it can still come back");
     assert_eq!(w.no(back(two, other)).await, NoCode::Missing, "not by way of another project");
     fs::remove_dir_all(&first).unwrap();
@@ -639,16 +639,16 @@ async fn what_stays_says_why() {
     let goes: BTreeMap<_, _> = ways(&mut w, space).await.goes.into_iter().collect();
     let cup = home(&format!("plugins/{id}/cup"));
     assert_eq!(goes[&home("plugins/mine")], SkillGoes::Alone);
-    assert_eq!(goes[&cup], SkillGoes::Stays("Comes with the plugin Figma".into()));
-    assert_eq!(why(&mut w, away(space, cup).1).await, "Comes with the plugin Figma");
+    assert_eq!(goes[&cup], SkillGoes::Stays("From the plugin Figma".into()));
+    assert_eq!(why(&mut w, away(space, cup).1).await, "From the plugin Figma");
     // Nothing is forbidden to root, so these two are told by everybody else.
     #[cfg(unix)]
     let everybody = !rustix::process::geteuid().is_root();
     #[cfg(windows)]
     let everybody = true;
     if everybody {
-        assert_eq!(goes[&home("locked")], SkillGoes::Stays("Nova cannot read it".into()));
-        assert_eq!(why(&mut w, away(space, home("locked")).1).await, "Nova cannot read it");
+        assert_eq!(goes[&home("locked")], SkillGoes::Stays("Nova can't read it".into()));
+        assert_eq!(why(&mut w, away(space, home("locked")).1).await, "Nova can't read it");
         assert!(there(&locked));
         #[cfg(unix)]
         {

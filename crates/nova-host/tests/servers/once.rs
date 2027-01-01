@@ -249,7 +249,7 @@ async fn one_that_never_answers_costs_only_who_waits_for_that() {
     tokio::time::sleep(Duration::from_millis(800)).await;
     h.begins(1, &find("milk")).await;
     let words = h.heard(0).await;
-    assert!(words.contains("It said nothing for 2 seconds."), "{words}");
+    assert!(words.contains("No response for 2 seconds."), "{words}");
     assert_eq!(h.heard(1).await, "find: milk");
     h.shop.behave("modern");
     assert_eq!(h.asks(2, &buy("rice")).await, "buy: rice");

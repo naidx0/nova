@@ -159,7 +159,7 @@ pub const JUST_THIS: &str = "This agent, this time";
 
 /// The line under it. `extended`: their extensions would be there, too.
 pub fn site_may(site: &str, extended: bool) -> String {
-    format!("You are signed in on {site}{}.", if extended { ", with your extensions" } else { "" })
+    format!("You're signed in to {site}{}.", if extended { ", with your extensions" } else { "" })
 }
 
 /// The person has a page, and whoever works there waits for them.

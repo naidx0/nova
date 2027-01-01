@@ -213,7 +213,7 @@ impl Program {
         if !matches!(self.runs, Runs::All) && top.is_some_and(|it| files::git_dir(it).is_err()) {
             return no(
                 NoCode::Forbidden,
-                "Git keeps what it knows of this folder on another computer, and Nova does not go there.",
+                "Git stores this folder's history on another computer, which Nova doesn't access.",
             );
         }
         let known = match &self.runs {
@@ -456,12 +456,13 @@ fn all_of(pipe: impl Read, _: &AtomicBool) -> Vec<u8> {
 /// The lines of a complaint that say something.
 pub fn complaint(err: &str) -> String {
     if err.contains("promisor remote") || err.contains("' not allowed") && err.contains("unable to read ") {
-        return "A piece of this project is not on this computer, and Nova fetches nothing by itself. Run `git diff HEAD` here in a terminal, then look again.".into();
+        return "Part of this project isn't on this computer. Run `git diff HEAD` here in a terminal, then try again."
+            .into();
     }
     let useful = |line: &&str| !line.trim().is_empty() && !line.starts_with("hint:") && !line.starts_with("warning:");
     let words = err.lines().filter(useful).take(8).collect::<Vec<_>>().join("\n");
     let words = words.trim_start_matches("fatal: ").trim_start_matches("error: ");
-    if words.is_empty() { "Git did not say why it failed.".into() } else { words.chars().take(1000).collect() }
+    if words.is_empty() { "Git failed without giving a reason.".into() } else { words.chars().take(1000).collect() }
 }
 
 fn end(child: &mut Child) {
@@ -479,7 +480,7 @@ fn end(child: &mut Child) {
     let _ = child.wait();
 }
 
-pub const NO_GH: &str = "The program gh is not on this computer.";
+pub const NO_GH: &str = "GitHub CLI (gh) isn't installed on this computer.";
 
 /// GitHub's program, which knows who the person is, or what stands for it in a test.
 pub trait Gh: Send + Sync {

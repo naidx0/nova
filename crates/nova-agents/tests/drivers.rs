@@ -1190,8 +1190,8 @@ async fn codex_does_not_begin_where_it_does_not_say_that_it_is_kept() {
     let home = Folder::new();
     for (start, others, why) in [
         ("looser", false, "Codex cannot be kept to its folder. A newer version of it can."),
-        ("unread", false, "Codex did not start: the config cannot be read"),
-        ("tells", true, "Codex tells every session what your AGENTS.md says, so it cannot work in a room with others."),
+        ("unread", false, "Codex didn't start: the config cannot be read"),
+        ("tells", true, "Codex shares your AGENTS.md with every session, so it can't be used in a shared session."),
     ] {
         assert_eq!(kept(Rights::All, start, others, &home.0).await.0.err().as_deref(), Some(why), "{start}");
     }
@@ -1403,8 +1403,8 @@ async fn a_question_about_the_computer_ends_with_the_turn() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_open_question_ends_with_the_turn() {
-    turn_until_ask("allow", "ask Run this command? Run rm x (It deletes a file)").await;
-    turn_until_ask("allow once", "ask Run this command? Run rm x (It deletes a file) only once").await;
+    turn_until_ask("allow", "ask Allow this command? Run rm x (It deletes a file)").await;
+    turn_until_ask("allow once", "ask Allow this command? Run rm x (It deletes a file) only once").await;
     turn_until_ask("ask", TEA).await;
 }
 
@@ -1601,7 +1601,7 @@ async fn omp_without_a_model_says_so() {
     let mut talk = of(FAKES[3], Rights::All, "no model").await;
     talk.say("hello").await;
     let lines = talk.until(|line| line.starts_with("gone")).await;
-    let expect = "gone Failed(\"OMP has no model yet. Sign in to a provider, then send it again.\")";
+    let expect = "gone Failed(\"OMP has no model yet. Sign in to a provider, then send again.\")";
     assert_eq!(lines.last().unwrap(), expect);
 }
 
@@ -2002,7 +2002,7 @@ async fn a_stopped_helper_takes_its_command_along_and_its_session_is_told() {
     talk.tell(Tell::StopCall("job".into())).await;
     // The command does not end at the first try, so the helper is not over.
     let lines = talk.until(|line| line.starts_with("job Agent Pear ")).await;
-    assert!(lines.last().unwrap().contains(" Running Could not stop it"), "{lines:?}");
+    assert!(lines.last().unwrap().contains(" Running Couldn't stop it"), "{lines:?}");
     talk.tell(Tell::StopCall("job".into())).await;
     let lines = talk.turn().await;
     assert!(lines.iter().any(|line| line.starts_with("job Agent Pear CutOff")), "{lines:?}");
@@ -2095,7 +2095,7 @@ async fn a_word_behind_a_slash_is_heard_and_none_lets_it_loose() {
         assert!(told(talk.turn().await).contains(&"words you said /review".into()), "{name}");
         talk.say(&format!("{word} go on")).await;
         let label = if name == "omp" { "OMP".into() } else { known(name).label };
-        let no = format!("Nova does not pass {word} on. What {label} may do is chosen in Nova.");
+        let no = format!("Nova doesn't pass on {word}. Set permissions for {label} in Nova.");
         assert_eq!(told(talk.turn().await), [format!("ended Failed({no:?})")]);
         talk.say("about").await;
         let lines = talk.turn().await;
@@ -2108,7 +2108,7 @@ async fn a_word_behind_a_slash_is_heard_and_none_lets_it_loose() {
 async fn no_word_of_omp_lets_it_loose_by_another_way() {
     let mut talk = Talk::new(FAKES[3].0, FAKES[3].1).await;
     talk.say("/mcp:add more").await;
-    let no = "Nova does not pass /mcp on. What OMP may do is chosen in Nova.";
+    let no = "Nova doesn't pass on /mcp. Set permissions for OMP in Nova.";
     assert_eq!(told(talk.turn().await), [format!("ended Failed({no:?})")]);
     talk.say("/force:read go on").await;
     assert!(told(talk.turn().await).contains(&"words you said /force:read go on".into()));
@@ -2734,7 +2734,7 @@ async fn a_codex_that_refuses_the_old_word_asks_before_commands_all_the_same() {
         let mut talk = of(FAKES[1], Rights::Asks, start).await;
         talk.say("rights").await;
         let lines = talk.until(|line| line.starts_with("gone")).await;
-        let expect = "gone Failed(\"Codex cannot be told to ask before commands. Choose another agent, or let agents do everything in Settings.\")";
+        let expect = "gone Failed(\"Codex can't be set to ask before commands. Choose another agent, or allow everything in Settings.\")";
         assert_eq!(lines.last().unwrap(), expect, "{start}");
     }
 }
@@ -2895,7 +2895,7 @@ async fn where_auto_is_not_there_it_asks_and_says_so_once() {
     ] {
         let (_, it) = builtins().into_iter().find(|it| it.0 == name).unwrap();
         let mut talk = chose(&*it, name, Rights::Auto, start).await;
-        let note = format!("note {} has no Auto here, so it asks before commands.", it.label());
+        let note = format!("note {} has no Auto mode here, so it asks before commands.", it.label());
         for notes in [1, 0] {
             talk.say("rights").await;
             let lines = told(talk.turn().await);
@@ -2929,7 +2929,7 @@ async fn who_would_do_more_than_auto_does_nothing() {
         let mut talk = chose(&*it, name, rights, start).await;
         talk.say("rights").await;
         let lines = told(talk.turn().await);
-        let no = format!("{} cannot be told to ask", it.label());
+        let no = format!("{} can't be set to ask", it.label());
         assert!(lines.iter().any(|it| it.contains(&no)), "{name}: {lines:?}");
         assert!(!lines.iter().any(|it| it.starts_with("words bypass")), "{name}: {lines:?}");
     }
@@ -3189,7 +3189,7 @@ async fn a_start_that_fails_says_why() {
         assert!(matches!(&first, Some(Event::Gone(Why::Failed(words))) if words.contains("is not there")), "{first:?}");
     }
     let words = gone("fake", FAKES[2].1, "signed out").await;
-    assert!(words.contains("is not signed in"), "{words}");
+    assert!(words.contains("isn't signed in"), "{words}");
     let words = gone(FAKES[1].0, FAKES[1].1, "another").await;
     assert!(nova_model::other_account(&words) && !nova_agents::talk_is_gone(&words), "{words}");
     let words = gone("omp", FAKES[3].1, "elsewhere").await;
@@ -4418,7 +4418,7 @@ async fn a_yes_for_the_session_is_for_one_tool_of_one_server() {
             let Some(Event::Ask { kind, text, why, wants, .. }) = asked else { panic!("{form}: nobody was asked") };
             let one = AskKind::Permission { tool: Tool::Other(tool.into()), target: String::new(), always: true };
             assert_eq!((&kind, wants, &*heard), (&one, Wants::Leave, "allowed"), "{form}");
-            assert_eq!((text, &*why), (format!("Use {tool}?"), "cup: blue"), "{form}");
+            assert_eq!((text, &*why), (format!("Allow {tool}?"), "cup: blue"), "{form}");
         }
     }
 }
@@ -4449,7 +4449,7 @@ async fn a_wrapper_that_does_not_say_what_is_in_it_is_asked_for_each_time() {
             };
             assert!(why.contains(if form == "blind" { "blue" } else { "cupshop" }), "{form}: what it holds: {why}");
             assert_eq!((tool, always), (Tool::Other(String::new()), false), "{form}");
-            assert_eq!(text, "Use a tool that it does not name?", "{form}");
+            assert_eq!(text, "Allow an unnamed tool?", "{form}");
         }
     }
 }
@@ -4523,13 +4523,13 @@ async fn devin_is_never_let_loose() {
     // It says yes and is in another mode, or does not say in which.
     for (at, name) in [(4, "Devin"), (5, "Antigravity")] {
         for start in ["stubborn", "says no mode"] {
-            let mut all = vec![(Rights::Asks, "cannot be told to ask before commands")];
-            all.extend((at == 4).then_some((Rights::Reads, "cannot be told to only read")));
+            let mut all = vec![(Rights::Asks, "can't be set to ask before commands")];
+            all.extend((at == 4).then_some((Rights::Reads, "can't be set to read only")));
             for (rights, says) in all {
                 let mut talk = of(FAKES[at], rights, start).await;
                 talk.say("hello").await;
                 let lines = told(talk.turn().await);
-                let instead = "Choose another agent, or let agents do everything in Settings.";
+                let instead = "Choose another agent, or allow everything in Settings.";
                 assert_eq!(lines, [format!("ended Failed(\"{name} {says}. {instead}\")")], "{start}");
             }
         }

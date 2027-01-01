@@ -27,7 +27,7 @@ type Blobs = BTreeMap<String, Vec<u8>>;
 /// A path and what git has there, before and after.
 pub type Turn = (String, [Option<Side>; 2]);
 
-const CHANGED: &str = "This changed since it was shown, so nothing was done. Look at it again.";
+const CHANGED: &str = "This changed since it was loaded, so nothing was done. Review it again.";
 
 fn late<T>() -> Result<T> {
     no(NoCode::Late, CHANGED)
@@ -44,7 +44,7 @@ struct Found<'a> {
 fn find<'a>(shown: &'a Shown, what: &What) -> Result<Found<'a>> {
     let Some(at) = shown.files.iter().position(|f| f.path == what.path) else { return late() };
     let Some(place) = shown.from[at] else {
-        return no(NoCode::Invalid, "This file is too large: Nova has no copy of what it was.");
+        return no(NoCode::Invalid, "This file is too large to undo. Nova has no copy of the earlier version.");
     };
     let file = &shown.patch.files[place];
     if what.ids == [file.id.clone()] {
@@ -57,7 +57,7 @@ fn find<'a>(shown: &'a Shown, what: &What) -> Result<Found<'a>> {
     if let Some((from, to)) = what.lines
         && (parts.len() != 1 || from >= to || to as usize > parts[0].rows.len())
     {
-        return no(NoCode::Invalid, "These lines are not in one part.");
+        return no(NoCode::Invalid, "These lines aren't next to each other.");
     }
     Ok(Found { file, parts, whole: false })
 }
@@ -190,13 +190,13 @@ impl Book {
     /// Takes the last keep or drop back.
     pub fn undo(&self) -> Result<()> {
         let mut it = self.inner();
-        let Some(undo) = it.state.undo.last().cloned() else { return no(NoCode::Late, "There is nothing to undo.") };
+        let Some(undo) = it.state.undo.last().cloned() else { return no(NoCode::Late, "Nothing to undo.") };
         // A reopened book has a new staging name. A kill during Undo must leave it known.
         it.save()?;
         if let Err(mut why) = it.writes(&undo.files, true, true, &Blobs::new()) {
             if why.words == CHANGED {
                 // It stays: the bytes are still there when the file is as it was.
-                why.words = "This changed since then, so it cannot be undone here.".into();
+                why.words = "This changed again since, so it can't be undone here.".into();
             }
             return Err(why);
         }
@@ -257,10 +257,7 @@ impl Inner {
         let mut above = place.parent();
         while let Some(folder) = above.filter(|f| *f != self.repo.root) {
             if fs::symlink_metadata(folder).is_ok_and(|m| m.is_symlink()) {
-                return no(
-                    NoCode::Invalid,
-                    format!("The folder of {path} is a link now, so nothing was written there."),
-                );
+                return no(NoCode::Invalid, format!("The folder of {path} is now a link, so nothing was written."));
             }
             above = folder.parent();
         }
@@ -282,7 +279,7 @@ impl Inner {
         blobs: &mut Blobs,
     ) -> Result<Vec<Before>> {
         if all.iter().any(|it| it.1.iter().flatten().any(Side::is_repository)) {
-            return no(NoCode::Invalid, "This is another repository. Drop the change in there.");
+            return no(NoCode::Invalid, "This is another repository. Undo the change there.");
         }
         let (goes, mut out, mut keep) =
             (going(all.iter().filter(|it| it.1[1].is_none()).map(|it| &*it.0)), vec![], vec![]);
@@ -399,7 +396,7 @@ impl Inner {
         let (mode, bytes) = current;
         let back = edit::without(&shown.patch, file, bytes, &git, before.as_deref(), |at| rows.contains(&at));
         let Some(back) = back else {
-            let words = "Git keeps this file in another form than it has here, so only the whole file can be dropped.";
+            let words = "Git stores this file in a different form, so you can only undo the whole file.";
             return no(NoCode::Invalid, words);
         };
         let lay = |bytes: &[u8]| self.repo.keep(bytes).map(|id| Some(Side { mode: (*mode).into(), id }));
@@ -468,7 +465,7 @@ impl Inner {
             parts = self.state.parts(&self.repo);
         }
         if let Err(e) = fs::create_dir(&parts) {
-            return no(NoCode::Failed, format!("Could not stage the changes: {e}"));
+            return no(NoCode::Failed, format!("Couldn't stage the changes: {e}"));
         }
         let staged = self.stage(&ways, &goes, &parts, all, blobs);
         let (mut ready, mut trouble) = staged.inspect_err(|_| _ = fs::remove_dir_all(&parts))?;
@@ -523,7 +520,7 @@ impl Inner {
             }
         }
         on_the_disk(&parts.join(".gitignore"))
-            .or_else(|e| no(NoCode::Failed, format!("The disk did not take it: {e}")))?;
+            .or_else(|e| no(NoCode::Failed, format!("Couldn't write to the disk: {e}")))?;
         Ok((ready, trouble))
     }
 
@@ -542,9 +539,10 @@ impl Inner {
             side.as_ref()
                 .map(|side| {
                     let bytes = known.iter().find_map(|map| map.get(&side.id));
-                    bytes
-                        .map(|b| (&*side.mode, &b[..]))
-                        .ok_or_else(|| No { code: NoCode::Failed, words: format!("Nova has lost what {path} was.") })
+                    bytes.map(|b| (&*side.mode, &b[..])).ok_or_else(|| No {
+                        code: NoCode::Failed,
+                        words: format!("Nova no longer has the earlier version of {path}."),
+                    })
                 })
                 .transpose()
         });

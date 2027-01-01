@@ -409,7 +409,7 @@ fn links_and_programs() {
     w.book.put_back(w.thing, SPAN, &all(&w.file(SPAN, "in/x.txt"))).unwrap();
     fs::rename(w.root.join("in"), &out).unwrap();
     symlink(&out, w.root.join("in")).unwrap();
-    assert!(w.book.undo().unwrap_err().words.contains("is a link now"));
+    assert!(w.book.undo().unwrap_err().words.contains("is now a link"));
     assert_eq!(fs::read(out.join("x.txt")).unwrap(), b"one\n");
 }
 

@@ -20,7 +20,7 @@ use std::{
 use tokio::sync::watch;
 
 const NONE: Duration = Duration::ZERO;
-const ENDED: &str = "It had ended. What runs there now goes on.";
+const ENDED: &str = "It had stopped. What runs there now continues.";
 
 /// The way from a window to its engine. It can be cut, and mended.
 struct Wire {
@@ -329,7 +329,7 @@ async fn a_stop_ends_a_helper_that_was_begun_once_more() {
     w.until("a helper", |w| helper(w).is_some_and(|it| it.busy())).await;
     let it = helper(&w).unwrap();
     w.look_at(it.id).await;
-    let again = "Its program ended in the middle, so Nova started it once more.";
+    let again = "The agent stopped unexpectedly. Nova restarted it.";
     let waits = |w: &Window| w.busy(it.id) && w.words(it.id).contains(&"Again at it");
     w.until("it is at it again", waits).await;
     assert_eq!(w.notes(it.id), [again]);
@@ -393,7 +393,7 @@ async fn a_stop_for_a_step_names_the_try_that_one_saw() {
     w.until("the step ended", |w| matches!(w.plans[&id].steps[0].state, State::Stopped(_))).await;
     w.ok(does(DoPlan::Again { thing, step, times: 0 })).await;
     w.until("it works again", |w| w.plans[&id].steps[0].state == State::Works).await;
-    let again = "This was started again since then, so it goes on.";
+    let again = "This was restarted since, so it keeps running.";
     assert_eq!(says(&w.act(one).await), again);
     assert!(w.plans[&id].steps[0].then.is_none(), "the new try goes on");
     let now = press(&w, Some(step));

@@ -123,7 +123,7 @@ async fn a_session_goes_on_at_another_computer_with_its_talk_and_what_is_unsaved
     let gone = |it: &Down| matches!(it, Down::Rows { rows, .. } if rows.iter().any(|it| matches!(it, Row::Gone(Gone::Draft(_)))));
     assert!(near.heard.iter().any(gone));
     let Outcome::No(no) = near.says(it.boss, "say Too late").await else { panic!("it was taken") };
-    assert_eq!(no.words, "This went on at Desk.");
+    assert_eq!(no.words, "Continued on Desk.");
     near.does(Act::Settle { id: it.boss, settled: true, at: None }).await;
     assert_eq!(till(&it.shop(0)), "two\n", "here nothing is taken away");
 }
@@ -146,7 +146,7 @@ async fn a_project_in_which_somebody_works_there_is_not_touched() {
     let from = Command::new("git").current_dir(&folder).args(["remote", "get-url", "origin"]).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&from.stdout).trim(), "https://example.com/acme/shop.git");
     let notes = notes(&it, 1, new).await;
-    assert_eq!(notes, ["This came from Laptop. Its project has a folder of its own here."]);
+    assert_eq!(notes, ["Moved from Laptop. Its project has a folder of its own here."]);
     asks(&mut far, new, "run cat till.txt").await;
     until_row(&mut far, new, "it is done", |it| !it.busy()).await;
 }
@@ -188,7 +188,7 @@ async fn an_agent_that_is_not_there_or_not_signed_in_is_said_and_refused() {
         let row = until_row(&mut near, it.boss, "it stayed", |it| it.elsewhere.is_none()).await;
         assert!(!row.busy());
         let last = notes(&it, 0, it.boss).await.pop().unwrap();
-        assert_eq!(last, format!("It stayed here. {says}."));
+        assert_eq!(last, format!("Couldn't move it. {says}."));
     }
 }
 
@@ -253,7 +253,7 @@ async fn it_can_stay_here_after_all_and_stop_makes_it_go_now() {
     near.does(Act::Stop { thing: it.boss }).await;
     gone(&mut near, &mut far, (it.boss, new)).await;
     let no = near.act(Act::GoElsewhere { thing: it.boss, new, on: None }).await;
-    assert!(matches!(&no, Outcome::No(no) if no.words == "It is there already."), "{no:?}");
+    assert!(matches!(&no, Outcome::No(no) if no.words == "It's already there."), "{no:?}");
 }
 
 /// The line breaks while all of it goes over. Here it is as it was, and there is nothing of it.
@@ -282,7 +282,7 @@ async fn what_breaks_on_its_way_stays_here_as_it_was() {
     timeout(LONG_ENOUGH, begun).await.unwrap();
     it.wire.cut();
     until_row(&mut near, it.boss, "it stays", |it| it.elsewhere.is_none()).await;
-    assert_eq!(notes(&it, 0, it.boss).await.pop().unwrap(), "It stayed here. Desk went away while it was sent.");
+    assert_eq!(notes(&it, 0, it.boss).await.pop().unwrap(), "Couldn't move it. Desk went away while it was sent.");
     asks(&mut near, it.boss, "say Two").await;
     near.until_said("Two").await;
     // The next time nothing of the first one is in the way, and then nothing of it is left.
@@ -766,7 +766,7 @@ async fn read_one_that_was_handed_to_a_computer_that_is_no_longer_paired_can_be_
         asks(&mut near, it.boss, "say Here").await;
         until_row(&mut near, it.boss, "it goes on here", |it| !it.busy() && it.line == "Here").await;
         let notes = notes(&it, 0, it.boss).await;
-        assert_eq!(notes.last().unwrap(), "It goes on here again. It may go on at Desk too.");
+        assert_eq!(notes.last().unwrap(), "Resumed here. It may still be running on Desk too.");
         return;
     }
     panic!("it was never caught in between");

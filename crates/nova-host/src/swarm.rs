@@ -646,13 +646,13 @@ fn starts(it: &mut Thing) {
 pub fn starts_now(w: &mut Write, thing: ThingId) -> Result<bool> {
     let Some(it) = w.thing(thing)? else { return tools::refuse(NoCode::Missing, "This is not there any more.") };
     if !it.waits {
-        return if it.busy() { Ok(false) } else { tools::refuse(NoCode::Late, "It does not wait any more.") };
+        return if it.busy() { Ok(false) } else { tools::refuse(NoCode::Late, "It's no longer queued.") };
     }
     if it.limit.is_some() {
-        return tools::refuse(NoCode::Late, "Its plan is used up, so it would not come far.");
+        return tools::refuse(NoCode::Late, "Its plan limit is reached, so it can't run.");
     }
     let Some((item, _)) = begins_with(w, thing)? else {
-        return tools::refuse(NoCode::Late, "It does not wait any more.");
+        return tools::refuse(NoCode::Late, "It's no longer queued.");
     };
     w.keep(AT_ONCE, thing.0, Some(&item))?;
     w.change_thing(thing, starts)?;

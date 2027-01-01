@@ -673,7 +673,7 @@ impl Speak for Speaks {
         let none = ["No default model", "No model available", "No models available"];
         none.iter()
             .any(|it| complaints.contains(it))
-            .then(|| format!("{LABEL} has no model yet. Sign in to a provider, then send it again."))
+            .then(|| format!("{LABEL} has no model yet. Sign in to a provider, then send again."))
     }
 
     fn stop_call(&mut self, part: &str, desk: &mut Desk) -> bool {

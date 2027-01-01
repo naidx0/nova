@@ -321,7 +321,7 @@ async fn three_helpers_one_is_stopped_and_the_results_come_together() {
     let helps = Mark::Working { work: Work::Help };
     // It waits, and the list says for whom.
     p.w.until("the turn of the boss is over", |w| w.ends(boss).len() == 1 && w.thing(boss).mark == helps).await;
-    assert_eq!(p.w.thing(boss).line, "Waits for 3 others");
+    assert_eq!(p.w.thing(boss).line, "Waiting for 3 others");
     assert!([two, three].iter().all(|t| p.w.thing(*t).from == Some(boss)));
     let one = p.come("One").await;
     p.w.ended(one, 1).await;
@@ -1338,7 +1338,7 @@ async fn nova_sees_what_everybody_does_in_every_project() {
     let list = p.nova(&tool("find", json!({}))).await.remove(0);
     let at = |words: &str| list.find(words).unwrap_or_else(|| panic!("no {words} in {list}"));
     let id = short(search.0);
-    assert!(at("At work") < at(&format!("{id} Speed up the search | works: Running cargo bench")));
+    assert!(at("Working") < at(&format!("{id} Speed up the search | works: Running cargo bench")));
     assert!(at("Waits for the person") < at("Shipping | asks the person: Which one?"));
     assert!(at("Letters") < at("Lately") && at("Lately") < at("Old things"), "{list}");
     assert!(list.contains("| in shop") && list.contains("| in blog") && !list.contains("this is you"), "{list}");
@@ -1817,7 +1817,7 @@ async fn a_talk_is_opened_to_hear_of_an_agent_only_when_something_is_new() {
     is("2", false);
     let thing = w.thread_with(Pick { agent: "other".into(), model: None, effort: None }).await;
     w.say(thing, "hello").await;
-    w.until("the card", |w| w.decisions.iter().any(|it| it.title == "Other is not signed in")).await;
+    w.until("the card", |w| w.decisions.iter().any(|it| it.title == "Other isn't signed in")).await;
     looks(folder.path(), false).await;
 }
 
@@ -2338,7 +2338,7 @@ async fn an_agent_has_the_persons_sign_in_when_they_say_so() {
     p.w.until("the question", |w| w.asks(one).len() == 2).await;
     // Their extensions are named only where they are on.
     let whys: Vec<_> = p.w.asks(one).iter().map(|it| &*it.why).collect();
-    assert_eq!(whys, ["You are signed in on x.example.", "You are signed in on bank.example, with your extensions."]);
+    assert_eq!(whys, ["You're signed in to x.example.", "You're signed in to bank.example, with your extensions."]);
     let ask = p.w.asks(one)[1].id;
     p.w.ok(Act::Answer { ask, answer: Answer::Picked(vec![2]) }).await;
     p.w.until("the end of the turn", |w| w.ends(one).len() == 3).await;
@@ -2533,7 +2533,7 @@ async fn a_question_for_a_sign_in_waits_and_the_answer_counts_later() {
         p.w.send(Up::Paged { id: p.w.pages[n].id, answer: stops.clone() });
         p.w.until("the end of the turn", |w| w.ends(one).len() == n + 2).await;
         let said = p.w.words(one).last().unwrap().to_string();
-        assert!(said.contains("signed in to x.example") && said.contains("has not answered yet"), "{said}");
+        assert!(said.contains("signed in to x.example") && said.contains("no response yet"), "{said}");
     }
     assert_eq!((p.w.asks(one).len(), p.w.may.len()), (1, 0));
     let ask = p.w.asks(one)[0].id;
@@ -2907,7 +2907,7 @@ async fn draw_needs_no_page_and_takes_its_steps_in_each_way() {
 /// answer in the files of the person.
 #[tokio::test]
 async fn the_window_of_a_tryout_answers_every_tool() {
-    const SILENT: [&str; 3] = ["did not answer in time", "has not answered yet", "No window of Nova"];
+    const SILENT: [&str; 3] = ["did not answer in time", "no response yet", "No window of Nova"];
     let mut p = Place::new();
     let space = p.project("shop").await;
     let shop = p.folder.path().join("shop");
@@ -3326,7 +3326,7 @@ async fn an_agent_that_looks_for_a_part_of_nova_hears_which_tool_it_is() {
         ("routine", "`settings` with what"),
         ("plan", "`plan` with a title"),
         ("settings", "Settings, General, Agents"),
-        ("permissions", "What agents may do"),
+        ("permissions", "Agent permissions"),
         ("window", "`borrow` asks"),
     ] {
         for (name, given) in [("find", json!({"words": words})), ("read", json!({"what": words}))] {
@@ -3376,10 +3376,10 @@ async fn the_file_of_a_drawing_follows_its_name_but_not_under_an_agent() {
     assert!(!read[0].contains("There is no drawing"), "{read:?}");
 
     // Another one has the name.
-    std::fs::write(at("Taken"), "theirs").unwrap();
-    p.w.ok(rename("Taken")).await;
-    p.w.until("its name", |w| w.things[&page].name == "Taken").await;
-    assert_eq!((std::fs::read_to_string(at("Taken")).unwrap().as_str(), at("Start").exists()), ("theirs", true));
+    std::fs::write(at("Chosen"), "theirs").unwrap();
+    p.w.ok(rename("Chosen")).await;
+    p.w.until("its name", |w| w.things[&page].name == "Chosen").await;
+    assert_eq!((std::fs::read_to_string(at("Chosen")).unwrap().as_str(), at("Start").exists()), ("theirs", true));
 }
 
 /// Pressing "Pay" twice would be worse than not knowing.
@@ -3976,12 +3976,12 @@ async fn a_command_it_opens_runs_and_can_be_read() {
     let mut said = String::new();
     for _ in 0..100 {
         said = p.does(one, &read).await.remove(0);
-        if said.contains("The shell has ended.") {
+        if said.contains("Terminal ended.") {
             break;
         }
         p.w.wait(50).await;
     }
-    assert!(said.starts_with("The shell has ended. The end of what it shows:\n<data "), "{said}");
+    assert!(said.starts_with("Terminal ended. The end of what it shows:\n<data "), "{said}");
     // What a shell makes of it, not the words as they were typed.
     let sum = if cfg!(windows) { "three" } else { "42 three" };
     assert!(said.contains("one  two") && said.contains(sum) && said.contains("from=\"terminal "), "{said}");

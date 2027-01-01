@@ -16,15 +16,15 @@ fn invalid() -> No {
 }
 
 fn failed() -> No {
-    no(NoCode::Failed, "Nova could not read this public repository. Check its link and try again.")
+    no(NoCode::Failed, "Couldn't read this public repository. Check the link and try again.")
 }
 
 fn smaller() -> No {
-    no(NoCode::Invalid, "There is too much here. Open one skill folder and paste its link.")
+    no(NoCode::Invalid, "This link has too many files. Paste the link to a single skill folder.")
 }
 
 fn unsafe_file() -> No {
-    no(NoCode::Invalid, "Choose a skill with ordinary files. Nova cannot add links or files outside its folder.")
+    no(NoCode::Invalid, "This skill links to files outside its folder, which Nova can't add.")
 }
 
 fn simple(part: &str) -> bool {
@@ -109,7 +109,7 @@ impl Tree {
             }
         }
         if dirs.is_empty() {
-            return Err(no(NoCode::Missing, "There is no SKILL.md here. Choose a folder that has one."));
+            return Err(no(NoCode::Missing, "No SKILL.md found. Choose a folder that has one."));
         }
         Ok(dirs)
     }
@@ -168,11 +168,11 @@ fn wait_for_site(headers: &reqwest::header::HeaderMap) -> No {
     } else {
         "Try again later.".into()
     };
-    no(NoCode::Failed, format!("GitHub asks us to wait. {next}"))
+    no(NoCode::Failed, format!("GitHub's request limit was reached. {next}"))
 }
 
 fn changed() -> No {
-    no(NoCode::Late, "This skill changed. Look at it again before adding it.")
+    no(NoCode::Late, "This skill changed. Review it again before adding it.")
 }
 
 impl Repo {

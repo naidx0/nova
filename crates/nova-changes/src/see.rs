@@ -439,7 +439,7 @@ const LATE: &str =
 const GOES: &str = "The agent still works. This is how it is so far.";
 const CUT_OFF: &str = "The agent was cut off here. This is how it was left.";
 
-const NOT_KEPT: &str = "Keep something first. Only what you keep is committed.";
+const NOT_KEPT: &str = "Select something to commit first.";
 
 /// Where the folder stands now, after all that git's log says.
 fn at_last(repo: &mut Repo) -> Moment {

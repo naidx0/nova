@@ -1289,7 +1289,7 @@ async fn who_has_no_check_of_its_own_asks_first_under_auto() {
     w.say_to(thing, "say Three", "other").await;
     w.ended(thing, 3).await;
     let notes = w.all(thing).filter_map(|it| if let Body::Note(it) = &it.body { Some(&**it) } else { None });
-    assert_eq!(notes.collect::<Vec<_>>(), ["Other has no Auto, so it asks first."]);
+    assert_eq!(notes.collect::<Vec<_>>(), ["Other doesn't support Auto, so it asks first."]);
 }
 
 /// One that can neither check nor ask does not run at all, and nothing says that it asks first. With several that only
@@ -1311,11 +1311,7 @@ async fn it_is_said_once_of_each_agent_that_asks_first_and_of_none_that_cannot()
         w.say_to(thing, "say Hello", name).await;
         w.ended(thing, n + 1).await;
     }
-    assert!(
-        matches!(&w.ends(thing)[0], Why::Failed(it) if it.contains("cannot be told to ask")),
-        "{:?}",
-        w.ends(thing)
-    );
+    assert!(matches!(&w.ends(thing)[0], Why::Failed(it) if it.contains("can't be set to ask")), "{:?}", w.ends(thing));
     assert_eq!(w.notes(thing), ["one has no Auto, so it asks first.", "two has no Auto, so it asks first."]);
 }
 
@@ -1409,10 +1405,10 @@ async fn what_goes_wrong_is_said_with_the_name_that_a_person_knows() {
         w.ok(Act::Rights(Rights::Asks)).await;
         w.say_to(thing, "say Hello again", &name).await;
         w.ended(thing, 2).await;
-        let instead = "Choose another agent, or let agents do everything in Settings.";
+        let instead = "Choose another agent, or allow everything under Agent permissions in Settings.";
         let expect = [
-            Why::Failed(format!("{label} ended before it was ready.")),
-            Why::Failed(format!("{label} cannot be told to ask before commands. {instead}")),
+            Why::Failed(format!("{label} closed before it was ready.")),
+            Why::Failed(format!("{label} can't be set to ask before commands. {instead}")),
         ];
         assert_eq!(w.ends(thing), expect, "{name}");
     }
@@ -1426,7 +1422,7 @@ async fn an_agent_that_cannot_be_told_does_not_work_with_more_than_is_allowed() 
     w.say(thing, "say Hello").await;
     w.ended(thing, 1).await;
     let why = format!("{:?}", w.ends(thing));
-    assert!(why.contains("Pretend cannot be told to ask before commands"), "{why}");
+    assert!(why.contains("Pretend can't be set to ask before commands"), "{why}");
     assert!(!told(folder.path()).iter().any(|line| line.starts_with("start ")));
     w.ok(Act::Rights(Rights::All)).await;
     w.say(thing, "say Hello again").await;
