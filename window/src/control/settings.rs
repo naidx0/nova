@@ -77,7 +77,6 @@ const OTHERS: [(&str, &str, List, bool, &str); 15] = [
     (PROGRAMS, "scripts ask door start sessions cli", List::Agents, true, "#programs-open"),
     (super::came::SORTS, "inbox letters mail rules model", List::Notifications, true, "#came-reader"),
 ];
-const OTHER_COMPUTERS: &str = "Your other computers";
 const KEPT_IN: &str = "Your work is kept in";
 
 /// The field over the pages.
@@ -229,22 +228,21 @@ fn own_line(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Setti
 fn this(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let d = &nova.desk;
     let here = nova_desk::connected::here(d);
-    let name = here.map_or_else(|| "This computer".into(), |at| d.nick(at));
     let alone = d.own_computers().iter().all(|it| Some(it.0) == here);
-    let (says, does) = if alone { ("None yet", "Add") } else { ("Add one or take one away", "Show") };
+    let (says, does) = if alone { ("Add another computer", "Add") } else { ("Add or remove a computer", "Open") };
     ui!(retain doc, at =>
         <div>
-            <h3 class="head centre-head">{name}</h3>
             {|doc: &mut Document, at| crate::setup::update(doc, at, nova)}
-            <div class="settings-line settings-told"><span>{KEPT_IN}<span class="settings-about">{nova.data.display().to_string()}</span></span>
-                <button id="show-work" class="act" on:click={press(|n| { let data = n.data.clone(); n.system(move |host| _ = host.reveal_path(&data)); })}>{SHOW}</button>
-            </div>
-            if cfg!(target_os = "macos") { {|doc: &mut Document, at| rights::draw(doc, at, nova)} }
-            <h3 class="head centre-head">{OTHER_COMPUTERS}</h3>
             {|doc: &mut Document, at| crate::setup::others(doc, at, nova)}
             <div class="settings-line"><span>{says}</span>
                 <button id="other-computers" class="act" on:click={press(|n| super::open(n, List::Connected))}>{does}</button>
             </div>
+            <h3 class="head centre-head">"This computer"</h3>
+            {|doc: &mut Document, at| crate::setup::comes(doc, at)}
+            <div class="settings-line settings-told"><span>{KEPT_IN}<span class="settings-about">{nova.data.display().to_string()}</span></span>
+                <button id="show-work" class="act" on:click={press(|n| { let data = n.data.clone(); n.system(move |host| _ = host.reveal_path(&data)); })}>{SHOW}</button>
+            </div>
+            if cfg!(target_os = "macos") { {|doc: &mut Document, at| rights::draw(doc, at, nova)} }
         </div>
     )
 }
