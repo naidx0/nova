@@ -1315,11 +1315,19 @@ fn the_list_goes_by_wheel_touchpad_and_keys_without_a_jump() {
     }
 }
 
-/// With four agents of which one is open there is room for all of them at 1440 by 900: the list is as high as they are.
+/// With four agents of which one is open there is room for all of them at 1440 by 1200: the list is as high as they are. At
+/// 1440 by 900 there is not as much beside the box, which stands in the middle of a new tab: it takes what there is.
 #[test]
 fn the_list_is_as_high_as_what_stands_in_it() {
     let mut s = screen(lacking);
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.run(400.0);
+    s.press(".model");
+    s.run(500.0);
+    let ([_, y, _, h], [_, by, _, bh]) = (s.rect(s.one(".models")), s.rect(s.one(".pane.on .box")));
+    assert!((y - by - bh - 8.0).abs() < 1.0 && (y + h - 892.0).abs() < 1.0, "from {y} to {}, under {}", y + h, by + bh);
+    s.key(Key::Escape, Modifiers::default());
+    s.window.ui.set_viewport(1440.0, 1200.0, 1.0);
     s.run(400.0);
     s.press(".model");
     s.run(500.0);
