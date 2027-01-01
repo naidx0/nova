@@ -98,7 +98,11 @@ pub struct Left {
 }
 
 #[cfg(test)]
-thread_local! { pub static DRAWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+thread_local! {
+    pub static DRAWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many rows were built or built anew.
+    pub static BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 impl Left {
     /// `over`: over the window, and not beside the panes, because there is no room.
@@ -931,6 +935,8 @@ fn crew(doc: &mut Document, at: NodeId, all: &[(ThingId, Fares)], away: bool) ->
 /// computer stand under it. With three the project stands over it, with a word at its end when the person has to come, and
 /// under it the computer and the time.
 fn one(doc: &mut Document, at: NodeId, nova: &Nova, id: ThingId, place: Place) -> NodeId {
+    #[cfg(test)]
+    BUILT.set(BUILT.get() + 1);
     let Some(entry) = nova.desk.entry(id) else { return at };
     let (lines, settled) = (nova.desk.lines(), place == Place::Settled);
     let tile = slim(nova) && !settled;

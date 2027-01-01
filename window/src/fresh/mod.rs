@@ -71,8 +71,14 @@ pub enum Way {
 #[derive(Default)]
 pub struct Meant(Option<(ThingId, Way)>, bool);
 
+/// How often it was looked for what the words in the box can mean.
+#[cfg(test)]
+thread_local! { pub static FOUND: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
 /// The likeliest first. In doubt it is for an agent.
 pub fn ways(nova: &Nova, thing: ThingId) -> Vec<Way> {
+    #[cfg(test)]
+    FOUND.set(FOUND.get() + 1);
     if let Some(link) = link(nova, thing) {
         return setup::named(nova, &link).map(Way::Talk).into_iter().collect();
     }
