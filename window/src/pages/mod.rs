@@ -1236,7 +1236,11 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
     }
     // What the engine calls a page of another computer is nobody's word for it.
     let says = match says {
-        Says::Address(at) => Says::Address(files::far::at(nova, thing, &at).unwrap_or(at)),
+        Says::Address(at) if files::far::is_written(&at) => return,
+        Says::Address(at) => {
+            files::far::goes(nova, id, &at);
+            Says::Address(files::far::at(nova, thing, &at).unwrap_or(at))
+        }
         Says::Link { address, front } if far_page::is(&address) => {
             if let Some(path) = files::far::named(nova, thing, &address) {
                 crate::press::in_a_tab(nova, Some(front), move |n| files::far::open(n, thing, path, true));
@@ -1245,6 +1249,9 @@ fn hear(nova: &mut Nova, id: PageId, says: Says) {
         }
         says => says,
     };
+    if let Says::Loading = says {
+        files::far::loads(nova, id);
+    }
     if let Says::Gives(given) = says {
         return gives::gives(nova, thing, given);
     }
