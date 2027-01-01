@@ -342,7 +342,10 @@ impl Host {
 
     /// Before an agent gets to work: how everything lies now. Where that cannot be told the turn goes without.
     pub fn begins(self: &Arc<Self>, thing: ThingId, run: RunId, folder: PathBuf) -> Diary {
-        let shelf = self.changes.shelf.clone();
+        Self::looks_at(self.changes.shelf.clone(), thing, run, folder)
+    }
+
+    fn looks_at(shelf: Arc<Shelf>, thing: ThingId, run: RunId, folder: PathBuf) -> Diary {
         let (notes, mut told) = mpsc::unbounded_channel::<Note>();
         let (says, noted) = watch::channel(None);
         let over = tokio::spawn(async move {
@@ -658,4 +661,28 @@ fn read(folder: &Path, path: &str) -> Result<(Paper, Vec<u8>), No> {
 
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, No> + Send + 'static) -> Result<T, No> {
     spawn_blocking(work).await.unwrap_or_else(|_| Err(no(NoCode::Failed, "Nova failed at this. Nothing was changed.")))
+}
+
+/// Whoever begins a turn writes it down next, and that thread waits for the disk. What it woke right before would wait with it.
+#[cfg(test)]
+#[tokio::test]
+async fn git_looks_though_the_thread_that_asked_does_not_rest() {
+    let room = tempfile::tempdir().unwrap();
+    let (work, nova) = (room.path().join("shop"), room.path().join("nova"));
+    let made = std::process::Command::new("git").args(["init", "-q"]).arg(&work).status().unwrap();
+    assert!(made.success());
+    let shelf = Changes::new(&nova, true).shelf.clone();
+    let diary = Host::looks_at(shelf, ThingId::new(), RunId::new(), work);
+    let looked = || {
+        let books = std::fs::read_dir(nova.join("changes")).into_iter().flatten().flatten();
+        let mut all = books.filter_map(|it| std::fs::read_to_string(it.path().join("state.json")).ok());
+        all.any(|it| it.contains("\"before\""))
+    };
+    let began = Instant::now();
+    // Nothing is awaited here: this thread is at work.
+    while !looked() {
+        assert!(began.elapsed() < Duration::from_secs(20), "git waits for this thread");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    drop(diary);
 }
