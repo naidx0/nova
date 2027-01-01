@@ -3130,6 +3130,46 @@ fn clear_all_takes_also_what_the_list_has_not_loaded() {
     assert_eq!(open(&s), MANY + 1, "one way back for all of them");
 }
 
+/// #748, 3. A stranger wrote to the person alone, and nobody has read it: the press for all leaves it there. When only such
+/// ones are left the press is gone too, and one that was read goes with the others.
+#[test]
+fn clear_all_leaves_what_a_person_wrote_to_one_alone_until_it_is_read() {
+    let mut s = Screen::with(|data| {
+        letters(data, &[("Ada", "Plums", true), ("Bo", "Pears", true)]);
+        let now = crate::nova::now();
+        let pavel = Came {
+            ext: "order".into(),
+            talk: "order".into(),
+            title: "My order".into(),
+            handle: "pavel@example.com".into(),
+            name: "Pavel".into(),
+            at: now - 30 * 60_000,
+            text: "They have not come. Where are they?".into(),
+            important: Some(true),
+            alone: true,
+            ..Came::default()
+        };
+        Brain::open(&data.join("brain.db")).unwrap().put("ada", &[pavel], None, now).unwrap();
+    });
+    opens(&mut s);
+    s.until("the list", |s| s.all(".mail-one").len() == 3 && !s.all("#clear-all").is_empty());
+    s.run(600.0);
+    s.press("#clear-all");
+    s.until("only he is left", |s| s.each(".mail-who") == ["Pavel"]);
+    s.until("how many it were", |s| s.says(".centre-picked").contains("2 things"));
+    assert!(s.all("#clear-all").is_empty(), "there is nothing that it takes");
+    s.shot("clear-all-leaves-pavel");
+    plain(&mut s, Key::Char('z'));
+    s.until("they are back", |s| s.all(".mail-one").len() == 3);
+    let pavel = row_of(&s, "My order");
+    s.press_with(pavel, PointerButton::Primary);
+    s.until("it is read", |s| !s.all(".mail-side").is_empty());
+    s.run(1_500.0);
+    plain(&mut s, Key::Escape);
+    s.press("#clear-all");
+    s.until("all are gone", |s| s.all(".mail-one").is_empty());
+}
+
 /// The tick over the table takes what the filters let through and no more, also what is not built yet.
 #[test]
 fn the_tick_in_the_head_takes_all_that_the_filters_let_through() {

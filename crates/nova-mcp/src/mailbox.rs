@@ -692,13 +692,15 @@ fn told(letter: &[u8], id: &str, own: &str) -> Option<Value> {
         to.len() + cc.len()
     };
     let others = gets(Begins::All).saturating_sub(gets(Begins::Answer));
+    let mut to_whom = letter.to().into_iter().flat_map(|all| all.mailboxes()).filter_map(|it| it.address());
+    let only_them = !mine && others == 0 && to_whom.any(|it| it.trim().to_lowercase() == own);
     let back = heads.from.first().map(|it| address_of(it));
     let auto = !["", "no"].contains(&&*says("Auto-Submitted")) || mine && (alone || calendar());
     Some(json!({
         "id": id, "talk": root.unwrap_or_else(|| id.clone()), "name": name, "from": at, "to": to, "tos": tos,
         "subject": letter.subject().unwrap_or_default(), "text": letter.body_text(0).unwrap_or_default(),
         "at": letter.date().map(|it| it.to_timestamp() * 1000), "mine": mine, "bulk": many, "auto": auto,
-        "others": others, "back": back,
+        "others": others, "alone": only_them, "back": back,
     }))
 }
 
@@ -1045,6 +1047,8 @@ impl Mailbox {
             let seen = having(&flags, "\\seen");
             // Its own mark, and what it put with the adverts, networks and forums. It may be read with the same password.
             let (mut important, mut aside, mut talks) = (None, vec![], BTreeMap::new());
+            // Receipts, bills and what else a program sends about something of the person.
+            let mut programs = vec![];
             if sent && gmail {
                 talks = imap.threads(&all)?;
             } else if gmail {
@@ -1054,6 +1058,7 @@ impl Mailbox {
                 for name in ["promotions", "social", "forums"] {
                     aside.extend(imap.search(&format!("UID {which} X-GM-RAW \"category:{name}\""))?);
                 }
+                programs = imap.search(&format!("UID {which} X-GM-RAW \"category:updates\""))?;
             }
             // Each folder counts for itself: the first one that was sent is not the first one that came.
             let folder = if sent { "sent-" } else { "" };
@@ -1066,6 +1071,9 @@ impl Mailbox {
                 }
                 it["important"] = json!(important.as_ref().map(|all| all.contains(&number)));
                 it["aside"] = json!(aside.contains(&number));
+                if aside.contains(&number) || programs.contains(&number) {
+                    it["alone"] = json!(false);
+                }
                 it["url"] = json!(talks.get(&number).map(|it| thread_at(&own, *it)));
                 Some(it)
             };

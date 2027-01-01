@@ -567,7 +567,13 @@ fn slots(d: &Desk, page: &Page, all: Vec<(usize, &One)>) -> Vec<Slot> {
     out.extend(sorted.map(|it| Slot::Sorted(it.by, it.batch)));
     // It stands at the first head of what needs nothing, when there is something that it takes.
     let waits = page.only == Some(Only::Waits);
-    let takes = |line: &Line<Slot>| !line.needs && !matches!(line.is, Slot::Asks(_));
+    let goes = |n: &usize| came.nth(*n).is_some_and(|it| !it.stays());
+    let takes = |line: &Line<Slot>| match &line.is {
+        Slot::Asks(_) => false,
+        Slot::Talk { n, .. } => !line.needs && goes(n),
+        Slot::Same { all, .. } => !line.needs && all.iter().any(goes),
+        _ => !line.needs,
+    };
     let shown = shown_asks(parts.iter().flat_map(|part| part.lines.iter().map(|line| &line.is)));
     let some = !page.through.clears_in(d, &shown).is_empty() || parts.iter().any(|it| it.lines.iter().any(takes));
     let mut may = some
@@ -1088,7 +1094,7 @@ fn draws(doc: &mut Document, host: NodeId, nova: &Nova, page: &Page, slot: &Slot
         },
         Slot::Part { name, clear } => ui!(retain doc, host => <div class="table-part">
             <h3>{name}</h3>
-            if *clear { <button id="clear-all" class="act bare mail-clear" title="All that needs no answer" on:click={press(came::clears)}>"Clear all"</button> }
+            if *clear { <button id="clear-all" class="act bare mail-clear" title="All that needs no answer. What somebody wrote to you alone stays until you read it" on:click={press(came::clears)}>"Clear all"</button> }
         </div>),
         Slot::Just(id) => inbox::answered(doc, host, &page.through, *id),
         Slot::Empty(says) => ui!(retain doc, host => <div class="table-none">

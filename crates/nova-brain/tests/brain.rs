@@ -5,7 +5,7 @@ use nova_brain::{
     Brain, Came, ask,
     read::{self, Words},
 };
-use nova_model::brain::{DoTalk, How, Kind, Look, MailWay, PARTS, Pile, Same, Sift, Stand, Stream, Which};
+use nova_model::brain::{DoTalk, How, Kind, Look, MailWay, PARTS, Pile, Same, Sift, Stand, Stream, Talk, Which};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -255,6 +255,86 @@ fn a_question_waits_when_it_is_of_somebody_whom_the_person_has_written_to() {
     // The person answers, and it waits no more.
     it.put("mail", &[mine("8", "friday", HOUR, "Yes.")], None, NOW).unwrap();
     assert!(waits(&it).is_empty());
+}
+
+/// #748, 3. "Please send them until Wednesday" waits as a question does, and stands in the line.
+#[test]
+fn who_asks_for_something_without_a_question_waits_too() {
+    let asked = |alone: bool, who: &str, text: &str| {
+        let (_folder, mut it) = brain();
+        let bo = Came { to: vec!["bo@example.com".into()], ..mine("0", "stand", 9 * HOUR, "It is ready.") };
+        let letter = Came { alone, ..came("1", "papers", who, HOUR, text) };
+        it.put("mail", &[bo, letter], None, NOW).unwrap();
+        all(&it).talks.into_iter().find(|it| it.waits).map(|it| it.asks)
+    };
+    let bo = |alone, text: &str| asked(alone, "bo@example.com", text);
+    let line = Some("Please send them until Wednesday.".to_owned());
+    let receipts = "Good morning,\n\nfor November I miss three receipts: the train, the hotel and the paint. Please send them \
+                    until Wednesday.\n\nBo";
+    assert_eq!((bo(true, receipts), bo(false, receipts)), (line.clone(), line), "to others too, but with a day in it");
+    let no_day = "The press is here. Please send me the key when you can.";
+    assert!(bo(true, no_day).is_some() && bo(false, no_day).is_none(), "without a day it is for whom it went to alone");
+    for text in [
+        "The sheets are in the folder. Please let me know if you have any questions.",
+        "Please find the list for Friday attached.",
+        "Everything is packed. Please feel free to call me on Monday, if you need anything.",
+        "The photos of Friday are in the folder. Take what you like.",
+    ] {
+        assert_eq!(bo(true, text), None, "{text}");
+    }
+    assert_eq!(asked(true, "stranger@example.com", receipts), None, "nobody knows them");
+    let (_folder, mut it) = brain();
+    let invites = Came {
+        title: "Invitation: Spring list".into(),
+        alone: true,
+        ..came("1", "list", "bo@example.com", HOUR, receipts)
+    };
+    let bo = Came { to: vec!["bo@example.com".into()], ..mine("0", "stand", 9 * HOUR, "It is ready.") };
+    it.put("mail", &[bo, invites], None, NOW).unwrap();
+    assert_eq!(all(&it).waits, 0, "what a calendar writes is no letter of theirs");
+}
+
+/// #748, 3. Nothing in a letter tells the stranger who needs an answer from the one who wants to sell something: all forty
+/// ask in a sentence of their own. So none of them goes to the top, and "Clear all" leaves each until it was read.
+#[test]
+fn a_stranger_goes_not_to_the_top_and_is_not_cleared_unread() {
+    let (_folder, mut it) = brain();
+    let all_of = include_str!("strangers.txt").lines().filter(|it| !it.starts_with('#'));
+    let letters: Vec<_> = all_of
+        .enumerate()
+        .map(|(n, line)| {
+            let [half, _, title, text] = line.split(" | ").collect::<Vec<_>>()[..] else { panic!("{line}") };
+            let key = format!("{half}{n}");
+            let who = format!("{key}@example.com");
+            Came { title: title.into(), alone: true, important: Some(true), ..came(&key, &key, &who, HOUR, text) }
+        })
+        .collect();
+    assert_eq!(letters.len(), 40);
+    it.put("mail", &letters, None, NOW).unwrap();
+    let all = all(&it);
+    assert_eq!((all.waits, all.talks.iter().filter(|it| it.stays()).count()), (0, 40));
+}
+
+#[test]
+fn only_what_a_person_wrote_to_the_person_alone_and_nobody_read_yet_stays() {
+    let (_folder, mut it) = brain();
+    let to_me = |n: &str, who: &str| Came { alone: true, ..came(n, n, who, HOUR, "It is out.") };
+    let letters = [
+        to_me("1", "pavel@example.com"),
+        came("2", "2", "pavel@example.com", HOUR, "It is out."),
+        to_me("3", "no-reply@example.com"),
+        to_me("4", "orders@example.com"),
+        to_me("5", "customer.service@example.com"),
+        Came { auto: true, ..to_me("6", "pavel@example.com") },
+        Came { bulk: true, ..to_me("7", "pavel@example.com") },
+        Came { seen: true, ..to_me("8", "pavel@example.com") },
+    ];
+    it.put("mail", &letters, None, NOW).unwrap();
+    let stays = |it: &Brain| all(it).talks.into_iter().filter(Talk::stays).map(|it| it.title).collect::<Vec<_>>();
+    assert_eq!(stays(&it), ["About 1"]);
+    // Of a letter from before it is known once it is read again.
+    it.put("mail", &[to_me("2", "pavel@example.com")], None, NOW).unwrap();
+    assert_eq!(stays(&it).len(), 2);
 }
 
 /// "Or half past twelve" after "Lunch at noon?" is no answer of the person. The question stays until they answer it, put it

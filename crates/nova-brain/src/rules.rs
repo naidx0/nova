@@ -1,5 +1,5 @@
 //! Whether somebody waits for a word of the person, as far as that can be told without a model: a person whom they know
-//! asks them something. What a shop, a machine or a list writes never does, however it asks.
+//! asks them something, or for something. What a shop, a machine or a list writes never does, however it asks.
 
 use crate::{Came, Result, learns, machine, talk_kind};
 use nova_model::{
@@ -85,10 +85,11 @@ const GOODBYE: usize = 8;
 /// A question longer than this is no line that one reads at a glance.
 const LINE: usize = 90;
 
-/// The last sentence that asks the person something.
+/// The last sentence that asks the person something, or for something.
 pub(crate) fn question(text: &str) -> Option<String> {
-    let it = asks(text).says;
-    (!it.is_empty() && it.chars().count() <= LINE).then_some(it)
+    let it = asks(text);
+    let says = if it.any { it.says } else { request(text)? };
+    (says.chars().count() <= LINE).then_some(says)
 }
 
 /// It ends with a question to the person.
@@ -209,6 +210,34 @@ const REQUESTS: &[&str] =
 const POLITE: &[&str] =
     &["please find", "please see", "please note", "please ignore", "please disregard", "please enjoy"];
 
+/// These stand under every letter, and nobody asks for anything with them.
+const MANNERS: &[&str] =
+    &["any questions", "if you have", "if you need", "if anything", "feel free", "hesitate", "please accept"];
+
+/// With one of these it has its time: "until Wednesday". "May" and "march" are words of their own.
+const DAYS: &[&str] = &[
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+    "today",
+    "tonight",
+    "tomorrow",
+    "january",
+    "february",
+    "april",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+];
+
 /// Words that are English and are in no language that looks like it: "is", "we" or "of" would be Dutch as well.
 const ENGLISH: &[&str] = &[
     "the", "and", "you", "your", "this", "that", "with", "please", "attached", "from", "would", "could", "should",
@@ -234,6 +263,53 @@ pub(crate) fn ends(text: &str) -> bool {
         || CLOSES.iter().chain(WISHES).chain(TAKES_BACK).any(|it| plain.contains(&format!(" {it} ")))
         // One without words, as with only a picture, says nothing of it.
         || !own.trim().is_empty() && parts.all(|it| OVER.contains(&it) || THANKS.contains(&it))
+}
+
+/// The last sentence in which they ask for something without a question.
+fn request(text: &str) -> Option<String> {
+    if !is_english(&words_of(&small(text))) {
+        return None;
+    }
+    let own = own(text);
+    let (mut all, mut sentence) = (vec![], vec![]);
+    for line in own.lines() {
+        for word in line.split_whitespace() {
+            sentence.push(word);
+            if word.ends_with(['.', '!', ':', '?']) {
+                all.push(std::mem::take(&mut sentence).join(" "));
+            }
+        }
+        if line.trim().is_empty() {
+            all.push(std::mem::take(&mut sentence).join(" "));
+        }
+    }
+    all.push(sentence.join(" "));
+    let asks = |it: &String| {
+        let plain = format!(" {} ", words_of(&small(it)).join(" "));
+        requests(&plain) && !MANNERS.iter().any(|it| plain.contains(&format!(" {it} ")))
+    };
+    all.into_iter().rfind(asks).map(|it| begins_large(past_greeting(&it)))
+}
+
+/// A day of the week, a month, or "the 4th".
+fn has_day(sentence: &str) -> bool {
+    let low = sentence.to_lowercase();
+    let nth = |it: &str| {
+        let n = it.trim_end_matches(char::is_alphabetic);
+        n.parse::<u8>().is_ok_and(|n| (1..32).contains(&n)) && ["st", "nd", "rd", "th"].contains(&&it[n.len()..])
+    };
+    low.split(|c: char| !c.is_alphanumeric()).any(|it| DAYS.contains(&it) || nth(it))
+}
+
+fn is_calendar(title: &str) -> bool {
+    let title = title.trim().to_lowercase();
+    CALENDAR.iter().any(|it| title.starts_with(it))
+}
+
+/// Only what is surely English can be read.
+fn is_english(words: &[&str]) -> bool {
+    let has = words.iter().filter(|it| ENGLISH.contains(it)).count();
+    has > 0 && has * 8 >= words.len()
 }
 
 /// It asks for something without a question. `plain`: its words, with a space around each.
@@ -276,8 +352,7 @@ pub(crate) fn still_waits(w: &Connection, talk: i64, text: &str) -> Result<bool>
 
 /// `whom`: to how many it went, if that is known. `answers`: somebody else wrote before in this conversation.
 fn wants(title: &str, text: &str, whom: Option<i64>, answers: bool) -> Wants {
-    let title = title.trim().to_lowercase();
-    if CALENDAR.iter().any(|it| title.starts_with(it)) {
+    if is_calendar(title) {
         return Wants::Ends;
     }
     // A question has its sign in every language.
@@ -288,12 +363,14 @@ fn wants(title: &str, text: &str, whom: Option<i64>, answers: bool) -> Wants {
     let words = words_of(&own);
     let has = |all: &[&str]| words.iter().filter(|it| all.contains(it)).count();
     let plain = format!(" {} ", words.join(" "));
-    // Only what is surely English can be read. In every other language, only a question is one.
-    let english = has(ENGLISH) > 0 && has(ENGLISH) * 8 >= words.len();
-    if ends(text) || !english {
+    // In every other language, only a question is one.
+    if ends(text) || !is_english(&words) {
         return Wants::Ends;
     }
-    if whom != Some(1) || has(BILL) > 0 || BILL.iter().any(|it| title.split_whitespace().any(|word| word == *it)) {
+    if whom != Some(1)
+        || has(BILL) > 0
+        || BILL.iter().any(|it| title.to_lowercase().split_whitespace().any(|word| word == *it))
+    {
         return Wants::Nothing;
     }
     if requests(&plain) {
@@ -375,7 +452,10 @@ pub(crate) struct Last<'a> {
     pub talk: i64,
     pub person: Option<i64>,
     pub handle: &'a str,
+    pub title: &'a str,
     pub text: &'a str,
+    /// It went to the person and to nobody else.
+    pub alone: bool,
 }
 
 /// Whether the last of this talk waits for the person. The caller has seen that it is not theirs, and went not to many.
@@ -386,7 +466,8 @@ pub(crate) fn waits(w: &Connection, kind: Kind, it: &Last<'_>) -> Result<bool> {
     }
     let asks = asks(it.text);
     if !asks.any {
-        return Ok(false);
+        let asked = request(it.text).filter(|says| kind == Kind::Mail && (it.alone || has_day(says)));
+        return Ok(asked.is_some() && !is_calendar(it.title) && (took_part(w, it.talk)? || wrote(w, it.person)?));
     }
     let took_part = took_part(w, it.talk)?;
     if kind != Kind::Mail {
@@ -583,7 +664,7 @@ pub(crate) fn begin(w: &Connection) -> Result<()> {
         [],
     )?;
     let mut all = w.prepare(
-        "SELECT t.id, f.kind, e.mine, e.person, coalesce(p.handle, ''), e.text FROM talks t JOIN feeds f ON f.key = t.feed
+        "SELECT t.id, f.kind, e.mine, e.person, coalesce(p.handle, ''), e.text, t.title FROM talks t JOIN feeds f ON f.key = t.feed
          JOIN entries e ON e.id = (SELECT id FROM entries WHERE talk = t.id ORDER BY at DESC, id DESC LIMIT 1)
          LEFT JOIN people p ON p.id = e.person WHERE t.stand < 3 AND t.bulk = 0 AND t.waits = 0",
     )?;
@@ -591,7 +672,9 @@ pub(crate) fn begin(w: &Connection) -> Result<()> {
     while let Some(row) = all.next()? {
         let (talk, kinds, mine): (i64, String, bool) = (row.get(0)?, row.get(1)?, row.get(2)?);
         let (person, handle, text): (Option<i64>, String, String) = (row.get(3)?, row.get(4)?, row.get(5)?);
-        if !mine && waits(w, talk_kind(&kinds), &Last { talk, person, handle: &handle, text: &text })? {
+        let title: String = row.get(6)?;
+        let last = Last { talk, person, handle: &handle, title: &title, text: &text, alone: false };
+        if !mine && waits(w, talk_kind(&kinds), &last)? {
             w.execute("UPDATE talks SET waits = 1 WHERE id = ?", params![talk])?;
         }
     }
