@@ -156,6 +156,27 @@ fn the_head_stays_under_the_hand_while_the_list_folds() {
     }
 }
 
+/// Folded they stand close together. Who goes on to the top of the list all the same has it in the hand all the way.
+#[test]
+fn a_head_that_goes_further_than_all_others_stays_under_the_hand() {
+    let mut s = house();
+    let (from, top) = (at(&mut s, "Website"), at(&mut s, "default"));
+    let to = (from.0, top.1 + 60.0);
+    s.carries(from, to);
+    s.run(300.0);
+    let (held, next) = (at(&mut s, "Website").1, at(&mut s, "default").1);
+    assert!(next - to.1 > 150.0, "the others are far from it: {next} and the hand at {}", to.1);
+    assert!((held - to.1).abs() < 1.5, "{held} and the hand at {}", to.1);
+    // Not out of the list, where one would not see it.
+    moves(&mut s, (from.0, 20.0));
+    s.run(100.0);
+    let (held, list) = (at(&mut s, "Website").1, s.one(".left .list"));
+    assert!(held > s.rect(list)[1], "{held}");
+    lets_go(&mut s, (from.0, 20.0));
+    assert_eq!(heads(&mut s), ["Website", "default", "Shop", "Taxes"]);
+    assert!((at(&mut s, "Website").1 - top.1).abs() < 1.5);
+}
+
 /// Escape, the right button, a window that loses the keyboard, and its own place.
 #[test]
 fn a_head_that_is_not_put_elsewhere_leaves_all_as_it_was() {
@@ -583,7 +604,8 @@ fn to_look_at(many: i64) -> Screen {
 fn pictures_of_heads_by_hand() {
     for look in ["dusk", "night", "black"] {
         for how in ["1440", "480", "slim"] {
-            let mut s = to_look_at(12);
+            // All heads are in sight.
+            let mut s = to_look_at(if how == "480" { 8 } else { 12 });
             s.window.nova.act(|d| _ = d.set("frame", look));
             let size = if how == "480" { (480.0, 800.0) } else { (1440.0, 900.0) };
             s.window.ui.set_viewport(size.0, size.1, 2.0);
