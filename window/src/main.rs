@@ -13,6 +13,8 @@ mod areas;
 mod at_once;
 #[cfg(windows)]
 mod beat;
+#[cfg(test)]
+mod begins_tests;
 mod broke;
 #[cfg(any(windows, test))]
 #[cfg_attr(not(windows), allow(dead_code, reason = "only looked at"))]
@@ -58,6 +60,8 @@ mod grip;
 #[cfg(all(test, target_os = "macos"))]
 mod heap;
 mod helpers;
+#[cfg(test)]
+mod hour;
 mod invites;
 #[cfg(test)]
 mod keyboard;

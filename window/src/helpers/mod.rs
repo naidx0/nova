@@ -307,7 +307,7 @@ fn line(doc: &mut Document, at: NodeId, of: ThingId, one: &Line) -> NodeId {
     let ran = one.ran.as_ref().unwrap_or(&one.model);
     // One that is away is its sign, and no word beside it. While one line over the list names the computer of all of them, that
     // stands where the word is.
-    let gone = it.away.as_ref().filter(|it| !it.engine && one.word == words::AWAY);
+    let gone = it.away.as_ref().filter(|it| !it.engine && one.word == it.word());
     let (named, waits) = (one.on.is_some(), one.waits.as_deref());
     let word = if gone.is_some() { "" } else { one.word };
     let on = one.on.as_ref().filter(|_| gone.is_none()).map_or("", |it| &it.says);

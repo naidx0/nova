@@ -49,7 +49,8 @@ pub fn heads(nova: &Nova, tabs: &[Open], names: &HashMap<String, f32>, room_for:
         let number = if folded { NUMBER } else { 0.0 };
         let name = names.get(&it.name).copied().unwrap_or(LONG).min(LONG).ceil();
         let wide = if change::is_naming(nova, &it) { NAMING } else { AIR + name + number };
-        let calls = tabs.iter().any(|tab| ids.contains(&tab.id) && tab.needs_you && nova.desk.is_away(tab.id));
+        let calls =
+            tabs.iter().any(|tab| ids.contains(&tab.id) && super::calls(nova, tab) && nova.desk.is_away(tab.id));
         Some(Head { first: *ids.first()?, count: ids.len(), folded, calls, small: false, wide, it })
     };
     let mut all: Vec<_> = nova.desk.bundles().into_iter().filter_map(one).collect();

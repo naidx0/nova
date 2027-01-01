@@ -14,6 +14,11 @@ pub fn origin_of(address: &str) -> Option<String> {
     web.then(|| format!("{scheme}://{}", host.to_lowercase()))
 }
 
+/// `mail.shop.example`, to say where a run did not go: what it read can stand in the rest of the address.
+pub fn house_of(address: &str) -> String {
+    origin_of(address).and_then(|it| Some(it.split_once("://")?.1.to_owned())).unwrap_or_default()
+}
+
 /// What belongs to one owner: `mail.example.co.uk` is `example.co.uk`. Whose sign-in is used goes by it; who may read
 /// which cookie the engine decides, by its own list. What a page made itself (`blob:`) belongs to the site that made it.
 pub fn site_of(address: &str) -> Option<String> {
@@ -31,6 +36,24 @@ pub fn site_of(address: &str) -> Option<String> {
         return Some(whole.into());
     }
     Some(parts[parts.len().saturating_sub(ending(&parts) + 1)..].join("."))
+}
+
+/// The sites that a sentence names. One of a mail address is none: it says to whom, and not where.
+pub fn sites_in(words: &str) -> Vec<String> {
+    let ends = |it: char| it.is_whitespace() || "()<>[]{}\"'`,;".contains(it);
+    let site = |word: &str| {
+        let word = word.trim_end_matches(['.', ':', '!', '?']);
+        if word.contains("://") {
+            return site_of(word);
+        }
+        let host = word.split(['/', '?', '#']).next()?.to_lowercase();
+        let name = host.split(':').next()?;
+        // `readme.md` is a name of the web as well, and that of a stranger.
+        let file = host == word.to_lowercase() && crate::files::FileKind::of(word) != crate::files::FileKind::Text;
+        let is = is_top(name.rsplit_once('.')?.1) && !name.starts_with('.') && !host.contains('@') && !file;
+        is.then(|| site_of(&format!("https://{host}")))?
+    };
+    words.split(ends).filter_map(site).collect()
 }
 
 /// The ends of names below which each name has an owner of its own: `com`, `co.uk`, `github.io`. Its first line says of
@@ -137,6 +160,19 @@ mod tests {
             ["about:blank", "blob:null/0b1c", "data:text/html,https://example.com/", "file:///c:/x", "https://", ""]
         {
             assert_eq!(site_of(none), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn a_sentence_names_the_sites_that_stand_in_it() {
+        for (words, sites) in [
+            ("Every day at 8: look at shop.example.com and mail.google.com.", &["example.com", "google.com"][..]),
+            ("Read https://news.example.org/a?b=c, then (example.net/x)!", &["example.org", "example.net"]),
+            ("On LinkedIn.com: how many?", &["linkedin.com"]),
+            ("Write to ada@example.com what is in notes.md and a.b", &[]),
+            ("At 8.30 or 10.15, 3 letters. Then rest.", &[]),
+        ] {
+            assert_eq!(sites_in(words), sites, "{words}");
         }
     }
 

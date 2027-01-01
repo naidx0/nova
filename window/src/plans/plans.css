@@ -90,6 +90,8 @@ button.plan-off { min-width: 0; flex: none; gap: 8px; }
 .plan-names { list-style: none; margin-top: 5px; padding: 0; font: var(--interface); color: var(--menu); }
 .plan-names li { display: flex; align-items: center; gap: 10px; height: 26px; }
 .plan-names .pl-nth { color: var(--on-glass); }
+.plan-names .act { display: flex; flex: 0 1 auto; min-width: 0; height: 26px; padding: 0 8px; margin: 0 -8px; font: inherit; color: inherit; }
+.plan-why { margin: 2px 0 0 26px; font: var(--second); color: var(--on-glass); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .plan-more { color: var(--on-glass); }
 /* The room for it ends where the words may end. */
 .plan-names .fades { margin-right: 0; }

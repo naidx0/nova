@@ -370,6 +370,7 @@ fn one_press_is_one_act_for_exactly_those_in_sight() {
         w.all[0].change(id, |it| {
             (it.from, it.batch, it.mark, it.inside, it.settled) =
                 (Some(boss), Some(batch), mark, agent.is_some(), agent.is_some());
+            it.task = if agent.is_none() { 7 } else { 0 };
             it.call = agent.map(|_| ItemId::new());
             if let Some(agent) = agent {
                 it.kind = Kind::Thread { pick: Some(Pick { agent: agent.into(), model: None, effort: None }) };
@@ -392,6 +393,8 @@ fn one_press_is_one_act_for_exactly_those_in_sight() {
         if let Act::Batch { batch, things, does, .. } = it { (*batch, things.clone(), *does) } else { panic!() }
     };
     assert_eq!(pressed.iter().map(of).collect::<Vec<_>>(), [act(&[works, ends], DoBatch::Stop)]);
+    let saw = |it: &Act| if let Act::Batch { tasks, .. } = it { tasks.clone() } else { vec![] };
+    assert_eq!(saw(&pressed[0]), [7, 0], "the work of each that one saw, and of one within a program its call");
     assert!(w.app.desk.thing(stays).unwrap().busy() && w.app.desk.thing(works).unwrap().line == STOPPED);
 
     // The last one ends. Each of them was settled before, by the person or because nobody looked at it for long: that puts no
