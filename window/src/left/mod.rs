@@ -167,7 +167,7 @@ impl Left {
                 let over = (was.at - doc.offset_in(head, list).y).max(0.0);
                 let under = (was.high - doc.scroll_size(list).h - over).max(0.0);
                 let px = |it: f32| format!("{}px", it / zoom);
-                doc.style(list).var("--over", &px(over)).var("--under", &px(under));
+                doc.style(list).var("--folds-over", &px(over)).var("--folds-under", &px(under));
                 scrolls(doc, was.down);
             }
             return Some(list);
@@ -175,7 +175,7 @@ impl Left {
         let at = put.as_ref().and_then(|it| head(doc, list, &it.0));
         if let Some(was) = self.folded.take() {
             let let_go = moving::unfolds(doc, list);
-            doc.style(list).clear_var("--over").clear_var("--under");
+            doc.style(list).clear_var("--folds-over").clear_var("--folds-under");
             // With many lines only now those are made that one sees from there.
             for _ in 0..2 {
                 let top = doc.rect(list).raw().y;

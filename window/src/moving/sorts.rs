@@ -21,6 +21,8 @@ const SHAPE: &str = "data-shape";
 const END: (f32, f32) = (48.0, 12.0);
 /// It is in the hand, and over all others.
 const HELD: &str = "in-the-hand";
+/// It has no ground of its own, and the others go by under it.
+const BARE: &str = "bare-in-hand";
 
 /// This one comes before that one, or behind all.
 pub type Puts = fn(&mut Nova, &str, Option<&str>);
@@ -173,6 +175,9 @@ impl Sorts {
             up.off.insert(*node, now);
         }
         doc.add_class(all[held].0, HELD);
+        if self.folds.is_some() {
+            doc.add_class(all[held].0, BARE);
+        }
         if let Some(page) = doc.closest(among, ".scrolls") {
             let r = doc.rect(page).raw();
             let speed = edge_speed(at.y, r.y, r.h, zoom, END.0, END.1);

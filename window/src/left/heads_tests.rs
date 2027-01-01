@@ -572,9 +572,9 @@ const SAID: [&str; 12] = [
     "A page about bread",
 ];
 
-fn to_look_at() -> Screen {
+fn to_look_at(many: i64) -> Screen {
     let of = [None, Some("Shop"), Some("Taxes"), Some("Website")];
-    open(with(12, |n, it| (it.group, it.name) = (of[n as usize % 4].map(Into::into), SAID[n as usize].into())), 4)
+    open(with(many, |n, it| (it.group, it.name) = (of[n as usize % 4].map(Into::into), SAID[n as usize].into())), 4)
 }
 
 /// `NOVA_PICTURES=<folder>`: before, with a head in the hand, after, and with a session in the hand.
@@ -583,7 +583,7 @@ fn to_look_at() -> Screen {
 fn pictures_of_heads_by_hand() {
     for look in ["dusk", "night", "black"] {
         for how in ["1440", "480", "slim"] {
-            let mut s = to_look_at();
+            let mut s = to_look_at(12);
             s.window.nova.act(|d| _ = d.set("frame", look));
             let size = if how == "480" { (480.0, 800.0) } else { (1440.0, 900.0) };
             s.window.ui.set_viewport(size.0, size.1, 2.0);
@@ -626,8 +626,8 @@ fn pictures_of_heads_by_hand() {
 #[test]
 #[ignore = "pictures to look at"]
 fn film_of_heads_by_hand() {
-    let Some(mut film) = Film::new("heads-film-", (1120.0, 700.0), 2) else { return };
-    let mut s = to_look_at();
+    let Some(mut film) = Film::new("heads-film-", (1120.0, 800.0), 2) else { return };
+    let mut s = to_look_at(8);
     s.window.nova.act(|d| _ = d.set("frame", "night"));
     film.begins(&mut s, "1  A group from the bottom to the top");
     film.runs(&mut s, 60);
@@ -686,7 +686,8 @@ fn what_an_order_costs() {
         s.moment();
         let of = |s: &mut Screen, says: &mut String, what: &str, does: &mut dyn FnMut(&mut Screen, usize)| {
             let mut all = vec![];
-            for n in 0..41 {
+            // An even number: what was put first is the last one again.
+            for n in 0..42 {
                 all.push(s.moment_of(|s| does(s, n)).works);
                 s.run(400.0);
             }
