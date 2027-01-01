@@ -14,7 +14,11 @@ const NEWS: &str = "From: The orchard <news@example.com>\nTo: me@example.com\nSu
 Message-ID: <news@example.com>\n\nPears, quinces and a new press.\n";
 
 fn inbox() -> (Screen, PostOffice) {
-    let post = PostOffice::open("abcdefghijklmnop", &[NEWS, PLANS]).unwrap();
+    inbox_of(PLANS)
+}
+
+fn inbox_of(asks: &str) -> (Screen, PostOffice) {
+    let post = PostOffice::open("abcdefghijklmnop", &[NEWS, asks]).unwrap();
     let mut s = Screen::new();
     s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
     change(&mut s.window.nova, |page, _| {
@@ -82,6 +86,21 @@ fn what_came_with_a_letter_stands_under_it_by_its_whole_name_and_nothing_of_it_i
     assert!(post.changes().iter().all(|it| !it.contains("Deleted")) && post.sent().is_empty());
 }
 
+/// Most letters have no file. Nothing stands between their words and the buttons then, also no room for one.
+#[test]
+fn a_question_without_a_file_has_no_room_for_one() {
+    let (mut s, _post) = inbox_of(
+        "From: Ada Byron <ada@example.com>\nTo: me@example.com\nSubject: Which of the two plans?\n\
+         Message-ID: <plans@example.com>\n\nWhich of the two do you want?\n",
+    );
+    reads(&mut s, "Which of the two");
+    s.run(3_000.0);
+    let more = s.all(".mail-open .need-more").pop().expect("it is read as a question");
+    for it in s.window.ui.children(more).to_vec() {
+        assert!(s.rect(it)[3] > 0.0, "an empty box takes up a gap");
+    }
+}
+
 /// `NOVA_PICTURES=<folder>`
 #[test]
 #[ignore = "pictures to look at"]
@@ -104,9 +123,14 @@ fn is_read_elsewhere(writes: bool) -> Screen {
     reads(&mut s, "Which of the two");
     s.until("its files", |s| s.all(".came-file").len() == 2);
     if writes {
+        // Where its talk is here before one opens it, it is read as that, and the button has another name.
         let reply = |s: &Screen| {
             let all = s.all(".mail-open button").into_iter();
-            all.filter(|it| s.window.ui.text_content(*it).contains("Reply")).last()
+            let mut all = all.filter(|it| {
+                let words = s.window.ui.text_content(*it);
+                words.contains("Reply") || words.starts_with("Answer")
+            });
+            all.next()
         };
         s.until("it can be answered", |s| reply(s).is_some());
         let reply = reply(&s).unwrap();

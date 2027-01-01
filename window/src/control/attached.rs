@@ -43,6 +43,10 @@ fn shows(name: &str) -> bool {
     }
 }
 
+pub fn has(nova: &Nova, card: DecisionId) -> bool {
+    nova.desk.letter_asked(card).is_some_and(|it| !nova.desk.attached(it.on, it.n).is_empty())
+}
+
 /// A letter that asks something is read as a question. What came with it stands there, too.
 pub fn of_card(doc: &mut Document, at: NodeId, nova: &Nova, card: DecisionId) -> NodeId {
     let letter = nova.desk.letter_asked(card);
