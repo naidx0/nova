@@ -730,6 +730,7 @@ impl Engine {
                     Get::Skills(_) if !self.skills.is_empty() => Got::Skills(self.skills.clone()),
                     Get::Skills(_) => Got::Skills(vec![]),
                     Get::SkillWays(_) => Got::SkillWays(SkillWays::default()),
+                    Get::OwnSkills(_) => Got::OwnSkills(OwnSkills::default()),
                     Get::SkillLinks { .. } => Got::SkillLinks(vec![]),
                     Get::Plans => Got::Plans(vec![]),
                     Get::Paces => Got::Paces(self.paces.clone()),

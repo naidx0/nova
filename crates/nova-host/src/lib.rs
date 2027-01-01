@@ -1871,6 +1871,7 @@ impl Host {
                 | Get::Plans
                 | Get::Paces
                 | Get::Running
+                | Get::OwnSkills(_)
                 | Get::Holds
                 | Get::Spent { .. }
                 | Get::Logged { .. }
@@ -2032,6 +2033,9 @@ impl Host {
             }
             Get::SkillWays(workspace) => {
                 tokio::task::spawn_blocking(move || give(host.skill_ways(workspace).map(Got::SkillWays)));
+            }
+            Get::OwnSkills(bring) => {
+                tokio::task::spawn_blocking(move || give(host.own_skills(&bring).map(Got::OwnSkills)));
             }
             Get::Inbox(it) => {
                 let turn = host.letter_turn(&it);

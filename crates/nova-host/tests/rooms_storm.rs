@@ -365,9 +365,10 @@ fn get_kind(get: &Get) -> usize {
         Get::Picture { .. } => 43,
         Get::Sessions => 44,
         Get::Online => 45,
+        Get::OwnSkills(_) => 46,
     }
 }
-const GETS: usize = 46;
+const GETS: usize = 47;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -431,6 +432,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
             _ => AskPasswords::Says { id, gives: Some(Gives::Count(1)) },
         }),
         44 => Get::Sessions,
+        46 => Get::OwnSkills(vec!["notes".into()]),
         _ => Get::Unknown(json!({"people": {"thing": id}})),
     }
 }

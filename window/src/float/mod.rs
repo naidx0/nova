@@ -265,9 +265,10 @@ impl Nova {
     }
 
     /// Something lies over the talk in which somebody may be in the middle of something: the search, a sheet, a question or
-    /// the settings, but not their page with the news of Nova.
+    /// the settings, but not their page with the news of Nova. Connections, too, where one signs in and pastes keys.
     pub fn is_covered(&self) -> bool {
         self.desk.over() != Over::Nothing && !crate::control::is_computers(self)
+            || crate::control::connected::in_front(self)
             || self.see::<Mine>().0.is_some()
             || self.see::<Top>().0.is_some()
     }
@@ -425,7 +426,7 @@ fn place(doc: &mut Document, nova: &Nova, under: &Under) -> Option<(AnchorPlacem
         }
         Under::Row { wide, .. } => {
             let node = pressed?;
-            let (at, row) = (doc.rect(node).raw(), doc.closest(node, ".plug-row").unwrap_or(node));
+            let (at, row) = (doc.rect(node).raw(), doc.closest(node, ".plug-row, .shop-is").unwrap_or(node));
             let row = doc.rect(row).raw();
             Anchor::Rect(PxRect::<WindowPx>::new(Rect::new(row.x + row.w - wide * larger, at.y, wide * larger, at.h)))
         }
@@ -558,8 +559,13 @@ impl Float {
             r
         };
         let own = all(doc, ".note button");
-        let pressed: Vec<Rect> =
-            all(doc, PRESSED).into_iter().filter(|it| !own.contains(it)).map(|it| seen(doc, it)).filter(near).collect();
+        // What lies behind the settings is not pressed.
+        let reached = |doc: &Document, it: NodeId| {
+            sheet.is_none() || [".sheet", ".foot"].iter().any(|what| doc.closest(it, what).is_some())
+        };
+        let mut pressed = all(doc, PRESSED);
+        pressed.retain(|it| !own.contains(it) && reached(doc, *it));
+        let pressed: Vec<Rect> = pressed.into_iter().map(|it| seen(doc, it)).filter(near).collect();
         // How much it lies over, and then how much it nearly touches.
         let covers = |top: f32| {
             let all = |around: f32| {

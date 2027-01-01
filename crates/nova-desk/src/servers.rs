@@ -104,6 +104,12 @@ impl Desk {
         self.show(Show::Control);
     }
 
+    /// For pictures: as if the computer had said it.
+    #[doc(hidden)]
+    pub fn pretend_uses(&mut self, h: usize, uses: nova_model::ServerUses) {
+        self.server_uses_came(h, Ok(Got::ServerUses(uses)));
+    }
+
     fn counts_of(&self, id: ServerId) -> Option<&nova_model::ServerUses> {
         self.hosts[self.host_of(id.0)?].server_uses.as_ref()
     }

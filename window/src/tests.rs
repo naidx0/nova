@@ -646,6 +646,73 @@ impl Screen {
         self.press_with(node, PointerButton::Primary);
     }
 
+    /// A line of the page Connections, wherever it stands: with what one has, or with the agents that are not here.
+    pub fn finds(&mut self, row: &str) -> NodeId {
+        for to in ["#shop-add", "#add-agent"] {
+            if self.all(row).is_empty() && !self.all(to).is_empty() {
+                self.press(to);
+                self.run(300.0);
+            }
+        }
+        let line = self.one(row);
+        self.window.ui.scroll_into_view(line, stencil_ui::ScrollBlock::Nearest);
+        self.run(64.0);
+        // What came meanwhile may have drawn it anew.
+        self.one(row)
+    }
+
+    /// One line of the page Connections opened at the right. This is what it stands in there.
+    pub fn opens(&mut self, row: &str) -> String {
+        let line = self.finds(row);
+        let id = self.window.ui.attr(line, "id").and_then(|it| Some(it.text()?.into_owned())).expect("a name");
+        let open = format!("#open-{id}");
+        if self.all(&open).is_empty() {
+            self.press_with(line, PointerButton::Primary);
+            self.run(300.0);
+        }
+        self.one(&open);
+        open
+    }
+
+    /// The one press of a line there: in the line itself while it needs the person, else where it is open.
+    pub fn act_of(&mut self, row: &str) -> String {
+        self.finds(row);
+        let here = format!("{row} [data-does=\"does\"]");
+        if !self.all(&here).is_empty() {
+            return here;
+        }
+        format!("{} [data-does=\"does\"]", self.opens(row))
+    }
+
+    pub fn acts(&mut self, row: &str) {
+        let it = self.act_of(row);
+        self.press(&it);
+    }
+
+    pub fn act_says(&mut self, row: &str) -> String {
+        let it = self.act_of(row);
+        self.says(&it)
+    }
+
+    /// What its line there says, and what stands at the right while it is open.
+    pub fn told(&self, row: &str) -> String {
+        let id = self.all(row).first().and_then(|it| Some(self.window.ui.attr(*it, "id")?.text()?.into_owned()));
+        let open = id.map(|it| format!("#open-{it}")).filter(|it| !self.all(it).is_empty());
+        self.says(row) + &open.map_or(String::new(), |it| format!(" {}", self.says(&it)))
+    }
+
+    /// Whether the line of it there says nothing but its name: it works, for every project and on this computer.
+    pub fn works(&self, row: &str) -> bool {
+        self.all(&format!("{row}.shop-line:not(.off)")).len() == 1
+            && self.all(&format!("{row} .shop-end:not(.good)")).is_empty()
+    }
+
+    /// Away from the page in front, as with Ctrl and W.
+    pub fn leaves(&mut self) {
+        self.key(Key::Char('w'), Modifiers { primary: true, ..Modifiers::default() });
+        self.run(300.0);
+    }
+
     /// The gear, and there its first page: for who has begun nothing yet the settings open at what is not set up.
     pub fn general(&mut self) {
         self.press("#settings");
@@ -659,7 +726,8 @@ impl Screen {
     pub fn sheet(&mut self, name: &str) {
         self.general();
         // In a narrow window the row of them goes on sideways.
-        let list = self.one(&format!("#list-{name}"));
+        let list = if name == "connected" { "#to-connections".into() } else { format!("#list-{name}") };
+        let list = self.one(&list);
         self.window.ui.scroll_into_view(list, stencil_ui::ScrollBlock::Nearest);
         self.run(100.0);
         self.press_with(list, PointerButton::Primary);
@@ -1638,7 +1706,7 @@ fn what_one_presses_is_one_of_the_family() {
     // A whole line or a card with more than words in it, a part of one, a word in a text, and the tabs with what stands at them.
     const OWN: &str = " told-chapter told-does told-file told-head told-line told-quiet told-service account-one ask-away ask-day ask-line ask-one call-in canvas-asks canvas-color card-plan card-whole centre-run centre-switch ch-does-it ch-place ch-pull-name ch-said ch-sheet ch-step ch-title changed chart-dot comb-one cross entry file file-heading folder-one foot-number from \
         given-picture goes helper helpers-line hit kept-go key-leads kind knows-lead knows-panel knows-says lend-tile look-face made-go mate-on may may-goes may-one minute-plan model-one model-star models-ends models-opens moment-head more-tabs need-mark need-opens need-part need-words new nova-link nova-tile on-air opened-go over-fold page-address panel-opens \
-        part-colour part-day part-end part-hour part-only part-open part-pick piece-one pl-goes place plug-one proof-file proof-one read-tiny over-sign room-card seen-more seen-old seen-shot seen-tile send share shuts site step-now stuck tab-sound talk-runs inlay-use took tool-name trace-row waits-says what work-line yes-along ";
+        part-colour part-day part-end part-hour part-only part-open part-pick piece-one pl-goes place plug-one proof-file proof-one read-tiny over-sign room-card seen-more seen-old seen-shot seen-tile send share shop-line shop-one shop-what shuts site skill-opens step-now stuck tab-sound talk-runs inlay-use took tool-name trace-row waits-says what work-line yes-along ";
     let strange = |class: &str| {
         !class.split(' ').any(|it| ["act", "icon", "row", "head", "types"].contains(&it))
             && !OWN.contains(&format!(" {} ", class.split(' ').next().unwrap()))
@@ -4233,7 +4301,7 @@ fn pictures_of_the_rest() {
     for list in ["appearance", "agents", "browser", "notifications", "connected", "keys", "computers"] {
         shot(&mut s, &format!("settings-{list}"), &|s| {
             s.general();
-            s.press(&format!("#list-{list}"));
+            s.press(&if list == "connected" { "#to-connections".into() } else { format!("#list-{list}") });
         });
     }
     shot(&mut s, "find", &k);

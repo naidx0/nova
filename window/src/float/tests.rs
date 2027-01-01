@@ -97,7 +97,7 @@ fn what_is_said_for_a_moment_stands_over_the_foot_where_nothing_is_read() {
         s.run(400.0);
         let note = s.one(".note:not(.bye)");
         let (top, over) = (s.rect(note)[1], s.all(".sheet:not(.bye)").len());
-        assert_eq!(over, usize::from(!opens.is_empty()));
+        assert_eq!(over, usize::from(opens == "#settings"), "the page Connections is no sheet");
         for it in s.all(".pane.on .talk-row, .box, .sheet:not(.bye)") {
             let [_, y, _, h] = s.rect(it);
             assert!(y + h <= top, "{opens}: at {top}, over {}", s.window.ui.text_content(it));
@@ -689,7 +689,7 @@ fn enter_is_yes_from_the_tick_too_and_what_goes_along_is_ticked_until_i_say_no()
 #[test]
 fn escape_and_cancel_are_no_also_over_the_settings_and_the_next_one_comes_after_it() {
     let mut s = Screen::new();
-    s.press("#connections");
+    s.general();
     s.run(300.0);
     s.window.ui.focus(s.one("#list-general"));
     ask(&mut s, "Shop", false);
@@ -758,7 +758,7 @@ fn a_sheet_on_its_way_out_takes_no_press() {
     let mut s = Screen::new();
     s.general();
     s.run(400.0);
-    let line = s.one("#list-connected");
+    let line = s.one("#to-connections");
     s.window.nova.shut();
     s.frame();
     assert!(s.window.ui.contains(line) && !s.all(".sheet.bye").is_empty(), "it is still drawn");
@@ -776,12 +776,12 @@ fn a_sheet_opened_again_at_once_has_its_names_for_itself() {
     let mut s = Screen::new();
     s.general();
     s.run(400.0);
-    let before = s.one("#list-connected");
+    let before = s.one("#to-connections");
     s.window.nova.shut();
     s.frame();
     s.general();
     assert!(s.window.ui.contains(before) && s.all(".sheet").len() == 2, "the one before is still drawn");
-    let new = s.one("#list-connected");
+    let new = s.one("#to-connections");
     assert_ne!(new, before);
-    assert_eq!(s.window.ui.get_element_by_id("list-connected"), Some(new));
+    assert_eq!(s.window.ui.get_element_by_id("to-connections"), Some(new));
 }

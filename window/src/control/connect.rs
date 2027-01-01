@@ -14,7 +14,7 @@ use stencil_ui::input::FieldIdentity;
 use stencil_ui::{Document, Event, Key, NodeId, ui};
 use stencil_window::system::{OpenDialog, Pick};
 
-use super::{List, Mine, Page, change, connected, open, plus, skills};
+use super::{Links, List, Page, connected, links, open, plus, shop, skills};
 use crate::first;
 use crate::float::{Ask, Yes};
 use crate::nova::Nova;
@@ -46,6 +46,9 @@ pub struct Plugs {
     /// What stood there when it was sent off. Who types on meanwhile keeps that.
     sent: String,
     toggled: Vec<usize>,
+    /// All that one could add stands there, and in a narrow window the shop itself.
+    pub every: bool,
+    pub adds: bool,
     wants: Vec<(ServerId, Far)>,
     just: Vec<(ServerId, f64)>,
     /// The same of an agent, by its name.
@@ -163,7 +166,7 @@ fn is_setup(words: &str) -> bool {
 
 /// Those that fit and are not connected yet. Whether GitHub is only shows after a moment, so it is offered by its name and
 /// not among the first: nothing moves away under the pointer.
-fn free(d: &Desk, words: &str) -> Vec<&'static Service> {
+pub(super) fn free(d: &Desk, words: &str) -> Vec<&'static Service> {
     let free = |it: &&Service| match it.way {
         Way::GitHub => !words.is_empty() && !connected::github(d),
         _ => !d.servers().iter().any(|server| it.is(server)),
@@ -218,11 +221,6 @@ impl Plugs {
     /// Those that work since the last look.
     pub fn ups(&mut self) -> Vec<ServerId> {
         std::mem::take(&mut self.ups)
-    }
-
-    /// It is new here, so its row comes.
-    pub fn is_new(&self, id: ServerId) -> bool {
-        self.is_just(id) || self.wants.iter().any(|(it, _)| *it == id)
     }
 
     /// Where one goes on to, or that it is over.
@@ -306,12 +304,12 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     }
     let clock = nova.clock;
     let due = {
-        let page = nova.see::<Mine>().0.borrow();
+        let page = nova.see::<Links>().0.borrow();
         page.connected.adds.due(&nova.desk) || page.plugs.due(&nova.desk, clock)
     };
     if due {
-        let talks = !nova.see::<Mine>().0.borrow().plugs.by.is_empty();
-        let (back, on) = change(nova, |page, d| {
+        let talks = !nova.see::<Links>().0.borrow().plugs.by.is_empty();
+        let (back, on) = links(nova, |page, d| {
             let how = page.plugs.turn(d, clock);
             for id in page.plugs.ups() {
                 page.connected.goes_up(d, &Want::Server(id));
@@ -341,17 +339,17 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
         }
     }
     connected::asks_no_more(nova);
-    let plugs = &nova.see::<Mine>().0.borrow().plugs;
+    let plugs = &nova.see::<Links>().0.borrow().plugs;
     plugs.just.iter().map(|it| it.1).chain(plugs.signed.iter().map(|it| it.1)).chain(rests).reduce(f64::min)
 }
 
 fn take_yes(nova: &Nova) -> Option<(For, Yes)> {
-    nova.see::<Mine>().0.borrow_mut().plugs.yes.take()
+    nova.see::<Links>().0.borrow_mut().plugs.yes.take()
 }
 
 /// How it ended with the one that the person said yes to. Nothing: it is on its way.
 fn yes_ends(nova: &Nova) -> Option<Result<(), String>> {
-    let page = nova.see::<Mine>().0.borrow();
+    let page = nova.see::<Links>().0.borrow();
     let For::Service(service) = page.plugs.yes.as_ref()?.0 else { return added(&nova.desk, &page) };
     if let Some(Added::No(why)) = &nova.desk.added {
         return Some(Err(why.clone()));
@@ -394,7 +392,7 @@ fn goes(nova: &mut Nova, id: ServerId, url: String) {
 
 /// The person closed the page of the service. Nobody waits for it any more, and its row says so.
 pub fn shut(nova: &mut Nova, id: ServerId) {
-    change(nova, |page, d| {
+    links(nova, |page, d| {
         page.plugs.wants.retain(|(it, _)| *it != id);
         page.plugs.by.retain(|(_, service, _)| !d.server(id).is_some_and(|it| service.is(it)));
         d.shuts_allow(id);
@@ -407,7 +405,7 @@ pub fn outside(nova: &mut Nova, id: ServerId, url: String) {
         n.tell("No browser opened. Try again");
     };
     if url.starts_with("https://") || url.starts_with("http://127.0.0.1:") {
-        change(nova, |page, _| page.plugs.outside.push(id));
+        links(nova, |page, _| page.plugs.outside.push(id));
         nova.browse(url, failed)
     } else {
         failed(nova)
@@ -415,7 +413,7 @@ pub fn outside(nova: &mut Nova, id: ServerId, url: String) {
 }
 
 pub fn sign_in(nova: &mut Nova, id: ServerId) {
-    change(nova, |page, d| {
+    links(nova, |page, d| {
         page.plugs.wants.retain(|(it, _)| *it != id);
         page.plugs.wants.push((id, Far::Asked));
         d.sign_in(id, HERE);
@@ -435,7 +433,7 @@ pub fn is_ours(d: &Desk, want: &Want, id: ServerId) -> bool {
 
 /// The person is at it, or the service is asked.
 pub fn goes_on(nova: &Nova, want: &Want) -> bool {
-    let page = nova.see::<Mine>().0.borrow();
+    let page = nova.see::<Links>().0.borrow();
     let its = ours(&nova.desk, want).and_then(|id| nova.desk.server(id));
     nova.asks_something()
         || page.plugs.yes.is_some()
@@ -450,7 +448,7 @@ pub fn goes_on(nova: &Nova, want: &Want) -> bool {
 /// Why it does not work, when it was not the person who closed its page.
 pub fn why(nova: &Nova, want: &Want) -> Option<String> {
     let id = ours(&nova.desk, want)?;
-    let it = nova.see::<Mine>().0.borrow().connected.alone(&nova.desk, Row::Server(id));
+    let it = nova.see::<Links>().0.borrow().connected.alone(&nova.desk, Row::Server(id));
     (it.bad && !matches!(it.does, Some((_, Does::SignIn(_))))).then_some(it.about)
 }
 
@@ -463,7 +461,7 @@ pub fn gives_up(nova: &mut Nova, want: &Want) {
     }
     let Some(id) = ours(&nova.desk, want) else { return };
     let waits = nova.desk.server(id).is_some_and(|it| it.login == Some(Login::Waiting));
-    change(nova, |page, d| {
+    links(nova, |page, d| {
         page.plugs.wants.retain(|(it, _)| *it != id);
         if waits {
             d.do_server(DoServer::SignOut { id });
@@ -488,7 +486,7 @@ pub fn connect_in(nova: &mut Nova, thing: ThingId, service: &'static Service) {
     }
     let there = nova.desk.lacks(thing).filter(|it| it.service == service);
     let typed = there.as_ref().is_none_or(|it| it.typed);
-    change(nova, |page, d| {
+    links(nova, |page, d| {
         d.added = None;
         page.plugs.by.retain(|(it, ..)| *it != thing);
         page.plugs.by.push((thing, service, typed));
@@ -502,9 +500,9 @@ pub fn connect_in(nova: &mut Nova, thing: ThingId, service: &'static Service) {
 }
 
 pub fn cancel_in(nova: &mut Nova, thing: ThingId) {
-    let service = nova.see::<Mine>().0.borrow().plugs.by_of(thing).map(|(it, _)| it);
+    let service = nova.see::<Links>().0.borrow().plugs.by_of(thing).map(|(it, _)| it);
     let server = service.and_then(|service| server_of(&nova.desk, service)).map(|it| it.id);
-    change(nova, |page, d| {
+    links(nova, |page, d| {
         page.plugs.by.retain(|(it, ..)| *it != thing);
         // Another talk waits for the same sign-in.
         let others = page.plugs.by.iter().any(|(at, it, _)| Some(*it) == service && d.thing(*at).is_some());
@@ -518,7 +516,7 @@ pub fn cancel_in(nova: &mut Nova, thing: ThingId) {
 
 /// What was pressed in this talk, how far it is, and one line about that.
 pub fn how(nova: &Nova, thing: ThingId) -> Option<(&'static Service, How, String)> {
-    let page = nova.see::<Mine>().0.borrow();
+    let page = nova.see::<Links>().0.borrow();
     let (service, typed) = page.plugs.by_of(thing)?;
     let (how, says) = match server_of(&nova.desk, service) {
         Some(it) if page.plugs.is_just(it.id) => {
@@ -539,7 +537,7 @@ pub fn how(nova: &Nova, thing: ThingId) -> Option<(&'static Service, How, String
 
 /// What went wrong with it the last time. That one has to sign in says the button.
 pub fn trouble(nova: &Nova, id: ServerId) -> Option<String> {
-    let page = nova.see::<Mine>().0.borrow();
+    let page = nova.see::<Links>().0.borrow();
     let about = page.connected.stands(&nova.desk, Row::Server(id)).about;
     Some(about).filter(|it| it != "Not signed in")
 }
@@ -547,11 +545,12 @@ pub fn trouble(nova: &Nova, id: ServerId) -> Option<String> {
 /// The page with the keyboard in its field, from wherever one is.
 pub fn begin(nova: &mut Nova) {
     open(nova, List::Connected);
+    shop::to(nova, shop::Side::Shop);
     nova.focus_on(FIELD, None);
 }
 
 pub fn typed(nova: &mut Nova, text: &str) {
-    change(nova, |page, d| {
+    links(nova, |page, d| {
         page.skills.look = None;
         page.plugs.toggled.clear();
         page.plugs.words = text.into();
@@ -607,7 +606,7 @@ fn named(name: &str, url: &str) -> String {
 
 /// Enter, or the button beside it.
 pub fn enter(nova: &mut Nova) {
-    let words = nova.see::<Mine>().0.borrow().plugs.words.trim().to_owned();
+    let words = nova.see::<Links>().0.borrow().plugs.words.trim().to_owned();
     let mut offer = Offer::of(&nova.desk, &words);
     if matches!(offer, Some(Offer::Plugin)) && is_setup(&words) && !std::path::Path::new(unquoted(&words)).is_dir() {
         offer = Some(Offer::Setup);
@@ -617,14 +616,14 @@ pub fn enter(nova: &mut Nova) {
         // Its whole link says it as plainly as a yes, but not to an app of one's own.
         Some(Offer::Service(it)) if words.starts_with("http") && !wants_app(it) => starts(nova, it),
         Some(Offer::Service(it)) => connect(nova, it),
-        Some(Offer::Plugin) => change(nova, |p, d| {
+        Some(Offer::Plugin) => links(nova, |p, d| {
             p.plugs.toggled.clear();
             d.ask_server(AskServer::Preview { folder: unquoted(&words).to_owned() });
         }),
         Some(Offer::Skills) => skills::look(nova, &words),
         Some(Offer::Place(_)) => plug(nova, &words),
         Some(Offer::Mail) => {
-            change(nova, |page, d| {
+            links(nova, |page, d| {
                 page.plugs.words.clear();
                 page.connected.adds.go(d, Step::Mailbox);
                 page.connected.adds.enter(d, &words);
@@ -637,7 +636,7 @@ pub fn enter(nova: &mut Nova) {
                 nova.yes_or_no(starts_here(all, move |n, yes| waits(n, For::Pasted, yes, |n| plug(n, &words))));
             }
             Ok(_) => plug(nova, &words),
-            Err(why) => change(nova, |_, d| d.added = Some(Added::No(why))),
+            Err(why) => links(nova, |_, d| d.added = Some(Added::No(why))),
         },
         None => {}
     }
@@ -667,7 +666,7 @@ pub fn waits(nova: &mut Nova, what: For, yes: Yes, sends: impl FnOnce(&mut Nova)
         // That answer is for another one.
         return yes.ends(nova, Err("Another one is being added. Try again".into()));
     }
-    change(nova, |page, d| (page.plugs.yes, d.added) = (Some((what, yes)), None));
+    links(nova, |page, d| (page.plugs.yes, d.added) = (Some((what, yes)), None));
     sends(nova);
 }
 
@@ -679,17 +678,17 @@ pub fn through_app(nova: &mut Nova, url: &str, app: &str) {
 
 /// Whether a talk that is still there waits for an app of the person's own.
 pub fn waits_for_app(nova: &Nova) -> bool {
-    let page = nova.see::<Mine>().0.borrow();
+    let page = nova.see::<Links>().0.borrow();
     page.plugs.by.iter().any(|(at, it, _)| wants_app(it) && nova.desk.thing(*at).is_some())
 }
 
 /// They made none, so nobody waits for it in a talk either.
 pub fn without_app(nova: &mut Nova) {
-    change(nova, |page, _| page.plugs.by.retain(|(_, service, _)| !wants_app(service)));
+    links(nova, |page, _| page.plugs.by.retain(|(_, service, _)| !wants_app(service)));
 }
 
 fn plug(nova: &mut Nova, text: &str) {
-    change(nova, |page, d| {
+    links(nova, |page, d| {
         if page.connected.adds.plug(d, text) {
             page.plugs.sent = page.plugs.words.clone();
         }
@@ -739,7 +738,7 @@ fn starts(nova: &mut Nova, it: &'static Service) {
         Way::Mailbox => makes::begin(nova, None),
         // It has a row from now on, which says how far it is and has the next press.
         Way::GitHub => {
-            let does = change(nova, |page, d| {
+            let does = links(nova, |page, d| {
                 page.connected.github = true;
                 page.plugs.words.clear();
                 page.connected.stands(d, Row::GitHub).does
@@ -802,11 +801,12 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, over: Opti
     let line = says(d, page, offer.as_ref());
     let selected = |defaults: usize, i| (i < defaults) ^ plugs.toggled.contains(&i);
     let mut field = NodeId::default();
+    let hint = if over.is_none() { "A name, a link or a command" } else { "Search, or paste a link" };
     let node = ui!(retain doc, at =>
         <div class="plug-top">
             <div class="plug-field">
                 <i:search/>
-                <input ref={&mut field} id={id} autocomplete="off" placeholder="Search, or paste a link" title="Or a skill link, or plugin and its name" aria-label="What to connect"
+                <input ref={&mut field} id={id} autocomplete="off" placeholder={hint} title="Or a skill link, or plugin and its name" aria-label="What to connect"
                     on:input={move |doc: &mut Document, ev: &mut Event| typing(doc, ev, move |n, text| typed(n, &text))}
                     on:keydown={move |doc: &mut Document, ev: &mut Event| {
                         match ev.key {
@@ -816,9 +816,6 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, over: Opti
                         }
                         taken(ev);
                     }}/>
-                if over.is_none() && words.is_empty() && !connected::asks_now(nova) {
-                    <button id="setup-here" class="act bare" aria-haspopup="menu" aria-label="Set up this computer" on:click={press(crate::pages::setup)}>"Set up"</button>
-                }
                 if page.skills.look.is_none() && let Some(says) = &press_it {
                     <button id={format!("{id}-go")} class="act main" on:click={press(goes)}>{says}</button>
                 }
@@ -830,7 +827,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, over: Opti
                         <b>{&plugin.name}</b>
                         for (i, part) in plugin.parts.iter().enumerate(), key = part.clone() {
                             <div class="connected-line"><code style="flex: 1; min-width: 0">{part}</code>{|doc: &mut Document, at| {
-                                super::row::switch(doc, at, &format!("plugin-part-{i}"), part, selected(plugin.defaults, i), move |n| change(n, |p, _| {
+                                super::row::switch(doc, at, &format!("plugin-part-{i}"), part, selected(plugin.defaults, i), move |n| links(n, |p, _| {
                                     let changed = &mut p.plugs.toggled;
                                     if changed.contains(&i) { changed.retain(|j| *j != i) } else { changed.push(i) }
                                 }))
@@ -840,7 +837,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, over: Opti
                             <button id="plugin-add" class="act main" disabled={!(0..plugin.parts.len()).any(|i| selected(plugin.defaults, i))} on:click={press({
                                 let (id, folder) = (plugin.id, unquoted(words).to_owned());
                                 let chosen: Vec<_> = (0..plugin.parts.len()).filter(|&i| selected(plugin.defaults, i)).collect();
-                                move |n| change(n, |p, d| {
+                                move |n| links(n, |p, d| {
                                     p.plugs.words.clear();
                                     p.plugs.toggled.clear();
                                     d.added = None;
@@ -885,8 +882,8 @@ pub fn go(nova: &mut Nova, it: &'static Service) {
 pub fn one(nova: &mut Nova, it: &'static Service) {
     if it.no().is_some() {
         // The line under the field says why.
-        return change(nova, |page, _| page.plugs.words = it.name.into());
+        return links(nova, |page, _| page.plugs.words = it.name.into());
     }
-    change(nova, |page, _| page.plugs.words.clear());
+    links(nova, |page, _| page.plugs.words.clear());
     connect(nova, it);
 }

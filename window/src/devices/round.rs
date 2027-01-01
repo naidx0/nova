@@ -3,7 +3,7 @@
 
 use iroh::address_lookup::memory::MemoryLookup;
 
-use super::tests::{connected, joins_with, screen, shown};
+use super::tests::{joins_with, screen, shown};
 use crate::tests::Screen;
 
 struct Computer {
@@ -20,13 +20,16 @@ impl Computer {
         self.screen.window.nova.desk.own_computers().len()
     }
 
-    /// Out of the settings, and to its first press on the other one in the list.
+    /// To the other one on the page Connections, and there to "Remove", which asks once more.
     fn removes(&mut self) {
-        connected(&mut self.screen);
-        self.screen.until("the other one", |s| !s.all("[id^=\"computer-\"] .entry").is_empty());
-        self.screen.press("[id^=\"computer-\"] .entry");
-        self.screen.run(300.0);
-        (0..2).for_each(|_| self.screen.press("[id^=\"computer-\"] [data-does=\"remove\"]"));
+        let s = &mut self.screen;
+        if s.all(".shop").is_empty() {
+            s.press("#settings");
+            s.press("#to-connections");
+        }
+        s.until("the other one", |s| !s.all(".shop-yours [id^=\"computer-\"]").is_empty());
+        s.opens("[id^=\"computer-\"]");
+        (0..2).for_each(|_| s.press("[id^=\"open-computer-\"] [data-does=\"remove\"]"));
     }
 }
 
@@ -46,7 +49,7 @@ fn once(a: &mut Computer, b: &mut Computer) {
     a.screen.until("both see each other", |s| s.window.nova.desk.own_computers().len() == 2);
     assert_eq!(b.sees(), 2);
 
-    b.screen.press("#settings-close");
+    b.screen.press("#shop-shut");
     b.screen.window.nova.act(|d| d.new_tab(nova_desk::Strip::Agent));
     let thing = b.screen.window.nova.desk.front().thing().unwrap();
     let there = b.screen.window.nova.desk.own_computers().into_iter().map(|it| it.0).find(|it| *it != 0).unwrap();
@@ -61,14 +64,14 @@ fn once(a: &mut Computer, b: &mut Computer) {
 
     b.removes();
     b.screen.until("it is gone here", |s| s.window.nova.desk.own_computers().len() == 1);
-    a.screen.until("and says so there", |s| s.says(".set [id^=\"computer-\"]").contains("did not let you in"));
+    a.screen.until("and says so there", |s| s.says(".shop-yours [id^=\"computer-\"]").contains("did not let you in"));
     a.removes();
     a.screen.until("and is gone there", |s| s.window.nova.desk.own_computers().len() == 1);
     // What went by itself has come to rest, and the next one begins from the talk.
     for it in [&mut *a, b] {
         it.screen.run(1_000.0);
-        if !it.screen.all("#settings-close").is_empty() {
-            it.screen.press("#settings-close");
+        if !it.screen.all("#shop-shut").is_empty() {
+            it.screen.press("#shop-shut");
             it.screen.run(600.0);
         }
     }

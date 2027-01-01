@@ -324,6 +324,28 @@ fn what_a_check_heard_in_a_talk_comes_into_the_list_before_the_next_check() {
     assert_eq!(gets(d).len(), 1);
 }
 
+/// A check is only about the account in use. Whoever looked at an agent while its others were asked never heard of them.
+#[test]
+fn what_the_other_accounts_say_counts_also_when_a_check_began_meanwhile() {
+    let two = |second| info(vec![account("", "Home", true), account("2", "Work", second)], "");
+    let mut w = World::new(two(true));
+    let d = &mut w.app.desk;
+    let gets = |d: &mut nova_desk::Desk| {
+        let all = d.take().into_iter();
+        let get = |it| if let Out::Say { up: Up::Get { id, get }, .. } = it { Some((id, get)) } else { None };
+        all.filter_map(get).filter(|it| matches!(it.1, Get::Agents | Get::Check(_))).collect::<Vec<_>>()
+    };
+    gets(d);
+    d.look_again();
+    let list = gets(d);
+    assert!(matches!(list[..], [(_, Get::Agents)]), "{list:?}");
+    d.check(0, nova_model::health::Part::Agent("claude".into()));
+    assert_eq!(gets(d).len(), 1, "the check is on its way");
+    d.hear(&road(0), Down::Got { id: list[0].0, got: Ok(Got::Agents(vec![two(false)])) });
+    let is = d.accounts(0, "claude").unwrap().get("2").unwrap().signed_in;
+    assert_eq!(is, Some(false), "somebody signed out of it");
+}
+
 /// Each time that something of it was another one has a line, in order, with all that its engine wrote down. The name of an
 /// account is that of now, and where there is only one nobody says it.
 #[test]

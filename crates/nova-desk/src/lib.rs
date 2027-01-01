@@ -457,6 +457,8 @@ pub(crate) struct Host {
     library_short: bool,
     /// How often agents used the services there, once somebody asked.
     server_uses: Option<nova_model::ServerUses>,
+    /// What only some of its agents have as skills.
+    own_skills: Option<nova_model::OwnSkills>,
     /// What the engine found there for these words.
     found: (String, Vec<nova_model::Piece>),
     /// It is too old to put away what nobody uses.
@@ -547,6 +549,8 @@ enum Asked {
     /// The engine here was told which extensions and settings there are.
     CarryTold,
     ServerUses,
+    /// Whether some are to come.
+    OwnSkills(bool),
     SignIn(ServerId),
     Check(Of),
     /// The files of this project or folder, for the box of the thread that somebody began to write in. Until they come the
@@ -1855,7 +1859,9 @@ impl Desk {
             if (is_silent || stale)
                 && let Some(before) = host.agents.iter().find(|old| old.name == it.name && !old.silent())
             {
-                *it = before.clone();
+                // The check asked nothing about its other accounts.
+                let accounts = it.accounts.take().filter(|_| !is_silent).or_else(|| before.accounts.clone());
+                *it = AgentInfo { accounts, ..before.clone() };
             }
         }
         host.silent = (silent, if silent == host.silent.0 { host.silent.1.saturating_add(1) } else { 0 });
@@ -1954,6 +1960,7 @@ impl Desk {
             (Asked::CarryTold, _) => {}
             (Asked::Server, got) => self.server_came(id, got),
             (Asked::ServerUses, got) => self.server_uses_came(h, got),
+            (Asked::OwnSkills(comes), got) => self.own_skills_came(h, comes, got),
             (Asked::Plans, got) => {
                 if let Ok(Got::Plans(all)) = got {
                     self.hosts[h].plans = all;
@@ -2093,7 +2100,7 @@ impl Desk {
             (Asked::Bring(id, end), got) => self.gift_came(id, end, got),
             // Its row says it already.
             (Asked::SignIn(id), Err(no))
-                if self.over() == Over::Settings
+                if self.sees_connections()
                     && self
                         .server(id)
                         .is_some_and(|it| it.works == nova_model::servers::Works::No(no.words.clone())) => {}
@@ -2125,6 +2132,11 @@ impl Desk {
     }
 
     // Where the person is.
+
+    /// The page Connections is in sight, and nothing lies over it.
+    pub fn sees_connections(&self) -> bool {
+        self.over() == Over::Nothing && self.tab().is_some_and(|tab| tab.views().contains(&View::Connections))
+    }
 
     /// What the pane with the keyboard shows.
     pub fn front(&self) -> View {
@@ -2320,9 +2332,11 @@ impl Desk {
         self.places.away.extend(away);
     }
 
-    /// An empty new tab goes when the person has left it. From the Inbox, from Nova and from Usage they come back to it.
+    /// An empty new tab goes when the person has left it. From the Inbox, from Nova, from Usage and from Connections they come back to it.
     fn leaves_blank(&mut self) {
-        let left = |it: &&Tab| it.front() != View::Usage && !self.is_novas(it) && !self.places.walks();
+        let left = |it: &&Tab| {
+            !matches!(it.front(), View::Usage | View::Connections) && !self.is_novas(it) && !self.places.walks()
+        };
         let Some(here) = self.places.here().filter(left) else { return };
         let here = here.id;
         let left = self.places.tabs.iter().filter(|it| it.id != here && self.is_blank(it)).map(|it| it.id);
@@ -2379,8 +2393,8 @@ impl Desk {
             // It comes only with its address: `opens_allow`.
             View::New(_) | View::Allow(_) => {}
             // Only looked at: an empty tab is still there when it is closed.
-            View::Usage if self.places.restore(view) => {}
-            View::Usage => self.places.open(view, Strip::Agent, None, false),
+            View::Usage | View::Connections if self.places.restore(view) => {}
+            View::Usage | View::Connections => self.places.open(view, Strip::Agent, None, false),
         }
     }
 

@@ -677,7 +677,7 @@ fn a_low_window_and_the_other_pages_keep_their_plain_head() {
     assert!(tall(&mut s) < 64.0, "{}", tall(&mut s));
     assert!(s.all(".set-head > .ribbon").iter().all(|it| s.rect(*it)[3] == 0.0));
     s.window.ui.set_viewport(860.0, 900.0, 2.0);
-    crate::control::open(&mut s.window.nova, crate::control::List::Connected);
+    crate::control::open(&mut s.window.nova, crate::control::List::Keys);
     s.run(600.0);
     assert!(s.all(".set-head > .ribbon").is_empty() && tall(&mut s) < 64.0);
 }

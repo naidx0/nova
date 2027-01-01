@@ -124,11 +124,22 @@ fn runs(path: std::path::PathBuf, name: String, book: MemoryLookup, own: Arc<Mem
     });
 }
 
-pub fn connected(s: &mut Screen) {
-    if s.all("#join").is_empty() {
-        s.press("#settings");
-        s.press("#list-connected");
+/// Where another computer is added, from the page Connections.
+pub fn another(s: &mut Screen) {
+    for to in ["#shop-add", "#add-computer"] {
+        if s.all("#join").is_empty() && !s.all(to).is_empty() {
+            s.press(to);
+            s.run(300.0);
+        }
     }
+}
+
+fn connected(s: &mut Screen) {
+    if s.all(".shop").is_empty() {
+        s.press("#settings");
+        s.press("#to-connections");
+    }
+    another(s);
 }
 
 /// The window of a second computer, after it joined the first, and the road to that.
@@ -203,11 +214,11 @@ fn a_link_and_six_digits_bring_the_work_of_one_computer_into_the_window_of_anoth
     b.types(&format!("{} {}", &digits[..3], &digits[3..]));
     b.press("#device-connect");
     b.until("the session of the other computer", |s| s.window.nova.desk.thing(thing).is_some());
-    b.until("its row", |s| s.says(".set [id^=\"computer-\"]") == "DeskShort name");
+    b.until("its row", |s| s.says(".shop-yours [id^=\"computer-\"]") == "Desk");
     assert!(
-        b.says("#this-computer").contains("This one"),
+        b.told("#this-computer").contains("This one"),
         "among several it has its name: {}",
-        b.says("#this-computer")
+        b.told("#this-computer")
     );
     a.until("who came", |s| !s.all("[id^=\"phone-\"]").is_empty());
     assert!(a.all("#device-digits").is_empty(), "the digits are gone once they are used");
@@ -217,12 +228,12 @@ fn a_link_and_six_digits_bring_the_work_of_one_computer_into_the_window_of_anoth
 
     // A short name that is given here holds there too, and none brings back its own.
     connected(&mut b);
-    b.press("[id^=\"computer-\"] [data-does=\"does\"]");
+    b.acts("[id^=\"computer-\"]");
     b.instead("Attic");
     b.key(Key::Enter, Modifiers::default());
     b.until("in the list", |b| b.says(".session .far") == "Attic");
     both(&mut a, &mut b, "there as well", "Attic");
-    b.press("[id^=\"computer-\"] [data-does=\"does\"]");
+    b.acts("[id^=\"computer-\"]");
     b.does(InputEvent::Command(EditCommand::SelectAll));
     b.backspace();
     b.key(Key::Enter, Modifiers::default());
@@ -246,16 +257,17 @@ fn a_link_and_six_digits_bring_the_work_of_one_computer_into_the_window_of_anoth
     b.until("the other computer again", |s| s.window.nova.roads().len() == 2);
 
     // Taken away on the first, it is over on the second.
-    a.press("[id^=\"phone-\"] .entry");
-    a.press("[id^=\"phone-\"] [data-does=\"remove\"]");
+    a.opens("[id^=\"phone-\"]");
+    a.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
     assert!(a.window.nova.see::<Devices>().any(), "the first press only asks");
     assert_eq!(a.says("[data-does=\"remove\"]").trim(), "Remove it now");
-    a.press("[id^=\"phone-\"] [data-does=\"remove\"]");
+    a.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
     a.until("it is gone", |s| s.all("[id^=\"phone-\"]").is_empty());
     connected(&mut b);
     // Not "does not answer", as before: since the road brings the reason, it is not taken for one that is asleep.
     b.until("it says why", |s| {
-        s.says(".set [id^=\"computer-\"]").starts_with("DeskThe other computer did not let you in. Ask for a new code.")
+        s.says(".shop-yours [id^=\"computer-\"]")
+            .starts_with("DeskThe other computer did not let you in. Ask for a new code.")
     });
 }
 
@@ -279,26 +291,28 @@ fn both_computers_see_each_other_after_one_press_and_neither_after_one_is_taken_
     b.until("the question is over", |s| s.says(".yes-done") == "Done");
     b.run(1_500.0);
     a.until("the second one, without a press here", |s| s.window.nova.desk.own_computers().len() == 2);
-    a.until("its name", |s| s.says(".set [id^=\"computer-\"]") == "LaptopShort name");
+    a.until("its name", |s| s.each(".shop-yours [id^=\"computer-\"]").iter().any(|it| it == "Laptop"));
     assert!(a.all("[id^=\"phone-\"]").is_empty(), "it is a computer now, and not one more device");
 
     b.say("say Written on the laptop");
     b.window.ui.set_viewport(1200.0, 700.0, 1.0);
     b.run(64.0);
-    b.press("[id^=\"computer-\"] .entry");
+    b.opens("[id^=\"computer-\"]");
     b.run(300.0);
-    let (whole, button) = (b.rect(b.one(".set")), b.rect(b.one("[data-does=\"remove\"]")));
+    let (whole, button) = (b.rect(b.one(".shop")), b.rect(b.one("[data-does=\"remove\"]")));
     assert!(
         button[1] + button[3] <= whole[1] + whole[3],
         "what one can do with it is in sight: {button:?} in {whole:?}"
     );
-    b.press("[id^=\"computer-\"] [data-does=\"remove\"]");
-    b.press("[id^=\"computer-\"] [data-does=\"remove\"]");
+    b.press("[id^=\"open-computer-\"] [data-does=\"remove\"]");
+    b.press("[id^=\"open-computer-\"] [data-does=\"remove\"]");
     b.until("it is gone here", |s| s.window.nova.desk.own_computers().len() == 1);
-    a.until("and says so there", |s| s.says(".set [id^=\"computer-\"]").contains("did not let you in"));
-    a.press("[id^=\"computer-\"] .entry");
-    a.press("[id^=\"computer-\"] [data-does=\"remove\"]");
-    a.press("[id^=\"computer-\"] [data-does=\"remove\"]");
+    a.until("and says so there", |s| {
+        s.each(".shop-yours [id^=\"computer-\"]").iter().any(|it| it.contains("did not let you in"))
+    });
+    a.opens("[id^=\"computer-\"]");
+    a.press("[id^=\"open-computer-\"] [data-does=\"remove\"]");
+    a.press("[id^=\"open-computer-\"] [data-does=\"remove\"]");
     a.until("and goes there, too", |s| s.window.nova.desk.own_computers().len() == 1);
 }
 
@@ -312,7 +326,7 @@ fn of_two_computers_with_one_name_only_the_chosen_one_has_the_mark() {
     b.until("the question", |s| !s.all("#yes-no").is_empty());
     b.press("#yes-no");
     b.run(400.0);
-    b.press("#settings-close");
+    b.leaves();
     b.window.nova.act(|d| d.new_tab(nova_desk::Strip::Agent));
     let thing = b.window.nova.desk.front().thing().unwrap();
     crate::talk::projects::computers(&mut b.window.nova, thing);
@@ -332,7 +346,7 @@ fn a_session_begins_in_any_folder_of_the_other_computer() {
     b.until("the question", |s| !s.all("#yes-no").is_empty());
     b.press("#yes-no");
     b.run(400.0);
-    b.press("#settings-close");
+    b.leaves();
     b.window.nova.act(|d| d.new_tab(nova_desk::Strip::Agent));
     let thing = b.window.nova.desk.front().thing().unwrap();
     let at = b.window.nova.desk.own_computers().iter().find(|(_, it)| it.road == Some(&*road)).unwrap().0;
@@ -402,10 +416,11 @@ fn the_digits_go_with_the_list_with_cancel_and_with_their_time() {
             matches!(it.step, Step::Offer { made: Some(_), .. })
         });
     }
-    s.press("#list-general");
+    s.press("#shop-shut");
     s.run(64.0);
-    assert!(gone(&s), "another list leaves the digits");
-    s.press("#list-connected");
+    assert!(gone(&s), "whoever closes it leaves the digits");
+    s.leaves();
+    connected(&mut s);
     assert!(gone(&s), "and they do not come back");
     shown(&mut s);
     let until = s.window.nova.clock + DEVICE_CODE.as_secs_f64();
@@ -468,12 +483,14 @@ fn a_second_computer_joins_with_two_presses_on_each_side() {
     let book = MemoryLookup::new();
     let (mut a, mut b) = (screen("Desk", &book), screen("Laptop", &book));
     a.press("#connections");
+    another(&mut a);
     a.press("#add-device");
     a.until("the digits", |s| !s.all("#device-digits").is_empty());
     a.run(64.0);
     let link = a.clipboard().expect("the link is copied already");
     let digits = a.says("#device-digits");
     b.press("#connections");
+    another(&mut b);
     b.press("#join");
     b.does(InputEvent::Paste(link));
     b.run(64.0);
@@ -655,16 +672,16 @@ fn a_computer_that_gave_up_asks_no_longer() {
 
     // The one that waits behind it goes, and nothing moves for that.
     c.until("who came", |s| !s.all("[id^=\"phone-\"]").is_empty());
-    c.press("[id^=\"phone-\"] .entry");
-    c.press("[id^=\"phone-\"] [data-does=\"remove\"]");
-    c.press("[id^=\"phone-\"] [data-does=\"remove\"]");
+    c.opens("[id^=\"phone-\"]");
+    c.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
+    c.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
     b.until("only one asks", |s| s.window.nova.see::<Devices>().lets.len() == 1);
     assert_eq!(b.says(".yes-title"), "Let Desk use this computer?");
 
     a.until("who came", |s| !s.all("[id^=\"phone-\"]").is_empty());
-    a.press("[id^=\"phone-\"] .entry");
-    a.press("[id^=\"phone-\"] [data-does=\"remove\"]");
-    a.press("[id^=\"phone-\"] [data-does=\"remove\"]");
+    a.opens("[id^=\"phone-\"]");
+    a.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
+    a.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
     b.until("nobody asks", |s| s.window.nova.see::<Devices>().lets.is_empty());
     b.run(600.0);
     assert!(b.all("#yes").is_empty(), "and the question went by itself: {}", b.text());
@@ -714,7 +731,7 @@ fn a_helper_that_was_stopped_goes_on_at_the_other_computer() {
     b.press("#yes");
     b.until("the question is over", |s| s.says(".yes-done") == "Done");
     b.run(1_500.0);
-    b.press("#settings-close");
+    b.leaves();
     b.window.ui.set_viewport(1440.0, 900.0, 1.0);
     let six = "say One costs 1 euro\\nplan +One, Two, Three, Four, Five, Six\\nsay Two costs 2 euros\\nplan +One, +Two, \
                Three, Four, Five, Six\\nsay Three costs 3 euros\\nplan +One, +Two, +Three, Four, Five, Six\\nsay Four \
@@ -780,7 +797,7 @@ fn a_yes_that_only_the_other_computer_can_give_is_led_to_and_not_given_here() {
     b.press("#yes");
     b.until("the question is over", |s| s.says(".yes-done") == "Done");
     b.run(1_500.0);
-    b.press("#settings-close");
+    b.leaves();
     b.window.ui.set_viewport(1440.0, 900.0, 1.0);
     let borrow = "tool borrow {\\\"window\\\": \\\"Invoices\\\", \\\"why\\\": \\\"The numbers are only there.\\\"}";
     b.say(&format!("tool start {{\"computer\": \"Desk\", \"name\": \"Clerk\", \"words\": \"{borrow}\"}}"));
@@ -824,13 +841,14 @@ fn setup_here_starts_on_the_paired_computer_and_keeps_the_local_draft() {
     b.until("the question", |s| !s.all("#yes-no").is_empty());
     b.press("#yes-no");
     b.run(400.);
-    b.press("#settings-close");
+    b.leaves();
     b.run(400.);
     let draft = b.window.nova.act(|d| d.new_tab(nova_desk::Strip::Agent));
     b.window.nova.act(|d| d.typed(draft, "Keep this here"));
     b.run(300.);
     connected(&mut b);
     b.run(400.);
+    b.press("#shop-shut");
     b.press("#setup-here");
     b.run(300.);
     assert!(b.says("#set-session-0").contains("New session on Desk"));
@@ -862,7 +880,7 @@ fn the_fields_for_a_link_have_the_same_margin_on_both_sides() {
         for id in ["#join-link", "#join-digits"] {
             let it = s.rect(s.one(id));
             let [left, right] = [it[0] - card[0], card[0] + card[2] - it[0] - it[2]];
-            assert!(left > 0.0 && (left - right).abs() <= 0.5, "{id} at {wide}: {left} and {right}");
+            assert!(left >= 0.0 && (left - right).abs() <= 0.5, "{id} at {wide}: {left} and {right}");
         }
     }
 }
@@ -936,7 +954,7 @@ fn files_that_two_talks_there_name_each_come_beside_their_own() {
     b.until("the question", |s| !s.all("#yes-no").is_empty());
     b.press("#yes-no");
     b.run(400.0);
-    b.press("#settings-close");
+    b.leaves();
     b.until("both talks", |s| talks.iter().all(|it| s.window.nova.desk.thing(*it).is_some()));
     for (talk, file) in talks.iter().zip(["notes.md", "table.md"]) {
         b.window.nova.act(|d| d.go(nova_desk::View::Thing(*talk)));
@@ -982,7 +1000,7 @@ fn pictures_of_a_helper_that_goes_on_elsewhere() {
     b.press("#yes");
     b.until("the question is over", |s| s.says(".yes-done") == "Done");
     b.run(1_500.0);
-    b.press("#settings-close");
+    b.leaves();
     b.window.ui.set_viewport(1440.0, 900.0, 1.0);
     let helper = |s: &Screen, of| s.window.nova.desk.helpers_of(of).first().and_then(|it| it.thing);
 

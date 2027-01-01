@@ -305,8 +305,9 @@ fn no_password_lies_in_a_file_and_the_engine_hears_no_site() {
 #[test]
 fn a_computer_that_got_some_keeps_them_and_that_stands_beside_remove() {
     let (mut a, mut b) = two();
-    a.until("the Laptop", |s| !s.all("[id^=\"phone-\"] .entry").is_empty());
-    a.press("[id^=\"phone-\"] .entry");
+    a.press("#connections");
+    a.until("the Laptop", |s| !s.all("[id^=\"phone-\"]").is_empty());
+    a.press("[id^=\"phone-\"]");
     a.run(300.0);
     assert!(a.all(".device-keeps").is_empty(), "it got nothing so far");
     asks(&mut a, &mut b);
@@ -316,7 +317,7 @@ fn a_computer_that_got_some_keeps_them_and_that_stands_beside_remove() {
     });
     a.run(300.0);
     if a.all(".device-keeps").is_empty() {
-        a.press("[id^=\"phone-\"] .entry");
+        a.press("[id^=\"phone-\"]");
         a.run(300.0);
     }
     // It said "4 passwords" before. That was how many went the last time, and so it was less than it has as soon as something
@@ -795,7 +796,7 @@ fn new_computer() -> (Screen, Screen, Makers) {
         saves(a, &ALL);
     });
     for s in [&mut a, &mut b] {
-        s.press("#settings-close");
+        s.leaves();
         s.run(400.0);
     }
     both(&mut a, &mut b, "how many there are", |_, b| b.says("#whole-card").contains("184 passwords"));

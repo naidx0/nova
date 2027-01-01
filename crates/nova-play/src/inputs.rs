@@ -474,6 +474,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             return send(act(Act::BringSkill { id, workspace: work.project }), missing);
         }
         GetSkillWays => return send(get(Get::SkillWays(work.project)), None),
+        GetOwnSkills => return send(get(Get::OwnSkills(vec!["notes".into()])), None),
         // Every part is asked for real, whatever else goes on. This one writes to the disk.
         GetCheck => return send(get(Get::Check(Part::Here)), None),
         // The pretend agent has no program of its own, so none is chosen.

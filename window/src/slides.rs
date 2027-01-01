@@ -511,7 +511,7 @@ const SLIDES: [(&str, usize, &str); 23] = [
         2,
         "the ground of a panel that opens, from where it was pressed: transform. Its words: opacity",
     ),
-    ("control/places.rs", 1, "the row that somebody just signed in to goes up to what works here: goes"),
+    ("control/shop.rs", 1, "the row that somebody just signed in to goes up to what works here: goes"),
     ("count.rs", 1, "the digits: transform"),
     ("float/mod.rs", 1, "a menu holds its size while it goes"),
     ("foot/ground.rs", 1, "the cards over the foot: the measure of all this"),

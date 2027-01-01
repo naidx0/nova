@@ -1827,7 +1827,7 @@ fn a_folder_of_meetings_is_added_at_the_plug() {
     s.until("the list", |s| s.all(".mail-one").len() == 1);
     s.press("#connections");
     s.run(300.0);
-    assert_eq!(s.says("#add-meetings"), "Meetings");
+    assert_eq!(s.says("#add-meetings"), "A folder of meetings");
     assert_eq!(s.all("#add-messages").len(), usize::from(cfg!(target_os = "macos")));
     #[cfg(target_os = "macos")]
     {
@@ -2718,7 +2718,7 @@ fn a_mailbox_of_another_computer_says_whose_it_is_also_when_it_is_wrong() {
         let rows = vec![Row::Server(it.clone())];
         s.window.nova.act(|d| d.hear("other", Down::Rows { rev: it.rev, rows, anew: false }));
         s.run(300.0);
-        let says = s.says(&row);
+        let says = s.told(&row);
         assert_eq!((says.contains("cleo@example.com"), says.matches("Studio").count()), (true, 1), "{says}");
     }
 }
@@ -3969,7 +3969,7 @@ fn a_row_in_the_talk_leads_to_the_letter_it_names_and_to_a_page_of_nova() {
     leads(&mut s, "inbox:Pears 7", "Pears 7 in the Inbox");
     s.until("what is found", |s| s.window.nova.desk.came().look.words == "Pears 7" && s.all(".mail-head").is_empty());
     leads(&mut s, "connections", "Connections");
-    s.until("the settings", |s| s.window.nova.desk.over() == nova_desk::Over::Settings);
+    s.until("their page", |s| s.window.nova.desk.front() == View::Connections);
 }
 
 /// It is looked for once. That it is not there is said, the window rests, and the search is the person's again.

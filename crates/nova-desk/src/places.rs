@@ -91,12 +91,16 @@ pub enum View {
     /// it, its address is only with the window, and it is neither kept nor opened again.
     #[serde(skip)]
     Allow(ServerId),
+    /// What the person has connected, and what they could. It belongs to no session. An older window does not know it, so it is
+    /// never kept.
+    #[serde(skip)]
+    Connections,
 }
 
 impl View {
     pub fn thing(self) -> Option<ThingId> {
         match self {
-            Self::Control | Self::Usage | Self::Allow(_) => None,
+            Self::Control | Self::Usage | Self::Connections | Self::Allow(_) => None,
             Self::New(t)
             | Self::Thing(t)
             | Self::Plan(t)
@@ -1531,7 +1535,10 @@ impl Places {
 
     /// As it is written down.
     pub fn kept(&self) -> Cow<'_, Self> {
-        let goes = |view| matches!(view, View::Trace(_) | View::Helpers(_) | View::Inbox(_)) || is_allow(view);
+        // One that has no word for the disk would take all others with it.
+        let goes = |view| {
+            matches!(view, View::Trace(_) | View::Helpers(_) | View::Inbox(_) | View::Connections) || is_allow(view)
+        };
         let any = self.tabs.iter().chain(self.closed.iter().map(|it| &it.1)).any(|tab| tab.tree.any(&goes));
         if !any {
             return Cow::Borrowed(self);

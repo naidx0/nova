@@ -114,7 +114,7 @@ fn to_github(name: &'static str, installs: Option<&str>) {
         w.tells(format!("is left with a page to install gh by hand: {}", w.s.text().contains("come back")));
         tells(&folder, "gh.json", &json!({"does": "out", "data": {}}));
         w.press("#settings");
-        w.press("#list-connected");
+        w.press("#to-connections");
         let row = w.comes(|s| hears(s, "GitHub, not signed in, needs you"));
         w.sees("back");
         w.tells(format!("the row sees by itself that gh has come: {row}"));
@@ -125,7 +125,8 @@ fn to_github(name: &'static str, installs: Option<&str>) {
             w.tells("writes \"github\"");
             w.press("#connect-go");
         } else {
-            w.press("#github [data-does=\"does\"]");
+            let act = w.s.act_of("#github");
+            w.press(&act);
         }
         w.s.run(300.0);
         w.tells(format!("in the terminal: {:?}", crate::terminal::tests::first(&w.s).last()));
@@ -210,7 +211,8 @@ fn walk_from_nothing_to_a_service_with_a_key() {
     let says = rows(&w.s).into_iter().find(|it| it.starts_with("127")).unwrap();
     w.tells(format!("its row: {says}"));
     w.sees("wants");
-    w.press("[id^=\"server-\"] [data-does=\"does\"]");
+    let act = w.s.act_of("[id^=\"server-\"]");
+    w.press(&act);
     w.s.run(1_500.0);
     w.sees("pressed");
     if w.s.all("#yes-field[type=\"password\"]").is_empty() {
@@ -348,7 +350,7 @@ fn github_comes_behind_the_list_and_its_terminal_only_when_one_has_to_sign_in() 
     s.press("#connect-go");
     s.run(600.0);
     s.still("github-installing");
-    assert!(!s.all(".set").is_empty(), "one stays where one is");
+    assert!(!s.all(".shop").is_empty(), "one stays where one is");
     assert!(hears(&s, "GitHub, Installing"), "{:?}", rows(&s));
     assert!(s.all("#connect-go").is_empty(), "it is not offered a second time");
     std::fs::write(folder.join("go"), "").unwrap();
@@ -363,7 +365,7 @@ fn github_comes_behind_the_list_and_its_terminal_only_when_one_has_to_sign_in() 
         }
         panic!("never: {what}\n{}", s.text());
     };
-    looks(&mut s, "its terminal", &|s| s.all(".set").is_empty() && !s.all(".term").is_empty());
+    looks(&mut s, "its terminal", &|s| s.all(".shop").is_empty() && !s.all(".term").is_empty());
     s.run(600.0);
     s.still("github-terminal");
     assert_eq!(
@@ -378,7 +380,7 @@ fn github_comes_behind_the_list_and_its_terminal_only_when_one_has_to_sign_in() 
     tells(&folder, "gh.json", &json!({"does": "well", "data": {}}));
     std::fs::write(folder.join("signed"), "").unwrap();
     looks(&mut s, "its tick", &|s| hears(s, "GitHub, Code and reviews") && s.all(".term").is_empty());
-    assert!(!s.all(".set").is_empty(), "the list stays when the terminal goes");
+    assert!(!s.all(".shop").is_empty(), "the page stays when the terminal goes");
 }
 
 /// None of the six is here. What each row says, and what its button does.
