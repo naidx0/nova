@@ -485,7 +485,7 @@
   addEventListener("focusout", () => {
     if (keys) queueMicrotask(() => {
       const at = active();
-      if (!keys || !/^(iframe|frame|object|embed)$/.test(at?.localName)) return;
+      if (!keys || !holdsPage(at)) return;
       Object.assign(keys, { strayed: true, frame: at });
       at.blur();
     });
@@ -500,6 +500,18 @@
   const called = (el) => {
     const name = el.getAttribute?.("aria-label") || words(el).slice(0, 40);
     return name ? `"${name}"` : `a ${el.localName}`;
+  };
+  // An object can also show a picture, and that is a part of this page.
+  const holdsPage = (el) => /^(iframe|frame|embed)$/.test(el?.localName) || (el?.localName === "object" && !!el.contentWindow);
+  // Whether a page of its own lies there. What is pressed there is felt by that one alone.
+  const framed = (el, x, y) => {
+    let hit = null;
+    for (let root = el.getRootNode(); root; root = hit?.shadowRoot) {
+      const next = root.elementFromPoint?.(x, y);
+      if (!next || next === hit) break;
+      hit = next;
+    }
+    return holdsPage(hit);
   };
   const hits = (el, x, y) => {
     for (let root = el.getRootNode(), want = el; ; want = root.host, root = want.getRootNode()) {
@@ -754,13 +766,17 @@
         room = [...el.getClientRects()].find((r) => r.width > 0 && r.height > 0) || room;
       }
       const place = { x: room.left, y: room.top, w: room.width, h: room.height };
-      let over = null;
+      let over = null, frame = null;
       for (const [dx, dy] of touch ? [...besideWords(el, room), [0.5, 0.5], [0.2, 0.5], [0.8, 0.5], [0.5, 0.2], [0.5, 0.8]] : [[0.5, 0.5]]) {
         const x = room.left + room.width * dx, y = room.top + room.height * dy;
         const other = touch && hits(el, x, y);
-        if (!other) return { x, y, place };
+        if (!other) {
+          if (!touch || !framed(el, x, y)) return { x, y, place };
+          frame ??= { x, y, place, framed: true };
+        }
         over ??= other;
       }
+      if (frame) return frame;
       return { why: `${called(over)} lies over it` };
     },
 

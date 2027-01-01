@@ -67,6 +67,33 @@ impl Site {
     }
 }
 
+fn framed(how: &str, port: u16) -> String {
+    const ROOM: &str = "style='display:block;width:300px;height:100px'";
+    let at = format!("http://localhost:{port}/in-the-frame");
+    let frame = format!("<iframe width=300 height=100 frameborder=0 src={at}></iframe>");
+    let part = |mode: &str| {
+        format!(
+            "<x-a id=more role=button aria-label='Show more' {ROOM}></x-a><script>more.attachShadow({{mode:'{mode}'}}).innerHTML='{frame}'</script>"
+        )
+    };
+    match how {
+        "embed" => format!("<embed width=300 height=100 src={at}>"),
+        "object" => format!("<object width=300 height=100 type=text/html data={at}></object>"),
+        "button" => format!("<div role=button aria-label='Show more' {ROOM}>{frame}</div>"),
+        "open" | "closed" => part(how),
+        // There is room of its own beside it.
+        "beside" => format!(
+            "<div role=button aria-label='Show more' onclick='out.textContent++' style='width:900px;height:100px'>{frame}</div>"
+        ),
+        // It lies over the button for a moment, again and again.
+        "passes" => format!(
+            "<style>button,iframe{{position:fixed;left:20px;top:200px}}button{{width:280px;height:80px}}</style><button id=more>Show more</button>{frame}\
+            <script>const f=document.querySelector('iframe'),goes=(on)=>{{f.style.left=on?'20px':'-900px';setTimeout(goes,5,!on)}};goes(false)</script>"
+        ),
+        _ => frame,
+    }
+}
+
 fn serve(stream: TcpStream, port: u16, all: &Asked) -> Option<()> {
     let mut reader = BufReader::new(stream.try_clone().ok()?);
     let mut first = String::new();
@@ -233,6 +260,11 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
             <iframe title=Card src='http://localhost:{port}/inside?card=4242'></iframe><button onclick="fetch('/gone?id=7&token=abc-secret',{{method:'POST',body:'typed-words'}});nothing.here()">Buy</button>
             <script>console.warn('the cart is', {{ full: true }});fetch('/way?to=one').then(()=>Promise.reject(new Error('no stock'))).finally(()=>document.title='ready')</script>"#,
         )),
+        // A page of another site in one of the ways a page can hold it, and something beside it that is its own.
+        "/framed" => page(&format!("<h1>Around</h1><p id=out>0</p>{}", framed(query, port))),
+        "/in-the-frame" => page(
+            "<style>body,p{margin:0}button{width:280px;height:80px}</style><button onclick=\"fetch('/counted')\">Count</button>",
+        ),
         "/way" => (format!("Location: /{}\r\n", field(query, "to")), String::new()),
         // The one frame stands on this computer and the other, made by a policy without an origin, on none.
         "/pretends" => page(
