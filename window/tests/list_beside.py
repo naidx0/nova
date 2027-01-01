@@ -1,12 +1,13 @@
 """What a list of 2,000 sessions costs, beside commits before, by turns.
 
-    python window/tests/list_beside.py <a commit before>[,<another>] [--rounds 6] [--pieces]
+    python window/tests/list_beside.py <a commit before>[,<another>] [--rounds 6] [--pieces] [--without-this]
 
 It builds the tests of the window for each commit and for this one, always with the measure that lies here
 (`calm_tests::two_thousand_sessions`), and runs them by turns. Two computers are never compared, and neither are two runs. With a
 commit in between one sees whose it is.
 
 `--pieces`: what the drawing of that list goes into, in each version (`calm_tests::what_the_list_is_drawn_for`).
+`--without-this`: only those commits, so that one sees what the change of another branch does before it is joined.
 """
 import argparse, json, os, pathlib, re, shutil, statistics, subprocess, tempfile
 
@@ -49,10 +50,10 @@ def built(commit, room):
     return to
 
 
-def beside(commits, rounds, pieces):
+def beside(commits, rounds, pieces, this):
     room = pathlib.Path(tempfile.mkdtemp(prefix="list-"))
     try:
-        all_ = {**{it[:8]: built(it, room) for it in commits}, "this": built(None, room)}
+        all_ = {**{it[:8]: built(it, room) for it in commits}, **({"this": built(None, room)} if this else {})}
         seen = {}
         # No program with our code starts without a place of its own (`tools/apart`).
         own = {**os.environ, "NOVA_SETUP_TRY": str(room / "own")}
@@ -91,5 +92,6 @@ if __name__ == "__main__":
     ask.add_argument("before", help="one commit, or several with a comma between")
     ask.add_argument("--rounds", type=int, default=6)
     ask.add_argument("--pieces", action="store_true")
+    ask.add_argument("--without-this", action="store_true")
     ask = ask.parse_args()
-    beside(ask.before.split(","), ask.rounds, ask.pieces)
+    beside(ask.before.split(","), ask.rounds, ask.pieces, not ask.without_this)
