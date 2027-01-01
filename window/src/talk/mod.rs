@@ -406,6 +406,8 @@ pub struct Talk {
     /// When the talk got shorter than the place where somebody reads further up. Free room under it keeps their row, and they see its
     /// end without having gone there: nothing leads them away until something new comes or they turn the wheel.
     keeps_up: Option<f64>,
+    /// Since they went up the end was out of sight. Who is in a talk that is seen whole has nowhere to go up to, and goes on with it.
+    apart: bool,
     /// How the rows stood when it was pressed, until they stand still again.
     lines: Vec<Row>,
     /// How they stood when a step went into the line over it.
@@ -1572,7 +1574,7 @@ impl Area for Talk {
         let begins = self.thought.1.filter(|it| thought && doc.is_attached(*it));
         let begins = begins.map_or(f32::INFINITY, |it| (doc.offset_in(it, self.scroll).y - TOP * part).max(0.0));
         // Who reads further up keeps their row, whatever gets shorter under it by itself.
-        let above = !self.eye.follows.get() && self.back_to.is_none() && nova.clock >= self.shuts;
+        let above = self.apart && !self.eye.follows.get() && self.back_to.is_none() && nova.clock >= self.shuts;
         let begins = if above { self.eye.y.get() } else { begins };
         let held = (self.stood.min(begins) + under - 0.01).ceil();
         let lost = held - self.depth(doc);
@@ -1643,6 +1645,7 @@ impl Area for Talk {
                 doc.wake_at(doc.now + waits * 1_000.0);
             }
         }
+        self.apart = !self.eye.follows.get() && (self.apart || left >= 2.0);
         // A press on "To the end" goes there without an event, and the desk would lead one back to where one read before.
         let (thing, follows) = (self.thing, self.eye.follows.get());
         if self.eye.told.replace(Some(follows)) != Some(follows) {
