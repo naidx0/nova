@@ -818,7 +818,9 @@ impl Desk {
     /// What is to run in this new tab is for this computer, also where the session beside it is on another one.
     pub fn stays_here(&mut self, thing: ThingId) {
         let home = self.home();
-        if self.host_for(thing) != home {
+        // With another one somebody could answer there in the meantime, and it would go away.
+        let fixed = self.host_of(thing.0).is_some() || self.project_chosen(thing).is_some();
+        if self.host_for(thing) != home || !fixed && self.hosts.len() > 1 {
             self.choose_computer(thing, home);
         }
     }
@@ -1889,8 +1891,25 @@ impl Desk {
 
     /// Where it is, or will be.
     pub fn host_for(&self, thing: ThingId) -> usize {
-        let project = || self.host_of(self.project_of(thing)?.0);
-        self.host_of(thing.0).or_else(project).unwrap_or_else(|| self.home())
+        let chosen = || self.host_of(self.project_chosen(thing)?.0);
+        let usual = || self.host_of(self.places.tab_of(crate::View::New(thing))?.project?.0);
+        let usual = || self.who_answers(usual().unwrap_or_else(|| self.home()));
+        self.host_of(thing.0).or_else(chosen).unwrap_or_else(usual)
+    }
+
+    /// For a new one for which nobody chose a computer: the usual one `h`. When it is known that nobody can answer there, and
+    /// somebody can on another one that is on, it is that.
+    fn who_answers(&self, h: usize) -> usize {
+        let Some(it) = self.hosts.get(h) else { return h };
+        let has = |it: &crate::Host| it.agents.iter().any(crate::first::answers);
+        if !it.agents_known || has(it) {
+            return h;
+        }
+        let good = |at: &usize| {
+            let it = &self.hosts[*at];
+            !it.over && !it.room() && it.reach == Reach::Here && it.agents_known && has(it)
+        };
+        std::iter::once(self.home()).chain(0..self.hosts.len()).find(good).unwrap_or(h)
     }
 
     /// It is on this computer, so its files are too.

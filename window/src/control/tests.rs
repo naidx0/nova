@@ -1842,7 +1842,7 @@ fn with_open(what: &str) -> Screen {
         "unknown" => connects(&mut s, "Acme Tracker"),
         "looked" => connects(&mut s, "npx -y no-such-server-anywhere"),
         _ => {
-            s.adds("#add-computer");
+            s.press("#add-computer");
             s.press("#join");
         }
     }
@@ -5640,7 +5640,7 @@ fn connections_checks_stay_in_reach_and_offers_are_named() {
     s.key(Key::Escape, Modifiers::default());
     s.run(300.0);
     s.every();
-    for (id, name) in [("add-computer", "A computer"), ("add-mailbox", "A mailbox")] {
+    for (id, name) in [("add-computer", "Add a computer"), ("add-mailbox", "A mailbox")] {
         assert_eq!(s.says(&format!("#{id}")), name);
     }
     assert!(s.all("#add-agent").is_empty(), "the only one that there is, is here");
@@ -5652,17 +5652,13 @@ fn connections_checks_stay_in_reach_and_offers_are_named() {
         s.window.ui.attr(s.one("#connect"), "placeholder").unwrap().text().unwrap(),
         "A name, a link or a command"
     );
-    s.every();
-    let add = s.one("#add-computer");
-    s.window.ui.scroll_into_view(add, stencil_ui::ScrollBlock::Center);
+    s.press("#add-computer");
     s.run(300.0);
-    s.adds("#add-computer");
-    s.run(300.0);
-    assert_eq!(s.says("#add-device"), "Add a device");
-    // Who was given a link finds it beside that: its form opens right under them.
-    let [link, add] = ["#join", "#add-device"].map(|it| s.rect(s.one(it)));
-    assert_eq!((s.says("#join").as_str(), link[0] + link[2]), ("I have a link", add[0] + add[2]));
-    assert!(link[1] >= add[1] + add[3] && link[1] < add[1] + 80.0, "{link:?} right under {add:?}");
+    // Who was given a link finds that under what is shown.
+    // Here no engine makes one, and that it says so stands in its place.
+    let [link, shows] = ["#join", ".device-trouble"].map(|it| s.rect(s.one(it)));
+    assert_eq!(s.says("#join"), "I have a link");
+    assert!(link[1] >= shows[1] + shows[3] && link[1] < shows[1] + shows[3] + 40.0, "{link:?} right under {shows:?}");
 }
 
 #[test]
