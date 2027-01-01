@@ -89,7 +89,7 @@ pub struct Shelf {
     settled: Condvar,
     looks: Arc<see::Looks>,
     /// Whether git here can bring back what changed in a copy.
-    merges: OnceLock<bool>,
+    merges: Arc<OnceLock<bool>>,
 }
 
 /// Those that are just made or cleared away, by where they lie, and how often that was begun.
@@ -120,7 +120,7 @@ impl Shelf {
             copies: Mutex::default(),
             settled: Condvar::new(),
             looks: Arc::default(),
-            merges: OnceLock::new(),
+            merges: Arc::default(),
         }
     }
 
@@ -151,7 +151,7 @@ impl Shelf {
             }
             let Some(tools) = (self.tools)() else { return no(NoCode::Failed, NO_GIT) };
             let repo = if folder.is_dir() {
-                Repo::open(folder, &tools.git, &self.home)
+                Repo::open(folder, &tools.git, &self.home, self.merges.clone())
             } else {
                 no(NoCode::Missing, format!("The folder {} is not there.", folder.display()))
             };

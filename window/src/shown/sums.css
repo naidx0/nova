@@ -22,14 +22,14 @@
 
 .sum-block + .sum-block { margin-top: 14px; }
 .md:not(.plain-md) .sum-says { margin: 0; color: var(--words2); font: var(--talk); line-height: 26px; }
-.sum-says b { color: var(--words); font: var(--asked); }
+.sum-says b { color: var(--words); font: var(--talk); }
 .md:not(.plain-md) .sum-from { margin: 8px 0 0; color: var(--words3); font: var(--second); }
 /* As high as its line, whatever stands in it. */
-.sum-chip { position: relative; display: inline-flex; align-items: center; height: 24px; margin: 1px 0; padding: 0 6px; border-radius: var(--r-strip); background: var(--under); color: var(--ask); font: var(--asked); vertical-align: top; cursor: ew-resize; }
+.sum-chip { position: relative; display: inline-flex; align-items: center; height: 24px; margin: 1px 0; padding: 0 6px; border-radius: var(--r-strip); background: var(--under); color: var(--ask); font: var(--talk); vertical-align: top; cursor: ew-resize; }
 .sum-chip:hover, .sum-chip:focus-within { background: var(--soft-on); }
-.sum-chip .sum-of { align-items: center; height: 24px; gap: 0; padding: 0; background: none; color: var(--ask); font: var(--asked); }
+.sum-chip .sum-of { align-items: center; height: 24px; gap: 0; padding: 0; background: none; color: var(--ask); font: var(--talk); }
 .sum-chip .sum-of > input + span { margin-left: 3px; }
-.sum-chip .sum-number { width: var(--wide); height: 24px; color: var(--ask); font: var(--asked); caret-color: var(--ask); cursor: ew-resize; }
+.sum-chip .sum-number { width: var(--wide); height: 24px; color: var(--ask); font: var(--talk); caret-color: var(--ask); cursor: ew-resize; }
 .sum-thread { position: absolute; left: 6px; right: 6px; bottom: 1px; height: 2px; overflow: hidden; border-radius: 1px; background: var(--soft-on); }
 .sum-thread i { display: block; height: 100%; background: var(--ask); transform: translateX(calc((var(--at) - 1) * 100%)); }
 

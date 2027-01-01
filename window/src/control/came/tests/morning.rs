@@ -35,7 +35,9 @@ struct Letter {
 }
 
 fn letter(who: &str, title: &str, ago: i64, from: Sort, text: &str) -> Letter {
-    let at = who.to_lowercase().replace(|it: char| !it.is_ascii_alphanumeric(), "") + "@example.com";
+    let name = who.to_lowercase().replace(|it: char| !it.is_ascii_alphanumeric(), "");
+    // Programs write from where nobody reads an answer.
+    let at = if from == Sort::Machine { format!("no-reply@{name}.example.com") } else { name + "@example.com" };
     Letter { who: who.into(), at, title: title.into(), ago, from, text: text.into(), n: 0, files: vec![] }
 }
 

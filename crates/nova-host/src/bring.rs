@@ -23,7 +23,7 @@ use std::{
 };
 use uuid::Uuid;
 
-pub const ELSEWHERE: &str = "Open Nova on that computer to bring its sessions over.";
+pub const ELSEWHERE: &str = "Open Nova on that computer to import its sessions.";
 const CHANGED: &str = "It has changed since this list. Look again.";
 const GONE: &str = "It is not there any more.";
 /// Of a thread whose agent cannot go on with it: why not.
@@ -362,8 +362,42 @@ impl Host {
         let find = words::clip(&words::line(find), 120);
         let options = ["Choose sessions", "Not now"].map(|it| Choice { label: it.into(), note: String::new() }).into();
         let kind = AskKind::Choice { options, many: false, free: false };
-        let question = "Bring old sessions of other programs into Nova?".into();
+        let question = "Import old sessions of other programs into Nova?".into();
         self.question(thing, call, kind, question, find, None, Wants::Sessions).await.map(tools::Held::words)
+    }
+
+    /// Whether other programs left sessions on this computer, and none of them was ever imported. By the names of the files
+    /// alone: none is opened.
+    pub fn old_ones_are_there(&self) -> bool {
+        let Some(home) = self.home.as_deref() else { return false };
+        let finder = self.core().store.finder();
+        let Ok((false, known)) = finder.and_then(|it| Ok((foreign::imported(&it)?, it.sessions()?))) else {
+            return false;
+        };
+        // The programs write down what they did for Nova in the same folders.
+        let own = |path: &Path| {
+            let names = [path.file_stem(), path.parent().and_then(Path::file_name)];
+            let names: Vec<_> = names.into_iter().flatten().filter_map(|it| it.to_str()).collect();
+            names.iter().any(|name| {
+                let last = name.len().checked_sub(36).and_then(|at| name.get(at..));
+                known.contains_key(*name) || last.is_some_and(|it| known.contains_key(it))
+            })
+        };
+        let mut todo: Vec<_> = transcript::places(home, home != self.folder).collect();
+        while let Some((agent, folder, deep)) = todo.pop() {
+            for it in fs::read_dir(&folder).into_iter().flatten().flatten() {
+                let Ok(kind) = it.file_type() else { continue };
+                if kind.is_dir() && deep > 0 {
+                    todo.push((agent, it.path(), deep - 1));
+                } else if kind.is_file()
+                    && transcript::accepts(agent, &it.file_name().to_string_lossy())
+                    && !own(&it.path())
+                {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// Every session that another program began on this computer.
@@ -638,7 +672,7 @@ fn stands(w: &mut Write, act: &Act, old: Old) -> Result<()> {
     uses::used_now(w, *wanted)?;
     w.take_old(at, *wanted)?;
     w.set_renamed(*wanted)?;
-    foreign::comes(w, *wanted, &format!("a session of {}", transcript::label(agent)))?;
+    foreign::comes_over(w, *wanted, transcript::label(agent))?;
     let mut n = last;
     foreign::came_over(w, *wanted, &said)?;
     if unknown > 0 {

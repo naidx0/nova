@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use nova_desk::came::Id;
+use nova_desk::came::{Id, One};
 use nova_desk::through::At as Asked;
 use nova_desk::wrote::{Letter, fits};
 use nova_desk::{Desk, Need, words};
@@ -101,6 +101,13 @@ fn of_card(d: &Desk, card: DecisionId) -> Option<Id> {
 
 /// The box comes, with the keys in it. False: nobody can write from here now.
 pub fn begins(nova: &mut Nova, how: Begins, of: Option<Id>) -> bool {
+    let had = of.and_then(|of| nova.desk.came().of(of)).filter(|_| how != Begins::Forward);
+    if had.is_some_and(|it| it.deaf) {
+        nova.tell("Nobody reads an answer to this");
+        return false;
+    }
+    // Where only one gets it there are no others.
+    let how = if how == Begins::All && had.is_some_and(|it| it.others == Some(0)) { Begins::Answer } else { how };
     let id = change(nova, |page, d| {
         let had = d.writing().count();
         let id = d.begin_letter(how, of)?;
@@ -628,14 +635,15 @@ pub fn alone(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Lett
 }
 
 /// Under a letter that one reads.
-pub fn ways(doc: &mut Document, at: NodeId, of: Id) -> NodeId {
+pub fn ways(doc: &mut Document, at: NodeId, it: &One) -> NodeId {
+    let of = it.id;
     let all = [
         (Begins::Answer, "answer", Icon::Pencil, "Answer", "R"),
         (Begins::All, "answer-all", Icon::Pencil, "Answer all", "A"),
         (Begins::Forward, "forward", Icon::ArrowRight, "Forward", "F"),
     ];
     ui!(retain doc, at => <div class="letter-ways">
-        for (how, does, _, words, key) in all, key = does {
+        for (how, does, _, words, key) in all.into_iter().filter(|way| way.0 != Begins::All || it.others != Some(0)), key = does {
             <button class="act large" class:main={how == Begins::Answer} data-does={does} on:click={press(move |n| _ = begins(n, how, Some(of)))}>{words}<kbd>{key}</kbd></button>
         }
     </div>)

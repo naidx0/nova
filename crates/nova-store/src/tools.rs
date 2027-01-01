@@ -1,6 +1,6 @@
 //! What the tools for agents keep and look up: who waits for whom, and who started whom.
 
-use crate::{Finder, Result, Write, column};
+use crate::{Finder, Growing, Result, Write, column, streams};
 use nova_model::{Body, Decision, Did, ItemId, Mark, Row, Thing, ThingId, Workspace, tools};
 use rusqlite::{OptionalExtension, params, params_from_iter};
 use uuid::Uuid;
@@ -138,6 +138,11 @@ impl Write<'_> {
 
     /// Whether a talk has one of these words anywhere where a turn runs, or is about to because a message waits there.
     pub fn at_work_on(&self, words: &[&str]) -> Result<bool> {
+        let says = |it: &Growing| streams(&it.item.body).is_some_and(|it| words.iter().any(|word| it.contains(word)));
+        // Of what streams not all is in its row yet.
+        if self.growing.values().any(says) {
+            return Ok(true);
+        }
         let sql = "SELECT 1 FROM rows JOIN items ON items.key >> 32 = rows.key
                    WHERE (rows.id IN (SELECT thing FROM turns) OR rows.key IN (SELECT key >> 32 FROM items WHERE open = 1))
                    AND EXISTS (SELECT 1 FROM json_each(?) WHERE instr(items.json, value) > 0)";

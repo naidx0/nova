@@ -6,6 +6,7 @@ use nova_model::{Call, CallState, FilePiece, Folders, Tool, files};
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 /// Where this was done. Nothing when that says nothing, and `None` in it when it was in the folder of the session.
 pub fn of(call: &Call, folder: &Path) -> Option<Option<String>> {
@@ -19,8 +20,13 @@ pub fn of(call: &Call, folder: &Path) -> Option<Option<String>> {
         _ if !call.at.is_empty() => at,
         _ => return None,
     };
-    let there = top(&at, folder)?;
-    let other = Some(&there) != top(folder, folder).as_ref();
+    let own = lies(folder)?;
+    // Most is done right there.
+    if at == folder {
+        return Some(None);
+    }
+    let there = top(&lies(&at)?, &own)?;
+    let other = Some(&there) != top(&own, &own).as_ref();
     Some(other.then(|| there.to_string_lossy().into()))
 }
 
@@ -108,21 +114,43 @@ pub fn picture(folders: &[PathBuf], name: &str, dots: [u32; 2]) -> io::Result<Op
     }))
 }
 
-/// The repository that this is in, or the folder of the session.
+#[cfg(test)]
+thread_local! {
+    /// So many real places this thread asked the system for.
+    static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The system reads each folder on the way to it for links, and Windows opens it.
+fn lies(at: &Path) -> Option<PathBuf> {
+    #[cfg(test)]
+    LOOKED.set(LOOKED.get() + 1);
+    files::real(at).ok()
+}
+
+/// The home of the person. It stays where it is while they work.
+fn home() -> Option<&'static Path> {
+    static HOME: OnceLock<PathBuf> = OnceLock::new();
+    if HOME.get().is_none() {
+        _ = HOME.set(lies(&std::env::home_dir()?)?);
+    }
+    HOME.get().map(PathBuf::as_path)
+}
+
+/// The repository that this is in, or the folder of the session. Both are said by their real places.
 fn top(at: &Path, folder: &Path) -> Option<PathBuf> {
-    let (at, folder) = (files::real(at).ok()?, files::real(folder).ok()?);
     // Some keep their settings in git, and with them the folder that holds everything they have.
-    let own = std::env::home_dir().and_then(|it| files::real(it).ok());
-    let kept = |it: &&Path| files::has_git(it) && Some(files::bare(it)) != own.as_deref().map(files::bare);
-    let top = at.ancestors().find(kept).map(|it| files::real(it).unwrap_or(it.into()));
-    top.or_else(|| files::bare(&at).starts_with(files::bare(&folder)).then_some(folder))
+    let kept = |it: &&Path| files::has_git(it) && Some(files::bare(it)) != home().map(files::bare);
+    // One that is above a long one has a short name on Windows.
+    let named = |it: &Path| if *it == *files::bare(it) { it.into() } else { lies(it).unwrap_or(it.into()) };
+    let top = at.ancestors().find(kept).map(named);
+    top.or_else(|| files::bare(at).starts_with(files::bare(folder)).then(|| folder.into()))
 }
 
 /// The branch that lies in this folder, read where git keeps it: a program for each look would be slow. Nothing without one.
 pub fn branch(folder: &Path) -> Option<String> {
-    let top = top(folder, folder)?;
-    let git = files::git_dir(&top).ok()??;
-    let head = fs::read_to_string(files::within(&git, "HEAD")?).ok()?;
+    let folder = lies(folder)?;
+    let top = top(&folder, &folder)?;
+    let head = fs::read_to_string(files::git_file(&top, "HEAD").ok()??).ok()?;
     // A newer git keeps it in a table and writes this in its place.
     head.trim().strip_prefix("ref: refs/heads/").filter(|it| *it != ".invalid").map(Into::into)
 }
@@ -240,6 +268,43 @@ mod tests {
         for (to, is) in [(kept.display().to_string(), Some("sums")), (far, None)] {
             fs::write(at.join(".git"), format!("gitdir: {to}\n")).unwrap();
             assert_eq!(branch(&at).as_deref(), is, "{to}");
+        }
+    }
+
+    /// With thirty agents nine of ten such questions were for a place that was known already. A link that somebody moves during
+    /// a step counts at the next one.
+    #[test]
+    fn a_step_asks_for_each_real_place_once() {
+        let room = tempfile::tempdir().unwrap();
+        let room = files::real(room.path()).unwrap();
+        for name in ["shop/.git/objects", "shop/src", "other/.git/objects", "other/src"] {
+            fs::create_dir_all(room.join(name)).unwrap();
+        }
+        for (name, branch) in [("shop", "sums"), ("other", "taxes")] {
+            fs::write(room.join(name).join(".git/HEAD"), format!("ref: refs/heads/{branch}\n")).unwrap();
+        }
+        let shop = room.join("shop");
+        let call = |tool, target: &str| Call { tool, target: target.into(), state: CallState::Done, ..Call::default() };
+        let asked = |does: &dyn Fn() -> Option<Option<String>>| {
+            LOOKED.set(0);
+            (does(), LOOKED.get())
+        };
+        // Once where the home of the person is, and that is known from then on.
+        branch(&shop);
+        let other = Some(Some(room.join("other").to_string_lossy().into_owned()));
+        assert_eq!(asked(&|| of(&call(Tool::Run, "ls"), &shop)), (Some(None), 1), "in the folder of the session");
+        assert_eq!(asked(&|| of(&call(Tool::Write, "src/a.rs"), &shop)), (Some(None), 2));
+        assert_eq!(asked(&|| of(&call(Tool::Run, "cd ../other/src && ls"), &shop)), (other.clone(), 2));
+        assert_eq!(asked(&|| Some(branch(&shop))), (Some(Some("sums".into())), 1));
+        #[cfg(unix)]
+        {
+            let link = room.join("link");
+            std::os::unix::fs::symlink(&shop, &link).unwrap();
+            let there = |name: &str| of(&call(Tool::Write, &format!("{}/a.rs", link.join(name).display())), &shop);
+            assert_eq!((there("src"), branch(&link).as_deref()), (Some(None), Some("sums")));
+            fs::remove_file(&link).unwrap();
+            std::os::unix::fs::symlink(room.join("other"), &link).unwrap();
+            assert_eq!((there("src"), branch(&link).as_deref()), (other, Some("taxes")));
         }
     }
 

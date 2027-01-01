@@ -910,7 +910,7 @@ fn a_new_routine_is_said_in_novas_box_and_stands_in_the_talk_to_be_used() {
     s.press(".nova-piece .centre-switch");
     s.until("off in both", |s| {
         s.says(".nova-piece").ends_with(" orders8:00Turn on")
-            && s.says(&format!("#itself-{id}")).ends_with(" orders8:00")
+            && s.says(&format!("#itself-{id}")).ends_with(" ordersEvery day at 8:00")
     });
     s.press(".nova-piece .entry");
     s.press(".nova-piece [data-does=\"now\"]");
@@ -1176,6 +1176,88 @@ fn pictures_of_routines() {
     s.still("routines-who");
 }
 
+/// What one sees of many before one is opened: one that did well, one that went wrong, one that lacks something, one that is
+/// off, one with a long name and one with two times.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_the_list_of_routines() {
+    // With the agents that people have.
+    let mut s = Screen::with(|data| {
+        crate::pages::second_hour_tests::desk(data);
+        std::fs::write(data.join("plays.json"), r#"{"Mend the checkout": "say The checkout works again."}"#).unwrap();
+    });
+    s.until("Nova is known", |s| s.window.nova.desk.nova().is_some());
+    s.say("Mend the checkout");
+    s.until("an answer", |s| s.says(".answer").contains("works again"));
+    place(&mut s);
+    let orders = makes(&mut s, "Every day at 9 say Two orders came in, and one of them is urgent");
+    let shop = makes(&mut s, "Every day at 8:30 fail The shop does not answer");
+    makes(&mut s, "Every day at 17: check my gmail for what is new");
+    let red = makes(&mut s, "When a check goes red: say why it did");
+    let week = makes(&mut s, "Fridays at 16: say what was done this week");
+    let stock = makes(&mut s, "Every day at 9 and 17: say which teas run out before the next delivery comes");
+    s.window.nova.act(|d| {
+        for (id, name, when, what) in [
+            (orders, "Orders", "every day at 9", "say Two orders came in, and one of them is urgent"),
+            (shop, "Is the shop there", "every day at 8:30", "fail The shop does not answer"),
+            (red, "Why a check went red", "when a check goes red", "say why it did"),
+            (week, "What was done this week", "fridays at 16", "say what was done this week"),
+            (stock, "Teas that run out before the next delivery", "every day at 9 and 17", "say which teas run out"),
+        ] {
+            assert!(d.change_routine(id, [name, when, what]));
+        }
+        d.do_routine(DoRoutine::Pause { id: red, paused: true });
+    });
+    for id in [orders, shop] {
+        s.window.nova.act(|d| d.do_routine(DoRoutine::Now { id }));
+        s.until("it ran", |s| {
+            let it = s.window.nova.desk.routine(id).unwrap();
+            !it.runs.is_empty() && it.runs.iter().all(|it| it.came != Came::Runs)
+        });
+    }
+    let shots = |s: &mut Screen, name: &str, what: &str| {
+        for wide in [1440.0, 860.0, 480.0] {
+            s.window.ui.set_viewport(wide, 900.0, 2.0);
+            s.run(400.0);
+            let over = s.all("#routines").is_empty();
+            if over {
+                s.press("#itself");
+                s.run(400.0);
+            }
+            s.window.ui.scroll_into_view(s.one(what), stencil_ui::ScrollBlock::Start);
+            s.over_nothing();
+            s.run(600.0);
+            s.still(&format!("153-{name}-{wide}"));
+            if over {
+                s.press("#itself");
+                s.run(400.0);
+            }
+        }
+        s.window.ui.set_viewport(1440.0, 900.0, 2.0);
+        s.run(400.0);
+    };
+    s.window.nova.act(|d| d.make_panel(Some(472)));
+    s.window.nova.changed(nova_desk::Show::Tabs);
+    s.over_nothing();
+    s.still_at("153-wide-night-1440", 1440.0, 900.0);
+    s.window.nova.act(|d| d.make_panel(None));
+    s.window.nova.changed(nova_desk::Show::Tabs);
+    for look in ["night", "black", "dusk"] {
+        s.window.nova.act(|d| _ = d.set("frame", look));
+        shots(&mut s, &format!("list-{look}"), "#routines");
+    }
+    s.window.nova.act(|d| _ = d.set("frame", "night"));
+    s.run(400.0);
+    let line = format!("#itself-{orders} .entry");
+    s.press(&line);
+    shots(&mut s, "open-night", "#routines");
+    s.press(&line);
+    for n in 0..34 {
+        makes(&mut s, &format!("Every day at {}:{:02} say count {n}", 6 + n % 12, n + 10));
+    }
+    shots(&mut s, "forty-night", "#routines");
+}
+
 /// All that stands beside its talk: instructions, a routine that is open and one that lacks something, a run, and more.
 fn full(s: &mut Screen) -> nova_model::RoutineId {
     place(s);
@@ -1293,40 +1375,60 @@ fn whole(s: &mut Screen, name: &str) {
     assert!(!fades, "{says} fades");
 }
 
-/// Beside the talk is little room, and the time left "What came in over" of a name.
+/// So that the eye goes down one line: in a narrow list how often it comes stands under each name, also under one that had room
+/// beside it, and in a wide list in a column of its own. Each name has one line. One that is longer ends softly there, and is whole
+/// under the pointer and once its row is open.
 #[test]
-fn the_name_of_a_routine_is_never_cut_for_its_time() {
+fn how_often_a_routine_comes_stands_in_the_same_place_for_all() {
     let mut s = screen();
     place(&mut s);
-    let ids = ["Orders", "What came in overnight"].map(|name| {
+    let all =
+        [("Orders", "every day at 9"), ("Teas that run out before the next one", "every day at 9 and 17"), ("Shop", "fridays at 16")];
+    let ids = all.map(|(name, when)| {
         // Two that do the same would be one.
         let what = format!("say {name}");
         let id = makes(&mut s, &format!("Every day at 9 {what}"));
-        s.window.nova.act(|d| _ = d.change_routine(id, [name, "every day at 9 and 17", &what]));
+        s.window.nova.act(|d| _ = d.change_routine(id, [name, when, &what]));
         id
     });
-    s.until("their names", |s| s.says(".nova-does").contains("overnight"));
-    s.until("both of its times", |s| s.window.nova.desk.routines().iter().all(|it| it.when.times().len() == 2));
-    s.run(300.0);
-    for (id, under) in ids.into_iter().zip([false, true]) {
-        whole(&mut s, &format!("#itself-{id} .entry-title"));
-        let [row, words, name, time] = ["", " .entry-words", " .entry-title", " .entry-about"]
-            .map(|it| s.rect(s.one(&format!("#itself-{id}{it}"))));
-        // With the same room above and under one line or two.
-        assert_eq!(row[3] - words[3], 26.0, "{row:?} {words:?}");
-        assert_eq!(time[1] >= name[1] + name[3] - 0.5, under, "{name:?} {time:?}");
-        assert!(!under || name[2] > words[2] - 0.5, "it has the whole line: {name:?} in {words:?}");
-        // Its time stays where it is when its row opens.
-        s.press(&format!("#itself-{id} .entry"));
+    s.until("their times", |s| s.says(".nova-does").contains("Fridays") && s.says(".nova-does").contains("and 17:00"));
+    for (panel, under) in [(None, true), (Some(472), false)] {
+        s.window.nova.act(|d| d.make_panel(panel));
+        s.window.nova.changed(nova_desk::Show::Tabs);
         s.run(600.0);
-        let open = s.rect(s.one(&format!("#itself-{id} .entry-about")));
-        let ends = |it: [f32; 4], fades: f32| it[0] + it[2] - fades;
-        assert!((ends(open, 0.0) - ends(time, 14.0)).abs() < 1.0, "{time:?} {open:?}");
-        // And what it does begins as far under two lines as under one.
-        let [words, does] = [".entry-words", "#routine-what"].map(|it| s.rect(s.one(&format!("#itself-{id} {it}"))));
-        assert_eq!(does[1] - words[1] - words[3], 13.0, "{words:?} {does:?}");
-        s.press(&format!("#itself-{id} .entry"));
-        s.run(600.0);
+        let (mut at, mut heads) = (vec![], vec![]);
+        for id in ids {
+            let title = format!("#itself-{id} .entry-title");
+            let ends = {
+                let (at, ui) = (s.one(&title), &s.window.ui);
+                let letters = ui.children(at)[0];
+                let [from, to] = [0, ui.text_content(letters).len()].map(|at| TextPos::new(ui, letters, at));
+                ui.text_rects(from, to).iter().map(|it| it.x + it.w).fold(0.0, f32::max)
+            };
+            let tip = s.window.ui.attr(s.one(&title), "title").and_then(|it| it.text()).map(|it| it.into_owned());
+            assert_eq!(tip.as_deref(), Some(&*s.says(&title)));
+            let of = |s: &mut Screen, it: &str| s.rect(s.one(&format!("#itself-{id} {it}")));
+            let [head, words, name, time, switch] =
+                [".entry-head", ".entry-words", ".entry-title", ".entry-about", ".centre-switch"]
+                    .map(|it| of(&mut s, it));
+            assert!(head[3] >= 44.0 && name[3] < 20.0, "one line: {head:?} {name:?}");
+            heads.push(head[3]);
+            let is_short = s.says(&title).len() < 10;
+            assert!(!is_short || ends <= name[0] + name[2] - 14.0, "a short name is whole: {ends} {name:?}");
+            let [above, below] = [words[1] - head[1], head[1] + head[3] - words[1] - words[3]];
+            assert!((above - below).abs() < 1.0, "as much room above as below: {head:?} {words:?}");
+            assert_eq!(time[1] >= name[1] + name[3] - 0.5, under, "{name:?} {time:?}");
+            at.push((time[0], name[0], switch[0]));
+            // It stays where it is when its row opens.
+            s.press(&format!("#itself-{id} .entry"));
+            s.run(600.0);
+            assert_eq!(of(&mut s, ".entry-about")[0], time[0]);
+            whole(&mut s, &title);
+            s.press(&format!("#itself-{id} .entry"));
+            s.run(600.0);
+        }
+        assert!(at.iter().all(|it| *it == at[0]) && heads.iter().all(|it| *it == heads[0]), "{at:?} {heads:?}");
+        assert_eq!(at[0].0 == at[0].1, under, "{at:?}");
     }
 }
 
@@ -1406,6 +1508,78 @@ fn an_opened_routine_says_who_does_it_and_one_can_choose() {
     s.until("Nova chooses", |s| s.window.nova.desk.routine(id).is_some_and(|it| !it.chosen && it.pick.is_none()));
 }
 
+/// "If you're not editing a routine, just show the title, the frequency, and a toggle." Its switch turns it on and off and
+/// opens nothing, a press on the line opens all of it, and a second one or Escape shuts it.
+#[test]
+fn a_line_of_a_routine_is_its_name_how_often_and_its_switch() {
+    let mut s = screen();
+    place(&mut s);
+    let id = makes(&mut s, "Every day at 9 say Two orders");
+    s.until("when it comes", |s| s.window.nova.desk.routines()[0].next.is_some());
+    s.run(300.0);
+    let row = format!("#itself-{id}");
+    let open = |s: &Screen| s.all(&format!("{row}.open .does-form")).len() == 1;
+    let only = |s: &Screen| {
+        (s.says(&row), s.all(&format!("{row} button")).len(), s.all(&format!("{row} :is(.ico, .mark, svg)")).len())
+    };
+    let line = ("Say Two ordersEvery day at 9:00".to_owned(), 2, 0);
+    assert_eq!(only(&s), line, "its name, how often, and a switch");
+    for off in [true, false] {
+        s.press(&format!("#switch-{id}"));
+        s.until("the switch", |s| s.window.nova.desk.routine(id).unwrap().paused.is_some() == off);
+        s.run(300.0);
+        assert_eq!((only(&s), open(&s)), (line.clone(), false), "nothing opens, and it says the same");
+    }
+    s.press(&format!("{row} .entry"));
+    s.run(600.0);
+    assert!(open(&s) && s.says(&format!("{row} .does-next")).ends_with(" at 9:00"), "{}", s.says(&row));
+    s.press(&format!("{row} .entry"));
+    s.run(600.0);
+    assert!(!open(&s));
+    // Escape does the same, from the line and from a field in which nothing was written.
+    for from in [".entry", "#routine-when"] {
+        s.press(&format!("{row} .entry"));
+        s.run(600.0);
+        if from != ".entry" {
+            s.press(from);
+            s.run(100.0);
+        }
+        assert!(open(&s), "{from}");
+        s.key(Key::Escape, Modifiers::default());
+        s.run(600.0);
+        assert!(!open(&s), "{from}");
+        assert_eq!(s.window.ui.focused(), Some(s.one(&format!("{row} .entry"))), "the keys are at its line: {from}");
+    }
+    assert_eq!(only(&s), line);
+}
+
+/// Only that something went wrong the last time stands there too, in two words. The rest of it is in the opened one.
+#[test]
+fn a_routine_that_went_wrong_says_so_in_two_words_until_it_goes_well() {
+    let mut s = screen();
+    place(&mut s);
+    let id = makes(&mut s, "Every day at 9 fail The shop does not answer");
+    let row = format!("#itself-{id}");
+    let about = format!("{row} .entry-about");
+    let runs = |s: &mut Screen, many: usize| {
+        s.window.nova.act(|d| d.do_routine(DoRoutine::Now { id }));
+        s.until("it ran", |s| {
+            let it = s.window.nova.desk.routine(id).unwrap();
+            it.runs.len() == many && it.runs.iter().all(|it| it.came != Came::Runs)
+        });
+        s.run(300.0);
+    };
+    runs(&mut s, 1);
+    assert_eq!((s.says(&about), s.all(&format!("{row} button")).len()), ("Went wrong".into(), 2));
+    s.press(&format!("{row} .entry"));
+    s.run(300.0);
+    assert!(s.says(&row).contains("Went wrong: The shop does not answer"), "{}", s.says(&row));
+    s.window.nova.act(|d| assert!(d.change_routine(id, ["Shop", "every day at 9", "say It is there"])));
+    s.until("other words", |s| s.window.nova.desk.routine(id).unwrap().what == "Say It is there");
+    runs(&mut s, 2);
+    assert_eq!(s.says(&about), "Every day at 9:00");
+}
+
 /// What it needs and is not connected stands in its row at once, and one press leads there.
 #[test]
 fn a_routine_whose_service_is_not_connected_says_so_with_one_press() {
@@ -1415,8 +1589,11 @@ fn a_routine_whose_service_is_not_connected_says_so_with_one_press() {
     s.until("it stands there", |s| s.window.nova.desk.routines().iter().any(|it| it.rev > 0));
     s.run(300.0);
     let row = format!("#itself-{}", s.window.nova.desk.routines()[0].id);
-    assert!(s.says(&row).ends_with("Needs GmailConnect"), "{}", s.says(&row));
+    assert!(s.says(&row).ends_with("Needs Gmail"), "{}", s.says(&row));
+    s.press(&format!("{row} .entry"));
+    s.run(300.0);
     whole(&mut s, &format!("{row} .entry-title"));
+    assert!(s.says(&format!("{row} .does-lacks")).ends_with("NeedsGmailConnect"), "{}", s.says(&row));
     s.press(&format!("{row} [data-does=\"connect\"]"));
     s.run(200.0);
     crate::pages::tests::has_page(&mut s, nova_desk::adds::GOOGLE);

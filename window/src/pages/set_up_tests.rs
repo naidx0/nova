@@ -214,7 +214,17 @@ fn a_browser_shows_its_own_sign_and_one_that_has_none_only_its_name() {
     s.run(1000.0);
     assert_eq!(
         s.each(".set-up .set-name"),
-        ["Bring over everything", "Chrome", "Edge", "Passwords", "A file", "Another computer", "A service", "A plugin"]
+        [
+            "Bring over everything",
+            "Chrome",
+            "Edge",
+            "Passwords",
+            "A file",
+            "Import sessions",
+            "Another computer",
+            "A service",
+            "A plugin"
+        ]
     );
     assert!(s.all("#set-edge :is(.ico, .site-mark)").is_empty(), "Edge has only its name");
     s.over_nothing();

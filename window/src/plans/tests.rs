@@ -362,8 +362,8 @@ fn a_step_that_stopped_says_why_and_again_begins_anew_with_its_history() {
     assert_eq!(shop.s.window.nova.here(), first, "one can read what was tried");
 }
 
-/// A limit is no fault: the step has the clock and not the cross, the list is not red, and after the press it says that it goes
-/// on by itself.
+/// A limit is no fault: the step has the clock and not the cross, the list is not red, and it says that it goes on by itself. After
+/// "Do not" it says when that could be.
 #[test]
 fn a_step_at_the_limit_of_its_agent_waits_and_says_when_it_goes_on() {
     let mut shop = Shop::with(json!({"title": "Taxes", "steps": [
@@ -375,16 +375,22 @@ fn a_step_at_the_limit_of_its_agent_waits_and_says_when_it_goes_on() {
     shop.s.run(600.0);
     let under = format!("#under-{}", shop.ids()[1]);
     assert!(!shop.there(".plan .pl-cross") && shop.there(".plan .held"), "{}", shop.page());
-    assert!(shop.s.says(&under).contains("Plan opens at "), "{}", shop.s.says(&under));
+    shop.s.until("it says when", |s| s.says(&under).contains("It goes on by itself at "));
     assert!(!shop.there(&format!("#again-{}", shop.ids()[1])), "it would only meet the limit again");
     assert!(!shop.s.text().contains("1 failed"), "{}", shop.s.text());
-    let goes_on = |s: &Screen| {
+    let button = |s: &Screen, says: &str| {
         let all = s.all("button").into_iter();
-        all.filter(|it| s.window.ui.text_content(*it).starts_with("Go on at ")).next()
+        all.filter(|it| s.window.ui.text_content(*it).starts_with(says)).next()
     };
-    shop.s.until("the way on", |s| goes_on(s).is_some());
-    let button = goes_on(&shop.s).unwrap();
-    shop.s.press_with(button, PointerButton::Primary);
+    let press = |shop: &mut Shop, says: &str| {
+        shop.s.until(says, |s| button(s, says).is_some());
+        let at = button(&shop.s, says).unwrap();
+        shop.s.press_with(at, PointerButton::Primary);
+    };
+    press(&mut shop, "Do not");
+    shop.s.until("it waits for the person", |s| s.says(&under).contains("Plan opens at "));
+    assert!(!shop.there(&format!("#again-{}", shop.ids()[1])), "it would only meet the limit again");
+    press(&mut shop, "Go on at ");
     shop.s.until("it says so", |s| s.says(&under).contains("It goes on by itself at "));
 }
 

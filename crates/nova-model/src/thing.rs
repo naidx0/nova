@@ -276,6 +276,9 @@ pub struct Thing {
     /// On Nova itself: it keeps the programs of the agents on its computer up to date, until a person says no.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub renews: bool,
+    /// On Nova itself: a session that a limit cut off waits for the person, also once that is over.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stays: bool,
     /// On Nova itself: which browser the agents on its computer use.
     #[serde(default, skip_serializing_if = "Browser::is_novas")]
     pub browser: Browser,
@@ -646,6 +649,7 @@ impl Thing {
             panels: None,
             board: None,
             unnamed: false,
+            stays: false,
             renews: false,
             browser: Browser::Nova,
             differs: vec![],

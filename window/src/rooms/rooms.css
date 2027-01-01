@@ -7,7 +7,7 @@
 .room-trouble { padding: 0 18px 14px; font: var(--second); color: var(--ask-words); }
 .room-person { display: flex; align-items: center; gap: 2px; min-height: 48px; padding: 5px 2px 5px 10px; }
 .room-who { flex: 1; min-width: 0; display: flex; flex-direction: column; text-align: left; }
-.room-called { font: var(--row-name); color: var(--words); }
+.room-called { font: var(--row-still); color: var(--words); }
 .room-more { font: var(--second); color: var(--on-glass); }
 /* One of these says in a second line what it means. */
 .row.room-line { height: auto; min-height: 32px; padding: 5px 10px; }

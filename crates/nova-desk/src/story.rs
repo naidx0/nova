@@ -70,7 +70,7 @@ pub(crate) fn failed(item: &Item) -> bool {
     match &item.body {
         Body::Call(call) => {
             call.state == CallState::Failed && !crate::deeds::found_nothing(call)
-                || counted(&call.result, words::FAILED).is_some_and(|it| !it.starts_with("0 "))
+                || counted(call.own_result(), words::FAILED).is_some_and(|it| !it.starts_with("0 "))
         }
         Body::Did(did) => did.no.is_some() && !did.found_nothing() && !words::missed(did),
         _ => false,
@@ -583,7 +583,7 @@ pub(crate) fn tally<'a>(steps: impl Iterator<Item = &'a Item>) -> Tally {
             }
             Tool::Run => {
                 it.commands += 1;
-                let of = |what| counted(&call.result, what)?.split(' ').next()?.parse::<usize>().ok();
+                let of = |what| counted(call.own_result(), what)?.split(' ').next()?.parse::<usize>().ok();
                 if tests.is_none() && (of("passed").is_some() || of(words::FAILED).is_some()) {
                     tests = Some(of("passed").filter(|_| !failed(item)).unwrap_or(0));
                 }
@@ -617,7 +617,7 @@ fn says(items: &[&Item], name: Option<&str>, wrong: &HashSet<ItemId>) -> Says {
     let name = name.map_or_else(|| words::work(steps.iter().copied()), Into::into);
     let bad: Vec<_> = steps.iter().copied().filter(|i| wrong.contains(&i.id)).collect();
     let many = things(&bad);
-    let tests = |i: &&Item| counted(&call(i)?.result, words::FAILED);
+    let tests = |i: &&Item| counted(call(i)?.own_result(), words::FAILED);
     if many > 0 {
         let one = if many == 1 { bad.last().and_then(tests) } else { None };
         return Says {
@@ -627,8 +627,10 @@ fn says(items: &[&Item], name: Option<&str>, wrong: &HashSet<ItemId>) -> Says {
             changes: None,
         };
     }
-    let passed =
-        calls().filter(|it| it.state == CallState::Done).filter_map(|it| counted(&it.result, "passed")).next_back();
+    let passed = calls()
+        .filter(|it| it.state == CallState::Done)
+        .filter_map(|it| counted(it.own_result(), "passed"))
+        .next_back();
     let changes =
         if passed.is_none() { changes(steps.iter().copied()).filter(|it| it.added + it.removed > 0) } else { None };
     let figure = match (passed, &changes) {

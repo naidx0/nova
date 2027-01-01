@@ -152,6 +152,12 @@ pub fn page_ground(ground: Ground) -> u8 {
 }
 
 /// A document of Nova's in the colours of this look.
+#[cfg(test)]
+thread_local! {
+    /// How often all that is laid out was gone through to fit it: once more in a picture in which that wrote anything.
+    pub static FITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub fn stands_on(ui: &mut Document, ground: Ground) {
     let (root, body) = (ui.root(), ui.body());
     for own in [Ground::Dusk, Ground::Black] {
@@ -834,6 +840,8 @@ impl Doc for Window {
 
     fn fit(&mut self, _: f64) -> bool {
         self.drawing = true;
+        #[cfg(test)]
+        FITS.set(FITS.get() + 1);
         let (ui, nova) = (&mut self.ui, &self.nova);
         self.areas.iter_mut().for_each(|area| area.fit(ui, nova));
         false

@@ -43,6 +43,33 @@ impl Key {
     }
 }
 
+/// Whether its maker says that the everyday limit of a plan was reached, which passes by itself, and not one of credits or of
+/// money. What was reached stands first: behind it an everyday one offers credits, and one of money can name the hour of the
+/// other. Whatever does not clearly say the first is the second.
+pub fn is_everyday(says: &str) -> bool {
+    const MONEY: [&str; 15] = [
+        "credit",
+        "spend",
+        "budget",
+        "billing",
+        "balance",
+        "quota",
+        "fund",
+        "pay",
+        "purchase",
+        "cost",
+        "individual",
+        "monthly",
+        "org",
+        "team",
+        "workspace",
+    ];
+    let first = says.split(['\u{b7}', '\n']).next().unwrap_or_default();
+    let first = first.split(". ").next().unwrap_or_default().to_lowercase();
+    let reached = first.contains("hit your") || first.contains("reached");
+    reached && first.contains("limit") && !MONEY.iter().any(|it| first.contains(it))
+}
+
 /// The names themselves end here.
 pub fn who(key: Key, mail: &Value, org: &Value, plan: &Value) -> Option<Who> {
     let name = |it: &Value| Some(text(it).trim().to_lowercase()).filter(|it| !it.is_empty());

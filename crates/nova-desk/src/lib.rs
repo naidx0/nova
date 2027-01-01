@@ -21,6 +21,7 @@ mod card;
 pub mod carry;
 mod chart;
 mod chat;
+pub mod cites;
 mod command;
 pub mod connected;
 mod control;
@@ -117,7 +118,7 @@ pub use card::{Button, Card, Goes, Letter, Press, Shows, letter, sends};
 pub use chart::{Did, Dot, SOURCE};
 pub use chat::{AGAIN as START_AGAIN, Command as Runs, File, Hand, Helper, Part, RowId, Splice, Thinks, ink, then};
 pub use control::{Done, ways};
-pub use does::{BROKE, CanDo, Doable, Where, telling};
+pub use does::{BROKE, CanDo, Doable, IMPORT, Where, telling};
 pub use drafts::With;
 pub use eight::Leaves;
 pub use find::Hit;
@@ -172,7 +173,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use taste::Taste;
-pub use taste::{DOORS, GAVE, Ground, SHARED, SignIns};
+pub use taste::{DOORS, GAVE, Ground, MARKS, SHARED, SignIns};
 pub use unused::{Closed, WentAway};
 use uuid::Uuid;
 
@@ -670,6 +671,8 @@ pub struct Desk {
     /// What the host said about rows that have something laid over them.
     under: HashMap<Uuid, Option<Said>>,
     slips: BTreeMap<Uuid, Slip>,
+    /// The empty halves that are a whole new tab: they offer none that is open.
+    whole_halves: HashSet<ThingId>,
     /// What each act that waits is about.
     acts: HashMap<ActId, Uuid>,
     seq: u64,
@@ -3235,6 +3238,7 @@ impl Desk {
     pub fn run(&mut self, command: Command) {
         match command {
             Command::New(strip) => drop(self.new_tab(strip)),
+            Command::NewHere => self.new_here(),
             // The window has a place for it beside a session, and that is no matter of the desk.
             Command::Control | Command::Inbox => self.go(View::Control),
             Command::Settings if self.over() == Over::Settings => self.put_over(Over::Nothing),
@@ -3601,6 +3605,12 @@ impl Desk {
         if let Some(chat) = self.chats.iter_mut().find(|c| c.thing == thing) {
             chat.unfold(row);
         }
+    }
+
+    /// The line that was pressed last, when it had one step alone, and that step: it stands where the line stood. The row of the line
+    /// can be there all the same, for another step of its part.
+    pub fn gave_place(&self, thing: ThingId) -> Option<(RowId, RowId)> {
+        self.chat(thing)?.gave_place()
     }
 
     /// When the program of this session made its memory shorter last, as far as that is here.

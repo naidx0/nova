@@ -7,7 +7,7 @@ use std::{
     io, mem,
     os::windows::{
         ffi::OsStrExt,
-        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle},
     },
     path::PathBuf,
     ptr::{null, null_mut},
@@ -59,6 +59,8 @@ pub struct Hold {
     console: Arc<Console>,
     process: Arc<OwnedHandle>,
     _job: Arc<OwnedHandle>,
+    /// Who came into the job of a command. What a person starts in a shell is none of it.
+    pub joins: Option<Arc<nova_first::Joins>>,
     /// It only starts the shell and waits for it, by this name. And the number of that, once it is there.
     behind: Option<String>,
     shell: OnceLock<u32>,
@@ -241,6 +243,7 @@ fn launch(shell: &Shell, console: &Arc<Console>) -> io::Result<Hold> {
         _ => None,
     };
     let job = Arc::new(job(command.is_none())?);
+    let joins = command.map(|_| nova_first::Joins::of(job.as_handle()).map(Arc::new)).transpose()?;
     if let Some(command) = command {
         // With /s cmd removes just the outer quotes. Leave the command inside exactly as typed.
         line.extend(" /d /s /c \"".encode_utf16());
@@ -256,7 +259,7 @@ fn launch(shell: &Shell, console: &Arc<Console>) -> io::Result<Hold> {
     let found = program;
     let program = wide(found.as_os_str());
     let folder = shell.folder.as_ref().map(|f| wide(f.as_os_str()));
-    let environment = environment();
+    let environment = environment(shell.word.as_ref().filter(|_| command.is_some()));
 
     // SAFETY: plain numbers and pointers, for which zero is a value.
     let mut start: STARTUPINFOEXW = unsafe { mem::zeroed() };
@@ -345,7 +348,7 @@ fn launch(shell: &Shell, console: &Arc<Console>) -> io::Result<Hold> {
             });
         }
         let (behind, shell, left) = (behind(&found), OnceLock::new(), Mutex::default());
-        Ok(Hold { console: console.clone(), process, _job: job, behind, shell, left })
+        Ok(Hold { console: console.clone(), process, _job: job, joins, behind, shell, left })
     }
 }
 
@@ -370,11 +373,11 @@ fn quote(line: &mut Vec<u16>, arg: &OsStr) {
 }
 
 /// As it is, sorted without regard to capitals as Windows wants it, with our own names in it.
-fn environment() -> Vec<u16> {
+fn environment(word: Option<&(&'static str, String)>) -> Vec<u16> {
     let mut all: BTreeMap<OsString, (OsString, OsString)> =
         std::env::vars_os().map(|(name, value)| (name.to_ascii_uppercase(), (name, value))).collect();
     NOT_OURS.iter().for_each(|name| _ = all.remove(&OsStr::new(name).to_ascii_uppercase()));
-    for (name, value) in ours() {
+    for (name, value) in ours().into_iter().chain(word.map(|(name, value)| (*name, &**value))) {
         all.insert(name.into(), (name.into(), value.into()));
     }
     let mut out = vec![];

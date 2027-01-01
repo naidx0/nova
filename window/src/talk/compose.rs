@@ -202,6 +202,7 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
                         let was = n.desk.paper(thing).text.to_owned();
                         helps::says(n, thing, &text, came, caret);
                         ask::began(n, thing, open, was.trim().is_empty());
+                        ask::shows_lit(n, thing);
                         fresh::typed(n, thing, &was);
                     });
                     names::typed(doc, ev.current, thing);

@@ -45,7 +45,7 @@ fn plays(data: &Path) {
 }
 
 /// The agents of the Desk, all signed in.
-fn desk(data: &Path) {
+pub(crate) fn desk(data: &Path) {
     let one = |(name, label, models): (&str, &str, &[&str])| {
         let models: Vec<_> =
             models.iter().map(|it| json!({"name": it, "efforts": ["low", "medium", "high"]})).collect();

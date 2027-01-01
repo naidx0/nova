@@ -4066,11 +4066,13 @@ dependencies = [
  "stencil-model",
  "stencil-platform",
  "stencil-thread",
+ "stencil-trace",
  "stencil-ui",
  "stencil-window",
  "syntect",
  "tempfile",
  "tokio",
+ "tracing",
  "uuid",
  "windows",
  "windows-core",
@@ -6935,7 +6937,6 @@ dependencies = [
 [[package]]
 name = "stencil-trace"
 version = "0.1.0"
-source = "git+https://github.com/stencil-hq/tern?rev=b95936d4132c6ff8bd33cd3e0d81c36a9e714685#b95936d4132c6ff8bd33cd3e0d81c36a9e714685"
 dependencies = [
  "jiff",
  "libc",

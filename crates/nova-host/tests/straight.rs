@@ -71,6 +71,30 @@ async fn words_that_go_on_go_into_the_talk_without_the_loop_of_the_session() {
     }
 }
 
+/// Each piece lies in a small file beside the big one, where a kill does not take it. The big one had the whole answer written
+/// into it again each second all the same: with thirty agents a fifth of all that went to the disk.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn while_an_answer_goes_on_the_big_file_is_left_alone() {
+    let Here { home, mut w, thing, host: _host } = with("claude", Limits::default()).await;
+    // What was written last, as somebody hears it who opens the talk.
+    let last = async || {
+        let mut raw = Raw::open(&home.path().join("nova")).await;
+        raw.say(&Up::Open { thing, since: None, last: 1 });
+        loop {
+            if let Down::Items { rev, .. } = raw.hear().await {
+                return rev;
+            }
+        }
+    };
+    w.say(thing, "type 3000").await;
+    w.until("it speaks", |w| said(w, thing).contains("50 ")).await;
+    let (before, had) = (last().await, said(&w, thing).len());
+    w.wait(4_000).await;
+    let changes = last().await - before;
+    assert!(w.busy(thing) && said(&w, thing).len() > had + 100, "it does not go on");
+    assert!(changes < 2, "{changes} changes to the big file while only words came");
+}
+
 /// What the person says meanwhile gets in between, and the words before and behind it stay whole.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn what_is_said_in_the_middle_of_words_loses_none_of_them() {

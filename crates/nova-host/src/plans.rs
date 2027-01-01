@@ -189,6 +189,12 @@ pub fn perform(w: &mut Write, act: &DoPlan, agent_is_here: impl Fn(&str) -> bool
         act => it.does(act).or_else(|why| refuse(NoCode::Late, why))?,
     }
     leaves(w, &before, &it)?;
+    if let DoPlan::Stop { step: only, .. } = act {
+        // Nor does it go on by itself once its limit is over.
+        for step in it.steps.iter().filter(|step| step.state.at_limit() && only.is_none_or(|only| only == step.id)) {
+            step.thing.map_or(Ok(()), |thing| decisions::helped(w, thing))?;
+        }
+    }
     w.put_plan(it)?;
     Ok(then)
 }

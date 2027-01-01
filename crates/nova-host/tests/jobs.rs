@@ -197,6 +197,35 @@ async fn a_session_that_i_put_away_stops_its_server_and_undo_starts_it_again() {
     assert!(blog.open());
 }
 
+/// What the person started in a terminal that the agent had opened carries the word of the session. Nova cannot know whose it
+/// is, so it is named and has its Stop. Nobody pressed that: to put the session away is no Stop of it.
+#[tokio::test]
+#[cfg(windows)]
+async fn what_only_carries_the_word_of_a_session_goes_on_when_i_put_that_away() {
+    let mut p = Place::new().await;
+    let till = p.site("till");
+    let one = p.session("Till").await;
+    p.leaves(one, &till).await;
+    let starts = "(Start-Process ping -ArgumentList '-n 120 127.0.0.1' -WindowStyle Hidden -PassThru).Id";
+    let mut it = std::process::Command::new("powershell");
+    it.args(["-NoProfile", "-Command", starts]).env(nova_agents::runs::SESSION, one.0.to_string());
+    let said = it.output().unwrap();
+    let id: u32 = String::from_utf8_lossy(&said.stdout).trim().parse().unwrap();
+    let born = nova_agents::runs::born(id).unwrap();
+    p.w.until("its name in the list", |w| {
+        w.jobs
+            .iter()
+            .any(|it| it.thing == one && it.state == JobState::Runs && it.words.to_lowercase().contains("ping"))
+    })
+    .await;
+    p.settle(one, true).await;
+    p.w.until("the server of the agent stops", |_| !till.open()).await;
+    p.w.wait(3_000).await;
+    let lives = nova_agents::runs::born(id) == Some(born);
+    _ = std::process::Command::new("taskkill").args(["/F", "/PID", &id.to_string()]).output();
+    assert!(lives, "it ended with the session, and nobody had pressed its Stop");
+}
+
 #[tokio::test]
 async fn nothing_stops_before_its_agent_and_its_helpers_are_done() {
     let mut p = Place::new().await;

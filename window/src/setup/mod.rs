@@ -37,7 +37,7 @@ use crate::over;
 use crate::press::press;
 use crate::signs;
 pub use behind::{BEHIND, brings, run as behind};
-pub use both::{knows, turn};
+pub use both::{draw as others, knows, turn};
 use engine::Runs;
 pub use off::trouble;
 use one::One;
@@ -206,7 +206,14 @@ fn does(what: Does) -> impl Fn(&mut Nova) + Copy {
 /// from.
 pub fn update(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     let state = stands(nova);
-    let (looks, (_, say)) = (place::looks(), state.says());
+    let (looks, (_, mut say)) = (place::looks(), state.says());
+    // The list of new versions is not all that is known.
+    let older = matches!(state, State::Newest(_) | State::New(_)) && both::newest(nova) > place::mine();
+    let goes = older && both::is_for_this(nova);
+    if older {
+        say.words = "One of your computers has a newer one".into();
+        say.does = say.does.filter(|_| !goes);
+    }
     let ready = if let State::Ready(version) = state { Some(version) } else { None };
     let id = say.does.map_or("", |it| match it {
         Does::Update => "newer-opens",
@@ -231,10 +238,10 @@ pub fn update(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
                 </span></span>
                 <button id={NEWS} class="act bare" on:click={press(move |n| news(n, ready))}>"What is new"</button>
                 for it in say.does, key = it.word() { <button id={id} class="act update-does" class:main={it == Does::Update} on:click={press(does(it))}>{it.word()}</button> }
+                if goes { {|doc: &mut Document, at| both::button(doc, at, "Update it")} }
                 if rests { <span class="act update-rests" aria-hidden="true">{Does::Check.word()}</span> }
             </div>
             if let Some(looks) = looks { <div>{|doc: &mut Document, at| switch_line(doc, at, "settings-line settings-told", (NEWER, None), ("newer", NEWER), looks, switch_updates)}</div> }
-            {|doc: &mut Document, at| both::draw(doc, at, nova)}
         </div>
     )
 }

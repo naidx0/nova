@@ -10,6 +10,8 @@ mod preview;
 pub mod read;
 mod reads;
 mod rules;
+#[cfg(test)]
+mod steps;
 mod wrote;
 pub use wrote::Last;
 
@@ -31,6 +33,7 @@ pub use rusqlite::{Error, ErrorCode as Code};
 use std::{
     borrow::Cow,
     cell::OnceCell,
+    cmp::Reverse,
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
@@ -92,8 +95,8 @@ const TURNS: &str = "
     CREATE TEMP TRIGGER e1 AFTER INSERT ON main.entries BEGIN SELECT turned(), placed(new.id, new.talk); END;
     CREATE TEMP TRIGGER e4 AFTER UPDATE OF talk ON main.entries BEGIN SELECT placed(NULL, NULL); END;
     CREATE TEMP TRIGGER e2 AFTER DELETE ON main.entries BEGIN SELECT turned(); END;
-    CREATE TEMP TRIGGER e3 AFTER UPDATE OF text, mine, person ON main.entries
-        WHEN (old.text, old.mine, old.person) IS NOT (new.text, new.mine, new.person) BEGIN SELECT turned(); END;
+    CREATE TEMP TRIGGER e3 AFTER UPDATE OF text, mine, person, others, alone ON main.entries
+        WHEN (old.text, old.mine, old.person, old.others, old.alone) IS NOT (new.text, new.mine, new.person, new.others, new.alone) BEGIN SELECT turned(); END;
     CREATE TEMP TRIGGER p1 AFTER UPDATE OF name ON main.people WHEN old.name <> new.name BEGIN SELECT turned(); END;
     CREATE TEMP TRIGGER l1 AFTER INSERT ON main.wrote BEGIN SELECT turned(); END;
     CREATE TEMP TRIGGER l2 AFTER DELETE ON main.wrote BEGIN SELECT turned(); END;
@@ -119,6 +122,12 @@ pub struct Came {
     pub mine: bool,
     /// Whom the person wrote it to, by address.
     pub to: Vec<String>,
+    /// So many more get an answer to all than an answer. Nothing: whoever brings it does not know.
+    pub others: Option<u32>,
+    /// It went to the person and to nobody else, and its mailbox has it not with what programs send.
+    pub alone: bool,
+    /// The address that takes its answers. Empty: that which it came from.
+    pub back: String,
     /// A program answered by itself.
     pub auto: bool,
     /// Whether the mailbox itself calls it important. Nothing: it does not say such things.
@@ -255,6 +264,55 @@ fn machine(handle: &str) -> bool {
         .any(|it| who.contains(it))
 }
 
+/// Whom one writes to there is a shop or an office and nobody by name, and so is what writes from there.
+fn is_place(handle: &str) -> bool {
+    const PLACES: &[&str] = &[
+        "account",
+        "accounts",
+        "admin",
+        "alert",
+        "alerts",
+        "billing",
+        "booking",
+        "bookings",
+        "care",
+        "contact",
+        "customer",
+        "customers",
+        "delivery",
+        "help",
+        "helpdesk",
+        "hello",
+        "info",
+        "invoice",
+        "invoices",
+        "kontakt",
+        "mail",
+        "news",
+        "office",
+        "order",
+        "orders",
+        "payment",
+        "payments",
+        "post",
+        "receipt",
+        "receipts",
+        "reservation",
+        "reservations",
+        "sales",
+        "security",
+        "service",
+        "services",
+        "shipping",
+        "shop",
+        "store",
+        "support",
+        "team",
+    ];
+    let who = handle.split('@').next().unwrap_or_default().to_lowercase();
+    who.split(|c: char| !c.is_alphanumeric()).any(|it| PLACES.contains(&it))
+}
+
 /// The words a person typed as a question to the index: all of them, the last perhaps half typed.
 fn matching(text: &str) -> Option<String> {
     let words: Vec<_> =
@@ -389,8 +447,13 @@ const TALK: &str = "SELECT t.id, t.feed, f.kind, t.title, coalesce(p.name, ''), 
     t.until, t.url, t.thing, t.topic, t.worth, t.why, t.ext, t.mine, t.answer_at, \
     CASE WHEN t.waits THEN (SELECT e.text FROM entries e WHERE e.talk = t.id AND e.mine = 0 ORDER BY e.at DESC, e.id DESC LIMIT 1) END, t.twin, t.long, t.broke, \
     CASE WHEN f.kind = 'meeting' THEN (SELECT json_group_array(name) FROM (SELECT q.name FROM entries e JOIN people q ON q.id = e.person \
-    WHERE e.talk = t.id GROUP BY q.id ORDER BY min(e.at), min(e.id))) END \
+    WHERE e.talk = t.id GROUP BY q.id ORDER BY min(e.at), min(e.id))) END, \
+    CASE WHEN f.kind = 'mail' THEN (SELECT e.others FROM entries e WHERE e.talk = t.id ORDER BY e.mine, e.at DESC, e.id DESC LIMIT 1) END, \
+    CASE WHEN f.kind = 'mail' AND NOT t.mine THEN (SELECT e.alone FROM entries e WHERE e.talk = t.id ORDER BY e.at DESC, e.id DESC LIMIT 1) END \
     FROM talks t CROSS JOIN feeds f ON f.key = t.feed LEFT JOIN people p ON p.id = t.person";
+
+/// In place of how many others get an answer: nobody reads one.
+const DEAF: i64 = -1;
 
 fn talk(row: &rusqlite::Row<'_>) -> Result<Talk> {
     let (kinds, things): (String, Option<String>) = (row.get(2)?, row.get(13)?);
@@ -398,6 +461,7 @@ fn talk(row: &rusqlite::Row<'_>) -> Result<Talk> {
     // A talk with an agent is of one computer alone, and so is the number of a card. A meeting is known by its words.
     let named = matches!(kind, Kind::Mail | Kind::Message | Kind::Service) && feed != nova_model::MAIL;
     let twin = if kind == Kind::Meeting { row.get::<_, Option<String>>(21)? } else { None };
+    let others = row.get::<_, Option<i64>>(25)?;
     let met = |who: String| -> Result<Box<Met>> {
         let who = serde_json::from_str(&who).unwrap_or_default();
         Ok(Box::new(Met { who, long: row.get(22)?, broke: row.get(23)? }))
@@ -421,6 +485,9 @@ fn talk(row: &rusqlite::Row<'_>) -> Result<Talk> {
         stand: stand(row.get(8)?),
         waits: row.get(9)?,
         bulk: row.get(10)?,
+        others: others.and_then(|it| it.try_into().ok()),
+        deaf: others == Some(DEAF),
+        alone: row.get::<_, Option<bool>>(26)? == Some(true),
         until: row.get(11)?,
         url: row.get(12)?,
         thing: things.and_then(|it| it.parse().ok()),
@@ -610,6 +677,10 @@ impl Brain {
             ("entries", "machine INTEGER"),
             ("entries", "whom INTEGER"),
             ("entries", "re INTEGER"),
+            // How many more an answer to all goes to, or that nobody reads one.
+            ("entries", "others INTEGER"),
+            // A person wrote it to this person alone.
+            ("entries", "alone INTEGER"),
             // Of a meeting: how long it took, whether it broke off, and what every computer calls it that has it.
             ("talks", "long INTEGER"),
             ("talks", "broke INTEGER NOT NULL DEFAULT 0"),
@@ -862,14 +933,25 @@ impl Brain {
                 }
             };
             let robot = it.auto || machine(&it.handle);
+            let back = if it.back.is_empty() { &it.handle } else { &it.back };
+            let others = it.others.map(|many| if !it.mine && machine(back) { DEAF } else { many.into() });
+            let alone = it.alone && !it.mine && !it.bulk && !robot && !is_place(&it.handle);
             let whom_all = it.mine.then_some(it.to.len() as i64);
             let new = w
                 .prepare_cached(
-                    "INSERT INTO entries (talk, feed, ext, person, mine, at, text, bulk, machine, whom, re) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                    "INSERT INTO entries (talk, feed, ext, person, mine, at, text, bulk, machine, whom, re, others, alone) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
                      ON CONFLICT (feed, ext) DO NOTHING",
                 )?
-                .execute(params![id, feed, it.ext, who, it.mine, it.at, text, it.bulk, robot, whom_all, it.re])?
+                .execute(params![id, feed, it.ext, who, it.mine, it.at, text, it.bulk, robot, whom_all, it.re, others, alone])?
                 > 0;
+            if !new && others.is_some() {
+                w.prepare_cached("UPDATE entries SET others = ?3 WHERE feed = ?1 AND ext = ?2 AND others IS NOT ?3")?
+                    .execute(params![feed, it.ext, others])?;
+            }
+            if !new && (it.alone || others.is_some()) {
+                w.prepare_cached("UPDATE entries SET alone = ?3 WHERE feed = ?1 AND ext = ?2 AND alone IS NOT ?3")?
+                    .execute(params![feed, it.ext, alone])?;
+            }
             // A copy from the inbox may have an alias. The Sent folder is stronger evidence in either order.
             let mut corrected = false;
             if !new && kind == Kind::Mail {
@@ -948,7 +1030,8 @@ impl Brain {
             let mut ruled = None;
             if new || latest || now_stands.is_some() {
                 let theirs = latest && !it.mine && !agent && !it.over;
-                let last = rules::Last { talk: id, person: who, handle: &it.handle, text };
+                let last =
+                    rules::Last { talk: id, person: who, handle: &it.handle, title: &it.title, text, alone: it.alone };
                 let asks = theirs && !it.bulk && !robot;
                 let asks = asks && it.asks.map_or_else(|| rules::waits(&w, kind, &last), Ok)?;
                 let waits = asks || theirs && it.asks.is_none() && rules::still_waits(&w, id, text)?;
@@ -1598,6 +1681,18 @@ impl Brain {
             .exists(params![words, MANY as i64])
     }
 
+    /// All that this look finds without words and that waits for nobody, however many they are.
+    pub fn all_of(&self, look: &Look, now: Ms) -> Result<Vec<Talk>> {
+        if !look.words.trim().is_empty() {
+            return Ok(vec![]);
+        }
+        let (ways, mut given) = self.ways(look, now)?;
+        let (fits, sifts) = sifted(&look.sift);
+        given.extend(sifts);
+        let mut asks = self.db.prepare(&format!("{TALK} WHERE {ways} AND ({fits}) AND t.waits = 0"))?;
+        asks.query_map(params_from_iter(given), talk)?.collect()
+    }
+
     pub fn stream(&self, look: &Look, now: Ms) -> Result<Stream> {
         let count = look.count.clamp(1, MOST) as usize;
         let (ways, given) = self.ways(look, now)?;
@@ -1622,8 +1717,8 @@ impl Brain {
             let one = |row: &rusqlite::Row<'_>| {
                 let mut it = talk(row)?;
                 if hits.is_some() {
-                    it.hit_mine = Some(row.get(25)?);
-                    it.hit_who = row.get(26)?;
+                    it.hit_mine = Some(row.get(27)?);
+                    it.hit_who = row.get(28)?;
                 }
                 Ok(it)
             };
@@ -1634,7 +1729,26 @@ impl Brain {
             format!("{with} {select} WHERE {filter} ORDER BY {order} LIMIT ?")
         };
         let who = ", h.mine, (SELECT name FROM people WHERE id = h.person)";
+        // All that came, from everywhere: who waits, and then what is new or was read. Each of the three lies by its time in an
+        // index, so a page of it is read and not all there is, to be put in order. What is chosen by more than that can be rare.
+        let all =
+            Look { count: look.count, days: look.days.clone(), keep: look.keep, bare: look.bare, ..Look::default() };
         let mut talks = match &hits {
+            None if *look == all => {
+                let of = |which: &str, index: &str| {
+                    let select = TALK.replace(" FROM talks t", &format!(" FROM talks t INDEXED BY {index}"));
+                    let sql = format!("{select} WHERE {which} AND {filter} ORDER BY t.at DESC, t.stand, t.id LIMIT ?");
+                    ask(&sql, [fit.clone(), vec![most.clone()]].concat())
+                };
+                let mut talks = of("t.waits = 1", "talks_waits")?;
+                if talks.len() <= count {
+                    let mut more = of("t.waits = 0 AND t.stand = 0", "talks_stand")?;
+                    more.extend(of("t.waits = 0 AND t.stand = 1", "talks_stand")?);
+                    more.sort_by_key(|it| Reverse(it.at));
+                    talks.extend(more);
+                }
+                talks
+            }
             None => ask(&list("", " FROM talks t"), [fit, vec![most]].concat())?,
             Some(Hits { common: Some(common), mine, .. }) => {
                 let from = format!("{who} FROM entries h CROSS JOIN talks t ON t.id = h.talk");

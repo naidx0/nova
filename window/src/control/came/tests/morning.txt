@@ -34,9 +34,6 @@ live 1500
 # one writes the answer in Linear
 press #control
 live 1500
-look
-press .mail-one @ The till rounds down
-live 800
 press .mail-side [data-does=settle]
 live 1500
 nothing
@@ -68,20 +65,14 @@ until .tab @ Lease
 run 800
 nothing
 shot the-lease
-press #control
+key ctrl+w
 live 1200
 nothing
-look
 shot back-from-the-lease
-press .mail-one @ Bo Ek
-until .came-file @ Plan
 press .came-file @ Plan
 until .tab @ Plan
-press #control
+key ctrl+w
 live 1200
-look
-press .mail-one @ Bo Ek
-live 1000
 key r
 live 1500
 type I sign it on Thursday. The plan is good.
@@ -161,8 +152,6 @@ key ctrl+c
 press .mail-side [data-does=settle]
 live 1000
 wants not today
-look
-down .mail-list 500
 press .mail-one @ Ines Prado
 live 1000
 nothing
@@ -171,9 +160,19 @@ press .mail-side [data-does=more]
 run 500
 press .mi @ Tomorrow
 live 1500
+wants the rest can go
+press #way-everything
+live 1500
+nothing
+shot everything
+many
+press #clear-all
+live 1500
+many
+nothing
+shot all-gone
+says .mail-one
 wants one who never wrote before
-down .mail-list 0
-look
 press .mail-one @ Pavel
 live 1000
 key r
@@ -184,21 +183,6 @@ key ctrl+enter
 live 1500
 nothing
 shot pavel-answered
-wants the rest can go
-press #way-everything
-live 1500
-nothing
-shot everything
-many
-press #clear-all
-live 1500
-many
-press #clear-all
-live 1500
-many
-nothing
-shot all-gone
-says .mail-one
 wants does anybody wait
 press #way-needs-you
 live 10000
@@ -212,9 +196,6 @@ press .mail-side [data-does=agent]
 live 1200
 press #control
 live 1200
-look
-press .mail-one @ SHOP-7
-live 800
 press .mail-side [data-does=settle]
 live 1200
 press #way-needs-you

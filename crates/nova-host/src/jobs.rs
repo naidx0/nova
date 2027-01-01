@@ -83,6 +83,9 @@ pub struct Jobs {
     /// The terminals that belong to a session, as of the last look, and that one of them showed something since.
     beside: Mutex<HashSet<ThingId>>,
     shows: Notify,
+    /// What Windows has outside of the jobs of its programs, as the next engine finds it.
+    #[cfg(windows)]
+    left: Mutex<Vec<(u32, i64)>>,
 }
 
 #[derive(Default)]
@@ -386,6 +389,17 @@ impl Host {
         seen().map(|it| it.1)
     }
 
+    /// For the next engine, should this one be killed.
+    #[cfg(windows)]
+    fn writes_down_left(&self) {
+        let (now, mut was) = (runs::beside(), crate::lock(&self.jobs.left));
+        // A copy of the folder is not this one.
+        let said = serde_json::json!([self.folder, now]).to_string();
+        if *was != now && std::fs::write(self.folder.join(crate::LEFT), said).is_ok() {
+            *was = now;
+        }
+    }
+
     /// Everything that runs for sessions now, and what the person stopped. The windows hear it when it is not as before.
     fn sees_jobs(self: &Arc<Self>) -> bool {
         #[cfg(feature = "pretend")]
@@ -394,6 +408,8 @@ impl Host {
         let look = Arc::new(runs::Look::now());
         *crate::lock(&self.jobs.seen) = Some((Instant::now(), look.clone()));
         let mut all: Vec<(Ran, Option<ThingId>)> = runs::all_in(&look).into_iter().map(|it| (it, None)).collect();
+        #[cfg(windows)]
+        self.writes_down_left();
         let owners = self.write(Keep::Soon, |w| {
             let mut found = vec![];
             for it in &shells {
@@ -419,6 +435,8 @@ impl Host {
             for id in &sessions {
                 // One that this engine never had belongs to another.
                 let thing = match w.row(id.0)? {
+                    // A command in a terminal is told of by its terminal.
+                    Some(Row::Thing(thing)) if matches!(thing.kind, Kind::Terminal { .. }) => continue,
                     Some(Row::Thing(thing)) => thing,
                     Some(Row::Gone(Gone::Thing(_))) => {
                         gone.insert(*id);
@@ -440,7 +458,9 @@ impl Host {
         });
         let Ok((kept, seen)) = read else { return true };
         // Whose session was deleted while they ran.
-        all.iter().filter(|it| gone.contains(&ThingId(it.0.session))).for_each(|it| _ = runs::stop(&it.0));
+        // On Windows that ended with its program, and what goes on there may be the person's.
+        let of_gone = |it: &&(Ran, _)| cfg!(unix) && gone.contains(&ThingId(it.0.session));
+        all.iter().filter(of_gone).for_each(|it| _ = runs::stop(&it.0));
 
         let now = nova_store::now();
         let known = &mut *self.jobs();
@@ -798,7 +818,9 @@ impl Host {
                     continue;
                 }
                 let runs = known.jobs.iter().filter(its).filter(|it| it.state == JobState::Runs);
-                let ids: Vec<JobId> = runs.map(|it| it.id).collect();
+                // Nobody pressed the Stop of one that Nova only names.
+                let sure = |it: &&Job| known.ran.get(&it.id).is_none_or(|it| it.sure);
+                let ids: Vec<JobId> = runs.filter(sure).map(|it| it.id).collect();
                 let owes = self.write(Keep::Soon, |w| w.kept::<bool>(RESUMES, thing.0));
                 let owes = matches!(owes, Ok(Some(false)));
                 let over = |it: &&Job| owes && it.settled && it.state == JobState::Stopped;
@@ -908,6 +930,8 @@ impl Host {
 
 /// Looks when something may have changed, and seldom else.
 pub async fn keep(host: Arc<Host>) {
+    // What the programs before started ends with them.
+    host.those_before_are_gone().await;
     let mut since = Instant::now();
     // The last look was for what a terminal showed.
     let mut shown = false;

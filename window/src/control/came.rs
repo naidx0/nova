@@ -112,21 +112,18 @@ pub fn sender(d: &Desk, it: &Talk) -> Option<u64> {
     })
 }
 
-/// All that shows and needs no answer is done with one press, and comes back with one.
+/// All of this list that needs no answer is done with one press, and comes back with one.
 pub fn clears(nova: &mut Nova) {
     let clock = nova.clock;
     change(nova, |page, d| {
         let seen = table::seen(d, page, clock);
         let ids: Vec<_> = talks(d, page)
             .into_iter()
-            .filter(|it| seen.talks.contains(&it.1.id) && !d.is_asking(it.1))
+            .filter(|it| seen.talks.contains(&it.1.id) && !d.is_asking(it.1) && !it.1.stays())
             .map(|it| it.1.id)
             .collect();
         let asks = if page.asks_here() { page.through.clear_in(d, &seen.asks) } else { 0 };
-        if !ids.is_empty() {
-            let says = format!("{} that needed no answer", words::many(ids.len() + asks, "thing", "things"));
-            d.do_talks(ids, DoTalk::Done, &says);
-        }
+        d.clear_list(ids, asks);
     });
 }
 
@@ -747,8 +744,8 @@ fn whole(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &One) -> 
         }
         if let Some(written) = written {
             <div>{|doc: &mut Document, at| letter_box::draw(doc, at, nova, page, written)}</div>
-        } else if writes {
-            <div>{|doc: &mut Document, at| letter_box::ways(doc, at, id)}</div>
+        } else if writes && !it.deaf {
+            <div>{|doc: &mut Document, at| letter_box::ways(doc, at, it)}</div>
         }
         if let Some((asks, card)) = card.as_ref() { <div>{|doc: &mut Document, at| inbox::more(doc, at, nova, page, *asks, card)}</div> }
         if may && !away && nova.desk.nova_with(id).is_some() {
