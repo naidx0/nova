@@ -429,8 +429,18 @@ impl Screen {
         self.run(48.0);
     }
 
+    /// What a test did by itself since the last picture is not to be seen yet, and who asks the page then is told of the one
+    /// before. So it is drawn first, while next to no time goes by in here.
+    fn draws_what_was_done(&mut self) {
+        if self.window.nova.is_stirred() {
+            self.pictures.invalidate();
+            self.frame_at(self.now + 0.001);
+        }
+    }
+
     /// Goes on until it is so. The engine works in real time.
     pub fn until(&mut self, what: &str, so: impl Fn(&Self) -> bool) {
+        self.draws_what_was_done();
         let end = Instant::now() + Duration::from_secs(20);
         while !so(self) {
             assert!(Instant::now() < end, "never: {what}\n{}\n{:?}", self.text(), self.window.nova.note());
@@ -449,6 +459,7 @@ impl Screen {
     /// What the engine says comes in while next to no time goes by in here. So what moves for it begins with all of it, however
     /// busy the machine is.
     pub fn comes(&mut self, what: &str, so: impl Fn(&Self) -> bool) {
+        self.draws_what_was_done();
         let end = Instant::now() + Duration::from_secs(20);
         while !so(self) {
             assert!(Instant::now() < end, "never: {what}\n{}", self.text());
