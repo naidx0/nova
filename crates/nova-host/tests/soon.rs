@@ -664,3 +664,31 @@ async fn a_new_answer_starts_nobody_who_could_not_answer() {
     assert!(programs.none(), "its plan is used up");
     assert_eq!(stands(&w, second), before);
 }
+
+/// A look at its program said that nobody is signed in there, or it is not on this computer any more. Who writes hears that at
+/// their message, and who only reads hears nothing.
+#[tokio::test]
+async fn a_new_answer_starts_nobody_where_nobody_is_signed_in() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::with(folder.path(), &[&a], rests());
+    let mut w = Window::open(folder.path());
+    let (first, second) = (unread(&mut w, &mut programs).await, unread(&mut w, &mut programs).await);
+    a.broken.store(true, SeqCst);
+    a.most.store(0, SeqCst);
+    opens(&mut w, first).await;
+    let before = stands(&w, first);
+    w.until("it tried", |_| a.most.load(SeqCst) == 1 && a.starts.load(SeqCst) == 0).await;
+    w.wait(400).await;
+    assert_eq!(stands(&w, first), before);
+    a.broken.store(false, SeqCst);
+    a.out.store(true, SeqCst);
+    w.send(Up::Get { id: 5, get: Get::Agents });
+    let out = |it: &Got| matches!(it, Got::Agents(all) if all.iter().any(|it| it.signed_in == Some(false)));
+    w.until("the look at it", |w| w.got.iter().any(out)).await;
+    opens(&mut w, second).await;
+    let before = stands(&w, second);
+    w.wait(READS.as_millis() as u64).await;
+    assert!(programs.none(), "nobody is signed in there");
+    assert_eq!(stands(&w, second), before);
+}

@@ -1,12 +1,13 @@
 //! How many programs of agents live while nothing happens, for how long after their last use, and when one goes.
 #![allow(clippy::unwrap_used)]
 
-use crate::{desk, leave::Asks};
+use crate::{desk, leave::Asks, thrift::Tools};
 
 use desk::{puppet::*, *};
 use nova_agents::{Agent, Event, Later, Session, Start, Tell};
 use nova_host::Limits;
-use nova_model::*;
+use nova_model::{tools::short, *};
+use serde_json::json;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -792,6 +793,35 @@ async fn an_agent_whose_answer_nobody_has_seen_goes_soon() {
     timeout(LONG_ENOUGH, unread.events.closed()).await.expect("it rests for who never comes");
     w.wait(1_000).await;
     assert!(!reads.events.is_closed(), "whoever read it and comes back finds nobody");
+}
+
+/// Two agents talk to each other, and the person looks at neither. What one says next comes within a minute and opens nothing before,
+/// so the other one is there as long as ever.
+#[tokio::test]
+async fn an_agent_that_another_one_asks_rests_as_long_as_ever() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::with("a", Duration::ZERO, true);
+    let (fresh, long) = (Duration::from_millis(300), Duration::from_secs(60));
+    let limits = Limits { fresh, unseen: long, idle: long, ..Limits::default() };
+    let _host = Here::by(folder.path(), &[&a], limits, Some(("nova".into(), vec!["mcp".into()])));
+    let mut w = Window::open(folder.path());
+    let (other, p) = worked(&mut w, &mut programs).await;
+    timeout(LONG_ENOUGH, p.events.closed()).await.expect("it rests for who never comes");
+    let asks = w.thread_with(pick_of("a")).await;
+    w.say(asks, "ask the other one").await;
+    let mut it = programs.next().await;
+    it.begin().await;
+    let mut tools = Tools::of(folder.path(), &it.proof, &it.who).await;
+    let ask = json!({"name": "say", "arguments": {"to": short(other.0), "words": "How far are you?"}});
+    tools.say("tools/call", ask).await;
+    w.until("whether it may", |w| w.asks(asks).len() == 1).await;
+    let ask = w.asks(asks)[0].id;
+    w.ok(Act::Answer { ask, answer: Answer::Picked(vec![0]) }).await;
+    let mut p = programs.next().await;
+    p.answer("Half of it is done.").await;
+    w.until("its answer", |w| w.things[&other].line == "Half of it is done." && !w.busy(other)).await;
+    w.wait(1_500).await;
+    assert!(!p.is_gone(), "the next question waits for its start");
 }
 
 /// Somebody works in six sessions in turn and is back at each within ten minutes. So each stayed for ten, and five others pushed
