@@ -172,6 +172,8 @@ fn several_skills_are_switched_and_put_away_at_once_and_come_back() {
     s.run(600.0);
     assert!(s.all(".shop-bar .centre-picked").is_empty(), "none is chosen any more");
     assert_eq!(s.says("#skills .shop-end"), "1");
+    // They leave the list at once. The way back is there when the computer has put them away.
+    s.until("both can come back", |s| s.text().matches("Bring back").count() == 2);
     for _ in 0..2 {
         s.key(Key::Char('z'), Modifiers::default());
         s.run(300.0);
@@ -464,6 +466,7 @@ fn skills_that_only_one_agent_has_come_over_with_one_press() {
 }
 
 fn shows_skills(s: &mut Screen) {
+    s.until("how many there are", |s| !s.all("#skills").is_empty());
     s.press("#skills");
     s.until("the table", |s| !names(s).is_empty());
     s.run(300.0);
