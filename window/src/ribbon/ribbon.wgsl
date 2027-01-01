@@ -163,7 +163,7 @@ fn rb_sheet(p: vec2f, px: f32) -> vec3f {
 		let u = h.s * 0.5 + 0.5;
 		let per = px / max(abs(h.dy), 0.02 * way.y);
 		let lit = rb_light(n, h.along);
-		let sheen = lit.x;
+		let sheen = lit.x * rb_ss(0.14, 0.04, per);
 		let dif = lit.y;
 		let fi = rb_fine(h.s, l, per);
 		// Each strand begins at its own place, comes to the others in its own turn, and while the ribbon grows it gets its width in
@@ -182,7 +182,8 @@ fn rb_sheet(p: vec2f, px: f32) -> vec3f {
 		is *= rb_ss(begins, begins + 0.16, t) * mix(0.6, 1.0, has);
 		let soft = RB_FEATHER * near;
 		is *= rb_ss(0.0, 1.0, rb_ss(0.0, max(soft, 0.004), u + (rb_n2(vec2f(h.s * 9.0, l * 0.8)) - 0.5) * 0.47 * soft + fi * 0.05 * near));
-		is *= rb_ss(0.0, 0.012 + per, 1.0 - u);
+		// Where it turns away one dot is much of its width. It goes there, or single dots of its light would stand beside it.
+		is *= rb_ss(0.0, 0.012 + per, 1.0 - u) * rb_ss(0.5, 0.1, per);
 		var over = 1.0;
 		if i < c - 1 { over = mix(0.34, 1.0, rb_ss(0.0, 1.1, (hs[i + 1].z - h.z) / way.y)); }
 		let warm = rb_paint_at(u * 0.92 + 0.17 * sin(l * 1.5) + fi * 0.05 + back * 0.14);
