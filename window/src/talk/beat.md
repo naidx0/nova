@@ -147,9 +147,9 @@
 |---|---|---|---|---|
 | What it set out to do: I put some on | 0 |  | 12 |  |
 | Those who help: helpers at work, done | 0 | 12 | 11.5 |  |
-| Under it, 1 | 0 | 11.5 | 12.5 |  |
-| Under it, 2 | 0 | 12.5 | 12.5 |  |
-| Under it, 3 | 0 | 12.5 | 13 |  |
+| Under it, 1 | 0 | 11.5 | 11 |  |
+| Under it, 2 | 0 | 11 | 11 |  |
+| Under it, 3 | 0 | 11 | 13 |  |
 | Words of the agent: They are at it. | 0 | 13 |  |  |
 | Line over the box | 0 |  |  |  |
 
@@ -191,9 +191,9 @@
 | Your message: Compare it with the |  | 24.5 | 24 |  |
 | All work of a turn: Looked at The page, | 0 | 24 | 13 |  |
 | Chapter, inside: Let two of my | 0 | 13 | 12 |  |
-| Step, inside: Read the file done | 0.5 | 12 | 12.5 | 0 |
-| Step, inside: Read the page done | 0.5 | 12.5 | 12 | 0 |
-| Step, inside: The page | 0 | 12 | 12.5 |  |
+| Step, inside: Read the file done | 0 | 12 | 11 | 0 |
+| Step, inside: Read the page done | 0 | 11 | 11 | 0 |
+| Step, inside: The page | 0 | 11 | 12.5 |  |
 | Words of the agent: Both have the same | 0 | 12.5 | 6.5 |  |
 | Line under an answer | 0 | 6.5 |  |  |
 

@@ -166,8 +166,10 @@ pub struct Helper {
     pub no_env: bool,
     /// The part of the work that it does, when whoever started it named one.
     pub part: String,
-    /// Which of the signs is its own: its place among all that ever helped this session.
-    pub who: usize,
+    /// The agent that it runs in, whose icon is its sign. Empty while nobody knows it.
+    pub agent: String,
+    /// It is done, and the person has not seen that yet.
+    pub fresh: bool,
     /// It works on another computer than whoever sent it: what that is, for its sign, and its name.
     pub on: Option<(nova_model::computer::Kind, String)>,
     /// Its computer is away.
@@ -195,10 +197,8 @@ pub struct Command<'a> {
     pub stays: bool,
 }
 
-/// So many colours the signs of helpers have.
 /// So many steps are looked at for the one that ended last.
 const SIDE_BY_SIDE: usize = 12;
-const INKS: usize = 10;
 /// A page with fewer letters than this is light.
 const FEW: usize = 40_000;
 /// So many steps lie together.
@@ -207,11 +207,6 @@ const TOGETHER: u64 = 8;
 const LONG_AGO: usize = 400;
 /// So many items of the newest turn are asked for by themselves. A line says that there are more.
 const AHEAD: usize = 1_500;
-
-/// The colour of the helper with this place. The one that has a drawing for the second time has it in another colour.
-pub fn ink(place: usize) -> usize {
-    if place < INKS { place } else { (place * 3 + place / INKS) % INKS }
-}
 
 impl Helper {
     /// What it is known by in a list, whatever that is made from.
@@ -607,7 +602,7 @@ pub(crate) fn given_to(item: &Item) -> Option<ThingId> {
 
 /// Whether these words have a link to it.
 fn names(text: &str, thing: ThingId) -> bool {
-    let is = |id: &str| nova_model::tools::is(thing.0, id).then(|| (String::new(), 0));
+    let is = |id: &str| nova_model::tools::is(thing.0, id).then(|| (String::new(), ""));
     matches!(words::helpers_by_name(text, is), std::borrow::Cow::Owned(_))
 }
 

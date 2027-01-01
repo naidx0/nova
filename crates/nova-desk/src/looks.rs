@@ -7,6 +7,13 @@ use nova_model::{
 
 const CLOUD: &str = "Cloud";
 
+/// The agent that one runs in, as far as its own row says so: who answered last, else who ran last, else whom one picked.
+pub(crate) fn agent_of(it: &Thing) -> Option<&str> {
+    let picked = || if let Kind::Thread { pick } = &it.kind { pick.as_ref() } else { None };
+    let pick = it.answers.as_ref().or(it.ran.last().map(|it| &it.pick)).or_else(picked)?;
+    Some(of_account(&pick.agent).0)
+}
+
 /// On which computer one ran.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RanOn {
@@ -81,13 +88,17 @@ impl Desk {
         }
     }
 
+    /// The agent that it runs in. One within the program of its session may not say it, and runs where that does.
+    pub(crate) fn agent_in<'a>(&'a self, it: &'a Thing) -> Option<&'a str> {
+        agent_of(it).or_else(|| agent_of(self.thing(it.from?)?))
+    }
+
     /// The agent that it runs in, and with which model it ran last, by its name, once one knows that.
     pub fn agent_and_model(&self, id: ThingId) -> Option<(String, Option<String>)> {
         let it = self.thing(id)?;
         let picked = if let Kind::Thread { pick } = &it.kind { pick.as_ref() } else { None };
         let (answers, ran) = (it.answers.as_ref(), it.ran.last());
-        let own = answers.or(ran.map(|it| &it.pick)).or(picked).map(|it| it.agent.clone());
-        let agent = own.or_else(|| Some(self.pick_of(it.from?)?.agent))?;
+        let agent = self.agent_in(it).map(str::to_owned).or_else(|| Some(self.pick_of(it.from?)?.agent))?;
         let model = answers.and_then(|it| it.model.as_ref());
         let model = model.or_else(|| ran.and_then(|it| it.model.as_ref().or(it.pick.model.as_ref())));
         let model = model.or_else(|| picked?.model.as_ref()).map(|it| self.model_called(id, it));

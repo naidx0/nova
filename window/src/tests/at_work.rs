@@ -19,7 +19,7 @@ use crate::talk::tests::hears;
 const WHY: [(&str, &str); 8] = [
     ("the light over words", ".talk-says, .step-lit"),
     ("the light along the line", ".edge-light"),
-    ("a sign", ".glyph, .gleam"),
+    ("a sign", ".glyph"),
     ("Nova's face", ".glyph"),
     ("a clock", ".clock, .digits"),
     ("the light over titles", ".session.busy .name, .session.busy .name-begins, .shines"),

@@ -91,8 +91,8 @@
 .line.holds.bye { height: 0; padding-top: 0; overflow: visible; }
 
 .session { position: relative; height: var(--high); border-radius: var(--r-row); }
-.session:hover { background: var(--raised); }
-.session.on { background: var(--chosen); }
+.session:hover { background: var(--raised); --ground: var(--raised); }
+.session.on { background: var(--chosen); --ground: var(--chosen); }
 .what { display: flex; flex-direction: column; justify-content: center; gap: 5px; width: 100%; height: 100%; padding: 0 12px 0 28px; border-radius: var(--r-row); }
 .what:has(.at-foot) { gap: 4px; }
 /* With two lines a row is as high as what it says. The name, its sign and what one can do stand at the top of it, so none of
@@ -200,12 +200,9 @@
 .where-it-works > .fades { margin-right: 0; }
 .unsent { flex: none; display: grid; }
 .unsent .ico { width: 14px; height: 14px; color: var(--row-works); }
-/* Who helps, one over the edge of the other: what lies under the next one ends 1.5 before it, on every ground. */
-.crew { flex: none; display: flex; align-items: center; height: 14px; transition: opacity var(--row) var(--lands); }
-.crew-one { flex: none; width: 14px; height: 14px; }
-.crew-one + .crew-one { margin-left: -5px; }
-.crew-one:has(+ .crew-one) { clip-path: polygon(0 0, 100% 0, 100% 4%, 65% 24%, 65% 76%, 100% 96%, 100% 100%, 0 100%); }
-.crew-one > *, .crew-one .ico { width: 14px; height: 14px; }
+/* Who helps. Its ground is that of the row. */
+.crew { flex: none; display: flex; align-items: center; height: 14px; margin-right: -2px; transition: opacity var(--row) var(--lands); }
+.crew-one + .crew-one { margin-left: -6px; }
 .crew-more { margin-left: 5px; }
 .wants { color: var(--words); }
 .asks .wants { color: var(--ask-words); }

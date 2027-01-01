@@ -13,6 +13,7 @@ use nova_model::{
 };
 use std::borrow::Cow;
 use std::collections::HashSet;
+use std::fmt::Display;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 pub const CONTROL: &str = "Inbox";
@@ -2571,13 +2572,13 @@ fn fence(line: &str) -> bool {
 }
 
 /// An agent names a helper by six letters, `d26ac5`, which say nothing to a person. `who` says how that one is called and which
-/// sign it has: its name is a link to it then, with the place of the sign behind the address. A piece of a longer word, of an
+/// sign it has: its name is a link to it then, with that behind the address. A piece of a longer word, of an
 /// address or of an example stays what it is.
-pub fn helpers_by_name(text: &str, who: impl Fn(&str) -> Option<(String, usize)>) -> Cow<'_, str> {
+pub fn helpers_by_name<S: Display>(text: &str, who: impl Fn(&str) -> Option<(String, S)>) -> Cow<'_, str> {
     helpers(text, who, false)
 }
 
-pub(crate) fn answer_copy(text: &str, live: bool, who: impl Fn(&str) -> Option<(String, usize)>) -> String {
+pub(crate) fn answer_copy<S: Display>(text: &str, live: bool, who: impl Fn(&str) -> Option<(String, S)>) -> String {
     let text = nova_model::marks::out(text).0;
     let text = file_citations(&text, live, true);
     let mut out = helpers(&text, who, true).into_owned();
@@ -2585,7 +2586,7 @@ pub(crate) fn answer_copy(text: &str, live: bool, who: impl Fn(&str) -> Option<(
     out
 }
 
-fn helpers(text: &str, who: impl Fn(&str) -> Option<(String, usize)>, copy: bool) -> Cow<'_, str> {
+fn helpers<S: Display>(text: &str, who: impl Fn(&str) -> Option<(String, S)>, copy: bool) -> Cow<'_, str> {
     let hex = |c: &char| c.is_ascii_digit() || ('a'..='f').contains(c);
     let (mut out, mut done, mut at) = (String::new(), 0, 0);
     while let Some(begin) = text[at..].find(|c: char| hex(&c)).map(|it| at + it) {

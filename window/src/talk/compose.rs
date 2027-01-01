@@ -633,11 +633,7 @@ fn above(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId, asked: &As
                             let line = line.clone();
                             move |n| plans::show(n, thing, line.clone())
                         })}>
-                            if let Some((who, far)) = who { <span>{|doc: &mut Document, at| if who.is_some_and(|it| nova.desk.waits_for_plan(it).is_some()) {
-                                marks::draw(doc, at, Sign::Limit, Icon::Limit)
-                            } else {
-                                signs::helper(doc, at, who, far)
-                            }}</span> }
+                            if let Some((agent, stands)) = who { <span>{|doc: &mut Document, at| signs::helps(doc, at, agent, stands)}</span> }
                             {|doc: &mut Document, at| plans::strokes::draw(doc, at, &it.each().collect::<Vec<_>>())}<span class="fades">{&it.says}</span>
                         </button>
                         if page && offer.is_none() && !nova.desk.is_guest(thing) {

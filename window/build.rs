@@ -213,19 +213,6 @@ fn main() -> Result<()> {
             std::fs::write(to.join(format!("service-{name}.svg")), drawing)?;
         }
     }
-    // The drawings of those who help, in the order in which they are given out.
-    let mut who = std::fs::read_dir("icons/own/who")?
-        .map(|it| Ok(it?.file_name().to_string_lossy().into_owned()))
-        .collect::<Result<Vec<_>>>()?;
-    who.sort();
-    let mut all = String::new();
-    for file in &who {
-        let drawing = std::fs::read_to_string(format!("icons/own/who/{file}"))?;
-        std::fs::write(to.join(format!("who-{file}")), on_16(&drawing).ok_or_else(|| Error::other(file.clone()))?)?;
-        let (number, name) = file.trim_end_matches(".svg").split_once('-').ok_or_else(|| Error::other(file.clone()))?;
-        all += &format!("Icon::Who{number}{}{},", name[..1].to_uppercase(), &name[1..]);
-    }
-    std::fs::write(to.with_file_name("who.rs"), format!("pub const WHO: [Icon; {}] = [{all}];", who.len()))?;
     stencil_icons_build::generate(&[&to], "Icon", "spark");
     // The kit tells cargo to watch the folder it read. Written just now, it was newer than this run each time, so every
     // build compiled the whole window again although nothing had changed.

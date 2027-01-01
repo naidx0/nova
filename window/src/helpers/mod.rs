@@ -141,7 +141,6 @@ struct Line {
     fares: Fares,
     /// Nothing of one that is done: its sign says it.
     word: &'static str,
-    agent: String,
     /// Nothing until one knows it.
     model: String,
     /// Where it ran, when one line over the list does not say it for all.
@@ -213,7 +212,7 @@ impl Page {
             .into_iter()
             .filter_map(|it| {
                 let to = it.thing?;
-                let (agent, model) = nova.desk.agent_and_model(to).unwrap_or_default();
+                let model = nova.desk.agent_and_model(to).and_then(|it| it.1);
                 let on = nova.desk.where_it_ran(to).filter(|_| place.is_none());
                 let (fares, ran) = (it.fares(nova.desk.now()), nova.desk.ran_as(to));
                 // What is missing says more than that it waits. It has not begun, so nobody asks for its model.
@@ -222,7 +221,7 @@ impl Page {
                 let how = [how::briefly(&nova.desk, to), how::whole(&nova.desk, to)];
                 let word = if fares == Fares::Done || waits.is_some() { "" } else { nova.desk.word_of(&it) };
                 let model = model.unwrap_or_default();
-                Some(Line { to, fares, word, it, agent, model, on, ran, how, waits })
+                Some(Line { to, fares, word, it, model, on, ran, how, waits })
             })
             .collect();
         let (each, words) = (all.iter().any(|it| it.on.is_some()), all.iter().any(|it| !it.word.is_empty()));
@@ -330,9 +329,9 @@ fn line(doc: &mut Document, at: NodeId, of: ThingId, one: &Line) -> NodeId {
             <span class="helper-sign">{|doc: &mut Document, at| crew::sign(doc, at, it)}</span>
             <span class="helpers-name fades">{&it.does}</span>
             if let Some(waits) = waits {
-                <span class="helpers-model helpers-waits"><i:{marks::agent(&one.agent)}/><span class="fades">{waits}</span></span>
+                <span class="helpers-model helpers-waits"><span class="fades">{waits}</span></span>
             } else {
-                <span class="helpers-model"><i:{marks::agent(&one.agent)}/><span class="model-words">{&one.model}</span></span>
+                <span class="helpers-model"><i></i><span class="model-words">{&one.model}</span></span>
                 if gone.is_some() && one.on.is_some() { <span class="helpers-on"></span> }
                 else if let Some(on) = &one.on { {|doc: &mut Document, at| how::on(doc, at, on)} }
             }

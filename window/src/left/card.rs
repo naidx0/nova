@@ -231,7 +231,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) {
                                 if !crew.is_empty() { <div class="about-crew">
                                     for (id, fares) in crew.iter().copied().take(shown), key = id {
                                         <p>
-                                            {|doc: &mut Document, at| super::helper(doc, at, id, fares, gone.is_some())}
+                                            {|doc: &mut Document, at| super::helper(doc, at, nova, id, fares, gone.is_some())}
                                             {|doc: &mut Document, at| helps(doc, at, nova, id, &it.nick)}
                                         </p>
                                     }

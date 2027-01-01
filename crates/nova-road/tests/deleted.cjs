@@ -20,7 +20,7 @@ test("an edit survives deletion between redraws and the same worker accepts the 
         if (path === "vault.mjs") return js("export function unlock(){return {}} export function open(){} export function seal(){}")
         if (path === "dots.mjs") {
             const drawings = ["mark","icons"].map(it => readFileSync(join(root, "docs/ideas/third", it + ".js"), "utf8"))
-            return js(drawings.join("\n") + "\nexport {ICONS,mark}; export const CELL='', WHO=[], INKS=[]")
+            return js(drawings.join("\n") + "\nexport {ICONS,mark}; export const MAKERS={'':''}")
         }
         const file = [join(root, "crates/nova-road/web", path), join(root, "assets", path), join(root, "assets/fonts", path),
             ...["own","carbon","material"].map(kit => join(root, "window/icons", kit, path.split("/").pop()))].find(existsSync)

@@ -40,7 +40,7 @@ el("rows").append(el("writer"))
 el("draft").disabled = false
 const sent = [], went = []
 if (q.has("gone")) {
-    const helper = (name, n, says) => ({thread:"h" + n, name, who:[n, "#9aa8ff"], role:"", part:"", gone:true, state:"waits", says, since:Date.now() - 9 * 60_000, took:null, call:null, turn:null, next:[], stopping:false})
+    const helper = (name, n, says) => ({thread:"h" + n, name, agent:["claude", "codex"][n % 2], role:"", part:"", gone:true, state:"waits", says, since:Date.now() - 9 * 60_000, took:null, call:null, turn:null, next:[], stopping:false})
     const row = (id, name, line, ago, state = "idle") => ({id, name, line, state, group:"Open", new:false, stands:state === "idle" ? "Away" : "Needs you", then:Date.now() - ago * 60_000, seen:Date.now() - 320_000, far:"Studio", made:"studio"})
     Object.assign(view, {left:[{default:true, open:true}, {thread:"c"}, {thread:"a"}, {thread:"b"}], others:[], settled:[], reach:"Away", which:{nick:"Studio", made:"studio", seen:Date.now() - 320_000}, computer:"Mac Studio",
         helping:{says:"2 at work", broke:null, halted:null, failed:false, done:false, asks:false, since:null, all:[helper("Check the addresses", 1, "Studio is away"), helper("Write the letter", 2, "Studio is away")]},
@@ -107,7 +107,7 @@ if (q.has("check")) {
     show()
     const gone = document.querySelector("#notice .gone")
     is("a computer that is away is its sign, dimmed, with its short name", gone?.textContent === "Studio" && gone.querySelector(".computer-is.studio") && getComputedStyle(gone.querySelector(".computer-is")).opacity === "0.5" && getComputedStyle(gone.querySelector(".gone-is"), "::after").maskImage.includes("away.svg"))
-    view.helping = {says:"1 at work", all:[{thread:"c", name:"Write the letter", who:[1, "#9aa8ff"], state:"waits", gone:true, says:"Studio is away", next:[]}]}
+    view.helping = {says:"1 at work", all:[{thread:"c", name:"Write the letter", agent:"codex", state:"waits", gone:true, says:"Studio is away", next:[]}]}
     show()
     ;[...document.querySelectorAll("button")].find(it => it.textContent.includes("1 at work")).click()
     is("who helps there has the same sign and no sentence", document.querySelector(".helper .gone")?.textContent === "Studio" && !document.querySelector(".helper").textContent.includes("is away"))

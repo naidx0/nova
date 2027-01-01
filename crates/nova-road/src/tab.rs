@@ -828,7 +828,8 @@ fn crew(desk: &Desk, thread: ThingId, mut all: Vec<Helper>) -> Vec<Value> {
             _ if it.asks => "asks",
             Fares::Stopped { failed: true } => "stopped",
             Fares::Stopped { .. } | Fares::Aside => "halted",
-            Fares::Done | Fares::Needs => "fresh",
+            Fares::Done | Fares::Needs if it.fresh => "fresh",
+            Fares::Done | Fares::Needs => "seen",
             Fares::Quiet | Fares::Waits => "waits",
             Fares::Works => {
                 if it.away.is_some() {
@@ -843,7 +844,7 @@ fn crew(desk: &Desk, thread: ThingId, mut all: Vec<Helper>) -> Vec<Value> {
         let next = there.and_then(|id| owned(desk, id)).filter(|t| t.undecided()).map_or(&[][..], |_| it.next(thread));
         // One with a turn of its own is stopped as in the Inbox.
         let own = there.filter(|id| it.took.is_none() && it.away.is_none() && !inside(desk, *id));
-        json!({"thread":there, "name":it.does, "who":[it.who, nova_desk::ink(it.who)], "role":it.role, "part":it.part, "gone":it.away.is_some(), "state":stands, "says":does(it), "ran":ran, "since":it.since,
+        json!({"thread":there, "name":it.does, "agent":it.agent, "role":it.role, "part":it.part, "gone":it.away.is_some(), "state":stands, "says":does(it), "ran":ran, "since":it.since,
             "took":it.took.map(words::clock), "call":ends(desk, it).filter(|_| it.away.is_none()), "turn":own, "next":next, "stopping":it.runs.is_some_and(|it| it.1)})
     };
     all.iter().map(of).collect()

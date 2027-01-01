@@ -25,6 +25,7 @@ use super::{activity, given, opened, passed, sees, swap, thinks};
 use crate::nova::Nova;
 use crate::over::rights;
 use crate::press::{self, hand, open, press};
+use crate::signs::Stands;
 use crate::start::Icon;
 use crate::{all, changes, clock, control, marks, reach, rooms, shown, signs};
 
@@ -1210,7 +1211,7 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
                     // The face stands at the head of the talk and nowhere in it.
                     ui!(retain doc, at => <div class="bubbles">
                         <div class="bubble">{|doc: &mut Document, at| say(doc, at, text, waits)}</div>
-                        for (to, name, helps) in unnamed, key = to { <div class="unnamed">{|doc: &mut Document, at| session(doc, at, to, name, helps)}</div> }
+                        for (to, name, agent) in unnamed, key = to { <div class="unnamed">{|doc: &mut Document, at| session(doc, at, to, name, agent)}</div> }
                     </div>)
                 } else {
                     say(doc, at, text, waits)
@@ -2197,7 +2198,14 @@ fn helped(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, id: Row
         _ => came,
     };
     let broke = it.wrong.is_some() || it.result == words::CUT_OFF;
-    let who = to.and_then(|it| nova.desk.helper(it)).map_or(0, |it| it.who);
+    // One without a page of its own runs within the program of this session.
+    let agent = nova.desk.provider(to.unwrap_or(thing));
+    let stands = match () {
+        () if it.live => Stands::Works,
+        () if broke => Stands::Failed,
+        () if aside || it.result == nova_model::STOPPED => Stands::Stopped,
+        () => Stands::Done.told(to.is_some_and(|it| nova.desk.is_unseen(it))),
+    };
     ui!(retain doc, node =>
         <div class="work">
             <button class="work-line helped" class:broke={broke} aria-expanded={to.is_none().then(|| it.open.to_string())} aria-label={marks::listed(&[&it.thing, &came, it.took.as_deref().unwrap_or("")])}
@@ -2205,7 +2213,7 @@ fn helped(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, id: Row
                     None => unfold(doc, ev, thing, id),
                     Some(to) => open(doc, move |n| crate::helpers::shows(n, thing, to)),
                 }}>
-                <span class="helper-sign">if it.live { {|doc: &mut Document, at| crate::signs::works(doc, at, who)} } else { {|doc: &mut Document, at| super::crew::over(doc, at, broke, aside || it.result == nova_model::STOPPED)} }</span>
+                <span class="helper-sign">{|doc: &mut Document, at| crate::signs::helps(doc, at, agent, stands)}</span>
                 <span class="helper-name"><span class="fades">{&it.thing}</span></span>
                 <span class="helper-now fades">{came}</span>
                 <span class="helper-time digits">{it.took.as_deref().unwrap_or("")}</span>
@@ -2239,16 +2247,15 @@ fn answers(doc: &mut Document, node: NodeId, thing: ThingId, id: RowId, it: &Lin
 }
 
 /// A session that Nova put on something, as it stands in its words when they name it.
-fn session(doc: &mut Document, node: NodeId, to: ThingId, name: &str, helps: bool) -> NodeId {
+fn session(doc: &mut Document, node: NodeId, to: ThingId, name: &str, agent: &str) -> NodeId {
     ui!(retain doc, node =>
-        <button class="act bare session-link" title="Go to its page" on:click={press::opens(move |n| n.act_then_type(|d| goes(d, View::Thing(to))))}>if helps { {|doc: &mut Document, at| crate::signs::named(doc, at, to)} } else { <i:{Icon::MessageSquare}/> }<span class="fades">{name}</span></button>
+        <button class="act bare session-link" title="Go to its page" on:click={press::opens(move |n| n.act_then_type(|d| goes(d, View::Thing(to))))}>{|doc: &mut Document, at| crate::signs::helps(doc, at, agent, Stands::Works)}<span class="fades">{name}</span></button>
     )
 }
 
-fn unnamed(nova: &Nova, thing: ThingId, id: RowId) -> Vec<(ThingId, &str, bool)> {
+fn unnamed(nova: &Nova, thing: ThingId, id: RowId) -> Vec<(ThingId, &str, &str)> {
     let Some(row) = nova.desk.row_ids(thing).position(|it| it.0 == id) else { return vec![] };
-    let helps = |it| nova.desk.thing(it).is_some_and(|it| it.from.is_some());
-    nova.desk.unnamed(thing, row).into_iter().map(|(it, name)| (it, name, helps(it))).collect()
+    nova.desk.unnamed(thing, row).into_iter().map(|(it, name)| (it, name, nova.desk.provider(it))).collect()
 }
 
 /// What became of a line of a change.
@@ -2335,7 +2342,7 @@ fn steps(doc: &mut Document, node: NodeId, plan: &Plan, count: &str, [above, bes
             for (i, step) in all.enumerate(), key = i {
                 <p class="todo" class:done={step.state == StepState::Done} class:now={step.state == StepState::Now}>
                     // While it works this list stands over the box, with the light at its step. Here nobody is at one.
-                    <span class="sign">if step.state == StepState::Done { <i:check/> } else { {|doc: &mut Document, at| crate::signs::helper(doc, at, None, nova_desk::Far::ToCome)} }</span>
+                    <span class="sign">if step.state == StepState::Done { <i:check/> } else { {|doc: &mut Document, at| crate::signs::nobody(doc, at)} }</span>
                     <span>{&step.text}</span>
                 </p>
             }

@@ -1,5 +1,5 @@
 import {gone, lasts, says} from "./ago.mjs"
-import {CELL, ICONS, INKS, WHO, mark} from "./dots.mjs"
+import {ICONS, MAKERS, mark} from "./dots.mjs"
 import {atwork, later} from "./signs.mjs"
 
 export const el = id => document.getElementById(id)
@@ -14,12 +14,15 @@ export function button(label, tap, cls = "") {
     item.onclick = tap
     return item
 }
-/** The sign of one that helps, the same as in the window. `rests`: dimmed. */
-export function who([place, ink], rests) {
-    const item = node("i", rests ? "who rests" : "who")
+/** The sign of one that helps, the same as in the window: the icon of whoever makes its agent. What rests is dimmed, and a small
+    mark at its foot says what happened. */
+export function who(agent, state) {
+    const rests = ["waits", "halted", "seen"].includes(state), item = node("i", rests ? "who rests" : "who")
     item.ariaHidden = "true"
-    item.style.color = INKS[ink]
-    item.innerHTML = CELL + WHO[place % WHO.length]
+    // Only the drawings shipped with Nova, as below.
+    item.innerHTML = Object.hasOwn(MAKERS, agent) ? MAKERS[agent] : MAKERS[""]
+    const mark = state === "seen" ? "done" : SIGNS[state]
+    if (mark) item.append(node("i", "cell " + mark))
     return item
 }
 export function icon(name, cls = name) {

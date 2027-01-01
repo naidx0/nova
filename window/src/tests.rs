@@ -2039,7 +2039,7 @@ fn twenty_signs(s: &mut Screen) {
     let (body, all) = (doc.body(), doc.create(stencil_ui::Tag::Div));
     doc.set_style(all, "position: fixed; left: 0; top: 0; width: 900px; height: 40px; z-index: 999; display: flex");
     doc.append(body, all);
-    (0..10).for_each(|place| _ = signs::works(doc, all, place));
+    (0..10).for_each(|_| _ = signs::helps(doc, all, "claude", signs::Stands::Works));
     (0..4).for_each(|_| _ = signs::one_of_many(doc, all, false));
     for does in [nova_desk::Shape::Run, nova_desk::Shape::Write] {
         signs::now(doc, all, does);

@@ -32,7 +32,7 @@ fn away(s: &mut Screen) {
     moves_to(s, 120.0, 300.0);
 }
 
-/// In the head stand their own signs then, one beside the other, and how long it took.
+/// In the head stand the icons of their providers then, each once, and how long it took.
 #[test]
 fn when_all_are_done_the_lines_go_into_the_head_after_a_moment() {
     let mut s = Screen::new();
@@ -44,7 +44,7 @@ fn when_all_are_done_the_lines_go_into_the_head_after_a_moment() {
     assert_eq!((lines(&s), s.all(".job .sign-done").len()), (5, 5), "one sees that they are done");
     s.run(900.0);
     assert_eq!((lines(&s), s.says(".job-name")), (0, "5 helpers done".into()));
-    assert_eq!((s.all(".job-pile .who").len(), s.all(".job .sign-done").len()), (5, 0));
+    assert_eq!((s.all(".job-pile .who").len(), s.all(".job .sign-done").len()), (1, 0), "all five are of one provider");
     assert!(s.says(".job-done").contains("min"), "{}", s.says(".job"));
     s.shot("folded");
 }
@@ -186,7 +186,7 @@ fn an_older_talk_opens_with_the_block_folded_and_nothing_moves() {
     assert_eq!((thing(&s), lines(&s), high(&mut s)), (home, 0, 28.0));
     let pile = |s: &mut Screen| s.all(".job-pile > span").into_iter().map(|it| s.rect(it)).collect::<Vec<_>>();
     let was = pile(&mut s);
-    assert_eq!((was.len(), s.all(".job-folds, .job-opens").len()), (5, 0));
+    assert_eq!((was.len(), s.all(".job-folds, .job-opens").len()), (1, 0), "all five are of one provider");
     s.run(400.0);
     assert_eq!((pile(&mut s), high(&mut s)), (was, 28.0));
 }

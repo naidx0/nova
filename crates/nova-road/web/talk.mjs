@@ -554,7 +554,7 @@ function helper(it, thread, press, open) {
     if (gone) says.append(asleep(gone))
     if (it.role) first.append(node("small", "", it.role))
     end.append(it.stopping ? "Stopping" : it.took || (gone ? ago(gone.seen) : time(it.since, true)))
-    what.append(["working", "waits", "halted"].includes(it.state) ? who(it.who, it.state !== "working") : sign(it.state), first, end, says)
+    what.append(who(it.agent, it.state), first, end, says)
     if (it.ran && !gone) what.append(node("small", "ran clip", it.ran))
     item.append(what)
     if ((it.call || it.turn) && !it.stopping) {

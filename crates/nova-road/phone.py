@@ -38,6 +38,13 @@ def bare(words):
     return re.sub(r"(?m)^[ \t]*(//.*|/\*[^*]*(?:\*(?!/)[^*]*)*\*/)[ \t]*\n", "", words)
 
 
+def makers(icons):
+    """The icon of whoever makes an agent, by the name of that, as `marks::maker` in the window has it. Without a name: of any other."""
+    drawn = {it.stem: it for it in sorted(icons.glob("*.svg")) if it.stem != "send"}
+    drawn |= {"copilot": icons / "services/github.svg", "": icons / "own/chat.svg"}
+    return {name: it.read_text(encoding="utf-8").strip() for name, it in drawn.items()}
+
+
 for source in web.iterdir():
     if source.suffix in (".html", ".css", ".mjs", ".webmanifest", ".svg"):
         copy(source, source.name)
@@ -58,11 +65,8 @@ for icon in sorted(set(re.findall(r"url\((icons/[a-z0-9.-]+\.svg)\)", style))):
     copy(next(it for it in drawings if it.is_file()), icon)
 drawings = ["third/mark.js", "third/icons.js"]
 dots = "\n".join((repo / "docs/ideas" / source).read_text(encoding="utf-8") for source in drawings)
-own = repo / "window/icons/own"
-who = [it.read_text(encoding="utf-8").strip() for it in [own / "cell.svg", *sorted((own / "who").iterdir())]]
-inks = re.findall(r"--helper-\d: (#\w+)", (repo / "window/src/tokens.css").read_text(encoding="utf-8"))
-signs = f"const CELL = {json.dumps(who[0])}, WHO = {json.dumps(who[1:])}, INKS = {json.dumps(inks)}"
-(out / "dots.mjs").write_text(bare(dots) + f"\n{signs}\nexport {{CELL, ICONS, INKS, WHO, mark}}\n", encoding="utf-8")
+signs = f"const MAKERS = {json.dumps(makers(repo / 'window/icons'))}"
+(out / "dots.mjs").write_text(bare(dots) + f"\n{signs}\nexport {{ICONS, MAKERS, mark}}\n", encoding="utf-8")
 
 # Include only files made by this build. The static site can live at any path.
 service = (web / "sw.js").read_bytes()

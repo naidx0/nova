@@ -21,9 +21,9 @@ pub fn address(doc: &Document, at: NodeId) -> Option<String> {
     ["data-href", "href", "data-go"].iter().find_map(|name| Some(doc.attr(at, name)?.text()?.into_owned()))
 }
 
-/// Behind the address of a helper that is named in the words stands which sign it has.
-fn place(doc: &Document, link: NodeId) -> Option<usize> {
-    address(doc, link)?.strip_prefix("nova:")?.split_once('?')?.1.parse().ok()
+/// Behind the address of a helper that is named in the words stands the agent that it runs in.
+fn agent(doc: &Document, link: NodeId) -> Option<String> {
+    Some(address(doc, link)?.strip_prefix("nova:")?.split_once('?')?.1.to_owned())
 }
 
 fn link(doc: &Document, at: NodeId) -> Option<String> {
@@ -98,10 +98,10 @@ pub fn signed(doc: &mut Document, at: NodeId) {
         doc.add_class(at, "offered");
         return doc.set_attr(at, "title", "Put it in the box");
     }
-    if let Some(place) = place(doc, at) {
+    if let Some(agent) = agent(doc, at) {
         doc.add_class(at, "helper-named");
         doc.set_attr(at, "title", "Go to its page");
-        let sign = crate::signs::who(doc, at, place, false);
+        let sign = crate::signs::helps(doc, at, &agent, crate::signs::Stands::Works);
         doc.insert_before(at, sign, first);
     }
     if to == COMES {

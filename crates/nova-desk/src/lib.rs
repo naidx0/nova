@@ -116,7 +116,7 @@ pub use batches::{Batch, ByBatch, Next};
 pub use bundles::{Bundle, COLOURS};
 pub use card::{Button, Card, Goes, Letter, Press, Shows, letter, sends};
 pub use chart::{Did, Dot, SOURCE};
-pub use chat::{AGAIN as START_AGAIN, Command as Runs, File, Hand, Helper, Part, RowId, Splice, Thinks, ink, then};
+pub use chat::{AGAIN as START_AGAIN, Command as Runs, File, Hand, Helper, Part, RowId, Splice, Thinks, then};
 pub use control::{Done, ways};
 pub use does::{BROKE, CanDo, Doable, IMPORT, Where, telling};
 pub use drafts::With;
@@ -204,6 +204,8 @@ const RESTS: Ms = 300_000;
 const COMES: Ms = 60_000;
 /// Nobody looks so much later than it wanted to unless this computer slept.
 const LATE: Ms = 5_000;
+/// So long what is done is new also to whoever looks on.
+const A_MOMENT: Ms = 10_000;
 
 /// What the app does, in this order.
 #[derive(Clone, Debug, PartialEq)]
@@ -1778,8 +1780,10 @@ impl Desk {
                     self.show(Show::Box(thing));
                     b.from.into_iter().for_each(|of| self.show(Show::Thing(of)));
                 }
-                if (&a.ran, a.cloud, &a.follows, a.batch) != (&b.ran, b.cloud, &b.follows, b.batch) {
-                    // The list of the helpers says where each of them ran.
+                if (&a.ran, a.cloud, &a.follows, a.batch) != (&b.ran, b.cloud, &b.follows, b.batch)
+                    || looks::agent_of(&a) != looks::agent_of(&b)
+                {
+                    // The list of the helpers says where each of them ran, and the sign of each is the icon of its provider.
                     [Some(thing), b.from].into_iter().flatten().for_each(|it| self.show(Show::Thing(it)));
                 }
                 if a.on != b.on {
@@ -3799,7 +3803,7 @@ impl Desk {
             // The same sign as in the talk.
             for it in &mut all {
                 if let Some(t) = it.thing.and_then(|id| self.thing(id)) {
-                    (it.who, it.alone) = (self.who(t), t.from != Some(thing));
+                    (it.agent, it.alone) = (self.provider(t.id).to_owned(), t.from != Some(thing));
                 }
             }
             return all;
@@ -3831,10 +3835,12 @@ impl Desk {
         let decided = |t: &Thing| t.stands(Ms::MIN) == Fares::Aside;
         all.retain(|it| it.thing.filter(|id| *id != thing).and_then(|id| self.thing(id)).is_none_or(|t| !decided(t)));
         let asking = self.helpers_asking(thing);
-        for (place, it) in all.iter_mut().enumerate() {
+        let own = self.provider(thing).to_owned();
+        for it in &mut all {
             it.asks |= it.thing.is_some_and(|id| asking.contains(&id));
-            // One without a row of its own has none among all of them.
-            it.who = place;
+            // One without a row of its own runs within the program of this session.
+            it.agent.clone_from(&own);
+            it.fresh = it.took.is_some_and(|took| self.new_for(thing, it.since + took));
             self.filled(it);
             // Also one that works on a computer of its own, which can be away while that of its session is there.
             let gone = || it.thing.and_then(|id| self.absent_from(id));
@@ -3871,6 +3877,7 @@ impl Desk {
             asks: t.mark == Mark::Asks
                 || t.inside && t.busy() && t.from.is_some_and(|from| self.helpers_asking(from).contains(&id)),
             failed: t.mark == Mark::Stopped,
+            fresh: self.is_unseen(id),
             ..Helper::default()
         };
         self.filled(&mut it);
@@ -3930,14 +3937,28 @@ impl Desk {
         ends.then(|| self.chat(t.from?)?.asked(id)).flatten()
     }
 
-    /// Of each that helps its place among those that helped the same session, in the order they were started. It keeps it, also
-    /// after a restart.
-    pub fn places_of_helpers(&self) -> &std::sync::Arc<HashMap<ThingId, usize>> {
-        &self.list.places
+    /// What was through then is new to the person: a moment ago, or whoever it helped is still at it, or nobody looked there
+    /// since.
+    fn new_for(&self, asker: ThingId, then: Ms) -> bool {
+        if self.now - then < A_MOMENT {
+            return true;
+        }
+        let at_it = |t: &&Thing| !t.over() || t.mark == Mark::Fresh || self.helpers(asker) > 0;
+        let Some(t) = self.thing(asker).filter(at_it) else { return false };
+        let began = || t.times.last.last().map(|it| it.from);
+        then >= self.chat(asker).and_then(Chat::wished).or_else(began).unwrap_or(Ms::MAX)
     }
 
-    fn who(&self, it: &Thing) -> usize {
-        self.list.places.get(&it.id).copied().unwrap_or(0)
+    /// One that helped is done, and the person has not seen that yet. What Nova gave away is a session of its own.
+    pub fn is_unseen(&self, id: ThingId) -> bool {
+        let Some((t, from)) = self.thing(id).and_then(|t| Some((t, t.from?))) else { return false };
+        t.fares(Ms::MIN) == Fares::Done
+            && (self.new_for(from, t.touched) || self.is_nova(from) && t.mark == Mark::Fresh)
+    }
+
+    /// The agent that this one runs in, whose icon is its sign where it helps. Nothing where no row says it.
+    pub fn provider(&self, id: ThingId) -> &str {
+        self.thing(id).and_then(|it| self.agent_in(it)).unwrap_or_default()
     }
 
     /// What the agent of this session wrote, with its helpers by their names.
@@ -3951,12 +3972,14 @@ impl Desk {
         all.into_iter().filter_map(|it| self.thing(it)).map(|it| (it.id, &*it.name)).collect()
     }
 
-    fn helper_name(&self, thing: ThingId, id: &str) -> Option<(String, usize)> {
+    fn helper_name(&self, thing: ThingId, id: &str) -> Option<(String, String)> {
         let it = self
             .rows
             .kin(thing)
             .find(|t| t.from == Some(thing) && t.is_thread() && nova_model::tools::is(t.id.0, id))?;
-        Some((it.name.clone(), self.who(it)))
+        // It stands in an address, and what somebody called a program of their own has no icon here anyway.
+        let safe = |it: &char| it.is_ascii_alphanumeric() || *it == '-';
+        Some((it.name.clone(), self.provider(it.id).chars().filter(safe).collect()))
     }
 
     pub fn answer_copy(&self, thing: ThingId, text: &str, live: bool) -> String {
@@ -3999,7 +4022,7 @@ impl Desk {
             (it.steps, it.busy) = (t.steps, matches!(t.mark, Mark::Working { work } if work != Work::Think));
             it.part = hops::part_of(t).unwrap_or_default().into();
             it.on = self.far_from_sender(t);
-            it.who = self.who(t);
+            it.agent = self.provider(t.id).to_owned();
             let stands = t.stands(Ms::MIN);
             it.stands = Some((stands, t.quiet_from()));
             match stands {

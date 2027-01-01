@@ -4,7 +4,7 @@ use nova_desk::{Closed, Open, Show, TabId, View, words};
 use nova_model::{Kind, Ms};
 use stencil_ui::{Document, Event, Key, NodeId, ScrollBlock, ui};
 
-use super::{SWEEP, stands, sweep, sweeps};
+use super::{SWEEP, picture, sweep, sweeps};
 use crate::areas::Area;
 use crate::float::Under;
 use crate::news::News;
@@ -139,10 +139,7 @@ impl Area for All {
                         for tab in &open, key = tab.id {
                             <div class="holds-one">
                                 <button class="row holds-go all-go" class:on={tab.here} title={tab.look.name} on:click={opens({ let id = tab.id; move |n| goes_to(n, id) })}>
-                                    {|doc: &mut Document, at| {
-                                        let state = stands(nova, tab);
-                                        if marks::looks(state).1.is_some() { marks::small(doc, at, state, marks::view(nova, tab.main)) } else { super::sign(doc, at, nova, tab.main, false) }
-                                    }}
+                                    {|doc: &mut Document, at| picture(doc, at, nova, tab)}
                                     <span class="fades">{tab.look.name}</span>
                                     if let Some(whose) = whose(nova, &open, tab) { <span class="all-when">{whose}</span> }
                                     if let Some(then) = used(nova, &open, tab) { <span class="all-when">{|doc: &mut Document, at| clock::brief(doc, at, then)}</span> }

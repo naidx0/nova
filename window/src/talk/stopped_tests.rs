@@ -208,8 +208,8 @@ fn every_one_that_helps_has_two_lines_and_its_press_at_the_right() {
     }
 }
 
-/// What was stopped had the drawing of its helper in a pale colour, and one of these looks like a warning. It has the sign that
-/// its turn has in the talk, and one at a limit that of the limit. Only what failed is red.
+/// At the foot of its icon what was stopped has the sign that its turn has in the talk, and one at a limit that of the limit. Only
+/// what failed is red.
 #[test]
 fn each_state_of_one_that_helps_has_its_sign_wherever_it_is_listed() {
     let mut s = Screen::new();
@@ -219,10 +219,10 @@ fn each_state_of_one_that_helps_has_its_sign_wherever_it_is_listed() {
         let row = s.all(rows).into_iter().find(|it| s.window.ui.text_content(*it).contains(of));
         let row = row.unwrap_or_else(|| panic!("no {of} in {rows}: {}", s.text()));
         let has = |it: &str| !s.window.ui.query_all_in(row, &format!(".helper-sign {it}")).unwrap().is_empty();
-        [".who", ".sign-stopped", ".held", ".sign-wrong"].into_iter().filter(|it| has(it)).collect::<Vec<_>>()
+        [".who.works", ".sign-stopped", ".held", ".sign-wrong"].into_iter().filter(|it| has(it)).collect::<Vec<_>>()
     };
     let all_say = |s: &Screen, rows: &str| {
-        assert_eq!(signs(s, rows, "Runs the tests"), [".who"], "{rows}");
+        assert_eq!(signs(s, rows, "Runs the tests"), [".who.works"], "{rows}");
         assert_eq!(signs(s, rows, "Reads the old receipts"), [".sign-stopped"], "{rows}");
         assert_eq!(signs(s, rows, "Writes the letter"), [".held"], "{rows}");
         assert_eq!(signs(s, rows, "Asks the shop"), [".sign-wrong"], "{rows}");

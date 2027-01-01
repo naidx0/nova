@@ -58,10 +58,11 @@ i svg {display:block;width:100%;height:100%}
 /* The signs of the window. Solid: it is the person's turn. Open: it is not. */
 :is(.cell,.computer-is):empty {width:14px;height:14px;background:currentColor;mask:center/contain no-repeat}
 .who {position:relative;width:14px;height:14px}
-.who svg {position:absolute;inset:0;stroke:none}
-.who svg+svg {color:#151515}
-.who.rests svg:first-child {opacity:.3}
-.who.rests svg+svg {color:inherit}
+.who svg {stroke:none}
+.who:has(.cell) svg {opacity:.78;clip-path:polygon(0 0,100% 0,100% 52%,76% 50%,58% 62%,55% 80%,62% 100%,0 100%)}
+.who.rests svg {opacity:.5}
+.who>.cell:empty {position:absolute;right:-3px;bottom:-2px;width:9px;height:9px}
+.who.rests>.cell.done {color:var(--quiet)}
 .cell.asks {mask-image:url(icons/cell-asks.svg);color:var(--call)}
 .cell.done {mask-image:url(icons/cell-done.svg);color:var(--good)}
 .cell.error {mask-image:url(icons/cell-error.svg);color:var(--alert)}
