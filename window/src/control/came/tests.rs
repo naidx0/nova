@@ -3086,6 +3086,50 @@ fn clear_all_does_not_touch_a_decision_hidden_by_a_filter() {
     s.until("the letter comes back", |s| s.each(".mail-title").iter().any(|it| it == "Plums"));
 }
 
+/// The list has sixty of them, and the button says all. Who waits stays, and one way back brings each of them again.
+#[test]
+fn clear_all_takes_also_what_the_list_has_not_loaded() {
+    const MANY: usize = 300;
+    let mut s = Screen::with(|data| {
+        let who: Vec<_> = (0..MANY).map(|n| format!("Who{n}")).collect();
+        letters(data, &who.iter().map(|it| (&**it, "Plums", true)).collect::<Vec<_>>());
+        let now = crate::nova::now();
+        // Older than all that the list has at first.
+        let waits = Came {
+            ext: "waits".into(),
+            talk: "waits".into(),
+            title: "Pears".into(),
+            handle: "cleo@example.com".into(),
+            name: "Cleo".into(),
+            at: now - 2_000 * 60_000,
+            text: "Is it ripe?".into(),
+            asks: Some(true),
+            ..Came::default()
+        };
+        Brain::open(&data.join("brain.db")).unwrap().put("ada", &[waits], None, now).unwrap();
+    });
+    opens(&mut s);
+    s.until("the list", |s| s.all(".mail-one").len() > 5 && !s.all("#clear-all").is_empty());
+    s.run(600.0);
+    let open = |s: &Screen| {
+        let it = Brain::open(&s.folder().join("brain.db")).unwrap();
+        let look = Look { count: 1_000, ..Look::default() };
+        it.stream(&look, crate::nova::now()).unwrap().talks.len()
+    };
+    assert_eq!(open(&s), MANY + 1);
+    assert!(s.window.nova.desk.came().many() < MANY, "the list has only the first of them");
+    s.press("#clear-all");
+    s.until("only who waits is left", |s| s.each(".mail-title") == ["Pears"]);
+    s.until("how many it were", |s| s.says(".centre-picked").contains("300 things"));
+    s.run(1_500.0);
+    assert_eq!((s.each(".mail-title"), open(&s)), (vec!["Pears".to_owned()], 1), "no more of them come after that");
+    s.shot("clear-all-300");
+    plain(&mut s, Key::Char('z'));
+    s.until("they are back", |s| s.all(".mail-one").len() > 5);
+    s.run(600.0);
+    assert_eq!(open(&s), MANY + 1, "one way back for all of them");
+}
+
 /// The tick over the table takes what the filters let through and no more, also what is not built yet.
 #[test]
 fn the_tick_in_the_head_takes_all_that_the_filters_let_through() {

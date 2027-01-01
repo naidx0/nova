@@ -262,6 +262,52 @@ async fn a_letter_that_is_cleared_is_read_in_the_mailbox_and_unread_again_when_t
     assert_eq!((post.changes().len(), post.sent().len(), post.kept().len()), (3, 0, 0), "{:?}", post.changes());
 }
 
+/// #748, 4. The mailbox hears of a hundred letters one after the other, and a file waited behind all of them.
+#[tokio::test]
+async fn what_the_person_asks_for_goes_before_what_was_cleared() {
+    const MANY: usize = 60;
+    let folder = tempfile::tempdir().unwrap();
+    let at = folder.path();
+    std::fs::write(at.join("seldom"), "").unwrap();
+    let all: Vec<_> = (0..MANY)
+        .map(|n| format!("From: Ada <ada@example.com>\nSubject: List {n}\nMessage-ID: <list{n}@example.com>\n\nIt is out.\n"))
+        .collect();
+    let all: Vec<_> = std::iter::once(PLANS).chain(all.iter().map(|it| &**it)).collect();
+    let post = PostOffice::open("abcd", &all).unwrap();
+    let _host = Engine::start(at);
+    let mut s = Post::open(at);
+    let Some(_) = mailbox(&mut s.w, &post).await else { return };
+    s.asked(AskBrain::Now).await;
+    let letter = s.letters("The plans").await[0].id;
+    let look = Look { count: 100, ..Look::default() };
+    let GotBrain::Stream(seen) = s.asked(AskBrain::Look(look)).await else { panic!("no stream") };
+    let talks: Vec<_> = seen.talks.iter().filter(|it| it.title != "The plans").map(|it| it.id).collect();
+    assert_eq!(talks.len(), MANY);
+    post.is_slow(Duration::from_millis(10));
+    s.asked(AskBrain::Do { talks, does: DoTalk::Done, how: How::default() }).await;
+    // The mailbox is in the middle of it.
+    for _ in 0..1200 {
+        if !post.is_read().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let began = std::time::Instant::now();
+    let GotBrain::Files { files, .. } = s.asked(AskBrain::Files(letter)).await else { panic!("no files") };
+    let (read, took) = (post.is_read().len(), began.elapsed());
+    println!("the file came after {took:?}, with {read} of {MANY} read");
+    assert_eq!(files.len(), 1);
+    assert!(read < MANY / 2, "{read} letters went before it");
+    // And the rest of them goes on behind it.
+    for _ in 0..1200 {
+        if post.is_read().len() == MANY {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("only {} of {MANY} are read", post.is_read().len());
+}
+
 /// #743, 80. The rounds are as seldom here as in the real one: every two minutes.
 #[tokio::test]
 async fn a_letter_is_here_when_it_comes_and_one_that_was_answered_elsewhere_is_over_here() {
