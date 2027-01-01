@@ -93,6 +93,16 @@ impl Desk {
         }
     }
 
+    /// Its agent works in it again after it left because the work was over: it comes beside the session as it did before.
+    pub fn works_again(&mut self, page: ThingId) {
+        let Some(from) = self.thing(page).and_then(|it| it.from) else { return };
+        if !self.goes_behind(from, page) && self.places.comes_back(View::Thing(page)) {
+            self.stale = true;
+            self.places.behind.remove(&page);
+            self.opened_by(from, page);
+        }
+    }
+
     /// The person did something with it, so it stays until they close it.
     pub fn takes_hold(&mut self, view: View) {
         view.thing().into_iter().for_each(|it| _ = self.places.lent.remove(&it));

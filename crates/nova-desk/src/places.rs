@@ -1390,6 +1390,14 @@ impl Places {
         self.stands_again(last);
     }
 
+    /// Whether this went out of the side of its session by itself and is open nowhere. It is among the closed ones no more.
+    pub(crate) fn comes_back(&mut self, view: View) -> bool {
+        let went = |it: &(usize, Tab)| it.1.by_itself && it.1.was_beside().is_some_and(|it| it.1 == view);
+        let Some(at) = self.closed.iter().rposition(went).filter(|_| self.tab_of(view).is_none()) else { return false };
+        self.takes(at);
+        true
+    }
+
     pub(crate) fn many_swept(&self) -> usize {
         self.swept.iter().filter(|id| self.closed.iter().any(|it| it.1.id == **id)).count()
     }
