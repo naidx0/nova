@@ -104,6 +104,8 @@ impl Desk {
         self.chats.iter().for_each(|it| chat(it, &mut to));
         to.add("talks", self.chats.len(), room::<Chat>(self.chats.capacity()));
         self.rows.values().for_each(|it| to.add(row(&it.row), 1, room::<Held>(1) + written(&it.row)));
+        let (places, bytes) = self.rows.places();
+        to.add("places in the list", places, bytes);
         let under = self.under.values().flatten();
         under.for_each(|it| to.add("rows under what is on its way", 1, room::<Row>(1) + written(it)));
         self.slips

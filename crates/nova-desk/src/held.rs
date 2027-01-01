@@ -10,6 +10,8 @@ use std::mem::{Discriminant, discriminant};
 use nova_model::{Decided, Fares, InRow, Kind, Mark, Ms, Row, Thing, ThingId};
 use uuid::Uuid;
 
+use crate::weighs;
+
 #[derive(Clone)]
 pub(crate) struct Held {
     pub h: usize,
@@ -251,6 +253,12 @@ impl Rows {
         self.all.reserve(more);
     }
 
+    /// How many places the table has, and what they take beside the rows that are in it.
+    pub fn places(&self) -> (usize, usize) {
+        let many = self.all.capacity();
+        (many, weighs::room::<(Uuid, Held)>(many) - weighs::room::<Held>(self.all.len()))
+    }
+
     pub fn get(&self, id: &Uuid) -> Option<&Held> {
         self.all.get(id)
     }
@@ -408,6 +416,20 @@ mod tests {
             most = most.max(rows.all.len());
         }
         assert!(most > 40, "{most} rows are too few to say anything");
+    }
+
+    /// A table has up to twice as many places as rows, and each took the 1.6 KB of a row, also an empty one: half of the 7 MB for
+    /// 2,000 sessions were there for nobody.
+    #[test]
+    fn a_place_without_a_row_takes_next_to_nothing() {
+        let mut rows = Rows::default();
+        rows.reserve(2_000);
+        for n in 0..2_000 {
+            let it = Thing::new(ThingId(id(n)), WorkspaceId(id(9_999)), Kind::Thread { pick: None }, "a".into(), 1);
+            rows.insert(id(n), Held::new(0, Row::Thing(it)));
+        }
+        let ((places, room), its) = (rows.places(), weighs::room::<Held>(2_000));
+        assert!(places >= 2_000 && room < its / 20, "{places} places take {room} bytes beside the {its} of the rows");
     }
 
     /// A step of one that helps goes through nothing that is settled.
