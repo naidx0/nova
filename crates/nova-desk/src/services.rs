@@ -116,9 +116,19 @@ pub fn pretend(name: &str, url: &str) -> &'static Service {
     keep(it(key, name, what, At(kept(url.into())), site))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many services were gone through.
+    static LOOKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub fn all() -> impl Iterator<Item = &'static Service> {
     let more = MORE.read().unwrap_or_else(PoisonError::into_inner).clone();
-    let place = |it: &'static Service| more.iter().find(|one| one.key == it.key).copied().unwrap_or(it);
+    let place = |it: &'static Service| {
+        #[cfg(test)]
+        LOOKS.set(LOOKS.get() + 1);
+        more.iter().find(|one| one.key == it.key).copied().unwrap_or(it)
+    };
     let ours: Vec<_> = ALL.iter().map(place).collect();
     let others: Vec<_> = more.iter().copied().filter(|it| ALL.iter().all(|one| one.key != it.key)).collect();
     ours.into_iter().chain(others)
@@ -458,6 +468,17 @@ mod tests {
         assert_eq!(name("linear ticket PAY-12"), Some("Linear"));
         assert_eq!(name("Hugging Face models"), Some("Hugging Face"));
         assert_eq!((name("nonlinear fit"), name("a ticket")), (None, None));
+    }
+
+    /// The window asks for it in each of its turns, so twice for a letter that one types.
+    #[test]
+    fn what_fills_the_inbox_looks_at_few_services_and_sorts_all_connections_once() {
+        let desk = Desk::open([], 1_000, [7; 16]);
+        let from = (LOOKS.get(), crate::servers::SORTS.get());
+        assert_eq!(desk.fills().count(), FILLS.len());
+        let (looked, sorted) = (LOOKS.get() - from.0, crate::servers::SORTS.get() - from.1);
+        assert!(looked < 2 * ALL.len(), "{looked} were looked at for {} of {}", FILLS.len(), ALL.len());
+        assert_eq!(sorted, 1);
     }
 
     /// Without words only what can really be connected is offered, and who cannot says why.
