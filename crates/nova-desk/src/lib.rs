@@ -2986,6 +2986,13 @@ impl Desk {
         self.project_chosen(thing).or_else(usual)
     }
 
+    /// Where it works, or a new one will when nobody chooses, as `space_for` has it. Nothing: in no project, which is made with
+    /// the first message.
+    pub fn goes_into(&self, thing: ThingId) -> Option<Project<'_>> {
+        let usual = || self.project(self.usual_space(self.host_for(thing))?);
+        self.project_of(thing).and_then(|it| self.project(it)).or_else(usual)
+    }
+
     /// The same without the project of where the person came from, which nobody chose for this one.
     pub(crate) fn project_chosen(&self, thing: ThingId) -> Option<WorkspaceId> {
         // Nothing can be started in a room of somebody else.
