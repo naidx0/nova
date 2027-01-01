@@ -9,6 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(windows)]
+use stencil_ui::gfx::gpu::d3d11::known;
 use stencil_ui::gfx::{self, Gpu, GpuOptions, gpu::cache};
 
 /// From now on what is compiled stays in a folder of this version in `root`. Of the others only the last one stays: a
@@ -28,6 +30,8 @@ pub fn keep(root: &Path, version: &str) {
         let _ = if path.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
     }
     gfx::set_shader_cache(root.join(version));
+    #[cfg(windows)]
+    known::know(KNOWN);
 }
 
 /// Puts the finished ones that this program brings along into the folder of its version, by the names they have on this
@@ -44,8 +48,9 @@ pub fn give(dir: &Path) -> bool {
     }
     let mut whole = true;
     for bytes in BROUGHT {
-        let Some(all) = crate::brought::unpacked(bytes) else { return false };
-        for it in all {
+        // One after the other: this runs in the window too, and its heap never gives back what it once had.
+        for it in crate::brought::ones(bytes) {
+            let Some(it) = it else { return false };
             let key = key(&it, &compiler);
             key.store(dir, &it.code);
             // The kit tells nobody when it could not be written, and compiles it at every start: up to 15 s for one.
@@ -59,10 +64,16 @@ pub fn give(dir: &Path) -> bool {
 #[cfg(windows)]
 const BROUGHT: [&[u8]; 2] = [include_bytes!("shaders.bin"), include_bytes!("shaders-small.bin")];
 
+/// Which of them belong to which shader of the kit. Without it the kit translates every shader at every start, only to learn
+/// that: 4 MB, for as long as the window is open.
+#[cfg(windows)]
+const KNOWN: &[u8] = include_bytes!("shaders-known.bin");
+
 /// The name of a finished one on this computer.
 #[cfg(windows)]
 fn key(it: &crate::brought::One, compiler: &str) -> cache::Key {
-    cache::Key::new("dxbc", &(&*it.source, &*it.entry, &*it.profile, it.flags, compiler))
+    let source = cache::digest(&(&*it.source, &*it.entry));
+    cache::Key::new("dxbc", &(source, &*it.profile, it.flags, compiler))
 }
 
 /// What tells this compiler from another, word for word as the kit has it (`identity` in its `fxc.rs`): a test says when that
@@ -201,8 +212,10 @@ mod tests {
         // The folder of the kit can be named once in a program, so this one is a program of its own.
         const DIR: &str = "NOVA_TEST_BROUGHT";
         if let Some(dir) = std::env::var_os(DIR) {
-            super::gfx::set_shader_cache(dir.into());
+            super::gfx::set_shader_cache(dir.clone().into());
             super::make(super::GpuOptions::default(), true).unwrap();
+            // Nobody told it what is known, so it translated them all.
+            std::fs::write(Path::new(&dir).join("translated"), super::known::translated()).unwrap();
             return;
         }
         let dir = tempfile::tempdir().unwrap();
@@ -226,6 +239,33 @@ mod tests {
         let after = names(dir.path());
         assert_eq!(after.difference(&given).count(), 0, "the kit compiled another one: they are to be written anew");
         assert!(after.len() > given.len() - 3, "the kit does not look here");
+        let translated = std::fs::read(dir.path().join("translated")).unwrap();
+        let (translated, known) = (translated.as_chunks().0, super::KNOWN.as_chunks::<{ super::known::ROW }>().0);
+        assert!(!translated.is_empty());
+        let others = translated.iter().filter(|it| !known.contains(it)).count();
+        assert_eq!(others, 0, "of {} it translates in another way: they are to be written anew", translated.len());
+    }
+
+    /// As at a start of the window, which finds them there.
+    #[cfg(windows)]
+    #[test]
+    fn a_start_on_windows_translates_nothing_that_was_brought() {
+        const ROOT: &str = "NOVA_TEST_KNOWN";
+        if let Some(root) = std::env::var_os(ROOT) {
+            keep(root.as_ref(), "1.0");
+            super::make(super::GpuOptions::default(), true).unwrap();
+            let translated = super::known::translated().len() / super::known::ROW;
+            assert_eq!(translated, 0, "so many were translated");
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        assert!(super::give(&root.path().join("1.0")));
+        let me = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "shaders::tests::a_start_on_windows_translates_nothing_that_was_brought"])
+            .env(ROOT, root.path())
+            .output()
+            .unwrap();
+        assert!(me.status.success(), "{}", String::from_utf8_lossy(&me.stdout));
     }
 
     /// Not finished, the program of a ribbon takes the compiler of Windows more than ten seconds, and the window waits for it.
@@ -262,8 +302,8 @@ mod tests {
         assert!(its.iter().any(|it| it.is_file()), "nobody asked for it, so this test sees nothing");
     }
 
-    /// Not a test: `Look: windows:window:test(the_finished_shaders_written_anew)` keeps `shaders.bin`, `shaders-small.bin` and
-    /// `shaders.from` with the run, for who has no Windows.
+    /// Not a test: `Look: windows:window:test(the_finished_shaders_written_anew)` keeps `shaders.bin`, `shaders-small.bin`,
+    /// `shaders-known.bin` and `shaders.from` with the run, for who has no Windows.
     #[cfg(windows)]
     #[test]
     #[ignore = "it writes them, by hand"]
@@ -303,7 +343,7 @@ mod tests {
                 .fold(0xcbf2_9ce4_8422_2325_u64, |all, b| (all ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
             format!("{sum:016x}\n{compiler}")
         };
-        let bytes = super::BROUGHT.concat();
+        let bytes = [&super::BROUGHT.concat()[..], super::KNOWN].concat();
         let current = marker(&bytes);
         assert_eq!(fs::read_to_string(&mark).unwrap(), current);
         fs::remove_file(&name).unwrap();

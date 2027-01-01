@@ -209,7 +209,9 @@ fn scenes(ground: Rgba8) -> Vec<(&'static str, Scene)> {
 					layer.filters = vec![Filter::Blur(1.5)];
 				}
 				scene.push_layer(layer);
-				scene.fill(at, Radii::all(5.0), &gradients(at)[n % 3]);
+				// Within shapes that flow together only one colour is drawn with a small one: Nova has no other there.
+				let paint = if n == 2 { Paint::Solid(color(0x8b5cf6, 0.9)) } else { gradients(at)[n % 3].clone() };
+				scene.fill(at, Radii::all(5.0), &paint);
 				scene.fill(at.outset(-14.0), Radii::all(8.0), &Paint::Solid(color(0xf43f5e, 0.8)));
 				scene.pop_layer();
 			}

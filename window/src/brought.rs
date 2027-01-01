@@ -5,7 +5,8 @@
 //! folder. But whoever knows the sources can give each result its name here, and that is what `shaders.bin` holds: every
 //! source with what came of it. It is written by `examples/shaders.rs`. What a card asks for and is not in it is compiled as
 //! before. The small ones that Windows draws with when there is no card lie by themselves, in `shaders-small.bin`: the driver of a
-//! card keeps what it made of the others, and `card.rs` goes by their sum.
+//! card keeps what it made of the others, and `card.rs` goes by their sum. `shaders-known.bin` says which of them belong to which
+//! shader of the kit, so that no start has to translate those to find out.
 
 use std::io::{Read, Write};
 
@@ -41,23 +42,60 @@ pub fn packed(mut all: Vec<One>) -> Vec<u8> {
 
 /// The other way. `None`: this is no such file.
 pub fn unpacked(bytes: &[u8]) -> Option<Vec<One>> {
-    // The shipped bundle expands about fivefold. This is only a hint: larger results still grow.
-    let mut all = Vec::with_capacity(bytes.len().min(1 << 20) * 5);
-    DeflateDecoder::new(bytes).read_to_end(&mut all).ok()?;
-    let mut left = &all[..];
-    let mut piece = || {
-        let long = u32::from_le_bytes(*left.split_off(..4)?.first_chunk()?);
-        left.split_off(..long as usize)
-    };
-    let mut ones = vec![];
-    while let Some(source) = piece() {
-        let mut text = || String::from_utf8(piece()?.to_vec()).ok();
-        let (entry, profile) = (text()?, text()?);
-        let flags = u32::from_le_bytes(*piece()?.first_chunk()?);
-        let source = String::from_utf8(source.to_vec()).ok()?;
-        ones.push(One { source, entry, profile, flags, code: piece()?.to_vec() });
+    ones(bytes).collect()
+}
+
+/// The same, one after the other: all at once they take ten times the room of the file. What is no such file ends with `None`.
+pub fn ones(bytes: &[u8]) -> Ones<'_> {
+    Ones(Some(DeflateDecoder::new(bytes)))
+}
+
+pub struct Ones<'a>(Option<DeflateDecoder<&'a [u8]>>);
+
+impl Ones<'_> {
+    /// How much of the file is still to be read.
+    #[cfg(test)]
+    fn left(&self) -> usize {
+        self.0.as_ref().map_or(0, |it| it.get_ref().len())
     }
-    Some(ones)
+}
+
+impl Iterator for Ones<'_> {
+    type Item = Option<One>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let from = self.0.as_mut()?;
+        let mut long = [0; 4];
+        let one = match from.read(&mut long[..1]) {
+            Ok(0) => None,
+            Ok(_) => Some(from.read_exact(&mut long[1..]).ok().and_then(|()| one(from, long))),
+            Err(_) => Some(None),
+        };
+        if !matches!(one, Some(Some(_))) {
+            self.0 = None;
+        }
+        one
+    }
+}
+
+/// Its source is so `long`.
+fn one(from: &mut impl Read, long: [u8; 4]) -> Option<One> {
+    let source = String::from_utf8(piece(from, long)?).ok()?;
+    let mut next = || {
+        let mut long = [0; 4];
+        from.read_exact(&mut long).ok()?;
+        piece(from, long)
+    };
+    let (entry, profile) = (String::from_utf8(next()?).ok()?, String::from_utf8(next()?).ok()?);
+    let flags = u32::from_le_bytes(*next()?.first_chunk()?);
+    Some(One { source, entry, profile, flags, code: next()? })
+}
+
+fn piece(from: &mut impl Read, long: [u8; 4]) -> Option<Vec<u8>> {
+    let long = u32::from_le_bytes(long) as usize;
+    // Nobody takes the word of a broken file for how much room it needs.
+    let mut all = Vec::with_capacity(long.min(1 << 20));
+    (from.take(long as u64).read_to_end(&mut all).ok()? == long).then_some(all)
 }
 
 /// Which kit these come from, what of it takes part, and the sum of the ribbon's own: another one can ask for others.
@@ -147,7 +185,7 @@ impl One {
 /// These run on every system, because the kit changes on every system.
 #[cfg(test)]
 mod tests {
-    use super::{One, unpacked};
+    use super::{One, ones, unpacked};
 
     const FILES: [&[u8]; 2] = [include_bytes!("shaders.bin"), include_bytes!("shaders-small.bin")];
 
@@ -190,6 +228,31 @@ mod tests {
                 assert!(new == old, "different shader at {index}: {}", old.entry);
             }
         }
+    }
+
+    /// All at once they took ten times the room of the file, and the heap of Windows keeps what a start needed for a moment:
+    /// 5 MB, for as long as that window was open.
+    #[test]
+    fn what_is_brought_is_unpacked_one_after_the_other() {
+        for bytes in FILES {
+            let mut ones = ones(bytes);
+            assert!(ones.next().flatten().is_some());
+            let left = ones.left() as f64 / bytes.len() as f64;
+            assert!(left > 0.8, "{:.0} % of the file was read for the first of them", 100.0 * (1.0 - left));
+        }
+    }
+
+    /// Each shader that the kit knows leads to two of these, and nothing was brought to which none leads.
+    #[test]
+    fn what_is_known_leads_to_all_that_was_brought() {
+        use std::collections::BTreeSet;
+        let name = |it: One| stencil_ui::gfx::gpu::cache::digest(&(it.source, it.entry)).map(u64::to_le_bytes).concat();
+        let brought: BTreeSet<_> = all().into_iter().chain(small()).map(name).collect();
+        let (known, rest) = include_bytes!("shaders-known.bin").as_chunks::<66>();
+        assert!(!known.is_empty() && rest.is_empty());
+        let leads: BTreeSet<_> = known.iter().flat_map(|it| [it[32..48].to_vec(), it[48..64].to_vec()]).collect();
+        assert_eq!(leads.difference(&brought).count(), 0, "nobody brings what these lead to");
+        assert_eq!(brought.difference(&leads).count(), 0, "so many would be found by translating alone");
     }
 
     /// Who has a card waits half a second when `shaders.bin` changes, for its driver sees them all once more.
