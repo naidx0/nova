@@ -1067,7 +1067,7 @@ impl Tree {
 }
 
 #[cfg(all(test, windows))]
-mod store;
+mod store_tests;
 
 #[cfg(test)]
 mod tests {

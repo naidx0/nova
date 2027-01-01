@@ -24,7 +24,7 @@ fn plays_an_agent_or_its_command() {
     println!();
     let command = |role: &str| {
         let mut it = std::process::Command::new(env::current_exe().unwrap());
-        it.args(["--exact", "process::store::plays_an_agent_or_its_command", "--nocapture"]).env(ROLE, role);
+        it.args(["--exact", "process::store_tests::plays_an_agent_or_its_command", "--nocapture"]).env(ROLE, role);
         it.stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW).spawn().unwrap()
     };
     match role.as_str() {
@@ -46,9 +46,12 @@ fn plays_an_agent_or_its_command() {
             println!("{}", std::process::id());
             std::thread::sleep(Duration::from_secs(120));
         }
-        // For the person to look at, as `start` in a shell does it: the Terminal of the Store with a shell in it.
+        // For the person to look at, as `start` in a shell does it: the Terminal of the Store with a shell in it. Windows itself
+        // starts that one, and only the shell in it has our word.
         "terminal" => println!("{}", shows(terminal().unwrap(), &["cmd", "/k", "title of the person"])),
-        // The same with an ordinary program.
+        // One with a window, by a command that is gone at once.
+        "window" => println!("{}", shows("charmap".into(), &[])),
+        // The same with an ordinary program, by one that stays.
         "ordinary" => {
             println!("{}", shows("charmap".into(), &[]));
             std::thread::sleep(Duration::from_secs(120));
@@ -97,7 +100,7 @@ fn other() -> std::process::Child {
 /// of the pipe too.
 fn said(role: &str, session: Option<uuid::Uuid>, many: usize) -> Vec<u32> {
     let mut it = std::process::Command::new(env::current_exe().unwrap());
-    it.args(["--exact", "process::store::plays_an_agent_or_its_command", "--nocapture"]).env(ROLE, role);
+    it.args(["--exact", "process::store_tests::plays_an_agent_or_its_command", "--nocapture"]).env(ROLE, role);
     it.env_remove(runs::SESSION).envs(session.map(|it| (runs::SESSION, it.to_string())));
     let mut it = it.creation_flags(CREATE_NO_WINDOW).stdout(Stdio::piped()).spawn().unwrap();
     let lines = std::io::BufRead::lines(std::io::BufReader::new(it.stdout.take().unwrap()));
@@ -132,7 +135,7 @@ async fn agent(session: uuid::Uuid) -> Process {
 
 async fn plays(env: &[(&str, String)]) -> Process {
     let program = Program { path: env::current_exe().unwrap(), ..Program::default() };
-    let args = ["--exact", "process::store::plays_an_agent_or_its_command", "--nocapture"].map(str::to_owned);
+    let args = ["--exact", "process::store_tests::plays_an_agent_or_its_command", "--nocapture"].map(str::to_owned);
     let env: Vec<_> = env.iter().map(|it| (it.0.to_owned(), it.1.clone())).collect();
     let mut it = Process::start(&program, &args, &env::temp_dir(), &env).unwrap();
     assert_eq!(it.lines.recv().await.unwrap(), "ready");
@@ -220,28 +223,34 @@ async fn a_window_of_the_store_that_an_agent_opened_is_the_persons() {
         assert!(it.stop_commands(&keep).await);
         let windows = shown(session);
         let procs = runs::procs();
-        let shell = |it: &&runs::Proc| windows.contains(&it.parent) && runs::line(it.id).concat().contains("title of");
+        let shell = |it: &&runs::Proc| windows.contains(&it.id) && runs::line(it.id).concat().contains("title of");
         if let Some(shell) = procs.iter().find(shell) {
-            break [shell.parent, shell.id];
+            break [shell.parent, shell.id, said("window", Some(session), 1)[0]];
         }
-        assert!(Instant::now() < end, "it never showed: {}", terminals());
+        if Instant::now() > end {
+            let said = terminals();
+            shown(session).iter().for_each(|id| _ = ends.with(*id));
+            panic!("it never showed: {said}");
+        }
         tokio::time::sleep(Duration::from_millis(50)).await;
     };
     under.iter().for_each(|id| _ = ends.with(*id));
+    // That one is in no job of ours and nobody stands over it, as with any of the Store that `start` has opened.
+    until("its window is not there", || shown(session).contains(&under[2])).await;
     let helper = starts(&mut it, "goes", &mut ends).await;
     let named: Vec<_> = it.commands(&keep).unwrap();
     assert!(has(&named, helper) && !under.iter().any(|id| has(&named, *id)), "{named:?}");
     assert!(it.stop_commands(&keep).await);
     until("what has no window lives on", || !lives(helper)).await;
-    assert_eq!(under.map(lives), [true; 2], "a Stop ended it");
+    assert_eq!(under.map(lives), [true; 3], "a Stop ended it");
     drop(it);
     tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(under.map(lives), [true; 2], "the end of the agent ended it");
+    assert_eq!(under.map(lives), [true; 3], "the end of the agent ended it");
     let left = ends.with(said("goes", Some(session), 1)[0]);
     let all: Vec<_> = runs::all().into_iter().filter(|it| it.session == session).collect();
     assert!(has(&all, left) && !under.iter().any(|id| has(&all, *id)), "{all:?}");
     assert!(all.iter().all(runs::stop));
-    assert_eq!((under.map(lives), lives(left)), ([true; 2], false), "the next engine ended it");
+    assert_eq!((under.map(lives), lives(left)), ([true; 3], false), "the next engine ended it");
 }
 
 /// Nobody looked meanwhile.

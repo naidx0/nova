@@ -307,6 +307,19 @@ async fn what_let_go_of_its_agent_lives_on_and_is_found_again() {
     }
 }
 
+/// Also when a test failed nothing of it stays: the machine waits for it.
+#[cfg(windows)]
+struct Ends(Vec<u32>);
+
+#[cfg(windows)]
+impl Drop for Ends {
+    fn drop(&mut self) {
+        for id in &self.0 {
+            _ = Command::new("taskkill").args(["/F", "/PID", &id.to_string()]).output();
+        }
+    }
+}
+
 /// Windows puts a program of its Store into a job of its own, so that one does not end with the engine. An engine that leaves
 /// ends it, and after one that was killed the next one does before anything goes on. Nothing of anybody else ends with it.
 #[cfg(windows)]
@@ -316,7 +329,7 @@ async fn what_an_agent_ran_from_the_store_of_windows_ends_with_the_engine_or_whe
     let mut w = Window::open(&work.folder());
     let file = program(work.home.path(), "claude").display().to_string();
     w.ok(Act::Program { agent: "claude".into(), file: Some(file.clone()) }).await;
-    let thing = w.thread_with(pick_of("claude")).await;
+    let talks = [w.thread_with(pick_of("claude")).await, w.thread_with(pick_of("claude")).await];
     // One of an engine beside this one, and one that nobody marked.
     let another = |mark: Option<uuid::Uuid>| {
         let mut it = Command::new(&file);
@@ -330,15 +343,16 @@ async fn what_an_agent_ran_from_the_store_of_windows_ends_with_the_engine_or_whe
         id.trim().parse::<u32>().unwrap()
     };
     // What the agent opened for the person in a window. That of the Store itself stands in the tests of `nova-agents`.
-    let window = Command::new("charmap").env(runs::SESSION, thing.to_string()).spawn().unwrap().id();
+    let window = Command::new("charmap").env(runs::SESSION, talks[1].to_string()).spawn().unwrap().id();
     let others = [another(Some(uuid::Uuid::now_v7())), another(None), window];
     let lives = |id: u32| runs::born(id).is_some();
-    let (mut all, mut wrong) = (others.to_vec(), vec![]);
-    for (at, leaves) in [true, false].into_iter().enumerate() {
+    let (mut all, mut wrong) = (Ends(others.to_vec()), vec![]);
+    for (thing, leaves) in talks.into_iter().zip([true, false]) {
         w.say(thing, "runs one of the store").await;
-        w.until("it runs one", |w| w.ends(thing).len() == at + 1).await;
-        let id: u32 = w.words(thing)[at].trim().parse().unwrap();
-        all.push(id);
+        w.until("it runs one", |w| w.ends(thing).len() == 1).await;
+        let said = w.words(thing).concat();
+        let id: u32 = said.trim().parse().unwrap_or_else(|_| panic!("{said:?}, {:?}", w.ends(thing)));
+        all.0.push(id);
         let began = lives(id);
         if leaves {
             // At rest it goes at once for another version, and any other program will do for that.
@@ -361,9 +375,6 @@ async fn what_an_agent_ran_from_the_store_of_windows_ends_with_the_engine_or_whe
         if (began, between, after) != (true, !leaves, [false, true, true, true]) {
             wrong.push((leaves, began, between, after));
         }
-    }
-    for id in all {
-        _ = Command::new("taskkill").args(["/F", "/PID", &id.to_string()]).output();
     }
     assert!(wrong.is_empty(), "{wrong:?}");
 }
