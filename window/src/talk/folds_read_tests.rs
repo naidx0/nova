@@ -6,6 +6,7 @@ use stencil_ui::{NodeId, PointerButton};
 
 use super::film_tests::said;
 use super::rows::line_of;
+use super::stands_tests::{dump, goes_on};
 use super::stream_tests::{Told, call, ran, read, runs, words};
 use super::tests::thing;
 
@@ -130,13 +131,19 @@ fn storm(seed: u64, how: &(&str, f32, f32, bool, usize), worst: &mut Worst) {
     let mut run: Vec<(ItemId, u64, Tool)> = vec![];
     // An open question lies over the end, and how far that is from the box says nothing then.
     let mut asked = false;
+    // The line that was opened while one read the end: the talk goes on with both, as in the storm of `stands_tests`.
+    let mut opened: Option<NodeId> = None;
     for step in 0..50 {
         let what = any(17);
         let when = format!("storm {seed}, step {step}, did {what}");
         t.s.over_nothing();
+        dump(&mut t, &when, &format!("before, {opened:?} open"));
         match what {
             0..=11 => {
                 let (above, stood) = (!follows(&t), sees(&mut t).first().copied());
+                let led = super::by_page::follows(&t.s.window.ui, t.s.one(".talk-scroll"));
+                let along = opened.filter(|_| led && !asked);
+                let mut went = 0.0_f32;
                 match what {
                     0 | 1 => _ = hears(&mut t, Body::Call(read(&format!("src/part-{step}.ts")))),
                     2 => {
@@ -206,10 +213,22 @@ fn storm(seed: u64, how: &(&str, f32, f32, bool, usize), worst: &mut Worst) {
                     if let Some((node, was, _)) = stood.filter(|it| above && !asked && t.s.window.ui.is_attached(it.0))
                     {
                         let by = (t.s.rect(node)[1] - was).abs();
-                        saw(worst, 1, by, &format!("{when}, picture {picture}"));
+                        went = went.max(by);
+                        if along.is_none() {
+                            saw(worst, 1, by, &format!("{when}, picture {picture}"));
+                        }
                     }
                 }
-                if !above {
+                if let Some(line) = along {
+                    t.s.run(2_500.0);
+                    let went = stood
+                        .filter(|it| t.s.window.ui.is_attached(it.0))
+                        .map_or(went, |it| went.max((t.s.rect(it.0)[1] - it.1).abs()));
+                    dump(&mut t, &when, "after");
+                    let (goes, by) = goes_on(&mut t, line, went);
+                    saw(worst, 0, by, &format!("{when}, with a line open, went {went}"));
+                    opened = opened.filter(|_| !goes);
+                } else if !above {
                     t.s.run(2_500.0);
                     let by = hides(&mut t);
                     // Who opened a line reads that, and is not led to the end.
@@ -236,7 +255,10 @@ fn storm(seed: u64, how: &(&str, f32, f32, bool, usize), worst: &mut Worst) {
                     .collect();
                 if !all.is_empty() {
                     let line = all[any(all.len() as u64) as usize];
+                    let open = |t: &Told| t.s.all(".talk-scroll [aria-expanded=true]").len();
+                    let was = open(&t);
                     presses(&mut t, line, worst, &when);
+                    opened = Some(line).filter(|_| open(&t) > was);
                 }
             }
             14 => {
@@ -244,12 +266,16 @@ fn storm(seed: u64, how: &(&str, f32, f32, bool, usize), worst: &mut Worst) {
                 t.s.run(600.0);
             }
             15 => {
+                let scroll = t.s.one(".talk-scroll");
+                let end = t.s.window.ui.max_scroll(scroll).y - t.s.window.ui.node(scroll).scroll.y < 1.0;
+                opened = opened.filter(|_| end);
                 t.s.wheel(".talk-scroll", 100_000.0);
                 t.s.run(600.0);
             }
             _ => {
                 let end = follows(&t);
                 let id = thing(&t.s);
+                opened = None;
                 t.s.window.nova.act(|d| d.go(View::Control));
                 t.s.run(300.0);
                 t.s.window.nova.act(|d| d.go(View::Thing(id)));
@@ -322,13 +348,17 @@ fn folded(t: &Told) -> usize {
 }
 
 /// "Who reads further up keeps the row they read, to the pixel, also when something above it folds or opens" (130). Somebody opens
-/// a step and reads what it said, with the end of the talk far under the box. The agent begins with the next part.
+/// a step, turns the wheel a little and reads what it said, with the end of the talk far under the box. The agent begins with the
+/// next part.
 #[test]
 fn what_one_opened_and_reads_stays_when_the_next_part_begins() {
     let mut t = Told::new();
     works(&mut t, 620.0);
     let line = *t.s.all(".told-now .told-does").last().unwrap();
     opens(&mut t, line);
+    // Without it they would see what comes too, as long as it has room beside what they opened.
+    t.s.wheel(".talk-scroll", -80.0);
+    t.s.run(600.0);
     let ((row, was), under) = (row(&mut t, line), hides(&mut t));
     assert!(under > 200.0 && !follows(&t), "they read further up, the end is {under} under the box");
     hears(&mut t, words("Now I mend it."));

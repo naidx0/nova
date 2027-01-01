@@ -77,7 +77,7 @@ fn lines(t: &mut Told) -> Vec<NodeId> {
 }
 
 /// `DBG="storm 3, step 29, did 3"` says where each row is in the pictures of that step.
-fn dump(t: &mut Told, when: &str, what: &str) {
+pub(super) fn dump(t: &mut Told, when: &str, what: &str) {
     if !std::env::var("DBG").is_ok_and(|it| it == when) {
         return;
     }
