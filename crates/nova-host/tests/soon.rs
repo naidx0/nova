@@ -715,7 +715,9 @@ async fn a_new_answer_starts_nobody_who_is_not_the_one_that_gave_it() {
 #[tokio::test]
 async fn where_none_could_come_back_none_goes_soon() {
     let limits = || Limits { unseen: Duration::from_secs(4), fresh: Duration::from_millis(300), ..limits() };
-    for (why, limits) in [("no room", Limits { spare: || false, ..limits() }), ("short", Limits { short: |_| true, ..limits() })] {
+    for (why, limits) in
+        [("no room", Limits { spare: || false, ..limits() }), ("short", Limits { short: |_| true, ..limits() })]
+    {
         let folder = tempfile::tempdir().unwrap();
         let (a, mut programs) = Puppet::new("a", NONE);
         let _host = Here::with(folder.path(), &[&a], limits);
