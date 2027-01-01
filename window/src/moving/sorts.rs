@@ -152,7 +152,8 @@ impl Sorts {
         let mut lies = at - corner(r) + down - inside;
         let (first, last) = (all[0].2, all[all.len() - 1].2);
         if self.folds.is_some() {
-            lies = Vec2::new(all[held].2.x, lies.y.clamp(first.y, last.y));
+            // Under the hand also where no other one is, as far as one sees.
+            lies = Vec2::new(all[held].2.x, lies.y.clamp(down.y, down.y + (r.h - last.h).max(0.0)));
         }
         let its = middle(all[held].2) + lies - corner(all[held].2);
         let far = |it: &(NodeId, String, Rect)| (middle(it.2) - its).length();
