@@ -447,6 +447,9 @@ struct Host {
     /// Memory was short at the last look, see `feels`.
     short: AtomicBool,
     left: Notify,
+    /// The programs of an engine that was killed have ended, see `those_before_are_gone`.
+    #[cfg(unix)]
+    gone: tokio::sync::OnceCell<()>,
     /// The person stopped it, and nothing comes in its place.
     stops: AtomicBool,
     control: decisions::Control,
@@ -753,6 +756,8 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         ready: watch::Sender::default(),
         short: AtomicBool::new(false),
         left: Notify::new(),
+        #[cfg(unix)]
+        gone: Default::default(),
         stops: AtomicBool::new(false),
         control: decisions::Control::default(),
         inbox: brain::Inbox::open(&folder),
@@ -773,14 +778,17 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         errands: AtomicBool::new(true),
         _lock: lock,
     });
+    let mut running = JoinSet::new();
+    {
+        let host = host.clone();
+        running.spawn(async move { host.those_before_are_gone().await });
+    }
     host.clean_plugins();
     host.settle_skills();
     host.write(Keep::Soon, counts::begins).map_err(|e| e.to_string())?;
     host.programs();
     host.core().read_devices();
     host.core().read_plans();
-    #[cfg(unix)]
-    host.those_before_are_gone().await;
     // Before anyone looks: what was cut off says so, and what waits goes on.
     host.pick_up(there::before(&host.folder)).map_err(|e| e.to_string())?;
     there::says(&host.folder);
@@ -788,7 +796,6 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     servers::cut(&host);
     awake::tells(&host);
 
-    let mut running = JoinSet::new();
     running.spawn(loops::keeps(host.clone(), "saved words", save_words));
     running.spawn(loops::keeps(host.clone(), "steps", tell_steps));
     running.spawn(loops::keeps(host.clone(), "cleaning up", clear_away));
@@ -2402,20 +2409,29 @@ impl Host {
         let _ = self.tasks.send(Box::pin(task));
     }
 
-    /// Until the programs of an engine that was killed have ended. Else a talk that goes on would run twice for a moment.
+    /// Until the programs of an engine that was killed have ended. Each session waits for it before it has one of its own, else a
+    /// talk would run twice for a moment. Nobody else has to.
     #[cfg(unix)]
     async fn those_before_are_gone(self: &Arc<Self>) {
-        let until = Instant::now() + self.limits.before;
-        loop {
-            // Another engine on this computer has sessions of its own.
-            let left = tokio::task::spawn_blocking(nova_agents::runs::left).await.unwrap_or_default();
-            let ours = |w: &mut Write| left.iter().try_fold(false, |is, it| Ok(is || w.thing(ThingId(*it))?.is_some()));
-            if !self.write(Keep::Soon, ours).unwrap_or(false) || Instant::now() > until {
-                return;
+        let look = async || {
+            let until = Instant::now() + self.limits.before;
+            loop {
+                // Another engine on this computer has sessions of its own.
+                let left = tokio::task::spawn_blocking(nova_agents::runs::left).await.unwrap_or_default();
+                let ours =
+                    |w: &mut Write| left.iter().try_fold(false, |is, it| Ok(is || w.thing(ThingId(*it))?.is_some()));
+                if !self.write(Keep::Soon, ours).unwrap_or(false) || Instant::now() > until {
+                    return;
+                }
+                sleep(Duration::from_millis(10)).await;
             }
-            sleep(Duration::from_millis(10)).await;
-        }
+        };
+        self.gone.get_or_init(look).await;
     }
+
+    /// Its job ended them with it.
+    #[cfg(windows)]
+    async fn those_before_are_gone(self: &Arc<Self>) {}
 
     fn pick_up(self: &Arc<Self>, end: there::End) -> nova_store::Result<()> {
         let mut core = self.core();
@@ -2508,6 +2524,7 @@ impl Host {
     /// One session at work. When that breaks its program is gone with it. The session says so, or begins again once with a
     /// message that nobody has had, and it holds no place and no engine any more.
     async fn runs_worker(self: Arc<Self>, thing: ThingId, worker: Worker) {
+        self.those_before_are_gone().await;
         if loops::whole(worker.work()).await.is_none() {
             // On a full disk, for example.
             while self.goes_on_after(thing).is_err() {
