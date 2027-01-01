@@ -244,7 +244,8 @@ fn high(nova: &Nova, id: ThingId) -> (Option<u32>, f32) {
 /// The pointer or the keys came into the list or left it: until then no row changes its place or its height.
 fn holds(nova: &mut Nova, held: bool) {
     let mine = nova.see::<Mine>();
-    if held && mine.highs.is_empty() && nova.desk.lines() == Lines::Two {
+    // Tiles are all as high as each other, and the list can become whole under the pointer.
+    if held && mine.highs.is_empty() && nova.desk.lines() == Lines::Two && !slim(nova) {
         let all = nova.desk.left().iter();
         let all = all.filter_map(|it| if let Line::One(id) | Line::In(id) = it { Some(*id) } else { None });
         let stood = |id| high(nova, id).0.or_else(|| mine.asks.get(&id).copied()).unwrap_or(TWO);
