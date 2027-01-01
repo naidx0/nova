@@ -708,9 +708,9 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
     // What is to be done, or the question itself: no line under it explains the buttons.
     let name = match &it.step {
         Step::No | Step::Came(..) => String::new(),
-        Step::Join { .. } => "I have words or a link".into(),
+        Step::Join { .. } => "I have a code".into(),
         Step::Offer { phone: Some(_), .. } => "Scan this with your phone".into(),
-        _ => "On the other computer: Connections, Add a computer, I have words or a link".into(),
+        _ => "On the other computer: Connections, Add a computer, I have a code".into(),
     };
     ui!(retain doc, at =>
         <div>

@@ -624,7 +624,7 @@ fn a_device_is_added_without_a_line_that_explains() {
     connected(&mut s);
     step(&mut s.window.nova, Step::Sample);
     s.run(200.0);
-    let head = "On the other computer: Connections, Add a computer, I have words or a link";
+    let head = "On the other computer: Connections, Add a computer, I have a code";
     assert_eq!((s.says(".connect-whose").as_str(), s.all(".connect-words").len()), (head, 0));
 }
 

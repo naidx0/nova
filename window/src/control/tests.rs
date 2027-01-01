@@ -5654,7 +5654,7 @@ fn connections_checks_stay_in_reach_and_offers_are_named() {
     // Who was given a link finds that under what is shown.
     // Here no engine makes one, and that it says so stands in its place.
     let [link, shows] = ["#join", ".device-trouble"].map(|it| s.rect(s.one(it)));
-    assert_eq!(s.says("#join"), "I have words or a link");
+    assert_eq!(s.says("#join"), "I have a code");
     assert!(link[1] >= shows[1] + shows[3] && link[1] < shows[1] + shows[3] + 40.0, "{link:?} right under {shows:?}");
 }
 

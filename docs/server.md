@@ -16,7 +16,7 @@ Then connect it:
 nova pair
 ```
 
-It shows a link and six digits. In Nova on your own computer open Connections, press "Add a computer", then "I have words or a link", and put both in. They work once, for ten minutes, and for three tries. After that, choose this computer when you start a session.
+It shows a link and six digits. In Nova on your own computer open Connections, press "Add a computer", then "I have a code", and put both in. They work once, for ten minutes, and for three tries. After that, choose this computer when you start a session.
 
 If the shell does not find `nova`, the line before said the whole way to it.
 

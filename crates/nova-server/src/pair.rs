@@ -28,7 +28,7 @@ pub fn pair(nova: &Nova) -> Said<ExitCode> {
     talk::run(async {
         let wrong = |e: std::io::Error| e.to_string();
         let (code, became) = control.invite_and_hear().await.map_err(wrong)?;
-        println!("In Nova on your own computer, open Connections, Add a computer, \"I have words or a link\".\n");
+        println!("In Nova on your own computer, open Connections, Add a computer, \"I have a code\".\n");
         println!("The link:        {}", code.link());
         println!("The six digits:  {}\n", code.digits());
         println!(
