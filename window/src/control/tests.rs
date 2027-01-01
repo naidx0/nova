@@ -5287,7 +5287,12 @@ fn what_stands_under_each_other_begins_on_one_edge() {
     for (name, all) in [
         ("appearance", ".set-head, .set .centre-head, .set .settings-line"),
         ("browser", ".set-head, .set .centre-head, .set .settings-line"),
-        ("computers", ".set-head, .set .centre-head, .set .settings-line"),
+        // What Nova may do on a Mac has a sign that hangs left of its words, and the words are on the edge of the others. The line to
+        // try the keys has none.
+        (
+            "computers",
+            ".set-head, .set .centre-head, .set .settings-line:not(.right-line), .set .right-line .right-name, .set #right-try",
+        ),
         ("connected", ".shop-yours .shop-head, .shop-yours .shop-line"),
         ("connected", ".shop-in > :is(h2, h3), .shop-one"),
         ("keys", ".set-head, .set .centre-head, .set .settings-line"),

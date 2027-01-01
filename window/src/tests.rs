@@ -433,6 +433,13 @@ impl Screen {
         }
     }
 
+    /// What was pressed in here goes out once the disk has it, and that is some pictures later on a Mac. For a second window that
+    /// nobody draws after that.
+    pub fn goes_out(&mut self) {
+        self.frame();
+        self.until("it is out", |s| s.window.nova.is_out());
+    }
+
     /// What the engine says comes in while next to no time goes by in here. So what moves for it begins with all of it, however
     /// busy the machine is.
     pub fn comes(&mut self, what: &str, so: impl Fn(&Self) -> bool) {
@@ -769,7 +776,10 @@ impl Screen {
         self.run(100.0);
         self.press_with(list, PointerButton::Primary);
         self.run(300.0);
-        if !self.all("#settings-more").is_empty() {
+        if let Some(more) = self.all("#settings-more").first().copied() {
+            // A page can be longer than a small window, as that of the computers is on a Mac. A press under it would close it.
+            self.window.ui.scroll_into_view(more, stencil_ui::ScrollBlock::Nearest);
+            self.run(100.0);
             self.press("#settings-more");
             self.run(500.0);
         }
@@ -2368,6 +2378,7 @@ fn a_window_that_goes_to_another_screen_and_back_has_the_same_dots() {
     let mut s = Screen::new();
     s.say("say The same words, **bold** and `code`");
     s.until("the end", |s| !s.all(".told").is_empty());
+    let parts = [".bubble", ".answer", ".tab.on"];
     let shows = |s: &mut Screen, scale: f32, larger| {
         s.window.nova.act(|d| d.show_size(larger));
         s.window.ui.set_viewport(1200.0, 800.0, scale);
@@ -2379,22 +2390,26 @@ fn a_window_that_goes_to_another_screen_and_back_has_the_same_dots() {
         s.run(1000.0);
         // The box has a caret and the list a time.
         let image = s.image();
-        [".bubble", ".answer", ".tab.on"]
-            .map(|what| {
-                let [x, y, w, h] = s.rect(s.one(what)).map(|it| (it * scale) as usize);
-                (y..y + h).flat_map(|y| image.pixels[y * image.width as usize + x..][..w].to_vec()).collect::<Vec<_>>()
-            })
-            .concat()
+        parts.map(|what| {
+            let [x, y, w, h] = s.rect(s.one(what)).map(|it| (it * scale) as usize);
+            (y..y + h).flat_map(|y| image.pixels[y * image.width as usize + x..][..w].to_vec()).collect::<Vec<_>>()
+        })
     };
     let all = [(1.0, 100), (2.0, 100), (1.25, 100), (1.5, 100), (1.0, 125), (1.0, 200)];
     let first = all.map(|(scale, larger)| shows(&mut s, scale, larger));
-    assert!(first.iter().all(|it| it.iter().any(|dot| *dot != it[0])), "there are letters");
+    assert!(first.iter().flatten().all(|it| it.iter().any(|dot| *dot != it[0])), "there are letters");
+    let same = |is: [Vec<_>; 3], n: usize, about: &str| {
+        for ((is, was), what) in is.iter().zip(&first[n]).zip(parts) {
+            let other = is.iter().zip(was).filter(|it| it.0 != it.1).count();
+            assert_eq!((is.len(), other), (was.len(), 0), "{what} {about}");
+        }
+    };
     for (n, (scale, larger)) in all.into_iter().enumerate().rev() {
-        assert!(shows(&mut s, scale, larger) == first[n], "at {scale}, {larger} percent");
+        same(shows(&mut s, scale, larger), n, &format!("at {scale}, {larger} percent"));
     }
     // As a renderer has it that never saw another scale.
     s.draws = None;
-    assert!(shows(&mut s, 2.0, 100) == first[1], "from a new renderer");
+    same(shows(&mut s, 2.0, 100), 1, "from a new renderer");
 }
 
 /// The letters a renderer keeps are numbered by the document they came from. Another document has other fonts under these
