@@ -56,8 +56,11 @@ use crate::{
 
 /// Internal render target format; drawables may use BGRA instead.
 /// Nova: a Mac shows BGRA surfaces and no others, and the root canvas of its
-/// windows draws into one of them ([`Compose::Surface`]).
-pub const TARGET_FORMAT: Format = if cfg!(target_os = "macos") {
+/// windows draws into one of them ([`Compose::Surface`]). On Windows a window
+/// is BGRA too, and what it shows is drawn partly into it and partly into
+/// parts of it: in two orders each program was translated twice there
+/// ([`gpu::AdapterInfo::is_warp`]).
+pub const TARGET_FORMAT: Format = if cfg!(any(target_os = "macos", windows)) {
 	Format::Bgra8
 } else {
 	Format::Rgba8
@@ -189,6 +192,7 @@ pub enum Pipe {
 	/// shapes.
 	CompactComp(BlendMode),
 	/// Borderless fill with a built-in or registered paint under rounded clips.
+	/// Nova: with a built-in one an edge without a pattern too.
 	PaintedFill(Option<PaintKind>),
 	/// Solid fill whose clips include shape sets but no retained paths.
 	ShapeFill,
@@ -196,6 +200,11 @@ pub enum Pipe {
 	SolidPath,
 	/// Painted retained path with only rounded clips.
 	PaintedPath,
+	/// Nova: solid retained path whose clips include retained paths but no
+	/// shape sets.
+	ClippedPath,
+	/// Nova: solid line with only rounded clips.
+	SolidStroke,
 	/// Normal-blend composite whose shape and clips are rounded rects (no
 	/// `ShapeSet` or retained path), reading its instance once per vertex.
 	CompPathless,
@@ -782,6 +791,8 @@ struct CustomPaint {
 	label:    &'static str,
 	wgsl:     Cow<'static, str>,
 	pipeline: OnceLock<gpu::Pipeline>,
+	/// Nova: [`PaintPipes::small`], where the card draws with such. It is there before `pipeline` is.
+	small:    OnceLock<gpu::Pipeline>,
 	/// Nova: no frame waits for it ([`crate::register_paint_beside`]), and whether somebody builds it already.
 	beside:   Option<std::sync::atomic::AtomicBool>,
 }
@@ -789,7 +800,7 @@ struct CustomPaint {
 #[cfg(windows)]
 impl CustomPaint {
 	fn new((label, wgsl, beside): (&'static str, Cow<'static, str>, bool)) -> Arc<Self> {
-		Arc::new(Self { label, wgsl, pipeline: OnceLock::new(), beside: beside.then(Default::default) })
+		Arc::new(Self { label, wgsl, pipeline: OnceLock::new(), small: OnceLock::new(), beside: beside.then(Default::default) })
 	}
 
 	fn ready(&self) -> Option<&gpu::Pipeline> {
@@ -798,10 +809,12 @@ impl CustomPaint {
 
 	fn pipeline(&self, device: &gpu::Device, main_layout: &gpu::Layout) -> &gpu::Pipeline {
 		self.pipeline.get_or_init(|| {
-			let module =
-				sampled_shader(device, self.label, &format!("{PRIM_SOURCE}{}", self.wgsl), 1, true);
-			let spec = Spec::paint(self.label, main_layout, &module, TARGET_FORMAT, 1);
-			device.effect_pipeline(&spec.desc())
+			let small = device.info().uses_compact_pipelines();
+			let built = PaintPipes::new(device, main_layout, self.label, &self.wgsl, TARGET_FORMAT, 1, small);
+			if let Some(small) = built.small {
+				let _ = self.small.set(small);
+			}
+			built.full
 		})
 	}
 }
@@ -2452,6 +2465,8 @@ struct CompactRaster {
 	shape:        gpu::Pipeline,
 	path:         gpu::Pipeline,
 	painted_path: gpu::Pipeline,
+	clipped_path: gpu::Pipeline,
+	stroke:       gpu::Pipeline,
 	paints:       Vec<Option<gpu::Pipeline>>,
 	composites:   [(BlendMode, gpu::Pipeline); 7],
 }
@@ -2473,8 +2488,15 @@ impl CompactRaster {
 		let mut painted_path = painted.desc();
 		painted_path.label = "stencil painted path";
 		painted_path.fragment = "fs_painted_path";
-		let [fill, shape, path, painted_path] =
-			device.pipelines([painted.desc(), shape, path, painted_path]);
+		let mut clipped_path = painted.desc();
+		clipped_path.label = "stencil clipped path";
+		clipped_path.fragment = "fs_solid_path";
+		clipped_path.constants = &[("SHAPE_CLIPS", 0.0)];
+		let mut stroke = painted.desc();
+		stroke.label = "stencil solid stroke";
+		stroke.fragment = "fs_solid_stroke";
+		let [fill, shape, path, painted_path, clipped_path, stroke] =
+			device.pipelines([painted.desc(), shape, path, painted_path, clipped_path, stroke]);
 		let descs = blends.map(|(mode, spec)| {
 			let mut desc = flat.desc();
 			desc.label = spec.label;
@@ -2488,7 +2510,16 @@ impl CompactRaster {
 		let mut built = device.pipelines(descs).into_iter();
 		let composites =
 			blends.map(|(mode, _)| (mode, built.next().expect("one pipeline per blend")));
-		Self { fill, shape, path, painted_path, composites, paints: Vec::new() }
+		Self {
+			fill,
+			shape,
+			path,
+			painted_path,
+			clipped_path,
+			stroke,
+			composites,
+			paints: Vec::new(),
+		}
 	}
 
 	fn composite(&self, mode: BlendMode) -> &gpu::Pipeline {
@@ -2524,7 +2555,18 @@ impl Raster {
 			samples,
 			prim: target(&self.prim),
 			prim_pathless: target(&self.prim_pathless),
-			compact: None,
+			compact: self.compact.as_ref().map(|compact| {
+				Box::new(CompactRaster {
+					fill:         target(&compact.fill),
+					shape:        target(&compact.shape),
+					path:         target(&compact.path),
+					painted_path: target(&compact.painted_path),
+					clipped_path: target(&compact.clipped_path),
+					stroke:       target(&compact.stroke),
+					paints:       compact.paints.iter().map(|p| p.as_ref().map(target)).collect(),
+					composites:   compact.composites.each_ref().map(|(mode, p)| (*mode, target(p))),
+				})
+			}),
 			comp_pathless: target(&self.comp_pathless),
 			narrow: self.narrow.as_ref().map(|narrow| {
 				Box::new(NarrowRaster {
@@ -2825,7 +2867,7 @@ impl Raster {
 			Box::new(CompactRaster::new(
 				device,
 				&fill,
-				&simple("stencil painted fill", "vs_prim", "fs_painted_fill"),
+				&simple("stencil painted box", "vs_prim", "fs_painted_box"),
 				&comp_pathless,
 				[
 					(BlendMode::Normal, &comp_normal),
@@ -2968,6 +3010,16 @@ impl Raster {
 				*slot = Some(ready.d3d11_target(self.format, 1));
 			}
 		}
+		if let Some(compact) = &mut self.compact {
+			compact.paints.resize(shared.len().max(compact.paints.len()), None);
+			for (slot, paint) in compact.paints.iter_mut().zip(shared) {
+				if slot.is_none()
+					&& let Some(small) = paint.ready().and_then(|_| paint.small.get())
+				{
+					*slot = Some(small.d3d11_target(self.format, 1));
+				}
+			}
+		}
 	}
 
 	/// Builds each newly registered `paint_main` for general primitives
@@ -3073,6 +3125,8 @@ impl Raster {
 			Pipe::ShapeFill => &self.compact.as_ref().unwrap().shape,
 			Pipe::SolidPath => &self.compact.as_ref().unwrap().path,
 			Pipe::PaintedPath => &self.compact.as_ref().unwrap().painted_path,
+			Pipe::ClippedPath => &self.compact.as_ref().unwrap().clipped_path,
+			Pipe::SolidStroke => &self.compact.as_ref().unwrap().stroke,
 			Pipe::PaintedFill(None) => &self.compact.as_ref().unwrap().fill,
 			Pipe::PaintedFill(Some(kind)) => self.compact.as_ref().unwrap().paints[kind.slot()]
 				.as_ref()
@@ -3710,6 +3764,17 @@ impl Renderer {
 			None
 		};
 		self.gpu_timer.is_some()
+	}
+
+	/// Nova: draws all of it anew, with the whole programs on every card or as
+	/// this one wants it again. For a test that puts both side by side.
+	#[doc(hidden)]
+	pub fn draws_whole(&mut self, gpu: &Gpu, whole: bool) {
+		self.finish_shown();
+		gpu::WHOLE.store(whole, std::sync::atomic::Ordering::Relaxed);
+		self.root = Canvas::new(&gpu.device);
+		self.scratch.clear();
+		self.fragments = Fragments::default();
 	}
 
 	/// Every canvas: the root, the scratch canvases and the fragments'.
@@ -6069,6 +6134,68 @@ mod tests {
 		assert_eq!(built[0], built[1], "each window built its own");
 		// One that opens later has it from its first frame on.
 		assert_eq!(draw(&mut Renderer::new(&gpu), &scene), [255; 4]);
+	}
+
+	/// Nova: Windows without a card keeps for each program that it is given
+	/// eight times as much as the program, drawn with or not.
+	#[cfg(windows)]
+	#[test]
+	fn nova_without_a_card_a_program_is_made_with_its_first_draw() {
+		let gpu = crate::test_gpu::device().expect("GPU device");
+		if !gpu.device.info().is_warp() {
+			return;
+		}
+		gpu.warm();
+		gpu.warm_background();
+		let mut renderer = Renderer::new(&gpu);
+		let made = |renderer: &Renderer| {
+			let raster = renderer.sh.pipes.drawable(TARGET_FORMAT, 1);
+			[Pipe::Solid, Pipe::Fill, Pipe::Prim].map(|pipe| raster.pipeline(pipe).d3d11_made())
+		};
+		assert_eq!(made(&renderer), [false; 3], "nothing was drawn yet");
+		let mut scene = Scene::new(Rgba8::TRANSPARENT);
+		scene.fill(Rect::new(0.0, 0.0, 8.0, 8.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+		let pixels = renderer
+			.render_to_premul_rgba(&gpu, &scene, &mut NoGlyphs, [8, 8], 1.0, Rgba::TRANSPARENT)
+			.unwrap();
+		assert_eq!(pixels[4 * 8 + 4].0, [255; 4]);
+		assert_eq!(made(&renderer), [true, false, false]);
+	}
+
+	/// Nova: 2 MB of a window's programs are never drawn with there. They lie
+	/// on the disk, and one that is drawn with after all is there also when
+	/// somebody has emptied the folder.
+	#[cfg(windows)]
+	#[test]
+	fn nova_what_nobody_draws_with_lies_on_the_disk_alone() {
+		let dir = std::env::temp_dir().join(format!("nova-waits-{}", std::process::id()));
+		crate::set_shader_cache(dir.clone());
+		let gpu = crate::test_gpu::device().expect("GPU device");
+		if !gpu.device.info().is_warp() {
+			return;
+		}
+		gpu.warm();
+		let mut renderer = Renderer::new(&gpu);
+		let raster = renderer.sh.pipes.drawable(TARGET_FORMAT, 1);
+		let large =
+			[Pipe::Prim, Pipe::PrimPathless, Pipe::Comp(BlendMode::Normal), Pipe::Comp(BlendMode::Xor)];
+		for pipe in large {
+			let kept = raster.pipeline(pipe).d3d11_waits_with();
+			assert!(kept < 20_000, "{pipe:?} keeps {kept} bytes that nobody asked for");
+		}
+		std::fs::remove_dir_all(&dir).unwrap();
+		gpu::WHOLE.store(true, std::sync::atomic::Ordering::Relaxed);
+		let mut scene = Scene::new(Rgba8::TRANSPARENT);
+		use crate::{Gradient, GradientGeometry, Stop};
+		let geometry = GradientGeometry::Linear { start: Vec2::ZERO, end: Vec2::new(8.0, 0.0) };
+		let stops = [0.0, 1.0].map(|offset| Stop { offset, color: Rgba::WHITE });
+		let paint = Paint::Gradient(Gradient::new(geometry, stops));
+		scene.fill(Rect::new(0.0, 0.0, 8.0, 8.0), Radii::ZERO, &paint);
+		let pixels = renderer
+			.render_to_premul_rgba(&gpu, &scene, &mut NoGlyphs, [8, 8], 1.0, Rgba::TRANSPARENT)
+			.unwrap();
+		assert_eq!(pixels[4 * 8 + 4].0, [255; 4]);
+		assert!(renderer.sh.pipes.drawable(TARGET_FORMAT, 1).pipeline(Pipe::PrimPathless).d3d11_made());
 	}
 
 	#[cfg(windows)]

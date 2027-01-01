@@ -116,6 +116,7 @@ use stencil_math::Rect;
 pub use self::either::{Draws, Either, Pairable};
 #[cfg(target_os = "linux")]
 pub use self::types::NativeDisplay;
+pub(crate) use self::types::WHOLE;
 pub use self::{
 	backend::{Sendable, Threaded},
 	faults::Faults,
@@ -1132,6 +1133,21 @@ impl Pipeline {
 		debug_assert!(matches!(format, Format::Bgra8 | Format::Rgba8));
 		debug_assert_eq!(self.samples > 1, samples > 1);
 		Self { format, samples, ..self.clone() }
+	}
+
+	/// Nova: whether the driver was given its shaders.
+	#[cfg(test)]
+	pub(crate) fn d3d11_made(&self) -> bool {
+		matches!(&self.raw, Some(Either::A(it)) if it.is_made())
+	}
+
+	/// Nova: how many bytes of code it keeps in memory until then.
+	#[cfg(test)]
+	pub(crate) fn d3d11_waits_with(&self) -> usize {
+		match &self.raw {
+			Some(Either::A(it)) => it.waits_with(),
+			_ => 0,
+		}
 	}
 }
 

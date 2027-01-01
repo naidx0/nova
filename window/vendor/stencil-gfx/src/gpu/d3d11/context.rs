@@ -262,7 +262,7 @@ impl Immediate {
 				Command::End => self.end(shared, &mut state),
 				Command::Viewport(rect) => self.viewport(*rect),
 				Command::Scissor(rect) => self.scissor(*rect),
-				Command::Pipeline(pipeline) => self.pipeline(pipeline, &mut state),
+				Command::Pipeline(pipeline) => self.pipeline(shared, pipeline, &mut state),
 				Command::Bind { group, bindings, offsets } => {
 					let bit = 1_u8 << *group;
 					match self.bind(shared, &mut state, *group, bindings, offsets) {
@@ -343,7 +343,7 @@ impl Immediate {
 		let Some(pipeline) = state.pipeline else {
 			return false;
 		};
-		if state.failed != 0 {
+		if state.failed != 0 || pipeline.0.shaders(shared).is_none() {
 			return false;
 		}
 		let mut reach = if pipeline.0.vertex_index { vertices } else { 0 };
@@ -528,7 +528,7 @@ impl Immediate {
 	}
 
 	/// Draws with `pipeline` from here on.
-	fn pipeline<'a>(&mut self, pipeline: &'a Pipeline, state: &mut State<'a>) {
+	fn pipeline<'a>(&mut self, shared: &Shared, pipeline: &'a Pipeline, state: &mut State<'a>) {
 		let inner = &pipeline.0;
 		if let Some(current) = state.pipeline {
 			if Arc::ptr_eq(&current.0, inner) {
@@ -549,17 +549,22 @@ impl Immediate {
 		if current.is_some_and(|current| Arc::ptr_eq(current, inner)) {
 			return;
 		}
+		// Nova: without them [`Self::ready`] skips its draws.
+		let Some(shaders) = inner.shaders(shared) else {
+			return;
+		};
+		let set = current.and_then(|p| p.shaders(shared));
 		fn changed<T: Interface>(current: Option<&T>, next: Option<&T>) -> bool {
 			current.map(Interface::as_raw) != next.map(Interface::as_raw)
 		}
 		// SAFETY: live shader and state objects. Only this method sets them;
 		// ClearState also clears our reference to the previous pipeline.
 		unsafe {
-			if changed(current.map(|p| &p.vertex), Some(&inner.vertex)) {
-				self.context.VSSetShader(Some(&inner.vertex), None);
+			if changed(set.map(|it| &it.vertex), Some(&shaders.vertex)) {
+				self.context.VSSetShader(Some(&shaders.vertex), None);
 			}
-			if changed(current.map(|p| &p.pixel), Some(&inner.pixel)) {
-				self.context.PSSetShader(Some(&inner.pixel), None);
+			if changed(set.map(|it| &it.pixel), Some(&shaders.pixel)) {
+				self.context.PSSetShader(Some(&shaders.pixel), None);
 			}
 			if changed(current.and_then(|p| p.input.as_ref()), inner.input.as_ref()) {
 				self.context.IASetInputLayout(inner.input.as_ref());

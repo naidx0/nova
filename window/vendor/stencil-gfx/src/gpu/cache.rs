@@ -115,6 +115,22 @@ impl Key {
 		Some(bytes)
 	}
 
+	/// Nova: its entry in `dir`, for who reads it later ([`Self::content`]).
+	#[cfg(windows)]
+	pub(crate) fn open(self, dir: &Path) -> Option<std::fs::File> {
+		std::fs::File::open(self.path(dir)).ok()
+	}
+
+	/// Nova: the content of an entry that was opened.
+	#[cfg(windows)]
+	pub(crate) fn content(mut entry: std::fs::File) -> std::io::Result<Vec<u8>> {
+		use std::io::{Read, Seek, SeekFrom};
+		let mut content = Vec::new();
+		entry.seek(SeekFrom::Start(8))?;
+		entry.read_to_end(&mut content)?;
+		Ok(content)
+	}
+
 	/// Writes `content` to its entry in `dir` through a temporary file
 	/// renamed over it, so a reader never sees half of one. A failure is
 	/// logged: the content is built again next time.
