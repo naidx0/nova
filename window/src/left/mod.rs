@@ -786,13 +786,18 @@ fn page(doc: &mut Document, at: NodeId, nova: &Nova, tab: &Open, alike: bool) ->
     let (id, name) = (tab.id, tab.look.name);
     let live = tab.main.thing().filter(|it| pages::listens(nova, Some(*it)));
     let whose = tab.main.thing().filter(|_| alike).and_then(|it| pages::whose(nova, it));
-    let called = marks::listed(&[name, whose.as_deref().unwrap_or_default()]);
+    // One without a title is called like its site, and its address says that too: then the address is its one name.
+    let (name, whose) = match &whose {
+        Some(it) if it.starts_with(name) => (&**it, None),
+        it => (name, it.as_deref()),
+    };
+    let called = marks::listed(&[name, whose.unwrap_or_default()]);
     ui!(retain doc, at =>
         <div class="opened" class:on={tab.here} class:lives={live.is_some()}
             on:pointerdown={move |doc: &mut Document, ev: &mut Event| if ev.button == PointerButton::Auxiliary { hand(doc, move |n| top::close(n, id)) }}>
             <button id={format!("web-{id}")} class="opened-go" tabindex="-1" title={called.clone()} aria-label={marks::heard(nova, tab.main.thing(), &called, tab.look.sign)} aria-current={tab.here.then_some("page")}
                 on:click={press(move |n| leads(n, |d| d.go_tab(id)))}>
-                {|doc: &mut Document, at| top::sign(doc, at, nova, tab.main, tab.needs_you)}<span class="fades" class:grows={whose.is_none()}>{name}</span>if let Some(it) = &whose { <span class="opened-whose fades from-right">{it}</span> }
+                {|doc: &mut Document, at| top::sign(doc, at, nova, tab.main, tab.needs_you)}<span class="fades" class:grows={whose.is_none()}>{name}</span>if let Some(it) = whose { <span class="opened-whose fades from-right">{it}</span> }
             </button>
             if let Some(it) = live { {|doc: &mut Document, at| pages::live(doc, at, nova, Some(it))} }
             <button class="icon small opened-shut" tabindex="-1" aria-label={format!("Close {called}")} on:click={press(move |n| top::close(n, id))}><i:x/></button>

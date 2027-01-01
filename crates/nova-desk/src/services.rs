@@ -156,6 +156,36 @@ fn of(host: &str, site: &str) -> bool {
 }
 
 impl Service {
+    /// This page is one of its own.
+    pub fn has_page(&self, address: &str) -> bool {
+        host(address).is_some_and(|it| of(it, self.site))
+    }
+
+    /// What one gets by it, for whoever is there often and has it not connected. Without an answer it is not offered.
+    pub fn gets(&self) -> Option<String> {
+        let what = match self.key {
+            "linear" => "your tickets",
+            "notion" => "your pages",
+            "github" => "your code and its reviews",
+            "granola" | "wispr" => "the notes of your meetings",
+            "slack" => "your messages",
+            "figma" | "canva" => "your designs",
+            "stripe" | "paypal" | "square" => "your payments",
+            "sentry" => "the errors of your programs",
+            "vercel" | "netlify" => "your builds",
+            "supabase" | "neon" => "your databases",
+            "huggingface" => "models and data",
+            "airtable" => "your tables",
+            "cloudflare" => "your domains",
+            "intercom" => "your customer chats",
+            "posthog" => "how your product is used",
+            "clickup" | "monday" => "your tasks",
+            "webflow" => "your sites",
+            _ => return None,
+        };
+        self.no().is_none().then(|| format!("Agents could read {what} there"))
+    }
+
     /// Nobody of ours looked at it: it came with a link.
     pub fn is_met(&self) -> bool {
         self.what.is_empty()

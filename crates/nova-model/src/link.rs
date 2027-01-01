@@ -513,6 +513,9 @@ pub enum Get {
     Sessions,
     /// Which of them the person can take away, and which were. Git is asked for it, so it comes by itself.
     SkillWays(WorkspaceId),
+    /// Those that lie only where one agent keeps its own, looked for now. What is named here comes to all agents first.
+    /// Only for the owner.
+    OwnSkills(Vec<String>),
     /// What is used of the plans, asked now and not after a turn. Only for the owner.
     Plans,
     /// How fast each model was here lately. Only for the owner.
@@ -611,6 +614,8 @@ pub enum Get {
         link: String,
         digits: String,
     },
+    /// Whether this computer has any internet, looked at now, in ten seconds at most. Only for the owner.
+    Online,
     /// The last lines that this running command has printed, as soon as they are others than `had`, but not at once: the
     /// window asks again with what it was given. 0: it has none yet. Only for the owner.
     Prints {
@@ -755,6 +760,7 @@ pub enum Got {
     Shown(Option<String>),
     File(FilePiece),
     Joined,
+    Online(bool),
     Older {
         items: Vec<Item>,
         older: bool,
@@ -784,6 +790,7 @@ pub enum Got {
     Skills(Vec<crate::Skill>),
     Sessions(crate::Sessions),
     SkillWays(crate::SkillWays),
+    OwnSkills(crate::OwnSkills),
     SkillLinks(Vec<crate::SkillLink>),
     Plans(Vec<Used>),
     Paces(Vec<Pace>),

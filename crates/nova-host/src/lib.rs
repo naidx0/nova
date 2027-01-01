@@ -91,7 +91,7 @@ use nova_link::{Accepted, Door, Ear, Line, Local, Out};
 use nova_model::{
     Act, AgentInfo, Can, Decision, DecisionId, Do, Does, Down, Get, Gone, Got, Item, ItemId, Kind, Listed, MakeRoom,
     Mark, Ms, No, NoCode, Outcome, PROTOCOL, PersonId, Rev, Row, Soon, StartId, Thing, ThingId, Up, Way, Who,
-    WorkspaceId,
+    WorkspaceId, of_account,
 };
 use nova_model::{
     LIBRARY,
@@ -495,8 +495,9 @@ struct Core {
     can: HashMap<String, Can>,
     /// The agents that were on this computer when they last said how they are.
     here: HashSet<String>,
-    /// Incremented whenever the person chooses or takes out a program, so an older look never overwrites it.
-    programs: u64,
+    /// By the name of an agent, incremented whenever the person chooses or takes out its program, or somebody signs in or out
+    /// there, so an older look never overwrites it.
+    programs: HashMap<String, u64>,
     /// The same for each check of an agent by the person: a list that was begun before it knows less.
     checks: u64,
     /// The pages that the person has while Nova waits for them.
@@ -704,7 +705,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             soon: None,
             can: HashMap::new(),
             here: HashSet::new(),
-            programs: 0,
+            programs: HashMap::new(),
             checks: 0,
             yours: HashMap::new(),
             devices: vec![],
@@ -1764,7 +1765,7 @@ impl Host {
                 if let Some((mut orders, news)) = done {
                     if let Act::Program { agent, .. } = &it.act {
                         self.program_chosen(&mut core, agent);
-                        core.programs += 1;
+                        core.changed(agent);
                         self.forgets();
                         core.windows.values_mut().for_each(|w| w.look = None);
                     }
@@ -1847,6 +1848,7 @@ impl Host {
             | Get::Skills(_)
             | Get::SkillWays(_)
             | Get::SkillLinks { .. }
+            | Get::Online
             | Get::Hops { .. }
             | Get::Prints { .. }
             | Get::Seen { .. }
@@ -1873,13 +1875,15 @@ impl Host {
         // Of the owner alone. Not either for a window that has gone meanwhile: nobody knows whose it was.
         let theirs = matches!(
             get,
-            Get::Hops { .. }
+            Get::Online
+                | Get::Hops { .. }
                 | Get::Prints { .. }
                 | Get::Seen { .. }
                 | Get::Picture { .. }
                 | Get::Plans
                 | Get::Paces
                 | Get::Running
+                | Get::OwnSkills(_)
                 | Get::Holds
                 | Get::Spent { .. }
                 | Get::Logged { .. }
@@ -2043,6 +2047,9 @@ impl Host {
             Get::SkillWays(workspace) => {
                 tokio::task::spawn_blocking(move || give(host.skill_ways(workspace).map(Got::SkillWays)));
             }
+            Get::OwnSkills(bring) => {
+                tokio::task::spawn_blocking(move || give(host.own_skills(&bring).map(Got::OwnSkills)));
+            }
             Get::Inbox(it) => {
                 let turn = host.letter_turn(&it);
                 self.spawn(async move {
@@ -2176,6 +2183,10 @@ impl Host {
             Get::Seen { thing, item } => {
                 tokio::task::spawn_blocking(move || give(host.seen_small(thing, item).map(Got::File)));
             }
+            Get::Online => self.spawn(async move {
+                let online = if let Some(it) = &host.outside { it.online().await } else { true };
+                give(Ok(Got::Online(online)));
+            }),
             Get::Picture { thing, name, dots } => {
                 tokio::task::spawn_blocking(move || {
                     let none = || no(NoCode::Failed, "This is no picture.");
@@ -2204,7 +2215,10 @@ impl Host {
             tools::afar::lies_here(&it)?;
             let beside = it.kind.file().and_then(|it| Some(PathBuf::from(it).parent()?.to_owned()));
             let works = it.works.clone().map(PathBuf::from);
-            Ok(beside.into_iter().chain(works).chain([tools::works_in(self, w, &it)?]).collect())
+            // The files of letters belong to the person, and Nova itself is only theirs.
+            let letters = (thing == self.nova).then(|| self.folder.join(brain::LETTERS_AT));
+            let near = beside.into_iter().chain(works).chain(letters);
+            Ok(near.chain([tools::works_in(self, w, &it)?]).collect())
         });
         folders.map_err(failed)
     }
@@ -2216,7 +2230,7 @@ impl Host {
             let mut core = self.core();
             let Some(it) = core.windows.get_mut(&window) else { return vec![] };
             let (look, heard) = it.look.get_or_insert_with(|| (self.begin_look(), 0)).clone();
-            ((core.programs, core.checks), look, heard)
+            ((core.programs.clone(), core.checks), look, heard)
         };
         let until = Instant::now() + self.limits.looks;
         loop {
@@ -2230,7 +2244,7 @@ impl Host {
             let clear = said > heard && matches!(nova_model::health::first(&all), First::Is(_));
             if clear || said == count || Instant::now() >= until {
                 let mut core = self.core();
-                if (core.programs, core.checks) == now
+                if (&core.programs, core.checks) == (&now.0, now.1)
                     && let Some(it) = core.windows.get_mut(&window)
                 {
                     it.look = (said < count).then(|| (look.clone(), said));
@@ -2289,7 +2303,7 @@ impl Host {
                 return info;
             }
         }
-        let programs = self.core().programs;
+        let programs = self.core().changes(name);
         let was = lock(&self.versions).get(name).cloned().unwrap_or_default();
         let info = self.asks_itself(agent, by).await;
         let info = self.notes_version(info);
@@ -2301,7 +2315,7 @@ impl Host {
         let waits = agent.waits_to_be_added() && agent.program().is_some_and(lies);
         let out = agent.program().is_some_and(nova_agents::process::is_out);
         let info = AgentInfo { waits: waits || info.waits, out, ..info };
-        if in_use && self.core().programs == programs {
+        if in_use && self.core().changes(name) == programs {
             if info.signed_in == Some(false) {
                 let key = self.key_in_use(name);
                 self.core().plan_of_nobody(&key);
@@ -2317,7 +2331,7 @@ impl Host {
     }
 
     async fn asks_itself(self: &Arc<Self>, agent: &dyn Agent, by: By) -> AgentInfo {
-        let programs = self.core().programs;
+        let programs = self.core().changes(agent.name());
         let sign_in = agent.help().sign_in.unwrap_or_default();
         let began = Instant::now();
         match timeout(LOOK, agent.look()).await {
@@ -2349,7 +2363,7 @@ impl Host {
                 {
                     let (mut core, name) = (self.core(), agent.name());
                     core.can.insert(name.into(), info.can);
-                    if core.programs == programs {
+                    if core.changes(name) == programs {
                         core.here.retain(|it| it != name);
                         core.here.extend(info.version.is_some().then(|| name.into()));
                     }
@@ -2448,8 +2462,8 @@ impl Host {
         if matches!(order, Order::Stop) {
             self.answers.notify_waiters();
         }
-        // Its message is here, so what waited for that is its own from now on.
-        core.soon.take_if(|(_, it)| it.thing == thing && !matches!(order, Order::Soon(_)));
+        // Its message is here, so what waited for that is its own from now on. That somebody signed in or out is none.
+        core.soon.take_if(|(_, it)| it.thing == thing && !matches!(order, Order::Soon(_) | Order::SignedOut(_)));
         let order = match core.workers.get(&thing) {
             Some(worker) => match worker.send(order) {
                 Ok(()) => return,
@@ -2570,6 +2584,15 @@ impl Core {
     /// Somebody has a window of Nova open on this computer. Pages live only there.
     fn has_window(&self) -> bool {
         self.windows.values().any(Window::is_here)
+    }
+
+    /// What this agent was asked before is about another program, or about somebody who is not in there any more.
+    fn changed(&mut self, agent: &str) {
+        *self.programs.entry(of_account(agent).0.into()).or_default() += 1;
+    }
+
+    fn changes(&self, agent: &str) -> u64 {
+        self.programs.get(of_account(agent).0).copied().unwrap_or_default()
     }
 
     /// The program that waits for a tab of this window is not needed any more.

@@ -90,6 +90,9 @@
 .now-on-sign { display: grid; place-items: center; width: 16px; }
 .now-on-more { display: flex; width: max-content; margin: 4px auto 0; color: var(--words3); }
 .now-on-more:hover { color: var(--words); }
+/* The way to all the others is the same press, and ends the page. */
+.all-sessions { display: flex; width: max-content; margin: 4px auto 0; color: var(--words3); }
+.all-sessions:hover { color: var(--words); }
 /* What one goes on with is quieter than what waits. */
 .lasts[aria-label="Go on with"] { --goes-rests: var(--words2); }
 /* The open tabs over the box of a half. Of many the rest rolls. */

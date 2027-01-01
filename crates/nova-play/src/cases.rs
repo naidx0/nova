@@ -180,12 +180,13 @@ pub fn list(seed: u64) {
         println!("{alarm} trace {seed} clear {step} {plant}");
     }
     println!("draft trace {seed} clear 17:3:0:PhoneDraft early");
-    println!("silent trace {seed} host 36:2:0:Answer mute");
-    println!("silent trace {seed} host 19:2:0:Later mute");
-    println!("silent trace {seed} host 83:3:0:InboxUndo mute");
+    println!("silent trace {seed} host 36:2:0:StopCall mute");
+    for step in ["36:2:0:Answer", "19:2:0:Later", "83:3:0:InboxUndo"] {
+        println!("answer trace {seed} host {step} over");
+    }
     println!("stale trace {seed} window 19:2:0:PlanTell shadow");
     for plant in ["mute-once", "mute-twice"] {
-        println!("player trace {seed} host 36:2:0:Answer {plant}");
+        println!("player trace {seed} host 36:2:0:StopCall {plant}");
     }
-    println!("player trace {seed} host 36:2:0:Answer,37:0:1:Move flicker");
+    println!("player trace {seed} host 36:2:0:StopCall,37:0:1:Move flicker");
 }

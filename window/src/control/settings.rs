@@ -118,7 +118,7 @@ pub fn found(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
         words.iter().all(|part| its.split([' ', ',']).any(|word| word.starts_with(part)))
     };
     let there = |list: List, name: &str| {
-        super::SETTINGS.iter().any(|it| it.0 == list)
+        (list == List::Connected || super::SETTINGS.iter().any(|it| it.0 == list))
             && (name != super::came::SORTS || super::came::has_reader(&nova.desk))
             && (name != PROGRAMS || !nova.desk.doors().is_empty())
             && (name != ALLOWS || cfg!(target_os = "macos"))
@@ -140,7 +140,7 @@ pub fn found(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
 
 /// One page: what one changes now and then, and behind one line what one sets once.
 pub fn sheet(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, list: List) -> NodeId {
-    let mine = |it: &Setting| list != List::Computers && super::of(it.sheet()) == list;
+    let mine = |it: &Setting| list != List::Computers && super::page_of(it.sheet()) == list;
     let mut all: Vec<_> = nova.desk.settings().into_iter().filter(mine).collect();
     all.sort_by_key(Setting::place);
     let stays = |it: &Setting| page.changed.as_ref().is_some_and(|all| all.contains(&it.key));

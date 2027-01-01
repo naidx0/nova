@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 pub const CONTROL: &str = "Inbox";
 pub const USAGE: &str = "Usage";
+pub const CONNECTIONS: &str = "Connections";
 pub const NEW: &str = "New tab";
 /// The host's own name for a thread before its first message.
 pub const NEW_THREAD: &str = nova_model::NEW;
@@ -249,6 +250,8 @@ pub(crate) fn did_not_arrive(computer: &str) -> String {
     format!("It did not go, the line{to} broke. Press Send again.")
 }
 
+pub(crate) const FIRST_ONE_WENT: &str = "The first one has gone, with the words before. These have not.";
+
 pub(crate) fn of_letter(it: &nova_model::wrote::Wrote, words: &str) -> String {
     let name = if it.says.subject.is_empty() { "Your letter" } else { &it.says.subject };
     format!("{name}: {words}")
@@ -295,6 +298,11 @@ pub fn without_models(it: &nova_model::AgentInfo) -> &'static str {
 /// The same under its name.
 pub fn without_models_under(it: &nova_model::AgentInfo) -> &'static str {
     if it.lacks_model() { "Has no model yet" } else { "Could not load models" }
+}
+
+/// The same where the words before it say that it is a place.
+pub fn plain_project(name: &str) -> &str {
+    if name == NO_PROJECT { "Without a project" } else { name }
 }
 
 /// In the list of a helper that works where this window does not reach.

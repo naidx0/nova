@@ -73,7 +73,7 @@ impl Weather {
             Self::Window => world.restart_window(1).await?,
             Self::Host => {
                 use nova_model::Act;
-                // Only presses already en route to the turn we are about to end.
+                // Only presses already en route to the work that is about to be cut off, and then goes on.
                 for player in &mut world.players {
                     for (id, (home, act)) in &player.sent {
                         if *home == 0

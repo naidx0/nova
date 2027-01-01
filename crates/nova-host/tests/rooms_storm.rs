@@ -363,13 +363,15 @@ fn get_kind(get: &Get) -> usize {
         Get::Held => 39,
         Get::Carry(_) => 40,
         Get::Holds => 41,
-        Get::Elsewhere(_) => 42,
-        Get::Passwords(_) => 43,
-        Get::Picture { .. } => 44,
-        Get::Sessions => 45,
+        Get::Passwords(_) => 42,
+        Get::Picture { .. } => 43,
+        Get::Sessions => 44,
+        Get::Online => 45,
+        Get::OwnSkills(_) => 46,
+        Get::Elsewhere(_) => 47,
     }
 }
-const GETS: usize = 46;
+const GETS: usize = 48;
 
 fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
     let thing = ThingId(id);
@@ -390,6 +392,7 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         34 => Get::SkillWays(WorkspaceId(id)),
         39 => Get::Held,
         41 => Get::Holds,
+        45 => Get::Online,
         11 => Get::SkillLinks { workspace: WorkspaceId(id), link: "https://github.com/example/notes".into() },
         12 => Get::Plans,
         13 => Get::Paces,
@@ -412,13 +415,13 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
         31 => Get::LibraryAfter(0, PieceId(id)),
         30 => Get::Showed { thing: own, id: ItemId(id) },
         28 => Get::Runs { thing: own, id, command: format!("echo {SECRET}") },
-        44 => Get::Picture { thing: own, name: "secret.txt".into(), dots: [720, 300] },
+        43 => Get::Picture { thing: own, name: "secret.txt".into(), dots: [720, 300] },
         29 => Get::Seen { thing: own, item: ItemId(id) },
         32 => Get::Renew("pretend".into()),
         33 => Get::Given,
         35 => Get::Running,
         36 => Get::Places(own),
-        42 => Get::Elsewhere(own),
+        47 => Get::Elsewhere(own),
         37 => Get::Show { thing: own, what: InFront::Page(own) },
         38 => Get::Moments(AskMoments { count: 9, ..AskMoments::default() }),
         40 => Get::Carry(match luck.to(3) {
@@ -426,13 +429,14 @@ fn get(n: usize, id: Uuid, own: ThingId, luck: &mut Luck) -> Get {
             1 => AskCarry::From { road: "the second".into() },
             _ => AskCarry::Bring { road: "the second".into(), all: vec![] },
         }),
-        43 => Get::Passwords(match luck.to(4) {
+        42 => Get::Passwords(match luck.to(4) {
             0 => AskPasswords::Count { road: "the second".into() },
             1 => AskPasswords::Bring { road: "the second".into(), wish: Wish { id, lock: String::new() } },
             2 => AskPasswords::Leave(id),
             _ => AskPasswords::Says { id, gives: Some(Gives::Count(1)) },
         }),
-        45 => Get::Sessions,
+        44 => Get::Sessions,
+        46 => Get::OwnSkills(vec!["notes".into()]),
         _ => Get::Unknown(json!({"people": {"thing": id}})),
     }
 }

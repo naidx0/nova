@@ -337,8 +337,9 @@ async fn a_link_offers_folders_and_adds_only_the_version_chosen() {
             let short = path
                 .strip_prefix("/repos/example/recipes/git/")
                 .or_else(|| path.strip_prefix("/repos/example/recipes/"))
-                .or_else(|| path.strip_prefix("/raw/example/recipes/"))
-                .unwrap();
+                .or_else(|| path.strip_prefix("/raw/example/recipes/"));
+            // A Nova that runs on this computer asks every new server for the name of its page.
+            let Some(short) = short else { continue };
             let entry = |name: &str, mode: &str, sha: &str, size: usize| json!({"path":name,"mode":mode,"type":if mode=="040000"{"tree"}else{"blob"},"sha":sha,"size":size});
             let one = |dir: &str| {
                 [

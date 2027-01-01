@@ -32,7 +32,7 @@ fn when_the_engine_is_gone_every_place_says_that_and_not_that_this_computer_is_a
     s.run(300.0);
     assert!(s.says(".pane.on").contains("Goes out when Nova's engine is back"), "{}", s.says(".pane.on"));
     s.press("#settings");
-    s.press("#list-connected");
+    s.press("#to-connections");
     s.run(300.0);
     assert!(s.text().contains("Its engine is not answering"), "{}", s.text());
     assert!(!s.text().contains("computer is away") && s.text().contains(words::ENGINE_AWAY), "{}", s.text());
@@ -400,7 +400,7 @@ fn pictures_of_what_failed() {
     s.press("#new-tab");
     shot(&mut s, "away-new");
     s.press("#settings");
-    s.press("#list-connected");
+    s.press("#to-connections");
     shot(&mut s, "away-connected");
     s.key(Key::Escape, NONE);
     s.window.nova.act(|d| d.run(Command::Nova));

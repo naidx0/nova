@@ -1829,7 +1829,7 @@ fn a_site_with_an_answer_of_its_own_keeps_it_whatever_the_setting_says() {
     for site in ["open.example", "shut.example", "other.example"] {
         super::signed::came(&mut s.window.nova, &format!("https://{site}/home"), None, vec!["sid".into()]);
     }
-    s.press("#connections");
+    websites(&mut s);
     s.run(64.0);
     for (site, presses) in [("open.example", 1), ("shut.example", 2)] {
         s.press(&format!("[id='site-{site}'] .plug-entry"));
@@ -2423,7 +2423,7 @@ fn the_settings_have_one_switch_and_the_sites_that_are_left_out() {
     signed(&mut s);
     offers(&mut s, "bob");
     s.press(".page-sign .page-way:not(.page-does)");
-    s.press("#connections");
+    websites(&mut s);
     s.run(300.0);
     // No to keeping is in the same list.
     assert_eq!(s.each(".fills-name"), ["shop.example New passwords not kept"]);
@@ -2445,7 +2445,7 @@ fn the_settings_have_one_switch_and_the_sites_that_are_left_out() {
     s.press("#note-undo");
     s.run(300.0);
     // A press on the note puts the settings away, as every press beside them.
-    s.press("#connections");
+    websites(&mut s);
     s.run(300.0);
     assert_eq!(s.each(".fills-name"), both, "each as it was");
     for n in 0..9 {
@@ -2502,7 +2502,7 @@ fn pictures_of_where_nothing_is_filled_in() {
             }
             super::signed::asks_never(&mut s.window.nova, "figma.com", true);
             super::signed::asks_never(&mut s.window.nova, "github.com", true);
-            s.press("#connections");
+            websites(&mut s);
             s.run(500.0);
             let line = s.one("#fills-on");
             s.window.ui.scroll_into_view(line, stencil_ui::ScrollBlock::Center);
@@ -2520,10 +2520,10 @@ fn a_site_has_a_row_in_connections_with_everything_in_it() {
     let all = super::signed::logins(&mut s.window.nova);
     all.keep(DOOR, "ada", Secret::new("first-word".into())).unwrap();
     super::web(&mut s.window.nova).signed.asked.clear();
-    s.press("#connections");
+    websites(&mut s);
     s.run(64.0);
     assert_eq!(super::seen(&s.window.nova).signed.asked, ["shop.example"], "one can have signed out there since");
-    assert_eq!(s.says(".plug-sites .plug-head"), "Websites");
+    assert_eq!(s.says(".shop-open h2"), "Websites");
     let row = "[id='site-shop.example']";
     assert!(s.says(row).contains("Signed in, agents ask first"), "{}", s.says(row));
     s.press(&format!("{row} .plug-entry"));
@@ -2552,11 +2552,36 @@ fn a_site_has_a_row_in_connections_with_everything_in_it() {
     assert_eq!(super::signed::open_to(&s.window.nova), []);
 }
 
+/// Connections, with the websites opened.
+fn websites(s: &mut Screen) {
+    s.press("#connections");
+    s.run(64.0);
+    if s.all(".plug-sites").is_empty() {
+        s.press("#websites");
+    }
+    s.run(300.0);
+}
+
+/// "Bring over from a browser" at the websites, or what leads there while there is none.
+fn brings_over(s: &mut Screen) {
+    if s.all("#bring-over").is_empty() && !s.all("#websites").is_empty() {
+        s.press("#websites");
+        s.run(300.0);
+    }
+    if !s.all("#bring-over").is_empty() {
+        return s.press("#bring-over");
+    }
+    if s.all("#setup-here").is_empty() {
+        s.press("#overview");
+    }
+    reach(s, "#setup-here");
+}
+
 /// The person saved this in another browser and chooses it here.
 fn brings(s: &mut Screen, words: &str) -> std::path::PathBuf {
     let file = s.window.nova.data.join("saved by a browser");
     std::fs::write(&file, words).unwrap();
-    s.press("#bring-over");
+    brings_over(s);
     s.run(300.0);
     s.press("#set-file");
     let (_, then) = s.window.nova.take_dialogs().pop().expect("a window for files");
@@ -2593,7 +2618,7 @@ fn what_i_marked_in_another_browser_is_on_the_first_new_page() {
     std::fs::write(home.join("programs").join(from), "").unwrap();
     web(&mut s.window.nova).brings.home = Some(home);
     s.press("#connections");
-    s.press("#bring-over");
+    brings_over(&mut s);
     s.run(300.0);
     let line = format!("#set-{}", from.to_lowercase());
     assert!(!seen(&s.window.nova).known.is_marked("https://bread.example/loaf"), "nothing before I say so");
@@ -2602,7 +2627,7 @@ fn what_i_marked_in_another_browser_is_on_the_first_new_page() {
     s.key(Key::Escape, PLAIN);
     s.run(600.0);
     assert!(s.window.nova.note().is_none(), "{:?}", s.window.nova.note());
-    assert!(!s.all("#bring-over").is_empty(), "the settings are as they were");
+    assert!(!s.all(".shop").is_empty(), "the page is as it was");
     new_page(&mut s);
     let site = s.one(".pane.on .site");
     assert_eq!(s.window.ui.attr(site, "aria-label").unwrap().text().unwrap(), "A white loaf");
@@ -2633,6 +2658,7 @@ fn passwords_come_out_of_a_file_into_the_key_store_and_nowhere_else() {
     assert_eq!(all.names("https://site3.example").unwrap(), ["ada"]);
     // Twenty rows would bury the others.
     assert!(s.all("[id='site-site3.example']").is_empty());
+    websites(&mut s);
     s.press("#all-kept");
     assert!(s.says("[id='site-site3.example']").contains("A password is kept"));
     let kept = serde_json::to_string(&super::signed::sites(&s.window.nova)).unwrap();
@@ -2913,7 +2939,7 @@ fn bookmarks_out_of_a_file_stand_on_a_new_tab() {
     .unwrap();
     s.press("#connections");
     s.run(400.0);
-    s.press("#setup-here");
+    s.adds("#setup-here");
     s.run(300.0);
     s.press("#set-file");
     let (_, then) = s.window.nova.take_dialogs().pop().expect("a window for files");
@@ -2947,7 +2973,7 @@ fn pictures_of_what_comes_from_another_browser() {
         s.run(300.0);
         s.press("#connections");
         s.run(400.0);
-        s.press("#setup-here");
+        s.adds("#setup-here");
         s.run(400.0);
         s.shot(&format!("bring-first-menu-{frame}"));
         s.key(Key::Escape, PLAIN);
@@ -3061,20 +3087,21 @@ fn bring_over_stands_at_the_websites_or_else_with_what_one_can_add() {
     let mut s = Screen::new();
     page(&mut s);
     s.press("#connections");
-    assert!(s.all(".plug-sites .plug-head").is_empty());
-    assert_eq!(s.all(".plugs > .centre-ends #bring-over").len(), 1);
+    assert!(s.all("#websites").is_empty());
+    s.every();
+    assert_eq!(s.all(".shop-in #setup-here").len(), 1);
     signed(&mut s);
-    s.run(64.0);
+    websites(&mut s);
     assert_eq!((s.all("#bring-over").len(), s.all(".plug-sites .plug-kind #bring-over").len()), (1, 1));
 }
 
-/// It hung over the right edge of the settings.
+/// It hung over the right edge of what it stands in.
 #[test]
-fn the_menu_of_bring_over_stays_within_the_settings() {
+fn the_menu_of_bring_over_stays_within_the_page() {
     let mut s = Screen::new();
     page(&mut s);
     signed(&mut s);
-    s.press("#connections");
+    websites(&mut s);
     for (wide, high) in [(1440.0, 900.0), (860.0, 700.0), (480.0, 900.0)] {
         s.window.ui.set_viewport(wide, high, 1.0);
         s.run(400.0);
@@ -3082,7 +3109,7 @@ fn the_menu_of_bring_over_stays_within_the_settings() {
         s.run(400.0);
         let line = s.one("#set-file");
         let menu = s.window.ui.closest(line, ".sheet").unwrap();
-        let ([x, _, w, _], [left, _, room, _]) = (s.rect(menu), s.rect(s.one(".set")));
+        let ([x, _, w, _], [left, _, room, _]) = (s.rect(menu), s.rect(s.one(".shop")));
         assert!(x >= left && x + w <= left + room, "at {wide}: {x} and {w} wide in {left} and {room}");
         s.key(Key::Escape, PLAIN);
         s.run(300.0);
@@ -3403,7 +3430,7 @@ fn what_i_said_to_one_agent_stands_in_connections_and_is_taken_back_there() {
     let mut s = Screen::new();
     let agent = page(&mut s);
     signed(&mut s);
-    s.press("#connections");
+    websites(&mut s);
     let row = "[id='site-shop.example']";
     s.press(&format!("{row} .plug-entry"));
     assert!(s.says(row).contains("agents ask first"), "{}", s.says(row));
@@ -3563,7 +3590,7 @@ fn without_hello_it_is_as_before_and_the_row_says_so() {
 }
 
 fn row(s: &mut Screen) -> String {
-    s.press("#connections");
+    websites(s);
     s.run(64.0);
     s.press("[id='site-shop.example'] .plug-entry");
     s.says("[id='site-shop.example']")
@@ -3655,7 +3682,7 @@ fn only_the_very_first_password_that_is_kept_asks_hello() {
     offers(&mut s, "bob");
     s.press(".page-sign .page-does");
     assert_eq!(after(&s).0, 0);
-    s.press("#connections");
+    websites(&mut s);
     s.run(64.0);
     let row = "[id='site-shop.example']";
     s.press(&format!("{row} .plug-entry"));
@@ -3931,6 +3958,25 @@ fn a_download_says_where_it_is() {
     assert_eq!(front(&s), Some(thing));
 }
 
+#[test]
+fn a_download_on_a_disk_that_is_away_keeps_the_way_there() {
+    let mut s = Screen::new();
+    page(&mut s);
+    came(&mut s, "Start");
+    let disk = tempfile::tempdir().unwrap();
+    let (folder, away) = (disk.path().join("stick"), disk.path().join("away"));
+    let (file, shows) = (folder.join("report.pdf"), ".page-load [data-does=show]");
+    std::fs::create_dir(&away).unwrap();
+    std::fs::write(away.join("report.pdf"), "words").unwrap();
+    loads(&mut s, &file, Download::Done);
+    s.press(shows);
+    assert_eq!(s.window.nova.note(), Some("The folder stick cannot be found now."));
+    assert!(s.window.nova.went.is_empty() && s.all(shows).len() == 1);
+    std::fs::rename(&away, &folder).unwrap();
+    s.press(shows);
+    assert_eq!(s.window.nova.went, [format!("show {}", file.display())]);
+}
+
 /// A large one takes a while: how far it is, and the way to end it.
 #[test]
 fn a_large_download_says_how_far_it_is_and_can_be_stopped() {
@@ -4115,7 +4161,7 @@ fn a_yes_to_a_site_can_be_taken_back_in_connections() {
         says(s, News::Wishes(Some(Wish { origin: origin.into(), what })));
         s.run(600.0);
         s.press(answer);
-        s.press("#connections");
+        websites(s);
         s.run(64.0);
     };
     wants(&mut s, "https://no.example", May::Hear, "[data-does=no]");
@@ -4356,7 +4402,7 @@ fn a_site_that_opens_another_program_asks_once_or_never_again() {
     assert!(s.all(".page-wish").is_empty(), "Escape is a no");
     let kept = serde_json::to_string(&super::signed::sites(&s.window.nova)).unwrap();
     assert!(kept.contains("zoommtg") && !kept.contains("join"), "what lies in the file: {kept}");
-    s.press("#connections");
+    websites(&mut s);
     s.press("[id='site-call.example'] .plug-entry");
     assert!(s.says("[id='site-call.example']").contains("call.example may open Zoom"));
     s.press("[id='starts-zoommtg-https://call.example']");
@@ -4397,6 +4443,9 @@ fn extends(s: &mut Screen) {
 
 /// Scrolls there and presses it.
 fn reach(s: &mut Screen, what: &str) {
+    if s.all(what).is_empty() {
+        s.every();
+    }
     let node = s.one(what);
     s.window.ui.scroll_into_view(node, stencil_ui::ScrollBlock::Center);
     s.run(32.0);
@@ -4405,13 +4454,21 @@ fn reach(s: &mut Screen, what: &str) {
 
 /// "From a file", and what the system's own window says then.
 fn from_file(s: &mut Screen, file: &std::path::Path) {
-    reach(s, "#extension");
+    if s.all("#extension-file").is_empty() {
+        s.press("#overview");
+        s.run(300.0);
+    }
     reach(s, "#extension-file");
     let (_, then) = s.window.nova.take_dialogs().pop().expect("a window for files");
     then(&mut s.window.nova, vec![file.into()]);
-    s.run(16.0);
-    s.until("it is read", |s| s.all("#extension-file[aria-busy=true]").is_empty());
-    s.run(64.0);
+    s.until("it is read", |s| s.says(".yes-title") == "Add Paper Hat?");
+    s.run(400.0);
+}
+
+fn adds_it(s: &mut Screen) {
+    s.press("#yes");
+    s.until("its line", |s| s.all(HAT).len() == 1);
+    s.run(400.0);
 }
 
 /// What lies in Nova's folder of them.
@@ -4420,8 +4477,10 @@ fn lie(s: &Screen) -> Vec<String> {
     all.into_iter().flatten().flatten().map(|it| it.file_name().to_string_lossy().into_owned()).collect()
 }
 
-const PART: &str = ".plug-extensions";
-const HAT: &str = ".plug-extensions .row-of";
+const PART: &str = ".shop";
+/// Its line at the left, and what it says when it is open.
+const HAT: &str = ".shop-yours [id^=extension-]";
+const OPEN: &str = "#open-extension";
 
 /// What is scrolled out of sight in Connections lies under the foot there, and is in nobody's way.
 #[test]
@@ -4433,13 +4492,14 @@ fn that_an_extension_is_on_is_not_said_over_its_own_row() {
     let file = hat(own.path());
     extends(&mut s);
     from_file(&mut s, &file);
-    s.press("[aria-label='Add it, Paper Hat']");
-    s.run(400.0);
-    s.press(&format!("{HAT} .plug-entry"));
+    adds_it(&mut s);
+    s.press(HAT);
     s.run(400.0);
     assert!(s.says(".note").starts_with("Paper Hat is on."), "{}", s.text());
-    let [note, set] = [".note", ".set"].map(|it| s.rect(s.one(it)));
-    assert!(note[1] >= set[1] + set[3], "{note:?} lies over {set:?}");
+    let (note, more) = (s.rect(s.one(".note")), s.rect(s.one(".shop-open .shop-more")));
+    assert!(note[1] >= more[1] + more[3], "{note:?} lies over {more:?}");
+    let line = s.rect(s.one(HAT));
+    assert!(note[1] >= line[1] + line[3], "{note:?} lies over {line:?}");
 }
 
 #[test]
@@ -4453,18 +4513,11 @@ fn an_extension_and_a_site_have_their_plain_signs_and_no_boxes() {
     from_file(&mut s, &file);
     s.over_nothing();
     s.run(600.0);
-    let asks = s.all(&format!("{PART} .plug-offer"))[0];
-    s.window.ui.scroll_into_view(asks, stencil_ui::ScrollBlock::Center);
-    s.run(300.0);
-    let [_, _, w, h] = s.bare_sign(asks);
-    assert_eq!([w, h], [18.0, 18.0], "before it is added");
-    s.press("[aria-label='Add it, Paper Hat']");
+    adds_it(&mut s);
     s.over_nothing();
     s.run(600.0);
-    let row = s.one(&format!("{HAT} .plug-entry"));
-    s.window.ui.scroll_into_view(row, stencil_ui::ScrollBlock::Center);
-    s.run(300.0);
-    let ([x, _, w, h], words) = (s.bare_sign(row), s.part(row, ".plug-what"));
+    let row = s.one(HAT);
+    let ([x, _, w, h], words) = (s.bare_sign(row), s.part(row, "b"));
     assert_eq!(([w, h], s.rect(words)[0]), ([18.0, 18.0], x + 28.0));
 }
 
@@ -4533,31 +4586,30 @@ fn an_extension_says_what_it_may_do_before_it_is_added_and_goes_with_all_it_had(
     let own = tempfile::tempdir().unwrap();
     let file = hat(own.path());
     extends(&mut s);
-    assert_eq!(s.says(PART), "", "without one there is no head, and the four stand behind a press");
-    reach(&mut s, "#extension");
+    assert!(s.all(HAT).is_empty(), "there is none, and the four stand in the shop");
     for it in &nova_pages::extension::OFFERS {
-        assert!(
-            [it.name, &it.what(), it.may, &it.not()].iter().all(|words| s.says(PART).contains(words)),
-            "{}: {}",
-            it.name,
-            s.says(PART)
-        );
+        // The last one has a short name in the shop.
+        reach(&mut s, &format!("#add-{}", it.name.to_lowercase().replace(' ', "-")));
+        s.run(400.0);
+        assert_eq!(s.says(".yes-title"), format!("Add {}?", it.name));
+        let says = s.says(".yes-line");
+        assert!([it.what(), it.may.into(), it.not()].iter().all(|words| says.contains(words.trim())), "{says}");
+        s.press("#yes-no");
+        s.run(400.0);
     }
-    assert!(!s.says(PART).contains("store of Chrome"), "the rows say whose they are, no sentence beside the buttons");
-    reach(&mut s, "#extension-none");
 
     from_file(&mut s, &file);
-    let says = s.says(PART);
-    assert!(
-        ["Paper Hat", EVERY, "Parts of it will not work: your bookmarks."].iter().all(|words| says.contains(words)),
-        "{says}"
-    );
+    let says = s.says(".yes-line");
+    assert!([EVERY, "Parts of it will not work: your bookmarks."].iter().all(|words| says.contains(words)), "{says}");
     assert!(s.all(HAT).is_empty() && s.all("[id^=extensions-]").is_empty(), "it is not there before I say so");
-    reach(&mut s, "#extension-none");
+    s.press("#yes-no");
+    s.run(400.0);
     assert!(!s.says(PART).contains("Paper Hat"));
     from_file(&mut s, &file);
-    reach(&mut s, "[aria-label='Add it, Paper Hat']");
-    assert!(s.says(HAT).contains("Paper Hat") && s.says(HAT).contains(EVERY), "{}", s.says(PART));
+    adds_it(&mut s);
+    s.press(HAT);
+    s.run(300.0);
+    assert!(s.says(HAT).contains("Paper Hat") && s.says(OPEN).contains(EVERY), "{}", s.says(PART));
     let [key] = &lie(&s)[..] else { panic!("{:?}", lie(&s)) };
     assert!(!key.contains("hat"), "a site cannot guess its address: {key}");
     assert_eq!(named(&s), cfg!(windows));
@@ -4565,12 +4617,18 @@ fn an_extension_says_what_it_may_do_before_it_is_added_and_goes_with_all_it_had(
     // It is still there tomorrow, and off is off.
     let mut s = s.again();
     extends(&mut s);
-    reach(&mut s, &format!("{HAT} .plug-entry"));
-    assert!(s.says(HAT).contains("Parts of it will not work: your bookmarks."));
+    s.press(HAT);
+    s.run(300.0);
+    assert!(s.says(OPEN).contains("Parts of it will not work: your bookmarks."));
     reach(&mut s, "[id^=uses-]");
-    assert!(s.says(&format!("{HAT} .plug-what")).contains("Off"), "{}", s.says(HAT));
+    assert!(s.says(HAT).contains("Off"), "{}", s.says(HAT));
+    // The page of that agent is loaded once one looks at it.
+    s.window.nova.act(|d| d.go(View::Thing(at)));
+    s.run(100.0);
     assert!(!named(&s));
-    reach(&mut s, &format!("{HAT} [data-does=remove]"));
+    s.press("#connections");
+    s.run(100.0);
+    reach(&mut s, &format!("{OPEN} [data-does=remove]"));
     assert!(s.all(HAT).is_empty() && lie(&s).is_empty(), "{:?}", lie(&s));
     assert!(file.join("manifest.json").exists(), "my own folder is not touched");
 }
@@ -4581,14 +4639,14 @@ fn another_file_than_the_one_that_was_tried_is_not_added() {
     page(&mut s);
     extends(&mut s);
     web(&mut s.window.nova).extensions.web = b"another one".to_vec();
-    reach(&mut s, "#extension");
-    // They come into sight by themselves.
-    s.press("[aria-label='Add, Dark Reader']");
+    reach(&mut s, "#add-dark-reader");
+    s.run(400.0);
+    s.press("#yes");
     s.until("a word about it", |s| s.window.nova.note().is_some());
     assert_eq!(s.window.nova.note(), Some("What came is not the Dark Reader that was tried, so it was not added."));
     s.run(64.0);
     assert!(s.all(HAT).is_empty() && lie(&s).is_empty(), "{:?}", lie(&s));
-    assert!(s.all("[aria-label='Add, Dark Reader']").len() == 1, "one can try again");
+    assert!(s.all("#add-dark-reader").len() == 1, "one can try again");
 }
 
 #[cfg(target_os = "macos")]
@@ -4603,7 +4661,7 @@ fn hatted(s: &mut Screen, own: &std::path::Path) -> ThingId {
         .unwrap();
     extends(s);
     from_file(s, &file);
-    reach(s, "[aria-label='Add it, Paper Hat']");
+    adds_it(s);
     s.press("#connections");
     go(s, mine);
     s.until("its own sign", |s| !s.all(".plug-sign .site-icon").is_empty());
@@ -4672,7 +4730,7 @@ fn a_sign_on_my_page_opens_those_that_are_on_and_a_page_of_an_agent_has_none() {
     let file = hat(own.path());
     extends(&mut s);
     from_file(&mut s, &file);
-    reach(&mut s, "[aria-label='Add it, Paper Hat']");
+    adds_it(&mut s);
     s.press("#connections");
     go(&mut s, mine);
     s.press(&sign);
@@ -4701,7 +4759,11 @@ fn a_sign_on_my_page_opens_those_that_are_on_and_a_page_of_an_agent_has_none() {
     web(&mut s.window.nova).extensions.there = false;
     s.press("#connections");
     s.run(64.0);
-    assert!(s.all(&sign).is_empty() && s.says(PART).is_empty(), "{}", s.says(PART));
+    assert!(
+        s.all(&sign).is_empty() && s.all(HAT).is_empty() && s.all("#extension-file").is_empty(),
+        "{}",
+        s.says(PART)
+    );
 }
 
 /// Of all that an agent can use nothing has a word for them. That none gets into a page of mine: `nova-pages`, extensions.
@@ -4790,7 +4852,8 @@ fn pictures_of_addresses_and_sign_ins() {
     s.shots("visits", &WIDE, 600.0);
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     s.press("#connections");
-    let it = s.one("#bring-over");
+    s.every();
+    let it = s.one("#setup-here");
     s.window.ui.scroll_into_view(it, stencil_ui::ScrollBlock::Center);
     s.shots("no-website", &WIDE, 600.0);
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
@@ -4800,6 +4863,7 @@ fn pictures_of_addresses_and_sign_ins() {
     all.keep(DOOR, "bob", Secret::new("second-word".into())).unwrap();
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
     s.run(300.0);
+    websites(&mut s);
     s.press("[id='site-shop.example'] .plug-entry");
     s.shots("websites", &WIDE, 600.0);
     s.window.ui.set_viewport(1440.0, 900.0, 2.0);
@@ -5097,6 +5161,79 @@ fn the_sign_of_a_page_that_comes_steps_back_and_is_whole_when_it_is_there() {
     assert_eq!(comes(&s), (0, 0));
 }
 
+/// Half an hour picture by picture: after an address was typed the row jumped by up to 50 dots when the name of its page came.
+#[test]
+fn the_row_slides_when_a_name_comes_by_itself_also_after_a_key() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    page(&mut s);
+    came(&mut s, "Bread");
+    for n in 0..8 {
+        new_page(&mut s);
+        s.say(&format!("site-{n}.test"));
+        s.run(100.0);
+    }
+    let all: Vec<_> = s.window.nova.desk.tabs().iter().filter_map(|it| it.main.thing()).collect();
+    go(&mut s, all[4]);
+    s.key(Key::Char('l'), CTRL);
+    s.key(Key::Escape, PLAIN);
+    s.run(1_500.0);
+    hears(&mut s, all[4], News::Title("Lamp seven with a long name".into()));
+    super::hear(&mut s.window.nova, ID, News::Loaded { ok: true });
+    let before = s.all("#tabs .tab").first().copied().unwrap();
+    let mut wide = vec![];
+    for _ in 0..40 {
+        s.run(16.0);
+        let [_, _, w, _] = s.rect(before);
+        wide.push(crate::glide::shown(&s.window.ui, before, w));
+    }
+    let steps: Vec<_> = wide.windows(2).map(|it| (it[1] - it[0]).abs()).filter(|it| *it > 0.05).collect();
+    assert!(s.says(".tab.on").contains("seven"), "{}", s.says(".tab.on"));
+    assert!(steps.len() > 3, "it jumped: {wide:?}");
+}
+
+/// Half an hour picture by picture: the address had the new name after a third of a second, and the tab the old one until all
+/// pictures of the page were there.
+#[test]
+fn a_tab_has_the_name_of_its_page_as_soon_as_it_is_known() {
+    let mut s = Screen::new();
+    page(&mut s);
+    came(&mut s, "Bread");
+    s.run(3_000.0);
+    says(&mut s, News::Loading);
+    says(&mut s, News::Address("https://example.test/lamps".into()));
+    s.run(1_000.0);
+    assert!(s.says(".tab.on").contains("Bread"), "the old name is none of the new address");
+    // An engine can give the address for a name until it has one.
+    says(&mut s, News::Title("example.test/lamps".into()));
+    s.run(1_000.0);
+    assert!(s.says(".tab.on").contains("Bread"), "{}", s.says(".tab.on"));
+    says(&mut s, News::Title("Lamps".into()));
+    s.until("its tab", |s| s.says(".tab.on").contains("Lamps"));
+    assert!(super::page(&s.window.nova, front(&s).unwrap()).unwrap().loading, "the rest still comes");
+}
+
+/// Half an hour picture by picture: between two sites the new address stood beside the name of the old page, also at a sign-in.
+#[test]
+fn the_name_of_the_page_before_never_stands_beside_another_site() {
+    let mut s = Screen::new();
+    page(&mut s);
+    came(&mut s, "Making an oar");
+    let line = |s: &Screen| s.says(".pane.on .page-address");
+    assert!(line(&s).contains("Making an oar"));
+    says(&mut s, News::Loading);
+    says(&mut s, News::Address("https://example.test/more".into()));
+    assert!(line(&s).contains("Making an oar"), "on one site it stays until the next one comes, and nothing blinks");
+    says(&mut s, News::Address("https://signin.example/bank".into()));
+    assert!(line(&s).contains("signin.example") && !line(&s).contains("Making an oar"), "{}", line(&s));
+    says(&mut s, News::Loaded { ok: true });
+    assert!(line(&s).contains("Making an oar"), "an engine that says no other name means this one");
+    says(&mut s, News::Loading);
+    says(&mut s, News::Address("https://bank.example/".into()));
+    says(&mut s, News::Title("Accounts".into()));
+    assert!(line(&s).contains("Accounts"));
+}
+
 /// Seen in the pictures of an hour: of the light edge round a dark sign only the four corners were left while its page came.
 #[test]
 fn the_edge_round_a_dark_sign_steps_back_with_it() {
@@ -5161,7 +5298,13 @@ fn enter_in_a_new_tab_goes_to_the_tab_that_has_this_very_address() {
     s.until("its name", |s| s.window.nova.desk.thing(one).is_some_and(|t| t.name == "Bread and salt"));
     let tabs = s.window.nova.desk.tabs().len();
     let pages = |s: &Screen| s.window.nova.desk.open_pages().count();
-    for typed in ["example.test/start", "https://example.test/start#salt"] {
+    for (at, typed) in [
+        ("https://example.test/start", "example.test/start"),
+        // Where in the page I am says nothing about which page I mean, unless I say it.
+        ("https://example.test/start#salt", "https://example.test/start"),
+        ("https://example.test/start#salt", "https://example.test/start#salt"),
+    ] {
+        hears(&mut s, one, News::Address(at.into()));
         new_page(&mut s);
         s.types(typed);
         s.run(48.0);
@@ -5173,6 +5316,19 @@ fn enter_in_a_new_tab_goes_to_the_tab_that_has_this_very_address() {
         s.key(Key::Enter, PLAIN);
         s.run(200.0);
         assert_eq!((front(&s), s.window.nova.desk.tabs().len()), (Some(one), tabs), "{typed}: the empty one is closed");
+    }
+    // What stands behind `#` can be another letter or another part, so there I am not led to the one that is open.
+    for (at, typed) in [
+        ("https://example.test/start#inbox", "https://example.test/start#sent"),
+        ("https://example.test/start", "https://example.test/start#sent"),
+    ] {
+        hears(&mut s, one, News::Address(at.into()));
+        new_page(&mut s);
+        s.types(typed);
+        s.run(48.0);
+        assert!(!s.says(".goes.at").contains("Open already"), "{typed} while {at} is open");
+        s.key(Key::Char('w'), CTRL);
+        s.run(200.0);
     }
     // Another page of the same site is another one.
     new_page(&mut s);
@@ -5701,8 +5857,8 @@ fn three_things_over_one_box_do_not_pile_up() {
     assert!(over(pill, view), "{pill:?} over {view:?}");
 }
 
-/// Who helps, the pages, the commands and what one prints come out of the box as a question does: as wide as its straight
-/// edge, down to it, and nothing that stood there before moves. They grow, and by key they are there.
+/// Who helps, the pages, the commands and what one prints come out of the box as a question does: as wide as it is, for
+/// the line in it has the edges of the words (decided 64), down behind its round corners, and nothing that stood there before moves. They grow, and by key they are there.
 #[test]
 fn what_opens_over_the_line_is_one_piece_with_the_box() {
     let mut s = Screen::new();
@@ -5732,7 +5888,7 @@ fn what_opens_over_the_line_is_one_piece_with_the_box() {
         assert!((half - before) * (whole - half) > 0.0, "{what}: it jumps from {before} over {half} to {whole}");
         let [view, paper, is] = [".over-view", ".box", is].map(|it| s.rect(s.one(it)));
         assert!(
-            view[0] == paper[0] + 22.0 && view[2] == paper[2] - 44.0 && (view[1] + view[3] - paper[1]).abs() < 0.5,
+            view[0] == paper[0] && view[2] == paper[2] && (view[1] + view[3] - paper[1] - 24.0).abs() < 0.5,
             "{what}: {view:?} on {paper:?}"
         );
         assert!(
@@ -5973,7 +6129,11 @@ fn setup_here_finds_saved_passwords_and_pairs_a_computer() {
         s.run(400.);
         s.press("#connections");
         s.run(400.);
-        s.press("#setup-here");
+        if width < 600. {
+            s.press("#half-overview");
+            s.run(300.);
+        }
+        reach(&mut s, "#setup-here");
         s.run(400.);
         s.shot(&format!("setup-menu-{look}"));
         // Without a browser there is only the file that one has.
@@ -6012,7 +6172,7 @@ fn setup_here_reads_no_profile_before_i_press_and_says_what_stays_in_chrome() {
     std::fs::write(home.join("programs/Chrome"), "").unwrap();
     web(&mut s.window.nova).brings.home = Some(home);
     s.press("#connections");
-    s.press("#setup-here");
+    s.adds("#setup-here");
     s.run(400.);
     for look in ["dusk", "night"] {
         s.window.nova.act(|d| _ = d.set("frame", look));
@@ -6056,7 +6216,7 @@ fn photos_of_setting_up_this_computer() {
             s.shot(&format!("set-up-{frame}-{wide}"));
             s.press("#connections");
             s.run(400.0);
-            s.press("#setup-here");
+            s.adds("#setup-here");
             s.run(400.0);
             s.shot(&format!("set-up-{frame}-{wide}-menu"));
             s.key(Key::Escape, PLAIN);

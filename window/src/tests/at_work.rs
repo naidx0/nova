@@ -45,6 +45,8 @@ pub struct Seen {
     pub works: f64,
     pub draws: f64,
     pub why: BTreeMap<&'static str, f64>,
+    /// When each was drawn, by the clock on the wall.
+    pub at: Vec<i64>,
 }
 
 /// A window of a system that plays the signs, as `signs::lent::Signs` does it: with no picture of its own while it has them.
@@ -53,20 +55,23 @@ pub fn played(s: &mut Screen) -> Lends {
     Lends::default()
 }
 
-/// A screen of 60 pictures a second, for so long. The engine works in real time, so this waits for it. `looks`: also what each
-/// picture was for, which reads all of them back.
+/// A screen of 60 pictures a second, for so long. The engine works in real time, so this waits for it. The clock at the wall goes
+/// with the pictures: how long a busy computer needs for one of them says nothing about what Nova draws. `looks`: also what
+/// each picture was for, which reads all of them back.
 pub fn seen(s: &mut Screen, lends: &mut Option<Lends>, seconds: f64, looks: bool) -> Seen {
     const APART: f64 = 1000.0 / 60.0;
-    let (from, begins) = (Instant::now(), s.now);
+    let (from, begins, wall) = (Instant::now(), s.now, crate::nova::now());
     let mut before = if looks { Some(s.image()) } else { None };
     let mut it = Seen::default();
     while s.now - begins < seconds * 1000.0 {
-        let ahead = s.now + APART - begins - from.elapsed().as_secs_f64() * 1000.0;
+        let next = s.now + APART;
+        let ahead = next - begins - from.elapsed().as_secs_f64() * 1000.0;
         std::thread::sleep(std::time::Duration::from_secs_f64(ahead.max(0.0) / 1000.0));
+        crate::nova::WALL.set(Some(wall + (next - begins) as i64));
         let used = thread_cpu_ms();
-        it.woke += f64::from(s.window.ui.next_timer_due().is_some_and(|at| at <= s.now + APART));
+        it.woke += f64::from(s.window.ui.next_timer_due().is_some_and(|at| at <= next));
         s.pictures.invalidate();
-        s.goes_to_picture(s.now + APART);
+        s.goes_to_picture(next);
         lends.iter_mut().for_each(|it| _ = it.looks(&mut s.window.ui));
         if !s.window.ui.needs_paint() || s.window.ui.occluded() {
             continue;
@@ -76,6 +81,7 @@ pub fn seen(s: &mut Screen, lends: &mut Option<Lends>, seconds: f64, looks: bool
         it.draws += thread_cpu_ms() - worked;
         it.works += worked - used;
         it.drawn += 1.0;
+        it.at.push(crate::nova::now());
         if let Some(was) = &mut before {
             let now = s.image();
             let why = differs(s, was, &now);
@@ -247,20 +253,20 @@ fn a_step_that_prints_a_thousand_lines_a_second_costs_no_more_pictures_than_one_
     let nothing = seen(&mut s, &mut lends, 4.0, false).drawn;
     prints(&mut s, 5);
     seen(&mut s, &mut lends, 1.5, false);
-    let (mut drawn, mut stood) = (0.0, std::collections::HashSet::new());
-    let from = Instant::now();
+    let (mut at, mut stood) = (vec![], std::collections::HashSet::new());
+    let begins = s.now;
     for tenth in 1..=40 {
         prints(&mut s, tenth * 100);
-        drawn += seen(&mut s, &mut lends, 0.1, false).drawn / 10.0;
+        at.append(&mut seen(&mut s, &mut lends, 0.1, false).at);
         stood.insert(s.says(".told-says"));
     }
-    // The clock beside it is that of the computer, and one with too much to do needs longer for these four seconds.
-    drawn /= from.elapsed().as_secs_f64().max(4.0);
+    let drawn = at.len() as f64 / ((s.now - begins) / 1000.0);
     println!("{nothing:.1} pictures a second, and {drawn:.1} while it prints: {stood:?}");
     assert!(stood.len() >= 4, "one sees it go on: {stood:?}");
     assert!(
         drawn <= 1.6 && drawn <= nothing + 0.3,
-        "{drawn:.1} pictures a second, and {nothing:.1} for one that prints nothing"
+        "{drawn:.1} pictures a second, and {nothing:.1} for one that prints nothing, at {:?}",
+        at.iter().map(|it| it % 100_000).collect::<Vec<_>>()
     );
 }
 
@@ -358,10 +364,16 @@ fn somebody_who_sees_nova_from_another_computer_gets_the_signs_that_nova_draws()
     let mut s = Screen::new();
     let mut lends = Some(played(&mut s));
     agents(&mut s, 1, "wait\n");
+    let has = |lends: &Option<Lends>| !lends.as_ref().unwrap().out.is_empty();
     for far in [false, true, false] {
         s.window.rate.far = far;
         seen(&mut s, &mut lends, 1.0, false);
-        assert_eq!(lends.as_ref().unwrap().out.is_empty(), far, "seen from afar: {far}");
+        // Before the system takes any the agent has begun, and that is by the clock on the wall.
+        let end = Instant::now() + std::time::Duration::from_secs(20);
+        while !far && !has(&lends) && Instant::now() < end {
+            seen(&mut s, &mut lends, 0.5, false);
+        }
+        assert_eq!(has(&lends), !far, "seen from afar: {far}");
     }
 }
 

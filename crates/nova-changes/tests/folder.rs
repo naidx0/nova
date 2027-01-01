@@ -186,8 +186,9 @@ mod unix {
 
     /// Everything that Nova asks git for. A new one has no line here, and then these tests are red until somebody has
     /// thought about it.
-    const CALLS: [(&str, Call); 46] = [
+    const CALLS: [(&str, Call); 47] = [
         ("add", Word),
+        ("am", Word),
         ("branch", Looks),
         ("bundle", Looks),
         ("cat-file", Looks),

@@ -401,6 +401,13 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             };
             return send(get(Get::Inbox(ask)), None);
         }
+        // There is no such letter, and that is said.
+        MailFiles => return send(get(Get::Inbox(AskBrain::Files(i64::MAX))), missing),
+        MailCardFiles => return send(get(Get::Inbox(AskBrain::CardFiles(DecisionId::new()))), missing),
+        MailAttached => {
+            let ask = AskBrain::Attached { letter: i64::MAX, file: brain::Attached::default() };
+            return send(get(Get::Inbox(ask)), missing);
+        }
         // No mailbox is connected here, so none of them is there, and nothing leaves a day that is only played.
         LetterBegin | LetterKeep | LetterFile | LetterNoFile | LetterFrom | LetterSend | LetterBack | LetterDrop => {
             let (id, says) = (Uuid::now_v7(), Says::default());
@@ -438,6 +445,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             let (link, digits) = ("not a link".into(), "000000".into());
             return send(get(Get::Join { link, digits }), Some(NoCode::Failed));
         }
+        GetOnline => return send(get(Get::Online), None),
         GetNames => return send(get(Get::Names { workspace: work.project, thing: work.thread }), None),
         GetSlashes => {
             return send(get(Get::Slashes { workspace: work.project, agent: "pretend".into(), typed: true }), None);
@@ -471,6 +479,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
             return send(act(Act::BringSkill { id, workspace: work.project }), missing);
         }
         GetSkillWays => return send(get(Get::SkillWays(work.project)), None),
+        GetOwnSkills => return send(get(Get::OwnSkills(vec!["notes".into()])), None),
         // Every part is asked for real, whatever else goes on. This one writes to the disk.
         GetCheck => return send(get(Get::Check(Part::Here)), None),
         // The pretend agent has no program of its own, so none is chosen.

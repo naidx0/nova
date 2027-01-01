@@ -121,6 +121,7 @@ pub fn pane(doc: &mut Document, at: NodeId, view: View, nova: &Nova) -> Box<dyn 
         View::Control => Box::new(control::Control::new(doc, at, nova)),
         View::Inbox(_) => Box::new(control::Control::small(at)),
         View::Usage => Box::new(usage::Page::new(at)),
+        View::Connections => Box::new(control::Control::connections(at)),
         View::Allow(id) => Box::new(pages::allow::Pane::new(at, id)),
     }
 }

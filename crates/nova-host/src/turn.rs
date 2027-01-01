@@ -256,6 +256,13 @@ struct Opens {
 }
 
 impl Live {
+    /// What it says of its plan. Is somebody else in there by now, it is the plan of the one before.
+    fn says_used(&self, host: &Arc<Host>, thing: ThingId, spans: Vec<nova_model::health::Span>, plan: String) {
+        if !self.signed_out {
+            host.says_used(thing, &self.agent, spans, plan);
+        }
+    }
+
     /// What this call began, or what of it has ended.
     fn notes(&mut self, part: &str, call: &Call) {
         let running = call.state == CallState::Running;
@@ -1764,7 +1771,7 @@ impl Worker {
                 false
             }
             Some(Event::Used(spans, plan)) => {
-                self.host.says_used(self.thing, &live.agent, spans, plan);
+                live.says_used(&self.host, self.thing, spans, plan);
                 false
             }
             Some(Event::Gone(_)) | None => true,
@@ -2291,7 +2298,7 @@ impl Worker {
                         host.hears_who(self.thing, &live.agent, signed_in, models, selected.as_deref(), live.opened)
                     }
                     Some(Event::Efforts { model, efforts }) => host.hears_efforts(&live.agent, &model, efforts),
-                    Some(Event::Used(spans, plan)) => host.says_used(self.thing, &live.agent, spans, plan),
+                    Some(Event::Used(spans, plan)) => live.says_used(&host, self.thing, spans, plan),
                     Some(Event::Fill(fill)) => drop(host.write(Keep::Soon, |w| fills(w, self.thing, fill))),
                     Some(Event::Shortened) => shortened(&host, self.thing, SHORTENED).unwrap_or_default(),
                     Some(Event::Summed(name)) => shortened(&host, self.thing, &summed(&name)).unwrap_or_default(),
@@ -3529,7 +3536,9 @@ impl Worker {
             });
         }
         let mut tries = None;
-        let theirs = matches!(ended.why, Why::Limit { .. }) && host.works_as_another(self.thing, &t.agent);
+        // Somebody signed in since it began, and perhaps neither of them has a name.
+        let before = self.live.as_ref().is_some_and(|it| it.agent == t.agent && it.signed_out);
+        let theirs = matches!(ended.why, Why::Limit { .. }) && (before || host.works_as_another(self.thing, &t.agent));
         match ended.why {
             // That is the plan of the account before, and the next program begins with the one of now.
             Why::Limit { .. } if theirs => {
@@ -3746,7 +3755,11 @@ impl Worker {
             }
             Event::NotBack(key) => self.not_back(&key, Some(t))?,
             Event::Spent(spent) => t.spent = Some(spent),
-            Event::Used(spans, plan) => host.says_used(thing, &t.agent, spans, plan),
+            Event::Used(spans, plan) => {
+                if let Some(live) = &self.live {
+                    live.says_used(&host, thing, spans, plan);
+                }
+            }
             Event::Who { signed_in, models, selected } => {
                 let opened = self.live.as_ref().map_or_else(Instant::now, |it| it.opened);
                 host.hears_who(thing, &t.agent, signed_in, models, selected.as_deref(), opened)

@@ -150,7 +150,7 @@ impl Host {
         let (name, Some(version)) = (agent.name(), version) else { return info };
         // Each sign-in keeps its own.
         let key = self.key_in_use(name);
-        if info.signed_in == Some(true) && self.core().programs == began {
+        if info.signed_in == Some(true) && self.core().changes(name) == began {
             self.is_in_again(&key);
         }
         // It can work without a sign-in, and its last talk was good.
@@ -186,7 +186,7 @@ impl Host {
             let (version, signed_in) = (version.clone(), it.signed_in?);
             Some(Said { version, signed_in, models: it.models, of: None, out: false })
         });
-        if let Some(said) = said.as_ref().filter(|_| self.core().programs == began) {
+        if let Some(said) = said.as_ref().filter(|_| self.core().changes(name) == began) {
             self.says(&key, said);
         }
         let Some(said) = said.or(known) else { return info };

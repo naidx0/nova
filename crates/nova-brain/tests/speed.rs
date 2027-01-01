@@ -161,3 +161,75 @@ fn two_hundred_thousand_letters_from_before() {
     drop(Brain::open(&file).unwrap());
     println!("open once more: {:?}", began.elapsed());
 }
+
+/// Sessions in 40 projects, letters between them, and one session that went on for a day: the newest 20,000 messages are its own.
+/// `cargo test --release -p nova-brain --test speed in_one_project -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn a_search_in_one_project() {
+    let many: usize = std::env::var("NOVA_MANY").ok().and_then(|it| it.parse().ok()).unwrap_or(300_000);
+    let folder = tempfile::tempdir().unwrap();
+    // Whoever tries another question wants the same file.
+    let kept = std::env::var("NOVA_KEEP").map(Into::into);
+    let mut it = Brain::open(&kept.unwrap_or(folder.path().to_path_buf()).join("brain.db")).unwrap();
+    for (key, kind) in [("mail", Kind::Mail), ("agents", Kind::Agent)] {
+        it.feed(key, kind, key, "").unwrap();
+        it.lets_agents(key, true).unwrap();
+    }
+    let words = ["orchard", "paper", "invoice", "market", "stand", "crate", "press", "plum", "till", "thursday"];
+    let long = many - 20_000;
+    for pack in (0..many).collect::<Vec<_>>().chunks(5_000) {
+        let all = pack.iter().map(|n| {
+            let talk = if *n < long { n / 5 } else { 1_000_000 };
+            let mine = talk % 2 == 0;
+            let one = Came {
+                ext: n.to_string(),
+                talk: talk.to_string(),
+                title: format!("About {talk}"),
+                handle: format!("p{}@example.com", talk % 4_000),
+                name: format!("Person {}", talk % 4_000),
+                at: NOW - (many - n) as i64 * (365 * DAY / many as i64),
+                text: format!(
+                    "{} river number{n}{}",
+                    (0..24).map(|k| words[(n * 7 + k * k * 3 + n / 11) % 10]).collect::<Vec<_>>().join(" "),
+                    if talk % 80 == 6 { " apricot" } else { "" },
+                ),
+                space: mine.then(|| format!("space {}", talk / 2 % 40)),
+                thing: mine.then(|| talk.to_string()),
+                ..Came::default()
+            };
+            (if mine { "agents" } else { "mail" }, one)
+        });
+        let (agents, mail): (Vec<_>, Vec<_>) = all.partition(|it| it.0 == "agents");
+        for (feed, own) in [("agents", agents), ("mail", mail)] {
+            it.put(feed, &own.into_iter().map(|it| it.1).collect::<Vec<_>>(), None, NOW).unwrap();
+        }
+    }
+    let count = |it: &Brain, words: &str, space: Option<&str>| {
+        it.ask("SELECT count(*) FROM found f JOIN entries e ON e.id = f.entry JOIN talks t ON t.id = e.talk WHERE t.kind = 'agent'", words, space).unwrap().ids[0]
+    };
+    let mut late = vec![];
+    let mut times = |name: String, does: &mut dyn FnMut()| {
+        if !times(&name, 50.0, does) {
+            late.push(name);
+        }
+    };
+    // As the open Inbox asks: with how many there would be for each choice of days.
+    let days = [1, 7, 30].map(|it| NOW - it * DAY).to_vec();
+    for (what, words) in
+        [("each message", "river"), ("one letter", "r"), ("1 talk in 80", "apricot"), ("one message", "number4712")]
+    {
+        println!("{what} has it: of this project {} are found", count(&it, words, Some("space 3")));
+        times(format!("  agent: {words}, in a project"), &mut || _ = it.ask("", words, Some("space 3")).unwrap());
+        times(format!("  agent: {words}, everywhere"), &mut || _ = it.ask("", words, None).unwrap());
+        times(format!("  what came in, {words}"), &mut || _ = it.came(words, ["", ""], 0, Some("space 3")).unwrap());
+        for (of, feed) in [("the list", None), ("the list of mail", Some("mail".to_owned()))] {
+            let look = Look { words: words.into(), count: 60, feed, ..Look::default() };
+            println!("  {of} shows {}", it.stream(&look, NOW).unwrap().talks.len());
+            times(format!("  {of}: {words}"), &mut || _ = it.stream(&look, NOW).unwrap());
+            let look = Look { days: days.clone(), ..look };
+            times(format!("  {of} with numbers: {words}"), &mut || _ = it.stream(&look, NOW).unwrap());
+        }
+    }
+    assert!(late.is_empty(), "later than 50 ms: {late:#?}");
+}

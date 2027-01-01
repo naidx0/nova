@@ -124,6 +124,12 @@ pub fn button(doc: &mut Document, at: NodeId) -> NodeId {
     bar::drop_down(doc, at, BUTTON, "Filter", None, menu)
 }
 
+/// The same where there is only room for its sign. Something is taken away by it: it says so.
+pub fn sign(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
+    let on = !nova.desk.table().sift.is_empty();
+    ui!(retain doc, at => <button id={BUTTON} class="icon" class:on={on} title="Filter" aria-label="Filter" aria-haspopup="menu" on:click={press(menu)}><i:{Icon::Filter}/></button>)
+}
+
 fn line(name: String, on: bool, many: u32, one: One) -> MenuItem {
     let does = press(move |n: &mut Nova| turns(n, &one));
     MenuItem::new(name).checked(on).sub(many.to_string()).on_click(move |doc| does.now(doc))

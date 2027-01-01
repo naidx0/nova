@@ -31,10 +31,20 @@ pub fn connects(s: &mut Screen, link: &str) {
     s.until("it works", |s| s.window.nova.desk.servers().iter().any(|it| it.works == Works::Yes));
 }
 
-/// The titles under this head, from top to bottom.
-pub fn under(s: &Screen, head: &str) -> Vec<String> {
-    let all = s.window.ui.query_all(&format!("#{head} .plug-what b")).unwrap();
-    all.into_iter().map(|it| s.window.ui.text_content(it)).collect()
+/// Of the services and agents at the left, from top to bottom: those that work here, those that need another computer, and
+/// those that need the person.
+pub fn under(s: &Screen, what: &str) -> Vec<String> {
+    let ui = &s.window.ui;
+    let name = |it: stencil_ui::NodeId| ui.text_content(s.part(it, "b"));
+    if what == SIGN_IN {
+        let all = s.all(".shop-needs .shop-need").into_iter();
+        return all.filter(|it| ui.query_all_in(*it, ".good").unwrap().is_empty()).map(name).collect();
+    }
+    let needs = under(s, SIGN_IN);
+    let all = s.all(".shop [aria-label=\"Services\"] .shop-line, .shop [aria-label=\"Agents\"] .shop-line");
+    let heard = |it: stencil_ui::NodeId| ui.attr(it, "aria-label").unwrap().text().unwrap().into_owned();
+    let there = |it| ["Through", "through", "while ", " is away"].iter().any(|words| heard(it).contains(words));
+    all.into_iter().filter(|it| there(*it) == (what == THERE)).map(name).filter(|it| !needs.contains(it)).collect()
 }
 
 pub fn no(s: &mut Screen) {
@@ -43,9 +53,9 @@ pub fn no(s: &mut Screen) {
     s.run(500.0);
 }
 
-const HERE: &str = "works-here";
-const THERE: &str = "works-there";
-const SIGN_IN: &str = "wants-sign-in";
+pub const HERE: &str = "here";
+pub const THERE: &str = "there";
+pub const SIGN_IN: &str = "the person";
 
 /// The Desk with a service and with Codex signed in, and a new Laptop where Grok wants a sign-in and Codex is not.
 /// `nobody`: no other agent works on the Laptop.
@@ -68,9 +78,7 @@ fn two_and_engine(site: &Orchard, nobody: bool) -> (Screen, Screen, TurnsOff) {
         }
     });
     connected(&mut b);
-    assert!(b.all(".plug-places").is_empty(), "one computer has nothing to tell apart: {}", b.says(".plugs"));
-    let heads = b.says(".plugs h2");
-    assert!(heads.contains("Agents") && !heads.contains("Works here"), "{heads}");
+    assert!(under(&b, THERE).is_empty(), "one computer has nothing to tell apart: {}", b.says(".shop"));
     joins(&mut b, &mut a);
     b.until("the other computer", |s| s.window.nova.desk.own_computers().len() == 2);
     (a, b, engine)
@@ -79,8 +87,10 @@ fn two_and_engine(site: &Orchard, nobody: bool) -> (Screen, Screen, TurnsOff) {
 /// With the link and the digits that the other one shows.
 pub fn joins(b: &mut Screen, a: &mut Screen) {
     let (link, digits) = shown(a);
-    b.window.ui.scroll_into_view(b.one("#join"), stencil_ui::ScrollBlock::Center);
-    b.run(300.0);
+    if b.all(".shop").is_empty() {
+        b.press("#connections");
+    }
+    crate::devices::tests::another(b);
     b.press("#join");
     b.does(InputEvent::Paste(link));
     b.run(64.0);
@@ -92,46 +102,43 @@ fn after_pairing_one_sees_what_works_here_what_needs_the_other_and_what_wants_a_
     let site = Orchard::open();
     let (mut a, mut b) = two(&site, false);
     no(&mut b);
-    b.until("the three heads", |s| [HERE, THERE, SIGN_IN].iter().all(|it| !under(s, it).is_empty()));
+    b.until("what stands where", |s| [HERE, THERE, SIGN_IN].iter().all(|it| !under(s, it).is_empty()));
     b.until("the service", |s| under(s, THERE).len() == 3);
     b.run(600.0);
-    let set = b.rect(b.one(".set .scrolls"));
-    let first = b.rect(b.one("#works-here h2"));
+    let set = b.rect(b.one(".shop-list"));
+    let first = b.rect(b.one(".shop-needs"));
     assert!(first[1] >= set[1] && first[1] < set[1] + 200.0, "one sees it from its top: {first:?} in {set:?}");
-    assert_eq!(under(&b, THERE)[..2], ["Codex", "Mine"], "{}", b.says(".plugs"));
+    assert_eq!(under(&b, THERE)[..2], ["127-0-0-1", "Codex"], "{}", b.says(".shop"));
     assert_eq!(under(&b, SIGN_IN), ["Grok Build"]);
-    assert_eq!(b.says("#works-there h2"), "Needs the other computer");
-    let codex = b.says("#works-there #program-1");
-    assert!(codex.contains("Works while Desk is on") && codex.contains("Install here"), "{codex}");
+    assert!(b.says("#program-1").contains("Through Desk"), "{}", b.says(".shop"));
+    assert_eq!(b.act_says("#program-1"), "Install here");
     let orchard = b.window.nova.desk.servers()[0].id;
     let row = format!("#server-{orchard}");
-    assert!(b.says(&row).contains("Works through Desk") && b.says(&row).contains("Sign in here too"));
-    assert_eq!(b.all(&format!("{row} .plug-end svg")).len(), 1, "it works, so it has its tick");
-    assert_eq!(under(&a, HERE).len(), 0, "the first one did not let it in, so it has one computer as before");
+    assert!(b.says(&row).contains("Through Desk"), "{}", b.says(&row));
+    assert_eq!(b.act_says(&row), "Sign in here too");
+    assert!(b.all(&format!("{row}.off, {row} .wrong")).is_empty(), "it works");
+    assert_eq!(under(&a, THERE).len(), 0, "the first one did not let it in, so it has one computer as before");
 
     // The other one goes: the sign of it in a moment, no tick, and nothing moves away.
     let road = b.window.nova.roads().into_iter().find(|it| it != nova_desk::HERE).unwrap();
     b.window.nova.act(|d| d.hear(&road, nova_model::Down::Bye { words: nova_model::AWAY.into() }));
     b.run(64.0);
-    assert_eq!(b.says(&format!("{row} .gone")), "Desk", "{}", b.says(&row));
-    assert!(b.all(&format!("{row} .plug-end svg")).is_empty(), "what is away has no tick");
-    assert!(!b.says(&row).contains("Works through") && !b.says(&row).contains("is away"), "{}", b.says(&row));
+    assert!(b.says(&row).contains("Desk is away"), "{}", b.says(&row));
+    assert!(!b.says(&row).contains("Through"), "{}", b.says(&row));
     let heard = b.window.ui.attr(b.one(&row), "aria-label").unwrap().text().unwrap().into_owned();
     assert!(heard.contains("Desk is away"), "{heard}");
     assert_eq!(under(&b, THERE).len(), 3);
 
     // Signed in here it works here. Whoever signed in sees it go up at once, also with the pointer over it.
     let went = b.window.nova.went.len();
-    b.window.ui.scroll_into_view(b.one(&row), stencil_ui::ScrollBlock::Center);
-    b.run(300.0);
-    b.press(&format!("{row} [data-does=\"does\"]"));
+    b.acts(&row);
     b.until("the browser", |s| s.window.nova.went.len() > went);
     allow(&b.window.nova.went[went]);
     b.until("its own", |s| s.window.nova.desk.servers().iter().filter(|it| it.works == Works::Yes).count() == 2);
     b.run(300.0);
     let is = |it: &String| it.starts_with("127");
     assert!(!b.says(&row).contains("Sign in here"), "it is done: {}", b.says(&row));
-    b.until("it is under Works here, once", |s| under(s, HERE).iter().any(is) && !under(s, THERE).iter().any(is));
+    b.until("it works here, once", |s| under(s, HERE).iter().any(is) && !under(s, THERE).iter().any(is));
     a.run(16.0);
 }
 
@@ -147,14 +154,14 @@ fn after_either_answer_the_list_stands_at_its_top() {
             b.until("what the Desk has", |s| under(s, THERE).len() == 3);
             b.run(600.0);
             // Somebody looked further down behind it, or a row came in over what they saw.
-            let last = b.all(".plugs h2").pop().unwrap();
+            let last = b.all(".shop-list .shop-line").pop().unwrap();
             b.window.ui.scroll_into_view(last, stencil_ui::ScrollBlock::End);
             b.run(300.0);
             b.press(answer);
             b.until("no question any more", |s| s.all(".yes-title").is_empty());
             b.run(600.0);
-            let set = b.rect(b.one(".set .scrolls"));
-            let first = b.rect(b.one("#works-here h2"));
+            let set = b.rect(b.one(".shop-list"));
+            let first = b.rect(b.one(".shop-needs"));
             let from = first[1] - set[1];
             assert!((0.0..200.0).contains(&from), "{answer} at {wide}: {first:?} in {set:?}");
             a.run(16.0);
@@ -168,7 +175,7 @@ fn a_first_page_offers_who_works_on_the_other_computer() {
     let site = Orchard::open();
     let (mut a, mut b) = two(&site, true);
     no(&mut b);
-    b.press("#settings-close");
+    b.leaves();
     b.run(400.0);
     b.until("who works there", |s| !s.all("#lends-codex").is_empty());
     let says = b.says(".minute-lends");
@@ -177,8 +184,8 @@ fn a_first_page_offers_who_works_on_the_other_computer() {
     assert!(b.says(".minute").contains("Sign in to Grok Build"), "and one can still have it here");
     b.press("#lends-all");
     b.run(300.0);
-    assert!(!b.all("#works-here, #works-there").is_empty(), "all of the same list");
-    b.press("#settings-close");
+    assert!(!under(&b, THERE).is_empty(), "all of the same list");
+    b.leaves();
     b.run(400.0);
     b.press("#lends-codex");
     b.run(300.0);
@@ -210,25 +217,20 @@ fn what_the_other_computer_lends_is_away_with_it_comes_back_waits_there_and_ends
     };
     assert!(chooses(&mut b), "Mine is only on the Desk");
     let was = [HERE, THERE, SIGN_IN].map(|it| under(&b, it));
-    let row = "#works-there .plug-row";
-    assert!(b.says("#whole").contains("1 works through Desk"), "{}", b.says("#whole"));
+    let all = |s: &Screen| s.says(".shop-list");
+    assert_eq!(all(&b).matches("Through Desk").count(), 3, "{}", all(&b));
 
     engine.off();
-    b.until("it is away, everywhere in the list", |s| s.each(&format!("{row} .gone")).len() == 3);
+    b.until("it is away, everywhere in the list", |s| all(s).matches("Desk is away").count() == 3);
     assert_eq!([HERE, THERE, SIGN_IN].map(|it| under(&b, it)), was, "nothing moves for that");
-    assert!(!b.says("#works-there").contains("Works through"), "{}", b.says(".plugs"));
-    assert!(
-        b.says("#whole").contains("1 waits for Desk") && !b.says("#whole").contains("through"),
-        "{}",
-        b.says("#whole")
-    );
+    assert!(!all(&b).contains("Through"), "{}", all(&b));
     assert!(chooses(&mut b), "what one writes there waits for it, so its list stands as it was");
 
     engine.on();
-    b.until("it is back", |s| s.all(&format!("{row} .gone")).is_empty());
+    b.until("it is back", |s| !all(s).contains("Desk is away"));
     b.until("and says so", |s| {
-        let all = s.says("#works-there");
-        all.matches("Works while Desk is on").count() + all.matches("Works through Desk").count() == 3
+        let all = all(s);
+        all.matches("Through Desk").count() == 3
     });
     assert_eq!([HERE, THERE, SIGN_IN].map(|it| under(&b, it)), was);
     // Its models come right behind it.
@@ -239,30 +241,29 @@ fn what_the_other_computer_lends_is_away_with_it_comes_back_waits_there_and_ends
     }
 
     // Somebody over there has to say yes. That is no matter of this list, and here nothing offers to.
-    let said = b.says(".plug-places");
+    b.until("nothing is on its way", |s| !all(s).contains("Connecting"));
+    let said = all(&b);
     a.until("its engine", |s| s.window.nova.desk.computers()[0].reach == nova_desk::Reach::Here);
-    a.press("#settings-close");
+    a.leaves();
     a.window.nova.act(|d| d.let_agents(0, nova_model::Rights::Asks));
     a.until("it asks", |s| s.window.nova.desk.rights_at(0) == Some(nova_model::Rights::Asks));
     a.say("ask rm -r old");
     a.until("the question there", |s| !s.all(".question").is_empty());
     b.until("the session that waits", |s| s.window.nova.desk.things().any(|it| it.mark == nova_model::Mark::Asks));
     b.run(300.0);
-    assert_eq!(b.says(".plug-places"), said);
+    assert_eq!(all(&b), said);
 
     // The Desk takes the Laptop off its list.
     connected(&mut a);
-    a.until("the Laptop", |s| !s.all("[id^=\"phone-\"] .entry").is_empty());
-    a.window.ui.scroll_into_view(a.one("[id^=\"phone-\"]"), stencil_ui::ScrollBlock::Center);
+    a.until("the Laptop", |s| !s.all("[id^=\"phone-\"]").is_empty());
+    a.opens("[id^=\"phone-\"]");
     a.run(300.0);
-    a.press("[id^=\"phone-\"] .entry");
-    a.run(300.0);
-    a.press("[id^=\"phone-\"] [data-does=\"remove\"]");
-    a.press("[id^=\"phone-\"] [data-does=\"remove\"]");
-    b.until("why", |s| s.says(".set [id^=\"computer-\"]").contains("did not let you in"));
+    a.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
+    a.press("[id^=\"open-phone-\"] [data-does=\"remove\"]");
+    b.until("why", |s| s.says(".shop [id^=\"computer-\"]").contains("did not let you in"));
     b.run(64.0);
-    assert!(b.all(".plug-places").is_empty(), "one computer again: {}", b.says(".plugs"));
-    assert!(!b.says(".plugs").contains("Mine") && !b.says(".plugs").contains("while Desk"), "{}", b.says(".plugs"));
+    assert!(under(&b, THERE).is_empty(), "one computer again: {}", b.says(".shop"));
+    assert!(!b.says(".shop").contains("Mine") && !b.says(".shop").contains("while Desk"), "{}", b.says(".shop"));
     assert!(!chooses(&mut b));
 }
 
@@ -293,35 +294,29 @@ fn a_plugin_and_a_skill_of_the_other_computer_are_there_with_its_name_and_withou
     connected(&mut b);
     joins(&mut b, &mut a);
     no(&mut b);
-    b.until("the plugin and the skill", |s| {
-        under(s, THERE).contains(&"tea".into()) && s.says("#whole").contains("Show 1 skill")
-    });
+    b.until("the plugin and the skill", |s| under(s, THERE).contains(&"tea".into()) && s.says("#skills").contains('1'));
     assert!(b.window.nova.desk.plugins.is_empty(), "nothing was installed here");
-    assert!(b.says("#whole").contains("rojects and skills need no sign-in"), "{}", b.says("#whole"));
     assert!(b.all(".skill").is_empty(), "one line, and no row for each");
-    b.press("#skills-show");
+    b.press("#skills");
     b.run(300.0);
-    assert!(b.says("#whole-skills .plug-row").starts_with("stock"), "{}", b.says("#whole"));
-    let row = b.all("#works-there .plug-row").into_iter().find(|it| b.window.ui.text_content(*it).starts_with("tea"));
+    assert!(b.says(".skill").starts_with("stock"), "{}", b.says(".shop"));
+    let row = b.all(".shop-line").into_iter().find(|it| b.window.ui.text_content(*it).starts_with("tea"));
     let row = row.unwrap();
-    assert!(b.window.ui.text_content(row).contains("Works through Desk"), "{}", b.says("#works-there"));
-    let entry = b.part(row, ".entry");
-    b.press_with(entry, stencil_ui::PointerButton::Primary);
+    assert!(b.window.ui.text_content(row).contains("Through Desk"), "{}", b.says(".shop"));
+    b.press_with(row, stencil_ui::PointerButton::Primary);
     b.run(500.0);
-    let all = b.says(".plugs");
+    let all = b.says(".shop");
     assert!(b.all("#remove-plugin").is_empty() && !all.contains("fetch-the-water"), "{all}");
     let road = b.window.nova.roads().into_iter().find(|it| it != nova_desk::HERE).unwrap();
     b.window.nova.act(|d| d.hear(&road, nova_model::Down::Bye { words: nova_model::AWAY.into() }));
     b.run(300.0);
-    assert_eq!(
-        b.says("#works-there .gone") + &b.says("#whole-skills .gone"),
-        "DeskDesk",
-        "both stay: {}",
-        b.says(".plugs")
-    );
+    assert_eq!(under(&b, THERE), ["tea"], "it stays");
+    b.press("#skills");
+    b.run(300.0);
+    assert!(b.says(".skill").contains("Desk"), "and the skill, too: {}", b.says(".shop"));
     b.window.nova.act(|d| d.hear(&road, nova_model::Down::Bye { words: nova_model::NO_ENTRY.into() }));
     b.run(300.0);
-    let all = b.says(".plugs");
+    let all = b.says(".shop");
     assert!(!all.contains("tea") && !all.contains("stock"), "the Desk took them back: {all}");
     a.run(16.0);
 }
@@ -435,7 +430,7 @@ fn pictures_of_what_works_where() {
         .iter()
         .find_map(|(_, it)| (it.name == "Desk").then(|| it.road.unwrap().to_owned()));
     b.window.nova.act(|d| d.hear(&road.unwrap(), nova_model::Down::Bye { words: nova_model::AWAY.into() }));
-    let first = b.all(".plugs h2")[0];
+    let first = b.all(".shop h2")[0];
     b.window.ui.scroll_into_view(first, stencil_ui::ScrollBlock::Center);
     b.over_nothing();
     b.run(500.0);
@@ -443,7 +438,7 @@ fn pictures_of_what_works_where() {
 
     let (mut a, mut b) = two(&site, true);
     no(&mut b);
-    b.press("#settings-close");
+    b.leaves();
     b.until("what the Desk has", |s| !s.window.nova.desk.servers().is_empty());
     b.run(1_000.0);
     for look in ["night", "black"] {

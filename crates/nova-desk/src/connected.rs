@@ -335,9 +335,15 @@ impl Connected {
 
     /// The groups in numbers, and what one press can give this computer. Nothing with one computer.
     pub fn sum(&self, d: &Desk) -> Option<Sum> {
-        if !works::several(d) {
-            return None;
-        }
+        works::several(d).then(|| self.sums(d))
+    }
+
+    /// What one press can give this computer, also when it is the only one.
+    pub fn lacks(&self, d: &Desk) -> Vec<works::Lack> {
+        self.sums(d).lacks
+    }
+
+    fn sums(&self, d: &Desk) -> Sum {
         let fresh = self.now.is_empty().then(|| works::Same::new(d));
         let same = fresh.as_ref().unwrap_or(&self.same);
         let own = |row: &Row| row.group() < 2 && !same.folds(*row);
@@ -345,7 +351,7 @@ impl Connected {
             let place = works::place(d, same, row, self.places.get(&row).copied());
             (row, place, works::says(self, d, same, row, place, self.alone(d, row)))
         });
-        Some(works::sum(self, d, rows))
+        works::sum(self, d, rows)
     }
 
     /// How a row stands, with what the other computers of the person give it.
