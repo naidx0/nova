@@ -93,6 +93,7 @@ fn act_kind(act: &Act) -> usize {
         Act::Disallow { .. } => 45,
         Act::Pick { .. } => 46,
         Act::Know(_) => 47,
+        Act::SignOuts(_) => 80,
         Act::Copy { .. } => 48,
         Act::Goal { .. } => 49,
         Act::Nick { .. } => 50,
@@ -126,7 +127,7 @@ fn act_kind(act: &Act) -> usize {
         Act::Bring { .. } => 78,
     }
 }
-const ACTS: usize = 80;
+const ACTS: usize = 81;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -260,6 +261,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         }
         61 => Act::RightsHere { thing, rights: Some(Rights::All) },
         47 => Act::Know(Box::new(Memory::new(MemoryId(id), "Guests may merge.".into(), None, None, i64::MAX))),
+        80 => Act::SignOuts(vec![SignOut { of: OutOf::All, on: HostId(id), at: 1, stays: false, done: false }]),
         29 => Act::StopCall { thing, call: ItemId(id) },
         45 => Act::Disallow { thing },
         46 => Act::Pick { id: thing, pick: Pick { agent: "pretend".into(), model: None, effort: None } },

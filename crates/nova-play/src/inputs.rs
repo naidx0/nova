@@ -13,8 +13,9 @@ use crate::{
 use nova_desk::{KEYS, Need, View};
 use nova_model::{
     Act, ActId, AskId, AskMoments, BatchId, Browser, CallerId, DecisionId, Do, DoAccount, DoBatch, DoControl, DoDoor,
-    DoDraft, DoWaiting, DraftId, Get, How, ItemId, Kind, Lent, LentId, Memory, MemoryId, MomentId, NoCode, PageAnswer,
-    PersonId, RoutineId, RuleId, RunId, ServerId, Soon, SortedBy, ThingId, Up, Use, Want, Yours,
+    DoDraft, DoWaiting, DraftId, Get, HostId, How, ItemId, Kind, Lent, LentId, Memory, MemoryId, MomentId, NoCode,
+    OutOf, PageAnswer, PersonId, RoutineId, RuleId, RunId, ServerId, SignOut, Soon, SortedBy, ThingId, Up, Use, Want,
+    Yours,
     brain::{self, AskBrain, DoFeed, DoTalk, Look},
     changes::{AskChanges, DoChanges, Next, Span, What},
     health::Part,
@@ -343,6 +344,11 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         Know => {
             let it = Memory::new(MemoryId::new(), "The shop is shut on Mondays".into(), None, None, 1);
             return send(act(Act::Know(Box::new(it))), None);
+        }
+        // What the person signed out of on a computer that is off.
+        SignOuts => {
+            let it = SignOut { of: OutOf::All, on: HostId::new(), at: 1, stays: false, done: false };
+            return send(act(Act::SignOuts(vec![it])), None);
         }
         Unknown => return send(act(Act::Unknown(json!({"future_change":{}}))), invalid),
         GetOlder => return send(get(Get::Older { thing, before: 20, count: 5, light: false }), None),

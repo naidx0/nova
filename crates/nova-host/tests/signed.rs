@@ -1,5 +1,6 @@
 //! Where the person is signed in on one computer stands at all of their computers. The browser is in the windows, so they say it,
-//! and the engine keeps it for when none is open.
+//! and the engine keeps it for when none is open. And what they sign out of: whoever hears that keeps it for the computer that
+//! it is for.
 use super::house::{self, House, Seat};
 use nova_link::Accepted;
 use nova_model::{
@@ -163,4 +164,100 @@ async fn a_list_without_an_end_is_cut() {
     let many: Vec<_> = (0..signed::MOST as Ms + 500).map(|n| site(&format!("s{n:05}.example"), true, n)).collect();
     assert_eq!(says(&mut owner, many.clone()).await, Ok(Got::Signed));
     hears(&mut owner, &many[500..]).await;
+}
+
+fn out(of: OutOf, on: HostId, moment: Ms) -> SignOut {
+    SignOut { of, on, at: at(moment), stays: false, done: false }
+}
+
+fn shop() -> OutOf {
+    OutOf::Site("shop.example".into())
+}
+
+/// What a window knows now of what one signed out of.
+fn outs(seat: &Seat) -> Vec<SignOut> {
+    let said = |down: &Down| if let Down::Signed(it) = down { Some(it.outs.clone()) } else { None };
+    seat.heard.iter().rev().find_map(said).unwrap_or_default()
+}
+
+async fn hears_out(seat: &mut Seat, all: &[SignOut]) {
+    seat.until("what one signs out of", |s| outs(s) == all).await;
+}
+
+/// The computer that it is for is off now. Whichever of the others it meets first tells it.
+#[tokio::test]
+async fn what_one_signs_out_of_on_a_computer_that_is_off_is_kept_by_the_others() {
+    let (mut house, mut owner) = House::new().await;
+    let (mut laptop, (_, mut guest)) =
+        (elsewhere(&house).await, house.guest(&mut owner, May::Ask, See::All, "Ada").await);
+    let (off, lost) = (HostId::new(), HostId::new());
+    let all = [out(shop(), off, 1_000), out(OutOf::All, lost, 2_000)];
+    let no = guest.act(Act::SignOuts(all.to_vec())).await;
+    assert!(matches!(no, Outcome::No(No { code: NoCode::Forbidden, .. })), "{no:?}");
+    // It can be said at each computer of the person.
+    laptop.does(Act::SignOuts(all.to_vec())).await;
+    hears_out(&mut laptop, &all).await;
+    hears_out(&mut owner, &all).await;
+    owner.says(house.thread, "@agent\nsay Good morning").await;
+    guest.until_said("Good morning").await;
+    assert!(!guest.all().contains("shop.example"), "{}", guest.all());
+    drop((owner, laptop, guest));
+    house.host.end();
+    (house.door, house.host) = house::start(house.folder.path());
+    hears_out(&mut elsewhere(&house).await, &all).await;
+}
+
+/// What two computers tell each other crosses on its way, and each says it again when they meet.
+#[tokio::test]
+async fn of_two_words_about_the_same_the_later_one_counts() {
+    let (_house, mut owner) = House::new().await;
+    let off = HostId::new();
+    let said = out(shop(), off, 1_000);
+    let stays = SignOut { stays: true, ..said.clone() };
+    let done = SignOut { done: true, ..said.clone() };
+    let (anew, other) = (out(shop(), off, 2_000), out(shop(), HostId::new(), 1_500));
+    for (case, new, counts) in [
+        ("it is said", &said, &said),
+        ("and taken back", &stays, &stays),
+        ("another computer says it again, as it heard it first", &said, &stays),
+        ("it was done before it was taken back", &done, &done),
+        ("who took it back says so again", &stays, &done),
+        ("the person signs out once more", &anew, &anew),
+        ("what was done before that is no news", &done, &anew),
+    ] {
+        owner.does(Act::SignOuts(vec![new.clone()])).await;
+        hears_out(&mut owner, std::slice::from_ref(counts)).await;
+        let told = |s: &Seat| s.heard.iter().filter(|it| matches!(it, Down::Signed(_))).count();
+        let before = told(&owner);
+        owner.does(Act::SignOuts(vec![new.clone(), new.clone()])).await;
+        assert_eq!((told(&owner), outs(&owner)), (before, vec![counts.clone()]), "{case}");
+    }
+    // The same site on another computer is something else.
+    owner.does(Act::SignOuts(vec![other.clone()])).await;
+    hears_out(&mut owner, &[anew, other]).await;
+}
+
+#[tokio::test]
+async fn what_only_a_newer_nova_knows_is_given_on_as_it_came() {
+    let (house, mut owner) = House::new().await;
+    let new = out(OutOf::Unknown(serde_json::json!({"passkey": "shop.example"})), HostId::new(), 1_000);
+    owner.does(Act::SignOuts(vec![new.clone()])).await;
+    hears_out(&mut owner, std::slice::from_ref(&new)).await;
+    hears_out(&mut elsewhere(&house).await, std::slice::from_ref(&new)).await;
+    assert!(owner.all().contains(r#""of":{"passkey":"shop.example"}"#), "{}", owner.all());
+}
+
+/// A computer can be off for half a year. What is done needs nobody any more.
+#[tokio::test]
+async fn what_waits_is_kept_and_what_is_done_is_forgotten_after_a_while() {
+    let (_house, mut owner) = House::new().await;
+    let long_ago = |n: u128| out(shop(), HostId(uuid::Uuid::from_u128(n)), -200 * 24 * 3_600_000);
+    let waits = long_ago(1);
+    let (done, stays) = (SignOut { done: true, ..long_ago(2) }, SignOut { stays: true, ..long_ago(3) });
+    owner.does(Act::SignOuts(vec![done, waits.clone(), stays])).await;
+    hears_out(&mut owner, std::slice::from_ref(&waits)).await;
+    let many: Vec<_> =
+        (0..signed::MOST as Ms + 500).map(|n| out(OutOf::Site(format!("s{n:05}.example")), waits.on, n)).collect();
+    owner.does(Act::SignOuts(many.clone())).await;
+    hears_out(&mut owner, &many[500..]).await;
 }

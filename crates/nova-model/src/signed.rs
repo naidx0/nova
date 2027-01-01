@@ -1,10 +1,12 @@
-//! At which websites the person is signed in on each of their computers, and since when.
+//! At which websites the person is signed in on each of their computers, and since when. And what they signed out of: one word
+//! for one thing on one computer. All computers of the person keep it, so it also comes to one that is off now.
 //!
 //! Nothing in here signs in to anything, and nobody reads from it who somebody is there: a site by its name, where its form
 //! stands and since when. No name, no password and no cookie. Only the person's own computers hear it, and never a guest.
 
-use crate::{Ms, files, origin_of, site_of};
+use crate::{HostId, Ms, ServerId, files, origin_of, site_of};
 use serde::{Deserialize, Serialize};
+use std::ops::Not;
 
 /// Nobody has so many. Of more the newest stay.
 pub const MOST: usize = 2_000;
@@ -32,12 +34,75 @@ impl SignedSite {
     }
 }
 
+/// What one signs out of, as it is called on the computer that this is for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutOf {
+    /// Whatever somebody is signed in to there.
+    All,
+    /// See `SignedSite::site`.
+    Site(String),
+    /// Its key, too, where one gave it a key in place of signing in.
+    Service(ServerId),
+    /// An agent, and which of its accounts: see `account_key`.
+    Account(String),
+    Github,
+    /// A newer Nova said it. It is kept and given on for the one that knows it.
+    #[serde(untagged)]
+    Unknown(serde_json::Value),
+}
+
+/// The person signs out of this on that computer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignOut {
+    pub of: OutOf,
+    pub on: HostId,
+    /// When they said so, by the clock of that computer. Who signed in there later stays signed in.
+    pub at: Ms,
+    /// They took it back before it was done.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub stays: bool,
+    /// Nobody is signed in there any more, or nobody was.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub done: bool,
+}
+
+impl SignOut {
+    /// Somebody has still to do it.
+    pub fn waits(&self) -> bool {
+        !self.done && !self.stays
+    }
+
+    /// Of two words about the same the one that counts is said later. What was done before it was taken back is done.
+    fn after(&self, had: &Self) -> bool {
+        (self.at, self.done, self.stays) > (had.at, had.done, had.stays)
+    }
+
+    /// Puts it to those that are known. Nothing when it is no news.
+    pub fn put(self, all: &mut Vec<Self>) -> bool {
+        match all.iter_mut().find(|had| had.on == self.on && had.of == self.of) {
+            Some(had) if !self.after(had) => false,
+            Some(had) => {
+                *had = self;
+                true
+            }
+            None => {
+                all.push(self);
+                true
+            }
+        }
+    }
+}
+
 /// What one computer says of it, all of it each time.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Signed {
     /// By name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sites: Vec<SignedSite>,
+    /// Also what is for another computer of the person.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outs: Vec<SignOut>,
 }
 
 #[cfg(test)]
