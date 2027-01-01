@@ -517,6 +517,12 @@ impl Page {
             due = turn.next;
             let opens = self.skills.turn(d);
             self.open = self.open.or(opens);
+            // Who signs in here to a service of another computer gets a line of this one in its place, and stays at it.
+            let follows = |at: At| match at {
+                At::Connected(row) => At::Connected(self.connected.stands_in(row)),
+                at => at,
+            };
+            (self.at, self.open) = (self.at.map(follows), self.open.map(follows));
             self.needs = shop::needs(d, self);
             let there = shop::places(d, self);
             self.at = self.at.filter(|at| there.contains(at));

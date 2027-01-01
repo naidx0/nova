@@ -387,6 +387,12 @@ impl Skills {
         self.taken.iter().filter_map(|key| self.one(*key))
     }
 
+    /// So many of them are not in the list, because one looks for something else.
+    pub fn unseen(&self) -> usize {
+        let seen: HashSet<u64> = self.keys().collect();
+        self.taken.iter().filter(|key| !seen.contains(key)).count()
+    }
+
     /// Those that the keys can go to.
     pub fn keys(&self) -> impl Iterator<Item = u64> {
         self.shown().filter_map(Row::key)

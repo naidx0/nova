@@ -931,7 +931,7 @@ pub fn taken(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId
             }
         </div>)
     };
-    row::chosen(doc, at, talks + asks, acts, press(|n| change(n, |page, d| page.lets_go(d))))
+    row::chosen(doc, at, talks + asks, 0, acts, press(|n| change(n, |page, d| page.lets_go(d))))
 }
 
 /// The edge of a column that one pulls. `to`: 1 at its right, and less than nothing at its left.
