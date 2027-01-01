@@ -370,6 +370,8 @@ impl Guest {
                     it.read = None;
                     // They come from what a command printed, with the command.
                     it.numbers.clear();
+                    // It names the files of steps from before they came. Each step says for itself what it did.
+                    it.plan = None;
                 }
                 Body::Words { text, done: true } => crate::sources::bare(text),
                 Body::Did(_) | Body::Unknown(_) => {
