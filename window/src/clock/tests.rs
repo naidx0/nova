@@ -295,6 +295,15 @@ fn ten_seconds(s: &mut Screen) -> (usize, Vec<i32>, usize, f64) {
     const ENDS: &str = ".session .end .clock";
     let gpu = crate::tests::gpu();
     let mut renderer = stencil_ui::gfx::Renderer::new(&gpu);
+    // The ribbon of "Set up" comes once, when its program is made beside the window, and with Windows' card that was while they
+    // counted. So it is here before, and what it comes with is over.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !crate::ribbon::ready() {
+        assert!(std::time::Instant::now() < until, "never: the ribbon is there");
+        s.window.ui.scene(&gpu, &mut renderer);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    (0..30).for_each(|_| s.frame());
     // What came before is drawn already.
     s.window.ui.scene(&gpu, &mut renderer);
     let (wall, from) = (crate::nova::now(), s.now);
