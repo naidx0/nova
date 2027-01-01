@@ -592,8 +592,9 @@ mod guard {
     }
 
     impl Drop for Tie {
+        /// Not by a word: where somebody made its whole group stand still it hears none, and all that pause would wait with it.
         fn drop(&mut self) {
-            drop(self.0.stdin.take());
+            _ = self.0.kill();
             _ = self.0.wait();
         }
     }
