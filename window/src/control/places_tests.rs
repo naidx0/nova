@@ -536,7 +536,9 @@ fn a_service_is_signed_out_on_all_computers() {
         no(&mut b);
         b.until("the service", |s| s.window.nova.desk.servers().len() == 1);
         let row = format!("#server-{}", b.window.nova.desk.servers()[0].id);
-        b.until("it can be had here", |s| !s.all(&row).is_empty() && s.says(&row).contains("Sign in here too"));
+        b.until("it works through the other one", |s| !s.all(&row).is_empty() && s.says(&row).contains("Through Desk"));
+        b.run(600.0);
+        assert_eq!(b.act_says(&row), "Sign in here too");
         let went = b.window.nova.went.len();
         b.acts(&row);
         b.until("the browser", |s| s.window.nova.went.len() > went);
