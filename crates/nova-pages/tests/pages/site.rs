@@ -80,6 +80,16 @@ fn framed(how: &str, port: u16) -> String {
     };
     match how {
         "embed" => format!("<embed width=300 height=100 src={at}>"),
+        // Two that do not say which window is their own.
+        "embeds" => {
+            format!("<embed width=300 height=100 src=http://localhost:{port}/me><embed width=300 height=100 src={at}>")
+        }
+        "alike" => format!("<embed width=300 height=100 src={at}><embed width=300 height=100 src={at}>"),
+        "redirected" => {
+            format!(
+                "<embed width=300 height=100 src={at}><embed width=300 height=100 src=http://localhost:{port}/way?to=in-the-frame>"
+            )
+        }
         "object" => format!("<object width=300 height=100 type=text/html data={at}></object>"),
         "button" => format!("<div role=button aria-label='Show more' {ROOM}>{frame}</div>"),
         "open" | "closed" => part(how),

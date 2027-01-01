@@ -37,6 +37,7 @@ pub const ALL: &[(&str, fn())] = &[
         a_frame_from_another_site_is_seen_pressed_and_typed_into,
     ),
     ("a_press_lands_only_on_what_was_named", a_press_lands_only_on_what_was_named),
+    ("where_two_embeds_cannot_be_told_apart_none_is_pressed", where_two_embeds_cannot_be_told_apart_none_is_pressed),
     (
         "a_press_that_nobody_felt_is_not_tried_again_beside_a_frame",
         a_press_that_nobody_felt_is_not_tried_again_beside_a_frame,
@@ -343,6 +344,18 @@ fn a_press_lands_only_on_what_was_named() {
     let before = counted(&w);
     assert_eq!(w.does(page, r#"press("Show more"); return read("css=#out")"#), "1");
     assert_eq!(counted(&w), before);
+}
+
+/// Only here: the engine of a Mac does not say which window an embed holds.
+#[cfg(target_os = "macos")]
+fn where_two_embeds_cannot_be_told_apart_none_is_pressed() {
+    let (_data, w) = world();
+    for how in ["embeds", "alike", "redirected"] {
+        let page = framed(&w, how);
+        let before = counted(&w);
+        w.fails(page, r#"press("Count")"#);
+        assert_eq!(counted(&w), before, "{how}");
+    }
 }
 
 #[cfg_attr(windows, test)]
