@@ -59,7 +59,7 @@
 .page-agent-tip { display: block; filter: drop-shadow(0 2px 5px rgb(0 0 0 / 30%)); transform-origin: 2px 2px; }
 .page-agent-tip.presses { animation: agent-presses var(--comes) var(--lands); }
 .page-agent-tip .ico { width: 24px; height: 24px; }
-.page-agent span { position: absolute; left: 18px; top: 20px; padding: 3px 9px; border-radius: 9px; background: var(--hand); color: var(--send); font: var(--end); font-weight: 500; white-space: nowrap; }
+.page-agent span { position: absolute; left: 18px; top: 20px; padding: 3px 9px; border-radius: 9px; background: var(--hand); color: var(--send); font: var(--end); white-space: nowrap; }
 @keyframes agent-presses { 40% { transform: scale(0.84); } }
 .page-foot { position: absolute; left: 12px; right: 12px; bottom: 16px; display: flex; justify-content: center; }
 .page-yours .needs { display: grid; color: var(--ask); }

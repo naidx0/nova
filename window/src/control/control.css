@@ -27,7 +27,7 @@
 .set-side { flex: none; width: 176px; display: flex; flex-direction: column; }
 .set-finds { flex: none; display: flex; align-items: center; gap: 8px; height: 32px; margin: 12px 0 0 12px; padding: 0 10px; border-radius: var(--r-row); background: var(--under); color: var(--words3); }
 .set-finds > .ico { flex: none; width: 16px; height: 16px; }
-.set-finds input { flex: 1; min-width: 0; height: 100%; font: var(--row-name); color: var(--words); caret-color: var(--words); }
+.set-finds input { flex: 1; min-width: 0; height: 100%; font: var(--row-still); color: var(--words); caret-color: var(--words); }
 .set-finds input::placeholder { color: var(--words3); }
 .set-list.on { font: var(--name); }
 #to-connections .ico:not(.set-mark) { width: 14px; height: 14px; margin-left: auto; color: var(--words3); }
@@ -317,7 +317,7 @@
 .plug-entry > :first-child { flex: none; width: 18px; }
 .plug-mark { flex: none; color: var(--words); }
 .plug-what { flex: 1; min-width: 0; }
-.plug-what b { display: block; font: var(--row-name); }
+.plug-what b { display: block; font: var(--row-still); }
 .plug-what span { display: block; font: var(--second); color: var(--words3); overflow-wrap: anywhere; }
 /* Its end: what is unusual, then the tick of what works. */
 .plug-end { flex: none; display: flex; align-items: center; gap: 8px; max-width: 260px; font: var(--second); color: var(--words3); }
@@ -487,7 +487,7 @@
 /* What it uses this moment, with what that shows at the right. */
 .row.now-one { display: flex; align-items: center; gap: 12px; width: 100%; height: 76px; padding: 0 var(--side); border-radius: 12px; text-align: left; }
 .now-words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.now-name { font: var(--row-name); color: var(--words); }
+.now-name { font: var(--row-still); color: var(--words); }
 .now-does { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font: var(--row-second); color: var(--words3); overflow-wrap: anywhere; }
 .now-does.asks { color: var(--ask-words); }
 .now-picture { position: relative; flex: none; display: grid; place-items: center; width: 102px; height: 64px; overflow: hidden; border-radius: var(--r-row); background: var(--soft); color: var(--words3); }
@@ -571,7 +571,7 @@
 .may-one.on { background: var(--raised); }
 .may-one > .ticks { margin-top: 2px; }
 .may-says { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.may-says b { font: var(--row-name); color: var(--words); }
+.may-says b { font: var(--row-still); color: var(--words); }
 .may-about { font: var(--interface); }
 .may-who { font: var(--second); color: var(--words3); }
 .may-head { margin-top: 12px; }
@@ -734,14 +734,14 @@
 .set-piece { --side: 0px; padding: 8px 14px 12px; }
 .set-piece .entry { flex: 1; min-width: 0; padding: 4px 0; text-align: left; }
 .set-piece .entry-words { flex-direction: column; align-items: stretch; gap: 1px; }
-.set-piece .entry-title { font: var(--row-name); }
+.set-piece .entry-title { font: var(--row-still); }
 .set-piece .entry-about { font: var(--row-second); }
 /* What a routine is called, when it comes, and its switch: 44 high in one line. The name is whole, so without room for both
    beside each other the time stands under it, and a longer one goes on in a second line, with the same room around them. */
 .does-one .entry-head { align-items: center; gap: 12px; }
 .does-one .entry { align-items: center; min-height: 44px; padding: 13px 0; text-align: left; }
 .does-one .entry-words { flex-flow: row wrap; align-items: baseline; gap: 0 12px; }
-.does-one .entry-words > .entry-title { flex: 1 0 auto; max-width: 100%; margin-right: 0; padding-right: 0; font: var(--row-name); white-space: normal; overflow-wrap: anywhere; mask-image: none; }
+.does-one .entry-words > .entry-title { flex: 1 0 auto; max-width: 100%; margin-right: 0; padding-right: 0; font: var(--row-still); white-space: normal; overflow-wrap: anywhere; mask-image: none; }
 .does-one .entry-words > .entry-about { flex: none; max-width: 100%; font: var(--row-second); }
 /* What fades lies over the room beside it, so the time stands at the same place when its row is open. */
 .does-one .entry-words > .entry-about.fades { margin-right: -14px; }
@@ -859,7 +859,7 @@
 :is(.table-edge:hover, .table-edge.held, .table-edge:focus-visible)::after { opacity: 1; }
 .mail-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 14px 72px 8px; scroll-padding: 4px 0 24px; }
 .table-part { position: relative; display: flex; align-items: center; gap: 8px; height: 36px; padding: 4px 12px 0; font: var(--second); color: var(--idle); }
-.table-part h3 { font: var(--second); font-weight: 500; color: var(--words3); }
+.table-part h3 { font: var(--second); color: var(--words3); }
 .table-none { padding: 14px 12px; font: var(--interface); color: var(--words3); }
 .table-none > .act { width: max-content; margin-top: 10px; }
 .table-goes { margin-top: 4px; color: var(--idle); }
@@ -880,11 +880,11 @@
 .joins-down > .mail-one { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 .mail-sign { width: 16px; height: 16px; }
 .mail-by-whom { min-width: 0; display: flex; align-items: center; gap: 8px; }
-.mail-who { font: var(--row-name); color: var(--words2); }
+.mail-who { font: var(--row-still); color: var(--words2); }
 .mail-one .fades { margin-right: 0; }
-.mail-title { margin-right: 10px; font: var(--row-name); color: var(--words2); }
+.mail-title { margin-right: 10px; font: var(--row-still); color: var(--words2); }
 .mail-since { text-align: right; font: var(--second); color: var(--idle); }
-:is(.unseen, .mail-waits) :is(.mail-who, .mail-title) { font: var(--row-strong); color: var(--words); }
+:is(.unseen, .mail-waits) :is(.mail-who, .mail-title) { font: var(--row-name); color: var(--words); }
 .mail-waits .mail-title { color: var(--ask-words); }
 .mail-at { flex: none; max-width: 45%; font: var(--second); color: var(--idle); }
 .mail-what { min-width: 0; display: flex; align-items: center; gap: 14px; }
@@ -1028,7 +1028,7 @@
 .letter-foot { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .small .letter { padding: 6px 12px 12px; }
 
-.pull-number { margin-left: 8px; font: var(--title); font-weight: 400; color: var(--idle); }
+.pull-number { margin-left: 8px; font: var(--title); color: var(--idle); }
 .pull-how { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-bottom: 6px; font: var(--interface); color: var(--words3); }
 .pull-how code { padding: 0 7px; border-radius: var(--r-chip); background: var(--raised); font: var(--code); color: var(--words2); }
 .pull-state { padding: 3px 11px; border-radius: var(--r-pill); background: var(--chosen); font: var(--name); color: var(--words); }
@@ -1153,7 +1153,7 @@
 .letter-about-who { display: flex; align-items: baseline; gap: 8px; }
 .letter-about-who > :first-child { flex: 1; min-width: 0; }
 .letter-about :is(.letter-about-title, .letter-about-line) { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.letter-about .letter-about-title { margin-top: -6px; font: var(--row-name); color: var(--words); -webkit-line-clamp: 2; }
+.letter-about .letter-about-title { margin-top: -6px; font: var(--row-still); color: var(--words); -webkit-line-clamp: 2; }
 .letter-about .letter-about-line { -webkit-line-clamp: 5; }
 .small .mail-bar { gap: 6px; }
 .small .mail-list { padding-bottom: 6px; }
@@ -1258,8 +1258,8 @@
 .shop-asks { display: flex; align-items: center; gap: 4px; min-height: 40px; padding: 0 4px 0 12px; }
 .shop-asks p { flex: 1; margin: 0; font: var(--second); color: var(--words3); }
 
-.shop-side .shop-sign { color: var(--words); }
 .shop-in h2 { font: var(--hello); letter-spacing: -0.01em; }
+.shop-in .shop-needs h2 { font-weight: var(--found); }
 .shop-in > h3 { margin: 30px 0 6px; font: var(--name); }
 /* The field begins where the words do, and is no wider than one types. */
 .shop-field { margin-top: 12px; }
