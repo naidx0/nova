@@ -141,7 +141,7 @@ struct Tells {
 fn tells(nova: &Nova, page: &Page, is: Is) -> Option<Tells> {
     let d = &nova.desk;
     // Of several from one sender in one line the newest one is told, and how many there are.
-    let folded = if let Is::Same(key) = is { table::lines(d, page).letters(d, key) } else { vec[] };
+    let folded = if let Is::Same(key) = is { table::lines(d, page).letters(d, key) } else { vec![] };
     let card = match is {
         Is::Asks(Asked::Need(Need::Decision(id))) => Some(id),
         _ => None,

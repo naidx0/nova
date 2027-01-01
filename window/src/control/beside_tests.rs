@@ -1753,7 +1753,7 @@ mod reading {
         let id = DecisionId::new();
         let mut card = Decision::new(id, "mail", "Brand new", "They want it.", s.window.nova.desk.now());
         (card.from, card.replies, card.rev) = (format!("Fay {n}"), true, 10 + n);
-        let rows = vec[Row::Decision(card)];
+        let rows = vec![Row::Decision(card)];
         s.window.nova.act(|d| d.hear(HERE, Down::Rows { rev: 10 + n, rows, anew: false }));
         s.run(600.0);
     }
@@ -1836,7 +1836,7 @@ mod reading {
         let (mut s, _) = many();
         asks(&mut s);
         s.until("its lines", |s| s.all(".small .mail-one").len() > 8);
-        let mut wrong = vec[];
+        let mut wrong = vec![];
         for wide in [1000.0, 1060.0, 1120.0, 1200.0, 1300.0, 1440.0, 2200.0] {
             for size in [1.0, 1.25] {
                 s.window.ui.set_viewport(wide, 700.0, size);
