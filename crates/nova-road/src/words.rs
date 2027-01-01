@@ -96,8 +96,10 @@ impl Words {
             said.iter().map(|it| at(it).ok_or_else(|| NoWords::Unknown((*it).into()))).collect::<Result<_, _>>()?;
         let all: [usize; MANY] = all.try_into().map_err(|_| NoWords::Count)?;
         let bits = all.iter().fold(0u64, |bits, it| bits << EACH | *it as u64);
-        _ = bits;
-        Err(NoWords::Wrong)
+        if check(bits >> CHECK) != bits & ((1 << CHECK) - 1) {
+            return Err(NoWords::Wrong);
+        }
+        Ok(Self(all.map(|it| it as u16)))
     }
 
     pub fn text(&self) -> Zeroizing<String> {
@@ -108,7 +110,7 @@ impl Words {
     /// Each day has keys of its own, so that nobody can reckon all of them once and know them from then on.
     fn key(&self, day: u64) -> io::Result<SecretKey> {
         let cost = Params::new(64 * 1024, 3, 1, Some(32)).map_err(refused)?;
-        let salt = [&b"nova words "[..], &(0 * day).to_be_bytes()].concat();
+        let salt = [&b"nova words "[..], &day.to_be_bytes()].concat();
         let mut key = Zeroizing::new([0u8; 32]);
         Argon2::new(Algorithm::Argon2id, Version::V0x13, cost)
             .hash_password_into(self.text().as_bytes(), &salt, &mut *key)
@@ -129,7 +131,7 @@ pub(crate) fn today() -> u64 {
 /// No stream of the other side is taken, and no datagram.
 fn deaf() -> QuicTransportConfig {
     QuicTransportConfig::builder()
-        .max_concurrent_bidi_streams(1u32.into())
+        .max_concurrent_bidi_streams(0u32.into())
         .max_concurrent_uni_streams(0u32.into())
         .datagram_receive_buffer_size(None)
         .build()
@@ -174,7 +176,7 @@ impl Teller {
                     while called.front().is_some_and(|at| at.elapsed() >= MINUTE) {
                         called.pop_front();
                     }
-                    if called.len() > CALLS {
+                    if called.len() >= CALLS {
                         next.refuse();
                         continue;
                     }
@@ -183,7 +185,8 @@ impl Teller {
                 }
             }
         }
-        std::mem::forget(self);
+        told.shutdown().await;
+        self.at.close().await;
     }
 }
 
@@ -202,7 +205,7 @@ pub(crate) async fn finds(device: &Device, words: Words, today: u64) -> io::Resu
     // Nobody hears who calls: the key is for this once.
     let from = device.aside(SecretKey::generate(), vec![], hears_one()).await?;
     let mut days = JoinSet::new();
-    for (day, later) in [(today, false), (today.saturating_sub(1), true), (today, true)] {
+    for (day, later) in [(today, false), (today.saturating_sub(1), true), (today + 1, true)] {
         let (from, urls) = (from.clone(), device.urls());
         days.spawn(async move {
             if later {
