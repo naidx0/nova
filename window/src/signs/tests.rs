@@ -471,6 +471,18 @@ fn the_system_gets_one_round_of_the_light() {
     assert!(times.is_sorted() && times[0] == 0.0 && times[times.len() - 1] == 1.25, "{times:?}");
     assert!(times.len() - 1 <= 115, "{} pictures", times.len() - 1);
     assert_eq!(known.len(), 7, "the cells stand, so each edge is looked at once");
+    let (arc, mut known) = (super::still::Plays::Arc, super::still::Covers::new());
+    let (times, from) = (arc.times(), std::time::Instant::now());
+    for t in &times[..times.len() - 1] {
+        std::hint::black_box(arc.still(*t, 28.0, [2.0; 2], [32; 2], Rgba::WHITE, &mut known));
+    }
+    println!(
+        "ARC {} pictures, {} bytes, made in {:?}",
+        times.len() - 1,
+        32 * 32 * 4 * (times.len() - 1),
+        from.elapsed()
+    );
+    assert!(times.len() - 1 <= 75 && times[times.len() - 1] == 2.5, "two rounds: {times:?}");
 }
 
 /// So many of what one of them draws, each in its own row as in the list.
@@ -535,6 +547,22 @@ fn what_says_at_work_never_rests_and_forty_ask_for_as_many_pictures_as_one() {
             assert_eq!((woke, drawn), (&all[0].0, &all[0].1), "{name}: all of them go together");
         }
     }
+}
+
+/// All of them show the same moment, so the line of a picture is made once and only sized and moved for the others. Each made its
+/// own, and so forty of them took a tenth of a core where we paint them.
+#[test]
+fn forty_arcs_make_their_line_once_for_a_picture() {
+    use super::cells::EDGES;
+    let made = [1, 40].map(|many| {
+        let mut doc = sessions_at_work(many, |doc, at| _ = one_of_many(doc, at, false));
+        EDGES.set(0);
+        let (_, drawn, took) = asked_for(&mut doc, 10.0);
+        println!("ARC {many} at work, ten seconds: {} edges, {} pictures, {took:.1} ms", EDGES.get(), drawn.len());
+        EDGES.get()
+    });
+    // Thirteen seconds of thirty pictures, and the whole way.
+    assert!(made.iter().all(|it| (380..=395).contains(it)), "{made:?} edges for one and for forty");
 }
 
 /// The session in front has the arc in the list and the hexagon over its box. Both go by one beat, so the light costs no picture

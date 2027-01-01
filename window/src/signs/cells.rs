@@ -263,8 +263,14 @@ pub fn points([from, long, _]: Run) -> [[f64; 2]; 61] {
     std::array::from_fn(|n| along(from + long * n as f64 / 60.0, 0.0))
 }
 
+/// How many of them were made.
+#[cfg(test)]
+thread_local!(pub static EDGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
 /// The edge of the line on that part, with round ends. The kit makes those of a few straight pieces, and at 14 points one sees it.
 pub fn edge([from, long, _]: Run) -> [[f64; 2]; 144] {
+    #[cfg(test)]
+    EDGES.set(EDGES.get() + 1);
     let at = |n: usize, beside: f64| along(from + long * n as f64 / 60.0, beside * WIDE / 2.0);
     // Half round an end, from one side of the line to the other.
     let end = |of: usize, n: usize, beside: f64| {
