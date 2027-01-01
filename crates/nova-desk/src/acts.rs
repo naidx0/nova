@@ -613,7 +613,8 @@ impl Desk {
             // What a computer that is away has not heard of is in no list: there its own tab says that it is coming.
             let stays = self.stays_new.take() == Some(thing) && !self.away(self.host_for(thing));
             behind = self.slips.get(&thing.0).filter(|_| stays).cloned();
-            if !self.begin(thing, Kind::Thread { pick: pick.clone() }, None) {
+            let name = self.named_by_letters(thing);
+            if !self.begin(thing, Kind::Thread { pick: pick.clone() }, name) {
                 return;
             }
         }
@@ -1843,12 +1844,6 @@ impl Desk {
         let new = self.new_tab(Strip::Agent);
         self.slip(new).give_back(words, &[], &[], &[]);
         self.keep_slip(new.0, true);
-    }
-
-    /// Into this box, before what one has begun to write there.
-    pub(crate) fn lays_into(&mut self, thing: ThingId, words: &str) {
-        self.slip(thing).give_back(words, &[], &[], &[]);
-        self.keep_slip(thing.0, true);
     }
 
     /// Into this box, behind what one has begun to write there.

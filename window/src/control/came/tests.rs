@@ -2907,7 +2907,8 @@ fn whoever_wants_to_say_something_to_it_has_it_in_the_box_of_a_new_tab() {
     big(&mut s, 's');
     s.until("a box", |s| !matches!(s.window.nova.desk.front(), View::Control));
     s.until("the letter is in it", |s| {
-        s.window.ui.focused().is_some_and(|it| s.window.ui.input_value(it).contains("About: Plums"))
+        let keys = s.window.ui.focused().is_some_and(|it| s.window.ui.input_value(it).is_empty());
+        keys && s.each(".chip-letter") == ["Plums"]
     });
     assert!(!s.log().contains("Plums"), "nothing went by itself");
 }

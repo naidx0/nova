@@ -131,6 +131,17 @@ The five looks that are left: two for the agent's words to Elif (row 5), one for
 
 **39 presses, 18 keys and 3 looks.** Ines stands on top with her sentence, "Please send them until Wednesday.", so nobody looks for her. Pavel does not: of forty made-up letters of strangers (`crates/nova-brain/tests/strangers.txt`), all twenty that need an answer ask in a sentence of their own, and so do all twenty that sell something. "Clear all" leaves what a person wrote to this person alone until it is read, so he is the first of four that are left, and is found without a look.
 
+### After row 5
+
+**35 presses, 17 keys and 1 look.** What the agent made stands at the letter and at the ticket, so nobody looks for its session.
+
+| Steps | Presses | Keys | Looks | Why |
+|---|---|---|---|---|
+| The agent's words to Elif | 4, now 2 | 2, now 1 | 2, now 0 | "Agent is done" with its words, and "Answer with this" fills the box |
+| Does anybody wait | 6, now 4 | 0 | 0 | The ticket says what its agent did |
+
+The look that is left is for the code (row 6).
+
 What was not as written: the ticket is not answered in Nova, its press leads to Linear, and what one does there is not counted. The boiler was not found, and the half beside a session was played for itself and is not in the count.
 
 Once more, after a change: in `window/`, `NOVA_PICTURES=<folder> cargo nextest run --locked --run-ignored all -E 'test(a_morning_with_a_hundred_and_twenty_letters)' --no-capture`. The steps with their presses stand in `window/src/control/came/tests/morning.txt`. `NOVA_STEPS=<file>` plays others.

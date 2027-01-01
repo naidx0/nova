@@ -4637,6 +4637,7 @@ impl Desk {
         let mut near: Vec<ThingId> = self.in_sight().into_iter().filter_map(View::thing).collect();
         let front = near.len();
         near.extend(self.list.asks().filter(|t| !near.contains(t)).collect::<Vec<_>>());
+        near.extend(self.done_with_open().filter(|t| !near.contains(t)));
         // Removing each question from the front and appending it moves the whole list once per question.
         let mut order: HashMap<_, _> = near.iter().enumerate().map(|(i, &id)| (id, (i, None))).collect();
         for at in 0..self.chats.len() {
