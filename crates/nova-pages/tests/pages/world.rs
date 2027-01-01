@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use nova_pages::*;
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT,
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, HANDLE, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT,
     WAIT_OBJECT_0, WPARAM,
 };
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
@@ -20,12 +20,18 @@ use windows::Win32::Security::Cryptography::{CRYPT_STRING_BASE64, CryptStringToB
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::Threading::{
-    OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
+    OpenProcess, PROCESS_SUSPEND_RESUME, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, Interface, w};
 
 use crate::site::{Site, Touch};
+
+#[link(name = "ntdll", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn NtSuspendProcess(process: HANDLE) -> i32;
+    fn NtResumeProcess(process: HANDLE) -> i32;
+}
 
 pub struct World {
     pub pages: Pages,
@@ -412,6 +418,27 @@ impl World {
         // SAFETY: as above.
         let _ = unsafe { EnumWindows(Some(count), LPARAM(&raw mut state as isize)) };
         state.2
+    }
+
+    /// From now on the engine gets no turn for so long, as on a computer that has its hands full.
+    pub fn engine_waits(&self, long: Duration) {
+        fn with_each(all: &[u32], does: unsafe extern "system" fn(HANDLE) -> i32) {
+            for id in all {
+                // SAFETY: one of our own children, and the handle is closed here.
+                unsafe {
+                    let it = OpenProcess(PROCESS_SUSPEND_RESUME, false, *id).expect("the engine");
+                    assert_eq!(does(it), 0, "{id}");
+                    let _ = CloseHandle(it);
+                }
+            }
+        }
+        let all = self.engine_processes();
+        assert!(!all.is_empty(), "no engine");
+        with_each(&all, NtSuspendProcess);
+        std::thread::spawn(move || {
+            std::thread::sleep(long);
+            with_each(&all, NtResumeProcess);
+        });
     }
 
     /// With the first of them the others begin to end by themselves. One that is gone needs no end, and one that is on its way
