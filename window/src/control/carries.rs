@@ -97,6 +97,7 @@ pub fn lines(nova: &Nova) -> Vec<Line> {
             chooses,
         };
         let things = d.carry_line(road);
+        let alone = things.is_none();
         let brings = things.as_ref().is_some_and(|it| it.next == Some(Next::Bring));
         let own = passwords.iter().position(|it| it.road == road).map(|at| passwords.remove(at));
         if let Some(own) = own.as_ref().filter(|it| brings && it.is_new()) {
@@ -109,7 +110,8 @@ pub fn lines(nova: &Nova) -> Vec<Line> {
             let (came, works) = (is == Some(&Is::Came), is == Some(&Is::Comes));
             all.push(Line { came, works, ..line(it.words, it.next.map(Does::Things), brings) });
         }
-        if let Some(it) = own {
+        // Until it has said how many passwords it has, its other line is enough.
+        if let Some(it) = own.filter(|it| alone || !it.says.is_empty()) {
             let news = it.knows && !it.old && (it.next.is_some() || it.came);
             let (came, old, next) = (it.came, it.old, it.next.map(Does::Passwords));
             all.push(Line { passwords: true, came, old, news, ..line(it.says, next, false) });

@@ -508,6 +508,7 @@ fn pictures_of_what_comes_from_another_computer() {
     comes(&mut b);
     b.press("#over-0");
     b.until("all of it", |s| line(s).0.contains("came over"));
+    b.until("the plugin", |s| s.window.nova.desk.plugins.len() == 1);
     b.shots("alike-3-came", &SIZES, 400.0);
     wide(&mut b);
     b.press("[id^=computer-]");
