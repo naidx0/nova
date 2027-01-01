@@ -171,6 +171,8 @@ pub fn advised(label: &str) -> Option<&str> {
 
 pub const OWN_WORDS: &str = "Or say it in your own words";
 /// The same where only a yes or a no counts.
+/// While a plan waits for Start.
+pub const CHANGE_PLAN: &str = "Or say what to change";
 pub const INSTEAD: &str = "Or say what to do instead";
 /// The same, once there are words in the box.
 pub const YOUR_ANSWER: &str = "Your answer";

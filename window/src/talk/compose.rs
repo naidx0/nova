@@ -73,6 +73,8 @@ pub fn draw(doc: &mut Document, dock: NodeId, nova: &Nova, thing: ThingId, asked
     let plate = said_routine(paper.files);
     let (works, recalled) = (paper.works, nova.desk.recalled(thing).map(str::to_owned));
     let hint = if plate { "Say what, and when" } else { hint };
+    let hint =
+        if own_words.is_none() && !reads && plans::stands(nova, thing).is_some() { words::CHANGE_PLAN } else { hint };
     let (hint, called) = if page { (pages::HINT, "Address") } else { (hint, "Message") };
     let hint = if voice::listens(nova, thing) {
         "Say it"

@@ -797,7 +797,7 @@ fn a_plan_comes_at_the_box_and_is_said_once() {
     );
     let sign = shop.s.one(".plan-comes .asked .plan-strokes");
     assert_eq!(super::strokes::says(&shop.s.window.ui, sign), [0, 0, 4], "nothing of it is done");
-    let buttons: Vec<_> = shop.s.all(".plan-comes button").into_iter().map(|it| name(&shop.s, it)).collect();
+    let buttons: Vec<_> = shop.s.all(".plan-starts button").into_iter().map(|it| name(&shop.s, it)).collect();
     assert_eq!(buttons, ["Start", "Change", "Dismiss"]);
     nameless(&mut shop.s);
     // It is one shape with the box and as wide as a question.
