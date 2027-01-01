@@ -206,12 +206,13 @@ fn what_its_program_calls_a_helper_stands_in_no_list() {
 }
 
 /// Its buttons came under the pointer in the moment one pressed the card to read why, and the helper was dropped. Now they stand
-/// under its reason all the time, and a press on the line opens it.
+/// at its right all the time, where the line that one presses ends, and a press on the line opens it.
 #[test]
-fn a_press_on_who_failed_opens_it_and_its_buttons_stand_under_it() {
+fn a_press_on_who_failed_opens_it_and_its_buttons_stand_beside_it() {
     let mut s = one_failed();
     let [line, acts] = [".broke .helper", ".broke .goes-on"].map(|it| s.rect(s.one(it)));
-    assert!(acts[1] >= line[1] + line[3] && acts[3] >= 20.0, "{acts:?} under {line:?}");
+    let inside = acts[1] >= line[1] && acts[1] + acts[3] <= line[1] + line[3];
+    assert!(acts[0] >= line[0] + line[2] - 0.1 && inside && acts[3] >= 20.0, "{acts:?} beside {line:?}");
     s.goes_to(s.one(".broke .helper"));
     s.until("its page", |s| s.all(".talk").len() == 2);
     assert_eq!(s.all(".talk .helps.broke").len(), 1, "it is still there");
