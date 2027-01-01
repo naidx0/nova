@@ -73,7 +73,8 @@ impl Turn {
 
     /// Tests that ran so long, behind the turn or in front of it.
     pub fn long(&mut self, target: &str, out: &str, took: i64, behind: bool) -> &mut Self {
-        let (tool, target, result, state) = (Tool::Run, target.into(), nova_agents::ran(out, Some(0)), CallState::Done);
+        let (tool, target, result, state) =
+            (Tool::Run, target.into(), nova_agents::ran(target, out, Some(0)), CallState::Done);
         self.put(Body::Call(Call {
             tool,
             target,
@@ -200,6 +201,12 @@ fn code_that_changed_without_a_test_says_so() {
         let mut t = Turn::new();
         t.wrote("src/till.ts", 3, 1, "").ran(target, result, "").ends();
         assert_eq!(t.tests(), None, "{target}");
+    }
+    // What only reads an old log ran none, and that is said, also where an older engine took the log's count for its own.
+    for result in ["1 failed", "12 passed", "3 lines"] {
+        let mut t = Turn::new();
+        t.wrote("src/till.ts", 3, 1, "").ran("tail -5 old.log", result, "ok 1\n12 passed, 1 failed\nTook 2 s").ends();
+        assert_eq!(t.tests(), is(Stand::Never, "No tests ran"), "{result}");
     }
     let mut t = Turn::new();
     t.wrote("src/till.ts", 3, 1, "").call(Tool::Agent, "Try it", CallState::Done, "It is well", "").ends();

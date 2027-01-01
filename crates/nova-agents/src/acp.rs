@@ -1635,7 +1635,7 @@ impl Speaks {
                 let took = at("end_time").zip(at("start_time")).map(|(end, start)| (end - start).max(0) * 1_000);
                 nova_model::by_the_clock(took.or_else(|| desk.since(id)), &self.label)
             } else {
-                words::ran(said, exit)
+                words::ran(&call.target, said, exit)
             };
             let unheard = clock && update["will_wake"] != true;
             desk.call(
@@ -2054,7 +2054,7 @@ pub(crate) fn describe(call: &Value, desk: &Desk) -> Call {
     let result = match (&tool, state) {
         (_, CallState::Running) => String::new(),
         (Tool::Run, CallState::Failed) if exit.is_none() => words::one_line(&words::plain(&said), 80),
-        (Tool::Run, _) => words::ran(&printed, exit),
+        (Tool::Run, _) => words::ran(&target, &printed, exit),
         (_, CallState::Failed) => words::one_line(&words::plain(&said), 80),
         (Tool::Read, _) if !said.is_empty() => words::lines(&said),
         _ => String::new(),
