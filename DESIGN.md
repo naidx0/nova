@@ -122,6 +122,16 @@ Center drawings in the answer column. A drawing wider than the column scrolls fr
 
 The foot of the window and the line under the box are words and numbers: the computer and the folder by name, "Context 16%", "5 h 48%", and "Studio is away" in words. No ring stands for a number anywhere in Nova (decided 50 and 51).
 
+## The edge and the beat of a talk
+
+**All of the agent begins at one left edge**, that of its words: steps, their output, pictures, lines like "The plan's limit is reached", a live picture, and the line over the box. What stands at the end of a line ends where the words may end (owner, decided 64).
+
+**Between two things there are three distances and no other**: 6 inside a step, that is between it and its output or its picture, between lines of one list, and between an answer, its files and the line under it. 12 from one thing of the agent to the next, and from the last one to the line over the box, which is 12 over the box. 24 where a message of somebody begins or ends. They are measured from letters to letters, for the line of an answer is higher than that of a step.
+
+A row says whose it is in `stands` ([rows.rs](window/src/talk/rows.rs)), and its distance comes from that and from what stands before it. The `match` there has no rest, so a new kind of row does not build before somebody has said which it is. No row has a distance in the sheet. Working, over, folded or opened again, two things keep theirs. What it thinks stands as a step does, for the next step takes its place. Copy and the time lie in the 24 under an answer and go when the next thing is said. Where work on code is proved they stand in that line, and it belongs to its answer: 6 under it, with 6 to what one opens there.
+
+[beat.md](window/src/talk/beat.md) has every line of a long talk with its edge and its distances at 480, 860 and 1440, and `talk::beat_tests` compares.
+
 ## Memory
 
 What Nova knows is shown in three ways, and a switch beside the field turns them: "Picture", "Words" and "Use". There is no color on any of them.

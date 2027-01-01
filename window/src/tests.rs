@@ -2873,7 +2873,8 @@ fn stop_is_one_press_and_the_box_keeps_the_keyboard() {
     s.run(600.0);
     let foot = |[_, y, _, h]: [f32; 4]| y + h;
     let air = s.rect(s.all(".row-mine .bubble")[1])[1] - foot(s.rect(s.all(".ended")[0]));
-    assert!(air >= 30.0, "it stands {air} below what is over");
+    // The line that says so has 6 under its letters, so that is 24 (decided 64).
+    assert!((air - 18.0).abs() <= 1.0, "it stands {air} below what is over");
 }
 
 #[test]

@@ -3591,14 +3591,20 @@ impl Chat {
         let words = |i: &Item| matches!(i.body, Body::Words { .. }) && !is_blank(i);
         let none = |i: &Item, part| self.made(RowId { item: i.id, part }).is_none();
         let bare = |i: &&Item| none(i, Part::Files) && none(i, Part::Saw);
+        // A line of its own says how it ended, and has the rest of it at its end.
+        let says = |i: &Item| matches!(self.made(RowId { item: i.id, part: Part::Item }), Some(Made::Ends(..)));
         let (slot, item, _) = self.slot_item(at)?;
         let end = match slot.id.part {
             Part::Files => item,
             Part::Saw => Some(item).filter(|i| none(i, Part::Files))?,
-            Part::Made => Some(item).filter(bare)?,
+            Part::Made => Some(item).filter(bare).filter(|i| !says(i))?,
+            Part::Item if says(item) => Some(item).filter(bare)?,
             Part::Item if words(item) => {
                 let end = (item.n + 1..self.end()).filter_map(|n| self.at(n)).find(|i| words(i) || is_end(i))?;
-                Some(end).filter(bare).filter(|it| !matches!(&it.body, Body::Ended(it) if !it.made.is_empty()))?
+                Some(end)
+                    .filter(bare)
+                    .filter(|it| !says(it))
+                    .filter(|it| !matches!(&it.body, Body::Ended(it) if !it.made.is_empty()))?
             }
             _ => return None,
         };

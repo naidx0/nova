@@ -5720,8 +5720,8 @@ fn three_things_over_one_box_do_not_pile_up() {
     assert!(over(pill, view), "{pill:?} over {view:?}");
 }
 
-/// Who helps, the pages, the commands and what one prints come out of the box as a question does: as wide as its straight
-/// edge, down to it, and nothing that stood there before moves. They grow, and by key they are there.
+/// Who helps, the pages, the commands and what one prints come out of the box as a question does: as wide as it is, for
+/// the line in it has the edges of the words (decided 64), down behind its round corners, and nothing that stood there before moves. They grow, and by key they are there.
 #[test]
 fn what_opens_over_the_line_is_one_piece_with_the_box() {
     let mut s = Screen::new();
@@ -5751,7 +5751,7 @@ fn what_opens_over_the_line_is_one_piece_with_the_box() {
         assert!((half - before) * (whole - half) > 0.0, "{what}: it jumps from {before} over {half} to {whole}");
         let [view, paper, is] = [".over-view", ".box", is].map(|it| s.rect(s.one(it)));
         assert!(
-            view[0] == paper[0] + 22.0 && view[2] == paper[2] - 44.0 && (view[1] + view[3] - paper[1]).abs() < 0.5,
+            view[0] == paper[0] && view[2] == paper[2] && (view[1] + view[3] - paper[1] - 24.0).abs() < 0.5,
             "{what}: {view:?} on {paper:?}"
         );
         assert!(

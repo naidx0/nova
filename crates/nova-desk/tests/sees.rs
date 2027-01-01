@@ -4183,9 +4183,12 @@ fn an_answer_says_what_it_took_and_who_gave_it() {
     );
     put(&mut w, words("One more."));
     put(&mut w, Body::Ended(Ended { why: Why::Stopped, took: 1_000, ..Ended::default() }));
-    let bare = w.app.desk.told(t, last + 1).unwrap();
+    // The row under it says how it ended, and has the rest of it in the same line (decided 64).
+    assert!(matches!(w.rows(t)[last + 2], Is::End(_)));
+    assert_eq!(w.app.desk.told(t, last + 1), None);
+    let bare = w.app.desk.told(t, last + 2).unwrap();
     assert_eq!((bare.wrote, bare.read, bare.model), (None, None, None), "nobody makes one up");
-    assert_eq!((bare.says_took, bare.end), (true, None), "the row under it does");
+    assert_eq!((bare.says_took, bare.end), (true, None), "that row does");
 }
 
 /// "Done in 27 s" with its sign stands at the end of work. A short answer keeps its quiet line, also when it was thought over

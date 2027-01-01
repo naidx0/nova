@@ -3771,7 +3771,7 @@ fn helpers_stand_open_while_they_work_and_of_many_the_first() {
                 s.window.ui.node(s.one(".job")).style().computed.color(stencil_ui::css::Property::BackgroundColor);
             assert_eq!(ground.a(), 0.0);
             let rows: Vec<_> = s.all(".job .helper").into_iter().map(|it| s.rect(it)).collect();
-            assert!(rows.len() == lines && rows.iter().all(|it| it[3] == 32.0), "{wide}: {rows:?}");
+            assert!(rows.len() == lines && rows.iter().all(|it| it[3] == 30.0), "{wide}: {rows:?}");
             assert!(s.all(".comb, .crew-glass, .over-view.open").is_empty());
             assert_eq!(s.says(".talk-says"), format!("Waits for {} helpers", count - done));
         }
@@ -3893,7 +3893,7 @@ fn one_that_helps_is_one_line_and_a_folder_is_no_name() {
         "{}",
         s.says(".job")
     );
-    assert_eq!((s.says(".job .helper-name .fades"), s.rect(s.one(".job"))[3]), ("Reads the till".into(), 32.0));
+    assert_eq!((s.says(".job .helper-name .fades"), s.rect(s.one(".job"))[3]), ("Reads the till".into(), 30.0));
     assert!(s.says(".job .helper").contains("Running npm test"));
     let mut s = Screen::new();
     let (_, who) = job(&mut s, 2, 0);
@@ -4615,11 +4615,10 @@ fn an_answer_says_what_it_took_and_the_newest_one_always() {
     s.run(200.0);
     assert_eq!(seen(&s, tokens), 1.0);
     let (line, [_, answer, files]) = (s.rect(told), before);
-    assert!(
-        files[1] >= answer[1] + answer[3] && files[1] - answer[1] - answer[3] < 16.0,
-        "{files:?} right under {answer:?}"
-    );
-    assert!(line[1] >= files[1] + files[3], "{line:?} under {files:?}");
+    // Their letters stand 6 from each other (decided 64), and each has air of its own in its line: 2, 5 and 5.
+    let words = s.rect(*s.all(".answer li").last().unwrap());
+    let far = [files[1] + 5.0 - (words[1] + words[3] - 2.0), line[1] + 5.0 - (files[1] + files[3] - 5.0)];
+    assert!(far.iter().all(|it| (it - 6.0).abs() <= 1.0), "{far:?}: {words:?}, {files:?}, {line:?}");
     for (told, text) in [(told, "It is **mended**.\n\n- once"), (old, "It was ## so.")] {
         let copy = s.part(told, ".told-copy");
         assert!(s.rect(copy)[0] >= s.rect(told)[0], "its ground is cut off on the left");
@@ -5127,7 +5126,8 @@ fn what_leads_to_a_change_or_an_answer_is_told_from_it() {
         ground(&s, ".md-diff-unified .md-dsep") == 0.0,
         (over_diff - over_code).abs() < 0.6,
         bold[0] == bold[1],
-        words[1] - step[1] - step[3] >= 20.0,
+        // From step to step, letters to letters (decided 64): the line of the step has 5 to spare, and that of the words 2.
+        (words[1] - step[1] - step[3] - 5.0).abs() <= 1.0,
     );
     assert_eq!(
         is,
@@ -5849,7 +5849,7 @@ fn an_hour_has_one_line_with_one_time() {
     s.press(".took");
     s.run(400.0);
     opens_parts(&mut s);
-    assert!(s.rect(s.one(".row-job"))[3] > 30.0);
+    assert!(s.rect(s.one(".row-job"))[3] >= 28.0);
     assert!(
         !s.says(".took").contains("1 h") && s.says(".row-newest .told").contains("1 h"),
         "{}",
@@ -5994,7 +5994,7 @@ fn all_who_help_stand_under_each_other_while_one_watches() {
     assert!(all.iter().all(|it| it[0] == all[0][0] && it[3] == 42.0 && (it[2] - all[0][2]).abs() < 1.0), "{all:?}");
     let ([x, y, w, h], line) = (s.rect(s.one(".crew-glass")), s.rect(s.one(".talk-now")));
     let paper = s.rect(s.one(".box"));
-    assert!(x == paper[0] + 22.0 && w == paper[2] - 44.0 && y + h == line[1], "{:?} over {line:?}", [x, y, w, h]);
+    assert!(x == paper[0] && w == paper[2] && y + h == line[1], "{:?} over {line:?}", [x, y, w, h]);
     std::fs::write(s.folder().join("go"), "").unwrap();
     assert!(
         s.says(".helpers-done").starts_with("Sent helpers") && !s.says(".helpers-done").contains("Check the prices"),
@@ -6098,8 +6098,8 @@ fn two_in_a_block_have_a_line_each_in_one_column() {
     let all: Vec<_> = s.all(".job .helper").into_iter().map(|it| s.rect(it)).collect();
     assert!(
         all.len() == 2
-            && all.iter().all(|it| it[3] == 32.0 && it[0] == all[0][0])
-            && s.rect(s.one(".who-helps"))[3] == 64.0,
+            && all.iter().all(|it| it[3] == 30.0 && it[0] == all[0][0])
+            && s.rect(s.one(".who-helps"))[3] == 60.0,
         "{all:?}"
     );
     let [name, now, time] = [".helper-name", ".helper-now", ".helper-time"].map(|it| s.rect(s.all(it)[0]));
@@ -6509,7 +6509,7 @@ fn what_one_can_do_for_a_helper_never_lies_over_its_name() {
         assert!(now[2] == 0.0 || now[2] >= 40.0, "{wide}: a scrap of its words, {now:?}");
         assert!(name[2] >= 24.0 && name[0] + name[2] <= acts[0] + 0.6, "{wide}: {name:?} under {acts:?}");
         assert!(now[0] + now[2] <= acts[0] + 0.6, "{wide}: {now:?} under {acts:?}");
-        assert!(acts[0] + acts[2] <= row[0] + row[2] + 0.6 && row[3] == 32.0, "{wide}: {acts:?} in {row:?}");
+        assert!(acts[0] + acts[2] <= row[0] + row[2] + 0.6 && row[3] == 30.0, "{wide}: {acts:?} in {row:?}");
         s.still(&format!("buttons-in-the-talk-{wide}"));
     }
 }
@@ -7029,7 +7029,7 @@ fn in_a_narrow_pane_each_keeps_its_line() {
         lines.len() == 3
             && lines
                 .iter()
-                .all(|it| it[3] == 32.0 && it[0] + 10.0 >= block[0] && it[0] + it[2] - 10.0 <= block[0] + block[2]),
+                .all(|it| it[3] == 30.0 && it[0] + 10.0 >= block[0] && it[0] + it[2] - 10.0 <= block[0] + block[2]),
         "{lines:?} in {block:?}"
     );
 }
@@ -8615,10 +8615,7 @@ fn the_list_opens_over_its_line_and_names_its_parts() {
         ["Look1/2", "Mend0/1"]
     );
     let [list, line, paper] = [".sheet", ".talk-now", ".box"].map(|it| s.rect(s.one(it)));
-    assert!(
-        list[0] == paper[0] + 22.0 && list[2] == paper[2] - 44.0 && list[1] + list[3] == line[1],
-        "{list:?} over {line:?}"
-    );
+    assert!(list[0] == paper[0] && list[2] == paper[2] && list[1] + list[3] == line[1], "{list:?} over {line:?}");
 }
 
 #[test]
@@ -8717,7 +8714,8 @@ fn a_step_on_a_page_has_the_picture_of_a_page() {
     assert_eq!(signs.map(shows).collect::<Vec<_>>(), [Some(Icon::Globe.any()); 2]);
 }
 
-/// In a narrow window the buttons of a talk without a head lie over its upper corner, and the line is read as it goes by there.
+/// In a narrow window the buttons of a talk without a head lie over its upper corner, and the words of a line are read as they go by
+/// there.
 #[test]
 fn the_line_of_all_work_ends_before_the_buttons_in_the_corner() {
     let mut s = talk("say Good");
@@ -8744,8 +8742,12 @@ fn the_line_of_all_work_ends_before_the_buttons_in_the_corner() {
             s.says(".told-does")
         );
         if cut {
-            let ([x, _, w, _], [buttons, ..]) = (s.rect(line), s.rect(s.one(".pane.on .head-floats > .pane-head")));
-            assert!(x + w <= buttons, "{wide}: it ends at {} and the buttons begin at {buttons}", x + w);
+            let ([x, _, w, _], [buttons, ..]) = (s.rect(says), s.rect(s.one(".pane.on .head-floats > .pane-head")));
+            // The last 14 of it are where the words go out.
+            assert!(x + w - 14.0 <= buttons, "{wide}: it ends at {} and the buttons begin at {buttons}", x + w - 14.0);
+            // What a step says at its end stands at one edge with that of all others (decided 64).
+            let [line, answer] = [line, s.one(".row-answer .answer")].map(|it| s.rect(it));
+            assert!((line[0] + line[2] - answer[0] - answer[2]).abs() < 1.0, "{line:?} {answer:?}");
         }
     }
 }
@@ -10278,7 +10280,8 @@ fn what_an_agent_looks_at_stands_in_its_talk_and_moves_nothing() {
     let _ = t;
 }
 
-/// What an agent does by itself after an answer stood right under the line of its time.
+/// What an agent does by itself after an answer stood right under the line of its time. It has the room of a new question, and
+/// that line, which one sees by pointing at the answer, does not lie on it.
 #[test]
 fn what_comes_after_an_answer_has_air_to_its_time() {
     let mut s = talk("say One");
@@ -10294,8 +10297,10 @@ fn what_comes_after_an_answer_has_air_to_its_time() {
         .nova
         .act(|d| d.hear(nova_desk::HERE, Down::Items { thing, rev: 50, items, older: Some(false), anew: true }));
     s.run(400.0);
-    let [told, next] = [s.all(".told")[0], s.all(".answer")[1]].map(|it| s.rect(it));
-    assert!(next[1] - told[1] - told[3] >= 12.0, "{told:?} {next:?}");
+    let [told, next, first] = [s.all(".told")[0], s.all(".answer p")[1], s.all(".answer p")[0]].map(|it| s.rect(it));
+    // 2 of a line of an answer are its own, over the letters and under them.
+    assert!((next[1] + 2.0 - (first[1] + first[3] - 2.0) - 24.0).abs() <= 1.0, "{first:?} {next:?}");
+    assert!(told[1] + told[3] / 2.0 + 8.0 <= next[1] + 2.0, "{told:?} {next:?}");
 }
 
 #[test]
@@ -10912,7 +10917,8 @@ fn a_turn_that_is_opened_shows_its_chapters_and_a_press_opens_one() {
             && !s.window.nova.desk.paper(thing(s)).works
     });
     comes_back(&mut s);
-    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    // There is room for three lines of what is opened under each of them.
+    s.window.ui.set_viewport(1440.0, 1000.0, 1.0);
     s.run(100.0);
     let lines = |s: &Screen| s.each(".told-head");
     let open =

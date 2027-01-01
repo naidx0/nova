@@ -346,7 +346,7 @@ fn what_one_opened_and_reads_stays_when_the_next_part_begins() {
 }
 
 /// "Who presses a line keeps that line under the pointer. What it opens comes below it" (130). The first turn of a new talk is over,
-/// all that it did is one line over the answer, and that is pressed. More than two lines of what it opens are in sight.
+/// all that it did is one line over the answer, and that is pressed. What it opens is in sight.
 #[test]
 fn the_line_of_a_short_talk_stays_under_the_pointer() {
     let mut went = vec![];
@@ -364,7 +364,8 @@ fn the_line_of_a_short_talk_stays_under_the_pointer() {
         let line = t.s.one(".took");
         let (row, was) = row(&mut t, line);
         let room = t.s.rect(t.s.one(".dock"))[1] - was - t.s.rect(row)[3];
-        assert!(room >= 72.0, "three lines of it have room: {room}");
+        // It may go up only where not one line of it has room.
+        assert!(room >= 24.0, "one line of it has room: {room}");
         t.s.press_with(line, PointerButton::Primary);
         t.s.run(1_000.0);
         went.push((parts, t.s.rect(row)[1] - was));

@@ -882,6 +882,9 @@ fn a_stop_brings_an_answer_back_into_its_card_wherever_that_stands() {
         b.run(300.0);
         assert!(lines(&b).contains(&"How do they get them?: A courier".into()), "{about}: {:?}", lines(&b));
         assert_eq!((open(&b), on(&b)), ("Which boxes?".into(), vec!["Small".into()]), "{about}");
+        // With the head of the talk on top the foot of the card can lie behind the box.
+        b.wheel(".talk-scroll", 120.0);
+        b.run(300.0);
         assert_eq!(said(&mut b, SEND), given, "{about}");
     }
 }
