@@ -22,8 +22,9 @@ const EMPTY: &str = "about:blank";
 /// So long what a page that closed just now had asked for may still come.
 const ON_ITS_WAY: Duration = Duration::from_millis(100);
 
-/// So often it is looked whether the last view is empty by now. Nova waits no longer than that for it when it closes.
-pub const LOOKS: u8 = 6;
+/// So often it is looked whether the last view is empty by now. One that is busy on a slow computer needs a while, nobody waits
+/// for it, and what a site keeps without days goes with the last view. When Nova closes, `makes_last_now` has its own limit.
+pub const LOOKS: u8 = 50;
 
 /// The last view with the person's sign-ins stays until the engine was asked through it, and the engine can end with it.
 pub struct Last {
