@@ -260,3 +260,16 @@ fn pictures_of_twelve_answers() {
         s.backspace();
     }
 }
+
+/// One under the other they have their number before the words. Side by side it stood behind them.
+#[test]
+fn the_number_of_an_answer_stands_before_its_words_also_side_by_side() {
+    let mut s = Screen::new();
+    s.say("free Which one? Red, Blue");
+    s.until("a question", |s| s.all(".question .answers.line .pill kbd").len() == 2);
+    s.run(600.0);
+    for pill in s.all(".question .pill") {
+        let [key, words] = ["kbd", ".fades"].map(|it| s.rect(s.window.ui.query_all_in(pill, it).unwrap()[0]));
+        assert!(key[0] + key[2] <= words[0], "{key:?} {words:?}");
+    }
+}

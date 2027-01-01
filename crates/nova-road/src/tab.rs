@@ -1098,7 +1098,9 @@ fn capture(desk: &Desk, owner: ThingId, thread: ThingId) -> Option<Vec<u8>> {
     let mut lines = Vec::new();
     for row in desk.talk(thread).rev().take(64) {
         let (mine, by, words) = match row.is {
-            Is::Said(m) if m.note.is_none() => (*m.by == Who::Me, talk::from(desk, m.by), m.text),
+            Is::Said(m) if m.note.is_none() => {
+                (*m.by == Who::Me && m.by_nova.is_none(), talk::from(desk, m.by), m.text)
+            }
             Is::Words { text, live: false } | Is::Head { says: text, .. } => (false, None, text),
             _ => continue,
         };

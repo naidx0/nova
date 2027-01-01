@@ -175,7 +175,16 @@ function answer(row, old) {
     return item
 }
 
+/** Nova wrote it and not the person, mostly which step of a plan begins here: a quiet line, and that it was tried before. */
+function ofNova(row, press, thread) {
+    const item = node("article", "step of-nova"), words = node("span", "", row.text)
+    item.append(words, ...row.step ? [node("small", "", row.step)] : [])
+    if (row.note || row.again || row.now || row.back) item.append(under(row, press, thread))
+    return item
+}
+
 function said(row, press, thread) {
+    if (row.step !== undefined && row.step !== null) return ofNova(row, press, thread)
     const item = node("article", row.by === "you" ? "said you" : "said"), words = node("p", "", row.text)
     item.classList.toggle("waits", !!row.waits)
     if (row.from) item.append(node("bdi", "from", row.from))

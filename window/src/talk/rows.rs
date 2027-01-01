@@ -87,6 +87,8 @@ struct Shown {
     last_step: bool,
     /// The first and the last of those that lie in one block.
     ends: [bool; 2],
+    /// It is the only step under its head, and that says the same of it.
+    said_above: bool,
     /// How deep it stands in a turn that was opened.
     inside: u8,
     /// It is a part of work that goes on.
@@ -763,6 +765,19 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
         } else {
             [false; 2]
         },
+        said_above: {
+            let came = match &row.is {
+                Is::Work(it) if row.inside == nova_desk::BLOCK => it.came(),
+                Is::Live { it, .. } => Some(&*it.came).filter(|it| !it.is_empty()),
+                _ => None,
+            };
+            let near = |i: Option<usize>| i.filter(|_| came.is_some()).and_then(|i| nova.desk.row(thing, i));
+            let only = near(Some(i + 1)).is_none_or(|it| it.inside < row.inside);
+            near(i.checked_sub(1)).filter(|_| only).is_some_and(|it| match it.is {
+                Is::Head { figure, .. } | Is::Chapter { figure, .. } | Is::Quiet { figure, .. } => Some(figure) == came,
+                _ => false,
+            })
+        },
         inside: row.inside,
         works: (row.inside > 0 || matches!(row.is, Is::Passed { .. })) && !row.over,
         first: i == 0 && !nova.desk.around(thing).older,
@@ -856,7 +871,12 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
 /// it open, and what was taken with them stands before them.
 fn replied(nova: &Nova, thing: ThingId, item: ItemId, words: &str) -> Option<String> {
     let mine = |it: &'_ nova_model::Item| match &it.body {
-        nova_model::Body::Said(it) if it.by == Who::Me && !it.left_out && it.sent != nova_model::Sent::TakenBack => {
+        nova_model::Body::Said(it)
+            if it.by == Who::Me
+                && nova_model::tools::by_nova(&it.files).is_none()
+                && !it.left_out
+                && it.sent != nova_model::Sent::TakenBack =>
+        {
             Some(it.text.clone())
         }
         _ => None,
@@ -876,7 +896,7 @@ fn replied(nova: &Nova, thing: ThingId, item: ItemId, words: &str) -> Option<Str
 /// What the person said next.
 fn heard(nova: &Nova, thing: ThingId, i: usize) -> Option<&str> {
     (i + 1..).map_while(|i| nova.desk.row(thing, i)).find_map(|it| match it.is {
-        Is::Said(it) if *it.by == Who::Me => Some(it.text),
+        Is::Said(it) if *it.by == Who::Me && it.by_nova.is_none() => Some(it.text),
         _ => None,
     })
 }
@@ -1048,6 +1068,7 @@ const ENDS: i32 = 18;
 fn stands(around: &Around, row: &Row) -> Option<(Whose, [i32; 2])> {
     use Whose::{Ground, Its, Said, Under};
     Some(match &row.is {
+        Is::Said(it) if it.by_nova.is_some() => (Said, [5; 2]),
         Is::Said(it) if *it.by == Who::Me => (Said, [0; 2]),
         Is::Said(_) => (Said, [4, 0]),
         Is::Words { .. } => (Its, [2; 2]),
@@ -1143,7 +1164,7 @@ pub fn is_away(around: &Around, row: &Row) -> bool {
 
 fn kind(is: &Is) -> &'static str {
     match is {
-        Is::Said(it) if *it.by == Who::Me => "row-mine",
+        Is::Said(it) if *it.by == Who::Me && it.by_nova.is_none() => "row-mine",
         Is::Said(_) => "row-said",
         Is::Words { .. } => "row-answer",
         Is::Work(_) => "row-work",
@@ -1201,6 +1222,7 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
         Is::Said(it) => {
             _ = match &it.to {
                 Some((to, more)) => handed_on(doc, node, thing, id, &it, to, more.as_deref()),
+                None if it.by_nova.is_some() => of_nova(doc, node, thing, id, &it),
                 None => said(doc, node, nova, thing, id, &it),
             }
         }
@@ -1212,7 +1234,7 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
             _ = ui!(retain doc, node => <div class="made-routine">{|doc: &mut Document, at| control::settings::piece(doc, at, nova, set, &key)}</div>);
         }
         Is::Work(it) if shown.inside == nova_desk::BLOCK && (it.tool.is_some() || it.thought) => {
-            _ = opened::step(doc, node, nova, (thing, id), &it, shown.ends)
+            _ = opened::step(doc, node, nova, (thing, id), &it, shown.ends, shown.said_above)
         }
         Is::Thinks { text, open, live } => _ = opened::thinks(doc, node, nova, (thing, id), &text, [open, live]),
         Is::Service { key, name, says, figure, open, .. } => {
@@ -1267,6 +1289,10 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
             )
         }
         Is::Rest { kinds, about, open, .. } => _ = rest(doc, node, nova, (thing, id), &kinds, about, open),
+        Is::Live { it, .. } if shown.said_above => {
+            let it = nova_desk::Now { came: String::new(), ..it.clone() };
+            opened::live(doc, node, (thing, id), &it, lacks(nova, thing, id))
+        }
         Is::Live { it, .. } => opened::live(doc, node, (thing, id), it, lacks(nova, thing, id)),
         Is::Head { says, works, wrong, figure, changes, open } => {
             let says = nova.desk.by_name(thing, &words::citations(says, false)).into_owned();
@@ -1828,6 +1854,36 @@ fn handed_on(
     )
 }
 
+/// What Nova said to the agent, and nobody else did: which step of a plan begins here. It stands where the work is, and a
+/// press shows all of a long one.
+fn of_nova(doc: &mut Document, node: NodeId, thing: ThingId, id: RowId, it: &Message) -> NodeId {
+    let (line, before) = (nova_model::plain_line(it.text), it.by_nova.and_then(words::before));
+    let more = it.text.trim().contains('\n') || line.len() > ONE_LINE;
+    let says = |doc: &mut Document, at| {
+        ui!(retain doc, at => <span class="of-nova-line">
+            <span class="of-nova-says fades">{&line}</span>
+            if let Some(before) = &before { <span class="of-nova-before">{before}</span> }
+        </span>)
+    };
+    ui!(retain doc, node =>
+        <div class="work of-nova">
+            if more {
+                <button class="work-line" aria-expanded={it.open.to_string()} on:click={move |doc: &mut Document, ev: &mut Event| unfold(doc, ev, thing, id)}>
+                    {|doc: &mut Document, at| says(doc, at)}
+                    <span class="arrow"><i:{Icon::ChevronRight12} class="small"/></span>
+                </button>
+                {|doc: &mut Document, at| crate::unroll::rolls(doc, at, it.open, |doc, at| ui!(retain doc, at => <div class="gave"><pre class="gave-out scrolls">{it.text}</pre></div>))}
+            } else {
+                <p class="work-line">{|doc: &mut Document, at| says(doc, at)}</p>
+            }
+            if it.note.is_some() || it.again || it.back { <div class="under">{|doc: &mut Document, at| arrives(doc, at, thing, id.item, it)}</div> }
+        </div>
+    )
+}
+
+/// So much of it stands in one line of a talk, also in a narrow window.
+const ONE_LINE: usize = 60;
+
 /// So much of what another agent says is seen before one opens it.
 const LINES: usize = 3;
 const LETTERS: usize = 200;
@@ -2348,7 +2404,7 @@ pub fn end(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) {
         }
         if let Some(it) = gone { <div class="talk-row"><p class="ended talk-later">{words::shows_when(&it.nick)}</p></div> }
         else if let Some(why) = trouble { <div class="talk-row">{|doc: &mut Document, at| ended(doc, at, &why)}</div> }
-        if !ways.is_empty() || later.is_some() { <div class="talk-row goes-on">
+        if !ways.is_empty() || later.is_some() { <div class="talk-row goes-on" class:after-told={ends_told(nova, thing)}>
             if let Some((id, says)) = later {
                 <span class="goes-on-says" role="status">{says}</span>
                 <button id="goes-not" class="act" on:click={press(move |n| n.act_then_type(|d| d.undo(id)))}>{words::DO_NOT}</button>

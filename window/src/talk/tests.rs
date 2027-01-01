@@ -4362,16 +4362,11 @@ fn the_pointer_on_the_line_shows_who_helps_and_a_press_leads_to_the_talk_of_one(
     s.over(line(&s));
     s.run(500.0);
     assert!(there(&s), "one can go into it");
-    let (x, y) = s.middle(line(&s));
     s.press_with(line(&s), PointerButton::Primary);
     s.until("its page", |s| s.all(".talk").len() == 2 && !s.all(".looks-on").is_empty());
     s.run(600.0);
     s.shot("hover-open");
-    assert!(s.window.ui.hit_test(x, y).and_then(|it| s.window.ui.closest(it, ".box-above")).is_some());
-    assert!(there(&s), "the pointer is still on the glass");
-    s.over_nothing();
-    s.run(500.0);
-    assert!(!there(&s));
+    assert!(!there(&s), "the side shows it now, and the pointer that still rests there holds nothing open");
 }
 
 #[test]
@@ -12574,3 +12569,15 @@ fn how_long_the_box_takes_after_many_messages() {
 }
 
 mod read;
+
+/// "9 h ago" lay half under "Go on now".
+#[test]
+fn copy_and_the_time_have_their_own_place_over_what_one_can_press_at_a_limit() {
+    let mut s = talk("say I begin.\nedit bread.md Rye\nlimit 300");
+    s.until("its buttons", |s| !s.all(".goes-on .act").is_empty());
+    s.run(600.0);
+    let told = s.rect(s.one(".row-newest .told"));
+    for it in s.all(".goes-on > *") {
+        assert!(s.rect(it)[1] >= told[1] + told[3] - 2.0, "{told:?} {:?}", s.rect(it));
+    }
+}

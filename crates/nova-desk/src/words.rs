@@ -135,6 +135,8 @@ pub const STOPPING: &str = "Stopping";
 pub const SLOW_STOP: &str = "It has not stopped yet. Your talk stays when you end it.";
 pub const END_NOW: &str = "End it now";
 pub const SHORTEN: &str = "Shorten now";
+/// In place of `nova_model::GO_ON`.
+pub const WENT_ON: &str = "It goes on where it stopped.";
 pub const SEND_AGAIN: &str = "Send again";
 /// The same on the card, where the message does not stand.
 pub const SEND_IT_AGAIN: &str = nova_model::SEND_IT_AGAIN;
@@ -1701,6 +1703,20 @@ pub fn outcome(why: &Why, took: Ms, fails: bool) -> Option<(End, String)> {
         // When it is open again says more than how long it went.
         Why::Limit { .. } => return None,
     })
+}
+
+/// Beside a step of a plan that runs again: "once before". Nothing: it is the first time.
+pub fn before(times: u32) -> Option<String> {
+    Some(match times {
+        0 => return None,
+        1 => "once before".into(),
+        n => format!("{n} times before"),
+    })
+}
+
+/// The same of one that did a step of a plan and said that it could not.
+pub fn gave_up(took: Ms) -> (End, String) {
+    (End::Failed, format!("Stopped after {}", counts(took.max(1_000))))
 }
 
 /// What came of one time that something happened by itself.

@@ -626,7 +626,10 @@ fn follow(
             step.state = match (why, behind.says.take()) {
                 _ if asked => stopped(BY_YOU),
                 (_, Some((true, came))) => done(step, came),
-                (Why::Done | Why::CutOff, Some((false, why))) => State::Stopped(why),
+                (Why::Done | Why::CutOff, Some((false, why))) => {
+                    gave_up(w, thing, n, &why)?;
+                    State::Stopped(why)
+                }
                 (Why::Done, None) => {
                     let came = gave(w, thing, run)?.map_or_else(|| "Done".into(), |text| words::line(&text));
                     done(step, came)
@@ -698,6 +701,14 @@ fn brings(w: &mut Write, thing: ThingId) -> Result<Option<State>> {
         }
         Copying::There | Copying::Goes(_) => Some(State::Works),
     })
+}
+
+/// Where the turn ends stands the same as at its step: nobody reads "Done" of what was not done.
+fn gave_up(w: &mut Write, thing: ThingId, n: u64, why: &str) -> Result<()> {
+    let Some(mut item) = w.newest_before(thing, 0, n + 1, 1)?.pop().filter(|it| it.n == n) else { return Ok(()) };
+    let Body::Ended(end) = &mut item.body else { return Ok(()) };
+    end.gave_up = Some(why.to_owned());
+    w.put_item(item)
 }
 
 fn done(step: &mut Step, came: String) -> State {
@@ -812,7 +823,7 @@ fn begin(
             // An agent may have written them, and what other steps came to stands behind them.
             foreign::wrote(w, thing, item)?;
             foreign::sees(w, thing, home.id)?;
-            orders.extend(acts::generated(w, thing, item, &step.words, How::Next, |_| true)?);
+            orders.extend(acts::tried(w, thing, item, &step.words, step.before.len(), How::Next, |_| true)?);
             (step.state, step.thing) = (State::Works, Some(thing));
             None
         }
@@ -865,9 +876,9 @@ pub fn begins_there(
             w.keep(BEHIND, step.id.0, Some(&behind))?;
             w.keep(DOES, thing.0, Some(&Does { plan, step: step.id }))?;
             (step.state, step.thing) = (State::Works, Some(thing));
-            let words = step.words.clone();
+            let (words, times) = (step.words.clone(), step.before.len());
             w.put_plan(it.clone())?;
-            orders.extend(acts::generated(w, thing, item, &words, How::Next, |_| true)?);
+            orders.extend(acts::tried(w, thing, item, &words, times, How::Next, |_| true)?);
         }
     }
     w.put_plan(it.clone())?;
@@ -1227,7 +1238,8 @@ fn own(w: &mut Write, me: &Me, call: Uuid, state: Option<PlanState>, came: Optio
     let Some(came) = came else {
         return refuse(NoCode::Invalid, WHY);
     };
-    tools::did_as(w, me, ItemId(call), Doing::Plan, Some(it.thing), &came)?;
+    // Its words stand at the step, so the talk has no second line of them.
+    tools::did_as(w, me, ItemId(call), Doing::Plan, Some(it.thing), "")?;
     if step.at_work() {
         w.keep(BEHIND, step.id.0, Some(&Behind { says: Some((is_done, came)), ..behind }))?;
         return Ok("The person sees this beside the step when your turn ends.".into());

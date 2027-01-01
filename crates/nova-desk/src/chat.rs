@@ -644,12 +644,14 @@ pub(crate) fn says(item: &Item) -> Option<String> {
     }
 }
 
-/// Words that have not come yet, or never did.
+/// Words that have not come yet, or never did, and what is said elsewhere.
 pub(crate) fn is_blank(item: &Item) -> bool {
     match &item.body {
         Body::Words { text, done } => nova_model::signals::is_silent(text, !done),
         // Of a thought there may be marks alone, "**" or a line, and no word that one can read.
         Body::Thought { text, .. } => !text.contains(char::is_alphanumeric),
+        // How its step of a plan went, which stands there.
+        Body::Did(did) => did.what == What::Plan && did.name.is_empty() && did.no.is_none(),
         _ => false,
     }
 }
@@ -2585,7 +2587,7 @@ impl Chat {
                 if !ended.made.is_empty() {
                     new.push(slot(n, END, item.id, Part::Made, same(n)));
                 }
-                if ended.why != Why::Done
+                if (ended.why != Why::Done || ended.gave_up.is_some())
                     && ended.goes_on.is_none()
                     && ended.steered.is_none()
                     && !(ended.why == Why::Stopped && self.a_no_ended(n))
@@ -3429,7 +3431,10 @@ impl Chat {
     pub(crate) fn outcome(&self, end: &Item) -> Option<Close> {
         let Body::Ended(ended) = &end.body else { return None };
         let (fails, tests) = self.last_tests(end).unwrap_or_default();
-        let (is, says) = words::outcome(&ended.why, self.took(end), fails)?;
+        let (is, says) = match ended.why {
+            Why::Done if ended.gave_up.is_some() => words::gave_up(self.took(end)),
+            _ => words::outcome(&ended.why, self.took(end), fails)?,
+        };
         Some(Close { is, says, tests })
     }
 

@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use nova_model::{Ms, ThingId};
+use nova_model::{Ms, ThingId, plans::Plan};
 
 use crate::{Desk, Need, View};
 
@@ -34,6 +34,14 @@ impl Desk {
         };
         let mut all: Vec<_> = self.needs().iter().filter_map(since).collect();
         all.sort_unstable();
+        // Nobody asks at a plan that stands still at a step that stopped, so it comes after all who do.
+        let still = |it: &Plan| {
+            let thing = self.thing(it.thing).filter(|it| !it.settled && !it.busy())?;
+            (!self.is_guest(it.thing) && !self.again_all(it).is_empty()).then_some((thing.touched, it.thing))
+        };
+        let mut stands: Vec<_> = self.all::<Plan>().filter_map(|(it, _)| still(it)).collect();
+        stands.sort_unstable();
+        all.extend(stands);
         let mut seen = HashSet::new();
         all.into_iter().map(|it| it.1).filter(|id| seen.insert(*id)).collect()
     }

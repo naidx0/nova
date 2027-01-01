@@ -632,7 +632,7 @@ impl Desk {
         let far = self.works_on(thing);
         let computer = far.as_ref().map(|it| it.name).or(computer);
         let (kind, sign) = (&thing.kind, self.sign(thing, away));
-        let since = thing.times.last.last().filter(|it| it.until.is_none() && !it.waits && !away).map(|it| it.from);
+        let since = thing.times.works_since().filter(|_| !away);
         let since = since.filter(|_| matches!(sign, Sign::Works(_)));
         let halted = halted(thing);
         let until = thing.limit.and_then(|it| it.until).filter(|_| sign == Sign::Limit);

@@ -459,6 +459,37 @@ fn under_a_step_stands_all_that_can_be_said_and_done_about_it() {
     assert_eq!(all[2].acts, [("Tell it", DoPlan::Tell { thing: home, step: id }), ("Again", again)]);
 }
 
+/// The rest waits for the step that stopped, so nobody is at work and somebody has to look: the key leads there.
+#[test]
+fn the_key_leads_to_a_plan_that_stands_still_and_no_longer_once_it_goes_on() {
+    let mut world = World::new(&["Change the hours", "Ring the bell"]);
+    let mut plan = world.kept();
+    let home = world.home;
+    let space = world.app.desk.thing(home).unwrap().workspace;
+    let other = world.all[0].thread(space, "Two ovens");
+    plan.steps.iter_mut().for_each(|step| step.due = true);
+    plan.steps[0].thing = Some(home);
+    plan.steps[0].state = State::Works;
+    world.says(plan.clone());
+    world.app.desk.go(View::Thing(other));
+    world.rest();
+    assert_eq!(world.app.desk.key_leads(), None, "it is at work");
+
+    plan.steps[0].state = State::Stopped("The page is locked".into());
+    world.says(plan.clone());
+    world.all[0].change(home, |it| it.mark = Mark::Stopped);
+    world.rest();
+    assert_eq!(world.app.desk.key_leads(), Some(Leads::On(1)));
+    world.app.desk.run(Command::Waiting);
+    assert_eq!(world.app.desk.front(), View::Thing(home));
+
+    world.app.desk.go(View::Thing(other));
+    plan.steps[0].state = State::Works;
+    world.says(plan);
+    world.rest();
+    assert_eq!(world.app.desk.key_leads(), None);
+}
+
 /// At the limit of its agent a step says when that opens, and offers nothing that would only meet it again. Once it is open
 /// one can have it again. What is done keeps what came of it, whatever its session waits for now.
 #[test]

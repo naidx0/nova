@@ -560,6 +560,7 @@ pub fn step(
     (thing, id): At,
     it: &Line,
     [first, last]: [bool; 2],
+    said_above: bool,
 ) -> NodeId {
     let of = it.whole.trim();
     let runs = it.tool == Some(&Tool::Run) && !of.is_empty();
@@ -568,7 +569,7 @@ pub fn step(
         () if runs => of.lines().next().unwrap_or_default().to_owned(),
         () => format!("{} {}", it.verb, it.thing).trim().to_owned(),
     };
-    let result = it.came().unwrap_or_default();
+    let result = it.came().filter(|_| !said_above).unwrap_or_default();
     let out = it.out.trim_end();
     let none = out.is_empty() && !it.thought && it.wrong.is_none() && !it.live;
     let leads = there::of(nova, thing, it);

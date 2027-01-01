@@ -285,6 +285,18 @@ impl Desk {
         all
     }
 
+    /// What has each step again that stopped, when nothing of the plan is at work and nothing will be before that. Nothing: it
+    /// goes on, it is over, it waits for a limit, or one can start it.
+    pub fn again_all(&self, it: &Plan) -> Vec<DoPlan> {
+        let all = it.steps.iter().enumerate().filter(|(_, step)| matches!(step.state, State::Stopped(_)));
+        let again =
+            |at| self.under(it, at).into_iter().flat_map(|it| it.acts).find(|it| matches!(it.1, DoPlan::Again { .. }));
+        let acts: Option<Vec<_>> = all.clone().map(|(at, _)| again(at).map(|it| it.1)).collect();
+        let behind: HashSet<_> = all.flat_map(|(_, step)| it.behind(step.id)).collect();
+        let goes = |step: &Step| step.due && step.state == State::Todo && !behind.contains(&step.id);
+        if it.at_work() || it.can_start() || it.steps.iter().any(goes) { vec![] } else { acts.unwrap_or_default() }
+    }
+
     /// Who does a step and where: as short as it can be, and whole.
     pub fn step_by(&self, it: &Plan, step: &Step) -> [String; 2] {
         let name = match &step.by {

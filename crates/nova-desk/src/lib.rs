@@ -4018,7 +4018,7 @@ impl Desk {
         // Each step reads the whole talk again, mostly from the cache. Who does not say how much of it says too much.
         let read = spent.input.zip(spent.cached).map(|(all, cached)| all.saturating_sub(cached));
         let model = it.model.as_ref().map(|model| self.model_called(thing, model));
-        let done = it.why == nova_model::Why::Done;
+        let done = it.why == nova_model::Why::Done && it.gave_up.is_none();
         // What proves its work stands in that line instead.
         let plain = done && self.proof(thing, row).is_none();
         let ended = Some(end).filter(|end| plain && chat.worked(end)).and_then(|end| chat.outcome(end));
@@ -4156,9 +4156,10 @@ impl Desk {
         self.chat(thing).map(Chat::tally)
     }
 
-    /// Since when its turn goes on.
+    /// Since when its turn goes on, without the time in which it waited for the person.
     pub fn began(&self, thing: ThingId) -> Option<Ms> {
-        self.chat(thing)?.began()
+        let times = self.thing(thing).map(|it| &it.times).filter(|it| it.turn.is_some());
+        times.and_then(nova_model::Times::works_since).or_else(|| self.chat(thing)?.began())
     }
 
     /// What the agent does this moment, and since when. The talk has what it did.
