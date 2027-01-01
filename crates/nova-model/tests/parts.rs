@@ -226,6 +226,37 @@ fn a_number_is_read_as_one_types_it_and_goes_in_steps() {
     assert_eq!(all.1.join(" "), "0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 1.0");
 }
 
+/// `1.125` is a little more than one or more than a thousand. A number knows its own point and how many digits it shows, and
+/// that decides. It never becomes a thousand times as much because the smaller one lies below its least.
+#[test]
+fn three_digits_behind_a_sign_are_read_as_the_number_is_written() {
+    for (line, typed, is) in [
+        ("0 to 5000 by 0.125, *2.5", "1.125", 1.125),
+        ("0 to 5000 by 0.125, *2.5", "-1.125", -1.125),
+        ("0 to 5000 by 0.125, *2.5", "\u{2212}1.125", -1.125),
+        ("0 to 5000 by 0.125, *2.5", "1,125", 1.125),
+        ("2 to 5000 by 0.125, *2.5", "1.125", 1.125),
+        ("0 to 5000 by 0,125, *2,5", "1,125", 1.125),
+        ("0 to 5,000 by 0.125, *2.5", "1.125", 1.125),
+        ("0 to 5,000 by 0.125, *2.5", "1,125", 1125.0),
+        ("0 to 5.000 by 0,125, *2,5", "1.125", 1125.0),
+        ("0 to 5.000 by 0,125, *2,5", "1,125", 1.125),
+        ("0 to 5,000 by 0.125, *2.5", "1,125.250", 1125.25),
+        ("0 to 5 000 by 0.125, *2.5", "1 125", 1125.0),
+        ("0 to 5000 by 0.25, *2.5", "1.125", 1.125),
+        ("0 to 5000 by 0.25, *2.5", "1,125", 1125.0),
+        ("0 kg to 5000 kg by 0.125, *2.5 kg", "1.125 kg", 1.125),
+        ("0 to 5000", "1.125", 1125.0),
+        ("0 to 5000", "1,125", 1125.0),
+        ("0 to 5 by 0.25", "1,125", 1.125),
+    ] {
+        let Field::Number(it) = field(&format!("? | {line}")) else { panic!("no number: {line}") };
+        assert_eq!(it.typed(typed), Some(is), "{typed} in {line}");
+        let now = it.of(typed).unwrap();
+        assert_eq!(it.of(&it.says(now)), Some(now), "{} in {line}", it.says(now));
+    }
+}
+
 /// What one types has no more digits than Nova shows, or a sum would hang on something that nobody sees.
 #[test]
 fn a_number_is_what_it_shows() {

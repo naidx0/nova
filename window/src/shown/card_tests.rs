@@ -1087,6 +1087,18 @@ fn something_else_is_an_answer_too() {
     assert!(says.contains("How do they get them? | A courier, in the evening | changed"), "{says}");
 }
 
+/// A little more than one is no thousand, also where there could be more than a thousand.
+#[test]
+fn a_number_with_three_digits_behind_its_point_is_taken_as_it_is() {
+    let mut s = asked("```ask\nFlour, in kg | 0 to 5000 by 0.125, *2.5\nWhich one? | *Rye, Wheat\n```\n");
+    let field = s.one(".ask-number");
+    s.window.ui.focus(field);
+    s.frame();
+    s.instead("1.125");
+    let says = said(&mut s, SEND);
+    assert!(says.contains("Flour, in kg | 1.125 | changed"), "{says}");
+}
+
 /// By hand and by key it goes in steps and not past its ends, and a number that is typed is taken as it is.
 #[test]
 fn a_number_is_pulled_stepped_or_typed() {

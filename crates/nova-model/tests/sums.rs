@@ -2,7 +2,7 @@
 //! what goes back. What cannot be reckoned stands there as it was written, and never as a wrong number.
 #![allow(clippy::unwrap_used)]
 
-use nova_model::parts::{Back, Form, How, cells, forms, labelled, several, star};
+use nova_model::parts::{self, Back, Form, How, cells, forms, labelled, several, star};
 use nova_model::sums::{Cell, Kind, Line, Piece, Sheet, Sums, may_change};
 
 const EVENING: &str = "title What the evening costs
@@ -763,6 +763,10 @@ fn a_storm_of_broken_answers_ends_nothing() {
         "€25 to €70 by 5, *45",
         "10 to 60, 24",
         "0.1 to 0.9 by 0.05, *.5",
+        "0 to 5000 by 0.125, *2.5",
+        "1,000 to 9,000 by 0,125",
+        "2 to 12000 by 0.25",
+        "0 to 5000",
         "title ",
         "from ",
         "×",
@@ -847,7 +851,7 @@ fn a_storm_of_broken_answers_ends_nothing() {
                 _ => text += BITS[any(BITS.len())],
             }
         }
-        (text, any(1_000) as f64 - 300.0)
+        (text, any(1_000) as f64 - 300.0 + [0.0, 0.125, 0.5][any(3)])
     };
     // How long the slowest of them took. Each is asked for alone, as a window does it.
     let reads = |text: &str, to: f64| {
@@ -872,10 +876,15 @@ fn a_storm_of_broken_answers_ends_nothing() {
                 if n == 0 && sums.free().next().is_some() {
                     let mut heard = None;
                     one(&mut || heard = Back::read(&words).and_then(|it| sums.hears(&it)));
+                    let heard = heard.unwrap_or_else(|| panic!("it knows its own words again: {words}\n{text:?}"));
+                    // What it shows is what was sent, and that has no more digits than it shows.
+                    let same = |((id, _, it), (at, is)): ((usize, &str, &parts::Number), &(usize, f64))| {
+                        id == *at
+                            && (is - now[id]).abs() <= 0.500_001 * 0.1_f64.powi(it.behind as i32) + is.abs() * 1e-12
+                    };
                     assert!(
-                        heard.is_some(),
-                        "it knows its own words again: {words}\n{text:?} {:?}",
-                        sums.free().next()
+                        heard.len() == sums.free().count() && sums.free().zip(&heard).all(same),
+                        "it hears the numbers that it sent: {words}\n{text:?} {heard:?}"
                     );
                 }
             }
