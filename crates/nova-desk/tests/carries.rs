@@ -990,7 +990,7 @@ fn what_differs_is_counted_has_a_proposal_and_goes_with_the_one_press() {
     assert_eq!(why(&two, "tea", Some(Stays::Here)), "Your choice");
     assert_eq!(why(&two, "tea", Some(Stays::Both)), "Both stay");
     let side = |key: &str| two.app.desk.carry_sides(two.now().lines().iter().find(|it| it.it.key == key).unwrap());
-    assert_eq!(side("frame"), ["Night", "Black"]);
+    assert_eq!(side("frame"), ["Night", "Ultra black"]);
     assert_eq!(side("lint"), ["Age unknown", "Changed today"]);
 
     two.asked();

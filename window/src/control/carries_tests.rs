@@ -396,6 +396,8 @@ fn what_differs_is_settled_with_one_press_and_comes_back_on_both_computers() {
     // Nobody knows which of the two values is newer, so each keeps its own.
     assert_eq!([is(&a, "lines"), is(&b, "lines")], ["3", "1"]);
 
+    // The page stands still once it is there, so its window hears of it first.
+    a.until("the word of it", |s| !s.window.nova.desk.carry_changed().is_empty());
     visits(&mut a, "Laptop changed soup");
     assert_eq!(line(&a).1, ["Undo"]);
     a.press("#over-0");
@@ -729,6 +731,7 @@ fn pictures_of_what_both_have_differently() {
     b.until("all of it", |s| line(s).0.contains("came from"));
     b.run(600.0);
     shots(&mut b, "night-5-came");
+    a.until("the word of it", |s| !s.window.nova.desk.carry_changed().is_empty());
     visits(&mut a, "Laptop changed Lines per session");
     shots(&mut a, "night-6-over-there");
     b.press("#over-0");
