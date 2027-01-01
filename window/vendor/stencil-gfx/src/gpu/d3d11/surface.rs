@@ -100,6 +100,11 @@ pub(super) struct Chain {
 	/// is drawn into next, then the others, the one shown last at the end. 0:
 	/// unknown.
 	holds:    Mutex<VecDeque<u64>>,
+	/// Nova: of each frame that was shown, whether it was sealed, and where it
+	/// is new by what Windows was told, as left, top, right and bottom
+	/// (nothing: anywhere).
+	#[cfg(test)]
+	shown:    Mutex<Vec<(bool, Vec<[i32; 4]>)>>,
 }
 
 impl Chain {
@@ -403,6 +408,8 @@ impl Surface {
 			waited: AtomicBool::new(false),
 			window: self.hwnd.0 as isize,
 			holds: Mutex::default(),
+			#[cfg(test)]
+			shown: Mutex::default(),
 			raw,
 		};
 		Ok((Arc::new(chain), waitable, desc.AlphaMode))
@@ -727,6 +734,8 @@ pub(super) fn present(shared: &Shared, drawable: &Drawable) -> Result<(), Error>
 	// SAFETY: the swapchain's back buffer was rendered into by the work just
 	// replayed.
 	let code = unsafe { chain.raw.Present(interval, flags) };
+	#[cfg(test)]
+	chain.shown.lock().push((drawable.seal.is_some(), vec![]));
 	chain.waited.store(false, Ordering::Release);
 	// Nova: each buffer moved up by one then. With any other answer nobody
 	// says whether they did.
@@ -793,6 +802,12 @@ impl Surface {
 			chain.raw.GetBuffer::<ID3D11Texture2D>(count - 1).unwrap()
 		};
 		texels(&front)
+	}
+
+	/// [`Chain::shown`], since this was asked last.
+	pub(in crate::gpu) fn shown(&self) -> Vec<(bool, Vec<[i32; 4]>)> {
+		let chain = &self.swap.as_ref().expect("a surface that is set up").chain;
+		std::mem::take(&mut chain.shown.lock())
 	}
 
 	/// As where nothing can be composed: the window itself has the chain.
