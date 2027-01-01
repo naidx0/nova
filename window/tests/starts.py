@@ -422,7 +422,9 @@ def says(name, win, line):
 def owned(name, win):
     """By owner, as the window says it itself (`src/weighs.rs`). That opens a tab, so it comes last."""
     import whole_day
-    by = whole_day.owners(whole_day.Line(win.port), win.at / "data")
+    # A Nova of before the command says nothing of itself. What it holds stands above.
+    try: by = whole_day.owners(whole_day.Line(win.port), win.at / "data")
+    except SystemExit as why: return print(f"OWNERS {name}: {str(why)[:120]}", flush=True)
     print(f"OWNERS {name}: {psutil.Process(win.pid).memory_info().private / 1e6:.1f} MB with that tab. " + ", ".join(f"{what} {mb:.1f}" for what, mb in by.items() if mb >= 0.05), flush=True)
 
 
