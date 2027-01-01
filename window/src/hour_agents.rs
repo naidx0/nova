@@ -195,9 +195,9 @@ impl Hour {
 
     /// The first of them that says this.
     fn press_says(&mut self, what: &str, says: &str) -> bool {
-        let ui = &self.s.window.ui;
+        let all = self.s.all(what);
         let it =
-            self.s.all(what).into_iter().find(|it| ui.rect(*it).raw().w > 0.0 && ui.text_content(*it).contains(says));
+            all.into_iter().find(|it| self.s.rect(*it)[2] > 0.0 && self.s.window.ui.text_content(*it).contains(says));
         let Some(it) = it else {
             eprintln!("NOTHING SAYS {says} in {what}: {:?}", self.s.sees(what));
             return false;
