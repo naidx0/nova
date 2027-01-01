@@ -93,8 +93,12 @@ impl Window {
 		self.size = size;
 	}
 
-	/// As the shell does it: the drawing first, then the showing.
+	/// As the shell does it: once nothing of a frame that was not shown is on
+	/// its way any more, the drawing first, then the showing.
 	fn draws(&mut self, gpu: &Gpu, renderer: &mut Renderer, scene: &Scene) -> Presented {
+		while renderer.submitting() {
+			std::thread::yield_now();
+		}
 		renderer.draw(gpu, &mut self.surface, scene, &mut NoGlyphs, 1.0, self.clear);
 		renderer.present(gpu, &mut self.surface)
 	}

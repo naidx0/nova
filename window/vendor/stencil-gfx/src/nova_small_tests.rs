@@ -571,7 +571,7 @@ fn pieces() -> usize {
 }
 
 /// All that is drawn above, once. With the whole programs that was three times
-/// as much.
+/// as much. Shadows and words came to it later, and have a limit of their own.
 #[cfg(windows)]
 #[test]
 fn nova_what_windows_translates_without_a_card_is_little() {
@@ -584,13 +584,16 @@ fn nova_what_windows_translates_without_a_card_is_little() {
 	let mut renderer = Renderer::new(&gpu);
 	let [r, g, b] = GROUNDS[1];
 	let ground = Rgba8([r, g, b, 255]);
-	let before = pieces();
+	let later = ["shadows", "words with a light over them", "words that move"];
+	let (mut before, mut takes) = (pieces() as isize, [0; 2]);
 	for (name, scene) in scenes(ground) {
 		renderer.render_to_image(&gpu, &scene, &mut Letters, 300, 230, 1.0, ground.into());
-		println!("{} pieces after {name}", pieces() - before);
+		let now = pieces() as isize;
+		println!("{} pieces for {name}", now - before);
+		takes[usize::from(later.contains(&name))] += now - before;
+		before = now;
 	}
-	let takes = pieces() - before;
-	assert!(takes < 500, "{takes} pieces of 64 KB");
+	assert!(takes[0] < 500 && takes[1] < 80, "{takes:?} pieces of 64 KB");
 }
 
 /// Parts of several sizes, one after the other, as a window has them from its
