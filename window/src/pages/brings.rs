@@ -101,15 +101,15 @@ fn reads(
     then: impl FnOnce(&mut Nova, Brought) + Send + 'static,
 ) {
     mine(nova).comes += 1;
-    let post = nova.post();
+    let (post, by) = (nova.post(), nova.by());
     std::thread::spawn(move || {
         let it = get();
         post.send(move |n: &mut Nova| {
             mine(n).comes -= 1;
-            match it {
+            n.as_pressed(by, |n| match it {
                 Ok(it) => then(n, it),
                 Err(why) => n.no_way(sign, why),
-            }
+            });
         });
     });
 }
@@ -341,6 +341,7 @@ fn forgets(nova: &mut Nova) {
         title: "Remove imported history?".into(),
         line: format!("{} go. Bookmarks stay.", count(seen(nova).known.imported(), "pages")),
         yes: "Remove",
+        grave: true,
         does: Box::new(|n, yes| {
             let files = web(n).known.forgets_imported();
             keeps(n, files);

@@ -889,7 +889,7 @@ enum Place {
 }
 
 /// The id of the line that a session has now: that in Default, or that in its group.
-fn line_of(nova: &Nova, id: ThingId) -> String {
+pub fn line_of(nova: &Nova, id: ThingId) -> String {
     let settled = nova.desk.thing(id).is_some_and(|t| t.settled);
     if settled || nova.desk.is_default(id) { format!("side-{id}") } else { format!("in-{id}") }
 }

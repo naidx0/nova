@@ -133,7 +133,7 @@ fn reads(nova: &mut Nova, name: &'static str, get: impl FnOnce(&Path) -> Result<
     }
     let it = mine(nova);
     (it.comes, it.reads) = (Some(name), it.reads + 1);
-    let (to, post) = (folder(nova).join("new"), nova.post());
+    let (to, post, by) = (folder(nova).join("new"), nova.post(), nova.by());
     std::thread::spawn(move || {
         let it = get(&to);
         post.send(move |n: &mut Nova| {
@@ -142,7 +142,7 @@ fn reads(nova: &mut Nova, name: &'static str, get: impl FnOnce(&Path) -> Result<
                 it if std::mem::take(&mut mine(n).carries) => came_over(n, it),
                 // Of these the person has read what they may do.
                 Ok(it) if !name.is_empty() => adds(n, it),
-                Ok(it) => asks_file(n, it),
+                Ok(it) => n.as_pressed(by, |n| asks_file(n, it)),
                 Err(why) => n.tell(why),
             }
             next(n);
@@ -467,6 +467,7 @@ pub fn asks(nova: &mut Nova, name: &str) {
         title: format!("Add {name}?"),
         line: format!("{} {} {}", offer.what(), offer.may, offer.not()).trim().into(),
         yes: "Add",
+        grave: true,
         does: Box::new(move |n, yes| {
             yes.leaves(n);
             fetches(n, offer);
@@ -488,6 +489,7 @@ fn asks_file(nova: &mut Nova, it: Extension) {
         title: format!("Add {}?", it.name),
         line: format!("{} {}", it.may, it.not).trim().into(),
         yes: "Add",
+        grave: true,
         by_itself: true,
         does: Box::new(move |n, yes| {
             yes.leaves(n);

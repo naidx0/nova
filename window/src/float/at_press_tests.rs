@@ -5,9 +5,10 @@ use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton};
 
 use crate::control::orchard::Orchard;
 use crate::control::tests::connected;
+use crate::float::Ask;
 use crate::tests::Screen;
 
-const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (480.0, 800.0)];
+pub const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (480.0, 800.0)];
 const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, shift: false, alt: false, alt_right: false };
 /// Whatever lies over the page because somebody asked for it, and is not on its way out.
 const OPEN: &str = ".sheet:not(.bye):not(.from-foot-ways), body > .pop:not(.closing)";
@@ -102,12 +103,12 @@ pub fn stands_at(s: &mut Screen, was: &Was) {
     assert!(all.is_empty(), "{all:#?}\n{}", s.text());
 }
 
-fn sized(s: &mut Screen, (wide, high): (f32, f32)) {
+pub fn sized(s: &mut Screen, (wide, high): (f32, f32)) {
     s.window.ui.set_viewport(wide, high, 1.0);
     s.run(500.0);
 }
 
-fn has_keys(s: &Screen, what: &str) -> bool {
+pub fn has_keys(s: &Screen, what: &str) -> bool {
     s.window.ui.focused().is_some_and(|it| s.window.ui.matches(it, what))
 }
 
@@ -165,9 +166,8 @@ fn a_service_is_asked_about_at_its_button_also_far_down_the_page() {
             s.run(300.0);
             assert_eq!(s.says(".yes-title"), "Connect Linear?");
             stands_at(&mut s, &was);
-            // An Enter that was meant for the press before gives nothing.
-            assert!(has_keys(&s, "#yes-no"), "{size:?}: the safe answer has the keyboard");
-            s.key(Key::Enter, PLAIN);
+            assert!(has_keys(&s, "#yes"), "{size:?}: it can be taken back, so Enter is the filled one");
+            s.key(Key::Escape, PLAIN);
             s.run(500.0);
             assert!(s.all(".yes-all").is_empty() && s.window.nova.went.is_empty());
             assert!(has_keys(&s, "#connect-linear"), "{size:?}: and afterwards what was pressed");
@@ -234,21 +234,192 @@ fn it_goes_along_with_its_row_and_closes_when_that_is_out_of_sight() {
     let site = Orchard::open();
     nova_desk::services::pretend("Linear", &site.link());
     let mut s = Screen::new();
+    sized(&mut s, (480.0, 800.0));
     connected(&mut s);
+    s.every();
+    s.run(300.0);
     let button = s.one("#connect-linear");
     s.window.ui.scroll_into_view(button, stencil_ui::ScrollBlock::Center);
     s.run(400.0);
     s.press("#connect-linear");
     s.run(300.0);
-    let scroll = s.one(".centre-scroll");
+    let all: Vec<_> = s.window.ui.ancestors(button).collect();
+    let scroll = all.into_iter().find(|it| s.window.ui.max_scroll(*it).y > 100.0).expect("the page rolls");
     let top = s.window.ui.node(scroll).scroll.y;
     s.window.ui.scroll_to(scroll, 0.0, top - 40.0, stencil_ui::ScrollBehavior::Instant);
     s.run(100.0);
     let now = was(&mut s, "#connect-linear");
     stands_at(&mut s, &now);
-    s.window.ui.scroll_to(scroll, 0.0, 0.0, stencil_ui::ScrollBehavior::Instant);
+    let end = s.window.ui.max_scroll(scroll).y;
+    let to = if top > end / 2.0 { 0.0 } else { end };
+    s.window.ui.scroll_to(scroll, 0.0, to, stencil_ui::ScrollBehavior::Instant);
     s.run(500.0);
-    let [_, y, ..] = s.rect(button);
-    assert!(y > 900.0, "it is out of sight: {y}");
+    let [_, y, _, h] = s.rect(button);
+    assert!(y > 800.0 || y + h < 0.0, "it is out of sight: {y}");
     assert!(s.all(".yes-all").is_empty(), "{}", s.text());
+}
+
+/// What can be taken back has Enter on the filled button. What goes for good, gives rights or hands something out has it on the
+/// quiet one, and so a quick Enter does none of it.
+#[test]
+fn enter_gives_nothing_away_and_deletes_nothing() {
+    for grave in [false, true] {
+        let mut s = Screen::new();
+        s.window.nova.yes_or_no(Ask {
+            title: "Shop".into(),
+            yes: "Does",
+            grave,
+            does: Box::new(|n, yes| {
+                n.tell("Did it");
+                yes.ends(n, Ok(()));
+            }),
+            ..Ask::default()
+        });
+        s.run(300.0);
+        assert!(has_keys(&s, if grave { "#yes-no" } else { "#yes" }), "{grave}");
+        s.key(Key::Enter, PLAIN);
+        s.run(200.0);
+        assert_eq!(s.window.nova.note().is_some(), !grave);
+    }
+    let mut s = Screen::new();
+    s.say("say Keep this");
+    s.until("an answer", |s| s.says(".answer").contains("Keep this"));
+    let id = s.window.nova.here().unwrap();
+    let row = crate::left::line_of(&s.window.nova, id);
+    s.press_with(s.one(&format!("#{row}")), PointerButton::Secondary);
+    s.choose("Delete");
+    s.run(300.0);
+    assert!(has_keys(&s, "#delete-no"), "{}", s.text());
+    s.key(Key::Enter, PLAIN);
+    s.run(300.0);
+    assert!(s.window.nova.desk.thing(id).is_some() && s.all("#delete-no").is_empty());
+}
+
+/// Nobody pressed for it, so no place is its own.
+#[test]
+fn what_comes_by_itself_stands_in_the_middle() {
+    for (wide, high) in SIZES {
+        let mut s = Screen::new();
+        sized(&mut s, (wide, high));
+        s.window.nova.yes_or_no(Ask { title: "Shop".into(), yes: "Connect", by_itself: true, ..Ask::default() });
+        s.run(400.0);
+        let [x, y, w, h] = s.rect(s.one(".sheet:not(.bye)"));
+        assert!((x + w / 2.0 - wide / 2.0).abs() < 2.0 && y > 0.0 && y + h < high, "{x} {y} {w} {h} in {wide}");
+        assert!(s.all(".at-press").is_empty());
+    }
+}
+
+/// The list is a column of the window, or a sheet of its own where the window is narrow.
+fn list(s: &mut Screen) {
+    if s.all("#list-more").is_empty() {
+        s.press("#fold");
+        s.run(400.0);
+    }
+}
+
+/// A button in a sheet that makes way is gone, and then it is the button of that sheet.
+fn or_the_list(s: &mut Screen, was: Was) -> Was {
+    if s.all(&was.what).is_empty() { self::was(s, "#fold") } else { was }
+}
+
+fn closes(s: &mut Screen) {
+    for _ in 0..4 {
+        if s.all(OPEN).is_empty() {
+            return;
+        }
+        s.key(Key::Escape, PLAIN);
+        s.run(400.0);
+    }
+    assert!(s.all(OPEN).is_empty(), "{}", s.text());
+}
+
+/// Whoever adds something that opens in the middle of the window although it was pressed for finds it here.
+#[test]
+fn whatever_a_press_opens_opens_at_what_was_pressed() {
+    let site = Orchard::open();
+    nova_desk::services::pretend("Linear", &site.link());
+    let mut wrong = vec![];
+    for size in SIZES {
+        let mut s = with_an_agent();
+        sized(&mut s, size);
+        s.say("say Hello");
+        s.until("an answer", |s| s.says(".answer").contains("Hello"));
+        let id = s.window.nova.here().unwrap();
+        for says in ["Open a folder", crate::left::bring::NAME] {
+            list(&mut s);
+            let was = presses(&mut s, "#list-more");
+            s.run(300.0);
+            wrong.extend(wrongs(&mut s, &was));
+            s.choose(says);
+            s.run(500.0);
+            let was = or_the_list(&mut s, was);
+            wrong.extend(wrongs(&mut s, &was).into_iter().map(|it| format!("{says}: {it}")));
+            closes(&mut s);
+        }
+        // With the right button the row is what was pressed, and its menu stands at the pointer.
+        list(&mut s);
+        let row = format!("#{}", crate::left::line_of(&s.window.nova, id));
+        let was = self::was(&mut s, &row);
+        s.press_with(s.one(&row), PointerButton::Secondary);
+        s.choose("Delete");
+        s.run(400.0);
+        let was = or_the_list(&mut s, was);
+        wrong.extend(wrongs(&mut s, &was).into_iter().map(|it| format!("Delete: {it}")));
+        closes(&mut s);
+        s.sheet("agents");
+        s.window.ui.scroll_into_view(s.one("#import-sessions"), stencil_ui::ScrollBlock::Center);
+        s.run(400.0);
+        let was = presses(&mut s, "#import-sessions");
+        s.run(500.0);
+        wrong.extend(wrongs(&mut s, &was).into_iter().map(|it| format!("Import: {it}")));
+        assert_eq!(s.all(".bring-sheet").len(), 1);
+        closes(&mut s);
+        // The settings that it came from are there again, and go by the same key.
+        assert_eq!(s.all(".settings-page").len(), 1);
+        s.key(Key::Escape, PLAIN);
+        s.run(400.0);
+        connected(&mut s);
+        let was = of_its_menu(&mut s, "Sign out");
+        wrong.extend(wrongs(&mut s, &was).into_iter().map(|it| format!("Sign out: {it}")));
+        closes(&mut s);
+        let all = s.all("[id^=\"connect-\"]");
+        let all: Vec<_> = all.into_iter().filter_map(|it| Some(s.window.ui.attr(it, "id")?.text()?.into_owned())).collect();
+        assert!(all.len() > 5, "{all:?}");
+        for what in all.iter().map(|it| format!("#{it}")) {
+            let what = what.as_str();
+            if s.all(what).is_empty() {
+                s.press("#overview");
+                s.run(300.0);
+            }
+            s.window.ui.scroll_into_view(s.one(what), stencil_ui::ScrollBlock::Center);
+            s.run(400.0);
+            let was = presses(&mut s, what);
+            s.run(400.0);
+            // Some lead to a page of their own.
+            if !s.all(OPEN).is_empty() {
+                wrong.extend(wrongs(&mut s, &was));
+                closes(&mut s);
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The middle of the window is for what nobody pressed for, and for the search. All else asks `Nova::at_press`.
+#[test]
+fn nobody_else_names_the_middle_of_the_window() {
+    fn all(at: &std::path::Path, found: &mut Vec<String>) {
+        for it in std::fs::read_dir(at).unwrap().map(|it| it.unwrap().path()) {
+            let name = it.to_string_lossy().replace('\\', "/");
+            if it.is_dir() {
+                all(&it, found);
+            } else if name.ends_with(".rs") && !name.contains("tests") && !name.contains("/float/") {
+                let words = std::fs::read_to_string(&it).unwrap();
+                found.extend(words.lines().filter(|it| it.contains("Under::Window")).map(|it| format!("{name}: {it}")));
+            }
+        }
+    }
+    let mut found = vec![];
+    all(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut found);
+    assert!(found.is_empty(), "{found:#?}");
 }

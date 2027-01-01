@@ -15,6 +15,7 @@ use nova_model::carry::Ticked;
 use nova_model::computer::Kind;
 use stencil_ui::{Document, NodeId, ui};
 
+use crate::float::by::By;
 use crate::float::{Ask, Group, Pick, Picks, Ticks, Yes};
 use crate::nova::Nova;
 use crate::pages::{crossing, extensions};
@@ -32,8 +33,8 @@ struct Looked {
     asked: HashSet<String>,
     /// When one of these lines was pressed last.
     pressed: Option<f64>,
-    /// The person wants to see all that this one has, as soon as it has said it.
-    wants: Option<String>,
+    /// The person wants to see all that this one has, as soon as it has said it, and what they pressed for that.
+    wants: Option<(String, Option<By>)>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -218,10 +219,10 @@ pub fn turn(nova: &mut Nova) {
     }
     nova.desk.carry_reads(nova.clock);
     let wants = nova.see::<Looked>().wants.clone();
-    if let Some(road) = wants.filter(|road| !nova.desk.carrying(road).is_some_and(Carrying::looks)) {
+    if let Some((road, by)) = wants.filter(|(road, _)| !nova.desk.carrying(road).is_some_and(Carrying::looks)) {
         nova.quiet::<Looked>().wants = None;
         if can_choose(nova, &road) {
-            nova.asks_by_itself(|n| chooses(n, &road));
+            nova.as_pressed(by, |n| n.asks_by_itself(|n| chooses(n, &road)));
         }
     }
     let (all, asked) = (nova.desk.own_computers(), &nova.see::<Looked>().asked);
@@ -247,7 +248,8 @@ fn looks(nova: &mut Nova, road: &str) {
         return chooses(nova, road);
     }
     asks(nova, road, true);
-    nova.quiet::<Looked>().wants = Some(road.to_owned());
+    let by = nova.by();
+    nova.quiet::<Looked>().wants = Some((road.to_owned(), by));
 }
 
 fn groups(nova: &Nova, it: &Carrying) -> Picks {

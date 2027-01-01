@@ -548,6 +548,7 @@ pub fn both(nova: &mut Nova, road: &str) {
             title: format!("Let {name} use this computer?"),
             line: "It can do everything here".into(),
             yes: "Allow",
+            grave: true,
             by_itself: true,
             does: Box::new(move |n, yes| lets(n, at, yes)),
             ..Ask::default()

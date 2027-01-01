@@ -1,5 +1,11 @@
 .sheet { position: fixed; border-radius: var(--r-sheet); }
-/* The small question in the middle: `yes.rs`. It keeps its size while the tick stands in its place. */
+/* What stands at what was pressed: `by.rs` says where, and how much room is there. */
+.at-press { left: 0; top: 0; --room: 100vh; --wide: calc(100vw - 16px); }
+/* The small question: `yes.rs`. It keeps its size while the tick stands in its place. */
+.at-press:has(> .yes-all) { width: min(360px, 100vw - 32px); outline: 0; }
+.at-press > .yes-all { max-height: var(--room); }
+.at-press > .yes-all > .yes-in { min-height: 0; }
+.at-press .yes-in > :is(.yes-picks, .yes-code) { flex: 0 1 auto; min-height: 64px; }
 .yes-mid { left: calc(50% - min(180px, 50vw - 16px)); width: min(360px, 100vw - 32px); top: max(16px, calc(50% - 120px)); outline: 0; }
 .yes-all { display: grid; }
 .yes-all > * { grid-row: 1; grid-column: 1; }
