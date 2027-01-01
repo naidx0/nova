@@ -1376,13 +1376,14 @@ fn whole(s: &mut Screen, name: &str) {
 }
 
 /// So that the eye goes down one line: in a narrow list how often it comes stands under each name, also under one that had room
-/// beside it, and in a wide list in a column of its own. No name is cut for it.
+/// beside it, and in a wide list in a column of its own. Each name has one line. One that is longer ends softly there, and is whole
+/// under the pointer and once its row is open.
 #[test]
 fn how_often_a_routine_comes_stands_in_the_same_place_for_all() {
     let mut s = screen();
     place(&mut s);
     let all =
-        [("Orders", "every day at 9"), ("What came in overnight", "every day at 9 and 17"), ("Shop", "fridays at 16")];
+        [("Orders", "every day at 9"), ("Teas that run out before the next one", "every day at 9 and 17"), ("Shop", "fridays at 16")];
     let ids = all.map(|(name, when)| {
         // Two that do the same would be one.
         let what = format!("say {name}");
@@ -1395,14 +1396,25 @@ fn how_often_a_routine_comes_stands_in_the_same_place_for_all() {
         s.window.nova.act(|d| d.make_panel(panel));
         s.window.nova.changed(nova_desk::Show::Tabs);
         s.run(600.0);
-        let mut at = vec![];
+        let (mut at, mut heads) = (vec![], vec![]);
         for id in ids {
-            whole(&mut s, &format!("#itself-{id} .entry-title"));
+            let title = format!("#itself-{id} .entry-title");
+            let ends = {
+                let (at, ui) = (s.one(&title), &s.window.ui);
+                let letters = ui.children(at)[0];
+                let [from, to] = [0, ui.text_content(letters).len()].map(|at| TextPos::new(ui, letters, at));
+                ui.text_rects(from, to).iter().map(|it| it.x + it.w).fold(0.0, f32::max)
+            };
+            let tip = s.window.ui.attr(s.one(&title), "title").and_then(|it| it.text()).map(|it| it.into_owned());
+            assert_eq!(tip.as_deref(), Some(&*s.says(&title)));
             let of = |s: &mut Screen, it: &str| s.rect(s.one(&format!("#itself-{id} {it}")));
             let [head, words, name, time, switch] =
                 [".entry-head", ".entry-words", ".entry-title", ".entry-about", ".centre-switch"]
                     .map(|it| of(&mut s, it));
-            assert!(head[3] >= 44.0, "{head:?}");
+            assert!(head[3] >= 44.0 && name[3] < 20.0, "one line: {head:?} {name:?}");
+            heads.push(head[3]);
+            let is_short = s.says(&title).len() < 10;
+            assert!(!is_short || ends <= name[0] + name[2] - 14.0, "a short name is whole: {ends} {name:?}");
             let [above, below] = [words[1] - head[1], head[1] + head[3] - words[1] - words[3]];
             assert!((above - below).abs() < 1.0, "as much room above as below: {head:?} {words:?}");
             assert_eq!(time[1] >= name[1] + name[3] - 0.5, under, "{name:?} {time:?}");
@@ -1411,10 +1423,11 @@ fn how_often_a_routine_comes_stands_in_the_same_place_for_all() {
             s.press(&format!("#itself-{id} .entry"));
             s.run(600.0);
             assert_eq!(of(&mut s, ".entry-about")[0], time[0]);
+            whole(&mut s, &title);
             s.press(&format!("#itself-{id} .entry"));
             s.run(600.0);
         }
-        assert!(at.iter().all(|it| *it == at[0]), "{at:?}");
+        assert!(at.iter().all(|it| *it == at[0]) && heads.iter().all(|it| *it == heads[0]), "{at:?} {heads:?}");
         assert_eq!(at[0].0 == at[0].1, under, "{at:?}");
     }
 }
