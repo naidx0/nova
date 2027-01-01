@@ -2086,7 +2086,8 @@ fn a_press_on_a_step_of_the_offer_lets_one_say_something_about_it() {
     assert!(!shop.plan().begun(), "nothing starts by that");
     shop.s.key(Key::Enter, NONE);
     shop.s.until("it is said", |s| s.says(".said").contains("Step 4: Who looks?"));
-    assert!(!shop.there(".plan-comes"), "the agent answers first");
+    // The words are on the page before the engine has them, and the plan goes when it has.
+    shop.s.until("the agent answers first", |s| s.all(".plan-comes").is_empty());
     shop.s.run(300.0);
     assert_ne!(hint(&shop), "Or say what to change");
 }
