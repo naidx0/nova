@@ -1,6 +1,7 @@
 The vault, pictures for the plan in #752
-Every site, name and number is made up. The page for them stands on naid/the-vault-first, does nothing, and never goes into a version. Drawn on Linux, so the web page is drawn too and the window has the buttons of Windows.
-1-first: nothing is in yet. One press brings everything in.
+Every site, name and number is made up. The page for them stands on naid/the-vault-first, does nothing, and never goes into a version. 1-first and w1 to w4 come from Windows and a Mac at GitHub, with the signs of Chrome and Edge out of their programs there. The others are drawn on Linux, so the web page is drawn too and the window has the buttons of Windows.
+1-first-windows: nothing is in yet, and a Mac stands beside it. One press brings everything over.
+1-first-mac: nothing is in yet. One press brings everything in.
 2-came: what came in, what was there twice, and Undo.
 3-table: one table. One line of care at most, and the column Agents says only what is not "asks first".
 4-open: one that is open, at the side when there is room and in place of the table when there is not.
@@ -9,3 +10,8 @@ Every site, name and number is made up. The page for them stands on naid/the-vau
 7-after: what one sees of it afterwards, in one line.
 8-line: a name typed in the address line of a page.
 9-new-tab: the same in a new tab.
+w1-first: Windows alone. The way through a file begins.
+w2-chrome: what the person does in Chrome, in three lines.
+w2-chrome-shows: the page of Chrome for it (Chromium 159 on Linux, one made-up password).
+w3-hello: the file is there, and Windows Hello asks.
+w4-in: all are in, and the file is deleted.
