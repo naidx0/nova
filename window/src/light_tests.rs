@@ -418,6 +418,31 @@ fn a_talk_on_its_way_to_its_end_is_laid_out_once_in_a_picture() {
     assert!(twice <= came, "{twice} of {alone} pictures were laid out more than once, and new words came {came} times");
 }
 
+/// Over the box and under it lies a soft ground of glass (decided 134), and both read what the window shows there. Each time a
+/// window stops for that, a card that draws in tiles puts all of the picture away and gets it back. The two do not touch each
+/// other, so it stops once for both. For the box itself, which lies over both of them, it stops once more.
+#[test]
+fn the_soft_ground_under_the_box_is_read_together_with_the_one_over_it() {
+    let mut it = Talk::of(12);
+    let talk = it.s.one(".talk-scroll");
+    turns(&mut it.s, talk, -600.0);
+    it.s.run(900.0);
+    // The passes of one picture of the wheel, without those of the blur itself. Up and down by a little, so no row is new, and the
+    // fewest of eight: a small picture that is made once is none of the window's.
+    let mut passes = |less: &str| {
+        it.s.window.ui.add_sheet("less", less);
+        let counts = (0..8).map(|n| {
+            it.s.moment_of(|s| turns(s, talk, if n % 2 == 0 { 4.0 } else { -4.0 }));
+            let it = it.s.card().frame_timings();
+            it.passes - it.filter_passes - it.backdrop_passes
+        });
+        counts.min().unwrap()
+    };
+    let both = passes("");
+    let over = passes(".dock::before { backdrop-filter: none !important; }");
+    assert_eq!(both, over, "the window stops once more for the one under the box");
+}
+
 /// Each turn of the wheel asked all parts of the window what there is to do, though it only moves the page.
 #[test]
 fn a_turn_of_the_wheel_asks_no_part_of_the_window() {

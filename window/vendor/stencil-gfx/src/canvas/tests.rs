@@ -437,6 +437,53 @@ fn damage_of_most_of_a_frame_redraws_all_of_it() {
 	assert_eq!(whole, shown(&mut Renderer::new(&gpu), &tiles(12)), "as a first frame draws it");
 }
 
+/// Nova: a layer with a raster of its own whose backdrop is what the canvas
+/// shows (an element with two masks) stops that canvas. A backdrop after it
+/// that reads nothing drawn since is read at the same stop. One that lies over
+/// it is read later, and shows it.
+#[test]
+fn a_backdrop_beside_a_see_through_layer_stops_the_canvas_no_second_time() {
+	let gpu = Gpu::new().unwrap();
+	let stripe = |n: u8| Rgba::new(f32::from(n % 2), 0.4, f32::from(n % 3) / 2.0, 1.0);
+	let glass = |scene: &mut Scene, at: Rect| {
+		let mut layer = Layer::new(at);
+		layer.backdrop = vec![crate::Filter::Blur(2.0)];
+		layer.backdrop_shape = Some((at, Radii::ZERO));
+		scene.push_layer(layer);
+		fill(scene, at, Rgba::new(0.0, 0.3, 0.1, 0.4));
+		scene.pop_layer();
+	};
+	// `apart`: between the two a dot of the ground is drawn once more under the
+	// second, which nobody sees and its backdrop has to wait for.
+	let shown = |y: f32, apart: bool| {
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+		for n in 0..16 {
+			fill(&mut scene, Rect::new(f32::from(n) * 6.0, 0.0, 6.0, 80.0), stripe(n));
+		}
+		let first = Rect::new(8.0, 8.0, 80.0, 24.0);
+		let mut layer = Layer::new(first);
+		layer.backdrop_scope = crate::BackdropScope::Inherit;
+		scene.push_layer(layer);
+		glass(&mut scene, first);
+		scene.push_mask(first, crate::BlendMode::DestinationIn, false);
+		fill(&mut scene, first, Rgba::new(0.0, 0.0, 0.0, 0.6));
+		scene.pop_layer();
+		scene.pop_layer();
+		if apart {
+			fill(&mut scene, Rect::new(0.0, y + 4.0, 6.0, 4.0), stripe(0));
+		}
+		glass(&mut scene, Rect::new(0.0, y, 96.0, 24.0));
+		let mut renderer = Renderer::new(&gpu);
+		renderer.render_offscreen(&gpu, &scene, &mut NoGlyphs, 96, 80, 1.0, Rgba::BLACK);
+		(renderer.frame_timings().passes, renderer.offscreen_texels(&gpu))
+	};
+	for (y, fewer) in [(48.0, 1), (20.0, 0)] {
+		let ((passes, one), (apart, two)) = (shown(y, false), shown(y, true));
+		assert!(one == two, "at {y} it shows something else");
+		assert_eq!(passes + fewer, apart, "at {y}");
+	}
+}
+
 #[test]
 fn draws_reach_only_rects_their_bounds_touch() {
 	let g = Globals {
