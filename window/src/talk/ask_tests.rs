@@ -232,6 +232,20 @@ fn of_a_few_answers_first_letters_are_words() {
     assert!(s.all(".question .pill.lit-one").is_empty());
 }
 
+/// A letter is what one feels most. It looks for no answer where all have a number, and where some have none not in the whole talk.
+#[test]
+fn a_letter_goes_through_nothing_for_the_answers() {
+    for mut s in [messenger(), asks(), asks_twelve()] {
+        s.types("g");
+        s.run(300.0);
+        crate::press::LOOKED.set(0);
+        s.types("o");
+        s.run(300.0);
+        // The one is older: whether a card with several questions stands over the box.
+        assert_eq!(crate::press::LOOKED.get(), 1, "with {} answers", s.each(".question .pill").len());
+    }
+}
+
 /// `NOVA_PICTURES=<folder>`: twelve answers, as they come and with the first letters of one typed.
 #[test]
 #[ignore = "pictures to look at"]
