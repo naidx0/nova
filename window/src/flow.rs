@@ -607,12 +607,25 @@ fn due(text: &str, over: &mut f64, whole: bool) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use nova_model::{ActId, Ended, Outcome, Why};
+
     use super::*;
 
     const HERE: &str = "here";
 
+    impl Flow {
+        fn heard(&mut self, all: Vec<Down>, clock: f64) -> Vec<Down> {
+            self.take(HERE, all, clock)
+        }
+
+        /// What came of something that the person did in this session.
+        fn heard_done(&mut self, _about: ThingId, clock: f64) -> Vec<Down> {
+            self.take(HERE, vec![Down::Done { id: ActId::new(), outcome: Outcome::Ok }], clock)
+        }
+    }
+
     fn say(flow: &mut Flow, id: (ThingId, ItemId), at: u64, text: &str, clock: f64) -> Vec<Down> {
-        flow.take(HERE, vec![Down::Grow { thing: id.0, item: id.1, at, text: text.into() }], clock)
+        flow.heard(vec![Down::Grow { thing: id.0, item: id.1, at, text: text.into() }], clock)
     }
 
     fn text(down: &Down) -> &str {
@@ -641,7 +654,7 @@ mod tests {
                 came.push((clock, to));
                 (from, n, next) = (to, n + 1, next + [0.02, 0.19, 0.045, 0.12, 0.06, 0.09][n % 6]);
                 if to == words.len() {
-                    assert!(flow.take(HERE, vec![end(id.0)], clock).is_empty(), "the end waits for the words");
+                    assert!(flow.heard(vec![end(id.0)], clock).is_empty(), "the end waits for the words");
                 }
             }
             for (_, down) in flow.step(clock) {
@@ -764,7 +777,7 @@ mod tests {
             let mut now = vec![];
             if ends.is_some_and(|it| it <= clock) {
                 ends = Some(f64::MAX);
-                now = flow.take(HERE, vec![end(id.0)], clock);
+                now = flow.heard(vec![end(id.0)], clock);
             }
             for down in now.into_iter().chain(flow.step(clock).into_iter().map(|it| it.1)) {
                 let Down::Grow { at, text, .. } = down else {
@@ -880,7 +893,7 @@ mod tests {
             }
             let mut now = vec![];
             if from == letters && !std::mem::replace(&mut ends, true) {
-                now = flow.take(HERE, vec![end(thing)], clock);
+                now = flow.heard(vec![end(thing)], clock);
             }
             for down in now.into_iter().chain(flow.step(clock).into_iter().map(|it| it.1)) {
                 let Down::Grow { at, text, .. } = down else {
@@ -922,6 +935,166 @@ mod tests {
                 assert!(stood < 0.08, "{name}: nothing for {stood:.3} s");
             }
         }
+    }
+
+    const TALKS: &str = "The reader takes a piece as soon as it is there and never waits for one. ";
+
+    /// Sixty pictures a second from `clock` on, until the end of it is heard. Gives how many letters there were after how long,
+    /// beside those of before, and when that end came.
+    fn leaves(flow: &mut Flow, clock: f64, before: usize) -> (Letters, f64) {
+        let (mut left, mut out) = (vec![(0.0, before)], before);
+        for n in 0..600 {
+            let after = f64::from(n) / 60.0;
+            for (_, down) in flow.step(clock + after) {
+                let Down::Grow { text, .. } = down else { return (left, after) };
+                out += text.chars().count();
+                left.push((after, out));
+            }
+        }
+        panic!("it never ends");
+    }
+
+    /// 1,300 letters in one piece, and the end with them: about two seconds of writing, whatever came before it.
+    fn is_written((left, ended): &(Letters, f64), name: &str) {
+        let most = at_once(left);
+        assert!(most <= 180 && (1.4..2.2).contains(ended), "{name}: {most} letters at once, over after {ended:.2} s");
+    }
+
+    /// What came right before it taught its pace. That pace was taken from the long piece itself, so all of it was there in a third
+    /// of a second.
+    #[test]
+    fn a_long_piece_is_written_whatever_came_before_it() {
+        let long = TALKS.repeat(18);
+        // A few small ones close together, in the same words.
+        let (mut flow, id) = (Flow::default(), (ThingId::new(), ItemId::new()));
+        for n in 0..4 {
+            say(&mut flow, id, n * 10, "ten of it ", 1.0 + n as f64 / 10.0);
+            (0..6).for_each(|i| _ = flow.step(1.0 + n as f64 / 10.0 + f64::from(i) / 60.0));
+        }
+        say(&mut flow, id, 40, &long, 1.4);
+        flow.heard(vec![end(id.0)], 1.4);
+        is_written(&leaves(&mut flow, 1.4, 0), "behind small ones");
+        // More and seldom, and then an answer of its own that comes whole.
+        let (mut flow, thing, id) = (Flow::default(), ThingId::new(), ItemId::new());
+        let words = |n, id, text: &str, done| {
+            let items = vec![item(thing, n, id, Body::Words { text: text.into(), done })];
+            Down::Items { thing, rev: n, items, older: None, anew: false }
+        };
+        flow.heard(vec![words(1, ItemId::new(), "Before.", true), words(2, id, "It begins. ", false)], 1.0);
+        for n in 0..3 {
+            let clock = 1.0 + n as f64 / 2.0;
+            say(&mut flow, (thing, id), 11 + n * 100, &TALKS.repeat(2)[..100], clock);
+            (0..30).for_each(|i| _ = flow.step(clock + f64::from(i) / 60.0));
+        }
+        flow.out();
+        let next = ItemId::new();
+        flow.heard(vec![words(3, next, &long, false), words(3, next, &long, true)], 3.5);
+        is_written(&leaves(&mut flow, 3.5, 4), "behind seldom ones");
+    }
+
+    /// A line or two each fifth of a second. Each was taken for one that was written before, and its words ran 1.7 s behind.
+    #[test]
+    fn who_sends_a_line_or_two_at_a_time_is_read_as_it_writes() {
+        let all: [(usize, Sends); 3] = [
+            (100, |n| (100, [0.2, 0.24][n % 2])),
+            (150, |n| (150, [0.2, 0.24][n % 2])),
+            (250, |n| (250, [0.2, 0.24][n % 2])),
+        ];
+        for (letters, sends) in all {
+            let mut all = waits(&hears(sends, 9.0, false), 0);
+            all.sort_by(f64::total_cmp);
+            let (most, worst) = (all[all.len() * 4 / 5], all[all.len() - 1]);
+            assert!(
+                most < 0.45 && worst < 1.0,
+                "{letters}: of five one waits longer than {most:.2} s, one {worst:.2} s"
+            );
+        }
+    }
+
+    /// A letter of Chinese takes three bytes, and it was given the time of three.
+    #[test]
+    fn a_letter_has_its_time_however_many_bytes_it_takes() {
+        let took = |text: &str| {
+            let (mut flow, id) = (Flow::default(), (ThingId::new(), ItemId::new()));
+            say(&mut flow, id, 0, &text.repeat(100), 1.0);
+            flow.heard(vec![end(id.0)], 1.0);
+            leaves(&mut flow, 1.0, 0).1
+        };
+        let (latin, chinese) = (took("one two six "), took("请在星期六之前写好标签。"));
+        assert!((latin - chinese).abs() < 0.1, "{latin:.2} s and {chinese:.2} s for as many letters");
+    }
+
+    /// Who presses Stop wants it to be over. It was still being written for two seconds.
+    #[test]
+    fn what_was_stopped_is_not_written_to_its_end() {
+        let (mut flow, id) = (Flow::default(), (ThingId::new(), ItemId::new()));
+        say(&mut flow, id, 0, &TALKS.repeat(18), 1.0);
+        (0..12).for_each(|n| _ = flow.step(1.0 + f64::from(n) / 60.0));
+        let stopped = Body::Ended(Ended { why: Why::Stopped, ..Ended::default() });
+        let items = vec![item(id.0, 9, ItemId::new(), stopped)];
+        flow.heard(vec![Down::Items { thing: id.0, rev: 9, items, older: None, anew: false }], 1.2);
+        let ended = leaves(&mut flow, 1.2, 0).1;
+        assert!(ended <= LATEST + 2.0 * STEP, "it ends after {ended:.2} s");
+    }
+
+    /// Two were through in the same moment, and one list said both. All that waited of the first came at once then: a whole answer,
+    /// pasted. And who had nothing to say waited for both.
+    #[test]
+    fn each_session_rests_as_soon_as_its_own_words_are_there() {
+        let (long, short, other) = (ThingId::new(), ThingId::new(), ThingId::new());
+        let mut flow = Flow::default();
+        for (thing, text) in [(long, &*TALKS.repeat(18)), (short, "That is all. ")] {
+            say(&mut flow, (thing, ItemId::new()), 0, text, 1.0);
+            flow.heard(vec![end(thing)], 1.0);
+        }
+        let now = flow.heard(vec![list(7, &[(long, Mark::Fresh), (other, Mark::Fresh), (short, Mark::Asks)])], 1.0);
+        assert_eq!(said(&now), [(0, vec![other])], "it has no words here, and the list is not whole");
+        let (mut left, mut out, mut rests) = (vec![], 0, vec![]);
+        for n in 0..240 {
+            let after = f64::from(n) / 60.0;
+            let now: Vec<_> = flow.step(1.0 + after).into_iter().map(|it| it.1).collect();
+            let more: usize = now
+                .iter()
+                .filter(|it| matches!(it, Down::Grow { thing, .. } if *thing == long))
+                .map(|it| text(it).len())
+                .sum();
+            out += more;
+            left.extend((more > 0).then_some((after, out)));
+            rests.extend(said(&now).into_iter().map(|it| (after, it)));
+        }
+        let [(first, (0, one)), (last, (0, two)), (whole, (7, none))] = &rests[..] else { panic!("{rests:?}") };
+        assert!(one[..] == [short] && *first < 0.3, "its few words are there: {rests:?}");
+        assert!(two[..] == [long] && *last >= left.last().unwrap().0, "behind the last of its own: {rests:?}");
+        assert!(none.is_empty() && whole == last, "only now everything of that list is there: {rests:?}");
+        assert!(at_once(&left) <= 180, "{} letters at once", at_once(&left));
+        assert!(flow.next().is_none());
+    }
+
+    /// The rows of each list, by what they are about, and up to where that list goes.
+    fn said(all: &[Down]) -> Vec<(u64, Vec<ThingId>)> {
+        let one = |it: &Down| match it {
+            Down::Rows { rev, rows, .. } => Some((*rev, rows.iter().filter_map(|it| it.id().map(ThingId)).collect())),
+            _ => None,
+        };
+        all.iter().filter_map(one).collect()
+    }
+
+    /// The long answer of one session held up what one did in another: its "done", and whatever else the engine said.
+    #[test]
+    fn what_goes_on_elsewhere_waits_for_no_words() {
+        let (mut flow, here, other) = (Flow::default(), ThingId::new(), ThingId::new());
+        say(&mut flow, (here, ItemId::new()), 0, &TALKS.repeat(18), 1.0);
+        let mine = item(here, 3, ItemId::new(), Body::Note("And the lids?".into()));
+        let sent = Down::Items { thing: here, rev: 3, items: vec![mine], older: None, anew: false };
+        assert!(flow.heard(vec![sent, list(2, &[(here, Mark::Fresh)])], 1.0).is_empty());
+        assert_eq!(kinds(&flow.heard_done(other, 1.0)), ["done"]);
+        let more = flow.heard(vec![list(3, &[(other, Mark::Asks)]), Down::Clock(9)], 1.0);
+        assert_eq!(kinds(&more), ["list 0", "other"]);
+        // What came of something in this one is behind what it did.
+        assert!(flow.heard_done(here, 1.0).is_empty());
+        let all: Vec<_> = flow.out().into_iter().map(|it| it.1).collect();
+        assert_eq!(kinds(&all)[1..], ["items", "list 0", "done", "list 3"]);
+        assert!(flow.heard_done(here, 1.1).len() == 1, "and no later than that");
     }
 
     /// Of a model that writes 1,500 letters a second each piece is more than a line. It is being written all the same, and nobody
@@ -1007,9 +1180,9 @@ mod tests {
             };
             let (mut flow, thing, id) = (Flow::default(), ThingId::new(), ItemId::new());
             let before = item(thing, 1, ItemId::new(), Body::Words { text: "Before.".into(), done: true });
-            flow.take(HERE, vec![items(thing, vec![before], Some(false))], 1.0);
+            flow.heard(vec![items(thing, vec![before], Some(false))], 1.0);
             // New, and it came by itself.
-            let now = flow.take(HERE, vec![items(thing, vec![item(thing, 2, id, body(line))], None)], 5.0);
+            let now = flow.heard(vec![items(thing, vec![item(thing, 2, id, body(line))], None)], 5.0);
             let mut there: String = now.iter().map(here).collect();
             assert_eq!((now.len(), &*there), (1, "The "), "its place is there at once, with a word in it");
             let (mut most, mut half) = (0, String::new());
@@ -1026,17 +1199,13 @@ mod tests {
             // It is known: whatever says it once more says all of it.
             for (n, older) in [(2, None), (3, Some(false)), (9, Some(true))] {
                 let known = items(thing, vec![item(thing, n, id, body(line))], older);
-                assert_eq!(
-                    flow.take(HERE, vec![known], 9.0).iter().map(here).collect::<String>(),
-                    line,
-                    "{n} {older:?}"
-                );
+                assert_eq!(flow.heard(vec![known], 9.0).iter().map(here).collect::<String>(), line, "{n} {older:?}");
                 assert!(flow.next().is_none());
             }
             // Of a thread that nobody heard of before nobody knows what is new.
             let other = ThingId::new();
             let first = items(other, vec![item(other, 7, id, body(line))], None);
-            assert_eq!(flow.take(HERE, vec![first], 9.0).iter().map(here).collect::<String>(), line);
+            assert_eq!(flow.heard(vec![first], 9.0).iter().map(here).collect::<String>(), line);
         }
     }
 
@@ -1052,14 +1221,14 @@ mod tests {
         for (lines, seconds) in [(1, 0.6), (3, 1.0), (16, 2.0), (80, 2.8)] {
             let (mut flow, thing, id) = (Flow::default(), ThingId::new(), ItemId::new());
             let all = line.repeat(lines);
-            flow.take(HERE, vec![items(thing, 1, ItemId::new(), "Before.", true)], 1.0);
-            let now = flow.take(HERE, vec![items(thing, 2, id, &all, false)], 5.0);
+            flow.heard(vec![items(thing, 1, ItemId::new(), "Before.", true)], 1.0);
+            let now = flow.heard(vec![items(thing, 2, id, &all, false)], 5.0);
             let [Down::Items { items: first, .. }] = &now[..] else { panic!("{now:?}") };
             assert!(
                 matches!(&first[0].body, Body::Words { text, .. } if text == "The "),
                 "its first word is there at once"
             );
-            assert!(flow.take(HERE, vec![items(thing, 2, id, &all, true)], 5.0).is_empty(), "its end waits");
+            assert!(flow.heard(vec![items(thing, 2, id, &all, true)], 5.0).is_empty(), "its end waits");
             let (mut left, mut out, mut clock) = (vec![(5.0, 4)], "The ".to_owned(), 5.0);
             let ended = loop {
                 clock += 1.0 / 60.0;
@@ -1110,9 +1279,9 @@ mod tests {
             Down::Items { thing, rev: n, items, older: None, anew: false }
         };
         let (mut flow, thing, id) = (Flow::default(), ThingId::new(), ItemId::new());
-        flow.take(HERE, vec![items(thing, 1, ItemId::new(), "Before. ")], 1.0);
+        flow.heard(vec![items(thing, 1, ItemId::new(), "Before. ")], 1.0);
         let begins = "| Part | What it does | After |\n|---|";
-        flow.take(HERE, vec![items(thing, 2, id, begins)], 5.0);
+        flow.heard(vec![items(thing, 2, id, begins)], 5.0);
         assert!(flow.next().is_none(), "what is here of it");
         let now = say(&mut flow, (thing, id), begins.len() as u64, "---|--", 5.4);
         assert_eq!(now.iter().map(text).collect::<String>(), "---|--");
@@ -1126,15 +1295,15 @@ mod tests {
             ("| Part | After |\n|---|---|\n| reader | soon |\n", "| row | sooner |\n| window | last |\n");
         let whole = |n, id| items(thing, n, id, &format!("{head}{rows}"));
         let id = ItemId::new();
-        let now = flow.take(HERE, vec![whole(3, id)], 5.9);
+        let now = flow.heard(vec![whole(3, id)], 5.9);
         let [Down::Items { items: there, .. }] = &now[..] else { panic!("{now:?}") };
         assert!(matches!(&there[0].body, Body::Words { text, .. } if text == head), "{there:?}");
         assert_eq!(flow.waits(id), rows);
-        assert!(flow.take(HERE, vec![whole(3, id)], 5.9).is_empty(), "the others follow before its end");
+        assert!(flow.heard(vec![whole(3, id)], 5.9).is_empty(), "the others follow before its end");
         // It never overtakes what stands before it.
         let at = (head.len() + rows.len()) as u64;
         let (more, next) = (say(&mut flow, (thing, id), at, "And more. ", 6.0), ItemId::new());
-        assert!(more.is_empty() && flow.take(HERE, vec![items(thing, 4, next, begins)], 6.0).is_empty());
+        assert!(more.is_empty() && flow.heard(vec![items(thing, 4, next, begins)], 6.0).is_empty());
         assert!(say(&mut flow, (thing, next), begins.len() as u64, "---|---:|\n", 6.0).is_empty());
     }
 
@@ -1178,7 +1347,7 @@ mod tests {
         for n in 0..5 {
             say(&mut flow, (thing, item), n * 90, &"nine more ".repeat(9), 1.0 + n as f64);
         }
-        flow.take(HERE, vec![end(thing)], 5.0);
+        flow.heard(vec![end(thing)], 5.0);
         flow.out();
         say(&mut flow, (thing, ItemId::new()), 0, "The till is ", 30.0);
         let now: String = flow.step(30.0).iter().map(|(_, down)| text(down)).collect();
@@ -1217,7 +1386,7 @@ mod tests {
                 say(&mut flow, (thing, item), (from - begins) as u64, &words[*from..*to], clock);
                 n += 1;
                 if n % 9 == 0 {
-                    flow.take(HERE, vec![end(thing)], clock);
+                    flow.heard(vec![end(thing)], clock);
                     (item, begins) = (ItemId::new(), *to);
                 }
             }
@@ -1321,10 +1490,10 @@ mod tests {
         say(&mut flow, one, 0, "first words ", 1.0);
         say(&mut flow, two, 0, "of another", 1.0);
         let rows = Down::Rows { rev: 1, rows: vec![], anew: false };
-        assert_eq!(flow.take(HERE, vec![rows], 1.0).len(), 1, "a list has nothing to do with it");
-        assert!(flow.take(HERE, vec![end(one.0)], 1.0).is_empty(), "the end waits");
+        assert_eq!(flow.heard(vec![rows], 1.0).len(), 1, "a list has nothing to do with it");
+        assert!(flow.heard(vec![end(one.0)], 1.0).is_empty(), "the end waits");
         say(&mut flow, (one.0, ItemId::new()), 0, "and more ", 1.0);
-        let bye = |flow: &mut Flow| flow.take(HERE, vec![Down::Bye { words: "the end".into() }], 1.0);
+        let bye = |flow: &mut Flow| flow.heard(vec![Down::Bye { words: "the end".into() }], 1.0);
         let now = bye(&mut flow);
         let [first, Down::Items { .. }, more, other, Down::Bye { .. }] = &now[..] else { panic!("{now:?}") };
         assert_eq!([text(first), text(more), text(other)], ["first words ", "and more ", "of another"]);
@@ -1361,39 +1530,40 @@ mod tests {
         for mark in [Mark::Asks, Mark::Fresh, Mark::Stopped] {
             let (mut flow, one) = (Flow::default(), (ThingId::new(), ItemId::new()));
             say(&mut flow, one, 0, "the last words ", 1.0);
-            let still = flow.take(HERE, vec![list(1, &[(one.0, works), (ThingId::new(), mark)])], 1.0);
+            let still = flow.heard(vec![list(1, &[(one.0, works), (ThingId::new(), mark)])], 1.0);
             assert_eq!(kinds(&still), ["list 1"], "it works, and another one has no words here");
             let got = Down::Got { id: 1, got: Ok(nova_model::Got::Older { items: vec![], older: false }) };
-            let now =
-                flow.take(HERE, vec![end(one.0), list(2, &[(one.0, mark)]), list(3, &[(one.0, works)]), got], 1.0);
-            assert_eq!(kinds(&now), [""; 0], "{mark:?}: it waits, and no later list and no answer overtakes it");
+            let now = flow.heard(vec![end(one.0), list(2, &[(one.0, mark)]), list(3, &[(one.0, works)]), got], 1.0);
+            assert_eq!(kinds(&now), ["other"], "{mark:?}: it waits, and nothing later about it overtakes it");
             let mut all = vec![];
             for n in 1..=12 {
                 all.extend(flow.step(1.0 + f64::from(n) / 60.0).into_iter().map(|it| it.1));
             }
             let all = kinds(&all);
             let words = all.iter().position(|it| it == "items").expect("within 200 ms");
-            assert_eq!(all[words..], ["items", "list 2", "list 3", "other"], "{mark:?}: {all:?}");
+            assert_eq!(all[words..], ["items", "list 0", "list 0", "list 3"], "{mark:?}: {all:?}");
         }
     }
 
+    /// A list goes in parts then, and only the last of them says up to where it goes: who loses the line before that asks for all
+    /// of it again.
     #[test]
-    fn a_list_about_two_threads_waits_for_both_and_the_next_one_for_it() {
+    fn a_list_about_two_threads_is_whole_when_both_have_said_their_words() {
         let ids = [ThingId::new(), ThingId::new()];
         let mut flow = Flow::default();
         for id in ids {
             say(&mut flow, (id, ItemId::new()), 0, "words ", 1.0);
         }
-        let mut all = flow.take(HERE, vec![end(ids[0]), end(ids[1])], 1.0);
+        let mut all = flow.heard(vec![end(ids[0]), end(ids[1])], 1.0);
         assert!(all.is_empty());
-        all.extend(flow.take(HERE, vec![list(2, &[(ids[0], Mark::Fresh), (ids[1], Mark::Fresh)]), list(3, &[])], 1.0));
+        all.extend(flow.heard(vec![list(2, &[(ids[0], Mark::Fresh), (ids[1], Mark::Fresh)]), list(3, &[])], 1.0));
         all.extend(flow.out().into_iter().map(|it| it.1));
-        assert_eq!(kinds(&all), ["words", "items", "words", "items", "list 2", "list 3"]);
+        assert_eq!(kinds(&all), ["words", "items", "list 0", "words", "items", "list 0", "list 3"]);
         // A list that begins anew makes void what was before, so all of that is heard first.
         say(&mut flow, (ids[0], ItemId::new()), 0, "more ", 2.0);
-        assert!(flow.take(HERE, vec![end(ids[0]), list(4, &[(ids[0], Mark::Asks)])], 2.0).is_empty());
+        assert!(flow.heard(vec![end(ids[0]), list(4, &[(ids[0], Mark::Asks)])], 2.0).is_empty());
         let anew = Down::Rows { rev: 5, rows: vec![], anew: true };
-        assert_eq!(kinds(&flow.take(HERE, vec![anew], 2.0)), ["more", "items", "list 4", "list 5"]);
+        assert_eq!(kinds(&flow.heard(vec![anew], 2.0)), ["more", "items", "list 0", "list 4", "list 5"]);
         assert!(flow.next().is_none());
     }
 
