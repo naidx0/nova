@@ -486,8 +486,9 @@ pub(crate) struct Chat {
     gave_place: Option<(RowId, RowId)>,
     /// The lines that count with one step alone, and that step.
     lines_of_one: RefCell<HashMap<RowId, RowId>>,
-    /// The step that somebody shut, and whose hand is still there. It goes into the line over it when that is gone.
-    shut_at: Option<u64>,
+    /// The steps that somebody shut, and whose hand is still there. They go into the line over them when that is gone. Several
+    /// only for who reads further up, where nothing folds.
+    shut_at: BTreeSet<u64>,
     /// Steps that stood open over the line that counts when that was pressed. They stay over it, or it would go up from under the
     /// pointer.
     beside: BTreeSet<ItemId>,
@@ -1345,7 +1346,11 @@ impl Chat {
         }
         open.iter().for_each(|id| _ = self.unfolded.remove(id));
         let step = matches!(id.part, Part::Live | Part::Bunch | Part::Step | Part::Item);
-        self.shut_at = Some(n).filter(|_| step && !open.is_empty());
+        if step && !open.is_empty() {
+            self.shut_at.insert(n);
+        } else {
+            self.shut_at.remove(&n);
+        }
         // So does a kind, and what is open in it does not stay behind.
         if let (Part::Kind, false, Some(one)) = (id.part, open.is_empty(), self.item(id.item).cloned()) {
             let (first, last) = self.stretch(n);
@@ -1715,8 +1720,10 @@ impl Chat {
             self.refresh(self.chapter, self.end() - 1, &[], &[]);
         }
         // Who reads further up has all of it stand, and the pointer can still be at the one that was shut.
-        if let Some(n) = self.shut_at.take_if(|n| at != Some(*n) && hand != Hand::Above) {
-            self.refresh(n, n, &[], &[]);
+        if hand != Hand::Above && !self.shut_at.is_empty() {
+            let gone: Vec<_> = self.shut_at.iter().copied().filter(|n| at != Some(*n)).collect();
+            self.shut_at.retain(|n| at == Some(*n));
+            gone.into_iter().for_each(|n| self.refresh(n, n, &[], &[]));
         }
     }
 
@@ -3150,7 +3157,7 @@ impl Chat {
                         !beside(places.start)
                     } else {
                         !self.is_read(places.start, places.end, false)
-                            && self.shut_at.is_none_or(|n| !places.contains(&n))
+                            && !self.shut_at.iter().any(|n| places.contains(n))
                     }
             };
             let gone: Vec<_> = lines.iter().filter(|it| goes(&it.1)).collect();
@@ -4042,7 +4049,7 @@ mod tests {
                 (fresh.unfolded, fresh.shut, fresh.beside) =
                     (chat.unfolded.clone(), chat.shut.clone(), chat.beside.clone());
                 fresh.read_turns.clone_from(&chat.read_turns);
-                fresh.shut_at = chat.shut_at;
+                fresh.shut_at.clone_from(&chat.shut_at);
                 fresh.begin(chat.items.iter().cloned().collect());
                 let shows = |it: &Chat| {
                     it.slots.iter().map(|s| (s.id, s.inside, it.made.get(&s.id).cloned())).collect::<Vec<_>>()
@@ -4218,7 +4225,7 @@ mod tests {
             (fresh.unfolded, fresh.shut, fresh.beside) =
                 (chat.unfolded.clone(), chat.shut.clone(), chat.beside.clone());
             fresh.read_turns.clone_from(&chat.read_turns);
-            fresh.shut_at = chat.shut_at;
+            fresh.shut_at.clone_from(&chat.shut_at);
             fresh.begin(chat.items.iter().cloned().collect());
             assert_eq!(shows(chat), shows(&fresh));
         }

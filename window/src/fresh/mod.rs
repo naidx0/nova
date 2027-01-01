@@ -626,7 +626,8 @@ fn first(doc: &mut Document, under: NodeId) -> Option<NodeId> {
 /// Only as many stand under the box as there is room for. While the pointer is on them nothing changes under it.
 fn fits(doc: &mut Document, dock: NodeId, under: NodeId, nova: &Nova, thing: ThingId) {
     let Some(first) = first(doc, under).filter(|_| !going::is_held(nova, thing)) else { return };
-    let Some(wanted) = drawn_in(doc, under, ".others").and_then(|it| doc.state::<Wanted>(it).copied()) else { return };
+    // Not searched for: who pulls an edge asks for it in every picture.
+    let Some(&wanted) = doc.children(under).first().and_then(|it| doc.state::<Wanted>(*it)) else { return };
     let (page, first) = (doc.rect(dock).raw(), doc.rect(first).raw().y);
     let free = (page.y + page.h - first) / nova.larger() - FADES;
     let it = wanted.in_room(free);
