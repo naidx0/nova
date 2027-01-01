@@ -500,7 +500,8 @@ async fn a_project_there_in_which_an_agent_works_or_that_is_a_part_is_left_alone
     std::fs::write(it.folders[1].path().join("go"), "").unwrap();
     until_row(&mut far, own, "its own is done", |it| !it.busy() && it.line == "Mine").await;
 
-    // Only its last commit lies there.
+    // Only its last commit lies there, and here is one more, so it has a folder of its own there.
+    git(&it.shop(0), &["commit", "-qam", "Two"]);
     let head = Command::new("git").current_dir(it.shop(1)).args(["rev-parse", "HEAD"]).output().unwrap();
     std::fs::write(it.shop(1).join(".git/shallow"), head.stdout).unwrap();
     let old = ThingId::new();
@@ -514,6 +515,7 @@ async fn a_project_there_in_which_an_agent_works_or_that_is_a_part_is_left_alone
     let folder = spaces(&far).into_iter().find(|it| it.id == there.workspace).unwrap().folder.unwrap();
     assert_eq!(till(Path::new(&folder)), "two\n");
     git(Path::new(&folder), &["fsck", "--strict"]);
+    assert!(!Path::new(&folder).join(".git/shallow").exists(), "all of the history came");
 }
 
 /// Nova was ended while it unpacked: what is half there goes, and what lies beside it stays.
