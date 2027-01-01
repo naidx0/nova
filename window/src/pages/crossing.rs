@@ -275,6 +275,18 @@ pub(super) fn turn(nova: &mut Nova) {
     }
 }
 
+/// Something was asked for, and no answer came so far.
+#[cfg(test)]
+pub fn waits(nova: &Nova) -> bool {
+    !nova.see::<Crossing>().waits.is_empty()
+}
+
+/// The same for what the other computers have.
+#[cfg(test)]
+pub fn counts(nova: &Nova) -> bool {
+    nova.see::<Crossing>().waits.values().any(|it| matches!(it.1, What::Count))
+}
+
 fn in_sight(nova: &Nova) -> bool {
     let list = || control::connected::in_front(nova) && works::several(&nova.desk);
     set_up::is_open(nova) || list() || control::whole::in_sight(nova)
