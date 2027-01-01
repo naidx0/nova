@@ -3393,3 +3393,79 @@ fn a_row_of_find_says_which_computer_it_is_when_that_is_another_one() {
     (row.on, row.ran, row.cloud) = (None, vec![], true);
     assert_eq!(stands_on(&row, here.id, &paired), " | in the cloud");
 }
+
+/// That a helper has its words and its row are on their way here in the same moment, so a row from before those words can come
+/// after that. It said that the helper rests, and a press on Stop was refused. When that computer went away right then, it stood
+/// so until it was back, and the helper worked on there.
+#[test]
+fn a_row_from_before_its_words_does_not_say_that_a_helper_rests() -> Result<()> {
+    use nova_model::{How, Kind};
+    let folder = tempfile::tempdir()?;
+    let mut store = nova_store::Store::open(&folder.path().join("nova.db"))?;
+    let desk = nova_model::Host {
+        id: HostId::new(),
+        name: "Desk".into(),
+        system: "windows".into(),
+        laptop: false,
+        made: None,
+        version: String::new(),
+    };
+    let (space, boss, id) = (WorkspaceId::new(), ThingId::new(), ThingId::new());
+    let (item, start) = (ItemId::new(), StartId::new());
+    let pick = Pick { agent: "a".into(), model: None, effort: None };
+    let row = |id, name: &str| Thing::new(id, space, Kind::Thread { pick: Some(pick.clone()) }, name.into(), 1);
+    let rests = || FarNews { things: vec![row(id, "Count")], rev: Some(1), ..FarNews::default() };
+    let words = "Count them.";
+    store.write(Keep::Soon, |w| {
+        w.put_thing(row(boss, "Till"))?;
+        let on = On { host: desk.clone(), nick: None, away: None, lost: false };
+        let home = Home { me: &w.thing(boss)?.unwrap(), space, on, repo: None };
+        let begin = Begin {
+            new: id,
+            name: "Count".into(),
+            pick: pick.clone(),
+            named: false,
+            part: None,
+            batch: None,
+            follows: None,
+            copy: false,
+        };
+        begins_there(w, &home, begin)?;
+        let helper = w.thing(id)?.unwrap();
+        assert!(say(w, &helper, item, words, &[], &Who::Agent(boss), How::Next)?);
+        let orders = orders_for(w, id)?;
+        assert_eq!(orders.len(), 2, "that it begins, and its words");
+        done(w, orders[0].0, Outcome::Ok)?;
+        takes(w, desk.id, start, rests())?;
+        let works = |w: &Write| Ok::<_, Error>(w.thing(id)?.unwrap().busy());
+        assert!(works(w)?, "its words are on their way");
+        done(w, orders[1].0, Outcome::Ok)?;
+        assert!(works(w)?, "it has them");
+        takes(w, desk.id, start, rests())?;
+        assert!(works(w)?, "that row was written before it had them");
+
+        each(w, desk.id, |it| {
+            it.on.away = Some(1);
+            Some(())
+        })?;
+        perform(w, &Act::Stop { thing: id }, &Who::Me)?;
+        assert_eq!(w.thing(id)?.unwrap().line, "Stops as soon as Desk is back");
+
+        // What comes with its words knows how it stands.
+        let said = Said {
+            by: Who::Agent(boss),
+            text: words.into(),
+            files: vec![],
+            pick: None,
+            sent: Sent::TakenBack,
+            answers: vec![],
+            left_out: false,
+            chosen: vec![],
+        };
+        let said = Item { id: item, thing: id, n: 1, rev: 1, at: 1, run: None, stands: None, body: Body::Said(said) };
+        takes(w, desk.id, start, FarNews { items: vec![said], ..rests() })?;
+        assert!(!works(w)?, "it rests");
+        Ok(())
+    })?;
+    Ok(())
+}
