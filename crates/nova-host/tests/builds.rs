@@ -103,3 +103,106 @@ async fn compilers_of_an_agent_wait_while_memory_is_short_and_none_of_another_no
     let mut w = Window::open(folder.path());
     assert_eq!(waits(&mut w).await, None);
 }
+
+/// How long real builds take together, what they hold, and how late others are meanwhile: with memory short from the first moment to
+/// the last, and never short, by turns. By hand: `Look: windows:engine:test(what_builds_take_together)` keeps it as `builds.md`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "numbers, by hand"]
+async fn what_builds_take_together() {
+    use std::fmt::Write as _;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    let room = tempfile::tempdir().unwrap();
+    let (a, _programs) = Puppet::new("a", Duration::ZERO);
+    let _host = Here::with(room.path(), &[&a], Limits { short: |_| SHORT.load(SeqCst), ..Limits::default() });
+    let mut w = Window::open(room.path());
+    let cores = std::thread::available_parallelism().unwrap();
+    let mut out = format!("{} {}, {cores} processors\n\n", std::env::consts::OS, std::env::consts::ARCH);
+    writeln!(out, "| builds | memory | first / last done, s | GB more than before, most | in the middle | waited at most | 5 ms of sleep late by, 99 of 100 / worst, ms |").unwrap();
+    writeln!(out, "|---|---|---:|---:|---:|---:|---:|").unwrap();
+    for (many, rounds) in [(1, 3), (4, 2), (8, 2)] {
+        for round in 0..rounds {
+            for short in [round % 2 == 1, round % 2 == 0] {
+                SHORT.store(short, SeqCst);
+                let target = room.path().join(format!("target-{many}-{round}-{short}"));
+                let mut builds = vec![];
+                let mut load = nova_host::load::Clock::default();
+                load.since_last();
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                let before = load.since_last().map_or(0.0, |it| it.used);
+                let began = Instant::now();
+                for n in 0..many {
+                    let thing = w.thread_with(pick_of("a")).await;
+                    let said = room.path().join(format!("said-{many}-{round}-{short}-{n}"));
+                    let does = "cargo build --locked --offline -p nova-link --quiet";
+                    let line = format!("{does} && echo over> {}", said.display());
+                    let env = [
+                        (runs::SESSION.to_owned(), thing.0.to_string()),
+                        ("CARGO_TARGET_DIR".to_owned(), target.join(n.to_string()).display().to_string()),
+                    ];
+                    builds.push((runs::pretends(&line, root, &env).unwrap(), said, None));
+                }
+                // Somebody who wants to do a little again and again, as a window does.
+                let over = std::sync::Arc::new(AtomicBool::new(false));
+                let feels = std::thread::spawn({
+                    let over = over.clone();
+                    move || {
+                        let mut late = vec![];
+                        while !over.load(SeqCst) {
+                            let from = std::time::Instant::now();
+                            std::thread::sleep(Duration::from_millis(5));
+                            late.push(from.elapsed().as_secs_f64() * 1e3 - 5.0);
+                        }
+                        late.sort_by(f64::total_cmp);
+                        (late[late.len() * 99 / 100], late[late.len() - 1])
+                    }
+                });
+                let (mut held, mut most) = (vec![], 0);
+                while builds.iter().any(|it| it.2.is_none()) {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    for it in builds.iter_mut().filter(|it| it.2.is_none() && it.1.exists()) {
+                        it.2 = Some(began.elapsed().as_secs_f64());
+                    }
+                    held.extend(load.since_last().map(|it| f64::from(it.used - before)));
+                    w.got.clear();
+                    w.send(Up::Get { id: 7, get: Get::Takes { disk: false } });
+                    w.until("who takes the computer", |w| w.got.iter().any(|it| matches!(it, Got::Takes(_)))).await;
+                    if let Some(Got::Takes(all)) = w.got.pop() {
+                        most = all
+                            .iter()
+                            .find_map(|it| if let By::Waits(n) = it.by { Some(n) } else { None })
+                            .unwrap_or(0)
+                            .max(most);
+                    }
+                    assert!(
+                        began.elapsed() < Duration::from_secs(1_500),
+                        "a build that never ends: {builds:?}",
+                        builds = builds.iter().map(|it| it.2).collect::<Vec<_>>()
+                    );
+                }
+                over.store(true, SeqCst);
+                let (late, worst) = feels.join().unwrap();
+                let mut done: Vec<f64> = builds.iter().filter_map(|it| it.2).collect();
+                done.sort_by(f64::total_cmp);
+                held.sort_by(f64::total_cmp);
+                let how = if short { "always short" } else { "never short" };
+                writeln!(
+                    out,
+                    "| {many} | {how} | {:.0} / {:.0} | {:.1} | {:.1} | {most} | {late:.1} / {worst:.0} |",
+                    done[0],
+                    done[done.len() - 1],
+                    held[held.len() - 1],
+                    held[held.len() / 2],
+                )
+                .unwrap();
+                println!("{}", out.lines().last().unwrap());
+                drop(builds);
+                _ = std::fs::remove_dir_all(target);
+            }
+        }
+    }
+    println!("{out}");
+    if let Some(folder) = std::env::var_os("NOVA_PICTURES") {
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(Path::new(&folder).join("builds.md"), out).unwrap();
+    }
+}
