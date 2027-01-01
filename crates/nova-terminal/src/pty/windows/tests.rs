@@ -19,8 +19,9 @@ fn cmd_reads_a_quoted_command_and_its_second_part() {
 #[test]
 fn a_second_program_of_the_store_opens_beside_the_first() {
     let store = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("Microsoft/WindowsApps");
+    // How winget ends is its own matter: two at once can get in each other's way.
     let known: [(_, &[&str], _); 2] =
-        [("pwsh.exe", &["-NoProfile", "-Command", "exit 42"], 42), ("winget.exe", &["--version"], 0)];
+        [("pwsh.exe", &["-NoProfile", "-Command", "exit 42"], Some(42)), ("winget.exe", &["--version"], None)];
     let mut tried = 0;
     for (name, args, code) in known {
         let (program, args) = (store.join(name), args.iter().map(OsString::from).collect());
@@ -42,11 +43,26 @@ fn a_second_program_of_the_store_opens_beside_the_first() {
         for pty in [first, second] {
             let mut output = pty.output;
             std::thread::spawn(move || std::io::copy(&mut output, &mut std::io::sink()));
-            assert_eq!(pty.wait.done(), Some(code), "{name}");
+            let ended = pty.wait.done();
+            assert!(code.is_none() || ended == code, "{name} ended with {ended:?}");
         }
         tried += 1;
     }
     assert!(tried > 0 || std::env::var_os("CI").is_none(), "nothing of the Store is on this computer");
+}
+
+/// Only those begin asleep. A folder can have that name without being one of Windows.
+#[test]
+fn what_lies_in_a_folder_of_that_name_is_not_of_the_store_by_that() {
+    let folder = std::env::temp_dir().join(format!("nova-store-{}/WindowsApps", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let (own, name) = (folder.join("cmd.exe"), folder.join("name.exe"));
+    std::fs::copy(std::env::var_os("COMSPEC").unwrap(), &own).unwrap();
+    std::fs::write(&name, "").unwrap();
+    let packed = PathBuf::from("C:/Program Files/windowsapps/Microsoft.PowerShell_7.7.1.0_x64__8wekyb3d8bbwe/pwsh.exe");
+    let each = [&own, &name, &packed].map(|it| of_the_store(it));
+    std::fs::remove_dir_all(folder.parent().unwrap()).unwrap();
+    assert_eq!(each, [false, true, true]);
 }
 
 /// Not a test: the program that `a_shell_that_only_begins_ends_with_nova` ends in the middle.
@@ -57,8 +73,7 @@ fn begins_shells_and_is_killed() {
         return;
     };
     let (says, said) = std::sync::mpsc::channel();
-    for _ in 0..12 {
-        let says = says.clone();
+    for says in std::iter::repeat_n(says, 12) {
         std::thread::spawn(move || {
             says.send(start(&Shell::of(Some("cmd /d /q"), None), Size { cols: 152, rows: 33 }).unwrap())
         });
