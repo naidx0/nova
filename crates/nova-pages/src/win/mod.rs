@@ -641,6 +641,7 @@ impl Inner {
                 self.close(page.id);
                 continue;
             }
+            page.loses();
             page.shut();
             self.finish(page, End::Gone);
             self.tell(page.id, News::Died { words: "The browser engine stopped.".into(), back: true });

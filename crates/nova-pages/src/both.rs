@@ -70,6 +70,8 @@ const WEIGH_WITH_ROOM: u64 = 500 << 20;
 const LOOKS_AGAIN: Duration = Duration::from_secs(30);
 /// So often a page gives a small picture of itself.
 const GLANCES: Duration = Duration::from_millis(950);
+/// What an agent hears of a page whose program ended after it did something there.
+const LOST: &str = "The page was loaded again. What you did on it is gone: look again.";
 /// When the engine threw something instead of doing it.
 const STUCK: &str = "The page does not answer. Close it and open it again.";
 /// A page that dies more often than this within a minute stays down until someone loads it again.
@@ -837,6 +839,9 @@ impl Inner {
             // It was held back from an address while no program ran, so this one ends with that.
             let left = board.left.take().filter(|_| ask.alone.is_some());
             let fresh = board.begin(run, Holder::Agent(ask.by));
+            if page.lost.take() && !fresh {
+                board.say(LOST.into());
+            }
             board.nobody.clone_from(&ask.alone);
             board.cut = left.is_some().then_some(End::Left);
             board.left = left;
@@ -1177,6 +1182,8 @@ pub struct Page {
     given: Cell<Option<Instant>>,
     /// Somebody pressed or typed in it, and that led to no other page.
     did: Cell<bool>,
+    /// The program of the page ended after its agent did something there, and no program of the agent ran that hears it.
+    lost: Cell<bool>,
     /// It came as the answer to something that was sent. Its address alone brings another one, or sends that twice.
     answer: Cell<bool>,
     /// See `IS_PAPER`, also of a part of it.
@@ -1269,6 +1276,7 @@ impl Page {
             typed_inside: Default::default(),
             given: Default::default(),
             did: Default::default(),
+            lost: Default::default(),
             answer: Default::default(),
             paper: Default::default(),
             glanced: Default::default(),
@@ -1937,6 +1945,12 @@ impl Page {
             self.answers_within(Duration::ZERO);
         }
         asked
+    }
+
+    /// Its program ends. An agent that runs one there hears it at once, any other with the next one.
+    pub fn loses(&self) {
+        let did = self.lent() && (self.did.get() || self.typed.get().0);
+        self.lost.set(self.asked.borrow().is_none() && (self.lost.get() || did));
     }
 
     fn loses_nothing(&self) -> bool {
