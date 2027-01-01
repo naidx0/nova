@@ -108,21 +108,33 @@ pub fn picture(folders: &[PathBuf], name: &str, dots: [u32; 2]) -> io::Result<Op
     }))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// So many real places this thread asked the system for.
+    static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The system reads each folder on the way to it for links, and Windows opens it.
+fn lies(at: &Path) -> Option<PathBuf> {
+    #[cfg(test)]
+    LOOKED.set(LOOKED.get() + 1);
+    files::real(at).ok()
+}
+
 /// The repository that this is in, or the folder of the session.
 fn top(at: &Path, folder: &Path) -> Option<PathBuf> {
-    let (at, folder) = (files::real(at).ok()?, files::real(folder).ok()?);
+    let (at, folder) = (lies(at)?, lies(folder)?);
     // Some keep their settings in git, and with them the folder that holds everything they have.
-    let own = std::env::home_dir().and_then(|it| files::real(it).ok());
+    let own = std::env::home_dir().and_then(|it| lies(&it));
     let kept = |it: &&Path| files::has_git(it) && Some(files::bare(it)) != own.as_deref().map(files::bare);
-    let top = at.ancestors().find(kept).map(|it| files::real(it).unwrap_or(it.into()));
+    let top = at.ancestors().find(kept).map(|it| lies(it).unwrap_or(it.into()));
     top.or_else(|| files::bare(&at).starts_with(files::bare(&folder)).then_some(folder))
 }
 
 /// The branch that lies in this folder, read where git keeps it: a program for each look would be slow. Nothing without one.
 pub fn branch(folder: &Path) -> Option<String> {
     let top = top(folder, folder)?;
-    let git = files::git_dir(&top).ok()??;
-    let head = fs::read_to_string(files::within(&git, "HEAD")?).ok()?;
+    let head = fs::read_to_string(files::git_file(&top, "HEAD").ok()??).ok()?;
     // A newer git keeps it in a table and writes this in its place.
     head.trim().strip_prefix("ref: refs/heads/").filter(|it| *it != ".invalid").map(Into::into)
 }
@@ -240,6 +252,43 @@ mod tests {
         for (to, is) in [(kept.display().to_string(), Some("sums")), (far, None)] {
             fs::write(at.join(".git"), format!("gitdir: {to}\n")).unwrap();
             assert_eq!(branch(&at).as_deref(), is, "{to}");
+        }
+    }
+
+    /// With thirty agents nine of ten such questions were for a place that was known already. A link that somebody moves during
+    /// a step counts at the next one.
+    #[test]
+    fn a_step_asks_for_each_real_place_once() {
+        let room = tempfile::tempdir().unwrap();
+        let room = files::real(room.path()).unwrap();
+        for name in ["shop/.git/objects", "shop/src", "other/.git/objects", "other/src"] {
+            fs::create_dir_all(room.join(name)).unwrap();
+        }
+        for (name, branch) in [("shop", "sums"), ("other", "taxes")] {
+            fs::write(room.join(name).join(".git/HEAD"), format!("ref: refs/heads/{branch}\n")).unwrap();
+        }
+        let shop = room.join("shop");
+        let call = |tool, target: &str| Call { tool, target: target.into(), state: CallState::Done, ..Call::default() };
+        let asked = |does: &dyn Fn() -> Option<Option<String>>| {
+            LOOKED.set(0);
+            (does(), LOOKED.get())
+        };
+        // Once where the home of the person is, and that is known from then on.
+        branch(&shop);
+        let other = Some(Some(room.join("other").to_string_lossy().into_owned()));
+        assert_eq!(asked(&|| of(&call(Tool::Run, "ls"), &shop)), (Some(None), 1), "in the folder of the session");
+        assert_eq!(asked(&|| of(&call(Tool::Write, "src/a.rs"), &shop)), (Some(None), 2));
+        assert_eq!(asked(&|| of(&call(Tool::Run, "cd ../other/src && ls"), &shop)), (other.clone(), 2));
+        assert_eq!(asked(&|| Some(branch(&shop))), (Some(Some("sums".into())), 1));
+        #[cfg(unix)]
+        {
+            let link = room.join("link");
+            std::os::unix::fs::symlink(&shop, &link).unwrap();
+            let there = |name: &str| of(&call(Tool::Write, &format!("{}/a.rs", link.join(name).display())), &shop);
+            assert_eq!((there("src"), branch(&link).as_deref()), (Some(None), Some("sums")));
+            fs::remove_file(&link).unwrap();
+            std::os::unix::fs::symlink(room.join("other"), &link).unwrap();
+            assert_eq!((there("src"), branch(&link).as_deref()), (other, Some("taxes")));
         }
     }
 
