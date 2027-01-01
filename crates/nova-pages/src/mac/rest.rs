@@ -256,7 +256,7 @@ impl Page {
     fn leaves_its_view(&self) {
         let Some(view) = self.view() else { return };
         self.loses();
-        *self.state.borrow_mut() = view.state();
+        *self.state.borrow_mut() = view.state().filter(|_| !self.is_from_before());
         self.away.set(true);
         self.takes_back();
         self.shut();
