@@ -677,6 +677,7 @@ pub fn turn(nova: &mut Nova) -> Option<f64> {
     }
     let clock = nova.clock;
     signed::follows(nova);
+    signed::joins(nova);
     arrives(nova);
     let passed = tiny::rests(nova);
     brings::tells(nova);
