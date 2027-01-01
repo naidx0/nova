@@ -1840,6 +1840,8 @@ fn a_site_with_an_answer_of_its_own_keeps_it_whatever_the_setting_says() {
     }
     websites(&mut s);
     s.run(64.0);
+    s.press("#all-on");
+    s.run(600.0);
     for (site, presses) in [("open.example", 1), ("shut.example", 2)] {
         s.press(&format!("[id='site-{site}'] .plug-entry"));
         for _ in 0..presses {
@@ -2305,15 +2307,24 @@ fn the_list_of_sites_shows_what_needs_somebody_and_the_rest_is_one_line() {
     assert!(s.says("#websites").contains("2 signed out"), "{}", s.says("#websites"));
     s.press("#websites");
     s.run(300.0);
-    let rows = |s: &Screen| s.each(".plug-sites .plug-row .plug-what b");
+    let rows = |s: &Screen| s.each(".plug-sites [id^='site-'] .plug-what b");
     assert_eq!(rows(&s), ["bank.example", "shop.example"]);
     assert_eq!(s.says("#all-on .plug-what"), "4 more are on");
     s.press("#all-on");
     s.run(600.0);
-    assert_eq!(rows(&s), ["bank.example", "shop.example", "bread.example", "mail.example", "news.example", "salt.example"]);
+    assert_eq!(
+        rows(&s),
+        ["bank.example", "shop.example", "bread.example", "mail.example", "news.example", "salt.example"]
+    );
     let on = "[id='site-mail.example']";
     assert_eq!(s.says(&format!("{on} .plug-line")), "mail.example", "a check mark, no button and no sentence");
     assert_eq!(s.all(&format!("{on} .plug-end.good .ico")).len(), 1);
+    // Who wants to be out there is not told again.
+    s.press("[id='site-bank.example'] .plug-entry");
+    s.press("[id='site-bank.example'] [data-does=stays-out]");
+    s.run(600.0);
+    assert!(s.all("[id='site-bank.example']").is_empty());
+    assert!(s.says("#websites").contains("1 signed out"), "{}", s.says("#websites"));
     // All are in again: one line.
     s.press("#all-on");
     s.run(600.0);
@@ -2759,12 +2770,13 @@ fn a_site_has_a_row_in_connections_with_everything_in_it() {
     assert_eq!(super::seen(&s.window.nova).signed.asked, ["shop.example"], "one can have signed out there since");
     assert_eq!(s.says(".shop-open h2"), "Websites");
     let row = "[id='site-shop.example']";
-    assert!(s.says(row).contains("Signed in, agents ask first"), "{}", s.says(row));
+    let heard = |s: &Screen| -> String { s.window.ui.attr(s.one(row), "aria-label").unwrap().text().unwrap().into() };
+    assert_eq!((s.says(row), heard(&s)), ("shop.example".into(), "shop.example, Signed in, agents ask first".into()));
     s.press(&format!("{row} .plug-entry"));
     assert!(s.says(row).contains("ada") && !s.says(row).contains("first-word"));
     s.press("[id='agents-shop.example']");
     assert!(
-        s.says(row).contains("agents may use it") && s.says(row).contains("close accounts for this"),
+        heard(&s).contains("agents may use it") && s.says(row).contains("close accounts for this"),
         "{}",
         s.says(row)
     );
@@ -3683,7 +3695,7 @@ fn what_i_said_to_one_agent_stands_in_connections_and_is_taken_back_there() {
     // Every agent now, so nothing is left to say of this one.
     says(&mut s, SiteMay::Once);
     let all = says(&mut s, SiteMay::Always);
-    assert!(all.contains("agents may use it") && !all.contains("this time"), "{all}");
+    assert!(all.contains("close accounts for this") && !all.contains("this time"), "{all}");
     assert_eq!(super::signed::open_to(&s.window.nova), [("shop.example".to_owned(), Agents::May)]);
     s.press("[id='agents-shop.example']");
     assert!(!s.says(row).contains("this time"), "{}", s.says(row));
