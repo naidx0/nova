@@ -510,12 +510,11 @@ fn a_changed_file_whose_lines_cannot_come_says_so() {
     s.run(600.0);
     // So does a step of the turn that goes on, once it is opened. It is done, so it stands in the line that counts: "In a section
     // the finished steps are one line that counts, and under it is the one that runs" (LEAD, 31 December, #743).
-    for line in [".told-quiet", ".told-now button"] {
-        let is = |it: &_| s.window.ui.text_content(*it).contains("lint");
-        let step = s.all(line).into_iter().find(is).unwrap_or_else(|| panic!("no step in {}", s.text()));
-        s.press_with(step, stencil_ui::PointerButton::Primary);
-        s.run(500.0);
-    }
+    // It is the only one there, and one press opens it.
+    let is = |it: &_| s.window.ui.text_content(*it).contains("lint");
+    let step = s.all(".told-quiet").into_iter().find(is).unwrap_or_else(|| panic!("no step in {}", s.text()));
+    s.press_with(step, stencil_ui::PointerButton::Primary);
+    s.run(500.0);
     let came = s.says(".told-now.told-open .told-came");
     s.shot("lines-that-come-later");
     assert!(came.contains("29 more lines come when Nova's engine is back"), "{came}");
