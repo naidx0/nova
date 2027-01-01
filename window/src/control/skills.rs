@@ -535,11 +535,45 @@ fn projects(nova: &mut Nova) {
     nova.menu(Under::Node("skills-project".into()), "Project", all);
 }
 
+/// Those that lie only where one agent keeps its own, and the press with which all have them.
+pub fn own(doc: &mut Document, at: NodeId, d: &Desk) -> NodeId {
+    let Some(own) = d.own_skills().filter(|own| !own.skills.is_empty()) else { return at };
+    let stays = |name: &str| own.stays.iter().any(|it| it.0 == name);
+    let can: Vec<_> = own.skills.iter().filter(|it| !stays(&it.name)).collect();
+    let mut agents: Vec<String> = vec![];
+    for agent in can.iter().flat_map(|it| &it.agents) {
+        let label = nova_desk::known::label(agent).unwrap_or(agent).to_owned();
+        if !agents.contains(&label) {
+            agents.push(label);
+        }
+    }
+    // Two or three by name, and of more the first two.
+    let shown = if can.len() > 3 { 2 } else { can.len() };
+    let mut names: Vec<String> = can[..shown].iter().map(|it| it.name.clone()).collect();
+    if can.len() > shown {
+        names.push(format!("{} more", can.len() - shown));
+    }
+    let says = format!("Skills only in {}: {}", words::and(agents), words::and(names));
+    let comes = d.brings_own_skills();
+    ui!(retain doc, at =>
+        <div class="own-skills">
+            if !can.is_empty() {
+                <div class="whole-over">
+                    <p class="whole-line" role="status">{says}</p>
+                    <button id="skills-over" class="act" title="Then all your agents have them" disabled={comes} on:click={press(|n| links(n, |_, d| d.bring_own_skills()))}>{if comes { "Bringing" } else if can.len() == 1 { "Bring it over" } else { "Bring them over" }}</button>
+                </div>
+            }
+            for (name, why) in own.stays.iter(), key = name.clone() { <p class="skills-trouble">{format!("{name} did not come. {why}")}</p> }
+        </div>
+    )
+}
+
 /// What stands behind them: why some are not there, and those that went earlier.
 pub fn ends(doc: &mut Document, at: NodeId, d: &Desk, page: &Page) -> NodeId {
     let skills = &page.skills;
     ui!(retain doc, at =>
         <div class="skills-ends">
+            <div>{|doc: &mut Document, at| own(doc, at, d)}</div>
             if let Some(why) = &skills.trouble { <p class="skills-trouble">{why}</p> }
             if !skills.before.is_empty() {
                 <div class="centre-ways"><button id="skills-gone" class="act bare need-quiet" aria-expanded={skills.sees_before.to_string()} on:click={press(|n| links(n, |page, _| page.skills.sees_before ^= true))}>{format!("Removed, {}", skills.before.len())}</button></div>

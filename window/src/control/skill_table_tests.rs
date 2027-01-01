@@ -424,9 +424,8 @@ fn pictures_of_forty_skills() {
     s.shots("forty-over", &[(1440.0, 900.0)], 300.0);
 }
 
-/// Skills that lie only where one agent keeps its own come to all with one press, and one that stays says why.
-#[test]
-fn skills_that_only_one_agent_has_come_over_with_one_press() {
+/// A computer on which two agents have skills that the others do not have, and one of them has a key in it.
+fn apart() -> Screen {
     let mut s = Screen::with(|data| {
         cookbook::open(data);
         cookbook::put(data, "deploy", "Bring the site online and look at it");
@@ -445,14 +444,21 @@ fn skills_that_only_one_agent_has_come_over_with_one_press() {
     s.window.nova.act(|d| d.make_project(0, "Shop", folder));
     s.press("#settings");
     s.press("#to-connections");
+    s
+}
+
+/// Skills that lie only where one agent keeps its own come to all with one press, and one that stays says why.
+#[test]
+fn skills_that_only_one_agent_has_come_over_with_one_press() {
+    let mut s = apart();
     s.until("what only some agents have", |s| {
-        s.says(".shop-side").contains("Only in Claude Code and Codex: letters, pays and tables")
+        s.says(".shop-side").contains("Skills only in Claude Code and Codex: letters, pays and tables")
     });
     shows_skills(&mut s);
     assert_eq!(names(&s), ["deploy"], "nothing came by itself");
     s.press("#skills-over");
-    s.until("they are here", |s| names(s) == ["deploy", "letters", "tables"]);
-    s.until("one stays, and why", |s| s.says(".skills-ends").contains("pays: A key is in it"));
+    s.until("they are here", |s| names(s) == ["letters", "tables", "deploy"]);
+    s.until("one stays, and why", |s| s.says(".skills-ends").contains("pays did not come. A key is in it"));
     assert!(s.all("#skills-over").is_empty(), "nothing more to bring");
 }
 
@@ -460,4 +466,25 @@ fn shows_skills(s: &mut Screen) {
     s.press("#skills");
     s.until("the table", |s| !names(s).is_empty());
     s.run(300.0);
+}
+
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_skills_that_only_one_agent_has() {
+    let mut s = apart();
+    s.until("what only some agents have", |s| !s.all("#skills-over").is_empty());
+    s.over_nothing();
+    let sizes = [(1440.0, 900.0), (860.0, 900.0), (480.0, 800.0)];
+    s.shots("own-shop", &sizes, 400.0);
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.run(300.0);
+    shows_skills(&mut s);
+    s.over_nothing();
+    s.shots("own-table", &sizes, 400.0);
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    s.run(300.0);
+    s.press("#skills-over");
+    s.until("they are here", |s| names(s).len() == 3);
+    s.over_nothing();
+    s.shots("own-after", &sizes, 400.0);
 }

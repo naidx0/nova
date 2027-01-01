@@ -353,7 +353,7 @@ fn shop(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId {
             <h2>"What do you work with?"</h2>
             <div class="shop-field">{|doc: &mut Document, at| connect::draw(doc, at, nova, page, None)}</div>
             if quiet {
-                <div class="shop-over">{|doc: &mut Document, at| whole::over(doc, at, nova)}</div>
+                <div class="shop-over">{|doc: &mut Document, at| whole::over(doc, at, nova)}{|doc: &mut Document, at| skills::own(doc, at, &nova.desk)}</div>
                 <div class="shop-grid" role="group" aria-label="Services">
                     for it in all.iter().copied().take(shown), key = it.key {
                         <div>{|doc: &mut Document, at| offer(doc, at, &format!("connect-{}", it.key), connect::mark(it), (it.name, it.what), press(move |n| connect::one(n, it)))}</div>

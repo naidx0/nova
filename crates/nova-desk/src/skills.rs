@@ -213,6 +213,44 @@ impl Desk {
         ways.map_or(&[], |it| &it.facts)
     }
 
+    /// Which skills lie only where one agent keeps its own, on the computer the person sits at. It looks anew each time.
+    pub fn ask_own_skills(&mut self) {
+        self.asks_own_skills(vec![]);
+    }
+
+    /// Those come to all agents. What cannot come says why in `own_skills`.
+    pub fn bring_own_skills(&mut self) {
+        let all = self.own_skills().into_iter().flat_map(|own| own.skills.iter().map(|it| it.key.clone())).collect();
+        self.asks_own_skills(all);
+    }
+
+    fn asks_own_skills(&mut self, bring: Vec<String>) {
+        let Some(h) = crate::connected::here(self).filter(|h| self.hosts[*h].reach == Reach::Here) else { return };
+        if !self.brings_own_skills() {
+            self.asked.retain(|_, (at, it)| *at != h || !matches!(it, Asked::OwnSkills(_)));
+            self.ask(h, Asked::OwnSkills(!bring.is_empty()), Get::OwnSkills(bring));
+            self.show(Show::Control);
+        }
+    }
+
+    /// The first look has nothing to say of an older Nova. What was known stays when they could not come.
+    pub(crate) fn own_skills_came(&mut self, h: usize, comes: bool, got: Result<Got, No>) {
+        match got {
+            Ok(Got::OwnSkills(own)) => self.hosts[h].own_skills = Some(own),
+            _ if !comes => self.hosts[h].own_skills = None,
+            _ => {}
+        }
+        self.show(Show::Control);
+    }
+
+    pub fn own_skills(&self) -> Option<&nova_model::OwnSkills> {
+        self.hosts[crate::connected::here(self)?].own_skills.as_ref()
+    }
+
+    pub fn brings_own_skills(&self) -> bool {
+        self.asked.values().any(|(_, it)| matches!(it, Asked::OwnSkills(true)))
+    }
+
     /// Since when uses are counted there.
     pub fn skill_counts(&self, project: WorkspaceId) -> Option<nova_model::Ms> {
         self.with_skills(project)?;

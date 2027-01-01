@@ -255,6 +255,8 @@ pub struct Page {
     seen: bool,
     /// How often the services were used is to be asked.
     counts: bool,
+    /// What lies only where one agent keeps its skills is to be looked for: each time one comes to the page, and never else.
+    looks: bool,
     needs: Vec<At>,
     /// What stands beside what one has.
     side: shop::Side,
@@ -434,6 +436,7 @@ impl Page {
         }
         // How often a service was used is asked for each time one comes to look.
         self.counts |= seen && !self.seen;
+        self.looks |= seen && !self.seen;
         self.seen = seen;
         self.lets_past(d);
         if self.connected.adds.turn(d)
@@ -808,6 +811,9 @@ fn links<T>(nova: &mut Nova, does: impl FnOnce(&mut Page, &mut Desk) -> T) -> T 
         std::mem::take(&mut page.asks).into_iter().for_each(|row| nova_desk::connected::ask(d, row));
         if std::mem::take(&mut page.counts) {
             d.ask_server_uses();
+        }
+        if std::mem::take(&mut page.looks) {
+            d.ask_own_skills();
         }
         std::mem::take(&mut page.skills.wants).into_iter().for_each(|project| d.ask_skills(project));
         out
