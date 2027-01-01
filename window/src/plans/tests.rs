@@ -1054,6 +1054,9 @@ fn what_is_done_in_a_plan_has_one_colour_wherever_it_is_drawn() {
             && it.steps.iter().any(|it| matches!(it.state, State::Stopped(_)))
     });
     shop.s.run(2_500.0);
+    // What is done is one line, and a press shows it.
+    shop.press(&format!("#done-{}", shop.home));
+    shop.s.run(300.0);
     let blue = done(&shop.s);
     assert_eq!(colours(&shop.s, ".plan .pl-step .pl-tick"), [blue], "{}", shop.page());
     assert_eq!(colours(&shop.s, ".plan .pl-step .sign-done"), [blue], "{}", shop.page());
@@ -1067,7 +1070,10 @@ fn what_is_done_in_a_plan_has_one_colour_wherever_it_is_drawn() {
         assert_eq!(super::strokes::says(&shop.s.window.ui, sign), [2, 1, 2], "{wide}");
         shop.press(&format!("#doing-{}", shop.home));
         shop.s.run(500.0);
-        assert_eq!(colours(&shop.s, ".plan-of-list.past .plan-tick"), [blue; 2], "{wide}: {}", shop.s.text());
+        assert_eq!(colours(&shop.s, ".plan-done .plan-tick"), [blue], "{wide}: {}", shop.s.text());
+        shop.press(&format!("#done-{}", shop.home));
+        shop.s.run(300.0);
+        assert_eq!(colours(&shop.s, ".plan-list .past .plan-tick"), [blue; 2], "{wide}: {}", shop.s.text());
         assert!(colours(&shop.s, ".plan-of-list:not(.past) .plan-tick").iter().all(|it| *it != blue), "{wide}");
     }
 }
@@ -1518,7 +1524,8 @@ fn a_helper_is_one_sign_with_its_state_and_its_time_stands_behind_what_it_does()
     );
     shop.press("#start-plan");
     shop.until("each is somewhere else", |it| it.steps[1].state == State::Waits && it.steps[2].state == State::Done);
-    assert_eq!(signs(&shop), ["works", "asks", "done", "to-come"]);
+    shop.press(&format!("#done-{}", shop.home));
+    assert_eq!(signs(&shop), ["done", "works", "asks", "to-come"]);
     let under = shop.s.one(&format!("#under-{}", shop.ids()[0]));
     let ui = &shop.s.window.ui;
     let parts: Vec<_> =
@@ -2113,7 +2120,8 @@ fn at_the_side_the_list_stays_from_turn_to_turn() {
     let mut shop = Shop { s, home };
     at(&mut shop, 1440.0);
     shop.press(&format!("#doing-{home}"));
-    let steps = |shop: &Shop, what: &str| shop.s.all(&format!(".plan .plan-of-list{what}")).len();
+    shop.press(&format!("#done-{home}"));
+    let steps = |shop: &Shop, what: &str| shop.s.all(&format!(".plan .plan-list .plan-of-list{what}")).len();
     assert_eq!((steps(&shop, ""), steps(&shop, ".past"), steps(&shop, ".now .glyph")), (2, 1, 1));
     // Before each step is one sign, and no number of the list beside it.
     let [pane, _, ..] = shop.s.rect(shop.s.one(".plan"));
@@ -2340,6 +2348,7 @@ fn the_sign_of_a_step_never_stays_behind_what_is_done() {
     let home = shop.home;
     shop.press(&format!("#start-{home}"));
     shop.s.window.nova.act(|d| d.plan_beside(home));
+    shop.s.window.nova.my::<Plans>().done.insert(home);
     shop.s.frame();
     let mut seen = vec![];
     while !shop.plan().over() {
@@ -2540,7 +2549,9 @@ fn of_forty_steps_the_one_it_is_at_is_in_sight() {
     shop.s.goes_on("a");
     is_at(&mut shop, 33);
     assert!(sees(&mut shop), "it goes along");
-    // Who reads further up is left alone.
+    // Who reads what is done is left alone.
+    shop.press(&format!("#done-{home}"));
+    shop.s.run(400.0);
     shop.s.wheel(".plan .pl-page", -5000.0);
     shop.s.run(400.0);
     let down = |shop: &Shop| shop.s.window.ui.node(shop.s.one(".plan .pl-page")).scroll.y;
