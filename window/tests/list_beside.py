@@ -1,11 +1,11 @@
 """What a list of 2,000 sessions costs, beside a commit before, by turns.
 
-    python window/tests/starts.py <any program> --list <a commit before> [--rounds 6]
+    python window/tests/list_beside.py <a commit before> [--rounds 6]
 
 It builds the tests of the window for that commit and for this one, always with the measure that lies here
 (`calm_tests::two_thousand_sessions`), and runs them by turns. Two computers are never compared, and neither are two runs.
 """
-import os, pathlib, re, shutil, statistics, subprocess, tempfile
+import argparse, os, pathlib, re, shutil, statistics, subprocess, tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 MEASURE = "window/src/calm_tests.rs"
@@ -39,10 +39,12 @@ def beside(commit, rounds):
     try:
         both = {commit[:8]: built(commit, room), "this": built(None, room)}
         seen = {}
+        # No program with our code starts without a place of its own (`tools/apart`).
+        own = {**os.environ, "NOVA_SETUP_TRY": str(room / "own")}
         for n in range(rounds):
             for name in list(both)[:: 1 if n % 2 else -1]:
                 words = run(both[name], "calm_tests::two_thousand_sessions", "--exact", "--ignored", "--nocapture", "--test-threads=1",
-                            cwd=ROOT / "window", stdout=subprocess.PIPE, text=True).stdout
+                            cwd=ROOT / "window", env=own, stdout=subprocess.PIPE, text=True).stdout
                 found = LINE.findall(words)
                 if not found: raise SystemExit(f"{name} measured nothing:\n{words[-3000:]}")
                 for what, *numbers in found: seen.setdefault((what, name), []).append([float(it) for it in numbers])
@@ -54,3 +56,11 @@ def beside(commit, rounds):
     finally:
         subprocess.run(["git", "worktree", "remove", "--force", str(room / "before")], cwd=ROOT)
         shutil.rmtree(room, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ask.add_argument("before")
+    ask.add_argument("--rounds", type=int, default=6)
+    ask = ask.parse_args()
+    beside(ask.before, ask.rounds)
