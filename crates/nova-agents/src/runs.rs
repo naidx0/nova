@@ -53,6 +53,9 @@ pub struct Ran {
     pub ports: Vec<u16>,
     /// The agent's program is still there and started it itself. It may be a helper of that program and no command.
     pub near: bool,
+    /// Nova knows that it is the session's own. What only carries its word on Windows can be the person's: that ends when they
+    /// say so, and with nothing else.
+    pub sure: bool,
     pub all: Vec<Proc>,
 }
 
@@ -70,7 +73,7 @@ pub fn born(id: u32) -> Option<i64> {
 
 impl Ran {
     pub fn of(root: Proc) -> Self {
-        Self { session: Uuid::nil(), root, line: vec![], ports: vec![], near: false, all: vec![root] }
+        Self { session: Uuid::nil(), root, line: vec![], ports: vec![], near: false, sure: true, all: vec![root] }
     }
 
     /// With its line, and where it listens.
@@ -473,11 +476,15 @@ pub fn all_in(look: &Look) -> Vec<Ran> {
     }
     let mine: HashMap<u32, &Proc> =
         procs.iter().filter(|it| marks.contains_key(&it.id) && !ours(it)).map(|it| (it.id, it)).collect();
+    #[cfg(windows)]
+    let known = |it: &Proc| sure.contains(&it.id);
+    #[cfg(unix)]
+    let known = |_: &Proc| true;
     let root = |it: &Proc| {
         let (mut top, mark) = (*it, marks[&it.id]);
         for _ in 0..64 {
             match mine.get(&top.parent) {
-                Some(up) if marks[&up.id] == mark => top = **up,
+                Some(up) if marks[&up.id] == mark && known(up) == known(&top) => top = **up,
                 _ => break,
             }
         }
@@ -497,6 +504,7 @@ pub fn all_in(look: &Look) -> Vec<Ran> {
     let mut all: Vec<Ran> = commands.into_values().map(|it| it.seen(look.doors())).collect();
     for one in &mut all {
         one.near = programs.contains(&one.root.parent);
+        one.sure = known(&one.root);
         one.all.sort_by_key(|it| (it.born, it.id));
     }
     all.sort_by_key(|it| (it.session, it.root.born, it.root.id));
@@ -512,6 +520,11 @@ pub fn within(look: &Look, session: Uuid, (program, born): (u32, i64), itself: b
     all.retain(|it| itself || cfg!(windows) || it.group != top.group);
     if itself {
         all.push(*top)
+    }
+    #[cfg(windows)]
+    {
+        let owned = beside::owned(&look.procs);
+        all.retain(|it| !owned.contains(&top.id) || owned.contains(&it.id));
     }
     let root = if itself { *top } else { *all.iter().min_by_key(|it| (it.id != it.group, it.born, it.id))? };
     Some(Ran { session, all, ..Ran::of(root) }.seen(look.doors()))
@@ -611,7 +624,9 @@ pub fn stop(ran: &Ran) -> bool {
         #[cfg(windows)]
         let more = {
             let theirs = beside::persons(&procs, |id| more.iter().any(|it| it.id == id && !known(all, it)));
-            more.into_iter().filter(|it| !theirs.contains(&it.id) || known(all, it)).collect::<Vec<_>>()
+            let owned = beside::owned(&procs);
+            let is = |it: &Proc| !theirs.contains(&it.id) && (!owned.contains(&ran.root.id) || owned.contains(&it.id));
+            more.into_iter().filter(|it| known(all, it) || is(it)).collect::<Vec<_>>()
         };
         all.extend(more);
         procs.into_iter().filter(|it| known(all, it)).collect::<Vec<_>>()
