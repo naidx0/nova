@@ -149,7 +149,7 @@ fn a_piece_of_an_answer_makes_no_step_anew() {
     // The turn before is open, and so are the lines in it.
     for _ in 0..3 {
         let shut =
-            |is: &Is| matches!(is, Is::Fold { open, .. } | Is::Chapter { open, .. } | Is::Quiet { open, .. } if !open);
+            |is: &Is| matches!(is, Is::Fold { open, .. } | Is::Head { open, .. } | Is::Quiet { open, .. } if !open);
         let all: Vec<_> = phone.desk.talk(thing).filter(|it| shut(&it.is)).map(|it| it.id).collect();
         all.into_iter().for_each(|row| phone.desk.unfold(thing, row));
     }
@@ -509,7 +509,7 @@ fn what_a_step_said_comes_in_several_answers_and_after_one_that_failed() {
     // Everything that stands for others is opened until the steps are there.
     while row(&w, "cargo test").is_none() || row(&w, "part 8").is_none() {
         let shut = |it: &nova_desk::Row| match it.is {
-            Is::Fold { open, .. } | Is::Chapter { open, .. } | Is::Rest { open, .. } | Is::Quiet { open, .. } => !open,
+            Is::Fold { open, .. } | Is::Head { open, .. } | Is::Rest { open, .. } | Is::Quiet { open, .. } => !open,
             _ => false,
         };
         let id = w.app.desk.talk(t).find(shut).expect("something to open").id;

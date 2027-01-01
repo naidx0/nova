@@ -815,7 +815,6 @@ fn no_row_stands_twice_in_any_talk() {
     assert!(bad.is_empty(), "{} of {talks} talks, the shortest: {}", bad.len(), bad[0].1);
     // Else it would no more go where it is to look.
     assert!(lived * 5 > talks, "only {lived} of {talks} talks had a step of a turn that goes on");
-    let kinds = ["Change", "Chapter", "Files", "Fold", "Live", "Pictures", "Quiet", "Rest", "Said", "Saw", "Service"];
-    let kinds = kinds.into_iter().chain(["Thinks", "Words", "Work"]);
+    let kinds = ["Files", "Fold", "Live", "Pictures", "Quiet", "Rest", "Said", "Saw", "Thinks", "Words", "Work"];
     assert!(stood.iter().eq(kinds), "the phone kept only {stood:?}");
 }

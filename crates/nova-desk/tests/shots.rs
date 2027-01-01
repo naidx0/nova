@@ -34,9 +34,9 @@ fn what_was_read_stands_at_its_line_while_it_works_and_after() {
             .filter_map(|it| if let Is::Live { reads, .. } = it { Some(kept(reads)) } else { None })
             .collect()
     };
-    // The line that counts opens into them (99, #743), and until then the newest has its own.
+    // The line that counts opens into them (99, #743), and until then the last three have their own.
     let own = [vec![three[0].to_owned()], vec![], vec![three[1].into()], vec![three[2].into()]];
-    assert_eq!(small(&w), own[3..]);
+    assert_eq!(small(&w), own[1..]);
     let line = w.app.desk.row_ids(t).next().unwrap().0;
     w.app.desk.unfold(t, line);
     w.rest();
@@ -57,15 +57,9 @@ fn what_was_read_stands_at_its_line_while_it_works_and_after() {
     let fold = w.app.desk.row_ids(t).next().unwrap().0;
     w.app.desk.unfold(t, fold);
     w.rest();
-    let rows = w.rows(t);
-    let kind = rows.iter().position(|it| matches!(it, Is::Quiet { reads, .. } if kept(reads) == three));
-    let kind = kind.unwrap_or_else(|| panic!("closed it has them: {rows:?}"));
-    let id = w.app.desk.row_ids(t).nth(kind).unwrap().0;
-    w.app.desk.unfold(t, id);
-    w.rest();
-    let under = |it: &Is| if let Is::Work(it) = it { Some((it.reads.len(), it.shown)) } else { None };
-    let under: Vec<_> = w.rows(t)[kind + 1..].iter().filter_map(under).take(3).collect();
-    assert_eq!(under, [(1, false), (0, false), (2, false)], "open each line shows its own");
+    // Each step has its own as it had while it went on.
+    let own = [&own[..], &[vec!["b.png 4".to_owned()]]].concat();
+    assert_eq!(small(&w), own, "{:?}", w.rows(t));
 }
 
 /// A tool of a server gives one, and a look at a page is one: whoever goes through the turn comes past all of them.
@@ -102,7 +96,7 @@ fn what_a_tool_gave_stands_at_its_line_too() {
     }
 }
 
-/// In a turn that is over the line of a service has the pictures that came with it, as that of all else has.
+/// In a turn that is over what a service gave stands where it came, as it did while the turn went on.
 #[test]
 fn what_a_service_gave_has_its_small_picture_once_the_turn_is_over() {
     let mut w = World::new(1);
@@ -125,12 +119,12 @@ fn what_a_service_gave_has_its_small_picture_once_the_turn_is_over() {
         w.rest();
     };
     press(&mut w, 0);
-    let service = |w: &World| w.rows(t).iter().position(|it| matches!(it, Is::Service { .. })).unwrap();
-    let at = service(&w);
-    let small = |w: &World| if let Is::Service { reads, .. } = &w.rows(t)[service(w)] { kept(reads) } else { vec![] };
-    assert_eq!(small(&w), [" 2"]);
-    press(&mut w, at);
-    assert!(small(&w).is_empty(), "the line under it has it");
+    let small = |w: &World| -> Vec<String> {
+        let rows = w.rows(t);
+        let of = |it: &Is| if let Is::Live { reads, .. } = it { kept(reads) } else { vec![] };
+        rows.iter().flat_map(of).collect()
+    };
+    assert_eq!(small(&w), [" 2"], "{:?}", w.rows(t));
 }
 
 /// The page that shows one has its address, and Windows writes the path in another way than that.

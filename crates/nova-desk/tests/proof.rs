@@ -329,7 +329,7 @@ fn a_turn_that_changed_no_code_keeps_its_line() {
     t.wrote("README.md", 3, 1, "").wrote("shop.png", 0, 0, "").ran("ls", "", "README.md").ends();
     assert_eq!(t.proof(), None);
     let told = t.w.app.desk.told(t.t, t.row()).unwrap();
-    assert_eq!(told.end.unwrap().says, "Done in 27 s");
+    assert_eq!(told.end.unwrap().says, "Done", "how long stands in the line of its work (#755, number 182)");
     // And one that only answers.
     let mut t = Turn::new();
     t.ends();
@@ -345,7 +345,7 @@ fn files_that_are_no_code_are_work_on_code_when_something_was_tried_with_them() 
     let proof = t.proof().unwrap();
     assert_eq!((proof.added, proof.removed, proof.files), (3, 1, 1));
     let told = t.w.app.desk.told(t.t, t.row()).unwrap();
-    assert_eq!((told.end, told.says_took), (None, false), "as under all work on code");
+    assert_eq!((told.end, told.says_took), (None, true), "as under all work on code");
     // Each of its files counts, for there is no other.
     let mut t = Turn::new();
     t.wrote("page.html", 3, 1, "").ran("npm test", "48 passed", "").wrote("page.html", 1, 1, "").ends();
@@ -606,7 +606,7 @@ fn how_it_ended_and_the_tests_are_said_once() {
     let mut t = Turn::new();
     t.wrote("src/till.ts", 3, 1, "").ran("npm test", "48 passed", "").ends();
     let told = t.w.app.desk.told(t.t, t.row()).unwrap();
-    assert_eq!((told.end, told.says_took, told.took), (None, false, 27_000), "how long stands with what one points at");
+    assert_eq!((told.end, told.says_took, told.took), (None, true, 27_000), "how long stands in the line of its work");
     let mut t = Turn::new();
     t.ended.why = Why::Stopped;
     t.wrote("src/till.ts", 3, 1, "").ran("npm test", "2 failed", "").ends();

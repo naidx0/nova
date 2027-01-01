@@ -121,6 +121,8 @@ fn came(item: &Item) -> String {
         CallState::Running => String::new(),
         CallState::Refused if call.is_in_nova() => words::KEPT.into(),
         CallState::Refused => words::NOT_ALLOWED.into(),
+        // It ran, and nobody stopped it: a clock was over.
+        CallState::CutOff if call.is_by_the_clock() => call.result.clone(),
         CallState::CutOff => words::HALTED.into(),
         CallState::Failed if found_nothing(call) => String::new(),
         _ if crate::story::failed(item) => came_wrong(item),
@@ -225,13 +227,11 @@ pub(crate) fn now(item: &Item, what: For) -> Option<Now> {
     };
     let changes = if let Body::Call(call) = &item.body { words::lines_of(call) } else { None };
     let changes = changes.filter(|it| it.added + it.removed > 0);
-    // Whoever was stopped did not do it.
-    let cut = matches!(&item.body, Body::Call(call) if call.state == CallState::CutOff);
     let code = match &item.body {
         Body::Call(call) if call.tool == Tool::Run && says == nova_model::shown_command(&call.target) => says.clone(),
         _ => String::new(),
     };
-    let came = if cut { words::HALTED.into() } else { came(item) };
+    let came = came(item);
     let (wrong, last) = (String::new(), vec![]);
     let (broken, open) = (false, None);
     Some(Now {
@@ -271,8 +271,11 @@ pub(crate) fn step(item: &Item, kept: &Kept, broken: bool, open: bool) -> Option
         (it.wrong, it.came) = (why.map_or_else(|| came_wrong(item), Into::into), String::new());
     }
     // What a command says stands under it while it runs, and why it failed for as long as its line stands there.
-    if it.runs || !it.wrong.is_empty() {
+    // Who opened it has all of that.
+    if !open && (it.runs || !it.wrong.is_empty()) {
         it.last = lines(item);
+        // What stands at the right already is not said under it again.
+        it.last.retain(|line| line.trim() != it.wrong);
         it.inked = inked(item, &it.last);
     }
     it.broken = broken;
@@ -522,32 +525,23 @@ mod tests {
         }
     }
 
-    /// One place is open, under the newest step that has something to show. The one before it closes in the moment in which that
-    /// opens, and what comes and goes at once takes it from nobody.
+    /// Why it failed begins with the first line that is not well, and a command that runs says its newest one.
     #[test]
-    fn the_open_place_goes_on_to_the_next_step_that_has_something_to_show() {
-        let all: Vec<_> = [(1_000, "one"), (2_000, ""), (3_000, "three"), (3_100, "four"), (3_200, "five")]
-            .iter()
-            .map(|(at, out)| {
-                let mut it = ran("npm test");
-                it.at = *at;
-                if let Body::Call(call) = &mut it.body {
-                    call.out = (*out).into();
-                }
-                it
-            })
-            .collect();
-        let of = |n: usize| {
-            let items: Vec<_> = all[..n].iter().collect();
-            let at = |id| all.iter().position(|it| it.id == id).unwrap();
-            places(&items).into_iter().map(|it| (at(it.0), it.1)).collect::<Vec<_>>()
+    fn what_stands_under_a_step_is_its_newest_line_or_why_it_failed() {
+        let of = |tool, state, out: &str| {
+            let mut it = ran("npm test");
+            if let Body::Call(call) = &mut it.body {
+                (call.tool, call.state, call.out) = (tool, state, out.into());
+            }
+            step(&it, &Kept::default(), false, false).unwrap().last
         };
-        assert_eq!(of(0), []);
-        assert_eq!(of(1), [(0, OpenPlace::Yes)]);
-        assert_eq!(of(2), [(0, OpenPlace::Yes)], "it has nothing to show");
-        assert_eq!(of(3), [(2, OpenPlace::Yes), (0, OpenPlace::Until(3_300))]);
-        assert_eq!(of(4), [(3, OpenPlace::Yes), (0, OpenPlace::Until(3_400))], "the third was over at once");
-        assert_eq!(of(5), [(4, OpenPlace::Yes), (0, OpenPlace::Until(3_500))]);
+        let out = "ok 1 - adds\nok 2 - takes\nnot ok 3 - ends\n  expected 10.00, got 9.99\n\n";
+        assert_eq!(of(Tool::Run, CallState::Running, out), ["  expected 10.00, got 9.99"]);
+        assert_eq!(of(Tool::Run, CallState::Failed, out), ["not ok 3 - ends", "  expected 10.00, got 9.99"]);
+        assert_eq!(of(Tool::Run, CallState::Failed, "ok 1\nok 2"), ["ok 1", "ok 2"], "better than nothing");
+        assert_eq!(of(Tool::Run, CallState::Failed, "1\n2\n3\n4\n5\n6"), ["2", "3", "4", "5", "6"]);
+        assert!(of(Tool::Run, CallState::Done, out).is_empty(), "what came of it stands at the right");
+        assert!(of(Tool::Read, CallState::Running, out).is_empty(), "what was read is for the agent");
     }
 
     #[test]

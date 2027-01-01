@@ -3194,38 +3194,23 @@ impl Chat {
         (is(&last) || words()).then_some(over)
     }
 
-    /// Which of the steps of the part that goes on stand in sight: the last three, and each for a second at least. `steps`: the place
-    /// of each, and whether it still runs. What is out of sight once does not come back, so nothing comes between two of them.
+    /// Which of the steps of the part that goes on stand in sight: the last three, and what still runs over them. `steps`: the place of
+    /// each, and whether it runs. Each stands for a second at least. So when many come at once those before them wait for that, the next
+    /// ones come by their order, and what nobody could have read is only in the line that counts.
     fn stays_in_sight(&self, last: &mut Vec<(u64, Ms)>, steps: &[(u64, bool)]) {
         let now = self.clock;
         last.retain(|it| steps.iter().any(|step| step.0 == it.0));
         // Who opens a talk in the middle of a turn finds them there.
         let since = if last.is_empty() && steps.len() > LAST { 0 } else { now };
-        let newest = last.iter().map(|it| it.0).max();
-        let new: Vec<u64> = steps.iter().map(|it| it.0).filter(|n| newest.is_none_or(|it| *n > it)).collect();
-        let runs = |n: u64| steps.iter().any(|it| *it == (n, true));
-        let old = |it: &(u64, Ms)| now - it.1 >= STANDS;
-        let free = LAST.saturating_sub(last.len()) + last.iter().filter(|it| old(it) && !runs(it.0)).count();
-        // Where all three go on the next one has a place of its own.
-        let free = if last.iter().all(old) { free.clamp(1, LAST) } else { free.min(LAST) };
-        let show = &new[new.len() - new.len().min(free)..];
-        let mut over = (last.len() + show.len()).saturating_sub(LAST);
-        last.retain(|it| {
-            let goes = over > 0 && old(it) && !runs(it.0);
-            over -= usize::from(goes);
-            !goes
-        });
-        last.extend(show.iter().map(|n| (*n, since)));
-        // What runs for longer than that is in sight, however many go on beside each other.
-        let began = |n: u64| self.at(n).map_or(now, |i| i.at.min(now));
-        let hidden: Vec<u64> =
-            steps.iter().filter(|it| it.1).map(|it| it.0).filter(|n| last.iter().all(|it| it.0 != *n)).collect();
-        let (long, short): (Vec<u64>, Vec<u64>) = hidden.into_iter().partition(|n| now - began(*n) >= STANDS);
-        last.extend(long.into_iter().map(|n| (n, now)));
-        let newest = last.iter().map(|it| it.0).max();
-        let waits = steps.last().filter(|it| newest.is_none_or(|n| it.0 > n));
-        let frees = waits.and_then(|_| last.iter().filter(|it| !old(it)).map(|it| it.1).min());
-        self.folds_at.set(short.into_iter().map(began).chain(frees).min().map(|at| at + STANDS));
+        let over = steps.len().saturating_sub(LAST);
+        let runs = steps[..over].iter().filter(|it| it.1);
+        let wanted: Vec<u64> = runs.chain(&steps[over..]).map(|it| it.0).collect();
+        last.retain(|it| wanted.contains(&it.0) || now - it.1 < STANDS);
+        let new = wanted.iter().filter(|n| last.iter().all(|it| it.0 != **n)).copied().collect::<Vec<_>>();
+        let free = wanted.len().saturating_sub(last.len());
+        last.extend(new.into_iter().take(free).map(|n| (n, since)));
+        let waits = last.iter().filter(|it| !wanted.contains(&it.0)).map(|it| it.1 + STANDS);
+        self.folds_at.set(waits.min());
     }
 
     /// Of what is done in a chapter of a turn that stands the last few lines stay, and all before them is one line over them. Of one
@@ -3369,10 +3354,14 @@ impl Chat {
             let says = one.map_or_else(|| words::activity(done.into_iter(), false), |it| it.words().to_owned());
             let (wrong, figure) = (!failed.is_empty(), if open { String::new() } else { failed });
             let line = Made::Quiet { says, wrong, figure, reads: vec![], open };
-            let at = gone[0].0;
             if alone {
-                self.lines_of_one.borrow_mut().insert(id, slots[at].id);
+                self.lines_of_one.borrow_mut().insert(id, slots[gone[0].0].id);
             }
+            // When many come at once those before them stand until one could read them. The line has its place over these already.
+            let waits = |it: &&(usize, std::ops::Range<u64>)| {
+                sight.last.iter().any(|last| last.0 == it.1.start) && !self.is_read(it.1.start, it.1.end, false)
+            };
+            let at = lines.iter().take_while(|it| it.0 < gone[0].0).find(waits).map_or(gone[0].0, |it| it.0);
             let slot = Slot { id, version: version(id, &line), inside: 2, ..slots[at] };
             made.push((id, line));
             if open {
@@ -3383,6 +3372,10 @@ impl Chat {
                 for (at, _) in gone.iter().rev() {
                     let under = slots[at + 1..].iter().take_while(|it| it.inside > 2).count();
                     slots.drain(*at..=at + under);
+                }
+                if at < gone[0].0 {
+                    let same = slots[at..].iter_mut().take_while(|it| it.n == slot.n && it.inside > 0);
+                    same.for_each(|it| it.order += 1);
                 }
             }
             slots.insert(at, slot);
@@ -4190,6 +4183,9 @@ mod tests {
             let mut chat = Chat::new(ThingId(id(0)), false);
             chat.begin((first..end).map(|n| any(n, 1)).collect());
             for rev in 2..16 {
+                // What came at once stands for a second, and who comes later has missed that.
+                let late = rev as Ms * 2 * STANDS;
+                chat.time(late);
                 match rev % 7 {
                     3 => {
                         let runs = |i: &&Item| is_live(i) || is_blank(i);
@@ -4216,7 +4212,10 @@ mod tests {
                     (chat.unfolded.clone(), chat.shut.clone(), chat.beside.clone());
                 fresh.read_turns.clone_from(&chat.read_turns);
                 fresh.shut_at.clone_from(&chat.shut_at);
+                fresh.time(late);
                 fresh.begin(chat.items.iter().cloned().collect());
+                chat.time(late + STANDS);
+                fresh.time(late + STANDS);
                 let shows = |it: &Chat| {
                     it.slots.iter().map(|s| (s.id, s.inside, it.made.get(&s.id).cloned())).collect::<Vec<_>>()
                 };
