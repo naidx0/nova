@@ -1512,7 +1512,9 @@ impl Desk {
             (Some(host.id), host.name, host.laptop, host.made, host.system, Some(nova));
         it.version = host.version;
         (it.reach, it.trouble, it.seen) = (Reach::Here, String::new(), self.now);
-        (it.start, it.there) = (Some(start), false);
+        // After an update it knows other agents, and says more of them than the one before.
+        let other = it.start.replace(start) != Some(start);
+        it.there = false;
         it.told.clear();
         it.no_tidy = false;
         self.tells_apart();
@@ -1549,7 +1551,7 @@ impl Desk {
         // The link asked for the open threads again by itself, before this.
         let mine = |c: &&mut Chat| self.rows.get(&c.thing.0).is_none_or(|r| r.h == h);
         self.chats.iter_mut().filter(mine).filter(|c| c.open && c.asked == 0).for_each(|c| c.asked = fence);
-        if !watching {
+        if !watching || other {
             (self.hosts[h].waits, self.hosts[h].late, self.hosts[h].silent) = (self.now, false, (0, 0));
             if !self.asked.values().any(|(at, asked)| *at == h && matches!(asked, Asked::Agents)) {
                 self.ask(h, Asked::Agents, Get::Agents);
