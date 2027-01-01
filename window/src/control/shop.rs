@@ -172,7 +172,7 @@ pub fn mark(doc: &mut Document, at: NodeId, it: &Mark) -> NodeId {
     match *it {
         Mark::Is(of, icon) => sign_of(doc, at, of, icon),
         Mark::Waits => signs::waits(doc, at),
-        Mark::Away(made) => signs::asleep(doc, at, made),
+        Mark::Away(made, silent) => signs::asleep(doc, at, made, silent),
     }
 }
 

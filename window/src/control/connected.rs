@@ -615,7 +615,7 @@ pub enum Mark {
     Waits,
     Is(Option<Of>, Icon),
     /// A computer that is away.
-    Away(nova_model::computer::Kind),
+    Away(nova_model::computer::Kind, bool),
 }
 
 pub(super) fn line(nova: &Nova, page: &Page, row: Row) -> Line {
@@ -724,7 +724,8 @@ pub(super) fn line(nova: &Nova, page: &Page, row: Row) -> Line {
         mark: match row {
             _ if waits => Mark::Waits,
             Row::Computer(at) if d.absent(at).is_some() => {
-                Mark::Away(d.absent(at).map(|it| it.made).unwrap_or_default())
+                let it = d.absent(at);
+                Mark::Away(it.as_ref().map(|it| it.made).unwrap_or_default(), it.is_some_and(|it| it.silent))
             }
             _ => picture(d, row, known),
         },
@@ -1072,7 +1073,7 @@ mod tests {
         desk.hear(HERE, nova_model::Down::Devices(vec![device(1, "iPhone"), device(2, "window")]));
         let sign = |at: u8| match picture(&desk, Row::Phone([at; 32]), None) {
             Mark::Is(_, sign) => Some(sign),
-            Mark::Waits | Mark::Away(_) => None,
+            Mark::Waits | Mark::Away(..) => None,
         };
         assert_eq!((sign(1), sign(2)), (Some(Icon::Phone), Some(marks::computer(Default::default()))));
     }

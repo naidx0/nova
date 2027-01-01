@@ -2,7 +2,7 @@
 //! another one goes on with it. The first one leads to the next one. While it works there is no such line. The same line says of
 //! every session that its computer is away.
 
-use nova_desk::relay::{ELSEWHERE, Next, START_ELSEWHERE};
+use nova_desk::relay::{ELSEWHERE, Gone, Next, START_ELSEWHERE};
 use nova_model::{HostId, Place, ThingId, computer::Kind};
 use stencil_ui::{Document, NodeId, ui};
 
@@ -24,7 +24,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
         <div class="lacks-place">
             if let Some(it) = line {
                 <div ref={&mut says} id={line_of(thing)} class="lacks talk-relay" role="status">
-                    {move |doc: &mut Document, at| sign(doc, at, it.made.unwrap_or(Kind::Desktop), it.asleep)}
+                    {move |doc: &mut Document, at| sign(doc, at, it.made.unwrap_or(Kind::Desktop), it.gone)}
                     <b>{it.head}</b>
                     <span class="fades lacks-says">{it.says}</span>
                     if let (Next::Elsewhere, Some(way)) = (it.next, &way) {
@@ -49,8 +49,11 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, thing: ThingId) -> Node
     node
 }
 
-fn sign(doc: &mut Document, at: NodeId, made: Kind, asleep: bool) -> NodeId {
-    if asleep { signs::asleep(doc, at, made) } else { ui!(retain doc, at => <i:{marks::computer(made)}/>) }
+fn sign(doc: &mut Document, at: NodeId, made: Kind, gone: Option<Gone>) -> NodeId {
+    match gone {
+        Some(gone) => signs::asleep(doc, at, made, gone == Gone::Silent),
+        None => ui!(retain doc, at => <i:{marks::computer(made)}/>),
+    }
 }
 
 /// What the press says, and the computer when there is only one.

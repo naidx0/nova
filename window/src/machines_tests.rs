@@ -196,6 +196,9 @@ fn a_session_has_the_sign_of_the_computer_that_it_is_on() {
 #[test]
 fn beside_words_the_sign_of_a_computer_has_the_size_that_it_is_drawn_for() {
     let mut s = each();
+    // With three lines each row says its computer.
+    s.window.nova.act(|d| d.show_lines(nova_desk::Lines::Three));
+    s.run(300.0);
     let mut wrong = vec![];
     let mut look = |s: &mut Screen, what: &str| {
         let all = s.all(what);

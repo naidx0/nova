@@ -332,7 +332,9 @@ fn away(nova: &Nova) -> Vec<String> {
     all.map(|c| match c.road {
         Some(HERE) => c.words,
         // Only on this computer there is an engine to speak of.
-        _ if c.words == nova_model::AWAY => format!("{} is away. {}", c.name, words::GOES_LATER),
+        _ if [nova_model::AWAY, words::SILENT].contains(&&*c.words) => {
+            format!("{} {}. {}", c.name, c.is_gone(), words::GOES_LATER)
+        }
         _ if c.strange => format!("The Nova on {} does not fit this one", c.name),
         _ => format!("{}: {}", c.name, c.words),
     })

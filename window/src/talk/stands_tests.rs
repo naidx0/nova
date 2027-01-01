@@ -1,0 +1,277 @@
+//! What one reads stands still while an agent works, whatever comes, opens, folds or is left in the meantime (99, 130, #743).
+
+use nova_desk::View;
+use nova_model::{Body, Call, Ended, ItemId, RunId, Why};
+use stencil_ui::{NodeId, PointerButton};
+
+use super::rows::line_of;
+use super::stream_tests::{Told, ran, read, runs, words};
+use super::tests::thing;
+
+/// The largest jump in points against each of the four rules, and where that was.
+#[derive(Default)]
+struct Worst([(f32, String); 4]);
+
+const RULES: [&str; 4] = [
+    "who reads the end has it over the box",
+    "who reads further up keeps the row they read",
+    "who presses a line keeps it under the pointer",
+    "who comes back finds it so in the first picture",
+];
+
+impl Worst {
+    fn saw(&mut self, rule: usize, by: f32, when: &str) {
+        if by > self.0[rule].0 {
+            self.0[rule] = (by, when.to_owned());
+        }
+    }
+}
+
+fn hears(t: &mut Told, body: Body) {
+    t.n += 1;
+    let n = t.n;
+    t.hears(ItemId::new(), n, body, 0);
+}
+
+fn follows(t: &Told) -> bool {
+    let scroll = t.s.one(".talk-scroll");
+    t.s.window.ui.max_scroll(scroll).y - t.s.window.ui.node(scroll).scroll.y < 2.0
+}
+
+/// The first row that is whole in sight, and how high it stands.
+fn reads(t: &mut Told) -> Option<(NodeId, f32)> {
+    let ([_, top, ..], dock) = (t.s.rect(t.s.one(".talk-scroll")), t.s.rect(t.s.one(".dock"))[1]);
+    let rows: Vec<_> = t.s.all(".talk-row").into_iter().map(|it| (it, t.s.rect(it))).collect();
+    let whole = rows.into_iter().filter(|(_, it)| it[3] > 4.0 && it[1] >= top && it[1] + it[3] <= dock);
+    whole.min_by(|a, b| a.1[1].total_cmp(&b.1[1])).map(|(node, it)| (node, it[1]))
+}
+
+/// How far the end of the last row is under the upper edge of the box.
+fn hides(t: &mut Told) -> f32 {
+    let rows = t.s.all(".talk-row");
+    let end = rows.into_iter().map(|it| t.s.rect(it)).map(|it| it[1] + it[3]).fold(f32::NEG_INFINITY, f32::max);
+    end - t.s.rect(t.s.one(".dock"))[1]
+}
+
+/// What stands there to be pressed: the lines of the work, whole in sight.
+fn lines(t: &mut Told) -> Vec<NodeId> {
+    let ([_, top, ..], dock) = (t.s.rect(t.s.one(".talk-scroll")), t.s.rect(t.s.one(".dock"))[1]);
+    let all = t.s.all(".talk-scroll :is(.told-quiet, .told-does, .told-head, .took)");
+    // Who reads further up has the round button over the last of it, and a press there goes to the end.
+    let [x, above, wide, tall] = t.s.rect(t.s.one(".to-end"));
+    let over = |[left, y, w, high]: [f32; 4]| {
+        let (at, mid) = (left + w / 2.0, y + high / 2.0);
+        (x..=x + wide).contains(&at) && (above..=above + tall).contains(&mid)
+    };
+    all.into_iter()
+        .filter(|it| {
+            let it = t.s.rect(*it);
+            it[1] >= top && it[1] + it[3] <= dock && it[3] > 10.0 && !over(it)
+        })
+        .collect()
+}
+
+/// `DBG="storm 3, step 29, did 3"` says where each row is in the pictures of that step.
+fn dump(t: &mut Told, when: &str, what: &str) {
+    if !std::env::var("DBG").is_ok_and(|it| it == when) {
+        return;
+    }
+    let all = t.s.all(".talk-row");
+    let row = |it| {
+        let ([_, y, _, high], says) = (t.s.rect(it), t.s.window.ui.text_content(it));
+        format!("{y:.0}+{high:.0} {}", says.chars().take(30).collect::<String>())
+    };
+    let rows: Vec<_> = all.into_iter().map(row).collect();
+    eprintln!("DBG {what}: {}", rows.join(" | "));
+}
+
+/// Presses it and follows it for 40 pictures. Its largest way, and how much of what it opened may be out of sight.
+fn presses(t: &mut Told, line: NodeId, worst: &mut Worst, when: &str) {
+    let [_, was, _, high] = t.s.rect(line);
+    let room = t.s.rect(t.s.one(".dock"))[1] - was - high;
+    let row = t.s.window.ui.closest(line, ".talk-row").and_then(|it| line_of(&t.s.window.ui, it));
+    let says = t.s.window.ui.text_content(line);
+    let mut ways = vec![];
+    dump(t, when, "before");
+    t.s.press_with(line, PointerButton::Primary);
+    for picture in 0..40 {
+        dump(t, when, &picture.to_string());
+        // Its row can be drawn anew for that, and is the same one all the same.
+        let same =
+            t.s.all(".talk-row")
+                .into_iter()
+                .find(|it| line_of(&t.s.window.ui, *it).map(|it| it.0) == row.map(|it| it.0));
+        let now = if t.s.window.ui.is_attached(line) { Some(line) } else { same };
+        if let Some(now) = now {
+            let way = (t.s.rect(now)[1] - was).abs();
+            ways.push(t.s.rect(now)[1]);
+            // With no line of what it opened in sight it goes up, and no further than for three of them.
+            let may = if room < 24.0 { 72.0 - room + 1.0 } else { 0.0 };
+            worst.saw(
+                2,
+                way - may,
+                &format!("{when}, picture {picture}: \"{says}\" with {room} under it, from {was}: {ways:?}"),
+            );
+        }
+        t.s.frame();
+    }
+}
+
+/// "Who presses a line keeps that line under the pointer; what it opens comes below it, however high" (130, #743). A step in the
+/// middle of the page says more than the page is high.
+#[test]
+fn a_line_keeps_its_place_however_high_what_it_opens_is() {
+    for many in [4, 40, 400] {
+        let mut t = Told::new();
+        t.s.window.ui.set_viewport(860.0, 620.0, 1.0);
+        (0..6).for_each(|n| hears(&mut t, words(&format!("Part {n} is right."))));
+        let out = (0..many).map(|n| format!("line {n}\n")).collect();
+        hears(&mut t, Body::Call(Call { out, ..ran("npm run long", "passed") }));
+        hears(&mut t, words(&"It goes on.\n\n".repeat(5)));
+        t.s.run(1_000.0);
+        let line = *t.s.all(".told-does").last().unwrap();
+        for opens in [true, false] {
+            let mut worst = Worst::default();
+            presses(&mut t, line, &mut worst, &format!("{many} lines, opens: {opens}"));
+            assert!(worst.0[2].0 <= 1.0, "{:?}", worst.0[2]);
+        }
+    }
+}
+
+/// One storm for all four of them: steps, words and thoughts come, turns end, lines are opened and shut, one goes up and down, leaves
+/// and comes back. `NOVA_STORMS=<how many>` for more of them. The largest jump of each is said.
+#[test]
+fn what_one_reads_stands_still_in_every_storm() {
+    let many = std::env::var("NOVA_STORMS").ok().and_then(|it| it.parse().ok()).unwrap_or(4);
+    let mut worst = Worst::default();
+    let from = std::env::var("NOVA_FROM").ok().and_then(|it| it.parse().ok()).unwrap_or(1);
+    (from..from + many).for_each(|seed| storm(seed, &mut worst));
+    // Those that found something once.
+    if many == 4 {
+        [14, 25, 37].into_iter().for_each(|seed| storm(seed, &mut worst));
+    }
+    for (rule, (by, when)) in RULES.iter().zip(&worst.0) {
+        println!("{rule}: {by:.1} points, {when}");
+    }
+    assert!(worst.0.iter().all(|it| it.0 <= 1.0), "{:#?}", worst.0);
+}
+
+fn storm(seed: u64, worst: &mut Worst) {
+    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut any = move |of: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % of
+    };
+    let mut t = Told::new();
+    t.s.window.ui.set_viewport(860.0, 620.0, 1.0);
+    t.s.window.rate.screen = 60.0;
+    for part in 0..12 {
+        hears(&mut t, words(&format!("Part {part} of the days before is right.")));
+    }
+    t.s.run(1_000.0);
+    let (mut run, mut opened) = (None, false);
+    for step in 0..60 {
+        let what = any(12);
+        let when = format!("storm {seed}, step {step}, did {what}");
+        t.s.over_nothing();
+        if std::env::var("DBG").is_ok_and(|it| when.starts_with(&it[..it.find(',').unwrap()])) {
+            let scroll = t.s.one(".talk-scroll");
+            let left = t.s.window.ui.max_scroll(scroll).y - t.s.window.ui.node(scroll).scroll.y;
+            let open = t.s.each(".talk-scroll [aria-expanded=true]").join(" / ");
+            eprintln!("LOG {when}: left {left:.0}, open {open}");
+        }
+        match what {
+            // Something comes. Who is further up keeps their row for it, and who is at the end sees the end.
+            0..=6 => {
+                // Who opened a line reads there, and the talk does not lead them away from it.
+                let (above, stood) = (!follows(&t) || opened, reads(&mut t));
+                if let Some((id, n)) = run.take() {
+                    t.hears(id, n, Body::Call(ran("npm test", "3 passed")), 0);
+                }
+                match what {
+                    0 | 1 => hears(&mut t, Body::Call(read(&format!("src/part-{step}.ts")))),
+                    2 => hears(&mut t, Body::Call(ran(&format!("npm run part-{step}"), "9 passed"))),
+                    3 => {
+                        t.n += 1;
+                        let (id, n) = (ItemId::new(), t.n);
+                        let out = "ok\n".repeat(any(40) as usize);
+                        t.hears(id, n, Body::Call(Call { out, ..runs("npm test") }), 5_000);
+                        run = Some((id, n));
+                    }
+                    4 => {
+                        let text = "The rows come twice. ".repeat(any(30) as usize + 1);
+                        hears(&mut t, Body::Thought { text, took: Some(900) });
+                    }
+                    5 => hears(
+                        &mut t,
+                        words(&format!("Now part {step}.\n\n{}", "It is right. ".repeat(any(60) as usize))),
+                    ),
+                    _ => {
+                        hears(&mut t, words("All of it works."));
+                        hears(&mut t, Body::Ended(Ended { why: Why::Done, took: 90_000, ..Ended::default() }));
+                        t.run = Some(RunId::new());
+                        hears(&mut t, super::film_tests::said("And now the next thing."));
+                    }
+                }
+                dump(&mut t, &when, "before");
+                for picture in 0..40 {
+                    t.s.frame();
+                    if picture < 14 {
+                        dump(&mut t, &when, &picture.to_string());
+                    }
+                    if let Some((node, was)) = stood.filter(|it| above && t.s.window.ui.is_attached(it.0)) {
+                        let by = (t.s.rect(node)[1] - was).abs();
+                        let open = t.s.each(".talk-scroll [aria-expanded=true]").join(" / ");
+                        worst.saw(1, by, &format!("{when}, picture {picture}, open: {open}"));
+                    }
+                }
+                if !above {
+                    // Words unroll at the pace of who reads, and the end is there when they are.
+                    t.s.run(2_500.0);
+                    let by = hides(&mut t);
+                    let open = t.s.each(".talk-scroll [aria-expanded=true]").join(" / ");
+                    worst.saw(0, by, &format!("{when}, open: {open}"));
+                }
+            }
+            7 | 8 => {
+                let all = lines(&mut t);
+                if !all.is_empty() {
+                    let line = all[any(all.len() as u64) as usize];
+                    presses(&mut t, line, worst, &when);
+                    let opens = Some(line)
+                        .filter(|it| t.s.window.ui.is_attached(*it))
+                        .and_then(|it| t.s.window.ui.attr(it, "aria-expanded"));
+                    opened = opens.is_some_and(|it| it.text().as_deref() == Some("true"));
+                }
+            }
+            9 => {
+                t.s.wheel(".talk-scroll", -(any(600) as f32));
+                t.s.run(600.0);
+            }
+            10 => {
+                // Who opened a line at the very end and turns the wheel there moves nothing, and still reads what they opened.
+                let scroll = t.s.one(".talk-scroll");
+                opened &= t.s.window.ui.max_scroll(scroll).y - t.s.window.ui.node(scroll).scroll.y < 1.0;
+                t.s.wheel(".talk-scroll", 100_000.0);
+                t.s.run(600.0);
+            }
+            _ => {
+                let id = thing(&t.s);
+                opened = false;
+                t.s.window.nova.act(|d| d.go(View::Control));
+                t.s.run(300.0);
+                t.s.window.nova.act(|d| d.go(View::Thing(id)));
+                t.s.frame();
+                let first = reads(&mut t);
+                for picture in 0..30 {
+                    t.s.frame();
+                    if let Some((node, was)) = first.filter(|it| t.s.window.ui.is_attached(it.0)) {
+                        worst.saw(3, (t.s.rect(node)[1] - was).abs(), &format!("{when}, picture {picture}"));
+                    }
+                }
+            }
+        }
+    }
+}

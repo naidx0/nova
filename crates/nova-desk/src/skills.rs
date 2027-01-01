@@ -48,8 +48,13 @@ pub(crate) struct Preview {
 pub(crate) type List = Option<Result<Vec<Skill>, String>>;
 
 const AWAY: &str = "That computer is away";
+const SILENT: &str = "That computer is not answering";
 
 impl Desk {
+    fn no_skills(&self, h: usize) -> Option<&'static str> {
+        self.away(h).then(|| if self.hosts[h].trouble == crate::words::SILENT { SILENT } else { AWAY })
+    }
+
     /// The computer of this project, while it can be asked about its skills.
     fn with_skills(&self, project: WorkspaceId) -> Option<usize> {
         let (_, h) = self.space(project)?;
@@ -84,8 +89,8 @@ impl Desk {
 
     pub fn skill_links(&self, project: WorkspaceId, link: &str) -> Option<Result<&[SkillLink], &str>> {
         let (_, h) = self.space(project)?;
-        if self.away(h) {
-            return Some(Err(AWAY));
+        if let Some(says) = self.no_skills(h) {
+            return Some(Err(says));
         }
         let preview = self.skill_links.get(&project).filter(|a| a.link == link.trim())?;
         Some(preview.choices.as_deref().map_err(String::as_str))
@@ -329,8 +334,8 @@ impl Desk {
 
     pub fn skills(&self, project: WorkspaceId) -> Option<Result<&[Skill], &str>> {
         let (_, h) = self.space(project)?;
-        if self.away(h) {
-            return Some(Err(AWAY));
+        if let Some(says) = self.no_skills(h) {
+            return Some(Err(says));
         }
         self.skills.get(&project)?.as_ref().map(|r| r.as_deref().map_err(String::as_str))
     }

@@ -1,6 +1,6 @@
 import {test} from "node:test"
 import assert from "node:assert/strict"
-import {gone, lasts, says} from "../web/ago.mjs"
+import {gone, lasts, lies, says} from "../web/ago.mjs"
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR
 
@@ -29,4 +29,9 @@ test("a computer that is away is one whole sentence for who hears it", () => {
     assert.equal(gone("Studio", 0, "What you send waits here"), "Studio is away. What you send waits here")
     assert.equal(gone("Studio", 5 * MIN + 20_000, "What you send waits here"), "Studio is away, last seen 5 min ago. What you send waits here")
     assert.equal(gone("Studio", 3 * HOUR, ""), "Studio is away, last seen 3 h ago")
+})
+
+test("where a picture lies is said without calling a computer away that only does not answer", () => {
+    assert.equal(lies({nick:"Studio", silent:false}), "On Studio, which is away")
+    assert.equal(lies({nick:"Studio", silent:true}), "On Studio, which is not answering")
 })

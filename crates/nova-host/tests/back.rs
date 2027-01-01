@@ -1147,9 +1147,10 @@ async fn what_waited_when_the_engine_ended_goes_by_itself() {
     w.until("it works", |w| w.words(thing) == ["Begun"]).await;
     let all = [w.say(thing, "say I am back").await, w.say(thing, "say and this").await];
     host.kill_and_start();
-    w.ended(thing, 3).await;
-    assert_eq!(w.ends(thing), [Why::CutOff, Why::Done, Why::Done]);
-    assert_eq!(w.words(thing), ["Begun", "I am back", "and this"]);
+    // First what was cut off goes on, as that was written before them.
+    w.ended(thing, 4).await;
+    assert_eq!(w.ends(thing), [Why::CutOff, Why::Done, Why::Done, Why::Done]);
+    assert_eq!(w.words(thing), ["Begun", "I went on", "I am back", "and this"]);
     assert_eq!(all.map(|it| w.sent(it)), [Some(Sent::Taken); 2]);
     assert_eq!((arrived(folder.path()), times_told(folder.path(), "say and this")), (1, 1));
     w.until("nobody has to help", |w| w.decisions.iter().all(|it| it.state != Decided::Open)).await;

@@ -647,7 +647,9 @@ async fn one_that_was_started_past_the_line_begins_after_a_kill_too() {
         let mut p = programs.next().await;
         there.push((does(&mut p).await.0, p));
     }
-    w.until("it is at work", |w| !w.thing(now).waits && w.thing(now).did.is_some()).await;
+    // Also its order is confirmed: one of which nobody knows whether it arrived is never told a second time.
+    let has_it = |w: &Window| w.all(now).any(|it| matches!(&it.body, Body::Said(it) if it.sent == Sent::Taken));
+    w.until("it is at work", |w| !w.thing(now).waits && w.thing(now).did.is_some() && has_it(w)).await;
     // Those that were at work go on before them.
     w.until("the others stand where they stood", |w| lines(w, &all) == FOR_MEMORY[..2]).await;
     drop((host, there));
@@ -3249,14 +3251,21 @@ async fn gate_after_a_restart_in_the_wait() {
     let mut w = Window::open(folder.path());
     w.look_at(one).await;
     w.look_at(top).await;
+    // The helper goes on with what became of its command, and only what it says then goes to the one who asked.
+    let mut n = programs.next().await;
+    let Tell::Say { key, text, .. } = n.hear().await else { panic!("not a message") };
+    assert!(text.contains("Nova ended, and what you waited for") && text.contains("npm test"), "{text}");
+    assert!(w.thing(one).commands.is_empty(), "{:?}", w.thing(one).commands);
+    assert!(programs.none(), "the one who asked is not woken before that");
+    n.tell(Event::Began(Some(key.clone()))).await;
+    n.words("again", "I ran the tests again, all pass").await;
+    n.end(key, Why::Done).await;
     let mut n = programs.next().await;
     let Tell::Say { text, .. } = n.hear().await else { panic!("not a message") };
-    assert!(text.contains("\"Builder\" is done. Exit status unknown."), "{text}");
+    assert!(text.contains("I ran the tests again, all pass"), "{text}");
     w.until("it waits for nothing", |w| w.thing(one).fares(0) == Fares::Done).await;
-    assert!(w.thing(one).commands.is_empty(), "{:?}", w.thing(one).commands);
-    assert!(w.notes(one).iter().any(|it| it.contains("Exit status unknown")), "{:?}", w.notes(one));
-    w.wait(3000).await;
-    assert!(programs.none(), "only the one who asked is woken");
+    w.wait(1000).await;
+    assert!(programs.none(), "nobody else is woken");
 }
 
 /// Two commands ran, one of them for ever. What came of the other is told all the same, up to the first who asked.

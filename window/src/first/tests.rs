@@ -1473,7 +1473,7 @@ fn pictures_of_one_thing_at_a_time() {
     s.key(stencil_ui::Key::Escape, Default::default());
     s.run(400.0);
     shows(&mut s, "left");
-    presses_the_idea_on_its_card(&mut s);
+    takes_an_idea(&mut s);
     s.press("#could-codex");
     s.run(500.0);
     shows(&mut s, "idea-waits");
@@ -1779,13 +1779,9 @@ fn waits_for_the_question(mut s: Screen) -> Screen {
 
 const TIMER: &str = "Make a page with a tea timer";
 
-/// From the card of the first piece of work, where the ideas stand also without an agent.
-fn presses_the_idea_on_its_card(s: &mut Screen) {
-    s.press("#settings");
-    s.run(400.0);
-    s.press("#card-work .act");
-    s.run(400.0);
-    s.press(".card-wide #idea-1");
+/// It was pressed while somebody was on the way who then did not come.
+fn takes_an_idea(s: &mut Screen) {
+    crate::fresh::ideas::takes(&mut s.window.nova, TIMER);
     s.run(400.0);
 }
 
@@ -1797,7 +1793,7 @@ fn begins_with(s: &Screen) -> Option<&str> {
 #[test]
 fn an_idea_waits_for_somebody_who_can_do_it() {
     let mut s = nobody();
-    presses_the_idea_on_its_card(&mut s);
+    takes_an_idea(&mut s);
     assert_eq!(minute(&s)[0], PLANS[0], "{}", s.text());
     assert!(!s.log().contains(TIMER));
     assert_eq!(begins_with(&s), None, "who cannot answer is nobody's usual one");
@@ -1815,7 +1811,7 @@ fn an_idea_waits_for_somebody_who_can_do_it() {
 #[test]
 fn an_idea_goes_from_the_tab_in_which_it_was_pressed() {
     let mut s = nobody();
-    presses_the_idea_on_its_card(&mut s);
+    takes_an_idea(&mut s);
     let first = s.window.nova.desk.tab().unwrap().id;
     s.press("#new-tab");
     s.run(400.0);

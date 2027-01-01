@@ -726,7 +726,8 @@ impl Screen {
     pub fn sheet(&mut self, name: &str) {
         self.general();
         // In a narrow window the row of them goes on sideways.
-        let list = self.one(&format!("#list-{name}"));
+        let list = if name == "connected" { "#to-connections".into() } else { format!("#list-{name}") };
+        let list = self.one(&list);
         self.window.ui.scroll_into_view(list, stencil_ui::ScrollBlock::Nearest);
         self.run(100.0);
         self.press_with(list, PointerButton::Primary);
@@ -1705,7 +1706,7 @@ fn what_one_presses_is_one_of_the_family() {
     // A whole line or a card with more than words in it, a part of one, a word in a text, and the tabs with what stands at them.
     const OWN: &str = " told-chapter told-does told-file told-head told-line told-quiet told-service account-one ask-away ask-day ask-line ask-one call-in canvas-asks canvas-color card-plan card-whole centre-run centre-switch ch-does-it ch-place ch-pull-name ch-said ch-sheet ch-step ch-title changed chart-dot comb-one cross entry file file-heading folder-one foot-number from \
         given-picture goes helper helpers-line hit kept-go key-leads kind knows-lead knows-panel knows-says lend-tile look-face made-go mate-on may may-goes may-one minute-plan model-one model-star models-ends models-opens moment-head more-tabs need-mark need-opens need-part need-words new nova-link nova-tile on-air opened-go over-fold page-address panel-opens \
-        part-colour part-day part-hour part-only part-open part-pick piece-one pl-goes place plug-one proof-file proof-one read-tiny over-sign room-card seen-more seen-old seen-shot seen-tile send share shop-line shop-one shop-what shuts site skill-opens step-now tab-sound talk-runs inlay-use took tool-name trace-row waits-says what work-line yes-along ";
+        part-colour part-day part-end part-hour part-only part-open part-pick piece-one pl-goes place plug-one proof-file proof-one read-tiny over-sign room-card seen-more seen-old seen-shot seen-tile send share shop-line shop-one shop-what shuts site skill-opens step-now stuck tab-sound talk-runs inlay-use took tool-name trace-row waits-says what work-line yes-along ";
     let strange = |class: &str| {
         !class.split(' ').any(|it| ["act", "icon", "row", "head", "types"].contains(&it))
             && !OWN.contains(&format!(" {} ", class.split(' ').next().unwrap()))
@@ -1894,9 +1895,10 @@ fn twenty_signs(s: &mut Screen) {
     doc.append(body, all);
     (0..10).for_each(|place| _ = signs::works(doc, all, place));
     (0..4).for_each(|_| _ = signs::ring(doc, all, false));
-    for does in [nova_desk::Shape::Run, nova_desk::Shape::Think, nova_desk::Shape::Write] {
+    for does in [nova_desk::Shape::Run, nova_desk::Shape::Write] {
         signs::now(doc, all, does);
     }
+    signs::line(doc, all);
     signs::writes(doc, all);
     (0..2).for_each(|_| _ = signs::face(doc, all, Mood::Works, ("", Form::Soft), 24));
 }
@@ -3324,7 +3326,8 @@ fn what_is_pinned_stands_on_top_and_stays_there() {
     let pin = s.all(".session .pin")[0];
     s.press_with(pin, PointerButton::Primary);
     s.until("the pin is out", |s| s.all(".pins").is_empty());
-    assert!(names(&s)[0].contains("first"), "nothing moves under the pointer");
+    // Where it was begun, at once: what the person does themselves waits for no pointer (decided 88).
+    assert!(names(&s)[0].contains("second"), "{:?}", names(&s));
     // The keyboard is on the pin now. What can be done goes with the pointer all the same.
     let shows = |s: &Screen, what: &str| {
         let node = s.one(&format!(".session:has(:focus) {what}"));
@@ -3334,8 +3337,6 @@ fn what_is_pinned_stands_on_top_and_stays_there() {
     s.does(InputEvent::PointerMove { x, y, pointer: Pointer::default(), mods: Modifiers::default() });
     s.run(300.0);
     assert_eq!((shows(&s, ".can"), shows(&s, ".end")), (0.0, 1.0), "one lies over the other");
-    s.press(".pane.on textarea");
-    s.until("it is one of all again", |s| names(s)[0].contains("second"));
 }
 
 #[test]
@@ -3399,9 +3400,8 @@ fn a_session_says_as_much_as_one_wants() {
         (high, count(".works-in"))
     };
     let both = |s: &mut Screen| (looks(s, "Say In a project"), looks(s, "Say Done with it"));
-    // One without a project once said what it does in that place, and nobody saw where any of them works. The heights leave
-    // air between the lines.
-    assert_eq!(both(&mut s), ((56.0, 1), (56.0, 1)), "where each works, also without a project");
+    // Two lines are chosen, and one that rests has nothing to say in the second (decided 88).
+    assert_eq!(both(&mut s), ((36.0, 0), (36.0, 0)));
     assert!(!s.says(".left").contains("No project"), "{}", s.says(".left"));
     // How much a line says is chosen in Settings, and no more in the menu of the list as well.
     for (choose, placed, nowhere) in [("1", (36.0, 0), (36.0, 0)), ("3", (76.0, 2), (76.0, 2))] {
@@ -3608,10 +3608,11 @@ fn who_asks_has_the_question_in_the_place_of_its_picture_and_the_inbox_says_how_
     s.say("ask rm -r old");
     s.until("a question", |s| !s.all(".question").is_empty());
     s.until("the list says it", |s| !s.all(".session.asks .stands .ico").is_empty());
-    assert_eq!(s.says("#default"), "Default1", "its line says it, and the head only how many there are");
+    // The head says it, folded or open: in a long list its line can be out of sight (decided 88).
+    assert_eq!(s.says(".first-head"), "Default1 needs you");
     s.press("#default");
     s.run(400.0);
-    assert_eq!(s.says("#default"), "Default1 needs you", "folded nothing else would");
+    assert_eq!(s.says(".first-head"), "Default1 needs you", "folded nothing else would");
     s.press("#default");
     s.run(400.0);
     let rect = |s: &mut Screen, what: &str| {
@@ -3670,9 +3671,7 @@ fn there_is_one_line_in_the_window_and_no_other() {
                     }
                     _ => false,
                 };
-                let ribbon = head.trim().split(' ').any(|it| it == ".ribbon")
-                    && one.1 == "inset 0 0 0 1px rgb(255 255 255 / 8%)";
-                if line && !ribbon && !may.iter().any(|it| one.1.contains(it)) {
+                if line && !may.iter().any(|it| one.1.contains(it)) {
                     bad.push(format!("{area}: {} {{ {}: {} }}", head.trim(), one.0, one.1));
                 }
             }

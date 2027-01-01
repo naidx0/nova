@@ -13,6 +13,9 @@ const WHOLE: (usize, usize) = (480, 300);
 const LIGHT: usize = 60 << 10;
 /// What is no larger than this goes as it is, whatever kind it is.
 const LITTLE: usize = 32 << 10;
+/// The most that one of an answer weighs, and the largest place that somebody can have for it.
+const HEAVY: usize = 512 << 10;
+const PLACE: [u32; 2] = [2_400, 1_560];
 /// More dots than any camera makes are not opened only for a look.
 const DOTS: usize = 50_000_000;
 
@@ -42,6 +45,37 @@ pub fn whole(bytes: Vec<u8>) -> Option<Vec<u8>> {
     let from = opened(&bytes)?;
     let places = std::iter::successors(Some(WHOLE), |it| Some((it.0 * 3 / 4, it.1 * 3 / 4)).filter(|it| it.1 > 8));
     places.map_while(|place| written(fills(&from, place, false)?)).find(|it| it.len() <= LIGHT)
+}
+
+/// Whether this is how a picture begins. A drawing begins with words, so of that one more is looked at.
+pub fn is_picture(begins: &[u8]) -> bool {
+    match begins {
+        [0x89, b'P', b'N', b'G', ..]
+        | [0xff, 0xd8, ..]
+        | [b'G', b'I', b'F', b'8', ..]
+        | [b'B', b'M', _, _, _, _, 0, ..] => true,
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => true,
+        _ => {
+            let words = String::from_utf8_lossy(begins).to_ascii_lowercase();
+            let words = words.trim_start_matches('\u{feff}').trim_start();
+            let around = ["<?xml", "<!--", "<!doctype svg"].iter().any(|it| words.starts_with(it));
+            words.starts_with("<svg") || around && words.contains("<svg") && !words.contains("<html")
+        }
+    }
+}
+
+/// All of a picture for a place with so many dots. Nothing: it is one of those that only go whole, and too heavy for that.
+pub fn placed(bytes: Vec<u8>, dots: [u32; 2]) -> Option<Vec<u8>> {
+    let [w, h] = [0, 1].map(|n| dots[n].clamp(1, PLACE[n]) as usize);
+    // Enough for a window with a shadow around it, which only a PNG has.
+    let light = (w * h).clamp(LIGHT, HEAVY);
+    let Some(from) = opened(&bytes) else { return Some(bytes).filter(|it| it.len() <= HEAVY) };
+    let (wide, high) = if from.up >= 5 { (from.high, from.wide) } else { (from.wide, from.high) };
+    if bytes.len() <= light && wide <= w && high <= h {
+        return Some(bytes);
+    }
+    let places = std::iter::successors(Some((w, h)), |it| Some((it.0 * 3 / 4, it.1 * 3 / 4)).filter(|it| it.1 > 8));
+    places.map_while(|place| written(fills(&from, place, false)?)).find(|it| it.len() <= light)
 }
 
 fn opened(bytes: &[u8]) -> Option<Dots> {

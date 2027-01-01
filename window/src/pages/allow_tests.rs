@@ -290,6 +290,7 @@ fn no_agent_has_any_part_in_the_page_of_a_sign_in() {
             want,
             given: vec!["127.0.0.1".into()],
             person: true,
+            alone: None,
         };
         super::asked(&mut s.window.nova, ask);
         assert!(seen(&s.window.nova).asked.is_empty());

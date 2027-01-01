@@ -5,7 +5,7 @@
 //! the call that still holds gets it, or it is the thread's next message.
 
 use crate::{
-    Core, Host, acts, batches, can, copies, decisions, door, errands, foreign, goals, health,
+    Core, Host, acts, batches, bring, can, copies, decisions, door, errands, foreign, goals, health,
     history::History,
     library, memory, opened, own, picks, plans, rooms, routines,
     show::show,
@@ -97,6 +97,16 @@ const APPEARS: Duration = Duration::from_secs(5);
 pub const MORE_TIME: Duration = Duration::from_secs(2);
 const SLOW: &str = "It did not answer in time. Read it before you go on.";
 const NO_WINDOW: &str = "No window of Nova is open";
+const NO_WINDOW_YET: &str = "No window of Nova is open, and a page needs one. End your turn now: Nova tells the person, and begins this \
+                             again by itself when there is one.";
+const OLDER: &str = "The window with this page is one of an older Nova, where nobody would leave out a press for you. So nothing \
+                     was done. Read is free. Say at the end that Nova has to be updated there.";
+const NOBODY: &str =
+    "Nobody sits here, so this is not done by itself. Ask the person with the tool ask what you would do.";
+const LEFT: &str = "Nobody sits here, so this address was left out, and Nova tells the person so by itself. Once you read what \
+                    others wrote, you open only sites that the routine names, or that you opened before. Where the person is \
+                    signed in, go there with goto on a page that you have.";
+pub const TURNED_OFF: &str = "The person turned this off for the routine. End your turn now, and say what you have.";
 /// How to work on a page, told once to each run that reads one.
 pub const GUIDE: &str = include_str!("page.md");
 /// How to draw on a canvas, once.
@@ -599,12 +609,14 @@ impl Host {
     /// What it is told by: an agent does not hear of a tool that would only refuse it.
     fn who(&self, w: &Write, thing: ThingId) -> Result<Vec<&'static str>> {
         let (room, alone) = (rooms::table(w, thing)?.is_some(), routines::alone(w, thing)?);
+        let as_you = alone && routines::as_you(w, thing)?;
         let program = door::behind(w, thing)?.is_some();
         let reads = health::rights_of(w, thing)? == Rights::Reads;
         let has = [
             (self.is_nova(thing), nova_mcp::NOVA),
             (room, nova_mcp::ROOM),
-            (alone, nova_mcp::ALONE),
+            (alone && !as_you, nova_mcp::ALONE),
+            (as_you, nova_mcp::AS_YOU),
             (program, nova_mcp::PROGRAM),
             (reads, nova_mcp::READS),
         ];
@@ -825,7 +837,7 @@ impl Host {
         }
         let (tried, proof, since) = (tried(&it.want), it.proof.clone(), now());
         let speaks = matches!(it.want, Want::TellPerson { .. });
-        let (room, alone, reads, started) = self
+        let (room, (alone, as_you), reads, started) = self
             .write(Keep::Soon, |w| {
                 let reads = health::rights_of(w, thing)? == Rights::Reads;
                 // Bind requests to this turn before dispatch. A pass can span several turns.
@@ -837,7 +849,8 @@ impl Host {
                     | Want::Say { take: false, .. } => run(w, thing)?,
                     _ => None,
                 };
-                Ok((rooms::table(w, thing)?.is_some(), routines::alone(w, thing)?, reads, started))
+                let alone = (routines::alone(w, thing)?, routines::as_you(w, thing)?);
+                Ok((rooms::table(w, thing)?.is_some(), alone, reads, started))
             })
             .map_err(crate::failed)?;
         // What its program read right before this comes over another line, and that decides whether it counts.
@@ -871,6 +884,7 @@ impl Host {
             | Want::Settings { .. }
             | Want::Query { .. }
             | Want::Change { .. }
+            | Want::Bring { .. }
                 if room =>
             {
                 refuse(
@@ -880,22 +894,20 @@ impl Host {
                 )
             }
             // These go further than reading, and none of them asks the person first.
-            Want::Run { .. }
-            | Want::Draw { .. }
+            Want::Draw { .. }
             | Want::Borrow { .. }
             | Want::App { .. }
-            | Want::Open { .. }
             | Want::Remember { .. }
             | Want::Forget { .. }
             | Want::Settings { .. }
             | Want::Change { .. }
+            | Want::Bring { .. }
                 if alone =>
             {
-                refuse(
-                    NoCode::Forbidden,
-                    "Nobody sits here, so this is not done by itself. Ask the person with the tool ask what you would do.",
-                )
+                refuse(NoCode::Forbidden, NOBODY)
             }
+            // They read as the person only where they say so.
+            Want::Run { .. } | Want::Open { .. } if alone && !as_you => refuse(NoCode::Forbidden, NOBODY),
             // Its own program knows nothing of what these do.
             Want::Run { .. }
             | Want::Draw { .. }
@@ -903,6 +915,7 @@ impl Host {
             | Want::Routine { .. }
             | Want::Settings { to: Some(_), .. }
             | Want::Change { .. }
+            | Want::Bring { .. }
                 if reads =>
             {
                 refuse(NoCode::Forbidden, ONLY_READS)
@@ -911,6 +924,9 @@ impl Host {
                 refuse(NoCode::Forbidden, "Only Nova, the main agent, sees what all of it is connected to.")
             }
             Want::Inbox { words, from, source, days, id } => {
+                if id.is_none() {
+                    self.fetches(thing).await;
+                }
                 let host = self.clone();
                 let asked = tokio::task::spawn_blocking(move || match id {
                     Some(id) => host.came_whole(thing, id),
@@ -962,6 +978,12 @@ impl Host {
                 done => done.map(only),
             },
             Want::Borrow { window, why } => self.borrow_window(active_call()?, &window, &why).await.map(only),
+            // A yes to that would change nothing: the page leaves out what goes further all the same.
+            Want::Run { ask: Some(_), .. } if alone => refuse(
+                NoCode::Forbidden,
+                "Nobody sits here, so nobody is asked before a program. Run it without ask: what goes further than reading is \
+                 left out by itself, and Nova tells the person.",
+            ),
             Want::Run { page, ask: Some(ask), .. }
                 if let Some(no) = self.lets(thing, it.id, &page, ask.clone()).await.transpose() =>
             {
@@ -992,6 +1014,7 @@ impl Host {
             }
             Want::Plan { .. } => self.plan(thing, it.id, it.want).await.map(only),
             Want::Goal { .. } => self.goal(thing, ItemId(it.id), it.want).await.map(only),
+            Want::Bring { find } => self.asks_for_old(thing, it.id, &find).await.map(only),
             Want::Open { what, asked, wake: true, .. } => {
                 if !what.trim().starts_with('$') {
                     return Err(no(NoCode::Invalid, "Use wake with a command after a dollar sign."));
@@ -1582,7 +1605,8 @@ impl Host {
         page: &str,
         program: String,
     ) -> Result<(String, Vec<String>)> {
-        if let Some(drew) = self.draws_on((thing, proof, id), page, &program).await? {
+        let alone = self.write(Keep::Soon, |w| routines::alone(w, thing))?;
+        if !alone && let Some(drew) = self.draws_on((thing, proof, id), page, &program).await? {
             return Ok(drew);
         }
         let (page, folder, again) = self.write_open(|w, needed| {
@@ -1594,6 +1618,15 @@ impl Host {
                      use `draw`.",
                 );
             };
+            if me.alone {
+                if !is_web(&page.kind) {
+                    return refuse(NoCode::Forbidden, NOBODY);
+                }
+                if !routines::of_one(w, thing, page.from)? {
+                    let why = "This page is another session's, and nobody sits here. Open the address yourself.";
+                    return refuse(NoCode::Forbidden, why);
+                }
+            }
             self.uses(w, needed, thing, &mut page)?;
             let again = w.item(ItemId(id))?.is_some();
             if !again {
@@ -2036,7 +2069,10 @@ impl Host {
                 self.its_files(thing, &path)?;
             }
         }
-        let mut done = self.in_page(thing, proof, ids, page, want.clone()).await?;
+        let done = self.in_page(thing, proof, ids, page, want.clone()).await;
+        // Of a run each counts, also one that went wrong: nobody knows how far it came.
+        self.write(Keep::Soon, |w| routines::reads(w, thing, &page.name))?;
+        let mut done = done?;
         // Its program may have gone on to another page, or have brought something from one.
         self.write(Keep::Soon, |w| match &want {
             PageWant::Run { program, .. } if foreign::fetches(program) => foreign::comes(w, thing, &page.name),
@@ -2115,9 +2151,10 @@ impl Host {
     }
 
     /// Whether the sign-ins of the person are for this thread at all. Not where others are at the table, for a yes there would
-    /// be one for them too, not where nobody sits, and not where another program would read what is there.
+    /// be one for them too, not where another program would read what is there, and not in a run before they say so.
     fn has_person(w: &Write, thing: ThingId) -> Result<bool> {
-        Ok(rooms::table(w, thing)?.is_none() && !routines::alone(w, thing)? && door::behind(w, thing)?.is_none())
+        let nobody = routines::alone(w, thing)? && !routines::as_you(w, thing)?;
+        Ok(!nobody && rooms::table(w, thing)?.is_none() && door::behind(w, thing)?.is_none())
     }
 
     /// What the person says to this thread about a site where they are signed in, or why nobody knows that yet. The windows
@@ -2137,6 +2174,12 @@ impl Host {
         let it = Signs { thing, page, site: site.to_owned() };
         let asks = self.write(Keep::Soon, |w| {
             if !Self::has_person(w, thing)? {
+                return Ok(None);
+            }
+            if routines::alone(w, thing)? {
+                // Nobody sits there to say yes, so this one is a no.
+                let what = format!("your sign-in at {}, because agents ask first there", nova_model::clip(site, 80));
+                routines::leaves_out(w, thing, what, false)?;
                 return Ok(None);
             }
             for (id, was) in w.all_kept::<Signs>(SIGNS)? {
@@ -2209,7 +2252,7 @@ impl Host {
                 && !t.settled
                 && t.from.or(t.with) == Some(thing)
         };
-        let (turn, wake, person) = self.write(Keep::Soon, |w| {
+        let (turn, wake, person, alone) = self.write(Keep::Soon, |w| {
             let wake = own(page) && w.thing(thing)?.is_some_and(|t| t.busy());
             let Some(turn) = w.turn(thing)? else {
                 return refuse(NoCode::Failed, "Your turn has ended.");
@@ -2217,7 +2260,10 @@ impl Host {
             if w.item(ItemId(id))?.and_then(|it| it.run) != Some(turn.run) {
                 return refuse(NoCode::Failed, "Your turn has ended.");
             }
-            Ok((turn, wake, Self::has_person(w, thing)?))
+            let person = Self::has_person(w, thing)?;
+            let alone = routines::as_you(w, thing)?;
+            let alone = if alone { Some(routines::where_to(w, thing, person)?) } else { None };
+            Ok((turn, wake, person && alone.is_none(), alone))
         })?;
         let limit = self.limits.page.min(self.patience(&turn.agent));
         let started = turn.run;
@@ -2230,13 +2276,24 @@ impl Host {
             if !core.store.write(Keep::Soon, |w| self.wanted(w, who)).is_ok_and(|(wanted, _)| wanted) {
                 return Some(refuse(NoCode::Failed, "Your turn has ended."));
             }
+            if !core.has_window() && alone.is_some() {
+                let kept = core.store.write(Keep::Disk, |w| routines::needs_window(w, thing));
+                return Some(kept.and_then(|_| refuse(NoCode::Missing, NO_WINDOW_YET)));
+            }
             if !core.has_window() {
                 return Some(refuse(
                     NoCode::Missing,
                     format!("{NO_WINDOW}, so nobody can work on this page. Say so to the person."),
                 ));
             }
-            let has = core.windows.iter().filter(|(_, w)| w.pages.contains(&page.id));
+            let mut has = core.windows.iter().filter(|(_, w)| w.pages.contains(&page.id)).peekable();
+            let knows = |w: &crate::Window| alone.is_none() || want == PageWant::Look || w.leaves_out;
+            if has.peek().is_some() && !core.windows.values().any(|w| w.pages.contains(&page.id) && knows(w)) {
+                let what = "pages as you, because their window is one of an older Nova".into();
+                let kept = core.store.write(Keep::Disk, |w| routines::leaves_out(w, thing, what, true));
+                return Some(kept.and_then(|_| refuse(NoCode::Missing, OLDER)));
+            }
+            let has = has.filter(|(_, w)| knows(w));
             // For a drawing its file is enough, so any window of this computer can do it. Best is the one where the person
             // sees it, or will: the small one over other programs has nothing but Nova's own talk.
             let sees = |w: &crate::Window| {
@@ -2270,6 +2327,7 @@ impl Host {
                 want: want.clone(),
                 given: given.clone().unwrap_or_default(),
                 person,
+                alone: alone.clone(),
             };
             crate::say(&w.line, &Down::Page(ask));
             Some(Ok((*window, w.line.clone(), answer)))
@@ -2277,7 +2335,27 @@ impl Host {
         let (window, line, answer) =
             timeout_at(there, come).await.unwrap_or_else(|_| refuse(NoCode::Missing, nobody))?;
         let words = "The window with this page was closed in the middle. Read the page before you go on.";
-        self.by_hand((thing, proof, id), Some((call, started)), (window, &line, answer), limit + MORE_TIME, words).await
+        let answer = (window, &line, answer);
+        let done = self.by_hand((thing, proof, id), Some((call, started)), answer, limit + MORE_TIME, words);
+        // Turned off in the middle: what is at it there hears that by its page, which is gone.
+        let off = || {
+            let on = self.write(Keep::Soon, |w| routines::as_you(w, thing));
+            (alone.is_some() && !on.unwrap_or(false)).then_some(())
+        };
+        let done = tokio::select! {
+            biased;
+            () = self.once(off) => {
+                self.hands.all().remove(&id);
+                crate::say(&line, &Down::PageCut { id });
+                return refuse(NoCode::Forbidden, TURNED_OFF);
+            }
+            done = done => done?,
+        };
+        if let Some(left) = &done.left {
+            let left = nova_model::left(left);
+            self.write(Keep::Disk, |w| routines::leaves_out(w, thing, left, true))?;
+        }
+        Ok(done)
     }
 
     /// The turn and pass stay locked until the lending window has the request.
@@ -2806,6 +2884,31 @@ impl Host {
         tokio::spawn(async move { host.used(Use { proof, id, want }).await });
     }
 
+    /// Whether one may open this while nobody sits there: a page of the web, at an address that does nothing by itself and
+    /// carries nothing out.
+    fn opens_alone(self: &Arc<Self>, thing: ThingId, kind: &Kind) -> Result<()> {
+        let Kind::Page { url, .. } = kind else { return refuse(NoCode::Forbidden, NOBODY) };
+        if !is_web(kind) {
+            return refuse(NoCode::Forbidden, NOBODY);
+        }
+        if !self.core().has_window() {
+            self.write(Keep::Disk, |w| routines::needs_window(w, thing))?;
+            return refuse(NoCode::Missing, NO_WINDOW_YET);
+        }
+        let may = self.write(Keep::Disk, |w| {
+            let alone = routines::where_to(w, thing, true)?;
+            if nova_model::harmless::only_opens(url) && alone.reaches(url) && !routines::was_given(w, thing, url)? {
+                return routines::opens(w, thing, url).map(|()| true);
+            }
+            // What it read can stand in the rest, and whoever opened that would send it.
+            let whole = alone.reaches(url) && !(alone.only.is_some() && nova_model::harmless::carries(url));
+            let what = if whole { url.clone() } else { nova_model::house_of(url) };
+            let left = nova_model::Undone { does: "Open".into(), what, site: String::new() };
+            routines::leaves_out(w, thing, nova_model::left(&left), true).map(|()| false)
+        })?;
+        if may { Ok(()) } else { refuse(NoCode::Forbidden, LEFT) }
+    }
+
     /// `reads`: it is to be worked on, and not shown. `asked`: the person wants to see it.
     pub(crate) async fn open(
         self: &Arc<Self>,
@@ -2816,13 +2919,16 @@ impl Host {
         (reads, asked, wake): (bool, bool, bool),
     ) -> Result<(ThingId, String)> {
         let me = self.write(Keep::Soon, |w| self.me(w, thing))?;
-        let what = what.trim().to_owned();
+        let (alone, what) = (me.alone, what.trim().to_owned());
         let look = move || place(&me, &what);
         let (kind, name) =
             spawn_blocking(look).await.unwrap_or_else(|_| refuse(NoCode::Failed, "This could not be opened."))?;
         self.core().ends_free();
+        if alone {
+            self.opens_alone(thing, &kind)?;
+        }
         let command = matches!(kind, Kind::Terminal { .. });
-        let behind = reads && matches!(kind, Kind::Page { .. }) && kind.file().is_none();
+        let behind = (reads || alone) && is_web(&kind);
         let loads = matches!(kind, Kind::Page { .. }) && !self.core().has_window();
         let loads = if loads { format!(" {NO_WINDOW}, so it loads when there is one.") } else { String::new() };
         let (it, again, gone) = self.write_open(|w, needed| {
@@ -3110,6 +3216,7 @@ impl Host {
             }
             let project = given(project).map(|project| self.project(w, &me, &project)).transpose()?;
             let made = RoutineId(id);
+            let old_as_you = old.as_ref().is_some_and(|it| it.as_you);
             let id = old.as_ref().map_or(made, |it| it.id);
             if old.is_none() && w.routine(made)?.is_none() || [&name, &what].iter().any(|it| it.is_some()) || when.is_some() || project.is_some() {
                 let what = what.or_else(|| old.as_ref().map(|it| it.what.clone()));
@@ -3117,7 +3224,12 @@ impl Host {
                 let (Some(what), Some(when)) = (what, when) else {
                     return refuse(NoCode::Invalid, "Say what to do, and when.");
                 };
+                let other = old_as_you && old.as_ref().is_some_and(|it| it.what != what);
                 routines::put(w, id, what, when, project, name.as_deref())?;
+                // The person let the runs of those words read as them, and not of these.
+                if other {
+                    act(w, DoRoutine::AsYou { id, on: false })?;
+                }
             }
             if let Some(it) = w.routine(id)?.filter(|_| a_day.is_some() || minutes.is_some()) {
                 let (a_day, minutes) = (a_day.unwrap_or(it.a_day), minutes.unwrap_or(it.minutes));
@@ -3154,9 +3266,11 @@ impl Host {
                 name: old.map(|it| it.name).unwrap_or_default(),
             };
             let id = it.id;
+            const OFF: &str = " On pages as you is off again: the words are new, so the person turns it on.";
+            let off = if old_as_you && !it.as_you { OFF } else { "" };
             did_set(w, &me, What::Routine, Some(ThingId(id.0)), &format!("{how}, {}: {}", it.when.words(), it.what), Some(set))?;
             Ok(format!(
-                "{said}: {} ({}). At most {} times a day and {} minutes each.",
+                "{said}: {} ({}). At most {} times a day and {} minutes each.{off}",
                 it.sentence(), short(id.0), it.a_day, it.minutes
             ))
         })
@@ -3520,6 +3634,7 @@ fn tried(want: &Want) -> (What, String) {
         Want::Show { title, .. } | Want::Part { title, .. } => (What::Showed, title),
         Want::TellPerson { words } => return (What::Told, nova_model::said_line(words)),
         Want::Ask { question, .. } => (What::AskedYou, question),
+        Want::Bring { .. } => return (What::AskedYou, "for old sessions".into()),
         // It may be a password.
         Want::Remember { .. } => return (What::Remembered, String::new()),
         Want::Forget { what } => (What::Forgot, what),
@@ -3563,6 +3678,11 @@ struct Signs {
     site: String,
 }
 
+/// A page of the web, and no file or command.
+fn is_web(kind: &Kind) -> bool {
+    matches!(kind, Kind::Page { .. }) && kind.file().is_none()
+}
+
 fn site_said(answer: &Answer) -> SiteMay {
     match answer {
         Answer::Picked(it) if *it == [0] => SiteMay::Everywhere,
@@ -3570,6 +3690,12 @@ fn site_said(answer: &Answer) -> SiteMay {
         Answer::Words(it) if it == nova_model::JUST_THIS => SiteMay::Once,
         _ => SiteMay::No,
     }
+}
+
+/// With Bypass agents have the sign-ins without a question. So has a run, which leaves out what goes further by itself.
+fn signs_freely(w: &mut Write, thing: ThingId) -> Result<bool> {
+    let run = routines::as_you(w, thing)? && rooms::table(w, thing)?.is_none();
+    Ok(crate::turn::is_free(w, thing, None)? || run && health::rights_of(w, thing)? == Rights::All)
 }
 
 impl Core {
@@ -3588,7 +3714,7 @@ impl Core {
     /// Whether this thread has the sign-in there without a question. The windows hear it before they are asked for the page
     /// again.
     fn frees(&mut self, thing: ThingId, site: &str) -> Result<bool> {
-        if !self.store.write(Keep::Soon, |w| crate::turn::is_free(w, thing, None))?.0 {
+        if !self.store.write(Keep::Soon, |w| signs_freely(w, thing))?.0 {
             return Ok(false);
         }
         let one = (thing, site.to_owned());
@@ -3608,7 +3734,7 @@ impl Core {
         let still = self.store.write(Keep::Soon, |w| {
             let mut still = vec![];
             for it in &all {
-                if w.thing(it.0)?.is_some() && crate::turn::is_free(w, it.0, None)? {
+                if w.thing(it.0)?.is_some() && signs_freely(w, it.0)? {
                     still.push(it.clone());
                 }
             }
@@ -4054,7 +4180,9 @@ pub fn waiting(w: &Write, thing: ThingId) -> Result<Option<(Mark, String)>> {
     }
     // Who works for Nova stands in its list. Nova itself is free for the next thing, and a stop is not for them.
     let free = w.thing(thing)?.as_ref().is_some_and(errands::is_nova);
-    let upon: Vec<ThingId> = w.waits_of(thing)?.into_iter().filter(|_| !free).filter_map(|wait| wait.upon).collect();
+    let sleeps = w.kept::<bool>(SLEEPS, thing.0)?.is_some();
+    let on_its_way = |it: &Wait| !free && !(sleeps && it.answer.is_some());
+    let upon: Vec<ThingId> = w.waits_of(thing)?.into_iter().filter(on_its_way).filter_map(|wait| wait.upon).collect();
     let line = match &upon[..] {
         [] => return Ok(goals::waiting(w, thing)?.or(plans::waiting(w, thing)?)),
         [one] => format!("Waits for {}", w.thing(*one)?.map(|t| t.name).unwrap_or_default()),
@@ -4111,10 +4239,20 @@ fn release(w: &mut Write, wait: Wait) -> Result<Option<(ThingId, Order)>> {
     match (&wait.answer, wait.upon) {
         (Some(answer), None) => {
             w.end_wait(wait.id)?;
-            deliver_by(w, wait.thing, answer.clone(), Who::Me)
+            delivers(w, wait.thing, wait.id, answer.clone(), Who::Me)
         }
         _ => w.put_wait(&Wait { held: false, ..wait }).map(|()| None),
     }
+}
+
+/// An answer that comes as a message. Names of what other programs began are no words of the person.
+fn delivers(w: &mut Write, thing: ThingId, ask: ItemId, text: String, by: Who) -> Result<Option<(ThingId, Order)>> {
+    if bring::asked(w, ask)? {
+        let item = ItemId::new();
+        foreign::wrote(w, thing, item)?;
+        return delivers_as(w, thing, item, text, by);
+    }
+    deliver_by(w, thing, text, by)
 }
 
 /// The person answered one of our own questions.
@@ -4129,7 +4267,23 @@ pub fn answered(
     if by == Who::Me {
         person(w, thing)?;
     }
+    if ask.wants == Wants::Sessions {
+        let said = bring::said(w, thing, id)?;
+        return match w.wait(id)? {
+            Some(wait) if wait.held => w.put_wait(&Wait { answer: Some(said), ..wait }).map(|()| None),
+            _ => {
+                w.end_wait(id)?;
+                delivers(w, thing, id, said, by)
+            }
+        };
+    }
+    let mut asked = ask.text.clone();
     let words = match (answer, &ask.kind) {
+        (_, AskKind::Permission { tool, target, .. }) => {
+            let says = crate::again::answered(w, thing, ask.wants, (tool, target), answer)?;
+            asked = crate::again::asked(&asked, target);
+            says.into()
+        }
         (Answer::Words(words), _) => words.trim().to_owned(),
         (Answer::Picked(picked), AskKind::Choice { options, .. }) => {
             let label = |at: &u32| options.get(*at as usize).map(|o| o.label.clone());
@@ -4152,7 +4306,11 @@ pub fn answered(
             if then.is_some() {
                 return Ok(then);
             }
-            deliver_by(w, thing, format!("You asked: {}\nMy answer: {words}", ask.text), by)
+            let text = format!("You asked: {asked}\nMy answer: {words}");
+            let Some(text) = crate::again::all_answered(w, thing, id, text)? else { return Ok(None) };
+            let then = deliver_by(w, thing, text, by)?;
+            crate::again::goes_behind(w, thing)?;
+            Ok(then)
         }
     }
 }
@@ -4191,7 +4349,10 @@ pub fn cancelled(
 }
 
 fn deliver_by(w: &mut Write, thing: ThingId, text: String, by: Who) -> Result<Option<(ThingId, Order)>> {
-    let item = ItemId::new();
+    delivers_as(w, thing, ItemId::new(), text, by)
+}
+
+fn delivers_as(w: &mut Write, thing: ThingId, item: ItemId, text: String, by: Who) -> Result<Option<(ThingId, Order)>> {
     let then = if by == Who::Me {
         acts::generated(w, thing, item, &text, How::Now, |_| true)?
     } else {
@@ -4209,6 +4370,26 @@ pub fn helper_order(w: &mut Write, item: &Item) -> Result<()> {
         w.keep(HELPER_ORDER, item.thing.0, Some(&item.id))?;
     }
     Ok(())
+}
+
+/// This turn was one for the order of the session that started it and waits for it: `goes_again` sees to that.
+pub fn is_order(w: &Write, it: &Thing, run: nova_model::RunId) -> Result<bool> {
+    let Some(parent) = it.from else { return Ok(false) };
+    let mut items = vec![];
+    for wait in w.waits_upon(it.id)?.into_iter().filter(|wait| wait.thing == parent && wait.answer.is_none()) {
+        items.push(continued(w, wait.id)?);
+    }
+    if items.is_empty() {
+        return Ok(false);
+    }
+    items.extend(w.kept::<ItemId>(HELPER_ORDER, it.id.0)?);
+    for id in items {
+        let Some(Item { n, run: Some(first), .. }) = w.item(id)? else { continue };
+        if first == run || History::of(it.id).last_run(w, n, first)? == Some(run) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The caller keeps its own id while the answer comes from the continuation.
@@ -4570,6 +4751,48 @@ pub(super) fn stop_recovery(w: &mut Write, thing: ThingId) -> Result<()> {
     Ok(())
 }
 
+/// By thread: the engine ended long ago, or the session was put away before that. What came of its helpers is no reason to begin
+/// by itself, and is brought after the next turn there, or of a helper of it.
+const SLEEPS: &str = "sleeps";
+
+/// Before anybody hears that a helper was cut off.
+pub fn sleep_after(w: &mut Write, long_ago: bool) -> Result<()> {
+    for wait in w.all_waits()? {
+        let Some(upon) = wait.upon else { continue };
+        if long_ago {
+            stop_recovery(w, upon)?;
+        }
+        if w.thing(wait.thing)?.is_some() && (long_ago || is_away(w, wait.thing)?) {
+            w.keep(SLEEPS, wait.thing.0, Some(&true))?;
+        }
+    }
+    Ok(())
+}
+
+/// Somebody works there again, so whoever it helps hears of it too.
+pub fn wakes(w: &mut Write, thing: ThingId) -> Result<()> {
+    let mut next = Some(thing);
+    for _ in 0..64 {
+        let Some(id) = next else { break };
+        w.keep::<bool>(SLEEPS, id.0, None)?;
+        next = w.thing(id)?.and_then(|it| it.from);
+    }
+    Ok(())
+}
+
+/// It was put away, or whoever it helps.
+fn is_away(w: &Write, thing: ThingId) -> Result<bool> {
+    let mut next = w.thing(thing)?;
+    for _ in 0..64 {
+        let Some(it) = next else { return Ok(false) };
+        if it.settled {
+            return Ok(true);
+        }
+        next = it.from.map_or(Ok(None), |up| w.thing(up))?;
+    }
+    Ok(false)
+}
+
 /// A helper whose program or line broke goes on once by itself. What it may have heard is never said to it again: only an
 /// order that reached nobody goes once more, as the same message, and one that it took is not repeated.
 fn goes_again(w: &mut Write, thing: ThingId, waits: &[Wait]) -> Result<bool> {
@@ -4577,7 +4800,8 @@ fn goes_again(w: &mut Write, thing: ThingId, waits: &[Wait]) -> Result<bool> {
     let Some(Item { id: end, run: Some(ended), rev, body: Body::Ended(outcome), .. }) = latest_end(w, thing)? else {
         return Ok(false);
     };
-    if !broke(&outcome.why) || w.kept::<bool>(AGAIN, end.0)?.is_some() {
+    let rests = is_away(w, parent)? || w.kept::<bool>(SLEEPS, parent.0)?.is_some();
+    if rests || !broke(&outcome.why) || w.kept::<bool>(AGAIN, end.0)?.is_some() {
         return Ok(false);
     }
     let mut calls = vec![];
@@ -4626,13 +4850,13 @@ fn goes_again(w: &mut Write, thing: ThingId, waits: &[Wait]) -> Result<bool> {
         (said.sent, order.run) = (Sent::Waiting, None);
         note(w, words::TRIED_AGAIN)?;
         w.put_item(order)?;
-        acts::goes_on(w, thing)?;
+        acts::by_itself(w, thing, |w| acts::goes_on(w, thing))?;
         id
     } else {
         let text = format!("{} See what is done already, do nothing a second time, and go on.", routines::CUT_OFF);
         let item = ItemId::new();
         note(w, words::BEGAN_AGAIN)?;
-        acts::next(w, thing, item, &text, Who::Agent(parent))?;
+        acts::by_itself(w, thing, |w| acts::next(w, thing, item, &text, Who::Agent(parent)))?;
         item
     };
     w.keep(AGAIN, retry.0, Some(&true))?;
@@ -4697,6 +4921,13 @@ fn awaits(w: &Write, thing: ThingId) -> Result<bool> {
 fn come(w: &mut Write, thing: ThingId) -> Result<Vec<crate::turn::Attempt>> {
     // It is on another computer, which asks for what came.
     if w.thing(thing)?.is_none() {
+        return Ok(vec![]);
+    }
+    if w.kept::<bool>(SLEEPS, thing.0)?.is_some() {
+        let waits = w.unfinished(thing)?.iter().any(crate::waiting::is_waiting);
+        if !waits && w.turn(thing)?.is_none() && waiting(w, thing)?.is_none() {
+            acts::rests(w, thing)?;
+        }
         return Ok(vec![]);
     }
     let mut all = upon_others(w, thing)?;
@@ -5282,8 +5513,15 @@ fn only_reads(w: &Write, thing: ThingId) -> Result<&'static str> {
     })
 }
 
-fn said_to(host: &Host, w: &mut Write, thing: ThingId, item: ItemId, said: &Said, agent: &str) -> Result<String> {
-    if said.takes_over(thing) {
+pub(super) fn said_to(
+    host: &Host,
+    w: &mut Write,
+    thing: ThingId,
+    item: ItemId,
+    said: &Said,
+    agent: &str,
+) -> Result<String> {
+    if said.takes_over(thing) || crate::again::last(w, thing)? == Some(item) {
         return Ok(said.text.clone());
     }
     if let Who::Caller(by) = &said.by {
@@ -5396,7 +5634,8 @@ pub fn about(
         text = format!("{}\n\n{place}", text.trim_end());
     }
     if me.thing.routine.is_some() {
-        text += &format!("\n\n{}\n{}{}.", routines::TEXT.trim_end(), routines::RUN, short(thing.0));
+        let more = if who.contains(&nova_mcp::AS_YOU) { routines::AS_YOU } else { "" };
+        text += &format!("\n\n{}\n{more}{}{}.", routines::TEXT.trim_end(), routines::RUN, short(thing.0));
     }
     if let Some(room) = rooms::room(w, thing)?.filter(|_| me.room) {
         text += &format!("\n\n{}", rooms::about(&room));

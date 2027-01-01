@@ -2030,7 +2030,7 @@ fn the_lists_of_the_settings_are_one_row_in_a_narrow_window_and_the_chosen_one_i
             s.run(300.0);
             let tops: Vec<_> = s.all(".set-list").into_iter().map(|it| s.rect(it)[1]).collect();
             assert!(
-                tops.len() == super::SETTINGS.len() + 1 && tops.iter().all(|it| *it == tops[0]),
+                tops.len() == super::SETTINGS.len() + 2 && tops.iter().all(|it| *it == tops[0]),
                 "{size}: {tops:?}"
             );
             let ([x, _, w, _], [left, _, room, _]) = (s.rect(s.one(".set-list.on")), s.rect(s.one(".set-lists")));

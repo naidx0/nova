@@ -608,7 +608,7 @@ fn is_away(doc: &mut Document, at: NodeId, it: &Absent) -> NodeId {
     if it.engine {
         return ui!(retain doc, at => <p class="connected-when">{it.says()}</p>);
     }
-    ui!(retain doc, at => <p class="connected-when skill-away">{|doc: &mut Document, at| signs::gone(doc, at, it, false)}<span>" is away"</span></p>)
+    ui!(retain doc, at => <p class="connected-when skill-away">{|doc: &mut Document, at| signs::gone(doc, at, it, false)}<span>{format!(" {}", nova_desk::words::is_gone(it.silent))}</span></p>)
 }
 
 /// In place of one that was taken away.
@@ -726,7 +726,7 @@ fn on(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, skill: &Skill, on: 
     const GIT: &str = "It is in the git of this project, so others see that it is gone once you commit.";
     let shared = on.goes.is_some_and(|it| it.1);
     let made = d.own_computers().iter().find(|it| it.0 == on.host).map(|it| it.1.made).unwrap_or_default();
-    let asleep = on.away.as_ref().is_some_and(|it| !it.engine);
+    let gone = on.away.as_ref().filter(|it| !it.engine);
     let back = format!("Bring back {}{}", skill.name, which(d, "to", Some(on.host)));
     let key = on.went.is_some_and(|it| page.skills.last(d, page.open).is_some_and(|last| last.id == it.id));
     ui!(retain doc, at =>
@@ -734,7 +734,7 @@ fn on(doc: &mut Document, at: NodeId, d: &Desk, page: &Page, skill: &Skill, on: 
             if shared && on.name.is_some() { <p>{GIT}</p> }
             <div class="skill-on" role="group" title={&on.tells} aria-label={&on.heard}>
                 if let Some(name) = &on.name {
-                    if asleep { {|doc: &mut Document, at| signs::asleep(doc, at, made)} } else { <i:{marks::computer(made)}/> }
+                    if let Some(it) = gone { {|doc: &mut Document, at| signs::asleep(doc, at, made, it.silent)} } else { <i:{marks::computer(made)}/> }
                     <span class="fades">{name}</span>
                 } else if shared { <span class="skill-git">{GIT}</span> }
                 if let Some(why) = &on.why { <span class="skill-why">{why}</span> }
