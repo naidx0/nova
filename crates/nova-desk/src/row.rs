@@ -69,7 +69,7 @@ pub enum Is<'a> {
         about: &'a str,
         open: bool,
     },
-    /// A step of the turn that goes on, and the picture that it read.
+    /// A step, and the picture that it read.
     Live {
         it: &'a crate::deeds::Now,
         reads: Vec<Shot<'a>>,
@@ -86,39 +86,14 @@ pub enum Is<'a> {
         changes: Option<Changes>,
         open: bool,
     },
-    /// What it did next, by the agent's own words for it. A press opens it: its steps follow as rows of their own.
-    Chapter {
-        name: &'a str,
-        /// Something in it failed and was never put right.
-        wrong: bool,
-        /// The keys of the signs of the services it used, while it is shut.
-        services: &'a [&'static str],
-        /// "1 failed", "14 passed" or "9 steps". Empty where the lines say more.
-        figure: &'a str,
-        changes: Option<Changes>,
-        open: bool,
-    },
+    /// Nobody makes these two any more: an opened turn has the rows that stood there. One line in `talk/mod.rs` still names them.
+    Chapter,
+    Service,
     /// What it thought, all of it. `live`: more of it comes.
     Thinks {
         text: Cow<'a, str>,
         open: bool,
         live: bool,
-    },
-    /// What it did with a service: the key of its sign, empty when Nova has none, its name, what it was about and one figure.
-    Service {
-        key: &'static str,
-        name: &'a str,
-        says: &'a str,
-        figure: &'a str,
-        reads: Vec<Shot<'a>>,
-        open: bool,
-    },
-    /// The lines of a file that it changed, each with its sign.
-    Change {
-        path: &'a str,
-        out: &'a str,
-        changes: Changes,
-        open: bool,
     },
     /// All else in words, and what came of it. A press shows its steps in one block.
     Quiet {
@@ -761,9 +736,6 @@ impl Chat {
             Some(Made::Live(it)) => Is::Live { it, reads: shot(item).into_iter().collect() },
             Some(Made::Saw(all)) => Is::Saw(all.iter().filter_map(|n| seen(self.at(*n)?)).collect()),
             Some(Made::Files(files, _)) => Is::Files(files),
-            Some(Made::Chapter { name, wrong, services, figure, changes, open }) => {
-                Is::Chapter { name, wrong: *wrong, services, figure, changes: *changes, open: *open }
-            }
             Some(Made::Job { away, open, .. }) => Is::Job { away: *away, open: *open },
             Some(Made::Head { says, works, wrong, figure, changes, open }) => {
                 Is::Head { says, works: *works, wrong: *wrong, figure, changes: *changes, open: *open }
@@ -772,17 +744,9 @@ impl Chat {
                 Body::Words { text, .. } => Is::Words { text: text[..*cut].trim_end(), live: false },
                 _ => is(item, self.thing, false, wall),
             },
-            Some(Made::Says(text)) => Is::Words { text, live: false },
-            Some(Made::Thinks { text, open }) => Is::Thinks { text: text.into(), open: *open, live: false },
             Some(Made::Thought { open, live }) => {
                 let text = crate::story::without_holes(crate::story::words_in(item)).into();
                 Is::Thinks { text, open: *open, live: *live }
-            }
-            Some(Made::Service { key, name, says, figure, reads, open }) => {
-                Is::Service { key, name, says, figure, reads: self.shots(reads), open: *open }
-            }
-            Some(Made::Change { path, out, changes, open, .. }) => {
-                Is::Change { path, out, changes: *changes, open: *open }
             }
             Some(Made::Quiet { says, figure, wrong, reads, open }) => {
                 Is::Quiet { says, figure, wrong: *wrong, reads: self.shots(reads), open: *open }

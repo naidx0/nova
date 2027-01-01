@@ -3,20 +3,15 @@
 //! nothing the steps stand by themselves.
 
 use crate::{
-    chat::{self, Away, Chat, Made, Part, RowId, has_picture, is_blank, is_looking, read_picture},
-    deeds::OpenPlace,
+    chat::{self, Chat, Made, Part, RowId, has_picture, is_looking, read_picture},
     words,
 };
 use nova_model::{
-    AskKind, AskState, Body, Call, CallState, Changes, Item, ItemId, Ms, StepName, Tool, step_name,
+    Body, Call, CallState, Changes, Item, ItemId, Ms, Tool,
     tools::{Did, What},
 };
 use std::collections::{HashMap, HashSet};
 
-/// So many changed files show their lines in one chapter.
-const FILES: usize = 2;
-/// What came of a call to a service is one figure, or it is not said.
-const FIGURE: usize = 24;
 /// One row of it, at the place of its item.
 pub(crate) struct Told {
     pub n: u64,
@@ -25,21 +20,13 @@ pub(crate) struct Told {
     /// How deep it stands. The first is 1.
     pub inside: u8,
     pub made: Option<Made>,
-    /// The places it is made of.
-    pub of: Vec<u64>,
 }
 
-/// So long a step runs until what it says stands under it.
-pub const CARD: Ms = 1_000;
-/// So long it has to run until a clock counts it.
-pub const CLOCK: Ms = 2_000;
+/// So long a command runs until the newest line of what it says stands under it. What is over before that says what came of it.
+pub const CARD: Ms = 2_000;
 
 pub(crate) fn is_thought(item: &Item) -> bool {
     matches!(item.body, Body::Thought { .. })
-}
-
-fn is_words(item: &Item) -> bool {
-    matches!(item.body, Body::Words { .. })
 }
 
 /// What it said or thought, and not what it did.
@@ -51,12 +38,6 @@ fn call(item: &Item) -> Option<&Call> {
     if let Body::Call(call) = &item.body { Some(call) } else { None }
 }
 
-/// The person chose one of several ways. A yes to a command is a part of that command, and what is still open stands by itself.
-fn decided(item: &Item) -> bool {
-    matches!(&item.body, Body::Ask(ask) if ask.state != AskState::Open && matches!(ask.kind, AskKind::Choice { .. }))
-}
-
-/// It opened a page, a file or a terminal.
 pub(crate) fn is_opened(item: &Item) -> bool {
     matches!(&item.body, Body::Did(did) if did.what == What::Opened)
 }
@@ -146,269 +127,34 @@ pub(crate) fn counted(result: &str, what: &str) -> Option<String> {
 
 /// A chapter as its line says it.
 struct Says {
-    name: String,
     wrong: bool,
     figure: String,
     changes: Option<Changes>,
 }
 
 impl Chat {
-    /// All rows of what was put away in `it`, in their order.
-    pub(crate) fn story(&self, it: &Away) -> Vec<Told> {
-        let all = (it.first..=it.last).filter_map(|n| self.at(n));
-        let all: Vec<_> = all.filter(|i| !is_blank(i) && !self.is_told(i) && !self.is_letter(i)).collect();
-        let is_in = |i: &Item| self.is_away(i.n, it) && !decided(i);
-        let wrong = &self.wrong;
-        let mut chapters: Vec<Vec<&Item>> = vec![vec![]];
-        let (mut told, mut cut) = (vec![], false);
-        for item in all {
-            if !is_in(item) {
-                // What stands there by itself belongs to the words before it.
-                cut = chapters.last().is_some_and(|it| it.iter().any(|i| is_words(i)));
-                if decided(item) {
-                    let id = RowId { item: item.id, part: Part::Item };
-                    told.push(Told { n: item.n, order: ITEM, id, inside: 1, made: None, of: vec![item.n] });
-                }
-                continue;
-            }
-            if is_words(item) && (cut || chapters.last().is_some_and(|it| it.iter().any(|i| !is_quiet(i)))) {
-                chapters.push(vec![]);
-                cut = false;
-            }
-            chapters.last_mut().into_iter().for_each(|it| it.push(item));
-        }
-        if let [only] = &chapters[..]
-            && !only.iter().any(|i| is_words(i))
-        {
-            self.content(only, wrong, &mut told);
-            told.sort_by_key(|it| (it.n, it.order));
-            return told;
-        }
-        chapters.iter().for_each(|it| self.chapter(it, wrong, &mut told));
-        told.sort_by_key(|it| (it.n, it.order));
-        told
-    }
-
-    /// Its line, and all of it under that once somebody opened it.
-    fn chapter(&self, items: &[&Item], wrong: &HashSet<ItemId>, told: &mut Vec<Told>) {
-        let Some(first) = items.first() else { return };
-        let text =
-            |i: &&Item| if let Body::Words { text, .. } = &i.body { Some((i.id, step_name(text)?)) } else { None };
-        let mut names: Vec<(ItemId, StepName)> = items.iter().filter_map(text).collect();
-        // What it is about to do says more than what it found.
-        let at = names.iter().position(|it| it.1.next).unwrap_or(0);
-        let named = if names.is_empty() { None } else { Some(names.swap_remove(at)) };
-        let id = RowId { item: first.id, part: Part::Chapter };
-        let open = self.is_open(id);
-        let steps: Vec<_> = items.iter().copied().filter(|i| !is_words(i)).collect();
-        let mut services: Vec<&'static str> = vec![];
-        for it in steps.iter().filter_map(|i| call(i)).filter(|_| !open) {
-            let Tool::Other(name) = &it.tool else { continue };
-            if let Some((key, ..)) = nova_model::used::service(name)
-                && !services.contains(&key)
-            {
-                services.push(key);
-            }
-        }
-        let Says { name, wrong: bad, figure, changes } = says(items, named.as_ref().map(|it| &*it.1.name), wrong);
-        // What failed is said once: by what is shut over it, or where it stands.
-        let figure = if open && bad { String::new() } else { figure };
-        told.push(Told {
-            n: first.n,
-            order: 1,
-            id,
-            inside: 1,
-            made: Some(Made::Chapter { name, wrong: bad, services, figure, changes, open }),
-            of: vec![],
-        });
-        if !open {
-            return;
-        }
-        for item in items.iter().filter(|i| is_words(i)) {
-            let rest = named.as_ref().filter(|it| it.0 == item.id).map(|it| it.1.rest.clone());
-            if rest.as_ref().is_some_and(String::is_empty) {
-                continue;
-            }
-            let id = RowId { item: item.id, part: Part::Item };
-            told.push(Told { n: item.n, order: ITEM, id, inside: 2, made: rest.map(Made::Says), of: vec![item.n] });
-        }
-        self.content(&steps, wrong, told);
-    }
-
-    /// What a person wants to see of these steps, where each happened, and all else in one line under it.
-    fn content(&self, items: &[&Item], wrong: &HashSet<ItemId>, told: &mut Vec<Told>) {
-        let (Some(first), Some(last)) = (items.first(), items.last()) else { return };
-        let (mut thinks, mut seen, mut bad, mut left) = (vec![], vec![], vec![], vec![]);
-        let mut services: Vec<(&str, Vec<&Item>)> = vec![];
-        let mut files: Vec<(&str, Vec<&Item>)> = vec![];
-        for item in items.iter().copied() {
-            match &item.body {
-                _ if is_thought(item) => thinks.push(item),
-                _ if has_picture(item) => seen.push(item),
-                _ if is_not_let(item) => told.push(alone(item)),
-                // Its line says that it failed.
-                Body::Call(call) if call.tool == Tool::Agent => told.push(alone(item)),
-                _ if wrong.contains(&item.id) => bad.push(item),
-                Body::Call(call) if call.is_refused() => bad.push(item),
-                Body::Call(Call { tool: Tool::Other(name), .. }) if nova_model::used::service(name).is_some() => {
-                    match services.iter_mut().find(|it| it.0 == name) {
-                        Some(it) => it.1.push(item),
-                        None => services.push((name, vec![item])),
-                    }
-                }
-                Body::Call(call) if is_change(item) => match files.iter_mut().find(|it| it.0 == call.target) {
-                    Some(it) => it.1.push(item),
-                    None => files.push((&call.target, vec![item])),
-                },
-                Body::Call(_) => left.push(item),
-                Body::Did(did) if is_small(did) => left.push(item),
-                // Who helped, what agents said to each other and what was answered have lines of their own.
-                _ => told.push(alone(item)),
-            }
-        }
-        let mut row = |item: &Item, made: Made, of: &[&Item]| {
-            let id = RowId { item: item.id, part: Part::Kind };
-            let of = of.iter().map(|i| i.n).collect();
-            told.push(Told { n: item.n, order: ITEM, id, inside: 2, made: Some(made), of });
-        };
-        let opened = |item: &Item| self.is_open(RowId { item: item.id, part: Part::Kind });
-        if let Some(one) = thinks.first() {
-            let text = thinks.iter().map(|i| words_in(i)).filter(|it| !it.is_empty()).collect::<Vec<_>>().join("\n\n");
-            row(one, Made::Thinks { text, open: opened(one) }, &thinks);
-        }
-        let mut under = vec![];
-        for (name, all) in &services {
-            let Some((key, place, used)) = nova_model::used::service(name) else { continue };
-            let one = call(all[0]).filter(|_| all.len() == 1);
-            let of = one.and_then(|it| it.target.lines().next()).unwrap_or_default().trim();
-            let figure = one.map_or("", |it| it.result.trim());
-            let says_nothing = |it: &str| {
-                it.contains('\n')
-                    || it.chars().count() > FIGURE
-                    || it.starts_with("exit ")
-                    || it.ends_with(" lines")
-                    || it == "no output"
-                    || nova_model::shown_line(it) != it
-            };
-            let figure = if says_nothing(figure) { "" } else { figure };
-            let open = opened(all[0]);
-            let says = used.beside(&place, of, all.len());
-            row(
-                all[0],
-                Made::Service { key, name: place, says, figure: figure.into(), reads: small(all, open), open },
-                all,
-            );
-            if open {
-                under.push((all[0].n, ITEM + 1, all.clone()));
-            }
-        }
-        // Those in which most changed show their lines, each where it was changed first.
-        let size = |all: &[&Item]| changes(all.iter().copied()).map_or(0, |it| it.added + it.removed);
-        files.sort_by_key(|it| (std::cmp::Reverse(size(&it.1)), it.1[0].n));
-        for (at, (path, all)) in files.iter().enumerate() {
-            let Some(changes) = changes(all.iter().copied()).filter(|_| at < FILES) else {
-                left.extend(all);
-                continue;
-            };
-            let out = all.iter().filter_map(|i| call(i)).map(|it| it.out.trim_end()).filter(|it| !it.is_empty());
-            let out = out.collect::<Vec<_>>().join("\n");
-            row(
-                all[0],
-                Made::Change {
-                    places: all.iter().map(|i| i.n).collect(),
-                    path: (*path).into(),
-                    out,
-                    changes,
-                    open: opened(all[0]),
-                },
-                all,
-            );
-        }
-        left.sort_by_key(|i| i.n);
-        strip(&seen, |n| self.turn_began(n), told);
-        self.quiet(&bad, true, (bad.first().map_or(first.id, |i| i.id), last.n), told);
-        self.quiet(&left, false, (first.id, last.n), told);
-        for (n, from, all) in under {
-            block(&all, (n, from), told);
-        }
-    }
-
-    /// The same while the turn goes on: each step has a line where it was done, with what the agent thought between them, and stays
-    /// there. `runs`: nothing was said behind these steps yet, so what the newest of them says stands under it.
-    pub(crate) fn goes(&self, items: &[&Item], runs: bool, told: &mut Vec<Told>) {
+    /// Each step has a line where it was done, with what the agent thought between them, while the turn goes on and when somebody
+    /// opens it after that.
+    pub(crate) fn goes(&self, items: &[&Item], told: &mut Vec<Told>) {
         let small = |i: &&&Item| match &i.body {
             // What it did in Nova's own place says it.
             Body::Call(call) => call.tool != Tool::Agent && (!call.is_in_nova() || failed(i)),
             Body::Did(did) => is_small(did),
             _ => false,
         };
-        // "A step opens its card only when it runs longer than about a second" (99, #743).
-        let long = |i: &&Item| !call(i).is_some_and(|it| it.took.is_some_and(|took| took < CARD));
-        let places = if runs {
-            let steps = items.iter().copied().filter(|i| small(&i) && !has_picture(i));
-            crate::deeds::places(&steps.filter(long).collect::<Vec<_>>())
-        } else {
-            vec![]
+        let row = |item: &Item| {
+            let id = RowId { item: item.id, part: Part::Live };
+            let broken = self.wrong.contains(&item.id);
+            let Some(it) = crate::deeds::step(item, &self.kept, broken, self.is_open(id)) else {
+                return alone(item);
+            };
+            Told { n: item.n, order: ITEM, id, inside: 2, made: Some(Made::Live(it)) }
         };
-        // It is the one that one sees now, and has its line for itself.
-        let newest = items.last().filter(|i| i.n >= self.chapter).map(|i| i.id);
-        let step = |item: &Item, open| {
-            let under = places.iter().find(|it| it.0 == item.id).map_or(OpenPlace::No, |it| it.1);
-            let mut it = crate::deeds::step(item, &self.kept, self.wrong.contains(&item.id), under, open)?;
-            // One that is done is a line, also when it failed: that stands in it, in red.
-            if under == OpenPlace::No {
-                (it.last, it.inked, it.more) = Default::default();
-            }
-            Some(it)
-        };
-        // What somebody opened they read, and it stays a line of its own.
-        let stands_alone = |i: &Item| {
-            newest == Some(i.id)
-                || self.wrong.contains(&i.id)
-                || is_not_let(i)
-                || self.is_open(RowId { item: i.id, part: Part::Live })
-        };
-        let (mut seen, mut steps): (Vec<&Item>, Vec<(&Item, Option<crate::deeds::Kind>)>) = (vec![], vec![]);
-        let bunches = |steps: &mut Vec<(&Item, Option<crate::deeds::Kind>)>, told: &mut Vec<Told>| {
-            for all in crate::deeds::bunches(&std::mem::take(steps)) {
-                let first = all[0];
-                let row = |item: &Item, part, inside, it| Told {
-                    n: item.n,
-                    order: ITEM,
-                    id: RowId { item: item.id, part },
-                    inside,
-                    made: Some(Made::Live(it)),
-                    of: vec![item.n],
-                };
-                if let [one] = all[..] {
-                    let open = self.is_open(RowId { item: one.id, part: Part::Live });
-                    told.push(step(one, open).map_or_else(|| alone(one), |it| row(one, Part::Live, 2, it)));
-                    continue;
-                }
-                let has = |yes: bool| {
-                    let is = |it: &OpenPlace| if yes { *it == OpenPlace::Yes } else { *it != OpenPlace::No };
-                    places.iter().filter(|it| is(&it.1)).find_map(|it| all.iter().find(|i| i.id == it.0))
-                };
-                let newest = has(true).or_else(|| has(false)).unwrap_or(&all[all.len() - 1]);
-                let Some(newest) = step(newest, false) else { continue };
-                let shows = self.is_open(RowId { item: first.id, part: Part::Bunch });
-                told.push(row(first, Part::Live, 2, crate::deeds::bunch(&all, newest, shows)));
-                // They stand under it, wherever their own places are.
-                for (item, order) in all.iter().zip(ITEM + 1..).filter(|_| shows) {
-                    let open = self.is_open(RowId { item: item.id, part: Part::Step });
-                    let took = call(item).and_then(|it| it.took).filter(|took| *took >= CLOCK);
-                    let took = took.and_then(words::took).unwrap_or_default();
-                    let it = crate::deeds::step(item, &self.kept, false, OpenPlace::No, open);
-                    let it = it.map(|it| crate::deeds::Now { took, ..it });
-                    told.extend(it.map(|it| Told { n: first.n, order, ..row(item, Part::Step, 3, it) }));
-                }
-            }
-        };
+        let mut seen: Vec<&Item> = vec![];
         for item in items.iter().copied() {
             // One whose picture is still to come has its place, too: there one sees what it does now. Those that follow each
             // other stand side by side.
             if has_picture(item) || is_looking(item) {
-                bunches(&mut steps, told);
                 seen.push(item);
                 continue;
             }
@@ -420,11 +166,10 @@ impl Chat {
                     let live = matches!(item.body, Body::Thought { took, .. } if took.is_none() || last)
                         && self.turn_of(item.n).is_none();
                     let made = Some(Made::Thought { open: self.is_open(id), live });
-                    Told { n: item.n, order: ITEM, id, inside: 2, made, of: vec![item.n] }
+                    Told { n: item.n, order: ITEM, id, inside: 2, made }
                 }
                 _ if is_not_let(item) => alone(item),
                 Body::Call(call) if call.is_refused() && !call.is_in_nova() => {
-                    bunches(&mut steps, told);
                     strip(&std::mem::take(&mut seen), |n| self.turn_began(n), told);
                     self.quiet(&[item], true, (item.id, item.n), told);
                     continue;
@@ -432,16 +177,14 @@ impl Chat {
                 Body::Call(call) if call.is_in_nova() && !failed(item) => continue,
                 _ if small(&&item) => {
                     strip(&std::mem::take(&mut seen), |n| self.turn_began(n), told);
-                    steps.push((item, crate::deeds::kind(item).filter(|_| !stands_alone(item))));
+                    told.push(row(item));
                     continue;
                 }
                 _ => alone(item),
             };
-            bunches(&mut steps, told);
             strip(&std::mem::take(&mut seen), |n| self.turn_began(n), told);
             told.push(row);
         }
-        bunches(&mut steps, told);
         strip(&seen, |n| self.turn_began(n), told);
     }
 
@@ -472,7 +215,7 @@ impl Chat {
             figure.clear();
         }
         let made = Made::Quiet { says, figure, wrong, reads: small(all, open), open };
-        told.push(Told { n, order, id, inside: 2, made: Some(made), of: vec![] });
+        told.push(Told { n, order, id, inside: 2, made: Some(made) });
         if open {
             block(all, (n, order + 1), told);
         }
@@ -492,7 +235,7 @@ fn is_aside(item: &Item) -> bool {
 /// A row of its own, where it happened.
 fn alone(item: &Item) -> Told {
     let id = RowId { item: item.id, part: Part::Item };
-    Told { n: item.n, order: ITEM, id, inside: 2, made: None, of: vec![item.n] }
+    Told { n: item.n, order: ITEM, id, inside: 2, made: None }
 }
 
 /// It goes into the one line. Who was put on something, what was said to others and what was sorted have their own.
@@ -509,8 +252,8 @@ fn strip(seen: &[&Item], began: impl Fn(u64) -> Option<Ms>, told: &mut Vec<Told>
     let Some(one) = seen.first() else { return };
     let id = RowId { item: one.id, part: Part::Item };
     let of: Vec<_> = seen.iter().map(|i| i.n).collect();
-    let made = (of.len() > 1).then(|| Made::Again(of.clone(), began(one.n)));
-    told.push(Told { n: one.n, order: ITEM, id, inside: 2, made, of });
+    let made = (of.len() > 1).then(|| Made::Again(of, began(one.n)));
+    told.push(Told { n: one.n, order: ITEM, id, inside: 2, made });
 }
 
 /// These in a block, at this place and from this order on. What was done again is one of them, and so are thoughts in a row.
@@ -531,8 +274,8 @@ fn block(all: &[&Item], (n, from): (u64, u32), told: &mut Vec<Told>) {
     for (items, order) in rows.iter().zip(from..) {
         let id = RowId { item: items[0].id, part: Part::Item };
         let of: Vec<_> = items.iter().map(|i| i.n).collect();
-        let made = (of.len() > 1).then(|| Made::Again(of.clone(), None));
-        told.push(Told { n, order, id, inside: BLOCK, made, of });
+        let made = (of.len() > 1).then_some(Made::Again(of, None));
+        told.push(Told { n, order, id, inside: BLOCK, made });
     }
 }
 
@@ -545,13 +288,6 @@ fn small(all: &[&Item], open: bool) -> Vec<u64> {
 const QUIET: u32 = 1 << 20;
 /// How deep the steps stand that lie in one block under their line.
 pub const BLOCK: u8 = 3;
-
-/// It changed a file, and which lines is something to see.
-fn is_change(item: &Item) -> bool {
-    call(item)
-        .is_some_and(|it| it.tool == Tool::Write && words::lines_of(it).is_some_and(|it| it.added + it.removed > 0))
-        && !failed(item)
-}
 
 /// Behind the head, a chapter, a rest and all that a rest opens into, which begin with it.
 pub(crate) const ITEM: u32 = 1 << 30;
@@ -601,7 +337,7 @@ pub(crate) fn tally<'a>(steps: impl Iterator<Item = &'a Item>) -> Tally {
 
 /// What came of these steps, for their head: what failed and nothing put right, else the tests, else the lines, else what was read.
 pub(crate) fn came_of(steps: &[&Item], wrong: &HashSet<ItemId>) -> (bool, String, Option<Changes>) {
-    let Says { wrong, figure, changes, .. } = says(steps, Some(""), wrong);
+    let Says { wrong, figure, changes, .. } = says(steps, wrong);
     if wrong || changes.is_some() || figure.ends_with(" passed") {
         return (wrong, figure, changes);
     }
@@ -616,21 +352,15 @@ pub(crate) fn came_of(steps: &[&Item], wrong: &HashSet<ItemId>) -> (bool, String
 }
 
 /// One figure, and what counts most of it: what failed, else the tests, else the lines, else how much it did.
-fn says(items: &[&Item], name: Option<&str>, wrong: &HashSet<ItemId>) -> Says {
+fn says(items: &[&Item], wrong: &HashSet<ItemId>) -> Says {
     let steps: Vec<_> = items.iter().copied().filter(|i| !is_quiet(i)).collect();
     let calls = || steps.iter().filter_map(|i| call(i));
-    let name = name.map_or_else(|| words::work(steps.iter().copied()), Into::into);
     let bad: Vec<_> = steps.iter().copied().filter(|i| wrong.contains(&i.id)).collect();
     let many = things(&bad);
     let tests = |i: &&Item| counted(call(i)?.own_result(), words::FAILED);
     if many > 0 {
         let one = if many == 1 { bad.last().and_then(tests) } else { None };
-        return Says {
-            name,
-            wrong: true,
-            figure: one.unwrap_or_else(|| format!("{many} {}", words::FAILED)),
-            changes: None,
-        };
+        return Says { wrong: true, figure: one.unwrap_or_else(|| format!("{many} {}", words::FAILED)), changes: None };
     }
     let passed = calls()
         .filter(|it| it.state == CallState::Done)
@@ -647,5 +377,5 @@ fn says(items: &[&Item], name: Option<&str>, wrong: &HashSet<ItemId>) -> Says {
         }
         _ => words::many(steps.len(), "step", "steps"),
     };
-    Says { name, wrong: false, figure, changes }
+    Says { wrong: false, figure, changes }
 }

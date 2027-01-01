@@ -22,7 +22,7 @@
 /* All of a talk is its words, not the room beside them. */
 .talk-scroll.all-taken.all-taken { background-image: none; }
 .all-taken .talk-row { background: var(--soft); }
-.talk-row { display: flow-root; position: relative; max-width: calc(var(--words-wide) + 56px); margin: 0 auto; padding: var(--above, 0px) 28px calc(var(--below, 0px) + var(--stays, 0px)); }
+.talk-row { display: flow-root; position: relative; min-height: var(--part, 0px); max-width: calc(var(--words-wide) + 56px); margin: 0 auto; padding: var(--above, 0px) 28px calc(var(--below, 0px) + var(--stays, 0px)); }
 .goes-on { display: flex; gap: 6px; }
 .talk-end { position: relative; padding-bottom: calc(var(--air, 90px) + var(--room, 0px)); }
 .away { display: none; }
@@ -365,7 +365,6 @@
 .told-does:is(:hover, :focus-visible, [aria-expanded="true"]) .arrow { opacity: 1; }
 .told-does[aria-expanded="true"] .arrow { transform: rotate(90deg); }
 /* How long it runs, from its first half second on. */
-.told-long .clock { animation: told-long var(--goes) var(--late) var(--lands) both; }
 @keyframes told-long { from { opacity: 0; } }
 .told-took { min-width: 38px; text-align: right; }
 .told-room { padding: 0 0 6px; }

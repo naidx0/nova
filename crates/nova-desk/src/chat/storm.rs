@@ -412,14 +412,10 @@ impl World {
             }
             Is::Rest { about, open, .. } => format!("Rest {about} {open}"),
             Is::Live { it, .. } => format!("Live {it:?}"),
-            Is::Chapter { name, wrong, figure, changes, open, .. } => {
-                format!("Chapter {:?}", (name, wrong, figure, changes, open))
-            }
-            Is::Service { name, says, figure, open, .. } => format!("Service {:?}", (name, says, figure, open)),
             Is::Quiet { says, figure, wrong, open, .. } => format!("Quiet {:?}", (says, figure, wrong, open)),
             Is::Saw(all) => format!("Saw {:?}", all.iter().map(|it| (&it.name, it.kept)).collect::<Vec<_>>()),
             it @ (Is::Words { live: false, .. } | Is::Fold { .. } | Is::Files(_)) => format!("{it:?}"),
-            it @ (Is::Thinks { .. } | Is::Change { .. }) => format!("{it:?}"),
+            it @ Is::Thinks { .. } => format!("{it:?}"),
             _ => return None,
         })
     }

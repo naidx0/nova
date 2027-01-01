@@ -239,11 +239,10 @@ fn a_command_stands_there_as_it_was_typed_only_in_the_letters_of_code() {
             s.run(300.0);
         }
         assert_eq!(raw(&s, &all), [""; 0], "after {n} steps");
-        // Each call has its row, or is said in one with those of its kind (LEAD, 30 December, #730): none is missing, none twice.
+        // Each call has its row: none is missing, none twice (#755, number 182).
         let calls = all.iter().filter(|it| matches!(it, Body::Call(_))).count();
         let rows = s.window.nova.desk.talk(thing(&s));
-        let said: usize =
-            rows.filter_map(|it| if let nova_desk::Is::Live { it, .. } = it.is { Some(it.many) } else { None }).sum();
+        let said = rows.filter(|it| matches!(it.is, nova_desk::Is::Live { .. })).count();
         assert_eq!(said, calls, "after {n} steps: {:?} {}", s.each(".told-what"), s.text());
     }
     // Its steps begin where the sign before what it said does, at the edge of the words (decided 64).

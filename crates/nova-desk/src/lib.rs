@@ -87,9 +87,9 @@ pub mod sources;
 mod steers;
 pub mod steps;
 mod story;
-pub use deeds::{Now, OPENS, OpenPlace, Opened, Uses, WayTo};
+pub use deeds::{Now, Opened, Uses, WayTo};
+pub use story::CARD;
 pub use story::{BLOCK, Tally};
-pub use story::{CARD, CLOCK};
 pub mod panels;
 mod swap;
 pub mod table;
@@ -4048,7 +4048,12 @@ impl Desk {
         let done = it.why == nova_model::Why::Done && it.gave_up.is_none();
         // What proves its work stands in that line instead.
         let plain = done && self.proof(thing, row).is_none();
-        let ended = Some(end).filter(|end| plain && chat.worked(end)).and_then(|end| chat.outcome(end));
+        let mut ended = Some(end).filter(|end| plain && chat.worked(end)).and_then(|end| chat.outcome(end));
+        // The line of its work says how long it took.
+        let folds = chat.folds_away(end.n);
+        if let Some(it) = ended.as_mut().filter(|_| folds) {
+            it.says = words::DONE.into();
+        }
         Some(Told {
             at: end.at,
             took: chat.took(end),
@@ -4056,7 +4061,7 @@ impl Desk {
             read,
             model,
             newest: chat.last_end() == Some(end.id),
-            says_took: !done || ended.is_some(),
+            says_took: !done || ended.is_some() || folds,
             end: ended,
         })
     }
@@ -4183,6 +4188,11 @@ impl Desk {
         self.chat(thing).map(Chat::tally)
     }
 
+    /// This row is a step of the part that goes on: so many lines of that part stand over it.
+    pub fn goes_on_under(&self, thing: ThingId, row: usize) -> Option<usize> {
+        self.chat(thing)?.goes_on_under(row)
+    }
+
     /// Whether the turn that did this is over.
     pub fn is_of_past(&self, thing: ThingId, item: ItemId) -> bool {
         self.chat(thing).is_some_and(|it| it.item(item).is_some_and(|item| it.turn_of(item.n).is_some()))
@@ -4260,7 +4270,7 @@ impl Desk {
     pub fn heard(&self, thing: ThingId) -> Option<Ms> {
         let (since, says) = self.at_work(thing)?;
         let said = match &self.commands(thing)[..] {
-            [] if words::is_its_own(&says) => self.thing(thing)?.did,
+            [] if words::is_its_own(&says) && says != words::WORKING => self.thing(thing)?.did,
             all => all.iter().filter_map(|it| it.said).max(),
         };
         said.filter(|at| at - since >= 60_000)

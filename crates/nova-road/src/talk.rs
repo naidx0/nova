@@ -48,8 +48,8 @@ fn stays(row: &Row) -> bool {
         // Of pictures the page has only their names and files.
         Is::Work(line) => !line.live && line.to.is_none() || row.inside > 0 && !line.pictures.is_empty(),
         // All that these say was put together when they got their number.
-        Is::Fold { .. } | Is::Rest { .. } | Is::Live { .. } | Is::Chapter { .. } | Is::Thinks { .. } => true,
-        Is::Service { .. } | Is::Change { .. } | Is::Quiet { .. } | Is::Files(_) | Is::Saw(_) | Is::Read { .. } => true,
+        Is::Fold { .. } | Is::Rest { .. } | Is::Live { .. } | Is::Thinks { .. } => true,
+        Is::Quiet { .. } | Is::Files(_) | Is::Saw(_) | Is::Read { .. } => true,
         Is::Passed { .. } | Is::Job { .. } | Is::Made(_) | Is::Plan { .. } | Is::Ask(_) => false,
         Is::Words { live: true, .. } | Is::Shared(_) | Is::Speaks(_) | Is::End(_) | Is::Over(..) => false,
     }
@@ -147,15 +147,9 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
             let older = desk.trace(desk.work_of(thread)).is_some_and(|it| it.many_among(&job.among).1);
             json!({"job":job.name, "sign":sign, "asks":job.asks > 0, "result":job.says(), "wrong":job.ends.failed > 0, "follows":job.messages, "among":json!({"who":job.among.who, "older":older}), "crew":super::crew(desk, thread, job.crew)})
         }
-        // What it did, and what came of that or how long it took. In Nova's own talk only that.
-        Is::Fold { took, about, failed, open } if desk.nova() != Some(thread) && !about.is_empty() => {
-            let took = words::took(took).unwrap_or_default();
-            let result = [failed, &*took].into_iter().filter(|it| !it.is_empty()).collect::<Vec<_>>().join(", ");
-            json!({"fold":about, "result":result, "wrong":!failed.is_empty(), "open":open})
-        }
-        Is::Fold { took, open, .. } => json!({"fold":words::worked(took), "open":open}),
-        Is::Chapter { name, wrong, figure, changes, open, .. } => {
-            json!({"line":name, "sign":if wrong { "cross" } else { "check" }, "result":figure, "wrong":wrong, "lines":changes.map(|it| (it.added, it.removed)), "open":open})
+        // How long it worked, and what failed in that. What it did stands in the line once it is open.
+        Is::Fold { took, failed, open, .. } => {
+            json!({"fold":words::worked(took), "result":failed, "wrong":!failed.is_empty(), "open":open})
         }
         // What it says before it begins is the line of what it did then, and opens into that.
         Is::Head { says, works, wrong, figure, changes, open } => {
@@ -172,24 +166,12 @@ pub fn row(desk: &Desk, thread: ThingId, allowed: May, at: usize) -> Option<(Val
         Is::Thinks { text, open, .. } => {
             json!({"line":nova_model::plain_line(&text), "open":open, "whole":open.then_some(text)})
         }
-        Is::Service { name, says, figure, open, .. } => {
-            json!({"line":format!("{name} {says}"), "result":figure, "open":open})
-        }
-        Is::Change { path, out, changes, open } => {
-            // One reads it from its beginning.
-            let out = out.trim_end();
-            json!({"line":words::short_path(path), "lines":(changes.added, changes.removed), "open":open, "changed":true, "bare":out.is_empty(),
-                "out":open.then(|| &out[..out.floor_char_boundary(OUT)]), "more":open && out.len() > OUT})
-        }
+        Is::Chapter | Is::Service => json!({}),
         Is::Quiet { says, figure, wrong, open, .. } => {
             json!({"line":says, "result":figure, "wrong":wrong, "folds":true, "open":open})
         }
         Is::Live { it, .. } if it.runs => {
             json!({"now":[{"says":format!("{} {}", it.who, it.words()).trim(), "wrong":it.wrong}]})
-        }
-        // Several steps in one line, which opens into them.
-        Is::Live { it, .. } if it.many > 1 => {
-            json!({"line":it.words(), "result":it.came, "lines":it.changes.map(|it| (it.added, it.removed)), "folds":true, "open":it.shows})
         }
         // Over, it opens as each other step does.
         Is::Live { it, .. } => {

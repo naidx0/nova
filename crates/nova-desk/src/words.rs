@@ -550,7 +550,7 @@ pub fn says_nothing(line: &str) -> bool {
 
 /// What it does with nothing but its model.
 pub fn is_its_own(line: &str) -> bool {
-    [WAITS, LOOKS, AT_WORK, THINKING, WRITES].contains(&line) || tries(line)
+    [WAITS, LOOKS, AT_WORK, WORKING, THINKING, WRITES].contains(&line) || tries(line)
 }
 
 /// Its request got no answer, and its program sends it once more. The engine says why: "Overloaded. Trying again, 2 of 10".
@@ -581,7 +581,7 @@ pub const AT_WORK: &str = "At work";
 pub const WORKING: &str = "Working";
 /// As the engine says it.
 pub const SHORTENS: &str = "Shortening its memory";
-pub const WRITES: &str = "Writing the answer";
+pub const WRITES: &str = "Writing";
 pub const THOUGHT: &str = "Thought";
 pub const HEARD: &str = "Heard from";
 pub const FAILED: &str = "failed";
@@ -639,9 +639,10 @@ fn searched(target: &str) -> String {
     searched_in("the code", target)
 }
 
+/// "for round(" is a word of the code as its agent wrote it. What only a program reads has other signs.
 pub(crate) fn searched_in(place: &str, target: &str) -> String {
     let what = target.trim();
-    let plain = |c: char| c.is_alphanumeric() || matches!(c, ' ' | '_' | '-');
+    let plain = |c: char| c.is_alphanumeric() || matches!(c, ' ' | '_' | '-' | '.' | ':' | '/' | '(' | ')');
     if what.contains(char::is_alphanumeric) && what.chars().all(plain) {
         format!("{place} for {what}")
     } else {
@@ -744,6 +745,33 @@ pub(crate) fn deed(did: &Did) -> &'static str {
     }
 }
 
+/// The verb of its line, which is the same before it and after, and also when it came to nothing. What only ever stands there once
+/// it is done keeps the word for that.
+pub(crate) fn does(did: &Did) -> &'static str {
+    match (did.what, did.drew.as_ref().map(|it| it.did)) {
+        (What::Looked, _) => "Look at",
+        (What::Found | What::Lacked, _) => "Look for",
+        (What::Read, _) => "Read",
+        (What::Ran | What::Errand, _) => "Work on",
+        (What::Drew, None) => "Draw on",
+        (What::Drew, Some(Drawn::Added)) => "Draw",
+        (What::Drew, Some(Drawn::Changed)) | (What::Changed, _) => "Change",
+        (What::Drew, Some(Drawn::Removed)) | (What::Removed, _) => "Remove",
+        (What::Drew, Some(Drawn::Shown)) | (What::Showed, _) => "Show",
+        (What::Told, _) => "Tell",
+        (What::TookOver, _) => "Take over",
+        (What::Asked, _) => "Ask",
+        (What::Stopped, _) => "Stop",
+        (What::Started, _) => "Start",
+        (What::Opened, _) => "Open",
+        (What::Took, _) => "Take",
+        (What::Plan, _) => "Plan",
+        (What::Closed, _) => "Close",
+        (What::Set, _) => "Set",
+        _ => did.verb(),
+    }
+}
+
 /// Why something came to nothing, for the person. What the agent was told stands in the opened step.
 pub(crate) fn why(did: &Did) -> Option<&'static str> {
     let no = did.no.as_deref().filter(|_| !did.found_nothing())?;
@@ -794,24 +822,6 @@ pub(crate) fn opened(all: &[&Did]) -> String {
         names.push(format!("{more} more"));
     }
     of.first().map_or_else(String::new, |it| format!("{} {}", deed(it), and(names)))
-}
-
-/// What runs now, the newest last: "Editing 3 files", or the newest of them.
-pub fn runs(calls: &[&Call]) -> Option<String> {
-    let last = calls.last()?;
-    let same: Vec<_> = calls.iter().copied().filter(|call| is_same(&call.tool, &last.tool)).collect();
-    Some(if same.len() > 1 {
-        format!("{} {}", verb(&last.tool, CallState::Running), many_of(&last.tool, &same))
-    } else {
-        line(last)
-    })
-}
-
-/// One step while it is at it, in the words that its line in the talk has.
-pub fn step(call: &Call) -> String {
-    let own = matches!(call.tool, Tool::Other(_) | Tool::Agent);
-    let now = if own { None } else { crate::deeds::says(call) };
-    now.map_or_else(|| line(&Call { state: CallState::Running, ..call.clone() }), |it| it[0].clone())
 }
 
 /// Several of a kind behind their verb: "6 files".
@@ -1700,7 +1710,7 @@ pub fn lines(added: u32, removed: u32) -> String {
 
 /// What stands under a turn that is over, or in Nova's own talk in the place of all it did before.
 pub fn worked(took: Ms) -> String {
-    format!("Done in {}", counts(took.max(1_000)))
+    format!("Worked for {}", counts(took.max(1_000)))
 }
 
 /// Behind the files of a plan, of those beside them: Nova cannot tell whose they are.
@@ -1719,7 +1729,7 @@ pub fn outcome(why: &Why, took: Ms, fails: bool) -> Option<(End, String)> {
     let after = |says: &str| format!("{says} after {}", counts(took.max(1_000)));
     Some(match why {
         Why::Done if fails => (End::Wrong, after("Ended")),
-        Why::Done => (End::Done, worked(took)),
+        Why::Done => (End::Done, format!("Done in {}", counts(took.max(1_000)))),
         Why::Stopped => (End::Stopped, after("Stopped")),
         Why::CutOff => (End::Stopped, after("Cut off")),
         Why::Failed(_) => (End::Failed, after("Failed")),

@@ -8,6 +8,8 @@ use nova_desk::{Is, Part};
 const WORDS: usize = 200;
 /// So long a line stands at least, or it only flickers.
 const STANDS: f64 = 1_000.0;
+/// In so many pictures a line is gone that goes into another one: a quarter of a second.
+const FOLDS: usize = 15;
 /// So many of the last steps stay in sight.
 const LAST: usize = 3;
 
@@ -47,15 +49,17 @@ struct Stood {
 #[derive(Default)]
 struct Watched {
     new: usize,
+    /// As many came after the turn was over and somebody opened its work and shut it again. In the film of 0.0.10 nobody did.
+    opened: usize,
     /// Which words came, and when.
     came: Vec<String>,
     steps: HashMap<nova_desk::RowId, Stood>,
     /// The most steps that stood in sight at once, without one that somebody opened.
     most: usize,
-    /// What was said in two places at once.
-    twice: HashSet<String>,
-    /// How often the page slid, and how many pictures it took for that.
-    slides: usize,
+    /// What was said in two places at once, in so many pictures.
+    twice: HashMap<String, usize>,
+    /// When the page slid and from where, and how many pictures it took for that.
+    slides: Vec<(f64, f32)>,
     moving: usize,
 }
 
@@ -64,13 +68,18 @@ fn watches(s: &mut Screen, reel: Reel) -> Watched {
     let thing = reel.thing.id;
     let (mut it, mut was, mut stood, mut slid) = (Watched::default(), None::<HashSet<String>>, None, false);
     let over = reel.all.iter().rev().find(|it| it.1 == "turn ends").map_or(f64::INFINITY, |it| it.0);
+    let presses = reel.presses.iter().map(|it| it.0).fold(f64::INFINITY, f64::min);
     plays_and_presses(s, reel, |s, at| {
         let seen = seen(&mut s.window.ui);
         let now = lines(&seen);
         if let Some(was) = &was {
             for line in now.iter().filter(|it| !was.contains(*it)) {
                 let new = new_in(line, was);
-                it.new += new;
+                if at < presses {
+                    it.new += new
+                } else {
+                    it.opened += new
+                }
                 if new > 0 {
                     it.came.push(format!("{:5.1} s {new:2} {line}", at / 1000.0));
                 }
@@ -82,13 +91,22 @@ fn watches(s: &mut Screen, reel: Reel) -> Watched {
         }
         let y = s.window.ui.node(s.one(".talk-scroll")).scroll.y;
         let moves = stood.replace(y).is_some_and(|old: f32| (old - y).abs() > 0.01);
-        it.slides += usize::from(moves && !slid);
+        if moves && !slid {
+            it.slides.push((at / 1_000.0, y));
+        }
         it.moving += usize::from(moves);
         slid = moves;
         let desk = &s.window.nova.desk;
-        let mut says = vec![];
+        let (mut says, mut one_alone) = (vec![], vec![]);
         for at_row in 0..desk.rows(thing) {
-            let Some(row) = desk.row(thing, at_row).filter(|it| it.id.part == Part::Live) else { continue };
+            let Some(row) = desk.row(thing, at_row) else { continue };
+            // The line that counts says one step alone in its own words.
+            if let Is::Quiet { says, .. } = &row.is {
+                one_alone.push(says.to_string());
+            }
+            if row.id.part != Part::Live {
+                continue;
+            }
             let Is::Live { it: step, .. } = row.is else { continue };
             let line = step.words().to_owned();
             let one = it.steps.entry(row.id).or_insert(Stood { from: at, until: at, says: vec![] });
@@ -100,10 +118,14 @@ fn watches(s: &mut Screen, reel: Reel) -> Watched {
         }
         it.most = it.most.max(says.len());
         let all = seen["lines"].as_array().unwrap().iter().chain(seen["dock"].as_array().unwrap());
-        let all: Vec<_> = all.map(|it| it[4].as_str().unwrap()).collect();
-        for line in says {
-            if all.iter().filter(|it| it.contains(&*line)).count() > 1 {
-                it.twice.insert(line);
+        let all: Vec<_> = all.map(|it| (it[0].as_f64().unwrap() as i32, it[4].as_str().unwrap())).collect();
+        for line in &says {
+            // The same file can be changed twice, and that is two steps.
+            let steps = says.iter().chain(&one_alone).filter(|it| it.contains(&**line)).count();
+            // What lies within another thing is listed with each of the two.
+            let places: HashSet<_> = all.iter().filter(|it| it.1.contains(&**line)).map(|it| it.0).collect();
+            if places.len() > steps {
+                *it.twice.entry(line.clone()).or_default() += 1;
             }
         }
     });
@@ -134,20 +156,27 @@ fn there_is_little_to_read_while_an_agent_works() {
     let it = watches(&mut s, reel);
     let other: Vec<_> = it.steps.values().filter(|it| it.says.len() > 1).map(|it| it.says.join(" > ")).collect();
     let motion = it.moving as f64 / 60.0;
-    let (short, slides) = (it.short(over), it.slides);
+    let (short, slides) = (it.short(over), it.slides.len());
     println!(
-        "{} new words, {} steps with other words, {} said twice, {} gone at once, {slides} slides in {motion:.1} s",
+        "{} new words and {} when it is opened, {} steps with other words, {} said twice, {} gone at once, {slides} slides in {motion:.1} s",
         it.new,
+        it.opened,
         other.len(),
         it.twice.len(),
         short.len()
     );
+    println!("slides {:.1?}, twice {:?}", it.slides, it.twice);
     assert!(it.new <= WORDS, "{} words came new into sight:\n{}", it.new, it.came.join("\n"));
     assert!(other.is_empty(), "these changed their words: {other:#?}");
-    assert!(it.twice.is_empty(), "these were said in two places: {:#?}", it.twice);
+    let twice: Vec<_> = it.twice.iter().filter(|it| *it.1 > FOLDS).map(|it| it.0).collect();
+    assert!(twice.is_empty(), "these were said in two places: {twice:#?}");
     assert!(short.is_empty(), "these went before one could read them: {short:#?}");
     assert_eq!(it.most, LAST, "the last of them stay in sight");
-    assert!(slides <= 6 && motion <= 2.5, "the page slides {slides} times, {motion:.1} s of them in motion");
+    assert!(
+        slides <= 6 && motion <= 2.5,
+        "the page slides {slides} times, {motion:.1} s of them in motion: {:.1?}",
+        it.slides
+    );
 }
 
 /// Six steps in two seconds, and then six in half a second: the line that counts takes what nobody could read, and what is seen

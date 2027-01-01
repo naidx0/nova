@@ -103,6 +103,8 @@ struct Shown {
     joins: [bool; 2],
     /// The room over it and under it, and what it has of its own under it.
     beat: [i32; 3],
+    /// How high it is at the least.
+    least: i32,
     /// These words are the last of a turn that is over, and nobody has said anything after them.
     told: Option<bool>,
     /// The pages behind them are listed under it.
@@ -776,7 +778,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
             let near = |i: Option<usize>| i.filter(|_| came.is_some()).and_then(|i| nova.desk.row(thing, i));
             let only = near(Some(i + 1)).is_none_or(|it| it.inside < row.inside);
             near(i.checked_sub(1)).filter(|_| only).is_some_and(|it| match it.is {
-                Is::Head { figure, .. } | Is::Chapter { figure, .. } => Some(figure) == came,
+                Is::Head { figure, .. } => Some(figure) == came,
                 _ => false,
             })
         },
@@ -792,6 +794,7 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
         ],
         // In Nova's own talk everything stands in bubbles.
         beat: if around.messenger { [0; 3] } else { beat(nova, around, i, &row) },
+        least: if around.messenger { 0 } else { least(nova, around, i) },
         told: newest,
         lists: pages.is_some_and(|it| it.2),
         changed: if let Is::Work(it) = &row.is { changed(nova, thing, row.id, it) } else { None },
@@ -835,9 +838,10 @@ pub fn bind(doc: &mut Document, nova: &Nova, around: &Around, i: usize, old: Opt
     doc.toggle_class(node, "in-line", in_line);
     doc.toggle_class(node, "joins-above", shown.joins[0]);
     doc.toggle_class(node, "joins-below", shown.joins[1]);
-    if old.is_none_or(|old| old.beat != shown.beat) {
+    if old.is_none_or(|old| (old.beat, old.least) != (shown.beat, shown.least)) {
         let [over, below, own] = shown.beat.map(|it| format!("{it}px"));
-        doc.style(node).var("--above", &over).var("--below", &below).var("--own", &own);
+        let least = format!("{}px", shown.least);
+        doc.style(node).var("--above", &over).var("--below", &below).var("--own", &own).var("--part", &least);
     }
     doc.toggle_class(node, "row-told", shown.told.is_some());
     doc.toggle_class(node, "row-whole", whole);
@@ -955,28 +959,17 @@ pub fn says(nova: &Nova, thing: ThingId, row: &Row) -> String {
             let job = nova.desk.job(thing, row.id, *open);
             some(&[&job.name, &job.says()])
         }
-        Is::Fold { took, about, failed, .. } => {
-            if about.is_empty() {
-                words::worked(*took)
-            } else {
-                some(&[about, failed])
-            }
-        }
+        Is::Fold { took, failed, .. } => some(&[&words::worked(*took), failed]),
         Is::Rest { about, .. } => (*about).into(),
         Is::Live { it, .. } => {
             let changes = it.changes.map_or_else(String::new, |it| words::lines(it.added, it.removed));
             some(&[&it.who, it.words(), &changes, &it.came, &it.wrong])
         }
-        Is::Head { says: name, figure, changes, .. } | Is::Chapter { name, figure, changes, .. } => {
+        Is::Head { says: name, figure, changes, .. } => {
             some(&[name, figure, &changes.map_or_else(String::new, |it| words::lines(it.added, it.removed))])
         }
         Is::Thinks { text, .. } => text.to_string(),
-        Is::Service { name, says, figure, .. } => some(&[name, says, figure]),
-        Is::Change { path, out, changes, .. } => {
-            // Nobody takes the end of it for the whole.
-            let lacks = nova.desk.lacks_lines(thing, row.id).map(|it| it.0 + "\n").unwrap_or_default();
-            format!("{} {}\n{lacks}{out}", plugs::called(path), words::lines(changes.added, changes.removed))
-        }
+        Is::Chapter | Is::Service => String::new(),
         Is::Quiet { says, figure, .. } => some(&[says, figure]),
         Is::Saw(all) => all.iter().map(|it| crate::files::shot_called(nova, it)).collect::<Vec<_>>().join("\n"),
         Is::Read { open: false, .. } => String::new(),
@@ -1023,13 +1016,7 @@ pub fn says_all(nova: &Nova, thing: ThingId) -> String {
             &mut step,
             matches!(
                 row.is,
-                Is::Work(_)
-                    | Is::Passed { .. }
-                    | Is::Job { .. }
-                    | Is::Chapter { .. }
-                    | Is::Live { .. }
-                    | Is::Service { .. }
-                    | Is::Quiet { .. }
+                Is::Work(_) | Is::Passed { .. } | Is::Job { .. } | Is::Head { .. } | Is::Live { .. } | Is::Quiet { .. }
             ),
         );
         out.push_str(if out.is_empty() {
@@ -1075,19 +1062,20 @@ fn stands(around: &Around, row: &Row) -> Option<(Whose, [i32; 2])> {
         Is::Said(_) => (Said, [4, 0]),
         Is::Words { .. } => (Its, [2; 2]),
         Is::Work(it) if row.inside == nova_desk::BLOCK && (it.tool.is_some() || it.thought) => (Ground, [0; 2]),
-        Is::Live { .. } | Is::Service { .. } => (Its, [6; 2]),
+        Is::Live { .. } => (Its, [6; 2]),
         Is::Work(_) | Is::Rest { .. } => (Its, [5; 2]),
         Is::Job { .. } => (Its, [5, 6]),
         Is::Passed { .. } => (Its, [5; 2]),
-        Is::Head { .. } | Is::Chapter { .. } => (Its, [5, 6]),
+        Is::Head { .. } => (Its, [5, 6]),
         Is::Fold { .. } => (Its, [4; 2]),
         // What it thinks stands where its next step comes, and that moves nothing.
+        Is::Chapter | Is::Service => return None,
         Is::Quiet { .. } | Is::Thinks { .. } => (Its, [6; 2]),
         Is::Files(_) => (Under, [0, 5]),
         Is::Made(_) | Is::Saw(_) => (Under, [0; 2]),
         // While it is worked by, the line over the box has it.
         Is::Plan { .. } if around.above == Some(row.id.item) => return None,
-        Is::Change { .. } | Is::Plan { .. } => (Its, [0; 2]),
+        Is::Plan { .. } => (Its, [0; 2]),
         Is::Shared(_) => (Its, [6; 2]),
         Is::Ask(it) if it.open => return None,
         // It opens in the room under its answer and brings its own.
@@ -1151,12 +1139,34 @@ pub fn ends_told(nova: &Nova, thing: ThingId) -> bool {
     last.is_some_and(|i| nova.desk.row(thing, i).is_some_and(|row| is_told_under(nova, thing, i, &row)))
 }
 
+/// The part that goes on has the room of all its lines from its first step on: the one that counts, the last three steps, and two of
+/// what a command says or of a thought. So the page goes up once for it, and no step that comes moves what one reads (#755,
+/// number 182).
+fn of_part() -> f32 {
+    4.0 * opened::LINE + opened::says_high(2)
+}
+
+/// So high the last line of that part is at least.
+fn least(nova: &Nova, around: &Around, i: usize) -> i32 {
+    let Some(over) = nova.desk.goes_on_under(around.thing, i).filter(|_| next(nova, around, i).is_none()) else {
+        return 0;
+    };
+    let high = |i| match nova.desk.row(around.thing, i).map(|it| it.is) {
+        Some(Is::Live { it, .. }) => opened::high(it),
+        // Two lines of a thought, in the air around them.
+        Some(Is::Work(it)) if it.thought => 50.0,
+        _ => opened::LINE,
+    };
+    (of_part() - (i - over..i).map(high).sum::<f32>()).max(0.0) as i32
+}
+
 /// So much of a row is room around it.
 pub fn room(nova: &Nova, around: &Around, i: usize) -> f32 {
     if around.messenger {
         return 0.0;
     }
-    nova.desk.row(around.thing, i).map_or(0.0, |row| beat(nova, around, i, &row)[..2].iter().sum::<i32>() as f32)
+    let free = (least(nova, around, i) as f32 - opened::LINE).max(0.0);
+    nova.desk.row(around.thing, i).map_or(0.0, |row| beat(nova, around, i, &row)[..2].iter().sum::<i32>() as f32 + free)
 }
 
 /// It has a row, and nobody sees anything there.
@@ -1175,12 +1185,9 @@ fn kind(is: &Is) -> &'static str {
         Is::Fold { .. } => "row-fold",
         Is::Rest { .. } => "row-rest",
         Is::Live { .. } => "row-live",
-        Is::Chapter { .. } => "row-chapter",
         Is::Head { .. } => "row-heads",
         Is::Thinks { .. } => "row-thinks",
-        Is::Service { .. } => "row-service",
-        Is::Change { .. } => "row-change",
-        Is::Quiet { .. } => "row-quiet",
+        Is::Chapter | Is::Service | Is::Quiet { .. } => "row-quiet",
         Is::Read { .. } => "row-read",
         Is::Made(_) => "row-made",
         Is::Saw(_) => "row-saw",
@@ -1239,12 +1246,7 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
             _ = opened::step(doc, node, nova, (thing, id), &it, shown.ends)
         }
         Is::Thinks { text, open, live } => _ = opened::thinks(doc, node, nova, (thing, id), &text, [open, live]),
-        Is::Service { key, name, says, figure, open, .. } => {
-            _ = opened::service(doc, node, (thing, id), key, [name, says, figure], open)
-        }
-        Is::Change { path, out, changes, open } => {
-            _ = opened::change(doc, node, nova, (thing, id), (path, out), changes, open)
-        }
+        Is::Chapter | Is::Service => {}
         Is::Quiet { says, figure, wrong, open, .. } => {
             _ = opened::quiet(doc, node, (thing, id), [says, figure], wrong, open)
         }
@@ -1265,21 +1267,9 @@ fn draw(doc: &mut Document, node: NodeId, nova: &Nova, thing: ThingId, row: Row,
         Is::Work(it) => _ = work(doc, node, nova, (thing, id), &it, shown.picture, shown.inside > 0),
         Is::Passed { all, open } => _ = passed::draw(doc, node, nova, (thing, id), &all, open),
         Is::Job { open, .. } => _ = passed::job(doc, node, nova, (thing, id), open),
-        Is::Chapter { name, wrong, services, figure, changes, open } => {
-            _ = opened::chapter(doc, node, (thing, id), ([name, figure], services), changes, wrong, open)
-        }
+        // What it did in that time stands in the hint.
         Is::Fold { took, about, failed, open } => {
-            // How long it took stands under its last words. In Nova's own talk this line is there.
-            let took = words::worked(took);
-            _ = fold(
-                doc,
-                node,
-                thing,
-                id,
-                if shown.messenger || about.is_empty() { &took } else { about },
-                [about, failed],
-                open,
-            )
+            _ = fold(doc, node, thing, id, &words::worked(took), [about, failed], open)
         }
         Is::Rest { kinds, about, open, .. } => _ = rest(doc, node, nova, (thing, id), &kinds, about, open),
         Is::Live { it, .. } if shown.said_above => {

@@ -26,7 +26,7 @@ use nova_model::{
     NOT_ENDED, Plan, Rev, Sent, Since, Tail, ThingId, Tool, What, Who, Why, parts, plain_line, sources::Read,
 };
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// How much stays here of a talk that nobody looks at.
@@ -49,14 +49,11 @@ pub enum Part {
     Rest,
     /// The newest steps of the work that goes on. Its item is the first of all of them.
     Live,
-    /// A chapter of a turn that is over, by its first item, and steps of a kind that stand together in it.
+    /// What was said before a chapter began, over what was done in it, by the item of those words.
     Chapter,
+    /// What its agent was not allowed to do.
     Kind,
-    /// Whether steps that are one row stand open under it, by the first of them. No row is called so.
-    Bunch,
-    /// One of the steps in such a row.
-    Step,
-    /// The steps of a chapter that are done, but for the last few, while its turn goes on. Its item is the first of the chapter's.
+    /// The steps of a chapter that are done, but for the last few while it goes on. Its item is the first of the chapter's.
     Past,
     Item,
     /// The pages of the web behind an answer, under all else of it, and what is no page of that list. The second has no row: it
@@ -311,42 +308,17 @@ pub(crate) enum Made {
         about: String,
         open: bool,
     },
-    /// A step of the turn that goes on.
+    /// A step, in its own line.
     Live(crate::deeds::Now),
     /// The places of steps that say the same. The first of them has the slot. Pictures in a turn that is over have the time
     /// at which that began: it stands behind those with one name.
     Again(Vec<u64>, Option<Ms>),
-    Chapter {
-        name: String,
-        /// Something in it failed and was never put right.
-        wrong: bool,
-        /// The signs of the services it used, while it is shut.
-        services: Vec<&'static str>,
-        figure: String,
-        changes: Option<Changes>,
-        open: bool,
-    },
     /// What it said before it began, over what it does then.
     Head { says: String, works: bool, wrong: bool, figure: String, changes: Option<Changes>, open: bool },
     /// So much of what it said stands over its last sentence, which is a head.
     Before(usize),
-    /// What it said beside the name of a chapter.
-    Says(String),
-    /// What it thought in a chapter.
-    Thinks { text: String, open: bool },
     /// What it thought or thinks where that was: its words are read from the item, so that more of them make only its row anew.
     Thought { open: bool, live: bool },
-    /// What it did with a service: the key of its sign and its name.
-    Service { key: &'static str, name: String, says: String, figure: String, reads: Vec<u64>, open: bool },
-    /// The lines of a file that it changed.
-    Change {
-        /// The places of the steps that changed it.
-        places: Vec<u64>,
-        path: String,
-        out: String,
-        changes: Changes,
-        open: bool,
-    },
     /// All else, in words. Open its steps stand under it in one block.
     Quiet { says: String, figure: String, wrong: bool, reads: Vec<u64>, open: bool },
     /// Those that help. `away`: under the line that holds the
@@ -488,12 +460,18 @@ pub(crate) struct Chat {
     run: Option<(u64, u64)>,
     /// From here on somebody is at it. The very first place: nothing folds at all.
     hand: Option<u64>,
+    /// They read further up, where the step that runs is out of sight.
+    reads_above: bool,
     /// Where the open chapter of the turn that goes on begins. Those before it are folded.
     pub(crate) chapter: u64,
     /// Of each plan that is through the place of its first message and of its last end.
     pub(crate) throughs: Vec<(u64, u64)>,
-    /// From where on the lines of each chapter stand, by its first place.
-    lines_from: RefCell<BTreeMap<u64, u64>>,
+    /// Which lines of each chapter stand in sight, by its first place.
+    in_sight: RefCell<BTreeMap<u64, InSight>>,
+    /// When a place in sight is free for a step that came faster than one can read.
+    folds_at: Cell<Option<Ms>>,
+    /// The time, as the desk said it last.
+    clock: Ms,
     /// The line that was pressed last, and the step that it gave its place to.
     gave_place: Option<(RowId, RowId)>,
     /// The lines that count with one step alone, and that step.
@@ -542,6 +520,20 @@ pub struct Thinks<'a> {
     pub since: Ms,
     /// The person wants to see all of it.
     pub open: bool,
+}
+
+/// So many of the last steps of the part that goes on stay in sight, and all before them is one line over them.
+const LAST: usize = 3;
+/// So long a step stands there at least. What comes faster than that goes into the line at once.
+pub const STANDS: Ms = 1_000;
+
+/// What of a chapter stands in sight, each in a line of its own.
+#[derive(Default)]
+struct InSight {
+    /// The last steps, by their places, and since when each of them stands there.
+    last: Vec<(u64, Ms)>,
+    /// All of it, also what stays because somebody is at it.
+    all: BTreeSet<u64>,
 }
 
 /// A line of what was done, and all the items that say the same, the newest last.
@@ -1196,13 +1188,8 @@ impl Chat {
     fn told_in(&self, id: RowId) -> Vec<u64> {
         match self.made(id) {
             Some(Made::Again(places, _)) => places.clone(),
-            Some(Made::Change { places, .. }) => places.clone(),
-            // It opens into its steps, and each of them has its words.
-            Some(Made::Live(it)) if it.many > 1 => vec![],
             _ if matches!(id.part, Part::Tests | Part::Lines) => self.proof_of(id),
-            _ if matches!(id.part, Part::Item | Part::Live | Part::Step) => {
-                self.item(id.item).map(|i| i.n).into_iter().collect()
-            }
+            _ if matches!(id.part, Part::Item | Part::Live) => self.item(id.item).map(|i| i.n).into_iter().collect(),
             _ => vec![],
         }
     }
@@ -1215,7 +1202,6 @@ impl Chat {
     /// And of what shows its lines without a press: the files that changed most in a chapter, and the newest step of a turn.
     fn stands_open(&self) -> impl Iterator<Item = u64> {
         self.made.values().flat_map(|made| match made {
-            Made::Change { places, .. } => places.clone(),
             Made::Live(it) if !it.last.is_empty() => vec![it.n],
             _ => vec![],
         })
@@ -1352,11 +1338,6 @@ impl Chat {
             return self.gave_place = Some((id, one));
         }
         self.gave_place = None;
-        // What several steps say in one row opens into those steps, and each of them as a row of its own does.
-        let id = match self.made(id) {
-            Some(Made::Live(it)) if it.many > 1 => RowId { part: Part::Bunch, ..id },
-            _ => id,
-        };
         let (first, last) = match id.part {
             Part::Fold => self.away(n).map_or((n, n), |it| (it.first, it.last)),
             Part::Rest
@@ -1368,8 +1349,6 @@ impl Chat {
             | Part::Live
             | Part::Chapter
             | Part::Kind
-            | Part::Bunch
-            | Part::Step
             | Part::Past
             | Part::Item
             | Part::Read
@@ -1406,7 +1385,7 @@ impl Chat {
             }
         }
         open.iter().for_each(|id| _ = self.unfolded.remove(id));
-        let step = matches!(id.part, Part::Live | Part::Bunch | Part::Step | Part::Item);
+        let step = matches!(id.part, Part::Live | Part::Item);
         if step && !open.is_empty() {
             self.shut_at.insert(n);
         } else {
@@ -1431,7 +1410,7 @@ impl Chat {
             // Its head closes all that was opened in it.
             let carried = if id.part == Part::Fold { vec![] } else { self.carried(first) };
             for item in (first..=last).chain(carried).filter_map(|n| self.at(n)).map(|i| i.id).collect::<Vec<_>>() {
-                for part in [Part::Chapter, Part::Kind, Part::Rest, Part::Item, Part::Past] {
+                for part in [Part::Chapter, Part::Kind, Part::Rest, Part::Item, Part::Past, Part::Live] {
                     self.unfolded.remove(&RowId { item, part });
                 }
             }
@@ -1761,10 +1740,7 @@ impl Chat {
         self.unfolded.iter().any(|id| {
             let its = lines && matches!(id.part, Part::Chapter | Part::Past);
             let step = |i: &Item| self.is_step(i) || has_picture(i) || starts(i);
-            let work = matches!(
-                id.part,
-                Part::Kind | Part::Bunch | Part::Step | Part::Live | Part::Item | Part::Rest | Part::Job
-            );
+            let work = matches!(id.part, Part::Kind | Part::Live | Part::Item | Part::Rest | Part::Job);
             (its || work) && self.item(id.item).is_some_and(|i| (first..end).contains(&i.n) && (its || step(i)))
         })
     }
@@ -1776,6 +1752,7 @@ impl Chat {
 
     /// Where somebody is now. What waited for them to go folds when they do.
     pub fn hand(&mut self, hand: Hand) {
+        self.reads_above = hand == Hand::Above;
         let at = match hand {
             Hand::Away => None,
             Hand::At(id) => self.item(id.item).map(|i| i.n),
@@ -1864,14 +1841,22 @@ impl Chat {
         self.steps(first, end)
     }
 
-    /// The same for one row after the other. It is worked out once for all of a turn, which can have thousands.
+    /// The turn that `n` is in is over, and somebody opened its line: then it stands as it stood while it went on.
+    fn is_opened(&self, n: u64) -> bool {
+        let of = |n: u64| Some(RowId { item: self.at(n)?.id, part: Part::Fold });
+        !self.nova
+            && self.unfolded.iter().any(|id| id.part == Part::Fold)
+            && self.away(n).is_some_and(|it| (it.first..=it.last).filter_map(of).any(|id| self.unfolded.contains(&id)))
+    }
+
+    /// What is out of sight of one row after the other. It is worked out once for all of a turn, which can have thousands.
     fn aways(&self) -> impl Fn(u64) -> Option<Away> {
         let last = Cell::new(None);
         move |n| match last.get() {
             Some((first, end, away)) if (first..=end).contains(&n) => away,
             _ => {
                 let (first, end) = self.turn_of(n).unwrap_or((n, u64::MAX));
-                let away = self.away(n);
+                let away = self.away(n).filter(|_| !self.is_opened(n));
                 last.set(Some((first, end, away)));
                 away
             }
@@ -1932,6 +1917,11 @@ impl Chat {
         if was < from && was < self.end() {
             self.refresh(was, from.min(self.end()) - 1, &[], &[]);
         }
+    }
+
+    /// Whether what the turn did that ends here has a line of its own, or gets one: "Worked for 27 s".
+    pub(crate) fn folds_away(&self, end: u64) -> bool {
+        !self.nova && self.turn_of(end).is_some_and(|(first, end)| self.steps(first, end).is_some())
     }
 
     fn steps(&self, first: u64, end: u64) -> Option<Away> {
@@ -2619,7 +2609,6 @@ impl Chat {
         let mut closed = false;
         // The first of the thoughts with nothing between them.
         let mut thinks = None;
-        let mut story: VecDeque<Told> = VecDeque::new();
         // The rows of talks with other sessions, by the place at which they stand.
         let mut talks: BTreeMap<u64, Vec<&Item>> = BTreeMap::new();
         let opened = self
@@ -2649,7 +2638,8 @@ impl Chat {
                 continue;
             }
             let ends = is_end(item);
-            if let Some(it) = away.as_ref().filter(|it| if self.nova { ends } else { it.first == n }) {
+            if let Some(it) = away.filter(|it| if self.nova { ends } else { it.first == n }) {
+                let it = &it;
                 let steps = || (it.first..=it.last).filter(|n| self.is_away(*n, it) && !self.is_put_right(*n));
                 let of = |n: u64| Some(RowId { item: self.at(n)?.id, part: Part::Fold });
                 let open = (it.first..=it.last).filter_map(of).any(|id| self.unfolded.contains(&id));
@@ -2672,16 +2662,9 @@ impl Chat {
                     now_made.push((id, fold));
                     let below = steps().filter(|_| self.nova && open).filter_map(|n| self.at(n));
                     (HEAD + 1..).zip(below).for_each(|(at, item)| row(&mut new, item, stretch, n, at, None));
-                    if !self.nova {
-                        story = if open { self.story(it).into() } else { VecDeque::new() };
-                    }
+                    // "Who opens it finds what stood there" (#755, number 182): all of it comes the way it came while that went on.
+                    away = away.filter(|_| self.nova || !open);
                 }
-            }
-            while let Some(it) = story.pop_front_if(|it| it.n == n) {
-                let was = made.get(&it.id) == it.made.as_ref() && it.of.iter().all(|n| same(*n));
-                let order = if it.order < ITEM { HEAD + it.order } else { it.order };
-                new.push(Slot { inside: it.inside, ..slot(n, order, it.id.item, it.id.part, was) });
-                now_made.extend(it.made.map(|made| (it.id, made)));
             }
             if let Body::Ended(ended) = &item.body {
                 let files = self.files(item);
@@ -2894,11 +2877,18 @@ impl Chat {
 
     /// When the first of its lines says something else.
     pub(crate) fn next_hour(&self) -> Option<Ms> {
-        self.hours.iter().map(|it| it.0).min()
+        self.hours.iter().map(|it| it.0).chain(self.folds_at.get()).min()
     }
 
     /// The time went on, so a line that names an hour that is over is written again.
     pub(crate) fn time(&mut self, now: Ms) {
+        self.clock = now;
+        if self.folds_at.get().is_some_and(|at| at <= now) {
+            self.folds_at.set(None);
+            if self.end() > self.from() {
+                self.refresh(self.chapter, self.end() - 1, &[], &[]);
+            }
+        }
         let over: Vec<_> = self.hours.extract_if(.., |it| it.0 <= now).collect();
         over.into_iter().for_each(|(_, id)| self.touch(id));
     }
@@ -3151,15 +3141,17 @@ impl Chat {
             let works = steps.iter().any(|i| self.is_running(i.n));
             let id = RowId { item: item.id, part: Part::Chapter };
             // Of the one that runs, unless somebody shut it, and of each that somebody opened or reads something in.
-            let goes = until > self.chapter || self.is_read(item.n + 1, until, true);
+            let goes = until > self.chapter && !self.is_opened(item.n) || self.is_read(item.n + 1, until, true);
             let by_hand = self.unfolded.contains(&id);
             let open = by_hand || goes && !self.shut.contains(&id);
             // Who still helps stands there also when it folds by itself, and a block of them has a line of its own for its end.
             let on = |it: &Slot| it.id.part == Part::Job || helps(it) && self.at(it.n).is_some_and(is_live);
             let helps_on = |it: &Slot| !self.shut.contains(&id) && on(it);
             let (wrong, figure, changes) = crate::story::came_of(&steps, &self.wrong);
-            // What failed is said once: by what is shut over it, or where it stands.
-            let figure = if open && wrong { String::new() } else { figure };
+            // What failed is said once: by what is shut over it, or where it stands. What came of it is said when it is over and
+            // folds, for until then each of its steps says so (#755, number 182).
+            let says_so = if wrong { !open } else { !works && (!open || by_hand) };
+            let (figure, changes) = if says_so { (figure, changes) } else { (String::new(), None) };
             let says = text[cut..].trim_end().to_owned();
             let head = Made::Head { says, works, wrong, figure, changes, open };
             let slot = Slot { order: slots[at].order + 1, id, version: version(id, &head), ..slots[at] };
@@ -3190,6 +3182,50 @@ impl Chat {
 
     fn failed_of(&self, steps: &[&Item]) -> String {
         Some(crate::story::came_of(steps, &self.wrong)).filter(|it| it.0).map_or_else(String::new, |it| it.1)
+    }
+
+    /// How many lines of the part that goes on stand over this one of them, or over the words that came after them: these can be its
+    /// answer, and until they are the head of what it does next nobody knows.
+    pub(crate) fn goes_on_under(&self, row: usize) -> Option<usize> {
+        let is = |it: &&Slot| it.inside == 2;
+        let last = self.slots.get(row).filter(|it| !self.nova && self.turn_of(it.n).is_none())?;
+        let over = self.slots[..row].iter().rev().take_while(is).count();
+        let words = || over > 0 && self.item(last.id.item).is_some_and(|it| matches!(it.body, Body::Words { .. }));
+        (is(&last) || words()).then_some(over)
+    }
+
+    /// Which of the steps of the part that goes on stand in sight: the last three, and each for a second at least. `steps`: the place
+    /// of each, and whether it still runs. What is out of sight once does not come back, so nothing comes between two of them.
+    fn stays_in_sight(&self, last: &mut Vec<(u64, Ms)>, steps: &[(u64, bool)]) {
+        let now = self.clock;
+        last.retain(|it| steps.iter().any(|step| step.0 == it.0));
+        // Who opens a talk in the middle of a turn finds them there.
+        let since = if last.is_empty() && steps.len() > LAST { 0 } else { now };
+        let newest = last.iter().map(|it| it.0).max();
+        let new: Vec<u64> = steps.iter().map(|it| it.0).filter(|n| newest.is_none_or(|it| *n > it)).collect();
+        let runs = |n: u64| steps.iter().any(|it| *it == (n, true));
+        let old = |it: &(u64, Ms)| now - it.1 >= STANDS;
+        let free = LAST.saturating_sub(last.len()) + last.iter().filter(|it| old(it) && !runs(it.0)).count();
+        // Where all three go on the next one has a place of its own.
+        let free = if last.iter().all(old) { free.clamp(1, LAST) } else { free.min(LAST) };
+        let show = &new[new.len() - new.len().min(free)..];
+        let mut over = (last.len() + show.len()).saturating_sub(LAST);
+        last.retain(|it| {
+            let goes = over > 0 && old(it) && !runs(it.0);
+            over -= usize::from(goes);
+            !goes
+        });
+        last.extend(show.iter().map(|n| (*n, since)));
+        // What runs for longer than that is in sight, however many go on beside each other.
+        let began = |n: u64| self.at(n).map_or(now, |i| i.at.min(now));
+        let hidden: Vec<u64> =
+            steps.iter().filter(|it| it.1).map(|it| it.0).filter(|n| last.iter().all(|it| it.0 != *n)).collect();
+        let (long, short): (Vec<u64>, Vec<u64>) = hidden.into_iter().partition(|n| now - began(*n) >= STANDS);
+        last.extend(long.into_iter().map(|n| (n, now)));
+        let newest = last.iter().map(|it| it.0).max();
+        let waits = steps.last().filter(|it| newest.is_none_or(|n| it.0 > n));
+        let frees = waits.and_then(|_| last.iter().filter(|it| !old(it)).map(|it| it.1).min());
+        self.folds_at.set(short.into_iter().map(began).chain(frees).min().map(|at| at + STANDS));
     }
 
     /// Of what is done in a chapter of a turn that stands the last few lines stay, and all before them is one line over them. Of one
@@ -3224,9 +3260,13 @@ impl Chat {
         self.lines_went.set(0);
         // Only those of the chapters that are looked at here: nothing is known of the others, and they stand as they stood.
         self.lines_of_one.borrow_mut().retain(|line, _| self.item(line.item).is_some());
-        let mut stood = self.lines_from.borrow_mut();
+        let mut in_sight = self.in_sight.borrow_mut();
         // Also in the turns before: a hand that comes there would take lines out of theirs again.
-        stood.retain(|first, _| *first >= self.from());
+        in_sight.retain(|first, _| *first >= self.from());
+        // In a turn without a word before its steps nothing holds them but the line of the turn itself.
+        let turn = |first: u64| if self.is_opened(first) { self.turn_of(first).map(|it| it.1) } else { None };
+        let turns: Vec<_> = chapters.iter().map(|it| turn(it.0)).collect();
+        let only = |first: u64| turn(first).is_some_and(|end| turns.iter().filter(|it| **it == Some(end)).count() == 1);
         for (first, lines) in chapters.into_iter().rev() {
             let until = (first..self.end()).find(|n| self.at(*n).is_some_and(|i| self.parts_heads(i)));
             let until = until.unwrap_or(self.end());
@@ -3249,37 +3289,50 @@ impl Chat {
             let head = first.checked_sub(1).and_then(|n| self.at(n)).map(|i| RowId { item: i.id, part: Part::Chapter });
             let (by_hand, read) =
                 (head.is_some_and(|it| self.unfolded.contains(&it)), self.is_read(first, until, false));
-            // "In a section the finished steps are one line that counts, and under it is the one that runs" (99, #743). One that was
-            // opened later shows all of them.
-            let to = match lines.last() {
-                _ if until <= self.chapter && headed && !self.is_open(past) && (by_hand || !read) => 0,
-                // Who was sent after the last step takes its place, as the next step does.
-                Some(it) if until > self.chapter => {
-                    if it.1.end < until {
-                        it.1.end
-                    } else {
-                        it.1.start
-                    }
-                }
-                _ => u64::MAX,
+            let goes_on = until > self.chapter && !self.is_opened(first);
+            // One that was opened later shows all of them.
+            let whole = !goes_on && !self.is_open(past) && (only(first) || headed && (by_hand || !read));
+            let sight = in_sight.entry(first).or_default();
+            // A thought and what it looks at have the place of the newest line, and the next step takes that. So does who was sent.
+            let quiet = |places: &std::ops::Range<u64>| {
+                is(&(places.start..places.start + 1), &|i| {
+                    crate::story::is_thought(i) || has_picture(i) || is_looking(i)
+                })
             };
-            let to = if to == 0 { 0 } else { self.folds_to(stood.get(&first).copied().unwrap_or(0), to) };
-            stood.insert(first, to);
+            if goes_on {
+                let steps = lines.iter().filter(|it| !quiet(&it.1)).map(|it| (it.1.start, is(&it.1, &is_live)));
+                self.stays_in_sight(&mut sight.last, &steps.collect::<Vec<_>>());
+            } else {
+                sight.last.clear();
+            }
             // What somebody opened stays, also when all around it folds. In the line that is open it stands already.
             let shows = self.is_open(past);
             let beside = |n| self.at(n).is_some_and(|i| self.beside.contains(&i.id));
-            let goes = |places: &std::ops::Range<u64>| {
-                places.start < to
-                    && !is(places, &is_live)
-                    && !is(places, &crate::story::is_not_let)
-                    && if shows {
-                        !beside(places.start)
+            let newest = lines.last().filter(|it| goes_on && it.1.end >= until).map(|it| it.1.start);
+            let stays = |places: &std::ops::Range<u64>| {
+                let n = places.start;
+                whole
+                    || if goes_on && !quiet(places) {
+                        sight.last.iter().any(|it| it.0 == n)
                     } else {
-                        !self.is_read(places.start, places.end, false)
-                            && !self.shut_at.iter().any(|n| places.contains(n))
+                        newest == Some(n) || is(places, &is_live)
+                    }
+                    || is(places, &crate::story::is_not_let)
+                    || if shows {
+                        beside(n)
+                    } else {
+                        self.is_read(n, places.end, false) || self.shut_at.iter().any(|n| places.contains(n))
+                    }
+                    || {
+                        // "Never under a hand", and it does so when that is over.
+                        let held = self.hand.is_some_and(|hand| n >= hand) && sight.all.contains(&n);
+                        self.holds_up.set(self.holds_up.get() || held);
+                        held
                     }
             };
-            let gone: Vec<_> = lines.iter().filter(|it| goes(&it.1)).collect();
+            let gone: Vec<_> = lines.iter().filter(|it| !stays(&it.1)).collect();
+            let stand = lines.iter().map(|it| it.1.start).filter(|n| gone.iter().all(|it| it.1.start != *n)).collect();
+            sight.all = stand;
             let its = |i: &&Item| {
                 !crate::story::is_thought(i)
                     && (self.is_step(i) || has_picture(i))
@@ -3298,7 +3351,7 @@ impl Chat {
             // One line says no less than that of it would.
             if !gone.is_empty() {
                 // Also of one that was shut, and goes long after those around it.
-                let went = to.wrapping_shl(16).wrapping_add(gone.len() as u64);
+                let went = gone.iter().fold(gone.len() as u64, |all, it| all.wrapping_add(it.1.start << 16));
                 self.lines_went.set(self.lines_went.get().wrapping_add(went));
             }
             if done.is_empty() {
@@ -3312,11 +3365,7 @@ impl Chat {
             let failed = self.failed_of(&done);
             let alone = gone.len() == 1 && done.len() == 1;
             // One alone says what its own line said.
-            let one = if let [one] = done[..] {
-                crate::deeds::step(one, &self.kept, false, crate::OpenPlace::No, false)
-            } else {
-                None
-            };
+            let one = if let [one] = done[..] { crate::deeds::step(one, &self.kept, false, false) } else { None };
             let says = one.map_or_else(|| words::activity(done.into_iter(), false), |it| it.words().to_owned());
             let (wrong, figure) = (!failed.is_empty(), if open { String::new() } else { failed });
             let line = Made::Quiet { says, wrong, figure, reads: vec![], open };
@@ -3351,7 +3400,7 @@ impl Chat {
         let mut all: Vec<_> = steps.iter().flat_map(|it| it.1.iter().copied()).collect();
         all.sort_by_key(|i| i.n);
         let mut told = vec![];
-        self.goes(&all, steps.iter().any(|it| self.is_running(it.0.n)), &mut told);
+        self.goes(&all, &mut told);
         told.sort_by_key(|it| (it.n, it.order));
         let slot = |(order, it): (u32, &Told)| {
             let version = version(it.id, it.made.as_ref());
@@ -3578,30 +3627,28 @@ impl Chat {
         }
         // What runs on behind it has a line of its own, and it does not wait for that.
         let runs = self.turn().filter_map(|i| match &i.body {
-            Body::Call(call) if call.state == CallState::Running && !call.behind => Some((i.at, call)),
+            Body::Call(call) if call.state == CallState::Running && !call.behind => Some(call),
             _ => None,
         });
         let mut runs: Vec<_> = runs.collect();
         runs.reverse();
-        let calls: Vec<_> = runs.iter().map(|it| it.1).collect();
-        // Several of a kind are counted. One is said as its line in the talk says it.
-        let says = match calls[..] {
-            [.., last] if calls.iter().filter(|it| words::is_same(&it.tool, &last.tool)).count() == 1 => {
-                Some(words::step(last))
-            }
-            _ => words::runs(&calls),
+        // Its line in the talk says what it does. Only who reads further up does not see that one (#755, number 182).
+        let says = |call: &Call| match crate::deeds::says(call).filter(|_| self.reads_above) {
+            Some(says) => says,
+            None => words::WORKING.into(),
         };
+        let since = || self.began().unwrap_or(last.at);
         let Some(last) = came else {
             let sent = |i: &&Item| !matches!(&i.body, Body::Said(it) if it.sent == Sent::Waiting);
             return Some((self.turn().find(sent).unwrap_or(last).at, idle.into()));
         };
-        Some(match (&last.body, says) {
+        Some(match (&last.body, runs.last()) {
             // The time of the turn goes on until its end, and does not begin again with the answer.
-            (Body::Words { done: false, .. }, _) => (self.began().unwrap_or(last.at), words::WRITES.into()),
+            (Body::Words { done: false, .. }, _) => (since(), words::WRITES.into()),
             (Body::Thought { took: None, .. }, _) => (last.at, words::THINKING.into()),
-            (_, Some(says)) => (runs.last()?.0, says),
+            (_, Some(call)) => (since(), says(call)),
             // Its hand is on a page or in a program.
-            (Body::Did(_), None) if is_looking(last) => (last.at, words::small(last).unwrap_or_else(|| idle.into())),
+            (Body::Did(_), None) if is_looking(last) => (since(), words::WORKING.into()),
             // What the last step was for stays until something else is said, so the line does not jump between two of them.
             (Body::Call(call), None) if !call.behind && call.tool != Tool::Agent => {
                 // Of several that ran side by side it is the one that ended last: its words stood there.
@@ -3613,12 +3660,10 @@ impl Chat {
                         newest = (ended, call);
                     }
                 }
-                (newest.0, words::step(newest.1))
+                (since(), says(newest.1))
             }
-            (Body::Call(call), None) => (last.at + call.took.unwrap_or(0), words::purpose(call).unwrap_or(idle).into()),
-            (Body::Did(did), None) if did.no.is_none() && !starts(last) => {
-                (last.at, words::small(last).unwrap_or_else(|| idle.into()))
-            }
+            (Body::Call(call), None) => (last.at + call.took.unwrap_or(0), idle.into()),
+            (Body::Did(did), None) if did.no.is_none() && !starts(last) => (since(), words::WORKING.into()),
             (Body::Thought { took, .. }, None) => (last.at + took.unwrap_or(0), idle.into()),
             _ => (last.at, idle.into()),
         })

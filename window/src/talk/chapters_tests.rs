@@ -113,7 +113,7 @@ fn of_forty_mixed_steps_the_one_that_failed_is_always_said() {
             let desk = &t.s.window.nova.desk;
             let all = desk.talk(super::tests::thing(&t.s));
             let red = all.filter_map(|it| if let nova_desk::Is::Live { it, .. } = it.is { Some(it) } else { None });
-            let red: Vec<_> = red.filter(|it| it.broken).map(|it| (it.did.clone(), it.many, it.last.len())).collect();
+            let red: Vec<_> = red.filter(|it| it.broken).map(|it| (it.says.clone(), it.last.len())).collect();
             // It has its own line until the next one is there, and after that the line over it says it (99, #743).
             let all = desk.talk(super::tests::thing(&t.s));
             let line = all.filter_map(|it| match it.is {
