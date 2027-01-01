@@ -456,6 +456,12 @@ impl Surface {
 		&self.inner
 	}
 
+	/// Nova: the same, to set it up in another way.
+	#[cfg(all(test, windows))]
+	pub(crate) const fn inner_mut(&mut self) -> &mut gpu::Surface {
+		&mut self.inner
+	}
+
 	/// Nova: lets the renderer that presents here let go of the surfaces no
 	/// frame took for a while.
 	#[cfg(target_os = "macos")]

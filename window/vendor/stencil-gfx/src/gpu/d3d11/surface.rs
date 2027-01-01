@@ -769,6 +769,31 @@ impl Surface {
 		}
 	}
 
+	/// As where nothing can be composed: the window itself has the chain.
+	pub(in crate::gpu) fn alone(&mut self) {
+		let shared = Arc::clone(&self.shared);
+		let _immediate = shared.immediate.lock();
+		self.composition = None;
+	}
+
+	/// Whether Windows makes another chain of this kind while this one lives.
+	pub(in crate::gpu) fn another(&self) -> bool {
+		let chain = &self.swap.as_ref().expect("a surface that is set up").chain;
+		let _immediate = self.shared.immediate.lock();
+		// SAFETY: a chain as this one is, for the live window or for nothing. It
+		// is let go at once.
+		unsafe {
+			let desc = chain.raw.GetDesc1().unwrap();
+			let (factory, device) = (&self.shared.factory, &self.shared.device);
+			if self.composition.is_some() {
+				factory.CreateSwapChainForComposition(device, &desc, None::<&IDXGIOutput>)
+			} else {
+				factory.CreateSwapChainForHwnd(device, self.hwnd, &desc, None, None::<&IDXGIOutput>)
+			}
+		}
+		.is_ok()
+	}
+
 	/// Puts `texel` into the last corner of the buffer that is drawn into next.
 	pub(in crate::gpu) fn mark(&self, texel: [u8; 4]) {
 		let swap = self.swap.as_ref().expect("a surface that is set up");
