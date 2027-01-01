@@ -3055,7 +3055,8 @@ fn what_a_row_grew_by_shows_when_the_next_row_is_off_it() {
         assert_eq!(ui.node(line).style().computed.get(Property::ClipPath).to_string(), "none");
         seen.push((clear, over > 0.5));
     }
-    assert!(seen[0] == (0.0, true) && seen.last() == Some(&(1.0, false)), "{seen:?}");
+    // It grows by one line from two, and the words of the next one begin below that from the first picture on.
+    assert!(seen[0].0 == 0.0 && seen.last() == Some(&(1.0, false)), "{seen:?}");
 }
 
 /// Decided 88: while the pointer is in the list no row changes its height. What needs more shows as much as fits.
@@ -4079,12 +4080,13 @@ fn the_sign_of_a_computer_that_is_away_stays_under_the_pointer() {
                 let over = left < x + w && x < left + wide && top < y + h && y < top + high;
                 assert!(!over, "{lines:?}, {name}: a button lies over it");
             }
-            let line = s.rect(s.part(it, ".first"));
-            if lines != Lines::Three {
+            // With one line at the end of it, and else where the computer is said.
+            if lines == Lines::One {
                 let [from, _, wide, _] = s.rect(it);
                 assert!((from + wide - 14.0 - x - w).abs() < 0.6, "{lines:?}: it ends 14 before the row: {there:?}");
-                assert!((line[1] + line[3] / 2.0 - y - h / 2.0).abs() < 1.1, "{lines:?}: beside the name");
             }
+            let beside = s.rect(s.part(it, if lines == Lines::One { ".first" } else { ".far" }));
+            assert!((beside[1] + beside[3] / 2.0 - y - h / 2.0).abs() < 1.1, "{lines:?}: beside the words");
         }
     }
 }

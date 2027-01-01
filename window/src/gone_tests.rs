@@ -347,15 +347,14 @@ fn a_question_that_is_open_leaves_it_to_the_foot() {
     assert_eq!(s.each(".foot-away"), ["Mac Studio is away. What you write goes out when it is back"]);
 }
 
-/// In the list it is that sign, with one and two lines at the end of the row and with three where the computer stands else. With
-/// two the name of the computer stands under it, as in every row. What was at work says since when its computer is away. The
-/// card of the session has its name.
+/// In the list it is that sign, with one line at the end of the row and with two and three where the computer stands else. With
+/// two its name stays beside it. What was at work says since when its computer is away. The card of the session has its name.
 #[test]
 fn in_the_list_the_computer_of_a_session_is_that_sign() {
     let (mut s, works, rests) = studio(5 * 60_000 + 20_000);
     let mut lacks = Lacks::default();
     let part = |id: ThingId, part: &str| format!(".session:has(#side-{id}) {part}");
-    for (lines, place) in [(Lines::One, ".moon"), (Lines::Two, ".moon"), (Lines::Three, ".far")] {
+    for (lines, place) in [(Lines::One, ".moon"), (Lines::Two, ".far"), (Lines::Three, ".far")] {
         s.window.nova.act(|d| d.show_lines(lines));
         s.run(400.0);
         for id in [works, rests] {
@@ -453,7 +452,7 @@ fn a_session_that_works_elsewhere_has_the_sign_of_that_computer() {
     });
     s.run(500.0);
     let says = "Mini is away, last seen 5 min ago";
-    assert_eq!(s.all(&format!(".session:has(#side-{works}) .moon .gone-is")).len(), 1, "{}", s.text());
+    assert_eq!(s.all(&format!(".session:has(#side-{works}) .far .gone-is")).len(), 1, "{}", s.text());
     assert_eq!((s.each(".talk-relay"), title(&s, s.one(".talk-relay b"))), (vec!["Mini is away".into()], says.into()));
     let line = heard(&s, s.one(&format!("#side-{works}")));
     assert!(line.contains(says) && !line.contains("waits here"), "{line}");
