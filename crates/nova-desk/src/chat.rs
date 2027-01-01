@@ -3228,6 +3228,11 @@ impl Chat {
         std::mem::take(&mut self.relisted)
     }
 
+    /// A turn has begun, so what the person says now is not what begins it.
+    pub(crate) fn has_turn(&self) -> bool {
+        self.runs
+    }
+
     /// What the person said into the turn that runs or behind it and nobody has read, the last first.
     pub(crate) fn unread(&self) -> Vec<ItemId> {
         let is = |i: &&Item| match &i.body {
