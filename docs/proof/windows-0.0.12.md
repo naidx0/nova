@@ -110,3 +110,7 @@ At rest, one hour reckoned out of a watched minute, 158 programs running:
 | Beside a program with a server | 6.6 s | 5.6 s | 0.78 s | 0.86 s |
 
 What it says: the start, a key and words that stream are as quick as in 0.0.11, within a few of a hundred. At rest nothing is left of what step 9 had too much. Pages take less. One picture in a thousand comes late while a page is scrolled beside four agents at work, before it was one in five thousand: nobody sees that, but it is written down. **What is open: the window holds 6 to 14 MB more in long use**, most of it in many small pieces. That is the first thing to look at in the version after.
+
+## The head of 0.0.12, a997ab370
+
+Asked for with all eight parts, each row 0.0.11 and then the head, out of one job. The two parts that failed with step 11 through the tool, the first key and the list with 2,000 sessions, are among them, with the tool mended. The page that is scrolled has fourteen rounds in place of twenty, so that its job ends in time.
