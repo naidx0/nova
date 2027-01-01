@@ -134,6 +134,8 @@
 /* All tabs, under the small arrow. The open ones roll by themselves, so that what was closed is always in sight. */
 .all-tabs { width: 332px; padding: 8px; }
 .all-open { max-height: 260px; margin-top: 6px; overflow-y: auto; }
+/* The ring of one at work is smaller than the other signs, and has the color of words as in the list. */
+.all-go > .glyph { margin: 0 1px; color: var(--words); }
 .all-tabs .row > .fades { flex: 1; min-width: 0; text-align: left; }
 .all-head { padding: 10px 10px 4px; font: var(--second); color: var(--words3); }
 .all-when { flex: none; font: var(--second); color: var(--words3); }
