@@ -346,7 +346,8 @@ async fn an_engine_that_is_killed_leaves_none_and_the_next_one_starts_its_own() 
     let new = within(&mut h.w, one).await;
     h.all.push(new);
     assert_eq!(h.asks(2, &find("milk")).await, "find: milk");
-    assert_eq!((h.starts(), h.shop.running()), (2, 1));
+    let (starts, running) = (h.starts(), h.shop.running());
+    assert_eq!((starts, running), (2, 1), "TRACE the log: {:#?}", h.shop.log());
 }
 
 /// One may only read, the other may buy, and one server works for both.
