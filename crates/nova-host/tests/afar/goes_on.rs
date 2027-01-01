@@ -373,8 +373,7 @@ async fn one_whose_talk_never_came_goes_on_here_with_its_order() {
     near.does(Act::GoOn { thing: old, new, on: None }).await;
     until_row(&mut near, new, "it is done here", |it| !it.busy() && it.line.contains("All of it")).await;
     assert!(it.told(0).contains("say One costs 1 euro"), "{}", it.told(0));
-    let was = near.thing(old);
-    assert_eq!((&*was.line, was.busy()), (STOPPED, false), "the one before is not at work beside it");
+    until_row(&mut near, old, "the one before is not at work beside it", |it| !it.busy() && it.line == STOPPED).await;
 }
 
 /// The step of a plan goes along with its helper, and the plan hears what came of all of it.
