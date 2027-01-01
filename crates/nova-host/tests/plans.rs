@@ -805,6 +805,20 @@ async fn a_step_at_the_limit_of_its_agent_has_not_failed() {
     }
 }
 
+/// It goes on by itself once its limit is over. Who stops the plan meant that, too.
+#[tokio::test]
+async fn a_plan_that_is_stopped_at_its_limit_does_not_go_on_by_itself() {
+    let mut shop = Shop::open().await;
+    shop.written(json!({"steps": [{"words": "say I begin\nlimit 60"}, {"words": "say Last"}]})).await;
+    shop.start().await;
+    shop.until("it stands", |it| it.steps[0].state.at_limit()).await;
+    let goes_on = |w: &Window| w.decisions.iter().any(|it| matches!(it.state, Decided::Chosen { .. }));
+    shop.w.until("it goes on by itself", goes_on).await;
+    shop.does(DoPlan::Stop { thing: shop.home, step: None, seen: None }).await;
+    shop.w.until("it does not any more", |w| !goes_on(w)).await;
+    assert!(shop.w.decisions.iter().all(|it| it.state != Decided::Open), "and nobody is asked about it");
+}
+
 #[tokio::test]
 async fn stop_ends_what_runs_and_what_would_come() {
     let mut shop = Shop::open().await;

@@ -232,6 +232,7 @@ fn the_lines_of_a_page_stand_in_the_right_order() {
             &[
                 "agents-may",
                 "begins-with",
+                "resumes",
                 "renews",
                 "names",
                 "tidy-tabs",

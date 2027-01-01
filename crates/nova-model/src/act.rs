@@ -440,6 +440,11 @@ pub enum Act {
         id: ThingId,
         on: bool,
     },
+    /// Whether a session on the computer of this Nova goes on by itself once the limit that cut it off is over.
+    Resumes {
+        id: ThingId,
+        on: bool,
+    },
     /// Which browser the agents on the computer of this Nova use.
     Browses {
         id: ThingId,

@@ -660,7 +660,10 @@ fn what_failed_has_the_sign_of_the_list_and_not_that_of_a_question() {
     let mut s = Screen::new();
     let asked = asks(&mut s, "choose Red, Green\nsay One");
     let failed = thread(&mut s, "fail The till did not answer", |s| s.window.nova.desk.needs().len() == 2);
-    let limit = thread(&mut s, "say I begin.\nlimit 95", |s| s.window.nova.desk.needs().len() == 3);
+    let limit = thread(&mut s, "say I begin.\nlimit 95", |s| !s.all("#goes-not").is_empty());
+    // By itself it would go on then, and ask nobody.
+    s.press("#goes-not");
+    s.until("it asks", |s| s.window.nova.desk.needs().len() == 3);
     inbox(&mut s);
     let mut signs = vec![];
     for need in s.window.nova.desk.needs().to_vec() {

@@ -99,6 +99,7 @@ fn act_kind(act: &Act) -> usize {
         Act::Face { .. } => 51,
         Act::NameAnew { .. } => 52,
         Act::Names { .. } => 53,
+        Act::Resumes { .. } => 79,
         Act::SendNow { .. } => 54,
         Act::Job { .. } => 55,
         Act::Account(_) => 59,
@@ -125,7 +126,7 @@ fn act_kind(act: &Act) -> usize {
         Act::Bring { .. } => 78,
     }
 }
-const ACTS: usize = 79;
+const ACTS: usize = 80;
 
 fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
     let text = || format!("say {SECRET}");
@@ -272,6 +273,7 @@ fn act(n: usize, id: Uuid, luck: &mut Luck) -> Act {
         71 => Act::Panels { id: thing, panels: nova_model::Sorted { hand: vec![SECRET.into()], ..Default::default() } },
         72 => Act::TakeBackMoment { moment: MomentId(id), line: None, again: false },
         53 => Act::Names { id: thing, on: false },
+        79 => Act::Resumes { id: thing, on: false },
         58 => Act::Renews { id: thing, on: false },
         63 => Act::Browses { id: thing, by: Browser::Any },
         55 => Act::Job { thing, job: JobId(id), on: luck.to(2) == 0, since: None },
