@@ -513,3 +513,76 @@ fn pictures_of_a_yes_that_is_typed() {
         eprintln!("SAID {words:?}: {:?} {:?}", h.mark(of), h.s.each(".bubble, .answer"));
     }
 }
+
+/// A plan whose fourth step meets the limit of the agent, and beside it a session without a plan: both are told to go on then.
+#[test]
+#[ignore = "pictures"]
+fn pictures_of_a_plan_at_its_limit() {
+    at_its_limit(10.0, PAY);
+}
+
+#[test]
+#[ignore = "pictures"]
+fn pictures_of_a_session_at_its_limit() {
+    at_its_limit(12.0, WORDS);
+}
+
+fn at_its_limit(wide: f32, words: &str) {
+    let s = crate::six::with("claude");
+    plays(s.folder());
+    let file = s.folder().join("plays.json");
+    let mut all: Map<String, Value> = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    all.insert(STEPS[1].into(), json!("say The test presses twice and is red."));
+    all.insert(STEPS[2].into(), json!("say Each cart has one id now."));
+    all.insert(STEPS[3].into(), json!("say I look at the card first.\nlimit 12"));
+    all.insert(WORDS.into(), json!("say I begin with the breads.\nlimit 12"));
+    std::fs::write(&file, Value::Object(all).to_string()).unwrap();
+    let mut h = Hour { s, wide, does: 0, ahead: 0 };
+    h.s.window.nova.act(|d| _ = d.set("frame", "black"));
+    h.says(words);
+    let of = h.here();
+    if words == PAY {
+        h.until("the plan is there", of, is_over);
+        h.press_says(".plan-comes button", "Start");
+    }
+    h.until("the limit", of, |it| *it == Mark::Stopped);
+    h.lives(1500.0);
+    h.step("the-limit");
+    if words == PAY {
+        h.press_says("button", "Use the id for the card and the voucher");
+        h.step("its-steps");
+    }
+    h.press_says("button", "Go on at");
+    h.lives(1500.0);
+    h.step("told-to-go-on");
+    h.time_goes(15);
+    // The engine looks at what is due twice a minute.
+    h.lives(34_000.0);
+    h.step("the-plan-is-open");
+    eprintln!("UNDER {:?} {:?}", h.mark(of), h.s.each(".bubble, .pl-quiet"));
+}
+
+/// Another session of the same agent meets the limit while a plan is at its third step.
+#[test]
+#[ignore = "pictures"]
+fn pictures_of_a_plan_while_another_meets_the_limit() {
+    let s = crate::six::with("claude");
+    plays(s.folder());
+    let mut h = Hour { s, wide: 11.0, does: 0, ahead: 0 };
+    h.s.window.nova.act(|d| _ = d.set("frame", "black"));
+    h.says(PAY);
+    let of = h.here();
+    h.until("the plan is there", of, is_over);
+    h.press_says(".plan-comes button", "Start");
+    h.lives(3000.0);
+    h.key(Key::Char('t'), CTRL);
+    h.says(WORDS);
+    let words = h.here();
+    h.until("the limit", words, |it| *it == Mark::Stopped);
+    h.goes("plan-1");
+    h.lives(3000.0);
+    h.opens(of);
+    h.press_says("button", STEPS[2]);
+    h.step("another-at-its-limit");
+    eprintln!("UNDER {:?}", h.s.each(".pl-quiet"));
+}
