@@ -58,6 +58,43 @@ fn a_turn_in_which_nothing_changed_asks_git_once_before_and_once_after() {
     }
 }
 
+/// Nobody has to ask git whether a folder is in a repository when no folder above it has a `.git`. One that git would find is found.
+#[test]
+fn a_folder_in_no_repository_is_opened_without_a_question_to_git() {
+    let _alone = ALONE.lock().unwrap_or_else(|it| it.into_inner());
+    world::alone();
+    let (room, calls) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let at = |path: &str| {
+        let it = room.path().join(path);
+        fs::create_dir_all(&it).unwrap();
+        it
+    };
+    let (plain, inside, bare) = (at("plain/deep"), at("shop/src/deep"), at("bare"));
+    run(&at("shop"), &["init", "-q"]);
+    run(&bare, &["init", "-q", "--bare"]);
+    let opens = |folder: &Path| {
+        let shelf = Shelf::new(room.path().join("nova"), || Some(Tools { git: find("git").unwrap(), gh: None }));
+        let mut book = None;
+        let asked = count(calls.path(), &mut || book = Some(shelf.book(folder)));
+        let is_repo =
+            |it: &nova_changes::Book| it.look(ThingId::new(), Span::Folder, "").unwrap().commit.needs != Needs::History;
+        (asked, book.unwrap().map(|it| (it.root.clone(), is_repo(&it))).map_err(|it| it.words))
+    };
+    let real = |it: &Path| nova_model::files::real(it).unwrap();
+    // The first time it gets a place of Nova's own.
+    assert_eq!(opens(&plain), (1, Ok((real(&plain), false))));
+    assert_eq!(opens(&plain), (0, Ok((real(&plain), false))));
+    assert_eq!(opens(&inside).1, Ok((real(&at("shop")), true)));
+    let no = opens(&bare).1;
+    assert!(no.as_ref().is_err_and(|it| it.contains("work tree")), "{no:?}");
+    #[cfg(unix)]
+    {
+        let link = room.path().join("link");
+        std::os::unix::fs::symlink(&inside, &link).unwrap();
+        assert_eq!(opens(&link).1, Ok((real(&at("shop")), true)));
+    }
+}
+
 /// One git for each 64 new files was 80 of them for a `node_modules` of 5,000 that git does not ignore, in every turn.
 #[test]
 fn a_turn_asks_git_no_more_often_when_there_are_more_files() {
