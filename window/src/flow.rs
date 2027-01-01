@@ -891,7 +891,7 @@ mod tests {
     /// waits for it.
     #[test]
     fn who_writes_fast_all_the_time_is_not_held_back() {
-        let all = hears(|_| (150, 0.1), 16.0, false);
+        let all = hears(|_| (150, 0.1), 9.0, false);
         let (last, worst) = (all.1.last().unwrap().0, waits(&all, 0).into_iter().fold(0.0, f64::max));
         assert!(worst < 0.5 && all.2 - last < 0.3, "a piece waits {worst:.2} s, the end {:.2} s", all.2 - last);
     }
