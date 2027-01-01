@@ -23,6 +23,8 @@ struct Pictures {
     styles: Vec<f64>,
     boxes: Vec<f64>,
     places: Vec<f64>,
+    fits: Vec<f64>,
+    turns: Vec<f64>,
     whose: [HashMap<String, usize>; 3],
 }
 
@@ -51,7 +53,10 @@ impl Pictures {
     fn takes(&mut self, s: &mut Screen, does: impl FnOnce(&mut Screen)) {
         s.window.ui.set_work_trace(true);
         s.window.ui.take_work_trace();
+        let from = (crate::start::FITS.get(), crate::nova::TURNS.get());
         let it = s.moment_of(does);
+        self.fits.push((crate::start::FITS.get() - from.0) as f64);
+        self.turns.push((crate::nova::TURNS.get() - from.1) as f64);
         let trace = s.window.ui.take_work_trace().unwrap_or_default();
         s.window.ui.set_work_trace(false);
         self.works.push(it.works);
@@ -73,13 +78,15 @@ impl Pictures {
     fn says(&self, what: &str) {
         let n = self.works.len();
         println!(
-            "LIGHT {what}: works {:.2} (styles and places {:.2}), draws {:.2}, styles {:.0}, boxes {:.0}, places {:.0}, of {n}",
+            "LIGHT {what}: works {:.2} (styles and places {:.2}), draws {:.2}, styles {:.0}, boxes {:.0}, places {:.0}, fits {:.2}, turns {:.2}, of {n}",
             middle(&self.works),
             middle(&self.lays),
             middle(&self.draws),
             middle(&self.styles),
             middle(&self.boxes),
             middle(&self.places),
+            self.fits.iter().sum::<f64>() / n as f64,
+            self.turns.iter().sum::<f64>() / n as f64,
         );
         for (what, whose) in ["styles", "boxes", "places"].iter().zip(&self.whose) {
             let mut all: Vec<_> = whose.iter().collect();
@@ -203,6 +210,20 @@ impl Talk {
         self.at += text.len() as u64;
         vec![Down::Grow { thing, item, at, text }]
     }
+
+    /// One picture of it.
+    fn streams(&mut self, n: usize) {
+        let said = self.writes(n);
+        hears(&mut self.s, said);
+        self.s.frame();
+    }
+}
+
+fn hears(s: &mut Screen, said: Vec<Down>) {
+    if !said.is_empty() {
+        s.window.nova.hear(nova_desk::HERE, said);
+        s.pictures.invalidate();
+    }
 }
 
 /// A letter in the box of a new tab.
@@ -276,12 +297,7 @@ fn words_in_a_talk(turns: usize) {
     let (mut it, mut all) = (Talk::of(turns), Pictures::default());
     for n in 0..240 {
         let said = it.writes(n);
-        all.takes(&mut it.s, |s| {
-            if !said.is_empty() {
-                s.window.nova.hear(nova_desk::HERE, said);
-                s.pictures.invalidate();
-            }
-        });
+        all.takes(&mut it.s, |s| hears(s, said));
     }
     all.says(&format!("words that stream in a talk of {turns} turns"));
 }
@@ -400,4 +416,30 @@ fn a_picture_goes_through_no_session_that_has_nothing_new() {
     };
     let (rests, wheel) = (gone(&mut s, &|_| ()), gone(&mut s, &|s| turns(s, list, 90.0)));
     assert!(rests < 50 && wheel < 50, "{rests} sessions for a picture, {wheel} for a turn of the wheel");
+}
+
+/// Each look goes through all that is drawn of a talk, and an answer gets long. Every picture looked four times for what a
+/// command prints and for thoughts, of which this talk has none.
+#[test]
+fn words_that_stream_are_drawn_without_a_look_through_the_talk() {
+    let mut it = Talk::of(12);
+    (0..24).for_each(|n| it.streams(n));
+    crate::press::LOOKED.set(0);
+    (24..84).for_each(|n| it.streams(n));
+    assert_eq!(crate::press::LOOKED.get(), 0, "looks through all of it, for sixty pictures");
+}
+
+/// The box asked with every letter which question stands open over it, and looked for that through all of the window.
+#[test]
+fn a_letter_in_a_talk_looks_through_nothing_for_a_question_that_is_not_there() {
+    let mut it = Talk::of(12);
+    (0..4).for_each(|n| letter(&mut it.s, n));
+    it.s.run(100.0);
+    crate::press::LOOKED.set(0);
+    for n in 4..16 {
+        letter(&mut it.s, n);
+        it.s.frame();
+    }
+    assert_eq!(it.s.typed(".pane.on textarea").len(), 16);
+    assert_eq!(crate::press::LOOKED.get(), 0, "looks through all of it, for twelve letters");
 }

@@ -11,6 +11,7 @@ use super::rows::{lacks, lines, unfold};
 use super::{there, thinks};
 use crate::clock;
 use crate::nova::Nova;
+use crate::shown::picks::within;
 use crate::signs;
 use crate::start::Icon;
 
@@ -345,7 +346,7 @@ struct High(f32, bool);
 
 /// Once all is laid out. The thought that gets lower, when one does, and what stands under it comes up.
 pub fn fit(doc: &mut Document, list: NodeId, part: f32) -> Option<NodeId> {
-    for out in doc.query_all_in(list, ".told-out.goes-on pre").unwrap_or_default() {
+    for out in within(doc, list, ".told-out.goes-on pre") {
         follows(doc, out);
     }
     let last = doc.children(list).last().copied();
@@ -359,7 +360,7 @@ pub fn fit(doc: &mut Document, list: NodeId, part: f32) -> Option<NodeId> {
         doc.add_class(place, "told-there");
     }
     let mut cut = None;
-    for node in doc.query_all_in(list, ".told-thought").unwrap_or_default() {
+    for node in within(doc, list, ".told-thought") {
         let Some(clip) = doc.children(node).first().copied() else { continue };
         let Some(words) = doc.children(clip).first().copied() else { continue };
         let whole = doc.rect(words).raw().h / part;
