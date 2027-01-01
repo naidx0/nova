@@ -11379,6 +11379,49 @@ fn a_new_session_is_on_top_whatever_the_clock_of_its_computer_says() {
     }
 }
 
+/// What they wrote there is the last moment, also as long as that computer has not heard it: it can be away for a day. Its clock
+/// says nothing about that.
+#[test]
+fn what_they_write_to_a_computer_that_is_away_is_on_top_whatever_its_clock_says() {
+    const HOUR: i64 = 3_600_000;
+    for off in [0, 2 * HOUR, -2 * HOUR] {
+        let mut w = World::new(2);
+        let spaces = [w.all[0].spaces()[0], w.all[1].spaces()[0]];
+        let tick = |w: &mut World| {
+            w.all[0].now += 60_000;
+            w.all[1].now = w.all[0].now + off;
+            w.app.now = w.all[0].now;
+        };
+        tick(&mut w);
+        w.away(1);
+        w.rest();
+        let mut all = vec![];
+        for n in 0..6 {
+            tick(&mut w);
+            all.push(w.all[n % 2].thread(spaces[n % 2], &format!("s{n}")));
+            w.rest();
+        }
+        assert_eq!(left(&w)[1..], ["  s5", "  s4", "  s3", "  s2", "  s1", "  s0"], "off by {off}");
+        // Its computer goes away, and they write there all the same.
+        w.away(1);
+        tick(&mut w);
+        w.act();
+        w.app.desk.go(View::Thing(all[1]));
+        w.app.desk.typed(all[1], "And the till?");
+        w.app.desk.send(all[1], None);
+        w.act();
+        assert_eq!(left(&w)[1..3], ["  s1", "  s5"], "off by {off}: {:?}", left(&w));
+        // After that they write in one here.
+        tick(&mut w);
+        w.act();
+        w.app.desk.go(View::Thing(all[0]));
+        w.app.desk.typed(all[0], "And the jars?");
+        w.app.desk.send(all[0], None);
+        w.act();
+        assert_eq!(left(&w)[1..3], ["  s0", "  s1"], "off by {off}: {:?}", left(&w));
+    }
+}
+
 /// Decided 88: "While the pointer is in the list no row changes its place." What comes from elsewhere waits for that. What the
 /// person does themselves is there at once.
 #[test]
