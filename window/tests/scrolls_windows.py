@@ -1,6 +1,6 @@
 """How a long page scrolls in Nova and in a plain window of the same engine, on Windows, on a desktop that nobody sees.
 
-    python window/tests/starts.py <nova-window.exe with --features measure> [the one before it] --scrolls [--rounds 3]
+    python window/tests/starts.py <nova-window.exe with --features measure> [the one before it] --scrolls [--rounds 3] [--at-work]
 
 The page is `chat.html`: a talk that keeps only what is near, guesses heights and grows at its end. One scrolls up through it with
 a wheel, fast with a wheel, with a touchpad, which are many small turns, and with the bar. The same messages go to each window. For each:
@@ -11,9 +11,14 @@ a wheel, fast with a wheel, with a touchpad, which are many small turns, and wit
     back      how often it went against the hand, and `behind`: least and most that it was behind what the hand asked, and at the end
     drawn     pictures of Nova's own window in that time
 
-What is worse in Nova than in Edge is ours. The rest belongs to the page or to the engine.
+Under that, for Nova: how often its window looked what there is to do, and how many pictures it showed for that, how long it took until all
+was placed and how long to paint it, what each of its programs took of all processors, and how many of the late pictures of the page
+had one of Nova's own in them. By chance it would be as many as stand behind that, so what is far more is ours.
+
+What is worse in Nova than in Edge is ours. The rest belongs to the page or to the engine. `--at-work`: only the pages with four agents
+at work beside them, so that there are more rounds in the same time.
 """
-import ctypes, http.server, json, os, pathlib, queue, shutil, statistics, sys, tempfile, threading, time
+import collections, ctypes, http.server, json, os, pathlib, queue, shutil, statistics, sys, tempfile, threading, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 PIC = b'<svg xmlns="http://www.w3.org/2000/svg" width="640" height="%d"><rect width="640" height="900" fill="#8ab"/><circle cx="320" cy="150" r="90" fill="#fff"/></svg>'
@@ -70,6 +75,44 @@ def row(name, it):
             + (f" | Nova drew {it['drawn']:.0f}, {f(it['cost'])} ms" if "drawn" in it else ""))
 
 
+def beside(rounds, shown, lates, begins, ends):
+    """Of the late pictures of the page, in how many Nova showed one of its own, and in how many it would be by chance."""
+    # Two clocks wrote that, and they are not the same to the millisecond.
+    drew = [(b, e) for b, e in rounds if any(b - 0.003 <= at <= e + 0.003 for at in shown)]
+    hit = [[(e - b) * 1000 for b, e in drew if b < to and e > from_] for from_, to in lates]
+    chance = 0
+    for from_, to in lates:
+        # Where a gap as long as this one could begin and have one of them in it.
+        long, free, last = to - from_, 0, begins
+        for b, e in sorted(drew):
+            b = max(b - long, last); free += max(0, b - last); last = max(last, min(e, ends - long))
+        chance += 1 - (free + max(0, ends - long - last)) / max(ends - begins - long, 1e-9)
+    return sum(map(bool, hit)), chance, [max(it) for it in hit if it]
+
+
+def spent(at, window):
+    """What the programs of this start took of all processors until now: the window, the engine behind it, and those of the page."""
+    import psutil
+    took = collections.Counter()
+    for it in psutil.process_iter(["pid", "name", "cmdline"]):
+        line, name = it.info["cmdline"] or [], (it.info["name"] or "").lower()
+        if name == "dwm.exe": kind = "the screen"
+        elif not any(str(at) in word for word in line): continue
+        elif it.info["pid"] == window: kind = "window"
+        elif "webview" in name: kind = next((word[7:] for word in line if word.startswith("--type=")), "browser")
+        else: kind = "engine"
+        try: took[kind] += sum(it.cpu_times()[:2])
+        except psutil.Error: pass
+    return took
+
+
+def own(it):
+    f = lambda three: "/".join(f"{x:.1f}" for x in three)
+    return (f"    Nova looked {it['looked']:.0f} times and showed {it['showed']:.0f}, placed {f(it['placed'])} ms, painted {f(it['painted'])} ms | took, ms of a second: "
+            + ", ".join(f"{kind} {ms:.0f}" for kind, ms in sorted(it["took"].items(), key=lambda it: -it[1]) if ms >= 0.5)
+            + f" | of {it['late']:.0f} late ones {it['with_ours']:.0f} with one of Nova's, by chance {it['by_chance']:.1f}" + (f", those took {f(of(it['theirs']))} ms" if it["theirs"] else ""))
+
+
 def says(what=None, most=20):
     """What the page wrote down."""
     if what:
@@ -78,7 +121,7 @@ def says(what=None, most=20):
     if what in (None, "ends"): return Site.said.get(timeout=most)
 
 
-def scrolls(programs, rounds, room, out):
+def scrolls(programs, rounds, room, out, at_work=False):
     from ctypes import wintypes as w
     from hidden import Control, Window, user
     from starts import ends, free
@@ -90,7 +133,7 @@ def scrolls(programs, rounds, room, out):
     moves = ctypes.c_int(); user.SystemParametersInfoW(0x1042, 0, ctypes.byref(moves), 0)
     print(f"things move: {bool(moves.value)}", flush=True)
 
-    def hands(win, name, room_, frames=None):
+    def hands(win, name, room_, frames=None, at=None):
         x, y = int(room_[0] + room_[2] / 2), int(room_[1] + room_[3] / 2)
         for hand, (by, every, many) in HANDS.items():
             says("end"); time.sleep(1.5)
@@ -101,7 +144,9 @@ def scrolls(programs, rounds, room, out):
             place = w.POINT(x, y); user.ClientToScreen(win.hwnd, ctypes.byref(place))
             # No hand presses where it did not go to before.
             if not by: win.post(0x200, 0, *thumb(0))
-            says("begins"); time.sleep(0.3)
+            # Before the page writes: to look through all programs takes the processor, too.
+            took, since = spent(at, win.pid) if at else {}, time.time()
+            says("begins"); day = time.time(); time.sleep(0.3)
             drawn = lambda: [it.split() for it in frames.read_text().splitlines() if it.startswith("frame ")] if frames else []
             before = len(drawn())
             begins = time.perf_counter()
@@ -117,8 +162,15 @@ def scrolls(programs, rounds, room, out):
             time.sleep(0.4)
             got = {**says("ends"), "sent": many}
             if frames: its = drawn()[before:]; got |= {"drawn": len(its), "cost": of([(float(it[4]) - float(it[3])) * 1000 for it in its])}
+            if at:
+                now = time.time()
+                shown = [float(it) for it in frames.with_suffix(".shown").read_text().split() if day <= float(it) <= now]
+                all_rounds = [(float(it[3]), float(it[4])) for it in drawn() if float(it[4]) >= day]
+                with_ours, by_chance, theirs = beside(all_rounds, shown, [[it / 1000 for it in both] for both in got["late_at"]], day, now)
+                got |= {"looked": len(its), "showed": len(shown), "placed": of([float(it[6]) for it in its]), "painted": of([float(it[7]) for it in its if float(it[7]) > 0]),
+                        "took": {kind: (s - took[kind]) * 1000 / (now - since) for kind, s in spent(at, win.pid).items()}, "with_ours": with_ours, "by_chance": by_chance, "theirs": theirs}
             all_.setdefault((hand, name), []).append(got)
-            print(row(f"{hand}, {name}", got), flush=True)
+            print(row(f"{hand}, {name}", got), *[own(got)] * bool(at), sep="\n", flush=True)
             if not by: print(f"    it lies at {[round(it) for it in room_]}, and it says that it is {got['size']}", flush=True)
             if got["seen"] != "visible": raise SystemExit("it was a page that nobody sees")
 
@@ -142,7 +194,7 @@ def scrolls(programs, rounds, room, out):
             if not r: raise SystemExit(f"no page: {str(line('tree .page-lies'))[:500]}")
             try: win.shot(out / f"page-{program.name}-{kind}-{works}.png")
             except AssertionError: pass
-            hands(win, f"{program.name} {kind}" + (f", {works} at work" if works else ""), r, program.frames)
+            hands(win, f"{program.name} {kind}" + (f", {works} at work" if works else ""), r, program.frames, win.at)
         finally: ends(win.at)
 
     def edge(kind):
@@ -161,12 +213,16 @@ def scrolls(programs, rounds, room, out):
         it()
 
     for turn in range(rounds):
-        todo = [lambda kind=kind: edge(kind) for kind in ("chat",)]
-        todo += [lambda p=p, kind=kind, works=works: nova(p, kind, works) for p in programs for kind, works in (("chat", 0), ("chat", 4))]
+        todo = [lambda kind=kind: edge(kind) for kind in ("chat",) if not at_work]
+        todo += [lambda p=p, kind=kind, works=works: nova(p, kind, works) for p in programs for kind, works in (("chat", 0), ("chat", 4)) if works or not at_work]
         for it in (todo if turn % 2 == 0 else todo[::-1]):
             try: each(it)
             except queue.Empty: print("the page said nothing", flush=True)
     print("\nThe middle one of all rounds")
     for (hand, name), them in sorted(all_.items()):
         mid = lambda key: tuple(statistics.median(it[key][n] for it in them) for n in range(3)) if isinstance(them[0][key], (list, tuple)) else statistics.median(it[key] for it in them)
-        print(row(f"{hand}, {name}", {key: mid(key) for key in them[0] if key not in ('agent', 'seen', 'came_by')}))
+        print(row(f"{hand}, {name}", {key: mid(key) for key in them[0] if key not in ('agent', 'seen', 'came_by', 'late_at', 'took', 'theirs')}))
+        if "took" in them[0]:
+            # How many came late is counted over all rounds: in most of them it is none.
+            print(own({**{key: mid(key) for key in ("looked", "showed", "placed", "painted")}, **{key: sum(it[key] for it in them) for key in ("late", "with_ours", "by_chance")},
+                       "theirs": [ms for it in them for ms in it["theirs"]], "took": {kind: statistics.median(it["took"].get(kind, 0) for it in them) for kind in them[0]["took"]}}))
