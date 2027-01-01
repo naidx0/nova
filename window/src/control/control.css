@@ -960,7 +960,8 @@
 .mail-head { padding: 14px 0 8px; font: var(--title); letter-spacing: -0.01em; overflow-wrap: anywhere; }
 .mail-titled { display: flex; align-items: center; gap: 12px; }
 .mail-titled > .mail-head { flex: 1; min-width: 0; }
-.mail-titled > .act { flex: none; }
+/* As wide with either of its names, so that the title beside it never breaks anew. */
+.mail-titled > .act { flex: none; min-width: 134px; justify-content: center; }
 .mail-dots { margin: 4px 0 0 -6px; }
 .mail-repeats { padding-top: 6px; color: var(--words3); }
 .mail-before { padding-top: 14px; }
