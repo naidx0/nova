@@ -95,9 +95,15 @@ impl Beside {
                 {
                     continue;
                 }
+                let gone = known.past.get(&it.parent);
                 let starter = match there.get(&it.parent) {
-                    Some(_) => ours.contains(&it.parent),
-                    None => known.past.get(&it.parent).is_some_and(|born| born.is_none_or(|born| born <= it.born)),
+                    // One that has just ended is in the list for a moment yet.
+                    Some(born) => ours.contains(&it.parent) || gone == Some(&Some(*born)),
+                    // And out of it a moment before anybody is told.
+                    None => {
+                        gone.is_some_and(|born| born.is_none_or(|born| born <= it.born))
+                            || known.inside.get(&it.parent).is_some_and(|born| *born <= it.born)
+                    }
                 };
                 if !starter {
                     continue;
@@ -149,9 +155,15 @@ impl Beside {
     /// Ends them, once the job itself was ended.
     pub fn end(&self) {
         for _ in 0..4 {
-            let all = self.sees(&system::procs());
+            let procs = system::procs();
+            let all = self.sees(&procs);
             if all.is_empty() {
-                return;
+                // Whether it was that one, nobody can tell before it has left the list.
+                let leaves = |it: &Proc| it.born >= self.born && self.known().past.get(&it.id) == Some(&None);
+                if !procs.iter().any(leaves) {
+                    return;
+                }
+                sleep(Duration::from_millis(5));
             }
             all.iter().for_each(|it| system::end(it, true));
         }
