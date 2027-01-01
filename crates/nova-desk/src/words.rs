@@ -1066,6 +1066,9 @@ pub fn goes_on_itself(until: Ms, now: Ms, ahead: Ms) -> String {
     if until <= now { "It goes on".into() } else { format!("It goes on by itself {}", when(until, now, ahead)) }
 }
 
+/// The same right under a line that says the hour.
+pub const THEN_BY_ITSELF: &str = "Then it goes on by itself";
+
 /// Takes that back.
 pub const DO_NOT: &str = "Do not";
 
