@@ -5362,9 +5362,9 @@ fn a_page_in_the_background_is_a_number_and_large_while_one_rests_on_its_line() 
     s.window.ui.set_viewport(1440.0, 900.0, 1.0);
     let talk = talk_at_work(&mut s);
     let one = works_on(&mut s, talk, &[("https://www.shop.example/list?a=1", "All tables", "Compares prices")])[0];
-    let glances = |s: &Screen| did(s, "glance ").len();
+    let asked = |s: &Screen| did(s, "rests ").into_iter().map(|it| it.1).collect::<Vec<_>>().join(" ");
     s.run(2_000.0);
-    assert_eq!((s.all(".pane").len(), s.all(".tool").len(), s.says(".over-sign"), glances(&s)), (1, 0, "1".into(), 0));
+    assert_eq!((s.all(".pane").len(), s.all(".tool").len(), s.says(".over-sign"), asked(&s)), (1, 0, "1".into(), String::new()));
     s.press(".over-sign");
     assert_eq!((s.says(".going-name"), s.all(".going-end").len()), ("shop.example".into(), 1));
     assert!(
@@ -5372,24 +5372,23 @@ fn a_page_in_the_background_is_a_number_and_large_while_one_rests_on_its_line() 
         "since its agent has it, and not since it was opened: {}",
         s.says(".going")
     );
-    // One goes past it. Resting there a moment is a look, a picture each second, and it goes with the pointer.
+    // One goes past it. Resting there a moment is a look: from then on a picture comes when something changed there, without
+    // a question each second, and it goes with the pointer.
     let line = s.one(".going-line");
     s.over(line);
     s.run(500.0);
-    assert_eq!(glances(&s), 0, "one goes past it");
+    assert_eq!(asked(&s), "", "one goes past it");
     s.run(200.0);
-    assert_eq!(glances(&s), 1);
+    assert_eq!(asked(&s), "true");
     super::behind::came(&mut s.window.nova, one, dots(16, 10, [200, 200, 200, 255]));
     s.run(300.0);
     let (look, menu) = (s.rect(s.one(".page-look")), s.rect(s.one(".going")));
     assert!(look[2] == 480.0 && look[3] == 300.0 && look[1] + look[3] <= menu[1], "{look:?} over {menu:?}");
     s.run(3_000.0);
-    assert!((3..=5).contains(&glances(&s)), "{}", glances(&s));
+    assert_eq!(asked(&s), "true", "a page that rests is asked nothing");
     s.over_nothing();
-    s.run(100.0);
-    let had = glances(&s);
-    s.run(2_000.0);
-    assert_eq!((s.all(".page-look").len(), glances(&s)), (0, had));
+    s.run(2_100.0);
+    assert_eq!((s.all(".page-look").len(), asked(&s)), (0, "true false".into()));
     // A press: the same page stands beside, and nothing was opened or loaded anew. Its cross puts it back.
     let id = it(&s, one).id;
     s.press(".going-go");
@@ -5424,7 +5423,7 @@ fn a_page_in_the_background_that_needs_me_says_for_what_and_never_comes_up_by_it
     );
     s.over(s.one(".going-line"));
     s.run(500.0);
-    assert!(did(&s, "glance ").is_empty(), "nothing of it is shown elsewhere");
+    assert!(did(&s, "rests ").is_empty(), "nothing of it is shown elsewhere");
     s.press(".going-go");
     s.run(300.0);
     assert_eq!((s.all(".pane").len(), s.all(".page-yours").len()), (2, 1));

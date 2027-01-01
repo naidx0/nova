@@ -63,6 +63,7 @@ pub const ALL: &[(&str, fn())] = &[
     ("a_card_and_a_code_are_never_told", a_card_and_a_code_are_never_told),
     ("a_card_is_never_told_however_a_shop_builds_its_fields", a_card_is_never_told_however_a_shop_builds_its_fields),
     ("whoever_follows_sees_what_the_agent_sees", whoever_follows_sees_what_the_agent_sees),
+    ("a_page_that_goes_on_by_itself_is_seen_and_one_that_rests_is_not", a_page_that_goes_on_by_itself_is_seen_and_one_that_rests_is_not),
     ("a_picture_says_whether_one_signs_in_there", a_picture_says_whether_one_signs_in_there),
     ("a_cookie_stays_in_its_profile_also_after_a_restart", a_cookie_stays_in_its_profile_also_after_a_restart),
     ("a_new_window_can_talk_to_the_page_that_opened_it", a_new_window_can_talk_to_the_page_that_opened_it),
@@ -1166,6 +1167,37 @@ fn whoever_follows_sees_what_the_agent_sees() {
     }
     let name = apart(&w, &one, &other).expect("this check sees letters");
     assert!(name[3] < 144.0, "and where they stand: {name:?}");
+}
+
+/// How often a picture of this page came since the last `clear`.
+fn came(w: &World, page: PageId) -> usize {
+    w.news.borrow().iter().filter(|(id, n)| *id == page && matches!(n, News::Before { .. })).count()
+}
+
+/// It stood still between two steps of its agent, also while it loaded: the owner saw that. And nobody asks a page that rests.
+#[cfg_attr(windows, test)]
+fn a_page_that_goes_on_by_itself_is_seen_and_one_that_rests_is_not() {
+    let (_data, w) = world();
+    let page = w.open("/ticks");
+    w.looks(page);
+    w.pages.follow(page, true);
+    w.does(page, r#"press("Count")"#);
+    w.clear();
+    // The program of its agent is over.
+    w.wait(Duration::from_millis(2_500));
+    let moves = came(&w, page);
+    println!("pictures in 2.5 s of a page that counts: {moves}");
+    assert!((3..=11).contains(&moves), "{moves} while it counts");
+    w.wait(Duration::from_millis(3_000));
+    w.clear();
+    w.wait(Duration::from_millis(2_500));
+    assert_eq!(came(&w, page), 0, "it rests");
+    // The person takes it, and what they do there is seen nowhere else.
+    w.does(page, r#"press("Count")"#);
+    w.pages.take(page);
+    w.clear();
+    w.wait(Duration::from_millis(1_000));
+    assert_eq!(came(&w, page), 0, "the person has it");
 }
 
 #[cfg_attr(windows, test)]

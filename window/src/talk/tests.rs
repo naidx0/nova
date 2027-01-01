@@ -10534,7 +10534,7 @@ fn looks_at(s: &mut Screen, name: &str, pictures: &[&str]) -> nova_model::ThingI
     page
 }
 
-fn says_looks(
+pub(super) fn says_looks(
     s: &mut Screen,
     t: nova_model::ThingId,
     page: Option<nova_model::ThingId>,
