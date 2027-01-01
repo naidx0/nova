@@ -221,18 +221,18 @@ impl Desk {
             (if away { None } else { self.ask_came(on, Of::Letter(id, did), AskBrain::Letter(ask)) }, self.now + LATER);
         let wrong = self.keeps_letter_here(on);
         let Some(it) = self.letter_mut(id) else { return };
-        match asked {
-            Some(ask) => {
-                it.asks = Some((ask, did));
-                it.missed &= did == Did::Keeps;
-                // While there is no line it waits in the link, and a letter that has said so goes on saying it.
-                if !it.missed && !it.wrong.is_empty() {
-                    it.wrong = wrong;
-                }
-                it.typed.take_if(|_| did != Did::Begins);
-            }
+        it.missed &= did == Did::Keeps;
+        if let Some(ask) = asked {
+            it.asks = Some((ask, did));
+            it.typed.take_if(|_| did != Did::Begins);
+        } else {
             // It stands in its fields, and goes there when that one is back.
-            None => (it.typed, it.wrong) = (Some(later), wrong),
+            it.typed = Some(later);
+        }
+        // While a line is made it waits in the link, which a letter says only when it has said before that it does not go. And
+        // that a press on Send did not arrive stays said.
+        if !it.missed && (asked.is_none() || !it.wrong.is_empty()) {
+            it.wrong = wrong;
         }
     }
 
