@@ -15,3 +15,4 @@ w2-chrome: what the person does in Chrome, in three lines.
 w2-chrome-shows: the page of Chrome for it (Chromium 159 on Linux, one made-up password).
 w3-hello: the file is there, and Windows Hello asks.
 w4-in: all are in, and the file is deleted.
+a1-nothing-seals: where neither Windows Hello nor a password of the computer is set up. Before nothing was said above the sites, after stands one plain line. Before is drawn on Linux, which has no such line, after comes from Windows at GitHub.
