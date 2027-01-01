@@ -2594,11 +2594,15 @@ fn the_name_of_a_branch_is_whole_as_long_as_it_fits() {
 
 /// The page of one thread without an engine: what it asks and does is answered here.
 mod alone {
-    use nova_model::changes::{AskChanges, DoChanges, FileChange, GoesOut, GotChanges, Kept, Look, Part};
-    use nova_model::{Act, ActId, Down, Got, Host, HostId, Kind, No, NoCode, Outcome, PROTOCOL, Row, StartId};
+    use nova_model::changes::{
+        AskChanges, CanCommit, DoChanges, FileChange, GoesOut, GotChanges, Kept, Look, Part, Span,
+    };
+    use nova_model::{
+        Act, ActId, Down, Got, Host, HostId, ItemId, Kind, No, NoCode, Outcome, PROTOCOL, Row, RunId, StartId,
+    };
     use nova_model::{Thing, ThingId, WorkspaceId};
 
-    use super::super::{Asking, Changes, Pane, done, got, keep, welcome};
+    use super::super::{Asking, Changes, Pane, commit, done, got, keep, open_plan, welcome};
     use crate::nova::{HERE, Nova};
 
     struct Alone {
@@ -2677,6 +2681,53 @@ mod alone {
         assert!(it.does().is_none(), "the second was meant for what the first would have left");
         it.shows(&look());
         assert_eq!((it.kept(), it.pane().trouble.as_deref()), (vec![Kept::No; 2], Some("The disk is full.")));
+    }
+
+    /// A whole plan, as it is before anything of it is picked.
+    fn plan(end: ItemId, id: &str) -> Look {
+        let commit = CanCommit {
+            message: "Pay once".into(),
+            no: Some("Nothing is picked yet.".into()),
+            all: true,
+            ..CanCommit::default()
+        };
+        Look { id: id.into(), span: Span::Job(RunId(end.0)), plan: true, commit, ..look() }
+    }
+
+    /// The engine has picked what is surely of the plan, and the look that shows it is still on its way. A press on "Commit" in that
+    /// moment took everything that is shown, also what the person wrote by hand.
+    #[test]
+    fn a_press_before_the_picks_of_a_plan_are_seen_does_not_commit_everything() {
+        let mut it = Alone::new(Pane::default());
+        let (thing, end) = (it.thing, ItemId::new());
+        open_plan(&mut it.nova, thing, end);
+        it.shows(&plan(end, "first"));
+        let (id, does) = it.does().unwrap();
+        assert!(matches!(does, DoChanges::KeepOwn { .. }), "{does:?}");
+        commit(&mut it.nova, thing);
+        assert!(it.pane().queue.is_empty(), "while it picks a press does nothing");
+        done(&mut it.nova, id, Outcome::Ok);
+        commit(&mut it.nova, thing);
+        let does = it.does().map(|it| it.1);
+        assert!(!matches!(does, Some(DoChanges::CommitAll { .. })), "{does:?}");
+    }
+
+    /// The page still shows the plan before, and an answer about that one comes. It is not the one to pick from.
+    #[test]
+    fn of_two_plans_the_one_that_was_opened_is_picked() {
+        let (one, two) = (ItemId::new(), ItemId::new());
+        let was = plan(one, "one");
+        let mut it = Alone::new(Pane { span: was.span, look: Some(was.into()), ..Pane::default() });
+        let thing = it.thing;
+        open_plan(&mut it.nova, thing, two);
+        let id = 1 << 50;
+        let asked = AskChanges::Lines { look: "one".into(), file: 0, from: 0, count: 2 };
+        it.nova.my::<Asking>().asked.insert(id, (thing, asked));
+        got(&mut it.nova, id, Ok(Got::Changes(GotChanges::Lines(vec![]))));
+        it.shows(&plan(two, "two"));
+        let does = it.does().map(|it| it.1);
+        let is = Span::Job(RunId(two.0));
+        assert!(matches!(&does, Some(DoChanges::KeepOwn { span, .. }) if *span == is), "{does:?}");
     }
 
     /// The commit was made, and the look that says what goes out was on its way when the link went. Nobody saw the page then,
