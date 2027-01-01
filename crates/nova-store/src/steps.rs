@@ -54,7 +54,8 @@ fn steps(threads: usize, items: usize) -> Vec<(&'static str, u64)> {
     let change = |w: &mut crate::Write| {
         let mut item = w.item(middle)?.unwrap();
         item.body = words(true);
-        w.put_item(item)
+        w.put_item(item)?;
+        w.change_thing(thing, |it| it.touched += 1).map(drop)
     };
     store.write(Keep::Soon, change).unwrap();
     let streams = store.write(Keep::Soon, |w| Ok(w.add(thing, ItemId::new(), None, words(false))?.id)).unwrap().0;
@@ -76,7 +77,7 @@ fn steps(threads: usize, items: usize) -> Vec<(&'static str, u64)> {
         f(store);
         all.push((what, count.load(Ordering::Relaxed)));
     };
-    cost("rows that changed", &mut store, &mut |s| drop(s.rows(since).unwrap()));
+    cost("rows that changed", &mut store, &mut |s| assert_eq!(s.rows(since).unwrap().len(), 1));
     cost("open a thread", &mut store, &mut |s| assert_eq!(s.open_thread(thing, 0, None, 50).unwrap().len(), 50));
     cost("catch up in a thread", &mut store, &mut |s| {
         assert_eq!(s.open_thread(thing, since, None, 50).unwrap().len(), 51)
@@ -288,7 +289,7 @@ fn pages(store: &Store) -> i32 {
 }
 
 /// Agents write a few hundred times a minute each, and the disk gets whole pages of 4 KB. So a change costs the pages of what
-/// changed and of its place among the changes, and no other.
+/// changed and of its item's place among the changes of its talk, and no other.
 #[test]
 fn a_step_writes_only_the_pages_of_what_changed() {
     let folder = tempfile::tempdir().unwrap();
@@ -314,7 +315,66 @@ fn a_step_writes_only_the_pages_of_what_changed() {
         each.push(pages(&store));
     }
     each.sort_unstable();
-    assert_eq!(each[100], 4, "its row, its item, and for each where it stands among the changes: {each:?}");
+    assert_eq!(each[100], 3, "its row, its item, and where that stands among the changes of its talk: {each:?}");
+}
+
+/// A window that was away hears of each row that changed since, in the order of the changes, and of no other: after a moment,
+/// and from before this start. The same as a look at every row says.
+#[test]
+fn what_changed_since_is_the_same_as_a_look_at_every_row_says() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("nova.db");
+    let mut store = Store::open(&file).unwrap();
+    let mut ids: Vec<_> = (0..30).map(|_| ThingId::new()).collect();
+    let (mut drafts, mut heard, mut luck) = (vec![], 0, 7u64);
+    let mut to = |most: usize| {
+        luck = luck.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (luck >> 33) as usize % most
+    };
+    for round in 0..600 {
+        let (places, does) = ([to(30), to(30)], to(12));
+        let new = |id, n: usize| Thing::new(id, WorkspaceId::new(), Kind::Room, format!("{n}"), 1);
+        let some = store.write(Keep::Soon, |w| {
+            for place in places {
+                match does {
+                    0 if w.thing(ids[place])?.is_some() => w.delete_thing(ids[place])?,
+                    1 => {
+                        let mut it = Decision::new(DecisionId::new(), "test", "Open", "Read", w.now);
+                        it.state = if round % 2 == 0 { Decided::Open } else { Decided::Passed { at: w.now } };
+                        w.put_decision(it)?;
+                    }
+                    2 | 3 => {
+                        let (id, thing) = (DraftId::new(), ids[place]);
+                        drafts.push(id);
+                        w.put_draft(Draft { id, rev: 0, thing, on: "Here".into(), text: "Half a".into(), at: 1 })?;
+                    }
+                    4 if !drafts.is_empty() => w.delete_draft(drafts[place % drafts.len()])?,
+                    _ => w.put_thing(new(ids[place], round))?,
+                }
+            }
+            Ok(())
+        });
+        // What is gone never comes back under its old number.
+        if some.is_err() || does == 0 {
+            for place in places {
+                ids[place] = ThingId::new();
+            }
+        }
+        if round % 200 == 199 {
+            drop(store);
+            store = Store::open(&file).unwrap();
+        }
+        let now = store.rev();
+        for since in [0, 1, now.saturating_sub(40), now.saturating_sub(5), now.saturating_sub(1), now] {
+            let all = "SELECT json FROM rows NOT INDEXED WHERE rev > ? ORDER BY rev, key";
+            let mut all = store.db.prepare_cached(all).unwrap();
+            let mut all: Vec<Row> = all.query_map([since], crate::column).unwrap().map(Result::unwrap).collect();
+            all.retain(|it| since > 0 || !matches!(it, Row::Gone(_)));
+            assert_eq!(store.rows(since).unwrap(), all, "since {since} of {now}");
+            heard += all.len();
+        }
+    }
+    assert!(heard > 10_000, "{heard}");
 }
 
 /// Whatever stands in the file, a start goes on behind it, and a window that has all of it gets nothing twice.
