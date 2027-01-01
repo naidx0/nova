@@ -58,7 +58,10 @@ fn goes_up_to(s: &mut Screen, words: &str) {
             let r = s.rect(it);
             s.window.ui.text_content(it).contains(words) && r[1] > top[1] && r[1] < top[1] + top[3] / 2.0
         });
-        if there {
+        let scroll = s.one(".pane.on .talk-scroll");
+        // At the end one reads the end: what is free under the last words is gone when one comes back, and no line is looked for.
+        let ends = s.window.ui.max_scroll(scroll).y - s.window.ui.node(scroll).scroll.y < 2.0;
+        if there && !ends {
             s.run(1_500.0);
             return;
         }
