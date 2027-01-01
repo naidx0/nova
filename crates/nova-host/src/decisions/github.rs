@@ -724,6 +724,53 @@ mod tests {
         }
     }
 
+    /// A program that says this of who is signed in, until it is told to sign somebody out.
+    struct SignedIn(&'static str, Mutex<Vec<String>>);
+
+    impl Gh for SignedIn {
+        fn say(&self, _: &Path, args: &[&str], _: &str) -> nova_changes::Result<nova_changes::Heard> {
+            let mut told = self.1.lock().unwrap();
+            if args == ["auth", "status"] && !told.is_empty() {
+                let err = "You are not logged into any GitHub hosts. To log in, run: gh auth login".into();
+                return Ok(nova_changes::Heard { code: 1, out: String::new(), err });
+            }
+            if args != ["auth", "status"] {
+                told.push(args.join(" "));
+            }
+            Ok(nova_changes::Heard { code: 0, out: self.0.into(), err: String::new() })
+        }
+    }
+
+    /// It can have several, also at the GitHub of a company. Without their names it would ask which one is meant.
+    #[test]
+    fn who_signs_out_is_out_of_each_account_that_the_program_names() {
+        let several = "github.com
+  \u{2713} Logged in to github.com account someone (keyring)
+  - Active account: true
+  X Failed to log in to github.com account an-other (keyring)
+  - To re-authenticate, run: gh auth login -h github.com
+  - To forget about this account, run: gh auth logout -h github.com -u an-other
+git.shop.example
+  X Timeout trying to log in to git.shop.example account third (/home/someone/hosts.yml)";
+        // Before 2.40 it had one at each and called it otherwise.
+        let older = "github.com\n  \u{2713} Logged in to github.com as someone (/home/someone/hosts.yml)";
+        for (says, told) in [
+            (
+                several,
+                &[
+                    "auth logout --hostname github.com --user someone",
+                    "auth logout --hostname github.com --user an-other",
+                    "auth logout --hostname git.shop.example --user third",
+                ][..],
+            ),
+            (older, &["auth logout --hostname github.com"][..]),
+        ] {
+            let it = at(SignedIn(says, Mutex::default()));
+            assert_eq!(it.signs_out().map(|it| it.is), Some(Is::SignedOut));
+            assert_eq!(*it.gh.1.lock().unwrap(), told);
+        }
+    }
+
     /// GitHub with these talks. It gives what it is asked for and no more.
     struct Talks {
         all: Mutex<Vec<Value>>,

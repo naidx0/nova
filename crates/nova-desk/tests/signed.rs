@@ -397,6 +397,30 @@ fn out_of_everything_is_out_of_whatever_there_is() {
     assert_eq!(it.how(&site("bank.example")), [How::Out, How::In]);
 }
 
+/// What a computer had said of an agent and of GitHub was before it signed out there.
+#[test]
+fn what_a_computer_has_signed_out_of_is_out_in_the_list_at_once() {
+    let mut it = All::new(2);
+    let is = |it: &mut Engine, signed_in: bool| {
+        it.agents = vec![agent("claude", "Claude Code", Some(signed_in)), agent("codex", "Codex", Some(true))];
+        it.parts.insert(Part::Github, github(if signed_in { Is::Good } else { Is::SignedOut }));
+    };
+    it.all.iter_mut().for_each(|it| is(it, true));
+    it.rest();
+    nova_desk::connected::ask(&mut it.app.desk, nova_desk::connected::Row::GitHub);
+    it.rest();
+    for what in [What::Agent("claude".into()), What::GitHub] {
+        it.app.desk.sign_out(&what, &[MAC, STUDIO]);
+    }
+    it.rest();
+    assert_eq!(it.says(), ["Claude Code: [Leaves, Leaves]", "Codex: [In, In]", "GitHub: [Leaves, Leaves]"]);
+    for at in [STUDIO, MAC] {
+        is(&mut it.all[at], false);
+        it.does(at);
+    }
+    assert_eq!(it.says(), ["Claude Code: [Out, Out]", "Codex: [In, In]", "GitHub: [Out, Out]"]);
+}
+
 /// Each computer has a name of its own for a service and for an account.
 #[test]
 fn a_word_names_a_thing_as_it_is_called_there() {
