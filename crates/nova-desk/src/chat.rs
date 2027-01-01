@@ -1698,7 +1698,8 @@ impl Chat {
         if std::mem::replace(&mut self.hand, at) != at && self.holds_up.take() && self.end() > self.from() {
             self.refresh(self.chapter, self.end() - 1, &[], &[]);
         }
-        if let Some(n) = self.shut_at.take_if(|n| at != Some(*n)) {
+        // Who reads further up has all of it stand, and the pointer can still be at the one that was shut.
+        if let Some(n) = self.shut_at.take_if(|n| at != Some(*n) && hand != Hand::Above) {
             self.refresh(n, n, &[], &[]);
         }
     }
@@ -3143,7 +3144,9 @@ impl Chat {
             let steps = (first..until).filter_map(|n| self.at(n)).filter(|i| its(i)).count();
             // One line says no less than that of it would.
             if !gone.is_empty() {
-                self.lines_went.set(self.lines_went.get().wrapping_add(to).wrapping_add(1));
+                // Also of one that was shut, and goes long after those around it.
+                let went = to.wrapping_shl(16).wrapping_add(gone.len() as u64);
+                self.lines_went.set(self.lines_went.get().wrapping_add(went));
             }
             if steps == 0 {
                 // Thoughts alone say nothing of what was done, and they are in the line of the first step.

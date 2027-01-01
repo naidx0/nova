@@ -332,10 +332,32 @@ fn a_step_that_somebody_opened_goes_into_no_bunch() {
     assert_eq!(w.sees(), ["Read pay.rs", "Read order.rs", "Read tax.rs"], "and it is not folded (99)");
     w.press("Read pay.rs");
     // "Never under a hand" (LEAD, 31 December, #743): who shut it has the pointer there, and then it goes.
+    let stands = w.sees();
+    w.0.app.desk.hand_at(w.1, Hand::Above);
+    w.0.act();
+    assert_eq!(w.sees(), stands, "nothing folds for who reads further up");
     w.0.app.desk.hand_at(w.1, Hand::Away);
     w.0.act();
     assert_eq!(w.sees(), ["Read 2 files", "Read tax.rs"]);
     assert_eq!(w.opened(), ["Read pay.rs, order.rs and 1 more"]);
+}
+
+/// A window keeps what one reads in its place when something goes into the line over it, and hears of each step that does: also of
+/// one that waited there because somebody shut it.
+#[test]
+fn a_window_hears_of_each_step_that_goes_into_the_line() {
+    let mut w = Works::new();
+    w.does(read("src/pay.rs"));
+    w.does(ran("npm run shop"));
+    w.press("npm run shop");
+    w.does(read("src/tax.rs"));
+    w.press("npm run shop");
+    let (stands, went) = (w.sees(), w.0.app.desk.went_in(w.1));
+    assert_eq!(stands.len(), 3, "it waits under the pointer: {stands:?}");
+    w.0.app.desk.hand_at(w.1, Hand::Away);
+    w.0.act();
+    assert_eq!(w.sees(), ["Read 1 file, ran 1 command", "Read tax.rs"]);
+    assert_ne!(w.0.app.desk.went_in(w.1), went);
 }
 
 /// "A step opens its card only when it runs longer than about a second. The card keeps its height until the next one is there"
