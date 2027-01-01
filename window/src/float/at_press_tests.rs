@@ -1,6 +1,7 @@
 //! What opens because of a press opens at what was pressed: near it, lined up with it or with its line, over neither of the two,
 //! and whole inside the window. The small question first, which stood in the middle of the window whoever asked.
 
+use nova_desk::{Hold, Onto, Side, View};
 use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton};
 
 use crate::control::orchard::Orchard;
@@ -171,6 +172,37 @@ fn a_service_is_asked_about_at_its_button_also_far_down_the_page() {
             assert!(s.all(".yes-all").is_empty() && s.window.nova.went.is_empty());
             assert!(has_keys(&s, "#connect-linear"), "{size:?}: and afterwards what was pressed");
         }
+    }
+}
+
+/// In one half of a window the question stays in that half.
+#[test]
+fn in_a_half_of_the_window_it_keeps_to_that_half() {
+    let site = Orchard::open();
+    nova_desk::services::pretend("Linear", &site.link());
+    let mut s = Screen::new();
+    sized(&mut s, (1440.0, 900.0));
+    s.say("say Hello");
+    s.until("an answer", |s| s.says(".answer").contains("Hello"));
+    let talk = s.window.nova.here().unwrap();
+    connected(&mut s);
+    for side in [Side::Left, Side::Right] {
+        let pane = s.window.nova.desk.tab().unwrap().pane_of(View::Connections).expect("Connections");
+        s.window.nova.act(|d| d.put_down(Hold::Thing(talk), Onto::Pane(pane, side)));
+        s.run(700.0);
+        let button = s.one("#connect-linear");
+        let half = s.window.ui.closest(button, ".pane").expect("its half");
+        let [x, _, w, _] = s.rect(half);
+        assert!(w < 800.0 && s.all(".pane").len() == 2, "{side:?}: {w}");
+        s.window.ui.scroll_into_view(button, stencil_ui::ScrollBlock::Center);
+        s.run(300.0);
+        let was = presses(&mut s, "#connect-linear");
+        s.run(400.0);
+        stands_at(&mut s, &was);
+        let [sx, _, sw, _] = s.rect(s.one(".sheet:not(.bye)"));
+        assert!(sx >= x && sx + sw <= x + w, "{side:?}: {sx} {sw} in {x} {w}");
+        s.key(Key::Escape, PLAIN);
+        s.run(400.0);
     }
 }
 
