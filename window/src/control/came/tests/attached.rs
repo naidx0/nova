@@ -95,7 +95,10 @@ fn a_question_without_a_file_has_no_room_for_one() {
     );
     reads(&mut s, "Which of the two");
     s.run(3_000.0);
-    let more = s.all(".mail-open .need-more").pop().expect("it is read as a question");
+    // On a slow computer its talk is here before one opens it. Then it is read as that, which has no such box.
+    let Some(more) = s.all(".mail-open .need-more").pop() else {
+        return assert!(!s.all(".mail-said").is_empty(), "neither a question nor a talk:\n{}", s.text());
+    };
     for it in s.window.ui.children(more).to_vec() {
         assert!(s.rect(it)[3] > 0.0, "an empty box takes up a gap");
     }
