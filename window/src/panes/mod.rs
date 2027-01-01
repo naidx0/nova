@@ -263,7 +263,7 @@ impl Panes {
                             move |n| focus(n, id)
                         })}>
                         // The command centre says itself what it is, and so do Usage and a new tab, which have a head only for their cross.
-                        if pane.view != View::Control && (several || !matches!(pane.view, View::Usage | View::Connections | View::New(_))) { <div class="pane-head-place" class:head-floats={!several && alone(nova, pane)}>{|doc: &mut Document, at| head(doc, at, nova, pane, several, &behind, wide(pane.area, across))}</div> }
+                        if pane.view != View::Control && (several || !matches!(pane.view, View::Usage | View::Connections | View::Vault | View::New(_))) { <div class="pane-head-place" class:head-floats={!several && alone(nova, pane)}>{|doc: &mut Document, at| head(doc, at, nova, pane, several, &behind, wide(pane.area, across))}</div> }
                         {|doc: &mut Document, at| host(doc, at, key(pane), words(nova, pane.view).then(|| wide(pane.area, across)), &mut hosts)}
                     </section>
                 }
@@ -403,7 +403,7 @@ fn title(nova: &Nova, view: View) -> String {
     let runs = its.filter(|it| matches!(it.kind, Kind::Terminal { .. }));
     let name = || called(nova, view).into_owned();
     let says = match (view, runs) {
-        (View::New(_) | View::Usage | View::Connections, _) => String::new(),
+        (View::New(_) | View::Usage | View::Connections | View::Vault, _) => String::new(),
         (_, Some(it)) => terminal::says(nova, it.id).unwrap_or_else(|| {
             let began = || nova.desk.project_at(it.id)?.folder.map(nova_desk::words::short_path);
             if is_said(nova, view) { began().unwrap_or_default() } else { name() }

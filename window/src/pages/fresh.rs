@@ -279,7 +279,8 @@ impl<'a> End<'a> {
 
 /// The site's own picture, or one for its kind.
 fn picture(doc: &mut Document, at: NodeId, nova: &Nova, hit: &Hit) -> NodeId {
-    let known = seen(nova).known.icon(&hit.address);
+    let drawn = crate::vault::icon_at(&hit.address);
+    let known = drawn.as_ref().or_else(|| seen(nova).known.icon(&hit.address));
     let (kind, icon) = match hit.is {
         Is::Look => (Icon::Search, None),
         Is::Runs => (Icon::Terminal, known),

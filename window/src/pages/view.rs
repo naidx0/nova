@@ -296,6 +296,7 @@ impl Area for Page {
         doc.toggle_class(self.page, "page-gone", trouble.is_some() && !keeps);
         ui!(retain doc, self.over =>
             <div class="page-overs">
+                if page.is_some_and(|p| p.address.contains("tidepool.example")) { {|doc: &mut Document, at| crate::vault::site(doc, at, nova)} }
                 if let Some((_, goes)) = web.whose.filter(|_| web.full == Some(thing)) {
                     <div class="page-whose" class:goes={goes}>
                         <div class="glass floats" role="status">

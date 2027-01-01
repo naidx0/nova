@@ -134,6 +134,7 @@ mod tests;
 mod top;
 mod unroll;
 mod usage;
+mod vault;
 mod weighs;
 mod windows;
 

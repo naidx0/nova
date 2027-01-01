@@ -160,7 +160,7 @@ pub fn starts(before: impl FnOnce(&Path)) -> Screen {
 }
 
 /// What stands in a talk: a question, the answer, and how long it took.
-fn talk(of: ThingId, rev: u64, at: Ms, asked: &str, answer: &str) -> Down {
+pub fn talk(of: ThingId, rev: u64, at: Ms, asked: &str, answer: &str) -> Down {
     let said = Said {
         by: Who::Me,
         text: asked.into(),
@@ -182,7 +182,7 @@ fn talk(of: ThingId, rev: u64, at: Ms, asked: &str, answer: &str) -> Down {
 
 /// A session with a talk that somebody could have had, and three more in the list. The words are said here and not by the
 /// pretended agent: that one is told what to do in its own language, and all of it would stand in the talk.
-fn talks(s: &mut Screen) -> ThingId {
+pub fn talks(s: &mut Screen) -> ThingId {
     s.until("Nova is there", |s| s.window.nova.desk.nova().is_some());
     s.say("say Good");
     s.until("an answer", |s| s.says(".answer").contains("Good"));

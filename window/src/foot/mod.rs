@@ -389,6 +389,9 @@ impl Area for Foot {
                     aria-pressed={usage.to_string()} on:click={press(|n| n.act(|d| d.run(Command::Usage)))}>
                     <i:usage/>
                 </button>
+                <button id="vault" class="icon mid" class:on={nova.desk.front() == View::Vault && !over} title="Vault" aria-label="Vault" on:click={press(|n| n.act(|d| d.go(View::Vault)))}>
+                    <i:key/>
+                </button>
                 if setup::says(nova) { {|doc: &mut Document, at| setup::lines(doc, at, nova)} }
                 </div>
                 <span class="foot-space"></span>

@@ -95,12 +95,15 @@ pub enum View {
     /// never kept.
     #[serde(skip)]
     Connections,
+    /// Only for the pictures of the plan (#752).
+    #[serde(skip)]
+    Vault,
 }
 
 impl View {
     pub fn thing(self) -> Option<ThingId> {
         match self {
-            Self::Control | Self::Usage | Self::Connections | Self::Allow(_) => None,
+            Self::Control | Self::Usage | Self::Connections | Self::Vault | Self::Allow(_) => None,
             Self::New(t)
             | Self::Thing(t)
             | Self::Plan(t)
@@ -1595,7 +1598,7 @@ impl Places {
     pub fn kept(&self) -> Cow<'_, Self> {
         // One that has no word for the disk would take all others with it.
         let goes = |view| {
-            matches!(view, View::Trace(_) | View::Helpers(_) | View::Inbox(_) | View::Connections) || is_allow(view)
+            matches!(view, View::Trace(_) | View::Helpers(_) | View::Inbox(_) | View::Connections | View::Vault) || is_allow(view)
         };
         let any = self.tabs.iter().chain(self.closed.iter().map(|it| &it.1)).any(|tab| tab.tree.any(&goes));
         if !any {

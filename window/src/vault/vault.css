@@ -1,0 +1,81 @@
+/* Only for the pictures of the plan in #752. */
+.vault { height: 100%; font: var(--interface); color: var(--words); }
+.vault-all { display: flex; height: 100%; }
+.vault-table { flex: 1; min-width: 0; height: 100%; }
+.vault-in { width: min(860px, 100% - 72px); margin: 0 auto; padding: calc(14px + var(--above)) 0 40px; }
+.vault-head { display: flex; align-items: center; gap: 4px; min-height: 36px; }
+.vault-head h2 { flex: 1; font: var(--title); letter-spacing: -0.01em; }
+.vault-find { display: flex; align-items: center; gap: 8px; width: 232px; height: 34px; margin-right: 8px; padding: 0 12px; border-radius: var(--r-tab); background: var(--raised); color: var(--words3); }
+.vault-find .ico { width: 14px; height: 14px; }
+.vault-line { display: flex; align-items: center; gap: 8px; min-height: 48px; margin: 18px -14px 0; padding: 8px 10px 8px 14px; border-radius: var(--r-tab); background: var(--raised); }
+.vault-line p { flex: 1; min-width: 0; margin: 0; }
+.vault-line b { display: block; font: var(--interface); color: var(--words); }
+.vault-line span { display: block; font: var(--second); color: var(--words3); }
+.vault-good { color: var(--good); display: grid; place-items: center; width: 18px; }
+.vault-others { color: var(--words3); }
+.vault-row { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.25fr) 84px 124px; align-items: center; gap: 14px; width: calc(100% + 28px); height: 40px; margin: 0 -14px; padding: 0 14px; border-radius: var(--r-row); text-align: left; }
+.vault-row:hover { background: var(--kind); }
+.vault-row.on { background: var(--chosen); }
+.vault-cols, .vault-cols:hover { height: 30px; margin-top: 16px; background: none; font: var(--second); color: var(--words3); }
+.vault-of { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.vault-of > i, .vault-sign { flex: none; display: grid; place-items: center; width: 18px; height: 18px; }
+.vault-of b { min-width: 0; font: var(--interface); color: var(--words); }
+.vault-who { min-width: 0; color: var(--words2); }
+.vault-may { color: var(--words3); }
+.vault-last { display: flex; align-items: center; justify-content: flex-end; gap: 9px; white-space: nowrap; color: var(--words3); }
+.vault-last > i { flex: none; display: grid; place-items: center; width: 14px; color: var(--words2); }
+.vault-last .ico, .vault-used .ico { width: 14px; height: 14px; }
+.vault-cols > .vault-last { padding-right: 23px; }
+.vault-cols > span { color: var(--words3); }
+.vault-one { flex: none; width: 372px; height: 100%; padding: calc(14px + var(--above)) 22px 24px; background: var(--kind); }
+.vault-one-head { display: flex; align-items: center; gap: 10px; min-height: 36px; margin-bottom: 16px; }
+.vault-one-head h2 { flex: 1; min-width: 0; font: var(--title); letter-spacing: -0.01em; }
+.vault-back { display: none; margin-left: -8px; }
+.vault-closes { margin-right: -8px; }
+.vault-says { display: flex; align-items: center; min-height: 36px; margin-right: -8px; }
+.vault-says > span { flex: none; width: 82px; color: var(--words3); }
+.vault-says > b { flex: 1; min-width: 0; font: var(--interface); color: var(--words); }
+.vault-says > b i { margin-left: 9px; font: var(--second); color: var(--words3); }
+.vault-dots { letter-spacing: 2px; }
+.vault-one h3 { margin: 24px 0 8px; font: var(--second); color: var(--words3); }
+.vault-several { width: max-content; margin-left: -2px; }
+.vault-one .several > .plate { background: var(--to-come); }
+.vault-quiet { margin: 8px 0 0; font: var(--second); color: var(--words3); }
+.vault-used { display: flex; align-items: center; gap: 10px; min-height: 30px; }
+.vault-used > i { flex: none; display: grid; place-items: center; width: 14px; color: var(--words2); }
+.vault-used > span { flex: 1; min-width: 0; }
+.vault-used > em { flex: none; font: var(--second); font-style: normal; color: var(--words3); }
+.vault-ends { display: flex; align-items: center; gap: 6px; margin-top: 24px; }
+.vault-first { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; height: 100%; padding-bottom: 60px; }
+.vault-first h2 { font: var(--hello); letter-spacing: -0.01em; }
+.vault-from { width: min(420px, 100% - 48px); margin: 14px 0 18px; }
+.vault-from > div { display: flex; align-items: center; gap: 12px; height: 42px; padding: 0 14px; }
+.vault-from b { font: var(--interface); color: var(--words); }
+.vault-from span { flex: 1; text-align: right; color: var(--words3); }
+.vault-from > div > i { display: grid; place-items: center; width: 18px; color: var(--words2); }
+.vault-from em { display: grid; place-items: center; color: var(--words2); }
+.vault-first > .act.bare { color: var(--words3); }
+.vault-site { position: absolute; inset: 0; z-index: 0; display: grid; place-items: center; border-radius: var(--r-pane); background: rgb(251 251 249); }
+.vault-site-in { width: min(296px, 80%); font: var(--interface); color: rgb(34 34 34); }
+.vault-site-in b { display: block; margin: 30px 0 14px; font: var(--title); color: rgb(24 24 24); }
+.vault-site-in p { margin: 12px 0 5px; font: var(--second); color: rgb(90 90 90); }
+.vault-site-name { display: flex; align-items: center; gap: 9px; font: var(--typed); color: rgb(24 24 24); }
+.vault-site-field { height: 36px; border-radius: var(--r-strip); background: rgb(236 236 232); }
+.vault-site-go { display: grid; place-items: center; height: 38px; margin-top: 18px; border-radius: var(--r-strip); background: rgb(28 92 92); color: rgb(255 255 255); }
+@container pane (max-width: 860px) {
+  .vault-opened .vault-table { display: none; }
+  .vault-one { width: 100%; padding-left: max(36px, calc(50% - 230px)); padding-right: max(36px, calc(50% - 230px)); background: none; }
+  .vault-back { display: grid; }
+  .vault-closes { display: none; }
+}
+@container pane (max-width: 640px) {
+  .vault-in { width: calc(100% - 48px); }
+  .vault-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) 112px; gap: 10px; }
+  .vault-may { display: none; }
+  .vault-find { width: 168px; }
+}
+@container pane (max-width: 460px) {
+  .vault-row { grid-template-columns: minmax(0, 1fr) 112px; }
+  .vault-who { display: none; }
+  .vault-find { width: 138px; }
+}

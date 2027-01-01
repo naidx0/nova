@@ -753,6 +753,7 @@ impl Desk {
             View::New(_) => plain(words::NEW),
             View::Usage => plain(words::USAGE),
             View::Connections => plain(words::CONNECTIONS),
+            View::Vault => plain("Vault"),
             View::Plan(_) => plain(words::PLAN),
             View::Changes(_) => plain(words::CHANGES),
             View::Windows(_) => plain(words::WINDOWS),

@@ -82,6 +82,9 @@ pub fn hits(typed: &str, known: &Known, here: &Asked, desk: &Desk, now: Ms, from
         let Kind::Page { url, .. } = &t.kind else { return None };
         Some(hit(Is::Closed(t.id), &t.name, url))
     });
+    if typed.starts_with("tide") {
+        return crate::vault::hits().into_iter().map(|(name, who)| hit(Is::Known, name, who)).collect();
+    }
     if typed.is_empty() {
         // Under a new page the sites are a row of pictures.
         if from.is_none() {

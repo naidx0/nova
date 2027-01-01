@@ -72,6 +72,7 @@ impl Stage {
             View::Usage => "usage".into(),
             View::Allow(_) => "allow".into(),
             View::Connections => "connections".into(),
+            View::Vault => "vault".into(),
             View::Control => "Inbox".into(),
         }
     }

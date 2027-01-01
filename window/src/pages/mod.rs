@@ -117,7 +117,7 @@ pub use fresh::{End, HINT, all, fits, icon, leads, look, mark, needs_me, offer, 
 pub use glass::{meet, shown, tells};
 pub use hand::{asked, cut, waits_there};
 pub use hits::{Hit, Is};
-pub use icon::known_icon;
+pub use icon::{boxes, known_icon};
 #[cfg(test)]
 pub use keys::{from_page, ours};
 pub use keys::{key, on_key_up, paged};
@@ -159,6 +159,11 @@ pub struct Pixels(Arc<ImageData>);
 pub fn weighs(nova: &Nova) -> nova_desk::Weight {
     let (many, bytes) = seen(nova).pages.as_ref().map_or((0, 0), |pages| pages.lasts());
     nova_desk::Weight { what: "last pictures of web pages", many, bytes }
+}
+
+/// A made-up site for the pictures of the plan.
+pub fn made_up(bytes: Vec<u8>) -> Pixels {
+    Pixels(Arc::new(ImageData { width: 64, height: 64, format: ImageFormat::Rgba8Premul, bytes }))
 }
 
 fn pixels(png: &[u8]) -> Option<Pixels> {

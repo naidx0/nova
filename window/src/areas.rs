@@ -7,7 +7,7 @@ use crate::news::News;
 use crate::nova::Nova;
 use crate::{
     changes, chart, control, devices, drafts, elastic, files, find, first, float, foot, fresh, glide, helpers, left,
-    moving, over, pages, panes, plans, plugs, reach, rooms, shown, talk, terminal, top, usage, windows,
+    moving, over, pages, panes, plans, plugs, reach, rooms, shown, talk, terminal, top, usage, vault, windows,
 };
 
 /// A part of the window. It made its place when it was made, and that place goes with it.
@@ -74,6 +74,7 @@ const SHEETS: &[Sheet] = &[
     rooms::SHEET,
     reach::SHEET,
     usage::SHEET,
+    vault::SHEET,
     usage::pace::SHEET,
     over::SHEET,
 ];
@@ -122,6 +123,7 @@ pub fn pane(doc: &mut Document, at: NodeId, view: View, nova: &Nova) -> Box<dyn 
         View::Inbox(_) => Box::new(control::Control::small(at)),
         View::Usage => Box::new(usage::Page::new(at)),
         View::Connections => Box::new(control::Control::connections(at)),
+        View::Vault => Box::new(vault::Page::new(at)),
         View::Allow(id) => Box::new(pages::allow::Pane::new(at, id)),
     }
 }
