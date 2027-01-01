@@ -281,6 +281,71 @@ fn the_lines_of_a_page_stand_in_the_right_order() {
     }
 }
 
+/// "In their iOS apps, let you choose how much glass you want": two that have a name, and all between them by hand and by key.
+/// What one pulls shows it at once, and it is so at the next start too.
+#[test]
+fn one_chooses_how_clear_the_glass_is_and_it_stays_so() {
+    let mut s = opened();
+    page(&mut s, "appearance");
+    let now = |s: &Screen| s.window.nova.desk.setting("glass").map(|it| it.now);
+    let own = |s: &Screen| {
+        let style = &s.window.ui.node(s.window.ui.root()).style().computed;
+        style.var_color("--opens-fill").unwrap().a()
+    };
+    assert_eq!(now(&s).as_deref(), Some("clear"));
+    assert_eq!(s.each("[id^=glass-][role=radio]"), ["Clear", "Tinted"]);
+    let clear = own(&s);
+    s.press("#glass-tinted");
+    s.run(300.0);
+    let tinted = own(&s);
+    assert!(now(&s).as_deref() == Some("tinted") && tinted > clear + 0.3, "{clear} to {tinted}");
+    // By hand, and neither of the two is lit between them.
+    let slide = s.one("#glass-slide");
+    let [x, y, w, h] = s.rect(slide);
+    let at = |part: f32| (x + w * part, y + h / 2.0);
+    s.carries(at(0.7), at(0.4));
+    assert_eq!(now(&s).as_deref(), Some("40% tinted"), "while it is in the hand");
+    assert!((clear + 0.1..tinted).contains(&own(&s)), "{}", own(&s));
+    s.pulls(at(0.4), at(0.5));
+    assert_eq!(now(&s).as_deref(), Some("50% tinted"));
+    assert!(s.all("[id^=glass-].on").is_empty());
+    let says =
+        |s: &Screen, what: &str| s.window.ui.attr(s.one("#glass-slide"), what).unwrap().text().unwrap().into_owned();
+    assert_eq!((says(&s, "aria-valuenow"), says(&s, "aria-valuetext")), ("50".into(), "50% tinted".into()));
+    // By key.
+    s.window.ui.focus(slide);
+    for (key, to) in [
+        (Key::Right, "55% tinted"),
+        (Key::Left, "50% tinted"),
+        (Key::Home, "0% tinted"),
+        (Key::Left, "0% tinted"),
+        (Key::End, "100% tinted"),
+        (Key::Right, "100% tinted"),
+        (Key::PageDown, "80% tinted"),
+    ] {
+        s.key(key, PLAIN);
+        s.run(50.0);
+        assert_eq!(now(&s).as_deref(), Some(to), "{key:?}");
+    }
+    let was = own(&s);
+    s.run(1000.0);
+    let mut s = s.again();
+    s.run(300.0);
+    assert_eq!((now(&s).as_deref(), own(&s)), (Some("80% tinted"), was), "the next start");
+    // In a small window all of it has a place.
+    s.general();
+    for wide in [480.0, 1440.0] {
+        s.window.ui.set_viewport(wide, 800.0, 1.0);
+        s.run(500.0);
+        let all = ["#glass-slide", "#glass-clear", "#glass-tinted"].map(|it| {
+            let it = s.one(it);
+            s.rect(it)
+        });
+        assert!(all.iter().all(|it| it[0] >= 0.0 && it[0] + it[2] <= wide && it[2] > 40.0), "{wide}: {all:?}");
+        assert!(all.windows(2).all(|it| it[0][0] + it[0][2] <= it[1][0]), "{wide}, one row: {all:?}");
+    }
+}
+
 /// What is newest, then each computer, this one first, and the way to add one. Then what is about this one alone, and what takes
 /// Nova away is the last of all.
 #[test]

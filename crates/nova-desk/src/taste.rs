@@ -480,6 +480,41 @@ mod tests {
         assert_eq!((later.ground(), later.taste.silent), (Ground::Night, true), "nothing else is lost with it");
     }
 
+    /// Clear where nobody chose, also for who comes from an older Nova, and each step between is kept as it was set.
+    #[test]
+    fn how_clear_the_glass_is_is_kept_and_an_older_nova_can_be_without_it() {
+        let now = |desk: &Desk| desk.setting("glass").map(|it| it.now).unwrap_or_default();
+        assert_eq!(now(&open([(PIECE.into(), b"{}".to_vec())])), "clear");
+        for (to, is) in [
+            ("tinted", "tinted"),
+            ("Clear", "clear"),
+            ("40%", "40% tinted"),
+            ("0", "0% tinted"),
+            ("100", "100% tinted"),
+            ("35% tinted", "35% tinted"),
+        ] {
+            let mut desk = open([]);
+            assert!(desk.set("glass", to), "{to}");
+            assert_eq!(now(&desk), is, "{to}");
+            let files: Vec<_> = kept(&mut desk).into_iter().map(|it| (it.0, it.1)).collect();
+            assert_eq!(now(&open(files)), is, "the next start");
+        }
+        let mut desk = open([]);
+        for wrong in ["101", "-1", "much", "", "4.5"] {
+            assert!(!desk.set("glass", wrong), "{wrong}");
+        }
+        assert_eq!(now(&desk), "clear");
+        // A number that no Nova writes is the nearest one that there is, and nothing else is lost with it.
+        let desk = open([(PIECE.into(), br#"{"glass":900,"silent":true}"#.to_vec())]);
+        assert_eq!((now(&desk), desk.taste.silent), ("100% tinted".into(), true));
+        // An agent sets it in the words of the person, and that is taken back with one press.
+        let mut desk = open([]);
+        let set = desk.sets(Some("glass"), Some("60%")).unwrap().set.unwrap();
+        assert_eq!((now(&desk), &*set.was), ("60% tinted".into(), "clear"));
+        assert!(desk.set("glass", &set.was) && now(&desk) == "clear");
+        assert!(desk.set("glass", &set.now) && now(&desk) == "60% tinted");
+    }
+
     #[test]
     fn what_is_set_in_one_window_is_so_in_the_other_at_once_and_its_tabs_stay() {
         let (mut one, mut other) = (open([]), open([]));

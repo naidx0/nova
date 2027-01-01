@@ -448,6 +448,122 @@ fn each_quiet_ink_is_read_over_white_on_what_opens() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// How the glass can be set, from the clearest to none at all, with the two that have a name.
+const TINTS: [&str; 5] = ["0%", "Clear", "50%", "Tinted", "100%"];
+
+/// An empty sheet of this kind over one colour after the other, and what one sees in its middle.
+fn through(s: &mut Screen, class: &str, papers: &[String]) -> Vec<stencil_ui::color::Rgb8> {
+    let (behind, rows) = sheet_of(s, class);
+    rows.iter().for_each(|it| s.window.ui.set_style(*it, "display: none"));
+    let all = papers.iter().map(|paper| {
+        doc_background(s, behind, paper);
+        s.image().pixel(450, 350).rgb()
+    });
+    let all = all.collect();
+    s.window.ui.remove(behind);
+    all
+}
+
+/// "I'm on dusk but the glass looks a little bit darker than dusk mode." Over the frame, the page and a card of each look what
+/// opens is at least as light as that, and so is a pill.
+#[test]
+fn glass_is_never_darker_than_the_look_it_lies_on() {
+    const GROUNDS: [&str; 5] = ["--navigation", "--page", "--window", "--kind", "--raised"];
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(900.0, 700.0, 1.0);
+    let (mut wrong, mut said) = (vec![], String::new());
+    for look in nova_desk::Ground::ALL {
+        s.window.nova.act(|d| _ = d.set("frame", look.key()));
+        s.run(400.0);
+        for tint in [None].into_iter().chain(TINTS.map(Some)) {
+            if let Some(tint) = tint
+                && !s.window.nova.act(|d| d.set("glass", tint))
+            {
+                wrong.push(format!("the glass cannot be {tint}"));
+                continue;
+            }
+            s.run(100.0);
+            let style = &s.window.ui.node(s.one(".window")).style().computed;
+            let grounds = GROUNDS.map(|it| style.var_color(it).unwrap().to_rgba8().rgb().0[1]);
+            let papers = grounds.map(|it| format!("rgb({it} {it} {it})"));
+            for class in ["glass", "glass clear"] {
+                let seen = through(&mut s, class, &papers);
+                for ((name, ground), is) in GROUNDS.into_iter().zip(grounds).zip(seen) {
+                    said.push_str(&format!("{class}, {look:?}, {tint:?}, {name}: {ground} is {}\n", is.0[1]));
+                    if is.0[1] < ground {
+                        wrong.push(format!("{class}, {look:?}, {tint:?}: over {name}, {ground}, it is {}", is.0[1]));
+                    }
+                }
+            }
+        }
+        s.window.nova.act(|d| _ = d.set("glass", "Clear"));
+    }
+    crate::tests::notes("darker", &said);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// "A little bit less transparent, a tad bit less": of the way from black to white 71 of 255 came through in Dusk. And each step
+/// from clear to tinted lets less through, until at the end it is solid.
+#[test]
+fn glass_lets_a_little_less_through_and_less_with_each_step_to_tinted() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(900.0, 700.0, 1.0);
+    let papers = ["black".to_owned(), "white".to_owned()];
+    let mut wrong = vec![];
+    for (look, was) in nova_desk::Ground::ALL.into_iter().zip([71, 73, 73, 74]) {
+        s.window.nova.act(|d| _ = d.set("frame", look.key()));
+        s.run(400.0);
+        let way = |s: &mut Screen| {
+            s.run(100.0);
+            let all = through(s, "glass", &papers);
+            all[1].0[1].saturating_sub(all[0].0[1])
+        };
+        let first = way(&mut s);
+        if !(was * 6 / 10..=was * 9 / 10).contains(&first) {
+            wrong.push(format!("{look:?}: {first} come through, and {was} did"));
+        }
+        let all = TINTS.map(|tint| (s.window.nova.act(|d| d.set("glass", tint)), way(&mut s)));
+        let falls = all.windows(2).all(|it| it[0].1 > it[1].1);
+        if !all.iter().all(|it| it.0) || !falls || all[1].1 != first || all[4].1 > 1 {
+            wrong.push(format!("{look:?}: {all:?}, and {first} where nobody chose"));
+        }
+        s.window.nova.act(|d| _ = d.set("glass", "Clear"));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// However it is set, the grey words of a list are read over a white page: at rest, under the pointer and on the chosen row.
+#[test]
+fn words_are_read_over_white_however_the_glass_is_set() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(900.0, 700.0, 1.0);
+    let (mut wrong, mut said) = (vec![], String::new());
+    for look in nova_desk::Ground::ALL {
+        s.window.nova.act(|d| _ = d.set("frame", look.key()));
+        for tint in TINTS {
+            assert!(s.window.nova.act(|d| d.set("glass", tint)), "the glass cannot be {tint}");
+            let (behind, rows) = sheet_of(&mut s, "glass");
+            doc_background(&mut s, behind, "white");
+            s.over(rows[1]);
+            s.run(200.0);
+            let image = s.image();
+            for (state, row) in ["rests", "under the pointer", "chosen"].into_iter().zip(rows) {
+                let [x, y, _, h] = s.rect(row);
+                let paper = image.pixel((x + 60.0) as u32, (y + h / 2.0) as u32).rgb();
+                let ink = s.window.ui.node(row).style().computed.color(Property::Color).to_rgba8().rgb();
+                let is = ink.contrast(paper);
+                said.push_str(&format!("{look:?}, {tint}, {state}: {is:.2} on {paper:?}\n"));
+                if is < 4.5 {
+                    wrong.push(format!("{look:?}, {tint}, {state}: {ink:?} on {paper:?} has {is:.2}"));
+                }
+            }
+            s.window.ui.remove(behind);
+        }
+    }
+    crate::tests::notes("tints", &said);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// What one allows is read before all else: nothing of the talk shows through the ground of a question, one or several.
 #[test]
 fn a_question_at_the_box_has_the_ground_of_a_question_and_not_that_of_a_menu() {
@@ -958,6 +1074,61 @@ fn what_a_picture_costs_with_something_open() {
     for (name, mut all) in took {
         all.sort_by(f64::total_cmp);
         println!("{name}: {:.2} ms in the middle of {}, {:.2} at 95 of 100", all[45], all.len(), all[85]);
+    }
+}
+
+/// What opens over words, a picture, a white page and the list, in each look and however the glass is set, and the page on which
+/// one sets it: `NOVA_PICTURES=<folder>`.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_how_the_glass_is_set() {
+    let picture = evening();
+    for look in nova_desk::Ground::ALL {
+        let mut s = Screen::new();
+        s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+        s.window.nova.act(|d| _ = d.set("frame", look.key()));
+        s.say(&format!("say {}", RECEIPT.repeat(10)));
+        s.until("code", |s| !s.all(".answer").is_empty() && s.window.nova.desk.running().is_empty());
+        s.run(600.0);
+        s.wheel(".talk-scroll", -480.0);
+        let name = look.name().replace(' ', "-").to_lowercase();
+        let pops = |s: &mut Screen, over: &str, open: &str, tint: &str| {
+            s.press(open);
+            s.run(600.0);
+            s.still(&format!("glass-{name}-{over}-{tint}"));
+            s.key(Key::Escape, Modifiers::default());
+            s.run(400.0);
+        };
+        for tint in ["0", "clear", "tinted", "100"] {
+            s.window.nova.act(|d| _ = d.set("glass", tint));
+            pops(&mut s, "list", "#list-more", tint);
+            pops(&mut s, "words", ".model", tint);
+        }
+        s.window.nova.act(|d| _ = d.set("glass", "clear"));
+        for (wide, high) in [(480.0, 800.0), (1440.0, 900.0)] {
+            s.window.ui.set_viewport(wide, high, 1.0);
+            s.run(400.0);
+            pops(&mut s, "words", ".model", &format!("clear-{wide}"));
+            s.general();
+            s.run(600.0);
+            s.still(&format!("glass-{name}-settings-{wide}"));
+            s.key(Key::Escape, Modifiers::default());
+            s.run(400.0);
+        }
+        let row = s.one(".answer");
+        for over in ["white", "picture"] {
+            if over == "picture" {
+                crate::talk::sees::paint(&mut s.window.ui, row, "evening", &picture);
+            }
+            let sheet = ".answer { background: white; } .answer > * { visibility: hidden; }";
+            s.window
+                .ui
+                .replace_sheet("behind", if over == "white" { sheet } else { ".answer > * { visibility: hidden; }" });
+            for tint in ["0", "clear", "tinted", "100"] {
+                s.window.nova.act(|d| _ = d.set("glass", tint));
+                pops(&mut s, over, ".model", tint);
+            }
+        }
     }
 }
 
