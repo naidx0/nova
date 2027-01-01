@@ -1,0 +1,2 @@
+Connections on its own page
+You can see all your skills in one table, and open a service to see which agents use it and what they may do there.
