@@ -3,6 +3,9 @@
 
 #[cfg(test)]
 mod pictures_tests;
+pub mod signed;
+#[cfg(test)]
+mod signed_tests;
 
 use nova_desk::Show;
 use nova_model::computer::Kind;
@@ -42,6 +45,8 @@ pub enum Has {
 pub struct Vault {
     pub has: Has,
     pub open: bool,
+    /// For 165: where one is signed in.
+    pub shows: Option<signed::Shows>,
 }
 
 struct One {
@@ -142,9 +147,11 @@ impl Area for Page {
             return;
         }
         let its = nova.see::<Vault>();
+        let open = its.open || matches!(its.shows, Some(signed::Shows::Open | signed::Shows::Leaves));
         ui!(retain doc, self.0 =>
-            <div class="vault" class:vault-opened={its.open}>
-                if matches!(its.has, Has::Nothing | Has::Beside | Has::Alone) { {|doc: &mut Document, at| nothing(doc, at, nova, its.has)} } else if matches!(its.has, Has::Waits | Has::Asks) { {|doc: &mut Document, at| file(doc, at, nova, its.has)} } else { {|doc: &mut Document, at| all(doc, at, its)} }
+            <div class="vault" class:vault-opened={open}>
+                if let Some(shows) = its.shows { {|doc: &mut Document, at| signed::draw(doc, at, shows)} }
+                else if matches!(its.has, Has::Nothing | Has::Beside | Has::Alone) { {|doc: &mut Document, at| nothing(doc, at, nova, its.has)} } else if matches!(its.has, Has::Waits | Has::Asks) { {|doc: &mut Document, at| file(doc, at, nova, its.has)} } else { {|doc: &mut Document, at| all(doc, at, its)} }
             </div>
         );
     }

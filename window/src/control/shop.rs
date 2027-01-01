@@ -831,6 +831,10 @@ fn more(nova: &mut Nova) {
 }
 
 pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) {
+    // Only for the pictures of 165.
+    if let Some(shows) = nova.see::<crate::vault::Vault>().shows.filter(|it| it.in_connections()) {
+        return crate::vault::signed::shop(doc, at, nova, shows);
+    }
     let skill = if let Some(At::Skill(key)) = page.open { page.skills.one(key) } else { None };
     let open = page.open.and_then(|at| line_of(nova, page, at));
     let shops = open.is_none() && page.side == Side::Shop;

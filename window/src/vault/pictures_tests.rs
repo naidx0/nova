@@ -15,7 +15,7 @@ use crate::tests::Screen;
 
 const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (860.0, 900.0)];
 
-fn each(name: &str, makes: impl Fn(&mut Screen, ThingId, bool)) {
+pub(super) fn each(name: &str, makes: impl Fn(&mut Screen, ThingId, bool)) {
     for (wide, high) in SIZES {
         let mut s = starts(|_| ());
         let of = talks(&mut s);

@@ -68,11 +68,46 @@
 .vault-site-name { display: flex; align-items: center; gap: 9px; font: var(--typed); color: rgb(24 24 24); }
 .vault-site-field { height: 36px; border-radius: var(--r-strip); background: rgb(236 236 232); }
 .vault-site-go { display: grid; place-items: center; height: 38px; margin-top: 18px; border-radius: var(--r-strip); background: rgb(28 92 92); color: rgb(255 255 255); }
+/* Only for the pictures of 165. */
+.vault-row.signed { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.2fr) 124px 84px 116px; }
+.signed-of { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+.signed-of .ico { width: 14px; height: 14px; }
+.signed-at { display: flex; align-items: center; height: 24px; color: var(--words3); }
+.signed-at.good { color: var(--good); }
+.signed-at b { font: var(--interface); color: var(--words3); }
+.signed-at.signed-not b { color: var(--words); }
+.signed-at > i { display: grid; place-items: center; width: 16px; margin-left: -1px; color: var(--words); }
+.signed-waits { display: grid; place-items: center; width: 18px; color: var(--words); }
+.signed-many { margin-right: 6px; color: var(--words3); }
+.signed-in-on > div { display: flex; align-items: center; gap: 10px; min-height: 36px; }
+.signed-in-on > div > i { flex: none; display: grid; place-items: center; width: 16px; color: var(--words2); }
+.signed-in-on b { flex: 1; min-width: 0; font: var(--interface); color: var(--words); }
+.signed-in-on span { flex: none; font: var(--second); color: var(--words3); }
+.signed-in-on .act.bare { margin-right: -10px; }
+.signed-in-on .gone-is { font: var(--interface); }
+.signed-every { width: max-content; margin-top: 10px; }
+.signed-names { margin-top: 10px; }
+.signed-name { padding: 18px 0 6px; }
+.signed-name-head { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.signed-name-head h3 { flex: 1; min-width: 0; margin: 0; font: var(--name); color: var(--words); }
+.signed-ways { display: flex; align-items: center; gap: 4px; margin-right: -8px; }
+.signed-chips { display: flex; flex-wrap: wrap; gap: 4px 22px; margin-top: 4px; }
+.signed-chips > span { display: flex; align-items: center; gap: 9px; height: 32px; color: var(--words); }
+.signed-chips > span > i { display: grid; place-items: center; width: 18px; height: 18px; color: var(--words2); }
+.signed-chips .signed-faint { opacity: 0.42; }
+.signed-head { display: flex; align-items: center; min-height: 32px; margin-top: 18px; }
+.signed-head h3 { flex: 1; margin: 0; font: var(--name); color: var(--words); }
+.signed-lacks > .act { margin-right: -10px; }
+.signed-desk .shop-signs { gap: 0; }
+.signed-desk .whole-over { margin-top: 16px; }
+.signed-ends { display: flex; align-items: center; gap: 4px; margin-top: 28px; }
 @container pane (max-width: 860px) {
   .vault-opened .vault-table { display: none; }
   .vault-one { width: 100%; padding-left: max(36px, calc(50% - 230px)); padding-right: max(36px, calc(50% - 230px)); background: none; }
   .vault-back { display: grid; }
   .vault-closes { display: none; }
+  .vault-row.signed { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.2fr) 124px 84px; }
+  .signed > .vault-last { display: none; }
 }
 @container pane (max-width: 640px) {
   .vault-in { width: calc(100% - 48px); }
