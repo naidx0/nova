@@ -451,21 +451,24 @@ fn place(doc: &mut Document, nova: &Nova, under: &Under) -> Option<(AnchorPlacem
         _ => Anchor::Node(pressed?),
     };
     // What stands above a box leaves the row of tabs in sight, where the panes are as wide as it.
-    let within = match under {
-        Under::Above { wide, .. } => pressed
-            .and_then(|it| doc.closest(it, ".panes"))
-            .filter(|it| doc.rect(*it).raw().w >= (wide + 16.0) * larger),
+    let panes = match under {
+        Under::Above { .. } => pressed.and_then(|it| doc.closest(it, ".panes")),
         _ => None,
     };
+    let tabs = panes.map_or(0.0, |it| doc.rect(it).raw().y);
+    let within = panes.filter(|it| match under {
+        Under::Above { wide, .. } => doc.rect(*it).raw().w >= (wide + 16.0) * larger,
+        _ => false,
+    });
     let (prefer, gap) = match under {
         Under::Below(_) | Under::Row { .. } => (Side::Below, 4.0),
         // It gets higher and lower while it is open and never changes its side for that: it takes the one with more
         // room. Above that begins under the row of tabs.
         Under::Above { place, .. }
-            if doc.get_element_by_id(place).map(|it| doc.rect(it).raw()).is_some_and(|at| {
-                let top = within.map_or(0.0, |it| doc.rect(it).raw().y);
-                doc.viewport.h - at.y - at.h > at.y - top
-            }) =>
+            if doc
+                .get_element_by_id(place)
+                .map(|it| doc.rect(it).raw())
+                .is_some_and(|at| doc.viewport.h - at.y - at.h > at.y - tabs) =>
         {
             (Side::Below, 8.0)
         }
