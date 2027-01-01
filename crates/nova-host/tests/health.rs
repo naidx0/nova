@@ -1149,11 +1149,14 @@ async fn what_is_written_in_an_old_session_goes_to_a_program_of_who_is_in_now() 
         (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (new, week(3));
         signs_in(at, &mut w).await;
         w.until("the numbers of now", |w| percent(w) == Some(3)).await;
+        // It goes at once and not with the next message: one that rests could write the old sign-in back. Nova waits for its
+        // end before it begins another, and a pretend program ends when the test lets go of it.
+        before.gone().await;
+        drop(before);
         w.say(thing, "go on").await;
         let mut now = programs.next().await;
         now.answer("Done").await;
         w.ended(thing, 2).await;
-        before.gone().await;
     }
 }
 
