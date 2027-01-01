@@ -41,6 +41,11 @@ struct Claude {
     offers: bool,
     /// So often it does not stop what runs on behind.
     no: u32,
+    /// What it calls the talk: the one it goes on with, or its copy of that.
+    talk: Value,
+    /// What it asks before its model gets a message, and the message that waits for that.
+    first: Value,
+    waits: Option<String>,
 }
 
 /// With this word it asks nobody by itself, not even what is used of the plan, and says what it heard last. What `--settings`
@@ -134,7 +139,15 @@ fn main() {
         ("goes by itself", _) => "auto".into(),
         (_, mode) => mode.to_owned(),
     };
+    let copies = args.iter().any(|it| it == "--fork-session");
     run(Claude {
+        talk: match &*start {
+            "the same" | "the same, unasked" if copies => after("--resume").into(),
+            "without a name" if copies => Value::Null,
+            _ => "s1".into(),
+        },
+        first: Value::Null,
+        waits: None,
         mode,
         model: after("--model"),
         effort: after("--effort"),
@@ -254,6 +267,10 @@ impl Fake for Claude {
                 assert!(request["hooks"]["PreToolUse"].as_array().is_none_or(|all| all.iter().all(waits)), "{request}");
                 self.hook = request["hooks"]["PreToolUse"][0]["hookCallbackIds"][0].clone();
                 self.outside = request["hooks"]["PreToolUse"][1]["hookCallbackIds"][0].clone();
+                // The person can switch off all of them.
+                if !std::fs::read_to_string("start").is_ok_and(|it| it.ends_with(", unasked")) {
+                    self.first = request["hooks"]["UserPromptSubmit"][0]["hookCallbackIds"][0].clone();
+                }
                 self.matches = request["hooks"]["PreToolUse"][1]["matcher"].as_str().unwrap_or_default().into();
                 Self::reply(
                     id,
@@ -370,6 +387,10 @@ impl Fake for Claude {
             ("control_request", "apply_flag_settings") => {
                 self.effort = request["settings"]["effortLevel"].as_str().unwrap_or("").into();
             }
+            ("control_response", _) if line["response"]["request_id"] == "first" => {
+                let blocked = line["response"]["response"]["decision"] == "block";
+                return self.waits.take().filter(|_| !blocked).map(In::Say);
+            }
             ("control_response", _) if line["response"]["request_id"].as_str()?.starts_with("hook") => {
                 let said = &line["response"]["response"]["hookSpecificOutput"];
                 let denied = said["hookEventName"] == "PreToolUse" && said["permissionDecision"] == "deny";
@@ -412,6 +433,13 @@ impl Fake for Claude {
                     );
                     return None;
                 }
+                if !self.first.is_null() {
+                    let input = json!({"hook_event_name": "UserPromptSubmit", "session_id": self.talk, "prompt": text});
+                    send(json!({"type": "control_request", "request_id": "first", "request": {
+                        "subtype": "hook_callback", "callback_id": self.first, "input": input}}));
+                    self.waits = Some(text);
+                    return None;
+                }
                 return Some(if text == "/compact" { In::Shorten } else { In::Say(text) });
             }
             _ => {}
@@ -422,8 +450,11 @@ impl Fake for Claude {
     fn began(&mut self) {
         self.running = true;
         self.question = Value::Null;
-        send(json!({"type": "system", "subtype": "init", "session_id": "s1", "model": "big",
+        send(json!({"type": "system", "subtype": "init", "session_id": self.talk, "model": "big",
             "permissionMode": self.mode, "user_message_uuids": [self.prompt]}));
+        if self.args.iter().any(|it| it == "--fork-session") {
+            std::fs::write("heard", "").expect("the folder");
+        }
         self.takes();
     }
 
@@ -749,7 +780,11 @@ impl Fake for Claude {
             tools["args"][0].as_str().unwrap_or(""),
             self.model,
             self.effort,
-            self.after("--resume"),
+            if self.args.iter().any(|it| it == "--fork-session") {
+                format!("copy of {}", self.after("--resume"))
+            } else {
+                self.after("--resume").into()
+            },
         )
     }
 }
