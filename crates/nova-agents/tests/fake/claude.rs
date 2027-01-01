@@ -702,8 +702,13 @@ impl Fake for Claude {
             End::Stopped => json!({"subtype": "error_during_execution", "is_error": true, "terminal_reason": "aborted_tools"}),
             End::Failed(words) => json!({"is_error": true, "result": words, "api_error_status": 500, "terminal_reason": "api_error"}),
             End::Limit => {
-                send(json!({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 1_800_000_000}}));
-                json!({"is_error": true, "result": "You've hit your limit", "api_error_status": 429, "terminal_reason": "api_error"})
+                let (kind, says) = reached();
+                let mut info = json!({"status": "rejected", "resetsAt": 1_800_000_000});
+                if !kind.is_empty() {
+                    info["errorCode"] = kind.into();
+                }
+                send(json!({"type": "rate_limit_event", "rate_limit_info": info}));
+                json!({"is_error": true, "result": says, "api_error_status": 429, "terminal_reason": "api_error"})
             }
         });
     }

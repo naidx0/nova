@@ -71,6 +71,13 @@ pub enum End {
     Limit,
 }
 
+/// What kind of limit was reached, in the word of its maker, and its sentence. The everyday one when the test says nothing.
+pub fn reached() -> (String, String) {
+    let said = std::fs::read_to_string("reached").unwrap_or_else(|_| "\nYou've hit your limit".into());
+    let (kind, says) = said.split_once('\n').expect("the kind, then the sentence");
+    (kind.into(), says.into())
+}
+
 pub enum Did {
     /// Reads `src/lib.rs`: two lines.
     Read,

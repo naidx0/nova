@@ -797,7 +797,7 @@ impl Fake for Acp {
             }
             // As OpenCode says it.
             End::Limit => send(json!({"jsonrpc": "2.0", "id": self.prompt, "error": {
-                "code": -32603, "message": "Internal error: You've hit your limit",
+                "code": -32603, "message": format!("Internal error: {}", reached().1),
                 "data": {"errorName": "provider.free-limit", "retryAfterMs": 3_600_000, "status": 429}}})),
         }
     }
