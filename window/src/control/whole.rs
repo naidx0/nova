@@ -110,8 +110,9 @@ pub fn has_over(nova: &Nova) -> bool {
     crossing::lines(nova).iter().any(is_over)
 }
 
-/// On the first page of a computer that was just paired.
-pub fn card(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
+/// On the first page of a computer that was just paired. `signs`: the page under it asks for a sign-in itself, and one at a
+/// time is enough.
+pub fn card(doc: &mut Document, at: NodeId, nova: &Nova, signs: bool) -> NodeId {
     let Some(sum) = super::sum(nova) else { return at };
     let d = &nova.desk;
     let goes = round::of_all(nova);
@@ -122,9 +123,9 @@ pub fn card(doc: &mut Document, at: NodeId, nova: &Nova) -> NodeId {
             <div class="whole-in">
                 <div class="whole-top">
                     <p class="whole-sums digits" role="status">{sum.says()}</p>
-                    if !goes && sum.lacks.len() > 1 {
+                    if !goes && !signs && sum.lacks.len() > 1 {
                         <button id="sign-in-all" class="act main" on:click={press(round::all)}>"Sign in to all"</button>
-                    } else if let Some(it) = one.filter(|_| !goes) {
+                    } else if let Some(it) = one.filter(|_| !goes && !signs) {
                         <button id="sign-in-all" class="act main" on:click={press(round::all)}>{format!("Sign in to {}", it.title)}</button>
                     }
                     <button id="whole-close" class="icon" title="Close" aria-label="Close" on:click={press(closes)}><i:x/></button>
