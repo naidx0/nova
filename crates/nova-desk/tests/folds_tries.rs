@@ -398,6 +398,33 @@ fn a_line_with_one_step_alone_opens_that_step_with_one_press() {
     }
 }
 
+/// A line with one step alone is that step, also when the first one of its part stands over it: one shut that and is still there (99,
+/// #743). It had the name of the first one, and pressed, the window took the line that came of that for the one that was pressed.
+#[test]
+fn a_line_with_one_step_alone_has_the_name_of_that_step() {
+    let mut w = Works::new();
+    w.reads();
+    let first = w.does(read("src/first.ts"));
+    w.press("Read first.ts");
+    let second = w.does(ran("npm run shop"));
+    w.does(read("src/last.ts"));
+    let row = |w: &Works, says: &str| {
+        let at = w.sees().iter().position(|it| it.contains(says)).unwrap_or_else(|| panic!("{says}: {:#?}", w.sees()));
+        w.0.app.desk.row(w.1, at).unwrap().id
+    };
+    let hand = row(&w, "first.ts");
+    w.0.app.desk.hand_at(w.1, Hand::At(hand));
+    w.press("Read first.ts");
+    let line = row(&w, "npm run shop");
+    assert_eq!((line.item, line.part), (second.id, Part::Past), "{:#?}", w.sees());
+    w.press("npm run shop");
+    w.0.app.desk.hand_at(w.1, Hand::At(row(&w, "npm run shop")));
+    w.0.act();
+    assert_eq!(row(&w, "npm run shop").item, second.id);
+    let line = row(&w, "first.ts");
+    assert_eq!((line.item, line.part), (first.id, Part::Past), "{:#?}", w.sees());
+}
+
 /// "Never under a hand" and "who presses a line keeps that line under the pointer" (LEAD, 31 December, #743). One shuts a step and is
 /// still there: it went into the line over it with that press, and something else stood under the pointer. It goes when the hand does.
 #[test]
