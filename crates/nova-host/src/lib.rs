@@ -269,6 +269,8 @@ pub struct Limits {
     pub gives: Duration,
     /// How long a window has to say how many are saved here. It asks nobody.
     pub counts: Duration,
+    /// How long the programs of an engine before this one may take to be gone.
+    pub before: Duration,
 }
 
 impl Limits {
@@ -328,6 +330,7 @@ impl Default for Limits {
             paired: Duration::from_secs(60),
             gives: Duration::from_secs(3 * 60),
             counts: Duration::from_secs(10),
+            before: GONE,
         }
     }
 }
@@ -2402,7 +2405,7 @@ impl Host {
     /// Until the programs of an engine that was killed have ended. Else a talk that goes on would run twice for a moment.
     #[cfg(unix)]
     async fn those_before_are_gone(self: &Arc<Self>) {
-        let until = Instant::now() + GONE;
+        let until = Instant::now() + self.limits.before;
         loop {
             // Another engine on this computer has sessions of its own.
             let left = tokio::task::spawn_blocking(nova_agents::runs::left).await.unwrap_or_default();
