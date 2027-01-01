@@ -691,3 +691,70 @@ async fn a_new_answer_starts_nobody_where_nobody_is_signed_in() {
     assert!(programs.none(), "nobody is signed in there");
     assert_eq!(stands(&w, second), before);
 }
+
+/// The person signed out in Nova, or gave the session to another agent after that answer, and that one knows nothing of the talk.
+#[tokio::test]
+async fn a_new_answer_starts_nobody_who_is_not_the_one_that_gave_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let ((a, mut of_a), (b, mut of_b)) = (Puppet::new("a", NONE), Puppet::new("b", NONE));
+    let _host = Here::with(folder.path(), &[&a, &b], rests());
+    let mut w = Window::open(folder.path());
+    let (first, second) = (unread(&mut w, &mut of_a).await, unread(&mut w, &mut of_a).await);
+    w.ok(Act::Pick { id: first, pick: pick_of("b") }).await;
+    opens(&mut w, first).await;
+    w.wait(READS.as_millis() as u64).await;
+    assert!(of_a.none() && of_b.none(), "the other one was never here");
+    w.ok(Act::Account(DoAccount::SignsOut { agent: "a".into() })).await;
+    opens(&mut w, second).await;
+    w.wait(READS.as_millis() as u64).await;
+    assert!(of_a.none(), "they signed out");
+}
+
+/// Less than a gigabyte is free, or memory is short: nobody begins for who only reads. So none goes before its time either, for it
+/// would not be back.
+#[tokio::test]
+async fn where_none_could_come_back_none_goes_soon() {
+    let limits = || Limits { unseen: Duration::from_secs(4), fresh: Duration::from_millis(300), ..limits() };
+    for (why, limits) in [("no room", Limits { spare: || false, ..limits() }), ("short", Limits { short: |_| true, ..limits() })] {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, mut programs) = Puppet::new("a", NONE);
+        let _host = Here::with(folder.path(), &[&a], limits);
+        let mut w = Window::open(folder.path());
+        // They come late to this one, so the next would go soon.
+        let late = unread(&mut w, &mut programs).await;
+        opens(&mut w, late).await;
+        w.wait(READS.as_millis() as u64).await;
+        assert!(programs.none(), "{why}: somebody began");
+        let thing = w.thread_with(pick_of("a")).await;
+        w.say(thing, "Hello").await;
+        w.send(Up::Close { thing });
+        let mut p = programs.next().await;
+        p.answer("Here I am.").await;
+        w.until("the answer", |w| w.things[&thing].mark == Mark::Fresh).await;
+        w.wait(1_500).await;
+        assert!(!p.is_gone(), "{why}: it went, and would not come back");
+    }
+}
+
+/// The agent of the answer that they open is still there. It did not come back for that, so it does not go when another one does.
+#[tokio::test]
+async fn one_that_was_still_there_stays_when_another_comes_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", NONE);
+    let _host = Here::with(folder.path(), &[&a], Limits { unseen: Duration::from_secs(4), ..limits() });
+    let mut w = Window::open(folder.path());
+    let gone = unread(&mut w, &mut programs).await;
+    let there = w.thread_with(pick_of("a")).await;
+    w.say(there, "Hello").await;
+    w.send(Up::Close { thing: there });
+    let mut p = programs.next().await;
+    p.answer("Here I am.").await;
+    w.until("the answer", |w| w.things[&there].mark == Mark::Fresh).await;
+    opens(&mut w, there).await;
+    w.wait(1_300).await;
+    w.send(Up::Close { thing: there });
+    opens(&mut w, gone).await;
+    timeout(READS, programs.next()).await.expect("they read, and it is not there yet");
+    w.wait(300).await;
+    assert!(!p.is_gone(), "whoever goes back to it waits for its start");
+}

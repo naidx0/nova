@@ -1720,8 +1720,7 @@ impl Host {
                 return;
             }
             let core = &mut *host.core();
-            let back = core.store.write(Keep::Soon, |w| turn::comes_back(w, &soon));
-            if core.workers.contains_key(&soon.thing) || !matches!(back, Ok((Some(true), _))) {
+            if core.workers.contains_key(&soon.thing) {
                 return;
             }
             if let Some(other) = core.opened.replace(soon.thing).and_then(|it| core.workers.get(&it)) {
