@@ -461,6 +461,7 @@ pub fn press(world: &mut World, store: &Shop, wire: &mut Wire, step: Step) -> Re
         GetSkills => return send(get(Get::Skills(work.project)), None),
         // This window sits at another computer, so none of it reaches the logs of this one.
         GetSessions => return send(get(Get::Sessions), ended),
+        GetSessionsThere => return send(get(Get::SessionsThere), ended),
         Bring => {
             let (id, agent, session) = (ThingId::new(), fine().agent, name);
             return send(act(Act::Bring { id, agent, session, folder: String::new(), size: 0, ask: None }), ended);

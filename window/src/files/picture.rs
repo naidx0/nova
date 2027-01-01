@@ -130,6 +130,8 @@ pub struct Stage {
     zooms: bool,
     /// The whole one is to come.
     pub is_tiny: bool,
+    /// Its upper part fills the room, as in a card of the Library.
+    pub upper: bool,
 }
 
 const MOST: f32 = 16.0;
@@ -148,6 +150,7 @@ impl Stage {
             held: None,
             zooms: false,
             is_tiny: matches!(seen.tiny, Tiny::Is),
+            upper: false,
         }
     }
 
@@ -157,8 +160,20 @@ impl Stage {
         (room.w / size.w.max(1.0)).min(room.h / size.h.max(1.0)).min(1.0)
     }
 
+    /// How large its upper part is there. Nothing for one so small that one would only see its dots.
+    fn fills(&self, room: Rect) -> Option<f32> {
+        let by = (room.w / self.size.w.max(1.0)).max(room.h / self.size.h.max(1.0));
+        (self.upper && (self.lines.is_some() || by <= 3.0)).then_some(by)
+    }
+
     fn lies(&self, room: Rect) -> Rect {
         let Size { w, h } = self.size;
+        if let Some(by) = self.fills(room) {
+            let (w, h) = (w * by, h * by);
+            // What is much wider begins at its left, as one reads it.
+            let left = if w > room.w * 1.5 { 0.0 } else { (room.w - w) / 2.0 };
+            return Rect::new(room.x + left, room.y, w, h);
+        }
         let by = self.whole(room) * self.near;
         let (w, h) = (w * by, h * by);
         Rect::new(room.x + (room.w - w) / 2.0 + self.pulled.x, room.y + (room.h - h) / 2.0 + self.pulled.y, w, h)
@@ -176,8 +191,11 @@ impl Painted for Stage {
             None => {
                 if let Some(id) = self.key.and_then(|key| cx.image(key)) {
                     // Near enough one wants to see the dots themselves.
-                    let sampling =
-                        if lies.w * cx.scale > self.size.w * 4.0 { Sampling::Nearest } else { Sampling::HighQuality };
+                    let sampling = if !self.upper && lies.w * cx.scale > self.size.w * 4.0 {
+                        Sampling::Nearest
+                    } else {
+                        Sampling::HighQuality
+                    };
                     cx.scene.image(lies, Radii::default(), id, 1.0, sampling);
                 }
             }

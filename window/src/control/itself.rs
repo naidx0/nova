@@ -1,4 +1,4 @@
-//! The routines, beside Nova's talk: each is what it does, when, what came of it last, and a switch. A new one is said in
+//! The routines, beside Nova's talk: each is a name, how often it comes, and a switch. A press opens all else. A new one is said in
 //! Nova's own box, and stands in the talk as the same piece. What is known, what Nova decides by itself and what agents may do is a
 //! part of the Inbox: plain sentences, and a press changes one where it stands.
 
@@ -156,7 +156,7 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, over: bool
             <div>{|doc: &mut Document, at| own::wants(doc, at, nova, page)}</div>
             <section aria-label={ITSELF}><h3 id="routines" class="head"><span class="grows">{ITSELF}</span>if d.works_alone() { <button id="new-routine" class="act bare" on:click={press(begins)}><i:plus/>"New"</button> }</h3>
             <div class="side-plate">
-            for it in routines.iter().copied(), key = it.id.to_string() { <div class="does-one">{|doc: &mut Document, at| routine(doc, at, nova, page, it)}</div> }
+            for it in routines.iter().copied(), key = it.id.to_string() { <div class="does-one" class:wrong={d.went_wrong(it)} on:keydown={|doc: &mut Document, ev: &mut Event| if ev.key == Some(Key::Escape) { shuts(doc, ev); }}>{|doc: &mut Document, at| routine(doc, at, nova, page, it)}</div> }
             for it in removed.iter(), key = format!("gone-{}", it.id) {
                 <div>{|doc: &mut Document, at| undo_just(doc, at, it)}</div>
             }
@@ -242,14 +242,23 @@ fn uses(nova: &Nova) -> Vec<(String, &'static str, List, Option<Row>)> {
     servers.chain(sites).collect()
 }
 
-/// What it is called, and why it does not come next or when it does.
-fn says(nova: &Nova, it: &Routine) -> (String, String, Option<(Ms, Ms)>) {
-    if let Some(service) = nova.desk.routine_lacks(it) {
-        return (it.called(), format!("Needs {}", service.name), None);
+/// All that its line says: what it is called, and how often it comes or what it asks for, and whether it asks.
+fn says(nova: &Nova, it: &Routine) -> (String, String, bool) {
+    let often = nova.desk.how_often(it);
+    let asks = often.is_err();
+    (it.called(), often.unwrap_or_else(|why| why), asks)
+}
+
+/// In a talk, where it was just made, stands when it comes next, or why it does not.
+fn due_there(nova: &Nova, it: &Routine) -> Result<(Ms, Ms), String> {
+    nova.desk.routine_lacks(it).map_or_else(|| nova.desk.due_next(it), |service| Err(format!("Needs {}", service.name)))
+}
+
+fn comes(doc: &mut Document, at: NodeId, due: Result<(Ms, Ms), String>) -> NodeId {
+    match due {
+        Ok(then) => row::comes(doc, at, then),
+        Err(why) => ui!(retain doc, at => <span>{why}</span>),
     }
-    let stands = nova.desk.due_next(it);
-    let comes = stands.as_ref().ok().copied();
-    (it.called(), stands.err().unwrap_or_default(), comes)
 }
 
 /// What of a piece in a talk is open: a routine, or what was removed.
@@ -277,30 +286,44 @@ pub fn state(nova: &Nova, thing: ThingId, item: ItemId) -> Option<u64> {
     (it.says(), it.undoes(), &it.gone, opened(nova, (item, None))).hash(&mut hash);
     for it in &it.now {
         let run = runs(it).and_then(|run| run.thing);
-        (says(nova, it), it.paused.is_none(), &it.what, run, opened(nova, (item, Some(it.id)))).hash(&mut hash);
+        (it.called(), due_there(nova, it), &it.what, run, opened(nova, (item, Some(it.id)))).hash(&mut hash);
+        it.paused.is_none().hash(&mut hash);
         (stuck(it), nova.desk.waits_in(it)).hash(&mut hash);
     }
     Some(hash.finish())
 }
 
-/// Its sign while it runs or waits, and its switch. `asks`: one that is off has a press in its place that says what it does.
-fn acts(doc: &mut Document, at: NodeId, nova: &Nova, it: &Routine, key: &str, asks: bool) -> NodeId {
+/// Its switch.
+fn on_off(doc: &mut Document, at: NodeId, it: &Routine, key: &str) -> NodeId {
     let (id, on) = (it.id, it.paused.is_none());
-    let turns = move |n: &mut Nova| n.act(|d| d.do_routine(DoRoutine::Pause { id, paused: on }));
+    switch(doc, at, &format!("switch-{key}"), &it.called(), on, move |n| {
+        n.act(|d| d.do_routine(DoRoutine::Pause { id, paused: on }))
+    })
+}
+
+/// What it needs is not connected: one press leads there.
+fn connects(doc: &mut Document, at: NodeId, service: &'static services::Service) -> NodeId {
+    ui!(retain doc, at => <button class="act pill" data-does="connect" title={format!("{} is not connected", service.name)} aria-label={format!("Connect {}", service.name)} on:click={press(move |n| connect::go(n, service))}>"Connect"</button>)
+}
+
+/// In a talk, where it was just made: its sign while it runs or waits, and its switch. One that is off has a press in its place
+/// that says what it does.
+fn acts(doc: &mut Document, at: NodeId, nova: &Nova, it: &Routine, key: &str) -> NodeId {
+    let (id, on) = (it.id, it.paused.is_none());
     let lacks = nova.desk.routine_lacks(it);
     ui!(retain doc, at =>
         <div class="entry-turns">
             if stuck(it) { <span>{|doc: &mut Document, at| marks::draw(doc, at, Sign::Stopped, Icon::Wrong)}</span> } else if nova.desk.waits_in(it) { <i class="needs"><i:{Icon::Asks}/></i> } else if runs(it).is_some() { <span>{|doc: &mut Document, at| signs::ring(doc, at, false)}</span> }
-            if let Some(service) = lacks { <button class="act pill" data-does="connect" title={format!("{} is not connected", service.name)} aria-label={format!("Connect {}", service.name)} on:click={press(move |n| connect::go(n, service))}>"Connect"</button> } else if asks && !on { <button class="act pill" data-does="on" aria-label={format!("Turn on {}", it.called())} on:click={{
+            if let Some(service) = lacks { {|doc: &mut Document, at| connects(doc, at, service)} } else if !on { <button class="act pill" data-does="on" aria-label={format!("Turn on {}", it.called())} on:click={{
                 let key = format!("switch-{key}");
                 press(move |n| {
-                    turns(n);
+                    n.act(|d| d.do_routine(DoRoutine::Pause { id, paused: false }));
                     // Whoever goes by keys stays where they are.
                     let key = key.clone();
                     n.later(move |doc, _| if let Some(it) = doc.get_element_by_id(&key) { doc.focus(it) });
                 })
             }}>"Turn on"</button> }
-            if on || !asks || lacks.is_some() { {|doc: &mut Document, at| switch(doc, at, &format!("switch-{key}"), &it.called(), on, turns)} }
+            if on || lacks.is_some() { {|doc: &mut Document, at| on_off(doc, at, it, key)} }
         </div>
     )
 }
@@ -360,7 +383,7 @@ fn in_talk(
     (thing, item): (ThingId, ItemId),
     undoes: bool,
 ) -> NodeId {
-    let (id, (title, about, comes)) = (it.id, says(nova, it));
+    let (id, title, due) = (it.id, it.called(), due_there(nova, it));
     let open = opened(nova, (item, Some(id)));
     let mut list = vec![try_now(it), way("change", "Change", move |n| changes(n, id))];
     if undoes {
@@ -379,8 +402,8 @@ fn in_talk(
                             let lines = icons.into_iter().zip(menu).map(|(icon, (words, does))| item_of(icon, words, move |n| does(n)));
                             n.menu(under, ITSELF, lines.collect());
                         });
-                    }}><span class="entry-words"><span class="entry-title fades">{&title}</span><span class="entry-about">{&about}{|doc: &mut Document, at| row::comes(doc, at, comes)}</span></span></button>
-                <div class="entry-acts">{|doc: &mut Document, at| acts(doc, at, nova, it, &format!("{item}-{id}"), true)}</div>
+                    }}><span class="entry-words"><span class="entry-title fades">{&title}</span><span class="entry-about">{|doc: &mut Document, at| comes(doc, at, due.clone())}</span></span></button>
+                <div class="entry-acts">{|doc: &mut Document, at| acts(doc, at, nova, it, &format!("{item}-{id}"))}</div>
             </div>
             {|doc: &mut Document, at| crate::unroll::rolls(doc, at, open, |doc, at| ui!(retain doc, at => <div class="centre-says">
                 <p class="does-what">{&it.what}</p>
@@ -389,19 +412,23 @@ fn in_talk(
             </div>))}
         </div>
     );
-    row::names(doc, &[head], if about.is_empty() { title } else { format!("{title}, {about}") }, comes);
+    match due {
+        Ok(then) => row::names(doc, head, title, then),
+        Err(why) => clock::forgets(doc, head, "aria-label", &format!("{title}, {why}")),
+    }
     node
 }
 
+/// Its line: the name, how often, and the switch, which opens nothing. Open it has all else under it, and Escape shuts it.
 fn routine(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Routine) -> NodeId {
-    let (id, (title, about, comes)) = (it.id, says(nova, it));
+    let (id, (title, about, calls)) = (it.id, says(nova, it));
     let item = Item {
         bare: true,
         title,
         dim: it.paused == Some(Paused::ByYou),
         about,
-        comes,
-        acts: Some(Box::new(|doc, at| acts(doc, at, nova, it, &id.to_string(), false))),
+        calls,
+        acts: Some(Box::new(|doc, at| on_off(doc, at, it, &id.to_string()))),
         more: Some(Box::new(|doc, at| more(doc, at, nova, page, it))),
         ..Item::default()
     };
@@ -418,6 +445,22 @@ fn goes_beside(nova: &mut Nova, run: ThingId) {
         Some(of) => nova.act_then_type(|d| d.look_beside(of, run)),
         None => visit(nova, run, None),
     }
+}
+
+/// The line of the one that is open is as all the others again, and has the keyboard.
+fn shuts(doc: &mut Document, ev: &mut Event) {
+    let Some(&line) = doc.query_all(".does-one .row-of.open .entry").ok().as_ref().and_then(|it| it.first()) else {
+        return;
+    };
+    taken(ev);
+    doc.focus(line);
+    hand(doc, |n| {
+        change(n, |page, _| {
+            if let Some(at @ At::Routine(_)) = page.open {
+                page.toggle(at);
+            }
+        })
+    });
 }
 
 /// It went wrong too often, and rests until the person says so.
@@ -468,6 +511,7 @@ fn form(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Routine) 
     let by = nova.desk.routine_by(it).filter(|_| it.chosen).unwrap_or_else(|| SMALLEST.into());
     let (under, as_you) = (format!("who-{id}"), it.as_you);
     let fresh = row::stands(doc, at, WHAT).is_none();
+    let next = if it.paused == Some(Paused::ByYou) { Err("It is off".into()) } else { nova.desk.due_next(it) };
     let node = ui!(retain doc, at =>
         <div class="does-form">
             <textarea id={WHAT} class="types own-field" rows="1" placeholder="What to do" aria-label="What to do"
@@ -482,6 +526,10 @@ fn form(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page, it: &Routine) 
                 press(move |n| who(n, id, under.clone()))
             }}><span class="fades">{&by}</span><i:{Icon::ChevronRight12} class="small"/></button></div>
             <div class="does-line"><span>"Time"</span>{|doc: &mut Document, at| line(WHEN, "When, like: every day at 9:00 and 17:00", &due).draw(doc, at)}</div>
+            <div class="does-line does-next"><span>"Next"</span><p>{|doc: &mut Document, at| comes(doc, at, next)}</p></div>
+            if let Some(service) = nova.desk.routine_lacks(it) {
+                <div class="does-line does-lacks"><span>"Needs"</span><p>{service.name}</p>{|doc: &mut Document, at| connects(doc, at, service)}</div>
+            }
             <div class="does-line"><span>"Name"</span>{|doc: &mut Document, at| line(NAME, "Name", &called).draw(doc, at)}</div>
             {|doc: &mut Document, at| row::switch_line(doc, at, "does-as-you", ("On pages as you", Some(ONLY_READS)), (&format!("as-you-{id}"), "On pages as you"), as_you, move |n| n.act(|d| d.do_routine(DoRoutine::AsYou { id, on: !as_you })))}
             if writes {

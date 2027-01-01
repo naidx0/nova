@@ -261,6 +261,7 @@ impl Nova {
         own.my::<pages::Web>().knows(&kept);
         own.my::<crate::talk::Watched>().knows(&kept);
         own.my::<plans::Dismissed>().knows(&kept);
+        own.my::<bring::Offers>().knows(&kept);
         own.my::<crate::control::goes::Allowed>().knows(&kept);
         own.my::<crate::control::whole::Whole>().knows(&kept);
         own.my::<pages::crossing::Crossing>().knows(&kept);
