@@ -5097,6 +5097,79 @@ fn the_sign_of_a_page_that_comes_steps_back_and_is_whole_when_it_is_there() {
     assert_eq!(comes(&s), (0, 0));
 }
 
+/// Half an hour picture by picture: after an address was typed the row jumped by up to 50 dots when the name of its page came.
+#[test]
+fn the_row_slides_when_a_name_comes_by_itself_also_after_a_key() {
+    let mut s = Screen::new();
+    s.window.ui.set_viewport(1440.0, 900.0, 1.0);
+    page(&mut s);
+    came(&mut s, "Bread");
+    for n in 0..8 {
+        new_page(&mut s);
+        s.say(&format!("site-{n}.test"));
+        s.run(100.0);
+    }
+    let all: Vec<_> = s.window.nova.desk.tabs().iter().filter_map(|it| it.main.thing()).collect();
+    go(&mut s, all[4]);
+    s.key(Key::Char('l'), CTRL);
+    s.key(Key::Escape, PLAIN);
+    s.run(1_500.0);
+    hears(&mut s, all[4], News::Title("Lamp seven with a long name".into()));
+    super::hear(&mut s.window.nova, ID, News::Loaded { ok: true });
+    let before = s.all("#tabs .tab").first().copied().unwrap();
+    let mut wide = vec![];
+    for _ in 0..40 {
+        s.run(16.0);
+        let [_, _, w, _] = s.rect(before);
+        wide.push(crate::glide::shown(&s.window.ui, before, w));
+    }
+    let steps: Vec<_> = wide.windows(2).map(|it| (it[1] - it[0]).abs()).filter(|it| *it > 0.05).collect();
+    assert!(s.says(".tab.on").contains("seven"), "{}", s.says(".tab.on"));
+    assert!(steps.len() > 3, "it jumped: {wide:?}");
+}
+
+/// Half an hour picture by picture: the address had the new name after a third of a second, and the tab the old one until all
+/// pictures of the page were there.
+#[test]
+fn a_tab_has_the_name_of_its_page_as_soon_as_it_is_known() {
+    let mut s = Screen::new();
+    page(&mut s);
+    came(&mut s, "Bread");
+    s.run(3_000.0);
+    says(&mut s, News::Loading);
+    says(&mut s, News::Address("https://example.test/lamps".into()));
+    s.run(1_000.0);
+    assert!(s.says(".tab.on").contains("Bread"), "the old name is none of the new address");
+    // An engine can give the address for a name until it has one.
+    says(&mut s, News::Title("example.test/lamps".into()));
+    s.run(1_000.0);
+    assert!(s.says(".tab.on").contains("Bread"), "{}", s.says(".tab.on"));
+    says(&mut s, News::Title("Lamps".into()));
+    s.until("its tab", |s| s.says(".tab.on").contains("Lamps"));
+    assert!(super::page(&s.window.nova, front(&s).unwrap()).unwrap().loading, "the rest still comes");
+}
+
+/// Half an hour picture by picture: between two sites the new address stood beside the name of the old page, also at a sign-in.
+#[test]
+fn the_name_of_the_page_before_never_stands_beside_another_site() {
+    let mut s = Screen::new();
+    page(&mut s);
+    came(&mut s, "Making an oar");
+    let line = |s: &Screen| s.says(".pane.on .page-address");
+    assert!(line(&s).contains("Making an oar"));
+    says(&mut s, News::Loading);
+    says(&mut s, News::Address("https://example.test/more".into()));
+    assert!(line(&s).contains("Making an oar"), "on one site it stays until the next one comes, and nothing blinks");
+    says(&mut s, News::Address("https://signin.example/bank".into()));
+    assert!(line(&s).contains("signin.example") && !line(&s).contains("Making an oar"), "{}", line(&s));
+    says(&mut s, News::Loaded { ok: true });
+    assert!(line(&s).contains("Making an oar"), "an engine that says no other name means this one");
+    says(&mut s, News::Loading);
+    says(&mut s, News::Address("https://bank.example/".into()));
+    says(&mut s, News::Title("Accounts".into()));
+    assert!(line(&s).contains("Accounts"));
+}
+
 /// Seen in the pictures of an hour: of the light edge round a dark sign only the four corners were left while its page came.
 #[test]
 fn the_edge_round_a_dark_sign_steps_back_with_it() {
