@@ -262,7 +262,10 @@
 .held-says b { color: var(--words); }
 .talk-forbidden { color: var(--words3); }
 /* What it did: a line each while it works, one line for all of it when it is done. */
-.took { display: flex; align-items: center; gap: 6px; width: max-content; height: 26px; font: var(--work); color: var(--words3); }
+.took { display: flex; align-items: center; gap: 6px; width: max-content; max-width: 100%; height: 26px; font: var(--work); color: var(--words3); }
+/* However much it says, its arrow and what failed stand in sight, as near to the words as behind a short one. */
+.took > .fades { margin-right: -14px; }
+.took > :not(.fades) { flex: none; }
 .run-lines, .run-lines * { color: var(--words3); }
 /* As high as the line that it becomes. */
 .row-run .took { height: 28px; }
