@@ -569,6 +569,7 @@ impl<'a> Counts<'a> {
                 Tool::Search => Self::Command(For::Search),
                 _ => Self::Tool(&call.tool),
             },
+            Body::Did(_) if crate::chat::is_blank(item) => return None,
             Body::Did(did) if words::missed(did) => Self::Missed,
             Body::Did(did) => Self::Did(did.what),
             _ => return None,

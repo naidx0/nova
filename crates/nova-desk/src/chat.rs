@@ -1769,6 +1769,7 @@ impl Chat {
     fn is_step(&self, item: &Item) -> bool {
         match &item.body {
             _ if self.is_letter(item) => false,
+            Body::Did(_) if is_blank(item) => false,
             // Whom Nova put on something, what it does by itself and what it sees is told to the person, with a press that goes there.
             // The person sees it where it was said, and can take it back.
             Body::Did(did) if did.set.is_some() || did.sorted.is_some() || did.what == What::Removed => false,
@@ -3562,6 +3563,12 @@ impl Chat {
             Body::Thought { .. } => true,
             _ => false,
         })
+    }
+
+    /// All of it was asked for, and until the answer comes its last turn has no end here. One who works has none either.
+    pub fn lacks_end(&self) -> bool {
+        let waits = |i: &Item| matches!(i.body, Body::Said(_) | Body::Note(_) | Body::Shared(_));
+        self.asked != 0 && (self.items.is_empty() || self.turn().any(|i| !waits(i)))
     }
 
     /// How the last turn that is over ended.
