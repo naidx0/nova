@@ -8604,6 +8604,46 @@ fn a_computer_that_is_away_is_told_in_one_sentence() {
     assert_eq!(w.app.desk.absent_from(t).unwrap().tells(0), "Desktop 2 is away. It is not open to you");
 }
 
+/// An engine says "this computer" and means its own. Read at another one that was the wrong one: the Laptop said of the Desk
+/// "Nova was stopped on this computer".
+#[test]
+fn what_another_computer_says_of_itself_is_not_said_of_this_one() {
+    for (at, stopped, lacks, offline) in [
+        (0, "Nova was stopped on this computer", "Codex is not on this computer", "Is this computer online?"),
+        (1, "Nova was stopped there", "Codex is not on Desktop 2", "Is Desktop 2 online?"),
+    ] {
+        let mut w = World { app: App::here(2, 1), ..World::new(2) };
+        w.rest();
+        let t = w.thread(at, "Refunds");
+        let offline_says = "No connection to the model. Is this computer online?";
+
+        // What stands still there, and why.
+        let id = DecisionId(w.all[at].id());
+        let it = Decision::new(id, "trouble", "Codex is not on this computer", offline_says, w.app.now);
+        // What a person or an agent wrote stays as it was written.
+        let asks = DecisionId(w.all[at].id());
+        let asked = Decision::new(asks, "agent", "Is it on this computer?", "", w.app.now);
+        w.all[at].write(vec![nova_model::Row::Decision(it), nova_model::Row::Decision(asked)], vec![]);
+        w.rest();
+        let it = w.app.desk.decision(id).unwrap();
+        assert!(it.title == lacks && it.why.ends_with(offline), "{it:?}");
+        assert_eq!(w.app.desk.decision(asks).unwrap().title, "Is it on this computer?");
+
+        // What it refuses.
+        w.app.desk.take();
+        let id = w.app.desk.signs_out(at, "claude").unwrap();
+        let no = No { code: NoCode::Invalid, words: "Codex is not on this computer".into() };
+        let road = w.app.road(at);
+        w.app.desk.hear(&road, Down::Done { id, outcome: Outcome::No(no) });
+        assert_eq!(w.app.desk.signed_out(), [(id, Err(lacks.to_owned()))]);
+
+        // And why it went.
+        w.app.desk.hear(&road, Down::Bye { words: "Nova was stopped on this computer. Start it again to go on.".into() });
+        let says = w.app.desk.absent_from(t).unwrap().tells(0);
+        assert!(says.ends_with(&format!("{stopped}. Start it again to go on")), "{says}");
+    }
+}
+
 /// Each kind asks where the person is, once, and says whether that is in Nova.
 #[test]
 fn whatever_calls_asks_first_where_the_person_is() {
