@@ -48,6 +48,7 @@
 
 use std::{fmt::Debug, future::Future, ops::Range, pin::Pin, sync::Arc};
 
+use stencil_color::PremulRgba;
 use stencil_math::Rect;
 
 use super::{
@@ -351,6 +352,13 @@ pub trait Commands<B: Backend>: Sendable + Debug + 'static {
 	/// the attachment and the pass's area.
 	fn scissor(&mut self, rect: [u32; 4]);
 
+	/// Nova: makes the texels of `rect`, inside the pass's area, this color,
+	/// before its draws. False: it has no way without a pipeline, and nothing
+	/// was recorded.
+	fn empties(&mut self, _rect: [u32; 4], _color: PremulRgba) -> bool {
+		false
+	}
+
 	/// Draws with `pipeline` from here on.
 	fn pipeline(&mut self, pipeline: &B::Pipeline);
 
@@ -465,6 +473,10 @@ pub trait Drawable<B: Backend>: Sendable + Debug + 'static {
 	/// Nova: from now on it holds `frame`. Called for each that is presented,
 	/// before it is drawn.
 	fn hold(&mut self, _frame: u64) {}
+
+	/// Nova: this frame draws these parts of it (`None`: all), and the rest is
+	/// as in the one that was shown last. Called after [`Self::hold`].
+	fn draws(&mut self, _parts: Option<&[[u32; 4]]>) {}
 
 	/// Nova: what was shown last, to copy from, where the surface keeps that
 	/// ([`Surface::keeps_frames`]).

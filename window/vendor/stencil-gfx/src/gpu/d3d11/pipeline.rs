@@ -697,7 +697,7 @@ pub(super) fn pipeline(
 	let code = |vertex, pixel| Code { label: desc.label.to_owned(), vertex, pixel };
 	// Nova: for each that it is given, WARP keeps eight times as much as its
 	// DXBC, and most are never drawn with. A card compiles it meanwhile.
-	let (shaders, code) = if shared.warp || crate::tries("late") {
+	let (shaders, code) = if shared.warp {
 		let vertex = vertex.rest(made.vertex, hlsl::profile(ShaderStage::Vertex));
 		let pixel = pixel.rest(made.pixel, hlsl::profile(ShaderStage::Fragment));
 		(OnceLock::new(), Some(code(vertex, pixel)))

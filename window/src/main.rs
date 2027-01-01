@@ -83,9 +83,6 @@ mod marks;
 #[cfg(test)]
 mod menus;
 #[cfg(feature = "measure")]
-#[global_allocator]
-static COUNTS: weighs::trial::Counts = weighs::trial::Counts;
-#[cfg(feature = "measure")]
 mod meter;
 mod moving;
 #[cfg(test)]
@@ -147,8 +144,6 @@ fn main() -> ExitCode {
     unsafe { nova_first::heard() };
     // SAFETY: as above.
     unsafe { lost::heard() };
-    weighs::trial::at("main");
-    let _ = stencil_ui::gfx::TRIAL.set(weighs::trial::at);
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // Another program at the door of the engine, or the person in a terminal. No window comes of it.
     if args.first().is_some_and(|it| nova_call::is_call(it)) {
@@ -223,9 +218,8 @@ fn main() -> ExitCode {
             if args.first().is_some_and(|it| ["shot", "serve", "audit", "film"].contains(&&**it)) {
                 start::gpu();
             }
-            weighs::trial::at("before a card is held");
             #[cfg(windows)]
-            if !helps && !stencil_ui::gfx::tries("nohold") {
+            if !helps {
                 card::hold();
             }
             #[cfg(windows)]
