@@ -1357,6 +1357,10 @@ impl TileCache {
 
 /// Persistent GPU rows are bounded independently of frame-data buffers.
 const STORE_BYTES: u64 = 4 << 20;
+/// Nova: what the first store takes. A walk through all pages of a window uses
+/// 0.2 MB. One that is full is followed by one twice as large, up to
+/// [`STORE_BYTES`], and with that everything is planned once more.
+const STORE_FIRST: u64 = 512 << 10;
 const STORE_GRID_BINS: usize = 64;
 const STORE_BLOCK_ROWS: usize = 2048;
 const STORE_CURVES: usize = 1024;
@@ -1397,7 +1401,7 @@ impl PathStore {
 
 	pub(crate) fn new(device: &gpu::Device) -> Self {
 		let (buffer, keeps) = if Self::supported(device) {
-			let (buffer, keeps) = Self::allocate(device);
+			let (buffer, keeps) = Self::allocate(device, STORE_FIRST);
 			(Some(buffer), keeps)
 		} else {
 			(None, false)
@@ -1414,15 +1418,15 @@ impl PathStore {
 		}
 	}
 
-	/// A buffer for the rows and whether it holds any: one row, never read,
-	/// when the GPU has no room for all of them.
-	fn allocate(device: &gpu::Device) -> (gpu::Buffer, bool) {
+	/// A buffer for so many bytes of rows and whether it holds any: one row,
+	/// never read, when the GPU has no room for all of them.
+	fn allocate(device: &gpu::Device, bytes: u64) -> (gpu::Buffer, bool) {
 		let buffer = |size| {
 			let desc =
 				BufferDesc { label: "stencil persistent path rows", size, uses: BufferUses::STORAGE };
 			device.buffer(&desc, None)
 		};
-		let rows = buffer(STORE_BYTES);
+		let rows = buffer(bytes);
 		if rows.is_void() {
 			(buffer(size_of::<[f32; 4]>() as u64), false)
 		} else {
@@ -1465,7 +1469,7 @@ impl PathStore {
 			// Without room for a new store the old rows stay, and what does
 			// not fit them is encoded with its frame until a later one finds
 			// room.
-			let (buffer, keeps) = Self::allocate(device);
+			let (buffer, keeps) = Self::allocate(device, (2 * self.bytes()).min(STORE_BYTES));
 			if keeps || !self.keeps {
 				self.buffer = Some(buffer);
 				self.keeps = keeps;
@@ -1512,7 +1516,7 @@ impl PathStore {
 			return None;
 		}
 		let end = self.next + cached.rows.len();
-		if self.shapes.len() >= STORE_SHAPES || end * size_of::<[f32; 4]>() > STORE_BYTES as usize {
+		if self.shapes.len() >= STORE_SHAPES || (end * size_of::<[f32; 4]>()) as u64 > self.bytes() {
 			self.full = true;
 			return None;
 		}
