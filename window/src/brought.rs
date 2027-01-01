@@ -256,6 +256,46 @@ mod tests {
         }
     }
 
+    /// The bytes that its arrays take where it works out which row it wants, and how many registers it has beside them. The first number
+    /// of each step says what it is and how long.
+    fn arrays(it: &One) -> (u32, u32) {
+        let number = |at: usize| u32::from_le_bytes(*it.code[at..].first_chunk().unwrap());
+        let mut parts = (0..number(28) as usize).map(|n| number(32 + 4 * n) as usize);
+        let steps = parts.find(|at| matches!(&it.code[*at..at + 4], b"SHEX" | b"SHDR")).unwrap() + 8;
+        let end = steps + 4 * number(steps + 4) as usize;
+        let (mut at, mut bytes, mut registers) = (steps + 8, 0, 0);
+        while at < end {
+            let first = number(at);
+            let long = match first & 0x7ff {
+                // Plain numbers stand behind it, and the next one says how many.
+                53 => number(at + 4),
+                _ => first >> 24 & 0x7f,
+            };
+            match first & 0x7ff {
+                104 => registers = number(at + 4),
+                105 => bytes += 16 * number(at + 8),
+                _ => {}
+            }
+            at += 4 * long.max(1) as usize;
+        }
+        assert_eq!(at, end, "{}: nobody can read this one", it.entry);
+        (bytes, registers)
+    }
+
+    /// A card has room in its memory for such an array in every thread that it can run at once, and its driver keeps that for good: the
+    /// 960 bytes that the ribbon had took 35 MB on a GeForce RTX 2060 Super, as soon as the first one was seen.
+    #[test]
+    fn none_of_them_has_an_array_that_takes_memory_for_every_thread_of_a_card() {
+        let all: Vec<_> = all().into_iter().chain(small()).collect();
+        let read = all.iter().filter(|it| arrays(it).1 > 0).count();
+        assert!(read * 10 > all.len() * 9, "only {read} say how many registers they have, so this test sees nothing");
+        let takes = |it: &One| {
+            let what = if it.source.contains("rb_sheet") { "the ribbon" } else { "the kit" };
+            Some(format!("{what}, {}: {} bytes", it.entry, arrays(it).0)).filter(|_| arrays(it).0 > 0)
+        };
+        assert_eq!(all.iter().filter_map(takes).collect::<Vec<_>>(), Vec::<String>::new());
+    }
+
     #[test]
     fn everything_that_colours_can_be_drawn_with() {
         let all = all();
