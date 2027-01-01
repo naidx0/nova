@@ -1203,6 +1203,19 @@ fn leaving_a_list_leaves_no_passwords_that_it_does_not_name() {
     assert_eq!(offers(&mut a, &mut b), "From Desk: 4 passwordsBring over");
 }
 
+/// A line with the name of that computer alone says nothing where another one of it stands already.
+#[test]
+fn a_computer_that_has_not_said_how_many_it_has_stands_there_once() {
+    let (mut a, mut b) = two_of(|a| cookbook::put(&a.window.nova.data, "stock", "Count what is left."));
+    both(&mut a, &mut b, "the skill", |_, b| b.says(OFFERS).contains("stock"));
+    *b.window.nova.my::<crossing::Crossing>() = Default::default();
+    b.run(16.0);
+    let all = b.each(".set-line");
+    assert!(all.iter().all(|it| it != "From Desk"), "{all:?}");
+    let says = |s: &Screen| s.each(".set-line").contains(&"From DeskNo passwords are saved there".to_owned());
+    both(&mut a, &mut b, "how many it has", |_, b| says(b));
+}
+
 #[test]
 fn three_presses_bring_the_passwords_and_sign_in_to_all() {
     let (mut a, mut b, makers) = new_computer();
