@@ -36,6 +36,8 @@ const BROKE: &str = "The connection broke";
 const MISSED: &str = "It did not come";
 /// As long as a skill that was taken away can come back.
 const KEPT: Ms = 30 * 86_400_000;
+/// Nobody has read in less than these seconds what came.
+const READS: f64 = 2.0;
 /// So long nobody asks again for what waits when the line to that computer never looked broken.
 const AGAIN: Ms = 15_000;
 const VISITS: &str = "visits";
@@ -224,8 +226,8 @@ pub struct Carrying {
     asked: u64,
     /// The person wants to know how the look ends. Of one that nobody asked for it is no news that it failed.
     pressed: bool,
-    /// What came of the last press was in front of somebody.
-    read: bool,
+    /// Since when what came of the last press is in front of somebody, by the clock of the window.
+    read: Option<f64>,
     /// The press that is on its way.
     press: Option<Brought>,
     /// While something waits: the computer was seen away since.
@@ -478,19 +480,21 @@ impl Desk {
         Some(Says { words, next })
     }
 
-    /// What these lines say is in front of somebody.
-    pub fn carry_reads(&mut self, _now: f64) {
-        self.carry.there.iter_mut().filter(|it| it.is == Is::Came).for_each(|it| it.read = true);
+    /// What these lines say is in front of somebody, by a clock in seconds.
+    pub fn carry_reads(&mut self, now: f64) {
+        for it in self.carry.there.iter_mut().filter(|it| it.is == Is::Came) {
+            it.read.get_or_insert(now);
+        }
     }
 
     /// Nobody looks at it any more. What is on its way goes on, and what came while nobody looked is still to be read.
-    pub fn carry_seen(&mut self, _now: f64) {
+    pub fn carry_seen(&mut self, now: f64) {
         self.carry.there.retain(|it| match it.is {
-            Is::Came => !it.read,
+            Is::Came => it.read.is_none_or(|since| now - since < READS),
             Is::No(_) => false,
             _ => true,
         });
-        self.carry.there.iter_mut().for_each(|it| it.pressed = false);
+        self.carry.there.iter_mut().for_each(|it| (it.pressed, it.read) = (false, None));
         self.show(Show::Control);
     }
 
@@ -815,7 +819,7 @@ impl Desk {
         if it.lines.iter().any(|it| it.ticked && it.came.is_none()) {
             return;
         }
-        (it.is, it.read) = (Is::Came, false);
+        (it.is, it.read) = (Is::Came, None);
         self.carry.brought.extend(it.press.take().filter(|it| !it.all.is_empty()));
         self.keep_carried();
     }
