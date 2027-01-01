@@ -649,7 +649,11 @@ impl Device {
 			if !before.is_empty() {
 				self.wait_idle();
 			}
-			before.into_iter().for_each(|does| does(drawable.picture()));
+			if !before.is_empty() {
+				before.into_iter().for_each(|does| does(drawable.picture()));
+				// What they told the system waits for what the card still draws for it, and the picture would be there first.
+				self.wait_idle();
+			}
 			let presented = surface::present(shared, &drawable);
 			super::beside::once_shown(after, drawable.shown());
 			presented?;
