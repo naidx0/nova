@@ -1,16 +1,19 @@
 //! A turn that was cut off with its engine goes on once by itself. Nothing is done twice: its agent hears which steps had no
 //! answer yet and looks first, a second end in the same turn is left to the person, and what stood at a question to them
-//! stands there again. Helpers, steps of a plan, runs of a routine and goals have a way of their own, which goes before.
+//! stands there again. All of that belongs to the turn that was cut off, and `ends` with it. Helpers, steps of a plan, runs
+//! of a routine and goals have a way of their own, which goes before.
 
 use crate::{Host, acts, commands, goals, health, plans, routines, there::End, tools, turn, waiting, words};
 use nova_model::{
-    Answer, AskState, Body, CallState, Item, ItemId, Kind, Pick, Rights, RunId, Said, Sent, ThingId, Tool, Wants, Who,
-    of_account,
+    Answer, AskKind, AskState, Body, CallState, Item, ItemId, Kind, Pick, Rights, RunId, Said, Sent, ThingId, Tool,
+    Wants, Who, Why, of_account,
 };
 use nova_store::{Result, Turn, Wait, Write};
 
 /// The first line is what the person sees of it.
 pub const GOES_ON: &str = "Nova ended in the middle of this, and it goes on.";
+/// What stays of that where it did not go on.
+const ENDED: &str = "Nova ended in the middle of this.";
 const LOOK: &str = "Look what is done already before you do any of it again. Do nothing a second time, and go on.";
 const NOT_REACHED: &str = "and it may not have reached you:";
 const STEPS: usize = 5;
@@ -27,10 +30,18 @@ struct Once {
 /// By thread: the tools of Nova that its agent waits for. They stand in no line of the talk until they are done.
 const USES: &str = "uses-of-nova";
 
-/// By thread: the agent of the turn whose question stands there again.
-const ASKED: &str = "asked-before";
-/// By thread: what waited behind that turn, and goes when the person has answered.
-const AFTER: &str = "after-the-answer";
+/// By thread: a turn that was cut off at questions to the person, and goes on when all of them have an answer.
+const STANDS: &str = "stands-again";
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Stands {
+    agent: String,
+    asks: Vec<ItemId>,
+    /// What the person said to those that they have answered.
+    answers: Vec<String>,
+    /// What waited behind that turn, and goes then.
+    after: Vec<ItemId>,
+}
+
 /// By thread: a yes that came when the program that wanted it was gone. It counts in the next turn, once.
 const YES: &str = "one-yes";
 type Yes = (String, Tool, String);
@@ -63,6 +74,105 @@ pub fn cut_off(host: &Host, w: &mut Write, thing: ThingId, end: End) -> Result<(
         return turn::cut_off_by_start(w, thing);
     }
     goes_on(host, w, thing, &turn, open)
+}
+
+/// With a stop, with a session that is put away and with an end that the person wanted that turn is over for good, and nothing
+/// of it goes on later: not Nova's words, not a yes, not what waited behind its question. A message that Nova had not sent yet
+/// is withdrawn. Gives whether anything of it was there.
+pub fn ends(w: &mut Write, thing: ThingId) -> Result<bool> {
+    no_yes(w, thing)?;
+    commands::lets_go(w, thing, GOES_ON)?;
+    let once = w.kept::<Once>(ONCE, thing.0)?;
+    let waited = match &once {
+        Some(once) => w.item(once.item)?.is_some_and(|it| waiting::is_waiting(&it)),
+        None => false,
+    };
+    if let Some(once) = once.filter(|_| waited) {
+        if let Some(mut item) = w.item(once.item)?
+            && let Body::Said(said) = &mut item.body
+        {
+            (said.sent, said.text) = (Sent::NotSent, ENDED.into());
+            w.put_item(item)?;
+        }
+        w.keep::<Once>(ONCE, thing.0, None)?;
+    }
+    let Some(stands) = w.kept::<Stands>(STANDS, thing.0)? else { return Ok(waited) };
+    w.keep::<Stands>(STANDS, thing.0, None)?;
+    for id in stands.asks {
+        let Some(mut item) = w.item(id)? else { continue };
+        // One that its agent asked with Nova's own tool stands there as after any turn.
+        if let Body::Ask(ask) = &mut item.body
+            && ask.state == AskState::Open
+            && matches!(ask.kind, AskKind::Permission { .. })
+        {
+            ask.state = AskState::Over;
+            w.put_item(item)?;
+            w.end_wait(id)?;
+        }
+    }
+    Ok(true)
+}
+
+/// The person stopped it. Where Nova was about to say that it goes on, that it was stopped is its end, as of any turn.
+pub fn stopped(w: &mut Write, thing: ThingId) -> Result<()> {
+    let once = w.kept::<Once>(ONCE, thing.0)?;
+    if let Some(mut item) = once.map_or(Ok(None), |once| w.item(once.item))?.filter(waiting::is_waiting) {
+        if let Body::Said(said) = &mut item.body {
+            said.text = ENDED.into();
+        }
+        turn::is_not_sent(w, item, &Why::Stopped)?;
+    }
+    ends(w, thing).map(drop)
+}
+
+/// The person writes something else than an answer: what stood at its question is over. What goes on already is at work, and
+/// their words wait behind it as behind any other turn.
+pub fn written(w: &mut Write, thing: ThingId) -> Result<()> {
+    if w.kept::<Stands>(STANDS, thing.0)?.is_some() { ends(w, thing).map(drop) } else { Ok(()) }
+}
+
+/// Before anybody may write again: what was ready to go on when the last engine ended, and had not begun.
+pub fn starts(w: &mut Write, end: End) -> Result<()> {
+    if end == End::JustNow {
+        return Ok(());
+    }
+    let ids = |w: &Write| -> Result<Vec<ThingId>> {
+        let once = w.all_kept::<Once>(ONCE)?.into_iter().map(|it| it.0);
+        let yes = w.all_kept::<Vec<Yes>>(YES)?.into_iter().map(|it| it.0);
+        let stands = w.all_kept::<Stands>(STANDS)?.into_iter().map(|it| it.0);
+        let mut all: Vec<_> = once.chain(yes).chain(stands).map(ThingId).collect();
+        all.sort_unstable();
+        all.dedup();
+        Ok(all)
+    };
+    for thing in ids(w)? {
+        // The person may answer in the morning, and then it goes on.
+        if end == End::LongAgo && w.kept::<Stands>(STANDS, thing.0)?.is_some() {
+            no_yes(w, thing)?;
+            continue;
+        }
+        rests(w, thing)?;
+    }
+    Ok(())
+}
+
+/// It ends, and where nothing else is to do its row says so.
+pub fn rests(w: &mut Write, thing: ThingId) -> Result<()> {
+    if ends(w, thing)? && w.turn(thing)?.is_none() && w.thing(thing)?.is_some_and(|it| it.busy()) {
+        tools::let_go(w, thing)?;
+        if !w.unfinished(thing)?.iter().any(waiting::is_waiting) {
+            acts::rests(w, thing)?;
+        }
+    }
+    Ok(())
+}
+
+/// This message goes along with what Nova is about to say, so it is not sent by itself as well.
+pub fn goes_along(w: &Write, thing: ThingId, item: ItemId) -> Result<bool> {
+    let Some(once) = w.kept::<Once>(ONCE, thing.0)?.filter(|it| it.carries.contains(&item)) else { return Ok(false) };
+    let on_its_way =
+        |it: Item| matches!(it.body, Body::Said(said) if matches!(said.sent, Sent::Waiting | Sent::Starting));
+    Ok(w.item(once.item)?.is_some_and(on_its_way))
 }
 
 /// The engine ended in a turn that went on already.
@@ -168,22 +278,37 @@ fn stands(w: &mut Write, thing: ThingId, turn: &Turn, open: &[Item], asks: Vec<I
             set(w, item.id, Sent::Waiting, Sent::NotSent)?;
         }
     }
-    w.keep(AFTER, thing.0, (!after.is_empty()).then_some(&after))?;
+    let (agent, asks_) = (turn.agent.clone(), asks.iter().map(|it| it.id).collect());
+    w.keep(STANDS, thing.0, Some(&Stands { agent, asks: asks_, answers: vec![], after }))?;
     for mut item in asks.into_iter().filter(|it| it.run.is_some()) {
         let id = item.id;
         item.run = None;
         w.put_item(item)?;
         w.put_wait(&Wait { id, thing, upon: None, held: false, answer: None })?;
     }
-    w.keep(ASKED, thing.0, Some(&turn.agent))?;
     turn::cut_off_for(w, thing, first)?;
     tools::shows(w, thing)
 }
 
-/// The person answered one of Nova's own questions. What waited for the end of that turn goes behind it, unless they did
-/// something else with it meanwhile.
+/// An answer to a question that stands without a turn, as its agent hears it. While another one of that turn is open nothing
+/// goes: it would only ask for that step again. Then all of them go together.
+pub fn all_answered(w: &mut Write, thing: ThingId, id: ItemId, text: String) -> Result<Option<String>> {
+    let Some(mut stands) = w.kept::<Stands>(STANDS, thing.0)? else { return Ok(Some(text)) };
+    stands.answers.push(text);
+    for ask in stands.asks.iter().filter(|it| **it != id) {
+        if w.item(*ask)?.is_some_and(|it| matches!(it.body, Body::Ask(ask) if ask.state == AskState::Open)) {
+            w.keep(STANDS, thing.0, Some(&stands))?;
+            tools::shows(w, thing)?;
+            return Ok(None);
+        }
+    }
+    Ok(Some(stands.answers.join("\n\n")))
+}
+
+/// And right after them, what waited for the end of that turn, unless the person did something else with it meanwhile.
 pub fn goes_behind(w: &mut Write, thing: ThingId) -> Result<()> {
-    let after = w.kept::<Vec<ItemId>>(AFTER, thing.0)?.unwrap_or_default();
+    let Some(Stands { after, .. }) = w.kept::<Stands>(STANDS, thing.0)? else { return Ok(()) };
+    w.keep::<Stands>(STANDS, thing.0, None)?;
     if after.is_empty() {
         return Ok(());
     }
@@ -192,8 +317,7 @@ pub fn goes_behind(w: &mut Write, thing: ThingId) -> Result<()> {
     for id in after {
         set(w, id, Sent::NotSent, Sent::Waiting)?;
     }
-    w.change_thing(thing, |it| it.waiting.order = order)?;
-    w.keep::<Vec<ItemId>>(AFTER, thing.0, None)
+    w.change_thing(thing, |it| it.waiting.order = order)
 }
 
 /// What the agent hears of such an answer. A yes is one for just what was asked.
@@ -226,7 +350,7 @@ pub fn asked(text: &str, target: &str) -> String {
 
 /// Whose question it was that stands there again.
 pub fn asked_by(w: &Write, thing: ThingId) -> Result<Option<String>> {
-    Ok(w.kept::<String>(ASKED, thing.0)?.map(|it| of_account(&it).0.into()))
+    Ok(w.kept::<Stands>(STANDS, thing.0)?.map(|it| of_account(&it.agent).0.into()))
 }
 
 /// Its program asks for the very thing that the person said yes to meanwhile.

@@ -41,6 +41,7 @@ serde_json = "1"
 stencil-harness = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685", optional = true, features = ["reduce-transparency"] }
 # Drawings: the whole canvas, its editor and its files.
 stencil-canvas = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
+stencil-diagram-view = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
 stencil-effects = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
 stencil-highlight = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
 stencil-icons = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
@@ -69,6 +70,8 @@ stencil-icons-build = { git = "https://github.com/stencil-hq/tern", rev = "b9593
 winresource = { version = "0.1.34", default-features = false }
 
 [dev-dependencies]
+# The tests hold its threads back: what has no turn yet is waited for by nobody.
+stencil-thread = { git = "https://github.com/stencil-hq/tern", rev = "b95936d4132c6ff8bd33cd3e0d81c36a9e714685" }
 nova-brain = { path = "../crates/nova-brain" }
 # A mailbox from before lies in the file of the engine before it begins.
 rusqlite = { version = "0.44", features = ["bundled", "fallible_uint", "functions", "hooks", "limits"] }
@@ -250,3 +253,5 @@ stencil-text = { path = "vendor/stencil-text" }
 stencil-gfx = { path = "vendor/stencil-gfx" }
 # What draws Markdown, for a change of ours: `vendor/stencil-markdown-view/README.md`.
 stencil-markdown-view = { path = "vendor/stencil-markdown-view" }
+# Drawings that nobody sees any more go: `vendor/stencil-diagram-view/README.md`.
+stencil-diagram-view = { path = "vendor/stencil-diagram-view" }

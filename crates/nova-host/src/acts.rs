@@ -1,8 +1,8 @@
 //! What each act changes. All of it happens in one transaction with the act's own id, so it happens once.
 
 use crate::{
-    accounts, copies, decisions, drafts, errands, foreign, goals, health, jobs, memory, own, plans, rooms, routines,
-    servers,
+    accounts, again, copies, decisions, drafts, errands, foreign, goals, health, jobs, memory, own, plans, rooms,
+    routines, servers,
     tools::{self, refuse},
     turn::{self, Order},
     unused, waiting, windows, words,
@@ -231,6 +231,16 @@ pub fn perform(
                 w.put_thing(Thing { panels: Some(panels.clone()), ..thing })?;
             }
         }
+        Act::Board { id, board } => {
+            if *id != nova {
+                return refuse(NoCode::Invalid, "Only Nova has this choice.");
+            }
+            let thing = thing_of(w, *id)?;
+            // As with the face: one that was chosen earlier can come later.
+            if thing.board.is_none_or(|old| old.at <= board.at) {
+                w.put_thing(Thing { board: Some(*board), ..thing })?;
+            }
+        }
         Act::Pin { id, pinned } => w.put_thing(Thing { pinned: *pinned, ..thing_of(w, *id)? })?,
         Act::Pick { id, pick } => {
             here(&agent_is_here, pick)?;
@@ -298,6 +308,7 @@ pub fn perform(
                 let all = jobs::with_helpers(w, *id)?;
                 all.iter().try_for_each(|it| tools::owed_no_more(w, *it))?;
                 for it in all.iter().copied() {
+                    again::rests(w, it)?;
                     crate::commands::cancel_for(w, it, "is done")?;
                     decisions::helped(w, it)?;
                     decisions::learn::settles(w, it)?;
@@ -315,6 +326,7 @@ pub fn perform(
             rooms::deleted(w, *id)?;
             plans::deleted(w, *id)?;
             drafts::deleted(w, *id)?;
+            crate::batches::deleted(w, *id)?;
             decisions::copy_waits(w, &Thing { copy: None, ..thing_of(w, *id)? })?;
             // What its helpers said goes with it, and what helpers of theirs did.
             let mut all = vec![*id];
@@ -364,6 +376,7 @@ pub fn perform(
                 errands::answered(w)?;
             }
             if by == Who::Me {
+                again::written(w, *thing)?;
                 health::may_is_known(w, nova)?;
                 tools::typed(w, *item, text)?;
                 if how.uses_draft() {
@@ -424,6 +437,12 @@ pub fn perform(
             if !matches!(said.sent, Sent::Unsure | Sent::NotSent) {
                 return refuse(NoCode::Late, "This message does not need to be sent again.");
             }
+            if again::goes_along(w, item.thing, item.id)? {
+                return refuse(NoCode::Late, "Nova is sending this along already.");
+            }
+            if by == Who::Me {
+                again::written(w, item.thing)?;
+            }
             if let Act::SendAgainWith { pick, .. } = act {
                 here(&agent_is_here, pick)?;
                 let mut thread = thing_of(w, item.thing)?;
@@ -475,6 +494,7 @@ pub fn perform(
                 all.iter().try_for_each(|id| crate::commands::stop(w, *id, true))?;
                 return Ok(Some((*thing, Order::Ends(all))));
             }
+            again::stopped(w, *thing)?;
             turn::nobody_goes_on(w, *thing)?;
             if row.waits || w.turn(*thing)?.is_none() {
                 crate::commands::cancel_for(w, *thing, crate::commands::STOPPED)?;
@@ -537,7 +557,7 @@ pub fn perform(
             crate::commands::stop(w, call.0, true)?;
             return Ok(Some((*thing, Order::StopCall(*call))));
         }
-        Act::Job { thing, .. } => {
+        Act::Job { thing, .. } | Act::KeepJob { thing, .. } => {
             thing_of(w, *thing)?;
         }
         Act::End { thing } => {
@@ -710,19 +730,23 @@ pub fn perform(
             if w.memory(it.id)?.is_none() {
                 decisions::both(w, it)?;
                 // One for everything was never gone when only a project had it otherwise.
-                if !w.memories()?.iter().any(|one| one.text == it.text && one.folder == it.folder) {
+                let there = w.memories()?.into_iter().find(|one| one.text == it.text && one.folder == it.folder);
+                decisions::back(w, it, there.as_ref().map_or(it.id, |one| one.id))?;
+                if there.is_none() {
                     decisions::keeps(w, Memory { text: memory::sentence(&it.text)?, ..(**it).clone() })?;
                 }
             }
         }
-        // See `Host::act`, `Host::do_door` and `Host::do_changes`.
+        // See `batches::press`, `Host::act`, `Host::do_door` and `Host::do_changes`.
         Act::Unknown(_)
+        | Act::Batch { .. }
         | Act::Door(_)
         | Act::Changes(_)
         | Act::AddSkill { .. }
         | Act::RemoveSkill { .. }
         | Act::BringSkill { .. }
-        | Act::GoOn { .. } => return refuse(NoCode::Invalid, OLD),
+        | Act::GoOn { .. }
+        | Act::StartNow { .. } => return refuse(NoCode::Invalid, OLD),
     }
     Ok(None)
 }

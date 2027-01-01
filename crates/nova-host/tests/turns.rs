@@ -472,6 +472,16 @@ async fn an_agent_that_says_how_long_it_waits_is_not_ended_for_that() {
     assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
 }
 
+/// Its next step began early. An unused minute of retry time cannot hide a stalled step.
+#[tokio::test]
+async fn progress_ends_the_extra_time_for_a_retry() {
+    let (_folder, _host, mut w, thing) = quick().await;
+    w.say(thing, "again 60000 1 10 Overloaded\nthinks\nwait").await;
+    w.ended(thing, 1).await;
+    assert!(matches!(&w.ends(thing)[0], Why::Failed(words) if words.contains("said nothing")));
+    assert_eq!(w.thing(thing).again, None);
+}
+
 #[tokio::test]
 async fn an_agent_that_does_not_stop_is_ended() {
     let (_folder, _host, mut w, thing) = quick().await;
@@ -773,6 +783,13 @@ async fn the_main_agent_is_always_there_and_stays() {
     for at in [5, 4] {
         w.ok(Act::Panels { id, panels: sorted(if at == 5 { &["shop", ""] } else { &["", "shop"] }, at) }).await;
         assert_eq!(w.thing(nova).panels, Some(sorted(&["shop", ""], 5)), "the later word counts");
+    }
+    // The same for how helpers are shown: a list or a board.
+    let board = |on, at| nova_model::Board { on, at };
+    assert_eq!(w.no(Act::Board { id: other, board: board(true, 5) }).await, NoCode::Invalid);
+    for (on, at) in [(true, 5), (false, 4)] {
+        w.ok(Act::Board { id, board: board(on, at) }).await;
+        assert_eq!(w.thing(nova).board, Some(board(true, 5)), "the later choice counts");
     }
     // It talks like any other, once someone is chosen.
     w.look_at(nova).await;

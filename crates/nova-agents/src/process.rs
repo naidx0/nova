@@ -433,8 +433,16 @@ pub fn folders() -> Vec<PathBuf> {
         all.extend(own.map(|below| home.join(below)));
         all.extend(of_nvm(&home.join(".nvm/versions/node")));
     }
-    let own =
-        ["Programs/OpenAI/Codex/bin", "agy/bin", "devin/cli/bin", "omp", "Tern/omp/bin", "Microsoft/WinGet/Links"];
+    // WinGet makes no link where it may not, and puts the folder of the program on the path instead.
+    let own = [
+        "Programs/OpenAI/Codex/bin",
+        "agy/bin",
+        "devin/cli/bin",
+        "omp",
+        "Tern/omp/bin",
+        "Microsoft/WinGet/Links",
+        "Microsoft/WinGet/Packages/Anomaly.OpenCode_Microsoft.Winget.Source_8wekyb3d8bbwe",
+    ];
     for (place, below) in own.map(|it| ("LOCALAPPDATA", it)).into_iter().chain([("APPDATA", "npm")]) {
         all.extend(env::var_os(place).map(|place| PathBuf::from(place).join(below)));
     }
@@ -509,21 +517,38 @@ macro_rules! over {
 }
 
 /// Waits until nobody holds the other end of its input any more. Then the program with the number `$1` ends with all below it,
-/// and with all of its group, which this is in too.
+/// and with all of its group, which this is in too. Each is held still first, and it looks again until nothing is new: else one
+/// that begins meanwhile would live on. Not before Nova is gone altogether: whoever is held still in that moment is woken and
+/// hung up by the system, and what stands below it is found by nobody.
 #[cfg(unix)]
 const WATCH: &str = concat!(
     r#"trap '' HUP INT TERM
 read -r _
-all=$("#,
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    [ "$("#,
     over!(),
-    r#" | awk -v top="$1" '{ over[$1] = $2 }
+    r#" | awk -v me=$$ '$1 == me { print $2 }')" = "$PPID" ] || break
+done
+below() {
+"#,
+    over!(),
+    r#" | awk -v tops="$*" 'BEGIN { split(tops, all, " "); for (n in all) top[all[n]] }
+{ over[$1] = $2 }
 END {
     for (id in over) {
         at = id
-        for (n = 0; n < 64 && at != top && (at in over); n++) at = over[at]
-        if (at == top) print id
+        for (n = 0; n < 64 && !(at in top) && (at in over); n++) at = over[at]
+        if (at in top) print id
     }
-}')
+}' | sort -n
+}
+all=$(below "$1")
+for _ in 1 2 3 4 5 6 7 8 9; do
+    kill -STOP $all
+    more=$(below $all)
+    [ "$more" = "$all" ] && break
+    all=$more
+done
 kill -KILL $all
 kill -KILL 0"#
 );
@@ -544,7 +569,8 @@ fn watched(program: &tokio::process::Child, session: Option<uuid::Uuid>) -> io::
     let id = program.id().ok_or_else(gone)?;
     let to = program.stdin.as_ref().ok_or_else(gone)?.as_fd().try_clone_to_owned()?;
     let from = program.stdout.as_ref().ok_or_else(gone)?.as_fd().try_clone_to_owned()?;
-    let mut it = Command::new("/bin/sh");
+    // `sh` is `bash` on a Mac, and holds 1.5 MB.
+    let mut it = if cfg!(target_os = "macos") { Command::new("/bin/dash") } else { Command::new("/bin/sh") };
     it.args(["-c", WATCH, WATCHES, &id.to_string(), &session.map_or_else(String::new, |it| it.to_string())]);
     it.env_clear().env("PATH", "/usr/bin:/bin").current_dir("/").process_group(id as i32).stdout(to).stderr(from);
     let (mut watch, here) = nova_first::alone(|| {
@@ -1047,10 +1073,18 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_command_that_begins_while_the_watch_looks_is_not_left_behind() {
+        let starts = "set -m; while :; do sleep 60 & echo $! >> \"$0\"; sleep 0.002; done";
+        begins_while_the_watch_looks(starts).await;
+        // The same from a script that it started, and it only waits for that.
+        begins_while_the_watch_looks(&format!("set -m; ({starts}) & wait")).await;
+    }
+
+    #[cfg(unix)]
+    async fn begins_while_the_watch_looks(starts: &str) {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("ids");
         let mut it = Command::new("/bin/bash");
-        it.args(["-c", "set -m; while :; do sleep 60 & echo $! >> \"$0\"; sleep 0.002; done"]).arg(&file);
+        it.args(["-c", starts]).arg(&file);
         it.process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut program = it.spawn().unwrap();
         let here = watched(&program, None).unwrap();
@@ -1137,7 +1171,14 @@ mod tests {
             assert!(all.contains(&home.join(below)), "{below}");
         }
         #[cfg(windows)]
-        for below in ["Programs/OpenAI/Codex/bin", "agy/bin", "devin/cli/bin", "omp", "Microsoft/WinGet/Links"] {
+        for below in [
+            "Programs/OpenAI/Codex/bin",
+            "agy/bin",
+            "devin/cli/bin",
+            "omp",
+            "Microsoft/WinGet/Links",
+            "Microsoft/WinGet/Packages/Anomaly.OpenCode_Microsoft.Winget.Source_8wekyb3d8bbwe",
+        ] {
             assert!(all.contains(&PathBuf::from(env::var_os("LOCALAPPDATA").unwrap()).join(below)), "{below}");
         }
     }

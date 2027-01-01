@@ -14,8 +14,8 @@ mod rules;
 use nova_model::{
     Ms,
     brain::{
-        BACK, DoTalk, Dream, Entry, Fact, Feed, How, Kind, Look, MailWay, Moved, PART, PARTS, Pile, Same, Sift, Sifts,
-        Sorting, Stand, Stream, Talk, Which,
+        BACK, DoTalk, Dream, Entry, Fact, Feed, How, Kind, Look, MailWay, Met, Moved, PART, PARTS, Pile, Same, Sift,
+        Sifts, Sorting, Stand, Stream, Talk, Which,
     },
 };
 pub use reads::Shown;
@@ -65,12 +65,13 @@ const TURNS: &str = "
     CREATE TEMP TRIGGER t2 AFTER DELETE ON main.talks BEGIN SELECT turned(); END;
     CREATE TEMP TRIGGER t3 AFTER UPDATE ON main.talks WHEN
         (old.stand, old.until, old.at, old.many, old.person, old.line, old.title, old.waits, old.bulk, old.url, old.thing, old.topic,
-         old.worth, old.why, old.brief, old.mine, old.answer_at) IS NOT
+         old.worth, old.why, old.brief, old.mine, old.answer_at, old.long, old.broke) IS NOT
         (new.stand, new.until, new.at, new.many, new.person, new.line, new.title, new.waits, new.bulk, new.url, new.thing, new.topic,
-         new.worth, new.why, new.brief, new.mine, new.answer_at) BEGIN SELECT turned(); END;
+         new.worth, new.why, new.brief, new.mine, new.answer_at, new.long, new.broke) BEGIN SELECT turned(); END;
     CREATE TEMP TRIGGER e1 AFTER INSERT ON main.entries BEGIN SELECT turned(); END;
     CREATE TEMP TRIGGER e2 AFTER DELETE ON main.entries BEGIN SELECT turned(); END;
-    CREATE TEMP TRIGGER e3 AFTER UPDATE OF text, mine ON main.entries WHEN old.text <> new.text OR old.mine <> new.mine BEGIN SELECT turned(); END;
+    CREATE TEMP TRIGGER e3 AFTER UPDATE OF text, mine, person ON main.entries
+        WHEN (old.text, old.mine, old.person) IS NOT (new.text, new.mine, new.person) BEGIN SELECT turned(); END;
     CREATE TEMP TRIGGER p1 AFTER UPDATE OF name ON main.people WHEN old.name <> new.name BEGIN SELECT turned(); END;
     CREATE TEMP TRIGGER f1 AFTER INSERT ON main.feeds BEGIN SELECT turned(); END;
     CREATE TEMP TRIGGER f2 AFTER DELETE ON main.feeds BEGIN SELECT turned(); END;
@@ -117,6 +118,9 @@ pub struct Came {
     /// The project it is in, when it is a talk with an agent.
     pub space: Option<String>,
 }
+
+/// "Yes, let us." is said in every meeting.
+const SAYS: usize = 16;
 
 /// A press that is older than this was made while this computer was away.
 const LATE: Ms = 60_000;
@@ -296,17 +300,24 @@ fn sifted(it: &Sift) -> (String, Vec<Value>) {
 
 const TALK: &str = "SELECT t.id, t.feed, f.kind, t.title, coalesce(p.name, ''), t.line, t.at, t.many, t.stand, t.waits, t.bulk, \
     t.until, t.url, t.thing, t.topic, t.worth, t.why, t.ext, t.mine, t.answer_at, \
-    CASE WHEN t.waits THEN (SELECT e.text FROM entries e WHERE e.talk = t.id AND e.mine = 0 ORDER BY e.at DESC, e.id DESC LIMIT 1) END \
+    CASE WHEN t.waits THEN (SELECT e.text FROM entries e WHERE e.talk = t.id AND e.mine = 0 ORDER BY e.at DESC, e.id DESC LIMIT 1) END, t.twin, t.long, t.broke, \
+    CASE WHEN f.kind = 'meeting' THEN (SELECT json_group_array(name) FROM (SELECT q.name FROM entries e JOIN people q ON q.id = e.person \
+    WHERE e.talk = t.id GROUP BY q.id ORDER BY min(e.at), min(e.id))) END \
     FROM talks t CROSS JOIN feeds f ON f.key = t.feed LEFT JOIN people p ON p.id = t.person";
 
 fn talk(row: &rusqlite::Row<'_>) -> Result<Talk> {
     let (kinds, things): (String, Option<String>) = (row.get(2)?, row.get(13)?);
     let (feed, kind): (String, _) = (row.get(1)?, talk_kind(&kinds));
-    // A talk with an agent and a file are of one computer alone, and so is the number of a card.
+    // A talk with an agent is of one computer alone, and so is the number of a card. A meeting is known by its words.
     let named = matches!(kind, Kind::Mail | Kind::Message | Kind::Service) && feed != nova_model::MAIL;
+    let twin = if kind == Kind::Meeting { row.get::<_, Option<String>>(21)? } else { None };
+    let met = |who: String| -> Result<Box<Met>> {
+        let who = serde_json::from_str(&who).unwrap_or_default();
+        Ok(Box::new(Met { who, long: row.get(22)?, broke: row.get(23)? }))
+    };
     Ok(Talk {
         id: row.get(0)?,
-        same: if named { row.get(17)? } else { String::new() },
+        same: if named { row.get(17)? } else { twin.unwrap_or_default() },
         feed,
         kind,
         // Whoever keeps the cards knows.
@@ -329,6 +340,7 @@ fn talk(row: &rusqlite::Row<'_>) -> Result<Talk> {
         topic: row.get(14)?,
         worth: row.get(15)?,
         why: row.get(16)?,
+        met: row.get::<_, Option<String>>(24)?.map(met).transpose()?,
         asks: row.get::<_, Option<String>>(20)?.and_then(|it| rules::question(&it)).unwrap_or_default(),
     })
 }
@@ -493,6 +505,10 @@ impl Brain {
             ("entries", "machine INTEGER"),
             ("entries", "whom INTEGER"),
             ("entries", "re INTEGER"),
+            // Of a meeting: how long it took, whether it broke off, and what every computer calls it that has it.
+            ("talks", "long INTEGER"),
+            ("talks", "broke INTEGER NOT NULL DEFAULT 0"),
+            ("talks", "twin TEXT"),
         ] {
             let name = column.split(' ').next();
             let there = db.query_row(
@@ -786,6 +802,8 @@ impl Brain {
                 // Once: whoever opens it again has it open.
                 () if it.over => (new || other).then_some(Stand::Done),
                 () if agent || old || !latest => None,
+                // It was written better, and nobody said anything more.
+                () if kind == Kind::Meeting && it.seen => None,
                 // The person goes on with it, so it is neither over nor for later any more.
                 () if new && it.mine => match was {
                     Stand::Seen => None,
@@ -959,6 +977,61 @@ impl Brain {
         }
         w.commit()?;
         Ok(new)
+    }
+
+    /// All of one meeting as it is written now: also who said what, when their program has found better names for them. It
+    /// stays where the person put it, unless more was said since.
+    pub fn meeting(&mut self, feed: &str, talk: &str, all: &[Came], met: &Met, twin: &str, now: Ms) -> Result<()> {
+        self.replace(feed, talk, all, now)?;
+        let w = self.db.transaction()?;
+        let id: Option<i64> =
+            w.query_row("SELECT id FROM talks WHERE feed = ? AND ext = ?", [feed, talk], |r| r.get(0)).optional()?;
+        let Some(id) = id else { return Ok(()) };
+        let mut gone = HashSet::new();
+        for it in all {
+            let who = person(&w, &it.handle, &it.name)?;
+            let had: Option<i64> = w
+                .prepare_cached("SELECT person FROM entries WHERE feed = ? AND ext = ?")?
+                .query_row([feed, &it.ext], |r| r.get(0))?;
+            w.prepare_cached(
+                "UPDATE entries SET at = ?3, person = ?4 WHERE feed = ?1 AND ext = ?2 AND (at, person) IS NOT (?3, ?4)",
+            )?
+            .execute(params![feed, it.ext, it.at, who])?;
+            if had != who {
+                gone.extend(had);
+                w.prepare_cached(&format!("{INDEX} WHERE e.feed = ? AND e.ext = ?"))?.execute([feed, &it.ext])?;
+            }
+        }
+        gone.into_iter().try_for_each(|it| person_goes(&w, it))?;
+        latest(&w, id)?;
+        w.execute(
+            "UPDATE talks SET long = ?2, broke = ?3, twin = ?4 WHERE id = ?1",
+            params![id, met.long, met.broke, twin],
+        )?;
+        w.commit()
+    }
+
+    /// The meeting with these words: what its talk is called, when it was over, and whether it says how long it took.
+    pub fn met_as(&self, feed: &str, twin: &str) -> Result<Option<(String, Ms, bool)>> {
+        self.db
+            .prepare_cached("SELECT ext, at, long IS NOT NULL FROM talks WHERE feed = ? AND twin = ? LIMIT 1")?
+            .query_row([feed, twin], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .optional()
+    }
+
+    /// Whether some line of these was said in this talk already.
+    pub fn shares(&self, feed: &str, talk: &str, all: &[Came]) -> Result<bool> {
+        let lines: HashSet<_> = all.iter().flat_map(|it| it.text.lines()).filter(|it| it.len() > SAYS).collect();
+        let mut had = self.db.prepare_cached(
+            "SELECT e.text FROM talks t JOIN entries e ON e.talk = t.id WHERE t.feed = ? AND t.ext = ?",
+        )?;
+        let mut had = had.query([feed, talk])?;
+        while let Some(row) = had.next()? {
+            if row.get_ref(0)?.as_str()?.lines().any(|it| lines.contains(it)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// These were deleted where they come from. All that is kept of them goes, also what was learned from them.
@@ -1323,9 +1396,9 @@ impl Brain {
             Cow::Borrowed(TALK)
         } else {
             Cow::Owned(TALK.replace(
-                " FROM talks",
+                " FROM talks t",
                 ", (SELECT mine FROM hits WHERE talk = t.id ORDER BY at DESC, id DESC LIMIT 1),
-                   (SELECT name FROM people WHERE id = (SELECT person FROM hits WHERE talk = t.id ORDER BY at DESC, id DESC LIMIT 1)) FROM talks",
+                   (SELECT name FROM people WHERE id = (SELECT person FROM hits WHERE talk = t.id ORDER BY at DESC, id DESC LIMIT 1)) FROM talks t",
             ))
         };
         let sql = format!("{hits}{select} WHERE {ways} AND ({fits} OR t.id = ?) ORDER BY {order} LIMIT ?");
@@ -1337,8 +1410,8 @@ impl Brain {
             .query_map(params_from_iter(all), |row| {
                 let mut it = talk(row)?;
                 if !hits.is_empty() {
-                    it.hit_mine = Some(row.get(21)?);
-                    it.hit_who = row.get(22)?;
+                    it.hit_mine = Some(row.get(25)?);
+                    it.hit_who = row.get(26)?;
                 }
                 Ok(it)
             })?
@@ -1382,7 +1455,8 @@ impl Brain {
             .db
             .prepare_cached(
                 "SELECT e.id, coalesce(p.name, ''), e.mine, e.at, e.text FROM entries e LEFT JOIN people p ON p.id = e.person
-                 WHERE e.talk = ? ORDER BY e.at DESC, e.id DESC LIMIT 200",
+                 WHERE e.talk = ?1 ORDER BY e.at DESC, e.id DESC
+                 LIMIT iif((SELECT f.kind FROM talks t JOIN feeds f ON f.key = t.feed WHERE t.id = ?1) = 'meeting', 2000, 200)",
             )?
             .query_map([id], |r| {
                 Ok(Entry { id: r.get(0)?, who: r.get(1)?, mine: r.get(2)?, at: r.get(3)?, text: r.get(4)? })
@@ -1572,8 +1646,15 @@ impl Brain {
                 "SELECT t.id FROM feeds f CROSS JOIN talks t ON t.feed = f.key AND t.ext = ?2
                  WHERE f.away = 0 AND (f.key = ?1 OR f.kind = 'mail' AND lower(f.name) = ?1) LIMIT 1",
             )?;
+            let mut met = self.db.prepare_cached(
+                "SELECT t.id FROM feeds f CROSS JOIN talks t ON t.feed = f.key AND t.twin = ?2
+                 WHERE f.away = 0 AND f.key = ?1 AND f.kind = 'meeting' LIMIT 1",
+            )?;
             for it in &how.same {
-                let id: Option<i64> = is.query_row(params![it.source, it.talk], |r| r.get(0)).optional()?;
+                let mut id: Option<i64> = is.query_row(params![it.source, it.talk], |r| r.get(0)).optional()?;
+                if id.is_none() {
+                    id = met.query_row(params![it.source, it.talk], |r| r.get(0)).optional()?;
+                }
                 if let Some(id) = id.filter(|id| !talks.contains(id)) {
                     talks.push(id);
                     knew.push(it.at);
@@ -1625,11 +1706,12 @@ impl Brain {
     /// What agents did after `since` with talks that another computer can have, and what was taken back of it after `back`.
     pub fn moved(&self, since: i64, back: i64) -> Result<(Vec<Moved>, Vec<(i64, i64)>)> {
         let mut all = self.db.prepare_cached(
-            "SELECT w.batch, w.at, w.set_stand, w.set_topic, coalesce(t.until, w.at), min(t.at, w.at), t.ext,
+            "SELECT w.batch, w.at, w.set_stand, w.set_topic, coalesce(t.until, w.at),
+             iif(f.kind = 'meeting', 9223372036854775807, min(t.at, w.at)), iif(f.kind = 'meeting', t.twin, t.ext),
              iif(f.kind = 'mail' AND instr(f.name, '@') > 0, lower(f.name), f.key)
              FROM was w CROSS JOIN talks t ON t.id = w.talk CROSS JOIN feeds f ON f.key = t.feed
              WHERE w.batch > ?1 AND w.by >= ?2 AND w.by < ?2 || 'g' AND f.away = 0 AND f.key <> ?3
-             AND f.kind IN ('mail', 'message', 'service') AND (w.set_stand IS NULL OR w.set_stand = t.stand) ORDER BY w.batch",
+             AND (f.kind IN ('mail', 'message', 'service') OR t.twin IS NOT NULL) AND (w.set_stand IS NULL OR w.set_stand = t.stand) ORDER BY w.batch",
         )?;
         let mut rows = all.query(params![since, SESSION, nova_model::MAIL])?;
         let mut sorted: Vec<Moved> = vec![];
@@ -1744,4 +1826,24 @@ impl Brain {
         last.facts = self.facts("a.told = 0 AND a.at >= ?", last.at, 12)?;
         Ok(Some(last))
     }
+}
+
+/// A new version can fall back to the one before, and then that one has to open the work. Whoever raises `VERSION` leaves
+/// `<file>-before-<version>` from before the change, and says here if the file is called otherwise.
+#[test]
+#[allow(clippy::unwrap_used)]
+fn whoever_raises_the_version_leaves_a_copy_for_the_one_before() {
+    let leaves = |before: i64| {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("it.db");
+        drop(Brain::open(&file).unwrap());
+        Connection::open(&file).unwrap().pragma_update(None, "user_version", before).unwrap();
+        drop(Brain::open(&file).unwrap());
+        let copy = folder.path().join(format!("it.db-before-{before}"));
+        let version = |db: Connection| db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0));
+        copy.is_file() && Connection::open(copy).and_then(version) == Ok(before)
+    };
+    assert!((1..VERSION).all(leaves), "the version before could not open the work any more");
+    // There is none before the first, so this finds nothing.
+    assert!(!leaves(0));
 }

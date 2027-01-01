@@ -1,28 +1,30 @@
 /* Several questions of an agent on one card. The one that is open lies on a lighter tone, the others are a line each. Blue is
    what is chosen and what counts, and a cell stands for a question. The card stays as high as it is, whichever is open.
-   It is of the frosted kind, and not blurred: behind it there is only the empty page. */
+   Its ground blurs nothing: behind it there is only the empty page. */
 .ask-card { position: relative; z-index: 0; padding: 6px; border-radius: var(--r-box); color: var(--words2); font: var(--interface); }
 /* By itself, so that its edge can go up while what stands on it stays whole. */
-.ask-ground { position: absolute; z-index: -1; top: 0; left: 0; right: 0; bottom: 0; border-radius: var(--r-box); background: var(--frost-fill, var(--kind)); box-shadow: var(--rim); pointer-events: none; }
+.ask-ground { position: absolute; z-index: -1; top: 0; left: 0; right: 0; bottom: 0; border-radius: var(--r-box); background: var(--question-fill, var(--kind)); box-shadow: var(--rim); pointer-events: none; }
 .ask-head, .ask-away { display: flex; align-items: center; gap: 10px; width: 100%; height: 40px; padding: 0 12px; text-align: left; }
 .ask-mark { flex: none; display: grid; width: 18px; height: 18px; color: var(--ask); }
 .ask-mark .ico { width: 18px; height: 18px; }
 .ask-title { flex: 1; color: var(--words); font: var(--asked); }
+.act.ask-by { flex: 0 1 auto; min-width: 0; max-width: 40%; height: 24px; padding: 0 8px; color: var(--words3); }
+.ask-more { flex: none; color: var(--words3); }
 .ask-list { position: relative; }
 .ask-row { position: relative; }
 .ask-row.is-slot { z-index: 1; }
 .ask-row.comes { animation: appears var(--slides) var(--lands); }
 .ask-says { padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* Its cell has a line around it while the question waits, a blue one while it is open, and is full once it is answered. */
-.ask-sign { position: relative; flex: none; display: grid; place-items: center; width: 18px; height: 18px; color: var(--words3); font: var(--count); font-style: normal; }
+/* A number stands there by itself, so one with two digits has as much air as one with one. It is blue while its question is
+   open, and a full cell takes its place once that is answered. */
+.ask-sign { position: relative; flex: none; display: grid; place-items: center; width: 18px; height: 18px; color: var(--words3); font: var(--second); font-style: normal; }
 .ask-sign > * { grid-row: 1; grid-column: 1; }
 .ask-sign svg { width: 18px; height: 18px; }
-.ask-sign path { fill: none; stroke: var(--grip); stroke-width: 1.2px; }
+.ask-sign path { fill: var(--ask); }
 .ask-sign .ico { position: relative; width: 12px; height: 12px; color: var(--on-white); }
 .is-open .ask-sign { color: var(--ask); }
-.is-open .ask-sign path { stroke: var(--ask); }
-.is-done .ask-sign path { fill: var(--ask); stroke: var(--ask); }
+.is-over .ask-sign .ico { color: var(--words3); }
 
 .ask-line { display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; padding: 0 12px; border-radius: var(--r-pane); text-align: left; }
 button.ask-line:hover { background: var(--under); }
@@ -64,6 +66,11 @@ button.ask-line:hover { background: var(--under); }
 .ask-one.on, .ask-day.on { background: var(--ask); color: var(--on-white); }
 .ask-one.on b { font: var(--name); }
 .ask-one.on :is(.ask-tick, .ask-note), .ask-day.on span { color: inherit; }
+/* What says more than a few words stands under its name, and each has a line of its own. */
+.ask-ones.is-rows { flex-flow: column nowrap; }
+.is-rows > .ask-one { flex-wrap: wrap; gap: 0 6px; border-radius: 12px; }
+.is-rows .ask-note { flex: 1 0 calc(100% - 22px); max-width: none; margin-left: 22px; }
+.is-rows > .ask-own { flex: none; max-width: none; }
 .ask-own { flex: 1 1 130px; min-width: 0; max-width: 260px; height: 32px; padding: 0 14px; border-radius: 16px; background: none; box-shadow: var(--rim); color: var(--words); font: var(--interface); caret-color: var(--words); }
 .ask-own::placeholder { color: var(--words3); }
 .ask-own:focus { background: var(--under); }
@@ -100,6 +107,8 @@ button.ask-line:hover { background: var(--under); }
 .ask-ends { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; color: var(--words3); font: var(--second); }
 
 .ask-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; margin-top: 6px; padding-left: 2px; }
+/* It stands at the button that it is about. */
+.ask-later { flex: 1; min-width: 0; color: var(--words3); text-align: right; }
 .ask-only { padding: 0 10px; color: var(--words3); }
 /* What is written in the box goes with Enter, so no other button looks as if it did. */
 .box-has-words :is([data-does="send-card"], [data-does="send-picks"]) { background: var(--soft); color: var(--words); }
@@ -107,6 +116,33 @@ button.ask-line:hover { background: var(--under); }
 .ask-card.is-away { padding: 0; }
 .ask-away { height: 44px; padding: 0 18px; border-radius: var(--r-box); }
 .ask-away:hover { background: var(--under); }
+
+/* While its agent works on it stands over the box, as wide as the words of the talk. What it came from is the page, so that is
+   what stands around it, and the lines over it go out into that as they do over the box. */
+.over-cards { position: relative; }
+.over-card { position: relative; padding: 0 12px 8px; transition: opacity var(--changes) var(--lands), transform var(--changes) var(--lands); }
+.over-card::before { content: ""; position: absolute; z-index: -1; top: -22px; left: -16px; right: -16px; bottom: -30px; background: linear-gradient(to bottom, transparent, var(--page) 28px, var(--page) calc(100% - 22px), transparent); pointer-events: none; }
+@starting-style { .over-card:not(.was-seen) { opacity: 0; transform: translateY(8px); } }
+.over-card.card-goes { position: absolute; left: 0; right: 0; bottom: 0; opacity: 0; pointer-events: none; }
+.over-card .ask-card { display: flex; flex-direction: column; max-height: calc(var(--third, 33vh) * 1.75); }
+.over-card .ask-ground { background: linear-gradient(var(--question-fill, var(--kind)), var(--question-fill, var(--kind))), var(--page); }
+/* It is as high as with the highest of its questions, up to the most that it takes. Where that is less, the open one gives way
+   until it is as high as itself, so nothing empty stands between it and its "Next". Is even that too much, the rest is scrolled,
+   and "Next" stays. */
+.over-card .ask-list { flex: 0 1 auto; display: flex; flex-direction: column; min-height: 0; animation-name: asks-down; }
+@keyframes asks-down {
+  0% { mask-image: linear-gradient(to bottom, #000 0px, #000 0px, #000 calc(100% - 12px), transparent 100%); }
+  2%, 98% { mask-image: linear-gradient(to bottom, transparent 0px, #000 12px, #000 calc(100% - 12px), transparent 100%); }
+  100% { mask-image: linear-gradient(to bottom, transparent 0px, #000 12px, #000 100%, #000 100%); }
+}
+.over-card .ask-row { flex: none; }
+.over-card .ask-row.is-slot { flex: 0 1 auto; display: flex; flex-direction: column; min-height: calc(var(--own, 102px) + 62px); }
+.over-card .ask-slot { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; padding-bottom: 0; }
+.over-card .ask-bodies { flex: 1 1 auto; grid-template-rows: minmax(0, 1fr); min-height: 0; }
+.over-card .ask-body:not(.is-open) { min-height: 102px; overflow: hidden; }
+.over-card .ask-body.is-open { align-self: start; }
+.over-card .ask-ways { position: sticky; z-index: 1; bottom: 0; flex: none; margin-top: 0; padding: 10px 0 12px; border-radius: 0 0 var(--r-pane) var(--r-pane); background: linear-gradient(to bottom, transparent, var(--chosen) 10px); }
+.over-card :is(.ask-head, .ask-foot) { flex: none; }
 
 /* What is said to it, in the bubble of the person. */
 /* Two columns, so that in a narrow bubble no line breaks in its own way. */
@@ -119,7 +155,7 @@ button.ask-line:hover { background: var(--under); }
 
 @container pane (max-width: 520px) {
   .ask-with { margin-left: 0; }
-  .ask-bodies { min-height: 130px; }
+  .ask-bodies, .over-card .ask-body:not(.is-open) { min-height: 130px; }
   .ask-top.has-turns { padding-right: 0; }
   .ask-turns { position: static; margin: -4px -4px 4px 0; }
   .ask-days { gap: 3px; }

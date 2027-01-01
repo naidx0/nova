@@ -60,23 +60,25 @@ thread_local! {
     pub static WALKED: Cell<u64> = const { Cell::new(0) };
 }
 
-/// Since when the pointer is on this line, and when that became another one under it.
+/// Since when the pointer is on this line.
 #[derive(Default)]
-struct Over(f64, f64);
+struct Over(f64);
 
 /// The pointer came over this line, or lies there and means nothing any more.
 fn points(nova: &mut Nova, is: Option<Is>) {
     let letter = if let Some(Is::Talk(id)) = is { Some(id) } else { None };
-    let was = std::mem::replace(&mut nova.see::<Mine>().0.borrow_mut().points, letter).filter(|it| Some(*it) != letter);
-    let asks = was.and_then(|id| nova.desk.came().of(id)?.card).is_some();
-    if asks {
+    let was = {
+        let page = &mut *nova.see::<Mine>().0.borrow_mut();
+        let was = std::mem::replace(&mut page.points, letter).filter(|it| Some(*it) != letter);
+        // Its line can become a question from now on, also long after this.
+        page.lies = if is.is_some() { None } else { was.or(page.lies) };
+        was
+    };
+    if was.and_then(|id| nova.desk.came().of(id)?.card).is_some() {
         change(nova, |_, _| ());
     }
-    let clock = nova.clock;
-    match is {
-        Some(_) => nova.quiet::<Over>().0 = clock,
-        None if asks => nova.quiet::<Over>().1 = clock,
-        None => {}
+    if is.is_some() {
+        nova.quiet::<Over>().0 = nova.clock;
     }
 }
 
@@ -991,7 +993,11 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, page: &Page) -> NodeId 
             if small { <div>{|doc: &mut Document, at| sifts::chips(doc, at, nova, page)}</div> } else { <div>{|doc: &mut Document, at| came::head(doc, at, nova, page)}</div> }
             if !works && !small { <div>{|doc: &mut Document, at| head(doc, at, nova, page)}</div> }
             // Nothing moves away from under the pointer.
-            <div class="mail-list scrolls soft-end" on:pointerenter={|doc: &mut Document, ev: &mut Event| stands(doc, ev, |n, held| { n.act(|d| d.hold_needs(held)); if !held { points(n, None) } })} on:pointerleave={|doc: &mut Document, ev: &mut Event| leaves(doc, ev)}>{|doc: &mut Document, at| list(doc, at, nova, page)}</div>
+            <div class="mail-list scrolls soft-end" on:pointerenter={|doc: &mut Document, ev: &mut Event| stands(doc, ev, |n, held| { n.act(|d| d.hold_needs(held)); if !held { points(n, None) } })} on:pointerleave={|doc: &mut Document, ev: &mut Event| {
+                leaves(doc, ev);
+                // Then it lies on none of them.
+                soon(doc, |n| n.see::<Mine>().0.borrow_mut().lies = None);
+            }}>{|doc: &mut Document, at| list(doc, at, nova, page)}</div>
         </div>
         if reads { <div class="mail-side" exit={ExitTransition::class("bye")}>
             <div>{|doc: &mut Document, at| edge(doc, at, "How wide it is read", (".mail-side", -1.0), READS, |t, wide| t.reads = wide)}</div>
@@ -1199,7 +1205,7 @@ fn sign(doc: &mut Document, at: NodeId, nova: &Nova, is: Is, talk: Option<&One>)
 
 /// The line became a question under the pointer a moment ago, with other buttons in other places. Nobody means those yet.
 fn turned(nova: &Nova) -> bool {
-    let at = nova.see::<Over>().1;
+    let at = nova.see::<Mine>().0.borrow().turned;
     at > 0.0 && (0.0..BLINK).contains(&(nova.down - at))
 }
 

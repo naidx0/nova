@@ -54,6 +54,9 @@ pub enum Helps {
         /// Also how it stands, which takes a moment to measure.
         #[serde(default)]
         stands: bool,
+        /// Also whether a helper with this agent could begin there now, which takes a moment as well.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        room_for: Option<String>,
     },
     /// The branch of a repository comes in pieces, each as `Piece`, so many bytes in all.
     Bring { repo: Repo, size: u64 },
@@ -102,6 +105,21 @@ pub struct There {
     pub branch: Option<String>,
     #[serde(default)]
     pub commit: Option<String>,
+    /// Nothing: nobody asked, or it is older than the question.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room: Option<HasRoom>,
+}
+
+/// Whether a helper could begin on a computer now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HasRoom {
+    Yes,
+    /// It would stand in line there, too.
+    Busy,
+    /// Its agent is not signed in there, or its plan is used up.
+    #[serde(other)]
+    NoAgent,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -166,6 +184,8 @@ pub struct Start {
     pub named: bool,
     #[serde(default)]
     pub part: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch: Option<crate::BatchId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follows: Option<String>,
     #[serde(default)]

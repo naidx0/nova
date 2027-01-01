@@ -6,46 +6,46 @@ use super::tests::{answer, says};
 use crate::talk::tests::{hears, thing};
 use crate::tests::{Screen, worked};
 
-const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
-const WITH: Modifiers = Modifiers { primary: true, ..PLAIN };
+pub const PLAIN: Modifiers = Modifiers { primary: false, secondary: false, alt: false, shift: false, alt_right: false };
+pub const WITH: Modifiers = Modifiers { primary: true, ..PLAIN };
 const BACK: Modifiers = Modifiers { shift: true, ..PLAIN };
 
 pub const EASTER: &str = "```ask\ntitle Before I begin\nWhich boxes? | any of *Small (€18), *Family (€32), Office (€58) | Nine of ten orders were for these two\nOrder until | a day, *2027-03-20 | The post needs four days before Easter\nHow many at most? | 20 to 130, *120 | You packed 104 last year\nHow do they get them? | Pick up, By post, *Both | Last year four of ten were picked up\nA picture for the top | a file | Without one I take last year's\n```\n";
 /// What Send gives when nothing was touched.
-const AGREES: &str = "Before I begin\nWhich boxes? | Small, Family | as you guessed\nOrder until | 2027-03-20 | as you guessed\nHow many at most? | 120 | as you guessed\nHow do they get them? | Both | as you guessed\nA picture for the top | | left open";
+pub const AGREES: &str = "Before I begin\nWhich boxes? | Small, Family | as you guessed\nOrder until | 2027-03-20 | as you guessed\nHow many at most? | 120 | as you guessed\nHow do they get them? | Both | as you guessed\nA picture for the top | | left open";
 
 /// And what "Not now" gives.
-const AWAY: &str = "Before I begin\nNot now. Go on with what you guessed, where you can.";
+pub const AWAY: &str = "Before I begin\nNot now. Go on with what you guessed, where you can.";
 
-const SEND: &str = "[data-does=send-card]";
-const NOT_NOW: &str = "[data-does=not-now]";
-const SKIP: &str = "[data-does=skip]";
-const NEXT: &str = "[data-does=next]";
+pub const SEND: &str = "[data-does=send-card]";
+pub const NOT_NOW: &str = "[data-does=not-now]";
+pub const SKIP: &str = "[data-does=skip]";
+pub const NEXT: &str = "[data-does=next]";
 
 /// The question that is open.
-fn open(s: &Screen) -> String {
+pub fn open(s: &Screen) -> String {
     s.each(".ask-body.is-open .ask-asks").join(" and ")
 }
 
 /// The others, each with what is filled in now.
-fn lines(s: &Screen) -> Vec<String> {
+pub fn lines(s: &Screen) -> Vec<String> {
     let all = s.all(".ask-line").into_iter();
     all.map(|it| ["b", ".ask-is"].map(|what| s.window.ui.text_content(s.part(it, what))).join(": ")).collect()
 }
 
-fn on(s: &Screen) -> Vec<String> {
+pub fn on(s: &Screen) -> Vec<String> {
     s.each(".ask-body.is-open .ask-one.on b")
 }
 
 /// All that the person said, as its agent reads it.
-fn told(s: &Screen) -> Vec<String> {
+pub fn told(s: &Screen) -> Vec<String> {
     let (desk, thing) = (&s.window.nova.desk, thing(s));
     let all = (0..desk.rows(thing)).filter_map(|i| desk.row(thing, i));
     all.filter_map(|it| if let Is::Said(it) = it.is { Some(it.text.to_owned()) } else { None }).collect()
 }
 
 /// This press says something: what.
-fn said(s: &mut Screen, press: &str) -> String {
+pub fn said(s: &mut Screen, press: &str) -> String {
     let had = told(s);
     s.press(press);
     s.until("it was said", |s| told(s).last() != had.last());
@@ -55,11 +55,11 @@ fn said(s: &mut Screen, press: &str) -> String {
 }
 
 /// What one reads in the bubble of that.
-fn bubble(s: &Screen) -> String {
+pub fn bubble(s: &Screen) -> String {
     s.each(".row-mine .bubble").pop().unwrap()
 }
 
-fn says_it(text: &str) -> Body {
+pub fn says_it(text: &str) -> Body {
     Body::Said(nova_model::Said {
         by: nova_model::Who::Me,
         text: text.into(),
@@ -72,7 +72,7 @@ fn says_it(text: &str) -> Body {
     })
 }
 
-fn wrote(text: &str) -> Body {
+pub fn wrote(text: &str) -> Body {
     Body::Words { text: text.into(), done: true }
 }
 
@@ -101,7 +101,7 @@ impl Comes {
     }
 }
 
-fn hit(s: &mut Screen, what: &str, n: usize) {
+pub fn hit(s: &mut Screen, what: &str, n: usize) {
     let node = s.all(what)[n];
     s.press_with(node, PointerButton::Primary);
     s.run(200.0);
@@ -400,7 +400,7 @@ fn ways<const N: usize>(s: &mut Screen, press: &str, all: [NodeId; N]) -> Vec<[f
 }
 
 /// Each goes to its new place in one movement, and is not there with one jump. Nobody sees one of four pixels.
-fn no_jump<const N: usize>(way: &[[f32; N]], about: &str) {
+pub fn no_jump<const N: usize>(way: &[[f32; N]], about: &str) {
     for n in 0..N {
         let all: Vec<_> = way.iter().map(|it| it[n]).collect();
         let far = all.iter().copied().fold(f32::MIN, f32::max) - all.iter().copied().fold(f32::MAX, f32::min);
@@ -672,6 +672,40 @@ fn a_card_whose_answer_is_taken_back_comes_into_sight_as_a_whole() {
         assert!(now[0] >= 0.0 && now[1] >= 0.0, "{above} before it, {under} after it: {now:?}");
         assert_eq!((open(&s), on(&s)), ("Which boxes?".into(), vec!["Small".into()]));
     }
+}
+
+/// Its engine can be quicker than the next picture, and then its row is drawn for the first time with a card that asks already.
+/// It comes into sight all the same, and is written in at once.
+#[test]
+fn a_card_that_asks_again_before_it_is_drawn_comes_into_sight_as_well() {
+    let mut s = Screen::with(|folder| std::fs::write(folder.join("cannot-steer"), "").unwrap());
+    let (card, more) = (EASTER.replace('\n', "\\n"), "More.\\n\\n".repeat(90));
+    s.say(&format!("say {more}{card}\nhold\nsay {more}The end.\nhold later"));
+    s.until("it asks and works", |s| !s.all(SEND).is_empty());
+    s.run(300.0);
+    hit(&mut s, ".ask-body.is-open .ask-one", 1);
+    s.press(SEND);
+    s.until("it waits over the box", |s| !s.all(".waits-line").is_empty());
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("it wrote on", |s| s.each(".answer").iter().any(|it| it.ends_with("The end.")));
+    s.run(600.0);
+    assert!(s.all(".ask-card").is_empty(), "it is far away");
+    let of = thing(&s);
+    let (item, text) = s.window.nova.desk.said_waiting(of).first().map(|it| (it.item, it.text.to_owned())).unwrap();
+    s.window.nova.act(|d| d.remove(of, item));
+    s.until("its engine knows it", |s| {
+        s.all(".waits-line").is_empty() && s.window.nova.desk.said_waiting(of).is_empty()
+    });
+    assert!(super::card::comes_back(&mut s.window.nova, of, item, (&text, &[]), true));
+    s.until("it asks again", |s| !s.all(SEND).is_empty());
+    s.run(800.0);
+    let ([_, y, _, high], [_, top, ..]) = (s.rect(s.one(".ask-card")), s.rect(s.one(".talk-scroll")));
+    let end = s.rect(s.one(".dock"))[1];
+    assert!(y >= top && y + high <= end, "{y} and {high} high, between {top} and {end}");
+    assert!(
+        s.window.ui.focused().is_some_and(|it| s.window.ui.closest(it, ".ask-card").is_some()),
+        "one goes on in it"
+    );
 }
 
 /// Its agent asks the very same again while the answer still waits. That is one question: neither card asks it again, and taken
@@ -1411,7 +1445,7 @@ fn escape_keeps_what_was_typed() {
     assert_eq!((open(&s), &*lines(&s)[0]), ("Order until".into(), "Which boxes?: Skipped"));
 }
 
-const TWO: &str = "```ask\ntitle Two things\nA greeting? | words\nHow many? | 1 to 20, *8\n```\n";
+pub const TWO: &str = "```ask\ntitle Two things\nA greeting? | words\nHow many? | 1 to 20, *8\n```\n";
 
 /// Skipped means that it is not sent. What was typed there was thrown away with it, and who opened that line again had to type
 /// it once more.
@@ -1773,6 +1807,101 @@ fn pictures_of_a_card_that_is_long() {
             s.window.nova.focus_box();
             s.types("And what about the big one?");
             s.shots(&format!("long-{look}-words"), &[(wide, high)], 400.0);
+        }
+    }
+}
+
+/// Twelve questions, so that numbers of one and of two digits stand under each other.
+const TWELVE: &str = "```ask\ntitle Before the summer trip\nWhere to? | The sea, *The mountains, A city\nHow many of us? | 2 to 12, *7\nBy train or by car? | *Train, Car\nHow many nights? | 2 to 14, *6\nOne house or rooms? | *One house, Rooms\nA dog comes along? | Yes, *No\nWho cooks? | *We take turns, We eat out | Last year this took the longest\nWhat may it cost for each? | 100 to 900 €, *450\nA day off between? | *Yes, No\nWho drives at night? | Nobody, *Two of us\nWhat has to be there? | any of *A garden, *A washing machine, A pool, A piano\nWhat do we call it? | words, *Seven in the mountains\n```\n";
+
+/// What was said to them: two were changed and one was left open.
+const TWELVE_SAID: &str = "Before the summer trip\nWhere to? | The sea | changed\nHow many of us? | 7 | as you guessed\nBy train or by car? | Train | as you guessed\nHow many nights? | 6 | as you guessed\nOne house or rooms? | One house | as you guessed\nA dog comes along? | No | as you guessed\nWho cooks? | We take turns | as you guessed\nWhat may it cost for each? | 450 € | as you guessed\nA day off between? | Yes | as you guessed\nWho drives at night? | | left open\nWhat has to be there? | A garden, A pool | changed\nWhat do we call it? | Seven in the mountains | as you guessed";
+
+/// A number of two digits had the line of its cell at both its sides. None has one around it now, so all of them stand alike:
+/// as high, in the middle of one column, and with the same air before the words.
+#[test]
+fn a_number_of_two_digits_stands_as_one_of_one_does() {
+    for (wide, high) in [(860.0, 940.0), (400.0, 940.0)] {
+        let mut s = answer("Good");
+        s.window.ui.set_viewport(wide, high, 1.0);
+        hears(&mut s, [says_it("Plan our trip."), wrote(TWELVE)]);
+        s.run(400.0);
+        let mut seen = vec![];
+        for line in s.all(".ask-line") {
+            let (sign, number, words) = (s.part(line, ".ask-sign"), s.part(line, ".ask-sign span"), s.part(line, "b"));
+            let nothing_else = s.window.ui.query_all_in(sign, "path").unwrap().is_empty();
+            let says = s.window.ui.text_content(number);
+            assert!(nothing_else, "{says} at {wide}: a line is around it");
+            let [sign, number, words] = [sign, number, words].map(|it| s.rect(it));
+            assert!(
+                number[0] >= sign[0] && number[0] + number[2] <= sign[0] + sign[2],
+                "{says} at {wide}: {number:?} in {sign:?}"
+            );
+            assert!(
+                (number[0] + number[2] / 2.0 - sign[0] - sign[2] / 2.0).abs() < 0.6,
+                "{says} at {wide} is in the middle"
+            );
+            assert!(words[0] - number[0] - number[2] >= 8.0, "{says} at {wide}: {number:?} beside {words:?}");
+            seen.push((says, number[3], sign[0], words[0]));
+        }
+        assert_eq!(
+            seen.iter().map(|it| it.0.as_str()).collect::<Vec<_>>(),
+            ["2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"]
+        );
+        assert!(seen.iter().all(|it| (it.1, it.2, it.3) == (seen[0].1, seen[0].2, seen[0].3)), "{wide}: {seen:?}");
+    }
+}
+
+/// Answered, the head alone says that it is. Its lines have a quiet tick, and what was left open has none and no number either.
+#[test]
+fn an_answered_card_has_one_blue_sign() {
+    let mut s = answer("Good");
+    hears(&mut s, [says_it("Plan our trip."), wrote(TWELVE), says_it(TWELVE_SAID), wrote("I look for houses.")]);
+    s.run(400.0);
+    assert_eq!(s.all(".is-over .ask-head .ask-mark .ico").len(), 1);
+    assert_eq!(s.all(".is-over .ask-line").len(), 12);
+    assert!(s.all(".is-over .ask-sign path[d^='M7.232']").is_empty(), "a full cell at each line");
+    let ticks: Vec<_> = s
+        .all(".is-over .ask-line")
+        .into_iter()
+        .map(|it| s.window.ui.query_all_in(it, ".ask-sign .ico").unwrap().len())
+        .collect();
+    assert_eq!(ticks, [1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1]);
+    assert!(
+        s.each(".is-over .ask-sign").iter().all(String::is_empty),
+        "no number is left: {:?}",
+        s.each(".is-over .ask-sign")
+    );
+    assert_eq!(lines(&s)[9], "Who drives at night?: Left open");
+}
+
+/// `NOVA_PICTURES=<folder>`: twelve questions, as they come, with the tenth open, the last one open, and answered.
+#[test]
+#[ignore = "pictures to look at"]
+fn pictures_of_a_card_with_twelve_questions() {
+    for look in ["black", "night", "dusk"] {
+        for (wide, high) in [(860.0, 940.0), (400.0, 940.0)] {
+            let mut s = answer("Good");
+            s.window.nova.act(|d| d.set("frame", look));
+            s.window.ui.set_viewport(wide, high, 2.0);
+            let takes = |s: &mut Screen, name: &str| {
+                s.over_nothing();
+                s.shots(&format!("twelve-{look}-{name}"), &[(wide, high)], 500.0);
+            };
+            hears(&mut s, [says_it("Plan our trip."), wrote(TWELVE)]);
+            takes(&mut s, "1");
+            for _ in 0..9 {
+                hit(&mut s, NEXT, 0);
+            }
+            takes(&mut s, "2-tenth");
+            hit(&mut s, SKIP, 0);
+            hit(&mut s, NEXT, 0);
+            takes(&mut s, "3-last");
+            hears(
+                &mut s,
+                [says_it("Plan our trip."), wrote(TWELVE), says_it(TWELVE_SAID), wrote("I look for houses.")],
+            );
+            takes(&mut s, "4-sent");
         }
     }
 }

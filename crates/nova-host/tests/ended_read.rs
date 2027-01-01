@@ -285,3 +285,208 @@ async fn a_stop_right_before_the_end_of_the_engine_holds() {
     w.wait(1_000).await;
     assert_eq!((times_told(folder.path(), GOES_ON), w.busy(thing)), (0, false));
 }
+
+/// Both have an answer: it goes on once, with both, and each yes is one for its own step.
+#[tokio::test]
+async fn it_goes_on_with_the_answers_to_all_of_its_questions_together() {
+    let folder = tempfile::tempdir().unwrap();
+    let all = ["send letters/one.txt", "send letters/two.txt"];
+    let (mut programs, _host, mut w, thing) = cut(folder.path(), &all, Some("and then the roof"), 0).await;
+    w.ok(Act::Answer { ask: w.asks(thing)[1].id, answer: Answer::Allow }).await;
+    w.wait(300).await;
+    assert!(programs.none() && w.things[&thing].mark == Mark::Asks, "one of them is still open");
+    w.ok(Act::Answer { ask: w.asks(thing)[0].id, answer: Answer::Deny }).await;
+    let mut p = programs.next().await;
+    let (key, text) = begins(&mut p).await;
+    let parts =
+        [GOES_ON, "send letters/two.txt\nMy answer: Yes, do it.", "send letters/one.txt\nMy answer: No, do not do it."];
+    assert_eq!(parts.map(|it| text.matches(it).count()), [1; 3], "{text}");
+    p.tell(may("7", all[1])).await;
+    p.tell(may("8", all[0])).await;
+    w.until("the one it was refused", |w| w.asks(thing).len() == 3).await;
+    w.wait(300).await;
+    assert_eq!(w.asks(thing).len(), 3, "a yes was given for the other one");
+    p.end(key, Why::Done).await;
+    let (_, text) = begins(&mut p).await;
+    assert!(text.contains("and then the roof"), "{text}");
+}
+
+/// After a night whoever waited for a helper is not set going by its end either. It hears that with what the person says next.
+#[tokio::test]
+async fn after_a_night_nobody_is_set_going_by_a_helper_that_was_cut_off() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut host = Engine::start(folder.path());
+    let mut w = Window::open(folder.path());
+    let thing = w.thread().await;
+    let start = serde_json::json!({"words": "say Counting\nwait", "name": "Helper"});
+    w.say(thing, &format!("tool start {start}\nsay Begun")).await;
+    w.until("the helper", |w| w.things.values().any(|it| it.from == Some(thing) && it.name == "Helper")).await;
+    let helper = w.things.values().find(|it| it.from == Some(thing)).unwrap().id;
+    w.look_at(helper).await;
+    w.until("its words", |w| w.words(helper) == ["Counting"]).await;
+    w.until("the session rests", |w| w.ends(thing).len() == 1 && w.words(thing).contains(&"Begun")).await;
+    host.kill();
+    let then = std::time::SystemTime::now() - Duration::from_secs(9 * 60 * 60);
+    let alive = std::fs::File::options().write(true).open(folder.path().join("alive")).unwrap();
+    alive.set_modified(then).unwrap();
+    host.start_again();
+    let mut w = Window::open(folder.path());
+    w.look_at(thing).await;
+    w.look_at(helper).await;
+    w.until("its end", |w| !w.ends(helper).is_empty()).await;
+    w.wait(1_500).await;
+    assert_eq!((w.ends(thing).len(), w.busy(thing), w.busy(helper)), (1, false, false));
+    w.say(thing, "say Morning").await;
+    w.until("it hears of its helper", |_| {
+        told(folder.path()).iter().any(|it| it.contains("was cut off in the middle"))
+    })
+    .await;
+}
+
+/// The person writes something else than an answer. That is the end of what stood there: no answer sets it going any more,
+/// and what waited behind the question is not sent.
+#[tokio::test]
+async fn new_words_at_its_question_end_what_was_cut_off() {
+    let folder = tempfile::tempdir().unwrap();
+    let all = ["send letters/one.txt"];
+    let (mut programs, _host, mut w, thing) = cut(folder.path(), &all, Some("and then the roof"), 0).await;
+    let ask = w.asks(thing)[0].id;
+    w.say(thing, "What is the time?").await;
+    let mut p = programs.next().await;
+    let (key, text) = begins(&mut p).await;
+    assert!(text.contains("What is the time?") && !text.contains("go on"), "{text}");
+    p.end(key, Why::Done).await;
+    w.until("it is done", |w| w.ends(thing) == [Why::CutOff, Why::Done] && !w.busy(thing)).await;
+    assert_eq!(w.asks(thing)[0].state, AskState::Over);
+    assert_eq!(w.no(Act::Answer { ask, answer: Answer::Allow }).await, NoCode::Late, "a late yes counts");
+    w.wait(300).await;
+    assert!(!w.busy(thing) && w.ends(thing).len() == 2, "what waited went all the same");
+}
+
+/// The person puts it away as it stands at its question, and brings it back another day.
+#[tokio::test]
+async fn a_session_that_is_put_away_at_its_question_does_not_go_on() {
+    let folder = tempfile::tempdir().unwrap();
+    let all = ["send letters/one.txt"];
+    let (mut programs, _host, mut w, thing) = cut(folder.path(), &all, Some("and then the roof"), 0).await;
+    w.ok(Act::Settle { id: thing, settled: true, at: None }).await;
+    w.until("nothing stands there", |w| w.asks(thing)[0].state == AskState::Over && !w.busy(thing)).await;
+    assert!(w.thing(thing).mark != Mark::Asks, "its row still asks");
+    w.ok(Act::Settle { id: thing, settled: false, at: None }).await;
+    w.say(thing, "What is the time?").await;
+    let mut p = programs.next().await;
+    let (_, text) = begins(&mut p).await;
+    assert!(!text.contains("go on") && !text.contains("the roof"), "{text}");
+}
+
+/// It waited for a command as the engine ended, and Nova was about to tell it. Then the person quit, or a night went by.
+async fn waited_and_not_begun(quit: bool) {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", Duration::ZERO);
+    let host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "check").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let call = Call { tool: Tool::Run, target: "cargo test".into(), behind: true, ..Call::default() };
+    p.tell(Event::Call { part: "job".into(), call }).await;
+    p.tell(Event::Left(1, vec!["cargo test".into()])).await;
+    p.end(key, Why::Done).await;
+    w.until("its end", |w| w.ends(thing).len() == 1).await;
+    drop((w, host));
+    a.slow.store(20_000, SeqCst);
+    let host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    w.look_at(thing).await;
+    w.until("it goes on", |w| w.things.contains_key(&thing) && w.busy(thing)).await;
+    if quit {
+        let other = Path::new(env!("CARGO_BIN_EXE_nova-host"));
+        let mut asks = Asks::of(folder.path(), other).await;
+        asks.say(other, true);
+        asks.until(Stays::Leaves).await;
+    }
+    drop((w, host));
+    if !quit {
+        let then = std::time::SystemTime::now() - Duration::from_secs(9 * 60 * 60);
+        let alive = std::fs::File::options().write(true).open(folder.path().join("alive")).unwrap();
+        alive.set_modified(then).unwrap();
+    }
+    let (a, mut programs) = Puppet::new("a", Duration::ZERO);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    w.look_at(thing).await;
+    w.wait(1_500).await;
+    assert!(programs.none(), "it goes on, quit: {quit}");
+}
+
+#[tokio::test]
+async fn one_that_waited_and_had_not_begun_does_not_go_on_after_a_quit() {
+    waited_and_not_begun(true).await;
+}
+
+#[tokio::test]
+async fn one_that_waited_and_had_not_begun_does_not_go_on_after_a_night() {
+    waited_and_not_begun(false).await;
+}
+
+/// It had set a timer before the turn that stood at a question. After a stop there nobody tells it to go on, for that neither.
+#[tokio::test]
+async fn after_a_stop_at_its_question_a_lost_timer_does_not_send_it_on() {
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", Duration::ZERO);
+    let host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    w.ok(Act::Rights(Rights::Asks)).await;
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "look at the build in five minutes").await;
+    let mut p = programs.next().await;
+    let key = p.begin().await;
+    let call = Call { tool: Tool::Other("ScheduleWakeup".into()), state: CallState::Done, ..Call::default() };
+    p.tell(Event::Call { part: "timer".into(), call }).await;
+    p.tell(Event::Left(0, vec![])).await;
+    p.end(key, Why::Done).await;
+    w.until("its end", |w| w.ends(thing).len() == 1).await;
+    w.say(thing, "send the letters").await;
+    p.begin().await;
+    p.tell(may("1", "send letters/one.txt")).await;
+    w.until("a question", |w| w.asks(thing).len() == 1).await;
+    drop((w, host));
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    w.look_at(thing).await;
+    w.until("its end", |w| w.things.contains_key(&thing) && w.ends(thing) == [Why::Done, Why::CutOff]).await;
+    w.ok(Act::Stop { thing }).await;
+    w.until("it is stopped", |w| !w.busy(thing)).await;
+    w.say(thing, "What is the time?").await;
+    let mut p = programs.next().await;
+    let (_, text) = begins(&mut p).await;
+    assert!(!text.contains("go on"), "it was stopped, and hears:\n{text}");
+}
+
+/// It stands at a question to the person, and what a helper of it found comes meanwhile. That is no answer: nobody tells it to
+/// go on with what was cut off, and the question does not come a second time.
+#[tokio::test]
+async fn what_comes_of_a_helper_is_no_answer_to_its_question() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut host = Engine::start(folder.path());
+    let mut w = Window::open(folder.path());
+    w.ok(Act::Rights(Rights::Asks)).await;
+    let thing = w.thread().await;
+    let start = serde_json::json!({"words": "say Counting\nwait", "name": "Helper"});
+    w.say(thing, &format!("tool start {start}\nask rm -rf /")).await;
+    w.until("the helper", |w| w.things.values().any(|it| it.from == Some(thing) && it.name == "Helper")).await;
+    let helper = w.things.values().find(|it| it.from == Some(thing)).unwrap().id;
+    w.look_at(helper).await;
+    w.until("its words", |w| w.words(helper) == ["Counting"]).await;
+    w.until("a question", |w| w.asks(thing).len() == 1).await;
+    host.kill_and_start();
+    let mut w = Window::open(folder.path());
+    w.look_at(thing).await;
+    w.look_at(helper).await;
+    w.until("the helper is done", |w| w.words(helper).contains(&"I went on")).await;
+    w.wait(4_000).await;
+    assert_eq!(w.asks(thing)[0].state, AskState::Open);
+    let heard: Vec<_> = told(folder.path()).into_iter().filter(|it| it.contains(GOES_ON)).collect();
+    assert!(heard.is_empty(), "its question is open, and it is told to go on: {heard:#?}");
+}

@@ -313,6 +313,8 @@ struct Part {
     query: u64,
     asks: Look,
     waits: bool,
+    /// Something moved there after that was asked: the answer can be from before it.
+    moved: bool,
     next: Ms,
     /// It was asked for what was sent, and its Nova is of a time before that.
     no_ways: bool,
@@ -403,7 +405,7 @@ impl Part {
 
     /// An answer that is on its way counts no more.
     fn asks_anew(&mut self) {
-        (self.query, self.waits) = (0, false);
+        (self.query, self.waits, self.moved) = (0, false, false);
     }
 }
 
@@ -437,6 +439,8 @@ pub struct Came {
     /// Of the letters that wait on two computers one stands for both, always the one that was known first. The others.
     first: HashMap<u64, Id>,
     twins: HashSet<Id>,
+    /// Meetings that stand in the list already from another computer. Each computer counts its own, so these are too many.
+    doubles: Vec<Talk>,
     /// Whether this computer is the one to say it. Else the number of the question that nobody has answered yet.
     tells: HashMap<(About, Ms), Result<bool, u64>>,
     /// Up to where what agents did on each computer was passed on to the others, and what of theirs was taken back.
@@ -540,6 +544,7 @@ impl Came {
         };
         let (mut order, mut places) = (vec![], HashMap::new());
         let mut had: HashMap<u64, usize> = HashMap::new();
+        let mut doubles = vec![];
         loop {
             let next = |n: usize| Some((stands(&self.parts[n].look, self.parts[n].talks.get(at[n])?), n));
             let Some((_, n)) = shown.iter().filter_map(|n| next(*n)).min() else { break };
@@ -554,6 +559,9 @@ impl Came {
                     let first: &mut (u32, u32) = &mut order[*line];
                     if away(first.0 as usize) && !away(n) {
                         *first = this;
+                    }
+                    if one.kind == Kind::Meeting {
+                        doubles.push(one.talk.clone());
                     }
                     *line
                 }
@@ -571,6 +579,7 @@ impl Came {
             }
         }
         (self.order, self.places) = (order, places);
+        self.doubles = doubles;
         self.seen.set(self.seen.get() + self.places.len() as u64);
         self.sums();
     }
@@ -646,6 +655,8 @@ impl Came {
         }
         if let Some(it) = &mut whole {
             it.sorted.sort_by_key(|it| -it.at);
+            // As if it were gone from the other one.
+            self.doubles.iter().for_each(|one| moves(it, one, Stand::Done));
         }
         (self.whole, self.sources) = (whole, sources);
         let sifts = self.sums_sifts();
@@ -686,6 +697,16 @@ impl Came {
             adds(&mut sum.unread, it.unread, shares);
         }
         let mut sum = sum?;
+        for it in &self.doubles {
+            let less = |all: &mut Vec<(String, u32)>, name: &str| {
+                all.iter_mut().filter(|one| one.0 == name).for_each(|one| one.1 = one.1.saturating_sub(1));
+            };
+            less(&mut sum.who, &it.who);
+            less(&mut sum.feeds, &here(&it.feed));
+            sum.unread = sum.unread.saturating_sub(u32::from(it.stand == Stand::New));
+            let since = sum.days.iter_mut().zip(&self.look.days).filter(|day| it.at >= *day.1);
+            since.for_each(|day| *day.0 = day.0.saturating_sub(1));
+        }
         let most = |a: &(String, u32), b: &(String, u32)| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0));
         sum.who.sort_by(most);
         sum.feeds.sort_by(most);
@@ -962,7 +983,7 @@ impl Desk {
     /// The list there is another one now. Who looks at it asks for it at once.
     pub(crate) fn came_stirs(&mut self, h: usize) {
         if let Some(part) = self.hosts[h].id.and_then(|on| self.came.part(on)) {
-            part.next = 0;
+            (part.moved, part.next) = (part.waits, 0);
         }
     }
 
@@ -1276,7 +1297,7 @@ impl Desk {
             }
             let query = self.ask(h, Asked::Came(Of::Look), Get::Inbox(AskBrain::Look(its)));
             let part = self.came.new_part(on);
-            (part.query, part.waits, part.asks) = (query, true, look.clone());
+            (part.query, part.waits, part.moved, part.asks) = (query, true, false, look.clone());
         }
     }
 
@@ -1450,8 +1471,8 @@ impl Desk {
         }
         let (Some(on), Some(other)) = (self.hosts[h].id, self.hosts[g].id) else { return false };
         // Each source once, and not letter by letter: this is asked each time somebody waits there. A talk with
-        // an agent, a meeting and a card are of one computer alone.
-        let shared = |it: &&Feed| !matches!(it.kind, Kind::Agent | Kind::Meeting) && it.key != nova_model::MAIL;
+        // an agent and a card are of one computer alone.
+        let shared = |it: &&Feed| it.kind != Kind::Agent && it.key != nova_model::MAIL;
         let feeds = self.said_by(on).flat_map(|it| &it.feeds).filter(shared).map(|it| &*it.key);
         let asks = self.hosts[h].asking.all.iter().filter(|it| it.same != 0).map(|it| &*it.feed);
         let mut seen = HashSet::new();
@@ -1614,7 +1635,10 @@ impl Desk {
                     let h = own.iter().find(|it| it.1 == *on).map(|it| it.0);
                     let has = has.entry((*on, source.to_owned()));
                     if *has.or_insert_with(|| h.is_some_and(|h| self.has_source(h, *on, source))) {
-                        same.push(Same { source: source.to_owned(), talk: one.talk.same.clone(), at: one.at });
+                        // A meeting is called by its words, so nothing was said there since. When its file was written each
+                        // computer says itself.
+                        let at = if one.kind == Kind::Meeting { Ms::MAX } else { one.at };
+                        same.push(Same { source: source.to_owned(), talk: one.talk.same.clone(), at });
                     }
                 }
             }
@@ -1936,7 +1960,8 @@ impl Desk {
             (Of::Look, got) => {
                 let next = self.now + if got.is_ok() { AGAIN } else { LATER };
                 let Some(part) = self.came.part(on).filter(|it| it.query == id) else { return };
-                (part.waits, part.next) = (false, next);
+                let moved = std::mem::take(&mut part.moved) && got.is_ok();
+                (part.waits, part.next) = (false, if moved { 0 } else { next });
                 if let Ok(GotBrain::Stream(it)) = got {
                     let supported = part.asks.way.is_none() || it.ways;
                     part.no_ways = !supported;

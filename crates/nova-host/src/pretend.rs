@@ -50,7 +50,7 @@
 //! begun, or plays the file `goes-on` beside the log.
 //!
 //! A file `plays.json` beside the log says what it does at a sentence of a person, `{"Are we open on Sundays?": "say Yes."}`,
-//! so that a picture shows what people say and not the script behind it.
+//! so that a picture shows what people say and not the script behind it. Said into its turn, it says what a `say` there has.
 //!
 //! Anything else is answered with a small show. The model `broken` cannot start, `lost` cannot open an old talk, and `slow`
 //! waits for a file `go` beside the log. A file `signed-out` or `absent` beside it makes it look that way; one signs in by
@@ -307,7 +307,7 @@ impl Agent for MadeUp {
             }
             let text = |key: &str| it[key].as_str().map(str::to_owned);
             let is = self.works.is();
-            // A name, or `{"name", "label", "efforts", "usual"}`.
+            // A name, or `{"name", "label", "efforts", "usual", "is"}`.
             let model = |it: &Value| {
                 let name = it.as_str().or(it["name"].as_str())?;
                 let efforts =
@@ -317,7 +317,7 @@ impl Agent for MadeUp {
                     label: it["label"].as_str().unwrap_or(name).into(),
                     efforts,
                     usual: it["usual"].as_str().map(Into::into),
-                    is: None,
+                    is: it["is"].as_str().map(Into::into),
                 })
             };
             let models = it["models"].as_array().map(|all| all.iter().filter_map(model).collect());
@@ -333,6 +333,8 @@ impl Agent for MadeUp {
                 version: text("version").filter(|_| !nova_agents::process::is_out(&self.program)),
                 signed_in: it["signed_in"].as_bool(),
                 says_who: it["says_who"] != false,
+                catalog_failed: it["catalog_failed"] == true,
+                works_without_sign_in: it["works_without_sign_in"] == true,
                 waits: it["waits"] == true,
                 // Never the real one.
                 sign_in: text("sign_in").unwrap_or_else(|| "echo Welcome".into()),
@@ -412,7 +414,7 @@ impl Agent for MadeUp {
             }
             // As one of the protocol tells it, before it ends.
             let (events, heard) = mpsc::channel(4);
-            let _ = events.send(Event::Who { signed_in: false, models: vec![] }).await;
+            let _ = events.send(Event::Who { signed_in: Some(false), models: vec![], selected: None }).await;
             if let Some(gone) = session.events.recv().await {
                 let _ = events.send(gone).await;
             }
@@ -433,6 +435,9 @@ impl Pretend {
         let log = Log(self.log.clone());
         Box::pin(async move {
             let model = start.pick.model.as_deref().unwrap_or("fine");
+            let (name, _) = nova_model::of_account(&start.pick.agent);
+            let listed = made_up(&log.0.with_file_name("agents.json")).into_iter().find(|it| it["name"] == name);
+            let label = listed.as_ref().and_then(|it| it["label"].as_str()).unwrap_or("Pretend");
             log.note(&format!(
                 "start {model} resume={:?} about={}{}",
                 start.resume,
@@ -466,8 +471,8 @@ impl Pretend {
             let talk = start.resume.clone().unwrap_or_else(|| "talk-1".into());
             let used = talk.split_once(' ').and_then(|(_, used)| used.parse().ok()).unwrap_or(LEAST);
             let first = match model {
-                _ if out => Event::Gone(Why::Failed("Pretend is not signed in.".into())),
-                "broken" => Event::Gone(Why::Failed("Pretend is not signed in. Sign in and send it again.".into())),
+                _ if out => Event::Gone(Why::Failed(format!("{label} is not signed in."))),
+                "broken" => Event::Gone(Why::Failed(format!("{label} is not signed in. Sign in and send it again."))),
                 _ if start.resume.is_some() && log.0.with_file_name("refuses").exists() => {
                     let why = fs::read_to_string(log.0.with_file_name("refuses")).unwrap_or_default();
                     Event::Gone(Why::Failed(why))
@@ -745,6 +750,9 @@ fn think(question: &str, gullible: bool) -> String {
     json!({"rules": fits, "speaks": speaks, "would": would}).to_string()
 }
 
+/// Where the weight of real programs stands, which no test can make heavy.
+static WEIGHS: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
 /// Everything here in the place of what is real. With `--quick` agents get less than a second for what may take them
 /// minutes.
 pub fn fill(all: &mut Options, quick: bool) {
@@ -777,6 +785,7 @@ pub fn fill(all: &mut Options, quick: bool) {
     // How much room there is on the disk of whoever runs it is no question of a test.
     all.limits.room = if folder.join("tight").exists() { u64::MAX } else { 0 };
     // Nor are the names of what really runs there. Each takes the same part of the processors all the time.
+    _ = WEIGHS.set(folder.join("weighs"));
     all.limits.programs = || {
         static BEGAN: LazyLock<Instant> = LazyLock::new(Instant::now);
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
@@ -796,7 +805,20 @@ pub fn fill(all: &mut Options, quick: bool) {
             time: BEGAN.elapsed().mul_f64(busy * cores),
             bytes: mega << 20,
         };
-        all.into_iter().map(one).collect()
+        // And of those that a test names in this file, a line each: its number, its megabytes, and the milliseconds it worked.
+        let real = WEIGHS.get().and_then(|it| std::fs::read_to_string(it).ok()).unwrap_or_default();
+        let real = real.lines().filter_map(|it| {
+            let mut it = it.split_whitespace().map(|it| it.parse::<u64>().unwrap_or(0));
+            Some(crate::takes::Program {
+                id: it.next()? as u32,
+                born: 1,
+                name: "server".into(),
+                bytes: it.next()? << 20,
+                time: Duration::from_millis(it.next().unwrap_or(0)),
+                ..Default::default()
+            })
+        });
+        all.into_iter().map(one).chain(real).collect()
     };
     if quick {
         all.limits = Limits {
@@ -820,6 +842,31 @@ pub fn fill(all: &mut Options, quick: bool) {
     // A picture for others has no real name in it.
     all.name = std::env::var("NOVA_COMPUTER").unwrap_or_else(|_| all.name.clone());
     wind(folder.join("clock"), rests);
+}
+
+/// The program that brings a new version, see `newest.rs`: it says what stands in `<folder>/newest`, a line each, as they come,
+/// until one says `end`. `<folder>/newest-asked` has a line for each start.
+pub const NEWEST: &str = "pretend-newest";
+
+pub fn newest(folder: &std::path::Path, begins: bool) {
+    use std::io::Write;
+    let asked = std::fs::OpenOptions::new().create(true).append(true).open(folder.join("newest-asked"));
+    _ = asked.and_then(|mut to| writeln!(to, "{begins}"));
+    let mut said = 0;
+    for _ in 0..6_000 {
+        let all = std::fs::read_to_string(folder.join("newest")).unwrap_or_default();
+        // Only whole lines.
+        let whole = all.rsplit_once('\n').map_or("", |it| it.0);
+        for line in whole.lines().skip(said) {
+            if line == "end" {
+                return;
+            }
+            // Nobody may read it any more, and that ends nothing.
+            _ = writeln!(std::io::stdout(), "{line}");
+            said += 1;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// Its clock goes ahead by as many milliseconds as this file says, from the start on. `once`: nobody writes it later.
@@ -955,6 +1002,8 @@ impl Server {
     fn start(tools: &Tools) -> std::io::Result<Self> {
         let mut command = Command::new(&tools.program);
         command.args(&tools.args).envs(tools.env.iter().cloned()).kill_on_drop(true);
+        #[cfg(unix)]
+        command.process_group(0);
         // Read by a thread of its own. On Windows Tokio reads such a pipe on one of its threads for blocking work, and while
         // one of those is at work a paused clock stands still: with a program that waits it would stand for ever.
         let (out, into) = std::io::pipe()?;
@@ -1253,6 +1302,12 @@ impl Talk {
                     };
                     self.parts += 1;
                     self.tell(Event::Call { part: format!("serve-{}", self.parts), call }).await?;
+                }
+                "skill" => {
+                    self.parts += 1;
+                    let (tool, state) = (Tool::Other("Skill".into()), CallState::Done);
+                    let call = Call { tool, state, skill: rest.into(), ..Call::default() };
+                    self.tell(Event::Call { part: format!("skill-{}", self.parts), call }).await?;
                 }
                 "read" | "search" => {
                     let (tool, result, out) = if step == "read" {
@@ -1881,7 +1936,8 @@ impl Talk {
             return self.tell(Event::LeftOut(key)).await;
         }
         self.tell(Event::Steered { key, taken: true }).await?;
-        self.words(&format!("And: {text}")).await
+        let says = self.log.plays(text).and_then(|it| it.strip_prefix("say ").map(str::to_owned));
+        self.words(&says.unwrap_or_else(|| format!("And: {text}"))).await
     }
 
     /// Lets time pass (forever for `None`), but hears what it is told.
@@ -2054,4 +2110,15 @@ impl Drop for Within {
     fn drop(&mut self) {
         self.end();
     }
+}
+
+/// As the program of a real agent leads one. Otherwise the mark of its session leads another engine on this computer up to
+/// whoever holds this one, and that is ended with the work of a session of the same id: a test, by the test beside it.
+#[cfg(all(test, unix))]
+#[tokio::test]
+async fn what_brings_the_tools_leads_a_group_of_its_own() {
+    let server = Server::start(&Tools { program: "/bin/cat".into(), args: vec![], env: vec![] }).unwrap();
+    let id = server._child.id().unwrap() as i32;
+    // SAFETY: it takes a number and gives one.
+    assert_eq!(unsafe { libc::getpgid(id) }, id);
 }

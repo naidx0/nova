@@ -150,7 +150,9 @@ fn wakes_in(s: &mut Screen, together: Ms, ago: impl Iterator<Item = Ms>, long: M
         // The moment before it wakes is the one in which they are wrong for longest.
         for (node, then) in &all {
             let (says, long) = (doc.text_content(*node), at - 1 - then);
-            assert!([long, long - together - 1_000].iter().any(|it| words::ago(*it) == says), "{says} after {long} ms");
+            // Right for some moment since then, and for none before.
+            let mut may = (0..=together + 1_000).step_by(1_000).map(|late| words::ago(long - late));
+            assert!(may.any(|it| it == says), "{says} after {long} ms");
         }
         if at > wall + long {
             break;
@@ -178,16 +180,16 @@ fn a_window_wakes_for_a_time_only_when_one_changes_and_once_for_those_beside_eac
     assert!(list <= 220, "{list}");
 }
 
-/// Each picture there takes 90 MB for a moment.
+/// Each picture there takes 90 MB for a moment. It was two a minute, and on a Mac each of them kept 46 MB for five seconds more.
 #[test]
-fn a_window_at_rest_wakes_twice_a_minute_for_all_its_times() {
+fn a_window_at_rest_wakes_once_a_minute_for_all_its_times() {
     let list = || (0..40).map(|n: Ms| n * MINUTE + n * 7_300 % MINUTE);
     let mut s = Screen::new();
     assert!(wakes_in(&mut s, TOGETHER, list(), 10 * MINUTE) > 30, "somebody was here a moment ago");
     let mut s = Screen::new();
     s.run(31_000.0);
     let times = wakes_in(&mut s, AT_REST, list(), 10 * MINUTE);
-    assert!(times <= 21, "{times} times in ten minutes");
+    assert!(times <= 11, "{times} times in ten minutes");
 }
 
 /// The engine says something, or the foot looks how busy the computer is: that wakes a window and draws nothing.

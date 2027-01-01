@@ -211,7 +211,9 @@ fn counted() {
         _ => own.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
     };
     let session = env::var("NOVA_SESSION").unwrap_or_else(|_| "-".into());
-    _ = all.write_all(format!("{} {what} {session}\n", std::process::id()).as_bytes());
+    let id = std::process::id();
+    let born = nova_agents::runs::born(id).unwrap_or_default();
+    _ = all.write_all(format!("{id} {what} {session} {born}\n").as_bytes());
 }
 
 /// Is this start to go wrong?

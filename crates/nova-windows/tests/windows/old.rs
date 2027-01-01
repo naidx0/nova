@@ -35,6 +35,23 @@ fn a_window_is_read_in_words_and_its_password_is_not() {
     assert!(!all.contains("swordfish") && all.ends_with("(hidden)"), "{all}");
 }
 
+/// A yes for one of them is none for the other, though both say the same of themselves.
+#[test]
+fn two_that_run_of_the_same_program_are_told_apart() {
+    if !hidden("old::two_that_run_of_the_same_program_are_told_apart") {
+        return;
+    }
+    let (w, one, two) = (World::new(), Specimen::new("old", &[]), Specimen::new("old", &[]));
+    let of = |it: &Specimen| {
+        let open = w.windows.open().into_iter().find(|o| o.id == it.id()).expect("it is listed");
+        (open.program, open.of.expect("Windows says when it began"))
+    };
+    let (first, second) = (of(&one), of(&two));
+    assert_eq!(first.0, second.0);
+    assert!(first.1 != second.1 && first.1.since > 0, "{first:?} {second:?}");
+    assert_eq!(of(&one), first, "and it stays the same one");
+}
+
 #[test]
 fn an_agent_fills_a_form_in_the_background() {
     if !hidden("old::an_agent_fills_a_form_in_the_background") {

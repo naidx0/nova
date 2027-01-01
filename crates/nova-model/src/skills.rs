@@ -40,6 +40,12 @@ pub struct SkillWays {
     pub goes: Vec<(SkillId, SkillGoes)>,
     /// The last one first.
     pub gone: Vec<SkillGone>,
+    /// What else there is to know of each. An older computer says nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub facts: Vec<(SkillId, crate::SkillFacts)>,
+    /// Since when their uses are counted there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counts: Option<Ms>,
 }
 
 /// Whether the person can take it away.

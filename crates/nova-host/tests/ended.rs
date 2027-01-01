@@ -68,8 +68,6 @@ async fn the_engine_itself() {
 struct Work {
     home: tempfile::TempDir,
     engine: Child,
-    /// When each program was first seen, so that its number is never taken for another's.
-    born: HashMap<u32, i64>,
 }
 
 fn engine(home: &Path) -> Child {
@@ -89,7 +87,7 @@ impl Work {
         }
         std::fs::write(home.path().join("programs"), "").unwrap();
         let engine = engine(home.path());
-        Self { home, engine, born: HashMap::new() }
+        Self { home, engine }
     }
 
     fn folder(&self) -> PathBuf {
@@ -101,15 +99,13 @@ impl Work {
         let all = std::fs::read_to_string(self.home.path().join("programs")).unwrap();
         let one = |line: &str| {
             let mut words = line.split(' ');
-            let [id, what, whose] = [(); 3].map(|()| words.next().unwrap_or_default().to_owned());
-            (id.parse().unwrap(), what, whose)
+            let [id, what, whose, born] = [(); 4].map(|()| words.next().unwrap_or_default().to_owned());
+            (id.parse::<u32>().unwrap(), what, whose, born.parse().unwrap())
         };
-        let mut all: Vec<(u32, String, String)> = all.lines().map(one).collect();
-        all.retain(|(id, ..)| {
-            let Some(now) = runs::born(*id) else { return false };
-            *self.born.entry(*id).or_insert(now) == now && !is_over(*id)
-        });
-        all
+        // Windows gives a number to the next one soon after.
+        let there = |id, born| runs::born(id) == Some(born) && !is_over(id);
+        let all = all.lines().map(one).filter(|it| there(it.0, it.3));
+        all.map(|(id, what, whose, _)| (id, what, whose)).collect()
     }
 
     /// Those of the talks alone.

@@ -8,7 +8,7 @@ use nova_desk::notice::About;
 use nova_desk::table::State;
 use nova_desk::went::Lies;
 use nova_desk::{HERE, Out, Show};
-use nova_model::brain::{AskBrain, DoFeed, DoTalk, Entry, GotBrain, How, Kind, Moved, Same, Stand, Stream, Talk};
+use nova_model::brain::{AskBrain, DoFeed, DoTalk, Entry, GotBrain, How, Kind, Met, Moved, Same, Stand, Stream, Talk};
 use nova_model::servers::{Reach, Server, Works};
 use nova_model::{
     AgentInfo, Along, Body, Down, FROM_INBOX, Get, Got, HostId, Kind as Of, Letter, Row, ServerId, Thing, ThingId, Up,
@@ -235,6 +235,34 @@ fn that_the_same_ones_wait_still_draws_nothing_and_an_open_list_asks_anew() {
         assert_eq!(news.contains(&Out::Show(Show::Control)), draws, "{says}");
         assert!(w.due(), "{says}");
     }
+}
+
+/// Somebody else cleared the letter while this window had asked for the list. The answer from before that came after the word
+/// of it, and the letter stood there until the clock asked again, seconds later.
+#[test]
+fn a_list_from_before_somebody_else_cleared_a_letter_is_asked_for_again_at_once() {
+    let mut w = World::new(1);
+    w.looks();
+    let here = w.app.road(0);
+    w.app.desk.look_at_came();
+    w.app.act(&mut w.all);
+    let look = |it: &Up| match it {
+        Up::Get { id, get: Get::Inbox(AskBrain::Look(_)) } => Some(*id),
+        _ => None,
+    };
+    let looks = w.app.ups.iter().rev().find_map(look).unwrap();
+    w.app.desk.hear(&here, Down::Waits(vec![]));
+    assert_eq!(w.app.desk.came_due(), None, "that question is still on its way");
+    let before = Stream { ways: true, open: 1, talks: vec![talk(1, "Of the Studio", 10)], ..Stream::default() };
+    w.app.desk.hear(&here, Down::Got { id: looks, got: Ok(Got::Inbox(GotBrain::Stream(before.clone()))) });
+    assert!(w.due(), "what it gave is from before that");
+    // The next answer is from after it, and then the clock is enough.
+    w.app.desk.look_at_came();
+    w.app.act(&mut w.all);
+    let looks = w.app.ups.iter().rev().find_map(look).unwrap();
+    let now = Stream { open: 0, talks: vec![], ..before };
+    w.app.desk.hear(&here, Down::Got { id: looks, got: Ok(Got::Inbox(GotBrain::Stream(now))) });
+    assert!(w.shows().is_empty() && !w.due());
 }
 
 /// Two windows, one at each computer. No clock goes on in between.
@@ -1401,4 +1429,108 @@ fn what_needs_no_answer_is_said_on_the_computer_that_was_away_too() {
     w.rest();
     w.looks();
     assert_eq!((w.shows().len(), yet(&w), w.all[1].came[0].stand), (1, 0, Stand::Done));
+}
+
+fn meeting(id: i64, title: &str, at: i64) -> Talk {
+    let who = ["Ada Byron", "Bo Ek", "Cleo Marsh"].map(String::from).to_vec();
+    let met = Met { who, long: Some(41 * 60_000), broke: false };
+    let (feed, line) = ("meetings".into(), "We meet at the gate at eight.".into());
+    Talk { feed, line, kind: Kind::Meeting, met: Some(Box::new(met)), stand: Stand::New, ..talk(id, title, at) }
+}
+
+impl World {
+    /// Both look into the same folder, that a cloud brings to each. One more meeting was only at the first.
+    fn both_have_a_meeting() -> Self {
+        let mut w = Self::with_agents();
+        for (n, it) in w.all.iter_mut().enumerate() {
+            it.feeds = vec!["meetings".into()];
+            it.came = vec![Talk { same: "said 4-77".into(), ..meeting(5 + n as i64, "The harvest", 20 + n as i64) }];
+            if n == 0 {
+                it.came.push(Talk { same: "said 9-12".into(), ..meeting(9, "The press", 15) });
+            }
+        }
+        w
+    }
+
+    /// How many meetings each number says there are.
+    fn counted(&self) -> (u32, u32) {
+        let came = self.app.desk.came();
+        (came.feed("meetings").map_or(0, |it| it.open), came.stream().map_or(0, |it| it.open))
+    }
+}
+
+/// Who, how long, and its first words after its name. When is the time of the line, as with every letter.
+#[test]
+fn the_line_of_a_meeting_says_who_met_and_how_long() {
+    let mut w = World::new(1);
+    let says = |w: &World| {
+        let one = w.app.desk.came().talks().next().unwrap();
+        let line = w.app.desk.line_of_talk((), one, "Meetings");
+        [line.who, line.title, line.about].map(|it| it.to_string())
+    };
+    let mut tells = |met: Option<Met>| {
+        w.all[0].feeds = vec!["meetings".into()];
+        w.all[0].came = vec![Talk { met: met.map(Box::new), ..meeting(3, "The harvest", 20) }];
+        w.looks();
+        says(&w)
+    };
+    let who = |all: &[&str]| all.iter().map(|it| (*it).to_owned()).collect::<Vec<_>>();
+    let three = who(&["Ada Byron", "Bo Ek", "Cleo Marsh"]);
+    let minute = 60_000;
+    let last = "We meet at the gate at eight.";
+    for (met, by, about) in [
+        (Met { who: three.clone(), long: Some(41 * minute), broke: false }, "Ada Byron and 2 more", "41 min. "),
+        (Met { who: who(&["Ada", "Bo"]), long: Some(65 * minute), broke: false }, "Ada and Bo", "1 h 5 min. "),
+        (Met { who: who(&["Ada"]), long: Some(2 * 60 * minute), broke: false }, "Ada", "2 h. "),
+        (Met { who: who(&["Ada"]), long: Some(40_000), broke: false }, "Ada", "40 s. "),
+        (Met { who: three, long: Some(30 * minute), broke: true }, "Ada Byron and 2 more", "Broke off after 30 min. "),
+        (Met { who: who(&["Ada"]), long: None, broke: true }, "Ada", "Broke off. "),
+        (Met { who: vec![], long: None, broke: false }, "Meetings", ""),
+    ] {
+        assert_eq!(tells(Some(met.clone())), [by, "The harvest", &format!("{about}{last}")], "{met:?}");
+    }
+    // An older engine says nothing of it.
+    assert_eq!(tells(None), ["Ada", "The harvest", last]);
+}
+
+#[test]
+fn the_same_meeting_on_both_computers_is_there_once_is_counted_once_and_goes_on_both() {
+    let mut w = World::both_have_a_meeting();
+    w.looks();
+    assert_eq!(w.shows(), ["The harvest", "The press"]);
+    assert_eq!(w.counted(), (2, 2));
+    let shown = w.app.desk.came().shown(w.id(1, 6));
+    w.app.desk.do_talks(vec![shown], DoTalk::Done, "Done");
+    w.rest();
+    assert_eq!((w.stands(0, 5), w.stands(1, 6), w.stands(0, 9)), (Stand::Done, Stand::Done, Stand::New));
+    assert_eq!((w.shows(), w.counted()), (vec!["The press"], (1, 1)));
+}
+
+/// An hour has more than eight turns, and the session it goes to knows what it is about.
+#[test]
+fn all_that_was_said_in_a_meeting_goes_with_it() {
+    let mut w = World::both_have_a_meeting();
+    w.looks();
+    let one = |n: i64| Entry { id: n, who: "Bo Ek".into(), text: format!("This is thing {n}."), ..Entry::default() };
+    w.all[0].came_said = (1..=300).map(one).collect();
+    let thing = w.box_of_a_new_tab();
+    w.adds(thing, &[About::Talk(w.id(0, 9))]);
+    w.rest();
+    assert_eq!(w.app.desk.lies(&in_box(&w, thing)[0]), Lies::Here, "nothing of it is missing");
+    w.app.desk.typed(thing, "What do I owe?");
+    w.app.desk.send(thing, None);
+    w.rest();
+    let tells = w.along(&w.sessions()[0]).remove(0).tells;
+    assert!(tells.contains("thing 1.") && tells.contains("thing 150.") && tells.contains("thing 300."), "{tells}");
+    assert!(tells.contains("> From Ada Byron, Bo Ek and Cleo Marsh, in "), "{tells}");
+    assert!(tells.contains("> 41 min, until "), "how long, and when: {tells}");
+    assert!(tells.split_once(FROM_INBOX).unwrap().1.trim().lines().all(|it| it.starts_with('>')));
+
+    // Of one without end its beginning and its end go, and it says that something is missing.
+    let long = |n: i64| Entry { text: format!("Thing {n}. {}", "word ".repeat(200)), ..one(n) };
+    w.all[0].came_said = (1..=300).map(long).collect();
+    let thing = w.box_of_a_new_tab();
+    w.adds(thing, &[About::Talk(w.id(0, 9))]);
+    w.rest();
+    assert_eq!(w.app.desk.lies(&in_box(&w, thing)[0]), Lies::Cut);
 }
