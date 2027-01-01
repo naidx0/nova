@@ -5,7 +5,7 @@
 //! the call that still holds gets it, or it is the thread's next message.
 
 use crate::{
-    Core, Host, acts, batches, can, copies, decisions, door, errands, foreign, goals, health,
+    Core, Host, acts, batches, bring, can, copies, decisions, door, errands, foreign, goals, health,
     history::History,
     library, memory, opened, own, picks, plans, rooms, routines,
     show::show,
@@ -884,6 +884,7 @@ impl Host {
             | Want::Settings { .. }
             | Want::Query { .. }
             | Want::Change { .. }
+            | Want::Bring { .. }
                 if room =>
             {
                 refuse(
@@ -900,6 +901,7 @@ impl Host {
             | Want::Forget { .. }
             | Want::Settings { .. }
             | Want::Change { .. }
+            | Want::Bring { .. }
                 if alone =>
             {
                 refuse(NoCode::Forbidden, NOBODY)
@@ -913,6 +915,7 @@ impl Host {
             | Want::Routine { .. }
             | Want::Settings { to: Some(_), .. }
             | Want::Change { .. }
+            | Want::Bring { .. }
                 if reads =>
             {
                 refuse(NoCode::Forbidden, ONLY_READS)
@@ -921,6 +924,9 @@ impl Host {
                 refuse(NoCode::Forbidden, "Only Nova, the main agent, sees what all of it is connected to.")
             }
             Want::Inbox { words, from, source, days, id } => {
+                if id.is_none() {
+                    self.fetches(thing).await;
+                }
                 let host = self.clone();
                 let asked = tokio::task::spawn_blocking(move || match id {
                     Some(id) => host.came_whole(thing, id),
@@ -1008,6 +1014,7 @@ impl Host {
             }
             Want::Plan { .. } => self.plan(thing, it.id, it.want).await.map(only),
             Want::Goal { .. } => self.goal(thing, ItemId(it.id), it.want).await.map(only),
+            Want::Bring { find } => self.asks_for_old(thing, it.id, &find).await.map(only),
             Want::Open { what, asked, wake: true, .. } => {
                 if !what.trim().starts_with('$') {
                     return Err(no(NoCode::Invalid, "Use wake with a command after a dollar sign."));
@@ -3627,6 +3634,7 @@ fn tried(want: &Want) -> (What, String) {
         Want::Show { title, .. } | Want::Part { title, .. } => (What::Showed, title),
         Want::TellPerson { words } => return (What::Told, nova_model::said_line(words)),
         Want::Ask { question, .. } => (What::AskedYou, question),
+        Want::Bring { .. } => return (What::AskedYou, "for old sessions".into()),
         // It may be a password.
         Want::Remember { .. } => return (What::Remembered, String::new()),
         Want::Forget { what } => (What::Forgot, what),
@@ -4172,7 +4180,9 @@ pub fn waiting(w: &Write, thing: ThingId) -> Result<Option<(Mark, String)>> {
     }
     // Who works for Nova stands in its list. Nova itself is free for the next thing, and a stop is not for them.
     let free = w.thing(thing)?.as_ref().is_some_and(errands::is_nova);
-    let upon: Vec<ThingId> = w.waits_of(thing)?.into_iter().filter(|_| !free).filter_map(|wait| wait.upon).collect();
+    let sleeps = w.kept::<bool>(SLEEPS, thing.0)?.is_some();
+    let on_its_way = |it: &Wait| !free && !(sleeps && it.answer.is_some());
+    let upon: Vec<ThingId> = w.waits_of(thing)?.into_iter().filter(on_its_way).filter_map(|wait| wait.upon).collect();
     let line = match &upon[..] {
         [] => return Ok(goals::waiting(w, thing)?.or(plans::waiting(w, thing)?)),
         [one] => format!("Waits for {}", w.thing(*one)?.map(|t| t.name).unwrap_or_default()),
@@ -4229,10 +4239,20 @@ fn release(w: &mut Write, wait: Wait) -> Result<Option<(ThingId, Order)>> {
     match (&wait.answer, wait.upon) {
         (Some(answer), None) => {
             w.end_wait(wait.id)?;
-            deliver_by(w, wait.thing, answer.clone(), Who::Me)
+            delivers(w, wait.thing, wait.id, answer.clone(), Who::Me)
         }
         _ => w.put_wait(&Wait { held: false, ..wait }).map(|()| None),
     }
+}
+
+/// An answer that comes as a message. Names of what other programs began are no words of the person.
+fn delivers(w: &mut Write, thing: ThingId, ask: ItemId, text: String, by: Who) -> Result<Option<(ThingId, Order)>> {
+    if bring::asked(w, ask)? {
+        let item = ItemId::new();
+        foreign::wrote(w, thing, item)?;
+        return delivers_as(w, thing, item, text, by);
+    }
+    deliver_by(w, thing, text, by)
 }
 
 /// The person answered one of our own questions.
@@ -4247,7 +4267,23 @@ pub fn answered(
     if by == Who::Me {
         person(w, thing)?;
     }
+    if ask.wants == Wants::Sessions {
+        let said = bring::said(w, thing, id)?;
+        return match w.wait(id)? {
+            Some(wait) if wait.held => w.put_wait(&Wait { answer: Some(said), ..wait }).map(|()| None),
+            _ => {
+                w.end_wait(id)?;
+                delivers(w, thing, id, said, by)
+            }
+        };
+    }
+    let mut asked = ask.text.clone();
     let words = match (answer, &ask.kind) {
+        (_, AskKind::Permission { tool, target, .. }) => {
+            let says = crate::again::answered(w, thing, ask.wants, (tool, target), answer)?;
+            asked = crate::again::asked(&asked, target);
+            says.into()
+        }
         (Answer::Words(words), _) => words.trim().to_owned(),
         (Answer::Picked(picked), AskKind::Choice { options, .. }) => {
             let label = |at: &u32| options.get(*at as usize).map(|o| o.label.clone());
@@ -4270,7 +4306,11 @@ pub fn answered(
             if then.is_some() {
                 return Ok(then);
             }
-            deliver_by(w, thing, format!("You asked: {}\nMy answer: {words}", ask.text), by)
+            let text = format!("You asked: {asked}\nMy answer: {words}");
+            let Some(text) = crate::again::all_answered(w, thing, id, text)? else { return Ok(None) };
+            let then = deliver_by(w, thing, text, by)?;
+            crate::again::goes_behind(w, thing)?;
+            Ok(then)
         }
     }
 }
@@ -4309,7 +4349,10 @@ pub fn cancelled(
 }
 
 fn deliver_by(w: &mut Write, thing: ThingId, text: String, by: Who) -> Result<Option<(ThingId, Order)>> {
-    let item = ItemId::new();
+    delivers_as(w, thing, ItemId::new(), text, by)
+}
+
+fn delivers_as(w: &mut Write, thing: ThingId, item: ItemId, text: String, by: Who) -> Result<Option<(ThingId, Order)>> {
     let then = if by == Who::Me {
         acts::generated(w, thing, item, &text, How::Now, |_| true)?
     } else {
@@ -4327,6 +4370,26 @@ pub fn helper_order(w: &mut Write, item: &Item) -> Result<()> {
         w.keep(HELPER_ORDER, item.thing.0, Some(&item.id))?;
     }
     Ok(())
+}
+
+/// This turn was one for the order of the session that started it and waits for it: `goes_again` sees to that.
+pub fn is_order(w: &Write, it: &Thing, run: nova_model::RunId) -> Result<bool> {
+    let Some(parent) = it.from else { return Ok(false) };
+    let mut items = vec![];
+    for wait in w.waits_upon(it.id)?.into_iter().filter(|wait| wait.thing == parent && wait.answer.is_none()) {
+        items.push(continued(w, wait.id)?);
+    }
+    if items.is_empty() {
+        return Ok(false);
+    }
+    items.extend(w.kept::<ItemId>(HELPER_ORDER, it.id.0)?);
+    for id in items {
+        let Some(Item { n, run: Some(first), .. }) = w.item(id)? else { continue };
+        if first == run || History::of(it.id).last_run(w, n, first)? == Some(run) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The caller keeps its own id while the answer comes from the continuation.
@@ -4688,6 +4751,48 @@ pub(super) fn stop_recovery(w: &mut Write, thing: ThingId) -> Result<()> {
     Ok(())
 }
 
+/// By thread: the engine ended long ago, or the session was put away before that. What came of its helpers is no reason to begin
+/// by itself, and is brought after the next turn there, or of a helper of it.
+const SLEEPS: &str = "sleeps";
+
+/// Before anybody hears that a helper was cut off.
+pub fn sleep_after(w: &mut Write, long_ago: bool) -> Result<()> {
+    for wait in w.all_waits()? {
+        let Some(upon) = wait.upon else { continue };
+        if long_ago {
+            stop_recovery(w, upon)?;
+        }
+        if w.thing(wait.thing)?.is_some() && (long_ago || is_away(w, wait.thing)?) {
+            w.keep(SLEEPS, wait.thing.0, Some(&true))?;
+        }
+    }
+    Ok(())
+}
+
+/// Somebody works there again, so whoever it helps hears of it too.
+pub fn wakes(w: &mut Write, thing: ThingId) -> Result<()> {
+    let mut next = Some(thing);
+    for _ in 0..64 {
+        let Some(id) = next else { break };
+        w.keep::<bool>(SLEEPS, id.0, None)?;
+        next = w.thing(id)?.and_then(|it| it.from);
+    }
+    Ok(())
+}
+
+/// It was put away, or whoever it helps.
+fn is_away(w: &Write, thing: ThingId) -> Result<bool> {
+    let mut next = w.thing(thing)?;
+    for _ in 0..64 {
+        let Some(it) = next else { return Ok(false) };
+        if it.settled {
+            return Ok(true);
+        }
+        next = it.from.map_or(Ok(None), |up| w.thing(up))?;
+    }
+    Ok(false)
+}
+
 /// A helper whose program or line broke goes on once by itself. What it may have heard is never said to it again: only an
 /// order that reached nobody goes once more, as the same message, and one that it took is not repeated.
 fn goes_again(w: &mut Write, thing: ThingId, waits: &[Wait]) -> Result<bool> {
@@ -4695,7 +4800,8 @@ fn goes_again(w: &mut Write, thing: ThingId, waits: &[Wait]) -> Result<bool> {
     let Some(Item { id: end, run: Some(ended), rev, body: Body::Ended(outcome), .. }) = latest_end(w, thing)? else {
         return Ok(false);
     };
-    if !broke(&outcome.why) || w.kept::<bool>(AGAIN, end.0)?.is_some() {
+    let rests = is_away(w, parent)? || w.kept::<bool>(SLEEPS, parent.0)?.is_some();
+    if rests || !broke(&outcome.why) || w.kept::<bool>(AGAIN, end.0)?.is_some() {
         return Ok(false);
     }
     let mut calls = vec![];
@@ -4815,6 +4921,13 @@ fn awaits(w: &Write, thing: ThingId) -> Result<bool> {
 fn come(w: &mut Write, thing: ThingId) -> Result<Vec<crate::turn::Attempt>> {
     // It is on another computer, which asks for what came.
     if w.thing(thing)?.is_none() {
+        return Ok(vec![]);
+    }
+    if w.kept::<bool>(SLEEPS, thing.0)?.is_some() {
+        let waits = w.unfinished(thing)?.iter().any(crate::waiting::is_waiting);
+        if !waits && w.turn(thing)?.is_none() && waiting(w, thing)?.is_none() {
+            acts::rests(w, thing)?;
+        }
         return Ok(vec![]);
     }
     let mut all = upon_others(w, thing)?;
@@ -5400,8 +5513,15 @@ fn only_reads(w: &Write, thing: ThingId) -> Result<&'static str> {
     })
 }
 
-fn said_to(host: &Host, w: &mut Write, thing: ThingId, item: ItemId, said: &Said, agent: &str) -> Result<String> {
-    if said.takes_over(thing) {
+pub(super) fn said_to(
+    host: &Host,
+    w: &mut Write,
+    thing: ThingId,
+    item: ItemId,
+    said: &Said,
+    agent: &str,
+) -> Result<String> {
+    if said.takes_over(thing) || crate::again::last(w, thing)? == Some(item) {
         return Ok(said.text.clone());
     }
     if let Who::Caller(by) = &said.by {

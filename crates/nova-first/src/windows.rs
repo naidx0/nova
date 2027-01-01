@@ -9,7 +9,9 @@ use windows_sys::Wdk::Graphics::Direct3D::{
     D3DKMT_SCHEDULINGPRIORITYCLASS_HIGH, D3DKMTSetProcessSchedulingPriorityClass,
 };
 use windows_sys::Wdk::System::Threading::{PROCESSINFOCLASS, ProcessIoPriority};
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND, INVALID_HANDLE_VALUE, NTSTATUS, RECT};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, LRESULT, NTSTATUS, RECT, WPARAM,
+};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::{
     CombineRgn, CreateRectRgnIndirect, DeleteObject, GetWindowRgnBox, NULLREGION, RGN_DIFF, RGN_ERROR,
@@ -40,9 +42,10 @@ use windows_sys::Win32::System::Threading::{
 
 use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, GW_HWNDPREV, GWL_EXSTYLE, GetSystemMetrics, GetWindow,
-    GetWindowLongW, IsIconic, IsWindowVisible, KillTimer, SM_REMOTESESSION, SetTimer, WINEVENT_OUTOFCONTEXT,
-    WS_EX_LAYERED, WS_EX_TRANSPARENT,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
+    GW_HWNDPREV, GWL_EXSTYLE, GetMessageW, GetSystemMetrics, GetWindow, GetWindowLongW, IsIconic, IsWindowVisible,
+    KillTimer, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND, RegisterClassW, SM_REMOTESESSION, SetTimer,
+    WINEVENT_OUTOFCONTEXT, WM_ENDSESSION, WM_POWERBROADCAST, WNDCLASSW, WS_EX_LAYERED, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 #[link(name = "ntdll")]
@@ -252,6 +255,39 @@ pub fn on_power() -> bool {
         let mut now: SYSTEM_POWER_STATUS = std::mem::zeroed();
         GetSystemPowerStatus(&mut now) == 0 || now.ACLineStatus != 0
     }
+}
+
+/// Windows tells windows only, so this is one that nobody sees. One for words alone would hear neither.
+pub fn turns() {
+    let hears = || {
+        let name: Vec<u16> = "NovaTurns\0".encode_utf16().collect();
+        // SAFETY: zeros are a valid class and a valid message, the name lives as long as the loop, and all is of this thread.
+        unsafe {
+            let class = WNDCLASSW { lpfnWndProc: Some(turned), lpszClassName: name.as_ptr(), ..std::mem::zeroed() };
+            RegisterClassW(&class);
+            let (none, no) = (std::ptr::null_mut(), std::ptr::null());
+            if CreateWindowExW(0, name.as_ptr(), no, WS_POPUP, 0, 0, 0, 0, none, none, none, no.cast()).is_null() {
+                return;
+            }
+            let mut said: MSG = std::mem::zeroed();
+            while GetMessageW(&mut said, none, 0, 0) > 0 {
+                DispatchMessageW(&said);
+            }
+        }
+    };
+    let _ = std::thread::Builder::new().name("turns".into()).spawn(hears);
+}
+
+unsafe extern "system" fn turned(window: HWND, what: u32, how: WPARAM, more: LPARAM) -> LRESULT {
+    match (what, how as u32) {
+        (WM_POWERBROADCAST, PBT_APMSUSPEND) => crate::turned(crate::Turn::Goes),
+        (WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC) => crate::turned(crate::Turn::Back),
+        // Zero: somebody kept the computer from ending.
+        (WM_ENDSESSION, 1..) => crate::turned(crate::Turn::Goes),
+        _ => {}
+    }
+    // SAFETY: what the system called this with.
+    unsafe { DefWindowProcW(window, what, how, more) }
 }
 
 pub struct Awake(HANDLE);

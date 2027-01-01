@@ -9,6 +9,7 @@ mod feel;
 mod met;
 pub mod pulled;
 mod put;
+mod writes;
 
 /// Something came in from outside.
 fn is_there(d: &Desk) -> bool {
@@ -2399,7 +2400,7 @@ fn the_person_chooses_who_reads_and_says_yes_before_the_first_letter_goes() {
     s.press("#way-everything");
     s.until("the letters", |s| !s.all(".mail-one").is_empty());
     assert!(!s.text().contains("Sorted by"), "it is set once, so it is among the settings");
-    s.general();
+    s.sheet("notifications");
     s.until("the one place for it", |s| s.says("#came-reader") == "Rules");
     let read = |s: &Screen| s.log().contains("read with");
     let reader = |s: &mut Screen| {
@@ -2429,6 +2430,9 @@ fn the_person_chooses_who_reads_and_says_yes_before_the_first_letter_goes() {
     // Also before one has looked into the Inbox.
     let mut s = s.again();
     s.general();
+    s.press("#list-notifications");
+    s.until("somebody can sort", |s| !s.all("#settings-more").is_empty());
+    s.press("#settings-more");
     s.until("it is known", |s| s.all("#came-reader").len() == 1 && s.says("#came-reader") == name);
     reader(&mut s);
     s.choose("No model, only rules");
@@ -4027,7 +4031,7 @@ fn pictures_of_what_an_agent_opened() {
         s.run(600.0);
         assert_eq!(s.all(".told-now").len(), 3, "{}", s.text());
         s.shots(&format!("open-rows-{look}"), &sizes, 600.0);
-        crate::control::open(&mut s.window.nova, crate::control::List::General);
+        crate::control::open(&mut s.window.nova, crate::control::List::Browser);
         s.run(400.0);
         let says = "Agents open things";
         let line = s.all(".settings-line").into_iter().find(|it| s.window.ui.text_content(*it).contains(says)).unwrap();

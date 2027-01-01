@@ -4,7 +4,7 @@ use crate::{
     Agent, Event, Help, Later, Session, Start,
     limits::{Key, thousandths, who},
     logs::{self, Are, Logs},
-    process::{Home, LOOK, Process, Program, find, home_of, place_of, signing},
+    process::{Home, LOOK, Process, Program, find, home_of, managed_in, place_of, signing},
     reads::{self, Read},
     straight::{self, Reads},
     talk::{self, Desk, Form, Speak, begun, key, text},
@@ -12,8 +12,8 @@ use crate::{
 };
 use nova_model::health::{Amount, Span, Used, Who};
 use nova_model::{
-    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Fill, ModelInfo, Parts, Pick, Rights, Slash, Spent,
-    Step, StepState, Tool, Wants, Why,
+    AgentInfo, Answer, AskKind, Call, CallState, Can, Changes, Fill, ModelInfo, Parts, Pick, Proven, Rights, Slash,
+    Spent, Step, StepState, Tool, Wants, Why, model_name,
 };
 use serde_json::{Value, json};
 use std::{
@@ -26,22 +26,28 @@ use std::{
 use tokio::time::timeout;
 use uuid::Uuid;
 
-const LABEL: &str = "Claude Code";
+pub(super) const LABEL: &str = "Claude Code";
 
 pub struct Claude {
     pub program: PathBuf,
     /// Not the first sign-in: its folder.
     home: Option<Home>,
-    /// When one of its talks last asked what is used of the plan. All of them spend the same one, and each question goes to
-    /// its maker: so one of them asks, and not more often than `OFTEN`.
-    plan_asked: PlanAsked,
+    /// All of its talks spend the same plan, and each question goes to its maker: so one of them asks, and not more often than
+    /// `OFTEN`.
+    plan_asked: Arc<Mutex<PlanAsked>>,
 }
 
-type PlanAsked = Arc<Mutex<Option<Instant>>>;
+#[derive(Default)]
+struct PlanAsked {
+    /// When one of them last asked what is used of it.
+    at: Option<Instant>,
+    /// One that is `quiet` ended a turn since, and cannot say what that used.
+    untold: bool,
+}
 
 impl Claude {
     pub fn new(program: impl Into<PathBuf>) -> Self {
-        Self { program: program.into(), home: None, plan_asked: PlanAsked::default() }
+        Self { program: program.into(), home: None, plan_asked: Arc::default() }
     }
 }
 
@@ -187,11 +193,25 @@ impl Agent for Claude {
         Box::pin(async {
             let program = self.asked()?;
             let all = [json!({"subtype": "initialize"}), usage()];
-            let it = timeout(LOOK, asks(&program, &env::temp_dir(), &all)).await.ok()??;
-            let (spans, plan) = plan(&it).unwrap_or_default();
+            let mut all = timeout(LOOK, asks(&program, &env::temp_dir(), not_quiet(), &all)).await.ok()??;
+            let (mut it, about) = (all.pop()?, all.pop()?);
+            // It asked nobody all the same, and these are the numbers it heard once.
+            if tokio::task::spawn_blocking(|| says_quiet(&managed())).await.unwrap_or_default() {
+                it["rate_limits"].take();
+            }
+            let (spans, plan) = plan(&it, called(&about)).unwrap_or_default();
             let amounts: Vec<_> = extra(&it["rate_limits"]).into_iter().collect();
-            (!spans.is_empty() || !amounts.is_empty()).then(|| Used { spans, plan, amounts, ..Used::default() })
+            if spans.is_empty() && amounts.is_empty() {
+                // It has a plan, and its maker did not answer.
+                let no = format!("{LABEL} did not say how much is used.");
+                return (it["rate_limits_available"] == true).then(|| Used { no, ..Used::default() });
+            }
+            Some(Used { spans, plan, amounts, ..Used::default() })
         })
+    }
+
+    fn plan_after(&self) -> bool {
+        std::mem::take(&mut self.plan_asked.lock().unwrap_or_else(PoisonError::into_inner).untold)
     }
 
     fn who(&self, key: Key) -> Later<'_, Option<Who>> {
@@ -293,7 +313,7 @@ impl Agent for Claude {
                 add("--mcp-config", json!({"mcpServers": {"nova": nova}}).to_string());
             }
             if let Some(resume) = &start.resume {
-                add("--resume", resume.clone());
+                add("--resume", words::original(resume).unwrap_or(resume).into());
             }
             let (guarded, first) =
                 (start.guarded, self.home.as_ref().is_none_or(|it| it.folder.join("skills").exists()));
@@ -309,20 +329,24 @@ impl Agent for Claude {
             } else {
                 None
             };
+            let original: Option<String> = start.resume.as_deref().and_then(words::original).map(Into::into);
+            args.extend(original.is_some().then(|| "--fork-session".into()));
+            let (home, folder) = (home_of(self.home.as_ref(), HOME, ".claude"), start.folder.clone());
+            let theirs = tokio::task::spawn_blocking(move || settings(home, &folder)).await.unwrap_or_default();
             let speak = Speaks {
                 _plugin: plugin,
                 model: start.pick.model.clone(),
                 effort: start.pick.effort.clone(),
+                original,
                 resume: start.resume.clone(),
                 offers: start.offers,
                 rights: start.rights,
                 free: mode == FREE,
                 guarded: start.guarded,
+                quiet: is_quiet(&theirs),
                 plan_asked: self.plan_asked.clone(),
                 ..Speaks::default()
             };
-            let (home, folder) = (home_of(self.home.as_ref(), HOME, ".claude"), start.folder.clone());
-            let theirs = tokio::task::spawn_blocking(move || settings(home, &folder)).await.unwrap_or_default();
             let set = |name: &str| {
                 let around = env::var(name).ok();
                 around.or_else(|| theirs.iter().find_map(|it| Some(it[name].as_str()?.to_owned())))
@@ -335,34 +359,43 @@ impl Agent for Claude {
 
 /// Its answer to the first message, without a turn. The person's hooks and servers have no part in it.
 async fn about(program: &Program, folder: &Path) -> Option<Value> {
-    asks(program, folder, &[json!({"subtype": "initialize"})]).await
+    asks(program, folder, json!({}), &[json!({"subtype": "initialize"})]).await?.pop()
 }
 
-/// Asks one after the other, and gives the last answer.
-async fn asks(program: &Program, folder: &Path, all: &[Value]) -> Option<Value> {
-    let args = args(&["--strict-mcp-config", "--settings", r#"{"disableAllHooks":true}"#]);
+/// Asks one after the other, with `env` around it, and gives every answer.
+async fn asks(program: &Program, folder: &Path, env: Value, all: &[Value]) -> Option<Vec<Value>> {
+    let settings = json!({"disableAllHooks": true, "env": env}).to_string();
+    let args = args(&["--strict-mcp-config", "--settings", &settings]);
     let mut process = Process::asks(program, &args, folder).ok()?;
-    let mut last = Value::Null;
+    let mut said = vec![];
     for request in all {
         process.write(&control(OPEN, request.clone()));
-        last = loop {
+        said.push(loop {
             let mut line = process.lines.recv().await?;
             if line["type"] == "control_response" {
                 break line["response"]["response"].take();
             }
-        };
+        });
     }
-    Some(last)
+    Some(said)
 }
 
 fn usage() -> Value {
     json!({"subtype": "get_usage", "skip_behaviors": true})
 }
 
-/// Its stretches and what it calls the plan. Nothing when it has none.
-fn plan(it: &Value) -> Option<(Vec<Span>, String)> {
+/// Its stretches and what the plan is called. Nothing when it has none.
+fn plan(it: &Value, called: &str) -> Option<(Vec<Span>, String)> {
     let spans = spans(&it["rate_limits"]);
-    (!spans.is_empty()).then(|| (spans, text(&it["subscription_type"]).to_owned()))
+    // Beside the numbers stands an older word: "max", also of "Claude Ultra".
+    let called = if called.is_empty() { text(&it["subscription_type"]) } else { called };
+    (!spans.is_empty()).then(|| (spans, called.to_owned()))
+}
+
+/// "Claude Ultra" is "Ultra". Its answer to the first message says it.
+fn called(about: &Value) -> &str {
+    let name = text(&about["account"]["subscriptionType"]);
+    name.strip_prefix("Claude ").unwrap_or(name)
 }
 
 /// What it takes by itself comes first and by its real name, not once more as "Default".
@@ -378,12 +411,31 @@ fn models(all: &[Value]) -> Vec<ModelInfo> {
 
 fn model(model: &Value) -> ModelInfo {
     let efforts = list(&model["supportedEffortLevels"]).iter();
+    let is = model["resolvedModel"].as_str();
     ModelInfo {
         id: text(&model["value"]).into(),
-        label: text(&model["displayName"]).into(),
+        label: numbered(text(&model["displayName"]), is.unwrap_or_default(), model["value"] == "default"),
         efforts: efforts.map(|effort| text(effort).into()).collect(),
         usual: None,
-        is: model["resolvedModel"].as_str().map(Into::into),
+        is: is.map(Into::into),
+    }
+}
+
+/// Where its program may ask nobody it calls its models "Opus" and "Sonnet (1M context)" alone. Which one that is changes with
+/// its version, so the number stands there: "Opus 5.6". The `usual` one has no name of its own, and "Opus Plan Mode" is more than
+/// a model.
+fn numbered(name: &str, is: &str, usual: bool) -> String {
+    let (own, more) = name.split_at(name.find(" (").unwrap_or(name.len()));
+    // Where another shop sells it, its id has more in it than that.
+    let ours = is.starts_with("claude-") && !is.contains(['@', ':']);
+    if !ours || own.contains(|c: char| c.is_ascii_digit()) {
+        return name.into();
+    }
+    let named = model_name(is);
+    match () {
+        () if named.starts_with(own) => named + more,
+        () if usual => named,
+        () => name.into(),
     }
 }
 
@@ -419,12 +471,58 @@ fn limits(set: impl Fn(&str) -> Option<String>) -> Vec<(&'static str, String)> {
     all.into_iter().filter_map(free).collect()
 }
 
-/// The environment that its settings give it, the person's own and both of the project. Only the names above are asked for.
+/// With this word it asks nobody by itself, and says of the plan what it heard last: of another day, maybe of another account.
+/// https://code.claude.com/docs/en/env-vars
+const QUIET: &str = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC";
+
+/// For Nova's own question without that word: it is the person who looks at that number. All else it stands for stays off.
+fn not_quiet() -> Value {
+    let others = ["AUTOUPDATER", "TELEMETRY", "ERROR_REPORTING", "FEEDBACK_COMMAND"];
+    let others = others.iter().map(|it| (format!("DISABLE_{it}"), Value::from("1")));
+    others.chain([(QUIET.to_owned(), "".into())]).collect()
+}
+
+fn is_quiet(settings: &[Value]) -> bool {
+    env::var_os(QUIET).is_some_and(|it| !it.is_empty()) || settings.iter().any(says_quiet)
+}
+
+/// Any word behind it is a yes, "0" too.
+fn says_quiet(env: &Value) -> bool {
+    !env[QUIET].is_null() && env[QUIET] != ""
+}
+
+/// The environment that its settings give it: what is `managed`, the person's own and both of the project. Only the names above
+/// are asked for.
 fn settings(home: Option<PathBuf>, folder: &Path) -> Vec<Value> {
     let project = ["settings.json", "settings.local.json"].map(|it| folder.join(".claude").join(it));
     let all = home.map(|it| it.join("settings.json")).into_iter().chain(project);
-    let read = |it: PathBuf| serde_json::from_slice::<Value>(&std::fs::read(it).ok()?).ok();
-    all.filter_map(read).map(|mut it| it["env"].take()).collect()
+    [managed()].into_iter().chain(all.filter_map(env_of)).collect()
+}
+
+/// What whoever manages this computer sets there for everybody. It goes before all else, also before what Nova hands the
+/// program. A company can also say it by a profile of macOS, in the registry of Windows or from its server, and that is not seen
+/// here. https://code.claude.com/docs/en/managed-settings
+fn managed() -> Value {
+    let folder = managed_in(if cfg!(target_os = "macos") {
+        "/Library/Application Support/ClaudeCode"
+    } else if cfg!(windows) {
+        r"C:\Program Files\ClaudeCode"
+    } else {
+        "/etc/claude-code"
+    });
+    let more = std::fs::read_dir(folder.join("managed-settings.d")).into_iter().flatten().flatten();
+    let mut more: Vec<_> =
+        more.map(|it| it.path()).filter(|it| it.extension().is_some_and(|it| it == "json")).collect();
+    // The later one counts.
+    more.sort();
+    let all = [folder.join("managed-settings.json")].into_iter().chain(more).filter_map(env_of);
+    all.filter_map(|it| it.as_object().cloned()).flatten().collect()
+}
+
+/// The environment that a file of settings gives it.
+fn env_of(file: PathBuf) -> Option<Value> {
+    let mut all: Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+    Some(all.get_mut("env")?.take())
 }
 
 /// How it says that the clock ended a command, behind the name of that.
@@ -446,6 +544,8 @@ const HERE: &str = "This would open another program. Nova shows pages itself: us
 const OUTSIDE: &str = "outside";
 /// Its command would open a page in another program.
 const COMMAND: &str = "command";
+/// It has a message in the copy of a session, and its model has not heard it.
+const FIRST: &str = "first";
 /// Its words for asking first: the one of before, and the one that takes its place.
 const ASKS: &str = "default";
 const ASKS_NEXT: &str = "manual";
@@ -510,6 +610,8 @@ struct Speaks {
     model: Option<String>,
     effort: Option<String>,
     resume: Option<String>,
+    /// The session that it is to copy.
+    original: Option<String>,
     offers: bool,
     rights: Rights,
     /// It was told to work without asking.
@@ -543,7 +645,11 @@ struct Speaks {
     mute: bool,
     /// It has no plan, or does not know the question.
     no_plan: bool,
-    plan_asked: PlanAsked,
+    /// As the person set it, it asks nobody what is used of it.
+    quiet: bool,
+    /// What its maker calls it.
+    called: String,
+    plan_asked: Arc<Mutex<PlanAsked>>,
     /// Its memory is made shorter now because we asked, and whether it was.
     shortens: Option<bool>,
     /// What goes out once it has the model for it.
@@ -582,10 +688,15 @@ impl Speak for Speaks {
         let hook = json!([{"matcher": "Bash|PowerShell", "hookCallbackIds": [COMMAND], "timeout": 86_400},
             {"matcher": MATCHES, "hookCallbackIds": [OUTSIDE], "timeout": 86_400}]);
         // Not by its argument for this: a program that is older would not start with it.
-        let hooks = json!({"PreToolUse": hook});
+        let mut hooks = json!({"PreToolUse": hook});
+        if self.original.is_some() {
+            // It names its session only once it has a message, and asks this before its model hears that.
+            hooks["UserPromptSubmit"] = json!([{"hookCallbackIds": [FIRST]}]);
+        }
         desk.send(control(OPEN, json!({"subtype": "initialize", "hooks": hooks, "promptSuggestions": self.offers})));
-        if self.resume.is_some() {
-            self.unknown_before = true;
+        self.unknown_before = self.resume.is_some();
+        // One that is quiet says here at least whether there is a plan.
+        if self.unknown_before || self.quiet {
             desk.send(control(BEFORE, usage()));
         }
     }
@@ -768,6 +879,10 @@ impl Speak for Speaks {
         match text(&line["type"]) {
             "control_response" => self.answered(&line["response"], desk),
             "control_request" => self.asked(line, desk),
+            // The person can have switched off what it asks before.
+            "system" if init && !self.is_copy(&line["session_id"]) => {
+                desk.gone(Why::Failed(words::no_copy(LABEL)));
+            }
             "system" if init => {
                 self.answers = text(&line["model"]).into();
                 // It may be planning, because somebody told it to.
@@ -918,6 +1033,11 @@ impl Speaks {
         if self.guarded { decides(true, "") } else { json!({}) }
     }
 
+    /// Whether that is no session of somebody else.
+    fn is_copy(&self, session: &Value) -> bool {
+        self.original.as_ref().is_none_or(|it| words::is_copy(it, text(session)))
+    }
+
     /// Our prompt is in the turn this line is about. It repeats our number for it: as its own, or in the list of all
     /// that got into the turn.
     fn is_named(&self, line: &Value) -> bool {
@@ -929,7 +1049,10 @@ impl Speaks {
         let id = text(&response["request_id"]);
         if id == OPEN {
             match text(&response["subtype"]) {
-                "success" => desk.ready(self.resume.clone(), None),
+                "success" => {
+                    self.called = called(&response["response"]).into();
+                    desk.ready(self.resume.clone(), None);
+                }
                 _ => desk.gone(Why::Failed(words::no_start(LABEL, text(&response["error"])))),
             }
         } else if let Some(n) = id.strip_prefix(MODEL) {
@@ -969,7 +1092,7 @@ impl Speaks {
                 (self.dollars, self.unknown_before) = (dollars, false);
             }
             self.no_plan = response["subtype"] != "success" || it["rate_limits_available"] != true;
-            if let Some((spans, plan)) = plan(it) {
+            if let Some((spans, plan)) = plan(it, &self.called).filter(|_| !self.quiet) {
                 desk.used(spans, &plan);
             }
         } else if let Some(id) = id.strip_prefix(TAKE_BACK) {
@@ -1000,9 +1123,14 @@ impl Speaks {
 
     /// Asks what is used of the plan, but not for what it would have to read in old talks.
     fn ask_plan(&mut self, desk: &mut Desk) {
+        if self.no_plan {
+            return;
+        }
         let mut asked = self.plan_asked.lock().unwrap_or_else(PoisonError::into_inner);
-        if !self.no_plan && asked.is_none_or(|at| at.elapsed() >= OFTEN) {
-            *asked = Some(Instant::now());
+        if self.quiet {
+            asked.untold = true;
+        } else if asked.at.is_none_or(|at| at.elapsed() >= OFTEN) {
+            asked.at = Some(Instant::now());
             drop(asked);
             desk.send(control(PLAN, usage()));
         }
@@ -1027,6 +1155,14 @@ impl Speaks {
         // By the call it is about, else by its own name for the helper.
         let of = self.calls.get(text(&request["tool_use_id"])).map(|(_, _, of)| of).filter(|of| !of.is_empty());
         desk.asker = of.or_else(|| self.helpers.get(text(&request["agent_id"]))).cloned();
+        if request["subtype"] == "hook_callback" && request["callback_id"] == FIRST {
+            if self.is_copy(&request["input"]["session_id"]) {
+                return desk.send(reply(&id, json!({})));
+            }
+            let why = words::no_copy(LABEL);
+            desk.send(reply(&id, json!({"decision": "block", "reason": why})));
+            return desk.gone(Why::Failed(why));
+        }
         if request["subtype"] == "hook_callback" && request["callback_id"] == OUTSIDE {
             let (who, text) = where_to(request);
             if self.rights == Rights::Reads || self.guarded && self.lets.contains(&who) {
@@ -1223,19 +1359,19 @@ impl Speaks {
             "failed" if !clock => CallState::Failed,
             _ => CallState::CutOff,
         };
-        let (mut result, out, inked) = if call.tool == Tool::Run {
+        let (mut result, out, inked, proven) = if call.tool == Tool::Run {
             let exit = summary.rsplit_once("exit code ").and_then(|(_, exit)| exit.parse().ok());
             let file = words::end_of(text(&line["output_file"]));
             // The last line there is its own.
             let printed = file.rsplit_once("\n[exited with code ").map_or(&*file, |(printed, _)| printed);
-            (words::ran(printed, exit), words::said(printed), words::inked(printed))
+            (words::ran(printed, exit), words::said(printed), words::inked(printed), words::proven(printed, true))
         } else {
-            (String::new(), words::said(report(summary)), vec![])
+            (String::new(), words::said(report(summary)), vec![], Proven::default())
         };
         if clock && state == CallState::CutOff {
             result = nova_model::by_the_clock(took.or_else(|| desk.since(part)), LABEL);
         }
-        desk.call(part, Call { state, result, out, inked, took, ..call });
+        desk.call(part, Call { state, result, out, inked, took, proven, ..call });
     }
 
     fn came_of(&mut self, block: &Value, result: &Value, desk: &mut Desk) {
@@ -1387,13 +1523,13 @@ fn came(name: &str, input: &Value, block: &Value, result: &Value, desk: &Desk) -
         }
         .unwrap_or_default()
     };
-    let mut inked = vec![];
+    let (mut inked, mut proven) = (vec![], Proven::default());
     let out = match tool {
         Tool::Run => {
             let parts = ["stdout", "stderr"].map(|name| text(&result[name]).trim_end());
             let both = parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n");
             let all = if both.is_empty() && (failed || result.is_null()) { &said } else { &both };
-            inked = words::inked(all);
+            (inked, proven) = (words::inked(all), words::proven(all, true));
             words::said(all)
         }
         _ if failed => words::said(&said),
@@ -1425,7 +1561,7 @@ fn came(name: &str, input: &Value, block: &Value, result: &Value, desk: &Desk) -
     };
     let changes = (tool == Tool::Write && !failed && !result.is_null()).then(|| changes(result));
     let saw = if !failed { words::saw(list(&block["content"]).iter()) } else { String::new() };
-    Call { out, inked, result: result_words, state, changes, saw, ..call_of(name, input, desk) }
+    Call { out, inked, proven, result: result_words, state, changes, saw, ..call_of(name, input, desk) }
 }
 
 /// Everything one answer had in memory: it counts what came from the cache apart.
@@ -1525,7 +1661,7 @@ fn call_of(name: &str, input: &Value, desk: &Desk) -> Call {
 }
 
 /// The tool, and what it was used on.
-fn what(name: &str, input: &Value, desk: &Desk) -> (Tool, String) {
+pub(super) fn what(name: &str, input: &Value, desk: &Desk) -> (Tool, String) {
     let path = || ["file_path", "notebook_path", "path"].iter().find_map(|name| input[name].as_str());
     let first = |names: &[&str]| words::one_line(names.iter().find_map(|name| input[name].as_str()).unwrap_or(""), 200);
     let file = || path().map(|path| desk.folder.below(path)).unwrap_or_default();
@@ -1590,6 +1726,47 @@ mod tests {
             .last();
         let last = last.expect("its call");
         assert_eq!((last.state, &*last.out), (CallState::Done, "The pear [green] is ripe.\n\nNothing else."));
+    }
+
+    /// Told by a person, 31 December: "Claude models that don't" say their number. Where it may ask nobody it has a short list of
+    /// its own, "Opus" and three more, and which one that is stands only beside the name. Both lists are those of 2.1.358.
+    #[test]
+    fn a_model_is_called_by_its_number_also_where_its_program_leaves_that_out() {
+        let names = |all: &[(&str, &str, &str)]| {
+            let one = |(value, name, is): &(&str, &str, &str)| json!({"value": value, "displayName": name, "resolvedModel": is});
+            let all: Vec<_> = all.iter().map(one).collect();
+            models(&all).into_iter().map(|it| (it.id, it.label)).collect::<Vec<_>>()
+        };
+        let is = |all: &[(&str, &str)]| all.iter().map(|it| (it.0.to_owned(), it.1.to_owned())).collect::<Vec<_>>();
+        let usual = ("default", "Default (recommended)", "claude-opus-5-6");
+        let short = names(&[
+            usual,
+            ("opus", "Opus", "claude-opus-5-6"),
+            ("fable", "Fable", "claude-fable-5-2"),
+            ("sonnet[1m]", "Sonnet (1M context)", "claude-sonnet-5-6[1m]"),
+            ("haiku", "Haiku", "claude-haiku-5-5-20260801"),
+        ]);
+        let says = [
+            ("opus", "Opus 5.6"),
+            ("fable", "Fable 5.2"),
+            ("sonnet[1m]", "Sonnet 5.6 (1M context)"),
+            ("haiku", "Haiku 5.5"),
+        ];
+        assert_eq!(short, is(&says));
+        let long =
+            names(&[usual, ("opus", "Opus 5.6", "claude-opus-5-6"), ("claude-opus-5", "Opus 5", "claude-opus-5")]);
+        assert_eq!(long, is(&[("opus", "Opus 5.6"), ("claude-opus-5", "Opus 5")]), "it says them itself");
+        assert_eq!(names(&[usual]), is(&[("default", "Opus 5.6")]), "nobody else is that one");
+        // What a company calls its own, and names of other shops that no rule of ours can read.
+        let others = [
+            ("ours", "Our model", "ours-2"),
+            ("opus", "Opus", "us.anthropic.claude-opus-5-6-v1:0"),
+            ("sonnet", "Sonnet", "claude-sonnet-5-6@20261201"),
+            // And what is more than a model. Called "Opus 5.6" it would stand there twice.
+            ("opusplan", "Opus Plan Mode", "claude-opus-5-6"),
+        ];
+        let stay = [("ours", "Our model"), ("opus", "Opus"), ("sonnet", "Sonnet"), ("opusplan", "Opus Plan Mode")];
+        assert_eq!(names(&others), is(&stay));
     }
 
     fn last(desk: &Desk) -> Call {

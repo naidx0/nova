@@ -547,6 +547,7 @@ fn answer(path: &str, query: &str, body: &str, cookie: &str, port: u16) -> (Stri
             if path.ends_with("OTHER") {{ "Lunch" }} else {{ "Nova" }})),
         "/makes-name" => page("<h1>Sign in</h1><form action=/makes-word method=post><label>Email <input name=user type=email autocomplete=username autofocus onfocus=\"document.title='name'\"></label><button>Next</button></form>"),
         "/makes-word" => page(&format!("<h1>Hi {}</h1><form action=/makes-step method=post><input type=hidden name=user value='{0}'><label>Enter your password <input name=pass type=password autocomplete=current-password autofocus onfocus=\"document.title='word'\"></label><button>Next</button></form>", field(body, "user"))),
+        "/masks-code" => page("<h1>2-Step Verification</h1><form action=/makes-in method=post><label>Enter the code <input name=code type=password autocomplete=one-time-code></label><button>Next</button></form>"),
         "/makes-step" => page("<h1>2-Step Verification</h1><form action=/makes-in method=post><label>Enter the code <input name=code type=tel autocomplete=one-time-code autofocus onfocus=\"document.title='code'\"></label><button>Next</button></form>"),
         "/makes-in" => (format!("Set-Cookie: steps={}; Max-Age=86400; Path=/; HttpOnly\r\nSet-Cookie: auth_token=8c1; Max-Age=86400; Path=/; HttpOnly\r\nLocation: /apppasswords\r\n", if field(body, "code") == "000000" { "one" } else { "two" }), String::new()),
         // Its other half may be kept for an hour.

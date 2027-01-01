@@ -220,6 +220,12 @@ fn soonest(it: &Routine, now: Ms, from: Ms) -> Option<Ms> {
     if every { Some(midnight) } else { next(it, midnight - 1) }
 }
 
+/// It was begun by a routine, which sees to it until it is through.
+pub fn is_run(w: &Write, thing: ThingId) -> Result<bool> {
+    let Some(behind) = w.kept::<Behind>(BEHIND, thing.0)? else { return Ok(false) };
+    Ok(w.routine(behind.routine)?.is_some_and(|it| runs(&it) == Some(thing)))
+}
+
 /// A thread in which nobody sits: a run of a routine, or a helper that one started.
 pub fn alone(w: &Write, thing: ThingId) -> Result<bool> {
     Ok(run_of(w, thing)?.is_some())

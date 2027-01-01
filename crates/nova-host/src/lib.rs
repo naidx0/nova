@@ -8,10 +8,12 @@
 
 mod accounts;
 mod acts;
+mod again;
 mod app;
 mod awake;
 mod batches;
 mod brain;
+mod bring;
 mod browser;
 mod can;
 mod carry;
@@ -70,6 +72,7 @@ mod stays;
 mod swarm;
 pub mod takes;
 mod terminal;
+mod there;
 mod tidy;
 mod tools;
 mod turn;
@@ -81,6 +84,7 @@ mod waiting;
 mod whereabouts;
 mod windows;
 mod words;
+mod wrote;
 
 use nova_agents::Agent;
 use nova_link::{Accepted, Door, Ear, Line, Local, Out};
@@ -92,7 +96,7 @@ use nova_model::{
 use nova_model::{
     LIBRARY,
     files::Files,
-    health::{Device, First, Used},
+    health::{Device, First, Span, Used},
     servers::{AskServer, Patience},
 };
 use nova_store::{Finder, Keep, News, Store, Write, no};
@@ -104,7 +108,7 @@ use std::{
     pin::{Pin, pin},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, AtomicI64},
+        atomic::{AtomicBool, AtomicI64, Ordering},
     },
     time::Duration,
 };
@@ -123,7 +127,9 @@ pub use decisions::Source;
 #[cfg(feature = "pretend")]
 pub use jobs::LOOKED;
 pub use newest::Brings;
+pub use nova_first::Turn;
 pub use nova_model::CLOSED;
+pub use nova_small::is_picture;
 #[cfg(feature = "pretend")]
 pub use pretend::{Pretend, PretendKeys, SENT, Within, agents as pretend_agents, fill as pretends};
 pub use program::{CHECK, program, program_with, program_with_door};
@@ -205,6 +211,8 @@ pub struct Limits {
     pub tick: Duration,
     /// How often new mail is looked for, while a window is open.
     pub mail: Duration,
+    /// For so long a letter can be taken back after Send.
+    pub undo: Duration,
     /// With the servers that agents use.
     pub servers: Patience,
     /// The program that brings this computer to the newest Nova, when it can do that by itself.
@@ -291,6 +299,7 @@ impl Default for Limits {
             page: Duration::from_secs(60),
             tick: Duration::from_secs(30),
             mail: Duration::from_secs(120),
+            undo: Duration::from_millis(nova_model::wrote::HOLDS.unsigned_abs()),
             // The first start of one often fetches it from the network.
             servers: Patience { start: 60_000, silent: 300_000 },
             newest: None,
@@ -357,6 +366,8 @@ struct Host {
     nova: ThingId,
     folder: PathBuf,
     home: Option<PathBuf>,
+    /// What the logs of other programs said when the person last looked.
+    old: Mutex<bring::Found>,
     skill_site: Option<String>,
     /// Held while a skill is put aside or comes back.
     skills_move: Mutex<()>,
@@ -430,8 +441,11 @@ struct Host {
     /// Memory was short at the last look, see `feels`.
     short: AtomicBool,
     left: Notify,
+    /// The person stopped it, and nothing comes in its place.
+    stops: AtomicBool,
     control: decisions::Control,
     pub(crate) inbox: brain::Inbox,
+    letters: wrote::Letters,
     /// A routine may be due, or one of its runs has ended.
     routine: Notify,
     unused: unused::Unused,
@@ -493,6 +507,8 @@ struct Core {
     /// When the programs were asked for that without a turn.
     /// When each of them was asked last, or will be.
     plans_asked: HashMap<String, Instant>,
+    /// What a talk said of its plan while it is found out whose sign-in its program works with, by `Heard::run`.
+    early: HashMap<Uuid, Option<(Vec<Span>, String)>>,
     /// See `Down::Freely`. Nothing of it is written down: it begins anew with the engine.
     freely: Vec<(ThingId, String)>,
     /// Who is at the door for other programs.
@@ -642,6 +658,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         start: store.start(),
         nova,
         folder: folder.clone(),
+        old: Mutex::default(),
         home: if private { Some(folder.clone()) } else { std::env::home_dir() },
         skill_site: if private {
             fs::read_to_string(folder.join("skill-port"))
@@ -691,6 +708,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             plans: vec![],
             plans_move: moves,
             plans_asked: HashMap::new(),
+            early: HashMap::new(),
             freely: vec![],
             door: door::Lines::default(),
             sight: HashMap::new(),
@@ -722,8 +740,10 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         ready: watch::Sender::default(),
         short: AtomicBool::new(false),
         left: Notify::new(),
+        stops: AtomicBool::new(false),
         control: decisions::Control::default(),
         inbox: brain::Inbox::open(&folder),
+        letters: wrote::Letters::default(),
         routine: Notify::new(),
         unused: Default::default(),
         routines_at: AtomicI64::new(0),
@@ -746,10 +766,14 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     host.programs();
     host.core().read_devices();
     host.core().read_plans();
+    #[cfg(unix)]
+    host.those_before_are_gone().await;
     // Before anyone looks: what was cut off says so, and what waits goes on.
-    host.pick_up().map_err(|e| e.to_string())?;
+    host.pick_up(there::before(&host.folder)).map_err(|e| e.to_string())?;
+    there::says(&host.folder);
 
     servers::cut(&host);
+    awake::tells(&host);
 
     let mut running = JoinSet::new();
     running.spawn(loops::keeps(host.clone(), "saved words", save_words));
@@ -760,10 +784,13 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     running.spawn(loops::keeps(host.clone(), "updates", updates::keep));
     running.spawn(loops::keeps(host.clone(), "staying awake", awake::keep));
     running.spawn(loops::keeps(host.clone(), "memory", holds::keep));
+    running.spawn(loops::keeps(host.clone(), "being there", there::keep));
     running.spawn(loops::keeps(host.clone(), "the library", library::fill));
     running.spawn(loops::keeps(host.clone(), "letters", brain::keep));
     running.spawn(loops::keeps(host.clone(), "meetings", brain::hears));
+    running.spawn(loops::keeps(host.clone(), "sending", wrote::sends));
     running.spawn(brain::sorts_old(host.clone()));
+    running.spawn(health::whose_plans(host.clone()));
     running.spawn(loops::keeps(host.clone(), "helpers from before", batches::from_before));
     outside.push(Arc::new(decisions::Mailbox::new(Arc::downgrade(&host), limits.mail)));
     for which in decisions::SERVICES {
@@ -817,6 +844,13 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             () = host.left.notified() => {
                 // The last words to the windows get a moment to arrive.
                 tokio::join!(sleep(Duration::from_millis(50)), host.terminals.finish());
+                // One that makes room for the next version is back in a moment, so that says no goodbye.
+                if host.stops.load(Ordering::Relaxed)
+                    && let Some(outside) = &host.outside
+                {
+                    outside.leaves();
+                    sleep(Duration::from_millis(50)).await;
+                }
                 return Ok(());
             }
         }
@@ -1143,6 +1177,16 @@ async fn listen(
     }
 }
 
+/// Why a file of this computer does not go to another one.
+fn unread(e: std::io::Error) -> No {
+    match e.kind() {
+        std::io::ErrorKind::NotFound => no(NoCode::Missing, "The file is not there any more."),
+        std::io::ErrorKind::PermissionDenied => no(NoCode::Failed, "Nova may not read this file."),
+        std::io::ErrorKind::IsADirectory => no(NoCode::Failed, "This is a folder, and it lies on another computer."),
+        _ => no(NoCode::Failed, format!("The file cannot be read: {e}")),
+    }
+}
+
 fn failed(e: nova_store::Error) -> No {
     no(NoCode::Failed, e.to_string())
 }
@@ -1446,6 +1490,7 @@ impl Host {
                     say(line, &Down::Rights(core.store.write(Keep::Soon, |w| health::rights(w))?.0));
                     say(line, &Down::Freely(core.freely.clone()));
                     say(line, &Down::Door(core.the_door()?));
+                    say(line, &Down::Clock(nova_store::now()));
                     core.says_unheard();
                     // A routine can wait for a window.
                     self.routine.notify_one();
@@ -1520,6 +1565,13 @@ impl Host {
             Up::Do(it) if matches!(it.act, Act::Door(_)) => {
                 let outcome = self.do_door(&it, id);
                 say(line, &Down::Done { id: it.id, outcome });
+            }
+            // A long log is read beside everything else. It is of this computer, so only who sits here brings it.
+            Up::Do(it) if matches!(it.act, Act::Bring { .. }) => {
+                let here = |w: &Window| w.guest.is_none() && w.device.is_none() && !w.command;
+                let here = self.core().windows.get(&id).is_some_and(here);
+                let (host, line) = (self.clone(), line.clone());
+                spawn_blocking(move || say_done(&line, it.id, host.act(&it, here, None)));
             }
             Up::Do(it) => {
                 let from_afar = self.core().windows.get(&id).is_some_and(|w| w.device.is_some());
@@ -1631,6 +1683,16 @@ impl Host {
         if matches!(it.act, Act::Clear) && guest.is_none() {
             self.clear();
         }
+        // Before the lock too: it takes as long as the log is long.
+        let mut read = match &it.act {
+            Act::Bring { .. } if there && guest.is_none() => Some(self.read_old(&it.act)),
+            _ => None,
+        };
+        // Goes after the lock, however this ends.
+        let _lies = match &read {
+            Some(Ok(bring::Old::Lies { at, .. })) => Some(bring::Lies(self.clone(), *at)),
+            _ => None,
+        };
         let mut begins = false;
         let mut core = self.core();
         if let Some(who) = guest
@@ -1665,6 +1727,11 @@ impl Host {
                         begins = swarm::starts_now(w, thing)?;
                         return Ok(vec![]);
                     }
+                }
+                if matches!(it.act, Act::Bring { .. }) {
+                    let Some(read) = read.take() else { return tools::refuse(NoCode::Forbidden, bring::ELSEWHERE) };
+                    bring::comes(w, &it.act, read?)?;
+                    return Ok(vec![]);
                 }
                 tools::relay::refuses(w, &it.act)?;
                 let then = acts::perform(w, &it.act, Who::Me, self.nova, there, agent_is_here)?;
@@ -1764,6 +1831,7 @@ impl Host {
             | Get::Hops { .. }
             | Get::Prints { .. }
             | Get::Seen { .. }
+            | Get::Picture { .. }
             | Get::File { .. }
             | Get::Folders(_)
             | Get::Places(_)
@@ -1788,6 +1856,7 @@ impl Host {
             Get::Hops { .. }
                 | Get::Prints { .. }
                 | Get::Seen { .. }
+                | Get::Picture { .. }
                 | Get::Plans
                 | Get::Paces
                 | Get::Running
@@ -1808,7 +1877,12 @@ impl Host {
                 | Get::Renew(_)
                 | Get::Places(_)
                 | Get::Show { .. }
+                | Get::Sessions
         );
+        let here = |w: &Window| w.is_here() && !w.command;
+        if matches!(get, Get::Sessions) && !self.core().windows.get(&window).is_some_and(here) {
+            return give(Err(no(NoCode::Forbidden, bring::ELSEWHERE)));
+        }
         if theirs && self.core().windows.get(&window).is_none_or(|w| w.guest.is_some()) {
             return give(Err(guest::forbidden()));
         }
@@ -1939,13 +2013,30 @@ impl Host {
             Get::SkillLinks { workspace, link } => self.spawn(async move {
                 give(host.skill_links(workspace, &link).await.map(Got::SkillLinks));
             }),
+            Get::Sessions => {
+                spawn_blocking(move || give(Ok(Got::Sessions(host.old_sessions()))));
+            }
             Get::Skills(workspace) => {
                 tokio::task::spawn_blocking(move || give(host.skills(workspace).map(Got::Skills)));
             }
             Get::SkillWays(workspace) => {
                 tokio::task::spawn_blocking(move || give(host.skill_ways(workspace).map(Got::SkillWays)));
             }
-            Get::Inbox(it) => self.spawn(async move { give(host.asked_of_inbox(it).await.map(Got::Inbox)) }),
+            Get::Inbox(it) => {
+                let turn = host.letter_turn(&it);
+                self.spawn(async move {
+                    // Until its answer is known the next thing that is done with the same letter waits.
+                    let _next = if let Some((before, next)) = turn {
+                        if let Some(before) = before {
+                            _ = before.await;
+                        }
+                        Some(next)
+                    } else {
+                        None
+                    };
+                    give(host.asked_of_inbox(it).await.map(Got::Inbox));
+                });
+            }
             Get::Plans => self.spawn(async move {
                 give(Ok(Got::Plans(host.ask_plans().await)));
             }),
@@ -2054,30 +2145,19 @@ impl Host {
             }
             Get::File { thing, name, at } => {
                 tokio::task::spawn_blocking(move || {
-                    let folders = host.write(Keep::Soon, |w| {
-                        let Some(it) = w.thing(thing)? else { return Ok(vec![]) };
-                        tools::afar::lies_here(&it)?;
-                        let beside = it.kind.file().and_then(|it| Some(PathBuf::from(it).parent()?.to_owned()));
-                        let works = it.works.clone().map(PathBuf::from);
-                        Ok(beside.into_iter().chain(works).chain([tools::works_in(&host, w, &it)?]).collect())
-                    });
-                    let why = |e: std::io::Error| match e.kind() {
-                        std::io::ErrorKind::NotFound => no(NoCode::Missing, "The file is not there any more."),
-                        std::io::ErrorKind::PermissionDenied => no(NoCode::Failed, "Nova may not read this file."),
-                        std::io::ErrorKind::IsADirectory => {
-                            no(NoCode::Failed, "This is a folder, and it lies on another computer.")
-                        }
-                        _ => no(NoCode::Failed, format!("The file cannot be read: {e}")),
-                    };
-                    give(
-                        folders
-                            .map_err(failed)
-                            .and_then(|all| place::file(&all, &name, at).map(Got::File).map_err(why)),
-                    );
+                    let all = host.files_of(thing);
+                    give(all.and_then(|all| place::file(&all, &name, at).map(Got::File).map_err(unread)));
                 });
             }
             Get::Seen { thing, item } => {
                 tokio::task::spawn_blocking(move || give(host.seen_small(thing, item).map(Got::File)));
+            }
+            Get::Picture { thing, name, dots } => {
+                tokio::task::spawn_blocking(move || {
+                    let none = || no(NoCode::Failed, "This is no picture.");
+                    let made = host.files_of(thing).and_then(|all| place::picture(&all, &name, dots).map_err(unread));
+                    give(made.and_then(|it| it.map(Got::File).ok_or_else(none)));
+                });
             }
             Get::Join { link, digits } => self.spawn(async move {
                 let joins = async { host.outside.as_ref()?.join(link, digits).await.ok() };
@@ -2091,6 +2171,18 @@ impl Host {
                 );
             }),
         }
+    }
+
+    /// Where a file lies that somebody named in this: beside the file that it is, or where the session works.
+    fn files_of(self: &Arc<Self>, thing: ThingId) -> Result<Vec<PathBuf>, No> {
+        let folders = self.write(Keep::Soon, |w| {
+            let Some(it) = w.thing(thing)? else { return Ok(vec![]) };
+            tools::afar::lies_here(&it)?;
+            let beside = it.kind.file().and_then(|it| Some(PathBuf::from(it).parent()?.to_owned()));
+            let works = it.works.clone().map(PathBuf::from);
+            Ok(beside.into_iter().chain(works).chain([tools::works_in(self, w, &it)?]).collect())
+        });
+        folders.map_err(failed)
     }
 
     /// How every agent is. The answer waits for a slow one only while that could be the one that answers, and not longer
@@ -2186,6 +2278,10 @@ impl Host {
         let out = agent.program().is_some_and(nova_agents::process::is_out);
         let info = AgentInfo { waits: waits || info.waits, out, ..info };
         if in_use && self.core().programs == programs {
+            if info.signed_in == Some(false) {
+                let key = self.key_in_use(name);
+                self.core().plan_of_nobody(&key);
+            }
             let silent = info.version.as_ref().is_some_and(String::is_empty);
             if silent || !info.says_who && info.signed_in == Some(false) {
                 lock(&self.mute).insert(name.into());
@@ -2261,10 +2357,27 @@ impl Host {
         let _ = self.tasks.send(Box::pin(task));
     }
 
-    fn pick_up(self: &Arc<Self>) -> nova_store::Result<()> {
+    /// Until the programs of an engine that was killed have ended. Else a talk that goes on would run twice for a moment.
+    #[cfg(unix)]
+    async fn those_before_are_gone(self: &Arc<Self>) {
+        let until = Instant::now() + GONE;
+        loop {
+            // Another engine on this computer has sessions of its own.
+            let left = tokio::task::spawn_blocking(nova_agents::runs::left).await.unwrap_or_default();
+            let ours = |w: &mut Write| left.iter().try_fold(false, |is, it| Ok(is || w.thing(ThingId(*it))?.is_some()));
+            if !self.write(Keep::Soon, ours).unwrap_or(false) || Instant::now() > until {
+                return;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    fn pick_up(self: &Arc<Self>, end: there::End) -> nova_store::Result<()> {
         let mut core = self.core();
         let plans = core.plans.clone();
         let ((busy, orders), news) = core.store.write(Keep::Disk, |w| {
+            again::starts(w, end)?;
+            tools::sleep_after(w, end == there::End::LongAgo)?;
             let mut busy = w.busy()?;
             let far = tools::afar::all(w)?;
             busy.retain(|it| !far.contains(it));
@@ -2274,15 +2387,24 @@ impl Host {
                     busy.push(it.id);
                 }
             }
+            let lost = if end == there::End::Wanted {
+                crate::commands::forgets_timers(w)?;
+                vec![]
+            } else {
+                crate::commands::lost(w, &busy)?
+            };
             // All of them first: what one thread waited for may be another one that was cut off, too.
             for thing in &busy {
                 windows::over(w, *thing, true)?;
-                turn::cut_off_by_start(w, *thing)?;
+                again::cut_off(self, w, *thing, end)?;
             }
             turn::pick_up(w)?;
+            // Before anybody hears of one that goes on that it is done.
+            let mut orders = vec![];
+            crate::commands::tells_lost(w, lost, end == there::End::JustNow, &mut orders)?;
             tools::pick_up(w)?;
             self.swarm.lines_up(w, &busy, &plans)?;
-            let mut orders = plans::pick_up(w, self)?;
+            orders.extend(plans::pick_up(w, self)?);
             crate::commands::restart(w, &mut orders)?;
             Ok((busy, orders))
         })?;

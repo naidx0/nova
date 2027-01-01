@@ -114,6 +114,8 @@ struct Node {
     addrs: Watchable<Vec<CustomAddr>>,
     send: mpsc::Sender<Packet>,
     free: Instant,
+    #[cfg(test)]
+    sent: Instant,
 }
 
 #[derive(Debug)]
@@ -131,6 +133,10 @@ struct State {
     silent: Option<u8>,
     #[cfg(test)]
     damage: Option<(u8, usize)>,
+    #[cfg(test)]
+    held: Instant,
+    #[cfg(test)]
+    forgets: Option<(u8, Duration)>,
     epoch: u64,
     count: Count,
 }
@@ -179,6 +185,10 @@ impl Net {
             silent: None,
             #[cfg(test)]
             damage: None,
+            #[cfg(test)]
+            held: Instant::now(),
+            #[cfg(test)]
+            forgets: None,
             epoch: 0,
             count: Count::default(),
         };
@@ -229,6 +239,24 @@ impl Net {
         self.state().damage = Some((source, packets));
     }
 
+    #[cfg(test)]
+    pub fn weather(&self, delay: u64, loss: u64) {
+        let mut state = self.state();
+        (state.day.delay, state.day.loss) = (delay, loss);
+    }
+
+    /// One of the two is so busy that nothing of it runs for this long. What is on its way comes after that, late and whole.
+    #[cfg(test)]
+    pub fn hold(&self, time: Duration) {
+        self.state().held = Instant::now() + time;
+    }
+
+    /// The router of this one lets nothing in once it has sent nothing for so long.
+    #[cfg(test)]
+    pub fn forgets(&self, at: u8, after: Duration) {
+        self.state().forgets = Some((at, after));
+    }
+
     pub fn cut(&self) {
         let mut state = self.state();
         state.cut = true;
@@ -252,7 +280,17 @@ impl Net {
         let (send, recv) = mpsc::channel(SLOTS);
         let addr = address(at, 0);
         let addrs = Watchable::new(vec![addr.clone()]);
-        self.state().nodes.insert(at, Node { id, addrs: addrs.clone(), send, free: Instant::now() });
+        self.state().nodes.insert(
+            at,
+            Node {
+                id,
+                addrs: addrs.clone(),
+                send,
+                free: Instant::now(),
+                #[cfg(test)]
+                sent: Instant::now(),
+            },
+        );
         self.book.set_endpoint_info(EndpointAddr::from_parts(id, [TransportAddr::Custom(addr)]));
         Port { net: self.clone(), at, addrs, recv: Arc::new(Mutex::new(recv)) }
     }
@@ -309,6 +347,8 @@ impl Port {
         }
         #[cfg(test)]
         let one_way = state.stopped == Some(self.at) && state.day.direct();
+        #[cfg(test)]
+        let (held, forgets) = (state.held, state.forgets);
         let State { day, dice, nodes, cut, epoch, count, .. } = &mut *state;
         count.bytes += data.len();
         let relay = !day.direct();
@@ -330,8 +370,17 @@ impl Port {
             count.dropped += 1;
             return;
         }
+        #[cfg(test)]
+        if forgets.is_some_and(|(at, after)| at == to.data()[0] && target.sent.elapsed() > after) {
+            count.dropped += 1;
+            return;
+        }
         let send = target.send.clone();
         let Some(source) = nodes.get_mut(&self.at) else { return };
+        #[cfg(test)]
+        {
+            source.sent = Instant::now();
+        }
         let transfer = (data.len() as u64 * 8_000_000).div_ceil(day.rate);
         source.free = source.free.max(Instant::now()) + Duration::from_micros(transfer);
         if dice.below(100) < day.loss {
@@ -347,6 +396,8 @@ impl Port {
         };
         let jitter = if fixed { 0 } else { dice.below(1 + delay / 4) };
         let due = source.free + Duration::from_millis(delay + extra + jitter);
+        #[cfg(test)]
+        let due = due.max(held);
         let double = !fixed && dice.below(23) == 0;
         count.doubled += usize::from(double);
         for i in 0..=u64::from(double) {

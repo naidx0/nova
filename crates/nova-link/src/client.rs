@@ -1,5 +1,5 @@
 use crate::{
-    Out, Road, open,
+    AWAY, COMING, Later, Out, Road, open,
     tasks::{
         self,
         time::{Instant, sleep_until, timeout},
@@ -12,7 +12,7 @@ use nova_model::{
 use std::sync::Arc;
 use std::{
     collections::{HashMap, HashSet},
-    future::pending,
+    future::{pending, ready},
     io,
     time::Duration,
 };
@@ -67,21 +67,23 @@ pub fn connect_waking(
     window: &str,
     wake: Arc<Notify>,
 ) -> (mpsc::UnboundedSender<Up>, mpsc::Receiver<Down>) {
-    start(road, window, wake, |up| (None, up, None))
+    start(road, window, wake, false, |up| (None, up, None))
 }
 
-/// For a window that can still be sending to the last computer while a new Welcome waits in its inbox.
+/// For a window that can still be sending to the last computer while a new Welcome waits in its inbox. Its acts have their ids
+/// from the clock of this computer, so a Stop goes out for half a minute after the press and not later.
 pub fn connect_to(
     road: impl Road,
     window: &str,
     wake: Arc<Notify>,
 ) -> (mpsc::UnboundedSender<(Option<HostId>, Up)>, mpsc::Receiver<Down>) {
-    start(road, window, wake, |(host, up)| (host, up, None))
+    start(road, window, wake, true, |(host, up)| (host, up, None))
 }
 
-/// For a window whose work can wait behind a save even after the link has published a greeting.
+/// For a window whose work can wait behind a save even after the link has published a greeting. Its Stops are as those of
+/// `connect_to`.
 pub fn connect_window(road: impl Road, window: &str, wake: Arc<Notify>) -> (WindowSender, mpsc::Receiver<Down>) {
-    let (up, down) = start(road, window, wake, |(host, up, seen)| (host, up, Some(seen)));
+    let (up, down) = start(road, window, wake, true, |(host, up, seen)| (host, up, Some(seen)));
     (WindowSender { up, seen: 0 }, down)
 }
 
@@ -108,6 +110,7 @@ fn start<T: Send + 'static>(
     road: impl Road,
     window: &str,
     wake: Arc<Notify>,
+    dated: bool,
     address: Address<T>,
 ) -> (mpsc::UnboundedSender<T>, mpsc::Receiver<Down>) {
     let (up, ups) = mpsc::unbounded_channel();
@@ -124,6 +127,7 @@ fn start<T: Send + 'static>(
             road: Arc::new(road),
             wake,
             hello,
+            dated,
             address,
             ups,
             downs,
@@ -133,10 +137,16 @@ fn start<T: Send + 'static>(
             away: None,
             broke: None,
             leave: None,
+            early: false,
         }
         .run(),
     );
     (up, down)
+}
+
+/// Something is to come in front there.
+fn is_show(get: &Get) -> bool {
+    matches!(get, Get::Show { .. })
 }
 
 async fn at(when: Option<Instant>) {
@@ -147,6 +157,8 @@ struct Client<R, T> {
     road: Arc<R>,
     wake: Arc<Notify>,
     hello: crate::Greeting,
+    /// The ids of its acts are from the clock of this computer: they say when something was pressed.
+    dated: bool,
     address: Address<T>,
     ups: mpsc::UnboundedReceiver<T>,
     downs: mpsc::Sender<Down>,
@@ -157,56 +169,97 @@ struct Client<R, T> {
     owed: Option<Down>,
     /// Last reason shown, until Welcome. Silence must not overwrite a refusal.
     away: Option<String>,
-    /// The host was there and the line broke, until the window has heard one or the other: when it is told that it is away.
+    /// The line broke, until the window has heard one or the other: when it is told so.
     broke: Option<Instant>,
     /// The window has gone. Until then its acts may still find the host.
     leave: Option<Instant>,
+    /// The window said its last word before it was on this line.
+    early: bool,
+}
+
+/// Ends once it is certain that the host is away. From a break on until the next greeting, or until the window heard it.
+type Proof = Option<Later<'static, ()>>;
+
+/// What the window has to hear next of a host that is not there: when its patience is over that the host is away, if that is
+/// certain by then, else that nobody knows yet, and then that it is away as soon as it is.
+async fn news(broke: Option<Instant>, gone: &mut Proof) -> &'static str {
+    let Some(gone) = gone else { return pending().await };
+    if let Some(at) = broke {
+        sleep_until(at).await;
+        return tokio::select! {
+            biased;
+            () = gone => AWAY,
+            () = ready(()) => COMING,
+        };
+    }
+    gone.await;
+    AWAY
 }
 
 impl<R: Road, T: Send> Client<R, T> {
     async fn run(mut self) {
         let mut wait = SOON;
+        let mut gone: Proof = None;
         while !self.done() {
             let (began, done) = (Instant::now(), self.kept.done);
             // Once read, a last reply must survive a failed write even if the window is full.
-            if let Some(bye) = self.talk().await.unwrap_or_else(|why| Refusal::notice(&why)) {
+            if let Some(bye) = self.talk(&mut gone).await.unwrap_or_else(|why| Refusal::notice(&why)) {
                 self.hear(bye).await;
+                gone = None;
             }
             self.pay().await;
+            for id in self.kept.once.clone() {
+                self.says_broke(id).await;
+            }
             // A host that was there a moment ago is worth trying at once; one that is not, or ends the line right away
             // with nothing done, less and less often.
-            let failed =
-                self.away.is_some() || self.broke.is_some() || began.elapsed() < WORKS && self.kept.done == done;
+            let failed = self.away.is_some() || gone.is_some() || began.elapsed() < WORKS && self.kept.done == done;
             wait = if failed && self.leave.is_none() { (wait * 2).min(LATER) } else { SOON };
-            if self.away.is_none() && self.broke.is_none() {
+            if self.away.is_none() && gone.is_none() {
                 // Before the first welcome there is nothing that a person could go on seeing.
                 let patience = if self.kept.start.is_some() { self.road.patience() } else { Duration::ZERO };
                 self.broke = Some(Instant::now() + patience);
+                let road = self.road.clone();
+                gone = Some(Box::pin(async move { road.gone().await }));
             }
-            self.says_away().await;
+            if self.broke.is_some_and(|at| Instant::now() >= at) {
+                let words = news(self.broke, &mut gone).await;
+                self.says(words, &mut gone).await;
+            }
             let until = Instant::now() + wait;
             let wake = self.wake.clone();
             let foreground = wake.notified();
             tokio::pin!(foreground);
+            let road = self.road.clone();
+            let mut calls = road.calls();
             while !self.done() {
                 let broke = self.broke;
                 tokio::select! {
                     up = self.window() => if let Some(up) = up {
                         self.take(up).await;
                     },
-                    () = at(broke) => self.says_away().await,
+                    words = news(broke, &mut gone) => self.says(words, &mut gone).await,
                     () = sleep_until(until) => break,
                     () = &mut foreground => break,
+                    () = &mut calls => break,
                 }
             }
         }
     }
 
-    /// Once its time has come.
-    async fn says_away(&mut self) {
-        if self.broke.is_some_and(|at| Instant::now() >= at) {
-            self.hear(Down::Bye { words: nova_model::AWAY.into() }).await;
-            self.broke = None;
+    /// What `news` gave.
+    async fn says(&mut self, words: &'static str, gone: &mut Proof) {
+        // It may be asked once more when the window has no room now and the line comes to its end meanwhile.
+        if words == AWAY {
+            *gone = Some(Box::pin(ready(())));
+        }
+        // Who never saw the host is told that it is being looked for by the window itself.
+        if words == AWAY || self.kept.start.is_some() {
+            self.hear(Down::Bye { words: words.into() }).await;
+        }
+        self.broke = None;
+        if words == AWAY {
+            *gone = None;
         }
     }
 
@@ -225,11 +278,16 @@ impl<R: Road, T: Send> Client<R, T> {
                         return None;
                     };
                     // Even a word for a different host consumes its place in the queue.
-                    let stale = self.kept.start.is_some() && self.kept.before_welcome != Some(0);
+                    self.early = self.kept.before_welcome != Some(0);
+                    let stale = self.kept.start.is_some() && self.early;
                     if let Some(left) = &mut self.kept.before_welcome {
                         *left = left.saturating_sub(1);
                     }
                     let (to, mut up, seen) = (self.address)(up);
+                    let before = seen.is_some_and(|n| n != self.welcomes);
+                    if before && matches!(&up, Up::Get { get, .. } if is_show(get)) {
+                        continue;
+                    }
                     if to.is_none_or(|id| *self.kept.host.get_or_insert(id) == id) {
                         if let Up::Lent(all) = &mut up {
                             // Reports queued before the sender left can still follow a replay.
@@ -237,7 +295,7 @@ impl<R: Road, T: Send> Client<R, T> {
                                 all.retain(|loan| !loan.tab);
                             }
                             // First contact accepts work composed before the first greeting.
-                            let behind = self.welcomes > 1 && seen.is_some_and(|n| n != self.welcomes);
+                            let behind = self.welcomes > 1 && before;
                             self.kept.filter_turns(all, stale || behind);
                         }
                         return Some(up);
@@ -250,14 +308,25 @@ impl<R: Road, T: Send> Client<R, T> {
         pending().await
     }
 
-    /// Keeps what was said, ready to go. What could never arrive gets its answer here.
+    /// Keeps what was said, ready to go. What could never arrive gets its answer here. A Stop that is too late gets none: the
+    /// window counts the same time and has given it up.
     async fn take(&mut self, up: Up) -> Option<Out> {
+        if matches!(&up, Up::Do(it) if self.dated && it.is_too_late()) {
+            return None;
+        }
         let out = Out::words(&up).ok();
         match up {
             Up::Do(it) if out.is_none() => {
                 let no = No { code: NoCode::Invalid, words: "This is too long to send.".into() };
                 self.owed = Some(Down::Done { id: it.id, outcome: Outcome::No(no) });
                 self.pay().await;
+            }
+            Up::Get { id, get } if get.is_once() => {
+                self.kept.once.push(id);
+                if self.early || out.is_none() {
+                    self.says_broke(id).await;
+                    return None;
+                }
             }
             up => self.kept.keep(up),
         }
@@ -271,6 +340,12 @@ impl<R: Road, T: Send> Client<R, T> {
             Some(until) => timeout(until.saturating_duration_since(Instant::now()), room).await.ok()?.ok(),
             None => room.await.ok(),
         }
+    }
+
+    /// To whoever asked something that is said only once: it is not known what became of it, and it does not go again.
+    async fn says_broke(&mut self, id: u64) {
+        let no = No { code: NoCode::Failed, words: nova_model::BROKE.into() };
+        self.hear(Down::Got { id, got: Err(no) }).await;
     }
 
     async fn pay(&mut self) {
@@ -307,6 +382,8 @@ impl<R: Road, T: Send> Client<R, T> {
             match &down {
                 Down::Welcome { .. } => {
                     self.welcomes += 1;
+                    // How long a press for this counts only the window knows, and it asks once more by itself.
+                    self.kept.gets.retain(|it| !is_show(&it.1));
                     (self.away, self.broke) = (None, None);
                 }
                 Down::Bye { words } => (self.away, self.broke) = (Some(words.clone()), None),
@@ -317,14 +394,14 @@ impl<R: Road, T: Send> Client<R, T> {
     }
 
     /// One connection, until it breaks or is not needed any more.
-    async fn talk(&mut self) -> io::Result<Option<Down>> {
+    async fn talk(&mut self, gone: &mut Proof) -> io::Result<Option<Down>> {
         let road = Arc::clone(&self.road);
         let dial = || Box::pin(async { timeout(WELCOME, road.dial()).await.map_err(|_| io::ErrorKind::TimedOut)? });
         // A press dials once more beside the one on its way and never ends that: on a slow relay whoever taps still gets there.
         let mut first = dial();
         let mut second = None;
         let stream = loop {
-            let broke = self.broke;
+            let (broke, out) = (self.broke, self.away.is_some() || gone.is_some());
             let beside = async { if let Some((_, dial)) = &mut second { dial.await } else { pending().await } };
             tokio::select! {
                 biased;
@@ -338,12 +415,12 @@ impl<R: Road, T: Send> Client<R, T> {
                         break stream;
                     }
                 }
-                () = self.wake.notified(), if self.away.is_some() || broke.is_some() => {
+                () = self.wake.notified(), if out => {
                     if second.as_ref().is_none_or(|(at, _): &(Instant, _)| at.elapsed() >= PRESS) {
                         second = Some((Instant::now(), dial()));
                     }
                 }
-                () = at(broke) => self.says_away().await,
+                words = news(broke, gone) => self.says(words, gone).await,
             }
         };
         let (mut ear, line, send) = open(stream);
@@ -359,7 +436,7 @@ impl<R: Road, T: Send> Client<R, T> {
                     tokio::select! {
                         biased;
                         first = &mut first => break first.map_err(|_| io::ErrorKind::TimedOut)??,
-                        () = at(broke) => self.says_away().await,
+                        words = news(broke, gone) => self.says(words, gone).await,
                     }
                 }
             };
@@ -368,12 +445,15 @@ impl<R: Road, T: Send> Client<R, T> {
             }
             welcomed = true;
             self.hear(first).await;
+            *gone = None;
             // The sender can leave during the dial. Retrying its acts must not reclaim a replacement's tabs.
             if self.ups.is_closed()
                 && let Some(all) = &mut self.kept.lent
             {
                 all.retain(|loan| !loan.tab);
             }
+            let dated = self.dated;
+            self.kept.acts.retain(|it| !dated || !it.is_too_late());
             for out in self.kept.again().iter().flat_map(Out::words) {
                 line.send(out);
             }
@@ -448,6 +528,8 @@ struct Kept {
     /// them was worth it.
     done: usize,
     gets: Vec<(u64, Get)>,
+    /// Those on their way that are never asked again.
+    once: Vec<u64>,
     pages: Option<Vec<ThingId>>,
     keeps: Option<Vec<ThingId>>,
     rests: Option<Vec<ThingId>>,
@@ -611,13 +693,14 @@ impl Kept {
                 self.done += usize::from(mine);
                 mine
             }
-            Down::Got { id, .. } => take(&mut self.gets, |(get, _)| get == id),
+            Down::Got { id, .. } => take(&mut self.gets, |(get, _)| get == id) || take(&mut self.once, |get| get == id),
             Down::Terminal { down, .. } => {
                 self.done += usize::from(matches!(down, TerminalDown::Typed { .. }));
                 true
             }
             Down::Bye { .. }
             | Down::ComesNewest
+            | Down::Clock(_)
             | Down::Does { .. }
             | Down::Page(_)
             | Down::Window(_)

@@ -483,7 +483,7 @@ async fn whose_plan_another_program_spends_is_said_and_who_that_is_goes_nowhere(
     let folder = tempfile::tempdir().unwrap();
     let [(a, mut programs), (b, _b), (c, _c), (d, _d)] =
         ["a", "b", "c", "d"].map(|name| Puppet::new(name, std::time::Duration::ZERO));
-    let who = |mail| Who { mail, org: Some(1), plan: None };
+    let who = |mail| Who { mail, org: Some(1), ..Who::default() };
     let of = |name: &str| Theirs { of: name.into(), who: Some((name.into(), who(71))), ..Theirs::default() };
     *a.plan.lock().unwrap() = Some(Used { others: ["b", "c", "d"].map(of).into(), ..Used::default() });
     (*b.who.lock().unwrap(), *c.who.lock().unwrap()) = (Some(who(71)), Some(who(72)));
@@ -497,6 +497,540 @@ async fn whose_plan_another_program_spends_is_said_and_who_that_is_goes_nowhere(
     let whose: Vec<_> = said.iter().map(|it| it.whose.clone()).collect();
     assert_eq!(whose, [Whose::Same("b".into()), Whose::Another("c".into()), Whose::Untold]);
     assert!(said.iter().all(|it| it.who.is_none()));
+}
+
+/// Told by a person, 31 December: they had signed in with another account in the program itself, and what was used of the one
+/// before stood there as if it was of the new one.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_used_of_another_account_is_not_said_of_the_one_that_is_signed_in_now() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::{Span, Used, Who};
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", std::time::Duration::ZERO);
+    let who = |mail| Some(Who { mail, org: Some(1), ..Who::default() });
+    let week = Span { minutes: Some(10_080), model: String::new(), percent: 92, until: None };
+    let is = |w: &Window| w.used.iter().any(|it| it.agent == "a" && it.spans[0].percent == 92);
+    *a.who.lock().unwrap() = who(71);
+    *a.plan.lock().unwrap() = Some(Used { spans: vec![week], ..Used::default() });
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let mut turn = async |w: &mut Window| {
+        let thing = w.thread_with(pick_of("a")).await;
+        w.say(thing, "go").await;
+        programs.next().await.answer("Done").await;
+        w.ended(thing, 1).await;
+    };
+    turn(&mut w).await;
+    w.until("its plan", is).await;
+    // From now on it says nothing of it any more, as one does whose maker does not answer.
+    *a.plan.lock().unwrap() = None;
+    turn(&mut w).await;
+    assert!(is(&w), "the same account, so it is still true");
+    *a.who.lock().unwrap() = who(72);
+    turn(&mut w).await;
+    w.until("nothing of the one before", |w| !is(w)).await;
+}
+
+/// So much of its week, as a program says it when it is asked.
+fn week(percent: u8) -> Option<nova_model::health::Used> {
+    let span = nova_model::health::Span { minutes: Some(10_080), model: String::new(), percent, until: None };
+    Some(nova_model::health::Used { spans: vec![span], ..Default::default() })
+}
+
+/// What a window knows of the plan of the only agent there is.
+fn percent(w: &crate::desk::Window) -> Option<u8> {
+    w.used.first().and_then(|it| it.spans.first()).map(|it| it.percent)
+}
+
+/// The person looks at the plans, and sees that in the end.
+async fn looks_at_plans(w: &mut crate::desk::Window, sees: Option<u8>) {
+    let before = w.got.len();
+    w.send(Up::Get { id: 1, get: Get::Plans });
+    w.until("an answer", |w| w.got[before..].iter().any(|it| matches!(it, Got::Plans(_)))).await;
+    w.until("what is known of that", |w| percent(w) == sees).await;
+}
+
+/// Its talk says what is used until that has the mark of its account. By then Nova has found who is signed in there.
+async fn says_whose_it_is(w: &mut crate::desk::Window, program: &crate::desk::puppet::Program, mark: u16) {
+    let end = std::time::Instant::now() + crate::desk::LONG_ENOUGH;
+    for new in (20..90).cycle() {
+        assert!(std::time::Instant::now() < end, "it never had the mark {mark}: {:?}", w.used);
+        program.tell(nova_agents::Event::Used(week(new).unwrap().spans, String::new())).await;
+        w.until("what its talk says", |w| percent(w) == Some(new)).await;
+        if w.used[0].of == Some(mark) {
+            return;
+        }
+    }
+}
+
+/// No newer program can come while the one that is there is asked something. Eleven tests of updates were red because the first
+/// talk of an account had its plan asked, of which nobody had ever seen anything.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_talk_has_no_plan_asked_of_which_nothing_was_known() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::Who;
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", std::time::Duration::ZERO);
+    *a.who.lock().unwrap() = Some(Who { mail: 71, mark: Some(71), ..Who::default() });
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "go").await;
+    let mut program = programs.next().await;
+    program.answer("Done").await;
+    w.ended(thing, 1).await;
+    says_whose_it_is(&mut w, &program, 71).await;
+    assert_eq!(a.plan_asked.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+/// Two who read that change, 31 December: whoever only looked at the limits was never compared with who was in before, for
+/// only the start of a talk did that. What nobody wrote an owner beside, as before that change, counted as that of the next.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_only_looks_at_the_plans_sees_nothing_of_the_account_before() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::{Used, Who};
+    let who = |mail| Some(Who { mail, org: Some(1), ..Who::default() });
+    let silent = || Some(Used { no: "It did not say.".into(), ..Used::default() });
+    for first in [who(71), None] {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, _programs) = Puppet::new("a", std::time::Duration::ZERO);
+        // Each engine asks at once. One that has just asked waits for a minute.
+        let looks = async |who, plan, sees| {
+            (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (who, plan);
+            let _host = Here::start(folder.path(), &[&a]);
+            looks_at_plans(&mut Window::open(folder.path()), sees).await;
+        };
+        looks(first, week(92), Some(92)).await;
+        // The same account, so it is still true.
+        looks(first, silent(), Some(92)).await;
+        looks(who(72), silent(), None).await;
+        looks(who(72), week(17), Some(17)).await;
+        looks(who(71), week(93), Some(93)).await;
+    }
+}
+
+/// On a desktop of the owner 92 % stood there since the day before, of an account that was gone. Nobody has to begin a session or
+/// look at the plans for that to go.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_an_engine_begins_with_is_not_of_an_account_that_is_gone() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::Who;
+    let who = |mail| Some(Who { mail, org: Some(1), ..Who::default() });
+    for first in [who(71), None] {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, _programs) = Puppet::new("a", std::time::Duration::ZERO);
+        (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (first, week(92));
+        let host = Here::start(folder.path(), &[&a]);
+        looks_at_plans(&mut Window::open(folder.path()), Some(92)).await;
+        drop(host);
+        (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (who(72), week(17));
+        let _host = Here::start(folder.path(), &[&a]);
+        Window::open(folder.path()).until("that of who is in now", |w| percent(w) == Some(17)).await;
+    }
+}
+
+/// The engine was ended between two writes: who is in now stood there, and beside it the numbers of the one before.
+#[tokio::test(flavor = "multi_thread")]
+async fn numbers_that_were_left_behind_are_not_said_of_who_is_in_now() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::Who;
+    let who = |mail| Some(Who { mail, org: Some(1), mark: Some(mail as u16), ..Who::default() });
+    let folder = tempfile::tempdir().unwrap();
+    let (a, _programs) = Puppet::new("a", std::time::Duration::ZERO);
+    (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (who(71), week(92));
+    let host = Here::start(folder.path(), &[&a]);
+    looks_at_plans(&mut Window::open(folder.path()), Some(92)).await;
+    drop(host);
+    let mut store = nova_store::Store::open(&folder.path().join("nova.db")).unwrap();
+    let written = store.write(nova_store::Keep::Disk, |w| {
+        let (id, was) = w.all_kept::<Who>("plan-of")?.remove(0);
+        w.keep("plan-of", id, who(72).as_ref())?;
+        Ok(was)
+    });
+    assert_eq!(written.unwrap().0.mail, 71);
+    drop(store);
+    (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (who(72), week(17));
+    let _host = Here::start(folder.path(), &[&a]);
+    Window::open(folder.path()).until("that of who is in now", |w| percent(w) == Some(17)).await;
+}
+
+/// Codex says nothing that tells one team from another, so nobody can say whose its numbers are then. They had the mark of who
+/// was in before, and a window took them for one plan with that account on another computer.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_nobody_can_say_whose_it_is_has_not_the_mark_of_the_one_before() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::{Amount, Used, Who};
+    let own = Some(Who { mail: 71, mark: Some(7), ..Who::default() });
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", std::time::Duration::ZERO);
+    let credits = Used { amounts: vec![Amount { left: Some(42_000), ..Amount::default() }], ..week(33).unwrap() };
+    (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (own, Some(credits));
+    let host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    looks_at_plans(&mut w, Some(33)).await;
+    assert_eq!((w.used[0].of, w.used[0].amounts.len()), (Some(7), 1));
+    // The person goes over to a team in the program itself. First a talk says what is used of it.
+    (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (None, week(92));
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "go").await;
+    let mut now = programs.next().await;
+    let key = now.begin().await;
+    now.tell(nova_agents::Event::Used(week(91).unwrap().spans, String::new())).await;
+    w.until("what its talk says", |w| percent(w) == Some(91)).await;
+    assert_eq!((w.used[0].of, w.used[0].amounts.len()), (None, 0), "nor are the credits of the other one its own");
+    now.words(&key, "Done").await;
+    now.end(key, Why::Done).await;
+    w.ended(thing, 1).await;
+    drop((w, host));
+    // And then its program, which a new engine asks at once.
+    let host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    looks_at_plans(&mut w, Some(92)).await;
+    assert_eq!(w.used[0].of, None);
+    drop((w, host));
+    // The one from before is there again. Nobody else was named since, and yet the numbers of the team are not its own.
+    (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (own, week(34));
+    let _host = Here::start(folder.path(), &[&a]);
+    Window::open(folder.path()).until("its own", |w| w.used.first().is_some_and(|it| it.of == Some(7))).await;
+}
+
+/// Found by a reader, 31 December: `claude auth logout` in a terminal, and the foot kept the numbers until their week was over.
+#[tokio::test(flavor = "multi_thread")]
+async fn who_signs_out_in_the_program_itself_leaves_no_numbers_behind() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::Who;
+    let folder = tempfile::tempdir().unwrap();
+    let (a, _programs) = Puppet::new("a", std::time::Duration::ZERO);
+    (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (Some(Who { mail: 71, ..Who::default() }), week(92));
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    looks_at_plans(&mut w, Some(92)).await;
+    a.out.store(true, std::sync::atomic::Ordering::SeqCst);
+    (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (None, None);
+    w.send(Up::Get { id: 5, get: Get::Agents });
+    w.until("they are gone", |w| w.used.is_empty()).await;
+}
+
+/// The question went out while the one before was still in, and its answer came when somebody else was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_answer_about_the_account_before_is_not_said_of_the_one_that_is_in_now() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::Who;
+    let who = |mail| Some(Who { mail, org: Some(1), mark: Some(mail as u16), ..Who::default() });
+    // The last one: when the answer comes nobody can say any more who is there, and somebody else was found meanwhile.
+    for (talks, told) in [(true, true), (false, true), (true, false)] {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, mut programs) = Puppet::new("a", std::time::Duration::ZERO);
+        (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (who(71), week(92));
+        let _host = Here::start(folder.path(), &[&a]);
+        let mut w = Window::open(folder.path());
+        let waits = a.plan_waits.lock().await;
+        w.send(Up::Get { id: 7, get: Get::Plans });
+        w.until("it is asked", |_| a.plan_asked.load(std::sync::atomic::Ordering::SeqCst) == 1).await;
+        (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (who(72), week(17));
+        if talks {
+            let thing = w.thread_with(pick_of("a")).await;
+            w.say(thing, "go").await;
+            let mut program = programs.next().await;
+            program.answer("Done").await;
+            w.ended(thing, 1).await;
+            if !told {
+                says_whose_it_is(&mut w, &program, 72).await;
+            }
+        }
+        if !told {
+            *a.who.lock().unwrap() = None;
+        }
+        drop(waits);
+        w.until("that of who is in now", |w| {
+            assert_ne!(percent(w), Some(92), "talks: {talks}, told: {told}");
+            percent(w) == Some(17)
+        })
+        .await;
+    }
+}
+
+/// A session of the account before goes on in its program, and says after each turn what is used of its plan.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_talk_of_the_account_before_says_of_its_plan_is_not_said_of_the_one_that_is_in_now() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::Who;
+    let who = |mail| Some(Who { mail, org: Some(1), ..Who::default() });
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", std::time::Duration::ZERO);
+    (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (who(71), week(92));
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let old = w.thread_with(pick_of("a")).await;
+    w.say(old, "go").await;
+    let mut before = programs.next().await;
+    before.answer("Done").await;
+    w.until("its plan", |w| percent(w) == Some(92)).await;
+    // Somebody else signs in, and begins to talk.
+    (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (who(72), week(17));
+    let new = w.thread_with(pick_of("a")).await;
+    w.say(new, "go").await;
+    let mut now = programs.next().await;
+    now.answer("Done").await;
+    w.until("that of who is in now", |w| percent(w) == Some(17)).await;
+    w.say(old, "go on").await;
+    let key = before.begin().await;
+    before.tell(nova_agents::Event::Used(week(93).unwrap().spans, String::new())).await;
+    before.words(&key, "Done").await;
+    before.end(key, Why::Done).await;
+    w.ended(old, 2).await;
+    assert_eq!(percent(&w), Some(17));
+    // Its own account may say it as before.
+    now.tell(nova_agents::Event::Used(week(18).unwrap().spans, String::new())).await;
+    w.until("more of the same", |w| percent(w) == Some(18)).await;
+}
+
+/// Found by a reader, 31 December. Somebody else signs in outside Nova while an old session still works with the account before,
+/// and that one meets the limit of its plan. Every session of that agent waited until then, for days, though the plan of who is in
+/// now was hardly used.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_limit_of_the_account_before_holds_up_nobody_who_works_with_the_one_that_is_in_now() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::Who;
+    let who = |mail| Some(Who { mail, org: Some(1), mark: Some(mail as u16), ..Who::default() });
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", std::time::Duration::ZERO);
+    (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (who(71), week(92));
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let old = w.thread_with(pick_of("a")).await;
+    w.say(old, "go").await;
+    let mut before = programs.next().await;
+    before.answer("Done").await;
+    says_whose_it_is(&mut w, &before, 71).await;
+    (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (who(72), week(3));
+    let new = w.thread_with(pick_of("a")).await;
+    w.say(new, "go").await;
+    let mut now = programs.next().await;
+    now.answer("Done").await;
+    w.until("that of who is in now", |w| percent(w) == Some(3)).await;
+
+    let item = w.say(old, "go on").await;
+    let key = before.begin().await;
+    before.end(key, Why::Limit { until: Some(nova_store::now() + 3 * 86_400_000) }).await;
+    // It goes once more at once, to a program that begins with the sign-in of now, and the talk says nothing of a limit.
+    let mut after = programs.next().await;
+    assert_eq!(after.resume.as_deref(), Some("a-talk"));
+    after.answer("Here.").await;
+    w.until("the answer", |w| w.words(old).last() == Some(&"Here.") && !w.busy(old)).await;
+    let says_so = |w: &Window| {
+        w.all(old).any(|it| matches!(&it.body, Body::Ended(it) if it.why != Why::Done && it.goes_on.is_none()))
+    };
+    let row = w.thing(old);
+    assert!(w.sent(item) == Some(Sent::Taken) && !row.waits && row.limit.is_none() && !says_so(&w), "{row:?}");
+    before.gone().await;
+    // Nor does anybody else wait.
+    w.say(new, "go on").await;
+    now.answer("Done").await;
+    w.ended(new, 2).await;
+
+    // The limit of who is in now counts as ever.
+    let until = nova_store::now() + 3 * 86_400_000;
+    w.say(new, "once more").await;
+    let key = now.begin().await;
+    now.end(key, Why::Limit { until: Some(until) }).await;
+    let stands =
+        |w: &Window, thing| w.thing(thing).waits && w.thing(thing).limit == Some(AtLimit { until: Some(until) });
+    w.until("it waits", |w| stands(w, new)).await;
+    w.say(old, "once more").await;
+    w.until("so does the other one", |w| stands(w, old)).await;
+    assert!(programs.none());
+}
+
+/// The same the other way round: first the limit, of which the numbers of the plan said nothing, and then somebody else signs in.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_waits_at_a_limit_goes_on_when_somebody_else_is_found_to_be_in() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::Who;
+    let who = |mail| Some(Who { mail, org: Some(1), mark: Some(mail as u16), ..Who::default() });
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", std::time::Duration::ZERO);
+    (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (who(71), week(92));
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let old = w.thread_with(pick_of("a")).await;
+    w.say(old, "go").await;
+    let mut before = programs.next().await;
+    before.answer("Done").await;
+    says_whose_it_is(&mut w, &before, 71).await;
+    let until = nova_store::now() + 3 * 86_400_000;
+    let item = w.say(old, "go on").await;
+    let key = before.begin().await;
+    before.end(key, Why::Limit { until: Some(until) }).await;
+    let limit = Some(AtLimit { until: Some(until) });
+    w.until("it waits", |w| w.thing(old).waits && w.thing(old).limit == limit).await;
+
+    // Another model has a limit of its own, so this one begins, and with it Nova finds who is in.
+    (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (who(72), week(3));
+    let new = w.thread_with(Pick { model: Some("other".into()), ..pick_of("a") }).await;
+    w.say(new, "go").await;
+    let mut now = programs.next().await;
+    now.answer("Done").await;
+    // The old program still works with the sign-in of before and says the same once more. Then a new one has the message.
+    let key = before.begin().await;
+    before.end(key, Why::Limit { until: Some(until) }).await;
+    let mut after = programs.next().await;
+    after.answer("Here.").await;
+    w.until("the answer", |w| w.words(old).last() == Some(&"Here.") && !w.busy(old)).await;
+    let row = w.thing(old);
+    assert!(w.sent(item) == Some(Sent::Taken) && !row.waits && row.limit.is_none(), "{row:?}");
+}
+
+/// What a program that goes on with a talk says of the plan before anything else, as Claude Code does. It is known a moment later
+/// whose that is, so it waits for that. Until 31 December the plan was asked once more for each such start, with a program of its
+/// own.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_talk_says_before_it_is_known_whose_it_is_counts_once_that_is_known() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::Who;
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", std::time::Duration::ZERO);
+    *a.who.lock().unwrap() = Some(Who { mail: 71, mark: Some(71), ..Who::default() });
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let waits = a.who_waits.lock().await;
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "go").await;
+    let mut program = programs.next().await;
+    program.tell(nova_agents::Event::Used(week(33).unwrap().spans, String::new())).await;
+    program.answer("Done").await;
+    w.ended(thing, 1).await;
+    assert_eq!(percent(&w), None, "nobody knows yet whose it is");
+    drop(waits);
+    w.until("what it said, and whose it is", |w| percent(w) == Some(33) && w.used[0].of == Some(71)).await;
+    assert_eq!(a.plan_asked.load(std::sync::atomic::Ordering::SeqCst), 0, "and nobody had to ask for that");
+}
+
+/// Found by a reader, 31 December. Codex says nothing that tells one team from another, so nobody can name whose such a session
+/// is. It still ran when somebody else had signed in and was found, and its next word about the plan stood there as that of the
+/// one who is in now.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_talk_that_nobody_can_name_says_is_not_said_of_somebody_who_was_found_since() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::Who;
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", std::time::Duration::ZERO);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let team = w.thread_with(pick_of("a")).await;
+    w.say(team, "go").await;
+    let mut of_team = programs.next().await;
+    of_team.answer("Done").await;
+    of_team.tell(nova_agents::Event::Used(week(91).unwrap().spans, String::new())).await;
+    w.until("what the team used", |w| percent(w) == Some(91)).await;
+    // Somebody with a name signs in, and begins to talk.
+    let own = Some(Who { mail: 72, mark: Some(72), ..Who::default() });
+    (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (own, week(17));
+    let new = w.thread_with(pick_of("a")).await;
+    w.say(new, "go").await;
+    programs.next().await.answer("Done").await;
+    w.until("that of who is in now", |w| percent(w) == Some(17)).await;
+    w.say(team, "go on").await;
+    let key = of_team.begin().await;
+    of_team.tell(nova_agents::Event::Used(week(92).unwrap().spans, String::new())).await;
+    of_team.words(&key, "Done").await;
+    of_team.end(key, Why::Done).await;
+    w.ended(team, 2).await;
+    assert_eq!((percent(&w), w.used[0].of), (Some(17), Some(72)));
+}
+
+/// The other way round: the person went over to a team, and a session with their own account still runs.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_talk_with_a_name_says_is_not_said_of_a_team_that_has_none() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::Who;
+    // They look at the plans, or begin another talk, and by that Nova finds out.
+    for looks in [true, false] {
+        let folder = tempfile::tempdir().unwrap();
+        let (a, mut programs) = Puppet::new("a", std::time::Duration::ZERO);
+        *a.who.lock().unwrap() = Some(Who { mail: 71, mark: Some(71), ..Who::default() });
+        let _host = Here::start(folder.path(), &[&a]);
+        let mut w = Window::open(folder.path());
+        let old = w.thread_with(pick_of("a")).await;
+        w.say(old, "go").await;
+        let mut before = programs.next().await;
+        before.answer("Done").await;
+        w.ended(old, 1).await;
+        says_whose_it_is(&mut w, &before, 71).await;
+        (*a.who.lock().unwrap(), *a.plan.lock().unwrap()) = (None, week(92));
+        if looks {
+            looks_at_plans(&mut w, Some(92)).await;
+        } else {
+            let team = w.thread_with(pick_of("a")).await;
+            w.say(team, "go").await;
+            let mut now = programs.next().await;
+            now.answer("Done").await;
+            w.ended(team, 1).await;
+            for new in (91..=92).cycle() {
+                now.tell(nova_agents::Event::Used(week(new).unwrap().spans, String::new())).await;
+                w.until("what the team used", |w| percent(w) == Some(new)).await;
+                if new == 92 && w.used[0].of.is_none() {
+                    break;
+                }
+            }
+        }
+        w.say(old, "go on").await;
+        let key = before.begin().await;
+        before.tell(nova_agents::Event::Used(week(18).unwrap().spans, String::new())).await;
+        before.words(&key, "Done").await;
+        before.end(key, Why::Done).await;
+        w.ended(old, 2).await;
+        assert_eq!((percent(&w), w.used[0].of), (Some(92), None), "looks: {looks}");
+    }
+}
+
+/// The person signed in anew and goes on with an old session. That is the talk of two accounts now, and still its program works
+/// with the new sign-in. So what it says of the plan counts at once, and is not asked for minute by minute.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_talk_that_goes_on_with_a_new_sign_in_says_what_is_used_of_that_one() {
+    use crate::desk::{Window, puppet::*};
+    use nova_model::health::Who;
+    let who = |mail| Some(Who { mail, mark: Some(mail as u16), ..Who::default() });
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", std::time::Duration::ZERO);
+    *a.who.lock().unwrap() = who(71);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "go").await;
+    let mut before = programs.next().await;
+    before.answer("Done").await;
+    w.ended(thing, 1).await;
+    says_whose_it_is(&mut w, &before, 71).await;
+    before.leaves().await;
+    *a.who.lock().unwrap() = who(72);
+    w.say(thing, "go on").await;
+    let mut now = programs.next().await;
+    assert!(now.resume.is_some(), "it goes on with the old talk");
+    now.answer("Done").await;
+    w.ended(thing, 2).await;
+    says_whose_it_is(&mut w, &now, 72).await;
+}
+
+/// Grok Build and Antigravity say it when a talk begins. What was used stood at the foot until somebody looked at that agent by
+/// hand.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_talk_that_says_nobody_is_in_leaves_no_numbers_behind() {
+    use crate::desk::{Window, puppet::*};
+    let folder = tempfile::tempdir().unwrap();
+    let (a, mut programs) = Puppet::new("a", std::time::Duration::ZERO);
+    *a.plan.lock().unwrap() = week(92);
+    let _host = Here::start(folder.path(), &[&a]);
+    let mut w = Window::open(folder.path());
+    looks_at_plans(&mut w, Some(92)).await;
+    let thing = w.thread_with(pick_of("a")).await;
+    w.say(thing, "go").await;
+    let mut program = programs.next().await;
+    program.answer("Done").await;
+    w.ended(thing, 1).await;
+    assert_eq!(percent(&w), Some(92));
+    program.tell(nova_agents::Event::Who { signed_in: Some(false), models: vec![], selected: None }).await;
+    w.until("they are gone", |w| w.used.is_empty()).await;
 }
 
 /// OMP prints them beside its limits. The answer that nobody can read is that of a program that was ended in the middle, and

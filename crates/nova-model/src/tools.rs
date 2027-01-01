@@ -262,6 +262,12 @@ pub enum Want {
         state: Option<PlanState>,
         came: Option<String>,
     },
+    /// The person may bring sessions of other programs over. Nothing is looked at before they choose.
+    Bring {
+        /// What they search for first.
+        #[serde(default)]
+        find: String,
+    },
     /// Which command decides the goal that the person gave this thread.
     Goal {
         command: String,
