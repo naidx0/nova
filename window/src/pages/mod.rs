@@ -78,6 +78,8 @@ mod sign_ins;
 #[cfg(all(test, target_os = "macos"))]
 mod sign_ins_tests;
 pub mod signed;
+#[cfg(test)]
+mod signed_tests;
 pub mod slack;
 #[cfg(test)]
 mod slack_tests;
