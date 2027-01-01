@@ -447,7 +447,8 @@ fn whoever_follows_sees_a_window_go_on_while_its_agent_waits() {
         assert!((least..=most).contains(&came), "{came} pictures came");
     }
     let looked = MOVES[1].load(Ordering::Relaxed);
-    assert!(looked <= 5, "one that stands still was pictured {looked} times in three seconds");
+    // The first, three that are the same, one after the step and the one that stays when it is done. Without an end it is nine.
+    assert!(looked <= 6, "one that stands still was pictured {looked} times in three seconds");
 }
 
 #[test]
