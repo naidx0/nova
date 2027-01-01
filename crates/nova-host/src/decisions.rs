@@ -110,6 +110,9 @@ struct Behind {
     hands_off: bool,
     /// What a rule chose.
     chose: Option<u32>,
+    /// Nova chose this by itself, for a session that the limit of its plan cut off.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    alone: bool,
     /// Threads that stand still because of this, with their messages that did not get through.
     waits: Vec<(ThingId, Vec<ItemId>)>,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
@@ -334,7 +337,10 @@ pub fn undo(w: &mut Write, id: DecisionId) -> Result<acts::Then> {
     if let Some(it) = behind.anew.as_ref().filter(|_| choice == Some(1)) {
         it.back(w)?;
     }
-    match choice.and_then(|choice| behind.deeds.get(choice as usize)) {
+    let deed = choice.and_then(|choice| behind.deeds.get(choice as usize));
+    // Nothing happened yet, so it is the same question, and a press that came before this was answered means it.
+    let same = matches!(deed, Some(Deed::ResumeAt(_)));
+    match deed {
         // It went on since, so there is nothing to ask any more.
         Some(Deed::Nothing) if it.source == trouble::SOURCE && !trouble::stands(w, &it)? => {
             return refuse(NoCode::Late, "This has already ended.");
@@ -375,8 +381,11 @@ pub fn undo(w: &mut Write, id: DecisionId) -> Result<acts::Then> {
     }
     behind.hands_off = true;
     behind.chose = None;
+    if std::mem::take(&mut behind.alone) {
+        trouble::still_stand(w, &mut it, &behind)?;
+    }
     w.keep(BEHIND, id.0, Some(&behind))?;
-    if it.source == trouble::SOURCE {
+    if it.source == trouble::SOURCE && !same {
         it.made = w.now.max(it.made.saturating_add(1));
     }
     (it.state, it.later) = (Decided::Open, None);
@@ -386,11 +395,13 @@ pub fn undo(w: &mut Write, id: DecisionId) -> Result<acts::Then> {
 }
 
 /// Lets threads go on: what did not get through is sent again, else they are told to go on. Gives what goes out now.
-/// `by`: the choice that can still be taken back, and with it these messages.
+/// `by`: the choice that can still be taken back, and with it these messages. `alone`: no person is there, so nothing counts
+/// as said by one.
 fn resume(
     w: &mut Write,
     waits: &[(ThingId, Vec<ItemId>)],
     by: Option<DecisionId>,
+    alone: bool,
 ) -> Result<Vec<(ThingId, Vec<ItemId>)>> {
     let mut sent = vec![];
     for (thing, items) in waits {
@@ -414,11 +425,17 @@ fn resume(
             crate::rooms::asks_again(w, *thing, n)?;
         }
         if !again.is_empty() {
-            crate::tools::person(w, *thing)?;
+            if !alone {
+                crate::tools::person(w, *thing)?;
+            }
             acts::goes_on(w, *thing)?;
         } else if !w.thing(*thing)?.is_some_and(|t| matches!(t.mark, Mark::Working { .. } | Mark::Asks)) {
-            let item = ItemId::new();
+            let (item, chain) = (ItemId::new(), w.chain(*thing)?);
             acts::generated(w, *thing, item, GO_ON, How::Next, |_| true)?;
+            if alone {
+                foreign::wrote(w, *thing, item)?;
+                w.set_chain(*thing, chain)?;
+            }
             plans::goes_on(w, *thing, item, true)?;
             again.push((item, None));
         }
@@ -598,7 +615,7 @@ pub fn calms(w: &mut Write, routine: RoutineId) -> Result<()> {
     trouble::pass(w, routine.went_wrong())
 }
 
-pub use trouble::{chose, needs_newer, plain, refuses, refuses_no_more, stopped, went_well};
+pub use trouble::{all_stay, chose, needs_newer, plain, refuses, refuses_no_more, stopped, went_well};
 
 /// After every write, under its lock: whether there is something to do here.
 pub fn heard(host: &Host, news: &News) {

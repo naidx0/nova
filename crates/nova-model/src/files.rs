@@ -7,7 +7,8 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{
     borrow::Cow,
-    collections::BTreeSet,
+    cell::RefCell,
+    collections::{BTreeSet, HashMap},
     io,
     path::{Component, Path, PathBuf},
 };
@@ -447,19 +448,35 @@ pub fn has_git(folder: &Path) -> bool {
 /// Where git keeps what it knows of the folder that has a `.git`: in there, or where that file says, as in a second checkout.
 /// Nothing when it says nothing. Git goes to all of these places by itself, so nobody asks it before this is known.
 pub fn git_dir(top: &Path) -> Result<Option<PathBuf>, Far> {
-    let says = |at: &Path, name: &str| Ok(std::fs::read_to_string(within(at, name).ok_or(Far)?).unwrap_or_default());
-    let git = within(top, ".git").ok_or(Far)?;
+    git_keeps(top, None, &|it| it.read_link().ok())
+}
+
+/// The file of this name in there.
+pub fn git_file(top: &Path, name: &str) -> Result<Option<PathBuf>, Far> {
+    git_keeps(top, Some(name), &|it| it.read_link().ok())
+}
+
+fn git_keeps(top: &Path, name: Option<&str>, link: &dyn Fn(&Path) -> Option<PathBuf>) -> Result<Option<PathBuf>, Far> {
+    // All these names have most of their way in common.
+    let known = RefCell::new(HashMap::new());
+    let link = |at: &Path| known.borrow_mut().entry(at.to_owned()).or_insert_with(|| link(at)).clone();
+    let within = |at: &Path, name: &str| seen_from(at, name, &link).ok_or(Far);
+    let says = |at: &Path, name: &str| Ok(std::fs::read_to_string(within(at, name)?).unwrap_or_default());
+    let git = within(top, ".git")?;
     let dir = match std::fs::read_to_string(&git) {
         Ok(it) => match it.strip_prefix("gitdir:") {
-            Some(it) => within(top, it.trim()).ok_or(Far)?,
+            Some(it) => within(top, it.trim())?,
             None => return Ok(None),
         },
         Err(_) => git,
     };
-    let common = within(&dir, says(&dir, "commondir")?.trim()).ok_or(Far)?;
-    let objects = within(&common, "objects").ok_or(Far)?;
+    let common = within(&dir, says(&dir, "commondir")?.trim())?;
+    let objects = within(&common, "objects")?;
     let others = says(&objects, "info/alternates")?;
-    if others.lines().any(|it| within(&objects, it).is_none()) { Err(Far) } else { Ok(Some(dir)) }
+    if others.lines().any(|it| within(&objects, it).is_err()) {
+        return Err(Far);
+    }
+    name.map_or(Ok(dir.clone()), |it| within(&dir, it)).map(Some)
 }
 
 /// The computer that a path names, or a thing of Windows that is no file.
@@ -701,6 +718,25 @@ mod tests {
             std::os::unix::fs::symlink(&other, shop.join("out")).unwrap();
             assert!(within(&shop, "out/b.png").is_some() && inside(&shop, "out/b.png").is_none());
         }
+    }
+
+    /// Each folder on the way is read for a link, and Windows opens it for that. It was the same way five times.
+    #[test]
+    fn on_the_way_to_what_git_keeps_each_folder_is_asked_for_once() {
+        let room = tempfile::tempdir().unwrap();
+        let top = real(room.path()).unwrap().join("shop");
+        std::fs::create_dir_all(top.join(".git/objects/info")).unwrap();
+        std::fs::write(top.join(".git/objects/info/alternates"), "../../../other\n").unwrap();
+        let asked = std::cell::RefCell::new(vec![]);
+        let link = |it: &Path| {
+            asked.borrow_mut().push(it.to_owned());
+            it.read_link().ok()
+        };
+        assert_eq!(git_keeps(&top, Some("HEAD"), &link), Ok(Some(top.join(".git/HEAD"))));
+        let asked = asked.into_inner();
+        let once: BTreeSet<_> = asked.iter().collect();
+        assert!(once.len() > top.components().count());
+        assert_eq!(asked.len(), once.len(), "{asked:#?}");
     }
 
     /// Each leads to a folder that is there, so only the way it is written can be the reason.

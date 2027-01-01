@@ -37,6 +37,8 @@ pub enum Unpaired {
     Silent,
     /// Nothing goes out from here.
     Offline,
+    /// Nobody shows these words now.
+    Words,
 }
 
 impl std::fmt::Display for Unpaired {
@@ -46,6 +48,7 @@ impl std::fmt::Display for Unpaired {
             Self::Spent => "This link works no more. Ask for a new one",
             Self::Silent => "The other computer does not answer",
             Self::Offline => "This computer has no internet",
+            Self::Words => "No computer shows these words now",
         })
     }
 }
@@ -62,7 +65,7 @@ impl From<Unpaired> for io::Error {
     fn from(why: Unpaired) -> Self {
         let kind = match why {
             Unpaired::Digits | Unpaired::Spent => io::ErrorKind::PermissionDenied,
-            Unpaired::Silent | Unpaired::Offline => io::ErrorKind::TimedOut,
+            Unpaired::Silent | Unpaired::Offline | Unpaired::Words => io::ErrorKind::TimedOut,
         };
         Self::new(kind, why)
     }

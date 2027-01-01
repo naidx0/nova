@@ -7,8 +7,10 @@ use stencil_ui::{Modifiers, PointerButton};
 
 mod asks;
 mod attached;
+mod back;
 mod feel;
 mod met;
+mod morning;
 pub mod pulled;
 mod put;
 mod smooth;
@@ -2812,6 +2814,36 @@ fn every_line_goes_to_an_agent_or_off_the_page_with_one_press() {
     s.until("its session", |s| matches!(s.window.nova.desk.front(), View::Thing(_)));
 }
 
+/// It waits for the person, so another agent has nothing to do with it. Where it comes from is one press away.
+#[test]
+fn over_the_question_of_an_agent_nothing_sends_it_to_another_one() {
+    let mut s = Screen::with(|data| letters(data, &[("Cleo", "Plums", true)]));
+    some(&mut s);
+    opens(&mut s);
+    s.until("the list", |s| s.all(".mail-one").len() == 2 && s.says(".mail-list").contains("rm -r"));
+    let row = row_of(&s, "rm -r");
+    s.press_with(row, PointerButton::Primary);
+    s.until("its words", |s| s.says(".mail-open").contains("rm -r"));
+    s.run(300.0);
+    assert!(!s.says(".mail-open .mail-bar").contains("Send to agent"), "{}", s.says(".mail-open .mail-bar"));
+    assert!(!s.says(".mail-row.here").contains("Send to agent"), "{}", s.says(".mail-row.here"));
+    presses(&mut s, ".mail-open [data-does=\"more\"]");
+    s.run(300.0);
+    let all = s.each(".pop:not(.closing) .mi");
+    assert!(!all.is_empty() && !all.iter().any(|it| it.contains("Send ")), "{all:?}");
+    plain(&mut s, Key::Escape);
+    s.run(400.0);
+    for more in [false, true] {
+        s.key(Key::Char('s'), Modifiers { shift: more, ..Modifiers::default() });
+        s.run(600.0);
+        assert_eq!(s.window.nova.desk.front(), View::Control, "{more}");
+        assert!(!s.log().contains(nova_model::FROM_INBOX), "no second session");
+    }
+    presses(&mut s, ".mail-open .mail-bar [data-does=\"agent\"]");
+    s.until("where it was asked", |s| matches!(s.window.nova.desk.front(), View::Thing(_)));
+    assert!(s.says(".question, .ask").contains("rm -r"), "{}", s.says(".centre, .talk"));
+}
+
 #[test]
 fn the_keys_send_clear_and_take_back_on_every_kind_of_line() {
     let mut s = Screen::with(|data| letters(data, &[("Cleo", "Plums", true), ("Bo", "Pears", true)]));
@@ -3052,6 +3084,90 @@ fn clear_all_does_not_touch_a_decision_hidden_by_a_filter() {
     assert_eq!(s.window.nova.desk.decision(draft_id).unwrap().draft, "Still writing");
     plain(&mut s, Key::Char('z'));
     s.until("the letter comes back", |s| s.each(".mail-title").iter().any(|it| it == "Plums"));
+}
+
+/// The list has sixty of them, and the button says all. Who waits stays, and one way back brings each of them again.
+#[test]
+fn clear_all_takes_also_what_the_list_has_not_loaded() {
+    const MANY: usize = 300;
+    let mut s = Screen::with(|data| {
+        let who: Vec<_> = (0..MANY).map(|n| format!("Who{n}")).collect();
+        letters(data, &who.iter().map(|it| (&**it, "Plums", true)).collect::<Vec<_>>());
+        let now = crate::nova::now();
+        // Older than all that the list has at first.
+        let waits = Came {
+            ext: "waits".into(),
+            talk: "waits".into(),
+            title: "Pears".into(),
+            handle: "cleo@example.com".into(),
+            name: "Cleo".into(),
+            at: now - 2_000 * 60_000,
+            text: "Is it ripe?".into(),
+            asks: Some(true),
+            ..Came::default()
+        };
+        Brain::open(&data.join("brain.db")).unwrap().put("ada", &[waits], None, now).unwrap();
+    });
+    opens(&mut s);
+    s.until("the list", |s| s.all(".mail-one").len() > 5 && !s.all("#clear-all").is_empty());
+    s.run(600.0);
+    let open = |s: &Screen| {
+        let it = Brain::open(&s.folder().join("brain.db")).unwrap();
+        let look = Look { count: 1_000, ..Look::default() };
+        it.stream(&look, crate::nova::now()).unwrap().talks.len()
+    };
+    assert_eq!(open(&s), MANY + 1);
+    assert!(s.window.nova.desk.came().many() < MANY, "the list has only the first of them");
+    s.press("#clear-all");
+    s.until("only who waits is left", |s| s.each(".mail-who") == ["Cleo"]);
+    s.until("how many it were", |s| s.says(".centre-picked").contains("300 things"));
+    s.run(1_500.0);
+    assert_eq!((s.each(".mail-who"), open(&s)), (vec!["Cleo".to_owned()], 1), "no more of them come after that");
+    s.shot("clear-all-300");
+    plain(&mut s, Key::Char('z'));
+    s.until("they are back", |s| s.all(".mail-one").len() > 5);
+    s.run(600.0);
+    assert_eq!(open(&s), MANY + 1, "one way back for all of them");
+}
+
+/// #748, 3. A stranger wrote to the person alone, and nobody has read it: the press for all leaves it there. When only such
+/// ones are left the press is gone too, and one that was read goes with the others.
+#[test]
+fn clear_all_leaves_what_a_person_wrote_to_one_alone_until_it_is_read() {
+    let mut s = Screen::with(|data| {
+        letters(data, &[("Ada", "Plums", true), ("Bo", "Pears", true)]);
+        let now = crate::nova::now();
+        let pavel = Came {
+            ext: "order".into(),
+            talk: "order".into(),
+            title: "My order".into(),
+            handle: "pavel@example.com".into(),
+            name: "Pavel".into(),
+            at: now - 30 * 60_000,
+            text: "They have not come. Where are they?".into(),
+            important: Some(true),
+            alone: true,
+            ..Came::default()
+        };
+        Brain::open(&data.join("brain.db")).unwrap().put("ada", &[pavel], None, now).unwrap();
+    });
+    opens(&mut s);
+    s.until("the list", |s| s.all(".mail-one").len() == 3 && !s.all("#clear-all").is_empty());
+    s.run(600.0);
+    s.press("#clear-all");
+    s.until("only he is left", |s| s.each(".mail-who") == ["Pavel"]);
+    s.until("how many it were", |s| s.says(".centre-picked").contains("2 things"));
+    assert!(s.all("#clear-all").is_empty(), "there is nothing that it takes");
+    s.shot("clear-all-leaves-pavel");
+    plain(&mut s, Key::Char('z'));
+    s.until("they are back", |s| s.all(".mail-one").len() == 3);
+    let pavel = row_of(&s, "My order");
+    s.press_with(pavel, PointerButton::Primary);
+    s.until("it is read", |s| !s.all(".mail-side").is_empty());
+    s.run(1_500.0);
+    plain(&mut s, Key::Escape);
+    s.press("#clear-all");
+    s.until("all are gone", |s| s.all(".mail-one").is_empty());
 }
 
 /// The tick over the table takes what the filters let through and no more, also what is not built yet.

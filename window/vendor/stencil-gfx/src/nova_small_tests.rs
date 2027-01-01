@@ -1,0 +1,345 @@
+//! Nova: where a small program draws in place of the whole one, nobody sees it.
+
+use std::{borrow::Cow, cell::RefCell, f32::consts::FRAC_PI_4, sync::Arc};
+
+use stencil_color::{Rgba, Rgba8};
+use stencil_math::Affine2;
+
+use crate::{
+	BlendMode, Dash, FillRule, Filter, GlyphImage, GlyphKey, GlyphSource, Gpu, Gradient,
+	GradientGeometry, Image, Layer, Mask, Paint, PaintDesc, Path, PathBuilder, Radii, Rect,
+	Renderer, Scene, Shape, ShapeSet, Stop, Vec2, register_paint, renderer::Pipe,
+};
+
+thread_local! {
+	/// Each program that this thread drew with.
+	static DREW: RefCell<Vec<Pipe>> = const { RefCell::new(Vec::new()) };
+}
+
+pub fn drew(pipe: Pipe) {
+	DREW.with_borrow_mut(|all| {
+		if !all.contains(&pipe) {
+			all.push(pipe);
+		}
+	});
+}
+
+/// Two of 255: what is rounded in another order.
+const MAY: u8 = 2;
+/// Ultra black, Night and Dusk, and what is lighter than all of them.
+const GROUNDS: [[u8; 3]; 4] = [[0, 0, 0], [24, 24, 27], [58, 60, 67], [236, 236, 240]];
+
+struct NoGlyphs;
+
+impl GlyphSource for NoGlyphs {
+	fn rasterize(&mut self, _: GlyphKey) -> Option<GlyphImage> {
+		None
+	}
+}
+
+fn color(rgb: u32, alpha: f32) -> Rgba {
+	let [_, r, g, b] = rgb.to_be_bytes();
+	Rgba::from(Rgba8([r, g, b, (alpha * 255.0) as u8]))
+}
+
+fn gradient(geometry: GradientGeometry) -> Paint {
+	let stops = [(0.0, 0x8b5cf6, 1.0), (0.35, 0x22d3ee, 0.55), (0.7, 0xf59e0b, 0.9), (1.0, 0x0b0b0c, 0.0)];
+	let stops = stops.map(|(offset, rgb, alpha)| Stop { offset, color: color(rgb, alpha) });
+	Paint::Gradient(Gradient::new(geometry, stops))
+}
+
+/// Linear, round and turning, laid over this box.
+fn gradients(at: Rect) -> [Paint; 3] {
+	let center = Vec2::new(at.x + at.w * 0.4, at.y + at.h * 0.6);
+	[
+		GradientGeometry::Linear {
+			start: Vec2::new(at.x + 3.3, at.y + 1.7),
+			end:   Vec2::new(at.x + at.w, at.y + at.h * 0.8),
+		},
+		GradientGeometry::Elliptical { center, radius: Vec2::new(at.w * 0.6, at.h * 0.5) },
+		GradientGeometry::Conic { center, angle: FRAC_PI_4 },
+	]
+	.map(gradient)
+}
+
+fn paint() -> Paint {
+	let kind = register_paint(PaintDesc {
+		label:  "nova small test",
+		wgsl:   Cow::Borrowed(
+			"fn paint_main(pr: Prim, p: vec2f, fp: vec2f) -> vec4f {
+				let at = (p - data[pr.paint].zw) / 47.0;
+				return vec4f(fract(at.x), fract(at.y), 0.5, 1.0) * (0.35 + 0.6 * fract(at.x * 0.5));
+			}",
+		),
+		encode: None,
+	});
+	Paint::Custom { kind, data: Arc::new([]), tile: None, offset: Vec2::ZERO }
+}
+
+/// A leaf with a hole, as signs and diagrams have them.
+fn leaf(at: Vec2, size: f32) -> Path {
+	let p = |x: f32, y: f32| Vec2::new(at.x + x * size, at.y + y * size);
+	let mut it = PathBuilder::new();
+	it.move_to(p(0.05, 0.5));
+	it.cubic_to(p(0.1, 0.05), p(0.7, -0.05), p(0.97, 0.2));
+	it.line_to(p(0.8, 0.93));
+	it.quad_to(p(0.3, 1.05), p(0.05, 0.5));
+	it.close();
+	it.move_to(p(0.35, 0.4));
+	it.line_to(p(0.65, 0.35));
+	it.line_to(p(0.5, 0.7));
+	it.close();
+	it.finish().expect("a path")
+}
+
+fn shapes(at: Rect) -> ShapeSet {
+	let half = at.w * 0.55;
+	let shape = |x, y| Shape {
+		rect:     Rect::new(at.x + x, at.y + y, half, at.h * 0.7),
+		radii:    Radii::all(9.5),
+		exponent: 2.0,
+	};
+	ShapeSet::new(vec![shape(0.0, 0.0), shape(at.w - half, at.h * 0.3)], 8.0)
+}
+
+/// Everything for which there is a small program, at places that lie on no dot.
+fn scenes(ground: Rgba8) -> Vec<(&'static str, Scene)> {
+	let box_of = |x: usize, y: usize| Rect::new(8.3 + 92.0 * x as f32, 7.6 + 74.0 * y as f32, 81.4, 61.7);
+	let corners = [Radii::ZERO, Radii::all(7.3), Radii::all(40.0)];
+	let mut all = vec![];
+	let mut it = |name, draw: &dyn Fn(&mut Scene)| {
+		let mut scene = Scene::new(ground);
+		// Something lies under all of it.
+		scene.fill(Rect::new(0.0, 120.0, 300.0, 44.0), Radii::ZERO, &Paint::Solid(color(0x3b82f6, 0.4)));
+		draw(&mut scene);
+		all.push((name, scene));
+	};
+	it("painted boxes", &|scene| {
+		for (y, &radii) in corners.iter().enumerate() {
+			for (x, paint) in gradients(box_of(0, y)).iter().enumerate() {
+				let (at, from) = (box_of(x, y), box_of(0, y));
+				let mut paint = paint.clone();
+				paint.translate(at.x - from.x, 0.0);
+				scene.fill(at, radii, &paint);
+			}
+		}
+	});
+	it("painted boxes in a round window", &|scene| {
+		scene.push_clip(Rect::new(20.4, 17.2, 241.3, 190.9), Radii::all(31.0));
+		for (x, paint) in gradients(Rect::new(8.0, 8.0, 280.0, 210.0)).iter().enumerate() {
+			scene.fill(Rect::new(8.3 + 70.0 * x as f32, 8.3, 120.0, 205.0), Radii::all(12.0), paint);
+		}
+		scene.pop_clip();
+	});
+	it("painted edges", &|scene| {
+		for (y, &radii) in corners.iter().enumerate() {
+			for (x, paint) in gradients(box_of(0, y)).iter().enumerate() {
+				let (at, from) = (box_of(x, y), box_of(0, y));
+				let mut paint = paint.clone();
+				paint.translate(at.x - from.x, 0.0);
+				scene.ring(at, radii, [1.0, 1.0, 3.6][x], &paint);
+			}
+		}
+	});
+	it("a paint of its own", &|scene| {
+		for (y, &radii) in corners.iter().enumerate() {
+			scene.fill(box_of(y, y), radii, &paint());
+		}
+	});
+	it("paths", &|scene| {
+		for (x, rule) in [FillRule::NonZero, FillRule::EvenOdd].into_iter().enumerate() {
+			let path = leaf(Vec2::new(11.3 + 130.0 * x as f32, 9.4), 88.0);
+			scene.fill_path(&path, rule, Affine2::IDENTITY, &Paint::Solid(color(0xe5e7eb, 0.9)));
+			let below = leaf(Vec2::new(11.3 + 130.0 * x as f32, 109.4), 88.0);
+			scene.fill_path(&below, rule, Affine2::IDENTITY, &gradients(Rect::new(10.0, 100.0, 220.0, 90.0))[x]);
+		}
+	});
+	it("paths in a path", &|scene| {
+		scene.push_path_clip(&leaf(Vec2::new(12.2, 9.7), 200.0), FillRule::EvenOdd, Affine2::IDENTITY);
+		for (n, rgb) in [0xe5e7eb, 0xf97316, 0x22c55e].into_iter().enumerate() {
+			let path = leaf(Vec2::new(8.3 + 50.0 * n as f32, 12.4 + 40.0 * n as f32), 110.0);
+			scene.fill_path(&path, FillRule::NonZero, Affine2::IDENTITY, &Paint::Solid(color(rgb, 0.85)));
+		}
+		scene.pop_clip();
+	});
+	it("lines", &|scene| {
+		for n in 0..6 {
+			let (x, y) = (14.3 + 95.0 * (n % 3) as f32, 12.7 + 100.0 * (n / 3) as f32);
+			let points = [[0.0, 70.0], [18.0, 8.0], [41.0, 55.0], [70.0, 3.0], [74.0, 82.0]]
+				.map(|[dx, dy]| Vec2::new(x + dx, y + dy));
+			let dash = (n % 2 == 1).then(|| Dash { pattern: vec![7.0, 4.5], offset: 2.0 });
+			let paint = Paint::Solid(color(0x93c5fd, 0.8));
+			scene.stroke(&points, [1.0, 1.5, 6.0][n % 3], &paint, dash, n < 3);
+		}
+	});
+	it("boxes in shapes", &|scene| {
+		let at = Rect::new(20.3, 14.8, 240.0, 180.0);
+		let mut layer = Layer::new(at);
+		layer.shape = Some(shapes(at));
+		scene.push_layer(layer);
+		scene.fill(at, Radii::ZERO, &Paint::Solid(color(0x16a34a, 0.8)));
+		scene.fill(Rect::new(60.0, 40.0, 120.0, 90.0), Radii::all(13.0), &Paint::Solid(color(0xfafafa, 0.5)));
+		scene.pop_layer();
+	});
+	let modes = [
+		("laid over", BlendMode::Normal),
+		("screen", BlendMode::Screen),
+		("exclusion", BlendMode::Exclusion),
+		("added", BlendMode::Plus),
+		("cut out", BlendMode::DestinationOut),
+		("cut to", BlendMode::DestinationIn),
+		("either", BlendMode::Xor),
+	];
+	for (name, mode) in modes {
+		it(name, &|scene| {
+			for (n, mask) in [false, true, false, false].into_iter().enumerate() {
+				let at = Rect::new(8.4 + 70.0 * n as f32, 14.3, 64.0, 170.0);
+				let mut layer = Layer::new(at);
+				layer.opacity = 0.7;
+				layer.blend = mode;
+				layer.clip = Some((at, Radii::all(11.0)));
+				layer.mask = mask.then(|| Mask::Linear {
+					start:     Vec2::ZERO,
+					end:       Vec2::new(0.0, at.h),
+					stops:     vec![(0.0, 1.0), (1.0, 0.1)],
+					repeating: false,
+				});
+				layer.shape = (n == 2).then(|| shapes(at));
+				if n == 3 {
+					layer.filters = vec![Filter::Blur(1.5)];
+				}
+				scene.push_layer(layer);
+				scene.fill(at, Radii::all(5.0), &gradients(at)[n % 3]);
+				scene.fill(at.outset(-14.0), Radii::all(8.0), &Paint::Solid(color(0xf43f5e, 0.8)));
+				scene.pop_layer();
+			}
+		});
+	}
+	it("glass in shapes", &|scene| {
+		for n in 0..6 {
+			scene.fill(box_of(n % 3, n / 3), Radii::all(6.0), &Paint::Solid(color(0x0ea5e9 + 7919 * n as u32, 0.8)));
+		}
+		let at = Rect::new(40.3, 30.8, 200.0, 150.0);
+		let mut layer = Layer::new(at);
+		layer.backdrop = vec![Filter::Blur(9.0), Filter::Saturate(1.4)];
+		layer.shape = Some(shapes(at));
+		layer.opacity = 0.9;
+		scene.push_layer(layer);
+		scene.fill(at, Radii::ZERO, &Paint::Solid(color(0xffffff, 0.08)));
+		scene.pop_layer();
+	});
+	all
+}
+
+/// By how much two pictures differ at most, and where.
+fn differs(one: &Image, other: &Image) -> (u8, [usize; 2]) {
+	assert_eq!([one.width, one.height], [other.width, other.height]);
+	let of = |n: usize| {
+		let (a, b) = (one.pixels[n].0, other.pixels[n].0);
+		a.iter().zip(b).map(|(a, b)| a.abs_diff(b)).max().unwrap_or(0)
+	};
+	let n = (0..one.pixels.len()).max_by_key(|&n| of(n)).unwrap();
+	(of(n), [n % one.width as usize, n / one.width as usize])
+}
+
+/// Each of them draws here, and two of 255 are between it and the whole one at most.
+#[test]
+fn nova_a_small_program_draws_what_the_whole_one_draws() {
+	let gpu = Gpu::new().unwrap();
+	if !gpu.device.info().uses_compact_pipelines() {
+		return;
+	}
+	let mut renderer = Renderer::new(&gpu);
+	let (mut wrong, mut most) = (vec![], 0);
+	// What the small ones draw, and what is drawn in their place.
+	let mut drew = [vec![], vec![]];
+	for [r, g, b] in GROUNDS {
+		let ground = Rgba8([r, g, b, 255]);
+		for (name, scene) in scenes(ground) {
+			for scale in [1.0_f32, 1.25, 2.0] {
+				let [w, h] = [300.0, 230.0].map(|it| (it * scale) as u32);
+				let mut draw = |whole| {
+					renderer.draws_whole(&gpu, whole);
+					let it = renderer.render_to_image(&gpu, &scene, &mut NoGlyphs, w, h, scale, ground.into());
+					drew[usize::from(whole)].extend(DREW.take());
+					it
+				};
+				let (small, whole) = (draw(false), draw(true));
+				let (by, at) = differs(&small, &whole);
+				most = most.max(by);
+				if by > MAY {
+					wrong.push(format!("{name} on {ground:?} at {scale}: {by} at {at:?}"));
+				}
+			}
+		}
+	}
+	renderer.draws_whole(&gpu, false);
+	let modes = [
+		BlendMode::Normal,
+		BlendMode::Screen,
+		BlendMode::Exclusion,
+		BlendMode::Plus,
+		BlendMode::DestinationOut,
+		BlendMode::DestinationIn,
+		BlendMode::Xor,
+	];
+	let all = [
+		Pipe::PaintedFill(None),
+		Pipe::ShapeFill,
+		Pipe::SolidPath,
+		Pipe::PaintedPath,
+		Pipe::ClippedPath,
+		Pipe::SolidStroke,
+	];
+	let all: Vec<_> = all.into_iter().chain(modes.map(Pipe::CompactComp)).collect();
+	let [small, whole] = drew;
+	let is = |it: &Pipe| all.contains(it) || matches!(it, Pipe::PaintedFill(_));
+	let never: Vec<_> = all.iter().filter(|it| !small.contains(it)).collect();
+	assert!(never.is_empty(), "nothing here draws with {never:?}");
+	assert!(small.iter().any(|it| matches!(it, Pipe::PaintedFill(Some(_)))));
+	assert!(!whole.iter().any(is), "a small one stood beside itself");
+	assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+	println!("{most} of 255 at most");
+}
+
+/// How many pieces of 64 KB stand alone in the memory of this program: Windows
+/// without a card keeps one for about each 1,100 bytes of a program that it
+/// translated.
+#[cfg(windows)]
+fn pieces() -> usize {
+	use windows::Win32::System::Memory::{
+		MEM_COMMIT, MEM_PRIVATE, MEMORY_BASIC_INFORMATION, VirtualQuery,
+	};
+	let (mut at, mut all) = (0_usize, stencil_hash::HashMap::<usize, usize>::default());
+	let mut it = MEMORY_BASIC_INFORMATION::default();
+	// SAFETY: it only asks, and writes no more than the one record.
+	while unsafe { VirtualQuery(Some(at as *const _), &raw mut it, size_of_val(&it)) } != 0 {
+		if it.State == MEM_COMMIT && it.Type == MEM_PRIVATE {
+			*all.entry(it.AllocationBase as usize).or_default() += it.RegionSize;
+		}
+		at = it.BaseAddress as usize + it.RegionSize;
+	}
+	all.values().filter(|&&size| size == 1 << 16).count()
+}
+
+/// All that is drawn above, once. With the whole programs that was three times
+/// as much.
+#[cfg(windows)]
+#[test]
+fn nova_what_windows_translates_without_a_card_is_little() {
+	let gpu = Gpu::new().unwrap();
+	let info = gpu.device.info();
+	if info.api != crate::gpu::Api::Direct3D11 || info.kind != crate::gpu::AdapterKind::Cpu {
+		return;
+	}
+	let mut renderer = Renderer::new(&gpu);
+	let [r, g, b] = GROUNDS[1];
+	let ground = Rgba8([r, g, b, 255]);
+	let before = pieces();
+	for (name, scene) in scenes(ground) {
+		renderer.render_to_image(&gpu, &scene, &mut NoGlyphs, 300, 230, 1.0, ground.into());
+		println!("{} pieces after {name}", pieces() - before);
+	}
+	let takes = pieces() - before;
+	assert!(takes < 500, "{takes} pieces of 64 KB");
+}

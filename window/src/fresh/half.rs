@@ -2,17 +2,22 @@
 
 use std::collections::HashSet;
 
-use nova_desk::{CanCome, View};
+use nova_desk::{CanCome, Key as DeskKey, View};
 use nova_model::{Kind, ThingId};
 use stencil_ui::{Document, Event, Key, NodeId, ui};
 
+use crate::keys;
 use crate::nova::{Nova, box_id};
 use crate::pages::{self, End};
 use crate::press::{focus, opens, press};
 use crate::rove;
+use crate::start::Icon;
 use crate::top;
 
 use super::ROW;
+
+/// As the key does it.
+const NEW: DeskKey = DeskKey { ctrl: false, cmd: false, shift: false, alt: true, name: "t" };
 
 /// So many stand there at first. The rest is one press away, and the box finds them all.
 const FIRST: usize = 6;
@@ -32,7 +37,9 @@ pub fn draw(doc: &mut Document, at: NodeId, nova: &Nova, new: ThingId) -> NodeId
         <div>
             if many > 0 {
                 <div class="lasts open-here" role="group" aria-label="Open tabs" on:keydown={move |doc: &mut Document, ev: &mut Event| walks(doc, ev, new)}>
-                    <h3 class="head">"Open tabs"</h3>
+                    <div class="open-here-head"><h3 class="head">"Open tabs"</h3>
+                        <button class="act bare open-here-new" on:click={press(|n| keys::does(n, NEW))}><i:plus/><span>"New tab"</span><span class="tab-key">{keys::here("Alt+T")}</span></button>
+                    </div>
                     <div class="open-here-rows">
                         for it in all.iter().take(shown), key = it.id {
                             <div>{|doc: &mut Document, at| row(doc, at, nova, new, it)}</div>

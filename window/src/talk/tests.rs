@@ -336,6 +336,54 @@ fn a_choice_that_is_typed_is_chosen() {
     }
 }
 
+/// A yes that is written out is the button, which lights up before Enter. What stood in the box before the question came allows
+/// nothing, and a digit does not either.
+#[test]
+fn a_yes_that_is_typed_allows_and_one_from_before_does_not() {
+    for (typed, lit, heard) in [
+        ("yes", vec!["Allow"], "Allow"),
+        ("ok, do it", vec!["Allow"], "Allow"),
+        ("no", vec!["Do not allow"], "Deny"),
+        ("Always allow this", vec!["Always allow this"], "AllowAlways"),
+        ("1", vec![], "Deny"),
+        ("yes, but keep the newest", vec![], "Deny"),
+    ] {
+        let mut s = Screen::new();
+        s.asks_first();
+        s.say("ask rm -r old");
+        s.until("a question", |s| !s.all(".question .pill").is_empty());
+        s.run(400.0);
+        s.types(typed);
+        s.run(100.0);
+        assert_eq!(s.each(".question .lit-one"), lit, "{typed}");
+        assert_eq!(s.text().contains("Do this instead"), lit.is_empty(), "{typed}");
+        s.key(Key::Enter, Modifiers::default());
+        s.until("it is answered", |s| s.says(".answer").contains("Heard ") && s.all(".question").is_empty());
+        s.until("it is over", |s| !s.window.nova.desk.paper(thing(s)).works);
+        let says = s.says(".answer");
+        let says = says.split("Heard ").nth(1).and_then(|it| it.split(|it: char| !it.is_alphabetic()).next());
+        assert_eq!(says, Some(heard), "{typed}");
+        assert_eq!(
+            s.each(".bubble").iter().any(|it| it.trim() == typed),
+            lit.is_empty(),
+            "{typed}: {:?}",
+            s.each(".bubble")
+        );
+    }
+    let mut s = Screen::new();
+    s.asks_first();
+    s.say("hold go\nask rm -r old");
+    s.until("it works", |s| s.window.nova.desk.paper(thing(s)).works);
+    s.types("yes");
+    std::fs::write(s.folder().join("go"), "").unwrap();
+    s.until("a question", |s| !s.all(".question .pill").is_empty());
+    s.run(400.0);
+    assert!(s.all(".question .lit-one").is_empty(), "it was typed for something else");
+    s.key(Key::Enter, Modifiers::default());
+    s.run(600.0);
+    assert!(!s.text().contains("Heard Allow"), "{}", s.text());
+}
+
 /// Each helper asks the same thing. Only the name and the question id differ.
 fn helpers_asking(count: usize) -> Screen {
     let mut words = String::new();
@@ -9807,7 +9855,8 @@ fn the_keys_of_text_are_left_to_the_text() {
     if mac {
         all.extend([Key::Left, Key::Right, Key::Up, Key::Down, Key::Backspace].map(|key| (key, first)));
         all.extend([Key::Up, Key::Down].map(|key| (key, word)));
-        all.extend("aebfpnhdkyt".chars().map(|c| (Key::Char(c), held(false, true, false))));
+        // Not Control T any more: with it one opens a new tab in the half of a split (158), and it changed no text before.
+        all.extend("aebfpnhdky".chars().map(|c| (Key::Char(c), held(false, true, false))));
     } else {
         all.extend([(Key::Char('y'), first), (Key::Home, first), (Key::End, first)]);
     }

@@ -149,8 +149,8 @@ fn came(item: &Item) -> String {
         _ if crate::story::failed(item) => return came_wrong(item),
         CallState::Done | CallState::Failed => {}
     }
-    let passed = crate::story::counted(&call.result, "passed");
-    let result = call.result.trim();
+    let result = call.own_result().trim();
+    let passed = crate::story::counted(result, "passed");
     let says_nothing = matches!(call.tool, Tool::Read | Tool::Write)
         || result.contains('\n')
         || result.chars().count() > FIGURE
@@ -168,7 +168,7 @@ pub(crate) fn tested(item: &Item, kept: &Kept) -> Option<(bool, String)> {
         return None;
     }
     let many = |what| {
-        let it = crate::story::counted(&call.result, what)?;
+        let it = crate::story::counted(call.own_result(), what)?;
         it.split(' ').next()?.parse::<usize>().ok()
     };
     if crate::story::failed(item) {

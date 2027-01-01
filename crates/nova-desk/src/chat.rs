@@ -482,6 +482,8 @@ pub(crate) struct Chat {
     pub(crate) chapter: u64,
     /// From where on the lines of each chapter stand, by its first place.
     lines_from: RefCell<BTreeMap<u64, u64>>,
+    /// The line that was pressed last, and the step that it gave its place to.
+    gave_place: Option<(RowId, RowId)>,
     /// The lines that count with one step alone, and that step.
     lines_of_one: RefCell<HashMap<RowId, RowId>>,
     /// The steps that somebody shut, and whose hand is still there. They go into the line over them when that is gone. Several
@@ -1285,8 +1287,10 @@ impl Chat {
         // A line with one step alone says what that one says, and opens it where it stands.
         let one = self.lines_of_one.borrow().get(&id).copied().filter(|_| !self.is_open(id));
         if let Some(one) = one {
-            return self.unfold(one);
+            self.unfold(one);
+            return self.gave_place = Some((id, one));
         }
+        self.gave_place = None;
         // What several steps say in one row opens into those steps, and each of them as a row of its own does.
         let id = match self.made(id) {
             Some(Made::Live(it)) if it.many > 1 => RowId { part: Part::Bunch, ..id },
@@ -1345,7 +1349,12 @@ impl Chat {
         if step && !open.is_empty() {
             self.shut_at.insert(n);
         } else {
-            self.shut_at.remove(&n);
+            // Who presses what holds several steps means all of them.
+            let its = |at: &u64| match id.part {
+                Part::Past => self.chapter_of(*at) == self.chapter_of(n),
+                _ => (first..=last).contains(at),
+            };
+            self.shut_at = self.shut_at.iter().copied().filter(|at| !its(at)).collect();
         }
         // So does a kind, and what is open in it does not stay behind.
         if let (Part::Kind, false, Some(one)) = (id.part, open.is_empty(), self.item(id.item).cloned()) {
@@ -1630,6 +1639,11 @@ impl Chat {
         true
     }
 
+    /// The line that was pressed last, when it had one step alone, and that step.
+    pub fn gave_place(&self) -> Option<(RowId, RowId)> {
+        self.gave_place
+    }
+
     /// A step stands closed until it is pressed.
     pub fn is_open(&self, id: RowId) -> bool {
         self.unfolded.contains(&id)
@@ -1714,7 +1728,14 @@ impl Chat {
         if hand != Hand::Above && !self.shut_at.is_empty() {
             let gone: Vec<_> = self.shut_at.iter().copied().filter(|n| at != Some(*n)).collect();
             self.shut_at.retain(|n| at == Some(*n));
-            gone.into_iter().for_each(|n| self.refresh(n, n, &[], &[]));
+            let went = gone.into_iter().map(|n| {
+                self.refresh(n, n, &[], &[]);
+                self.lines_went.get()
+            });
+            // Each says what went in around it. The last one alone can say what stood there before.
+            if let Some(all) = went.reduce(u64::wrapping_add) {
+                self.lines_went.set(all);
+            }
         }
     }
 
@@ -3097,13 +3118,16 @@ impl Chat {
             }
         }
         self.lines_went.set(0);
-        self.lines_of_one.borrow_mut().clear();
+        // Only those of the chapters that are looked at here: nothing is known of the others, and they stand as they stood.
+        self.lines_of_one.borrow_mut().retain(|line, _| self.item(line.item).is_some());
         let mut stood = self.lines_from.borrow_mut();
         // Also in the turns before: a hand that comes there would take lines out of theirs again.
         stood.retain(|first, _| *first >= self.from());
         for (first, lines) in chapters.into_iter().rev() {
             let until = (first..self.end()).find(|n| self.at(*n).is_some_and(|i| self.parts_heads(i)));
             let until = until.unwrap_or(self.end());
+            let here = |line: &RowId| self.item(line.item).is_some_and(|i| (first..until).contains(&i.n));
+            self.lines_of_one.borrow_mut().retain(|line, _| !here(line));
             // What each line says, and up to where among the slots it stands with what is open under it.
             let ends = lines.iter().skip(1).map(|it| it.1).chain([until]);
             // A helper that was sent has a line of its own, and works on when the step before it is long done.

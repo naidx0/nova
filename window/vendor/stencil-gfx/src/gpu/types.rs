@@ -14,6 +14,8 @@
 ))]
 use std::{ffi::c_void, ptr::NonNull};
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use stencil_color::PremulRgba;
 
 /// The resource types a descriptor refers to.
@@ -890,14 +892,30 @@ impl AdapterInfo {
 		}
 	}
 
+	/// Nova: Windows' software renderer (WARP). It translates a shader at its
+	/// first draw, once more for each blend state and each format of a target,
+	/// and keeps about 64 KB for each 1,100 bytes of it.
+	pub(crate) fn is_warp(&self) -> bool {
+		self.api == Api::Direct3D11 && self.kind == AdapterKind::Cpu
+	}
+
 	/// GPUs where smaller specialized pipelines pay off over uber-shaders:
-	/// llvmpipe (per-draw JIT cost) and Qualcomm Adreno (tight GPR budget).
+	/// llvmpipe (per-draw JIT cost), WARP (memory) and Qualcomm Adreno (tight
+	/// GPR budget).
 	pub(crate) fn uses_compact_pipelines(&self) -> bool {
+		if WHOLE.load(Ordering::Relaxed) {
+			return false;
+		}
 		self.is_llvmpipe()
+			|| self.is_warp()
 			|| (matches!(self.api, Api::Vulkan | Api::OpenGl | Api::OpenGlEs)
 				&& (self.vendor == 0x5143 || self.name.contains("Adreno")))
 	}
 }
+
+/// Nova: what is planned draws with the whole programs on every card
+/// ([`crate::Renderer::draws_whole`]).
+pub(crate) static WHOLE: AtomicBool = AtomicBool::new(false);
 
 /// What a device can do, read once as it opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1003,6 +1021,24 @@ mod tests {
 		assert_eq!(Caps::samples_up_to(counts, 3), 2);
 		assert_eq!(Caps::samples_up_to(counts, 1), 1);
 		assert_eq!(Caps::samples_up_to(1 << 1, 8), 1);
+	}
+
+	/// Nova: what Windows translates without a card stays in memory.
+	#[test]
+	fn nova_windows_without_a_card_draws_with_small_programs() {
+		let info = |kind| AdapterInfo {
+			name: "Microsoft Basic Render Driver".into(),
+			vendor: 0x1414,
+			device_id: None,
+			pci_address: None,
+			kind,
+			api: Api::Direct3D11,
+			driver: String::new(),
+			low_power: false,
+			headless: false,
+		};
+		assert!(info(AdapterKind::Cpu).uses_compact_pipelines());
+		assert!(!info(AdapterKind::Integrated).uses_compact_pipelines());
 	}
 
 	#[test]

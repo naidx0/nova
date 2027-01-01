@@ -3074,6 +3074,7 @@ dependencies = [
 name = "nova-road"
 version = "0.0.12"
 dependencies = [
+ "argon2",
  "base64 0.22.1",
  "image",
  "iroh",

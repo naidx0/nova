@@ -14,7 +14,7 @@ const PLACES: [&str; 8] = ["box", "page", "terminal", "models", "menu", "setting
 
 /// What is in front after a key, how many tabs and halves there are, what lies over them, and where the keyboard is. Two
 /// tabs were there, `it` in front of `other`, and `closed` was closed.
-const DOES: [(&str, &str); 26] = [
+const DOES: [(&str, &str); 27] = [
     ("Ctrl+T", "new, 3 tabs, 1 half, keys in it"),
     ("Ctrl+Shift+T", "closed, 3 tabs, 1 half, keys in it"),
     ("Ctrl+W", "other, 1 tab, 1 half, keys in it"),
@@ -31,6 +31,8 @@ const DOES: [(&str, &str); 26] = [
     ("Ctrl+Shift+Enter", "it, 2 tabs, 1 half, keys in it"),
     ("Ctrl+D", "new, 2 tabs, 2 halves, keys in it"),
     ("Ctrl+Shift+D", "new, 2 tabs, 2 halves, keys in it"),
+    // What stood in that half is a tab of its own again.
+    ("Alt+T", "new, 3 tabs, 3 halves, keys in it"),
     ("Ctrl+Tab", "other, 2 tabs, 1 half, keys in it"),
     ("Ctrl+Shift+Tab", "other, 2 tabs, 1 half, keys in it"),
     ("Ctrl+1", "other, 2 tabs, 1 half, keys in it"),
@@ -142,9 +144,10 @@ impl World {
         // Ctrl and a letter is the shell's, and Nova's with Shift.
         let shells = place == "terminal" && !MAC && ["W", "E", "I", "J", "K", "B"].contains(name);
         let mods = Modifiers {
-            primary: held.contains(&"Ctrl") || MAC && held.contains(&"Alt"),
+            primary: held.contains(&"Ctrl") || MAC && held.contains(&"Alt") && *name != "T",
+            secondary: MAC && keys == "Alt+T",
             shift: held.contains(&"Shift") || shells,
-            alt: held.contains(&"Alt"),
+            alt: held.contains(&"Alt") && !(MAC && *name == "T"),
             ..Modifiers::default()
         };
         if place == "page" {
@@ -214,7 +217,8 @@ fn but(place: &str, keys: &str) -> Option<String> {
         (_, "Ctrl+W") if lies => rests.into(),
         ("settings", "Ctrl+,") | ("nova", "Ctrl+J") => rests.into(),
         // There the arrows are the menu's. On a Mac Command is held too, and such keys it leaves to the window.
-        ("menu", "Alt+Left" | "Alt+Right" | "Alt+Up" | "Alt+Down") if !MAC => {
+        // So is a letter with Alt.
+        ("menu", "Alt+Left" | "Alt+Right" | "Alt+Up" | "Alt+Down" | "Alt+T") if !MAC => {
             "it, 2 tabs, 3 halves, Menu, keys there".into()
         }
         // Where one stays, so does it. Nova stays beside what one goes to, so that one can say "this one".
@@ -231,7 +235,8 @@ fn but(place: &str, keys: &str) -> Option<String> {
             "Ctrl+Shift+A" | "Ctrl+B" | "Ctrl+Shift+Enter" | "Ctrl+2" | "Alt+Left" | "Alt+Up" | "Ctrl+=" | "Ctrl+-",
         ) => over("Models").replace("there", "in it"),
         ("nova", keys)
-            if !["Ctrl+T", "Ctrl+D", "Ctrl+Shift+D", "Ctrl+,", "Ctrl+K", "Ctrl+I", "Escape"].contains(&keys) =>
+            if !["Ctrl+T", "Alt+T", "Ctrl+D", "Ctrl+Shift+D", "Ctrl+,", "Ctrl+K", "Ctrl+I", "Escape"]
+                .contains(&keys) =>
         {
             over("Nova")
         }
@@ -242,6 +247,9 @@ fn but(place: &str, keys: &str) -> Option<String> {
         ("terminal", "Ctrl+I") => "inbox, 2 tabs".into(),
         // It ends what the shell reads.
         ("terminal", "Ctrl+D") if !MAC => rests.into(),
+        // It changes two words there, and a page of a Mac turns two letters round.
+        ("terminal", "Alt+T") => "it, 2 tabs, 3 halves, keys in it".into(),
+        ("page", "Alt+T") if MAC => "it, 2 tabs, 3 halves, keys in it".into(),
         _ => return None,
     })
 }
@@ -287,6 +295,18 @@ fn ctrl_q_ends_nova_also_in_a_page_and_with_shift_in_a_terminal() {
     pages::from_page(&mut s.window.nova, chord(false));
     s.run(64.0);
     assert_eq!(asked(&mut s), 1);
+}
+
+/// Control T beside Command T on a Mac. Elsewhere Ctrl with Alt types letters on many keyboards, so it is Alt alone.
+#[test]
+fn the_key_for_the_split_is_written_as_it_is_pressed() {
+    assert_eq!(super::here("Alt+T"), if MAC { "Ctrl+T" } else { "Alt+T" });
+    assert_eq!(super::here("Ctrl+T"), if MAC { "Cmd+T" } else { "Ctrl+T" });
+    let held = Modifiers { secondary: MAC, alt: !MAC, ..Modifiers::default() };
+    for writes in [false, true] {
+        let key = super::desk_key(Key::Char('t'), held, writes).and_then(nova_desk::command);
+        assert_eq!(key, Some(Command::NewHere), "also while one writes: {writes}");
+    }
 }
 
 #[test]

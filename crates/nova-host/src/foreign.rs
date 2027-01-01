@@ -33,6 +33,18 @@ pub fn comes(w: &mut Write, thing: ThingId, what: &str) -> Result<()> {
     w.keep(OUTSIDE, thing.0, Some(&words::clip(&words::line(what), 80)))
 }
 
+/// What `comes` says of a session of another program.
+const SESSION_OF: &str = "a session of ";
+
+pub fn comes_over(w: &mut Write, thing: ThingId, label: &str) -> Result<()> {
+    comes(w, thing, &format!("{SESSION_OF}{label}"))
+}
+
+/// Whether one ever came over.
+pub fn imported(finder: &nova_store::Finder) -> Result<bool> {
+    finder.has_kept(OUTSIDE, SESSION_OF)
+}
+
 /// One gets to read what the other shows or says.
 pub fn sees(w: &mut Write, thing: ThingId, other: ThingId) -> Result<()> {
     if thing == other || first(w, thing)?.is_some() {

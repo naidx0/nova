@@ -761,6 +761,10 @@ export function talk(view, thread, press, open, changed) {
         }
         item.lastChild.textContent = now[1]
         return item
+    }]] : view.reach === "Here" && view.later ? [["later", view.later, () => {
+        const [decision, says, not] = view.later, item = node("div", "now later")
+        item.append(sign("limit"), node("span", "clip", says), button(not, () => press("stays", {thread:view.current, decision})))
+        return item
     }]] : [])
     keep(el("tray"), ask ? [["ask", [ask, asks.length, view.reach], () => {
         const item = question(ask, asks.length - 1, press)

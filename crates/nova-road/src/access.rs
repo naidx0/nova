@@ -84,6 +84,10 @@ pub enum Invited {
     Gone,
 }
 
+fn link(host: EndpointId, id: Handle) -> String {
+    format!("{PREFIX}{host}.{:032x}", u128::from_be_bytes(id))
+}
+
 struct Offer {
     thread: Option<ThingId>,
     verifier: Verifier,
@@ -415,13 +419,21 @@ impl Access {
         digits: Zeroizing<[u8; 6]>,
         thread: Option<ThingId>,
     ) -> io::Result<Invitation> {
-        let link = format!("{PREFIX}{host}.{:032x}", u128::from_be_bytes(verifier.id));
+        let link = link(host, verifier.id);
         let mut book = locked(&self.book)?;
         if book.requested != request {
             return Err(refused(()));
         }
         book.offer = Some(Offer { thread, verifier, left: TRIES, start: Instant::now(), wall: SystemTime::now() });
         Ok(Invitation { link, digits })
+    }
+
+    /// The link of the code that is open now, and which one that is. Only of one for a computer of the person: a guest is
+    /// given no words.
+    pub fn open(&self, host: EndpointId) -> io::Result<Option<(u64, String)>> {
+        let book = locked(&self.book)?;
+        let open = book.offer.as_ref().filter(|it| it.thread.is_none() && it.left > 0 && it.valid(it.verifier.id));
+        Ok(open.map(|it| (book.requested, link(host, it.verifier.id))))
     }
 
     /// What became of the last code, and which one that was: a newer one takes the place of the one before.

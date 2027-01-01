@@ -28,7 +28,7 @@ fn a_second_program_of_the_store_opens_beside_the_first() {
         if !program.is_file() {
             continue;
         }
-        let shell = Shell { program, args, login: false, folder: None };
+        let shell = Shell { program, args, login: false, folder: None, word: None };
         let opens = || start(&shell, Size { cols: 80, rows: 24 }).unwrap_or_else(|no| panic!("{name}: {no}"));
         let (first, second) = (opens(), opens());
         let within = |it: &Pty, of: &Pty| {

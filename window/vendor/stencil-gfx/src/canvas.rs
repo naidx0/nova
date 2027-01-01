@@ -333,13 +333,17 @@ impl Region {
 	}
 }
 
-/// Region capacities of a canvas's first frame streams, by [`Region`].
+/// The least region capacities of a canvas's frame streams, by [`Region`]: its
+/// first frame says how much more it needs.
+///
+/// Nova: a canvas mostly is a small sign, of which each session at work has
+/// one. The kit gave room for a thousand boxes to every one of them, 220 KB.
 const FIRST_CAPS: [u64; 5] = [
-	16 * SLOT,
-	32 * SLOT,
-	(64 * size_of::<Comp>() as u64).next_power_of_two(),
-	4096 * 16,
-	(1024 * size_of::<Prim>() as u64).next_power_of_two(),
+	4 * SLOT,
+	4 * SLOT,
+	(8 * size_of::<Comp>() as u64).next_power_of_two(),
+	256 * 16,
+	(32 * size_of::<Prim>() as u64).next_power_of_two(),
 ];
 
 /// The streams holding a frame's per-frame arrays in fixed regions

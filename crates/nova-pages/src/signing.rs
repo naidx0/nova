@@ -148,7 +148,7 @@ impl Pages {
     pub fn sign_out(&self, address: &str) {
         let site = site_of(address);
         let its = |page: &&Rc<Page>| page.uses() == Profile::Mine && site.is_some() && site_of(&page.at()) == site;
-        all_pages().iter().filter(its).for_each(|page| page.lets_go_of_what_it_kept());
+        all_pages().iter().filter(its).for_each(|page| page.signed_out());
         #[cfg(target_os = "macos")]
         self.0.forgets(address);
         #[cfg(windows)]

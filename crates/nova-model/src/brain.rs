@@ -105,6 +105,15 @@ pub struct Talk {
     pub asks: String,
     /// Sent to many at once.
     pub bulk: bool,
+    /// So many more get an answer to all than an answer. Nothing: nobody knows it, or an older engine says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub others: Option<u32>,
+    /// A program wrote it, and nobody reads an answer to it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deaf: bool,
+    /// A person wrote it to this person alone. An older engine does not say it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub alone: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<Ms>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -124,6 +133,13 @@ pub struct Talk {
     /// Of a meeting: who spoke, and how long it took. Nothing: it is none, or an older engine says it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub met: Option<Box<Met>>,
+}
+
+impl Talk {
+    /// What goes for all that needs nobody is not for this: a person wrote it to this person alone, and nobody has read it.
+    pub fn stays(&self) -> bool {
+        self.alone && self.stand == Stand::New
+    }
 }
 
 /// The place of what was said in meetings.
@@ -588,6 +604,19 @@ pub struct How {
     /// An agent did it then, on another computer. What the person did with a talk since counts more.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sorted: Option<Ms>,
+    /// And with all the others that this finds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rest: Option<Box<Rest>>,
+}
+
+/// All that a look finds and that needs nobody, beside what whoever asks has before them already.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rest {
+    pub look: Look,
+    /// These they have, and leave.
+    pub but: Vec<i64>,
+    /// Up to when it came, of what was written to them and of what went to many. What is newer they have not seen.
+    pub upto: [Ms; 2],
 }
 
 impl How {
@@ -718,6 +747,11 @@ pub enum GotBrain {
     Names(Vec<String>),
     /// With this number it is taken back.
     Did(i64),
+    /// The same with all the rest, and how many more of each source that were.
+    DidAll {
+        batch: i64,
+        rest: Vec<(String, u32)>,
+    },
     /// The newest talks that are open or put off, and of these the words of as many as there is room for. The same turn: it
     /// is what the window has.
     Copy {

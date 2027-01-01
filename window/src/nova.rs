@@ -222,6 +222,12 @@ fn marks(road: &str, all: &[Down], [greeting, words]: [&'static str; 2]) {
     says(words, |it| matches!(it, Down::Items { .. }));
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How often all parts were asked whether something is to be done.
+    pub static TURNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Nova {
     pub fn open(start: Start) -> Result<Self, String> {
         let mut nova = Self::numbered(start.data, start.small, start.no)?;
@@ -261,6 +267,7 @@ impl Nova {
         own.my::<pages::Web>().knows(&kept);
         own.my::<crate::talk::Watched>().knows(&kept);
         own.my::<plans::Dismissed>().knows(&kept);
+        own.my::<bring::Offers>().knows(&kept);
         own.my::<crate::control::goes::Allowed>().knows(&kept);
         own.my::<crate::control::whole::Whole>().knows(&kept);
         own.my::<pages::crossing::Crossing>().knows(&kept);
@@ -978,6 +985,12 @@ impl Nova {
         self.said = channel().1;
     }
 
+    /// The same, but that its other windows are heard again, once they are told anew who there is.
+    #[cfg(test)]
+    pub fn by_its_windows(&mut self) {
+        (self.post.way, self.said) = channel();
+    }
+
     /// Does what other threads said. True when they said something.
     pub fn listen(&mut self) -> bool {
         let said: Vec<_> = self.said.try_iter().collect();
@@ -988,6 +1001,8 @@ impl Nova {
 
     /// Before each picture. Gives when the next one is due though nothing happens.
     pub fn turn(&mut self) -> Option<f64> {
+        #[cfg(test)]
+        TURNS.set(TURNS.get() + 1);
         self.desk.time(now());
         // Uncovering the same talk must catch up with words delivered on this first visible frame.
         let front = self.desk.front().thing().filter(|_| !self.unseen);

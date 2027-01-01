@@ -44,18 +44,17 @@ colors:
   hand: "#2563d9"
   on-white: "#0b0b0b"
 typography:
-  title: { fontFamily: "Geist", fontSize: "20px", fontWeight: 500, lineHeight: "28px" }
+  title: { fontFamily: "Geist", fontSize: "20px", fontWeight: 400, lineHeight: "28px" }
   typed: { fontFamily: "Geist", fontSize: "14.5px", fontWeight: 400, lineHeight: "22px" }
   talk: { fontFamily: "Geist", fontSize: "14.5px", fontWeight: 400, lineHeight: "22px" }
   interface: { fontFamily: "Geist", fontSize: "13.5px", fontWeight: 400, lineHeight: "18px" }
   row-name: { fontFamily: "Geist", fontSize: "14.5px", fontWeight: 500, lineHeight: "18px" }
-  row-strong: { fontFamily: "Geist", fontSize: "14.5px", fontWeight: 600, lineHeight: "18px" }
   work: { fontFamily: "Geist", fontSize: "13.5px", fontWeight: 400, lineHeight: "18px" }
   tab: { fontFamily: "Geist", fontSize: "13.5px", fontWeight: 400, lineHeight: "18px" }
   second: { fontFamily: "Geist", fontSize: "12.5px", fontWeight: 400, lineHeight: "16px" }
   foot: { fontFamily: "Geist", fontSize: "12.5px", fontWeight: 400, lineHeight: "16px" }
   gauge: { fontFamily: "Geist", fontSize: "11.5px", fontWeight: 400, lineHeight: "14px", fontFeature: "'tnum' 1" }
-  hello: { fontFamily: "Geist", fontSize: "25px", fontWeight: 500, lineHeight: "32px" }
+  hello: { fontFamily: "Geist", fontSize: "25px", fontWeight: 400, lineHeight: "32px" }
   code: { fontFamily: "Geist Mono", fontSize: "13px", fontWeight: 400, lineHeight: "22px" }
 rounded:
   strip: "8px"
@@ -86,6 +85,8 @@ components:
 
 The native window tests compare these values with the theme in [tokens.css](window/src/tokens.css).
 
+There are two weights, both named in [tokens.css](window/src/tokens.css). All is 400, also a title, a name and a button: "Some of the fonts look very thick", said the owner. 500 is for the one thing among its equals that has to be found first, and where two compete what wants something from the person wins: a question, "2 need you", a line that was not read, the step one is at, the count on a badge, a bold word or a heading in an answer. A sheet that changes the weight alone names one of them, and a test looks at that.
+
 There are four looks. Night uses the original gray frame, and its values are the ones above. Black is Night with a near-black frame. Dusk takes every ground, line and glass one step up together, and its quieter words and state colors with them. Ultra black takes every ground one step down. The code keeps the names of 0.0.7: `ultra` is Black, and `black` is Ultra black. [looks.css](window/src/looks.css) has the values of both, and in each look words have at least 4.5 to 1 and signs 3 to 1. Each frame surrounds every pane with one continuous color across the tabs, rail, gaps and footer. The conversation keeps its own background in every look. Keep the selected tab and row quieter than the composer. Selected names and headings use `words`, prose uses `answer`, and timestamps and footer details use `step`. The side list separates the session name, project and device with `nav-name`, `nav-meta` and `nav-quiet`. Working names use `nav-working`. State colors keep their meaning.
 
 The ribbon is one gesture, the same one with the same colours everywhere (decided 145): strands that lie loose at the left, come together before the middle and go on as one warm band. What is half lit turns to ember and never to grey. It has no ground and no edge: where it is dark it is not there, so its dark end is what it lies on, in every look and on glass, and it ends before its place does. Only in the heads of the settings it leaves at the right, where the sheet itself ends. Where words stand it goes, so that they have at least 4.5 to 1 at the worst single dot. In a place of 520 and more it begins 208 from the left, behind the longest name there, in a narrower one the lower 64, and in a place lower than 100 it is a shade all over. It is drawn once, kept while its place is there, and asks for no picture at rest. In the set up it grows: threads at first, and with each thing that is done some of them get their width, until it is whole (`ribbon::grows`). Each step is one drawing. The first one after a start has its program made beside the window, and no picture waits for that: until then nothing of it is there, and then it fades in. Without a graphics card and over Remote Desktop it is stretched while the window is pulled, and drawn once when that is over. The General page of the settings has one, 148 high. It stands still while the page goes by below it, for the way out is in it. The wheel over it moves the page. In a window too low for both, less than 480 for the sheet, the head is a plain one. An empty page has one place on the ribbon for what would stand there, 260 high and at most 712 wide, with one line, one more under it and one press that begins something ([invites.rs](window/src/invites.rs)). The Library has it. It is gone with the first row, and what is empty in a part of a page keeps its quiet line. A sign over a ribbon is white with a shadow, 40 on a card and 72 on one that invites. What one sees of it, and not its box, has its middle at 73% of the width, at most half a point off.
@@ -105,6 +106,10 @@ While a helper works, its own line and the computer under its box say all, and n
 A helper that stands in line says what is missing and how many are before it, in the same words in every list, over its box and on the page Helpers: "Waits for memory, 2 before it", "Waits for the processor", and "Waits for room" where only so many work at once. With nobody before it the number is not there, and one that waits for its plan is before nobody. Two presses stand over its box, and in a list under the pointer or the keyboard. "Start now" begins this one past the line, and where memory is missing "Other programs may get slow" stands beside it before anybody presses, with no question behind it. "Start on Desk" begins another one there with the same order, and this one steps aside. It is there only while that computer has room and the project, with several it says "Start elsewhere" and opens them, and where the place is narrow it is the sign of a computer alone. No agent has either of them. Before anybody waits for memory the agents at rest go, as many as wait, whoever rests longest first, but none that somebody looks at and none that left something running. After a kill the line stands as it stood, and whoever was at work keeps its place.
 
 When the person takes the pairing with a computer back, what works on either of the two for the other one is stopped, also when the line between them was gone in that moment. What came until then stays. Paired again, nothing of before goes on by itself.
+
+A step that asks for leave is answered by its buttons or in words. What is written and says nothing but yes, or nothing but no, is that button, which lights up before Enter, in the window and on the phone. A digit allows nothing, "Always allow this" takes its own full words, and words that were begun before the question came are never an answer. Whatever else is written is what to do instead (#748).
+
+What a limit cut off in its work goes on by itself once that is over, and says so from the first moment: "It goes on by itself at 6:59", with "Do not" beside it, in the talk and on the phone. Nobody is asked, and the Inbox counts nothing. It asks as before where the limit is one of credits or money, or its agent does not clearly say which, also with an hour beside it: nobody pays for what they did not press. So it does where the limit is that of a week, where it opens later than in a day, and after the third time without one finished step. What goes on by itself counts as said by nobody: it is given no leave that it did not have. "Go on by itself when a limit is over" in the settings of the agents turns it off.
 
 Some yeses only who sits at that computer can give: to lend one of its windows, or to let Nova use its mouse. A helper there waits for one without an end, and nobody answers it from here or goes round it. Over its box stands "Waits for a yes at Desk", with "Show it there" behind it, which brings its session in front on that computer. The Inbox says the same and has no answers.
 
@@ -133,6 +138,10 @@ The foot of the window and the line under the box are words and numbers: the com
 A row says whose it is in `stands` ([rows.rs](window/src/talk/rows.rs)), and its distance comes from that and from what stands before it. The `match` there has no rest, so a new kind of row does not build before somebody has said which it is. No row has a distance in the sheet. Working, over, folded or opened again, two things keep theirs. What it thinks stands as a step does, for the next step takes its place. Copy and the time lie in the 24 under an answer and go when the next thing is said. Where work on code is proved they stand in that line, and it belongs to its answer: 6 under it, with 6 to what one opens there.
 
 [beat.md](window/src/talk/beat.md) has every line of a long talk with its edge and its distances at 480, 860 and 1440, and `talk::beat_tests` compares.
+
+## A new tab
+
+`Ctrl+T` opens one, and the plus says so. In the empty half of a split stands `New tab` with a key of its own, `Alt+T`, which makes a whole new tab of that half. Beside a talk that stands there already the same key puts a new tab in its place, and the talk is a tab of its own again. On a Mac these are Command T and Control T. Ctrl with Alt is no key of Nova on Windows: many keyboards write letters with it.
 
 ## Memory
 
@@ -164,7 +173,7 @@ Look at a change with the twelve pages in `crates/nova-pages/tests/pages/kit`: `
 
 In the line that every answer ends with (copy, how long ago, how long it took) stands one small thing more: the signs of up to three sites, one a little over the other, and `4 pages`. Where only searches are known: `2 searches`. As quiet as the rest of that line.
 
-**One press lists them under the line**: sign, title, site, a line each. A long list scrolls by itself. What could not be read, and what was searched for, is one quiet line at the end, and one press says which. On the phone it is the same, with a tap.
+**One press lists them under the line**: its number, sign, title, site and when it was read, and under that the sentence of the answer that rests on it, where the agent said which. The number is the one in the text. Who puts no numbers there gets a list that counts from one and says no sentence: Nova guesses none. A page that the answer names and nobody saw read says `Only named`. One press opens the page at its place. A long list scrolls by itself. What could not be read, and what was searched for, is one quiet line at the end, and one press says which. On the phone it is the same, with a tap.
 
 **No agent hears a word about this.** Who names its pages by itself, `[1](https://...)`, or whose program does, keeps its numbers in the text: small, raised, quiet, in a line as high as any other, and a press opens that page. An answer is copied as it was written.
 
@@ -173,6 +182,8 @@ An address is shown without what could be a key in it, and neither an address no
 ## Questions in an answer
 
 What an agent asks at once is one card in its answer: a fence `ask`, a question a line, with what it guessed filled in. One question is open. It lies on a lighter tone and has its control. The others are a line of 36 each, with what is filled in now at the end. The card is as high as its highest question asks for, whichever is open, so nothing else in the talk moves while one answers. "Send" is there from the first moment on, "Skip" at each question and "Not now" at the card. Only the card that the person is asked now has a white button.
+
+**No key has two digits.** The first nine answers have a number. Of more than nine the others are reached with the arrows, the pointer or their first letters, wherever an answer is chosen: over the box, in this card, in a list to choose from and in the Inbox.
 
 Blue is what is chosen and what counts, and nothing else on the card has a color. A question has its number, without a line around it, so that 10 stands as well as 1. It is blue while the question is open, and a full cell with a tick takes its place once it is answered. On a card that was sent the head has the only one of these, and each line a quiet tick, or nothing where it was left open.
 

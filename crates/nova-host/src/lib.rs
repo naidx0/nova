@@ -113,7 +113,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{Notify, Semaphore, mpsc, watch},
+    sync::{Notify, Semaphore, mpsc, oneshot, watch},
     task::{JoinSet, spawn_blocking},
     time::{Instant, sleep, timeout, timeout_at},
 };
@@ -195,6 +195,13 @@ pub struct Limits {
     pub idle: Duration,
     /// The same while no window shows it. Windows lets nobody rename or delete a folder that a program works in.
     pub unseen: Duration,
+    /// The same for one whose answer nobody has seen yet, where they come later than that to their answers. Whoever opens it has
+    /// it back while they read.
+    pub fresh: Duration,
+    /// For so long after it came an answer is one that somebody opens to write on.
+    pub news: Duration,
+    /// Who goes through talks with the keys stays for less than this in each.
+    pub passes: Duration,
     /// The same with a timer, a browser or a helper in it, which end with it. Whether they are over it may never say.
     pub inside: Duration,
     /// How long Nova may be silent when something is said while it is at something else.
@@ -269,6 +276,8 @@ pub struct Limits {
     pub gives: Duration,
     /// How long a window has to say how many are saved here. It asks nobody.
     pub counts: Duration,
+    /// How long the programs of an engine before this one may take to be gone.
+    pub before: Duration,
 }
 
 impl Limits {
@@ -290,6 +299,9 @@ impl Default for Limits {
             idle: Duration::from_secs(10 * 60),
             // Whoever starts to write has it back before they send, see `Host::soon`.
             unseen: Duration::from_secs(if cfg!(windows) { 60 } else { 2 * 60 }),
+            fresh: Duration::from_secs(20),
+            news: Duration::from_secs(30 * 60),
+            passes: Duration::from_secs(1),
             inside: Duration::from_secs(4 * 60 * 60),
             word: Duration::from_millis(1_500),
             // What the vendors keep ready for five minutes is still there, so this costs a tenth.
@@ -328,6 +340,7 @@ impl Default for Limits {
             paired: Duration::from_secs(60),
             gives: Duration::from_secs(3 * 60),
             counts: Duration::from_secs(10),
+            before: GONE,
         }
     }
 }
@@ -338,6 +351,9 @@ type Task = Pin<Box<dyn Future<Output = ()> + Send>>;
 const PART: usize = 1 << 17;
 const STARTS: usize = 4;
 const HELLO: Duration = Duration::from_secs(10);
+/// What an engine on Windows has outside of the jobs of its programs, in its folder.
+#[cfg(windows)]
+pub(crate) const LEFT: &str = "left.json";
 const LOOK: Duration = Duration::from_secs(20);
 
 /// Who wants to know how an agent is.
@@ -444,6 +460,8 @@ struct Host {
     /// Memory was short at the last look, see `feels`.
     short: AtomicBool,
     left: Notify,
+    /// The programs of an engine that was killed have ended, see `those_before_are_gone`.
+    gone: tokio::sync::OnceCell<()>,
     /// The person stopped it, and nothing comes in its place.
     stops: AtomicBool,
     control: decisions::Control,
@@ -522,6 +540,13 @@ struct Core {
     door: door::Lines,
     /// The threads that a window showed a while ago or shows now.
     sight: HashMap<ThingId, Sight>,
+    /// Those that came to rest last, the newest at the end, whether their program is still there or not. So many as may stay.
+    rested: Vec<ThingId>,
+    /// Its agent is back because somebody opened its new answer, and no message came yet.
+    opened: Option<ThingId>,
+    /// The last new answer that somebody opened had waited for longer than an agent rests out of sight. Then the next one does not
+    /// wait for them either. Who is quick finds it there, and it need not begin for each of them.
+    comes_late: bool,
     /// This engine ends now, so nothing begins here any more. What was kept goes on in the next one.
     leaves: bool,
     /// A window went that did not tell what was used there.
@@ -720,6 +745,9 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
             freely: vec![],
             door: door::Lines::default(),
             sight: HashMap::new(),
+            rested: vec![],
+            opened: None,
+            comes_late: false,
             leaves: false,
             untold: false,
         }),
@@ -750,6 +778,7 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         ready: watch::Sender::default(),
         short: AtomicBool::new(false),
         left: Notify::new(),
+        gone: Default::default(),
         stops: AtomicBool::new(false),
         control: decisions::Control::default(),
         inbox: brain::Inbox::open(&folder),
@@ -770,14 +799,17 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
         errands: AtomicBool::new(true),
         _lock: lock,
     });
+    let mut running = JoinSet::new();
+    {
+        let host = host.clone();
+        running.spawn(async move { host.those_before_are_gone().await });
+    }
     host.clean_plugins();
     host.settle_skills();
     host.write(Keep::Soon, counts::begins).map_err(|e| e.to_string())?;
     host.programs();
     host.core().read_devices();
     host.core().read_plans();
-    #[cfg(unix)]
-    host.those_before_are_gone().await;
     // Before anyone looks: what was cut off says so, and what waits goes on.
     host.pick_up(there::before(&host.folder)).map_err(|e| e.to_string())?;
     there::says(&host.folder);
@@ -785,7 +817,6 @@ async fn run_at(options: Options, other: Option<Box<dyn Door>>, private: bool) -
     servers::cut(&host);
     awake::tells(&host);
 
-    let mut running = JoinSet::new();
     running.spawn(loops::keeps(host.clone(), "saved words", save_words));
     running.spawn(loops::keeps(host.clone(), "steps", tell_steps));
     running.spawn(loops::keeps(host.clone(), "cleaning up", clear_away));
@@ -941,13 +972,23 @@ fn who_begins_has_auto_and_one_offer_and_who_worked_here_keeps_what_holds() {
     }
 }
 
-/// Puts streamed words into their rows once a second while there are any, and does nothing at rest.
+/// So long words that stream may be in the small file alone.
+const ALONE: Duration = Duration::from_secs(10);
+
+/// Puts streamed words into their rows now and then while there are any, and right behind the last ones. Does nothing at rest.
 async fn save_words(host: Arc<Host>) {
     loop {
         host.grown.notified().await;
-        sleep(Duration::from_secs(1)).await;
-        // What cannot be saved now stays beside them and is tried again with the next words.
-        let _ = host.core().store.save_words();
+        let until = Instant::now() + ALONE;
+        loop {
+            sleep(Duration::from_secs(1)).await;
+            let mut core = host.core();
+            if !core.store.grows() || Instant::now() >= until {
+                // What cannot be saved now stays beside them and is tried again with the next words.
+                let _ = core.store.save_words();
+                break;
+            }
+        }
     }
 }
 
@@ -1674,6 +1715,7 @@ impl Host {
         if core.workers.contains_key(&soon.thing) {
             return self.order(core, soon.thing, Order::Soon(soon));
         }
+        core.opened.take_if(|it| *it == soon.thing);
         // Whether there is room can take a while to tell. Nobody waits for that, and the message may be here before.
         let host = self.clone();
         self.spawn(async move {
@@ -1682,6 +1724,31 @@ impl Host {
             if room && core.soon.as_ref().is_some_and(|(at, it)| (*at, it) == (window, &soon)) {
                 host.order(core, soon.thing, Order::Soon(soon));
             }
+        });
+    }
+
+    /// Somebody opens an answer that nobody had seen yet, and most write then. So its agent is back while they read, and rests from
+    /// there on like one that never went. Whoever goes through them with the keys starts none that they pass, and only one waits
+    /// like that. It is nobody's wish yet, so where it cannot be nothing is said.
+    fn brings_back(self: &Arc<Self>, soon: Soon) {
+        let host = self.clone();
+        self.spawn(async move {
+            sleep(host.limits.passes).await;
+            let agent = &soon.pick.agent;
+            let out = host.is_out(agent) || host.wants_a_sign_in(&host.key_in_use(agent));
+            let cannot = out || host.at_its_limit(&soon.pick) || host.is_short();
+            if cannot || !host.shows(soon.thing) || !spawn_blocking(host.limits.spare).await.unwrap_or(false) {
+                return;
+            }
+            let core = &mut *host.core();
+            let back = core.store.write(Keep::Soon, |w| turn::comes_back(w, &soon));
+            if core.workers.contains_key(&soon.thing) || !matches!(back, Ok((Some(true), _))) {
+                return;
+            }
+            if let Some(other) = core.opened.replace(soon.thing).and_then(|it| core.workers.get(&it)) {
+                let _ = other.send(Order::Goes(oneshot::channel().0));
+            }
+            host.order(core, soon.thing, Order::Soon(soon));
         });
     }
 
@@ -1708,7 +1775,7 @@ impl Host {
             Some(Ok(bring::Old::Lies { at, .. })) => Some(bring::Lies(self.clone(), *at)),
             _ => None,
         };
-        let mut begins = false;
+        let (mut begins, mut opened) = (false, None);
         let mut core = self.core();
         if let Some(who) = guest
             && !rooms::allows(&mut core.store, who, &it.act)
@@ -1727,6 +1794,7 @@ impl Host {
                     goals::wished(self, w, *thing, text)?;
                 }
                 match it.act {
+                    Act::Seen { id } => opened = turn::news(w, id, self.limits.news)?,
                     Act::Rights(_) => health::chosen(w, it.id, None)?,
                     Act::RightsHere { thing, .. } => health::chosen(w, it.id, Some(thing))?,
                     Act::AgentMay { ref agent, .. } => health::chosen(w, it.id, Some(health::about_agent(agent)))?,
@@ -1799,6 +1867,13 @@ impl Host {
                         && thing == self.nova
                     {
                         self.has_heard();
+                    }
+                    if let Some((soon, waited)) = opened {
+                        // What came while they looked at it says nothing of that.
+                        if waited > self.limits.passes {
+                            core.comes_late = waited > self.limits.unseen;
+                        }
+                        self.brings_back(soon);
                     }
                     if let (Act::StartNow { thing, .. }, true) = (&it.act, begins) {
                         self.swarm.begins(*thing);
@@ -1907,9 +1982,10 @@ impl Host {
                 | Get::Elsewhere(_)
                 | Get::Show { .. }
                 | Get::Sessions
+                | Get::SessionsThere
         );
         let here = |w: &Window| w.is_here() && !w.command;
-        if matches!(get, Get::Sessions) && !self.core().windows.get(&window).is_some_and(here) {
+        if matches!(get, Get::Sessions | Get::SessionsThere) && !self.core().windows.get(&window).is_some_and(here) {
             return give(Err(no(NoCode::Forbidden, bring::ELSEWHERE)));
         }
         if theirs && self.core().windows.get(&window).is_none_or(|w| w.guest.is_some()) {
@@ -2044,6 +2120,9 @@ impl Host {
             }),
             Get::Sessions => {
                 spawn_blocking(move || give(Ok(Got::Sessions(host.old_sessions()))));
+            }
+            Get::SessionsThere => {
+                spawn_blocking(move || give(Ok(Got::SessionsThere(host.old_ones_are_there()))));
             }
             Get::Skills(workspace) => {
                 tokio::task::spawn_blocking(move || give(host.skills(workspace).map(Got::Skills)));
@@ -2399,19 +2478,39 @@ impl Host {
         let _ = self.tasks.send(Box::pin(task));
     }
 
-    /// Until the programs of an engine that was killed have ended. Else a talk that goes on would run twice for a moment.
+    /// Until the programs of an engine that was killed have ended. Each session waits for it before it has one of its own, else a
+    /// talk would run twice for a moment. Nobody else has to.
     #[cfg(unix)]
     async fn those_before_are_gone(self: &Arc<Self>) {
-        let until = Instant::now() + GONE;
-        loop {
-            // Another engine on this computer has sessions of its own.
-            let left = tokio::task::spawn_blocking(nova_agents::runs::left).await.unwrap_or_default();
-            let ours = |w: &mut Write| left.iter().try_fold(false, |is, it| Ok(is || w.thing(ThingId(*it))?.is_some()));
-            if !self.write(Keep::Soon, ours).unwrap_or(false) || Instant::now() > until {
-                return;
+        let look = async || {
+            let until = Instant::now() + self.limits.before;
+            loop {
+                // Another engine on this computer has sessions of its own.
+                let left = tokio::task::spawn_blocking(nova_agents::runs::left).await.unwrap_or_default();
+                let ours =
+                    |w: &mut Write| left.iter().try_fold(false, |is, it| Ok(is || w.thing(ThingId(*it))?.is_some()));
+                if !self.write(Keep::Soon, ours).unwrap_or(false) || Instant::now() > until {
+                    return;
+                }
+                sleep(Duration::from_millis(10)).await;
             }
-            sleep(Duration::from_millis(10)).await;
-        }
+        };
+        self.gone.get_or_init(look).await;
+    }
+
+    /// The programs of an engine that was killed ended with it, but for what Windows had in jobs of its own. That engine has
+    /// written down which those are. Once, and before a session has a program of its own: from then on this engine writes there.
+    #[cfg(windows)]
+    async fn those_before_are_gone(self: &Arc<Self>) {
+        let ends = async || {
+            let file = self.folder.join(LEFT);
+            let left = fs::read(&file).ok().and_then(|it| serde_json::from_slice::<(PathBuf, Vec<(u32, i64)>)>(&it).ok());
+            if let Some((_, left)) = left.filter(|it| it.0 == self.folder && !it.1.is_empty()) {
+                _ = tokio::task::spawn_blocking(move || nova_agents::runs::end_those(&left)).await;
+                _ = fs::remove_file(file);
+            }
+        };
+        self.gone.get_or_init(ends).await;
     }
 
     fn pick_up(self: &Arc<Self>, end: there::End) -> nova_store::Result<()> {
@@ -2467,7 +2566,9 @@ impl Host {
             self.answers.notify_waiters();
         }
         // Its message is here, so what waited for that is its own from now on. That somebody signed in or out is none.
-        core.soon.take_if(|(_, it)| it.thing == thing && !matches!(order, Order::Soon(_) | Order::SignedOut(_)));
+        let its_own = !matches!(order, Order::Soon(_) | Order::SignedOut(_));
+        core.soon.take_if(|(_, it)| it.thing == thing && its_own);
+        core.opened.take_if(|it| *it == thing && its_own);
         let order = match core.workers.get(&thing) {
             Some(worker) => match worker.send(order) {
                 Ok(()) => return,
@@ -2505,6 +2606,7 @@ impl Host {
     /// One session at work. When that breaks its program is gone with it. The session says so, or begins again once with a
     /// message that nobody has had, and it holds no place and no engine any more.
     async fn runs_worker(self: Arc<Self>, thing: ThingId, worker: Worker) {
+        self.those_before_are_gone().await;
         if loops::whole(worker.work()).await.is_none() {
             // On a full disk, for example.
             while self.goes_on_after(thing).is_err() {
@@ -2579,8 +2681,9 @@ impl Core {
         self.sight.retain(|_, it| it.shows || it.at.elapsed() < soon);
         let was = self.sight.get(&thing).map(|it| (it.shows, it.back));
         if was.is_none_or(|(was, _)| was != shows) {
-            // Shown again it is still there only when that was soon.
-            let back = was.is_some_and(|(_, back)| back || shows);
+            // Shown again it is still there only when that was soon. And where as many others came to rest after it as may stay,
+            // they push it out before anybody comes back the next time, so it does not rest for that.
+            let back = was.is_some_and(|(_, back)| if shows { self.rested.contains(&thing) } else { back });
             self.sight.insert(thing, Sight { at: Instant::now(), shows, back });
         }
     }

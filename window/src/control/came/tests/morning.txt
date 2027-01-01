@@ -1,0 +1,208 @@
+set frame ultra
+nothing
+run 2000
+shot nova-opens
+wants who waits for me
+press #control
+live 6000
+nothing
+shot who-waits
+many
+wants the agents first
+press .mail-acts .act @ Allow
+live 1500
+press .mail-one @ By which year
+live 900
+press .mail-side .need-answer @ When it was written
+live 1500
+press .mail-side .need-answer @ Go on
+live 1500
+nothing
+shot agents-answered
+many
+wants the two tickets
+press .mail-one @ SHOP-7
+live 800
+press .mail-side [data-does=agent]
+live 1500
+press .mail-one @ The till rounds down
+live 800
+nothing
+shot a-ticket-has-no-answer
+press .mail-side [data-does=there]
+live 1500
+# one writes the answer in Linear
+press #control
+live 1500
+press .mail-side [data-does=settle]
+live 1500
+nothing
+shot tickets-done
+wants a meeting
+press .mail-one @ Greta
+live 1500
+key r
+live 1500
+type Ten is good. I am there.
+live 700
+key ctrl+enter
+live 1500
+nothing
+shot greta-answered-cleo-opens
+wants cleo
+key r
+live 1500
+type Yes, 300 g is right.
+live 700
+key ctrl+enter
+live 1500
+nothing
+shot bo-opens
+wants a letter with two files
+until .came-file @ Lease
+press .came-file @ Lease
+until .tab @ Lease
+run 800
+nothing
+shot the-lease
+key ctrl+w
+live 1200
+nothing
+shot back-from-the-lease
+press .came-file @ Plan
+until .tab @ Plan
+key ctrl+w
+live 1200
+key r
+live 1500
+type I sign it on Thursday. The plan is good.
+live 700
+key ctrl+enter
+live 1500
+nothing
+shot elif-opens
+wants one that an agent takes over
+press .mail-side [data-does=more]
+run 500
+press .mi @ own words
+live 1200
+nothing
+shot elif-in-a-new-tab
+type say We take C. It is there in three weeks, has five years of service, and they take the old one.
+key enter
+live 2500
+nothing
+shot elif-goes
+press #control
+live 1500
+nothing
+shot elif-still-waits
+wants dan and mira
+press .mail-one @ Dan
+live 1000
+key r
+live 1500
+type Yes, at noon by the river. I bring the cheese.
+live 700
+key ctrl+enter
+live 1500
+key r
+live 1500
+type In the shop only. The first page stays calm.
+live 700
+key ctrl+enter
+live 1500
+nothing
+shot mira-answered
+wants what the agent made goes to elif
+look
+press .list .what @ Others wrote
+live 1200
+nothing
+shot what-the-agent-made
+# its words are copied
+press .told-copy
+press #control
+live 1200
+look
+press .mail-one @ Elif
+live 1000
+key r
+live 1500
+type We take C. It is there in three weeks, has five years of service, and they take the old one.
+live 700
+key ctrl+enter
+live 1500
+wants a code
+press #new-tab
+comes code
+live 6000
+nothing
+shot a-code-came
+press #control
+live 1500
+look
+press .mail-one @ Your sign-in code
+live 1000
+nothing
+shot the-code
+# the six digits are marked and copied
+press .mail-says @ 481
+key ctrl+c
+press .mail-side [data-does=settle]
+live 1000
+wants not today
+press .mail-one @ Ines Prado
+live 1000
+nothing
+shot ines
+press .mail-side [data-does=more]
+run 500
+press .mi @ Tomorrow
+live 1500
+wants the rest can go
+press #way-everything
+live 1500
+nothing
+shot everything
+many
+press #clear-all
+live 1500
+many
+nothing
+shot all-gone
+says .mail-one
+wants one who never wrote before
+press .mail-one @ Pavel
+live 1000
+key r
+live 1500
+type I look where they are and write to you today.
+live 700
+key ctrl+enter
+live 1500
+nothing
+shot pavel-answered
+wants does anybody wait
+press #way-needs-you
+live 10000
+nothing
+says .mail-one
+shot one-still-waits
+# the agent is done with the ticket, and one reads what it did
+press .mail-one @ SHOP-7
+live 800
+press .mail-side [data-does=agent]
+live 1200
+press #control
+live 1200
+press .mail-side [data-does=settle]
+live 1200
+press #way-needs-you
+live 1000
+nothing
+shot nobody-waits
+says .mail-one
+says .table-none
+many
+sent

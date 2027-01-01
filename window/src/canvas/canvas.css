@@ -44,7 +44,7 @@
 /* The hand of an agent is the same as on a page. */
 .canvas-around > .canvas-agent { position: absolute; left: -2px; top: -2px; color: var(--hand); transition: transform var(--comes) var(--lands); animation: appears var(--comes) var(--lands); pointer-events: none; }
 .canvas-agent .ico { width: 24px; height: 24px; filter: drop-shadow(0 2px 5px rgb(0 0 0 / 30%)); }
-.canvas-agent span { position: absolute; left: 18px; top: 20px; padding: 3px 9px; border-radius: 9px; background: var(--hand); color: var(--send); font: var(--end); font-weight: 500; white-space: nowrap; }
+.canvas-agent span { position: absolute; left: 18px; top: 20px; padding: 3px 9px; border-radius: 9px; background: var(--hand); color: var(--send); font: var(--end); white-space: nowrap; }
 
 .canvas-beside { position: absolute; height: 36px; padding: 4px; border-radius: 12px; transform: translateX(-50%); animation: appears var(--slides) var(--lands); transition: opacity var(--goes) var(--lands); }
 .canvas-beside.bye { opacity: 0; pointer-events: none; }

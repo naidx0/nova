@@ -151,8 +151,11 @@ impl Host {
             }
             went.into_iter().collect()
         };
+        let host = self.clone();
         self.spawn(async move {
             let _work = work;
+            // One of them may still write in its copy.
+            host.those_before_are_gone().await;
             // The disk is full, say: then what it did is not written down yet.
             while let Ok(Err(_)) = spawn_blocking(look.clone()).await {
                 sleep(Duration::from_secs(2)).await;

@@ -54,6 +54,8 @@ struct Wire {
     slow: AtomicUsize,
     /// The second one has a Nova that knows nothing of this: it hangs up.
     old: AtomicBool,
+    /// Or it knows all but this word.
+    knows_no: Mutex<Option<&'static str>>,
     /// That the second one did an order is lost on the way.
     no_done: AtomicBool,
     /// After so many more things with their files the second one is away. Zero: it stays.
@@ -132,6 +134,10 @@ impl Road for Way2 {
                     let mut some = [0; 4096];
                     while let Ok(n @ 1..) = a.read(&mut some).await {
                         wire.heard.lock().unwrap().extend_from_slice(&some[..n]);
+                        let new = *wire.knows_no.lock().unwrap();
+                        if new.is_some_and(|new| some[..n].windows(new.len()).any(|it| it == new.as_bytes())) {
+                            break;
+                        }
                         if some[..n].windows(7).any(|it| it == b"\"yours\"") {
                             yours.store(wire.yours.load(SeqCst) == 2, SeqCst);
                             if wire.yours.load(SeqCst) == 1 {
@@ -407,6 +413,7 @@ impl Two {
             dialed: AtomicUsize::new(0),
             slow: AtomicUsize::new(0),
             old: AtomicBool::new(false),
+            knows_no: Mutex::default(),
             no_done: AtomicBool::new(false),
             files_left: AtomicUsize::new(0),
             twin: Mutex::default(),
@@ -678,6 +685,37 @@ async fn a_helper_works_on_another_computer_and_comes_back_with_what_it_found() 
     look.until_said("Forty two").await;
     let talk = look.talk();
     assert!(matches!(&talk[0], (Some(Who::Agent(by)), text) if *by == it.boss && text == "say Forty two"), "{talk:?}");
+}
+
+/// What it says there is here while it still says it, and does not wait until the big file there has it.
+#[tokio::test]
+async fn an_answer_that_is_under_way_there_is_here() {
+    let (it, mut near, mut far) = Two::new().await;
+    asks(&mut near, it.boss, &starts("Speaks", "type 4000")).await;
+    let there = helper(&mut far, it.boss, "Speaks").await.id;
+    let mut look = it.seat(0).await;
+    look.open(there);
+    let came = |seat: &Seat| {
+        let said = seat.talk().into_iter().find(|it| it.1.starts_with("Typing:"));
+        said.map_or(0, |it| it.1.len())
+    };
+    let finder = nova_store::Finder::open(&it.folders[1].path().join("nova.db")).unwrap();
+    let (mut before, mut had) = (0, 0);
+    loop {
+        until(&mut look, "words that the big file there did not have", |s| came(s) > had).await;
+        (before, had) = (had, came(&look));
+        let mut row = 0;
+        let all = |item: Item| {
+            if let Body::Words { text, .. } = item.body {
+                row = text.len()
+            }
+        };
+        finder.changed(there, 0, 0, all).unwrap();
+        // Nothing of it was written there since the words before these came.
+        if row < before {
+            return;
+        }
+    }
 }
 
 /// Whoever started it asks it something and waits, and it says something by itself. Neither sees a difference to one here.

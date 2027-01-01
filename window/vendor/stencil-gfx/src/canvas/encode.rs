@@ -757,6 +757,8 @@ impl Canvas {
 			// A multi-pass pipe leaves its last pass bound, so its first binds
 			// again.
 			let (first, rest) = raster.passes(d.pipe);
+			#[cfg(test)]
+			crate::nova_small_tests::drew(d.pipe);
 			if bound.pipe != Some(d.pipe) || !rest.is_empty() {
 				pass.pipeline(first);
 				bound.pipe = Some(d.pipe);

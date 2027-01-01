@@ -19,7 +19,7 @@ use nova_mcp::mailbox::{
 use nova_model::{
     Body, Decided, DecisionId, Does, Down, Gone, HostId, ItemId, MAIL, Ms, No, NoCode, Pick, Row, Sent, Server,
     ThingId, What, Who, WorkspaceId,
-    brain::{AskBrain, Attached, DoFeed, DoTalk, GotBrain, Kind, LETTERS, Look, MEETINGS, MailWay, Talk, Which},
+    brain::{AskBrain, Attached, DoFeed, DoTalk, GotBrain, Kind, LETTERS, Look, MEETINGS, MailWay, Rest, Talk, Which},
     health::{QUARTER, Spending, Tokens, Used},
     servers::{Login, Works},
     tools::{Did, Sorted},
@@ -159,8 +159,12 @@ pub struct Inbox {
     sits: Mutex<(Vec<Sits>, Option<(HostId, Ms)>)>,
 }
 
-/// Goes up when a mailbox says something more of each letter. 1: whether it is important there.
-const MARKS: u8 = 1;
+/// So many letters a mailbox marks as read in one go.
+const FEW: usize = 5;
+
+/// Goes up when a mailbox says something more of each letter. 1: whether it is important there. 2: who else got it, and
+/// where its answers go. 3: whether it went to the person alone.
+const MARKS: u8 = 3;
 
 /// How far a mailbox was read.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -194,6 +198,9 @@ fn letters_in(came: &Value) -> Vec<Came> {
             auto: one["auto"] == true,
             important: one["important"].as_bool(),
             aside: one["aside"] == true,
+            others: one["others"].as_u64().and_then(|it| it.try_into().ok()),
+            alone: one["alone"] == true,
+            back: text(one, "back"),
             url: one["url"].as_str().map(str::to_owned),
             to: one["tos"].as_array().into_iter().flatten().filter_map(|it| Some(it.as_str()?.to_owned())).collect(),
             ..Came::default()
@@ -1250,17 +1257,24 @@ impl Host {
         let Ok(boxes) = self.inbox.calls.servers(self, |it| it.reach.mailbox().is_some()) else { return };
         for it in boxes.iter().filter(|it| it.works == Works::Yes) {
             let feed = format!("{MAILS}{}", it.id);
-            let Ok((read, unread)) = self.inbox.with(|b| b.unmarked(&feed, now())) else { return };
-            for (ids, seen) in [(unread, false), (read, true)] {
+            // A mailbox does one thing after the other. What the person asks it for goes in between, and waits for a few at
+            // most.
+            loop {
+                let Ok((read, unread)) = self.inbox.with(|b| b.unmarked(&feed, now())) else { return };
+                let seen = unread.is_empty();
+                let mut ids = if seen { read } else { unread };
+                ids.truncate(FEW);
                 if ids.is_empty() {
-                    continue;
+                    break;
                 }
                 let Ok(client) = self.inbox.calls.client(self, it).await else { break };
                 let given = json!({"ids": ids, "seen": seen});
                 let Ok(came) = self.inbox.calls.call(it, &client, MARKS_MAIL, &given).await else { break };
                 let came = crate::decisions::calls::body(&came);
                 let changed: Vec<String> = serde_json::from_value(came["changed"].clone()).unwrap_or_default();
-                _ = self.inbox.with(|b| b.marked(&feed, &ids, &changed, seen, now()));
+                if self.inbox.with(|b| b.marked(&feed, &ids, &changed, seen, now())).is_err() {
+                    break;
+                }
             }
         }
     }
@@ -1645,7 +1659,16 @@ impl Host {
                 host.inbox.with(|b| b.talk(id).map(|(entries, facts)| GotBrain::Talk { id, entries, facts }))
             }
             AskBrain::Copy { had } => host.inbox_copy(had),
-            AskBrain::Do { talks, does, how } => {
+            AskBrain::Do { mut talks, does, mut how } => {
+                let rest = how.rest.take();
+                let asked = rest.is_some();
+                let rest = rest.map(|it| host.rest_of(&it, &talks)).transpose()?.unwrap_or_default();
+                if !rest.is_empty() {
+                    if !how.at.is_empty() {
+                        how.at.extend(rest.iter().map(|it| it.at));
+                    }
+                    talks.extend(rest.iter().map(|it| it.id));
+                }
                 // An agent of another computer did it. The line that tells of it, with its way back, is there.
                 let by = if how.sorted.is_some() { "beside" } else { "you" };
                 let (batch, talks) = host.inbox.with(|b| b.does_once(&talks, &does, &how, by, now()))?;
@@ -1653,7 +1676,15 @@ impl Host {
                     host.close_cards(&talks, batch);
                 }
                 host.waits_now();
-                Ok(GotBrain::Did(batch))
+                if !asked {
+                    return Ok(GotBrain::Did(batch));
+                }
+                let went: HashSet<_> = talks.into_iter().collect();
+                let mut many: HashMap<String, u32> = HashMap::new();
+                for it in rest.into_iter().filter(|it| went.contains(&it.id)) {
+                    *many.entry(it.feed).or_default() += 1;
+                }
+                Ok(GotBrain::DidAll { batch, rest: many.into_iter().collect() })
             }
             AskBrain::Moved { since, back } => {
                 host.inbox.with(|b| b.moved(since, back)).map(|(sorted, back)| GotBrain::Moved { sorted, back })
@@ -1708,6 +1739,31 @@ impl Host {
             tokio::spawn(async move { host.marks_mail().await });
         }
         done
+    }
+
+    /// What this look finds beside that which whoever asks has before them, and needs nobody.
+    fn rest_of(self: &Arc<Self>, it: &Rest, these: &[i64]) -> Result<Vec<Talk>, No> {
+        let letters = self.letters_of()?;
+        let but: HashSet<_> = it.but.iter().chain(these).copied().collect();
+        let mut all = self.inbox.with(|b| {
+            let mut all = b.all_of(&it.look, now())?;
+            self.inbox.carded(&letters, &mut all);
+            Ok(all)
+        })?;
+        all.retain(|one| !one.stays() && !but.contains(&one.id) && one.at <= it.upto[usize::from(one.bulk)]);
+        // A card that asks something, or has an answer that is ready, is a question of its own.
+        let plain = self.write(Keep::Soon, |w| {
+            let mut plain = HashSet::new();
+            for id in all.iter().filter_map(|it| it.card) {
+                if w.decision(id)?.is_none_or(|it| it.state != Decided::Open || it.is_plain()) {
+                    plain.insert(id);
+                }
+            }
+            Ok(plain)
+        });
+        let plain = plain.map_err(|e| no(NoCode::Failed, format!("Nova could not read its cards: {e}")))?;
+        all.retain(|it| it.card.is_none_or(|id| plain.contains(&id)));
+        Ok(all)
     }
 
     /// What another computer of the person shows of this one while it is away.

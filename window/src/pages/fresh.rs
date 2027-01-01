@@ -118,7 +118,11 @@ pub fn fits(nova: &Nova, thing: ThingId) -> Vec<Hit> {
     if typed.chars().count() < 2 || typed.contains(char::is_whitespace) {
         return vec![];
     }
-    all(nova, thing).into_iter().filter(|hit| hit.is != Is::Look).take(OFFERS).collect()
+    all(nova, thing)
+        .into_iter()
+        .filter(|hit| hit.is != Is::Look && !(hit.is == Is::Named && super::names::is_word(typed)))
+        .take(OFFERS)
+        .collect()
 }
 
 /// What is typed there, looked for on the web.

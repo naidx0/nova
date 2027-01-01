@@ -79,6 +79,8 @@ const UNUSED: Ms = 60 * 60 * 1000;
 const CLEARS: [u64; 3] = [0, 2, 10];
 /// So often each side looks whether they still belong together.
 const LOOKS: Duration = Duration::from_secs(5);
+/// An answer under way goes to another computer at most so often.
+const STREAMS: Duration = Duration::from_secs(1);
 /// Bytes of words in one part of the news.
 const PART: usize = 1 << 20;
 /// Bytes of a branch in one frame.
@@ -1957,7 +1959,7 @@ impl Host {
         };
         let works = async {
             let (mut said, mut marked) = (HashSet::new(), HashSet::new());
-            let (mut first, mut done) = (Some(anew), None);
+            let (mut first, mut done, mut streams) = (Some(anew), None, Instant::now());
             loop {
                 let news = self.answers.notified();
                 if !active() {
@@ -1965,9 +1967,12 @@ impl Host {
                 }
                 let is_first = first.is_some();
                 let mut clears = is_first;
-                for mut part in
-                    self.news_for(host.id, &mut at, &mut there, (&mut said, &mut marked), first.take()).ok()?
-                {
+                let grown = Instant::now() >= streams;
+                if grown {
+                    streams = Instant::now() + STREAMS;
+                }
+                let new = self.news_for(host.id, &mut at, &mut there, (&mut said, &mut marked), first.take(), grown);
+                for mut part in new.ok()? {
                     clears |= !part.gone.is_empty();
                     if part.rev.is_some() {
                         part.unheard = std::mem::take(&mut unheard);
@@ -2004,7 +2009,8 @@ impl Host {
     }
 
     /// All that is new since `at`, in parts of which the last says how far it is. `first`: these are the first on this line,
-    /// and whether what is known there of the talks is not from the past of this computer.
+    /// and whether what is known there of the talks is not from the past of this computer. `streams`: with the words that are in no
+    /// row yet. Each time all that was said so far goes out with them.
     fn news_for(
         self: &Arc<Self>,
         host: HostId,
@@ -2012,6 +2018,7 @@ impl Host {
         there: &mut HashSet<ThingId>,
         (sent, marked): (&mut HashSet<ItemId>, &mut HashSet<ThingId>),
         first: Option<bool>,
+        streams: bool,
     ) -> Result<Vec<FarNews>> {
         let (parts, rev) = self.write(Keep::Soon, |w| {
             let (mut last, mut items) = (FarNews { nick: self.nick(w)?, ..FarNews::default() }, vec![]);
@@ -2028,7 +2035,10 @@ impl Host {
                 }
                 let is_new = thing.rev > *at;
                 if is_new || !thing.settled || thing.busy() {
-                    items.extend(w.changed(id, *at)?.into_iter().rev());
+                    let new = w.changed(id, *at)?;
+                    let grows = w.ahead(id).filter(|it| streams && new.iter().all(|new| new.id != it.id)).cloned();
+                    let grows: Vec<_> = grows.collect();
+                    items.extend(new.into_iter().rev().chain(grows));
                 }
                 if is_new {
                     last.things.push(thing.clone());
