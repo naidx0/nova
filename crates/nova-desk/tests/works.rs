@@ -599,6 +599,30 @@ fn a_list_of_a_hundred_services_at_each_of_three_computers() {
     println!("the first turn {first:.2} ms, the next {turn:.2} ms, what the rows say {:.2} ms", ms(began) / 20.0);
 }
 
+/// What one just connected stands on top, where one looks. While the pointer is at the list it pushed away what lies there.
+#[test]
+fn a_service_that_comes_pushes_none_away_under_the_pointer() {
+    let mut two = Two::new(&["Mac"]);
+    let old = [Good, Good, SignedOut].map(|set| Line::Server(two.set(MAC, Kind::Service, set).unwrap()));
+    two.rest();
+    let all = |two: &Two| two.list.rows().iter().copied().filter(|row| row.group() == 0).collect::<Vec<_>>();
+    let was = all(&two);
+    assert!(old.iter().all(|row| was.contains(row)), "{was:?}");
+    two.list.still = true;
+    // Also one that needs the person.
+    for set in [Good, SignedOut] {
+        let new = Line::Server(two.set(MAC, Kind::Service, set).unwrap());
+        two.rest();
+        let now = all(&two);
+        assert_eq!(now[..was.len()], was, "{set:?}");
+        assert!(now.contains(&new), "it is there at once");
+    }
+    two.list.still = false;
+    let new = Line::Server(two.set(MAC, Kind::Service, Good).unwrap());
+    two.rest();
+    assert_eq!(all(&two)[0], new);
+}
+
 /// One signs in with the pointer on the row of the other computer. The new one takes its place when the pointer has left.
 #[test]
 fn a_row_does_not_change_into_the_one_of_this_computer_under_the_pointer() {

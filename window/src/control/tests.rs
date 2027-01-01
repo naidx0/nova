@@ -2131,11 +2131,13 @@ fn without_an_agent_the_rows_say_how_one_gets_one() {
         tells(data, "agents.json", &two(None, None));
     });
     connected(&mut s);
-    assert_eq!(s.each(".shop-head"), ["Agents", "Computers"]);
+    // None of them is there, so they stand first on the page and not at the left, among what one has.
+    assert_eq!(s.each(".shop-head"), ["Computers"]);
+    assert_eq!(s.each(".shop-agents h2"), ["No agent is on this computer yet"]);
     assert!(s.all("#check").is_empty(), "there is nothing to check");
     s.until("it was looked for", |s| hears(s, "Claude Code, not on this computer, goes with a Claude plan"));
     assert!(s.all("#add-agent").is_empty(), "all of them stand there already");
-    s.acts("#program-2");
+    s.press("#does-program-2");
     assert!(crate::terminal::tests::first(&s)[0].contains("https://chatgpt.com/codex/"));
 }
 

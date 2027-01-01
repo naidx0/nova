@@ -97,6 +97,29 @@ pub fn joins(b: &mut Screen, a: &mut Screen) {
     b.types(&digits);
 }
 
+/// The Laptop has no agent of its own, and the one of the Desk works for it. So none is needed before anything else, and one
+/// can still get one here.
+#[test]
+fn who_has_an_agent_at_the_other_computer_is_not_told_to_get_one_first() {
+    let book = MemoryLookup::new();
+    let (mut a, _engine) = screen_and_engine("Desk", &book, |data| agents(data, &[("codex", "Codex", Some(true))]));
+    connected(&mut a);
+    let mut b = screen_with("Laptop", &book, |data| {
+        agents(data, &[("codex", "Codex", None), ("grok", "Grok Build", None)]);
+        std::fs::write(data.join("absent"), "").unwrap();
+    });
+    connected(&mut b);
+    assert_eq!(b.each(".shop-side h2"), ["No agent is on this computer yet"]);
+    joins(&mut b, &mut a);
+    b.until("the other computer", |s| s.window.nova.desk.own_computers().len() == 2);
+    no(&mut b);
+    b.until("the one of the Desk", |s| under(s, THERE).iter().any(|it| it == "Codex"));
+    b.run(600.0);
+    assert!(b.all(".shop-agents").is_empty(), "{}", b.says(".shop-side"));
+    b.adds("#add-agent");
+    b.until("one that can come here", |s| s.each(".shop-way b").iter().any(|it| it == "Grok Build"));
+}
+
 #[test]
 fn after_pairing_one_sees_what_works_here_what_needs_the_other_and_what_wants_a_sign_in() {
     let site = Orchard::open();

@@ -241,10 +241,13 @@ fn made_up(file: &Path) -> Vec<Value> {
     fs::read(file).ok().and_then(|all| serde_json::from_slice(&all).ok()).unwrap_or_default()
 }
 
-/// The pretend agent, and those that a test lists beside it.
+/// The pretend agent, and those that a test lists beside it. With a file `only-those` it is not among them.
 pub fn agents(folder: &Path) -> Vec<Arc<dyn Agent>> {
     let (file, log) = (folder.join("agents.json"), folder.join("pretend.log"));
-    let mut all: Vec<Arc<dyn Agent>> = vec![Arc::new(Pretend { log: log.clone() })];
+    let mut all: Vec<Arc<dyn Agent>> = vec![];
+    if !folder.join("only-those").exists() {
+        all.push(Arc::new(Pretend { log: log.clone() }));
+    }
     for name in made_up(&file).iter().filter_map(|it| it["name"].as_str()) {
         let (file, works) = (file.clone(), Pretend { log: log.clone() });
         all.push(Arc::new(MadeUp { name: name.into(), program: name.into(), file, works }));
