@@ -6,6 +6,7 @@ use std::{
     net::{TcpListener, TcpStream},
     sync::{Arc, Mutex, PoisonError},
     thread,
+    time::Duration,
 };
 
 #[derive(Default)]
@@ -34,6 +35,10 @@ struct Post {
     kept: Vec<String>,
     /// The connection ends when a letter is to be sent: before its words, or after them.
     cut: Option<Cut>,
+    /// Nobody lives there.
+    refuses: Vec<String>,
+    /// So long it thinks about a letter before it takes it.
+    thinks: Duration,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -130,6 +135,15 @@ impl PostOffice {
 
     pub fn cut(&self, cut: Option<Cut>) {
         self.post().cut = cut;
+    }
+
+    pub fn thinks(&self, long: Duration) {
+        self.post().thinks = long;
+    }
+
+    /// Whoever writes to this address hears that nobody lives there.
+    pub fn refuses(&self, address: &str) {
+        self.post().refuses.push(address.into());
     }
 
     pub fn heard(&self) -> Vec<String> {
@@ -484,7 +498,7 @@ fn smtp(mut wire: TcpStream, post: &Mutex<Post>) -> io::Result<()> {
                 return Ok(());
             }
             write!(wire, "354 go on\r\n")?;
-            let mut letter = format!("{to}\r\n");
+            let mut letter = std::mem::take(&mut to);
             loop {
                 let mut line = String::new();
                 if lines.read_line(&mut line)? == 0 {
@@ -495,14 +509,23 @@ fn smtp(mut wire: TcpStream, post: &Mutex<Post>) -> io::Result<()> {
                 }
                 letter += &line;
             }
+            let thinks = lock(post).thinks;
+            thread::sleep(thinks);
             lock(post).sent.push(letter);
             if cut == Some(Cut::After) {
                 return Ok(());
             }
             write!(wire, "250 it goes\r\n")?;
         } else {
+            if line.starts_with("MAIL") {
+                to.clear();
+            }
             if line.starts_with("RCPT") {
-                to = line.into();
+                if lock(post).refuses.iter().any(|it| line.contains(&**it)) {
+                    write!(wire, "550 nobody lives there\r\n")?;
+                    continue;
+                }
+                to += &format!("{line}\r\n");
             }
             write!(wire, "250 ok\r\n")?;
         }

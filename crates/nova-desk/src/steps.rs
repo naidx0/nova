@@ -18,15 +18,14 @@ pub enum Step {
     Allows,
     Computer,
     Phone,
-    Work,
 }
 
-use Step::{Agent, Allows, Bookmarks, Computer, Passwords, Phone, Services, Work};
+use Step::{Agent, Allows, Bookmarks, Computer, Passwords, Phone, Services};
 
 /// As the cards stand there.
-pub const ALL: [Step; 8] = [Agent, Bookmarks, Passwords, Services, Allows, Computer, Phone, Work];
-/// Which one is next.
-const NEXT: [Step; 8] = [Agent, Bookmarks, Computer, Allows, Services, Passwords, Phone, Work];
+pub const ALL: [Step; 7] = [Agent, Bookmarks, Passwords, Services, Allows, Computer, Phone];
+/// Which one is next. Nobody works without a service, and many have one computer.
+const NEXT: [Step; 7] = [Agent, Bookmarks, Services, Computer, Allows, Passwords, Phone];
 
 impl Step {
     /// For the code, and for what is kept.
@@ -39,7 +38,6 @@ impl Step {
             Allows => "allows",
             Computer => "computer",
             Phone => "phone",
-            Work => "work",
         }
     }
 }
@@ -69,6 +67,9 @@ pub enum Mark {
 
 /// The first questions of a new tab, as one of what is put off. Whoever left them has them in the settings.
 const START: &str = "start";
+
+/// The card of a new tab, in the same way. A line stands in its place.
+const CARD: &str = "card";
 
 /// What the person does not want now, in all their windows. What a newer Nova wrote stays in it.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
@@ -101,6 +102,16 @@ impl Desk {
         self.taste.put_off.0.contains(START) || self.taste.put_off.has(Agent)
     }
 
+    /// "Later" on the card of a new tab. What is left is said in a line from then on.
+    pub fn folds_set_up(&mut self) {
+        self.taste.put_off.0.insert(CARD.into());
+        self.stale = true;
+    }
+
+    pub fn set_up_is_folded(&self) -> bool {
+        self.taste.put_off.0.contains(CARD)
+    }
+
     pub fn leaves_start(&mut self) {
         self.taste.put_off.0.insert(START.into());
         self.stale = true;
@@ -118,8 +129,8 @@ impl Desk {
 
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Steps {
-    how: [How; 8],
-    later: [bool; 8],
+    how: [How; 7],
+    later: [bool; 7],
 }
 
 impl Steps {
@@ -141,6 +152,13 @@ impl Steps {
 
     pub fn open(&self) -> usize {
         ALL.into_iter().filter(|it| self.is_open(*it)).count()
+    }
+
+    /// How many are answered, which is done, on their way, or not wanted, and how many there are. What nobody knows asks for
+    /// nothing and is not done, so it is in neither.
+    pub fn far(&self) -> (usize, usize) {
+        let all = self.how.iter().filter(|it| !matches!(it, How::Not | How::Unknown)).count();
+        (all - self.open(), all)
     }
 
     /// The one that stands large: what the person pressed, else the first that is open.
@@ -174,10 +192,10 @@ mod tests {
 
     #[test]
     fn the_next_one_is_the_first_that_is_open_or_the_one_that_was_pressed() {
-        let steps = Steps::new(&Kept::default(), all(&[Services, Computer, Work]));
-        assert_eq!((steps.next(None), steps.open(), steps.mark()), (Some(Computer), 3, Some(Mark::Open)));
-        assert_eq!(steps.next(Some(Work)), Some(Work));
-        assert_eq!(steps.next(Some(Bookmarks)), Some(Computer), "that one is done meanwhile");
+        let steps = Steps::new(&Kept::default(), all(&[Services, Computer, Phone]));
+        assert_eq!((steps.next(None), steps.open(), steps.mark()), (Some(Services), 3, Some(Mark::Open)));
+        assert_eq!(steps.next(Some(Phone)), Some(Phone));
+        assert_eq!(steps.next(Some(Bookmarks)), Some(Services), "that one is done meanwhile");
     }
 
     #[test]
@@ -210,5 +228,16 @@ mod tests {
         let mut kept: Kept = serde_json::from_str(r#"["ribbons"]"#).unwrap();
         kept.later(Phone);
         assert_eq!(serde_json::to_string(&kept).unwrap(), r#"["phone","ribbons"]"#);
+    }
+
+    #[test]
+    fn what_nobody_knows_is_not_counted_as_done() {
+        let steps = Steps::new(&Kept::default(), |it| match it {
+            Agent => How::Unknown,
+            Services | Computer => How::Open,
+            _ => How::Not,
+        });
+        assert_eq!(steps.far().0, 0, "nothing was done or put off");
+        assert_eq!(steps.far().1, steps.open(), "and what is left is the same number wherever it stands");
     }
 }

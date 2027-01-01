@@ -209,6 +209,45 @@ fn a_card_and_a_code_are_hidden_from_an_agent() {
     assert!(["3782 822463 10005", "3782-822463-10005"].iter().all(|it| said.contains(&(*it).to_owned())), "{said:?}");
 }
 
+/// Also where the site has no name for it that every browser knows.
+#[test]
+fn a_field_for_a_code_that_was_sent_is_told_from_every_other_field() {
+    let asks = |field: &str| {
+        order("", &format!(r#"Object.assign(name, {{ {field} }}); order.push(nova.asksCode());"#)) == ["true"]
+    };
+    for field in [
+        r#"autocomplete: "one-time-code""#,
+        r#"name: "otp""#,
+        r#"placeholder: "Verification code""#,
+        r#"labels: [{ textContent: "Enter the 6-digit code" }]"#,
+        r#"labels: [{ textContent: "Confirmation code" }]"#,
+        r#"placeholder: "Login code""#,
+        r#"labels: [{ textContent: "Code" }]"#,
+        r#"name: "code", labels: [{ textContent: "Enter the code to restore access" }]"#,
+        // So many sites call it, and it is also what stands on the back of a card. Its own mark says which one it is.
+        r#"autocomplete: "one-time-code", labels: [{ textContent: "Security code" }]"#,
+    ] {
+        assert!(asks(field), "{field}");
+    }
+    for field in [
+        r#"name: "user""#,
+        r#"name: "postcode""#,
+        r#"labels: [{ textContent: "Promo code" }]"#,
+        r#"labels: [{ textContent: "Country code" }]"#,
+        r#"name: "code", labels: [{ textContent: "Product code" }]"#,
+        r#"name: "code", placeholder: "Invitation code""#,
+        // Nobody can type into these.
+        r#"type: "checkbox", labels: [{ textContent: "Two-factor authentication" }]"#,
+        r#"type: "radio", name: "otp_method""#,
+        r#"placeholder: "Security code (3 digits)""#,
+        r#"autocomplete: "cc-csc""#,
+        r#"autocomplete: "one-time-code", getClientRects: () => []"#,
+        r#"autocomplete: "one-time-code", disabled: true"#,
+    ] {
+        assert!(!asks(field), "{field}");
+    }
+}
+
 #[test]
 fn what_is_no_card_and_no_code_is_read_as_ever() {
     for (field, words) in [

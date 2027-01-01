@@ -126,7 +126,9 @@ pub fn lines(nova: &Nova) -> Vec<Line> {
         let road = it.road.filter(|road| *road != HERE)?;
         let there = its.there.get(road);
         let begun = there.is_some_and(|it| !matches!(it.is, Is::Rests));
-        if it.reach != Reach::Here && !begun {
+        // While its line is made anew what it has stays in sight.
+        let known = it.reach == Reach::Coming && there.is_some_and(|it| it.many.is_some());
+        if it.reach != Reach::Here && !begun && !known {
             return None;
         }
         let name = d.nick(at);

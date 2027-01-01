@@ -1,4 +1,4 @@
-//! Numbers, steps and colours in an answer. Each is a fence with one thing a line and its parts between `|`, so whoever does
+//! Steps, colours and what one chooses in an answer. Each is a fence with one thing a line and its parts between `|`, so whoever does
 //! not draw them reads them all the same. While one is written each whole line stands, and none that is there moves.
 
 use nova_model::parts::{Form, cells, fences, forms};
@@ -15,7 +15,6 @@ use super::slide::{self, Slides};
 use crate::start::Icon;
 
 pub const LANGS: &[&str] = &[
-    "numbers",
     "steps",
     "colors",
     "colours",
@@ -31,12 +30,9 @@ pub const LANGS: &[&str] = &[
 const ASKS: [&str; 5] = [picks::ONE, picks::MANY, slide::LANG, day::LANG, card::LANG];
 /// More than that nobody looks through.
 const MOST: usize = 40;
-/// Nor does a small line show more than so many numbers.
-const MOST_BEFORE: usize = 400;
 
 #[derive(Debug, PartialEq)]
 pub enum Part {
-    Numbers(Vec<Number>),
     Steps(Vec<Step>),
     Colours(Vec<Colour>),
     /// One of them, or `true`: as many as one likes.
@@ -46,16 +42,6 @@ pub enum Part {
     /// How it was and how it is.
     Two(Vec<Shot>),
     Row(Vec<Shot>),
-}
-
-#[derive(Debug, Default, PartialEq)]
-pub struct Number {
-    name: String,
-    is: String,
-    /// How it changed, or what else there is to say of it.
-    note: String,
-    /// How it was before, for the small line.
-    was: Vec<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -78,23 +64,6 @@ pub struct Colour {
     /// As it is copied: `#1b2a41`.
     is: String,
     note: String,
-}
-
-impl Number {
-    fn read(line: &str) -> Option<Self> {
-        let mut all = cells(line).into_iter();
-        let mut it = Self { name: all.next()?, is: all.next()?, ..Self::default() };
-        for more in all.filter(|it| !it.is_empty()) {
-            let was = more.split(',').map(|it| it.trim().parse().ok().filter(|it: &f64| it.abs() < 1e15));
-            match was.collect::<Option<Vec<_>>>() {
-                Some(was) if was.len() > MOST_BEFORE => return None,
-                Some(was) if was.len() > 2 && it.was.is_empty() => it.was = was,
-                _ if it.note.is_empty() => it.note = more,
-                _ => return None,
-            }
-        }
-        (!it.name.is_empty() && !it.is.is_empty()).then_some(it)
-    }
 }
 
 impl Step {
@@ -146,7 +115,6 @@ impl Part {
             lines.iter().map(|it| read(it)).collect()
         }
         let part = match &*lang.to_ascii_lowercase() {
-            "numbers" => Self::Numbers(each(&lines, Number::read)?),
             "steps" => Self::Steps(each(&lines, Step::read)?),
             it @ (picks::ONE | picks::MANY) => Self::Picks(each(&lines, Pick::read)?, it == picks::MANY),
             slide::LANG => Self::Slider(Slides::read(&lines)?),
@@ -193,14 +161,14 @@ pub fn draw(builder: &mut Builder<'_>, parent: NodeId, fence: &EmbedFence<'_>) -
     if !title.is_empty() {
         doc.set_attr(figure, "aria-label", title.clone());
     }
+    let tells = matches!(&part, Part::Picks(all, _) if all.iter().any(Pick::tells));
     ui!(retain doc, figure =>
         <div>
             if !title.is_empty() { <p class="part-title">{&title}</p> }
             {|doc: &mut Document, at| match &part {
-                Part::Numbers(all) => numbers(doc, at, all),
                 Part::Steps(all) => steps(doc, at, all),
                 Part::Colours(all) => colours(doc, at, all),
-                Part::Picks(all, many) => picks::draw(doc, at, &title, all, *many),
+                Part::Picks(all, many) => picks::draw(doc, at, &title, all, (*many, !fence.partial)),
                 Part::Slider(all) => slide::draw(doc, at, &title, all),
                 Part::Day(all) => day::draw(doc, at, &title, all),
                 Part::Two(all) => pictures::two(doc, at, &title, all),
@@ -208,6 +176,9 @@ pub fn draw(builder: &mut Builder<'_>, parent: NodeId, fence: &EmbedFence<'_>) -
             }}
         </div>
     );
+    if tells {
+        super::sums::tells(builder, parent, fence, figure);
+    }
     Some(figure)
 }
 
@@ -219,9 +190,9 @@ pub fn height(fence: &EmbedFence<'_>) -> Option<f32> {
     let (title, part) = Part::read(fence.lang, fence.source, !fence.partial)?;
     let rows = |many: usize, beside: usize, high: f32| many.div_ceil(beside) as f32 * high;
     let high = match &part {
-        Part::Numbers(all) => rows(all.len(), 4, 124.0),
         Part::Steps(all) => rows(all.len(), 1, 34.0),
         Part::Colours(all) => rows(all.len(), 5, 146.0),
+        Part::Picks(all, many) if picks::are_cards(all, *many, !fence.partial) => 236.0,
         Part::Picks(all, _) => rows(all.len(), 1, 58.0) + 50.0,
         Part::Slider(all) => 156.0 + rows(all.sums(), 1, 34.0),
         Part::Two(_) => pictures::height(true),
@@ -231,27 +202,8 @@ pub fn height(fence: &EmbedFence<'_>) -> Option<f32> {
     Some(high + if title.is_empty() { 0.0 } else { 28.0 })
 }
 
-fn numbers(doc: &mut Document, at: NodeId, all: &[Number]) -> NodeId {
-    // One that has a small line gives its room to the others in the row, so that all of them stand on one ground.
-    let lines = all.iter().any(|it| !it.was.is_empty());
-    ui!(retain doc, at =>
-        <div class="part-numbers">
-            for (n, it) in all.iter().enumerate(), key = n {
-                <div class="part-number">
-                    <span class="part-name fades">{&it.name}</span>
-                    <b class="digits fades">{&it.is}</b>
-                    <span class="part-note digits">{&it.note}</span>
-                    if lines {
-                        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">if !it.was.is_empty() { <path d={line(&it.was)}/> }</svg>
-                    }
-                </div>
-            }
-        </div>
-    )
-}
-
 /// It fills its height, whatever it counts. One that never changed lies in the middle.
-fn line(was: &[f64]) -> String {
+pub fn line(was: &[f64]) -> String {
     let (low, high) = was.iter().fold((f64::MAX, f64::MIN), |(low, high), it| (low.min(*it), high.max(*it)));
     let up = |it: f64| if high > low { (it - low) / (high - low) } else { 0.5 };
     let last = (was.len() - 1) as f64;

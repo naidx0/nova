@@ -567,7 +567,8 @@ async fn what_is_used_of_a_plan_is_told_after_a_turn() {
         }
         assert_eq!(talk.used, says, "{}", talk.name);
         let called = match talk.name {
-            "claude" => "max",
+            // As its maker calls it. "max" is what an older word beside the numbers says of the same plan.
+            "claude" => "Ultra",
             "codex" => "plus",
             _ => "",
         };
@@ -615,6 +616,68 @@ async fn what_is_used_of_a_plan_is_told_after_a_turn() {
         }
         assert_eq!(said, says, "{}", talk.name);
     });
+}
+
+/// Told by a person, 31 December: 92% stood there since the day before, of an account that was gone by then, and it was 17%.
+/// A word in their settings lets the program ask nobody by itself, and then it says what it heard last.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_code_that_asks_nobody_by_itself_still_says_what_is_used_now() {
+    const QUIET: &str = r#"{"env": {"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}}"#;
+    let folder = Folder::new();
+    let home = folder.0.join("home");
+    fs::create_dir(&home).unwrap();
+    let claude = agent("claude", FAKES[0].1).at(&home).unwrap();
+    let percents = |it: &Used| it.spans.iter().map(|it| it.percent).collect::<Vec<_>>();
+    for (settings, resume) in [(QUIET, None), (QUIET, Some("s1".to_owned())), ("{}", None)] {
+        fs::write(home.join("settings.json"), settings).unwrap();
+        // Nova's own question goes out. It is the person who looks at that number.
+        assert_eq!(percents(&claude.plan().await.unwrap()), [34, 61, 80], "{settings}");
+        // In a talk it stays as they set it. So nothing is said there, and it is asked after the turn.
+        let project = Folder::new();
+        let start = Start { resume: resume.clone(), ..plain("claude", &project.0) };
+        let mut talk = Talk::with("claude", claude.start(start).await, project);
+        assert!(matches!(talk.next().await, Some(Event::Ready { .. })));
+        assert!(!claude.plan_after(), "nothing was used yet");
+        for _ in 0..2 {
+            talk.say("hello").await;
+            talk.turn().await;
+        }
+        let quiet = settings == QUIET;
+        assert_eq!(
+            (talk.used.is_none(), claude.plan_after()),
+            (quiet, quiet),
+            "{settings} {resume:?}: {:?}",
+            talk.used
+        );
+        assert!(!claude.plan_after(), "once for what was used since");
+    }
+    // Its maker does not answer. What was said before stays then, with why there is nothing newer.
+    fs::write(home.join("no-answer"), "").unwrap();
+    let no = "Claude Code did not say how much is used.".to_owned();
+    assert_eq!(claude.plan().await, Some(Used { no, ..Used::default() }));
+}
+
+/// Whoever manages a computer sets it for everybody there, and that goes before what Nova hands the program with its question.
+/// So it still says what it heard once, and Nova says that it does not know.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_code_that_a_company_keeps_quiet_has_no_old_numbers() {
+    let settings = |word: &str| format!(r#"{{"env": {{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "{word}"}}}}"#);
+    let (folder, home) = (Folder::new(), Folder::new());
+    let claude = agent("claude", FAKES[0].1).at(&home.0).unwrap();
+    nova_agents::process::lives_in(folder.0.clone());
+    let more = folder.0.join("managed/managed-settings.d");
+    fs::create_dir_all(&more).unwrap();
+    fs::write(folder.0.join("managed/managed-settings.json"), settings("1")).unwrap();
+    fs::write(home.0.join("managed.json"), settings("1")).unwrap();
+    let no = "Claude Code did not say how much is used.".to_owned();
+    assert_eq!(claude.plan().await, Some(Used { no, ..Used::default() }));
+    // Of several files the later one counts, by its name. What is no such file says nothing.
+    fs::write(more.join("10-all.json"), settings("1")).unwrap();
+    fs::write(more.join("20-us.json"), settings("")).unwrap();
+    fs::write(more.join("30-notes.txt"), settings("1")).unwrap();
+    fs::write(home.0.join("managed.json"), settings("")).unwrap();
+    let said = claude.plan().await.unwrap();
+    assert_eq!(said.spans.iter().map(|it| it.percent).collect::<Vec<_>>(), [34, 61, 80]);
 }
 
 /// OMP spends the plans of others, and each of them stood there as if it was one more.
@@ -2507,7 +2570,7 @@ async fn what_a_person_says_finds_its_way_with_what_each_program_was_told() {
         ("Click through that program for me", &["other programs", "`borrow`"]),
         ("Which computer are you on?", &["in Nova on MacBook (macOS)"]),
         ("Do this on my PC", &["Desktop (connected)", "on another they start a session"]),
-        ("Send it to my phone", &["iPhone (away)"]),
+        ("Send it to my phone", &["iPhone (closed)"]),
         ("What plan am I on?", &["on their plan Max"]),
         ("Which model are you?", &["as Opus 5.6 of Claude Code"]),
         ("May you just do it?", &["nobody checks", "pay only as asked"]),
@@ -2891,6 +2954,64 @@ async fn an_old_talk_goes_on_without_being_told_again() {
         let lines = told(lines);
         assert_eq!(lines.len(), 3, "{name}: {lines:?}");
         assert!(lines[1].ends_with(&format!("resume={old}")), "{name}: {lines:?}");
+    }
+}
+
+/// Somebody else began that session. Its program goes on in a copy, and until it has one the name of the original stays marked,
+/// so no start ever goes on in the original itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_of_another_program_goes_on_in_a_copy() {
+    for (name, program) in &FAKES[..2] {
+        let folder = Folder::new();
+        let start = Start { resume: Some("fork:original".into()), ..plain(name, &folder.0) };
+        let mut talk = Talk::with(name, agent(name, program).start(start).await, folder);
+        talk.say("about").await;
+        let lines = talk.turn().await;
+        assert_eq!(lines[0], "ready fork:original", "{name}: {lines:?}");
+        let copy = if *name == "codex" { "ready t1" } else { "ready s1" };
+        assert!(lines.iter().any(|line| line == copy), "{name}: {lines:?}");
+        assert!(told(lines.clone())[1].ends_with("resume=copy of original"), "{name}: {lines:?}");
+        assert!(talk.folder.0.join("heard").exists(), "{name}");
+        // The next message goes into the same copy.
+        talk.say("hello").await;
+        assert_eq!(told(talk.turn().await).last().map(String::as_str), Some("ended Done"), "{name}");
+    }
+}
+
+/// The next message after that would go into the original, and somebody may still work in it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_program_that_makes_no_copy_hears_nothing() {
+    for (name, program, starts) in [
+        (FAKES[0].0, FAKES[0].1, "the same"),
+        (FAKES[0].0, FAKES[0].1, "without a name"),
+        // It does not ask before its model hears it, but says which session it is in before that begins.
+        (FAKES[0].0, FAKES[0].1, "the same, unasked"),
+        (FAKES[1].0, FAKES[1].1, "the same"),
+        (FAKES[1].0, FAKES[1].1, "without a name"),
+    ] {
+        let folder = Folder::new();
+        fs::write(folder.0.join("start"), starts).unwrap();
+        let start = Start { resume: Some("fork:original".into()), ..plain(name, &folder.0) };
+        let session = agent(name, program).start(start).await;
+        let mut talk = Talk::with(name, session, folder);
+        _ = talk
+            .session
+            .tell
+            .send(Tell::Say { key: "k".into(), text: "about".into(), files: vec![], pick: pick(name) })
+            .await;
+        let mut all = vec![];
+        while let Some(event) = talk.session.events.recv().await {
+            if let Event::Ready { resume, .. } = &event {
+                assert_eq!(resume.as_deref(), Some("fork:original"), "{name}, {starts}");
+            }
+            assert!(!matches!(event, Event::Words { .. }), "{name}, {starts}: it answered");
+            all.push(event);
+        }
+        let Some(Event::Gone(Why::Failed(why))) = all.last() else { panic!("{name}, {starts}: {all:?}") };
+        assert!(why.contains("made no copy"), "{name}, {starts}: {why}");
+        if !starts.ends_with("unasked") {
+            assert!(!talk.folder.0.join("heard").exists(), "{name}, {starts}: its model heard it");
+        }
     }
 }
 
