@@ -496,6 +496,9 @@ fn a_changed_file_whose_lines_cannot_come_says_so() {
     assert!(file.contains(says) && file.contains("sum_29 "), "{file}");
     let copied = s.copies_all();
     assert!(copied.contains(says), "{copied}");
+    // The turn that was opened pushed the end away, and then the round button that leads there lies over the middle of the lines.
+    s.wheel(".talk-scroll", 50_000.0);
+    s.run(600.0);
     // So does a step of the turn that goes on, once it is opened. It is done, so it stands in the line that counts: "In a section
     // the finished steps are one line that counts, and under it is the one that runs" (LEAD, 31 December, #743).
     for line in [".told-quiet", ".told-now button"] {
