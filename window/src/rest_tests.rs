@@ -501,7 +501,9 @@ fn a_changed_file_whose_lines_cannot_come_says_so() {
     for line in [".told-quiet", ".told-now button"] {
         let is = |it: &_| s.window.ui.text_content(*it).contains("lint");
         let step = s.all(line).into_iter().find(is).unwrap_or_else(|| panic!("no step in {}", s.text()));
-        s.press_with(step, stencil_ui::PointerButton::Primary);
+        // On its words: over the middle of the last rows stands "To the end".
+        let [x, y, _, high] = s.rect(step);
+        s.press_at(x + 40.0, y + high / 2.0, stencil_ui::PointerButton::Primary);
         s.run(500.0);
     }
     let came = s.says(".told-now.told-open .told-came");
